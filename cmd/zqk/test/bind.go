@@ -173,7 +173,7 @@ func displayBindingAssistant(
 			continue
 		}
 		tc := state.TestCases[tcID]
-		if tc == nil || tc.Status == objects.ObjectStatusComplete || tc.Status == objects.ObjectStatusArchived {
+		if tc == nil || tc.Status == objects.ObjectStatusComplete || isExemptTestCaseStatus(tc.Status) {
 			continue
 		}
 		if tc.Lineage == nil || !tc.Lineage.IsIntact {
@@ -265,7 +265,7 @@ func executeAutoBinding(
 
 	for _, tcID := range state.TestCaseOrder {
 		tc := state.TestCases[tcID]
-		if tc == nil || tc.Status == objects.ObjectStatusComplete || tc.Status == objects.ObjectStatusArchived {
+		if tc == nil || tc.Status == objects.ObjectStatusComplete || isExemptTestCaseStatus(tc.Status) {
 			continue
 		}
 		if tc.Lineage != nil && tc.Lineage.IsIntact {

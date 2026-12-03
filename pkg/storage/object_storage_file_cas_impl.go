@@ -41,6 +41,30 @@ func (f *FileObjectStorage) InvalidateCASCacheForKind(kind string) {
 	}
 }
 
+// refreshCASKindIfStale revalidates the in-memory CAS index for kind against the on-disk
+// .<kind>.index file. When an out-of-process writer (CLI, hook, subagent) has modified the
+// index, this reloads the CAS index and invalidates dependent process-local caches (list cache
+// and high-volume event cache) so List(), Count(), and Read() stay mutually consistent.
+func (f *FileObjectStorage) refreshCASKindIfStale(kind string) bool {
+	if kind == emptyValue || !f.usesContentAddressableStorage(kind) || StreamStorageEnabledForKind(kind) {
+		return false
+	}
+	cas, err := f.getContentAddressableStorage(kind)
+	if err != nil || cas == nil {
+		return false
+	}
+	if !cas.RefreshIfStale() {
+		return false
+	}
+	InvalidateListCacheForKind(kind)
+	if IsHighVolumeKindForCache(kind) {
+		if hvCache := GetGlobalHighVolumeEventCache(); hvCache != nil {
+			hvCache.InvalidateForProject(f.projectRoot)
+		}
+	}
+	return true
+}
+
 // GetContentAddressableStorage gets or creates a filecas.ContentAddressableStorage instance for a kind (exported for auto-fix)
 func (f *FileObjectStorage) GetContentAddressableStorage(kind string) (*filecas.ContentAddressableStorage, error) {
 	return f.getContentAddressableStorage(kind)

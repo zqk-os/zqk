@@ -86,6 +86,12 @@ func runLiteInit(cmd *cobra.Command, projectRoot string, force, withMCP, withHoo
 		return fmt.Errorf("failed creating lite workspace directories: %w", err)
 	}
 
+	// Ensure .gitignore ignores runtime/keystore artifacts non-destructively.
+	gitignorePath := filepath.Join(projectRoot, ".gitignore")
+	if err := updateGitignore(gitignorePath); err != nil {
+		return fmt.Errorf("failed updating .gitignore: %w", err)
+	}
+
 	res, err := bldr_cli_cmd_v1.GenerateRules(projectRoot, bldr_cli_cmd_v1.RulesGenerateOptions{
 		Hosts: []string{"all"},
 		Force: force,

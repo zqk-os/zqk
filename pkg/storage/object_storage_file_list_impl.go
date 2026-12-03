@@ -49,6 +49,10 @@ func (f *FileObjectStorage) ListImpl(ctx context.Context, secCtx *pkgctx.Securit
 		return nil, err
 	}
 
+	// Revalidate CAS index against disk before checking list cache so out-of-process
+	// mutations (CLI/hooks/subagents) immediately invalidate stale list entries.
+	f.refreshCASKindIfStale(filter.Kind)
+
 	// Effective limit for pagination (and list cache key)
 	cacheable := filter.Kind != objects.KindKeystoreEntry
 	effectiveLimit := crud.EffectiveListLimit(&filter, storageCtx)

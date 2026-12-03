@@ -85,14 +85,16 @@ func ContentAddressableStorageOrIndexMissing(err error, cas *ContentAddressableS
 // BucketKeys is optional; when set, path is kindDir/bucketKey/hash.yaml instead of kindDir/hash.yaml.
 // CreatedAt is optional (HIGH_VOLUME_EVENT_INDEXES.md): ID -> RFC3339 for high-volume kinds; enables OldestIDs without full scan.
 type IDIndex struct {
-	Version      string            `json:"version"`
-	Kind         string            `json:"kind"`
-	Mappings     map[string]string `json:"mappings"`                // ID -> hash
-	BucketKeys   map[string]string `json:"bucket_keys,omitempty"`   // ID -> bucket key (optional)
-	CreatedAt    map[string]string `json:"created_at,omitempty"`    // ID -> RFC3339 (optional; for OldestIDs)
-	ErasePending map[string]string `json:"erase_pending,omitempty"` // ID -> eventID/reason (tombstone linger)
-	FilePath     string
-	Mu           sync.RWMutex
+	Version        string            `json:"version"`
+	Kind           string            `json:"kind"`
+	Mappings       map[string]string `json:"mappings"`                // ID -> hash
+	BucketKeys     map[string]string `json:"bucket_keys,omitempty"`   // ID -> bucket key (optional)
+	CreatedAt      map[string]string `json:"created_at,omitempty"`    // ID -> RFC3339 (optional; for OldestIDs)
+	ErasePending   map[string]string `json:"erase_pending,omitempty"` // ID -> eventID/reason (tombstone linger)
+	FilePath       string
+	Mu             sync.RWMutex
+	lastLoadedInfo fileutil.FileInfo
+	hasLoadedDisk  bool
 }
 
 // GetIndex returns the ID index for direct access (used by auto-fix)
@@ -490,14 +492,115 @@ func (idx *IDIndex) SnapshotBucketKeys() map[string]string {
 	return out
 }
 
+// casIndexFileInfoMatches reports whether two FileInfo snapshots represent the exact same on-disk index file.
+// Checking SameFile (inode/dev on POSIX), ModTime (nanoseconds), and Size catches atomic temp-file renames
+// even when two writes occur within the same timestamp tick.
+func casIndexFileInfoMatches(a, b fileutil.FileInfo) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return fileutil.SameFile(a, b) &&
+		a.ModTime().UnixNano() == b.ModTime().UnixNano() &&
+		a.Size() == b.Size()
+}
+
+// RefreshIfChanged stats the on-disk CAS index file and reloads in-memory mappings whenever
+// another process (or a flush) has created, replaced, or removed the index file since the last load.
+// Fast path (no change) takes only an RLock + single Stat syscall.
+func (idx *IDIndex) RefreshIfChanged() bool {
+	if idx == nil || idx.FilePath == emptyValue {
+		return false
+	}
+	info, statErr := fileutil.Stat(idx.FilePath)
+	if fileutil.IsNotExist(statErr) {
+		info = nil
+	} else if statErr != nil {
+		return false
+	}
+
+	var unchanged bool
+	_ = concurrency.RunInRLockWithLogger(&idx.Mu, locknames.LockNameListingIndexListIds, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		unchanged = idx.hasLoadedDisk && casIndexFileInfoMatches(idx.lastLoadedInfo, info)
+		return nil
+	})
+	if unchanged {
+		return false
+	}
+
+	var reloaded bool
+	_ = concurrency.RunInLockWithLogger(&idx.Mu, locknames.LockNameListingIndexInitialLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		if idx.hasLoadedDisk && casIndexFileInfoMatches(idx.lastLoadedInfo, info) {
+			return nil
+		}
+		if !idx.hasLoadedDisk && info == nil {
+			// Synthetic/in-memory index whose file has never existed on disk: preserve in-memory entries.
+			idx.hasLoadedDisk = true
+			idx.lastLoadedInfo = nil
+			return nil
+		}
+		if err := idx.LoadLocked(); err == nil {
+			reloaded = true
+		}
+		return nil
+	})
+	if reloaded {
+		getSafeMetrics().RecordIndexReload()
+	}
+	return reloaded
+}
+
+// RefreshIfStale reloads the CAS index if the on-disk index file changed out-of-process,
+// clearing negativeMisses so newly created out-of-process objects are immediately visible.
+func (cas *ContentAddressableStorage) RefreshIfStale() bool {
+	if cas == nil || cas.index == nil {
+		return false
+	}
+	if !cas.index.RefreshIfChanged() {
+		return false
+	}
+	cas.negativeMisses.Range(func(k, _ any) bool {
+		cas.negativeMisses.Delete(k)
+		return true
+	})
+	return true
+}
+
 // loadLocked loads the index from disk (must be called with lock held)
 func (idx *IDIndex) LoadLocked() error {
+	// Stat BEFORE ReadFile so a concurrent atomic rename racing after our Stat cannot
+	// stamp newer FileInfo onto older content; the next RefreshIfChanged will catch it.
+	preInfo, statErr := fileutil.Stat(idx.FilePath)
+	if fileutil.IsNotExist(statErr) {
+		if idx.lastLoadedInfo != nil {
+			// Index file previously existed and was removed on disk — reset mappings.
+			idx.Mappings = make(map[string]string)
+			idx.BucketKeys = nil
+			idx.CreatedAt = nil
+			idx.ErasePending = nil
+		} else if idx.Mappings == nil {
+			idx.Mappings = make(map[string]string)
+		}
+		idx.lastLoadedInfo = nil
+		idx.hasLoadedDisk = true
+		return nil
+	}
+
 	data, err := fileutil.ReadFile(idx.FilePath)
 	if fileutil.IsNotExist(err) {
 		// No index yet
-		if idx.Mappings == nil {
+		if idx.lastLoadedInfo != nil {
+			idx.Mappings = make(map[string]string)
+			idx.BucketKeys = nil
+			idx.CreatedAt = nil
+			idx.ErasePending = nil
+		} else if idx.Mappings == nil {
 			idx.Mappings = make(map[string]string)
 		}
+		idx.lastLoadedInfo = nil
+		idx.hasLoadedDisk = true
 		return nil
 	}
 	if err != nil {
@@ -557,7 +660,10 @@ func (idx *IDIndex) LoadLocked() error {
 	// Pending fills locator gaps for cross-process RYW (ADR-CAS-PENDING). Never let a
 	// stale pending hash shadow a different durable mapping — that yields get→not-found
 	// while the CAS blob for the durable hash still exists.
-	pendingCache := GetCASPendingVisibilityCache(projectRootFromCASIndexPath(idx.FilePath))
+	var pendingCache PendingVisibilityCache
+	if GetCASPendingVisibilityCache != nil {
+		pendingCache = GetCASPendingVisibilityCache(projectRootFromCASIndexPath(idx.FilePath))
+	}
 	if pendingCache != nil {
 		for _, pendingEntry := range pendingCache.SnapshotPending() {
 			if pendingEntry.Kind != "" && idx.Kind != pendingEntry.Kind {
@@ -588,6 +694,11 @@ func (idx *IDIndex) LoadLocked() error {
 	}
 	if idx.Kind == emptyValue {
 		idx.Kind = loaded.Kind
+	}
+
+	if statErr == nil {
+		idx.lastLoadedInfo = preInfo
+		idx.hasLoadedDisk = true
 	}
 
 	return nil

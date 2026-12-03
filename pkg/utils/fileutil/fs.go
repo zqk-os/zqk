@@ -338,6 +338,11 @@ func Stat(path string) (FileInfo, error) {
 	return fi, err
 }
 
+// SameFile reports whether fi1 and fi2 describe the same file.
+func SameFile(fi1, fi2 FileInfo) bool {
+	return os.SameFile(fi1, fi2)
+}
+
 func ReadFile(path string) ([]byte, error) {
 	if path == "" {
 		return os.ReadFile("")
