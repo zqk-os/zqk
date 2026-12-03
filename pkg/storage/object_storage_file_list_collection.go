@@ -162,16 +162,29 @@ func (f *FileObjectStorage) collectFilePathsWithStrategy(ctx context.Context, ki
 		eventLogger = logging.NewEventLogger(ctx)
 	}
 
-	// Use global cache provider if registered and no time range filter
+	// Use global cache provider if registered and no time range filter.
+	// Guard against cross-project contamination: only use cached paths that belong
+	// under this storage's kindDir (globalCacheProvider is a process-wide singleton
+	// and may be anchored to a different projectRoot in multi-project or test runs).
 	if timeRange == nil && globalCacheProvider != nil {
 		cachedPaths := globalCacheProvider.GetFilePathsForKind(kind)
 		if len(cachedPaths) > 0 {
-			StorageLog(eventLogger.Logger()).Debug("list_collection_using_objectidcache").
-				String("kind", kind).
-				Int("count", len(cachedPaths)).
-				Log()
-			filePaths = append(filePaths, cachedPaths...)
-			return filePaths, nil
+			cleanKindDir := filepath.Clean(kindDir)
+			kindDirPrefix := cleanKindDir + string(fileutil.PathSeparator)
+			scopedPaths := make([]string, 0, len(cachedPaths))
+			for _, p := range cachedPaths {
+				if strings.HasPrefix(filepath.Clean(p), kindDirPrefix) {
+					scopedPaths = append(scopedPaths, p)
+				}
+			}
+			if len(scopedPaths) > 0 {
+				StorageLog(eventLogger.Logger()).Debug("list_collection_using_objectidcache").
+					String("kind", kind).
+					Int("count", len(scopedPaths)).
+					Log()
+				filePaths = append(filePaths, scopedPaths...)
+				return filePaths, nil
+			}
 		}
 	}
 
