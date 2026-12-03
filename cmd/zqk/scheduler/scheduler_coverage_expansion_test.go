@@ -4273,7 +4273,7 @@ func TestTestFailuresConvergence_AgentPromptOutput(t *testing.T) {
 	sessData := map[string]any{
 		objects.FieldKeyID:            "CVS-TEST-CONV-01",
 		objects.FieldKeyKind:          "convergence_session",
-		objects.FieldKeySchemaVersion: "convergence_session_v1",
+		objects.FieldKeySchemaVersion: "2.0.0",
 		objects.FieldKeyStatus:        "active",
 		objects.FieldKeyCreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		objects.FieldKeyCreatedBy:     "system",
@@ -4354,18 +4354,18 @@ func TestSubmitJob_ExistingJobUpdateAndCollision(t *testing.T) {
 	require.NoError(t, submitJob(cliCtx, cmd, []string{"echo", "updated"}))
 	assert.Contains(t, buf.String(), "Reusing existing job")
 
-	// 3. Collision on reusable/recurrent job
+	// 3. Collision on reusable job
 	reusableCmd := NewSubmitCmd()
 	cli.SetContext(reusableCmd, cliCtx)
 	var buf2 bytes.Buffer
 	reusableCmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf2))
 	reusableID := "SCH-TEST-REUSABLE-01"
 	_ = reusableCmd.Flags().Set("id", reusableID)
-	_ = reusableCmd.Flags().Set("execution-mode", "recurrent")
-	require.NoError(t, submitJob(cliCtx, reusableCmd, []string{"echo", "recurrent-initial"}))
+	_ = reusableCmd.Flags().Set("execution-mode", "reusable")
+	require.NoError(t, submitJob(cliCtx, reusableCmd, []string{"echo", "reusable-initial"}))
 
 	// Second submission of the same reusable job ID -> should error with collision
-	err := submitJob(cliCtx, reusableCmd, []string{"echo", "recurrent-second"})
+	err := submitJob(cliCtx, reusableCmd, []string{"echo", "reusable-second"})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "already exists")
 }

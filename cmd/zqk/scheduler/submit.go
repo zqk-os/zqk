@@ -104,7 +104,7 @@ func ensureSubmitFlags(cmd *cobra.Command) {
 		f.String("id", "", "Job ID (default: auto-generated)")
 	}
 	if f.Lookup("execution-mode") == nil {
-		f.String("execution-mode", submitExecutionModeOneTime, "Execution mode (one_time, recurrent)")
+		f.String("execution-mode", submitExecutionModeOneTime, "Execution mode (one_time, reusable)")
 	}
 }
 

@@ -784,7 +784,7 @@ func TestConvergenceNestVeneer_ExecutionWorkflows(t *testing.T) {
 		objects.FieldKeyID:                "CVS-EXISTING-CHILD",
 		objects.FieldKeyKind:              objects.KindConvergenceSession,
 		objects.FieldKeyStatus:            "active",
-		objects.FieldKeyCurrentPhase:      "c2_execute",
+		objects.FieldKeyCurrentPhase:      "c2_triage",
 		objects.FieldKeyOutcomeCharacter:  "expected",
 		objects.FieldKeyHypothesis:        "Child hypothesis",
 		objects.FieldKeyDesiredEndState:   "Child desired end state",
