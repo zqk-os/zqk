@@ -555,7 +555,7 @@ func TestLogicalOrAndOperators(t *testing.T) {
 			objects.FieldKeyTitle:                  "Metric Beta",
 			objects.FieldKeyCreatedAt:              now.Format(time.RFC3339),
 			objects.FieldKeyStatus:                 objects.ObjectStatusCompleted,
-			objects.FieldKeyMetricType:             "custom",
+			objects.FieldKeyMetricType:             "system",
 			objects.FieldKeySchemaVersion:          objects.DefaultSchemaVersion,
 			objects.FieldKeyAggregationWindowStart: now.Format(time.RFC3339),
 			objects.FieldKeyAggregationWindowEnd:   now.Format(time.RFC3339),
@@ -585,13 +585,13 @@ func TestLogicalOrAndOperators(t *testing.T) {
 		qb := NewQueryBuilder(objects.KindAuditAggregationMetric).
 			OrFilter(
 				map[string]any{objects.FieldKeyTitle: "Metric Alpha"},
-				map[string]any{objects.FieldKeyMetricType: "custom"},
+				map[string]any{objects.FieldKeyID: "AAM-LOGICAL-002"},
 			)
 		res, err := store.List(ctx, secCtx, &pkgctx.StorageContext{}, qb.Build())
 		if err != nil {
 			t.Fatalf("List with OrFilter failed: %v", err)
 		}
-		// Should match AAM-LOGICAL-001 (title: Metric Alpha) and AAM-LOGICAL-002 (metric_type: custom)
+		// Should match AAM-LOGICAL-001 (title: Metric Alpha) and AAM-LOGICAL-002 (id: AAM-LOGICAL-002)
 		if len(res.Objects) != 2 {
 			t.Errorf("Expected 2 objects matching $or, got %d", len(res.Objects))
 		}
