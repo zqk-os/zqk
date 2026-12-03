@@ -196,3 +196,103 @@ func TestAcceleratedObjectCount_IntegrationAndConformance(t *testing.T) {
 		t.Fatalf("Expected at least 1 progress callback during filtered count, got %d", calls)
 	}
 }
+
+// TestCountMatchesList_AcrossNamespaces verifies that Count() and List() apply
+// the exact same namespace_id filter across criteria and other kinds even when
+// objects span zqk:kernel, zqk:project_mgmt, and foreign namespaces.
+func TestCountMatchesList_AcrossNamespaces(t *testing.T) {
+	testRoot := filepath.Join(t.TempDir(), "test-scenarios", "count-list-namespace-parity")
+	storage.MustEnsureProcessSpecsLayout(t, testRoot)
+
+	store, err := storage.NewFileObjectStorageForTest(testRoot)
+	if err != nil {
+		t.Fatalf("NewFileObjectStorageForTest: %v", err)
+	}
+	defer func() { _ = store.Shutdown(context.Background()) }()
+	t.Cleanup(func() {
+		if err := storage.RunProjectTestTeardown(storage.TempProjectTeardown(testRoot, store)); err != nil {
+			t.Logf("teardown: %v", err)
+		}
+	})
+
+	ctx := pkgctx.NewSystemContext()
+	secCtx := &pkgctx.SecurityContext{AccountID: "ACC-SYSTEM"}
+	storageCtx := pkgctx.NewStorageContext()
+
+	nsObjects := []struct {
+		id string
+		ns string
+	}{
+		{id: "CRIT-PARITY-001", ns: validation.DefaultNamespaceKernel},
+		{id: "CRIT-PARITY-002", ns: validation.DefaultNamespaceProjectMgmt},
+		{id: "CRIT-PARITY-003", ns: validation.DefaultNamespaceProjectMgmt},
+		{id: "CRIT-PARITY-004", ns: "zqk:foreign"},
+	}
+	for _, item := range nsObjects {
+		obj := map[string]any{
+			objects.FieldKeyID:            item.id,
+			objects.FieldKeyKind:          objects.KindCriteria,
+			objects.FieldKeyTitle:         "Criteria " + item.id,
+			objects.FieldKeyStatus:        "awaiting_verification",
+			"category":                    "acceptance",
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			objects.FieldKeyNamespaceID:   item.ns,
+		}
+		storage.CreateCASVisible(t, store, ctx, secCtx, obj, "awaiting_verification")
+	}
+
+	cases := []struct {
+		name    string
+		filters map[string]any
+		want    int
+	}{
+		{
+			name:    "default local namespaces ($in kernel + project_mgmt)",
+			filters: map[string]any{objects.FieldKeyNamespaceID: map[string]any{"$in": []string{validation.DefaultNamespaceKernel, validation.DefaultNamespaceProjectMgmt}}},
+			want:    3,
+		},
+		{
+			name:    "explicit zqk:kernel only",
+			filters: map[string]any{objects.FieldKeyNamespaceID: validation.DefaultNamespaceKernel},
+			want:    1,
+		},
+		{
+			name:    "explicit zqk:project_mgmt only",
+			filters: map[string]any{objects.FieldKeyNamespaceID: validation.DefaultNamespaceProjectMgmt},
+			want:    2,
+		},
+		{
+			name:    "explicit zqk:foreign only",
+			filters: map[string]any{objects.FieldKeyNamespaceID: "zqk:foreign"},
+			want:    1,
+		},
+		{
+			name:    "federated (no namespace filter)",
+			filters: nil,
+			want:    4,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lf := storage.ListFilter{
+				Kind:    objects.KindCriteria,
+				Filters: tc.filters,
+			}
+			gotCount, err := store.Count(ctx, secCtx, lf)
+			if err != nil {
+				t.Fatalf("Count failed: %v", err)
+			}
+			gotList, err := store.List(ctx, secCtx, storageCtx, lf)
+			if err != nil {
+				t.Fatalf("List failed: %v", err)
+			}
+			if gotCount != tc.want {
+				t.Fatalf("Count: got %d, want %d", gotCount, tc.want)
+			}
+			if len(gotList.Objects) != gotCount {
+				t.Fatalf("Count (%d) != len(List) (%d)", gotCount, len(gotList.Objects))
+			}
+		})
+	}
+}
