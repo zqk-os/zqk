@@ -127,18 +127,17 @@ ZQK offers two paths for Polyglot projects (Go, Python, TypeScript, Rust):
 Installs `zqk` and links `zgrep` (`zqk grep`) into your PATH. Drop it directly into Cursor, Claude Code, Cline, or Aider to stop context-window blowouts:
 
 ```sh
-# Token-budgeted search via zqk grep / zgrep (default 500 tokens, sub-15ms)
-zgrep "HandleRequest" --max-tokens 500 -f json
+# Token-budgeted search via zqk grep (compact grouped output, default token budget)
+zqk grep "HandleRequest" --max-tokens 2000 -f compact
 
 # Go AST structural search
-zgrep --ast --kind struct MemoryStore
+zqk grep --ast --kind struct MemoryStore
 ```
 
 Add this to `.cursorrules`, `CLAUDE.md`, or `.clinerules`:
 ```markdown
-- NEVER run raw recursive grep or find.
-- ALWAYS use `zgrep <query> --max-tokens 500 -f json`.
-- For Go syntax: `zgrep --ast --kind struct|func <name>`.
+- Prefer `zqk grep <query> --max-tokens 2000 -f compact` for multi-file codebase search.
+- For Go syntax: `zqk grep --ast --kind struct|func <name>`.
 ```
 
 Full agent configuration reference: [Go Fast Agent Code Search Guide](docs/guides/GO_FAST_AGENT_CODE_SEARCH.md).

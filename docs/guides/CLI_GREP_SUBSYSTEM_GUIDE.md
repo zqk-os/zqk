@@ -7,7 +7,7 @@ The ZQK Code Search Subsystem (`cmd/zqk/grep`, aliased as `zgrep`) provides an u
 In conventional AI coding harnesses, code search routinely relies on external binary forks (e.g. `ripgrep`, `grep`, `find`) or unconstrained shell dumps that flood LLM context windows with tens of thousands of unbudgeted tokens. This introduces brittle environment dependencies, unbounded token burn, and catastrophic context compaction.
 
 The ZQK Code Search Subsystem eliminates these failure modes through four foundational pillars:
-1. **Zero External Binaries**: 100% pure-Go native in-process search executing with sub-15ms latency across multi-thousand file repositories.
+1. **Zero External Binaries**: 100% pure-Go native in-process search with persistent trigram indexing across multi-thousand file repositories.
 2. **Trigram Inverted Indexing**: Persistent on-disk index cache (`.zqk/cache/search_trigram.idx`) enabling candidate pruning and instant query response.
 3. **Go AST Structural Semantics**: Native syntax-tree inspection targeting Go declarations—structs, interfaces, functions, and receiver methods—avoiding false positives from strings, comments, or documentation.
 4. **Token-Budgeted AI Agent Output**: Built-in context budgeting via `--max-tokens`, returning structured JSON or YAML payloads with truncation metadata to protect autonomous agent token limits.
@@ -88,7 +88,7 @@ ZQK implements its search engine natively in Go:
 
 ## 2. Trigram Inverted Index Cache (`.zqk/cache/search_trigram.idx`)
 
-To achieve sub-15ms search latencies on repeated invocations:
+To keep warm search lookups fast on repeated invocations:
 - When a search runs with `--use-index=true` (the default), the engine evaluates 3-gram occurrences across indexed files.
 - The index maps 3-byte character sequences to candidate file lists, enabling instantaneous file candidate pruning before inspecting file contents.
 - The cache is automatically persisted at `.zqk/cache/search_trigram.idx`.
@@ -202,4 +202,4 @@ The ZQK Knowledge Kernel enforces strict test-driven development (TDD) and verif
 ## Autonomous Agent Integration (`AGENTS.md`)
 
 When autonomous AI agent swarms operate inside a ZQK repository, they are bound by the Universal Agent Directives:
-> **Token Conservation Rule**: Autonomous agents MUST prefer `zqk grep` (alias `zgrep`) over raw shell `grep` or `find`. `zqk grep` provides sub-15ms trigram indexing, Go AST structural queries (`--ast --kind`, `--ast --recv`), and strict token budgeting (`--max-tokens 2000 -f json`). Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.
+> **Token Conservation Rule**: Agents should prefer `zqk grep` over raw shell `grep` or `find` for multi-file codebase searches. `zqk grep` provides persistent trigram indexing, Go AST structural queries (`--ast --kind`, `--ast --recv`), compact grouped output, and strict token budgeting (`--max-tokens 2000 -f compact`). Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.

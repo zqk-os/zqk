@@ -72,7 +72,7 @@ ZQK is built to interface seamlessly with any AI agent via the Model Context Pro
 ## 🔍 Token-Budgeted Code Search (`zqk grep` / `zgrep`)
 
 Autonomous coding agents must conserve context tokens. **Never execute raw recursive shell `grep` or `find`.**
-Use `zqk grep` (alias `zgrep`) for sub-15ms trigram indexing and Go AST structural parsing:
+Use `zqk grep` (alias `zgrep`) for in-tree trigram indexing, compact grouped output (`-f compact`), and Go AST structural parsing:
 
 ```bash
 # Token-budgeted search (stops context blowup; JSON output for agents)
