@@ -85,10 +85,12 @@ func (e *Engine) RunSelfBench(ctx context.Context, opts SearchOptions) (BenchRep
 	report.ZgrepBytes = len(zgrepPayload)
 	report.ZgrepEstimatedTokens = estimateTokensFromBytes(report.ZgrepBytes)
 
-	if report.BaselineEstimatedTokens > 0 && report.BaselineEstimatedTokens > report.ZgrepEstimatedTokens {
+	if report.BaselineEstimatedTokens > 0 {
 		saved := report.BaselineEstimatedTokens - report.ZgrepEstimatedTokens
 		report.TokenReductionPct = float64(saved) * 100.0 / float64(report.BaselineEstimatedTokens)
-		report.EstimatedCostSavedPer100TurnsUS = (float64(saved) * benchTurnsBasis / 1_000_000.0) * benchInputCostPerMillionUSD
+		if saved > 0 {
+			report.EstimatedCostSavedPer100TurnsUS = (float64(saved) * benchTurnsBasis / 1_000_000.0) * benchInputCostPerMillionUSD
+		}
 	}
 	return report, nil
 }
