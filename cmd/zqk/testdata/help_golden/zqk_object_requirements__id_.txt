@@ -1,0 +1,42 @@
+Evaluates all unmet preconditions, schema required fields, composed integrity
+guards,
+
+and transition rules for moving an object to a target lifecycle status (or the
+
+pseudo-status shovel-ready) in a single call.
+
+
+
+Returns every missing requirement with field metadata, accepted reference
+prefixes,
+
+minimum lengths, and actionable fix commands instead of stopping at the first
+error.
+
+When --to is omitted, defaults to the next natural promotion status.
+
+  Inspect requirements for the next natural promotion status
+  zqk object requirements BLI-001
+  Inspect all guards required to move a backlog item to planned (JSON)
+  zqk object requirements BLI-001 --to planned -f json
+  Inspect all shovel-ready guards for a backlog item
+  zqk object requirements BLI-001 --to shovel-ready -f json
+  Inspect guards to activate a workstream
+  zqk object requirements WS-001 --to active -f json
+
+Usage:
+  zqk object requirements <id> [flags]
+
+Flags:
+      --columns string                       Override column widths for table output (format: field:width)
+  -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
+      --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
+  -o, --output string                        Write output to file
+  -q, --quiet[=true|false]                   Suppress non-essential output
+      --timeout duration                     Timeout for command execution (0 = auto-calculate)
+      --to string                            Target lifecycle status (e.g. planned, active, in_progress, validated, complete) or pseudo-status shovel-ready
+  -v, --verbose[=true|false]                 Verbose output
+
+Global Flags:
+      --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running
+      --internal[=true|false]         Elevated access mode for built-in and internal kinds (requires Enterprise license or zqk-admin)

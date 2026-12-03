@@ -34,41 +34,42 @@ Aliases:
   object, objects
 
 Core Verbs:
-  count       Count objects by kind
-  create      Create a new object
-  delete      Delete one or more objects by ID
-  demote      Demote one or more objects to a lower lifecycle status
-  fields      List object kinds or explore fields (use object <kind> fields for a specific kind)
-  get         Get an object by ID
-  inspect     Interactive terminal object inspector and semantic projection viewer
-  list        List objects of a specific kind
-  move        Move an object to a different directory/kind
-  park        Park one or more objects along an intentional lifecycle exit
-  promote     Promote one or more objects to the highest valid lifecycle status they satisfy
-  rename      Rename an object (change its ID)
-  template    Generate a blank template for creating an object
-  update      Update an existing object
+  count        Count objects by kind
+  create       Create a new object
+  delete       Delete one or more objects by ID
+  demote       Demote one or more objects to a lower lifecycle status
+  fields       List object kinds or explore fields (use object <kind> fields for a specific kind)
+  get          Get an object by ID
+  inspect      Interactive terminal object inspector and semantic projection viewer
+  list         List objects of a specific kind
+  move         Move an object to a different directory/kind
+  park         Park one or more objects along an intentional lifecycle exit
+  promote      Promote one or more objects to the highest valid lifecycle status they satisfy
+  rename       Rename an object (change its ID)
+  requirements Inspect all unmet lifecycle, schema, and readiness guards for a target status
+  template     Generate a blank template for creating an object
+  update       Update an existing object
 
 Relationship Traversal:
-  neighbors   Find immediate neighbors of an object (depth=1)
-  path        Find a path between two objects via reference relationships
-  ref         Manage object reference relationships (*_ref and *_refs)
-  related     Find objects related to an object via reference fields
+  neighbors    Find immediate neighbors of an object (depth=1)
+  path         Find a path between two objects via reference relationships
+  ref          Manage object reference relationships (*_ref and *_refs)
+  related      Find objects related to an object via reference fields
 
 Batch / Import-Export:
-  export      Export objects to YAML or JSON
-  import      Import objects from YAML or JSON file
+  export       Export objects to YAML or JSON
+  import       Import objects from YAML or JSON file
 
 Shortcut Groups (not schema kinds):
-  draft       Object draft-plane operations (enumerate / sweep / promote)
-  evoman      Evolution management operations
-  pplan       Priority plan operations (current)
-  spec        Spec operations (list and manage object specifications)
-  splan       Strategic plan operations
-  wstrans     Workstream transition operations
+  draft        Object draft-plane operations (enumerate / sweep / promote)
+  evoman       Evolution management operations
+  pplan        Priority plan operations (current)
+  spec         Spec operations (list and manage object specifications)
+  splan        Strategic plan operations
+  wstrans      Workstream transition operations
 
 Schema Kinds (use list/count <kind>; prefer fields --list-kinds for scrapes):
-  <kind>      Operations for a specific object kind (use object <kind> …)
+  <kind>       Operations for a specific object kind (use object <kind> …)
 
 Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running
