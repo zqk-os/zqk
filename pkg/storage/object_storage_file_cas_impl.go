@@ -61,17 +61,21 @@ func (f *FileObjectStorage) getContentAddressableStorage(kind string) (*filecas.
 	// Get write queue for this project root (from factory or global singleton)
 	writeQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(f.projectRoot)
 	if writeQueue != caspkg.GetGlobalListingIndexWriteQueue() {
-		// Dedicated queue (e.g. from per-project-root factory); set its context
+		// Dedicated queue (e.g. from per-project-root factory): bind storage once before
+		// projectRoot so the initial project_root_set callback sees a non-nil storageProvider
+		// and multiple FileObjectStorage instances for the same root do not ping-pong SetStorage.
+		if writeQueue.GetStorage() == nil {
+			writeQueue.SetStorage(f)
+		}
 		writeQueue.SetProjectRoot(f.projectRoot)
-		writeQueue.SetStorage(f)
 	} else {
 		// Global queue: only set if not already set for a different project root
 		existingWriteProjectRoot := writeQueue.GetProjectRoot()
 		existingWriteStorage := writeQueue.GetStorage()
-		if existingWriteStorage == nil || existingWriteProjectRoot == f.projectRoot {
-			writeQueue.SetProjectRoot(f.projectRoot)
+		if existingWriteStorage == nil {
 			writeQueue.SetStorage(f)
-		} else {
+			writeQueue.SetProjectRoot(f.projectRoot)
+		} else if existingWriteProjectRoot != f.projectRoot {
 			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 			msg := "Skipping SetProjectRoot/SetStorage on global CAS index write queue - different project root already set"
 			if IsTestOrTempProjectRoot(f.projectRoot) {
