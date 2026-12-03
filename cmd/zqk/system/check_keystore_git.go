@@ -15,11 +15,13 @@ import (
 )
 
 const (
-	keystoreSubdirName           = "keystore"
-	keystoreTrackedSecurityObjID = "KEYSTORE-GIT-TRACKED-SECURITY"
-	keystoreGitCheckTimeout      = 2 * time.Second
-	keystoreAuditorPrivFileName  = "auditor.priv"
-	keystoreGitDirEntryName      = ".git"
+	keystoreSubdirName            = "keystore"
+	keystoreTrackedSecurityObjID  = "KEYSTORE-GIT-TRACKED-SECURITY"
+	keystoreHookGuardMissingObjID = "KEYSTORE-HOOK-GUARD-MISSING"
+	keystoreGitCheckTimeout       = 2 * time.Second
+	keystoreAuditorPrivFileName   = "auditor.priv"
+	keystoreGitDirEntryName       = ".git"
+	categorySecurity              = "security"
 )
 
 // hasGitAncestor reports whether projectRoot or any parent directory contains a .git entry
@@ -127,7 +129,70 @@ func checkTrackedKeystoreSecurity(projectRoot string) []CheckResult {
 	}
 }
 
-// appendTrackedKeystoreResults appends Layer-0 security violations when keystore files are tracked in git.
+// checkPreCommitKeystoreGuard inspects existing git pre-commit hook files in
+// projectRoot and emits a defense-in-depth warning if any installed/template
+// pre-commit hook lacks .zqk/keystore/ private key leak guard coverage (#1421).
+// Non-git directories and repos without pre-commit hooks return nil cleanly.
+func checkPreCommitKeystoreGuard(projectRoot string) []CheckResult {
+	if !hasGitAncestor(projectRoot) {
+		return nil
+	}
+
+	candidates := []string{
+		filepath.Join("tools", "git-hooks", preCommitHookName),
+		filepath.Join(keystoreGitDirEntryName, "hooks", preCommitHookName),
+	}
+
+	var missing []string
+	var firstMissingPath string
+	for _, rel := range candidates {
+		absPath := filepath.Join(projectRoot, rel)
+		content, err := fileutil.ReadFile(absPath)
+		if err != nil {
+			continue
+		}
+		if !hasKeystoreLeakGuard(content) {
+			missing = append(missing, filepath.ToSlash(rel))
+			if firstMissingPath == emptyValue {
+				firstMissingPath = absPath
+			}
+		}
+	}
+
+	if len(missing) == 0 {
+		return nil
+	}
+
+	syncCmd := paths.CLIInvocation("system sync-git-hooks")
+	keystoreRel := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, keystoreSubdirName))
+	msg := fmt.Sprintf(
+		"SECURITY WARNING: Pre-commit hook(s) [%s] lack unconditional %s/ private key leak guard coverage. "+
+			"Run `%s` to refresh managed git hooks with the built-in keystore leak guard.",
+		strings.Join(missing, ", "),
+		keystoreRel,
+		syncCmd,
+	)
+
+	return []CheckResult{
+		{
+			ObjectID:   keystoreHookGuardMissingObjID,
+			ObjectKind: "system",
+			FilePath:   firstMissingPath,
+			Issues: []Issue{
+				{
+					Tier:        2,
+					Category:    categorySecurity,
+					Message:     msg,
+					AutoFixable: false,
+					FixCommand:  syncCmd,
+				},
+			},
+		},
+	}
+}
+
+// appendTrackedKeystoreResults appends Layer-0 security violations when keystore files are tracked in git
+// and defense-in-depth warnings when existing pre-commit hooks lack keystore leak guard coverage.
 func appendTrackedKeystoreResults(cmd *cobra.Command, projectRoot string, results []CheckResult) []CheckResult {
 	if projectRoot == emptyValue {
 		return results
@@ -139,9 +204,11 @@ func appendTrackedKeystoreResults(cmd *cobra.Command, projectRoot string, result
 			return results
 		}
 	}
-	keystoreResults := checkTrackedKeystoreSecurity(projectRoot)
-	if len(keystoreResults) == 0 {
-		return results
+	if keystoreResults := checkTrackedKeystoreSecurity(projectRoot); len(keystoreResults) > 0 {
+		results = append(results, keystoreResults...)
 	}
-	return append(results, keystoreResults...)
+	if hookGuardResults := checkPreCommitKeystoreGuard(projectRoot); len(hookGuardResults) > 0 {
+		results = append(results, hookGuardResults...)
+	}
+	return results
 }

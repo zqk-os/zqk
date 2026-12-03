@@ -43,6 +43,14 @@ flags:
     type: "string"
     default: ""
     description: "Turn a previously disabled hook back on"
+  - name: "from-builtin"
+    type: "bool"
+    default: false
+    description: "Refresh managed hook templates from the built-in zqk templates before syncing"
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Overwrite custom or hand-edited hook templates with the built-in zqk templates"
 
 help:
   examples:
