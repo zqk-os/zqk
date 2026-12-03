@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,5 +82,59 @@ func TestResolveMCPDaemonBinPathPrefersStableOverTip(t *testing.T) {
 	bin := resolveMCPDaemonBinPath(tempRoot)
 	if bin != stablePath {
 		t.Fatalf("stable preference: got %q want %q", bin, stablePath)
+	}
+}
+
+// TestEnsureDoesNotMutateGlobalIDEConfigs verifies that `zqk mcp ensure` only
+// refreshes project-local MCP configs and never writes user-global IDE configs (#1339).
+func TestEnsureDoesNotMutateGlobalIDEConfigs(t *testing.T) {
+	projectRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	// Minimal .zqk directory so project root resolution succeeds.
+	if err := fileutil.EnsureDir(filepath.Join(projectRoot, paths.ProjectDataDir)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed global IDE configs with sentinel content.
+	sentinel := `{"mcpServers":{"other":{"command":"keep-me"}}}`
+	globalFiles := []string{
+		filepath.Join(fakeHome, ".cursor", "mcp.json"),
+		filepath.Join(fakeHome, ".claude.json"),
+		filepath.Join(fakeHome, ".gemini", "antigravity", "mcp_config.json"),
+	}
+	for _, gf := range globalFiles {
+		if err := fileutil.EnsureDir(filepath.Dir(gf)); err != nil {
+			t.Fatal(err)
+		}
+		if err := fileutil.WriteStandardFile(gf, []byte(sentinel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Start a dummy TCP listener so `mcp ensure` sees the daemon port as already listening
+	// immediately after running AutoInstallProjectOnly.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	cmd := NewEnsureCmd()
+	cmd.SetArgs([]string{"--tcp", ln.Addr().String()})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("mcp ensure failed: %v", err)
+	}
+
+	for _, gf := range globalFiles {
+		got, readErr := fileutil.ReadFile(gf)
+		if readErr != nil {
+			t.Fatalf("read global config %s: %v", gf, readErr)
+		}
+		if string(got) != sentinel {
+			t.Fatalf("mcp ensure mutated global IDE config %s:\ngot:  %s\nwant: %s", gf, string(got), sentinel)
+		}
 	}
 }

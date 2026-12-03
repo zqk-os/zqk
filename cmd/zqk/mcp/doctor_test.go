@@ -2,11 +2,14 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -21,10 +24,71 @@ func TestDoctorCmd_MetadataAndFlags(t *testing.T) {
 	cmd := NewDoctorCmd()
 	require.NotNil(t, cmd)
 	assert.Equal(t, "doctor", cmd.Use)
-	for _, flag := range []string{"host", "format", "probes", "timeout", "side-effects"} {
+	for _, flag := range []string{"host", "format", "probes", "probe-timeout", "side-effects"} {
 		assert.NotNil(t, cmd.Flags().Lookup(flag), "missing flag --%s", flag)
 	}
+	assert.Nil(t, cmd.LocalFlags().Lookup("timeout"), "doctor must not define local --timeout that shadows global --timeout")
 	assert.NotNil(t, cmd.Flags().ShorthandLookup("f"), "missing shorthand -f")
+}
+
+func TestDoctorCmd_ProbeTimeoutDoesNotCollideWithGlobalTimeout(t *testing.T) {
+	root := &cobra.Command{Use: "zqk"}
+	root.PersistentFlags().Duration("timeout", 0, "Global command timeout")
+	doc := NewDoctorCmd()
+	root.AddCommand(doc)
+
+	require.NoError(t, doc.ParseFlags([]string{"--timeout", "2m", "--probe-timeout", "5s", "--probes", "30"}))
+
+	globalVal, err := doc.Flags().GetDuration("timeout")
+	require.NoError(t, err)
+	assert.Equal(t, 2*time.Minute, globalVal)
+
+	probeVal, err := doc.Flags().GetDuration("probe-timeout")
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Second, probeVal)
+}
+
+func TestResolveDoctorContext_DetachesShortAutoDeadlineForProbes30(t *testing.T) {
+	root := &cobra.Command{Use: "zqk"}
+	root.PersistentFlags().Duration("timeout", 0, "Global command timeout")
+	doc := NewDoctorCmd()
+	root.AddCommand(doc)
+
+	opts := mcppkg.DoctorOptions{
+		Probes:       30,
+		ProbesSet:    true,
+		ProbeTimeout: 15 * time.Second,
+	}
+
+	t.Run("detaches_short_auto_timeout_when_global_timeout_unset", func(t *testing.T) {
+		shortParent, shortCancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer shortCancel()
+		doc.SetContext(shortParent)
+
+		ctx, cancel := resolveDoctorContext(doc, opts)
+		defer cancel()
+
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		remaining := time.Until(deadline)
+		// 30 * 15s + 30s = 480s; must be well above the 12s auto-timeout.
+		assert.Greater(t, remaining, 450*time.Second)
+	})
+
+	t.Run("honors_explicit_global_timeout", func(t *testing.T) {
+		require.NoError(t, doc.ParseFlags([]string{"--timeout", "10s"}))
+		explicitParent, explicitCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer explicitCancel()
+		doc.SetContext(explicitParent)
+
+		ctx, cancel := resolveDoctorContext(doc, opts)
+		defer cancel()
+
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		parentDeadline, _ := explicitParent.Deadline()
+		assert.Equal(t, parentDeadline, deadline)
+	})
 }
 
 func TestDoctorCmd_JSONOutputClean(t *testing.T) {

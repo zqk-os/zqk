@@ -1,10 +1,15 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -14,6 +19,8 @@ import (
 	mcppkg "github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
+
+const doctorBudgetBuffer = 30 * time.Second
 
 // NewDoctorCmd creates the `mcp doctor` diagnostic command (#1342).
 func NewDoctorCmd() *cobra.Command {
@@ -27,7 +34,7 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	var flags clipkg.FlagBag
 	host := strings.TrimSpace(flags.String(cmd, "host"))
 	probes := flags.Int(cmd, "probes")
-	timeout := flags.Duration(cmd, "timeout")
+	probeTimeout := flags.Duration(cmd, "probe-timeout")
 	sideEffects := flags.Bool(cmd, "side-effects")
 	format, err := parseMCPReportFormat(cmd, &flags)
 	if err != nil {
@@ -59,12 +66,15 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		Host:          host,
 		Probes:        probes,
 		ProbesSet:     cmd.Flags().Changed("probes"),
-		ProbeTimeout:  timeout,
+		ProbeTimeout:  probeTimeout,
 		SideEffects:   sideEffects,
 		SideEffectCmd: sideEffectCmd,
 	}
 
-	report, err := mcppkg.RunDoctor(cmd.Context(), opts)
+	doctorCtx, cancel := resolveDoctorContext(cmd, opts)
+	defer cancel()
+
+	report, err := mcppkg.RunDoctor(doctorCtx, opts)
 	if err != nil {
 		return err
 	}
@@ -99,6 +109,56 @@ func parseMCPReportFormat(cmd *cobra.Command, flags *clipkg.FlagBag) (string, er
 		return "", errfmt.Errorf("unsupported --format %q (expected table or json)", format)
 	}
 	return format, nil
+}
+
+func doctorOverallBudget(opts mcppkg.DoctorOptions) time.Duration {
+	if opts.SideEffects {
+		seTimeout := opts.SideEffectTimeout
+		if seTimeout <= 0 {
+			seTimeout = mcppkg.DefaultDoctorSideEffectTimeout
+		}
+		return seTimeout + doctorBudgetBuffer
+	}
+	probeCount := opts.Probes
+	if !opts.ProbesSet && probeCount == 0 {
+		probeCount = mcppkg.DefaultDoctorProbes
+	}
+	probeTimeout := opts.ProbeTimeout
+	if probeTimeout <= 0 {
+		probeTimeout = mcppkg.DefaultDoctorProbeTimeout
+	}
+	if probeCount <= 0 {
+		return doctorBudgetBuffer
+	}
+	return time.Duration(probeCount)*probeTimeout + doctorBudgetBuffer
+}
+
+// resolveDoctorContext ensures `mcp doctor` is not prematurely cut off by the
+// CLI's auto-calculated command deadline (~12s) when running multi-probe checks
+// (e.g. `--probes 30`), while still honoring an explicit global `--timeout`
+// flag and OS interrupt signals (#1342).
+func resolveDoctorContext(cmd *cobra.Command, opts mcppkg.DoctorOptions) (context.Context, context.CancelFunc) {
+	parent := cmd.Context()
+	if parent == nil {
+		parent = context.Background()
+	}
+	if f := cmd.Flag("timeout"); f != nil && f.Changed {
+		return parent, func() {}
+	}
+
+	budget := doctorOverallBudget(opts)
+	if deadline, hasDeadline := parent.Deadline(); !hasDeadline {
+		return context.WithTimeout(parent, budget)
+	} else if time.Until(deadline) >= budget {
+		return parent, func() {}
+	}
+
+	sigCtx, sigCancel := signal.NotifyContext(context.WithoutCancel(parent), os.Interrupt, syscall.SIGTERM)
+	ctx, timeoutCancel := context.WithTimeout(sigCtx, budget)
+	return ctx, func() {
+		timeoutCancel()
+		sigCancel()
+	}
 }
 
 func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) {
@@ -143,6 +203,8 @@ func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) {
 			if p.OK {
 				_, _ = fmt.Fprintf(out, "  [PASS] probe #%d: %dms, tools=%d, schema=%dB (~%d tokens) (%s %s)\n",
 					p.ProbeIndex, p.DurationMS, p.ToolCount, p.SchemaBytes, p.EstimatedTokens, p.ServerName, p.ServerVersion)
+			} else if p.Skipped {
+				_, _ = fmt.Fprintf(out, "  [SKIP] probe #%d: %s\n", p.ProbeIndex, p.Error)
 			} else {
 				_, _ = fmt.Fprintf(out, "  [FAIL] probe #%d: %dms, error=%s\n",
 					p.ProbeIndex, p.DurationMS, p.Error)

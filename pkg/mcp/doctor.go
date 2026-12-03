@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -69,6 +70,7 @@ type DoctorCheck struct {
 type DoctorProbeResult struct {
 	ProbeIndex      int    `json:"probe_index"`
 	OK              bool   `json:"ok"`
+	Skipped         bool   `json:"skipped,omitempty"`
 	DurationMS      int64  `json:"duration_ms"`
 	ToolCount       int    `json:"tool_count"`
 	SchemaBytes     int    `json:"schema_bytes"`
@@ -441,9 +443,28 @@ func (b *lockedDoctorBuffer) String() string {
 	return b.buf.String()
 }
 
+func parentCancelProbeError(parentErr error, skipped bool) string {
+	if errors.Is(parentErr, context.DeadlineExceeded) {
+		if skipped {
+			return "skipped: parent deadline exceeded"
+		}
+		return "parent deadline exceeded during probe"
+	}
+	if skipped {
+		return "skipped: parent context canceled"
+	}
+	return "parent context canceled during probe"
+}
+
 func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clientName string, cfg mcpServerConfig, timeout time.Duration) DoctorProbeResult {
 	start := time.Now()
 	res := DoctorProbeResult{ProbeIndex: probeIdx}
+
+	if parentErr := ctx.Err(); parentErr != nil {
+		res.Skipped = true
+		res.Error = parentCancelProbeError(parentErr, true)
+		return res
+	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -476,7 +497,12 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
-		res.Error = fmt.Sprintf("spawn failed: %v", err)
+		if parentErr := ctx.Err(); parentErr != nil {
+			res.Skipped = true
+			res.Error = parentCancelProbeError(parentErr, true)
+		} else {
+			res.Error = fmt.Sprintf("spawn failed: %v", err)
+		}
 		res.DurationMS = time.Since(start).Milliseconds()
 		return res
 	}
@@ -609,14 +635,24 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 
 	select {
 	case <-probeCtx.Done():
-		res.Error = fmt.Sprintf("probe timed out after %s", timeout)
+		if parentErr := ctx.Err(); parentErr != nil {
+			res.Error = parentCancelProbeError(parentErr, false)
+		} else {
+			res.Error = fmt.Sprintf("probe timed out after %s", timeout)
+		}
 	case rr := <-doneCh:
 		if rr.err != nil {
-			errMsg := rr.err.Error()
-			if se := strings.TrimSpace(stderrBuf.String()); se != "" {
-				errMsg += " (stderr: " + truncateDoctorLine(se, 200) + ")"
+			if parentErr := ctx.Err(); parentErr != nil {
+				res.Error = parentCancelProbeError(parentErr, false)
+			} else if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+				res.Error = fmt.Sprintf("probe timed out after %s", timeout)
+			} else {
+				errMsg := rr.err.Error()
+				if se := strings.TrimSpace(stderrBuf.String()); se != "" {
+					errMsg += " (stderr: " + truncateDoctorLine(se, 200) + ")"
+				}
+				res.Error = errMsg
 			}
-			res.Error = errMsg
 		} else {
 			res.OK = true
 			res.ToolCount = rr.toolCount

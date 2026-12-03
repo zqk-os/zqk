@@ -22,7 +22,7 @@ flags:
     type: "int"
     default: 3
     description: "Number of pipelined stdio handshake probes to run (0 to skip)"
-  - name: "timeout"
+  - name: "probe-timeout"
     type: "duration"
     default: "15s"
     description: "Per-probe timeout for stdio handshake"
