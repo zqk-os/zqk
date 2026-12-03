@@ -210,7 +210,7 @@ See [First-Run Object Tutorial](./FIRST_RUN_OBJECT_TUTORIAL.md) for full relatio
 
 ## In-Process Code Search (`zqk grep`)
 
-Use `zqk grep` (alias `zgrep`) instead of external `grep` or `find`. It runs sub-15ms in-process searches using persistent trigram indexing and Go AST parsing, preventing token blowup in AI agent context windows:
+Use `zqk grep` (alias `zgrep`) instead of external `grep` or `find`. It runs in-process searches using persistent trigram indexing, compact grouped output (`-f compact`), and Go AST parsing to prevent token blowup in AI agent context windows:
 
 ```bash
 zqk grep "MyStruct" pkg/                       # Trigram indexed search

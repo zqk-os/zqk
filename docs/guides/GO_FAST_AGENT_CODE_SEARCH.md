@@ -1,7 +1,7 @@
 # Go Fast: Token-Budgeted Agent Code Search with zqk grep
 
 > **Drop-in code search for Cursor, Claude Code, Cline, and Aider.**  
-> Built into the single ZQK binary with sub-15ms trigram indexing, Go AST structural parsing, and strict token limits.
+> Built into the single ZQK binary with in-tree trigram indexing, Go AST structural parsing, compact grouped output, and strict token limits.
 
 ---
 
@@ -29,9 +29,9 @@ When autonomous coding agents search a repository, they routinely fall back on s
 
 Rather than relying on unparsed text dumps, `zqk grep` treats your codebase as structured data:
 
-* **Token-Bounded Output (`--max-tokens 500 -f json`):** Returns compact, structured JSON containing file paths, line ranges, and matched symbols. The output never exceeds the configured token budget.
+* **Token-Bounded Compact Output (`--max-tokens 2000 -f compact`):** Groups matches by file (`path\n  line:text`) with no per-match JSON envelope overhead, staying within the configured token budget (use `-f json` when machine-parsed JSON is needed).
 * **Go AST Structural Queries (`--ast`):** Finds exact definitions (structs, interfaces, function declarations, and method receivers) directly via AST parsing, eliminating string false positives.
-* **Sub-15ms Trigram Indexing:** Pre-builds an in-tree trigram cache for fast multi-file lookups.
+* **In-Tree Trigram Indexing:** Pre-builds an in-tree trigram cache for fast multi-file candidate filtering.
 * **Single Zero-Dependency Binary:** Everything is compiled directly into the single `zqk` binary (which happens to be under 70MB), requiring no external databases, Python runtimes, or background vector servers.
 
 ---
@@ -75,25 +75,24 @@ Add the relevant snippet below to your project's agent configuration file. Your 
 
 ```markdown
 ## Code Search Discipline (Token Conservation)
-- NEVER run raw recursive grep, egrep, or find across the repository.
-- ALWAYS use zgrep with token limits and JSON output:
-    zgrep "<pattern>" --max-tokens 500 -f json
+- Prefer `zqk grep` with token limits and compact grouped output:
+    zqk grep "<pattern>" --max-tokens 2000 -f compact
 - For Go code, query structural AST symbols instead of strings:
-    zgrep --ast --kind struct "<StructName>"
-    zgrep --ast --kind func "<FunctionName>"
-    zgrep --ast --recv "<ReceiverType>"
+    zqk grep --ast --kind struct "<StructName>"
+    zqk grep --ast --kind func "<FunctionName>"
+    zqk grep --ast --recv "<ReceiverType>"
 - Pre-index the repository on first run:
-    zgrep --reindex
+    zqk grep --reindex
 ```
 
 ### B. Claude Code (`CLAUDE.md`)
 
 ```markdown
 ## Code Search Rules
-- When searching code, use zgrep instead of raw grep or find:
-  - Quick symbol lookup: zgrep <pattern> --max-tokens 500 -f json
-  - AST structural search: zgrep --ast --kind struct|func|interface <symbol>
-  - Method search on receiver: zgrep --ast --recv <Type>
+- Prefer `zqk grep` for multi-file codebase search:
+  - Quick symbol lookup: zqk grep <pattern> --max-tokens 2000 -f compact
+  - AST structural search: zqk grep --ast --kind struct|func|interface <symbol>
+  - Method search on receiver: zqk grep --ast --recv <Type>
 - Always respect the --max-tokens flag to prevent context window blowouts.
 ```
 
@@ -101,34 +100,33 @@ Add the relevant snippet below to your project's agent configuration file. Your 
 
 ```markdown
 ## Tooling & Search Guidelines
-- DO NOT execute recursive grep commands that flood context.
-- Use zgrep for all file and code searches:
-  - zgrep "<query>" -p src/ --max-tokens 500 -f json
+- Prefer `zqk grep` for multi-file and AST code searches:
+  - zqk grep "<query>" -p src/ --max-tokens 2000 -f compact
 - For structural definitions:
-  - zgrep --ast --kind struct <query>
+  - zqk grep --ast --kind struct <query>
 ```
 
 ### D. Aider (`.aider.conf.yml` or system prompt)
 
 In `.aider.conf.yml`:
 ```yaml
-lint-cmd: "zgrep --reindex"
+lint-cmd: "zqk grep --reindex"
 ```
 
 In your custom instruction prompt:
 ```text
-When searching for references or declarations, use `zgrep <symbol> --max-tokens 500 -f json` or `zgrep --ast --kind struct <symbol>`.
+When searching for references or declarations, use `zqk grep <symbol> --max-tokens 2000 -f compact` or `zqk grep --ast --kind struct <symbol>`.
 ```
 
 ---
 
 ## 6. Command Reference & Examples
 
-### 1. Token-Budgeted JSON Query (Recommended for Agents)
+### 1. Token-Budgeted Compact Query (Recommended for Agents)
 ```bash
-zgrep "HandleMessage" --max-tokens 500 -f json
+zqk grep "HandleMessage" --max-tokens 2000 -f compact
 ```
-Returns structured symbol coordinates capped strictly at 500 tokens.
+Returns file-grouped matches (`path\n  line:text`) capped at 2000 estimated tokens (use `-f json` when machine-parsed JSON is required).
 
 ### 2. AST Struct Declaration Search
 ```bash
