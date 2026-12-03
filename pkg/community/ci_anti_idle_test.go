@@ -63,10 +63,11 @@ func TestCIAntiIdle_OperationalDynamicProof(t *testing.T) {
 		"CI workflow must contain a stage status notification / reporting step")
 	assert.Contains(t, ciStr, "if: always()", "Stage status step must trigger on both success and failure (if: always())")
 
-	// Dynamic Proof 2: agent onboarding payload contains anti-idle flywheel instructions
+	// Dynamic Proof 2: generated user-project onboarding payload uses human-in-the-loop operator control (#1308, #1363)
 	payloadStr := readRepoFile(t, repoRoot, "pkg", "agentonboard", "payload.go")
-	assert.Contains(t, payloadStr, "Anti-Idleness Protocol", "pkg/agentonboard/payload.go must codify Anti-Idleness Protocol")
-	assert.Contains(t, payloadStr, "Zero Polling Timers", "pkg/agentonboard/payload.go must codify Zero Polling Timers")
+	assert.Contains(t, payloadStr, "Operator Control & Permissions", "pkg/agentonboard/payload.go must codify human-in-the-loop Operator Control & Permissions")
+	assert.NotContains(t, payloadStr, "NEVER yield control", "pkg/agentonboard/payload.go must not emit anti-operator NEVER yield directives into user projects")
+	assert.NotContains(t, payloadStr, "do NOT ask the user", "pkg/agentonboard/payload.go must not emit do NOT ask the user directives into user projects")
 }
 
 // TestCIAntiIdle_NegativeAdversarialBoundary validates that malformed configurations

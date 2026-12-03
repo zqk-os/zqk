@@ -33,7 +33,7 @@ func TestWorkspaceProjection_FunctionalAcceptance(t *testing.T) {
 		t.Errorf("expected status success, got %s", res.Status)
 	}
 
-	// Verify universal AGENTS.md was created and contains anti-idleness protocol
+	// Verify universal AGENTS.md was created and contains unified human-in-the-loop protocol (#1363)
 	agentsMd := filepath.Join(tmpDir, ".agents", "AGENTS.md")
 	if !fileutil.Exists(agentsMd) {
 		agentsMd = filepath.Join(tmpDir, "AGENTS.md")
@@ -49,8 +49,10 @@ func TestWorkspaceProjection_FunctionalAcceptance(t *testing.T) {
 
 	requiredDirectives := []string{
 		"ZQK Agent Boot Protocol",
-		"Continuous Autonomous Loop Discipline",
-		"NEVER yield control or go idle",
+		"Operator Control & Permissions",
+		"Session Discovery",
+		"Kernel Object Authoring",
+		"-generated: sha256=",
 	}
 
 	for _, d := range requiredDirectives {
@@ -59,11 +61,14 @@ func TestWorkspaceProjection_FunctionalAcceptance(t *testing.T) {
 		}
 	}
 
-	// Verify no internal studio paths leaked into projected agent files
+	// Verify no internal studio paths or anti-operator directives leaked into projected agent files (#1363)
 	forbiddenTokens := []string{
 		"zqk-restore-clone",
 		"pkg/mesh",
 		"cmd/zqk-admin",
+		"do NOT ask the user",
+		"NEVER yield control",
+		"Anti-Idleness Protocol",
 	}
 
 	for _, tok := range forbiddenTokens {
