@@ -84,7 +84,7 @@ func runStatus(cmd *cobra.Command, verbose bool) error {
 	}
 	switch format {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
-		if err := cli.FormatOutput(cmd, statusData); err != nil {
+		if err := cli.FormatOutputAs(cmd, format, statusData); err != nil {
 			logging.Fluent(logger).Error("status format output", err).Log()
 			return cli.Guard(cmd).Err(err).Return()
 		}
