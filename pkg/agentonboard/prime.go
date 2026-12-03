@@ -46,11 +46,22 @@ func DefaultAgentHooksJSON() string {
 `, exe, exe, exe, exe, exe, exe, exe, exe)
 }
 
-// DefaultClaudeCodeSettingsJSON returns Claude Code native .claude/settings.json hooks (#1309).
+// DefaultClaudeCodeSettingsJSON returns Claude Code native .claude/settings.json hooks (#1309, #1340).
 func DefaultClaudeCodeSettingsJSON() string {
 	exe := brand.ExecutableName()
 	return fmt.Sprintf(`{
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x ./bin/%s ]; then exec ./bin/%s agent hook session-start --vendor claude_code; else exec %s agent hook session-start --vendor claude_code; fi",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Agent",
@@ -61,11 +72,21 @@ func DefaultClaudeCodeSettingsJSON() string {
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-edit --vendor claude_code; else exec %s agent hook pre-edit --vendor claude_code; fi",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }
 }
-`, exe, exe, exe)
+`, exe, exe, exe, exe, exe, exe, exe, exe, exe)
 }
 
 func hasVendorID(vendors []Vendor, id VendorID) bool {
@@ -171,6 +192,19 @@ func jsonDeepEqual(a, b any) bool {
 	return bytes.Equal(ab, bb)
 }
 
+func defaultClaudeCodeSessionStartEntry() map[string]any {
+	exe := brand.ExecutableName()
+	return map[string]any{
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": fmt.Sprintf("if [ -x ./bin/%s ]; then exec ./bin/%s agent hook session-start --vendor claude_code; else exec %s agent hook session-start --vendor claude_code; fi", exe, exe, exe),
+				"timeout": float64(10),
+			},
+		},
+	}
+}
+
 func defaultClaudeCodePreToolUseEntry() map[string]any {
 	exe := brand.ExecutableName()
 	return map[string]any{
@@ -185,7 +219,21 @@ func defaultClaudeCodePreToolUseEntry() map[string]any {
 	}
 }
 
-func isManagedPreSubagentHookEntry(entry any) bool {
+func defaultClaudeCodePreEditEntry() map[string]any {
+	exe := brand.ExecutableName()
+	return map[string]any{
+		"matcher": "Edit|Write|MultiEdit|NotebookEdit",
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": fmt.Sprintf("if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-edit --vendor claude_code; else exec %s agent hook pre-edit --vendor claude_code; fi", exe, exe, exe),
+				"timeout": float64(10),
+			},
+		},
+	}
+}
+
+func isManagedClaudeHookEntry(entry any, commandNeedle string) bool {
 	entryMap, ok := entry.(map[string]any)
 	if !ok {
 		return false
@@ -199,11 +247,29 @@ func isManagedPreSubagentHookEntry(entry any) bool {
 		if !ok {
 			continue
 		}
-		if cmd, ok := hMap["command"].(string); ok && strings.Contains(cmd, "agent hook pre-subagent") {
+		if cmd, ok := hMap["command"].(string); ok && strings.Contains(cmd, commandNeedle) {
 			return true
 		}
 	}
 	return false
+}
+
+func upsertManagedClaudeHookEntry(entries []any, canonical map[string]any, commandNeedle string) ([]any, bool) {
+	foundIdx := -1
+	for i, entry := range entries {
+		if isManagedClaudeHookEntry(entry, commandNeedle) {
+			foundIdx = i
+			break
+		}
+	}
+	if foundIdx >= 0 {
+		if !jsonDeepEqual(entries[foundIdx], canonical) {
+			entries[foundIdx] = canonical
+			return entries, true
+		}
+		return entries, false
+	}
+	return append(entries, canonical), true
 }
 
 func unmarshalJSONObject(data []byte) (map[string]any, error) {
@@ -250,29 +316,27 @@ func mergeClaudeCodeSettingsJSON(existing []byte) ([]byte, bool, error) {
 		if !ok || hooksMap == nil {
 			hooksMap = map[string]any{}
 		}
-		preToolUse, _ := hooksMap["PreToolUse"].([]any)
-
-		canonical := defaultClaudeCodePreToolUseEntry()
-		foundIdx := -1
-		for i, entry := range preToolUse {
-			if isManagedPreSubagentHookEntry(entry) {
-				foundIdx = i
-				break
-			}
-		}
 
 		changed := false
-		if foundIdx >= 0 {
-			if !jsonDeepEqual(preToolUse[foundIdx], canonical) {
-				preToolUse[foundIdx] = canonical
-				changed = true
-			}
-		} else {
-			preToolUse = append(preToolUse, canonical)
+
+		sessionStart, _ := hooksMap["SessionStart"].([]any)
+		sessionStart, sessionChanged := upsertManagedClaudeHookEntry(sessionStart, defaultClaudeCodeSessionStartEntry(), "agent hook session-start")
+		if sessionChanged {
 			changed = true
 		}
+		hooksMap["SessionStart"] = sessionStart
 
+		preToolUse, _ := hooksMap["PreToolUse"].([]any)
+		preToolUse, preSubagentChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreToolUseEntry(), "agent hook pre-subagent")
+		if preSubagentChanged {
+			changed = true
+		}
+		preToolUse, preEditChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreEditEntry(), "agent hook pre-edit")
+		if preEditChanged {
+			changed = true
+		}
 		hooksMap["PreToolUse"] = preToolUse
+
 		root["hooks"] = hooksMap
 		return changed, nil
 	})

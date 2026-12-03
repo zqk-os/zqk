@@ -4,16 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestPreSubagentHook_EnrichesSubagentPrompt(t *testing.T) {
@@ -333,6 +338,236 @@ func TestPreSubagentHook_ClaudeCode_NoOpExitsEmpty(t *testing.T) {
 			err := runPreSubagentHookWithDeps(context.Background(), secCtx, sp, root, "claude_code", bytes.NewReader([]byte(tc.input)), &out)
 			require.NoError(t, err)
 			assert.Empty(t, out.String(), "claude_code no-op must exit 0 with empty stdout")
+		})
+	}
+}
+
+func TestAgentHookCmd_RegistersSessionStartAndPreEdit(t *testing.T) {
+	parent := NewAgentHookCmd()
+	names := make(map[string]bool)
+	for _, sub := range parent.Commands() {
+		names[sub.Name()] = true
+	}
+	assert.True(t, names["session-start"], "expected session-start subcommand registered under agent hook")
+	assert.True(t, names["pre-edit"], "expected pre-edit subcommand registered under agent hook")
+	assert.True(t, names["pre-subagent"], "expected pre-subagent subcommand registered under agent hook")
+}
+
+func TestSessionStartHook_ClaudeCode_FactualBrief(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_session_start",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "PRI-SESS-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Wave 3 Claude Hooks",
+		objects.FieldKeyDescription:   "Session start and pre-edit hook support",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-SESS-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Build session-start hook",
+		objects.FieldKeyDescription:   "Factual startup brief",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-SESS-002",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Build pre-edit hook",
+		objects.FieldKeyDescription:   "CAS write guard",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+
+	// Write cached system-check.json under .zqk/logs/
+	logsDir := filepath.Join(root, paths.ProjectDataDir, paths.LogsDir)
+	require.NoError(t, fileutil.EnsureDir(logsDir))
+	sysCheckJSON := `{"summary":{"total_objects":25,"blocking_issues":0,"warnings":2,"pending_autofix_batches":0}}`
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(logsDir, sessionCheckCacheLogFile), []byte(sysCheckJSON)))
+
+	// Seed a draft-plane item awaiting review (sharded layout: <draftRoot>/<kind>/<shard>/<id>.yaml)
+	draftDir := filepath.Join(storage.ObjectDraftPlaneRoot(root), objects.KindGoal, "g-")
+	require.NoError(t, fileutil.EnsureDir(draftDir))
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(draftDir, "G-DRAFT-001.yaml"), []byte("id: G-DRAFT-001\nkind: goal\n")))
+
+	var out bytes.Buffer
+	start := time.Now()
+	err := runSessionStartHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader([]byte(`{"session_id":"s1","cwd":"`+strings.ReplaceAll(root, `\`, `\\`)+`"}`)), &out)
+	elapsed := time.Since(start)
+
+	require.NoError(t, err)
+	assert.Less(t, elapsed, 2*time.Second, "session-start hook must complete in under 2 seconds")
+
+	brief := out.String()
+	require.NotEmpty(t, brief)
+
+	lines := strings.Split(strings.TrimRight(brief, "\n"), "\n")
+	assert.LessOrEqual(t, len(lines), 8, "session-start brief must be <= 8 lines, got %d:\n%s", len(lines), brief)
+	assert.GreaterOrEqual(t, len(lines), 4, "session-start brief should include plan/backlog/health lines:\n%s", brief)
+
+	assert.Contains(t, brief, "PRI-SESS-001")
+	assert.Contains(t, brief, "Wave 3 Claude Hooks")
+	assert.Contains(t, brief, "Backlog: 2 total")
+	assert.Contains(t, brief, "in_progress=1")
+	assert.Contains(t, brief, "planned=1")
+	assert.Contains(t, brief, "Health (cached): ok (objects=25, blocking=0, warnings=2)")
+	assert.Contains(t, brief, "Draft plane: 1 item(s) awaiting review")
+
+	// Strict constraint (#1337): zero autonomy / anti-idle / self-continuation mandates.
+	lower := strings.ToLower(brief)
+	for _, forbidden := range []string{
+		"never yield",
+		"anti-idle",
+		"autonomous loop",
+		"self-continuation",
+		"do not stop",
+		"must not stop",
+		"continue autonomously",
+		"keep going",
+	} {
+		assert.NotContains(t, lower, forbidden, "session-start brief must not contain anti-idle mandate %q", forbidden)
+	}
+}
+
+func TestSessionStartHook_FailsOpenOnMissingStorage(t *testing.T) {
+	var out bytes.Buffer
+	err := runSessionStartHookWithDeps(context.Background(), nil, nil, "/nonexistent/uninitialized/workspace", "claude_code", bytes.NewReader(nil), &out)
+	require.NoError(t, err)
+	assert.Empty(t, out.String(), "session-start must fail open with empty stdout when storage is unavailable")
+}
+
+func TestPreEditHook_ClaudeCode_DeniesProcessCAS(t *testing.T) {
+	root := t.TempDir()
+	processDir := filepath.Join(root, paths.ProjectDataDir, paths.ProcessSubdir)
+	require.NoError(t, fileutil.EnsureDir(processDir))
+
+	exe := brand.ExecutableName()
+	expectedReason := "Direct edits under " + paths.ProcessDir + "/ are prohibited; use '" + exe + " object update' or '" + exe + " new <kind>' instead."
+
+	cases := []struct {
+		name      string
+		toolName  string
+		toolInput map[string]any
+	}{
+		{
+			name:     "relative backlog_item yaml via Edit",
+			toolName: "Edit",
+			toolInput: map[string]any{
+				"file_path": filepath.ToSlash(filepath.Join(paths.ProcessDir, "backlog_item", "x.yaml")),
+			},
+		},
+		{
+			name:     "absolute goal yaml via Write",
+			toolName: "Write",
+			toolInput: map[string]any{
+				"file_path": filepath.Join(root, paths.ProjectDataDir, paths.ProcessSubdir, "goal", "y.yaml"),
+			},
+		},
+		{
+			name:     "process dir itself via Edit",
+			toolName: "Edit",
+			toolInput: map[string]any{
+				"path": paths.ProcessDir,
+			},
+		},
+		{
+			name:     "MultiEdit nested edits targeting process dir",
+			toolName: "MultiEdit",
+			toolInput: map[string]any{
+				"edits": []any{
+					map[string]any{"file_path": "pkg/foo.go"},
+					map[string]any{"file_path": filepath.ToSlash(filepath.Join(paths.ProcessDir, "requirement", "req.yaml"))},
+				},
+			},
+		},
+		{
+			name:     "NotebookEdit targeting process dir",
+			toolName: "NotebookEdit",
+			toolInput: map[string]any{
+				"notebook_path": filepath.Join(root, paths.ProjectDataDir, paths.ProcessSubdir, "notes.ipynb"),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := json.Marshal(claudeCodeHookInput{
+				SessionID:     "sess-pre-edit",
+				HookEventName: "PreToolUse",
+				ToolName:      tc.toolName,
+				ToolInput:     tc.toolInput,
+				Cwd:           root,
+			})
+			require.NoError(t, err)
+
+			var out bytes.Buffer
+			err = runPreEditHookWithDeps(root, "claude_code", bytes.NewReader(payload), &out)
+			require.NoError(t, err)
+
+			var resp map[string]any
+			require.NoError(t, json.Unmarshal(out.Bytes(), &resp), "raw output: %s", out.String())
+			assert.Len(t, resp, 1, "must emit ONLY hookSpecificOutput")
+
+			hso, ok := resp["hookSpecificOutput"].(map[string]any)
+			require.True(t, ok, "expected hookSpecificOutput object")
+			assert.Equal(t, "PreToolUse", hso["hookEventName"])
+			assert.Equal(t, "deny", hso["permissionDecision"])
+			assert.Equal(t, expectedReason, hso["permissionDecisionReason"])
+		})
+	}
+}
+
+func TestPreEditHook_ClaudeCode_AllowsNormalFilesSilently(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, fileutil.EnsureDir(filepath.Join(root, paths.ProjectDataDir, paths.ProcessSubdir)))
+
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "relative go file",
+			input: `{"tool_name":"Edit","tool_input":{"file_path":"pkg/foo.go"},"cwd":"` + strings.ReplaceAll(root, `\`, `\\`) + `"}`,
+		},
+		{
+			name:  "absolute go file",
+			input: `{"tool_name":"Write","tool_input":{"file_path":"` + strings.ReplaceAll(filepath.Join(root, "pkg", "foo.go"), `\`, `\\`) + `"},"cwd":"` + strings.ReplaceAll(root, `\`, `\\`) + `"}`,
+		},
+		{
+			name:  "logs file under project data dir",
+			input: `{"tool_name":"Write","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.LogsDir, "x.log")) + `"},"cwd":"` + strings.ReplaceAll(root, `\`, `\\`) + `"}`,
+		},
+		{
+			name:  "sibling prefix process_other dir",
+			input: `{"tool_name":"Edit","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "process_other", "x.yaml")) + `"},"cwd":"` + strings.ReplaceAll(root, `\`, `\\`) + `"}`,
+		},
+		{
+			name:  "non-edit tool",
+			input: `{"tool_name":"Read","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(paths.ProcessDir, "goal", "y.yaml")) + `"},"cwd":"` + strings.ReplaceAll(root, `\`, `\\`) + `"}`,
+		},
+		{
+			name:  "empty input",
+			input: "",
+		},
+		{
+			name:  "invalid json",
+			input: "{corrupt",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := runPreEditHookWithDeps(root, "claude_code", bytes.NewReader([]byte(tc.input)), &out)
+			require.NoError(t, err)
+			assert.Empty(t, out.String(), "allowed/non-edit/invalid calls must produce empty stdout")
 		})
 	}
 }

@@ -88,15 +88,31 @@ func TestWriteVendorConfigs_ClaudeSettingsJSONMerge(t *testing.T) {
 			t.Fatalf("%s: env clobbered: %v", label, envMap)
 		}
 		hooksMap, _ := parsed["hooks"].(map[string]any)
+		sessionList, _ := hooksMap["SessionStart"].([]any)
+		if len(sessionList) != 1 {
+			t.Fatalf("%s: expected exactly 1 SessionStart entry, got %d: %s", label, len(sessionList), string(raw))
+		}
+		if !strings.Contains(string(raw), "agent hook session-start --vendor claude_code") {
+			t.Fatalf("%s: managed session-start hook missing", label)
+		}
 		preList, _ := hooksMap["PreToolUse"].([]any)
-		if len(preList) != 2 {
-			t.Fatalf("%s: expected exactly 2 PreToolUse entries (custom + managed), got %d: %s", label, len(preList), string(raw))
+		if len(preList) != 3 {
+			t.Fatalf("%s: expected exactly 3 PreToolUse entries (custom + pre-subagent + pre-edit), got %d: %s", label, len(preList), string(raw))
 		}
 		if !strings.Contains(string(raw), "echo custom-bash-hook") {
 			t.Fatalf("%s: custom PreToolUse hook lost", label)
 		}
 		if !strings.Contains(string(raw), "agent hook pre-subagent --vendor claude_code") {
 			t.Fatalf("%s: managed pre-subagent hook missing", label)
+		}
+		if !strings.Contains(string(raw), "agent hook pre-edit --vendor claude_code") {
+			t.Fatalf("%s: managed pre-edit hook missing", label)
+		}
+		if !strings.Contains(string(raw), `"Edit|Write|MultiEdit|NotebookEdit"`) {
+			t.Fatalf("%s: pre-edit matcher missing", label)
+		}
+		if strings.Contains(string(raw), "agent hook continuation") || strings.Contains(string(raw), "agent hook stop") {
+			t.Fatalf("%s: continuation/stop anti-halt hook must NEVER be registered in .claude/settings.json: %s", label, string(raw))
 		}
 	}
 
@@ -118,6 +134,45 @@ func TestWriteVendorConfigs_ClaudeSettingsJSONMerge(t *testing.T) {
 		t.Fatalf("WriteVendorConfigs(force=true) failed: %v", err)
 	}
 	verifyMerged("after --force")
+}
+
+func TestDefaultClaudeCodeSettingsJSON_FreshInitHooksAndNoContinuation(t *testing.T) {
+	t.Parallel()
+	raw := DefaultClaudeCodeSettingsJSON()
+
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		t.Fatalf("DefaultClaudeCodeSettingsJSON invalid json: %v\n%s", err, raw)
+	}
+	hooksMap, ok := parsed["hooks"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected hooks map in DefaultClaudeCodeSettingsJSON: %s", raw)
+	}
+	if _, hasStop := hooksMap["Stop"]; hasStop {
+		t.Fatalf("Stop hook must NOT be registered in DefaultClaudeCodeSettingsJSON: %s", raw)
+	}
+	if strings.Contains(raw, "agent hook continuation") || strings.Contains(raw, "agent hook stop") {
+		t.Fatalf("continuation/stop hook must NOT appear in DefaultClaudeCodeSettingsJSON: %s", raw)
+	}
+	sessionStart, _ := hooksMap["SessionStart"].([]any)
+	if len(sessionStart) != 1 {
+		t.Fatalf("expected 1 SessionStart entry, got %d: %s", len(sessionStart), raw)
+	}
+	preToolUse, _ := hooksMap["PreToolUse"].([]any)
+	if len(preToolUse) != 2 {
+		t.Fatalf("expected 2 PreToolUse entries (Agent + Edit|Write|MultiEdit|NotebookEdit), got %d: %s", len(preToolUse), raw)
+	}
+	for _, needle := range []string{
+		"agent hook session-start --vendor claude_code",
+		"agent hook pre-subagent --vendor claude_code",
+		"agent hook pre-edit --vendor claude_code",
+		`"matcher": "Agent"`,
+		`"matcher": "Edit|Write|MultiEdit|NotebookEdit"`,
+	} {
+		if !strings.Contains(raw, needle) {
+			t.Fatalf("expected %q in DefaultClaudeCodeSettingsJSON:\n%s", needle, raw)
+		}
+	}
 }
 
 func TestWriteVendorConfigs_AgentHooksJSONMergePreservesCustomKeys(t *testing.T) {
