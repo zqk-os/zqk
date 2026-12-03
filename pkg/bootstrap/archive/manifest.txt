@@ -52,7 +52,9 @@
 ./cli_specs/agent/hook/
 ./cli_specs/agent/hook/continuation_command.yaml
 ./cli_specs/agent/hook/pre_command_command.yaml
+./cli_specs/agent/hook/pre_edit_command.yaml
 ./cli_specs/agent/hook/pre_subagent_command.yaml
+./cli_specs/agent/hook/session_start_command.yaml
 ./cli_specs/agent/hook_command.yaml
 ./cli_specs/agent/install_seat_workers_command.yaml
 ./cli_specs/agent/new_command.yaml
@@ -60,6 +62,9 @@
 ./cli_specs/agent/prepare_context_command.yaml
 ./cli_specs/agent/recover_command.yaml
 ./cli_specs/agent/release_command.yaml
+./cli_specs/agent/roster/
+./cli_specs/agent/roster/export_command.yaml
+./cli_specs/agent/roster_command.yaml
 ./cli_specs/agent/scoreboard_command.yaml
 ./cli_specs/agent/seat_worker_command.yaml
 ./cli_specs/agent/status_command.yaml
@@ -237,6 +242,7 @@
 ./cli_specs/mcp/doctor_command.yaml
 ./cli_specs/mcp/ensure_command.yaml
 ./cli_specs/mcp/ide_adapter_command.yaml
+./cli_specs/mcp/prune_command.yaml
 ./cli_specs/mcp/supervise_command.yaml
 ./cli_specs/mcp/svc/
 ./cli_specs/mcp/svc/cursor_adapter_command.yaml

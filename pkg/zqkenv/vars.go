@@ -113,10 +113,12 @@ const _sfxMCPKeystoreKeyID = "MCP_KEYSTORE_KEY_ID"
 const _sfxMCPStdioToken = "MCP_STDIO_TOKEN"                //nolint:gosec
 const _sfxMCPExternalSecretKey = "MCP_EXTERNAL_SECRET_KEY" //nolint:gosec
 const _sfxMCPPermissions = "MCP_PERMISSIONS"
+const _sfxMCPProfile = "MCP_PROFILE"
 const _sfxMCPRoles = "MCP_ROLES"
 const _sfxMCPTimeout = "MCP_TIMEOUT"
 const _sfxMCPTrace = "MCP_TRACE"
 const _sfxMCPTraceFile = "MCP_TRACE_FILE"
+const _sfxManaged = "MANAGED"
 const _sfxURNBrand = "URN_BRAND"
 const _sfxSchedulerPackageConcurrencyMaxWait = "SCHEDULER_PACKAGE_CONCURRENCY_MAX_WAIT"
 const _sfxFileutilMetrics = "FILEUTIL_METRICS"
@@ -605,6 +607,12 @@ func MCPTrace() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPTrace)} }
 
 // MCPTraceFile returns the environment variable name for MCP_TRACE_FILE (brand-prefixed).
 func MCPTraceFile() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPTraceFile)} }
+
+// MCPProfile returns the environment variable name for MCP_PROFILE (brand-prefixed, e.g. ZQK_MCP_PROFILE).
+func MCPProfile() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPProfile)} }
+
+// Managed returns the environment variable name stamped on ZQK-managed MCP server entries (e.g. ZQK_MANAGED).
+func Managed() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxManaged)} }
 
 // ParentPID returns the environment variable name for PARENT_PID (brand-prefixed).
 func ParentPID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxParentPID)} }

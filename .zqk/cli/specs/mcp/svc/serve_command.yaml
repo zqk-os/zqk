@@ -23,6 +23,10 @@ flags:
     type: "string"
     default: ""
     description: "Path to CA certificate file for mutual TLS (mTLS) authentication"
+  - name: "profile"
+    type: "string"
+    default: ""
+    description: "MCP tool profile: minimal (default), kernel, or full"
 
 args:
   type: "no_args"

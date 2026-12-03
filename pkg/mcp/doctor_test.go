@@ -79,11 +79,16 @@ printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tool_a"},{"name":"to
 	require.NoError(t, err)
 	assert.True(t, rep.OK, "expected doctor to pass: %+v", rep)
 	assert.Equal(t, nodesovereignty.HostClaudeCode, rep.Host)
+	assert.Equal(t, 2, rep.ToolCount)
+	assert.Greater(t, rep.SchemaBytes, 0, "expected positive schema_bytes in doctor report")
+	assert.Equal(t, rep.SchemaBytes/4, rep.EstimatedTokens, "expected estimated_tokens = schema_bytes / 4")
 	assert.Len(t, rep.Probes, 3)
 	for i, p := range rep.Probes {
 		assert.Equal(t, i+1, p.ProbeIndex)
 		assert.True(t, p.OK, "probe %d failed: %s", p.ProbeIndex, p.Error)
 		assert.Equal(t, 2, p.ToolCount)
+		assert.Greater(t, p.SchemaBytes, 0)
+		assert.Equal(t, p.SchemaBytes/4, p.EstimatedTokens)
 		assert.Equal(t, "test-mcp", p.ServerName)
 	}
 }

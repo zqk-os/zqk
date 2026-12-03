@@ -840,6 +840,14 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 		}
 	}
 
+	// Apply MCP tool profile filtering (minimal, kernel, full) before optional explicit allowlist
+	beforeProfile := s.getToolCount()
+	s.applyEffectiveToolProfile()
+	afterProfile := s.getToolCount()
+	if afterProfile != beforeProfile {
+		s.traceLogf("[MCP_DEBUG] registerToolsAndResources: applied tool profile %q, %d -> %d tools", s.GetToolProfile(), beforeProfile, afterProfile)
+	}
+
 	// Apply tools allowlist if configured (trim to curated set for IDE/client limits)
 	if s.config != nil && len(s.config.MCPServer.Tools.Allowlist) > 0 {
 		beforeAllowlist := s.getToolCount()
@@ -900,6 +908,8 @@ func (s *Server) registerToolsOnly(secCtx *pkgctx.SecurityContext) {
 			}
 		}
 	}
+
+	s.applyEffectiveToolProfile()
 
 	if s.config != nil && len(s.config.MCPServer.Tools.Allowlist) > 0 {
 		s.ApplyToolsAllowlist(s.config.MCPServer.Tools.Allowlist)

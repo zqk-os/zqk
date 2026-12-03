@@ -26,18 +26,12 @@ func NewDoctorCmd() *cobra.Command {
 func runDoctor(cmd *cobra.Command, args []string) error {
 	var flags clipkg.FlagBag
 	host := strings.TrimSpace(flags.String(cmd, "host"))
-	format := strings.ToLower(strings.TrimSpace(flags.String(cmd, "format")))
 	probes := flags.Int(cmd, "probes")
 	timeout := flags.Duration(cmd, "timeout")
 	sideEffects := flags.Bool(cmd, "side-effects")
-	if err := flags.Err(); err != nil {
+	format, err := parseMCPReportFormat(cmd, &flags)
+	if err != nil {
 		return err
-	}
-	if format == "" {
-		format = "table"
-	}
-	if format != "table" && format != "human" && format != "json" {
-		return errfmt.Errorf("unsupported --format %q (expected table or json)", format)
 	}
 	if probes < 0 {
 		return errfmt.Errorf("--probes must be >= 0")
@@ -92,6 +86,21 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+func parseMCPReportFormat(cmd *cobra.Command, flags *clipkg.FlagBag) (string, error) {
+	raw := flags.String(cmd, "format")
+	if err := flags.Err(); err != nil {
+		return "", err
+	}
+	format := strings.ToLower(strings.TrimSpace(raw))
+	if format == "" {
+		return "table", nil
+	}
+	if format != "table" && format != "human" && format != "json" {
+		return "", errfmt.Errorf("unsupported --format %q (expected table or json)", format)
+	}
+	return format, nil
+}
+
 func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) {
 	statusText := "PASS"
 	if !r.OK {
@@ -100,6 +109,9 @@ func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) {
 	_, _ = fmt.Fprintf(out, "MCP Doctor [%s] host=%s root=%s\n", statusText, r.Host, r.ProjectRoot)
 	if r.ConfigPath != "" {
 		_, _ = fmt.Fprintf(out, "Config: %s (server=%s)\n", r.ConfigPath, r.ServerKey)
+	}
+	if r.ToolCount > 0 || r.SchemaBytes > 0 {
+		_, _ = fmt.Fprintf(out, "Tools: %d (schema_bytes=%d, estimated_tokens=~%d)\n", r.ToolCount, r.SchemaBytes, r.EstimatedTokens)
 	}
 
 	if r.SideEffects != nil {
@@ -129,8 +141,8 @@ func renderDoctorHuman(out io.Writer, r *mcppkg.DoctorReport) {
 		_, _ = fmt.Fprintln(out, "\nStdio Handshake Probes:")
 		for _, p := range r.Probes {
 			if p.OK {
-				_, _ = fmt.Fprintf(out, "  [PASS] probe #%d: %dms, tools=%d (%s %s)\n",
-					p.ProbeIndex, p.DurationMS, p.ToolCount, p.ServerName, p.ServerVersion)
+				_, _ = fmt.Fprintf(out, "  [PASS] probe #%d: %dms, tools=%d, schema=%dB (~%d tokens) (%s %s)\n",
+					p.ProbeIndex, p.DurationMS, p.ToolCount, p.SchemaBytes, p.EstimatedTokens, p.ServerName, p.ServerVersion)
 			} else {
 				_, _ = fmt.Fprintf(out, "  [FAIL] probe #%d: %dms, error=%s\n",
 					p.ProbeIndex, p.DurationMS, p.Error)

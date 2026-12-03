@@ -67,13 +67,15 @@ type DoctorCheck struct {
 
 // DoctorProbeResult captures one pipelined stdio MCP handshake probe.
 type DoctorProbeResult struct {
-	ProbeIndex    int    `json:"probe_index"`
-	OK            bool   `json:"ok"`
-	DurationMS    int64  `json:"duration_ms"`
-	ToolCount     int    `json:"tool_count"`
-	ServerName    string `json:"server_name,omitempty"`
-	ServerVersion string `json:"server_version,omitempty"`
-	Error         string `json:"error,omitempty"`
+	ProbeIndex      int    `json:"probe_index"`
+	OK              bool   `json:"ok"`
+	DurationMS      int64  `json:"duration_ms"`
+	ToolCount       int    `json:"tool_count"`
+	SchemaBytes     int    `json:"schema_bytes"`
+	EstimatedTokens int    `json:"estimated_tokens"`
+	ServerName      string `json:"server_name,omitempty"`
+	ServerVersion   string `json:"server_version,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 // DoctorPinEntry describes one discovered MCP config pin during cross-root audit.
@@ -112,16 +114,19 @@ type DoctorSideEffectsReport struct {
 
 // DoctorReport is the full structured output of mcp doctor.
 type DoctorReport struct {
-	OK             bool                     `json:"ok"`
-	Host           string                   `json:"host"`
-	ProjectRoot    string                   `json:"project_root"`
-	ConfigPath     string                   `json:"config_path,omitempty"`
-	ServerKey      string                   `json:"server_key,omitempty"`
-	Checks         []DoctorCheck            `json:"checks,omitempty"`
-	Probes         []DoctorProbeResult      `json:"probes,omitempty"`
-	CrossRootAudit DoctorCrossRootAudit     `json:"cross_root_audit"`
-	Sovereignty    nodesovereignty.Report   `json:"sovereignty"`
-	SideEffects    *DoctorSideEffectsReport `json:"side_effects,omitempty"`
+	OK              bool                     `json:"ok"`
+	Host            string                   `json:"host"`
+	ProjectRoot     string                   `json:"project_root"`
+	ConfigPath      string                   `json:"config_path,omitempty"`
+	ServerKey       string                   `json:"server_key,omitempty"`
+	ToolCount       int                      `json:"tool_count,omitempty"`
+	SchemaBytes     int                      `json:"schema_bytes,omitempty"`
+	EstimatedTokens int                      `json:"estimated_tokens,omitempty"`
+	Checks          []DoctorCheck            `json:"checks,omitempty"`
+	Probes          []DoctorProbeResult      `json:"probes,omitempty"`
+	CrossRootAudit  DoctorCrossRootAudit     `json:"cross_root_audit"`
+	Sovereignty     nodesovereignty.Report   `json:"sovereignty"`
+	SideEffects     *DoctorSideEffectsReport `json:"side_effects,omitempty"`
 }
 
 // RunDoctor executes host-faithful MCP diagnostics for the given project root.
@@ -194,6 +199,10 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) (*DoctorReport, error) {
 			report.Probes = append(report.Probes, pr)
 			if !pr.OK {
 				report.OK = false
+			} else if report.ToolCount == 0 && report.SchemaBytes == 0 {
+				report.ToolCount = pr.ToolCount
+				report.SchemaBytes = pr.SchemaBytes
+				report.EstimatedTokens = pr.EstimatedTokens
 			}
 		}
 	} else if probeCount > 0 && !configValid {
@@ -526,6 +535,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 		gotInit       bool
 		gotTools      bool
 		toolCount     int
+		schemaBytes   int
 		serverName    string
 		serverVersion string
 		err           error
@@ -581,6 +591,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 					return
 				}
 				rr.toolCount = len(toolsRes.Tools)
+				rr.schemaBytes = len(msg.Result)
 				rr.gotTools = true
 			}
 			if rr.gotInit && rr.gotTools {
@@ -609,6 +620,8 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 		} else {
 			res.OK = true
 			res.ToolCount = rr.toolCount
+			res.SchemaBytes = rr.schemaBytes
+			res.EstimatedTokens = rr.schemaBytes / 4
 			res.ServerName = rr.serverName
 			res.ServerVersion = rr.serverVersion
 		}
@@ -762,11 +775,7 @@ func runDoctorSideEffects(ctx context.Context, projectRoot, homeDir string, cmdA
 
 	after := snapshotGlobalConfigs(targets)
 
-	labels := make([]string, 0, len(targets))
-	for label := range targets {
-		labels = append(labels, label)
-	}
-	sort.Strings(labels)
+	labels := sortedStringMapKeys(targets)
 
 	var changes []DoctorSideEffectChange
 	for _, label := range labels {

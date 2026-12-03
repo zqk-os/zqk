@@ -39,6 +39,7 @@ type ServerConfig struct {
 		// Tools allowlist: when non-empty, only these tool names are exposed (e.g. to stay under IDE's 40/80 tool limit).
 		// Tool names are the MCP names (e.g. zqk_object_list, zqk_system_status). Empty = expose all registered tools.
 		Tools struct {
+			Profile   string   `yaml:"profile"` // Tool surface profile: minimal (default), kernel, or full
 			Allowlist []string `yaml:"allowlist"`
 			AliasMode *bool    `yaml:"alias_mode"` // When true, only built-in/alias tools are registered (no per-command CLI tools). Reduces tool count while keeping functionality.
 		} `yaml:"tools"`

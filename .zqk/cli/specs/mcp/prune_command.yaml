@@ -1,0 +1,39 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "prune"
+short: "Remove stale ZQK-managed MCP server entries whose project directories no longer exist"
+description: |
+  Scans host-global (or workspace) MCP configuration files for ZQK-owned entries
+  whose pinned project root (env.ZQK_PROJECT_ROOT or cwd) no longer exists on disk,
+  and removes them while preserving live projects and all non-ZQK MCP servers.
+
+flags:
+  - name: "global"
+    type: "bool"
+    default: true
+    description: "Scan host-global MCP configs (Claude, Cursor, Gemini, Antigravity, Windsurf, IDE)"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Preview stale entries without modifying any config files"
+  - name: "format"
+    short: "f"
+    type: "string"
+    default: "table"
+    description: "Output format: table or json"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Preview stale global MCP entries without writing"
+      command: "%s mcp prune --global --dry-run"
+    - comment: "Prune stale global MCP entries"
+      command: "%s mcp prune --global"
+    - comment: "Emit structured JSON prune report"
+      command: "%s mcp prune --global -f json"
+
+run_e: "runPrune"
+common_flags: false
+requires_session: false
