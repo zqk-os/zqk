@@ -1,0 +1,376 @@
+package object
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/zqk-os/zqk/pkg/brand"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	"gopkg.in/yaml.v3"
+)
+
+func setupRequirementsTestStorage(t *testing.T) (string, *storage.FileObjectStorage) {
+	t.Helper()
+	tempDir, cleanup := setupTestProject(t)
+	t.Cleanup(cleanup)
+
+	provider, err := storage.NewFileObjectStorageForTest(tempDir)
+	if err != nil {
+		t.Fatalf("failed to create storage: %v", err)
+	}
+	testkit.RegisterStorageTestCleanup(t, tempDir, provider)
+	return tempDir, provider
+}
+
+func seedRequirementsObject(t *testing.T, provider *storage.FileObjectStorage, obj map[string]any, status string) {
+	t.Helper()
+	ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storage.CreateCASVisible(t, provider, ctx, secCtx, obj, status)
+}
+
+func findMissingByField(missing []MissingRequirement, field string) (MissingRequirement, bool) {
+	for _, m := range missing {
+		if m.Field == field {
+			return m, true
+		}
+	}
+	return MissingRequirement{}, false
+}
+
+func TestObjectRequirements_BLIMissingMultipleFields(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	bliID := "BLI-REQ-MULTI-001"
+	bli := map[string]any{
+		objects.FieldKeyID:            bliID,
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Multi-field requirement check BLI",
+		objects.FieldKeyDescription:   "A sufficiently detailed description for backlog item testing.",
+		objects.FieldKeyStatus:        "originated",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyPriority:      "high",
+		objects.FieldKeyGoalRefs:      []any{"GOAL-001"},
+	}
+	seedRequirementsObject(t, provider, bli, "originated")
+
+	out, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "planned", "-f", "json")
+	if err != nil {
+		t.Fatalf("object requirements failed: %v\noutput: %s", err, out)
+	}
+
+	var report ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("expected valid JSON on stdout, got error %v\nraw: %s", err, out)
+	}
+
+	if report.ID != bliID {
+		t.Errorf("expected id %q, got %q", bliID, report.ID)
+	}
+	if report.Kind != objects.KindBacklogItem {
+		t.Errorf("expected kind %q, got %q", objects.KindBacklogItem, report.Kind)
+	}
+	if report.CurrentStatus != "originated" {
+		t.Errorf("expected current_status %q, got %q", "originated", report.CurrentStatus)
+	}
+	if report.Target != "planned" {
+		t.Errorf("expected target %q, got %q", "planned", report.Target)
+	}
+	if report.Ready {
+		t.Fatalf("expected ready=false, got ready=true (missing=%+v)", report.Missing)
+	}
+
+	mil, ok := findMissingByField(report.Missing, objects.FieldKeyMilestoneRefs)
+	if !ok {
+		t.Errorf("expected milestone_refs in missing, got: %+v", report.Missing)
+	} else {
+		if mil.Kind != reqKindRef {
+			t.Errorf("expected milestone_refs kind=%q, got %q", reqKindRef, mil.Kind)
+		}
+		if mil.Accepts != "MIL-*" {
+			t.Errorf("expected milestone_refs accepts=%q, got %q", "MIL-*", mil.Accepts)
+		}
+		if !strings.Contains(mil.Fix, brand.ExecutableName()+" object ref add "+bliID) {
+			t.Errorf("expected milestone_refs fix to reference ref add, got %q", mil.Fix)
+		}
+	}
+
+	ps, ok := findMissingByField(report.Missing, objects.FieldKeyProblemStatement)
+	if !ok {
+		t.Errorf("expected problem_statement in missing, got: %+v", report.Missing)
+	} else if ps.Kind != reqKindScalar {
+		t.Errorf("expected problem_statement kind=%q, got %q", reqKindScalar, ps.Kind)
+	}
+
+	ac, ok := findMissingByField(report.Missing, objects.FieldKeyAcceptanceConsiderations)
+	if !ok {
+		t.Errorf("expected acceptance_considerations in missing, got: %+v", report.Missing)
+	} else if ac.Kind != reqKindScalar {
+		t.Errorf("expected acceptance_considerations kind=%q, got %q", reqKindScalar, ac.Kind)
+	}
+}
+
+func TestObjectRequirements_ShovelReady(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	bliID := "BLI-REQ-SR-001"
+	bli := map[string]any{
+		objects.FieldKeyID:            bliID,
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Shovel-ready diagnostic check BLI",
+		objects.FieldKeyDescription:   "A sufficiently detailed description for shovel-ready testing.",
+		objects.FieldKeyStatus:        "exploring",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	seedRequirementsObject(t, provider, bli, "exploring")
+
+	for _, targetArg := range []string{"shovel-ready", "shovel_ready"} {
+		out, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", targetArg, "-f", "json")
+		if err != nil {
+			t.Fatalf("object requirements --to %s failed: %v\noutput: %s", targetArg, err, out)
+		}
+
+		var report ObjectRequirementsReport
+		if err := json.Unmarshal([]byte(out), &report); err != nil {
+			t.Fatalf("invalid JSON for --to %s: %v\nraw: %s", targetArg, err, out)
+		}
+
+		if report.Target != requirementsTargetShovelReady {
+			t.Errorf("expected canonical target %q, got %q", requirementsTargetShovelReady, report.Target)
+		}
+		if report.Ready {
+			t.Fatalf("expected ready=false for incomplete BLI under --to %s", targetArg)
+		}
+
+		wantFields := []string{
+			objects.FieldKeyRequirementRefs,
+			objects.FieldKeyCriteriaRefs,
+			objects.FieldKeyEstimatedEffort,
+			objects.FieldKeyPersonaRef,
+			objects.FieldKeyMilestoneRefs,
+			objects.FieldKeyProblemStatement,
+			objects.FieldKeyAcceptanceConsiderations,
+		}
+		for _, wf := range wantFields {
+			if _, ok := findMissingByField(report.Missing, wf); !ok {
+				t.Errorf("--to %s: expected missing field %q, got: %+v", targetArg, wf, report.Missing)
+			}
+		}
+	}
+}
+
+func TestObjectRequirements_WorkstreamMissingOwnerAndEntryPoint(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	wksID := "WS-REQ-001"
+	wks := map[string]any{
+		objects.FieldKeyID:            wksID,
+		objects.FieldKeyKind:          objects.KindWorkstream,
+		objects.FieldKeyTitle:         "Workstream missing owner and entry point",
+		objects.FieldKeyDescription:   "A workstream description for requirements guard testing.",
+		objects.FieldKeyStatus:        "conceptual",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyCategory:      "feature",
+	}
+	ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	if err := provider.Create(ctx, secCtx, wks); err != nil {
+		t.Fatalf("create draft workstream: %v", err)
+	}
+
+	out, err := executeObjectCommand(t, tempDir, provider, "requirements", wksID, "--to", "active", "-f", "json")
+	if err != nil {
+		t.Fatalf("object requirements for workstream failed: %v\noutput: %s", err, out)
+	}
+
+	var report ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("expected valid JSON on stdout, got error %v\nraw: %s", err, out)
+	}
+
+	if report.Ready {
+		t.Fatalf("expected ready=false for workstream missing owner_ref and entry_point")
+	}
+
+	owner, ok := findMissingByField(report.Missing, objects.FieldKeyOwnerRef)
+	if !ok {
+		t.Errorf("expected owner_ref in missing, got: %+v", report.Missing)
+	} else {
+		if owner.Kind != reqKindRef {
+			t.Errorf("expected owner_ref kind=%q, got %q", reqKindRef, owner.Kind)
+		}
+		if owner.Accepts != "ACC-*" {
+			t.Errorf("expected owner_ref accepts=%q, got %q", "ACC-*", owner.Accepts)
+		}
+	}
+
+	ep, ok := findMissingByField(report.Missing, objects.FieldKeyEntryPoint)
+	if !ok {
+		t.Errorf("expected entry_point in missing, got: %+v", report.Missing)
+	} else if ep.Kind != reqKindScalar {
+		t.Errorf("expected entry_point kind=%q, got %q", reqKindScalar, ep.Kind)
+	}
+}
+
+func TestObjectRequirements_ReadyObject(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            "MIL-001",
+		objects.FieldKeyKind:          objects.KindMilestone,
+		objects.FieldKeyTitle:         "Ready Milestone",
+		objects.FieldKeyDescription:   "Milestone for ready requirements test.",
+		objects.FieldKeyStatus:        "originated",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}, "originated")
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            "CRIT-001",
+		objects.FieldKeyKind:          objects.KindCriteria,
+		objects.FieldKeyTitle:         "Ready Criteria",
+		objects.FieldKeyDescription:   "Criteria for ready requirements test.",
+		objects.FieldKeyCategory:      "functional",
+		objects.FieldKeyStatus:        "originated",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}, "originated")
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            "REQ-001",
+		objects.FieldKeyKind:          objects.KindRequirement,
+		objects.FieldKeyTitle:         "Ready Requirement",
+		objects.FieldKeyDescription:   "Requirement for ready requirements test.",
+		objects.FieldKeyStatus:        "originated",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyCriteriaRefs:  []any{"CRIT-001"},
+	}, "originated")
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            "PER-001",
+		objects.FieldKeyKind:          objects.KindPersona,
+		objects.FieldKeyTitle:         "Ready Persona",
+		objects.FieldKeyDescription:   "Persona for ready requirements test.",
+		objects.FieldKeyRole:          "engineer",
+		objects.FieldKeyStatus:        "originated",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}, "originated")
+
+	planID := "PRI-REQ-READY-001"
+	plan := map[string]any{
+		objects.FieldKeyID:            planID,
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Grooming Plan for Ready BLI",
+		objects.FieldKeyDescription:   "Grooming plan for testing ready backlog items.",
+		objects.FieldKeyStatus:        "grooming",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	seedRequirementsObject(t, provider, plan, "grooming")
+
+	bliID := "BLI-REQ-READY-001"
+	bli := map[string]any{
+		objects.FieldKeyID:                       bliID,
+		objects.FieldKeyKind:                     objects.KindBacklogItem,
+		objects.FieldKeyTitle:                    "Fully groomed ready BLI",
+		objects.FieldKeyDescription:              "A complete backlog item with all shovel-ready and planned guards satisfied.",
+		objects.FieldKeyStatus:                   "validated",
+		objects.FieldKeySchemaVersion:            objects.DefaultSchemaVersion,
+		objects.FieldKeyPriority:                 "high",
+		objects.FieldKeyPriorityTier:             "P1",
+		objects.FieldKeyEstimatedEffort:          "2h",
+		objects.FieldKeyPriorityPlanRef:          planID,
+		objects.FieldKeyMilestoneRefs:            []any{"MIL-001"},
+		objects.FieldKeyRequirementRefs:          []any{"REQ-001"},
+		objects.FieldKeyCriteriaRefs:             []any{"CRIT-001"},
+		objects.FieldKeyPersonaRef:               "PER-001",
+		objects.FieldKeyProblemStatement:         "Clear problem statement describing the engineering need in detail.",
+		objects.FieldKeyAcceptanceConsiderations: "All unit tests pass and JSON schema matches specification.",
+	}
+	seedRequirementsObject(t, provider, bli, "validated")
+
+	// 1. --to planned -> ready: true, missing: []
+	out, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "planned", "-f", "json")
+	if err != nil {
+		t.Fatalf("object requirements --to planned failed: %v\noutput: %s", err, out)
+	}
+	if !strings.Contains(out, `"missing": []`) {
+		t.Errorf("expected empty JSON array for missing, got:\n%s", out)
+	}
+	var report ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("invalid JSON: %v\nraw: %s", err, out)
+	}
+	if !report.Ready || len(report.Missing) != 0 {
+		t.Errorf("expected ready=true, missing=[], got ready=%v, missing=%+v", report.Ready, report.Missing)
+	}
+
+	// 2. --to shovel-ready -> ready: true, missing: []
+	outSR, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "shovel-ready", "-f", "json")
+	if err != nil {
+		t.Fatalf("object requirements --to shovel-ready failed: %v\noutput: %s", err, outSR)
+	}
+	var srReport ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(outSR), &srReport); err != nil {
+		t.Fatalf("invalid JSON for shovel-ready: %v\nraw: %s", err, outSR)
+	}
+	if !srReport.Ready || len(srReport.Missing) != 0 {
+		t.Errorf("expected shovel-ready ready=true, missing=[], got ready=%v, missing=%+v", srReport.Ready, srReport.Missing)
+	}
+
+	// 3. Omitted --to defaults to next promotion status ("planned" from "validated")
+	outDefault, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "-f", "json")
+	if err != nil {
+		t.Fatalf("object requirements (default --to) failed: %v\noutput: %s", err, outDefault)
+	}
+	var defaultReport ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(outDefault), &defaultReport); err != nil {
+		t.Fatalf("invalid JSON for default --to: %v\nraw: %s", err, outDefault)
+	}
+	if defaultReport.Target != "planned" {
+		t.Errorf("expected default target %q from validated, got %q", "planned", defaultReport.Target)
+	}
+	if !defaultReport.Ready {
+		t.Errorf("expected default target ready=true, got missing=%+v", defaultReport.Missing)
+	}
+}
+
+func TestObjectRequirements_FormatsAndInvalidTarget(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	bliID := "BLI-REQ-FMT-001"
+	bli := map[string]any{
+		objects.FieldKeyID:            bliID,
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Format and error test BLI",
+		objects.FieldKeyDescription:   "Description for format test.",
+		objects.FieldKeyStatus:        "exploring",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	seedRequirementsObject(t, provider, bli, "exploring")
+
+	// Table format
+	outTable, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "validated")
+	if err != nil {
+		t.Fatalf("table format failed: %v\noutput: %s", err, outTable)
+	}
+	if !strings.Contains(outTable, "Requirements for "+bliID) || !strings.Contains(outTable, "problem_statement") {
+		t.Errorf("unexpected table output:\n%s", outTable)
+	}
+
+	// YAML format
+	outYAML, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "validated", "-f", "yaml")
+	if err != nil {
+		t.Fatalf("yaml format failed: %v\noutput: %s", err, outYAML)
+	}
+	var yamlReport ObjectRequirementsReport
+	if err := yaml.Unmarshal([]byte(outYAML), &yamlReport); err != nil {
+		t.Fatalf("invalid YAML output: %v\nraw:\n%s", err, outYAML)
+	}
+	if yamlReport.ID != bliID || yamlReport.Ready {
+		t.Errorf("unexpected YAML report: %+v", yamlReport)
+	}
+
+	// Invalid target status returns an error
+	if _, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "nonexistent_status"); err == nil {
+		t.Errorf("expected error for invalid --to status, got nil")
+	}
+}

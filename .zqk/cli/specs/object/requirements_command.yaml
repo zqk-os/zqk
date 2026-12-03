@@ -1,0 +1,37 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "requirements"
+short: "Inspect all unmet lifecycle, schema, and readiness guards for a target status"
+description: |
+  Evaluates all unmet preconditions, schema required fields, composed integrity guards,
+  and transition rules for moving an object to a target lifecycle status (or the
+  pseudo-status shovel-ready) in a single call.
+
+  Returns every missing requirement with field metadata, accepted reference prefixes,
+  minimum lengths, and actionable fix commands instead of stopping at the first error.
+  When --to is omitted, defaults to the next natural promotion status.
+
+args:
+  type: "exact"
+  count: 1
+
+flags:
+  - name: "to"
+    type: "string"
+    default: ""
+    description: "Target lifecycle status (e.g. planned, active, in_progress, validated, complete) or pseudo-status shovel-ready"
+
+help:
+  examples:
+    - comment: "Inspect requirements for the next natural promotion status"
+      command: "%s object requirements BLI-001"
+    - comment: "Inspect all guards required to move a backlog item to planned (JSON)"
+      command: "%s object requirements BLI-001 --to planned -f json"
+    - comment: "Inspect all shovel-ready guards for a backlog item"
+      command: "%s object requirements BLI-001 --to shovel-ready -f json"
+    - comment: "Inspect guards to activate a workstream"
+      command: "%s object requirements WS-001 --to active -f json"
+
+run_e: "runRequirements"
+common_flags: true
+query_flags: false
