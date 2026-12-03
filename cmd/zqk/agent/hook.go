@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -165,7 +166,11 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 
 	// Case 1: Antigravity direct Prompt string in Args
 	if rawPrompt, ok := hookIn.ToolCall.Args["Prompt"].(string); ok && strings.TrimSpace(rawPrompt) != "" {
-		if enriched, changed := hydrateSinglePrompt(ctx, sec, sp, projectRoot, rawPrompt); changed {
+		subType, _ := hookIn.ToolCall.Args["Role"].(string)
+		if enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
+			vendor:       vendor,
+			subagentType: subType,
+		}); changed {
 			overwrite := map[string]any{
 				"Prompt": enriched,
 			}
@@ -193,7 +198,11 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 	modified := false
 	for i, sub := range subagents {
 		prompt, _ := sub["Prompt"].(string)
-		if enriched, changed := hydrateSinglePrompt(ctx, sec, sp, projectRoot, prompt); changed {
+		subType, _ := sub["Role"].(string)
+		if enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, prompt, hydratePromptOpts{
+			vendor:       vendor,
+			subagentType: subType,
+		}); changed {
 			subagents[i]["Prompt"] = enriched
 			modified = true
 		}
@@ -209,7 +218,16 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 	return emitHookDecision(out, "allow", overwrite)
 }
 
+type hydratePromptOpts struct {
+	vendor       string
+	subagentType string
+}
+
 func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string) (string, bool) {
+	return hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, prompt, hydratePromptOpts{})
+}
+
+func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
 	if strings.Contains(prompt, "# Orchestration Context") || strings.Contains(prompt, "## Standing mandates") {
 		return prompt, false
 	}
@@ -230,12 +248,24 @@ func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp st
 		desc = desc[:300]
 	}
 
+	// Only override WorkClass from the delegation prompt when it explicitly signals
+	// non-coding intent (read-only / audit / docs_eval); otherwise leave empty so
+	// AssemblePreparedContext respects explicit work_class on the BLI object.
+	var delegationWorkClass agentprompt.WorkClass
+	if classified := agentprompt.ClassifyWorkClass(prompt); classified != agentprompt.WorkClassCoding {
+		delegationWorkClass = classified
+	}
+
 	prepared, prepErr := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
-		TaskID:      targetID,
-		Description: desc,
-		ProjectRoot: projectRoot,
-		Depth:       1,
-		IncludeTDD:  true,
+		TaskID:         targetID,
+		SubagentType:   strings.TrimSpace(opts.subagentType),
+		Description:    desc,
+		ProjectRoot:    projectRoot,
+		Depth:          1,
+		IncludeTDD:     true,
+		Host:           agentprompt.NormalizePromptHost(opts.vendor),
+		WorkClass:      delegationWorkClass,
+		CompactContext: true,
 	})
 	if prepErr == nil && prepared.Prompt != "" {
 		return fmt.Sprintf("%s\n\n## Subagent Specific Instructions\n%s", prepared.Prompt, prompt), true
@@ -262,7 +292,11 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 		return nil
 	}
 
-	enriched, changed := hydrateSinglePrompt(ctx, sec, sp, projectRoot, rawPrompt)
+	subagentType, _ := hookIn.ToolInput["subagent_type"].(string)
+	enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
+		vendor:       agentprompt.HostClaudeCode,
+		subagentType: subagentType,
+	})
 	if !changed {
 		return nil
 	}

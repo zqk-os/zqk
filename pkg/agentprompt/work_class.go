@@ -15,9 +15,26 @@ const (
 	emptyWorkClass              = ""
 	WorkClassCoding   WorkClass = "coding"
 	WorkClassDocsEval WorkClass = "docs_eval"
+	WorkClassReadOnly WorkClass = "read_only"
 )
 
-// ClassifyWorkClass inspects title/description/steer text for docs-eval markers.
+// ParseWorkClass normalizes an explicit work_class value (e.g. from a BLI or ATK object).
+// Returns empty WorkClass if raw is empty or unrecognized.
+func ParseWorkClass(raw string) WorkClass {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "coding", "code":
+		return WorkClassCoding
+	case "docs_eval", "docs-eval", "docseval":
+		return WorkClassDocsEval
+	case "read_only", "read-only", "readonly", "audit", "qa", "qa_audit", "verification":
+		return WorkClassReadOnly
+	default:
+		return emptyWorkClass
+	}
+}
+
+// ClassifyWorkClass inspects title/description/steer/delegation text for docs-eval
+// or read-only/audit markers.
 // Default is coding (fail closed toward isolation for source ATKs).
 func ClassifyWorkClass(parts ...string) WorkClass {
 	joined := strings.ToLower(strings.Join(parts, "\n"))
@@ -41,12 +58,39 @@ func ClassifyWorkClass(parts ...string) WorkClass {
 			return WorkClassDocsEval
 		}
 	}
+	for _, marker := range []string{
+		"read-only",
+		"read only",
+		"readonly",
+		"do not modify",
+		"don't modify",
+		"no modifications",
+		"no edits",
+		"do not edit",
+		"don't edit",
+		"qa audit",
+		"read-only audit",
+		"inspect only",
+		"review only",
+		"audit only",
+		"verification only",
+		"verify only",
+	} {
+		if strings.Contains(joined, marker) {
+			return WorkClassReadOnly
+		}
+	}
 	return WorkClassCoding
 }
 
 // IsDocsEval reports whether class is docs/CEF evaluation work.
 func (c WorkClass) IsDocsEval() bool {
 	return c == WorkClassDocsEval
+}
+
+// IsReadOnly reports whether class is read-only / audit / verification work.
+func (c WorkClass) IsReadOnly() bool {
+	return c == WorkClassReadOnly
 }
 
 // IsCode reports whether class is source code engineering work.

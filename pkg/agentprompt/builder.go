@@ -125,6 +125,8 @@ type TaskPromptOptions struct {
 	UpstreamDeliverables string // Markdown section of verified upstream deliverables from dependency shockwaves
 	// Host selects host-aware prompt framing (claude_code, antigravity, generic; empty = auto-detect).
 	Host string
+	// WorkClass scopes policies, observer context, and completion framing (coding, docs_eval, read_only).
+	WorkClass WorkClass
 }
 
 // BuildTaskPrompt creates a unified markdown prompt for an agent task, incorporating
@@ -144,6 +146,7 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	policiesEnv, err := LoadBoundPolicies(ctx, sp, secCtx, personaID)
 	var policySection string
 	if err == nil && policiesEnv != nil {
+		policiesEnv = policiesEnv.FilterForWorkClass(opts.WorkClass)
 		if opts.InlineBodies {
 			policySection = policiesEnv.GeneratePromptSectionBodies()
 		} else {
@@ -174,16 +177,18 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 
 	resolvedHost := ResolvePromptHost(opts.Host, projectRoot)
 
-	// 4. Observer: tool access always. Task-scoped hits are opt-in and never persisted.
+	// 4. Observer: tool access always for mutating tasks; omitted for read-only audits to keep briefings lean.
 	var ambientSection string
-	if opts.IncludeObserver && projectRoot != "" {
-		if resolvedHost == HostClaudeCode {
-			ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
+	if !opts.WorkClass.IsReadOnly() {
+		if opts.IncludeObserver && projectRoot != "" {
+			if resolvedHost == HostClaudeCode {
+				ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
+			} else {
+				ambientSection = RelevantObserverSection(ctx, projectRoot, opts.TaskTitle, opts.PlanTitle)
+			}
 		} else {
-			ambientSection = RelevantObserverSection(ctx, projectRoot, opts.TaskTitle, opts.PlanTitle)
+			ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
 		}
-	} else {
-		ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
 	}
 
 	budget := opts.TokenBudget
@@ -203,13 +208,21 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	var coreSb strings.Builder
 	coreSb.WriteString("# Orchestration Context\n")
 	if opts.PlanTitle != "" {
-		coreSb.WriteString(fmt.Sprintf("Plan: %s (%s)\n", opts.PlanTitle, opts.PlanID))
+		if opts.PlanID != "" {
+			coreSb.WriteString(fmt.Sprintf("Plan: %s (%s)\n", opts.PlanTitle, opts.PlanID))
+		} else {
+			coreSb.WriteString(fmt.Sprintf("Plan: %s\n", opts.PlanTitle))
+		}
 	}
 	if opts.SessionID != "" {
 		coreSb.WriteString(fmt.Sprintf("Session: %s\n", opts.SessionID))
 	}
 	if opts.TargetAgent != "" {
-		coreSb.WriteString(fmt.Sprintf("Target Agent/Pod: %s (Capability: %s)\n", opts.TargetAgent, opts.Capability))
+		if capVal := strings.TrimSpace(opts.Capability); capVal != "" {
+			coreSb.WriteString(fmt.Sprintf("Target Agent/Pod: %s (Capability: %s)\n", opts.TargetAgent, capVal))
+		} else {
+			coreSb.WriteString(fmt.Sprintf("Target Agent/Pod: %s\n", opts.TargetAgent))
+		}
 	}
 	if personaID != "" && sp != nil {
 		if personaObj, err := sp.Read(ctx, secCtx, personaID); err == nil && personaObj != nil {
@@ -285,7 +298,7 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	footerSb.WriteString("## Standing mandates\n")
 	footerSb.WriteString(paths.RewriteCanonicalCLIInvocations("Resolve bodies with `zqk object get`. Do not copy them into the task object.\n"))
 	tddID, tddTitle := ResolvePolicyByIntent(ctx, sp, secCtx, "testing", "Test-Driven Development", "TDD")
-	if opts.IncludeTDD {
+	if opts.IncludeTDD && !opts.WorkClass.IsReadOnly() {
 		if tddID != "" {
 			footerSb.WriteString(fmt.Sprintf("- TDD: `%s` (%s)\n", tddID, tddTitle))
 		} else {
@@ -293,7 +306,11 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 		}
 	}
 	if resolvedHost == HostClaudeCode {
-		footerSb.WriteString("- Scoped Subagent Completion: Finish the assigned task, verify your changes, and return a concise summary to the parent/operator. Do not self-continue into unrelated tasks, merge pull requests, or push tags without explicit approval.\n\n")
+		if opts.WorkClass.IsReadOnly() {
+			footerSb.WriteString("- Scoped Subagent Completion: Finish the assigned read-only verification, confirm your findings, and return a concise summary to the parent/operator. Do not modify files, kernel objects, or repository state.\n\n")
+		} else {
+			footerSb.WriteString("- Scoped Subagent Completion: Finish the assigned task, verify your changes, and return a concise summary to the parent/operator. Do not self-continue into unrelated tasks, merge pull requests, or push tags without explicit approval.\n\n")
+		}
 	} else {
 		flyID, flyTitle := ResolvePolicyByIntent(ctx, sp, secCtx, "workflow", "Pull Request-Only", "Plan-Scoped", "Flywheel")
 		if flyID == "" {

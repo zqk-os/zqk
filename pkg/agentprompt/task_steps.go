@@ -17,7 +17,15 @@ func FormatTaskStepsPromptSection(stepsRaw any, workClass WorkClass) string {
 
 // FormatTaskStepsPromptSectionForHost formats task steps with host-appropriate tool and
 // verification guidance (e.g. native file-edit tools and language-aware test commands for Claude Code).
+// For read-only/audit work classes, mutation steps are never emitted; concise read-only verification
+// guidance is returned instead.
 func FormatTaskStepsPromptSectionForHost(stepsRaw any, workClass WorkClass, host, projectRoot string) string {
+	if workClass.IsReadOnly() {
+		return strings.TrimSpace(`## Read-Only Verification Mode
+- Inspect and verify only; do not modify files, kernel objects, or repository state.
+- Report findings with concrete file paths, line references, or verification output.`)
+	}
+
 	var steps []map[string]any
 	switch s := stepsRaw.(type) {
 	case []map[string]any:
@@ -66,7 +74,11 @@ Execute following steps in order to avoid read-looping and ensure mutation evide
 
 	var sb strings.Builder
 	sb.WriteString("## Sequenced Task Steps (Mandatory Execution Order)\n")
-	sb.WriteString("Execute following steps in order to avoid read-looping and ensure mutation evidence:\n")
+	if workClass.IsCode() {
+		sb.WriteString("Execute following steps in order to avoid read-looping and ensure mutation evidence:\n")
+	} else {
+		sb.WriteString("Execute the following steps in order:\n")
+	}
 	for idx, step := range steps {
 		title, _ := step[objects.FieldKeyTitle].(string)
 		desc, _ := step[objects.FieldKeyDescription].(string)

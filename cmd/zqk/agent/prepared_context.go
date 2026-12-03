@@ -63,15 +63,17 @@ func seatWorkerPromptTruncationFooter(label string, class agentprompt.WorkClass)
 
 // PreparedContextInput is the shared warm-start contract for agent cognition.
 type PreparedContextInput struct {
-	TaskID      string
-	Persona     string
-	Description string
-	ProjectRoot string
-	Depth       int
-	IncludeTDD  bool
-	Host        string
-	WorkClass   agentprompt.WorkClass
-	Supervision *supervision.SupervisionEnvelope
+	TaskID         string
+	Persona        string
+	SubagentType   string
+	Description    string
+	ProjectRoot    string
+	Depth          int
+	IncludeTDD     bool
+	Host           string
+	WorkClass      agentprompt.WorkClass
+	CompactContext bool
+	Supervision    *supervision.SupervisionEnvelope
 }
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
@@ -182,10 +184,21 @@ func AssemblePreparedContext(
 		taskContext = desc
 	}
 	out.BundleJSON = taskContext
+	if in.CompactContext {
+		if out.Task != nil {
+			taskContext = formatCompactTaskContext(out.Task, out.Deps)
+		} else {
+			taskContext = ""
+		}
+	}
 
 	target := persona
 	if target == "" {
-		target = "Worker"
+		if st := strings.TrimSpace(in.SubagentType); st != "" {
+			target = st
+		} else {
+			target = "Worker"
+		}
 	}
 	includeTDD := in.IncludeTDD
 	includeObserver := true
@@ -195,16 +208,13 @@ func AssemblePreparedContext(
 			descForClass = d
 		}
 	}
-	workClass := in.WorkClass
-	if workClass == "" {
-		workClass = agentprompt.ClassifyWorkClass(out.Title, descForClass)
-	}
+	workClass := resolvePreparedWorkClass(in, out.Task, out.Title, descForClass, desc)
 	out.WorkClass = workClass
 	if in.ProjectRoot != "" && workClass.IsDocsEval() {
 		out.ExecRoot = in.ProjectRoot
 	}
-	if workClass.IsDocsEval() {
-		// CEF / docs-eval: TDD + Go AST observer hits are counter-productive.
+	if workClass.IsDocsEval() || workClass.IsReadOnly() {
+		// CEF / docs-eval / read-only audits: TDD + Go AST observer hits are counter-productive.
 		includeTDD = false
 		includeObserver = false
 	}
@@ -254,12 +264,14 @@ func AssemblePreparedContext(
 		TaskTitle:            out.Title,
 		PlanID:               taskID,
 		TargetAgent:          target,
+		PersonaID:            persona,
 		IncludeTDD:           includeTDD,
 		IncludeObserver:      includeObserver,
 		TaskContext:          taskContext,
 		TaskSteps:            taskSteps,
 		UpstreamDeliverables: upstreamDeliverables,
 		Host:                 resolvedHost,
+		WorkClass:            workClass,
 	})
 	if err != nil {
 		return PreparedContext{}, errfmt.Newf("build prompt").Wrap(err)
@@ -270,6 +282,146 @@ func AssemblePreparedContext(
 	out.Prompt = prompt
 	out.Persona = persona
 	return out, nil
+}
+
+func resolvePreparedWorkClass(in PreparedContextInput, task map[string]any, title, taskDesc, callerDesc string) agentprompt.WorkClass {
+	if agentprompt.IsSubagentReadOnly(in.ProjectRoot, in.SubagentType) {
+		return agentprompt.WorkClassReadOnly
+	}
+	if in.WorkClass != "" {
+		return in.WorkClass
+	}
+	if task != nil {
+		if rawWC, ok := task["work_class"].(string); ok {
+			if parsed := agentprompt.ParseWorkClass(rawWC); parsed != "" {
+				return parsed
+			}
+		}
+	}
+	return agentprompt.ClassifyWorkClass(title, taskDesc, callerDesc)
+}
+
+func formatCompactTaskContext(task map[string]any, deps []map[string]any) string {
+	if task == nil {
+		return ""
+	}
+	exe := brand.ExecutableName()
+	var sb strings.Builder
+	sb.WriteString(formatCompactObjectLine(task))
+	sb.WriteString("\n")
+	if desc := compactDescription(objects.GetString(task, objects.FieldKeyDescription), 240); desc != "" {
+		sb.WriteString("- Summary: ")
+		sb.WriteString(desc)
+		sb.WriteString("\n")
+	}
+	for _, refField := range []struct {
+		key   string
+		label string
+	}{
+		{objects.FieldKeyPriorityPlanRef, "plan"},
+		{objects.FieldKeyRequirementRefs, "requirements"},
+		{objects.FieldKeyCriteriaRefs, "criteria"},
+		{objects.FieldKeyGoalRefs, "goals"},
+		{objects.FieldKeyBlockedByRefs, "blocked_by"},
+		{objects.FieldKeyAssigneePersonaRef, "persona"},
+		{"work_class", "work_class"},
+	} {
+		if vals := compactRefValues(task[refField.key]); len(vals) > 0 {
+			sb.WriteString(fmt.Sprintf("- %s: %s\n", refField.label, strings.Join(vals, ", ")))
+		}
+	}
+	if len(deps) > 0 {
+		const maxDeps = 10
+		sb.WriteString(fmt.Sprintf("Linked objects (resolve full bodies with `%s object get <ID>`):\n", exe))
+		limit := len(deps)
+		if limit > maxDeps {
+			limit = maxDeps
+		}
+		for _, dep := range deps[:limit] {
+			sb.WriteString(formatCompactObjectLine(dep))
+			sb.WriteString("\n")
+		}
+		if len(deps) > maxDeps {
+			sb.WriteString(fmt.Sprintf("- ... and %d more linked object(s)\n", len(deps)-maxDeps))
+		}
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+func formatCompactObjectLine(obj map[string]any) string {
+	id := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyID))
+	kind := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyKind))
+	status := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyStatus))
+	title := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyTitle))
+
+	var meta []string
+	if kind != "" {
+		meta = append(meta, kind)
+	}
+	if status != "" {
+		meta = append(meta, status)
+	}
+	var sb strings.Builder
+	sb.WriteString("- ")
+	if id != "" {
+		sb.WriteString("`")
+		sb.WriteString(id)
+		sb.WriteString("`")
+	}
+	if len(meta) > 0 {
+		if id != "" {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("(")
+		sb.WriteString(strings.Join(meta, ", "))
+		sb.WriteString(")")
+	}
+	if title != "" {
+		if id != "" || len(meta) > 0 {
+			sb.WriteString(": ")
+		}
+		sb.WriteString(title)
+	}
+	return sb.String()
+}
+
+func compactDescription(raw string, maxLen int) string {
+	collapsed := strings.Join(strings.Fields(raw), " ")
+	if collapsed == "" {
+		return ""
+	}
+	if maxLen > 0 && len(collapsed) > maxLen {
+		return strings.TrimSpace(collapsed[:maxLen]) + "..."
+	}
+	return collapsed
+}
+
+func compactRefValues(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		if s := strings.TrimSpace(v); s != "" {
+			return []string{s}
+		}
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func isPreparedContextRefusal(err error) bool {
