@@ -45,15 +45,42 @@ func TestClassifyWorkClass_ReadOnlyMarkers(t *testing.T) {
 
 	readOnlyPrompts := []string{
 		"Read-only QA audit of BLI-123. Do not modify kernel objects, files, or GitHub.",
+		"Work item: BLI-xxx. Read-only QA audit: compare issue numbers. Do not modify kernel objects, files, or GitHub.",
 		"Please perform a read only verification of the release artifacts",
 		"Don't modify any files; inspect only and summarize findings.",
 		"No modifications allowed — review only.",
 		"No edits to source code, QA audit of PR #100",
 		"Verify only: check if tests pass.",
+		"Read-only: compare issue numbers across tracker and repo.",
+		"Read-only check of release artifacts.",
+		"Read-only inspection of auth logs.",
+		"Audit only: check policy drift.",
 	}
 	for _, p := range readOnlyPrompts {
 		if got := ClassifyWorkClass(p); got != WorkClassReadOnly {
 			t.Errorf("ClassifyWorkClass(%q) = %q, want %q", p, got, WorkClassReadOnly)
+		}
+	}
+}
+
+func TestClassifyWorkClass_DoesNotDowngradeCodingWithScopeConstraints(t *testing.T) {
+	t.Parallel()
+
+	codingPrompts := []string{
+		"Implement X in pkg/foo and add tests. Do not modify the public API.",
+		"Fix the bug in foo.go; no edits to vendor/.",
+		"Update handler.go; do not edit generated files.",
+		"Add ReadOnly flag to config struct",
+		"Implement readonly mode in pkg/config without breaking callers",
+		"Refactor auth middleware; don't modify existing metrics",
+		"Update parser; no modifications to wire format",
+		"Build the read-only audit CLI subcommand",
+		"Write unit tests for read-only verification",
+		"Create a read-only review endpoint",
+	}
+	for _, p := range codingPrompts {
+		if got := ClassifyWorkClass(p); got != WorkClassCoding {
+			t.Errorf("ClassifyWorkClass(%q) = %q, want %q", p, got, WorkClassCoding)
 		}
 	}
 }

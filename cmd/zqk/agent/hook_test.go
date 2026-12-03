@@ -538,6 +538,216 @@ func TestPreSubagentHook_ClaudeCode_RespectsExplicitBLIWorkClass(t *testing.T) {
 	assert.Contains(t, enriched, "Read-Only Verification Mode")
 }
 
+func TestPreSubagentHook_ClaudeCode_CodingWithScopeConstraintsNotDowngraded1394(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_issue_1394_coding",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	agentsDir := filepath.Join(root, ".claude", "agents")
+	require.NoError(t, fileutil.EnsureDir(agentsDir))
+	require.NoError(t, fileutil.WriteStandardFile(
+		filepath.Join(agentsDir, "zqk-engineer.md"),
+		[]byte("---\nname: zqk-engineer\ntools: Read, Edit, Write, MultiEdit, Grep, Glob, Bash\n---\n"),
+	))
+
+	for _, pol := range []map[string]any{
+		{
+			objects.FieldKeyID:            "POL-CODE-002",
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyTitle:         "Test-Driven Development",
+			objects.FieldKeyCategory:      "testing",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		},
+		{
+			objects.FieldKeyID:            "POL-WORKFLOW-001",
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyTitle:         "Pull Request-Only Development",
+			objects.FieldKeyCategory:      "workflow",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		},
+	} {
+		require.NoError(t, fs.Create(context.Background(), secCtx, pol))
+	}
+
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-1394-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Implement foo feature cleanly",
+		objects.FieldKeyDescription:   "Add implementation and tests in pkg/foo",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+
+	prompts := []struct {
+		name   string
+		prompt string
+	}{
+		{
+			name:   "scope constraint do not modify public API",
+			prompt: "Implement BLI-1394-001 in pkg/foo and add tests. Do not modify the public API.",
+		},
+		{
+			name:   "scope constraint no edits to vendor",
+			prompt: "Fix the bug in BLI-1394-001 (foo.go); no edits to vendor/.",
+		},
+		{
+			name:   "ReadOnly identifier in coding prompt",
+			prompt: "Add ReadOnly flag to config struct for BLI-1394-001",
+		},
+	}
+
+	for _, tc := range prompts {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, err := json.Marshal(claudeCodeHookInput{
+				SessionID:     "sess-1394-coding",
+				HookEventName: "PreToolUse",
+				ToolName:      "Agent",
+				ToolInput: map[string]any{
+					"prompt":        tc.prompt,
+					"subagent_type": "zqk-engineer",
+				},
+				Cwd: root,
+			})
+			require.NoError(t, err)
+
+			var outBuf bytes.Buffer
+			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+
+			var hookOut claudeCodePreToolUseOutput
+			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
+			enriched, ok := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+			require.True(t, ok)
+
+			assert.Contains(t, enriched, "Mandatory Execution Steps (Mutation Evidence Required)")
+			assert.Contains(t, enriched, "POL-CODE-002")
+			assert.Contains(t, enriched, "POL-WORKFLOW-001")
+			assert.NotContains(t, enriched, "Read-Only Verification Mode")
+			assert.NotContains(t, enriched, "- Process task:")
+			assert.Equal(t, 1, strings.Count(enriched, "object get"), "must not duplicate 'object get' instruction:\n%s", enriched)
+		})
+	}
+}
+
+func TestPreSubagentHook_ClaudeCode_ReadOnlyQAAuditExcludesObjectSteward1394(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_issue_1394_qa",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	agentsDir := filepath.Join(root, ".claude", "agents")
+	require.NoError(t, fileutil.EnsureDir(agentsDir))
+	require.NoError(t, fileutil.WriteStandardFile(
+		filepath.Join(agentsDir, "zqk-qa.md"),
+		[]byte("---\nname: zqk-qa\ntools: Read, Grep, Glob, Bash\n---\n"),
+	))
+
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:                  "ASK-COMMUNITY-OBJECT-STEWARD",
+		objects.FieldKeyKind:                objects.KindAgentSkill,
+		objects.FieldKeyTitle:               "Kernel Object Stewardship Protocol",
+		objects.FieldKeyInstructionsSummary: "[orchestration-boot] Mint, update, promote kernel objects via CLI.",
+		objects.FieldKeyStatus:              "approved",
+		objects.FieldKeySchemaVersion:       "2.0.0",
+	}))
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:                  "ASK-COMMUNITY-QA-VERIFICATION",
+		objects.FieldKeyKind:                objects.KindAgentSkill,
+		objects.FieldKeyTitle:               "QA Verification",
+		objects.FieldKeyInstructionsSummary: "[orchestration-boot] REQ/CRIT/BLI traceability and VDS done-gates.",
+		objects.FieldKeyStatus:              "approved",
+		objects.FieldKeySchemaVersion:       "2.0.0",
+	}))
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-1394-QA",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Compare issue numbers across tracker",
+		objects.FieldKeyDescription:   "Audit issue numbering consistency",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+
+	operatorPrompt := "Work item: BLI-1394-QA. Read-only QA audit: compare issue numbers. Do not modify kernel objects, files, or GitHub."
+	payload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-1394-qa",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"prompt":        operatorPrompt,
+			"subagent_type": "zqk-qa",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+
+	var outBuf bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+
+	var hookOut claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
+	enriched, ok := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+	require.True(t, ok)
+
+	assert.Contains(t, enriched, "Read-Only Verification Mode")
+	assert.NotContains(t, enriched, "Mutation Evidence Required")
+	assert.NotContains(t, enriched, "ASK-COMMUNITY-OBJECT-STEWARD")
+	assert.Contains(t, enriched, "ASK-COMMUNITY-QA-VERIFICATION")
+	assert.Equal(t, 1, strings.Count(enriched, "object get"), "must not duplicate 'object get' instruction:\n%s", enriched)
+}
+
+func TestPreSubagentHook_NoKernelTaskIDPassesThroughUnchanged1394(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_issue_1394_passthrough",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Claude Code: no kernel task ID -> empty stdout (no updatedInput).
+	ccPayload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-1394-nobli",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"prompt":        "Add ReadOnly flag to config struct",
+			"subagent_type": "zqk-engineer",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+
+	var ccOut bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(ccPayload), &ccOut))
+	assert.Empty(t, ccOut.String(), "non-BLI Agent launch must pass through unchanged with no updatedInput")
+
+	// Antigravity: no kernel task ID -> allow with nil overwrite.
+	agInput := antigravityHookInput{
+		ConversationID: "conv-1394-nobli",
+		WorkspacePaths: []string{root},
+	}
+	agInput.ToolCall.Name = "invoke_subagent"
+	agInput.ToolCall.Args = map[string]any{
+		"TypeName": "self",
+		"Role":     "Worker",
+		"Prompt":   "Explore pkg/agentprompt and summarize work_class.go",
+	}
+	agBytes, err := json.Marshal(agInput)
+	require.NoError(t, err)
+
+	var agOut bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "antigravity", bytes.NewReader(agBytes), &agOut))
+	var hookOut antigravityHookOutput
+	require.NoError(t, json.Unmarshal(agOut.Bytes(), &hookOut))
+	assert.Equal(t, "allow", hookOut.Decision)
+	assert.Nil(t, hookOut.Overwrite)
+}
+
 func TestPreSubagentHook_ClaudeCode_NoOpExitsEmpty(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind:            "hook_test_claude_code_noop",

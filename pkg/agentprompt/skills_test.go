@@ -271,3 +271,36 @@ func TestLoadRelevantSkillsOpts_MissingFileFailClosed(t *testing.T) {
 		t.Fatalf("expected 1 skill, got %d", len(res.RelevantSkills))
 	}
 }
+
+func TestSkillEnforcement_FilterForWorkClass_ReadOnlyExcludesMutationSkills(t *testing.T) {
+	t.Parallel()
+
+	s := &SkillEnforcement{RelevantSkills: []map[string]any{
+		{
+			objects.FieldKeyID:                  "ASK-COMMUNITY-OBJECT-STEWARD",
+			objects.FieldKeyTitle:               "Kernel Object Stewardship Protocol",
+			objects.FieldKeyInstructionsSummary: "[orchestration-boot] Mint, update, promote kernel objects via CLI only.",
+		},
+		{
+			objects.FieldKeyID:                  "ASK-COMMUNITY-CODE-CRAFTSMAN",
+			objects.FieldKeyTitle:               "Code Craftsman",
+			objects.FieldKeyInstructionsSummary: "TDD, idiomatic implementation, and clean PRs.",
+		},
+		{
+			objects.FieldKeyID:                  "ASK-COMMUNITY-QA-VERIFICATION",
+			objects.FieldKeyTitle:               "QA Verification",
+			objects.FieldKeyInstructionsSummary: "REQ/CRIT/BLI traceability and VDS done-gates.",
+		},
+	}}
+
+	ro := s.FilterForWorkClass(WorkClassReadOnly)
+	roIDs := objectIDs(ro.RelevantSkills)
+	if len(roIDs) != 1 || roIDs[0] != "ASK-COMMUNITY-QA-VERIFICATION" {
+		t.Fatalf("expected only QA verification skill for read_only, got %v", roIDs)
+	}
+
+	coding := s.FilterForWorkClass(WorkClassCoding)
+	if len(coding.RelevantSkills) != len(s.RelevantSkills) {
+		t.Fatalf("expected all %d skills preserved for coding, got %d", len(s.RelevantSkills), len(coding.RelevantSkills))
+	}
+}

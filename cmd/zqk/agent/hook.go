@@ -21,10 +21,37 @@ import (
 )
 
 var (
-	atkRegex = regexp.MustCompile(`ATK-[A-Za-z0-9_-]+`)
-	bliRegex = regexp.MustCompile(`BLI-[A-Za-z0-9_-]+`)
-	priRegex = regexp.MustCompile(`PRI-[A-Za-z0-9_-]+`)
+	atkRegex  = regexp.MustCompile(`\bATK-[A-Za-z0-9_-]+`)
+	bliRegex  = regexp.MustCompile(`\bBLI-[A-Za-z0-9_-]+`)
+	priRegex  = regexp.MustCompile(`\bPRI-[A-Za-z0-9_-]+`)
+	reqRegex  = regexp.MustCompile(`\bREQ-[A-Za-z0-9_-]+`)
+	tdeRegex  = regexp.MustCompile(`\b(?:TDE|TD)-[A-Za-z0-9_-]+`)
+	tstRegex  = regexp.MustCompile(`\bTST-[A-Za-z0-9_-]+`)
+	goalRegex = regexp.MustCompile(`\bGOAL-[A-Za-z0-9_-]+`)
+	epcRegex  = regexp.MustCompile(`\bEPC-[A-Za-z0-9_-]+`)
+	msRegex   = regexp.MustCompile(`\bMS-[A-Za-z0-9_-]+`)
+	critRegex = regexp.MustCompile(`\bCRIT-[A-Za-z0-9_-]+`)
 )
+
+func extractKernelTaskID(prompt string) string {
+	for _, re := range []*regexp.Regexp{
+		atkRegex,
+		bliRegex,
+		priRegex,
+		reqRegex,
+		tdeRegex,
+		tstRegex,
+		goalRegex,
+		epcRegex,
+		msRegex,
+		critRegex,
+	} {
+		if m := re.FindString(prompt); m != "" {
+			return m
+		}
+	}
+	return ""
+}
 
 // NewAgentHookCmd returns the parent command for vendor and kernel lifecycle hook integrations.
 func NewAgentHookCmd() *cobra.Command {
@@ -232,40 +259,22 @@ func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContex
 		return prompt, false
 	}
 
-	targetID := ""
-	if m := atkRegex.FindString(prompt); m != "" {
-		targetID = m
-	} else if m := bliRegex.FindString(prompt); m != "" {
-		targetID = m
-	} else if m := priRegex.FindString(prompt); m != "" {
-		targetID = m
-	}
-
-	desc := prompt
-	if targetID != "" {
-		desc = ""
-	} else if len(desc) > 300 {
-		desc = desc[:300]
-	}
-
-	// Only override WorkClass from the delegation prompt when it explicitly signals
-	// non-coding intent (read-only / audit / docs_eval); otherwise leave empty so
-	// AssemblePreparedContext respects explicit work_class on the BLI object.
-	var delegationWorkClass agentprompt.WorkClass
-	if classified := agentprompt.ClassifyWorkClass(prompt); classified != agentprompt.WorkClassCoding {
-		delegationWorkClass = classified
+	// Pass through unchanged when the prompt references no kernel work-item ID
+	// so ad-hoc / non-BLI subagent launches are not wrapped in generic boilerplate.
+	targetID := extractKernelTaskID(prompt)
+	if targetID == "" {
+		return prompt, false
 	}
 
 	prepared, prepErr := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
-		TaskID:         targetID,
-		SubagentType:   strings.TrimSpace(opts.subagentType),
-		Description:    desc,
-		ProjectRoot:    projectRoot,
-		Depth:          1,
-		IncludeTDD:     true,
-		Host:           agentprompt.NormalizePromptHost(opts.vendor),
-		WorkClass:      delegationWorkClass,
-		CompactContext: true,
+		TaskID:           targetID,
+		SubagentType:     strings.TrimSpace(opts.subagentType),
+		DelegationPrompt: prompt,
+		ProjectRoot:      projectRoot,
+		Depth:            1,
+		IncludeTDD:       true,
+		Host:             agentprompt.NormalizePromptHost(opts.vendor),
+		CompactContext:   true,
 	})
 	if prepErr == nil && prepared.Prompt != "" {
 		return fmt.Sprintf("%s\n\n## Subagent Specific Instructions\n%s", prepared.Prompt, prompt), true

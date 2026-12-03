@@ -282,6 +282,60 @@ func skillMatchesQuery(query, title, desc, summary string) bool {
 	return false
 }
 
+// FilterForWorkClass scopes skills to the task's work class.
+// For read-only / audit tasks, mutation-oriented skills (e.g. object-steward,
+// code-craftsman, or skills instructing mint/update/promote/edit/write mutations)
+// are excluded so the prompt stays aligned with read-only execution.
+func (s *SkillEnforcement) FilterForWorkClass(workClass WorkClass) *SkillEnforcement {
+	if s == nil || !workClass.IsReadOnly() {
+		return s
+	}
+	filtered := make([]map[string]any, 0, len(s.RelevantSkills))
+	for _, skillObj := range s.RelevantSkills {
+		if isMutationOrientedSkill(skillObj) {
+			continue
+		}
+		filtered = append(filtered, skillObj)
+	}
+	return &SkillEnforcement{RelevantSkills: filtered}
+}
+
+func isMutationOrientedSkill(skillObj map[string]any) bool {
+	if skillObj == nil {
+		return false
+	}
+	id := strings.ToUpper(strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyID)))
+	for _, marker := range []string{
+		"OBJECT-STEWARD",
+		"CODE-CRAFTSMAN",
+		"FUNCTIONAL-CRAFTSMAN",
+	} {
+		if strings.Contains(id, marker) {
+			return true
+		}
+	}
+
+	text := strings.ToLower(strings.Join([]string{
+		objects.GetString(skillObj, objects.FieldKeyTitle),
+		objects.GetString(skillObj, objects.FieldKeyDescription),
+		objects.GetString(skillObj, objects.FieldKeyInstructionsSummary),
+	}, " "))
+	for _, kw := range []string{
+		"mint, update, promote",
+		"mint/update/promote",
+		"object steward",
+		"object stewardship",
+		"code craftsman",
+		"clean prs",
+		"tdd, idiomatic implementation",
+	} {
+		if strings.Contains(text, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 // GeneratePromptSection lists skills as ID+title+path refs. Bodies stay on ASK-* / SKILL.md.
 func (s *SkillEnforcement) GeneratePromptSection() string {
 	return s.GeneratePromptSectionRefs()
@@ -295,7 +349,7 @@ func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
 
 	var sb strings.Builder
 	sb.WriteString("## Relevant Agent Skills\n")
-	sb.WriteString(paths.RewriteCanonicalCLIInvocations("Resolve mandates with `zqk object get <ASK-id>` or the listed `file_path`. Do not persist instruction bodies on the task object.\n\n"))
+	sb.WriteString("Relevant skills (ID + path refs):\n\n")
 
 	for _, skillObj := range s.RelevantSkills {
 		title, _ := skillObj[objects.FieldKeyTitle].(string)

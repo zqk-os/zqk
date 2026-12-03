@@ -1,6 +1,9 @@
 package agentprompt
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // WorkClass selects cognition + exec-root policy for an ATK.
 // Coding ATKs isolate to worktrees and use the test/build harness.
@@ -33,12 +36,53 @@ func ParseWorkClass(raw string) WorkClass {
 	}
 }
 
+var (
+	// codingImperativeVerbRegex matches imperative coding verbs that signal a mutating
+	// implementation task rather than a whole-task read-only audit.
+	codingImperativeVerbRegex = regexp.MustCompile(`\b(?:implement|fix|add\s+(?:\w+\s+)?tests?|refactor|create|write|build)\b`)
+
+	// readOnlyWholeTaskMarkers match explicit whole-task read-only framing.
+	// Scope constraints (e.g. "do not modify the public API", "no edits to vendor/")
+	// and code identifiers (e.g. "ReadOnly") are intentionally excluded.
+	readOnlyWholeTaskMarkers = []string{
+		"read-only audit",
+		"read only audit",
+		"read-only qa",
+		"read only qa",
+		"read-only review",
+		"read only review",
+		"read-only check",
+		"read only check",
+		"read-only inspection",
+		"read only inspection",
+		"read-only verification",
+		"read only verification",
+		"qa audit",
+		"audit only",
+		"inspect only",
+		"review only",
+		"verification only",
+		"verify only",
+	}
+
+	readOnlyLinePrefixes = []string{
+		"read-only:",
+		"read-only ",
+		"read only:",
+		"read only ",
+	}
+)
+
 // ClassifyWorkClass inspects title/description/steer/delegation text for docs-eval
-// or read-only/audit markers.
+// or explicit whole-task read-only/audit framing.
 // Default is coding (fail closed toward isolation for source ATKs).
+//
+// Callers with structural signals (subagent tool declarations via IsSubagentReadOnly
+// or an explicit work_class field on the task object) should evaluate those first
+// before falling back to text classification.
 func ClassifyWorkClass(parts ...string) WorkClass {
 	joined := strings.ToLower(strings.Join(parts, "\n"))
-	if joined == "" {
+	if strings.TrimSpace(joined) == "" {
 		return WorkClassCoding
 	}
 	for _, marker := range []string{
@@ -58,29 +102,34 @@ func ClassifyWorkClass(parts ...string) WorkClass {
 			return WorkClassDocsEval
 		}
 	}
-	for _, marker := range []string{
-		"read-only",
-		"read only",
-		"readonly",
-		"do not modify",
-		"don't modify",
-		"no modifications",
-		"no edits",
-		"do not edit",
-		"don't edit",
-		"qa audit",
-		"read-only audit",
-		"inspect only",
-		"review only",
-		"audit only",
-		"verification only",
-		"verify only",
-	} {
-		if strings.Contains(joined, marker) {
-			return WorkClassReadOnly
-		}
+	if hasImperativeCodingVerb(joined) {
+		return WorkClassCoding
+	}
+	if hasWholeTaskReadOnlyFraming(joined) {
+		return WorkClassReadOnly
 	}
 	return WorkClassCoding
+}
+
+func hasImperativeCodingVerb(lowerText string) bool {
+	return codingImperativeVerbRegex.MatchString(lowerText)
+}
+
+func hasWholeTaskReadOnlyFraming(lowerText string) bool {
+	for _, marker := range readOnlyWholeTaskMarkers {
+		if strings.Contains(lowerText, marker) {
+			return true
+		}
+	}
+	for _, line := range strings.Split(lowerText, "\n") {
+		trimmed := strings.TrimSpace(line)
+		for _, prefix := range readOnlyLinePrefixes {
+			if strings.HasPrefix(trimmed, prefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // IsDocsEval reports whether class is docs/CEF evaluation work.
