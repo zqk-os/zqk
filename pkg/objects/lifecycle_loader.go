@@ -659,9 +659,10 @@ func (ll *LifecycleLoader) IsPreliminaryStatusForKind(kind, status string) (bool
 		if errors.Is(err, ErrLifecycleStatusUnknown) {
 			return false, nil
 		}
-		// If lifecycle files cannot be resolved (e.g. unseeded test environment), fallback to canonical preliminary statuses
+		// If lifecycle files cannot be resolved (e.g. unseeded test environment), fallback to canonical preliminary statuses.
+		// Note: "exploring" is post-originated on the CAS plane and must never be treated as preliminary (#1348).
 		switch status {
-		case "conceptual", "exploring", "identified", "draft", "proposed":
+		case "conceptual", "identified", "draft", "proposed":
 			return true, nil
 		}
 		return false, err
@@ -670,7 +671,7 @@ func (ll *LifecycleLoader) IsPreliminaryStatusForKind(kind, status string) (bool
 		return true, nil
 	}
 	switch resolved.Value {
-	case "conceptual", "exploring", "identified", "draft", "proposed":
+	case "conceptual", "identified", "draft", "proposed":
 		return true, nil
 	}
 	return false, nil

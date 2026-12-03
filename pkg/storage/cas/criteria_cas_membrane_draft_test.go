@@ -8,9 +8,15 @@ import (
 
 func TestShouldUseObjectDraftPlane_PreliminaryStatuses(t *testing.T) {
 	t.Parallel()
-	// exploring/identified are preliminary origins; draft is too. Active is not.
-	if !shouldUseObjectDraftPlane(objects.KindBacklogItem, objects.ObjectStatusExploring) {
-		t.Fatal("backlog_item exploring must park on draft plane")
+	// conceptual/identified/draft are preliminary; post-originated exploring/planned/active use CAS (#1348).
+	if !shouldUseObjectDraftPlane(objects.KindBacklogItem, objects.ObjectStatusConceptual) {
+		t.Fatal("backlog_item conceptual must park on draft plane")
+	}
+	if shouldUseObjectDraftPlane(objects.KindBacklogItem, objects.ObjectStatusOriginated) {
+		t.Fatal("backlog_item originated must use CAS, not draft plane")
+	}
+	if shouldUseObjectDraftPlane(objects.KindBacklogItem, objects.ObjectStatusExploring) {
+		t.Fatal("backlog_item exploring must stay on CAS, not demote to draft plane")
 	}
 	if !shouldUseObjectDraftPlane(objects.KindTechnicalDebt, "identified") {
 		t.Fatal("technical_debt identified must park on draft plane")

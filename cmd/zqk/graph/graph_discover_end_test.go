@@ -374,7 +374,7 @@ func TestDiscover_EndToEnd_RealHierarchy(t *testing.T) {
 		objects.FieldKeyID:            "BLI-GRAPH-001",
 		objects.FieldKeyKind:          objects.KindBacklogItem,
 		objects.FieldKeyTitle:         "Elevation Unit Tests",
-		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
+		objects.FieldKeyStatus:        objects.ObjectStatusConceptual,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 		objects.FieldKeyGoalRefs:      []string{"GOAL-GRAPH-001"},
 	}

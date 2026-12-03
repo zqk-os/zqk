@@ -184,8 +184,8 @@ func TestCAS_FieldValidation(t *testing.T) {
 	if readObj[objects.FieldKeyTitle] != "Valid Object" {
 		t.Errorf("Expected title 'Valid Object', got %v", readObj[objects.FieldKeyTitle])
 	}
-	if readObj[objects.FieldKeyStatus] != objects.ObjectStatusRoadmap {
-		t.Errorf("Expected status %q after CreateCASVisible, got %v", objects.ObjectStatusRoadmap, readObj[objects.FieldKeyStatus])
+	if readObj[objects.FieldKeyStatus] != objects.ObjectStatusExploring {
+		t.Errorf("Expected status %q after CreateCASVisible, got %v", objects.ObjectStatusExploring, readObj[objects.FieldKeyStatus])
 	}
 
 	t.Logf("✓ Field validation works with CAS - required fields enforced, valid objects created successfully")

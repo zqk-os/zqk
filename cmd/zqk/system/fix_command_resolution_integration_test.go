@@ -109,13 +109,13 @@ func TestFixCommandResolution_RealData(t *testing.T) {
 			t.Fatalf("Failed to create criteria: %v", err)
 		}
 
-		// Create backlog item with "exploring" status (doesn't require milestone_refs)
+		// Create backlog item with "conceptual" status (draft plane, doesn't require milestone_refs)
 		backlogObj := map[string]any{
 			objects.FieldKeyID:            "BLI-998",
 			objects.FieldKeyCriteriaRefs:  []string{"CRIT-998"},
 			objects.FieldKeyKind:          "backlog_item",
 			objects.FieldKeyTitle:         "White-Label Branding System",
-			objects.FieldKeyStatus:        objects.ObjectStatusExploring, // Start with valid status
+			objects.FieldKeyStatus:        objects.ObjectStatusConceptual, // Start with valid draft-plane status
 			objects.FieldKeyCategory:      "feature",
 			objects.FieldKeyTags:          []string{"branding", "white-label"},
 			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,

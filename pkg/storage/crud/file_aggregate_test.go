@@ -112,8 +112,8 @@ func TestAggregate_GroupBy(t *testing.T) {
 		storage.CreateCASVisible(t, fos, ctx, secCtx, item, storage.DistinctLeaveStatusForTest(kind, intended))
 	}
 
-	// Test group by durable status. The transition pipeline advances preliminary
-	// exploring objects to roadmap; validated objects remain validated.
+	// Test group by durable status. Post-originated exploring objects stay on the
+	// CAS plane (#1348); validated objects remain validated.
 	filter := storage.ListFilter{
 		Kind:    "backlog_item",
 		GroupBy: "status",
@@ -132,11 +132,11 @@ func TestAggregate_GroupBy(t *testing.T) {
 		t.Fatal("Expected groups to be populated")
 	}
 
-	roadmapGroup, ok := result.Groups[objects.ObjectStatusRoadmap]
+	exploringGroup, ok := result.Groups[objects.ObjectStatusExploring]
 	if !ok {
-		t.Fatal("Expected 'roadmap' group")
+		t.Fatal("Expected 'exploring' group")
 	}
-	assertAggregationCount(t, "roadmap count", roadmapGroup.Aggregations["count"], 2)
+	assertAggregationCount(t, "exploring count", exploringGroup.Aggregations["count"], 2)
 
 	validatedGroup, ok := result.Groups[objects.ObjectStatusValidated]
 	if !ok {
@@ -402,13 +402,13 @@ func TestAggregate_GroupByWithSum(t *testing.T) {
 	if result.Groups == nil {
 		t.Fatal("expected groups")
 	}
-	roadmap := result.Groups[objects.ObjectStatusRoadmap]
-	if roadmap == nil {
-		t.Fatal("expected roadmap group")
+	exploring := result.Groups[objects.ObjectStatusExploring]
+	if exploring == nil {
+		t.Fatal("expected exploring group")
 	}
-	assertAggregationCount(t, "roadmap n", roadmap.Aggregations["n"], 2)
-	if s, ok := roadmap.Aggregations["total_score"].(float64); !ok || s != 30.0 {
-		t.Errorf("roadmap total_score: got %v", roadmap.Aggregations["total_score"])
+	assertAggregationCount(t, "exploring n", exploring.Aggregations["n"], 2)
+	if s, ok := exploring.Aggregations["total_score"].(float64); !ok || s != 30.0 {
+		t.Errorf("exploring total_score: got %v", exploring.Aggregations["total_score"])
 	}
 	validated := result.Groups[objects.ObjectStatusValidated]
 	if validated == nil {

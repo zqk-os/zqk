@@ -247,7 +247,7 @@ func TestViolationResolution_Reference_KindMismatch(t *testing.T) {
 		objects.FieldKeyID:            "BLI-311",
 		objects.FieldKeyKind:          "backlog_item",
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
+		objects.FieldKeyStatus:        objects.ObjectStatusConceptual,
 		objects.FieldKeyTitle:         "Reference Kind Mismatch Test",
 		"goal_ref":                    "GOAL-001", // Reference to goal, but ID pattern suggests backlog_item
 		objects.FieldKeyCreatedAt:     "2026-01-02T00:00:00Z",

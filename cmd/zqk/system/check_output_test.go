@@ -22,7 +22,7 @@ func TestPreliminaryCASIssue(t *testing.T) {
 
 	issue, ok := preliminaryCASIssue(CheckResult{
 		ObjectKind: objects.KindBacklogItem,
-		Status:     objects.ObjectStatusExploring,
+		Status:     objects.ObjectStatusConceptual,
 	})
 	if !ok {
 		t.Fatal("listable preliminary status must be a CAS membrane violation")
@@ -30,7 +30,7 @@ func TestPreliminaryCASIssue(t *testing.T) {
 	if issue.Category != categoryIntegrity || issue.Tier != 1 {
 		t.Fatalf("issue=%+v, want Layer-0 integrity", issue)
 	}
-	if !strings.Contains(issue.Message, objects.ObjectStatusExploring) {
+	if !strings.Contains(issue.Message, objects.ObjectStatusConceptual) {
 		t.Fatalf("message=%q, want status", issue.Message)
 	}
 
@@ -357,7 +357,7 @@ func TestEvaluateSystemCheckPristine(t *testing.T) {
 		{
 			ObjectID:   "BLI-002",
 			ObjectKind: "backlog_item",
-			Status:     "exploring", // preliminary status in CAS
+			Status:     "conceptual", // preliminary status in CAS
 			Issues:     nil,
 		},
 	}

@@ -81,6 +81,7 @@ func TestInstanceValidator_ValidateInstance(t *testing.T) {
 					objects.FieldKeyID:            "BLI-001",
 					objects.FieldKeyKind:          "backlog_item",
 					objects.FieldKeyTitle:         "Test Item",
+					objects.FieldKeyDescription:   "Test backlog item description",
 					objects.FieldKeyStatus:        "exploring",
 					objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 					objects.FieldKeyGoalRefs:      []any{"GOAL-123"},

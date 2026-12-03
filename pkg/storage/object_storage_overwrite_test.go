@@ -508,12 +508,13 @@ func TestCascadeDeleteRequiresExplicitFlag(t *testing.T) {
 	// Core hard-delete is fail-closed; allow so this test can assert cascade-flag semantics.
 	cliCtx := storage.WithTestHardDelete(ctx)
 
-	// Create a goal
+	// Create a CAS-plane goal
 	goalID := "GOAL-999"
 	goal := map[string]any{
 		objects.FieldKeyID:            goalID,
 		objects.FieldKeyKind:          "goal",
 		objects.FieldKeyTitle:         "Test Goal",
+		objects.FieldKeyDescription:   "Substantive goal description for cascade delete verification.",
 		objects.FieldKeyStatus:        objects.ObjectStatusActive,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
@@ -521,12 +522,13 @@ func TestCascadeDeleteRequiresExplicitFlag(t *testing.T) {
 		t.Fatalf("failed to create goal: %v", err)
 	}
 
-	// Create a backlog item that references the goal
+	// Create a CAS-plane backlog item that references the goal (#1348)
 	backlogID := "BLI-995"
 	backlog := map[string]any{
 		objects.FieldKeyID:            backlogID,
 		objects.FieldKeyKind:          "backlog_item",
 		objects.FieldKeyTitle:         "Test Backlog Item",
+		objects.FieldKeyDescription:   "Substantive backlog item description referencing test goal.",
 		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
 		objects.FieldKeyGoalRefs:      []string{goalID},
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,

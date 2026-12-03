@@ -6,23 +6,23 @@ reasons; successful promotes materialize to CAS and remove the draft file.
 
 Default is dry-run; pass --all (or --max with filters) to apply.
 
-  Dry-run (default): show draft-plane promote candidates
+  Dry-run: show draft-plane promote candidates without writing
   zqk object draft promote --dry-run --all
   Promote all draft agent_task objects that are ready
-  zqk object draft promote --kind agent_task --all --dry-run=false
+  zqk object draft promote --kind agent_task --all
   Promote up to 10 drafts with id prefix ATK-
-  zqk object draft promote --id-prefix ATK- --max 10 --dry-run=false
+  zqk object draft promote --id-prefix ATK- --max 10
 
 Usage:
   zqk object draft promote [flags]
 
 Flags:
       --all                 Required to apply promotes across the matched set (fail closed without this or --max+filters)
-      --dry-run             List matching drafts and probe promote readiness without writing (default true)
+      --dry-run             Preview matching drafts and probe promote readiness without writing (auto-enabled when neither --all nor --max is passed)
   -f, --format string       Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link) (default "table")
       --id-prefix string    Only ids with this prefix
       --kind string         Limit to one object kind directory under object_drafts
-      --max int             Optional cap on promotions / would-promote listings
+      --max int             Cap how many matched drafts are processed (applying still requires a filter or --all)
       --older-than string   Only drafts whose file mtime is older than this duration (e.g. 24h, 168h)
   -o, --output string       Write output to file
   -q, --quiet               Suppress non-essential output

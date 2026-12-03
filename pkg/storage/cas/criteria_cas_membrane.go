@@ -124,8 +124,8 @@ func RefuseCriteriaCASWithoutCategory(kind string, isDraft bool, data []byte) er
 // ShouldUseObjectDraftPlane is true for CAS kinds in a preliminary lifecycle status.
 func ShouldUseObjectDraftPlane(kind, status string) bool {
 	// Must match pkg/storage.shouldUseObjectDraftPlane for non-stream kinds:
-	// lifecycle preliminary (exploring/identified/draft/…) parks on the draft plane.
-	// The previous draft|draft_pending literal left backlog_item exploring on CAS.
+	// lifecycle preliminary (conceptual/identified/draft/…) parks on the draft plane.
+	// Post-originated statuses like backlog_item exploring remain on CAS (#1348).
 	// TRACK: draft-plane create / promote membrane.
 	if kind == "" || status == "" {
 		return false

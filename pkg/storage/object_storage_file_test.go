@@ -572,7 +572,7 @@ func TestFileObjectStorage_List_GroupingAndCounting(t *testing.T) {
 		{objects.FieldKeyID: "BLI-005", objects.FieldKeyKind: "backlog_item", objects.FieldKeyTitle: "Item 5", objects.FieldKeyStatus: objects.ObjectStatusInProgress, objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion, objects.FieldKeyCategory: "product"},
 	}
 
-	// Promote off draft plane; preliminary intents (exploring) map via DistinctLeaveStatusForTest.
+	// Create CAS-visible fixtures; post-originated exploring stays on CAS (#1348).
 	//
 	for _, obj := range testObjects {
 		intended, _ := obj[objects.FieldKeyStatus].(string)
@@ -595,14 +595,14 @@ func TestFileObjectStorage_List_GroupingAndCounting(t *testing.T) {
 			t.Fatal("expected groups, got nil")
 		}
 
-		// exploring → roadmap (non-preliminary leave); planned + in_progress unchanged
+		// exploring, planned, and in_progress all remain on CAS (#1348)
 		if len(result.Groups) != 3 {
 			t.Errorf("expected 3 groups, got %d", len(result.Groups))
 		}
 
 		// Verify group counts
-		if len(result.Groups[objects.ObjectStatusRoadmap]) != 2 {
-			t.Errorf("expected 2 items in %q group, got %d", objects.ObjectStatusRoadmap, len(result.Groups[objects.ObjectStatusRoadmap]))
+		if len(result.Groups[objects.ObjectStatusExploring]) != 2 {
+			t.Errorf("expected 2 items in %q group, got %d", objects.ObjectStatusExploring, len(result.Groups[objects.ObjectStatusExploring]))
 		}
 		if len(result.Groups["planned"]) != 2 {
 			t.Errorf("expected 2 items in 'planned' group, got %d", len(result.Groups["planned"]))

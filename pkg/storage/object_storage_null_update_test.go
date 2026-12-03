@@ -42,7 +42,7 @@ func TestUpdateFieldToEmptyString(t *testing.T) {
 	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"admin"}, []string{"read:*", "write:*"})
 	ctx := context.Background()
 
-	// Create object with non-empty fields
+	// Create draft-plane object with non-empty fields (CAS plane requires non-empty description; #1348)
 	objID := "BLI-986"
 	obj := map[string]any{
 		objects.FieldKeyID:            objID,
@@ -50,7 +50,7 @@ func TestUpdateFieldToEmptyString(t *testing.T) {
 		objects.FieldKeyTitle:         "Original Title",
 		objects.FieldKeyDescription:   "Original Description",
 		objects.FieldKeyNotes:         "Original notes",
-		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
+		objects.FieldKeyStatus:        objects.ObjectStatusConceptual,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
 
@@ -120,7 +120,7 @@ func TestUpdateFieldToNil(t *testing.T) {
 	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"admin"}, []string{"read:*", "write:*"})
 	ctx := context.Background()
 
-	// Create object with non-empty fields
+	// Create draft-plane object with non-empty fields (CAS plane requires non-empty description; #1348)
 	objID := "BLI-985"
 	obj := map[string]any{
 		objects.FieldKeyID:            objID,
@@ -128,7 +128,7 @@ func TestUpdateFieldToNil(t *testing.T) {
 		objects.FieldKeyTitle:         "Original Title",
 		objects.FieldKeyDescription:   "Original Description",
 		objects.FieldKeyNotes:         "Original notes",
-		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
+		objects.FieldKeyStatus:        objects.ObjectStatusConceptual,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
 
@@ -303,7 +303,7 @@ func TestUpdateMultipleFieldsToEmpty(t *testing.T) {
 	secCtx := pkgctx.NewSecurityContext("ACC-TEST", []string{"admin"}, []string{"read:*", "write:*"})
 	ctx := context.Background()
 
-	// Create object with multiple fields
+	// Create draft-plane object with multiple fields (CAS plane requires non-empty description; #1348)
 	objID := "BLI-983"
 	obj := map[string]any{
 		objects.FieldKeyID:            objID,
@@ -312,7 +312,7 @@ func TestUpdateMultipleFieldsToEmpty(t *testing.T) {
 		objects.FieldKeyDescription:   "Original Description",
 		objects.FieldKeyNotes:         "Original notes",
 		objects.FieldKeyContext:       "Original context",
-		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
+		objects.FieldKeyStatus:        objects.ObjectStatusConceptual,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
 
@@ -356,8 +356,8 @@ func TestUpdateMultipleFieldsToEmpty(t *testing.T) {
 	if updated[objects.FieldKeyTitle] != "Original Title" {
 		t.Errorf("title was wiped: expected 'Original Title', got %v", updated[objects.FieldKeyTitle])
 	}
-	if updated[objects.FieldKeyStatus] != "exploring" {
-		t.Errorf("status was wiped: expected 'exploring', got %v", updated[objects.FieldKeyStatus])
+	if updated[objects.FieldKeyStatus] != objects.ObjectStatusConceptual {
+		t.Errorf("status was wiped: expected %q, got %v", objects.ObjectStatusConceptual, updated[objects.FieldKeyStatus])
 	}
 
 	// Cleanup

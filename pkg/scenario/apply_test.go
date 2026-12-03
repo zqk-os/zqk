@@ -522,7 +522,7 @@ objects:
   backlog_items:
     - id_hint: BLI-QAD-001
       title: QA Disparity Remediation Backlog Item
-      status: exploring
+      status: conceptual
       requirement_refs: [REQ-QAD-001]
       criteria_refs: [CRIT-QAD-001]
 `
