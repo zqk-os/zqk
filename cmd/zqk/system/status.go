@@ -73,8 +73,15 @@ func runStatus(cmd *cobra.Command, verbose bool) error {
 		}
 	}
 
-	// Output based on format
+	// Output based on format. Under --context mcp (or ai-agent), default to JSON when --format is unset.
 	format := cli.GetFormat(cmd)
+	if !cli.FormatFlagExplicitlySet(cmd) {
+		if ctx != nil && (ctx.Profile == "mcp" || ctx.Profile == "ai-agent") {
+			format = cli.FormatJSON
+		} else if ctxFlag, flagErr := cmd.Flags().GetString("context"); flagErr == nil && (ctxFlag == "mcp" || ctxFlag == "ai-agent") {
+			format = cli.FormatJSON
+		}
+	}
 	switch format {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
 		if err := cli.FormatOutput(cmd, statusData); err != nil {

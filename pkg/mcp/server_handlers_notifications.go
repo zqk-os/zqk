@@ -125,82 +125,10 @@ func (s *Server) handleNotificationInitialized(_ context.Context, _ string, para
 	// This is handled in message_processor.go sendResponse() for "initialize" method
 	// No need for delayed goroutine - callback is invoked exactly when response is written
 
-	// Client is now ready - we can route notifications to this client ID
-	// This ID can be used in events/subscribe and other notification routing
-
-	// Send welcome message to client (non-blocking, errors are ignored)
-	// This prompts the client to introduce itself
-	// CRITICAL: Use process group manager to track this goroutine
-	// This ensures it can be controlled during shutdown
-	_, _ = s.processGroupManager.SpawnGoroutine(
-		"welcome-message",
-		"Welcome Message Sender",
-		"Sends welcome message to client after initialization",
-		false, // Not critical - can be cancelled during shutdown
-		func(ctx context.Context) {
-			// Small delay to ensure transport writer is set from the main serve loop
-			select {
-			case <-ctx.Done():
-				return // Shutdown ordered, exit immediately
-			case <-time.After(DefaultLogNotificationTimeout):
-				// Continue after delay
-			}
-
-			// Try sending with retry (transport might not be ready immediately)
-			maxRetries := DefaultNotificationMaxRetries
-			for i := 0; i < maxRetries; i++ {
-				// CRITICAL: Check shutdown context on EACH loop iteration
-				// Process group manager provides the context, which is cancelled on shutdown
-				select {
-				case <-ctx.Done():
-					return // Shutdown ordered, exit immediately
-				default:
-					// Continue with retry
-				}
-
-				// CRITICAL: Final shutdown check immediately before SendMessageToClient
-				// This prevents any lock acquisition during shutdown
-				// Check both atomic flag and context for maximum reliability
-				if s.shutdownFlag.Load() == 1 {
-					return // Shutdown ordered, exit immediately
-				}
-				select {
-				case <-ctx.Done():
-					return // Shutdown ordered, exit immediately
-				default:
-				}
-
-				err := s.SendMessageToClient(
-					"Welcome! Please introduce yourself and let me know how I can help you today.",
-					"welcome",
-					"medium",
-				)
-				if err == nil {
-					// Success - message sent
-					clientIDWithRole := s.getClientIDWithRole()
-					logClientID := clientIDWithRole
-					if logClientID == emptyValue {
-						logClientID = clientID // Fallback to stored clientID
-					}
-					if s.getTraceWriter() != nil {
-						s.traceLogf("[MCP_INFO] ← Welcome message sent to client: client_id=%s", logClientID)
-					}
-					return // Success, exit goroutine
-				}
-				// Log error to trace if available (for debugging)
-				s.traceLogf("[MCP_WARN] ✗ Welcome message send attempt %d/%d failed: %v", i+1, maxRetries, err)
-				if i < maxRetries-1 {
-					// Wait before retry, but check shutdown context
-					select {
-					case <-ctx.Done():
-						return // Shutdown ordered during wait, exit immediately
-					case <-time.After(200 * time.Millisecond):
-						// Continue retry
-					}
-				}
-			}
-		},
-	)
+	// Client is now ready - we can route notifications to this client ID.
+	// Do not emit an unsolicited chat welcome notification on notifications/initialized:
+	// MCP clients (such as Claude Code) expect clean protocol framing without unsolicited prompts.
+	s.traceLogf("[MCP_INFO] Client initialized notification processed: client_id=%s", logClientID)
 
 	// No response needed for notifications - fire-and-forget per JSON-RPC 2.0 spec
 	// Return special sentinel value to indicate no response should be sent

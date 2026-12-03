@@ -153,16 +153,21 @@ func (s *Server) handleToolsCall(ctx context.Context, _ string, params json.RawM
 		}
 	}
 
-	// Determine format from result if available (CLI commands may return format info)
+	// Determine format and error flag from result if available (CLI commands may return format/success info)
 	formatHint := emptyValue
+	isError := false
 	if resultMap, ok := result.(map[string]any); ok {
 		if format, ok := resultMap[objects.FieldKeyFormat].(string); ok {
 			formatHint = format
+		}
+		if success, hasSuccess := resultMap["success"].(bool); hasSuccess && !success {
+			isError = true
 		}
 	}
 
 	// Build content using config-driven content type and MIME type detection
 	return ToolCallResult{
 		Content: s.buildToolCallContent(string(resultJSON), formatHint),
+		IsError: isError,
 	}, nil
 }

@@ -125,15 +125,28 @@ func (s *Server) SendMessageToClientByID(clientID, message, messageType, priorit
 		return nil
 	}
 
-	// Create JSON-RPC notification
+	// Create spec-compliant MCP logging notification ({level, logger, data})
+	level := "info"
+	switch priority {
+	case "critical", "error":
+		level = "error"
+	case "high", "warning", "warn":
+		level = "warning"
+	case "low", "debug":
+		level = "debug"
+	}
 	notification := map[string]any{
 		jsonrpcFieldJSONRPC: JSONRPCVersion,
 		jsonrpcFieldMethod:  notificationMethodMessage,
 		jsonrpcFieldParams: map[string]any{
-			"message":                message,
-			"message_type":           messageType,
-			objects.FieldKeyPriority: priority,
-			"timestamp":              zqktime.NowRFC3339UTC(),
+			"level":  level,
+			"logger": GetBrandPrefix(),
+			"data": map[string]any{
+				"message":                message,
+				"message_type":           messageType,
+				objects.FieldKeyPriority: priority,
+				"timestamp":              zqktime.NowRFC3339UTC(),
+			},
 		},
 	}
 

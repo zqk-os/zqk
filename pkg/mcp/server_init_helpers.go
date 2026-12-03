@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/migration/detector"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -939,9 +940,12 @@ func (s *Server) finalizeInitialization(clientID, sequenceID string, initParams 
 		})
 	}
 
-	// Get server name and version from config or use defaults (BLI-958)
+	// Get server name and version from config or binary build version (BLI-958)
 	serverName := GetBrandPrefix()
-	serverVersion := "0.1.0"
+	serverVersion := strings.TrimPrefix(strings.TrimSpace(detector.GetCLIVersion()), "v")
+	if serverVersion == emptyValue {
+		serverVersion = "dev"
+	}
 	if s.config != nil {
 		if s.config.MCPServer.ServerInfo.Name != emptyValue {
 			serverName = s.config.MCPServer.ServerInfo.Name

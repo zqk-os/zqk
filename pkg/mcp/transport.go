@@ -43,8 +43,48 @@ func NewDefaultTransport() *DefaultTransport {
 	return &DefaultTransport{}
 }
 
+// bufferedFirstNonWhitespace inspects any bytes already buffered inside dec
+// (from an earlier read-ahead) without advancing dec's cursor.
+func bufferedFirstNonWhitespace(dec *json.Decoder) byte {
+	if dec == nil {
+		return 0
+	}
+	bufReader := dec.Buffered()
+	if bufReader == nil {
+		return 0
+	}
+	var b [1]byte
+	for {
+		n, err := bufReader.Read(b[:])
+		if n > 0 && !isWhitespace(b[0]) {
+			return b[0]
+		}
+		if err != nil {
+			return 0
+		}
+	}
+}
+
 // ReadMessage reads a message and detects its format
 func (t *DefaultTransport) ReadMessage(reader *bufio.Reader) ([]byte, *MessageFormat, error) {
+	// If an existing json.Decoder for this reader already buffered the start of
+	// the next raw JSON message (e.g., pipelined notifications/initialized +
+	// tools/list arriving in the same Read), decode from it directly instead of
+	// blocking on reader.Peek(1).
+	t.decMu.Lock()
+	if t.dec != nil && t.decReader == reader {
+		if first := bufferedFirstNonWhitespace(t.dec); first == '{' || first == '[' {
+			var raw json.RawMessage
+			err := t.dec.Decode(&raw)
+			t.decMu.Unlock()
+			if err != nil {
+				return nil, nil, errfmt.Newf("failed to decode raw JSON").Wrap(err)
+			}
+			return raw, &MessageFormat{IsRawJSON: true}, nil
+		}
+	}
+	t.decMu.Unlock()
+
 	// Skip leading whitespace
 	for {
 		b, err := reader.Peek(1)

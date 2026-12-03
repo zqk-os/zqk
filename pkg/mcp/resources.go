@@ -96,17 +96,19 @@ func RegisterCriticalResources(server *Server) {
 	// Load critical resources from spec
 	resourceSpecs, err := getCriticalResourcesFromSpec(server)
 	if err != nil {
-		// Log error but don't panic - allow server to start without critical resources
-		// This makes the server more resilient and allows it to function even if spec is missing
-		// Always log to both trace (if enabled) and system logger for visibility
+		// Missing optional critical_resources.yaml is expected on fresh projects; log at debug
+		// so stdio stderr stays clean unless a present spec file failed to parse.
+		if strings.Contains(err.Error(), "not found in any of the expected locations") {
+			server.traceLogf("[MCP_DEBUG] Optional critical resources spec not present; continuing without critical resources.")
+			return
+		}
 		server.traceLogf("[MCP_WARN] Failed to load critical resources spec: %v. Server will continue without critical resources.", err)
-		// Also log to system logger (writes to log files) for better visibility
 		logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
 		logging.Fluent(logger).Warn("Failed to load critical resources spec").
 			WithError(err).
 			EmitComponent("mcp_server").
 			Log()
-		return // Exit gracefully - server can function without critical resources
+		return
 	}
 
 	// Get project root for file existence checks (if needed)
