@@ -315,7 +315,13 @@ func (tx *FileObjectTransaction) rollbackApplied(ctx context.Context, secCtx *pk
 			_ = tx.storage.Delete(cliCtx, secCtx, act.id, false)
 		case OpUpdate:
 			if act.prevObj != nil {
-				_ = tx.storage.Update(cliCtx, secCtx, act.id, act.prevObj)
+				restore := maps.Clone(act.prevObj)
+				for k, v := range restore {
+					if s, ok := v.(string); ok && s == "" {
+						delete(restore, k)
+					}
+				}
+				_ = tx.storage.Update(cliCtx, secCtx, act.id, restore)
 			}
 		case OpDelete:
 			if act.prevObj != nil {

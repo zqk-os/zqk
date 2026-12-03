@@ -304,7 +304,7 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 				// that are not part of this update. Promotion (status change) still enforces all required fields.
 				objID := crud.GetObjectID(obj)
 				newStatus := objects.GetString(obj, objects.FieldKeyStatus)
-				isSameStatusDraftEdit := currentState == newStatus && IsDraftPlaneOnly(f.projectRoot, kind, objID) && len(options.ModifiedFields) > 0
+				isSameStatusDraftEdit := currentState != "" && currentState == newStatus && IsDraftPlaneOnly(f.projectRoot, kind, objID) && len(options.ModifiedFields) > 0
 				modSet := make(map[string]bool, len(options.ModifiedFields))
 				for _, mf := range options.ModifiedFields {
 					modSet[mf] = true
