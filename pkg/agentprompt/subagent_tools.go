@@ -119,6 +119,14 @@ func parseToolField(raw any) []string {
 			}
 		}
 		return out
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if t := strings.TrimSpace(item); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
 	case []any:
 		out := make([]string, 0, len(v))
 		for _, item := range v {

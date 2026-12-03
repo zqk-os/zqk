@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/objects"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -153,5 +154,156 @@ func TestIsSubagentReadOnly(t *testing.T) {
 	}
 	if IsSubagentReadOnly(root, "../escape") {
 		t.Error("path traversal must return false")
+	}
+}
+
+func TestIsPersonaReadOnlyAndClassifyPersonaWorkClass(t *testing.T) {
+	t.Parallel()
+
+	readOnlyRefs := []string{
+		"PER-COMMUNITY-QA-AUDITOR",
+		"PER-SYSTEM-CODE-REVIEWER",
+		"PER-SYSTEM-SECURITY-LINTER",
+		"PER-COMMUNITY-TPM",
+		"PER-SYSTEM-CONTEXT-COMPRESSOR",
+		"qa",
+		"auditor",
+		"reviewer",
+		"linter",
+		"tpm",
+		"inspector",
+		"verifier",
+		"observer",
+		"PER-CUSTOM-READ-ONLY",
+	}
+	for _, ref := range readOnlyRefs {
+		if !IsPersonaReadOnly(ref, nil) {
+			t.Errorf("IsPersonaReadOnly(%q, nil) = false, want true", ref)
+		}
+		if got := ClassifyPersonaWorkClass(ref, nil); got != WorkClassReadOnly {
+			t.Errorf("ClassifyPersonaWorkClass(%q, nil) = %q, want %q", ref, got, WorkClassReadOnly)
+		}
+	}
+
+	nonReadOnlyRefs := []string{
+		"",
+		"PER-COMMUNITY-SOFTWARE-ENGINEER",
+		"PER-COMMUNITY-CODE-CRAFTSMAN",
+		"PER-DEFAULT-AGENT",
+		"PER-DEFAULT-OPERATOR",
+		"PER-DEVELOPER",
+		"PER-INPROCESS-ENGINEER",
+		"PER-WORKER",
+	}
+	for _, ref := range nonReadOnlyRefs {
+		if IsPersonaReadOnly(ref, nil) {
+			t.Errorf("IsPersonaReadOnly(%q, nil) = true, want false", ref)
+		}
+		if got := ClassifyPersonaWorkClass(ref, nil); got != "" {
+			t.Errorf("ClassifyPersonaWorkClass(%q, nil) = %q, want empty", ref, got)
+		}
+	}
+
+	// Loaded persona object structural signals
+	cases := []struct {
+		name      string
+		ref       string
+		obj       map[string]any
+		wantRO    bool
+		wantClass WorkClass
+	}{
+		{
+			name:      "explicit work_class read_only",
+			ref:       "PER-CUSTOM-001",
+			obj:       map[string]any{"work_class": "read_only"},
+			wantRO:    true,
+			wantClass: WorkClassReadOnly,
+		},
+		{
+			name:      "explicit work_class docs_eval",
+			ref:       "PER-CUSTOM-002",
+			obj:       map[string]any{"work_class": "docs_eval"},
+			wantRO:    false,
+			wantClass: WorkClassDocsEval,
+		},
+		{
+			name:      "explicit work_class coding overrides qa name",
+			ref:       "PER-QA-TEST-WRITER",
+			obj:       map[string]any{"work_class": "coding"},
+			wantRO:    false,
+			wantClass: WorkClassCoding,
+		},
+		{
+			name:      "explicit read_only bool true",
+			ref:       "PER-CUSTOM-003",
+			obj:       map[string]any{"read_only": true},
+			wantRO:    true,
+			wantClass: WorkClassReadOnly,
+		},
+		{
+			name:      "explicit read_only bool false",
+			ref:       "PER-COMMUNITY-QA-AUDITOR",
+			obj:       map[string]any{"read_only": false},
+			wantRO:    false,
+			wantClass: "",
+		},
+		{
+			name:      "read-only tools list",
+			ref:       "PER-CUSTOM-004",
+			obj:       map[string]any{"tools": []string{"Read", "Grep", "Glob", "Bash"}},
+			wantRO:    true,
+			wantClass: WorkClassReadOnly,
+		},
+		{
+			name:      "mutating tools list",
+			ref:       "PER-CUSTOM-005",
+			obj:       map[string]any{"tools": []string{"Read", "Edit", "Write"}},
+			wantRO:    false,
+			wantClass: "",
+		},
+		{
+			name:      "disallowedTools Edit and Write",
+			ref:       "PER-CUSTOM-006",
+			obj:       map[string]any{"disallowedTools": "Edit, Write"},
+			wantRO:    true,
+			wantClass: WorkClassReadOnly,
+		},
+		{
+			name:      "read-only capabilities",
+			ref:       "PER-CUSTOM-007",
+			obj:       map[string]any{"capabilities": []string{"audit", "verification"}},
+			wantRO:    true,
+			wantClass: WorkClassReadOnly,
+		},
+		{
+			name:      "mixed coding and audit capabilities stay non-readonly",
+			ref:       "PER-CUSTOM-008",
+			obj:       map[string]any{"capabilities": []string{"coding", "audit"}},
+			wantRO:    false,
+			wantClass: "",
+		},
+		{
+			name:      "opaque ref with technical_program_manager role",
+			ref:       "PER-CUSTOM-009",
+			obj:       map[string]any{objects.FieldKeyRole: "technical_program_manager"},
+			wantRO:    true,
+			wantClass: WorkClassReadOnly,
+		},
+		{
+			name:      "opaque ref with qa_auditor role",
+			ref:       "PER-CUSTOM-010",
+			obj:       map[string]any{objects.FieldKeyRole: "qa_auditor"},
+			wantRO:    true,
+			wantClass: WorkClassReadOnly,
+		},
+	}
+
+	for _, tc := range cases {
+		if got := IsPersonaReadOnly(tc.ref, tc.obj); got != tc.wantRO {
+			t.Errorf("%s: IsPersonaReadOnly = %v, want %v", tc.name, got, tc.wantRO)
+		}
+		if got := ClassifyPersonaWorkClass(tc.ref, tc.obj); got != tc.wantClass {
+			t.Errorf("%s: ClassifyPersonaWorkClass = %q, want %q", tc.name, got, tc.wantClass)
+		}
 	}
 }

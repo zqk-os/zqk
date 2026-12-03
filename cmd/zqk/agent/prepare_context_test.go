@@ -353,3 +353,85 @@ func TestPrepareContextCmd_ClaudeCodeHostBriefing(t *testing.T) {
 	require.Error(t, errInvalid)
 	assert.Contains(t, errInvalid.Error(), "unsupported --host")
 }
+
+func TestPrepareContextCmd_ReadOnlyPersonaDerivesReadOnlyWorkClass(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Create a coding BLI that a QA auditor or reviewer might inspect.
+	codingBLI := map[string]any{
+		objects.FieldKeyID:            "BLI-TEST-RO-1407",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Implement authentication middleware",
+		objects.FieldKeyDescription:   "Implement JWT verification in pkg/auth and add unit tests.",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, codingBLI))
+
+	// Create a custom persona with opaque ID but read-only role/tools in storage.
+	customROPersona := map[string]any{
+		objects.FieldKeyID:            "PER-CUSTOM-VERIFY-1407",
+		objects.FieldKeyKind:          objects.KindPersona,
+		objects.FieldKeyTitle:         "Release Gate Verifier",
+		objects.FieldKeyDescription:   "Read-only release gate verifier persona for audit checks.",
+		objects.FieldKeyRole:          "qa_auditor",
+		objects.FieldKeyStatus:        objects.ObjectStatusApproved,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		"tools":                       []string{"Read", "Grep", "Glob", "Bash"},
+	}
+	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, customROPersona))
+
+	// 1. Read-only personas must resolve to WorkClassReadOnly even on a coding BLI.
+	readOnlyPersonas := []string{
+		"PER-COMMUNITY-QA-AUDITOR",
+		"PER-SYSTEM-CODE-REVIEWER",
+		"PER-SYSTEM-SECURITY-LINTER",
+		"PER-COMMUNITY-TPM",
+		"PER-CUSTOM-VERIFY-1407",
+	}
+	for _, personaRef := range readOnlyPersonas {
+		out, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
+			"BLI-TEST-RO-1407",
+			"--host", "claude_code",
+			"--persona-ref", personaRef,
+			"--tdd",
+			"--format", "json",
+		)
+		require.NoError(t, err, "persona=%s", personaRef)
+
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &payload), "persona=%s", personaRef)
+		assert.Equal(t, "read_only", payload["work_class"], "persona=%s", personaRef)
+
+		prompt, _ := payload["prompt"].(string)
+		assert.Contains(t, prompt, "## Read-Only Verification Mode", "persona=%s", personaRef)
+		assert.Contains(t, prompt, "Do not modify files, kernel objects, or repository state", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "Mutation Evidence Required", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "Code Implementation & Mutation", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "Apply necessary edits", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "- TDD:", "persona=%s", personaRef)
+	}
+
+	// 2. Coding persona and default worker on the same coding BLI preserve coding steps.
+	for _, personaRef := range []string{"PER-COMMUNITY-CODE-CRAFTSMAN", "PER-COMMUNITY-SOFTWARE-ENGINEER", ""} {
+		cmdArgs := []string{"prepare-context", "BLI-TEST-RO-1407", "--host", "claude_code", "--format", "json"}
+		if personaRef != "" {
+			cmdArgs = append(cmdArgs, "--persona-ref", personaRef)
+		}
+		out, err := executeAgentCommand(t, tempDir, provider, cmdArgs...)
+		require.NoError(t, err, "persona=%q", personaRef)
+
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &payload), "persona=%q", personaRef)
+		assert.Equal(t, "coding", payload["work_class"], "persona=%q", personaRef)
+
+		prompt, _ := payload["prompt"].(string)
+		assert.Contains(t, prompt, "## Mandatory Execution Steps (Mutation Evidence Required)", "persona=%q", personaRef)
+		assert.Contains(t, prompt, "Code Implementation & Mutation", "persona=%q", personaRef)
+		assert.NotContains(t, prompt, "## Read-Only Verification Mode", "persona=%q", personaRef)
+	}
+}
