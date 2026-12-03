@@ -363,10 +363,10 @@ func TestReapOrphanedProcesses(t *testing.T) {
 
 	getCommandLineHook = func(pid int) (string, error) {
 		if pid == 9999 {
-			return "zqk orchestrate " + tmpDir, nil
+			return "zqk orchestrate --project-root " + tmpDir, nil
 		}
 		if pid == 9998 {
-			return "zqk orchestrate /other/project", nil
+			return "zqk orchestrate --project-root /other/project", nil
 		}
 		return "", nil
 	}

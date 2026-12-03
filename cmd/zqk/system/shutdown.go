@@ -89,7 +89,7 @@ func NewShutdownCmd() *cobra.Command {
 						continue
 					}
 					cmdLine := process.ProcessCommandLine(pid)
-					if (strings.Contains(cmdLine, "scheduler") || strings.Contains(cmdLine, "ambient") || strings.Contains(cmdLine, "daemon")) && strings.Contains(cmdLine, absRoot) {
+					if shutdownCmdLineMatchesProject(cmdLine, absRoot) {
 						if proc, err := os.FindProcess(pid); err == nil {
 							_ = proc.Kill()
 						}
@@ -101,4 +101,13 @@ func NewShutdownCmd() *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// shutdownCmdLineMatchesProject reports whether cmdLine is a stray background daemon
+// (scheduler, ambient, or daemon) strictly scoped to projectRoot via exact root matching.
+func shutdownCmdLineMatchesProject(cmdLine, projectRoot string) bool {
+	if !strings.Contains(cmdLine, "scheduler") && !strings.Contains(cmdLine, "ambient") && !strings.Contains(cmdLine, "daemon") {
+		return false
+	}
+	return process.CmdLineBelongsToProjectRoot(cmdLine, "", projectRoot)
 }
