@@ -30,9 +30,15 @@ func TestStatusChecker_IsTerminal(t *testing.T) {
 func TestStatusChecker_IsPreliminary(t *testing.T) {
 	checker := GetGlobalStatusChecker()
 
-	// Test known kinds
-	if !checker.IsPreliminary("backlog_item", "exploring") {
-		t.Error("Expected backlog_item 'exploring' to be preliminary")
+	// Test known kinds: conceptual is preliminary; post-originated exploring stays on CAS (#1348).
+	if !checker.IsPreliminary("backlog_item", "conceptual") {
+		t.Error("Expected backlog_item 'conceptual' to be preliminary")
+	}
+	if checker.IsPreliminary("backlog_item", "originated") {
+		t.Error("Expected backlog_item 'originated' not to be preliminary")
+	}
+	if checker.IsPreliminary("backlog_item", "exploring") {
+		t.Error("Expected backlog_item 'exploring' not to be preliminary")
 	}
 	if checker.IsPreliminary("backlog_item", "in_progress") {
 		t.Error("Expected backlog_item 'in_progress' not to be preliminary")

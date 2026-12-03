@@ -249,11 +249,11 @@ func TestCAS_ReportGeneration(t *testing.T) {
 	storage.FlushAllOrFail(t, fileStorage.GetProjectRoot())
 
 	// Test List operation (what reports use to read objects).
-	// CreateCASVisible promotes preliminary exploring → roadmap.
+	// Post-originated exploring is CAS-visible directly without draft-plane promotion (#1348).
 	filter := storage.ListFilter{
 		Kind: "backlog_item",
 		Filters: map[string]any{
-			objects.FieldKeyStatus: objects.ObjectStatusRoadmap,
+			objects.FieldKeyStatus: objects.ObjectStatusExploring,
 		},
 	}
 
@@ -264,7 +264,7 @@ func TestCAS_ReportGeneration(t *testing.T) {
 
 	// Verify we got the correct objects
 	if len(result.Objects) < 2 {
-		t.Errorf("Expected at least 2 objects with status 'roadmap', got %d", len(result.Objects))
+		t.Errorf("Expected at least 2 objects with status 'exploring', got %d", len(result.Objects))
 	}
 
 	// Verify all returned objects are from CAS

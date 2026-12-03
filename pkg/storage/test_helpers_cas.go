@@ -127,17 +127,21 @@ func CreateCASVisible(t testing.TB, fs ObjectStorageProvider, ctx context.Contex
 	if err := fs.Create(ctx, secCtx, obj); err != nil {
 		t.Fatalf("CreateCASVisible Create %s: %v", id, err)
 	}
+	explicitLeave := leaveStatus != ""
 	if leaveStatus == "" {
 		leaveStatus = defaultLeavePreliminaryStatus(kind)
 	}
-	// Already CAS-visible (non-preliminary create path) — skip promote.
+	// Already CAS-visible (non-preliminary create path) — skip promote unless caller requested a specific target status.
 	if f, ok := fs.(*FileObjectStorage); ok && !f.objectDraftPlaneExists(kind, id) {
-		t.Logf("CreateCASVisible %s: objectDraftPlaneExists is FALSE! Skipping promote!", id)
-		// Keep caller map aligned with durable status (avoid later Update demoting via stale exploring).
-		if st := objects.GetString(obj, objects.FieldKeyStatus); st != "" {
-			obj[objects.FieldKeyStatus] = st
+		currentStatus := objects.GetString(obj, objects.FieldKeyStatus)
+		if !explicitLeave || currentStatus == leaveStatus {
+			t.Logf("CreateCASVisible %s: objectDraftPlaneExists is FALSE! Skipping promote!", id)
+			// Keep caller map aligned with durable status.
+			if currentStatus != "" {
+				obj[objects.FieldKeyStatus] = currentStatus
+			}
+			return
 		}
-		return
 	}
 	t.Logf("CreateCASVisible %s: Proceeding to promote!", id)
 

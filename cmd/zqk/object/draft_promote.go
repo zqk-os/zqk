@@ -44,9 +44,9 @@ func runObjectDraftPromote(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		// Help documents: "Default is dry-run; pass --all (or --max with filters) to apply."
-		// When --all or --max is passed and --dry-run was not explicitly set, apply promotions (#1348).
-		if !cmd.Flags().Changed("dry-run") && (flags.matchOpts.All || flags.matchOpts.Max > 0) {
-			flags.dryRun = false
+		// Auto-enable dry-run when --dry-run was not explicitly set and neither --all nor --max was passed (#1348).
+		if !cmd.Flags().Changed("dry-run") && !flags.matchOpts.All && flags.matchOpts.Max <= 0 {
+			flags.dryRun = true
 		}
 		dryRun := flags.dryRun
 		if !flags.dryRun {

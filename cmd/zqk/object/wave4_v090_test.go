@@ -244,3 +244,102 @@ func TestCrossPlaneGuard_ConsistentAcrossAllCASStatuses(t *testing.T) {
 		}
 	}
 }
+
+// TestBacklogItemPromote_ConceptualToOriginatedToExploringStaysInCAS verifies the #1348
+// post-merge follow-up: promoting a backlog_item from conceptual -> originated -> exploring
+// materializes it into CAS (.zqk/process/backlog_items/) and NEVER demotes it back to
+// .zqk/object_drafts/.
+func TestBacklogItemPromote_ConceptualToOriginatedToExploringStaysInCAS(t *testing.T) {
+	env := SetupTestEnvironment(t)
+	projectRoot := env.TestRoot
+
+	stor, err := storage.NewFileObjectStorage(projectRoot)
+	if err != nil {
+		t.Fatalf("init storage: %v", err)
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	ctx := context.Background()
+
+	bliID := "BLI-PROMOTE-CAS-STAY-001"
+	bli := map[string]any{
+		objects.FieldKeyID:          bliID,
+		objects.FieldKeyKind:        objects.KindBacklogItem,
+		objects.FieldKeyTitle:       "Backlog item stays in CAS across exploring",
+		objects.FieldKeyDescription: "Substantive description verifying originated -> exploring does not demote to draft plane.",
+		objects.FieldKeyStatus:      objects.ObjectStatusConceptual,
+	}
+	if err := stor.Create(ctx, secCtx, bli); err != nil {
+		t.Fatalf("create conceptual BLI: %v", err)
+	}
+	if !storage.ObjectDraftPlaneExists(projectRoot, objects.KindBacklogItem, bliID) {
+		t.Fatalf("expected conceptual %s to start on draft plane", bliID)
+	}
+
+	// Step 1: Promote conceptual -> originated (crosses membrane into CAS).
+	var p1Out bytes.Buffer
+	p1 := NewPromoteCmd()
+	p1.SetOut(&p1Out)
+	p1.SetErr(&p1Out)
+	p1.SetArgs([]string{bliID})
+	if err := p1.Execute(); err != nil {
+		t.Fatalf("promote conceptual -> originated failed: %v (out=%s)", err, p1Out.String())
+	}
+	objAfter1, err := stor.Read(ctx, secCtx, bliID)
+	if err != nil {
+		t.Fatalf("read after first promote: %v", err)
+	}
+	if got, _ := objAfter1[objects.FieldKeyStatus].(string); got != objects.ObjectStatusOriginated {
+		t.Fatalf("expected status=%q after first promote, got %q", objects.ObjectStatusOriginated, got)
+	}
+	if !storage.CasBackedObjectID(projectRoot, objects.KindBacklogItem, bliID) {
+		t.Fatalf("expected %s to be in CAS after conceptual -> originated", bliID)
+	}
+	if storage.ObjectDraftPlaneExists(projectRoot, objects.KindBacklogItem, bliID) {
+		t.Fatalf("expected %s draft file removed after conceptual -> originated", bliID)
+	}
+
+	// Step 2: Promote originated -> exploring (must STAY in CAS, never demote to draft plane).
+	var p2Out bytes.Buffer
+	p2 := NewPromoteCmd()
+	p2.SetOut(&p2Out)
+	p2.SetErr(&p2Out)
+	p2.SetArgs([]string{bliID})
+	if err := p2.Execute(); err != nil {
+		t.Fatalf("promote originated -> exploring failed: %v (out=%s)", err, p2Out.String())
+	}
+	objAfter2, err := stor.Read(ctx, secCtx, bliID)
+	if err != nil {
+		t.Fatalf("read after second promote: %v", err)
+	}
+	if got, _ := objAfter2[objects.FieldKeyStatus].(string); got != objects.ObjectStatusExploring {
+		t.Fatalf("expected status=%q after second promote, got %q", objects.ObjectStatusExploring, got)
+	}
+	if !storage.CasBackedObjectID(projectRoot, objects.KindBacklogItem, bliID) {
+		t.Fatalf("expected %s to remain in CAS after originated -> exploring", bliID)
+	}
+	if storage.ObjectDraftPlaneExists(projectRoot, objects.KindBacklogItem, bliID) {
+		t.Fatalf("regression (#1348): %s was demoted back to .zqk/object_drafts/ on originated -> exploring", bliID)
+	}
+}
+
+// TestDraftPromote_HelpTextReflectsBehavior verifies the #1348 post-merge follow-up:
+// --dry-run does not misleadingly advertise "(default true)" and --max notes that applying
+// still requires a filter or --all.
+func TestDraftPromote_HelpTextReflectsBehavior(t *testing.T) {
+	t.Parallel()
+	cmd := NewDraftPromoteCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs([]string{"--help"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("draft promote --help failed: %v", err)
+	}
+	helpText := buf.String()
+	if strings.Contains(helpText, "(default true)") {
+		t.Fatalf("draft promote --help must not claim --dry-run is (default true); got:\n%s", helpText)
+	}
+	if !strings.Contains(helpText, "still requires a filter or --all") {
+		t.Fatalf("draft promote --help must document --max filter/--all requirement; got:\n%s", helpText)
+	}
+}

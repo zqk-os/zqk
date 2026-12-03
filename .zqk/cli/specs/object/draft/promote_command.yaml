@@ -11,8 +11,8 @@ description: |
 flags:
   - name: "dry-run"
     type: "bool"
-    default: true
-    description: "List matching drafts and probe promote readiness without writing"
+    default: false
+    description: "Preview matching drafts and probe promote readiness without writing (auto-enabled when neither --all nor --max is passed)"
   - name: "all"
     type: "bool"
     default: false
@@ -36,19 +36,19 @@ flags:
   - name: "max"
     type: "int"
     default: 0
-    description: "Optional cap on promotions / would-promote listings"
+    description: "Cap how many matched drafts are processed (applying still requires a filter or --all)"
 
 args:
   type: "no_args"
 
 help:
   examples:
-    - comment: "Dry-run (default): show draft-plane promote candidates"
+    - comment: "Dry-run: show draft-plane promote candidates without writing"
       command: "%s object draft promote --dry-run --all"
     - comment: "Promote all draft agent_task objects that are ready"
-      command: "%s object draft promote --kind agent_task --all --dry-run=false"
+      command: "%s object draft promote --kind agent_task --all"
     - comment: "Promote up to 10 drafts with id prefix ATK-"
-      command: "%s object draft promote --id-prefix ATK- --max 10 --dry-run=false"
+      command: "%s object draft promote --id-prefix ATK- --max 10"
   exclude_flags:
     - "columns"
     - "ignore-scheduler-down"

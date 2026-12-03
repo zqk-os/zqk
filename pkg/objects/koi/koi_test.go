@@ -143,10 +143,14 @@ func TestKOI_StatusAndLifecyclePredicates(t *testing.T) {
 	assert.True(t, IsArchive(m))
 	assert.True(t, Wrap(m).IsArchive())
 
-	// Preliminary / Exploring status
-	m[objects.FieldKeyStatus] = objects.ObjectStatusExploring
+	// Preliminary (conceptual) vs post-originated CAS (exploring) status (#1348)
+	m[objects.FieldKeyStatus] = objects.ObjectStatusConceptual
 	assert.True(t, IsPreliminary(m))
 	assert.True(t, Wrap(m).IsPreliminary())
+
+	m[objects.FieldKeyStatus] = objects.ObjectStatusExploring
+	assert.False(t, IsPreliminary(m))
+	assert.False(t, Wrap(m).IsPreliminary())
 }
 
 func TestKOI_TypeCoercions(t *testing.T) {

@@ -22,8 +22,9 @@ func TestResolveStatusForKind_BacklogAliasesAndCanonical(t *testing.T) {
 		wantUnknown  bool
 	}{
 		{name: "canonical conceptual", status: ObjectStatusConceptual, wantValue: ObjectStatusConceptual, wantPrelim: true, wantIsPrelim: true},
-		{name: "canonical exploring", status: ObjectStatusExploring, wantValue: ObjectStatusExploring, wantPrelim: false, wantIsPrelim: true},
-		{name: "alias proposed", status: ObjectStatusProposed, wantValue: ObjectStatusExploring, wantPrelim: false, wantIsPrelim: true},
+		{name: "canonical originated", status: ObjectStatusOriginated, wantValue: ObjectStatusOriginated, wantPrelim: false, wantIsPrelim: false},
+		{name: "canonical exploring", status: ObjectStatusExploring, wantValue: ObjectStatusExploring, wantPrelim: false, wantIsPrelim: false},
+		{name: "alias proposed", status: ObjectStatusProposed, wantValue: ObjectStatusExploring, wantPrelim: false, wantIsPrelim: false},
 		{name: "canonical validated", status: ObjectStatusValidated, wantValue: ObjectStatusValidated, wantPrelim: false, wantIsPrelim: false},
 		{name: "canonical roadmap", status: ObjectStatusRoadmap, wantValue: ObjectStatusRoadmap, wantPrelim: false, wantIsPrelim: false},
 		{name: "canonical deferred", status: ObjectStatusDeferred, wantValue: ObjectStatusDeferred, wantPrelim: false, wantIsPrelim: false},
