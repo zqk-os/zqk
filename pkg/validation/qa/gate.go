@@ -48,8 +48,9 @@ const (
 	errFmtLatch1ArtifactNotFound = "latch 1 failed (data existence): artifact file does not exist or cannot be read: %s"
 )
 
-// VerifyComplete verifies that a signed QASuccess object exists for the itemID
-// AND that the signature is valid according to the trusted Auditor public key.
+// VerifyComplete verifies that required deliverable artifacts exist on disk
+// AND that a signed QASuccess object exists for the itemID with a valid signature
+// according to the trusted Auditor public key.
 func (g *AuditorGate) VerifyComplete(ctx context.Context, itemID string) error {
 	if g.storage == nil {
 		return fmt.Errorf("QA Auditor Gate storage not initialized")
@@ -63,6 +64,18 @@ func (g *AuditorGate) VerifyComplete(ctx context.Context, itemID string) error {
 			return fmt.Errorf("latch 1 failed (data existence): %w", err)
 		}
 	}
+
+	return g.VerifyQASuccess(ctx, itemID)
+}
+
+// VerifyQASuccess verifies Latches 2 & 3: that a signed QASuccess object exists for itemID
+// and that its cryptographic signature is valid according to the trusted Auditor public key.
+func (g *AuditorGate) VerifyQASuccess(ctx context.Context, itemID string) error {
+	if g.storage == nil {
+		return fmt.Errorf("QA Auditor Gate storage not initialized")
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
 
 	trustedPubHex, err := g.trustedPubHex(ctx, secCtx)
 	if err != nil {

@@ -17,7 +17,6 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -282,20 +281,7 @@ func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx 
 	hasAdminRole := slices.Contains(secCtx.Roles, "admin")
 
 	// Load spec for the kind to enforce spec-driven update modes
-	var spec *objects.Spec
-	loader := f.specLoader
-	if loader == nil {
-		loader = objects.GetGlobalSpecLoader()
-	}
-	if loader != nil {
-		specFile := fmt.Sprintf("%s.yaml", kind)
-		var specErr error
-		spec, specErr = loader.LoadSpecWithInheritance(specFile)
-		if specErr != nil && !IsExpectedMissingErr(specErr) {
-			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-				Error(ErrMsgSwallowedError, specErr).Log()
-		}
-	}
+	spec := f.loadSpecForKind(kind)
 
 	// Apply update field coercions (e.g. priority enum parity, criteria category alias) before restriction validation
 	objects.CoerceUpdateFields(kind, updates)

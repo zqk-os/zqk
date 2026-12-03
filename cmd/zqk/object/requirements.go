@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/shovelready"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -33,7 +34,10 @@ const (
 	reqKindBlocker      = "blocker"
 )
 
-var minLenMsgPattern = regexp.MustCompile(`(?i)at least (\d+) characters?`)
+var (
+	minLenMsgPattern                = regexp.MustCompile(`(?i)at least (\d+) characters?`)
+	preconditionReasonPrefixPattern = regexp.MustCompile(`(?i)^precondition not met for (?:transition to|status) '([^']+)'\s*`)
+)
 
 // MissingRequirement describes a single unmet precondition or schema/lifecycle guard
 // preventing an object from moving to a target status or readiness gate.
@@ -278,17 +282,23 @@ func evaluateLifecycleTargetRequirements(
 		for _, item := range validateCandidateForTransition(ctx, secCtx, proc, env, target, spec, target.currentStatus, destStatus) {
 			acc.add(item)
 		}
+		for _, item := range evaluateCompletionLatches(ctx, proc, target, destStatus) {
+			acc.add(item)
+		}
 		return acc.items()
 	}
 
 	directValid, _ := env.lifecycleLoader.IsValidTransition(target.kind, target.currentStatus, destStatus)
 	if directValid {
 		directMissing := validateCandidateForTransition(ctx, secCtx, proc, env, target, spec, target.currentStatus, destStatus)
-		if len(directMissing) == 0 {
-			return []MissingRequirement{}
-		}
 		for _, item := range directMissing {
 			acc.add(item)
+		}
+		for _, item := range evaluateCompletionLatches(ctx, proc, target, destStatus) {
+			acc.add(item)
+		}
+		if len(directMissing) == 0 {
+			return acc.items()
 		}
 		// When the direct hop is blocked, also surface unmet preconditions along the
 		// canonical stepwise progression path (e.g. exploring -> validated -> planned)
@@ -317,6 +327,9 @@ func evaluateLifecycleTargetRequirements(
 		for _, item := range finalMissing {
 			acc.add(item)
 		}
+		for _, item := range evaluateCompletionLatches(ctx, proc, target, destStatus) {
+			acc.add(item)
+		}
 		return acc.items()
 	}
 
@@ -330,7 +343,50 @@ func evaluateLifecycleTargetRequirements(
 	for _, item := range validateCandidateForTransition(ctx, secCtx, proc, env, target, spec, "", destStatus) {
 		acc.add(item)
 	}
+	for _, item := range evaluateCompletionLatches(ctx, proc, target, destStatus) {
+		acc.add(item)
+	}
 	return acc.items()
+}
+
+// evaluateCompletionLatches checks the runtime completion latches enforced by `object promote`
+// for work-done transitions on execution work units (backlog_item, agent_task):
+// Latch 1 (deliverable artifacts existence) and Latches 2-3 (signed QASuccess auditor gate).
+func evaluateCompletionLatches(
+	ctx context.Context,
+	proc *cli.Processor,
+	target *loadedLifecycleTarget,
+	destStatus string,
+) []MissingRequirement {
+	if target == nil || proc == nil {
+		return nil
+	}
+	if (target.kind != objects.KindBacklogItem && target.kind != objects.KindAgentTask) ||
+		!objects.GetGlobalStatusChecker().IsWorkDone(target.kind, destStatus) {
+		return nil
+	}
+	exe := brand.ExecutableName()
+	var missing []MissingRequirement
+
+	if _, err := qa.ValidateDeliverableArtifacts(target.current, proc.ProjectRoot()); err != nil {
+		missing = append(missing, MissingRequirement{
+			Field:  objects.FieldKeyArtifacts,
+			Kind:   reqKindScalar,
+			Reason: err.Error(),
+			Fix:    fmt.Sprintf(`%s object update %s --field artifacts='["path/to/deliverable"]'`, exe, target.id),
+		})
+	}
+
+	gate := qa.NewAuditorGateForProject(proc.Storage(), proc.ProjectRoot())
+	if err := gate.VerifyQASuccess(ctx, target.id); err != nil {
+		missing = append(missing, MissingRequirement{
+			Field:  qa.KindQASuccess,
+			Kind:   reqKindPrecondition,
+			Reason: err.Error(),
+			Fix:    fmt.Sprintf("%s system truth-sentinel --once --ids %s", exe, target.id),
+		})
+	}
+	return missing
 }
 
 // findShortestTransitionPath finds the shortest transition path from start to dest using BFS.
@@ -360,6 +416,11 @@ func findShortestTransitionPath(lifecycle *objects.Lifecycle, start, dest string
 			nextPath[len(cur.path)] = next
 			if strings.EqualFold(next, dest) {
 				return nextPath
+			}
+			// Never detour through non-progress/archive/system statuses (e.g. archived,
+			// error, deferred, roadmap) as intermediate hops toward a progress target.
+			if isNonProgressLifecycleProbeCandidate(next, lifecycleStatusByValue(lifecycle, next)) {
+				continue
 			}
 			visited[nextLower] = true
 			queue = append(queue, node{status: next, path: nextPath})
@@ -566,6 +627,21 @@ func validateCandidatePreconditionsOnly(
 	candidateObj := buildCandidateForRequirements(secCtx, target, fromStatus, destStatus)
 	valOptions := buildValidationOptionsForRequirements(ctx, secCtx, proc, fromStatus)
 	errs, _ := env.validator.ValidateLifecycleState(ctx, target.kind, destStatus, fromStatus, candidateObj, valOptions)
+
+	// Also evaluate composed integrity guards for intermediate hops (e.g. originated -> planned
+	// on the path to complete) so gates like goal_refs/requirement_refs, priority_plan_ref,
+	// and milestone_refs that block `object promote --to complete` are surfaced upfront.
+	composeLookup := func(id string) (map[string]any, error) {
+		return proc.Storage().Read(ctx, secCtx, id)
+	}
+	for _, ce := range compose.ValidateObjectIntent(ctx, compose.Default(), target.kind, compose.KindTransition, compose.IntentTransition, candidateObj, composeLookup) {
+		errs = append(errs, validation.ValidationError{
+			Field:   ce.Field,
+			Message: ce.Message,
+			Rule:    ce.Rule,
+		})
+	}
+
 	return validationErrorsToMissing(env.specLoader, spec, target.id, candidateObj, errs)
 }
 
@@ -603,7 +679,7 @@ func validationErrorsToMissing(
 			field = objects.FieldKeyStatus
 		}
 
-		req := buildMissingRequirement(specLoader, spec, exe, id, field, e.Rule, e.Message)
+		req := buildMissingRequirement(specLoader, spec, exe, id, field, e.Rule, e.Message, candidateObj)
 		acc.add(req)
 	}
 
@@ -703,6 +779,7 @@ func buildMissingRequirement(
 	specLoader *objects.SpecLoader,
 	spec *objects.Spec,
 	exe, id, field, rule, message string,
+	candidateObj map[string]any,
 ) MissingRequirement {
 	if field == objects.FieldKeyStatus {
 		kind := reqKindPrecondition
@@ -713,7 +790,7 @@ func buildMissingRequirement(
 			Field:  field,
 			Kind:   kind,
 			Reason: message,
-			Fix:    fmt.Sprintf("%s object update %s --file patch.yaml", exe, id),
+			Fix:    buildPreconditionFixCommand(exe, id, message, candidateObj),
 		}
 	}
 
@@ -737,6 +814,65 @@ func buildMissingRequirement(
 		Reason: message,
 		Fix:    buildScalarFixCommand(exe, id, field, rule),
 	}
+}
+
+func buildPreconditionFixCommand(exe, id, message string, obj map[string]any) string {
+	lower := strings.ToLower(message)
+	switch {
+	case strings.Contains(lower, "test_case_refs") || strings.Contains(lower, "tdd red phase"):
+		if critIDs := extractStringSliceField(obj, objects.FieldKeyCriteriaRefs); len(critIDs) > 0 {
+			return fmt.Sprintf("%s object ref add %s TC-...", exe, critIDs[0])
+		}
+		return fmt.Sprintf("%s object ref add CRIT-... TC-...", exe)
+	case strings.Contains(lower, "criteria_refs"):
+		if critIDs := extractStringSliceField(obj, objects.FieldKeyCriteriaRefs); len(critIDs) > 0 {
+			return fmt.Sprintf("%s object promote %s", exe, strings.Join(critIDs, " "))
+		}
+		return fmt.Sprintf("%s object ref add %s CRIT-... && %s object promote CRIT-...", exe, id, exe)
+	case strings.Contains(lower, "commit_hashes") || strings.Contains(lower, "git mutation evidence"):
+		return fmt.Sprintf(`%s object update %s --field commit_hashes='["<commit-sha>"]'`, exe, id)
+	case strings.Contains(lower, "priority_plan") && strings.Contains(lower, "archived"):
+		if priRef := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyPriorityPlanRef)); priRef != "" {
+			return fmt.Sprintf("%s object promote %s --to archived", exe, priRef)
+		}
+		return fmt.Sprintf("%s object promote PRI-... --to archived", exe)
+	case strings.Contains(lower, "invalid lifecycle transition"):
+		return fmt.Sprintf("%s object promote %s", exe, id)
+	default:
+		return fmt.Sprintf("%s object promote %s", exe, id)
+	}
+}
+
+func extractStringSliceField(obj map[string]any, key string) []string {
+	if obj == nil {
+		return nil
+	}
+	v, ok := obj[key]
+	if !ok || v == nil {
+		return nil
+	}
+	var out []string
+	switch items := v.(type) {
+	case []string:
+		for _, s := range items {
+			if t := strings.TrimSpace(s); t != "" {
+				out = append(out, t)
+			}
+		}
+	case []any:
+		for _, item := range items {
+			if s, ok := item.(string); ok {
+				if t := strings.TrimSpace(s); t != "" {
+					out = append(out, t)
+				}
+			}
+		}
+	case string:
+		if t := strings.TrimSpace(items); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func isRefField(field string, spec *objects.Spec) bool {
@@ -845,6 +981,10 @@ func buildScalarFixCommand(exe, id, field, _ string) string {
 	switch field {
 	case objects.FieldKeyProblemStatement, objects.FieldKeyAcceptanceConsiderations, objects.FieldKeyDescription:
 		return fmt.Sprintf("%s object update %s --file patch.yaml", exe, id)
+	case objects.FieldKeyArtifacts:
+		return fmt.Sprintf(`%s object update %s --field artifacts='["path/to/deliverable"]'`, exe, id)
+	case objects.FieldKeyCommitHashes:
+		return fmt.Sprintf(`%s object update %s --field commit_hashes='["<commit-sha>"]'`, exe, id)
 	default:
 		return fmt.Sprintf("%s object update %s --field %s=<value>", exe, id, field)
 	}
@@ -908,11 +1048,21 @@ func newMissingAccumulator() *missingAccumulator {
 	}
 }
 
+func normalizePreconditionReasonKey(reason string) string {
+	norm := strings.ToLower(strings.TrimSpace(reason))
+	if m := preconditionReasonPrefixPattern.FindStringSubmatch(norm); len(m) == 2 {
+		rest := strings.TrimSpace(norm[len(m[0]):])
+		return "precondition|" + m[1] + "|" + rest
+	}
+	return norm
+}
+
 func (a *missingAccumulator) add(item MissingRequirement) {
 	key := strings.ToLower(item.Field) + "|" + strings.ToLower(item.Kind)
-	// For status preconditions, allow distinct reasons on the same field.
+	// For status preconditions, allow distinct reasons on the same field,
+	// while deduplicating equivalent transition-to vs status-hold preconditions.
 	if item.Field == objects.FieldKeyStatus {
-		key += "|" + strings.ToLower(item.Reason)
+		key += "|" + normalizePreconditionReasonKey(item.Reason)
 	}
 	if idx, exists := a.seen[key]; exists {
 		// Enrich existing entry if the new one carries more metadata.

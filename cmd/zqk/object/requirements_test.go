@@ -2,6 +2,7 @@ package object
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"gopkg.in/yaml.v3"
 )
 
@@ -372,5 +375,145 @@ func TestObjectRequirements_FormatsAndInvalidTarget(t *testing.T) {
 	// Invalid target status returns an error
 	if _, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "nonexistent_status"); err == nil {
 		t.Errorf("expected error for invalid --to status, got nil")
+	}
+}
+
+func TestObjectRequirements_BLICompleteGatesDedupAndNoArchivedLeak(t *testing.T) {
+	for _, startStatus := range []string{"exploring", "originated"} {
+		t.Run("from_"+startStatus, func(t *testing.T) {
+			tempDir, provider := setupRequirementsTestStorage(t)
+
+			critID := "CRIT-REQ-CMP-001"
+			seedRequirementsObject(t, provider, map[string]any{
+				objects.FieldKeyID:            critID,
+				objects.FieldKeyKind:          objects.KindCriteria,
+				objects.FieldKeyTitle:         "Unvalidated Criteria for Complete Gate Test",
+				objects.FieldKeyDescription:   "Criteria still in originated status.",
+				objects.FieldKeyCategory:      "functional",
+				objects.FieldKeyStatus:        "originated",
+				objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			}, "originated")
+
+			bliID := "BLI-REQ-CMP-001"
+			bli := map[string]any{
+				objects.FieldKeyID:            bliID,
+				objects.FieldKeyKind:          objects.KindBacklogItem,
+				objects.FieldKeyTitle:         "Complete gate diagnostic BLI",
+				objects.FieldKeyDescription:   "A backlog item with only one criterion linked and no plan/milestone/artifacts.",
+				objects.FieldKeyStatus:        startStatus,
+				objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+				objects.FieldKeyCriteriaRefs:  []any{critID},
+			}
+			seedRequirementsObject(t, provider, bli, startStatus)
+
+			out, err := executeObjectCommand(t, tempDir, provider, "requirements", bliID, "--to", "complete", "-f", "json")
+			if err != nil {
+				t.Fatalf("object requirements --to complete failed: %v\noutput: %s", err, out)
+			}
+
+			var report ObjectRequirementsReport
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatalf("invalid JSON: %v\nraw: %s", err, out)
+			}
+			if report.Ready {
+				t.Fatalf("expected ready=false for %s BLI targeting complete", startStatus)
+			}
+
+			exe := brand.ExecutableName()
+
+			// 1. Completion latches: artifacts + qa_success
+			art, ok := findMissingByField(report.Missing, objects.FieldKeyArtifacts)
+			if !ok {
+				t.Errorf("expected artifacts completion latch in missing, got: %+v", report.Missing)
+			} else if !strings.Contains(art.Fix, exe+" object update "+bliID+" --field artifacts=") {
+				t.Errorf("expected specific artifacts fix command, got %q", art.Fix)
+			}
+
+			qaReq, ok := findMissingByField(report.Missing, qa.KindQASuccess)
+			if !ok {
+				t.Errorf("expected qa_success auditor gate in missing, got: %+v", report.Missing)
+			} else if !strings.Contains(qaReq.Fix, exe+" system truth-sentinel --once --ids "+bliID) {
+				t.Errorf("expected truth-sentinel fix command for qa_success, got %q", qaReq.Fix)
+			}
+
+			// 2. Composed integrity gates along the path to complete (Issue #1405 comment #1)
+			for _, wantField := range []string{
+				"goal_refs/requirement_refs",
+				objects.FieldKeyPriorityPlanRef,
+				objects.FieldKeyMilestoneRefs,
+			} {
+				if _, found := findMissingByField(report.Missing, wantField); !found {
+					t.Errorf("expected composed_integrity gate %q in missing, got: %+v", wantField, report.Missing)
+				}
+			}
+
+			// 3. No unrelated 'archived' transition preconditions, deduplicated criteria precondition,
+			//    commit_hashes precondition present, and specific actionable fix commands (no generic patch.yaml on status preconditions).
+			criteriaPrecondCount := 0
+			commitHashesPrecondFound := false
+			for _, m := range report.Missing {
+				reasonLower := strings.ToLower(m.Reason)
+				if strings.Contains(reasonLower, "transition to 'archived'") || strings.Contains(reasonLower, "status 'archived'") {
+					t.Errorf("unrelated archived precondition leaked into --to complete report: %+v", m)
+				}
+				if m.Field == objects.FieldKeyStatus {
+					if strings.Contains(m.Fix, "--file patch.yaml") {
+						t.Errorf("status precondition should have a specific fix command, not generic patch.yaml: %+v", m)
+					}
+					if strings.Contains(reasonLower, "criteria_refs") {
+						criteriaPrecondCount++
+						if !strings.Contains(m.Fix, exe+" object promote "+critID) {
+							t.Errorf("expected criteria precondition fix to promote %s, got %q", critID, m.Fix)
+						}
+					}
+					if strings.Contains(reasonLower, "commit_hashes") {
+						commitHashesPrecondFound = true
+						if !strings.Contains(m.Fix, "commit_hashes=") {
+							t.Errorf("expected commit_hashes precondition fix to reference commit_hashes=, got %q", m.Fix)
+						}
+					}
+				}
+			}
+			if criteriaPrecondCount != 1 {
+				t.Errorf("expected criteria_refs precondition to appear exactly once (deduplicated), got %d; missing=%+v", criteriaPrecondCount, report.Missing)
+			}
+			if !commitHashesPrecondFound {
+				t.Errorf("expected commit_hashes precondition in --to complete report, got: %+v", report.Missing)
+			}
+		})
+	}
+}
+
+func TestObjectCreate_RejectsInvalidEnumValues(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	badFile := filepath.Join(tempDir, "bad-criteria.yaml")
+	badYAML := "title: enum probe\ndescription: criteria with an invalid validation method\ncategory: functional\nvalidation_method: bogus\n"
+	if err := fileutil.WriteFile(badFile, []byte(badYAML), 0644); err != nil {
+		t.Fatalf("write bad criteria yaml: %v", err)
+	}
+
+	// 1. Draft create must reject invalid enum value immediately
+	if _, err := executeObjectCommand(t, tempDir, provider, "create", "criteria", "--file", badFile); err == nil {
+		t.Fatalf("expected draft object create criteria with validation_method=bogus to fail, got nil")
+	} else if !strings.Contains(err.Error(), `field "validation_method" has invalid value "bogus"`) {
+		t.Errorf("expected enum validation error for draft create, got: %v", err)
+	}
+
+	// 2. --promote create must also reject invalid enum value immediately
+	if _, err := executeObjectCommand(t, tempDir, provider, "create", "criteria", "--file", badFile, "--promote"); err == nil {
+		t.Fatalf("expected --promote object create criteria with validation_method=bogus to fail, got nil")
+	} else if !strings.Contains(err.Error(), `field "validation_method" has invalid value "bogus"`) {
+		t.Errorf("expected enum validation error for --promote create, got: %v", err)
+	}
+
+	// 3. Valid draft create (omitting optional fields, valid enum) must still succeed
+	goodFile := filepath.Join(tempDir, "good-criteria.yaml")
+	goodYAML := "title: valid enum probe\ndescription: criteria with a valid validation method\ncategory: functional\nvalidation_method: automated_test\n"
+	if err := fileutil.WriteFile(goodFile, []byte(goodYAML), 0644); err != nil {
+		t.Fatalf("write good criteria yaml: %v", err)
+	}
+	if out, err := executeObjectCommand(t, tempDir, provider, "create", "criteria", "--file", goodFile); err != nil {
+		t.Fatalf("expected valid draft object create criteria to succeed, got: %v\noutput: %s", err, out)
 	}
 }
