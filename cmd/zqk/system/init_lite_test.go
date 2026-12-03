@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/testutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -158,4 +161,110 @@ func TestInitLite_WithHooksFlag(t *testing.T) {
 	if !strings.Contains(string(got3), "zgrep-compliance-enforcer") {
 		t.Errorf("expected --force to restore zgrep-compliance-enforcer hook, got:\n%s", string(got3))
 	}
+}
+
+func TestInitLite_ExpandWithMergeNonDestructive(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping full kernel expansion test in short mode")
+	}
+	testutil.IsolateHome(t)
+
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		SkipSetupTestEnvironment: true,
+		SkipFileStorage:          true,
+	})
+	root := proj.Root
+	registerInitTestCleanup(t, root)
+
+	// Step 1: Initialize lite workspace with compliance hooks.
+	srcFile := filepath.Join(root, "app.go")
+	if err := fileutil.WriteFile(srcFile, []byte("package main\nfunc main() {}\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("failed writing sample source file: %v", err)
+	}
+
+	liteCmd := NewInitCmd()
+	var liteBuf bytes.Buffer
+	liteCmd.SetOut(&liteBuf)
+	liteCmd.SetErr(&liteBuf)
+	liteCmd.SetArgs([]string{"--lite", "--with-hooks"})
+	if err := liteCmd.Execute(); err != nil {
+		t.Fatalf("zqk init --lite --with-hooks failed: %v\noutput:\n%s", err, liteBuf.String())
+	}
+
+	// Capture lite-created artifacts and verify .zqk/process does not exist yet.
+	if fileutil.Exists(datacell.ProcessPrimaryDir(root)) {
+		t.Fatalf("expected lite init not to create %s", paths.ProcessDir)
+	}
+	hooksPath := filepath.Join(root, ".agents", "hooks.json")
+	agentsMDPath := filepath.Join(root, ".agents", "AGENTS.md")
+	hooksBefore, err := fileutil.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatalf("expected lite hooks file %s to exist: %v", hooksPath, err)
+	}
+	if !strings.Contains(string(hooksBefore), "zgrep-compliance-enforcer") {
+		t.Fatalf("expected lite hooks.json to contain zgrep-compliance-enforcer, got:\n%s", string(hooksBefore))
+	}
+	agentsBefore, err := fileutil.ReadFile(agentsMDPath)
+	if err != nil {
+		t.Fatalf("expected lite AGENTS.md %s to exist: %v", agentsMDPath, err)
+	}
+
+	// Step 2: Expand to full Knowledge Kernel via `zqk init --merge`.
+	mergeCmd := NewInitCmd()
+	var mergeBuf bytes.Buffer
+	mergeCmd.SetOut(&mergeBuf)
+	mergeCmd.SetErr(&mergeBuf)
+	mergeCmd.SetArgs([]string{"--merge"})
+	if err := mergeCmd.Execute(); err != nil {
+		t.Fatalf("zqk init --merge after --lite failed: %v\noutput:\n%s", err, mergeBuf.String())
+	}
+
+	// Verify lite-created artifacts were preserved non-destructively.
+	// Note: .agents/hooks.json is JSON-merged during full init to add kernel hooks while
+	// preserving existing lite compliance hook entries.
+	hooksAfter, err := fileutil.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatalf("failed reading hooks.json after --merge: %v", err)
+	}
+	for _, want := range []string{"zgrep-compliance-enforcer", "agent hook pre-command"} {
+		if !strings.Contains(string(hooksAfter), want) {
+			t.Errorf("expected lite hook entry %q to be preserved in .agents/hooks.json after --merge, got:\n%s", want, string(hooksAfter))
+		}
+	}
+	agentsAfter, err := fileutil.ReadFile(agentsMDPath)
+	if err != nil {
+		t.Fatalf("failed reading AGENTS.md after --merge: %v", err)
+	}
+	if string(agentsAfter) != string(agentsBefore) {
+		t.Errorf("expected .agents/AGENTS.md to be preserved across --merge")
+	}
+
+	// Verify full Knowledge Kernel directories, config, and bootstrap specs exist.
+	projectDataDir := filepath.Join(root, paths.ProjectDataDir)
+	for _, dir := range []string{
+		datacell.ProcessPrimaryDir(root),
+		filepath.Join(root, paths.ProcessBacklogDir),
+		filepath.Join(root, paths.ProcessPoliciesDir),
+		filepath.Join(projectDataDir, paths.CacheDir),
+		filepath.Join(projectDataDir, paths.StateDir),
+		filepath.Join(projectDataDir, paths.LogsDir),
+		filepath.Join(projectDataDir, paths.LogsDir, paths.LogsReportsSubdir),
+		filepath.Join(projectDataDir, paths.MetricsDir),
+		filepath.Join(projectDataDir, paths.SchedulerDir),
+		filepath.Join(projectDataDir, paths.WalDir),
+	} {
+		if !fileutil.Exists(dir) {
+			t.Errorf("expected expanded directory %s to exist", dir)
+		}
+	}
+	for _, cfg := range []string{
+		filepath.Join(root, paths.ConfigDir, paths.ZqkConfigFileName),
+		filepath.Join(root, paths.ConfigDir, paths.ZqkLocalConfigFileName),
+		filepath.Join(projectDataDir, paths.MCPDir, paths.MCPConfigFile),
+	} {
+		if !fileutil.Exists(cfg) {
+			t.Errorf("expected expanded config file %s to exist", cfg)
+		}
+	}
+	requireBootstrapPresent(t, root)
 }
