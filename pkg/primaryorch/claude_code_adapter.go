@@ -147,7 +147,7 @@ func newClaudeWakeEventID() string {
 }
 
 func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string, b Binding, msg string) (WakeResult, error) {
-	binary := strings.TrimSpace(b.ClaudeBinary)
+	binary := strings.TrimSpace(b.Binary)
 	if binary == "" {
 		binary = DefaultClaudeBinary
 	}

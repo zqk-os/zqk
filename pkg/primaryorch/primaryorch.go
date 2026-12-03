@@ -71,11 +71,12 @@ type Binding struct {
 	CSRFToken      string `json:"csrf_token,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
 	PID            int    `json:"pid,omitempty"`
-	// Claude Code wake parameters when Adapter=claude_code.
+	// Optional session/dispatch parameters consumed by CLI- or session-backed adapters such as claude_code.
 	SessionID    string `json:"session_id,omitempty"`
 	DispatchMode string `json:"dispatch_mode,omitempty"`
-	ClaudeBinary string `json:"claude_binary,omitempty"`
-	Note         string `json:"note,omitempty"`
+	// Binary is an optional executable override for CLI-backed adapters (e.g., claude, cursor, custom wrapper).
+	Binary string `json:"binary,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 // WakeRequest is a TPM/attentiveness wake payload.
