@@ -1,9 +1,13 @@
 package agentonboard
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -89,23 +93,252 @@ func hasAgentHooksVendor(vendors []Vendor) bool {
 
 // WriteResult summarizes a prime-workspace write pass.
 type WriteResult struct {
-	Written []string
-	Skipped []string // existing files left untouched (use Force to overwrite)
+	Written  []string
+	Skipped  []string // existing files left untouched (use Force to overwrite)
+	Warnings []string // non-fatal operator advisories (e.g. out-of-date or locally edited directives)
+}
+
+func directiveBodyHash(body string) string {
+	normalized := strings.TrimRight(body, "\r\n")
+	sum := sha256.Sum256([]byte(normalized))
+	return hex.EncodeToString(sum[:8])
+}
+
+func generatedMarkerLine(body string) string {
+	return fmt.Sprintf("<!-- %s-generated: sha256=%s -->", brand.ExecutableName(), directiveBodyHash(body))
+}
+
+// StampGeneratedDirective appends a lightweight freshness marker containing the
+// sha256 digest of body (excluding the marker line itself).
+func StampGeneratedDirective(body string) string {
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	return body + generatedMarkerLine(body) + "\n"
+}
+
+func extractMarkerHash(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	prefix := fmt.Sprintf("<!-- %s-generated: sha256=", brand.ExecutableName())
+	if !strings.HasPrefix(trimmed, prefix) || !strings.HasSuffix(trimmed, "-->") {
+		return "", false
+	}
+	inner := strings.TrimSuffix(strings.TrimPrefix(trimmed, prefix), "-->")
+	hash := strings.TrimSpace(inner)
+	if hash == "" {
+		return "", false
+	}
+	return hash, true
+}
+
+func parseGeneratedDirective(content string) (recordedHash, body string, hasMarker bool) {
+	lines := strings.Split(strings.TrimRight(content, "\r\n"), "\n")
+	if len(lines) == 0 {
+		return "", content, false
+	}
+	// Check bottom marker first (canonical placement).
+	if h, ok := extractMarkerHash(lines[len(lines)-1]); ok {
+		return h, strings.Join(lines[:len(lines)-1], "\n"), true
+	}
+	// Also tolerate top marker placement.
+	if h, ok := extractMarkerHash(lines[0]); ok {
+		return h, strings.Join(lines[1:], "\n"), true
+	}
+	return "", content, false
+}
+
+func looksLikeLegacyGeneratedDirective(content string) bool {
+	markers := []string{
+		"Agent Boot Protocol",
+		"Continuous Autonomous Loop Discipline",
+		"NEVER yield control",
+		"## Orchestration & State Management",
+	}
+	for _, m := range markers {
+		if strings.Contains(content, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func jsonDeepEqual(a, b any) bool {
+	ab, errA := json.Marshal(a)
+	bb, errB := json.Marshal(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return bytes.Equal(ab, bb)
+}
+
+func defaultClaudeCodePreToolUseEntry() map[string]any {
+	exe := brand.ExecutableName()
+	return map[string]any{
+		"matcher": "Agent",
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": fmt.Sprintf("if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-subagent --vendor claude_code; else exec %s agent hook pre-subagent --vendor claude_code; fi", exe, exe, exe),
+				"timeout": float64(30),
+			},
+		},
+	}
+}
+
+func isManagedPreSubagentHookEntry(entry any) bool {
+	entryMap, ok := entry.(map[string]any)
+	if !ok {
+		return false
+	}
+	hooksList, ok := entryMap["hooks"].([]any)
+	if !ok {
+		return false
+	}
+	for _, h := range hooksList {
+		hMap, ok := h.(map[string]any)
+		if !ok {
+			continue
+		}
+		if cmd, ok := hMap["command"].(string); ok && strings.Contains(cmd, "agent hook pre-subagent") {
+			return true
+		}
+	}
+	return false
+}
+
+func unmarshalJSONObject(data []byte) (map[string]any, error) {
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil {
+		return nil, err
+	}
+	if root == nil {
+		root = map[string]any{}
+	}
+	return root, nil
+}
+
+func marshalIndentedJSONLine(root map[string]any) ([]byte, error) {
+	merged, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(merged, '\n'), nil
+}
+
+func mergeJSONObjectWith(existing []byte, defaultJSON string, mergeFn func(root map[string]any) (bool, error)) ([]byte, bool, error) {
+	if len(bytes.TrimSpace(existing)) == 0 {
+		return []byte(defaultJSON), true, nil
+	}
+	root, err := unmarshalJSONObject(existing)
+	if err != nil {
+		return nil, false, err
+	}
+	changed, err := mergeFn(root)
+	if err != nil {
+		return nil, false, err
+	}
+	merged, err := marshalIndentedJSONLine(root)
+	if err != nil {
+		return nil, false, err
+	}
+	return merged, changed, nil
+}
+
+func mergeClaudeCodeSettingsJSON(existing []byte) ([]byte, bool, error) {
+	return mergeJSONObjectWith(existing, DefaultClaudeCodeSettingsJSON(), func(root map[string]any) (bool, error) {
+		hooksMap, ok := root["hooks"].(map[string]any)
+		if !ok || hooksMap == nil {
+			hooksMap = map[string]any{}
+		}
+		preToolUse, _ := hooksMap["PreToolUse"].([]any)
+
+		canonical := defaultClaudeCodePreToolUseEntry()
+		foundIdx := -1
+		for i, entry := range preToolUse {
+			if isManagedPreSubagentHookEntry(entry) {
+				foundIdx = i
+				break
+			}
+		}
+
+		changed := false
+		if foundIdx >= 0 {
+			if !jsonDeepEqual(preToolUse[foundIdx], canonical) {
+				preToolUse[foundIdx] = canonical
+				changed = true
+			}
+		} else {
+			preToolUse = append(preToolUse, canonical)
+			changed = true
+		}
+
+		hooksMap["PreToolUse"] = preToolUse
+		root["hooks"] = hooksMap
+		return changed, nil
+	})
+}
+
+func mergeAgentHooksJSON(existing []byte) ([]byte, bool, error) {
+	return mergeJSONObjectWith(existing, DefaultAgentHooksJSON(), func(root map[string]any) (bool, error) {
+		defaults, err := unmarshalJSONObject([]byte(DefaultAgentHooksJSON()))
+		if err != nil {
+			return false, err
+		}
+		changed := false
+		for k, defVal := range defaults {
+			curVal, exists := root[k]
+			if !exists || !jsonDeepEqual(curVal, defVal) {
+				root[k] = defVal
+				changed = true
+			}
+		}
+		return changed, nil
+	})
 }
 
 // WriteVendorConfigs writes BootPayloadFor each vendor's config paths.
-// Existing files are skipped unless force is true (non-destructive default).
+// Existing hand-edited or legacy files are preserved unless force is true; unmodified
+// generated files with freshness markers are auto-refreshed when the template changes.
+// JSON hook files (.claude/settings.json, .agents/hooks.json) are always merged non-destructively.
 func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool) (WriteResult, error) {
 	var out WriteResult
 	for _, v := range vendors {
-		payload := []byte(BootPayloadFor(v))
+		canonicalBody := BootPayloadFor(v)
+		payload := []byte(StampGeneratedDirective(canonicalBody))
+		desiredHash := directiveBodyHash(canonicalBody)
+
 		for _, rel := range v.ConfigRelPaths {
 			relSlash := filepath.ToSlash(rel)
 			abs := filepath.Join(projectRoot, filepath.FromSlash(rel))
 			exists := pathExists(abs)
 			if exists && !force {
-				out.Skipped = append(out.Skipped, relSlash)
-				continue
+				existingBytes, readErr := fileutil.ReadFile(abs)
+				if readErr != nil {
+					out.Skipped = append(out.Skipped, relSlash)
+					continue
+				}
+				existingStr := string(existingBytes)
+				recordedHash, existingBody, hasMarker := parseGeneratedDirective(existingStr)
+				if hasMarker {
+					actualHash := directiveBodyHash(existingBody)
+					if actualHash == recordedHash {
+						if actualHash == desiredHash {
+							out.Skipped = append(out.Skipped, relSlash)
+							continue
+						}
+						// Unmodified generated file whose canonical payload changed: auto-refresh.
+					} else {
+						out.Skipped = append(out.Skipped, relSlash)
+						out.Warnings = append(out.Warnings, fmt.Sprintf("%s has local edits and differs from the latest generated template; re-run with --force to refresh", relSlash))
+						continue
+					}
+				} else {
+					out.Skipped = append(out.Skipped, relSlash)
+					if looksLikeLegacyGeneratedDirective(existingStr) {
+						out.Warnings = append(out.Warnings, fmt.Sprintf("%s was generated by an older version and is out of date; re-run with --force to refresh", relSlash))
+					}
+					continue
+				}
 			}
 			if dryRun {
 				out.Written = append(out.Written, relSlash)
@@ -128,7 +361,19 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 		}
 		for _, hooksRel := range targetHooks {
 			hooksAbs := filepath.Join(projectRoot, filepath.FromSlash(hooksRel))
-			if pathExists(hooksAbs) && !force {
+			var existing []byte
+			if pathExists(hooksAbs) {
+				var readErr error
+				existing, readErr = fileutil.ReadFile(hooksAbs)
+				if readErr != nil {
+					return out, errfmt.Newf("read hooks config %s", hooksRel).Wrap(readErr)
+				}
+			}
+			merged, changed, mergeErr := mergeAgentHooksJSON(existing)
+			if mergeErr != nil {
+				return out, errfmt.Newf("merge hooks config %s", hooksRel).Wrap(mergeErr)
+			}
+			if !changed && !force {
 				out.Skipped = append(out.Skipped, hooksRel)
 				continue
 			}
@@ -139,7 +384,7 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 			if err := fileutil.EnsureDir(filepath.Dir(hooksAbs)); err != nil {
 				return out, errfmt.Newf("ensure dir for %s", hooksRel).Wrap(err)
 			}
-			if err := fileutil.WriteSecureFile(hooksAbs, []byte(DefaultAgentHooksJSON())); err != nil {
+			if err := fileutil.WriteSecureFile(hooksAbs, merged); err != nil {
 				return out, errfmt.Newf("write hooks config %s", hooksRel).Wrap(err)
 			}
 			out.Written = append(out.Written, hooksRel)
@@ -149,7 +394,19 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 	if hasVendorID(vendors, VendorClaudeCode) {
 		claudeSettingsRel := ".claude/settings.json"
 		claudeSettingsAbs := filepath.Join(projectRoot, filepath.FromSlash(claudeSettingsRel))
-		if pathExists(claudeSettingsAbs) && !force {
+		var existing []byte
+		if pathExists(claudeSettingsAbs) {
+			var readErr error
+			existing, readErr = fileutil.ReadFile(claudeSettingsAbs)
+			if readErr != nil {
+				return out, errfmt.Newf("read Claude Code hooks config %s", claudeSettingsRel).Wrap(readErr)
+			}
+		}
+		merged, changed, mergeErr := mergeClaudeCodeSettingsJSON(existing)
+		if mergeErr != nil {
+			return out, errfmt.Newf("merge Claude Code hooks config %s", claudeSettingsRel).Wrap(mergeErr)
+		}
+		if !changed && !force {
 			out.Skipped = append(out.Skipped, claudeSettingsRel)
 		} else if dryRun {
 			out.Written = append(out.Written, claudeSettingsRel)
@@ -157,7 +414,7 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 			if err := fileutil.EnsureDir(filepath.Dir(claudeSettingsAbs)); err != nil {
 				return out, errfmt.Newf("ensure dir for %s", claudeSettingsRel).Wrap(err)
 			}
-			if err := fileutil.WriteSecureFile(claudeSettingsAbs, []byte(DefaultClaudeCodeSettingsJSON())); err != nil {
+			if err := fileutil.WriteSecureFile(claudeSettingsAbs, merged); err != nil {
 				return out, errfmt.Newf("write Claude Code hooks config %s", claudeSettingsRel).Wrap(err)
 			}
 			out.Written = append(out.Written, claudeSettingsRel)

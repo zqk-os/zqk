@@ -169,7 +169,7 @@ func DetectVendors(projectRoot string) []DetectedVendor {
 }
 
 func isClaudeCodeHostEnv() bool {
-	if zqkenv.IsInTest() {
+	if zqkenv.IsInTest() && strings.TrimSpace(os.Getenv("ZQK_TEST_ALLOW_HOST_ENV")) == "" {
 		return false
 	}
 	return strings.TrimSpace(os.Getenv("CLAUDECODE")) != "" || strings.TrimSpace(os.Getenv("CLAUDE_CODE_ENTRYPOINT")) != ""

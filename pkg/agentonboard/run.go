@@ -53,6 +53,7 @@ type Result struct {
 	SpecializationTier string                 `json:"specialization_tier,omitempty"`
 	PackPaths          []string               `json:"pack_paths,omitempty"`
 	SkillsSync         *SkillSyncResult       `json:"skills_sync,omitempty"`
+	Warnings           []string               `json:"warnings,omitempty"`
 }
 
 // Run executes detect → (auth warn) → seat → prime → kernel sync → smoke.
@@ -177,6 +178,9 @@ func Run(opts Options) (*Result, error) {
 			return res, nil
 		}
 		primed, skipped = wr.Written, wr.Skipped
+		if len(wr.Warnings) > 0 {
+			res.Warnings = append(res.Warnings, wr.Warnings...)
+		}
 		packPaths, err = WriteVendorPacks(root, vendors, opts.DryRun, opts.Force)
 		if err != nil {
 			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
@@ -203,19 +207,23 @@ func Run(opts Options) (*Result, error) {
 		}
 		res.SkillsSync = skillRes
 
+		primeDetail := map[string]any{
+			"files":                 primed,
+			objects.FieldKeySkipped: skipped,
+			"pack_paths":            packPaths,
+			"skills_linked":         skillRes.Linked,
+			"skills_pruned":         skillRes.Pruned,
+			"skills_skipped":        skillRes.Skipped,
+			"dry_run":               opts.DryRun,
+			"force":                 opts.Force,
+			"vendors":               vendorIDs(vendors),
+		}
+		if len(wr.Warnings) > 0 {
+			primeDetail["warnings"] = wr.Warnings
+		}
 		res.Stages[StagePrimeWorkspace] = StageResult{
 			Status: StageOK,
-			Detail: map[string]any{
-				"files":                 primed,
-				objects.FieldKeySkipped: skipped,
-				"pack_paths":            packPaths,
-				"skills_linked":         skillRes.Linked,
-				"skills_pruned":         skillRes.Pruned,
-				"skills_skipped":        skillRes.Skipped,
-				"dry_run":               opts.DryRun,
-				"force":                 opts.Force,
-				"vendors":               vendorIDs(vendors),
-			},
+			Detail: primeDetail,
 		}
 	}
 

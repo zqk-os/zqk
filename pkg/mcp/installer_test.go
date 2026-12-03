@@ -360,3 +360,27 @@ func TestAutoInstallProjectOnly_ClaudeCodeMCPJSON(t *testing.T) {
 	_, hasCwd := zqkEntry["cwd"]
 	assert.False(t, hasCwd, "Claude Code .mcp.json must not emit unused cwd key")
 }
+
+func TestAutoInstallProjectOnlyForVendors_ScopesToDetectedHosts(t *testing.T) {
+	projectDir := t.TempDir()
+	logger := logging.GetLoggerFromProfile("")
+
+	// 1. Zero detected hosts: must not plant any vendor directories or files (#1307)
+	require.NoError(t, mcp.AutoInstallProjectOnlyForVendors(projectDir, nil, logger))
+	for _, rel := range []string{
+		".mcp.json", ".zed", ".continue", ".aider.conf.yml",
+		".roo", ".cline", ".codeium", ".cursor", ".ide",
+	} {
+		assert.False(t, fileutil.Exists(filepath.Join(projectDir, rel)), "zero-host install must not create %s", rel)
+	}
+
+	// 2. Claude Code only: must create ONLY .mcp.json
+	require.NoError(t, mcp.AutoInstallProjectOnlyForVendors(projectDir, []string{"claude_code"}, logger))
+	assert.True(t, fileutil.Exists(filepath.Join(projectDir, ".mcp.json")), "claude_code install must create .mcp.json")
+	for _, rel := range []string{
+		".zed", ".continue", ".aider.conf.yml",
+		".roo", ".cline", ".codeium", ".cursor", ".ide",
+	} {
+		assert.False(t, fileutil.Exists(filepath.Join(projectDir, rel)), "claude_code-only install must not create %s", rel)
+	}
+}
