@@ -27,17 +27,20 @@ type Profile struct {
 
 // ProfileLoader loads and resolves CLI profiles with inheritance
 type ProfileLoader struct {
-	profilesDir string
-	cache       stampmemo.Table[*Profile] // keyed by profile name (closed CLI profile tree)
+	profilesDir   string
+	allowEmbedded bool
+	cache         stampmemo.Table[*Profile] // keyed by profile name (closed CLI profile tree)
 }
 
 // NewProfileLoader creates a new CLI profile loader
 func NewProfileLoader(profilesDir string) *ProfileLoader {
+	allowEmbedded := profilesDir == emptyValue
 	if profilesDir == emptyValue {
 		profilesDir = findCLIProfilesDir()
 	}
 	return &ProfileLoader{
-		profilesDir: profilesDir,
+		profilesDir:   profilesDir,
+		allowEmbedded: allowEmbedded,
 	}
 }
 
@@ -49,6 +52,30 @@ func (pl *ProfileLoader) LoadProfile(name string) (*Profile, error) {
 	})
 }
 
+func readEmbeddedProfileData(name string) (string, []byte, bool) {
+	candidates := []string{
+		name,
+		strings.ReplaceAll(name, "-", "_"),
+		strings.ReplaceAll(name, "_", "-"),
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		if candidate == emptyValue {
+			continue
+		}
+		if _, dup := seen[candidate]; dup {
+			continue
+		}
+		seen[candidate] = struct{}{}
+		embeddedPath := "profiles/" + candidate + ".yaml"
+		data, err := embeddedProfilesFS.ReadFile(embeddedPath)
+		if err == nil {
+			return "embed://" + embeddedPath, data, true
+		}
+	}
+	return "", nil, false
+}
+
 func (pl *ProfileLoader) readProfileData(name string, visited map[string]bool) (string, []byte, error) {
 	if visited[name] {
 		return "", nil, errfmt.Errorf("circular inheritance detected: %s", name)
@@ -56,15 +83,21 @@ func (pl *ProfileLoader) readProfileData(name string, visited map[string]bool) (
 	visited[name] = true
 
 	profilePath := pl.resolveProfilePath(name)
-	if profilePath == emptyValue {
-		return "", nil, errfmt.Errorf("CLI profile not found: %s", name)
+	if profilePath != emptyValue {
+		data, err := fileutil.ReadFile(profilePath)
+		if err != nil {
+			return "", nil, errfmt.Errorf("failed to read CLI profile file %s: %w", profilePath, err)
+		}
+		return profilePath, data, nil
 	}
 
-	data, err := fileutil.ReadFile(profilePath)
-	if err != nil {
-		return "", nil, errfmt.Errorf("failed to read CLI profile file %s: %w", profilePath, err)
+	if pl.allowEmbedded {
+		if embeddedPath, data, ok := readEmbeddedProfileData(name); ok {
+			return embeddedPath, data, nil
+		}
 	}
-	return profilePath, data, nil
+
+	return "", nil, errfmt.Errorf("CLI profile not found: %s", name)
 }
 
 // loadProfileRecursive recursively loads profile and resolves inheritance

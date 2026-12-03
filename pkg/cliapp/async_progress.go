@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -48,6 +49,11 @@ func OperationTypeFromCommand(cmd *cobra.Command) string {
 // ClearSpinner stops the active terminal spinner immediately and clears the line.
 func ClearSpinner() {
 	ux.ClearSpinner()
+}
+
+// ClearLineIfInteractive writes a terminal line-clear escape only when w is an interactive TTY.
+func ClearLineIfInteractive(w io.Writer) {
+	ux.ClearLineIfInteractive(w)
 }
 
 // BindAsyncProgress sets cmd.RunE to run runE wrapped with RunWithAsyncProgress.
@@ -171,7 +177,8 @@ func RunWithAsyncProgress(
 	helper := coordination.NewCoordinatorProgressHelper(projectRoot, operationID, operationType, profile)
 
 	isConsoleInteractive := ux.IsInteractive() && profile == string(pkgctx.ProfileHuman)
-	if formatVal, err := cmd.Flags().GetString("format"); err == nil && formatVal != "" && formatVal != "table" && formatVal != "text" {
+	effectiveFormat := GetFormat(cmd)
+	if effectiveFormat != emptyValue && effectiveFormat != FormatTable && effectiveFormat != "text" {
 		isConsoleInteractive = false
 	}
 	if quietVal, err := cmd.Flags().GetBool("quiet"); err == nil && quietVal {

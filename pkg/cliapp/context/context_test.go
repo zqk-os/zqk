@@ -89,29 +89,48 @@ func TestContextManager_Precedence(t *testing.T) {
 }
 
 func TestGetContextFromCommand(t *testing.T) {
-	// Create a test command
-	cmd := pkgcli.NewCommandBuilder("test").Build()
-	cmd.Flags().String("format", "", "Format")
-	cmd.Flags().Bool("verbose", false, "Verbose")
-	cmd.Flags().String("context", "", "Context profile")
+	t.Run("explicit format flag overrides context profile", func(t *testing.T) {
+		cmd := pkgcli.NewCommandBuilder("test").Build()
+		cmd.Flags().String("format", "", "Format")
+		cmd.Flags().Bool("verbose", false, "Verbose")
+		cmd.Flags().String("context", "", "Context profile")
 
-	// Set flags
-	//nolint:errcheck // Test helper - flag set errors are acceptable
-	_ = cmd.Flags().Set("format", "json")
-	//nolint:errcheck // Test helper - flag set errors are acceptable
-	_ = cmd.Flags().Set("context", "ai-agent")
+		//nolint:errcheck // Test helper - flag set errors are acceptable
+		_ = cmd.Flags().Set("format", "json")
+		//nolint:errcheck // Test helper - flag set errors are acceptable
+		_ = cmd.Flags().Set("context", "ai-agent")
 
-	// Get context
-	initCtx := pkgctx.NewCliInitializationContext(ResolveProjectRoot, ".")
-	ctx, err := GetContextFromCommand(cmd, initCtx)
-	if err != nil {
-		t.Fatalf("Failed to get context: %v", err)
-	}
+		initCtx := pkgctx.NewCliInitializationContext(ResolveProjectRoot, ".")
+		ctx, err := GetContextFromCommand(cmd, initCtx)
+		if err != nil {
+			t.Fatalf("Failed to get context: %v", err)
+		}
 
-	// Format should come from ai-agent profile (jsonl per pkg/cli/profiles/ai_agent.yaml)
-	if ctx.Format != "jsonl" {
-		t.Errorf("Expected format to be jsonl from ai-agent profile, got %s", ctx.Format)
-	}
+		// Explicit --format flag must ALWAYS take precedence over --context profile default.
+		if ctx.Format != "json" {
+			t.Errorf("Expected explicit --format json to win over ai-agent profile, got %s", ctx.Format)
+		}
+	})
+
+	t.Run("context profile sets format when --format is unset", func(t *testing.T) {
+		cmd := pkgcli.NewCommandBuilder("test").Build()
+		cmd.Flags().String("format", "", "Format")
+		cmd.Flags().Bool("verbose", false, "Verbose")
+		cmd.Flags().String("context", "", "Context profile")
+
+		//nolint:errcheck // Test helper - flag set errors are acceptable
+		_ = cmd.Flags().Set("context", "ai-agent")
+
+		initCtx := pkgctx.NewCliInitializationContext(ResolveProjectRoot, ".")
+		ctx, err := GetContextFromCommand(cmd, initCtx)
+		if err != nil {
+			t.Fatalf("Failed to get context: %v", err)
+		}
+
+		if ctx.Format != "jsonl" {
+			t.Errorf("Expected format to be jsonl from ai-agent profile when --format is unset, got %s", ctx.Format)
+		}
+	})
 }
 
 func TestResolveProjectRoot(t *testing.T) {

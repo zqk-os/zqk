@@ -260,6 +260,11 @@ func (cp *ContextProcessor) buildChainFromNode(node *ContextNode, depth int, bui
 // Values from source override values in target (for sequential processing)
 // This implements the precedence logic: later contexts override earlier ones
 func (cp *ContextProcessor) mergeContext(target, source *Context) {
+	// Merge profile first so explicit format/verbose/quiet on source win over profile defaults.
+	if source.Profile != emptyValue {
+		mergeProfileIntoTarget(target, source)
+	}
+
 	// Merge output preferences (override if set)
 	if source.Format != emptyValue {
 		target.Format = source.Format
@@ -271,11 +276,6 @@ func (cp *ContextProcessor) mergeContext(target, source *Context) {
 	}
 	if source.Quiet {
 		target.Quiet = true
-	}
-
-	// Merge profile (may override format via loaded profile spec)
-	if source.Profile != emptyValue {
-		mergeProfileIntoTarget(target, source)
 	}
 
 	// Merge project context (override if set)

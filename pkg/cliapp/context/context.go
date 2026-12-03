@@ -403,6 +403,17 @@ func (cm *ContextManager) LoadContext(initCtx *pkgctx.CliInitializationContext) 
 		}
 	}
 
+	// Explicit command-line flags ALWAYS take precedence over profile defaults.
+	if explicitFormat, ok := cm.commandFlags[contextKeyFormat].(string); ok && explicitFormat != emptyValue {
+		result.Format = explicitFormat
+	}
+	if explicitVerbose, ok := cm.commandFlags[contextKeyVerbose].(bool); ok && explicitVerbose {
+		result.Verbose = true
+	}
+	if explicitQuiet, ok := cm.commandFlags[contextKeyQuiet].(bool); ok && explicitQuiet {
+		result.Quiet = true
+	}
+
 	return result, nil
 }
 
@@ -540,12 +551,12 @@ func (cm *ContextManager) createContextFromMap(config map[string]any, layer Cont
 	}
 	ctx.layers[layer] = config
 
-	applyConfigMapToContext(ctx, config)
 	if profile, ok := config[contextKeyProfile].(string); ok && profile != emptyValue {
 		if err := cm.applyProfile(ctx, profile); err != nil {
 			return nil, err
 		}
 	}
+	applyConfigMapToContext(ctx, config)
 
 	// Apply cache freshness policy
 	if enabled, ok := config[contextKeyCacheFreshEnabled].(bool); ok {
@@ -610,6 +621,19 @@ func getFlagFromChain(cmd *cobra.Command, name string) *pflag.Flag {
 	return nil
 }
 
+// getFlagFromChainChanged finds the first flag along the command chain that was explicitly set.
+func getFlagFromChainChanged(cmd *cobra.Command, name string) *pflag.Flag {
+	for c := cmd; c != nil; c = c.Parent() {
+		if f := c.Flags().Lookup(name); f != nil && f.Changed {
+			return f
+		}
+		if f := c.PersistentFlags().Lookup(name); f != nil && f.Changed {
+			return f
+		}
+	}
+	return nil
+}
+
 func getBoolFlagFromChain(cmd *cobra.Command, name string) bool {
 	return flagutil.IsTrue(getFlagFromChain(cmd, name))
 }
@@ -619,10 +643,17 @@ func getBoolFlagFromChain(cmd *cobra.Command, name string) bool {
 func GetContextFromCommand(cmd *cobra.Command, initCtx *pkgctx.CliInitializationContext) (*Context, error) {
 	manager := NewContextManager()
 
-	// Extract command-line flags via chain lookup so root persistent flags (format, context, etc.) are found from nested subcommands
-	if formatFlag := getFlagFromChain(cmd, contextKeyFormat); formatFlag != nil && formatFlag.Changed {
+	// Extract command-line flags via chain lookup so root persistent flags (format, context, etc.) are found from nested subcommands.
+	// Prefer an explicitly changed flag (handles root persistent vs child local flags), and also honor non-empty values when DefValue == "".
+	formatFlag := getFlagFromChainChanged(cmd, contextKeyFormat)
+	if formatFlag == nil {
+		formatFlag = getFlagFromChain(cmd, contextKeyFormat)
+	}
+	if formatFlag != nil {
 		if formatValue := formatFlag.Value.String(); formatValue != emptyValue {
-			manager.SetCommandFlag(contextKeyFormat, formatValue)
+			if formatFlag.Changed || formatFlag.DefValue == emptyValue {
+				manager.SetCommandFlag(contextKeyFormat, formatValue)
+			}
 		}
 	}
 	if getBoolFlagFromChain(cmd, contextKeyVerbose) {

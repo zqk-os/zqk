@@ -1,6 +1,7 @@
 package ux
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -72,4 +73,30 @@ func TestSuppressionControl(t *testing.T) {
 	// Starting spinner while suppressed should not crash and should fall back safely
 	StartSpinner("suppressed operation")
 	StopSpinner(true, "suppressed finished")
+}
+
+func TestClearLineIfInteractive_NonTTYAndSuppressed(t *testing.T) {
+	origInteractive := IsInteractive()
+	origSuppressed := IsSuppressed()
+	defer func() {
+		SetInteractive(origInteractive)
+		SetSuppressed(origSuppressed)
+	}()
+
+	SetSuppressed(false)
+	SetInteractive(true)
+
+	// Non-TTY buffer must never receive ANSI clear escapes even when interactive is true.
+	var buf bytes.Buffer
+	ClearLineIfInteractive(&buf)
+	if buf.Len() != 0 {
+		t.Fatalf("expected zero bytes written to non-TTY buffer, got %q", buf.String())
+	}
+
+	// Suppressed mode must never emit escapes.
+	SetSuppressed(true)
+	ClearLineIfInteractive(&buf)
+	if buf.Len() != 0 {
+		t.Fatalf("expected zero bytes when suppressed, got %q", buf.String())
+	}
 }
