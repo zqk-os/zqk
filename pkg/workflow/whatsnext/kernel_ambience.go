@@ -717,7 +717,7 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 	switch amb.SeatMode {
 	case SeatModeTPMProcessAdmin:
 		if studioPackStewardEnabled() {
-			parts = append(parts, "TPM seat: process administration only (POL-AGENT-TPM-PROCESS-ADMIN-001 / POL-AGENT-TPM-INTAKE-FIREWALL-001) — objectify chat reports to TD/BLI; delegate P0s to worker swarms; maintain active_order, shovel-ready columns, align cache; do NOT write code, run tests, or claim peer BLIs")
+			parts = append(parts, "TPM seat: process administration only (POL-AGENT-TPM-INTAKE-FIREWALL-001) — objectify chat reports to TD/BLI; delegate P0s to worker swarms; maintain active_order, shovel-ready columns, align cache; do NOT write code, run tests, or claim peer BLIs")
 		} else {
 			parts = append(parts, "operator seat: keep the active priority_plan healthy; claim and complete open BLIs with evidence; do not invent pack orchestration theater")
 		}
@@ -730,7 +730,7 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 	}
 	if amb.BranchAhead > 0 {
 		parts = append(parts, fmt.Sprintf(
-			"branch_ahead=%d — push seated integration/pri-* trunk before groom-ahead or align (POL-AGENT-TPM-PROCESS-ADMIN-001)",
+			"branch_ahead=%d — push seated integration/pri-* trunk before groom-ahead or align",
 			amb.BranchAhead,
 		))
 	}
