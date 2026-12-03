@@ -24,7 +24,7 @@ func NewSuperviseCmd() *cobra.Command {
 }
 
 func runEnsureOnce(projectRoot, tcpAddr string) {
-	cmd := execwrap.Command(resolveMCPDaemonBinPath(projectRoot), "mcp", "ensure", "--tcp", tcpAddr, "--timeout", "0")
+	cmd := execwrap.Command(resolveMCPDaemonBinPath(projectRoot), "mcp", "ensure", "--tcp", tcpAddr, "--timeout", mcpSpawnTimeoutArg())
 	cmd.Dir = projectRoot
 	_ = cmd.Run()
 }
@@ -72,7 +72,7 @@ func runSupervise(cmd *cobra.Command, _ []string) error {
 		if isLoop {
 			_ = writePIDFile(target.supPidFile, os.Getpid())
 			for {
-				ensureCmd := execwrap.Command(exe, "mcp", "ensure", "--tcp", target.addr, "--timeout", "0")
+				ensureCmd := execwrap.Command(exe, "mcp", "ensure", "--tcp", target.addr, "--timeout", mcpSpawnTimeoutArg())
 				ensureCmd.Dir = target.projectRoot
 				logF, err := fileutil.OpenAppend(logFile)
 				if err == nil {
@@ -99,7 +99,7 @@ func runSupervise(cmd *cobra.Command, _ []string) error {
 
 		// --timeout 0: default CLI auto-timeout must not kill the Setsid child.
 		// TRACK: same class as mcp daemon spawn in ensure.go.
-		supCmd := execwrap.Command(exe, "mcp", "supervise", "--tcp", target.addr, "--loop", "--timeout", "0")
+		supCmd := execwrap.Command(exe, "mcp", "supervise", "--tcp", target.addr, "--loop", "--timeout", mcpSpawnTimeoutArg())
 		supCmd.Dir = target.projectRoot
 		setDetach(supCmd)
 		if logF, err := fileutil.OpenAppend(logFile); err == nil {

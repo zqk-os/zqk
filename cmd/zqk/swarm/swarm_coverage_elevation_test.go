@@ -24,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/swarm/pack"
 	"github.com/zqk-os/zqk/pkg/swarminit"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -288,10 +289,16 @@ func TestSwarmStatus_BuildSwarmStatusAndExecution(t *testing.T) {
 }
 
 func TestSwarmInit_HelpersAndExecution(t *testing.T) {
+	origHome := os.Getenv("HOME")
+	isolatedHome := testutil.IsolateHome(t)
+	assert.NotEqual(t, origHome, isolatedHome)
+	assert.Equal(t, isolatedHome, os.Getenv("HOME"))
+
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SeedSchemaPlane: true,
 	})
 	root := proj.Root
+	testutil.RegisterMCPDaemonCleanup(t, root)
 	logger := logging.GetLoggerFromProfile("test")
 	if err := bootstrap.ExtractTo(root, logger, true); err != nil {
 		t.Fatalf("bootstrap.ExtractTo failed: %v", err)
@@ -446,13 +453,20 @@ func TestSwarmInit_HelpersAndExecution(t *testing.T) {
 		"--persona-ref", "PER-TEST-PERSONA-1",
 	})
 	_ = initLiveCmd.Execute()
+
+	// Ensure any detached MCP daemon spawned during swarm init is terminated and dead.
+	for _, pid := range testutil.StopMCPDaemonsUnderRoot(t, root) {
+		assert.False(t, testutil.ProcessAlive(pid), "spawned MCP daemon PID %d must not outlive TestSwarmInit_HelpersAndExecution", pid)
+	}
 }
 
 func TestSwarmRun_HelperCoverage(t *testing.T) {
+	testutil.IsolateHome(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SeedSchemaPlane: true,
 	})
 	root := proj.Root
+	testutil.RegisterMCPDaemonCleanup(t, root)
 	logger := logging.GetLoggerFromProfile("test")
 	if err := bootstrap.ExtractTo(root, logger, true); err != nil {
 		t.Fatalf("bootstrap.ExtractTo failed: %v", err)
@@ -539,9 +553,8 @@ func TestSwarmRun_HelperCoverage(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Greater(t, pid, 0)
 	assert.Contains(t, logRel, "swarm-orchestrate-test_pkg.log")
-	if proc, findErr := os.FindProcess(pid); findErr == nil {
-		_ = proc.Kill()
-	}
+	testutil.TerminateProcessAndWait(t, pid, 2*time.Second)
+	assert.False(t, testutil.ProcessAlive(pid), "background swarm process PID %d must not outlive test", pid)
 
 	// 7. Test confirmSwarmLaunch
 	bufLaunch := new(bytes.Buffer)
@@ -601,8 +614,10 @@ func TestRunSwarmStatus_FormatsAndFlags(t *testing.T) {
 }
 
 func TestRunSwarmInit_FlagsCoverage(t *testing.T) {
+	testutil.IsolateHome(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	root := proj.Root
+	testutil.RegisterMCPDaemonCleanup(t, root)
 	ctx := context.Background()
 
 	cmd := NewInitCmd()

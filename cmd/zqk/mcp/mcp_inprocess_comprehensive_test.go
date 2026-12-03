@@ -25,6 +25,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -40,10 +41,12 @@ func setupMCPTestProjectWithStorage(t *testing.T) (string, storage.ObjectStorage
 	mcpTestMu.Lock()
 	t.Cleanup(func() { mcpTestMu.Unlock() })
 
+	testutil.IsolateHome(t)
 	p := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind:            "cmd.mcp.comprehensive",
 		SeedSchemaPlane: true,
 	})
+	testutil.RegisterMCPDaemonCleanup(t, p.Root)
 	return p.Root, p.FileStorage, func() {}
 }
 

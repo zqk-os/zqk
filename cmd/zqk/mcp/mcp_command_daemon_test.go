@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/testutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -611,8 +613,10 @@ func TestCycle118_RunInstall_NoConfigsFound(t *testing.T) {
 }
 
 func TestCycle118_SuperviseCmd_AlreadyRunningBranch(t *testing.T) {
+	origHome := os.Getenv("HOME")
 	tempDir, provider, cleanup := setupMCPTestProjectWithStorage(t)
 	defer cleanup()
+	assert.NotEqual(t, origHome, os.Getenv("HOME"), "HOME must be isolated from developer real HOME")
 
 	addr := "127.0.0.1:59997"
 	port := "59997"
@@ -627,4 +631,101 @@ func TestCycle118_SuperviseCmd_AlreadyRunningBranch(t *testing.T) {
 
 	err := rootCmd.Execute()
 	require.NoError(t, err)
+
+	// Explicitly verify that any detached daemon spawned by runEnsureOnce is terminated and dead.
+	for _, pid := range testutil.StopMCPDaemonsUnderRoot(t, tempDir) {
+		assert.False(t, testutil.ProcessAlive(pid), "spawned MCP daemon PID %d must not outlive TestCycle118_SuperviseCmd_AlreadyRunningBranch", pid)
+	}
+}
+
+// TestHelperMCPDaemonListener is a subprocess helper invoked only when
+// ZQK_TEST_HELPER_MCP_DAEMON=1 to simulate a detached zqk-mcp-daemon listener.
+func TestHelperMCPDaemonListener(t *testing.T) {
+	if os.Getenv("ZQK_TEST_HELPER_MCP_DAEMON") != "1" {
+		return
+	}
+	var listenAddr string
+	for i, arg := range os.Args {
+		if arg == "--tcp" && i+1 < len(os.Args) {
+			listenAddr = os.Args[i+1]
+			break
+		}
+	}
+	if listenAddr == "" {
+		t.Fatal("missing --tcp argument")
+	}
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		t.Fatalf("helper listen %s: %v", listenAddr, err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	<-sigCh
+}
+
+// TestIssue1387_MCPDaemonSpawnIsolatedHomeAndCleanup verifies that:
+//  1. A detached daemon spawned via `mcp ensure` under test inherits the isolated
+//     test HOME rather than the developer's real HOME.
+//  2. Under test (ZQK_IN_TEST=true / ZQK_TEST_ROOT), `mcp ensure` passes a finite
+//     --timeout safety bound instead of --timeout 0.
+//  3. testutil.StopMCPDaemonsUnderRoot terminates the spawned daemon PID and
+//     verifies it is no longer alive.
+func TestIssue1387_MCPDaemonSpawnIsolatedHomeAndCleanup(t *testing.T) {
+	origHome := os.Getenv("HOME")
+	tempDir, provider, cleanup := setupMCPTestProjectWithStorage(t)
+	defer cleanup()
+
+	isolatedHome := os.Getenv("HOME")
+	require.NotEmpty(t, isolatedHome)
+	require.NotEqual(t, origHome, isolatedHome)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	_, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+	require.NoError(t, ln.Close())
+
+	homeMarker := filepath.Join(tempDir, "daemon-home.txt")
+	argsMarker := filepath.Join(tempDir, "daemon-args.txt")
+	testBin, err := os.Executable()
+	require.NoError(t, err)
+
+	wrapperScript := filepath.Join(tempDir, "fake-zqk-mcp-daemon.sh")
+	scriptBody := fmt.Sprintf("#!/bin/sh\nprintf '%%s' \"$HOME\" > %q\nprintf '%%s' \"$*\" > %q\nexec %q -test.run=^TestHelperMCPDaemonListener$ -- \"$@\"\n",
+		homeMarker, argsMarker, testBin)
+	require.NoError(t, fileutil.WriteExecutableFile(wrapperScript, []byte(scriptBody)))
+	t.Setenv(zqkenv.Bin().Name(), wrapperScript)
+	t.Setenv("ZQK_TEST_HELPER_MCP_DAEMON", "1")
+
+	rootCmd := clitool.NewCommandBuilder("zqk").Build()
+	mcpCmd := NewMCPCmd()
+	rootCmd.AddCommand(mcpCmd)
+	rootCmd.SetArgs([]string{"mcp", "ensure", "--tcp", addr})
+	setMCPCLIContext(t, rootCmd, tempDir, provider)
+
+	require.NoError(t, rootCmd.Execute())
+
+	pidFile := mcpDaemonPIDPath(tempDir, port)
+	pid, ok := readPIDFile(pidFile)
+	require.True(t, ok, "expected daemon PID file at %s", pidFile)
+	require.True(t, testutil.ProcessAlive(pid), "expected spawned daemon PID %d to be alive before cleanup", pid)
+
+	gotHomeBytes, err := fileutil.ReadFile(homeMarker)
+	require.NoError(t, err)
+	gotHome := strings.TrimSpace(string(gotHomeBytes))
+	assert.Equal(t, isolatedHome, gotHome, "spawned daemon must inherit isolated test HOME")
+	assert.NotEqual(t, origHome, gotHome, "spawned daemon must not inherit developer real HOME")
+
+	gotArgsBytes, err := fileutil.ReadFile(argsMarker)
+	require.NoError(t, err)
+	gotArgs := string(gotArgsBytes)
+	assert.Contains(t, gotArgs, "--timeout "+testMCPDaemonSafetyTimeout, "test daemon must receive finite safety timeout")
+	assert.NotContains(t, gotArgs, "--timeout 0", "test daemon must not receive unbounded --timeout 0")
+
+	stopped := testutil.StopMCPDaemonsUnderRoot(t, tempDir)
+	assert.Contains(t, stopped, pid)
+	assert.False(t, testutil.ProcessAlive(pid), "spawned daemon PID %d must not remain alive after cleanup", pid)
 }

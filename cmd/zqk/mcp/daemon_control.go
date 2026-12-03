@@ -27,6 +27,20 @@ import (
 // DefaultMCPDaemonTCP aliases the package-level default for CLI callers/tests.
 const DefaultMCPDaemonTCP = pkgmcp.DefaultDaemonTCP
 
+const testMCPDaemonSafetyTimeout = "60s"
+
+// mcpSpawnTimeoutArg returns the --timeout value passed to spawned mcp daemon /
+// supervise subprocesses. Production uses "0" (run indefinitely); test runs
+// (ZQK_IN_TEST=true or ZQK_TEST_ROOT set) use a finite safety timeout so a
+// detached test daemon cannot live forever even if the test process panics or
+// is killed before cleanup runs.
+func mcpSpawnTimeoutArg() string {
+	if zqkenv.IsInTest() || strings.TrimSpace(zqkenv.TestRoot().Get()) != "" {
+		return testMCPDaemonSafetyTimeout
+	}
+	return "0"
+}
+
 // resolveTCPFlag returns a trimmed TCP address, falling back to DefaultMCPDaemonTCP.
 func resolveTCPFlag(raw string) string {
 	addr := strings.TrimSpace(raw)
