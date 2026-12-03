@@ -47,6 +47,9 @@ Auditor keys registered in CAS must conform to the kernel's cryptographic schema
 ### Invariant 3: Controlled Bootstrap Transition
 Lenient fallback is restricted solely to Day-0 workspace initialization before the kernel CAS store has materialized the root cryptographic authority. Once the kernel reaches `originated` or `active` operational states, strict fallback mode is universally enforced.
 
+### Invariant 4: Git Exclusion & Key Rotation Hygiene
+`.zqk/keystore/` (including `auditor.priv`) is excluded from version control via `.gitignore`, blocked unconditionally by the ZQK pre-commit hook even when `scripts/scan-secrets.sh` is absent, and audited as a Layer-0 security violation by `zqk system check` if ever tracked in git. If a key is ever committed or exposed, follow the rotation procedure in `SECURITY.md` (*Rotating the QA Auditor Signing Key*).
+
 ---
 
 ## 3. Verification & Traceability
