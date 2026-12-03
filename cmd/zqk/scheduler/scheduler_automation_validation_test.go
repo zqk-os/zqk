@@ -738,7 +738,7 @@ func TestCycle139_Submit_ExecutionOptions(t *testing.T) {
 		"--env", "FOO=BAR",
 		"--callback-completion", "http://localhost:8080/ok",
 		"--callback-failure", "http://localhost:8080/fail",
-		"--execution-mode", "recurrent",
+		"--execution-mode", "reusable",
 	}, proj.Root)
 	require.NoError(t, errSubmit)
 	assert.Contains(t, outSubmit, "Job submitted:")

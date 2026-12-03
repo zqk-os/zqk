@@ -3,8 +3,8 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,22 +13,23 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestExtended_JobExecution_DeepLifecycle(t *testing.T) {
 	ctx := context.Background()
-	tmpDir, err := os.MkdirTemp("", "test-job-exec-deep-*")
+	tmpDir, err := fileutil.MkdirTemp("", "test-job-exec-deep-*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
 	}
 	sp, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	defer func() {
 		_ = sp.Shutdown(context.Background())
-		_ = os.RemoveAll(tmpDir)
+		_ = fileutil.RemoveAll(tmpDir)
 	}()
 
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -49,7 +50,7 @@ func TestExtended_JobExecution_DeepLifecycle(t *testing.T) {
 	jobID := "SCH-exec-lifecycle-1"
 	job := &ScheduledJob{
 		ID:                jobID,
-		JobType:           "test_job",
+		JobType:           "test_io",
 		Category:          "testing",
 		Enabled:           true,
 		MaxRuntimeSeconds: 10,
@@ -65,7 +66,7 @@ func TestExtended_JobExecution_DeepLifecycle(t *testing.T) {
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 		objects.FieldKeyStatus:        "active",
 		objects.FieldKeyEnabled:       true,
-		objects.FieldKeyJobType:       "test_job",
+		objects.FieldKeyJobType:       "test_io",
 	}
 	if err := sp.Create(ctx, secCtx, jobObj); err != nil {
 		t.Fatalf("failed to create job object: %v", err)
@@ -115,11 +116,11 @@ func TestExtended_JobExecution_DeepLifecycle(t *testing.T) {
 
 	// 7. Test trimJobLogFileIfNeeded
 	logFile := filepath.Join(tmpDir, "test_trim.log")
-	f, _ := os.Create(logFile)
+	var logBuf strings.Builder
 	for i := 0; i < 20; i++ {
-		_, _ = f.WriteString(fmt.Sprintf("line %d\n", i))
+		_, _ = fmt.Fprintf(&logBuf, "line %d\n", i)
 	}
-	_ = f.Close()
+	_ = fileutil.WriteFile(logFile, []byte(logBuf.String()), 0o600)
 	trimJobLogFileIfNeeded(logFile, 5)
 
 	// 8. Test dispatchContextForScheduledJob

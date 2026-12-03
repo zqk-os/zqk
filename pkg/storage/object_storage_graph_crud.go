@@ -78,6 +78,15 @@ func (g *GraphObjectStorage) Create(ctx context.Context, secCtx *pkgctx.Security
 	// Ensure metadata
 	g.ensureObjectMetadata(ctx, obj, secCtx, true)
 
+	// Validate value-restricted spec fields (enums, format regex, numeric range bounds)
+	var spec *objects.Spec
+	if loader := objects.GetGlobalSpecLoader(); loader != nil {
+		spec, _ = loader.LoadSpecWithInheritance(kind + ".yaml")
+	}
+	if err := objects.ValidateObjectFieldRestrictions(spec, kind, obj); err != nil {
+		return errfmt.Errorf("validation failed: %w", err)
+	}
+
 	// Validate object (spec, lifecycle, references)
 	if err := g.validateObject(ctx, obj, kind, ""); err != nil {
 		return errfmt.Newf(ConstStreamValidationFailed).Wrap(err)

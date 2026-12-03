@@ -480,7 +480,7 @@ func TestCycle243_BulkHelpers_EdgeCases(t *testing.T) {
 
 	// handleDryRunDelete with missing and built-in objects
 	builtInObj := h.createSampleObject("AUD-BUILTIN-2", "audit_event", "Built-In", "completed", map[string]any{
-		objects.FieldKeySourceType: internalSourceBuiltIn,
+		objects.FieldKeySourceType: internalSourceInternal,
 	})
 	require.NotNil(t, builtInObj)
 	dryRunCmd := &cobra.Command{Use: "test"}

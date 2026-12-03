@@ -22,6 +22,24 @@ import (
 // Validation Functions
 // ============================================================================
 
+// loadSpecForKind loads the resolved object spec for kind via the storage's SpecLoader
+// (falling back to the global spec loader), logging unexpected load errors.
+func (f *FileObjectStorage) loadSpecForKind(kind string) *objects.Spec {
+	loader := f.specLoader
+	if loader == nil {
+		loader = objects.GetGlobalSpecLoader()
+	}
+	if loader == nil {
+		return nil
+	}
+	spec, specErr := loader.LoadSpecWithInheritance(fmt.Sprintf("%s.yaml", kind))
+	if specErr != nil && !IsExpectedMissingErr(specErr) {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
+			Error(ErrMsgSwallowedError, specErr).Log()
+	}
+	return spec
+}
+
 // validateObjectBeforeCreation validates object before writing
 func (f *FileObjectStorage) validateObjectBeforeCreation(ctx context.Context, obj map[string]any, kind string, secCtx *pkgctx.SecurityContext) error {
 	// Check for blocking issues before write operations (except for automated kinds)
@@ -53,6 +71,13 @@ func (f *FileObjectStorage) validateObjectBeforeCreation(ctx context.Context, ob
 		if err := authcred.ValidateOwnerRefProduction(ownerRef); err != nil {
 			return errfmt.Errorf("invalid owner_ref: %w", err)
 		}
+	}
+
+	// Fail-closed spec field value restriction validation (enums, format regex, numeric bounds)
+	// on create (both draft and --promote) so invalid enum values are rejected immediately
+	// just like `object update` (#1405). Omitted fields are ignored so drafts remain valid.
+	if err := objects.ValidateObjectFieldRestrictions(f.loadSpecForKind(kind), kind, obj); err != nil {
+		return errfmt.Errorf("validation failed: %w", err)
 	}
 
 	// Validate object (spec, lifecycle, references)
