@@ -27,6 +27,7 @@ func NewAgentHookContinuationCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("persona-ref", "", "", "Target seat persona ref to inspect pending steering feed")
 	builder.AddIntFlag("max-continuations", "", 5, "Maximum consecutive autonomous continuations before allowing stop (env: ZQK_CAP_MAX_CONTINUATIONS)")
 	builder.AddIntFlag("cooldown", "", 0, "Minimum cooldown in seconds between consecutive continuations (0 disables cooldown)")
+	builder.AddBoolFlag("require-gate", "", false, "Require kernel CAP gate (.zqk/state/cap_gate.json) to be enabled before blocking stop")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd

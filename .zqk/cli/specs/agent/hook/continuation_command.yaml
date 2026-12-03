@@ -32,6 +32,10 @@ flags:
     type: int
     default: 0
     description: "Minimum cooldown in seconds between consecutive continuations (0 disables cooldown)"
+  - name: require-gate
+    type: bool
+    default: false
+    description: "Require kernel CAP gate (.zqk/state/cap_gate.json) to be enabled before blocking stop"
 args:
   type: no_args
 help:

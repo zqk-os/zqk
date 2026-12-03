@@ -1,0 +1,21 @@
+$schema: ../../schemas/command_spec.schema.json
+name: status
+short: Show current kernel CAP gate, marker, active plan, and heartbeat status
+description: |
+  Inspects .zqk/state/cap_gate.json, .zqk/state/cap_loop_active, active priority plans, and .zqk/state/cap_heartbeat_last.json.
+flags:
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, json, yaml)"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: Show CAP gate status
+      command: '%s agent cap status'
+    - comment: Show CAP gate status as JSON
+      command: '%s agent cap status --format json'
+run_e: runCAPStatus
+common_flags: true

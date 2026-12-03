@@ -1,0 +1,34 @@
+$schema: ../../schemas/command_spec.schema.json
+name: stop
+short: Disable the kernel CAP gate and deactivate the autonomous loop marker
+description: |
+  Persists enabled=false to .zqk/state/cap_gate.json and removes .zqk/state/cap_loop_active.
+  Use --operator-engaged to force active plans and Stop hooks to yield immediately to the human operator.
+flags:
+  - name: by
+    type: string
+    default: "operator"
+    description: "Actor initiating the CAP gate stop"
+  - name: reason
+    type: string
+    default: ""
+    description: "Optional reason for stopping the CAP gate"
+  - name: operator-engaged
+    type: bool
+    default: false
+    description: "Mark human operator actively engaged so even active plans yield"
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, json, yaml)"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: Stop CAP gate
+      command: '%s agent cap stop'
+    - comment: Stop CAP gate and mark operator engaged
+      command: '%s agent cap stop --operator-engaged --by lance --reason "interactive session"'
+run_e: runCAPStop
+common_flags: true

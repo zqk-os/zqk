@@ -19,6 +19,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/community"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -51,6 +52,8 @@ const (
 	decisionBlock    = "block"
 
 	budgetReasonStopHookActive  = "stop_hook_active"
+	budgetReasonOperatorEngaged = "operator_engaged"
+	budgetReasonGateDisabled    = "cap_gate_disabled"
 	budgetReasonBudgetExhausted = "budget_exhausted"
 	budgetReasonCooldownActive  = "cooldown_active"
 	budgetReasonNoDrive         = "no_drive"
@@ -86,6 +89,7 @@ type continuationHookOptions struct {
 	PersonaRef       string
 	MaxContinuations int
 	CooldownSeconds  int
+	RequireGate      bool
 	Now              func() time.Time
 }
 
@@ -120,6 +124,10 @@ func newContinuationHookCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			requireGate, err := flags.GetBool("require-gate")
+			if err != nil {
+				return err
+			}
 			markerPath := marker
 			if markerPath == "" {
 				markerPath = filepath.Join(proc.ProjectRoot(), paths.ProjectDataDir, "state", defaultMarkerFilename)
@@ -132,6 +140,7 @@ func newContinuationHookCmd() *cobra.Command {
 				PersonaRef:       personaRef,
 				MaxContinuations: maxContinuations,
 				CooldownSeconds:  cooldownSeconds,
+				RequireGate:      requireGate,
 			}, in, out)
 		}),
 	})
@@ -197,6 +206,45 @@ func runContinuationHookWithOptions(
 			LastTimestamp:            nowStr,
 			LastDecision:             decisionAllow,
 			LastReason:               budgetReasonStopHookActive,
+			MaxContinuations:         maxCont,
+		})
+		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+	}
+
+	var (
+		gate        community.CAPGateState
+		gatePresent bool
+	)
+	if strings.TrimSpace(opts.ProjectRoot) != "" {
+		if gov, govErr := community.NewCAPGovernor(community.CAPGovernorOptions{
+			ProjectRoot: opts.ProjectRoot,
+			AgentID:     opts.AgentID,
+			Vendor:      normalizedVendor,
+		}); govErr == nil {
+			if loaded, ok, loadErr := gov.LoadGateState(); loadErr == nil {
+				gate = loaded
+				gatePresent = ok
+			}
+		}
+	}
+
+	if gatePresent && gate.OperatorEngaged {
+		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+			ConsecutiveContinuations: 0,
+			LastTimestamp:            nowStr,
+			LastDecision:             decisionAllow,
+			LastReason:               budgetReasonOperatorEngaged,
+			MaxContinuations:         maxCont,
+		})
+		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+	}
+
+	if opts.RequireGate && (!gatePresent || !gate.Enabled) {
+		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+			ConsecutiveContinuations: 0,
+			LastTimestamp:            nowStr,
+			LastDecision:             decisionAllow,
+			LastReason:               budgetReasonGateDisabled,
 			MaxContinuations:         maxCont,
 		})
 		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
