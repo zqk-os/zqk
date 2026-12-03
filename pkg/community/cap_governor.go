@@ -15,6 +15,7 @@ package community
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,10 +34,78 @@ const (
 	// CAPLoopMarkerFileName is the canonical active indicator for autonomous loops.
 	CAPLoopMarkerFileName = "cap_loop_active"
 
+	// CAPGateStateFileName is the canonical structured CAP gate state file.
+	CAPGateStateFileName = "cap_gate.json"
+
+	// CAPHeartbeatLastFileName is the canonical last CAP heartbeat snapshot file.
+	CAPHeartbeatLastFileName = "cap_heartbeat_last.json"
+
+	// CAPDispatchModeAgentFeed routes CAP dispatches through the kernel agent feed.
+	CAPDispatchModeAgentFeed = "agent_feed"
+
+	// CAPDispatchModeHeadless routes CAP dispatches to headless execution.
+	CAPDispatchModeHeadless = "headless"
+
+	// DefaultCAPGateActor is the default actor attribution for gate transitions.
+	DefaultCAPGateActor = "operator"
+
+	// DefaultCAPGateVendor is the default vendor for kernel CAP gate sessions.
+	DefaultCAPGateVendor = "claude_code"
+
 	// DefaultMarkerStaleThreshold defines when an unrefreshed marker without active plans
 	// is considered abandoned or stale.
 	DefaultMarkerStaleThreshold = 24 * time.Hour
+
+	capStateDirName               = "state"
+	defaultGovernorVendor         = "antigravity"
+	operatorEngagedDecisionReason = "Operator engaged; CAP loop yielding to human"
 )
+
+// CAPGateState represents the kernel-owned persistent CAP loop gate state
+// stored at .zqk/state/cap_gate.json.
+type CAPGateState struct {
+	Enabled         bool   `json:"enabled"`
+	OperatorEngaged bool   `json:"operator_engaged"`
+	Vendor          string `json:"vendor,omitempty"`
+	AgentID         string `json:"agent_id,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+	DispatchMode    string `json:"dispatch_mode,omitempty"`
+	StartedBy       string `json:"started_by,omitempty"`
+	StoppedBy       string `json:"stopped_by,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	UpdatedAt       string `json:"updated_at,omitempty"`
+}
+
+// CAPGateStartOptions configures enabling the kernel CAP gate.
+type CAPGateStartOptions struct {
+	Vendor       string
+	AgentID      string
+	SessionID    string
+	DispatchMode string
+	StartedBy    string
+	Reason       string
+}
+
+// CAPGateStopOptions configures disabling the kernel CAP gate.
+type CAPGateStopOptions struct {
+	StoppedBy       string
+	Reason          string
+	OperatorEngaged bool
+}
+
+// NormalizeCAPDispatchMode validates and normalizes the CAP dispatch mode.
+func NormalizeCAPDispatchMode(mode string) (string, error) {
+	normalized := strings.ToLower(strings.TrimSpace(mode))
+	if normalized == "" {
+		return CAPDispatchModeAgentFeed, nil
+	}
+	switch normalized {
+	case CAPDispatchModeAgentFeed, CAPDispatchModeHeadless:
+		return normalized, nil
+	default:
+		return "", fmt.Errorf("unsupported CAP dispatch mode %q (supported: %s, %s)", mode, CAPDispatchModeAgentFeed, CAPDispatchModeHeadless)
+	}
+}
 
 // CAPGovernorOptions configures the CAP loop lifecycle governor.
 type CAPGovernorOptions struct {
@@ -52,6 +121,7 @@ type CAPGovernor struct {
 	agentID     string
 	vendor      string
 	markerPath  string
+	gatePath    string
 }
 
 // NewCAPGovernor initializes a new lifecycle governor instance.
@@ -59,22 +129,161 @@ func NewCAPGovernor(opts CAPGovernorOptions) (*CAPGovernor, error) {
 	if err := strutil.ErrorOnBlank(opts.ProjectRoot, "project root is required for CAP governor"); err != nil {
 		return nil, err
 	}
-	marker := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, "state", CAPLoopMarkerFileName)
+	stateDir := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, capStateDirName)
+	marker := filepath.Join(stateDir, CAPLoopMarkerFileName)
+	gate := filepath.Join(stateDir, CAPGateStateFileName)
 	vendor := strings.TrimSpace(opts.Vendor)
 	if vendor == "" {
-		vendor = "antigravity"
+		vendor = defaultGovernorVendor
 	}
 	return &CAPGovernor{
 		projectRoot: opts.ProjectRoot,
 		agentID:     strings.TrimSpace(opts.AgentID),
 		vendor:      vendor,
 		markerPath:  marker,
+		gatePath:    gate,
 	}, nil
 }
 
 // MarkerPath returns the canonical path to the marker file.
 func (g *CAPGovernor) MarkerPath() string {
 	return g.markerPath
+}
+
+// GateStatePath returns the canonical path to the structured CAP gate state file.
+func (g *CAPGovernor) GateStatePath() string {
+	return g.gatePath
+}
+
+// LoadGateState reads the persisted CAP gate state from disk.
+// Returns (zero, false, nil) when the gate state file does not exist.
+func (g *CAPGovernor) LoadGateState() (CAPGateState, bool, error) {
+	data, err := fileutil.ReadFile(g.gatePath)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return CAPGateState{}, false, nil
+		}
+		return CAPGateState{}, false, fmt.Errorf("failed to read cap gate state: %w", err)
+	}
+	var state CAPGateState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return CAPGateState{}, false, fmt.Errorf("failed to parse cap gate state: %w", err)
+	}
+	return state, true, nil
+}
+
+func (g *CAPGovernor) writeGateState(state CAPGateState) error {
+	dir := filepath.Dir(g.gatePath)
+	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
+		return fmt.Errorf("failed to create state dir: %w", err)
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return fmt.Errorf("failed to marshal cap gate state: %w", err)
+	}
+	data = append(data, '\n')
+	if err := fileutil.WriteFile(g.gatePath, data, paths.FilePerm644); err != nil {
+		return fmt.Errorf("failed to write cap gate state: %w", err)
+	}
+	return nil
+}
+
+// StartGate enables the kernel CAP gate, clears operator_engaged, persists cap_gate.json,
+// and activates the legacy cap_loop_active marker for backward compatibility.
+func (g *CAPGovernor) StartGate(opts CAPGateStartOptions) (CAPGateState, error) {
+	dispatchMode, err := NormalizeCAPDispatchMode(opts.DispatchMode)
+	if err != nil {
+		return CAPGateState{}, err
+	}
+	vendor := strings.TrimSpace(opts.Vendor)
+	if vendor == "" {
+		vendor = g.vendor
+	}
+	if vendor == "" {
+		vendor = DefaultCAPGateVendor
+	}
+	agentID := strings.TrimSpace(opts.AgentID)
+	if agentID == "" {
+		agentID = g.agentID
+	}
+	startedBy := strings.TrimSpace(opts.StartedBy)
+	if startedBy == "" {
+		startedBy = DefaultCAPGateActor
+	}
+	state := CAPGateState{
+		Enabled:         true,
+		OperatorEngaged: false,
+		Vendor:          vendor,
+		AgentID:         agentID,
+		SessionID:       strings.TrimSpace(opts.SessionID),
+		DispatchMode:    dispatchMode,
+		StartedBy:       startedBy,
+		Reason:          strings.TrimSpace(opts.Reason),
+		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := g.writeGateState(state); err != nil {
+		return CAPGateState{}, err
+	}
+	if err := g.Activate(); err != nil {
+		return CAPGateState{}, err
+	}
+	return state, nil
+}
+
+// StopGate disables the kernel CAP gate, persists cap_gate.json, and removes the
+// legacy cap_loop_active marker for backward compatibility.
+func (g *CAPGovernor) StopGate(opts CAPGateStopOptions) (CAPGateState, error) {
+	existing, _, err := g.LoadGateState()
+	if err != nil {
+		return CAPGateState{}, err
+	}
+	stoppedBy := strings.TrimSpace(opts.StoppedBy)
+	if stoppedBy == "" {
+		stoppedBy = DefaultCAPGateActor
+	}
+	existing.Enabled = false
+	existing.OperatorEngaged = opts.OperatorEngaged
+	existing.StoppedBy = stoppedBy
+	existing.Reason = strings.TrimSpace(opts.Reason)
+	existing.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+
+	if err := g.writeGateState(existing); err != nil {
+		return CAPGateState{}, err
+	}
+	if err := g.Deactivate(); err != nil {
+		return CAPGateState{}, err
+	}
+	return existing, nil
+}
+
+// SetOperatorEngaged updates operator_engaged on the persisted CAP gate state
+// without discarding existing session or vendor metadata.
+func (g *CAPGovernor) SetOperatorEngaged(engaged bool, actor, reason string) (CAPGateState, error) {
+	state, present, err := g.LoadGateState()
+	if err != nil {
+		return CAPGateState{}, err
+	}
+	if !present {
+		state = CAPGateState{
+			Vendor:  g.vendor,
+			AgentID: g.agentID,
+		}
+	}
+	state.OperatorEngaged = engaged
+	if trimmedReason := strings.TrimSpace(reason); trimmedReason != "" {
+		state.Reason = trimmedReason
+	}
+	if engaged {
+		if trimmedActor := strings.TrimSpace(actor); trimmedActor != "" {
+			state.StoppedBy = trimmedActor
+		}
+	}
+	state.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+
+	if err := g.writeGateState(state); err != nil {
+		return CAPGateState{}, err
+	}
+	return state, nil
 }
 
 // Activate ensures the cap_loop_active marker is present with valid permissions.
@@ -105,6 +314,8 @@ func (g *CAPGovernor) IsActive() bool {
 type GovernorStatus struct {
 	MarkerPresent    bool      `json:"marker_present"`
 	MarkerTimestamp  time.Time `json:"marker_timestamp,omitempty"`
+	GateEnabled      bool      `json:"gate_enabled,omitempty"`
+	OperatorEngaged  bool      `json:"operator_engaged,omitempty"`
 	ActivePlanID     string    `json:"active_plan_id,omitempty"`
 	ActivePlanTitle  string    `json:"active_plan_title,omitempty"`
 	ShouldContinue   bool      `json:"should_continue"`
@@ -119,9 +330,18 @@ func (g *CAPGovernor) Inspect(ctx context.Context, sec *pkgctx.SecurityContext, 
 	}
 
 	if status.MarkerPresent {
-		if fi, err := os.Stat(g.markerPath); err == nil {
+		if fi, err := fileutil.Stat(g.markerPath); err == nil {
 			status.MarkerTimestamp = fi.ModTime().UTC()
 		}
+	}
+
+	gate, gatePresent, err := g.LoadGateState()
+	if err != nil {
+		return nil, err
+	}
+	if gatePresent {
+		status.GateEnabled = gate.Enabled
+		status.OperatorEngaged = gate.OperatorEngaged
 	}
 
 	// Check kernel storage for execution-facing priority plans
@@ -152,6 +372,13 @@ func (g *CAPGovernor) Inspect(ctx context.Context, sec *pkgctx.SecurityContext, 
 	}
 
 	// Decision Logic:
+	// Human operator engagement ALWAYS preempts autonomous continuation.
+	if gatePresent && gate.OperatorEngaged {
+		status.ShouldContinue = false
+		status.DecisionReason = operatorEngagedDecisionReason
+		return status, nil
+	}
+
 	// If an active priority plan is in flight, continuation is mandatory regardless of marker glitch
 	if status.ActivePlanID != "" {
 		status.ShouldContinue = true

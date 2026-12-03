@@ -1,0 +1,45 @@
+$schema: ../../schemas/command_spec.schema.json
+name: start
+short: Enable the kernel CAP gate and activate the autonomous loop marker
+description: |
+  Persists enabled=true and operator_engaged=false to .zqk/state/cap_gate.json and activates .zqk/state/cap_loop_active.
+flags:
+  - name: vendor
+    type: string
+    default: "claude_code"
+    description: "Agent host vendor (e.g. claude_code, antigravity, cursor)"
+  - name: agent-id
+    type: string
+    default: ""
+    description: "Target agent seat ID"
+  - name: session-id
+    type: string
+    default: ""
+    description: "Optional vendor session ID for resume"
+  - name: dispatch-mode
+    type: string
+    default: "agent_feed"
+    description: "CAP dispatch mode (agent_feed, headless)"
+  - name: by
+    type: string
+    default: "operator"
+    description: "Actor initiating the CAP gate start"
+  - name: reason
+    type: string
+    default: ""
+    description: "Optional reason for starting the CAP gate"
+  - name: format
+    short: "f"
+    type: string
+    default: "text"
+    description: "Output format (text, json, yaml)"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: Start CAP gate with defaults
+      command: '%s agent cap start'
+    - comment: Start CAP gate for a specific Claude Code session
+      command: '%s agent cap start --vendor claude_code --agent-id claude-code-lead --session-id sess-123 --dispatch-mode agent_feed'
+run_e: runCAPStart
+common_flags: true

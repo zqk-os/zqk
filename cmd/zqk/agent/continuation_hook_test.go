@@ -14,6 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/community"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -512,4 +513,97 @@ func TestContinuationHook_EditionHonestReason(t *testing.T) {
 	assert.Contains(t, reason, exe+" workflow whats-next")
 	assert.Contains(t, reason, exe+" object list backlog_item")
 	assert.Contains(t, reason, exe+" system check")
+}
+
+func TestContinuationHook_RequireGateAndOperatorEngagedYield(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_gate_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Seed an active priority plan so continuation would normally block stop
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-GATE-HOOK-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Gated Stop Hook Plan",
+		objects.FieldKeyDescription:   "Verify --require-gate and operator_engaged",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: root,
+		Vendor:      vendorClaudeCode,
+	})
+	require.NoError(t, err)
+
+	baseOpts := continuationHookOptions{
+		ProjectRoot: root,
+		Vendor:      vendorClaudeCode,
+		MarkerPath:  gov.MarkerPath(),
+		RequireGate: true,
+	}
+
+	// 1. Flag exists on Cobra command and defaults to false
+	cmd := newContinuationHookCmd()
+	flag := cmd.Flags().Lookup("require-gate")
+	require.NotNil(t, flag, "--require-gate flag must be registered on agent hook continuation")
+	assert.Equal(t, "false", flag.DefValue)
+
+	// 2. RequireGate=true with no cap_gate.json -> inert (allow / empty stdout) even with active plan
+	{
+		var out bytes.Buffer
+		require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, baseOpts, strings.NewReader(`{"stop_hook_active":false}`), &out))
+		assert.Empty(t, strings.TrimSpace(out.String()), "gated hook must be inert when cap_gate.json is absent")
+		budget := loadContinuationBudget(root)
+		assert.Equal(t, decisionAllow, budget.LastDecision)
+		assert.Equal(t, budgetReasonGateDisabled, budget.LastReason)
+	}
+
+	// 3. Start gate -> RequireGate=true blocks stop for Claude Code
+	_, err = gov.StartGate(community.CAPGateStartOptions{
+		Vendor:    vendorClaudeCode,
+		StartedBy: "operator",
+	})
+	require.NoError(t, err)
+	{
+		var out bytes.Buffer
+		require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, baseOpts, strings.NewReader(`{"stop_hook_active":false}`), &out))
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(out.Bytes(), &raw))
+		assert.Equal(t, decisionBlock, raw["decision"])
+		assert.Contains(t, raw["reason"], "PRI-GATE-HOOK-001")
+	}
+
+	// 4. OperatorEngaged=true -> ALWAYS allows stop even when gate is enabled, marker exists, active plan exists, AND RequireGate=false
+	_, err = gov.SetOperatorEngaged(true, "lance", "pair reviewing")
+	require.NoError(t, err)
+	{
+		noGateOpts := baseOpts
+		noGateOpts.RequireGate = false
+		var out bytes.Buffer
+		require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, noGateOpts, strings.NewReader(`{"stop_hook_active":false}`), &out))
+		assert.Empty(t, strings.TrimSpace(out.String()), "operator_engaged must always yield")
+		budget := loadContinuationBudget(root)
+		assert.Equal(t, decisionAllow, budget.LastDecision)
+		assert.Equal(t, budgetReasonOperatorEngaged, budget.LastReason)
+	}
+
+	// 5. Stop gate (enabled=false, operator_engaged=false) -> RequireGate=true returns to inert (cap_gate_disabled)
+	_, err = gov.StopGate(community.CAPGateStopOptions{
+		StoppedBy:       "lance",
+		OperatorEngaged: false,
+	})
+	require.NoError(t, err)
+	{
+		var out bytes.Buffer
+		require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, baseOpts, strings.NewReader(`{"stop_hook_active":false}`), &out))
+		assert.Empty(t, strings.TrimSpace(out.String()), "gated hook must be inert when cap_gate.json enabled=false")
+		budget := loadContinuationBudget(root)
+		assert.Equal(t, decisionAllow, budget.LastDecision)
+		assert.Equal(t, budgetReasonGateDisabled, budget.LastReason)
+	}
 }
