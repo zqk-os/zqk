@@ -11,7 +11,7 @@ flags:
   - name: vendor
     type: string
     default: "antigravity"
-    description: "Target agent host vendor format (antigravity, cursor, claude, windsurf, cline, generic)"
+    description: "Target agent host vendor format (claude_code, claude, antigravity, cursor, windsurf, cascade, cline, roo, generic)"
   - name: marker
     type: string
     default: ""
@@ -24,12 +24,22 @@ flags:
     type: string
     default: ""
     description: "Target seat persona ref to inspect pending steering feed"
+  - name: max-continuations
+    type: int
+    default: 5
+    description: "Maximum consecutive autonomous continuations before allowing stop (env: ZQK_CAP_MAX_CONTINUATIONS)"
+  - name: cooldown
+    type: int
+    default: 0
+    description: "Minimum cooldown in seconds between consecutive continuations (0 disables cooldown)"
 args:
   type: no_args
 help:
   examples:
     - comment: Run agent hook continuation
       command: '%s agent hook continuation --vendor antigravity'
+    - comment: Claude Code Stop-hook adapter (emits block/allow and honors stop_hook_active)
+      command: '%s agent hook continuation --vendor claude_code'
     - comment: Cursor stop-hook adapter (emits followup_message)
       command: '%s agent hook continuation --vendor cursor --agent-id cursor-composer'
 run_e: runAgentHookContinuation
