@@ -22,6 +22,8 @@ func NewAgentCapStartCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("agent-id", "", "", "Target agent seat ID")
 	builder.AddStringFlag("session-id", "", "", "Optional vendor session ID for resume")
 	builder.AddStringFlag("dispatch-mode", "", "agent_feed", "CAP dispatch mode (agent_feed, headless)")
+	builder.AddStringFlag("permission-mode", "", "", "Vendor-neutral permission mode for headless dispatch (e.g. plan, acceptEdits)")
+	builder.AddStringSliceFlag("allowed-tools", "", "Comma-separated tool allowlist for headless dispatch (e.g. Read,Edit)")
 	builder.AddStringFlag("by", "", "operator", "Actor initiating the CAP gate start")
 	builder.AddStringFlag("reason", "", "", "Optional reason for starting the CAP gate")
 	builder.AddStringFlag("format", "f", "text", "Output format (text, json, yaml)")

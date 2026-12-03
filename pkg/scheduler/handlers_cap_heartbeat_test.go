@@ -495,3 +495,185 @@ func TestCapHeartbeat_Error(t *testing.T) {
 		t.Fatalf("reason: got %q, want substring %q", ev.Reason, boom.Error())
 	}
 }
+
+func TestCapHeartbeat_HourlyDispatchBudget(t *testing.T) {
+	root := t.TempDir()
+	startCapGateForTest(t, root, community.CAPGateStartOptions{
+		Vendor:  primaryorch.AdapterClaudeCode,
+		AgentID: "claude-code",
+	})
+
+	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	dispatches := 0
+	h := NewCapHeartbeatHandler(nil, root, nil)
+	h.now = func() time.Time { return now }
+	h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+		dispatches++
+		return primaryorch.WakeResult{
+			DeliveredTo:       "claude_code:headless:continue",
+			PermissionPosture: "permission_mode=plan",
+		}, nil
+	}
+
+	job := &ScheduledJob{
+		ID: CapHeartbeatJobID,
+		EnvironmentVariables: map[string]string{
+			EnvKeyCAPHeartbeatMaxDispatchesPerHour: "2",
+		},
+	}
+
+	// Dispatch 1 and 2 succeed within the hour.
+	for i := 0; i < 2; i++ {
+		if err := h.Execute(context.Background(), job); err != nil {
+			t.Fatalf("Execute #%d: %v", i+1, err)
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeDispatched {
+			t.Fatalf("Execute #%d outcome: got %q, want %q", i+1, ev.Outcome, CAPHeartbeatOutcomeDispatched)
+		}
+		if ev.PermissionPosture != "permission_mode=plan" {
+			t.Fatalf("Execute #%d permission_posture: got %q, want %q", i+1, ev.PermissionPosture, "permission_mode=plan")
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	if dispatches != 2 {
+		t.Fatalf("dispatches: got %d, want 2", dispatches)
+	}
+
+	// Dispatch 3 within the same hour must be skipped_budget_exhausted.
+	if err := h.Execute(context.Background(), job); err != nil {
+		t.Fatalf("Execute #3: %v", err)
+	}
+	if dispatches != 2 {
+		t.Fatalf("expected no wake when budget exhausted, got %d dispatches", dispatches)
+	}
+	ev := readCapHeartbeatEvidenceForTest(t, root)
+	if ev.Outcome != CAPHeartbeatOutcomeSkippedBudgetExhausted {
+		t.Fatalf("Execute #3 outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedBudgetExhausted)
+	}
+
+	// Advance past 1 hour: rolling window expires and dispatch succeeds again.
+	now = now.Add(65 * time.Minute)
+	if err := h.Execute(context.Background(), job); err != nil {
+		t.Fatalf("Execute #4 after window expiry: %v", err)
+	}
+	if dispatches != 3 {
+		t.Fatalf("dispatches after window expiry: got %d, want 3", dispatches)
+	}
+	ev = readCapHeartbeatEvidenceForTest(t, root)
+	if ev.Outcome != CAPHeartbeatOutcomeDispatched {
+		t.Fatalf("Execute #4 outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeDispatched)
+	}
+}
+
+func TestCapHeartbeat_PermissionPosturePropagatedFromGate(t *testing.T) {
+	root := t.TempDir()
+	startCapGateForTest(t, root, community.CAPGateStartOptions{
+		Vendor:         primaryorch.AdapterClaudeCode,
+		AgentID:        "claude-lead",
+		SessionID:      "sess-perm-42",
+		DispatchMode:   primaryorch.ClaudeDispatchModeHeadless,
+		PermissionMode: "acceptEdits",
+		AllowedTools:   []string{"Read", "Edit"},
+	})
+
+	var gotBinding primaryorch.Binding
+	h := NewCapHeartbeatHandler(nil, root, nil)
+	h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+		gotBinding = b
+		return primaryorch.WakeResult{
+			DeliveredTo:       "claude_code:headless:resume:sess-perm-42",
+			PermissionPosture: "permission_mode=acceptEdits;allowed_tools=Read,Edit",
+		}, nil
+	}
+
+	if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if gotBinding.PermissionMode != "acceptEdits" {
+		t.Fatalf("binding.PermissionMode = %q, want %q", gotBinding.PermissionMode, "acceptEdits")
+	}
+	if len(gotBinding.AllowedTools) != 2 || gotBinding.AllowedTools[0] != "Read" || gotBinding.AllowedTools[1] != "Edit" {
+		t.Fatalf("binding.AllowedTools = %#v, want [Read Edit]", gotBinding.AllowedTools)
+	}
+	ev := readCapHeartbeatEvidenceForTest(t, root)
+	if ev.PermissionPosture != "permission_mode=acceptEdits;allowed_tools=Read,Edit" {
+		t.Fatalf("ev.PermissionPosture = %q, want %q", ev.PermissionPosture, "permission_mode=acceptEdits;allowed_tools=Read,Edit")
+	}
+}
+
+func TestCapHeartbeat_StrongerBusyDetection(t *testing.T) {
+	t.Run("operator_activity.json within threshold skips as busy", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:  primaryorch.AdapterClaudeCode,
+			AgentID: "claude-code",
+		})
+		fixedNow := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+		opPath := filepath.Join(root, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatOperatorActivityFile)
+		raw, err := json.Marshal(capHeartbeatOperatorActivity{
+			LastActivityAt: fixedNow.Add(-30 * time.Second).Format(time.RFC3339),
+		})
+		if err != nil {
+			t.Fatalf("marshal operator_activity: %v", err)
+		}
+		if err := fileutil.WriteDurableStandardFile(opPath, raw); err != nil {
+			t.Fatalf("write operator_activity: %v", err)
+		}
+
+		wakeCalled := false
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.now = func() time.Time { return fixedNow }
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			wakeCalled = true
+			return primaryorch.WakeResult{}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if wakeCalled {
+			t.Fatalf("expected wakeFn NOT to be called when operator_activity.json is recent")
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeSkippedBusy {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedBusy)
+		}
+		if !strings.Contains(ev.Reason, "operator activity") {
+			t.Fatalf("reason: got %q, want to mention operator activity", ev.Reason)
+		}
+	})
+
+	t.Run("active_turn.lock present skips as busy", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:  primaryorch.AdapterClaudeCode,
+			AgentID: "claude-code",
+		})
+		lockPath := paths.AgentRuntimeFile(root, capHeartbeatActiveTurnLockFile)
+		if err := fileutil.WriteDurableStandardFile(lockPath, []byte("pid=1234\n")); err != nil {
+			t.Fatalf("write active_turn.lock: %v", err)
+		}
+
+		wakeCalled := false
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			wakeCalled = true
+			return primaryorch.WakeResult{}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if wakeCalled {
+			t.Fatalf("expected wakeFn NOT to be called when active_turn.lock is present")
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeSkippedBusy {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedBusy)
+		}
+		if !strings.Contains(ev.Reason, "active turn lock") {
+			t.Fatalf("reason: got %q, want to mention active turn lock", ev.Reason)
+		}
+	})
+}

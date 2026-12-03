@@ -28,9 +28,17 @@ const (
 	// DefaultClaudeBinary is the default Claude Code CLI executable name.
 	DefaultClaudeBinary = "claude"
 
-	claudeFlagPrint    = "-p"
-	claudeFlagResume   = "--resume"
-	claudeFlagContinue = "--continue"
+	// DefaultClaudePermissionMode is the fail-safe headless permission posture when unset.
+	DefaultClaudePermissionMode = "plan"
+
+	claudeFlagPrint          = "-p"
+	claudeFlagResume         = "--resume"
+	claudeFlagContinue       = "--continue"
+	claudeFlagPermissionMode = "--permission-mode"
+	claudeFlagAllowedTools   = "--allowedTools"
+
+	claudeForbiddenBypassMode = "bypasspermissions"
+	claudeForbiddenSkipPerms  = "dangerously-skip-permissions"
 
 	claudeDeliveredAgentFeedPrefix = "claude_code:agent_feed:"
 	claudeDeliveredResumePrefix    = "claude_code:headless:resume:"
@@ -63,6 +71,10 @@ func (ClaudeCodeAdapter) Name() string { return AdapterClaudeCode }
 
 // Wake dispatches a wake request to the configured Claude Code transport.
 func (a ClaudeCodeAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
+	if _, _, err := validateClaudePermissionPosture(b.PermissionMode, b.AllowedTools, false); err != nil {
+		return WakeResult{}, err
+	}
+
 	mode := strings.ToLower(strings.TrimSpace(b.DispatchMode))
 	if mode == "" {
 		mode = ClaudeDispatchModeAgentFeed
@@ -147,6 +159,11 @@ func newClaudeWakeEventID() string {
 }
 
 func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string, b Binding, msg string) (WakeResult, error) {
+	permMode, tools, err := validateClaudePermissionPosture(b.PermissionMode, b.AllowedTools, true)
+	if err != nil {
+		return WakeResult{}, err
+	}
+
 	binary := strings.TrimSpace(b.Binary)
 	if binary == "" {
 		binary = DefaultClaudeBinary
@@ -156,10 +173,18 @@ func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string,
 	var args []string
 	deliveredTo := claudeDeliveredContinueTarget
 	if sessionID != "" {
-		args = []string{claudeFlagPrint, claudeFlagResume, sessionID, msg}
+		args = []string{claudeFlagPrint, claudeFlagPermissionMode, permMode}
+		if len(tools) > 0 {
+			args = append(args, claudeFlagAllowedTools, strings.Join(tools, ","))
+		}
+		args = append(args, claudeFlagResume, sessionID, msg)
 		deliveredTo = claudeDeliveredResumePrefix + sessionID
 	} else {
-		args = []string{claudeFlagContinue, claudeFlagPrint, msg}
+		args = []string{claudeFlagContinue, claudeFlagPrint, claudeFlagPermissionMode, permMode}
+		if len(tools) > 0 {
+			args = append(args, claudeFlagAllowedTools, strings.Join(tools, ","))
+		}
+		args = append(args, msg)
 	}
 
 	runner := a.Runner
@@ -177,10 +202,51 @@ func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string,
 	}
 
 	return WakeResult{
-		AgentID:     b.AgentID,
-		Adapter:     AdapterClaudeCode,
-		DeliveredTo: deliveredTo,
+		AgentID:           b.AgentID,
+		Adapter:           AdapterClaudeCode,
+		DeliveredTo:       deliveredTo,
+		PermissionPosture: formatClaudePermissionPosture(permMode, tools),
 	}, nil
+}
+
+func validateClaudePermissionPosture(rawMode string, rawTools []string, applyDefault bool) (string, []string, error) {
+	mode := strings.TrimSpace(rawMode)
+	if isForbiddenClaudePermissionToken(mode) {
+		return "", nil, errfmt.Errorf("primaryorch: claude_code adapter: refusing unsafe permission_mode %q (permission bypass is prohibited; fail-closed)", rawMode)
+	}
+	if mode == "" && applyDefault {
+		mode = DefaultClaudePermissionMode
+	}
+
+	var cleanTools []string
+	for _, entry := range rawTools {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		if isForbiddenClaudePermissionToken(trimmed) {
+			return "", nil, errfmt.Errorf("primaryorch: claude_code adapter: refusing unsafe allowed_tools entry %q (permission bypass is prohibited; fail-closed)", entry)
+		}
+		cleanTools = append(cleanTools, trimmed)
+	}
+
+	return mode, cleanTools, nil
+}
+
+func isForbiddenClaudePermissionToken(val string) bool {
+	lower := strings.ToLower(strings.TrimSpace(val))
+	if lower == "" {
+		return false
+	}
+	return strings.Contains(lower, claudeForbiddenBypassMode) || strings.Contains(lower, claudeForbiddenSkipPerms)
+}
+
+func formatClaudePermissionPosture(mode string, tools []string) string {
+	posture := "permission_mode=" + mode
+	if len(tools) > 0 {
+		posture += ";allowed_tools=" + strings.Join(tools, ",")
+	}
+	return posture
 }
 
 func defaultClaudeCommandRunner(ctx context.Context, projectRoot, binary string, args []string) ([]byte, error) {

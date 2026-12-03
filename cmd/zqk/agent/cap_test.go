@@ -29,6 +29,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -196,4 +197,104 @@ func TestCAPCommand_NegativeBoundaries(t *testing.T) {
 	err = runCAPStatus(NewCAPStatusCmd(), nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project root is required")
+}
+
+func TestCAPCommand_TableFormatAndHeartbeatSeed(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cap_cmd_seed_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	seedCmd := &cobra.Command{}
+	cli.SetContext(seedCmd, cli.ContextForProjectRoot(root))
+	proc, err := cli.NewProcessor(seedCmd)
+	require.NoError(t, err)
+
+	// 1. Start with root default "table" format (no -f override) + permission posture flags.
+	{
+		cmd := NewCAPStartCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatTable))
+		require.NoError(t, cmd.Flags().Set(capFlagVendor, "claude_code"))
+		require.NoError(t, cmd.Flags().Set(capFlagDispatchMode, "headless"))
+		require.NoError(t, cmd.Flags().Set(capFlagPermissionMode, "acceptEdits"))
+		require.NoError(t, cmd.Flags().Set(capFlagAllowedTools, "Read,Edit"))
+		require.NoError(t, runCAPStart(cmd, nil, proc))
+		assert.Contains(t, out.String(), "CAP gate started")
+		assert.Contains(t, out.String(), "permission_mode:  acceptEdits")
+		assert.Contains(t, out.String(), "allowed_tools:    Read,Edit")
+	}
+
+	// 2. Verify SCH-cap-heartbeat was seeded in storage with canonical fields.
+	{
+		obj, err := fs.Read(context.Background(), secCtx, scheduler.CapHeartbeatJobID)
+		require.NoError(t, err, "SCH-cap-heartbeat must be seeded in storage on cap start")
+		assert.Equal(t, scheduler.CapHeartbeatJobID, obj[objects.FieldKeyID])
+		assert.Equal(t, objects.KindSchedulerJob, obj[objects.FieldKeyKind])
+		assert.Equal(t, scheduler.JobTypeCapHeartbeat, obj[objects.FieldKeyJobType])
+		assert.Equal(t, "timer", obj["trigger_type"])
+		assert.Equal(t, scheduler.DefaultCapHeartbeatScheduleExpr, obj[objects.FieldKeyScheduleExpression])
+		assert.Equal(t, true, obj["enabled"])
+		assert.Equal(t, "reusable", obj["execution_mode"])
+		assert.Equal(t, objects.ObjectStatusActive, obj[objects.FieldKeyStatus])
+		assert.Equal(t, scheduler.CapHeartbeatJobNamespaceID, obj[objects.FieldKeyNamespaceID])
+	}
+
+	// 3. Status reports heartbeat_job_id, heartbeat_job_enabled, heartbeat_job_schedule, and posture.
+	{
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+
+		var st capStatusPayload
+		require.NoError(t, json.Unmarshal(out.Bytes(), &st))
+		assert.Equal(t, scheduler.CapHeartbeatJobID, st.HeartbeatJobID)
+		assert.True(t, st.HeartbeatJobEnabled)
+		assert.Equal(t, scheduler.DefaultCapHeartbeatScheduleExpr, st.HeartbeatJobSchedule)
+		assert.Equal(t, "acceptEdits", st.PermissionMode)
+		assert.Equal(t, []string{"Read", "Edit"}, st.AllowedTools)
+
+		// Also verify table format succeeds on status.
+		cmdTable := NewCAPStatusCmd()
+		var tableOut bytes.Buffer
+		cmdTable.SetOut(&tableOut)
+		require.NoError(t, cmdTable.Flags().Set(capFlagFormat, capFormatTable))
+		require.NoError(t, runCAPStatus(cmdTable, nil, proc))
+		assert.Contains(t, tableOut.String(), "heartbeat_job_id:       SCH-cap-heartbeat")
+		assert.Contains(t, tableOut.String(), "heartbeat_job_enabled:  true")
+	}
+
+	// 4. Customize schedule_expression and disable job; re-running cap start must preserve schedule_expression and re-enable.
+	{
+		require.NoError(t, fs.Update(context.Background(), secCtx, scheduler.CapHeartbeatJobID, map[string]any{
+			objects.FieldKeyScheduleExpression: "*/15 * * * *",
+			"enabled":                          false,
+		}))
+
+		cmd := NewCAPStartCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatTable))
+		require.NoError(t, runCAPStart(cmd, nil, proc))
+
+		obj, err := fs.Read(context.Background(), secCtx, scheduler.CapHeartbeatJobID)
+		require.NoError(t, err)
+		assert.Equal(t, "*/15 * * * *", obj[objects.FieldKeyScheduleExpression], "user schedule_expression must be preserved")
+		assert.Equal(t, true, obj["enabled"], "disabled SCH-cap-heartbeat must be re-enabled")
+	}
+
+	// 5. Stop with root default "table" format succeeds with exit 0.
+	{
+		cmd := NewCAPStopCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatTable))
+		require.NoError(t, runCAPStop(cmd, nil, proc))
+		assert.Contains(t, out.String(), "CAP gate stopped")
+	}
 }

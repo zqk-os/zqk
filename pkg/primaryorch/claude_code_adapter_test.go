@@ -41,7 +41,7 @@ func TestBindingJSON_ClaudeCodeFieldsBackwardCompat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal minimal: %v", err)
 	}
-	for _, field := range []string{"session_id", "dispatch_mode", "binary"} {
+	for _, field := range []string{"session_id", "dispatch_mode", "permission_mode", "allowed_tools", "binary"} {
 		if strings.Contains(string(rawMinimal), field) {
 			t.Errorf("minimal binding JSON unexpectedly contains %q: %s", field, rawMinimal)
 		}
@@ -50,12 +50,14 @@ func TestBindingJSON_ClaudeCodeFieldsBackwardCompat(t *testing.T) {
 	// Populated session/dispatch fields round-trip cleanly through WriteBinding/LoadBinding.
 	root := t.TempDir()
 	want := Binding{
-		SchemaVersion: SchemaVersion,
-		AgentID:       "claude-tpm-01",
-		Adapter:       AdapterClaudeCode,
-		SessionID:     "sess-abc-123",
-		DispatchMode:  ClaudeDispatchModeHeadless,
-		Binary:        "/usr/local/bin/claude",
+		SchemaVersion:  SchemaVersion,
+		AgentID:        "claude-tpm-01",
+		Adapter:        AdapterClaudeCode,
+		SessionID:      "sess-abc-123",
+		DispatchMode:   ClaudeDispatchModeHeadless,
+		PermissionMode: "acceptEdits",
+		AllowedTools:   []string{"Read", "Edit"},
+		Binary:         "/usr/local/bin/claude",
 	}
 	if err := WriteBinding(root, want); err != nil {
 		t.Fatalf("WriteBinding: %v", err)
@@ -163,7 +165,7 @@ func TestClaudeCodeAdapter_HeadlessWithSessionID(t *testing.T) {
 		t.Fatalf("Wake error = %v", err)
 	}
 
-	wantArgs := []string{"-p", "--resume", "sess-xyz-789", "check blocked BLIs"}
+	wantArgs := []string{"-p", "--permission-mode", "plan", "--resume", "sess-xyz-789", "check blocked BLIs"}
 	if gotRoot != root {
 		t.Errorf("projectRoot = %q, want %q", gotRoot, root)
 	}
@@ -178,6 +180,9 @@ func TestClaudeCodeAdapter_HeadlessWithSessionID(t *testing.T) {
 	}
 	if res.DeliveredTo != "claude_code:headless:resume:sess-xyz-789" {
 		t.Errorf("DeliveredTo = %q, want %q", res.DeliveredTo, "claude_code:headless:resume:sess-xyz-789")
+	}
+	if res.PermissionPosture != "permission_mode=plan" {
+		t.Errorf("PermissionPosture = %q, want %q", res.PermissionPosture, "permission_mode=plan")
 	}
 }
 
@@ -208,7 +213,7 @@ func TestClaudeCodeAdapter_HeadlessWithoutSessionID(t *testing.T) {
 		t.Fatalf("Wake error = %v", err)
 	}
 
-	wantArgs := []string{"--continue", "-p", "continue autonomous loop"}
+	wantArgs := []string{"--continue", "-p", "--permission-mode", "plan", "continue autonomous loop"}
 	if gotRoot != root {
 		t.Errorf("projectRoot = %q, want %q", gotRoot, root)
 	}
@@ -220,6 +225,9 @@ func TestClaudeCodeAdapter_HeadlessWithoutSessionID(t *testing.T) {
 	}
 	if res.DeliveredTo != claudeDeliveredContinueTarget {
 		t.Errorf("DeliveredTo = %q, want %q", res.DeliveredTo, claudeDeliveredContinueTarget)
+	}
+	if res.PermissionPosture != "permission_mode=plan" {
+		t.Errorf("PermissionPosture = %q, want %q", res.PermissionPosture, "permission_mode=plan")
 	}
 }
 
@@ -309,10 +317,101 @@ func TestClaudeCodeAdapter_DefaultRunnerExecutesBinaryInProjectRoot(t *testing.T
 		t.Fatalf("read args.txt: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 5 {
-		t.Fatalf("expected 5 lines (pwd + 4 args), got %d: %q", len(lines), string(raw))
+	if len(lines) != 7 {
+		t.Fatalf("expected 7 lines (pwd + 6 args), got %d: %q", len(lines), string(raw))
 	}
-	if !reflect.DeepEqual(lines[1:], []string{"-p", "--resume", "sess-exec-1", "hello headless"}) {
+	if !reflect.DeepEqual(lines[1:], []string{"-p", "--permission-mode", "plan", "--resume", "sess-exec-1", "hello headless"}) {
 		t.Errorf("recorded args = %#v", lines[1:])
+	}
+	if res.PermissionPosture != "permission_mode=plan" {
+		t.Errorf("PermissionPosture = %q, want %q", res.PermissionPosture, "permission_mode=plan")
+	}
+}
+
+func TestClaudeCodeAdapter_HeadlessPermissionPostureAndAllowedTools(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	var gotArgs []string
+	adapter := ClaudeCodeAdapter{
+		Runner: func(_ context.Context, _, _ string, args []string) ([]byte, error) {
+			gotArgs = append([]string(nil), args...)
+			return []byte("ok"), nil
+		},
+	}
+
+	b := Binding{
+		AgentID:        "claude-tpm-01",
+		Adapter:        AdapterClaudeCode,
+		DispatchMode:   ClaudeDispatchModeHeadless,
+		SessionID:      "sess-perm-1",
+		PermissionMode: "acceptEdits",
+		AllowedTools:   []string{"Read", "Edit", "Bash"},
+	}
+	res, err := adapter.Wake(context.Background(), root, b, WakeRequest{Message: "advance plan"})
+	if err != nil {
+		t.Fatalf("Wake error = %v", err)
+	}
+
+	wantArgs := []string{
+		"-p",
+		"--permission-mode", "acceptEdits",
+		"--allowedTools", "Read,Edit,Bash",
+		"--resume", "sess-perm-1",
+		"advance plan",
+	}
+	if !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Errorf("args = %#v, want %#v", gotArgs, wantArgs)
+	}
+	wantPosture := "permission_mode=acceptEdits;allowed_tools=Read,Edit,Bash"
+	if res.PermissionPosture != wantPosture {
+		t.Errorf("PermissionPosture = %q, want %q", res.PermissionPosture, wantPosture)
+	}
+}
+
+func TestClaudeCodeAdapter_RefusesPermissionBypassFailClosed(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	cases := []struct {
+		name           string
+		permissionMode string
+		allowedTools   []string
+	}{
+		{name: "bypassPermissions mode", permissionMode: "bypassPermissions"},
+		{name: "bypassPermissions mixed case", permissionMode: "BypassPermissions"},
+		{name: "dangerously-skip-permissions mode", permissionMode: "dangerously-skip-permissions"},
+		{name: "--dangerously-skip-permissions mode", permissionMode: "--dangerously-skip-permissions"},
+		{name: "bypass in allowedTools", permissionMode: "plan", allowedTools: []string{"Read", "--dangerously-skip-permissions"}},
+		{name: "bypassPermissions in allowedTools", permissionMode: "plan", allowedTools: []string{"bypassPermissions"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runnerCalled := false
+			adapter := ClaudeCodeAdapter{
+				Runner: func(_ context.Context, _, _ string, _ []string) ([]byte, error) {
+					runnerCalled = true
+					return nil, nil
+				},
+			}
+
+			_, err := adapter.Wake(context.Background(), root, Binding{
+				AgentID:        "claude-tpm-01",
+				Adapter:        AdapterClaudeCode,
+				DispatchMode:   ClaudeDispatchModeHeadless,
+				PermissionMode: tc.permissionMode,
+				AllowedTools:   tc.allowedTools,
+			}, WakeRequest{Message: "wake"})
+			if err == nil {
+				t.Fatalf("expected fail-closed error for %s, got nil", tc.name)
+			}
+			if !strings.Contains(err.Error(), "fail-closed") {
+				t.Errorf("error = %q, want to mention fail-closed", err.Error())
+			}
+			if runnerCalled {
+				t.Error("runner MUST NOT be invoked when permission bypass is attempted")
+			}
+		})
 	}
 }

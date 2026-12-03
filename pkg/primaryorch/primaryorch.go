@@ -72,8 +72,10 @@ type Binding struct {
 	ConversationID string `json:"conversation_id,omitempty"`
 	PID            int    `json:"pid,omitempty"`
 	// Optional session/dispatch parameters consumed by CLI- or session-backed adapters such as claude_code.
-	SessionID    string `json:"session_id,omitempty"`
-	DispatchMode string `json:"dispatch_mode,omitempty"`
+	SessionID      string   `json:"session_id,omitempty"`
+	DispatchMode   string   `json:"dispatch_mode,omitempty"`
+	PermissionMode string   `json:"permission_mode,omitempty"`
+	AllowedTools   []string `json:"allowed_tools,omitempty"`
 	// Binary is an optional executable override for CLI-backed adapters (e.g., claude, cursor, custom wrapper).
 	Binary string `json:"binary,omitempty"`
 	Note   string `json:"note,omitempty"`
@@ -92,9 +94,10 @@ type WakeRequest struct {
 
 // WakeResult records where the wake landed (for logs / audit).
 type WakeResult struct {
-	AgentID     string
-	Adapter     string
-	DeliveredTo string
+	AgentID           string
+	Adapter           string
+	DeliveredTo       string
+	PermissionPosture string `json:"permission_posture,omitempty"`
 }
 
 // Adapter wakes the seated orchestrator through one transport.

@@ -93,8 +93,12 @@ Gate state is persisted atomically in `.zqk/state/cap_gate.json` and kept synchr
 | `vendor` | `string` | Target harness vendor identifier (e.g., `claude_code`). |
 | `agent_id` | `string` | Kernel agent seat identifier bound to this CAP loop. |
 | `session_id` | `string` | Claude Code session identifier used for targeted resumption when configured. |
-| `dispatch_mode` | `string` | Heartbeat delivery mode (`agent_feed` safe default, or headless CLI dispatch). |
+| `dispatch_mode` | `string` | Heartbeat delivery mode (`agent_feed` safe default, or `headless` CLI dispatch). |
+| `permission_mode` | `string` | Vendor-neutral permission mode for headless dispatch (defaults to `plan` in `claude_code`; refuses bypass tokens fail-closed). |
+| `allowed_tools` | `[]string` | Optional vendor-neutral tool allowlist forwarded to headless dispatch (e.g., `--allowedTools Read,Edit`). |
 | `updated_at` | `string` (RFC3339) | UTC timestamp of the most recent gate mutation. |
+
+Running `zqk agent cap start` automatically seeds the `SCH-cap-heartbeat` (`*/5 * * * *`) scheduler job idempotently in kernel storage (preserving any operator-customized schedule expression and re-enabling it if previously disabled), and `zqk agent cap status` surfaces `heartbeat_job_id`, `heartbeat_job_enabled`, and `heartbeat_job_schedule` alongside the last heartbeat evidence.
 
 **Human-in-the-Loop Priority (`operator_engaged`):**
 When an operator intervenes or signals active interactive control (e.g., `zqk agent cap stop --operator-engaged`), the gate sets `operator_engaged=true`. Both the Claude Code `Stop` hook and the scheduler `cap_heartbeat` job evaluate `operator_engaged` before taking action and **yield immediately to the human operator**, even when an active priority plan exists in the Knowledge Kernel CAS.
@@ -110,23 +114,31 @@ ${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/zqk agent hook continuation --vendor claude
 - **Strictly Inert by Default:** Because `--require-gate` is passed, the hook requires `.zqk/state/cap_gate.json` to have `enabled=true` and `operator_engaged=false`. Until the operator explicitly runs `zqk agent cap start`, the hook returns `allow` with zero side effects—preventing any interference with normal interactive Claude Code sessions.
 - **Active-Turn Zero-Idle Continuation:** Once armed, if Claude Code finishes a turn with plain output while work remains in the active priority plan, the hook evaluates continuation budgets and returns `continue` with the next `whats-next` directive.
 
-### 6.3 Scheduler-Owned Heartbeat (`cap_heartbeat` / `SCH-cap-heartbeat`)
+---
+
+## 7. Scheduler Heartbeat, Headless Permission Posture, Dispatch Budget & Anti-Host-Cron Policy
+
+### 7.1 Scheduler-Owned Heartbeat (`cap_heartbeat` / `SCH-cap-heartbeat`)
 
 To recover seats that have already entered an idle state (e.g., after an external interruption, CI wait, or session boundary), the ZQK scheduler owns a per-project-root timer job identified as `cap_heartbeat` (`SCH-cap-heartbeat`):
 
-- **Scheduler Policy Compliance:** As a first-class ZQK scheduler job, `cap_heartbeat` strictly honors `zqk scheduler config jobs_paused` and configured skip windows.
-- **Targeted Idle-Seat Wakeup:** On each tick, when the CAP gate is active (`enabled=true`), `operator_engaged=false`, and the target seat is idle, `cap_heartbeat` resolves the next `whats-next` step and dispatches it through the `claude_code` vendor adapter:
-  - **`agent_feed` (safe default):** Enqueues the wakeup directive onto the kernel agent feed for the bound seat.
-  - **Headless CLI resume (opt-in):** Invokes `claude -p --resume <session>` (when `session_id` is present) or `claude --continue -p`.
-- **Auditable Kernel Evidence:** Every heartbeat evaluation records its attempt and terminal outcome as kernel evidence, surfaced directly in `zqk agent cap status`:
-  - `dispatched` — Wakeup directive delivered to the idle Claude Code seat.
+- **Automatic Seeding:** `zqk agent cap start` idempotently seeds `SCH-cap-heartbeat` (`*/5 * * * *`) in kernel storage when missing (without overwriting user schedule customizations) and re-enables it if disabled.
+- **Scheduler Policy Compliance:** As a first-class ZQK scheduler job, `cap_heartbeat` strictly honors `zqk scheduler config jobs_paused`, configured UTC skip windows, and a per-root rolling hourly dispatch budget (`CAP_HEARTBEAT_MAX_DISPATCHES_PER_HOUR`, default `12`, persisted in `.zqk/state/cap_heartbeat_budget.json`).
+- **Stronger Busy Detection:** Before dispatching a wake, `cap_heartbeat` checks `.zqk/agent-runtime/active_turn.lock`, `.zqk/state/operator_activity.json`, and `.zqk/state/continuation_budget.json` so any in-flight interactive turn or recent activity cleanly yields with `skipped_busy`.
+- **Targeted Idle-Seat Wakeup:** On each tick, when the CAP gate is active (`enabled=true`), `operator_engaged=false`, the seat is idle, and hourly dispatch budget remains, `cap_heartbeat` resolves the next `whats-next` step and dispatches it through the `claude_code` vendor adapter:
+  - **`agent_feed` (safe default):** Queues a wake event onto the kernel agent feed for delivery on the session's next turn or hook. **`agent_feed` mode does NOT wake an already-idle Claude Code session on its own**—it is designed for safe, non-spawning notification delivery.
+  - **`headless` CLI resume (opt-in):** Actively wakes idle sessions via `claude -p --permission-mode <mode> [--allowedTools <csv>] --resume <session>` (when `session_id` is present) or `claude --continue -p --permission-mode <mode> [--allowedTools <csv>]`. When `--permission-mode` is unset, the adapter defaults to `plan` so headless invocations never stall ambiguously or run with unbounded permissions, and **refuses `bypassPermissions` / `--dangerously-skip-permissions` fail-closed**.
+- **Auditable Kernel Evidence:** Every heartbeat evaluation records its attempt, `permission_posture`, and terminal outcome in `.zqk/state/cap_heartbeat_last.json`, surfaced directly in `zqk agent cap status`:
+  - `dispatched` — Wakeup directive delivered to the idle Claude Code seat (with `permission_posture` recorded for headless dispatches).
   - `skipped_gate_off` — Gate is disabled (`enabled=false`).
   - `skipped_operator_engaged` — Human operator holds priority (`operator_engaged=true`).
-  - `skipped_paused` — Scheduler is globally paused (`jobs_paused`) or inside a configured skip window.
-  - `skipped_busy` — Target Claude Code seat is currently active/busy.
+  - `skipped_paused` — Scheduler is globally paused (`jobs_paused`).
+  - `skipped_window` — Current UTC time is inside a configured skip window.
+  - `skipped_busy` — Target Claude Code seat is currently active/busy (`active_turn.lock`, recent `operator_activity.json`, or recent `continuation_budget.json`).
+  - `skipped_budget_exhausted` — Per-root hourly dispatch cap (`CAP_HEARTBEAT_MAX_DISPATCHES_PER_HOUR`) has been reached.
   - `error` — Adapter dispatch or kernel inspection encountered an error.
 
-### 6.4 Dual-Path Operational Topology
+### 7.2 Dual-Path Operational Topology
 
 ```mermaid
 flowchart TD
@@ -163,7 +175,7 @@ flowchart TD
     E1 & E2 & E3 & E4 & E5 & E6 --> Status["Kernel Evidence (zqk agent cap status)"]
 ```
 
-### 6.5 Anti-Host-Cron Policy
+### 7.3 Anti-Host-Cron Policy
 
 **Host-side crons are explicitly unsupported for running CAP loops.** This includes Claude Code session `CronCreate` timers, operating system `cron` / `crontab` entries, and `launchd` / `systemd` polling wrappers.
 
