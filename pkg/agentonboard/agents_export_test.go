@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage/wal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -271,4 +272,5 @@ func TestRun_ClaudeCodeExportsPersonaAgents(t *testing.T) {
 	assert.Contains(t, res.AgentsExported, ".claude/agents/"+exe+"-engineer.md")
 	assert.True(t, fileutil.Exists(filepath.Join(root, ".claude", "agents", exe+"-engineer.md")))
 	assert.True(t, fileutil.Exists(filepath.Join(root, ".claude", "agents", exe+"-tpm.md")))
+	assert.Zero(t, wal.ObjectWALRefCountForTest(root), "Run must drain and release WAL/storage opened during agent export before returning")
 }
