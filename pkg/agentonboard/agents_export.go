@@ -364,6 +364,11 @@ func loadApprovedPersonasAndSkills(
 	activeStorage := sp
 	if activeStorage == nil && pathExists(filepath.Join(projectRoot, paths.ProjectDataDir)) {
 		if factory, err := storage.NewStorageFactory(ctx, projectRoot); err == nil && factory != nil {
+			defer func() {
+				// Always drain and release WAL/write-behind workers for storage factories we own
+				// so background goroutines do not outlive ExportHostAgents / Run.
+				_ = factory.Shutdown(context.Background())
+			}()
 			activeStorage = factory.GetStorage()
 		}
 	}
