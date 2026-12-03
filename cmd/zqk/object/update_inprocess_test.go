@@ -817,3 +817,75 @@ func TestUpdate_EnforceActivePlanMembership(t *testing.T) {
 		t.Errorf("expected enforcePriorityOrder to succeed, got: %v", errPrio)
 	}
 }
+
+// #1335: `zqk object get <id> -f yaml` round-tripped through `zqk object update <id> --file`
+// must succeed when status, *_refs, and system provenance fields are unchanged, while
+// still rejecting actual mutations to status or *_refs without --override.
+func TestInProcess_Update_YAMLRoundTrip_GH1335(t *testing.T) {
+	tempDir, provider, secCtx, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	goalObj := map[string]any{
+		objects.FieldKeyID:            "GOAL-RT-1335",
+		objects.FieldKeyKind:          objects.KindGoal,
+		objects.FieldKeyTitle:         "Round-Trip Goal",
+		objects.FieldKeyDescription:   "Goal description for round-trip verification test",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	storage.CreateCASVisible(t, provider, stdctx.Background(), secCtx, goalObj, objects.ObjectStatusActive)
+
+	planObj := map[string]any{
+		objects.FieldKeyID:            "PRI-RT-1335",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Original Plan Title",
+		objects.FieldKeyDescription:   "Priority plan description for YAML round-trip test",
+		objects.FieldKeyStatus:        objects.ObjectStatusOriginated,
+		objects.FieldKeyGoalRefs:      []any{"GOAL-RT-1335"},
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	storage.CreateCASVisible(t, provider, stdctx.Background(), secCtx, planObj, objects.ObjectStatusOriginated)
+
+	// 1. Export full YAML via `object get --format yaml`
+	yamlOut, err := executeObjectCommand(t, tempDir, provider, "get", "PRI-RT-1335", "--format", "yaml")
+	if err != nil {
+		t.Fatalf("object get -f yaml failed: %v\noutput: %s", err, yamlOut)
+	}
+
+	// 2. Round-trip with edited title, unchanged status/goal_refs/provenance, and empty milestone_refs: []
+	roundTripYAML := strings.Replace(yamlOut, "Original Plan Title", "Edited Plan Title", 1) + "\nmilestone_refs: []\n"
+	roundTripPath := filepath.Join(tempDir, "roundtrip.yaml")
+	if err := fileutil.WriteFile(roundTripPath, []byte(roundTripYAML), 0o600); err != nil {
+		t.Fatalf("failed to write roundtrip yaml: %v", err)
+	}
+	if out, err := executeObjectCommand(t, tempDir, provider, "update", "PRI-RT-1335", "--file", roundTripPath); err != nil {
+		t.Fatalf("round-trip update --file failed: %v\noutput: %s", err, out)
+	}
+	updated, err := provider.Read(stdctx.Background(), secCtx, "PRI-RT-1335")
+	if err != nil {
+		t.Fatalf("failed to read updated plan: %v", err)
+	}
+	if title, _ := updated[objects.FieldKeyTitle].(string); title != "Edited Plan Title" {
+		t.Fatalf("expected updated title 'Edited Plan Title', got %q", title)
+	}
+
+	// 3. Changing status in the file must still be rejected without --override
+	changedStatusYAML := strings.Replace(roundTripYAML, "status: originated", "status: complete", 1)
+	changedStatusPath := filepath.Join(tempDir, "changed_status.yaml")
+	if err := fileutil.WriteFile(changedStatusPath, []byte(changedStatusYAML), 0o600); err != nil {
+		t.Fatalf("failed to write changed_status yaml: %v", err)
+	}
+	if _, err := executeObjectCommand(t, tempDir, provider, "update", "PRI-RT-1335", "--file", changedStatusPath); err == nil {
+		t.Fatal("expected changing status in --file to be rejected without --override")
+	}
+
+	// 4. Changing goal_refs in the file must still be rejected without --override
+	changedRefYAML := strings.Replace(roundTripYAML, "- GOAL-RT-1335", "- GOAL-RT-1335\n    - GOAL-OTHER-999", 1)
+	changedRefPath := filepath.Join(tempDir, "changed_ref.yaml")
+	if err := fileutil.WriteFile(changedRefPath, []byte(changedRefYAML), 0o600); err != nil {
+		t.Fatalf("failed to write changed_ref yaml: %v", err)
+	}
+	if _, err := executeObjectCommand(t, tempDir, provider, "update", "PRI-RT-1335", "--file", changedRefPath); err == nil {
+		t.Fatal("expected changing goal_refs in --file to be rejected without --override")
+	}
+}

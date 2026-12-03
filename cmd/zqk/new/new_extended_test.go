@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testenvroot"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -162,7 +163,7 @@ func TestNewObject_EdgeCases(t *testing.T) {
 
 	// Test object command with --file
 	tmpFile := filepath.Join(testRoot, "spec.md")
-	if err := fileutil.WriteFile(tmpFile, []byte("# Markdown Title\nSpec body"), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFile(tmpFile, []byte("# Markdown Title\nSpec body text"), paths.FilePerm644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
 
@@ -404,5 +405,45 @@ func TestNewVisionAndMission_PopulatesRequiredStatements(t *testing.T) {
 	misObj := readLatestDraft(t, testRoot, objects.KindMission)
 	if got, _ := misObj["mission_statement"].(string); got != "Explicit mission statement" {
 		t.Fatalf("expected explicit mission_statement, got %q", got)
+	}
+}
+
+// #1310: Mint-time validation must match mutation-time Tier 2 validation so
+// `zqk new policy --title "Test pol" -d "desc"` fails immediately instead of
+// minting an invalid object that later blocks `object ref add`.
+func TestNewPolicy_MintTimeValidationMatchesMutationTime(t *testing.T) {
+	testRoot := setupRelationalFlagsTestEnv(t)
+
+	var buf bytes.Buffer
+	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
+
+	// 1. Short description (< 10 chars) must be rejected at mint time
+	cmdBad := NewNewCmd()
+	cmdBad.SetContext(ctx)
+	cmdBad.SetArgs([]string{objects.KindPolicy, "--title", "Test pol", "-d", "desc"})
+	err := cmdBad.Execute()
+	if err == nil {
+		t.Fatal("expected short description to be rejected at mint time")
+	}
+	if !strings.Contains(err.Error(), "description is too short") {
+		t.Fatalf("expected min-length description error, got: %v", err)
+	}
+
+	// 2. Valid description (>= 10 chars) must succeed and pass Tier 2 quality validation
+	buf.Reset()
+	cmdGood := NewNewCmd()
+	cmdGood.SetContext(ctx)
+	cmdGood.SetArgs([]string{objects.KindPolicy, "--title", "Test pol", "-d", "A valid policy description"})
+	if err := cmdGood.Execute(); err != nil {
+		t.Fatalf("expected valid policy mint to succeed, got: %v", err)
+	}
+
+	polObj := readLatestDraft(t, testRoot, objects.KindPolicy)
+	if polObj == nil {
+		t.Fatal("expected minted policy draft on draft plane")
+	}
+	valErrs := validation.NewUniversalQualityValidationHandler().Validate(ctx, polObj, nil)
+	if len(valErrs) > 0 {
+		t.Fatalf("expected minted policy to pass Tier 2 validation, got: %+v", valErrs)
 	}
 }

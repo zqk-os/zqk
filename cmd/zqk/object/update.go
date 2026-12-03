@@ -112,13 +112,13 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 				} else if k, ok := updates[objects.FieldKeyKind].(string); ok {
 					kind = k
 				}
-				if err := guardManualStatusUpdate(cmd, proc, id, kind, updates); err != nil {
+				if err := guardManualStatusUpdate(cmd, proc, id, kind, current, updates); err != nil {
 					return err
 				}
-				if err := guardManualRefFieldUpdates(cmd, proc, id, kind, updates); err != nil {
+				if err := guardManualRefFieldUpdates(cmd, proc, id, kind, current, updates); err != nil {
 					return err
 				}
-				if err := guardManualSystemProvenanceFields(cmd, proc, id, kind, updates); err != nil {
+				if err := guardManualSystemProvenanceFields(cmd, proc, id, kind, current, updates); err != nil {
 					return err
 				}
 				bulkItems = append(bulkItems, storage.BulkUpdateItem{ID: id, Updates: updates})
@@ -341,13 +341,13 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 			// --file rewrite of an unreadable live blob reconstitutes occupancy; status in
 			// the replacement map is the recovered value, not a lifecycle hop.
 			if !reconstituteUnreadable {
-				if err := guardManualStatusUpdate(cmd, proc, id, objKind, updates); err != nil {
+				if err := guardManualStatusUpdate(cmd, proc, id, objKind, current, updates); err != nil {
 					return err
 				}
-				if err := guardManualRefFieldUpdates(cmd, proc, id, objKind, updates); err != nil {
+				if err := guardManualRefFieldUpdates(cmd, proc, id, objKind, current, updates); err != nil {
 					return err
 				}
-				if err := guardManualSystemProvenanceFields(cmd, proc, id, objKind, updates); err != nil {
+				if err := guardManualSystemProvenanceFields(cmd, proc, id, objKind, current, updates); err != nil {
 					return err
 				}
 			}

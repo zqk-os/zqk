@@ -14,11 +14,23 @@ const (
 )
 
 // IsReferenceResolverOverlayFieldKey reports whether k is get-time hydration metadata
-// (reference_resolver_overlay_* or resolved_*_ref(s)), not durable spec fields like resolved_at.
+// (reference_resolver_overlay_*, resolved_*_ref(s), or child rollup overlays injected
+// by `object get`), not durable spec fields like resolved_at.
 //
-// and write paths no longer accept get-output round-trips.
+// Stripping these keys keeps CAS sealed while allowing `object get -f yaml` output
+// to round-trip cleanly through `object update --file` (#1335).
 func IsReferenceResolverOverlayFieldKey(k string) bool {
 	if k == overlayKeyApplied || strings.HasPrefix(k, overlayKeyPrefix) {
+		return true
+	}
+	switch k {
+	case "child_rollup",
+		"milestone_complete",
+		"milestone_percent_complete",
+		"milestone_complete_via_criteria_refs",
+		"milestone_percent_complete_via_criteria_refs",
+		"priority_plan_complete",
+		"priority_plan_percent_complete":
 		return true
 	}
 	if !strings.HasPrefix(k, resolvedFieldPrefix) {

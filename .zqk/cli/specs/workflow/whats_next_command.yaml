@@ -44,5 +44,5 @@ help:
     - comment: Objects only (no health.jsonl / measure)
       command: '%s workflow whats-next --format json --skip-measure'
     - comment: Seat-scoped mesh correspondence
-      command: '%s workflow whats-next --format json --skip-measure --persona-id PER-DEFAULT-AGENT --agent-id peer-agent-01'
+      command: '%s workflow whats-next --format json --skip-measure --persona-id PER-COMMUNITY-CODE-CRAFTSMAN --agent-id peer-agent-01'
 common_flags: true

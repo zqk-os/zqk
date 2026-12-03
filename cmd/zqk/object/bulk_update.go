@@ -180,13 +180,13 @@ func runBulkUpdate(cmd *cobra.Command, args []string) error {
 		}
 		setMap[parts[0]] = parts[1]
 	}
-	if err := guardManualStatusUpdate(cmd, nil, "", kind, setMap); err != nil {
+	if err := guardManualStatusUpdate(cmd, nil, "", kind, nil, setMap); err != nil {
 		return err
 	}
-	if err := guardManualRefFieldUpdates(cmd, nil, "", kind, setMap); err != nil {
+	if err := guardManualRefFieldUpdates(cmd, nil, "", kind, nil, setMap); err != nil {
 		return err
 	}
-	if err := guardManualSystemProvenanceFields(cmd, nil, "", kind, setMap); err != nil {
+	if err := guardManualSystemProvenanceFields(cmd, nil, "", kind, nil, setMap); err != nil {
 		return err
 	}
 
@@ -446,13 +446,13 @@ func runBulkUpdateFromFile(cmd *cobra.Command, cliContext *cli.Context, logger *
 			bulkErrors = append(bulkErrors, clitool.BulkErrorInfo{ID: id, Message: "entry missing updates"})
 			continue
 		}
-		if err := guardManualStatusUpdate(cmd, nil, id, kind, entry.Updates); err != nil {
+		if err := guardManualStatusUpdate(cmd, nil, id, kind, nil, entry.Updates); err != nil {
 			return err
 		}
-		if err := guardManualRefFieldUpdates(cmd, nil, id, kind, entry.Updates); err != nil {
+		if err := guardManualRefFieldUpdates(cmd, nil, id, kind, nil, entry.Updates); err != nil {
 			return err
 		}
-		if err := guardManualSystemProvenanceFields(cmd, nil, id, kind, entry.Updates); err != nil {
+		if err := guardManualSystemProvenanceFields(cmd, nil, id, kind, nil, entry.Updates); err != nil {
 			return err
 		}
 

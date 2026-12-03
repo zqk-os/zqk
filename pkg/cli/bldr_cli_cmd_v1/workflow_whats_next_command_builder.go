@@ -23,7 +23,7 @@ func NewWorkflowWhatsNextCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Default measure session: data-cell CVS if present among active/paused rows, else the first row.")
 	help.AddExample("Full composite JSON (default plan + measure)", "%s workflow whats-next --format json")
 	help.AddExample("Objects only (no health.jsonl / measure)", "%s workflow whats-next --format json --skip-measure")
-	help.AddExample("Seat-scoped mesh correspondence", "%s workflow whats-next --format json --skip-measure --persona-id PER-DEFAULT-AGENT --agent-id peer-agent-01")
+	help.AddExample("Seat-scoped mesh correspondence", "%s workflow whats-next --format json --skip-measure --persona-id PER-COMMUNITY-CODE-CRAFTSMAN --agent-id peer-agent-01")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("priority-plan", "", "", "Priority plan id (PRI-*). When empty, resolves default alpha plan then in_progress / paused fallbacks.")
