@@ -187,6 +187,7 @@ func TestGrepCmd_FunctionalAcceptance(t *testing.T) {
 			assert.Contains(t, out, "engine.go\n")
 			assert.Contains(t, out, "  4:type Engine struct {")
 			assert.NotContains(t, out, `"line_content"`)
+			assert.NotContains(t, out, "# ... truncated")
 			assert.Less(t, len(out), jsonBuf.Len())
 		}
 	})
@@ -315,6 +316,20 @@ func TestGrepCmd_BoundaryAndErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, res.Truncated)
 		assert.Equal(t, "max_tokens", res.TruncateReason)
+	})
+
+	t.Run("compact output emits truncation marker when truncated by max-tokens", func(t *testing.T) {
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetArgs([]string{"Engine", dir, "-f", "compact", "--max-tokens", "25"})
+
+		err := cmd.Execute()
+		require.NoError(t, err)
+
+		out := buf.String()
+		assert.Contains(t, out, "# ... truncated")
+		assert.Contains(t, out, "max_tokens")
 	})
 
 	t.Run("empty matches result is clean exit", func(t *testing.T) {

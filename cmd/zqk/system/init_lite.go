@@ -120,7 +120,7 @@ func runLiteInit(cmd *cobra.Command, projectRoot string, force, withMCP, withHoo
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "✓ Initialized ZQK Lite (zgrep-first) workspace in %s\n", projectRoot)
 	fmt.Fprintf(out, "  • Zero-bloat footprint: created %s/{cache,logs,state} (no .zqk/process CAS objects seeded)\n", paths.ProjectDataDir)
-	fmt.Fprintf(out, "  • Trigram search index warmed and cached for sub-15ms queries\n")
+	fmt.Fprintf(out, "  • Trigram search index warmed and cached for fast indexed queries\n")
 	if mcpWired {
 		fmt.Fprintf(out, "  • Multi-host MCP server configuration wired (restart IDE(s) to activate)\n")
 	}
@@ -138,7 +138,7 @@ func runLiteInit(cmd *cobra.Command, projectRoot string, force, withMCP, withHoo
 	}
 	fmt.Fprintf(out, "\nNext Steps (60-Second Quickstart):\n")
 	fmt.Fprintf(out, "  1. Structural polyglot search:  %s\n", paths.CLIUsage("grep --ast --kind struct"))
-	fmt.Fprintf(out, "  2. Token-budgeted agent JSON:   %s\n", paths.CLIUsage("grep 'error' --max-tokens 2000 -f json"))
+	fmt.Fprintf(out, "  2. Token-budgeted compact output: %s (use -f json for structured parsing)\n", paths.CLIUsage("grep 'error' -f compact --max-tokens 2000"))
 	fmt.Fprintf(out, "  3. Pilot ROI compliance report: %s\n", paths.CLIUsage("grep --roi"))
 	fmt.Fprintf(out, "  4. Expand to full Knowledge Kernel anytime: %s\n", paths.CLIUsage("init --merge"))
 	return nil

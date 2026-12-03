@@ -6,7 +6,7 @@ Autonomous AI coding agents spend over 70% of their token budgets on codebase di
 1. **Raw Text `grep` / `ripgrep`**: Fast, but syntax-blind. Dumps thousands of tokens of comments, strings, and irrelevant matches into agent context windows, inducing hallucinations and rapid context window exhaustion.
 2. **Heavy Language Servers (LSP)**: Semantically rich, but heavyweight, stateful, and slow to initialize across large, multi-language enterprise repositories.
 
-The **Zen Quantum Kernel (ZQK)** solves this via `zqk grep` (alias `zgrep`): an in-process, pure-Go, trigram-accelerated code search engine with structural AST queries and strict token budgeting (`--max-tokens 2000 -f json`).
+The **Zen Quantum Kernel (ZQK)** solves this via `zqk grep` (alias `zgrep`): an in-process, pure-Go, trigram-accelerated code search engine with structural AST queries and strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing).
 
 This document outlines the architectural roadmap for expanding `zqk grep` from its current Go-native engine to a universal, **polyglot Tree-sitter AST indexing engine** covering Python, TypeScript/JavaScript, Rust, Java, C/C++, and beyond.
 
@@ -15,7 +15,7 @@ This document outlines the architectural roadmap for expanding `zqk grep` from i
 ## 1. Current State: In-Process Go AST Engine
 
 ### Current Capabilities
-- **Sub-15ms Trigram Pre-Filtering**: Maintains an in-memory / persistent trigram index cache (`.zqk/cache/trigram.idx`) to eliminate non-matching files before syntax parsing.
+- **Trigram Pre-Filtering**: Maintains an in-memory / persistent trigram index cache (`.zqk/cache/trigram.idx`) to eliminate non-matching files before syntax parsing.
 - **Native Go AST Symbol Traversal**: Uses Go's standard `go/parser` and `go/ast` packages to extract and query:
   - Declarations: `--kind func|method|struct|interface|type|var|const`
   - Receiver Methods: `--recv <TypeName>` (e.g. methods attached to `Engine` or `Storage`)

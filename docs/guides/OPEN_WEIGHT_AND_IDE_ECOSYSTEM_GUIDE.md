@@ -8,7 +8,7 @@
 
 Raw open-weight coding models (`Qwen2.5-Coder-32B`, `DeepSeek-R1-Distill`, `Llama 3.3 70B`) often degrade on large, unindexed monorepos when fed raw `grep` or `find` dumps. ZQK eliminates that context tax locally:
 
-1. **Sub-15ms Polyglot AST & Trigram Search (`zgrep`):** Returns surgical, token-budgeted JSON slices (`--max-tokens 2000 -f json`) across Go, TypeScript/JS, Python, and Rust.
+1. **Fast Trigram-Indexed Polyglot AST Search (`zgrep`):** Returns surgical, token-budgeted compact slices (`-f compact --max-tokens 2000`, or `-f json` for structured parsing) across Go, TypeScript/JS, Python, and Rust.
 2. **Portable Context Handoffs (`pkg/sessionpaging/handoff.go`):** Builds deterministic, token-budgeted Markdown/JSON handoff packets (`DefaultHandoffMaxTokens = 2000`) so teams can switch between Claude Code, Cursor, Gemini, and local open-weight models mid-task with minimal Amnesia Tax.
 3. **Fail-Closed Verification (`REQ → CRIT → TST`):** Deterministic done-gates (`zqk test run --all`, `zqk workflow vds evaluate`, `zqk gate stage|review|approve`) verify edits before PR review regardless of which LLM authored the diff.
 
@@ -52,7 +52,7 @@ zqk system agent-onboard
 | **Roo Code** | `.roo`, `.roorules` | `.roorules` | `.roo/mcp.json` |
 | **Zed** | `.zed`, `.rules` | `.rules` | `.zed/settings.json` (`context_servers`) |
 | **Continue** | `.continue`, `.continuerules` | `.continuerules` | `.continue/config.yaml` (`zqk mcp serve`) |
-| **Aider** | `.aider.conf.yml`, `CONVENTIONS.md` | `CONVENTIONS.md` | `.aider.conf.yml` (`zqk grep --ast --max-tokens 2000 -f json`) |
+| **Aider** | `.aider.conf.yml`, `CONVENTIONS.md` | `CONVENTIONS.md` | `.aider.conf.yml` (`zqk grep --ast -f compact --max-tokens 2000`) |
 | **Windsurf** | `.windsurf`, `.windsurfrules` | `.windsurfrules` | `.codeium/windsurf/mcp_config.json` |
 | **Gemini CLI** | `.gemini`, `GEMINI.md` | `GEMINI.md` | `zqk mcp serve` |
 | **Ollama** | `.ollama`, `OLLAMA.md` | `OLLAMA.md` | `127.0.0.1:11434` |

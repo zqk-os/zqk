@@ -108,7 +108,7 @@ For manual/scripted operations where ` + "`zqk do`" + ` is not used, wrap work i
 - **Modern Ergonomic Primitives**: Always prefer the most capable, low-friction tooling:
   - ` + "`zqk do`" + `: Autonomous execution loop.
   - ` + "`zqk workflow whats-next`" + `: Next priority plan & convergence resolution.
-  - ` + "`zqk grep`" + `: Sub-15ms Go AST and trigram code search.
+  - ` + "`zqk grep`" + `: Fast trigram-indexed and Go AST code search.
   - ` + "`zqk intake`" + `: Direct semantic requirement intake.
 
 ## 4. Native-First / Anti-Reinvention Rule (Check ` + "`zqk --help`" + ` First)

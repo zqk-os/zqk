@@ -593,10 +593,10 @@ if command -v zqk >/dev/null 2>&1 || [ -f "${INSTALL_DIR}/zqk" ]; then
   echo "  ${GREEN}✓${RESET} ${BOLD}zgrep${RESET} linked to ${INSTALL_DIR}/zgrep"
   echo ""
   echo "  ${BOLD}10-Second Value Prop:${RESET}"
-  echo "  • Sub-15ms AST code search stops context-window blowouts in Cursor, Claude Code, Cline & Windsurf."
+  echo "  • Fast trigram-indexed AST code search stops context-window blowouts in Cursor, Claude Code, Cline & Windsurf."
   echo "  • Persistent Knowledge Kernel coordinates multi-agent delivery with zero hallucination drift."
   echo ""
-  echo "  ${YELLOW}${BOLD}Next step:${RESET} run ${CYAN}zqk mcp install${RESET} to supercharge Cursor / Claude Code with sub-15ms persistent memory."
+  echo "  ${YELLOW}${BOLD}Next step:${RESET} run ${CYAN}zqk mcp install${RESET} to supercharge Cursor / Claude Code with fast persistent memory."
   echo ""
 
   case ":$PATH:" in

@@ -30,13 +30,14 @@ func TestRulesGenerate_AllDirectivesContent(t *testing.T) {
 		require.True(t, ok, "unexpected directive path %s", d.RelPath)
 		assert.Equal(t, host, d.Host)
 
-		// Verification: sub-15ms zgrep AST search queries
+		// Verification: trigram-indexed zgrep AST search queries (no unverified latency claims)
 		assert.Contains(t, d.Content, "zgrep", "must reference zgrep in %s", d.RelPath)
-		assert.Contains(t, d.Content, "sub-15ms", "must mention sub-15ms in %s", d.RelPath)
+		assert.Contains(t, d.Content, "trigram-indexed", "must mention trigram-indexed in %s", d.RelPath)
+		assert.NotContains(t, d.Content, "sub-15ms", "must not claim unverified sub-15ms in %s", d.RelPath)
+		assert.Contains(t, d.Content, "-f compact --max-tokens 2000", "must recommend compact token-budgeted output in %s", d.RelPath)
 		assert.Contains(t, d.Content, "--ast --kind struct", "must mention AST struct search in %s", d.RelPath)
 		assert.Contains(t, d.Content, "--ast --kind func", "must mention AST func search in %s", d.RelPath)
 		assert.Contains(t, d.Content, "--ast --recv", "must mention AST recv search in %s", d.RelPath)
-		assert.Contains(t, d.Content, "90%", "must mention 90% token savings in %s", d.RelPath)
 
 		// Verification: Persistent Knowledge Kernel rules & done-gates & anti-hallucination
 		assert.Contains(t, d.Content, "Persistent Knowledge Kernel", "must mention Persistent Knowledge Kernel in %s", d.RelPath)

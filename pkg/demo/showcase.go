@@ -63,7 +63,7 @@ func (s *Showcase) Run() (*DemoReport, error) {
 
 	s.printBanner()
 
-	// Scene 1: Sub-15ms AST Code Search
+	// Scene 1: Trigram-Indexed AST Code Search
 	if step == StepAll || step == StepAST {
 		res := s.runASTScene()
 		report.Scenes = append(report.Scenes, res)
@@ -115,7 +115,7 @@ func (s *Showcase) runASTScene() DemoSceneResult {
 	fmt.Fprintf(s.out, "%s %s\n", bold("[SCENE 1]"), green(SceneNameAST))
 	fmt.Fprintln(s.out, dim(dividerLine))
 	fmt.Fprintf(s.out, "%s%s\n", indentLeader, "Traditional grep/ripgrep dumps unstructured text and blows AI token budgets.")
-	fmt.Fprintf(s.out, "%s%s\n\n", indentLeader, "ZQK provides native pure-Go trigram & AST indexing with sub-15ms precision:")
+	fmt.Fprintf(s.out, "%s%s\n\n", indentLeader, "ZQK provides native pure-Go trigram-indexed & AST search:")
 
 	s.delay()
 
@@ -133,7 +133,7 @@ func (s *Showcase) runASTScene() DemoSceneResult {
 	return DemoSceneResult{
 		Name:    SceneNameAST,
 		Success: true,
-		Summary: "Sub-15ms pure-Go AST search executed without external dependencies",
+		Summary: "Fast trigram-indexed pure-Go AST search executed without external dependencies",
 	}
 }
 

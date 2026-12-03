@@ -28,7 +28,7 @@ The `zqk grep` command group (and alias `zgrep`) provides an integrated suite of
 | `--ast` | - | `bool` | `false` | Enable Go AST structural symbol query mode | `zqk grep --ast --kind struct` |
 | `--kind` | - | `string` | `""` | AST declaration kind (`struct`, `func`, `interface`, `method`) | `zqk grep --ast --kind func` |
 | `--recv` | - | `string` | `""` | Filter AST methods by struct receiver name | `zqk grep --ast --recv Engine` |
-| `--max-tokens` | - | `int` | `4000` | Maximum estimated tokens allowed in JSON payload before truncation | `zqk grep 'error' --max-tokens 2000 -f json` |
+| `--max-tokens` | - | `int` | `4000` | Maximum estimated tokens allowed in compact/JSON payload before truncation | `zqk grep 'error' -f compact --max-tokens 2000` |
 | `--max-count` | `-m` | `int` | `0` (no limit) | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
 | `--context` | `-C` | `int` | `0` | Number of context lines before and after each matching line | `zqk grep -C 2 'Validate'` |
 | `--ext` | - | `[]string` | all code | Comma-separated file extension filter (e.g. `go,txt,md`) | `zqk grep --ext go 'type Client'` |
@@ -155,7 +155,9 @@ zqk grep --ast --kind func 'Validate'
 
 ```bash
 # Query error occurrences with a strict 2,000 token budget for agent reasoning
-zqk grep 'error' --max-tokens 2000 -f json
+zqk grep 'error' -f compact --max-tokens 2000
+# Or for structured JSON parsing:
+zqk grep 'error' -f json --max-tokens 2000
 
 # Filter specifically for Go files with 2 lines of surrounding context
 zqk grep --ext go -C 2 'ApplyBuilder' -f json

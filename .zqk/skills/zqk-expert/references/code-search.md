@@ -5,7 +5,7 @@
 
 ## 1. Overview & Architecture
 
-ZQK provides a fast, in-process, pure-Go code search engine located at `pkg/search` and exposed via the `zqk grep` CLI command. It eliminates reliance on external shell tools (`ripgrep`, `grep`, `find`) and provides sub-15ms code searches directly within the Go runtime.
+ZQK provides a fast, in-process, pure-Go code search engine located at `pkg/search` and exposed via the `zqk grep` CLI command. It eliminates reliance on external shell tools (`ripgrep`, `grep`, `find`) and provides fast trigram-indexed code searches directly within the Go runtime.
 
 ### Key Capabilities
 - **Trigram Index Acceleration:** Accelerated sub-string and literal searches without disk thrashing.
@@ -58,14 +58,14 @@ zqk grep --ast --kind method --recv StateMachine
 Supported `--kind` filters: `func`, `method`, `struct`, `interface`, `type`, `var`, `const`.
 
 ### Agent Context & Token Budgeting
-When an AI agent performs code discovery, raw grep output can blow context windows. Always use token-budgeted JSON formatting:
+When an AI agent performs code discovery, raw grep output can blow context windows. Prefer token-budgeted compact formatting (or `-f json` for structured parsing):
 
 ```bash
-# Limit output to 2000 tokens in JSON format
-zqk grep "error" --max-tokens 2000 -f json
+# Limit output to 2000 tokens in compact format
+zqk grep "error" -f compact --max-tokens 2000
 
-# Target a specific subsystem with token budget
-zqk grep "RegisterKind" pkg/storage --max-tokens 1500 -f json
+# Target a specific subsystem with token budget (or use -f json for structured parsing)
+zqk grep "RegisterKind" pkg/storage -f compact --max-tokens 1500
 ```
 
 ---

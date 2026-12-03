@@ -43,7 +43,7 @@ const (
 	FastStepDelay = 80 * time.Millisecond
 
 	// SceneNameAST is the human-readable title for the AST search scene.
-	SceneNameAST = "Sub-15ms In-Process AST Search (zgrep)"
+	SceneNameAST = "Trigram-Indexed In-Process AST Search (zgrep)"
 
 	// SceneNameVDS is the human-readable title for the VDS verification scene.
 	SceneNameVDS = "Verifiable Delivery Standard (VDS) & Three-Fold Proof"

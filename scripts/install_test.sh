@@ -25,7 +25,7 @@ for pattern in \
   "zgrep" \
   "10-Second Value Prop:" \
   "zqk mcp install" \
-  "to supercharge Cursor / Claude Code with sub-15ms persistent memory."; do
+  "to supercharge Cursor / Claude Code with fast persistent memory."; do
   if ! grep -Fq -- "$pattern" "$INSTALL_SCRIPT"; then
     echo "❌ Missing required pattern in install.sh: $pattern" >&2
     exit 1
@@ -65,7 +65,7 @@ if ! grep -q "10-Second Value Prop:" "${TEST_DIR}/output.log"; then
   exit 1
 fi
 
-if ! grep -q "Next step: run zqk mcp install to supercharge Cursor / Claude Code with sub-15ms persistent memory." "${TEST_DIR}/output.log"; then
+if ! grep -q "Next step: run zqk mcp install to supercharge Cursor / Claude Code with fast persistent memory." "${TEST_DIR}/output.log"; then
   echo "❌ Next step guidance missing in installer output" >&2
   cat "${TEST_DIR}/output.log"
   exit 1

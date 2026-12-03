@@ -256,7 +256,7 @@ func TestInstaller_StandaloneAndOneLinerQuickstart(t *testing.T) {
 	}
 
 	// Invariant 4: Next step guidance
-	if !strings.Contains(content, "zqk mcp install") || !strings.Contains(content, "sub-15ms persistent memory") {
+	if !strings.Contains(content, "zqk mcp install") || !strings.Contains(content, "fast persistent memory") {
 		t.Errorf("install.sh missing next step prompt recommending zqk mcp install")
 	}
 

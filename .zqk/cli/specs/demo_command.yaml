@@ -2,7 +2,7 @@ $schema: schemas/command_spec.schema.json
 name: demo
 short: Interactive terminal showcase of ZQK capabilities
 description: |-
-    Interactive terminal demonstration showcasing sub-15ms zgrep AST search,
+    Interactive terminal demonstration showcasing fast trigram-indexed zgrep AST search,
     Verifiable Delivery Standard (VDS) verification gates, and multi-agent coordination,
     concluding with a community star and fork invitation.
 args:

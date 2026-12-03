@@ -16,8 +16,8 @@ When AI agents execute shell tools like `grep -rn` or `find . | xargs grep`:
 `pkg/search` solves all three issues:
 - **Zero External Dependencies:** 100% pure Go compiled into the single `zqk` binary.
 - **AST Structural Queries:** Queries the Go AST directly for declarations (`struct`, `func`, `interface`, `method`) and receiver types (`--ast --recv <Type>`).
-- **Token Budgeting:** Strictly truncates and summarizes output to a target token ceiling (`--max-tokens 2000 -f json`).
-- **Sub-15ms Trigram Indexing:** Pre-indexes file trigrams for instant fuzzy and substring queries.
+- **Token Budgeting:** Strictly truncates and summarizes output to a target token ceiling (`-f compact --max-tokens 2000`, or `-f json` for structured parsing).
+- **Trigram Indexing:** Pre-indexes file trigrams for fast indexed substring queries.
 
 ---
 
@@ -52,7 +52,9 @@ zqk grep --ast --kind interface
 ### C. Token-Budgeted Agent Output
 When autonomous agents run search queries, enforce token limits:
 ```bash
-zqk grep "error" --max-tokens 2000 -f json
+zqk grep "error" -f compact --max-tokens 2000
+# Or for structured JSON parsing:
+zqk grep "error" -f json --max-tokens 2000
 ```
 The output JSON stream includes total matches, truncated line numbers, symbol boundaries, and remaining token headroom.
 

@@ -309,7 +309,7 @@ func (e *Engine) searchText(ctx context.Context, targetRoot string, opts SearchO
 	}
 
 	dispatchFilesAndWait(ctx, files, state.fileCh, &state.wg, &state.stopped, "search.wait")
-	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), start)
+	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), opts, start)
 	return state.result, nil
 }
 
@@ -374,7 +374,7 @@ func (e *Engine) searchAST(ctx context.Context, targetRoot string, opts SearchOp
 	}
 
 	dispatchFilesAndWait(ctx, files, state.fileCh, &state.wg, &state.stopped, "search_ast.wait")
-	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), start)
+	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), opts, start)
 	return state.result, nil
 }
 
@@ -474,9 +474,19 @@ func dispatchFilesAndWait(ctx context.Context, files []string, fileCh chan strin
 	}
 }
 
-func finalizeSearchResult(result *SearchResult, accumulatedBytes int64, start time.Time) {
-	result.TotalMatches = len(result.Matches)
-	result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
+func finalizeSearchResult(result *SearchResult, accumulatedBytes int64, opts SearchOptions, start time.Time) {
+	if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
+		if result.Truncated && opts.MaxTokens > 0 {
+			for len(result.Matches) > 0 && EstimateTokensFromBytes(len(FormatCompact(result))) > opts.MaxTokens {
+				result.Matches = result.Matches[:len(result.Matches)-1]
+			}
+		}
+		result.TotalMatches = len(result.Matches)
+		result.EstimatedTokens = EstimateTokensFromBytes(len(FormatCompact(result)))
+	} else {
+		result.TotalMatches = len(result.Matches)
+		result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
+	}
 	result.Duration = time.Since(start)
 	result.DurationMs = float64(result.Duration.Microseconds()) / 1000.0
 }

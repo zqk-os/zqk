@@ -12,8 +12,10 @@ import (
 //
 // Grouping by file avoids repeating file paths and omits the per-match JSON
 // envelope, substantially reducing payload bytes and token usage for AI agents.
+// When result.Truncated is true, a single-line footer marker is appended so
+// callers are explicitly informed that results were truncated.
 func FormatCompact(result *SearchResult) string {
-	if result == nil || len(result.Matches) == 0 {
+	if result == nil || (len(result.Matches) == 0 && !result.Truncated) {
 		return ""
 	}
 
@@ -34,7 +36,28 @@ func FormatCompact(result *SearchResult) string {
 			formatCompactMatch(&b, m)
 		}
 	}
+	if result.Truncated {
+		b.WriteString(formatCompactTruncationFooter(result))
+	}
 	return b.String()
+}
+
+func formatCompactTruncationFooter(result *SearchResult) string {
+	if result == nil || !result.Truncated {
+		return ""
+	}
+	shown := len(result.Matches)
+	reason := strings.TrimSpace(result.TruncateReason)
+	if result.TotalMatches > shown {
+		if reason != "" {
+			return fmt.Sprintf("# ... truncated (showing %d of %d matches; %s)\n", shown, result.TotalMatches, reason)
+		}
+		return fmt.Sprintf("# ... truncated (showing %d of %d matches)\n", shown, result.TotalMatches)
+	}
+	if reason != "" {
+		return fmt.Sprintf("# ... truncated (showing %d matches; %s)\n", shown, reason)
+	}
+	return fmt.Sprintf("# ... truncated (showing %d matches)\n", shown)
 }
 
 func formatCompactMatch(b *strings.Builder, m Match) {

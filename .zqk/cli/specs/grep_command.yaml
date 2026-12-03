@@ -2,7 +2,7 @@ $schema: schemas/command_spec.schema.json
 name: grep [query] [path]
 short: In-process trigram and AST code search
 description: |
-  Fast in-process pure-Go code search engine with sub-15ms trigram indexing,
+  Fast in-process pure-Go code search engine with trigram indexing,
   Go AST structural queries (functions, methods, structs, interfaces), and strict
   token-budgeted JSON output for AI agent contexts. Eliminates external ripgrep/tgrep
   binary dependencies and avoids blowing agent token budgets.
@@ -80,8 +80,8 @@ help:
       command: "%s grep --ast --kind struct"
     - comment: "AST search for methods on a specific receiver"
       command: "%s grep --ast --recv Engine"
-    - comment: "Token-budgeted JSON output for AI agent context consumption"
-      command: "%s grep 'error' --max-tokens 2000 -f json"
+    - comment: "Compact token-budgeted output for AI agent context consumption"
+      command: "%s grep 'error' -f compact --max-tokens 2000"
     - comment: "Rebuild and refresh persistent trigram index"
       command: "%s grep --reindex"
 common_flags: false

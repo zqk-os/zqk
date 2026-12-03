@@ -159,6 +159,9 @@ func TestEstimatedTokens_CalibratedToCompactPayload(t *testing.T) {
 	}
 
 	compactPayload := FormatCompact(res)
+	if !strings.Contains(compactPayload, "# ... truncated") || !strings.Contains(compactPayload, "max_tokens") {
+		t.Errorf("expected compact truncated payload to include truncation footer with max_tokens, got:\n%s", compactPayload)
+	}
 	wantTokens := EstimateTokensFromBytes(len(compactPayload))
 	if res.EstimatedTokens != wantTokens {
 		t.Errorf("EstimatedTokens (%d) != EstimateTokensFromBytes(len(compact)) (%d, payload=%d bytes)",
@@ -167,4 +170,54 @@ func TestEstimatedTokens_CalibratedToCompactPayload(t *testing.T) {
 	if res.EstimatedTokens < len(compactPayload)/BytesPerToken {
 		t.Errorf("EstimatedTokens (%d) undercounted compact payload (%d bytes)", res.EstimatedTokens, len(compactPayload))
 	}
+}
+
+func TestFormatCompact_TruncationFooter(t *testing.T) {
+	t.Parallel()
+
+	sampleMatch := Match{
+		File:        "pkg/search/engine.go",
+		Line:        12,
+		LineContent: "func NewEngine() {}",
+	}
+
+	t.Run("omits_footer_when_not_truncated", func(t *testing.T) {
+		t.Parallel()
+		out := FormatCompact(&SearchResult{
+			TotalMatches: 1,
+			Matches:      []Match{sampleMatch},
+			Truncated:    false,
+		})
+		if strings.Contains(out, "# ... truncated") {
+			t.Errorf("expected no truncation footer when Truncated=false, got:\n%s", out)
+		}
+	})
+
+	t.Run("emits_footer_with_total_and_reason", func(t *testing.T) {
+		t.Parallel()
+		out := FormatCompact(&SearchResult{
+			TotalMatches:   10,
+			Matches:        []Match{sampleMatch},
+			Truncated:      true,
+			TruncateReason: "max_tokens",
+		})
+		want := "# ... truncated (showing 1 of 10 matches; max_tokens)\n"
+		if !strings.HasSuffix(out, want) {
+			t.Errorf("expected compact output to end with %q, got:\n%s", want, out)
+		}
+	})
+
+	t.Run("emits_footer_when_total_equals_shown", func(t *testing.T) {
+		t.Parallel()
+		out := FormatCompact(&SearchResult{
+			TotalMatches:   1,
+			Matches:        []Match{sampleMatch},
+			Truncated:      true,
+			TruncateReason: "max_matches",
+		})
+		want := "# ... truncated (showing 1 matches; max_matches)\n"
+		if !strings.HasSuffix(out, want) {
+			t.Errorf("expected compact output to end with %q, got:\n%s", want, out)
+		}
+	})
 }

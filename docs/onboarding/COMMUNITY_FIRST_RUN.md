@@ -216,7 +216,7 @@ Use `zqk grep` (alias `zgrep`) instead of external `grep` or `find`. It runs in-
 zqk grep "MyStruct" pkg/                       # Trigram indexed search
 zqk grep --ast --kind struct .                 # AST structural query (find all structs)
 zqk grep --ast --recv Engine .                 # AST method query (find methods on receiver)
-zqk grep "error" --max-tokens 2000 -f json     # Token-budgeted JSON output for AI agents
+zqk grep "error" -f compact --max-tokens 2000  # Compact token-budgeted output for AI agents (use -f json for structured parsing)
 ```
 
 

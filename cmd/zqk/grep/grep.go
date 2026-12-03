@@ -282,7 +282,9 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 
 	if benchMode {
 		benchOpts := opts
-		benchOpts.OutputFormat = ""
+		if !cmd.Flags().Changed("format") && !cmd.Flags().Changed("compact") {
+			benchOpts.OutputFormat = "compact"
+		}
 		report, benchErr := engine.RunSelfBench(cmd.Context(), benchOpts)
 		if benchErr != nil {
 			return benchErr

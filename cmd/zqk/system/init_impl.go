@@ -1166,7 +1166,7 @@ Search codebases with trigram indexing, Go AST structural queries, and token bud
 `+"```bash"+`
 %s grep "MaterializedView"
 %s grep --ast --kind struct
-%s grep "error" --max-tokens 2000 -f json
+%s grep "error" -f compact --max-tokens 2000  # compact token-budgeted output (use -f json for structured parsing)
 `+"```"+`
 
 ---

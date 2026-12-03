@@ -39,7 +39,7 @@ Get started in 3 commands:
 
 3. In-Process Code Search & Token Conservation:
    $ %s grep <query> (alias: %s zgrep)
-   ➜ Sub-15ms AST and trigram search with strict token budgeting for AI agents.
+   ➜ Fast trigram-indexed and AST search with strict token budgeting for AI agents.
 
 (Optional: run '%s system agent-onboard' if adding a new AI editor or agent host)
 %s
@@ -70,7 +70,7 @@ Get started in 4 commands:
 
 4. In-Process Code Search & Token Conservation:
    $ %s grep <query> (alias: %s zgrep)
-   ➜ Sub-15ms AST and trigram search with strict token budgeting.
+   ➜ Fast trigram-indexed and AST search with strict token budgeting.
 
 %s
 `, exe, initFlag, exe, exe, exe, exe, docsLine)
