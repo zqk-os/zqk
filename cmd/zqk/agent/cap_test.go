@@ -1,0 +1,199 @@
+// Copyright (c) 2026 ZQK Authors.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/community"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+func TestCAPCommand_StartStatusStopLifecycle(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cap_cmd_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Seed active priority plan
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-CAP-CMD-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "CAP CLI Plan",
+		objects.FieldKeyDescription:   "Test CAP CLI status reporting",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	// Seed a last heartbeat snapshot
+	stateDir := filepath.Join(root, paths.ProjectDataDir, "state")
+	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
+	hbPath := filepath.Join(stateDir, community.CAPHeartbeatLastFileName)
+	require.NoError(t, fileutil.WriteFile(hbPath, []byte(`{"tick":42,"decision":"dispatched"}`+"\n"), paths.FilePerm644))
+
+	seedCmd := &cobra.Command{}
+	cli.SetContext(seedCmd, cli.ContextForProjectRoot(root))
+	proc, err := cli.NewProcessor(seedCmd)
+	require.NoError(t, err)
+
+	// 1. Status before start must be read-only (does not create cap_loop_active)
+	{
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+
+		var st capStatusPayload
+		require.NoError(t, json.Unmarshal(out.Bytes(), &st))
+		assert.False(t, st.Enabled)
+		assert.False(t, st.OperatorEngaged)
+		assert.False(t, st.MarkerPresent, "status must not mutate cap_loop_active")
+		assert.Equal(t, "PRI-CAP-CMD-001", st.ActivePlanID)
+		hbMap, ok := st.LastHeartbeat.(map[string]any)
+		require.True(t, ok, "last_heartbeat should be decoded from cap_heartbeat_last.json")
+		assert.Equal(t, float64(42), hbMap["tick"])
+		assert.Equal(t, "dispatched", hbMap["decision"])
+	}
+
+	// 2. Start CAP gate with flags (JSON output)
+	{
+		cmd := NewCAPStartCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagVendor, "claude_code"))
+		require.NoError(t, cmd.Flags().Set(capFlagAgentID, "claude-seat-1"))
+		require.NoError(t, cmd.Flags().Set(capFlagSessionID, "sess-999"))
+		require.NoError(t, cmd.Flags().Set(capFlagDispatchMode, "headless"))
+		require.NoError(t, cmd.Flags().Set(capFlagBy, "lance"))
+		require.NoError(t, cmd.Flags().Set(capFlagReason, "nightly loop"))
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStart(cmd, nil, proc))
+
+		var state community.CAPGateState
+		require.NoError(t, json.Unmarshal(out.Bytes(), &state))
+		assert.True(t, state.Enabled)
+		assert.False(t, state.OperatorEngaged)
+		assert.Equal(t, "claude_code", state.Vendor)
+		assert.Equal(t, "claude-seat-1", state.AgentID)
+		assert.Equal(t, "sess-999", state.SessionID)
+		assert.Equal(t, "headless", state.DispatchMode)
+		assert.Equal(t, "lance", state.StartedBy)
+		assert.Equal(t, "nightly loop", state.Reason)
+	}
+
+	// 3. Status after start (text + yaml formats)
+	{
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatText))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+		txt := out.String()
+		assert.Contains(t, txt, "enabled:          true")
+		assert.Contains(t, txt, "marker_present:   true")
+		assert.Contains(t, txt, "vendor:           claude_code")
+		assert.Contains(t, txt, "session_id:       sess-999")
+		assert.Contains(t, txt, "active_plan_id:   PRI-CAP-CMD-001")
+		assert.Contains(t, txt, "last_heartbeat:")
+
+		cmdYAML := NewCAPStatusCmd()
+		var yamlOut bytes.Buffer
+		cmdYAML.SetOut(&yamlOut)
+		require.NoError(t, cmdYAML.Flags().Set(capFlagFormat, capFormatYAML))
+		require.NoError(t, runCAPStatus(cmdYAML, nil, proc))
+		assert.Contains(t, yamlOut.String(), "enabled: true")
+		assert.Contains(t, yamlOut.String(), "active_plan_id: PRI-CAP-CMD-001")
+	}
+
+	// 4. Stop CAP gate with --operator-engaged
+	{
+		cmd := NewCAPStopCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagBy, "lance"))
+		require.NoError(t, cmd.Flags().Set(capFlagReason, "human takeover"))
+		require.NoError(t, cmd.Flags().Set(capFlagOperatorEngaged, "true"))
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStop(cmd, nil, proc))
+
+		var state community.CAPGateState
+		require.NoError(t, json.Unmarshal(out.Bytes(), &state))
+		assert.False(t, state.Enabled)
+		assert.True(t, state.OperatorEngaged)
+		assert.Equal(t, "lance", state.StoppedBy)
+		assert.Equal(t, "human takeover", state.Reason)
+		assert.Equal(t, "sess-999", state.SessionID)
+	}
+
+	// 5. Status confirms marker removed and operator_engaged=true
+	{
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+
+		var st capStatusPayload
+		require.NoError(t, json.Unmarshal(out.Bytes(), &st))
+		assert.False(t, st.Enabled)
+		assert.True(t, st.OperatorEngaged)
+		assert.False(t, st.MarkerPresent)
+	}
+}
+
+func TestCAPCommand_NegativeBoundaries(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "cap_cmd_neg_test",
+	})
+	seedCmd := &cobra.Command{}
+	cli.SetContext(seedCmd, cli.ContextForProjectRoot(proj.Root))
+	proc, err := cli.NewProcessor(seedCmd)
+	require.NoError(t, err)
+
+	// Invalid dispatch mode
+	startCmd := NewCAPStartCmd()
+	require.NoError(t, startCmd.Flags().Set(capFlagDispatchMode, "invalid_mode"))
+	err = runCAPStart(startCmd, nil, proc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported CAP dispatch mode")
+
+	// Invalid format
+	statusCmd := NewCAPStatusCmd()
+	require.NoError(t, statusCmd.Flags().Set(capFlagFormat, "xml"))
+	err = runCAPStatus(statusCmd, nil, proc)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported format")
+
+	// Nil processor
+	err = runCAPStatus(NewCAPStatusCmd(), nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "project root is required")
+}

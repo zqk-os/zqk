@@ -168,3 +168,136 @@ func TestCAPGovernor_NegativeBoundaryAndErrorRecovery(t *testing.T) {
 		t.Error("stale marker must be removed from disk")
 	}
 }
+
+func TestCAPGateState_LifecycleAndOperatorEngagedYield(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cap_gate_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: root,
+		AgentID:     "claude-lead",
+		Vendor:      "claude_code",
+	})
+	require.NoError(t, err)
+
+	expectedGatePath := filepath.Join(root, paths.ProjectDataDir, "state", community.CAPGateStateFileName)
+	assert.Equal(t, expectedGatePath, gov.GateStatePath())
+
+	// Initially absent
+	_, present, err := gov.LoadGateState()
+	require.NoError(t, err)
+	assert.False(t, present)
+	assert.False(t, gov.IsActive())
+
+	// Seed an active priority plan
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-GATE-TEST-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Gate Lifecycle Plan",
+		objects.FieldKeyDescription:   "Verify kernel CAP gate behavior",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	// Start gate: writes cap_gate.json and activates legacy cap_loop_active marker
+	started, err := gov.StartGate(community.CAPGateStartOptions{
+		Vendor:       "claude_code",
+		AgentID:      "claude-lead",
+		SessionID:    "sess-abc-123",
+		DispatchMode: community.CAPDispatchModeHeadless,
+		StartedBy:    "lance",
+		Reason:       "overnight autonomous run",
+	})
+	require.NoError(t, err)
+	assert.True(t, started.Enabled)
+	assert.False(t, started.OperatorEngaged)
+	assert.Equal(t, "claude_code", started.Vendor)
+	assert.Equal(t, "claude-lead", started.AgentID)
+	assert.Equal(t, "sess-abc-123", started.SessionID)
+	assert.Equal(t, community.CAPDispatchModeHeadless, started.DispatchMode)
+	assert.Equal(t, "lance", started.StartedBy)
+	assert.Equal(t, "overnight autonomous run", started.Reason)
+	_, tsErr := time.Parse(time.RFC3339, started.UpdatedAt)
+	require.NoError(t, tsErr)
+	assert.True(t, gov.IsActive(), "StartGate must synchronize cap_loop_active")
+
+	// SetOperatorEngaged(true) preserves all metadata and forces Inspect to yield even with active plan
+	engaged, err := gov.SetOperatorEngaged(true, "lance", "pair debugging")
+	require.NoError(t, err)
+	assert.True(t, engaged.Enabled)
+	assert.True(t, engaged.OperatorEngaged)
+	assert.Equal(t, "claude_code", engaged.Vendor)
+	assert.Equal(t, "claude-lead", engaged.AgentID)
+	assert.Equal(t, "sess-abc-123", engaged.SessionID)
+	assert.Equal(t, community.CAPDispatchModeHeadless, engaged.DispatchMode)
+	assert.Equal(t, "lance", engaged.StartedBy)
+	assert.Equal(t, "pair debugging", engaged.Reason)
+
+	status, err := gov.Inspect(context.Background(), secCtx, fs)
+	require.NoError(t, err)
+	assert.False(t, status.ShouldContinue, "Inspect must yield when operator_engaged is true")
+	assert.True(t, status.OperatorEngaged)
+	assert.Equal(t, "Operator engaged; CAP loop yielding to human", status.DecisionReason)
+	assert.Equal(t, "PRI-GATE-TEST-001", status.ActivePlanID)
+
+	// Disengage operator -> Inspect resumes continuation
+	disengaged, err := gov.SetOperatorEngaged(false, "lance", "handing back to CAP")
+	require.NoError(t, err)
+	assert.False(t, disengaged.OperatorEngaged)
+	assert.True(t, disengaged.Enabled)
+	assert.Equal(t, "sess-abc-123", disengaged.SessionID)
+
+	status, err = gov.Inspect(context.Background(), secCtx, fs)
+	require.NoError(t, err)
+	assert.True(t, status.ShouldContinue)
+	assert.False(t, status.OperatorEngaged)
+
+	// StopGate disables gate, marks operator_engaged if requested, preserves metadata, and removes marker
+	stopped, err := gov.StopGate(community.CAPGateStopOptions{
+		StoppedBy:       "lance",
+		Reason:          "done for now",
+		OperatorEngaged: true,
+	})
+	require.NoError(t, err)
+	assert.False(t, stopped.Enabled)
+	assert.True(t, stopped.OperatorEngaged)
+	assert.Equal(t, "lance", stopped.StoppedBy)
+	assert.Equal(t, "done for now", stopped.Reason)
+	assert.Equal(t, "sess-abc-123", stopped.SessionID)
+	assert.False(t, gov.IsActive(), "StopGate must remove cap_loop_active")
+
+	// Reload from disk confirms persistence
+	reloaded, present, err := gov.LoadGateState()
+	require.NoError(t, err)
+	require.True(t, present)
+	assert.Equal(t, stopped, reloaded)
+}
+
+func TestCAPGateState_NegativeBoundaries(t *testing.T) {
+	testDir := t.TempDir()
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: testDir,
+	})
+	require.NoError(t, err)
+
+	// Invalid dispatch mode must fail
+	_, err = gov.StartGate(community.CAPGateStartOptions{
+		DispatchMode: "teleport",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported CAP dispatch mode")
+
+	// Corrupt cap_gate.json must return parse error on LoadGateState and Inspect
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(gov.GateStatePath()), paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(gov.GateStatePath(), []byte("{not-json"), paths.FilePerm644))
+
+	_, _, err = gov.LoadGateState()
+	require.Error(t, err)
+	_, err = gov.Inspect(context.Background(), pkgctx.NewSystemSecurityContext(), nil)
+	require.Error(t, err)
+}

@@ -39,6 +39,16 @@ func TestWriteVendorConfigs_ClaudeSettingsJSONMerge(t *testing.T) {
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo custom-stop-hook"
+          }
+        ]
+      }
     ]
   }
 }
@@ -112,8 +122,15 @@ func TestWriteVendorConfigs_ClaudeSettingsJSONMerge(t *testing.T) {
 		if !strings.Contains(string(raw), `"Edit|Write|MultiEdit|NotebookEdit"`) {
 			t.Fatalf("%s: pre-edit matcher missing", label)
 		}
-		if strings.Contains(string(raw), "agent hook continuation") || strings.Contains(string(raw), "agent hook stop") {
-			t.Fatalf("%s: continuation/stop anti-halt hook must NEVER be registered in .claude/settings.json: %s", label, string(raw))
+		stopList, _ := hooksMap["Stop"].([]any)
+		if len(stopList) != 2 {
+			t.Fatalf("%s: expected exactly 2 Stop entries (custom + gated continuation), got %d: %s", label, len(stopList), string(raw))
+		}
+		if !strings.Contains(string(raw), "echo custom-stop-hook") {
+			t.Fatalf("%s: custom Stop hook lost", label)
+		}
+		if !strings.Contains(string(raw), "agent hook continuation --vendor claude_code --require-gate") {
+			t.Fatalf("%s: managed gated Stop hook missing: %s", label, string(raw))
 		}
 	}
 
@@ -137,7 +154,7 @@ func TestWriteVendorConfigs_ClaudeSettingsJSONMerge(t *testing.T) {
 	verifyMerged("after --force")
 }
 
-func TestDefaultClaudeCodeSettingsJSON_FreshInitHooksAndNoContinuation(t *testing.T) {
+func TestDefaultClaudeCodeSettingsJSON_FreshInitHooksAndGatedStop(t *testing.T) {
 	t.Parallel()
 	raw := DefaultClaudeCodeSettingsJSON()
 
@@ -149,11 +166,9 @@ func TestDefaultClaudeCodeSettingsJSON_FreshInitHooksAndNoContinuation(t *testin
 	if !ok {
 		t.Fatalf("expected hooks map in DefaultClaudeCodeSettingsJSON: %s", raw)
 	}
-	if _, hasStop := hooksMap["Stop"]; hasStop {
-		t.Fatalf("Stop hook must NOT be registered in DefaultClaudeCodeSettingsJSON: %s", raw)
-	}
-	if strings.Contains(raw, "agent hook continuation") || strings.Contains(raw, "agent hook stop") {
-		t.Fatalf("continuation/stop hook must NOT appear in DefaultClaudeCodeSettingsJSON: %s", raw)
+	stopHooks, _ := hooksMap["Stop"].([]any)
+	if len(stopHooks) != 1 {
+		t.Fatalf("expected 1 Stop entry (gated continuation hook), got %d: %s", len(stopHooks), raw)
 	}
 	sessionStart, _ := hooksMap["SessionStart"].([]any)
 	if len(sessionStart) != 1 {
@@ -167,6 +182,7 @@ func TestDefaultClaudeCodeSettingsJSON_FreshInitHooksAndNoContinuation(t *testin
 		"agent hook session-start --vendor claude_code",
 		"agent hook pre-subagent --vendor claude_code",
 		"agent hook pre-edit --vendor claude_code",
+		"agent hook continuation --vendor claude_code --require-gate",
 		`"matcher": "Agent"`,
 		`"matcher": "Edit|Write|MultiEdit|NotebookEdit"`,
 	} {

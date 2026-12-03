@@ -53,7 +53,8 @@ func DefaultClaudeCodeSettingsJSON() string {
 }
 
 // DefaultClaudeCodeSettingsJSONForRoot returns Claude Code native .claude/settings.json hooks
-// pinned to "${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/<exe>" with fail-closed pre-edit protection (#1377).
+// pinned to "${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/<exe>" with fail-closed pre-edit protection (#1377)
+// and a gated Stop hook that stays inert until `zqk agent cap start` is enabled (#1404).
 func DefaultClaudeCodeSettingsJSONForRoot(projectRoot string) string {
 	root := map[string]any{
 		"hooks": map[string]any{
@@ -63,6 +64,9 @@ func DefaultClaudeCodeSettingsJSONForRoot(projectRoot string) string {
 			"PreToolUse": []any{
 				defaultClaudeCodePreToolUseEntry(projectRoot),
 				defaultClaudeCodePreEditEntry(projectRoot),
+			},
+			"Stop": []any{
+				defaultClaudeCodeStopEntry(projectRoot),
 			},
 		},
 	}
@@ -82,6 +86,10 @@ func hasShellDoubleQuoteMeta(s string) bool {
 }
 
 func claudeHookCommand(projectRoot, subcommand string, failClosed bool) string {
+	return claudeHookCommandWithArgs(projectRoot, subcommand, "", failClosed)
+}
+
+func claudeHookCommandWithArgs(projectRoot, subcommand, extraArgs string, failClosed bool) string {
 	exe := brand.ExecutableName()
 	var prefix, binExpr string
 	if strings.TrimSpace(projectRoot) != "" {
@@ -100,15 +108,20 @@ func claudeHookCommand(projectRoot, subcommand string, failClosed bool) string {
 		binExpr = fmt.Sprintf(`"${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/bin/%s}"`, exe)
 	}
 
+	hookArgs := "--vendor claude_code"
+	if trimmed := strings.TrimSpace(extraArgs); trimmed != "" {
+		hookArgs += " " + trimmed
+	}
+
 	if failClosed {
 		return fmt.Sprintf(
-			`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s --vendor claude_code; else echo "%s %s guard blocked: project binary not executable at $BIN" >&2; exit 2; fi`,
-			prefix, binExpr, subcommand, exe, subcommand,
+			`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s %s; else echo "%s %s guard blocked: project binary not executable at $BIN" >&2; exit 2; fi`,
+			prefix, binExpr, subcommand, hookArgs, exe, subcommand,
 		)
 	}
 	return fmt.Sprintf(
-		`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s --vendor claude_code; else echo "%s %s advisory hook skipped: project binary not executable at $BIN" >&2; exit 0; fi`,
-		prefix, binExpr, subcommand, exe, subcommand,
+		`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s %s; else echo "%s %s advisory hook skipped: project binary not executable at $BIN" >&2; exit 0; fi`,
+		prefix, binExpr, subcommand, hookArgs, exe, subcommand,
 	)
 }
 
@@ -253,6 +266,18 @@ func defaultClaudeCodePreEditEntry(projectRoot string) map[string]any {
 	}
 }
 
+func defaultClaudeCodeStopEntry(projectRoot string) map[string]any {
+	return map[string]any{
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": claudeHookCommandWithArgs(projectRoot, "continuation", "--require-gate", false),
+				"timeout": float64(15),
+			},
+		},
+	}
+}
+
 func isManagedClaudeHookEntry(entry any, commandNeedle string) bool {
 	entryMap, ok := entry.(map[string]any)
 	if !ok {
@@ -359,6 +384,13 @@ func mergeClaudeCodeSettingsJSON(existing []byte, projectRoot string) ([]byte, b
 			changed = true
 		}
 		hooksMap["PreToolUse"] = preToolUse
+
+		stopHooks, _ := hooksMap["Stop"].([]any)
+		stopHooks, stopChanged := upsertManagedClaudeHookEntry(stopHooks, defaultClaudeCodeStopEntry(projectRoot), "agent hook continuation")
+		if stopChanged {
+			changed = true
+		}
+		hooksMap["Stop"] = stopHooks
 
 		root["hooks"] = hooksMap
 		return changed, nil
