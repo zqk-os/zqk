@@ -26,6 +26,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // LineageNode represents a node in the upward/downward traceability chain.
@@ -399,8 +400,49 @@ func (s *DashboardState) SaveToLiteFile(projectRoot string) error {
 	return eng.SaveToLiteFile()
 }
 
-// ValidateTPMDefinitionOfDone verifies that all non-preliminary, active test cases have unbroken lineage to root objects
-// and that zero unbound active test criteria exist in the test matrix.
+// isExemptTestCaseStatus reports whether a test_case status is legitimately exempt
+// from test matrix totals, lineage binding, and Definition of Done enforcement.
+// Only terminal archival/deprecation statuses (archived, deprecated) are exempt;
+// originated, draft, active, in-flight, and complete test cases are all evaluated.
+func isExemptTestCaseStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case objects.ObjectStatusArchived, objects.ObjectStatusDeprecated:
+		return true
+	default:
+		return false
+	}
+}
+
+// isLiteProjectionStale reports whether storage artifacts relevant to test_case or criteria
+// state have been modified after the lite-file materialization timestamp.
+func isLiteProjectionStale(projectRoot string, materializedAt time.Time) bool {
+	if projectRoot == "" || materializedAt.IsZero() {
+		return true
+	}
+	tcDir := filepath.Join(projectRoot, paths.ProcessDir, objects.GetDirectoryFromKind(objects.KindTestCase))
+	critDir := filepath.Join(projectRoot, paths.ProcessDir, objects.GetDirectoryFromKind(objects.KindCriteria))
+	probePaths := []string{
+		tcDir,
+		filepath.Join(tcDir, "id_index.json"),
+		filepath.Join(tcDir, "index.json"),
+		critDir,
+		filepath.Join(critDir, "id_index.json"),
+		filepath.Join(critDir, "index.json"),
+		filepath.Join(projectRoot, paths.ProjectDataDir, "cas_pending_visibility.json"),
+		filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, "reverse-reference-index.json"),
+		filepath.Join(projectRoot, paths.ProjectDataDir, paths.WalDir, "lifecycle_events.wal"),
+	}
+	for _, p := range probePaths {
+		if fi, err := fileutil.Stat(p); err == nil && fi.ModTime().After(materializedAt) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateTPMDefinitionOfDone verifies that all non-exempt test cases (all statuses except
+// archived and deprecated) have unbroken lineage to root objects and that zero unbound active
+// test criteria exist in the test matrix.
 func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -409,12 +451,15 @@ func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error
 	var brokenList []string
 	checkedCount := 0
 	intactCount := 0
+	exemptCount := 0
 
 	for _, tcID := range s.TestCaseOrder {
 		tc := s.TestCases[tcID]
-		// Originated TSTs are realign-plane: root lineage is not a DoD obligation until
-		// they leave originated / enter shovel-ready (coverage cycles mint originated TSTs).
-		if tc == nil || tc.Status == objects.ObjectStatusArchived || tc.Status == objects.ObjectStatusConceptual || tc.Status == objects.ObjectStatusDraft || tc.Status == objects.ObjectStatusOriginated || sc.IsPreliminary(objects.KindTestCase, tc.Status) {
+		if tc == nil {
+			continue
+		}
+		if isExemptTestCaseStatus(tc.Status) {
+			exemptCount++
 			continue
 		}
 		if tc.Lineage != nil && tc.Lineage.IsIntact {
@@ -448,15 +493,20 @@ func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error
 	for _, uc := range s.UnboundTestCriteria {
 		// Binding is enforced at originated→awaiting_verification; originated unbound
 		// automated_test CRITs must not fail closed the TPM DoD gate.
-		if uc == nil || uc.Status == objects.ObjectStatusArchived || uc.Status == objects.ObjectStatusConceptual || uc.Status == objects.ObjectStatusDraft || uc.Status == objects.ObjectStatusOriginated || sc.IsPreliminary(objects.KindCriteria, uc.Status) {
+		if uc == nil || isExemptTestCaseStatus(uc.Status) || uc.Status == objects.ObjectStatusConceptual || uc.Status == objects.ObjectStatusDraft || uc.Status == objects.ObjectStatusOriginated || sc.IsPreliminary(objects.KindCriteria, uc.Status) {
 			continue
 		}
 		unboundList = append(unboundList, fmt.Sprintf("%s [%s] (%s): category=%s, method=%s", uc.ID, uc.Status, uc.Title, uc.Category, uc.ValidationMethod))
 	}
 
+	exemptNote := "exempt statuses: archived, deprecated"
+	if exemptCount > 0 {
+		exemptNote = fmt.Sprintf("%d exempt: archived/deprecated", exemptCount)
+	}
+
 	if len(brokenList) > 0 || len(unboundList) > 0 {
 		if len(brokenList) > 0 {
-			_, _ = fmt.Fprintf(errOut, "❌ TPM Definition of Done FAILED: %d of %d test case chain(s) are incomplete or missing root objects:\n", len(brokenList), checkedCount)
+			_, _ = fmt.Fprintf(errOut, "❌ TPM Definition of Done FAILED: %d of %d test case chain(s) are incomplete or missing root objects (%s):\n", len(brokenList), checkedCount, exemptNote)
 			for _, b := range brokenList {
 				_, _ = fmt.Fprintf(errOut, "   - %s\n", b)
 			}
@@ -471,7 +521,7 @@ func (s *DashboardState) ValidateTPMDefinitionOfDone(out, errOut ioWriter) error
 		return fmt.Errorf("traceability DoD check failed: %d broken lineage chains, %d unbound test criteria", len(brokenList), len(unboundList))
 	}
 
-	_, _ = fmt.Fprintf(out, "✓ TPM Definition of Done SATISFIED: All %d test case chains have intact, unbroken lineage to root objects and 0 unbound test criteria!\n", checkedCount)
+	_, _ = fmt.Fprintf(out, "✓ TPM Definition of Done SATISFIED: All %d test case chains have intact, unbroken lineage to root objects and 0 unbound test criteria (%s)!\n", checkedCount, exemptNote)
 	return nil
 }
 
@@ -542,8 +592,9 @@ func NewDashboardCmd() *cobra.Command {
 				env, err := eng.GetOrRecoverPayload(ctx, proc.Storage())
 				if err == nil && env != nil && env.Payload != nil {
 					// In ephemeral CLI execution (non-watch), if the projection is stale, recovering,
-					// or empty, do not exit with an empty skeleton; fall back to synchronous storage load.
-					if watchInterval <= 0 && (env.Stale || env.Recovering || len(env.Payload.TestCases) == 0) {
+					// empty, or older than recent test_case/criteria/WAL storage writes, fall back
+					// to synchronous storage load so newly created originated test_cases are never omitted.
+					if watchInterval <= 0 && (env.Stale || env.Recovering || len(env.Payload.TestCases) == 0 || isLiteProjectionStale(projectRoot, env.MaterializedAt)) {
 						loaded = false
 					} else {
 						state.mu.Lock()
@@ -725,7 +776,7 @@ func (s *DashboardState) scanFromStorageLocked(
 		if statusFilter != "" && !strings.EqualFold(status, statusFilter) {
 			continue
 		}
-		if !showAll && (status == objects.ObjectStatusArchived) {
+		if !showAll && isExemptTestCaseStatus(status) {
 			continue
 		}
 
@@ -822,7 +873,7 @@ func (s *DashboardState) scanFromStorageLocked(
 			if !strings.EqualFold(cat, "test") && !strings.EqualFold(vMethod, "automated_test") {
 				continue
 			}
-			if !showAll && (status == objects.ObjectStatusArchived) {
+			if !showAll && isExemptTestCaseStatus(status) {
 				continue
 			}
 
