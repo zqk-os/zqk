@@ -345,7 +345,7 @@ func TestNewCriteria_BliFlagLinksCriteriaToBacklogItem(t *testing.T) {
 		objects.FieldKeyID:          bliID,
 		objects.FieldKeyTitle:       "Target BLI For Criteria Linking",
 		objects.FieldKeyDescription: "Substantive backlog item description for testing criteria --bli link.",
-		objects.FieldKeyStatus:      objects.ObjectStatusExploring,
+		objects.FieldKeyStatus:      objects.ObjectStatusConceptual,
 	}
 	if err := sp.Create(context.Background(), secCtx, seedBLI); err != nil {
 		t.Fatalf("seed backlog_item: %v", err)
