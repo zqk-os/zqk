@@ -663,6 +663,14 @@ func runSnapshotInit(projectRoot, projectName, snapshotPath string, merge, wipe,
 		return err
 	}
 
+	// Always ensure .gitignore contains canonical ignore patterns
+	gitignorePath := filepath.Join(projectRoot, ".gitignore")
+	if err := updateGitignore(gitignorePath); err != nil {
+		logging.Fluent(logger).Warn("Failed to update .gitignore").
+			WithError(err).
+			Log()
+	}
+
 	progress.Step(2, 7, "Extracting bootstrap specs, lifecycles, and documentation...")
 
 	// Extract bootstrap files (snapshot init also needs bootstrap files for validation)

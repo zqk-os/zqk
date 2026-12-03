@@ -920,6 +920,11 @@ func TestUpdateGitignore(t *testing.T) {
 	if !strings.Contains(content, ".zqk/agent-runtime/*") {
 		t.Errorf("expected .zqk/agent-runtime/* in fresh .gitignore, got:\n%s", content)
 	}
+	for _, wantPat := range []string{".zqk/keystore/", ".zqk/mcp/logs/", ".zqk/daemon_crash.log"} {
+		if !strings.Contains(content, wantPat) {
+			t.Errorf("expected %s in fresh .gitignore, got:\n%s", wantPat, content)
+		}
+	}
 
 	// Case 2: Partial .gitignore (e.g. only .zqk/cache/)
 	partialDir := t.TempDir()

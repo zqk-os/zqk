@@ -48,8 +48,35 @@ We commit to the following response SLAs based on CVSS severity classifications:
 - Software Bill of Materials (SBOM): SPDX-formatted SBOM artifacts are generated in CI and releases via `.github/workflows/sbom.yml`.
 - Automated Dependency Review: Dependabot checks for dependency security updates weekly via `.github/dependabot.yml`.
 
+## Rotating the QA Auditor Signing Key (`.zqk/keystore/auditor.priv`)
+
+`zqk system truth-sentinel` mints an ECDSA P-256 signing key at `.zqk/keystore/auditor.priv` on first run. This file is **local-only** and must never be committed to git (enforced by `.gitignore`, the built-in pre-commit keystore leak guard, and `zqk system check`).
+
+If `.zqk/keystore/auditor.priv` was ever accidentally committed or exposed:
+
+1. **Untrack and ignore the keystore immediately:**
+   ```sh
+   git rm --cached -r .zqk/keystore
+   # Ensure `.zqk/keystore/` is present in .gitignore, then commit the removal
+   git commit -m "chore(security): untrack .zqk/keystore"
+   ```
+2. **Purge the leaked key from git history** (if already pushed or shared) using `git filter-repo --path .zqk/keystore --invert-paths` (or BFG Repo-Cleaner) and force-push all affected refs.
+3. **Delete the compromised local key material and regenerate:**
+   ```sh
+   rm -f .zqk/keystore/auditor.priv .zqk/keystore/auditor.pub
+   zqk system truth-sentinel --once --id <ANY-OBJECT-ID>
+   ```
+   `NewAuditorSigner` automatically generates a fresh ECDSA P-256 keypair at `.zqk/keystore/auditor.priv` with `0600` permissions when the file is absent.
+4. **Re-register the new public key in CAS (`KEY-AUDITOR-001`):**
+   Update the `KEY-AUDITOR-001` object in CAS with the new public key hex and re-sign any active QA attestations or tray entries that relied on the compromised key.
+5. **Verify the workspace is clean:**
+   ```sh
+   zqk system check --tier 1
+   ```
+
 ## Related docs
 
 - `README.md` — Security basics (alpha)
 - `docs/onboarding/COMMUNITY_FIRST_RUN.md` — first-run seating without degraded theater
+- `docs/architecture/KEYSTORE_SECURITY_AND_FALLBACK_SPECIFICATION.md` — keystore fallback & CAS provenance specification
 - `docs/architecture/OPEN_CORE_PROPRIETARY_SPLIT.md` — open-core boundary

@@ -449,12 +449,34 @@ if [ -d "$REPO_ROOT/.zqk/process/test_cases" ] || [ -f "$REPO_ROOT/.zqk/state/te
 fi
 
 # 4. Secret & Credential Leak Scanning Gate
+# 4a. Unconditional Keystore Private Key Leak Guard (always active, even without scripts/scan-secrets.sh)
+STAGED_KEYSTORE_FILES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(^\.zqk/keystore/|(^|/)auditor\.priv$)' || true)
+if [ -n "$STAGED_KEYSTORE_FILES" ]; then
+	echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+	echo "❌ [ZQK PRE-COMMIT] FAIL-CLOSED KEYSTORE PRIVATE KEY LEAK VIOLATION" >&2
+	echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+	echo "Refusing to commit private keystore / QA auditor signing key material:" >&2
+	echo "$STAGED_KEYSTORE_FILES" | sed 's/^/  - /' >&2
+	echo "" >&2
+	echo "Private signing keys (.zqk/keystore/auditor.priv) must NEVER be committed to git." >&2
+	echo "" >&2
+	echo "Remediation:" >&2
+	echo "  1. Unstage the key file(s) immediately:" >&2
+	echo "     git reset HEAD .zqk/keystore/" >&2
+	echo "  2. Ensure '.zqk/keystore/' is listed in .gitignore." >&2
+	echo "  3. If this key was ever committed or pushed, rotate it immediately" >&2
+	echo "     (see SECURITY.md: 'Rotating the QA Auditor Signing Key')." >&2
+	echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+	exit 1
+fi
 if [ -f "$REPO_ROOT/scripts/scan-secrets.sh" ]; then
 	echo "🔒 [ZQK PRE-COMMIT] Scanning repository for credentials and secrets..."
 	if ! /bin/sh "$REPO_ROOT/scripts/scan-secrets.sh" "$REPO_ROOT"; then
 		echo "❌ [ZQK PRE-COMMIT] Potential secrets detected! Commit aborted."
 		exit 1
 	fi
+else
+	echo "ℹ️  [ZQK PRE-COMMIT] [info] Optional scripts/scan-secrets.sh not present; built-in keystore leak guard active."
 fi
 
 export PATH="/usr/local/go/bin:/opt/homebrew/bin:$HOME/go/bin:$GOPATH/bin:$PATH"
