@@ -84,6 +84,16 @@ func readCachedLivePath(f FileStorageReadFacade, ctx context.Context, secCtx *pk
 	isCASFile := len(hash) == 64 && !f.IsStreamCurrentPath(f.GetProjectRoot(), filePath) && !f.IsObjectDraftPlanePath(f.GetProjectRoot(), filePath)
 
 	if isCASFile {
+		// Verify cached CAS hash against the refreshed on-disk CAS index so out-of-process
+		// updates/promotes/deletes are never masked by stale objectidcache or parse-cache entries.
+		if cas, err := f.GetContentAddressableStorage(kind); err == nil && cas != nil {
+			cas.RefreshIfStale()
+			if idx := cas.GetIndex(); idx != nil {
+				if idxHash, idxErr := idx.GetHash(id); idxErr != nil || idxHash != hash {
+					return nil, nil
+				}
+			}
+		}
 		if cachedRaw, ok := f.GetParseCacheEntry(hash); ok {
 			obj := f.MaterializeCasYAMLMapAfterLoad(f.GetProjectRoot(), kind, id, cachedRaw)
 			return finalizeLoadedObject(f, secCtx, kind, id, obj)

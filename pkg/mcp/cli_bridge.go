@@ -771,11 +771,8 @@ func executeCLICommandWithContextForServer(ctx context.Context, args map[string]
 			}
 		}
 
-		// Filter output to remove logging pollution
-		output := filterCommandOutput(stdout.String())
-
-		// Parse filtered output as JSON
-		result := parseCommandOutput(output, stderr)
+		// Parse filtered output (handles explicit non-JSON --format like table/yaml cleanly)
+		result := parseCommandOutputForArgs(cmdArgs, stdout.String(), stderr, execErr)
 
 		// Build final result with metadata
 		result = buildCommandResult(result, commandPath, cmdArgs, stdout, stderr, execErr)
