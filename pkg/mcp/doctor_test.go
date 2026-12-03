@@ -1,0 +1,262 @@
+package mcp_test
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/mcp"
+	"github.com/zqk-os/zqk/pkg/nodesovereignty"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
+)
+
+func writeFakeMCPServerScript(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake MCP server test runs on unix")
+	}
+	scriptPath := filepath.Join(dir, name)
+	require.NoError(t, fileutil.MkdirAll(dir, paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(scriptPath, []byte(body), 0o755))
+	return scriptPath
+}
+
+func writeClaudeMCPJSON(t *testing.T, projectRoot, cmdPath, pinnedRoot string, args []string, serverType string) string {
+	t.Helper()
+	cfgPath := filepath.Join(projectRoot, ".mcp.json")
+	doc := map[string]any{
+		"mcpServers": map[string]any{
+			brand.ExecutableName(): map[string]any{
+				"type":    serverType,
+				"command": cmdPath,
+				"args":    args,
+				"env": map[string]any{
+					zqkenv.ProjectRoot().Name(): pinnedRoot,
+				},
+			},
+		},
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteStandardFile(cfgPath, b))
+	return cfgPath
+}
+
+func TestRunDoctor_ValidConfigAndPipelinedProbes(t *testing.T) {
+	projectRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	// Fake MCP server that consumes 3 pipelined JSON-RPC lines and replies to id=1 and id=2.
+	script := `#!/bin/sh
+read line1
+read line2
+read line3
+printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"test-mcp","version":"0.9.0"},"capabilities":{"tools":{}}}}\n'
+printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"tool_a"},{"name":"tool_b"}]}}\n'
+`
+	fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+	writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+	rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot:  projectRoot,
+		HomeDir:      fakeHome,
+		Host:         nodesovereignty.HostClaudeCode,
+		Probes:       3,
+		ProbesSet:    true,
+		ProbeTimeout: 5 * time.Second,
+	})
+	require.NoError(t, err)
+	assert.True(t, rep.OK, "expected doctor to pass: %+v", rep)
+	assert.Equal(t, nodesovereignty.HostClaudeCode, rep.Host)
+	assert.Len(t, rep.Probes, 3)
+	for i, p := range rep.Probes {
+		assert.Equal(t, i+1, p.ProbeIndex)
+		assert.True(t, p.OK, "probe %d failed: %s", p.ProbeIndex, p.Error)
+		assert.Equal(t, 2, p.ToolCount)
+		assert.Equal(t, "test-mcp", p.ServerName)
+	}
+}
+
+func TestRunDoctor_FailsClosedOnProbeDropAndPollution(t *testing.T) {
+	t.Run("drops_before_tools_list", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+		script := `#!/bin/sh
+read line1
+printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{"name":"drop-mcp","version":"0.1.0"}}}\n'
+exit 0
+`
+		fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+		writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot:  projectRoot,
+			HomeDir:      fakeHome,
+			Host:         nodesovereignty.HostClaudeCode,
+			Probes:       2,
+			ProbesSet:    true,
+			ProbeTimeout: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		assert.False(t, rep.OK)
+		require.Len(t, rep.Probes, 2)
+		assert.False(t, rep.Probes[0].OK)
+		assert.Contains(t, rep.Probes[0].Error, "closed stdio")
+	})
+
+	t.Run("non_json_stdout_pollution", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+		script := `#!/bin/sh
+echo "DEBUG banner breaking stdio"
+`
+		fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+		writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot:  projectRoot,
+			HomeDir:      fakeHome,
+			Host:         nodesovereignty.HostClaudeCode,
+			Probes:       1,
+			ProbesSet:    true,
+			ProbeTimeout: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		assert.False(t, rep.OK)
+		require.Len(t, rep.Probes, 1)
+		assert.False(t, rep.Probes[0].OK)
+		assert.Contains(t, rep.Probes[0].Error, "non-JSON stdout pollution")
+	})
+}
+
+func TestRunDoctor_ConfigShapeValidation(t *testing.T) {
+	projectRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	// Bad type, missing binary, wrong args, wrong project root
+	writeClaudeMCPJSON(t, projectRoot, "/nonexistent/bin/tool", "/other/project", []string{"mcp", "ide-adapter"}, "http")
+
+	rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot: projectRoot,
+		HomeDir:     fakeHome,
+		Host:        nodesovereignty.HostClaudeCode,
+		Probes:      0,
+		ProbesSet:   true,
+	})
+	require.NoError(t, err)
+	assert.False(t, rep.OK)
+
+	failedChecks := make(map[string]bool)
+	for _, c := range rep.Checks {
+		if c.Status == "fail" {
+			failedChecks[c.Name] = true
+		}
+	}
+	assert.True(t, failedChecks["config_type"])
+	assert.True(t, failedChecks["config_command"])
+	assert.True(t, failedChecks["config_args"])
+	assert.True(t, failedChecks["config_project_root_env"])
+}
+
+func TestRunDoctor_CrossRootPinAudit(t *testing.T) {
+	projectRoot := t.TempDir()
+	otherRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), "#!/bin/sh\n")
+	writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+	// Plant a foreign pin in project .cursor/mcp.json
+	cursorCfg := filepath.Join(projectRoot, ".cursor", "mcp.json")
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(cursorCfg)))
+	require.NoError(t, fileutil.WriteStandardFile(cursorCfg, []byte(`{"mcpServers":{"zqk":{"env":{"ZQK_PROJECT_ROOT":"`+otherRoot+`"}}}}`)))
+
+	// Plant an unrelated global ~/.cursor/mcp.json pinning otherRoot
+	globalCursor := filepath.Join(fakeHome, ".cursor", "mcp.json")
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(globalCursor)))
+	require.NoError(t, fileutil.WriteStandardFile(globalCursor, []byte(`{"mcpServers":{"zqk":{"env":{"ZQK_PROJECT_ROOT":"`+otherRoot+`"}}}}`)))
+
+	rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot: projectRoot,
+		HomeDir:     fakeHome,
+		Host:        nodesovereignty.HostClaudeCode,
+		Probes:      0,
+		ProbesSet:   true,
+	})
+	require.NoError(t, err)
+	assert.False(t, rep.OK, "foreign pin inside project workspace must fail doctor")
+	require.Len(t, rep.CrossRootAudit.ForeignProjectPins, 1)
+	assert.Equal(t, cursorCfg, rep.CrossRootAudit.ForeignProjectPins[0].Path)
+	require.NotEmpty(t, rep.CrossRootAudit.HostGlobalPins)
+}
+
+func TestRunDoctor_SideEffectsGuard(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh-based side-effects test runs on unix")
+	}
+
+	t.Run("clean_command_passes", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+
+		globalClaude := filepath.Join(fakeHome, ".claude.json")
+		require.NoError(t, fileutil.WriteStandardFile(globalClaude, []byte(`{"mcpServers":{}}`)))
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot:   projectRoot,
+			HomeDir:       fakeHome,
+			SideEffects:   true,
+			SideEffectCmd: []string{"sh", "-c", "true"},
+		})
+		require.NoError(t, err)
+		assert.True(t, rep.OK)
+		require.NotNil(t, rep.SideEffects)
+		assert.True(t, rep.SideEffects.OK)
+		assert.Empty(t, rep.SideEffects.Changes)
+	})
+
+	t.Run("mutating_command_fails", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+
+		globalClaude := filepath.Join(fakeHome, ".claude.json")
+		require.NoError(t, fileutil.WriteStandardFile(globalClaude, []byte(`{"mcpServers":{}}`)))
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot:   projectRoot,
+			HomeDir:       fakeHome,
+			SideEffects:   true,
+			SideEffectCmd: []string{"sh", "-c", `echo '{"mutated":true}' > "` + globalClaude + `"`},
+		})
+		require.NoError(t, err)
+		assert.False(t, rep.OK)
+		require.NotNil(t, rep.SideEffects)
+		assert.False(t, rep.SideEffects.OK)
+		require.Len(t, rep.SideEffects.Changes, 1)
+		assert.Equal(t, "modified", rep.SideEffects.Changes[0].ChangeType)
+		assert.Equal(t, filepath.Clean(globalClaude), rep.SideEffects.Changes[0].Path)
+	})
+}

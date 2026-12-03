@@ -15,7 +15,7 @@ func TestNewMCPCmd_wiresEnsureSuperviseDaemonProxy(t *testing.T) {
 	for _, c := range cmd.Commands() {
 		names[c.Name()] = true
 	}
-	for _, want := range []string{"ensure", "supervise", "daemon", "ide-adapter", "cursor-adapter", "proxy", "serve", "install", "list-tools"} {
+	for _, want := range []string{"ensure", "supervise", "daemon", "ide-adapter", "cursor-adapter", "proxy", "serve", "install", "list-tools", "doctor"} {
 		if !names[want] {
 			t.Fatalf("missing subcommand %q in %v", want, names)
 		}

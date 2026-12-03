@@ -45,3 +45,5 @@ subcommands:
     spec_ref: mcp/ensure_command.yaml
   - name: supervise
     spec_ref: mcp/supervise_command.yaml
+  - name: doctor
+    spec_ref: mcp/doctor_command.yaml

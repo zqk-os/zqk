@@ -33,10 +33,9 @@ func (a *AiderAdapter) GlobalConfigs(homeDir string) map[string]string {
 }
 
 func (a *AiderAdapter) SearchDirs(homeDir, goos, appData string) []string {
-	if homeDir == "" {
-		return nil
-	}
-	return []string{homeDir}
+	// Never return homeDir here: ~/.aider.conf.yml is declared via GlobalConfigs,
+	// and returning homeDir would cause FindConfigs to walk all of $HOME (#1339).
+	return nil
 }
 
 func (a *AiderAdapter) KnownFiles() map[string]string {

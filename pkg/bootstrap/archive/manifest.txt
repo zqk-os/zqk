@@ -234,6 +234,7 @@
 ./cli_specs/matrix/verify_command.yaml
 ./cli_specs/matrix_command.yaml
 ./cli_specs/mcp/
+./cli_specs/mcp/doctor_command.yaml
 ./cli_specs/mcp/ensure_command.yaml
 ./cli_specs/mcp/ide_adapter_command.yaml
 ./cli_specs/mcp/supervise_command.yaml

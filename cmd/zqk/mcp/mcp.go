@@ -86,6 +86,7 @@ func NewMCPCmd() *cobra.Command {
 	mcpCmd.AddCommand(NewDaemonCmd())
 	mcpCmd.AddCommand(NewEnsureCmd())
 	mcpCmd.AddCommand(NewSuperviseCmd())
+	mcpCmd.AddCommand(NewDoctorCmd())
 
 	return mcpCmd
 }
