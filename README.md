@@ -22,6 +22,8 @@ No `GITHUB_TOKEN` required. Three steps from install to smoke:
 ```sh
 # 1) Install (public binary → go install → source; never needs a token)
 curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
+# Shorthand alias: curl -sSL https://zqk.dev/install.sh | sh
+# Project-local install into ./bin/zqk: curl -sSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
 # From a clone with Go: ZQK_INSTALL_METHOD=source ./scripts/install.sh
 
 # 2) Init a greenfield kernel
