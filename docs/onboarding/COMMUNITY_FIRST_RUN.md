@@ -14,9 +14,15 @@ Buyer/procurement smoke with concrete commands: [../demos/SIXTY_SECOND_CAPABILIT
 
 ### One-liner (macOS & Linux)
 ```bash
-curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
+# Canonical installer (global ~/.local/bin/zqk):
+curl -sSL https://zqk.dev/install.sh | sh
+
+# Project-local install into ./bin/zqk (recommended for Claude Code / isolated repos):
+curl -sSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
+
 # Force unauthenticated (ignore logged-in gh): ZQK_INSTALL_UNAUTH=1 … | sh
 ```
+*(Mirror URL: `https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh`.)*
 
 ### Homebrew (macOS & Linux)
 ```bash
@@ -24,9 +30,19 @@ brew tap zqk-os/tap
 brew install zqk
 ```
 
-### GitHub Release Binaries
-Pre-compiled release archives and OpenVEX attestations are available at:
+### GitHub Release Binaries & Checksum Verification
+Pre-compiled release archives and SHA256 checksums are available at:
 https://github.com/zqk-os/zqk/releases/latest
+
+Verify downloaded release archives using the published SHA256 checksums file:
+```bash
+shasum -a 256 -c zqk_<version>_checksums.txt --ignore-missing
+```
+*(Cosign signature verification requires the matching keyless OIDC certificate bundle when published with the release; SHA256 checksum verification works offline with no extra tooling.)*
+
+> **Note on `zqk grep` vs `zgrep`:** Always invoke `zqk grep` (or `./bin/zqk grep`) in scripts and agent prompts. On macOS, bare `zgrep` resolves to `/usr/bin/zgrep` (gzip-grep) unless your project `bin/` directory precedes `/usr/bin` on `PATH`.
+
+> **Note on `zqk new <kind>` vs `zqk object create` & Minted IDs:** Use `zqk new <kind> --title "..."` (adding `--cas` to materialize directly into CAS) for ergonomic authoring onto the draft plane; use `zqk object create|update|promote` when persisting or mutating structured YAML files directly. Newly minted IDs use timestamp-hash format (e.g. `VIS-1796277808060446000-22c1033a`, `BLI-1796277808060446000-9f41c0ab`); shorthand IDs like `BLI-001` in examples are illustrative placeholders.
 
 ### Build from Source
 ```bash

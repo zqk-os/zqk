@@ -81,8 +81,8 @@ When `zqk mcp install` runs, `AutoInstall` queries `findMCPConfigs` across platf
 | :--- | :--- | :--- | :--- | :--- |
 | **Cursor** | Workspace | `<projectRoot>/.cursor/mcp.json` | `stdio` | `${workspaceFolder}/bin/zqk-mcp-ide-adapter` |
 | **Cursor** | Global | `~/.cursor/mcp.json` | `stdio` | `${workspaceFolder}/bin/zqk-mcp-ide-adapter` |
-| **Claude Code** | Workspace | `<projectRoot>/.claude.json` | `stdio` | `zqk mcp serve` |
-| **Claude Code** | Global | `~/.claude.json` | `stdio` | `zqk mcp serve` |
+| **Claude Code** | Workspace | `<projectRoot>/.mcp.json` | `stdio` | `./bin/zqk mcp serve` |
+| **Claude Code** | Global (`--global` / `--all`) | `~/.claude.json` | `stdio` | `zqk mcp serve` |
 | **Windsurf** | Workspace | `<projectRoot>/.codeium/windsurf/mcp_config.json` | `stdio` | `zqk mcp serve` |
 | **Windsurf** | Global | `~/.codeium/windsurf/mcp_config.json` | `stdio` | `zqk mcp serve` |
 | **Cline** | Workspace | `<projectRoot>/.cline/mcp_settings.json` | `stdio` | `zqk mcp serve` |
@@ -114,12 +114,15 @@ zqk onboard --detect-only --format json
 Run the unified installer to configure MCP servers across all supported hosts:
 
 ```sh
-# Discover and install MCP configuration into active IDE
+# Install project-scoped MCP configs only (default; never modifies user-global configs)
 zqk mcp install
 
-# Explicitly install into all supported hosts (Cursor, Claude Code, Cline, Windsurf)
+# Explicitly install into user-global configs as well (--global or --all)
+zqk mcp install --global
 zqk mcp install --all
 ```
+
+> **Host Permission Rules (Claude Code):** Shell and file-write MCP tools (`zqk_execute_bash`, `zqk_write_file`, `zqk_write_code`, `zqk_server_shutdown`) are exposed by default. Configure `.claude/settings.json` with `permissions.ask` or `permissions.deny` for `mcp__zqk__zqk_execute_bash`, `mcp__zqk__zqk_write_file`, `mcp__zqk__zqk_write_code`, and `mcp__zqk__zqk_server_shutdown` (or narrow the allowlist in `.zqk/mcp/config.yaml`) to match your approval policy.
 
 **Console Output:**
 ```text

@@ -36,11 +36,38 @@ Run the automated MCP installer from your project root:
 zqk mcp install
 ```
 
-This automatically writes the proper configuration to `.cursor/mcp.json` or other detected IDE directories. Restart your IDE after installation for changes to take effect.
+This automatically writes project-scoped configuration files (`.mcp.json` for Claude Code, `.cursor/mcp.json` for Cursor, etc.) inside your project root without modifying user-global host configs. To also update user-global configs (such as `~/.claude.json` or Claude Desktop), pass `--global` or `--all`:
+
+```sh
+zqk mcp install --global
+```
+
+Restart your IDE/host after installation for changes to take effect.
 
 ### Manual Configuration
 
 If you prefer manual configuration, use the snippets below for your AI tool:
+
+#### Claude Code (Project-Scoped `.mcp.json`)
+
+Add this to `.mcp.json` in your project root (or run `zqk mcp install`, which writes it automatically):
+
+```json
+{
+  "mcpServers": {
+    "zqk": {
+      "type": "stdio",
+      "command": "./bin/zqk",
+      "args": ["mcp", "serve"],
+      "env": {
+        "ZQK_PROJECT_ROOT": "/absolute/path/to/your-project"
+      }
+    }
+  }
+}
+```
+
+> **Host Permission Hygiene:** By default ZQK exposes shell and file-mutation MCP tools (`zqk_execute_bash`, `zqk_write_file`, `zqk_write_code`, `zqk_server_shutdown`). In Claude Code, review `.claude/settings.json` and configure `permissions.ask` or `permissions.deny` for `mcp__zqk__zqk_execute_bash`, `mcp__zqk__zqk_write_file`, `mcp__zqk__zqk_write_code`, and `mcp__zqk__zqk_server_shutdown` (or restrict the exposed tool allowlist in `.zqk/mcp/config.yaml`) according to your trust level.
 
 #### Cursor
 
@@ -106,7 +133,7 @@ Then ask your AI agent a question in your IDE that requires project context, for
 - *"What are the active goals for this project?"*
 - *"Summarize our project context."*
 
-The agent will automatically invoke the `get_project_context` tool to read your policies and goals and respond accurately.
+The agent can invoke MCP tools such as `zqk_system_status`, `zqk_object_list`, and `zqk_workflow_whats_next` to read your policies, goals, and active plan accurately.
 
 ## 4. Discover, Execute & Mint Work
 
@@ -121,9 +148,9 @@ Claim and execute the next prioritized backlog item end-to-end with AST verifica
 ```sh
 zqk do
 ```
-Or target a specific backlog item:
+Or target a specific backlog item (replace `<BLI-ID>` with the minted timestamp-hash ID from `zqk object list backlog_item`, e.g. `BLI-1796277808060446000-22c1033a`):
 ```sh
-zqk do BLI-001
+zqk do <BLI-ID>
 ```
 
 ### Mint New Goals & Tasks (`zqk new <kind>`)
