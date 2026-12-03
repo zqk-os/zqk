@@ -12,10 +12,10 @@ var (
 	ErrUnsafeFlagPath = errfmt.Errorf("unsafe path: flag-like segment prohibited")
 )
 
-// ValidateSafePath verifies that no path segment begins with a leading '-' or '--'.
-// Path segments like '--help', '-rf', '--all', or '-p' indicate accidental option injection
-// or unparsed flags being treated as filesystem targets, which poses significant risk of
-// unintended directory creation and destructive shell argument injection.
+// ValidateSafePath verifies that a path does not begin with a flag-like prefix ('-')
+// and does not contain double-hyphen flag segments ('--...'). Intermediate directory
+// names starting with a single hyphen (such as macOS/Claude Code scratch paths like
+// /private/tmp/claude-501/-Users-alice/x.yaml) are permitted.
 func ValidateSafePath(path string) error {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -25,7 +25,7 @@ func ValidateSafePath(path string) error {
 	if strings.Contains(clean, "\x00") {
 		return errfmt.Errorf("%w: null byte prohibited", ErrUnsafeFlagPath)
 	}
-	if strings.HasPrefix(clean, "-") {
+	if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(clean, "-") {
 		return errfmt.Errorf("%w: path %q begins with flag-like prefix", ErrUnsafeFlagPath, path)
 	}
 
@@ -34,7 +34,7 @@ func ValidateSafePath(path string) error {
 		if part == "." || part == ".." || part == "" {
 			continue
 		}
-		if strings.HasPrefix(part, "-") {
+		if strings.HasPrefix(part, "--") {
 			return errfmt.Errorf("%w: path %q contains flag-like segment %q", ErrUnsafeFlagPath, path, part)
 		}
 	}

@@ -30,6 +30,11 @@ func TestValidateSafePath(t *testing.T) {
 			expectError: false,
 		},
 		{
+			name:        "absolute path with single-hyphen directory segment is permitted (#1311)",
+			path:        "/private/tmp/claude-501/-Users-alice-project/x.yaml",
+			expectError: false,
+		},
+		{
 			name:        "empty path is permitted",
 			path:        "",
 			expectError: false,

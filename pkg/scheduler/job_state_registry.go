@@ -1344,7 +1344,12 @@ func withFileLock(lockPath string, timeout time.Duration, fn func() error) error
 		_ = fl.Close()
 		return errfmt.Newf("lock with timeout").Wrap(err)
 	}
-	defer func() { _ = fl.Unlock() }()
+	defer func() {
+		// Remove lock file while still holding the exclusive flock so completed
+		// state updates do not leave stale lock files behind (#1316).
+		_ = fileutil.Remove(lockPath)
+		_ = fl.Unlock()
+	}()
 
 	return fn()
 }
