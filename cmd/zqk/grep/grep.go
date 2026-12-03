@@ -29,9 +29,9 @@ const (
 func NewGrepCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"In-process trigram and polyglot AST code search",
-		"Fast in-process pure-Go code search engine with trigram indexing, polyglot AST structural queries (Go, TypeScript/JS, Python, Rust), token-budgeted JSON output, and pilot ROI compliance scorecards.",
+		"In-process pure-Go code search engine with trigram indexing, polyglot AST structural queries (Go, TypeScript/JS, Python, Rust), token-budgeted compact and JSON output, and pilot ROI compliance scorecards.",
 		"",
-		"Executes sub-15ms code searches without external ripgrep/tgrep binaries.",
+		"Executes indexed trigram and polyglot AST code searches without external ripgrep/tgrep binaries.",
 		"Supports regular expression, literal text, trigram indexing, and polyglot AST symbol queries (functions, methods, structs, classes, interfaces, traits, enums).",
 	).
 		AddExample("Literal search", "%s grep 'MaterializedView'").
@@ -39,7 +39,8 @@ func NewGrepCmd() *cobra.Command {
 		AddExample("Regex search", "%s grep -e 'func.*Start\\('").
 		AddExample("Polyglot AST search for structs/classes", "%s grep --ast --kind struct").
 		AddExample("Polyglot AST search for methods on a receiver/class", "%s grep --ast --recv Engine").
-		AddExample("Token-budgeted JSON output for AI agents", "%s grep 'error' --max-tokens 2000 -f json").
+		AddExample("Compact token-budgeted output for AI agents", "%s grep 'error' --max-tokens 2000 -f compact").
+		AddExample("Token-budgeted JSON output for structured parsing", "%s grep 'error' --max-tokens 2000 -f json").
 		AddExample("Pilot ROI compliance & token savings scorecard", "%s grep --roi").
 		AddExample("Rebuild persistent index cache", "%s grep --reindex")
 
@@ -53,6 +54,10 @@ func NewGrepCmd() *cobra.Command {
 	})
 
 	helpBuilder.ApplyToCommand(cmd)
+	if fmtFlag := cmd.Flags().Lookup("format"); fmtFlag != nil {
+		fmtFlag.Usage = "Output format: lines, compact, json, yaml"
+	}
+	cmd.Flags().Bool("compact", false, "Shorthand for --format compact (file-grouped output without JSON envelope)")
 	cmd.Flags().Bool("vendor", false, "Include vendor directories in search")
 	cmd.Flags().Bool("roi", false, "Display zgrep compliance ratio and estimated token savings ROI scorecard")
 	cmd.Flags().Float64("min-compliance", 0, "With --roi, fail closed if zgrep compliance ratio is below this percentage (0-100)")
@@ -80,8 +85,12 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	includeHidden := flags.Bool(cmd, "hidden")
 	pathFlag := flags.String(cmd, "path")
 	format := flags.String(cmd, "format")
+	compact := flags.Bool(cmd, "compact")
 	if err := flags.Err(); err != nil {
 		return search.SearchOptions{}, false, "", err
+	}
+	if compact && (strings.TrimSpace(format) == "" || strings.EqualFold(strings.TrimSpace(format), "lines")) {
+		format = "compact"
 	}
 
 	var fileExts []string
@@ -105,7 +114,8 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	}
 
 	effectiveMaxTokens := maxTokens
-	if effectiveMaxTokens <= 0 && (strings.EqualFold(format, "json") || strings.EqualFold(format, "jsonl")) {
+	normalizedFormat := strings.ToLower(strings.TrimSpace(format))
+	if effectiveMaxTokens <= 0 && (normalizedFormat == "compact" || normalizedFormat == "json" || normalizedFormat == "jsonl") {
 		effectiveMaxTokens = search.DefaultMaxTokens
 	}
 
@@ -124,6 +134,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 		ContextLines:    contextLines,
 		IncludeHidden:   includeHidden,
 		UseIndex:        useIndex,
+		OutputFormat:    normalizedFormat,
 	}
 
 	return opts, reindex, format, nil
@@ -270,7 +281,9 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 	engine := search.NewEngine(engineRoot)
 
 	if benchMode {
-		report, benchErr := engine.RunSelfBench(cmd.Context(), opts)
+		benchOpts := opts
+		benchOpts.OutputFormat = ""
+		report, benchErr := engine.RunSelfBench(cmd.Context(), benchOpts)
 		if benchErr != nil {
 			return benchErr
 		}
@@ -294,6 +307,10 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 
 func renderGrepResult(out io.Writer, format string, result *search.SearchResult) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "compact":
+		_, err := io.WriteString(out, search.FormatCompact(result))
+		return err
+
 	case "json":
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
