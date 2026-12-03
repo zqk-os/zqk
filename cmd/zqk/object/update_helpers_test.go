@@ -333,7 +333,7 @@ func TestGuardManualStatusUpdate_refusesWithoutOverride(t *testing.T) {
 	cmd.Flags().Bool("override", false, "")
 	cmd.Flags().Bool("force", false, "")
 	cmd.Flags().String("reason-code", "", "")
-	err := guardManualStatusUpdate(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualStatusUpdate(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		objects.FieldKeyStatus: objects.ObjectStatusComplete,
 	})
 	if err == nil {
@@ -352,7 +352,7 @@ func TestGuardManualStatusUpdate_autoStatusAllowed(t *testing.T) {
 	if err := cmd.Flags().Set("auto-status", "true"); err != nil {
 		t.Fatal(err)
 	}
-	err := guardManualStatusUpdate(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualStatusUpdate(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		objects.FieldKeyStatus: objects.ObjectStatusComplete,
 	})
 	if err != nil {
@@ -363,7 +363,7 @@ func TestGuardManualStatusUpdate_autoStatusAllowed(t *testing.T) {
 func TestGuardManualStatusUpdate_nonStatusPasses(t *testing.T) {
 	t.Parallel()
 	cmd := &cobra.Command{}
-	err := guardManualStatusUpdate(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualStatusUpdate(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		objects.FieldKeyTitle: "ok",
 	})
 	if err != nil {
@@ -376,7 +376,7 @@ func TestGuardManualRefFieldUpdates_refusesWithoutOverride(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("override", false, "")
 	cmd.Flags().String("reason-code", "", "")
-	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		objects.FieldKeyPriorityPlanRef: "PRI-1",
 	})
 	if err == nil {
@@ -392,7 +392,7 @@ func TestGuardManualRefFieldUpdates_refusesWithoutReasonCode(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("override", true, "")
 	cmd.Flags().String("reason-code", "", "")
-	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		"requirement_refs": []any{"REQ-1"},
 	})
 	if err == nil {
@@ -408,7 +408,7 @@ func TestGuardManualRefFieldUpdates_overrideWithReasonCodePasses(t *testing.T) {
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("override", true, "")
 	cmd.Flags().String("reason-code", "human audited emergency override", "")
-	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		"requirement_refs": []any{"REQ-1"},
 	})
 	if err != nil {
@@ -419,7 +419,7 @@ func TestGuardManualRefFieldUpdates_overrideWithReasonCodePasses(t *testing.T) {
 func TestGuardManualRefFieldUpdates_nonRefFieldsPass(t *testing.T) {
 	t.Parallel()
 	cmd := &cobra.Command{}
-	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		objects.FieldKeyTitle:       "Updated title",
 		objects.FieldKeyDescription: "Updated description",
 	})
@@ -432,7 +432,7 @@ func TestGuardManualRefFieldUpdates_addRefFlagAllowed(t *testing.T) {
 	t.Parallel()
 	cmd := &cobra.Command{}
 	cmd.Flags().StringArray("add-ref", []string{"requirement_refs=REQ-1"}, "")
-	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualRefFieldUpdates(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		"requirement_refs": []any{"REQ-1"},
 	})
 	if err != nil {
@@ -445,7 +445,7 @@ func TestGuardManualSystemProvenanceFields_refusesProvenanceFieldsWithoutOverrid
 	provenanceFields := []string{"created_at", "created_by", "updated_at", "updated_by", "cas_address", "hash"}
 	for _, field := range provenanceFields {
 		cmd := &cobra.Command{}
-		err := guardManualSystemProvenanceFields(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+		err := guardManualSystemProvenanceFields(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 			field: "manual-override-value",
 		})
 		if err == nil {
@@ -462,7 +462,7 @@ func TestGuardManualSystemProvenanceFields_overrideRequiresReasonCode(t *testing
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("override", true, "")
 	cmd.Flags().String("reason-code", "", "")
-	err := guardManualSystemProvenanceFields(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualSystemProvenanceFields(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		"created_at": "2026-01-01T00:00:00Z",
 	})
 	if err == nil {
@@ -478,10 +478,109 @@ func TestGuardManualSystemProvenanceFields_overrideWithReasonCodePasses(t *testi
 	cmd := &cobra.Command{}
 	cmd.Flags().Bool("override", true, "")
 	cmd.Flags().String("reason-code", "emergency audit data recovery", "")
-	err := guardManualSystemProvenanceFields(cmd, nil, "BLI-1", objects.KindBacklogItem, map[string]any{
+	err := guardManualSystemProvenanceFields(cmd, nil, "BLI-1", objects.KindBacklogItem, nil, map[string]any{
 		"created_at": "2026-01-01T00:00:00Z",
 	})
 	if err != nil {
 		t.Fatalf("expected override with reason-code to pass, got %v", err)
+	}
+}
+
+func TestGuardRoundTrip_UnchangedStatusRefsAndProvenanceAllowed(t *testing.T) {
+	t.Parallel()
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("auto-status", false, "")
+	cmd.Flags().Bool("override", false, "")
+	cmd.Flags().Bool("force", false, "")
+	cmd.Flags().String("reason-code", "", "")
+
+	current := map[string]any{
+		objects.FieldKeyID:       "PRI-ROUNDTRIP-001",
+		objects.FieldKeyKind:     objects.KindPriorityPlan,
+		objects.FieldKeyTitle:    "Original Plan Title",
+		objects.FieldKeyStatus:   objects.ObjectStatusActive,
+		objects.FieldKeyGoalRefs: []any{"GOAL-001"},
+		"workstream_refs":        []string{"WS-001"},
+		"created_at":             "2026-11-01T15:25:57Z",
+		"created_by":             "ACC-SYSTEM",
+		"updated_at":             "2026-11-01T15:25:57Z",
+		"updated_by":             "ACC-SYSTEM",
+	}
+
+	// Full YAML round-trip with edited title, unchanged status, unchanged goal_refs ([]string vs []any),
+	// empty milestone_refs: [] when current omitted milestone_refs, and unchanged provenance fields.
+	updates := map[string]any{
+		objects.FieldKeyID:       "PRI-ROUNDTRIP-001",
+		objects.FieldKeyKind:     objects.KindPriorityPlan,
+		objects.FieldKeyTitle:    "Updated Plan Title",
+		objects.FieldKeyStatus:   " active ",
+		objects.FieldKeyGoalRefs: []string{"GOAL-001"},
+		"workstream_refs":        []any{"WS-001"},
+		"milestone_refs":         []any{},
+		"created_at":             "2026-11-01T15:25:57Z",
+		"created_by":             "ACC-SYSTEM",
+		"updated_at":             "2026-11-01T15:25:57Z",
+		"updated_by":             "ACC-SYSTEM",
+	}
+
+	if err := guardManualStatusUpdate(cmd, nil, "PRI-ROUNDTRIP-001", objects.KindPriorityPlan, current, updates); err != nil {
+		t.Fatalf("unchanged status should pass round-trip guard: %v", err)
+	}
+	if _, exists := updates[objects.FieldKeyStatus]; exists {
+		t.Fatal("unchanged status should be stripped from updates map")
+	}
+
+	if err := guardManualRefFieldUpdates(cmd, nil, "PRI-ROUNDTRIP-001", objects.KindPriorityPlan, current, updates); err != nil {
+		t.Fatalf("unchanged ref fields (including nil vs empty slice) should pass round-trip guard: %v", err)
+	}
+	for _, refKey := range []string{objects.FieldKeyGoalRefs, "workstream_refs", "milestone_refs"} {
+		if _, exists := updates[refKey]; exists {
+			t.Fatalf("unchanged ref field %q should be stripped from updates map", refKey)
+		}
+	}
+
+	if err := guardManualSystemProvenanceFields(cmd, nil, "PRI-ROUNDTRIP-001", objects.KindPriorityPlan, current, updates); err != nil {
+		t.Fatalf("unchanged provenance fields should pass round-trip guard: %v", err)
+	}
+	for _, provKey := range []string{"created_at", "created_by", "updated_at", "updated_by"} {
+		if _, exists := updates[provKey]; exists {
+			t.Fatalf("unchanged provenance field %q should be stripped from updates map", provKey)
+		}
+	}
+}
+
+func TestGuardRoundTrip_ChangedStatusAndRefsStillRejectedWithoutOverride(t *testing.T) {
+	t.Parallel()
+	cmd := &cobra.Command{}
+	cmd.Flags().Bool("auto-status", false, "")
+	cmd.Flags().Bool("override", false, "")
+	cmd.Flags().Bool("force", false, "")
+	cmd.Flags().String("reason-code", "", "")
+
+	current := map[string]any{
+		objects.FieldKeyStatus:   objects.ObjectStatusActive,
+		objects.FieldKeyGoalRefs: []any{"GOAL-001"},
+	}
+
+	// Changing status must still be rejected without --override
+	err := guardManualStatusUpdate(cmd, nil, "PRI-ROUNDTRIP-001", objects.KindPriorityPlan, current, map[string]any{
+		objects.FieldKeyStatus: objects.ObjectStatusComplete,
+	})
+	if err == nil {
+		t.Fatal("expected changed status to be rejected without --override")
+	}
+	if !strings.Contains(err.Error(), "partial patches or unchanged fields") {
+		t.Fatalf("expected helpful --file hint in status error, got: %v", err)
+	}
+
+	// Changing goal_refs must still be rejected without --override
+	err = guardManualRefFieldUpdates(cmd, nil, "PRI-ROUNDTRIP-001", objects.KindPriorityPlan, current, map[string]any{
+		objects.FieldKeyGoalRefs: []any{"GOAL-001", "GOAL-002"},
+	})
+	if err == nil {
+		t.Fatal("expected changed goal_refs to be rejected without --override")
+	}
+	if !strings.Contains(err.Error(), "AGENT POISON PILL") || !strings.Contains(err.Error(), "partial patches or unchanged fields") {
+		t.Fatalf("expected helpful --file hint in ref error, got: %v", err)
 	}
 }

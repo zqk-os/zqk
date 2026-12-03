@@ -61,7 +61,7 @@ type whatsNextOut struct {
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
 type whatsNextGuidingStep struct {
 	Event       string `json:"event"`
-	PolicyID    string `json:"policy_id"`
+	PolicyID    string `json:"policy_id,omitempty"`
 	GuidingStep string `json:"guiding_step"`
 	CommandHint string `json:"command_hint,omitempty"`
 	Hydrated    bool   `json:"hydrated"`
@@ -121,6 +121,9 @@ func runWhatsNext(cmd *cobra.Command, args []string) error {
 		syncSweep := flags.Bool(cmd, "sync-sweep")
 		if err := flags.Err(); err != nil {
 			return err
+		}
+		if strings.TrimSpace(agentIDFlag) == emptyValue {
+			agentIDFlag = strings.TrimSpace(zqkenv.AgentID().Get())
 		}
 
 		projectRoot := proc.ProjectRoot()
@@ -369,10 +372,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
-	applyWhatsNextAmbienceAndSeat(&out, &amb, projectRoot, agentIDFlag)
-
-	compileWhatsNextDrive(&out, ctx, nil, strings.TrimSpace(personaFlag), personaIDs)
-	out.AgentInstruction = whatsnext.ApplyFillToInstruction(out.AgentInstruction, out.FillItem)
+	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
 
 	cvsID := strings.TrimSpace(cvsFlag)
 	if skipMeasure {
@@ -592,10 +592,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	}
 	whatsnext.EnrichKernelAmbienceWithWorkflows(ctx, sp, &amb, planID, ambientPlanIDs)
 	whatsnext.EnrichKernelAmbienceWithStaleTasks(ctx, sp, &amb, time.Now().UTC())
-	applyWhatsNextAmbienceAndSeat(&out, &amb, projectRoot, agentIDFlag)
-
-	compileWhatsNextDrive(&out, ctx, sp, strings.TrimSpace(personaFlag), personaIDs)
-	out.AgentInstruction = whatsnext.ApplyFillToInstruction(out.AgentInstruction, out.FillItem)
+	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
 
 	// Evaluate Strategic Readiness and Anticipatory Runway Watermark (delta_runway <= 1)
 	if snap, candidates, err := tpm.EvaluateAndReplenishRunway(ctx, sp, projectRoot); err == nil && snap != nil {
@@ -633,6 +630,12 @@ func renderWhatsNextOutput(cmd *cobra.Command, projectRoot string, out whatsNext
 	default:
 		return writeWhatsNextTable(cmd, out)
 	}
+}
+
+func finalizeWhatsNextAmbienceAndDrive(out *whatsNextOut, amb *whatsnext.KernelAmbience, ctx context.Context, sp workflowStorage, projectRoot, personaFlag, agentIDFlag string, personaIDs []string) {
+	applyWhatsNextAmbienceAndSeat(out, amb, projectRoot, agentIDFlag)
+	compileWhatsNextDrive(out, ctx, sp, strings.TrimSpace(personaFlag), personaIDs)
+	out.AgentInstruction = whatsnext.ApplyFillToInstruction(out.AgentInstruction, out.FillItem)
 }
 
 func applyWhatsNextAmbienceAndSeat(out *whatsNextOut, amb *whatsnext.KernelAmbience, projectRoot, agentIDFlag string) {
@@ -1120,15 +1123,21 @@ func writeWhatsNextTable(cmd *cobra.Command, out whatsNextOut) error {
 	}
 	if out.GuidingStep != nil && out.GuidingStep.GuidingStep != "" {
 		b.WriteString("\nGuiding step (hunger):\n  ")
-		b.WriteString(out.GuidingStep.PolicyID)
-		b.WriteString(": ")
+		if out.GuidingStep.PolicyID != "" {
+			b.WriteString(out.GuidingStep.PolicyID)
+			b.WriteString(": ")
+		}
 		b.WriteString(out.GuidingStep.GuidingStep)
 		b.WriteString("\n")
 	}
 	if out.Correspondence != nil {
 		b.WriteString("\nCorrespondence (seat):\n")
 		if out.Correspondence.SkipReason != "" {
-			fmt.Fprintf(&b, "  skip: %s\n", out.Correspondence.SkipReason)
+			if out.Correspondence.SkipReason == "agent_id_required" {
+				fmt.Fprintf(&b, "  skip: %s (pass --agent-id claude-code or set %s)\n", out.Correspondence.SkipReason, zqkenv.AgentID().Name())
+			} else {
+				fmt.Fprintf(&b, "  skip: %s\n", out.Correspondence.SkipReason)
+			}
 		} else {
 			fmt.Fprintf(&b, "  agent_id=%s persona_id=%s hint=%s\n", out.Correspondence.AgentID, out.Correspondence.PersonaID, out.Correspondence.NextActionHint)
 			fmt.Fprintf(&b, "  inbox_unacked: %d  outbox_awaiting_peer_ack: %d  registered_callbacks: %d\n", len(out.Correspondence.InboxUnacked), len(out.Correspondence.OutboxAwaitingPeerAck), len(out.Correspondence.RegisteredCallbacks))
@@ -1208,11 +1217,16 @@ func compileWhatsNextDrive(out *whatsNextOut, ctx context.Context, sp workflowSt
 	if !res.Matched || res.Step == nil {
 		return
 	}
+	policyID := res.Step.PolicyID
 	hydrated := false
 	// Idle catalog text must not be replaced by a GROOM-AHEAD / process-admin
 	// policy body (those overlay as "column is empty").
-	if !interactionpolicy.SkipCASOverlay(event) && sp != nil && res.Step.PolicyID != "" {
-		if pol, err := sp.Read(ctx, sec, res.Step.PolicyID); err == nil && interactionpolicy.OverlayFromPolicy(res.Step, pol) {
+	// Also omit nonexistent Studio policy IDs in community kernels (#1315).
+	if sp != nil && policyID != "" {
+		pol, err := sp.Read(ctx, sec, policyID)
+		if err != nil || pol == nil {
+			policyID = ""
+		} else if !interactionpolicy.SkipCASOverlay(event) && interactionpolicy.OverlayFromPolicy(res.Step, pol) {
 			hydrated = true
 		}
 	}
@@ -1255,7 +1269,7 @@ func compileWhatsNextDrive(out *whatsNextOut, ctx context.Context, sp workflowSt
 	}
 	out.GuidingStep = &whatsNextGuidingStep{
 		Event:       res.Event,
-		PolicyID:    res.Step.PolicyID,
+		PolicyID:    policyID,
 		GuidingStep: drive,
 		CommandHint: hint,
 		Hydrated:    hydrated,

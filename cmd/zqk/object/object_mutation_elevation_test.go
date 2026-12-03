@@ -219,18 +219,18 @@ func TestObjectMutation_NegativeAdversarialStatusGuardrails(t *testing.T) {
 	cmd.Flags().Bool("auto-status", false, "")
 
 	// 1. No status update -> allowed
-	err := guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"title": "new"})
+	err := guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"title": "new"})
 	assert.NoError(t, err)
 
 	// 2. Direct status update without override -> rejected
-	err = guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"status": "completed"})
+	err = guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"status": "completed"})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "manual status updates are restricted")
 
 	// 3. Direct status update with auto-status -> allowed
 	err = cmd.Flags().Set("auto-status", "true")
 	require.NoError(t, err)
-	err = guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"status": "completed"})
+	err = guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"status": "completed"})
 	assert.NoError(t, err)
 
 	// Reset auto-status
@@ -240,7 +240,7 @@ func TestObjectMutation_NegativeAdversarialStatusGuardrails(t *testing.T) {
 	// 4. Override without reason-code -> rejected
 	err = cmd.Flags().Set("override", "true")
 	require.NoError(t, err)
-	err = guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"status": "completed"})
+	err = guardManualStatusUpdate(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"status": "completed"})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "--reason-code is required")
 }
@@ -257,18 +257,18 @@ func TestObjectMutation_NegativeAdversarialRefGuardrails(t *testing.T) {
 	cmd.Flags().StringArray("unset-field", nil, "")
 
 	// 1. No ref fields -> allowed
-	err := guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"title": "update"})
+	err := guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"title": "update"})
 	assert.NoError(t, err)
 
 	// 2. Direct ref update without override -> rejected with poison pill warning
-	err = guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"milestone_refs": []string{"MIL-1"}})
+	err = guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"milestone_refs": []string{"MIL-1"}})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "AGENT POISON PILL")
 
 	// 3. Direct ref update with override but missing reason-code -> rejected
 	err = cmd.Flags().Set("override", "true")
 	require.NoError(t, err)
-	err = guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"milestone_refs": []string{"MIL-1"}})
+	err = guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"milestone_refs": []string{"MIL-1"}})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "--reason-code is required")
 
@@ -277,7 +277,7 @@ func TestObjectMutation_NegativeAdversarialRefGuardrails(t *testing.T) {
 	require.NoError(t, err)
 	err = cmd.Flags().Set("add-ref", "milestone_refs=MIL-1")
 	require.NoError(t, err)
-	err = guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"milestone_refs": []string{"MIL-1"}})
+	err = guardManualRefFieldUpdates(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"milestone_refs": []string{"MIL-1"}})
 	assert.NoError(t, err)
 }
 
@@ -290,18 +290,18 @@ func TestObjectMutation_NegativeAdversarialProvenanceGuardrails(t *testing.T) {
 	cmd.Flags().String("reason-code", "", "")
 
 	// 1. No provenance fields -> allowed
-	err := guardManualSystemProvenanceFields(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"title": "safe"})
+	err := guardManualSystemProvenanceFields(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"title": "safe"})
 	assert.NoError(t, err)
 
 	// 2. Manual created_by without override -> rejected
-	err = guardManualSystemProvenanceFields(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"created_by": "hacker"})
+	err = guardManualSystemProvenanceFields(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"created_by": "hacker"})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "system provenance field(s)")
 
 	// 3. With override but missing reason-code -> rejected
 	err = cmd.Flags().Set("override", "true")
 	require.NoError(t, err)
-	err = guardManualSystemProvenanceFields(cmd, nil, "BLI-001", objects.KindBacklogItem, map[string]any{"created_at": "fake-time"})
+	err = guardManualSystemProvenanceFields(cmd, nil, "BLI-001", objects.KindBacklogItem, nil, map[string]any{"created_at": "fake-time"})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "--reason-code is required")
 }

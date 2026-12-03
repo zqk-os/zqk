@@ -134,13 +134,13 @@ func runUpdateAll(cmd *cobra.Command, args []string) error {
 			if !useBulkInvalidation {
 				opCtx = pkgctx.WithCacheUpdate(opCtx, objID, objKind, "")
 			}
-			if err := guardManualStatusUpdate(cmd, proc, objID, objKind, objUpdates); err != nil {
+			if err := guardManualStatusUpdate(cmd, proc, objID, objKind, obj, objUpdates); err != nil {
 				return err
 			}
-			if err := guardManualRefFieldUpdates(cmd, proc, objID, objKind, objUpdates); err != nil {
+			if err := guardManualRefFieldUpdates(cmd, proc, objID, objKind, obj, objUpdates); err != nil {
 				return err
 			}
-			if err := guardManualSystemProvenanceFields(cmd, proc, objID, objKind, objUpdates); err != nil {
+			if err := guardManualSystemProvenanceFields(cmd, proc, objID, objKind, obj, objUpdates); err != nil {
 				return err
 			}
 			var glassErr error

@@ -1,6 +1,7 @@
 package newcmd
 
 import (
+	"context"
 	"fmt"
 	"github.com/zqk-os/zqk/pkg/quick"
 	"path/filepath"
@@ -249,6 +250,9 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 	applyRelationalFlags(cmd, kind, objData)
+	if err := validateMintObjectQuality(cmd.Context(), kind, objData, wantCAS || wantPromote); err != nil {
+		return err
+	}
 	if err := object.RunCreateWithData(cmd, kind, objData); err != nil {
 		return err
 	}
@@ -272,6 +276,37 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 	emitJITGuidanceTip(cmd, kind)
 
 	return handleMintPromote(cmd, projectRoot, id, kind)
+}
+
+// validateMintObjectQuality runs the same Tier 2 universal quality invariants at
+// mint time that storage.Update enforces at mutation time (#1310), preventing
+// `zqk new <kind>` from minting objects that immediately fail on `object ref add`
+// or `object update` (e.g. description shorter than 10 characters, placeholder title).
+// On draft-plane mints (strictCAS == false), omitted criteria descriptions remain
+// allowed so draft scaffolds without -d can still be fleshed out before promotion.
+func validateMintObjectQuality(ctx context.Context, kind string, objData map[string]any, strictCAS bool) error {
+	if objData == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	handler := validation.NewUniversalQualityValidationHandler()
+	valErrs := handler.Validate(ctx, objData, nil)
+	if len(valErrs) == 0 {
+		return nil
+	}
+	var blocking []string
+	for _, ve := range valErrs {
+		if !strictCAS && ve.Rule == "criteria_description_required" {
+			continue
+		}
+		blocking = append(blocking, fmt.Sprintf("%s: %s", ve.Field, ve.Message))
+	}
+	if len(blocking) == 0 {
+		return nil
+	}
+	return errfmt.Errorf("validation errors block mint (%s): %s", kind, strings.Join(blocking, "; "))
 }
 
 // applyCriteriaDefaultCategory sets category on criteria drafts: an explicit

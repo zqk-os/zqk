@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -586,11 +587,128 @@ func formatUpdateAllResults(kind string, successCount int, errorCount int, error
 	return buf.Bytes()
 }
 
+// statusValuesEqual compares a current status value and an incoming update value
+// after string trimming so full-object YAML round-trips with unchanged status are no-ops.
+func statusValuesEqual(cur, upd any) bool {
+	curStr, curOK := cur.(string)
+	updStr, updOK := upd.(string)
+	if !curOK || !updOK {
+		return false
+	}
+	return strings.TrimSpace(curStr) == strings.TrimSpace(updStr)
+}
+
+// normalizeRefFieldValue normalizes a *_ref or *_refs value into a slice of trimmed
+// strings. Nil, empty string, and empty slices all normalize to an empty slice so
+// `milestone_refs: []` in YAML matches an omitted or nil field in storage.
+func normalizeRefFieldValue(v any) ([]string, bool) {
+	if v == nil {
+		return nil, true
+	}
+	switch val := v.(type) {
+	case string:
+		s := strings.TrimSpace(val)
+		if s == emptyValue {
+			return nil, true
+		}
+		return []string{s}, true
+	case []string:
+		if len(val) == 0 {
+			return nil, true
+		}
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			out = append(out, strings.TrimSpace(item))
+		}
+		return out, true
+	case []any:
+		if len(val) == 0 {
+			return nil, true
+		}
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			s, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, strings.TrimSpace(s))
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+// refFieldValuesEqual returns true when cur and upd represent the exact same
+// reference field value (normalizing nil/empty slices and []any vs []string).
+func refFieldValuesEqual(cur, upd any) bool {
+	if storage.IsFieldUnset(upd) {
+		return false
+	}
+	curNorm, curOK := normalizeRefFieldValue(cur)
+	updNorm, updOK := normalizeRefFieldValue(upd)
+	if !curOK || !updOK {
+		return false
+	}
+	if len(curNorm) != len(updNorm) {
+		return false
+	}
+	for i := range curNorm {
+		if curNorm[i] != updNorm[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// provenanceFieldValuesEqual returns true when cur and upd represent the same
+// system-managed provenance value (handling time.Time vs RFC3339 strings from YAML).
+func provenanceFieldValuesEqual(cur, upd any) bool {
+	if cur == nil && upd == nil {
+		return true
+	}
+	if cur == nil || upd == nil || storage.IsFieldUnset(upd) {
+		return false
+	}
+	toString := func(v any) (string, *time.Time) {
+		switch tv := v.(type) {
+		case time.Time:
+			u := tv.UTC()
+			return u.Format(time.RFC3339Nano), &u
+		case string:
+			s := strings.TrimSpace(tv)
+			if parsed, err := time.Parse(time.RFC3339Nano, s); err == nil {
+				u := parsed.UTC()
+				return s, &u
+			}
+			if parsed, err := time.Parse(time.RFC3339, s); err == nil {
+				u := parsed.UTC()
+				return s, &u
+			}
+			return s, nil
+		default:
+			return strings.TrimSpace(fmt.Sprint(v)), nil
+		}
+	}
+	curStr, curTime := toString(cur)
+	updStr, updTime := toString(upd)
+	if curTime != nil && updTime != nil {
+		return curTime.Equal(*updTime)
+	}
+	return curStr == updStr
+}
+
 // guardManualStatusUpdate refuses --field status= unless promote/demote/park or an
 // audited override. Multi-ID and --all must use this same door as single-ID update.
-func guardManualStatusUpdate(cmd *cobra.Command, proc *cli.Processor, id, objKind string, updates map[string]any) error {
+// When current is provided and updates["status"] is unchanged, the no-op field is
+// stripped so full-object YAML round-trips succeed (#1335).
+func guardManualStatusUpdate(cmd *cobra.Command, proc *cli.Processor, id, objKind string, current, updates map[string]any) error {
 	statusVal, hasStatus := updates[objects.FieldKeyStatus]
 	if !hasStatus {
+		return nil
+	}
+	if current != nil && statusValuesEqual(current[objects.FieldKeyStatus], statusVal) {
+		delete(updates, objects.FieldKeyStatus)
 		return nil
 	}
 	force, _ := cmd.Flags().GetBool("force")
@@ -617,17 +735,23 @@ func refuseManualStatusUnlessOverride(cmd *cobra.Command, proc *cli.Processor, i
 	}
 	if !override {
 		exe := brand.ExecutableName()
-		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status updates are restricted to preserve lifecycle integrity. Use '%s object promote|demote|park <id>' to move through the lifecycle state machine. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
+		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status updates are restricted to preserve lifecycle integrity. --file accepts partial patches or unchanged fields, while changing 'status' must use '%s object promote|demote|park <id>' to move through the lifecycle state machine. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
 	}
 	return enforceOverrideFrictionFromFlags(cmd, proc, id, objKind, "")
 }
 
 // guardManualRefFieldUpdates refuses direct mutation of *_ref and *_refs fields via --field,
 // requiring first-class 'object ref add/remove' commands or audited break-glass --override.
-func guardManualRefFieldUpdates(cmd *cobra.Command, proc *cli.Processor, id, objKind string, updates map[string]any) error {
+// When current is provided and a reference field's value is unchanged, it is stripped from
+// updates so full-object YAML round-trips succeed (#1335).
+func guardManualRefFieldUpdates(cmd *cobra.Command, proc *cli.Processor, id, objKind string, current, updates map[string]any) error {
 	var refFields []string
 	for k := range updates {
 		if strings.HasSuffix(k, "_ref") || strings.HasSuffix(k, "_refs") {
+			if current != nil && refFieldValuesEqual(current[k], updates[k]) {
+				delete(updates, k)
+				continue
+			}
 			refFields = append(refFields, k)
 		}
 	}
@@ -671,6 +795,7 @@ func guardManualRefFieldUpdates(cmd *cobra.Command, proc *cli.Processor, id, obj
 	if len(violatingFields) == 0 {
 		return nil
 	}
+	sort.Strings(violatingFields)
 
 	override := false
 	if cmd != nil && cmd.Flags() != nil && cmd.Flags().Lookup("override") != nil {
@@ -678,18 +803,23 @@ func guardManualRefFieldUpdates(cmd *cobra.Command, proc *cli.Processor, id, obj
 	}
 	if !override {
 		exe := brand.ExecutableName()
-		return cli.Guard(cmd).Require(false, fmt.Sprintf("⚡️ AGENT POISON PILL: Direct mutation of reference field(s) %v is prohibited to preserve graph integrity. Use '%s object ref add <id> <target_id>' or '%s object ref remove <id> <target_id>' instead. Human override requires --override --reason-code=<reason>.", violatingFields, exe, exe)).Return()
+		return cli.Guard(cmd).Require(false, fmt.Sprintf("⚡️ AGENT POISON PILL: Direct mutation of reference field(s) %v is prohibited to preserve graph integrity. --file accepts partial patches or unchanged fields, while mutating reference fields must use '%s object ref add <id> <target_id>' or '%s object ref remove <id> <target_id>' instead. Human override requires --override --reason-code=<reason>.", violatingFields, exe, exe)).Return()
 	}
 	return enforceOverrideFrictionFromFlags(cmd, proc, id, objKind, "--reason-code is required when using --override on reference fields")
 }
 
 // guardManualSystemProvenanceFields refuses direct manual modification of system-managed provenance
 // fields (created_at, created_by, updated_at, updated_by, cas_address, hash) unless override or break-glass is armed.
-func guardManualSystemProvenanceFields(cmd *cobra.Command, proc *cli.Processor, id, objKind string, updates map[string]any) error {
+// When current is provided and a provenance field is unchanged, it is stripped so full-object YAML round-trips succeed (#1335).
+func guardManualSystemProvenanceFields(cmd *cobra.Command, proc *cli.Processor, id, objKind string, current, updates map[string]any) error {
 	provenanceFields := []string{"created_at", "created_by", "updated_at", "updated_by", "cas_address", "hash"}
 	var violating []string
 	for _, f := range provenanceFields {
-		if _, has := updates[f]; has {
+		if val, has := updates[f]; has {
+			if current != nil && provenanceFieldValuesEqual(current[f], val) {
+				delete(updates, f)
+				continue
+			}
 			violating = append(violating, f)
 		}
 	}
