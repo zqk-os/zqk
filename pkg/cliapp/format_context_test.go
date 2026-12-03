@@ -288,3 +288,79 @@ func TestGetFormatFromNestedCommand(t *testing.T) {
 		t.Fatalf("Execute: %v", err)
 	}
 }
+
+// TestExplicitFormatNeverOverriddenByContextProfile verifies that explicit --format ALWAYS
+// wins on both cliCtx.Format (used by proc.Format()) and GetFormat(cmd), regardless of --context.
+func TestExplicitFormatNeverOverriddenByContextProfile(t *testing.T) {
+	tests := []struct {
+		name           string
+		contextProfile string
+		formatFlag     string
+		wantFormat     OutputFormat
+	}{
+		{
+			name:           "explicit json with mcp context",
+			contextProfile: "mcp",
+			formatFlag:     "json",
+			wantFormat:     FormatJSON,
+		},
+		{
+			name:           "explicit json with human context",
+			contextProfile: "human",
+			formatFlag:     "json",
+			wantFormat:     FormatJSON,
+		},
+		{
+			name:           "explicit json with ai-agent context",
+			contextProfile: "ai-agent",
+			formatFlag:     "json",
+			wantFormat:     FormatJSON,
+		},
+		{
+			name:           "mcp context without explicit format defaults to json",
+			contextProfile: "mcp",
+			formatFlag:     "",
+			wantFormat:     FormatJSON,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := pkgcli.NewCommandBuilder("zqk").Build()
+			root.PersistentFlags().String("context", "", "Context profile")
+			root.PersistentFlags().StringP("format", "f", "", "Output format")
+
+			child := pkgcli.NewCommandBuilder("list").Build()
+			AddCommonFlags(child)
+			root.AddCommand(child)
+
+			if tt.contextProfile != emptyValue {
+				if err := root.PersistentFlags().Set("context", tt.contextProfile); err != nil {
+					t.Fatalf("set context: %v", err)
+				}
+			}
+			if tt.formatFlag != emptyValue {
+				if err := root.PersistentFlags().Set("format", tt.formatFlag); err != nil {
+					t.Fatalf("set format: %v", err)
+				}
+			}
+
+			initCtx := pkgctx.NewCliInitializationContext(ResolveProjectRoot, ".")
+			cliCtx, err := GetContextFromCommand(child, initCtx)
+			if err != nil {
+				t.Fatalf("GetContextFromCommand: %v", err)
+			}
+			SetContext(child, cliCtx)
+
+			if cliCtx.Format != tt.wantFormat {
+				t.Errorf("cliCtx.Format = %q, want %q", cliCtx.Format, tt.wantFormat)
+			}
+			if cliCtx.Context.Format != string(tt.wantFormat) {
+				t.Errorf("cliCtx.Context.Format = %q, want %q", cliCtx.Context.Format, tt.wantFormat)
+			}
+			if got := GetFormat(child); got != tt.wantFormat {
+				t.Errorf("GetFormat = %q, want %q", got, tt.wantFormat)
+			}
+		})
+	}
+}

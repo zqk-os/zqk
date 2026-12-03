@@ -169,14 +169,18 @@ func ContextForProjectAndProfile(projectRoot, profile string) *Context {
 	return ContextForProjectRoot(projectRoot).WithProfile(profile)
 }
 
-// ContextFromInner wraps a loaded *context.Context (e.g. from ContextManager.LoadContext) with
-// the default table output format. Returns nil if inner is nil.
+// ContextFromInner wraps a loaded *context.Context (e.g. from ContextManager.LoadContext),
+// preserving inner.Format when set and defaulting to table format when empty. Returns nil if inner is nil.
 func ContextFromInner(inner *context.Context) *Context {
 	if inner == nil {
 		return nil
 	}
+	format := OutputFormat(inner.Format)
+	if format == emptyValue {
+		format = FormatTable
+	}
 	return &Context{
 		Context: inner,
-		Format:  FormatTable,
+		Format:  format,
 	}
 }

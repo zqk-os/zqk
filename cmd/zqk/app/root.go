@@ -853,6 +853,32 @@ func rootPreRunInitFileLogging(cmd *cobra.Command, projectRoot string, isHelpCom
 	}
 }
 
+// applyFallbackFormatAndProfile preserves explicit --format and machine-readable --context (e.g. mcp)
+// when full context loading falls back to a minimal context.
+func applyFallbackFormatAndProfile(cmd *cobra.Command, inner *cli.Context) {
+	if cmd == nil || inner == nil || inner.Context == nil {
+		return
+	}
+	if ctxFlag := cli.GetFlagFromChain(cmd, "context"); ctxFlag != nil {
+		if profile := ctxFlag.Value.String(); profile != EmptyValue {
+			inner.Profile = profile
+			if profile == profileMCP {
+				inner.Context.Format = string(cli.FormatJSON)
+				inner.Format = cli.FormatJSON
+			} else if profile == profileAIAgent {
+				inner.Context.Format = string(cli.FormatJSONL)
+				inner.Format = cli.FormatJSONL
+			}
+		}
+	}
+	if cli.FormatFlagExplicitlySet(cmd) {
+		if explicitFmt := cli.GetFormat(cmd); explicitFmt != EmptyValue {
+			inner.Context.Format = string(explicitFmt)
+			inner.Format = explicitFmt
+		}
+	}
+}
+
 // rootPersistentPreRunE is extracted from init to keep cyclomatic complexity in bounds (gocyclo).
 //
 //nolint:gocyclo
@@ -992,11 +1018,14 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	// Load context and apply to command (initCtx always provides valid project root)
 	ctx, err := cli.GetContextFromCommand(cmd, initCtx)
 	if err != nil {
-		// Don't fail on context errors - create minimal context with defaults
+		// Don't fail on context errors - create minimal context with defaults,
+		// preserving explicit --format and machine-readable --context (e.g. mcp).
 		manager := cli.NewContextManager()
 		minimalCtx, err := manager.LoadContext(initCtx)
 		if err == nil && minimalCtx != nil {
-			cli.SetContext(cmd, cli.ContextFromInner(minimalCtx))
+			wrapped := cli.ContextFromInner(minimalCtx)
+			applyFallbackFormatAndProfile(cmd, wrapped)
+			cli.SetContext(cmd, wrapped)
 		}
 		return nil
 	}

@@ -2,6 +2,7 @@ package ux
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sync"
 	"time"
@@ -108,6 +109,19 @@ func ClearSpinner() {
 			_, _ = os.Stdout.WriteString("\r\033[K")
 		}
 	}
+}
+
+// ClearLineIfInteractive writes a carriage return and ANSI clear-to-EOL escape to w
+// only when interactive terminal rendering is active (not suppressed) and w is a TTY file.
+func ClearLineIfInteractive(w io.Writer) {
+	if !IsInteractive() {
+		return
+	}
+	f, ok := w.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) { // #nosec G115 - file descriptor check
+		return
+	}
+	_, _ = io.WriteString(w, "\r\033[K")
 }
 
 // StopSpinner stops the terminal spinner, indicating success or failure,
