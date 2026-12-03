@@ -102,7 +102,7 @@ func runLiteInit(cmd *cobra.Command, projectRoot string, force, withMCP, withHoo
 	mcpWired := false
 	if withMCP {
 		logger := logging.GetLoggerFromProfile(systemProfileHuman)
-		if err := mcp.AutoInstall(projectRoot, logger); err != nil {
+		if err := mcp.AutoInstallProjectOnly(projectRoot, logger); err != nil {
 			return fmt.Errorf("failed wiring multi-host MCP configuration: %w", err)
 		}
 		mcpWired = true

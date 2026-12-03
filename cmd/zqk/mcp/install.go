@@ -12,7 +12,8 @@ import (
 
 func NewInstallCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewMcpSvcInstallCommandBuilder()
-	cmd.Flags().Bool("all", false, "Install MCP server configuration for all supported hosts (Cursor, Claude Code, Cline, Windsurf)")
+	cmd.Flags().Bool("all", false, "Install MCP server configuration for all supported hosts including user-global configs (Cursor, Claude Code, Claude Desktop, Cline, Windsurf)")
+	cmd.Flags().Bool("global", false, "Also write user-global host MCP configs (e.g. ~/.claude.json, Claude Desktop)")
 	cmd.RunE = runInstall
 	return cmd
 }
@@ -25,7 +26,15 @@ func runInstall(cmd *cobra.Command, _ []string) error {
 			return errfmt.Errorf("%s must be run inside a project (no project root detected)", paths.CLIUsage("mcp", "install"))
 		}
 
-		if err := mcp.AutoInstall(projectRoot, logger); err != nil {
+		installAll, _ := cmd.Flags().GetBool("all")
+		installGlobal, _ := cmd.Flags().GetBool("global")
+		var err error
+		if installAll || installGlobal {
+			err = mcp.AutoInstall(projectRoot, logger)
+		} else {
+			err = mcp.AutoInstallProjectOnly(projectRoot, logger)
+		}
+		if err != nil {
 			return err
 		}
 

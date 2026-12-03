@@ -20,7 +20,7 @@ func (c *ClaudeAdapter) WorkspaceConfig(projectRoot string) (string, string) {
 	if projectRoot == "" {
 		return "", ""
 	}
-	return "Claude Code (Workspace)", filepath.Join(projectRoot, ".claude.json")
+	return "Claude Code (Workspace)", filepath.Join(projectRoot, ".mcp.json")
 }
 
 func (c *ClaudeAdapter) GlobalConfigs(homeDir string) map[string]string {
@@ -49,6 +49,7 @@ func (c *ClaudeAdapter) SearchDirs(homeDir, goos, appData string) []string {
 func (c *ClaudeAdapter) KnownFiles() map[string]string {
 	return map[string]string{
 		"claude_desktop_config.json": "Claude Desktop",
+		".mcp.json":                  "Claude Code",
 		".claude.json":               "Claude Code",
 	}
 }
