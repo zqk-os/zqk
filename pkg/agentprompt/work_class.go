@@ -3,6 +3,8 @@ package agentprompt
 import (
 	"regexp"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // WorkClass selects cognition + exec-root policy for an ATK.
@@ -159,4 +161,144 @@ func (c WorkClass) PromptCapabilities() []string {
 		return []string{string(WorkClassCoding)}
 	}
 	return []string{string(c)}
+}
+
+// ClassifyPersonaWorkClass derives a WorkClass override from a persona reference
+// and optional loaded persona object. It returns an explicit WorkClass when
+// declared on personaObj["work_class"], WorkClassReadOnly for read-only personas
+// (e.g. QA auditor, reviewer, security linter, TPM, or personas declaring
+// read-only tools/capabilities), or empty WorkClass when the persona does not
+// constrain work class.
+func ClassifyPersonaWorkClass(personaRef string, personaObj map[string]any) WorkClass {
+	if personaObj != nil {
+		if rawWC, ok := personaObj["work_class"].(string); ok {
+			if parsed := ParseWorkClass(rawWC); parsed != "" {
+				return parsed
+			}
+		}
+	}
+	if IsPersonaReadOnly(personaRef, personaObj) {
+		return WorkClassReadOnly
+	}
+	return emptyWorkClass
+}
+
+// IsPersonaReadOnly reports whether a persona reference or loaded persona object
+// represents a read-only / non-mutating persona (such as QA auditor, reviewer,
+// security linter, TPM, or any persona declaring read-only work_class/tools/capabilities).
+//
+// Resolution order:
+//  1. Explicit personaObj fields: `work_class`, `read_only`, `tools`,
+//     `disallowedTools`/`disallowed_tools`, and `capabilities`.
+//  2. Role / ID / Title / personaRef token classification: explicit coding/mutating
+//     role tokens (engineer, craftsman, developer, implementer, coder, builder)
+//     return false; read-only role tokens (qa, auditor, audit, reviewer, linter,
+//     tpm, inspector, verifier, observer, explore, explorer, compressor, readonly,
+//     "read only", "program manager") return true.
+func IsPersonaReadOnly(personaRef string, personaObj map[string]any) bool {
+	if strings.TrimSpace(personaRef) == "" && len(personaObj) == 0 {
+		return false
+	}
+
+	if personaObj != nil {
+		if rawWC, ok := personaObj["work_class"].(string); ok {
+			if parsed := ParseWorkClass(rawWC); parsed != "" {
+				return parsed.IsReadOnly()
+			}
+		}
+		if ro, ok := personaObj["read_only"].(bool); ok {
+			return ro
+		}
+		if rawTools, exists := personaObj["tools"]; exists {
+			if tools := parseToolField(rawTools); len(tools) > 0 {
+				return !HasMutatingTools(tools)
+			}
+		}
+		for _, key := range []string{"disallowedTools", "disallowed_tools"} {
+			if rawDisallowed, exists := personaObj[key]; exists {
+				if disallowed := parseToolField(rawDisallowed); len(disallowed) > 0 && hasBothEditAndWrite(disallowed) {
+					return true
+				}
+			}
+		}
+		if rawCaps, exists := personaObj["capabilities"]; exists {
+			if ro, decided := classifyPersonaCapabilities(rawCaps); decided {
+				return ro
+			}
+		}
+	}
+
+	candidates := []string{personaRef}
+	if personaObj != nil {
+		candidates = append(candidates,
+			objects.GetString(personaObj, objects.FieldKeyID),
+			objects.GetString(personaObj, objects.FieldKeyRole),
+			objects.GetString(personaObj, objects.FieldKeyTitle),
+		)
+	}
+
+	tokenGroups := make([][]string, 0, len(candidates))
+	for _, cand := range candidates {
+		tokens := splitNormalizedTokens(cand)
+		if len(tokens) == 0 {
+			continue
+		}
+		for _, tok := range tokens {
+			switch tok {
+			case "engineer", "craftsman", "developer", "implementer", "coder", "builder":
+				return false
+			}
+		}
+		tokenGroups = append(tokenGroups, tokens)
+	}
+
+	for _, tokens := range tokenGroups {
+		for i, tok := range tokens {
+			switch tok {
+			case "qa", "auditor", "audit", "reviewer", "linter", "tpm",
+				"inspector", "verifier", "observer", "explore", "explorer",
+				"compressor", "readonly":
+				return true
+			case "read":
+				if i+1 < len(tokens) && tokens[i+1] == "only" {
+					return true
+				}
+			case "program":
+				if i+1 < len(tokens) && tokens[i+1] == "manager" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func classifyPersonaCapabilities(raw any) (readOnly bool, decided bool) {
+	caps := parseToolField(raw)
+	if len(caps) == 0 {
+		return false, false
+	}
+	hasReadOnly := false
+	for _, c := range caps {
+		switch strings.ToLower(strings.TrimSpace(c)) {
+		case "coding", "code", "edit", "write", "implement", "implementation", "mutate", "mutation":
+			return false, true
+		case "read_only", "read-only", "readonly", "audit", "qa", "qa_audit", "verification", "verify", "review", "lint":
+			hasReadOnly = true
+		}
+	}
+	if hasReadOnly {
+		return true, true
+	}
+	return false, false
+}
+
+func splitNormalizedTokens(raw string) []string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if lower == "" {
+		return nil
+	}
+	return strings.FieldsFunc(lower, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	})
 }
