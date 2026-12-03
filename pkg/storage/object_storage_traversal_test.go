@@ -399,9 +399,7 @@ func TestFileObjectStorage_GetRelated_edgeRole(t *testing.T) {
 		objects.FieldKeyStatus:        objects.ObjectStatusAwaitingVerification,
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}
-	if err := fos.Create(ctx, secCtx, plan); err != nil {
-		t.Fatalf("create plan: %v", err)
-	}
+	storage.CreateCASVisible(t, fos, ctx, secCtx, plan, objects.ObjectStatusActive)
 	storage.CreateCASVisible(t, fos, ctx, secCtx, crit, objects.ObjectStatusInProgress)
 	item := map[string]any{
 		objects.FieldKeyID:              "BLI-EDGE-001",
