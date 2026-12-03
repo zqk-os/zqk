@@ -168,10 +168,13 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	}
 	var skillSection string
 	if skillEnforcement != nil {
-		if opts.InlineBodies {
-			skillSection = skillEnforcement.GeneratePromptSectionOpts(0)
-		} else {
-			skillSection = skillEnforcement.GeneratePromptSectionRefs()
+		skillEnforcement = skillEnforcement.FilterForWorkClass(opts.WorkClass)
+		if !opts.WorkClass.IsReadOnly() || len(skillEnforcement.RelevantSkills) > 0 {
+			if opts.InlineBodies {
+				skillSection = skillEnforcement.GeneratePromptSectionOpts(0)
+			} else {
+				skillSection = skillEnforcement.GeneratePromptSectionRefs()
+			}
 		}
 	}
 
@@ -296,7 +299,7 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 
 	var footerSb strings.Builder
 	footerSb.WriteString("## Standing mandates\n")
-	footerSb.WriteString(paths.RewriteCanonicalCLIInvocations("Resolve bodies with `zqk object get`. Do not copy them into the task object.\n"))
+	footerSb.WriteString(paths.RewriteCanonicalCLIInvocations("Resolve referenced policy, skill, and object bodies with `zqk object get <ID>`. Do not copy them into the task object.\n"))
 	tddID, tddTitle := ResolvePolicyByIntent(ctx, sp, secCtx, "testing", "Test-Driven Development", "TDD")
 	if opts.IncludeTDD && !opts.WorkClass.IsReadOnly() {
 		if tddID != "" {
@@ -329,7 +332,9 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	}
 
 	footerSb.WriteString("## Delegated Task\n")
-	footerSb.WriteString(fmt.Sprintf("- Process task: %s\n", opts.TaskTitle))
+	if title := strings.TrimSpace(opts.TaskTitle); title != "" && !strings.Contains(opts.TaskContext, title) {
+		footerSb.WriteString(fmt.Sprintf("- Process task: %s\n", title))
+	}
 	if opts.TaskContext != "" {
 		footerSb.WriteString("\n### Context\n")
 		footerSb.WriteString(opts.TaskContext)

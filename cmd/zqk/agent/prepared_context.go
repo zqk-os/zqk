@@ -63,17 +63,18 @@ func seatWorkerPromptTruncationFooter(label string, class agentprompt.WorkClass)
 
 // PreparedContextInput is the shared warm-start contract for agent cognition.
 type PreparedContextInput struct {
-	TaskID         string
-	Persona        string
-	SubagentType   string
-	Description    string
-	ProjectRoot    string
-	Depth          int
-	IncludeTDD     bool
-	Host           string
-	WorkClass      agentprompt.WorkClass
-	CompactContext bool
-	Supervision    *supervision.SupervisionEnvelope
+	TaskID           string
+	Persona          string
+	SubagentType     string
+	Description      string
+	DelegationPrompt string
+	ProjectRoot      string
+	Depth            int
+	IncludeTDD       bool
+	Host             string
+	WorkClass        agentprompt.WorkClass
+	CompactContext   bool
+	Supervision      *supervision.SupervisionEnvelope
 }
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
@@ -298,6 +299,12 @@ func resolvePreparedWorkClass(in PreparedContextInput, task map[string]any, titl
 			}
 		}
 	}
+	if dp := strings.TrimSpace(in.DelegationPrompt); dp != "" {
+		if classified := agentprompt.ClassifyWorkClass(dp); classified != agentprompt.WorkClassCoding {
+			return classified
+		}
+		return agentprompt.ClassifyWorkClass(dp, title, taskDesc, callerDesc)
+	}
 	return agentprompt.ClassifyWorkClass(title, taskDesc, callerDesc)
 }
 
@@ -305,7 +312,6 @@ func formatCompactTaskContext(task map[string]any, deps []map[string]any) string
 	if task == nil {
 		return ""
 	}
-	exe := brand.ExecutableName()
 	var sb strings.Builder
 	sb.WriteString(formatCompactObjectLine(task))
 	sb.WriteString("\n")
@@ -332,7 +338,7 @@ func formatCompactTaskContext(task map[string]any, deps []map[string]any) string
 	}
 	if len(deps) > 0 {
 		const maxDeps = 10
-		sb.WriteString(fmt.Sprintf("Linked objects (resolve full bodies with `%s object get <ID>`):\n", exe))
+		sb.WriteString("Linked objects:\n")
 		limit := len(deps)
 		if limit > maxDeps {
 			limit = maxDeps
