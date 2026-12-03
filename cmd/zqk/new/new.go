@@ -108,6 +108,11 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 	if kind == objects.KindCriteria {
 		cmd.Flags().String("category", "functional", "Criteria category (default: functional)")
 	}
+	if kind == objects.KindPolicy {
+		cmd.Flags().String("body", "", "Policy body content (defaults to --description/--content or --title)")
+		cmd.Flags().String("category", "code_quality", "Policy category (default: code_quality)")
+		cmd.Flags().String("policy-type", "standard", "Policy type (default: standard)")
+	}
 	if kind == objects.KindVision {
 		cmd.Flags().String("narrative", "", "Vision narrative statement (defaults to --description/--content or --title)")
 	}
@@ -213,6 +218,7 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 		objData[objects.FieldKeyDescription] = body
 	}
 	applyCriteriaDefaultCategory(cmd, kind, objData)
+	applyPolicyDefaults(cmd, kind, title, body, objData)
 	applyStrategicStatementDefaults(cmd, kind, title, body, objData)
 	// --req/--goal lineage refs are persisted by applyRelationalFlags, which
 	// honours per-kind forbidden fields (GH-946); here they only gate CAS crossing.
@@ -281,6 +287,42 @@ func applyCriteriaDefaultCategory(cmd *cobra.Command, kind string, objData map[s
 		}
 	}
 	objData[objects.FieldKeyCategory] = category
+}
+
+// applyPolicyDefaults ensures policy objects minted via `zqk new policy` always
+// carry required schema fields (body, category, policy_type) (#1310).
+func applyPolicyDefaults(cmd *cobra.Command, kind, title, body string, objData map[string]any) {
+	if kind != objects.KindPolicy || objData == nil {
+		return
+	}
+	policyBody := strings.TrimSpace(body)
+	if cmd != nil && cmd.Flags().Lookup("body") != nil {
+		if flagBody, _ := cmd.Flags().GetString("body"); strings.TrimSpace(flagBody) != emptyValue {
+			policyBody = strings.TrimSpace(flagBody)
+		}
+	}
+	if policyBody == emptyValue {
+		policyBody = strings.TrimSpace(title)
+	}
+	if policyBody != emptyValue {
+		objData["body"] = policyBody
+	}
+
+	category := "code_quality"
+	if cmd != nil && cmd.Flags().Lookup("category") != nil {
+		if flagCat, _ := cmd.Flags().GetString("category"); strings.TrimSpace(flagCat) != emptyValue {
+			category = strings.TrimSpace(flagCat)
+		}
+	}
+	objData[objects.FieldKeyCategory] = category
+
+	policyType := "standard"
+	if cmd != nil && cmd.Flags().Lookup("policy-type") != nil {
+		if flagType, _ := cmd.Flags().GetString("policy-type"); strings.TrimSpace(flagType) != emptyValue {
+			policyType = strings.TrimSpace(flagType)
+		}
+	}
+	objData["policy_type"] = policyType
 }
 
 // applyStrategicStatementDefaults ensures vision (narrative) and mission

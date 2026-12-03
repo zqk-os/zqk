@@ -90,9 +90,15 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 		}
 		name := d.Name()
 		if IsLockFileName(name) {
-			if strings.Contains(filepath.ToSlash(path), "/state/daemon_locks/") {
+			slashPath := filepath.ToSlash(path)
+			if strings.Contains(slashPath, "/state/daemon_locks/") {
 				return nil
 			}
+			// Scheduler job & state locks intentionally preserve durable POSIX flock inodes
+			// across runs (see TestJobLock_FlockDurabilityAndInodePreservation); only flag
+			// them when lock metadata proves a dead PID left them behind (#1316).
+			isDurableSchedulerFlock := strings.Contains(slashPath, "/scheduler/locks/") ||
+				strings.Contains(slashPath, "/scheduler/state/locks/")
 			if info, errStat := d.Info(); errStat == nil {
 				staleCutoff := lockCutoff
 				if name == ".cas_sweep.lock" {
@@ -115,6 +121,9 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 					lockTime = meta.CreatedAt
 				}
 				isAged := lockTime.Before(staleCutoff)
+				if isDurableSchedulerFlock && !isDeadProcess {
+					return nil
+				}
 
 				if isDeadProcess || isAged {
 					// Verify whether the lock is held by a live process before declaring it stale
