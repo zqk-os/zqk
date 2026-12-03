@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/adapters/ide"
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -148,6 +149,13 @@ func autoInstallScoped(projectRoot string, includeGlobal bool, logger logging.Lo
 	successCount := 0
 
 	for ideName, configPath := range configs {
+		if ide.IsForeignWorkspaceConfig(homeDir, projectRoot, configPath) {
+			logging.Fluent(logger).Warn("Skipped foreign project workspace MCP config").
+				IDE(ideName).
+				Path(configPath).
+				Log()
+			continue
+		}
 		if err := InstallToIDE(ideName, configPath, execPath, projectRoot, logger); err != nil {
 			logging.Fluent(logger).Warn("Failed to install MCP server").IDE(ideName).WithError(err).Log()
 		} else {
@@ -192,8 +200,6 @@ func InstallToIDE(ideName, configPath, execPath, projectRoot string, logger logg
 	}
 
 	serverName, entry := buildMCPServerConfig(ideName, configPath, execPath, projectRoot, config.MCPServers, logger)
-	config.MCPServers[serverName] = entry
-	rawConfig["mcpServers"] = config.MCPServers
 
 	// Fail-closed: prevent clobbering an existing seated host-global MCP pin
 	// without human opt-in or a recent intentional node_hop.
@@ -205,6 +211,25 @@ func InstallToIDE(ideName, configPath, execPath, projectRoot string, logger logg
 			Log()
 		return err
 	}
+
+	// Never overwrite an existing server entry that already pins a different project root (#1339).
+	if prev, exists := config.MCPServers[serverName]; exists {
+		if prevPin := extractServerConfigProjectPin(prev); prevPin != "" && !sameProjectRootPath(prevPin, projectRoot) {
+			allowGlobalOptIn := zqkenv.AllowGlobalMCPPinRewrite().Get() == "1" && nodesovereignty.IsGlobalMCPConfig(projectRoot, configPath)
+			if !allowGlobalOptIn {
+				logging.Fluent(logger).Warn("Skipped MCP server install: existing entry already pins a different project root").
+					IDE(ideName).
+					Path(configPath).
+					String("existing_pin", prevPin).
+					String("project_root", projectRoot).
+					Log()
+				return nil
+			}
+		}
+	}
+
+	config.MCPServers[serverName] = entry
+	rawConfig["mcpServers"] = config.MCPServers
 
 	// Write back
 	data, err := json.MarshalIndent(rawConfig, "", "  ")
@@ -362,4 +387,42 @@ func resolveMCPServerCommand(execPath, projectRoot string) string {
 		}
 	}
 	return absExec
+}
+
+// extractServerConfigProjectPin returns the pinned project root from an existing
+// MCP server entry (preferring env.ZQK_PROJECT_ROOT, falling back to cwd).
+func extractServerConfigProjectPin(entry mcpServerConfig) string {
+	projectRootKey := zqkenv.ProjectRoot().Name()
+	for k, v := range entry.Env {
+		if strings.EqualFold(k, projectRootKey) || strings.EqualFold(k, "ZQK_PROJECT_ROOT") {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	if cwd := strings.TrimSpace(entry.Cwd); cwd != "" {
+		return cwd
+	}
+	return ""
+}
+
+// sameProjectRootPath reports whether two project root paths refer to the same directory.
+func sameProjectRootPath(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return a == b
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	if resA, err := filepath.EvalSymlinks(absA); err == nil {
+		absA = resA
+	}
+	if resB, err := filepath.EvalSymlinks(absB); err == nil {
+		absB = resB
+	}
+	return filepath.Clean(absA) == filepath.Clean(absB)
 }

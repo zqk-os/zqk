@@ -101,12 +101,20 @@ func FindConfigs(homeDir, projectRoot string) map[string]string {
 	// 3. Search directories for known files
 	goos := runtime.GOOS
 	appData := zqkenv.OSAppData().Get()
+	cleanHome := filepath.Clean(homeDir)
 
 	var searchDirs []string
 	knownFiles := make(map[string]string)
 
 	for _, a := range allAdapters {
-		searchDirs = append(searchDirs, a.SearchDirs(homeDir, goos, appData)...)
+		for _, dir := range a.SearchDirs(homeDir, goos, appData) {
+			cleanDir := filepath.Clean(strings.TrimSpace(dir))
+			// Never walk $HOME itself or a filesystem root (#1339).
+			if cleanDir == "" || cleanDir == "." || cleanDir == cleanHome || cleanDir == filepath.Dir(cleanDir) {
+				continue
+			}
+			searchDirs = append(searchDirs, cleanDir)
+		}
 		for filename, label := range a.KnownFiles() {
 			knownFiles[filename] = label
 		}
@@ -121,6 +129,10 @@ func FindConfigs(homeDir, projectRoot string) map[string]string {
 	for _, match := range matches {
 		clean := filepath.Clean(match.Path)
 		if _, dup := already[clean]; dup {
+			continue
+		}
+		// Never include a workspace config belonging to a different project root (#1339).
+		if IsForeignWorkspaceConfig(homeDir, projectRoot, clean) {
 			continue
 		}
 		// Prevent overwriting IDE workspace config if discovered during walk
@@ -165,4 +177,80 @@ func IsWorkspaceConfig(ideName, projectRoot, configPath string) bool {
 	cleanRoot := filepath.Clean(projectRoot)
 	cleanPath := filepath.Clean(configPath)
 	return strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) || cleanPath == cleanRoot
+}
+
+// IsForeignWorkspaceConfig reports whether configPath is a project-workspace MCP configuration
+// that belongs to a different project root (not projectRoot and not an explicit host-global config).
+func IsForeignWorkspaceConfig(homeDir, projectRoot, configPath string) bool {
+	cleanPath := filepath.Clean(strings.TrimSpace(configPath))
+	if cleanPath == "" || cleanPath == "." {
+		return false
+	}
+	if projectRoot != "" {
+		cleanRoot := filepath.Clean(strings.TrimSpace(projectRoot))
+		if cleanPath == cleanRoot || strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) {
+			return false
+		}
+	}
+	cleanHome := ""
+	if strings.TrimSpace(homeDir) != "" {
+		cleanHome = filepath.Clean(strings.TrimSpace(homeDir))
+		for _, a := range All() {
+			for _, gPath := range a.GlobalConfigs(cleanHome) {
+				if filepath.Clean(gPath) == cleanPath {
+					return false
+				}
+			}
+		}
+	}
+
+	base := filepath.Base(cleanPath)
+	parentDir := filepath.Dir(cleanPath)
+	parentName := filepath.Base(parentDir)
+	grandparentDir := filepath.Clean(filepath.Dir(parentDir))
+
+	switch base {
+	case ".mcp.json":
+		return true
+	case ".claude.json":
+		return cleanHome == "" || filepath.Clean(parentDir) != cleanHome
+	case "mcp.json":
+		if parentName == ".cursor" || parentName == ".ide" || parentName == ".roo" {
+			return cleanHome == "" || grandparentDir != cleanHome
+		}
+	case "mcp_settings.json":
+		if parentName == ".cline" {
+			return true
+		}
+	case "mcp_config.json":
+		if parentName == "windsurf" && filepath.Base(grandparentDir) == ".codeium" {
+			greatGrandparent := filepath.Clean(filepath.Dir(grandparentDir))
+			return cleanHome == "" || greatGrandparent != cleanHome
+		}
+	}
+	return false
+}
+
+// AllGlobalConfigPaths returns all known explicit host-global config paths for homeDir.
+func AllGlobalConfigPaths(homeDir string) map[string]string {
+	out := make(map[string]string)
+	if strings.TrimSpace(homeDir) == "" {
+		return out
+	}
+	for _, a := range All() {
+		for label, p := range a.GlobalConfigs(homeDir) {
+			if label != "" && p != "" {
+				out[label] = filepath.Clean(p)
+			}
+		}
+	}
+	// Also include standard global Claude Desktop & IDE paths if present or well-known.
+	cleanHome := filepath.Clean(homeDir)
+	if _, ok := out["Claude Code (Global)"]; !ok {
+		out["Claude Code (Global)"] = filepath.Join(cleanHome, ".claude.json")
+	}
+	if _, ok := out["IDE (Global)"]; !ok {
+		out["IDE (Global)"] = filepath.Join(cleanHome, ".ide", "mcp.json")
+	}
+	return out
 }

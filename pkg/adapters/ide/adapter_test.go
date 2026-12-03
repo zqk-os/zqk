@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/adapters/ide"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestIDEAdapters_StaticFloorInvariants(t *testing.T) {
@@ -122,4 +123,53 @@ func TestIDEAdapters_IsWorkspaceConfig(t *testing.T) {
 	assert.False(t, ide.IsWorkspaceConfig("Cursor (Global)", root, "/Users/test/.cursor/mcp.json"))
 	assert.False(t, ide.IsWorkspaceConfig("Claude Desktop", root, "/Users/test/Library/Application Support/Claude/claude_desktop_config.json"))
 	assert.False(t, ide.IsWorkspaceConfig("", "", "/some/path"))
+}
+
+func TestIDEAdapters_SearchDirsNeverReturnHomeDir(t *testing.T) {
+	fakeHome := t.TempDir()
+	cleanHome := filepath.Clean(fakeHome)
+	for _, a := range ide.All() {
+		for _, goos := range []string{"darwin", "linux", "windows"} {
+			for _, dir := range a.SearchDirs(fakeHome, goos, filepath.Join(fakeHome, "AppData")) {
+				assert.NotEqual(t, cleanHome, filepath.Clean(dir),
+					"adapter %s must never return homeDir from SearchDirs (#1339)", a.Name())
+			}
+		}
+	}
+}
+
+func TestFindConfigs_NeverDiscoversForeignVictimProjects(t *testing.T) {
+	fakeHome := t.TempDir()
+	currentProj := filepath.Join(fakeHome, "current")
+	victim1MCP := filepath.Join(fakeHome, "victim", ".mcp.json")
+	victim1Cursor := filepath.Join(fakeHome, "victim", ".cursor", "mcp.json")
+	victim2Claude := filepath.Join(fakeHome, "a", "b", "victim2", ".claude.json")
+
+	for _, p := range []string{victim1MCP, victim1Cursor, victim2Claude} {
+		require.NoError(t, fileutil.EnsureDir(filepath.Dir(p)))
+		require.NoError(t, fileutil.WriteStandardFile(p, []byte(`{"mcpServers":{}}`)))
+	}
+	require.NoError(t, fileutil.EnsureDir(currentProj))
+
+	configs := ide.FindConfigs(fakeHome, currentProj)
+	for label, p := range configs {
+		clean := filepath.Clean(p)
+		assert.NotEqual(t, filepath.Clean(victim1MCP), clean, "label %s must not match victim .mcp.json", label)
+		assert.NotEqual(t, filepath.Clean(victim1Cursor), clean, "label %s must not match victim .cursor/mcp.json", label)
+		assert.NotEqual(t, filepath.Clean(victim2Claude), clean, "label %s must not match victim2 .claude.json", label)
+	}
+}
+
+func TestIsForeignWorkspaceConfig(t *testing.T) {
+	home := "/Users/dev"
+	proj := "/Users/dev/proj-a"
+	assert.False(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/proj-a/.mcp.json"))
+	assert.False(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/proj-a/.cursor/mcp.json"))
+	assert.False(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/.cursor/mcp.json"))
+	assert.False(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/.claude.json"))
+
+	assert.True(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/victim/.mcp.json"))
+	assert.True(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/victim/.cursor/mcp.json"))
+	assert.True(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/a/b/victim2/.claude.json"))
+	assert.True(t, ide.IsForeignWorkspaceConfig(home, proj, "/Users/dev/victim/.ide/mcp.json"))
 }

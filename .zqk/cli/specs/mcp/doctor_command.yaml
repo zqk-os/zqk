@@ -1,0 +1,50 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "doctor"
+short: "Diagnose host-faithful MCP configuration, stdio handshakes, and global config isolation"
+description: |
+  Validates the active or specified host's MCP config shape, runs pipelined stdio
+  initialize -> notifications/initialized -> tools/list handshake probes, audits
+  cross-root pins, and optionally verifies that a command has zero host-global
+  config side effects (--side-effects -- <cmd...>).
+
+flags:
+  - name: "host"
+    type: "string"
+    default: ""
+    description: "Target MCP host to diagnose (claude_code, cursor, ide, cline, roo_code; default: auto-detect)"
+  - name: "format"
+    short: "f"
+    type: "string"
+    default: "table"
+    description: "Output format: table or json"
+  - name: "probes"
+    type: "int"
+    default: 3
+    description: "Number of pipelined stdio handshake probes to run (0 to skip)"
+  - name: "timeout"
+    type: "duration"
+    default: "15s"
+    description: "Per-probe timeout for stdio handshake"
+  - name: "side-effects"
+    type: "bool"
+    default: false
+    description: "Snapshot host-global MCP configs before/after running the command after '--'"
+
+args:
+  type: "arbitrary"
+
+help:
+  examples:
+    - comment: "Run default MCP doctor diagnostics"
+      command: "%s mcp doctor"
+    - comment: "Diagnose Claude Code config as JSON"
+      command: "%s mcp doctor --host claude_code -f json"
+    - comment: "Run 5 pipelined stdio handshake probes"
+      command: "%s mcp doctor --probes 5"
+    - comment: "Verify a command does not mutate host-global configs"
+      command: "%s mcp doctor --side-effects -- %s mcp install"
+
+run_e: "runDoctor"
+common_flags: false
+requires_session: false

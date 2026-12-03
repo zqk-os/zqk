@@ -29,8 +29,14 @@ func SetFeedNotifier(fn func(projectRoot, actor, message string)) {
 
 const (
 	SeverityOK       = "ok"
+	SeverityInfo     = "info"
 	SeverityDegraded = "degraded"
 	SeverityHijacked = "hijacked"
+
+	HostClaudeCode  = "claude_code"
+	HostCursor      = "cursor"
+	HostAntigravity = "antigravity"
+	HostUnknown     = "unknown"
 
 	hopStateRel = "node_sovereignty/last_hop.json" // under ProjectDataDir/state
 )
@@ -46,6 +52,7 @@ type Conflict struct {
 type Report struct {
 	SeatedRoot string     `json:"seated_root"`
 	RootID     string     `json:"root_id"`
+	ActiveHost string     `json:"active_host,omitempty"`
 	CWD        string     `json:"cwd,omitempty"`
 	EnvRoot    string     `json:"env_root,omitempty"`
 	MCPPin     string     `json:"mcp_pin,omitempty"`
@@ -64,28 +71,79 @@ type HopRecord struct {
 	At       string `json:"at"`
 }
 
-// Assess compares seated root vs cwd, env, and global IDE MCP pin when present.
+// NormalizeHost canonicalizes host identifiers (e.g. "claude-code" -> "claude_code").
+func NormalizeHost(host string) string {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "", "auto":
+		return ""
+	case "claude", "claude-code", "claude_code", "claudecode":
+		return HostClaudeCode
+	case "cursor":
+		return HostCursor
+	case "antigravity", "agy", "gemini", "gemini-cli":
+		return HostAntigravity
+	default:
+		return strings.ToLower(strings.TrimSpace(host))
+	}
+}
+
+// DetectActiveHost infers the active IDE/agent host from session environment variables,
+// falling back to project-local config cues when no host env var is present.
+func DetectActiveHost(seatedRoot string) string {
+	if strings.TrimSpace(os.Getenv("CLAUDECODE")) != "" ||
+		strings.TrimSpace(os.Getenv("CLAUDE_CODE_ENTRYPOINT")) != "" {
+		return HostClaudeCode
+	}
+	if strings.TrimSpace(os.Getenv("CURSOR_TRACE_ID")) != "" ||
+		strings.TrimSpace(os.Getenv("CURSOR_AGENT")) != "" ||
+		strings.TrimSpace(os.Getenv("CURSOR_SESSION_ID")) != "" {
+		return HostCursor
+	}
+	if strings.TrimSpace(os.Getenv("ANTIGRAVITY_AGENT")) != "" ||
+		strings.TrimSpace(os.Getenv("ANTIGRAVITY_SESSION_ID")) != "" ||
+		strings.TrimSpace(os.Getenv("GEMINI_CLI")) != "" {
+		return HostAntigravity
+	}
+	if strings.TrimSpace(seatedRoot) != "" {
+		hasClaudeProject := fileutil.IsRegularFile(filepath.Join(seatedRoot, ".mcp.json"))
+		hasCursorProject := fileutil.IsRegularFile(filepath.Join(seatedRoot, ".cursor", "mcp.json"))
+		if hasClaudeProject && !hasCursorProject {
+			return HostClaudeCode
+		}
+	}
+	return HostUnknown
+}
+
+// Assess compares seated root vs cwd, env, and the active host's MCP pin when present.
 func Assess(seatedRoot string) Report {
+	return AssessForHost(seatedRoot, "")
+}
+
+// AssessForHost compares seated root vs cwd, env, and host-scoped MCP pins.
+// Unrelated hosts' global MCP pins are recorded as informational advisories (SeverityInfo)
+// rather than escalating to SeverityHijacked (#1336).
+func AssessForHost(seatedRoot, explicitHost string) Report {
 	abs := filepath.Clean(strings.TrimSpace(seatedRoot))
+	activeHost := NormalizeHost(explicitHost)
+	if activeHost == "" {
+		activeHost = DetectActiveHost(abs)
+	}
+
 	rep := Report{
 		SeatedRoot: abs,
 		RootID:     hostservice.RootID(abs),
+		ActiveHost: activeHost,
 		Severity:   SeverityOK,
 		EnvRoot:    strings.TrimSpace(zqkenv.ProjectRoot().Get()),
 	}
 	if cwd, err := os.Getwd(); err == nil {
 		rep.CWD = filepath.Clean(cwd)
 	}
-	if shouldProbeGlobalMCP(abs) {
-		rep.MCPPin = detectGlobalMCPPin()
-	}
 
 	add := func(code, detail, sev string) {
 		rep.Conflicts = append(rep.Conflicts, Conflict{Code: code, Detail: detail, Severity: sev})
 		if sev == SeverityHijacked || (sev == SeverityDegraded && rep.Severity != SeverityHijacked) {
 			rep.Severity = sev
-		} else if rep.Severity == SeverityOK && sev == SeverityDegraded {
-			rep.Severity = SeverityDegraded
 		}
 	}
 
@@ -99,17 +157,67 @@ func Assess(seatedRoot string) Report {
 			}
 		}
 	}
-	if rep.MCPPin != "" {
-		pinAbs, err := filepath.Abs(rep.MCPPin)
-		if err == nil {
-			pinAbs = filepath.Clean(pinAbs)
-			rep.MCPPin = pinAbs
-			if pinAbs != abs {
-				add("global_mcp_pin_mismatch", "global mcp.json pins "+pinAbs+" but seated root is "+abs, SeverityHijacked)
+
+	probeGlobal := shouldProbeGlobalMCP(abs)
+	switch activeHost {
+	case HostClaudeCode:
+		// Active host is Claude Code: authoritative MCP config is project .mcp.json.
+		projectMCP := filepath.Join(abs, ".mcp.json")
+		if fileutil.IsRegularFile(projectMCP) {
+			if pin := normalizePinAbs(ReadGlobalMCPPin(projectMCP)); pin != "" {
+				rep.MCPPin = pin
+				if pin != abs {
+					add("project_mcp_pin_mismatch", "project .mcp.json pins "+pin+" but seated root is "+abs, SeverityHijacked)
+				}
+			}
+		}
+		if probeGlobal {
+			for _, gp := range detectAllGlobalMCPPins() {
+				if gp.pin != "" && gp.pin != abs {
+					add("other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+HostClaudeCode+")", SeverityInfo)
+				}
+			}
+		}
+
+	case HostCursor:
+		// Active host is Cursor: check project .cursor/mcp.json and global ~/.cursor/mcp.json.
+		cursorWorkspace := filepath.Join(abs, ".cursor", "mcp.json")
+		if fileutil.IsRegularFile(cursorWorkspace) {
+			if pin := normalizePinAbs(ReadGlobalMCPPin(cursorWorkspace)); pin != "" {
+				rep.MCPPin = pin
+				if pin != abs {
+					add("workspace_mcp_pin_mismatch", "project .cursor/mcp.json pins "+pin+" but seated root is "+abs, SeverityHijacked)
+				}
+			}
+		}
+		if probeGlobal {
+			for _, gp := range detectAllGlobalMCPPins() {
+				if gp.pin == "" {
+					continue
+				}
+				if strings.EqualFold(gp.vendor, HostCursor) {
+					rep.MCPPin = gp.pin
+					if gp.pin != abs {
+						add("global_mcp_pin_mismatch", "global mcp.json pins "+gp.pin+" but seated root is "+abs, SeverityHijacked)
+					}
+				} else if gp.pin != abs {
+					add("other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+HostCursor+")", SeverityInfo)
+				}
+			}
+		}
+
+	default:
+		if probeGlobal {
+			if pin := normalizePinAbs(detectGlobalMCPPin()); pin != "" {
+				rep.MCPPin = pin
+				if pin != abs {
+					add("global_mcp_pin_mismatch", "global mcp.json pins "+pin+" but seated root is "+abs, SeverityHijacked)
+				}
 			}
 		}
 	}
-	if rep.CWD != "" && rep.CWD != abs && shouldProbeGlobalMCP(abs) {
+
+	if rep.CWD != "" && rep.CWD != abs && probeGlobal {
 		// cwd often is a worktree or subdir — degraded, not hijacked, unless env also diverges.
 		// Skip under Go test TempDir seated roots (cwd is the package under test).
 		if !strings.HasPrefix(rep.CWD, abs+string(os.PathSeparator)) && rep.CWD != abs {
@@ -133,6 +241,58 @@ func Assess(seatedRoot string) Report {
 	return rep
 }
 
+type globalHostPin struct {
+	vendor string
+	path   string
+	pin    string
+}
+
+func normalizePinAbs(pin string) string {
+	pin = strings.TrimSpace(pin)
+	if pin == "" {
+		return ""
+	}
+	pinAbs, err := filepath.Abs(pin)
+	if err != nil {
+		return ""
+	}
+	return filepath.Clean(pinAbs)
+}
+
+func detectAllGlobalMCPPins() []globalHostPin {
+	idePinAdaptersMu.RLock()
+	adapters := make([]IDEPinAdapter, len(idePinAdapters))
+	copy(adapters, idePinAdapters)
+	idePinAdaptersMu.RUnlock()
+
+	var out []globalHostPin
+	seen := make(map[string]struct{})
+	for _, a := range adapters {
+		cfgPath := a.GlobalConfigPath()
+		if cfgPath == "" || !fileutil.IsRegularFile(cfgPath) {
+			continue
+		}
+		clean := filepath.Clean(cfgPath)
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		if pin := normalizePinAbs(a.ReadPin(cfgPath)); pin != "" {
+			out = append(out, globalHostPin{vendor: a.Vendor(), path: clean, pin: pin})
+		}
+	}
+	home, err := fileutil.UserHomeDir()
+	if err == nil && home != "" {
+		idePath := filepath.Clean(filepath.Join(home, ".ide", "mcp.json"))
+		if _, dup := seen[idePath]; !dup && fileutil.IsRegularFile(idePath) {
+			if pin := normalizePinAbs(ReadGlobalMCPPin(idePath)); pin != "" {
+				out = append(out, globalHostPin{vendor: "ide", path: idePath, pin: pin})
+			}
+		}
+	}
+	return out
+}
+
 // shouldProbeGlobalMCP skips reading the operator's real host-global mcp.json when the
 // seated root is a Go testing.TempDir (avoids false hijack in unit tests).
 func shouldProbeGlobalMCP(seatedRoot string) bool {
@@ -148,26 +308,9 @@ func shouldProbeGlobalMCP(seatedRoot string) bool {
 }
 
 func detectGlobalMCPPin() string {
-	idePinAdaptersMu.RLock()
-	adapters := make([]IDEPinAdapter, len(idePinAdapters))
-	copy(adapters, idePinAdapters)
-	idePinAdaptersMu.RUnlock()
-
-	for _, a := range adapters {
-		cfgPath := a.GlobalConfigPath()
-		if cfgPath != "" && fileutil.IsRegularFile(cfgPath) {
-			if pin := a.ReadPin(cfgPath); pin != "" {
-				return pin
-			}
-		}
-	}
-	home, err := fileutil.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	idePath := filepath.Join(home, ".ide", "mcp.json")
-	if fileutil.IsRegularFile(idePath) {
-		return ReadGlobalMCPPin(idePath)
+	pins := detectAllGlobalMCPPins()
+	if len(pins) > 0 {
+		return pins[0].pin
 	}
 	return ""
 }

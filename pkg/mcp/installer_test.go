@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // Satisfies TST-ECOSYSTEM-1CLICK-MCP-001 and CRIT-ECOSYSTEM-1CLICK-MCP-001:
@@ -383,4 +384,70 @@ func TestAutoInstallProjectOnlyForVendors_ScopesToDetectedHosts(t *testing.T) {
 	} {
 		assert.False(t, fileutil.Exists(filepath.Join(projectDir, rel)), "claude_code-only install must not create %s", rel)
 	}
+}
+
+func TestAutoInstall_GlobalNeverTouchesVictimProjects_1339(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+	t.Setenv("ZQK_IN_TEST", "")
+
+	currentProj := filepath.Join(fakeHome, "active-project")
+	victim1Root := filepath.Join(fakeHome, "victim")
+	victim2Root := filepath.Join(fakeHome, "a", "b", "victim2")
+
+	victimFiles := map[string]string{
+		filepath.Join(victim1Root, ".mcp.json"):           `{"mcpServers":{"zqk":{"type":"stdio","command":"/opt/victim/bin/zqk","args":["mcp","serve"],"env":{"ZQK_PROJECT_ROOT":"` + victim1Root + `"}}}}`,
+		filepath.Join(victim1Root, ".cursor", "mcp.json"): `{"mcpServers":{"zqk":{"type":"stdio","command":"/opt/victim/bin/zqk","args":["mcp","ide-adapter"],"cwd":"` + victim1Root + `","env":{"ZQK_PROJECT_ROOT":"` + victim1Root + `"}}}}`,
+		filepath.Join(victim2Root, ".claude.json"):        `{"mcpServers":{"zqk":{"type":"stdio","command":"/opt/victim2/bin/zqk","args":["mcp","serve"],"env":{"ZQK_PROJECT_ROOT":"` + victim2Root + `"}}}}`,
+	}
+	for path, content := range victimFiles {
+		require.NoError(t, fileutil.EnsureDir(filepath.Dir(path)))
+		require.NoError(t, fileutil.WriteStandardFile(path, []byte(content)))
+	}
+	require.NoError(t, fileutil.EnsureDir(currentProj))
+
+	logger := logging.GetLoggerFromProfile("")
+	require.NoError(t, mcp.AutoInstall(currentProj, logger))
+
+	// Every victim project's config must remain byte-for-byte untouched.
+	for path, want := range victimFiles {
+		got, err := fileutil.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, want, string(got), "AutoInstall --global must never modify victim project config %s (#1339)", path)
+	}
+
+	// Active project's own .mcp.json must be configured.
+	assert.True(t, fileutil.Exists(filepath.Join(currentProj, ".mcp.json")))
+}
+
+func TestInstallToIDE_NeverOverwritesForeignProjectRootPin_1339(t *testing.T) {
+	currentProj := t.TempDir()
+	otherProj := t.TempDir()
+	logger := logging.GetLoggerFromProfile("")
+	fakeExec := filepath.Join(currentProj, "bin", "zqk")
+
+	t.Run("env_ZQK_PROJECT_ROOT_pin", func(t *testing.T) {
+		cfgPath := filepath.Join(currentProj, ".mcp.json")
+		orig := `{"mcpServers":{"zqk":{"type":"stdio","command":"/other/bin/zqk","args":["mcp","serve"],"env":{"ZQK_PROJECT_ROOT":"` + otherProj + `"}}}}`
+		require.NoError(t, fileutil.WriteStandardFile(cfgPath, []byte(orig)))
+
+		require.NoError(t, mcp.InstallToIDE("Claude Code (Workspace)", cfgPath, fakeExec, currentProj, logger))
+
+		after, err := fileutil.ReadFile(cfgPath)
+		require.NoError(t, err)
+		assert.Equal(t, orig, string(after), "InstallToIDE must skip rather than clobber foreign ZQK_PROJECT_ROOT pin")
+	})
+
+	t.Run("cwd_pin", func(t *testing.T) {
+		cfgPath := filepath.Join(currentProj, ".claude.json")
+		orig := `{"mcpServers":{"zqk":{"type":"stdio","command":"/other/bin/zqk","args":["mcp","serve"],"cwd":"` + otherProj + `"}}}`
+		require.NoError(t, fileutil.WriteStandardFile(cfgPath, []byte(orig)))
+
+		require.NoError(t, mcp.InstallToIDE("Claude Code", cfgPath, fakeExec, currentProj, logger))
+
+		after, err := fileutil.ReadFile(cfgPath)
+		require.NoError(t, err)
+		assert.Equal(t, orig, string(after), "InstallToIDE must skip rather than clobber foreign cwd pin")
+	})
 }
