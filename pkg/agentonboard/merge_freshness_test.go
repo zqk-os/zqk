@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/storage/wal"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -363,6 +364,9 @@ func TestRun_ClaudeCodeEnvScopedHostDetection(t *testing.T) {
 	detectedAfter := DetectVendors(root)
 	if len(detectedAfter) > 2 {
 		t.Fatalf("expected at most 2 detected hosts (agents_md + claude_code), got %d: %+v", len(detectedAfter), detectedAfter)
+	}
+	if refs := wal.ObjectWALRefCountForTest(root); refs != 0 {
+		t.Fatalf("expected WAL ref count 0 after Run returns (prevents TempDir RemoveAll flake), got %d", refs)
 	}
 }
 
