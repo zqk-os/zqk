@@ -551,25 +551,19 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 		payload.WriteByte('\n')
 	}
 
+	var writeErr error
 	if _, err := stdin.Write(payload.Bytes()); err != nil {
-		res.Error = fmt.Sprintf("write pipelined requests: %v", err)
-		res.DurationMS = time.Since(start).Milliseconds()
-		return res
+		// The server may have exited early after printing non-JSON stdout
+		// pollution or a diagnostic frame. Close stdin and still drain stdout
+		// so stdout diagnostics are not masked by EPIPE / broken pipe.
+		writeErr = err
+		_ = stdin.Close()
 	}
 
-	type readResult struct {
-		gotInit       bool
-		gotTools      bool
-		toolCount     int
-		schemaBytes   int
-		serverName    string
-		serverVersion string
-		err           error
-	}
-	doneCh := make(chan readResult, 1)
+	doneCh := make(chan doctorProbeReadResult, 1)
 
 	goroutinelabels.NewGoroutine("mcp_doctor_probe_reader", "reading pipelined stdio MCP probe responses").StartSimple(func() {
-		var rr readResult
+		var rr doctorProbeReadResult
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, doctorScannerInitBufBytes), doctorScannerMaxBufBytes)
 		for scanner.Scan() {
@@ -580,6 +574,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 			var msg jsonRPCProbeMsg
 			if err := json.Unmarshal(line, &msg); err != nil {
 				rr.err = classifyMalformedStdioLine(line)
+				rr.hasDiagnostic = true
 				doneCh <- rr
 				return
 			}
@@ -590,6 +585,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 			}
 			if msg.Error != nil {
 				rr.err = fmt.Errorf("JSON-RPC error (id=%s, code=%d): %s", idStr, msg.Error.Code, msg.Error.Message)
+				rr.hasDiagnostic = true
 				doneCh <- rr
 				return
 			}
@@ -613,6 +609,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 				}
 				if err := json.Unmarshal(msg.Result, &toolsRes); err != nil {
 					rr.err = fmt.Errorf("decode tools/list result: %w", err)
+					rr.hasDiagnostic = true
 					doneCh <- rr
 					return
 				}
@@ -641,13 +638,14 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 			res.Error = fmt.Sprintf("probe timed out after %s", timeout)
 		}
 	case rr := <-doneCh:
-		if rr.err != nil {
+		probeErr := resolveDoctorProbeError(writeErr, rr)
+		if probeErr != nil {
 			if parentErr := ctx.Err(); parentErr != nil {
 				res.Error = parentCancelProbeError(parentErr, false)
 			} else if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
 				res.Error = fmt.Sprintf("probe timed out after %s", timeout)
 			} else {
-				errMsg := rr.err.Error()
+				errMsg := probeErr.Error()
 				if se := strings.TrimSpace(stderrBuf.String()); se != "" {
 					errMsg += " (stderr: " + truncateDoctorLine(se, 200) + ")"
 				}
@@ -665,6 +663,28 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 
 	res.DurationMS = time.Since(start).Milliseconds()
 	return res
+}
+
+type doctorProbeReadResult struct {
+	gotInit       bool
+	gotTools      bool
+	hasDiagnostic bool
+	toolCount     int
+	schemaBytes   int
+	serverName    string
+	serverVersion string
+	err           error
+}
+
+// resolveDoctorProbeError prefers explicit stdout diagnostics (such as non-JSON
+// stdout pollution, interleaved JSON-RPC frames, or partial handshake drops)
+// over an earlier stdin write error (e.g., EPIPE when the server exited after
+// printing a banner).
+func resolveDoctorProbeError(writeErr error, rr doctorProbeReadResult) error {
+	if writeErr != nil && ((!rr.hasDiagnostic && !rr.gotInit && !rr.gotTools) || rr.err == nil) {
+		return fmt.Errorf("write pipelined requests: %w", writeErr)
+	}
+	return rr.err
 }
 
 func classifyMalformedStdioLine(line []byte) error {
