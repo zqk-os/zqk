@@ -1,11 +1,59 @@
 package mcp
 
 import (
+	"crypto/subtle"
+	"path/filepath"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
+
+const (
+	stdioTokenFilename = "stdio.token"
+	clientInfoStdioTok = "stdio_token"
+)
+
+// exactHumanClientAllowlist enumerates exact, case-insensitive local IDE and
+// developer-host client names allowed to use the local stdio fast path.
+// Substring matching is intentionally forbidden so arbitrary callers cannot
+// gain elevated local trust by embedding tokens like "code" or "ide".
+var exactHumanClientAllowlist = map[string]struct{}{
+	"cursor-ide-proxy":   {},
+	"ide-ide-proxy":      {}, // zqk mcp proxy stamp (IDE -> daemon)
+	"zqk-feed-steer":     {}, // feed steer / doctor events/list probes
+	"cursor-seat-01":     {},
+	"ide-seat-01":        {},
+	"cursor":             {},
+	"claude-code":        {},
+	"claude-desktop":     {},
+	"claude":             {},
+	"antigravity":        {},
+	"vscode":             {},
+	"visual studio code": {},
+	"ide":                {},
+	"composer":           {},
+	"peer-client":        {},
+	"peer-agent-01":      {},
+	"cline":              {},
+	"windsurf":           {},
+	"roo-code":           {},
+	"roo":                {},
+	"aider":              {},
+	"codex":              {},
+	"gemini-cli":         {},
+	"code":               {},
+	"neovim":             {},
+	"vim":                {},
+	"emacs":              {},
+	"intellij":           {},
+	"idea":               {},
+	"sublime":            {},
+	"atom":               {},
+}
 
 // validateAgentRegistrationWithClientInfo validates agent registration with client name for human client detection
 func validateAgentRegistrationWithClientInfo(clientID, accountID, clientName string, config *ServerConfig) (*AgentConfig, error) {
@@ -14,9 +62,8 @@ func validateAgentRegistrationWithClientInfo(clientID, accountID, clientName str
 		return nil, nil
 	}
 
-	// Check if this is a human client (IDE) - these should bypass strict account_id requirements
-	// Human clients can provide roles/permissions through elicitation
-	isHumanClient := isHumanClient(clientName, clientID)
+	// Check if this is an explicitly trusted local client - these bypass strict account_id requirements
+	isHumanClient := isTrustedStdioClient(clientName, clientID, config)
 
 	// Try to find agent by account_id first (most specific)
 	if accountID != emptyValue {
@@ -55,48 +102,76 @@ func validateAgentRegistrationWithClientInfo(clientID, accountID, clientName str
 	return nil, nil
 }
 
-// isHumanClient checks if the client is a human IDE (or a local developer agent)
-// Human clients and local agents like ide-seat-01, vscode, etc. should be allowed to connect
-// without strict account_id requirements to prevent them from hanging on interactive elicitation.
+// isHumanClient checks whether clientName or clientID exactly matches (case-insensitively)
+// a known local IDE or developer-host client in exactHumanClientAllowlist.
 func isHumanClient(clientName, clientID string) bool {
-	// Check client name for common IDE and local agent patterns
-	humanClientNames := []string{
-		"cursor-ide-proxy",
-		"ide-ide-proxy",  // zqk mcp proxy stamp (IDE → daemon)
-		"zqk-feed-steer", // feed steer / doctor events/list probes
-		"cursor-seat-01",
-		"ide-seat-01",
-		"cursor",
-		"vscode",
-		"ide",
-		"composer",
-		"peer-client",
-		"peer-agent-01", // Added to bypass interactive elicitation for Agy
-		"cline",         // Added for Cline support
-		"windsurf",      // Added for Windsurf support
-		"roo-code",      // Added for Roo support
-		"roo",           // Added for Roo support
-		"aider",         // Added for Aider support
-		"code",
-		"neovim",
-		"vim",
-		"emacs",
-		"intellij",
-		"idea",
-		"sublime",
-		"atom",
-	}
-
-	name := strings.ToLower(clientName)
-	id := strings.ToLower(clientID)
-
-	for _, pattern := range humanClientNames {
-		if strings.Contains(name, pattern) || strings.Contains(id, pattern) {
+	name := strings.ToLower(strings.TrimSpace(clientName))
+	if name != emptyValue {
+		if _, ok := exactHumanClientAllowlist[name]; ok {
 			return true
 		}
 	}
-
+	id := strings.ToLower(strings.TrimSpace(clientID))
+	if id != emptyValue {
+		if _, ok := exactHumanClientAllowlist[id]; ok {
+			return true
+		}
+	}
 	return false
+}
+
+// isTrustedStdioClient returns true when clientName/clientID exactly matches either
+// the built-in exact allowlist or an operator-configured trusted_stdio_clients entry.
+func isTrustedStdioClient(clientName, clientID string, config *ServerConfig) bool {
+	if isHumanClient(clientName, clientID) {
+		return true
+	}
+	if config == nil || len(config.MCPServer.Security.TrustedStdioClients) == 0 {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSpace(clientName))
+	id := strings.ToLower(strings.TrimSpace(clientID))
+	for _, allowed := range config.MCPServer.Security.TrustedStdioClients {
+		trimmed := strings.ToLower(strings.TrimSpace(allowed))
+		if trimmed == emptyValue {
+			continue
+		}
+		if (name != emptyValue && name == trimmed) || (id != emptyValue && id == trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyLocalStdioToken verifies a project-local stdio trust token stored in
+// <projectRoot>/.zqk/mcp/stdio.token against either initialize.params.capabilities.stdio_token
+// or the ZQK_MCP_STDIO_TOKEN environment variable using constant-time comparison.
+func verifyLocalStdioToken(projectRoot string, initParams InitializeParams) bool {
+	if strings.TrimSpace(projectRoot) == emptyValue {
+		return false
+	}
+	tokenPath := filepath.Join(filepath.Dir(paths.MCPConfigPath(projectRoot)), stdioTokenFilename)
+	rawExpected, err := fileutil.ReadFile(tokenPath)
+	if err != nil {
+		return false
+	}
+	expected := strings.TrimSpace(string(rawExpected))
+	if expected == emptyValue {
+		return false
+	}
+	var candidate string
+	if initParams.Capabilities != nil {
+		if capTok, ok := initParams.Capabilities[clientInfoStdioTok].(string); ok {
+			candidate = strings.TrimSpace(capTok)
+		}
+	}
+	if candidate == emptyValue {
+		candidate = strings.TrimSpace(zqkenv.MCPStdioToken().Get())
+	}
+	if candidate == emptyValue {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(candidate)) == 1
 }
 
 // isTrustedLoopbackAdapter is the named local membrane allowed to initialize

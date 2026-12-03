@@ -192,9 +192,14 @@ func (s *Server) recordConnectionEvent(sequenceID, clientID string, initParams I
 func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
 	accountID, _ := clientInfo[clientInfoAccountID].(string)
 
-	// In multiClient (TCP/network) mode, do NOT resolve accounts from registry without credentials
+	// In multiClient (TCP/network) mode, do NOT resolve accounts from registry or process env without credentials
 	if !s.multiClient.Load() && accountID == emptyValue {
-		accountID = s.resolveAccountIDFromRegistry(initParams.ClientInfo.Name, clientInfo)
+		if envAccountID := strings.TrimSpace(zqkenv.MCPAccountID().Get()); envAccountID != emptyValue {
+			accountID = envAccountID
+			clientInfo[clientInfoAccountID] = accountID
+		} else {
+			accountID = s.resolveAccountIDFromRegistry(initParams.ClientInfo.Name, clientInfo)
+		}
 	}
 
 	// Validate agent registration
@@ -268,8 +273,9 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 			return clientInfo, accountID, nil
 		}
 
-		// Check if human client without credentials (permitted only in local stdio mode)
-		if !s.multiClient.Load() && isHumanClient(initParams.ClientInfo.Name, clientID) && !hasCredentials(clientInfo) {
+		// Check if explicitly trusted local stdio client or project stdio token (local stdio mode only)
+		if !s.multiClient.Load() && !hasCredentials(clientInfo) &&
+			(verifyLocalStdioToken(s.GetProjectRoot(), initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.config)) {
 			accountID = SystemAccountID
 			clientInfo[clientInfoAccountID] = accountID
 			return clientInfo, accountID, nil
@@ -474,9 +480,9 @@ func (s *Server) eliciteAccountID(ctx context.Context, clientID string, clientIn
 func (s *Server) eliciteCredentials(ctx context.Context, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
 	sessionID := s.prepareAuthSession(ctx, clientID, initParams)
 
-	message := "Authentication required. Please provide your credentials to access the system."
+	message := "Authentication required. Provide capabilities.account_id (or ZQK_MCP_ACCOUNT_ID on local stdio), a project stdio token (ZQK_MCP_STDIO_TOKEN matching .zqk/mcp/stdio.token), an exact trusted_stdio_clients entry in .zqk/mcp/config.yaml, or credentials."
 	if sessionID != emptyValue {
-		message = fmt.Sprintf("Authentication required. Session created: %s. Please provide your credentials to authenticate.", sessionID)
+		message = fmt.Sprintf("Authentication required. Session created: %s. Provide capabilities.account_id (or ZQK_MCP_ACCOUNT_ID on local stdio), a project stdio token (ZQK_MCP_STDIO_TOKEN matching .zqk/mcp/stdio.token), or credentials to authenticate.", sessionID)
 		s.SetCurrentSessionID(sessionID)
 	}
 

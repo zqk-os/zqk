@@ -1,11 +1,14 @@
 package mcp
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // createTestServerConfigForRegistry creates a ServerConfig for testing agent registry
@@ -249,25 +252,53 @@ func TestIsHumanClient(t *testing.T) {
 			description: "Should detect atom in client name",
 		},
 		{
-			name:        "case insensitive - IDE-SEAT",
-			clientName:  "IDE-SEAT",
+			name:        "case insensitive exact - IDE",
+			clientName:  "IDE",
 			clientID:    "some-id",
 			want:        true,
-			description: "Should be case insensitive",
+			description: "Should match exact allowlisted name case-insensitively",
 		},
 		{
-			name:        "case insensitive - IDE-VSCode",
-			clientName:  "IDE-VSCode",
+			name:        "case insensitive exact - VSCode",
+			clientName:  "VSCode",
 			clientID:    "some-id",
 			want:        true,
-			description: "Should be case insensitive",
+			description: "Should match exact allowlisted name case-insensitively",
 		},
 		{
-			name:        "partial match - my-ide-editor",
+			name:        "exact match - claude-code",
+			clientName:  "claude-code",
+			clientID:    "some-id",
+			want:        true,
+			description: "Should explicitly allow exact claude-code host",
+		},
+		{
+			name:        "substring spoof rejected - my-ide-editor",
 			clientName:  "my-ide-editor",
 			clientID:    "some-id",
-			want:        true,
-			description: "Should match partial strings",
+			want:        false,
+			description: "Must reject substring match containing ide",
+		},
+		{
+			name:        "substring spoof rejected - evil-code-bot",
+			clientName:  "evil-code-bot",
+			clientID:    "some-id",
+			want:        false,
+			description: "Must reject substring match containing code",
+		},
+		{
+			name:        "substring spoof rejected - sidecar",
+			clientName:  "sidecar",
+			clientID:    "some-id",
+			want:        false,
+			description: "Must reject substring match containing ide",
+		},
+		{
+			name:        "unlisted client rejected - probe",
+			clientName:  "probe",
+			clientID:    "probe-id",
+			want:        false,
+			description: "Unlisted client must not match built-in allowlist",
 		},
 		{
 			name:        "ai agent not human",
@@ -299,6 +330,52 @@ func TestIsHumanClient(t *testing.T) {
 				t.Errorf("isHumanClient(%q, %q) = %v, want %v - %s", tt.clientName, tt.clientID, got, tt.want, tt.description)
 			}
 		})
+	}
+}
+
+func TestIsTrustedStdioClient(t *testing.T) {
+	t.Parallel()
+	cfg := &ServerConfig{}
+	cfg.MCPServer.Security.TrustedStdioClients = []string{"probe", "My-Custom-Host"}
+
+	if !isTrustedStdioClient("probe", "", cfg) {
+		t.Fatal("expected exact configured trusted_stdio_clients entry 'probe' to be trusted")
+	}
+	if !isTrustedStdioClient("my-custom-host", "", cfg) {
+		t.Fatal("expected case-insensitive exact configured entry to be trusted")
+	}
+	if isTrustedStdioClient("probe-spoof", "", cfg) {
+		t.Fatal("must not match substring of trusted_stdio_clients entry")
+	}
+	if isTrustedStdioClient("probe", "", nil) {
+		t.Fatal("unconfigured client must not be trusted when config is nil")
+	}
+}
+
+func TestVerifyLocalStdioToken(t *testing.T) {
+	tmpDir := t.TempDir()
+	tokenDir := filepath.Join(tmpDir, ".zqk", "mcp")
+	if err := fileutil.MkdirAll(tokenDir, 0o700); err != nil {
+		t.Fatalf("mkdir token dir: %v", err)
+	}
+	const secret = "test-local-stdio-token-12345"
+	if err := fileutil.WriteFile(filepath.Join(tokenDir, stdioTokenFilename), []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatalf("write stdio token: %v", err)
+	}
+
+	if verifyLocalStdioToken(tmpDir, InitializeParams{}) {
+		t.Fatal("must reject when neither capability nor env token is provided")
+	}
+	if verifyLocalStdioToken(tmpDir, InitializeParams{Capabilities: map[string]any{clientInfoStdioTok: "wrong"}}) {
+		t.Fatal("must reject mismatched capability token")
+	}
+	if !verifyLocalStdioToken(tmpDir, InitializeParams{Capabilities: map[string]any{clientInfoStdioTok: secret}}) {
+		t.Fatal("expected matching capability stdio_token to verify")
+	}
+
+	t.Setenv(zqkenv.MCPStdioToken().Name(), secret)
+	if !verifyLocalStdioToken(tmpDir, InitializeParams{}) {
+		t.Fatal("expected matching ZQK_MCP_STDIO_TOKEN env var to verify")
 	}
 }
 

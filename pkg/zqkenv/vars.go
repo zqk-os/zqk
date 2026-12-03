@@ -110,6 +110,7 @@ const _sfxMetricsChunkRetentionDays = "METRICS_CHUNK_RETENTION_DAYS"
 const _sfxMCPAccountID = "MCP_ACCOUNT_ID"
 const _sfxMCPConfigPath = "MCP_CONFIG_PATH"
 const _sfxMCPKeystoreKeyID = "MCP_KEYSTORE_KEY_ID"
+const _sfxMCPStdioToken = "MCP_STDIO_TOKEN"                //nolint:gosec
 const _sfxMCPExternalSecretKey = "MCP_EXTERNAL_SECRET_KEY" //nolint:gosec
 const _sfxMCPPermissions = "MCP_PERMISSIONS"
 const _sfxMCPRoles = "MCP_ROLES"
@@ -587,6 +588,9 @@ func MCPConfigPath() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPConfigPath)
 
 // MCPKeystoreKeyID returns the environment variable name for MCP_KEYSTORE_KEY_ID (brand-prefixed).
 func MCPKeystoreKeyID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPKeystoreKeyID)} }
+
+// MCPStdioToken returns the environment variable name for MCP_STDIO_TOKEN (brand-prefixed).
+func MCPStdioToken() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPStdioToken)} }
 
 // MCPPermissions returns the environment variable name for MCP_PERMISSIONS (brand-prefixed).
 func MCPExternalSecretKey() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxMCPExternalSecretKey)} }
