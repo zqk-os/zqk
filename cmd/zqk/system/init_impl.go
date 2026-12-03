@@ -76,9 +76,15 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 		return errfmt.Errorf("cannot initialize project: %w", err)
 	}
 
-	// Auto-detect legacy mode for existing codebases (Painless Drop-In)
+	// Auto-detect legacy mode for existing codebases (Painless Drop-In) or explicit --merge workspace expansion
 	if !legacy && snapshotPath == emptyValue {
-		if detectLegacyCodebase(projectRoot) {
+		if merge {
+			// Non-destructive workspace expansion (e.g., upgrading a `zqk init --lite`
+			// workspace to the full Knowledge Kernel) routes through legacy drop-in mode
+			// so existing lite artifacts, hooks, and rules are preserved.
+			legacy = true
+			logging.Fluent(logger).Info("Merge flag set without snapshot; enabling non-destructive workspace expansion (legacy mode)").Log()
+		} else if detectLegacyCodebase(projectRoot) {
 			legacy = true
 			logging.Fluent(logger).Info("Detected existing codebase; automatically enabling legacy mode for painless drop-in").Log()
 		}
@@ -481,11 +487,13 @@ func runLegacyInit(projectRoot, projectName, template string, force bool, logger
 
 	progress.Step(1, 7, "Initializing project workspace (legacy drop-in mode)...")
 
-	// Create project data directory if it doesn't exist
-	if _, err := fileutil.Stat(projectDataDir); fileutil.IsNotExist(err) {
-		if err := createProjectDataDir(projectDataDir, false); err != nil {
-			return errfmt.Errorf(initErrCreateProjectDataDirFmt, err)
-		}
+	// Ensure project data directory and all canonical subdirectories exist (non-destructive).
+	// Handles both brand-new legacy drop-ins and partial .zqk/ layouts from `init --lite`.
+	_, projectDataErr := fileutil.Stat(projectDataDir)
+	if err := createProjectDataDir(projectDataDir, false); err != nil {
+		return errfmt.Errorf(initErrCreateProjectDataDirFmt, err)
+	}
+	if fileutil.IsNotExist(projectDataErr) {
 		logging.Fluent(logger).Info("Created project data directory structure").Log()
 	}
 
@@ -533,6 +541,11 @@ func runLegacyInit(projectRoot, projectName, template string, force bool, logger
 			Log()
 	} else {
 		logging.Fluent(logger).Info("Config file already exists, skipping (use --force to overwrite)").Log()
+	}
+
+	// Write missing root isolation and kernel config files non-destructively.
+	if err := writeRootIsolationFiles(projectRoot, false, logger); err != nil {
+		logging.Fluent(logger).Warn("Failed to write root isolation files").WithError(err).Log()
 	}
 
 	progress.Step(2, 7, "Extracting bootstrap specs, lifecycles, and documentation...")
