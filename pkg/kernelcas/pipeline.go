@@ -2,6 +2,7 @@ package kernelcas
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -46,6 +47,12 @@ func runStages(ctx context.Context, logger logging.Logger, pipelineKind string, 
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return errfmt.Errorf("command context cancelled before commit (write was not applied): %w", err)
+		}
+		return errfmt.Errorf("command deadline exceeded before commit (write was not applied): %w", err)
 	}
 	pl := pipeline.NewBuilder(pipelineKind, logger).
 		WithMetricsConfig(&pipeline.MetricsConfig{Sink: noopSink{}, Strategy: pipeline.NoopBucketing{}}).
@@ -113,23 +120,34 @@ func runStages(ctx context.Context, logger logging.Logger, pipelineKind string, 
 					return nil, errfmt.Errorf("break_glass requires reason")
 				}
 			}
+			effectiveCtx := ctx
+			if pctx.Ctx != nil {
+				effectiveCtx = pctx.Ctx
+			}
+			if err := effectiveCtx.Err(); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return nil, errfmt.Errorf("command context cancelled before commit (write was not applied): %w", err)
+				}
+				return nil, errfmt.Errorf("command deadline exceeded before commit (write was not applied): %w", err)
+			}
 			unlinkPlanned, _ := pctx.Outcome[OutcomeUnlinkPlanned].(bool)
 			if in.UnlinkFn != nil && (plan == PlanEraseUnlink || unlinkPlanned) {
-				if err := in.UnlinkFn(ctx); err != nil {
+				if err := in.UnlinkFn(effectiveCtx); err != nil {
 					return nil, errfmt.Newf("unlink before commit").Wrap(err)
 				}
 			}
 			if in.CommitFn == nil {
 				return nil, errfmt.Errorf("COMMIT: CommitFn required")
 			}
-			commitCtx := WithCommit(ctx)
-			if pctx.Ctx != nil {
-				commitCtx = WithCommit(pctx.Ctx)
-			}
+			commitCtx := WithCommit(effectiveCtx)
 			if err := in.CommitFn(commitCtx); err != nil {
 				return nil, err
 			}
 			pctx.Outcome["commit_done"] = true
+			// Detach post-commit stages (StageFinalize) from caller request cancellation so
+			// a deadline expiring during/after a durable commit never fails the pipeline and
+			// produces a "failed-but-persisted" discrepancy (GH-1370).
+			pctx.Ctx = context.WithoutCancel(effectiveCtx)
 			return in, nil
 		}).
 		AddStage(pipeline.StageFinalize, func(pctx *pipeline.Context, payload any) (any, error) {

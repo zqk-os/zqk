@@ -78,12 +78,17 @@ func (s *FileFirstProjectionStorage) Update(ctx context.Context, secCtx *Securit
 		return err
 	}
 	if s.projection != nil {
-		if exists, _ := s.projection.Exists(ctx, secCtx, id); exists {
-			if err := s.projection.Update(ctx, secCtx, id, updates); err != nil {
+		// Primary file write is already committed; detach projection sync from
+		// caller request cancellation so an expired deadline cannot turn a
+		// persisted mutation into a "failed-but-persisted" error (GH-1370).
+		projCtx, cancelProj := detachCommitContext(ctx)
+		defer cancelProj()
+		if exists, _ := s.projection.Exists(projCtx, secCtx, id); exists {
+			if err := s.projection.Update(projCtx, secCtx, id, updates); err != nil {
 				return s.handleProjectionError("update", id, err)
 			}
-		} else if fullObj, err := s.file.Read(ctx, secCtx, id); err == nil {
-			if err := s.projection.Create(ctx, secCtx, fullObj); err != nil {
+		} else if fullObj, err := s.file.Read(projCtx, secCtx, id); err == nil {
+			if err := s.projection.Create(projCtx, secCtx, fullObj); err != nil {
 				return s.handleProjectionError("create", id, err)
 			}
 		}
@@ -96,7 +101,9 @@ func (s *FileFirstProjectionStorage) Delete(ctx context.Context, secCtx *Securit
 		return err
 	}
 	if s.projection != nil {
-		if err := s.projection.Delete(ctx, secCtx, id, cascade); err != nil {
+		projCtx, cancelProj := detachCommitContext(ctx)
+		defer cancelProj()
+		if err := s.projection.Delete(projCtx, secCtx, id, cascade); err != nil {
 			return s.handleProjectionError("delete", id, err)
 		}
 	}

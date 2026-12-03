@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -291,12 +292,15 @@ func runRefAdd(cmd *cobra.Command, args []string) error {
 			}
 
 			if associatedLivePlanID != "" {
-				lifecycle.NoteOpenCountableMemberEntered(proc.OperationContext(), proc.Storage(), associatedLivePlanID)
+				lifecycle.NoteOpenCountableMemberEntered(context.WithoutCancel(proc.OperationContext()), proc.Storage(), associatedLivePlanID)
 			}
 
 			msg := fmt.Sprintf("✓ Successfully added reference(s) to %s", sourceID)
 			logging.FluentEvent(proc.Logger()).Info(msg).Log()
 			cmd.Println(msg)
+			// Ensure post-print processor cleanup/close cannot turn a committed,
+			// printed success into a timeout exit code (GH-1370).
+			process.MarkCommandCommitted()
 		}
 		return nil
 	})(cmd, args)

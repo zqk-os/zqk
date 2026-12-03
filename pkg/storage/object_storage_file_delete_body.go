@@ -33,7 +33,7 @@ func (f *FileObjectStorage) appendDeleteToWAL(kind, id string) error {
 	)
 }
 
-func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, cascade bool) error {
+func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, cascade bool) (retErr error) {
 	// Require CLI authorization for deletions
 	if !IsCLIOperation(ctx, secCtx) {
 		return errfmt.Errorf(ErrMsgDeleteRequiresCLI)
@@ -121,6 +121,13 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 			}
 		}
 	}
+
+	// Pre-commit deadline check: fail cleanly before any durable delete is applied.
+	ctx, finishCommit, err := enterAtomicCommit(ctx, &retErr)
+	if err != nil {
+		return err
+	}
+	defer finishCommit()
 
 	// CLI deletes must be durable before the process exits. The write-behind enqueue path can
 	// otherwise report success while the object still exists on disk (worker backlog / WAL timing),

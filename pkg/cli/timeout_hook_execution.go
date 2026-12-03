@@ -227,6 +227,10 @@ func setupInterruptSignal() (<-chan os.Signal, func()) {
 
 // executeCommandWithTimeout executes a command with timeout and signal handling
 func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, timeout time.Duration, normalizedCmd, command string, fn func() error) (timedOut bool, exitCode int, execErr error) {
+	// Reset per-command committed marker so prior invocations in the same process
+	// (e.g. unit tests) never bleed into this command's timeout handling.
+	process.ResetCommandCommitted()
+
 	// Set up signal handling for graceful shutdown
 	sigChan, stopSig := setupInterruptSignal()
 	defer stopSig()
@@ -319,6 +323,30 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 				exitCode = 130
 			}
 			return timedOut, exitCode, execErr
+		}
+		if process.HasActiveAtomicCommit() || process.IsCommandCommitted() {
+			// A durable mutation is currently committing or has already committed and
+			// printed success. Wait up to a bounded grace window for it to finish cleanly
+			// so exit code matches persisted state and printed output, and so root.go does
+			// not initiate storage shutdown while an index update is still in flight (GH-1370).
+			const commitFinishGrace = 30 * time.Second
+			graceTimer := time.NewTimer(commitFinishGrace)
+			defer graceTimer.Stop()
+			select {
+			case execErr = <-errChan:
+				if execErr != nil {
+					exitCode = 1
+					var exitCoder interface{ ExitCode() int }
+					if errors.As(execErr, &exitCoder) {
+						exitCode = exitCoder.ExitCode()
+					}
+				}
+				return false, exitCode, execErr
+			case <-sigChan:
+				return false, 130, errfmt.Errorf("command interrupted")
+			case <-graceTimer.C:
+				// Grace window exhausted; fall through to standard timeout reporting.
+			}
 		}
 		if timeoutCtx.Err() == context.Canceled {
 			timedOut = false
@@ -504,7 +532,7 @@ func (h *TimeoutHook) WrapCommandWithContext(ctx context.Context, command string
 					case <-ctx.Done():
 						return ctx.Err()
 					case <-ticker.C:
-						if process.IsTimeoutMonitorDisconnected() {
+						if process.IsTimeoutMonitorDisconnected() || process.HasActiveAtomicCommit() || process.IsCommandCommitted() {
 							process.TouchMeaningfulActivity()
 							continue
 						}
