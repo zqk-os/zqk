@@ -58,7 +58,8 @@ func RegisterReportTools(server *Server) {
 		"Generate Maturation Report. Returns JSON.",
 	).
 		Register(server, func(ctx context.Context, args map[string]any) (any, error) {
-			return reports.GenerateMaturationReport(ctx, args)
+			enriched := enrichMaturationReportArgs(server.GetProjectRoot(), args)
+			return reports.GenerateMaturationReport(ctx, enriched)
 		})
 
 	// Vitality report
@@ -67,7 +68,8 @@ func RegisterReportTools(server *Server) {
 		"Generate Vitality Report. Returns JSON.",
 	).
 		Register(server, func(ctx context.Context, args map[string]any) (any, error) {
-			return reports.GenerateVitalityReport(ctx, args)
+			enriched := enrichVitalityReportArgs(server.GetProjectRoot(), args)
+			return reports.GenerateVitalityReport(ctx, enriched)
 		})
 
 	// QA Success report
@@ -76,6 +78,7 @@ func RegisterReportTools(server *Server) {
 		"Generate QA Success Report. Returns JSON.",
 	).
 		Register(server, func(ctx context.Context, args map[string]any) (any, error) {
-			return reports.GenerateQASuccessReport(ctx, args)
+			enriched := enrichQASuccessReportArgs(server.GetProjectRoot(), args)
+			return reports.GenerateQASuccessReport(ctx, enriched)
 		})
 }
