@@ -75,7 +75,7 @@ For manual/scripted operations where `zqk do` is not used, wrap work in strict c
 - **Modern Ergonomic Primitives**: Always prefer the most capable, low-friction tooling:
   - `zqk do`: Autonomous execution loop.
   - `zqk workflow whats-next`: Next priority plan & convergence resolution.
-  - `zqk grep`: Sub-15ms Go AST and trigram code search.
+  - `zqk grep`: Fast trigram-indexed and Go AST code search.
   - `zqk intake`: Direct semantic requirement intake.
 
 ## 4. Native-First / Anti-Reinvention Rule (Check `zqk --help` First)
@@ -121,7 +121,7 @@ Infer next work from **whats-next JSON**, not from chat memory. Active `converge
 | Public publish | Human ACK + `scripts/check-public-release-payload.sh` | Push unpublished trees to public orgs |
 
 **Foreground `go test`:** only narrow probes (`-timeout` ≤ 60s, tight `-run`). Universal verification = **`zqk test run --all`** (legacy `scan-tests` deprecated under `REQ-TEST-BUNDLE-DEPRECATION-001`).
-**Native code search:** use **`zqk grep`** (or `zgrep`). Sub-15ms Go AST (`--ast --kind struct|func|interface`, `--ast --recv <Type>`) and token-budgeted AI payloads (`--max-tokens 2000 -f json`).
+**Native code search:** use **`zqk grep`** (or `zgrep`). Fast trigram-indexed and Go AST search (`--ast --kind struct|func|interface`, `--ast --recv <Type>`) with token-budgeted compact payloads (`-f compact --max-tokens 2000`, or `-f json` for structured parsing).
 
 ## Verifiable Decomposition Spine (VDS)
 

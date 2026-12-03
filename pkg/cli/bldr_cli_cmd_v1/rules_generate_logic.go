@@ -51,12 +51,12 @@ func DirectiveContent(host TargetHost) string {
 	case HostCursor:
 		return `# ZQK Cursor Rules
 
-## Code Search & AST Navigation (Sub-15ms zgrep)
-- **Prefer zgrep over ripgrep or full codebase scans:** zgrep provides sub-15ms trigram indexing and Go AST structural queries saving >90% context tokens for Cursor:
+## Code Search & AST Navigation (Trigram-Indexed zgrep)
+- **Prefer zgrep over ripgrep or full codebase scans:** zgrep provides fast trigram-indexed and Go AST structural queries with strict token budgeting for Cursor:
   - Find structs: ` + "`" + `zgrep --ast --kind struct <Name>` + "`" + `
   - Find functions/methods: ` + "`" + `zgrep --ast --kind func <Name>` + "`" + `
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
-  - Strictly token-budgeted output: ` + "`" + `zgrep --max-tokens 2000 -f json <query>` + "`" + `
+  - Strictly token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
 - Never dump entire package directories into chat context; use targeted zgrep queries.
 
 ## Persistent Knowledge Kernel Rules & Done-Gates
@@ -69,12 +69,12 @@ func DirectiveContent(host TargetHost) string {
 	case HostClaude:
 		return `# ZQK Claude Code Directives
 
-## Code Search & AST Navigation (Sub-15ms zgrep)
-- **Prefer zgrep over raw shell grep or find:** zgrep provides sub-15ms trigram indexing and Go AST structural queries saving >90% context tokens for Claude Code:
+## Code Search & AST Navigation (Trigram-Indexed zgrep)
+- **Prefer zgrep over raw shell grep or find:** zgrep provides fast trigram-indexed and Go AST structural queries with strict token budgeting for Claude Code:
   - Find structs: ` + "`" + `zgrep --ast --kind struct <Name>` + "`" + `
   - Find functions/methods: ` + "`" + `zgrep --ast --kind func <Name>` + "`" + `
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
-  - Token-budgeted output: ` + "`" + `zgrep --max-tokens 2000 -f json <query>` + "`" + `
+  - Token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
 - Never dump unbounded search results into context; always use targeted zgrep AST queries.
 
 ## Persistent Knowledge Kernel Rules & Done-Gates
@@ -87,12 +87,12 @@ func DirectiveContent(host TargetHost) string {
 	case HostWindsurf:
 		return `# ZQK Windsurf Directives
 
-## Code Search & AST Navigation (Sub-15ms zgrep)
-- **Prefer zgrep over raw search:** zgrep provides sub-15ms trigram indexing and Go AST structural queries saving >90% context tokens:
+## Code Search & AST Navigation (Trigram-Indexed zgrep)
+- **Prefer zgrep over raw search:** zgrep provides fast trigram-indexed and Go AST structural queries with strict token budgeting:
   - Find structs: ` + "`" + `zgrep --ast --kind struct <Name>` + "`" + `
   - Find functions/methods: ` + "`" + `zgrep --ast --kind func <Name>` + "`" + `
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
-  - Token-budgeted output: ` + "`" + `zgrep --max-tokens 2000 -f json <query>` + "`" + `
+  - Token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
 
 ## Persistent Knowledge Kernel Rules & Done-Gates
 - **Contract-Driven Verification:** Do not mark tasks, criteria, or backlog items complete without verification.
@@ -104,12 +104,12 @@ func DirectiveContent(host TargetHost) string {
 	case HostAgents:
 		return `# ZQK Universal Agent Directives
 
-## Code Search & AST Navigation (Sub-15ms zgrep)
-- **Prefer zgrep over raw shell grep or find:** zgrep provides sub-15ms trigram indexing and Go AST structural queries saving >90% context tokens:
+## Code Search & AST Navigation (Trigram-Indexed zgrep)
+- **Prefer zgrep over raw shell grep or find:** zgrep provides fast trigram-indexed and Go AST structural queries with strict token budgeting:
   - Find structs: ` + "`" + `zgrep --ast --kind struct <Name>` + "`" + `
   - Find functions/methods: ` + "`" + `zgrep --ast --kind func <Name>` + "`" + `
   - Find receiver methods: ` + "`" + `zgrep --ast --recv <TypeName>` + "`" + `
-  - Token-budgeted output: ` + "`" + `zgrep --max-tokens 2000 -f json <query>` + "`" + `
+  - Token-budgeted output: ` + "`" + `zgrep -f compact --max-tokens 2000 <query>` + "`" + ` (use ` + "`" + `-f json` + "`" + ` for structured parsing)
 - Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.
 
 ## Persistent Knowledge Kernel Rules & Done-Gates

@@ -136,14 +136,14 @@ func isOutsideRepoTarget(target, projectRoot string) bool {
 func buildFindSteeringNudge(target string) string {
 	return paths.RewriteCanonicalCLIInvocations(
 		"Non-compliance steering signal (GH-1220): raw `find` bypasses ZQK's trigram index and token budget. " +
-			"Use `zqk grep \"<pattern>\" " + target + " --max-tokens 2000 -f json` (or `zgrep --ast --kind func " + target + "`) for sub-15ms bounded code discovery.",
+			"Use `zqk grep \"<pattern>\" " + target + " -f compact --max-tokens 2000` (or `zgrep --ast --kind func " + target + "`, `-f json` for structured parsing) for fast trigram-indexed bounded code discovery.",
 	)
 }
 
 // FormatSteeringNudge returns a concise corrective nudge for intercepted raw search commands.
 func FormatSteeringNudge(rewrittenCmd string) string {
 	if strings.TrimSpace(rewrittenCmd) == "" {
-		return paths.RewriteCanonicalCLIInvocations("Use `zqk grep \"<pattern>\" --max-tokens 2000 -f json` instead of raw shell grep/rg.")
+		return paths.RewriteCanonicalCLIInvocations("Use `zqk grep \"<pattern>\" -f compact --max-tokens 2000` (or `-f json` for structured parsing) instead of raw shell grep/rg.")
 	}
 	return paths.RewriteCanonicalCLIInvocations(
 		"Intercepted search (GH-1220): redirected to token-budgeted zqk grep trigram engine -> " + rewrittenCmd,

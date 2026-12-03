@@ -120,3 +120,52 @@ func TestEngine_RunSelfBench_ReportsNegativeReductionWhenOverheadExceedsBaseline
 		}
 	})
 }
+
+func TestEngine_RunSelfBench_ApplesToApplesMatchCapHonesty(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	var content strings.Builder
+	content.WriteString("package caphonesty\n")
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&content, "// CapHonestyTarget line %03d short\n", i)
+	}
+	if err := fileutil.WriteFile(filepath.Join(root, "cap.go"), []byte(content.String()), paths.FilePerm644); err != nil {
+		t.Fatalf("failed writing fixture: %v", err)
+	}
+
+	engine := NewEngine(root)
+	report, err := engine.RunSelfBench(context.Background(), SearchOptions{
+		Query:        "CapHonestyTarget",
+		MaxMatches:   20,
+		MaxTokens:    10000,
+		OutputFormat: "json",
+	})
+	if err != nil {
+		t.Fatalf("RunSelfBench failed: %v", err)
+	}
+	if report.MatchCap != 20 {
+		t.Errorf("expected MatchCap=20, got %d", report.MatchCap)
+	}
+	if report.BaselineMatches != 20 || report.ZgrepMatches != 20 {
+		t.Errorf("expected apples-to-apples 20 matches on both arms, got baseline=%d zgrep=%d", report.BaselineMatches, report.ZgrepMatches)
+	}
+	if report.UncappedBaselineMatches != 150 {
+		t.Errorf("expected UncappedBaselineMatches=150, got %d", report.UncappedBaselineMatches)
+	}
+	if report.TokenReductionPct >= 0 {
+		t.Errorf("expected negative apples-to-apples TokenReductionPct for un-truncated JSON vs raw lines at same cap, got %.2f", report.TokenReductionPct)
+	}
+	if report.UncappedTokenReductionPct <= 0 {
+		t.Errorf("expected positive UncappedTokenReductionPct vs 150 uncapped matches, got %.2f", report.UncappedTokenReductionPct)
+	}
+
+	table := FormatBenchTable(report, "")
+	if !strings.Contains(table, "same -m 20 cap") || !strings.Contains(table, "Uncapped Raw Baseline:") {
+		t.Errorf("expected table to disclose both match cap and uncapped raw baseline, got:\n%s", table)
+	}
+	md := FormatBenchMarkdown(report, "")
+	if !strings.Contains(md, "same `-m 20` cap") || !strings.Contains(md, "**Uncapped Raw Baseline:**") {
+		t.Errorf("expected markdown to disclose both match cap and uncapped raw baseline, got:\n%s", md)
+	}
+}

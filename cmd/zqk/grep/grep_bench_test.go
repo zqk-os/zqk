@@ -39,8 +39,70 @@ func TestGrepBench_TableAndJSON(t *testing.T) {
 		if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
 			t.Fatalf("invalid json output: %v\n%s", err, buf.String())
 		}
+		if report.ZgrepFormat != "json" {
+			t.Errorf("expected --bench -f json to measure json format, got %q", report.ZgrepFormat)
+		}
+		if report.MatchCap != search.DefaultMaxMatches {
+			t.Errorf("expected default MatchCap=%d, got %d", search.DefaultMaxMatches, report.MatchCap)
+		}
+		if report.BaselineMatches != search.DefaultMaxMatches {
+			t.Errorf("expected apples-to-apples BaselineMatches=%d, got %d", search.DefaultMaxMatches, report.BaselineMatches)
+		}
+		if report.UncappedBaselineMatches != 120 {
+			t.Errorf("expected UncappedBaselineMatches=120, got %d", report.UncappedBaselineMatches)
+		}
 		if report.BaselineMatches < 100 || report.TokenReductionPct <= 0 {
 			t.Fatalf("unexpected bench report: %+v", report)
+		}
+	})
+
+	t.Run("compact_default_and_explicit", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"--bench", "SelfBenchSymbol", root, "--max-tokens", "300"},
+			{"--bench", "SelfBenchSymbol", root, "--max-tokens", "300", "-f", "compact"},
+		} {
+			cmd := NewGrepCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("zqk grep %v failed: %v", args, err)
+			}
+			out := buf.String()
+			for _, want := range []string{"Format: compact", "same -m 100 cap", "Uncapped Raw Baseline:"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("expected output for %v to contain %q, got:\n%s", args, want, out)
+				}
+			}
+		}
+	})
+
+	t.Run("json_honors_format_and_reports_cap_honestly", func(t *testing.T) {
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"--bench", "SelfBenchSymbol", root, "-m", "20", "--max-tokens", "10000", "-f", "json"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("zqk grep --bench -m 20 -f json failed: %v", err)
+		}
+		var report search.BenchReport
+		if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
+			t.Fatalf("invalid json output: %v\n%s", err, buf.String())
+		}
+		if report.ZgrepFormat != "json" {
+			t.Errorf("expected zgrep_format=json, got %q", report.ZgrepFormat)
+		}
+		if report.MatchCap != 20 || report.BaselineMatches != 20 || report.ZgrepMatches != 20 {
+			t.Errorf("expected apples-to-apples cap of 20 matches, got cap=%d base=%d zgrep=%d",
+				report.MatchCap, report.BaselineMatches, report.ZgrepMatches)
+		}
+		if report.UncappedBaselineMatches != 120 {
+			t.Errorf("expected uncapped_baseline_matches=120, got %d", report.UncappedBaselineMatches)
+		}
+		if report.TokenReductionPct >= 0 {
+			t.Errorf("expected negative apples-to-apples reduction for un-truncated JSON vs raw lines at -m 20, got %.2f", report.TokenReductionPct)
 		}
 	})
 

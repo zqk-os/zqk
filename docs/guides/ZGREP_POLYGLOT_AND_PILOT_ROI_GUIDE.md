@@ -48,7 +48,7 @@ zqk init --merge
 | List all interfaces/traits across TS, Rust & Go | `zqk grep --ast --kind interface` |
 | Find methods belonging to a class, struct, or Rust `impl` | `zqk grep --ast --recv OrderService` |
 | Find functions/methods matching a symbol name | `zqk grep --ast --kind func "Validate"` |
-| Token-budgeted JSON output for AI coding agents | `zqk grep "payment" --max-tokens 2000 -f json` |
+| Token-budgeted compact output for AI coding agents | `zqk grep "payment" -f compact --max-tokens 2000` |
 | Instant side-by-side token & latency self-benchmark | `zqk grep --bench "payment"` (or `-f json`) |
 | Rebuild persistent trigram index cache (with cold-index stats) | `zqk grep --reindex -f json` |
 
@@ -61,7 +61,7 @@ zqk init --merge
 - **USE `zgrep` (`zqk grep`)** for:
   - Cross-file codebase discovery and symbol lookup (`--ast --kind`, `--ast --recv`).
   - Regex or literal searches across repositories where raw `grep`/`rg`/`find` would overflow token budgets.
-  - Structured, token-budgeted agent responses (`--max-tokens 2000 -f json`).
+  - Token-budgeted compact agent responses (`-f compact --max-tokens 2000`, or `-f json` for structured parsing).
 - **USE standard file reads** for:
   - Reading a single file whose exact path you already know.
   - Targeted line-range inspection after `zgrep` has returned the exact file and line numbers.

@@ -12,7 +12,7 @@ func NewDemoCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("demo")
 	builder.WithShort("Interactive terminal showcase of ZQK capabilities")
 	help := clipkg.DynamicHelpBuilder("Interactive terminal showcase of ZQK capabilities")
-	help.WithDescriptionLines("Interactive terminal demonstration showcasing sub-15ms zgrep AST search,")
+	help.WithDescriptionLines("Interactive terminal demonstration showcasing fast trigram-indexed zgrep AST search,")
 	help.WithDescriptionLines("Verifiable Delivery Standard (VDS) verification gates, and multi-agent coordination,")
 	help.WithDescriptionLines("concluding with a community star and fork invitation.")
 	help.AddExample("Run interactive terminal showcase", "zqk demo")

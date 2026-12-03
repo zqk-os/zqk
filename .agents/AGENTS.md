@@ -89,7 +89,7 @@
   3. **Resume Program Trajectory:** Immediately output the minted object receipt (TD-xxx / BLI-xxx), query `./bin/zqk workflow whats-next`, and continue tracking the active priority plan without yielding or getting distracted.
 
 ## Code Search & Token Conservation (`zqk grep`)
-- **Prefer `zqk grep` (alias `zgrep`) over raw shell `grep` or `find`:** `zqk grep` provides sub-15ms trigram indexing, Go AST structural queries (`--ast --kind struct|func`, `--ast --recv <Type>`), and strict token budgeting (`--max-tokens 2000 -f json`). Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.
+- **Prefer `zqk grep` (alias `zgrep`) over raw shell `grep` or `find`:** `zqk grep` provides fast trigram-indexed search, Go AST structural queries (`--ast --kind struct|func`, `--ast --recv <Type>`), and strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing). Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.
 
 ## Universal AGENTS.md
 - This file is the headless-safe directive surface (Vector B). IDE rule forests are optional packs.
