@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -39,8 +40,18 @@ func ambientLogFilePath(projectRoot string) string {
 	return filepath.Join(projectRoot, ambientLogFileRel)
 }
 
+// ambientCmdLineBelongsToProjectRoot reports whether cmdLine is an ambient daemon strictly
+// scoped to projectRoot using exact token/path equality (never substring matching).
+func ambientCmdLineBelongsToProjectRoot(cmdLine, projectRoot string) bool {
+	return schedulerpkg.CmdLineBelongsToProjectRoot(cmdLine, "ambient daemon", projectRoot)
+}
+
 func findAmbientPIDsFromProcessTable(projectRoot string) []int {
-	cleanRoot := filepath.Clean(projectRoot)
+	trimmed := strings.TrimSpace(projectRoot)
+	if trimmed == "" {
+		return nil
+	}
+	cleanRoot := filepath.Clean(trimmed)
 	out, err := execwrap.Command("ps", "-eo", "pid,args").Output()
 	if err != nil {
 		return nil
@@ -53,17 +64,16 @@ func findAmbientPIDsFromProcessTable(projectRoot string) []int {
 		if line == "" || strings.HasPrefix(line, "PID") {
 			continue
 		}
-		if !strings.Contains(line, "ambient daemon") {
+		spaceIdx := strings.IndexAny(line, " \t")
+		if spaceIdx <= 0 {
 			continue
 		}
-		if !strings.Contains(line, cleanRoot) {
+		pidStr := strings.TrimSpace(line[:spaceIdx])
+		cmdLine := strings.TrimSpace(line[spaceIdx+1:])
+		if !ambientCmdLineBelongsToProjectRoot(cmdLine, cleanRoot) {
 			continue
 		}
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
-			continue
-		}
-		pid, err := strconv.Atoi(parts[0])
+		pid, err := strconv.Atoi(pidStr)
 		if err != nil || pid <= 0 || pid == myPID {
 			continue
 		}
@@ -122,12 +132,10 @@ func readAmbientPID(projectRoot string) (int, bool) {
 			_ = fileutil.Remove(pidPath)
 		}
 	}
-	// Fallback: check process table for live ambient daemon belonging to projectRoot
+	// Fallback: check process table for live ambient daemon strictly belonging to projectRoot
+	// (read-only: never adopt or overwrite PID file during status/read checks).
 	if pids := findAmbientPIDsFromProcessTable(projectRoot); len(pids) > 0 {
-		pid := pids[0]
-		_ = fileutil.EnsureDir(filepath.Dir(pidPath))
-		_ = fileutil.WriteFile(pidPath, []byte(strconv.Itoa(pid)), paths.FilePerm644)
-		return pid, true
+		return pids[0], true
 	}
 	return 0, false
 }
@@ -172,11 +180,18 @@ func runAmbientDaemon(cmd *cobra.Command, projectRoot string) error {
 	}
 	defer releaseLock()
 
-	// Terminate any stale orphaned ambient daemons running for this project root (e.g. from wiped workspace)
+	// Terminate any stale orphaned ambient daemons running for this exact project root (e.g. from wiped workspace)
 	currentPID := os.Getpid()
+	daemonLogger := logging.GetLoggerFromProfile("cli")
 	for _, oldPID := range findRunningAmbientPIDs(cleanRoot) {
 		if oldPID != currentPID {
 			if oldProc, err := os.FindProcess(oldPID); err == nil {
+				logging.Fluent(daemonLogger).Info("ambient_signal_sent").
+					Int("target_pid", oldPID).
+					String("project_root", cleanRoot).
+					String("signal", syscall.SIGTERM.String()).
+					String("reason", "orphaned_daemon_cleanup_on_start").
+					Log()
 				_ = oldProc.Signal(syscall.SIGTERM)
 			}
 		}
@@ -345,6 +360,12 @@ func StopDaemonWithOutput(projectRoot string, out io.Writer) error {
 
 	for _, pid := range pids {
 		if process, err := os.FindProcess(pid); err == nil {
+			logging.Fluent(logger).Info("ambient_signal_sent").
+				Int("target_pid", pid).
+				String("project_root", projectRoot).
+				String("signal", syscall.SIGTERM.String()).
+				String("reason", "explicit_stop").
+				Log()
 			_ = process.Signal(syscall.SIGTERM)
 		}
 	}
@@ -371,6 +392,12 @@ func StopDaemonWithOutput(projectRoot string, out io.Writer) error {
 	for _, pid := range pids {
 		if proc, err := os.FindProcess(pid); err == nil {
 			if err := proc.Signal(syscall.Signal(0)); err == nil {
+				logging.Fluent(logger).Info("ambient_signal_sent").
+					Int("target_pid", pid).
+					String("project_root", projectRoot).
+					String("signal", syscall.SIGKILL.String()).
+					String("reason", "explicit_stop_force_kill").
+					Log()
 				_ = proc.Signal(syscall.SIGKILL)
 			}
 		}

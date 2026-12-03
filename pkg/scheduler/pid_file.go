@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -292,25 +294,140 @@ func findSchedulerProcessesByCommand(projectRoot string) (map[int]string, error)
 	}
 }
 
-// processBelongsToProjectRoot reports whether pid's command line references this project root.
-// Prefer matching env-style ZQK_PROJECT_ROOT=<root> or an absolute root path segment.
-func processBelongsToProjectRoot(pid int, rootNorm string) bool {
-	if rootNorm == emptyValue {
-		return false
+// cleanProjectRootForMatch normalizes a project root path for exact identity comparisons.
+func cleanProjectRootForMatch(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == emptyValue {
+		return emptyValue
 	}
-	cmdLine := process.ProcessCommandLine(pid)
-	if !strings.Contains(cmdLine, "scheduler start --foreground") {
-		return false
+	cleaned := filepath.Clean(trimmed)
+	if cleaned != string(filepath.Separator) {
+		cleaned = strings.TrimRight(cleaned, string(filepath.Separator))
 	}
-	projEnv := zqkenv.ProjectRoot().Name() + "=" + rootNorm
-	if strings.Contains(cmdLine, projEnv) {
-		return true
-	}
-	return strings.Contains(cmdLine, rootNorm)
+	return cleaned
 }
 
-// IsSchedulerRunning checks if the scheduler daemon is running by checking the PID file
-// Also scans for orphaned processes that might not have a PID file
+// tokenizeCommandLine splits a command line string into tokens, respecting single and double quotes.
+func tokenizeCommandLine(cmdLine string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inSingle := false
+	inDouble := false
+	hasToken := false
+
+	for i := 0; i < len(cmdLine); i++ {
+		c := cmdLine[i]
+		switch {
+		case c == '\'' && !inDouble:
+			inSingle = !inSingle
+			hasToken = true
+		case c == '"' && !inSingle:
+			inDouble = !inDouble
+			hasToken = true
+		case (c == ' ' || c == '\t' || c == '\n' || c == '\r') && !inSingle && !inDouble:
+			if hasToken {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+				hasToken = false
+			}
+		default:
+			cur.WriteByte(c)
+			hasToken = true
+		}
+	}
+	if hasToken {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+// extractExplicitProjectRoot parses explicit project root identity from command line tokens
+// (--project-root <path>, --project-root=<path>, or <ENV_PROJECT_ROOT>=<path>).
+func extractExplicitProjectRoot(tokens []string) (string, bool) {
+	envPrefix := zqkenv.ProjectRoot().Name() + "="
+	const flagProjectRoot = "--project-root"
+	const flagProjectRootEq = "--project-root="
+
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if strings.HasPrefix(tok, envPrefix) {
+			val := strings.TrimPrefix(tok, envPrefix)
+			if val != emptyValue {
+				return cleanProjectRootForMatch(val), true
+			}
+		}
+		if strings.HasPrefix(tok, flagProjectRootEq) {
+			val := strings.TrimPrefix(tok, flagProjectRootEq)
+			if val != emptyValue {
+				return cleanProjectRootForMatch(val), true
+			}
+		}
+		if tok == flagProjectRoot && i+1 < len(tokens) {
+			val := tokens[i+1]
+			if val != emptyValue {
+				return cleanProjectRootForMatch(val), true
+			}
+		}
+	}
+	return emptyValue, false
+}
+
+// CmdLineBelongsToProjectRoot reports whether cmdLine is a daemon process containing requiredSubcmd
+// strictly scoped to projectRoot. It uses exact token/path matching — never substring matching —
+// so sibling prefixes (/x/proj vs /x/proj-2) and ancestor roots ($HOME vs $HOME/proj) never collide.
+func CmdLineBelongsToProjectRoot(cmdLine, requiredSubcmd, rootNorm string) bool {
+	normRoot := cleanProjectRootForMatch(rootNorm)
+	if normRoot == emptyValue {
+		return false
+	}
+	if requiredSubcmd != emptyValue && !strings.Contains(cmdLine, requiredSubcmd) {
+		return false
+	}
+	tokens := tokenizeCommandLine(cmdLine)
+	if len(tokens) == 0 {
+		return false
+	}
+
+	// Explicit project root flag or env var is authoritative.
+	if explicitRoot, ok := extractExplicitProjectRoot(tokens); ok {
+		return explicitRoot == normRoot
+	}
+
+	// Fallback: match exact binary location <root>/bin/<exe> (skipping leading KEY=VAL env prefixes).
+	expectedBinDir := filepath.Join(normRoot, "bin")
+	for _, tok := range tokens {
+		if strings.Contains(tok, "=") && !strings.HasPrefix(tok, string(filepath.Separator)) {
+			continue
+		}
+		cleanExe := filepath.Clean(tok)
+		return filepath.Dir(cleanExe) == expectedBinDir
+	}
+	return false
+}
+
+// cmdLineBelongsToProjectRoot reports whether cmdLine is a foreground scheduler daemon
+// strictly scoped to rootNorm.
+func cmdLineBelongsToProjectRoot(cmdLine, rootNorm string) bool {
+	return CmdLineBelongsToProjectRoot(cmdLine, "scheduler start --foreground", rootNorm)
+}
+
+// processBelongsToProjectRoot reports whether pid's command line strictly belongs to this project root.
+func processBelongsToProjectRoot(pid int, rootNorm string) bool {
+	if cleanProjectRootForMatch(rootNorm) == emptyValue {
+		return false
+	}
+	return cmdLineBelongsToProjectRoot(process.ProcessCommandLine(pid), rootNorm)
+}
+
+// Testable hooks for process scanning in IsSchedulerRunning.
+var (
+	findSchedulerProcessesFunc   = findSchedulerProcessesByCommand
+	isSchedulerDaemonProcessFunc = isSchedulerDaemonProcess
+)
+
+// IsSchedulerRunning checks if the scheduler daemon is running by checking the PID file.
+// Read-only with respect to other processes: it NEVER kills processes or adopts untracked PIDs
+// into this project's PID file.
 func IsSchedulerRunning(projectRoot string) (isRunning bool, pid int, err error) {
 	pid, err = readPIDFile(projectRoot)
 	if err != nil && !isPIDFileNotExist(err) {
@@ -324,62 +441,30 @@ func IsSchedulerRunning(projectRoot string) (isRunning bool, pid int, err error)
 		if IsProcessRunning(pid) {
 			return true, pid, nil
 		}
-		// Process is dead - clean up stale PID file and keep-alive file so status checks
-		// and orphan scan (which uses recent keep-alive as daemon signal) stay accurate.
+		// Process is dead - clean up stale PID file and keep-alive file so status checks stay accurate.
 		_ = removePIDFile(projectRoot) //nolint:errcheck // Cleanup errors are non-critical
 		if projectRoot != emptyValue {
 			_ = RemoveKeepAlive(projectRoot) //nolint:errcheck // Cleanup errors are non-critical
 		}
+		return false, 0, nil
 	}
 
-	// PID file doesn't exist or points to dead process - scan for orphaned processes
-	// This catches cases where scheduler was started without PID file tracking
-	// Only scan if PID file doesn't exist (not if it was stale) to avoid false positives
-	// when processes are starting up
-	if err != nil {
-		// PID file doesn't exist - safe to scan for orphaned processes
-		orphanedProcs, scanErr := findSchedulerProcessesByCommand(projectRoot)
-		if scanErr == nil && len(orphanedProcs) > 0 {
-			// Found orphaned zqk processes - verify they are actually daemons by checking command line
-			var legitDaemons []int
-			for foundPID := range orphanedProcs {
-				if IsProcessRunning(foundPID) && isSchedulerDaemonProcess(foundPID) {
-					legitDaemons = append(legitDaemons, foundPID)
-				}
+	// PID file doesn't exist: report any untracked scheduler processes for this exact root
+	// via structured logging only — NEVER kill or adopt them during a status check.
+	if orphanedProcs, scanErr := findSchedulerProcessesFunc(projectRoot); scanErr == nil && len(orphanedProcs) > 0 {
+		var untrackedPIDs []int
+		for foundPID := range orphanedProcs {
+			if IsProcessRunning(foundPID) && isSchedulerDaemonProcessFunc(foundPID) {
+				untrackedPIDs = append(untrackedPIDs, foundPID)
 			}
-
-			if len(legitDaemons) > 1 {
-				// Process doubles detected! Automatically resolve the collision by forcefully
-				// killing the duplicates, keeping only the most recently spawned daemon (last in the list).
-				// This robust self-healing ensures the system never deadlocks over file locks.
-				survivorPID := legitDaemons[len(legitDaemons)-1]
-				for _, duplicatePID := range legitDaemons {
-					if duplicatePID != survivorPID {
-						if p, err := os.FindProcess(duplicatePID); err == nil {
-							_ = p.Kill() // Force kill the duplicate clone
-						}
-					}
-				}
-
-				// Update PID file to point to the surviving daemon
-				pidFilePath := getPIDFilePath(projectRoot)
-				schedulerDir := filepath.Dir(pidFilePath)
-				if mkdirErr := fileutil.MkdirAll(schedulerDir, paths.DirPerm755); mkdirErr == nil {
-					pidStr := strconv.Itoa(survivorPID)
-					_ = fileutil.WriteFile(pidFilePath, []byte(pidStr), paths.FilePerm644) //nolint:errcheck // Best effort
-				}
-				return true, survivorPID, nil
-			} else if len(legitDaemons) == 1 {
-				foundPID := legitDaemons[0]
-				// Found exactly one legitimate daemon. Update PID file to point to it.
-				pidFilePath := getPIDFilePath(projectRoot)
-				schedulerDir := filepath.Dir(pidFilePath)
-				if mkdirErr := fileutil.MkdirAll(schedulerDir, paths.DirPerm755); mkdirErr == nil {
-					pidStr := strconv.Itoa(foundPID)
-					_ = fileutil.WriteFile(pidFilePath, []byte(pidStr), paths.FilePerm644) //nolint:errcheck // Best effort
-				}
-				return true, foundPID, nil
-			}
+		}
+		if len(untrackedPIDs) > 0 {
+			logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+			SchedulerDaemonLog(logger).Warn("scheduler_untracked_processes_detected").
+				ProjectRoot(projectRoot).
+				Int("count", len(untrackedPIDs)).
+				String("pids", fmt.Sprintf("%v", untrackedPIDs)).
+				Log()
 		}
 	}
 
@@ -428,7 +513,7 @@ func StopSchedulerByPID(projectRoot string) error {
 // StopSchedulerByPIDWithWait is like StopSchedulerByPID but uses maxWait as the poll budget.
 // If maxWait <= 0, StopSchedulerShutdownWait is used.
 func StopSchedulerByPIDWithWait(projectRoot string, maxWait time.Duration) error {
-	pid, err := SignalSchedulerByPID(projectRoot, syscall.SIGTERM)
+	pid, err := signalSchedulerByPIDWithReason(projectRoot, syscall.SIGTERM, "explicit_stop")
 	if err != nil {
 		return err
 	}
@@ -439,6 +524,12 @@ func StopSchedulerByPIDWithWait(projectRoot string, maxWait time.Duration) error
 // Unlike StopSchedulerByPID, this does NOT wait for exit and does NOT remove PID/keep-alive files.
 // This supports "initiate shutdown and return immediately" behavior for CLI UX (avoid misleading timeouts).
 func SignalSchedulerByPID(projectRoot string, sig syscall.Signal) (pid int, err error) {
+	return signalSchedulerByPIDWithReason(projectRoot, sig, "explicit_signal")
+}
+
+// signalSchedulerByPIDWithReason sends sig to the tracked scheduler daemon PID for projectRoot
+// and emits a structured log recording target PID, project root, signal, and reason.
+func signalSchedulerByPIDWithReason(projectRoot string, sig syscall.Signal, reason string) (pid int, err error) {
 	running, pid, err := IsSchedulerRunning(projectRoot)
 	if err != nil {
 		return 0, err
@@ -449,11 +540,18 @@ func SignalSchedulerByPID(projectRoot string, sig syscall.Signal) (pid int, err 
 	if err := RefuseSupervisorSelfStop(pid); err != nil {
 		return pid, err
 	}
-	process, err := os.FindProcess(pid)
+	proc, err := os.FindProcess(pid)
 	if err != nil {
 		return pid, errfmt.Errorf("failed to find process %d: %w", pid, err)
 	}
-	if err := process.Signal(sig); err != nil {
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	SchedulerDaemonLog(logger).Info("scheduler_signal_sent").
+		Int("target_pid", pid).
+		ProjectRoot(projectRoot).
+		String("signal", sig.String()).
+		String("reason", reason).
+		Log()
+	if err := proc.Signal(sig); err != nil {
 		return pid, errfmt.Errorf("failed to send signal %v to process %d: %w", sig, pid, err)
 	}
 	return pid, nil
@@ -462,14 +560,14 @@ func SignalSchedulerByPID(projectRoot string, sig syscall.Signal) (pid int, err 
 // ForceKillSchedulerByPID sends SIGKILL to the scheduler daemon PID for projectRoot and removes PID/keep-alive files.
 // Use when a graceful stop is not completing and an operator needs an abrupt shutdown.
 func ForceKillSchedulerByPID(projectRoot string) error {
-	pid, err := SignalSchedulerByPID(projectRoot, syscall.SIGKILL)
+	pid, err := signalSchedulerByPIDWithReason(projectRoot, syscall.SIGKILL, "explicit_force_kill")
 	if err != nil {
 		return err
 	}
 	// Best effort cleanup so status/start don't keep seeing stale PID.
 	_ = removePIDFile(projectRoot)   //nolint:errcheck
 	_ = RemoveKeepAlive(projectRoot) //nolint:errcheck
-	_ = pid                          // keep for future structured logging if needed
+	_ = pid                          // logged by signalSchedulerByPIDWithReason
 	return nil
 }
 

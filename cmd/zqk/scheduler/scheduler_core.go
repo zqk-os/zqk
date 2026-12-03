@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -63,6 +64,7 @@ const (
 	schedulerFieldProjectType          = "project_type"
 	schedulerFieldJobsPaused           = "jobs_paused"
 	schedulerFieldInProcess            = "in_process"
+	schedulerFieldLastExit             = "last_exit"
 	schedulerFieldPID                  = "pid"
 	schedulerFieldDir                  = "dir"
 	schedulerGOOSWindows               = "windows"
@@ -602,17 +604,50 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 	// Use a context that is cancelled on SIGTERM/SIGINT so the daemon exits when "scheduler stop"
 	// sends SIGTERM or user hits Ctrl+C. The timeout hook does not pass a signal-aware context for
 	// daemon commands, so cmd.Context() is never cancelled on signal (see SIGNAL_AND_CONTEXT.md).
+	daemonStartTime := time.Now()
+	var recordExitOnce sync.Once
+	recordExit := func(reason, sigName string) {
+		recordExitOnce.Do(func() {
+			if projectRoot == emptyValue {
+				return
+			}
+			_ = schedulerpkg.AppendExitDiagnostic(projectRoot, schedulerpkg.NewExitDiagnosticRecord(reason, sigName, daemonStartTime))
+		})
+	}
+
 	interruptCtx := cmd.Context()
 	if interruptCtx == nil {
 		interruptCtx = pkgctx.NewSystemContext()
 	}
+	var caughtSignal string
+	var caughtSignalMu sync.Mutex
 	if runtime.GOOS != schedulerGOOSWindows {
-		sigCtx, stopSignal := signal.NotifyContext(interruptCtx, os.Interrupt, syscall.SIGTERM)
-		defer stopSignal()
+		sigCtx, sigCancel := context.WithCancel(interruptCtx)
+		defer sigCancel()
+		termSigCh := make(chan os.Signal, 1)
+		signal.Notify(termSigCh, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(termSigCh)
+		goroutinelabels.NewGoroutine("scheduler_signal_capture", "capturing SIGINT/SIGTERM for exit diagnostics").StartSimple(func() {
+			select {
+			case <-sigCtx.Done():
+				return
+			case sig := <-termSigCh:
+				caughtSignalMu.Lock()
+				caughtSignal = sig.String()
+				caughtSignalMu.Unlock()
+				recordExit("signal", sig.String())
+				sigCancel()
+			}
+		})
 		interruptCtx = sigCtx
 	}
 
-	startSchedulerBackgroundWatchers(cmd, startCtx, cancel, interruptCtx, projectRoot, storageProvider, profile, sched)
+	getCaughtSignal := func() string {
+		caughtSignalMu.Lock()
+		defer caughtSignalMu.Unlock()
+		return caughtSignal
+	}
+	startSchedulerBackgroundWatchersWithExitRecorder(cmd, startCtx, cancel, interruptCtx, projectRoot, storageProvider, profile, sched, recordExit, getCaughtSignal)
 
 	// Optional pprof HTTP server for performance profiling (ZQK_PPROF=1, default port 6060)
 	diagnostics.StartPprofServerIfEnabled()
@@ -764,13 +799,19 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 	// Start scheduler (this blocks until context is cancelled)
 	// The scheduler runs in the foreground, but the process stays alive
 	if err := sched.Start(startCtx); err != nil {
+		recordExit("start_error", getCaughtSignal())
 		return errfmt.Newf("failed to start scheduler").Wrap(err)
 	}
 
+	recordExit("shutdown", getCaughtSignal())
 	return nil
 }
 
-func startSchedulerBackgroundWatchers(_ *cobra.Command, startCtx context.Context, cancel context.CancelFunc, interruptCtx context.Context, projectRoot string, storageProvider storagepkg.ObjectStorageProvider, profile string, sched schedulerpkg.SchedulerInterface) {
+func startSchedulerBackgroundWatchers(cmd *cobra.Command, startCtx context.Context, cancel context.CancelFunc, interruptCtx context.Context, projectRoot string, storageProvider storagepkg.ObjectStorageProvider, profile string, sched schedulerpkg.SchedulerInterface) {
+	startSchedulerBackgroundWatchersWithExitRecorder(cmd, startCtx, cancel, interruptCtx, projectRoot, storageProvider, profile, sched, nil, nil)
+}
+
+func startSchedulerBackgroundWatchersWithExitRecorder(_ *cobra.Command, startCtx context.Context, cancel context.CancelFunc, interruptCtx context.Context, projectRoot string, storageProvider storagepkg.ObjectStorageProvider, profile string, sched schedulerpkg.SchedulerInterface, recordExit func(reason, sigName string), getCaughtSignal func() string) {
 	// Handle SIGUSR1: capture process dump (goroutines, heap, threads) when threads are escalating.
 	// Emit events via async coordinator (same pattern as start/stop/trigger). Log immediately and run
 	// capture in a background goroutine so the handler can receive more signals and slow capture
@@ -829,6 +870,17 @@ func startSchedulerBackgroundWatchers(_ *cobra.Command, startCtx context.Context
 	// cancel is idempotent: call it from the waiter and immediately if interrupt already fired.
 	goroutinelabels.NewGoroutine("scheduler_interrupt_handler", "handling scheduler interrupt signal").StartSimple(func() {
 		<-interruptCtx.Done()
+		if recordExit != nil {
+			sigName := ""
+			if getCaughtSignal != nil {
+				sigName = getCaughtSignal()
+			}
+			reason := "context_cancelled"
+			if sigName != emptyValue {
+				reason = "signal"
+			}
+			recordExit(reason, sigName)
+		}
 		cancel() // First: unblock sched.Start() so shutdown runs; do not block on I/O below
 		emitSchedulerStartEventViaCoordinator(
 			pkgctx.NewSystemContext(),
@@ -873,6 +925,9 @@ func startSchedulerBackgroundWatchers(_ *cobra.Command, startCtx context.Context
 						String(zqkenv.SchedulerMaxWallDuration().Name(), wallRaw).
 						String("duration", wallDur.String()).
 						Log()
+					if recordExit != nil {
+						recordExit("max_wall_duration", "")
+					}
 					cancel()
 					return nil
 				}
@@ -932,6 +987,9 @@ func startSchedulerBackgroundWatchers(_ *cobra.Command, startCtx context.Context
 						schedulerpkg.SLog(logging.GetLoggerFromProfile(profile)).Info("Scheduler idle with no meaningful work; parent is not main zqk — shutting down").
 							String("idle_timeout", childIdleShutdownTimeout.String()).
 							Log()
+						if recordExit != nil {
+							recordExit("idle_shutdown", "")
+						}
 						cancel()
 						return nil
 					}

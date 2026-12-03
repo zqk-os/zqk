@@ -52,6 +52,11 @@ func showSchedulerStatus(cmd *cobra.Command) error {
 
 		if !status.Running {
 			statusData[objects.FieldKeyStatus] = schedulerStatusNotRunning
+			if status.ProjectRoot != emptyValue {
+				if lastExit, exitErr := schedulerpkg.ReadLastExitDiagnostic(status.ProjectRoot); exitErr == nil && lastExit != nil {
+					statusData[schedulerFieldLastExit] = lastExit
+				}
+			}
 		} else if status.InProcess {
 			statusData[objects.FieldKeyStatus] = schedulerStatusRunning
 			statusData[schedulerFieldInProcess] = true
@@ -92,6 +97,13 @@ func outputSchedulerStatusTable(cmd *cobra.Command, statusData map[string]any) e
 			fmt.Fprintf(&buf, "  Checked: %s (run from project dir or set %s)\n", paths.SchedulerPIDFilePath(proot), zqkenv.ProjectRoot().Name())
 		} else {
 			fmt.Fprintf(&buf, "  No project root (run from project directory or set %s)\n", zqkenv.ProjectRoot().Name())
+		}
+		if lastExit, ok := statusData[schedulerFieldLastExit].(*schedulerpkg.ExitDiagnosticRecord); ok && lastExit != nil {
+			if lastExit.Signal != emptyValue {
+				fmt.Fprintf(&buf, "  Last exit: %s at %s (signal: %s)\n", lastExit.Reason, lastExit.TS, lastExit.Signal)
+			} else {
+				fmt.Fprintf(&buf, "  Last exit: %s at %s\n", lastExit.Reason, lastExit.TS)
+			}
 		}
 	} else {
 		buf.WriteString("Scheduler daemon: Running")

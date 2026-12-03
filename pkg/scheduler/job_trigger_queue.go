@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -555,9 +556,9 @@ func (q *JobTriggerQueue) writeQueue(requests []JobTriggerRequest) error {
 	return nil
 }
 
-// TriggerQueuePollInterval is how often the daemon checks for new trigger requests (e.g. SCH-AUTOFIX-*, test bundles).
-// Shorter interval (500ms) processes enqueued triggers sooner so jobs do not trickle.
-const TriggerQueuePollInterval = 500 * time.Millisecond
+// TriggerQueuePollInterval is the fallback poll interval for cross-process trigger requests
+// (e.g. SCH-AUTOFIX-*, test bundles). Happy-path wakes are fsnotify-driven.
+const TriggerQueuePollInterval = 1 * time.Second
 
 // watchTriggerQueuePollInterval is the ticker period after WatchTriggerQueue's first immediate drain.
 // It defaults to TriggerQueuePollInterval; tests may set it very large to assert the first batch runs
@@ -1045,14 +1046,43 @@ func (q *JobTriggerQueue) drainAndProcessTriggerBatch(ctx context.Context, sched
 }
 
 // WatchTriggerQueue watches for new trigger requests and processes them.
+// Uses fsnotify on the triggers directory for immediate event-driven wakeups with a >=1s fallback ticker.
 func (q *JobTriggerQueue) WatchTriggerQueue(ctx context.Context, scheduler *Scheduler) {
 	q.drainAndProcessTriggerBatch(ctx, scheduler)
+
+	var fsEvents <-chan fsnotify.Event
+	var fsErrs <-chan error
+	triggersDir := filepath.Dir(q.queueFile)
+	_ = fileutil.MkdirAll(triggersDir, paths.DirPerm755)
+	if watcher, wErr := fsnotify.NewWatcher(); wErr == nil {
+		if addErr := watcher.Add(triggersDir); addErr == nil {
+			defer watcher.Close()
+			fsEvents = watcher.Events
+			fsErrs = watcher.Errors
+		} else {
+			_ = watcher.Close()
+		}
+	}
+
 	ticker := time.NewTicker(watchTriggerQueuePollInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case ev, ok := <-fsEvents:
+			if !ok {
+				fsEvents = nil
+				continue
+			}
+			if filepath.Base(ev.Name) == filepath.Base(q.queueFile) &&
+				(ev.Has(fsnotify.Create) || ev.Has(fsnotify.Write) || ev.Has(fsnotify.Rename)) {
+				q.drainAndProcessTriggerBatch(ctx, scheduler)
+			}
+		case _, ok := <-fsErrs:
+			if !ok {
+				fsErrs = nil
+			}
 		case <-ticker.C:
 			q.drainAndProcessTriggerBatch(ctx, scheduler)
 		}

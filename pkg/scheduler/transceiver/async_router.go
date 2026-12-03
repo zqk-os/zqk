@@ -19,8 +19,6 @@ import (
 const (
 	// asyncRouterIdleTimeout is the time a worker waits idle before shutting down
 	asyncRouterIdleTimeout = 5 * time.Minute
-	// asyncRouterCheckInterval is how often workers check for work when idle
-	asyncRouterCheckInterval = 1 * time.Second
 )
 
 // AsyncRouterEventCallback is a callback for emitting router events via coordinator
@@ -485,6 +483,8 @@ func (ar *AsyncRouter) worker(workerID int) {
 	var processedCount, failedCount int
 	startTime := time.Now()
 	idleStartTime := startTime
+	idleTimer := time.NewTimer(asyncRouterIdleTimeout)
+	defer idleTimer.Stop()
 
 	for {
 		select {
@@ -492,95 +492,85 @@ func (ar *AsyncRouter) worker(workerID int) {
 			return
 		case <-ar.shutdown:
 			return
-		default:
-			// Try to get a task from queue
-			select {
-			case task, ok := <-ar.queue:
-				if !ok {
-					// Channel closed
-					return
-				}
+		case task, ok := <-ar.queue:
+			if !ok {
+				// Channel closed
+				return
+			}
 
-				// Reset idle timer when we get work
-				idleStartTime = time.Now()
-
-				// Update queue depth metric
-				if ar.metrics != nil {
-					ar.metrics.UpdateQueueDepth(int64(len(ar.queue)))
-				}
-
-				// Execute routing task
-				err := ar.router.Route(task.ctx, task.message)
-				when.When(func() bool { return err != nil }).Then(func() {
-					failedCount++
-					logging.Fluent(ar.logger).Warn(LogEventSchedulerTransceiverAsyncRouterRoutingFailed).
-						EventType(task.message.EventType).
-						WithError(err).
-						Log()
-				}).OrElse(func() {
-					processedCount++
-					logging.Fluent(ar.logger).Debug(LogEventSchedulerTransceiverAsyncRouterRoutingCompleted).
-						EventType(task.message.EventType).
-						Log()
-				}).Run()
-
-				// Wake another worker if there's more work
-				ar.wakeWorkerIfNeeded()
-
-			default:
-				// No tasks available - check idle timeout
-				idleDuration := time.Since(idleStartTime)
-				if idleDuration >= asyncRouterIdleTimeout {
-					// Idle timeout reached - shut down worker
-					logging.Fluent(ar.logger).Info(LogEventSchedulerTransceiverAsyncRouterWorkerIdleShutdown).
-						WorkerID(workerID).
-						IdleDuration(idleDuration.String()).
-						ProcessedCount(processedCount).
-						FailedCount(failedCount).
-						Log()
-
-					// Emit worker idle shutdown event
-					callback := getAsyncRouterEventCallback()
-					if callback != nil && ar.projectRoot != emptyValue {
-						var projectRoot string
-						var storageProvider any
-						_ = concurrency.RunInRLockWithLogger(
-							&ar.startedMu,
-							LockNameAsyncRouterWorkerIdleShutdownEvent,
-							logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-							func() error {
-								projectRoot = ar.projectRoot
-								storageProvider = ar.storageProvider
-								return nil
-							},
-						)
-						// Use router's context (or derived context) instead of creating new Background()
-						callback(
-							ar.ctx,
-							projectRoot,
-							storageProvider,
-							fmt.Sprintf("worker_%d", workerID),
-							"worker_idle_shutdown",
-							"idle_shutdown",
-							int(ar.activeWorkers.Load()),
-							processedCount,
-							failedCount,
-							time.Since(startTime),
-						)
-					}
-					return
-				}
-
-				// Wait a bit before checking again (with cancellation check)
+			// Reset idle timer when we get work
+			idleStartTime = time.Now()
+			if !idleTimer.Stop() {
 				select {
-				case <-ar.ctx.Done():
-					return
-				case <-ar.shutdown:
-					return
-				case <-time.After(asyncRouterCheckInterval):
-					// Continue loop to check idle timeout
+				case <-idleTimer.C:
+				default:
 				}
 			}
+			idleTimer.Reset(asyncRouterIdleTimeout)
+
+			// Update queue depth metric
+			if ar.metrics != nil {
+				ar.metrics.UpdateQueueDepth(int64(len(ar.queue)))
+			}
+
+			// Execute routing task
+			err := ar.router.Route(task.ctx, task.message)
+			when.When(func() bool { return err != nil }).Then(func() {
+				failedCount++
+				logging.Fluent(ar.logger).Warn(LogEventSchedulerTransceiverAsyncRouterRoutingFailed).
+					EventType(task.message.EventType).
+					WithError(err).
+					Log()
+			}).OrElse(func() {
+				processedCount++
+				logging.Fluent(ar.logger).Debug(LogEventSchedulerTransceiverAsyncRouterRoutingCompleted).
+					EventType(task.message.EventType).
+					Log()
+			}).Run()
+
+			// Wake another worker if there's more work
+			ar.wakeWorkerIfNeeded()
+
+		case <-idleTimer.C:
+			// Idle timeout reached - shut down worker without periodic busy polling
+			idleDuration := time.Since(idleStartTime)
+			logging.Fluent(ar.logger).Info(LogEventSchedulerTransceiverAsyncRouterWorkerIdleShutdown).
+				WorkerID(workerID).
+				IdleDuration(idleDuration.String()).
+				ProcessedCount(processedCount).
+				FailedCount(failedCount).
+				Log()
+
+			// Emit worker idle shutdown event
+			callback := getAsyncRouterEventCallback()
+			if callback != nil && ar.projectRoot != emptyValue {
+				var projectRoot string
+				var storageProvider any
+				_ = concurrency.RunInRLockWithLogger(
+					&ar.startedMu,
+					LockNameAsyncRouterWorkerIdleShutdownEvent,
+					logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+					func() error {
+						projectRoot = ar.projectRoot
+						storageProvider = ar.storageProvider
+						return nil
+					},
+				)
+				// Use router's context (or derived context) instead of creating new Background()
+				callback(
+					ar.ctx,
+					projectRoot,
+					storageProvider,
+					fmt.Sprintf("worker_%d", workerID),
+					"worker_idle_shutdown",
+					"idle_shutdown",
+					int(ar.activeWorkers.Load()),
+					processedCount,
+					failedCount,
+					time.Since(startTime),
+				)
+			}
+			return
 		}
 	}
 }

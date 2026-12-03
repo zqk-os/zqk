@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -43,8 +44,9 @@ const (
 	// coordinationEventLogLockTimeout bounds wait when another process holds the events.jsonl flock.
 	coordinationEventLogLockTimeout = 5 * time.Second
 
-	// eventLogEOFRetryDelay bounds the polling backoff when the event log reader hits EOF.
-	eventLogEOFRetryDelay = 50 * time.Millisecond
+	// eventLogEOFRetryDelay bounds the fallback polling backoff when the event log reader hits EOF
+	// (happy-path wakes are fsnotify-driven so idle daemons do not burn CPU wakes).
+	eventLogEOFRetryDelay = 1 * time.Second
 )
 
 // NewCoordinationChannel constructs a channel rooted at:
@@ -225,6 +227,18 @@ func (cc *CoordinationChannel) WatchEvents(ctx context.Context) error {
 		return errfmt.Newf("seek event log").Wrap(err)
 	}
 
+	var fsEvents <-chan fsnotify.Event
+	var fsErrs <-chan error
+	if watcher, wErr := fsnotify.NewWatcher(); wErr == nil {
+		if addErr := watcher.Add(filepath.Dir(cc.eventLog)); addErr == nil {
+			defer watcher.Close()
+			fsEvents = watcher.Events
+			fsErrs = watcher.Errors
+		} else {
+			_ = watcher.Close()
+		}
+	}
+
 	reader := bufio.NewReader(f)
 	for {
 		select {
@@ -236,7 +250,23 @@ func (cc *CoordinationChannel) WatchEvents(ctx context.Context) error {
 		line, err := reader.ReadBytes('\n')
 		if err != nil {
 			if err == io.EOF {
-				time.Sleep(eventLogEOFRetryDelay)
+				timer := time.NewTimer(eventLogEOFRetryDelay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return nil
+				case _, ok := <-fsEvents:
+					timer.Stop()
+					if !ok {
+						fsEvents = nil
+					}
+				case _, ok := <-fsErrs:
+					timer.Stop()
+					if !ok {
+						fsErrs = nil
+					}
+				case <-timer.C:
+				}
 				continue
 			}
 			return errfmt.Newf("read event log").Wrap(err)

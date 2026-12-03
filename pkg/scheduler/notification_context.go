@@ -349,10 +349,12 @@ func (nc *NotificationContext) EventChannel() <-chan *JobNotification {
 	return nc.eventChannel
 }
 
+const notificationSuppressionCleanupInterval = 30 * time.Second
+
 // deliveryLoop handles notification delivery
 func (nc *NotificationContext) deliveryLoop() {
 	display := NewNotificationDisplay(nc.logger)
-	ticker := time.NewTicker(1 * time.Second)
+	ticker := time.NewTicker(notificationSuppressionCleanupInterval)
 	defer ticker.Stop()
 
 	for {
