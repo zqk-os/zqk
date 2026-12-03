@@ -53,6 +53,21 @@ func ObserverToolAccessSection() string {
 		p + "read_code` the returned path. Never invent src/ or a new package.\n"
 }
 
+// ObserverToolAccessSectionForHost tailors structural discovery instructions to the target host.
+func ObserverToolAccessSectionForHost(host, projectRoot string) string {
+	if NormalizePromptHost(host) == HostClaudeCode {
+		if IsGoProject(projectRoot) {
+			p := observerToolPrefix()
+			return "## Codebase Structural Context\n" +
+				"Do not persist an AST census on the task object. Use your host's native search/read tools (or `" +
+				p + "observer_search` when available) to inspect existing files and packages before creating new ones.\n"
+		}
+		return "## Codebase Structural Context\n" +
+			"Do not persist an AST census on the task object. Use your host's native search and file-read tools to inspect existing project files before creating new ones.\n"
+	}
+	return ObserverToolAccessSection()
+}
+
 // RelevantObserverSection is a live, task-scoped AST hint plus tool access.
 // It must never be persisted on agent_task.
 func RelevantObserverSection(ctx context.Context, projectRoot, title, extra string) string {

@@ -69,6 +69,7 @@ type PreparedContextInput struct {
 	ProjectRoot string
 	Depth       int
 	IncludeTDD  bool
+	Host        string
 	WorkClass   agentprompt.WorkClass
 	Supervision *supervision.SupervisionEnvelope
 }
@@ -79,6 +80,7 @@ type PreparedContext struct {
 	Persona         string
 	TaskID          string
 	Title           string
+	Host            string
 	Task            map[string]any
 	Deps            []map[string]any
 	BundleJSON      string
@@ -206,11 +208,14 @@ func AssemblePreparedContext(
 		includeTDD = false
 		includeObserver = false
 	}
+	resolvedHost := agentprompt.ResolvePromptHost(in.Host, in.ProjectRoot)
+	out.Host = resolvedHost
+
 	var taskStepsRaw any
 	if out.Task != nil {
 		taskStepsRaw = out.Task[objects.FieldKeyTaskSteps]
 	}
-	taskSteps := agentprompt.FormatTaskStepsPromptSection(taskStepsRaw, workClass)
+	taskSteps := agentprompt.FormatTaskStepsPromptSectionForHost(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot)
 
 	var upstreamDeliverables string
 	if len(out.Deps) > 0 {
@@ -254,6 +259,7 @@ func AssemblePreparedContext(
 		TaskContext:          taskContext,
 		TaskSteps:            taskSteps,
 		UpstreamDeliverables: upstreamDeliverables,
+		Host:                 resolvedHost,
 	})
 	if err != nil {
 		return PreparedContext{}, errfmt.Newf("build prompt").Wrap(err)

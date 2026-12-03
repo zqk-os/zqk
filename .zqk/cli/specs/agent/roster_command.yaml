@@ -1,0 +1,11 @@
+$schema: ../schemas/command_spec.schema.json
+name: roster
+short: Manage and export the kernel persona roster for agent hosts
+description: Exports approved kernel personas into host-native subagent definitions (e.g. Claude Code .claude/agents/*.md).
+args:
+    type: no_args
+help:
+    examples:
+        - comment: Export approved kernel personas for Claude Code
+          command: '%s agent roster export --vendor claude_code'
+common_flags: true

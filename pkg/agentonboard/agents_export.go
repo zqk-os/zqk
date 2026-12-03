@@ -1,0 +1,482 @@
+package agentonboard
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/zqk-os/zqk/pkg/brand"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	claudeAgentsRelDir = ".claude/agents"
+
+	claudeReadOnlyTools = "Read, Grep, Glob, Bash"
+	claudeFullEditTools = "Read, Edit, Write, MultiEdit, Grep, Glob, Bash"
+)
+
+// ExportAgentsOptions configures host-native subagent export from kernel personas.
+type ExportAgentsOptions struct {
+	ProjectRoot     string
+	Vendor          VendorID
+	Storage         storage.ObjectStorageProvider // optional; falls back to storage factory + .zqk/process YAML scan
+	SecurityContext *pkgctx.SecurityContext       // optional; defaults to system security context
+	DryRun          bool
+	Force           bool
+}
+
+// ExportAgentsResult summarizes a host-native subagent export pass.
+type ExportAgentsResult struct {
+	Vendor       VendorID `json:"vendor"`
+	PersonaCount int      `json:"persona_count"`
+	Written      []string `json:"written,omitempty"`
+	Skipped      []string `json:"skipped,omitempty"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+// ExportHostAgents renders approved kernel personas into host-native subagent definition files.
+// Currently supports VendorClaudeCode (.claude/agents/<slug>.md).
+func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAgentsResult, error) {
+	if strings.TrimSpace(opts.ProjectRoot) == "" {
+		return nil, errfmt.Errorf("project root is required")
+	}
+	vendor := normalizeExportVendor(opts.Vendor)
+	if vendor != VendorClaudeCode {
+		return nil, errfmt.Errorf("unsupported roster export vendor %q: currently supported: %s", opts.Vendor, VendorClaudeCode)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sec := opts.SecurityContext
+	if sec == nil {
+		sec = pkgctx.NewSystemSecurityContext()
+	}
+
+	personas, skillsByID, err := loadApprovedPersonasAndSkills(ctx, opts.ProjectRoot, opts.Storage, sec)
+	if err != nil {
+		return nil, err
+	}
+
+	res := &ExportAgentsResult{
+		Vendor:       vendor,
+		PersonaCount: len(personas),
+	}
+	if len(personas) == 0 {
+		return res, nil
+	}
+
+	usedSlugs := make(map[string]int, len(personas))
+	for _, persona := range personas {
+		baseSlug := derivePersonaAgentSlug(persona)
+		slug := baseSlug
+		if n := usedSlugs[baseSlug]; n > 0 {
+			slug = fmt.Sprintf("%s-%d", baseSlug, n+1)
+		}
+		usedSlugs[baseSlug]++
+
+		canonicalBody := RenderClaudeCodeAgentMarkdown(persona, slug, skillsByID)
+		stamped := []byte(StampGeneratedDirective(canonicalBody))
+		desiredHash := directiveBodyHash(canonicalBody)
+
+		relSlash := filepath.ToSlash(filepath.Join(claudeAgentsRelDir, slug+".md"))
+		abs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
+
+		if pathExists(abs) && !opts.Force {
+			existingBytes, readErr := fileutil.ReadFile(abs)
+			if readErr != nil {
+				res.Skipped = append(res.Skipped, relSlash)
+				res.Warnings = append(res.Warnings, fmt.Sprintf("could not read existing %s: %v", relSlash, readErr))
+				continue
+			}
+			existingStr := string(existingBytes)
+			recordedHash, existingBody, hasMarker := parseGeneratedDirective(existingStr)
+			if hasMarker {
+				actualHash := directiveBodyHash(existingBody)
+				if actualHash == recordedHash {
+					if actualHash == desiredHash {
+						res.Skipped = append(res.Skipped, relSlash)
+						continue
+					}
+					// Unmodified generated file whose persona content changed: auto-refresh.
+				} else {
+					res.Skipped = append(res.Skipped, relSlash)
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits and differs from the latest generated persona agent; re-run with --force to refresh", relSlash))
+					continue
+				}
+			} else {
+				res.Skipped = append(res.Skipped, relSlash)
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s was manually authored (no generated marker); skipping — re-run with --force to overwrite", relSlash))
+				continue
+			}
+		}
+
+		if opts.DryRun {
+			res.Written = append(res.Written, relSlash)
+			continue
+		}
+		if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
+			return res, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err)
+		}
+		if err := fileutil.WriteSecureFile(abs, stamped); err != nil {
+			return res, errfmt.Newf("write agent file %s", relSlash).Wrap(err)
+		}
+		res.Written = append(res.Written, relSlash)
+	}
+
+	return res, nil
+}
+
+func normalizeExportVendor(v VendorID) VendorID {
+	switch strings.ToLower(strings.TrimSpace(string(v))) {
+	case "", "claude_code", "claude-code", "claude":
+		return VendorClaudeCode
+	default:
+		return VendorID(strings.ToLower(strings.TrimSpace(string(v))))
+	}
+}
+
+// RenderClaudeCodeAgentMarkdown renders the canonical (un-stamped) markdown document
+// for a Claude Code subagent definition in .claude/agents/<slug>.md.
+func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsByID map[string]map[string]any) string {
+	exe := brand.ExecutableName()
+	id := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyID))
+	title := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyTitle))
+	if title == "" {
+		title = id
+	}
+	role := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyRole))
+	desc := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyDescription))
+	tools := ClaudeCodeToolsForPersona(persona)
+
+	whenToUse := conciseSummaryLine(desc)
+	frontmatterDesc := fmt.Sprintf("%s (%s)", title, id)
+	if whenToUse != "" {
+		frontmatterDesc = fmt.Sprintf("%s (%s): %s", title, id, whenToUse)
+	}
+
+	var sb strings.Builder
+	sb.WriteString("---\n")
+	sb.WriteString(fmt.Sprintf("name: %s\n", slug))
+	sb.WriteString(fmt.Sprintf("description: %s\n", strconv.Quote(frontmatterDesc)))
+	sb.WriteString(fmt.Sprintf("tools: %s\n", tools))
+	sb.WriteString("---\n\n")
+
+	sb.WriteString(fmt.Sprintf("# %s (`%s`)\n\n", title, id))
+	if role != "" {
+		sb.WriteString(fmt.Sprintf("**Role:** `%s`\n\n", role))
+	}
+	if desc != "" {
+		sb.WriteString("## Profile\n\n")
+		sb.WriteString(paths.RewriteCanonicalCLIInvocations(desc))
+		sb.WriteString("\n\n")
+	}
+
+	needs := extractStringSlice(persona[objects.FieldKeyNeeds])
+	if len(needs) > 0 {
+		sb.WriteString("## Responsibilities & Needs\n\n")
+		for _, item := range needs {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			sb.WriteString("- ")
+			sb.WriteString(paths.RewriteCanonicalCLIInvocations(item))
+			sb.WriteString("\n")
+		}
+		sb.WriteString("\n")
+	}
+
+	skillRefs := objects.CollectPersonaASKRefs(persona)
+	if len(skillRefs) > 0 {
+		sb.WriteString("## Linked Skills\n\n")
+		for _, skillID := range skillRefs {
+			skillObj := skillsByID[skillID]
+			if skillObj != nil {
+				sTitle := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyTitle))
+				sSummary := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyInstructionsSummary))
+				if sSummary == "" {
+					sSummary = conciseSummaryLine(objects.GetString(skillObj, objects.FieldKeyDescription))
+				}
+				switch {
+				case sTitle != "" && sSummary != "":
+					sb.WriteString(fmt.Sprintf("- **`%s` (%s):** %s\n", skillID, sTitle, paths.RewriteCanonicalCLIInvocations(sSummary)))
+				case sTitle != "":
+					sb.WriteString(fmt.Sprintf("- **`%s`:** %s\n", skillID, sTitle))
+				case sSummary != "":
+					sb.WriteString(fmt.Sprintf("- **`%s`:** %s\n", skillID, paths.RewriteCanonicalCLIInvocations(sSummary)))
+				default:
+					sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
+				}
+			} else {
+				sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
+			}
+		}
+		sb.WriteString("\n")
+	}
+
+	sb.WriteString("## Boot Step\n\n")
+	sb.WriteString("Before starting work on an assigned task, hydrate your scoped kernel briefing:\n\n")
+	sb.WriteString("```bash\n")
+	sb.WriteString(fmt.Sprintf("./bin/%s agent prepare-context <TASK_ID> --persona-ref %s --host claude_code\n", exe, id))
+	sb.WriteString("```\n\n")
+
+	sb.WriteString("## Host Execution Contract (Human-in-the-Loop)\n\n")
+	sb.WriteString("- Finish the scoped task assigned by the parent/operator, verify your work, and return a concise completion summary.\n")
+	sb.WriteString("- Do not self-continue into unrelated tasks, merge pull requests, push tags, or promote kernel objects without explicit operator approval.\n")
+	sb.WriteString("- Use your host's native file-edit, search, and shell tools as permitted by the `tools` list in this agent's frontmatter.\n")
+
+	return sb.String()
+}
+
+// ClaudeCodeToolsForPersona derives the Claude Code tool permission list from persona role/identity.
+// Engineer/craftsman/developer personas receive full edit tools; TPM/Architect/QA/Reviewer/Auditor
+// personas receive read-only tools.
+func ClaudeCodeToolsForPersona(persona map[string]any) string {
+	combined := strings.ToLower(strings.Join([]string{
+		objects.GetString(persona, objects.FieldKeyRole),
+		objects.GetString(persona, objects.FieldKeyID),
+		objects.GetString(persona, objects.FieldKeyTitle),
+	}, " "))
+
+	editIndicators := []string{
+		"engineer",
+		"craftsman",
+		"developer",
+		"implementer",
+		"coder",
+		"builder",
+	}
+	for _, kw := range editIndicators {
+		if strings.Contains(combined, kw) {
+			return claudeFullEditTools
+		}
+	}
+	return claudeReadOnlyTools
+}
+
+func derivePersonaAgentSlug(persona map[string]any) string {
+	exe := sanitizeKebabSlug(brand.ExecutableName())
+	id := strings.ToUpper(strings.TrimSpace(objects.GetString(persona, objects.FieldKeyID)))
+
+	switch id {
+	case "PER-COMMUNITY-TPM":
+		return exe + "-tpm"
+	case "PER-COMMUNITY-SYSTEM-ARCHITECT":
+		return exe + "-architect"
+	case "PER-COMMUNITY-SOFTWARE-ENGINEER":
+		return exe + "-engineer"
+	case "PER-COMMUNITY-QA-AUDITOR":
+		return exe + "-qa"
+	}
+
+	raw := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyRole))
+	if raw == "" {
+		raw = id
+		for _, prefix := range []string{"PER-COMMUNITY-", "PER-DEFAULT-", "PER-SYSTEM-", "PER-"} {
+			if strings.HasPrefix(strings.ToUpper(raw), prefix) {
+				raw = raw[len(prefix):]
+				break
+			}
+		}
+	}
+	if raw == "" {
+		raw = strings.TrimSpace(objects.GetString(persona, objects.FieldKeyTitle))
+	}
+	slug := sanitizeKebabSlug(raw)
+	if slug == "" {
+		slug = "agent"
+	}
+	if strings.HasPrefix(slug, exe+"-") {
+		return slug
+	}
+	return exe + "-" + slug
+}
+
+func sanitizeKebabSlug(s string) string {
+	var sb strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			sb.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && sb.Len() > 0 && (r == '-' || r == '_' || unicode.IsSpace(r) || r == '/') {
+			sb.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.Trim(sb.String(), "-")
+}
+
+func conciseSummaryLine(raw string) string {
+	cleaned := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if cleaned == "" {
+		return ""
+	}
+	const maxLen = 180
+	if len(cleaned) <= maxLen {
+		return cleaned
+	}
+	cut := strings.LastIndex(cleaned[:maxLen], " ")
+	if cut <= 40 {
+		cut = maxLen
+	}
+	return strings.TrimRight(cleaned[:cut], ".,;:") + "..."
+}
+
+func extractStringSlice(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func loadApprovedPersonasAndSkills(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	sec *pkgctx.SecurityContext,
+) ([]map[string]any, map[string]map[string]any, error) {
+	personasByID := map[string]map[string]any{}
+	skillsByID := map[string]map[string]any{}
+
+	activeStorage := sp
+	if activeStorage == nil && pathExists(filepath.Join(projectRoot, paths.ProjectDataDir)) {
+		if factory, err := storage.NewStorageFactory(ctx, projectRoot); err == nil && factory != nil {
+			activeStorage = factory.GetStorage()
+		}
+	}
+
+	if activeStorage != nil {
+		if pRes, err := activeStorage.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+			Kind:  objects.KindPersona,
+			Limit: 0,
+		}); err == nil && pRes != nil {
+			for _, obj := range pRes.Objects {
+				id := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyID))
+				if id == "" || !isApprovedPersona(obj) {
+					continue
+				}
+				personasByID[id] = obj
+			}
+		}
+		if sRes, err := activeStorage.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+			Kind:  objects.KindAgentSkill,
+			Limit: 0,
+		}); err == nil && sRes != nil {
+			for _, obj := range sRes.Objects {
+				id := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyID))
+				if id != "" {
+					skillsByID[id] = obj
+				}
+			}
+		}
+	}
+
+	// Fallback / supplement: scan .zqk/process YAML files when present (supports lightweight workspaces).
+	if err := scanProcessYAMLObjects(projectRoot, personasByID, skillsByID); err != nil {
+		return nil, nil, err
+	}
+
+	ids := make([]string, 0, len(personasByID))
+	for id := range personasByID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	personas := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		personas = append(personas, personasByID[id])
+	}
+	return personas, skillsByID, nil
+}
+
+func isApprovedPersona(obj map[string]any) bool {
+	status := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyStatus))
+	return strings.EqualFold(status, objects.ObjectStatusApproved)
+}
+
+func scanProcessYAMLObjects(projectRoot string, personasByID, skillsByID map[string]map[string]any) error {
+	processDir := filepath.Join(projectRoot, paths.ProjectDataDir, "process")
+	if !pathExists(processDir) {
+		return nil
+	}
+
+	subdirs := []struct {
+		rel  string
+		kind string
+	}{
+		{rel: "persona", kind: objects.KindPersona},
+		{rel: "personas", kind: objects.KindPersona},
+		{rel: "agent_skill", kind: objects.KindAgentSkill},
+		{rel: "agent_skills", kind: objects.KindAgentSkill},
+	}
+
+	for _, sd := range subdirs {
+		dir := filepath.Join(processDir, sd.rel)
+		if !pathExists(dir) {
+			continue
+		}
+		entries, err := fileutil.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(entry.Name()))
+			if ext != ".yaml" && ext != ".yml" {
+				continue
+			}
+			raw, rerr := fileutil.ReadFile(filepath.Join(dir, entry.Name()))
+			if rerr != nil {
+				continue
+			}
+			var obj map[string]any
+			if yerr := yaml.Unmarshal(raw, &obj); yerr != nil || obj == nil {
+				continue
+			}
+			kind := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyKind))
+			if kind == "" {
+				kind = sd.kind
+			}
+			id := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyID))
+			if id == "" {
+				continue
+			}
+			switch kind {
+			case objects.KindPersona:
+				if _, exists := personasByID[id]; !exists && isApprovedPersona(obj) {
+					personasByID[id] = obj
+				}
+			case objects.KindAgentSkill:
+				if _, exists := skillsByID[id]; !exists {
+					skillsByID[id] = obj
+				}
+			}
+		}
+	}
+	return nil
+}

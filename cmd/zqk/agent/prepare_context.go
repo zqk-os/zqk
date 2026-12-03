@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/agentprompt"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -16,6 +17,9 @@ import (
 
 func NewPrepareContextCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentPrepareContextCommandBuilder()
+	if cmd.Flags().Lookup("host") == nil {
+		cmd.Flags().String("host", "", "Target agent host (claude_code, antigravity, generic; auto-detected when omitted)")
+	}
 	cmd.RunE = cli.WithProcessor(runPrepareContext)
 	return cmd
 }
@@ -33,7 +37,11 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 	depth := flags.Int(cmd, "depth")
 	taskFlag := flags.String(cmd, "task")
 	taskIDFlag := flags.String(cmd, "task-id")
+	hostFlag := flags.String(cmd, "host")
 	if err := flags.Err(); err != nil {
+		return err
+	}
+	if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
 		return err
 	}
 
@@ -76,6 +84,7 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		ProjectRoot: proc.ProjectRoot(),
 		Depth:       depth,
 		IncludeTDD:  includeTDD,
+		Host:        strings.TrimSpace(hostFlag),
 	})
 	if err != nil {
 		return err
@@ -91,6 +100,7 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		"prompt":                   prepared.Prompt,
 		objects.FieldKeyPersonaRef: prepared.Persona,
 		"task_id":                  prepared.TaskID,
+		"host":                     prepared.Host,
 		"dependency_count":         prepared.DependencyCount,
 		"hint":                     "Paste prompt into subagent launch; do not cold-start without this context.",
 		"seated_root":              root,

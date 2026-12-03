@@ -1,6 +1,7 @@
 package agentonboard
 
 import (
+	"context"
 	"path/filepath"
 	"time"
 
@@ -53,6 +54,7 @@ type Result struct {
 	SpecializationTier string                 `json:"specialization_tier,omitempty"`
 	PackPaths          []string               `json:"pack_paths,omitempty"`
 	SkillsSync         *SkillSyncResult       `json:"skills_sync,omitempty"`
+	AgentsExported     []string               `json:"agents_exported,omitempty"`
 	Warnings           []string               `json:"warnings,omitempty"`
 }
 
@@ -207,6 +209,31 @@ func Run(opts Options) (*Result, error) {
 		}
 		res.SkillsSync = skillRes
 
+		var agentsExported []string
+		if hasVendorID(vendors, VendorClaudeCode) {
+			agentRes, exportErr := ExportHostAgents(context.Background(), ExportAgentsOptions{
+				ProjectRoot: root,
+				Vendor:      VendorClaudeCode,
+				DryRun:      opts.DryRun,
+				Force:       opts.Force,
+			})
+			if exportErr != nil {
+				res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: exportErr.Error()}
+				res.Status = ResultBlocked
+				res.NextSteps = []string{"Fix .claude/agents export errors, then re-run agent-onboard"}
+				return res, nil
+			}
+			if agentRes != nil {
+				agentsExported = agentRes.Written
+				primed = append(primed, agentRes.Written...)
+				skipped = append(skipped, agentRes.Skipped...)
+				if len(agentRes.Warnings) > 0 {
+					res.Warnings = append(res.Warnings, agentRes.Warnings...)
+				}
+			}
+		}
+		res.AgentsExported = agentsExported
+
 		primeDetail := map[string]any{
 			"files":                 primed,
 			objects.FieldKeySkipped: skipped,
@@ -214,12 +241,13 @@ func Run(opts Options) (*Result, error) {
 			"skills_linked":         skillRes.Linked,
 			"skills_pruned":         skillRes.Pruned,
 			"skills_skipped":        skillRes.Skipped,
+			"agents_exported":       agentsExported,
 			"dry_run":               opts.DryRun,
 			"force":                 opts.Force,
 			"vendors":               vendorIDs(vendors),
 		}
-		if len(wr.Warnings) > 0 {
-			primeDetail["warnings"] = wr.Warnings
+		if len(res.Warnings) > 0 {
+			primeDetail["warnings"] = res.Warnings
 		}
 		res.Stages[StagePrimeWorkspace] = StageResult{
 			Status: StageOK,

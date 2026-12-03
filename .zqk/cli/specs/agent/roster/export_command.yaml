@@ -1,0 +1,27 @@
+$schema: ../../schemas/command_spec.schema.json
+name: export
+short: Export approved kernel personas as host-native subagent definitions
+description: Renders approved kernel persona objects into host-native subagent files (for Claude Code, .claude/agents/<slug>.md) with YAML frontmatter, role-derived tool permissions, linked skill summaries, and generated freshness markers.
+args:
+    type: no_args
+flags:
+    - name: vendor
+      type: string
+      default: claude_code
+      description: Target agent host vendor (claude_code)
+    - name: force
+      type: bool
+      default: false
+      description: Overwrite hand-edited agent definition files
+    - name: dry-run
+      type: bool
+      default: false
+      description: Preview files that would be written without modifying disk
+help:
+    examples:
+        - comment: Export approved personas for Claude Code
+          command: '%s agent roster export --vendor claude_code'
+        - comment: Force overwrite hand-edited agent files
+          command: '%s agent roster export --vendor claude_code --force --format json'
+run_e: runRosterExport
+common_flags: true
