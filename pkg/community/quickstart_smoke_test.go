@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -69,6 +70,7 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping tarball generation in short mode")
 	}
+	testutil.IsolateHome(t)
 
 	root := paths.ResolveProjectRoot(".")
 	pkgScript := filepath.Join(root, "scripts", "package-community.sh")
@@ -156,6 +158,7 @@ func TestQuickstartSmoke_FunctionalAcceptance(t *testing.T) {
 // TestQuickstartSmoke_BoundaryAndErrorHandling verifies error handling when stranger environment
 // lacks permissions, runs in non-existent directory, or runs quickstart help/walkthrough (CRIT-1789616219409902000-2ccc4d24).
 func TestQuickstartSmoke_BoundaryAndErrorHandling(t *testing.T) {
+	testutil.IsolateHome(t)
 	root := paths.ResolveProjectRoot(".")
 	binPath := filepath.Join(root, "bin", "zqk-stable")
 	if !fileutil.Exists(binPath) {

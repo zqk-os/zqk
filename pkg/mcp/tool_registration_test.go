@@ -14,6 +14,10 @@ import (
 func TestToolRegistrationFlow(t *testing.T) {
 	t.Parallel()
 	server := NewServer()
+	// Use full profile so zqk_test_echo is not filtered out by the default minimal profile (#1354).
+	if err := server.SetToolProfile(ToolProfileFull); err != nil {
+		t.Fatalf("SetToolProfile(full) failed: %v", err)
+	}
 
 	// Step 1: Register minimal tools (like mcp-simple does)
 	server.RegisterTool("zqk_test_echo", "Test echo tool", map[string]any{

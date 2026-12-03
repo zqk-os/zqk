@@ -288,6 +288,7 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 		mcpEnv := map[string]string{
 			zqkenv.ProjectRoot().Name():   projectRoot,
 			zqkenv.MCPConfigPath().Name(): paths.MCPConfigPath(projectRoot),
+			zqkenv.Managed().Name():       "1",
 		}
 		if isIDEStdioAdapterConfig(ideName, configPath) {
 			serverName = exeName
@@ -331,6 +332,9 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 	} else {
 		command = filepath.Base(execPath)
 		args = []string{"mcp", "serve"}
+		env = map[string]string{
+			zqkenv.Managed().Name(): "1",
+		}
 	}
 
 	entry := mcpServerConfig{

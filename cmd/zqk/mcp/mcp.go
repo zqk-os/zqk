@@ -87,15 +87,17 @@ func NewMCPCmd() *cobra.Command {
 	mcpCmd.AddCommand(NewEnsureCmd())
 	mcpCmd.AddCommand(NewSuperviseCmd())
 	mcpCmd.AddCommand(NewDoctorCmd())
+	mcpCmd.AddCommand(NewPruneCmd())
 
 	return mcpCmd
 }
 
 var (
-	tcpAddr string
-	tlsCert string
-	tlsKey  string
-	tlsCA   string
+	tcpAddr      string
+	tlsCert      string
+	tlsKey       string
+	tlsCA        string
+	serveProfile string
 )
 
 // NewServeCmd creates the serve command
@@ -107,7 +109,16 @@ func NewServeCmd() *cobra.Command {
 		tlsCert = strings.TrimSpace(flags.String(cmd, "tls-cert"))
 		tlsKey = strings.TrimSpace(flags.String(cmd, "tls-key"))
 		tlsCA = strings.TrimSpace(flags.String(cmd, "tls-ca"))
-		return flags.Err()
+		serveProfile = strings.TrimSpace(flags.String(cmd, "profile"))
+		if err := flags.Err(); err != nil {
+			return err
+		}
+		if serveProfile != "" {
+			if _, err := mcp.NormalizeToolProfile(serveProfile); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	cmd.RunE = runServe
 	return cmd
@@ -157,6 +168,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	// Without this, all commands would be registered when config is nil
 	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck // Ignore errors - use defaults if config missing
 	server.SetConfig(config)
+	if serveProfile != "" {
+		if err := server.SetToolProfile(serveProfile); err != nil {
+			return err
+		}
+	}
 
 	// Bootstrap CLI tools is intentionally deferred to the Initialize handler
 	// where it respects the register_cli_tools configuration flag.

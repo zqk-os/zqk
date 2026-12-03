@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -18,6 +19,7 @@ func TestAirgapOfflineSmoke_FunctionalAcceptance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping in -short mode")
 	}
+	testutil.IsolateHome(t)
 	root := paths.ResolveProjectRoot(".")
 	binPath := filepath.Join(root, "bin", "zqk-stable")
 	if !fileutil.Exists(binPath) {
@@ -71,6 +73,7 @@ func TestAirgapOfflineSmoke_FunctionalAcceptance(t *testing.T) {
 // TestAirgapOfflineSmoke_BoundaryAndErrorHandling verifies that running commands in an isolated airgap
 // gracefully handles offline constraints and handles non-interactive execution without blocking (CRIT-1789702985024730000-f998135a).
 func TestAirgapOfflineSmoke_BoundaryAndErrorHandling(t *testing.T) {
+	testutil.IsolateHome(t)
 	root := paths.ResolveProjectRoot(".")
 	binPath := filepath.Join(root, "bin", "zqk-stable")
 	if !fileutil.Exists(binPath) {
@@ -108,6 +111,7 @@ func TestAirgapOfflineSmoke_BoundaryAndErrorHandling(t *testing.T) {
 // TestAirgapOfflineSmoke_IntegrationAndConformance verifies clean repo airgap conformance and tree validation
 // (CRIT-1789702985024731000-7e2d37df).
 func TestAirgapOfflineSmoke_IntegrationAndConformance(t *testing.T) {
+	testutil.IsolateHome(t)
 	root := paths.ResolveProjectRoot(".")
 	scriptPath := filepath.Join(root, "scripts", "test-community-quickstart-e2e.sh")
 	if !fileutil.Exists(scriptPath) {

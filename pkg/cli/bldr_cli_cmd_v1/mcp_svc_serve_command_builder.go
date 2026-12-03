@@ -28,6 +28,7 @@ func NewMcpSvcServeCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("tls-cert", "", "", "Path to TLS certificate file (enables TLS if provided)")
 	builder.AddStringFlag("tls-key", "", "", "Path to TLS key file")
 	builder.AddStringFlag("tls-ca", "", "", "Path to CA certificate file for mutual TLS (mTLS) authentication")
+	builder.AddStringFlag("profile", "", "", "MCP tool profile: minimal (default), kernel, or full")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down", "format", "output"})
 	cmd := builder.Build()
 	cli.RequireSession(cmd, false)
