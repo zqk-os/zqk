@@ -231,12 +231,12 @@ fields:
       dependencies: authorization checks.
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: Reference to account/role representing the owner.
+      purpose: Account ID (ACC-*) representing the workstream owner.
       security: may contain PII—treat as confidential.
       system_usage:
         - permissions
         - reporting
-      validation: URI or structured reference (\\\"account:{id}\\\") pointing to an existing account/role.
+      validation: Account ID (ACC-*) pointing to an existing account (e.g. ACC-SYSTEM).
     field_profile_code: WKS-001
     permissions: rwx
     semantic_type: statement

@@ -15,6 +15,7 @@ import (
 
 	"github.com/zqk-os/zqk/cmd/zqk/object"
 	"github.com/zqk-os/zqk/cmd/zqk/workflow"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -23,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scenario"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 
@@ -120,6 +122,10 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 	if kind == objects.KindMission {
 		cmd.Flags().String("mission-statement", "", "Mission statement (defaults to --description/--content or --title)")
 	}
+	if kind == objects.KindWorkstream {
+		cmd.Flags().String("owner", "", "Owner account ID (ACC-*; defaults to active account or ACC-SYSTEM)")
+		cmd.Flags().String("entry-point", "", "Canonical doc or entry point describing the workstream")
+	}
 	cmd.Flags().String("req", "", "Parent requirement id (sets requirement_refs; required for backlog_item with --promote/--cas unless --goal)")
 	cmd.Flags().String("goal", "", "Parent goal id (sets goal_refs; required for backlog_item with --promote/--cas unless --req)")
 	if cmd.Flags().Lookup("estimated-effort") == nil {
@@ -169,6 +175,12 @@ func newObjectCmd() *cobra.Command {
 	}
 	if cmd.Flags().Lookup("mission-statement") == nil {
 		cmd.Flags().String("mission-statement", "", "Mission statement (defaults to --description/--content or --title)")
+	}
+	if cmd.Flags().Lookup("owner") == nil {
+		cmd.Flags().String("owner", "", "Owner account ID (ACC-*; defaults to active account or ACC-SYSTEM for workstream)")
+	}
+	if cmd.Flags().Lookup("entry-point") == nil {
+		cmd.Flags().String("entry-point", "", "Canonical doc or entry point describing the workstream")
 	}
 	return cmd
 }
@@ -221,6 +233,9 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 	applyCriteriaDefaultCategory(cmd, kind, objData)
 	applyPolicyDefaults(cmd, kind, title, body, objData)
 	applyStrategicStatementDefaults(cmd, kind, title, body, objData)
+	if err := applyWorkstreamDefaults(cmd, kind, title, objData); err != nil {
+		return err
+	}
 	// --req/--goal lineage refs are persisted by applyRelationalFlags, which
 	// honours per-kind forbidden fields (GH-946); here they only gate CAS crossing.
 	reqID, _ := cmd.Flags().GetString("req")
@@ -249,7 +264,10 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 			objData[objects.FieldKeyArtifacts] = []any{}
 		}
 	}
-	applyRelationalFlags(cmd, kind, objData)
+	inverseLinks, err := applyRelationalFlags(cmd, kind, objData)
+	if err != nil {
+		return err
+	}
 	if err := validateMintObjectQuality(cmd.Context(), kind, objData, wantCAS || wantPromote); err != nil {
 		return err
 	}
@@ -264,6 +282,12 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 	if wantCAS || shouldAutoTracePipeline(cmd, kind) {
 		if flushErr := FlushAndRefreshCASIndex(projectRoot, kind, id); flushErr != nil {
 			return errfmt.Newf("flush CAS index for %s failed", id).Wrap(flushErr)
+		}
+	}
+
+	if len(inverseLinks) > 0 {
+		if linkErr := applyPendingInverseLinks(cmd, id, kind, inverseLinks); linkErr != nil {
+			return linkErr
 		}
 	}
 
@@ -394,6 +418,55 @@ func applyStrategicStatementDefaults(cmd *cobra.Command, kind, title, body strin
 	if val != emptyValue {
 		objData[fieldKey] = val
 	}
+}
+
+const (
+	defaultWorkstreamOwnerRef   = "ACC-SYSTEM"
+	defaultWorkstreamEntryPoint = "TBD — set via object update"
+)
+
+// applyWorkstreamDefaults ensures workstream objects minted via `zqk new workstream`
+// carry a valid ACC-* owner_ref and a non-empty entry_point so they can be promoted
+// without hitting an update/ref-add deadlock (#1347).
+func applyWorkstreamDefaults(cmd *cobra.Command, kind, _ string, objData map[string]any) error {
+	if kind != objects.KindWorkstream || objData == nil {
+		return nil
+	}
+	var ownerRef string
+	if cmd != nil && cmd.Flags().Lookup("owner") != nil {
+		if flagOwner, _ := cmd.Flags().GetString("owner"); strings.TrimSpace(flagOwner) != emptyValue {
+			ownerRef = strings.TrimSpace(flagOwner)
+		}
+	}
+	if ownerRef == emptyValue {
+		if cmd != nil {
+			if proc, err := cli.NewProcessor(cmd); err == nil && proc != nil && proc.SecurityContext() != nil {
+				acct := strings.TrimSpace(proc.SecurityContext().AccountID)
+				if acct != emptyValue && authcred.ValidateOwnerRefProduction(acct) == nil {
+					ownerRef = acct
+				}
+			}
+		}
+		if ownerRef == emptyValue {
+			ownerRef = defaultWorkstreamOwnerRef
+		}
+	}
+	if err := authcred.ValidateOwnerRefProduction(ownerRef); err != nil {
+		return errfmt.Errorf("invalid --owner for workstream: %w", err)
+	}
+	objData[objects.FieldKeyOwnerRef] = ownerRef
+
+	var entryPoint string
+	if cmd != nil && cmd.Flags().Lookup("entry-point") != nil {
+		if flagEP, _ := cmd.Flags().GetString("entry-point"); strings.TrimSpace(flagEP) != emptyValue {
+			entryPoint = strings.TrimSpace(flagEP)
+		}
+	}
+	if entryPoint == emptyValue {
+		entryPoint = defaultWorkstreamEntryPoint
+	}
+	objData[objects.FieldKeyEntryPoint] = entryPoint
+	return nil
 }
 
 func handleMintPromote(cmd *cobra.Command, projectRoot, id, kind string) error {
@@ -748,9 +821,18 @@ func inheritFromPriorityPlan(cmd *cobra.Command, kind, planID string, objData ma
 	}
 }
 
-func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]any) {
+// pendingInverseLink represents a relational link from a target parent object
+// back to the newly minted object (e.g. `zqk new criteria --bli BLI-1` appends
+// the minted CRIT-* ID to BLI-1's criteria_refs) (#1346).
+type pendingInverseLink struct {
+	flagName    string
+	targetIDs   []string
+	targetField string
+}
+
+func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]any) ([]pendingInverseLink, error) {
 	if cmd == nil || cmd.Flags() == nil {
-		return
+		return nil, nil
 	}
 
 	getFlag := func(name string) string {
@@ -767,6 +849,8 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 	bliFlag := getFlag("bli")
 	critFlag := getFlag("criteria")
 
+	var inverseLinks []pendingInverseLink
+
 	if kind == objects.KindPriorityPlan {
 		applyPriorityPlanRelationalFlags(objData, parseRelationalRefs(planFlag), parseRelationalRefs(reqFlag), parseRelationalRefs(goalFlag))
 	} else {
@@ -777,6 +861,8 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 				objData[objects.FieldKeyPriorityPlanRef] = planRefs[0]
 			} else if kindSupportsField(kind, objects.FieldKeyPriorityPlanRefs) {
 				appendRefToObjData(objData, objects.FieldKeyPriorityPlanRefs, planRefs...)
+			} else {
+				return nil, errfmt.Errorf("flag --plan is not supported for kind %q", kind)
 			}
 			inheritFromPriorityPlan(cmd, kind, planRefs[0], objData)
 		}
@@ -788,6 +874,15 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 				appendRefToObjData(objData, objects.FieldKeyRequirementRefs, reqRefs...)
 			} else if kindSupportsField(kind, "requirement_ref") {
 				objData["requirement_ref"] = reqRefs[0]
+			} else if kind == objects.KindCriteria {
+				// Requirements own criteria_refs; link inversely after mint.
+				inverseLinks = append(inverseLinks, pendingInverseLink{
+					flagName:    "req",
+					targetIDs:   reqRefs,
+					targetField: objects.FieldKeyCriteriaRefs,
+				})
+			} else {
+				return nil, errfmt.Errorf("flag --req is not supported for kind %q", kind)
 			}
 		}
 
@@ -802,6 +897,8 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 				appendRefToObjData(objData, objects.FieldKeyBlockingGoalRefs, goalRefs...)
 			} else if kindSupportsField(kind, objects.FieldKeyLinkedGoalRefs) {
 				appendRefToObjData(objData, objects.FieldKeyLinkedGoalRefs, goalRefs...)
+			} else {
+				return nil, errfmt.Errorf("flag --goal is not supported for kind %q", kind)
 			}
 		}
 	}
@@ -815,6 +912,15 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 			objData[objects.FieldKeyBacklogItemRef] = bliRefs[0]
 		} else if kindSupportsField(kind, "backlog_ref") {
 			objData["backlog_ref"] = bliRefs[0]
+		} else if kind == objects.KindCriteria {
+			// Backlog items own criteria_refs; link inversely after mint (#1346).
+			inverseLinks = append(inverseLinks, pendingInverseLink{
+				flagName:    "bli",
+				targetIDs:   bliRefs,
+				targetField: objects.FieldKeyCriteriaRefs,
+			})
+		} else {
+			return nil, errfmt.Errorf("flag --bli is not supported for kind %q", kind)
 		}
 	}
 
@@ -827,8 +933,64 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 			objData["criteria_ref"] = critRefs[0]
 		} else if kindSupportsField(kind, objects.FieldKeyValidationCriteriaRefs) {
 			appendRefToObjData(objData, objects.FieldKeyValidationCriteriaRefs, critRefs...)
+		} else {
+			return nil, errfmt.Errorf("flag --criteria is not supported for kind %q", kind)
 		}
 	}
+
+	return inverseLinks, nil
+}
+
+// applyPendingInverseLinks appends mintedID to each parent target's targetField
+// (e.g. BLI.criteria_refs or REQ.criteria_refs) after the child object is minted (#1346).
+func applyPendingInverseLinks(cmd *cobra.Command, mintedID, mintedKind string, links []pendingInverseLink) error {
+	if len(links) == 0 {
+		return nil
+	}
+	proc, err := cli.NewProcessor(cmd)
+	if err != nil {
+		return errfmt.Newf("minted %s %s, but failed to initialize processor for inverse linking", mintedKind, mintedID).Wrap(err)
+	}
+	for _, link := range links {
+		for _, rawTarget := range link.targetIDs {
+			targetID, resErr := proc.ResolveSemanticArgument(proc.OperationContext(), "", rawTarget)
+			if resErr != nil || targetID == emptyValue {
+				targetID = rawTarget
+			}
+			targetObj, readErr := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), targetID)
+			if readErr != nil || targetObj == nil {
+				return errfmt.Errorf("minted %s %s, but failed to link --%s %s: target object not found: %v", mintedKind, mintedID, link.flagName, targetID, readErr)
+			}
+			var existing []string
+			switch v := targetObj[link.targetField].(type) {
+			case []string:
+				existing = append(existing, v...)
+			case []any:
+				for _, item := range v {
+					if s, ok := item.(string); ok && s != emptyValue {
+						existing = append(existing, s)
+					}
+				}
+			}
+			updated := appendUniqueStrings(existing, mintedID)
+			asAny := make([]any, len(updated))
+			for i, s := range updated {
+				asAny[i] = s
+			}
+			if updErr := proc.Storage().Update(proc.OperationContext(), proc.SecurityContext(), targetID, map[string]any{
+				link.targetField: asAny,
+			}); updErr != nil {
+				if strings.Contains(updErr.Error(), "cross-plane") {
+					return errfmt.Errorf("minted %s %s, but failed to link --%s %s (target is in CAS; pass --cas to mint %s directly into CAS): %w", mintedKind, mintedID, link.flagName, targetID, mintedKind, updErr)
+				}
+				return errfmt.Errorf("minted %s %s, but failed to link --%s %s: %w", mintedKind, mintedID, link.flagName, targetID, updErr)
+			}
+			if targetKind, _ := targetObj[objects.FieldKeyKind].(string); targetKind != emptyValue {
+				_ = storage.FlushListingIndexForProjectRoot(proc.ProjectRoot(), targetKind)
+			}
+		}
+	}
+	return nil
 }
 
 // shouldAutoTracePipeline is the mint-time fail-closed for REQ/GOAL/MIL.

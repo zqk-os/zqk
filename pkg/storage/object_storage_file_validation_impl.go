@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
@@ -43,6 +44,14 @@ func (f *FileObjectStorage) validateObjectBeforeCreation(ctx context.Context, ob
 			if trimmed == "" || strings.Contains(titleStr, "\n") {
 				return errfmt.Errorf("invalid object title %q: title must be non-empty and single line", titleStr)
 			}
+		}
+	}
+
+	// Fail-closed owner_ref format validation at create/mint time (#1347):
+	// reject non-ACC-* values (e.g. PER-COMMUNITY-TPM) immediately instead of waiting until promotion.
+	if ownerRef, ok := obj[objects.FieldKeyOwnerRef].(string); ok && strings.TrimSpace(ownerRef) != "" {
+		if err := authcred.ValidateOwnerRefProduction(ownerRef); err != nil {
+			return errfmt.Errorf("invalid owner_ref: %w", err)
 		}
 	}
 
@@ -205,6 +214,9 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 		IsDraftPlaneOnly: func(id string) bool {
 			return f.IsDraftPlaneOnly(id)
 		},
+		IsCASBacked: func(k, id string) bool {
+			return CasBackedObjectID(f.projectRoot, k, id)
+		},
 		ModifiedFields:              pkgctx.GetModifiedFields(ctx),
 		RelaxedUnknownFields:        pkgctx.IsRelaxedValidation(ctx),
 		SkipStatusHoldPreconditions: pkgctx.IsUnsetFieldOperation(ctx),
@@ -270,7 +282,7 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 				var hard []validation.ValidationError
 				var soft []validation.ValidationError
 				for _, err := range blockingErrors {
-					if crud.IsPlanMembershipHardBlockOnCreate(err) || err.Rule == "no_draft_plane_refs_from_cas" {
+					if crud.IsPlanMembershipHardBlockOnCreate(err) || err.Rule == "no_draft_plane_refs_from_cas" || err.Rule == "owner_ref_no_prototype" {
 						hard = append(hard, err)
 					} else {
 						soft = append(soft, err)
@@ -286,12 +298,33 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 				}
 				nonBlockingErrors = append(nonBlockingErrors, soft...)
 			} else {
-				var blockingMessages []string
-				for _, err := range blockingErrors {
-					tier := blockingConfig.GetTierForRule(err.Rule)
-					blockingMessages = append(blockingMessages, fmt.Sprintf(ConstStreamStrTierIntStr, err.Field, tier, err.Message))
+				// Break incremental draft-editing deadlock (#1347): when updating a draft-plane-only
+				// object without changing status (e.g. setting entry_point or adding owner_ref via
+				// `object ref add`), do not fail on unrelated pre-existing missing required fields
+				// that are not part of this update. Promotion (status change) still enforces all required fields.
+				objID := crud.GetObjectID(obj)
+				newStatus := objects.GetString(obj, objects.FieldKeyStatus)
+				isSameStatusDraftEdit := currentState != "" && currentState == newStatus && IsDraftPlaneOnly(f.projectRoot, kind, objID) && len(options.ModifiedFields) > 0
+				modSet := make(map[string]bool, len(options.ModifiedFields))
+				for _, mf := range options.ModifiedFields {
+					modSet[mf] = true
 				}
-				return errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, strings.Join(blockingMessages, "; "))
+				var effectiveBlocking []validation.ValidationError
+				for _, err := range blockingErrors {
+					if isSameStatusDraftEdit && err.Rule == "required" && !modSet[err.Field] {
+						nonBlockingErrors = append(nonBlockingErrors, err)
+						continue
+					}
+					effectiveBlocking = append(effectiveBlocking, err)
+				}
+				if len(effectiveBlocking) > 0 {
+					var blockingMessages []string
+					for _, err := range effectiveBlocking {
+						tier := blockingConfig.GetTierForRule(err.Rule)
+						blockingMessages = append(blockingMessages, fmt.Sprintf(ConstStreamStrTierIntStr, err.Field, tier, err.Message))
+					}
+					return errfmt.Errorf(ConstStreamValidationErrorsBlockSaveStr, strings.Join(blockingMessages, "; "))
+				}
 			}
 		}
 

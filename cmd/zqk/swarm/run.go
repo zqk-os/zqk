@@ -16,6 +16,7 @@ import (
 
 	"github.com/zqk-os/zqk/cmd/zqk/system"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -232,7 +233,7 @@ func resolveSwarmStorage(cmd *cobra.Command) (storage.ObjectStorageProvider, *pk
 func ensureValidSwarmAccount(opCtx stdcontext.Context, secCtx *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) string {
 	accountID := secCtx.AccountID
 	validAccount := false
-	if accountID != "" {
+	if accountID != "" && !authcred.IsPrototypeAccount(accountID) {
 		if obj, err := sp.Read(opCtx, secCtx, accountID); err == nil && obj != nil {
 			st := objects.GetString(obj, objects.FieldKeyStatus)
 			if st == "" || st == objects.ObjectStatusActive {
@@ -246,19 +247,21 @@ func ensureValidSwarmAccount(opCtx stdcontext.Context, secCtx *pkgctx.SecurityCo
 			Filters: map[string]any{
 				objects.FieldKeyStatus: objects.ObjectStatusActive,
 			},
-			Limit:  1,
 			Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
 		})
-		if err == nil && len(accList.Objects) > 0 {
-			firstID := objects.GetString(accList.Objects[0], objects.FieldKeyID)
-			if firstID != "" {
-				accountID = firstID
-				validAccount = true
+		if err == nil {
+			for _, acc := range accList.Objects {
+				firstID := objects.GetString(acc, objects.FieldKeyID)
+				if firstID != "" && !authcred.IsPrototypeAccount(firstID) {
+					accountID = firstID
+					validAccount = true
+					break
+				}
 			}
 		}
 	}
 	if !validAccount {
-		if accountID == "" {
+		if accountID == "" || authcred.IsPrototypeAccount(accountID) {
 			accountID = pkgctx.SystemAccountID
 		}
 		now := time.Now().UTC().Format(time.RFC3339)

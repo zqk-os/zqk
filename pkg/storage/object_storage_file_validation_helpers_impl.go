@@ -231,14 +231,17 @@ func (f *FileObjectStorage) validateReferences(obj map[string]any, kind string) 
 				}).Run()
 			}
 
-			// Cross-plane validation: CAS object cannot reference draft-plane-only object.
+			// Cross-plane validation: CAS object cannot reference draft-plane-only object
+			// regardless of the CAS object's lifecycle status (e.g. exploring vs originated) (#1348).
+			subjID := objects.GetString(obj, objects.FieldKeyID)
 			subjStatus := objects.GetString(obj, objects.FieldKeyStatus)
 			checker := objects.GetGlobalStatusChecker()
-			isSubjectDraftPlane := (checker != nil && subjStatus != "" && checker.IsPreliminary(kind, subjStatus)) ||
-				caspkg.ParkCriteriaWithoutCategory(kind, obj) ||
-				caspkg.ParkObjectWithoutDescription(kind, obj)
+			isSubjectDraftPlane := !CasBackedObjectID(f.projectRoot, kind, subjID) &&
+				((checker != nil && subjStatus != "" && checker.IsPreliminary(kind, subjStatus)) ||
+					caspkg.ParkCriteriaWithoutCategory(kind, obj) ||
+					caspkg.ParkObjectWithoutDescription(kind, obj))
 			if !isSubjectDraftPlane && IsDraftPlaneOnly(f.projectRoot, refKind, actualRefID) {
-				return errfmt.Errorf("CAS object %s (%s) cannot reference draft-plane object %s in field %s: cross-plane reference prohibited", objects.GetString(obj, objects.FieldKeyID), kind, refID, fieldName)
+				return errfmt.Errorf("CAS object %s (%s) cannot reference draft-plane object %s in field %s: cross-plane reference prohibited", subjID, kind, refID, fieldName)
 			}
 
 			if refKind == emptyValue {

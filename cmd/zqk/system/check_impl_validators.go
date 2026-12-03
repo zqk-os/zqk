@@ -125,6 +125,9 @@ func checkInstanceValidationWithValidatorAndData(ctx *cli.Context, stdCtx stdcon
 	options.IsDraftPlaneOnly = func(id string) bool {
 		return storage.IsDraftPlaneOnly(projectRoot, "", id)
 	}
+	options.IsCASBacked = func(k, id string) bool {
+		return storage.CasBackedObjectID(projectRoot, k, id)
+	}
 
 	// Validate instance using cached validator
 	result, err := validator.Validate(validateCtx, objMap, kind, options)

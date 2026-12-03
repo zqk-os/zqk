@@ -112,3 +112,34 @@ func TestValidateCrossPlaneReferences_FilesystemFallback(t *testing.T) {
 		t.Errorf("expected rule 'no_draft_plane_refs_from_cas', got %q", errs[0].Rule)
 	}
 }
+
+func TestValidateCrossPlaneReferences_CASBackedPreliminaryStatusStillChecked(t *testing.T) {
+	gv := NewGoValidator()
+	draftMilID := "MIL-draft-only-001"
+	casBLIID := "BLI-cas-exploring-001"
+
+	opts := &ValidationOptions{
+		ValidateLifecycle:     false,
+		ValidateSemanticTypes: false,
+		IsDraftPlaneOnly: func(id string) bool {
+			return id == draftMilID
+		},
+		IsCASBacked: func(kind, id string) bool {
+			return kind == objects.KindBacklogItem && id == casBLIID
+		},
+	}
+
+	casExploringBLI := map[string]any{
+		objects.FieldKeyID:            casBLIID,
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyStatus:        objects.ObjectStatusExploring,
+		objects.FieldKeyMilestoneRefs: []any{draftMilID},
+	}
+	errs := gv.validateCrossPlaneReferences(casExploringBLI, objects.KindBacklogItem, opts)
+	if len(errs) == 0 {
+		t.Fatalf("expected cross-plane validation error for CAS-backed exploring BLI referencing draft milestone, got none")
+	}
+	if errs[0].Rule != "no_draft_plane_refs_from_cas" {
+		t.Errorf("expected rule 'no_draft_plane_refs_from_cas', got %q", errs[0].Rule)
+	}
+}
