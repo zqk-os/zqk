@@ -57,3 +57,30 @@ func TestEngine_RunSelfBench(t *testing.T) {
 		}
 	}
 }
+
+func TestEngine_RunSelfBench_ReportsNegativeReductionWhenOverheadExceedsBaseline(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	if err := fileutil.WriteFile(filepath.Join(root, "tiny.go"), []byte("package tiny\n// UniqueNeedleOnce\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("failed writing fixture: %v", err)
+	}
+
+	engine := NewEngine(root)
+	report, err := engine.RunSelfBench(context.Background(), SearchOptions{
+		Query:     "UniqueNeedleOnce",
+		MaxTokens: 2000,
+	})
+	if err != nil {
+		t.Fatalf("RunSelfBench failed: %v", err)
+	}
+	if report.BaselineEstimatedTokens <= 0 || report.ZgrepEstimatedTokens <= report.BaselineEstimatedTokens {
+		t.Fatalf("expected tiny query JSON overhead (%d) > raw baseline (%d)", report.ZgrepEstimatedTokens, report.BaselineEstimatedTokens)
+	}
+	if report.TokenReductionPct >= 0 {
+		t.Errorf("expected negative TokenReductionPct instead of clamping to 0.0, got %.2f", report.TokenReductionPct)
+	}
+	if report.EstimatedCostSavedPer100TurnsUS != 0 {
+		t.Errorf("expected zero cost saved when reduction is negative, got %.2f", report.EstimatedCostSavedPer100TurnsUS)
+	}
+}
