@@ -94,7 +94,7 @@ func TestCRIT9039_CoordinationChannel_PublishAndWatch(t *testing.T) {
 }
 
 func TestEventLogEOFRetryDelay_Constant(t *testing.T) {
-	if eventLogEOFRetryDelay != 50*time.Millisecond {
-		t.Errorf("expected 50ms eventLogEOFRetryDelay, got %v", eventLogEOFRetryDelay)
+	if eventLogEOFRetryDelay < time.Second {
+		t.Errorf("expected eventLogEOFRetryDelay >= 1s to avoid idle CPU busy-wake, got %v", eventLogEOFRetryDelay)
 	}
 }

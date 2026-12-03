@@ -276,7 +276,16 @@ func runGlossaryMaintenanceAfterAutofix(cmd *cobra.Command, projectRoot string, 
 		maxCreate = 25
 	}
 	if len(missing) > maxCreate {
-		return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("autofix: glossary sync refused to create %d terms (cap %d). Set MAINTENANCE_AUTOFIX_GLOSSARY_MAX_CREATE to override, or run `zqk system sync-glossary-from-specs --apply --dry-run=false` manually", len(missing), maxCreate)))
+		hint := paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+			"autofix: glossary sync skipped creating %d terms (cap %d). Set MAINTENANCE_AUTOFIX_GLOSSARY_MAX_CREATE to override, or run `zqk system sync-glossary-from-specs --apply --dry-run=false` manually",
+			len(missing), maxCreate,
+		))
+		logging.Fluent(logger).Warn(hint).
+			Int("missing", len(missing)).
+			Int("max_create", maxCreate).
+			Bool("skipped", true).
+			Log()
+		return nil
 	}
 	created := 0
 	skipped := 0
