@@ -96,8 +96,9 @@ type ServerConfig struct {
 			ValidateRoles       bool     `yaml:"validate_roles"`        // Validate roles against system role objects (requires storage)
 			EnforceAccountRoles bool     `yaml:"enforce_account_roles"` // If account_id provided, enforce roles match account's assigned roles
 			// Agent registry - pre-registered agents with expected roles
-			RequireAccountID bool                   `yaml:"require_account_id"` // Require agents to provide account_id
-			AgentRegistry    map[string]AgentConfig `yaml:"agent_registry"`     // Map of agent identifiers to expected roles/profiles
+			RequireAccountID    bool                   `yaml:"require_account_id"`    // Require agents to provide account_id
+			AgentRegistry       map[string]AgentConfig `yaml:"agent_registry"`        // Map of agent identifiers to expected roles/profiles
+			TrustedStdioClients []string               `yaml:"trusted_stdio_clients"` // Exact-match client names/IDs trusted on local stdio
 		} `yaml:"security"`
 	} `yaml:"mcp_server"`
 }
