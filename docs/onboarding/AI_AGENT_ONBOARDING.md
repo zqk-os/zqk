@@ -32,10 +32,7 @@ ZQK is built to interface seamlessly with any AI agent via the Model Context Pro
   ```
   Restart Claude Desktop. The ZQK tools icon will appear in the input bar.
 - **Claude Code (CLI):**
-  Register the ZQK MCP server:
-  ```bash
-  claude mcp add zqk -- zqk mcp serve
-  ```
+  `.mcp.json` is already configured. Start `claude` in the project and approve the `zqk` server.
 
 ### 3. Windsurf (Cascade)
 - **Directives:** Cascade automatically respects `.windsurfrules` and `.agents/AGENTS.md`.

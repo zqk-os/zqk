@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -41,7 +42,7 @@ func newPreSubagentHookCmd() *cobra.Command {
 		}),
 	})
 	if cmd.Flags().Lookup("vendor") == nil {
-		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, generic)")
+		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, claude_code, generic)")
 	}
 	return cmd
 }
@@ -71,6 +72,23 @@ type antigravityHookOutput struct {
 	Overwrite map[string]any `json:"overwrite,omitempty"`
 }
 
+type claudeCodeHookInput struct {
+	SessionID     string         `json:"session_id"`
+	HookEventName string         `json:"hook_event_name"`
+	ToolName      string         `json:"tool_name"`
+	ToolInput     map[string]any `json:"tool_input"`
+	Cwd           string         `json:"cwd"`
+}
+
+type claudeCodePreToolUseOutput struct {
+	HookSpecificOutput claudeCodePreToolUseSpecific `json:"hookSpecificOutput"`
+}
+
+type claudeCodePreToolUseSpecific struct {
+	HookEventName string         `json:"hookEventName"`
+	UpdatedInput  map[string]any `json:"updatedInput"`
+}
+
 // commandIO resolves standard input and output streams for a command, falling back to os.Stdin/os.Stdout.
 func commandIO(cmd *cobra.Command) (io.Reader, io.Writer) {
 	if cmd != nil {
@@ -85,6 +103,10 @@ func runPreSubagentHook(cmd *cobra.Command, proc *cli.Processor, vendor string) 
 }
 
 func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, in io.Reader, out io.Writer) error {
+	if strings.EqualFold(strings.TrimSpace(vendor), "claude_code") {
+		return runClaudeCodePreSubagentHook(ctx, sec, sp, projectRoot, in, out)
+	}
+
 	if sp == nil {
 		// Output allow and exit gracefully if storage is unreachable
 		return emitHookDecision(out, "allow", nil)
@@ -185,12 +207,60 @@ func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp st
 	return prompt, false
 }
 
+func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, in io.Reader, out io.Writer) error {
+	if sp == nil {
+		return nil
+	}
+
+	inputBytes, err := safeDrainInput(in)
+	if err != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
+		return nil
+	}
+
+	var hookIn claudeCodeHookInput
+	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
+		logging.FluentEvent(logging.GetLogger()).Warn("pre-subagent claude_code hook failed to parse input JSON").WithError(err).Log()
+		return nil
+	}
+
+	if hookIn.ToolName != "Agent" || hookIn.ToolInput == nil {
+		return nil
+	}
+
+	rawPrompt, ok := hookIn.ToolInput["prompt"].(string)
+	if !ok || strings.TrimSpace(rawPrompt) == "" {
+		return nil
+	}
+
+	enriched, changed := hydrateSinglePrompt(ctx, sec, sp, projectRoot, rawPrompt)
+	if !changed {
+		return nil
+	}
+
+	updatedInput := make(map[string]any, len(hookIn.ToolInput))
+	maps.Copy(updatedInput, hookIn.ToolInput)
+	updatedInput["prompt"] = enriched
+
+	// Do NOT emit permissionDecision: leaving it unset preserves the operator's normal permission prompt.
+	hookOut := claudeCodePreToolUseOutput{
+		HookSpecificOutput: claudeCodePreToolUseSpecific{
+			HookEventName: "PreToolUse",
+			UpdatedInput:  updatedInput,
+		},
+	}
+	return encodeHookJSON(out, hookOut)
+}
+
 func emitHookDecision(out io.Writer, decision string, overwrite map[string]any) error {
 	hookOut := antigravityHookOutput{
 		Decision:  decision,
 		Overwrite: overwrite,
 	}
+	return encodeHookJSON(out, hookOut)
+}
+
+func encodeHookJSON(out io.Writer, payload any) error {
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
-	return enc.Encode(hookOut)
+	return enc.Encode(payload)
 }

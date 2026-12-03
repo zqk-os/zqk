@@ -60,6 +60,72 @@ func AutoInstallProjectOnly(projectRoot string, logger logging.Logger) error {
 	return autoInstallScoped(projectRoot, false, logger)
 }
 
+// AutoInstallProjectOnlyForVendors registers the ZQK MCP server only in project-scoped
+// workspace configuration files matching the detected vendor IDs (e.g. "claude_code",
+// "ide", "cline", "roo_code", "zed", "continue", "aider", "windsurf"). When vendorIDs
+// has no matching MCP adapters (e.g. zero hosts detected), it returns nil without
+// planting vendor-specific directories or config files (#1307).
+func AutoInstallProjectOnlyForVendors(projectRoot string, vendorIDs []string, logger logging.Logger) error {
+	allowedAdapters := mapVendorIDsToAdapterVendors(vendorIDs)
+	if len(allowedAdapters) == 0 {
+		return nil
+	}
+
+	execPath, err := fileutil.Executable()
+	if err != nil {
+		return fmt.Errorf("failed to get executable path: %w", err)
+	}
+
+	successCount := 0
+	for _, a := range ide.All() {
+		if _, ok := allowedAdapters[strings.ToLower(strings.TrimSpace(a.Vendor()))]; !ok {
+			continue
+		}
+		label, configPath := a.WorkspaceConfig(projectRoot)
+		if label == "" || configPath == "" {
+			continue
+		}
+		if err := InstallToIDE(label, configPath, execPath, projectRoot, logger); err != nil {
+			logging.Fluent(logger).Warn("Failed to install MCP server").IDE(label).WithError(err).Log()
+		} else {
+			successCount++
+		}
+	}
+
+	if successCount > 0 {
+		logging.Fluent(logger).Info("Successfully installed ZQK MCP server").Int("ides_configured", successCount).Log()
+	}
+	return nil
+}
+
+func mapVendorIDsToAdapterVendors(vendorIDs []string) map[string]struct{} {
+	allowed := make(map[string]struct{})
+	for _, raw := range vendorIDs {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "claude_code":
+			allowed["anthropic"] = struct{}{}
+		case "ide", "cursor":
+			allowed["generic"] = struct{}{}
+			allowed["cursor"] = struct{}{}
+		case "cline":
+			allowed["cline"] = struct{}{}
+		case "roo_code":
+			allowed["roo_code"] = struct{}{}
+		case "zed":
+			allowed["zed"] = struct{}{}
+		case "continue":
+			allowed["continue"] = struct{}{}
+		case "aider":
+			allowed["aider"] = struct{}{}
+		case "windsurf":
+			allowed["codeium"] = struct{}{}
+		case "gemini", "agent":
+			allowed["google"] = struct{}{}
+		}
+	}
+	return allowed
+}
+
 func autoInstallScoped(projectRoot string, includeGlobal bool, logger logging.Logger) error {
 	execPath, err := fileutil.Executable()
 	if err != nil {

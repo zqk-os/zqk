@@ -97,6 +97,10 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 }
 
 func renderAgentOnboardSummary(cmd *cobra.Command, res *agentonboard.Result) {
+	_ = cli.WriteOutput(cmd, []byte(formatAgentOnboardSummary(res)))
+}
+
+func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	var buf strings.Builder
 	buf.WriteString("🤖 ZQK Agent Onboard & Environment Sync\n")
 	buf.WriteString("======================================\n\n")
@@ -126,6 +130,12 @@ func renderAgentOnboardSummary(cmd *cobra.Command, res *agentonboard.Result) {
 		}
 	} else {
 		buf.WriteString("  • Directives synced into .agents/AGENTS.md\n")
+	}
+	if len(res.Warnings) > 0 {
+		buf.WriteString("\n⚠️  Directive Freshness Warnings:\n")
+		for _, w := range res.Warnings {
+			buf.WriteString(fmt.Sprintf("  • %s\n", w))
+		}
 	}
 
 	// 3. Seating & Personas
@@ -180,7 +190,7 @@ func renderAgentOnboardSummary(cmd *cobra.Command, res *agentonboard.Result) {
 	buf.WriteString("\n🔌 Connect Your AI Agent (Seating Guide):\n")
 	buf.WriteString("  • Cursor:             Pre-configured! Reads .agents/AGENTS.md and .cursor/mcp.json.\n")
 	buf.WriteString(fmt.Sprintf("  • Claude Desktop:     Run '%s mcp install' then restart Claude.\n", cmdName))
-	buf.WriteString(fmt.Sprintf("  • Claude Code (CLI):  Run 'claude mcp add %s -- %s mcp serve'.\n", cmdName, cmdName))
+	buf.WriteString(fmt.Sprintf("  • Claude Code (CLI):  .mcp.json is already configured. Start 'claude' in the project and approve the '%s' server.\n", cmdName))
 	buf.WriteString("  • Windsurf (Cascade): Pre-configured! Reads .windsurfrules and mcp_config.json.\n")
 	buf.WriteString("  • Cline / Roo Code:   Pre-configured! Reads .clinerules and cline_mcp_settings.json.\n")
 	buf.WriteString("  • Gemini/Antigravity: Native workspace integration via .agents/AGENTS.md.\n")
@@ -195,5 +205,5 @@ func renderAgentOnboardSummary(cmd *cobra.Command, res *agentonboard.Result) {
 	buf.WriteString(fmt.Sprintf("Launch Visual Web Studio:    %s ui -w\n", cmdName))
 	buf.WriteString("\nDetailed Guide: docs/onboarding/AI_AGENT_ONBOARDING.md\n")
 
-	_ = cli.WriteOutput(cmd, []byte(buf.String()))
+	return buf.String()
 }

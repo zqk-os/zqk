@@ -12,6 +12,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
@@ -208,4 +209,130 @@ func TestPreSubagentHook_AntigravityDirectPrompt_AlreadyHydrated(t *testing.T) {
 	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
 	assert.Equal(t, "allow", hookOut.Decision)
 	assert.Nil(t, hookOut.Overwrite)
+}
+
+func TestPreSubagentHook_ClaudeCode_HydratesAgentPrompt(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_claude_code",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	bli := map[string]any{
+		objects.FieldKeyID:            "BLI-HOOK-CC-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Claude Code PreToolUse Hydration",
+		objects.FieldKeyDescription:   "Hydrate Agent tool prompts with kernel context",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, bli))
+
+	// Recorded Claude Code PreToolUse payload
+	payload := `{
+		"session_id": "sess-cc-001",
+		"hook_event_name": "PreToolUse",
+		"tool_name": "Agent",
+		"tool_input": {
+			"description": "Investigate hook hydration",
+			"prompt": "Implement BLI-HOOK-CC-001",
+			"subagent_type": "general-purpose",
+			"run_in_background": true
+		},
+		"cwd": "` + strings.ReplaceAll(root, `\`, `\\`) + `"
+	}`
+
+	var outBuf bytes.Buffer
+	err := runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, " Claude_Code ", bytes.NewReader([]byte(payload)), &outBuf)
+	require.NoError(t, err)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw), "raw output: %s", outBuf.String())
+
+	// Must NOT emit Antigravity decision or Claude Code permissionDecision
+	_, hasDecision := raw["decision"]
+	assert.False(t, hasDecision, "claude_code hook must not emit Antigravity decision key")
+
+	hso, ok := raw["hookSpecificOutput"].(map[string]any)
+	require.True(t, ok, "expected hookSpecificOutput object, got: %s", outBuf.String())
+	assert.Equal(t, "PreToolUse", hso["hookEventName"])
+	_, hasPermDecision := hso["permissionDecision"]
+	assert.False(t, hasPermDecision, "claude_code hook must not emit permissionDecision")
+
+	updatedInput, ok := hso["updatedInput"].(map[string]any)
+	require.True(t, ok, "expected updatedInput object")
+	assert.Equal(t, "Investigate hook hydration", updatedInput["description"])
+	assert.Equal(t, "general-purpose", updatedInput["subagent_type"])
+	assert.Equal(t, true, updatedInput["run_in_background"])
+
+	enrichedPrompt, ok := updatedInput["prompt"].(string)
+	require.True(t, ok, "expected updatedInput.prompt string")
+	assert.Contains(t, enrichedPrompt, "BLI-HOOK-CC-001")
+	assert.Contains(t, enrichedPrompt, "Subagent Specific Instructions")
+	assert.Contains(t, enrichedPrompt, "Implement BLI-HOOK-CC-001")
+}
+
+func TestPreSubagentHook_ClaudeCode_NoOpExitsEmpty(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_claude_code_noop",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	cases := []struct {
+		name  string
+		store bool
+		input string
+	}{
+		{
+			name:  "non-Agent tool",
+			store: true,
+			input: `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`,
+		},
+		{
+			name:  "already hydrated prompt",
+			store: true,
+			input: `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"d","prompt":"# Orchestration Context\nalready hydrated","subagent_type":"general-purpose"}}`,
+		},
+		{
+			name:  "missing prompt",
+			store: true,
+			input: `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"d"}}`,
+		},
+		{
+			name:  "empty prompt",
+			store: true,
+			input: `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"prompt":"   "}}`,
+		},
+		{
+			name:  "empty input",
+			store: true,
+			input: "",
+		},
+		{
+			name:  "invalid json",
+			store: true,
+			input: "{corrupt",
+		},
+		{
+			name:  "nil storage",
+			store: false,
+			input: `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"prompt":"Work on BLI-1"}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			var sp storage.ObjectStorageProvider
+			if tc.store {
+				sp = fs
+			}
+			err := runPreSubagentHookWithDeps(context.Background(), secCtx, sp, root, "claude_code", bytes.NewReader([]byte(tc.input)), &out)
+			require.NoError(t, err)
+			assert.Empty(t, out.String(), "claude_code no-op must exit 0 with empty stdout")
+		})
+	}
 }
