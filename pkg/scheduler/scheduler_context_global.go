@@ -362,6 +362,10 @@ type Scheduler struct {
 	packageConcurrencyLimiter    circuitbreaker.ConcurrencyLimiter
 	globalTestConcurrencyLimiter circuitbreaker.ConcurrencyLimiter
 
+	// triggeredPoolsMu synchronizes reads/writes of triggeredPool, triggeredPriorityPool,
+	// and triggeredPoolsClosed between Start(), Stop()/stopMetricsAndPools(), and job dispatchers.
+	triggeredPoolsMu     sync.RWMutex
+	triggeredPoolsClosed bool
 	// Bounded pool for event- and lifecycle-triggered jobs (from goroutine budget factory).
 	triggeredPool *goroutinelabels.Pool
 	// Priority pool for critical jobs (maintenance, audit_event_aggregation, retention_tolerance, cache_prewarm).

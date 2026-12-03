@@ -722,7 +722,7 @@ func (s *Scheduler) recoverMissedJob(job *ScheduledJob) {
 		SchedulerJobType(job.JobType).
 		Log()
 
-	if s.triggeredPool == nil {
+	if !s.hasTriggeredPool() {
 		return
 	}
 	handler := s.createJobHandler(job)
@@ -971,7 +971,7 @@ func (s *Scheduler) TriggerJob(ctx context.Context, jobID string) error {
 	}
 
 	// Use bounded worker pool when scheduler is started to avoid one goroutine per manual trigger (thread explosion).
-	if s.triggeredPool != nil {
+	if s.hasTriggeredPool() {
 		work := triggeredJobWork{
 			job:         job,
 			handler:     handler,
@@ -1028,7 +1028,7 @@ func (s *Scheduler) TriggerJobByEvent(ctx context.Context, eventType, eventKind 
 	)
 
 	// Submit to bounded pool (avoids one goroutine per matching job)
-	if s.triggeredPool == nil {
+	if !s.hasTriggeredPool() {
 		return nil
 	}
 	for _, job := range jobsToTrigger {
@@ -1107,7 +1107,7 @@ func (s *Scheduler) TriggerJobByLifecycle(ctx context.Context, kind, fromState, 
 	)
 
 	// Submit to bounded pool (avoids one goroutine per matching job)
-	if s.triggeredPool == nil {
+	if !s.hasTriggeredPool() {
 		return nil
 	}
 	for _, job := range jobsToTrigger {

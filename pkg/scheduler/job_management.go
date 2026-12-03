@@ -397,7 +397,7 @@ func priorityDispatchJob(job *ScheduledJob) bool {
 // operators can wait up to one schedule interval (e.g. */10) or longer when the file trigger queue
 // is backed up behind bulk SCH-run-* batches and ReloadJobs. Matches SCH-cache-prewarm YAML ("daemon start").
 func (s *Scheduler) bootstrapCriticalTimerJobsOnDaemonStart(ctx context.Context) {
-	if s == nil || s.onlyManualJobs || s.triggeredPool == nil {
+	if s == nil || s.onlyManualJobs || !s.hasTriggeredPool() {
 		return
 	}
 	if ctx != nil && ctx.Err() != nil {
@@ -648,7 +648,7 @@ func (s *Scheduler) scheduleTimerJob(job *ScheduledJob) error {
 		// Dispatch context: long outer deadline for queue/ceiling; executeJob times execution from start.
 		jobCtx, cancel := dispatchContextForScheduledJob(job)
 
-		if s.triggeredPool == nil {
+		if !s.hasTriggeredPool() {
 			cancel()
 			return
 		}
@@ -719,7 +719,7 @@ func (s *Scheduler) scheduleImmediateJob(job *ScheduledJob) error {
 	// Submit to bounded pool (workers started before loadAndScheduleJobs). Worker owns cancel.
 	jobCtx, cancel := dispatchContextForScheduledJob(job)
 	work := triggeredJobWork{job: job, handler: handler, ctx: jobCtx, cancel: cancel}
-	if s.triggeredPool == nil {
+	if !s.hasTriggeredPool() {
 		cancel()
 		return errfmt.Errorf("triggered pool not started")
 	}

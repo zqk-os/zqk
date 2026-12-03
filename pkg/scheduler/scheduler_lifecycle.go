@@ -181,10 +181,9 @@ func (s *Scheduler) stopMetricsAndPools() {
 			SchedulerDaemonLog(s.logger).Warn(LogEventSchedulerDaemonTriggeredPoolStopTimedOut).Log()
 		}
 	}
-	stopTriggeredPool(s.triggeredPriorityPool, "stopping priority triggered job pool during shutdown")
-	s.triggeredPriorityPool = nil
-	stopTriggeredPool(s.triggeredPool, "stopping triggered job pool during shutdown")
-	s.triggeredPool = nil
+	generalPool, priorityPool := s.takeTriggeredPools()
+	stopTriggeredPool(priorityPool, "stopping priority triggered job pool during shutdown")
+	stopTriggeredPool(generalPool, "stopping triggered job pool during shutdown")
 
 	// Stop async router if running
 	SchedulerDaemonLog(s.logger).Debug("Stop: stopping async router").Log()
