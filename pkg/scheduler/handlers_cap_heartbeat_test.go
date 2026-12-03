@@ -1,0 +1,497 @@
+// Copyright (c) 2026 ZQK Authors.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/community"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/primaryorch"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+func readCapHeartbeatEvidenceForTest(t *testing.T, root string) CAPHeartbeatEvidence {
+	t.Helper()
+	p := filepath.Join(root, paths.ProjectDataDir, capHeartbeatStateDirName, community.CAPHeartbeatLastFileName)
+	data, err := fileutil.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read cap_heartbeat_last.json: %v", err)
+	}
+	var ev CAPHeartbeatEvidence
+	if err := json.Unmarshal(data, &ev); err != nil {
+		t.Fatalf("unmarshal cap_heartbeat_last.json: %v", err)
+	}
+	return ev
+}
+
+func writeContinuationBudgetForTest(t *testing.T, root string, ts time.Time) {
+	t.Helper()
+	p := filepath.Join(root, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatContinuationBudgetFile)
+	raw, err := json.Marshal(capHeartbeatContinuationBudget{
+		LastTimestamp: ts.UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("marshal continuation_budget: %v", err)
+	}
+	if err := fileutil.WriteDurableStandardFile(p, raw); err != nil {
+		t.Fatalf("write continuation_budget: %v", err)
+	}
+}
+
+func startCapGateForTest(t *testing.T, root string, opts community.CAPGateStartOptions) {
+	t.Helper()
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{ProjectRoot: root})
+	if err != nil {
+		t.Fatalf("NewCAPGovernor: %v", err)
+	}
+	if _, err := gov.StartGate(opts); err != nil {
+		t.Fatalf("StartGate: %v", err)
+	}
+}
+
+func TestCapHeartbeat_JobsPausedNotExempt(t *testing.T) {
+	if isJobsPausedScheduleExemptBuiltin(CapHeartbeatJobID) {
+		t.Fatalf("%s must NOT be exempt from jobs_paused", CapHeartbeatJobID)
+	}
+	var s *Scheduler
+	if s.isJobsPausedScheduleExempt(CapHeartbeatJobID) {
+		t.Fatalf("Scheduler.isJobsPausedScheduleExempt(%s) must be false", CapHeartbeatJobID)
+	}
+	if !HasJobTypeHandler(JobTypeCapHeartbeat) {
+		t.Fatalf("expected %s to be registered in jobTypeHandlerRegistry", JobTypeCapHeartbeat)
+	}
+	if !envelopeTickDispatchJobTypeAllowed(JobTypeCapHeartbeat, false, nil) {
+		t.Fatalf("expected %s to be in core envelope tick dispatch allowlist", JobTypeCapHeartbeat)
+	}
+	if envelopeTickDispatchHardDeny(JobTypeCapHeartbeat) {
+		t.Fatalf("expected %s not to be hard-denied", JobTypeCapHeartbeat)
+	}
+}
+
+func TestCapHeartbeat_SkippedPaused(t *testing.T) {
+	root := t.TempDir()
+	if err := SaveSchedulerConfig(root, &SchedulerConfig{
+		Enabled:    true,
+		JobsPaused: true,
+	}); err != nil {
+		t.Fatalf("SaveSchedulerConfig: %v", err)
+	}
+	startCapGateForTest(t, root, community.CAPGateStartOptions{
+		Vendor:  primaryorch.AdapterClaudeCode,
+		AgentID: "claude-code",
+	})
+
+	wakeCalled := false
+	h := NewCapHeartbeatHandler(nil, root, nil)
+	fixedNow := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	h.now = func() time.Time { return fixedNow }
+	h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+		wakeCalled = true
+		return primaryorch.WakeResult{}, nil
+	}
+
+	if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if wakeCalled {
+		t.Fatalf("expected wakeFn NOT to be called when jobs_paused=true")
+	}
+
+	ev := readCapHeartbeatEvidenceForTest(t, root)
+	if ev.Outcome != CAPHeartbeatOutcomeSkippedPaused {
+		t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedPaused)
+	}
+	if ev.JobID != CapHeartbeatJobID {
+		t.Fatalf("job_id: got %q, want %q", ev.JobID, CapHeartbeatJobID)
+	}
+	if ev.Timestamp != fixedNow.Format(time.RFC3339) {
+		t.Fatalf("timestamp: got %q, want %q", ev.Timestamp, fixedNow.Format(time.RFC3339))
+	}
+}
+
+func TestCapHeartbeat_SkippedWindow_NormalAndMidnightWrap(t *testing.T) {
+	cases := []struct {
+		name           string
+		now            time.Time
+		envWindows     string
+		metaWindows    string
+		wantSkipped    bool
+		wantWindowText string
+	}{
+		{
+			name:           "normal window inside via env",
+			now:            time.Date(2026, 12, 3, 12, 30, 0, 0, time.UTC),
+			envWindows:     "09:00-17:00",
+			wantSkipped:    true,
+			wantWindowText: "09:00-17:00",
+		},
+		{
+			name:        "normal window outside via env",
+			now:         time.Date(2026, 12, 3, 18, 0, 0, 0, time.UTC),
+			envWindows:  "09:00-17:00",
+			wantSkipped: false,
+		},
+		{
+			name:           "midnight wrap late night via metadata",
+			now:            time.Date(2026, 12, 3, 23, 15, 0, 0, time.UTC),
+			metaWindows:    "22:00-06:00",
+			wantSkipped:    true,
+			wantWindowText: "22:00-06:00",
+		},
+		{
+			name:           "midnight wrap early morning via metadata",
+			now:            time.Date(2026, 12, 4, 3, 45, 0, 0, time.UTC),
+			metaWindows:    "22:00-06:00",
+			wantSkipped:    true,
+			wantWindowText: "22:00-06:00",
+		},
+		{
+			name:        "midnight wrap midday outside",
+			now:         time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC),
+			metaWindows: "22:00-06:00",
+			wantSkipped: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			startCapGateForTest(t, root, community.CAPGateStartOptions{
+				Vendor:  primaryorch.AdapterClaudeCode,
+				AgentID: "claude-code",
+			})
+
+			wakeCalled := false
+			h := NewCapHeartbeatHandler(nil, root, nil)
+			h.now = func() time.Time { return tc.now }
+			h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+				wakeCalled = true
+				return primaryorch.WakeResult{DeliveredTo: "claude_code:agent_feed:test"}, nil
+			}
+
+			job := &ScheduledJob{ID: CapHeartbeatJobID}
+			if tc.envWindows != "" {
+				job.EnvironmentVariables = map[string]string{EnvKeyCAPHeartbeatSkipWindows: tc.envWindows}
+			}
+			if tc.metaWindows != "" {
+				job.Metadata = map[string]any{capHeartbeatMetadataSkipWindowsKey: tc.metaWindows}
+			}
+
+			if err := h.Execute(context.Background(), job); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+
+			ev := readCapHeartbeatEvidenceForTest(t, root)
+			if tc.wantSkipped {
+				if wakeCalled {
+					t.Fatalf("expected wakeFn NOT to be called inside skip window")
+				}
+				if ev.Outcome != CAPHeartbeatOutcomeSkippedWindow {
+					t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedWindow)
+				}
+				if !strings.Contains(ev.Reason, tc.wantWindowText) {
+					t.Fatalf("expected reason %q to contain window %q", ev.Reason, tc.wantWindowText)
+				}
+			} else {
+				if !wakeCalled {
+					t.Fatalf("expected wakeFn to be called outside skip window")
+				}
+				if ev.Outcome != CAPHeartbeatOutcomeDispatched {
+					t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeDispatched)
+				}
+			}
+		})
+	}
+}
+
+func TestCapHeartbeat_SkippedGateOff(t *testing.T) {
+	t.Run("missing gate file", func(t *testing.T) {
+		root := t.TempDir()
+		wakeCalled := false
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			wakeCalled = true
+			return primaryorch.WakeResult{}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if wakeCalled {
+			t.Fatalf("expected wakeFn NOT to be called when gate file missing")
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeSkippedGateOff {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedGateOff)
+		}
+	})
+
+	t.Run("gate explicitly disabled", func(t *testing.T) {
+		root := t.TempDir()
+		gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{ProjectRoot: root})
+		if err != nil {
+			t.Fatalf("NewCAPGovernor: %v", err)
+		}
+		if _, err := gov.StopGate(community.CAPGateStopOptions{StoppedBy: "operator", Reason: "manual stop"}); err != nil {
+			t.Fatalf("StopGate: %v", err)
+		}
+
+		wakeCalled := false
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			wakeCalled = true
+			return primaryorch.WakeResult{}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if wakeCalled {
+			t.Fatalf("expected wakeFn NOT to be called when gate disabled")
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeSkippedGateOff {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedGateOff)
+		}
+	})
+}
+
+func TestCapHeartbeat_SkippedOperatorEngaged(t *testing.T) {
+	root := t.TempDir()
+	startCapGateForTest(t, root, community.CAPGateStartOptions{
+		Vendor:  primaryorch.AdapterClaudeCode,
+		AgentID: "claude-code",
+	})
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{ProjectRoot: root})
+	if err != nil {
+		t.Fatalf("NewCAPGovernor: %v", err)
+	}
+	if _, err := gov.SetOperatorEngaged(true, "operator", "human typing"); err != nil {
+		t.Fatalf("SetOperatorEngaged: %v", err)
+	}
+
+	wakeCalled := false
+	h := NewCapHeartbeatHandler(nil, root, nil)
+	h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+		wakeCalled = true
+		return primaryorch.WakeResult{}, nil
+	}
+
+	if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if wakeCalled {
+		t.Fatalf("expected wakeFn NOT to be called when operator_engaged=true")
+	}
+	ev := readCapHeartbeatEvidenceForTest(t, root)
+	if ev.Outcome != CAPHeartbeatOutcomeSkippedOperatorEngaged {
+		t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedOperatorEngaged)
+	}
+}
+
+func TestCapHeartbeat_SkippedBusy(t *testing.T) {
+	root := t.TempDir()
+	startCapGateForTest(t, root, community.CAPGateStartOptions{
+		Vendor:  primaryorch.AdapterClaudeCode,
+		AgentID: "claude-code",
+	})
+
+	fixedNow := time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)
+	// Continuation happened 45s ago (< default 120s threshold).
+	writeContinuationBudgetForTest(t, root, fixedNow.Add(-45*time.Second))
+
+	wakeCalled := false
+	h := NewCapHeartbeatHandler(nil, root, nil)
+	h.now = func() time.Time { return fixedNow }
+	h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+		wakeCalled = true
+		return primaryorch.WakeResult{DeliveredTo: "claude_code:agent_feed:test"}, nil
+	}
+
+	if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if wakeCalled {
+		t.Fatalf("expected wakeFn NOT to be called when continuation is within idle threshold")
+	}
+	ev := readCapHeartbeatEvidenceForTest(t, root)
+	if ev.Outcome != CAPHeartbeatOutcomeSkippedBusy {
+		t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedBusy)
+	}
+
+	// Override idle threshold to 30s via job env -> 45s ago is now idle and should dispatch!
+	jobOverride := &ScheduledJob{
+		ID: CapHeartbeatJobID,
+		EnvironmentVariables: map[string]string{
+			EnvKeyCAPHeartbeatIdleSeconds: "30",
+		},
+	}
+	if err := h.Execute(context.Background(), jobOverride); err != nil {
+		t.Fatalf("Execute with override: %v", err)
+	}
+	if !wakeCalled {
+		t.Fatalf("expected wakeFn to be called when elapsed > overridden idle threshold")
+	}
+	ev2 := readCapHeartbeatEvidenceForTest(t, root)
+	if ev2.Outcome != CAPHeartbeatOutcomeDispatched {
+		t.Fatalf("outcome after override: got %q, want %q", ev2.Outcome, CAPHeartbeatOutcomeDispatched)
+	}
+}
+
+func TestCapHeartbeat_Dispatched_GenericBindingAndOverlay(t *testing.T) {
+	t.Run("generic binding from primary_orchestrator.json without vendor overlay", func(t *testing.T) {
+		root := t.TempDir()
+		if err := primaryorch.WriteBinding(root, primaryorch.Binding{
+			SchemaVersion: primaryorch.SchemaVersion,
+			AgentID:       "peer-tpm-01",
+			Adapter:       primaryorch.AdapterNoop,
+		}); err != nil {
+			t.Fatalf("WriteBinding: %v", err)
+		}
+		// Write enabled CAPGateState with empty vendor/agent_id so LoadBinding governs.
+		gatePath := filepath.Join(root, paths.ProjectDataDir, capHeartbeatStateDirName, community.CAPGateStateFileName)
+		rawGate, err := json.Marshal(community.CAPGateState{Enabled: true})
+		if err != nil {
+			t.Fatalf("marshal gate: %v", err)
+		}
+		if err := fileutil.WriteDurableStandardFile(gatePath, rawGate); err != nil {
+			t.Fatalf("write gate: %v", err)
+		}
+
+		// Use default wakeFn (dispatches through primaryorch.ResolveAdapter -> NoopAdapter).
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeDispatched {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeDispatched)
+		}
+		if ev.Vendor != primaryorch.AdapterNoop {
+			t.Fatalf("vendor: got %q, want %q", ev.Vendor, primaryorch.AdapterNoop)
+		}
+		if ev.AgentID != "peer-tpm-01" {
+			t.Fatalf("agent_id: got %q, want %q", ev.AgentID, "peer-tpm-01")
+		}
+		if ev.DeliveredTo == "" {
+			t.Fatalf("expected non-empty delivered_to from noop adapter")
+		}
+	})
+
+	t.Run("claude_code adapter specialization via CAPGateState overlay", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:       primaryorch.AdapterClaudeCode,
+			AgentID:      "claude-lead-01",
+			SessionID:    "sess-xyz-99",
+			DispatchMode: primaryorch.ClaudeDispatchModeHeadless,
+		})
+
+		fixedNow := time.Date(2026, 12, 3, 16, 0, 0, 0, time.UTC)
+		// Old continuation (> 120s ago) should not block dispatch.
+		writeContinuationBudgetForTest(t, root, fixedNow.Add(-5*time.Minute))
+
+		var gotBinding primaryorch.Binding
+		var gotReq primaryorch.WakeRequest
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.now = func() time.Time { return fixedNow }
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			gotBinding = b
+			gotReq = req
+			return primaryorch.WakeResult{
+				AgentID:     b.AgentID,
+				Adapter:     b.Adapter,
+				DeliveredTo: "claude_code:headless:resume:sess-xyz-99",
+			}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		if gotBinding.Adapter != primaryorch.AdapterClaudeCode {
+			t.Fatalf("binding.Adapter: got %q, want %q", gotBinding.Adapter, primaryorch.AdapterClaudeCode)
+		}
+		if gotBinding.AgentID != "claude-lead-01" {
+			t.Fatalf("binding.AgentID: got %q, want %q", gotBinding.AgentID, "claude-lead-01")
+		}
+		if gotBinding.SessionID != "sess-xyz-99" {
+			t.Fatalf("binding.SessionID: got %q, want %q", gotBinding.SessionID, "sess-xyz-99")
+		}
+		if gotBinding.DispatchMode != primaryorch.ClaudeDispatchModeHeadless {
+			t.Fatalf("binding.DispatchMode: got %q, want %q", gotBinding.DispatchMode, primaryorch.ClaudeDispatchModeHeadless)
+		}
+		if gotReq.TaskID != CapHeartbeatJobID {
+			t.Fatalf("req.TaskID: got %q, want %q", gotReq.TaskID, CapHeartbeatJobID)
+		}
+		if strings.TrimSpace(gotReq.Message) == "" {
+			t.Fatalf("expected non-empty wake message")
+		}
+
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeDispatched {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeDispatched)
+		}
+		if ev.Vendor != primaryorch.AdapterClaudeCode {
+			t.Fatalf("vendor: got %q, want %q", ev.Vendor, primaryorch.AdapterClaudeCode)
+		}
+		if ev.AgentID != "claude-lead-01" {
+			t.Fatalf("agent_id: got %q, want %q", ev.AgentID, "claude-lead-01")
+		}
+		if ev.DispatchMode != primaryorch.ClaudeDispatchModeHeadless {
+			t.Fatalf("dispatch_mode: got %q, want %q", ev.DispatchMode, primaryorch.ClaudeDispatchModeHeadless)
+		}
+		if ev.DeliveredTo != "claude_code:headless:resume:sess-xyz-99" {
+			t.Fatalf("delivered_to: got %q, want %q", ev.DeliveredTo, "claude_code:headless:resume:sess-xyz-99")
+		}
+		if ev.NextStep == "" {
+			t.Fatalf("expected non-empty next_step in evidence")
+		}
+	})
+}
+
+func TestCapHeartbeat_Error(t *testing.T) {
+	root := t.TempDir()
+	startCapGateForTest(t, root, community.CAPGateStartOptions{
+		Vendor:  primaryorch.AdapterClaudeCode,
+		AgentID: "claude-code",
+	})
+
+	boom := errors.New("adapter transport unreachable")
+	h := NewCapHeartbeatHandler(nil, root, nil)
+	h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+		return primaryorch.WakeResult{}, boom
+	}
+
+	err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID})
+	if !errors.Is(err, boom) {
+		t.Fatalf("expected error %v, got %v", boom, err)
+	}
+
+	ev := readCapHeartbeatEvidenceForTest(t, root)
+	if ev.Outcome != CAPHeartbeatOutcomeError {
+		t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeError)
+	}
+	if !strings.Contains(ev.Reason, boom.Error()) {
+		t.Fatalf("reason: got %q, want substring %q", ev.Reason, boom.Error())
+	}
+}

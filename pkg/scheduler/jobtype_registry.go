@@ -253,6 +253,12 @@ var (
 				return NewCapOrchestratorHandler(f.storage, f.projectRoot, f.logger)
 			},
 		},
+		JobTypeCapHeartbeat: {
+			handlerKey: JobTypeCapHeartbeat,
+			build: func(f *HandlerFactory, job *ScheduledJob) JobHandler {
+				return NewCapHeartbeatHandler(f.storage, f.projectRoot, f.logger)
+			},
+		},
 		JobTypeEmergencyManager: {
 			handlerKey: JobTypeEmergencyManager,
 			build: func(f *HandlerFactory, job *ScheduledJob) JobHandler {

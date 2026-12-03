@@ -87,6 +87,7 @@ var envelopeTickDispatchAllowlistCore = map[string]struct{}{
 	"cache_prewarm":    {},
 	"context_refresh":  {},
 	"cap_orchestrator": {},
+	"cap_heartbeat":    {},
 }
 
 // envelopeTickDispatchAllowlistExpanded: heavier types — only when ENVELOPE_TICK_DISPATCH_EXPAND is enabled on SCH-dce-tick.

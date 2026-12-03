@@ -45,6 +45,7 @@ const (
 	JobTypeCacheInvalidation          JobType = "cache_invalidation"
 	JobTypeCachePrewarm               JobType = "cache_prewarm"
 	JobTypeCallbackListener           JobType = "callback_listener"
+	JobTypeCapHeartbeat               JobType = "cap_heartbeat"
 	JobTypeCapOrchestrator            JobType = "cap_orchestrator"
 	JobTypeCapacityScaling            JobType = "capacity_scaling"
 	JobTypeCascadeUpdate              JobType = "cascade_update"
