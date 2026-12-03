@@ -76,3 +76,56 @@ func TestGeneratePromptSection_policyRefsNotBodies(t *testing.T) {
 		t.Fatal("bodies helper should still inline for escape-hatch callers")
 	}
 }
+
+func TestFilterForWorkClass_ReadOnlyExcludesCodingPolicies(t *testing.T) {
+	t.Parallel()
+
+	p := &PolicyEnforcement{ActivePolicies: []map[string]any{
+		{
+			objects.FieldKeyID:       "POL-ONBOARD-001",
+			objects.FieldKeyTitle:    "Process data CLI only",
+			objects.FieldKeyCategory: "governance",
+		},
+		{
+			objects.FieldKeyID:       "POL-ONBOARD-002",
+			objects.FieldKeyTitle:    "Test-Driven Development",
+			objects.FieldKeyCategory: "testing",
+		},
+		{
+			objects.FieldKeyID:       "POL-WORKFLOW-001",
+			objects.FieldKeyTitle:    "Pull Request-Only Development",
+			objects.FieldKeyCategory: "workflow",
+		},
+		{
+			objects.FieldKeyID:       "POL-WORKFLOW-003",
+			objects.FieldKeyTitle:    "Plan-Scoped Branches",
+			objects.FieldKeyCategory: "workflow",
+		},
+		{
+			objects.FieldKeyID:       "POL-CODE-CAS-COMMIT-001",
+			objects.FieldKeyTitle:    "Commit process CAS renames in the same commit as the work",
+			objects.FieldKeyCategory: "coding",
+		},
+		{
+			objects.FieldKeyID:       "POL-SEC-001",
+			objects.FieldKeyTitle:    "Secret Hygiene and Verification Evidence",
+			objects.FieldKeyCategory: "security",
+		},
+	}}
+
+	ro := p.FilterForWorkClass(WorkClassReadOnly)
+	roIDs := objectIDs(ro.ActivePolicies)
+	if !containsID(roIDs, "POL-ONBOARD-001") || !containsID(roIDs, "POL-SEC-001") {
+		t.Fatalf("expected governance/security policies retained, got %v", roIDs)
+	}
+	for _, excluded := range []string{"POL-ONBOARD-002", "POL-WORKFLOW-001", "POL-WORKFLOW-003", "POL-CODE-CAS-COMMIT-001"} {
+		if containsID(roIDs, excluded) {
+			t.Fatalf("expected coding/PR/branch policy %s excluded for read_only, got %v", excluded, roIDs)
+		}
+	}
+
+	coding := p.FilterForWorkClass(WorkClassCoding)
+	if len(coding.ActivePolicies) != len(p.ActivePolicies) {
+		t.Fatalf("coding work class must preserve all %d policies, got %d", len(p.ActivePolicies), len(coding.ActivePolicies))
+	}
+}

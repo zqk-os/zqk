@@ -75,6 +75,67 @@ func LoadBoundPolicies(ctx context.Context, sp storage.ObjectStorageProvider, se
 	return &PolicyEnforcement{ActivePolicies: policies}, nil
 }
 
+// FilterForWorkClass scopes policies to the task's work class.
+// For read-only / audit tasks, coding, PR, branch-mutation, commit, and TDD policies
+// are excluded so the prompt only carries relevant governance policies.
+func (p *PolicyEnforcement) FilterForWorkClass(workClass WorkClass) *PolicyEnforcement {
+	if p == nil || !workClass.IsReadOnly() {
+		return p
+	}
+	filtered := make([]map[string]any, 0, len(p.ActivePolicies))
+	for _, pol := range p.ActivePolicies {
+		if isCodingMutationPolicy(pol) {
+			continue
+		}
+		filtered = append(filtered, pol)
+	}
+	return &PolicyEnforcement{ActivePolicies: filtered}
+}
+
+func isCodingMutationPolicy(policy map[string]any) bool {
+	if policy == nil {
+		return false
+	}
+	id := strings.ToUpper(strings.TrimSpace(objects.GetString(policy, objects.FieldKeyID)))
+	if id == StandingPolicyTDD || id == StandingPolicyFlywheel || id == StandingPolicyCASCommit {
+		return true
+	}
+	for _, prefix := range []string{"POL-CODE-", "POL-GIT-", "POL-PR-", "POL-BRANCH-"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+
+	cat := strings.ToLower(strings.TrimSpace(objects.GetString(policy, objects.FieldKeyCategory)))
+	switch cat {
+	case "coding", "testing", "tdd", "git", "branching", "code_quality", "development":
+		return true
+	}
+
+	title := strings.ToLower(strings.TrimSpace(objects.GetString(policy, objects.FieldKeyTitle)))
+	for _, kw := range []string{
+		"pull request",
+		"plan-scoped branch",
+		"integration branch",
+		"branching",
+		"test-driven development",
+		"tdd",
+		"cas commit",
+		"commit process cas",
+		"code mutation",
+		"source edit",
+		"flywheel",
+		"anti-idleness",
+		"auto-merge",
+		"merge policy",
+	} {
+		if strings.Contains(title, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 // GeneratePromptSection lists bound policies as ID+title refs. Bodies stay in the kernel.
 func (p *PolicyEnforcement) GeneratePromptSection() string {
 	return p.GeneratePromptSectionRefs()

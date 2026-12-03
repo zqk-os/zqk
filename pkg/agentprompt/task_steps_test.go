@@ -55,3 +55,38 @@ func TestFormatTaskStepsPromptSection_EmptyForNonCode(t *testing.T) {
 		t.Fatalf("expected empty steps for docs/eval, got: %s", got)
 	}
 }
+
+func TestFormatTaskStepsPromptSection_ReadOnlyNeverEmitsMutationSteps(t *testing.T) {
+	t.Parallel()
+
+	explicitCodingSteps := []map[string]any{
+		{
+			objects.FieldKeyTitle:       "Apply mutation",
+			objects.FieldKeyDescription: "Edit foo.go",
+		},
+	}
+
+	for _, tc := range []struct {
+		name  string
+		steps any
+	}{
+		{"nil steps", nil},
+		{"explicit coding steps ignored in read-only mode", explicitCodingSteps},
+	} {
+		got := FormatTaskStepsPromptSectionForHost(tc.steps, WorkClassReadOnly, HostClaudeCode, "")
+		if !strings.Contains(got, "Read-Only Verification Mode") {
+			t.Fatalf("%s: expected Read-Only Verification Mode, got: %s", tc.name, got)
+		}
+		for _, forbidden := range []string{
+			"Mutation Evidence Required",
+			"Apply necessary edits",
+			"referencing the modified paths",
+			"Code Implementation & Mutation",
+			"Apply mutation",
+		} {
+			if strings.Contains(got, forbidden) {
+				t.Fatalf("%s: read-only steps must not contain %q, got: %s", tc.name, forbidden, got)
+			}
+		}
+	}
+}

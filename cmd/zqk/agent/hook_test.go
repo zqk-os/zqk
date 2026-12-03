@@ -276,6 +276,266 @@ func TestPreSubagentHook_ClaudeCode_HydratesAgentPrompt(t *testing.T) {
 	assert.Contains(t, enrichedPrompt, "BLI-HOOK-CC-001")
 	assert.Contains(t, enrichedPrompt, "Subagent Specific Instructions")
 	assert.Contains(t, enrichedPrompt, "Implement BLI-HOOK-CC-001")
+	assert.NotContains(t, enrichedPrompt, "(Capability: )")
+}
+
+func TestPreSubagentHook_ClaudeCode_ReadOnlyQAAuditRepro1381(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_issue_1381",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Seed .claude/agents/zqk-qa.md with read-only tools (no Edit/Write).
+	agentsDir := filepath.Join(root, ".claude", "agents")
+	require.NoError(t, fileutil.EnsureDir(agentsDir))
+	qaAgentMD := "---\nname: zqk-qa\ndescription: \"QA Auditor (PER-COMMUNITY-QA-AUDITOR)\"\ntools: Read, Grep, Glob, Bash\n---\n\n# QA Auditor\n"
+	require.NoError(t, fileutil.WriteStandardFile(filepath.Join(agentsDir, "zqk-qa.md"), []byte(qaAgentMD)))
+
+	// Seed coding/PR/branch policies and a governance policy.
+	for _, pol := range []map[string]any{
+		{
+			objects.FieldKeyID:            "POL-ONBOARD-001",
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyTitle:         "Process data CLI only",
+			objects.FieldKeyCategory:      "governance",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		},
+		{
+			objects.FieldKeyID:            "POL-WORKFLOW-001",
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyTitle:         "Pull Request-Only Development",
+			objects.FieldKeyCategory:      "workflow",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		},
+		{
+			objects.FieldKeyID:            "POL-WORKFLOW-003",
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyTitle:         "Plan-Scoped Branches",
+			objects.FieldKeyCategory:      "workflow",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		},
+		{
+			objects.FieldKeyID:            "POL-CODE-CAS-COMMIT-001",
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyTitle:         "Commit process CAS renames in the same commit as the work",
+			objects.FieldKeyCategory:      "coding",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: "2.0.0",
+		},
+	} {
+		require.NoError(t, fs.Create(context.Background(), secCtx, pol))
+	}
+
+	// Seed a verbose BLI + linked requirement to verify compact summary instead of raw ~8KB JSON dump.
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "REQ-1381-001",
+		objects.FieldKeyKind:          objects.KindRequirement,
+		objects.FieldKeyTitle:         "Lean read-only subagent hook briefings",
+		objects.FieldKeyDescription:   strings.Repeat("Detailed requirement specification body. ", 40),
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:              "BLI-1381-001",
+		objects.FieldKeyKind:            objects.KindBacklogItem,
+		objects.FieldKeyTitle:           "Audit hook hydration for read-only QA",
+		objects.FieldKeyDescription:     strings.Repeat("Long backlog item implementation notes. ", 30),
+		objects.FieldKeyStatus:          objects.ObjectStatusInProgress,
+		objects.FieldKeyRequirementRefs: []any{"REQ-1381-001"},
+		objects.FieldKeySchemaVersion:   "2.0.0",
+	}))
+
+	operatorPrompt := "Read-only QA audit of BLI-1381-001. Do not modify kernel objects, files, or GitHub."
+	payload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-1381",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"description":   "Read-only QA audit",
+			"prompt":        operatorPrompt,
+			"subagent_type": "zqk-qa",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+
+	var outBuf bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+
+	var hookOut claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
+
+	enriched, ok := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+	require.True(t, ok)
+
+	injectedAdditionLen := len(enriched) - len(operatorPrompt)
+	assert.Less(t, injectedAdditionLen, 2500, "injected hook briefing must stay compact (<2.5KB), got %d bytes:\n%s", injectedAdditionLen, enriched)
+
+	// Must never contradict read-only prompt or leak empty fields.
+	for _, forbidden := range []string{
+		"Mutation Evidence Required",
+		"Apply necessary edits",
+		"referencing the modified paths",
+		"(Capability: )",
+		"Pull Request-Only Development",
+		"Plan-Scoped Branches",
+		"POL-CODE-CAS-COMMIT-001",
+		`"schema_version"`,
+		`"created_at"`,
+	} {
+		assert.NotContains(t, enriched, forbidden, "read-only prompt must not contain %q", forbidden)
+	}
+
+	assert.Contains(t, enriched, "Read-Only Verification Mode")
+	assert.Contains(t, enriched, "BLI-1381-001")
+	assert.Contains(t, enriched, "POL-ONBOARD-001")
+	assert.Contains(t, enriched, operatorPrompt)
+}
+
+func TestPreSubagentHook_ClaudeCode_ReadOnlyPersonaWithoutPromptKeyword(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_ro_persona",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	agentsDir := filepath.Join(root, ".claude", "agents")
+	require.NoError(t, fileutil.EnsureDir(agentsDir))
+	require.NoError(t, fileutil.WriteStandardFile(
+		filepath.Join(agentsDir, "custom-inspector.md"),
+		[]byte("---\nname: custom-inspector\ntools: Read, Grep, Glob, Bash\n---\n"),
+	))
+
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-RO-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Check authentication handler",
+		objects.FieldKeyDescription:   "Inspect auth middleware behavior",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+
+	// Prompt intentionally does NOT contain "read-only" or "do not modify".
+	payload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-ro-persona",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"prompt":        "Check BLI-RO-001 and report status",
+			"subagent_type": "custom-inspector",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+
+	var outBuf bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+
+	var hookOut claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
+	enriched, _ := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+
+	assert.NotContains(t, enriched, "Mutation Evidence Required")
+	assert.NotContains(t, enriched, "Apply necessary edits")
+	assert.NotContains(t, enriched, "(Capability: )")
+	assert.Contains(t, enriched, "Read-Only Verification Mode")
+}
+
+func TestPreSubagentHook_ClaudeCode_CodingPersonaReceivesCodingContext(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_coding_persona",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	agentsDir := filepath.Join(root, ".claude", "agents")
+	require.NoError(t, fileutil.EnsureDir(agentsDir))
+	require.NoError(t, fileutil.WriteStandardFile(
+		filepath.Join(agentsDir, "zqk-engineer.md"),
+		[]byte("---\nname: zqk-engineer\ntools: Read, Edit, Write, MultiEdit, Grep, Glob, Bash\n---\n"),
+	))
+
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-CODE-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Implement rate limiter",
+		objects.FieldKeyDescription:   "Add token bucket rate limiting to HTTP middleware",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}))
+
+	payload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-coding",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"prompt":        "Implement BLI-CODE-001 with unit tests",
+			"subagent_type": "zqk-engineer",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+
+	var outBuf bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+
+	var hookOut claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
+	enriched, _ := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+
+	assert.Contains(t, enriched, "Mandatory Execution Steps (Mutation Evidence Required)")
+	assert.Contains(t, enriched, "native file-edit tools")
+	assert.Contains(t, enriched, "BLI-CODE-001")
+	assert.NotContains(t, enriched, "(Capability: )")
+	assert.NotContains(t, enriched, "Read-Only Verification Mode")
+}
+
+func TestPreSubagentHook_ClaudeCode_RespectsExplicitBLIWorkClass(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_bli_workclass",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+		objects.FieldKeyID:            "BLI-WC-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Security posture assessment",
+		objects.FieldKeyDescription:   "Evaluate current posture",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+		"work_class":                  "read_only",
+	}))
+
+	payload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-wc",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"prompt":        "Handle BLI-WC-001",
+			"subagent_type": "general-purpose",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+
+	var outBuf bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+
+	var hookOut claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
+	enriched, _ := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+
+	assert.NotContains(t, enriched, "Mutation Evidence Required")
+	assert.Contains(t, enriched, "Read-Only Verification Mode")
 }
 
 func TestPreSubagentHook_ClaudeCode_NoOpExitsEmpty(t *testing.T) {
