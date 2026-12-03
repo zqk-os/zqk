@@ -6,14 +6,14 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestRunGlossaryMaintenanceAfterAutofix_CapSkipsWithoutError(t *testing.T) {
-	tmpDir := t.TempDir()
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+	tmpDir := proj.Root
 
 	specsDir := filepath.Join(tmpDir, autoFixGlossarySpecsDir)
 	for _, dir := range []string{
@@ -36,14 +36,8 @@ func TestRunGlossaryMaintenanceAfterAutofix_CapSkipsWithoutError(t *testing.T) {
 		}
 	}
 
-	sf, err := storage.NewStorageFactory(pkgctx.NewSystemContext(), tmpDir)
-	if err != nil {
-		t.Fatalf("NewStorageFactory: %v", err)
-	}
-	sp := sf.GetStorage()
-
 	cmd := &cobra.Command{Use: "auto-fix-batch"}
-	if err := runGlossaryMaintenanceAfterAutofix(cmd, tmpDir, sp, true); err != nil {
+	if err := runGlossaryMaintenanceAfterAutofix(cmd, tmpDir, proj.FileStorage, true); err != nil {
 		t.Fatalf("expected glossary cap to warn and return nil (non-error skip), got error: %v", err)
 	}
 }
