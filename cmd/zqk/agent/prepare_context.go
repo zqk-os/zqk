@@ -107,6 +107,9 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		"root_id":                  hostservice.RootID(root),
 		"node_sovereignty":         sov,
 	}
+	if prepared.WorkClass != "" {
+		payload["work_class"] = string(prepared.WorkClass)
+	}
 	if prepared.Task != nil {
 		payload["task_kind"] = prepared.Task[objects.FieldKeyKind]
 	}

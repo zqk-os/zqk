@@ -54,6 +54,11 @@ func seatWorkerPromptTruncationFooter(label string, class agentprompt.WorkClass)
 				"then use %swrite_file to save outputs.",
 			p, p, p,
 		)
+	} else if class.IsReadOnly() {
+		next = fmt.Sprintf(
+			"Use %sread_file or %sread_code to inspect paths named in the task and report read-only findings without modifying files.",
+			p, p,
+		)
 	}
 	return fmt.Sprintf(
 		"... [%s TRUNCATED FOR WINDOW] Full text remains in task objects. %s",
@@ -209,7 +214,13 @@ func AssemblePreparedContext(
 			descForClass = d
 		}
 	}
-	workClass := resolvePreparedWorkClass(in, out.Task, out.Title, descForClass, desc)
+	var personaObj map[string]any
+	if persona != "" {
+		if loaded, err := sp.Read(ctx, sec, persona); err == nil {
+			personaObj = loaded
+		}
+	}
+	workClass := resolvePreparedWorkClass(in, persona, personaObj, out.Task, out.Title, descForClass, desc)
 	out.WorkClass = workClass
 	if in.ProjectRoot != "" && workClass.IsDocsEval() {
 		out.ExecRoot = in.ProjectRoot
@@ -285,12 +296,15 @@ func AssemblePreparedContext(
 	return out, nil
 }
 
-func resolvePreparedWorkClass(in PreparedContextInput, task map[string]any, title, taskDesc, callerDesc string) agentprompt.WorkClass {
+func resolvePreparedWorkClass(in PreparedContextInput, persona string, personaObj map[string]any, task map[string]any, title, taskDesc, callerDesc string) agentprompt.WorkClass {
 	if agentprompt.IsSubagentReadOnly(in.ProjectRoot, in.SubagentType) {
 		return agentprompt.WorkClassReadOnly
 	}
 	if in.WorkClass != "" {
 		return in.WorkClass
+	}
+	if personaWC := agentprompt.ClassifyPersonaWorkClass(persona, personaObj); personaWC != "" {
+		return personaWC
 	}
 	if task != nil {
 		if rawWC, ok := task["work_class"].(string); ok {
