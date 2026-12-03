@@ -60,7 +60,7 @@ func KnownVendors() []Vendor {
 		{
 			ID:             VendorClaudeCode,
 			DisplayName:    "Claude Code",
-			MarkerRelPaths: []string{".claude", "CLAUDE.md"},
+			MarkerRelPaths: []string{".claude", "CLAUDE.md", ".mcp.json"},
 			ConfigRelPaths: []string{"CLAUDE.md"},
 		},
 		{
@@ -145,6 +145,11 @@ func DetectVendors(projectRoot string) []DetectedVendor {
 				hit = append(hit, filepath.ToSlash(rel))
 			}
 		}
+		if v.ID == VendorClaudeCode && len(hit) == 0 {
+			if isClaudeCodeHostEnv() {
+				hit = append(hit, "env:CLAUDECODE")
+			}
+		}
 		if v.ID == VendorOllama && len(hit) == 0 {
 			if isOllamaRunningOrConfigured() {
 				hit = append(hit, "local:11434")
@@ -161,6 +166,13 @@ func DetectVendors(projectRoot string) []DetectedVendor {
 		})
 	}
 	return out
+}
+
+func isClaudeCodeHostEnv() bool {
+	if zqkenv.IsInTest() {
+		return false
+	}
+	return strings.TrimSpace(os.Getenv("CLAUDECODE")) != "" || strings.TrimSpace(os.Getenv("CLAUDE_CODE_ENTRYPOINT")) != ""
 }
 
 func isOllamaRunningOrConfigured() bool {

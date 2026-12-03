@@ -1278,11 +1278,11 @@ func isIgnoredInitEntry(projectRoot string, entry fileutil.DirEntry) bool {
 		return true
 	}
 	switch name {
-	case ".agent", ".agents", ".ide", ".cursor", ".vscode", ".windsurf", ".cline", ".zed":
+	case ".agent", ".agents", ".ide", ".cursor", ".vscode", ".windsurf", ".cline", ".zed", ".claude", ".codeium", ".roo":
 		return true
-	case ".clinerules", ".cursorrules", ".windsurfrules", ".iderules":
+	case ".clinerules", ".cursorrules", ".windsurfrules", ".iderules", ".mcp.json", ".claude.json":
 		return true
-	case "ANTIGRAVITY.md", "GEMINI.md", "CLAUDE.md", "ZQK_GETTING_STARTED.md", ".gitignore", ".gitattributes":
+	case "ANTIGRAVITY.md", "GEMINI.md", "CLAUDE.md", "OLLAMA.md", "ZQK_GETTING_STARTED.md", ".gitignore", ".gitattributes", ".DS_Store", ".env", ".env.example", ".editorconfig":
 		return true
 	case "zqk", "zqk-community", "zqk-mcp":
 		return true

@@ -42,11 +42,47 @@ func DefaultAgentHooksJSON() string {
 `, exe, exe, exe, exe, exe, exe, exe, exe)
 }
 
-func hasAgentHooksVendor(vendors []Vendor) bool {
+// DefaultClaudeCodeSettingsJSON returns Claude Code native .claude/settings.json hooks (#1309).
+func DefaultClaudeCodeSettingsJSON() string {
+	exe := brand.ExecutableName()
+	return fmt.Sprintf(`{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-subagent --vendor claude_code; else exec %s agent hook pre-subagent --vendor claude_code; fi",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
+`, exe, exe, exe)
+}
+
+func hasVendorID(vendors []Vendor, id VendorID) bool {
 	for _, v := range vendors {
-		if v.ID == VendorAgentsMD || v.ID == VendorAgent || v.ID == VendorGemini {
+		if v.ID == id {
 			return true
 		}
+	}
+	return false
+}
+
+func hasAgentHooksVendor(vendors []Vendor) bool {
+	for _, v := range vendors {
+		if v.ID == VendorAgent || v.ID == VendorGemini {
+			return true
+		}
+	}
+	// Preserve universal .agents/hooks.json when running default/all-vendor priming
+	// without an explicit Claude-Code-only selection.
+	if hasVendorID(vendors, VendorAgentsMD) && !hasVendorID(vendors, VendorClaudeCode) {
+		return true
 	}
 	return false
 }
@@ -107,6 +143,24 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 				return out, errfmt.Newf("write hooks config %s", hooksRel).Wrap(err)
 			}
 			out.Written = append(out.Written, hooksRel)
+		}
+	}
+
+	if hasVendorID(vendors, VendorClaudeCode) {
+		claudeSettingsRel := ".claude/settings.json"
+		claudeSettingsAbs := filepath.Join(projectRoot, filepath.FromSlash(claudeSettingsRel))
+		if pathExists(claudeSettingsAbs) && !force {
+			out.Skipped = append(out.Skipped, claudeSettingsRel)
+		} else if dryRun {
+			out.Written = append(out.Written, claudeSettingsRel)
+		} else {
+			if err := fileutil.EnsureDir(filepath.Dir(claudeSettingsAbs)); err != nil {
+				return out, errfmt.Newf("ensure dir for %s", claudeSettingsRel).Wrap(err)
+			}
+			if err := fileutil.WriteSecureFile(claudeSettingsAbs, []byte(DefaultClaudeCodeSettingsJSON())); err != nil {
+				return out, errfmt.Newf("write Claude Code hooks config %s", claudeSettingsRel).Wrap(err)
+			}
+			out.Written = append(out.Written, claudeSettingsRel)
 		}
 	}
 

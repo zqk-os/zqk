@@ -158,9 +158,16 @@ func Run(opts Options) (*Result, error) {
 	if opts.SkipPrime {
 		res.Stages[StagePrimeWorkspace] = StageResult{Status: StageSkipped}
 	} else {
-		vendors := ensureAgentsMD(FilterVendors(VendorsToPrime(detected, opts.AllVendors), opts.VendorFilter))
-		if (opts.Headless || res.Vector == "B") && !opts.AllVendors {
-			vendors = headlessVendorsOnly(vendors)
+		var vendors []Vendor
+		if len(opts.VendorFilter) > 0 {
+			// Explicit --vendors selection primes the requested known vendors even if
+			// their workspace markers do not exist yet (#1306).
+			vendors = ensureAgentsMD(FilterVendors(KnownVendors(), opts.VendorFilter))
+		} else {
+			vendors = ensureAgentsMD(VendorsToPrime(detected, opts.AllVendors))
+			if (opts.Headless || res.Vector == "B") && !opts.AllVendors {
+				vendors = headlessVendorsOnly(vendors)
+			}
 		}
 		wr, err := WriteVendorConfigs(root, vendors, opts.DryRun, opts.Force)
 		if err != nil {
@@ -179,7 +186,15 @@ func Run(opts Options) (*Result, error) {
 		}
 		res.PackPaths = packPaths
 
-		skillRes, err := SyncSkills(root, detected, opts.AllVendors, opts.Headless, opts.DryRun, opts.Force)
+		skillDetected := detected
+		if len(opts.VendorFilter) > 0 {
+			for _, v := range vendors {
+				if !hasVendor(skillDetected, v.ID) {
+					skillDetected = append(skillDetected, DetectedVendor{ID: v.ID, DisplayName: v.DisplayName})
+				}
+			}
+		}
+		skillRes, err := SyncSkills(root, skillDetected, opts.AllVendors, opts.Headless && len(opts.VendorFilter) == 0, opts.DryRun, opts.Force)
 		if err != nil {
 			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
 			res.Status = ResultBlocked
