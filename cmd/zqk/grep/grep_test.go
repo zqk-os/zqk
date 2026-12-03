@@ -26,6 +26,8 @@ func TestNewGrepCmd(t *testing.T) {
 	assert.NotNil(t, cmd.Flags().Lookup("ast"))
 	assert.NotNil(t, cmd.Flags().Lookup("max-tokens"))
 	assert.NotNil(t, cmd.Flags().Lookup("format"))
+	assert.NotNil(t, cmd.Flags().Lookup("compact"))
+	assert.NotContains(t, cmd.Long, "sub-15ms")
 }
 
 func TestAuditGrep(t *testing.T) {
@@ -159,7 +161,34 @@ func TestGrepCmd_FunctionalAcceptance(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, res.Matches)
 		assert.Greater(t, res.EstimatedTokens, 0)
+		assert.GreaterOrEqual(t, res.EstimatedTokens, buf.Len()/search.BytesPerToken)
 		assert.False(t, res.Truncated)
+	})
+
+	t.Run("compact grouped output via -f compact and --compact", func(t *testing.T) {
+		var jsonBuf bytes.Buffer
+		cmdJSON := NewGrepCmd()
+		cmdJSON.SetOut(&jsonBuf)
+		cmdJSON.SetArgs([]string{"Engine", dir, "-f", "json", "--max-tokens", "2000"})
+		require.NoError(t, cmdJSON.Execute())
+
+		for _, args := range [][]string{
+			{"Engine", dir, "-f", "compact", "--max-tokens", "2000"},
+			{"Engine", dir, "--compact", "--max-tokens", "2000"},
+		} {
+			cmd := NewGrepCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetArgs(args)
+
+			err := cmd.Execute()
+			require.NoError(t, err)
+			out := buf.String()
+			assert.Contains(t, out, "engine.go\n")
+			assert.Contains(t, out, "  4:type Engine struct {")
+			assert.NotContains(t, out, `"line_content"`)
+			assert.Less(t, len(out), jsonBuf.Len())
+		}
 	})
 
 	t.Run("yaml output format", func(t *testing.T) {

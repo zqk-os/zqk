@@ -41,6 +41,15 @@ func TestParseGrepOptions_JsonAndJsonlTokens(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "jsonl", formatJSONL)
 	assert.Equal(t, search.DefaultMaxTokens, optsJSONL.MaxTokens)
+
+	cmdCompact := NewGrepCmd()
+	err = cmdCompact.ParseFlags([]string{"--compact", "--max-tokens", "0"})
+	require.NoError(t, err)
+	optsCompact, _, formatCompact, err := parseGrepOptions(cmdCompact, []string{"sampleQuery"})
+	require.NoError(t, err)
+	assert.Equal(t, "compact", formatCompact)
+	assert.Equal(t, "compact", optsCompact.OutputFormat)
+	assert.Equal(t, search.DefaultMaxTokens, optsCompact.MaxTokens)
 }
 
 func TestParseGrepOptions_CommaSeparatedExt(t *testing.T) {

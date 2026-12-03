@@ -309,7 +309,7 @@ func (e *Engine) searchText(ctx context.Context, targetRoot string, opts SearchO
 	}
 
 	dispatchFilesAndWait(ctx, files, state.fileCh, &state.wg, &state.stopped, "search.wait")
-	finalizeSearchResult(state.result, atomic.LoadInt32(&state.accumulatedTokens), start)
+	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), start)
 	return state.result, nil
 }
 
@@ -374,19 +374,20 @@ func (e *Engine) searchAST(ctx context.Context, targetRoot string, opts SearchOp
 	}
 
 	dispatchFilesAndWait(ctx, files, state.fileCh, &state.wg, &state.stopped, "search_ast.wait")
-	finalizeSearchResult(state.result, atomic.LoadInt32(&state.accumulatedTokens), start)
+	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), start)
 	return state.result, nil
 }
 
 type searchExecutionState struct {
-	result            *SearchResult
-	matchesMu         sync.Mutex
-	totalMatches      int32
-	accumulatedTokens int32
-	stopped           int32
-	numWorkers        int
-	fileCh            chan string
-	wg                sync.WaitGroup
+	result           *SearchResult
+	matchesMu        sync.Mutex
+	totalMatches     int32
+	accumulatedBytes int64
+	seenFiles        map[string]struct{}
+	stopped          int32
+	numWorkers       int
+	fileCh           chan string
+	wg               sync.WaitGroup
 }
 
 func newSearchExecutionState(fileCount, chanBuf int) *searchExecutionState {
@@ -394,17 +395,25 @@ func newSearchExecutionState(fileCount, chanBuf int) *searchExecutionState {
 		result: &SearchResult{
 			FilesSearched: fileCount,
 		},
+		seenFiles:  make(map[string]struct{}),
 		numWorkers: searchWorkerCount(),
 		fileCh:     make(chan string, chanBuf),
 	}
 }
 
 func (s *searchExecutionState) appendMatch(m Match, opts SearchOptions) bool {
-	mTokens := EstimateMatchTokens(m)
-	curTokens := atomic.LoadInt32(&s.accumulatedTokens)
+	curBytes := atomic.LoadInt64(&s.accumulatedBytes)
 	curCount := atomic.LoadInt32(&s.totalMatches)
 
-	if opts.MaxTokens > 0 && int(curTokens)+mTokens > opts.MaxTokens {
+	_, fileSeen := s.seenFiles[m.File]
+	deltaBytes := EstimateMatchPayloadBytes(m, opts.OutputFormat, !fileSeen)
+	if curCount == 0 {
+		deltaBytes += EnvelopePayloadBytes(opts.OutputFormat)
+	}
+	nextBytes := curBytes + int64(deltaBytes)
+	nextTokens := EstimateTokensFromBytes(int(nextBytes))
+
+	if opts.MaxTokens > 0 && nextTokens > opts.MaxTokens {
 		s.result.Truncated = true
 		s.result.TruncateReason = "max_tokens"
 		atomic.StoreInt32(&s.stopped, 1)
@@ -418,7 +427,8 @@ func (s *searchExecutionState) appendMatch(m Match, opts SearchOptions) bool {
 		return false
 	}
 
-	atomic.AddInt32(&s.accumulatedTokens, int32(mTokens))
+	s.seenFiles[m.File] = struct{}{}
+	atomic.StoreInt64(&s.accumulatedBytes, nextBytes)
 	atomic.AddInt32(&s.totalMatches, 1)
 	s.result.Matches = append(s.result.Matches, m)
 	return true
@@ -464,9 +474,9 @@ func dispatchFilesAndWait(ctx context.Context, files []string, fileCh chan strin
 	}
 }
 
-func finalizeSearchResult(result *SearchResult, accumulatedTokens int32, start time.Time) {
+func finalizeSearchResult(result *SearchResult, accumulatedBytes int64, start time.Time) {
 	result.TotalMatches = len(result.Matches)
-	result.EstimatedTokens = int(accumulatedTokens)
+	result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
 	result.Duration = time.Since(start)
 	result.DurationMs = float64(result.Duration.Microseconds()) / 1000.0
 }

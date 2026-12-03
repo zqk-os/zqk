@@ -12,7 +12,6 @@ import (
 const (
 	benchDefaultMaxTokens       = 2000
 	benchBaselineMaxMatches     = 10000
-	benchBytesPerToken          = 4
 	benchInputCostPerMillionUSD = 3.0
 	benchTurnsBasis             = 100
 )
@@ -22,6 +21,7 @@ const (
 type BenchReport struct {
 	Query                           string  `json:"query" yaml:"query"`
 	Repository                      string  `json:"repository" yaml:"repository"`
+	ZgrepFormat                     string  `json:"zgrep_format,omitempty" yaml:"zgrep_format,omitempty"`
 	BaselineLatencyMs               float64 `json:"baseline_latency_ms" yaml:"baseline_latency_ms"`
 	BaselineBytes                   int     `json:"baseline_bytes" yaml:"baseline_bytes"`
 	BaselineEstimatedTokens         int     `json:"baseline_estimated_tokens" yaml:"baseline_estimated_tokens"`
@@ -37,9 +37,15 @@ type BenchReport struct {
 // RunSelfBench executes an in-process side-by-side comparison of unbudgeted raw search
 // vs. token-budgeted indexed zgrep on e.projectRoot.
 func (e *Engine) RunSelfBench(ctx context.Context, opts SearchOptions) (BenchReport, error) {
+	zgrepFormat := "compact"
+	if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "json") {
+		zgrepFormat = "json"
+	}
+
 	report := BenchReport{
-		Query:      opts.Query,
-		Repository: e.projectRoot,
+		Query:       opts.Query,
+		Repository:  e.projectRoot,
+		ZgrepFormat: zgrepFormat,
 	}
 
 	// Arm 1: Unbudgeted raw text baseline (simulating grep -rn / rg without token capping).
@@ -47,6 +53,7 @@ func (e *Engine) RunSelfBench(ctx context.Context, opts SearchOptions) (BenchRep
 	baselineOpts.UseIndex = false
 	baselineOpts.MaxTokens = 0
 	baselineOpts.MaxMatches = benchBaselineMaxMatches
+	baselineOpts.OutputFormat = "lines"
 	baseStart := time.Now()
 	baseRes, err := e.Search(ctx, baselineOpts)
 	if err != nil {
@@ -59,11 +66,12 @@ func (e *Engine) RunSelfBench(ctx context.Context, opts SearchOptions) (BenchRep
 		fmt.Fprintf(&baseBuf, "%s:%d:%s\n", m.File, m.Line, m.LineContent)
 	}
 	report.BaselineBytes = baseBuf.Len()
-	report.BaselineEstimatedTokens = estimateTokensFromBytes(report.BaselineBytes)
+	report.BaselineEstimatedTokens = EstimateTokensFromBytes(report.BaselineBytes)
 
-	// Arm 2: Token-budgeted indexed zgrep JSON payload.
+	// Arm 2: Token-budgeted indexed zgrep payload (compact by default, or json if requested).
 	zgrepOpts := opts
 	zgrepOpts.UseIndex = true
+	zgrepOpts.OutputFormat = zgrepFormat
 	if zgrepOpts.MaxTokens <= 0 {
 		zgrepOpts.MaxTokens = benchDefaultMaxTokens
 	}
@@ -78,12 +86,16 @@ func (e *Engine) RunSelfBench(ctx context.Context, opts SearchOptions) (BenchRep
 	}
 	report.ZgrepLatencyMs = float64(time.Since(zgrepStart).Microseconds()) / 1000.0
 	report.ZgrepMatches = len(zgrepRes.Matches)
-	zgrepPayload, err := json.Marshal(zgrepRes)
-	if err != nil {
-		return report, fmt.Errorf("failed encoding zgrep benchmark payload: %w", err)
+	if zgrepFormat == "json" {
+		zgrepPayload, marshalErr := json.Marshal(zgrepRes)
+		if marshalErr != nil {
+			return report, fmt.Errorf("failed encoding zgrep benchmark payload: %w", marshalErr)
+		}
+		report.ZgrepBytes = len(zgrepPayload)
+	} else {
+		report.ZgrepBytes = len(FormatCompact(zgrepRes))
 	}
-	report.ZgrepBytes = len(zgrepPayload)
-	report.ZgrepEstimatedTokens = estimateTokensFromBytes(report.ZgrepBytes)
+	report.ZgrepEstimatedTokens = EstimateTokensFromBytes(report.ZgrepBytes)
 
 	if report.BaselineEstimatedTokens > 0 {
 		saved := report.BaselineEstimatedTokens - report.ZgrepEstimatedTokens
@@ -95,25 +107,21 @@ func (e *Engine) RunSelfBench(ctx context.Context, opts SearchOptions) (BenchRep
 	return report, nil
 }
 
-func estimateTokensFromBytes(n int) int {
-	if n <= 0 {
-		return 0
-	}
-	return (n + benchBytesPerToken - 1) / benchBytesPerToken
-}
-
 // FormatBenchTable renders a crisp side-by-side human-readable self-benchmark table.
 func FormatBenchTable(report BenchReport, nextStepHint string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "zgrep Self-Benchmark (%s)\n", report.Repository)
 	fmt.Fprintf(&b, "Query: %q\n", report.Query)
+	if report.ZgrepFormat != "" {
+		fmt.Fprintf(&b, "Format: %s\n", report.ZgrepFormat)
+	}
 	fmt.Fprintf(&b, "----------------------------------------------------------------------\n")
-	fmt.Fprintf(&b, "%-26s %18s %18s\n", "Metric", "Raw Baseline", "zgrep (Budgeted)")
+	fmt.Fprintf(&b, "%-30s %18s %18s\n", "Metric", "Raw Baseline", "zgrep (Budgeted)")
 	fmt.Fprintf(&b, "----------------------------------------------------------------------\n")
-	fmt.Fprintf(&b, "%-26s %15.2f ms %15.2f ms\n", "Wall-Clock Latency", report.BaselineLatencyMs, report.ZgrepLatencyMs)
-	fmt.Fprintf(&b, "%-26s %18d %18d\n", "Matches Returned", report.BaselineMatches, report.ZgrepMatches)
-	fmt.Fprintf(&b, "%-26s %18d %18d\n", "Payload Bytes", report.BaselineBytes, report.ZgrepBytes)
-	fmt.Fprintf(&b, "%-26s %18d %18d\n", "Estimated BPE Tokens", report.BaselineEstimatedTokens, report.ZgrepEstimatedTokens)
+	fmt.Fprintf(&b, "%-30s %15.2f ms %15.2f ms\n", "Wall-Clock Latency", report.BaselineLatencyMs, report.ZgrepLatencyMs)
+	fmt.Fprintf(&b, "%-30s %18d %18d\n", "Matches Returned", report.BaselineMatches, report.ZgrepMatches)
+	fmt.Fprintf(&b, "%-30s %18d %18d\n", "Payload Bytes", report.BaselineBytes, report.ZgrepBytes)
+	fmt.Fprintf(&b, "%-30s %18d %18d\n", "Est. Tokens (approx chars/4)", report.BaselineEstimatedTokens, report.ZgrepEstimatedTokens)
 	fmt.Fprintf(&b, "----------------------------------------------------------------------\n")
 	fmt.Fprintf(&b, "Token Reduction:           %.1f%%\n", report.TokenReductionPct)
 	fmt.Fprintf(&b, "Est. Saved / 100 Turns:    $%.2f (at $%.0f/1M input tokens)\n", report.EstimatedCostSavedPer100TurnsUS, benchInputCostPerMillionUSD)
@@ -129,6 +137,9 @@ func FormatBenchMarkdown(report BenchReport, nextStepHint string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## zgrep Self-Benchmark (`%s`)\n\n", report.Repository)
 	fmt.Fprintf(&b, "- **Query:** `%s`\n", report.Query)
+	if report.ZgrepFormat != "" {
+		fmt.Fprintf(&b, "- **Format:** `%s`\n", report.ZgrepFormat)
+	}
 	fmt.Fprintf(&b, "- **Token Reduction:** **%.1f%%**\n", report.TokenReductionPct)
 	fmt.Fprintf(&b, "- **Est. Saved / 100 Turns:** **$%.2f** (at $%.0f/1M input tokens)\n\n", report.EstimatedCostSavedPer100TurnsUS, benchInputCostPerMillionUSD)
 	b.WriteString("| Metric | Raw Baseline | zgrep (Budgeted) |\n")
@@ -136,7 +147,7 @@ func FormatBenchMarkdown(report BenchReport, nextStepHint string) string {
 	fmt.Fprintf(&b, "| Wall-Clock Latency | %.2f ms | %.2f ms |\n", report.BaselineLatencyMs, report.ZgrepLatencyMs)
 	fmt.Fprintf(&b, "| Matches Returned | %d | %d |\n", report.BaselineMatches, report.ZgrepMatches)
 	fmt.Fprintf(&b, "| Payload Bytes | %d | %d |\n", report.BaselineBytes, report.ZgrepBytes)
-	fmt.Fprintf(&b, "| Estimated BPE Tokens | %d | %d |\n", report.BaselineEstimatedTokens, report.ZgrepEstimatedTokens)
+	fmt.Fprintf(&b, "| Est. Tokens (approx chars/4) | %d | %d |\n", report.BaselineEstimatedTokens, report.ZgrepEstimatedTokens)
 	if strings.TrimSpace(nextStepHint) != "" {
 		fmt.Fprintf(&b, "\n> Next step: `%s`\n", nextStepHint)
 	}

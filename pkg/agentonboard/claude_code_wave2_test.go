@@ -50,6 +50,12 @@ func TestRun_ExplicitVendorsClaudeCodeWithoutMarkers(t *testing.T) {
 	if !strings.Contains(claudeMD, "permission") {
 		t.Fatal("CLAUDE.md should document Claude Code permission model (#1308)")
 	}
+	if !strings.Contains(claudeMD, "--max-tokens 2000 -f compact") {
+		t.Fatal("CLAUDE.md should recommend compact grep output mode (#1353)")
+	}
+	if strings.Contains(claudeMD, "sub-15ms") {
+		t.Fatal("CLAUDE.md must not include unverified sub-15ms latency claims (#1353)")
+	}
 
 	// #1309: .claude/settings.json must be written with Agent matcher, and not Antigravity .agents/hooks.json
 	settingsPath := filepath.Join(root, ".claude", "settings.json")

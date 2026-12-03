@@ -48,6 +48,9 @@ type SearchOptions struct {
 	IncludeHidden bool `json:"include_hidden,omitempty" yaml:"include_hidden,omitempty"`
 	// UseIndex indicates whether to use or build a trigram index when available.
 	UseIndex bool `json:"use_index,omitempty" yaml:"use_index,omitempty"`
+	// OutputFormat calibrates token budgeting and EstimatedTokens to the rendered format
+	// ("compact", "lines"/"text", or "json" when empty/default).
+	OutputFormat string `json:"output_format,omitempty" yaml:"output_format,omitempty"`
 }
 
 // Match represents a single search match.
@@ -87,7 +90,7 @@ type SearchResult struct {
 	Duration time.Duration `json:"duration_ns" yaml:"duration_ns"`
 	// DurationMs is execution time in milliseconds.
 	DurationMs float64 `json:"duration_ms" yaml:"duration_ms"`
-	// EstimatedTokens is the estimated token count of the output payload.
+	// EstimatedTokens is the estimated token count of the output payload (approx chars/4).
 	EstimatedTokens int `json:"estimated_tokens" yaml:"estimated_tokens"`
 	// Truncated indicates whether results were capped by MaxMatches or MaxTokens.
 	Truncated bool `json:"truncated" yaml:"truncated"`

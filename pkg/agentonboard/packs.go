@@ -48,7 +48,7 @@ func ClaudeCodeBootPayload() string {
 - Run `+"`%s system check`"+` to verify schema compliance and referential integrity.
 
 ## Code Search & Token Conservation (`+"`%s grep`"+`)
-- Prefer `+"`./bin/%s grep <pattern> --max-tokens 2000 -f json`"+` (and `+"`--ast --kind struct|func`"+`) for multi-file codebase search.
+- Prefer `+"`./bin/%s grep <pattern> --max-tokens 2000 -f compact`"+` (and `+"`--ast --kind struct|func`"+`) for multi-file codebase search.
 - Avoid invoking bare `+"`zgrep`"+` on macOS, where `+"`/usr/bin/zgrep`"+` is gzip-grep unless the project `+"`bin/`"+` directory precedes `+"`/usr/bin`"+` on `+"`PATH`"+`.
 `, brand.ProductName(), exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe, exe)
 }
@@ -72,22 +72,22 @@ func vendorAddendum(v Vendor) string {
 	case VendorRooCode:
 		return fmt.Sprintf(`## Vendor: Roo Code
 - Regenerable .roorules must not become a second source of truth outside the kernel.
-- Route code discovery through %s grep (--ast --max-tokens 2000 -f json) and connect MCP via %s mcp serve.
+- Route code discovery through %s grep (--ast --max-tokens 2000 -f compact) and connect MCP via %s mcp serve.
 `, exe, exe)
 	case VendorZed:
 		return fmt.Sprintf(`## Vendor: Zed
 - Regenerable .rules must not become a second source of truth outside the kernel.
-- Route code discovery through %s grep (--ast --max-tokens 2000 -f json) and connect MCP via %s mcp serve.
+- Route code discovery through %s grep (--ast --max-tokens 2000 -f compact) and connect MCP via %s mcp serve.
 `, exe, exe)
 	case VendorContinue:
 		return fmt.Sprintf(`## Vendor: Continue
 - Regenerable .continuerules must not become a second source of truth outside the kernel.
-- Route code discovery through %s grep (--ast --max-tokens 2000 -f json) and connect MCP via %s mcp serve.
+- Route code discovery through %s grep (--ast --max-tokens 2000 -f compact) and connect MCP via %s mcp serve.
 `, exe, exe)
 	case VendorAider:
 		return fmt.Sprintf(`## Vendor: Aider
 - Treat CONVENTIONS.md as regenerable from agent-onboard; durable intent and criteria stay in the kernel.
-- Route code discovery through %s grep (--ast --max-tokens 2000 -f json) before adding files to chat.
+- Route code discovery through %s grep (--ast --max-tokens 2000 -f compact) before adding files to chat.
 `, exe)
 	case VendorWindsurf:
 		return `## Vendor: Windsurf
