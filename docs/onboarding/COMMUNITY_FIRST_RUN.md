@@ -30,15 +30,24 @@ brew tap zqk-os/tap
 brew install zqk
 ```
 
-### GitHub Release Binaries & Checksum Verification
-Pre-compiled release archives and SHA256 checksums are available at:
+### GitHub Release Binaries, Checksum & Cosign Verification
+Pre-compiled release archives, SHA256 checksums, and keyless Cosign signature bundles (`.sig` + `.pem`) are available at:
 https://github.com/zqk-os/zqk/releases/latest
 
-Verify downloaded release archives using the published SHA256 checksums file:
+Verify downloaded release archives using SHA256 checksums and keyless Cosign OIDC verification:
 ```bash
+# 1. Verify archive SHA256 checksum (works offline)
 shasum -a 256 -c zqk_<version>_checksums.txt --ignore-missing
+
+# 2. Verify keyless Cosign signature on the checksums manifest
+cosign verify-blob \
+  --certificate zqk_<version>_checksums.txt.pem \
+  --signature zqk_<version>_checksums.txt.sig \
+  --certificate-identity-regexp "^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/tags/v" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  zqk_<version>_checksums.txt
 ```
-*(Cosign signature verification requires the matching keyless OIDC certificate bundle when published with the release; SHA256 checksum verification works offline with no extra tooling.)*
+*(To enforce fail-closed Cosign verification during installation, set `ZQK_REQUIRE_COSIGN=1` when running `install.sh`.)*
 
 > **Note on `zqk grep` vs `zgrep`:** Always invoke `zqk grep` (or `./bin/zqk grep`) in scripts and agent prompts. On macOS, bare `zgrep` resolves to `/usr/bin/zgrep` (gzip-grep) unless your project `bin/` directory precedes `/usr/bin` on `PATH`.
 

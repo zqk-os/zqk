@@ -52,8 +52,9 @@ Community Apache ≠ Enterprise entitlement. Evaluating the open-core tree does 
 Aligned with [Community First-Run](../onboarding/COMMUNITY_FIRST_RUN.md) and [60-second capability demo](./SIXTY_SECOND_CAPABILITY.md):
 
 ```sh
-# Install (public binary → go install → source; no GITHUB_TOKEN required)
-curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
+# Install (canonical URL; public binary → go install → source; no GITHUB_TOKEN required)
+curl -sSL https://zqk.dev/install.sh | sh
+# Direct GitHub mirror: https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh
 
 # First agent:
 mkdir my-project && cd my-project

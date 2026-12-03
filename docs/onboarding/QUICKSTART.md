@@ -4,7 +4,30 @@ Your AI agents are coding blind. ZQK gives them project awareness, architecture 
 
 This guide explains how to connect your AI agent (Cursor, Claude Desktop, VS Code, etc.) to your ZQK project so it can verify policies, query the knowledge kernel, and stay aligned with your goals.
 
-## 1. Setup ZQK
+## 1. Install & Setup ZQK
+
+Install the latest release (no `GITHUB_TOKEN` required):
+
+```sh
+# Canonical installer (global ~/.local/bin/zqk):
+curl -sSL https://zqk.dev/install.sh | sh
+
+# Enforce fail-closed Cosign signature verification during install:
+ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
+```
+*(Direct GitHub mirror: `https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh`.)*
+
+If downloading release archives directly from [GitHub Releases](https://github.com/zqk-os/zqk/releases/latest), verify both the SHA256 checksum and the keyless Cosign signature:
+
+```sh
+shasum -a 256 -c zqk_<version>_checksums.txt --ignore-missing
+cosign verify-blob \
+  --certificate zqk_<version>_checksums.txt.pem \
+  --signature zqk_<version>_checksums.txt.sig \
+  --certificate-identity-regexp "^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/tags/v" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  zqk_<version>_checksums.txt
+```
 
 Run the quickstart command in your project directory. This guides you through project initialization, kernel inspection, starter policies, and workflow discovery:
 
