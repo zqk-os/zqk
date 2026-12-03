@@ -595,12 +595,12 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 			continue
 		}
 
-		// Verify that this process belongs to this project root via its command line
+		// Verify that this process strictly belongs to this project root via exact command-line matching
 		cmdLine, errCmd := getCommandLineHook(pid)
 		if errCmd != nil || strings.TrimSpace(cmdLine) == "" {
 			continue
 		}
-		if !strings.Contains(cmdLine, cleanRoot) {
+		if !process.CmdLineBelongsToProjectRoot(cmdLine, "", cleanRoot) {
 			continue
 		}
 

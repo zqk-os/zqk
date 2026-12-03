@@ -521,7 +521,7 @@ func TestCycle201_InspectIOResources_SpecialDirsAndOrphans(t *testing.T) {
 	}
 	getCommandLineHook = func(pid int) (string, error) {
 		if pid == 8888 {
-			return "zqk orchestrate " + cleanRoot, nil
+			return "zqk orchestrate --project-root " + cleanRoot, nil
 		}
 		return "", nil
 	}
