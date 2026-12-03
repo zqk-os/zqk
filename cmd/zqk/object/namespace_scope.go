@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -25,6 +26,23 @@ const (
 	namespaceScopeModeFilter    = "filter"
 )
 
+// defaultLocalNamespaces returns the default project namespaces visible in
+// standard inventory queries: both seeded kernel objects (zqk:kernel) and
+// user-authored project management objects (zqk:project_mgmt).
+func defaultLocalNamespaces() []string {
+	kernel := validation.DefaultNamespaceKernel
+	projectMgmt := validation.DefaultNamespaceProjectMgmt
+	if projectMgmt == "" || projectMgmt == kernel {
+		return []string{kernel}
+	}
+	return []string{kernel, projectMgmt}
+}
+
+// defaultNamespaceScopeLabel formats the default local namespace list for meta and table display.
+func defaultNamespaceScopeLabel() string {
+	return strings.Join(defaultLocalNamespaces(), ", ")
+}
+
 // NamespaceQueryScope describes how inventory commands scoped the query.
 type NamespaceQueryScope struct {
 	NamespaceScope     string // empty when federated
@@ -39,7 +57,7 @@ func applyNamespaceBoundaries(cmd *cobra.Command, filters map[string]any) Namesp
 	scope := NamespaceQueryScope{
 		Mode:            namespaceScopeModeDefault,
 		IsolationActive: true,
-		NamespaceScope:  validation.DefaultNamespaceKernel,
+		NamespaceScope:  defaultNamespaceScopeLabel(),
 	}
 	if filters == nil {
 		return scope
@@ -76,7 +94,9 @@ func applyNamespaceBoundaries(cmd *cobra.Command, filters map[string]any) Namesp
 		return scope
 	}
 
-	filters[objects.FieldKeyNamespaceID] = validation.DefaultNamespaceKernel
+	filters[objects.FieldKeyNamespaceID] = map[string]any{
+		"$in": defaultLocalNamespaces(),
+	}
 	return scope
 }
 
@@ -96,6 +116,25 @@ func attachNamespaceScopeMeta(meta map[string]any, scope NamespaceQueryScope) ma
 	return meta
 }
 
+// cloneFiltersWithoutNamespace returns a shallow copy of filters with namespace_id removed.
+func cloneFiltersWithoutNamespace(filters map[string]any) map[string]any {
+	unscoped := maps.Clone(filters)
+	if unscoped == nil {
+		unscoped = make(map[string]any)
+	}
+	delete(unscoped, objects.FieldKeyNamespaceID)
+	return unscoped
+}
+
+// setHiddenOutsideScope records max(0, total-scopedCount) onto scope.
+func setHiddenOutsideScope(scope *NamespaceQueryScope, total, scopedCount int) {
+	hidden := total - scopedCount
+	if hidden < 0 {
+		hidden = 0
+	}
+	scope.HiddenOutsideScope = &hidden
+}
+
 // enrichHiddenOutsideScope counts objects outside the applied namespace filter
 // when isolation is active. Best-effort; errors leave HiddenOutsideScope unset.
 func enrichHiddenOutsideScope(proc *cli.Processor, kind string, filters map[string]any, scopedCount int, scope *NamespaceQueryScope) {
@@ -110,11 +149,7 @@ func enrichHiddenOutsideScope(proc *cli.Processor, kind string, filters map[stri
 	if proc == nil {
 		return
 	}
-	unscoped := maps.Clone(filters)
-	if unscoped == nil {
-		unscoped = make(map[string]any)
-	}
-	delete(unscoped, objects.FieldKeyNamespaceID)
+	unscoped := cloneFiltersWithoutNamespace(filters)
 	total, err := proc.Storage().Count(proc.OperationContext(), proc.SecurityContext(), storage.ListFilter{
 		Kind:    kind,
 		Filters: unscoped,
@@ -122,11 +157,40 @@ func enrichHiddenOutsideScope(proc *cli.Processor, kind string, filters map[stri
 	if err != nil {
 		return
 	}
-	hidden := total - scopedCount
-	if hidden < 0 {
-		hidden = 0
+	setHiddenOutsideScope(scope, total, scopedCount)
+}
+
+// enrichHiddenOutsideScopeAllKinds counts objects outside the applied namespace
+// filter across multiple kinds when isolation is active.
+func enrichHiddenOutsideScopeAllKinds(proc *cli.Processor, kinds []string, filters map[string]any, scopedCount int, elevated bool, scope *NamespaceQueryScope) {
+	if scope == nil {
+		return
 	}
-	scope.HiddenOutsideScope = &hidden
+	zero := 0
+	if !scope.IsolationActive {
+		scope.HiddenOutsideScope = &zero
+		return
+	}
+	if proc == nil || proc.Storage() == nil {
+		return
+	}
+	unscoped := cloneFiltersWithoutNamespace(filters)
+
+	total := 0
+	for _, kind := range kinds {
+		if ShouldSkipInternalKind(kind, elevated) {
+			continue
+		}
+		n, err := proc.Storage().Count(proc.OperationContext(), proc.SecurityContext(), storage.ListFilter{
+			Kind:    kind,
+			Filters: unscoped,
+		})
+		if err != nil {
+			continue
+		}
+		total += n
+	}
+	setHiddenOutsideScope(scope, total, scopedCount)
 }
 
 // formatNamespaceScopeTableLine returns a human table line for the active scope.
@@ -136,13 +200,22 @@ func formatNamespaceScopeTableLine(scope NamespaceQueryScope) string {
 	}
 	ns := scope.NamespaceScope
 	if ns == "" {
-		ns = validation.DefaultNamespaceKernel
+		ns = defaultNamespaceScopeLabel()
 	}
 	line := "Namespace: " + ns
 	if scope.HiddenOutsideScope != nil && *scope.HiddenOutsideScope > 0 {
 		line += fmt.Sprintf(" (hiding %s outside scope)", strconv.Itoa(*scope.HiddenOutsideScope))
 	}
 	return line
+}
+
+// formatHiddenOutsideScopeFooter returns a human-readable footer note when
+// namespace isolation hid one or more objects, or empty string otherwise.
+func formatHiddenOutsideScopeFooter(scope NamespaceQueryScope) string {
+	if scope.HiddenOutsideScope == nil || *scope.HiddenOutsideScope <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d object(s) hidden outside scope (use --federated)", *scope.HiddenOutsideScope)
 }
 
 func scopedCountFromMeta(meta map[string]any) int {

@@ -224,3 +224,73 @@ func TestStorageHotpath_ParseCacheIntegration(t *testing.T) {
 		t.Fatalf("expected updated title, got %v", readObj[objects.FieldKeyTitle])
 	}
 }
+
+// TestStorageHotpath_GlobalCacheProviderScopedToKindDir verifies that
+// collectFilePathsWithStrategy ignores cached paths belonging to a different
+// project root (e.g. a stale process-wide ObjectIDCache from another workspace
+// or test) and falls back to scanning the storage's own kindDir so Count()
+// with filters still agrees with List().
+func TestStorageHotpath_GlobalCacheProviderScopedToKindDir(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
+	t.Cleanup(func() {
+		_ = RunProjectTestTeardown(TempProjectTeardown(tmpDir, nil))
+	})
+
+	MustEnsureProcessSpecsLayoutForTest(t, tmpDir)
+	if err := paths.EnsureDir(filepath.Join(tmpDir, paths.ProcessBacklogDir), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir backlog: %v", err)
+	}
+
+	st, err := NewFileObjectStorageForTest(tmpDir)
+	if err != nil {
+		t.Fatalf("NewFileObjectStorageForTest: %v", err)
+	}
+	defer func() { _ = st.Shutdown(context.Background()) }()
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	ctx := WithTestHardDelete(context.Background())
+
+	obj := map[string]any{
+		objects.FieldKeyID:            "BLI-SCOPED-001",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Scoped cache isolation item",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyNamespaceID:   "zqk:kernel",
+	}
+	CreateCASVisible(t, st, ctx, secCtx, obj, objects.ObjectStatusPlanned)
+
+	// Register a global cache provider returning paths from a different (non-existent) project root.
+	otherRoot := t.TempDir()
+	staleProvider := &mockObjectIDCacheProvider{
+		pathsByKind: map[string][]string{
+			objects.KindBacklogItem: {
+				filepath.Join(otherRoot, paths.ProcessBacklogDir, "stale-object.yaml"),
+			},
+		},
+		locations: map[string]struct {
+			kind string
+			path string
+		}{},
+	}
+
+	origProvider := GetGlobalCacheProvider()
+	SetGlobalCacheProvider(staleProvider)
+	t.Cleanup(func() {
+		SetGlobalCacheProvider(origProvider)
+	})
+
+	count, err := st.Count(ctx, secCtx, ListFilter{
+		Kind: objects.KindBacklogItem,
+		Filters: map[string]any{
+			objects.FieldKeyNamespaceID: map[string]any{"$in": []string{"zqk:kernel", "zqk:project_mgmt"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Count with stale cross-project cache provider failed: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("Count with stale cross-project cache provider: got %d, want 1", count)
+	}
+}

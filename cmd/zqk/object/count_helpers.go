@@ -89,6 +89,12 @@ func countAllKinds(cmd *cobra.Command, proc *cli.Processor, filters map[string]a
 		counts[kind] = count
 	}
 
+	totalScoped := 0
+	for _, n := range counts {
+		totalScoped += n
+	}
+	enrichHiddenOutsideScopeAllKinds(proc, kinds, filters, totalScoped, elevated, &nsScope)
+
 	omittedZero := 0
 	// Default: omit zero-count kinds to reduce noise; use --include-zero-count to show them (parity with internal count)
 	if !includeZeroCount {

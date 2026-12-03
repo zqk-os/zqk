@@ -186,6 +186,7 @@ func handleListAllKindsWithFieldGrouping(cmd *cobra.Command, proc *cli.Processor
 	grouped = applyGroupLimits(grouped, flags.GroupLimit, effectiveLimit)
 
 	// Build result
+	enrichHiddenOutsideScopeAllKinds(proc, kinds, flags.Filters, len(allObjects), elevated, &nsScope)
 	result := buildGroupedResult(grouped, allObjects)
 	result.Meta = attachNamespaceScopeMeta(result.Meta, nsScope)
 
@@ -207,6 +208,7 @@ func handleListAllKindsByKind(cmd *cobra.Command, proc *cli.Processor, kinds []s
 	}
 
 	// Build result
+	enrichHiddenOutsideScopeAllKinds(proc, kinds, flags.Filters, totalCount, elevated, &nsScope)
 	result := &storage.QueryResult{
 		Groups: allGroups,
 		Meta: map[string]any{

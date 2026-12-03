@@ -137,6 +137,7 @@ func outputGroupedTable(out io.Writer, cmd *cobra.Command, result *storage.Query
 		}
 		outputGroupFooter(out, result, groupKey, len(objectsToShow))
 	}
+	writeHiddenOutsideScopeFooter(out, result.Meta)
 }
 
 // defaultMaxTableRows caps table output to avoid very slow terminal rendering (e.g. 772 rows ~300s).
@@ -178,6 +179,19 @@ func outputUngroupedTable(out io.Writer, cmd *cobra.Command, result *storage.Que
 			}
 			fmt.Fprintf(out, "\n(showing first %d of %d; use --format json for full export)\n", maxRows, totalForNote)
 		}
+	}
+	writeHiddenOutsideScopeFooter(out, result.Meta)
+}
+
+// writeHiddenOutsideScopeFooter prints a clear footer note when namespace
+// isolation excluded one or more objects from table output.
+func writeHiddenOutsideScopeFooter(out io.Writer, meta map[string]any) {
+	scope, ok := namespaceScopeFromMeta(meta)
+	if !ok {
+		return
+	}
+	if footer := formatHiddenOutsideScopeFooter(scope); footer != "" {
+		fmt.Fprint(out, color.New(color.FgHiBlack).Sprintf("%s\n", footer))
 	}
 }
 
@@ -353,6 +367,7 @@ func outputListTableGroupedByKind(cmd *cobra.Command, result *storage.QueryResul
 
 	if len(result.Groups) == 0 {
 		fmt.Fprint(out, "No objects found.\n")
+		writeHiddenOutsideScopeFooter(out, result.Meta)
 		return nil
 	}
 
@@ -408,6 +423,7 @@ func outputListTableGroupedByKind(cmd *cobra.Command, result *storage.QueryResul
 		}
 		fmt.Fprint(out, "\n")
 	}
+	writeHiddenOutsideScopeFooter(out, result.Meta)
 
 	return nil
 }

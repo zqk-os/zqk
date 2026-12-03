@@ -14,7 +14,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
-	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 func TestCycle11_SPlan_Commands(t *testing.T) {
@@ -189,7 +188,7 @@ func TestCycle11_NamespaceScope_Logic(t *testing.T) {
 	scope := applyNamespaceBoundaries(nil, nil)
 	assert.Equal(t, namespaceScopeModeDefault, scope.Mode)
 	assert.True(t, scope.IsolationActive)
-	assert.Equal(t, validation.DefaultNamespaceKernel, scope.NamespaceScope)
+	assert.Equal(t, defaultNamespaceScopeLabel(), scope.NamespaceScope)
 
 	// 2. applyNamespaceBoundaries with federated flag
 	cmdFed := &cobra.Command{Use: "test"}

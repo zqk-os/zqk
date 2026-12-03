@@ -66,6 +66,7 @@ func getValidNamespaceLayers() []string {
 // These are now functions to avoid initialization cycles
 var (
 	DefaultNamespaceKernel         = getDefaultNamespaceKernel()
+	DefaultNamespaceProjectMgmt    = getDefaultNamespaceProjectMgmt()
 	DefaultNamespaceKernelCLI      = getDefaultNamespaceKernelCLI()
 	DefaultNamespaceKernelMetrics  = getDefaultNamespaceKernelMetrics()
 	DefaultNamespaceOrganizational = getDefaultNamespaceOrganizational()
@@ -80,6 +81,17 @@ func getDefaultNamespaceKernel() string {
 		}
 	}
 	return "zqk:kernel" // Fallback
+}
+
+func getDefaultNamespaceProjectMgmt() string {
+	config := GetGlobalNamespacesConfig()
+	if config != nil {
+		layers := config.GetNamespaceLayers()
+		if len(layers) > 0 {
+			return layers[0] + ":project_mgmt"
+		}
+	}
+	return "zqk:project_mgmt" // Fallback
 }
 
 func getDefaultNamespaceKernelCLI() string {
