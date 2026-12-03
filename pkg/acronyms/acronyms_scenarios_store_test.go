@@ -125,12 +125,12 @@ func (m *mockStorageProvider) Query(_ context.Context, _ *pkgctx.SecurityContext
 
 func TestCanonicalSeedTerms_Integrity(t *testing.T) {
 	terms := CanonicalSeedTerms()
-	if len(terms) != 16 {
-		t.Fatalf("expected 16 canonical terms, got %d", len(terms))
+	if len(terms) != 17 {
+		t.Fatalf("expected 17 canonical terms, got %d", len(terms))
 	}
 	expectedCodes := map[string]string{
 		"BLI": "work", "PRI": "work", "REQ": "specification", "CRIT": "verification",
-		"VDS": "verification", "TCFG": "organization", "CVS": "coordination",
+		"VDS": "verification", "TCFG": "organization", "SEATING": "organization", "CVS": "coordination",
 		"ATK": "execution", "PPLAN": "cli", "ZPARQL": "graph", "ZQL": "query",
 		"CAS": "storage", "WAL": "storage", "CAP": "governance", "CEF": "evaluation",
 		"TDE": "hygiene",
@@ -682,8 +682,8 @@ func TestSyncToKernel_AllScenarios(t *testing.T) {
 	// 2. Normal sync: Create succeeds for scheme and all seed items
 	sp := newMockStorageProvider()
 	synced, err := SyncToKernel(ctx, nil, sp)
-	if err != nil || synced != 16 {
-		t.Fatalf("expected 16 synced terms, got %d, err: %v", synced, err)
+	if err != nil || synced != 17 {
+		t.Fatalf("expected 17 synced terms, got %d, err: %v", synced, err)
 	}
 
 	// 3. Scheme create fails, falls back to scheme update
@@ -708,8 +708,8 @@ func testSyncToKernel_CreateFallbackToUpdate(t *testing.T) {
 	}
 
 	synced, err := SyncToKernel(ctx, nil, sp)
-	if err != nil || synced != 16 {
-		t.Fatalf("expected 16 terms synced via update fallback, got %d, err: %v", synced, err)
+	if err != nil || synced != 17 {
+		t.Fatalf("expected 17 terms synced via update fallback, got %d, err: %v", synced, err)
 	}
 }
 

@@ -218,6 +218,15 @@ func CanonicalSeedTerms() []Acronym {
 			RelatedRefs: []string{"PER", "ACC", "ATK"},
 		},
 		{
+			Code:        "SEATING",
+			FullName:    "Agent Seating & Persona Assignment",
+			SchemeRef:   KernelAcronymsSchemeID,
+			Category:    "organization",
+			Definition:  "Binding an agent or operator session to a kernel persona (e.g. PER-COMMUNITY-*) and account (ACC-SYSTEM) for feed correspondence and work claiming. Seeded idempotently during project init or seed-default-agent-seating; pass --agent-id <id> to enable seat correspondence in whats-next.",
+			Context:     "operational",
+			RelatedRefs: []string{"PER", "ACC", "TCFG"},
+		},
+		{
 			Code:        "CVS",
 			FullName:    "Convergence Session",
 			SchemeRef:   KernelAcronymsSchemeID,
