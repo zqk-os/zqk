@@ -227,6 +227,9 @@ func emitSystemEventViaCoordinator(
 }
 
 // emitStateChangeEventViaCoordinator unifies emitting queue state change events across system queues.
+// Audit persistence is intentionally disabled here: queue wiring hooks (SetProjectRoot/SetStorage)
+// run inside FileObjectStorage initialization and CAS lookup paths, so writing audit_event objects
+// from these callbacks can re-enter CAS storage and trigger a feedback storm.
 func emitStateChangeEventViaCoordinator(
 	ctx context.Context,
 	projectRoot string,
@@ -239,6 +242,10 @@ func emitStateChangeEventViaCoordinator(
 	taskName string,
 	taskDesc string,
 ) {
+	ctx, coordinator, ok := setupSystemCoordinator(ctx, projectRoot, storageProvider, systemProfileSystem, true)
+	if !ok {
+		return
+	}
 	auditMetadata := map[string]any{
 		eventKeyEventType:  eventType,
 		eventKeyOperation:  operationDesc,
@@ -252,22 +259,9 @@ func emitStateChangeEventViaCoordinator(
 		eventKeyChangeType: changeType,
 	}
 	operationID := fmt.Sprintf("%s_%s_%d", opIDPrefix, changeType, time.Now().UnixNano())
-	emitSystemEventViaCoordinator(
-		ctx,
-		projectRoot,
-		storageProvider,
-		operationID,
-		opType,
-		changeType,
-		0,
-		nil,
-		loggingFields,
-		auditMetadata,
-		metricsData,
-		false,
-		taskName,
-		taskDesc,
-	)
+	eventData := buildCoordinationEventData(loggingFields, auditMetadata, metricsData, 0, nil)
+	eventCtx := buildEventContext(ctx, operationID, opType, changeType, eventData, 0, nil, false, false, true, false)
+	emitAsyncCoordinationEvent(ctx, coordinator, taskName, taskDesc, eventCtx)
 }
 
 func buildWorkerLoggingAndMetrics(
