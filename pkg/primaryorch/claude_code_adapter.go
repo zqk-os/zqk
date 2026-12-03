@@ -1,0 +1,192 @@
+package primaryorch
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+// Claude Code dispatch modes and CLI defaults.
+const (
+	// ClaudeDispatchModeAgentFeed delivers wakes to the project's native ZQK agent feed
+	// so a seated Claude Code session picks them up on its next hook/turn (default, safe).
+	ClaudeDispatchModeAgentFeed = "agent_feed"
+	// ClaudeDispatchModeHeadless invokes the Claude Code CLI in non-interactive print mode.
+	ClaudeDispatchModeHeadless = "headless"
+
+	// DefaultClaudeBinary is the default Claude Code CLI executable name.
+	DefaultClaudeBinary = "claude"
+
+	claudeFlagPrint    = "-p"
+	claudeFlagResume   = "--resume"
+	claudeFlagContinue = "--continue"
+
+	claudeDeliveredAgentFeedPrefix = "claude_code:agent_feed:"
+	claudeDeliveredResumePrefix    = "claude_code:headless:resume:"
+	claudeDeliveredContinueTarget  = "claude_code:headless:continue"
+
+	// Canonical agent feed JSONL wire constants (mirrored from pkg/agentfeed to
+	// avoid the primaryorch -> agentfeed -> agentclaim -> storage -> primaryorch cycle).
+	claudeFeedKernelAgentID = "kernel"
+	claudeFeedEventTypeWake = "wake"
+	claudeFeedFieldEventID  = "event_id"
+	claudeFeedFieldToAgent  = "to_agent_id"
+	claudeFeedFieldFeedID   = "feed_id"
+	claudeFeedFieldSender   = "sender"
+	claudeFeedFieldMessage  = "message"
+	claudeFeedFieldTime     = "timestamp"
+)
+
+// ClaudeCommandRunner executes a Claude Code CLI invocation for headless wakes.
+type ClaudeCommandRunner func(ctx context.Context, projectRoot, binary string, args []string) ([]byte, error)
+
+// ClaudeCodeAdapter wakes a seated Claude Code orchestrator via the ZQK native
+// agent feed (default) or headless CLI execution.
+type ClaudeCodeAdapter struct {
+	// Runner overrides the default execwrap command runner (used in tests).
+	Runner ClaudeCommandRunner
+}
+
+// Name returns the canonical adapter identifier.
+func (ClaudeCodeAdapter) Name() string { return AdapterClaudeCode }
+
+// Wake dispatches a wake request to the configured Claude Code transport.
+func (a ClaudeCodeAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
+	mode := strings.ToLower(strings.TrimSpace(b.DispatchMode))
+	if mode == "" {
+		mode = ClaudeDispatchModeAgentFeed
+	}
+
+	msg := strings.TrimSpace(req.Message)
+	if msg == "" {
+		msg = ComposeWakeMessage(req)
+	}
+
+	switch mode {
+	case ClaudeDispatchModeAgentFeed:
+		return a.wakeViaAgentFeed(projectRoot, b, msg)
+	case ClaudeDispatchModeHeadless:
+		return a.wakeHeadless(ctx, projectRoot, b, msg)
+	default:
+		return WakeResult{}, errfmt.Errorf(
+			"primaryorch: claude_code adapter: invalid dispatch_mode %q (want %s|%s)",
+			b.DispatchMode,
+			ClaudeDispatchModeAgentFeed,
+			ClaudeDispatchModeHeadless,
+		)
+	}
+}
+
+func (ClaudeCodeAdapter) wakeViaAgentFeed(projectRoot string, b Binding, msg string) (WakeResult, error) {
+	cfg, err := datacell.ReadAgentChatChannelConfig(projectRoot)
+	if err != nil {
+		return WakeResult{}, errfmt.Newf("primaryorch: claude_code agent_feed config").Wrap(err)
+	}
+
+	eventPath := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
+	if err := fileutil.EnsureDir(filepath.Dir(eventPath)); err != nil {
+		return WakeResult{}, errfmt.Newf("primaryorch: claude_code agent_feed mkdir").Wrap(err)
+	}
+
+	event := map[string]any{
+		claudeFeedFieldTime:       time.Now().UTC().Format(time.RFC3339),
+		claudeFeedFieldSender:     wakeEventSender,
+		objects.FieldKeyAgentID:   claudeFeedKernelAgentID,
+		objects.FieldKeySessionID: strings.TrimSpace(b.SessionID),
+		claudeFeedFieldMessage:    msg,
+		claudeFeedFieldEventID:    newClaudeWakeEventID(),
+		objects.FieldKeyEventType: claudeFeedEventTypeWake,
+	}
+	if to := strings.TrimSpace(b.AgentID); to != "" {
+		event[claudeFeedFieldToAgent] = to
+	}
+	if csv := strings.TrimSpace(cfg.ContractSchemaVersion); csv != "" {
+		event[objects.FieldKeyContractSchemaVersion] = csv
+	}
+	if fid := strings.TrimSpace(cfg.FeedID); fid != "" {
+		event[claudeFeedFieldFeedID] = fid
+	}
+
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return WakeResult{}, errfmt.Newf("primaryorch: claude_code agent_feed marshal").Wrap(err)
+	}
+
+	f, err := fileutil.OpenAppend(eventPath)
+	if err != nil {
+		return WakeResult{}, errfmt.Newf("primaryorch: claude_code agent_feed open").Wrap(err)
+	}
+	defer f.Close()
+
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		return WakeResult{}, errfmt.Newf("primaryorch: claude_code agent_feed write").Wrap(err)
+	}
+
+	return WakeResult{
+		AgentID:     b.AgentID,
+		Adapter:     AdapterClaudeCode,
+		DeliveredTo: claudeDeliveredAgentFeedPrefix + eventPath,
+	}, nil
+}
+
+func newClaudeWakeEventID() string {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("AFE-%d-%s", time.Now().UTC().UnixNano(), hex.EncodeToString(b[:]))
+}
+
+func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string, b Binding, msg string) (WakeResult, error) {
+	binary := strings.TrimSpace(b.ClaudeBinary)
+	if binary == "" {
+		binary = DefaultClaudeBinary
+	}
+
+	sessionID := strings.TrimSpace(b.SessionID)
+	var args []string
+	deliveredTo := claudeDeliveredContinueTarget
+	if sessionID != "" {
+		args = []string{claudeFlagPrint, claudeFlagResume, sessionID, msg}
+		deliveredTo = claudeDeliveredResumePrefix + sessionID
+	} else {
+		args = []string{claudeFlagContinue, claudeFlagPrint, msg}
+	}
+
+	runner := a.Runner
+	if runner == nil {
+		runner = defaultClaudeCommandRunner
+	}
+
+	out, err := runner(ctx, projectRoot, binary, args)
+	if err != nil {
+		trimmed := strings.TrimSpace(string(out))
+		if trimmed != "" {
+			return WakeResult{}, errfmt.Newf("primaryorch: claude_code headless %s failed: %s", binary, trimmed).Wrap(err)
+		}
+		return WakeResult{}, errfmt.Newf("primaryorch: claude_code headless %s failed", binary).Wrap(err)
+	}
+
+	return WakeResult{
+		AgentID:     b.AgentID,
+		Adapter:     AdapterClaudeCode,
+		DeliveredTo: deliveredTo,
+	}, nil
+}
+
+func defaultClaudeCommandRunner(ctx context.Context, projectRoot, binary string, args []string) ([]byte, error) {
+	cmd := execwrap.CommandContext(ctx, binary, args...)
+	if strings.TrimSpace(projectRoot) != "" {
+		cmd.Dir = projectRoot
+	}
+	return cmd.CombinedOutput()
+}

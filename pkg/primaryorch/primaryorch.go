@@ -45,6 +45,7 @@ const (
 	AdapterInbox       = "inbox"       // write under .zqk/inbox/<agent_id>/
 	AdapterNoop        = "noop"        // record success without I/O (tests / dry-run)
 	AdapterAntigravity = "antigravity" // native agentapi wake with CSRF token & LS address
+	AdapterClaudeCode  = "claude_code" // Claude Code wake via native agent feed or headless CLI
 )
 
 const (
@@ -59,7 +60,7 @@ type Binding struct {
 	SchemaVersion string `json:"schema_version"`
 	// AgentID is a stable identity (e.g. peer-tpm-01, peer-agent-01, human).
 	AgentID string `json:"agent_id"`
-	// Adapter selects the wake transport (script | agent_chat | inbox | noop | antigravity).
+	// Adapter selects the wake transport (script | agent_chat | inbox | noop | antigravity | claude_code).
 	Adapter string `json:"adapter"`
 	// Script is relative to project root or absolute; used when Adapter=script.
 	Script string `json:"script,omitempty"`
@@ -70,7 +71,11 @@ type Binding struct {
 	CSRFToken      string `json:"csrf_token,omitempty"`
 	ConversationID string `json:"conversation_id,omitempty"`
 	PID            int    `json:"pid,omitempty"`
-	Note           string `json:"note,omitempty"`
+	// Claude Code wake parameters when Adapter=claude_code.
+	SessionID    string `json:"session_id,omitempty"`
+	DispatchMode string `json:"dispatch_mode,omitempty"`
+	ClaudeBinary string `json:"claude_binary,omitempty"`
+	Note         string `json:"note,omitempty"`
 }
 
 // WakeRequest is a TPM/attentiveness wake payload.
@@ -175,8 +180,10 @@ func ResolveAdapter(b Binding) (Adapter, error) {
 		return NoopAdapter{}, nil
 	case AdapterAntigravity:
 		return AntigravityAdapter{}, nil
+	case AdapterClaudeCode:
+		return ClaudeCodeAdapter{}, nil
 	default:
-		return nil, errfmt.Errorf("primaryorch: unknown adapter %q (want script|agent_chat|inbox|noop|antigravity)", b.Adapter)
+		return nil, errfmt.Errorf("primaryorch: unknown adapter %q (want script|agent_chat|inbox|noop|antigravity|claude_code)", b.Adapter)
 	}
 }
 
