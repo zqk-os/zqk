@@ -114,7 +114,11 @@ ${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/zqk agent hook continuation --vendor claude
 - **Strictly Inert by Default:** Because `--require-gate` is passed, the hook requires `.zqk/state/cap_gate.json` to have `enabled=true` and `operator_engaged=false`. Until the operator explicitly runs `zqk agent cap start`, the hook returns `allow` with zero side effects—preventing any interference with normal interactive Claude Code sessions.
 - **Active-Turn Zero-Idle Continuation:** Once armed, if Claude Code finishes a turn with plain output while work remains in the active priority plan, the hook evaluates continuation budgets and returns `continue` with the next `whats-next` directive.
 
-### 6.3 Scheduler-Owned Heartbeat (`cap_heartbeat` / `SCH-cap-heartbeat`)
+---
+
+## 7. Scheduler Heartbeat, Headless Permission Posture, Dispatch Budget & Anti-Host-Cron Policy
+
+### 7.1 Scheduler-Owned Heartbeat (`cap_heartbeat` / `SCH-cap-heartbeat`)
 
 To recover seats that have already entered an idle state (e.g., after an external interruption, CI wait, or session boundary), the ZQK scheduler owns a per-project-root timer job identified as `cap_heartbeat` (`SCH-cap-heartbeat`):
 
@@ -134,7 +138,7 @@ To recover seats that have already entered an idle state (e.g., after an externa
   - `skipped_budget_exhausted` — Per-root hourly dispatch cap (`CAP_HEARTBEAT_MAX_DISPATCHES_PER_HOUR`) has been reached.
   - `error` — Adapter dispatch or kernel inspection encountered an error.
 
-### 6.4 Dual-Path Operational Topology
+### 7.2 Dual-Path Operational Topology
 
 ```mermaid
 flowchart TD
@@ -171,7 +175,7 @@ flowchart TD
     E1 & E2 & E3 & E4 & E5 & E6 --> Status["Kernel Evidence (zqk agent cap status)"]
 ```
 
-### 6.5 Anti-Host-Cron Policy
+### 7.3 Anti-Host-Cron Policy
 
 **Host-side crons are explicitly unsupported for running CAP loops.** This includes Claude Code session `CronCreate` timers, operating system `cron` / `crontab` entries, and `launchd` / `systemd` polling wrappers.
 
