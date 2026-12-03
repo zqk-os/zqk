@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -43,9 +44,16 @@ func runDaemon(cmd *cobra.Command, args []string) error {
 
 	// Do not derive from cmd.Context(): agent/IDE shells often cancel it when stdin
 	// closes or the parent request ends, which exited ServeTCP immediately (no listen).
-	// Lifetime is SIGINT/SIGTERM. hourglass.
+	// Lifetime is SIGINT/SIGTERM, or an explicit positive --timeout (e.g. test safety bound).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM) // Background: request-or-shutdown derived
 	defer stop()
+	if timeoutFlag := cmd.Flag("timeout"); timeoutFlag != nil && timeoutFlag.Changed {
+		if d, parseErr := time.ParseDuration(timeoutFlag.Value.String()); parseErr == nil && d > 0 {
+			var timeoutCancel context.CancelFunc
+			ctx, timeoutCancel = context.WithTimeout(ctx, d)
+			defer timeoutCancel()
+		}
+	}
 	cmd.SetContext(ctx)
 
 	// Scrub subprocess-only env that IDE/ensure shells sometimes leak into the daemon.

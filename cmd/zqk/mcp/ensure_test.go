@@ -8,6 +8,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -89,8 +90,8 @@ func TestResolveMCPDaemonBinPathPrefersStableOverTip(t *testing.T) {
 // refreshes project-local MCP configs and never writes user-global IDE configs (#1339).
 func TestEnsureDoesNotMutateGlobalIDEConfigs(t *testing.T) {
 	projectRoot := t.TempDir()
-	fakeHome := t.TempDir()
-	t.Setenv("HOME", fakeHome)
+	testutil.RegisterMCPDaemonCleanup(t, projectRoot)
+	fakeHome := testutil.IsolateHome(t)
 	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
 
 	// Minimal .zqk directory so project root resolution succeeds.

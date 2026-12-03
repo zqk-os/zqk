@@ -89,7 +89,7 @@ func runEnsure(cmd *cobra.Command, _ []string) error {
 			String("addr", target.addr).
 			Log()
 
-		daemonCmd := execwrap.Command(daemonBin, "mcp", "daemon", "--tcp", target.addr, "--timeout", "0")
+		daemonCmd := execwrap.Command(daemonBin, "mcp", "daemon", "--tcp", target.addr, "--timeout", mcpSpawnTimeoutArg())
 		daemonCmd.Dir = target.projectRoot
 		setDetach(daemonCmd)
 
