@@ -1,0 +1,21 @@
+$schema: ../../schemas/command_spec.schema.json
+name: session-start
+short: Emit a concise, factual kernel status brief at agent session startup
+description: Reads cached kernel health, active priority plans, backlog status counts, and draft-plane count and emits a short factual brief. Fails open (exit 0) if the workspace is uninitialized.
+flags:
+  - name: vendor
+    type: string
+    default: "claude_code"
+    description: "Target agent host vendor format (claude_code, generic)"
+  - name: project-root
+    type: string
+    default: ""
+    description: "Project root directory override"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: Run Claude Code session-start hook
+      command: '%s agent hook session-start --vendor claude_code'
+run_e: runAgentHookSessionStart
+common_flags: true

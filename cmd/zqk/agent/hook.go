@@ -29,6 +29,8 @@ var (
 func NewAgentHookCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookCommandBuilder(), &cobra.Command{})
 	cmd.AddCommand(newPreSubagentHookCmd())
+	cmd.AddCommand(newSessionStartHookCmd())
+	cmd.AddCommand(newPreEditHookCmd())
 	cmd.AddCommand(newContinuationHookCmd())
 	cmd.AddCommand(NewPreCommandHookCmd())
 	return cmd
@@ -95,6 +97,40 @@ func commandIO(cmd *cobra.Command) (io.Reader, io.Writer) {
 		return cmd.InOrStdin(), cmd.OutOrStdout()
 	}
 	return os.Stdin, os.Stdout
+}
+
+func ensureHookVendorAndProjectRootFlags(cmd *cobra.Command, vendor, projectRoot *string, defaultVendor string) {
+	if cmd.Flags().Lookup("vendor") == nil {
+		cmd.Flags().StringVar(vendor, "vendor", defaultVendor, "Target agent host vendor format (claude_code, generic)")
+	}
+	if cmd.Flags().Lookup("project-root") == nil {
+		cmd.Flags().StringVar(projectRoot, "project-root", "", "Project root directory override")
+	}
+}
+
+func resolveHookVendorAndProjectRoot(cmd *cobra.Command, fallbackVendor, fallbackRoot string) (string, string) {
+	v, err := cmd.Flags().GetString("vendor")
+	if err != nil || v == "" {
+		v = fallbackVendor
+	}
+	pr, err := cmd.Flags().GetString("project-root")
+	if err != nil || pr == "" {
+		pr = fallbackRoot
+	}
+	return v, pr
+}
+
+func parseClaudeCodeHookInput(in io.Reader, hookLabel string) (claudeCodeHookInput, bool) {
+	inputBytes, err := safeDrainInput(in)
+	if err != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
+		return claudeCodeHookInput{}, false
+	}
+	var hookIn claudeCodeHookInput
+	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
+		logging.FluentEvent(logging.GetLogger()).Warn(hookLabel + " hook failed to parse input JSON").WithError(err).Log()
+		return claudeCodeHookInput{}, false
+	}
+	return hookIn, true
 }
 
 func runPreSubagentHook(cmd *cobra.Command, proc *cli.Processor, vendor string) error {
@@ -212,14 +248,8 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 		return nil
 	}
 
-	inputBytes, err := safeDrainInput(in)
-	if err != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
-		return nil
-	}
-
-	var hookIn claudeCodeHookInput
-	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("pre-subagent claude_code hook failed to parse input JSON").WithError(err).Log()
+	hookIn, ok := parseClaudeCodeHookInput(in, "pre-subagent claude_code")
+	if !ok {
 		return nil
 	}
 

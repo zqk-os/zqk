@@ -1,0 +1,21 @@
+$schema: ../../schemas/command_spec.schema.json
+name: pre-edit
+short: Guard against direct edits to process CAS files under the project data directory
+description: PreToolUse hook that denies direct file edits targeting the process CAS directory and passes through all other paths silently.
+flags:
+  - name: vendor
+    type: string
+    default: "claude_code"
+    description: "Target agent host vendor format (claude_code, generic)"
+  - name: project-root
+    type: string
+    default: ""
+    description: "Project root directory override"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: Run Claude Code pre-edit hook
+      command: '%s agent hook pre-edit --vendor claude_code'
+run_e: runAgentHookPreEdit
+common_flags: true
