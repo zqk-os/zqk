@@ -3,7 +3,9 @@ package object
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -411,9 +413,7 @@ func findShortestTransitionPath(lifecycle *objects.Lifecycle, start, dest string
 			if visited[nextLower] {
 				continue
 			}
-			nextPath := make([]string, len(cur.path)+1)
-			copy(nextPath, cur.path)
-			nextPath[len(cur.path)] = next
+			nextPath := append(slices.Clone(cur.path), next)
 			if strings.EqualFold(next, dest) {
 				return nextPath
 			}
@@ -460,9 +460,7 @@ func findStepwiseForwardPath(lifecycle *objects.Lifecycle, start, dest string) [
 				continue
 			}
 			if strings.EqualFold(next, dest) {
-				cand := make([]string, len(path)+1)
-				copy(cand, path)
-				cand[len(path)] = next
+				cand := append(slices.Clone(path), next)
 				if len(cand) > len(best) {
 					best = cand
 				}
@@ -513,9 +511,9 @@ func buildCandidateForRequirements(
 	target *loadedLifecycleTarget,
 	fromStatus, destStatus string,
 ) map[string]any {
-	candidateObj := make(map[string]any, len(target.current)+5)
-	for k, v := range target.current {
-		candidateObj[k] = v
+	candidateObj := maps.Clone(target.current)
+	if candidateObj == nil {
+		candidateObj = make(map[string]any)
 	}
 	koi.SetStatus(candidateObj, destStatus)
 	if fromStatus != "" {

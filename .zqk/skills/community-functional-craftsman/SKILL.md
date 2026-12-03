@@ -88,5 +88,9 @@ Produce Go code that reads like clear English prose, eliminates visual noise, ma
   - Encapsulate sync primitives (`sync.RWMutex`, `sync.Mutex`) behind methods; never expose raw locks across package boundaries.
   - Read-heavy caches must use `RWMutex` with scoped read-locks (`RLock()` / `RUnlock()`).
 - **Memoization & Allocation Hygiene**:
-  - Pre-allocate slice capacity when length is known: `make([]T, 0, len(source))`.
+  - Pre-allocate slice capacity when length is known directly: `make([]T, 0, len(source))`.
+  - **NEVER perform binary arithmetic (`+`, `*`, `<<`) inside `make([]T, ...)` or `make(map[K]V, ...)` size/capacity arguments** (e.g., `make([]byte, len(a)+1)` or `make(map[string]any, len(m)+5)`). Runtime arithmetic in allocation bounds risks integer overflow (`CodeQL go/allocation-size-overflow`) and is rejected by `zqk-vet` (`hygiene/alloc_size_overflow`). Instead, prefer:
+    - `bytes.Buffer` for assembling byte frames or concatenated buffers.
+    - `append(slices.Clone(src), elem)` for cloning and appending to slices.
+    - `maps.Clone(src)` (with a `nil` fallback `make(map[K]V)`) for copying maps before inserting extra keys.
   - Cache expensive parsing or compilation (e.g. regex compilation, schema validation models) in `sync.Once` or package-level caches.

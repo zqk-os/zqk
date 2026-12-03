@@ -151,15 +151,17 @@ func (t *DefaultTransport) WriteMessage(writer *bufio.Writer, data []byte, forma
 		// Raw JSON: strip any trailing CR/LF and append a single '\n' so the entire
 		// newline-delimited JSON-RPC frame is written atomically.
 		trimmed := bytes.TrimRight(data, "\r\n")
-		frame = make([]byte, len(trimmed)+1)
-		copy(frame, trimmed)
-		frame[len(trimmed)] = '\n'
+		var buf bytes.Buffer
+		buf.Write(trimmed)
+		buf.WriteByte('\n')
+		frame = buf.Bytes()
 	} else {
 		// Content-Length framed: build header + JSON into a single atomic frame.
 		header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(data))
-		frame = make([]byte, len(header)+len(data))
-		copy(frame, header)
-		copy(frame[len(header):], data)
+		var buf bytes.Buffer
+		buf.WriteString(header)
+		buf.Write(data)
+		frame = buf.Bytes()
 	}
 
 	t.writeMu.Lock()

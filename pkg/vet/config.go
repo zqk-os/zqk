@@ -43,10 +43,12 @@ type HygieneConfig struct {
 	CheckRawGoroutines             bool     `yaml:"check_raw_goroutines"`
 	CheckReferenceIntegrity        bool     `yaml:"check_reference_integrity"`
 	CheckMagicBuffers              bool     `yaml:"check_magic_buffers"`
+	CheckAllocSizeOverflow         bool     `yaml:"check_alloc_size_overflow"`
 	CheckFormatting                bool     `yaml:"check_formatting"`
 	CheckImperativeBlankValidation bool     `yaml:"check_imperative_blank_validation"`
 	FormattingExemptions           []string `yaml:"formatting_exemptions"`
 	GoroutineExemptions            []string `yaml:"goroutine_exemptions"`
+	AllocSizeOverflowExemptions    []string `yaml:"alloc_size_overflow_exemptions"`
 	ForbiddenPathLiterals          []string `yaml:"forbidden_path_literals"`
 	GoScanDirs                     []string `yaml:"go_scan_dirs"`
 	Exemptions                     []string `yaml:"exemptions"`
@@ -120,6 +122,7 @@ func DefaultConfig() *GatesConfig {
 			CheckCLIBuilders:               true,
 			CheckRawGoroutines:             true,
 			CheckReferenceIntegrity:        true,
+			CheckAllocSizeOverflow:         true,
 			CheckFormatting:                true,
 			CheckImperativeBlankValidation: true,
 			FormattingExemptions:           []string{"vendor/*", "*/testdata/*"},
