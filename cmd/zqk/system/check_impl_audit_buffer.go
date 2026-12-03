@@ -671,8 +671,10 @@ func writeAuditEventWithCAS(projectRoot, auditDir, auditID string, auditEvent ma
 	if storage.StreamStorageEnabledForKind(objects.KindAuditEvent) {
 		ctx := pkgctx.NewSystemContext()
 		secCtx := pkgctx.NewSystemSecurityContext()
-		obj := make(map[string]any, len(auditEvent)+2)
-		maps.Copy(obj, auditEvent)
+		obj := maps.Clone(auditEvent)
+		if obj == nil {
+			obj = make(map[string]any)
+		}
 		if obj[objects.FieldKeyID] == nil {
 			obj[objects.FieldKeyID] = auditID
 		}

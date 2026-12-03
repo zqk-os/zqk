@@ -17,7 +17,7 @@ func scrubDaemonInheritEnv(env []string) []string {
 		zqkenv.MCPAccountID().Name(): {},
 		zqkenv.IsParentZqk().Name():  {},
 	}
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env))
 	for _, e := range env {
 		key, _, ok := strings.Cut(e, "=")
 		if ok {

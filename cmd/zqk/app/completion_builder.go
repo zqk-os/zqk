@@ -107,15 +107,13 @@ func (b *CompletionBuilder) Build() *cobra.Command {
 
 	use := "completion [" + strings.Join(validArgs, "|") + "]"
 
-	// Preallocate to avoid append reallocations (header + per-shell lines + footer).
-	longParts := make([]string, 0, 5+len(b.Shells)+2)
-	longParts = append(longParts,
+	longParts := []string{
 		fmt.Sprintf("Generate a shell completion script for %s.", b.CommandName),
 		"",
-		"Supported shells: "+strings.Join(validArgs, ", ")+".",
+		"Supported shells: " + strings.Join(validArgs, ", ") + ".",
 		"",
 		"Installation:",
-	)
+	}
 	for _, s := range b.Shells {
 		longParts = append(longParts, fmt.Sprintf(s.InstallLine, b.CommandName, b.CommandName))
 	}
