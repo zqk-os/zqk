@@ -3,6 +3,7 @@ package community_test
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -313,60 +314,84 @@ func TestRepoResolverIssueManagement_NegativeAdversarialBoundary(t *testing.T) {
 	// 5. Concurrent Ingestion, Resolution, and Convergence Evaluation under high load
 	// POL-CONCURRENCY: Absolutely no naked go func() calls; managed via goroutinelabels.
 	t.Run("ConcurrentExecution_ThreadSafety", func(t *testing.T) {
-		const workerCount = 20
-		const iterations = 50
+		const (
+			workerCount     = 20
+			iterations      = 50
+			evalWorkerCount = 5
+			totalConcurrent = workerCount * iterations
+		)
 
+		var ingestWG sync.WaitGroup
 		var wg sync.WaitGroup
+		var ingestErrs atomic.Int64
+		var resolveErrs atomic.Int64
+
+		// Channel-driven handoff guarantees every ingested issue is concurrently
+		// resolved under race pressure without scheduling-order flakes or sleeps.
+		ingestedCh := make(chan int, totalConcurrent)
 
 		// Seed initial issues
 		for i := 1; i <= workerCount; i++ {
-			_ = session.IngestGitHubIssue(community.GitHubIssue{
+			require.NoError(t, session.IngestGitHubIssue(community.GitHubIssue{
 				IssueNumber: i,
 				Title:       fmt.Sprintf("Initial Issue #%d", i),
 				State:       community.GitHubIssueStateOpen,
 				Labels:      []string{"bug"},
-			})
+			}))
 		}
 
 		// Ingestion workers
 		for w := 0; w < workerCount; w++ {
 			workerID := w
-			wg.Add(1)
+			ingestWG.Add(1)
 			goroutinelabels.NewGoroutine("test_issue_ingest_worker", "concurrently ingests github issues").
 				StartSimple(func() {
-					defer wg.Done()
+					defer ingestWG.Done()
 					for iter := 0; iter < iterations; iter++ {
 						num := 1000 + (workerID * iterations) + iter
-						_ = session.IngestGitHubIssue(community.GitHubIssue{
+						if err := session.IngestGitHubIssue(community.GitHubIssue{
 							IssueNumber: num,
 							Title:       fmt.Sprintf("Concurrent Issue %d-%d", workerID, iter),
 							State:       community.GitHubIssueStateOpen,
 							Labels:      []string{"critical"},
-						})
+						}); err != nil {
+							ingestErrs.Add(1)
+							continue
+						}
+						ingestedCh <- num
 					}
 				})
 		}
 
+		// Close channel once all ingestion workers finish so resolution workers drain cleanly.
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("test_issue_ingest_closer", "closes ingested issue channel after ingestion completes").
+			StartSimple(func() {
+				defer wg.Done()
+				ingestWG.Wait()
+				close(ingestedCh)
+			})
+
 		// Resolution workers
 		for w := 0; w < workerCount; w++ {
-			workerID := w
 			wg.Add(1)
 			goroutinelabels.NewGoroutine("test_issue_resolve_worker", "concurrently resolves github issues").
 				StartSimple(func() {
 					defer wg.Done()
-					for iter := 0; iter < iterations; iter++ {
-						num := 1000 + (workerID * iterations) + iter
-						_ = session.ResolveGitHubIssue(community.GitHubIssueResolution{
+					for num := range ingestedCh {
+						if err := session.ResolveGitHubIssue(community.GitHubIssueResolution{
 							IssueNumber:      num,
 							ResolutionStatus: community.IssueResolutionResolved,
 							TargetCommitHash: "abc123commit",
-						})
+						}); err != nil {
+							resolveErrs.Add(1)
+						}
 					}
 				})
 		}
 
 		// Read & Evaluation workers
-		for w := 0; w < 5; w++ {
+		for w := 0; w < evalWorkerCount; w++ {
 			wg.Add(1)
 			goroutinelabels.NewGoroutine("test_issue_eval_worker", "concurrently reads and evaluates session").
 				StartSimple(func() {
@@ -384,8 +409,10 @@ func TestRepoResolverIssueManagement_NegativeAdversarialBoundary(t *testing.T) {
 		wg.Wait()
 
 		// Post-concurrency sanity check
+		assert.Zero(t, ingestErrs.Load(), "expected zero concurrent ingestion errors")
+		assert.Zero(t, resolveErrs.Load(), "expected zero concurrent resolution errors")
 		summary := session.ExportSessionSummary()
 		assert.NotNil(t, summary)
-		assert.GreaterOrEqual(t, summary["resolved_issues_count"].(int), workerCount)
+		assert.Equal(t, totalConcurrent, summary["resolved_issues_count"].(int))
 	})
 }
