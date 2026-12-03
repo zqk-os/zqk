@@ -200,17 +200,14 @@ func (mp *MessageProcessor) ensureClientQueue(client *ClientConnection, writer *
 		client.Queue.UpdateWriter(writer, format)
 		return
 	}
-	// Prior TCP session marked the queue inactive (or writerLoop died). Replace
+	// Prior session marked the queue inactive (or writerLoop died). Replace
 	// without Stop()-wait under clientsMu — that deadlocks welcome callbacks.
 	if client.Queue != nil {
 		client.Queue.Abandon()
 	}
-	queueConfig := mp.server.getQueueConfig()
-	queue := NewMessageQueue(writer, format, queueConfig)
-	queue.SetMetricsCallback(func(depth, dropped, sent, errors int64) {
-		mp.server.mcpMetrics.RecordQueueMetrics(depth, dropped, sent, errors)
-	})
-	client.Queue = queue
+	// Bind to the single per-writer connection queue so responses, parse errors,
+	// notifications, and broadcasts serialize through one writerLoop on writer.
+	client.Queue = mp.server.queueForWriter(writer, format)
 }
 
 // registerNewClient registers a new client connection. Respects server max_clients limit (0 = unlimited).
@@ -222,16 +219,7 @@ func (mp *MessageProcessor) registerNewClient(clientID string, writer *bufio.Wri
 			Log()
 		return
 	}
-	var queue *MessageQueue
-	if mp.server.multiClient.Load() {
-		queue = mp.server.queueForWriter(writer, format)
-	} else {
-		queueConfig := mp.server.getQueueConfig()
-		queue = NewMessageQueue(writer, format, queueConfig)
-		queue.SetMetricsCallback(func(depth, dropped, sent, errors int64) {
-			mp.server.mcpMetrics.RecordQueueMetrics(depth, dropped, sent, errors)
-		})
-	}
+	queue := mp.server.queueForWriter(writer, format)
 	mp.server.clients[clientID] = &ClientConnection{
 		ID:       clientID,
 		Writer:   writer,
@@ -523,17 +511,22 @@ func (mp *MessageProcessor) buildResponse(req *JSONRPCRequest, result any, err e
 	return resp
 }
 
-// queueForConnectionWriter returns the queue that may serialize writes for this
-// connection. Multi-client TCP uses a per-writer queue (not shared clientID state).
+// queueForConnectionWriter returns the queue that serializes writes for this
+// connection. Both stdio (pre-registered in ServeLoop before first read) and
+// multi-client TCP use the per-writer queue so responses never race with each other
+// or with notifications.
 func (mp *MessageProcessor) queueForConnectionWriter(writer *bufio.Writer, format *MessageFormat) *MessageQueue {
 	if mp == nil || mp.server == nil || writer == nil {
 		return nil
 	}
+	if format == nil {
+		format = &MessageFormat{IsRawJSON: true}
+	}
 	if mp.server.multiClient.Load() {
-		if format == nil {
-			format = &MessageFormat{IsRawJSON: true}
-		}
 		return mp.server.queueForWriter(writer, format)
+	}
+	if q := mp.server.getWriterQueue(writer); q != nil {
+		return q
 	}
 	var currentClientID string
 	_ = concurrency.RunInRLockWithLogger(

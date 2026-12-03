@@ -68,6 +68,9 @@ func (s *Server) queueForWriter(writer *bufio.Writer, format *MessageFormat) *Me
 	if s == nil || writer == nil {
 		return nil
 	}
+	if format == nil {
+		format = &MessageFormat{IsRawJSON: true}
+	}
 	s.writerQueuesMu.Lock()
 	defer s.writerQueuesMu.Unlock()
 	if s.writerQueues == nil {
@@ -87,6 +90,39 @@ func (s *Server) queueForWriter(writer *bufio.Writer, format *MessageFormat) *Me
 	})
 	s.writerQueues[writer] = q
 	return q
+}
+
+// getWriterQueue returns the active MessageQueue registered for writer, if any.
+func (s *Server) getWriterQueue(writer *bufio.Writer) *MessageQueue {
+	if s == nil || writer == nil {
+		return nil
+	}
+	s.writerQueuesMu.Lock()
+	defer s.writerQueuesMu.Unlock()
+	if q, ok := s.writerQueues[writer]; ok && q != nil && q.IsActive() {
+		return q
+	}
+	return nil
+}
+
+// stopConnectionWriter stops and drains the dedicated writer queue for a connection
+// so all queued responses are atomically flushed before ServeLoop exits.
+func (s *Server) stopConnectionWriter(writer *bufio.Writer) {
+	if s == nil || writer == nil {
+		return
+	}
+	var q *MessageQueue
+	s.writerQueuesMu.Lock()
+	if existing, ok := s.writerQueues[writer]; ok {
+		q = existing
+		delete(s.writerQueues, writer)
+	}
+	s.writerQueuesMu.Unlock()
+	if q != nil {
+		q.Stop()
+		return
+	}
+	_ = writer.Flush()
 }
 
 // forgetWriterSubscription drops a subscription ID from writer tracking after

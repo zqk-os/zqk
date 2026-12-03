@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ type DefaultTransport struct {
 	decMu     sync.Mutex
 	dec       *json.Decoder
 	decReader *bufio.Reader // decoder is bound to this reader; never reuse across readers
+	writeMu   sync.Mutex    // serializes atomic frame write + flush on shared writers
 }
 
 // NewDefaultTransport creates a new default transport
@@ -132,27 +134,39 @@ func (t *DefaultTransport) ReadMessage(reader *bufio.Reader) ([]byte, *MessageFo
 	return msg, &MessageFormat{IsRawJSON: false}, nil
 }
 
-// WriteMessage writes a message using the specified format
-// Handles partial writes by retrying until all data is written
+// WriteMessage writes a message using the specified format.
+// Writes the complete frame (payload + delimiter or header + payload) and flushes
+// atomically under writeMu so concurrent callers can never interleave bytes or
+// emit two JSON-RPC values on the same line.
 func (t *DefaultTransport) WriteMessage(writer *bufio.Writer, data []byte, format *MessageFormat) error {
+	if writer == nil {
+		return errfmt.Errorf("nil writer")
+	}
+	if format == nil {
+		format = &MessageFormat{IsRawJSON: true}
+	}
+
+	var frame []byte
 	if format.IsRawJSON {
-		// Raw JSON: write JSON + newline
-		// Handle partial writes
-		if err := writeAll(writer, data); err != nil {
-			return err
-		}
-		if err := writeAllString(writer, "\n"); err != nil {
-			return err
-		}
+		// Raw JSON: strip any trailing CR/LF and append a single '\n' so the entire
+		// newline-delimited JSON-RPC frame is written atomically.
+		trimmed := bytes.TrimRight(data, "\r\n")
+		frame = make([]byte, len(trimmed)+1)
+		copy(frame, trimmed)
+		frame[len(trimmed)] = '\n'
 	} else {
-		// Content-Length framed: write headers + JSON
+		// Content-Length framed: build header + JSON into a single atomic frame.
 		header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(data))
-		if err := writeAllString(writer, header); err != nil {
-			return err
-		}
-		if err := writeAll(writer, data); err != nil {
-			return err
-		}
+		frame = make([]byte, len(header)+len(data))
+		copy(frame, header)
+		copy(frame[len(header):], data)
+	}
+
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+
+	if err := writeAll(writer, frame); err != nil {
+		return err
 	}
 	return writer.Flush()
 }
@@ -161,18 +175,6 @@ func writeAll(writer *bufio.Writer, data []byte) error {
 	written := 0
 	for written < len(data) {
 		n, err := writer.Write(data[written:])
-		if err != nil {
-			return errfmt.Newf("short write: wrote %d of %d bytes", written, len(data)).Wrap(err)
-		}
-		written += n
-	}
-	return nil
-}
-
-func writeAllString(writer *bufio.Writer, data string) error {
-	written := 0
-	for written < len(data) {
-		n, err := writer.WriteString(data[written:])
 		if err != nil {
 			return errfmt.Newf("short write: wrote %d of %d bytes", written, len(data)).Wrap(err)
 		}
