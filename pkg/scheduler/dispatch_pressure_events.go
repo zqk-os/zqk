@@ -107,12 +107,7 @@ func (s *Scheduler) enrichDispatchPressureTriggeredPoolSnapshot(job *ScheduledJo
 	if s == nil || job == nil || rec == nil {
 		return
 	}
-	pool := s.triggeredPool
-	route := "default"
-	if priorityDispatchJob(job) && s.triggeredPriorityPool != nil {
-		pool = s.triggeredPriorityPool
-		route = "priority"
-	}
+	pool, route := s.getTriggeredPoolForJob(job)
 	if pool == nil {
 		return
 	}

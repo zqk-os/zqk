@@ -216,6 +216,53 @@ type triggeredJobWork struct {
 	nonBlocking bool               // when true, use SubmitNonBlocking so trigger-queue loop does not block
 }
 
+// setTriggeredPools installs the general and priority triggered-job pools unless shutdown
+// has already closed them via takeTriggeredPools. Returns false when shutdown won the race.
+func (s *Scheduler) setTriggeredPools(general, priority *goroutinelabels.Pool) bool {
+	s.triggeredPoolsMu.Lock()
+	defer s.triggeredPoolsMu.Unlock()
+	if s.triggeredPoolsClosed {
+		return false
+	}
+	s.triggeredPool = general
+	s.triggeredPriorityPool = priority
+	return true
+}
+
+// takeTriggeredPools marks triggered pools closed and atomically detaches both pool pointers
+// so callers can stop them outside the lock while preventing concurrent Start/bootstrap races.
+func (s *Scheduler) takeTriggeredPools() (general, priority *goroutinelabels.Pool) {
+	s.triggeredPoolsMu.Lock()
+	defer s.triggeredPoolsMu.Unlock()
+	s.triggeredPoolsClosed = true
+	general = s.triggeredPool
+	priority = s.triggeredPriorityPool
+	s.triggeredPool = nil
+	s.triggeredPriorityPool = nil
+	return general, priority
+}
+
+// hasTriggeredPool reports whether the general triggered pool is currently installed.
+func (s *Scheduler) hasTriggeredPool() bool {
+	s.triggeredPoolsMu.RLock()
+	defer s.triggeredPoolsMu.RUnlock()
+	return s.triggeredPool != nil
+}
+
+// getTriggeredPoolForJob resolves the active triggered pool and route name ("default" or "priority")
+// under triggeredPoolsMu.
+func (s *Scheduler) getTriggeredPoolForJob(job *ScheduledJob) (*goroutinelabels.Pool, string) {
+	s.triggeredPoolsMu.RLock()
+	defer s.triggeredPoolsMu.RUnlock()
+	pool := s.triggeredPool
+	route := "default"
+	if priorityDispatchJob(job) && s.triggeredPriorityPool != nil {
+		pool = s.triggeredPriorityPool
+		route = "priority"
+	}
+	return pool, route
+}
+
 // submitTriggeredJob enqueues work to the bounded pool. Critical jobs go to the priority pool so they run first.
 // When work.nonBlocking is true, uses SubmitNonBlocking and returns ErrPoolFull when the pool is full.
 // Returns an error if neither pool is started or submit fails.
@@ -223,10 +270,7 @@ func (s *Scheduler) submitTriggeredJob(work triggeredJobWork) error {
 	if work.job != nil {
 		work.job = work.job.cloneSnapshot()
 	}
-	pool := s.triggeredPool
-	if priorityDispatchJob(work.job) && s.triggeredPriorityPool != nil {
-		pool = s.triggeredPriorityPool
-	}
+	pool, _ := s.getTriggeredPoolForJob(work.job)
 	if pool == nil {
 		return errfmt.Errorf("scheduler triggered pool not started")
 	}
@@ -752,15 +796,19 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		}
 	})
 	pool := budget.NewPool("scheduler_triggered_job_worker", "executing event/lifecycle/immediate-triggered jobs", triggeredPoolSize, triggeredQueueSize)
-	s.triggeredPool = pool
 	pool.Start(ctx)
 
 	// Priority pool for critical jobs (timer maintenance, aggregation, retention, cache_prewarm). Same budget; separate workers so testing load on the main pool cannot starve scheduled maintenance.
 	const triggeredPriorityPoolSize = 8
 	const triggeredPriorityQueueSize = 96
 	priorityPool := budget.NewPool("scheduler_triggered_priority", "executing critical maintenance/aggregation/retention jobs", triggeredPriorityPoolSize, triggeredPriorityQueueSize)
-	s.triggeredPriorityPool = priorityPool
 	priorityPool.Start(ctx)
+
+	if !s.setTriggeredPools(pool, priorityPool) {
+		priorityPool.Stop()
+		pool.Stop()
+		return nil
+	}
 
 	// Clean up stale scheduler lock files on startup (older than 5 minutes)
 	if s.projectRoot != emptyValue {
