@@ -49,20 +49,32 @@ func isIDEStdioAdapterConfig(ideName, configPath string) bool {
 	return ide.IsIDEStdioAdapterConfig(ideName, configPath)
 }
 
-// AutoInstall registers the ZQK MCP server with supported IDEs and Agents.
+// AutoInstall registers the ZQK MCP server with supported IDEs and Agents (project and global configs).
 func AutoInstall(projectRoot string, logger logging.Logger) error {
+	return autoInstallScoped(projectRoot, true, logger)
+}
+
+// AutoInstallProjectOnly registers the ZQK MCP server only in project-scoped workspace
+// configuration files inside projectRoot, never modifying user-global host configs.
+func AutoInstallProjectOnly(projectRoot string, logger logging.Logger) error {
+	return autoInstallScoped(projectRoot, false, logger)
+}
+
+func autoInstallScoped(projectRoot string, includeGlobal bool, logger logging.Logger) error {
 	execPath, err := fileutil.Executable()
 	if err != nil {
 		return fmt.Errorf("failed to get executable path: %w", err)
 	}
 
-	homeDir, err := fileutil.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("failed to get user home directory: %w", err)
-	}
-
-	if zqkenv.IsInTest() || zqkenv.TestRoot().Get() != "" {
-		homeDir = ""
+	homeDir := ""
+	if includeGlobal {
+		homeDir, err = fileutil.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf("failed to get user home directory: %w", err)
+		}
+		if zqkenv.IsInTest() || zqkenv.TestRoot().Get() != "" {
+			homeDir = ""
+		}
 	}
 
 	configs := findMCPConfigs(homeDir, projectRoot)
@@ -244,6 +256,10 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 		if projectRoot != "" {
 			entry.EnvFile = filepath.Join(projectRoot, paths.ProjectDataDir, paths.MCPDir, "cursor-stdio.env")
 		}
+	} else if filepath.Base(configPath) == ".mcp.json" || strings.Contains(ideName, "Claude Code") {
+		// Claude Code project .mcp.json expects type: "stdio" and does not use cwd.
+		entry.Type = mcpTransportStdio
+		entry.Cwd = ""
 	}
 	return serverName, entry
 }

@@ -316,13 +316,47 @@ func TestAutoInstall_AllHosts(t *testing.T) {
 	// Verify workspace configurations were generated across all supported hosts
 	ideConfig := filepath.Join(tmpDir, ".ide", "mcp.json")
 	cursorConfig := filepath.Join(tmpDir, ".cursor", "mcp.json")
-	claudeConfig := filepath.Join(tmpDir, ".claude.json")
+	claudeConfig := filepath.Join(tmpDir, ".mcp.json")
 	windsurfConfig := filepath.Join(tmpDir, ".codeium", "windsurf", "mcp_config.json")
 	clineConfig := filepath.Join(tmpDir, ".cline", "mcp_settings.json")
 
 	assert.True(t, fileutil.Exists(ideConfig), ".ide/mcp.json should exist")
 	assert.True(t, fileutil.Exists(cursorConfig), ".cursor/mcp.json should exist")
-	assert.True(t, fileutil.Exists(claudeConfig), ".claude.json should exist")
+	assert.True(t, fileutil.Exists(claudeConfig), ".mcp.json should exist")
+	assert.False(t, fileutil.Exists(filepath.Join(tmpDir, ".claude.json")), ".claude.json must not be created at project root")
 	assert.True(t, fileutil.Exists(windsurfConfig), ".codeium/windsurf/mcp_config.json should exist")
 	assert.True(t, fileutil.Exists(clineConfig), ".cline/mcp_settings.json should exist")
+}
+
+func TestAutoInstallProjectOnly_ClaudeCodeMCPJSON(t *testing.T) {
+	fakeHome := t.TempDir()
+	globalClaude := filepath.Join(fakeHome, ".claude.json")
+	origGlobal := []byte(`{"mcpServers":{"existing":{"command":"keep"}}}`)
+	require.NoError(t, fileutil.WriteStandardFile(globalClaude, origGlobal))
+	t.Setenv("HOME", fakeHome)
+
+	projectDir := t.TempDir()
+	logger := logging.GetLoggerFromProfile("")
+
+	require.NoError(t, mcp.AutoInstallProjectOnly(projectDir, logger))
+
+	// Global ~/.claude.json must be completely untouched (#1304)
+	afterGlobal, err := fileutil.ReadFile(globalClaude)
+	require.NoError(t, err)
+	assert.Equal(t, string(origGlobal), string(afterGlobal), "AutoInstallProjectOnly must not modify user-global ~/.claude.json")
+
+	// Project .mcp.json must exist with type: "stdio" and no cwd (#1305)
+	mcpJSONPath := filepath.Join(projectDir, ".mcp.json")
+	require.True(t, fileutil.Exists(mcpJSONPath), "project .mcp.json should be written")
+	raw, err := fileutil.ReadFile(mcpJSONPath)
+	require.NoError(t, err)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal(raw, &parsed))
+	servers, ok := parsed["mcpServers"].(map[string]any)
+	require.True(t, ok, "mcpServers object expected")
+	zqkEntry, ok := servers["zqk"].(map[string]any)
+	require.True(t, ok, "zqk server entry expected in .mcp.json")
+	assert.Equal(t, "stdio", zqkEntry["type"], "Claude Code .mcp.json must declare type=stdio")
+	_, hasCwd := zqkEntry["cwd"]
+	assert.False(t, hasCwd, "Claude Code .mcp.json must not emit unused cwd key")
 }

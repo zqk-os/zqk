@@ -238,7 +238,7 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	}
 
 	progress.Step(5, 7, "Configuring MCP server and IDE integrations...")
-	if err := mcp.AutoInstall(projectRoot, logger); err != nil {
+	if err := mcp.AutoInstallProjectOnly(projectRoot, logger); err != nil {
 		logging.Fluent(logger).Warn("Failed to auto-install MCP server configuration").
 			WithError(err).
 			Log()
