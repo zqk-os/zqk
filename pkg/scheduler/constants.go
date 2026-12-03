@@ -40,6 +40,8 @@ const (
 	JobTypeAutofixBatchCleanup        = "autofix_batch_cleanup"
 	JobTypeCleanup                    = "cleanup"
 	JobTypeCapOrchestrator            = "cap_orchestrator"
+	// JobTypeCapHeartbeat is the scheduler-owned CAP heartbeat wake job for the seated primary orchestrator.
+	JobTypeCapHeartbeat = "cap_heartbeat"
 	// JobTypeEmergencyManager is the out-of-band CAP health / recovery monitor ().
 	JobTypeEmergencyManager = "emergency_manager"
 	// JobTypeConvergenceSessionTick applies test-bundle health → convergence_session updates (same payload as scheduler convergence measure --session-id).
@@ -57,6 +59,16 @@ const CVSPipelineTickJobID = "SCH-cvs-pipeline-tick"
 
 // CVSDatacellTickJobID is the fixed scheduler_job id for convergence_session_tick targeting the data-cell program CVS (PRI CLI alpha lane).
 const CVSDatacellTickJobID = "SCH-cvs-datacell-tick"
+
+// CapHeartbeatJobID is the fixed scheduler_job id for the cap_heartbeat job.
+// Intentionally NOT in jobs_paused_schedule_exempt_job_ids so it honors jobs_paused.
+const CapHeartbeatJobID = "SCH-cap-heartbeat"
+
+// CAP heartbeat job environment keys.
+const (
+	EnvKeyCAPHeartbeatIdleSeconds = "CAP_HEARTBEAT_IDLE_SECONDS"
+	EnvKeyCAPHeartbeatSkipWindows = "CAP_HEARTBEAT_SKIP_WINDOWS" //nolint:gosec
+)
 
 // Convergence orchestrate subprocess constants.
 const (

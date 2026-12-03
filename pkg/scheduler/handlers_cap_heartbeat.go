@@ -1,0 +1,541 @@
+// Copyright (c) 2026 ZQK Authors.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package scheduler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/community"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/primaryorch"
+	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
+)
+
+// CAP heartbeat outcome constants recorded in .zqk/state/cap_heartbeat_last.json.
+const (
+	CAPHeartbeatOutcomeDispatched             = "dispatched"
+	CAPHeartbeatOutcomeSkippedGateOff         = "skipped_gate_off"
+	CAPHeartbeatOutcomeSkippedOperatorEngaged = "skipped_operator_engaged"
+	CAPHeartbeatOutcomeSkippedPaused          = "skipped_paused"
+	CAPHeartbeatOutcomeSkippedWindow          = "skipped_window"
+	CAPHeartbeatOutcomeSkippedBusy            = "skipped_busy"
+	CAPHeartbeatOutcomeError                  = "error"
+)
+
+const (
+	defaultCAPHeartbeatIdleThreshold   = 120 * time.Second
+	capHeartbeatStateDirName           = "state"
+	capHeartbeatContinuationBudgetFile = "continuation_budget.json"
+	capHeartbeatMetadataSkipWindowsKey = "skip_windows"
+	capHeartbeatDefaultNextStep        = "run zqk workflow whats-next"
+
+	capHeartbeatLogEventDispatched = "cap_heartbeat_dispatched"
+	capHeartbeatLogEventSkipped    = "cap_heartbeat_skipped"
+	capHeartbeatLogEventError      = "cap_heartbeat_error"
+)
+
+// CapHeartbeatWakeFunc dispatches a CAP heartbeat wake using an explicit binding.
+type CapHeartbeatWakeFunc func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error)
+
+// CAPHeartbeatEvidence is the structured audit snapshot persisted atomically to
+// .zqk/state/cap_heartbeat_last.json after every cap_heartbeat execution.
+type CAPHeartbeatEvidence struct {
+	Timestamp    string `json:"timestamp"`
+	JobID        string `json:"job_id,omitempty"`
+	Outcome      string `json:"outcome"`
+	Reason       string `json:"reason,omitempty"`
+	Vendor       string `json:"vendor,omitempty"`
+	AgentID      string `json:"agent_id,omitempty"`
+	DispatchMode string `json:"dispatch_mode,omitempty"`
+	DeliveredTo  string `json:"delivered_to,omitempty"`
+	PlanID       string `json:"plan_id,omitempty"`
+	NextStep     string `json:"next_step,omitempty"`
+}
+
+type capHeartbeatContinuationBudget struct {
+	LastTimestamp string `json:"last_timestamp"`
+}
+
+// CapHeartbeatHandler executes scheduler-owned CAP heartbeat ticks for the seated
+// primary orchestrator. It enforces jobs_paused, skip windows, kernel CAP gate
+// state, and seat idleness before dispatching via the abstract primaryorch.Adapter.
+type CapHeartbeatHandler struct {
+	storage       storagepkg.ObjectStorageProvider
+	projectRoot   string
+	logger        logging.Logger
+	now           func() time.Time
+	wakeFn        CapHeartbeatWakeFunc
+	idleThreshold time.Duration
+}
+
+// NewCapHeartbeatHandler creates a CapHeartbeatHandler with safe defaults.
+func NewCapHeartbeatHandler(storage storagepkg.ObjectStorageProvider, projectRoot string, logger logging.Logger) *CapHeartbeatHandler {
+	if logger == nil {
+		logger = logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	}
+	return &CapHeartbeatHandler{
+		storage:       storage,
+		projectRoot:   projectRoot,
+		logger:        logger,
+		now:           func() time.Time { return time.Now().UTC() },
+		wakeFn:        defaultCapHeartbeatWake,
+		idleThreshold: resolveCAPHeartbeatIdleThreshold(defaultCAPHeartbeatIdleThreshold, nil),
+	}
+}
+
+// Execute runs one CAP heartbeat evaluation and optional wake dispatch.
+func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) error {
+	if h == nil || strings.TrimSpace(h.projectRoot) == emptyValue {
+		return errfmt.Errorf("cap_heartbeat: project root required")
+	}
+
+	nowFn := h.now
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	now := nowFn().UTC()
+
+	jobID := CapHeartbeatJobID
+	if job != nil && strings.TrimSpace(job.ID) != emptyValue {
+		jobID = strings.TrimSpace(job.ID)
+	}
+
+	// 1. Defense-in-depth jobs_paused check.
+	if cfg, err := LoadSchedulerConfig(h.projectRoot); err == nil && cfg != nil && cfg.JobsPaused {
+		ev := CAPHeartbeatEvidence{
+			Timestamp: now.Format(time.RFC3339),
+			JobID:     jobID,
+			Outcome:   CAPHeartbeatOutcomeSkippedPaused,
+			Reason:    "scheduler jobs_paused is enabled",
+		}
+		h.recordAndLog(ev, nil)
+		return nil
+	}
+
+	// 2. Skip window check (UTC HH:MM-HH:MM, comma-separated, supports midnight wrap-around).
+	if matchedWindow, inWindow := matchCAPHeartbeatSkipWindow(now, resolveCAPHeartbeatSkipWindowsRaw(job)); inWindow {
+		ev := CAPHeartbeatEvidence{
+			Timestamp: now.Format(time.RFC3339),
+			JobID:     jobID,
+			Outcome:   CAPHeartbeatOutcomeSkippedWindow,
+			Reason:    fmt.Sprintf("current UTC time %02d:%02d is within skip window %s", now.Hour(), now.Minute(), matchedWindow),
+		}
+		h.recordAndLog(ev, nil)
+		return nil
+	}
+
+	// 3. Load CAPGateState via community.CAPGovernor.
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: h.projectRoot,
+	})
+	if err != nil {
+		ev := CAPHeartbeatEvidence{
+			Timestamp: now.Format(time.RFC3339),
+			JobID:     jobID,
+			Outcome:   CAPHeartbeatOutcomeError,
+			Reason:    err.Error(),
+		}
+		h.recordAndLog(ev, err)
+		return err
+	}
+
+	gate, present, err := gov.LoadGateState()
+	if err != nil {
+		ev := CAPHeartbeatEvidence{
+			Timestamp: now.Format(time.RFC3339),
+			JobID:     jobID,
+			Outcome:   CAPHeartbeatOutcomeError,
+			Reason:    err.Error(),
+		}
+		h.recordAndLog(ev, err)
+		return err
+	}
+
+	binding, err := resolveCAPHeartbeatBinding(h.projectRoot, gate)
+	if err != nil {
+		ev := CAPHeartbeatEvidence{
+			Timestamp: now.Format(time.RFC3339),
+			JobID:     jobID,
+			Outcome:   CAPHeartbeatOutcomeError,
+			Reason:    err.Error(),
+		}
+		h.recordAndLog(ev, err)
+		return err
+	}
+
+	if !present || !gate.Enabled {
+		reason := "cap gate is disabled"
+		if !present {
+			reason = "cap gate state not present"
+		}
+		ev := CAPHeartbeatEvidence{
+			Timestamp:    now.Format(time.RFC3339),
+			JobID:        jobID,
+			Outcome:      CAPHeartbeatOutcomeSkippedGateOff,
+			Reason:       reason,
+			Vendor:       binding.Adapter,
+			AgentID:      binding.AgentID,
+			DispatchMode: binding.DispatchMode,
+		}
+		h.recordAndLog(ev, nil)
+		return nil
+	}
+
+	if gate.OperatorEngaged {
+		ev := CAPHeartbeatEvidence{
+			Timestamp:    now.Format(time.RFC3339),
+			JobID:        jobID,
+			Outcome:      CAPHeartbeatOutcomeSkippedOperatorEngaged,
+			Reason:       "operator engaged; yielding heartbeat",
+			Vendor:       binding.Adapter,
+			AgentID:      binding.AgentID,
+			DispatchMode: binding.DispatchMode,
+		}
+		h.recordAndLog(ev, nil)
+		return nil
+	}
+
+	// 4. Seat idleness check via .zqk/state/continuation_budget.json.
+	threshold := resolveCAPHeartbeatIdleThreshold(h.idleThreshold, job)
+	if busy, elapsed := h.isSeatRecentlyActive(now, threshold); busy {
+		ev := CAPHeartbeatEvidence{
+			Timestamp:    now.Format(time.RFC3339),
+			JobID:        jobID,
+			Outcome:      CAPHeartbeatOutcomeSkippedBusy,
+			Reason:       fmt.Sprintf("recent continuation %s ago (< idle threshold %s)", elapsed.Round(time.Second), threshold),
+			Vendor:       binding.Adapter,
+			AgentID:      binding.AgentID,
+			DispatchMode: binding.DispatchMode,
+		}
+		h.recordAndLog(ev, nil)
+		return nil
+	}
+
+	// 5. Compute next step summary (best-effort; never fails if storage is nil).
+	planID, nextStep := h.computeNextStep(ctx, gov)
+
+	// 6. Dispatch wake through the resolved primaryorch.Binding adapter.
+	req := primaryorch.WakeRequest{
+		TaskID:  jobID,
+		Persona: binding.AgentID,
+		PlanID:  planID,
+		Message: buildCAPHeartbeatWakeMessage(planID, nextStep),
+	}
+
+	wakeFn := h.wakeFn
+	if wakeFn == nil {
+		wakeFn = defaultCapHeartbeatWake
+	}
+
+	res, err := wakeFn(ctx, h.projectRoot, binding, req)
+	if err != nil {
+		ev := CAPHeartbeatEvidence{
+			Timestamp:    now.Format(time.RFC3339),
+			JobID:        jobID,
+			Outcome:      CAPHeartbeatOutcomeError,
+			Reason:       err.Error(),
+			Vendor:       binding.Adapter,
+			AgentID:      binding.AgentID,
+			DispatchMode: binding.DispatchMode,
+			PlanID:       planID,
+			NextStep:     nextStep,
+		}
+		h.recordAndLog(ev, err)
+		return err
+	}
+
+	// 7. Record dispatched evidence and log.
+	ev := CAPHeartbeatEvidence{
+		Timestamp:    now.Format(time.RFC3339),
+		JobID:        jobID,
+		Outcome:      CAPHeartbeatOutcomeDispatched,
+		Vendor:       binding.Adapter,
+		AgentID:      binding.AgentID,
+		DispatchMode: binding.DispatchMode,
+		DeliveredTo:  res.DeliveredTo,
+		PlanID:       planID,
+		NextStep:     nextStep,
+	}
+	h.recordAndLog(ev, nil)
+	return nil
+}
+
+func resolveCAPHeartbeatBinding(projectRoot string, gate community.CAPGateState) (primaryorch.Binding, error) {
+	binding, err := primaryorch.LoadBinding(projectRoot)
+	if err != nil {
+		return primaryorch.Binding{}, err
+	}
+	if v := strings.TrimSpace(gate.Vendor); v != emptyValue {
+		binding.Adapter = v
+	}
+	if id := strings.TrimSpace(gate.AgentID); id != emptyValue {
+		binding.AgentID = id
+	}
+	if sid := strings.TrimSpace(gate.SessionID); sid != emptyValue {
+		binding.SessionID = sid
+	}
+	if dm := strings.TrimSpace(gate.DispatchMode); dm != emptyValue {
+		binding.DispatchMode = dm
+	}
+	return binding, nil
+}
+
+func defaultCapHeartbeatWake(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+	ad, err := primaryorch.ResolveAdapter(b)
+	if err != nil {
+		return primaryorch.WakeResult{}, err
+	}
+	if strings.TrimSpace(req.Message) == emptyValue {
+		req.Message = primaryorch.ComposeWakeMessage(req)
+	}
+	return ad.Wake(ctx, projectRoot, b, req)
+}
+
+func (h *CapHeartbeatHandler) isSeatRecentlyActive(now time.Time, threshold time.Duration) (bool, time.Duration) {
+	if threshold <= 0 {
+		return false, 0
+	}
+	budgetPath := filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatContinuationBudgetFile)
+	data, err := fileutil.ReadFile(budgetPath)
+	if err != nil {
+		return false, 0
+	}
+	var budget capHeartbeatContinuationBudget
+	if err := json.Unmarshal(data, &budget); err != nil {
+		return false, 0
+	}
+	tsRaw := strings.TrimSpace(budget.LastTimestamp)
+	if tsRaw == emptyValue {
+		return false, 0
+	}
+	lastTS, err := time.Parse(time.RFC3339, tsRaw)
+	if err != nil {
+		return false, 0
+	}
+	elapsed := now.Sub(lastTS.UTC())
+	if elapsed >= 0 && elapsed < threshold {
+		return true, elapsed
+	}
+	return false, elapsed
+}
+
+func (h *CapHeartbeatHandler) computeNextStep(ctx context.Context, gov *community.CAPGovernor) (planID, nextStep string) {
+	var planTitle string
+	if gov != nil {
+		if status, err := gov.Inspect(ctx, pkgctx.NewSystemSecurityContext(), h.storage); err == nil && status != nil {
+			planID = strings.TrimSpace(status.ActivePlanID)
+			planTitle = strings.TrimSpace(status.ActivePlanTitle)
+		}
+	}
+
+	amb := whatsnext.LoadKernelAmbience(h.projectRoot)
+	fill := whatsnext.CompileFillItem(&amb)
+
+	switch {
+	case planID != emptyValue && fill != nil && strings.TrimSpace(fill.CommandHint) != emptyValue:
+		nextStep = fmt.Sprintf("continue plan %s (fill: %s)", planID, strings.TrimSpace(fill.CommandHint))
+	case planID != emptyValue && planTitle != emptyValue:
+		nextStep = fmt.Sprintf("continue plan %s (%s)", planID, planTitle)
+	case planID != emptyValue:
+		nextStep = fmt.Sprintf("continue active plan %s", planID)
+	case fill != nil && strings.TrimSpace(fill.CommandHint) != emptyValue:
+		if strings.TrimSpace(fill.Reason) != emptyValue {
+			nextStep = fmt.Sprintf("%s: %s", strings.TrimSpace(fill.Reason), strings.TrimSpace(fill.CommandHint))
+		} else {
+			nextStep = strings.TrimSpace(fill.CommandHint)
+		}
+	default:
+		nextStep = capHeartbeatDefaultNextStep
+	}
+	return planID, nextStep
+}
+
+func buildCAPHeartbeatWakeMessage(planID, nextStep string) string {
+	var parts []string
+	parts = append(parts, "CAP heartbeat wake:")
+	if strings.TrimSpace(planID) != emptyValue {
+		parts = append(parts, "plan="+strings.TrimSpace(planID))
+	}
+	if strings.TrimSpace(nextStep) != emptyValue {
+		parts = append(parts, "next="+strings.TrimSpace(nextStep))
+	}
+	return strings.Join(parts, " ")
+}
+
+func (h *CapHeartbeatHandler) evidencePath() string {
+	return filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, community.CAPHeartbeatLastFileName)
+}
+
+func (h *CapHeartbeatHandler) persistEvidence(ev CAPHeartbeatEvidence) error {
+	data, err := json.MarshalIndent(ev, "", "  ")
+	if err != nil {
+		return errfmt.Newf("cap_heartbeat: marshal evidence").Wrap(err)
+	}
+	data = append(data, '\n')
+	return fileutil.WriteDurableStandardFile(h.evidencePath(), data)
+}
+
+func (h *CapHeartbeatHandler) recordAndLog(ev CAPHeartbeatEvidence, wakeErr error) {
+	if err := h.persistEvidence(ev); err != nil && h.logger != nil {
+		h.logger.Warn("cap_heartbeat_evidence_persist_failed",
+			logging.String("path", h.evidencePath()),
+			logging.ErrorTextField(err.Error()),
+		)
+	}
+	if h.logger == nil {
+		return
+	}
+	fields := []logging.Field{
+		logging.String("job_id", ev.JobID),
+		logging.String("outcome", ev.Outcome),
+	}
+	if ev.Reason != emptyValue {
+		fields = append(fields, logging.String("reason", ev.Reason))
+	}
+	if ev.Vendor != emptyValue {
+		fields = append(fields, logging.String("vendor", ev.Vendor))
+	}
+	if ev.AgentID != emptyValue {
+		fields = append(fields, logging.String("agent_id", ev.AgentID))
+	}
+	if ev.DispatchMode != emptyValue {
+		fields = append(fields, logging.String("dispatch_mode", ev.DispatchMode))
+	}
+	if ev.DeliveredTo != emptyValue {
+		fields = append(fields, logging.String("delivered_to", ev.DeliveredTo))
+	}
+	if ev.PlanID != emptyValue {
+		fields = append(fields, logging.PlanIDField(ev.PlanID))
+	}
+
+	switch ev.Outcome {
+	case CAPHeartbeatOutcomeDispatched:
+		h.logger.Info(capHeartbeatLogEventDispatched, fields...)
+	case CAPHeartbeatOutcomeError:
+		h.logger.Error(capHeartbeatLogEventError, wakeErr, fields...)
+	default:
+		h.logger.Info(capHeartbeatLogEventSkipped, fields...)
+	}
+}
+
+func resolveCAPHeartbeatIdleThreshold(base time.Duration, job *ScheduledJob) time.Duration {
+	if base <= 0 {
+		base = defaultCAPHeartbeatIdleThreshold
+	}
+	if job != nil && job.EnvironmentVariables != nil {
+		if raw, ok := job.EnvironmentVariables[EnvKeyCAPHeartbeatIdleSeconds]; ok {
+			if d, valid := parsePositiveSeconds(raw); valid {
+				return d
+			}
+		}
+	}
+	if raw := os.Getenv(EnvKeyCAPHeartbeatIdleSeconds); strings.TrimSpace(raw) != emptyValue {
+		if d, valid := parsePositiveSeconds(raw); valid {
+			return d
+		}
+	}
+	return base
+}
+
+func parsePositiveSeconds(raw string) (time.Duration, bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return time.Duration(n) * time.Second, true
+}
+
+func resolveCAPHeartbeatSkipWindowsRaw(job *ScheduledJob) string {
+	if job == nil {
+		return emptyValue
+	}
+	if job.EnvironmentVariables != nil {
+		if raw := strings.TrimSpace(job.EnvironmentVariables[EnvKeyCAPHeartbeatSkipWindows]); raw != emptyValue {
+			return raw
+		}
+	}
+	if job.Metadata != nil {
+		if raw, ok := job.Metadata[capHeartbeatMetadataSkipWindowsKey].(string); ok {
+			return strings.TrimSpace(raw)
+		}
+	}
+	return emptyValue
+}
+
+func matchCAPHeartbeatSkipWindow(nowUTC time.Time, raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == emptyValue {
+		return emptyValue, false
+	}
+	curMinutes := nowUTC.UTC().Hour()*60 + nowUTC.UTC().Minute()
+	for _, seg := range strings.Split(raw, ",") {
+		win := strings.TrimSpace(seg)
+		if win == emptyValue {
+			continue
+		}
+		startMin, endMin, ok := parseUTCSkipWindow(win)
+		if !ok || startMin == endMin {
+			continue
+		}
+		if startMin < endMin {
+			if curMinutes >= startMin && curMinutes < endMin {
+				return win, true
+			}
+		} else {
+			// Midnight wrap-around window (e.g. 22:00-06:00).
+			if curMinutes >= startMin || curMinutes < endMin {
+				return win, true
+			}
+		}
+	}
+	return emptyValue, false
+}
+
+func parseUTCSkipWindow(win string) (startMin, endMin int, ok bool) {
+	parts := strings.Split(win, "-")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	s, ok1 := parseHHMMMinutes(parts[0])
+	e, ok2 := parseHHMMMinutes(parts[1])
+	if !ok1 || !ok2 {
+		return 0, 0, false
+	}
+	return s, e, true
+}
+
+func parseHHMMMinutes(raw string) (int, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 {
+		return 0, false
+	}
+	h, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	m, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}

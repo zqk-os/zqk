@@ -505,6 +505,7 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 				"data_cell_envelope_tick",
 				"auto_transition",
 				"cap_orchestrator",
+				"cap_heartbeat",
 				"emergency_manager",
 				"idle_cleanup",
 			}).
