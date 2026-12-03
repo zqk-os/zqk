@@ -42,7 +42,7 @@ shasum -a 256 -c zqk_<version>_checksums.txt --ignore-missing
 
 > **Note on `zqk grep` vs `zgrep`:** Always invoke `zqk grep` (or `./bin/zqk grep`) in scripts and agent prompts. On macOS, bare `zgrep` resolves to `/usr/bin/zgrep` (gzip-grep) unless your project `bin/` directory precedes `/usr/bin` on `PATH`.
 
-> **Note on `zqk new <kind>` vs `zqk object create` & Minted IDs:** Use `zqk new <kind> --title "..."` (adding `--cas` to materialize directly into CAS) for ergonomic authoring onto the draft plane; use `zqk object create|update|promote` when persisting or mutating structured YAML files directly. Newly minted IDs use timestamp-hash format (e.g. `VIS-1796277808060446000-22c1033a`, `BLI-1796277808060446000-9f41c0ab`); shorthand IDs like `BLI-001` in examples are illustrative placeholders.
+> **Note on `zqk new <kind>` vs `zqk object create` & Minted IDs:** Use `zqk new <kind> --title "..."` (adding `--cas` to materialize directly into CAS) for ergonomic authoring onto the draft plane; use `zqk object create|update|promote` when persisting or mutating structured YAML files directly. Newly minted IDs use timestamp-hash format (`<PREFIX>-<unix_ns>-<short_hash>`, e.g. `VIS-<unix_ns>-<hash>`, `BLI-<unix_ns>-<hash>`); shorthand IDs like `BLI-001` in examples are illustrative placeholders.
 
 ### Build from Source
 ```bash

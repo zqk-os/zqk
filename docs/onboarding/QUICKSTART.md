@@ -148,7 +148,7 @@ Claim and execute the next prioritized backlog item end-to-end with AST verifica
 ```sh
 zqk do
 ```
-Or target a specific backlog item (replace `<BLI-ID>` with the minted timestamp-hash ID from `zqk object list backlog_item`, e.g. `BLI-1796277808060446000-22c1033a`):
+Or target a specific backlog item (replace `<BLI-ID>` with the minted `<PREFIX>-<unix_ns>-<short_hash>` ID from `zqk object list backlog_item`):
 ```sh
 zqk do <BLI-ID>
 ```
