@@ -70,8 +70,8 @@ func TestGoValidator_OrphanRejection(t *testing.T) {
 
 	// 1. Missing both goal_refs and requirement_refs, past the draft plane.
 	// The status matters: bli_hierarchical_chain sets skip_preliminary, so an unlinked
-	// item is allowed to exist at 'exploring' and is refused from 'planned' onward.
-	// Asserting the refusal at 'exploring' would test the opposite of that contract.
+	// item is allowed to exist in the preliminary/draft plane ('conceptual') and is
+	// refused on the CAS plane ('exploring', 'planned', onward).
 	objMissing := map[string]any{
 		objects.FieldKeyID:     "BLI-test-1",
 		objects.FieldKeyStatus: objects.ObjectStatusPlanned,
@@ -88,10 +88,10 @@ func TestGoValidator_OrphanRejection(t *testing.T) {
 		t.Errorf("Expected composed_integrity error for planned backlog item lacking goal/req refs, got none")
 	}
 
-	// 1b. The same object in the draft plane is allowed to be unlinked.
+	// 1b. The same object in the preliminary/draft plane is allowed to be unlinked.
 	objDraft := map[string]any{
 		objects.FieldKeyID:     "BLI-test-1b",
-		objects.FieldKeyStatus: statusExploring,
+		objects.FieldKeyStatus: objects.ObjectStatusConceptual,
 	}
 	for _, e := range gv.validateCustomRules(context.Background(), "backlog_item", objDraft, nil) {
 		if e.Rule == "composed_integrity" && e.Field == "goal_refs/requirement_refs" {
@@ -101,9 +101,10 @@ func TestGoValidator_OrphanRejection(t *testing.T) {
 
 	// 2. Has goal_refs
 	objHasGoal := map[string]any{
-		objects.FieldKeyID:       "BLI-test-2",
-		objects.FieldKeyStatus:   statusExploring,
-		objects.FieldKeyGoalRefs: []any{"GOL-1"},
+		objects.FieldKeyID:          "BLI-test-2",
+		objects.FieldKeyStatus:      statusExploring,
+		objects.FieldKeyDescription: "Explore goal-linked backlog item",
+		objects.FieldKeyGoalRefs:    []any{"GOL-1"},
 	}
 	errors = gv.validateCustomRules(context.Background(), "backlog_item", objHasGoal, nil)
 	for _, e := range errors {
@@ -116,6 +117,7 @@ func TestGoValidator_OrphanRejection(t *testing.T) {
 	objHasReq := map[string]any{
 		objects.FieldKeyID:              "BLI-test-3",
 		objects.FieldKeyStatus:          statusExploring,
+		objects.FieldKeyDescription:     "Explore requirement-linked backlog item",
 		objects.FieldKeyRequirementRefs: []any{"REQ-1"},
 	}
 	errors = gv.validateCustomRules(context.Background(), "backlog_item", objHasReq, nil)
