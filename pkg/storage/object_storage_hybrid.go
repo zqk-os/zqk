@@ -192,12 +192,17 @@ func (h *HybridObjectStorage) Update(ctx context.Context, secCtx *pkgctx.Securit
 				}
 
 				// Create in primary
+				if err := checkPreCommitContext(ctx); err != nil {
+					return err
+				}
 				if err := h.primary.Create(ctx, secCtx, obj); err != nil {
 					return errfmt.Newf(ConstStreamLazyMigrationFailedDuringPrimaryCreateForStr, id).Wrap(err)
 				}
 
-				// Update secondary as usual
-				if err := h.secondary.Update(ctx, secCtx, id, updates); err != nil {
+				// Update secondary as usual (primary already committed; detach from caller deadline)
+				secSyncCtx, cancelSecSync := detachCommitContext(ctx)
+				defer cancelSecSync()
+				if err := h.secondary.Update(secSyncCtx, secCtx, id, updates); err != nil {
 					if sErr := handleSecondaryUpdateError(id, err); sErr != nil {
 						return sErr
 					}
@@ -208,11 +213,16 @@ func (h *HybridObjectStorage) Update(ctx context.Context, secCtx *pkgctx.Securit
 		}
 
 		// Normal hybrid update (both exist or handled by primary error)
+		if err := checkPreCommitContext(ctx); err != nil {
+			return err
+		}
 		if err := h.primary.Update(ctx, secCtx, id, updates); err != nil {
 			return err
 		}
 
-		if err := h.secondary.Update(ctx, secCtx, id, updates); err != nil {
+		secSyncCtx, cancelSecSync := detachCommitContext(ctx)
+		defer cancelSecSync()
+		if err := h.secondary.Update(secSyncCtx, secCtx, id, updates); err != nil {
 			if sErr := handleSecondaryUpdateError(id, err); sErr != nil {
 				return sErr
 			}
@@ -225,6 +235,9 @@ func (h *HybridObjectStorage) Update(ctx context.Context, secCtx *pkgctx.Securit
 // Delete deletes an object from both providers
 func (h *HybridObjectStorage) Delete(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, cascade bool) error {
 	return h.withLock(id, func() error {
+		if err := checkPreCommitContext(ctx); err != nil {
+			return err
+		}
 		primaryErr := h.primary.Delete(ctx, secCtx, id, cascade)
 		if primaryErr != nil {
 			isNotFound := errors.Is(primaryErr, ErrObjectNotFound) ||
@@ -236,8 +249,10 @@ func (h *HybridObjectStorage) Delete(ctx context.Context, secCtx *pkgctx.Securit
 			}
 		}
 
-		// Mirror to secondary
-		secondaryErr := h.secondary.Delete(ctx, secCtx, id, cascade)
+		// Mirror to secondary (primary already deleted; detach from caller deadline)
+		secSyncCtx, cancelSecSync := detachCommitContext(ctx)
+		defer cancelSecSync()
+		secondaryErr := h.secondary.Delete(secSyncCtx, secCtx, id, cascade)
 		if secondaryErr != nil {
 			if !strings.Contains(secondaryErr.Error(), "object not found") && !errors.Is(secondaryErr, ErrObjectNotFound) {
 				return errfmt.Newf(ConstStreamFailedToMirrorDeleteToSecondaryStorage).Wrap(secondaryErr)

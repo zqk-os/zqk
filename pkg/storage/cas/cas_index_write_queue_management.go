@@ -2,6 +2,7 @@ package cas
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -147,9 +148,30 @@ func (q *ListingIndexWriteQueue) EnqueueRemoveNoWait(kind, objectID string, cas 
 	return err
 }
 
-// enqueue is the common implementation for enqueueing requests with optional completion channel and OperationCallback.
+// EnqueueUpdateContext queues an index update with caller context awareness.
+// It distinguishes caller context deadline/cancellation from genuine storage shutdown
+// so an expired caller context on a live storage never reports "shutdown in progress".
+func (q *ListingIndexWriteQueue) EnqueueUpdateContext(ctx context.Context, kind, objectID, hash string, cas *filecas.ContentAddressableStorage) (<-chan error, error) {
+	return q.EnqueueInternalWithContext(ctx, kind, objectID, hash, "", "", cas, nil, true, false)
+}
+
+// EnqueueInternal is the common implementation for enqueueing requests with optional completion channel and OperationCallback.
 // createdAt is RFC3339 for high-volume kinds (enables OldestIDs); empty = not set.
 func (q *ListingIndexWriteQueue) EnqueueInternal(kind, objectID, hash, bucketKey, createdAt string, cas *filecas.ContentAddressableStorage, opCallback concurrency.OperationCallback, wantDone bool, isRemove bool) (<-chan error, error) {
+	return q.EnqueueInternalWithContext(nil, kind, objectID, hash, bucketKey, createdAt, cas, opCallback, wantDone, isRemove)
+}
+
+// EnqueueInternalWithContext enqueues an index update while distinguishing caller context
+// expiration from genuine storage shutdown (GH-1370).
+func (q *ListingIndexWriteQueue) EnqueueInternalWithContext(ctx context.Context, kind, objectID, hash, bucketKey, createdAt string, cas *filecas.ContentAddressableStorage, opCallback concurrency.OperationCallback, wantDone bool, isRemove bool) (<-chan error, error) {
+	// Distinguish caller context deadline/cancellation from actual storage shutdown.
+	if ctx != nil && ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, errfmt.Errorf("command context cancelled before index update enqueue (write was not applied): %w", ctx.Err())
+		}
+		return nil, errfmt.Errorf("command deadline exceeded before index update enqueue (write was not applied): %w", ctx.Err())
+	}
+
 	// Check if shutdown has been initiated (skip for test queues)
 	if !q.SkipShutdownCoordinatorCheck.Load() {
 		coordinator := GlobalShutdownCoordinator
@@ -203,9 +225,20 @@ func (q *ListingIndexWriteQueue) EnqueueInternal(kind, objectID, hash, bucketKey
 		queue.wakeWorkerIfNeeded()
 		return done, nil
 	default:
-		// Channel full - this shouldn't happen with buffered channel, but handle gracefully
-		// In this case, we could block or return error
-		// For now, block to ensure update is queued (better than losing it)
+		// Channel full - respect caller context if provided so deadline expiry is reported accurately.
+		if ctx != nil {
+			select {
+			case queue.queue <- req:
+				queue.wakeWorkerIfNeeded()
+				return done, nil
+			case <-ctx.Done():
+				queue.pendingItems.Add(-1)
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return nil, errfmt.Errorf("command context cancelled while enqueueing index update: %w", ctx.Err())
+				}
+				return nil, errfmt.Errorf("command deadline exceeded while enqueueing index update: %w", ctx.Err())
+			}
+		}
 		queue.queue <- req
 		queue.wakeWorkerIfNeeded()
 		return done, nil

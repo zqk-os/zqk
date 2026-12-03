@@ -17,8 +17,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
-func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) error {
-	ctx := p.ctx
+func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) (retErr error) {
+	ctx, finishCommit, commitErr := enterAtomicCommit(p.ctx, &retErr)
+	if commitErr != nil {
+		return commitErr
+	}
+	defer finishCommit()
 	secCtx := p.secCtx
 	id := p.id
 	updates := p.updates

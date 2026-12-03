@@ -16,7 +16,7 @@ import (
 )
 
 //nolint:gocyclo
-func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) error {
+func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityContext, obj map[string]any) (retErr error) {
 	if f.closed.Load() {
 		return ErrStorageClosed
 	}
@@ -179,6 +179,13 @@ func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityC
 			return err
 		}
 	}
+
+	// Pre-commit deadline check: fail cleanly before any durable write is applied.
+	ctx, finishCommit, err := enterAtomicCommit(ctx, &retErr)
+	if err != nil {
+		return err
+	}
+	defer finishCommit()
 
 	// Write object to storage (CAS or file-based)
 	if err := f.writeObjectToStorage(ctx, id, kind, filePath, data, secCtx, useDraftPlane); err != nil {

@@ -24,6 +24,9 @@ func (f *FileObjectStorage) Update(ctx context.Context, secCtx *pkgctx.SecurityC
 	if err := f.mergeFileObjectUpdate(p); err != nil {
 		return err
 	}
+	if err := checkPreCommitContext(p.ctx); err != nil {
+		return err
+	}
 	return f.persistFileObjectUpdate(p)
 }
 
