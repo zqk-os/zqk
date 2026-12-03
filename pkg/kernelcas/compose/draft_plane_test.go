@@ -25,7 +25,8 @@ func TestBacklogItemHierarchyGateRespectsDraftPlane(t *testing.T) {
 		status     string
 		wantBlocks bool
 	}{
-		{"draft is editable without a hierarchy link", objects.ObjectStatusExploring, false},
+		{"draft is editable without a hierarchy link", objects.ObjectStatusConceptual, false},
+		{"exploring on CAS plane requires a hierarchy link", objects.ObjectStatusExploring, true},
 		{"planned still requires a hierarchy link", objects.ObjectStatusPlanned, true},
 		{"in_progress still requires a hierarchy link", objects.ObjectStatusInProgress, true},
 	} {
