@@ -3,6 +3,7 @@ package object
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/fatih/color"
@@ -172,7 +173,7 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		if err := proc.Storage().Update(promoteCtx, secCtx, id, updateMap); err != nil {
 			return fmt.Errorf("%s: failed to recover status '%s' → '%s': %v", id, currentStatus, recovered, err)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "✓ Recovered %s from undefined '%s' to initial '%s'\n",
+		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Recovered %s from undefined '%s' to initial '%s'\n",
 			color.CyanString(id), color.YellowString(currentStatus), color.GreenString(recovered))
 		flushTracker.add(kind)
 		return nil
@@ -363,11 +364,11 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		for _, m := range hop.Members {
 			flushTracker.add(m.Kind)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "✓ Promoted %s from '%s' to '%s' (membrane %d members)\n",
+		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (membrane %d members)\n",
 			color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus), len(hop.AppliedMembers()))
 		if hook, ok := promoteCueHooks[kind]; ok {
 			if cue := hook(ctx, proc.Storage(), secCtx, id, current, finalStatus); cue != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), cue)
+				fmt.Fprintln(promoteProgressWriter(cmd), cue)
 			}
 		}
 		return nil
@@ -397,14 +398,25 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 	if isPrelim, _ := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(kind, finalStatus); !isPrelim || storage.CasBackedObjectID(proc.ProjectRoot(), kind, id) {
 		_ = storage.DeleteObjectDraftFile(proc.ProjectRoot(), kind, id)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "✓ Promoted %s from '%s' to '%s'\n", color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus))
+	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s'\n", color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus))
 	if hook, ok := promoteCueHooks[kind]; ok {
 		if cue := hook(ctx, proc.Storage(), secCtx, id, current, finalStatus); cue != "" {
-			fmt.Fprintln(cmd.OutOrStdout(), cue)
+			fmt.Fprintln(promoteProgressWriter(cmd), cue)
 		}
 	}
 	flushTracker.addWithBacklogCascade(kind)
 	return nil
+}
+
+// promoteProgressWriter routes human-readable promote progress lines to stderr when a
+// structured output format (json/yaml/json-rpc/stream) is active so stdout stays pure (#1348).
+func promoteProgressWriter(cmd *cobra.Command) io.Writer {
+	switch cli.GetFormat(cmd) {
+	case cli.FormatJSON, cli.FormatYAML, cli.FormatJSONRPC, cli.FormatStream:
+		return cmd.ErrOrStderr()
+	default:
+		return cmd.OutOrStdout()
+	}
 }
 
 // promoteStuckDiag captures why promote built an empty or failing probe list.

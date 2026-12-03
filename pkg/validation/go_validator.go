@@ -1626,14 +1626,15 @@ func (gv *GoValidator) validateCrossPlaneReferences(obj map[string]any, kind str
 	if obj == nil || objects.IsBypassKind(kind) {
 		return nil
 	}
+	objID := objects.GetString(obj, objects.FieldKeyID)
 	status := objects.GetString(obj, objects.FieldKeyStatus)
 	checker := objects.GetGlobalStatusChecker()
-	if checker != nil && status != "" && checker.IsPreliminary(kind, status) {
+	subjectIsCAS := options != nil && options.IsCASBacked != nil && options.IsCASBacked(kind, objID)
+	if !subjectIsCAS && checker != nil && status != "" && checker.IsPreliminary(kind, status) {
 		// Preliminary draft-plane object: permitted to reference draft plane or CAS objects.
 		return nil
 	}
 	// CAS object: inspect all reference fields
-	objID := objects.GetString(obj, objects.FieldKeyID)
 	var errs []ValidationError
 
 	checkTarget := func(fieldName, targetID string) {

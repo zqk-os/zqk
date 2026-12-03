@@ -267,3 +267,35 @@ func TestSuggest_ExpertModeHints(t *testing.T) {
 		t.Errorf("expected concise hint for required field in expert mode")
 	}
 }
+
+func TestSuggest_ValidationDoesNotRecommendRelaxedWhenUnresolvable(t *testing.T) {
+	cases := []struct {
+		name string
+		err  string
+		opts Options
+	}{
+		{
+			name: "missing required field",
+			err:  "validation failed: Field owner_ref is required",
+			opts: Options{ExperienceLevel: ExperienceStandard, CommandPath: "zqk object update"},
+		},
+		{
+			name: "invalid owner_ref prefix",
+			err:  "validation failed: owner_ref \"PER-COMMUNITY-TPM\" is not a valid account ID (must start with ACC-)",
+			opts: Options{ExperienceLevel: ExperienceBeginner, CommandPath: "zqk object create"},
+		},
+		{
+			name: "object ref add command",
+			err:  "validation failed: Field entry_point is required",
+			opts: Options{ExperienceLevel: ExperienceStandard, CommandPath: "zqk object ref add"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Suggest(errors.New(tc.err), tc.opts)
+			if strings.Contains(s.Hint, "--relaxed") {
+				t.Errorf("hint must not recommend --relaxed for %s, got: %q", tc.name, s.Hint)
+			}
+		})
+	}
+}

@@ -142,6 +142,9 @@ func performValidation(valCtx *InstanceValidationContext) (*validation.Validatio
 	options.IsDraftPlaneOnly = func(id string) bool {
 		return storage.IsDraftPlaneOnly(valCtx.ProjectRoot, "", id)
 	}
+	options.IsCASBacked = func(k, id string) bool {
+		return storage.CasBackedObjectID(valCtx.ProjectRoot, k, id)
+	}
 
 	// Use context from validation context, or system context if not set
 	ctx := valCtx.StdCtx

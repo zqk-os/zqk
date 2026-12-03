@@ -247,34 +247,29 @@ func TestNew_RelationalFlags_InvariantsForbiddenFieldsFiltered(t *testing.T) {
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
 
-	// Goal must NOT have priority_plan_ref or criteria_refs
+	// Goal must reject unsupported --plan and --criteria flags loudly (#1346)
 	cmd := NewNewCmd()
 	cmd.SetContext(ctx)
 	cmd.SetArgs([]string{"goal", "--title", "Timeless Strategic Compass", "--plan", "PRI-001", "--criteria", "CRIT-001"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("new goal failed: %v", err)
+	if err := cmd.Execute(); err == nil {
+		t.Fatalf("expected error passing --plan/--criteria to goal, got nil")
 	}
 
-	goalObj := readLatestDraft(t, testRoot, objects.KindGoal)
-	if _, hasPlan := goalObj[objects.FieldKeyPriorityPlanRef]; hasPlan {
-		t.Fatalf("goal must not declare priority_plan_ref")
-	}
-	if _, hasCrit := goalObj[objects.FieldKeyCriteriaRefs]; hasCrit {
-		t.Fatalf("goal must not declare criteria_refs")
-	}
-
-	// Requirement must NOT have priority_plan_ref
+	// Requirement must reject unsupported --plan flag loudly (#1346)
 	buf.Reset()
 	cmd = NewNewCmd()
 	cmd.SetContext(ctx)
 	cmd.SetArgs([]string{"requirement", "--title", "Timeless Feature Contract", "--plan", "PRI-001"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("new requirement failed: %v", err)
+	if err := cmd.Execute(); err == nil {
+		t.Fatalf("expected error passing --plan to requirement, got nil")
 	}
 
-	reqObj := readLatestDraft(t, testRoot, objects.KindRequirement)
-	if _, hasPlan := reqObj[objects.FieldKeyPriorityPlanRef]; hasPlan {
-		t.Fatalf("requirement must not declare priority_plan_ref")
+	// Ensure neither rejected call created an orphan draft
+	if drafts, _ := storage.ListObjectDraftPlaneIDs(testRoot, objects.KindGoal); len(drafts) != 0 {
+		t.Fatalf("expected no goal draft on rejected flags, got %v", drafts)
+	}
+	if drafts, _ := storage.ListObjectDraftPlaneIDs(testRoot, objects.KindRequirement); len(drafts) != 0 {
+		t.Fatalf("expected no requirement draft on rejected flags, got %v", drafts)
 	}
 }
 
@@ -283,30 +278,190 @@ const (
 	relFlagsTestGoalID = "GOAL-RELFLAGS-001"
 )
 
-// Negative boundary: the --req/--goal lineage flags must not bypass the
-// per-kind forbidden-field filter. Criteria refuse requirement_refs
-// (requirements own criteria_refs), so `zqk new criteria --req` must not
-// persist requirement_refs onto the draft.
+// Negative boundary & inverse link: criteria refuse requirement_refs
+// (requirements own criteria_refs), so `zqk new criteria --req <REQ>` must NOT
+// persist requirement_refs onto the criteria draft, and instead must append
+// the minted criteria ID into the target requirement's criteria_refs (#1346).
 func TestNewCriteria_ReqFlagDoesNotPersistForbiddenRequirementRefs(t *testing.T) {
 	testRoot := setupRelationalFlagsTestEnv(t)
+
+	sp, err := storage.NewFileObjectStorage(testRoot)
+	if err != nil {
+		t.Fatalf("create storage: %v", err)
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	seedReq := map[string]any{
+		objects.FieldKeyKind:        objects.KindRequirement,
+		objects.FieldKeyID:          relFlagsTestReqID,
+		objects.FieldKeyTitle:       "Parent Requirement For Criteria",
+		objects.FieldKeyDescription: "Substantive requirement description for testing inverse criteria linking.",
+		objects.FieldKeyStatus:      objects.ObjectStatusConceptual,
+	}
+	if err := sp.Create(context.Background(), secCtx, seedReq); err != nil {
+		t.Fatalf("seed requirement: %v", err)
+	}
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
 
 	cmd := NewNewCmd()
 	cmd.SetContext(ctx)
-	cmd.SetArgs([]string{objects.KindCriteria, "--title", "Forbidden Ref Crit", "--req", relFlagsTestReqID, "--goal", relFlagsTestGoalID})
+	cmd.SetArgs([]string{objects.KindCriteria, "--title", "Forbidden Ref Crit", "--description", "Substantive criteria description for requirement link", "--req", relFlagsTestReqID, "--goal", relFlagsTestGoalID})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("new criteria failed: %v", err)
 	}
 
 	obj := readLatestDraft(t, testRoot, objects.KindCriteria)
+	critID, _ := obj[objects.FieldKeyID].(string)
 	if refs, has := obj[objects.FieldKeyRequirementRefs]; has {
 		t.Fatalf("criteria must not declare requirement_refs, got %v", refs)
 	}
 	if goalRefs := toStringSlice(obj[objects.FieldKeyGoalRefs]); !slices.Contains(goalRefs, relFlagsTestGoalID) {
 		t.Fatalf("expected criteria goal_refs to contain %s, got %v", relFlagsTestGoalID, goalRefs)
 	}
+
+	updatedReq, err := sp.Read(context.Background(), secCtx, relFlagsTestReqID)
+	if err != nil {
+		t.Fatalf("read updated requirement: %v", err)
+	}
+	if critRefs := toStringSlice(updatedReq[objects.FieldKeyCriteriaRefs]); !slices.Contains(critRefs, critID) {
+		t.Fatalf("expected requirement %s criteria_refs to contain %s, got %v", relFlagsTestReqID, critID, critRefs)
+	}
+}
+
+// Operational proof (#1346): `zqk new criteria --bli <BLI-id>` links the newly
+// minted criteria ID into the target BLI's criteria_refs instead of silently ignoring --bli.
+func TestNewCriteria_BliFlagLinksCriteriaToBacklogItem(t *testing.T) {
+	testRoot := setupRelationalFlagsTestEnv(t)
+
+	sp, err := storage.NewFileObjectStorage(testRoot)
+	if err != nil {
+		t.Fatalf("create storage: %v", err)
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	bliID := "BLI-RELFLAGS-CRIT-001"
+	seedBLI := map[string]any{
+		objects.FieldKeyKind:        objects.KindBacklogItem,
+		objects.FieldKeyID:          bliID,
+		objects.FieldKeyTitle:       "Target BLI For Criteria Linking",
+		objects.FieldKeyDescription: "Substantive backlog item description for testing criteria --bli link.",
+		objects.FieldKeyStatus:      objects.ObjectStatusExploring,
+	}
+	if err := sp.Create(context.Background(), secCtx, seedBLI); err != nil {
+		t.Fatalf("seed backlog_item: %v", err)
+	}
+
+	var buf bytes.Buffer
+	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
+
+	cmd := NewNewCmd()
+	cmd.SetContext(ctx)
+	cmd.SetArgs([]string{
+		objects.KindCriteria,
+		"--title", "BLI Linked Criteria",
+		"--description", "Criteria linked inversely to target backlog item via --bli flag.",
+		"--bli", bliID,
+	})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("new criteria --bli failed: %v", err)
+	}
+
+	critObj := readLatestDraft(t, testRoot, objects.KindCriteria)
+	critID, _ := critObj[objects.FieldKeyID].(string)
+	if critID == "" {
+		t.Fatal("expected non-empty minted criteria ID")
+	}
+
+	updatedBLI, err := sp.Read(context.Background(), secCtx, bliID)
+	if err != nil {
+		t.Fatalf("read updated BLI: %v", err)
+	}
+	critRefs := toStringSlice(updatedBLI[objects.FieldKeyCriteriaRefs])
+	if !slices.Contains(critRefs, critID) {
+		t.Fatalf("expected BLI %s criteria_refs to contain %s, got %v", bliID, critID, critRefs)
+	}
+}
+
+// Negative boundary (#1346): passing any unsupported link flag for a kind fails
+// loudly with a clear validation error instead of silently succeeding as a no-op.
+func TestNew_UnsupportedLinkFlagReturnsValidationError(t *testing.T) {
+	_ = setupRelationalFlagsTestEnv(t)
+
+	cases := []struct {
+		name     string
+		args     []string
+		wantFlag string
+	}{
+		{
+			name:     "goal with --plan",
+			args:     []string{objects.KindGoal, "--title", "Goal With Plan", "--plan", "PRI-001"},
+			wantFlag: "--plan",
+		},
+		{
+			name:     "goal with --criteria",
+			args:     []string{objects.KindGoal, "--title", "Goal With Crit", "--criteria", "CRIT-001"},
+			wantFlag: "--criteria",
+		},
+		{
+			name:     "requirement with --plan",
+			args:     []string{objects.KindRequirement, "--title", "Req With Plan", "--plan", "PRI-001"},
+			wantFlag: "--plan",
+		},
+		{
+			name:     "priority_plan with --bli",
+			args:     []string{objects.KindPriorityPlan, "--title", "Plan With BLI", "--bli", "BLI-001"},
+			wantFlag: "--bli",
+		},
+		{
+			name:     "criteria with --plan",
+			args:     []string{objects.KindCriteria, "--title", "Crit With Plan", "--plan", "PRI-001"},
+			wantFlag: "--plan",
+		},
+		{
+			name:     "workstream with --bli",
+			args:     []string{objects.KindWorkstream, "--title", "WS With BLI", "--bli", "BLI-001"},
+			wantFlag: "--bli",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
+			cmd := NewNewCmd()
+			cmd.SetContext(ctx)
+			cmd.SetArgs(tc.args)
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatalf("expected validation error for %s, got nil", tc.name)
+			}
+			if !slices.Contains([]bool{true}, len(err.Error()) > 0) || !containsAll(err.Error(), tc.wantFlag, "not supported for kind") {
+				t.Fatalf("expected error mentioning %s and 'not supported for kind', got: %v", tc.wantFlag, err)
+			}
+		})
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if len(sub) > 0 && !containsSubstring(s, sub) {
+			return false
+		}
+	}
+	return true
+}
+
+func containsSubstring(s, sub string) bool {
+	return len(sub) == 0 || (len(s) >= len(sub) && indexString(s, sub) >= 0)
+}
+
+func indexString(s, sub string) int {
+	for i := 0; i <= len(s)-len(sub); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
 }
 
 // Operational proof: lineage flags persist on test_case drafts via the

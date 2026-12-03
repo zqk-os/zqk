@@ -75,6 +75,11 @@ type ValidationOptions struct {
 	// Used to ensure CAS-resident objects do not reference draft-plane-only objects (cross-plane invariant).
 	IsDraftPlaneOnly func(id string) bool
 
+	// IsCASBacked reports whether an object (kind, id) already resides in CAS storage.
+	// Ensures cross-plane reference checks apply consistently across all CAS lifecycle statuses
+	// (including preliminary statuses such as backlog_item 'exploring') (#1348).
+	IsCASBacked func(kind, id string) bool
+
 	// OnValidationEvent is an optional event callback for validation lifecycle events.
 	OnValidationEvent func(event ValidationEvent)
 

@@ -64,7 +64,7 @@ func (s *defaultService) Suggest(err error, opts Options) Suggestion {
 	case strings.Contains(msgLower, "not found") || strings.Contains(msgLower, "no such"):
 		out.Hint = suggestNotFound(opts)
 	case strings.Contains(msgLower, "invalid") || strings.Contains(msgLower, "validation"):
-		out.Hint = suggestValidation(opts)
+		out.Hint = suggestValidation(msgLower, opts)
 	case strings.Contains(msgLower, "permission") || strings.Contains(msgLower, "denied") || strings.Contains(msgLower, "not allowed"):
 		out.Hint = suggestPermission(opts)
 	case strings.Contains(msgLower, "unknown command") || strings.Contains(msgLower, "unknown flag"):
@@ -99,12 +99,27 @@ func suggestNotFound(opts Options) string {
 	return "Check ID or path; use list to see available items."
 }
 
-func suggestValidation(opts Options) string {
+func suggestValidation(msgLower string, opts Options) string {
 	if strings.Contains(opts.CommandPath, "promote") {
 		if opts.ExperienceLevel == ExperienceBeginner || opts.Verbose {
 			return paths.RewriteCanonicalCLIInvocations("Check field values against lifecycle preconditions. Update required fields with 'zqk object update' before re-running promote.")
 		}
 		return paths.RewriteCanonicalCLIInvocations("Update required fields with 'zqk object update' then re-run promote.")
+	}
+	// Do not recommend --relaxed for errors that --relaxed cannot resolve
+	// (missing required fields, owner_ref format, quality checks, or `object ref` which has no --relaxed flag) (#1347).
+	if strings.Contains(opts.CommandPath, "ref") ||
+		strings.Contains(msgLower, "is required") ||
+		strings.Contains(msgLower, "must start with") ||
+		strings.Contains(msgLower, "cannot be a placeholder") ||
+		strings.Contains(msgLower, "too short") {
+		if strings.Contains(opts.CommandPath, "ref") {
+			return "Check target object ID and reference field requirements."
+		}
+		if opts.ExperienceLevel == ExperienceBeginner || opts.Verbose {
+			return "Check required fields and allowed values. Use --dry-run to validate without applying."
+		}
+		return "Check required fields and values; try --dry-run."
 	}
 	if opts.ExperienceLevel == ExperienceBeginner || opts.Verbose {
 		return "Check field names and allowed values. Use --dry-run to validate without applying. For batch or agentic workflows, consider using --relaxed to defer strict reference checks."

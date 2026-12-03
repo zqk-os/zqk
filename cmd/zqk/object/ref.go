@@ -688,6 +688,9 @@ func resolveSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targe
 			{"workstream_ref", false},
 			{"workstream_refs", true},
 		},
+		"account": {
+			{"owner_ref", false},
+		},
 	}
 
 	if syns, ok := synonymMap[kindClean]; ok {
