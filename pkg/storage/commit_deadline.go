@@ -42,22 +42,26 @@ func detachCommitContext(ctx context.Context) (context.Context, context.CancelFu
 	return context.WithTimeout(context.WithoutCancel(ctx), defaultCommitGraceTimeout)
 }
 
-// enterAtomicCommit checks ctx.Err() before starting durable writes, registers
-// the active atomic commit with pkg/process, and returns a detached commit
-// context plus a cleanup function that records MarkCommandCommitted when
-// *retErr == nil.
-func enterAtomicCommit(ctx context.Context, retErr *error) (context.Context, func(), error) {
+// withAtomicCommit checks ctx.Err() before starting durable writes, registers
+// the active atomic commit with pkg/process, executes fn with a detached commit
+// context, and records MarkCommandCommitted when fn returns nil.
+func withAtomicCommit(ctx context.Context, fn func(context.Context) error) error {
 	if err := checkPreCommitContext(ctx); err != nil {
-		return nil, nil, err
+		return err
 	}
 	endCommit := process.BeginAtomicCommit()
 	commitCtx, cancelCommit := detachCommitContext(ctx)
-	cleanup := func() {
+	committed := false
+	defer func() {
 		cancelCommit()
-		if retErr != nil && *retErr == nil {
+		if committed {
 			process.MarkCommandCommitted()
 		}
 		endCommit()
+	}()
+	if err := fn(commitCtx); err != nil {
+		return err
 	}
-	return commitCtx, cleanup, nil
+	committed = true
+	return nil
 }
