@@ -1,16 +1,21 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -24,14 +29,64 @@ import (
 )
 
 const (
-	defaultMarkerFilename = "cap_loop_active"
-	steeringSummaryFmt    = "- [%s from %s]: %s"
-	steeringNudgeFmt      = " Pending steering inbox (%d unacked message(s)):\n%s."
+	defaultMarkerFilename             = "cap_loop_active"
+	defaultContinuationBudgetFilename = "continuation_budget.json"
+	defaultMaxContinuations           = 5
+	envMaxContinuations               = "ZQK_CAP_MAX_CONTINUATIONS"
+	steeringSummaryFmt                = "- [%s from %s]: %s"
+	steeringNudgeFmt                  = " Pending steering inbox (%d unacked message(s)):\n%s."
+
+	vendorClaudeCode  = "claude_code"
+	vendorClaude      = "claude"
+	vendorAntigravity = "antigravity"
+	vendorCursor      = "cursor"
+	vendorWindsurf    = "windsurf"
+	vendorCascade     = "cascade"
+	vendorCline       = "cline"
+	vendorRoo         = "roo"
+	vendorGeneric     = "generic"
+
+	decisionContinue = "continue"
+	decisionAllow    = "allow"
+	decisionBlock    = "block"
+
+	budgetReasonStopHookActive  = "stop_hook_active"
+	budgetReasonBudgetExhausted = "budget_exhausted"
+	budgetReasonCooldownActive  = "cooldown_active"
+	budgetReasonNoDrive         = "no_drive"
+	budgetReasonContinued       = "continued"
 )
+
+var continuationPolicyIDPattern = regexp.MustCompile(`\bPOL-[A-Z0-9]+(?:-[A-Z0-9]+)*\b`)
+
+type continuationHookInput struct {
+	HookEventName  string `json:"hook_event_name"`
+	StopHookActive bool   `json:"stop_hook_active"`
+	SessionID      string `json:"session_id"`
+}
 
 type continuationHookOutput struct {
 	Decision string `json:"decision"`
 	Reason   string `json:"reason,omitempty"`
+}
+
+type continuationBudgetState struct {
+	ConsecutiveContinuations int    `json:"consecutive_continuations"`
+	LastTimestamp            string `json:"last_timestamp"`
+	LastDecision             string `json:"last_decision"`
+	LastReason               string `json:"last_reason"`
+	MaxContinuations         int    `json:"max_continuations"`
+}
+
+type continuationHookOptions struct {
+	ProjectRoot      string
+	Vendor           string
+	MarkerPath       string
+	AgentID          string
+	PersonaRef       string
+	MaxContinuations int
+	CooldownSeconds  int
+	Now              func() time.Time
 }
 
 func newContinuationHookCmd() *cobra.Command {
@@ -54,11 +109,30 @@ func newContinuationHookCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			maxContinuations, err := flags.GetInt("max-continuations")
+			if err != nil {
+				return err
+			}
+			if !flags.Changed("max-continuations") {
+				maxContinuations = 0
+			}
+			cooldownSeconds, err := flags.GetInt("cooldown")
+			if err != nil {
+				return err
+			}
 			markerPath := marker
 			if markerPath == "" {
 				markerPath = filepath.Join(proc.ProjectRoot(), paths.ProjectDataDir, "state", defaultMarkerFilename)
 			}
-			return runContinuationHookWithDeps(proc.OperationContext(), sec, proc.Storage(), proc.ProjectRoot(), vendor, markerPath, agentID, personaRef, in, out)
+			return runContinuationHookWithOptions(proc.OperationContext(), sec, proc.Storage(), continuationHookOptions{
+				ProjectRoot:      proc.ProjectRoot(),
+				Vendor:           vendor,
+				MarkerPath:       markerPath,
+				AgentID:          agentID,
+				PersonaRef:       personaRef,
+				MaxContinuations: maxContinuations,
+				CooldownSeconds:  cooldownSeconds,
+			}, in, out)
 		}),
 	})
 	return cmd
@@ -76,18 +150,69 @@ func runContinuationHookWithDeps(
 	in io.Reader,
 	out io.Writer,
 ) error {
-	if _, err := safeDrainInput(in); err != nil {
+	return runContinuationHookWithOptions(ctx, sec, sp, continuationHookOptions{
+		ProjectRoot: projectRoot,
+		Vendor:      vendor,
+		MarkerPath:  markerPath,
+		AgentID:     agentID,
+		PersonaRef:  personaRef,
+	}, in, out)
+}
+
+func runContinuationHookWithOptions(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	opts continuationHookOptions,
+	in io.Reader,
+	out io.Writer,
+) error {
+	normalizedVendor, err := normalizeContinuationVendor(opts.Vendor)
+	if err != nil {
 		return err
 	}
 
-	if markerPath == "" && projectRoot != "" {
-		markerPath = filepath.Join(projectRoot, paths.ProjectDataDir, "state", defaultMarkerFilename)
+	rawInput, err := safeDrainInput(in)
+	if err != nil {
+		return err
+	}
+
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn().UTC()
+	nowStr := now.Format(time.RFC3339)
+
+	maxCont := resolveMaxContinuations(opts.MaxContinuations)
+
+	var hookIn continuationHookInput
+	if len(bytes.TrimSpace(rawInput)) > 0 {
+		_ = json.Unmarshal(rawInput, &hookIn)
+	}
+
+	if hookIn.StopHookActive {
+		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+			ConsecutiveContinuations: 0,
+			LastTimestamp:            nowStr,
+			LastDecision:             decisionAllow,
+			LastReason:               budgetReasonStopHookActive,
+			MaxContinuations:         maxCont,
+		})
+		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+	}
+
+	markerPath := opts.MarkerPath
+	if markerPath == "" && opts.ProjectRoot != "" {
+		markerPath = filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, "state", defaultMarkerFilename)
 	}
 
 	capActive := markerExists(markerPath)
 	planInfo := ""
+	planStatus := ""
+	planTitle := ""
 	if sp != nil {
-		planInfo = executionFacingPlanInfo(ctx, sec, sp)
+		planInfo, planStatus, planTitle = executionFacingPlanDetails(ctx, sec, sp)
 		if planInfo != "" {
 			capActive = true
 		} else if !capActive {
@@ -95,16 +220,16 @@ func runContinuationHookWithDeps(
 		}
 	}
 
-	targetAgentID := resolveContinuationSeatID(projectRoot, agentID)
+	targetAgentID := resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
 	var steeringNudge string
 	inboxN := 0
 	outboxAwaitN := 0
-	if targetAgentID != "" && projectRoot != "" {
+	if targetAgentID != "" && opts.ProjectRoot != "" {
 		seat := agentfeed.Seat{
 			AgentID:    targetAgentID,
-			PersonaRef: strings.TrimSpace(personaRef),
+			PersonaRef: strings.TrimSpace(opts.PersonaRef),
 		}
-		if snap, err := agentfeed.LoadCorrespondence(projectRoot, seat, 5); err == nil {
+		if snap, loadErr := agentfeed.LoadCorrespondence(opts.ProjectRoot, seat, 5); loadErr == nil {
 			inboxN = len(snap.InboxUnacked)
 			outboxAwaitN = len(snap.OutboxAwaitingPeerAck)
 			if inboxN > 0 {
@@ -117,50 +242,25 @@ func runContinuationHookWithDeps(
 		}
 	}
 
-	// Prefer live whats-next fill_item. Only rewrite the stale "autofix dangling"
-	// wording to heal-dangling; do not invent a GhostRef fill when fill_item is nil.
-	// Also classify ambience from live backlog counts — hardcoding EventIdle made
-	// CAP followups always demand swarm-init even when planned=0 (stratplan_ahead),
-	// which burned Cursor stop loop_limit then suspended the loop.
+	exe := brand.ExecutableName()
 	fillHint := ""
 	planned, inProgress, exploring, validated := 0, 0, 0, 0
-	planStatus := ""
-	planTitle := ""
 	branchAhead, branchBehind := 0, 0
-	if projectRoot != "" {
-		amb := whatsnext.LoadKernelAmbience(projectRoot)
+	if opts.ProjectRoot != "" {
+		amb := whatsnext.LoadKernelAmbience(opts.ProjectRoot)
 		branchAhead = amb.BranchAhead
 		branchBehind = amb.BranchBehind
 		if fill := whatsnext.CompileFillItem(&amb); fill != nil {
 			fillHint = strings.TrimSpace(fill.CommandHint)
 			if strings.Contains(fillHint, "autofix dangling") {
-				fillHint = paths.CLICommandName + " system kernel-integrity heal-dangling --apply"
-			}
-		}
-		if sp != nil {
-			wn, wnErr := whatsnext.Execute(ctx, sp, projectRoot, &whatsnext.QueryRequest{
-				SkipMeasure:       true,
-				SkipPersonaFilter: true,
-				AgentID:           targetAgentID,
-			})
-			if wnErr == nil && wn != nil {
-				if wn.BacklogCountsByStatus != nil {
-					planned = wn.BacklogCountsByStatus["planned"]
-					inProgress = wn.BacklogCountsByStatus["in_progress"]
-					exploring = wn.BacklogCountsByStatus["exploring"]
-					validated = wn.BacklogCountsByStatus["validated"]
-				}
-				if wn.PriorityPlan != nil {
-					planStatus = strings.TrimSpace(wn.PriorityPlan.Status)
-					planTitle = strings.TrimSpace(wn.PriorityPlan.Title)
-				}
-				if fillHint == "" && wn.FillItem != nil {
-					fillHint = strings.TrimSpace(wn.FillItem.CommandHint)
-				}
+				fillHint = exe + " system kernel-integrity heal-dangling --apply"
 			}
 		}
 	}
-	// Parity with whats-next: include branch/outbox so CAP stop-hook classifies the same way.
+	if sp != nil {
+		planned, inProgress, exploring, validated = loadBacklogStatusCounts(ctx, sec, sp)
+	}
+
 	ev := interactionpolicy.ClassifyAmbience(interactionpolicy.Ambience{
 		InboxUnacked:   inboxN,
 		OutboxAwaiting: outboxAwaitN,
@@ -179,11 +279,22 @@ func runContinuationHookWithDeps(
 	if res.Matched && res.Step != nil {
 		step = res.Step.GuidingStep
 		hint = res.Step.CommandHint
-		pol = res.Step.PolicyID
+		if policyExistsInStorage(ctx, sec, sp, res.Step.PolicyID) {
+			pol = res.Step.PolicyID
+		}
 	}
+	if containsNonCommunityContinuationPhrase(step) {
+		step = communityContinuationGuidance(exe)
+	}
+	if containsNonCommunityContinuationPhrase(hint) {
+		hint = exe + " workflow whats-next"
+	}
+	if containsNonCommunityContinuationPhrase(fillHint) {
+		fillHint = ""
+	}
+
 	gut := interactionpolicy.CompileProductDeltaGutCheck(interactionpolicy.ProductDeltaSignals{
 		LeadTitleTheater: interactionpolicy.TitleLooksLikeResidualTheater(planTitle),
-		// WindowCommits left 0 unless git signals are available — LeadTitleTheater still bites.
 	})
 	drive := interactionpolicy.CompileTurnContinue(interactionpolicy.TurnContinueInput{
 		InboxUnacked:          inboxN,
@@ -198,14 +309,183 @@ func runContinuationHookWithDeps(
 		GutCheck:              gut,
 	})
 	if !drive.Continue {
-		return emitContinuationDecision(out, vendor, "allow", "")
+		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+			ConsecutiveContinuations: 0,
+			LastTimestamp:            nowStr,
+			LastDecision:             decisionAllow,
+			LastReason:               budgetReasonNoDrive,
+			MaxContinuations:         maxCont,
+		})
+		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
 	}
-	reason := drive.Message
-	if planInfo != "" && !strings.Contains(reason, planInfo) {
-		reason = planInfo + ". " + reason
+
+	budget := loadContinuationBudget(opts.ProjectRoot)
+	if opts.CooldownSeconds > 0 && budget.LastDecision == decisionContinue && budget.LastTimestamp != "" {
+		if lastTS, parseErr := time.Parse(time.RFC3339, budget.LastTimestamp); parseErr == nil {
+			if now.Sub(lastTS) < time.Duration(opts.CooldownSeconds)*time.Second {
+				budget.LastTimestamp = nowStr
+				budget.LastDecision = decisionAllow
+				budget.LastReason = budgetReasonCooldownActive
+				budget.MaxContinuations = maxCont
+				saveContinuationBudget(opts.ProjectRoot, budget)
+				return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+			}
+		}
 	}
-	reason = paths.RewriteCanonicalCLIInvocations(reason)
-	return emitContinuationDecision(out, vendor, "continue", reason)
+
+	if budget.ConsecutiveContinuations >= maxCont {
+		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+			ConsecutiveContinuations: 0,
+			LastTimestamp:            nowStr,
+			LastDecision:             decisionAllow,
+			LastReason:               budgetReasonBudgetExhausted,
+			MaxContinuations:         maxCont,
+		})
+		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+	}
+
+	budget.ConsecutiveContinuations++
+	budget.LastTimestamp = nowStr
+	budget.LastDecision = decisionContinue
+	budget.LastReason = budgetReasonContinued
+	budget.MaxContinuations = maxCont
+	saveContinuationBudget(opts.ProjectRoot, budget)
+
+	reason := sanitizeContinuationReason(ctx, sec, sp, drive.Message, planInfo, steeringNudge, capActive, exe)
+	return emitContinuationDecision(out, normalizedVendor, decisionContinue, reason)
+}
+
+func resolveMaxContinuations(flagVal int) int {
+	if flagVal > 0 {
+		return flagVal
+	}
+	if raw := strings.TrimSpace(os.Getenv(envMaxContinuations)); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			return parsed
+		}
+	}
+	return defaultMaxContinuations
+}
+
+func continuationBudgetPath(projectRoot string) string {
+	return filepath.Join(projectRoot, paths.ProjectDataDir, "state", defaultContinuationBudgetFilename)
+}
+
+func loadContinuationBudget(projectRoot string) continuationBudgetState {
+	if strings.TrimSpace(projectRoot) == "" {
+		return continuationBudgetState{}
+	}
+	data, err := fileutil.ReadFile(continuationBudgetPath(projectRoot))
+	if err != nil {
+		return continuationBudgetState{}
+	}
+	var st continuationBudgetState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return continuationBudgetState{}
+	}
+	return st
+}
+
+func saveContinuationBudget(projectRoot string, st continuationBudgetState) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return
+	}
+	budgetPath := continuationBudgetPath(projectRoot)
+	if err := fileutil.MkdirAll(filepath.Dir(budgetPath), paths.DirPerm755); err != nil {
+		return
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = fileutil.WriteFile(budgetPath, append(data, '\n'), paths.FilePerm644)
+}
+
+func policyExistsInStorage(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, policyID string) bool {
+	id := strings.TrimSpace(policyID)
+	if sp == nil || id == "" {
+		return false
+	}
+	obj, err := sp.Read(ctx, sec, id)
+	return err == nil && obj != nil
+}
+
+func communityContinuationGuidance(exe string) string {
+	return fmt.Sprintf("Query `%s workflow whats-next`, review `%s object list backlog_item`, and verify kernel health with `%s system check` to advance without idling.", exe, exe, exe)
+}
+
+func containsNonCommunityContinuationPhrase(s string) bool {
+	low := strings.ToLower(s)
+	for _, phrase := range []string{
+		"swarm-init",
+		"swarm init",
+		"orchestrate_plan",
+		"advance fill_item",
+		"absorb peer lands",
+		"gen-trace-pipeline",
+		"seat-worker/scheduler",
+		"process-admin",
+		"align-latest.json",
+		"anti-piecemeal",
+		"hand off batch",
+	} {
+		if strings.Contains(low, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeContinuationReason(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	reason string,
+	planInfo string,
+	steeringNudge string,
+	capActive bool,
+	exe string,
+) string {
+	out := reason
+	if containsNonCommunityContinuationPhrase(out) {
+		out = communityContinuationGuidance(exe)
+		if n := strings.TrimSpace(steeringNudge); n != "" {
+			out += " " + n
+		}
+		if capActive {
+			out = "CONTINUOUS AUTONOMOUS PROGRESSION (CAP LOOP): " + out
+		}
+	}
+
+	out = continuationPolicyIDPattern.ReplaceAllStringFunc(out, func(match string) string {
+		if policyExistsInStorage(ctx, sec, sp, match) {
+			return match
+		}
+		return ""
+	})
+	out = strings.ReplaceAll(out, " ()", "")
+	out = strings.ReplaceAll(out, "()", "")
+	out = strings.ReplaceAll(out, "CAP LOOP): : ", "CAP LOOP): ")
+	out = strings.TrimLeft(out, ": ")
+	out = strings.TrimSpace(out)
+
+	if planInfo != "" && !strings.Contains(out, planInfo) {
+		out = planInfo + ". " + out
+	}
+	return paths.RewriteCanonicalCLIInvocations(out)
+}
+
+func normalizeContinuationVendor(vendor string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(vendor))
+	switch v {
+	case vendorClaudeCode, vendorClaude:
+		return vendorClaudeCode, nil
+	case vendorAntigravity, vendorCursor, vendorWindsurf, vendorCascade, vendorCline, vendorRoo, vendorGeneric:
+		return v, nil
+	default:
+		return "", fmt.Errorf("unsupported continuation hook vendor %q (supported: %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+			vendor, vendorClaudeCode, vendorClaude, vendorAntigravity, vendorCursor, vendorWindsurf, vendorCascade, vendorCline, vendorRoo, vendorGeneric)
+	}
 }
 
 func hasExecutionFacingPlan(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) bool {
@@ -213,11 +493,16 @@ func hasExecutionFacingPlan(ctx context.Context, sec *pkgctx.SecurityContext, sp
 }
 
 func executionFacingPlanInfo(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) string {
-	for _, status := range []string{objects.ObjectStatusInProgress, objects.ObjectStatusActive} {
+	info, _, _ := executionFacingPlanDetails(ctx, sec, sp)
+	return info
+}
+
+func executionFacingPlanDetails(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) (info string, status string, title string) {
+	for _, st := range []string{objects.ObjectStatusInProgress, objects.ObjectStatusActive} {
 		filter := storage.ListFilter{
 			Kind: objects.KindPriorityPlan,
 			Filters: map[string]any{
-				objects.FieldKeyStatus: status,
+				objects.FieldKeyStatus: st,
 			},
 		}
 		res, err := sp.List(ctx, sec, nil, filter)
@@ -226,18 +511,39 @@ func executionFacingPlanInfo(ctx context.Context, sec *pkgctx.SecurityContext, s
 		}
 		first := res.Objects[0]
 		pID, _ := first[objects.FieldKeyID].(string)
-		title, _ := first[objects.FieldKeyTitle].(string)
+		pTitle, _ := first[objects.FieldKeyTitle].(string)
 		pID = strings.TrimSpace(pID)
-		title = strings.TrimSpace(title)
+		pTitle = strings.TrimSpace(pTitle)
 		if pID == "" {
 			continue
 		}
-		if title == "" {
-			return pID
+		if pTitle == "" {
+			return pID, st, ""
 		}
-		return fmt.Sprintf("Active plan in progress: %s (%s)", title, pID)
+		return fmt.Sprintf("Active plan in progress: %s (%s)", pTitle, pID), st, pTitle
 	}
-	return ""
+	return "", "", ""
+}
+
+func loadBacklogStatusCounts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) (planned, inProgress, exploring, validated int) {
+	res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindBacklogItem})
+	if err != nil {
+		return 0, 0, 0, 0
+	}
+	for _, obj := range res.Objects {
+		st, _ := obj[objects.FieldKeyStatus].(string)
+		switch strings.TrimSpace(st) {
+		case "planned":
+			planned++
+		case "in_progress":
+			inProgress++
+		case "exploring":
+			exploring++
+		case "validated":
+			validated++
+		}
+	}
+	return planned, inProgress, exploring, validated
 }
 
 func resolveContinuationSeatID(projectRoot, agentID string) string {
@@ -263,48 +569,54 @@ func resolveContinuationSeatID(projectRoot, agentID string) string {
 
 // emitContinuationDecision maps the generic continue/allow decision onto vendor
 // host contracts. Cursor stop hooks require followup_message (not decision/message).
+// Claude Code Stop hooks emit {"decision":"block","reason":...} to keep going
+// and empty stdout (exit 0) to allow stopping.
 func emitContinuationDecision(out io.Writer, vendor string, decision string, reason string) error {
-	v := strings.ToLower(strings.TrimSpace(vendor))
+	v, err := normalizeContinuationVendor(vendor)
+	if err != nil {
+		return err
+	}
 	switch v {
-	case "claude":
-		d := decision
-		if d == "continue" {
-			d = "block"
+	case vendorClaudeCode:
+		if decision != decisionContinue {
+			return nil
 		}
-		output := map[string]any{"decision": d}
+		output := map[string]any{"decision": decisionBlock}
 		if reason != "" {
 			output["reason"] = reason
 		}
 		return encodeJSON(out, output)
-	case "cursor":
+	case vendorCursor:
 		// Cursor Agent `stop` hook: empty object ends the turn; followup_message
 		// is auto-submitted as the next user message (host specialization only).
-		if decision != "continue" || strings.TrimSpace(reason) == "" {
+		if decision != decisionContinue || strings.TrimSpace(reason) == "" {
 			return encodeJSON(out, map[string]any{})
 		}
 		return encodeJSON(out, map[string]any{
 			"followup_message":   reason,
 			"additional_context": reason,
 		})
-	case "windsurf", "cascade":
+	case vendorWindsurf, vendorCascade:
 		output := map[string]any{"decision": decision}
 		if reason != "" {
 			output["reason"] = reason
 			output["explanation"] = reason
 		}
 		return encodeJSON(out, output)
-	case "cline", "roo":
+	case vendorCline, vendorRoo:
 		output := map[string]any{"decision": decision}
 		if reason != "" {
 			output["reason"] = reason
 		}
 		return encodeJSON(out, output)
-	default:
+	case vendorAntigravity, vendorGeneric:
 		output := continuationHookOutput{
 			Decision: decision,
 			Reason:   reason,
 		}
 		return encodeJSON(out, output)
+	default:
+		return fmt.Errorf("unsupported continuation hook vendor %q", vendor)
 	}
 }
 

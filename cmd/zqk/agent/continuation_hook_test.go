@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -149,6 +151,7 @@ func TestContinuationHook_BoundaryValidationAndErrorRecovery(t *testing.T) {
 
 	// Subtest 6: Cursor stop-hook contract is followup_message (not decision/message).
 	{
+		_ = fileutil.Remove(continuationBudgetPath(root))
 		var outBuf bytes.Buffer
 		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "cursor", markerPath, "", "", strings.NewReader("{}"), &outBuf)
 		require.NoError(t, err)
@@ -161,6 +164,7 @@ func TestContinuationHook_BoundaryValidationAndErrorRecovery(t *testing.T) {
 
 	// Subtest 7: Windsurf / Cascade vendor format (decision is "continue" with explanation & reason)
 	{
+		_ = fileutil.Remove(continuationBudgetPath(root))
 		var outBuf bytes.Buffer
 		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "windsurf", markerPath, "", "", strings.NewReader("{}"), &outBuf)
 		require.NoError(t, err)
@@ -173,6 +177,7 @@ func TestContinuationHook_BoundaryValidationAndErrorRecovery(t *testing.T) {
 
 	// Subtest 8: Cline / Roo vendor format (decision is "continue" with reason)
 	{
+		_ = fileutil.Remove(continuationBudgetPath(root))
 		var outBuf bytes.Buffer
 		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "cline", markerPath, "", "", strings.NewReader("{}"), &outBuf)
 		require.NoError(t, err)
@@ -279,4 +284,232 @@ func TestContinuationHook_BroadcastSteeringInboxFallback(t *testing.T) {
 	assert.Equal(t, "continue", hookOut.Decision)
 	assert.Contains(t, hookOut.Reason, "Pending steering inbox (1 unacked message(s))")
 	assert.Contains(t, hookOut.Reason, "General broadcast steering for active cycle")
+}
+
+func TestContinuationHook_ClaudeCodeCanonicalAndAlias(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-CLAUDE-HOOK-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Claude Code Stop Hook Parity",
+		objects.FieldKeyDescription:   "Verify Claude Code Stop hook canonical and alias vendors",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	markerPath := filepath.Join(root, paths.ProjectDataDir, "state", "cap_loop_active")
+	stdinPayload := `{"hook_event_name":"Stop","stop_hook_active":false}`
+
+	for _, vendor := range []string{"claude_code", "claude"} {
+		t.Run(vendor, func(t *testing.T) {
+			_ = fileutil.Remove(continuationBudgetPath(root))
+			var outBuf bytes.Buffer
+			err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendor, markerPath, "", "", strings.NewReader(stdinPayload), &outBuf)
+			require.NoError(t, err)
+
+			var raw map[string]any
+			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
+			assert.Equal(t, "block", raw["decision"], "vendor %s must emit block, not continue", vendor)
+			reason, _ := raw["reason"].(string)
+			assert.Contains(t, reason, "PRI-CLAUDE-HOOK-001")
+			assert.NotContains(t, reason, "POL-AGENT-TPM-PROCESS-ADMIN-001")
+		})
+	}
+}
+
+func TestContinuationHook_UnknownVendorRejected(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	for _, badVendor := range []string{"bogus", "unknown_ide", ""} {
+		t.Run("vendor_"+badVendor, func(t *testing.T) {
+			var outBuf bytes.Buffer
+			err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, badVendor, "", "", "", strings.NewReader("{}"), &outBuf)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "unsupported continuation hook vendor")
+			assert.Empty(t, outBuf.String())
+
+			var emitBuf bytes.Buffer
+			emitErr := emitContinuationDecision(&emitBuf, badVendor, "continue", "reason")
+			require.Error(t, emitErr)
+			assert.Empty(t, emitBuf.String())
+		})
+	}
+}
+
+func TestContinuationHook_StopHookActiveAllowsStop(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-CLAUDE-STOP-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Prevent Unbounded Token Loops",
+		objects.FieldKeyDescription:   "Honor stop_hook_active to prevent unbounded loops",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	stateDir := filepath.Join(root, paths.ProjectDataDir, "state")
+	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
+	markerPath := filepath.Join(stateDir, "cap_loop_active")
+	require.NoError(t, fileutil.WriteFile(markerPath, []byte("active"), 0644))
+
+	stdinPayload := `{"hook_event_name":"Stop","stop_hook_active":true}`
+	for _, vendor := range []string{"claude_code", "claude"} {
+		t.Run(vendor, func(t *testing.T) {
+			var outBuf bytes.Buffer
+			err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendor, markerPath, "", "", strings.NewReader(stdinPayload), &outBuf)
+			require.NoError(t, err)
+			assert.Empty(t, strings.TrimSpace(outBuf.String()), "stop_hook_active=true must allow stop without emitting block")
+
+			budget := loadContinuationBudget(root)
+			assert.Equal(t, "allow", budget.LastDecision)
+			assert.Equal(t, budgetReasonStopHookActive, budget.LastReason)
+			assert.Equal(t, 0, budget.ConsecutiveContinuations)
+		})
+	}
+}
+
+func TestContinuationHook_BudgetExhaustionAndEnvOverride(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-BUDGET-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Budgeted Continuation",
+		objects.FieldKeyDescription:   "Enforce continuation budget limits",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	markerPath := filepath.Join(root, paths.ProjectDataDir, "state", "cap_loop_active")
+	t.Setenv(envMaxContinuations, "3")
+
+	for i := 1; i <= 3; i++ {
+		var outBuf bytes.Buffer
+		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", markerPath, "", "", strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &outBuf)
+		require.NoError(t, err)
+
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
+		assert.Equal(t, "block", raw["decision"], "iteration %d should block", i)
+
+		budget := loadContinuationBudget(root)
+		assert.Equal(t, i, budget.ConsecutiveContinuations)
+		assert.Equal(t, 3, budget.MaxContinuations)
+		assert.Equal(t, "continue", budget.LastDecision)
+	}
+
+	// 4th consecutive call hits budget limit -> allows stop and records budget_exhausted
+	var outBuf bytes.Buffer
+	err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", markerPath, "", "", strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &outBuf)
+	require.NoError(t, err)
+	assert.Empty(t, strings.TrimSpace(outBuf.String()), "exhausted budget must allow stop")
+
+	budgetBytes, err := fileutil.ReadFile(continuationBudgetPath(root))
+	require.NoError(t, err)
+	var persisted continuationBudgetState
+	require.NoError(t, json.Unmarshal(budgetBytes, &persisted))
+	assert.Equal(t, "allow", persisted.LastDecision)
+	assert.Equal(t, budgetReasonBudgetExhausted, persisted.LastReason)
+	assert.Equal(t, 0, persisted.ConsecutiveContinuations)
+	assert.NotEmpty(t, persisted.LastTimestamp)
+}
+
+func TestContinuationHook_CooldownAllowsStop(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	stateDir := filepath.Join(root, paths.ProjectDataDir, "state")
+	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
+	markerPath := filepath.Join(stateDir, "cap_loop_active")
+	require.NoError(t, fileutil.WriteFile(markerPath, []byte("active"), 0644))
+
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	opts := continuationHookOptions{
+		ProjectRoot:      root,
+		Vendor:           "claude_code",
+		MarkerPath:       markerPath,
+		MaxContinuations: 5,
+		CooldownSeconds:  30,
+		Now:              func() time.Time { return now },
+	}
+
+	// First call continues
+	var out1 bytes.Buffer
+	require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, opts, strings.NewReader(`{"stop_hook_active":false}`), &out1))
+	assert.Contains(t, out1.String(), `"decision": "block"`)
+
+	// Second call 10s later is within 30s cooldown -> allows stop
+	now = now.Add(10 * time.Second)
+	var out2 bytes.Buffer
+	require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, opts, strings.NewReader(`{"stop_hook_active":false}`), &out2))
+	assert.Empty(t, strings.TrimSpace(out2.String()))
+	budget := loadContinuationBudget(root)
+	assert.Equal(t, budgetReasonCooldownActive, budget.LastReason)
+}
+
+func TestContinuationHook_EditionHonestReason(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-EDITION-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Community Delivery Cycle",
+		objects.FieldKeyDescription:   "Ensure edition-honest continuation guidance",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	markerPath := filepath.Join(root, paths.ProjectDataDir, "state", "cap_loop_active")
+	var outBuf bytes.Buffer
+	err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", markerPath, "", "", strings.NewReader(`{"stop_hook_active":false}`), &outBuf)
+	require.NoError(t, err)
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &raw))
+	reason, _ := raw["reason"].(string)
+	assert.NotEmpty(t, reason)
+	assert.NotContains(t, reason, "POL-AGENT-TPM-PROCESS-ADMIN-001")
+	assert.NotContains(t, reason, "swarm-init")
+	assert.NotContains(t, reason, "advance fill_item")
+	assert.NotContains(t, reason, "absorb peer lands")
+
+	exe := brand.ExecutableName()
+	assert.Contains(t, reason, exe+" workflow whats-next")
+	assert.Contains(t, reason, exe+" object list backlog_item")
+	assert.Contains(t, reason, exe+" system check")
 }
