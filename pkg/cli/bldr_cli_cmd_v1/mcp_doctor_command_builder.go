@@ -26,7 +26,7 @@ func NewMcpDoctorCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("host", "", "", "Target MCP host to diagnose (claude_code, cursor, ide, cline, roo_code; default: auto-detect)")
 	builder.AddStringFlag("format", "f", "table", "Output format: table or json")
 	builder.AddIntFlag("probes", "", 3, "Number of pipelined stdio handshake probes to run (0 to skip)")
-	builder.AddDurationFlag("timeout", "", "15s", "Per-probe timeout for stdio handshake")
+	builder.AddDurationFlag("probe-timeout", "", "15s", "Per-probe timeout for stdio handshake")
 	builder.AddBoolFlag("side-effects", "", false, "Snapshot host-global MCP configs before/after running the command after '--'")
 	cmd := builder.Build()
 	cli.RequireSession(cmd, false)

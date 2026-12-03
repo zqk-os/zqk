@@ -42,10 +42,10 @@ func runEnsure(cmd *cobra.Command, _ []string) error {
 				String("bin", binPath).
 				Log()
 		}
-		// Cursor Customize (~/.cursor/mcp.json) + project .cursor/mcp.json.
-		// empty global mcpServers after UI move.
-		if instErr := mcppkg.AutoInstall(target.projectRoot, target.logger); instErr != nil {
-			logging.Fluent(target.logger).Warn("mcp.json AutoInstall incomplete").
+		// Keep project-local MCP configs fresh without mutating user-global IDE configs
+		// (explicit global writes remain behind `zqk mcp install --global`, #1339).
+		if instErr := mcppkg.AutoInstallProjectOnly(target.projectRoot, target.logger); instErr != nil {
+			logging.Fluent(target.logger).Warn("mcp.json AutoInstallProjectOnly incomplete").
 				WithError(instErr).
 				Log()
 		}

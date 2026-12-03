@@ -265,3 +265,72 @@ func TestRunDoctor_SideEffectsGuard(t *testing.T) {
 		assert.Equal(t, filepath.Clean(globalClaude), rep.SideEffects.Changes[0].Path)
 	})
 }
+
+func TestRunDoctor_ParentDeadlineDuringAndBeforeProbe(t *testing.T) {
+	projectRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	// Fake MCP server that stalls long enough for the short parent deadline to fire.
+	script := `#!/bin/sh
+exec sleep 5
+`
+	fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+	writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+	parentCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	rep, err := mcp.RunDoctor(parentCtx, mcp.DoctorOptions{
+		ProjectRoot:  projectRoot,
+		HomeDir:      fakeHome,
+		Host:         nodesovereignty.HostClaudeCode,
+		Probes:       3,
+		ProbesSet:    true,
+		ProbeTimeout: 15 * time.Second,
+	})
+	require.NoError(t, err)
+	assert.False(t, rep.OK)
+	require.Len(t, rep.Probes, 3)
+
+	// Probe #1 was in-flight when parent deadline fired: must NOT claim 15s probe timeout.
+	assert.False(t, rep.Probes[0].OK)
+	assert.Contains(t, rep.Probes[0].Error, "parent deadline exceeded")
+	assert.NotContains(t, rep.Probes[0].Error, "probe timed out after 15s")
+
+	// Remaining probes must be cleanly skipped rather than failing with spawn failed: context canceled.
+	for _, p := range rep.Probes[1:] {
+		assert.False(t, p.OK)
+		assert.True(t, p.Skipped, "probe #%d should be marked skipped", p.ProbeIndex)
+		assert.Equal(t, "skipped: parent deadline exceeded", p.Error)
+		assert.NotContains(t, p.Error, "spawn failed")
+	}
+}
+
+func TestRunDoctor_PerProbeTimeoutReportedWhenParentActive(t *testing.T) {
+	projectRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	script := `#!/bin/sh
+exec sleep 5
+`
+	fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+	writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+	rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+		ProjectRoot:  projectRoot,
+		HomeDir:      fakeHome,
+		Host:         nodesovereignty.HostClaudeCode,
+		Probes:       1,
+		ProbesSet:    true,
+		ProbeTimeout: 150 * time.Millisecond,
+	})
+	require.NoError(t, err)
+	assert.False(t, rep.OK)
+	require.Len(t, rep.Probes, 1)
+	assert.False(t, rep.Probes[0].Skipped)
+	assert.Equal(t, "probe timed out after 150ms", rep.Probes[0].Error)
+}
