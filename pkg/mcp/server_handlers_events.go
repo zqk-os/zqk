@@ -147,7 +147,7 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 				return nil
 			}
 		}
-		if s.multiClient.Load() && writer != nil {
+		if writer != nil {
 			q := s.queueForWriter(writer, format)
 			if q != nil && q.Enqueue(data, format, "normal", nil) {
 				return nil
@@ -165,6 +165,9 @@ func (s *Server) handleEventsSubscribe(_ context.Context, _ string, params json.
 		)
 		if writer == nil || format == nil {
 			return errfmt.Errorf("transport not available")
+		}
+		if q := s.getWriterQueue(writer); q != nil && q.Enqueue(data, format, "normal", nil) {
+			return nil
 		}
 		transport := NewDefaultTransport()
 		return transport.WriteMessage(writer, data, format)

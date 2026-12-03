@@ -64,6 +64,13 @@ func (sc *ServeCoordinator) ServeLoop() error {
 	traceWriter := sc.lifecycle.GetTraceWriter()
 	baseCtx := sc.lifecycle.GetBaseContext()
 
+	// Pre-register the single per-connection writer queue BEFORE reading the first
+	// request so pipelined initialize + notifications/initialized + tools/list
+	// responses and parse errors all serialize through one writerLoop in FIFO order.
+	if writer != nil && sc.server != nil && !sc.server.isShuttingDown() {
+		sc.server.queueForWriter(writer, &MessageFormat{IsRawJSON: true})
+	}
+
 	var readChan <-chan ReadResult
 
 	for {
@@ -294,8 +301,10 @@ func (sc *ServeCoordinator) shutdownIdleSession(reason string, writer *bufio.Wri
 }
 
 func (sc *ServeCoordinator) finalizeShutdown(reason string, writer *bufio.Writer) error {
-	_ = writer.Flush()
 	sc.server.shutdownSequence(reason)
+	if writer != nil {
+		sc.server.stopConnectionWriter(writer)
+	}
 	return nil
 }
 
@@ -359,10 +368,8 @@ func (sc *ServeCoordinator) handleClientDisconnect(writer *bufio.Writer) error {
 		sc.server.releaseConnectionWriter(writer)
 	} else {
 		sc.server.traceLogf("[MCP_INFO] Client disconnected (EOF) - resetting state for re-initialization")
+		sc.server.stopConnectionWriter(writer)
 		sc.resetServerState()
-		if writer != nil {
-			_ = writer.Flush()
-		}
 	}
 	// Continue serving loop instead of returning - allows new client to connect
 	// Return a sentinel error that ServeLoop will handle by continuing
@@ -414,8 +421,10 @@ func (sc *ServeCoordinator) handleContextError(readErr error, writer *bufio.Writ
 		return io.EOF
 	}
 
-	_ = writer.Flush()
 	sc.server.shutdownSequence(shutdownReason)
+	if writer != nil {
+		sc.server.stopConnectionWriter(writer)
+	}
 	return nil // Clean exit
 }
 

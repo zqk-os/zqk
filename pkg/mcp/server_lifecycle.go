@@ -156,6 +156,20 @@ func (s *Server) shutdownSequence(reason string) {
 		s.traceLogf("[MCP_DEBUG] Shutdown could not acquire clientsMu (skipped stopping queues): reason=%s", reason)
 	}
 
+	// 2b. Stop all per-writer connection queues so no writerLoop can race with final flush.
+	var writerQueues []*MessageQueue
+	s.writerQueuesMu.Lock()
+	for w, q := range s.writerQueues {
+		if q != nil {
+			writerQueues = append(writerQueues, q)
+		}
+		delete(s.writerQueues, w)
+	}
+	s.writerQueuesMu.Unlock()
+	for _, q := range writerQueues {
+		q.Stop()
+	}
+
 	// CRITICAL: Do NOT call SendLogDebug here - even though we released the lock,
 	// SendLogDebug -> SendLogMessage -> findClientQueue() could still race with other operations
 	// Write directly to trace file to avoid any potential lock contention
