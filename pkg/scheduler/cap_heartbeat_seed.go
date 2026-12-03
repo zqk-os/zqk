@@ -1,0 +1,133 @@
+// Copyright (c) 2026 ZQK Authors.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package scheduler
+
+import (
+	"context"
+	"strings"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
+	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+)
+
+const (
+	capHeartbeatFieldTriggerType   = "trigger_type"
+	capHeartbeatFieldEnabled       = "enabled"
+	capHeartbeatFieldExecutionMode = "execution_mode"
+	capHeartbeatFieldCategory      = "category"
+
+	capHeartbeatTriggerTypeTimer      = "timer"
+	capHeartbeatExecutionModeReusable = "reusable"
+)
+
+// CAPHeartbeatJobInfo summarizes the live SCH-cap-heartbeat scheduler_job object.
+type CAPHeartbeatJobInfo struct {
+	ID           string
+	Enabled      bool
+	ScheduleExpr string
+	Present      bool
+}
+
+// EnsureCapHeartbeatJob idempotently ensures SCH-cap-heartbeat exists and is enabled
+// in kernel storage without overwriting user schedule customizations.
+func EnsureCapHeartbeatJob(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+	projectRoot string,
+) (CAPHeartbeatJobInfo, error) {
+	if sp == nil {
+		return CAPHeartbeatJobInfo{}, nil
+	}
+	if sec == nil {
+		sec = pkgctx.NewSystemSecurityContext()
+	}
+
+	existing, err := sp.Read(ctx, sec, CapHeartbeatJobID)
+	if err == nil && existing != nil {
+		info := extractCAPHeartbeatJobInfo(existing)
+		if !info.Enabled {
+			if err := sp.Update(ctx, sec, CapHeartbeatJobID, map[string]any{
+				capHeartbeatFieldEnabled: true,
+			}); err != nil {
+				return CAPHeartbeatJobInfo{}, err
+			}
+			_ = storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob})
+			info.Enabled = true
+		}
+		return info, nil
+	}
+
+	jobObj := map[string]any{
+		objects.FieldKeyID:                 CapHeartbeatJobID,
+		objects.FieldKeyKind:               objects.KindSchedulerJob,
+		objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+		objects.FieldKeyTitle:              CapHeartbeatJobTitle,
+		objects.FieldKeyDescription:        CapHeartbeatJobDescription,
+		objects.FieldKeyStatus:             objects.ObjectStatusActive,
+		objects.FieldKeyJobType:            JobTypeCapHeartbeat,
+		capHeartbeatFieldTriggerType:       capHeartbeatTriggerTypeTimer,
+		objects.FieldKeyScheduleExpression: DefaultCapHeartbeatScheduleExpr,
+		capHeartbeatFieldEnabled:           true,
+		capHeartbeatFieldExecutionMode:     capHeartbeatExecutionModeReusable,
+		capHeartbeatFieldCategory:          CapHeartbeatJobCategory,
+		objects.FieldKeyNamespaceID:        CapHeartbeatJobNamespaceID,
+	}
+	if err := sp.Create(ctx, sec, jobObj); err != nil {
+		return CAPHeartbeatJobInfo{}, err
+	}
+	_ = storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob})
+
+	return CAPHeartbeatJobInfo{
+		ID:           CapHeartbeatJobID,
+		Enabled:      true,
+		ScheduleExpr: DefaultCapHeartbeatScheduleExpr,
+		Present:      true,
+	}, nil
+}
+
+// InspectCapHeartbeatJob reads SCH-cap-heartbeat from kernel storage without mutating it.
+func InspectCapHeartbeatJob(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+) CAPHeartbeatJobInfo {
+	if sp == nil {
+		return CAPHeartbeatJobInfo{}
+	}
+	if sec == nil {
+		sec = pkgctx.NewSystemSecurityContext()
+	}
+	existing, err := sp.Read(ctx, sec, CapHeartbeatJobID)
+	if err != nil || existing == nil {
+		return CAPHeartbeatJobInfo{}
+	}
+	return extractCAPHeartbeatJobInfo(existing)
+}
+
+func extractCAPHeartbeatJobInfo(obj map[string]any) CAPHeartbeatJobInfo {
+	id, _ := obj[objects.FieldKeyID].(string)
+	if strings.TrimSpace(id) == emptyValue {
+		id = CapHeartbeatJobID
+	}
+	enabled, _ := obj[capHeartbeatFieldEnabled].(bool)
+	scheduleExpr, _ := obj[objects.FieldKeyScheduleExpression].(string)
+	return CAPHeartbeatJobInfo{
+		ID:           strings.TrimSpace(id),
+		Enabled:      enabled,
+		ScheduleExpr: strings.TrimSpace(scheduleExpr),
+		Present:      true,
+	}
+}

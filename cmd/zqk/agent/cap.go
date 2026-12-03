@@ -32,6 +32,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -41,31 +42,39 @@ const (
 	capFlagAgentID         = "agent-id"
 	capFlagSessionID       = "session-id"
 	capFlagDispatchMode    = "dispatch-mode"
+	capFlagPermissionMode  = "permission-mode"
+	capFlagAllowedTools    = "allowed-tools"
 	capFlagBy              = "by"
 	capFlagReason          = "reason"
 	capFlagOperatorEngaged = "operator-engaged"
 	capFlagFormat          = "format"
 
-	capFormatText = "text"
-	capFormatJSON = "json"
-	capFormatYAML = "yaml"
+	capFormatText  = "text"
+	capFormatTable = "table"
+	capFormatJSON  = "json"
+	capFormatYAML  = "yaml"
 )
 
 // capStatusPayload is the structured response for `zqk agent cap status`.
 type capStatusPayload struct {
-	Enabled         bool   `json:"enabled" yaml:"enabled"`
-	OperatorEngaged bool   `json:"operator_engaged" yaml:"operator_engaged"`
-	Vendor          string `json:"vendor,omitempty" yaml:"vendor,omitempty"`
-	AgentID         string `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	SessionID       string `json:"session_id,omitempty" yaml:"session_id,omitempty"`
-	DispatchMode    string `json:"dispatch_mode,omitempty" yaml:"dispatch_mode,omitempty"`
-	StartedBy       string `json:"started_by,omitempty" yaml:"started_by,omitempty"`
-	StoppedBy       string `json:"stopped_by,omitempty" yaml:"stopped_by,omitempty"`
-	Reason          string `json:"reason,omitempty" yaml:"reason,omitempty"`
-	UpdatedAt       string `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
-	MarkerPresent   bool   `json:"marker_present" yaml:"marker_present"`
-	ActivePlanID    string `json:"active_plan_id,omitempty" yaml:"active_plan_id,omitempty"`
-	LastHeartbeat   any    `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
+	Enabled              bool     `json:"enabled" yaml:"enabled"`
+	OperatorEngaged      bool     `json:"operator_engaged" yaml:"operator_engaged"`
+	Vendor               string   `json:"vendor,omitempty" yaml:"vendor,omitempty"`
+	AgentID              string   `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	SessionID            string   `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	DispatchMode         string   `json:"dispatch_mode,omitempty" yaml:"dispatch_mode,omitempty"`
+	PermissionMode       string   `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
+	AllowedTools         []string `json:"allowed_tools,omitempty" yaml:"allowed_tools,omitempty"`
+	StartedBy            string   `json:"started_by,omitempty" yaml:"started_by,omitempty"`
+	StoppedBy            string   `json:"stopped_by,omitempty" yaml:"stopped_by,omitempty"`
+	Reason               string   `json:"reason,omitempty" yaml:"reason,omitempty"`
+	UpdatedAt            string   `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+	MarkerPresent        bool     `json:"marker_present" yaml:"marker_present"`
+	ActivePlanID         string   `json:"active_plan_id,omitempty" yaml:"active_plan_id,omitempty"`
+	HeartbeatJobID       string   `json:"heartbeat_job_id,omitempty" yaml:"heartbeat_job_id,omitempty"`
+	HeartbeatJobEnabled  bool     `json:"heartbeat_job_enabled" yaml:"heartbeat_job_enabled"`
+	HeartbeatJobSchedule string   `json:"heartbeat_job_schedule,omitempty" yaml:"heartbeat_job_schedule,omitempty"`
+	LastHeartbeat        any      `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
 }
 
 // NewCAPCmd creates the `zqk agent cap` command group for controlling the kernel CAP gate.
@@ -108,10 +117,12 @@ func runCAPStart(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	agentID := flags.String(cmd, capFlagAgentID)
 	sessionID := flags.String(cmd, capFlagSessionID)
 	dispatchMode := flags.String(cmd, capFlagDispatchMode)
+	permissionMode := flags.String(cmd, capFlagPermissionMode)
+	allowedTools := flags.StringSliceTrimmed(cmd, capFlagAllowedTools)
 	startedBy := flags.String(cmd, capFlagBy)
 	reason := flags.String(cmd, capFlagReason)
-	format := flags.String(cmd, capFlagFormat)
-	if err := flags.Err(); err != nil {
+	format, err := resolveCAPFormat(cmd, &flags)
+	if err != nil {
 		return err
 	}
 
@@ -124,15 +135,24 @@ func runCAPStart(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		return err
 	}
 	state, err := gov.StartGate(community.CAPGateStartOptions{
-		Vendor:       vendor,
-		AgentID:      agentID,
-		SessionID:    sessionID,
-		DispatchMode: dispatchMode,
-		StartedBy:    startedBy,
-		Reason:       reason,
+		Vendor:         vendor,
+		AgentID:        agentID,
+		SessionID:      sessionID,
+		DispatchMode:   dispatchMode,
+		PermissionMode: permissionMode,
+		AllowedTools:   allowedTools,
+		StartedBy:      startedBy,
+		Reason:         reason,
 	})
 	if err != nil {
 		return err
+	}
+
+	ctx, sec, sp := procStorageTuple(proc)
+	if sp != nil {
+		if _, err := scheduler.EnsureCapHeartbeatJob(ctx, sec, sp, proc.ProjectRoot()); err != nil {
+			return errfmt.Newf("failed to ensure %s scheduler job", scheduler.CapHeartbeatJobID).Wrap(err)
+		}
 	}
 
 	return renderCAPGateOutput(cmd, format, state, func(w io.Writer) error {
@@ -149,8 +169,8 @@ func runCAPStop(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	stoppedBy := flags.String(cmd, capFlagBy)
 	reason := flags.String(cmd, capFlagReason)
 	operatorEngaged := flags.Bool(cmd, capFlagOperatorEngaged)
-	format := flags.String(cmd, capFlagFormat)
-	if err := flags.Err(); err != nil {
+	format, err := resolveCAPFormat(cmd, &flags)
+	if err != nil {
 		return err
 	}
 
@@ -180,8 +200,8 @@ func runCAPStatus(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	}
 
 	var flags clipkg.FlagBag
-	format := flags.String(cmd, capFlagFormat)
-	if err := flags.Err(); err != nil {
+	format, err := resolveCAPFormat(cmd, &flags)
+	if err != nil {
 		return err
 	}
 
@@ -209,6 +229,7 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 	}
 
 	activePlanID := findActiveCAPPlanID(ctx, sec, sp)
+	hbJob := scheduler.InspectCapHeartbeatJob(ctx, sec, sp)
 
 	payload := capStatusPayload{
 		Enabled:         gate.Enabled,
@@ -217,6 +238,8 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 		AgentID:         gate.AgentID,
 		SessionID:       gate.SessionID,
 		DispatchMode:    gate.DispatchMode,
+		PermissionMode:  gate.PermissionMode,
+		AllowedTools:    gate.AllowedTools,
 		StartedBy:       gate.StartedBy,
 		StoppedBy:       gate.StoppedBy,
 		Reason:          gate.Reason,
@@ -224,6 +247,11 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 		MarkerPresent:   gov.IsActive(),
 		ActivePlanID:    activePlanID,
 		LastHeartbeat:   loadLastCAPHeartbeat(projectRoot),
+	}
+	if hbJob.Present {
+		payload.HeartbeatJobID = hbJob.ID
+		payload.HeartbeatJobEnabled = hbJob.Enabled
+		payload.HeartbeatJobSchedule = hbJob.ScheduleExpr
 	}
 	return payload, nil
 }
@@ -262,11 +290,35 @@ func loadLastCAPHeartbeat(projectRoot string) any {
 	return parsed
 }
 
+func resolveCAPFormat(cmd *cobra.Command, flags *clipkg.FlagBag) (string, error) {
+	format := flags.String(cmd, capFlagFormat)
+	if err := flags.Err(); err != nil {
+		return "", err
+	}
+	if err := validateCAPFormat(format); err != nil {
+		return "", err
+	}
+	return format, nil
+}
+
+func validateCAPFormat(formatRaw string) error {
+	format := strings.ToLower(strings.TrimSpace(formatRaw))
+	switch format {
+	case "", capFormatText, capFormatTable, capFormatJSON, capFormatYAML:
+		return nil
+	default:
+		return errfmt.Errorf("unsupported format %q (supported: %s, %s, %s, %s)", formatRaw, capFormatText, capFormatTable, capFormatJSON, capFormatYAML)
+	}
+}
+
 func renderCAPGateOutput(cmd *cobra.Command, formatRaw string, payload any, textFn func(io.Writer) error) error {
+	if err := validateCAPFormat(formatRaw); err != nil {
+		return err
+	}
 	out := cmd.OutOrStdout()
 	format := strings.ToLower(strings.TrimSpace(formatRaw))
 	switch format {
-	case "", capFormatText:
+	case "", capFormatText, capFormatTable:
 		return textFn(out)
 	case capFormatJSON:
 		data, err := json.MarshalIndent(payload, "", "  ")
@@ -283,7 +335,7 @@ func renderCAPGateOutput(cmd *cobra.Command, formatRaw string, payload any, text
 		_, err = out.Write(data)
 		return err
 	default:
-		return errfmt.Errorf("unsupported format %q (supported: %s, %s, %s)", formatRaw, capFormatText, capFormatJSON, capFormatYAML)
+		return errfmt.Errorf("unsupported format %q (supported: %s, %s, %s, %s)", formatRaw, capFormatText, capFormatTable, capFormatJSON, capFormatYAML)
 	}
 }
 
@@ -303,6 +355,12 @@ func renderCAPGateText(w io.Writer, heading string, state community.CAPGateState
 	}
 	if state.DispatchMode != "" {
 		fmt.Fprintf(&b, "  dispatch_mode:    %s\n", state.DispatchMode)
+	}
+	if state.PermissionMode != "" {
+		fmt.Fprintf(&b, "  permission_mode:  %s\n", state.PermissionMode)
+	}
+	if len(state.AllowedTools) > 0 {
+		fmt.Fprintf(&b, "  allowed_tools:    %s\n", strings.Join(state.AllowedTools, ","))
 	}
 	if state.StartedBy != "" {
 		fmt.Fprintf(&b, "  started_by:       %s\n", state.StartedBy)
@@ -338,6 +396,12 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	if st.DispatchMode != "" {
 		fmt.Fprintf(&b, "  dispatch_mode:    %s\n", st.DispatchMode)
 	}
+	if st.PermissionMode != "" {
+		fmt.Fprintf(&b, "  permission_mode:  %s\n", st.PermissionMode)
+	}
+	if len(st.AllowedTools) > 0 {
+		fmt.Fprintf(&b, "  allowed_tools:    %s\n", strings.Join(st.AllowedTools, ","))
+	}
 	if st.StartedBy != "" {
 		fmt.Fprintf(&b, "  started_by:       %s\n", st.StartedBy)
 	}
@@ -352,6 +416,13 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	}
 	if st.ActivePlanID != "" {
 		fmt.Fprintf(&b, "  active_plan_id:   %s\n", st.ActivePlanID)
+	}
+	if st.HeartbeatJobID != "" {
+		fmt.Fprintf(&b, "  heartbeat_job_id:       %s\n", st.HeartbeatJobID)
+		fmt.Fprintf(&b, "  heartbeat_job_enabled:  %t\n", st.HeartbeatJobEnabled)
+		if st.HeartbeatJobSchedule != "" {
+			fmt.Fprintf(&b, "  heartbeat_job_schedule: %s\n", st.HeartbeatJobSchedule)
+		}
 	}
 	if st.LastHeartbeat != nil {
 		if raw, err := json.Marshal(st.LastHeartbeat); err == nil {

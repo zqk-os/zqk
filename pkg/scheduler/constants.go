@@ -62,12 +62,20 @@ const CVSDatacellTickJobID = "SCH-cvs-datacell-tick"
 
 // CapHeartbeatJobID is the fixed scheduler_job id for the cap_heartbeat job.
 // Intentionally NOT in jobs_paused_schedule_exempt_job_ids so it honors jobs_paused.
-const CapHeartbeatJobID = "SCH-cap-heartbeat"
+const (
+	CapHeartbeatJobID               = "SCH-cap-heartbeat"
+	DefaultCapHeartbeatScheduleExpr = "*/5 * * * *"
+	CapHeartbeatJobTitle            = "CAP Heartbeat"
+	CapHeartbeatJobDescription      = "Kernel-owned periodic CAP heartbeat for idle autonomous seats"
+	CapHeartbeatJobCategory         = "maintenance"
+	CapHeartbeatJobNamespaceID      = "zqk:kernel"
+)
 
 // CAP heartbeat job environment keys.
 const (
-	EnvKeyCAPHeartbeatIdleSeconds = "CAP_HEARTBEAT_IDLE_SECONDS"
-	EnvKeyCAPHeartbeatSkipWindows = "CAP_HEARTBEAT_SKIP_WINDOWS" //nolint:gosec
+	EnvKeyCAPHeartbeatIdleSeconds          = "CAP_HEARTBEAT_IDLE_SECONDS"
+	EnvKeyCAPHeartbeatSkipWindows          = "CAP_HEARTBEAT_SKIP_WINDOWS" //nolint:gosec
+	EnvKeyCAPHeartbeatMaxDispatchesPerHour = "CAP_HEARTBEAT_MAX_DISPATCHES_PER_HOUR"
 )
 
 // Convergence orchestrate subprocess constants.

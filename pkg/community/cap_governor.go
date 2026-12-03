@@ -64,26 +64,30 @@ const (
 // CAPGateState represents the kernel-owned persistent CAP loop gate state
 // stored at .zqk/state/cap_gate.json.
 type CAPGateState struct {
-	Enabled         bool   `json:"enabled"`
-	OperatorEngaged bool   `json:"operator_engaged"`
-	Vendor          string `json:"vendor,omitempty"`
-	AgentID         string `json:"agent_id,omitempty"`
-	SessionID       string `json:"session_id,omitempty"`
-	DispatchMode    string `json:"dispatch_mode,omitempty"`
-	StartedBy       string `json:"started_by,omitempty"`
-	StoppedBy       string `json:"stopped_by,omitempty"`
-	Reason          string `json:"reason,omitempty"`
-	UpdatedAt       string `json:"updated_at,omitempty"`
+	Enabled         bool     `json:"enabled"`
+	OperatorEngaged bool     `json:"operator_engaged"`
+	Vendor          string   `json:"vendor,omitempty"`
+	AgentID         string   `json:"agent_id,omitempty"`
+	SessionID       string   `json:"session_id,omitempty"`
+	DispatchMode    string   `json:"dispatch_mode,omitempty"`
+	PermissionMode  string   `json:"permission_mode,omitempty"`
+	AllowedTools    []string `json:"allowed_tools,omitempty"`
+	StartedBy       string   `json:"started_by,omitempty"`
+	StoppedBy       string   `json:"stopped_by,omitempty"`
+	Reason          string   `json:"reason,omitempty"`
+	UpdatedAt       string   `json:"updated_at,omitempty"`
 }
 
 // CAPGateStartOptions configures enabling the kernel CAP gate.
 type CAPGateStartOptions struct {
-	Vendor       string
-	AgentID      string
-	SessionID    string
-	DispatchMode string
-	StartedBy    string
-	Reason       string
+	Vendor         string
+	AgentID        string
+	SessionID      string
+	DispatchMode   string
+	PermissionMode string
+	AllowedTools   []string
+	StartedBy      string
+	Reason         string
 }
 
 // CAPGateStopOptions configures disabling the kernel CAP gate.
@@ -210,6 +214,12 @@ func (g *CAPGovernor) StartGate(opts CAPGateStartOptions) (CAPGateState, error) 
 	if startedBy == "" {
 		startedBy = DefaultCAPGateActor
 	}
+	var cleanTools []string
+	for _, raw := range opts.AllowedTools {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			cleanTools = append(cleanTools, trimmed)
+		}
+	}
 	state := CAPGateState{
 		Enabled:         true,
 		OperatorEngaged: false,
@@ -217,6 +227,8 @@ func (g *CAPGovernor) StartGate(opts CAPGateStartOptions) (CAPGateState, error) 
 		AgentID:         agentID,
 		SessionID:       strings.TrimSpace(opts.SessionID),
 		DispatchMode:    dispatchMode,
+		PermissionMode:  strings.TrimSpace(opts.PermissionMode),
+		AllowedTools:    cleanTools,
 		StartedBy:       startedBy,
 		Reason:          strings.TrimSpace(opts.Reason),
 		UpdatedAt:       time.Now().UTC().Format(time.RFC3339),

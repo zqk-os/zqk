@@ -31,6 +31,11 @@
 ./cli_specs/_schemas/trait_spec.schema.json
 ./cli_specs/_schemas/tray_config.schema.json
 ./cli_specs/agent/
+./cli_specs/agent/cap/
+./cli_specs/agent/cap/start_command.yaml
+./cli_specs/agent/cap/status_command.yaml
+./cli_specs/agent/cap/stop_command.yaml
+./cli_specs/agent/cap_command.yaml
 ./cli_specs/agent/chat-responder_command.yaml
 ./cli_specs/agent/claim_command.yaml
 ./cli_specs/agent/claim_gate_command.yaml
@@ -277,6 +282,7 @@
 ./cli_specs/object/ref/add_command.yaml
 ./cli_specs/object/ref/remove_command.yaml
 ./cli_specs/object/ref_command.yaml
+./cli_specs/object/requirements_command.yaml
 ./cli_specs/object/spec/
 ./cli_specs/object/spec/fields_command.yaml
 ./cli_specs/object/spec/get_command.yaml

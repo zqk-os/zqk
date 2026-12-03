@@ -20,6 +20,13 @@ flags:
     type: string
     default: "agent_feed"
     description: "CAP dispatch mode (agent_feed, headless)"
+  - name: permission-mode
+    type: string
+    default: ""
+    description: "Vendor-neutral permission mode for headless dispatch (e.g. plan, acceptEdits)"
+  - name: allowed-tools
+    type: stringSlice
+    description: "Comma-separated tool allowlist for headless dispatch (e.g. Read,Edit)"
   - name: by
     type: string
     default: "operator"

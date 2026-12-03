@@ -42,15 +42,21 @@ const (
 	CAPHeartbeatOutcomeSkippedPaused          = "skipped_paused"
 	CAPHeartbeatOutcomeSkippedWindow          = "skipped_window"
 	CAPHeartbeatOutcomeSkippedBusy            = "skipped_busy"
+	CAPHeartbeatOutcomeSkippedBudgetExhausted = "skipped_budget_exhausted"
 	CAPHeartbeatOutcomeError                  = "error"
 )
 
 const (
-	defaultCAPHeartbeatIdleThreshold   = 120 * time.Second
-	capHeartbeatStateDirName           = "state"
-	capHeartbeatContinuationBudgetFile = "continuation_budget.json"
-	capHeartbeatMetadataSkipWindowsKey = "skip_windows"
-	capHeartbeatDefaultNextStep        = "run zqk workflow whats-next"
+	defaultCAPHeartbeatIdleThreshold        = 120 * time.Second
+	defaultCAPHeartbeatMaxDispatchesPerHour = 12
+	capHeartbeatBudgetWindow                = time.Hour
+	capHeartbeatStateDirName                = "state"
+	capHeartbeatContinuationBudgetFile      = "continuation_budget.json"
+	capHeartbeatOperatorActivityFile        = "operator_activity.json"
+	capHeartbeatBudgetFileName              = "cap_heartbeat_budget.json"
+	capHeartbeatActiveTurnLockFile          = "active_turn.lock"
+	capHeartbeatMetadataSkipWindowsKey      = "skip_windows"
+	capHeartbeatDefaultNextStep             = "run zqk workflow whats-next"
 
 	capHeartbeatLogEventDispatched = "cap_heartbeat_dispatched"
 	capHeartbeatLogEventSkipped    = "cap_heartbeat_skipped"
@@ -63,20 +69,31 @@ type CapHeartbeatWakeFunc func(ctx context.Context, projectRoot string, b primar
 // CAPHeartbeatEvidence is the structured audit snapshot persisted atomically to
 // .zqk/state/cap_heartbeat_last.json after every cap_heartbeat execution.
 type CAPHeartbeatEvidence struct {
-	Timestamp    string `json:"timestamp"`
-	JobID        string `json:"job_id,omitempty"`
-	Outcome      string `json:"outcome"`
-	Reason       string `json:"reason,omitempty"`
-	Vendor       string `json:"vendor,omitempty"`
-	AgentID      string `json:"agent_id,omitempty"`
-	DispatchMode string `json:"dispatch_mode,omitempty"`
-	DeliveredTo  string `json:"delivered_to,omitempty"`
-	PlanID       string `json:"plan_id,omitempty"`
-	NextStep     string `json:"next_step,omitempty"`
+	Timestamp         string `json:"timestamp"`
+	JobID             string `json:"job_id,omitempty"`
+	Outcome           string `json:"outcome"`
+	Reason            string `json:"reason,omitempty"`
+	Vendor            string `json:"vendor,omitempty"`
+	AgentID           string `json:"agent_id,omitempty"`
+	DispatchMode      string `json:"dispatch_mode,omitempty"`
+	PermissionPosture string `json:"permission_posture,omitempty"`
+	DeliveredTo       string `json:"delivered_to,omitempty"`
+	PlanID            string `json:"plan_id,omitempty"`
+	NextStep          string `json:"next_step,omitempty"`
 }
 
 type capHeartbeatContinuationBudget struct {
 	LastTimestamp string `json:"last_timestamp"`
+}
+
+type capHeartbeatOperatorActivity struct {
+	LastActivityAt string `json:"last_activity_at,omitempty"`
+	Timestamp      string `json:"timestamp,omitempty"`
+	UpdatedAt      string `json:"updated_at,omitempty"`
+}
+
+type capHeartbeatDispatchBudget struct {
+	Dispatches []string `json:"dispatches"`
 }
 
 // CapHeartbeatHandler executes scheduler-owned CAP heartbeat ticks for the seated
@@ -218,14 +235,14 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 		return nil
 	}
 
-	// 4. Seat idleness check via .zqk/state/continuation_budget.json.
+	// 4. Seat idleness check via active_turn.lock, operator_activity.json, and continuation_budget.json.
 	threshold := resolveCAPHeartbeatIdleThreshold(h.idleThreshold, job)
-	if busy, elapsed := h.isSeatRecentlyActive(now, threshold); busy {
+	if busy, busyReason := h.isSeatRecentlyActive(now, threshold); busy {
 		ev := CAPHeartbeatEvidence{
 			Timestamp:    now.Format(time.RFC3339),
 			JobID:        jobID,
 			Outcome:      CAPHeartbeatOutcomeSkippedBusy,
-			Reason:       fmt.Sprintf("recent continuation %s ago (< idle threshold %s)", elapsed.Round(time.Second), threshold),
+			Reason:       busyReason,
 			Vendor:       binding.Adapter,
 			AgentID:      binding.AgentID,
 			DispatchMode: binding.DispatchMode,
@@ -234,10 +251,27 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 		return nil
 	}
 
-	// 5. Compute next step summary (best-effort; never fails if storage is nil).
+	// 5. Per-root hourly dispatch budget check (.zqk/state/cap_heartbeat_budget.json).
+	maxPerHour := resolveCAPHeartbeatMaxDispatchesPerHour(job)
+	recentDispatches := h.loadRecentDispatches(now)
+	if maxPerHour > 0 && len(recentDispatches) >= maxPerHour {
+		ev := CAPHeartbeatEvidence{
+			Timestamp:    now.Format(time.RFC3339),
+			JobID:        jobID,
+			Outcome:      CAPHeartbeatOutcomeSkippedBudgetExhausted,
+			Reason:       fmt.Sprintf("hourly dispatch budget exhausted (%d/%d in last hour)", len(recentDispatches), maxPerHour),
+			Vendor:       binding.Adapter,
+			AgentID:      binding.AgentID,
+			DispatchMode: binding.DispatchMode,
+		}
+		h.recordAndLog(ev, nil)
+		return nil
+	}
+
+	// 6. Compute next step summary (best-effort; never fails if storage is nil).
 	planID, nextStep := h.computeNextStep(ctx, gov)
 
-	// 6. Dispatch wake through the resolved primaryorch.Binding adapter.
+	// 7. Dispatch wake through the resolved primaryorch.Binding adapter.
 	req := primaryorch.WakeRequest{
 		TaskID:  jobID,
 		Persona: binding.AgentID,
@@ -267,17 +301,20 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 		return err
 	}
 
-	// 7. Record dispatched evidence and log.
+	// 8. Persist rolling dispatch budget window and record dispatched evidence.
+	h.recordDispatchTimestamp(recentDispatches, now)
+
 	ev := CAPHeartbeatEvidence{
-		Timestamp:    now.Format(time.RFC3339),
-		JobID:        jobID,
-		Outcome:      CAPHeartbeatOutcomeDispatched,
-		Vendor:       binding.Adapter,
-		AgentID:      binding.AgentID,
-		DispatchMode: binding.DispatchMode,
-		DeliveredTo:  res.DeliveredTo,
-		PlanID:       planID,
-		NextStep:     nextStep,
+		Timestamp:         now.Format(time.RFC3339),
+		JobID:             jobID,
+		Outcome:           CAPHeartbeatOutcomeDispatched,
+		Vendor:            binding.Adapter,
+		AgentID:           binding.AgentID,
+		DispatchMode:      binding.DispatchMode,
+		PermissionPosture: res.PermissionPosture,
+		DeliveredTo:       res.DeliveredTo,
+		PlanID:            planID,
+		NextStep:          nextStep,
 	}
 	h.recordAndLog(ev, nil)
 	return nil
@@ -300,6 +337,20 @@ func resolveCAPHeartbeatBinding(projectRoot string, gate community.CAPGateState)
 	if dm := strings.TrimSpace(gate.DispatchMode); dm != emptyValue {
 		binding.DispatchMode = dm
 	}
+	if pm := strings.TrimSpace(gate.PermissionMode); pm != emptyValue {
+		binding.PermissionMode = pm
+	}
+	if len(gate.AllowedTools) > 0 {
+		var tools []string
+		for _, t := range gate.AllowedTools {
+			if trimmed := strings.TrimSpace(t); trimmed != emptyValue {
+				tools = append(tools, trimmed)
+			}
+		}
+		if len(tools) > 0 {
+			binding.AllowedTools = tools
+		}
+	}
 	return binding, nil
 }
 
@@ -314,32 +365,123 @@ func defaultCapHeartbeatWake(ctx context.Context, projectRoot string, b primaryo
 	return ad.Wake(ctx, projectRoot, b, req)
 }
 
-func (h *CapHeartbeatHandler) isSeatRecentlyActive(now time.Time, threshold time.Duration) (bool, time.Duration) {
-	if threshold <= 0 {
-		return false, 0
+func (h *CapHeartbeatHandler) isSeatRecentlyActive(now time.Time, threshold time.Duration) (bool, string) {
+	// 1. Active turn lock (.zqk/agent-runtime/active_turn.lock) indicates an in-flight turn.
+	lockPath := paths.AgentRuntimeFile(h.projectRoot, capHeartbeatActiveTurnLockFile)
+	if fileutil.IsRegularFile(lockPath) {
+		return true, "active turn lock present (.zqk/agent-runtime/active_turn.lock)"
 	}
+
+	if threshold <= 0 {
+		return false, emptyValue
+	}
+
+	// 2. Recent interactive operator activity (.zqk/state/operator_activity.json).
+	opPath := filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatOperatorActivityFile)
+	if data, err := fileutil.ReadFile(opPath); err == nil {
+		var act capHeartbeatOperatorActivity
+		if err := json.Unmarshal(data, &act); err == nil {
+			if ts, ok := parseFirstRFC3339(act.LastActivityAt, act.Timestamp, act.UpdatedAt); ok {
+				elapsed := now.Sub(ts.UTC())
+				if elapsed >= 0 && elapsed < threshold {
+					return true, fmt.Sprintf("recent operator activity %s ago (< idle threshold %s)", elapsed.Round(time.Second), threshold)
+				}
+			}
+		}
+	}
+
+	// 3. Recent continuation hook activity (.zqk/state/continuation_budget.json).
 	budgetPath := filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatContinuationBudgetFile)
 	data, err := fileutil.ReadFile(budgetPath)
 	if err != nil {
-		return false, 0
+		return false, emptyValue
 	}
 	var budget capHeartbeatContinuationBudget
 	if err := json.Unmarshal(data, &budget); err != nil {
-		return false, 0
+		return false, emptyValue
 	}
-	tsRaw := strings.TrimSpace(budget.LastTimestamp)
-	if tsRaw == emptyValue {
-		return false, 0
-	}
-	lastTS, err := time.Parse(time.RFC3339, tsRaw)
-	if err != nil {
-		return false, 0
+	lastTS, ok := parseFirstRFC3339(budget.LastTimestamp)
+	if !ok {
+		return false, emptyValue
 	}
 	elapsed := now.Sub(lastTS.UTC())
 	if elapsed >= 0 && elapsed < threshold {
-		return true, elapsed
+		return true, fmt.Sprintf("recent continuation %s ago (< idle threshold %s)", elapsed.Round(time.Second), threshold)
 	}
-	return false, elapsed
+	return false, emptyValue
+}
+
+func parseFirstRFC3339(candidates ...string) (time.Time, bool) {
+	for _, raw := range candidates {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == emptyValue {
+			continue
+		}
+		if ts, err := time.Parse(time.RFC3339, trimmed); err == nil {
+			return ts, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (h *CapHeartbeatHandler) dispatchBudgetPath() string {
+	return filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatBudgetFileName)
+}
+
+func (h *CapHeartbeatHandler) loadRecentDispatches(now time.Time) []string {
+	data, err := fileutil.ReadFile(h.dispatchBudgetPath())
+	if err != nil {
+		return nil
+	}
+	var doc capHeartbeatDispatchBudget
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	var recent []string
+	for _, raw := range doc.Dispatches {
+		ts, ok := parseFirstRFC3339(raw)
+		if !ok {
+			continue
+		}
+		elapsed := now.Sub(ts.UTC())
+		if elapsed >= 0 && elapsed < capHeartbeatBudgetWindow {
+			recent = append(recent, ts.UTC().Format(time.RFC3339))
+		}
+	}
+	return recent
+}
+
+func (h *CapHeartbeatHandler) recordDispatchTimestamp(recent []string, now time.Time) {
+	updated := make([]string, 0, len(recent))
+	updated = append(updated, recent...)
+	updated = append(updated, now.UTC().Format(time.RFC3339))
+	data, err := json.MarshalIndent(capHeartbeatDispatchBudget{Dispatches: updated}, "", "  ")
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	if err := fileutil.WriteDurableStandardFile(h.dispatchBudgetPath(), data); err != nil && h.logger != nil {
+		h.logger.Warn("cap_heartbeat_budget_persist_failed",
+			logging.String("path", h.dispatchBudgetPath()),
+			logging.ErrorTextField(err.Error()),
+		)
+	}
+}
+
+func resolveCAPHeartbeatMaxDispatchesPerHour(job *ScheduledJob) int {
+	if job != nil && job.EnvironmentVariables != nil {
+		if raw, ok := job.EnvironmentVariables[EnvKeyCAPHeartbeatMaxDispatchesPerHour]; ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 0 {
+				return n
+			}
+		}
+	}
+	if raw := os.Getenv(EnvKeyCAPHeartbeatMaxDispatchesPerHour); strings.TrimSpace(raw) != emptyValue {
+		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 0 {
+			return n
+		}
+	}
+	return defaultCAPHeartbeatMaxDispatchesPerHour
 }
 
 func (h *CapHeartbeatHandler) computeNextStep(ctx context.Context, gov *community.CAPGovernor) (planID, nextStep string) {
@@ -423,6 +565,9 @@ func (h *CapHeartbeatHandler) recordAndLog(ev CAPHeartbeatEvidence, wakeErr erro
 	}
 	if ev.DispatchMode != emptyValue {
 		fields = append(fields, logging.String("dispatch_mode", ev.DispatchMode))
+	}
+	if ev.PermissionPosture != emptyValue {
+		fields = append(fields, logging.String("permission_posture", ev.PermissionPosture))
 	}
 	if ev.DeliveredTo != emptyValue {
 		fields = append(fields, logging.String("delivered_to", ev.DeliveredTo))
