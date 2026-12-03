@@ -46,47 +46,70 @@ func DefaultAgentHooksJSON() string {
 `, exe, exe, exe, exe, exe, exe, exe, exe)
 }
 
-// DefaultClaudeCodeSettingsJSON returns Claude Code native .claude/settings.json hooks (#1309, #1340).
+// DefaultClaudeCodeSettingsJSON returns Claude Code native .claude/settings.json hooks (#1309, #1340, #1377).
+// Prefer DefaultClaudeCodeSettingsJSONForRoot when the project root is known so hooks pin an absolute fallback root.
 func DefaultClaudeCodeSettingsJSON() string {
-	exe := brand.ExecutableName()
-	return fmt.Sprintf(`{
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if [ -x ./bin/%s ]; then exec ./bin/%s agent hook session-start --vendor claude_code; else exec %s agent hook session-start --vendor claude_code; fi",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "Agent",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-subagent --vendor claude_code; else exec %s agent hook pre-subagent --vendor claude_code; fi",
-            "timeout": 30
-          }
-        ]
-      },
-      {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-edit --vendor claude_code; else exec %s agent hook pre-edit --vendor claude_code; fi",
-            "timeout": 10
-          }
-        ]
-      }
-    ]
-  }
+	return DefaultClaudeCodeSettingsJSONForRoot("")
 }
-`, exe, exe, exe, exe, exe, exe, exe, exe, exe)
+
+// DefaultClaudeCodeSettingsJSONForRoot returns Claude Code native .claude/settings.json hooks
+// pinned to "${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/<exe>" with fail-closed pre-edit protection (#1377).
+func DefaultClaudeCodeSettingsJSONForRoot(projectRoot string) string {
+	root := map[string]any{
+		"hooks": map[string]any{
+			"SessionStart": []any{
+				defaultClaudeCodeSessionStartEntry(projectRoot),
+			},
+			"PreToolUse": []any{
+				defaultClaudeCodePreToolUseEntry(projectRoot),
+				defaultClaudeCodePreEditEntry(projectRoot),
+			},
+		},
+	}
+	data, err := marshalIndentedJSONLine(root)
+	if err != nil {
+		return "{}\n"
+	}
+	return string(data)
+}
+
+func posixSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func hasShellDoubleQuoteMeta(s string) bool {
+	return strings.ContainsAny(s, "'\"$`\\}\n\r")
+}
+
+func claudeHookCommand(projectRoot, subcommand string, failClosed bool) string {
+	exe := brand.ExecutableName()
+	var prefix, binExpr string
+	if strings.TrimSpace(projectRoot) != "" {
+		absRoot := projectRoot
+		if resolved, err := filepath.Abs(projectRoot); err == nil {
+			absRoot = resolved
+		}
+		absRoot = filepath.Clean(absRoot)
+		if hasShellDoubleQuoteMeta(absRoot) {
+			prefix = fmt.Sprintf("ROOT=%s; ", posixSingleQuote(absRoot))
+			binExpr = fmt.Sprintf(`"${CLAUDE_PROJECT_DIR:-$ROOT}/bin/%s"`, exe)
+		} else {
+			binExpr = fmt.Sprintf(`"${CLAUDE_PROJECT_DIR:-%s}/bin/%s"`, absRoot, exe)
+		}
+	} else {
+		binExpr = fmt.Sprintf(`"${CLAUDE_PROJECT_DIR:+$CLAUDE_PROJECT_DIR/bin/%s}"`, exe)
+	}
+
+	if failClosed {
+		return fmt.Sprintf(
+			`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s --vendor claude_code; else echo "%s %s guard blocked: project binary not executable at $BIN" >&2; exit 2; fi`,
+			prefix, binExpr, subcommand, exe, subcommand,
+		)
+	}
+	return fmt.Sprintf(
+		`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s --vendor claude_code; else echo "%s %s advisory hook skipped: project binary not executable at $BIN" >&2; exit 0; fi`,
+		prefix, binExpr, subcommand, exe, subcommand,
+	)
 }
 
 func hasVendorID(vendors []Vendor, id VendorID) bool {
@@ -192,41 +215,38 @@ func jsonDeepEqual(a, b any) bool {
 	return bytes.Equal(ab, bb)
 }
 
-func defaultClaudeCodeSessionStartEntry() map[string]any {
-	exe := brand.ExecutableName()
+func defaultClaudeCodeSessionStartEntry(projectRoot string) map[string]any {
 	return map[string]any{
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
-				"command": fmt.Sprintf("if [ -x ./bin/%s ]; then exec ./bin/%s agent hook session-start --vendor claude_code; else exec %s agent hook session-start --vendor claude_code; fi", exe, exe, exe),
+				"command": claudeHookCommand(projectRoot, "session-start", false),
 				"timeout": float64(10),
 			},
 		},
 	}
 }
 
-func defaultClaudeCodePreToolUseEntry() map[string]any {
-	exe := brand.ExecutableName()
+func defaultClaudeCodePreToolUseEntry(projectRoot string) map[string]any {
 	return map[string]any{
 		"matcher": "Agent",
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
-				"command": fmt.Sprintf("if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-subagent --vendor claude_code; else exec %s agent hook pre-subagent --vendor claude_code; fi", exe, exe, exe),
+				"command": claudeHookCommand(projectRoot, "pre-subagent", false),
 				"timeout": float64(30),
 			},
 		},
 	}
 }
 
-func defaultClaudeCodePreEditEntry() map[string]any {
-	exe := brand.ExecutableName()
+func defaultClaudeCodePreEditEntry(projectRoot string) map[string]any {
 	return map[string]any{
 		"matcher": "Edit|Write|MultiEdit|NotebookEdit",
 		"hooks": []any{
 			map[string]any{
 				"type":    "command",
-				"command": fmt.Sprintf("if [ -x ./bin/%s ]; then exec ./bin/%s agent hook pre-edit --vendor claude_code; else exec %s agent hook pre-edit --vendor claude_code; fi", exe, exe, exe),
+				"command": claudeHookCommand(projectRoot, "pre-edit", true),
 				"timeout": float64(10),
 			},
 		},
@@ -284,11 +304,14 @@ func unmarshalJSONObject(data []byte) (map[string]any, error) {
 }
 
 func marshalIndentedJSONLine(root map[string]any) ([]byte, error) {
-	merged, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(root); err != nil {
 		return nil, err
 	}
-	return append(merged, '\n'), nil
+	return buf.Bytes(), nil
 }
 
 func mergeJSONObjectWith(existing []byte, defaultJSON string, mergeFn func(root map[string]any) (bool, error)) ([]byte, bool, error) {
@@ -310,8 +333,8 @@ func mergeJSONObjectWith(existing []byte, defaultJSON string, mergeFn func(root 
 	return merged, changed, nil
 }
 
-func mergeClaudeCodeSettingsJSON(existing []byte) ([]byte, bool, error) {
-	return mergeJSONObjectWith(existing, DefaultClaudeCodeSettingsJSON(), func(root map[string]any) (bool, error) {
+func mergeClaudeCodeSettingsJSON(existing []byte, projectRoot string) ([]byte, bool, error) {
+	return mergeJSONObjectWith(existing, DefaultClaudeCodeSettingsJSONForRoot(projectRoot), func(root map[string]any) (bool, error) {
 		hooksMap, ok := root["hooks"].(map[string]any)
 		if !ok || hooksMap == nil {
 			hooksMap = map[string]any{}
@@ -320,18 +343,18 @@ func mergeClaudeCodeSettingsJSON(existing []byte) ([]byte, bool, error) {
 		changed := false
 
 		sessionStart, _ := hooksMap["SessionStart"].([]any)
-		sessionStart, sessionChanged := upsertManagedClaudeHookEntry(sessionStart, defaultClaudeCodeSessionStartEntry(), "agent hook session-start")
+		sessionStart, sessionChanged := upsertManagedClaudeHookEntry(sessionStart, defaultClaudeCodeSessionStartEntry(projectRoot), "agent hook session-start")
 		if sessionChanged {
 			changed = true
 		}
 		hooksMap["SessionStart"] = sessionStart
 
 		preToolUse, _ := hooksMap["PreToolUse"].([]any)
-		preToolUse, preSubagentChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreToolUseEntry(), "agent hook pre-subagent")
+		preToolUse, preSubagentChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreToolUseEntry(projectRoot), "agent hook pre-subagent")
 		if preSubagentChanged {
 			changed = true
 		}
-		preToolUse, preEditChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreEditEntry(), "agent hook pre-edit")
+		preToolUse, preEditChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreEditEntry(projectRoot), "agent hook pre-edit")
 		if preEditChanged {
 			changed = true
 		}
@@ -466,7 +489,7 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 				return out, errfmt.Newf("read Claude Code hooks config %s", claudeSettingsRel).Wrap(readErr)
 			}
 		}
-		merged, changed, mergeErr := mergeClaudeCodeSettingsJSON(existing)
+		merged, changed, mergeErr := mergeClaudeCodeSettingsJSON(existing, projectRoot)
 		if mergeErr != nil {
 			return out, errfmt.Newf("merge Claude Code hooks config %s", claudeSettingsRel).Wrap(mergeErr)
 		}
