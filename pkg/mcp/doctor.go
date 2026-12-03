@@ -579,7 +579,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 			}
 			var msg jsonRPCProbeMsg
 			if err := json.Unmarshal(line, &msg); err != nil {
-				rr.err = fmt.Errorf("non-JSON stdout pollution: %s", truncateDoctorLine(string(line), 160))
+				rr.err = classifyMalformedStdioLine(line)
 				doneCh <- rr
 				return
 			}
@@ -665,6 +665,17 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 
 	res.DurationMS = time.Since(start).Milliseconds()
 	return res
+}
+
+func classifyMalformedStdioLine(line []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(line))
+	var first, second json.RawMessage
+	if dec.Decode(&first) == nil && dec.Decode(&second) == nil &&
+		bytes.HasPrefix(bytes.TrimSpace(first), []byte("{")) &&
+		bytes.HasPrefix(bytes.TrimSpace(second), []byte("{")) {
+		return fmt.Errorf("interleaved JSON-RPC frames on single stdout line: %s", truncateDoctorLine(string(line), 160))
+	}
+	return fmt.Errorf("non-JSON stdout pollution: %s", truncateDoctorLine(string(line), 160))
 }
 
 func truncateDoctorLine(s string, maxLen int) string {

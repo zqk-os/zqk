@@ -149,6 +149,62 @@ echo "DEBUG banner breaking stdio"
 		assert.False(t, rep.Probes[0].OK)
 		assert.Contains(t, rep.Probes[0].Error, "non-JSON stdout pollution")
 	})
+
+	t.Run("interleaved_json_rpc_frames", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+		script := `#!/bin/sh
+printf '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"test-mcp","version":"0.9.0"}}}{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}\n'
+`
+		fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+		writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot:  projectRoot,
+			HomeDir:      fakeHome,
+			Host:         nodesovereignty.HostClaudeCode,
+			Probes:       1,
+			ProbesSet:    true,
+			ProbeTimeout: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		assert.False(t, rep.OK)
+		require.Len(t, rep.Probes, 1)
+		assert.False(t, rep.Probes[0].OK)
+		assert.Contains(t, rep.Probes[0].Error, "interleaved JSON-RPC frames")
+		assert.NotContains(t, rep.Probes[0].Error, "non-JSON stdout pollution")
+	})
+
+	t.Run("truncated_single_json_object", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+		script := `#!/bin/sh
+printf '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":\n'
+`
+		fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), script)
+		writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot:  projectRoot,
+			HomeDir:      fakeHome,
+			Host:         nodesovereignty.HostClaudeCode,
+			Probes:       1,
+			ProbesSet:    true,
+			ProbeTimeout: 5 * time.Second,
+		})
+		require.NoError(t, err)
+		assert.False(t, rep.OK)
+		require.Len(t, rep.Probes, 1)
+		assert.False(t, rep.Probes[0].OK)
+		assert.Contains(t, rep.Probes[0].Error, "non-JSON stdout pollution")
+		assert.NotContains(t, rep.Probes[0].Error, "interleaved JSON-RPC frames")
+	})
 }
 
 func TestRunDoctor_ConfigShapeValidation(t *testing.T) {
