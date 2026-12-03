@@ -95,9 +95,10 @@ func defaultLeavePreliminaryStatus(kind string) string {
 }
 
 // DistinctLeaveStatusForTest picks a non-preliminary leave status after create.
-// Preliminary intents (e.g. exploring) promote to the kind default; non-preliminary
-// intents that would collide with that default (e.g. validated on backlog_item) move
-// one step further (in_progress) so GroupBy/filter tests keep distinct buckets.
+// Preliminary intents (e.g. conceptual) promote to the kind default; non-preliminary
+// intents (including post-originated exploring, #1348) stay as requested unless they
+// collide with the kind default (e.g. roadmap on backlog_item), in which case they
+// move one step further (in_progress) so GroupBy/filter tests keep distinct buckets.
 func DistinctLeaveStatusForTest(kind, intended string) string {
 	def := defaultLeavePreliminaryStatus(kind)
 	if intended == "" || shouldUseObjectDraftPlane(kind, intended) {
