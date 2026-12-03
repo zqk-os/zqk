@@ -42,6 +42,12 @@ func TestSyncGitHooksCommandFlags(t *testing.T) {
 	if cmd.Flags().Lookup("target") == nil {
 		t.Error("Command should have --target flag")
 	}
+	if cmd.Flags().Lookup("from-builtin") == nil {
+		t.Error("Command should have --from-builtin flag")
+	}
+	if cmd.Flags().Lookup("force") == nil {
+		t.Error("Command should have --force flag")
+	}
 }
 
 func TestInstallHookAndEnableRoundTripPreserveExecutableMode(t *testing.T) {

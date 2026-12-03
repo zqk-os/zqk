@@ -35,6 +35,8 @@ func NewSystemSyncGitHooksCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("list", "", false, "List installed hooks with their enabled or disabled state")
 	builder.AddStringFlag("disable", "", "", "Turn off a hook by name (e.g. pre-commit)")
 	builder.AddStringFlag("enable", "", "", "Turn a previously disabled hook back on")
+	builder.AddBoolFlag("from-builtin", "", false, "Refresh managed hook templates from the built-in zqk templates before syncing")
+	builder.AddBoolFlag("force", "", false, "Overwrite custom or hand-edited hook templates with the built-in zqk templates")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd

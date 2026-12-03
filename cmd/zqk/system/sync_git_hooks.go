@@ -51,6 +51,8 @@ func runSyncGitHooks(cmd *cobra.Command, args []string) error {
 	listHooks, _ := cmd.Flags().GetBool("list")
 	disableHook, _ := cmd.Flags().GetString("disable")
 	enableHook, _ := cmd.Flags().GetString("enable")
+	fromBuiltin, _ := cmd.Flags().GetBool("from-builtin")
+	force, _ := cmd.Flags().GetBool("force")
 
 	templatesDir := sourceDir
 	if !filepath.IsAbs(templatesDir) {
@@ -71,10 +73,32 @@ func runSyncGitHooks(cmd *cobra.Command, args []string) error {
 		return setGitHookEnabled(cmd, installDir, enableHook, true)
 	}
 
+	updated := false
+	outOfSync := false
+
+	// Refresh stale zqk-managed pre-commit template from built-in template when
+	// syncing from the default project-local tools/git-hooks or when --from-builtin is set.
+	if shouldCheckBuiltinTemplates(cmd.Flags().Changed("source"), fromBuiltin, sourceDir) {
+		if _, statErr := fileutil.Stat(templatesDir); statErr == nil || fromBuiltin {
+			builtinUpdated, builtinOutOfSync, err := reconcileBuiltinPreCommitTemplate(
+				cmd, templatesDir, sourceDir, dryRun, force, fromBuiltin,
+			)
+			if err != nil {
+				return err
+			}
+			updated = updated || builtinUpdated
+			outOfSync = outOfSync || builtinOutOfSync
+		}
+	}
+
 	// Read templates directory dynamically
 	files, err := fileutil.ReadDir(templatesDir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
+			if dryRun && outOfSync {
+				cmd.Printf("%s", formatSyncGitHooksRemediation(cmd, sourceDir, targetDir, fromBuiltin, force))
+				return fmt.Errorf("git hooks are out of sync")
+			}
 			cmd.Printf("⚠️  Source templates directory not found: %s; skipping hook sync\n", sourceDir)
 			return nil
 		}
@@ -98,9 +122,6 @@ func runSyncGitHooks(cmd *cobra.Command, args []string) error {
 		"sendemail-validate": true, "fsmonitor-watchman": true, "p4-changelist": true,
 		"p4-prepare-changelist": true, "p4-post-changelist": true, "p4-pre-submit": true,
 	}
-
-	updated := false
-	outOfSync := false
 
 	for _, file := range files {
 		if file.IsDir() {
@@ -175,7 +196,7 @@ func runSyncGitHooks(cmd *cobra.Command, args []string) error {
 	}
 
 	if dryRun && outOfSync {
-		cmd.Printf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("Run 'zqk system sync-git-hooks --source %s --target %s' to update hooks.\n", sourceDir, targetDir)))
+		cmd.Printf("%s", formatSyncGitHooksRemediation(cmd, sourceDir, targetDir, fromBuiltin, force))
 		return fmt.Errorf("git hooks are out of sync")
 	}
 
