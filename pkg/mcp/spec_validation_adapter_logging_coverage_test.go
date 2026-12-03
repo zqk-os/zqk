@@ -96,6 +96,7 @@ func TestDeep13_MCPSpec_ValidationComprehensive(t *testing.T) {
 // 2. MCPServerAdapter operations tests
 func TestDeep13_MCPServerAdapter_Operations(t *testing.T) {
 	s := NewServer()
+	RegisterEchoTool(s)
 	s.initialized.Store(true)
 	ctx := context.Background()
 
@@ -305,6 +306,7 @@ func (m *mockEventCoordinatorDeep13) Emit(ctx context.Context, eventCtx any) err
 // 6. MCPServerAdapter Async & Batch Operations
 func TestDeep13_MCPServerAdapter_AsyncAndBatch(t *testing.T) {
 	s := NewServer()
+	RegisterEchoTool(s)
 	s.initialized.Store(true)
 	resFile := filepath.Join(t.TempDir(), "info.txt")
 	_ = fileutil.WriteFile(resFile, []byte("hello resource"), paths.FilePerm644)

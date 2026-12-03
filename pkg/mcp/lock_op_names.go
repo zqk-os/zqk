@@ -67,6 +67,7 @@ const (
 	LockNameMcpServeCoordinatorSetTraceCloser              = "mcp_serve_coordinator_set_trace_closer"
 	LockNameMcpServerApplyToolsAllowlist                   = "mcp_server_apply_tools_allowlist"
 	LockNameMcpServerApplyToolProfile                      = "mcp_server_apply_tool_profile"
+	LockNameMcpServerCheckToolEnabled                      = "mcp_server_check_tool_enabled"
 	LockNameMcpServerBuildSchemaResource                   = "mcp_server_build_schema_resource"
 	LockNameMcpServerCheckSchemaHandlers                   = "mcp_server_check_schema_handlers"
 	LockNameMcpServerClearCurrentSessionId                 = "mcp_server_clear_current_session_id"

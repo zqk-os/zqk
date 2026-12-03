@@ -63,9 +63,11 @@ type Server struct {
 	asyncConfigMu    sync.RWMutex
 	asyncConfig      AsyncHandlerConfig
 	// Security configuration
-	configMu    sync.RWMutex
-	config      *ServerConfig
-	toolProfile string
+	configMu              sync.RWMutex
+	config                *ServerConfig
+	toolProfile           string
+	toolProfileApplied    atomic.Bool
+	toolsAllowlistApplied atomic.Bool
 	// Permission cache for spec-based access control
 	permissionCache any // *PermissionCache (avoid import cycle)
 	// Spec access control for format permission checking

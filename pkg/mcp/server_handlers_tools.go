@@ -74,7 +74,9 @@ func (s *Server) handleToolsCall(ctx context.Context, _ string, params json.RawM
 		errorStr := err.Error()
 		isAuthError := strings.Contains(errorStr, "Command not allowed") ||
 			strings.Contains(errorStr, "Write operation not allowed") ||
-			strings.Contains(errorStr, "Format not allowed")
+			strings.Contains(errorStr, "Format not allowed") ||
+			strings.Contains(errorStr, "is not enabled in MCP tool profile") ||
+			strings.Contains(errorStr, "is not enabled by active MCP tool allowlist")
 
 		if isAuthError {
 			// Authorization errors are expected - log at debug level without ✗ symbol
@@ -97,6 +99,12 @@ func (s *Server) handleToolsCall(ctx context.Context, _ string, params json.RawM
 		elicitationError := &ElicitationError{}
 		if errors.As(err, &elicitationError) {
 			return nil, err // Return elicitation error directly so it gets proper JSON-RPC error treatment
+		}
+
+		// MethodNotFound (-32601) from profile/allowlist enforcement must surface as a JSON-RPC error
+		var jsonrpcErr *JSONRPCError
+		if errors.As(err, &jsonrpcErr) && jsonrpcErr.Code == MethodNotFound {
+			return nil, jsonrpcErr
 		}
 
 		// Check if result contains detailed error information (from CLI command execution)

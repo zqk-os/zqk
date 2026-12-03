@@ -177,6 +177,14 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 	// Without this, BootstrapCLITools would use the server's default secCtx and all clients would see the same tools.
 	s.SetSecurityContext(secCtx)
 
+	// Fail closed on invalid MCP tool profile (e.g. invalid ZQK_MCP_PROFILE or config profile)
+	if _, err := s.ValidateToolProfile(); err != nil {
+		return nil, &JSONRPCError{
+			Code:    ConfigurationError,
+			Message: err.Error(),
+		}
+	}
+
 	// Register tools and resources (built-in + optional CLI; CLI set is filtered by secCtx above)
 	s.registerToolsAndResources(secCtx)
 

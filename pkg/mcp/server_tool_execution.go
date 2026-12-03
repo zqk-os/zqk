@@ -12,6 +12,83 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+// isToolInActiveRegistry reports whether the requested tool name matches an entry
+// in the server's active enabled tool registry (s.tools), safely synchronized with toolsMu.
+func (s *Server) isToolInActiveRegistry(name, toolSuffix string) bool {
+	var enabled bool
+	_ = concurrency.RunInRLockWithLogger(
+		&s.toolsMu, LockNameMcpServerCheckToolEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			if _, ok := s.tools[name]; ok {
+				enabled = true
+				return nil
+			}
+			if toolSuffix != "" && toolSuffix != name {
+				if _, ok := s.tools[toolSuffix]; ok {
+					enabled = true
+					return nil
+				}
+			}
+			// Allow unprefixed built-in invocations (e.g. "system_status") only when the
+			// corresponding canonical brand-prefixed tool (e.g. "zqk_system_status") is enabled.
+			prefixed := GetToolName(toolSuffix)
+			if name == toolSuffix || name == prefixed {
+				if _, ok := s.tools[prefixed]; ok {
+					enabled = true
+					return nil
+				}
+			}
+			// Built-in legacy aliases must map to an actually enabled canonical tool.
+			switch name {
+			case "echo":
+				if _, ok := s.tools[GetToolName("test_echo")]; ok {
+					enabled = true
+				} else if _, ok := s.tools["test_echo"]; ok {
+					enabled = true
+				}
+			case "mcp_get_metrics":
+				if _, ok := s.tools[GetToolName("get_metrics")]; ok {
+					enabled = true
+				} else if _, ok := s.tools["get_metrics"]; ok {
+					enabled = true
+				}
+			case "mcp_get_tool_metrics":
+				if _, ok := s.tools[GetToolName("get_tool_metrics")]; ok {
+					enabled = true
+				} else if _, ok := s.tools["get_tool_metrics"]; ok {
+					enabled = true
+				}
+			}
+			return nil
+		},
+	)
+	return enabled
+}
+
+// checkToolEnabled enforces fail-closed active tool profile and allowlist filtering
+// on tools/call before any built-in, custom, or CLI tool dispatch occurs.
+func (s *Server) checkToolEnabled(rawName, name, toolSuffix string) error {
+	if !s.initialized.Load() && !s.toolProfileApplied.Load() && !s.toolsAllowlistApplied.Load() {
+		return nil
+	}
+
+	if s.isToolInActiveRegistry(name, toolSuffix) {
+		return nil
+	}
+
+	profile := s.GetToolProfile()
+	if s.toolsAllowlistApplied.Load() && (!s.toolProfileApplied.Load() || IsToolAllowedInProfile(name, profile)) {
+		return &JSONRPCError{
+			Code:    MethodNotFound,
+			Message: fmt.Sprintf("tool %q is not enabled by active MCP tool allowlist", rawName),
+		}
+	}
+	return &JSONRPCError{
+		Code:    MethodNotFound,
+		Message: fmt.Sprintf("tool %q is not enabled in MCP tool profile %q", rawName, profile),
+	}
+}
+
 // handleToolCallWithContext handles a tool call with context for cancellation
 //
 //nolint:gocyclo // High complexity from tool dispatch switch; refactor into router if needed
@@ -19,6 +96,17 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 	ctx = EnsureContext(ctx)
 
 	name := strings.ReplaceAll(rawName, " ", "_")
+	toolPrefix := GetToolPrefix()
+	toolSuffix := name
+	if strings.HasPrefix(name, toolPrefix) {
+		toolSuffix = strings.TrimPrefix(name, toolPrefix)
+	}
+
+	// Fail-closed enforcement: verify the requested tool is enabled in the active registry
+	// (respecting profile + allowlist filtering) before emitting events or dispatching.
+	if err := s.checkToolEnabled(rawName, name, toolSuffix); err != nil {
+		return nil, err
+	}
 
 	// Emit tool started event
 	if s.eventEmitter != nil {
@@ -35,11 +123,6 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 	// Dispatch built-in tools by name first so they are not mistaken for CLI commands.
 	// E.g. zqk_get_current_backlog_item must run HandleGetCurrentBacklogItem (object list under the hood),
 	// not "zqk get current backlog item" which does not exist.
-	toolPrefix := GetToolPrefix()
-	toolSuffix := name
-	if strings.HasPrefix(name, toolPrefix) {
-		toolSuffix = strings.TrimPrefix(name, toolPrefix)
-	}
 	switch {
 	case name == GetToolName("query_zparql") || toolSuffix == "query_zparql" || name == "query_zparql":
 		return HandleQueryZPARQL(ctx, s, args)

@@ -263,6 +263,9 @@ func TestMCPServerAdapter_Comprehensive(t *testing.T) {
 	server := NewServer()
 	server.SetProjectRoot(t.TempDir())
 	RegisterEchoTool(server)
+	if err := server.SetToolProfile(ToolProfileFull); err != nil {
+		t.Fatalf("SetToolProfile failed: %v", err)
+	}
 
 	coord := &mockCoordinator{}
 	adapter := NewMCPServerAdapterWithCoordinator(server, coord)
@@ -1327,6 +1330,9 @@ func TestServerToolExecution_Builtins(t *testing.T) {
 	server := NewServer()
 	server.SetProjectRoot(t.TempDir())
 	RegisterEchoTool(server)
+	if err := server.SetToolProfile(ToolProfileFull); err != nil {
+		t.Fatalf("SetToolProfile failed: %v", err)
+	}
 
 	ctx := context.Background()
 

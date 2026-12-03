@@ -113,10 +113,8 @@ func NewServeCmd() *cobra.Command {
 		if err := flags.Err(); err != nil {
 			return err
 		}
-		if serveProfile != "" {
-			if _, err := mcp.NormalizeToolProfile(serveProfile); err != nil {
-				return err
-			}
+		if _, err := mcp.ResolveToolProfile(serveProfile, nil); err != nil {
+			return err
 		}
 		return nil
 	}
@@ -168,6 +166,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 	// Without this, all commands would be registered when config is nil
 	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck // Ignore errors - use defaults if config missing
 	server.SetConfig(config)
+	if _, err := mcp.ResolveToolProfile(serveProfile, config); err != nil {
+		return err
+	}
 	if serveProfile != "" {
 		if err := server.SetToolProfile(serveProfile); err != nil {
 			return err

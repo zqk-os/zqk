@@ -123,6 +123,7 @@ func (s *Server) ApplyToolsAllowlist(allowlist []string) {
 	if len(allowlist) == 0 {
 		return
 	}
+	s.toolsAllowlistApplied.Store(true)
 	allowedSet := make(map[string]bool, len(allowlist))
 	for _, name := range allowlist {
 		allowedSet[name] = true

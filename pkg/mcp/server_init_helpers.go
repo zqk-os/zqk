@@ -42,6 +42,8 @@ func (s *Server) prepareReinitialization() {
 
 	// Clear tools to allow re-registration
 	oldToolCount := s.getToolCount()
+	s.toolProfileApplied.Store(false)
+	s.toolsAllowlistApplied.Store(false)
 	_ = concurrency.RunInLock(&s.toolsMu, func() error {
 		s.tools = make(map[string]Tool)
 		s.toolsCache.Store([]Tool{})     // Clear cache atomically
