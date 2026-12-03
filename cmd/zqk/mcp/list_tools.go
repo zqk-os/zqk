@@ -31,6 +31,9 @@ func runListTools(cmd *cobra.Command, out io.Writer, withCommand bool) error {
 	rootCmd := cmd.Root()
 	secCtx := pkgctx.NewSystemSecurityContext()
 	config, _ := mcp.LoadMCPConfig(initCtx.GetProjectRoot()) //nolint:errcheck
+	if _, err := mcp.ResolveToolProfile("", config); err != nil {
+		return err
+	}
 
 	tools := mcp.ListExposedTools(initCtx, rootCmd, config, secCtx)
 	for _, t := range tools {

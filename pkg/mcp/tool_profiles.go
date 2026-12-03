@@ -153,10 +153,16 @@ func (s *Server) snapshotProfileInputs() (string, *ServerConfig) {
 	return explicit, cfg
 }
 
+// ValidateToolProfile validates and returns the effective MCP tool profile for this server.
+// Unlike GetToolProfile, it fails closed on invalid ZQK_MCP_PROFILE or config values.
+func (s *Server) ValidateToolProfile() (string, error) {
+	explicit, cfg := s.snapshotProfileInputs()
+	return ResolveToolProfile(explicit, cfg)
+}
+
 // GetToolProfile returns the effective MCP tool profile for this server.
 func (s *Server) GetToolProfile() string {
-	explicit, cfg := s.snapshotProfileInputs()
-	profile, err := ResolveToolProfile(explicit, cfg)
+	profile, err := s.ValidateToolProfile()
 	if err != nil {
 		return DefaultToolProfile
 	}
@@ -182,6 +188,7 @@ func (s *Server) ApplyToolProfile(profile string) {
 	if err != nil {
 		norm = DefaultToolProfile
 	}
+	s.toolProfileApplied.Store(true)
 	if norm == ToolProfileFull {
 		return
 	}
