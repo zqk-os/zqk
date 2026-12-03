@@ -41,13 +41,13 @@ func TestBindingJSON_ClaudeCodeFieldsBackwardCompat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal minimal: %v", err)
 	}
-	for _, field := range []string{"session_id", "dispatch_mode", "claude_binary"} {
+	for _, field := range []string{"session_id", "dispatch_mode", "binary"} {
 		if strings.Contains(string(rawMinimal), field) {
 			t.Errorf("minimal binding JSON unexpectedly contains %q: %s", field, rawMinimal)
 		}
 	}
 
-	// Populated Claude Code fields round-trip cleanly through WriteBinding/LoadBinding.
+	// Populated session/dispatch fields round-trip cleanly through WriteBinding/LoadBinding.
 	root := t.TempDir()
 	want := Binding{
 		SchemaVersion: SchemaVersion,
@@ -55,7 +55,7 @@ func TestBindingJSON_ClaudeCodeFieldsBackwardCompat(t *testing.T) {
 		Adapter:       AdapterClaudeCode,
 		SessionID:     "sess-abc-123",
 		DispatchMode:  ClaudeDispatchModeHeadless,
-		ClaudeBinary:  "/usr/local/bin/claude",
+		Binary:        "/usr/local/bin/claude",
 	}
 	if err := WriteBinding(root, want); err != nil {
 		t.Fatalf("WriteBinding: %v", err)
@@ -154,7 +154,7 @@ func TestClaudeCodeAdapter_HeadlessWithSessionID(t *testing.T) {
 		Adapter:      AdapterClaudeCode,
 		DispatchMode: ClaudeDispatchModeHeadless,
 		SessionID:    "sess-xyz-789",
-		ClaudeBinary: "/custom/claude",
+		Binary:       "/custom/claude",
 	}
 	res, err := adapter.Wake(context.Background(), root, b, WakeRequest{
 		Message: "check blocked BLIs",
@@ -295,7 +295,7 @@ func TestClaudeCodeAdapter_DefaultRunnerExecutesBinaryInProjectRoot(t *testing.T
 		Adapter:      AdapterClaudeCode,
 		DispatchMode: ClaudeDispatchModeHeadless,
 		SessionID:    "sess-exec-1",
-		ClaudeBinary: script,
+		Binary:       script,
 	}, WakeRequest{Message: "hello headless"})
 	if err != nil {
 		t.Fatalf("Wake with default runner error = %v", err)
