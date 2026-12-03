@@ -1,0 +1,132 @@
+package releasegate
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
+)
+
+type goreleaserSignConfig struct {
+	ID          string   `yaml:"id"`
+	Artifacts   string   `yaml:"artifacts"`
+	Cmd         string   `yaml:"cmd"`
+	Signature   string   `yaml:"signature"`
+	Certificate string   `yaml:"certificate"`
+	Args        []string `yaml:"args"`
+}
+
+type goreleaserMinimalConfig struct {
+	Signs []goreleaserSignConfig `yaml:"signs"`
+}
+
+func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
+	t.Parallel()
+	root := findModuleRoot(t)
+
+	t.Run("goreleaser_declares_certificate_and_signature_artifacts", func(t *testing.T) {
+		t.Parallel()
+		data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
+		require.NoError(t, err)
+
+		var cfg goreleaserMinimalConfig
+		require.NoError(t, yaml.Unmarshal(data, &cfg))
+		require.NotEmpty(t, cfg.Signs, ".goreleaser.yaml must declare at least one signs entry")
+
+		var cosignCfg *goreleaserSignConfig
+		for i := range cfg.Signs {
+			if cfg.Signs[i].ID == "cosign" || cfg.Signs[i].Cmd == "cosign" {
+				cosignCfg = &cfg.Signs[i]
+				break
+			}
+		}
+		require.NotNil(t, cosignCfg, ".goreleaser.yaml must declare a cosign sign block")
+		assert.Equal(t, "checksum", cosignCfg.Artifacts)
+		assert.Equal(t, "${artifact}.sig", cosignCfg.Signature, "signature artifact template must be explicit")
+		assert.Equal(t, "${artifact}.pem", cosignCfg.Certificate, "certificate artifact template must be declared so GoReleaser uploads .pem")
+		assert.Contains(t, cosignCfg.Args, "--output-certificate=${certificate}")
+		assert.Contains(t, cosignCfg.Args, "--output-signature=${signature}")
+	})
+
+	t.Run("release_workflow_enables_oidc_and_cosign", func(t *testing.T) {
+		t.Parallel()
+		data, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))
+		require.NoError(t, err)
+		content := string(data)
+		assert.Contains(t, content, "id-token: write")
+		assert.Contains(t, content, "sigstore/cosign-installer")
+	})
+
+	t.Run("install_scripts_match_and_pass_oidc_certificate_flags", func(t *testing.T) {
+		t.Parallel()
+		scriptsInstall, err := fileutil.ReadFile(filepath.Join(root, "scripts", "install.sh"))
+		require.NoError(t, err)
+		rootInstall, err := fileutil.ReadFile(filepath.Join(root, "install.sh"))
+		require.NoError(t, err)
+		assert.Equal(t, string(scriptsInstall), string(rootInstall), "root install.sh must match scripts/install.sh byte-for-byte")
+
+		content := string(scriptsInstall)
+		assert.Contains(t, content, `checksums_path}.pem`)
+		assert.Contains(t, content, `--certificate "$cert_path"`)
+		assert.Contains(t, content, `--signature "$sig_path"`)
+		assert.Contains(t, content, `--certificate-identity-regexp`)
+		assert.Contains(t, content, `--certificate-oidc-issuer "https://token.actions.githubusercontent.com"`)
+	})
+
+	t.Run("verify_checksums_signature_invokes_cosign_with_certificate_and_fails_closed_without_pem", func(t *testing.T) {
+		t.Parallel()
+		scriptsInstall, err := fileutil.ReadFile(filepath.Join(root, "scripts", "install.sh"))
+		require.NoError(t, err)
+		content := string(scriptsInstall)
+
+		startIdx := strings.Index(content, "_verify_checksums_signature() {")
+		require.Greater(t, startIdx, 0)
+		endIdx := strings.Index(content[startIdx:], "\n}\n")
+		require.Greater(t, endIdx, 0)
+		funcDef := content[startIdx : startIdx+endIdx+3]
+
+		tmpDir := t.TempDir()
+		binDir := filepath.Join(tmpDir, "bin")
+		require.NoError(t, fileutil.EnsureDir(binDir))
+		argsLog := filepath.Join(tmpDir, "cosign-args.log")
+
+		fakeCosign := filepath.Join(binDir, "cosign")
+		require.NoError(t, fileutil.WriteFile(fakeCosign, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+argsLog+"\"\nexit 0\n"), 0o755))
+
+		checksumsFile := filepath.Join(tmpDir, "checksums.txt")
+		require.NoError(t, fileutil.WriteStandardFile(checksumsFile, []byte("abc  zqk_0.8.1_linux_amd64.tar.gz\n")))
+		require.NoError(t, fileutil.WriteStandardFile(checksumsFile+".sig", []byte("sig")))
+
+		// 1. Missing .pem with ZQK_REQUIRE_COSIGN=1 must fail closed.
+		failScript := "set -e\n" + funcDef + "\nexport ZQK_REQUIRE_COSIGN=1\n_verify_checksums_signature \"" + checksumsFile + "\"\n"
+		failCmd := testkit.ManagedCommand(t, context.Background(), "sh", "-c", failScript)
+		failCmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"))
+		failOut, failErr := failCmd.CombinedOutput()
+		require.Error(t, failErr, "missing .pem with ZQK_REQUIRE_COSIGN=1 must fail closed")
+		assert.Contains(t, string(failOut), "certificate file")
+
+		// 2. Present .sig + .pem invokes cosign verify-blob with OIDC identity + issuer flags.
+		require.NoError(t, fileutil.WriteStandardFile(checksumsFile+".pem", []byte("pem")))
+		passScript := "set -e\n" + funcDef + "\nexport ZQK_REQUIRE_COSIGN=1\n_verify_checksums_signature \"" + checksumsFile + "\"\n"
+		passCmd := testkit.ManagedCommand(t, context.Background(), "sh", "-c", passScript)
+		passCmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"))
+		passOut, passErr := passCmd.CombinedOutput()
+		require.NoError(t, passErr, "expected verification pass, got: %s", string(passOut))
+
+		loggedBytes, err := fileutil.ReadFile(argsLog)
+		require.NoError(t, err)
+		logged := string(loggedBytes)
+		assert.Contains(t, logged, "verify-blob")
+		assert.Contains(t, logged, "--certificate\n"+checksumsFile+".pem")
+		assert.Contains(t, logged, "--signature\n"+checksumsFile+".sig")
+		assert.Contains(t, logged, "--certificate-identity-regexp\n^https://github.com/zqk-os/zqk/\\.github/workflows/release\\.yml@refs/tags/v")
+		assert.Contains(t, logged, "--certificate-oidc-issuer\nhttps://token.actions.githubusercontent.com")
+	})
+}

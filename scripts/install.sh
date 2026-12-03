@@ -2,15 +2,16 @@
 # ZQK Installer — supports public release download, go install, and build-from-source.
 #
 # Default public / stranger path (NO GITHUB_TOKEN required):
-#   curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
+#   curl -sSL https://zqk.dev/install.sh | sh
+#   # Direct GitHub mirror: curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
 #   # auto: public binary → go install → source (falls through without a token)
 #
 # Force unauthenticated behavior (ignore gh CLI login / never use private assets):
-#   ZQK_INSTALL_UNAUTH=1 curl -sSL ... | sh
+#   ZQK_INSTALL_UNAUTH=1 curl -sSL https://zqk.dev/install.sh | sh
 #
 # Private / pre-release install (requires GITHUB_TOKEN or authenticated gh):
 #   export GITHUB_TOKEN="ghp_..."
-#   curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh -s -- v2.7.0
+#   curl -sSL https://zqk.dev/install.sh | sh -s -- v0.8.1
 #
 # Build from source (Go 1.21+ required — no token, no binary release needed):
 #   ZQK_INSTALL_METHOD=source ./scripts/install.sh
@@ -203,11 +204,12 @@ _verify_archive_sha256() {
   fi
 }
 
-# Verify checksums.txt signature (checksums.txt.sig) using cosign if available.
+# Verify checksums.txt signature (checksums.txt.sig + checksums.txt.pem) using cosign if available.
 _verify_checksums_signature() {
   local checksums_path="$1"
   local sig_path="${checksums_path}.sig" # verifies checksums.txt.sig
   local cert_path="${checksums_path}.pem"
+  local repo="${REPO:-zqk-os/zqk}"
   if [ ! -f "$sig_path" ]; then
     if [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
       echo "Error: signature file ${sig_path} not found and ZQK_REQUIRE_COSIGN=1" >&2
@@ -224,9 +226,19 @@ _verify_checksums_signature() {
     if [ -n "${ZQK_COSIGN_KEY:-}" ]; then
       cosign verify-blob --key "${ZQK_COSIGN_KEY}" --signature "$sig_path" "$checksums_path" >/dev/null 2>&1 || verify_failed=1
     elif [ -f "$cert_path" ]; then
-      cosign verify-blob --certificate "$cert_path" --signature "$sig_path" "$checksums_path" >/dev/null 2>&1 || verify_failed=1
+      cosign verify-blob \
+        --certificate "$cert_path" \
+        --signature "$sig_path" \
+        --certificate-identity-regexp "^https://github.com/${repo}/\\.github/workflows/release\\.yml@refs/tags/v" \
+        --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+        "$checksums_path" >/dev/null 2>&1 || verify_failed=1
     else
-      cosign verify-blob --signature "$sig_path" "$checksums_path" >/dev/null 2>&1 || verify_failed=1
+      if [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
+        echo "Error: certificate file ${cert_path} not found and ZQK_REQUIRE_COSIGN=1" >&2
+        exit 1
+      fi
+      echo "⚠️ Warning: certificate file ${cert_path} not found; skipping keyless cosign verification." >&2
+      return 0
     fi
     if [ "$verify_failed" -ne 0 ]; then
       echo "Error: cosign signature verification failed for checksums.txt (checksums.txt.sig). Aborting install for safety." >&2
@@ -304,6 +316,10 @@ install_binary() {
 
   if [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ] && [ ! -f "${checksums_path}.sig" ]; then
     echo "Error: checksums.txt.sig could not be downloaded and ZQK_REQUIRE_COSIGN=1" >&2
+    exit 1
+  fi
+  if [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ] && [ -z "${ZQK_COSIGN_KEY:-}" ] && [ ! -f "${checksums_path}.pem" ]; then
+    echo "Error: checksums.txt.pem could not be downloaded and ZQK_REQUIRE_COSIGN=1" >&2
     exit 1
   fi
 

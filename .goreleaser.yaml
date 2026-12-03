@@ -32,6 +32,8 @@ signs:
   - id: cosign
     artifacts: checksum
     cmd: cosign
+    signature: "${artifact}.sig"
+    certificate: "${artifact}.pem"
     args:
       - "sign-blob"
       - "--output-certificate=${certificate}"

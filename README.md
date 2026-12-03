@@ -20,10 +20,12 @@ Coherent with [Community First-Run](docs/onboarding/COMMUNITY_FIRST_RUN.md) (ins
 No `GITHUB_TOKEN` required. Three steps from install to smoke:
 
 ```sh
-# 1) Install (public binary → go install → source; never needs a token)
-curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
-# Shorthand alias: curl -sSL https://zqk.dev/install.sh | sh
+# 1) Install (canonical URL; public binary → go install → source; never needs a token)
+curl -sSL https://zqk.dev/install.sh | sh
+# Direct GitHub mirror:
+# curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
 # Project-local install into ./bin/zqk: curl -sSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
+# Fail-closed Cosign signature check: ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
 # From a clone with Go: ZQK_INSTALL_METHOD=source ./scripts/install.sh
 
 # 2) Init a greenfield kernel
@@ -39,6 +41,17 @@ Timed stranger-path probe (unsets tokens, measures init+smoke ≤120s):
 Or install via Homebrew:
 ```sh
 brew tap zqk-os/tap && brew install zqk
+```
+
+Verify GitHub Release artifacts (SHA256 + keyless Cosign signature):
+```sh
+shasum -a 256 -c zqk_<version>_checksums.txt --ignore-missing
+cosign verify-blob \
+  --certificate zqk_<version>_checksums.txt.pem \
+  --signature zqk_<version>_checksums.txt.sig \
+  --certificate-identity-regexp "^https://github.com/zqk-os/zqk/\.github/workflows/release\.yml@refs/tags/v" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  zqk_<version>_checksums.txt
 ```
 
 ---

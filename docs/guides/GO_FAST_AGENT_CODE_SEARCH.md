@@ -41,8 +41,9 @@ Rather than relying on unparsed text dumps, `zqk grep` treats your codebase as s
 Install ZQK and link `zgrep` to your PATH:
 
 ```bash
-# Automated install (piped runs default to Go Fast)
-curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
+# Automated install (canonical URL; piped runs default to Go Fast)
+curl -sSL https://zqk.dev/install.sh | sh
+# Direct GitHub mirror: https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh
 ```
 
 Or install via Homebrew:
