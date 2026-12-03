@@ -3,12 +3,14 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -289,6 +291,58 @@ func buildCommandResult(result map[string]any, commandPath string, cmdArgs []str
 	return builder.Build()
 }
 
+// requestedNonJSONFormat inspects CLI args for an explicit non-JSON --format flag
+// (e.g. --format table, --format yaml, --format=table). Returns ("", false) when
+// JSON (or default) output is expected.
+func requestedNonJSONFormat(cmdArgs []string) (string, bool) {
+	for i := 0; i < len(cmdArgs); i++ {
+		arg := cmdArgs[i]
+		var val string
+		switch {
+		case arg == "--format" && i+1 < len(cmdArgs):
+			val = cmdArgs[i+1]
+			i++
+		case strings.HasPrefix(arg, "--format="):
+			val = strings.TrimPrefix(arg, "--format=")
+		default:
+			continue
+		}
+		norm := strings.ToLower(strings.TrimSpace(val))
+		if norm != emptyValue && norm != "json" {
+			return norm, true
+		}
+		if norm == "json" {
+			return emptyValue, false
+		}
+	}
+	return emptyValue, false
+}
+
+// parseCommandOutputForArgs parses CLI stdout for MCP tool responses. When the caller
+// explicitly requested a non-JSON format (such as table or yaml) and execution succeeded,
+// non-JSON stdout is returned cleanly as structured text output instead of failing with
+// -32012 parse_error.
+func parseCommandOutputForArgs(cmdArgs []string, rawStdout string, stderr bytes.Buffer, execErr error) map[string]any {
+	if reqFmt, ok := requestedNonJSONFormat(cmdArgs); ok && execErr == nil {
+		clean := strings.TrimSpace(filterFallbackLogMessages(rawStdout))
+		if clean != emptyValue {
+			if strings.HasPrefix(clean, "{") {
+				var parsed map[string]any
+				if err := json.Unmarshal([]byte(clean), &parsed); err == nil && parsed != nil {
+					return parsed
+				}
+			}
+			return map[string]any{
+				"success":              true,
+				objects.FieldKeyFormat: reqFmt,
+				"output":               clean,
+			}
+		}
+	}
+	output := filterCommandOutput(rawStdout)
+	return parseCommandOutput(output, stderr)
+}
+
 // BuildCLICommandResultFromOutput builds the same result map as the subprocess path from raw stdout/stderr.
 // Used by in-process CLI execution (e.g. from cmd/zqk) so the runner can return the same shape without
 // pkg/mcp importing pkg/dispatch. See docs/architecture/DISPATCH_LOOP_AND_MCP.md.
@@ -297,7 +351,6 @@ func BuildCLICommandResultFromOutput(commandPath string, cmdArgs []string, stdou
 	stdoutBuf.WriteString(stdoutStr)
 	stderrBuf := bytes.Buffer{}
 	stderrBuf.WriteString(stderrStr)
-	output := filterCommandOutput(stdoutStr)
-	parsed := parseCommandOutput(output, stderrBuf)
+	parsed := parseCommandOutputForArgs(cmdArgs, stdoutStr, stderrBuf, execErr)
 	return buildCommandResult(parsed, commandPath, cmdArgs, stdoutBuf, stderrBuf, execErr)
 }

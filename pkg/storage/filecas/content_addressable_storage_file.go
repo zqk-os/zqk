@@ -166,6 +166,8 @@ func (cas *ContentAddressableStorage) GetHashForID(objectID string) (string, err
 		return "", errfmt.Errorf("empty object ID")
 	}
 
+	cas.RefreshIfStale()
+
 	hash, err := cas.index.GetHash(objectID)
 	if err == nil {
 		return hash, nil
@@ -366,10 +368,12 @@ func (cas *ContentAddressableStorage) dropGhostIndexMapping(objectID string) {
 
 // ListIDs returns all object IDs in the index
 func (cas *ContentAddressableStorage) ListIDs() ([]string, error) {
+	cas.RefreshIfStale()
 	return cas.index.ListIDs(), nil
 }
 
 // GetAllMappings returns a copy of all ID -> hash mappings
 func (cas *ContentAddressableStorage) GetAllMappings() (map[string]string, error) {
+	cas.RefreshIfStale()
 	return cas.index.SnapshotMappings(), nil
 }

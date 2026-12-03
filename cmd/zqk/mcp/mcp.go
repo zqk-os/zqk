@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/dispatch"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -408,6 +409,44 @@ func clearCobraCommandContexts(cmd *cobra.Command) {
 	}
 }
 
+// resetFlagSet restores every modified flag in fs back to its DefValue and clears Changed.
+// Required because newInProcessCLIRunner reuses the shared rootCmd tree across MCP tool calls;
+// without resetting, flags such as --format=table, --filter, --limit, or --offset leak into
+// subsequent calls (e.g. causing zqk_object_count to emit plain-text table output instead of JSON).
+func resetFlagSet(fs *pflag.FlagSet) {
+	if fs == nil {
+		return
+	}
+	fs.VisitAll(func(f *pflag.Flag) {
+		if !f.Changed {
+			return
+		}
+		if sv, ok := f.Value.(pflag.SliceValue); ok {
+			trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(f.DefValue, "["), "]"))
+			if trimmed == "" {
+				_ = sv.Replace(nil)
+			} else {
+				_ = sv.Replace(strings.Split(trimmed, ","))
+			}
+		} else {
+			_ = f.Value.Set(f.DefValue)
+		}
+		f.Changed = false
+	})
+}
+
+// resetCobraCommandFlags recursively resets local and persistent flags across the Cobra tree.
+func resetCobraCommandFlags(cmd *cobra.Command) {
+	if cmd == nil {
+		return
+	}
+	resetFlagSet(cmd.Flags())
+	resetFlagSet(cmd.PersistentFlags())
+	for _, child := range cmd.Commands() {
+		resetCobraCommandFlags(child)
+	}
+}
+
 // newInProcessCLIRunner returns an MCP in-process CLI runner that uses the dispatch pool.
 // Progress flows to the Coordinator so MCP clients get real-time progress. cliExecMu serializes
 // access to the shared rootCmd so only one in-process CLI run executes at a time (pool still allows
@@ -416,6 +455,7 @@ func newInProcessCLIRunner(rootCmd *cobra.Command, projectRoot string, cliExecMu
 	return func(ctx context.Context, commandPath string, cmdArgs []string) (any, error) {
 		cliExecMu.Lock()
 		defer cliExecMu.Unlock()
+		resetCobraCommandFlags(rootCmd)
 		var stdoutBuf, stderrBuf bytes.Buffer
 		rootCmd.SetOut(&stdoutBuf)
 		rootCmd.SetErr(&stderrBuf)
@@ -444,6 +484,7 @@ func newInProcessCLIRunner(rootCmd *cobra.Command, projectRoot string, cliExecMu
 			// Leaf commands keep a sticky ctx from PreRun (WithTracker/storage); after
 			// runCancel that sticky ctx is Done and shadows the next ExecuteContext root.
 			clearCobraCommandContexts(rootCmd)
+			resetCobraCommandFlags(rootCmd)
 			if hadParentZqk {
 				_ = zqkenv.IsParentZqk().Set(prevParentZqk)
 			} else {

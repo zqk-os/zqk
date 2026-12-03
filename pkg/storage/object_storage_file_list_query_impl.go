@@ -170,6 +170,10 @@ func (f *FileObjectStorage) Count(ctx context.Context, secCtx *pkgctx.SecurityCo
 		return 0, err
 	}
 
+	// Revalidate CAS index against disk before reading any process-local caches so
+	// out-of-process mutations are immediately visible and Count() agrees with List().
+	f.refreshCASKindIfStale(filter.Kind)
+
 	// Try high-volume event cache for high-volume kinds (fast path; see high_volume_kinds.yaml)
 	// Optimization: check cache FIRST before stream/CAS scans as it's the fastest path.
 	if IsHighVolumeKindForCache(filter.Kind) {
