@@ -123,6 +123,8 @@ type TaskPromptOptions struct {
 	IncludeObserver      bool
 	TaskSteps            string // Pre-formatted task steps section (or synthesized mutation steps)
 	UpstreamDeliverables string // Markdown section of verified upstream deliverables from dependency shockwaves
+	// Host selects host-aware prompt framing (claude_code, antigravity, generic; empty = auto-detect).
+	Host string
 }
 
 // BuildTaskPrompt creates a unified markdown prompt for an agent task, incorporating
@@ -170,12 +172,18 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 		}
 	}
 
+	resolvedHost := ResolvePromptHost(opts.Host, projectRoot)
+
 	// 4. Observer: tool access always. Task-scoped hits are opt-in and never persisted.
 	var ambientSection string
 	if opts.IncludeObserver && projectRoot != "" {
-		ambientSection = RelevantObserverSection(ctx, projectRoot, opts.TaskTitle, opts.PlanTitle)
+		if resolvedHost == HostClaudeCode {
+			ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
+		} else {
+			ambientSection = RelevantObserverSection(ctx, projectRoot, opts.TaskTitle, opts.PlanTitle)
+		}
 	} else {
-		ambientSection = ObserverToolAccessSection()
+		ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
 	}
 
 	budget := opts.TokenBudget
@@ -284,14 +292,18 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 			footerSb.WriteString(fmt.Sprintf("- TDD: `%s`\n", StandingPolicyTDD))
 		}
 	}
-	flyID, flyTitle := ResolvePolicyByIntent(ctx, sp, secCtx, "workflow", "Pull Request-Only", "Plan-Scoped", "Flywheel")
-	if flyID == "" {
-		flyID, flyTitle = ResolvePolicyByIntent(ctx, sp, secCtx, "agent_guidance", "Autonomous", "Swarm Concurrency", "Flywheel")
-	}
-	if flyID != "" {
-		footerSb.WriteString(fmt.Sprintf("- Flywheel (Anti-Idleness Protocol): `%s` (%s) — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", flyID, flyTitle))
+	if resolvedHost == HostClaudeCode {
+		footerSb.WriteString("- Scoped Subagent Completion: Finish the assigned task, verify your changes, and return a concise summary to the parent/operator. Do not self-continue into unrelated tasks, merge pull requests, or push tags without explicit approval.\n\n")
 	} else {
-		footerSb.WriteString(fmt.Sprintf("- Flywheel (Anti-Idleness Protocol): `%s` — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", StandingPolicyFlywheel))
+		flyID, flyTitle := ResolvePolicyByIntent(ctx, sp, secCtx, "workflow", "Pull Request-Only", "Plan-Scoped", "Flywheel")
+		if flyID == "" {
+			flyID, flyTitle = ResolvePolicyByIntent(ctx, sp, secCtx, "agent_guidance", "Autonomous", "Swarm Concurrency", "Flywheel")
+		}
+		if flyID != "" {
+			footerSb.WriteString(fmt.Sprintf("- Flywheel (Anti-Idleness Protocol): `%s` (%s) — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", flyID, flyTitle))
+		} else {
+			footerSb.WriteString(fmt.Sprintf("- Flywheel (Anti-Idleness Protocol): `%s` — summary/merge is a milestone transition, never a stopping condition; advance autonomously without yielding to idle.\n\n", StandingPolicyFlywheel))
+		}
 	}
 	if opts.ValidationDSL != "" {
 		footerSb.WriteString("## Validation DSL (Verification Steps)\n")

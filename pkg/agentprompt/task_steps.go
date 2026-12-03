@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -11,6 +12,12 @@ import (
 // If stepsRaw is empty or nil and workClass requires coding/implementation, it synthesizes
 // structured default execution steps to prevent compact LLMs from falling into unguided read loops.
 func FormatTaskStepsPromptSection(stepsRaw any, workClass WorkClass) string {
+	return FormatTaskStepsPromptSectionForHost(stepsRaw, workClass, HostAuto, "")
+}
+
+// FormatTaskStepsPromptSectionForHost formats task steps with host-appropriate tool and
+// verification guidance (e.g. native file-edit tools and language-aware test commands for Claude Code).
+func FormatTaskStepsPromptSectionForHost(stepsRaw any, workClass WorkClass, host, projectRoot string) string {
 	var steps []map[string]any
 	switch s := stepsRaw.(type) {
 	case []map[string]any:
@@ -26,6 +33,23 @@ func FormatTaskStepsPromptSection(stepsRaw any, workClass WorkClass) string {
 	if len(steps) == 0 {
 		if !workClass.IsCode() {
 			return ""
+		}
+		if NormalizePromptHost(host) == HostClaudeCode {
+			exe := brand.ExecutableName()
+			verifyStep := fmt.Sprintf("Run the project's test and lint suite (or `%s test discover` / `%s test run`) to confirm zero regressions and acceptance criteria pass.", exe, exe)
+			if IsGoProject(projectRoot) {
+				verifyStep = fmt.Sprintf("Run the Go test and lint suite (e.g. `go test ./...` or `%s test run`) to confirm zero regressions and acceptance criteria pass.", exe)
+			}
+			return strings.TrimSpace(fmt.Sprintf(`## Mandatory Execution Steps (Mutation Evidence Required)
+Execute following steps in order to avoid read-looping and ensure mutation evidence:
+1. **Scope & Existing Test Inspection**
+   - Read target file(s) and existing tests to verify baseline behavior.
+2. **Code Implementation & Mutation**
+   - Apply necessary edits using your host's native file-edit tools satisfying requirements.
+3. **Automated Verification & Regression Check**
+   - %s
+4. **Completion & Mutation Evidence Summary**
+   - Provide concise completion summary referencing the modified paths.`, verifyStep))
 		}
 		// Synthesize mandatory execution steps for coding tasks without explicit task_steps
 		return strings.TrimSpace(`## Mandatory Execution Steps (Mutation Evidence Required)

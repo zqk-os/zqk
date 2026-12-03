@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestNewPrepareContextCmd(t *testing.T) {
@@ -27,6 +30,9 @@ func TestNewPrepareContextCmd(t *testing.T) {
 	}
 	if cmd.Flags().Lookup("task-id") == nil {
 		t.Errorf("expected --task-id flag")
+	}
+	if cmd.Flags().Lookup("host") == nil {
+		t.Errorf("expected --host flag")
 	}
 }
 
@@ -280,4 +286,70 @@ func TestAssemblePreparedContext_WithUpstreamArtifacts(t *testing.T) {
 	assert.Contains(t, prep.Prompt, "Upstream Verified Deliverables")
 	assert.Contains(t, prep.Prompt, "path/to/art1.go")
 	assert.Contains(t, prep.Prompt, "path/to/single_art.go")
+}
+
+func TestPrepareContextCmd_ClaudeCodeHostBriefing(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	// 1. Explicit --host claude_code on a non-Go project
+	out, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
+		"--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		"--description", "Implement TypeScript parser with unit tests",
+		"--host", "claude_code",
+		"--format", "json",
+	)
+	require.NoError(t, err)
+
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	assert.Equal(t, "claude_code", payload["host"])
+	prompt, _ := payload["prompt"].(string)
+	assert.NotEmpty(t, prompt)
+	assert.NotContains(t, prompt, "Flywheel (Anti-Idleness Protocol)")
+	assert.NotContains(t, prompt, "never a stopping condition")
+	assert.NotContains(t, prompt, "write_code")
+	assert.NotContains(t, prompt, "write_file")
+	assert.NotContains(t, prompt, "go test")
+	assert.NotContains(t, prompt, "golangci-lint")
+	assert.Contains(t, prompt, "native file-edit tools")
+	assert.Contains(t, prompt, "project's test and lint suite")
+
+	// 2. Explicit --host antigravity preserves default behavior
+	outAG, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
+		"--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		"--description", "Implement Go handler with unit tests",
+		"--host", "antigravity",
+		"--format", "json",
+	)
+	require.NoError(t, err)
+	var payloadAG map[string]any
+	require.NoError(t, json.Unmarshal([]byte(outAG), &payloadAG))
+	assert.Equal(t, "antigravity", payloadAG["host"])
+	promptAG, _ := payloadAG["prompt"].(string)
+	assert.Contains(t, promptAG, "Flywheel (Anti-Idleness Protocol)")
+	assert.Contains(t, promptAG, "write_code or write_file")
+
+	// 3. Auto-detection via .mcp.json without Antigravity/Cursor markers
+	require.NoError(t, fileutil.WriteStandardFile(filepath.Join(tempDir, ".mcp.json"), []byte(`{"mcpServers":{}}`)))
+	outAuto, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
+		"--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		"--description", "Implement feature with tests",
+		"--format", "json",
+	)
+	require.NoError(t, err)
+	var payloadAuto map[string]any
+	require.NoError(t, json.Unmarshal([]byte(outAuto), &payloadAuto))
+	assert.Equal(t, "claude_code", payloadAuto["host"])
+	promptAuto, _ := payloadAuto["prompt"].(string)
+	assert.NotContains(t, promptAuto, "Flywheel (Anti-Idleness Protocol)")
+
+	// 4. Invalid --host returns an error
+	_, errInvalid := executeAgentCommand(t, tempDir, provider, "prepare-context",
+		"--description", "Test invalid host",
+		"--host", "bogus_host",
+		"--format", "json",
+	)
+	require.Error(t, errInvalid)
+	assert.Contains(t, errInvalid.Error(), "unsupported --host")
 }
