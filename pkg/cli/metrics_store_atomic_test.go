@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -92,6 +93,71 @@ func TestWriteFileAtomic_CleansTempFileOnRenameError(t *testing.T) {
 	for _, entry := range entries {
 		if strings.Contains(entry.Name(), ".tmp") {
 			t.Fatalf("temp file leaked after rename error: %s", entry.Name())
+		}
+	}
+}
+
+func TestTimeoutHook_WaitFlushesCommandMetricsWithNoTempArtifacts(t *testing.T) {
+	t.Parallel()
+
+	projectDir := t.TempDir()
+	metricsDir := filepath.Join(projectDir, paths.ProjectDataDir, paths.MetricsDir)
+	metricsPath := filepath.Join(metricsDir, paths.CommandMetricsFile)
+
+	var prevUpdated time.Time
+	for i := 1; i <= 3; i++ {
+		store, err := NewFileMetricsStore(metricsPath)
+		if err != nil {
+			t.Fatalf("run %d: NewFileMetricsStore: %v", i, err)
+		}
+		hook := NewTimeoutHook()
+		hook.SetMetricsStore(store)
+
+		err = hook.WrapCommand(context.Background(), "zqk", []string{"object", "count", "backlog_item"}, func(execCtx context.Context) error {
+			time.Sleep(2 * time.Millisecond)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("run %d: WrapCommand failed: %v", i, err)
+		}
+		hook.Wait()
+
+		data, err := fileutil.ReadFile(metricsPath)
+		if err != nil {
+			t.Fatalf("run %d: expected %s to exist after hook.Wait(): %v", i, metricsPath, err)
+		}
+
+		var payload struct {
+			Metrics map[string]*CommandMetrics `json:"metrics"`
+			Updated time.Time                  `json:"updated"`
+		}
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatalf("run %d: invalid JSON in command_metrics.json: %v", i, err)
+		}
+		if payload.Updated.IsZero() {
+			t.Fatalf("run %d: expected non-zero updated timestamp", i)
+		}
+		if !prevUpdated.IsZero() && !payload.Updated.After(prevUpdated) {
+			t.Fatalf("run %d: expected updated timestamp %v to advance past %v", i, payload.Updated, prevUpdated)
+		}
+		prevUpdated = payload.Updated
+
+		var totalInvocations int
+		for _, m := range payload.Metrics {
+			totalInvocations += m.InvocationCount
+		}
+		if totalInvocations != i {
+			t.Fatalf("run %d: expected total invocation_count=%d, got %d (metrics=%+v)", i, i, totalInvocations, payload.Metrics)
+		}
+
+		entries, err := fileutil.ReadDir(metricsDir)
+		if err != nil {
+			t.Fatalf("run %d: ReadDir(%s): %v", i, metricsDir, err)
+		}
+		for _, entry := range entries {
+			if strings.Contains(entry.Name(), ".tmp") {
+				t.Fatalf("run %d: unexpected temp artifact left behind: %s", i, entry.Name())
+			}
 		}
 	}
 }
