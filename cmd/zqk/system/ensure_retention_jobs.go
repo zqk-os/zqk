@@ -358,15 +358,15 @@ func updateJobTypeInProcess(logger logging.Logger, provider storage.ObjectStorag
 	return true
 }
 
-// syncExistingJobFromTemplate applies schedule_expression and (when present in the template)
-// environment_variables from the template file so ensure-retention-jobs updates live objects
-// when templates change. Returns true if an update was applied.
+// syncExistingJobFromTemplate applies schedule_expression, command/command_args, and (when present
+// in the template) environment_variables from the template file so ensure-retention-jobs updates
+// live objects when templates change (including on upgraded projects). Returns true if an update was applied.
 func syncExistingJobFromTemplate(logger logging.Logger, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, id, templatePath, templateFile string, existing map[string]any) bool {
 	data, err := readTemplateData(templatePath, templateFile)
 	if err != nil {
 		return false
 	}
-	schedule, tmplEnv, tmplHasEnv, err := parseTemplateScheduleAndEnv(data)
+	schedule, tmplEnv, tmplHasEnv, tmplCmd, tmplCmdArgs, err := parseTemplateSyncFields(data)
 	if err != nil {
 		logging.Fluent(logger).Warn("Failed to parse template for sync").Path(templatePath).WithError(err).Log()
 		return false
@@ -386,6 +386,15 @@ func syncExistingJobFromTemplate(logger logging.Logger, provider storage.ObjectS
 			updates[objects.FieldKeyEnvironmentVariables] = tmplEnv
 		}
 	}
+	if tmplCmd != emptyValue && objects.StringField(existing, objects.FieldKeyCommand) != tmplCmd {
+		updates[objects.FieldKeyCommand] = tmplCmd
+	}
+	if len(tmplCmdArgs) > 0 {
+		existingArgs := stringSliceFromAny(existing[objects.FieldKeyCommandArgs])
+		if !stringSlicesEqual(tmplCmdArgs, existingArgs) {
+			updates[objects.FieldKeyCommandArgs] = tmplCmdArgs
+		}
+	}
 	if len(updates) == 0 {
 		return false
 	}
@@ -400,23 +409,34 @@ func syncExistingJobFromTemplate(logger logging.Logger, provider storage.ObjectS
 }
 
 func parseTemplateScheduleAndEnv(data []byte) (schedule string, env map[string]any, hasEnv bool, err error) {
+	schedule, env, hasEnv, _, _, err = parseTemplateSyncFields(data)
+	return schedule, env, hasEnv, err
+}
+
+func parseTemplateSyncFields(data []byte) (schedule string, env map[string]any, hasEnv bool, command string, commandArgs []string, err error) {
 	var obj map[string]any
 	if uerr := yaml.Unmarshal(data, &obj); uerr != nil {
-		return "", nil, false, uerr
+		return "", nil, false, "", nil, uerr
 	}
 	if s, ok := obj[objects.FieldKeyScheduleExpression].(string); ok {
 		schedule = strings.TrimSpace(s)
 	}
+	if c, ok := obj[objects.FieldKeyCommand].(string); ok {
+		command = strings.TrimSpace(c)
+	}
+	if rawArgs, ok := obj[objects.FieldKeyCommandArgs]; ok && rawArgs != nil {
+		commandArgs = stringSliceFromAny(rawArgs)
+	}
 	raw, ok := obj[objects.FieldKeyEnvironmentVariables]
 	if !ok {
-		return schedule, nil, false, nil
+		return schedule, nil, false, command, commandArgs, nil
 	}
 	if raw == nil {
-		return schedule, map[string]any{}, true, nil
+		return schedule, map[string]any{}, true, command, commandArgs, nil
 	}
 	switch v := raw.(type) {
 	case map[string]any:
-		return schedule, v, true, nil
+		return schedule, v, true, command, commandArgs, nil
 	case map[any]any:
 		m := make(map[string]any, len(v))
 		for k, val := range v {
@@ -424,10 +444,41 @@ func parseTemplateScheduleAndEnv(data []byte) (schedule string, env map[string]a
 				m[ks] = val
 			}
 		}
-		return schedule, m, true, nil
+		return schedule, m, true, command, commandArgs, nil
 	default:
-		return schedule, nil, false, nil
+		return schedule, nil, false, command, commandArgs, nil
 	}
+}
+
+func stringSliceFromAny(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			} else {
+				out = append(out, fmt.Sprint(item))
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func environmentVariablesMapFromObject(obj map[string]any) map[string]any {

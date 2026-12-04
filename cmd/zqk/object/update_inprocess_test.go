@@ -290,6 +290,44 @@ func TestInProcess_Update_Guards(t *testing.T) {
 	}
 }
 
+func TestInProcess_Update_FileExtractsID(t *testing.T) {
+	tempDir, provider, secCtx, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	bli := plannedBLI("BLI-UPD-FILEID", "File ID Extraction Item", map[string]any{
+		objects.FieldKeyDescription: "Before file-only update",
+	})
+	storage.CreateCASVisible(t, provider, stdctx.Background(), secCtx, bli, objectStatusPlanned)
+
+	// 1. Update via --file WITHOUT positional <ID>, where the file contains top-level `id`
+	withIDPath := filepath.Join(tempDir, "update_with_id.yaml")
+	withIDContent := "id: BLI-UPD-FILEID\ndescription: Updated via --file without positional ID\n"
+	if err := fileutil.WriteFile(withIDPath, []byte(withIDContent), 0644); err != nil {
+		t.Fatalf("failed to write update_with_id.yaml: %v", err)
+	}
+	out, err := executeObjectCommand(t, tempDir, provider, "update", "--file", withIDPath)
+	if err != nil {
+		t.Fatalf("object update --file with id in file failed: %v\noutput: %s", err, out)
+	}
+	readObj, err := provider.Read(stdctx.Background(), secCtx, "BLI-UPD-FILEID")
+	if err != nil {
+		t.Fatalf("failed to read object after update: %v", err)
+	}
+	if desc, _ := readObj[objects.FieldKeyDescription].(string); desc != "Updated via --file without positional ID" {
+		t.Errorf("expected updated description, got: %v", desc)
+	}
+
+	// 2. Update via --file WITHOUT positional <ID> and WITHOUT `id` in file -> clear error
+	noIDPath := filepath.Join(tempDir, "update_without_id.yaml")
+	if err := fileutil.WriteFile(noIDPath, []byte("description: Missing ID\n"), 0644); err != nil {
+		t.Fatalf("failed to write update_without_id.yaml: %v", err)
+	}
+	_, errMissing := executeObjectCommand(t, tempDir, provider, "update", "--file", noIDPath)
+	if errMissing == nil || !strings.Contains(errMissing.Error(), "object ID is required (pass <ID> argument or include 'id' in --file)") {
+		t.Errorf("expected clear missing ID error, got: %v", errMissing)
+	}
+}
+
 func TestInProcess_Update_DataAndFile(t *testing.T) {
 	tempDir, provider, secCtx, cleanup := setupInProcessTestContext(t)
 	defer cleanup()

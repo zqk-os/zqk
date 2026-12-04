@@ -137,6 +137,58 @@ func ensureEnvHasSchedulerTools(env []string) []string {
 	return out
 }
 
+// ensureEnvHasZqkBin ensures ZQK_BIN is injected into the run-wrapper subprocess
+// environment pinned to the scheduler's own executable (resolved via filepath.EvalSymlinks
+// when available), unless the caller explicitly overrode ZQK_BIN in jobEnv.
+// This guarantees seeded scripts using ZQK="${ZQK_BIN:-zqk}" invoke the scheduler's own
+// binary rather than a stale zqk on PATH.
+func ensureEnvHasZqkBin(env []string, jobEnv map[string]string, projectRoot string) []string {
+	key := zqkenv.Bin().Name()
+	if override, ok := jobEnv[key]; ok && strings.TrimSpace(override) != emptyValue {
+		return setEnvKeyValue(env, key, strings.TrimSpace(override))
+	}
+	zqkBin := resolveOwnExecutablePath()
+	if zqkBin == emptyValue {
+		zqkBin = resolveSchedulerCLIBinary(projectRoot)
+	}
+	return setEnvKeyValue(env, key, zqkBin)
+}
+
+// resolveOwnExecutablePath returns the scheduler process's own executable path,
+// resolving symlinks when available.
+func resolveOwnExecutablePath() string {
+	exe, err := fileutil.Executable()
+	if err != nil || strings.TrimSpace(exe) == emptyValue {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil && strings.TrimSpace(resolved) != emptyValue {
+		return resolved
+	}
+	return exe
+}
+
+// setEnvKeyValue sets key=value in env, replacing any existing entries for key
+// so duplicate entries cannot cause platform-dependent lookup precedence.
+func setEnvKeyValue(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	replaced := false
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			if !replaced {
+				out = append(out, prefix+value)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !replaced {
+		out = append(out, prefix+value)
+	}
+	return out
+}
+
 // isTestCommand delegates to the configurable TestCommandDetector (loaded from
 // .zqk/scheduler/test_command_rules.yaml or built-in defaults).
 func (h *RunWrapperHandler) isTestCommand(command string, args []string) bool {
