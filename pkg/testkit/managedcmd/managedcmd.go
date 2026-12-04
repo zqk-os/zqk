@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -21,6 +22,7 @@ func WireCLISubprocessForIsolatedProject(cmd *exec.Cmd, projectRoot string) {
 func ManagedCommand(t testing.TB, ctx context.Context, name string, args ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, name, args...)
+	execwrap.ApplyTestBinarySpawnGuard(cmd, name)
 	setProcessGroup(cmd)
 	cmd.Cancel = func() error {
 		return killProcessGroup(cmd)

@@ -4,7 +4,7 @@
 # Binary basename comes from brand.executable_name in
 # config/zqk-local.yaml (wins) then config/zqk.yaml (default zqk).
 
-.PHONY: help all bootstrap-archive compile-bin zqk clean test test-unit test-unit-all test-failclosed-audit test-race test-integration test-integration-go test-coverage test-coverage-html lint vet verify gate-release zqk-vet
+.PHONY: help all bootstrap-archive compile-bin zqk clean test test-unit test-unit-all test-perf test-failclosed-audit test-race test-integration test-integration-go test-coverage test-coverage-html lint vet verify gate-release zqk-vet
 
 .DEFAULT_GOAL := all
 
@@ -101,29 +101,45 @@ build: all
 build-all: all
 zqk: compile-bin
 
+# Host-friendly test resource governance (ADR_TEST_RESOURCE_GOVERNANCE_AND_FORK_BOMB_PREVENTION.md).
+# By default, local test runs yield CPU priority (nice -n 10) and bound package/test parallelism
+# so critical host workloads (overseer, daemons, IDE) are never starved.
+# Set TEST_PERF=1 (or run `make test-perf`) for intentional high-throughput performance runs.
+TEST_PERF ?= 0
+ifeq ($(TEST_PERF),1)
+  TEST_RUNNER_PREFIX := ZQK_TEST_UNBOUNDED_RESOURCES=1
+  TEST_PARALLEL_FLAGS :=
+else
+  TEST_RUNNER_PREFIX := nice -n 10
+  TEST_PARALLEL_FLAGS := -p 2 -parallel 2
+endif
+
 test-unit:
-	go test -short -p 2 -timeout 15m ./pkg/... ./cmd/... ./internal/... ./ext/...
-	@if [ -d examples/swarms/code-eval/failclosed_audit ]; then (cd examples/swarms/code-eval/failclosed_audit && go test -short -timeout 1m .); fi
+	$(TEST_RUNNER_PREFIX) go test -short $(TEST_PARALLEL_FLAGS) -timeout 15m ./pkg/... ./cmd/... ./internal/... ./ext/...
+	@if [ -d examples/swarms/code-eval/failclosed_audit ]; then (cd examples/swarms/code-eval/failclosed_audit && $(TEST_RUNNER_PREFIX) go test -short -timeout 1m .); fi
 
 test-unit-all:
-	go test -p 2 -timeout 20m ./pkg/... ./cmd/... ./internal/... ./ext/...
-	@if [ -d examples/swarms/code-eval/failclosed_audit ]; then (cd examples/swarms/code-eval/failclosed_audit && go test -timeout 1m .); fi
+	$(TEST_RUNNER_PREFIX) go test $(TEST_PARALLEL_FLAGS) -timeout 20m ./pkg/... ./cmd/... ./internal/... ./ext/...
+	@if [ -d examples/swarms/code-eval/failclosed_audit ]; then (cd examples/swarms/code-eval/failclosed_audit && $(TEST_RUNNER_PREFIX) go test -timeout 1m .); fi
+
+test-perf:
+	@$(MAKE) TEST_PERF=1 test-unit-all
 
 test-failclosed-audit:
-	@if [ -d examples/swarms/code-eval/failclosed_audit ]; then (cd examples/swarms/code-eval/failclosed_audit && go test -v -timeout 1m .); fi
+	@if [ -d examples/swarms/code-eval/failclosed_audit ]; then (cd examples/swarms/code-eval/failclosed_audit && $(TEST_RUNNER_PREFIX) go test -v -timeout 1m .); fi
 
 test-race:
-	go test -race -short -timeout 10m ./pkg/goroutinelabels/... ./pkg/concurrency/... ./pkg/bufferpool/... ./pkg/coordination/... ./pkg/agentfeed/... ./pkg/mcp/... ./pkg/ambience/... ./pkg/storage/... ./pkg/scheduler/... ./pkg/ambient/... ./pkg/mesh/...
+	$(TEST_RUNNER_PREFIX) go test -race -short $(TEST_PARALLEL_FLAGS) -timeout 10m ./pkg/goroutinelabels/... ./pkg/concurrency/... ./pkg/bufferpool/... ./pkg/coordination/... ./pkg/agentfeed/... ./pkg/mcp/... ./pkg/ambience/... ./pkg/storage/... ./pkg/scheduler/... ./pkg/ambient/... ./pkg/mesh/...
 
 test-integration-go:
-	go test -tags integration -timeout 10m ./pkg/storage -run TestAdversarialConcurrency
-	go test -tags integration -timeout 10m ./pkg/testdiscovery
+	$(TEST_RUNNER_PREFIX) go test -tags integration $(TEST_PARALLEL_FLAGS) -timeout 10m ./pkg/storage -run TestAdversarialConcurrency
+	$(TEST_RUNNER_PREFIX) go test -tags integration $(TEST_PARALLEL_FLAGS) -timeout 10m ./pkg/testdiscovery
 
 test-integration: all test-integration-go
 	$(BRAND_ENV_PREFIX)_SHARED_TEST_BIN="$$(pwd)/$(BIN)" sh scripts/open-core/test-public-release-gates.sh
 
 test-coverage:
-	go test -short -p 2 -timeout 15m -coverprofile=coverage.out -covermode=atomic ./pkg/... ./cmd/... ./internal/... ./ext/...
+	$(TEST_RUNNER_PREFIX) go test -short $(TEST_PARALLEL_FLAGS) -timeout 15m -coverprofile=coverage.out -covermode=atomic ./pkg/... ./cmd/... ./internal/... ./ext/...
 	python3 scripts/open-core/generate-coverage-summary.py coverage.out "Whole-Project Test Coverage"
 
 test-coverage-html: test-coverage
