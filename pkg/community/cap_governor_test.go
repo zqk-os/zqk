@@ -301,3 +301,16 @@ func TestCAPGateState_NegativeBoundaries(t *testing.T) {
 	_, err = gov.Inspect(context.Background(), pkgctx.NewSystemSecurityContext(), nil)
 	require.Error(t, err)
 }
+
+func TestCAPGovernor_VendorNeutralDefault(t *testing.T) {
+	testDir := t.TempDir()
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: testDir,
+	})
+	require.NoError(t, err)
+
+	started, err := gov.StartGate(community.CAPGateStartOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, community.DefaultCAPGateVendor, started.Vendor)
+	assert.Equal(t, "generic", started.Vendor)
+}

@@ -49,15 +49,16 @@ const (
 	// DefaultCAPGateActor is the default actor attribution for gate transitions.
 	DefaultCAPGateActor = "operator"
 
-	// DefaultCAPGateVendor is the default vendor for kernel CAP gate sessions.
-	DefaultCAPGateVendor = "claude_code"
+	// DefaultCAPGateVendor is the vendor-neutral default vendor for kernel CAP gate sessions
+	// when the caller does not specify a vendor.
+	DefaultCAPGateVendor = "generic"
 
 	// DefaultMarkerStaleThreshold defines when an unrefreshed marker without active plans
 	// is considered abandoned or stale.
 	DefaultMarkerStaleThreshold = 24 * time.Hour
 
 	capStateDirName               = "state"
-	defaultGovernorVendor         = "antigravity"
+	defaultGovernorVendor         = DefaultCAPGateVendor
 	operatorEngagedDecisionReason = "Operator engaged; CAP loop yielding to human"
 )
 

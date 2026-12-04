@@ -43,6 +43,14 @@ func vendors() []string {
 }
 `)
 
+	badCommunity := writeTestSource(t, tempDir, "pkg/community/foo.go", `package community
+
+const (
+	defaultGateVendor     = "claude_code"
+	defaultGovernorVendor = "antigravity"
+)
+`)
+
 	adapterPrimaryOrch := writeTestSource(t, tempDir, "pkg/primaryorch/claude_code_adapter.go", `package primaryorch
 
 const AdapterID = "claude_code"
@@ -74,6 +82,7 @@ const generatedVendor = "claude_code"
 	allFiles := []string{
 		badScheduler,
 		badWorkflow,
+		badCommunity,
 		adapterPrimaryOrch,
 		adapterOnboard,
 		testFileInCore,
@@ -87,8 +96,8 @@ const generatedVendor = "claude_code"
 		t.Fatalf("CheckVendorNeutralCore error: %v", err)
 	}
 
-	if len(findings) != 5 {
-		t.Fatalf("expected 5 findings (2 in pkg/scheduler/foo.go, 3 in pkg/workflow/bar.go), got %d: %+v", len(findings), findings)
+	if len(findings) != 7 {
+		t.Fatalf("expected 7 findings (2 in pkg/scheduler/foo.go, 3 in pkg/workflow/bar.go, 2 in pkg/community/foo.go), got %d: %+v", len(findings), findings)
 	}
 
 	seenFiles := make(map[string]int)
@@ -113,6 +122,9 @@ const generatedVendor = "claude_code"
 	}
 	if seenFiles["pkg/workflow/bar.go"] != 3 {
 		t.Errorf("expected 3 findings in pkg/workflow/bar.go, got %d", seenFiles["pkg/workflow/bar.go"])
+	}
+	if seenFiles["pkg/community/foo.go"] != 2 {
+		t.Errorf("expected 2 findings in pkg/community/foo.go, got %d", seenFiles["pkg/community/foo.go"])
 	}
 
 	// Verify clean core file alone yields 0 findings.
