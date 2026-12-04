@@ -76,8 +76,8 @@ if ! grep -q 'zqk_' "$OUT"; then
 	fail "no zqk_ tools listed (empty surface)"
 fi
 
-# Required community discovery / health tools (minimum parity with Cursor docs).
-for need in zqk_system_status zqk_object_list zqk_object_get; do
+# Required community discovery / health / ADR-0049 core tools.
+for need in zqk_system_status zqk_object_list zqk_object_get zqk_whats_next zqk_grep zqk_prepare_context zqk_feed_read zqk_feed_wake zqk_test_run zqk_query; do
 	if ! grep -Fq "$need" "$OUT"; then
 		fail "required tool missing: $need"
 	fi

@@ -4,50 +4,11 @@ import (
 	"context"
 
 	"github.com/zqk-os/zqk/pkg/mutation"
-	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
 // HandleQueryZPARQL handles declarative ZPARQL query tool execution.
 func HandleQueryZPARQL(ctx context.Context, s *Server, args map[string]any) (any, error) {
-	queryStr, ok := args["query"].(string)
-	if !ok || queryStr == "" {
-		return nil, NewElicitationError(
-			"Missing required parameter: query",
-			[]ElicitationParam{
-				ElicitParamWithExample(
-					"query",
-					"The ZPARQL query string to execute (e.g., MATCH (b:backlog_item) WHERE b.status == 'planned' RETURN b.id, b.title;)",
-					"string",
-					true,
-					"MATCH (b:backlog_item) WHERE b.status == 'planned' RETURN b.id, b.title;",
-				),
-			},
-		)
-	}
-
-	ast, err := traversal.ParseZPARQL(queryStr)
-	if err != nil {
-		return map[string]any{
-			"error": err.Error(),
-			"query": queryStr,
-		}, err
-	}
-
-	idx := traversal.NewGraphIndex()
-	executor := traversal.NewQueryExecutor(idx)
-	result, err := executor.Execute(ctx, ast)
-	if err != nil {
-		return map[string]any{
-			"error": err.Error(),
-			"query": queryStr,
-		}, err
-	}
-
-	return map[string]any{
-		"headers": result.Headers,
-		"rows":    result.Rows,
-		"total":   result.Total,
-	}, nil
+	return executeZPARQLQueryTool(ctx, s, args, false)
 }
 
 // HandleMutateZQL handles declarative ZQL mutation tool execution.

@@ -42,7 +42,8 @@ var hostDuplicatedAndDiagnosticTools = map[string]bool{
 }
 
 // minimalProfileToolSuffixes defines the curated core kernel tool surface for
-// the minimal profile (read/query, guidance, blockers, object list/get/create/update,
+// the minimal profile (ADR-0049 18-tool core: orientation, code search, context prep,
+// feed read/wake, test verification, ZPARQL query, guidance, blockers, object CRUD,
 // and status/reporting).
 var minimalProfileToolSuffixes = map[string]bool{
 	"system_status":             true,
@@ -55,6 +56,14 @@ var minimalProfileToolSuffixes = map[string]bool{
 	"create_object_interactive": true,
 	"workflow_whats_next":       true,
 	"whats_next":                true,
+	"grep":                      true,
+	"agent_prepare_context":     true,
+	"prepare_context":           true,
+	"feed_read":                 true,
+	"feed_pending":              true,
+	"feed_wake":                 true,
+	"test_run":                  true,
+	"query":                     true,
 	"request_guidance":          true,
 	"report_blockers":           true,
 	"report_pcs":                true,
