@@ -41,13 +41,15 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 		// draft — that deletes the CAS blob (MIL-008 / complete-milestone demotion hazard).
 		// CAS rename only; refuse demotion.
 		membranePark := caspkg.ParkCriteriaWithoutCategory(kind, existing) || caspkg.ParkObjectWithoutDescription(kind, existing)
+		casBacked := CasBackedObjectID(f.projectRoot, kind, id)
 		stayOnDraftPlane := shouldUseObjectDraftPlane(kind, effectiveStatus)
-		if !onDraftPlane && effectiveStatus != objects.ObjectStatusConceptual && effectiveStatus != objects.ObjectStatusIdentified {
-			// A CAS-resident object transitioning to a post-originated status (e.g. draft, proposed)
-			// must remain on CAS so its CAS blob and immutable created_at are never stripped (#1450).
+		if (!onDraftPlane || casBacked) && effectiveStatus != objects.ObjectStatusConceptual && effectiveStatus != objects.ObjectStatusIdentified {
+			// A CAS-resident object (even if a stale dual-plane draft file exists) transitioning
+			// to a post-originated status (e.g. draft, proposed) must remain on CAS so its CAS
+			// blob and immutable created_at are never stripped or shadowed (#1450).
 			stayOnDraftPlane = false
 		}
-		if onDraftPlane && membranePark {
+		if onDraftPlane && !casBacked && membranePark {
 			stayOnDraftPlane = true
 		}
 		if onDraftPlane || stayOnDraftPlane {
