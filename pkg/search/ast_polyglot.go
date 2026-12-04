@@ -9,8 +9,18 @@ import (
 
 // SupportedASTExtensions returns the canonical file extensions supported by
 // ZQK's zero-dependency in-process polyglot AST engine (GH-1219).
+// Prioritizes Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, and React.
 func SupportedASTExtensions() []string {
-	return []string{".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs"}
+	return []string{
+		".go",
+		".c", ".h",
+		".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
+		".rs",
+		".java",
+		".py",
+		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+		".vue",
+	}
 }
 
 type polyglotSymbol struct {
@@ -52,7 +62,9 @@ var tsMethodKeywords = map[string]bool{
 
 func isPolyglotASTExt(ext string) bool {
 	switch strings.ToLower(ext) {
-	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs":
+	case ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
+		".rs", ".java", ".py",
+		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue":
 		return true
 	default:
 		return false
@@ -65,6 +77,12 @@ func polyglotASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]
 
 	var syms []polyglotSymbol
 	switch ext {
+	case ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx":
+		syms = extractCCppSymbols(lines)
+	case ".java":
+		syms = extractJavaSymbols(lines)
+	case ".vue":
+		syms = extractVueSymbols(lines)
 	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
 		syms = extractTypeScriptJSSymbols(lines)
 	case ".py":
@@ -147,7 +165,11 @@ func extractTypeScriptJSSymbols(lines [][]byte) []polyglotSymbol {
 			syms = append(syms, polyglotSymbol{Kind: "enum", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
 		} else if m := reTSFunc.FindStringSubmatchIndex(line); m != nil {
 			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
+		} else if m := reTSReactWrapper.FindStringSubmatchIndex(line); m != nil {
+			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
 		} else if m := reTSArrowFn.FindStringSubmatchIndex(line); m != nil {
+			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
+		} else if m := reTSMultiArrowFn.FindStringSubmatchIndex(line); m != nil && !strings.Contains(line, ");") {
 			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
 		} else if currentClass != "" && braceDepth == classDepth {
 			if m := reTSMethod.FindStringSubmatchIndex(line); m != nil {
@@ -278,11 +300,12 @@ func matchASTName(query, name string, queryRegex *regexp.Regexp, caseInsensitive
 
 var astKindAliases = map[string]map[string]bool{
 	"func":      {"method": true},
-	"type":      {"struct": true, "interface": true, "class": true, "enum": true, "trait": true},
-	"class":     {"struct": true},
-	"struct":    {"class": true},
+	"type":      {"struct": true, "interface": true, "class": true, "enum": true, "trait": true, "record": true, "union": true},
+	"class":     {"struct": true, "record": true},
+	"struct":    {"class": true, "record": true, "union": true},
 	"trait":     {"interface": true},
 	"interface": {"trait": true},
+	"component": {"func": true, "class": true},
 }
 
 func matchASTKind(astKind, kind string) bool {

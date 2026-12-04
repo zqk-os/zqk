@@ -1,0 +1,283 @@
+package search
+
+import (
+	"regexp"
+	"strings"
+)
+
+var (
+	// React wrapped component & multi-line arrow declarations
+	reTSReactWrapper = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:React\.)?(?:memo|forwardRef|lazy)\s*(?:<[^>]*>)?\s*\(`)
+	reTSMultiArrowFn = regexp.MustCompile(`^\s*(?:export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s+)?\(`)
+
+	// C / C++ declarations
+	reCppClassStruct  = regexp.MustCompile(`^\s*(?:typedef\s+)?(?:class|struct|union)\s+(?:alignas\([^)]*\)\s+)?(?:[A-Z0-9_]+_API\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reCppEnum         = regexp.MustCompile(`^\s*(?:typedef\s+)?enum\s+(?:class\s+|struct\s+)?([A-Za-z_][A-Za-z0-9_]*)\b`)
+	reCppTypedefAlias = regexp.MustCompile(`^\s*\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;`)
+	reCppOutOfLine    = regexp.MustCompile(`^\s*(?:[\w:*&<>~\[\]\s]+?\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?::(~?[A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+	reCppFunc         = regexp.MustCompile(`^\s*(?:(?:static|inline|extern|virtual|constexpr|consteval|explicit|friend|unsigned|signed|const|volatile|struct|enum)\s+)*(?:[A-Za-z_][A-Za-z0-9_:<>]*[\s*&]+)+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$`)
+	reCppMethodInCls  = regexp.MustCompile(`^\s*(?:(?:virtual|static|inline|constexpr|explicit|friend|override|final|const|unsigned|signed)\s+)*(?:[A-Za-z_][A-Za-z0-9_:<>]*[\s*&]+)?(~?[A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+
+	// Java declarations
+	reJavaType   = regexp.MustCompile(`^\s*(?:(?:public|protected|private|abstract|final|static|sealed|non-sealed|strictfp)\s+)*(?:(@interface|interface|class|record|enum))\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	reJavaMethod = regexp.MustCompile(`^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp)\s+)*(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_<>\[\].,?\s]*\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+
+	// Vue.js SFC script block tags & Options API component name
+	reVueScriptOpen  = regexp.MustCompile(`(?i)^\s*<script\b[^>]*>`)
+	reVueScriptClose = regexp.MustCompile(`(?i)</script\s*>`)
+	reVueCompName    = regexp.MustCompile(`^\s*name\s*:\s*['"]([A-Za-z_][A-Za-z0-9_-]*)['"]`)
+)
+
+var cCppControlKeywords = map[string]bool{
+	"if": true, "for": true, "while": true, "switch": true, "catch": true,
+	"return": true, "sizeof": true, "alignof": true, "decltype": true,
+	"else": true, "do": true, "delete": true, "new": true, "throw": true,
+	"static_assert": true, "namespace": true, "using": true, "typedef": true,
+}
+
+var javaControlKeywords = map[string]bool{
+	"if": true, "for": true, "while": true, "switch": true, "catch": true,
+	"return": true, "else": true, "try": true, "finally": true, "do": true,
+	"synchronized": true, "throw": true, "new": true, "super": true, "this": true,
+	"assert": true, "class": true, "interface": true, "enum": true, "record": true,
+}
+
+func extractCCppSymbols(lines [][]byte) []polyglotSymbol {
+	var syms []polyglotSymbol
+	type scopeFrame struct {
+		name  string
+		depth int
+	}
+	var classStack []scopeFrame
+	var nsDepths []int
+	braceDepth := 0
+	inBlockComment := false
+	pendingTypedefBlock := false
+
+	for i, raw := range lines {
+		line := string(raw)
+		trimmed := strings.TrimSpace(line)
+		if inBlockComment {
+			if strings.Contains(trimmed, "*/") {
+				inBlockComment = false
+			}
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "/*") {
+			if !strings.Contains(trimmed, "*/") {
+				inBlockComment = true
+			}
+			continue
+		}
+
+		lineNo := i + 1
+		if strings.HasPrefix(trimmed, "typedef struct") || strings.HasPrefix(trimmed, "typedef union") || strings.HasPrefix(trimmed, "typedef enum") {
+			if !strings.HasSuffix(trimmed, ";") {
+				pendingTypedefBlock = true
+			}
+		}
+
+		if pendingTypedefBlock {
+			if m := reCppTypedefAlias.FindStringSubmatchIndex(line); m != nil {
+				syms = append(syms, polyglotSymbol{Kind: "struct", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
+				pendingTypedefBlock = false
+			}
+		}
+
+		matchedDecl := false
+		if strings.HasPrefix(trimmed, "namespace ") && strings.Contains(trimmed, "{") && !strings.Contains(trimmed, "}") {
+			nsDepths = append(nsDepths, braceDepth+1)
+			matchedDecl = true
+		} else if m := reCppEnum.FindStringSubmatchIndex(line); m != nil && !strings.HasSuffix(trimmed, ";") {
+			syms = append(syms, polyglotSymbol{Kind: "enum", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
+			matchedDecl = true
+		} else if m := reCppClassStruct.FindStringSubmatchIndex(line); m != nil && !strings.HasSuffix(trimmed, ";") {
+			name := line[m[2]:m[3]]
+			kind := "struct"
+			if strings.Contains(trimmed, "class ") {
+				kind = "class"
+			} else if strings.Contains(trimmed, "union ") {
+				kind = "union"
+			}
+			syms = append(syms, polyglotSymbol{Kind: kind, Name: name, Line: lineNo, Column: m[2] + 1})
+			classStack = append(classStack, scopeFrame{name: name, depth: braceDepth + 1})
+			matchedDecl = true
+		} else if m := reCppOutOfLine.FindStringSubmatchIndex(line); m != nil {
+			recv := line[m[2]:m[3]]
+			name := line[m[4]:m[5]]
+			if !cCppControlKeywords[name] {
+				syms = append(syms, polyglotSymbol{Kind: "method", Name: name, Receiver: recv, Line: lineNo, Column: m[4] + 1})
+				matchedDecl = true
+			}
+		}
+
+		if !matchedDecl && len(classStack) > 0 && braceDepth == classStack[len(classStack)-1].depth {
+			if !strings.HasSuffix(trimmed, ":") && !strings.HasPrefix(trimmed, "using ") && !strings.HasPrefix(trimmed, "typedef ") {
+				if m := reCppMethodInCls.FindStringSubmatchIndex(line); m != nil {
+					name := line[m[2]:m[3]]
+					if !cCppControlKeywords[name] {
+						syms = append(syms, polyglotSymbol{
+							Kind:     "method",
+							Name:     name,
+							Receiver: classStack[len(classStack)-1].name,
+							Line:     lineNo,
+							Column:   m[2] + 1,
+						})
+						matchedDecl = true
+					}
+				}
+			}
+		}
+
+		topLevelDepth := 0
+		if len(nsDepths) > 0 {
+			topLevelDepth = nsDepths[len(nsDepths)-1]
+		}
+		if !matchedDecl && len(classStack) == 0 && braceDepth == topLevelDepth {
+			if m := reCppFunc.FindStringSubmatchIndex(line); m != nil {
+				name := line[m[2]:m[3]]
+				if !cCppControlKeywords[name] {
+					syms = append(syms, polyglotSymbol{Kind: "func", Name: name, Line: lineNo, Column: m[2] + 1})
+				}
+			}
+		}
+
+		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+		if braceDepth < 0 {
+			braceDepth = 0
+		}
+		for len(classStack) > 0 && braceDepth < classStack[len(classStack)-1].depth {
+			classStack = classStack[:len(classStack)-1]
+		}
+		for len(nsDepths) > 0 && braceDepth < nsDepths[len(nsDepths)-1] {
+			nsDepths = nsDepths[:len(nsDepths)-1]
+		}
+	}
+	return syms
+}
+
+func extractJavaSymbols(lines [][]byte) []polyglotSymbol {
+	var syms []polyglotSymbol
+	type typeFrame struct {
+		name  string
+		depth int
+	}
+	var stack []typeFrame
+	braceDepth := 0
+	inBlockComment := false
+
+	for i, raw := range lines {
+		line := string(raw)
+		trimmed := strings.TrimSpace(line)
+		if inBlockComment {
+			if strings.Contains(trimmed, "*/") {
+				inBlockComment = false
+			}
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "package ") || strings.HasPrefix(trimmed, "import ") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "/*") {
+			if !strings.Contains(trimmed, "*/") {
+				inBlockComment = true
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "@") && !strings.HasPrefix(trimmed, "@interface ") {
+			continue
+		}
+
+		lineNo := i + 1
+		if m := reJavaType.FindStringSubmatchIndex(line); m != nil {
+			rawKind := line[m[2]:m[3]]
+			name := line[m[4]:m[5]]
+			kind := rawKind
+			if rawKind == "@interface" {
+				kind = "interface"
+			}
+			syms = append(syms, polyglotSymbol{Kind: kind, Name: name, Line: lineNo, Column: m[4] + 1})
+			stack = append(stack, typeFrame{name: name, depth: braceDepth + 1})
+		} else if len(stack) > 0 && braceDepth == stack[len(stack)-1].depth {
+			if strings.Contains(line, "(") && !strings.Contains(trimmed, "=") {
+				if m := reJavaMethod.FindStringSubmatchIndex(line); m != nil {
+					name := line[m[2]:m[3]]
+					if !javaControlKeywords[name] {
+						syms = append(syms, polyglotSymbol{
+							Kind:     "method",
+							Name:     name,
+							Receiver: stack[len(stack)-1].name,
+							Line:     lineNo,
+							Column:   m[2] + 1,
+						})
+					}
+				}
+			}
+		}
+
+		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+		if braceDepth < 0 {
+			braceDepth = 0
+		}
+		for len(stack) > 0 && braceDepth < stack[len(stack)-1].depth {
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return syms
+}
+
+func extractVueSymbols(lines [][]byte) []polyglotSymbol {
+	var syms []polyglotSymbol
+	inScript := false
+	scriptStartLine := 0
+	var scriptLines [][]byte
+
+	flushScript := func() {
+		if len(scriptLines) == 0 {
+			return
+		}
+		extracted := extractTypeScriptJSSymbols(scriptLines)
+		for _, s := range extracted {
+			s.Line += scriptStartLine
+			syms = append(syms, s)
+		}
+		// Also extract Vue Options API component `name: 'MyComponent'`
+		for idx, raw := range scriptLines {
+			line := string(raw)
+			if m := reVueCompName.FindStringSubmatchIndex(line); m != nil {
+				syms = append(syms, polyglotSymbol{
+					Kind:   "class",
+					Name:   line[m[2]:m[3]],
+					Line:   scriptStartLine + idx + 1,
+					Column: m[2] + 1,
+				})
+			}
+		}
+		scriptLines = nil
+	}
+
+	for i, raw := range lines {
+		line := string(raw)
+		if !inScript {
+			if reVueScriptOpen.MatchString(line) {
+				inScript = true
+				scriptStartLine = i + 1
+				scriptLines = nil
+			}
+			continue
+		}
+		if reVueScriptClose.MatchString(line) {
+			flushScript()
+			inScript = false
+			continue
+		}
+		scriptLines = append(scriptLines, raw)
+	}
+	if inScript {
+		flushScript()
+	}
+	return syms
+}
