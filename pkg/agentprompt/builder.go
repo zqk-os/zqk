@@ -131,6 +131,10 @@ type TaskPromptOptions struct {
 	RecommendedTier string
 	// RecommendedModel is the host-resolved model alias or explicit model override.
 	RecommendedModel string
+	// Scope selects the context breadth profile (narrow, standard, broad; default: standard).
+	Scope ContextScope
+	// ContextHash optionally overrides the deterministic context fingerprint; when empty it is computed automatically.
+	ContextHash string
 }
 
 // BuildTaskPrompt creates a unified markdown prompt for an agent task, incorporating
@@ -145,12 +149,20 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	}
 
 	personaID := resolvePersonaID(opts)
+	scope := NormalizeContextScope(string(opts.Scope))
 
-	// 1. Bound policies (standing + persona) — bodies when InlineBodies, refs otherwise
+	// 1. Bound policies (standing + persona) — expanded with active catalog in broad scope.
 	policiesEnv, err := LoadBoundPolicies(ctx, sp, secCtx, personaID)
+	if scope == ContextScopeBroad && sp != nil {
+		if activeEnv, activeErr := LoadActivePolicies(ctx, sp, secCtx); activeErr == nil && activeEnv != nil {
+			policiesEnv = mergePolicyEnforcements(policiesEnv, activeEnv)
+		}
+	}
 	var policySection string
+	var policyIDs []string
 	if err == nil && policiesEnv != nil {
 		policiesEnv = policiesEnv.FilterForWorkClass(opts.WorkClass)
+		policyIDs = collectPolicyIDs(policiesEnv)
 		if opts.InlineBodies {
 			policySection = policiesEnv.GeneratePromptSectionBodies()
 		} else {
@@ -158,35 +170,39 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 		}
 	}
 
-	// 2. Fetch Autonomous Feedback
-	feedbackEnv, err := LoadAutonomousFeedback(ctx, sp, secCtx)
+	// 2. Fetch Autonomous Feedback (omitted in narrow scope to keep tightly scoped tasks lean)
 	var feedbackSection string
-	if err == nil && feedbackEnv != nil {
-		feedbackSection = feedbackEnv.GeneratePromptSection()
+	if scope != ContextScopeNarrow {
+		feedbackEnv, err := LoadAutonomousFeedback(ctx, sp, secCtx)
+		if err == nil && feedbackEnv != nil {
+			feedbackSection = feedbackEnv.GeneratePromptSection()
+		}
 	}
 
 	// 3. Fetch Relevant Skills (persona-linked ASK-* + orchestration-boot + keyword match)
-	skillEnforcement, err := LoadRelevantSkillsOpts(ctx, sp, secCtx, skillLoadOpts(opts, personaID, projectRoot))
-	if err != nil {
-		return "", fmt.Errorf("skill seal verification failed (fail-closed): %w", err)
-	}
 	var skillSection string
-	if skillEnforcement != nil {
-		skillEnforcement = skillEnforcement.FilterForWorkClass(opts.WorkClass)
-		if !opts.WorkClass.IsReadOnly() || len(skillEnforcement.RelevantSkills) > 0 {
-			if opts.InlineBodies {
-				skillSection = skillEnforcement.GeneratePromptSectionOpts(0)
-			} else {
-				skillSection = skillEnforcement.GeneratePromptSectionRefs()
+	if scope != ContextScopeNarrow || personaID != "" {
+		skillEnforcement, err := LoadRelevantSkillsOpts(ctx, sp, secCtx, skillLoadOpts(opts, personaID, projectRoot))
+		if err != nil {
+			return "", fmt.Errorf("skill seal verification failed (fail-closed): %w", err)
+		}
+		if skillEnforcement != nil {
+			skillEnforcement = skillEnforcement.FilterForWorkClass(opts.WorkClass)
+			if !opts.WorkClass.IsReadOnly() || len(skillEnforcement.RelevantSkills) > 0 {
+				if opts.InlineBodies {
+					skillSection = skillEnforcement.GeneratePromptSectionOpts(0)
+				} else {
+					skillSection = skillEnforcement.GeneratePromptSectionRefs()
+				}
 			}
 		}
 	}
 
 	resolvedHost := ResolvePromptHost(opts.Host, projectRoot)
 
-	// 4. Observer: tool access always for mutating tasks; omitted for read-only audits to keep briefings lean.
+	// 4. Observer: tool access for mutating tasks in standard/broad scope; omitted for read-only or narrow scope.
 	var ambientSection string
-	if !opts.WorkClass.IsReadOnly() {
+	if !opts.WorkClass.IsReadOnly() && scope != ContextScopeNarrow {
 		if opts.IncludeObserver && projectRoot != "" {
 			if resolvedHost == HostClaudeCode {
 				ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
@@ -196,6 +212,22 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 		} else {
 			ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
 		}
+	}
+
+	contextHash := strings.TrimSpace(opts.ContextHash)
+	if contextHash == "" {
+		contextHash = ComputeContextHash(ContextHashInput{
+			TaskID:           opts.PlanID,
+			TaskTitle:        opts.TaskTitle,
+			Scope:            scope,
+			PersonaID:        personaID,
+			TargetAgent:      opts.TargetAgent,
+			Host:             resolvedHost,
+			WorkClass:        opts.WorkClass,
+			RecommendedTier:  opts.RecommendedTier,
+			RecommendedModel: opts.RecommendedModel,
+			PolicyIDs:        policyIDs,
+		})
 	}
 
 	budget := opts.TokenBudget
@@ -214,6 +246,8 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	// Core task specifics are always included
 	var coreSb strings.Builder
 	coreSb.WriteString("# Orchestration Context\n")
+	coreSb.WriteString(fmt.Sprintf("%s %s\n", ContextHashPrefix, contextHash))
+	coreSb.WriteString(fmt.Sprintf("Scope: %s\n", scope))
 	if opts.PlanTitle != "" {
 		if opts.PlanID != "" {
 			coreSb.WriteString(fmt.Sprintf("Plan: %s (%s)\n", opts.PlanTitle, opts.PlanID))
@@ -262,6 +296,16 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 		IsCore:  true,
 		Payload: coreSb.String(),
 	})
+
+	if baseStandards := BuildBaseStandardsSection(scope, opts.WorkClass, projectRoot); baseStandards != "" {
+		candidates = append(candidates, pipeline.ContextNode{
+			ID:      "base_standards",
+			Tokens:  len(baseStandards) / 4,
+			Weight:  0.96,
+			IsCore:  true,
+			Payload: baseStandards + "\n",
+		})
+	}
 
 	if policySection != "" {
 		candidates = append(candidates, pipeline.ContextNode{

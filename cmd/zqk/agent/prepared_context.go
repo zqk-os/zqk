@@ -82,6 +82,7 @@ type PreparedContextInput struct {
 	Tier             string
 	Model            string
 	Complexity       string
+	Scope            agentprompt.ContextScope
 	WorkClass        agentprompt.WorkClass
 	CompactContext   bool
 	Supervision      *supervision.SupervisionEnvelope
@@ -94,6 +95,8 @@ type PreparedContext struct {
 	TaskID           string
 	Title            string
 	Host             string
+	Scope            agentprompt.ContextScope
+	ContextHash      string
 	RecommendedTier  router.ModelTier
 	RecommendedModel string
 	Task             map[string]any
@@ -150,10 +153,22 @@ func AssemblePreparedContext(
 		return PreparedContext{}, errPreparedContextRequired
 	}
 
-	out := PreparedContext{TaskID: taskID, Persona: persona, Title: desc}
+	scope := agentprompt.ContextScopeStandard
+	if rawScope := strings.TrimSpace(string(in.Scope)); rawScope != "" {
+		parsedScope, ok := agentprompt.ParseContextScope(rawScope)
+		if !ok {
+			return PreparedContext{}, errfmt.Errorf("unsupported --scope %q: expected one of narrow, standard, broad", rawScope)
+		}
+		scope = parsedScope
+	}
+
+	out := PreparedContext{TaskID: taskID, Persona: persona, Title: desc, Scope: scope}
 	depth := in.Depth
 	if depth < 0 {
 		depth = 0
+	}
+	if scope == agentprompt.ContextScopeBroad && taskID != "" && depth < 2 {
+		depth = 2
 	}
 
 	if taskID != "" {
@@ -300,10 +315,12 @@ func AssemblePreparedContext(
 		WorkClass:            workClass,
 		RecommendedTier:      string(recommendedTier),
 		RecommendedModel:     recommendedModel,
+		Scope:                scope,
 	})
 	if err != nil {
 		return PreparedContext{}, errfmt.Newf("build prompt").Wrap(err)
 	}
+	out.ContextHash = agentprompt.ExtractContextHash(prompt)
 	if in.Supervision != nil {
 		prompt = supervision.FormatContrastiveRetryPrompt(prompt, *in.Supervision)
 	}

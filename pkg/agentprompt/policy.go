@@ -190,3 +190,42 @@ func (p *PolicyEnforcement) GeneratePromptSectionBodies() string {
 
 	return sb.String()
 }
+
+func mergePolicyEnforcements(primary, extra *PolicyEnforcement) *PolicyEnforcement {
+	seen := make(map[string]struct{})
+	var merged []map[string]any
+	addAll := func(src *PolicyEnforcement) {
+		if src == nil {
+			return
+		}
+		for _, pol := range src.ActivePolicies {
+			if pol == nil {
+				continue
+			}
+			id := strings.TrimSpace(objects.GetString(pol, objects.FieldKeyID))
+			if id != "" {
+				if _, ok := seen[id]; ok {
+					continue
+				}
+				seen[id] = struct{}{}
+			}
+			merged = append(merged, pol)
+		}
+	}
+	addAll(primary)
+	addAll(extra)
+	return &PolicyEnforcement{ActivePolicies: merged}
+}
+
+func collectPolicyIDs(p *PolicyEnforcement) []string {
+	if p == nil || len(p.ActivePolicies) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(p.ActivePolicies))
+	for _, pol := range p.ActivePolicies {
+		if id := strings.TrimSpace(objects.GetString(pol, objects.FieldKeyID)); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
