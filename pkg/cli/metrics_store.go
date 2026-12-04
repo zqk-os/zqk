@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -386,8 +385,18 @@ func (s *FileMetricsStore) PruneOldChunks() error {
 	return s.pruneChunks()
 }
 
-// RecordCommandExecution records a command execution metric, rolling day if date has changed.
+// RecordCommandExecution records a command execution metric, rolling day if date has changed,
+// and persists the updated metrics atomically to disk before returning so short-lived CLI
+// processes never exit mid-write and leak .tmp files.
 func (s *FileMetricsStore) RecordCommandExecution(metric *CommandMetric) error {
+	metricsCopy, windowDate := s.recordInMemory(metric)
+
+	s.flusherWg.Add(1)
+	defer s.flusherWg.Done()
+	return s.saveMetrics(metricsCopy, windowDate)
+}
+
+func (s *FileMetricsStore) recordInMemory(metric *CommandMetric) (map[string]*CommandMetrics, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -475,16 +484,7 @@ func (s *FileMetricsStore) RecordCommandExecution(metric *CommandMetric) error {
 	}
 
 	s.metrics.Store(newMetrics)
-	metricsCopy := cloneCommandMetricsMap(newMetrics)
-	windowDate := s.windowDate
-
-	s.flusherWg.Add(1)
-	goroutinelabels.StartNamedGoroutine("cli-metrics-flusher", "flush CLI metrics to storage", func() {
-		defer s.flusherWg.Done()
-		_ = s.saveMetrics(metricsCopy, windowDate)
-	})
-
-	return nil
+	return cloneCommandMetricsMap(newMetrics), s.windowDate
 }
 
 // WaitForFlushes waits for any in-flight background flushes to complete.

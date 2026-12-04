@@ -438,7 +438,8 @@ func (h *TimeoutHook) buildCommandMetric(command, normalizedCmd string, args []s
 
 // recordMetricsAsync records command metrics asynchronously (non-blocking)
 func (h *TimeoutHook) recordMetricsAsync(metric *CommandMetric, normalizedCmd string) {
-	if h.metricsStore == nil {
+	store := h.getMetricsStore()
+	if store == nil {
 		return
 	}
 
@@ -455,7 +456,7 @@ func (h *TimeoutHook) recordMetricsAsync(metric *CommandMetric, normalizedCmd st
 			done := make(chan error, 1)
 			goroutinelabels.NewGoroutine("metrics_store_writer", fmt.Sprintf("writing metrics for: %s", normalizedCmd)).
 				StartSimple(func() {
-					done <- h.metricsStore.RecordCommandExecution(metric)
+					done <- store.RecordCommandExecution(metric)
 				})
 
 			select {

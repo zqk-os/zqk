@@ -75,6 +75,13 @@ func (h *TimeoutHook) SetMetricsStore(store MetricsStore) {
 	)
 }
 
+// getMetricsStore returns the configured metrics store safely under read lock.
+func (h *TimeoutHook) getMetricsStore() MetricsStore {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.metricsStore
+}
+
 // getTimeoutConfig returns the timeout configuration (uses global config if hook config is nil)
 func (h *TimeoutHook) getTimeoutConfig() *CommandTimeoutConfig {
 	if h.timeoutConfig != nil {
@@ -83,7 +90,12 @@ func (h *TimeoutHook) getTimeoutConfig() *CommandTimeoutConfig {
 	return globalTimeoutConfig
 }
 
-// Wait blocks until all asynchronous metrics recordings have completed
+// Wait blocks until all asynchronous metrics recordings and any underlying store flushes have completed.
 func (h *TimeoutHook) Wait() {
 	h.wg.Wait()
+	if store := h.getMetricsStore(); store != nil {
+		if flusher, ok := store.(interface{ WaitForFlushes() }); ok {
+			flusher.WaitForFlushes()
+		}
+	}
 }

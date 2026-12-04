@@ -3,6 +3,7 @@ package primaryorch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -318,5 +319,50 @@ func TestAntigravityAdapter_AgentAPIError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unauthenticated: missing CSRF token") {
 		t.Fatalf("expected unauthenticated error wrapped, got: %v", err)
+	}
+}
+
+func TestAntigravityAdapter_AgyCLIFlags(t *testing.T) {
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	t.Setenv("AGY_CONVERSATION_ID", "")
+	root := t.TempDir()
+	logPath := filepath.Join(root, "agy_args.log")
+
+	mockAgy := filepath.Join(root, "agy")
+	scriptContent := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\necho '{\"ok\":true}'\n", logPath)
+	if err := fileutil.WriteFile(mockAgy, []byte(scriptContent), paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+
+	b := Binding{
+		AgentID:        "peer-agent-1",
+		Adapter:        AdapterAntigravity,
+		LSAddress:      "127.0.0.1:51753",
+		CSRFToken:      "csrf-val",
+		ConversationID: "conv-agy-123",
+	}
+
+	adapter := AntigravityAdapter{AgentAPIBin: mockAgy}
+	res, err := adapter.Wake(context.Background(), root, b, WakeRequest{Message: "hello agy"})
+	if err != nil {
+		t.Fatalf("expected agy wake to succeed, got: %v", err)
+	}
+	if res.DeliveredTo != "antigravity:conv-agy-123" {
+		t.Fatalf("unexpected DeliveredTo: %s", res.DeliveredTo)
+	}
+
+	gotBytes, err := fileutil.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read agy args log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(gotBytes)), "\n")
+	want := []string{"--conversation", "conv-agy-123", "--print", "hello agy"}
+	if len(lines) != len(want) {
+		t.Fatalf("args mismatch: got %v, want %v", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Fatalf("arg[%d]: got %q, want %q", i, lines[i], want[i])
+		}
 	}
 }
