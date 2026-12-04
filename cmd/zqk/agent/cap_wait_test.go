@@ -309,3 +309,54 @@ func TestCAPWait_ExitsCleanlyOnGateDisable(t *testing.T) {
 		assert.FileExists(t, filepath.Join(root, paths.ProjectDataDir, paths.StateDir, community.CAPGateStateFileName))
 	})
 }
+
+func TestCAPWait_TimeoutFlagHandling(t *testing.T) {
+	t.Run("default_timeout_is_10m", func(t *testing.T) {
+		cmd := NewCAPWaitCmd()
+		got, err := cmd.Flags().GetDuration(capFlagTimeout)
+		require.NoError(t, err)
+		assert.Equal(t, 10*time.Minute, got)
+	})
+
+	t.Run("explicit_8m_timeout_parsed", func(t *testing.T) {
+		cmd := NewCAPWaitCmd()
+		require.NoError(t, cmd.ParseFlags([]string{"--timeout", "8m"}))
+		got, err := cmd.Flags().GetDuration(capFlagTimeout)
+		require.NoError(t, err)
+		assert.Equal(t, 8*time.Minute, got)
+	})
+
+	t.Run("negative_timeout_rejected", func(t *testing.T) {
+		_, proc := newCAPWaitTestEnv(t)
+		cmd := NewCAPWaitCmd()
+		require.NoError(t, cmd.Flags().Set(capFlagTimeout, "-1s"))
+		err := runCAPWait(cmd, nil, proc)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "non-negative")
+	})
+
+	t.Run("explicit_zero_timeout_waits_until_parent_cancel", func(t *testing.T) {
+		_, proc := newCAPWaitTestEnv(t)
+		cmd := NewCAPWaitCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+
+		parentCtx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		defer cancel()
+		cmd.SetContext(parentCtx)
+
+		require.NoError(t, cmd.Flags().Set(capFlagTimeout, "0"))
+		require.NoError(t, cmd.Flags().Set(capFlagPollInterval, "20ms"))
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+
+		start := time.Now()
+		require.NoError(t, runCAPWait(cmd, nil, proc))
+		elapsed := time.Since(start)
+		assert.GreaterOrEqual(t, elapsed, 60*time.Millisecond)
+		assert.Less(t, elapsed, 2*time.Second)
+
+		var payload capWaitPayload
+		require.NoError(t, json.Unmarshal(out.Bytes(), &payload))
+		assert.Equal(t, capWaitEventTimeout, payload.Event)
+	})
+}

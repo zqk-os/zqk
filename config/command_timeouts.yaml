@@ -259,6 +259,12 @@ rules:
     idle_shutdown_duration: 5m
     child_max_timeout_exempt: true
 
+  # Agent cap wait: vendor-neutral CAP wake primitive; blocks until a CAP event or its own --timeout expires.
+  - pattern: "agent cap wait"
+    timeout: 4h
+    idle_shutdown_duration: 4h
+    child_max_timeout_exempt: true
+
   # Agent validate: runs tests which can take several minutes; requires idle exemption
   # and generous timeout when called from non-ZQK parents.
   - pattern: "agent validate"

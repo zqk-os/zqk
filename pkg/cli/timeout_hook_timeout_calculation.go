@@ -24,7 +24,39 @@ const (
 	agentExecuteCommandFragment     = "agent execute"
 	agentExecuteDefaultTimeout      = 4 * time.Hour
 	agentExecuteDefaultIdleShutdown = 5 * time.Minute
+
+	// agentCapWaitCommandFragment identifies `zqk agent cap wait` invocations so they
+	// never fall back to the 10s idle watchdog, 2m child cap, or short metrics baseline
+	// when config/command_timeouts.yaml is absent in a consumer repository.
+	agentCapWaitCommandFragment     = "agent cap wait"
+	agentCapWaitDefaultTimeout      = 4 * time.Hour
+	agentCapWaitDefaultIdleShutdown = 4 * time.Hour
 )
+
+func builtinDefaultTimeout(normalizedCmd string) (time.Duration, bool) {
+	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
+		return agentExecuteDefaultTimeout, true
+	}
+	if strings.Contains(normalizedCmd, agentCapWaitCommandFragment) {
+		return agentCapWaitDefaultTimeout, true
+	}
+	return 0, false
+}
+
+func builtinDefaultIdleShutdown(normalizedCmd string) (time.Duration, bool) {
+	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
+		return agentExecuteDefaultIdleShutdown, true
+	}
+	if strings.Contains(normalizedCmd, agentCapWaitCommandFragment) {
+		return agentCapWaitDefaultIdleShutdown, true
+	}
+	return 0, false
+}
+
+func isBuiltinChildMaxTimeoutExempt(normalizedCmd string) bool {
+	return strings.Contains(normalizedCmd, agentExecuteCommandFragment) ||
+		strings.Contains(normalizedCmd, agentCapWaitCommandFragment)
+}
 
 // commandTimeoutsConfig is the on-disk format for command timeout overrides.
 type commandTimeoutsConfig struct {
@@ -80,13 +112,13 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 		return timeout
 	}
 
-	// Built-in fallback for native LLM execution when config/command_timeouts.yaml is absent
+	// Built-in fallbacks for long-running agent commands when config/command_timeouts.yaml is absent
 	// (e.g. consumer repos): prevents short metrics baselines from clamping to the 10s floor.
-	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
-		if maxTimeout > 0 && agentExecuteDefaultTimeout > maxTimeout {
+	if fallbackTimeout, ok := builtinDefaultTimeout(normalizedCmd); ok {
+		if maxTimeout > 0 && fallbackTimeout > maxTimeout {
 			return maxTimeout
 		}
-		return agentExecuteDefaultTimeout
+		return fallbackTimeout
 	}
 
 	// MCP long-lived processes: timeout from .zqk/mcp/config.yaml (mcp_server.idle_timeout),
@@ -327,7 +359,7 @@ func (h *TimeoutHook) getTimeoutFromCommandTimeoutsConfig(normalizedCmd string, 
 //   - ChildMaxTimeoutExempt: always exempt (e.g. test run --all)
 //   - ChildMaxTimeoutExemptIfExplicit: exempt only when the caller passed --timeout explicitly
 func (h *TimeoutHook) isChildMaxTimeoutExempt(normalizedCmd string, timeoutExplicitlySet bool) bool {
-	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
+	if isBuiltinChildMaxTimeoutExempt(normalizedCmd) {
 		return true
 	}
 	cfg := h.loadCommandTimeoutsConfig()
@@ -344,15 +376,15 @@ func (h *TimeoutHook) getIdleShutdownDuration(normalizedCmd string, defaultDurat
 	cfg := h.loadCommandTimeoutsConfig()
 	rule := findMatchingRule(normalizedCmd, cfg)
 	if rule == nil || rule.IdleShutdownDuration == emptyValue {
-		if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
-			return agentExecuteDefaultIdleShutdown
+		if fallbackIdle, ok := builtinDefaultIdleShutdown(normalizedCmd); ok {
+			return fallbackIdle
 		}
 		return defaultDuration
 	}
 	d, err := time.ParseDuration(rule.IdleShutdownDuration)
 	if err != nil {
-		if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
-			return agentExecuteDefaultIdleShutdown
+		if fallbackIdle, ok := builtinDefaultIdleShutdown(normalizedCmd); ok {
+			return fallbackIdle
 		}
 		return defaultDuration
 	}
