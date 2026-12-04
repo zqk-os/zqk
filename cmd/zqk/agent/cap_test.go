@@ -33,6 +33,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
 func TestCAPCommand_StartStatusStopLifecycle(t *testing.T) {
@@ -342,4 +343,138 @@ func TestCAPCommand_StartAtomicOnStaleSchedulerJobSpec(t *testing.T) {
 	assert.False(t, present, "cap_gate.json must not be created when cap start fails")
 	assert.False(t, gateState.Enabled, "CAP gate must remain unarmed on failure")
 	assert.False(t, gov.IsActive(), "cap_loop_active marker must not be created when cap start fails")
+}
+
+func TestCAPCommand_StatusStageTelemetry(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cap_cmd_stage_telemetry",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	seedCmd := &cobra.Command{}
+	cli.SetContext(seedCmd, cli.ContextForProjectRoot(root))
+	proc, err := cli.NewProcessor(seedCmd)
+	require.NoError(t, err)
+
+	// 1. Before cap start, stage_driver must be "none".
+	{
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+
+		var st capStatusPayload
+		require.NoError(t, json.Unmarshal(out.Bytes(), &st))
+		assert.Equal(t, scheduler.CAPStageDriverNone, st.StageDriver)
+		assert.Equal(t, whatsnext.CapStages[0], st.Stage)
+		assert.Nil(t, st.LastAdvance)
+	}
+
+	// 2. Start CAP gate (seeds SCH-cap-heartbeat -> stage_driver becomes "cap_heartbeat").
+	{
+		startCmd := NewCAPStartCmd()
+		var out bytes.Buffer
+		startCmd.SetOut(&out)
+		require.NoError(t, startCmd.Flags().Set(capFlagVendor, "claude_code"))
+		require.NoError(t, startCmd.Flags().Set(capFlagDispatchMode, community.CAPDispatchModeAgentFeed))
+		require.NoError(t, runCAPStart(startCmd, nil, proc))
+	}
+
+	// 3. Record a stage advance in cap_advance_journal.jsonl, pending attempts, and quarantine state.
+	whatsnext.EnsureCAPStage(root, "cap_stage_grooming")
+	nextStage := whatsnext.AdvanceCAPStageWithSource(root, "cap_stage_grooming", "CVS-TELEM-001", "", []string{"BLI-1"}, scheduler.CAPStageDriverHeartbeat)
+	require.Equal(t, "cap_stage_orchestrating", nextStage)
+
+	stateDir := filepath.Join(root, paths.ProjectDataDir, paths.StateDir)
+	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
+	pendingBytes, err := json.Marshal(scheduler.CapStagePending{
+		Stage:     "cap_stage_orchestrating",
+		EnteredAt: "2026-12-03T10:00:00Z",
+		PlanID:    "PRI-TELEM-001",
+		CvsID:     "CVS-TELEM-001",
+		Attempts:  3,
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFile(filepath.Join(stateDir, scheduler.CapStagePendingFile), pendingBytes, paths.FilePerm644))
+
+	quarantineBytes, err := json.Marshal(map[string]any{
+		"stage":   "cap_stage_orchestrating",
+		"plan_id": "PRI-TELEM-001",
+		"cvs_id":  "CVS-TELEM-001",
+		"status":  "quarantined",
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFile(filepath.Join(stateDir, "cap_quarantine.json"), quarantineBytes, paths.FilePerm644))
+
+	// 4. Verify JSON status includes stage, stage_driver, attempts, quarantined, and last_advance.
+	{
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+
+		var st capStatusPayload
+		require.NoError(t, json.Unmarshal(out.Bytes(), &st))
+		assert.Equal(t, "cap_stage_orchestrating", st.Stage)
+		assert.Equal(t, scheduler.CAPStageDriverHeartbeat, st.StageDriver)
+		assert.Equal(t, 3, st.Attempts)
+		assert.True(t, st.Quarantined)
+		require.NotNil(t, st.LastAdvance)
+		assert.Equal(t, "cap_stage_grooming", st.LastAdvance.CompletedStage)
+		assert.Equal(t, "cap_stage_orchestrating", st.LastAdvance.NextStage)
+		assert.Equal(t, scheduler.CAPStageDriverHeartbeat, st.LastAdvance.Source)
+		assert.NotEmpty(t, st.LastAdvance.Timestamp)
+	}
+
+	// 5. Verify text status includes stage, stage_driver, attempts, quarantined, and last_advance.
+	{
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatText))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+
+		txt := out.String()
+		assert.Contains(t, txt, "stage:            cap_stage_orchestrating")
+		assert.Contains(t, txt, "stage_driver:     cap_heartbeat")
+		assert.Contains(t, txt, "attempts:         3")
+		assert.Contains(t, txt, "quarantined:      true")
+		assert.Contains(t, txt, "last_advance:")
+		assert.Contains(t, txt, "cap_stage_grooming -> cap_stage_orchestrating via cap_heartbeat")
+	}
+
+	// 6. When SCH-cap-orchestrator is present & enabled, stage_driver switches to "cap_orchestrator".
+	{
+		require.NoError(t, fs.Create(context.Background(), secCtx, map[string]any{
+			objects.FieldKeyID:                 scheduler.CapOrchestratorJobID,
+			objects.FieldKeyKind:               objects.KindSchedulerJob,
+			objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+			objects.FieldKeyTitle:              "CAP Orchestrator",
+			objects.FieldKeyDescription:        "Continuous CAP orchestrator job",
+			objects.FieldKeyStatus:             objects.ObjectStatusActive,
+			objects.FieldKeyJobType:            scheduler.JobTypeCapOrchestrator,
+			"trigger_type":                     "timer",
+			objects.FieldKeyScheduleExpression: "*/15 * * * *",
+			"enabled":                          true,
+			"execution_mode":                   "reusable",
+			"category":                         "automation",
+			objects.FieldKeyNamespaceID:        scheduler.CapHeartbeatJobNamespaceID,
+		}))
+
+		cmd := NewCAPStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
+		require.NoError(t, runCAPStatus(cmd, nil, proc))
+
+		var st capStatusPayload
+		require.NoError(t, json.Unmarshal(out.Bytes(), &st))
+		assert.Equal(t, scheduler.CAPStageDriverOrchestrator, st.StageDriver)
+		assert.Equal(t, scheduler.CapOrchestratorJobID, st.OrchestratorJobID)
+		assert.True(t, st.OrchestratorJobEnabled)
+	}
 }

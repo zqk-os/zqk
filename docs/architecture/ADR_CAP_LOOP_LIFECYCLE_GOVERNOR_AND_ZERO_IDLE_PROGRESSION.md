@@ -186,3 +186,14 @@ Host-side polling mechanisms are prohibited because they:
 
 All autonomous Claude Code heartbeat and continuation behavior MUST run exclusively through the kernel-owned CAP gate, the onboard-wired gated `Stop` hook, and the ZQK scheduler-owned `cap_heartbeat` (`SCH-cap-heartbeat`) job.
 
+---
+
+## 8. Host-Driven Stage Progression & Status Telemetry (v0.10.2)
+
+In host-driven deployments (such as Claude Code in `agent_feed` or `headless` mode), `zqk agent cap start` seeds `SCH-cap-heartbeat` without requiring `SCH-cap-orchestrator` or any LLM API keys (`ZQK_LLM_*` / `LLM_*`):
+
+- **Zero-Key Stage-Gate Evaluation in `cap_heartbeat`:** On each armed heartbeat tick (when `enabled=true`, `operator_engaged=false`, `jobs_paused=false`, and outside skip windows), if `SCH-cap-orchestrator` is not enabled, `cap_heartbeat` evaluates the active CAP stage gate directly against local kernel CAS storage (`stageDeliveryComplete`). Because the host session performs the delivery work, stage evaluation is purely deterministic local inspection and requires no LLM credentials.
+- **Fail-Closed Advancement & Journal Attribution:** `cap_heartbeat` tracks stage entry in `.zqk/state/cap_stage_pending.json`, honors quarantine and tamper detection (`cap_advance_journal.jsonl`), holds when delivery evidence is absent, and advances `.zqk/state/cap_cycle` when delivery criteria are satisfied—recording a journal entry in `.zqk/state/cap_advance_journal.jsonl` with `"source": "cap_heartbeat"`. Stage evaluation runs before `skipped_busy` / hourly wake-budget checks so active host sessions advance cleanly without waiting for idle gaps.
+- **Optional `SCH-cap-orchestrator` Coexistence:** `SCH-cap-orchestrator` is optional for host-driven vendors. When `SCH-cap-orchestrator` is present and enabled, `cap_heartbeat` defers stage advancement to it so only one driver advances `cap_cycle`.
+- **Stage Telemetry in `zqk agent cap status`:** Both human-readable text and structured JSON/YAML outputs report `stage` (from `.zqk/state/cap_cycle`), `stage_driver` (`cap_orchestrator`, `cap_heartbeat`, or `none`), `attempts` and `quarantined` (from `.zqk/state/cap_stage_pending.json` / `cap_quarantine.json`), and `last_advance` (latest entry from `.zqk/state/cap_advance_journal.jsonl`).
+
