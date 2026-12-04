@@ -139,6 +139,19 @@ func ReapStaleLocks(projectRoot string, threshold time.Duration, dryRun bool) (i
 			return nil
 		}
 		if strings.Contains(filepath.ToSlash(path), "/state/daemon_locks/") {
+			// Local daemon locks must never be reaped by age; however, a foreign daemon lock
+			// copied from another project (#1455) is always invalid for this project and safe to reap.
+			if isForeign, _, errForeign := singleton.IsForeignLockFile(path, projectRoot); errForeign == nil && isForeign {
+				count++
+				if rel, relErr := filepath.Rel(projectRoot, path); relErr == nil {
+					reaped = append(reaped, rel)
+				} else {
+					reaped = append(reaped, path)
+				}
+				if !dryRun {
+					_ = fileutil.Remove(path)
+				}
+			}
 			return nil
 		}
 		info, errStat := d.Info()

@@ -86,6 +86,15 @@ func findAmbientPIDsFromProcessTable(projectRoot string) []int {
 	return pids
 }
 
+func isForeignAmbientLock(projectRoot string) bool {
+	if strings.TrimSpace(projectRoot) == "" {
+		return false
+	}
+	lockPath := singleton.LockFilePath(projectRoot, "ambient")
+	isForeign, _, err := singleton.IsForeignLockFile(lockPath, projectRoot)
+	return err == nil && isForeign
+}
+
 func findRunningAmbientPIDs(projectRoot string) []int {
 	seen := make(map[int]bool)
 	var pids []int
@@ -100,13 +109,15 @@ func findRunningAmbientPIDs(projectRoot string) []int {
 		}
 	}
 
-	if running, pid, err := singleton.IsDaemonRunning(projectRoot, "ambient"); err == nil && running {
-		addPID(pid)
-	}
-	pidPath := ambientPIDFilePath(projectRoot)
-	if data, err := fileutil.ReadFile(pidPath); err == nil {
-		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+	if !isForeignAmbientLock(projectRoot) {
+		if running, pid, err := singleton.IsDaemonRunning(projectRoot, "ambient"); err == nil && running {
 			addPID(pid)
+		}
+		pidPath := ambientPIDFilePath(projectRoot)
+		if data, err := fileutil.ReadFile(pidPath); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
+				addPID(pid)
+			}
 		}
 	}
 	for _, pid := range findAmbientPIDsFromProcessTable(projectRoot) {
@@ -116,20 +127,22 @@ func findRunningAmbientPIDs(projectRoot string) []int {
 }
 
 func readAmbientPID(projectRoot string) (int, bool) {
-	if running, pid, err := singleton.IsDaemonRunning(projectRoot, "ambient"); err == nil && running {
-		return pid, true
-	}
-	pidPath := ambientPIDFilePath(projectRoot)
-	if data, err := fileutil.ReadFile(pidPath); err == nil {
-		pidStr := strings.TrimSpace(string(data))
-		if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
-			if process, err := os.FindProcess(pid); err == nil {
-				if err := process.Signal(syscall.Signal(0)); err == nil {
-					return pid, true
+	if !isForeignAmbientLock(projectRoot) {
+		if running, pid, err := singleton.IsDaemonRunning(projectRoot, "ambient"); err == nil && running {
+			return pid, true
+		}
+		pidPath := ambientPIDFilePath(projectRoot)
+		if data, err := fileutil.ReadFile(pidPath); err == nil {
+			pidStr := strings.TrimSpace(string(data))
+			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
+				if process, err := os.FindProcess(pid); err == nil {
+					if err := process.Signal(syscall.Signal(0)); err == nil {
+						return pid, true
+					}
 				}
+				// Stale PID file
+				_ = fileutil.Remove(pidPath)
 			}
-			// Stale PID file
-			_ = fileutil.Remove(pidPath)
 		}
 	}
 	// Fallback: check process table for live ambient daemon strictly belonging to projectRoot
@@ -351,6 +364,12 @@ func StopDaemonWithOutput(projectRoot string, out io.Writer) error {
 	logger := logging.GetLoggerFromProfile("cli")
 	pids := findRunningAmbientPIDs(projectRoot)
 	if len(pids) == 0 {
+		// Cross-project safety (#1455): safely remove foreign ambient lock/PID copied from
+		// another project without signaling its PID.
+		if isForeignAmbientLock(projectRoot) {
+			_ = fileutil.Remove(singleton.LockFilePath(projectRoot, "ambient"))
+			_ = fileutil.Remove(ambientPIDFilePath(projectRoot))
+		}
 		logging.Fluent(logger).Info("Ambient daemon is not running.").Log()
 		if out != nil {
 			_, _ = fmt.Fprint(out, "Ambient daemon is not running.\n")

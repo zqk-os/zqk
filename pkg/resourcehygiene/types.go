@@ -21,9 +21,11 @@ type IOResourceTelemetry struct {
 	VolumeAvailableBytes uint64                      `json:"volume_available_bytes"`
 	ZqkChildren          map[string]ChildFolderUsage `json:"zqk_children,omitempty"`
 	StaleLocksCount      int                         `json:"stale_locks_count"`
+	ForeignLocksCount    int                         `json:"foreign_locks_count,omitempty"`
 	OrphanedTempCount    int                         `json:"orphaned_temp_count"`
 	OrphanedProcessCount int                         `json:"orphaned_process_count"`
 	StaleLockPaths       []string                    `json:"stale_lock_paths,omitempty"`
+	ForeignLockPaths     []string                    `json:"foreign_lock_paths,omitempty"`
 	OrphanedTempPaths    []string                    `json:"orphaned_temp_paths,omitempty"`
 	OrphanedProcesses    []string                    `json:"orphaned_processes,omitempty"`
 }
