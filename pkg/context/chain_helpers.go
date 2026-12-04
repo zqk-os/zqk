@@ -82,7 +82,7 @@ func MergeContexts(contexts ...ChainableContext) (ChainableContext, []Validation
 	}
 
 	result, validationErrors := chain.ProcessBreadthFirst()
-	allErrors := make([]ValidationError, 0, len(errors)+len(validationErrors))
+	allErrors := make([]ValidationError, 0, len(errors))
 	allErrors = append(allErrors, errors...)
 	allErrors = append(allErrors, validationErrors...)
 	return result, allErrors

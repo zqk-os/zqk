@@ -7,6 +7,7 @@ package community
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -200,10 +201,7 @@ func (e *FederatedExchange) TranslateChain(query FederatedQuery, intermediateHop
 		return nil, err
 	}
 
-	fullPath := make([]string, 0, len(intermediateHops)+2)
-	fullPath = append(fullPath, query.SourceDialect)
-	fullPath = append(fullPath, intermediateHops...)
-	fullPath = append(fullPath, query.TargetDialect)
+	fullPath := slices.Concat([]string{query.SourceDialect}, intermediateHops, []string{query.TargetDialect})
 
 	// Cycle detection: ensure no dialect is visited more than once in path
 	visited := make(map[string]bool)

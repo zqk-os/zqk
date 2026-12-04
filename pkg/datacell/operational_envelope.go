@@ -435,7 +435,7 @@ func AllOperationalEnvelopeDiscoveryTokens() []string {
 // [kindOperationalEnvelopeOverrides], sorted by kind then profile — for scheduler tick logging.
 func EnvelopeTickKindOverrideSummaries() []string {
 	kinds := sortedMapKeys(kindOperationalEnvelopeOverrides)
-	out := make([]string, 0, len(kinds)*2)
+	out := make([]string, 0, len(kinds))
 	profiles := []StorageProfile{ProfileCASEntity, ProfileLightFile, ProfileStream}
 	for _, kind := range kinds {
 		byProf := kindOperationalEnvelopeOverrides[kind]
@@ -453,7 +453,7 @@ func EnvelopeTickKindOverrideSummaries() []string {
 }
 
 func appendUniqueStrings(base []string, add ...string) []string {
-	seen := make(map[string]struct{}, len(base)+len(add))
+	seen := make(map[string]struct{}, len(base))
 	for _, s := range base {
 		if s != "" {
 			seen[s] = struct{}{}
@@ -519,7 +519,7 @@ func (s OperationalEnvelopeSummary) CompactSummary() string {
 // data_cell_envelope_tick logging.
 func EnvelopeTickKindAugmentSummaries() []string {
 	kinds := sortedMapKeys(kindOperationalEnvelopeAugments)
-	out := make([]string, 0, len(kinds)*2)
+	out := make([]string, 0, len(kinds))
 	profiles := []StorageProfile{ProfileCASEntity, ProfileLightFile, ProfileStream}
 	for _, kind := range kinds {
 		byProf := kindOperationalEnvelopeAugments[kind]

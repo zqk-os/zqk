@@ -21,7 +21,7 @@ func (r *StewardshipRegistry) UpdateCount(kind string, count int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current := *r.counts.Load()
-	next := make(map[string]int, len(current)+1)
+	next := make(map[string]int, len(current))
 	for k, v := range current {
 		next[k] = v
 	}

@@ -208,8 +208,8 @@ func (h *ProgressHelper) EmitProgressSummary(
 	return h.EmitProgress(ctx, progress, total, fmt.Sprintf("Progress summary: %s - %s", threshold, message), fields, true)
 }
 
-func (h *ProgressHelper) newStatusMap(op, oldStatus, newStatus string, extraCap int, fields map[string]any) map[string]any {
-	m := make(map[string]any, len(fields)+extraCap)
+func (h *ProgressHelper) newStatusMap(op, oldStatus, newStatus string, fields map[string]any) map[string]any {
+	m := make(map[string]any, len(fields))
 	m[keyOperation] = op
 	m[keyOldStatus] = oldStatus
 	m[keyNewStatus] = newStatus
@@ -218,7 +218,7 @@ func (h *ProgressHelper) newStatusMap(op, oldStatus, newStatus string, extraCap 
 }
 
 func (h *ProgressHelper) buildStatusAuditMetadata(op, severity, oldStatus, newStatus string, fields map[string]any) map[string]any {
-	m := h.newStatusMap(op, oldStatus, newStatus, 6, fields)
+	m := h.newStatusMap(op, oldStatus, newStatus, fields)
 	m[keyEventType] = auditEventTypeSystemConfigChange
 	m[keySeverity] = severity
 	m[keyTargetKind] = h.operationType
@@ -226,7 +226,7 @@ func (h *ProgressHelper) buildStatusAuditMetadata(op, severity, oldStatus, newSt
 }
 
 func (h *ProgressHelper) buildStatusMetricsData(eventType, oldStatus, newStatus string, fields map[string]any) map[string]any {
-	m := h.newStatusMap(h.operationType, oldStatus, newStatus, 4, fields)
+	m := h.newStatusMap(h.operationType, oldStatus, newStatus, fields)
 	m[keyEventType] = eventType
 	return m
 }

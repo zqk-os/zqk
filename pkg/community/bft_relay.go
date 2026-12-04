@@ -455,9 +455,10 @@ func (n *BFTRelayNode) appendAttestationLocked(env BFTRelayEnvelope, now time.Ti
 }
 
 func (n *BFTRelayNode) selectTargetsLocked(env BFTRelayEnvelope) map[string]RelayForwardFunc {
-	visited := make(map[string]struct{}, len(env.Attestations)+2)
-	visited[n.cfg.LocalPeerID] = struct{}{}
-	visited[env.OriginPeerID] = struct{}{}
+	visited := map[string]struct{}{
+		n.cfg.LocalPeerID: {},
+		env.OriginPeerID:  {},
+	}
 	for _, att := range env.Attestations {
 		visited[att.PeerID] = struct{}{}
 	}
