@@ -115,7 +115,11 @@ func progressHeartbeatLabel(operationType string) string {
 	}
 }
 
-// runProgressHeartbeat emits a status message every interval so the user never goes too long without feedback.
+// steadyStateHeartbeatInterval is the minimum cadence for emitting identical steady-state
+// no-op heartbeats (old_status == new_status) when stage and message have not changed.
+const steadyStateHeartbeatInterval = 5 * time.Minute
+
+// runProgressHeartbeat emits a status message when stage/message changes or at a bounded steady-state cadence.
 // Stops when ctx is cancelled (e.g. when runE returns) or after progressHeartbeatMaxDuration so daemon
 // processes (e.g. scheduler start --foreground) do not flood the event log indefinitely.
 func runProgressHeartbeat(
@@ -129,6 +133,8 @@ func runProgressHeartbeat(
 	defer ticker.Stop()
 	deadline := time.Now().Add(progressHeartbeatMaxDuration)
 	baseLabel := progressHeartbeatLabel(operationType)
+	var lastMsg string
+	var lastEmit time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -148,8 +154,14 @@ func runProgressHeartbeat(
 					msg = fmt.Sprintf("%s — %s", baseLabel, stage)
 				}
 			}
-			// Use in_progress -> in_progress for heartbeats so they are not deduped (user sees routine progress)
-			_ = helper.EmitStatusChange(ctx, progressStatusInProgress, progressStatusInProgress, msg, nil)
+			now := time.Now()
+			if msg == lastMsg && !lastEmit.IsZero() && now.Sub(lastEmit) < steadyStateHeartbeatInterval {
+				continue
+			}
+			lastMsg = msg
+			lastEmit = now
+			// No-op liveness heartbeat: emit at debug level so human info logs stay signal-rich.
+			_ = helper.EmitStatusChange(ctx, progressStatusInProgress, progressStatusInProgress, msg, map[string]any{"level": "debug"})
 		}
 	}
 }

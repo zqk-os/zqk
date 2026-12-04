@@ -508,8 +508,19 @@ func resolveLogLevel(eventCtx *EventContext, message string, fields []logging.Fi
 		}
 	}
 
-	// 4. Default progress / intermediate steps to Debug
+	// 4. Default progress / intermediate steps and no-op status transitions (old_status == new_status) to Debug
 	if eventCtx.Status == OperationStatusProgress || eventCtx.Status == "spec" || eventCtx.Status == "lifecycle" {
+		return logging.DebugLevel
+	}
+	var oldSt, newSt string
+	for _, field := range fields {
+		if field.Key == keyOldStatus {
+			oldSt, _ = field.Value.(string)
+		} else if field.Key == keyNewStatus {
+			newSt, _ = field.Value.(string)
+		}
+	}
+	if oldSt != "" && oldSt == newSt {
 		return logging.DebugLevel
 	}
 	if eventCtx.OperationType == "queue_shutdown" || eventCtx.OperationID == "queue_shutdown" ||

@@ -3,6 +3,8 @@ package steward
 import (
 	"errors"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 )
 
 // MinimumShovelReadyRunway defines the target lead of planned priority plans ahead of execution.
@@ -42,11 +44,12 @@ type AmbientSignal struct {
 
 // SweepResult reports artifacts and telemetry from a single steward maintenance sweep.
 type SweepResult struct {
-	SweepID          string          `json:"sweep_id"`
-	LocksReaped      int             `json:"locks_reaped"`
-	TempFilesReaped  int             `json:"temp_files_reaped"`
-	WALCompacted     bool            `json:"wal_compacted"`
-	Runway           RunwayStatus    `json:"runway"`
-	SignalsGenerated []AmbientSignal `json:"signals_generated"`
-	Duration         time.Duration   `json:"duration"`
+	SweepID          string                                `json:"sweep_id"`
+	LocksReaped      int                                   `json:"locks_reaped"`
+	TempFilesReaped  int                                   `json:"temp_files_reaped"`
+	WALCompacted     bool                                  `json:"wal_compacted"`
+	DiskHealth       *resourcehygiene.StewardHealthSummary `json:"disk_health,omitempty"`
+	Runway           RunwayStatus                          `json:"runway"`
+	SignalsGenerated []AmbientSignal                       `json:"signals_generated"`
+	Duration         time.Duration                         `json:"duration"`
 }

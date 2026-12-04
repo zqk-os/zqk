@@ -1223,6 +1223,11 @@ func (e *fluentEntry) Int(key string, n int) *fluentEntry {
 	return e
 }
 
+func (e *fluentEntry) Int64(key string, n int64) *fluentEntry {
+	e.fields = append(e.fields, Field{Key: key, Value: n})
+	return e
+}
+
 func sanitizeField(f Field) Field {
 	if zqkenv.IsSensitiveKey(f.Key) {
 		return Field{Key: f.Key, Value: "******"}

@@ -32,12 +32,13 @@ type RollingPolicy struct {
 	RotateEvery string `yaml:"rotate_every"` // Rotate every N time units (e.g., "1d", "1h")
 }
 
-// DefaultRollingPolicy returns a default rolling policy
+// DefaultRollingPolicy returns a default rolling policy (2MB max per file, 3 rotated backups)
+// so human and structured logs stay bounded and agent-readable.
 func DefaultRollingPolicy() RollingPolicy {
 	return RollingPolicy{
 		Strategy: "size",
-		MaxSize:  10 * 1024 * 1024, // 10MB
-		MaxFiles: 5,
+		MaxSize:  2 * 1024 * 1024, // 2MB
+		MaxFiles: 3,
 	}
 }
 
@@ -247,6 +248,24 @@ func (rtw *SizeBasedRollingWriter) Write(p []byte) (n int, err error) {
 		pkgctx.NewSystemContext(),
 		"rolling_writer_write",
 		func() error {
+			// Refresh on-disk size so concurrent processes appending to the same log file
+			// cannot bypass the configured size budget.
+			if stat, statErr := fileutil.Stat(rtw.basePath); statErr == nil {
+				if stat.Size() > rtw.currentSize {
+					rtw.currentSize = stat.Size()
+				}
+			} else if fileutil.IsNotExist(statErr) {
+				if rtw.currentFile != nil {
+					_ = rtw.currentFile.Close()
+				}
+				f, openErr := fileutil.OpenFile(rtw.basePath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
+				if openErr != nil {
+					return errfmt.Newf("failed to reopen rotated log file").Wrap(openErr)
+				}
+				rtw.currentFile = f
+				rtw.currentSize = 0
+			}
+
 			// Check if we need to rotate before writing
 			if rtw.currentSize+int64(len(p)) > rtw.maxSize {
 				if rotateErr := rtw.rotateLocked(); rotateErr != nil {

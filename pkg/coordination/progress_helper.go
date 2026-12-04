@@ -33,6 +33,10 @@ const (
 // Audit event_type value used for progress/status events (valid enum from audit_event spec).
 const auditEventTypeSystemConfigChange = "system_config_change"
 
+// DefaultNoOpHeartbeatInterval is the minimum interval between identical no-op status transitions
+// (oldStatus == newStatus) so steady-state liveness pings do not flood human logs.
+const DefaultNoOpHeartbeatInterval = 5 * time.Minute
+
 // ProgressHelper provides a unified interface for emitting progress events through the coordinator
 // This enables progress-based coordination across all systems.
 // EmitStatusChange deduplicates by (oldStatus, newStatus) so repeated heartbeats with the same
@@ -44,10 +48,14 @@ type ProgressHelper struct {
 	operationType string
 	profile       string // CLI context profile for logging format
 
-	// statusChangeMu guards lastEmittedStatus so we only emit a status-change event once per transition
+	// statusChangeMu guards lastEmittedStatus and no-op heartbeat suppression state
 	statusChangeMu       sync.Mutex
 	lastEmittedOldStatus string
 	lastEmittedNewStatus string
+	lastNoOpStatus       string
+	lastNoOpMessage      string
+	lastNoOpEmittedAt    time.Time
+	noOpHeartbeatWindow  time.Duration
 }
 
 // NewProgressHelper creates a new progress helper for a specific operation
@@ -245,10 +253,23 @@ func (h *ProgressHelper) EmitStatusChange(
 		return nil // Best effort
 	}
 
+	isNoOp := oldStatus == newStatus
+
 	var shouldEmit bool
 	_ = concurrency.RunInLock(&h.statusChangeMu, func() error {
-		// Allow repeated emissions when oldStatus == newStatus (heartbeat) so the user sees routine progress
-		if oldStatus == newStatus {
+		if isNoOp {
+			window := h.noOpHeartbeatWindow
+			if window <= 0 {
+				window = DefaultNoOpHeartbeatInterval
+			}
+			now := time.Now()
+			if h.lastNoOpStatus == oldStatus && h.lastNoOpMessage == message && !h.lastNoOpEmittedAt.IsZero() && now.Sub(h.lastNoOpEmittedAt) < window {
+				shouldEmit = false
+				return nil // Suppress repetitive identical no-op liveness spam
+			}
+			h.lastNoOpStatus = oldStatus
+			h.lastNoOpMessage = message
+			h.lastNoOpEmittedAt = now
 			shouldEmit = true
 			return nil
 		}
@@ -286,16 +307,20 @@ func (h *ProgressHelper) EmitStatusChange(
 		status = OperationStatusComplete
 	}
 
-	// Create event context
+	// Create event context. No-op transitions (oldStatus == newStatus) are liveness pings:
+	// skip audit channel and default to debug level so human logs are not spammed at info level.
+	emitAudit := !isNoOp
 	eventCtx := NewEventContext(h.operationID, h.operationType, status).
 		WithEventData(eventData).
 		WithContext(ctx).
-		WithChannels(true, true, true, true) // All channels for status changes
+		WithChannels(true, emitAudit, true, true)
 
 	if lvl, ok := fields["level"].(string); ok && lvl != emptyValue {
 		eventCtx.WithLevel(lvl)
 	} else if lvl, ok := fields["log_level"].(string); ok && lvl != emptyValue {
 		eventCtx.WithLevel(lvl)
+	} else if isNoOp {
+		eventCtx.WithLevel("debug")
 	}
 
 	h.emitAsync(ctx, eventCtx)
