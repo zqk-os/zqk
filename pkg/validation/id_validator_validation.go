@@ -321,5 +321,25 @@ func (v *IDValidator) InferKindFromID(id string) string {
 	if cands := collectCandidates(false); len(cands) > 0 {
 		return cands[0].kind
 	}
+	// Fallback to canonical default prefixes (e.g., bare "POL-" -> "policy") when a project's
+	// id_prefixes_config overrides with narrower category prefixes (POL-CODE-, POL-SEC-, ...),
+	// so legacy or malformed IDs remain addressable by CLI delete/rename/repair commands.
+	if defaults := getDefaultIDPrefixesConfig(); defaults != nil {
+		var defaultCands []prefixKind
+		upperID := strings.ToUpper(actualID)
+		for kind, prefixes := range defaults.KindToPrefixes {
+			for _, prefix := range prefixes {
+				if strings.HasPrefix(upperID, strings.ToUpper(prefix)) {
+					defaultCands = append(defaultCands, prefixKind{prefix: prefix, kind: kind})
+				}
+			}
+		}
+		if len(defaultCands) > 0 {
+			sort.Slice(defaultCands, func(i, j int) bool {
+				return len(defaultCands[i].prefix) > len(defaultCands[j].prefix)
+			})
+			return defaultCands[0].kind
+		}
+	}
 	return ""
 }
