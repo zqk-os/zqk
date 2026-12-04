@@ -53,6 +53,7 @@ const (
 	capWaitEventGateDisabled  = "gate_disabled"
 	capWaitEventTimeout       = "timeout"
 
+	//nolint:gosec // G101: event source identifier, not a credential.
 	capWaitSourceAgentChatChannel = "agent_chat_channel"
 	capWaitSourceAdvanceJournal   = "cap_advance_journal"
 	capWaitSourceCAPGate          = "cap_gate"
