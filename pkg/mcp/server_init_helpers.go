@@ -713,6 +713,7 @@ func (s *Server) registerCoreBuiltinTools(secCtx *pkgctx.SecurityContext) {
 	RegisterGraphTools(s)
 	RegisterEchoTool(s)
 	RegisterCommonTools(s)
+	RegisterCoreSurfaceTools(s)
 	RegisterInteractiveTools(s)
 	RegisterWorkflowTools(s, secCtx)
 	RegisterMetricsTools(s)

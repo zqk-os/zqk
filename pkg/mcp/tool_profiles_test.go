@@ -13,6 +13,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -48,10 +49,20 @@ func TestToolProfiles_OrderingAndExclusions(t *testing.T) {
 		minimalNames[toolSuffixForProfile(tool.Name)] = true
 	}
 
-	// Minimal must include required community core tools.
-	for _, want := range []string{"system_status", "object_list", "object_get", "request_guidance", "report_blockers"} {
+	// Minimal must include required community core tools and ADR-0049 18-tool core surface.
+	requiredMinimal := []string{
+		"system_status", "system_check",
+		"object_list", "object_get", "object_count", "create_object_interactive",
+		"request_guidance", "report_blockers", "report_pcs", "report_vitality", "observer_search",
+		"whats_next", "grep", "prepare_context", "feed_read", "feed_wake", "test_run", "query",
+	}
+	for _, want := range requiredMinimal {
 		assert.True(t, minimalNames[want], "minimal profile missing required tool %q", want)
 	}
+	assert.LessOrEqual(t, len(minimalTools), 22,
+		"minimal profile must remain lean (<= 22 tools), got %d", len(minimalTools))
+	assert.Equal(t, 18, len(minimalTools),
+		"default minimal profile should expose the 18-tool ADR-0049 core surface")
 
 	// Minimal and kernel must exclude host-duplicated file/shell tools and test/diagnostic tools.
 	excluded := []string{
@@ -271,4 +282,129 @@ func TestValidateToolProfile_InvalidEnvVarFailsClosed(t *testing.T) {
 	assert.Contains(t, err.Error(), ToolProfileMinimal)
 	assert.Contains(t, err.Error(), ToolProfileKernel)
 	assert.Contains(t, err.Error(), ToolProfileFull)
+}
+
+type coreSurfaceMockStorage struct {
+	byKind map[string][]map[string]any
+}
+
+func (m *coreSurfaceMockStorage) List(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, filter any) (any, error) {
+	if fm, ok := filter.(map[string]any); ok {
+		if k, ok := fm[objects.FieldKeyKind].(string); ok {
+			return map[string]any{"objects": m.byKind[k]}, nil
+		}
+	}
+	return map[string]any{"objects": nil}, nil
+}
+
+func (m *coreSurfaceMockStorage) Create(_ context.Context, _ *pkgctx.SecurityContext, _ map[string]any) error {
+	return nil
+}
+
+func (m *coreSurfaceMockStorage) Read(_ context.Context, _ *pkgctx.SecurityContext, _ string) (map[string]any, error) {
+	return nil, nil
+}
+
+func TestCoreSurfaceTools_GrepOperationalAndNegativeBoundaries(t *testing.T) {
+	s, tmpDir := newInitializedProfileTestServer(t, ToolProfileMinimal, nil)
+	sampleGo := filepath.Join(tmpDir, "sample.go")
+	err := fileutil.WriteFile(sampleGo, []byte("package sample\n\ntype Engine struct{}\n\nfunc (e *Engine) RunCore() string { return \"adr0049\" }\n"), 0o600)
+	require.NoError(t, err)
+
+	// Text search via JSON-RPC tools/call
+	res, err := callToolsCallJSONRPC(t, s, GetToolName("grep"), map[string]any{
+		"query":  "adr0049",
+		"format": "compact",
+	})
+	require.NoError(t, err)
+	toolRes, ok := res.(ToolCallResult)
+	require.True(t, ok, "expected ToolCallResult, got %T", res)
+	assert.False(t, toolRes.IsError)
+	require.NotEmpty(t, toolRes.Content)
+	assert.Contains(t, toolRes.Content[0].Text, "sample.go")
+	assert.Contains(t, toolRes.Content[0].Text, "RunCore")
+
+	// AST search via unprefixed tool name
+	res, err = callToolsCallJSONRPC(t, s, "grep", map[string]any{
+		"ast":  true,
+		"kind": "struct",
+	})
+	require.NoError(t, err)
+	toolRes, ok = res.(ToolCallResult)
+	require.True(t, ok)
+	assert.False(t, toolRes.IsError)
+	require.NotEmpty(t, toolRes.Content)
+	assert.Contains(t, toolRes.Content[0].Text, "Engine")
+
+	// Negative boundary: path traversal outside project root must be rejected
+	_, err = HandleGrep(context.Background(), s, map[string]any{
+		"query": "root",
+		"path":  "../../etc",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "escapes project root")
+
+	// Negative boundary: empty search criteria returns elicitation error
+	_, err = HandleGrep(context.Background(), s, map[string]any{})
+	require.Error(t, err)
+}
+
+func TestCoreSurfaceTools_QueryOperationalAndNegativeBoundaries(t *testing.T) {
+	s, _ := newInitializedProfileTestServer(t, ToolProfileMinimal, nil)
+	s.SetStorageProvider(&coreSurfaceMockStorage{
+		byKind: map[string][]map[string]any{
+			"backlog_item": {
+				{
+					objects.FieldKeyID:     "BLI-101",
+					objects.FieldKeyKind:   "backlog_item",
+					objects.FieldKeyStatus: "planned",
+					objects.FieldKeyTitle:  "Expand MCP core surface",
+				},
+			},
+		},
+	})
+
+	res, err := callToolsCallJSONRPC(t, s, GetToolName("query"), map[string]any{
+		"query": "MATCH (b:backlog_item) WHERE b.status == 'planned' RETURN b.id, b.title;",
+	})
+	require.NoError(t, err)
+	toolRes, ok := res.(ToolCallResult)
+	require.True(t, ok)
+	assert.False(t, toolRes.IsError)
+	require.NotEmpty(t, toolRes.Content)
+	assert.Contains(t, toolRes.Content[0].Text, "BLI-101")
+	assert.Contains(t, toolRes.Content[0].Text, "Expand MCP core surface")
+
+	// Negative boundary: missing query returns error
+	_, err = HandleQuery(context.Background(), s, map[string]any{})
+	require.Error(t, err)
+}
+
+func TestCoreSurfaceTools_FeedAndTestRunBoundaries(t *testing.T) {
+	s, _ := newInitializedProfileTestServer(t, ToolProfileMinimal, nil)
+
+	// Feed read succeeds for an explicit agent seat even when no feed events exist yet
+	res, err := callToolsCallJSONRPC(t, s, GetToolName("feed_read"), map[string]any{
+		"agent_id": "craftsman-seat-1",
+		"limit":    10,
+	})
+	require.NoError(t, err)
+	toolRes, ok := res.(ToolCallResult)
+	require.True(t, ok)
+	assert.False(t, toolRes.IsError)
+	require.NotEmpty(t, toolRes.Content)
+	assert.Contains(t, toolRes.Content[0].Text, "craftsman-seat-1")
+
+	// Negative boundary: feed_read without agent_id and without caller account fails with elicitation
+	sNoAuth := NewServer()
+	_, err = HandleFeedRead(context.Background(), sNoAuth, map[string]any{})
+	require.Error(t, err)
+
+	// Negative boundary: feed_wake without message fails
+	_, err = HandleFeedWake(context.Background(), s, map[string]any{})
+	require.Error(t, err)
+
+	// Negative boundary: test_run without ids and without all=true fails
+	_, err = HandleTestRun(context.Background(), s, map[string]any{})
+	require.Error(t, err)
 }

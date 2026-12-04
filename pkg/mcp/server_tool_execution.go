@@ -222,6 +222,8 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 				customHandler = tool.Handler
 			} else if tool, exists := s.tools[toolSuffix]; exists && tool.Handler != nil {
 				customHandler = tool.Handler
+			} else if tool, exists := s.tools[GetToolName(toolSuffix)]; exists && tool.Handler != nil {
+				customHandler = tool.Handler
 			}
 			return nil
 		},
