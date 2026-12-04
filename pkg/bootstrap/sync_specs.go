@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"path/filepath"
 	"sort"
@@ -162,4 +163,32 @@ func bytesEqualLFNormalized(a, b []byte) bool {
 	normA := bytes.ReplaceAll(a, []byte("\r\n"), []byte("\n"))
 	normB := bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
 	return bytes.Equal(normA, normB)
+}
+
+// FormatSyncSpecsTextResult formats human-readable CLI output for SyncBuiltinSpecs
+// and returns a non-nil error when dryRun detects outdated spec files.
+func FormatSyncSpecsTextResult(res *SyncSpecsResult, dryRun bool, refreshInvocation string) (string, error) {
+	var b strings.Builder
+	if dryRun {
+		if len(res.Outdated) == 0 {
+			fmt.Fprintf(&b, "All %d built-in spec file(s) are up to date.\n", len(res.UpToDate))
+			return b.String(), nil
+		}
+		fmt.Fprintf(&b, "Outdated or missing built-in spec files (%d):\n", len(res.Outdated))
+		for _, p := range res.Outdated {
+			fmt.Fprintf(&b, "  - %s\n", p)
+		}
+		fmt.Fprintf(&b, "Run '%s' to refresh built-in specs from this binary.\n", refreshInvocation)
+		return b.String(), errfmt.Errorf("%d built-in spec file(s) out of date", len(res.Outdated))
+	}
+
+	if len(res.Updated) == 0 {
+		fmt.Fprintf(&b, "All %d built-in spec file(s) are up to date.\n", len(res.UpToDate))
+		return b.String(), nil
+	}
+	fmt.Fprintf(&b, "Synced %d built-in spec file(s) (%d already up to date):\n", len(res.Updated), len(res.UpToDate))
+	for _, p := range res.Updated {
+		fmt.Fprintf(&b, "  - %s\n", p)
+	}
+	return b.String(), nil
 }

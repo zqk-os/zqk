@@ -329,6 +329,14 @@ func (tx *FileObjectTransaction) rollbackApplied(ctx context.Context, secCtx *pk
 						delete(restore, k)
 					}
 				}
+				// Strip immutable/auto-managed provenance metadata so rollback restoration
+				// never collides with provenance guards or updated_at optimistic checks.
+				delete(restore, objects.FieldKeyUpdatedAt)
+				delete(restore, objects.FieldKeyUpdatedBy)
+				delete(restore, objects.FieldKeyCreatedAt)
+				delete(restore, objects.FieldKeyCreatedBy)
+				delete(restore, "cas_address")
+				delete(restore, "hash")
 				_ = tx.storage.Update(cliCtx, secCtx, act.id, restore)
 			}
 		case OpDelete:

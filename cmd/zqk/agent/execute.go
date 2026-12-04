@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/swarm"
@@ -53,6 +55,51 @@ func resolveExecuteSystemPrompt(prompt string) string {
 		return "You are an autonomous software engineering agent in ZQK. You MUST use the provided tools (such as write_code, write_file, execute_bash) to implement the required code changes directly in the workspace. Never output conversational pleasantries, theoretical explanations, or markdown instructions instead of calling tools to make the code changes."
 	}
 	return prompt
+}
+
+func executeRequiredMutationTools() []string {
+	return append(swarm.MutationEvidenceTools(), "zqk_execute_bash", "execute_bash")
+}
+
+// validateExecuteMCPProfile fails fast with an actionable error when the caller
+// explicitly sets ZQK_MCP_PROFILE to a profile (e.g. minimal or kernel) that excludes
+// all mutation tools required by agent execute's evidence gate. When unset, the spawned
+// internal MCP server defaults to ZQK_MCP_PROFILE=full.
+func validateExecuteMCPProfile(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	profile, err := mcp.NormalizeToolProfile(trimmed)
+	if err != nil {
+		return errfmt.Newf("invalid %s=%q", zqkenv.MCPProfile().Name(), trimmed).Wrap(err)
+	}
+	for _, tool := range executeRequiredMutationTools() {
+		if mcp.IsToolAllowedInProfile(tool, profile) {
+			return nil
+		}
+	}
+	envName := zqkenv.MCPProfile().Name()
+	return errfmt.Errorf(
+		"%s=%q excludes mutation tools (write_code, write_file, execute_bash) required by agent execute; unset %s or set %s=%s",
+		envName, profile, envName, envName, mcp.ToolProfileFull,
+	)
+}
+
+func isExecuteTimeoutError(ctx context.Context, err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	return ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)
+}
+
+func writeExecuteTimeoutStderr(cmd *cobra.Command, err error) {
+	if cmd == nil || err == nil {
+		return
+	}
+	if cmd.SilenceErrors {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Error: %v\n", err)
+	}
 }
 
 func NewExecuteCmd() *cobra.Command {
@@ -184,10 +231,24 @@ func NewExecuteCmd() *cobra.Command {
 			}
 		}
 
+		// Fail fast if the caller explicitly selected an MCP profile that strips required mutation tools.
+		if err := validateExecuteMCPProfile(zqkenv.MCPProfile().Get()); err != nil {
+			return err
+		}
+
 		// Initialize LLM Client
 		config := resolveExecuteLLMConfig(ctx, cmd)
 		client := llm.NewClient(ctx, config)
 		execCtx := ctx
+		if cmd.Flags().Changed(cli.FlagTimeout) {
+			if flagTimeout, flagErr := cmd.Flags().GetDuration(cli.FlagTimeout); flagErr == nil && flagTimeout > 0 {
+				if _, hasDeadline := execCtx.Deadline(); !hasDeadline {
+					var cancel context.CancelFunc
+					execCtx, cancel = context.WithTimeout(execCtx, flagTimeout)
+					defer cancel()
+				}
+			}
+		}
 
 		// Initialize MCP Executor
 		mcpPath := opts.McpPath
@@ -208,6 +269,11 @@ func NewExecuteCmd() *cobra.Command {
 				Path(mcpPath).
 				WithError(err).
 				Log()
+			if isExecuteTimeoutError(execCtx, err) {
+				timeoutErr := errfmt.Newf("agent execute timed out while initializing MCP executor after %s", config.Timeout).Wrap(err)
+				writeExecuteTimeoutStderr(cmd, timeoutErr)
+				return timeoutErr
+			}
 			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("⚠️  MCP executor initialization failed (mcp_path=%s): %v\n", mcpPath, err)))
 			return errfmt.Newf("failed to initialize MCP executor").Wrap(err)
 		}
@@ -216,7 +282,7 @@ func NewExecuteCmd() *cobra.Command {
 		engine := swarm.NewEngine(client, executor, swarm.PreserveToolSchemas, eID).
 			WithRunIdentity(zqksession.GetIDFromContext(execCtx), taskID).
 			RequireSuccessfulToolCalls(1).
-			RequireAnySuccessfulTools(append(swarm.MutationEvidenceTools(), "zqk_execute_bash", "execute_bash")...)
+			RequireAnySuccessfulTools(executeRequiredMutationTools()...)
 
 		if swarm.ApplyCodeDraftHarness(engine, config.ChatModel) {
 			logging.FluentEvent(proc.Logger()).Info("execute using code-draft harness (write-only tools)").
@@ -232,6 +298,11 @@ func NewExecuteCmd() *cobra.Command {
 				SessionID(eID).
 				WithError(err).
 				Log()
+			if isExecuteTimeoutError(execCtx, err) {
+				timeoutErr := errfmt.Newf("agent execute timed out after %s (execution_id=%s)", config.Timeout, eID).Wrap(err)
+				writeExecuteTimeoutStderr(cmd, timeoutErr)
+				return timeoutErr
+			}
 			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("⚠️  Swarm engine execution failed (execution_id=%s): %v\n", eID, err)))
 			return errfmt.Newf("swarm engine execution failed").Wrap(err)
 		}

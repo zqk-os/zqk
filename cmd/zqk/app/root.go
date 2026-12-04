@@ -613,11 +613,26 @@ func Execute() {
 		} else {
 			if profile != profileHuman {
 				logging.Fluent(stderrLogger).Error("ZQK_EXECUTION_ERR", err).Log()
+			} else if isTimeoutHookSyntheticError(err) {
+				// TimeoutHook returns directly when the command deadline or interrupt fires,
+				// bypassing Cobra's own stderr error printer. Emit to stderr so operators never
+				// see a silent exit 1 with empty stdout/stderr (GH-1491).
+				_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			}
 			logging.Fluent(logger).Error("Command execution failed", err).Log()
 		}
 		os.Exit(exitCode)
 	}
+}
+
+func isTimeoutHookSyntheticError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "command timed out") ||
+		strings.Contains(msg, "command context cancelled") ||
+		strings.Contains(msg, "command interrupted")
 }
 
 func isNonBlockingWarningError(err error) bool {

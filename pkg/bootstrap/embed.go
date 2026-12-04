@@ -59,36 +59,60 @@ func openEmbeddedBootstrapTar() (*tar.Reader, func(), error) {
 	return tar.NewReader(zr), func() { _ = zr.Close() }, nil
 }
 
-// ReadEmbeddedFile reads a specific file's content from the embedded bootstrap archive.
-// relPath can match with or without leading "./", "scripts/", or match as a relative path suffix.
-func ReadEmbeddedFile(relPath string) ([]byte, error) {
+func walkEmbeddedBootstrapTar(fn func(hdr *tar.Header, tr *tar.Reader) (stop bool, err error)) error {
 	tr, closeFn, err := openEmbeddedBootstrapTar()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer closeFn()
-
-	cleanTarget := filepath.Clean(filepath.ToSlash(relPath))
-	cleanTarget = strings.TrimPrefix(cleanTarget, "./")
 
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
-			return nil, errfmt.Newf("read tar archive").Wrap(err)
+			return errfmt.Newf("read tar archive").Wrap(err)
 		}
-		name := filepath.Clean(filepath.ToSlash(hdr.Name))
-		name = strings.TrimPrefix(name, "./")
+		stop, err := fn(hdr, tr)
+		if err != nil {
+			return err
+		}
+		if stop {
+			return nil
+		}
+	}
+}
+
+// ReadEmbeddedFile reads a specific file's content from the embedded bootstrap archive.
+// relPath can match with or without leading "./", "scripts/", or match as a relative path suffix.
+func ReadEmbeddedFile(relPath string) ([]byte, error) {
+	cleanTarget := strings.TrimPrefix(filepath.Clean(filepath.ToSlash(relPath)), "./")
+	var found []byte
+	var matched bool
+	err := walkEmbeddedBootstrapTar(func(hdr *tar.Header, tr *tar.Reader) (bool, error) {
+		name := strings.TrimPrefix(filepath.Clean(filepath.ToSlash(hdr.Name)), "./")
 		if name == cleanTarget ||
 			strings.HasSuffix(name, "/"+cleanTarget) ||
 			(strings.HasPrefix(cleanTarget, "scripts/") && strings.TrimPrefix(cleanTarget, "scripts/") == name) ||
 			strings.TrimPrefix(name, "scripts/") == cleanTarget {
 			if hdr.Typeflag == tar.TypeReg {
-				return io.ReadAll(io.LimitReader(tr, maxFileSize))
+				data, rerr := io.ReadAll(io.LimitReader(tr, maxFileSize))
+				if rerr != nil {
+					return false, rerr
+				}
+				found = data
+				matched = true
+				return true, nil
 			}
 		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if matched {
+		return found, nil
 	}
 	return nil, errfmt.Errorf("file not found in bootstrap archive: %s", relPath)
 }
@@ -103,43 +127,34 @@ func ReadEmbeddedDir(relDir string) (map[string][]byte, error) {
 	}
 	prefix := cleanDir + "/"
 
-	tr, closeFn, err := openEmbeddedBootstrapTar()
-	if err != nil {
-		return nil, err
-	}
-	defer closeFn()
-
 	out := make(map[string][]byte)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, errfmt.Newf("read tar archive").Wrap(err)
-		}
+	err := walkEmbeddedBootstrapTar(func(hdr *tar.Header, tr *tar.Reader) (bool, error) {
 		if hdr.Typeflag != tar.TypeReg {
-			continue
+			return false, nil
 		}
 		name := strings.TrimPrefix(filepath.Clean(filepath.ToSlash(hdr.Name)), "./")
 		if appledouble.SkipPathInTreeWalk(name) {
-			continue
+			return false, nil
 		}
 		if zqkenv.IsCommunityEdition && shouldExcludeCommunityCommandSpec(name) {
-			continue
+			return false, nil
 		}
 		if !strings.HasPrefix(name, prefix) {
-			continue
+			return false, nil
 		}
 		rest := strings.TrimPrefix(name, prefix)
 		if rest == emptyValue || strings.Contains(rest, "/") {
-			continue
+			return false, nil
 		}
 		content, rerr := io.ReadAll(io.LimitReader(tr, maxFileSize))
 		if rerr != nil {
-			return nil, errfmt.Newf("read embedded entry %s", name).Wrap(rerr)
+			return false, errfmt.Newf("read embedded entry %s", name).Wrap(rerr)
 		}
 		out[rest] = content
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
