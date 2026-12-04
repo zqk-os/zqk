@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -107,14 +110,53 @@ func TestSyncLoop_AlreadyImplemented(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 }
 
+func newSyncLoopMockLLMServer(t *testing.T, content string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"content": content,
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 func TestSyncLoop_NoStepsTransition(t *testing.T) {
-	_, store := setupSyncLoopTestProject(t)
+	t.Setenv("ZQK_SYNC_LOOP_HEARTBEAT", "100ms")
+	root, store := setupSyncLoopTestProject(t)
+	commitHash := initGitRepoInDir(t, root)
+
+	taskID := "ATK-NO-STEPS-TASK"
+	mutJSON, err := json.Marshal(map[string]any{
+		"action":      "update_node",
+		"target_kind": objects.KindAgentTask,
+		"target_id":   taskID,
+		"fields": map[string]any{
+			objects.FieldKeyDescription: "Implemented via LLM",
+			objects.FieldKeyCommitHash:  commitHash,
+		},
+		"status_transition": objects.ObjectStatusImplemented,
+		"safety_class":      "write",
+	})
+	require.NoError(t, err)
+	srv := newSyncLoopMockLLMServer(t, string(mutJSON))
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_API_KEY", "test-key")
+	t.Setenv("LLM_CHAT_MODEL", "test-model")
 
 	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
 	ctx = storage.WithSkipWriteBehind(ctx)
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	taskID := "ATK-NO-STEPS-TASK"
 	task := map[string]any{
 		objects.FieldKeyID:                 taskID,
 		objects.FieldKeyKind:               objects.KindAgentTask,
@@ -148,15 +190,30 @@ func TestSyncLoop_NoStepsTransition(t *testing.T) {
 }
 
 func TestSyncLoop_StagnationAbort(t *testing.T) {
+	t.Setenv("ZQK_SYNC_LOOP_HEARTBEAT", "100ms")
 	t.Setenv(zqkenv.AgentSyncMaxStagnantTicks().Name(), "1")
 
 	_, store := setupSyncLoopTestProject(t)
+
+	taskID := "ATK-STAGNANT-TASK"
+	mutJSON, err := json.Marshal(map[string]any{
+		"action":       "update_node",
+		"target_kind":  objects.KindAgentTask,
+		"target_id":    taskID,
+		"fields":       map[string]any{objects.FieldKeyDescription: "No status progress"},
+		"safety_class": "write",
+	})
+	require.NoError(t, err)
+	srv := newSyncLoopMockLLMServer(t, string(mutJSON))
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_API_KEY", "test-key")
+	t.Setenv("LLM_CHAT_MODEL", "test-model")
 
 	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
 	ctx = storage.WithSkipWriteBehind(ctx)
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	taskID := "ATK-STAGNANT-TASK"
 	task := map[string]any{
 		objects.FieldKeyID:                 taskID,
 		objects.FieldKeyKind:               objects.KindAgentTask,
@@ -184,7 +241,7 @@ func TestSyncLoop_StagnationAbort(t *testing.T) {
 
 	select {
 	case loopErr := <-errChan:
-		require.NoError(t, loopErr)
+		assert.ErrorContains(t, loopErr, "sync-loop stagnation")
 	case <-time.After(20 * time.Second):
 		t.Fatal("timed out waiting for runSyncLoop to finish")
 	}
@@ -312,15 +369,30 @@ func TestSyncLoop_StepVerification_FailedAndMaxAttempts(t *testing.T) {
 }
 
 func TestSyncLoop_MaxLoopLimit(t *testing.T) {
+	t.Setenv("ZQK_SYNC_LOOP_HEARTBEAT", "100ms")
 	t.Setenv(zqkenv.AgentSyncMaxLoops().Name(), "1")
 
 	_, store := setupSyncLoopTestProject(t)
+
+	taskID := "ATK-MAX-LOOP-TASK"
+	mutJSON, err := json.Marshal(map[string]any{
+		"action":       "update_node",
+		"target_kind":  objects.KindAgentTask,
+		"target_id":    taskID,
+		"fields":       map[string]any{objects.FieldKeyDescription: "Tick 1 update"},
+		"safety_class": "write",
+	})
+	require.NoError(t, err)
+	srv := newSyncLoopMockLLMServer(t, string(mutJSON))
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_API_KEY", "test-key")
+	t.Setenv("LLM_CHAT_MODEL", "test-model")
 
 	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
 	ctx = storage.WithSkipWriteBehind(ctx)
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	taskID := "ATK-MAX-LOOP-TASK"
 	task := map[string]any{
 		objects.FieldKeyID:                 taskID,
 		objects.FieldKeyKind:               objects.KindAgentTask,
