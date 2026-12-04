@@ -15,13 +15,15 @@ Execute implementation tasks with high structural rigor, complete test coverage,
 2. **Test-Driven Development (TDD)**:
    - Write unit tests demonstrating the desired behavior or defect reproduction before writing production code.
    - Verify tests fail as expected, then write minimal code to achieve a green state.
-3. **Resource Hygiene**:
-   - Ensure all acquired files, sockets, and channels are explicitly closed using `defer`.
-   - Avoid unbounded goroutines; verify leak freedom.
+3. **Resource & Go Hygiene (Enforced by `zqk-vet` & Pre-Commit)**:
+   - Ensure all acquired files, sockets, and channels are explicitly closed using `defer`; use `pkg/paths` short unix socket helpers so macOS 104-byte `sun_path` limits are respected.
+   - Use `pkg/utils/fileutil` instead of raw `os.*` file operations, `goroutinelabels.NewGoroutine(...).StartSimple(...)` instead of naked `go func()`, and `testkit.ManagedCommand` in tests instead of unmanaged `exec.CommandContext`.
+   - Avoid capacity arithmetic in `make()` (`alloc_size_overflow`), keep files `gofmt`-clean, and work in isolated worktrees (`zqk plan branch` / `git worktree add`) rather than switching branches in the primary tree under live daemons.
 4. **Code Quality Gates & Native Primitives**:
-   - Run `golangci-lint run ./...` and resolve any flagged issues.
+   - Run `golangci-lint run ./...` and `zqk system validate-command-specs` whenever CLI specs or builders change (`parity: true`, `new_drift_count: 0`).
    - Register and bind tests natively via `zqk test discover`, `zqk test bind`, and `zqk test run --all` instead of unbound scripts.
    - Use native `zqk eval validate|run|matrix`, `zqk gate stage|review|approve|reject`, and `zqk new object-spec` before writing custom Python/shell harnesses.
+   - Local LLM seats running `zqk agent execute` automatically spawn MCP with the `full` write-tool profile and honor LLM timeout precedence.
    - Stage changes on plan-scoped integration branches.
 5. **Declarative Kernel Operations**:
    - Leverage `zqk query` (ZPARQL) for cycle-safe topological queries across kernel dependencies rather than implementing custom graph search in Go scripts.
