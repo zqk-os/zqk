@@ -12,11 +12,15 @@ import (
 )
 
 func CommandContext(ctx context.Context, name string, arg ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, name, arg...) //nolint:gosec
+	cmd := exec.CommandContext(ctx, name, arg...) //nolint:gosec
+	ApplyTestBinarySpawnGuard(cmd, name)
+	return cmd
 }
 
 func Command(name string, arg ...string) *exec.Cmd {
-	return exec.Command(name, arg...) //nolint:gosec
+	cmd := exec.Command(name, arg...) //nolint:gosec
+	ApplyTestBinarySpawnGuard(cmd, name)
+	return cmd
 }
 
 // CommandContextWithGroup creates an *exec.Cmd configured in an isolated process group.
