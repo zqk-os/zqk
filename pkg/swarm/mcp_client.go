@@ -283,20 +283,30 @@ func isEagerTool(name string) bool {
 }
 
 // mcpChildEnviron keeps studio PROJECT_ROOT, points file I/O at workDir,
-// and ensures SESSION is auto-injected in worker subprocess environments (REQ-SWARM-SESSION-AUTO-INJECT-001).
+// ensures SESSION is auto-injected in worker subprocess environments (REQ-SWARM-SESSION-AUTO-INJECT-001),
+// and defaults ZQK_MCP_PROFILE=full when unset so internal executor subprocesses expose
+// mutation tools (write_code, write_file, execute_bash) while external hosts retain DefaultToolProfile=minimal.
 func mcpChildEnviron(parent []string, workDir string) []string {
 	workDir = strings.TrimSpace(workDir)
 	wtKey := zqkenv.AgentWorktreeRoot().Name() + "="
-	out := make([]string, 0, len(parent))
+	var out []string
 
 	var hasSession bool
 	var hasSessionID bool
+	var hasMCPProfile bool
 	sessKey := zqkenv.Session().Name() + "="
 	sessIDKey := zqkenv.SessionID().Name() + "="
+	profileKey := zqkenv.MCPProfile().Name() + "="
 
 	for _, e := range parent {
 		if workDir != "" && strings.HasPrefix(e, wtKey) {
 			continue
+		}
+		if strings.HasPrefix(e, profileKey) {
+			if strings.TrimSpace(strings.TrimPrefix(e, profileKey)) == "" {
+				continue
+			}
+			hasMCPProfile = true
 		}
 		if strings.HasPrefix(e, sessKey) {
 			hasSession = true
@@ -308,6 +318,9 @@ func mcpChildEnviron(parent []string, workDir string) []string {
 	}
 	if workDir != "" {
 		out = append(out, wtKey+workDir)
+	}
+	if !hasMCPProfile {
+		out = append(out, profileKey+mcp.ToolProfileFull)
 	}
 
 	if !hasSession || !hasSessionID {

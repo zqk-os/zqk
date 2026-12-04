@@ -8,6 +8,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/llm"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -171,6 +172,55 @@ func TestMCPChildEnviron_keepsProjectRootSetsWorktree(t *testing.T) {
 	}
 	if strings.Contains(joined, zqkenv.AgentWorktreeRoot().Name()+"=/old") {
 		t.Fatalf("stale worktree root kept: %v", got)
+	}
+}
+
+func TestMCPChildEnviron_DefaultsMCPProfileFullAndPreservesOverride(t *testing.T) {
+	t.Parallel()
+
+	// External MCP hosts must keep minimal as DefaultToolProfile.
+	if mcp.DefaultToolProfile != mcp.ToolProfileMinimal {
+		t.Fatalf("mcp.DefaultToolProfile = %q, want %q", mcp.DefaultToolProfile, mcp.ToolProfileMinimal)
+	}
+
+	profileKey := zqkenv.MCPProfile().Name() + "="
+	collectProfileEntries := func(env []string) []string {
+		var matches []string
+		for _, entry := range env {
+			if strings.HasPrefix(entry, profileKey) {
+				matches = append(matches, entry)
+			}
+		}
+		return matches
+	}
+
+	t.Run("unset defaults to full", func(t *testing.T) {
+		t.Parallel()
+		got := mcpChildEnviron([]string{"FOO=bar"}, "/wt")
+		matches := collectProfileEntries(got)
+		if len(matches) != 1 || matches[0] != profileKey+mcp.ToolProfileFull {
+			t.Fatalf("expected single %s%s entry, got %v", profileKey, mcp.ToolProfileFull, matches)
+		}
+	})
+
+	t.Run("empty value defaults to full without duplicate", func(t *testing.T) {
+		t.Parallel()
+		got := mcpChildEnviron([]string{"FOO=bar", profileKey + "   "}, "/wt")
+		matches := collectProfileEntries(got)
+		if len(matches) != 1 || matches[0] != profileKey+mcp.ToolProfileFull {
+			t.Fatalf("expected single %s%s entry, got %v", profileKey, mcp.ToolProfileFull, matches)
+		}
+	})
+
+	for _, explicit := range []string{mcp.ToolProfileMinimal, mcp.ToolProfileKernel, mcp.ToolProfileFull} {
+		t.Run("preserves explicit override "+explicit, func(t *testing.T) {
+			t.Parallel()
+			got := mcpChildEnviron([]string{"FOO=bar", profileKey + explicit}, "/wt")
+			matches := collectProfileEntries(got)
+			if len(matches) != 1 || matches[0] != profileKey+explicit {
+				t.Fatalf("expected preserved %s%s entry, got %v", profileKey, explicit, matches)
+			}
+		})
 	}
 }
 
