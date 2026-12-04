@@ -6,10 +6,10 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 53d963ff3c8a861178125d60a75a428378c0b59951d265cc8877b1c65b5674d9
-seal_version: 1.0.0
+seal_hash: d620b65bf772d7f4f152e25084537fdc8b055af2ce3bb58dd1e0abe414b7fb7f
+seal_version: 1.1.0
 seal_issuer: system:cli
-seal_date: 2026-09-29T00:42:51-07:00
+seal_date: 2026-12-04T10:53:00-08:00
 ---
 
 # ZQK Expert
@@ -84,6 +84,11 @@ Before writing any custom Python or shell harness, ALWAYS check `zqk --help` (`e
 
 | Need | Native ZQK Command | Do NOT Reinvent |
 |------|--------------------|-----------------|
+| Autonomous CAP loop & wakeup | `zqk agent cap start\|status\|wait\|stop` | Synthetic sleep/polling timers or ad-hoc watch loops |
+| Unified spec, hook, job & policy sync | `zqk sync [all\|specs\|hooks]` | Manual spec copies or stale built-in job edits |
+| Daemon supervision & binary upgrades | `zqk daemon status\|recycle\|restart\|service` | Backgrounding bare daemons or killing PIDs manually |
+| Plan branch & worktree isolation | `zqk plan branch` (creates ref/worktree without primary checkout) | Switching branches in primary tree under live daemons |
+| Subagent context hydration | `zqk agent prepare-context` (base layer, breadth profiles, hash) | Cold-launching unhydrated subagents |
 | Evaluation & scoring rubrics | `zqk eval validate\|run\|matrix` (declarative YAML templates) | Custom Python scoring/rubric scripts |
 | Human-in-the-loop SHA-256 approval & tamper gates | `zqk gate stage\|review\|approve\|reject` | Custom JSON receipt / approval scripts |
 | Test registration, lineage binding & execution | `zqk test discover`, `zqk test bind`, `zqk test run --all`, `zqk test dashboard` | Unbound `python3 -m unittest` / ad-hoc runners |
@@ -115,6 +120,8 @@ Infer next work from **whats-next JSON**, not from chat memory. Active `converge
 | Tests | `zqk test run --all` or `make test-cases` | Foreground `go test ./…` / multi-minute waits |
 | CLI surface | Edit `.zqk/cli/specs/…` then regenerate builders | Hand-edit `pkg/cli/bldr_cli_cmd_v1/*_command_builder.go` |
 | Kernel vs IDE | Author intent in POL/GLS/BLI; project vendors | Treat `.cursor/rules/*.mdc` as SSOT |
+| MCP configuration | Keep MCP strictly project-local (`.mcp.json` / `.cursor/mcp.json`); external hosts use minimal 18-tool core, local `zqk agent execute` seats auto-use `full` write profile | Pin global `~/.cursor/mcp.json` (causes cross-project node hijacking) |
+| Daemon lifecycle | Run `ambient`, `privileged-writer`, `scheduler`, `steward` under overseer (`zqk daemon recycle` after binary rebuilds) | Leave unsupervised or stale-binary daemons running |
 | Three planes (checkout / kernel / correspondence) | Exec cwd may be the worktree; feed + daemons stay on the seated kernel (`POL-AGENT-KERNEL-ROOT-BINDING-001`) | Collapse git cwd, CAS, and feed home into one env; guess CAS epoch from cwd |
 | 3-plan Gantt runway | 1 execution lead + ≥2 grooming columns (`POL-AGENT-THREE-PLAN-RUNWAY-001`) | Poach another PRI; remint orch on a sealed lead; align-cache as a substitute for objectify |
 | Code search | `zqk grep` / `zgrep` (in-process AST & trigram queries) | External slow shell binaries / brittle regex scans |

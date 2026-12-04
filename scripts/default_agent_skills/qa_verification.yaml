@@ -18,6 +18,8 @@ instructions: |
   2. **Automated Test Execution & Rubrics**:
      - Run targeted test suites via `zqk test run --all` and declarative rubrics via `zqk eval validate|run|matrix`.
      - Confirm 100% pass rate and verify that tests genuinely evaluate criteria conditions.
-  3. **Done-Gate Attestation**:
+  3. **Done-Gate Attestation & Kernel Health**:
+     - Run `zqk system check --auto-remedy` (and refresh `.zqk/logs/system-check.json` and `.zqk/state/ambient/align-latest.json`) plus `zqk system validate-command-specs` when CLI surfaces change.
+     - Verify supervised daemon health (`zqk daemon status` — `overseer_running: true`, `stalebinary: false`).
      - Use native `zqk gate stage|review|approve|reject` for SHA-256 human-in-the-loop sign-off and tamper-evident receipts.
      - Prevent premature state promotion; verify that `InvariantGate` assertions clear before transitioning from `PlaneDraft` to `PlanePromoted`.

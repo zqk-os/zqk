@@ -160,8 +160,9 @@ func AssessForHost(seatedRoot, explicitHost string) Report {
 
 	probeGlobal := shouldProbeGlobalMCP(abs)
 	switch activeHost {
-	case HostClaudeCode:
-		// Active host is Claude Code: authoritative MCP config is project .mcp.json.
+	case HostClaudeCode, HostAntigravity:
+		// Active host uses project-local .mcp.json as authoritative MCP config;
+		// unrelated host global MCP pins (e.g. ~/.cursor/mcp.json) are advisory only.
 		projectMCP := filepath.Join(abs, ".mcp.json")
 		if fileutil.IsRegularFile(projectMCP) {
 			if pin := normalizePinAbs(ReadGlobalMCPPin(projectMCP)); pin != "" {
@@ -174,7 +175,7 @@ func AssessForHost(seatedRoot, explicitHost string) Report {
 		if probeGlobal {
 			for _, gp := range detectAllGlobalMCPPins() {
 				if gp.pin != "" && gp.pin != abs {
-					add("other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+HostClaudeCode+")", SeverityInfo)
+					add("other_host_global_mcp_pin", "unrelated host ("+gp.vendor+") global mcp config pins "+gp.pin+" (advisory only for "+activeHost+")", SeverityInfo)
 				}
 			}
 		}
