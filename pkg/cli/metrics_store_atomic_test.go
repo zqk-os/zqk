@@ -42,6 +42,7 @@ func TestFileMetricsStore_AtomicWriteLeavesNoTempArtifacts(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	store.WaitForFlushes()
 
 	if err := store.Save(); err != nil {
 		t.Fatalf("final Save failed: %v", err)

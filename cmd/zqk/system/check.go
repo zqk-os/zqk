@@ -7,9 +7,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/systemcheckwake"
 )
 
-// checkCmd represents the check command
-var checkCmd *cobra.Command
-
 func NewCheckCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Check object health: registration, lifecycle, and policy compliance",
@@ -64,8 +61,7 @@ func NewCheckCmd() *cobra.Command {
 		AddExample("Wake a specific seat when thresholds trip", "%s system check all --notify <seat-agent-id>").
 		ExcludeCommonFlags()
 
-	// Use local cmd so parallel tests (t.Parallel()) each build their own command;
-	// assigning to package-level checkCmd only at the end avoids "flag redefined" races.
+	// Use a fresh local cmd so parallel tests (t.Parallel()) never share mutable cobra state.
 	var c cobra.Command
 	c.Use = "check [kind] [id...]"
 	c.Args = cobra.MinimumNArgs(0)
@@ -118,7 +114,6 @@ func NewCheckCmd() *cobra.Command {
 	}
 
 	cli.BindAsyncProgress(cmd, runCheck)
-	checkCmd = cmd
 	return cmd
 }
 
