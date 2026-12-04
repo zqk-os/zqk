@@ -131,7 +131,11 @@ func CheckPermissionWithKindSpecialCases(secCtx *pkgctx.SecurityContext, operati
 func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgctx.SecurityContext, isCreate bool, idValidator IDValidatorProvider) {
 	now := zqktime.NowRFC3339UTC()
 
-	actor := pkgctx.ActorIDForAttribution(secCtx.AccountID)
+	var accountID string
+	if secCtx != nil {
+		accountID = secCtx.AccountID
+	}
+	actor := pkgctx.ActorIDForAttribution(accountID)
 
 	if isCreate {
 		if !pkgctx.IsLifecycleBreakGlass(ctx) && (secCtx == nil || !pkgctx.IsSystemAccount(secCtx.AccountID)) {
@@ -154,20 +158,33 @@ func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgct
 		// (promote requires a known status) without CLI hard-reject friction.
 		// WithPromoteOnCreate, non-CLI, or bypass kinds keep a valid non-preliminary status (skip draft plane).
 		ensureCreateLifecycleStatus(ctx, obj, pkgctx.GetPromoteOnCreate(ctx))
-	}
 
-	// Always set updated_at and updated_by (never persist the retired "system" alias) unless break-glass.
-	if !pkgctx.IsLifecycleBreakGlass(ctx) && (secCtx == nil || !pkgctx.IsSystemAccount(secCtx.AccountID)) {
+		// On create, preserve caller-supplied updated_at/updated_by for break-glass or system
+		// fixtures/migrations; always stamp for standard accounts.
+		if !pkgctx.IsLifecycleBreakGlass(ctx) && (secCtx == nil || !pkgctx.IsSystemAccount(secCtx.AccountID)) {
+			obj[objects.FieldKeyUpdatedAt] = now
+			obj[objects.FieldKeyUpdatedBy] = actor
+			delete(obj, "cas_address")
+			delete(obj, "hash")
+		} else {
+			if !hasNonEmptyMetadataValue(obj, objects.FieldKeyUpdatedAt) {
+				obj[objects.FieldKeyUpdatedAt] = now
+			}
+			if existing, ok := obj[objects.FieldKeyUpdatedBy].(string); !ok || existing == emptyValue {
+				obj[objects.FieldKeyUpdatedBy] = actor
+			} else {
+				obj[objects.FieldKeyUpdatedBy] = pkgctx.ActorIDForAttribution(existing)
+			}
+		}
+	} else {
+		// On update, always bump updated_at and updated_by for every mutation (including system/CLI
+		// accounts) so recency checks (e.g. CAP stage gates, optimistic locking) observe the write.
+		// Explicit break-glass overrides of updated_at/updated_by are applied by callers immediately after.
 		obj[objects.FieldKeyUpdatedAt] = now
 		obj[objects.FieldKeyUpdatedBy] = actor
-		delete(obj, "cas_address")
-		delete(obj, "hash")
-	} else {
-		if _, ok := obj[objects.FieldKeyUpdatedAt]; !ok {
-			obj[objects.FieldKeyUpdatedAt] = now
-		}
-		if _, ok := obj[objects.FieldKeyUpdatedBy]; !ok {
-			obj[objects.FieldKeyUpdatedBy] = actor
+		if !pkgctx.IsLifecycleBreakGlass(ctx) && (secCtx == nil || !pkgctx.IsSystemAccount(secCtx.AccountID)) {
+			delete(obj, "cas_address")
+			delete(obj, "hash")
 		}
 	}
 

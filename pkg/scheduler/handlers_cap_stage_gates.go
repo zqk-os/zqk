@@ -486,12 +486,23 @@ func (h *CapOrchestratorHandler) listGroomingArtifactsSince(ctx context.Context,
 
 func objectTouchedSince(obj map[string]any, since time.Time) bool {
 	for _, key := range []string{objects.FieldKeyUpdatedAt, objects.FieldKeyCreatedAt} {
-		raw, _ := obj[key].(string)
-		if raw == "" {
-			continue
-		}
-		ts, err := parseFlexibleTime(raw)
-		if err != nil {
+		var ts time.Time
+		switch v := obj[key].(type) {
+		case string:
+			if strings.TrimSpace(v) == "" {
+				continue
+			}
+			parsed, err := parseFlexibleTime(v)
+			if err != nil {
+				continue
+			}
+			ts = parsed
+		case time.Time:
+			if v.IsZero() {
+				continue
+			}
+			ts = v
+		default:
 			continue
 		}
 		if !ts.Before(since) {
