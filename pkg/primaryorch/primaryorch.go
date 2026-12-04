@@ -433,8 +433,9 @@ func (a AntigravityAdapter) Wake(ctx context.Context, projectRoot string, b Bind
 		msg = defaultWakeMessage(req)
 	}
 
-	// 3. Dispatch wake via agentapi send-message
-	cmd := execwrap.CommandContext(ctx, agentapiBin, "send-message", convID, msg)
+	// 3. Dispatch wake via agentapi send-message (or agy --conversation <id> --print <msg>)
+	args := antigravityWakeArgs(agentapiBin, convID, msg)
+	cmd := execwrap.CommandContext(ctx, agentapiBin, args...)
 	if projectRoot != "" {
 		cmd.Dir = projectRoot
 	}
@@ -488,6 +489,17 @@ func loadPeerSeatsConfig(projectRoot string) map[string]peerSeatEntry {
 		return nil
 	}
 	return doc.Seats
+}
+
+func antigravityWakeArgs(binPath, convID, msg string) []string {
+	base := strings.ToLower(filepath.Base(binPath))
+	if base == "agy" || base == "agy.exe" {
+		if strings.TrimSpace(convID) != "" {
+			return []string{"--conversation", convID, "--print", msg}
+		}
+		return []string{"--print", msg}
+	}
+	return []string{"send-message", convID, msg}
 }
 
 func resolveAgentAPIBin() (string, error) {
