@@ -14,6 +14,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
 )
 
@@ -238,6 +239,15 @@ func (f *FileObjectStorage) WriteObjectRaw(ctx context.Context, kind, id string,
 	var obj map[string]any
 	if err := yaml.Unmarshal(data, &obj); err == nil {
 		useDraftPlane = caspkg.UseObjectDraftPlane(kind, obj, false)
+		if useDraftPlane && CasBackedObjectID(f.projectRoot, kind, id) {
+			effectiveStatus, _ := obj[objects.FieldKeyStatus].(string)
+			if effectiveStatus != objects.ObjectStatusConceptual && effectiveStatus != objects.ObjectStatusIdentified {
+				// Privileged-writer CAS updates for already CAS-backed objects transitioning
+				// to a post-originated status (e.g. decision 'draft') must stay on CAS
+				// rather than recreating a stale draft-plane shadow file.
+				useDraftPlane = false
+			}
+		}
 	}
 
 	if useDraftPlane {
