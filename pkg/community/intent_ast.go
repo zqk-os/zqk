@@ -556,8 +556,8 @@ func (p *intentParser) parseDependencyList() ([]string, error) {
 }
 
 func mergeUniqueStrings(base, extra []string) []string {
-	seen := make(map[string]struct{}, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]struct{}, len(base))
+	out := make([]string, 0, len(base))
 	for _, s := range base {
 		if _, ok := seen[s]; !ok {
 			seen[s] = struct{}{}

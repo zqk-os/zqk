@@ -69,7 +69,7 @@ func APIKeyForSeat(projectRoot, accountID string) string {
 // never an ATK git worktree (POL-AGENT-KERNEL-ROOT-BINDING-001).
 func WithSeatAPIKeyEnv(parent []string, seatKey, projectRootEnv string) []string {
 	keyName := zqkenv.APIKey()
-	out := make([]string, 0, len(parent)+2)
+	out := make([]string, 0, len(parent))
 	for _, e := range parent {
 		if strings.HasPrefix(e, keyName.Name()+"=") {
 			continue

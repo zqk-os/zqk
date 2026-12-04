@@ -142,7 +142,7 @@ func (ar *AliasRegistry) HasAlias(term string) bool {
 // appendUnique appends values to a slice, avoiding duplicates
 func appendUnique(slice []string, values ...string) []string {
 	seen := make(map[string]bool)
-	result := make([]string, 0, len(slice)+len(values))
+	result := make([]string, 0, len(slice))
 
 	// Add existing values
 	for _, v := range slice {

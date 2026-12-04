@@ -319,7 +319,7 @@ func (c *Coordinator) Subscribe(subscriber OperationalEventSubscriber) string {
 
 	c.mutateState(func(oldState *coordinatorState) *coordinatorState {
 		newState := &coordinatorState{
-			subscribers: make(map[string]OperationalEventSubscriber, len(oldState.subscribers)+1),
+			subscribers: make(map[string]OperationalEventSubscriber, len(oldState.subscribers)),
 			typeIndex:   make(map[string][]string, len(oldState.typeIndex)),
 		}
 

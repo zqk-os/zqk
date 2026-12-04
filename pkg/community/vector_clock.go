@@ -130,7 +130,7 @@ func (vc *VectorClock) Compare(other *VectorClock) CausalRelation {
 	other.mu.RLock()
 	defer other.mu.RUnlock()
 
-	allKeys := make(map[string]struct{}, len(vc.values)+len(other.values))
+	allKeys := make(map[string]struct{}, len(vc.values))
 	for k := range vc.values {
 		allKeys[k] = struct{}{}
 	}

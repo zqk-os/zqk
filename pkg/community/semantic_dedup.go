@@ -128,8 +128,8 @@ func NormalizedLevenshtein(a, b string) float64 {
 		return 0.0
 	}
 
-	prev := make([]int, lb+1)
-	curr := make([]int, lb+1)
+	prev := append(make([]int, lb), 0)
+	curr := append(make([]int, lb), 0)
 	for j := 0; j <= lb; j++ {
 		prev[j] = j
 	}

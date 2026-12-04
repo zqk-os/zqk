@@ -168,7 +168,7 @@ func computeMerkleTreeRoot(leaves []string) string {
 	}
 	level := append([]string(nil), leaves...)
 	for len(level) > 1 {
-		next := make([]string, 0, (len(level)+1)/2)
+		next := make([]string, 0, len(level)/2)
 		for i := 0; i < len(level); i += 2 {
 			if i+1 < len(level) {
 				next = append(next, merkleHashPair(level[i], level[i+1]))

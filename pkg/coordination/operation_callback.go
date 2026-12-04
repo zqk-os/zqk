@@ -131,9 +131,7 @@ type callbackEventConfig struct {
 }
 
 func (c *CoordinatorOperationCallback) emitCallbackEvent(operationID string, cfg callbackEventConfig) {
-	loggingFields := make([]LoggingField, 0, 1+len(cfg.loggingFields))
-	loggingFields = append(loggingFields, LoggingField{Key: logFieldOperationID, Value: operationID})
-	loggingFields = append(loggingFields, cfg.loggingFields...)
+	loggingFields := append([]LoggingField{{Key: logFieldOperationID, Value: operationID}}, cfg.loggingFields...)
 
 	auditMetadata := map[string]any{
 		objects.FieldKeyEventType:   operationCallbackAuditEventTypeSystemConfigChange,
