@@ -3,12 +3,15 @@ package overseer_test
 import (
 	"context"
 	"os"
+	"os/signal"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
+	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"golang.org/x/sys/unix"
@@ -22,6 +25,21 @@ func init() {
 		case "worker":
 			// Sleep until killed by signal
 			time.Sleep(30 * time.Second)
+			os.Exit(0)
+		case "standalone_daemon":
+			root := os.Getenv("ZQK_PROJECT_ROOT")
+			name := os.Getenv("TEST_OVERSEER_DAEMON_NAME")
+			release, err := singleton.Guard(root, name)
+			if err != nil {
+				os.Exit(1)
+			}
+			sigCh := make(chan os.Signal, 1)
+			signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+			select {
+			case <-sigCh:
+			case <-time.After(30 * time.Second):
+			}
+			release()
 			os.Exit(0)
 		case "parent_with_child":
 			// Spawn a grandchild and sleep

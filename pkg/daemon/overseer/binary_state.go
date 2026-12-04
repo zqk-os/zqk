@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"path/filepath"
 	"runtime/debug"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
+	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -146,6 +148,16 @@ func ReadLockStartedAt(projectRoot, daemonName string) time.Time {
 	return time.Time{}
 }
 
+// IsRunningActualState reports whether state represents a running daemon
+// (either supervised or unsupervised).
+func IsRunningActualState(state ActualState) bool {
+	return state == ActualStateRunning || strings.HasPrefix(string(state), string(ActualStateRunning)+" ")
+}
+
+func unsupervisedAdoptHint() string {
+	return fmt.Sprintf("running unsupervised; run '%s' to adopt", paths.CLIUsage("daemon", "recycle"))
+}
+
 // EnrichDaemonStatus probes project-local singleton locks for unsupervised daemons
 // and evaluates binary staleness against current.
 func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current BinaryFingerprint) {
@@ -153,7 +165,25 @@ func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current Binary
 		return
 	}
 
+	recycleCmd := paths.CLIUsage("daemon", "recycle")
+	restartCmd := paths.CLIUsage("daemon", "restart")
+	runCmd := paths.CLIUsage("daemon", "run")
+	startCmd := paths.CLIUsage("daemon", "start")
+
 	if status.ActualState == ActualStateRunning {
+		hasSupervisedMetadata := status.Supervised ||
+			status.PGID > 0 ||
+			status.BinaryPath != "" ||
+			status.BinaryVersion != "" ||
+			status.BinaryMtime != 0 ||
+			status.BinarySHA256 != ""
+		if !hasSupervisedMetadata {
+			status.Supervised = false
+			if status.DesiredState == DesiredStateEnabled && status.Hint == "" {
+				status.Hint = unsupervisedAdoptHint()
+			}
+			return
+		}
 		status.Supervised = true
 		recorded := BinaryFingerprint{
 			Path:    status.BinaryPath,
@@ -164,7 +194,7 @@ func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current Binary
 		if IsBinaryStale(recorded, status.StartedAt, current) {
 			status.StaleBinary = true
 			if status.Hint == "" {
-				status.Hint = "Running on stale binary; run 'zqk daemon recycle' or 'zqk daemon restart' to upgrade."
+				status.Hint = fmt.Sprintf("Running on stale binary; run '%s' or '%s' to upgrade.", recycleCmd, restartCmd)
 			}
 		}
 		return
@@ -175,6 +205,9 @@ func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current Binary
 	running, pid, err := singleton.IsDaemonRunning(projectRoot, status.Name)
 	if err != nil || !running {
 		status.Supervised = false
+		if IsRunningActualState(status.ActualState) && status.DesiredState == DesiredStateEnabled && status.Hint == "" {
+			status.Hint = unsupervisedAdoptHint()
+		}
 		return
 	}
 
@@ -195,8 +228,8 @@ func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current Binary
 	}
 	if IsBinaryStale(recorded, startedAt, current) {
 		status.StaleBinary = true
-		status.Hint = "Running outside overseer on a stale binary; adopt and upgrade with 'zqk daemon recycle' (or 'zqk daemon run')."
+		status.Hint = fmt.Sprintf("Running outside overseer on a stale binary; adopt and upgrade with '%s' (or '%s').", recycleCmd, runCmd)
 	} else {
-		status.Hint = "Running outside overseer; adopt with 'zqk daemon recycle', 'zqk daemon start', or 'zqk daemon run'."
+		status.Hint = fmt.Sprintf("Running outside overseer; adopt with '%s', '%s', or '%s'.", recycleCmd, startCmd, runCmd)
 	}
 }

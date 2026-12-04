@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 func TestDaemonStatusOffline_ReportsRunningUnsupervisedDaemon(t *testing.T) {
@@ -129,4 +130,41 @@ func TestDaemonRecycleStopOnly_CLIOutput(t *testing.T) {
 	assert.Equal(t, "success", payload.Status)
 	assert.False(t, payload.OverseerStarted)
 	assert.Contains(t, payload.MCPReconnectNote, "zqk mcp serve")
+}
+
+func TestDaemonStatusOnline_EmitsAdoptionHintWhenRunningUnsupervised(t *testing.T) {
+	projectRoot := setupTestProject(t)
+
+	setupMockIPCServerWithHandler(t, projectRoot, func(req overseer.IPCRequest) overseer.IPCResponse {
+		return overseer.IPCResponse{
+			Success: true,
+			Daemons: []overseer.DaemonStatus{
+				{
+					Name:         "ambient",
+					DesiredState: overseer.DesiredStateEnabled,
+					ActualState:  overseer.ActualStateRunning,
+					PID:          43210,
+					Supervised:   false,
+				},
+			},
+		}
+	})
+
+	out, err := executeDaemonCmd(t, projectRoot, "status", "--format", "json")
+	require.NoError(t, err)
+
+	var payload struct {
+		OverseerRunning             bool                    `json:"overseer_running"`
+		UnsupervisedDaemonsDetected bool                    `json:"unsupervised_daemons_detected"`
+		AdoptHint                   string                  `json:"adopt_hint"`
+		Daemons                     []overseer.DaemonStatus `json:"daemons"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+
+	assert.True(t, payload.OverseerRunning)
+	assert.True(t, payload.UnsupervisedDaemonsDetected)
+	assert.Contains(t, payload.AdoptHint, paths.CLIUsage("daemon", "recycle"))
+	require.Len(t, payload.Daemons, 1)
+	assert.False(t, payload.Daemons[0].Supervised)
+	assert.Contains(t, payload.Daemons[0].Hint, paths.CLIUsage("daemon", "recycle"))
 }
