@@ -565,17 +565,17 @@ func newServiceUninstallCmd() *cobra.Command {
 			cancel()
 		}
 
-		// 3. Uninstall overseer LaunchAgent
-		if err := overseer.UninstallOverseerLaunchAgent(); err != nil {
+		// 3. Uninstall project-scoped overseer LaunchAgent
+		if err := overseer.UninstallOverseerLaunchAgentForRoot(projectRoot); err != nil {
 			return err
 		}
 
-		// 4. Clean up any legacy LaunchAgents / units
-		cleaned, _ := overseer.CleanLegacyLaunchAgents()
+		// 4. Clean up any legacy LaunchAgents / units scoped to this project root
+		cleaned, _ := overseer.CleanLegacyLaunchAgentsForRoot(projectRoot)
 
 		return cli.FormatOutput(cmd, map[string]any{
 			objects.FieldKeyStatus: objects.ObjectStatusUninstalled,
-			"label":                overseer.OverseerLaunchAgentLabel,
+			"label":                overseer.ResolveOverseerLabelForRoot(projectRoot),
 			"project_root":         projectRoot,
 			"cleaned_legacy_units": cleaned,
 		})
@@ -586,17 +586,19 @@ func newServiceUninstallCmd() *cobra.Command {
 func newServiceStatusCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonServiceStatusCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		st, err := overseer.StatusOverseerLaunchAgent()
+		projectRoot := resolveProjectRoot(cmd)
+		st, err := overseer.StatusOverseerLaunchAgentForRoot(projectRoot)
 		if err != nil {
 			return err
 		}
 		return cli.FormatOutput(cmd, map[string]any{
-			"label":      st.Label,
-			"installed":  st.Installed,
-			"loaded":     st.Loaded,
-			"running":    st.Running,
-			"pid":        st.PID,
-			"plist_path": st.PlistPath,
+			"label":        st.Label,
+			"project_root": projectRoot,
+			"installed":    st.Installed,
+			"loaded":       st.Loaded,
+			"running":      st.Running,
+			"pid":          st.PID,
+			"plist_path":   st.PlistPath,
 		})
 	}
 	return cmd

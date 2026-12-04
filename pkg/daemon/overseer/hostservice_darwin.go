@@ -28,10 +28,14 @@ func LaunchAgentsDir() (string, error) {
 }
 
 // CleanLegacyLaunchAgents scans ~/Library/LaunchAgents, unloads, and removes superseded
-// per-daemon LaunchAgents (com.zqk.scheduler.*, com.zqk.privileged-writer.*, legacy mesh,
-// com.zqk.mcp*). Root-scoped mesh seat-workers for live foreign roots are preserved
-// (POL-AGENT-KERNEL-ROOT-BINDING-001 / node sovereignty).
+// per-daemon LaunchAgents. Root-scoped mesh seat-workers for live foreign roots are preserved.
 func CleanLegacyLaunchAgents() ([]string, error) {
+	return CleanLegacyLaunchAgentsForRoot("")
+}
+
+// CleanLegacyLaunchAgentsForRoot unloads and removes superseded legacy per-daemon LaunchAgents
+// scoped to projectRoot (when non-empty), strictly preserving peer projects' overseer and mesh units (#1503).
+func CleanLegacyLaunchAgentsForRoot(projectRoot string) ([]string, error) {
 	dir, err := LaunchAgentsDir()
 	if err != nil {
 		return nil, err
@@ -41,6 +45,15 @@ func CleanLegacyLaunchAgents() ([]string, error) {
 			return nil, nil
 		}
 		return nil, errfmt.Newf("stat LaunchAgents dir %s", dir).Wrap(err)
+	}
+
+	absTarget := ""
+	if strings.TrimSpace(projectRoot) != "" {
+		if abs, aerr := filepath.Abs(projectRoot); aerr == nil {
+			absTarget = abs
+		} else {
+			absTarget = filepath.Clean(projectRoot)
+		}
 	}
 
 	var cleaned []string
@@ -60,24 +73,9 @@ func CleanLegacyLaunchAgents() ([]string, error) {
 				continue
 			}
 			label := strings.TrimSuffix(name, ".plist")
-			// Do not clean the unified overseer agent
-			if label == OverseerLaunchAgentLabel {
-				continue
-			}
-
 			plistPath := filepath.Join(d, name)
-			parsed := hostservice.ParseMeshSeatWorkerLabel(label)
-			isLegacy := strings.HasPrefix(label, "com.zqk.scheduler.") ||
-				strings.HasPrefix(label, "com.zqk.privileged-writer") ||
-				strings.HasPrefix(label, "com.zqk.mcp")
-			if parsed.Valid {
-				wd := plistWorkingDirectoryHint(plistPath)
-				isLegacy = hostservice.ShouldCleanupLegacyMeshLabel(label, wd)
-			} else if strings.HasPrefix(label, "com.zqk.mesh.") {
-				isLegacy = hostservice.ShouldCleanupLegacyMeshLabel(label, "")
-			}
-
-			if !isLegacy {
+			wd := plistWorkingDirectoryHint(plistPath)
+			if !ShouldCleanLegacyPlistForRoot(label, wd, absTarget) {
 				continue
 			}
 
@@ -92,10 +90,12 @@ func CleanLegacyLaunchAgents() ([]string, error) {
 	cleanInDir(dir)
 	cleanInDir(filepath.Join(dir, "disabled"))
 
-	// Quarantine ephemeral / legacy seat-worker leftovers without deleting live foreign roots.
-	if zombies, zerr := hostservice.GCMeshSeatWorkerZombies(); zerr == nil {
-		for _, z := range zombies {
-			cleaned = append(cleaned, z.Label)
+	// Only run host-wide zombie GC when not strictly scoped to a single project root.
+	if absTarget == "" {
+		if zombies, zerr := hostservice.GCMeshSeatWorkerZombies(); zerr == nil {
+			for _, z := range zombies {
+				cleaned = append(cleaned, z.Label)
+			}
 		}
 	}
 
@@ -106,17 +106,21 @@ func plistWorkingDirectoryHint(plistPath string) string {
 	return hostservice.PlistWorkingDirectory(plistPath)
 }
 
-// InstallOverseerLaunchAgent cleans legacy units, generates the com.zqk.overseer.plist,
-func bootoutAndUnloadLaunchAgent(uid, plistPath string) {
-	_ = execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+OverseerLaunchAgentLabel).Run()
+func bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath string) {
+	_ = execwrap.Command("launchctl", "bootout", "gui/"+uid+"/"+label).Run()
 	_ = execwrap.Command("launchctl", "bootout", "gui/"+uid, plistPath).Run()
 	_ = execwrap.Command("launchctl", "unload", "-w", plistPath).Run()
 }
 
-// InstallOverseerLaunchAgent writes the solitary LaunchAgent plist for zqk-overseer
-// and bootstraps it under macOS launchd.
+// InstallOverseerLaunchAgent writes a project-scoped LaunchAgent plist (com.zqk.overseer.<root_hash>)
+// and bootstraps it under macOS launchd without clobbering peer projects (#1503).
 func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentStatus, error) {
-	cleaned, err := CleanLegacyLaunchAgents()
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		absRoot = projectRoot
+	}
+
+	cleaned, err := CleanLegacyLaunchAgentsForRoot(absRoot)
 	if err != nil {
 		return nil, errfmt.Newf("clean legacy launchagents").Wrap(err)
 	}
@@ -129,10 +133,7 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 		return nil, errfmt.Newf("mkdir %s", dir).Wrap(err)
 	}
 
-	absRoot, err := filepath.Abs(projectRoot)
-	if err != nil {
-		absRoot = projectRoot
-	}
+	label := OverseerUnitLabel(absRoot)
 
 	bin := binaryPath
 	if bin == "" {
@@ -198,15 +199,15 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
   <string>%s</string>
 </dict>
 </plist>
-`, OverseerLaunchAgentLabel, bin, absRoot, home, envPath, absRoot, stdoutLog, stderrLog)
+`, label, bin, absRoot, home, envPath, absRoot, stdoutLog, stderrLog)
 
-	plistPath := filepath.Join(dir, OverseerLaunchAgentLabel+".plist")
+	plistPath := filepath.Join(dir, label+".plist")
 	if err := fileutil.WriteFile(plistPath, []byte(plistBody), paths.FilePerm600); err != nil {
 		return nil, errfmt.Newf("write %s", plistPath).Wrap(err)
 	}
 
 	uid := currentUID()
-	bootoutAndUnloadLaunchAgent(uid, plistPath)
+	bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath)
 
 	if err := execwrap.Command("launchctl", "bootstrap", "gui/"+uid, plistPath).Run(); err != nil {
 		if err2 := execwrap.Command("launchctl", "load", "-w", plistPath).Run(); err2 != nil {
@@ -214,14 +215,14 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 		}
 	}
 
-	st, _ := StatusOverseerLaunchAgent()
+	st, _ := StatusOverseerLaunchAgentForRoot(absRoot)
 	if st != nil {
 		st.CleanedUnits = cleaned
 		return st, nil
 	}
 
 	return &LaunchAgentStatus{
-		Label:        OverseerLaunchAgentLabel,
+		Label:        label,
 		PlistPath:    plistPath,
 		Installed:    true,
 		Loaded:       true,
@@ -229,31 +230,43 @@ func InstallOverseerLaunchAgent(projectRoot, binaryPath string) (*LaunchAgentSta
 	}, nil
 }
 
-// UninstallOverseerLaunchAgent unloads and removes the overseer LaunchAgent.
+// UninstallOverseerLaunchAgent unloads and removes the legacy global overseer LaunchAgent.
 func UninstallOverseerLaunchAgent() error {
+	return UninstallOverseerLaunchAgentForRoot("")
+}
+
+// UninstallOverseerLaunchAgentForRoot unloads and removes the project-scoped overseer LaunchAgent.
+func UninstallOverseerLaunchAgentForRoot(projectRoot string) error {
 	dir, err := LaunchAgentsDir()
 	if err != nil {
 		return err
 	}
-	plistPath := filepath.Join(dir, OverseerLaunchAgentLabel+".plist")
+	label := ResolveOverseerLabelForRoot(projectRoot)
+	plistPath := filepath.Join(dir, label+".plist")
 	uid := currentUID()
 
-	bootoutAndUnloadLaunchAgent(uid, plistPath)
+	bootoutAndUnloadLaunchAgentForLabel(uid, label, plistPath)
 	_ = fileutil.Remove(plistPath)
 	return nil
 }
 
-// StatusOverseerLaunchAgent returns the status of the solitary overseer LaunchAgent.
+// StatusOverseerLaunchAgent returns the status of the legacy global overseer LaunchAgent.
 func StatusOverseerLaunchAgent() (*LaunchAgentStatus, error) {
+	return StatusOverseerLaunchAgentForRoot("")
+}
+
+// StatusOverseerLaunchAgentForRoot returns the status of the project-scoped overseer LaunchAgent.
+func StatusOverseerLaunchAgentForRoot(projectRoot string) (*LaunchAgentStatus, error) {
 	dir, err := LaunchAgentsDir()
 	if err != nil {
 		return nil, err
 	}
-	plistPath := filepath.Join(dir, OverseerLaunchAgentLabel+".plist")
+	label := ResolveOverseerLabelForRoot(projectRoot)
+	plistPath := filepath.Join(dir, label+".plist")
 	installed := fileutil.Exists(plistPath)
 
 	st := &LaunchAgentStatus{
-		Label:     OverseerLaunchAgentLabel,
+		Label:     label,
 		PlistPath: plistPath,
 		Installed: installed,
 	}
@@ -265,7 +278,7 @@ func StatusOverseerLaunchAgent() (*LaunchAgentStatus, error) {
 
 	for _, line := range strings.Split(string(out), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 3 && fields[2] == OverseerLaunchAgentLabel {
+		if len(fields) >= 3 && fields[2] == label {
 			st.Loaded = true
 			if pid, err := strconv.Atoi(fields[0]); err == nil && pid > 0 {
 				st.Running = true
