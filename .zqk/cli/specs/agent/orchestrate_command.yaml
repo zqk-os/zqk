@@ -12,6 +12,10 @@ flags:
     type: "string"
     default: ""
     description: "Optional path to ambient context JSON or a raw JSON payload"
+  - name: "batch-plan"
+    type: "bool"
+    default: false
+    description: "Emit a conflict-partitioned parallel batch DAG without launching agent execution processes"
   - name: "no-execute"
     type: "bool"
     default: false

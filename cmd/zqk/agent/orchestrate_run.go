@@ -42,6 +42,7 @@ import (
 	audit_event "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/audit"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
+	"github.com/zqk-os/zqk/pkg/workflow/batchdag"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
@@ -393,8 +394,31 @@ func runOrchestrate(cmd *cobra.Command, planArg string, opts OrchestrateOptions)
 		state := payload.(*orchestratorState)
 		numItems := len(state.items)
 
+		if state.opts.BatchPlan && !state.opts.NoExecute {
+			batchPlan := buildParallelBatchPlan(state.proc.ProjectRoot(), state.planID, state.items, nil)
+			itemIDs := make([]string, 0, numItems)
+			for _, item := range state.items {
+				kItem := koi.Wrap(item)
+				state.processedItems = append(state.processedItems, kItem.Title())
+				itemIDs = append(itemIDs, kItem.ID())
+			}
+			state.routingPlan = map[string]any{
+				objects.KindPriorityPlan:  state.planID,
+				objects.FieldKeyStatus:    string("planned"),
+				"plan_branch":             batchPlan.PlanBranch,
+				"items":                   itemIDs,
+				objects.FieldKeySessionID: state.opts.SessionID,
+				"dispatched_items":        0,
+				"candidate_items":         len(state.items),
+				"delivery_result":         "batch_plan_emitted",
+				"parallel_batch_plan":     batchPlan,
+			}
+			return state, nil
+		}
+
 		if state.opts.NoExecute {
 			taskIDs := make([]string, 0, numItems)
+			agentTaskByBLI := make(map[string]string, numItems)
 			for _, item := range state.items {
 				kItem := koi.Wrap(item)
 				title := kItem.Title()
@@ -406,17 +430,21 @@ func runOrchestrate(cmd *cobra.Command, planArg string, opts OrchestrateOptions)
 				}
 				if taskID != "" {
 					taskIDs = append(taskIDs, taskID)
+					agentTaskByBLI[kItem.ID()] = taskID
 				}
 			}
 
+			batchPlan := buildParallelBatchPlan(state.proc.ProjectRoot(), state.planID, state.items, agentTaskByBLI)
 			state.routingPlan = map[string]any{
 				objects.KindPriorityPlan:  state.planID,
 				objects.FieldKeyStatus:    string("routed"),
+				"plan_branch":             batchPlan.PlanBranch,
 				"items":                   taskIDs,
 				objects.FieldKeySessionID: state.opts.SessionID,
 				"dispatched_items":        len(taskIDs),
 				"candidate_items":         len(state.items),
 				"delivery_result":         "envelopes_minted",
+				"parallel_batch_plan":     batchPlan,
 			}
 			return state, nil
 		}
@@ -1054,6 +1082,11 @@ func runOrchestrate(cmd *cobra.Command, planArg string, opts OrchestrateOptions)
 		format := cli.GetFormat(state.cmd)
 		if format != "" {
 			return nil, cli.FormatOutput(state.cmd, state.routingPlan)
+		}
+		if state.opts.BatchPlan {
+			if batchPlan, ok := state.routingPlan["parallel_batch_plan"].(*batchdag.Plan); ok && batchPlan != nil {
+				return nil, cli.WriteOutput(state.cmd, []byte(formatParallelBatchPlanText(state.title, batchPlan)))
+			}
 		}
 		return nil, cli.WriteOutput(state.cmd, []byte(fmt.Sprintf(
 			"\n🚀 Initiating Orchestration for Priority Plan: %s\n   ID: %s\n   Delegating tasks: %v\n   ✓ Delivery status: %s\n\n",

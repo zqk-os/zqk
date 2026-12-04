@@ -1,0 +1,37 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "branch <plan-id>"
+short: "Provision or check out integration/<plan-id> from the fetched base tip"
+description: |
+  Verifies that the base ref (default: origin/main) is fetched and creates
+  (or checks out if already present) the canonical integration/<plan-id> branch
+  from the base tip.
+
+flags:
+  - name: "base"
+    type: "string"
+    default: "origin/main"
+    description: "Base git ref to branch from (fetched if remote ref)"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Print planned branch and git commands without mutating the repository"
+  - name: "no-fetch"
+    type: "bool"
+    default: false
+    description: "Skip git fetch before resolving --base"
+
+args:
+  type: "exact"
+  count: 1
+
+help:
+  examples:
+    - comment: "Preview creating an integration branch for a priority plan"
+      command: "%s plan branch PRI-001 --dry-run"
+    - comment: "Fetch origin/main and create integration/PRI-001"
+      command: "%s plan branch PRI-001"
+  exclude_flags:
+    - "columns"
+
+common_flags: true

@@ -194,3 +194,68 @@ func TestBootstrapWorktreeConfig_AssumeUnchanged(t *testing.T) {
 		t.Fatalf("expected clean porcelain due to assume-unchanged, got: %q", string(out))
 	}
 }
+
+func TestIsAgentWorktreePath_LinkedGitWorktreeVendorNeutral(t *testing.T) {
+	t.Parallel()
+	studio := t.TempDir()
+	initGitRepo(t, studio)
+
+	// Primary repo root and nested subdir must NOT be flagged as linked worktrees.
+	if IsAgentWorktreePath(studio) {
+		t.Fatalf("primary repo root %q must not be detected as an agent worktree", studio)
+	}
+	nestedPrimary := filepath.Join(studio, "pkg", "sub")
+	if err := fileutil.MkdirAll(nestedPrimary, DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if IsAgentWorktreePath(nestedPrimary) {
+		t.Fatalf("subdir inside primary repo %q must not be detected as an agent worktree", nestedPrimary)
+	}
+
+	// Linked git worktree in an arbitrary directory name (no zqk-worktrees or ATK- prefix).
+	externalWT := filepath.Join(t.TempDir(), "custom-host-worktrees", "seat-alpha")
+	cmd := execwrap.Command("git", "worktree", "add", "--detach", externalWT)
+	cmd.Dir = studio
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v (%s)", err, out)
+	}
+	if !IsAgentWorktreePath(externalWT) {
+		t.Fatalf("linked git worktree %q should be detected as an agent worktree", externalWT)
+	}
+	nestedWT := filepath.Join(externalWT, "pkg", "nested")
+	if err := fileutil.MkdirAll(nestedWT, DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if !IsAgentWorktreePath(nestedWT) {
+		t.Fatalf("subdir inside linked git worktree %q should be detected as an agent worktree", nestedWT)
+	}
+
+	// Linked git worktree nested inside the primary repo checkout (host-managed layout).
+	nestedHostWT := filepath.Join(studio, ".host-isolated", "worktrees", "seat-beta")
+	cmd = execwrap.Command("git", "worktree", "add", "--detach", nestedHostWT)
+	cmd.Dir = studio
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add (nested): %v (%s)", err, out)
+	}
+	if !IsAgentWorktreePath(nestedHostWT) {
+		t.Fatalf("nested linked worktree %q should be detected as an agent worktree", nestedHostWT)
+	}
+	if IsAgentWorktreePath(studio) {
+		t.Fatalf("primary repo root %q must remain false even with nested linked worktree", studio)
+	}
+}
+
+func TestIsAgentWorktreePath_SubmoduleGitFileReturnsFalse(t *testing.T) {
+	t.Parallel()
+	submodDir := filepath.Join(t.TempDir(), "vendor-submod")
+	if err := fileutil.MkdirAll(submodDir, DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	gitFile := filepath.Join(submodDir, GitWorktreeMetadataEntry)
+	if err := fileutil.WriteFile(gitFile, []byte("gitdir: ../.git/modules/vendor-submod\n"), FilePerm600); err != nil {
+		t.Fatal(err)
+	}
+	if IsAgentWorktreePath(submodDir) {
+		t.Fatalf("git submodule directory %q must not be detected as an agent worktree", submodDir)
+	}
+}

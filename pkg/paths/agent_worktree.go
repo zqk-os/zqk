@@ -117,7 +117,55 @@ func IsAgentWorktreePath(p string) bool {
 			return true
 		}
 	}
-	return false
+	return isLinkedGitWorktreePath(cleanP)
+}
+
+const (
+	gitDirPointerPrefix = "gitdir:"
+	gitWorktreesSegment = "/worktrees/"
+)
+
+// isLinkedGitWorktreePath walks up from p to detect any linked git worktree
+// in a vendor-neutral way: a linked worktree root has a regular `.git` file
+// whose content begins with `gitdir:` and points into a `/worktrees/` metadata
+// directory. A primary repository checkout has a `.git` directory instead.
+func isLinkedGitWorktreePath(p string) bool {
+	dir := p
+	if info, err := fileutil.Stat(dir); err == nil && !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	for {
+		gitEntry := filepath.Join(dir, GitWorktreeMetadataEntry)
+		if info, err := fileutil.Stat(gitEntry); err == nil {
+			if info.IsDir() {
+				// Primary repository checkout (.git directory), not a linked worktree.
+				return false
+			}
+			return isLinkedWorktreeGitFile(gitEntry)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+}
+
+func isLinkedWorktreeGitFile(gitFilePath string) bool {
+	data, err := fileutil.ReadFile(gitFilePath)
+	if err != nil {
+		return false
+	}
+	line := strings.TrimSpace(string(data))
+	if len(line) < len(gitDirPointerPrefix) || !strings.EqualFold(line[:len(gitDirPointerPrefix)], gitDirPointerPrefix) {
+		return false
+	}
+	target := strings.TrimSpace(line[len(gitDirPointerPrefix):])
+	if target == "" {
+		return false
+	}
+	normalized := filepath.ToSlash(target)
+	return strings.Contains(normalized, gitWorktreesSegment)
 }
 
 // AgentWorktreeMainRepo returns the studio git checkout bound to this
