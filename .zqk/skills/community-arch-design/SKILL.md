@@ -16,6 +16,8 @@ Govern architectural evolution, maintain clean package boundaries, and prevent c
 2. **Quarantine Enforcement**:
    - AST compilers, macros, and spec-driven generators must reside exclusively in `internal/codegen`.
    - Runtime packages must never import quarantined internal packages.
-3. **Architectural Decision Records (ADRs)**:
+3. **Vendor-Neutral Core & Thin Adapter Boundary**:
+   - Core/generic kernel packages (`pkg/scheduler/`, `pkg/community/`, `pkg/primaryorch/primaryorch.go`, `pkg/workflow/`, `pkg/storage/`) MUST remain 100% vendor-neutral and MUST NOT hardcode AI host/vendor-specific logic, flags, or binary names (e.g., `claude`, `cursor`, `antigravity`).
+   - All vendor-specific interoperability (CLI flags, hook JSON schemas, wake transports, permission postures) MUST live in thin, registered adapter modules (e.g., `pkg/primaryorch/claude_code_adapter.go`, `pkg/agentonboard/prime.go`) that implement generic core interfaces/bindings.
+4. **Architectural Decision Records (ADRs)**:
    - Document significant architectural changes with permanent epistemic lineage.
-
