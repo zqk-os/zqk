@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	observerpkg "github.com/zqk-os/zqk/pkg/observer"
+	"github.com/zqk-os/zqk/pkg/search/interceptor"
 	"github.com/zqk-os/zqk/pkg/storage"
 	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 	"github.com/zqk-os/zqk/pkg/tpm"
@@ -33,29 +34,30 @@ const measureSubprocessTimeout = 120 * time.Second
 
 // whatsNextOut is the zqk_whats_next_v1 composite document.
 type whatsNextOut struct {
-	Schema                         string                    `json:"schema"`
-	PriorityPlan                   *whatsNextPriorityPlan    `json:"priority_plan"`
-	ActivePlans                    []whatsNextPriorityPlan   `json:"active_plans,omitempty"`
-	BacklogCountsByStatus          map[string]int            `json:"backlog_counts_by_status"`
-	ConvergenceSessionsActive      []whatsNextCVSRow         `json:"convergence_sessions_active"`
-	MeasureSessionID               *string                   `json:"measure_session_id"`
-	MeasureCompressed              map[string]any            `json:"measure_compressed,omitempty"`
-	MeasureSkipReason              string                    `json:"measure_skip_reason,omitempty"`
-	MeasureError                   string                    `json:"measure_error,omitempty"`
-	AgentInstruction               string                    `json:"agent_instruction,omitempty"`
-	PackagingCue                   string                    `json:"packaging_cue,omitempty"`
-	ObserverTips                   []string                  `json:"observer_tips,omitempty"`
-	Correspondence                 *whatsNextCorrespondence  `json:"correspondence,omitempty"`
-	KernelAmbience                 *whatsnext.KernelAmbience `json:"kernel_ambience,omitempty"`
-	FillItem                       *whatsnext.FillItem       `json:"fill_item,omitempty"`
-	GuidingStep                    *whatsNextGuidingStep     `json:"guiding_step,omitempty"`
-	StrategicReplenishmentCue      string                    `json:"strategic_replenishment_cue,omitempty"`
-	RunwayDepth                    int                       `json:"runway_depth,omitempty"`
-	MaterializedViewStale          bool                      `json:"materialized_view_stale,omitempty"`
-	MaterializedViewRecovering     bool                      `json:"materialized_view_recovering,omitempty"`
-	MaterializedViewDegradedReason string                    `json:"materialized_view_degraded_reason,omitempty"`
-	RemedyRecipes                  []string                  `json:"remedy_recipes,omitempty"`
-	RemedyReport                   *pkgsystem.RemedyReport   `json:"remedy_report,omitempty"`
+	Schema                         string                                `json:"schema"`
+	PriorityPlan                   *whatsNextPriorityPlan                `json:"priority_plan"`
+	ActivePlans                    []whatsNextPriorityPlan               `json:"active_plans,omitempty"`
+	BacklogCountsByStatus          map[string]int                        `json:"backlog_counts_by_status"`
+	ConvergenceSessionsActive      []whatsNextCVSRow                     `json:"convergence_sessions_active"`
+	MeasureSessionID               *string                               `json:"measure_session_id"`
+	MeasureCompressed              map[string]any                        `json:"measure_compressed,omitempty"`
+	MeasureSkipReason              string                                `json:"measure_skip_reason,omitempty"`
+	MeasureError                   string                                `json:"measure_error,omitempty"`
+	AgentInstruction               string                                `json:"agent_instruction,omitempty"`
+	PackagingCue                   string                                `json:"packaging_cue,omitempty"`
+	ObserverTips                   []string                              `json:"observer_tips,omitempty"`
+	Correspondence                 *whatsNextCorrespondence              `json:"correspondence,omitempty"`
+	KernelAmbience                 *whatsnext.KernelAmbience             `json:"kernel_ambience,omitempty"`
+	FillItem                       *whatsnext.FillItem                   `json:"fill_item,omitempty"`
+	GuidingStep                    *whatsNextGuidingStep                 `json:"guiding_step,omitempty"`
+	StrategicReplenishmentCue      string                                `json:"strategic_replenishment_cue,omitempty"`
+	RunwayDepth                    int                                   `json:"runway_depth,omitempty"`
+	MaterializedViewStale          bool                                  `json:"materialized_view_stale,omitempty"`
+	MaterializedViewRecovering     bool                                  `json:"materialized_view_recovering,omitempty"`
+	MaterializedViewDegradedReason string                                `json:"materialized_view_degraded_reason,omitempty"`
+	RemedyRecipes                  []string                              `json:"remedy_recipes,omitempty"`
+	RemedyReport                   *pkgsystem.RemedyReport               `json:"remedy_report,omitempty"`
+	SearchCompliance               *interceptor.ComplianceSteeringSignal `json:"search_compliance,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
@@ -342,6 +344,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 	}
 
 	out.ObserverTips = getObserverTips()
+	applySearchComplianceSignal(&out, projectRoot)
 
 	secCtx := pkgctx.GetSecurityContext(ctx)
 	personaIDs := resolveWhatsNextPersonaIDs(ctx, nil, projectRoot, personaFlag, agentIDFlag)
@@ -580,6 +583,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	}
 
 	out.ObserverTips = getObserverTips()
+	applySearchComplianceSignal(&out, projectRoot)
 
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
@@ -660,6 +664,20 @@ func initWhatsNextContext(proc *cli.Processor) (context.Context, storage.ObjectS
 
 func getObserverTips() []string {
 	return observerpkg.ReadCachedTips(zqkenv.ProjectRoot().Get())
+}
+
+func applySearchComplianceSignal(out *whatsNextOut, projectRoot string) {
+	if out == nil {
+		return
+	}
+	sig := whatsnext.EvaluateSearchCompliance(projectRoot)
+	if sig == nil {
+		return
+	}
+	out.SearchCompliance = sig
+	if sig.SteeringCue != "" {
+		out.ObserverTips = append(out.ObserverTips, sig.SteeringCue)
+	}
 }
 
 func resolvePriorityPlanForWhatsNext(ctx context.Context, sp workflowStorage, explicit string, personaIDs []string) (planID string, summ *whatsNextPriorityPlan, activePlans []whatsNextPriorityPlan) {
@@ -1053,6 +1071,10 @@ func enrichWhatsNextRemedies(cmd *cobra.Command, projectRoot string, out *whatsN
 }
 
 func writeWhatsNextTable(cmd *cobra.Command, out whatsNextOut) error {
+	return cli.WriteOutput(cmd, []byte(formatWhatsNextTable(out)))
+}
+
+func formatWhatsNextTable(out whatsNextOut) string {
 	var b strings.Builder
 	b.WriteString("Workflow whats-next (composite)\n")
 	b.WriteString("=================================\n")
@@ -1096,6 +1118,17 @@ func writeWhatsNextTable(cmd *cobra.Command, out whatsNextOut) error {
 		for _, tip := range out.ObserverTips {
 			b.WriteString(fmt.Sprintf("  * %s\n", tip))
 		}
+	}
+	if out.SearchCompliance != nil {
+		s := out.SearchCompliance.Summary
+		b.WriteString(fmt.Sprintf("\nSearch Compliance (%s): %.1f%% (%d/%d zgrep, %d raw, ~%d tokens saved)\n",
+			out.SearchCompliance.Window,
+			s.ComplianceRatioPct,
+			s.ZgrepCompliantCount,
+			s.TotalSearchInvocations,
+			s.RawSearchNonCompliantCount,
+			s.EstimatedTokensSaved,
+		))
 	}
 	if out.KernelAmbience != nil && out.KernelAmbience.StewardFocus != "" {
 		b.WriteString("\nKernel steward (ambience):\n  ")
@@ -1155,7 +1188,7 @@ func writeWhatsNextTable(cmd *cobra.Command, out whatsNextOut) error {
 			}
 		}
 	}
-	return cli.WriteOutput(cmd, []byte(b.String()))
+	return b.String()
 }
 
 func compileWhatsNextDrive(out *whatsNextOut, ctx context.Context, sp workflowStorage, personaFlag string, personaIDs []string) {

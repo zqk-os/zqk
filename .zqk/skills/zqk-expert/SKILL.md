@@ -6,10 +6,10 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: d620b65bf772d7f4f152e25084537fdc8b055af2ce3bb58dd1e0abe414b7fb7f
-seal_version: 1.1.0
+seal_hash: 3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2
+seal_version: 1.1.1
 seal_issuer: system:cli
-seal_date: 2026-12-04T10:53:00-08:00
+seal_date: 2026-12-04T13:00:00-08:00
 ---
 
 # ZQK Expert
@@ -75,7 +75,7 @@ For manual/scripted operations where `zqk do` is not used, wrap work in strict c
 - **Modern Ergonomic Primitives**: Always prefer the most capable, low-friction tooling:
   - `zqk do`: Autonomous execution loop.
   - `zqk workflow whats-next`: Next priority plan & convergence resolution.
-  - `zqk grep`: Fast trigram-indexed and Go AST code search.
+  - `zqk grep`: Fast trigram-indexed and polyglot AST code search (`--ast` across Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React; `--roi --since` compliance scorecard).
   - `zqk intake`: Direct semantic requirement intake.
 
 ## 4. Native-First / Anti-Reinvention Rule (Check `zqk --help` First)

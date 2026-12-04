@@ -3,6 +3,7 @@ package interceptor
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,4 +78,55 @@ func TestRecordAndSummarizeCompliance_Concurrent(t *testing.T) {
 	assert.Equal(t, 3, summary.RawSearchNonCompliantCount)
 	assert.InDelta(t, 50.0, summary.ComplianceRatioPct, 0.01)
 	assert.Equal(t, 36000, summary.EstimatedTokensSaved)
+}
+
+func TestEvaluateComplianceSteering(t *testing.T) {
+	t.Parallel()
+
+	// Empty project returns nil (zero noise).
+	emptyRoot := t.TempDir()
+	assert.Nil(t, EvaluateComplianceSteering(emptyRoot, 24*time.Hour, 80.0))
+	assert.Nil(t, EvaluateComplianceSteering("", 24*time.Hour, 80.0))
+
+	// Old non-compliant event outside rolling window is excluded.
+	windowRoot := t.TempDir()
+	oldTS := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	require.NoError(t, RecordComplianceEvent(windowRoot, ComplianceEvent{
+		Timestamp:   oldTS,
+		Kind:        ComplianceKindRawSearchIntercepted,
+		Tool:        "grep",
+		Compliant:   false,
+		CommandLine: `grep -rn "old" pkg/`,
+	}))
+	assert.Nil(t, EvaluateComplianceSteering(windowRoot, 24*time.Hour, 80.0))
+
+	// 100% compliant recent traffic produces signal with NonCompliant=false and no SteeringCue.
+	require.NoError(t, RecordComplianceEvent(windowRoot, ComplianceEvent{
+		Kind:                 ComplianceKindZgrep,
+		Tool:                 "zgrep",
+		Compliant:            true,
+		CommandLine:          `zgrep --ast "Foo" pkg/`,
+		EstimatedTokensSaved: 6000,
+	}))
+	sigOK := EvaluateComplianceSteering(windowRoot, 24*time.Hour, 80.0)
+	require.NotNil(t, sigOK)
+	assert.Equal(t, "24h", sigOK.Window)
+	assert.False(t, sigOK.NonCompliant)
+	assert.Empty(t, sigOK.SteeringCue)
+	assert.Equal(t, 1, sigOK.Summary.TotalSearchInvocations)
+	assert.InDelta(t, 100.0, sigOK.Summary.ComplianceRatioPct, 0.01)
+
+	// Adding raw non-compliant search drops ratio to 50% (<80%) and triggers SteeringCue.
+	require.NoError(t, RecordComplianceEvent(windowRoot, ComplianceEvent{
+		Kind:        ComplianceKindRawFindNudge,
+		Tool:        "find",
+		Compliant:   false,
+		CommandLine: `find pkg/ -name "*.go"`,
+	}))
+	sigLow := EvaluateComplianceSteering(windowRoot, 24*time.Hour, 80.0)
+	require.NotNil(t, sigLow)
+	assert.True(t, sigLow.NonCompliant)
+	assert.InDelta(t, 50.0, sigLow.Summary.ComplianceRatioPct, 0.01)
+	assert.Contains(t, sigLow.SteeringCue, "50.0%")
+	assert.Contains(t, sigLow.SteeringCue, "zqk grep --roi --since 24h")
 }
