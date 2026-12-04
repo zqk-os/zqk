@@ -200,9 +200,9 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 
 	resolvedHost := ResolvePromptHost(opts.Host, projectRoot)
 
-	// 4. Observer: tool access for mutating tasks in standard/broad scope; omitted for read-only or narrow scope.
+	// 4. Observer: tool access for mutating code tasks in standard/broad scope; omitted for read-only, TPM process-admin, or narrow scope to keep briefings lean.
 	var ambientSection string
-	if !opts.WorkClass.IsReadOnly() && scope != ContextScopeNarrow {
+	if !opts.WorkClass.IsReadOnly() && !opts.WorkClass.IsProcessAdmin() && scope != ContextScopeNarrow {
 		if opts.IncludeObserver && projectRoot != "" {
 			if resolvedHost == HostClaudeCode {
 				ambientSection = ObserverToolAccessSectionForHost(resolvedHost, projectRoot)
@@ -352,7 +352,7 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 	footerSb.WriteString("## Standing mandates\n")
 	footerSb.WriteString(paths.RewriteCanonicalCLIInvocations("Resolve referenced policy, skill, and object bodies with `zqk object get <ID>`. Do not copy them into the task object.\n"))
 	tddID, tddTitle := ResolvePolicyByIntent(ctx, sp, secCtx, "testing", "Test-Driven Development", "TDD")
-	if opts.IncludeTDD && !opts.WorkClass.IsReadOnly() {
+	if opts.IncludeTDD && !opts.WorkClass.IsReadOnly() && !opts.WorkClass.IsProcessAdmin() {
 		if tddID != "" {
 			footerSb.WriteString(fmt.Sprintf("- TDD: `%s` (%s)\n", tddID, tddTitle))
 		} else {
@@ -360,7 +360,9 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 		}
 	}
 	if resolvedHost == HostClaudeCode {
-		if opts.WorkClass.IsReadOnly() {
+		if opts.WorkClass.IsProcessAdmin() {
+			footerSb.WriteString("- Scoped Subagent Completion: Complete the assigned planning, grooming, or orchestration work via kernel CLI objects, verify object integrity, and return a concise summary to the parent/operator. Do not edit application source files directly; delegate code mutations to peer craftsmen.\n\n")
+		} else if opts.WorkClass.IsReadOnly() {
 			footerSb.WriteString("- Scoped Subagent Completion: Finish the assigned read-only verification, confirm your findings, and return a concise summary to the parent/operator. Do not modify files, kernel objects, or repository state.\n\n")
 		} else {
 			footerSb.WriteString("- Scoped Subagent Completion: Finish the assigned task, verify your changes, and return a concise summary to the parent/operator. Do not self-continue into unrelated tasks, merge pull requests, or push tags without explicit approval.\n\n")

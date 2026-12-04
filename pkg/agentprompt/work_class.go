@@ -17,10 +17,11 @@ import (
 type WorkClass string
 
 const (
-	emptyWorkClass              = ""
-	WorkClassCoding   WorkClass = "coding"
-	WorkClassDocsEval WorkClass = "docs_eval"
-	WorkClassReadOnly WorkClass = "read_only"
+	emptyWorkClass                  = ""
+	WorkClassCoding       WorkClass = "coding"
+	WorkClassDocsEval     WorkClass = "docs_eval"
+	WorkClassReadOnly     WorkClass = "read_only"
+	WorkClassProcessAdmin WorkClass = "process_admin"
 )
 
 // ParseWorkClass normalizes an explicit work_class value (e.g. from a BLI or ATK object).
@@ -33,6 +34,8 @@ func ParseWorkClass(raw string) WorkClass {
 		return WorkClassDocsEval
 	case "read_only", "read-only", "readonly", "audit", "qa", "qa_audit", "verification":
 		return WorkClassReadOnly
+	case "process_admin", "process-admin", "processadmin", "tpm", "planning", "orchestration":
+		return WorkClassProcessAdmin
 	default:
 		return emptyWorkClass
 	}
@@ -144,6 +147,13 @@ func (c WorkClass) IsReadOnly() bool {
 	return c == WorkClassReadOnly
 }
 
+// IsProcessAdmin reports whether class is TPM process-administration work
+// (planning, grooming, kernel object administration via CLI, and peer orchestration;
+// no direct application source code edits).
+func (c WorkClass) IsProcessAdmin() bool {
+	return c == WorkClassProcessAdmin
+}
+
 // IsCode reports whether class is source code engineering work.
 func (c WorkClass) IsCode() bool {
 	return c == WorkClassCoding
@@ -165,10 +175,10 @@ func (c WorkClass) PromptCapabilities() []string {
 
 // ClassifyPersonaWorkClass derives a WorkClass override from a persona reference
 // and optional loaded persona object. It returns an explicit WorkClass when
-// declared on personaObj["work_class"], WorkClassReadOnly for read-only personas
-// (e.g. QA auditor, reviewer, security linter, TPM, or personas declaring
-// read-only tools/capabilities), or empty WorkClass when the persona does not
-// constrain work class.
+// declared on personaObj["work_class"], WorkClassProcessAdmin for TPM / program
+// manager personas, WorkClassReadOnly for read-only personas (e.g. QA auditor,
+// reviewer, security linter, or personas declaring read-only tools/capabilities),
+// or empty WorkClass when the persona does not constrain work class.
 func ClassifyPersonaWorkClass(personaRef string, personaObj map[string]any) WorkClass {
 	if personaObj != nil {
 		if rawWC, ok := personaObj["work_class"].(string); ok {
@@ -177,24 +187,66 @@ func ClassifyPersonaWorkClass(personaRef string, personaObj map[string]any) Work
 			}
 		}
 	}
+	if IsPersonaProcessAdmin(personaRef, personaObj) {
+		return WorkClassProcessAdmin
+	}
 	if IsPersonaReadOnly(personaRef, personaObj) {
 		return WorkClassReadOnly
 	}
 	return emptyWorkClass
 }
 
+// IsPersonaProcessAdmin reports whether a persona reference or loaded persona object
+// represents a Technical Program Manager (TPM) operating at process-admin altitude
+// (POL-AGENT-TPM-PROCESS-ADMIN-001): authorized to mint, update, and promote kernel
+// planning objects via CLI and orchestrate peers, while prohibited from editing
+// application source code.
+func IsPersonaProcessAdmin(personaRef string, personaObj map[string]any) bool {
+	if strings.TrimSpace(personaRef) == "" && len(personaObj) == 0 {
+		return false
+	}
+	if personaObj != nil {
+		if rawWC, ok := personaObj["work_class"].(string); ok {
+			if parsed := ParseWorkClass(rawWC); parsed != "" {
+				return parsed.IsProcessAdmin()
+			}
+		}
+	}
+	candidates := []string{personaRef}
+	if personaObj != nil {
+		candidates = append(candidates,
+			objects.GetString(personaObj, objects.FieldKeyID),
+			objects.GetString(personaObj, objects.FieldKeyRole),
+			objects.GetString(personaObj, objects.FieldKeyTitle),
+		)
+	}
+	for _, cand := range candidates {
+		tokens := splitNormalizedTokens(cand)
+		for i, tok := range tokens {
+			if tok == "tpm" {
+				return true
+			}
+			if tok == "program" && i+1 < len(tokens) && tokens[i+1] == "manager" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // IsPersonaReadOnly reports whether a persona reference or loaded persona object
 // represents a read-only / non-mutating persona (such as QA auditor, reviewer,
-// security linter, TPM, or any persona declaring read-only work_class/tools/capabilities).
+// security linter, or any persona declaring read-only work_class/tools/capabilities).
 //
 // Resolution order:
 //  1. Explicit personaObj fields: `work_class`, `read_only`, `tools`,
 //     `disallowedTools`/`disallowed_tools`, and `capabilities`.
 //  2. Role / ID / Title / personaRef token classification: explicit coding/mutating
 //     role tokens (engineer, craftsman, developer, implementer, coder, builder)
-//     return false; read-only role tokens (qa, auditor, audit, reviewer, linter,
-//     tpm, inspector, verifier, observer, explore, explorer, compressor, readonly,
-//     "read only", "program manager") return true.
+//     and process-admin role tokens (tpm, "program manager") return false;
+//     read-only role tokens (qa, auditor, audit, reviewer, linter, inspector,
+//     verifier, observer, explore, explorer, compressor, readonly, "read only")
+//     return true.
 func IsPersonaReadOnly(personaRef string, personaObj map[string]any) bool {
 	if strings.TrimSpace(personaRef) == "" && len(personaObj) == 0 {
 		return false
@@ -228,6 +280,10 @@ func IsPersonaReadOnly(personaRef string, personaObj map[string]any) bool {
 		}
 	}
 
+	if IsPersonaProcessAdmin(personaRef, personaObj) {
+		return false
+	}
+
 	candidates := []string{personaRef}
 	if personaObj != nil {
 		candidates = append(candidates,
@@ -255,16 +311,12 @@ func IsPersonaReadOnly(personaRef string, personaObj map[string]any) bool {
 	for _, tokens := range tokenGroups {
 		for i, tok := range tokens {
 			switch tok {
-			case "qa", "auditor", "audit", "reviewer", "linter", "tpm",
+			case "qa", "auditor", "audit", "reviewer", "linter",
 				"inspector", "verifier", "observer", "explore", "explorer",
 				"compressor", "readonly":
 				return true
 			case "read":
 				if i+1 < len(tokens) && tokens[i+1] == "only" {
-					return true
-				}
-			case "program":
-				if i+1 < len(tokens) && tokens[i+1] == "manager" {
 					return true
 				}
 			}

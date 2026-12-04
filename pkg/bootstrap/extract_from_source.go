@@ -109,8 +109,8 @@ func extractFilesFromSource(projectRoot string, logger logging.Logger, force boo
 		}
 	}
 
-	// Default personas + agent_skills for SeedDefaultAgentSeatingPack (feed/chat out of the gate)
-	for _, rel := range []string{"scripts/default_personas", "scripts/default_agent_skills"} {
+	// Default personas + agent_skills + prompt_templates for init seeding (feed/chat/CAP out of the gate)
+	for _, rel := range []string{"scripts/default_personas", "scripts/default_agent_skills", "scripts/default_prompt_templates"} {
 		src := filepath.Join(sourceRoot, filepath.FromSlash(rel))
 		dst := filepath.Join(projectRoot, filepath.FromSlash(rel))
 		if info, err := fileutil.Stat(src); err == nil && info.IsDir() {

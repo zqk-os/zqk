@@ -1,0 +1,24 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-WORKFLOW-002
+title: Priority Plan to Pull Request Packaging (PRI ≈ PR)
+status: active
+category: workflow
+policy_type: requirement
+body: |
+  Each `priority_plan` represents one cohesive, reviewable delivery cycle packaged into a
+  single Pull Request (or Merge Request) targeting `main`.
+
+  **Requirements**
+  - Scope-lock the `priority_plan` upon entering `in_progress` (2–5 atomic BLIs).
+  - When all child backlog items are complete and verified with fresh test/vet evidence,
+    package the plan branch into one cohesive PR referencing the `priority_plan` and closed issues.
+  - Do not bundle unrelated scope into an in-flight plan branch; mint a new `priority_plan`
+    or `backlog_item` for newly discovered work.
+  - After merge, fast-forward local `main` from `origin/main` and transition cleanly to the
+    next groomed plan on the 3-plan runway (`POL-AGENT-THREE-PLAN-RUNWAY-001`).
+effective_date: "2026-12-03"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

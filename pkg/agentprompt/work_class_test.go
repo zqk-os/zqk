@@ -164,13 +164,11 @@ func TestIsPersonaReadOnlyAndClassifyPersonaWorkClass(t *testing.T) {
 		"PER-COMMUNITY-QA-AUDITOR",
 		"PER-SYSTEM-CODE-REVIEWER",
 		"PER-SYSTEM-SECURITY-LINTER",
-		"PER-COMMUNITY-TPM",
 		"PER-SYSTEM-CONTEXT-COMPRESSOR",
 		"qa",
 		"auditor",
 		"reviewer",
 		"linter",
-		"tpm",
 		"inspector",
 		"verifier",
 		"observer",
@@ -182,6 +180,24 @@ func TestIsPersonaReadOnlyAndClassifyPersonaWorkClass(t *testing.T) {
 		}
 		if got := ClassifyPersonaWorkClass(ref, nil); got != WorkClassReadOnly {
 			t.Errorf("ClassifyPersonaWorkClass(%q, nil) = %q, want %q", ref, got, WorkClassReadOnly)
+		}
+	}
+
+	processAdminRefs := []string{
+		"PER-COMMUNITY-TPM",
+		"zqk-tpm",
+		"tpm",
+		"technical_program_manager",
+	}
+	for _, ref := range processAdminRefs {
+		if !IsPersonaProcessAdmin(ref, nil) {
+			t.Errorf("IsPersonaProcessAdmin(%q, nil) = false, want true", ref)
+		}
+		if IsPersonaReadOnly(ref, nil) {
+			t.Errorf("IsPersonaReadOnly(%q, nil) = true, want false (TPM is process_admin, not read_only)", ref)
+		}
+		if got := ClassifyPersonaWorkClass(ref, nil); got != WorkClassProcessAdmin {
+			t.Errorf("ClassifyPersonaWorkClass(%q, nil) = %q, want %q", ref, got, WorkClassProcessAdmin)
 		}
 	}
 
@@ -286,8 +302,8 @@ func TestIsPersonaReadOnlyAndClassifyPersonaWorkClass(t *testing.T) {
 			name:      "opaque ref with technical_program_manager role",
 			ref:       "PER-CUSTOM-009",
 			obj:       map[string]any{objects.FieldKeyRole: "technical_program_manager"},
-			wantRO:    true,
-			wantClass: WorkClassReadOnly,
+			wantRO:    false,
+			wantClass: WorkClassProcessAdmin,
 		},
 		{
 			name:      "opaque ref with qa_auditor role",

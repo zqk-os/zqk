@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-REVIEW
+title: CAP Stage 5 - Review Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_review (Stage 5 of 8)
+  OBJECTIVE: Execute zero-trust verification across all plan deliverables and package one cohesive Pull Request per `priority_plan` (`POL-WORKFLOW-002`).
+
+  ENTRY CONDITION:
+  - Peer implementation BLIs for the lead `priority_plan` are submitted for verification.
+
+  MANDATORY ACTIONS:
+  1. Run deterministic verification gates (`go test -race`, `zqk-vet ./...`, `zqk system check`, `zqk test run`) and confirm zero blockers or regressions.
+  2. Audit every claimed `criteria` and `backlog_item` against fresh passing command output (zero-trust completions).
+  3. Package the completed `priority_plan` branch into a single cohesive PR referencing the plan and closed issues (`POL-WORKFLOW-002`, `POL-CODE-BRANCH-001`).
+
+  REQUIRED EXIT ARTIFACTS:
+  - Passing verification logs, verified `test_case` / `criteria` status transitions, and PR URL/number.
+  - Do not advance to `cap_stage_metrics` without zero-trust verification evidence.

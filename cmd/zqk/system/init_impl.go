@@ -219,6 +219,13 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 			String(initLogFieldNote, "Run again after fixing storage, or create personas/skills from scripts/default_personas and scripts/default_agent_skills").
 			Log()
 	}
+	// Community default CAP stage prompt templates (PROMPT-CAP-STAGE-*).
+	if _, err := SeedDefaultPromptTemplatesPack(projectRoot, logger); err != nil {
+		logging.Fluent(logger).Warn("Failed to seed default prompt templates pack").
+			WithError(err).
+			String(initLogFieldNote, "Run again after fixing storage, or create prompt templates from scripts/default_prompt_templates").
+			Log()
+	}
 
 	// Seed kernel declarative answer file if provided (--answer-file)
 	if answerFilePath != emptyValue {

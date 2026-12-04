@@ -396,7 +396,6 @@ func TestPrepareContextCmd_ReadOnlyPersonaDerivesReadOnlyWorkClass(t *testing.T)
 		"PER-COMMUNITY-QA-AUDITOR",
 		"PER-SYSTEM-CODE-REVIEWER",
 		"PER-SYSTEM-SECURITY-LINTER",
-		"PER-COMMUNITY-TPM",
 		"PER-CUSTOM-VERIFY-1407",
 	}
 	for _, personaRef := range readOnlyPersonas {
@@ -419,6 +418,32 @@ func TestPrepareContextCmd_ReadOnlyPersonaDerivesReadOnlyWorkClass(t *testing.T)
 		assert.NotContains(t, prompt, "Mutation Evidence Required", "persona=%s", personaRef)
 		assert.NotContains(t, prompt, "Code Implementation & Mutation", "persona=%s", personaRef)
 		assert.NotContains(t, prompt, "Apply necessary edits", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "- TDD:", "persona=%s", personaRef)
+	}
+
+	// 1b. TPM persona must resolve to WorkClassProcessAdmin with Process-Admin Mandate
+	// rather than contradictory Read-Only Verification Mode (#1445).
+	for _, personaRef := range []string{"PER-COMMUNITY-TPM", "zqk-tpm"} {
+		out, err := executeAgentCommand(t, tempDir, provider, "prepare-context",
+			"BLI-TEST-RO-1407",
+			"--host", "claude_code",
+			"--persona-ref", personaRef,
+			"--tdd",
+			"--format", "json",
+		)
+		require.NoError(t, err, "persona=%s", personaRef)
+
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &payload), "persona=%s", personaRef)
+		assert.Equal(t, "process_admin", payload["work_class"], "persona=%s", personaRef)
+
+		prompt, _ := payload["prompt"].(string)
+		assert.Contains(t, prompt, "## Process-Admin Mandate (TPM Altitude)", "persona=%s", personaRef)
+		assert.Contains(t, prompt, "POL-AGENT-TPM-PROCESS-ADMIN-001", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "## Read-Only Verification Mode", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "do not modify files, kernel objects, or repository state", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "Do not modify files, kernel objects, or repository state", "persona=%s", personaRef)
+		assert.NotContains(t, prompt, "Mutation Evidence Required", "persona=%s", personaRef)
 		assert.NotContains(t, prompt, "- TDD:", "persona=%s", personaRef)
 	}
 

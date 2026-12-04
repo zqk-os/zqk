@@ -49,6 +49,18 @@ func TestExplainCmd_Execution(t *testing.T) {
 	if !strings.Contains(listBuf.String(), "BLI") || !strings.Contains(listBuf.String(), "PRI") {
 		t.Fatalf("expected list output to contain BLI and PRI, got: %s", listBuf.String())
 	}
+
+	// Verify CAP_LOOP_CONTRACT is registered and explainable (#1445)
+	cmdCap := NewExplainCmd()
+	var capBuf bytes.Buffer
+	capCtx := pkgctx.WithCommandOutputWriter(context.Background(), &capBuf)
+	cmdCap.SetArgs([]string{"CAP_LOOP_CONTRACT"})
+	if err := cmdCap.ExecuteContext(capCtx); err != nil {
+		t.Fatalf("unexpected error executing explain CAP_LOOP_CONTRACT: %v", err)
+	}
+	assert.Contains(t, capBuf.String(), "Continuous Autonomous Protocol Loop Contract")
+	assert.Contains(t, capBuf.String(), "POL-AGENT-THREE-PLAN-RUNWAY-001")
+	assert.Contains(t, capBuf.String(), "docs/architecture/CAP_LOOP_CONTRACT.md")
 }
 
 // TestExplainCmd_DynamicGlossaryTermDiscovery proves that any glossary_term created in the kernel

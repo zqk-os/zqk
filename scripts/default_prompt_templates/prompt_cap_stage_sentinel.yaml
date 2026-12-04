@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-SENTINEL
+title: CAP Stage 8 - Sentinel Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_sentinel (Stage 8 of 8)
+  OBJECTIVE: Verify end-of-lap kernel integrity, daemon/lock hygiene, and draft-plane cleanliness before rolling into the next CAP lap.
+
+  ENTRY CONDITION:
+  - Self-improvement audit is complete and the lap is ready for final integrity verification.
+
+  MANDATORY ACTIONS:
+  1. Run `zqk system check` and confirm zero blocking schema, lifecycle, or referential integrity violations.
+  2. Audit stale daemon locks, orphan draft-plane objects, and unacknowledged feed items (`zqk feed list`).
+  3. Confirm `main` is fast-forwarded to `origin/main` after merges and prepare a clean handoff to `cap_stage_planning`.
+
+  REQUIRED EXIT ARTIFACTS:
+  - Clean `zqk system check` verification and reconciled draft/feed state.
+  - Advance back to `cap_stage_planning` only after sentinel checks pass fail-closed.

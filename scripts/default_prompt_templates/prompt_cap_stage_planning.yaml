@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-PLANNING
+title: CAP Stage 1 - Planning Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_planning (Stage 1 of 8)
+  OBJECTIVE: Align strategic intent, milestones, and the 3-plan execution runway (`POL-AGENT-THREE-PLAN-RUNWAY-001`).
+
+  ENTRY CONDITION:
+  - Starting a new CAP lap or unlocked execution runway depth < 3 priority plans.
+
+  MANDATORY ACTIONS:
+  1. Orient with `zqk workflow whats-next` and inspect active `goal`, `milestone`, and `priority_plan` objects.
+  2. Verify runway depth >= 3 plans (1 active lead plan + 2 upcoming groomed/shaped columns).
+  3. When runway depth <= 1, synthesize and stage the next `priority_plan` via `zqk new plan` before the lead plan closes (`POL-AGENT-TPM-GROOM-AHEAD-001`).
+
+  REQUIRED EXIT ARTIFACTS:
+  - Verified runway depth >= 3 (or newly minted/prioritized `priority_plan` IDs linked to active `milestone`/`goal` objects).
+  - Do not advance to `cap_stage_design` without persisted plan alignment.

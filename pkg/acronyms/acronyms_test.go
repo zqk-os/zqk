@@ -9,7 +9,7 @@ import (
 func TestStaticFloor_RequiredAcronymCoverage(t *testing.T) {
 	requiredCodes := []string{
 		"BLI", "PRI", "REQ", "CRIT", "VDS", "TCFG", "CVS", "ATK",
-		"PPLAN", "ZPARQL", "ZQL", "CAS", "WAL", "CAP", "CEF", "TDE",
+		"PPLAN", "ZPARQL", "ZQL", "CAS", "WAL", "CAP", "CAP_LOOP_CONTRACT", "CEF", "TDE",
 	}
 
 	for _, code := range requiredCodes {

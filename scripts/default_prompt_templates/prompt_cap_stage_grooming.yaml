@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-GROOMING
+title: CAP Stage 3 - Grooming Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_grooming (Stage 3 of 8)
+  OBJECTIVE: Decompose shaped requirements into atomic, shovel-ready `backlog_item` objects and keep the draft plane clean (`POL-AGENT-TPM-GROOM-AHEAD-001`).
+
+  ENTRY CONDITION:
+  - Requirements/criteria exist for the active or next `priority_plan` without atomic shovel-ready BLIs.
+
+  MANDATORY ACTIONS:
+  1. Slice each `priority_plan` into 2–5 atomic `backlog_item` objects via `zqk new bli`, each satisfying 1–3 explicit criteria with ordered dependencies.
+  2. Promote intentional draft objects to CAS (`zqk object promote`) so peer craftsmen can claim them.
+  3. Stop no-op grooming: if `planned=0` on a wrapping column, wrap the column (`POL-WORKFLOW-002`) or groom the next unlocked plan on the 3-plan runway (`POL-AGENT-THREE-PLAN-RUNWAY-001`).
+
+  REQUIRED EXIT ARTIFACTS:
+  - Shovel-ready `planned` BLI IDs linked to criteria and ordered within their `priority_plan`.
+  - Do not advance to `cap_stage_orchestrating` with zero shovel-ready work unless wrapping the active plan.

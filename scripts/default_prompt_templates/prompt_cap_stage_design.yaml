@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-DESIGN
+title: CAP Stage 2 - Design Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_design (Stage 2 of 8)
+  OBJECTIVE: Author verifiable architectural contracts, requirements, Three-Fold Proof criteria, and test case bindings before implementation begins.
+
+  ENTRY CONDITION:
+  - Active or upcoming `priority_plan` contains unshaped features or unresolved architectural decisions.
+
+  MANDATORY ACTIONS:
+  1. Author canonical architecture or specification documents under `docs/architecture/` or `docs/specs/` and register them via `zqk new decision --cas` and `zqk docman register`.
+  2. Mint timeless `requirement` objects (`zqk new req`) linked to parent `goal` objects (never declare `priority_plan_ref` on `requirement`).
+  3. Attach >= 3 `criteria` per requirement satisfying the Three-Fold Proof (Static Floor Invariant, Operational Dynamic Proof, Negative Adversarial Boundary) and bind a 1:1 `test_case`.
+
+  REQUIRED EXIT ARTIFACTS:
+  - Registered `decision` / `requirement` / `criteria` / `test_case` IDs verified in the kernel graph.
+  - Do not advance to `cap_stage_grooming` without verifiable specification contracts.

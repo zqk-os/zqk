@@ -56,6 +56,11 @@ func seatWorkerPromptTruncationFooter(label string, class agentprompt.WorkClass)
 				"then use %swrite_file to save outputs.",
 			p, p, p,
 		)
+	} else if class.IsProcessAdmin() {
+		next = fmt.Sprintf(
+			"Use the %s CLI to inspect, mint, update, or promote planning objects and coordinate peers without editing application source files.",
+			brand.ExecutableName(),
+		)
 	} else if class.IsReadOnly() {
 		next = fmt.Sprintf(
 			"Use %sread_file or %sread_code to inspect paths named in the task and report read-only findings without modifying files.",
@@ -247,8 +252,8 @@ func AssemblePreparedContext(
 	if in.ProjectRoot != "" && workClass.IsDocsEval() {
 		out.ExecRoot = in.ProjectRoot
 	}
-	if workClass.IsDocsEval() || workClass.IsReadOnly() {
-		// CEF / docs-eval / read-only audits: TDD + Go AST observer hits are counter-productive.
+	if workClass.IsDocsEval() || workClass.IsReadOnly() || workClass.IsProcessAdmin() {
+		// CEF / docs-eval / read-only audits / TPM process-admin: TDD + Go AST observer hits are counter-productive.
 		includeTDD = false
 		includeObserver = false
 	}
@@ -330,11 +335,14 @@ func AssemblePreparedContext(
 }
 
 func resolvePreparedWorkClass(in PreparedContextInput, persona string, personaObj map[string]any, task map[string]any, title, taskDesc, callerDesc string) agentprompt.WorkClass {
-	if agentprompt.IsSubagentReadOnly(in.ProjectRoot, in.SubagentType) {
-		return agentprompt.WorkClassReadOnly
-	}
 	if in.WorkClass != "" {
 		return in.WorkClass
+	}
+	if agentprompt.IsPersonaProcessAdmin(persona, personaObj) || agentprompt.IsPersonaProcessAdmin(in.SubagentType, nil) {
+		return agentprompt.WorkClassProcessAdmin
+	}
+	if agentprompt.IsSubagentReadOnly(in.ProjectRoot, in.SubagentType) {
+		return agentprompt.WorkClassReadOnly
 	}
 	if personaWC := agentprompt.ClassifyPersonaWorkClass(persona, personaObj); personaWC != "" {
 		return personaWC

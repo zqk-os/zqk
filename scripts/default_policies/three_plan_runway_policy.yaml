@@ -1,0 +1,28 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-AGENT-THREE-PLAN-RUNWAY-001
+title: Three-Plan Execution Runway Discipline
+status: active
+category: agent_guidance
+policy_type: requirement
+body: |
+  The Technical Program Manager (TPM) and planning loop must maintain a rolling 3-plan
+  execution runway so peer craftsmen never stall waiting for groomed work:
+
+  1. **Active Lead Plan (`in_progress`)**: Scope-locked once execution starts to guarantee
+     crisp completion and a single cohesive pull request (`POL-WORKFLOW-002`).
+  2. **Next Column (Shovel-Ready `planned`)**: Fully decomposed with requirements,
+     Three-Fold Proof criteria, test cases, and 2–5 atomic backlog items ready for immediate pickup.
+  3. **Horizon Column (Shaped `planned`/`draft`)**: Strategic milestones, requirements, and
+     architectural decisions staged ahead of grooming.
+
+  **Requirements**
+  - Monitor runway depth on every planning and grooming lap (`zqk workflow whats-next`).
+  - Whenever unlocked runway depth drops to <= 1 plan, synthesize and stage the next
+    `priority_plan` before the active lead plan completes (`POL-AGENT-TPM-GROOM-AHEAD-001`).
+  - See `docs/architecture/CAP_LOOP_CONTRACT.md` (`zqk explain CAP_LOOP_CONTRACT`).
+effective_date: "2026-12-03"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

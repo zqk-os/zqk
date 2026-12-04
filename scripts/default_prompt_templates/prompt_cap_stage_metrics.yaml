@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-METRICS
+title: CAP Stage 6 - Metrics Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_metrics (Stage 6 of 8)
+  OBJECTIVE: Capture quantitative delivery telemetry, runway health, and technical debt trends against the active convergence session (`CVS`).
+
+  ENTRY CONDITION:
+  - Review or PR milestone transition has completed.
+
+  MANDATORY ACTIONS:
+  1. Inspect completed vs. open `backlog_item` throughput, test pass/flake rates, and current 3-plan runway depth.
+  2. Audit open `technical_debt` (`zqk object list technical_debt`) and blocker counts.
+  3. Persist metrics and summary evidence onto the active convergence session (`CVS`) or metric objects via `zqk` CLI.
+
+  REQUIRED EXIT ARTIFACTS:
+  - Recorded delivery/health metrics snapshot linked to the active `CVS` / `priority_plan`.
+  - Do not advance to `cap_stage_self_improvement` without recorded lap telemetry.
