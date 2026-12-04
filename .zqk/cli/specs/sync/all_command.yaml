@@ -1,0 +1,27 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "all"
+short: "Synchronize built-in specs and git hooks in one idempotent pass"
+description: |
+  Run both built-in spec synchronization and git hook synchronization in a
+  single idempotent upgrade command, emitting a unified summary.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Report outdated specs and git hooks without modifying disk"
+
+help:
+  examples:
+    - comment: "Synchronize built-in specs and git hooks after upgrading"
+      command: "%s sync all"
+    - comment: "Check specs and git hooks without modifying disk"
+      command: "%s sync all --dry-run"
+
+run_e: "runSyncAll"
+common_flags: false

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	syncpkg "github.com/zqk-os/zqk/pkg/adapters/sync"
@@ -14,9 +15,12 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
 
-// NewSyncCmd creates the root 'zqk sync' command for external issue synchronization.
+// NewSyncCmd creates the root 'zqk sync' command for unified workspace & external tracker synchronization.
 func NewSyncCmd() *cobra.Command {
 	cmd := bldr.NewSyncCommandBuilder()
+	cmd.AddCommand(newSyncAllCmd())
+	cmd.AddCommand(newSyncSpecsCmd())
+	cmd.AddCommand(newSyncHooksCmd())
 	cmd.AddCommand(newGitHubSyncCmd())
 	cmd.AddCommand(newLinearSyncCmd())
 	cmd.AddCommand(newSyncStatusCmd())
@@ -100,6 +104,12 @@ func newSyncStatusCmd() *cobra.Command {
 				ghCount++
 			} else if strings.EqualFold(string(it.ExternalSource), string(syncpkg.SourceLinear)) || strings.HasPrefix(it.ID, PrefixBliLinear) {
 				linearCount++
+			}
+		}
+
+		if projectRoot, rootErr := resolveSyncProjectRoot(cmd); rootErr == nil {
+			if _, snapErr := WriteAmbientIssuesSnapshot(projectRoot, BuildAmbientIssuesSnapshot(items, time.Now().UTC())); snapErr != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: failed to update ambient issues snapshot: %v\n", snapErr)
 			}
 		}
 

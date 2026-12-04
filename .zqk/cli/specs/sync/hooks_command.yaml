@@ -1,0 +1,61 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "hooks"
+short: "Sync git hook templates to a git hooks directory"
+description: |
+  Synchronize git hook templates to a target git hooks directory.
+
+  Installs missing hooks, refreshes hooks whose content drifted from the
+  template, and repairs hooks that lost their executable bit.
+
+  Use --disable to turn a hook off and --enable to turn it back on.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Report only, exit with error if out of sync"
+  - name: "source"
+    type: "string"
+    default: "tools/git-hooks"
+    description: "Source directory containing git hook templates"
+  - name: "target"
+    type: "string"
+    default: ".git/hooks"
+    description: "Target directory to install git hooks"
+  - name: "list"
+    type: "bool"
+    default: false
+    description: "List installed hooks with their enabled or disabled state"
+  - name: "disable"
+    type: "string"
+    default: ""
+    description: "Turn off a hook by name (e.g. pre-commit)"
+  - name: "enable"
+    type: "string"
+    default: ""
+    description: "Turn a previously disabled hook back on"
+  - name: "from-builtin"
+    type: "bool"
+    default: false
+    description: "Refresh managed hook templates from the built-in zqk templates before syncing"
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Overwrite custom or hand-edited hook templates with the built-in zqk templates"
+
+help:
+  examples:
+    - comment: "Sync git hooks from tools/git-hooks to .git/hooks"
+      command: "%s sync hooks"
+    - comment: "Run dry-run report without making modifications"
+      command: "%s sync hooks --dry-run"
+    - comment: "Show which hooks are installed and whether they are enabled"
+      command: "%s sync hooks --list"
+
+run_e: "runSyncHooks"
+common_flags: false

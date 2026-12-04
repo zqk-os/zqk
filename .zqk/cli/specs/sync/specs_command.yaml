@@ -1,0 +1,31 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "specs"
+short: "Sync built-in kernel and CLI specs from this binary"
+description: |
+  Synchronize project-local built-in specs (.zqk/specs and .zqk/cli/specs) from
+  the bootstrap archive embedded in this binary.
+
+  Use this command after upgrading the zqk binary to refresh stale object
+  schemas, lifecycles, traits, spec_index.json, and CLI command specs without
+  re-initializing the project or touching user process data.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Report outdated or missing built-in specs without modifying disk"
+
+help:
+  examples:
+    - comment: "Refresh stale built-in specs from this binary"
+      command: "%s sync specs"
+    - comment: "Check for outdated built-in specs without modifying disk"
+      command: "%s sync specs --dry-run"
+
+run_e: "runSyncSpecs"
+common_flags: false

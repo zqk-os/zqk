@@ -1,12 +1,19 @@
 package sync
 
 const (
-	FlagRepo      = "repo"
-	FlagDryRun    = "dry-run"
-	FlagDirection = "direction"
-	FlagToken     = "token"
-	FlagTeam      = "team"
-	FlagAPIKey    = "api-key"
+	FlagRepo        = "repo"
+	FlagDryRun      = "dry-run"
+	FlagDirection   = "direction"
+	FlagToken       = "token"
+	FlagTeam        = "team"
+	FlagAPIKey      = "api-key"
+	FlagSource      = "source"
+	FlagTarget      = "target"
+	FlagList        = "list"
+	FlagDisable     = "disable"
+	FlagEnable      = "enable"
+	FlagFromBuiltin = "from-builtin"
+	FlagForce       = "force"
 
 	EnvGitHubToken  = "GITHUB_TOKEN"   //nolint:gosec // Environment variable name, not credential
 	EnvLinearAPIKey = "LINEAR_API_KEY" //nolint:gosec // Environment variable name, not credential
