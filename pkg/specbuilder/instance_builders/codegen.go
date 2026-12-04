@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/format"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -237,8 +238,7 @@ func buildFieldOrder(spec *objects.Spec) []string {
 	fields := specFieldMap(spec)
 
 	// Start with system fields (constant order)
-	order := make([]string, 0, len(systemFieldOrder())+len(fields))
-	order = append(order, systemFieldOrder()...)
+	order := slices.Clone(systemFieldOrder())
 
 	// Add spec-defined fields in sorted order
 	fieldNames := make([]string, 0, len(fields))

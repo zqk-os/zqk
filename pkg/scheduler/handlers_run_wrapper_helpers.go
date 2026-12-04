@@ -121,7 +121,7 @@ func ensureEnvHasSchedulerTools(env []string) []string {
 		}
 	}
 	newPath := strings.Join(append(additions, pathParts...), string(fileutil.PathListSeparator))
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env))
 	replaced := false
 	for _, e := range env {
 		if strings.HasPrefix(e, prefix) {

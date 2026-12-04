@@ -38,7 +38,7 @@ var schedulerBucketKnownDirs map[string]struct{}
 
 func schedulerBucketKnownDirsMemo() map[string]struct{} {
 	schedulerBucketKnownDirsOnce.Do(func() {
-		m := make(map[string]struct{}, len(schedulerBucketRules)+1)
+		m := make(map[string]struct{}, len(schedulerBucketRules))
 		for _, r := range schedulerBucketRules {
 			m[r.Name] = struct{}{}
 		}

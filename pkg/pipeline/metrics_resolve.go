@@ -101,8 +101,5 @@ func prependMetricsResolveStage(stages []namedStage, pipelineKind string, cfg *M
 		name: StageMetricsResolve,
 		fn:   metricsResolvePreflight(pipelineKind, cfg),
 	}
-	out := make([]namedStage, 0, len(stages)+1)
-	out = append(out, pre)
-	out = append(out, stages...)
-	return out
+	return append([]namedStage{pre}, stages...)
 }

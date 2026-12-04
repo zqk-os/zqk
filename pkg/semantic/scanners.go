@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
@@ -113,9 +114,7 @@ func (s *SchemaScanner) Scan(projectRoot string) ([]Indicator, error) {
 
 	if len(jsonSchemaFiles) > 0 || len(xsdFiles) > 0 {
 		indicator.Found = true
-		allFiles := make([]string, 0, len(jsonSchemaFiles)+len(xsdFiles))
-		allFiles = append(allFiles, jsonSchemaFiles...)
-		allFiles = append(allFiles, xsdFiles...)
+		allFiles := slices.Concat(jsonSchemaFiles, xsdFiles)
 		indicator.Examples = allFiles[:minInt(3, len(allFiles))]
 		indicator.Sophistication = "intermediate"
 	}

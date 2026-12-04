@@ -87,8 +87,7 @@ func (r *ModelRouter) RouteModel(ctx context.Context, req *ModelRequest) (*Model
 	}
 
 	// Construct gradient execution plan: primary tier followed by fallback tiers.
-	gradient := make([]ModelTier, 0, len(req.FallbackChain)+1)
-	gradient = append(gradient, primaryTier)
+	gradient := []ModelTier{primaryTier}
 	seen := map[ModelTier]bool{primaryTier: true}
 
 	for _, tier := range req.FallbackChain {

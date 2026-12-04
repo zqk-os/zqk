@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"time"
 
@@ -289,13 +290,11 @@ func (h *ConvergenceSessionTickHandler) maybeRunOrchestrateRollupAfterTick(ctx c
 }
 
 func mergeStringAnyMaps(a, b map[string]any) map[string]any {
-	out := make(map[string]any, len(a)+len(b))
-	for k, v := range a {
-		out[k] = v
+	out := maps.Clone(a)
+	if out == nil {
+		out = make(map[string]any, len(b))
 	}
-	for k, v := range b {
-		out[k] = v
-	}
+	maps.Copy(out, b)
 	return out
 }
 

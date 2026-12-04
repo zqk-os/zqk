@@ -56,8 +56,8 @@ func mergeKindProjectionKeys(kind string) (keys []string, cacheable bool) {
 	if len(base) == 0 && len(extra) == 0 {
 		return nil, cacheable
 	}
-	seen := make(map[string]struct{}, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]struct{}, len(base))
+	out := make([]string, 0, len(base))
 	appendUnique := func(k string) {
 		if k == "" {
 			return

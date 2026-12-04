@@ -387,8 +387,9 @@ func (h *CapOrchestratorHandler) prepareCmd(cmd *exec.Cmd) *exec.Cmd {
 	graphKey := zqkenv.RawGraphEnabled()
 	adminGraphKey := zqkenv.AdminGraphEnabled()
 	apiKey := zqkenv.APIKey().Name()
-	env := make([]string, 0, len(os.Environ())+3)
-	for _, e := range os.Environ() {
+	environ := os.Environ()
+	env := make([]string, 0, len(environ))
+	for _, e := range environ {
 		if strings.HasPrefix(e, graphKey.Name()+"=") || strings.HasPrefix(e, adminGraphKey.Name()+"=") ||
 			strings.HasPrefix(e, apiKey+"=") ||
 			zqkenv.HasDefaultAssignment(e, "GRAPH_ENABLED") || zqkenv.HasDefaultAssignment(e, "ADMIN_GRAPH_ENABLED") {

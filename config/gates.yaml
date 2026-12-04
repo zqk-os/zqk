@@ -58,24 +58,7 @@ hygiene:
     - "pkg/goroutinelabels/*"
     - "*/testdata/*"
   # Legacy baseline exemptions for hygiene/alloc_size_overflow; burn down over time, never add new entries.
-  alloc_size_overflow_exemptions:
-    - "pkg/objects/pack_kinds.go"
-    - "pkg/objects/projection_kind_extension.go"
-    - "pkg/objects/spec_loader.go"
-    - "pkg/pipeline/metrics_resolve.go"
-    - "pkg/router/model_router.go"
-    - "pkg/scheduler/convergence_suggested_fields.go"
-    - "pkg/scheduler/convergence_terminal_tick.go"
-    - "pkg/scheduler/handlers_cap_dispatch.go"
-    - "pkg/scheduler/handlers_cap_orchestrator.go"
-    - "pkg/scheduler/handlers_convergence_session_tick.go"
-    - "pkg/scheduler/handlers_run_wrapper_helpers.go"
-    - "pkg/scheduler/scheduler_state_bucket.go"
-    - "pkg/semantic/graph/planner.go"
-    - "pkg/semantic/scanners.go"
-    - "pkg/service/systemd_adapter.go"
-    - "pkg/specbuilder/instance_builders/codegen.go"
-    - "pkg/specbuilder/instance_builders/spec_kind.go"
+  alloc_size_overflow_exemptions: []
   forbidden_path_literals:
     - ".zqk"
     - ".zqk/"

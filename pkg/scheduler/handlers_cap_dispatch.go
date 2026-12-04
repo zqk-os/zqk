@@ -90,7 +90,7 @@ func (h *CapOrchestratorHandler) nestPlanWorkstreams(ctx context.Context, planID
 		return bliMap
 	}
 
-	workstreamsList := make([]any, 0, len(wsObjects)+1)
+	workstreamsList := make([]any, 0, len(wsObjects))
 	for _, ws := range wsObjects {
 		wsID, _ := ws[objects.FieldKeyID].(string)
 		if wsID == "" {
@@ -570,8 +570,8 @@ func mintAgentTaskID() string {
 }
 
 func capDispatchPlanIDs(primaryPlanID string, plans []whatsnext.WhatsNextPriorityPlan) []string {
-	ids := make([]string, 0, len(plans)+1)
-	seen := make(map[string]struct{}, len(plans)+1)
+	ids := make([]string, 0, len(plans))
+	seen := make(map[string]struct{}, len(plans))
 	add := func(id string) {
 		if id == "" {
 			return
