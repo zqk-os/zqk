@@ -13,6 +13,7 @@ Usage:
 Flags:
       --cascade[=true|false]                 Cascade promotion to all referenced draft-plane objects
       --columns string                       Override column widths for table output (format: field:width)
+      --dry-run[=true|false]                 Preview topological promotion plan, blast radius, and unsatisfied preconditions without mutating storage
       --family[=true|false]                  Alias for --cascade: promote connected draft family in topological order
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ids string                           Comma-separated list of object IDs (same as positional multi-ID / comma lists)
