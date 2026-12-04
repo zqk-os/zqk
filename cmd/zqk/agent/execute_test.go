@@ -8,7 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func TestResolveExecuteSystemPrompt(t *testing.T) {
@@ -186,4 +188,38 @@ func TestExecuteCmd_Branches(t *testing.T) {
 	// 4. Prompt only with MCP failure
 	_, err = executeAgentCommand(t, tempDir, provider, "execute", "--prompt", "do work", "--mcp-path", "/nonexistent/mcp")
 	assert.ErrorContains(t, err, "failed to initialize MCP executor")
+}
+
+func TestExecuteValidateMCPProfile(t *testing.T) {
+	t.Parallel()
+
+	// External MCP hosts must still default to minimal.
+	assert.Equal(t, mcp.ToolProfileMinimal, mcp.DefaultToolProfile)
+
+	assert.NoError(t, validateExecuteMCPProfile(""))
+	assert.NoError(t, validateExecuteMCPProfile("   "))
+	assert.NoError(t, validateExecuteMCPProfile(mcp.ToolProfileFull))
+
+	for _, restricted := range []string{mcp.ToolProfileMinimal, mcp.ToolProfileKernel} {
+		err := validateExecuteMCPProfile(restricted)
+		require.Error(t, err, "expected error for restricted profile %q", restricted)
+		assert.ErrorContains(t, err, zqkenv.MCPProfile().Name())
+		assert.ErrorContains(t, err, "excludes mutation tools")
+		assert.ErrorContains(t, err, mcp.ToolProfileFull)
+	}
+
+	err := validateExecuteMCPProfile("bogus")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "invalid")
+}
+
+func TestExecuteCmd_ExplicitMinimalMCPProfileFailsFast(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	t.Setenv(zqkenv.MCPProfile().Name(), mcp.ToolProfileMinimal)
+	_, err := executeAgentCommand(t, tempDir, provider, "execute", "--prompt", "do work", "--mcp-path", "/nonexistent/mcp")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "excludes mutation tools")
+	assert.NotContains(t, err.Error(), "failed to initialize MCP executor")
 }
