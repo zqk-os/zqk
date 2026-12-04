@@ -113,15 +113,23 @@ func claudeHookCommandWithArgs(projectRoot, subcommand, extraArgs string, failCl
 		hookArgs += " " + trimmed
 	}
 
+	// In git worktrees, bin/<exe> is gitignored and only lives in the main checkout.
+	// Fall back to resolving the binary via `git rev-parse --git-common-dir` while
+	// keeping CLAUDE_PROJECT_DIR scoped to the active worktree (#1509).
+	wtFallback := fmt.Sprintf(
+		`if [ ! -x "$BIN" ]; then _GDIR=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --git-common-dir 2>/dev/null); if [ -n "$_GDIR" ]; then _MAIN=$(cd "${CLAUDE_PROJECT_DIR:-.}" && cd "$_GDIR/.." 2>/dev/null && pwd); if [ -n "$_MAIN" ] && [ -x "$_MAIN/bin/%s" ]; then BIN="$_MAIN/bin/%s"; fi; fi; fi; `,
+		exe, exe,
+	)
+
 	if failClosed {
 		return fmt.Sprintf(
-			`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s %s; else echo "%s %s guard blocked: project binary not executable at $BIN" >&2; exit 2; fi`,
-			prefix, binExpr, subcommand, hookArgs, exe, subcommand,
+			`%sBIN=%s; %sif [ -x "$BIN" ]; then exec "$BIN" agent hook %s %s; else echo "%s %s guard blocked: project binary not executable at $BIN" >&2; exit 2; fi`,
+			prefix, binExpr, wtFallback, subcommand, hookArgs, exe, subcommand,
 		)
 	}
 	return fmt.Sprintf(
-		`%sBIN=%s; if [ -x "$BIN" ]; then exec "$BIN" agent hook %s %s; else echo "%s %s advisory hook skipped: project binary not executable at $BIN" >&2; exit 0; fi`,
-		prefix, binExpr, subcommand, hookArgs, exe, subcommand,
+		`%sBIN=%s; %sif [ -x "$BIN" ]; then exec "$BIN" agent hook %s %s; else echo "%s %s advisory hook skipped: project binary not executable at $BIN" >&2; exit 0; fi`,
+		prefix, binExpr, wtFallback, subcommand, hookArgs, exe, subcommand,
 	)
 }
 
