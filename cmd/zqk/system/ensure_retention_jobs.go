@@ -362,7 +362,7 @@ func updateJobTypeInProcess(logger logging.Logger, provider storage.ObjectStorag
 // in the template) environment_variables from the template file so ensure-retention-jobs updates
 // live objects when templates change (including on upgraded projects). Returns true if an update was applied.
 func syncExistingJobFromTemplate(logger logging.Logger, provider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, id, templatePath, templateFile string, existing map[string]any) bool {
-	data, err := readTemplateData(templatePath, templateFile)
+	data, err := readUpgradeTemplateData(templatePath, templateFile)
 	if err != nil {
 		return false
 	}
@@ -386,14 +386,19 @@ func syncExistingJobFromTemplate(logger logging.Logger, provider storage.ObjectS
 			updates[objects.FieldKeyEnvironmentVariables] = tmplEnv
 		}
 	}
-	if tmplCmd != emptyValue && objects.StringField(existing, objects.FieldKeyCommand) != tmplCmd {
-		updates[objects.FieldKeyCommand] = tmplCmd
-	}
-	if len(tmplCmdArgs) > 0 {
-		existingArgs := stringSliceFromAny(existing[objects.FieldKeyCommandArgs])
-		if !stringSlicesEqual(tmplCmdArgs, existingArgs) {
+	existingCmd := objects.StringField(existing, objects.FieldKeyCommand)
+	existingArgs := stringSliceFromAny(existing[objects.FieldKeyCommandArgs])
+	if len(tmplCmdArgs) > 0 && !stringSlicesEqual(tmplCmdArgs, existingArgs) {
+		// Only refresh built-in command_args when the existing job matches a known built-in signature
+		// (or has no command_args yet), preserving any user-customized scheduler jobs untouched.
+		if len(existingArgs) == 0 || isRefreshableBuiltinJob(id, existingCmd, existingArgs, tmplCmd, tmplCmdArgs) {
+			if tmplCmd != emptyValue && existingCmd != tmplCmd {
+				updates[objects.FieldKeyCommand] = tmplCmd
+			}
 			updates[objects.FieldKeyCommandArgs] = tmplCmdArgs
 		}
+	} else if tmplCmd != emptyValue && existingCmd == emptyValue {
+		updates[objects.FieldKeyCommand] = tmplCmd
 	}
 	if len(updates) == 0 {
 		return false

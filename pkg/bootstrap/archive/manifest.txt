@@ -1038,6 +1038,7 @@
 ./scripts/default_personas/technical_program_manager.yaml
 ./scripts/default_policies/
 ./scripts/default_policies/agent_collaboration_policy.yaml
+./scripts/default_policies/cap_product_alignment_policy.yaml
 ./scripts/default_policies/cli_object_operations_policy.yaml
 ./scripts/default_policies/code_branch_policy.yaml
 ./scripts/default_policies/fail_closed_safety_policy.yaml
@@ -1054,9 +1055,11 @@
 ./scripts/default_policies/three_plan_runway_policy.yaml
 ./scripts/default_policies/tpm_groom_ahead_policy.yaml
 ./scripts/default_policies/tpm_process_admin_policy.yaml
+./scripts/default_policies/tpm_trace_pipeline_policy.yaml
 ./scripts/default_policies/traceability_workflow_policy.yaml
 ./scripts/default_policies/work_claiming_policy.yaml
 ./scripts/default_policies/workflow_plan_pr_policy.yaml
+./scripts/default_policies/workflow_stale_base_policy.yaml
 ./scripts/default_prompt_templates/
 ./scripts/default_prompt_templates/prompt_cap_stage_design.yaml
 ./scripts/default_prompt_templates/prompt_cap_stage_grooming.yaml

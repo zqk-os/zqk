@@ -1,0 +1,24 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-WORKFLOW-003
+title: Fail-Closed Upstream Sync and Non-Stale Base Branch Gate
+status: active
+category: workflow
+policy_type: requirement
+body: |
+  All integration and feature branches must originate from and stay synchronized with fresh
+  `origin/main` to prevent merge conflicts, stale-base regressions, and wasted CI cycles.
+
+  **Requirements**
+  - Always fetch and branch from `origin/main` (`git fetch origin && git checkout -b <branch> origin/main`);
+    never branch off stale local `main`.
+  - When `whats-next` or pre-push checks report `branch_behind > 0` (`stale_base_blocked`),
+    halt execution and rebase onto `origin/main` (`git fetch origin && git rebase origin/main`)
+    before building, testing, or pushing.
+  - After a PR merges, fast-forward local `main` (`git fetch origin && git checkout main && git merge --ff-only origin/main`)
+    before starting the next `priority_plan`.
+effective_date: "2026-12-04"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

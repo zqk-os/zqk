@@ -40,11 +40,7 @@ type syncHooksOptions struct {
 }
 
 func newSyncHooksCmd() *cobra.Command {
-	cmd := bldr.NewSyncHooksCommandBuilder()
-	cli.RequireSession(cmd, false)
-	cli.RequireStorage(cmd, false)
-	cmd.RunE = runSyncHooks
-	return cmd
+	return configureSyncSubcommand(bldr.NewSyncHooksCommandBuilder(), runSyncHooks)
 }
 
 func runSyncHooks(cmd *cobra.Command, _ []string) error {
