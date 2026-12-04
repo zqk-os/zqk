@@ -25,7 +25,7 @@ The `zqk grep` command group (and alias `zgrep`) provides an integrated suite of
 | `--ignore-case` | `-i` | `bool` | `false` | Case-insensitive matching across text patterns | `zqk grep -i 'wal_subscriber'` |
 | `--regex` | `-e` | `bool` | `false` | Treat search query as a Go regular expression | `zqk grep -e 'func.*Start\('` |
 | `--word-regexp` | `-w` | `bool` | `false` | Match whole words only, ignoring substring fragments | `zqk grep -w 'Run'` |
-| `--ast` | - | `bool` | `false` | Enable Go AST structural symbol query mode | `zqk grep --ast --kind struct` |
+| `--ast` | - | `bool` | `false` | Enable polyglot AST structural symbol query mode (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React) | `zqk grep --ast --kind struct` |
 | `--kind` | - | `string` | `""` | AST declaration kind (`struct`, `func`, `interface`, `method`) | `zqk grep --ast --kind func` |
 | `--recv` | - | `string` | `""` | Filter AST methods by struct receiver name | `zqk grep --ast --recv Engine` |
 | `--max-tokens` | - | `int` | `4000` | Maximum estimated tokens allowed in compact/JSON payload before truncation | `zqk grep 'error' -f compact --max-tokens 2000` |

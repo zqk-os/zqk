@@ -29,7 +29,7 @@ func NewGrepCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("ignore-case", "i", false, "Case-insensitive search")
 	builder.AddBoolFlag("regex", "e", false, "Treat query as regular expression")
 	builder.AddBoolFlag("word-regexp", "w", false, "Match only whole words")
-	builder.AddBoolFlag("ast", "", false, "Enable Go AST structural query mode")
+	builder.AddBoolFlag("ast", "", false, "Enable polyglot AST structural query mode (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React)")
 	builder.AddStringFlag("kind", "", "", "Filter AST declarations by kind (func, method, struct, interface, type, var, const)")
 	builder.AddStringFlag("recv", "", "", "Filter AST methods by receiver type name")
 	builder.AddIntFlag("context", "C", 0, "Show NUM lines of surrounding context")

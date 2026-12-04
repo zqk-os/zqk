@@ -25,7 +25,7 @@ flags:
     description: "Match only whole words"
   - name: ast
     type: bool
-    description: "Enable Go AST structural query mode"
+    description: "Enable polyglot AST structural query mode (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React)"
   - name: kind
     type: string
     description: "Filter AST declarations by kind (func, method, struct, interface, type, var, const)"
