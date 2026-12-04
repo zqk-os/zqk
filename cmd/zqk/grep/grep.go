@@ -29,7 +29,7 @@ const (
 func NewGrepCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"In-process trigram and polyglot AST code search",
-		"In-process pure-Go code search engine with trigram indexing, polyglot AST structural queries (Go, TypeScript/JS, Python, Rust), token-budgeted compact and JSON output, and pilot ROI compliance scorecards.",
+		"In-process pure-Go code search engine with trigram indexing, polyglot AST structural queries (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React), token-budgeted compact and JSON output, and pilot ROI compliance scorecards.",
 		"",
 		"Executes indexed trigram and polyglot AST code searches without external ripgrep/tgrep binaries.",
 		"Supports regular expression, literal text, trigram indexing, and polyglot AST symbol queries (functions, methods, structs, classes, interfaces, traits, enums).",
