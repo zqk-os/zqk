@@ -98,11 +98,47 @@ func EnsureCapHeartbeatJob(
 	}, nil
 }
 
+// CAP stage driver identifiers reported by status telemetry and heartbeat evaluation.
+const (
+	CAPStageDriverOrchestrator = "cap_orchestrator"
+	CAPStageDriverHeartbeat    = "cap_heartbeat"
+	CAPStageDriverNone         = "none"
+)
+
 // InspectCapHeartbeatJob reads SCH-cap-heartbeat from kernel storage without mutating it.
 func InspectCapHeartbeatJob(
 	ctx context.Context,
 	sec *pkgctx.SecurityContext,
 	sp storagepkg.ObjectStorageProvider,
+) CAPHeartbeatJobInfo {
+	return inspectCAPSchedulerJob(ctx, sec, sp, CapHeartbeatJobID)
+}
+
+// InspectCapOrchestratorJob reads SCH-cap-orchestrator from kernel storage without mutating it.
+func InspectCapOrchestratorJob(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+) CAPHeartbeatJobInfo {
+	return inspectCAPSchedulerJob(ctx, sec, sp, CapOrchestratorJobID)
+}
+
+// ResolveCAPStageDriver determines which scheduler job actively drives CAP stage progression.
+func ResolveCAPStageDriver(hb, orch CAPHeartbeatJobInfo) string {
+	if orch.Present && orch.Enabled {
+		return CAPStageDriverOrchestrator
+	}
+	if hb.Present && hb.Enabled {
+		return CAPStageDriverHeartbeat
+	}
+	return CAPStageDriverNone
+}
+
+func inspectCAPSchedulerJob(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+	jobID string,
 ) CAPHeartbeatJobInfo {
 	if sp == nil {
 		return CAPHeartbeatJobInfo{}
@@ -110,17 +146,21 @@ func InspectCapHeartbeatJob(
 	if sec == nil {
 		sec = pkgctx.NewSystemSecurityContext()
 	}
-	existing, err := sp.Read(ctx, sec, CapHeartbeatJobID)
+	existing, err := sp.Read(ctx, sec, jobID)
 	if err != nil || existing == nil {
 		return CAPHeartbeatJobInfo{}
 	}
-	return extractCAPHeartbeatJobInfo(existing)
+	return extractCAPSchedulerJobInfo(existing, jobID)
 }
 
 func extractCAPHeartbeatJobInfo(obj map[string]any) CAPHeartbeatJobInfo {
+	return extractCAPSchedulerJobInfo(obj, CapHeartbeatJobID)
+}
+
+func extractCAPSchedulerJobInfo(obj map[string]any, fallbackID string) CAPHeartbeatJobInfo {
 	id, _ := obj[objects.FieldKeyID].(string)
 	if strings.TrimSpace(id) == emptyValue {
-		id = CapHeartbeatJobID
+		id = fallbackID
 	}
 	enabled, _ := obj[capHeartbeatFieldEnabled].(bool)
 	scheduleExpr, _ := obj[objects.FieldKeyScheduleExpression].(string)

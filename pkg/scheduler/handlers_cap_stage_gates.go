@@ -706,24 +706,68 @@ func (h *CapOrchestratorHandler) maybeAdvanceCAPStage(ctx context.Context, stage
 		h.maybeWakeOnStageHold(stage, detail)
 		return fmt.Errorf("stage held: %s", detail)
 	}
-	var arts []string
-	if raw, err := h.readStateFile(capStageReceiptFile); err == nil {
-		if m, ok := raw.(map[string]any); ok {
-			if ids, ok := m["artifact_ids"].([]any); ok {
-				for _, a := range ids {
-					if s, ok := a.(string); ok {
-						arts = append(arts, s)
-					}
-				}
-			}
-		}
-	}
+	arts := h.readReceiptArtifactIDs()
 	next := whatsnext.AdvanceCAPStageFromOrchestrator(h.projectRoot, stage, cvsID, focus, arts)
 	h.logger.Info("cap_stage_advanced",
 		logging.String("completed", stage),
 		logging.String("next", next),
 		logging.String("cvs_id", cvsID))
 	return nil
+}
+
+func (h *CapOrchestratorHandler) readReceiptArtifactIDs() []string {
+	var arts []string
+	raw, err := h.readStateFile(capStageReceiptFile)
+	if err != nil {
+		return nil
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	ids, ok := m["artifact_ids"].([]any)
+	if !ok {
+		return nil
+	}
+	for _, a := range ids {
+		if s, ok := a.(string); ok {
+			arts = append(arts, s)
+		}
+	}
+	return arts
+}
+
+// CAPStageStatusSnapshot summarizes current CAP stage attempt and quarantine telemetry
+// read from .zqk/state without mutating kernel state.
+type CAPStageStatusSnapshot struct {
+	Attempts        int
+	FailureAttempts int
+	Quarantined     bool
+}
+
+// InspectCAPStageState reads pending stage attempts and quarantine status for currentStage.
+func InspectCAPStageState(projectRoot, currentStage string) CAPStageStatusSnapshot {
+	if strings.TrimSpace(projectRoot) == emptyValue {
+		return CAPStageStatusSnapshot{}
+	}
+	probe := &CapOrchestratorHandler{projectRoot: projectRoot}
+	var snap CAPStageStatusSnapshot
+	pending, pendingErr := probe.readPendingStage()
+	if pendingErr == nil && (currentStage == emptyValue || pending.Stage == currentStage) {
+		snap.Attempts = pending.Attempts
+		snap.FailureAttempts = pending.FailureAttempts
+		snap.Quarantined = probe.capStageQuarantineActive(pending)
+		return snap
+	}
+	if raw, err := probe.readStateFile(capQuarantineFile); err == nil {
+		if q, ok := raw.(map[string]any); ok {
+			qStage, _ := q["stage"].(string)
+			if currentStage == emptyValue || qStage == currentStage {
+				snap.Quarantined = true
+			}
+		}
+	}
+	return snap
 }
 
 type capHoldWakeState struct {

@@ -35,6 +35,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
 const (
@@ -57,24 +58,31 @@ const (
 
 // capStatusPayload is the structured response for `zqk agent cap status`.
 type capStatusPayload struct {
-	Enabled              bool     `json:"enabled" yaml:"enabled"`
-	OperatorEngaged      bool     `json:"operator_engaged" yaml:"operator_engaged"`
-	Vendor               string   `json:"vendor,omitempty" yaml:"vendor,omitempty"`
-	AgentID              string   `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	SessionID            string   `json:"session_id,omitempty" yaml:"session_id,omitempty"`
-	DispatchMode         string   `json:"dispatch_mode,omitempty" yaml:"dispatch_mode,omitempty"`
-	PermissionMode       string   `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
-	AllowedTools         []string `json:"allowed_tools,omitempty" yaml:"allowed_tools,omitempty"`
-	StartedBy            string   `json:"started_by,omitempty" yaml:"started_by,omitempty"`
-	StoppedBy            string   `json:"stopped_by,omitempty" yaml:"stopped_by,omitempty"`
-	Reason               string   `json:"reason,omitempty" yaml:"reason,omitempty"`
-	UpdatedAt            string   `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
-	MarkerPresent        bool     `json:"marker_present" yaml:"marker_present"`
-	ActivePlanID         string   `json:"active_plan_id,omitempty" yaml:"active_plan_id,omitempty"`
-	HeartbeatJobID       string   `json:"heartbeat_job_id,omitempty" yaml:"heartbeat_job_id,omitempty"`
-	HeartbeatJobEnabled  bool     `json:"heartbeat_job_enabled" yaml:"heartbeat_job_enabled"`
-	HeartbeatJobSchedule string   `json:"heartbeat_job_schedule,omitempty" yaml:"heartbeat_job_schedule,omitempty"`
-	LastHeartbeat        any      `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
+	Enabled                bool                              `json:"enabled" yaml:"enabled"`
+	OperatorEngaged        bool                              `json:"operator_engaged" yaml:"operator_engaged"`
+	Vendor                 string                            `json:"vendor,omitempty" yaml:"vendor,omitempty"`
+	AgentID                string                            `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	SessionID              string                            `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	DispatchMode           string                            `json:"dispatch_mode,omitempty" yaml:"dispatch_mode,omitempty"`
+	PermissionMode         string                            `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
+	AllowedTools           []string                          `json:"allowed_tools,omitempty" yaml:"allowed_tools,omitempty"`
+	StartedBy              string                            `json:"started_by,omitempty" yaml:"started_by,omitempty"`
+	StoppedBy              string                            `json:"stopped_by,omitempty" yaml:"stopped_by,omitempty"`
+	Reason                 string                            `json:"reason,omitempty" yaml:"reason,omitempty"`
+	UpdatedAt              string                            `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+	MarkerPresent          bool                              `json:"marker_present" yaml:"marker_present"`
+	ActivePlanID           string                            `json:"active_plan_id,omitempty" yaml:"active_plan_id,omitempty"`
+	Stage                  string                            `json:"stage,omitempty" yaml:"stage,omitempty"`
+	StageDriver            string                            `json:"stage_driver" yaml:"stage_driver"`
+	Attempts               int                               `json:"attempts" yaml:"attempts"`
+	Quarantined            bool                              `json:"quarantined" yaml:"quarantined"`
+	LastAdvance            *whatsnext.CapAdvanceJournalEntry `json:"last_advance,omitempty" yaml:"last_advance,omitempty"`
+	HeartbeatJobID         string                            `json:"heartbeat_job_id,omitempty" yaml:"heartbeat_job_id,omitempty"`
+	HeartbeatJobEnabled    bool                              `json:"heartbeat_job_enabled" yaml:"heartbeat_job_enabled"`
+	HeartbeatJobSchedule   string                            `json:"heartbeat_job_schedule,omitempty" yaml:"heartbeat_job_schedule,omitempty"`
+	OrchestratorJobID      string                            `json:"orchestrator_job_id,omitempty" yaml:"orchestrator_job_id,omitempty"`
+	OrchestratorJobEnabled bool                              `json:"orchestrator_job_enabled,omitempty" yaml:"orchestrator_job_enabled,omitempty"`
+	LastHeartbeat          any                               `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
 }
 
 // NewCAPCmd creates the `zqk agent cap` command group for controlling the kernel CAP gate.
@@ -261,6 +269,10 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 
 	activePlanID := findActiveCAPPlanID(ctx, sec, sp)
 	hbJob := scheduler.InspectCapHeartbeatJob(ctx, sec, sp)
+	orchJob := scheduler.InspectCapOrchestratorJob(ctx, sec, sp)
+	stage := whatsnext.PeekCAPStage(projectRoot)
+	stageState := scheduler.InspectCAPStageState(projectRoot, stage)
+	stageDriver := scheduler.ResolveCAPStageDriver(hbJob, orchJob)
 
 	payload := capStatusPayload{
 		Enabled:         gate.Enabled,
@@ -277,12 +289,23 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 		UpdatedAt:       gate.UpdatedAt,
 		MarkerPresent:   gov.IsActive(),
 		ActivePlanID:    activePlanID,
+		Stage:           stage,
+		StageDriver:     stageDriver,
+		Attempts:        stageState.Attempts,
+		Quarantined:     stageState.Quarantined,
 		LastHeartbeat:   loadLastCAPHeartbeat(projectRoot),
+	}
+	if lastAdv, ok := whatsnext.LastCapAdvanceJournalEntry(projectRoot); ok {
+		payload.LastAdvance = &lastAdv
 	}
 	if hbJob.Present {
 		payload.HeartbeatJobID = hbJob.ID
 		payload.HeartbeatJobEnabled = hbJob.Enabled
 		payload.HeartbeatJobSchedule = hbJob.ScheduleExpr
+	}
+	if orchJob.Present {
+		payload.OrchestratorJobID = orchJob.ID
+		payload.OrchestratorJobEnabled = orchJob.Enabled
 	}
 	return payload, nil
 }
@@ -448,12 +471,32 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	if st.ActivePlanID != "" {
 		fmt.Fprintf(&b, "  active_plan_id:   %s\n", st.ActivePlanID)
 	}
+	if st.Stage != "" {
+		fmt.Fprintf(&b, "  stage:            %s\n", st.Stage)
+	}
+	if st.StageDriver != "" {
+		fmt.Fprintf(&b, "  stage_driver:     %s\n", st.StageDriver)
+	}
+	fmt.Fprintf(&b, "  attempts:         %d\n", st.Attempts)
+	fmt.Fprintf(&b, "  quarantined:      %t\n", st.Quarantined)
+	if st.LastAdvance != nil {
+		fmt.Fprintf(&b, "  last_advance:     %s (%s -> %s via %s)\n",
+			st.LastAdvance.Timestamp,
+			st.LastAdvance.CompletedStage,
+			st.LastAdvance.NextStage,
+			st.LastAdvance.Source,
+		)
+	}
 	if st.HeartbeatJobID != "" {
 		fmt.Fprintf(&b, "  heartbeat_job_id:       %s\n", st.HeartbeatJobID)
 		fmt.Fprintf(&b, "  heartbeat_job_enabled:  %t\n", st.HeartbeatJobEnabled)
 		if st.HeartbeatJobSchedule != "" {
 			fmt.Fprintf(&b, "  heartbeat_job_schedule: %s\n", st.HeartbeatJobSchedule)
 		}
+	}
+	if st.OrchestratorJobID != "" {
+		fmt.Fprintf(&b, "  orchestrator_job_id:      %s\n", st.OrchestratorJobID)
+		fmt.Fprintf(&b, "  orchestrator_job_enabled: %t\n", st.OrchestratorJobEnabled)
 	}
 	if st.LastHeartbeat != nil {
 		if raw, err := json.Marshal(st.LastHeartbeat); err == nil {

@@ -23,9 +23,11 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/community"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/primaryorch"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
 func readCapHeartbeatEvidenceForTest(t *testing.T, root string) CAPHeartbeatEvidence {
@@ -674,6 +676,191 @@ func TestCapHeartbeat_StrongerBusyDetection(t *testing.T) {
 		}
 		if !strings.Contains(ev.Reason, "active turn lock") {
 			t.Fatalf("reason: got %q, want to mention active turn lock", ev.Reason)
+		}
+	})
+}
+
+func TestCapHeartbeat_HostDrivenStageProgression(t *testing.T) {
+	t.Run("holds grooming without delivery then advances and journals on delivery", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:       community.DefaultCAPGateVendor,
+			AgentID:      "host-seat-1",
+			DispatchMode: community.CAPDispatchModeAgentFeed,
+		})
+		whatsnext.EnsureCAPStage(root, "cap_stage_grooming")
+
+		mStorage := &mockCapStorage{listed: map[string][]map[string]any{
+			objects.KindPriorityPlan:  {},
+			objects.KindBacklogItem:   {},
+			objects.KindStrategicPlan: {},
+		}}
+
+		h := NewCapHeartbeatHandler(mStorage, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			return primaryorch.WakeResult{Adapter: b.Adapter, DeliveredTo: "agent_feed"}, nil
+		}
+
+		// Tick 1: no grooming artifacts yet -> holds at cap_stage_grooming, records pending attempt=1.
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute tick 1: %v", err)
+		}
+		if got := whatsnext.PeekCAPStage(root); got != "cap_stage_grooming" {
+			t.Fatalf("tick 1 stage: got %q, want cap_stage_grooming", got)
+		}
+		if _, ok := whatsnext.LastCapAdvanceJournalEntry(root); ok {
+			t.Fatalf("expected no advance journal entry before delivery")
+		}
+		snap := InspectCAPStageState(root, "cap_stage_grooming")
+		if snap.Attempts != 1 {
+			t.Fatalf("tick 1 attempts: got %d, want 1", snap.Attempts)
+		}
+
+		// Simulate host-session delivery: TPM creates a planned BLI and updates plan after stage entry.
+		deliveredAt := time.Now().UTC().Add(2 * time.Second).Format(time.RFC3339)
+		mStorage.listed[objects.KindPriorityPlan] = []map[string]any{
+			{
+				objects.FieldKeyID:        "PRI-HOST-001",
+				objects.FieldKeyStatus:    objects.ObjectStatusInProgress,
+				objects.FieldKeyUpdatedAt: deliveredAt,
+			},
+		}
+		mStorage.listed[objects.KindBacklogItem] = []map[string]any{
+			{
+				objects.FieldKeyID:        "BLI-HOST-001",
+				objects.FieldKeyStatus:    objects.ObjectStatusPlanned,
+				objects.FieldKeyUpdatedAt: deliveredAt,
+			},
+		}
+
+		// Tick 2: delivery criteria met -> advances cap_cycle to cap_stage_orchestrating and journals it.
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute tick 2: %v", err)
+		}
+		if got := whatsnext.PeekCAPStage(root); got != "cap_stage_orchestrating" {
+			t.Fatalf("tick 2 stage: got %q, want cap_stage_orchestrating", got)
+		}
+		entry, ok := whatsnext.LastCapAdvanceJournalEntry(root)
+		if !ok {
+			t.Fatalf("expected cap_advance_journal.jsonl entry after stage advance")
+		}
+		if entry.CompletedStage != "cap_stage_grooming" || entry.NextStage != "cap_stage_orchestrating" {
+			t.Fatalf("unexpected journal transition: %+v", entry)
+		}
+		if entry.Source != CAPStageDriverHeartbeat {
+			t.Fatalf("journal source: got %q, want %q", entry.Source, CAPStageDriverHeartbeat)
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Stage != "cap_stage_orchestrating" || ev.StageAdvancedTo != "cap_stage_orchestrating" {
+			t.Fatalf("unexpected heartbeat evidence stage fields: %+v", ev)
+		}
+	})
+
+	t.Run("advances stage even when host seat is busy", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:       community.DefaultCAPGateVendor,
+			AgentID:      "host-seat-1",
+			DispatchMode: community.CAPDispatchModeAgentFeed,
+		})
+		whatsnext.EnsureCAPStage(root, "cap_stage_orchestrating")
+
+		entered := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339)
+		orch := &CapOrchestratorHandler{projectRoot: root}
+		orch.writeStateFile(CapStagePendingFile, CapStagePending{
+			Stage:     "cap_stage_orchestrating",
+			EnteredAt: entered,
+			Attempts:  1,
+		})
+
+		lockPath := paths.AgentRuntimeFile(root, capHeartbeatActiveTurnLockFile)
+		if err := fileutil.WriteDurableStandardFile(lockPath, []byte("pid=9999\n")); err != nil {
+			t.Fatalf("write active_turn.lock: %v", err)
+		}
+
+		mStorage := &mockCapStorage{listed: map[string][]map[string]any{
+			objects.KindBacklogItem: {
+				{objects.FieldKeyID: "BLI-1", objects.FieldKeyStatus: objects.ObjectStatusInProgress},
+			},
+			objects.KindAgentTask: {
+				{
+					objects.FieldKeyID:        "ATK-1",
+					objects.FieldKeyStatus:    objects.ObjectStatusImplemented,
+					objects.FieldKeyUpdatedAt: time.Now().UTC().Format(time.RFC3339),
+				},
+			},
+		}}
+
+		wakeCalled := false
+		h := NewCapHeartbeatHandler(mStorage, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			wakeCalled = true
+			return primaryorch.WakeResult{}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if wakeCalled {
+			t.Fatalf("expected wakeFn not to be called while busy")
+		}
+		if got := whatsnext.PeekCAPStage(root); got != "cap_stage_review" {
+			t.Fatalf("stage: got %q, want cap_stage_review", got)
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeSkippedBusy {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedBusy)
+		}
+		if ev.StageAdvancedTo != "cap_stage_review" {
+			t.Fatalf("stage_advanced_to: got %q, want cap_stage_review", ev.StageAdvancedTo)
+		}
+	})
+
+	t.Run("defers stage advancement when SCH-cap-orchestrator is enabled", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:       community.DefaultCAPGateVendor,
+			AgentID:      "host-seat-1",
+			DispatchMode: community.CAPDispatchModeAgentFeed,
+		})
+		whatsnext.EnsureCAPStage(root, "cap_stage_orchestrating")
+
+		mStorage := &mockCapStorage{
+			byID: map[string]map[string]any{
+				CapOrchestratorJobID: {
+					objects.FieldKeyID:                 CapOrchestratorJobID,
+					objects.FieldKeyKind:               objects.KindSchedulerJob,
+					objects.FieldKeyScheduleExpression: "*/15 * * * *",
+					capHeartbeatFieldEnabled:           true,
+				},
+			},
+			listed: map[string][]map[string]any{
+				objects.KindBacklogItem: {
+					{objects.FieldKeyID: "BLI-1", objects.FieldKeyStatus: objects.ObjectStatusInProgress},
+				},
+				objects.KindAgentTask: {
+					{
+						objects.FieldKeyID:        "ATK-1",
+						objects.FieldKeyStatus:    objects.ObjectStatusImplemented,
+						objects.FieldKeyUpdatedAt: time.Now().UTC().Format(time.RFC3339),
+					},
+				},
+			},
+		}
+
+		h := NewCapHeartbeatHandler(mStorage, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			return primaryorch.WakeResult{Adapter: b.Adapter, DeliveredTo: "agent_feed"}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if got := whatsnext.PeekCAPStage(root); got != "cap_stage_orchestrating" {
+			t.Fatalf("expected stage to remain cap_stage_orchestrating when orchestrator is enabled, got %q", got)
+		}
+		if _, ok := whatsnext.LastCapAdvanceJournalEntry(root); ok {
+			t.Fatalf("expected heartbeat not to journal advance when SCH-cap-orchestrator is enabled")
 		}
 	})
 }

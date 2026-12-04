@@ -37,13 +37,13 @@ const (
 
 // CapAdvanceJournalEntry records a legitimate CAP stage advance (CRIT-CAPH-002).
 type CapAdvanceJournalEntry struct {
-	Timestamp       string   `json:"timestamp"`
-	CompletedStage  string   `json:"completed_stage"`
-	NextStage       string   `json:"next_stage"`
-	CvsID           string   `json:"cvs_id,omitempty"`
-	FocusChildCvsID string   `json:"focus_child_cvs_id,omitempty"`
-	ArtifactIDs     []string `json:"artifact_ids,omitempty"`
-	Source          string   `json:"source"`
+	Timestamp       string   `json:"timestamp" yaml:"timestamp"`
+	CompletedStage  string   `json:"completed_stage" yaml:"completed_stage"`
+	NextStage       string   `json:"next_stage" yaml:"next_stage"`
+	CvsID           string   `json:"cvs_id,omitempty" yaml:"cvs_id,omitempty"`
+	FocusChildCvsID string   `json:"focus_child_cvs_id,omitempty" yaml:"focus_child_cvs_id,omitempty"`
+	ArtifactIDs     []string `json:"artifact_ids,omitempty" yaml:"artifact_ids,omitempty"`
+	Source          string   `json:"source" yaml:"source"`
 }
 
 func capCyclePath(projectRoot string) string {
@@ -156,8 +156,17 @@ func AdvanceCAPStage(projectRoot, completedStage string) string {
 	return next
 }
 
-// AdvanceCAPStageFromOrchestrator advances and appends a journal entry (sole legitimate production path).
+// AdvanceCAPStageFromOrchestrator advances and appends a journal entry attributed to cap_orchestrator.
 func AdvanceCAPStageFromOrchestrator(projectRoot, completedStage, cvsID, focusChild string, artifactIDs []string) string {
+	return AdvanceCAPStageWithSource(projectRoot, completedStage, cvsID, focusChild, artifactIDs, "cap_orchestrator")
+}
+
+// AdvanceCAPStageWithSource advances cap_cycle and appends a journal entry attributed
+// to source (e.g. "cap_orchestrator" or "cap_heartbeat").
+func AdvanceCAPStageWithSource(projectRoot, completedStage, cvsID, focusChild string, artifactIDs []string, source string) string {
+	if strings.TrimSpace(source) == "" {
+		source = "cap_orchestrator"
+	}
 	next := AdvanceCAPStage(projectRoot, completedStage)
 	_ = AppendCapAdvanceJournal(projectRoot, CapAdvanceJournalEntry{
 		CompletedStage:  completedStage,
@@ -165,7 +174,7 @@ func AdvanceCAPStageFromOrchestrator(projectRoot, completedStage, cvsID, focusCh
 		CvsID:           cvsID,
 		FocusChildCvsID: focusChild,
 		ArtifactIDs:     artifactIDs,
-		Source:          "cap_orchestrator",
+		Source:          source,
 	})
 	return next
 }
