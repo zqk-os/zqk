@@ -87,6 +87,7 @@ Available Commands:
   sync                           Sync objects between backends or environments
   sync-cas-index                 Sync CAS index from an existing hash-addressed file
   sync-git-hooks                 Sync git hook templates to a git hooks directory
+  sync-specs                     Sync built-in kernel and CLI specs from this binary
   telemetry                      View telemetry from running agent tasks
   test-drive                     Guided interactive developer test-drive of ZQK autonomous swarms
   truth-sentinel                 Run the Truth Sentinel daemon or a one-shot audit

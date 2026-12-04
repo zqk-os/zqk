@@ -65,8 +65,7 @@ func ExtractGzipTar(data []byte, projectRoot string, logger logging.Logger, forc
 	}
 	defer zr.Close()
 
-	internalDir := filepath.Join(projectRoot, internalSubdir)
-	cliSpecsDir := filepath.Join(projectRoot, paths.CLICommandSpecsDir)
+	internalDir, cliSpecsDir := bootstrapSpecDirs(projectRoot)
 	scriptsDir := filepath.Join(projectRoot, scriptsSubdir)
 	cleanupConfigDir := filepath.Join(projectRoot, cleanupConfigSubdir)
 
@@ -201,6 +200,10 @@ func extractArchiveEntry(tr *tar.Reader, hdr *tar.Header, targetPath string, for
 		}
 	}
 	return nil
+}
+
+func bootstrapSpecDirs(projectRoot string) (internalDir, cliSpecsDir string) {
+	return filepath.Join(projectRoot, internalSubdir), filepath.Join(projectRoot, paths.CLICommandSpecsDir)
 }
 
 func withinBase(base, path string) bool {

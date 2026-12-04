@@ -1,0 +1,25 @@
+Synchronize project-local built-in specs (.zqk/specs and .zqk/cli/specs) from
+
+the bootstrap archive embedded in this binary.
+
+
+
+Use this command after upgrading the zqk binary to refresh stale object
+
+schemas, lifecycles, traits, spec_index.json, and CLI command specs without
+
+re-initializing the project or touching user process data.
+
+  Refresh stale built-in specs from this binary
+  zqk system sync-specs
+  Check for outdated built-in specs without modifying disk
+  zqk system sync-specs --dry-run
+
+Usage:
+  zqk system sync-specs [flags]
+
+Flags:
+      --dry-run[=true|false]   Report outdated or missing built-in specs without modifying disk
+
+Global Flags:
+      --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running
