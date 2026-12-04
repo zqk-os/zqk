@@ -121,7 +121,7 @@ func syncSeededSchedulerJobsWithProvider(
 		}
 		existingCmd := objects.StringField(existing, objects.FieldKeyCommand)
 		existingArgs := stringSliceFromAny(existing[objects.FieldKeyCommandArgs])
-		if existingCmd == tmplCmd && stringSlicesEqual(existingArgs, tmplCmdArgs) {
+		if existingCmd == tmplCmd && commandArgsEqual(existingArgs, tmplCmdArgs) {
 			res.UpToDate = append(res.UpToDate, entry.ID)
 			continue
 		}
