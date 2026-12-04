@@ -37,6 +37,27 @@ func NewFileObjectStorageForTest(projectRoot string) (*FileObjectStorage, error)
 	return f, nil
 }
 
+// TestCleanupRegistrar matches *testing.T and *testing.B without importing testing in non-test code.
+type TestCleanupRegistrar interface {
+	Cleanup(func())
+}
+
+// NewFileObjectStorageForTesting creates file-based storage for tests and registers
+// automatic Close() cleanup on t so WAL, write-behind workers, and per-root CAS
+// listing-index queues are drained as soon as the test finishes.
+func NewFileObjectStorageForTesting(t TestCleanupRegistrar, projectRoot string) (*FileObjectStorage, error) {
+	f, err := NewFileObjectStorageForTest(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	if t != nil {
+		t.Cleanup(func() {
+			_ = f.Close()
+		})
+	}
+	return f, nil
+}
+
 func ensureHermeticTestRootLayout(testRoot string) error {
 	targetSpecs := filepath.Join(testRoot, paths.ProcessInternalObjectSpecsDir)
 	targetLifecycles := filepath.Join(testRoot, paths.ProcessInternalLifecyclesDir)
