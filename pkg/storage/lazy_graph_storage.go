@@ -10,8 +10,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
-	"path/filepath"
-
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
@@ -59,7 +57,7 @@ func (l *LazyGraphStorage) ensureInitialized(ctx context.Context) error {
 			}
 
 			if !isSchedulerDaemon {
-				sockPath := filepath.Join(l.projectRoot, paths.ProjectDataDir, paths.SchedulerSubdir, "rpcpool.sock")
+				sockPath := paths.RPCPoolSocketPath(l.projectRoot)
 				if _, statErr := fileutil.Stat(sockPath); statErr == nil {
 					var rpcPool provider.ConnectionPool
 					var rpcErr error

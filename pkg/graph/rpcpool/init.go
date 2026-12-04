@@ -4,7 +4,6 @@ import (
 	"net"
 	"net/rpc"
 	"net/rpc/jsonrpc"
-	"path/filepath"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -20,15 +19,14 @@ func StartServer(socketPath string, pool provider.ConnectionPool) error {
 		return err
 	}
 
-	dir := filepath.Dir(socketPath)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm700); err != nil {
+	if err := paths.EnsureUnixSocketDir(socketPath); err != nil {
 		return err
 	}
 
 	_ = fileutil.Remove(socketPath)
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil {
-		return err
+		return paths.WrapUnixSocketBindError(socketPath, err)
 	}
 	_ = fileutil.Chmod(socketPath, paths.FilePerm600)
 

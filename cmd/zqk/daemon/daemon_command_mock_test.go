@@ -267,15 +267,19 @@ func TestRunCommandErrorBranches(t *testing.T) {
 	_, err = executeDaemonCmd(t, tempFile, "run")
 	require.Error(t, err)
 
-	// 2. ipcServer.Start fails when socket path is excessively long (>104 chars for AF_UNIX)
-	longDir, err := fileutil.MkdirTemp("/tmp", "long-socket-path-exceeding-standard-unix-domain-length-limit-012345678901234567890123456789-")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = fileutil.RemoveAll(longDir) })
+	// 2. ipcServer.Start fails when socket path is obstructed by a non-empty directory
+	blockedRoot := setupTestProject(t)
+	sockPath := overseer.SocketPath(blockedRoot)
+	require.NoError(t, fileutil.MkdirAll(sockPath, paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(sockPath, "blocker"), []byte("x"), paths.FilePerm644))
+	t.Cleanup(func() {
+		_ = fileutil.RemoveAll(sockPath)
+		if paths.IsShortRuntimeSocketPath(sockPath) {
+			_ = fileutil.Remove(filepath.Dir(sockPath))
+		}
+	})
 
-	stateDir := filepath.Join(longDir, paths.ProjectDataDir, paths.StateDir, "daemon")
-	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
-
-	_, err = executeDaemonCmd(t, longDir, "run")
+	_, err = executeDaemonCmd(t, blockedRoot, "run")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "start IPC server")
 }
