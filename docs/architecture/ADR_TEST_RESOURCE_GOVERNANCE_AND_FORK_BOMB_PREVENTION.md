@@ -2,8 +2,7 @@
 
 **Status**: Accepted  
 **Date**: 2026-12-04  
-**Backlog Item**: `BLI-1796420726831004000-bc1294d3`  
-**Related PRs**: `#1510` (overseer `isGoTestBinary` guard)
+**Related PRs**: `#1510` (overseer `isGoTestBinary` guard), `#1519` (test resource governance)
 
 ---
 
