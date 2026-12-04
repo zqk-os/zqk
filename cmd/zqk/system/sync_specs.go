@@ -52,26 +52,7 @@ func runSyncSpecs(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	if dryRun {
-		if len(res.Outdated) == 0 {
-			cmd.Printf("All %d built-in spec file(s) are up to date.\n", len(res.UpToDate))
-			return nil
-		}
-		cmd.Printf("Outdated or missing built-in spec files (%d):\n", len(res.Outdated))
-		for _, p := range res.Outdated {
-			cmd.Printf("  - %s\n", p)
-		}
-		cmd.Printf("Run '%s' to refresh built-in specs from this binary.\n", paths.CLIInvocation("system sync-specs"))
-		return errfmt.Errorf("%d built-in spec file(s) out of date", len(res.Outdated))
-	}
-
-	if len(res.Updated) == 0 {
-		cmd.Printf("All %d built-in spec file(s) are up to date.\n", len(res.UpToDate))
-		return nil
-	}
-	cmd.Printf("Synced %d built-in spec file(s) (%d already up to date):\n", len(res.Updated), len(res.UpToDate))
-	for _, p := range res.Updated {
-		cmd.Printf("  - %s\n", p)
-	}
-	return nil
+	text, outErr := bootstrap.FormatSyncSpecsTextResult(res, dryRun, paths.CLIInvocation("system sync-specs"))
+	cmd.Print(text)
+	return outErr
 }
