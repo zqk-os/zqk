@@ -89,10 +89,7 @@ func ReapOrphanedTempFiles(projectRoot string, threshold time.Duration, dryRun b
 
 	var stats reaperStats
 
-	err := filepath.WalkDir(target.zqkDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
+	err := walkZQKHygieneFiles(target.zqkDir, func(path string, d fs.DirEntry) error {
 		name := d.Name()
 		if !IsTempFileName(name) {
 			return nil

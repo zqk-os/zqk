@@ -65,6 +65,7 @@ func emitJobExecutionEventViaCoordinator(
 	auditMetadata[objects.FieldKeySource] = "scheduler"
 	if jobErr != nil {
 		auditMetadata[KeyError] = jobErr.Error()
+		auditMetadata[KeyFailureReasonClass] = ClassifyFailureReason(jobErr.Error())
 	}
 
 	// Build logging fields

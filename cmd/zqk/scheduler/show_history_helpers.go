@@ -3,6 +3,8 @@ package scheduler
 import (
 	stdcontext "context"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -212,22 +214,24 @@ func parseTimeString(timeStr string, isSince bool) *time.Time {
 	now := time.Now().UTC()
 	timeStr = strings.ToLower(strings.TrimSpace(timeStr))
 
-	// Try RFC3339 format first
+	// Try RFC3339 / RFC3339Nano format first
+	if t, err := time.Parse(time.RFC3339Nano, timeStr); err == nil {
+		return &t
+	}
 	if t, err := time.Parse(time.RFC3339, timeStr); err == nil {
 		return &t
 	}
 
-	// Try relative duration (e.g., "1h", "12h", "1d")
-	if duration, err := time.ParseDuration(timeStr); err == nil {
+	// Try relative duration (e.g., "1h", "12h", "24h", "1d", "7d", "30d", "2w")
+	if duration, ok := parseExtendedDuration(timeStr); ok {
 		if isSince {
 			// For --since, subtract duration from now
 			t := now.Add(-duration)
 			return &t
-		} else {
-			// For --until, add duration to now (future time)
-			t := now.Add(duration)
-			return &t
 		}
+		// For --until, add duration to now (future time)
+		t := now.Add(duration)
+		return &t
 	}
 
 	// Try natural language shortcuts
@@ -283,9 +287,56 @@ func parseTimeString(timeStr string, isSince bool) *time.Time {
 	return nil
 }
 
+// parseExtendedDuration parses standard Go durations plus day ("d") and week ("w") suffixes.
+func parseExtendedDuration(raw string) (time.Duration, bool) {
+	if raw == emptyValue {
+		return 0, false
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+		return d, true
+	}
+	const (
+		hoursPerDay  = 24
+		hoursPerWeek = 7 * hoursPerDay
+	)
+	if strings.HasSuffix(raw, "d") {
+		numStr := strings.TrimSuffix(raw, "d")
+		if n, err := strconv.ParseFloat(numStr, 64); err == nil && n >= 0 {
+			return time.Duration(n * float64(hoursPerDay*time.Hour)), true
+		}
+	}
+	if strings.HasSuffix(raw, "w") {
+		numStr := strings.TrimSuffix(raw, "w")
+		if n, err := strconv.ParseFloat(numStr, 64); err == nil && n >= 0 {
+			return time.Duration(n * float64(hoursPerWeek*time.Hour)), true
+		}
+	}
+	return 0, false
+}
+
+type parsedHistoryEvent struct {
+	event     map[string]any
+	fields    *AuditEventFields
+	createdAt time.Time
+	hasTime   bool
+}
+
+func parseEventTimestamp(raw string) (time.Time, bool) {
+	if raw == emptyValue {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05Z", "2006-01-02T15:04:05"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
 // aggregateJobStats aggregates execution stats by job ID from audit events
 func aggregateJobStats(jhc *JobHistoryContext, events []map[string]any) map[string]*jobStats {
 	statsByJob := make(map[string]*jobStats)
+	eventsByJob := make(map[string][]parsedHistoryEvent)
 
 	for _, event := range events {
 		fields := ExtractAuditEventFields(event)
@@ -310,8 +361,38 @@ func aggregateJobStats(jhc *JobHistoryContext, events []map[string]any) map[stri
 			continue
 		}
 
-		stats := getOrCreateJobStats(statsByJob, fields.TargetID)
-		updateJobStatsFromEvent(stats, event, fields)
+		ts, hasTime := parseEventTimestamp(fields.CreatedAt)
+		if hasTime {
+			if jhc.Since != nil && ts.Before(jhc.Since.UTC().Truncate(time.Second)) {
+				continue
+			}
+			if jhc.Until != nil && ts.After(jhc.Until.UTC()) {
+				continue
+			}
+		}
+
+		eventsByJob[fields.TargetID] = append(eventsByJob[fields.TargetID], parsedHistoryEvent{
+			event:     event,
+			fields:    fields,
+			createdAt: ts,
+			hasTime:   hasTime,
+		})
+	}
+
+	for jobID, jobEvents := range eventsByJob {
+		// Sort chronologically ascending so failure_streak, last_run_at, last_failure_at,
+		// and failure_reason_class reflect exact execution order.
+		sort.SliceStable(jobEvents, func(i, j int) bool {
+			if jobEvents[i].hasTime && jobEvents[j].hasTime {
+				return jobEvents[i].createdAt.Before(jobEvents[j].createdAt)
+			}
+			return jobEvents[i].fields.CreatedAt < jobEvents[j].fields.CreatedAt
+		})
+
+		stats := getOrCreateJobStats(statsByJob, jobID)
+		for _, item := range jobEvents {
+			updateJobStatsFromEvent(stats, item.event, item.fields)
+		}
 	}
 
 	return statsByJob
@@ -351,23 +432,45 @@ func aggregateJobStatsFromCache(jhc *JobHistoryContext) map[string]*jobStats {
 		stats.TotalRuns = entry.TotalCompleted + entry.TotalFailed
 		stats.SuccessCount = entry.TotalCompleted
 		stats.FailCount = entry.TotalFailed
+		if !entry.LastFailed.IsZero() {
+			stats.LastFailureAt = entry.LastFailed.Format(time.RFC3339)
+		}
 
 		// Determine last run time and outcome
 		// Use the most recent of LastCompleted or LastFailed
 		if !entry.LastCompleted.IsZero() && !entry.LastFailed.IsZero() {
 			if entry.LastCompleted.After(entry.LastFailed) {
 				stats.LastRunAt = entry.LastCompleted.Format(time.RFC3339)
-				stats.LastOutcome = "Success"
+				stats.LastOutcome = historyOutcomeSuccess
 			} else {
 				stats.LastRunAt = entry.LastFailed.Format(time.RFC3339)
-				stats.LastOutcome = "Failed"
+				stats.LastOutcome = historyOutcomeFailed
 			}
 		} else if !entry.LastCompleted.IsZero() {
 			stats.LastRunAt = entry.LastCompleted.Format(time.RFC3339)
-			stats.LastOutcome = "Success"
+			stats.LastOutcome = historyOutcomeSuccess
 		} else if !entry.LastFailed.IsZero() {
 			stats.LastRunAt = entry.LastFailed.Format(time.RFC3339)
-			stats.LastOutcome = "Failed"
+			stats.LastOutcome = historyOutcomeFailed
+		}
+
+		if stats.LastOutcome == historyOutcomeFailed {
+			if entry.FailureStreak > 0 {
+				stats.FailureStreak = entry.FailureStreak
+			} else if entry.TotalFailed > 0 {
+				stats.FailureStreak = 1
+			}
+			switch {
+			case entry.LastFailureReasonClass != emptyValue && entry.LastFailureReasonClass != schedulerpkg.FailureReasonNone:
+				stats.FailureReasonClass = entry.LastFailureReasonClass
+			case entry.LastError != emptyValue:
+				stats.FailureReasonClass = schedulerpkg.ClassifyFailureReason(entry.LastError)
+			default:
+				stats.FailureReasonClass = schedulerpkg.FailureReasonCommandError
+			}
+		} else {
+			stats.FailureStreak = 0
+			stats.FailureReasonClass = schedulerpkg.FailureReasonNone
 		}
 	}
 
@@ -378,14 +481,16 @@ func aggregateJobStatsFromCache(jhc *JobHistoryContext) map[string]*jobStats {
 func getOrCreateJobStats(statsByJob map[string]*jobStats, jobID string) *jobStats {
 	if _, exists := statsByJob[jobID]; !exists {
 		statsByJob[jobID] = &jobStats{
-			JobID: jobID,
+			JobID:              jobID,
+			FailureReasonClass: schedulerpkg.FailureReasonNone,
 		}
 	}
 	return statsByJob[jobID]
 }
 
-// updateJobStatsFromEvent updates job stats from an audit event
-// Only counts completion events (completed/failed), not started events
+// updateJobStatsFromEvent updates job stats from an audit event.
+// Expects events to be fed in chronological ascending order when computing failure streaks.
+// Only counts completion events (completed/failed), not started events.
 func updateJobStatsFromEvent(stats *jobStats, event map[string]any, fields *AuditEventFields) {
 	// Only count completion events (completed or failed), not started events
 	// This ensures stats reflect actual job executions, not just starts
@@ -394,47 +499,65 @@ func updateJobStatsFromEvent(stats *jobStats, event map[string]any, fields *Audi
 	}
 
 	stats.TotalRuns++
-	if stats.LastRunAt == emptyValue || fields.CreatedAt > stats.LastRunAt {
-		stats.LastRunAt = fields.CreatedAt
-		stats.LastOutcome = determineOutcomeFromEventType(fields.EventType)
+	succeeded := isCompletionEventSuccess(fields)
+	if succeeded {
+		stats.SuccessCount++
+		stats.FailureStreak = 0
+	} else {
+		stats.FailCount++
+		stats.FailureStreak++
+		if stats.LastFailureAt == emptyValue || fields.CreatedAt >= stats.LastFailureAt {
+			stats.LastFailureAt = fields.CreatedAt
+		}
 	}
 
-	updateSuccessFailureCounts(stats, event, fields)
+	if stats.LastRunAt == emptyValue || fields.CreatedAt >= stats.LastRunAt {
+		stats.LastRunAt = fields.CreatedAt
+		if succeeded {
+			stats.LastOutcome = historyOutcomeSuccess
+			stats.FailureReasonClass = schedulerpkg.FailureReasonNone
+		} else {
+			stats.LastOutcome = historyOutcomeFailed
+			stats.FailureReasonClass = extractFailureReasonClass(event, fields)
+		}
+	}
+}
+
+func isCompletionEventSuccess(fields *AuditEventFields) bool {
+	if fields.Metadata != nil {
+		if success, ok := fields.Metadata[GetMetadataSuccessField()].(bool); ok {
+			return success
+		}
+	}
+	return fields.IsCompletedEvent()
+}
+
+func extractFailureReasonClass(event map[string]any, fields *AuditEventFields) string {
+	if fields.Metadata != nil {
+		if rawClass, ok := fields.Metadata[schedulerpkg.KeyFailureReasonClass].(string); ok && strings.TrimSpace(rawClass) != emptyValue {
+			return strings.TrimSpace(rawClass)
+		}
+		if rawErr, ok := fields.Metadata[schedulerpkg.KeyError].(string); ok && strings.TrimSpace(rawErr) != emptyValue {
+			return schedulerpkg.ClassifyFailureReason(rawErr)
+		}
+	}
+	if op := getString(event, "operation"); op != emptyValue {
+		if classified := schedulerpkg.ClassifyFailureReason(op); classified != schedulerpkg.FailureReasonNone {
+			return classified
+		}
+	}
+	return schedulerpkg.FailureReasonCommandError
 }
 
 // determineOutcomeFromEventType determines outcome from event type
 func determineOutcomeFromEventType(eventType string) string {
 	if isSchedulerJobCompletedEventType(eventType) {
-		return "Success"
+		return historyOutcomeSuccess
 	}
 	if isSchedulerJobFailedEventType(eventType) {
-		return "Failed"
+		return historyOutcomeFailed
 	}
 	return eventType
-}
-
-// updateSuccessFailureCounts updates success/failure counts from event
-func updateSuccessFailureCounts(stats *jobStats, _ map[string]any, fields *AuditEventFields) {
-	// Check metadata first (coordinator stores success in metadata)
-	if fields.Metadata != nil {
-		if success, ok := fields.Metadata[GetMetadataSuccessField()].(bool); ok {
-			if success {
-				stats.SuccessCount++
-			} else {
-				stats.FailCount++
-			}
-			return
-		}
-	}
-
-	// Fallback: check event_type (for events created before coordinator integration)
-	if fields.IsCompletedEvent() {
-		stats.SuccessCount++
-	} else if fields.IsFailedEvent() {
-		stats.FailCount++
-	}
-	// Started events don't count as success or failure - they're in progress
-	// Only count completed/failed events
 }
 
 // sortJobStatsList sorts job stats list by job ID

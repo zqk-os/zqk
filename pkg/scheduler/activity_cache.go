@@ -18,17 +18,19 @@ import (
 
 // ActivityCacheEntry represents a single job's activity statistics
 type ActivityCacheEntry struct {
-	JobID          string    `json:"job_id"`
-	LastStarted    time.Time `json:"last_started,omitempty"`
-	LastCompleted  time.Time `json:"last_completed,omitempty"`
-	LastFailed     time.Time `json:"last_failed,omitempty"`
-	TotalStarted   int       `json:"total_started"`
-	TotalCompleted int       `json:"total_completed"`
-	TotalFailed    int       `json:"total_failed"`
-	LastDuration   float64   `json:"last_duration_seconds,omitempty"`
-	LastError      string    `json:"last_error,omitempty"`
-	LastEventTime  time.Time `json:"last_event_time"`
-	LastEventType  string    `json:"last_event_type"`
+	JobID                  string    `json:"job_id"`
+	LastStarted            time.Time `json:"last_started,omitempty"`
+	LastCompleted          time.Time `json:"last_completed,omitempty"`
+	LastFailed             time.Time `json:"last_failed,omitempty"`
+	TotalStarted           int       `json:"total_started"`
+	TotalCompleted         int       `json:"total_completed"`
+	TotalFailed            int       `json:"total_failed"`
+	FailureStreak          int       `json:"failure_streak,omitempty"`
+	LastDuration           float64   `json:"last_duration_seconds,omitempty"`
+	LastError              string    `json:"last_error,omitempty"`
+	LastFailureReasonClass string    `json:"last_failure_reason_class,omitempty"`
+	LastEventTime          time.Time `json:"last_event_time"`
+	LastEventType          string    `json:"last_event_type"`
 }
 
 // ActivityCacheMetadata stores cache metadata
@@ -385,15 +387,23 @@ func (c *ActivityCache) UpdateEvent(jobID, eventType string, duration time.Durat
 			case "scheduler_job_completed":
 				entry.LastCompleted = now
 				entry.TotalCompleted++
+				entry.FailureStreak = 0
 				entry.LastDuration = durationSeconds
 				entry.LastEventTime = now
 				entry.LastEventType = eventType
 				entry.LastError = "" // Clear error on success
+				entry.LastFailureReasonClass = FailureReasonNone
 			case "scheduler_job_failed":
 				entry.LastFailed = now
 				entry.TotalFailed++
+				entry.FailureStreak++
 				entry.LastDuration = durationSeconds
 				entry.LastError = errorMsg
+				reasonClass := ClassifyFailureReason(errorMsg)
+				if reasonClass == FailureReasonNone {
+					reasonClass = FailureReasonCommandError
+				}
+				entry.LastFailureReasonClass = reasonClass
 				entry.LastEventTime = now
 				entry.LastEventType = eventType
 			}

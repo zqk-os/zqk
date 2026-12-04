@@ -31,6 +31,29 @@ func IsTempFileName(name string) bool {
 		strings.HasPrefix(name, "pclimits-")
 }
 
+// shouldSkipHygieneDir reports whether a directory inside .zqk should be skipped
+// during hygiene scans (immutable CAS/blob/WAL/git internals).
+func shouldSkipHygieneDir(name string) bool {
+	return name == "cas" || name == "blobs" || name == "wal" || name == ".git"
+}
+
+// walkZQKHygieneFiles walks non-internal files inside .zqk, skipping immutable
+// CAS/blob/WAL/git directories and unreadable entries.
+func walkZQKHygieneFiles(zqkDir string, visit func(path string, d fs.DirEntry) error) error {
+	return filepath.WalkDir(zqkDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if shouldSkipHygieneDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		return visit(path, d)
+	})
+}
+
 // IsLockFileName reports whether the base name looks like a lock file.
 func IsLockFileName(name string) bool {
 	return strings.HasSuffix(name, ".lock")
@@ -78,17 +101,7 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 	lockCutoff := now.Add(-DefaultLockStaleAge)
 	tempCutoff := now.Add(-DefaultTempOrphanAge)
 
-	_ = filepath.WalkDir(zqkDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			name := d.Name()
-			if name == "cas" || name == "blobs" || name == "wal" || name == ".git" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
+	_ = walkZQKHygieneFiles(zqkDir, func(path string, d fs.DirEntry) error {
 		name := d.Name()
 		if IsLockFileName(name) {
 			slashPath := filepath.ToSlash(path)

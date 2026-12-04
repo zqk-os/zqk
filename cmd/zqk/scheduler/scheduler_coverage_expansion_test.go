@@ -4157,8 +4157,12 @@ func TestShowHistory_ParseTimeString(t *testing.T) {
 	assert.NotNil(t, parseTimeString("this-year", true))
 	assert.NotNil(t, parseTimeString("now", false))
 
+	// Relative day/week durations
+	assert.NotNil(t, parseTimeString("1d", true))
+	assert.NotNil(t, parseTimeString("7d", true))
+	assert.NotNil(t, parseTimeString("2w", true))
+
 	// Non-duration strings that return nil
-	assert.Nil(t, parseTimeString("1d", true))
 	assert.Nil(t, parseTimeString("not-a-valid-time-format-xyz", true))
 }
 

@@ -11,9 +11,10 @@
 id: SCH-autofix-run
 title: Auto-fix run (every 5 min)
 description: |
-  Runs `zqk system check all --auto-fix` every 5 minutes so auto-fixable issues
-  (missing hashes, hash mismatches, etc.) are applied regularly and the system reaches
-  a good state without waiting for manual check --auto-fix.
+  Runs `zqk system check all --auto-fix --auto-fix-scheduler --auto-remedy --ignore-warnings`
+  every 5 minutes so auto-fixable issues (missing hashes, hash mismatches, etc.) and safe
+  hygiene remedies (stale locks, orphaned temp files) are applied regularly without recording
+  non-blocking warnings (exit code 3) as hard job failures.
   Uses a full check surface (refs on): --fast is incompatible with --auto-fix.
   Uses --timeout 540s (below max_runtime_seconds 600) so the CLI does not stop at the
   default ~2m floor for --auto-fix while proactive CAS cleanup and validation run.
@@ -33,4 +34,4 @@ command_args:
   - |
     set -e
     ZQK="${ZQK_BIN:-zqk}"
-    "$ZQK" system check all --auto-fix --auto-fix-scheduler --skip-if-locked --timeout 540s
+    "$ZQK" system check all --auto-fix --auto-fix-scheduler --auto-remedy --ignore-warnings --skip-if-locked --timeout 540s
