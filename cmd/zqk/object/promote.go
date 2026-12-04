@@ -409,6 +409,9 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 			finalStatus = st
 		}
 	}
+	if err := validatePromoteReadbackStatus(id, currentStatus, bestStatus, finalStatus); err != nil {
+		return err
+	}
 	// Sweep / unlink any preliminary draft file now that the object is promoted across the CAS membrane.
 	if isPrelim, _ := objects.GetGlobalLifecycleLoader().IsPreliminaryStatusForKind(kind, finalStatus); !isPrelim || storage.CasBackedObjectID(proc.ProjectRoot(), kind, id) {
 		_ = storage.DeleteObjectDraftFile(proc.ProjectRoot(), kind, id)
@@ -420,6 +423,16 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		}
 	}
 	flushTracker.addWithBacklogCascade(kind)
+	return nil
+}
+
+// validatePromoteReadbackStatus fails closed when storage reads back an unchanged status
+// after attempting a promotion hop, preventing silent no-op "from X to X" reports (#1506).
+func validatePromoteReadbackStatus(id, currentStatus, targetStatus, finalStatus string) error {
+	if strings.EqualFold(strings.TrimSpace(finalStatus), strings.TrimSpace(currentStatus)) {
+		return fmt.Errorf("%s: promotion to '%s' did not persist (storage read back unchanged status '%s')",
+			id, targetStatus, finalStatus)
+	}
 	return nil
 }
 
