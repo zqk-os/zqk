@@ -239,30 +239,7 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	if err != nil || selfExe == "" {
 		selfExe = filepath.Join(s.projectRoot, "bin", brand.ExecutableName())
 	}
-
-	daemonRole := ""
-	switch spec.Name {
-	case "scheduler":
-		daemonRole = "sched"
-	case "ambient", "fswatcher":
-		daemonRole = "amb"
-	case "privileged-writer":
-		daemonRole = "pw"
-	default:
-		if len(spec.Command) > 0 {
-			switch spec.Command[0] {
-			case "scheduler":
-				daemonRole = "sched"
-			case "ambient":
-				daemonRole = "amb"
-			}
-		}
-	}
-	if daemonRole != "" {
-		if roleBin := hostservice.ResolveServiceDaemonBinary(s.projectRoot, daemonRole); roleBin != "" && fileutil.Exists(roleBin) {
-			selfExe = roleBin
-		}
-	}
+	selfExe = resolveDaemonRoleBinary(s.projectRoot, spec, selfExe)
 
 	if brand.IsProductExecutable(exe) {
 		exe = selfExe
@@ -331,6 +308,33 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 		})
 
 	return nil
+}
+
+func resolveDaemonRoleBinary(projectRoot string, spec *DaemonSpec, fallbackExe string) string {
+	daemonRole := ""
+	switch spec.Name {
+	case "scheduler":
+		daemonRole = "sched"
+	case "ambient", "fswatcher":
+		daemonRole = "amb"
+	case "privileged-writer":
+		daemonRole = "pw"
+	default:
+		if len(spec.Command) > 0 {
+			switch spec.Command[0] {
+			case "scheduler":
+				daemonRole = "sched"
+			case "ambient":
+				daemonRole = "amb"
+			}
+		}
+	}
+	if daemonRole != "" {
+		if roleBin := hostservice.ResolveServiceDaemonBinary(projectRoot, daemonRole); roleBin != "" && fileutil.Exists(roleBin) {
+			return roleBin
+		}
+	}
+	return fallbackExe
 }
 
 func (s *Supervisor) monitorProcessExit(name string, cmd *exec.Cmd, spec *DaemonSpec) {

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"golang.org/x/sys/unix"
 )
 
@@ -45,38 +44,8 @@ func terminateSinglePID(ctx context.Context, pid int, grace time.Duration) error
 	}
 }
 
-func startDetachedOverseer(_ context.Context, projectRoot, binaryPath string) (int, error) {
-	devNull, err := fileutil.Open(os.DevNull)
-	if err != nil {
-		return 0, errfmt.Newf("open %s", os.DevNull).Wrap(err)
+func detachedSysProcAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{
+		Setsid: true,
 	}
-	defer func() { _ = devNull.Close() }()
-
-	logFile, err := openOverseerLogFile(projectRoot)
-	if err != nil {
-		logFile = devNull
-	} else {
-		defer func() { _ = logFile.Close() }()
-	}
-
-	env := append(os.Environ(),
-		"ZQK_PROJECT_ROOT="+projectRoot,
-		"ZQK_IS_DAEMON=1",
-	)
-	attr := &os.ProcAttr{
-		Dir:   projectRoot,
-		Env:   env,
-		Files: []*os.File{devNull, logFile, logFile},
-		Sys: &syscall.SysProcAttr{
-			Setsid: true,
-		},
-	}
-
-	proc, err := os.StartProcess(binaryPath, []string{binaryPath, "daemon", "run"}, attr)
-	if err != nil {
-		return 0, errfmt.Newf("spawn detached overseer %s", binaryPath).Wrap(err)
-	}
-	pid := proc.Pid
-	_ = proc.Release()
-	return pid, nil
 }

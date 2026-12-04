@@ -210,3 +210,37 @@ func openOverseerLogFile(projectRoot string) (*fileutil.File, error) {
 	logPath := filepath.Join(logsDir, "overseer.log")
 	return fileutil.OpenFile(logPath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm644)
 }
+
+func startDetachedOverseer(_ context.Context, projectRoot, binaryPath string) (int, error) {
+	devNull, err := fileutil.Open(os.DevNull)
+	if err != nil {
+		return 0, errfmt.Newf("open %s", os.DevNull).Wrap(err)
+	}
+	defer func() { _ = devNull.Close() }()
+
+	logFile, err := openOverseerLogFile(projectRoot)
+	if err != nil {
+		logFile = devNull
+	} else {
+		defer func() { _ = logFile.Close() }()
+	}
+
+	env := append(os.Environ(),
+		"ZQK_PROJECT_ROOT="+projectRoot,
+		"ZQK_IS_DAEMON=1",
+	)
+	attr := &os.ProcAttr{
+		Dir:   projectRoot,
+		Env:   env,
+		Files: []*os.File{devNull, logFile, logFile},
+		Sys:   detachedSysProcAttr(),
+	}
+
+	proc, err := os.StartProcess(binaryPath, []string{binaryPath, "daemon", "run"}, attr)
+	if err != nil {
+		return 0, errfmt.Newf("spawn detached overseer %s", binaryPath).Wrap(err)
+	}
+	pid := proc.Pid
+	_ = proc.Release()
+	return pid, nil
+}
