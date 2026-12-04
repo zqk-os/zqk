@@ -14,7 +14,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
-	"github.com/zqk-os/zqk/pkg/zqktime"
 	"gopkg.in/yaml.v3"
 )
 
@@ -233,7 +232,7 @@ func probeNextPromoteStatusDryRun(
 		if candidate == currentStatus {
 			continue
 		}
-		candidateObj := buildDryRunCandidateObject(target.current, target.lifecycle, currentStatus, candidate, secCtx)
+		candidateObj := buildCandidateForRequirements(secCtx, target, currentStatus, candidate)
 		valOptions := &validation.ValidationOptions{
 			CurrentState:          currentStatus,
 			ValidateLifecycle:     true,
@@ -289,41 +288,6 @@ func probeNextPromoteStatusDryRun(
 		blockers = append(blockers, fmt.Sprintf("%s: %s", candidate, formatCandidateValidationFailure(valErr, valResult)))
 	}
 	return "", blockers
-}
-
-func buildDryRunCandidateObject(
-	current map[string]any,
-	lifecycle *objects.Lifecycle,
-	currentStatus string,
-	candidate string,
-	secCtx *pkgctx.SecurityContext,
-) map[string]any {
-	candidateObj := make(map[string]any, len(current))
-	for k, v := range current {
-		candidateObj[k] = v
-	}
-	koi.SetStatus(candidateObj, candidate)
-	for _, field := range objects.TransitionClearFields(lifecycle, currentStatus, candidate) {
-		delete(candidateObj, field)
-	}
-	if _, ok := candidateObj[objects.FieldKeyCreatedAt]; !ok || candidateObj[objects.FieldKeyCreatedAt] == nil || candidateObj[objects.FieldKeyCreatedAt] == "" {
-		now := zqktime.NowRFC3339UTC()
-		actor := objects.DefaultSystemAccountID
-		if secCtx != nil && secCtx.AccountID != "" {
-			actor = pkgctx.ActorIDForAttribution(secCtx.AccountID)
-		}
-		candidateObj[objects.FieldKeyCreatedAt] = now
-		if _, ok := candidateObj[objects.FieldKeyCreatedBy]; !ok || candidateObj[objects.FieldKeyCreatedBy] == nil || candidateObj[objects.FieldKeyCreatedBy] == "" {
-			candidateObj[objects.FieldKeyCreatedBy] = actor
-		}
-		if _, ok := candidateObj[objects.FieldKeyUpdatedAt]; !ok || candidateObj[objects.FieldKeyUpdatedAt] == nil || candidateObj[objects.FieldKeyUpdatedAt] == "" {
-			candidateObj[objects.FieldKeyUpdatedAt] = now
-		}
-		if _, ok := candidateObj[objects.FieldKeyUpdatedBy]; !ok || candidateObj[objects.FieldKeyUpdatedBy] == nil || candidateObj[objects.FieldKeyUpdatedBy] == "" {
-			candidateObj[objects.FieldKeyUpdatedBy] = actor
-		}
-	}
-	return candidateObj
 }
 
 func formatPromoteDryRunText(report PromoteDryRunReport) string {
