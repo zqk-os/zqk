@@ -1,9 +1,11 @@
 package whatsnext
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -92,6 +94,12 @@ type KernelAmbience struct {
 	RemedyRecipes     []string               `json:"remedy_recipes,omitempty"`
 	// NodeSovereignty surfaces seated-root vs MCP/env hijacks (multi-root LaunchAgents).
 	NodeSovereignty *nodesovereignty.Report `json:"node_sovereignty,omitempty"`
+	// ExternalIssues holds the cached external tracker open-issue summary (zero network I/O).
+	ExternalIssues *ExternalIssuesSnapshot `json:"external_issues,omitempty"`
+	// StaleDaemons lists local daemon locks whose mtime predates the running binary.
+	StaleDaemons []string `json:"stale_daemons,omitempty"`
+	// SyncSpecsNeeded flags when project specs lag behind the current binary's schema.
+	SyncSpecsNeeded bool `json:"sync_specs_needed,omitempty"`
 }
 
 // StaleAgentTask holds information and command hints for stalled in-progress agent tasks.
@@ -288,6 +296,9 @@ func loadKernelAmbienceAt(projectRoot string, now time.Time) KernelAmbience {
 	EnrichStrategicAlignment(&amb, projectRoot)
 	EnrichMetricsRollup(&amb, projectRoot)
 	EnrichAutoRemedy(&amb, projectRoot)
+	enrichExternalIssuesAt(&amb, projectRoot, now, ExternalIssuesCacheTTL)
+	EnrichStaleDaemons(&amb, projectRoot)
+	EnrichStaleSpecs(&amb, projectRoot)
 	facade := git.NewFacade(projectRoot)
 	if n := facade.CountAheadUpstream(); n > 0 {
 		amb.BranchAhead = n
@@ -337,6 +348,145 @@ func EnrichMetricsRollup(amb *KernelAmbience, projectRoot string) {
 		if err := json.Unmarshal(b, &rollup); err == nil {
 			amb.MetricsRollup = &rollup
 		}
+	}
+}
+
+// EnrichStaleDaemons compares the running executable's mtime against local daemon
+// lock mtimes in .zqk/state/daemon_locks/*.lock, skipping locks owned by foreign roots.
+func EnrichStaleDaemons(amb *KernelAmbience, projectRoot string) {
+	if amb == nil || strings.TrimSpace(projectRoot) == "" {
+		return
+	}
+	exePath, err := os.Executable()
+	if err != nil || strings.TrimSpace(exePath) == "" {
+		return
+	}
+	exeStat, err := fileutil.Stat(exePath)
+	if err != nil || exeStat.IsDir() {
+		return
+	}
+	enrichStaleDaemonsWithBinModTime(amb, projectRoot, exeStat.ModTime().UTC())
+}
+
+func enrichStaleDaemonsWithBinModTime(amb *KernelAmbience, projectRoot string, binModTime time.Time) {
+	if amb == nil || strings.TrimSpace(projectRoot) == "" || binModTime.IsZero() {
+		return
+	}
+	locksDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, "daemon_locks")
+	entries, err := fileutil.ReadDir(locksDir)
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	seen := make(map[string]struct{})
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".lock") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if !info.ModTime().UTC().Before(binModTime) {
+			continue
+		}
+		lockPath := filepath.Join(locksDir, entry.Name())
+		b, readErr := fileutil.ReadFile(lockPath)
+		var lockRoot, lockDaemon string
+		if readErr == nil {
+			lockRoot, lockDaemon = parseDaemonLockMetadata(b)
+		}
+		if lockRoot != "" && !sameProjectRoot(projectRoot, lockRoot) {
+			continue
+		}
+		daemonName := lockDaemon
+		if daemonName == "" {
+			daemonName = strings.TrimSuffix(entry.Name(), ".lock")
+		}
+		daemonName = strings.TrimSpace(daemonName)
+		if daemonName != "" {
+			seen[daemonName] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return
+	}
+	stale := make([]string, 0, len(seen))
+	for name := range seen {
+		stale = append(stale, name)
+	}
+	sort.Strings(stale)
+	amb.StaleDaemons = stale
+}
+
+func parseDaemonLockMetadata(data []byte) (projectRoot string, daemonName string) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return "", ""
+	}
+	if trimmed[0] == '{' {
+		var parsed struct {
+			ProjectRoot string `json:"project_root"`
+			Daemon      string `json:"daemon"`
+			DaemonName  string `json:"daemon_name"`
+		}
+		if err := json.Unmarshal(trimmed, &parsed); err == nil {
+			name := strings.TrimSpace(parsed.Daemon)
+			if name == "" {
+				name = strings.TrimSpace(parsed.DaemonName)
+			}
+			return strings.TrimSpace(parsed.ProjectRoot), name
+		}
+	}
+	for _, line := range strings.Split(string(trimmed), "\n") {
+		idx := strings.IndexByte(line, ':')
+		if idx <= 0 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(line[:idx]))
+		val := strings.TrimSpace(line[idx+1:])
+		switch key {
+		case "project_root":
+			projectRoot = val
+		case "daemon", "daemon_name":
+			if daemonName == "" {
+				daemonName = val
+			}
+		}
+	}
+	return projectRoot, daemonName
+}
+
+func sameProjectRoot(a, b string) bool {
+	ca := filepath.Clean(strings.TrimSpace(a))
+	cb := filepath.Clean(strings.TrimSpace(b))
+	if ca == cb {
+		return true
+	}
+	ea, errA := filepath.EvalSymlinks(ca)
+	eb, errB := filepath.EvalSymlinks(cb)
+	if errA == nil && errB == nil && filepath.Clean(ea) == filepath.Clean(eb) {
+		return true
+	}
+	return false
+}
+
+// EnrichStaleSpecs checks whether the project's scheduler_job spec includes
+// cap_heartbeat; when absent, flags SyncSpecsNeeded so operators sync specs.
+func EnrichStaleSpecs(amb *KernelAmbience, projectRoot string) {
+	if amb == nil || strings.TrimSpace(projectRoot) == "" {
+		return
+	}
+	specPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SpecsSubdir, "objects", "kernel", "scheduler_job.yaml")
+	st, err := fileutil.Stat(specPath)
+	if err != nil || st.IsDir() {
+		return
+	}
+	b, err := fileutil.ReadFile(specPath)
+	if err != nil {
+		return
+	}
+	if !bytes.Contains(b, []byte("cap_heartbeat")) {
+		amb.SyncSpecsNeeded = true
 	}
 }
 
@@ -873,6 +1023,34 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 	}
 	if amb.RemedyHint != "" {
 		parts = append(parts, amb.RemedyHint)
+	}
+	if amb.ExternalIssues != nil && amb.ExternalIssues.Available && !amb.ExternalIssues.CacheStale && amb.ExternalIssues.OpenCount > 0 {
+		if amb.NoActivePlan {
+			parts = append(parts, paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+				"open_issues: %d (bugs: %d, security: %d) — triage open issues into the next priority_plan (zqk new bli / zqk new technical_debt) before declaring runway starvation",
+				amb.ExternalIssues.OpenCount,
+				amb.ExternalIssues.BugCount,
+				amb.ExternalIssues.SecurityCount,
+			)))
+		} else {
+			parts = append(parts, paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+				"open_issues: %d (bugs: %d, security: %d) — triage during CAP grooming (zqk new bli / zqk new technical_debt)",
+				amb.ExternalIssues.OpenCount,
+				amb.ExternalIssues.BugCount,
+				amb.ExternalIssues.SecurityCount,
+			)))
+		}
+	}
+	if len(amb.StaleDaemons) > 0 {
+		parts = append(parts, paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+			"stale_daemons: [%s] — run zqk daemon restart to cycle onto latest binary",
+			strings.Join(amb.StaleDaemons, ", "),
+		)))
+	}
+	if amb.SyncSpecsNeeded {
+		parts = append(parts, paths.RewriteCanonicalCLIInvocations(
+			"sync_specs_needed: true — run zqk system sync-specs",
+		))
 	}
 	if len(parts) == 0 {
 		if amb.Available && amb.ObjectComplianceOK && amb.DraftPlaneTotal == 0 {
