@@ -4,14 +4,20 @@ The scheduler is the background organism: a daemon plus `scheduler_job` objects.
 
 ## Daily commands
 
+Start and supervise background daemons through the unified project-scoped **overseer** (which manages `scheduler`, `ambient`, `steward`, and `privileged-writer` together with crash backoff and binary-upgrade recycling):
+
 ```bash
-./bin/zqk scheduler start
+./bin/zqk daemon recycle        # Start or recycle all project daemons onto the current binary
+./bin/zqk daemon status         # Inspect supervised/unsupervised state and stale_binary flags
+./bin/zqk daemon restart        # Alias to recycle all daemons (or pass <name> to restart one)
 ./bin/zqk scheduler status
 ./bin/zqk scheduler list
 ./bin/zqk scheduler history --job-id SCH-retention-tolerance
 ./bin/zqk scheduler trigger SCH-retention-tolerance
 ./bin/zqk scheduler issues
 ```
+
+> **Note:** Standalone `./bin/zqk scheduler start` is for isolated testing or minimal single-daemon workloads. Daemons started outside the overseer are flagged as `running (unsupervised, pid=<PID>)` in `zqk daemon status` and can be adopted at any time with `zqk daemon recycle`. After upgrading the `zqk` binary, run `zqk daemon recycle` and reconnect any persistent IDE `zqk mcp serve` sessions.
 
 One-shot work (tests, a long command, anything you should not block a chat on):
 

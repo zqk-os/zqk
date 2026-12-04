@@ -40,6 +40,7 @@ type IPCServer struct {
 	socketPath string
 	listener   net.Listener
 	supervisor *Supervisor
+	onShutdown func()
 	mu         sync.Mutex
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
@@ -52,6 +53,14 @@ func NewIPCServer(socketPath string, supervisor *Supervisor) *IPCServer {
 		supervisor: supervisor,
 		stopCh:     make(chan struct{}),
 	}
+}
+
+// SetShutdownHandler registers a callback invoked asynchronously when a client
+// sends a "shutdown" IPC action.
+func (s *IPCServer) SetShutdownHandler(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onShutdown = fn
 }
 
 // Start begins listening on the Unix domain socket.
@@ -210,7 +219,10 @@ func (s *IPCServer) executeRequest(req IPCRequest) IPCResponse {
 
 	case "restart":
 		if req.Target == "" {
-			return IPCResponse{Success: false, Error: "missing target daemon name"}
+			if err := s.supervisor.RestartAll(ctx); err != nil {
+				return IPCResponse{Success: false, Error: err.Error()}
+			}
+			return IPCResponse{Success: true, Daemons: s.supervisor.GetAllStatuses()}
 		}
 		if _, ok := s.supervisor.registry.Get(req.Target); !ok {
 			return IPCResponse{Success: false, Error: "unknown daemon: " + req.Target}
@@ -224,6 +236,23 @@ func (s *IPCServer) executeRequest(req IPCRequest) IPCResponse {
 			list = []DaemonStatus{*st}
 		}
 		return IPCResponse{Success: true, Daemons: list}
+
+	case "shutdown":
+		s.mu.Lock()
+		handler := s.onShutdown
+		s.mu.Unlock()
+		if handler != nil {
+			goroutinelabels.NewGoroutine("overseer_ipc_shutdown", "trigger graceful overseer shutdown from IPC").
+				StartSimple(handler)
+		} else {
+			goroutinelabels.NewGoroutine("overseer_ipc_shutdown_sup", "stop supervisor on IPC shutdown").
+				StartSimple(func() {
+					stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer stopCancel()
+					_ = s.supervisor.Stop(stopCtx)
+				})
+		}
+		return IPCResponse{Success: true}
 
 	case "add":
 		if req.Spec == nil || req.Spec.Name == "" {

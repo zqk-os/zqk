@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sort"
 	"syscall"
 	"time"
 
@@ -28,6 +29,7 @@ func NewDaemonCmd() *cobra.Command {
 	cmd.AddCommand(newStartCmd())
 	cmd.AddCommand(newStopCmd())
 	cmd.AddCommand(newRestartCmd())
+	cmd.AddCommand(newRecycleCmd())
 	cmd.AddCommand(newEnableCmd())
 	cmd.AddCommand(newDisableCmd())
 	cmd.AddCommand(newAddCmd())
@@ -124,10 +126,39 @@ func setDesiredStateOffline(projectRoot, name string, state overseer.DesiredStat
 	return reg.SetDesiredState(name, state)
 }
 
+func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []overseer.DaemonStatus, currentBin overseer.BinaryFingerprint) map[string]any {
+	unsupervisedCount := 0
+	staleCount := 0
+	for i := range statuses {
+		overseer.EnrichDaemonStatus(projectRoot, &statuses[i], currentBin)
+		if !statuses[i].Supervised && statuses[i].PID > 0 {
+			unsupervisedCount++
+		}
+		if statuses[i].StaleBinary {
+			staleCount++
+		}
+	}
+
+	payload := map[string]any{
+		"overseer_running": overseerRunning,
+		"daemons":          statuses,
+	}
+	if unsupervisedCount > 0 {
+		payload["unsupervised_daemons_detected"] = true
+		payload["adopt_hint"] = "One or more daemons are running outside the overseer. Run 'zqk daemon recycle' or 'zqk daemon run' (or 'zqk daemon start') to adopt them under unified supervision."
+	}
+	if staleCount > 0 {
+		payload["stale_daemons_detected"] = true
+		payload["upgrade_hint"] = "One or more daemons are running on a stale binary. Run 'zqk daemon recycle' to restart them on the current binary."
+	}
+	return payload
+}
+
 func newStatusCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonStatusCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		projectRoot, client := getDaemonClient(cmd)
+		currentBin := overseer.CurrentBinaryFingerprint()
 
 		var target string
 		if len(args) > 0 {
@@ -139,19 +170,20 @@ func newStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return cli.FormatOutput(cmd, map[string]any{
-				"overseer_running": true,
-				"daemons":          resp.Daemons,
-			})
+			return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, true, resp.Daemons, currentBin))
 		}
 
-		// Overseer not running; fallback to reading persistent registry
+		// Overseer not running; fallback to reading persistent registry and probing singleton locks
 		reg, err := loadDaemonRegistry(projectRoot)
 		if err != nil {
 			return err
 		}
 
 		specs := reg.List()
+		sort.Slice(specs, func(i, j int) bool {
+			return specs[i].Name < specs[j].Name
+		})
+
 		var statuses []overseer.DaemonStatus
 		for _, sp := range specs {
 			if target != "" && sp.Name != target {
@@ -168,10 +200,7 @@ func newStatusCmd() *cobra.Command {
 			return errfmt.Errorf("daemon %q not found in registry", target)
 		}
 
-		return cli.FormatOutput(cmd, map[string]any{
-			"overseer_running": false,
-			"daemons":          statuses,
-		})
+		return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, false, statuses, currentBin))
 	}
 	cli.AddCommonFlags(cmd)
 	return cmd
@@ -230,12 +259,35 @@ func newStopCmd() *cobra.Command {
 
 func newRestartCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonRestartCommandBuilder()
+	cmd.Use = "restart [daemon]"
+	cmd.Args = cobra.MaximumNArgs(1)
+	cmd.Flags().Bool("recycle", false, "Stop standalone and overseer daemons for this project and restart under the overseer on the current binary")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		name := args[0]
-		_, client := getDaemonClient(cmd)
+		projectRoot, client := getDaemonClient(cmd)
+		recycleFlag, _ := cmd.Flags().GetBool("recycle")
 
+		if len(args) == 0 || recycleFlag {
+			res, err := overseer.RecycleProjectDaemons(cmd.Context(), overseer.RecycleOptions{
+				ProjectRoot: projectRoot,
+			})
+			if err != nil {
+				return err
+			}
+			return cli.FormatOutput(cmd, map[string]any{
+				objects.FieldKeyStatus: objects.ObjectStatusSuccess,
+				"project_root":         res.ProjectRoot,
+				"stopped_daemons":      res.StoppedDaemons,
+				"overseer_started":     res.OverseerStarted,
+				"overseer_pid":         res.OverseerPID,
+				"binary":               res.Binary,
+				"daemons":              res.Daemons,
+				"mcp_reconnect_note":   res.MCPReconnectNote,
+			})
+		}
+
+		name := args[0]
 		if !client.IsRunning() {
-			return errfmt.Errorf("cannot restart %q: overseer is not running", name)
+			return errfmt.Errorf("cannot restart %q: overseer is not running (run 'zqk daemon recycle' or 'zqk daemon restart' with no arguments to recycle and start the overseer)", name)
 		}
 
 		resp, err := sendOverseerAction(cmd.Context(), client, "restart", name)
@@ -243,6 +295,33 @@ func newRestartCmd() *cobra.Command {
 			return err
 		}
 		return formatDaemonSuccessOutput(cmd, name, resp.Daemons)
+	}
+	return cmd
+}
+
+func newRecycleCmd() *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewDaemonRecycleCommandBuilder()
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		projectRoot := resolveProjectRoot(cmd)
+		stopOnly, _ := cmd.Flags().GetBool("stop-only")
+
+		res, err := overseer.RecycleProjectDaemons(cmd.Context(), overseer.RecycleOptions{
+			ProjectRoot: projectRoot,
+			StopOnly:    stopOnly,
+		})
+		if err != nil {
+			return err
+		}
+		return cli.FormatOutput(cmd, map[string]any{
+			objects.FieldKeyStatus: objects.ObjectStatusSuccess,
+			"project_root":         res.ProjectRoot,
+			"stopped_daemons":      res.StoppedDaemons,
+			"overseer_started":     res.OverseerStarted,
+			"overseer_pid":         res.OverseerPID,
+			"binary":               res.Binary,
+			"daemons":              res.Daemons,
+			"mcp_reconnect_note":   res.MCPReconnectNote,
+		})
 	}
 	return cmd
 }
@@ -408,6 +487,13 @@ func newRunCmd() *cobra.Command {
 
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+
+		ipcServer.SetShutdownHandler(func() {
+			select {
+			case sigCh <- syscall.SIGTERM:
+			default:
+			}
+		})
 
 		if err := sup.Start(ctx, 100*time.Millisecond); err != nil {
 			return errfmt.Newf("start supervisor").Wrap(err)

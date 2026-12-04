@@ -144,14 +144,17 @@ zqk init
 
 Init **seeds the starter Gantt in-process** (org → mission → vision → goal → workstream → plan) and writes slim retention/audit jobs. Optional flags `--with-onboarding-roadmap` / `--with-maintenance-jobs` are aliases for those outcomes — they do not fail.
 
-Background loops (job ticks, retention, one-shots):
+Background loops (unified overseer supervising `scheduler`, `ambient`, `steward`, and `privileged-writer`):
 
 ```bash
-zqk scheduler start
-zqk scheduler status
+zqk daemon recycle             # Start (or upgrade/adopt) all project daemons under the overseer
+zqk daemon status              # Inspect supervised, unsupervised, and stale-binary daemon state
+zqk daemon service install     # Optional (macOS): persist project overseer as a LaunchAgent
 ```
 
-First-run CRUD, `object list`, and `whats-next` work without the daemon. Start it when you want the organism to keep running after you close the shell.
+> **Upgrades:** After installing a newer `zqk` binary, run `zqk daemon recycle` (or `zqk daemon restart`) to gracefully stop any standalone or stale-binary daemons for this project and restart them under the overseer on the current binary. If your IDE maintains a persistent `zqk mcp serve` connection, reconnect/reload the MCP server to pick up the new binary. Standalone `zqk scheduler start` is reserved for testing or minimal single-daemon workloads.
+
+First-run CRUD, `object list`, and `whats-next` work without background daemons. Start the overseer when you want the organism to keep running after you close the shell.
 
 Init's maintenance jobs are **kernel survival** (retention, object validation, caches). They are not a prompt to configure linting. Lint, policy, and integrity timers are an optional source-code pack — see [Scheduler and maintenance](../howto/SCHEDULER_AND_MAINTENANCE.md).
 
@@ -236,4 +239,4 @@ zqk grep "error" -f compact --max-tokens 2000  # Compact token-budgeted output f
 12. `zqk test dashboard --check-dod` — test_case ↔ criteria lineage and 100% Definition of Done verification.
 13. `zqk workflow whats-next --format json`.
 
-ZQK Core provides the complete system kernel: object lifecycle, spec origination, command codegen, scheduler daemons (`zqk scheduler start|stop|status`), and Model Context Protocol (MCP) integration are fully native and offline-capable out of the box.
+ZQK Core provides the complete system kernel: object lifecycle, spec origination, command codegen, unified daemon overseer (`zqk daemon status|recycle|restart|service`), scheduler jobs (`zqk scheduler list|submit|trigger`), and Model Context Protocol (MCP) integration are fully native and offline-capable out of the box.
