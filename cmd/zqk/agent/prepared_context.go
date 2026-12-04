@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/supervision"
 )
@@ -77,6 +79,9 @@ type PreparedContextInput struct {
 	Depth            int
 	IncludeTDD       bool
 	Host             string
+	Tier             string
+	Model            string
+	Complexity       string
 	WorkClass        agentprompt.WorkClass
 	CompactContext   bool
 	Supervision      *supervision.SupervisionEnvelope
@@ -84,17 +89,19 @@ type PreparedContextInput struct {
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
 type PreparedContext struct {
-	Prompt          string
-	Persona         string
-	TaskID          string
-	Title           string
-	Host            string
-	Task            map[string]any
-	Deps            []map[string]any
-	BundleJSON      string
-	DependencyCount int
-	WorkClass       agentprompt.WorkClass
-	ExecRoot        string
+	Prompt           string
+	Persona          string
+	TaskID           string
+	Title            string
+	Host             string
+	RecommendedTier  router.ModelTier
+	RecommendedModel string
+	Task             map[string]any
+	Deps             []map[string]any
+	BundleJSON       string
+	DependencyCount  int
+	WorkClass        agentprompt.WorkClass
+	ExecRoot         string
 }
 
 func (p *PreparedContext) HasSemanticContext() bool {
@@ -233,6 +240,13 @@ func AssemblePreparedContext(
 	resolvedHost := agentprompt.ResolvePromptHost(in.Host, in.ProjectRoot)
 	out.Host = resolvedHost
 
+	recommendedTier, recommendedModel, err := resolvePreparedModelRouting(in, persona, personaObj, out.Task, workClass, resolvedHost)
+	if err != nil {
+		return PreparedContext{}, err
+	}
+	out.RecommendedTier = recommendedTier
+	out.RecommendedModel = recommendedModel
+
 	var taskStepsRaw any
 	if out.Task != nil {
 		taskStepsRaw = out.Task[objects.FieldKeyTaskSteps]
@@ -284,6 +298,8 @@ func AssemblePreparedContext(
 		UpstreamDeliverables: upstreamDeliverables,
 		Host:                 resolvedHost,
 		WorkClass:            workClass,
+		RecommendedTier:      string(recommendedTier),
+		RecommendedModel:     recommendedModel,
 	})
 	if err != nil {
 		return PreparedContext{}, errfmt.Newf("build prompt").Wrap(err)
@@ -320,6 +336,74 @@ func resolvePreparedWorkClass(in PreparedContextInput, persona string, personaOb
 		return agentprompt.ClassifyWorkClass(dp, title, taskDesc, callerDesc)
 	}
 	return agentprompt.ClassifyWorkClass(title, taskDesc, callerDesc)
+}
+
+func resolvePreparedModelRouting(
+	in PreparedContextInput,
+	persona string,
+	personaObj map[string]any,
+	task map[string]any,
+	workClass agentprompt.WorkClass,
+	resolvedHost string,
+) (router.ModelTier, string, error) {
+	explicitTierRaw := strings.TrimSpace(in.Tier)
+	explicitModel := strings.TrimSpace(in.Model)
+
+	var tier router.ModelTier
+	switch {
+	case explicitTierRaw != "":
+		parsed, ok := router.ParseModelTier(explicitTierRaw)
+		if !ok {
+			return "", "", errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", explicitTierRaw)
+		}
+		tier = parsed
+	case explicitModel != "":
+		tier = router.ClassifyModelTier(explicitModel)
+	default:
+		complexity := strings.TrimSpace(in.Complexity)
+		if complexity == "" && task != nil {
+			if c := strings.TrimSpace(objects.GetString(task, "complexity")); c != "" {
+				complexity = c
+			} else if e := strings.TrimSpace(objects.GetString(task, "effort")); e != "" {
+				complexity = e
+			}
+		}
+		if complexity == "" && personaObj != nil {
+			if rawTier := strings.TrimSpace(objects.GetString(personaObj, "model_tier")); rawTier != "" {
+				if parsed, ok := router.ParseModelTier(rawTier); ok {
+					tier = parsed
+				}
+			}
+		}
+		if tier == "" {
+			var parts []string
+			if persona != "" {
+				parts = append(parts, persona)
+			}
+			if personaObj != nil {
+				if r := strings.TrimSpace(objects.GetString(personaObj, objects.FieldKeyRole)); r != "" {
+					parts = append(parts, r)
+				}
+				if t := strings.TrimSpace(objects.GetString(personaObj, objects.FieldKeyTitle)); t != "" {
+					parts = append(parts, t)
+				}
+			}
+			if st := strings.TrimSpace(in.SubagentType); st != "" {
+				parts = append(parts, st)
+			}
+			personaHint := strings.Join(parts, " ")
+			if personaHint == "" && workClass.IsReadOnly() {
+				personaHint = "read_only"
+			}
+			tier = router.ResolveTier(personaHint, complexity)
+		}
+	}
+
+	model := explicitModel
+	if model == "" {
+		model = agentdelivery.ResolveHostModelAlias(resolvedHost, tier)
+	}
+	return tier, model, nil
 }
 
 func formatCompactTaskContext(task map[string]any, deps []map[string]any) string {

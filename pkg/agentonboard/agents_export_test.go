@@ -148,6 +148,7 @@ func TestExportHostAgents_ClaudeCodeFrontmatterToolsAndSkills(t *testing.T) {
 	assert.Contains(t, eng, "name: "+exe+"-engineer\n")
 	assert.Contains(t, eng, "PER-COMMUNITY-SOFTWARE-ENGINEER")
 	assert.Contains(t, eng, "tools: Read, Edit, Write, MultiEdit, Grep, Glob, Bash\n")
+	assert.Contains(t, eng, "model: sonnet\n")
 	assert.Contains(t, eng, "ASK-COMMUNITY-CODE-CRAFTSMAN")
 	assert.Contains(t, eng, "TDD workflow, idiomatic implementation, resource hygiene, and clean PR preparation.")
 	assert.Contains(t, eng, "./bin/"+exe+" agent prepare-context <TASK_ID> --persona-ref PER-COMMUNITY-SOFTWARE-ENGINEER --host claude_code")
@@ -155,15 +156,16 @@ func TestExportHostAgents_ClaudeCodeFrontmatterToolsAndSkills(t *testing.T) {
 	assert.NotContains(t, eng, "NEVER yield control")
 	assert.Contains(t, eng, "<!-- "+exe+"-generated: sha256=")
 
-	// TPM, Architect, QA get read-only tools
+	// TPM, Architect, QA get read-only tools and routed model aliases
 	for _, tc := range []struct {
 		slug      string
 		personaID string
 		skillHint string
+		model     string
 	}{
-		{exe + "-tpm", "PER-COMMUNITY-TPM", "Manage kernel objects via CLI only"},
-		{exe + "-architect", "PER-COMMUNITY-SYSTEM-ARCHITECT", "Enforce clean package boundaries"},
-		{exe + "-qa", "PER-COMMUNITY-QA-AUDITOR", "Verify requirement criteria"},
+		{exe + "-tpm", "PER-COMMUNITY-TPM", "Manage kernel objects via CLI only", "opus"},
+		{exe + "-architect", "PER-COMMUNITY-SYSTEM-ARCHITECT", "Enforce clean package boundaries", "opus"},
+		{exe + "-qa", "PER-COMMUNITY-QA-AUDITOR", "Verify requirement criteria", "haiku"},
 	} {
 		raw, rerr := fileutil.ReadFile(filepath.Join(root, ".claude", "agents", tc.slug+".md"))
 		require.NoError(t, rerr, "expected %s.md to exist", tc.slug)
@@ -171,6 +173,7 @@ func TestExportHostAgents_ClaudeCodeFrontmatterToolsAndSkills(t *testing.T) {
 		assert.Contains(t, body, "name: "+tc.slug+"\n")
 		assert.Contains(t, body, tc.personaID)
 		assert.Contains(t, body, "tools: Read, Grep, Glob, Bash\n", "expected read-only tools for %s", tc.slug)
+		assert.Contains(t, body, "model: "+tc.model+"\n", "expected model %s for %s", tc.model, tc.slug)
 		assert.Contains(t, body, tc.skillHint)
 	}
 
@@ -273,4 +276,27 @@ func TestRun_ClaudeCodeExportsPersonaAgents(t *testing.T) {
 	assert.True(t, fileutil.Exists(filepath.Join(root, ".claude", "agents", exe+"-engineer.md")))
 	assert.True(t, fileutil.Exists(filepath.Join(root, ".claude", "agents", exe+"-tpm.md")))
 	assert.Zero(t, wal.ObjectWALRefCountForTest(root), "Run must drain and release WAL/storage opened during agent export before returning")
+}
+
+func TestClaudeCodeModelForPersona_ExplicitTierAndInheritFallback(t *testing.T) {
+	t.Parallel()
+
+	// Explicit model_tier overrides role heuristic
+	explicitHeavy := map[string]any{
+		"id":         "PER-CUSTOM-SCOUT",
+		"role":       "scout",
+		"title":      "Scout",
+		"model_tier": "heavy",
+	}
+	assert.Equal(t, "opus", ClaudeCodeModelForPersona(explicitHeavy))
+
+	// Unrecognized custom persona with no explicit model_tier defaults to inherit
+	customUnknown := map[string]any{
+		"id":    "PER-CUSTOM-WIDGET",
+		"role":  "widget_operator",
+		"title": "Widget Operator",
+	}
+	assert.Equal(t, "inherit", ClaudeCodeModelForPersona(customUnknown))
+	rendered := RenderClaudeCodeAgentMarkdown(customUnknown, "zqk-widget", nil)
+	assert.Contains(t, rendered, "model: inherit\n")
 }

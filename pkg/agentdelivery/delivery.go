@@ -5,6 +5,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/policy"
+	"github.com/zqk-os/zqk/pkg/router"
 )
 
 // Prompt is the payload to hand to an agent surface (IDE, API, queue).
@@ -17,6 +18,12 @@ type Prompt struct {
 	DestPath string
 	// TDE is the Trust-Domain Envelope providing Neurological Governance rules.
 	TDE *policy.TrustDomainEnvelope
+	// Tier is an optional vendor-neutral model routing tier resolved via HostModelAdapter.
+	Tier router.ModelTier
+	// Model is an optional explicit host model alias/identifier override (takes precedence over Tier).
+	Model string
+	// Host is an optional target host vendor identifier (e.g. "claude_code", "antigravity", "generic").
+	Host string
 }
 
 // Result describes where the prompt landed for audit logs (CRIT-AO-002).

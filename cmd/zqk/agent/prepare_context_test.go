@@ -34,6 +34,12 @@ func TestNewPrepareContextCmd(t *testing.T) {
 	if cmd.Flags().Lookup("host") == nil {
 		t.Errorf("expected --host flag")
 	}
+	if cmd.Flags().Lookup("tier") == nil {
+		t.Errorf("expected --tier flag")
+	}
+	if cmd.Flags().Lookup("model") == nil {
+		t.Errorf("expected --model flag")
+	}
 }
 
 func TestPrepareContextCmd_Execution(t *testing.T) {
@@ -434,4 +440,87 @@ func TestPrepareContextCmd_ReadOnlyPersonaDerivesReadOnlyWorkClass(t *testing.T)
 		assert.Contains(t, prompt, "Code Implementation & Mutation", "persona=%q", personaRef)
 		assert.NotContains(t, prompt, "## Read-Only Verification Mode", "persona=%q", personaRef)
 	}
+}
+
+func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	cases := []struct {
+		name          string
+		args          []string
+		expectedTier  string
+		expectedModel string
+		expectedHost  string
+	}{
+		{
+			name:          "claude_code_engineer_standard_sonnet",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Implement API", "--host", "claude_code", "--format", "json"},
+			expectedTier:  "standard",
+			expectedModel: "sonnet",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "claude_code_qa_fast_haiku",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "Verify criteria", "--host", "claude_code", "--format", "json"},
+			expectedTier:  "fast",
+			expectedModel: "haiku",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "antigravity_architect_heavy_pro",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "antigravity", "--format", "json"},
+			expectedTier:  "heavy",
+			expectedModel: "pro",
+			expectedHost:  "antigravity",
+		},
+		{
+			name:          "generic_architect_heavy_inherit",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "generic", "--format", "json"},
+			expectedTier:  "heavy",
+			expectedModel: "inherit",
+			expectedHost:  "generic",
+		},
+		{
+			name:          "explicit_tier_override",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Complex migration", "--host", "claude_code", "--tier", "heavy", "--format", "json"},
+			expectedTier:  "heavy",
+			expectedModel: "opus",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "explicit_model_override",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Quick check", "--host", "claude_code", "--model", "haiku", "--format", "json"},
+			expectedTier:  "fast",
+			expectedModel: "haiku",
+			expectedHost:  "claude_code",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := executeAgentCommand(t, tempDir, provider, tc.args...)
+			require.NoError(t, err, "out: %s", out)
+
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &payload))
+			assert.Equal(t, tc.expectedTier, payload["recommended_tier"])
+			assert.Equal(t, tc.expectedModel, payload["recommended_model"])
+			assert.Equal(t, tc.expectedHost, payload["host"])
+
+			prompt, _ := payload["prompt"].(string)
+			assert.Contains(t, prompt, "Model Routing: tier="+tc.expectedTier+", model="+tc.expectedModel+" (host: "+tc.expectedHost+")")
+		})
+	}
+
+	// Negative boundary: invalid --tier must be rejected
+	_, err := executeAgentCommand(t, tempDir, provider,
+		"prepare-context",
+		"--description", "Invalid tier check",
+		"--host", "claude_code",
+		"--tier", "quantum",
+		"--format", "json",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported --tier")
 }
