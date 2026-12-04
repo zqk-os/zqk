@@ -44,6 +44,7 @@ type HygieneConfig struct {
 	CheckReferenceIntegrity        bool     `yaml:"check_reference_integrity"`
 	CheckMagicBuffers              bool     `yaml:"check_magic_buffers"`
 	CheckAllocSizeOverflow         bool     `yaml:"check_alloc_size_overflow"`
+	CheckVendorNeutralCore         bool     `yaml:"check_vendor_neutral_core"`
 	CheckFormatting                bool     `yaml:"check_formatting"`
 	CheckImperativeBlankValidation bool     `yaml:"check_imperative_blank_validation"`
 	FormattingExemptions           []string `yaml:"formatting_exemptions"`
@@ -123,6 +124,7 @@ func DefaultConfig() *GatesConfig {
 			CheckRawGoroutines:             true,
 			CheckReferenceIntegrity:        true,
 			CheckAllocSizeOverflow:         true,
+			CheckVendorNeutralCore:         true,
 			CheckFormatting:                true,
 			CheckImperativeBlankValidation: true,
 			FormattingExemptions:           []string{"vendor/*", "*/testdata/*"},

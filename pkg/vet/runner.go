@@ -179,6 +179,14 @@ func (r *Runner) runHygiene(files []string) ([]Finding, error) {
 		findings = append(findings, allocFindings...)
 	}
 
+	if r.Config.Hygiene.CheckVendorNeutralCore {
+		vendorFindings, err := CheckVendorNeutralCore(r.Root, files, r.Config)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, vendorFindings...)
+	}
+
 	if r.Config.Hygiene.CheckDups {
 		dupFindings, err := CheckDuplication(r.Root, files, r.Config)
 		if err != nil {
