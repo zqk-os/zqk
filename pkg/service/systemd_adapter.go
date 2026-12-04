@@ -277,7 +277,7 @@ func (a *SystemdAdapter) CleanupLegacy(ctx context.Context, legacyIDs []string) 
 		return nil, err
 	}
 
-	targetSet := make(map[string]struct{}, len(legacyIDs)*2)
+	targetSet := make(map[string]struct{}, len(legacyIDs))
 	for _, id := range legacyIDs {
 		targetSet[a.unitName(id)] = struct{}{}
 		targetSet[id] = struct{}{}

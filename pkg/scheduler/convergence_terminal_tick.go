@@ -222,8 +222,10 @@ func buildFollowupDraftConvergenceSessionObject(priorSessionID string, prior map
 			}
 		}
 		out := base.ToEventMap()
-		merged := make(map[string]any, len(out)+4)
-		maps.Copy(merged, out)
+		merged := maps.Clone(out)
+		if merged == nil {
+			merged = make(map[string]any)
+		}
 		merged[objects.FieldKeyKind] = objects.KindConvergenceSession
 		merged[objects.FieldKeySchemaVersion] = objects.DefaultSchemaVersion
 		delete(merged, objects.FieldKeyID)

@@ -27,7 +27,7 @@ func AddPackOwnedKinds(kinds []string) {
 	if len(kinds) == 0 {
 		return
 	}
-	have := make(map[string]struct{}, len(packOwnedKinds)+len(kinds))
+	have := make(map[string]struct{}, len(packOwnedKinds))
 	for _, kind := range packOwnedKinds {
 		have[kind] = struct{}{}
 	}

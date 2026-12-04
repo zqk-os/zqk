@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -462,13 +464,11 @@ func (e *TraversalEngine) traverseStep(
 			}
 
 			// Extend path
-			newPath := make([]map[string]any, len(currentPath), len(currentPath)+1)
-			copy(newPath, currentPath)
-			newPath = append(newPath, targetNode)
+			newPath := append(slices.Clone(currentPath), targetNode)
 
-			newActiveIDs := make(map[string]bool, len(activePathIDs)+1)
-			for k, v := range activePathIDs {
-				newActiveIDs[k] = v
+			newActiveIDs := maps.Clone(activePathIDs)
+			if newActiveIDs == nil {
+				newActiveIDs = make(map[string]bool)
 			}
 			newActiveIDs[targetID] = true
 

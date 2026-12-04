@@ -1,6 +1,7 @@
 package instance_builders
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -38,8 +39,7 @@ var specKindSystemFields = func() struct {
 // FieldOrderFromSpec returns system fields, then the spec's resolved fields in sorted order.
 // A missing spec still returns the system prefix so callers can build an instance map.
 func FieldOrderFromSpec(ontology string) []string {
-	order := make([]string, 0, len(specKindSystemFields.order)+10)
-	order = append(order, specKindSystemFields.order...)
+	order := slices.Clone(specKindSystemFields.order)
 
 	spec, err := objects.GetGlobalSpecLoader().LoadSpecWithInheritance(ontology + specKindFileExtYAML)
 	if err != nil || spec == nil || spec.ResolvedFields == nil {

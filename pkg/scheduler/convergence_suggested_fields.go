@@ -125,7 +125,7 @@ func BuildConvergenceObjectUpdateBody(suggested map[string]any, stampTombstone b
 		objects.FieldKeyNextAction,
 		objects.FieldKeyCurrentPhase,
 	}
-	body := make(map[string]any, len(keys)+3)
+	body := make(map[string]any, len(keys))
 	for _, k := range keys {
 		if v, ok := suggested[k]; ok {
 			body[k] = v

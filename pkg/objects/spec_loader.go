@@ -3,6 +3,7 @@ package objects
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -541,10 +542,7 @@ func (sl *SpecLoader) resolveFieldReferences(spec *Spec) {
 		}
 		resolvedRef := sl.loadFieldReference(refStr)
 		if resolvedRef != nil {
-			merged := make(map[string]any, len(resolvedRef)+len(fieldMap))
-			for k, v := range resolvedRef {
-				merged[k] = v
-			}
+			merged := maps.Clone(resolvedRef)
 			for k, v := range fieldMap {
 				if k != "$ref" && k != "ref" {
 					merged[k] = v
