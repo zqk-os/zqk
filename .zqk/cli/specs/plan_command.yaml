@@ -1,0 +1,7 @@
+$schema: _schemas/command_spec.schema.json
+name: plan
+short: Priority plan branch and execution lifecycle primitives
+description: |-
+    Manage priority plan git integration branches and execution lifecycle primitives.
+    Use 'zqk plan branch <PRI-ID>' to fetch origin/main and provision a clean
+    integration/<PRI-ID> branch for parallel worktree execution.

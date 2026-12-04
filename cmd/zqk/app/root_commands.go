@@ -48,6 +48,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/ops"
 	"github.com/zqk-os/zqk/cmd/zqk/organizational"
 	packcmd "github.com/zqk-os/zqk/cmd/zqk/pack"
+	plancmd "github.com/zqk-os/zqk/cmd/zqk/plan"
 	"github.com/zqk-os/zqk/cmd/zqk/precommit"
 	"github.com/zqk-os/zqk/cmd/zqk/prime"
 	querycmd "github.com/zqk-os/zqk/cmd/zqk/query"
@@ -105,6 +106,11 @@ func registerCommands() {
 	doCmdInst := do.NewDoCmd()
 	doCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(doCmdInst)
+
+	// Priority plan git-branch lifecycle primitives (zqk plan branch <PRI-ID>)
+	planCmdInst := plancmd.NewPlanCmd()
+	planCmdInst.GroupID = "everyday"
+	rootCmd.AddCommand(planCmdInst)
 
 	// Turnkey autopilot convergence runner (zqk autopilot / zqk pilot)
 	autopilotCmdInst := autopilot.NewAutopilotCmd()

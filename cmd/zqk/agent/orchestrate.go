@@ -39,6 +39,7 @@ type OrchestrateOptions struct {
 	PersonaID      string
 	Timeout        time.Duration
 	NoExecute      bool
+	BatchPlan      bool
 }
 
 // NewOrchestrateCmd creates the orchestrate command
@@ -47,11 +48,15 @@ func NewOrchestrateCmd() *cobra.Command {
 	if cmd.Flags().Lookup("no-execute") == nil {
 		cmd.Flags().Bool("no-execute", false, "Mint task envelopes and return JSON without launching agent execution processes")
 	}
+	if cmd.Flags().Lookup("batch-plan") == nil {
+		cmd.Flags().Bool("batch-plan", false, "Emit a conflict-partitioned parallel batch DAG without launching agent execution processes")
+	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		sessionID, _ := cmd.Flags().GetString("session-id")
 		ambientContext, _ := cmd.Flags().GetString("ambient-context")
 		personaID, _ := cmd.Flags().GetString("persona-id")
 		noExecute, _ := cmd.Flags().GetBool("no-execute")
+		batchPlan, _ := cmd.Flags().GetBool("batch-plan")
 		timeout := cli.GetTimeout(cmd)
 		opts := OrchestrateOptions{
 			SessionID:      sessionID,
@@ -59,6 +64,7 @@ func NewOrchestrateCmd() *cobra.Command {
 			PersonaID:      personaID,
 			Timeout:        timeout,
 			NoExecute:      noExecute,
+			BatchPlan:      batchPlan,
 		}
 		var planArg string
 		if len(args) > 0 {
