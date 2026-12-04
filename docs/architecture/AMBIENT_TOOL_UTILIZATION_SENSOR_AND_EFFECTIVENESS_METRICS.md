@@ -69,7 +69,7 @@ The sensor auto-classifies tools when explicit flags are omitted:
 
 | Category | Tools & Patterns | Architectural Rationale |
 | :--- | :--- | :--- |
-| **Specialized** | `zgrep`, `zqk grep`, `zqk read_code`, `zqk test`, `zqk object`, `zqk new`, `zqk agent`, `zqk docman`, `zqk-vet` | Sub-15ms AST indexing, structured token budgeting, kernel CAS enforcement. |
+| **Specialized** | `zgrep`, `zqk grep`, `zqk read_code`, `zqk test`, `zqk object`, `zqk new`, `zqk agent`, `zqk docman`, `zqk-vet` | Indexed trigram & polyglot AST search, structured token budgeting, kernel CAS enforcement. |
 | **Fallback** | `grep`, `egrep`, `fgrep`, `rgrep`, `rg`, `find`, `cat`, `sed`, `awk`, `head`, `go test` | Unbudgeted raw file dumps, unbounded context expansion, shell bypassing. |
 
 ---
