@@ -91,6 +91,7 @@ func NewCAPCmd() *cobra.Command {
 	cmd.AddCommand(NewCAPStartCmd())
 	cmd.AddCommand(NewCAPStopCmd())
 	cmd.AddCommand(NewCAPStatusCmd())
+	cmd.AddCommand(NewCAPWaitCmd())
 	return cmd
 }
 

@@ -1,0 +1,40 @@
+$schema: ../../schemas/command_spec.schema.json
+name: wait
+short: Block until a new CAP heartbeat dispatch, stage advance, gate disable, or timeout occurs
+description: |
+  Vendor-neutral wake primitive for unattended CAP sessions.
+  Blocks cleanly without busy-waiting until a new CAP heartbeat dispatch event appears in
+  .zqk/logs/ide-hooks/agent_chat_channel.jsonl, a new stage advance appears in
+  .zqk/state/cap_advance_journal.jsonl, the CAP gate in .zqk/state/cap_gate.json is disabled,
+  or --timeout expires. Exits 0 with a structured event payload.
+flags:
+  - name: timeout
+    type: duration
+    default: "10m"
+    description: "Maximum duration to wait before exiting with a timeout event"
+  - name: poll-interval
+    type: duration
+    default: "2s"
+    description: "Polling interval for checking CAP event journals and gate state"
+  - name: since-seq
+    type: int
+    default: 0
+    description: "1-based event sequence cursor in agent_chat_channel.jsonl (0 snapshots current end at invocation)"
+  - name: format
+    short: "f"
+    type: string
+    default: "json"
+    description: "Output format (json, text, yaml)"
+args:
+  type: no_args
+help:
+  examples:
+    - comment: Wait up to 10 minutes for the next CAP heartbeat dispatch or stage advance
+      command: '%s agent cap wait --format json'
+    - comment: Wait with custom timeout and poll interval from a sequence cursor
+      command: '%s agent cap wait --timeout 5m --poll-interval 1s --since-seq 42 --format json'
+  exclude_flags:
+    - format
+    - timeout
+run_e: runCAPWait
+common_flags: true

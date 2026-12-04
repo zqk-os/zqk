@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,7 @@ const (
 	capHeartbeatActiveTurnLockFile          = "active_turn.lock"
 	capHeartbeatMetadataSkipWindowsKey      = "skip_windows"
 	capHeartbeatDefaultNextStep             = "run zqk workflow whats-next"
+	capHeartbeatMaxNextStepIDs              = 3
 
 	capHeartbeatLogEventDispatched = "cap_heartbeat_dispatched"
 	capHeartbeatLogEventSkipped    = "cap_heartbeat_skipped"
@@ -618,10 +620,38 @@ func (h *CapHeartbeatHandler) computeNextStep(ctx context.Context, gov *communit
 		}
 	}
 
+	var shovelReadyBLIs, activeTasks []string
+	if planID != emptyValue {
+		shovelReadyBLIs, activeTasks = h.inspectPlanActionableWork(ctx, planID)
+	}
+
 	amb := whatsnext.LoadKernelAmbience(h.projectRoot)
 	fill := whatsnext.CompileFillItem(&amb)
 
 	switch {
+	case planID != emptyValue && len(shovelReadyBLIs) > 0 && len(activeTasks) > 0:
+		nextStep = fmt.Sprintf(
+			"claim/orchestrate plan %s (%d shovel-ready BLIs: %s; %d active tasks: %s)",
+			planID,
+			len(shovelReadyBLIs),
+			formatCAPNextStepIDs(shovelReadyBLIs, capHeartbeatMaxNextStepIDs),
+			len(activeTasks),
+			formatCAPNextStepIDs(activeTasks, capHeartbeatMaxNextStepIDs),
+		)
+	case planID != emptyValue && len(shovelReadyBLIs) > 0:
+		nextStep = fmt.Sprintf(
+			"claim/orchestrate plan %s (%d shovel-ready BLIs: %s)",
+			planID,
+			len(shovelReadyBLIs),
+			formatCAPNextStepIDs(shovelReadyBLIs, capHeartbeatMaxNextStepIDs),
+		)
+	case planID != emptyValue && len(activeTasks) > 0:
+		nextStep = fmt.Sprintf(
+			"continue plan %s (%d active agent tasks: %s)",
+			planID,
+			len(activeTasks),
+			formatCAPNextStepIDs(activeTasks, capHeartbeatMaxNextStepIDs),
+		)
 	case planID != emptyValue && fill != nil && strings.TrimSpace(fill.CommandHint) != emptyValue:
 		nextStep = fmt.Sprintf("continue plan %s (fill: %s)", planID, strings.TrimSpace(fill.CommandHint))
 	case planID != emptyValue && planTitle != emptyValue:
@@ -638,6 +668,170 @@ func (h *CapHeartbeatHandler) computeNextStep(ctx context.Context, gov *communit
 		nextStep = capHeartbeatDefaultNextStep
 	}
 	return planID, nextStep
+}
+
+// inspectPlanActionableWork discovers shovel-ready backlog_items and in-flight
+// agent_tasks belonging to planID so CAP heartbeat wakes prioritize active plan
+// delivery over draft-plane housekeeping.
+func (h *CapHeartbeatHandler) inspectPlanActionableWork(ctx context.Context, planID string) (shovelReadyBLIs, activeTasks []string) {
+	if h == nil || h.storage == nil {
+		return nil, nil
+	}
+	normPlanID := normalizeCAPRefID(planID)
+	if normPlanID == emptyValue {
+		return nil, nil
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storCtx := pkgctx.NewStorageContext()
+
+	planBLISet := make(map[string]struct{})
+	if planObj, err := h.storage.Read(ctx, secCtx, normPlanID); err == nil && planObj != nil {
+		for _, ref := range extractCAPRefList(planObj[objects.FieldKeyBacklogItemRefs]) {
+			if id := normalizeCAPRefID(ref); id != emptyValue {
+				planBLISet[id] = struct{}{}
+			}
+		}
+	}
+
+	if res, err := h.storage.List(ctx, secCtx, storCtx, storagepkg.ListFilter{
+		Kind: objects.KindBacklogItem,
+	}); err == nil && res != nil {
+		for _, obj := range res.Objects {
+			bliID, _ := obj[objects.FieldKeyID].(string)
+			bliID = strings.TrimSpace(bliID)
+			if bliID == emptyValue {
+				continue
+			}
+			if !capObjectBelongsToPlan(obj, bliID, normPlanID, planBLISet) {
+				continue
+			}
+			planBLISet[bliID] = struct{}{}
+			status, _ := obj[objects.FieldKeyStatus].(string)
+			if isCAPShovelReadyBLIStatus(status) {
+				shovelReadyBLIs = append(shovelReadyBLIs, bliID)
+			}
+		}
+	}
+
+	if res, err := h.storage.List(ctx, secCtx, storCtx, storagepkg.ListFilter{
+		Kind: objects.KindAgentTask,
+	}); err == nil && res != nil {
+		for _, obj := range res.Objects {
+			taskID, _ := obj[objects.FieldKeyID].(string)
+			taskID = strings.TrimSpace(taskID)
+			if taskID == emptyValue {
+				continue
+			}
+			status, _ := obj[objects.FieldKeyStatus].(string)
+			if !isCAPActiveAgentTaskStatus(status) {
+				continue
+			}
+			if capTaskBelongsToPlan(obj, normPlanID, planBLISet) {
+				activeTasks = append(activeTasks, taskID)
+			}
+		}
+	}
+
+	sort.Strings(shovelReadyBLIs)
+	sort.Strings(activeTasks)
+	return shovelReadyBLIs, activeTasks
+}
+
+func capObjectBelongsToPlan(obj map[string]any, objID, planID string, planBLISet map[string]struct{}) bool {
+	if _, ok := planBLISet[objID]; ok {
+		return true
+	}
+	if raw, ok := obj[objects.FieldKeyPriorityPlanRef].(string); ok && normalizeCAPRefID(raw) == planID {
+		return true
+	}
+	for _, ref := range extractCAPRefList(obj[objects.FieldKeyPriorityPlanRefs]) {
+		if normalizeCAPRefID(ref) == planID {
+			return true
+		}
+	}
+	return false
+}
+
+func capTaskBelongsToPlan(obj map[string]any, planID string, planBLISet map[string]struct{}) bool {
+	if raw, ok := obj[objects.FieldKeyPriorityPlanRef].(string); ok && normalizeCAPRefID(raw) == planID {
+		return true
+	}
+	if raw, ok := obj[objects.FieldKeyBacklogItemRef].(string); ok {
+		if _, matched := planBLISet[normalizeCAPRefID(raw)]; matched {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeCAPRefID(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(trimmed, ':'); idx >= 0 {
+		trimmed = strings.TrimSpace(trimmed[idx+1:])
+	}
+	return trimmed
+}
+
+func extractCAPRefList(val any) []string {
+	switch typed := val.(type) {
+	case []string:
+		return typed
+	case []any:
+		var out []string
+		for _, item := range typed {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != emptyValue {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func isCAPShovelReadyBLIStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case emptyValue,
+		objects.ObjectStatusPlanned,
+		objects.ObjectStatusOpen,
+		objects.ObjectStatusNotStarted,
+		objects.ObjectStatusApproved,
+		objects.ObjectStatusPending,
+		objects.ObjectStatusPendingImplementation,
+		objects.ObjectStatusInProgress,
+		objects.ObjectStatusActive,
+		objects.ObjectStatusPendingVerification,
+		objects.ObjectStatusAwaitingVerification:
+		return true
+	default:
+		return false
+	}
+}
+
+func isCAPActiveAgentTaskStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case objects.ObjectStatusInProgress,
+		objects.ObjectStatusActive,
+		objects.ObjectStatusPending,
+		objects.ObjectStatusProcessing,
+		objects.ObjectStatusPendingImplementation,
+		objects.ObjectStatusPendingVerification,
+		objects.ObjectStatusAwaitingVerification:
+		return true
+	default:
+		return false
+	}
+}
+
+func formatCAPNextStepIDs(ids []string, limit int) string {
+	if len(ids) == 0 {
+		return emptyValue
+	}
+	if limit <= 0 || len(ids) <= limit {
+		return strings.Join(ids, ", ")
+	}
+	return fmt.Sprintf("%s (+%d more)", strings.Join(ids[:limit], ", "), len(ids)-limit)
 }
 
 func buildCAPHeartbeatWakeMessage(planID, nextStep string) string {
