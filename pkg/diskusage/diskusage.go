@@ -117,7 +117,7 @@ func Scan(root string, opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	entries := make([]Entry, 0, len(dirSizes)+len(fileEntries))
+	entries := make([]Entry, 0, len(dirSizes))
 	for path, sz := range dirSizes {
 		depth := pathDepth(root, path)
 		if depth < 0 || depth > opts.MaxDepth {

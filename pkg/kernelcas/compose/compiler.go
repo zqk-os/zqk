@@ -38,7 +38,7 @@ func NewCompiler(projectRoot string) *Compiler {
 func (c *Compiler) CompileAllCritical() ([]*Definition, error) {
 	kinds := criticalKinds()
 	pipelineKinds := AllPipelineKinds()
-	out := make([]*Definition, 0, len(kinds)*len(pipelineKinds))
+	out := make([]*Definition, 0, len(kinds))
 	for _, okind := range kinds {
 		for _, pk := range pipelineKinds {
 			intent := IntentsForPipelineKind(pk)

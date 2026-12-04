@@ -185,8 +185,8 @@ func ValidateFilterFields(kind string, filters map[string]any) error {
 		return nil
 	}
 
-	validFields := make(map[string]bool, len(kindFields.AllFields)+16)
-	fieldList := make([]string, 0, len(kindFields.AllFields)+16)
+	validFields := make(map[string]bool, len(kindFields.AllFields))
+	fieldList := make([]string, 0, len(kindFields.AllFields))
 	for _, f := range kindFields.AllFields {
 		validFields[f.Name] = true
 		fieldList = append(fieldList, f.Name)

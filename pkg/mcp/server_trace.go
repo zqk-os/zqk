@@ -119,7 +119,7 @@ func logTraceError(msg string, err error, keyvals ...string) {
 	logger := getSystemLogger()
 
 	// Convert keyvals to logging fields
-	fields := make([]logging.Field, 0, len(keyvals)/2+1)
+	var fields []logging.Field
 	for i := 0; i < len(keyvals); i += 2 {
 		if i+1 < len(keyvals) {
 			fields = append(fields, logging.String(keyvals[i], keyvals[i+1]))

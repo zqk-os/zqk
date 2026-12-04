@@ -413,7 +413,7 @@ func (s *Sampler) createMetricObject(
 
 	factory := NewMetricFactory(s.storage)
 
-	additionalFields := make(map[string]any, len(aggregations)+1)
+	additionalFields := make(map[string]any, len(aggregations))
 	additionalFields[objects.FieldKeyBatchSize] = s.config.BatchSize
 	maps.Copy(additionalFields, aggregations)
 

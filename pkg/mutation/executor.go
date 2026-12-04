@@ -342,7 +342,7 @@ func (e *ZQLExecutor) resolveExpression(expr ZQLExpression, bindings map[string]
 		}
 
 		// Build payload object map
-		res := make(map[string]any, len(x.Payload.Fields)+2)
+		res := make(map[string]any, len(x.Payload.Fields))
 		for k, fExpr := range x.Payload.Fields {
 			val, err := e.resolveExpression(fExpr, bindings)
 			if err != nil {

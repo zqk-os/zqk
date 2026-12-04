@@ -158,7 +158,7 @@ func (stg *TemplateGenerator) GenerateTemplateWithTokens(kind string) (*Template
 	// Build field info map and required fields list
 	fieldInfoMap := make(map[string]*FieldTokenInfo)
 	requiredFieldNames := make([]string, 0, len(requiredFields))
-	tokens := make([]string, 0, len(requiredFields)+len(optionalFields))
+	tokens := make([]string, 0, len(requiredFields))
 
 	// Process required fields
 	if len(requiredFields) > 0 {

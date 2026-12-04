@@ -1047,8 +1047,7 @@ func (c *memgraphConnection) ExecuteBatch(ctx context.Context, operations []prov
 							if props == nil {
 								props = map[string]any{}
 							}
-							rowProps := make(map[string]any, len(props)+1)
-							maps.Copy(rowProps, props)
+							rowProps := maps.Clone(props)
 							rowProps[objects.FieldKeyID] = currID
 							batchData = append(batchData, map[string]any{
 								objects.FieldKeyID: currID,
