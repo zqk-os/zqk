@@ -3,6 +3,7 @@ package audit
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -140,9 +141,7 @@ func MergeMetrics(prefix, separator string, metric1, metric2 map[string]any) map
 
 	ids1, _ := metric1[MergeKeyAggregatedEventIDs].([]string)
 	ids2, _ := metric2[MergeKeyAggregatedEventIDs].([]string)
-	allIDs := make([]string, 0, len(ids1)+len(ids2))
-	allIDs = append(allIDs, ids1...)
-	allIDs = append(allIDs, ids2...)
+	allIDs := slices.Concat(ids1, ids2)
 	expandedIDs := ExpandIDRanges(prefix, separator, allIDs)
 	eventsForCompression := make([]map[string]any, len(expandedIDs))
 	for i, id := range expandedIDs {
@@ -201,7 +200,7 @@ func MergeAnyMetrics(prefix, separator string, first, second any) (map[string]an
 
 // MergeIntMaps adds counts from m2 into a copy of m1.
 func MergeIntMaps(m1, m2 map[string]int) map[string]int {
-	merged := make(map[string]int, len(m1)+len(m2))
+	merged := make(map[string]int, len(m1))
 	maps.Copy(merged, m1)
 	for k, v := range m2 {
 		merged[k] += v

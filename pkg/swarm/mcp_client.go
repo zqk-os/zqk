@@ -287,7 +287,7 @@ func isEagerTool(name string) bool {
 func mcpChildEnviron(parent []string, workDir string) []string {
 	workDir = strings.TrimSpace(workDir)
 	wtKey := zqkenv.AgentWorktreeRoot().Name() + "="
-	out := make([]string, 0, len(parent)+3)
+	out := make([]string, 0, len(parent))
 
 	var hasSession bool
 	var hasSessionID bool

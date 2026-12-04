@@ -42,9 +42,5 @@ func (e *Engine) correlationFields(ctx context.Context) []logging.Field {
 }
 
 func (e *Engine) fields(ctx context.Context, extra ...logging.Field) []logging.Field {
-	base := e.correlationFields(ctx)
-	out := make([]logging.Field, 0, len(base)+len(extra))
-	out = append(out, base...)
-	out = append(out, extra...)
-	return out
+	return append(e.correlationFields(ctx), extra...)
 }

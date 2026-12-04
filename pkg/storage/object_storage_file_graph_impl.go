@@ -163,7 +163,7 @@ func (f *FileObjectStorage) GetPath(ctx context.Context, secCtx *pkgctx.Security
 			copy(newPath, current.path)
 			newPath = append(newPath, normalizedRefID)
 
-			newVisited := make(map[string]bool, len(current.visited)+1)
+			newVisited := make(map[string]bool, len(current.visited))
 			maps.Copy(newVisited, current.visited)
 			newVisited[normalizedRefID] = true
 

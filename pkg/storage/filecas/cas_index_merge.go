@@ -20,7 +20,7 @@ var casDateBucketNameRe = regexp.MustCompile(`^\d{4}-\d{2}(-\d{2})?$`)
 //
 // overlay a full stale process map onto a fresher disk snapshot.
 func MergeCASIndexMaps(kindDir string, disk, memory map[string]string) map[string]string {
-	out := make(map[string]string, len(disk)+len(memory))
+	out := make(map[string]string, len(disk))
 	if disk != nil {
 		maps.Copy(out, disk)
 	}

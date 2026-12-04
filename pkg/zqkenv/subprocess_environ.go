@@ -40,8 +40,9 @@ func SubprocessEnvironWithTestRoot(testRoot string) []string {
 	childTR := subprocessChildTestRootEnvKey + "="
 	zqkPR := subprocessChildZQKProjectRootEnvKey + "="
 	zqkTD := subprocessChildZQKTestDataDirEnvKey + "="
-	out := make([]string, 0, len(os.Environ())+1)
-	for _, e := range os.Environ() {
+	env := os.Environ()
+	out := make([]string, 0, len(env))
+	for _, e := range env {
 		if strings.HasPrefix(e, tr) || strings.HasPrefix(e, pr) || strings.HasPrefix(e, td) {
 			continue
 		}

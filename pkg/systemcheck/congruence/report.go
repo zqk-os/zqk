@@ -328,7 +328,7 @@ func UpdateReportsIndex(reportDir, jsonPath string, report *operational.Congruen
 		}
 	}
 	index.Latest = &entry
-	newReports := make([]ObjectCountReportEntry, 0, len(index.Reports)+1)
+	newReports := make([]ObjectCountReportEntry, 0, len(index.Reports))
 	newReports = append(newReports, entry)
 	for _, e := range index.Reports {
 		if e.Path != entry.Path {

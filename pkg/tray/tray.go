@@ -52,7 +52,7 @@ type Config struct {
 // Merge overlays user entries onto defaults by name (replace if same name; append new names).
 func Merge(defaults, user []Entry) []Entry {
 	byName := make(map[string]Entry)
-	order := make([]string, 0, len(defaults)+len(user))
+	order := make([]string, 0, len(defaults))
 	for _, e := range defaults {
 		if e.Name == "" {
 			continue
