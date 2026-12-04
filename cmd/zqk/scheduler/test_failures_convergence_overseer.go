@@ -37,13 +37,20 @@ func runTestFailuresConvergenceRecordOverseerRunFromCmd(cmd *cobra.Command, args
 	return runTestFailuresConvergenceRecordOverseerRun(ctx, cmd, args)
 }
 
-func runTestFailuresConvergenceRecordOverseerRun(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
+func resolveOverseerRootAndCoord(cliCtx *cli.Context, cmd *cobra.Command) (string, string, error) {
 	projectRoot := resolveOverseerProjectRoot(cliCtx)
 	if projectRoot == emptyValue {
-		return errfmt.Errorf("project root not found")
+		return "", "", errfmt.Errorf("project root not found")
 	}
 	coord, _ := cmd.Flags().GetString("coordinator-session-id")
-	coord = strings.TrimSpace(coord)
+	return projectRoot, strings.TrimSpace(coord), nil
+}
+
+func runTestFailuresConvergenceRecordOverseerRun(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
+	projectRoot, coord, err := resolveOverseerRootAndCoord(cliCtx, cmd)
+	if err != nil {
+		return err
+	}
 	if coord == emptyValue && len(args) > 0 {
 		coord = strings.TrimSpace(args[0])
 	}
@@ -170,12 +177,10 @@ func emitOverseerSkipped(cmd *cobra.Command) error {
 }
 
 func runTestFailuresConvergenceOverseer(cliCtx *cli.Context, cmd *cobra.Command) error {
-	projectRoot := resolveOverseerProjectRoot(cliCtx)
-	if projectRoot == emptyValue {
-		return errfmt.Errorf("project root not found")
+	projectRoot, coord, err := resolveOverseerRootAndCoord(cliCtx, cmd)
+	if err != nil {
+		return err
 	}
-	coord, _ := cmd.Flags().GetString("coordinator-session-id")
-	coord = strings.TrimSpace(coord)
 	if coord == emptyValue {
 		return errfmt.Errorf("--coordinator-session-id is required")
 	}
