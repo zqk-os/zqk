@@ -203,6 +203,10 @@ func getSystemHealthDataMCPFast(projectRoot string) map[string]any {
 	return healthData
 }
 
+// defaultSystemStatusCheckTimeout bounds the embedded `zqk system check --fast` probe in `zqk system status`.
+// 30s accommodates mature 5,000+ object kernels where a 10s budget caused false "degraded (health check timed out)" reports.
+const defaultSystemStatusCheckTimeout = 30 * time.Second
+
 // getSystemHealthData gets system health information by running system check
 // Returns health summary including blocking issues, warnings, scheduler status, and overall status
 func getSystemHealthData(projectRoot string) map[string]any {
@@ -235,7 +239,7 @@ func getSystemHealthData(projectRoot string) map[string]any {
 	zqkBin := resolveStatusCheckBinary(projectRoot)
 
 	// Run system check with JSON output for parsing (quick check, no auto-fix)
-	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), 10*time.Second)
+	ctx, cancel := stdctx.WithTimeout(stdctx.Background(), defaultSystemStatusCheckTimeout)
 	defer cancel()
 
 	cmd := execwrap.CommandContext(ctx, zqkBin, "system", "check", "--format", "json", "--fast")
