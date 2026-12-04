@@ -38,6 +38,14 @@ func TestAssess_mcpPinHijack(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "")
+	t.Setenv("CURSOR_TRACE_ID", "")
+	t.Setenv("CURSOR_AGENT", "")
+	t.Setenv("CURSOR_SESSION_ID", "")
+	t.Setenv("ANTIGRAVITY_AGENT", "")
+	t.Setenv("ANTIGRAVITY_SESSION_ID", "")
+	t.Setenv("GEMINI_CLI", "")
 	t.Setenv(zqkenv.ProjectRoot().Name(), seated)
 	cursor := filepath.Join(home, ".cursor")
 	if err := fileutil.MkdirAll(cursor, paths.DirPerm755); err != nil {
@@ -182,6 +190,28 @@ func TestAssess_HostScopedSovereignty_1336(t *testing.T) {
 		}
 		if !foundInfo {
 			t.Fatalf("expected advisory info conflict for unrelated cursor global pin, got %+v", rep.Conflicts)
+		}
+	})
+
+	t.Run("antigravity_ignores_unrelated_cursor_global_pin", func(t *testing.T) {
+		home, seated, other := makeEnv(t, "antigravity-ok")
+		t.Setenv("ANTIGRAVITY_AGENT", "1")
+		t.Setenv(zqkenv.ProjectRoot().Name(), seated)
+
+		// Valid project-local .mcp.json for seated root
+		writeMCPJSON(t, filepath.Join(seated, ".mcp.json"), seated)
+		// Unrelated host ~/.cursor/mcp.json pins another project
+		writeMCPJSON(t, filepath.Join(home, ".cursor", "mcp.json"), other)
+
+		rep := nodesovereignty.Assess(seated)
+		if rep.ActiveHost != nodesovereignty.HostAntigravity {
+			t.Fatalf("want active_host=%s got %q", nodesovereignty.HostAntigravity, rep.ActiveHost)
+		}
+		if rep.Severity != nodesovereignty.SeverityOK {
+			t.Fatalf("antigravity session with project-local .mcp.json must NOT be hijacked by ~/.cursor/mcp.json: %+v", rep)
+		}
+		if rep.ATTN != "" {
+			t.Fatalf("expected empty ATTN, got %q", rep.ATTN)
 		}
 	})
 
