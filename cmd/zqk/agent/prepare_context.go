@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 )
 
@@ -19,6 +20,12 @@ func NewPrepareContextCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentPrepareContextCommandBuilder()
 	if cmd.Flags().Lookup("host") == nil {
 		cmd.Flags().String("host", "", "Target agent host (claude_code, antigravity, generic; auto-detected when omitted)")
+	}
+	if cmd.Flags().Lookup("tier") == nil {
+		cmd.Flags().String("tier", "", "Optional model routing tier override (fast, standard, heavy, local, inherit)")
+	}
+	if cmd.Flags().Lookup("model") == nil {
+		cmd.Flags().String("model", "", "Optional explicit model alias or identifier override (takes precedence over --tier)")
 	}
 	cmd.RunE = cli.WithProcessor(runPrepareContext)
 	return cmd
@@ -38,11 +45,18 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 	taskFlag := flags.String(cmd, "task")
 	taskIDFlag := flags.String(cmd, "task-id")
 	hostFlag := flags.String(cmd, "host")
+	tierFlag := flags.String(cmd, "tier")
+	modelFlag := flags.String(cmd, "model")
 	if err := flags.Err(); err != nil {
 		return err
 	}
 	if err := agentprompt.ValidatePromptHost(hostFlag); err != nil {
 		return err
+	}
+	if trimmedTier := strings.TrimSpace(tierFlag); trimmedTier != "" {
+		if _, ok := router.ParseModelTier(trimmedTier); !ok {
+			return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
+		}
 	}
 
 	taskID := ""
@@ -85,6 +99,8 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		Depth:       depth,
 		IncludeTDD:  includeTDD,
 		Host:        strings.TrimSpace(hostFlag),
+		Tier:        strings.TrimSpace(tierFlag),
+		Model:       strings.TrimSpace(modelFlag),
 	})
 	if err != nil {
 		return err
@@ -101,6 +117,8 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		objects.FieldKeyPersonaRef: prepared.Persona,
 		"task_id":                  prepared.TaskID,
 		"host":                     prepared.Host,
+		"recommended_tier":         string(prepared.RecommendedTier),
+		"recommended_model":        prepared.RecommendedModel,
 		"dependency_count":         prepared.DependencyCount,
 		"hint":                     "Paste prompt into subagent launch; do not cold-start without this context.",
 		"seated_root":              root,

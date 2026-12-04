@@ -127,6 +127,10 @@ type TaskPromptOptions struct {
 	Host string
 	// WorkClass scopes policies, observer context, and completion framing (coding, docs_eval, read_only).
 	WorkClass WorkClass
+	// RecommendedTier is the vendor-neutral model routing tier (fast, standard, heavy, local, inherit).
+	RecommendedTier string
+	// RecommendedModel is the host-resolved model alias or explicit model override.
+	RecommendedModel string
 }
 
 // BuildTaskPrompt creates a unified markdown prompt for an agent task, incorporating
@@ -226,6 +230,9 @@ func BuildTaskPrompt(ctx context.Context, sp storage.ObjectStorageProvider, secC
 		} else {
 			coreSb.WriteString(fmt.Sprintf("Target Agent/Pod: %s\n", opts.TargetAgent))
 		}
+	}
+	if recTier, recModel := strings.TrimSpace(opts.RecommendedTier), strings.TrimSpace(opts.RecommendedModel); recTier != "" || recModel != "" {
+		coreSb.WriteString(fmt.Sprintf("Model Routing: tier=%s, model=%s (host: %s)\n", recTier, recModel, resolvedHost))
 	}
 	if personaID != "" && sp != nil {
 		if personaObj, err := sp.Read(ctx, secCtx, personaID); err == nil && personaObj != nil {

@@ -11,11 +11,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -159,6 +161,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 	role := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyRole))
 	desc := strings.TrimSpace(objects.GetString(persona, objects.FieldKeyDescription))
 	tools := ClaudeCodeToolsForPersona(persona)
+	model := ClaudeCodeModelForPersona(persona)
 
 	whenToUse := conciseSummaryLine(desc)
 	frontmatterDesc := fmt.Sprintf("%s (%s)", title, id)
@@ -171,6 +174,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 	sb.WriteString(fmt.Sprintf("name: %s\n", slug))
 	sb.WriteString(fmt.Sprintf("description: %s\n", strconv.Quote(frontmatterDesc)))
 	sb.WriteString(fmt.Sprintf("tools: %s\n", tools))
+	sb.WriteString(fmt.Sprintf("model: %s\n", model))
 	sb.WriteString("---\n\n")
 
 	sb.WriteString(fmt.Sprintf("# %s (`%s`)\n\n", title, id))
@@ -264,6 +268,31 @@ func ClaudeCodeToolsForPersona(persona map[string]any) string {
 		}
 	}
 	return claudeReadOnlyTools
+}
+
+// ResolvePersonaModelTier derives the vendor-neutral ModelTier for a persona object.
+// Honors an explicit `model_tier` field on the persona when valid, otherwise delegates
+// to router.ResolveTier using persona role/id/title hints.
+func ResolvePersonaModelTier(persona map[string]any) router.ModelTier {
+	if raw := strings.TrimSpace(objects.GetString(persona, "model_tier")); raw != "" {
+		if parsed, ok := router.ParseModelTier(raw); ok {
+			return parsed
+		}
+	}
+	combined := strings.Join([]string{
+		objects.GetString(persona, objects.FieldKeyRole),
+		objects.GetString(persona, objects.FieldKeyID),
+		objects.GetString(persona, objects.FieldKeyTitle),
+	}, " ")
+	return router.ResolveTier(combined, "")
+}
+
+// ClaudeCodeModelForPersona resolves the Claude Code subagent frontmatter `model:` alias
+// from the persona's vendor-neutral routed tier via the thin HostModelAdapter registry.
+// Defaults to "inherit" when no routing rule matches.
+func ClaudeCodeModelForPersona(persona map[string]any) string {
+	tier := ResolvePersonaModelTier(persona)
+	return agentdelivery.ResolveHostModelAlias(string(VendorClaudeCode), tier)
 }
 
 func derivePersonaAgentSlug(persona map[string]any) string {

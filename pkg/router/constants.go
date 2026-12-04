@@ -27,14 +27,16 @@ func bindHandler[K comparable, V any](mu *sync.RWMutex, m map[K]V, key K, handle
 type ModelTier string
 
 const (
-	// TierFast designates low-latency, high-throughput models (e.g., Flash, Haiku, Mini).
+	// TierFast designates low-latency, high-throughput models.
 	TierFast ModelTier = "fast"
-	// TierStandard designates balanced general-purpose reasoning models (e.g., Pro, Sonnet, GPT-4o).
+	// TierStandard designates balanced general-purpose reasoning models.
 	TierStandard ModelTier = "standard"
-	// TierHeavy designates deep-reasoning or chain-of-thought models (e.g., o1, o3, Opus, Thinking).
+	// TierHeavy designates deep-reasoning or chain-of-thought models.
 	TierHeavy ModelTier = "heavy"
-	// TierLocal designates self-hosted or air-gapped models (e.g., Ollama, vLLM, Llama, Qwen-local).
+	// TierLocal designates self-hosted or air-gapped models.
 	TierLocal ModelTier = "local"
+	// TierInherit delegates model selection to the parent host session default.
+	TierInherit ModelTier = "inherit"
 )
 
 // ScopeMode defines the enforcement strictness for tool filesystem and command scopes.
