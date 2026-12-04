@@ -364,7 +364,7 @@ func evaluateCAPHealth(enabled, schedulerRunning bool, lastHeartbeat any, now ti
 		return false, ""
 	}
 	if !schedulerRunning {
-		return true, fmt.Sprintf("CAP gate is armed but scheduler daemon is not running; run '%s' to restore autonomous heartbeats", paths.CLIInvocation("daemon recycle"))
+		return true, fmt.Sprintf("CAP gate is armed but scheduler daemon is not running; run '%s' to restore autonomous heartbeats", paths.CLIUsage("daemon recycle"))
 	}
 	hbMap, ok := lastHeartbeat.(map[string]any)
 	if !ok {
@@ -380,7 +380,7 @@ func evaluateCAPHealth(enabled, schedulerRunning bool, lastHeartbeat any, now ti
 	}
 	age := now.Sub(ts)
 	if age > capHeartbeatStaleThreshold {
-		return true, fmt.Sprintf("CAP heartbeat is stale (last beat %s ago); inspect daemons with '%s'", age.Round(time.Second), paths.CLIInvocation("daemon status"))
+		return true, fmt.Sprintf("CAP heartbeat is stale (last beat %s ago); inspect daemons with '%s'", age.Round(time.Second), paths.CLIUsage("daemon status"))
 	}
 	return false, ""
 }
