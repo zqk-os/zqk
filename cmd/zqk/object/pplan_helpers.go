@@ -3,6 +3,7 @@ package object
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -143,9 +144,7 @@ func getAllActivePriorityPlans(cmdCtx context.Context, storageProvider storage.O
 	}
 
 	// Combine results
-	allObjects := make([]map[string]any, 0, len(resultInProgress.Objects)+len(resultActive.Objects))
-	allObjects = append(allObjects, resultInProgress.Objects...)
-	allObjects = append(allObjects, resultActive.Objects...)
+	allObjects := slices.Concat(resultInProgress.Objects, resultActive.Objects)
 
 	plans := buildPriorityPlanList(allObjects)
 

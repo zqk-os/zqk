@@ -80,7 +80,7 @@ func expandCascadeDraftDependencies(ctx context.Context, secCtx *pkgctx.Security
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	seen := make(map[string]bool, len(seedIDs)*2)
+	seen := make(map[string]bool, len(seedIDs))
 	var queue []string
 	var result []string
 

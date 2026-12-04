@@ -224,7 +224,7 @@ func recoverAgentTaskListFilters(planID string) []storage.ListFilter {
 	planID = strings.TrimSpace(planID)
 	statuses := []string{objects.ObjectStatusError, objects.ObjectStatusFailed}
 	keys := []string{objects.FieldKeyPriorityPlanRef, objects.FieldKeyPipelineRef}
-	out := make([]storage.ListFilter, 0, len(keys)*len(statuses))
+	var out []storage.ListFilter
 	for _, key := range keys {
 		for _, st := range statuses {
 			out = append(out, storage.ListFilter{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sync"
 	"time"
@@ -296,11 +297,9 @@ func (p *Processor) formatLogEntry(entry *CallbackEntry) ([]byte, error) {
 }
 
 func (p *Processor) callbackEventMap(entry *CallbackEntry) map[string]any {
-	event := make(map[string]any, len(entry.Payload)+1)
+	event := make(map[string]any, len(entry.Payload))
 	event["timestamp"] = entry.Timestamp.Format(time.RFC3339)
-	for k, v := range entry.Payload {
-		event[k] = v
-	}
+	maps.Copy(event, entry.Payload)
 	return event
 }
 

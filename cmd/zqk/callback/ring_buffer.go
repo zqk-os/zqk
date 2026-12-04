@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -618,9 +619,7 @@ func TruncateLifecycleWALFile(walPath string, watermark int64) (int, int, error)
 }
 
 func writeWALRecord(w io.Writer, line []byte) error {
-	record := make([]byte, len(line)+1)
-	copy(record, line)
-	record[len(line)] = '\n'
+	record := append(slices.Clone(line), '\n')
 	written, err := w.Write(record)
 	if err != nil {
 		return err

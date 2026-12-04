@@ -269,12 +269,13 @@ func buildWorkerLoggingAndMetrics(
 	status string,
 	counts ...coordination.LoggingField,
 ) ([]coordination.LoggingField, map[string]any) {
-	loggingFields := make([]coordination.LoggingField, 0, len(counts)+2)
-	loggingFields = append(loggingFields, coordination.LoggingField{Key: eventKeyOperationType, Value: operationType})
+	loggingFields := []coordination.LoggingField{
+		{Key: eventKeyOperationType, Value: operationType},
+	}
 	loggingFields = append(loggingFields, counts...)
 	loggingFields = append(loggingFields, coordination.LoggingField{Key: eventKeyStatus, Value: status})
 
-	metricsData := make(map[string]any, len(counts)+2)
+	metricsData := make(map[string]any, len(counts))
 	metricsData[eventKeyOperationType] = operationType
 	metricsData[eventKeyStatus] = status
 	for _, c := range counts {

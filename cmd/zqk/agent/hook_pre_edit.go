@@ -157,8 +157,7 @@ func canonicalizeHookPath(p string) string {
 		tail = append(tail, filepath.Base(cur))
 		cur = parent
 		if resolvedParent, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := make([]string, 0, len(tail)+1)
-			parts = append(parts, resolvedParent)
+			parts := []string{resolvedParent}
 			for i := len(tail) - 1; i >= 0; i-- {
 				parts = append(parts, tail[i])
 			}

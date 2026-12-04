@@ -373,7 +373,7 @@ func updateGitignore(gitignorePath string) error {
 
 	gitignoreContent := string(content)
 	lines := strings.Split(gitignoreContent, "\n")
-	existing := make(map[string]bool, len(lines)*2)
+	existing := make(map[string]bool, len(lines))
 	for _, l := range lines {
 		trimmed := strings.TrimSpace(l)
 		if trimmed != "" {

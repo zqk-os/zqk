@@ -142,9 +142,10 @@ func NewShockwaveSubscriber(bus *storage.InvalidationShockwaveBus, opts ...Shock
 
 // NewAsyncShockwaveSubscriber creates an asynchronous ShockwaveSubscriber with the specified buffer capacity.
 func NewAsyncShockwaveSubscriber(bus *storage.InvalidationShockwaveBus, bufferSize int, opts ...ShockwaveSubscriberOption) *ShockwaveSubscriber {
-	allOpts := make([]ShockwaveSubscriberOption, 0, len(opts)+2)
-	allOpts = append(allOpts, WithAsyncDispatch(true), WithBufferSize(bufferSize))
-	allOpts = append(allOpts, opts...)
+	allOpts := append([]ShockwaveSubscriberOption{
+		WithAsyncDispatch(true),
+		WithBufferSize(bufferSize),
+	}, opts...)
 	return NewShockwaveSubscriber(bus, allOpts...)
 }
 
