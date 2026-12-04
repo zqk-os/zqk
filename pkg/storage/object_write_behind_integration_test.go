@@ -47,7 +47,7 @@ func TestWriteBehind_CreateReadDrainReadDelete(t *testing.T) {
 		t.Fatalf("NewFileObjectStorage: %v", err)
 	}
 
-	if st.writeBuf == nil || st.wal == nil || st.writeBehindWorker == nil {
+	if st.loadWriteBuffer() == nil || st.loadWAL() == nil || st.loadWriteBehindWorker() == nil {
 		t.Fatal("write-behind not enabled (writeBuf/wal/worker nil)")
 	}
 
@@ -124,7 +124,7 @@ func TestWriteBehind_DisabledWhenSkipGlobalWiring(t *testing.T) {
 			t.Logf("project test teardown: %v", err)
 		}
 	})
-	if st.writeBuf != nil || st.wal != nil || st.writeBehindWorker != nil {
+	if st.loadWriteBuffer() != nil || st.loadWAL() != nil || st.loadWriteBehindWorker() != nil {
 		t.Error("write-behind should be disabled when using NewFileObjectStorageForTest")
 	}
 }
@@ -149,7 +149,7 @@ func TestWriteBehind_DisabledWhenPrivilegedWriterDaemonArgvWithoutEnv(t *testing
 		t.Fatalf("NewFileObjectStorage: %v", err)
 	}
 	defer func() { _ = st.Shutdown(context.Background()) }()
-	if st.writeBuf != nil || st.wal != nil || st.writeBehindWorker != nil {
+	if st.loadWriteBuffer() != nil || st.loadWAL() != nil || st.loadWriteBehindWorker() != nil {
 		t.Error("write-behind must stay off from object daemon argv even when IS_DAEMON is unset")
 	}
 }
@@ -172,7 +172,7 @@ func TestWriteBehind_DisabledWhenPrivilegedWriterDaemon(t *testing.T) {
 		t.Fatalf("NewFileObjectStorage: %v", err)
 	}
 	defer func() { _ = st.Shutdown(context.Background()) }()
-	if st.writeBuf != nil || st.wal != nil || st.writeBehindWorker != nil {
+	if st.loadWriteBuffer() != nil || st.loadWAL() != nil || st.loadWriteBehindWorker() != nil {
 		t.Error("write-behind must stay off in the privileged-writer daemon process")
 	}
 }

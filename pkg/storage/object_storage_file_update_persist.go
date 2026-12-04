@@ -140,7 +140,7 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 		// Write-behind path (Option B): enqueue update to WAL + buffer and return; worker persists in background.
 		// Skip when ID is changing (idUpdated); that path requires create new + delete old and stays synchronous.
 		// Skip for scheduler_job and keystore_entry so metadata (credential_hash, revoked, etc.) is persisted synchronously and visible immediately across contexts.
-		if f.writeBuf != nil && f.wal != nil && !idUpdated && kind != objects.KindSchedulerJob && kind != objects.KindKeystoreEntry && !isSkipWriteBehind(ctx) {
+		if f.loadWriteBuffer() != nil && f.loadWAL() != nil && !idUpdated && kind != objects.KindSchedulerJob && kind != objects.KindKeystoreEntry && !isSkipWriteBehind(ctx) {
 			data, err := f.yamlMarshalForPersistence(existing)
 			if err != nil {
 				return errfmt.Newf(ErrMsgMarshalUpdatedObjWB).Wrap(err)
@@ -148,9 +148,11 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 			var appendErr error
 			var didAppend bool
 			if err := concurrency.RunInLockWithLogger(&f.walMu, locknames.LockNameUpdateAppendWal, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-				if f.writeBuf != nil && f.wal != nil {
+				writeBuf := f.loadWriteBuffer()
+				wal := f.loadWAL()
+				if writeBuf != nil && wal != nil {
 					didAppend = true
-					appendErr = AppendToWALAndBuffer(f.wal, f.writeBuf, "update", kind, id, data, true)
+					appendErr = AppendToWALAndBuffer(wal, writeBuf, "update", kind, id, data, true)
 				}
 				return nil
 			}); err != nil {
@@ -217,7 +219,9 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 				}
 				f.InvalidateCachesForKind(kind)
 				f.InvalidateCASCacheForKind(kind)
-				f.writeBehindWorker.Notify()
+				if worker := f.loadWriteBehindWorker(); worker != nil {
+					worker.Notify()
+				}
 				RecordObjectStateChange(ctx, OpUpdate, id)
 				executeChangeNotificationWithPath(ctx, OpUpdate, kind, id, filePath, existing)
 

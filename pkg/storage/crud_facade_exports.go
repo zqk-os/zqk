@@ -62,14 +62,16 @@ func (f *FileObjectStorage) ReadStreamBacked(id, kind string, secCtx *pkgctx.Sec
 }
 
 func (f *FileObjectStorage) HasWriteBufferContent() bool {
-	return f.writeBuf != nil && f.writeBuf.Len() > 0
+	buf := f.loadWriteBuffer()
+	return buf != nil && buf.Len() > 0
 }
 
 func (f *FileObjectStorage) GetWriteBufferObjectPending(kind, id string) (string, []byte, bool) {
-	if f.writeBuf == nil {
+	buf := f.loadWriteBuffer()
+	if buf == nil {
 		return "", nil, false
 	}
-	if op := f.writeBuf.GetPending(kind, id); op != nil {
+	if op := buf.GetPending(kind, id); op != nil {
 		return op.Op, op.Data, true
 	}
 	return "", nil, false

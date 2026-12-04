@@ -21,9 +21,9 @@ func TestRejectWriteBehindOnPrivilegedWriterRole_ArgvWithoutEnv(t *testing.T) {
 	if err := rejectWriteBehindOnPrivilegedWriterRole(&FileObjectStorage{}); err != nil {
 		t.Fatalf("empty storage must pass: %v", err)
 	}
-	err := rejectWriteBehindOnPrivilegedWriterRole(&FileObjectStorage{
-		writeBehindWorker: &ObjectWriteBehindWorker{},
-	})
+	withWorker := &FileObjectStorage{}
+	withWorker.storeWriteBehindWorker(&ObjectWriteBehindWorker{})
+	err := rejectWriteBehindOnPrivilegedWriterRole(withWorker)
 	if err == nil {
 		t.Fatal("expected fail-closed when daemon argv owns write-behind")
 	}
@@ -33,9 +33,9 @@ func TestRejectWriteBehindOnPrivilegedWriterRole_ClientArgv(t *testing.T) {
 	t.Setenv(zqkenv.IsDaemon().Name(), "")
 	setPrivilegedWriterCommandArgs(t, []string{"zqk", "object", "update", "CRIT-1"})
 
-	err := rejectWriteBehindOnPrivilegedWriterRole(&FileObjectStorage{
-		writeBehindWorker: &ObjectWriteBehindWorker{},
-	})
+	withWorker := &FileObjectStorage{}
+	withWorker.storeWriteBehindWorker(&ObjectWriteBehindWorker{})
+	err := rejectWriteBehindOnPrivilegedWriterRole(withWorker)
 	if err != nil {
 		t.Fatalf("client argv may own write-behind: %v", err)
 	}

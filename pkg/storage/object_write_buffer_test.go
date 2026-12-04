@@ -100,7 +100,9 @@ func TestAppendDeleteToWAL_ReturnsClosedWALErrorWithoutBuffering(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 	buf := NewObjectWriteBuffer()
-	storage := &FileObjectStorage{wal: wal, writeBuf: buf}
+	storage := &FileObjectStorage{}
+	storage.storeWAL(wal)
+	storage.storeWriteBuffer(buf)
 
 	if err := storage.appendDeleteToWAL("backlog_item", "BLI-1"); err == nil {
 		t.Fatal("appendDeleteToWAL returned nil for a closed WAL")

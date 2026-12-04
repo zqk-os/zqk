@@ -253,10 +253,12 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 		if err != nil {
 			StorageLog(logger).Warn(LogEventStorageObjectFileWALInitFailedSyncFallbackWarn).WithError(err).Log()
 		} else {
-			f.wal = wal
+			f.storeWAL(wal)
 			if tryClaimWriteBehindOwner(projectRoot, f) {
-				f.writeBuf = NewObjectWriteBuffer()
-				f.writeBehindWorker = NewObjectWriteBehindWorker(f.writeBuf, wal, projectRoot, f)
+				writeBuf := NewObjectWriteBuffer()
+				worker := NewObjectWriteBehindWorker(writeBuf, wal, projectRoot, f)
+				f.storeWriteBuffer(writeBuf)
+				f.storeWriteBehindWorker(worker)
 				initCtx := context.Background()
 				if opt != nil && opt.InitContext != nil {
 					initCtx = opt.InitContext
@@ -269,13 +271,15 @@ func NewFileObjectStorage(projectRoot string, opts ...*FileObjectStorageOptions)
 					f.initCtx = nil
 					f.initCtxMu.Unlock()
 				}()
-				if startErr := f.writeBehindWorker.Start(initCtx); startErr != nil {
+				if startErr := worker.Start(initCtx); startErr != nil {
 					releaseWriteBehindOwner(projectRoot, f)
 					_ = ReleaseObjectWAL(projectRoot, wal)
-					f.wal = nil
+					f.storeWriteBehindWorker(nil)
+					f.storeWriteBuffer(nil)
+					f.storeWAL(nil)
 					return nil, startErr
 				}
-				GetGlobalShutdownCoordinator().RegisterQueue(f.writeBehindWorker)
+				GetGlobalShutdownCoordinator().RegisterQueue(worker)
 			} else {
 				logWriteBehindOwnerSkipped(projectRoot)
 			}

@@ -35,22 +35,24 @@ func (f *FileObjectStorage) EnsureCLIObjectMutationVisible(ctx context.Context, 
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	hadBufferedWork := f.writeBuf != nil && f.writeBuf.Len() > 0
+	buf := f.loadWriteBuffer()
+	hadBufferedWork := buf != nil && buf.Len() > 0
 
 	drainUntilEmpty := func() error {
-		if f.writeBuf == nil {
+		buf := f.loadWriteBuffer()
+		if buf == nil {
 			return nil
 		}
-		if f.writeBuf.Len() == 0 {
+		if buf.Len() == 0 {
 			return nil
 		}
 		// Wake the worker once; subsequent wake-ups are not required because
 		// WaitUntilEmpty is event-driven via the buffer's sync.Cond.
-		if f.writeBehindWorker != nil {
-			f.writeBehindWorker.Notify()
+		if worker := f.loadWriteBehindWorker(); worker != nil {
+			worker.Notify()
 		}
-		if err := f.writeBuf.WaitUntilEmpty(ctx); err != nil {
-			bufLen := f.writeBuf.Len()
+		if err := buf.WaitUntilEmpty(ctx); err != nil {
+			bufLen := buf.Len()
 			return errfmt.Errorf(ConstStreamTimeoutWaitingForWriteBehindDrainBufferLenIntErr, bufLen, err)
 		}
 		return nil
@@ -64,7 +66,8 @@ func (f *FileObjectStorage) EnsureCLIObjectMutationVisible(ctx context.Context, 
 	// (BulkCreate audit_event may enqueue more WAL work).
 	FlushPendingAuditEvents(ctx, f.projectRoot, f, secCtx)
 	// Second drain: apply audit_event creates from the flush above.
-	hadBufferedWork = hadBufferedWork || (f.writeBuf != nil && f.writeBuf.Len() > 0)
+	buf = f.loadWriteBuffer()
+	hadBufferedWork = hadBufferedWork || (buf != nil && buf.Len() > 0)
 	if err := drainUntilEmpty(); err != nil {
 		return err
 	}

@@ -98,21 +98,21 @@ func TestTryCompactWAL_ReusesSameWALPointer(t *testing.T) {
 			t.Logf("project test teardown: %v", err)
 		}
 	})
-	if st.wal == nil {
+	before := st.loadWAL()
+	if before == nil {
 		t.Fatal("expected WAL")
 	}
-	before := st.wal
 	rec := &WALRecord{Op: "delete", Kind: "backlog_item", ID: "BLI-WAL-FD-3"}
-	if err := st.wal.Append(rec); err != nil {
+	if err := before.Append(rec); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
-	_ = st.wal.Sync()
+	_ = before.Sync()
 	_ = WriteAppliedSeq(tmpDir, rec.Seq)
 
 	if err := st.TryCompactWAL(); err != nil {
 		t.Fatalf("TryCompactWAL: %v", err)
 	}
-	if st.wal != before {
+	if st.loadWAL() != before {
 		t.Fatal("TryCompactWAL replaced *ObjectWAL — leaks FDs when write-behind still holds old pointer")
 	}
 }

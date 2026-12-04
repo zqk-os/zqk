@@ -117,11 +117,11 @@ func (f *FileObjectStorage) listCASPathGeneral(ctx context.Context, secCtx *pkgc
 	}
 
 	// Write-behind: merge pending create/update IDs and exclude pending deletes
-	if f.writeBuf != nil {
-		for _, id := range f.writeBuf.ListPendingIDs(filter.Kind) {
+	if writeBuf := f.loadWriteBuffer(); writeBuf != nil {
+		for _, id := range writeBuf.ListPendingIDs(filter.Kind) {
 			idSet[id] = true
 		}
-		for id := range f.writeBuf.PendingDeletesForKind(filter.Kind) {
+		for id := range writeBuf.PendingDeletesForKind(filter.Kind) {
 			delete(idSet, id)
 		}
 	}
