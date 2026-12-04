@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/kernel/steward"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 )
 
 // TST-KERNEL-RUNWAY-STEWARD-SUITE: Composite Execution Organizer Test Harness
@@ -136,5 +137,50 @@ func TestRunwayAdversarialStarvationAlert(t *testing.T) {
 	sig := sweep.SignalsGenerated[0]
 	if sig.Priority != "P4-RUNWAY-REPLENISHMENT" {
 		t.Errorf("expected signal priority P4-RUNWAY-REPLENISHMENT, got %s", sig.Priority)
+	}
+}
+
+type mockBudgetHygiene struct {
+	mockHygiene
+	summary *resourcehygiene.StewardHealthSummary
+}
+
+func (m *mockBudgetHygiene) SweepFileBudgets(ctx context.Context) (*resourcehygiene.StewardHealthSummary, error) {
+	return m.summary, nil
+}
+
+func TestDaemonExecuteSweep_RecordsDiskHealthTelemetry(t *testing.T) {
+	hygiene := &mockBudgetHygiene{
+		mockHygiene: mockHygiene{locks: 2, temps: 1},
+		summary: &resourcehygiene.StewardHealthSummary{
+			TotalZqkFiles:       42,
+			TotalZqkBytes:       4096,
+			TotalFilesReclaimed: 3,
+			TotalBytesReclaimed: 1024,
+			Directories: map[string]resourcehygiene.DirectoryBudgetTelemetry{
+				"logs": {Directory: "logs", FilesReclaimed: 1, BytesReclaimed: 512},
+			},
+		},
+	}
+	plans := &mockPlans{
+		plans: []steward.PriorityPlanSummary{
+			{ID: "PRI-1", Status: "active", ShovelReady: true},
+			{ID: "PRI-2", Status: "planned", ShovelReady: true},
+		},
+	}
+	daemon := steward.NewDaemon(hygiene, plans, steward.NewRunwayMonitor(2))
+
+	sweep, err := daemon.ExecuteSweep(context.Background())
+	if err != nil {
+		t.Fatalf("ExecuteSweep failed: %v", err)
+	}
+	if sweep.DiskHealth == nil {
+		t.Fatal("expected sweep.DiskHealth to be populated")
+	}
+	if sweep.DiskHealth.TotalBytesReclaimed != 1024 || sweep.DiskHealth.TotalFilesReclaimed != 3 {
+		t.Fatalf("unexpected DiskHealth reclaim totals: %+v", sweep.DiskHealth)
+	}
+	if sweep.DiskHealth.LocksReaped != 2 {
+		t.Fatalf("expected LocksReaped=2 propagated to DiskHealth, got %d", sweep.DiskHealth.LocksReaped)
 	}
 }

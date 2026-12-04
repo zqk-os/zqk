@@ -172,5 +172,9 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 		report.OrphanedProcesses = orphanProcs
 	}
 
+	if health, err := LoadStewardHealthSummary(projectRoot); err == nil && health != nil {
+		report.StewardHealth = health
+	}
+
 	return report, nil
 }

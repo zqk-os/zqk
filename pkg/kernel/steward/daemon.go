@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 )
 
 // HygieneProvider abstracts system cleanup operations for the steward sweep.
@@ -12,6 +14,12 @@ type HygieneProvider interface {
 	ReapStaleLocks(ctx context.Context) (int, error)
 	ReapTempFiles(ctx context.Context) (int, error)
 	CompactWAL(ctx context.Context) error
+}
+
+// FileBudgetProvider is an optional extension of HygieneProvider that enforces
+// per-directory file budgets and emits structured disk-hygiene telemetry.
+type FileBudgetProvider interface {
+	SweepFileBudgets(ctx context.Context) (*resourcehygiene.StewardHealthSummary, error)
 }
 
 // PlanProvider abstracts querying active and planned priority plans.
@@ -115,6 +123,16 @@ func (d *Daemon) ExecuteSweep(ctx context.Context) (*SweepResult, error) {
 
 		err = d.hygiene.CompactWAL(ctx)
 		sweep.WALCompacted = (err == nil)
+
+		if fbp, ok := d.hygiene.(FileBudgetProvider); ok {
+			if health, budgetErr := fbp.SweepFileBudgets(ctx); budgetErr == nil && health != nil {
+				health.LocksReaped = sweep.LocksReaped
+				if sweep.TempFilesReaped > health.TempFilesReaped {
+					health.TempFilesReaped = sweep.TempFilesReaped
+				}
+				sweep.DiskHealth = health
+			}
+		}
 	}
 
 	// 2. Runway Lead Measurement

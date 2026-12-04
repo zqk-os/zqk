@@ -191,16 +191,8 @@ func (s *FileMetricsStore) saveMetrics(metrics map[string]*CommandMetrics, windo
 		return errfmt.Newf("failed to marshal metrics").Wrap(err)
 	}
 
-	// Write to temp file first, then rename (atomic write)
-	tmpFile := s.filePath + ".tmp"
-	if err := fileutil.WriteFile(tmpFile, data, paths.FilePerm644); err != nil {
-		_ = fileutil.Remove(tmpFile)
+	if err := fileutil.WriteFileAtomic(s.filePath, data, paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write metrics file").Wrap(err)
-	}
-
-	if err := fileutil.Rename(tmpFile, s.filePath); err != nil {
-		_ = fileutil.Remove(tmpFile)
-		return errfmt.Newf("failed to rename metrics file").Wrap(err)
 	}
 
 	return nil
@@ -262,15 +254,8 @@ func (s *FileMetricsStore) archiveRolledMetrics(metrics map[string]*CommandMetri
 		return errfmt.Newf("failed to marshal rolled metrics").Wrap(err)
 	}
 
-	tmpFile := chunkFilePath + ".tmp"
-	if err := fileutil.WriteFile(tmpFile, data, paths.FilePerm644); err != nil {
-		_ = fileutil.Remove(tmpFile)
+	if err := fileutil.WriteFileAtomic(chunkFilePath, data, paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write rolled chunk file").Wrap(err)
-	}
-
-	if err := fileutil.Rename(tmpFile, chunkFilePath); err != nil {
-		_ = fileutil.Remove(tmpFile)
-		return errfmt.Newf("failed to rename rolled chunk file").Wrap(err)
 	}
 
 	// Write base+delta timeseries points matching timeseries architecture

@@ -48,6 +48,17 @@ func (p *systemHygieneProvider) CompactWAL(ctx context.Context) error {
 	return storage.CompactWAL(p.projectRoot)
 }
 
+func (p *systemHygieneProvider) SweepFileBudgets(ctx context.Context) (*resourcehygiene.StewardHealthSummary, error) {
+	summary, err := resourcehygiene.SweepFileBudgets(p.projectRoot, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	if persistErr := resourcehygiene.PersistStewardHealthSummary(p.projectRoot, summary); persistErr != nil {
+		return summary, persistErr
+	}
+	return summary, nil
+}
+
 type kernelPlanProvider struct {
 	sp storage.ObjectStorageProvider
 }
@@ -191,6 +202,13 @@ func logSweepSummary(logger logging.Logger, sweep *steward.SweepResult) {
 		Int("target_buffer", sweep.Runway.TargetBuffer).
 		Bool("starvation_risk", sweep.Runway.IsStarvationRisk).
 		String("duration", sweep.Duration.String())
+	if sweep.DiskHealth != nil {
+		entry.
+			Int("files_reclaimed", sweep.DiskHealth.TotalFilesReclaimed).
+			Int64("bytes_reclaimed", sweep.DiskHealth.TotalBytesReclaimed).
+			Int64("total_zqk_bytes", sweep.DiskHealth.TotalZqkBytes).
+			Int("over_budget_dirs", len(sweep.DiskHealth.OverBudgetDirs))
+	}
 	if len(sweep.SignalsGenerated) > 0 {
 		entry.Int("signals_generated", len(sweep.SignalsGenerated))
 	}

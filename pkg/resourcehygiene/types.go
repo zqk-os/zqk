@@ -26,6 +26,7 @@ type IOResourceTelemetry struct {
 	StaleLockPaths       []string                    `json:"stale_lock_paths,omitempty"`
 	OrphanedTempPaths    []string                    `json:"orphaned_temp_paths,omitempty"`
 	OrphanedProcesses    []string                    `json:"orphaned_processes,omitempty"`
+	StewardHealth        *StewardHealthSummary       `json:"steward_health,omitempty"`
 }
 
 // HygieneOptions configures automated cleanup execution.
@@ -57,8 +58,8 @@ func DefaultHygieneOptions() HygieneOptions {
 		LockThreshold:    15 * time.Minute,
 		TempThreshold:    30 * time.Minute,
 		LogMaxAge:        48 * time.Hour,
-		LogMaxSize:       10 * 1024 * 1024,    // 10MB
-		MetricsMaxAge:    14 * 24 * time.Hour, // 14 days
+		LogMaxSize:       defaultLogMaxFileSize, // 2MB
+		MetricsMaxAge:    14 * 24 * time.Hour,   // 14 days
 	}
 }
 
