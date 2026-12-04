@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	observerpkg "github.com/zqk-os/zqk/pkg/observer"
+	"github.com/zqk-os/zqk/pkg/search/interceptor"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/tpm"
 )
@@ -63,6 +64,8 @@ type WhatsNextOut struct {
 	PipelineFeedback *PipelineTelemetrySummary `json:"pipeline_feedback,omitempty"`
 	// PipelineConvergenceCue recommends actions when build or CI failures block convergence.
 	PipelineConvergenceCue string `json:"pipeline_convergence_cue,omitempty"`
+	// SearchCompliance surfaces rolling zgrep vs. raw grep/find ROI telemetry and steering cues.
+	SearchCompliance *interceptor.ComplianceSteeringSignal `json:"search_compliance,omitempty"`
 }
 
 type WhatsNextPriorityPlan struct {
@@ -82,6 +85,15 @@ type WhatsNextCVSRow struct {
 
 func getObserverTips() []string {
 	return observerpkg.ReadCachedTips(zqkenv.ProjectRoot().Get())
+}
+
+// EvaluateSearchCompliance evaluates rolling 24h zgrep compliance telemetry for projectRoot.
+func EvaluateSearchCompliance(projectRoot string) *interceptor.ComplianceSteeringSignal {
+	return interceptor.EvaluateComplianceSteering(
+		projectRoot,
+		interceptor.DefaultComplianceSteeringWindow,
+		interceptor.DefaultComplianceSteeringMinPct,
+	)
 }
 
 func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStorageProvider, explicit string, personaIDs []string) (planID string, summ *WhatsNextPriorityPlan, activePlans []WhatsNextPriorityPlan) {
@@ -755,6 +767,12 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 	}
 
 	out.ObserverTips = getObserverTips()
+	if sig := EvaluateSearchCompliance(projectRoot); sig != nil {
+		out.SearchCompliance = sig
+		if sig.SteeringCue != "" {
+			out.ObserverTips = append(out.ObserverTips, sig.SteeringCue)
+		}
+	}
 	if out.AgentInstruction == "" {
 		// Peek only — AdvanceCAPStage runs after stage delivery evidence.
 		out.AgentInstruction = SelectCAPInstruction(projectRoot, out.BacklogCountsByStatus)
