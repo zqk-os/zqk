@@ -28,6 +28,7 @@ func NewPromoteCmd() *cobra.Command {
 	cmd.Flags().String("to", "", "Target lifecycle status to advance through valid intermediate hops")
 	cmd.Flags().Bool("cascade", false, "Cascade promotion to all referenced draft-plane objects")
 	cmd.Flags().Bool("family", false, "Alias for --cascade: promote connected draft family in topological order")
+	cmd.Flags().Bool("dry-run", false, "Preview topological promotion plan, blast radius, and unsatisfied preconditions without mutating storage")
 	cli.BindAsyncProgress(cmd, runPromote)
 	return cmd
 }
@@ -50,6 +51,9 @@ func promoteObjectIDs(cmd *cobra.Command, proc *cli.Processor, args []string) er
 
 	toStatus, _ := cmd.Flags().GetString("to")
 	toStatus = strings.TrimSpace(strings.ToLower(toStatus))
+	if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
+		return runPromoteDryRun(cmd, proc, args, toStatus)
+	}
 	if toStatus == "" {
 		return executeLifecycleTransitions(cmd, proc, args, "promote", "promotion", promoteTarget)
 	}
