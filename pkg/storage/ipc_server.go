@@ -97,15 +97,14 @@ func StartIPCServer(socketPath string, daemon *PrivilegedWriterDaemon) (net.List
 		return nil, fmt.Errorf("failed to register daemon RPC: %w", err)
 	}
 
-	dir := filepath.Dir(socketPath)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm700); err != nil {
-		return nil, fmt.Errorf("failed to create socket directory %s: %w", dir, err)
+	if err := paths.EnsureUnixSocketDir(socketPath); err != nil {
+		return nil, fmt.Errorf("failed to create socket directory %s: %w", filepath.Dir(socketPath), err)
 	}
 
 	_ = fileutil.Remove(socketPath)
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to listen on %s: %w", socketPath, err)
+		return nil, paths.WrapUnixSocketBindError(socketPath, err)
 	}
 	_ = fileutil.Chmod(socketPath, paths.FilePerm600)
 

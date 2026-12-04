@@ -173,9 +173,15 @@ func (pl *PulseListener) Start(ctx context.Context) error {
 	defer pl.mu.Unlock()
 
 	// Ensure parent directory exists
-	dir := filepath.Dir(pl.socketPath)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
-		return errfmt.Errorf("create socket directory: %w", err)
+	if paths.IsShortRuntimeSocketPath(pl.socketPath) {
+		if err := paths.EnsureUnixSocketDir(pl.socketPath); err != nil {
+			return errfmt.Errorf("create socket directory: %w", err)
+		}
+	} else {
+		dir := filepath.Dir(pl.socketPath)
+		if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
+			return errfmt.Errorf("create socket directory: %w", err)
+		}
 	}
 
 	// Remove stale socket file if present
@@ -186,7 +192,7 @@ func (pl *PulseListener) Start(ctx context.Context) error {
 	addr := &net.UnixAddr{Name: pl.socketPath, Net: "unixgram"}
 	conn, err := net.ListenUnixgram("unixgram", addr)
 	if err != nil {
-		return errfmt.Errorf("listen unixgram on %s: %w", pl.socketPath, err)
+		return paths.WrapUnixSocketBindError(pl.socketPath, err)
 	}
 
 	// Set socket file permissions

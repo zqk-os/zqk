@@ -276,6 +276,14 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 		}
 	}
 
+	// Capture bounded stderr tail so startup/crash failures surface actionable
+	// diagnostics in daemon status instead of only "exit status 1".
+	var stderrBuf *boundedTailBuffer
+	if cmd.Stderr == nil {
+		stderrBuf = newBoundedTailBuffer(defaultStderrTailBytes)
+		cmd.Stderr = stderrBuf
+	}
+
 	// Assign child to its own dedicated process group
 	s.pgMgr.PrepareCommand(cmd, true)
 
@@ -304,7 +312,7 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	// Launch async monitor for unexpected exit
 	goroutinelabels.NewGoroutine(fmt.Sprintf("overseer_exit_mon_%s", spec.Name), fmt.Sprintf("monitor process exit for daemon %s", spec.Name)).
 		StartSimple(func() {
-			s.monitorProcessExit(spec.Name, cmd, spec)
+			s.monitorProcessExit(spec.Name, cmd, spec, stderrBuf)
 		})
 
 	return nil
@@ -337,7 +345,7 @@ func resolveDaemonRoleBinary(projectRoot string, spec *DaemonSpec, fallbackExe s
 	return fallbackExe
 }
 
-func (s *Supervisor) monitorProcessExit(name string, cmd *exec.Cmd, spec *DaemonSpec) {
+func (s *Supervisor) monitorProcessExit(name string, cmd *exec.Cmd, spec *DaemonSpec, stderrBuf *boundedTailBuffer) {
 	waitErr := cmd.Wait()
 
 	s.mu.Lock()
@@ -379,7 +387,11 @@ func (s *Supervisor) monitorProcessExit(name string, cmd *exec.Cmd, spec *Daemon
 	// Handle exit and exponential backoff
 	status.RestartCount++
 	if waitErr != nil {
-		status.LastError = waitErr.Error()
+		if detail := stderrBuf.TailSummary(defaultLastErrorMaxLength); detail != "" {
+			status.LastError = fmt.Sprintf("%s: %s", waitErr.Error(), detail)
+		} else {
+			status.LastError = waitErr.Error()
+		}
 	}
 
 	shift := status.RestartCount - 1

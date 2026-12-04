@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -92,7 +91,7 @@ func NewDaemonCmd() *cobra.Command {
 				daemon := storage.NewPrivilegedWriterDaemon(adapter, projectRoot)
 
 				socketPath := storage.ProjectScopedPrivilegedWriterSocketPath(projectRoot)
-				if err := fileutil.MkdirAll(filepath.Dir(socketPath), paths.DirPerm755); err != nil {
+				if err := paths.EnsureUnixSocketDir(socketPath); err != nil {
 					return errfmt.Errorf("failed to create socket directory: %w", err)
 				}
 				// Clean up old socket if it exists
