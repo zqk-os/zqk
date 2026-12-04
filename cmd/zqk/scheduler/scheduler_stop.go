@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -17,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/strutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // stopScheduler stops the scheduler daemon.
@@ -70,6 +72,15 @@ func stopScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 		}
 		if !status.Running {
 			logger := logging.GetLoggerFromProfile(strutil.OrDefault(ctx.Profile, schedulerProfileSystem))
+			// Cross-project safety (#1455): safely remove any foreign scheduler lock/PID
+			// copied from another project without signaling its PID.
+			if projectRoot != emptyValue {
+				lockPath := singleton.LockFilePath(projectRoot, "scheduler")
+				if isForeign, _, errForeign := singleton.IsForeignLockFile(lockPath, projectRoot); errForeign == nil && isForeign {
+					_ = fileutil.Remove(lockPath)
+					_ = schedulerpkg.RemovePIDFile(projectRoot)
+				}
+			}
 			logging.Fluent(logger).Info("Scheduler daemon is not running (already stopped)").Log()
 			if cmd != nil {
 				if err := cli.WriteOutput(cmd, []byte("Scheduler daemon is not running (already stopped).\n")); err != nil {

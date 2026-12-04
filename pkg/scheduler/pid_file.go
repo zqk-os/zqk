@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/process"
@@ -335,6 +336,16 @@ var (
 // Read-only with respect to other processes: it NEVER kills processes or adopts untracked PIDs
 // into this project's PID file.
 func IsSchedulerRunning(projectRoot string) (isRunning bool, pid int, err error) {
+	// Cross-project safety (#1455): if the singleton daemon lock records a foreign
+	// project_root (e.g. copied project directory), treat the scheduler as not running
+	// so status never reports and stop never signals another project's daemon.
+	if strings.TrimSpace(projectRoot) != emptyValue {
+		lockPath := singleton.LockFilePath(projectRoot, "scheduler")
+		if isForeign, _, errForeign := singleton.IsForeignLockFile(lockPath, projectRoot); errForeign == nil && isForeign {
+			return false, 0, nil
+		}
+	}
+
 	pid, err = readPIDFile(projectRoot)
 	if err != nil && !isPIDFileNotExist(err) {
 		// Transient failure (timeout, contention) — retry once after a short delay

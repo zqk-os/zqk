@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/systemcheck"
@@ -548,7 +549,10 @@ func (e *DiagnosticsRemedyEngine) applyRemoveFile(plan RemedyPlan) RemedyOutcome
 		return RemedyOutcome{Plan: plan, Error: errTargetOutsideZQK}
 	}
 	if strings.Contains(filepath.ToSlash(cleanTarget), "/state/daemon_locks/") {
-		return RemedyOutcome{Plan: plan, Applied: false, Detail: msgRefuseDaemonLock}
+		isForeign, _, errForeign := singleton.IsForeignLockFile(cleanTarget, e.ProjectRoot)
+		if errForeign != nil || !isForeign {
+			return RemedyOutcome{Plan: plan, Applied: false, Detail: msgRefuseDaemonLock}
+		}
 	}
 	if err := fileutil.Remove(cleanTarget); err != nil && !fileutil.IsNotExist(err) {
 		return RemedyOutcome{Plan: plan, Error: err.Error()}

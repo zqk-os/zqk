@@ -2,12 +2,14 @@ package singleton
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 func TestAcquireDaemonLock_SingleInstancePerProjectRoot(t *testing.T) {
@@ -200,5 +202,102 @@ func TestActiveDaemonPIDs(t *testing.T) {
 	self := os.Getpid()
 	if pids["overseer"] != self || pids["steward"] != self {
 		t.Fatalf("expected overseer and steward PID %d, got %v", self, pids)
+	}
+}
+
+func TestIsForeignLock_CanonicalPaths(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	realDir := filepath.Join(tmpDir, "real-project")
+	if err := fileutil.MkdirAll(realDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	linkDir := filepath.Join(tmpDir, "symlink-project")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatalf("symlink failed: %v", err)
+	}
+
+	if IsForeignLock(realDir, linkDir) {
+		t.Fatalf("expected symlink to same project not to be foreign")
+	}
+	if IsForeignLock("", realDir) {
+		t.Fatalf("expected empty lock project_root (legacy) not to be foreign")
+	}
+	if !IsForeignLock("/some/other/project", realDir) {
+		t.Fatalf("expected distinct project_root to be classified as foreign")
+	}
+}
+
+func TestForeignDaemonLock_NotRunningAndReplacedOnAcquire(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(tmpDir, paths.ProjectDataDir), paths.DirPerm755); err != nil {
+		t.Fatalf("failed to create data dir: %v", err)
+	}
+
+	for _, daemonName := range []string{"scheduler", "ambient"} {
+		t.Run(daemonName, func(t *testing.T) {
+			lockPath := LockFilePath(tmpDir, daemonName)
+			if err := fileutil.EnsureDir(filepath.Dir(lockPath)); err != nil {
+				t.Fatalf("ensure dir failed: %v", err)
+			}
+
+			// Write a foreign lock containing a LIVE PID (os.Getpid()) and hold an exclusive flock
+			// on the file descriptor to simulate the worst-case cross-project lock collision.
+			foreignContent := fmt.Sprintf("pid: %d\ndaemon: %s\nproject_root: /some/other/project\n", os.Getpid(), daemonName)
+			if err := fileutil.WriteFile(lockPath, []byte(foreignContent), paths.FilePerm644); err != nil {
+				t.Fatalf("write foreign lock failed: %v", err)
+			}
+			heldFile, err := fileutil.OpenFile(lockPath, fileutil.O_RDWR, 0)
+			if err != nil {
+				t.Fatalf("open foreign lock failed: %v", err)
+			}
+			if err := syscallutil.FileFlock(heldFile, syscallutil.LockEx|syscallutil.LockNB); err != nil {
+				_ = heldFile.Close()
+				t.Fatalf("flock foreign lock failed: %v", err)
+			}
+			defer func() {
+				_ = syscallutil.FileFlock(heldFile, syscallutil.LockUn)
+				_ = heldFile.Close()
+			}()
+
+			// IsDaemonRunning MUST treat the foreign lock as NOT running.
+			running, pid, err := IsDaemonRunning(tmpDir, daemonName)
+			if err != nil {
+				t.Fatalf("IsDaemonRunning unexpected error: %v", err)
+			}
+			if running || pid != 0 {
+				t.Fatalf("expected foreign %s lock to report not running (0), got running=%v pid=%d", daemonName, running, pid)
+			}
+
+			// ActiveDaemonPIDs MUST NOT include the foreign lock.
+			active, err := ActiveDaemonPIDs(tmpDir)
+			if err != nil {
+				t.Fatalf("ActiveDaemonPIDs unexpected error: %v", err)
+			}
+			if _, ok := active[daemonName]; ok {
+				t.Fatalf("expected ActiveDaemonPIDs to exclude foreign %s lock, got %v", daemonName, active)
+			}
+
+			// AcquireDaemonLock MUST treat the foreign lock as stale/invalid and replace it cleanly.
+			acquired, err := AcquireDaemonLock(tmpDir, daemonName)
+			if err != nil {
+				t.Fatalf("expected AcquireDaemonLock to replace foreign %s lock, got: %v", daemonName, err)
+			}
+			defer func() {
+				_ = acquired.Release()
+			}()
+
+			meta, err := ReadLockMetadata(lockPath)
+			if err != nil {
+				t.Fatalf("ReadLockMetadata failed: %v", err)
+			}
+			if IsForeignLock(meta.ProjectRoot, tmpDir) {
+				t.Fatalf("expected replaced lock project_root %q to match %q", meta.ProjectRoot, tmpDir)
+			}
+			if meta.PID != os.Getpid() {
+				t.Fatalf("expected replaced lock PID %d, got %d", os.Getpid(), meta.PID)
+			}
+		})
 	}
 }

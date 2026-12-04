@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/operational"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/file"
@@ -92,6 +93,17 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 		if IsLockFileName(name) {
 			slashPath := filepath.ToSlash(path)
 			if strings.Contains(slashPath, "/state/daemon_locks/") {
+				// Local daemon locks are managed by singleton flock; however, a daemon lock
+				// whose recorded project_root belongs to another project (#1455) is a foreign
+				// copied lock and must be flagged in Layer 4 hygiene telemetry.
+				if isForeign, _, errForeign := singleton.IsForeignLockFile(path, projectRoot); errForeign == nil && isForeign {
+					relPath := path
+					if rel, relErr := filepath.Rel(projectRoot, path); relErr == nil {
+						relPath = rel
+					}
+					report.StaleLockPaths = append(report.StaleLockPaths, relPath)
+					report.ForeignLockPaths = append(report.ForeignLockPaths, relPath)
+				}
 				return nil
 			}
 			// Scheduler job & state locks intentionally preserve durable POSIX flock inodes
@@ -164,6 +176,7 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 	})
 
 	report.StaleLocksCount = len(report.StaleLockPaths)
+	report.ForeignLocksCount = len(report.ForeignLockPaths)
 	report.OrphanedTempCount = len(report.OrphanedTempPaths)
 
 	cnt, orphanProcs, _ := ReapOrphanedProcesses(projectRoot, true)

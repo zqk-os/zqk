@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/process"
 	strutil "github.com/zqk-os/zqk/pkg/stringutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
@@ -42,6 +43,65 @@ type DaemonLock struct {
 	file        *fileutil.File
 }
 
+// LockMetadata holds the key-value metadata recorded inside a daemon lock file.
+type LockMetadata struct {
+	PID         int
+	DaemonName  string
+	ProjectRoot string
+	StartedAt   string
+}
+
+// CanonicalProjectRoot resolves symlinks (falling back to filepath.Abs + filepath.Clean)
+// so two paths referring to the same project directory compare equal.
+func CanonicalProjectRoot(p string) string {
+	cleaned := process.CleanProjectRootForMatch(p)
+	if cleaned == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		cleaned = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return cleaned
+}
+
+// IsForeignLock reports whether a daemon lock's recorded project_root belongs to
+// a different project than currentProjectRoot. Empty roots return false so legacy
+// lock files without project_root metadata are not falsely classified as foreign.
+func IsForeignLock(lockProjectRoot, currentProjectRoot string) bool {
+	lockCanon := CanonicalProjectRoot(lockProjectRoot)
+	currCanon := CanonicalProjectRoot(currentProjectRoot)
+	if lockCanon == "" || currCanon == "" {
+		return false
+	}
+	return lockCanon != currCanon
+}
+
+// ReadLockMetadata reads and parses the metadata stored in a daemon lock file at lockPath.
+func ReadLockMetadata(lockPath string) (*LockMetadata, error) {
+	f, err := fileutil.OpenFile(lockPath, fileutil.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	meta := parseLockMetadata(f)
+	if closeErr := f.Close(); closeErr != nil {
+		return &meta, closeErr
+	}
+	return &meta, nil
+}
+
+// IsForeignLockFile inspects lockPath and reports whether it records a non-empty project_root
+// whose canonical path does not match currentProjectRoot.
+func IsForeignLockFile(lockPath, currentProjectRoot string) (bool, *LockMetadata, error) {
+	meta, err := ReadLockMetadata(lockPath)
+	if err != nil {
+		return false, nil, err
+	}
+	return IsForeignLock(meta.ProjectRoot, currentProjectRoot), meta, nil
+}
+
 // LockFilePath returns the canonical lock file path for a named daemon under projectRoot.
 func LockFilePath(projectRoot string, daemonName string) string {
 	cleanRoot := filepath.Clean(projectRoot)
@@ -51,6 +111,8 @@ func LockFilePath(projectRoot string, daemonName string) string {
 
 // AcquireDaemonLock attempts to acquire an exclusive lock for daemonName under projectRoot.
 // If another instance of the daemon is already running, it returns *ErrDaemonAlreadyRunning.
+// Foreign lock files (recorded project_root != CanonicalProjectRoot(projectRoot)) are treated
+// as stale/invalid and safely replaced with a fresh lock for the current project.
 // Invariant: only a single instance of any particular daemon may run per project root.
 func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, error) {
 	if err := strutil.ErrorOnBlank(projectRoot, "project root cannot be empty"); err != nil {
@@ -60,7 +122,7 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 		return nil, err
 	}
 
-	cleanRoot := filepath.Clean(projectRoot)
+	cleanRoot := CanonicalProjectRoot(projectRoot)
 	cleanName := strings.ToLower(strings.TrimSpace(daemonName))
 
 	// Invariant: project roots must not be nested
@@ -73,53 +135,18 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 		return nil, fmt.Errorf("failed to create daemon lock directory: %w", err)
 	}
 
-	f, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
+	f, err := openAndFlockForProject(lockPath, cleanRoot, cleanName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open daemon lock file %s: %w", lockPath, err)
-	}
-
-	// Non-blocking exclusive lock: fails immediately if held by another live process
-	flockErr := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB)
-	if flockErr != nil {
-		existingPID := parseLockPID(f)
-		if closeErr := f.Close(); closeErr != nil {
-			// file close error during error exit
-		}
-		return nil, &ErrDaemonAlreadyRunning{
-			DaemonName:  cleanName,
-			ProjectRoot: cleanRoot,
-			PID:         existingPID,
-			LockPath:    lockPath,
-		}
+		return nil, err
 	}
 
 	// Acquired exclusive lock: write ownership metadata
 	currentPID := os.Getpid()
-	if truncErr := f.Truncate(0); truncErr != nil {
+	if err := writeLockMetadata(f, currentPID, cleanName, cleanRoot); err != nil {
 		if closeErr := f.Close(); closeErr != nil {
 			// ignore close error during cleanup
 		}
-		return nil, fmt.Errorf("failed to truncate daemon lock file: %w", truncErr)
-	}
-	if _, seekErr := f.Seek(0, 0); seekErr != nil {
-		if closeErr := f.Close(); closeErr != nil {
-			// ignore close error during cleanup
-		}
-		return nil, fmt.Errorf("failed to seek daemon lock file: %w", seekErr)
-	}
-	metadata := fmt.Sprintf("pid: %d\ndaemon: %s\nproject_root: %s\nstarted_at: %s\n",
-		currentPID, cleanName, cleanRoot, time.Now().UTC().Format(time.RFC3339))
-	if _, writeErr := f.WriteString(metadata); writeErr != nil {
-		if closeErr := f.Close(); closeErr != nil {
-			// ignore close error during cleanup
-		}
-		return nil, fmt.Errorf("failed to write daemon lock metadata: %w", writeErr)
-	}
-	if syncErr := f.Sync(); syncErr != nil {
-		if closeErr := f.Close(); closeErr != nil {
-			// ignore close error during cleanup
-		}
-		return nil, fmt.Errorf("failed to sync daemon lock metadata: %w", syncErr)
+		return nil, err
 	}
 
 	return &DaemonLock{
@@ -129,6 +156,76 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 		PID:         currentPID,
 		file:        f,
 	}, nil
+}
+
+// openAndFlockForProject opens lockPath and acquires a non-blocking exclusive flock.
+// If an existing lock is held by a foreign project (e.g. hardlinked or copied lock),
+// it unlinks the foreign lock file and re-acquires cleanly on a new inode.
+func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.File, error) {
+	f, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open daemon lock file %s: %w", lockPath, err)
+	}
+
+	flockErr := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB)
+	if flockErr == nil {
+		return f, nil
+	}
+
+	meta := parseLockMetadata(f)
+	if closeErr := f.Close(); closeErr != nil {
+		// file close error during lock inspection
+	}
+
+	if !IsForeignLock(meta.ProjectRoot, cleanRoot) {
+		return nil, &ErrDaemonAlreadyRunning{
+			DaemonName:  cleanName,
+			ProjectRoot: cleanRoot,
+			PID:         meta.PID,
+			LockPath:    lockPath,
+		}
+	}
+
+	// Lock belongs to a foreign project root: unlink and acquire a fresh local lock file.
+	if remErr := fileutil.Remove(lockPath); remErr != nil && !os.IsNotExist(remErr) {
+		return nil, fmt.Errorf("failed to replace foreign daemon lock file %s: %w", lockPath, remErr)
+	}
+	f2, err2 := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
+	if err2 != nil {
+		return nil, fmt.Errorf("failed to recreate daemon lock file %s: %w", lockPath, err2)
+	}
+	if flockErr2 := syscallutil.FileFlock(f2, syscallutil.LockEx|syscallutil.LockNB); flockErr2 != nil {
+		existingMeta := parseLockMetadata(f2)
+		if closeErr := f2.Close(); closeErr != nil {
+			// file close error during error exit
+		}
+		return nil, &ErrDaemonAlreadyRunning{
+			DaemonName:  cleanName,
+			ProjectRoot: cleanRoot,
+			PID:         existingMeta.PID,
+			LockPath:    lockPath,
+		}
+	}
+	return f2, nil
+}
+
+// writeLockMetadata truncates f and writes canonical daemon lock ownership metadata.
+func writeLockMetadata(f *fileutil.File, pid int, daemonName, projectRoot string) error {
+	if truncErr := f.Truncate(0); truncErr != nil {
+		return fmt.Errorf("failed to truncate daemon lock file: %w", truncErr)
+	}
+	if _, seekErr := f.Seek(0, 0); seekErr != nil {
+		return fmt.Errorf("failed to seek daemon lock file: %w", seekErr)
+	}
+	metadata := fmt.Sprintf("pid: %d\ndaemon: %s\nproject_root: %s\nstarted_at: %s\n",
+		pid, daemonName, projectRoot, time.Now().UTC().Format(time.RFC3339))
+	if _, writeErr := f.WriteString(metadata); writeErr != nil {
+		return fmt.Errorf("failed to write daemon lock metadata: %w", writeErr)
+	}
+	if syncErr := f.Sync(); syncErr != nil {
+		return fmt.Errorf("failed to sync daemon lock metadata: %w", syncErr)
+	}
+	return nil
 }
 
 // Release unlocks and cleans up the daemon lock file.
@@ -181,7 +278,9 @@ func Guard(projectRoot string, daemonName string) (func(), error) {
 }
 
 // IsDaemonRunning checks whether daemonName is actively running under projectRoot
-// by testing if its flock is held. It does not modify lock contents.
+// by testing if its flock is held and verifying its recorded project_root matches projectRoot.
+// Foreign lock files (recorded project_root != CanonicalProjectRoot(projectRoot)) are reported
+// as not running. It does not modify lock contents.
 func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(daemonName) == "" {
 		return false, 0, nil
@@ -198,12 +297,19 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 			return false, 0, nil
 		}
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			// file close error on read-only status probe
+		}
+	}()
 
 	if err := syscallutil.FileFlock(f, syscallutil.LockEx|syscallutil.LockNB); err != nil {
-		// Advisory lock is held by a live process
-		pid := parseLockPID(f)
-		return true, pid, nil
+		// Advisory lock is held by a live process: verify it belongs to this project root.
+		meta := parseLockMetadata(f)
+		if IsForeignLock(meta.ProjectRoot, projectRoot) {
+			return false, 0, nil
+		}
+		return true, meta.PID, nil
 	}
 
 	// Lock was acquired -> no active daemon holding it
@@ -213,22 +319,30 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 	return false, 0, nil
 }
 
-// parseLockPID reads the PID from an open lock file.
-func parseLockPID(f *fileutil.File) int {
+// parseLockMetadata reads key-value metadata fields from an open lock file.
+func parseLockMetadata(f *fileutil.File) LockMetadata {
+	var meta LockMetadata
 	if _, seekErr := f.Seek(0, 0); seekErr != nil {
-		return 0
+		return meta
 	}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "pid:") {
+		switch {
+		case strings.HasPrefix(line, "pid:"):
 			pidStr := strings.TrimSpace(strings.TrimPrefix(line, "pid:"))
 			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
-				return pid
+				meta.PID = pid
 			}
+		case strings.HasPrefix(line, "daemon:"):
+			meta.DaemonName = strings.TrimSpace(strings.TrimPrefix(line, "daemon:"))
+		case strings.HasPrefix(line, "project_root:"):
+			meta.ProjectRoot = strings.TrimSpace(strings.TrimPrefix(line, "project_root:"))
+		case strings.HasPrefix(line, "started_at:"):
+			meta.StartedAt = strings.TrimSpace(strings.TrimPrefix(line, "started_at:"))
 		}
 	}
-	return 0
+	return meta
 }
 
 // ActiveDaemonPIDs returns a map of daemonName -> PID for all actively held daemon locks under projectRoot.

@@ -333,6 +333,57 @@ func TestReapStaleLocks_DaemonLockNeverReaped(t *testing.T) {
 	}
 }
 
+func TestInspectIOResources_ForeignDaemonLockDetectedAndReaped(t *testing.T) {
+	tmpDir := t.TempDir()
+	daemonLocks := filepath.Join(tmpDir, paths.ProjectDataDir, paths.StateDir, "daemon_locks")
+	if err := fileutil.MkdirAll(daemonLocks, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+
+	// Foreign lock pointing at another project root MUST be flagged.
+	foreignLock := filepath.Join(daemonLocks, "scheduler.lock")
+	foreignContent := "pid: 12345\ndaemon: scheduler\nproject_root: /some/other/project\n"
+	if err := fileutil.WriteFile(foreignLock, []byte(foreignContent), paths.FilePerm644); err != nil {
+		t.Fatalf("write foreign lock failed: %v", err)
+	}
+
+	// Local lock matching this project root MUST NOT be flagged.
+	localLock := filepath.Join(daemonLocks, "ambient.lock")
+	localContent := "pid: 12346\ndaemon: ambient\nproject_root: " + tmpDir + "\n"
+	if err := fileutil.WriteFile(localLock, []byte(localContent), paths.FilePerm644); err != nil {
+		t.Fatalf("write local lock failed: %v", err)
+	}
+
+	report, err := InspectIOResources(context.Background(), tmpDir)
+	if err != nil {
+		t.Fatalf("InspectIOResources failed: %v", err)
+	}
+	if report.StaleLocksCount != 1 {
+		t.Fatalf("expected 1 stale lock (foreign scheduler.lock), got %d (%v)", report.StaleLocksCount, report.StaleLockPaths)
+	}
+	if report.ForeignLocksCount != 1 {
+		t.Fatalf("expected 1 foreign lock, got %d (%v)", report.ForeignLocksCount, report.ForeignLockPaths)
+	}
+	if len(report.ForeignLockPaths) != 1 || !strings.Contains(report.ForeignLockPaths[0], "scheduler.lock") {
+		t.Fatalf("expected scheduler.lock in ForeignLockPaths, got %v", report.ForeignLockPaths)
+	}
+
+	// ReapStaleLocks MUST reap the foreign lock while leaving the local lock intact.
+	cnt, reaped, err := ReapStaleLocks(tmpDir, DefaultLockStaleAge, false)
+	if err != nil {
+		t.Fatalf("ReapStaleLocks failed: %v", err)
+	}
+	if cnt != 1 || len(reaped) != 1 || !strings.Contains(reaped[0], "scheduler.lock") {
+		t.Fatalf("expected 1 foreign lock reaped (scheduler.lock), got cnt=%d reaped=%v", cnt, reaped)
+	}
+	if _, err := fileutil.Stat(foreignLock); !os.IsNotExist(err) {
+		t.Fatalf("expected foreign lock to be removed, stat err=%v", err)
+	}
+	if _, err := fileutil.Stat(localLock); err != nil {
+		t.Fatalf("expected local daemon lock to remain intact, stat err=%v", err)
+	}
+}
+
 func TestReapOrphanedProcesses(t *testing.T) {
 	tmpDir := t.TempDir()
 

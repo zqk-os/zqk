@@ -928,7 +928,11 @@ func writeIOResourceHygieneSummary(buf *strings.Builder, projectRoot string) {
 
 	lockStatus := green("✓ clean (0 stale)")
 	if ioTel.StaleLocksCount > 0 {
-		lockStatus = yellow(fmt.Sprintf("⚠️ attention (%d stale .lock files)", ioTel.StaleLocksCount))
+		if ioTel.ForeignLocksCount > 0 {
+			lockStatus = yellow(fmt.Sprintf("⚠️ attention (%d stale .lock files, %d foreign)", ioTel.StaleLocksCount, ioTel.ForeignLocksCount))
+		} else {
+			lockStatus = yellow(fmt.Sprintf("⚠️ attention (%d stale .lock files)", ioTel.StaleLocksCount))
+		}
 	}
 
 	tempStatus := green("✓ clean (0 orphaned)")
