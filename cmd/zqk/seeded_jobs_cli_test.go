@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -8,14 +10,20 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/cmd/zqk/app"
+	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // TestSeededSchedulerJobsRunWrapperCLIValidity verifies that every seeded
 // run_wrapper scheduler job template under scripts/scheduler_jobs/*.yaml
-// invokes a valid zqk subcommand and valid flags against the current CLI tree.
-// Regression guard for GitHub Issue #1448 (SCH-improvement-report --emit-events).
+// invokes a valid zqk subcommand, valid flags, and passes required-flag validation
+// against the current CLI tree.
+// Regression guard for GitHub Issue #1448 (SCH-improvement-report --emit-events)
+// and GitHub Issue #1463 (SCH-convergence-overseer-record --coordinator-session-id).
 func TestSeededSchedulerJobsRunWrapperCLIValidity(t *testing.T) {
 	wd, err := fileutil.Getwd()
 	if err != nil {
@@ -43,6 +51,7 @@ func TestSeededSchedulerJobsRunWrapperCLIValidity(t *testing.T) {
 
 	checkedInvocations := 0
 	checkedImprovementReport := false
+	checkedConvergenceOverseerRecord := false
 
 	for _, file := range files {
 		data, err := fileutil.ReadFile(file)
@@ -66,6 +75,9 @@ func TestSeededSchedulerJobsRunWrapperCLIValidity(t *testing.T) {
 			if tmpl.ID == "SCH-improvement-report" {
 				checkedImprovementReport = true
 			}
+			if tmpl.ID == "SCH-convergence-overseer-record" {
+				checkedConvergenceOverseerRecord = true
+			}
 			rootCmd := app.NewRootCommand()
 			targetCmd, remaining, err := rootCmd.Find(tokens)
 			if err != nil {
@@ -81,6 +93,15 @@ func TestSeededSchedulerJobsRunWrapperCLIValidity(t *testing.T) {
 			if err := targetCmd.ParseFlags(remaining); err != nil {
 				t.Errorf("%s (%s): zqk %s: invalid flag(s): %v",
 					filepath.Base(file), tmpl.ID, strings.Join(tokens, " "), err)
+				continue
+			}
+			if err := targetCmd.ValidateRequiredFlags(); err != nil {
+				t.Errorf("%s (%s): zqk %s: missing required flag(s): %v",
+					filepath.Base(file), tmpl.ID, strings.Join(tokens, " "), err)
+			}
+			if err := targetCmd.ValidateFlagGroups(); err != nil {
+				t.Errorf("%s (%s): zqk %s: flag group validation failed: %v",
+					filepath.Base(file), tmpl.ID, strings.Join(tokens, " "), err)
 			}
 		}
 	}
@@ -91,6 +112,33 @@ func TestSeededSchedulerJobsRunWrapperCLIValidity(t *testing.T) {
 	if !checkedImprovementReport {
 		t.Fatal("expected SCH-improvement-report invocation to be verified")
 	}
+	if !checkedConvergenceOverseerRecord {
+		t.Fatal("expected SCH-convergence-overseer-record invocation to be verified")
+	}
+
+	// Regression guard for GitHub Issue #1463: invoking `zqk scheduler convergence record-overseer-run`
+	// with no --coordinator-session-id on an empty kernel must exit 0 with a skipped message.
+	t.Run("record-overseer-run skips cleanly on empty kernel", func(t *testing.T) {
+		proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
+		t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
+		t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
+		t.Setenv(zqkenv.TestBypassAuth().Name(), "1")
+
+		rootCmd := app.NewRootCommand()
+		var buf bytes.Buffer
+		rootCmd.SetOut(&buf)
+		rootCmd.SetErr(&buf)
+		rootCmd.SetArgs([]string{"scheduler", "convergence", "record-overseer-run"})
+		cli.SetContext(rootCmd, cli.ContextForProjectRoot(proj.Root))
+		rootCmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf))
+
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatalf("scheduler convergence record-overseer-run on empty kernel failed: %v (output: %s)", err, buf.String())
+		}
+		if !strings.Contains(buf.String(), "skipped") {
+			t.Fatalf("expected skipped message in output, got: %q", buf.String())
+		}
+	})
 }
 
 func extractInlineShellScript(args []string) string {

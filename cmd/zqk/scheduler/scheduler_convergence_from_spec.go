@@ -63,7 +63,7 @@ func buildSchedulerConvergenceCmdFromSpec() (*cobra.Command, error) {
 		RegisterRunE("schedulerConvergenceMeasure", runTestFailuresConvergenceFromCmd).
 		RegisterRunE("schedulerConvergenceOverseer", runTestFailuresConvergenceOverseerFromCmd).
 		RegisterRunE("schedulerConvergencePromotionReadiness", runTestFailuresConvergenceFromCmd).
-		RegisterRunE("schedulerConvergenceRecordOverseerRun", runTestFailuresConvergenceOverseerFromCmd).
+		RegisterRunE("schedulerConvergenceRecordOverseerRun", runTestFailuresConvergenceRecordOverseerRunFromCmd).
 		RegisterRunE("schedulerConvergenceNestSpawn", RunConvergenceNestSpawn).
 		RegisterRunE("schedulerConvergenceNestLink", RunConvergenceNestLink).
 		RegisterRunE("schedulerConvergenceNestStatus", RunConvergenceNestStatus)
@@ -101,6 +101,21 @@ func attachConvergenceCommonFlags(parent *cobra.Command) {
 		case "promotion-readiness", "record-overseer-run", "nest-spawn", "nest-link":
 			cli.AddCommonFlags(sub)
 		}
+		if first == "record-overseer-run" {
+			attachRecordOverseerRunFlags(sub)
+		}
+	}
+}
+
+func attachRecordOverseerRunFlags(cmd *cobra.Command) {
+	if cmd.Flags().Lookup("coordinator-session-id") == nil {
+		cmd.Flags().String("coordinator-session-id", "", "Coordinator convergence_session id (CVS-*); auto-resolved from active sessions if omitted")
+	}
+	if cmd.Flags().Lookup("limit") == nil {
+		cmd.Flags().Int("limit", 500, "Max JSONL lines to read from the end of health.jsonl")
+	}
+	if cmd.Flags().Lookup("skip-rollup-gates") == nil {
+		cmd.Flags().Bool("skip-rollup-gates", false, "Skip FieldKey/ZQK-env literal gate scripts when computing rollup_status_core")
 	}
 }
 
