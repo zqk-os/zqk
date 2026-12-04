@@ -20,6 +20,7 @@ const (
 var (
 	vendorNeutralCorePrefixes = []string{
 		"pkg/scheduler/",
+		"pkg/community/",
 		"pkg/workflow/",
 		"pkg/storage/",
 		"pkg/objects/",
