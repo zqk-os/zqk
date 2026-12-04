@@ -135,6 +135,10 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 	// Opt-in --notify: wake seat when thresholds trip (all output formats).
 	maybeNotifySystemCheckWake(cmd, ctx.ProjectRoot, results)
 
+	// Refresh .zqk/logs/system-check.json cache on full kernel checks so whats-next
+	// reads fresh compliance counts instead of an expired snapshot.
+	maybePersistSystemCheckCache(cmd, ctx.ProjectRoot, results, outputCtx)
+
 	if err := handleSnapshot(cmd, ctx, results, outputCtx.SnapshotPath); err != nil {
 		return err
 	}
@@ -221,6 +225,40 @@ func clearUnprocessedAutofixBatchesWhenGreen(projectRoot string) {
 			_ = fileutil.Remove(filepath.Join(autofixDir, name))
 		}
 	}
+}
+
+// maybePersistSystemCheckCache refreshes .zqk/logs/system-check.json after a full,
+// unfiltered kernel check so whats-next ambient health stays fresh regardless of
+// whether the caller passed --format json -o .zqk/logs/system-check.json.
+func maybePersistSystemCheckCache(cmd *cobra.Command, projectRoot string, results []CheckResult, outputCtx *OutputResultsContext) {
+	if projectRoot == emptyValue || len(results) == 0 || !systemCheckIsFullKernelScan(cmd) || checkFastModeEnabled(cmd) {
+		return
+	}
+	if cmd != nil {
+		if layer, err := cmd.Flags().GetInt("layer"); err == nil && layer >= 0 && layer <= 3 {
+			return
+		}
+		if unresolvableOnly, err := cmd.Flags().GetBool("unresolvable-only"); err == nil && unresolvableOnly {
+			return
+		}
+	}
+	var bufCount int
+	var bufSummary map[string]int
+	if outputCtx != nil {
+		bufCount = outputCtx.BufferCount
+		bufSummary = outputCtx.BufferSummary
+	}
+	compact := PrepareCompactCheckOutputData(cmd, results, bufCount, bufSummary, projectRoot)
+	data, err := json.MarshalIndent(compact, "", "  ")
+	if err != nil {
+		return
+	}
+	logDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir)
+	if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err != nil {
+		return
+	}
+	cachePath := filepath.Join(logDir, "system-check.json")
+	_ = fileutil.WriteFile(cachePath, append(data, '\n'), paths.FilePerm644)
 }
 
 // compactCheckEntry is one object in the compact JSON cache: id, path (normalized), issues. Kind is the bucket key.

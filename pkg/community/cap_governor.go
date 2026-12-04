@@ -357,7 +357,8 @@ func (g *CAPGovernor) Inspect(ctx context.Context, sec *pkgctx.SecurityContext, 
 		status.OperatorEngaged = gate.OperatorEngaged
 	}
 
-	// Check kernel storage for execution-facing priority plans
+	// Check kernel storage for execution-facing priority plans and open backlog items
+	openBacklogCount := 0
 	if sp != nil {
 		for _, planStatus := range []string{objects.ObjectStatusInProgress, objects.ObjectStatusActive} {
 			filter := storage.ListFilter{
@@ -381,6 +382,9 @@ func (g *CAPGovernor) Inspect(ctx context.Context, sec *pkgctx.SecurityContext, 
 			status.ActivePlanID = pID
 			status.ActivePlanTitle = title
 			break
+		}
+		if status.ActivePlanID == "" {
+			openBacklogCount = countOpenBacklogItems(ctx, sec, sp)
 		}
 	}
 
@@ -406,7 +410,7 @@ func (g *CAPGovernor) Inspect(ctx context.Context, sec *pkgctx.SecurityContext, 
 		return status, nil
 	}
 
-	// If marker is present but NO plan is active/in_progress, inspect age
+	// If marker is present but NO plan is active/in_progress, inspect age and backlog runway
 	if status.MarkerPresent {
 		age := time.Since(status.MarkerTimestamp)
 		if age > DefaultMarkerStaleThreshold {
@@ -420,6 +424,11 @@ func (g *CAPGovernor) Inspect(ctx context.Context, sec *pkgctx.SecurityContext, 
 			status.DecisionReason = "Stale CAP loop marker quarantined; no active priority plans detected"
 			return status, nil
 		}
+		if sp != nil && openBacklogCount == 0 {
+			status.ShouldContinue = false
+			status.DecisionReason = "No active priority plan or open backlog items; idle allowable"
+			return status, nil
+		}
 		status.ShouldContinue = true
 		status.DecisionReason = "CAP loop marker active; awaiting work allocation"
 		return status, nil
@@ -428,4 +437,28 @@ func (g *CAPGovernor) Inspect(ctx context.Context, sec *pkgctx.SecurityContext, 
 	status.ShouldContinue = false
 	status.DecisionReason = "No active priority plan or CAP marker present; idle allowable"
 	return status, nil
+}
+
+func countOpenBacklogItems(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) int {
+	if sp == nil {
+		return 0
+	}
+	res, err := sp.List(ctx, sec, nil, storage.ListFilter{Kind: objects.KindBacklogItem})
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, obj := range res.Objects {
+		st, _ := obj[objects.FieldKeyStatus].(string)
+		switch strings.TrimSpace(st) {
+		case objects.ObjectStatusPlanned,
+			objects.ObjectStatusInProgress,
+			objects.ObjectStatusExploring,
+			objects.ObjectStatusValidated,
+			objects.ObjectStatusOpen,
+			objects.ObjectStatusReady:
+			count++
+		}
+	}
+	return count
 }

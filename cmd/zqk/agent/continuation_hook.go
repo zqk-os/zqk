@@ -309,6 +309,13 @@ func runContinuationHookWithOptions(
 		planned, inProgress, exploring, validated = loadBacklogStatusCounts(ctx, sec, sp)
 	}
 
+	// Gated Stop hook: when there is no active/in_progress priority plan and no
+	// open/planned backlog items (runway depth 0), a fresh cap_loop_active marker
+	// must NOT force continuation — allow the turn to end cleanly.
+	if opts.RequireGate && sp != nil && planInfo == "" && (planned+inProgress+exploring+validated) == 0 {
+		capActive = false
+	}
+
 	ev := interactionpolicy.ClassifyAmbience(interactionpolicy.Ambience{
 		InboxUnacked:   inboxN,
 		OutboxAwaiting: outboxAwaitN,

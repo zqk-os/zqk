@@ -2,9 +2,11 @@ package whatsnext
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -230,5 +232,77 @@ func TestLoadKernelAmbience_fromCacheAndDrafts(t *testing.T) {
 	}
 	if amb.StewardFocus == "" || !strings.Contains(amb.StewardFocus, "2 blocking") {
 		t.Fatalf("focus=%q", amb.StewardFocus)
+	}
+}
+
+func TestProjectStewardFocus_NullPlanCues(t *testing.T) {
+	_ = zqkenv.EnableStudioPackTools().Unset()
+	_ = zqkenv.StudioDogfood().Unset()
+
+	amb := KernelAmbience{
+		Available:          true,
+		ObjectComplianceOK: true,
+		SeatMode:           SeatModePeerExecution,
+		NoActivePlan:       true,
+	}
+	focus := ProjectStewardFocus(amb, "")
+	if strings.Contains(focus, "execute the whats-next priority_plan") || strings.Contains(focus, "claim BLIs") {
+		t.Fatalf("null-plan focus must not instruct executing a null plan or claiming BLIs: %q", focus)
+	}
+	if !strings.Contains(focus, "no active priority_plan") {
+		t.Fatalf("expected null-plan cue in focus, got %q", focus)
+	}
+
+	projected := PrependStewardProjectionForSeat("groom next cycle", focus, SeatModePeerExecution)
+	if strings.Contains(projected, "execute the proposed priority_plan/BLIs") || strings.Contains(projected, "claim open BLIs") {
+		t.Fatalf("null-plan projection must not instruct executing a null plan or claiming BLIs: %q", projected)
+	}
+	if !strings.Contains(projected, "no active priority_plan") {
+		t.Fatalf("expected null-plan cue in projection, got %q", projected)
+	}
+}
+
+func TestLoadKernelAmbience_StaleSystemCheckCacheIgnored(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	logDir := filepath.Join(root, paths.ProjectDataDir, paths.LogsDir)
+	if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{
+		objects.FieldKeySummary: map[string]any{
+			"total_objects": 412, "total_issues": 19, "blocking_issues": 7,
+			"warnings": 4, "pending_autofix_batches": 0,
+		},
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachePath := filepath.Join(logDir, "system-check.json")
+	if err := fileutil.WriteFile(cachePath, b, paths.FilePerm644); err != nil {
+		t.Fatal(err)
+	}
+	// Backdate system-check.json by 22 hours (well beyond SystemCheckCacheTTL).
+	staleTime := time.Now().Add(-22 * time.Hour)
+	if err := os.Chtimes(cachePath, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	amb := LoadKernelAmbience(root)
+	if amb.Available {
+		t.Fatalf("stale system-check.json must not be marked Available=true: %+v", amb)
+	}
+	if !amb.CacheStale {
+		t.Fatalf("expected CacheStale=true for 22h-old cache: %+v", amb)
+	}
+	if amb.TotalObjects != 0 || amb.BlockingIssues != 0 || amb.TotalIssues != 0 {
+		t.Fatalf("stale counts must not be reported as live truth: total_objects=%d blocking=%d total_issues=%d", amb.TotalObjects, amb.BlockingIssues, amb.TotalIssues)
+	}
+	if !strings.Contains(strings.ToLower(amb.Note), "stale") {
+		t.Fatalf("expected stale note, got %q", amb.Note)
+	}
+	if !strings.Contains(strings.ToLower(amb.StewardFocus), "stale") {
+		t.Fatalf("expected stale cue in StewardFocus, got %q", amb.StewardFocus)
 	}
 }

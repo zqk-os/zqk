@@ -607,3 +607,82 @@ func TestContinuationHook_RequireGateAndOperatorEngagedYield(t *testing.T) {
 		assert.Equal(t, budgetReasonGateDisabled, budget.LastReason)
 	}
 }
+
+func TestContinuationHook_RequireGateAllowsStopWhenNoActivePlanOrBacklog(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_gate_empty_runway",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: root,
+		Vendor:      vendorClaudeCode,
+	})
+	require.NoError(t, err)
+
+	// Enable cap_gate.json AND create a fresh cap_loop_active marker with NO active priority plan and NO open backlog.
+	_, err = gov.StartGate(community.CAPGateStartOptions{
+		Vendor:    vendorClaudeCode,
+		StartedBy: "operator",
+	})
+	require.NoError(t, err)
+	require.True(t, gov.IsActive(), "StartGate creates a fresh cap_loop_active marker")
+
+	// 1. Claude Code vendor: empty stdout (allow) even though gate is enabled and marker is fresh.
+	{
+		var out bytes.Buffer
+		err := runContinuationHookWithOptions(context.Background(), secCtx, fs, continuationHookOptions{
+			ProjectRoot: root,
+			Vendor:      vendorClaudeCode,
+			MarkerPath:  gov.MarkerPath(),
+			RequireGate: true,
+		}, strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &out)
+		require.NoError(t, err)
+		assert.Empty(t, strings.TrimSpace(out.String()), "gated Stop hook must allow stop when no active plan and no open backlog exist")
+		budget := loadContinuationBudget(root)
+		assert.Equal(t, decisionAllow, budget.LastDecision)
+	}
+
+	// 2. Generic/Antigravity vendor: explicit decision="allow".
+	{
+		var out bytes.Buffer
+		err := runContinuationHookWithOptions(context.Background(), secCtx, fs, continuationHookOptions{
+			ProjectRoot: root,
+			Vendor:      vendorGeneric,
+			MarkerPath:  gov.MarkerPath(),
+			RequireGate: true,
+		}, strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &out)
+		require.NoError(t, err)
+		var hookOut continuationHookOutput
+		require.NoError(t, json.Unmarshal(out.Bytes(), &hookOut))
+		assert.Equal(t, decisionAllow, hookOut.Decision)
+	}
+
+	// 3. Seed an active in_progress priority plan -> gated Stop hook MUST return block!
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-GATE-ACTIVE-1443",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Active Plan Under Gated CAP",
+		objects.FieldKeyDescription:   "Verify gated Stop hook still blocks when work exists",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	{
+		var out bytes.Buffer
+		err := runContinuationHookWithOptions(context.Background(), secCtx, fs, continuationHookOptions{
+			ProjectRoot: root,
+			Vendor:      vendorClaudeCode,
+			MarkerPath:  gov.MarkerPath(),
+			RequireGate: true,
+		}, strings.NewReader(`{"hook_event_name":"Stop","stop_hook_active":false}`), &out)
+		require.NoError(t, err)
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(out.Bytes(), &raw))
+		assert.Equal(t, decisionBlock, raw["decision"])
+		assert.Contains(t, raw["reason"], "PRI-GATE-ACTIVE-1443")
+	}
+}

@@ -643,6 +643,9 @@ func applyWhatsNextAmbienceAndSeat(out *whatsNextOut, amb *whatsnext.KernelAmbie
 	if out.Correspondence != nil {
 		hint = out.Correspondence.NextActionHint
 	}
+	if amb != nil {
+		amb.NoActivePlan = out.PriorityPlan == nil
+	}
 	whatsnext.ApplySeatOperatingModeIn(amb, projectRoot, strings.TrimSpace(agentIDFlag), hint)
 	out.KernelAmbience = amb
 	out.AgentInstruction = whatsnext.PrependStewardProjectionForSeat(out.AgentInstruction, amb.StewardFocus, amb.SeatMode)

@@ -314,3 +314,45 @@ func TestCAPGovernor_VendorNeutralDefault(t *testing.T) {
 	assert.Equal(t, community.DefaultCAPGateVendor, started.Vendor)
 	assert.Equal(t, "generic", started.Vendor)
 }
+
+func TestCAPGovernor_FreshMarkerWithNoPlanOrBacklogAllowsIdle(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cap_governor_empty_runway",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
+		ProjectRoot: root,
+		AgentID:     "seat-1",
+	})
+	require.NoError(t, err)
+
+	// Fresh marker + enabled gate, but zero active priority plans and zero open backlog items.
+	_, err = gov.StartGate(community.CAPGateStartOptions{
+		StartedBy: "operator",
+	})
+	require.NoError(t, err)
+	require.True(t, gov.IsActive())
+
+	status, err := gov.Inspect(context.Background(), secCtx, fs)
+	require.NoError(t, err)
+	assert.False(t, status.ShouldContinue, "fresh marker must not override empty plan/backlog runway")
+	assert.Contains(t, status.DecisionReason, "No active priority plan or open backlog items")
+
+	// Adding an open/planned backlog item restores continuation drive while awaiting work allocation.
+	bli := map[string]any{
+		objects.FieldKeyID:            "BLI-GOV-OPEN-1443",
+		objects.FieldKeyKind:          objects.KindBacklogItem,
+		objects.FieldKeyTitle:         "Open Backlog Item",
+		objects.FieldKeyDescription:   "Verifies open backlog maintains CAP drive",
+		objects.FieldKeyStatus:        objects.ObjectStatusPlanned,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, bli))
+
+	status, err = gov.Inspect(context.Background(), secCtx, fs)
+	require.NoError(t, err)
+	assert.True(t, status.ShouldContinue, "open backlog item with fresh marker should continue")
+}

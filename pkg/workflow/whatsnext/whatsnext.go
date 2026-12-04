@@ -768,6 +768,7 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 		}
 	}
 	EnrichKernelAmbienceWithWorkflows(ctx, sp, &amb, planID, ambientPlanIDs)
+	amb.NoActivePlan = out.PriorityPlan == nil
 	ApplySeatOperatingModeIn(&amb, projectRoot, req.AgentID, "")
 	out.KernelAmbience = &amb
 	out.FillItem = CompileFillItem(&amb)
