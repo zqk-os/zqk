@@ -90,3 +90,28 @@ func TestFormatTaskStepsPromptSection_ReadOnlyNeverEmitsMutationSteps(t *testing
 		}
 	}
 }
+
+func TestFormatTaskStepsPromptSection_ProcessAdminEmitsTPMMandate(t *testing.T) {
+	t.Parallel()
+
+	got := FormatTaskStepsPromptSectionForHost(nil, WorkClassProcessAdmin, HostClaudeCode, "")
+	for _, want := range []string{
+		"## Process-Admin Mandate (TPM Altitude)",
+		"POL-AGENT-TPM-PROCESS-ADMIN-001",
+		"POL-AGENT-THREE-PLAN-RUNWAY-001",
+		"CAP_LOOP_CONTRACT",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("process_admin steps missing %q, got:\n%s", want, got)
+		}
+	}
+	for _, forbidden := range []string{
+		"Read-Only Verification Mode",
+		"do not modify files, kernel objects",
+		"Mutation Evidence Required",
+	} {
+		if strings.Contains(got, forbidden) {
+			t.Fatalf("process_admin steps must not contain %q, got:\n%s", forbidden, got)
+		}
+	}
+}

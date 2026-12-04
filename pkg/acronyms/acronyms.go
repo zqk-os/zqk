@@ -296,7 +296,16 @@ func CanonicalSeedTerms() []Acronym {
 			Category:    "governance",
 			Definition:  "The self-driving cybernetic feedback loop steering agents without human intervention.",
 			Context:     "operational",
-			RelatedRefs: []string{"CVS", "ATK"},
+			RelatedRefs: []string{"CAP_LOOP_CONTRACT", "CVS", "ATK"},
+		},
+		{
+			Code:        "CAP_LOOP_CONTRACT",
+			FullName:    "Continuous Autonomous Protocol Loop Contract",
+			SchemeRef:   KernelAcronymsSchemeID,
+			Category:    "governance",
+			Definition:  "Canonical 8-stage CAP execution contract (planning -> design -> grooming -> orchestrating -> review -> metrics -> self_improvement -> sentinel), stage entry/exit artifacts, 3-plan runway discipline (POL-AGENT-THREE-PLAN-RUNWAY-001, POL-AGENT-TPM-GROOM-AHEAD-001), TPM process-admin vs. peer execution altitude (POL-AGENT-TPM-PROCESS-ADMIN-001), hourglass ack discipline (POL-AGENT-ORCH-HOURGLASS-001), and zero-trust verification gates. See docs/architecture/CAP_LOOP_CONTRACT.md.",
+			Context:     "operational",
+			RelatedRefs: []string{"CAP", "CVS", "PRI", "BLI", "VDS"},
 		},
 		{
 			Code:        "CEF",

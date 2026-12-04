@@ -286,18 +286,63 @@ func skillMatchesQuery(query, title, desc, summary string) bool {
 // For read-only / audit tasks, mutation-oriented skills (e.g. object-steward,
 // code-craftsman, or skills instructing mint/update/promote/edit/write mutations)
 // are excluded so the prompt stays aligned with read-only execution.
+// For process-admin (TPM) tasks, source-code editing skills (code-craftsman,
+// functional-craftsman) are excluded while object-steward and orchestration skills
+// are preserved so the TPM can mint and promote kernel objects via CLI.
 func (s *SkillEnforcement) FilterForWorkClass(workClass WorkClass) *SkillEnforcement {
-	if s == nil || !workClass.IsReadOnly() {
+	if s == nil {
 		return s
 	}
-	filtered := make([]map[string]any, 0, len(s.RelevantSkills))
-	for _, skillObj := range s.RelevantSkills {
-		if isMutationOrientedSkill(skillObj) {
-			continue
+	if workClass.IsReadOnly() {
+		filtered := make([]map[string]any, 0, len(s.RelevantSkills))
+		for _, skillObj := range s.RelevantSkills {
+			if isMutationOrientedSkill(skillObj) {
+				continue
+			}
+			filtered = append(filtered, skillObj)
 		}
-		filtered = append(filtered, skillObj)
+		return &SkillEnforcement{RelevantSkills: filtered}
 	}
-	return &SkillEnforcement{RelevantSkills: filtered}
+	if workClass.IsProcessAdmin() {
+		filtered := make([]map[string]any, 0, len(s.RelevantSkills))
+		for _, skillObj := range s.RelevantSkills {
+			if isCodeEditingSkill(skillObj) {
+				continue
+			}
+			filtered = append(filtered, skillObj)
+		}
+		return &SkillEnforcement{RelevantSkills: filtered}
+	}
+	return s
+}
+
+func isCodeEditingSkill(skillObj map[string]any) bool {
+	if skillObj == nil {
+		return false
+	}
+	id := strings.ToUpper(strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyID)))
+	for _, marker := range []string{
+		"CODE-CRAFTSMAN",
+		"FUNCTIONAL-CRAFTSMAN",
+	} {
+		if strings.Contains(id, marker) {
+			return true
+		}
+	}
+	text := strings.ToLower(strings.Join([]string{
+		objects.GetString(skillObj, objects.FieldKeyTitle),
+		objects.GetString(skillObj, objects.FieldKeyDescription),
+		objects.GetString(skillObj, objects.FieldKeyInstructionsSummary),
+	}, " "))
+	for _, kw := range []string{
+		"code craftsman",
+		"tdd, idiomatic implementation",
+	} {
+		if strings.Contains(text, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func isMutationOrientedSkill(skillObj map[string]any) bool {

@@ -67,8 +67,8 @@ if [ -d "$DEFAULT_POLICIES_DIR" ]; then
 	mkdir -p "$STAGING/scripts/default_policies"
 	cp -r "$DEFAULT_POLICIES_DIR"/* "$STAGING/scripts/default_policies/" 2>/dev/null || true
 fi
-# Community default personas + agent_skills (seeded by system init for feed/chat)
-for pack in default_personas default_agent_skills; do
+# Community default personas + agent_skills + prompt_templates (seeded by system init)
+for pack in default_personas default_agent_skills default_prompt_templates; do
 	SRC="${REPO_ROOT}/scripts/${pack}"
 	if [ -d "$SRC" ]; then
 		mkdir -p "$STAGING/scripts/${pack}"

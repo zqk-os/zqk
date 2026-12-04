@@ -299,6 +299,12 @@ func TestSkillEnforcement_FilterForWorkClass_ReadOnlyExcludesMutationSkills(t *t
 		t.Fatalf("expected only QA verification skill for read_only, got %v", roIDs)
 	}
 
+	pa := s.FilterForWorkClass(WorkClassProcessAdmin)
+	paIDs := objectIDs(pa.RelevantSkills)
+	if len(paIDs) != 2 || paIDs[0] != "ASK-COMMUNITY-OBJECT-STEWARD" || paIDs[1] != "ASK-COMMUNITY-QA-VERIFICATION" {
+		t.Fatalf("expected object-steward + qa-verification preserved (and code-craftsman stripped) for process_admin, got %v", paIDs)
+	}
+
 	coding := s.FilterForWorkClass(WorkClassCoding)
 	if len(coding.RelevantSkills) != len(s.RelevantSkills) {
 		t.Fatalf("expected all %d skills preserved for coding, got %d", len(s.RelevantSkills), len(coding.RelevantSkills))

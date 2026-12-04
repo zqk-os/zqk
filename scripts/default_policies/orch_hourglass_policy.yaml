@@ -1,0 +1,26 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-AGENT-ORCH-HOURGLASS-001
+title: Orchestration Hourglass and Directed Peer Acknowledgment
+status: active
+category: agent_guidance
+policy_type: requirement
+body: |
+  All directed inter-agent collaboration (steers, wakes, and delegation notifications) must
+  participate in the orchestration hourglass so stalled or dropped handoffs are detected
+  fail-closed.
+
+  **Requirements**
+  - Directed `zqk feed steer` and wake invocations must register peer acknowledgment tracking
+    (`--await-peer-ack`).
+  - Receiving peer seats must acknowledge directed items promptly via `zqk feed ack` before
+    starting or transitioning execution.
+  - Do not emit empty CAP pings; every wake must carry an actionable `ATTN` cue and
+    `whats-next` grounding per `CAP_LOOP_CONTRACT`.
+  - Unacknowledged handoffs past the hourglass timeout escalate cleanly rather than failing
+    silently.
+effective_date: "2026-12-03"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

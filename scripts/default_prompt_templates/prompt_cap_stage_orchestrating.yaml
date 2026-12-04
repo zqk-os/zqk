@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-ORCHESTRATING
+title: CAP Stage 4 - Orchestrating Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_orchestrating (Stage 4 of 8)
+  OBJECTIVE: Dispatch shovel-ready backlog items to isolated peer craftsmen on plan-scoped branches while tracking hourglass acknowledgments.
+
+  ENTRY CONDITION:
+  - Lead `priority_plan` has shovel-ready `planned` BLIs and is ready for execution.
+
+  MANDATORY ACTIONS:
+  1. Ensure the lead `priority_plan` is scope-locked in `in_progress` on a fresh branch cut from `origin/main` (`POL-CODE-BRANCH-001`).
+  2. Delegate atomic BLIs to peer engineering craftsmen with prepared context (`zqk agent prepare-context`); TPM must NOT edit application source files or claim peer BLIs (`POL-AGENT-TPM-PROCESS-ADMIN-001`).
+  3. Emit directed peer steers/wakes with `--await-peer-ack` (`POL-AGENT-ORCH-HOURGLASS-001`) and track active seats via `zqk feed`.
+
+  REQUIRED EXIT ARTIFACTS:
+  - Claimed `backlog_item` / `agent_task` IDs, active branch/worktree references, and registered hourglass ack tracking.
+  - Do not advance to `cap_stage_review` until peer deliverables are submitted for verification.

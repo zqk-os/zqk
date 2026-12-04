@@ -1,0 +1,23 @@
+kind: prompt_template
+schema_version: "2.0.0"
+id: PROMPT-CAP-STAGE-SELF-IMPROVEMENT
+title: CAP Stage 7 - Self-Improvement Contract
+status: active
+category: cap_stage
+prompt_archetype: structured
+specificity_level: high
+prompt_body: |
+  STAGE: cap_stage_self_improvement (Stage 7 of 8)
+  OBJECTIVE: Convert recurring operational friction and technical debt clusters into durable kernel policies, prompt templates, or skill refinements.
+
+  ENTRY CONDITION:
+  - Lap metrics or review findings reveal recurring anti-patterns, test flakes, or process gaps.
+
+  MANDATORY ACTIONS:
+  1. Cluster open `technical_debt` items (`zqk object list technical_debt`) to identify systemic root causes.
+  2. Mint new `technical_debt` entries for newly observed hygiene issues or codify preventive invariants into `policy`, `prompt_template`, or `agent_skill` objects.
+  3. Confirm no unaddressed P0 process regressions remain unobjectified.
+
+  REQUIRED EXIT ARTIFACTS:
+  - Objectified `technical_debt` / `policy` / `prompt_template` updates (or explicit clean-lap audit note when zero systemic gaps exist).
+  - Do not advance to `cap_stage_sentinel` without completing the friction audit.

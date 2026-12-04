@@ -20,6 +20,14 @@ func FormatTaskStepsPromptSection(stepsRaw any, workClass WorkClass) string {
 // For read-only/audit work classes, mutation steps are never emitted; concise read-only verification
 // guidance is returned instead.
 func FormatTaskStepsPromptSectionForHost(stepsRaw any, workClass WorkClass, host, projectRoot string) string {
+	if workClass.IsProcessAdmin() {
+		exe := brand.ExecutableName()
+		return strings.TrimSpace(fmt.Sprintf(`## Process-Admin Mandate (TPM Altitude)
+- Operate at the process-admin altitude (`+"`POL-AGENT-TPM-PROCESS-ADMIN-001`"+`): strategy, planning, grooming, kernel object administration, and peer orchestration.
+- You ARE authorized and expected to mint, update, link, and promote Knowledge Kernel objects via the `+"`%s`"+` CLI (e.g. `+"`%s new`"+`, `+"`%s object update`"+`, `+"`%s object promote`"+`, `+"`%s workflow whats-next`"+`, `+"`%s feed`"+`).
+- Maintain the 3-plan execution runway (`+"`POL-AGENT-THREE-PLAN-RUNWAY-001`"+`, `+"`POL-AGENT-TPM-GROOM-AHEAD-001`"+`), honor `+"`CAP_LOOP_CONTRACT`"+` (`+"`%s explain CAP_LOOP_CONTRACT`"+`), enforce plan-scoped branches/PRs (`+"`POL-CODE-BRANCH-001`"+`, `+"`POL-WORKFLOW-002`"+`), and track directed peer handoffs with hourglass ack (`+"`POL-AGENT-ORCH-HOURGLASS-001`"+`).
+- Do NOT directly edit application source files, write production code, or claim peer implementation BLIs; delegate code mutations to isolated peer craftsmen.`, exe, exe, exe, exe, exe, exe, exe))
+	}
 	if workClass.IsReadOnly() {
 		return strings.TrimSpace(`## Read-Only Verification Mode
 - Inspect and verify only; do not modify files, kernel objects, or repository state.

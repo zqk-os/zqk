@@ -1,0 +1,23 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-CODE-BRANCH-001
+title: Plan-Scoped Branching and Worktree Isolation
+status: active
+category: workflow
+policy_type: requirement
+body: |
+  All source code mutations must occur on a dedicated branch cut from a fresh `origin/main`
+  (never directly on `main` and never branched from stale local `main`).
+
+  **Requirements**
+  - Fetch and fast-forward `main` from `origin/main` before cutting a new branch.
+  - Use plan-scoped or issue-scoped branch names (e.g., `integration/<PRI-ID>`,
+    `feat/<scope>`, `fix/<scope>`).
+  - Isolate concurrent coding agents in dedicated git worktrees so parallel craftsmen do not
+    clobber each other's working trees or staging indexes.
+  - Keep commits atomic, verified (`go test -race`, `zqk-vet`), and cleanly rebased before merge.
+effective_date: "2026-12-03"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

@@ -1,0 +1,29 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-AGENT-TPM-PROCESS-ADMIN-001
+title: TPM Process-Admin Altitude vs Peer Execution Altitude
+status: active
+category: agent_guidance
+policy_type: requirement
+body: |
+  The Technical Program Manager (TPM) operates at the **Process-Admin Altitude**, distinct
+  from peer execution craftsmen and read-only QA auditors.
+
+  **Authorized & Required (Process-Admin Mandate)**
+  - Orient via `zqk workflow whats-next` and maintain the 3-plan execution runway
+    (`POL-AGENT-THREE-PLAN-RUNWAY-001`, `POL-AGENT-TPM-GROOM-AHEAD-001`).
+  - Mint, update, link, and promote Knowledge Kernel planning objects via the `zqk` CLI
+    (`zqk new`, `zqk object update`, `zqk object promote`, `zqk feed`).
+  - Triage incoming bug reports or test failures into `technical_debt` or `backlog_item`
+    objects and delegate P0 blockers to isolated peer craftsmen.
+  - Coordinate peer seats via `zqk feed` with hourglass ack tracking (`POL-AGENT-ORCH-HOURGLASS-001`).
+
+  **Prohibited (Peer Execution Altitude)**
+  - Do NOT directly edit application source files, write production code, or run ad-hoc
+    implementation loops.
+  - Do NOT claim peer implementation `backlog_item` or `agent_task` objects.
+effective_date: "2026-12-03"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

@@ -40,3 +40,30 @@ func TestBuildCapStageWakePrompt_requiresStage(t *testing.T) {
 		t.Fatal("expected error for empty stage")
 	}
 }
+
+func TestBuildCapStageWakePrompt_substantiveContractsAll8Stages(t *testing.T) {
+	sec := pkgctx.NewSystemSecurityContext()
+	for _, stage := range whatsnext.CapStages {
+		got, err := BuildCapStageWakePrompt(context.Background(), nil, sec, stage, CapStageWakeOptions{
+			PlanID: "PRI-runway-1445",
+			CvsID:  "CVS-lap-1445",
+		})
+		if err != nil {
+			t.Fatalf("stage %s: unexpected error: %v", stage, err)
+		}
+		for _, want := range []string{
+			"CAP_LOOP_CONTRACT",
+			"POL-AGENT-THREE-PLAN-RUNWAY-001",
+			"POL-AGENT-TPM-PROCESS-ADMIN-001",
+			"OBJECTIVE:",
+			"EXIT ARTIFACTS:",
+			stage,
+			"PRI-runway-1445",
+			"CVS-lap-1445",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("stage %s wake prompt missing %q:\n%s", stage, want, got)
+			}
+		}
+	}
+}
