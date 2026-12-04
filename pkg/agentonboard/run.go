@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/bootstrap"
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/specialization"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -43,19 +45,20 @@ type StageResult struct {
 
 // Result is the structured onboard outcome (FormatOutput payload).
 type Result struct {
-	Schema             string                 `json:"schema"`
-	Status             string                 `json:"status"` // success | blocked | failed
-	Vector             string                 `json:"vector"`
-	Stages             map[string]StageResult `json:"stages"`
-	NextSteps          []string               `json:"next_steps"`
-	SyncReport         string                 `json:"sync_report,omitempty"`
-	EdgeSignals        []EdgeSignal           `json:"edge_signals,omitempty"`
-	MarketProbeOpen    []MarketProbeQuestion  `json:"market_probe_open,omitempty"`
-	SpecializationTier string                 `json:"specialization_tier,omitempty"`
-	PackPaths          []string               `json:"pack_paths,omitempty"`
-	SkillsSync         *SkillSyncResult       `json:"skills_sync,omitempty"`
-	AgentsExported     []string               `json:"agents_exported,omitempty"`
-	Warnings           []string               `json:"warnings,omitempty"`
+	Schema             string                     `json:"schema"`
+	Status             string                     `json:"status"` // success | blocked | failed
+	Vector             string                     `json:"vector"`
+	Stages             map[string]StageResult     `json:"stages"`
+	NextSteps          []string                   `json:"next_steps"`
+	SyncReport         string                     `json:"sync_report,omitempty"`
+	EdgeSignals        []EdgeSignal               `json:"edge_signals,omitempty"`
+	MarketProbeOpen    []MarketProbeQuestion      `json:"market_probe_open,omitempty"`
+	SpecializationTier string                     `json:"specialization_tier,omitempty"`
+	PackPaths          []string                   `json:"pack_paths,omitempty"`
+	SpecsSync          *bootstrap.SyncSpecsResult `json:"specs_sync,omitempty"`
+	SkillsSync         *SkillSyncResult           `json:"skills_sync,omitempty"`
+	AgentsExported     []string                   `json:"agents_exported,omitempty"`
+	Warnings           []string                   `json:"warnings,omitempty"`
 }
 
 // Run executes detect → (auth warn) → seat → prime → kernel sync → smoke.
@@ -120,6 +123,18 @@ func Run(opts Options) (*Result, error) {
 			"docs/onboarding/EDGE_HEADLESS_FIRST_RUN.md",
 		}
 		return res, nil
+	}
+
+	// Automatically refresh stale project-local built-in specs from the embedded
+	// bootstrap archive when .zqk/specs exists (upgraded projects, e.g. #1431).
+	specsDir := filepath.Join(root, paths.ProcessInternalDir)
+	if info, err := fileutil.Stat(specsDir); err == nil && info.IsDir() {
+		specSyncRes, specErr := bootstrap.SyncBuiltinSpecs(root, bootstrap.SyncSpecsOptions{DryRun: opts.DryRun})
+		if specErr != nil {
+			res.Warnings = append(res.Warnings, "failed to sync built-in specs: "+specErr.Error())
+		} else {
+			res.SpecsSync = specSyncRes
+		}
 	}
 
 	seatingCreated := 0

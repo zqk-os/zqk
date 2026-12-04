@@ -564,6 +564,7 @@
 ./cli_specs/system/sync_cas_index_command.yaml
 ./cli_specs/system/sync_command.yaml
 ./cli_specs/system/sync_git_hooks_command.yaml
+./cli_specs/system/sync_specs_command.yaml
 ./cli_specs/system/telemetry_command.yaml
 ./cli_specs/system/test_drive_command.yaml
 ./cli_specs/system/truth_sentinel_command.yaml

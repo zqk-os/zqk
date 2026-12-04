@@ -131,6 +131,9 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	} else {
 		buf.WriteString("  • Directives synced into .agents/AGENTS.md\n")
 	}
+	if res.SpecsSync != nil && len(res.SpecsSync.Updated) > 0 {
+		buf.WriteString(fmt.Sprintf("  • Refreshed %d built-in spec file(s) from binary (%s)\n", len(res.SpecsSync.Updated), paths.ProcessInternalDir))
+	}
 	if len(res.Warnings) > 0 {
 		buf.WriteString("\n⚠️  Directive Freshness Warnings:\n")
 		for _, w := range res.Warnings {

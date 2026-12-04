@@ -594,6 +594,7 @@ var allCommandBuilders = []struct {
 	{"NewSystemSyncCasIndexCommandBuilder", NewSystemSyncCasIndexCommandBuilder},
 	{"NewSystemSyncCommandBuilder", NewSystemSyncCommandBuilder},
 	{"NewSystemSyncGitHooksCommandBuilder", NewSystemSyncGitHooksCommandBuilder},
+	{"NewSystemSyncSpecsCommandBuilder", NewSystemSyncSpecsCommandBuilder},
 	{"NewSystemSyncGlossaryFromSpecsCommandBuilder", NewSystemSyncGlossaryFromSpecsCommandBuilder},
 	{"NewSystemSyncIdPrefixesFromSpecsCommandBuilder", NewSystemSyncIdPrefixesFromSpecsCommandBuilder},
 	{"NewSystemTelemetryCommandBuilder", NewSystemTelemetryCommandBuilder},

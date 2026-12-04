@@ -126,6 +126,10 @@ func runCAPStart(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		return err
 	}
 
+	if _, err := community.NormalizeCAPDispatchMode(dispatchMode); err != nil {
+		return err
+	}
+
 	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{
 		ProjectRoot: proc.ProjectRoot(),
 		AgentID:     agentID,
@@ -134,6 +138,20 @@ func runCAPStart(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	if err != nil {
 		return err
 	}
+
+	// Ensure SCH-cap-heartbeat exists and validates cleanly BEFORE arming the CAP gate
+	// so cap start is atomic and never leaves cap_gate.json / cap_loop_active armed on failure.
+	ctx, sec, sp := procStorageTuple(proc)
+	if sp != nil {
+		if _, err := scheduler.EnsureCapHeartbeatJob(ctx, sec, sp, proc.ProjectRoot()); err != nil {
+			wrapped := errfmt.Newf("failed to ensure %s scheduler job", scheduler.CapHeartbeatJobID).Wrap(err)
+			if isStaleCapHeartbeatSpecError(err) {
+				return errfmt.Newf("%v; %s", wrapped, capStaleSpecRemediationHint())
+			}
+			return wrapped
+		}
+	}
+
 	state, err := gov.StartGate(community.CAPGateStartOptions{
 		Vendor:         vendor,
 		AgentID:        agentID,
@@ -148,16 +166,29 @@ func runCAPStart(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		return err
 	}
 
-	ctx, sec, sp := procStorageTuple(proc)
-	if sp != nil {
-		if _, err := scheduler.EnsureCapHeartbeatJob(ctx, sec, sp, proc.ProjectRoot()); err != nil {
-			return errfmt.Newf("failed to ensure %s scheduler job", scheduler.CapHeartbeatJobID).Wrap(err)
-		}
-	}
-
 	return renderCAPGateOutput(cmd, format, state, func(w io.Writer) error {
 		return renderCAPGateText(w, "CAP gate started", state)
 	})
+}
+
+func isStaleCapHeartbeatSpecError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "job_type") ||
+		strings.Contains(msg, "cap_heartbeat") ||
+		strings.Contains(msg, "invalid value")
+}
+
+func capStaleSpecRemediationHint() string {
+	return fmt.Sprintf(
+		"run '%s' (or '%s') to refresh stale project-local %s from this %s binary",
+		paths.CLIInvocation("system sync-specs"),
+		paths.CLIInvocation("system agent-onboard"),
+		paths.ProcessInternalDir,
+		paths.CLICommandName,
+	)
 }
 
 func runCAPStop(cmd *cobra.Command, _ []string, proc *cli.Processor) error {

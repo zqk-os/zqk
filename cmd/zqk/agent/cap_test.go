@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -297,4 +298,48 @@ func TestCAPCommand_TableFormatAndHeartbeatSeed(t *testing.T) {
 		require.NoError(t, runCAPStop(cmd, nil, proc))
 		assert.Contains(t, out.String(), "CAP gate stopped")
 	}
+}
+
+func TestCAPCommand_StartAtomicOnStaleSchedulerJobSpec(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cap_cmd_atomic_stale_spec",
+		SeedSchemaPlane: true,
+	})
+	root := proj.Root
+
+	// Downgrade scheduler_job.yaml to simulate a stale v0.9.3 project lacking `cap_heartbeat`.
+	schedSpecPath := filepath.Join(root, paths.ProcessInternalDir, "objects", "kernel", "scheduler_job.yaml")
+	origBytes, err := fileutil.ReadFile(schedSpecPath)
+	require.NoError(t, err)
+	require.Contains(t, string(origBytes), scheduler.JobTypeCapHeartbeat)
+
+	stale := strings.ReplaceAll(string(origBytes), "        - cap_heartbeat\n", "")
+	stale = strings.ReplaceAll(stale, "cap_heartbeat", "")
+	require.NotContains(t, stale, scheduler.JobTypeCapHeartbeat)
+	require.NoError(t, fileutil.WriteFile(schedSpecPath, []byte(stale), paths.FilePerm600))
+
+	// Create processor AFTER downgrading the spec so schema validation loads the stale enum.
+	seedCmd := &cobra.Command{}
+	cli.SetContext(seedCmd, cli.ContextForProjectRoot(root))
+	proc, err := cli.NewProcessor(seedCmd)
+	require.NoError(t, err)
+
+	startCmd := NewCAPStartCmd()
+	var out bytes.Buffer
+	startCmd.SetOut(&out)
+	require.NoError(t, startCmd.Flags().Set(capFlagVendor, "claude_code"))
+	require.NoError(t, startCmd.Flags().Set(capFlagDispatchMode, "headless"))
+
+	err = runCAPStart(startCmd, nil, proc)
+	require.Error(t, err, "cap start must fail when SCH-cap-heartbeat validation fails on stale specs")
+	assert.Contains(t, err.Error(), "zqk system sync-specs", "error must suggest actionable spec sync remediation")
+
+	// Atomicity check: gate MUST NOT be armed and legacy marker MUST NOT be created.
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{ProjectRoot: root})
+	require.NoError(t, err)
+	gateState, present, err := gov.LoadGateState()
+	require.NoError(t, err)
+	assert.False(t, present, "cap_gate.json must not be created when cap start fails")
+	assert.False(t, gateState.Enabled, "CAP gate must remain unarmed on failure")
+	assert.False(t, gov.IsActive(), "cap_loop_active marker must not be created when cap start fails")
 }
