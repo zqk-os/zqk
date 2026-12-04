@@ -109,4 +109,26 @@ func TestEnsureRetentionJobs_FallbackToEmbeddedTemplates(t *testing.T) {
 	if len(result.CreatedJobIDs) == 0 {
 		t.Fatal("expected jobs to be created via embedded bootstrap archive templates")
 	}
+
+	// Regression: freshly seeded built-in scheduler jobs must not be reported outdated by
+	// SyncSeededSchedulerJobs due to trailing newline differences from YAML block scalars.
+	syncRes, err := SyncSeededSchedulerJobs(tmp, true)
+	if err != nil {
+		t.Fatalf("SyncSeededSchedulerJobs dry-run failed: %v", err)
+	}
+	if len(syncRes.Outdated) != 0 {
+		t.Fatalf("expected 0 outdated built-in scheduler jobs immediately after seeding, got %v", syncRes.Outdated)
+	}
+}
+
+func TestCommandArgsEqual_IgnoresTrailingNewline(t *testing.T) {
+	stored := []string{"-c", "set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix"}
+	tmpl := []string{"-c", "set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix\n"}
+	if !commandArgsEqual(stored, tmpl) {
+		t.Fatal("expected commandArgsEqual to ignore trailing newline difference")
+	}
+	different := []string{"-c", "set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix --auto-remedy\n"}
+	if commandArgsEqual(stored, different) {
+		t.Fatal("expected commandArgsEqual to detect flag differences")
+	}
 }
