@@ -44,6 +44,11 @@ const (
 // AlignLatestRelativePath is where TPM cadence persists `zqk system align --format json`.
 const AlignLatestRelativePath = "state/ambient/align-latest.json"
 
+// SystemCheckCacheTTL defines the maximum age for cached system-check JSON
+// snapshots before whats-next treats them as stale instead of live truth.
+// Matches interactionpolicy.AlignFreshMax (30 minutes).
+const SystemCheckCacheTTL = 30 * time.Minute
+
 // studioPackStewardEnabled mirrors MCP pack-tool opt-in: default stranger/community
 // whats-next must not project CAP/MMORCH/align-cache ontology into agent_instruction.
 // TRACK: OPEN_CORE_PUBLIC_RELEASE_HYGIENE — stranger whats-next residual
@@ -58,6 +63,8 @@ func studioPackStewardEnabled() bool {
 // TRACK: ambient verification on whats-next.
 type KernelAmbience struct {
 	Available          bool                        `json:"available"`
+	CacheStale         bool                        `json:"cache_stale,omitempty"`
+	NoActivePlan       bool                        `json:"no_active_plan,omitempty"`
 	BlockingIssues     int                         `json:"blocking_issues"`
 	Warnings           int                         `json:"warnings"`
 	TotalIssues        int                         `json:"total_issues"`
@@ -178,6 +185,10 @@ func preferredCheckSummaryPaths(projectRoot string) []string {
 
 // LoadKernelAmbience reads cached system-check summary + live draft-plane counts.
 func LoadKernelAmbience(projectRoot string) KernelAmbience {
+	return loadKernelAmbienceAt(projectRoot, time.Now().UTC())
+}
+
+func loadKernelAmbienceAt(projectRoot string, now time.Time) KernelAmbience {
 	inv := storage.InventoryObjectDraftPlane(projectRoot)
 	amb := KernelAmbience{
 		Available:        false,
@@ -214,46 +225,64 @@ func LoadKernelAmbience(projectRoot string) KernelAmbience {
 		}
 	}
 	if src != "" {
-		s := file.Summary
 		measuredAt := ""
+		stale := false
+		var age time.Duration
 		if fi != nil {
-			measuredAt = fi.ModTime().UTC().Format(time.RFC3339)
+			modTime := fi.ModTime().UTC()
+			measuredAt = modTime.Format(time.RFC3339)
+			age = now.Sub(modTime)
+			if age > SystemCheckCacheTTL {
+				stale = true
+			}
 		}
-		ok := s.BlockingIssues == 0 && s.PendingAutofixBatches == 0
-		amb.Available = true
-		amb.BlockingIssues = s.BlockingIssues
-		amb.Warnings = s.Warnings
-		amb.TotalIssues = s.TotalIssues
-		amb.TotalObjects = s.TotalObjects
-		amb.ObjectComplianceOK = ok
-		amb.GhostRefCount = s.GhostRefCount
-		amb.MeasuredAt = measuredAt
-		amb.SourcePath = src
-		amb.Note = "Instance validation from last system-check cache + live draft-plane walk — not a fresh full check"
+		if stale {
+			amb.Available = false
+			amb.CacheStale = true
+			amb.MeasuredAt = measuredAt
+			amb.SourcePath = src
+			amb.Note = paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+				"System-check cache is stale (age=%s > %s); run zqk system check --format json -o .zqk/logs/system-check.json to refresh",
+				age.Round(time.Minute), SystemCheckCacheTTL,
+			))
+		} else {
+			s := file.Summary
+			ok := s.BlockingIssues == 0 && s.PendingAutofixBatches == 0
+			amb.Available = true
+			amb.BlockingIssues = s.BlockingIssues
+			amb.Warnings = s.Warnings
+			amb.TotalIssues = s.TotalIssues
+			amb.TotalObjects = s.TotalObjects
+			amb.ObjectComplianceOK = ok
+			amb.GhostRefCount = s.GhostRefCount
+			amb.MeasuredAt = measuredAt
+			amb.SourcePath = src
+			amb.Note = "Instance validation from last system-check cache + live draft-plane walk — not a fresh full check"
 
-		// Calculate top issue clusters
-		clusterMap := make(map[string]int)
-		for _, items := range file.ResultsByKind {
-			for _, item := range items {
-				for _, issue := range item.Issues {
-					msg := strings.TrimSpace(issue.Message)
-					if msg != "" {
-						clusterMap[msg]++
+			// Calculate top issue clusters
+			clusterMap := make(map[string]int)
+			for _, items := range file.ResultsByKind {
+				for _, item := range items {
+					for _, issue := range item.Issues {
+						msg := strings.TrimSpace(issue.Message)
+						if msg != "" {
+							clusterMap[msg]++
+						}
 					}
 				}
 			}
+			var clusters []IssueCluster
+			for msg, count := range clusterMap {
+				clusters = append(clusters, IssueCluster{Message: msg, Count: count})
+			}
+			sort.Slice(clusters, func(i, j int) bool {
+				return clusters[i].Count > clusters[j].Count
+			})
+			if len(clusters) > 3 {
+				clusters = clusters[:3]
+			}
+			amb.TopIssueClusters = clusters
 		}
-		var clusters []IssueCluster
-		for msg, count := range clusterMap {
-			clusters = append(clusters, IssueCluster{Message: msg, Count: count})
-		}
-		sort.Slice(clusters, func(i, j int) bool {
-			return clusters[i].Count > clusters[j].Count
-		})
-		if len(clusters) > 3 {
-			clusters = clusters[:3]
-		}
-		amb.TopIssueClusters = clusters
 	}
 
 	EnrichStrategicAlignment(&amb, projectRoot)
@@ -718,11 +747,15 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 	case SeatModeTPMProcessAdmin:
 		if studioPackStewardEnabled() {
 			parts = append(parts, "TPM seat: process administration only (POL-AGENT-TPM-INTAKE-FIREWALL-001) — objectify chat reports to TD/BLI; delegate P0s to worker swarms; maintain active_order, shovel-ready columns, align cache; do NOT write code, run tests, or claim peer BLIs")
+		} else if amb.NoActivePlan {
+			parts = append(parts, "operator seat: no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent")
 		} else {
 			parts = append(parts, "operator seat: keep the active priority_plan healthy; claim and complete open BLIs with evidence; do not invent pack orchestration theater")
 		}
 	case SeatModePeerExecution:
-		if studioPackStewardEnabled() {
+		if amb.NoActivePlan {
+			parts = append(parts, "peer seat: no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent")
+		} else if studioPackStewardEnabled() {
 			parts = append(parts, "peer seat: execute the whats-next priority_plan the system proposes; claim BLIs; prepare-context + orchestrate/subagent scale-up (WFL-SUBAGENT-DISPATCH); hourglass on handoffs")
 		} else {
 			parts = append(parts, "peer seat: execute the whats-next priority_plan; claim BLIs; prepare-context before helpers; land evidence on handoffs")
@@ -792,7 +825,11 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 		}
 	}
 	if !amb.Available {
-		parts = append(parts, paths.RewriteCanonicalCLIInvocations("no system-check cache — run zqk system check --format json -o .zqk/logs/system-check.json before claiming kernel healthy"))
+		if amb.CacheStale {
+			parts = append(parts, paths.RewriteCanonicalCLIInvocations("system-check cache is stale — run zqk system check --format json -o .zqk/logs/system-check.json before claiming kernel healthy"))
+		} else {
+			parts = append(parts, paths.RewriteCanonicalCLIInvocations("no system-check cache — run zqk system check --format json -o .zqk/logs/system-check.json before claiming kernel healthy"))
+		}
 	}
 	if amb.BranchBehind > 0 {
 		parts = append(parts, fmt.Sprintf(
@@ -839,6 +876,9 @@ func ProjectStewardFocus(amb KernelAmbience, correspondenceHint string) string {
 	}
 	if len(parts) == 0 {
 		if amb.Available && amb.ObjectComplianceOK && amb.DraftPlaneTotal == 0 {
+			if amb.NoActivePlan {
+				return "kernel compliance cache clean + draft plane empty — no active priority_plan (runway depth 0); groom/shape next priority_plan or await operator intent"
+			}
 			return "kernel compliance cache clean + draft plane empty — advance active PRI BLIs to terminal with evidence"
 		}
 		return ""
@@ -859,6 +899,7 @@ func PrependStewardProjectionForSeat(instruction, focus, seatMode string) string
 	if focus == "" {
 		return instruction
 	}
+	noActivePlan := strings.Contains(strings.ToLower(focus), "no active priority_plan")
 	var seatCue string
 	if studioPackStewardEnabled() {
 		seatCue = paths.RewriteCanonicalCLIInvocations("Seat: always pass --agent-id matching peer_seats.json (opaque seat id, not a vendor nickname). " +
@@ -870,22 +911,34 @@ func PrependStewardProjectionForSeat(instruction, focus, seatMode string) string
 			seatCue = "TPM: process admin only — if align-latest.json is stale (>30m) persist a new align cache; if fresh, do not remint align. Shape an unshaped grooming priority_plan; if it is already shaped, hourglass the lead in_progress PRI and classify draft plane. " +
 				"Set priority_plan.active_order to match mission/vision/strategic_plan; hourglass steer peers to pull whats-next — do not agent orchestrate their PRI. " + seatCue
 		case SeatModePeerExecution:
-			seatCue = paths.RewriteCanonicalCLIInvocations("Peer: run zqk workflow whats-next --agent-id <you> --format json; execute the proposed priority_plan/BLIs; ") +
-				"prepare-context then orchestrate/subagent scale-up; agent next --on-validation-failure wake; " +
-				"draft plane: promote/fix only — never draft sweep apply without RBAC delete:object_draft_plane. " + seatCue
+			if noActivePlan {
+				seatCue = paths.RewriteCanonicalCLIInvocations("Peer: run zqk workflow whats-next --agent-id <you> --format json; no active priority_plan (runway depth 0) — groom/shape next priority_plan or await operator intent; ") +
+					"draft plane: promote/fix only — never draft sweep apply without RBAC delete:object_draft_plane. " + seatCue
+			} else {
+				seatCue = paths.RewriteCanonicalCLIInvocations("Peer: run zqk workflow whats-next --agent-id <you> --format json; execute the proposed priority_plan/BLIs; ") +
+					"prepare-context then orchestrate/subagent scale-up; agent next --on-validation-failure wake; " +
+					"draft plane: promote/fix only — never draft sweep apply without RBAC delete:object_draft_plane. " + seatCue
+			}
 		}
 	} else {
 		// Stranger / community default: pack-free continuity (no CAP/MMORCH/align-cache theater).
-		seatCue = paths.RewriteCanonicalCLIInvocations(
-			"Seat: run zqk workflow whats-next --format json; claim open BLIs on the proposed plan; " +
-				"prepare-context before helpers; land evidence before marking work complete. " +
-				"Workflows: honor kernel_ambience.employed_workflows (mesh/subagent/bootstrap) — do not drift from active WFL contracts.\n\n",
-		)
-		switch seatMode {
-		case SeatModeTPMProcessAdmin:
-			seatCue = "Operator: keep the active priority_plan shovel-ready; prefer whats-next over inventing new plans. " + seatCue
-		case SeatModePeerExecution:
-			seatCue = paths.RewriteCanonicalCLIInvocations("Peer: run zqk workflow whats-next --format json; execute the proposed priority_plan/BLIs; ") + seatCue
+		if noActivePlan {
+			seatCue = paths.RewriteCanonicalCLIInvocations(
+				"Seat: run zqk workflow whats-next --format json; no active priority_plan (runway depth 0) — groom/shape next priority_plan or await operator intent. " +
+					"Workflows: honor kernel_ambience.employed_workflows (mesh/subagent/bootstrap) — do not drift from active WFL contracts.\n\n",
+			)
+		} else {
+			seatCue = paths.RewriteCanonicalCLIInvocations(
+				"Seat: run zqk workflow whats-next --format json; claim open BLIs on the proposed plan; " +
+					"prepare-context before helpers; land evidence before marking work complete. " +
+					"Workflows: honor kernel_ambience.employed_workflows (mesh/subagent/bootstrap) — do not drift from active WFL contracts.\n\n",
+			)
+			switch seatMode {
+			case SeatModeTPMProcessAdmin:
+				seatCue = "Operator: keep the active priority_plan shovel-ready; prefer whats-next over inventing new plans. " + seatCue
+			case SeatModePeerExecution:
+				seatCue = paths.RewriteCanonicalCLIInvocations("Peer: run zqk workflow whats-next --format json; execute the proposed priority_plan/BLIs; ") + seatCue
+			}
 		}
 	}
 	block := stewardProjectionPrefix + " " + focus + "\n\n" + seatCue
