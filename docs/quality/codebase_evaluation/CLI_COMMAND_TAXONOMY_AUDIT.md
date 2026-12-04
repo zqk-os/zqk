@@ -50,7 +50,7 @@ graph TD
 | `zqk state` | Everyday | Inspect live kernel state tree and WAL journal | Real-time DAG telemetry |
 | `zqk ui` | Everyday | Terminal mission control console | Interactive full-screen |
 | `zqk object` | Core Engine | Unified CRUD and lifecycle state machine | Verbs: `get`, `create`, `promote`, `demote` |
-| `zqk grep` | Core Engine | Sub-15ms AST structural and trigram search | Alias: `zgrep` |
+| `zqk grep` | Core Engine | Indexed trigram and polyglot AST structural search | Alias: `zgrep` |
 | `zqk ambient` | Integrations | Filesystem heuristics and change watcher | Subcommands: `start`, `stop`, `daemon` |
 
 ---
