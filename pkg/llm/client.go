@@ -68,6 +68,7 @@ type Config struct {
 	EmbedModel        string
 	ContextWindowSize int
 	Timeout           time.Duration
+	TimeoutSource     string
 	// Temperature and TopP are optional sampling knobs. Nil omits the field
 	// so the server keeps its default. Set via LLMTemperature / LLMTopP env.
 	Temperature        *float64
@@ -112,10 +113,7 @@ func DefaultConfig(ctx context.Context) *Config {
 	)
 	contextWindowSize := config.LLMContextWindowSize().OrDefault(32768)
 
-	timeoutSec := zqkenv.Get("LLM_TIMEOUT").IntOrDefault(0)
-	if timeoutSec == 0 {
-		timeoutSec = zqkenv.LLMTimeout().IntOrDefault(0)
-	}
+	timeout, timeoutSource := ResolveEnvOrConfigTimeout()
 	// Alternate endpoint when primary local LLM fails (optional).
 	secondaryProvider := zqkenv.Get("LLM_SECONDARY_PROVIDER").OrDefault("")
 	secondaryBaseURL := zqkenv.Get("LLM_SECONDARY_BASE_URL").OrDefault("")
@@ -145,14 +143,38 @@ func DefaultConfig(ctx context.Context) *Config {
 		SecondaryAPIKey:    secondaryAPIKey,
 		SecondaryChatModel: secondaryChatModel,
 	}
-	if timeoutSec > 0 {
-		cfg.Timeout = time.Duration(timeoutSec) * time.Second
+	if timeout > 0 {
+		cfg.Timeout = timeout
+		cfg.TimeoutSource = timeoutSource
 	}
 	ApplyProviderAdapters(cfg)
 	if cfg.Timeout == 0 {
-		cfg.Timeout = 300 * time.Second
+		if IsLocalBaseURL(cfg.BaseURL) {
+			cfg.Timeout = DefaultLocalLLMTimeout
+			cfg.TimeoutSource = TimeoutSourceDefaultLocal
+		} else {
+			cfg.Timeout = DefaultLLMTimeout
+			cfg.TimeoutSource = TimeoutSourceDefault
+		}
+	} else if cfg.TimeoutSource == "" {
+		if IsLocalBaseURL(cfg.BaseURL) {
+			cfg.TimeoutSource = TimeoutSourceDefaultLocal
+		} else {
+			cfg.TimeoutSource = TimeoutSourceDefault
+		}
 	}
 	return cfg
+}
+
+// ApplyTimeoutOverride applies an explicit higher-precedence timeout (e.g. from --timeout).
+func (c *Config) ApplyTimeoutOverride(d time.Duration, source string) {
+	if c == nil || d <= 0 {
+		return
+	}
+	c.Timeout = d
+	if strings.TrimSpace(source) != "" {
+		c.TimeoutSource = source
+	}
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -229,11 +251,13 @@ func NewClient(ctx context.Context, config *Config) Client {
 			secondary = NewOpenAIClient(ctx, secConfig)
 		}
 
-		return NewResilientClient(primary, secondary, config.Timeout)
+		return NewResilientClient(primary, secondary, config.Timeout).
+			WithMetadata(config.Provider, config.ChatModel, config.TimeoutSource)
 	}
 
 	// Always wrap with resiliency: per-call timeout (when set) + mock fallback after retries.
-	return NewResilientClient(primary, nil, config.Timeout)
+	return NewResilientClient(primary, nil, config.Timeout).
+		WithMetadata(config.Provider, config.ChatModel, config.TimeoutSource)
 }
 
 // OpenAIClient implements the Client interface using OpenAI-compatible APIs.

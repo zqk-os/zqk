@@ -2,11 +2,28 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/telemetry"
+)
+
+const (
+	defaultResilientRetries    = 3
+	defaultResilientRetryDelay = 1 * time.Second
+
+	opGenerateIntent               = "generate_intent"
+	opGenerateEmbedding            = "generate_embedding"
+	opAnalyzeVideoFrames           = "analyze_video_frames"
+	opGenerateCompletion           = "generate_completion"
+	opGenerateStructuredCompletion = "generate_structured_completion"
+	opVerifyImage                  = "verify_image"
+	opDescribeImage                = "describe_image"
+	opDescribeScene                = "describe_scene"
+	opSemanticCompare              = "semantic_compare"
 )
 
 // ResilientClient wraps primary and secondary clients to handle request timeout and fallback.
@@ -16,6 +33,10 @@ type ResilientClient struct {
 	primary           Client
 	secondary         Client
 	timeout           time.Duration
+	timeoutSource     string
+	provider          string
+	model             string
+	telemetryMgr      *telemetry.Manager
 	maxRetries        int
 	retryDelay        time.Duration
 	allowMockFallback bool
@@ -27,8 +48,9 @@ func NewResilientClient(primary Client, secondary Client, timeout time.Duration)
 		primary:           primary,
 		secondary:         secondary,
 		timeout:           timeout,
-		maxRetries:        3,
-		retryDelay:        1 * time.Second,
+		timeoutSource:     TimeoutSourceDefault,
+		maxRetries:        defaultResilientRetries,
+		retryDelay:        defaultResilientRetryDelay,
 		allowMockFallback: true,
 	}
 }
@@ -38,6 +60,87 @@ func NewResilientClient(primary Client, secondary Client, timeout time.Duration)
 func (r *ResilientClient) SetAllowMockFallback(allow bool) {
 	if r != nil {
 		r.allowMockFallback = allow
+	}
+}
+
+// WithMetadata attaches provider, model, and timeout source metadata for telemetry and deadline errors.
+func (r *ResilientClient) WithMetadata(provider, model, timeoutSource string) *ResilientClient {
+	if r == nil {
+		return nil
+	}
+	if strings.TrimSpace(provider) != "" {
+		r.provider = strings.TrimSpace(provider)
+	}
+	if strings.TrimSpace(model) != "" {
+		r.model = strings.TrimSpace(model)
+	}
+	if strings.TrimSpace(timeoutSource) != "" {
+		r.timeoutSource = strings.TrimSpace(timeoutSource)
+	}
+	return r
+}
+
+// WithTelemetryManager overrides the telemetry manager used for latency and timeout metrics.
+func (r *ResilientClient) WithTelemetryManager(mgr *telemetry.Manager) *ResilientClient {
+	if r == nil {
+		return nil
+	}
+	r.telemetryMgr = mgr
+	return r
+}
+
+func (r *ResilientClient) metricsManager() *telemetry.Manager {
+	if r.telemetryMgr != nil {
+		return r.telemetryMgr
+	}
+	return telemetry.GlobalManager()
+}
+
+func (r *ResilientClient) recordAttemptMetrics(ctx context.Context, operation string, elapsed time.Duration, outcome string) {
+	provider := r.provider
+	if provider == "" {
+		provider = metricTagUnknown
+	}
+	model := r.model
+	if model == "" {
+		model = metricTagUnknown
+	}
+	timeoutSrc := r.timeoutSource
+	if timeoutSrc == "" {
+		timeoutSrc = TimeoutSourceDefault
+	}
+	tags := map[string]string{
+		metricTagProvider:      provider,
+		metricTagModel:         model,
+		metricTagOperation:     operation,
+		metricTagTimeoutSource: timeoutSrc,
+		metricTagOutcome:       outcome,
+	}
+	mgr := r.metricsManager()
+	mgr.RecordMetric(ctx, MetricLLMLatencyMs, float64(elapsed.Milliseconds()), tags)
+	if outcome == metricOutcomeTimeout {
+		mgr.RecordMetric(ctx, MetricLLMTimeoutsTotal, 1, tags)
+	}
+}
+
+func (r *ResilientClient) wrapDeadlineError(parentCtx, attemptCtx context.Context, err error) error {
+	var existing *TimeoutError
+	if errors.As(err, &existing) {
+		return err
+	}
+	cause := err
+	if parentCtx != nil && parentCtx.Err() != nil {
+		if c := context.Cause(parentCtx); c != nil {
+			cause = c
+		}
+	}
+	if !errors.Is(cause, context.DeadlineExceeded) && (attemptCtx != nil && errors.Is(attemptCtx.Err(), context.DeadlineExceeded)) {
+		cause = context.DeadlineExceeded
+	}
+	return &TimeoutError{
+		Duration: r.timeout,
+		Source:   r.timeoutSource,
+		Cause:    cause,
 	}
 }
 
@@ -73,27 +176,56 @@ func (r *ResilientClient) fallback() Client {
 	return nil
 }
 
-func executeWithRetry[T any](ctx context.Context, r *ResilientClient, action func(context.Context) (T, error), fallbackAction func(context.Context) (T, error)) (T, error) {
+func executeWithRetry[T any](ctx context.Context, r *ResilientClient, operation string, action func(context.Context) (T, error), fallbackAction func(context.Context) (T, error)) (T, error) {
 	var err error
 	var res T
 
 	retries := r.maxRetries
 	if retries == 0 {
-		retries = 3
+		retries = defaultResilientRetries
 	}
 	delay := r.retryDelay
 	if delay == 0 {
-		delay = 1 * time.Second
+		delay = defaultResilientRetryDelay
 	}
 
+	hitDeadline := false
 	for i := 0; i < retries; i++ {
 		tCtx, cancel := r.withTimeout(ctx)
+		start := time.Now()
 		res, err = action(tCtx)
+		elapsed := time.Since(start)
+		attemptErr := tCtx.Err()
 		cancel()
 
 		if err == nil {
+			r.recordAttemptMetrics(ctx, operation, elapsed, metricOutcomeSuccess)
 			return res, nil
 		}
+
+		if isDeadlineOrTimeoutError(ctx, tCtx, err) || errors.Is(attemptErr, context.DeadlineExceeded) {
+			hitDeadline = true
+			r.recordAttemptMetrics(ctx, operation, elapsed, metricOutcomeTimeout)
+			err = r.wrapDeadlineError(ctx, tCtx, err)
+			// If the parent context itself expired or was cancelled, retrying cannot succeed.
+			if ctx.Err() != nil {
+				return res, err
+			}
+			// Without a secondary provider, fail closed with the actionable deadline error
+			// instead of masking a timeout with StaticMockClient.
+			if r.secondary == nil {
+				return res, err
+			}
+		} else {
+			r.recordAttemptMetrics(ctx, operation, elapsed, metricOutcomeError)
+			if ctx.Err() != nil {
+				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+					return res, cause
+				}
+				return res, ctx.Err()
+			}
+		}
+
 		if isNonRetryableLLMError(err) {
 			break
 		}
@@ -101,13 +233,23 @@ func executeWithRetry[T any](ctx context.Context, r *ResilientClient, action fun
 		if i < retries-1 {
 			select {
 			case <-ctx.Done():
+				if isDeadlineOrTimeoutError(ctx, tCtx, ctx.Err()) {
+					return res, r.wrapDeadlineError(ctx, tCtx, ctx.Err())
+				}
+				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+					return res, cause
+				}
 				return res, ctx.Err()
 			case <-time.After(delay):
 			}
 		}
 	}
 
-	if err != nil && fallbackAction != nil && r.fallback() != nil && !isNonRetryableLLMError(err) {
+	canFallback := err != nil && fallbackAction != nil && r.fallback() != nil && !isNonRetryableLLMError(err)
+	if hitDeadline && r.secondary == nil {
+		canFallback = false
+	}
+	if canFallback {
 		logger := logging.GetLogger()
 		kind := "secondary"
 		if r.secondary == nil {
@@ -123,7 +265,7 @@ func executeWithRetry[T any](ctx context.Context, r *ResilientClient, action fun
 }
 
 func (r *ResilientClient) GenerateIntent(ctx context.Context, code string) (string, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opGenerateIntent,
 		func(c context.Context) (string, error) { return r.primary.GenerateIntent(c, code) },
 		func(c context.Context) (string, error) {
 			fb := r.fallback()
@@ -136,7 +278,7 @@ func (r *ResilientClient) GenerateIntent(ctx context.Context, code string) (stri
 }
 
 func (r *ResilientClient) GenerateEmbedding(ctx context.Context, text string) ([]float32, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opGenerateEmbedding,
 		func(c context.Context) ([]float32, error) { return r.primary.GenerateEmbedding(c, text) },
 		func(c context.Context) ([]float32, error) {
 			fb := r.fallback()
@@ -149,7 +291,7 @@ func (r *ResilientClient) GenerateEmbedding(ctx context.Context, text string) ([
 }
 
 func (r *ResilientClient) AnalyzeVideoFrames(ctx context.Context, frames [][]byte, script string) (AnalysisResult, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opAnalyzeVideoFrames,
 		func(c context.Context) (AnalysisResult, error) {
 			return r.primary.AnalyzeVideoFrames(c, frames, script)
 		},
@@ -164,7 +306,7 @@ func (r *ResilientClient) AnalyzeVideoFrames(ctx context.Context, frames [][]byt
 }
 
 func (r *ResilientClient) GenerateCompletion(ctx context.Context, prompt string, system string) (string, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opGenerateCompletion,
 		func(c context.Context) (string, error) { return r.primary.GenerateCompletion(c, prompt, system) },
 		func(c context.Context) (string, error) {
 			fb := r.fallback()
@@ -181,7 +323,7 @@ func (r *ResilientClient) GenerateStructuredCompletion(ctx context.Context, mess
 }
 
 func (r *ResilientClient) GenerateStructuredCompletionWithOptions(ctx context.Context, messages []Message, tools []ToolDefinition, opts StructuredCompletionOptions) (StructuredCompletionResponse, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opGenerateStructuredCompletion,
 		func(c context.Context) (StructuredCompletionResponse, error) {
 			return StructuredCompletion(c, r.primary, messages, tools, opts)
 		},
@@ -196,7 +338,7 @@ func (r *ResilientClient) GenerateStructuredCompletionWithOptions(ctx context.Co
 }
 
 func (r *ResilientClient) VerifyImage(ctx context.Context, image []byte, referenceImage []byte, textPrompt string) (AnalysisResult, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opVerifyImage,
 		func(c context.Context) (AnalysisResult, error) {
 			return r.primary.VerifyImage(c, image, referenceImage, textPrompt)
 		},
@@ -211,7 +353,7 @@ func (r *ResilientClient) VerifyImage(ctx context.Context, image []byte, referen
 }
 
 func (r *ResilientClient) DescribeImage(ctx context.Context, image []byte) (string, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opDescribeImage,
 		func(c context.Context) (string, error) { return r.primary.DescribeImage(c, image) },
 		func(c context.Context) (string, error) {
 			fb := r.fallback()
@@ -224,7 +366,7 @@ func (r *ResilientClient) DescribeImage(ctx context.Context, image []byte) (stri
 }
 
 func (r *ResilientClient) DescribeScene(ctx context.Context, frames [][]byte) (string, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opDescribeScene,
 		func(c context.Context) (string, error) { return r.primary.DescribeScene(c, frames) },
 		func(c context.Context) (string, error) {
 			fb := r.fallback()
@@ -237,7 +379,7 @@ func (r *ResilientClient) DescribeScene(ctx context.Context, frames [][]byte) (s
 }
 
 func (r *ResilientClient) SemanticCompare(ctx context.Context, observedDescription string, expectedNarrative string) (float64, error) {
-	return executeWithRetry(ctx, r,
+	return executeWithRetry(ctx, r, opSemanticCompare,
 		func(c context.Context) (float64, error) {
 			return r.primary.SemanticCompare(c, observedDescription, expectedNarrative)
 		},

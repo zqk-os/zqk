@@ -152,6 +152,10 @@ func LLMQwenBaseURL() Property[string] {
 	return Property[string]{Name: "LLM.QwenBaseURL", Value: Get().LLM.QwenBaseURL}
 }
 
+func LLMTimeout() Property[string] {
+	return Property[string]{Name: "LLM.Timeout", Value: Get().LLM.Timeout}
+}
+
 func LLMTrace() Property[bool] {
 	return Property[bool]{Name: "LLM.Trace", Value: Get().LLM.Trace}
 }

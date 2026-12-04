@@ -17,6 +17,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 )
 
+const (
+	// agentExecuteCommandFragment identifies native LLM execution invocations so they
+	// never fall back to the 10s idle watchdog, 2m child cap, or short metrics baseline
+	// when config/command_timeouts.yaml is absent in a consumer repository.
+	agentExecuteCommandFragment     = "agent execute"
+	agentExecuteDefaultTimeout      = 4 * time.Hour
+	agentExecuteDefaultIdleShutdown = 5 * time.Minute
+)
+
 // commandTimeoutsConfig is the on-disk format for command timeout overrides.
 type commandTimeoutsConfig struct {
 	DefaultMax string               `yaml:"default_max"`
@@ -69,6 +78,15 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 	// Pattern-based timeouts from config/command_timeouts.yaml
 	if timeout := h.getTimeoutFromCommandTimeoutsConfig(normalizedCmd, maxTimeout); timeout > 0 {
 		return timeout
+	}
+
+	// Built-in fallback for native LLM execution when config/command_timeouts.yaml is absent
+	// (e.g. consumer repos): prevents short metrics baselines from clamping to the 10s floor.
+	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
+		if maxTimeout > 0 && agentExecuteDefaultTimeout > maxTimeout {
+			return maxTimeout
+		}
+		return agentExecuteDefaultTimeout
 	}
 
 	// MCP long-lived processes: timeout from .zqk/mcp/config.yaml (mcp_server.idle_timeout),
@@ -309,6 +327,9 @@ func (h *TimeoutHook) getTimeoutFromCommandTimeoutsConfig(normalizedCmd string, 
 //   - ChildMaxTimeoutExempt: always exempt (e.g. test run --all)
 //   - ChildMaxTimeoutExemptIfExplicit: exempt only when the caller passed --timeout explicitly
 func (h *TimeoutHook) isChildMaxTimeoutExempt(normalizedCmd string, timeoutExplicitlySet bool) bool {
+	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
+		return true
+	}
 	cfg := h.loadCommandTimeoutsConfig()
 	rule := findMatchingRule(normalizedCmd, cfg)
 	if rule == nil {
@@ -323,10 +344,16 @@ func (h *TimeoutHook) getIdleShutdownDuration(normalizedCmd string, defaultDurat
 	cfg := h.loadCommandTimeoutsConfig()
 	rule := findMatchingRule(normalizedCmd, cfg)
 	if rule == nil || rule.IdleShutdownDuration == emptyValue {
+		if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
+			return agentExecuteDefaultIdleShutdown
+		}
 		return defaultDuration
 	}
 	d, err := time.ParseDuration(rule.IdleShutdownDuration)
 	if err != nil {
+		if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
+			return agentExecuteDefaultIdleShutdown
+		}
 		return defaultDuration
 	}
 	return d

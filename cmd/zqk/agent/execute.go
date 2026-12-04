@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -28,6 +29,22 @@ type ExecuteOptions struct {
 	SystemPrompt string
 	McpPath      string
 	TaskID       string
+}
+
+// resolveExecuteLLMConfig builds the LLM config for `agent execute` enforcing
+// strict timeout precedence: explicit --timeout > ZQK_LLM_TIMEOUT > LLM_TIMEOUT > llm.timeout > provider default.
+func resolveExecuteLLMConfig(ctx context.Context, cmd *cobra.Command) *llm.Config {
+	cfg := llm.DefaultConfig(ctx)
+	if cmd != nil && cmd.Flags().Changed(cli.FlagTimeout) {
+		if flagTimeout, err := cmd.Flags().GetDuration(cli.FlagTimeout); err == nil && flagTimeout > 0 {
+			cfg.ApplyTimeoutOverride(flagTimeout, llm.TimeoutSourceFlag)
+		}
+	}
+	if llm.IsCodeDraftModel(cfg.ChatModel) && cfg.Temperature == nil {
+		zero := 0.0
+		cfg.Temperature = &zero
+	}
+	return cfg
 }
 
 func resolveExecuteSystemPrompt(prompt string) string {
@@ -168,11 +185,7 @@ func NewExecuteCmd() *cobra.Command {
 		}
 
 		// Initialize LLM Client
-		config := llm.DefaultConfig(ctx)
-		if llm.IsCodeDraftModel(config.ChatModel) && config.Temperature == nil {
-			zero := 0.0
-			config.Temperature = &zero
-		}
+		config := resolveExecuteLLMConfig(ctx, cmd)
 		client := llm.NewClient(ctx, config)
 		execCtx := ctx
 
@@ -237,6 +250,9 @@ func NewExecuteCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.Prompt, "prompt", "", "Prompt to execute (optional if task ID provided)")
 	cmd.Flags().StringVar(&opts.SystemPrompt, "system-prompt", "", "System prompt (defaults to autonomous coding prompt)")
 	cmd.Flags().StringVar(&opts.McpPath, "mcp-path", "", "Path to the MCP server command (product CLI plus mcp serve)")
+	if cmd.Flags().Lookup(cli.FlagTimeout) == nil {
+		cmd.Flags().Duration(cli.FlagTimeout, 0, "Timeout for LLM generation and execution (0 uses env/config/default)")
+	}
 
 	return cmd
 }

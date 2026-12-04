@@ -55,6 +55,7 @@ type ZqkConfig struct {
 		FalBaseURL        *string  `yaml:"fal_base_url"`
 		MubertBaseURL     *string  `yaml:"mubert_base_url"`
 		QwenBaseURL       *string  `yaml:"qwen_base_url"`
+		Timeout           *string  `yaml:"timeout"`
 		Trace             *bool    `yaml:"trace"`
 	} `yaml:"llm"`
 	Teleology struct {
