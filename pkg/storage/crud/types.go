@@ -94,7 +94,7 @@ func (lf ListFilter) WithFields(fields ...string) ListFilter {
 
 // WithFilter returns a copy of ListFilter with an additional filter condition.
 func (lf ListFilter) WithFilter(field string, value any) ListFilter {
-	m := make(map[string]any, len(lf.Filters)+1)
+	m := make(map[string]any, len(lf.Filters))
 	for k, v := range lf.Filters {
 		m[k] = v
 	}

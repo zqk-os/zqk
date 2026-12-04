@@ -54,7 +54,7 @@ func (r *ReferenceDependencyRegistry) Register(targetKind string, referencingKin
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	existing := make(map[string]struct{}, len(r.targetToDeps[targetKind])+len(referencingKinds))
+	existing := make(map[string]struct{}, len(r.targetToDeps[targetKind]))
 	for _, k := range r.targetToDeps[targetKind] {
 		existing[k] = struct{}{}
 	}
@@ -121,8 +121,8 @@ func DependentsForID(ctx context.Context, sp ObjectStorageProvider, id string) [
 	if revIndex.IsReady() {
 		deps = revIndex.GetDependents(id)
 	}
-	seen := make(map[string]struct{}, len(deps)+8)
-	out := make([]string, 0, len(deps)+8)
+	seen := make(map[string]struct{}, len(deps))
+	out := make([]string, 0, len(deps))
 	for _, oid := range deps {
 		if oid == "" {
 			continue

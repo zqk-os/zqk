@@ -214,7 +214,7 @@ func expandChangeJournalIDRange(rangeStr string) []string {
 	if err1 != nil || err2 != nil || start > end || (end-start+1) > 50000 {
 		return []string{rangeStr}
 	}
-	ids := make([]string, 0, end-start+1)
+	var ids []string
 	for i := start; i <= end; i++ {
 		ids = append(ids, fmt.Sprintf("%s%d", ChangeJournalEntryIDPrefix, i))
 	}

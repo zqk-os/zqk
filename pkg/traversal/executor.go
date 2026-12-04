@@ -329,10 +329,10 @@ func joinBindings(a, b []map[string]string) []map[string]string {
 
 	// If no common keys, perform Cartesian product.
 	if len(commonKeys) == 0 {
-		joined := make([]map[string]string, 0, len(a)*len(b))
+		var joined []map[string]string
 		for _, rowA := range a {
 			for _, rowB := range b {
-				merged := make(map[string]string, len(rowA)+len(rowB))
+				merged := make(map[string]string, len(rowA))
 				for k, v := range rowA {
 					merged[k] = v
 				}
@@ -375,7 +375,7 @@ func joinBindings(a, b []map[string]string) []map[string]string {
 		key := hashKey(probeRow)
 		matches := index[key]
 		for _, buildRow := range matches {
-			merged := make(map[string]string, len(buildRow)+len(probeRow))
+			merged := make(map[string]string, len(buildRow))
 			for k, v := range buildRow {
 				merged[k] = v
 			}

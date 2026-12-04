@@ -36,7 +36,7 @@ func (g *GraphIndex) AddNode(id, kind string, fields map[string]any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	data := make(map[string]any, len(fields)+2)
+	data := make(map[string]any, len(fields))
 	for k, v := range fields {
 		data[k] = v
 	}

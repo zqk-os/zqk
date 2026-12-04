@@ -77,9 +77,8 @@ func (t EventTally) StatusCountsAny() map[string]any {
 }
 
 func countsAny(m map[string]int) map[string]any {
-	out := make(map[string]any, len(m)+1)
-	for k, v := range m {
-		out[k] = v
+	if out := MapIntToAny(m); out != nil {
+		return out
 	}
-	return out
+	return make(map[string]any)
 }

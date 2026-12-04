@@ -68,10 +68,7 @@ var streamStorageKindsDefault = map[string]bool{
 // highVolumeKindsDefault is the compile-time fallback for cache/retention membership
 // (stream defaults plus CAS-backed HV kinds such as scheduler_job).
 var highVolumeKindsDefault = func() map[string]bool {
-	m := make(map[string]bool, len(streamStorageKindsDefault)+1)
-	for k, v := range streamStorageKindsDefault {
-		m[k] = v
-	}
+	m := maps.Clone(streamStorageKindsDefault)
 	m[objects.KindSchedulerJob] = true
 	return m
 }()
