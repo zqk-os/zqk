@@ -27,6 +27,12 @@ func NewPrepareContextCmd() *cobra.Command {
 	if cmd.Flags().Lookup("model") == nil {
 		cmd.Flags().String("model", "", "Optional explicit model alias or identifier override (takes precedence over --tier)")
 	}
+	if cmd.Flags().Lookup("scope") == nil {
+		cmd.Flags().String("scope", "", "Context breadth profile (narrow, standard, broad; default: standard)")
+	}
+	if cmd.Flags().Lookup("breadth") == nil {
+		cmd.Flags().String("breadth", "", "Alias for --scope (narrow, standard, broad)")
+	}
 	cmd.RunE = cli.WithProcessor(runPrepareContext)
 	return cmd
 }
@@ -47,6 +53,8 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 	hostFlag := flags.String(cmd, "host")
 	tierFlag := flags.String(cmd, "tier")
 	modelFlag := flags.String(cmd, "model")
+	scopeFlag := flags.String(cmd, "scope")
+	breadthFlag := flags.String(cmd, "breadth")
 	if err := flags.Err(); err != nil {
 		return err
 	}
@@ -58,6 +66,19 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 			return errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", tierFlag)
 		}
 	}
+	scopeFlag = strings.TrimSpace(scopeFlag)
+	breadthFlag = strings.TrimSpace(breadthFlag)
+	if scopeFlag != "" && breadthFlag != "" && !strings.EqualFold(scopeFlag, breadthFlag) {
+		return errfmt.Errorf("conflicting flags: --scope=%q and --breadth=%q; specify only one breadth profile", scopeFlag, breadthFlag)
+	}
+	rawScope := scopeFlag
+	if rawScope == "" {
+		rawScope = breadthFlag
+	}
+	if err := agentprompt.ValidateContextScope(rawScope); err != nil {
+		return err
+	}
+	resolvedScope := agentprompt.NormalizeContextScope(rawScope)
 
 	taskID := ""
 	if len(args) > 0 {
@@ -101,6 +122,7 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		Host:        strings.TrimSpace(hostFlag),
 		Tier:        strings.TrimSpace(tierFlag),
 		Model:       strings.TrimSpace(modelFlag),
+		Scope:       resolvedScope,
 	})
 	if err != nil {
 		return err
@@ -117,6 +139,8 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		objects.FieldKeyPersonaRef: prepared.Persona,
 		"task_id":                  prepared.TaskID,
 		"host":                     prepared.Host,
+		"scope":                    string(prepared.Scope),
+		"context_hash":             prepared.ContextHash,
 		"recommended_tier":         string(prepared.RecommendedTier),
 		"recommended_model":        prepared.RecommendedModel,
 		"dependency_count":         prepared.DependencyCount,

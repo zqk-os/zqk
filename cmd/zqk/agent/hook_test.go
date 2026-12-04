@@ -701,22 +701,22 @@ func TestPreSubagentHook_ClaudeCode_ReadOnlyQAAuditExcludesObjectSteward1394(t *
 	assert.Equal(t, 1, strings.Count(enriched, "object get"), "must not duplicate 'object get' instruction:\n%s", enriched)
 }
 
-func TestPreSubagentHook_NoKernelTaskIDPassesThroughUnchanged1394(t *testing.T) {
+func TestPreSubagentHook_EnrichesBuiltInSubagentsWithoutTaskID1449(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
-		Kind:            "hook_test_issue_1394_passthrough",
+		Kind:            "hook_test_issue_1449_universal",
 		SeedSchemaPlane: true,
 	})
 	root, fs := proj.Root, proj.FileStorage
 	secCtx := pkgctx.NewSystemSecurityContext()
 
-	// Claude Code: no kernel task ID -> empty stdout (no updatedInput).
+	// 1. Claude Code built-in general-purpose subagent with NO kernel task ID -> enriched with base layer + context hash.
 	ccPayload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-1394-nobli",
+		SessionID:     "sess-1449-gp",
 		HookEventName: "PreToolUse",
 		ToolName:      "Agent",
 		ToolInput: map[string]any{
 			"prompt":        "Add ReadOnly flag to config struct",
-			"subagent_type": "zqk-engineer",
+			"subagent_type": "general-purpose",
 		},
 		Cwd: root,
 	})
@@ -724,11 +724,62 @@ func TestPreSubagentHook_NoKernelTaskIDPassesThroughUnchanged1394(t *testing.T) 
 
 	var ccOut bytes.Buffer
 	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(ccPayload), &ccOut))
-	assert.Empty(t, ccOut.String(), "non-BLI Agent launch must pass through unchanged with no updatedInput")
+	require.NotEmpty(t, ccOut.String(), "built-in general-purpose Agent launch must be enriched with base layer")
 
-	// Antigravity: no kernel task ID -> allow with nil overwrite.
+	var ccHookOut claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(ccOut.Bytes(), &ccHookOut))
+	enrichedGP, ok := ccHookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+	require.True(t, ok)
+	assert.Contains(t, enrichedGP, "## Coding Standards & Architecture Base Layer (scope: narrow)")
+	assert.Contains(t, enrichedGP, "zqk_context_hash:")
+	assert.Contains(t, enrichedGP, "## Subagent Specific Instructions")
+	assert.Contains(t, enrichedGP, "Add ReadOnly flag to config struct")
+	assert.NotContains(t, enrichedGP, "Read-Only Discipline")
+
+	// 2. Idempotency: re-running hook on a prompt carrying zqk_context_hash: passes through unchanged.
+	idempotentPayload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-1449-idempotent",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"prompt":        "Custom wrapper\nzqk_context_hash: deadbeef1234\nDo the thing",
+			"subagent_type": "general-purpose",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+	var idemOut bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(idempotentPayload), &idemOut))
+	assert.Empty(t, idemOut.String(), "prompt already containing zqk_context_hash: must be idempotent no-op")
+
+	// 3. Claude Code built-in Explore subagent with NO kernel task ID -> enriched with read-only guidance.
+	explorePayload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-1449-explore",
+		HookEventName: "PreToolUse",
+		ToolName:      "Agent",
+		ToolInput: map[string]any{
+			"prompt":        "Find all callers of BuildTaskPrompt in pkg/agentprompt",
+			"subagent_type": "Explore",
+		},
+		Cwd: root,
+	})
+	require.NoError(t, err)
+
+	var exploreOut bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(explorePayload), &exploreOut))
+	require.NotEmpty(t, exploreOut.String(), "Explore subagent launch must be enriched")
+
+	var exploreHookOut claudeCodePreToolUseOutput
+	require.NoError(t, json.Unmarshal(exploreOut.Bytes(), &exploreHookOut))
+	enrichedExplore, ok := exploreHookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+	require.True(t, ok)
+	assert.Contains(t, enrichedExplore, "Read-Only Discipline")
+	assert.Contains(t, enrichedExplore, "zqk_context_hash:")
+	assert.NotContains(t, enrichedExplore, "Mutation Evidence Required")
+
+	// 4. Antigravity invoke_subagent with NO kernel task ID -> enriched via Overwrite.Prompt.
 	agInput := antigravityHookInput{
-		ConversationID: "conv-1394-nobli",
+		ConversationID: "conv-1449-nobli",
 		WorkspacePaths: []string{root},
 	}
 	agInput.ToolCall.Name = "invoke_subagent"
@@ -745,7 +796,11 @@ func TestPreSubagentHook_NoKernelTaskIDPassesThroughUnchanged1394(t *testing.T) 
 	var hookOut antigravityHookOutput
 	require.NoError(t, json.Unmarshal(agOut.Bytes(), &hookOut))
 	assert.Equal(t, "allow", hookOut.Decision)
-	assert.Nil(t, hookOut.Overwrite)
+	require.NotNil(t, hookOut.Overwrite)
+	enrichedAG, ok := hookOut.Overwrite["Prompt"].(string)
+	require.True(t, ok)
+	assert.Contains(t, enrichedAG, "## Coding Standards & Architecture Base Layer (scope: narrow)")
+	assert.Contains(t, enrichedAG, "zqk_context_hash:")
 }
 
 func TestPreSubagentHook_ClaudeCode_NoOpExitsEmpty(t *testing.T) {

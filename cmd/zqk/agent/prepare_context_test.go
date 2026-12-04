@@ -524,3 +524,76 @@ func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported --tier")
 }
+
+func TestPrepareContextCmd_ScopeBreadthBaseLayerAndContextHash1449(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	archDir := filepath.Join(tempDir, "docs", "architecture")
+	require.NoError(t, fileutil.MkdirAll(archDir, 0o755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(archDir, "ADR_0049_CONTEXT.md"), []byte("# ADR 49\n"), 0o600))
+
+	runJSON := func(args ...string) map[string]any {
+		out, err := executeAgentCommand(t, tempDir, provider, args...)
+		require.NoError(t, err, "args=%v out=%s", args, out)
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal([]byte(out), &payload))
+		return payload
+	}
+
+	narrowPayload := runJSON("prepare-context", "--description", "Fix single flag parser", "--host", "claude_code", "--scope", "narrow", "--format", "json")
+	standardPayload := runJSON("prepare-context", "--description", "Fix single flag parser", "--host", "claude_code", "--scope", "standard", "--format", "json")
+	broadPayload := runJSON("prepare-context", "--description", "Fix single flag parser", "--host", "claude_code", "--scope", "broad", "--format", "json")
+	broadAliasPayload := runJSON("prepare-context", "--description", "Fix single flag parser", "--host", "claude_code", "--breadth", "broad", "--format", "json")
+
+	assert.Equal(t, "narrow", narrowPayload["scope"])
+	assert.Equal(t, "standard", standardPayload["scope"])
+	assert.Equal(t, "broad", broadPayload["scope"])
+	assert.Equal(t, "broad", broadAliasPayload["scope"])
+
+	narrowHash, _ := narrowPayload["context_hash"].(string)
+	standardHash, _ := standardPayload["context_hash"].(string)
+	broadHash, _ := broadPayload["context_hash"].(string)
+	broadAliasHash, _ := broadAliasPayload["context_hash"].(string)
+	assert.Len(t, narrowHash, 12)
+	assert.Len(t, standardHash, 12)
+	assert.Len(t, broadHash, 12)
+	assert.Equal(t, broadHash, broadAliasHash, "--scope broad and --breadth broad must produce identical context_hash")
+	assert.NotEqual(t, narrowHash, standardHash)
+	assert.NotEqual(t, standardHash, broadHash)
+
+	narrowPrompt, _ := narrowPayload["prompt"].(string)
+	standardPrompt, _ := standardPayload["prompt"].(string)
+	broadPrompt, _ := broadPayload["prompt"].(string)
+
+	assert.Contains(t, narrowPrompt, "## Coding Standards & Architecture Base Layer (scope: narrow)")
+	assert.Contains(t, narrowPrompt, "zqk_context_hash: "+narrowHash)
+	assert.Contains(t, standardPrompt, "## Coding Standards & Architecture Base Layer (scope: standard)")
+	assert.Contains(t, standardPrompt, "zqk_context_hash: "+standardHash)
+	assert.Contains(t, broadPrompt, "## Coding Standards & Architecture Base Layer (scope: broad)")
+	assert.Contains(t, broadPrompt, "zqk_context_hash: "+broadHash)
+	assert.Contains(t, broadPrompt, "docs/architecture/ADR_0049_CONTEXT.md")
+	assert.NotContains(t, narrowPrompt, "docs/architecture/ADR_0049_CONTEXT.md")
+	assert.Less(t, len(narrowPrompt), len(broadPrompt))
+
+	// Negative boundary: invalid --scope rejected
+	_, err := executeAgentCommand(t, tempDir, provider,
+		"prepare-context",
+		"--description", "Invalid scope",
+		"--scope", "galactic",
+		"--format", "json",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported --scope")
+
+	// Negative boundary: conflicting --scope and --breadth rejected
+	_, err = executeAgentCommand(t, tempDir, provider,
+		"prepare-context",
+		"--description", "Conflicting scope",
+		"--scope", "narrow",
+		"--breadth", "broad",
+		"--format", "json",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "conflicting flags")
+}

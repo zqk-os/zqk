@@ -255,27 +255,34 @@ func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp st
 }
 
 func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
-	if strings.Contains(prompt, "# Orchestration Context") || strings.Contains(prompt, "## Standing mandates") {
+	if strings.TrimSpace(prompt) == "" {
+		return prompt, false
+	}
+	if agentprompt.HasPreparedContextMarker(prompt) {
 		return prompt, false
 	}
 
-	// Pass through unchanged when the prompt references no kernel work-item ID
-	// so ad-hoc / non-BLI subagent launches are not wrapped in generic boilerplate.
-	targetID := extractKernelTaskID(prompt)
-	if targetID == "" {
-		return prompt, false
-	}
-
-	prepared, prepErr := AssemblePreparedContext(ctx, sec, sp, PreparedContextInput{
-		TaskID:           targetID,
+	req := PreparedContextInput{
 		SubagentType:     strings.TrimSpace(opts.subagentType),
 		DelegationPrompt: prompt,
 		ProjectRoot:      projectRoot,
-		Depth:            1,
 		IncludeTDD:       true,
 		Host:             agentprompt.NormalizePromptHost(opts.vendor),
 		CompactContext:   true,
-	})
+	}
+	if targetID := extractKernelTaskID(prompt); targetID != "" {
+		req.TaskID = targetID
+		req.Depth = 1
+		req.Scope = agentprompt.ContextScopeStandard
+	} else {
+		// Enrich built-in / ad-hoc subagent spawns (general-purpose, Explore, Plan, etc.)
+		// with the compact Coding Standards & Architecture Base Layer + context hash fingerprint.
+		req.Description = compactDescription(prompt, 240)
+		req.Depth = 0
+		req.Scope = agentprompt.ContextScopeNarrow
+	}
+
+	prepared, prepErr := AssemblePreparedContext(ctx, sec, sp, req)
 	if prepErr == nil && prepared.Prompt != "" {
 		return fmt.Sprintf("%s\n\n## Subagent Specific Instructions\n%s", prepared.Prompt, prompt), true
 	}

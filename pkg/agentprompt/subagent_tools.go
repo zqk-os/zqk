@@ -165,7 +165,7 @@ func isSafeAgentFileName(name string) bool {
 func isReadOnlySubagentName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	switch lower {
-	case "explore", "qa", "auditor", "reviewer":
+	case "explore", "plan", "qa", "auditor", "reviewer":
 		return true
 	}
 	for _, suffix := range []string{"-qa", "_qa", "-auditor", "_auditor", "-reviewer", "_reviewer"} {
