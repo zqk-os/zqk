@@ -3,6 +3,7 @@ package scheduler
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -11,6 +12,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
+	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+)
+
+const (
+	overseerSkipReasonNoActiveCoordinator = "no active coordinator session"
+	overseerSkipMessage                   = "skipped: no active coordinator session"
+	overseerRoleCoordinator               = "coordinator"
 )
 
 func runTestFailuresConvergenceOverseerFromCmd(cmd *cobra.Command, args []string) error {
@@ -21,19 +29,160 @@ func runTestFailuresConvergenceOverseerFromCmd(cmd *cobra.Command, args []string
 	return runTestFailuresConvergenceOverseer(ctx, cmd)
 }
 
-func runTestFailuresConvergenceOverseer(cliCtx *cli.Context, cmd *cobra.Command) error {
+func runTestFailuresConvergenceRecordOverseerRunFromCmd(cmd *cobra.Command, args []string) error {
+	ctx := cli.GetContext(cmd)
+	if ctx == nil {
+		return errfmt.Errorf("failed to get context")
+	}
+	return runTestFailuresConvergenceRecordOverseerRun(ctx, cmd, args)
+}
+
+func runTestFailuresConvergenceRecordOverseerRun(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
+	projectRoot := resolveOverseerProjectRoot(cliCtx)
+	if projectRoot == emptyValue {
+		return errfmt.Errorf("project root not found")
+	}
+	coord, _ := cmd.Flags().GetString("coordinator-session-id")
+	coord = strings.TrimSpace(coord)
+	if coord == emptyValue && len(args) > 0 {
+		coord = strings.TrimSpace(args[0])
+	}
+	if coord == emptyValue {
+		resolved, err := resolveActiveCoordinatorSessionID(cmd)
+		if err != nil {
+			return err
+		}
+		if resolved == emptyValue {
+			return emitOverseerSkipped(cmd)
+		}
+		coord = resolved
+	}
+	return runTestFailuresConvergenceOverseerWithCoord(cmd, projectRoot, coord)
+}
+
+func resolveOverseerProjectRoot(cliCtx *cli.Context) string {
 	projectRoot := cliCtx.ProjectRoot
 	if projectRoot == emptyValue {
 		projectRoot = cli.ResolveProjectRoot(".")
-		if projectRoot == emptyValue {
-			return errfmt.Errorf("project root not found")
+	}
+	return projectRoot
+}
+
+func resolveActiveCoordinatorSessionID(cmd *cobra.Command) (string, error) {
+	proc, err := cli.NewProcessor(cmd)
+	if err != nil {
+		return emptyValue, err
+	}
+	res, err := proc.Storage().List(
+		proc.OperationContext(),
+		proc.SecurityContext(),
+		proc.StorageContext(),
+		storagepkg.ListFilter{Kind: objects.KindConvergenceSession},
+	)
+	if err != nil {
+		return emptyValue, errfmt.Newf("list convergence_session").Wrap(err)
+	}
+	if res == nil {
+		return emptyValue, nil
+	}
+	return selectActiveCoordinatorSessionID(res.Objects), nil
+}
+
+func selectActiveCoordinatorSessionID(sessions []map[string]any) string {
+	type candidate struct {
+		id              string
+		explicitCoord   bool
+		hasChildCVSRefs bool
+	}
+	var candidates []candidate
+	for _, obj := range sessions {
+		if obj == nil {
+			continue
 		}
+		status, _ := obj[objects.FieldKeyStatus].(string)
+		if !isActiveConvergenceSessionStatus(status) {
+			continue
+		}
+		id, _ := obj[objects.FieldKeyID].(string)
+		id = strings.TrimSpace(id)
+		if id == emptyValue {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			id:              id,
+			explicitCoord:   hasCoordinatorRole(obj),
+			hasChildCVSRefs: hasChildCVSRefs(obj),
+		})
+	}
+	if len(candidates) == 0 {
+		return emptyValue
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].explicitCoord != candidates[j].explicitCoord {
+			return candidates[i].explicitCoord
+		}
+		if candidates[i].hasChildCVSRefs != candidates[j].hasChildCVSRefs {
+			return candidates[i].hasChildCVSRefs
+		}
+		return candidates[i].id < candidates[j].id
+	})
+	return candidates[0].id
+}
+
+func isActiveConvergenceSessionStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "active", "in_progress":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasCoordinatorRole(obj map[string]any) bool {
+	for _, key := range []string{"role", "session_role", objects.FieldKeyFlowVariant} {
+		if raw, ok := obj[key].(string); ok && strings.EqualFold(strings.TrimSpace(raw), overseerRoleCoordinator) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasChildCVSRefs(obj map[string]any) bool {
+	for _, ref := range convergerollup.RelatedObjectRefsFromMap(obj) {
+		if strings.HasPrefix(strings.TrimSpace(ref), "CVS-") {
+			return true
+		}
+	}
+	return false
+}
+
+func emitOverseerSkipped(cmd *cobra.Command) error {
+	switch cli.GetFormat(cmd) {
+	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
+		return cli.FormatOutput(cmd, map[string]any{
+			"status":  "skipped",
+			"reason":  overseerSkipReasonNoActiveCoordinator,
+			"message": overseerSkipMessage,
+		})
+	default:
+		return cli.WriteOutput(cmd, []byte(overseerSkipMessage+"\n"))
+	}
+}
+
+func runTestFailuresConvergenceOverseer(cliCtx *cli.Context, cmd *cobra.Command) error {
+	projectRoot := resolveOverseerProjectRoot(cliCtx)
+	if projectRoot == emptyValue {
+		return errfmt.Errorf("project root not found")
 	}
 	coord, _ := cmd.Flags().GetString("coordinator-session-id")
 	coord = strings.TrimSpace(coord)
 	if coord == emptyValue {
 		return errfmt.Errorf("--coordinator-session-id is required")
 	}
+	return runTestFailuresConvergenceOverseerWithCoord(cmd, projectRoot, coord)
+}
+
+func runTestFailuresConvergenceOverseerWithCoord(cmd *cobra.Command, projectRoot, coord string) error {
 	limit, _ := cmd.Flags().GetInt("limit")
 	if limit <= 0 {
 		limit = 500
