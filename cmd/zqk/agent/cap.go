@@ -20,6 +20,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -83,7 +84,12 @@ type capStatusPayload struct {
 	OrchestratorJobID      string                            `json:"orchestrator_job_id,omitempty" yaml:"orchestrator_job_id,omitempty"`
 	OrchestratorJobEnabled bool                              `json:"orchestrator_job_enabled,omitempty" yaml:"orchestrator_job_enabled,omitempty"`
 	LastHeartbeat          any                               `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
+	SchedulerRunning       bool                              `json:"scheduler_running" yaml:"scheduler_running"`
+	HeartbeatStale         bool                              `json:"heartbeat_stale,omitempty" yaml:"heartbeat_stale,omitempty"`
+	HealthWarning          string                            `json:"health_warning,omitempty" yaml:"health_warning,omitempty"`
 }
+
+const capHeartbeatStaleThreshold = 15 * time.Minute
 
 // NewCAPCmd creates the `zqk agent cap` command group for controlling the kernel CAP gate.
 func NewCAPCmd() *cobra.Command {
@@ -275,26 +281,33 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 	stageState := scheduler.InspectCAPStageState(projectRoot, stage)
 	stageDriver := scheduler.ResolveCAPStageDriver(hbJob, orchJob)
 
+	lastHB := loadLastCAPHeartbeat(projectRoot)
+	schedulerRunning := scheduler.IsSchedulerRunningForRoot(projectRoot)
+	hbStale, healthWarn := evaluateCAPHealth(gate.Enabled, schedulerRunning, lastHB, time.Now().UTC())
+
 	payload := capStatusPayload{
-		Enabled:         gate.Enabled,
-		OperatorEngaged: gate.OperatorEngaged,
-		Vendor:          gate.Vendor,
-		AgentID:         gate.AgentID,
-		SessionID:       gate.SessionID,
-		DispatchMode:    gate.DispatchMode,
-		PermissionMode:  gate.PermissionMode,
-		AllowedTools:    gate.AllowedTools,
-		StartedBy:       gate.StartedBy,
-		StoppedBy:       gate.StoppedBy,
-		Reason:          gate.Reason,
-		UpdatedAt:       gate.UpdatedAt,
-		MarkerPresent:   gov.IsActive(),
-		ActivePlanID:    activePlanID,
-		Stage:           stage,
-		StageDriver:     stageDriver,
-		Attempts:        stageState.Attempts,
-		Quarantined:     stageState.Quarantined,
-		LastHeartbeat:   loadLastCAPHeartbeat(projectRoot),
+		Enabled:          gate.Enabled,
+		OperatorEngaged:  gate.OperatorEngaged,
+		Vendor:           gate.Vendor,
+		AgentID:          gate.AgentID,
+		SessionID:        gate.SessionID,
+		DispatchMode:     gate.DispatchMode,
+		PermissionMode:   gate.PermissionMode,
+		AllowedTools:     gate.AllowedTools,
+		StartedBy:        gate.StartedBy,
+		StoppedBy:        gate.StoppedBy,
+		Reason:           gate.Reason,
+		UpdatedAt:        gate.UpdatedAt,
+		MarkerPresent:    gov.IsActive(),
+		ActivePlanID:     activePlanID,
+		Stage:            stage,
+		StageDriver:      stageDriver,
+		Attempts:         stageState.Attempts,
+		Quarantined:      stageState.Quarantined,
+		LastHeartbeat:    lastHB,
+		SchedulerRunning: schedulerRunning,
+		HeartbeatStale:   hbStale,
+		HealthWarning:    healthWarn,
 	}
 	if lastAdv, ok := whatsnext.LastCapAdvanceJournalEntry(projectRoot); ok {
 		payload.LastAdvance = &lastAdv
@@ -343,6 +356,33 @@ func loadLastCAPHeartbeat(projectRoot string) any {
 		return nil
 	}
 	return parsed
+}
+
+// evaluateCAPHealth reports whether an armed CAP gate has a stopped scheduler or stale heartbeat (#1503).
+func evaluateCAPHealth(enabled, schedulerRunning bool, lastHeartbeat any, now time.Time) (stale bool, warning string) {
+	if !enabled {
+		return false, ""
+	}
+	if !schedulerRunning {
+		return true, fmt.Sprintf("CAP gate is armed but scheduler daemon is not running; run '%s' to restore autonomous heartbeats", paths.CLIInvocation("daemon recycle"))
+	}
+	hbMap, ok := lastHeartbeat.(map[string]any)
+	if !ok {
+		return false, ""
+	}
+	tsRaw, _ := hbMap["timestamp"].(string)
+	if strings.TrimSpace(tsRaw) == "" {
+		return false, ""
+	}
+	ts, err := time.Parse(time.RFC3339, strings.TrimSpace(tsRaw))
+	if err != nil {
+		return false, ""
+	}
+	age := now.Sub(ts)
+	if age > capHeartbeatStaleThreshold {
+		return true, fmt.Sprintf("CAP heartbeat is stale (last beat %s ago); inspect daemons with '%s'", age.Round(time.Second), paths.CLIInvocation("daemon status"))
+	}
+	return false, ""
 }
 
 func resolveCAPFormat(cmd *cobra.Command, flags *clipkg.FlagBag) (string, error) {
@@ -439,6 +479,13 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	fmt.Fprintf(&b, "  enabled:          %t\n", st.Enabled)
 	fmt.Fprintf(&b, "  operator_engaged: %t\n", st.OperatorEngaged)
 	fmt.Fprintf(&b, "  marker_present:   %t\n", st.MarkerPresent)
+	fmt.Fprintf(&b, "  scheduler_running: %t\n", st.SchedulerRunning)
+	if st.HeartbeatStale {
+		fmt.Fprintf(&b, "  heartbeat_stale:  %t\n", st.HeartbeatStale)
+	}
+	if st.HealthWarning != "" {
+		fmt.Fprintf(&b, "  health_warning:   %s\n", st.HealthWarning)
+	}
 	if st.Vendor != "" {
 		fmt.Fprintf(&b, "  vendor:           %s\n", st.Vendor)
 	}

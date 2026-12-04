@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -31,10 +32,15 @@ func OverseerServiceSpec(absRoot, binaryPath string) service.ServiceSpec {
 	stdoutLog := filepath.Join(logsDir, "overseer.launchd.out")
 	stderrLog := filepath.Join(logsDir, "overseer.launchd.err")
 
+	unitID := OverseerLaunchAgentLabel
+	if strings.TrimSpace(absRoot) != "" {
+		unitID = OverseerUnitLabel(absRoot)
+	}
+
 	return service.ServiceSpec{
-		ID:          OverseerLaunchAgentLabel,
+		ID:          unitID,
 		DisplayName: "ZQK Process Group Overseer",
-		Description: "Solitary host-level supervisor managing all ZQK background daemons under a unified process group.",
+		Description: "Project-scoped host supervisor managing all ZQK background daemons under a unified process group.",
 		Executable:  bin,
 		Arguments:   []string{"daemon", "run", "--timeout", "0"},
 		WorkingDir:  absRoot,
@@ -79,6 +85,73 @@ func RootID(absRoot string) string {
 // OverseerUnitLabel returns the OS service unit label for the root directory.
 func OverseerUnitLabel(absRoot string) string {
 	return "com." + brand.ExecutableName() + ".overseer." + RootID(absRoot)
+}
+
+// ResolveOverseerLabelForRoot returns the per-root overseer label when projectRoot is non-empty,
+// falling back to OverseerLaunchAgentLabel when empty.
+func ResolveOverseerLabelForRoot(projectRoot string) string {
+	if strings.TrimSpace(projectRoot) == "" {
+		return OverseerLaunchAgentLabel
+	}
+	if abs, err := filepath.Abs(projectRoot); err == nil {
+		return OverseerUnitLabel(abs)
+	}
+	return OverseerUnitLabel(projectRoot)
+}
+
+// IsOverseerLabel returns true if label belongs to either the legacy solitary overseer
+// or any per-project-root overseer unit (com.<brand>.overseer.<hash>).
+func IsOverseerLabel(label string) bool {
+	if label == OverseerLaunchAgentLabel {
+		return true
+	}
+	prefix := "com." + brand.ExecutableName() + ".overseer."
+	return strings.HasPrefix(label, prefix) && len(label) > len(prefix)
+}
+
+// ShouldCleanLegacyPlistForRoot determines whether a legacy per-daemon LaunchAgent
+// belongs to targetAbsRoot and should be cleaned up during service install/uninstall.
+// Peer projects' live LaunchAgents and all overseer units are strictly preserved (#1503).
+func ShouldCleanLegacyPlistForRoot(label, plistWorkingDir, targetAbsRoot string) bool {
+	if IsOverseerLabel(label) {
+		return false
+	}
+	isLegacyKind := strings.HasPrefix(label, "com.zqk.scheduler.") ||
+		strings.HasPrefix(label, "com.zqk.privileged-writer") ||
+		strings.HasPrefix(label, "com.zqk.mcp") ||
+		strings.HasPrefix(label, "com.zqk.mesh.")
+	if !isLegacyKind {
+		return false
+	}
+	// Mesh seat-worker labels use the dedicated zombie/sovereignty check.
+	parsed := hostservice.ParseMeshSeatWorkerLabel(label)
+	if parsed.Valid {
+		if targetAbsRoot != "" && plistWorkingDir != "" {
+			if filepath.Clean(plistWorkingDir) == filepath.Clean(targetAbsRoot) {
+				return true
+			}
+			// Never touch another live project's seat-worker unit.
+			return false
+		}
+		return hostservice.ShouldCleanupLegacyMeshLabel(label, plistWorkingDir)
+	}
+	if strings.HasPrefix(label, "com.zqk.mesh.") {
+		if targetAbsRoot != "" && plistWorkingDir != "" && filepath.Clean(plistWorkingDir) != filepath.Clean(targetAbsRoot) {
+			return false
+		}
+		return hostservice.ShouldCleanupLegacyMeshLabel(label, plistWorkingDir)
+	}
+	// When scoped to a specific project root, only clean legacy units belonging to that root
+	// (matching WorkingDirectory or RootID suffix) so foreign projects are untouched.
+	if strings.TrimSpace(targetAbsRoot) != "" {
+		cleanTarget := filepath.Clean(targetAbsRoot)
+		if strings.TrimSpace(plistWorkingDir) != "" {
+			return filepath.Clean(plistWorkingDir) == cleanTarget
+		}
+		rootID := RootID(cleanTarget)
+		return strings.Contains(label, rootID)
+	}
+	return true
 }
 
 // GenerateLaunchdPlist returns the launchd plist definition for the overseer.

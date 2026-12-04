@@ -19,7 +19,7 @@ func TestLaunchctlServiceConfiguration_StaticFloorInvariant(t *testing.T) {
 	fakeBin := "/tmp/test-zqk-root/bin/zqk"
 
 	spec := overseer.OverseerServiceSpec(fakeRoot, fakeBin)
-	assert.Equal(t, overseer.OverseerLaunchAgentLabel, spec.ID)
+	assert.Equal(t, overseer.OverseerUnitLabel(fakeRoot), spec.ID)
 	assert.Equal(t, fakeBin, spec.Executable)
 	assert.Equal(t, []string{"daemon", "run", "--timeout", "0"}, spec.Arguments)
 	assert.Equal(t, fakeRoot, spec.WorkingDir)
