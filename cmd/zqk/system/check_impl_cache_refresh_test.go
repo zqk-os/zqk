@@ -50,8 +50,8 @@ func TestObjectIDCache_RefreshAfterCLICreation(t *testing.T) {
 		t.Fatalf("Failed to setup test environment: %v", err)
 	}
 
-	// Create storage and context
-	storage, err := storagepkg.NewFileObjectStorageForTest(projectRoot)
+	// Create storage and context (auto-closed on t.Cleanup to drain CAS queues & WAL workers)
+	storage, err := storagepkg.NewFileObjectStorageForTesting(t, projectRoot)
 	if err != nil {
 		t.Fatalf("Failed to create storage: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestBuildObjectIDCacheIfNeeded_RefreshCacheWithFastStillRebuilds(t *testing
 		t.Fatalf("setup: %v", err)
 	}
 
-	st, err := storagepkg.NewFileObjectStorageForTest(projectRoot)
+	st, err := storagepkg.NewFileObjectStorageForTesting(t, projectRoot)
 	if err != nil {
 		t.Fatalf("storage: %v", err)
 	}
