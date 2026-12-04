@@ -430,11 +430,10 @@ func trimNonEmpty(in []string) []string {
 }
 
 func dedupeSorted(in []string) []string {
-	if len(in) == 0 {
+	cp := cloneStrings(in)
+	if len(cp) == 0 {
 		return nil
 	}
-	cp := make([]string, len(in))
-	copy(cp, in)
 	slices.Sort(cp)
 	return slices.Compact(cp)
 }
