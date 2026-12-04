@@ -29,6 +29,11 @@ const (
 	// DefaultBudgetedSearchTokens is the typical token-budgeted zgrep response size.
 	DefaultBudgetedSearchTokens = 2000
 
+	// DefaultComplianceSteeringWindow is the rolling window evaluated for whats-next steering cues.
+	DefaultComplianceSteeringWindow = 24 * time.Hour
+	// DefaultComplianceSteeringMinPct is the compliance ratio threshold below which a steering cue fires.
+	DefaultComplianceSteeringMinPct = 80.0
+
 	complianceLogRelFile = "zgrep_compliance.jsonl"
 )
 
@@ -299,4 +304,70 @@ func SummarizeComplianceMultiSince(projectRoots []string, since time.Time) (Comp
 		total.ComplianceRatioPct = float64(total.ZgrepCompliantCount) * 100.0 / float64(total.TotalSearchInvocations)
 	}
 	return total, nil
+}
+
+// ComplianceSteeringSignal summarizes rolling zgrep compliance telemetry and an optional
+// agent steering cue when raw shell grep/find non-compliance falls below threshold.
+type ComplianceSteeringSignal struct {
+	Window       string            `json:"window"`
+	Summary      ComplianceSummary `json:"summary"`
+	NonCompliant bool              `json:"non_compliant"`
+	SteeringCue  string            `json:"steering_cue,omitempty"`
+}
+
+func formatSteeringWindowLabel(window time.Duration) string {
+	if window <= 0 {
+		return "all"
+	}
+	if window%(24*time.Hour) == 0 {
+		days := int(window / (24 * time.Hour))
+		if days == 1 {
+			return "24h"
+		}
+		return fmt.Sprintf("%dd", days)
+	}
+	if window%time.Hour == 0 {
+		return fmt.Sprintf("%dh", int(window/time.Hour))
+	}
+	return window.String()
+}
+
+// EvaluateComplianceSteering inspects rolling zgrep compliance telemetry for projectRoot
+// and returns a steering signal whenever search events exist in the window.
+// Returns nil when projectRoot is empty, telemetry cannot be read, or no events exist in the window.
+func EvaluateComplianceSteering(projectRoot string, window time.Duration, minRatioPct float64) *ComplianceSteeringSignal {
+	if strings.TrimSpace(projectRoot) == "" {
+		return nil
+	}
+	if window <= 0 {
+		window = DefaultComplianceSteeringWindow
+	}
+	if minRatioPct <= 0 {
+		minRatioPct = DefaultComplianceSteeringMinPct
+	}
+	since := time.Now().UTC().Add(-window)
+	summary, err := SummarizeComplianceSince(projectRoot, since)
+	if err != nil || summary.TotalSearchInvocations == 0 {
+		return nil
+	}
+	winLabel := formatSteeringWindowLabel(window)
+	sig := &ComplianceSteeringSignal{
+		Window:  winLabel,
+		Summary: summary,
+	}
+	if summary.RawSearchNonCompliantCount > 0 && summary.ComplianceRatioPct < minRatioPct {
+		sig.NonCompliant = true
+		sig.SteeringCue = fmt.Sprintf(
+			"zgrep compliance is %.1f%% (%d/%d compliant, %d raw grep/find in last %s; ~%d tokens saved). Prefer '%s' / 'zgrep --ast' over raw grep/rg/find and inspect '%s'.",
+			summary.ComplianceRatioPct,
+			summary.ZgrepCompliantCount,
+			summary.TotalSearchInvocations,
+			summary.RawSearchNonCompliantCount,
+			winLabel,
+			summary.EstimatedTokensSaved,
+			paths.CLIInvocation("grep"),
+			paths.CLIInvocation("grep --roi --since "+winLabel),
+		)
+	}
+	return sig
 }
