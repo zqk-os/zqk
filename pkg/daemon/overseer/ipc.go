@@ -30,9 +30,12 @@ type IPCResponse struct {
 	Daemons []DaemonStatus `json:"daemons,omitempty"`
 }
 
-// SocketPath returns the canonical path to the overseer Unix socket.
+// SocketPath returns the resolved path to the overseer Unix socket,
+// falling back to a short user-private runtime path when the canonical path
+// exceeds paths.MaxUnixSocketPathBytes.
 func SocketPath(projectRoot string) string {
-	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, "daemon", "overseer.sock")
+	canonical := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, "daemon", "overseer.sock")
+	return paths.ResolveUnixSocketPath(canonical, projectRoot)
 }
 
 // IPCServer handles local client connections over a domain socket.
@@ -68,9 +71,8 @@ func (s *IPCServer) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	dir := filepath.Dir(s.socketPath)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm700); err != nil {
-		return errfmt.Newf("mkdir socket dir %s", dir).Wrap(err)
+	if err := paths.EnsureUnixSocketDir(s.socketPath); err != nil {
+		return errfmt.Newf("mkdir socket dir %s", filepath.Dir(s.socketPath)).Wrap(err)
 	}
 
 	// Remove stale socket if exists
@@ -78,7 +80,7 @@ func (s *IPCServer) Start() error {
 
 	l, err := net.Listen("unix", s.socketPath)
 	if err != nil {
-		return errfmt.Newf("listen on unix socket %s", s.socketPath).Wrap(err)
+		return paths.WrapUnixSocketBindError(s.socketPath, err)
 	}
 	_ = fileutil.Chmod(s.socketPath, paths.FilePerm600)
 	s.listener = l

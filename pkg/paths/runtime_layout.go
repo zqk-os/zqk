@@ -87,9 +87,18 @@ func SessionStatePath(projectRoot string) string {
 	return filepath.Join(StateDirPath(projectRoot), SessionStateFile)
 }
 
-// LivenessSocketPath returns the absolute path to the ambient liveness datagram socket (.zqk/state/liveness.sock).
+// LivenessSocketPath returns the absolute path to the ambient liveness datagram socket (.zqk/state/liveness.sock),
+// falling back to a short user-private runtime path when the canonical path exceeds MaxUnixSocketPathBytes.
 func LivenessSocketPath(projectRoot string) string {
-	return filepath.Join(StateDirPath(projectRoot), LivenessSocketFile)
+	canonical := filepath.Join(StateDirPath(projectRoot), LivenessSocketFile)
+	return ResolveUnixSocketPath(canonical, projectRoot)
+}
+
+// RPCPoolSocketPath returns the resolved path to the scheduler RPC pool Unix socket (.zqk/scheduler/rpcpool.sock),
+// falling back to a short user-private runtime path when the canonical path exceeds MaxUnixSocketPathBytes.
+func RPCPoolSocketPath(projectRoot string) string {
+	canonical := filepath.Join(projectRoot, ProjectDataDir, SchedulerSubdir, "rpcpool.sock")
+	return ResolveUnixSocketPath(canonical, projectRoot)
 }
 
 // ObserverTipsPath returns the AST observer coach cache file under state/.

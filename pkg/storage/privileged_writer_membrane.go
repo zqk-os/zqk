@@ -24,13 +24,16 @@ const socketFileExtension = ".sock"
 const privilegedWriterSocketBasename = "privileged-writer"
 
 // ProjectScopedPrivilegedWriterSocketPath returns the UNIX socket path scoped to a specific projectRoot.
-// Privileged writer sockets are located under .zqk/run/ inside the project root.
+// Privileged writer sockets are located under .zqk/run/ inside the project root,
+// falling back to a short user-private runtime path when the canonical path
+// exceeds paths.MaxUnixSocketPathBytes.
 func ProjectScopedPrivilegedWriterSocketPath(projectRoot string) string {
 	name := brand.NamespacePrefix() + "-" + privilegedWriterSocketBasename + socketFileExtension
 	if projectRoot == "" {
 		projectRoot = paths.ResolveProjectRoot(".")
 	}
-	return filepath.Join(projectRoot, paths.ProjectDataDir, "run", name)
+	canonical := filepath.Join(projectRoot, paths.ProjectDataDir, "run", name)
+	return paths.ResolveUnixSocketPath(canonical, projectRoot)
 }
 
 // DefaultPrivilegedWriterSocketPath returns the default UNIX socket path.
@@ -50,8 +53,10 @@ func DefaultPrivilegedWriterSocketPath(projectRoots ...string) string {
 
 func isGlobalTempSocket(path string) bool {
 	clean := filepath.Clean(path)
-	// Project-scoped sockets under .zqk/run are scoped to a workspace and never global temp sockets.
-	if strings.Contains(clean, filepath.Join(paths.ProjectDataDir, "run")) {
+	// Project-scoped sockets under .zqk/run or a hashed user-private runtime dir
+	// are scoped to a workspace and never global temp sockets.
+	if strings.Contains(clean, filepath.Join(paths.ProjectDataDir, "run")) ||
+		paths.IsShortRuntimeSocketPath(clean) {
 		return false
 	}
 	tempDir := filepath.Clean(fileutil.TempDir())
@@ -115,18 +120,25 @@ func PrivilegedWriterSocketReachable(projectRoots ...string) bool {
 	if root == "" {
 		return false
 	}
-	pattern := filepath.Join(root, paths.ProjectDataDir, "run", "*-"+privilegedWriterSocketBasename+socketFileExtension)
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		return false
+	patterns := []string{
+		filepath.Join(root, paths.ProjectDataDir, "run", "*-"+privilegedWriterSocketBasename+socketFileExtension),
 	}
-	for _, p := range matches {
-		conn, dialErr := net.DialTimeout("unix", p, 50*time.Millisecond)
-		if dialErr != nil {
+	if shortDir := paths.ShortRuntimeSocketDir(root); shortDir != "" {
+		patterns = append(patterns, filepath.Join(shortDir, "*-"+privilegedWriterSocketBasename+socketFileExtension))
+	}
+	for _, pattern := range patterns {
+		matches, err := filepath.Glob(pattern)
+		if err != nil {
 			continue
 		}
-		_ = conn.Close()
-		return true
+		for _, p := range matches {
+			conn, dialErr := net.DialTimeout("unix", p, 50*time.Millisecond)
+			if dialErr != nil {
+				continue
+			}
+			_ = conn.Close()
+			return true
+		}
 	}
 	return false
 }
