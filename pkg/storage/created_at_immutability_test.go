@@ -60,11 +60,12 @@ func TestFileObjectStorage_UpdatePreservesImmutableCreatedAt(t *testing.T) {
 		objects.FieldKeyMetric:      "data-safety",
 		objects.FieldKeyTarget:      "100%",
 	}
-	CreateCASVisible(t, fs, ctx, secCtx, goal, objects.ObjectStatusProposed)
+	CreateCASVisible(t, fs, ctx, secCtx, goal, objects.ObjectStatusActive)
 
-	// Seed a known historical created_at via break-glass.
+	// Seed a known historical created_at at status=proposed on the CAS-resident goal via break-glass.
 	bgCtx := pkgctx.WithAllowCoreObjectDelete(pkgctx.WithLifecycleBreakGlass(ctx, "test seed historical created_at"))
 	if err := fs.Update(bgCtx, secCtx, "GOAL-IMMUTABLE-CA-1", map[string]any{
+		objects.FieldKeyStatus:    objects.ObjectStatusProposed,
 		objects.FieldKeyCreatedAt: origCreatedAt,
 	}); err != nil {
 		t.Fatalf("seed created_at failed: %v", err)

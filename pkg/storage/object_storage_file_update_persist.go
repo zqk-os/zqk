@@ -42,6 +42,11 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 		// CAS rename only; refuse demotion.
 		membranePark := caspkg.ParkCriteriaWithoutCategory(kind, existing) || caspkg.ParkObjectWithoutDescription(kind, existing)
 		stayOnDraftPlane := shouldUseObjectDraftPlane(kind, effectiveStatus)
+		if !onDraftPlane && effectiveStatus != objects.ObjectStatusConceptual && effectiveStatus != objects.ObjectStatusIdentified {
+			// A CAS-resident object transitioning to a post-originated status (e.g. draft, proposed)
+			// must remain on CAS so its CAS blob and immutable created_at are never stripped (#1450).
+			stayOnDraftPlane = false
+		}
 		if onDraftPlane && membranePark {
 			stayOnDraftPlane = true
 		}

@@ -102,7 +102,7 @@ func TestPromoteDataSafety1450_GoalNoAutoArchiveAndImmutableCreatedAt(t *testing
 	validGoal[objects.FieldKeyMetric] = "test-metric"
 	validGoal[objects.FieldKeyTarget] = "100%"
 	validGoal[objects.FieldKeyCreatedAt] = origCreatedAt
-	storage.CreateCASVisible(t, fs, cliCtx, secCtx, validGoal, objects.ObjectStatusProposed)
+	storage.CreateCASVisible(t, fs, cliCtx, secCtx, validGoal, objects.ObjectStatusActive)
 
 	// 3. Complete goal: bare promote must REFUSE to auto-archive and instruct --to archived.
 	completeGoalID := "GOAL-SAFE-COMPLETE"
@@ -115,14 +115,20 @@ func TestPromoteDataSafety1450_GoalNoAutoArchiveAndImmutableCreatedAt(t *testing
 	completeGoal[objects.FieldKeyCreatedAt] = origCreatedAt
 	storage.CreateCASVisible(t, fs, cliCtx, secCtx, completeGoal, objects.ObjectStatusComplete)
 
-	// Stamp known historical created_at on CAS-materialized goals before running promote.
+	// Stamp known historical created_at on CAS-materialized goals (with validGoal at proposed) before running promote.
 	bgCtx := pkgctx.WithAllowCoreObjectDelete(pkgctx.WithLifecycleBreakGlass(cliCtx, "test seed historical created_at"))
+	if err := fs.Update(bgCtx, secCtx, validGoalID, map[string]any{
+		objects.FieldKeyStatus:    objects.ObjectStatusProposed,
+		objects.FieldKeyCreatedAt: origCreatedAt,
+	}); err != nil {
+		t.Fatalf("seed historical created_at on %s: %v", validGoalID, err)
+	}
+	if err := fs.Update(bgCtx, secCtx, completeGoalID, map[string]any{
+		objects.FieldKeyCreatedAt: origCreatedAt,
+	}); err != nil {
+		t.Fatalf("seed historical created_at on %s: %v", completeGoalID, err)
+	}
 	for _, gid := range []string{validGoalID, completeGoalID} {
-		if err := fs.Update(bgCtx, secCtx, gid, map[string]any{
-			objects.FieldKeyCreatedAt: origCreatedAt,
-		}); err != nil {
-			t.Fatalf("seed historical created_at on %s: %v", gid, err)
-		}
 		preObj, err := fs.Read(cliCtx, secCtx, gid)
 		if err != nil {
 			t.Fatalf("read pre-promote %s: %v", gid, err)
