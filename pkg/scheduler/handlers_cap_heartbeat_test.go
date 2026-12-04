@@ -864,3 +864,207 @@ func TestCapHeartbeat_HostDrivenStageProgression(t *testing.T) {
 		}
 	})
 }
+
+func TestCapHeartbeat_NextStepPrioritizesShovelReadyPlanBLIs(t *testing.T) {
+	seedDraftPlaneAmbience := func(t *testing.T, root string) {
+		t.Helper()
+		// Seed a fresh system-check cache so CompileFillItem reaches the draft-plane fill branch.
+		checkPath := filepath.Join(root, paths.ProjectDataDir, paths.LogsDir, "system-check.json")
+		if err := fileutil.WriteDurableStandardFile(checkPath, []byte(`{"summary":{"total_issues":0}}`+"\n")); err != nil {
+			t.Fatalf("write system-check.json: %v", err)
+		}
+		// Seed a draft-plane object so DraftPlaneTotal > 0 and CompileFillItem returns draft sweep.
+		draftPath := filepath.Join(root, paths.ProjectDataDir, "object_drafts", "backlog_items", "BLI-DRAFT-001.yaml")
+		if err := fileutil.WriteDurableStandardFile(draftPath, []byte("id: BLI-DRAFT-001\nstatus: draft\n")); err != nil {
+			t.Fatalf("write draft file: %v", err)
+		}
+	}
+
+	t.Run("prefers_shovel_ready_plan_blis_over_draft_housekeeping", func(t *testing.T) {
+		root := t.TempDir()
+		seedDraftPlaneAmbience(t, root)
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:       community.DefaultCAPGateVendor,
+			AgentID:      "host-seat-1",
+			DispatchMode: community.CAPDispatchModeAgentFeed,
+		})
+
+		planID := "PRI-1458-001"
+		mStorage := &mockCapStorage{
+			byID: map[string]map[string]any{
+				planID: {
+					objects.FieldKeyID:     planID,
+					objects.FieldKeyKind:   objects.KindPriorityPlan,
+					objects.FieldKeyTitle:  "Wave 2 Execution Plan",
+					objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+				},
+			},
+			listed: map[string][]map[string]any{
+				objects.KindPriorityPlan: {
+					{
+						objects.FieldKeyID:     planID,
+						objects.FieldKeyKind:   objects.KindPriorityPlan,
+						objects.FieldKeyTitle:  "Wave 2 Execution Plan",
+						objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+					},
+				},
+				objects.KindBacklogItem: {
+					{
+						objects.FieldKeyID:              "BLI-1458-A",
+						objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
+						objects.FieldKeyPriorityPlanRef: planID,
+					},
+					{
+						objects.FieldKeyID:              "BLI-1458-B",
+						objects.FieldKeyStatus:          objects.ObjectStatusOpen,
+						objects.FieldKeyPriorityPlanRef: "priority_plan:" + planID,
+					},
+					{
+						objects.FieldKeyID:              "BLI-1458-DONE",
+						objects.FieldKeyStatus:          objects.ObjectStatusCompleted,
+						objects.FieldKeyPriorityPlanRef: planID,
+					},
+					{
+						objects.FieldKeyID:              "BLI-OTHER-PLAN",
+						objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
+						objects.FieldKeyPriorityPlanRef: "PRI-OTHER-999",
+					},
+				},
+			},
+		}
+
+		var gotReq primaryorch.WakeRequest
+		h := NewCapHeartbeatHandler(mStorage, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			gotReq = req
+			return primaryorch.WakeResult{Adapter: b.Adapter, DeliveredTo: "agent_feed"}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeDispatched {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeDispatched)
+		}
+		if ev.PlanID != planID {
+			t.Fatalf("plan_id: got %q, want %q", ev.PlanID, planID)
+		}
+		if !strings.Contains(ev.NextStep, "claim/orchestrate plan "+planID) {
+			t.Fatalf("expected next_step to recommend claiming/orchestrating plan BLIs, got %q", ev.NextStep)
+		}
+		if !strings.Contains(ev.NextStep, "2 shovel-ready BLIs: BLI-1458-A, BLI-1458-B") {
+			t.Fatalf("expected next_step to list 2 shovel-ready BLIs, got %q", ev.NextStep)
+		}
+		if strings.Contains(ev.NextStep, "BLI-1458-DONE") || strings.Contains(ev.NextStep, "BLI-OTHER-PLAN") {
+			t.Fatalf("next_step must exclude completed or foreign-plan BLIs, got %q", ev.NextStep)
+		}
+		if strings.Contains(ev.NextStep, "draft sweep") {
+			t.Fatalf("next_step must not fall back to draft-plane housekeeping when plan has shovel-ready BLIs, got %q", ev.NextStep)
+		}
+		if !strings.Contains(gotReq.Message, ev.NextStep) {
+			t.Fatalf("wake message %q should contain prioritized next_step %q", gotReq.Message, ev.NextStep)
+		}
+	})
+
+	t.Run("prefers_active_agent_tasks_over_draft_housekeeping", func(t *testing.T) {
+		root := t.TempDir()
+		seedDraftPlaneAmbience(t, root)
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:       community.DefaultCAPGateVendor,
+			AgentID:      "host-seat-1",
+			DispatchMode: community.CAPDispatchModeAgentFeed,
+		})
+
+		planID := "PRI-1458-002"
+		mStorage := &mockCapStorage{
+			listed: map[string][]map[string]any{
+				objects.KindPriorityPlan: {
+					{
+						objects.FieldKeyID:     planID,
+						objects.FieldKeyKind:   objects.KindPriorityPlan,
+						objects.FieldKeyTitle:  "In-Flight Task Plan",
+						objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+					},
+				},
+				objects.KindBacklogItem: {
+					{
+						objects.FieldKeyID:              "BLI-1458-C",
+						objects.FieldKeyStatus:          objects.ObjectStatusCompleted,
+						objects.FieldKeyPriorityPlanRef: planID,
+					},
+				},
+				objects.KindAgentTask: {
+					{
+						objects.FieldKeyID:             "ATK-1458-1",
+						objects.FieldKeyStatus:         objects.ObjectStatusInProgress,
+						objects.FieldKeyBacklogItemRef: "BLI-1458-C",
+					},
+				},
+			},
+		}
+
+		h := NewCapHeartbeatHandler(mStorage, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			return primaryorch.WakeResult{Adapter: b.Adapter, DeliveredTo: "agent_feed"}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if !strings.Contains(ev.NextStep, "1 active agent tasks: ATK-1458-1") {
+			t.Fatalf("expected next_step to reference active agent task, got %q", ev.NextStep)
+		}
+		if strings.Contains(ev.NextStep, "draft sweep") {
+			t.Fatalf("next_step must not fall back to draft sweep while plan has active agent tasks, got %q", ev.NextStep)
+		}
+	})
+
+	t.Run("falls_back_to_fill_when_plan_has_no_actionable_work", func(t *testing.T) {
+		root := t.TempDir()
+		seedDraftPlaneAmbience(t, root)
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:       community.DefaultCAPGateVendor,
+			AgentID:      "host-seat-1",
+			DispatchMode: community.CAPDispatchModeAgentFeed,
+		})
+
+		planID := "PRI-1458-003"
+		mStorage := &mockCapStorage{
+			listed: map[string][]map[string]any{
+				objects.KindPriorityPlan: {
+					{
+						objects.FieldKeyID:     planID,
+						objects.FieldKeyKind:   objects.KindPriorityPlan,
+						objects.FieldKeyTitle:  "Empty Plan",
+						objects.FieldKeyStatus: objects.ObjectStatusInProgress,
+					},
+				},
+				objects.KindBacklogItem: {
+					{
+						objects.FieldKeyID:              "BLI-1458-DONE",
+						objects.FieldKeyStatus:          objects.ObjectStatusCompleted,
+						objects.FieldKeyPriorityPlanRef: planID,
+					},
+				},
+			},
+		}
+
+		h := NewCapHeartbeatHandler(mStorage, root, nil)
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			return primaryorch.WakeResult{Adapter: b.Adapter, DeliveredTo: "agent_feed"}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if !strings.Contains(ev.NextStep, "continue plan "+planID+" (fill:") {
+			t.Fatalf("expected fallback to fill hint when plan has no actionable work, got %q", ev.NextStep)
+		}
+	})
+}
