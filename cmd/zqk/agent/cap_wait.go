@@ -103,7 +103,12 @@ func runCAPWait(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	defer reconnect()
 
 	var flags clipkg.FlagBag
-	timeout := flags.DurationOrDefault(cmd, capFlagTimeout, defaultCAPWaitTimeout)
+	timeout := defaultCAPWaitTimeout
+	if cmd.Flags().Changed(capFlagTimeout) {
+		timeout = flags.Duration(cmd, capFlagTimeout)
+	} else {
+		timeout = flags.DurationOrDefault(cmd, capFlagTimeout, defaultCAPWaitTimeout)
+	}
 	pollInterval := flags.DurationOrDefault(cmd, capFlagPollInterval, defaultCAPWaitPollInterval)
 	sinceSeq := flags.Int(cmd, capFlagSinceSeq)
 	format, err := resolveCAPFormat(cmd, &flags)
