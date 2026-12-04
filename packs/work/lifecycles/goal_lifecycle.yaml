@@ -123,7 +123,7 @@ transitions:
   - from: proposed
     to: complete
     description: Auto-transition when linked requirement completes
-    manual: true
+    manual: false
     auto: true
     on_dependent_status:
       kind: requirement

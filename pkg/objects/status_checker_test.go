@@ -52,9 +52,23 @@ func TestStatusChecker_IsPreliminary(t *testing.T) {
 		t.Error("Expected backlog_item 'roadmap' not to be preliminary")
 	}
 
-	// Test fallback for unknown kinds (resolves to base_object_lifecycle.yaml)
-	if !checker.IsPreliminary("unknown_kind", "proposed") {
-		t.Error("Expected unknown_kind 'proposed' to be preliminary via base lifecycle fallback")
+	// Test fallback for unknown kinds (resolves to base_object_lifecycle.yaml:
+	// conceptual is preliminary:true; post-originated proposed is preliminary:false, #1450).
+	if !checker.IsPreliminary("unknown_kind", "conceptual") {
+		t.Error("Expected unknown_kind 'conceptual' to be preliminary via base lifecycle fallback")
+	}
+	if checker.IsPreliminary("unknown_kind", "proposed") {
+		t.Error("Expected unknown_kind post-originated 'proposed' not to be preliminary (#1450)")
+	}
+	// Post-originated statuses on vision/mission/goal must stay on CAS (never bounce back to draft plane, #1450).
+	if checker.IsPreliminary("goal", "proposed") {
+		t.Error("Expected goal 'proposed' not to be preliminary (#1450)")
+	}
+	if checker.IsPreliminary("vision", "draft") {
+		t.Error("Expected vision 'draft' not to be preliminary (#1450)")
+	}
+	if checker.IsPreliminary("mission", "draft") {
+		t.Error("Expected mission 'draft' not to be preliminary (#1450)")
 	}
 
 	// Born-complete origin (preliminary:false) must not park on the draft plane.

@@ -670,6 +670,17 @@ func (ll *LifecycleLoader) IsPreliminaryStatusForKind(kind, status string) (bool
 	if resolved.Preliminary {
 		return true, nil
 	}
+	// When the lifecycle explicitly designates a preliminary/draft status (e.g. conceptual
+	// with preliminary: true), trust resolved.Preliminary so post-originated statuses like
+	// draft (vision/mission) and proposed (goal/requirement) remain on CAS and never bounce
+	// back to the draft plane or rewrite created_at (#1450).
+	if lc, loadErr := ll.LoadLifecycle(kind); loadErr == nil && lc != nil {
+		for _, s := range lc.Statuses {
+			if s.Preliminary {
+				return false, nil
+			}
+		}
+	}
 	switch resolved.Value {
 	case "conceptual", "identified", "draft", "proposed":
 		return true, nil
