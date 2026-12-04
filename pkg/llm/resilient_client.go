@@ -33,6 +33,14 @@ func NewResilientClient(primary Client, secondary Client, timeout time.Duration)
 	}
 }
 
+// SetAllowMockFallback controls whether transport failures fall back to StaticMockClient.
+// Fail-closed execution paths must disable mock fallback so real transport errors surface.
+func (r *ResilientClient) SetAllowMockFallback(allow bool) {
+	if r != nil {
+		r.allowMockFallback = allow
+	}
+}
+
 // isNonRetryableLLMError is true for client payload faults (HTTP 400 /
 // invalid_request). Retrying the same messages cannot help, and falling
 // through to static_mock produces a no-tool-call "success" that parks the

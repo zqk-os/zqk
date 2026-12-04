@@ -322,6 +322,9 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		}
 	}
 	llmClient = llm.NewClient(ctx, llmCfg)
+	if rc, ok := llmClient.(*llm.ResilientClient); ok {
+		rc.SetAllowMockFallback(false)
+	}
 	tokenTracker := swarm.NewTokenTracker(llmCfg.ContextWindowSize, 0.9)
 
 	guardCfg := LoadLoopGuardConfig()
@@ -631,7 +634,10 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 			continue
 		}
 
-		if len(aggregatedValidationSteps) == 0 || allStepsCompleted {
+		// Only auto-complete from the verification layer when at least one declared validation
+		// step actually existed and reached a terminal verified/failed state. Tasks with zero
+		// validation steps have no verification evidence and must proceed to Phase 2 (LLM).
+		if len(aggregatedValidationSteps) > 0 && allStepsCompleted {
 			finalStatus := objects.ObjectStatusImplemented
 			if hasFailedSteps {
 				finalStatus = objects.ObjectStatusError
@@ -777,6 +783,12 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 		prompt = fittedPrompt
 
 		resp, err := llmClient.GenerateCompletion(ctx, prompt, systemPrompt)
+		if err == nil && llm.IsMockFallback(resp) {
+			err = errfmt.Errorf("LLM endpoint unavailable (mock fallback returned): %s", strings.TrimSpace(resp))
+		}
+		if err == nil && strings.TrimSpace(resp) == "" {
+			err = errfmt.Errorf("LLM returned empty completion response")
+		}
 		if err != nil {
 			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("LLM error: %v\n", err))); wErr != nil {
 				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
@@ -785,7 +797,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on LLM error", mErr).
 					String("task_id", taskID).Log()
 			}
-			return err
+			return errfmt.Newf("sync-loop LLM execution failed for task %s", taskID).Wrap(err)
 		}
 
 		// 3. Validate & Map to Mutation
@@ -803,7 +815,18 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on unmarshal error", mErr).
 					String("task_id", taskID).Log()
 			}
-			continue
+			return errfmt.Newf("sync-loop failed to parse LLM mutation for task %s", taskID).Wrap(uErr)
+		}
+		if mut.Action == "" {
+			emptyErr := errfmt.Errorf("LLM mutation missing required action field")
+			if wErr := cli.WriteOutput(cmd, []byte(fmt.Sprintf("Invalid mutation: %v\n", emptyErr))); wErr != nil {
+				logging.FluentEvent(logging.GetLogger()).Error("WriteOutput failed", wErr).Log()
+			}
+			if mErr := applyStateMutation(ctx, secCtx, sp, taskID, koi.Kind(currentTask), validator, auditStream, objects.ObjectStatusFailed); mErr != nil {
+				logging.FluentEvent(logging.GetLogger()).Error("Failed to apply failure state mutation on invalid mutation", mErr).
+					String("task_id", taskID).Log()
+			}
+			return errfmt.Newf("sync-loop received invalid LLM mutation for task %s", taskID).Wrap(emptyErr)
 		}
 
 		// 4. Validation & Idempotency Key

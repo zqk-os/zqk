@@ -183,6 +183,30 @@ func TestResilientClient_MockFallbackWhenNoSecondary(t *testing.T) {
 	}
 }
 
+func TestResilientClient_DisableMockFallbackFailsClosed(t *testing.T) {
+	t.Parallel()
+	primary := &MockLLMClient{
+		GenerateCompletionFunc: func(ctx context.Context, prompt string, system string) (string, error) {
+			return "", errors.New("dial tcp 127.0.0.1:9: connect: connection refused")
+		},
+	}
+	client := NewResilientClient(primary, nil, 20*time.Millisecond)
+	client.retryDelay = time.Millisecond
+	client.maxRetries = 2
+	client.SetAllowMockFallback(false)
+
+	out, err := client.GenerateCompletion(context.Background(), "hi", "")
+	if err == nil {
+		t.Fatalf("expected transport error when mock fallback is disabled, got nil (out=%q)", out)
+	}
+	if !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("expected root cause 'connection refused' in error, got %v", err)
+	}
+	if IsMockFallback(out) {
+		t.Fatalf("must not return mock fallback output when disabled, got %q", out)
+	}
+}
+
 // TestResilientClient_TimeoutFallback_Governance verifies BLI-LLM-TIMEOUT-FALLBACK-001
 // and CRIT-REQ-LLM-CONTEXT-GOVERNANCE-001: when the primary LLM call hangs and times
 // out, the resilient interceptor detects the timeout and delegates to the backup provider.
