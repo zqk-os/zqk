@@ -354,13 +354,13 @@ func (f *FileObjectStorage) ListImpl(ctx context.Context, secCtx *pkgctx.Securit
 done:
 
 	// Write-behind: merge pending create/update into list and exclude pending deletes (non-CAS path)
-	if f.writeBuf != nil {
-		deletes := f.writeBuf.PendingDeletesForKind(filter.Kind)
-		for _, id := range f.writeBuf.ListPendingIDs(filter.Kind) {
+	if writeBuf := f.loadWriteBuffer(); writeBuf != nil {
+		deletes := writeBuf.PendingDeletesForKind(filter.Kind)
+		for _, id := range writeBuf.ListPendingIDs(filter.Kind) {
 			if seenIDs[id] {
 				continue
 			}
-			op := f.writeBuf.GetPending(filter.Kind, id)
+			op := writeBuf.GetPending(filter.Kind, id)
 			if op == nil || len(op.Data) == 0 {
 				continue
 			}

@@ -20,7 +20,7 @@ import (
 )
 
 func (f *FileObjectStorage) appendDeleteToWAL(kind, id string) error {
-	if f.wal == nil {
+	if f.loadWAL() == nil {
 		return nil
 	}
 	return concurrency.RunInLockWithLogger(
@@ -28,7 +28,12 @@ func (f *FileObjectStorage) appendDeleteToWAL(kind, id string) error {
 		locknames.LockNameDeleteAppendWal,
 		logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			return AppendToWALAndBuffer(f.wal, f.writeBuf, "delete", kind, id, nil, true)
+			wal := f.loadWAL()
+			buf := f.loadWriteBuffer()
+			if wal == nil || buf == nil {
+				return nil
+			}
+			return AppendToWALAndBuffer(wal, buf, "delete", kind, id, nil, true)
 		},
 	)
 }
@@ -130,13 +135,15 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 		// which breaks subprocess-based tests and any automation that immediately re-reads state.
 		//
 		// Apply the persisted delete immediately for CLI-authorized deletes when write-behind is enabled.
-		if IsCLIOperation(ctx, secCtx) && f.writeBuf != nil && f.wal != nil {
+		if IsCLIOperation(ctx, secCtx) && f.loadWriteBuffer() != nil && f.loadWAL() != nil {
 			// Enqueue the delete BEFORE waiting, so the worker will definitively process it
 			// even if the worker is currently writing an update.
 			if err := f.appendDeleteToWAL(kind, id); err != nil {
 				return errfmt.Newf(ErrMsgEnqueueDeleteFail).Wrap(err)
 			}
-			f.writeBehindWorker.Notify()
+			if worker := f.loadWriteBehindWorker(); worker != nil {
+				worker.Notify()
+			}
 
 			// Apply the persisted delete immediately for durability
 			if err := f.applyDeleteFromBuffer(ctx, id, kind, secCtx); err != nil {
@@ -159,11 +166,13 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 		if audit.HasCLIMarker(ctx) {
 			skipWriteBehind = true
 		}
-		if !skipWriteBehind && f.writeBuf != nil && f.wal != nil {
+		if !skipWriteBehind && f.loadWriteBuffer() != nil && f.loadWAL() != nil {
 			if err := f.appendDeleteToWAL(kind, id); err != nil {
 				return errfmt.Newf(ErrMsgEnqueueDeleteFail).Wrap(err)
 			}
-			f.writeBehindWorker.Notify()
+			if worker := f.loadWriteBehindWorker(); worker != nil {
+				worker.Notify()
+			}
 			executeChangeNotification(ctx, OpDelete, kind, id, existing)
 
 			// Create audit event BEFORE deletion (so we have the object data)

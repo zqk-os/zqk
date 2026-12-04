@@ -42,7 +42,7 @@ func TestWALVisibilitySampling(t *testing.T) {
 		defer cancel()
 		_ = writer.Shutdown(shutdownCtx)
 	})
-	if writer.writeBuf == nil || writer.wal == nil || writer.writeBehindWorker == nil {
+	if writer.loadWriteBuffer() == nil || writer.loadWAL() == nil || writer.loadWriteBehindWorker() == nil {
 		t.Fatalf("write-behind not enabled (writeBuf/wal/worker nil)")
 	}
 

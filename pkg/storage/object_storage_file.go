@@ -175,9 +175,11 @@ type FileObjectStorage struct {
 	kindProcessorsMu sync.RWMutex
 
 	// Write-behind (Option B): WAL + buffer + background worker for fast create/delete.
-	writeBuf          *ObjectWriteBuffer
-	wal               *ObjectWAL
-	writeBehindWorker *ObjectWriteBehindWorker
+	// Stored via atomic.Pointer so concurrent readers/writers (e.g. GetWriteBufferObjectPending,
+	// HasWriteBufferContent, List) never race with shutdownInternal clearing these pointers.
+	writeBuf          atomic.Pointer[ObjectWriteBuffer]
+	wal               atomic.Pointer[ObjectWAL]
+	writeBehindWorker atomic.Pointer[ObjectWriteBehindWorker]
 	walMu             sync.Mutex // protects wal for append and compaction (close/compact/reopen)
 
 	// initCtx set during NewFileObjectStorage when InitContext is provided; used by saveHashRegistry
@@ -342,18 +344,16 @@ func (f *FileObjectStorage) shutdownInternal(ctx context.Context) error {
 		}
 	}
 
-	if f.writeBehindWorker != nil {
-		f.writeBehindWorker.Stop()
-		f.writeBehindWorker = nil
+	if worker := f.writeBehindWorker.Swap(nil); worker != nil {
+		worker.Stop()
 		releaseWriteBehindOwner(f.projectRoot, f)
 	}
-	if f.wal != nil {
-		if err := ReleaseObjectWAL(f.projectRoot, f.wal); err != nil {
+	if wal := f.wal.Swap(nil); wal != nil {
+		if err := ReleaseObjectWAL(f.projectRoot, wal); err != nil {
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 		}
-		f.wal = nil
 	}
-	f.writeBuf = nil
+	f.storeWriteBuffer(nil)
 
 	// Drain test CAS queue
 	var shutdownErr error
@@ -397,19 +397,53 @@ func (f *FileObjectStorage) shutdownInternal(ctx context.Context) error {
 	return shutdownErr
 }
 
+func (f *FileObjectStorage) loadWriteBuffer() *ObjectWriteBuffer {
+	if f == nil {
+		return nil
+	}
+	return f.writeBuf.Load()
+}
+
+func (f *FileObjectStorage) storeWriteBuffer(buf *ObjectWriteBuffer) {
+	f.writeBuf.Store(buf)
+}
+
+func (f *FileObjectStorage) loadWAL() *ObjectWAL {
+	if f == nil {
+		return nil
+	}
+	return f.wal.Load()
+}
+
+func (f *FileObjectStorage) storeWAL(w *ObjectWAL) {
+	f.wal.Store(w)
+}
+
+func (f *FileObjectStorage) loadWriteBehindWorker() *ObjectWriteBehindWorker {
+	if f == nil {
+		return nil
+	}
+	return f.writeBehindWorker.Load()
+}
+
+func (f *FileObjectStorage) storeWriteBehindWorker(w *ObjectWriteBehindWorker) {
+	f.writeBehindWorker.Store(w)
+}
+
 // TryCompactWAL runs CompactInPlace on the shared ObjectWAL (close → CompactWAL rename → reopen
 // under ObjectWAL.mu). Do not replace the *ObjectWAL pointer — holders must not retain a
 // deleted-inode FD. Call only when the write-behind buffer is empty. Holding walMu blocks appends
 // on this storage; ObjectWAL.mu serializes against other storages sharing the WAL.
 func (f *FileObjectStorage) TryCompactWAL() error {
 	return concurrency.RunInLockWithLogger(&f.walMu, locknames.LockNameWalCompact, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		if f.wal == nil {
+		wal := f.loadWAL()
+		if wal == nil {
 			return nil
 		}
-		if f.writeBuf != nil && f.writeBuf.Len() > 0 {
+		if buf := f.loadWriteBuffer(); buf != nil && buf.Len() > 0 {
 			return nil // Caller should only invoke when buffer is empty
 		}
-		return f.wal.CompactInPlace(f.projectRoot)
+		return wal.CompactInPlace(f.projectRoot)
 	})
 }
 

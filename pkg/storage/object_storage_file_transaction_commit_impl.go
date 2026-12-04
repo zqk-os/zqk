@@ -19,7 +19,8 @@ import (
 )
 
 func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Context, secCtx *pkgctx.SecurityContext, f *FileObjectStorage, allDeletes bool) (done bool, err error) {
-	if f.wal == nil || f.writeBuf == nil || len(tx.ops) == 0 || allDeletes {
+	writeBuf := f.loadWriteBuffer()
+	if f.loadWAL() == nil || writeBuf == nil || len(tx.ops) == 0 || allDeletes {
 		return false, nil
 	}
 
@@ -30,11 +31,16 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 
 	var appendErr error
 	_ = concurrency.RunInLockOrLog(&f.walMu, locknames.LockNameCommitBatchWal, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		if err := f.wal.AppendBatch(recs); err != nil {
+		activeWAL := f.loadWAL()
+		if activeWAL == nil {
+			appendErr = errfmt.Errorf("WAL closed during commit")
+			return nil
+		}
+		if err := activeWAL.AppendBatch(recs); err != nil {
 			appendErr = err
 			return nil
 		}
-		appendErr = f.wal.Sync()
+		appendErr = activeWAL.Sync()
 		return nil
 	})
 	if appendErr != nil {
@@ -52,13 +58,15 @@ func (tx *FileObjectTransaction) commitStageWriteBehindBatchWAL(ctx context.Cont
 				break
 			}
 		}
-		f.writeBuf.Enqueue(rec.Op, rec.Kind, rec.ID, rec.Seq, data)
+		writeBuf.Enqueue(rec.Op, rec.Kind, rec.ID, rec.Seq, data)
 	}
 	if appendErr != nil {
 		return false, nil
 	}
 
-	f.writeBehindWorker.Notify()
+	if worker := f.loadWriteBehindWorker(); worker != nil {
+		worker.Notify()
+	}
 	for _, op := range tx.ops {
 		RecordObjectStateChange(ctx, op.opType, op.id)
 		obj := op.obj

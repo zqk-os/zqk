@@ -10,7 +10,7 @@ func (f *FileObjectStorage) ownsWriteBehind() bool {
 	if f == nil {
 		return false
 	}
-	return f.writeBehindWorker != nil || f.writeBuf != nil || f.wal != nil
+	return f.loadWriteBehindWorker() != nil || f.loadWriteBuffer() != nil || f.loadWAL() != nil
 }
 
 // rejectWriteBehindOnPrivilegedWriterRole is the constructor fail-closed:

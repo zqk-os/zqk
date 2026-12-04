@@ -38,7 +38,7 @@ func TestObjectWriteBehindWorker_SecurityContext(t *testing.T) {
 		t.Fatalf("NewFileObjectStorage: %v", err)
 	}
 
-	if st.writeBuf == nil || st.wal == nil || st.writeBehindWorker == nil {
+	if st.loadWriteBuffer() == nil || st.loadWAL() == nil || st.loadWriteBehindWorker() == nil {
 		t.Fatal("write-behind not enabled (writeBuf/wal/worker nil)")
 	}
 	t.Cleanup(func() { _ = st.Shutdown(context.Background()) })
