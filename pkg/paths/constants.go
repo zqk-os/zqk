@@ -141,6 +141,8 @@ const (
 	IdentityStatusFile = "identity_status.json"
 	// ObserverTipsFile is the AST observer coach cache under StateDir.
 	ObserverTipsFile = "observer_tips.json"
+	// LLMUsageLedgerFile is the append-only JSONL ledger of LLM execution token and cost records under StateDir.
+	LLMUsageLedgerFile = "llm_usage.jsonl"
 	// AgentChatChannelConfigFile is lite-file policy for the agent chat channel pilot (steward rules, enable/disable).
 	// See pkg/datacell, DATA_CELL_RUNTIME_ORGANISM.md.
 	AgentChatChannelConfigFile = "agent_chat_channel.json"

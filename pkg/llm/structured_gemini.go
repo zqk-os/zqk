@@ -186,6 +186,11 @@ func (c *GeminiClient) GenerateStructuredCompletionWithOptions(ctx context.Conte
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
+		UsageMetadata struct {
+			PromptTokenCount     int `json:"promptTokenCount"`
+			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			TotalTokenCount      int `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -196,7 +201,17 @@ func (c *GeminiClient) GenerateStructuredCompletionWithOptions(ctx context.Conte
 		return StructuredCompletionResponse{}, errfmt.Errorf("no response candidates returned")
 	}
 
-	var response StructuredCompletionResponse
+	usage := TokenUsage{
+		PromptTokens:     result.UsageMetadata.PromptTokenCount,
+		CompletionTokens: result.UsageMetadata.CandidatesTokenCount,
+		TotalTokens:      result.UsageMetadata.TotalTokenCount,
+	}
+	if usage.TotalTokens == 0 && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	response := StructuredCompletionResponse{
+		Usage: usage,
+	}
 	parts := result.Candidates[0].Content.Parts
 
 	for _, p := range parts {

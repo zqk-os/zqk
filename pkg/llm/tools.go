@@ -23,8 +23,16 @@ type Message struct {
 	Name       string     `json:"name,omitempty"`         // Used for tool responses
 }
 
+// TokenUsage reports token consumption for an LLM completion call.
+type TokenUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
 // StructuredCompletionResponse is the result of a structured completion call.
 type StructuredCompletionResponse struct {
 	Content   string     `json:"content"`
 	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	Usage     TokenUsage `json:"usage,omitempty"`
 }

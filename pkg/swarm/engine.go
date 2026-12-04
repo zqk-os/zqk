@@ -49,6 +49,7 @@ type Engine struct {
 	maxCompletionRepairs       int
 	toolAllowlist              []string
 	extraSystem                string
+	lastRunUsage               llm.TokenUsage
 	OnStep                     func(ctx context.Context, stepLog string) error
 }
 
@@ -215,8 +216,18 @@ func toolNameAllowed(name string, allow []string) bool {
 	return false
 }
 
+// LastRunUsage returns the cumulative token usage observed across all LLM steps
+// in the most recent Run call.
+func (e *Engine) LastRunUsage() llm.TokenUsage {
+	if e == nil {
+		return llm.TokenUsage{}
+	}
+	return e.lastRunUsage
+}
+
 // Run executes the cognitive loop until the LLM produces a final string result without tool calls.
 func (e *Engine) Run(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	e.lastRunUsage = llm.TokenUsage{}
 	logger := logging.GetLogger()
 	logging.FluentEvent(logger).Info("Swarm engine run loop started").
 		WithFields(e.fields(ctx,
@@ -375,7 +386,19 @@ func (e *Engine) Run(ctx context.Context, systemPrompt, userPrompt string) (stri
 		})
 		if err != nil {
 			logging.FluentEvent(logger).Error("LLM generation failed", err).WithFields(e.fields(ctx, logging.Int("step", i))...).Log()
-			return "", errfmt.Newf("generation failed").Wrap(err)
+			return "", errfmt.Newf("LLM generation failed").Wrap(err)
+		}
+		if llm.IsMockFallback(resp.Content) && len(resp.ToolCalls) == 0 {
+			mockErr := errfmt.Errorf("LLM generation failed (endpoint unreachable / mock fallback returned): %s", strings.TrimSpace(resp.Content))
+			logging.FluentEvent(logger).Error("LLM endpoint unreachable (mock fallback returned)", mockErr).WithFields(e.fields(ctx, logging.Int("step", i))...).Log()
+			return "", mockErr
+		}
+		e.lastRunUsage.PromptTokens += resp.Usage.PromptTokens
+		e.lastRunUsage.CompletionTokens += resp.Usage.CompletionTokens
+		if resp.Usage.TotalTokens > 0 {
+			e.lastRunUsage.TotalTokens += resp.Usage.TotalTokens
+		} else {
+			e.lastRunUsage.TotalTokens += resp.Usage.PromptTokens + resp.Usage.CompletionTokens
 		}
 		process.TouchMeaningfulActivity()
 

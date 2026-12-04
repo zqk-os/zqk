@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -99,6 +100,79 @@ func writeExecuteTimeoutStderr(cmd *cobra.Command, err error) {
 	}
 	if cmd.SilenceErrors {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Error: %v\n", err)
+	}
+}
+
+// newExecuteMCPExecutor constructs the MCP tool executor for agent execute.
+// Tests may override this seam to supply an in-process executor.
+var newExecuteMCPExecutor = func(ctx context.Context, mcpPath, workDir string) (swarm.Executor, error) {
+	return swarm.NewMCPExecutorAt(ctx, mcpPath, workDir)
+}
+
+func transitionExecuteAgentTask(ctx context.Context, proc *cli.Processor, taskID, newStatus string) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" || proc == nil || proc.Storage() == nil {
+		return
+	}
+	writeCtx := context.WithoutCancel(ctx)
+	secCtx := procSecurity(proc)
+	task, err := proc.Storage().Read(writeCtx, secCtx, taskID)
+	if err != nil {
+		logging.FluentEvent(proc.Logger()).Warn("Failed to read task for execute status transition").
+			String("task_id", taskID).
+			String(objects.FieldKeyStatus, newStatus).
+			WithError(err).
+			Log()
+		return
+	}
+	kind, _ := task[objects.FieldKeyKind].(string)
+	if kind != objects.KindAgentTask {
+		return
+	}
+	updates := map[string]any{
+		objects.FieldKeyStatus: newStatus,
+	}
+	if task[objects.FieldKeyAssigneePersonaRef] == nil || task[objects.FieldKeyAssigneePersonaRef] == "" {
+		updates[objects.FieldKeyAssigneePersonaRef] = objects.ConstPersonaOrchestratorAlpha
+	}
+	updateCtx := pkgctx.WithLifecycleBreakGlass(writeCtx, fmt.Sprintf("agent execute transition to %s", newStatus))
+	if err := proc.Storage().Update(updateCtx, secCtx, taskID, updates); err != nil {
+		logging.FluentEvent(proc.Logger()).Warn("Failed to transition agent_task status").
+			String("task_id", taskID).
+			String(objects.FieldKeyStatus, newStatus).
+			WithError(err).
+			Log()
+	}
+}
+
+func recordExecuteUsage(proc *cli.Processor, cfg *llm.Config, eID, sessionID, taskID string, usage llm.TokenUsage, status string, runErr error) {
+	if proc == nil || strings.TrimSpace(proc.ProjectRoot()) == "" {
+		return
+	}
+	rec := swarm.UsageRecord{
+		Timestamp:        time.Now().UTC().Format(time.RFC3339),
+		ExecutionID:      eID,
+		SessionID:        sessionID,
+		TaskID:           taskID,
+		PromptTokens:     usage.PromptTokens,
+		CompletionTokens: usage.CompletionTokens,
+		TotalTokens:      usage.TotalTokens,
+		CostUSD:          0,
+		Status:           status,
+	}
+	if cfg != nil {
+		rec.Provider = cfg.Provider
+		rec.Model = cfg.ChatModel
+		rec.BaseURL = cfg.BaseURL
+	}
+	if runErr != nil {
+		rec.Error = runErr.Error()
+	}
+	if err := swarm.AppendUsageRecord(proc.ProjectRoot(), rec); err != nil {
+		logging.FluentEvent(proc.Logger()).Warn("Failed to persist agent execute usage record").
+			String("task_id", taskID).
+			WithError(err).
+			Log()
 	}
 }
 
@@ -239,6 +313,9 @@ func NewExecuteCmd() *cobra.Command {
 		// Initialize LLM Client
 		config := resolveExecuteLLMConfig(ctx, cmd)
 		client := llm.NewClient(ctx, config)
+		if rc, ok := client.(*llm.ResilientClient); ok {
+			rc.SetAllowMockFallback(false)
+		}
 		execCtx := ctx
 		if cmd.Flags().Changed(cli.FlagTimeout) {
 			if flagTimeout, flagErr := cmd.Flags().GetDuration(cli.FlagTimeout); flagErr == nil && flagTimeout > 0 {
@@ -263,12 +340,17 @@ func NewExecuteCmd() *cobra.Command {
 			}
 		}
 
-		executor, err := swarm.NewMCPExecutorAt(execCtx, mcpPath, workDir)
+		eID := fmt.Sprintf("exec-%d", time.Now().Unix())
+		sessionID := zqksession.GetIDFromContext(execCtx)
+
+		executor, err := newExecuteMCPExecutor(execCtx, mcpPath, workDir)
 		if err != nil {
 			logging.FluentEvent(proc.Logger()).Warn("MCP executor initialization failed").
 				Path(mcpPath).
 				WithError(err).
 				Log()
+			transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusError)
+			recordExecuteUsage(proc, config, eID, sessionID, taskID, llm.TokenUsage{}, objects.ObjectStatusFailed, err)
 			if isExecuteTimeoutError(execCtx, err) {
 				timeoutErr := errfmt.Newf("agent execute timed out while initializing MCP executor after %s", config.Timeout).Wrap(err)
 				writeExecuteTimeoutStderr(cmd, timeoutErr)
@@ -278,9 +360,11 @@ func NewExecuteCmd() *cobra.Command {
 			return errfmt.Newf("failed to initialize MCP executor").Wrap(err)
 		}
 		defer executor.Close()
-		eID := fmt.Sprintf("exec-%d", time.Now().Unix())
+
+		transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusInProgress)
+
 		engine := swarm.NewEngine(client, executor, swarm.PreserveToolSchemas, eID).
-			WithRunIdentity(zqksession.GetIDFromContext(execCtx), taskID).
+			WithRunIdentity(sessionID, taskID).
 			RequireSuccessfulToolCalls(1).
 			RequireAnySuccessfulTools(executeRequiredMutationTools()...)
 
@@ -298,6 +382,8 @@ func NewExecuteCmd() *cobra.Command {
 				SessionID(eID).
 				WithError(err).
 				Log()
+			transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusError)
+			recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), objects.ObjectStatusFailed, err)
 			if isExecuteTimeoutError(execCtx, err) {
 				timeoutErr := errfmt.Newf("agent execute timed out after %s (execution_id=%s)", config.Timeout, eID).Wrap(err)
 				writeExecuteTimeoutStderr(cmd, timeoutErr)
@@ -306,6 +392,9 @@ func NewExecuteCmd() *cobra.Command {
 			_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf("⚠️  Swarm engine execution failed (execution_id=%s): %v\n", eID, err)))
 			return errfmt.Newf("swarm engine execution failed").Wrap(err)
 		}
+
+		recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), "success", nil)
+		transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusPendingVerification)
 
 		logDir := filepath.Join(proc.ProjectRoot(), paths.ProjectDataDir, paths.LogsDir, "agent-execute")
 		_ = fileutil.EnsureDir(logDir)

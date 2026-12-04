@@ -106,6 +106,11 @@ func ObserverTipsPath(projectRoot string) string {
 	return filepath.Join(StateDirPath(projectRoot), ObserverTipsFile)
 }
 
+// LLMUsageLedgerPath returns the append-only JSONL ledger path for LLM usage records under state/.
+func LLMUsageLedgerPath(projectRoot string) string {
+	return filepath.Join(StateDirPath(projectRoot), LLMUsageLedgerFile)
+}
+
 // AmbientTelemetryLatestPath returns the absolute path to the latest ambient telemetry snapshot.
 func AmbientTelemetryLatestPath(projectRoot string) string {
 	return filepath.Join(projectRoot, AmbientTelemetryLatestRelFile)
