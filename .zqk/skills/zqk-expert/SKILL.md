@@ -6,10 +6,10 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 53d963ff3c8a861178125d60a75a428378c0b59951d265cc8877b1c65b5674d9
-seal_version: 1.0.0
+seal_hash: d620b65bf772d7f4f152e25084537fdc8b055af2ce3bb58dd1e0abe414b7fb7f
+seal_version: 1.1.0
 seal_issuer: system:cli
-seal_date: 2026-09-29T00:42:51-07:00
+seal_date: 2026-12-04T10:53:00-08:00
 ---
 
 # ZQK Expert
