@@ -1,17 +1,22 @@
 $schema: "../schemas/command_spec.schema.json"
 
 name: "branch <plan-id>"
-short: "Provision or check out integration/<plan-id> from the fetched base tip"
+short: "Provision integration/<plan-id> ref (or worktree) from the fetched base tip"
 description: |
-  Verifies that the base ref (default: origin/main) is fetched and creates
-  (or checks out if already present) the canonical integration/<plan-id> branch
-  from the base tip.
+  Verifies that the base ref (auto-detected trunk when --base is omitted) is
+  fetched and creates the canonical integration/<plan-id> branch ref without
+  checking out the primary working tree.
+
+  Use --worktree <path> to create an isolated git worktree on the plan branch,
+  or --checkout to explicitly switch the primary working tree (guarded when
+  project daemons are running or tracked .zqk/ files differ unless --force is
+  supplied).
 
 flags:
   - name: "base"
     type: "string"
-    default: "origin/main"
-    description: "Base git ref to branch from (fetched if remote ref)"
+    default: ""
+    description: "Base git ref to branch from (auto-detects trunk when omitted; fetched if remote ref)"
   - name: "dry-run"
     type: "bool"
     default: false
@@ -20,6 +25,18 @@ flags:
     type: "bool"
     default: false
     description: "Skip git fetch before resolving --base"
+  - name: "checkout"
+    type: "bool"
+    default: false
+    description: "Check out integration/<plan-id> in the primary working tree (guarded against active daemons and .zqk/ changes)"
+  - name: "worktree"
+    type: "string"
+    default: ""
+    description: "Create a git worktree at <path> on integration/<plan-id> without altering the primary working tree"
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Override the --checkout safety guard when daemons are running or tracked .zqk/ files differ"
 
 args:
   type: "exact"
@@ -27,10 +44,14 @@ args:
 
 help:
   examples:
-    - comment: "Preview creating an integration branch for a priority plan"
+    - comment: "Preview creating an integration branch ref for a priority plan"
       command: "%s plan branch PRI-001 --dry-run"
-    - comment: "Fetch origin/main and create integration/PRI-001"
+    - comment: "Fetch trunk and create integration/PRI-001 ref without changing the working tree"
       command: "%s plan branch PRI-001"
+    - comment: "Create integration/PRI-001 in an isolated git worktree"
+      command: "%s plan branch PRI-001 --worktree ../wt-pri-001"
+    - comment: "Explicitly check out integration/PRI-001 in the primary working tree"
+      command: "%s plan branch PRI-001 --checkout"
   exclude_flags:
     - "columns"
 
