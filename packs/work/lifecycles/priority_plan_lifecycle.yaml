@@ -390,6 +390,27 @@ transitions:
     auto: false
     postconditions:
       - role is execution_locked
+  - from: archived
+    to: complete
+    description: Restore archived priority plan to complete for recovery
+    manual: true
+    auto: false
+    side_effects:
+      - clear: active_order
+    postconditions:
+      - role is terminal
+      - active_order is unset
+  - from: archived
+    to: grooming
+    description: Restore archived priority plan into grooming for recovery
+    manual: true
+    auto: false
+    side_effects:
+      - clear: active_order
+    postconditions:
+      - role is grooming
+      - new backlog_item membership is allowed
+      - active_order is unset
 percent_complete:
   method: item_based
   default_by_status:

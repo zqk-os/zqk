@@ -195,6 +195,10 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 			diag.GraphNeighbors = append(diag.GraphNeighbors, swp.value)
 		}
 	}
+	toStatus, _ := cmd.Flags().GetString("to")
+	toStatus = strings.TrimSpace(strings.ToLower(toStatus))
+	explicitArchiveTarget := toStatus == objects.ObjectStatusArchived
+
 	var probeOrder []string
 	if len(neighborSet) > 0 {
 		diag.UsedTransitionGraph = true
@@ -202,14 +206,16 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 			if _, ok := neighborSet[swp.value]; !ok {
 				continue
 			}
-			archiveHop := promoteAllowsArchiveHop(currentStatus, swp.value)
+			// Bare `zqk object promote` (without explicit `--to archived`) MUST NEVER auto-hop
+			// into `archived`. Only allow complete→archived when caller explicitly passes `--to archived`.
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, swp.value)
 			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(lifecycle, swp.value)) && !archiveHop {
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, swp.value)
 				continue
 			}
 			// Promote is forward-only: skip lateral/recovery edges (e.g. * → draft)
 			// whose percent_complete is not greater than the current status.
-			// complete→archived is equal-percent by design; allow that hop explicitly.
+			// complete→archived is equal-percent by design; allow that hop only with explicit `--to archived`.
 			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) && !archiveHop {
 				diag.SkippedByPercent = append(diag.SkippedByPercent, fmt.Sprintf(
 					"%s (percent_complete %.0f <= current %.0f)", swp.value, swp.percent, currentPercent))
@@ -221,19 +227,17 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		// No declared edges: fall back to forward percent order (legacy).
 		for i := currentIdx + 1; i < len(statuses); i++ {
 			cand := statuses[i]
-			if isNonProgressLifecycleProbeCandidate(cand, lifecycleStatusByValue(lifecycle, cand)) &&
-				!promoteAllowsArchiveHop(currentStatus, cand) {
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, cand)
+			if isNonProgressLifecycleProbeCandidate(cand, lifecycleStatusByValue(lifecycle, cand)) && !archiveHop {
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, cand)
 				continue
 			}
 			probeOrder = append(probeOrder, cand)
 		}
 	}
-	// Do not skip planned→in_progress (or any execution hop) to complete just
-	// because the nearer hop failed validation (e.g. PRI still grooming).
+	// Do not skip planned→in_progress (or proposed→active) to complete just
+	// because the nearer hop failed validation.
 	probeOrder = promoteForwardProbeOrder(currentStatus, probeOrder)
-	toStatus, _ := cmd.Flags().GetString("to")
-	toStatus = strings.TrimSpace(strings.ToLower(toStatus))
 	if toStatus != "" {
 		targetPercent := objects.LifecycleProgressPercent(toStatus, lifecycle.PercentComplete)
 		var filtered []string
@@ -254,8 +258,8 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		if candidate == currentStatus {
 			continue
 		}
-		if isNonProgressLifecycleProbeCandidate(candidate, lifecycleStatusByValue(lifecycle, candidate)) &&
-			!promoteAllowsArchiveHop(currentStatus, candidate) {
+		archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, candidate)
+		if isNonProgressLifecycleProbeCandidate(candidate, lifecycleStatusByValue(lifecycle, candidate)) && !archiveHop {
 			diag.SkippedNonProgress = append(diag.SkippedNonProgress, candidate)
 			continue
 		}
@@ -364,8 +368,19 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		for _, m := range hop.Members {
 			flushTracker.add(m.Kind)
 		}
-		fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (membrane %d members)\n",
-			color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus), len(hop.AppliedMembers()))
+		applied := hop.AppliedMembers()
+		cascaded := len(applied) - 1
+		if cascaded < 0 {
+			cascaded = 0
+		}
+		if cascaded > 0 {
+			fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (cascade archived %d descendant(s), %d total: %s)\n",
+				color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus),
+				cascaded, len(applied), hop.FormatBlastRadiusSummary())
+		} else {
+			fmt.Fprintf(promoteProgressWriter(cmd), "✓ Promoted %s from '%s' to '%s' (membrane %d members)\n",
+				color.CyanString(id), color.YellowString(currentStatus), color.GreenString(finalStatus), len(applied))
+		}
 		if hook, ok := promoteCueHooks[kind]; ok {
 			if cue := hook(ctx, proc.Storage(), secCtx, id, current, finalStatus); cue != "" {
 				fmt.Fprintln(promoteProgressWriter(cmd), cue)
@@ -487,7 +502,7 @@ func formatStuckPromote(id string, diag promoteStuckDiag, rejectedOrder []string
 		}
 	}
 	if (diag.CurrentPercent >= 100 || isSuccessLifecycleTerminal(diag.CurrentStatus)) && hasArchiveNeighbor {
-		fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n  Note: '%s' is terminal completion. To archive, use: zqk object promote %s (targets archived; children ride the prune shockwave)", diag.CurrentStatus, id)))
+		fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n  Note: '%s' is terminal completion. Bare 'zqk object promote' never auto-archives. To archive explicitly, run: zqk object promote %s --to archived (children ride the prune shockwave)", diag.CurrentStatus, id)))
 	}
 
 	if len(rejectedOrder) == 0 {
@@ -586,12 +601,26 @@ func promoteForwardProbeOrder(currentStatus string, probeOrder []string) []strin
 	if probeHasExecutionHop(work) {
 		return work
 	}
+	// From proposed (e.g. goal/requirement), never silently fall through to complete
+	// when active is a nearer candidate; report active validation failures instead.
+	if strings.EqualFold(strings.TrimSpace(currentStatus), objects.ObjectStatusProposed) && probeHasActiveHop(work) {
+		return work
+	}
 	return append(work, terminals...)
 }
 
 func probeHasExecutionHop(candidates []string) bool {
 	for _, candidate := range candidates {
 		if strings.EqualFold(strings.TrimSpace(candidate), objects.ObjectStatusInProgress) {
+			return true
+		}
+	}
+	return false
+}
+
+func probeHasActiveHop(candidates []string) bool {
+	for _, candidate := range candidates {
+		if strings.EqualFold(strings.TrimSpace(candidate), objects.ObjectStatusActive) {
 			return true
 		}
 	}

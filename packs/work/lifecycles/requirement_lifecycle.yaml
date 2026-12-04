@@ -162,6 +162,28 @@ transitions:
       - role is terminal
     catalyst: Standard progression
     class_vs_specialty: class-agnostic
+  - from: archived
+    to: complete
+    description: Restore archived requirement to complete for recovery
+    manual: true
+    auto: false
+    postconditions:
+      - role is terminal
+    catalyst: Manual recovery
+    class_vs_specialty: class-agnostic
+    shockwave:
+      mode: propagate
+  - from: archived
+    to: active
+    description: Restore archived requirement into active commitment set for recovery
+    manual: true
+    auto: false
+    postconditions:
+      - role is shovel_ready
+    catalyst: Manual recovery
+    class_vs_specialty: class-agnostic
+    shockwave:
+      mode: propagate
 percent_complete:
   method: test_case_based OR milestone_based
   default_by_status:

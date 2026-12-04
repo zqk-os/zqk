@@ -42,6 +42,11 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 		// CAS rename only; refuse demotion.
 		membranePark := caspkg.ParkCriteriaWithoutCategory(kind, existing) || caspkg.ParkObjectWithoutDescription(kind, existing)
 		stayOnDraftPlane := shouldUseObjectDraftPlane(kind, effectiveStatus)
+		if !onDraftPlane && effectiveStatus != objects.ObjectStatusConceptual && effectiveStatus != objects.ObjectStatusIdentified {
+			// A CAS-resident object transitioning to a post-originated status (e.g. draft, proposed)
+			// must remain on CAS so its CAS blob and immutable created_at are never stripped (#1450).
+			stayOnDraftPlane = false
+		}
 		if onDraftPlane && membranePark {
 			stayOnDraftPlane = true
 		}
@@ -70,11 +75,11 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 				}
 			} else {
 				// Leaving preliminary: materialize into CAS then drop draft file (fail closed).
-				// Stamp origination metadata (created_at, created_by) as object crosses membrane into CAS.
-				if _, ok := existing[objects.FieldKeyCreatedAt]; !ok || existing[objects.FieldKeyCreatedAt] == "" {
+				// Stamp origination metadata (created_at, created_by) only when absent; never overwrite existing created_at.
+				if !hasNonEmptyMetadataValue(existing, objects.FieldKeyCreatedAt) {
 					existing[objects.FieldKeyCreatedAt] = zqktime.NowRFC3339UTC()
 				}
-				if _, ok := existing[objects.FieldKeyCreatedBy]; !ok || existing[objects.FieldKeyCreatedBy] == "" {
+				if !hasNonEmptyMetadataValue(existing, objects.FieldKeyCreatedBy) {
 					existing[objects.FieldKeyCreatedBy] = pkgctx.ActorIDForAttribution(secCtx.AccountID)
 				}
 				f.ensureObjectMetadata(ctx, existing, secCtx, false)

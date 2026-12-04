@@ -187,6 +187,28 @@ transitions:
       - role is terminal
     catalyst: Standard progression
     class_vs_specialty: class-agnostic
+  - from: archived
+    to: complete
+    description: Restore archived criterion to complete for recovery
+    manual: true
+    auto: false
+    postconditions:
+      - role is terminal
+    catalyst: Manual recovery
+    class_vs_specialty: class-agnostic
+    shockwave:
+      mode: propagate
+  - from: archived
+    to: awaiting_verification
+    description: Reopen archived criterion into awaiting_verification for recovery
+    manual: true
+    auto: false
+    postconditions:
+      - role is shovel_ready
+    catalyst: Manual recovery
+    class_vs_specialty: class-agnostic
+    shockwave:
+      mode: propagate
 percent_complete:
   method: status_based
   default_by_status:

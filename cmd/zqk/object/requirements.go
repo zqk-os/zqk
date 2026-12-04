@@ -204,11 +204,11 @@ func buildForwardProbeOrder(target *loadedLifecycleTarget) []string {
 			if _, ok := neighborSet[swp.value]; !ok {
 				continue
 			}
-			archiveHop := promoteAllowsArchiveHop(target.currentStatus, swp.value)
-			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
+			// Bare promote never auto-archives (requires explicit --to archived).
+			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) {
 				continue
 			}
-			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) && !archiveHop {
+			if swp.percent <= currentPercent && !isSuccessLifecycleTerminal(swp.value) {
 				continue
 			}
 			probeOrder = append(probeOrder, swp.value)
@@ -216,8 +216,7 @@ func buildForwardProbeOrder(target *loadedLifecycleTarget) []string {
 	} else {
 		for i := target.currentIdx + 1; i < len(target.statuses); i++ {
 			cand := target.statuses[i]
-			if isNonProgressLifecycleProbeCandidate(cand, lifecycleStatusByValue(target.lifecycle, cand)) &&
-				!promoteAllowsArchiveHop(target.currentStatus, cand) {
+			if isNonProgressLifecycleProbeCandidate(cand, lifecycleStatusByValue(target.lifecycle, cand)) {
 				continue
 			}
 			probeOrder = append(probeOrder, cand)

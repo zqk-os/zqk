@@ -87,9 +87,12 @@ func Apply(ctx context.Context, projectRoot, pointID string, provider storage.Ob
 		return errfmt.Errorf("rollback point not found: %s", pointID)
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
+	// Rollback is a recovery path: bypass forward lifecycle transition edges so
+	// archived or terminal objects can be restored to their historical snapshot status.
+	applyCtx := pkgctx.WithAllowCoreObjectDelete(pkgctx.WithLifecycleBreakGlass(ctx, "rollback apply restore snapshot"))
 	logger := logging.NewEventLogger(ctx)
 	for _, obj := range p.ObjectStates {
-		if err := provider.Update(ctx, secCtx, obj.ID, obj.State); err != nil {
+		if err := provider.Update(applyCtx, secCtx, obj.ID, obj.State); err != nil {
 			logger.LogDebug("rollback apply: update failed",
 				logging.KindField(obj.Kind),
 				logging.IDField(obj.ID),
@@ -118,6 +121,9 @@ func ApplyReconstruct(
 		logger = logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
+	// Rollback reconstruct is a recovery path: bypass forward lifecycle transition edges
+	// so archived/terminal objects can be restored to their reconstructed historical status.
+	applyCtx := pkgctx.WithAllowCoreObjectDelete(pkgctx.WithLifecycleBreakGlass(ctx, "rollback reconstruct restore historical snapshot"))
 	for _, ref := range refs {
 		if ref.Kind == emptyValue || ref.ID == emptyValue {
 			continue
@@ -133,7 +139,7 @@ func ApplyReconstruct(
 		if err != nil {
 			return errfmt.Errorf("rollback reconstruct %s/%s: %w", ref.Kind, ref.ID, err)
 		}
-		if err := provider.Update(ctx, secCtx, ref.ID, reconstructed); err != nil {
+		if err := provider.Update(applyCtx, secCtx, ref.ID, reconstructed); err != nil {
 			return errfmt.Errorf("rollback reconstruct apply %s/%s: %w", ref.Kind, ref.ID, err)
 		}
 	}

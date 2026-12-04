@@ -680,6 +680,20 @@ func ApplyStageMembraneHop(
 			}
 		}
 	}
+	applied := plan.AppliedMembers()
+	if len(applied) > 1 || plan.To == objects.ObjectStatusArchived {
+		cascaded := len(applied) - 1
+		if cascaded < 0 {
+			cascaded = 0
+		}
+		logging.FluentEvent(logger).Info("stage membrane hop applied").
+			Int("applied_members", len(applied)).
+			Int("cascaded_descendants", cascaded).
+			String("to_status", plan.To).
+			String("shockwave_mode", plan.Policy.Mode).
+			String("blast_radius", plan.FormatBlastRadiusSummary()).
+			Log()
+	}
 	if len(plan.LineageParents) == 0 {
 		return nil
 	}
@@ -721,4 +735,31 @@ func (p *MembraneHopPlan) AppliedMembers() []MembraneMember {
 		}
 	}
 	return out
+}
+
+// FormatBlastRadiusSummary returns a deterministic per-kind count summary of applied members
+// (e.g. "1 goal, 2 priority_plan, 8 requirement, 8 backlog_item, 14 criteria").
+func (p *MembraneHopPlan) FormatBlastRadiusSummary() string {
+	applied := p.AppliedMembers()
+	if len(applied) == 0 {
+		return "0 objects"
+	}
+	counts := make(map[string]int, len(applied))
+	kinds := make([]string, 0, len(applied))
+	for _, m := range applied {
+		k := m.Kind
+		if k == "" {
+			k = "unknown"
+		}
+		if _, seen := counts[k]; !seen {
+			kinds = append(kinds, k)
+		}
+		counts[k]++
+	}
+	slices.Sort(kinds)
+	parts := make([]string, 0, len(kinds))
+	for _, k := range kinds {
+		parts = append(parts, fmt.Sprintf("%d %s", counts[k], k))
+	}
+	return strings.Join(parts, ", ")
 }

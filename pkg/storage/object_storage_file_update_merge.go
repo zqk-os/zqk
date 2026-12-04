@@ -4,6 +4,7 @@ import (
 	"math"
 	"reflect"
 	"strings"
+	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -59,9 +60,11 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 			}
 		}
 
-		// Spec-Driven Read-Only/Immutable Fields
-		isFieldImmutable := strings.HasPrefix(lifecycleMode, "immutable") || strings.HasPrefix(lifecycleMode, "read-only") ||
-			(lifecycleMode == "" && (k == objects.FieldKeyCreatedAt || k == objects.FieldKeyCreatedBy || k == "cas_address" || k == "hash" || k == objects.FieldKeyUpdatedAt || k == objects.FieldKeyUpdatedBy)) // Fallback
+		// Spec-Driven Read-Only/Immutable Fields.
+		// Origination fields (created_at, created_by) are ALWAYS immutable regardless of spec lifecycleMode.
+		isFieldImmutable := k == objects.FieldKeyCreatedAt || k == objects.FieldKeyCreatedBy ||
+			strings.HasPrefix(lifecycleMode, "immutable") || strings.HasPrefix(lifecycleMode, "read-only") ||
+			(lifecycleMode == "" && (k == "cas_address" || k == "hash" || k == objects.FieldKeyUpdatedAt || k == objects.FieldKeyUpdatedBy)) // Fallback
 
 		// Don't allow updating immutable fields, unless:
 		// - Object is built-in AND user has admin role (for internal command)
@@ -138,14 +141,23 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 	// Ensure kind field is set correctly (preserve the kind, not ontology)
 	existing[objects.FieldKeyKind] = kind
 
+	// Preserve existing immutable created_at when already populated on the persisted object
+	// unless explicitly overridden via break-glass or built-in admin update.
+	if hasNonEmptyMetadataValue(previousStateForJournal, objects.FieldKeyCreatedAt) {
+		_, explicitOverride := updates[objects.FieldKeyCreatedAt]
+		if !(explicitOverride && ((isBuiltIn && hasAdminRole) || pkgctx.IsLifecycleBreakGlass(ctx))) {
+			existing[objects.FieldKeyCreatedAt] = previousStateForJournal[objects.FieldKeyCreatedAt]
+		}
+	}
+
 	// Ensure metadata: if object is materializing from draft plane into CAS or lacks created_at, stamp origination metadata
 	newStateCandidate, _ := existing[objects.FieldKeyStatus].(string)
 	isLeavingDraftPlane := f.objectDraftPlaneExists(kind, id) && !shouldUseObjectDraftPlane(kind, newStateCandidate)
-	if isLeavingDraftPlane || existing[objects.FieldKeyCreatedAt] == nil || existing[objects.FieldKeyCreatedAt] == "" {
-		if _, ok := existing[objects.FieldKeyCreatedAt]; !ok || existing[objects.FieldKeyCreatedAt] == "" {
+	if isLeavingDraftPlane || !hasNonEmptyMetadataValue(existing, objects.FieldKeyCreatedAt) {
+		if !hasNonEmptyMetadataValue(existing, objects.FieldKeyCreatedAt) {
 			existing[objects.FieldKeyCreatedAt] = zqktime.NowRFC3339UTC()
 		}
-		if _, ok := existing[objects.FieldKeyCreatedBy]; !ok || existing[objects.FieldKeyCreatedBy] == "" {
+		if !hasNonEmptyMetadataValue(existing, objects.FieldKeyCreatedBy) {
 			existing[objects.FieldKeyCreatedBy] = pkgctx.ActorIDForAttribution(secCtx.AccountID)
 		}
 	}
@@ -238,4 +250,24 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 	p.existing = existing
 	p.updates = updates
 	return nil
+}
+
+// hasNonEmptyMetadataValue reports whether obj[key] holds a non-nil, non-empty string
+// or non-zero timestamp value (handles yaml.v3 time.Time and string representations).
+func hasNonEmptyMetadataValue(obj map[string]any, key string) bool {
+	if obj == nil {
+		return false
+	}
+	v, ok := obj[key]
+	if !ok || v == nil {
+		return false
+	}
+	switch typed := v.(type) {
+	case string:
+		return strings.TrimSpace(typed) != ""
+	case time.Time:
+		return !typed.IsZero()
+	default:
+		return true
+	}
 }
