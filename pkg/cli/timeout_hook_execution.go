@@ -48,6 +48,27 @@ func (h *TimeoutHook) WrapCommand(ctx context.Context, command string, args []st
 	return h.WrapCommandWithContext(ctx, command, args, nil, fn)
 }
 
+const timeoutFlagPrefix = "--timeout="
+
+// parseTimeoutValue parses a --timeout flag value as either a Go duration (e.g. "150s", "3m", "0")
+// or non-negative integer seconds (e.g. "180").
+func parseTimeoutValue(raw string) (time.Duration, bool) {
+	val := strings.TrimSpace(raw)
+	if val == "" {
+		return 0, false
+	}
+	if val == "0" {
+		return 0, true
+	}
+	if secs, err := strconv.Atoi(val); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second, true
+	}
+	if parsed, err := time.ParseDuration(val); err == nil && parsed >= 0 {
+		return parsed, true
+	}
+	return 0, false
+}
+
 // parseTimeoutFlag extracts timeout value from command context and args
 func (h *TimeoutHook) parseTimeoutFlag(cmdCtx *CommandContext, args []string) (timeout time.Duration, explicitlySet bool) {
 	// Check cmdCtx.Flags first (highest priority)
@@ -58,26 +79,25 @@ func (h *TimeoutHook) parseTimeoutFlag(cmdCtx *CommandContext, args []string) (t
 			case time.Duration:
 				timeout = v
 			case string:
-				// Try to parse as duration string (e.g., "10m", "30s")
-				if parsed, err := time.ParseDuration(v); err == nil {
+				if parsed, ok := parseTimeoutValue(v); ok {
 					timeout = parsed
 				}
 			}
 		}
 	}
 
-	// Also check args directly for --timeout flag (fallback if not in cmdCtx)
+	// Also check args directly for --timeout / --timeout=<val> flag (fallback if not in cmdCtx)
 	if timeout == 0 {
 		for i, arg := range args {
 			if arg == "--timeout" && i+1 < len(args) {
-				if !explicitlySet {
-					explicitlySet = true
+				explicitlySet = true
+				if parsed, ok := parseTimeoutValue(args[i+1]); ok {
+					timeout = parsed
+					break
 				}
-				val := args[i+1]
-				if val == "0" {
-					val = "0s"
-				}
-				if parsed, err := time.ParseDuration(val); err == nil {
+			} else if strings.HasPrefix(arg, timeoutFlagPrefix) {
+				explicitlySet = true
+				if parsed, ok := parseTimeoutValue(strings.TrimPrefix(arg, timeoutFlagPrefix)); ok {
 					timeout = parsed
 					break
 				}
@@ -94,7 +114,7 @@ func (h *TimeoutHook) parseTimeoutFlag(cmdCtx *CommandContext, args []string) (t
 		}
 		if !explicitlySet {
 			for i, arg := range args {
-				if arg == "--timeout" && i+1 < len(args) {
+				if (arg == "--timeout" && i+1 < len(args)) || strings.HasPrefix(arg, timeoutFlagPrefix) {
 					explicitlySet = true
 					break
 				}
@@ -515,13 +535,23 @@ func (h *TimeoutHook) WrapCommandWithContext(ctx context.Context, command string
 
 	// When parent is not zqk, run an idle watchdog: cancel context if no meaningful activity for idleShutdownDuration.
 	// Per-command overrides are declared in config/command_timeouts.yaml via idle_shutdown_duration.
+	// An explicit --timeout always extends the idle window (and --timeout 0 disables the idle watchdog)
+	// so the 10s default idle watchdog never cancels a command ahead of the caller's requested deadline.
 	const defaultIdleShutdownDuration = 10 * time.Second
 	idleShutdownDuration := h.getIdleShutdownDuration(normalizedCmd, defaultIdleShutdownDuration)
+	runIdleWatchdog := !process.IsParentZqk()
+	if timeoutExplicitlySet {
+		if timeout == 0 {
+			runIdleWatchdog = false
+		} else if timeout > idleShutdownDuration {
+			idleShutdownDuration = timeout
+		}
+	}
 	runCtx := execCtx
-	if !process.IsParentZqk() {
+	if runIdleWatchdog {
 		process.TouchMeaningfulActivity()
-		idleCtx, idleCancel := context.WithCancel(execCtx)
-		defer idleCancel()
+		idleCtx, idleCancel := context.WithCancelCause(execCtx)
+		defer idleCancel(nil)
 		runCtx = idleCtx
 		goroutinelabels.NewGoroutine("cli_child_idle_watchdog", "cancel command when idle and parent is not zqk").
 			StartWithContext(execCtx, func(ctx context.Context) error {
@@ -537,7 +567,7 @@ func (h *TimeoutHook) WrapCommandWithContext(ctx context.Context, command string
 							continue
 						}
 						if time.Since(process.GetLastMeaningfulActivity()) > idleShutdownDuration {
-							idleCancel()
+							idleCancel(errfmt.Errorf("idle watchdog deadline %s exceeded for %s; set --timeout or configure idle_shutdown_duration", idleShutdownDuration, normalizedCmd))
 							return nil
 						}
 					}

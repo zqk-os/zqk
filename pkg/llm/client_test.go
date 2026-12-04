@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -38,8 +37,11 @@ func TestDefaultConfig_noVendorInferenceWithoutAdapters(t *testing.T) {
 	if cfg.ChatModel != "" {
 		t.Fatalf("core must not invent a chat model, got %q", cfg.ChatModel)
 	}
-	if cfg.Timeout != 300*time.Second {
-		t.Fatalf("generic timeout = %v, want 300s", cfg.Timeout)
+	if cfg.Timeout != DefaultLocalLLMTimeout {
+		t.Fatalf("local loopback timeout = %v, want %v", cfg.Timeout, DefaultLocalLLMTimeout)
+	}
+	if cfg.TimeoutSource != TimeoutSourceDefaultLocal {
+		t.Fatalf("TimeoutSource = %q, want %q", cfg.TimeoutSource, TimeoutSourceDefaultLocal)
 	}
 }
 
