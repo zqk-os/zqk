@@ -41,9 +41,9 @@ type AsyncDispatchQueue struct {
 func NewAsyncDispatchQueue(capacity int) *AsyncDispatchQueue {
 	q := &AsyncDispatchQueue{
 		capacity:    capacity,
-		highQueue:   make([]AsyncMessage, 0, capacity/3+1),
-		normalQueue: make([]AsyncMessage, 0, capacity/3+1),
-		lowQueue:    make([]AsyncMessage, 0, capacity/3+1),
+		highQueue:   make([]AsyncMessage, 0),
+		normalQueue: make([]AsyncMessage, 0),
+		lowQueue:    make([]AsyncMessage, 0),
 	}
 	q.notEmpty = sync.NewCond(&q.mu)
 	return q

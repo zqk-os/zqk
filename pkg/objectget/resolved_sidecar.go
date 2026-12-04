@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"time"
 
@@ -103,12 +104,7 @@ func MergeOverlayOnto(raw map[string]any, overlay map[string]any) map[string]any
 	if raw == nil {
 		return nil
 	}
-	out := make(map[string]any, len(raw)+len(overlay))
-	for k, v := range raw {
-		out[k] = v
-	}
-	for k, v := range overlay {
-		out[k] = v
-	}
+	out := maps.Clone(raw)
+	maps.Copy(out, overlay)
 	return out
 }

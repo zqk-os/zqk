@@ -159,10 +159,10 @@ func PlanStageMembraneHop(
 		id       string
 		required bool
 	}
-	loaded := make(map[string]map[string]any, len(seedIDs)*4)
-	seen := make(map[string]bool, len(seedIDs)*4)
-	requiredSeen := make(map[string]bool, len(seedIDs)*4)
-	queue := make([]pendingID, 0, len(seedIDs)*4)
+	loaded := make(map[string]map[string]any, len(seedIDs))
+	seen := make(map[string]bool, len(seedIDs))
+	requiredSeen := make(map[string]bool, len(seedIDs))
+	queue := make([]pendingID, 0, len(seedIDs))
 	enqueue := func(id string, required bool) {
 		id = strings.TrimSpace(id)
 		if id == emptyValue {
@@ -184,7 +184,7 @@ func PlanStageMembraneHop(
 	}
 
 	blocked := func(id, reason string) error {
-		cluster := make([]string, 0, len(loaded)+1)
+		cluster := make([]string, 0, len(loaded))
 		for existing := range loaded {
 			cluster = append(cluster, existing)
 		}

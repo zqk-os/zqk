@@ -157,7 +157,7 @@ func (c *ClientEventContext) RecordEventWithClientID(eventType, clientID string,
 // component specifies the area/component where the deprecated feature exists (e.g., "tool_prefix", "api_endpoint", "config_option")
 // additionalFields can include context like "tool_name", "endpoint", "option_name", "description", etc.
 func (c *ClientEventContext) RecordDeprecatedFeature(component string, additionalFields map[string]any) {
-	fields := make(map[string]any, len(additionalFields)+1)
+	fields := make(map[string]any, len(additionalFields))
 	maps.Copy(fields, additionalFields)
 	fields[logMapKeyComponent] = component
 	c.RecordEvent("deprecated_feature_used", fields)

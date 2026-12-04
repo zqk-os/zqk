@@ -260,7 +260,7 @@ func (l *logger) log(level LogLevel, msg string, err error, fields ...Field) {
 	}
 
 	// Merge fields with sensitive credential masking
-	entryFields := make(map[string]any, len(l.fields)+len(fields))
+	entryFields := make(map[string]any, len(l.fields))
 	for k, v := range l.fields {
 		if zqkenv.IsSensitiveKey(k) {
 			entryFields[k] = "******"
@@ -433,7 +433,7 @@ func (l *logger) Fatal(msg string, err error, fields ...Field) {
 }
 
 func (l *logger) WithFields(fields ...Field) Logger {
-	newFields := make(map[string]any, len(l.fields)+len(fields))
+	newFields := make(map[string]any, len(l.fields))
 	maps.Copy(newFields, l.fields)
 	for _, field := range fields {
 		newFields[field.Key] = field.Value

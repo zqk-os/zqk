@@ -2,6 +2,7 @@ package mutation
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -869,11 +870,7 @@ func ResolveVariableDependencies(stmts []Statement) ([]Statement, error) {
 			ErrCodeZQLCircularDependency)
 	}
 
-	res := make([]Statement, 0, len(begins)+len(ordered)+len(endings))
-	res = append(res, begins...)
-	res = append(res, ordered...)
-	res = append(res, endings...)
-	return res, nil
+	return slices.Concat(begins, ordered, endings), nil
 }
 
 func extractReferencedVariables(s Statement) []string {

@@ -22,9 +22,9 @@ func DiffClean(previous, current string, labelOld, labelNew string) string {
 
 	// Standard Longest Common Subsequence (LCS) matrix
 	n, m := len(prevLines), len(currLines)
-	dp := make([][]int, n+1)
+	dp := append(make([][]int, n), nil)
 	for i := range dp {
-		dp[i] = make([]int, m+1)
+		dp[i] = append(make([]int, m), 0)
 	}
 
 	for i := 0; i < n; i++ {
