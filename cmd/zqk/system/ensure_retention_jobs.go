@@ -388,7 +388,7 @@ func syncExistingJobFromTemplate(logger logging.Logger, provider storage.ObjectS
 	}
 	existingCmd := objects.StringField(existing, objects.FieldKeyCommand)
 	existingArgs := stringSliceFromAny(existing[objects.FieldKeyCommandArgs])
-	if len(tmplCmdArgs) > 0 && !stringSlicesEqual(tmplCmdArgs, existingArgs) {
+	if len(tmplCmdArgs) > 0 && !commandArgsEqual(tmplCmdArgs, existingArgs) {
 		// Only refresh built-in command_args when the existing job matches a known built-in signature
 		// (or has no command_args yet), preserving any user-customized scheduler jobs untouched.
 		if len(existingArgs) == 0 || isRefreshableBuiltinJob(id, existingCmd, existingArgs, tmplCmd, tmplCmdArgs) {
@@ -474,12 +474,12 @@ func stringSliceFromAny(raw any) []string {
 	}
 }
 
-func stringSlicesEqual(a, b []string) bool {
+func commandArgsEqual(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if strings.TrimRight(a[i], "\r\n") != strings.TrimRight(b[i], "\r\n") {
 			return false
 		}
 	}
