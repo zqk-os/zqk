@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,17 +24,18 @@ type CommandExecutor func(ctx context.Context, name string, args ...string) *exe
 
 // Supervisor runs the reconciliation loop, managing process lifecycles and crash recovery.
 type Supervisor struct {
-	mu             sync.Mutex
-	projectRoot    string
-	registry       *Registry
-	pgMgr          *ProcessGroupManager
-	statuses       map[string]*DaemonStatus
-	processes      map[string]*exec.Cmd
-	cmdExecutor    CommandExecutor
-	stopCh         chan struct{}
-	doneCh         chan struct{}
-	lifetimeCtx    context.Context
-	lifetimeCancel context.CancelFunc
+	mu                sync.Mutex
+	projectRoot       string
+	registry          *Registry
+	pgMgr             *ProcessGroupManager
+	statuses          map[string]*DaemonStatus
+	processes         map[string]*exec.Cmd
+	cmdExecutor       CommandExecutor
+	customCmdExecutor bool
+	stopCh            chan struct{}
+	doneCh            chan struct{}
+	lifetimeCtx       context.Context
+	lifetimeCancel    context.CancelFunc
 }
 
 // NewSupervisor instantiates a daemon supervisor.
@@ -60,6 +62,12 @@ func (s *Supervisor) SetCommandExecutor(fn CommandExecutor) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cmdExecutor = fn
+	s.customCmdExecutor = true
+}
+
+func isGoTestBinary(exe string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(exe)))
+	return strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe")
 }
 
 func (s *Supervisor) initStatuses() {
@@ -252,6 +260,10 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 			args = spec.Command
 			exe = selfExe
 		}
+	}
+
+	if !s.customCmdExecutor && isGoTestBinary(exe) && spec.Env["TEST_OVERSEER_HELPER"] == "" {
+		return errfmt.Errorf("refusing to spawn Go test binary %q for daemon %s (fork-bomb guard)", exe, spec.Name)
 	}
 
 	spawnCtx := s.lifetimeCtx
