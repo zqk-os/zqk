@@ -167,5 +167,10 @@ func NewSystemCmd() *cobra.Command {
 	// Studio-only operations
 	registerStudioCommands(systemCmd)
 
+	// ADR-0049 Wave 3: declutter default `zqk system --help` by hiding
+	// internal/plumbing/one-off/maintenance subcommands while keeping them
+	// registered and callable.
+	applySystemHelpVisibility(systemCmd)
+
 	return systemCmd
 }
