@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const emptyValue = ""
@@ -41,27 +43,34 @@ func ManifestPaths() []string {
 	return out
 }
 
-// ReadEmbeddedFile reads a specific file's content from the embedded bootstrap archive.
-// relPath can match with or without leading "./", "scripts/", or match as a relative path suffix.
-func ReadEmbeddedFile(relPath string) ([]byte, error) {
+func openEmbeddedBootstrapTar() (*tar.Reader, func(), error) {
 	data, err := archiveFS.ReadFile(embeddedBootstrapArchivePath)
 	if err != nil {
-		return nil, errfmt.Newf("read embedded bootstrap archive").Wrap(err)
+		return nil, nil, errfmt.Newf("read embedded bootstrap archive").Wrap(err)
 	}
 	if len(data) == 0 {
-		return nil, errfmt.Errorf("bootstrap archive is empty")
+		return nil, nil, errfmt.Errorf("bootstrap archive is empty")
 	}
 
 	zr, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
-		return nil, errfmt.Newf("open gzip reader").Wrap(err)
+		return nil, nil, errfmt.Newf("open gzip reader").Wrap(err)
 	}
-	defer zr.Close()
+	return tar.NewReader(zr), func() { _ = zr.Close() }, nil
+}
+
+// ReadEmbeddedFile reads a specific file's content from the embedded bootstrap archive.
+// relPath can match with or without leading "./", "scripts/", or match as a relative path suffix.
+func ReadEmbeddedFile(relPath string) ([]byte, error) {
+	tr, closeFn, err := openEmbeddedBootstrapTar()
+	if err != nil {
+		return nil, err
+	}
+	defer closeFn()
 
 	cleanTarget := filepath.Clean(filepath.ToSlash(relPath))
 	cleanTarget = strings.TrimPrefix(cleanTarget, "./")
 
-	tr := tar.NewReader(zr)
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -82,4 +91,55 @@ func ReadEmbeddedFile(relPath string) ([]byte, error) {
 		}
 	}
 	return nil, errfmt.Errorf("file not found in bootstrap archive: %s", relPath)
+}
+
+// ReadEmbeddedDir reads all regular files directly under relDir from the embedded bootstrap archive.
+// Keys in the returned map are file basenames (e.g. "cap_product_alignment_policy.yaml").
+// Respects AppleDouble filtering and community seed impermeability denylist.
+func ReadEmbeddedDir(relDir string) (map[string][]byte, error) {
+	cleanDir := strings.TrimSuffix(strings.TrimPrefix(filepath.Clean(filepath.ToSlash(relDir)), "./"), "/")
+	if cleanDir == emptyValue || cleanDir == "." {
+		return nil, errfmt.Errorf("embedded dir prefix is required")
+	}
+	prefix := cleanDir + "/"
+
+	tr, closeFn, err := openEmbeddedBootstrapTar()
+	if err != nil {
+		return nil, err
+	}
+	defer closeFn()
+
+	out := make(map[string][]byte)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, errfmt.Newf("read tar archive").Wrap(err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		name := strings.TrimPrefix(filepath.Clean(filepath.ToSlash(hdr.Name)), "./")
+		if appledouble.SkipPathInTreeWalk(name) {
+			continue
+		}
+		if zqkenv.IsCommunityEdition && shouldExcludeCommunityCommandSpec(name) {
+			continue
+		}
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(name, prefix)
+		if rest == emptyValue || strings.Contains(rest, "/") {
+			continue
+		}
+		content, rerr := io.ReadAll(io.LimitReader(tr, maxFileSize))
+		if rerr != nil {
+			return nil, errfmt.Newf("read embedded entry %s", name).Wrap(rerr)
+		}
+		out[rest] = content
+	}
+	return out, nil
 }

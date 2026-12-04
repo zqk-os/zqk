@@ -2,6 +2,7 @@ package sync
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -13,10 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	syncpkg "github.com/zqk-os/zqk/pkg/adapters/sync"
+	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/bootstrap"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/interactionpolicy"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
@@ -306,4 +312,204 @@ func TestWriteAmbientIssuesSnapshot_RoundTripWithWhatsNext(t *testing.T) {
 	assert.Equal(t, 1, loaded.SecurityCount)
 	assert.Equal(t, 1, loaded.EnhancementCount)
 	assert.Equal(t, []int{1442, 1449}, loaded.TopIssueNumbers)
+}
+
+func TestSyncAll_UpgradeBackfillsStaleJobsAndMissingPolicies(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	require.NoError(t, bootstrap.ExtractTo(root, nil, true))
+	_, _ = setupGitHooksWorkspace(t, root)
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(root, paths.ProcessDir), paths.DirPerm755))
+
+	// Simulate an upgraded workspace with:
+	// 1. Old SCH-autofix-run missing --auto-remedy --ignore-warnings
+	// 2. Old SCH-improvement-report carrying deprecated --emit-events
+	// 3. User-customized SCH-objcount-report that must be preserved untouched
+	// 4. Existing user-modified policy POL-AGENT-TPM-GROOM-AHEAD-001 that must be preserved untouched
+	// 5. Missing POL-AGENT-CAP-PRODUCT-ALIGNMENT-001, POL-AGENT-TPM-TRACE-PIPELINE-001, POL-WORKFLOW-003, and prompt templates
+	now := time.Now().UTC().Format(time.RFC3339)
+	sysCtx := pkgctx.WithPromoteOnCreate(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storage.BuildPathAliasCacheForProject(root)
+	factory, err := storage.NewStorageFactory(sysCtx, root)
+	require.NoError(t, err)
+	sp := factory.GetStorage()
+	require.NotNil(t, sp)
+
+	createJob := func(id, title, cmd string, args []string) {
+		t.Helper()
+		syncCtx := storage.WithSyncCreateForSchedulerJob(sysCtx)
+		require.NoError(t, sp.Create(syncCtx, secCtx, map[string]any{
+			objects.FieldKeyKind:               objects.KindSchedulerJob,
+			objects.FieldKeyID:                 id,
+			objects.FieldKeyTitle:              title,
+			objects.FieldKeyJobType:            "run_wrapper",
+			"trigger_type":                     "timer",
+			objects.FieldKeyScheduleExpression: "0 */5 * * * *",
+			objects.FieldKeyCategory:           "maintenance",
+			"execution_mode":                   "reusable",
+			objects.FieldKeyMaxRuntimeSeconds:  600,
+			"enabled":                          true,
+			objects.FieldKeyStatus:             objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+			objects.FieldKeyCommand:            cmd,
+			objects.FieldKeyCommandArgs:        args,
+			objects.FieldKeyCreatedAt:          now,
+			objects.FieldKeyUpdatedAt:          now,
+			objects.FieldKeyCreatedBy:          pkgctx.SystemAccountID,
+			objects.FieldKeyUpdatedBy:          pkgctx.SystemAccountID,
+		}))
+	}
+
+	staleAutofixArgs := []string{
+		"-c",
+		"set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix --auto-fix-scheduler --skip-if-locked --timeout 540s",
+	}
+	createJob("SCH-autofix-run", "Auto-fix run (stale)", "/bin/sh", staleAutofixArgs)
+
+	staleImprovementArgs := []string{
+		"-c",
+		"set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system improvement-report --emit-events",
+	}
+	createJob("SCH-improvement-report", "Improvement Report (stale)", "/bin/sh", staleImprovementArgs)
+
+	customUserArgs := []string{"-c", "/usr/local/bin/my-custom-objcount.sh --notify"}
+	createJob("SCH-objcount-report", "Custom Objcount", "/bin/sh", customUserArgs)
+
+	customPolicyBody := "USER CUSTOMIZED POLICY BODY — DO NOT OVERWRITE"
+	require.NoError(t, sp.Create(sysCtx, secCtx, map[string]any{
+		objects.FieldKeyKind:          objects.KindPolicy,
+		objects.FieldKeyID:            interactionpolicy.PolicyTPMGroomAhead,
+		objects.FieldKeyTitle:         "TPM Anticipatory Groom-Ahead and Zero No-Op Grooming",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyCategory:      "agent_guidance",
+		objects.FieldKeyPolicyType:    "requirement",
+		objects.FieldKeyBody:          customPolicyBody,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyCreatedAt:     now,
+		objects.FieldKeyUpdatedAt:     now,
+		objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
+		objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
+	}))
+	require.NoError(t, sp.Shutdown(context.Background()))
+
+	// 1. Dry-run reports stale jobs + missing policies/prompts without mutating storage.
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		require.NoError(t, cmd.Flags().Set(FlagDryRun, "true"))
+
+		runErr := cmd.RunE(cmd, nil)
+		require.Error(t, runErr)
+
+		var summary SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &summary))
+		assert.True(t, summary.DryRun)
+		assert.False(t, summary.OK)
+		assert.Equal(t, 2, summary.JobsOutdated)
+		assert.ElementsMatch(t, []string{"SCH-autofix-run", "SCH-improvement-report"}, summary.OutdatedJobs)
+		assert.Contains(t, summary.MissingPolicies, interactionpolicy.PolicyCAPProductAlignment)
+		assert.Contains(t, summary.MissingPolicies, interactionpolicy.PolicyTPMTracePipeline)
+		assert.Contains(t, summary.MissingPolicies, "POL-WORKFLOW-003")
+		assert.NotContains(t, summary.MissingPolicies, interactionpolicy.PolicyTPMGroomAhead)
+		assert.Contains(t, summary.MissingPrompts, agentprompt.CapStagePreambleTemplateID)
+	}
+
+	// 2. Live `zqk sync all` refreshes stale built-in jobs, backfills missing policies/prompts,
+	//    and preserves user-customized jobs and user-modified policies untouched.
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+
+		require.NoError(t, cmd.RunE(cmd, nil))
+
+		var summary SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &summary))
+		assert.False(t, summary.DryRun)
+		assert.True(t, summary.OK)
+		assert.Equal(t, 2, summary.JobsUpdated)
+		assert.ElementsMatch(t, []string{"SCH-autofix-run", "SCH-improvement-report"}, summary.UpdatedJobs)
+		assert.Contains(t, summary.BackfilledPolicies, interactionpolicy.PolicyCAPProductAlignment)
+		assert.Contains(t, summary.BackfilledPolicies, interactionpolicy.PolicyTPMTracePipeline)
+		assert.Contains(t, summary.BackfilledPolicies, "POL-WORKFLOW-003")
+		assert.Contains(t, summary.BackfilledPrompts, agentprompt.CapStagePreambleTemplateID)
+	}
+
+	// Verify persisted storage state after live sync.
+	{
+		verifyFactory, ferr := storage.NewStorageFactory(sysCtx, root)
+		require.NoError(t, ferr)
+		vsp := verifyFactory.GetStorage()
+		defer func() { _ = vsp.Shutdown(context.Background()) }()
+
+		autofixObj, rerr := vsp.Read(sysCtx, secCtx, "SCH-autofix-run")
+		require.NoError(t, rerr)
+		autofixArgs := strings.Join(testStringSlice(autofixObj[objects.FieldKeyCommandArgs]), " ")
+		assert.Contains(t, autofixArgs, "--auto-remedy")
+		assert.Contains(t, autofixArgs, "--ignore-warnings")
+
+		impObj, rerr := vsp.Read(sysCtx, secCtx, "SCH-improvement-report")
+		require.NoError(t, rerr)
+		impArgs := strings.Join(testStringSlice(impObj[objects.FieldKeyCommandArgs]), " ")
+		assert.NotContains(t, impArgs, "--emit-events")
+
+		customObj, rerr := vsp.Read(sysCtx, secCtx, "SCH-objcount-report")
+		require.NoError(t, rerr)
+		assert.Equal(t, customUserArgs, testStringSlice(customObj[objects.FieldKeyCommandArgs]), "user-customized scheduler job must be preserved untouched")
+
+		customPol, rerr := vsp.Read(sysCtx, secCtx, interactionpolicy.PolicyTPMGroomAhead)
+		require.NoError(t, rerr)
+		assert.Equal(t, customPolicyBody, objects.GetString(customPol, objects.FieldKeyBody), "user-modified policy must not be overwritten")
+
+		capPol, rerr := vsp.Read(sysCtx, secCtx, interactionpolicy.PolicyCAPProductAlignment)
+		require.NoError(t, rerr)
+		require.NotNil(t, capPol)
+	}
+
+	// 3. Subsequent `zqk sync all --dry-run` is clean (ok: true, 0 outdated/missing).
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		require.NoError(t, cmd.Flags().Set(FlagDryRun, "true"))
+
+		require.NoError(t, cmd.RunE(cmd, nil))
+
+		var summary SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &summary))
+		assert.True(t, summary.DryRun)
+		assert.True(t, summary.OK)
+		assert.Equal(t, 0, summary.JobsOutdated)
+		assert.Equal(t, 0, summary.PoliciesMissing)
+		assert.Equal(t, 0, summary.PromptsMissing)
+	}
+}
+
+func testStringSlice(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }

@@ -1,0 +1,30 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-AGENT-CAP-PRODUCT-ALIGNMENT-001
+title: CAP Product-Delta Gut-Check and Anti-Theater Mandate
+status: active
+category: agent_guidance
+policy_type: requirement
+body: |
+  Before minting residual, reaffirmation, or housekeeping backlog items under Continuous
+  Autonomous Progress (CAP), run the three-question **Product-Delta Gut-Check**:
+
+  1. **Product Delta:** Do the next commits change `cmd/`, `pkg/`, or stranger-facing product
+     behavior, or fix an actively failing (red) gate?
+  2. **Undelivered Capability:** Is there an undelivered product `requirement` or red gate
+     requiring code changes?
+  3. **Explicit Human Audit:** Did a human operator explicitly request an audit or reaffirmation
+     pass in this session?
+
+  **Requirements**
+  - If recent work did not produce a product delta and no human audit was requested, STOP
+    residual/reaffirmation minting immediately.
+  - Do NOT seal PASS residuals or manufacture grooming theater on already-passing gates.
+  - Shape an undelivered product `requirement` onto an unlocked `priority_plan` via
+    `zqk workflow gen-trace-pipeline` (`POL-AGENT-TPM-TRACE-PIPELINE-001`), triage a failing
+    gate with a code fix, or convene the Strategic Planning Meeting Team.
+effective_date: "2026-12-04"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

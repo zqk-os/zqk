@@ -15,12 +15,28 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
-func newSyncSpecsCmd() *cobra.Command {
-	cmd := bldr.NewSyncSpecsCommandBuilder()
+func configureSyncSubcommand(cmd *cobra.Command, runE func(*cobra.Command, []string) error) *cobra.Command {
 	cli.RequireSession(cmd, false)
 	cli.RequireStorage(cmd, false)
-	cmd.RunE = runSyncSpecs
+	cmd.RunE = runE
 	return cmd
+}
+
+func newSyncSpecsCmd() *cobra.Command {
+	return configureSyncSubcommand(bldr.NewSyncSpecsCommandBuilder(), runSyncSpecs)
+}
+
+func resolveSyncRootAndDryRun(cmd *cobra.Command) (string, bool, error) {
+	projectRoot, err := resolveSyncProjectRoot(cmd)
+	if err != nil {
+		return "", false, err
+	}
+	var flags clipkg.FlagBag
+	dryRun := flags.Bool(cmd, FlagDryRun)
+	if err := flags.Err(); err != nil {
+		return "", false, err
+	}
+	return projectRoot, dryRun, nil
 }
 
 func resolveSyncProjectRoot(cmd *cobra.Command) (string, error) {
@@ -62,14 +78,8 @@ func writeStructuredSyncOutput(cmd *cobra.Command, format cli.OutputFormat, data
 }
 
 func runSyncSpecs(cmd *cobra.Command, _ []string) error {
-	projectRoot, err := resolveSyncProjectRoot(cmd)
+	projectRoot, dryRun, err := resolveSyncRootAndDryRun(cmd)
 	if err != nil {
-		return err
-	}
-
-	var flags clipkg.FlagBag
-	dryRun := flags.Bool(cmd, FlagDryRun)
-	if err := flags.Err(); err != nil {
 		return err
 	}
 	res, err := bootstrap.SyncBuiltinSpecs(projectRoot, bootstrap.SyncSpecsOptions{
