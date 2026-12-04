@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/system"
 	"github.com/zqk-os/zqk/pkg/systemcheck"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -785,4 +786,54 @@ func TestAutoRemedy_NegativeBoundary_UnsafeRecipeRejection(t *testing.T) {
 			assert.False(t, runnerInvoked, "CommandRunner must never be invoked for unsafe command")
 		})
 	}
+}
+
+func TestAutoRemedy_MetricsOrphanedTempFilesParity(t *testing.T) {
+	tmpDir := t.TempDir()
+	metricsDir := filepath.Join(tmpDir, paths.ProjectDataDir, "metrics")
+	cacheDir := filepath.Join(tmpDir, paths.ProjectDataDir, paths.CacheDir)
+	require.NoError(t, fileutil.MkdirAll(metricsDir, paths.DirPerm755))
+	require.NoError(t, fileutil.MkdirAll(cacheDir, paths.DirPerm755))
+
+	orphanTime := time.Now().Add(-(resourcehygiene.DefaultTempOrphanAge + 15*time.Minute))
+	freshTime := time.Now().Add(-1 * time.Minute)
+
+	orphanedFiles := []string{
+		filepath.Join(metricsDir, "command_metrics.json.tmp"),
+		filepath.Join(metricsDir, ".command_metrics.json.12345.tmp"),
+		filepath.Join(cacheDir, ".tmp-durable-98765"),
+	}
+	for _, p := range orphanedFiles {
+		require.NoError(t, fileutil.WriteFile(p, []byte(""), paths.FilePerm644))
+		require.NoError(t, fileutil.Chtimes(p, orphanTime, orphanTime))
+	}
+
+	// Fresh temp file below threshold must NOT be flagged or removed.
+	freshFile := filepath.Join(metricsDir, ".command_metrics.json.99999.tmp")
+	require.NoError(t, fileutil.WriteFile(freshFile, []byte("in-flight"), paths.FilePerm644))
+	require.NoError(t, fileutil.Chtimes(freshFile, freshTime, freshTime))
+
+	ctx := context.Background()
+	beforeTel, err := resourcehygiene.InspectIOResources(ctx, tmpDir)
+	require.NoError(t, err)
+	assert.Equal(t, len(orphanedFiles), beforeTel.OrphanedTempCount, "Layer 4 must detect all orphaned metrics/cache temp files")
+
+	engine := system.NewDiagnosticsRemedyEngine(tmpDir)
+	plans, err := engine.Diagnose(ctx, nil)
+	require.NoError(t, err)
+
+	report, err := engine.Apply(ctx, plans)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, report.TotalApplied, len(orphanedFiles), "auto-remedy must remove every detected orphaned temp file")
+
+	for _, p := range orphanedFiles {
+		_, statErr := fileutil.Stat(p)
+		assert.True(t, fileutil.IsNotExist(statErr), "expected orphaned temp file %s to be removed", p)
+	}
+	_, freshErr := fileutil.Stat(freshFile)
+	assert.NoError(t, freshErr, "fresh in-flight temp file must be preserved")
+
+	afterTel, err := resourcehygiene.InspectIOResources(ctx, tmpDir)
+	require.NoError(t, err)
+	assert.Equal(t, 0, afterTel.OrphanedTempCount, "subsequent Layer 4 check must report 0 orphaned temp warnings")
 }

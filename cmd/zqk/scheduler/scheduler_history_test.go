@@ -3,6 +3,10 @@ package scheduler
 // BLI-177483 inventory: setupTestEnvironment → testkit.PrepareIsolatedTempProject (RegisterTempProjectTeardown) in scheduler_test.go.
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -351,5 +356,169 @@ func TestShowJobHistory_WithJobIDFilter(t *testing.T) {
 	err = showJobHistory(cliCtx, cmd)
 	if err != nil {
 		t.Errorf("Showing job history with filter should succeed: %v", err)
+	}
+}
+
+func TestParseTimeString_RelativeDaysAndHours(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UTC()
+	for _, spec := range []struct {
+		input  string
+		expect time.Duration
+	}{
+		{"24h", 24 * time.Hour},
+		{"1d", 24 * time.Hour},
+		{"7d", 7 * 24 * time.Hour},
+		{"30d", 30 * 24 * time.Hour},
+		{"2w", 14 * 24 * time.Hour},
+	} {
+		got := parseTimeString(spec.input, true)
+		if got == nil {
+			t.Fatalf("parseTimeString(%q, true) returned nil", spec.input)
+		}
+		delta := now.Sub(*got) - spec.expect
+		if delta < -5*time.Second || delta > 5*time.Second {
+			t.Errorf("parseTimeString(%q, true) offset mismatch: got %v (delta %v)", spec.input, got, delta)
+		}
+	}
+
+	if got := parseTimeString("invalid-duration", true); got != nil {
+		t.Errorf("expected nil for invalid duration, got %v", got)
+	}
+}
+
+func TestAggregateJobStats_SinceWindowFailureStreakAndReasonClass(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UTC()
+	since24h := now.Add(-24 * time.Hour)
+
+	makeEvent := func(jobID, eventType string, success bool, createdAt time.Time, errMsg string) map[string]any {
+		meta := map[string]any{
+			GetMetadataSuccessField(): success,
+			"job_id":                  jobID,
+		}
+		if errMsg != "" {
+			meta[schedulerpkg.KeyError] = errMsg
+		}
+		return map[string]any{
+			getAuditEventTargetKindField(): getSchedulerJobKind(),
+			getAuditEventTargetIDField():   jobID,
+			getAuditEventEventTypeField():  eventType,
+			getAuditEventCreatedAtField():  createdAt.Format(time.RFC3339),
+			getAuditEventMetadataField():   meta,
+		}
+	}
+
+	// Out-of-order events to verify chronological sorting + --since windowing.
+	events := []map[string]any{
+		// SCH-STREAK: 1 old failure (outside 24h), 1 success, then 2 consecutive failures (timeout then warnings_only)
+		makeEvent("SCH-STREAK", "scheduler_job_failed", false, now.Add(-48*time.Hour), "glossary cap exceeded"),
+		makeEvent("SCH-STREAK", "scheduler_job_failed", false, now.Add(-1*time.Hour), "command failed: exit status 3"),
+		makeEvent("SCH-STREAK", "scheduler_job_completed", true, now.Add(-6*time.Hour), ""),
+		makeEvent("SCH-STREAK", "scheduler_job_failed", false, now.Add(-2*time.Hour), "context deadline exceeded"),
+
+		// SCH-RECOVERED: failed 3h ago (cap_refused), then succeeded 30m ago -> streak 0, reason none, last_failure_at preserved
+		makeEvent("SCH-RECOVERED", "scheduler_job_completed", true, now.Add(-30*time.Minute), ""),
+		makeEvent("SCH-RECOVERED", "scheduler_job_failed", false, now.Add(-3*time.Hour), "governor refused execution"),
+
+		// SCH-OLD-ONLY: only failed 72h ago -> excluded by --since 24h
+		makeEvent("SCH-OLD-ONLY", "scheduler_job_failed", false, now.Add(-72*time.Hour), "unknown flag: --bad"),
+	}
+
+	jhc := &JobHistoryContext{
+		Since: &since24h,
+	}
+	statsByJob := aggregateJobStats(jhc, events)
+
+	if _, exists := statsByJob["SCH-OLD-ONLY"]; exists {
+		t.Fatalf("expected SCH-OLD-ONLY outside --since 24h window to be excluded")
+	}
+
+	streakJob, ok := statsByJob["SCH-STREAK"]
+	if !ok {
+		t.Fatalf("expected SCH-STREAK in aggregated stats")
+	}
+	if streakJob.TotalRuns != 3 || streakJob.SuccessCount != 1 || streakJob.FailCount != 2 {
+		t.Errorf("SCH-STREAK counts = (%d total, %d ok, %d fail), want (3, 1, 2)", streakJob.TotalRuns, streakJob.SuccessCount, streakJob.FailCount)
+	}
+	if streakJob.FailureStreak != 2 {
+		t.Errorf("SCH-STREAK failure_streak = %d, want 2", streakJob.FailureStreak)
+	}
+	if streakJob.LastOutcome != historyOutcomeFailed {
+		t.Errorf("SCH-STREAK last_outcome = %q, want %q", streakJob.LastOutcome, historyOutcomeFailed)
+	}
+	if streakJob.FailureReasonClass != schedulerpkg.FailureReasonWarningsOnly {
+		t.Errorf("SCH-STREAK failure_reason_class = %q, want %q", streakJob.FailureReasonClass, schedulerpkg.FailureReasonWarningsOnly)
+	}
+	if streakJob.LastFailureAt != now.Add(-1*time.Hour).Format(time.RFC3339) {
+		t.Errorf("SCH-STREAK last_failure_at = %q, want %q", streakJob.LastFailureAt, now.Add(-1*time.Hour).Format(time.RFC3339))
+	}
+
+	recoveredJob, ok := statsByJob["SCH-RECOVERED"]
+	if !ok {
+		t.Fatalf("expected SCH-RECOVERED in aggregated stats")
+	}
+	if recoveredJob.FailureStreak != 0 {
+		t.Errorf("SCH-RECOVERED failure_streak = %d, want 0", recoveredJob.FailureStreak)
+	}
+	if recoveredJob.FailureReasonClass != schedulerpkg.FailureReasonNone {
+		t.Errorf("SCH-RECOVERED failure_reason_class = %q, want %q", recoveredJob.FailureReasonClass, schedulerpkg.FailureReasonNone)
+	}
+	if recoveredJob.LastFailureAt != now.Add(-3*time.Hour).Format(time.RFC3339) {
+		t.Errorf("SCH-RECOVERED last_failure_at = %q, want %q", recoveredJob.LastFailureAt, now.Add(-3*time.Hour).Format(time.RFC3339))
+	}
+}
+
+func TestOutputHistoryTableAndJSON_IncludesStreakAndReasonClass(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	statsList := []*jobStats{
+		{
+			JobID:              "SCH-autofix-run",
+			TotalRuns:          10,
+			SuccessCount:       8,
+			FailCount:          2,
+			FailureStreak:      2,
+			LastRunAt:          now.Format(time.RFC3339),
+			LastFailureAt:      now.Format(time.RFC3339),
+			LastOutcome:        historyOutcomeFailed,
+			FailureReasonClass: schedulerpkg.FailureReasonWarningsOnly,
+		},
+	}
+
+	// Table output check
+	cmdTable := &cobra.Command{Use: "history"}
+	var tableBuf bytes.Buffer
+	cmdTable.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &tableBuf))
+	if err := outputHistoryTable(statsList, cmdTable); err != nil {
+		t.Fatalf("outputHistoryTable failed: %v", err)
+	}
+	tableOut := tableBuf.String()
+	for _, want := range []string{"Streak", "Last Failure At", "Reason Class", "warnings_only"} {
+		if !strings.Contains(tableOut, want) {
+			t.Errorf("expected table output to contain %q, got:\n%s", want, tableOut)
+		}
+	}
+
+	// JSON serialization check
+	rawJSON, err := json.Marshal(statsList[0])
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(rawJSON, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	if decoded["failure_streak"] != float64(2) {
+		t.Errorf("expected failure_streak=2 in JSON, got %v", decoded["failure_streak"])
+	}
+	if decoded["last_failure_at"] != now.Format(time.RFC3339) {
+		t.Errorf("expected last_failure_at=%q in JSON, got %v", now.Format(time.RFC3339), decoded["last_failure_at"])
+	}
+	if decoded["failure_reason_class"] != schedulerpkg.FailureReasonWarningsOnly {
+		t.Errorf("expected failure_reason_class=%q in JSON, got %v", schedulerpkg.FailureReasonWarningsOnly, decoded["failure_reason_class"])
 	}
 }

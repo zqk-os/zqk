@@ -10,16 +10,28 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
+)
+
+const (
+	historyOutcomeSuccess = "Success"
+	historyOutcomeFailed  = "Failed"
+	historyOutcomeUnknown = "Unknown"
+	historyTimeNever      = "Never"
+	historyTimeLayout     = "2006-01-02 15:04:05"
 )
 
 // jobStats holds execution statistics for a scheduler job
 type jobStats struct {
-	JobID        string
-	TotalRuns    int
-	SuccessCount int
-	FailCount    int
-	LastRunAt    string
-	LastOutcome  string
+	JobID              string `json:"job_id"`
+	TotalRuns          int    `json:"total_runs"`
+	SuccessCount       int    `json:"success_count"`
+	FailCount          int    `json:"fail_count"`
+	FailureStreak      int    `json:"failure_streak"`
+	LastRunAt          string `json:"last_run_at"`
+	LastFailureAt      string `json:"last_failure_at,omitempty"`
+	LastOutcome        string `json:"last_outcome"`
+	FailureReasonClass string `json:"failure_reason_class"`
 }
 
 // NewHistoryCmd creates the history command
@@ -141,57 +153,67 @@ func outputHistoryTable(statsList []*jobStats, cmd *cobra.Command) error {
 	colTotal := clipkg.GetColumnWidth("total_runs", cmd, nil, 10)
 	colSuccess := clipkg.GetColumnWidth("success", cmd, nil, 10)
 	colFail := clipkg.GetColumnWidth("failed", cmd, nil, 10)
-	colLastRun := clipkg.GetColumnWidth("last_run_at", cmd, nil, 30) // Increased from 25 to 30
+	colStreak := clipkg.GetColumnWidth("failure_streak", cmd, nil, 8)
+	colLastRun := clipkg.GetColumnWidth("last_run_at", cmd, nil, 20)
+	colLastFail := clipkg.GetColumnWidth("last_failure_at", cmd, nil, 20)
 	colOutcome := clipkg.GetColumnWidth("last_outcome", cmd, nil, 12)
+	colReason := clipkg.GetColumnWidth("failure_reason_class", cmd, nil, 16)
 
 	// Write header
-	fmt.Fprintf(&buf, "%-*s %-*s %-*s %-*s %-*s %-*s\n",
+	fmt.Fprintf(&buf, "%-*s %-*s %-*s %-*s %-*s %-*s %-*s %-*s %-*s\n",
 		colID, "Job ID",
 		colTotal, "Total Runs",
 		colSuccess, "Success",
 		colFail, "Failed",
+		colStreak, "Streak",
 		colLastRun, "Last Run At",
-		colOutcome, "Last Outcome")
+		colLastFail, "Last Failure At",
+		colOutcome, "Last Outcome",
+		colReason, "Reason Class")
 
-	totalWidth := colID + colTotal + colSuccess + colFail + colLastRun + colOutcome + 10
+	totalWidth := colID + colTotal + colSuccess + colFail + colStreak + colLastRun + colLastFail + colOutcome + colReason + 8
 	buf.WriteString(strings.Repeat("-", totalWidth) + "\n")
 
 	// Write each job's stats
 	for _, stats := range statsList {
-		// Format last run time
-		lastRun := "Never"
-		if stats.LastRunAt != emptyValue {
-			// Try to parse and format the timestamp
-			// Try RFC3339 first (most common format)
-			if t, err := time.Parse(time.RFC3339, stats.LastRunAt); err == nil {
-				// Format as compact date/time: "2026-01-03 10:01:53" (no timezone)
-				lastRun = t.Format("2006-01-02 15:04:05")
-			} else if t, err := time.Parse("2006-01-02T15:04:05Z", stats.LastRunAt); err == nil {
-				lastRun = t.Format("2006-01-02 15:04:05")
-			} else if t, err := time.Parse("2006-01-02T15:04:05", stats.LastRunAt); err == nil {
-				lastRun = t.Format("2006-01-02 15:04:05")
-			} else {
-				// Fallback: use as-is (will be truncated if needed)
-				lastRun = stats.LastRunAt
-			}
-		}
+		lastRun := formatHistoryTimestamp(stats.LastRunAt)
+		lastFail := formatHistoryTimestamp(stats.LastFailureAt)
 
-		// Format outcome
 		outcome := stats.LastOutcome
 		if outcome == emptyValue {
-			outcome = "Unknown"
+			outcome = historyOutcomeUnknown
+		}
+
+		reasonClass := stats.FailureReasonClass
+		if reasonClass == emptyValue {
+			reasonClass = schedulerpkg.FailureReasonNone
 		}
 
 		// Use TruncateString for consistent truncation
-		fmt.Fprintf(&buf, "%-*s %-*d %-*d %-*d %-*s %-*s\n",
+		fmt.Fprintf(&buf, "%-*s %-*d %-*d %-*d %-*d %-*s %-*s %-*s %-*s\n",
 			colID, clipkg.TruncateString(stats.JobID, colID),
 			colTotal, stats.TotalRuns,
 			colSuccess, stats.SuccessCount,
 			colFail, stats.FailCount,
+			colStreak, stats.FailureStreak,
 			colLastRun, clipkg.TruncateString(lastRun, colLastRun),
-			colOutcome, clipkg.TruncateString(outcome, colOutcome))
+			colLastFail, clipkg.TruncateString(lastFail, colLastFail),
+			colOutcome, clipkg.TruncateString(outcome, colOutcome),
+			colReason, clipkg.TruncateString(reasonClass, colReason))
 	}
 
 	fmt.Fprintf(&buf, "\nTotal: %d job(s) with execution history\n", len(statsList))
 	return cli.WriteOutput(cmd, []byte(buf.String()))
+}
+
+func formatHistoryTimestamp(raw string) string {
+	if raw == emptyValue {
+		return historyTimeNever
+	}
+	for _, layout := range []string{time.RFC3339, time.RFC3339Nano, "2006-01-02T15:04:05Z", "2006-01-02T15:04:05"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.Format(historyTimeLayout)
+		}
+	}
+	return raw
 }
