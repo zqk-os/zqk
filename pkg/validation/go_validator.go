@@ -828,7 +828,10 @@ func (gv *GoValidator) validateLifecycleState(ctx context.Context, kind, status,
 	var warnings []ValidationWarning
 
 	if gv.lifecycleLoader == nil {
-		// Lifecycle loader not available - skip lifecycle validation
+		// Lifecycle loader not available - still enforce built-in criteria manual_check evidence rule.
+		if evidenceErr := ValidateCriteriaManualCheckEvidence(kind, status, currentState, obj); evidenceErr != nil {
+			errors = append(errors, *evidenceErr)
+		}
 		return errors, warnings
 	}
 
@@ -903,6 +906,9 @@ func (gv *GoValidator) validateLifecycleState(ctx context.Context, kind, status,
 	}
 	if !skipStatusPre {
 		errors = gv.appendUnmetLifecyclePreconditions(errors, kind, currentState, status, obj, options, true)
+	}
+	if evidenceErr := ValidateCriteriaManualCheckEvidence(kind, status, currentState, obj); evidenceErr != nil {
+		errors = append(errors, *evidenceErr)
 	}
 	return errors, warnings
 }

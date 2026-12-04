@@ -34,4 +34,4 @@ command_args:
   - |
     set -e
     ZQK="${ZQK_BIN:-zqk}"
-    "$ZQK" system improvement-report --emit-events
+    "$ZQK" system improvement-report

@@ -161,6 +161,19 @@ func loadUpdatesFromFile(cmd *cobra.Command, proc *cli.Processor) (map[string]an
 	return cli.NewDataLoader(proc.Logger()).LoadUpdatesFromFile(filePath)
 }
 
+// extractObjectIDFromUpdateFile extracts a top-level "id" field from the --file payload
+// when positional object IDs are omitted on `object update --file x.yaml`.
+func extractObjectIDFromUpdateFile(cmd *cobra.Command, proc *cli.Processor) (string, error) {
+	fileUpdates, err := loadUpdatesFromFile(cmd, proc)
+	if err != nil || fileUpdates == nil {
+		return "", err
+	}
+	if idVal, ok := fileUpdates[objects.FieldKeyID].(string); ok {
+		return strings.TrimSpace(idVal), nil
+	}
+	return "", nil
+}
+
 // loadUpdatesFromData loads updates from inline data using internal/cli DataLoader.
 func loadUpdatesFromData(cmd *cobra.Command, proc *cli.Processor) (map[string]any, error) {
 	dataStr, _ := cmd.Flags().GetString("data")

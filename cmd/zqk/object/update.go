@@ -54,7 +54,17 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		rawIDs := expandObjectIDArgs(cmd, idArgs)
 
 		if len(rawIDs) == 0 {
-			return cli.Guard(cmd).Require(false, "object ID is required (or use --all --kind <kind> to update all objects of a kind)").Return()
+			fileID, err := extractObjectIDFromUpdateFile(cmd, proc)
+			if err != nil {
+				return cli.Guard(cmd).Err(err).Return()
+			}
+			if fileID != emptyValue {
+				rawIDs = []string{fileID}
+			}
+		}
+
+		if len(rawIDs) == 0 {
+			return cli.Guard(cmd).Require(false, "object ID is required (pass <ID> argument or include 'id' in --file)").Return()
 		}
 
 		if len(rawIDs) > 1 {

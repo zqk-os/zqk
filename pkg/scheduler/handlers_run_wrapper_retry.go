@@ -686,11 +686,12 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 			}
 		}
 		// Always set ZQK_JOB_ID so child processes can identify the scheduler job
-		env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.JobID().Name(), job.ID))
-		// Set ZQK_BIN for child scripts using the same resolution policy as scheduler subprocesses.
-		env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.Bin().Name(), resolveSchedulerCLIBinary(h.projectRoot)))
+		env = setEnvKeyValue(env, zqkenv.JobID().Name(), job.ID)
+		// Pin ZQK_BIN to the scheduler's own executable unless explicitly overridden in job env
+		// so seeded scripts using ZQK="${ZQK_BIN:-zqk}" do not fall back to a stale zqk on PATH.
+		env = ensureEnvHasZqkBin(env, job.EnvironmentVariables, h.projectRoot)
 		// Enforce system authentication for scheduler jobs
-		env = append(env, fmt.Sprintf(runWrapperEnvKVFmt, zqkenv.APIKey().Name(), pkgctx.SystemAccountID))
+		env = setEnvKeyValue(env, zqkenv.APIKey().Name(), pkgctx.SystemAccountID)
 		cmd.SetEnv(env)
 
 		// Stream stdout/stderr to files and a small ring buffer (avoids holding full output in memory)
