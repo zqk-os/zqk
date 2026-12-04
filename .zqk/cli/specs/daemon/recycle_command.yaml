@@ -1,0 +1,19 @@
+$schema: ../schemas/command_spec.schema.json
+name: recycle
+short: Stop standalone and stale project daemons and restart them under the overseer on the current binary
+description: Gracefully stops any standalone or overseer-managed daemons for the current project root and restarts them under the unified overseer on the current binary.
+args:
+  type: no_args
+flags:
+  - name: stop-only
+    type: bool
+    default: false
+    description: Only stop running project daemons without starting a new overseer
+help:
+  examples:
+    - comment: Recycle all project daemons onto the current binary under overseer supervision
+      command: '%s daemon recycle'
+    - comment: Stop all project daemons without restarting
+      command: '%s daemon recycle --stop-only'
+run_e: runDaemonRecycle
+common_flags: true

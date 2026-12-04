@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -309,11 +310,19 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 	s.pgMgr.RegisterChild(cmd)
 	s.processes[spec.Name] = cmd
 
+	fp := FingerprintExecutable(exe, BuildVersion())
 	status.ActualState = ActualStateRunning
 	status.PID = pid
 	status.PGID = pid
+	status.Supervised = true
 	status.StartedAt = time.Now()
 	status.LastError = ""
+	status.BinaryPath = fp.Path
+	status.BinaryMtime = fp.Mtime
+	status.BinaryVersion = fp.Version
+	status.BinarySHA256 = fp.SHA256
+	status.StaleBinary = false
+	status.Hint = ""
 
 	// Launch async monitor for unexpected exit
 	goroutinelabels.NewGoroutine(fmt.Sprintf("overseer_exit_mon_%s", spec.Name), fmt.Sprintf("monitor process exit for daemon %s", spec.Name)).
@@ -427,27 +436,70 @@ func (s *Supervisor) Restart(ctx context.Context, name string) error {
 	return s.Reconcile(ctx)
 }
 
-// GetStatus returns the status of a single daemon.
+// RestartAll stops all currently supervised daemons and triggers reconciliation
+// so every enabled daemon restarts on the current binary.
+func (s *Supervisor) RestartAll(ctx context.Context) error {
+	s.mu.Lock()
+	pidsToStop := make([]int, 0, len(s.processes))
+	for name, cmd := range s.processes {
+		if cmd != nil && cmd.Process != nil {
+			pidsToStop = append(pidsToStop, cmd.Process.Pid)
+		}
+		if status, exists := s.statuses[name]; exists {
+			status.ActualState = ActualStateStopped
+			status.PID = 0
+			status.PGID = 0
+			status.Supervised = false
+			status.BackoffUntil = time.Time{}
+		}
+	}
+	s.processes = make(map[string]*exec.Cmd)
+	s.mu.Unlock()
+
+	for _, pid := range pidsToStop {
+		if err := s.pgMgr.TerminateGroup(ctx, pid, 500*time.Millisecond); err != nil {
+			logging.LogSwallowedError(err)
+		}
+	}
+
+	return s.Reconcile(ctx)
+}
+
+// GetStatus returns the status of a single daemon, enriched with unsupervised
+// singleton lock detection and binary staleness checks.
 func (s *Supervisor) GetStatus(name string) (*DaemonStatus, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	status, ok := s.statuses[name]
 	if !ok {
+		s.mu.Unlock()
 		return nil, errfmt.Errorf("daemon %q not found", name)
 	}
 	statusCopy := *status
+	projectRoot := s.projectRoot
+	s.mu.Unlock()
+
+	EnrichDaemonStatus(projectRoot, &statusCopy, CurrentBinaryFingerprint())
 	return &statusCopy, nil
 }
 
-// GetAllStatuses returns snapshots of all managed daemon statuses.
+// GetAllStatuses returns snapshots of all managed daemon statuses, sorted by name
+// and enriched with unsupervised singleton lock detection and binary staleness checks.
 func (s *Supervisor) GetAllStatuses() []DaemonStatus {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	statuses := make([]DaemonStatus, 0, len(s.statuses))
 	for _, status := range s.statuses {
 		statuses = append(statuses, *status)
+	}
+	projectRoot := s.projectRoot
+	s.mu.Unlock()
+
+	sort.Slice(statuses, func(i, j int) bool {
+		return statuses[i].Name < statuses[j].Name
+	})
+
+	currentBin := CurrentBinaryFingerprint()
+	for i := range statuses {
+		EnrichDaemonStatus(projectRoot, &statuses[i], currentBin)
 	}
 	return statuses
 }
