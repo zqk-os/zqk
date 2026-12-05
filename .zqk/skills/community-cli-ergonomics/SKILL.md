@@ -1,6 +1,10 @@
 ---
 name: community-cli-ergonomics
 description: CLI command taxonomy, ergonomics, findability, and responsive console feedback.
+seal_hash: dfeb323e87a67ee9bbba09b0208215ae5fa5ef8816e2a614f222ea013cc769bc
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T22:25:31-08:00
 ---
 
 # CLI Ergonomics, Command Taxonomy & Responsive Feedback
