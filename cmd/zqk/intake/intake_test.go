@@ -15,6 +15,7 @@ import (
 
 func TestIntakeCommand_NoArgs(t *testing.T) {
 	tempDir := t.TempDir()
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 	t.Setenv(zqkenv.TestRoot().Name(), tempDir)
 	t.Cleanup(func() {
 		_ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tempDir, nil))

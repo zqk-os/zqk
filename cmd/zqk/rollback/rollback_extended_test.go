@@ -43,6 +43,7 @@ func setupRollbackTestProject(t *testing.T) string {
 			t.Logf("cleanup teardown notice: %v", cleanupErr)
 		}
 	})
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	repoRoot := findModuleRoot(t)
