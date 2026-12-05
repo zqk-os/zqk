@@ -32,8 +32,7 @@ func NewCapabilityCmd() *cobra.Command {
 	cmd.PersistentFlags().StringP("format", "f", "table", "Output format")
 	cmd.AddCommand(newAuthorizeCmd())
 	cmd.AddCommand(newListCmd())
-	cli.RequireSession(cmd, false)
-	cli.RequireStorage(cmd, false)
+	cli.ConfigureRequirements(cmd, false, false)
 	return cmd
 }
 
