@@ -90,6 +90,12 @@ flags:
     type: string
     default: "lines"
     description: "Output format: lines, compact, table, json, yaml"
+  - name: stats
+    type: bool
+    description: "Display polyglot symbol-index coverage telemetry (per-language file counts, symbol counts, and coverage percentages)"
+  - name: stats-lang
+    type: string
+    description: "With --stats, filter telemetry by comma-separated languages (e.g. go,python,typescript)"
 help:
   examples:
     - comment: "Literal string search across repository"
@@ -114,6 +120,10 @@ help:
       command: "%s grep --impact Start --depth 2 --graph-format mermaid"
     - comment: "Compact token-budgeted output for AI agent context consumption"
       command: "%s grep 'error' -f compact --max-tokens 2000"
+    - comment: "Display polyglot symbol-index coverage telemetry"
+      command: "%s grep --stats"
+    - comment: "Filter polyglot symbol-index telemetry by language in JSON"
+      command: "%s grep --stats --stats-lang go,python -f json"
     - comment: "Rebuild and refresh persistent trigram index"
       command: "%s grep --reindex"
 common_flags: false
