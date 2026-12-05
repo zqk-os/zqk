@@ -19,7 +19,7 @@ type JSONRPCRequest struct {
 // JSONRPCResponse is the standard JSON-RPC 2.0 response structure
 type JSONRPCResponse struct {
 	JSONRPC string        `json:"jsonrpc"`          // Always "2.0"
-	ID      any           `json:"id,omitempty"`     // Request ID (matches request)
+	ID      any           `json:"id"`               // Request ID (matches request; null on parse error per JSON-RPC 2.0 §5)
 	Result  any           `json:"result,omitempty"` // Success result
 	Error   *JSONRPCError `json:"error,omitempty"`  // Error (if any)
 }

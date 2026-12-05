@@ -122,6 +122,11 @@ type Server struct {
 	// Current MCP session object ID (e.g. MCP-001) for disconnect callback; set on init/session create, cleared on disconnect
 	currentSessionID   string
 	currentSessionIDMu sync.RWMutex
+	// In-memory pre-auth sessions created during unauthenticated initialize elicitation.
+	// Never persisted to .zqk/state/mcp_sessions/ until authentication succeeds (GH-1637).
+	pendingAuthSessionsMu sync.Mutex
+	pendingAuthSessions   map[string]pendingAuthSession
+	pendingAuthSeq        atomic.Uint64
 	// In-memory session activity lease (last_activity persist is throttled; see TouchSessionLastActivity)
 	sessionActivityMu     sync.Mutex
 	sessionLastActivityAt time.Time

@@ -32,6 +32,80 @@ const (
 	keyTypeAPIKey              = "api_key"
 )
 
+// In-memory pre-auth session bounds (GH-1637: unauthenticated initialize must not write disk files).
+const (
+	pendingAuthSessionPrefix = "MCP-PENDING-"
+	pendingAuthSessionTTL    = 10 * time.Minute
+	maxPendingAuthSessions   = 256
+)
+
+type pendingAuthSession struct {
+	SessionID  string
+	ClientID   string
+	ClientName string
+	CreatedAt  time.Time
+}
+
+// createPendingAuthSession allocates a bounded in-memory pre-auth session ID without
+// touching .zqk/state/mcp_sessions/ on disk. The session is only persisted once
+// authentication succeeds (GH-1637).
+func (s *Server) createPendingAuthSession(clientID, clientName string) string {
+	now := time.Now().UTC()
+	sessionID := fmt.Sprintf("%s%d", pendingAuthSessionPrefix, s.pendingAuthSeq.Add(1))
+
+	s.pendingAuthSessionsMu.Lock()
+	defer s.pendingAuthSessionsMu.Unlock()
+
+	if s.pendingAuthSessions == nil {
+		s.pendingAuthSessions = make(map[string]pendingAuthSession)
+	}
+	for id, entry := range s.pendingAuthSessions {
+		if now.Sub(entry.CreatedAt) > pendingAuthSessionTTL {
+			delete(s.pendingAuthSessions, id)
+		}
+	}
+	if len(s.pendingAuthSessions) >= maxPendingAuthSessions {
+		var oldestID string
+		var oldestAt time.Time
+		for id, entry := range s.pendingAuthSessions {
+			if oldestID == emptyValue || entry.CreatedAt.Before(oldestAt) {
+				oldestID = id
+				oldestAt = entry.CreatedAt
+			}
+		}
+		if oldestID != emptyValue {
+			delete(s.pendingAuthSessions, oldestID)
+		}
+	}
+	s.pendingAuthSessions[sessionID] = pendingAuthSession{
+		SessionID:  sessionID,
+		ClientID:   clientID,
+		ClientName: clientName,
+		CreatedAt:  now,
+	}
+	return sessionID
+}
+
+// consumePendingAuthSession removes and returns a pending in-memory pre-auth session
+// if it exists and has not expired.
+func (s *Server) consumePendingAuthSession(sessionID string) (pendingAuthSession, bool) {
+	if sessionID == emptyValue {
+		return pendingAuthSession{}, false
+	}
+	s.pendingAuthSessionsMu.Lock()
+	defer s.pendingAuthSessionsMu.Unlock()
+
+	entry, ok := s.pendingAuthSessions[sessionID]
+	if !ok {
+		return pendingAuthSession{}, false
+	}
+	delete(s.pendingAuthSessions, sessionID)
+	if time.Since(entry.CreatedAt) > pendingAuthSessionTTL {
+		return pendingAuthSession{}, false
+	}
+	return entry, true
+}
+
 // validateProjectRootForProcessData ensures project root is the real repo root, not source (pkg/mcp, cmd/, etc.).
 // Prevents writing process data (mcp_sessions, etc.) into package or command directories.
 func validateProjectRootForProcessData(projectRoot string) error {
@@ -99,10 +173,15 @@ func migrateLegacyMCPSessionsIfPresent(projectRoot, stateDir string) {
 	}
 }
 
-// createAuthenticationSession creates an authentication session object for an unauthenticated client
-// Returns the session ID if successful, or empty string and error if creation fails
-// Uses direct file I/O to avoid import cycle with storage package
+// createAuthenticationSession persists an MCP session object for an authenticated client.
+// Refuses to write disk state when accountID is empty (GH-1637).
+// Returns the session ID if successful, or empty string and error if creation fails.
+// Uses direct file I/O to avoid import cycle with storage package.
 func (s *Server) createAuthenticationSession(ctx context.Context, clientID, clientName, accountID string) (string, error) {
+	if strings.TrimSpace(accountID) == emptyValue {
+		return "", errfmt.Errorf("cannot persist unauthenticated MCP session without account_id")
+	}
+
 	// Get project root and ensure it is the real repo root (never pkg/mcp or cmd/)
 	projectRoot := s.GetProjectRoot()
 	if err := validateProjectRootForProcessData(projectRoot); err != nil {

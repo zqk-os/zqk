@@ -253,6 +253,15 @@ func (sc *ServeCoordinator) handleReadError(readErr error, serverCtx context.Con
 		return sc.handleContextError(readErr, writer, trace, traceWriter)
 	}
 
+	// Malformed raw JSON line: emit JSON-RPC 2.0 -32700 Parse error and keep serving
+	// subsequent valid requests on the same connection (GH-1636).
+	if errors.Is(readErr, ErrMalformedJSON) {
+		if sc.processor != nil {
+			return sc.processor.handleParseError(readErr, &MessageFormat{IsRawJSON: true}, writer)
+		}
+		return nil
+	}
+
 	// Real error - shutdown
 	eventCtx := sc.server.getClientEventContext()
 	eventCtx.RecordEvent("disconnect", map[string]any{

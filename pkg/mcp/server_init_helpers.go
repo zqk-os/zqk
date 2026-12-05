@@ -392,15 +392,9 @@ func (s *Server) eliciteAuthentication(ctx context.Context, clientID string, cli
 }
 
 func (s *Server) prepareAuthSession(ctx context.Context, clientID string, initParams InitializeParams) string {
-	sessionID, sessionErr := s.createAuthenticationSession(ctx, clientID, initParams.ClientInfo.Name, "")
-	if sessionErr != nil {
-		logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
-		logging.Fluent(logger).Warn("Failed to create authentication session").
-			WithError(sessionErr).
-			EmitComponent("mcp_server").
-			String("client_id", clientID).
-			Log()
-	}
+	// Keep pre-auth session state strictly in memory so unauthenticated initialize
+	// requests never persist unbounded session files to .zqk/state/mcp_sessions/ (GH-1637).
+	sessionID := s.createPendingAuthSession(clientID, initParams.ClientInfo.Name)
 	if sessionID != emptyValue && !isHumanClient(initParams.ClientInfo.Name, clientID) {
 		observer.NotifyAgentConnection(ctx, observer.AgentConnectionInfo{
 			ClientID:   clientID,
@@ -438,8 +432,7 @@ func (s *Server) eliciteAccountID(ctx context.Context, clientID string, clientIn
 		message = fmt.Sprintf("Account ID is required. Please provide your account_id. Available accounts: %v", availableAccountIDs)
 	}
 	if sessionID != emptyValue {
-		message = fmt.Sprintf("%s Session created: %s.", message, sessionID)
-		s.SetCurrentSessionID(sessionID)
+		message = fmt.Sprintf("%s Pending session: %s.", message, sessionID)
 	}
 
 	elicitationParams := []ElicitationParam{
@@ -485,8 +478,7 @@ func (s *Server) eliciteCredentials(ctx context.Context, clientID string, client
 
 	message := "Authentication required. Provide capabilities.account_id (or ZQK_MCP_ACCOUNT_ID on local stdio), a project stdio token (ZQK_MCP_STDIO_TOKEN matching .zqk/mcp/stdio.token), an exact trusted_stdio_clients entry in .zqk/mcp/config.yaml, or credentials."
 	if sessionID != emptyValue {
-		message = fmt.Sprintf("Authentication required. Session created: %s. Provide capabilities.account_id (or ZQK_MCP_ACCOUNT_ID on local stdio), a project stdio token (ZQK_MCP_STDIO_TOKEN matching .zqk/mcp/stdio.token), or credentials to authenticate.", sessionID)
-		s.SetCurrentSessionID(sessionID)
+		message = fmt.Sprintf("Authentication required. Pending session: %s. Provide capabilities.account_id (or ZQK_MCP_ACCOUNT_ID on local stdio), a project stdio token (ZQK_MCP_STDIO_TOKEN matching .zqk/mcp/stdio.token), or credentials to authenticate.", sessionID)
 	}
 
 	enabledStrategies := s.enabledAuthStrategiesOrDefault(ctx, clientID)
@@ -643,12 +635,34 @@ func (s *Server) initializeSecurityContext(ctx context.Context, clientInfo map[s
 	secCtx := InitializeSecurityContextFromMCP(clientInfo)
 	s.SetSecurityContext(secCtx)
 
-	// Track current session ID so we can mark it disconnected on client disconnect
+	// Persist any in-memory pre-auth session only now that authentication has succeeded (GH-1637).
 	if sessionID, ok := clientInfo[clientInfoSessionID].(string); ok && sessionID != emptyValue {
+		if pending, isPending := s.consumePendingAuthSession(sessionID); isPending {
+			accountID := emptyValue
+			if secCtx != nil {
+				accountID = secCtx.AccountID
+			}
+			persistedID, err := s.createAuthenticationSession(ctx, pending.ClientID, pending.ClientName, accountID)
+			if err != nil {
+				if s.getTraceWriter() != nil {
+					logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
+					logging.Fluent(logger).Warn("Failed to persist authenticated session").
+						String("pending_session_id", sessionID).
+						WithError(err).
+						EmitComponent("mcp_server").
+						String("trace", "true").
+						Log()
+				}
+				return secCtx
+			}
+			sessionID = persistedID
+			clientInfo[clientInfoSessionID] = persistedID
+		}
+
+		// Track current session ID so we can mark it disconnected on client disconnect
 		s.SetCurrentSessionID(sessionID)
-	}
-	// Update authentication session if it exists
-	if sessionID, ok := clientInfo[clientInfoSessionID].(string); ok && sessionID != emptyValue {
+
+		// Update authentication session if it exists
 		goroutinelabels.NewGoroutine("mcp_auth_session_updater", fmt.Sprintf("updating authentication session %s", sessionID)).
 			StartSimple(func() {
 				if err := s.updateAuthenticationSession(ctx, sessionID, secCtx, clientInfo); err != nil && s.getTraceWriter() != nil {
