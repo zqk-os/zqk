@@ -12,6 +12,7 @@
 ## Architecture & Advanced Protocols
 
 - **[AI Agent Onboarding](./AI_AGENT_ONBOARDING.md)** — Directives and conventions for autonomous AI agents operating on ZQK Core.
+- **[Per-Vendor Asset Location Matrix](./VENDOR_LOCATION_MATRIX.md)** — Where `agent-onboard` writes directives, hooks, subagents, MCP configs, and `.zqk/skills/` symlinks across every supported host.
 - **[Core Architecture](../architecture/README.md)** — Foundational architecture, Knowledge Kernel, and daemon topology.
 - **[Scheduler & Maintenance](../howto/SCHEDULER_AND_MAINTENANCE.md)** — Daemon operation: `./bin/zqk scheduler start|stop|status`. Standard CRUD commands work offline without daemons.
 

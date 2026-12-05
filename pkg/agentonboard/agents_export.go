@@ -58,13 +58,7 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 	if vendor != VendorClaudeCode {
 		return nil, errfmt.Errorf("unsupported roster export vendor %q: currently supported: %s", opts.Vendor, VendorClaudeCode)
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	sec := opts.SecurityContext
-	if sec == nil {
-		sec = pkgctx.NewSystemSecurityContext()
-	}
+	ctx, sec := ensureExportContext(ctx, opts.SecurityContext)
 
 	personas, skillsByID, err := loadApprovedPersonasAndSkills(ctx, opts.ProjectRoot, opts.Storage, sec)
 	if err != nil {
@@ -381,6 +375,31 @@ func extractStringSlice(raw any) []string {
 	}
 }
 
+func ensureExportContext(ctx context.Context, sec *pkgctx.SecurityContext) (context.Context, *pkgctx.SecurityContext) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sec == nil {
+		sec = pkgctx.NewSystemSecurityContext()
+	}
+	return ctx, sec
+}
+
+func openProjectStorage(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider) (storage.ObjectStorageProvider, func()) {
+	if sp != nil || !pathExists(filepath.Join(projectRoot, paths.ProjectDataDir)) {
+		return sp, func() {}
+	}
+	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	if err != nil || factory == nil {
+		return nil, func() {}
+	}
+	return factory.GetStorage(), func() {
+		// Always drain and release WAL/write-behind workers for storage factories we own
+		// so background goroutines do not outlive ExportHostAgents / MaterializeKernelSkills / Run.
+		_ = factory.Shutdown(context.Background())
+	}
+}
+
 func loadApprovedPersonasAndSkills(
 	ctx context.Context,
 	projectRoot string,
@@ -390,17 +409,8 @@ func loadApprovedPersonasAndSkills(
 	personasByID := map[string]map[string]any{}
 	skillsByID := map[string]map[string]any{}
 
-	activeStorage := sp
-	if activeStorage == nil && pathExists(filepath.Join(projectRoot, paths.ProjectDataDir)) {
-		if factory, err := storage.NewStorageFactory(ctx, projectRoot); err == nil && factory != nil {
-			defer func() {
-				// Always drain and release WAL/write-behind workers for storage factories we own
-				// so background goroutines do not outlive ExportHostAgents / Run.
-				_ = factory.Shutdown(context.Background())
-			}()
-			activeStorage = factory.GetStorage()
-		}
-	}
+	activeStorage, closeStorage := openProjectStorage(ctx, projectRoot, sp)
+	defer closeStorage()
 
 	if activeStorage != nil {
 		if pRes, err := activeStorage.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{

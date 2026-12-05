@@ -207,6 +207,18 @@ func Run(opts Options) (*Result, error) {
 		}
 		res.PackPaths = packPaths
 
+		matRes, matErr := MaterializeKernelSkills(context.Background(), MaterializeSkillsOptions{
+			ProjectRoot: root,
+			DryRun:      opts.DryRun,
+			Force:       opts.Force,
+		})
+		if matErr != nil {
+			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: matErr.Error()}
+			res.Status = ResultBlocked
+			res.NextSteps = []string{"Fix .zqk/skills materialization errors, then re-run agent-onboard"}
+			return res, nil
+		}
+
 		skillDetected := detected
 		if len(opts.VendorFilter) > 0 {
 			for _, v := range vendors {
@@ -221,6 +233,9 @@ func Run(opts Options) (*Result, error) {
 			res.Status = ResultBlocked
 			res.NextSteps = []string{"Fix skill sync errors, then re-run agent-onboard"}
 			return res, nil
+		}
+		if matRes != nil {
+			skillRes.Materialized = matRes.Written
 		}
 		res.SkillsSync = skillRes
 
@@ -253,6 +268,7 @@ func Run(opts Options) (*Result, error) {
 			"files":                 primed,
 			objects.FieldKeySkipped: skipped,
 			"pack_paths":            packPaths,
+			"skills_materialized":   skillRes.Materialized,
 			"skills_linked":         skillRes.Linked,
 			"skills_pruned":         skillRes.Pruned,
 			"skills_skipped":        skillRes.Skipped,
