@@ -8,8 +8,17 @@ type Mode string
 const (
 	// ModeText performs text/regex matching with optional trigram indexing.
 	ModeText Mode = "text"
-	// ModeAST performs Go AST structural pattern matching.
+	// ModeAST performs polyglot AST structural pattern matching.
 	ModeAST Mode = "ast"
+	// ModeRefs performs cross-file symbol definition and reference lookup across polyglot AST languages.
+	ModeRefs Mode = "refs"
+)
+
+const (
+	// RefRoleDefinition classifies a match as an AST symbol declaration/definition.
+	RefRoleDefinition = "definition"
+	// RefRoleReference classifies a match as a symbol call site or usage reference.
+	RefRoleReference = "reference"
 )
 
 // SearchOptions defines the parameters for a search operation.
@@ -31,6 +40,8 @@ type SearchOptions struct {
 	ASTKind string `json:"ast_kind,omitempty" yaml:"ast_kind,omitempty"`
 	// ASTReceiver filters AST method search by receiver type name (e.g. "Engine").
 	ASTReceiver string `json:"ast_receiver,omitempty" yaml:"ast_receiver,omitempty"`
+	// RefsSymbol specifies the target symbol name for cross-file definition & reference lookup (--refs).
+	RefsSymbol string `json:"refs_symbol,omitempty" yaml:"refs_symbol,omitempty"`
 
 	// FileExtensions restricts search to files with matching extensions (e.g. []string{".go"}).
 	FileExtensions []string `json:"file_extensions,omitempty" yaml:"file_extensions,omitempty"`
@@ -72,10 +83,14 @@ type Match struct {
 
 	// SymbolKind indicates the AST declaration kind ("func", "struct", "interface", etc.) if in AST mode.
 	SymbolKind string `json:"symbol_kind,omitempty" yaml:"symbol_kind,omitempty"`
-	// SymbolName is the identifier name if matched in AST mode.
+	// SymbolName is the identifier name if matched in AST or refs mode.
 	SymbolName string `json:"symbol_name,omitempty" yaml:"symbol_name,omitempty"`
 	// Receiver is the method receiver type name if matched in AST mode.
 	Receiver string `json:"receiver,omitempty" yaml:"receiver,omitempty"`
+	// RefRole classifies a cross-file refs match as "definition" or "reference".
+	RefRole string `json:"ref_role,omitempty" yaml:"ref_role,omitempty"`
+	// EnclosingSymbol names the enclosing function/method/class/struct for a reference match, when known.
+	EnclosingSymbol string `json:"enclosing_symbol,omitempty" yaml:"enclosing_symbol,omitempty"`
 }
 
 // SearchResult aggregates matches and performance metadata.

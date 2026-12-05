@@ -48,7 +48,7 @@ func EstimateMatchTokens(m Match) int {
 // EnvelopePayloadBytes returns the fixed outer payload overhead in bytes for a given output format.
 func EnvelopePayloadBytes(format string) int {
 	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "compact", "lines", "text":
+	case "compact", "lines", "text", "table":
 		return 0
 	default:
 		return jsonResultEnvelopeBytes
@@ -56,12 +56,12 @@ func EnvelopePayloadBytes(format string) int {
 }
 
 // EstimateMatchPayloadBytes estimates the serialized byte contribution of a single Match
-// for the given output format ("compact", "lines"/"text", or default "json").
+// for the given output format ("compact", "lines"/"text"/"table", or default "json").
 func EstimateMatchPayloadBytes(m Match, format string, includeFileHeader bool) int {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "compact":
 		return estimateCompactMatchBytes(m, includeFileHeader)
-	case "lines", "text":
+	case "lines", "text", "table":
 		return estimateTextMatchBytes(m)
 	default:
 		return estimateJSONMatchBytes(m)
@@ -80,6 +80,9 @@ func estimateCompactMatchBytes(m Match, includeFileHeader bool) int {
 
 func estimateTextMatchBytes(m Match) int {
 	n := len(m.File) + len(m.LineContent) + 16
+	if m.RefRole != "" {
+		n += len(m.RefRole) + len(m.EnclosingSymbol) + 12
+	}
 	if m.SymbolKind != "" {
 		n += len(m.SymbolKind) + len(m.SymbolName) + len(m.Receiver) + 8
 	}
@@ -105,6 +108,12 @@ func estimateJSONMatchBytes(m Match) int {
 	}
 	if m.Receiver != "" {
 		n += 22 + jsonEscapedLen(m.Receiver)
+	}
+	if m.RefRole != "" {
+		n += 22 + jsonEscapedLen(m.RefRole)
+	}
+	if m.EnclosingSymbol != "" {
+		n += 30 + jsonEscapedLen(m.EnclosingSymbol)
 	}
 	if len(m.ContextBefore) > 0 {
 		n += 36
