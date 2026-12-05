@@ -1,0 +1,36 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "self-test"
+short: "Run a bounded fast offline post-install self-test of workspace, search, skills, and MCP"
+description: |
+  Run a fast, bounded (<5s), offline, zero-subprocess post-install verification
+  across four core dimensions: workspace CAS layout, polyglot search (Go and
+  Python callers/callees), workspace skill seal integrity, and project-local
+  MCP configuration.
+
+  Supports human-readable text (default), json, and yaml output via -f/--format.
+  Exits non-zero when any check fails.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "skip-mcp"
+    type: "bool"
+    default: false
+    description: "Skip project-local MCP configuration verification check"
+
+help:
+  examples:
+    - comment: "Run bounded offline post-install self-test"
+      command: "%s system self-test"
+    - comment: "Skip MCP configuration check"
+      command: "%s system self-test --skip-mcp"
+    - comment: "Output structured JSON self-test report"
+      command: "%s system self-test -f json"
+    - comment: "Output structured YAML self-test report"
+      command: "%s system self-test -f yaml"
+
+run_e: "runSystemSelfTest"
+common_flags: false
