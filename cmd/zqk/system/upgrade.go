@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	systempkg "github.com/zqk-os/zqk/pkg/system"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -27,6 +28,7 @@ const (
 	upgradeFlagDryRun    = "dry-run"
 	upgradeFlagNoRecycle = "no-recycle"
 	upgradeFlagNoOnboard = "no-onboard"
+	upgradeFlagSelfTest  = "self-test"
 
 	upgradeOverseerIPCTimeout = 2 * time.Second
 	upgradeMCPProbeTimeout    = 5 * time.Second
@@ -84,6 +86,7 @@ type SystemUpgradeResult struct {
 	AgentOnboard   *UpgradeOnboardResult      `json:"agent_onboard,omitempty" yaml:"agent_onboard,omitempty"`
 	Daemons        *UpgradeDaemonResult       `json:"daemons,omitempty" yaml:"daemons,omitempty"`
 	MCP            *UpgradeMCPResult          `json:"mcp,omitempty" yaml:"mcp,omitempty"`
+	SelfTest       *systempkg.SelfTestReport  `json:"self_test,omitempty" yaml:"self_test,omitempty"`
 	Warnings       []string                   `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 	PendingActions []string                   `json:"pending_actions,omitempty" yaml:"pending_actions,omitempty"`
 }
@@ -135,6 +138,7 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 	dryRun, _ := cmd.Flags().GetBool(upgradeFlagDryRun)
 	noRecycle, _ := cmd.Flags().GetBool(upgradeFlagNoRecycle)
 	noOnboard, _ := cmd.Flags().GetBool(upgradeFlagNoOnboard)
+	selfTest, _ := cmd.Flags().GetBool(upgradeFlagSelfTest)
 
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -235,6 +239,18 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 	result.MCP = mcpRes
 	result.Warnings = append(result.Warnings, mcpRes.Warnings...)
 
+	// 8. Opt-in offline post-upgrade self-test verification.
+	if selfTest {
+		if dryRun {
+			result.PendingCount++
+			result.PendingActions = append(result.PendingActions, "run offline post-upgrade self-test")
+		} else {
+			result.SelfTest = systempkg.RunSelfTest(ctx, systempkg.SelfTestOptions{
+				ProjectRoot: projectRoot,
+			})
+		}
+	}
+
 	result.UpToDate = result.PendingCount == 0
 
 	format := cli.GetFormat(cmd)
@@ -251,6 +267,15 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 			"%d pending upgrade action(s); run '%s'",
 			result.PendingCount,
 			paths.CLIUsage("system", "upgrade"),
+		)
+	}
+	if result.SelfTest != nil && !result.SelfTest.Passed {
+		return errfmt.Errorf(
+			"post-upgrade self-test failed (%d/%d passed, %d failed, %d skipped)",
+			result.SelfTest.PassedCount,
+			result.SelfTest.Total,
+			result.SelfTest.FailedCount,
+			result.SelfTest.SkippedCount,
 		)
 	}
 	return nil
@@ -649,6 +674,20 @@ func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
 		if res.MCP.MCPReconnectNote != emptyValue {
 			fmt.Fprintf(&b, "\nNote: %s\n", res.MCP.MCPReconnectNote)
 		}
+	}
+
+	if res.SelfTest != nil {
+		status := "PASS"
+		if !res.SelfTest.Passed {
+			status = "FAIL"
+		}
+		fmt.Fprintf(&b, "Self-Test:      %s (%d/%d passed, %d failed, %d skipped)\n",
+			status,
+			res.SelfTest.PassedCount,
+			res.SelfTest.Total,
+			res.SelfTest.FailedCount,
+			res.SelfTest.SkippedCount,
+		)
 	}
 
 	if len(res.PendingActions) > 0 {
