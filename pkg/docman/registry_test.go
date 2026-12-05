@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -302,5 +303,171 @@ func TestRegisterShippedDocs_FailClosed(t *testing.T) {
 	_, _, err := RegisterShippedDocs(context.Background(), "", nil)
 	if err == nil {
 		t.Errorf("expected error on empty projectRoot, got nil")
+	}
+}
+
+func TestRegistry_RegisterPaths(t *testing.T) {
+	t.Parallel()
+	mockStore := newMockDocStorageProvider()
+	tmpDir := t.TempDir()
+
+	// Seed multiple markdown files; only targeted paths should be registered
+	files := map[string]string{
+		"docs/releases/v0.11.8.md":   "# Release v0.11.8\nRelease notes.",
+		"docs/architecture/adr_1.md": "# ADR 1\nArchitectural decision.",
+		"docs/guides/guide.md":       "# User Guide\nGuide content.",
+		"docs/guides/untracked.md":   "# Untracked\nShould not be registered.",
+		"docs/notes/readme.txt":      "Plain text file",
+	}
+	for relPath, content := range files {
+		fullPath := filepath.Join(tmpDir, relPath)
+		if err := fileutil.MkdirAll(filepath.Dir(fullPath), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir failed: %v", err)
+		}
+		if err := fileutil.WriteFile(fullPath, []byte(content), paths.FilePerm644); err != nil {
+			t.Fatalf("write file failed: %v", err)
+		}
+	}
+
+	reg := NewRegistry(mockStore, tmpDir)
+	ctx := context.Background()
+
+	// 1. Dry-run single path should report 1 created, 0 skipped and persist nothing
+	created, skipped, err := reg.RegisterPaths(ctx, "test", []string{"docs/releases/v0.11.8.md"}, true)
+	if err != nil {
+		t.Fatalf("RegisterPaths dry-run failed: %v", err)
+	}
+	if created != 1 || skipped != 0 {
+		t.Fatalf("dry-run expected created=1, skipped=0, got created=%d, skipped=%d", created, skipped)
+	}
+	if len(mockStore.objects) != 0 {
+		t.Fatalf("dry-run should not persist objects, got %d", len(mockStore.objects))
+	}
+
+	// 2. Single path registration
+	created, skipped, err = reg.RegisterPaths(ctx, "test", []string{"docs/releases/v0.11.8.md"}, false)
+	if err != nil {
+		t.Fatalf("RegisterPaths single failed: %v", err)
+	}
+	if created != 1 || skipped != 0 {
+		t.Fatalf("expected created=1, skipped=0, got created=%d, skipped=%d", created, skipped)
+	}
+	if len(mockStore.objects) != 1 {
+		t.Fatalf("expected 1 persisted object, got %d", len(mockStore.objects))
+	}
+
+	// 3. Repeat registration skips already-registered path
+	created, skipped, err = reg.RegisterPaths(ctx, "test", []string{"./docs/releases/v0.11.8.md"}, false)
+	if err != nil {
+		t.Fatalf("RegisterPaths repeat failed: %v", err)
+	}
+	if created != 0 || skipped != 1 {
+		t.Fatalf("repeat expected created=0, skipped=1, got created=%d, skipped=%d", created, skipped)
+	}
+
+	// 4. Comma-separated, repeatable, ./-prefixed, and absolute path inside projectRoot
+	absGuide := filepath.Join(tmpDir, "docs/guides/guide.md")
+	created, skipped, err = reg.RegisterPaths(ctx, "test", []string{
+		"./docs/architecture/adr_1.md, docs/releases/v0.11.8.md",
+		absGuide,
+	}, false)
+	if err != nil {
+		t.Fatalf("RegisterPaths multi failed: %v", err)
+	}
+	if created != 2 || skipped != 1 {
+		t.Fatalf("multi expected created=2, skipped=1, got created=%d, skipped=%d", created, skipped)
+	}
+	if len(mockStore.objects) != 3 {
+		t.Fatalf("expected 3 persisted objects total, got %d", len(mockStore.objects))
+	}
+
+	registeredPaths := make(map[string]bool)
+	for _, obj := range mockStore.objects {
+		p, _ := obj[objects.FieldKeyPath].(string)
+		registeredPaths[paths.NormalizeDocEntryPathForKey(p)] = true
+	}
+	for _, expected := range []string{
+		"docs/releases/v0.11.8.md",
+		"docs/architecture/adr_1.md",
+		"docs/guides/guide.md",
+	} {
+		if !registeredPaths[expected] {
+			t.Errorf("expected %s to be registered", expected)
+		}
+	}
+	if registeredPaths["docs/guides/untracked.md"] {
+		t.Errorf("untracked doc should NOT be registered")
+	}
+}
+
+func TestRegistry_RegisterPaths_FailClosed(t *testing.T) {
+	t.Parallel()
+	mockStore := newMockDocStorageProvider()
+	tmpDir := t.TempDir()
+
+	// Create a valid directory and a non-markdown file
+	txtPath := filepath.Join(tmpDir, "docs", "notes.txt")
+	if err := fileutil.MkdirAll(filepath.Dir(txtPath), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := fileutil.WriteFile(txtPath, []byte("not markdown"), paths.FilePerm644); err != nil {
+		t.Fatalf("write file failed: %v", err)
+	}
+
+	outsideFile := filepath.Join(t.TempDir(), "outside.md")
+	if err := fileutil.WriteFile(outsideFile, []byte("# Outside"), paths.FilePerm644); err != nil {
+		t.Fatalf("write outside file failed: %v", err)
+	}
+
+	reg := NewRegistry(mockStore, tmpDir)
+	ctx := context.Background()
+
+	cases := []struct {
+		name      string
+		rawPaths  []string
+		wantError string
+	}{
+		{
+			name:      "missing file",
+			rawPaths:  []string{"docs/does_not_exist.md"},
+			wantError: "not found",
+		},
+		{
+			name:      "relative path traversal",
+			rawPaths:  []string{"../outside.md"},
+			wantError: "escapes project root",
+		},
+		{
+			name:      "absolute path outside project root",
+			rawPaths:  []string{outsideFile},
+			wantError: "escapes project root",
+		},
+		{
+			name:      "directory path",
+			rawPaths:  []string{"docs"},
+			wantError: "is a directory",
+		},
+		{
+			name:      "non-markdown file",
+			rawPaths:  []string{"docs/notes.txt"},
+			wantError: "not a markdown",
+		},
+		{
+			name:      "empty path list",
+			rawPaths:  []string{" , "},
+			wantError: "no documentation paths specified",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			created, skipped, err := reg.RegisterPaths(ctx, "test", tc.rawPaths, false)
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil (created=%d, skipped=%d)", tc.wantError, created, skipped)
+			}
+			if !strings.Contains(err.Error(), tc.wantError) {
+				t.Errorf("expected error containing %q, got: %v", tc.wantError, err)
+			}
+		})
 	}
 }
