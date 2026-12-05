@@ -36,6 +36,7 @@ The architecture is built on four core pillars:
 - **[Zero-CGO Polyglot AST Call-Graph & Impact Engine ADR](./ADR_POLYGLOT_AST_CALLGRAPH_AND_IMPACT_ENGINE.md)**: Bidirectional 1-hop caller/callee resolution, multi-hop transitive impact traversal, and Mermaid/DOT rendering across 9 languages.
 - **[Unified Operator Diagnostics & Post-Upgrade Self-Healing ADR](./ADR_OPERATOR_DIAGNOSTICS_AND_SELF_HEALING.md)**: Layered diagnostic surface (`zqk system upgrade`, `doctor`, `health-digest`, `self-test`, `daemon top`), project-local MCP isolation, and SHA-256 stale-binary verification.
 - **[Full-Matrix Main Branch Protection & Multi-Surface Release Parity ADR](./ADR_MAIN_BRANCH_PROTECTION_AND_MULTI_SURFACE_RELEASE_PARITY.md)**: Fail-closed 19-gate `main` branch protection and automated 4-surface release parity verification (`pkg/releasegate`, `zqk ci release-preflight`).
+- **[Deterministic Test Isolation, Host-Global Config Guards & LIFO TempDir Teardown ADR](./ADR_DETERMINISTIC_TEST_ISOLATION_AND_TEARDOWN.md)**: Fail-closed `go test` guards preventing host-global MCP pollution, `HOME`/`XDG_CONFIG_HOME` test isolation, and LIFO `t.Cleanup` draining.
 
 ---
 
