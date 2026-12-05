@@ -1,6 +1,6 @@
 # In-Process Code Search Engine (`pkg/search`)
 
-`pkg/search` provides an in-process, pure-Go code search engine featuring trigram inverted indexing, polyglot AST structural queries (Go, C, C++, Rust, Java, Python, TypeScript/JavaScript, React, Vue.js, Ruby, and Shell), cross-file symbol references, call/impact graphs, and strict token-budgeted formatting designed for AI agent context efficiency.
+`pkg/search` provides an in-process, pure-Go code search engine featuring trigram inverted indexing, polyglot AST structural queries (Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript/JavaScript, React, Vue.js, Ruby, and Shell), cross-file symbol references, call/impact graphs, and strict token-budgeted formatting designed for AI agent context efficiency.
 
 Accessible via the CLI as `zqk grep` (or alias `zgrep`).
 
@@ -15,7 +15,7 @@ When AI agents execute shell tools like `grep -rn` or `find . | xargs grep`:
 
 `pkg/search` solves all three issues:
 - **Zero External Dependencies:** 100% pure Go compiled into the single `zqk` binary.
-- **Polyglot AST Structural Queries:** Queries Go AST natively and extracts structural declarations (`func`, `method`, `struct`, `class`, `interface`, `trait`, `enum`, `module`, `type`) and receiver/class scopes (`--ast --recv <Type>`) across 11 languages.
+- **Polyglot AST Structural Queries:** Queries Go AST natively and extracts structural declarations (`func`, `method`, `struct`, `class`, `interface`, `trait`, `enum`, `module`, `type`) and receiver/class scopes (`--ast --recv <Type>`) across 13 languages.
 - **Cross-File Call & Impact Graphs:** Resolves definitions/references (`--refs`), 1-hop callers (`--callers`), 1-hop callees (`--callees`), and transitive multi-hop impact (`--impact --depth N`) with optional Mermaid/Graphviz DOT rendering (`--graph-format mermaid|dot`).
 - **Token Budgeting:** Strictly truncates and summarizes output to a target token ceiling (`-f compact --max-tokens 2000`, or `-f json` for structured parsing).
 - **Trigram Indexing & Telemetry:** Pre-indexes file trigrams for fast indexed substring queries, with built-in symbol-index coverage telemetry (`--stats`), compliance ROI scorecards (`--roi`), and self-benchmarking (`--bench`).
@@ -46,7 +46,7 @@ zqk grep -c "StorageProvider" -f json
 ```
 
 ### B. Polyglot AST Structural Search
-Search code semantically across Go, C, C++, Rust, Java, Python, TypeScript/JS, React, Vue.js, Ruby, and Shell:
+Search code semantically across Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript/JS, React, Vue.js, Ruby, and Shell:
 ```bash
 # Find all struct/class definitions
 zqk grep --ast --kind struct
@@ -96,7 +96,7 @@ zqk grep --bench
 | File | Purpose |
 |---|---|
 | `ast.go` | Go AST parser: extracts functions, structs, interfaces, methods, and receivers. |
-| `ast_polyglot.go` / `ast_polyglot_languages.go` | Zero-dependency polyglot AST extractors for C, C++, Rust, Java, Python, TypeScript/JS, React, Vue.js, Ruby, and Shell. |
+| `ast_polyglot.go` / `ast_polyglot_languages.go` | Zero-dependency polyglot AST extractors for C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript/JS, React, Vue.js, Ruby, and Shell. |
 | `refs.go` / `callers.go` / `callees.go` / `impact.go` | Cross-file symbol reference resolver, 1-hop caller/callee extractors, and multi-hop transitive impact traversal. |
 | `callgraph_render.go` | Mermaid and Graphviz DOT renderer for `--callers`, `--callees`, and `--impact`. |
 | `trigram.go` | Trigram generator and inverted index for rapid sub-word candidate filtering. |

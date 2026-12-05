@@ -46,10 +46,10 @@ func TestExtensionsForLanguages_UnsupportedListsShellAndRuby(t *testing.T) {
 	assert.Contains(t, err.Error(), "ruby")
 }
 
-func TestNewGrepCmd_HelpListsAll11PolyglotLanguages(t *testing.T) {
+func TestNewGrepCmd_HelpListsAll13PolyglotLanguages(t *testing.T) {
 	t.Parallel()
 
-	const wantLanguages = "Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React, Shell, Ruby"
+	const wantLanguages = "Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Shell, Ruby"
 
 	cmd := NewGrepCmd()
 	normalizedLong := strings.Join(strings.Fields(cmd.Long), " ")
@@ -59,6 +59,20 @@ func TestNewGrepCmd_HelpListsAll11PolyglotLanguages(t *testing.T) {
 	astFlag := cmd.Flags().Lookup("ast")
 	require.NotNil(t, astFlag)
 	assert.Contains(t, astFlag.Usage, wantLanguages)
+}
+
+func TestExtensionsForLanguages_KotlinAndSwift(t *testing.T) {
+	t.Parallel()
+
+	for _, alias := range []string{"kotlin", "kt", "kts"} {
+		exts, err := extensionsForLanguages([]string{alias})
+		require.NoError(t, err, "alias=%s", alias)
+		assert.Equal(t, []string{".kt", ".kts"}, exts, "alias=%s", alias)
+	}
+
+	exts, err := extensionsForLanguages([]string{"swift"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{".swift"}, exts)
 }
 
 func TestGrepCmd_AST_LangShellAndRuby(t *testing.T) {

@@ -35,6 +35,16 @@ var (
 	reRubyModule = regexp.MustCompile(`^(\s*)module\s+([A-Z][A-Za-z0-9_:]*)`)
 	reRubyClass  = regexp.MustCompile(`^(\s*)class\s+([A-Z][A-Za-z0-9_:]*)`)
 	reRubyDef    = regexp.MustCompile(`^(\s*)def\s+(?:self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)`)
+
+	// Kotlin declarations
+	reKotlinType  = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|abstract|final|open|sealed|data|inner|value|inline|annotation|companion|expect|actual|external|fun)\s+)*(enum\s+class|class|interface|object)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	reKotlinAlias = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal)\s+)*typealias\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	reKotlinFun   = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|override|open|final|abstract|suspend|inline|infix|operator|tailrec|external|expect|actual)\s+)*fun\s+(?:<[^>]+>\s+)?(?:([A-Za-z_][A-Za-z0-9_<>?]*)\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
+
+	// Swift declarations
+	reSwiftType  = regexp.MustCompile(`^\s*(?:(?:public|private|fileprivate|internal|open|final|indirect|nonisolated|distributed)\s+)*(class|struct|enum|protocol|actor|extension)\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	reSwiftAlias = regexp.MustCompile(`^\s*(?:(?:public|private|fileprivate|internal|open)\s+)*typealias\s+([A-Za-z_][A-Za-z0-9_]*)`)
+	reSwiftFunc  = regexp.MustCompile(`^\s*(?:(?:public|private|fileprivate|internal|open|static|class|override|mutating|nonmutating|final|nonisolated|async)\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*\(`)
 )
 
 var cCppControlKeywords = map[string]bool{
@@ -402,6 +412,181 @@ func extractRubySymbols(lines [][]byte) []polyglotSymbol {
 				Line:     lineNo,
 				Column:   m[4] + 1,
 			})
+		}
+	}
+	return syms
+}
+
+func extractKotlinSymbols(lines [][]byte) []polyglotSymbol {
+	var syms []polyglotSymbol
+	type ktScope struct {
+		name  string
+		depth int
+	}
+	var stack []ktScope
+	braceDepth := 0
+	inBlockComment := false
+
+	for i, raw := range lines {
+		line := string(raw)
+		trimmed := strings.TrimSpace(line)
+		if inBlockComment {
+			if strings.Contains(trimmed, "*/") {
+				inBlockComment = false
+			}
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "/*") {
+			if !strings.Contains(trimmed, "*/") {
+				inBlockComment = true
+			}
+			continue
+		}
+
+		lineNo := i + 1
+		if m := reKotlinType.FindStringSubmatchIndex(line); m != nil {
+			rawKind := strings.TrimSpace(line[m[2]:m[3]])
+			name := line[m[4]:m[5]]
+			kind := rawKind
+			if strings.HasPrefix(rawKind, "enum") {
+				kind = "enum"
+			} else if rawKind == "object" {
+				kind = "class"
+			}
+			syms = append(syms, polyglotSymbol{
+				Kind:   kind,
+				Name:   name,
+				Line:   lineNo,
+				Column: m[4] + 1,
+			})
+			if strings.Contains(line, "{") {
+				stack = append(stack, ktScope{name: name, depth: braceDepth + 1})
+			}
+		} else if m := reKotlinAlias.FindStringSubmatchIndex(line); m != nil {
+			syms = append(syms, polyglotSymbol{
+				Kind:   "type",
+				Name:   line[m[2]:m[3]],
+				Line:   lineNo,
+				Column: m[2] + 1,
+			})
+		} else if m := reKotlinFun.FindStringSubmatchIndex(line); m != nil {
+			extRecv := ""
+			if m[2] >= 0 && m[3] >= 0 {
+				extRecv = strings.TrimRight(strings.Split(line[m[2]:m[3]], "<")[0], "?")
+			}
+			name := line[m[4]:m[5]]
+			kind := "func"
+			recv := extRecv
+			if recv != "" {
+				kind = "method"
+			} else if len(stack) > 0 && braceDepth >= stack[len(stack)-1].depth {
+				kind = "method"
+				recv = stack[len(stack)-1].name
+			}
+			syms = append(syms, polyglotSymbol{
+				Kind:     kind,
+				Name:     name,
+				Receiver: recv,
+				Line:     lineNo,
+				Column:   m[4] + 1,
+			})
+		}
+
+		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+		if braceDepth < 0 {
+			braceDepth = 0
+		}
+		for len(stack) > 0 && braceDepth < stack[len(stack)-1].depth {
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return syms
+}
+
+func extractSwiftSymbols(lines [][]byte) []polyglotSymbol {
+	var syms []polyglotSymbol
+	type swiftScope struct {
+		name  string
+		depth int
+	}
+	var stack []swiftScope
+	braceDepth := 0
+	inBlockComment := false
+
+	for i, raw := range lines {
+		line := string(raw)
+		trimmed := strings.TrimSpace(line)
+		if inBlockComment {
+			if strings.Contains(trimmed, "*/") {
+				inBlockComment = false
+			}
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "/*") {
+			if !strings.Contains(trimmed, "*/") {
+				inBlockComment = true
+			}
+			continue
+		}
+
+		lineNo := i + 1
+		if m := reSwiftType.FindStringSubmatchIndex(line); m != nil {
+			rawKind := line[m[2]:m[3]]
+			name := line[m[4]:m[5]]
+			if rawKind != "extension" {
+				kind := rawKind
+				switch rawKind {
+				case "protocol":
+					kind = "interface"
+				case "actor":
+					kind = "class"
+				}
+				syms = append(syms, polyglotSymbol{
+					Kind:   kind,
+					Name:   name,
+					Line:   lineNo,
+					Column: m[4] + 1,
+				})
+			}
+			if strings.Contains(line, "{") {
+				stack = append(stack, swiftScope{name: name, depth: braceDepth + 1})
+			}
+		} else if m := reSwiftAlias.FindStringSubmatchIndex(line); m != nil {
+			syms = append(syms, polyglotSymbol{
+				Kind:   "type",
+				Name:   line[m[2]:m[3]],
+				Line:   lineNo,
+				Column: m[2] + 1,
+			})
+		} else if m := reSwiftFunc.FindStringSubmatchIndex(line); m != nil {
+			name := line[m[2]:m[3]]
+			kind := "func"
+			recv := ""
+			if len(stack) > 0 && braceDepth >= stack[len(stack)-1].depth {
+				kind = "method"
+				recv = stack[len(stack)-1].name
+			}
+			syms = append(syms, polyglotSymbol{
+				Kind:     kind,
+				Name:     name,
+				Receiver: recv,
+				Line:     lineNo,
+				Column:   m[2] + 1,
+			})
+		}
+
+		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+		if braceDepth < 0 {
+			braceDepth = 0
+		}
+		for len(stack) > 0 && braceDepth < stack[len(stack)-1].depth {
+			stack = stack[:len(stack)-1]
 		}
 	}
 	return syms

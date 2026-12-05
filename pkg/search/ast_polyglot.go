@@ -9,7 +9,7 @@ import (
 
 // SupportedASTExtensions returns the canonical file extensions supported by
 // ZQK's zero-dependency in-process polyglot AST engine (GH-1219).
-// Prioritizes Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React, Ruby, and Shell.
+// Prioritizes Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Ruby, and Shell.
 func SupportedASTExtensions() []string {
 	return []string{
 		".go",
@@ -17,6 +17,8 @@ func SupportedASTExtensions() []string {
 		".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
 		".rs",
 		".java",
+		".kt", ".kts",
+		".swift",
 		".py",
 		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
 		".vue",
@@ -65,7 +67,7 @@ var tsMethodKeywords = map[string]bool{
 func isPolyglotASTExt(ext string) bool {
 	switch strings.ToLower(ext) {
 	case ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
-		".rs", ".java", ".py",
+		".rs", ".java", ".kt", ".kts", ".swift", ".py",
 		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue",
 		".rb", ".sh", ".bash", ".zsh":
 		return true
@@ -84,6 +86,10 @@ func polyglotASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]
 		syms = extractCCppSymbols(lines)
 	case ".java":
 		syms = extractJavaSymbols(lines)
+	case ".kt", ".kts":
+		syms = extractKotlinSymbols(lines)
+	case ".swift":
+		syms = extractSwiftSymbols(lines)
 	case ".vue":
 		syms = extractVueSymbols(lines)
 	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
