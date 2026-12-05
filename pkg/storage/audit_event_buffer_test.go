@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -222,20 +223,24 @@ func TestAuditEventBuffer_ThresholdFlush(t *testing.T) {
 	_, fileStorage, buffer, secCtx := setupAuditBufferTest(t, rules)
 
 	// Set up error callback to capture flush errors
+	var cbMu sync.Mutex
 	var flushErr error
 	var flushKey string
 	callbackDone := make(chan struct{})
+	var closeOnce sync.Once
 	callbackCalled := false
 	buffer.SetFlushErrorCallback(func(key string, err error) {
+		cbMu.Lock()
 		flushKey = key
 		flushErr = err
 		callbackCalled = true
+		cbMu.Unlock()
 		if callbackErr := err; callbackErr != nil {
 			t.Logf("Flush error callback: key=%s, error=%v", key, callbackErr)
 		} else {
 			t.Logf("Flush success callback: key=%s", key)
 		}
-		close(callbackDone) // Signal that callback was called
+		closeOnce.Do(func() { close(callbackDone) }) // Signal that callback was called
 	})
 
 	// Add events up to threshold (should trigger flush)
@@ -262,9 +267,9 @@ func TestAuditEventBuffer_ThresholdFlush(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Wait for async flush to complete (with timeout)
+	// Wait for async flush to complete (with generous timeout for -race runs)
 	// Wait for both: buffer to empty AND callback to be called
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	// Wait for callback using WaitForCondition
@@ -283,14 +288,18 @@ func TestAuditEventBuffer_ThresholdFlush(t *testing.T) {
 		return stats["total_events"].(int) == 0
 	}, 50*time.Millisecond)
 
+	cbMu.Lock()
+	gotCalled, gotErr, gotKey := callbackCalled, flushErr, flushKey
+	cbMu.Unlock()
+
 	if !flushCompleted || !callbackReceived {
 		stats := buffer.GetBufferStats()
-		t.Fatalf("Timeout waiting for async flush to complete. Buffer stats: %+v, callback received: %v, callback called: %v, flushErr: %v, flushKey: %s", stats, callbackReceived, callbackCalled, flushErr, flushKey)
+		t.Fatalf("Timeout waiting for async flush to complete. Buffer stats: %+v, callback received: %v, callback called: %v, flushErr: %v, flushKey: %s", stats, callbackReceived, gotCalled, gotErr, gotKey)
 	}
 
 	// Check if flush reported an error
-	if flushErr != nil {
-		t.Fatalf("Flush failed for key %s: %v", flushKey, flushErr)
+	if gotErr != nil {
+		t.Fatalf("Flush failed for key %s: %v", gotKey, gotErr)
 	}
 
 	// Force a synchronous flush to ensure any remaining events are flushed
@@ -545,13 +554,17 @@ func TestAuditEventBuffer_PreserveSamples(t *testing.T) {
 	_, fileStorage, buffer, secCtx := setupAuditBufferTest(t, rules)
 
 	// Set up error callback to capture flush errors and completion
+	var cbMu sync.Mutex
 	var flushErr error
 	var flushKey string
 	callbackDone := make(chan struct{})
+	var closeOnce sync.Once
 	buffer.SetFlushErrorCallback(func(key string, err error) {
+		cbMu.Lock()
 		flushKey = key
 		flushErr = err
-		close(callbackDone)
+		cbMu.Unlock()
+		closeOnce.Do(func() { close(callbackDone) })
 	})
 
 	// Add 5 events (exceeds threshold)
@@ -577,18 +590,21 @@ func TestAuditEventBuffer_PreserveSamples(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	flushCompleted, callbackReceived, waitErr := waitForAsyncFlushSignal(buffer, callbackDone, 2*time.Second)
+	flushCompleted, callbackReceived, waitErr := waitForAsyncFlushSignal(buffer, callbackDone, 10*time.Second)
+	cbMu.Lock()
+	gotErr, gotKey := flushErr, flushKey
+	cbMu.Unlock()
 	if waitErr != nil {
 		stats := buffer.GetBufferStats()
-		t.Fatalf("Timeout waiting for async flush. Buffer stats: %+v, callback received: %v, flushErr: %v", stats, callbackReceived, flushErr)
+		t.Fatalf("Timeout waiting for async flush. Buffer stats: %+v, callback received: %v, flushErr: %v", stats, callbackReceived, gotErr)
 	}
 	if !flushCompleted {
 		stats := buffer.GetBufferStats()
 		t.Fatalf("Async flush did not complete. Buffer stats: %+v", stats)
 	}
 
-	if flushErr != nil {
-		t.Fatalf("Flush failed for key %s: %v", flushKey, flushErr)
+	if gotErr != nil {
+		t.Fatalf("Flush failed for key %s: %v", gotKey, gotErr)
 	}
 
 	// Force a synchronous flush to ensure any remaining events are flushed
