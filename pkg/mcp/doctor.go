@@ -364,10 +364,20 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 		addCheck("config_type", doctorStatusPass, "type=stdio")
 	}
 
+	portable := isPortableProjectMCPJSON(configPath) && isPortableMCPServeEntry(entry)
+
 	// Validate command exists/resolves
 	cmdStr := strings.TrimSpace(entry.Command)
 	if cmdStr == "" {
 		addCheck("config_command", doctorStatusFail, "command is empty")
+	} else if portable {
+		if _, lookErr := exec.LookPath(cmdStr); lookErr != nil {
+			addCheck("config_command", doctorStatusFail, fmt.Sprintf("portable launcher shell %q not found on PATH", cmdStr))
+		} else if resolvedBin, binOK := resolvePortableMCPBinary(projectRoot, exeName); binOK {
+			addCheck("config_command", doctorStatusPass, fmt.Sprintf("portable (%s) -> %s", cmdStr, resolvedBin))
+		} else {
+			addCheck("config_command", doctorStatusFail, fmt.Sprintf("portable .mcp.json could not resolve %s in project bin/, git-common-dir bin/, or PATH", exeName))
+		}
 	} else if filepath.IsAbs(cmdStr) {
 		if fileutil.IsRegularFile(cmdStr) {
 			addCheck("config_command", doctorStatusPass, cmdStr)
@@ -381,7 +391,9 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	}
 
 	// Validate args shape
-	if host == nodesovereignty.HostClaudeCode {
+	if portable {
+		addCheck("config_args", doctorStatusPass, "portable sh -c launcher -> mcp serve")
+	} else if host == nodesovereignty.HostClaudeCode {
 		if len(entry.Args) == 2 && entry.Args[0] == "mcp" && entry.Args[1] == "serve" {
 			addCheck("config_args", doctorStatusPass, "args=[mcp serve]")
 		} else {
@@ -395,7 +407,7 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 		}
 	}
 
-	// Validate env.ZQK_PROJECT_ROOT matches projectRoot
+	// Validate env.ZQK_PROJECT_ROOT matches projectRoot (or is omitted in portable .mcp.json)
 	envPin := ""
 	projectRootKey := zqkenv.ProjectRoot().Name()
 	for k, v := range entry.Env {
@@ -405,7 +417,11 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 		}
 	}
 	if envPin == "" {
-		addCheck("config_project_root_env", doctorStatusFail, fmt.Sprintf("missing env.%s", projectRootKey))
+		if portable {
+			addCheck("config_project_root_env", doctorStatusPass, "portable (dynamic CWD / CLAUDE_PROJECT_DIR)")
+		} else {
+			addCheck("config_project_root_env", doctorStatusFail, fmt.Sprintf("missing env.%s", projectRootKey))
+		}
 	} else if !sameProjectRootPath(envPin, projectRoot) {
 		addCheck("config_project_root_env", doctorStatusFail, fmt.Sprintf("env.%s=%s does not match project root %s", projectRootKey, envPin, projectRoot))
 	} else {
@@ -413,6 +429,55 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	}
 
 	return serverKey, &entry, checks, ok
+}
+
+func isPortableMCPServeEntry(entry mcpServerConfig) bool {
+	cmd := strings.TrimSpace(entry.Command)
+	if cmd != "sh" && cmd != "/bin/sh" {
+		return false
+	}
+	if len(entry.Args) != 2 || entry.Args[0] != "-c" {
+		return false
+	}
+	script := entry.Args[1]
+	return strings.Contains(script, "mcp serve") &&
+		strings.Contains(script, "rev-parse --git-common-dir")
+}
+
+func resolvePortableMCPBinary(projectRoot, exeName string) (string, bool) {
+	localBin := filepath.Join(projectRoot, "bin", exeName)
+	if isExecutableFile(localBin) {
+		return localBin, true
+	}
+	gitCmd := execwrap.Command("git", "-C", projectRoot, "rev-parse", "--git-common-dir")
+	if out, err := gitCmd.Output(); err == nil {
+		gdir := strings.TrimSpace(string(out))
+		if gdir != "" {
+			if !filepath.IsAbs(gdir) {
+				gdir = filepath.Join(projectRoot, gdir)
+			}
+			mainRoot := filepath.Clean(filepath.Dir(gdir))
+			mainBin := filepath.Join(mainRoot, "bin", exeName)
+			if isExecutableFile(mainBin) {
+				return mainBin, true
+			}
+		}
+	}
+	if resolved, err := exec.LookPath(exeName); err == nil {
+		return resolved, true
+	}
+	return "", false
+}
+
+func isExecutableFile(path string) bool {
+	info, err := fileutil.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
 }
 
 type jsonRPCProbeMsg struct {
@@ -475,7 +540,18 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 	} else {
 		cmd.Dir = projectRoot
 	}
-	env := os.Environ()
+	baseEnv := os.Environ()
+	var env []string
+	portableProbe := isPortableMCPServeEntry(cfg)
+	for _, kv := range baseEnv {
+		if portableProbe && strings.HasPrefix(kv, "CLAUDE_PROJECT_DIR=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	if portableProbe {
+		env = append(env, "CLAUDE_PROJECT_DIR="+projectRoot)
+	}
 	for k, v := range cfg.Env {
 		env = append(env, k+"="+v)
 	}

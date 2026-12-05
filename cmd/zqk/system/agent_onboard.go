@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
@@ -65,6 +67,13 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			return errfmt.Newf("agent-onboard").Wrap(err)
 		}
 		if !detectOnly && !dryRun {
+			if !skipPrime {
+				if mcpVendors := resolveOnboardMCPVendorIDs(res, vendorsRaw, allVendors, headless); len(mcpVendors) > 0 {
+					if err := mcp.AutoInstallProjectOnlyForVendors(root, mcpVendors, logger); err != nil {
+						logging.Fluent(logger).Warn("Failed to sync project MCP configs during agent-onboard").WithError(err).Log()
+					}
+				}
+			}
 			if _, err := agentfeed.RefreshPeerSeatsFromLivePIDs(root, false); err != nil {
 				logging.Fluent(logger).Warn("Failed to refresh peer seats during agent-onboard").WithError(err).Log()
 			}
@@ -94,6 +103,41 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		}
 		return nil
 	})(cmd, nil)
+}
+
+func resolveOnboardMCPVendorIDs(res *agentonboard.Result, vendorsRaw string, allVendors, headless bool) []string {
+	if filter := agentonboard.NormalizeVendorFilter(vendorsRaw); len(filter) > 0 {
+		ids := make([]string, 0, len(filter))
+		for id := range filter {
+			ids = append(ids, string(id))
+		}
+		sort.Strings(ids)
+		return ids
+	}
+	if allVendors {
+		known := agentonboard.KnownVendors()
+		ids := make([]string, 0, len(known))
+		for _, v := range known {
+			ids = append(ids, string(v.ID))
+		}
+		return ids
+	}
+	if headless || res == nil {
+		return nil
+	}
+	detectStage, ok := res.Stages[agentonboard.StageDetect]
+	if !ok {
+		return nil
+	}
+	detected, ok := detectStage.Detail["detected"].([]agentonboard.DetectedVendor)
+	if !ok || len(detected) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(detected))
+	for _, v := range detected {
+		ids = append(ids, string(v.ID))
+	}
+	return ids
 }
 
 func renderAgentOnboardSummary(cmd *cobra.Command, res *agentonboard.Result) {

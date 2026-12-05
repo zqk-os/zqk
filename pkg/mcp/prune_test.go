@@ -37,6 +37,23 @@ func TestInstallToIDE_StampsZQKManaged(t *testing.T) {
 
 	for _, entry := range doc.MCPServers {
 		assert.Equal(t, "1", entry.Env[zqkenv.Managed().Name()], "expected ZQK_MANAGED=1 stamp")
+		assert.Empty(t, entry.Env[zqkenv.ProjectRoot().Name()], "tracked .mcp.json must stay worktree-portable without baked ZQK_PROJECT_ROOT (#1509)")
+	}
+
+	// Non-tracked IDE configs (e.g. .cursor/mcp.json) still stamp both ZQK_MANAGED and ZQK_PROJECT_ROOT.
+	cursorCfg := filepath.Join(projectRoot, ".cursor", "mcp.json")
+	require.NoError(t, mcp.InstallToIDE("Cursor (Workspace)", cursorCfg, "/usr/local/bin/zqk", projectRoot, logger))
+	cursorData, err := fileutil.ReadFile(cursorCfg)
+	require.NoError(t, err)
+	var cursorDoc struct {
+		MCPServers map[string]struct {
+			Env map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal(cursorData, &cursorDoc))
+	require.NotEmpty(t, cursorDoc.MCPServers)
+	for _, entry := range cursorDoc.MCPServers {
+		assert.Equal(t, "1", entry.Env[zqkenv.Managed().Name()], "expected ZQK_MANAGED=1 stamp")
 		assert.Equal(t, projectRoot, entry.Env[zqkenv.ProjectRoot().Name()])
 	}
 }
