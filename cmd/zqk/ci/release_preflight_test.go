@@ -190,3 +190,162 @@ func TestCICmd_ReleasePreflight_MissingProjectRootErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "project root not found")
 }
+
+func writePreflightFixtureFile(t *testing.T, root, relPath, content string) string {
+	t.Helper()
+	absPath := filepath.Join(root, filepath.FromSlash(relPath))
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(absPath), paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(absPath, []byte(content), paths.FilePerm644))
+	return absPath
+}
+
+func findPreflightCheck(t *testing.T, report *releasegate.PreflightReport, name string) releasegate.PreflightCheck {
+	t.Helper()
+	for _, chk := range report.Checks {
+		if chk.Name == name {
+			return chk
+		}
+	}
+	t.Fatalf("expected check %q in report, got %+v", name, report.Checks)
+	return releasegate.PreflightCheck{}
+}
+
+func TestCICmd_ReleasePreflight_DocsParityPassAllSurfaces(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := t.TempDir()
+	docsPortalRoot := t.TempDir()
+	websiteRoot := t.TempDir()
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.6", "# Release v0.11.6\n\n- Clean public release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\nset -euo pipefail\n")
+	writePreflightFixtureFile(t, repoRoot, "docs/guides/GETTING_STARTED.md", "# Getting Started\n")
+	writePreflightFixtureFile(t, repoRoot, "docs/guides/README.md", "# Guides\n\n- [Getting Started](./GETTING_STARTED.md#install)\n- [External](https://docs.zqk.dev)\n")
+	writePreflightFixtureFile(t, docsPortalRoot, "index.html", "<html><body><h1>ZQK Docs v0.11.6</h1></body></html>\n")
+	writePreflightFixtureFile(t, websiteRoot, "src/App.tsx", "export const RELEASE_BADGE = \"v0.11.6\";\n")
+
+	humanOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.6",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--check-docs-parity",
+		"--docs-portal-root", docsPortalRoot,
+		"--website-root", websiteRoot,
+	)
+	require.NoError(t, err)
+	assert.Contains(t, humanOut, "Status: PASS")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:release_notes_present")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:website_version_parity")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:docs_portal_html_parity")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:docs_guides_relative_links")
+
+	jsonOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.6",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--docs-portal-root", docsPortalRoot,
+		"--website-root", websiteRoot,
+		"-f", "json",
+	)
+	require.NoError(t, err)
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	assert.True(t, report.Passed)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:website_version_parity").Status)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:docs_portal_html_parity").Status)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:docs_guides_relative_links").Status)
+}
+
+func TestCICmd_ReleasePreflight_DocsParityStaleWebsiteVersionFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := t.TempDir()
+	websiteRoot := t.TempDir()
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.6", "# Release v0.11.6\n\n- Clean release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+	writePreflightFixtureFile(t, websiteRoot, "src/App.tsx", "export const RELEASE_BADGE = \"v0.11.5\";\n")
+
+	out, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.6",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--website-root", websiteRoot,
+		"-f", "json",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "release pre-flight failed")
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	assert.False(t, report.Passed)
+
+	webChk := findPreflightCheck(t, &report, "docs_parity:website_version_parity")
+	assert.Equal(t, releasegate.PreflightStatusFail, webChk.Status)
+	assert.Contains(t, webChk.Detail, "v0.11.5")
+	assert.Contains(t, webChk.Detail, "v0.11.6")
+}
+
+func TestCICmd_ReleasePreflight_DocsParityBrokenGuidesRelativeLinkFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := t.TempDir()
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.6", "# Release v0.11.6\n\n- Clean release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+	writePreflightFixtureFile(t, repoRoot, "docs/guides/README.md", "# Guides\n\n- [Missing Guide](./NON_EXISTENT_GUIDE.md)\n")
+
+	out, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.6",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--check-docs-parity",
+		"-f", "json",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "release pre-flight failed")
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	assert.False(t, report.Passed)
+
+	linksChk := findPreflightCheck(t, &report, "docs_parity:docs_guides_relative_links")
+	assert.Equal(t, releasegate.PreflightStatusFail, linksChk.Status)
+	assert.Contains(t, linksChk.Detail, "NON_EXISTENT_GUIDE.md")
+}
+
+func TestCICmd_ReleasePreflight_DocsParityStaleDocsPortalHTMLFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := t.TempDir()
+	docsPortalRoot := t.TempDir()
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.6", "# Release v0.11.6\n\n- Clean release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+	writePreflightFixtureFile(t, docsPortalRoot, "index.html", "<html><body><span>v0.11.5</span></body></html>\n")
+
+	out, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.6",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--docs-portal-root", docsPortalRoot,
+		"-f", "json",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "release pre-flight failed")
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	assert.False(t, report.Passed)
+
+	portalChk := findPreflightCheck(t, &report, "docs_parity:docs_portal_html_parity")
+	assert.Equal(t, releasegate.PreflightStatusFail, portalChk.Status)
+	assert.Contains(t, portalChk.Detail, "v0.11.5")
+	assert.Contains(t, portalChk.Detail, "v0.11.6")
+}
