@@ -30,7 +30,7 @@ const (
 func NewGrepCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"In-process trigram and polyglot AST code search",
-		"In-process pure-Go code search engine with trigram indexing, polyglot AST structural queries (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React), token-budgeted compact and JSON output, and pilot ROI compliance scorecards.",
+		"In-process pure-Go code search engine with trigram indexing, polyglot AST structural queries (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React, Shell, Ruby), token-budgeted compact and JSON output, and pilot ROI compliance scorecards.",
 		"",
 		"Executes indexed trigram and polyglot AST code searches without external ripgrep/tgrep binaries.",
 		"Supports regular expression, literal text, trigram indexing, and polyglot AST symbol queries (functions, methods, structs, classes, interfaces, traits, enums).",
@@ -63,6 +63,9 @@ func NewGrepCmd() *cobra.Command {
 		},
 	})
 
+	if astFlag := cmd.Flags().Lookup("ast"); astFlag != nil {
+		astFlag.Usage = "Enable polyglot AST structural query mode (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React, Shell, Ruby)"
+	}
 	helpBuilder.ApplyToCommand(cmd)
 	if fmtFlag := cmd.Flags().Lookup("format"); fmtFlag != nil {
 		fmtFlag.Usage = "Output format: lines, compact, table, json, yaml"
