@@ -441,6 +441,110 @@ func TestFormatUsageCSV(t *testing.T) {
 			"rate limit, \"retry\" after\n5s",
 		}, rows[2])
 	})
+
+	t.Run("neutralizes CSV formula injection in text cells while keeping numeric columns plain", func(t *testing.T) {
+		records := []UsageRecord{
+			{
+				Timestamp:        "2026-12-05T10:10:00Z",
+				ExecutionID:      `=HYPERLINK("http://evil.example/","x")`,
+				SessionID:        "\t=1+1",
+				TaskID:           "+SUM(1+1)",
+				Provider:         "@cmd",
+				Model:            "-2+3",
+				PromptTokens:     7,
+				CompletionTokens: 3,
+				TotalTokens:      10,
+				CostUSD:          0,
+				Status:           "success",
+				Error:            "\r=1+1",
+			},
+			{
+				Timestamp:        "2026-12-05T10:11:00Z",
+				ExecutionID:      "  =CMD|' /C calc'!A0",
+				SessionID:        "sess-clean",
+				TaskID:           "BLI-123",
+				Provider:         "anthropic",
+				Model:            "gpt-4o",
+				PromptTokens:     42,
+				CompletionTokens: 8,
+				TotalTokens:      50,
+				CostUSD:          0.00125,
+				Status:           "success",
+				Error:            "",
+			},
+		}
+
+		var buf bytes.Buffer
+		require.NoError(t, FormatUsageCSV(&buf, records))
+
+		rows, err := csv.NewReader(&buf).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		assert.Equal(t, UsageCSVHeader(), rows[0])
+
+		assert.Equal(t, []string{
+			"2026-12-05T10:10:00Z",
+			`'=HYPERLINK("http://evil.example/","x")`,
+			"'\t=1+1",
+			"'+SUM(1+1)",
+			"'@cmd",
+			"'-2+3",
+			"7",
+			"3",
+			"10",
+			"0.000000",
+			"success",
+			"'\r=1+1",
+		}, rows[1])
+
+		assert.Equal(t, []string{
+			"2026-12-05T10:11:00Z",
+			"'  =CMD|' /C calc'!A0",
+			"sess-clean",
+			"BLI-123",
+			"anthropic",
+			"gpt-4o",
+			"42",
+			"8",
+			"50",
+			"0.001250",
+			"success",
+			"",
+		}, rows[2])
+	})
+}
+
+func TestNeutralizeCSVFormulaCell(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "empty string", in: "", want: ""},
+		{name: "equals formula", in: `=HYPERLINK("http://evil.example/","x")`, want: `'=HYPERLINK("http://evil.example/","x")`},
+		{name: "plus formula", in: "+SUM(1+1)", want: "'+SUM(1+1)"},
+		{name: "minus formula", in: "-2+3", want: "'-2+3"},
+		{name: "at formula", in: "@cmd", want: "'@cmd"},
+		{name: "tab formula", in: "\t=1+1", want: "'\t=1+1"},
+		{name: "cr formula", in: "\r=1+1", want: "'\r=1+1"},
+		{name: "leading spaces before equals", in: "  =1+1", want: "'  =1+1"},
+		{name: "leading newline before plus", in: "\n+1+1", want: "'\n+1+1"},
+		{name: "benign model", in: "gpt-4o", want: "gpt-4o"},
+		{name: "benign provider", in: "anthropic", want: "anthropic"},
+		{name: "benign status", in: "success", want: "success"},
+		{name: "benign task id", in: "BLI-123", want: "BLI-123"},
+		{name: "benign leading space text", in: "  hello", want: "  hello"},
+		{name: "spaces only", in: "   ", want: "   "},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, neutralizeCSVFormulaCell(tc.in))
+		})
+	}
 }
 
 func TestSummarizeUsageByPlan(t *testing.T) {

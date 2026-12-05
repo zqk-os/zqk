@@ -421,6 +421,67 @@ func TestAgentUsageCmd_ExportCSV(t *testing.T) {
 	assert.Contains(t, err.Error(), "export usage CSV")
 }
 
+func TestAgentUsageCmd_ExportCSV_FormulaInjectionNeutralization(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	ledgerPath := paths.LLMUsageLedgerPath(root)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(ledgerPath)))
+
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	reproLines := strings.Join([]string{
+		`{"timestamp":"` + nowStr + `","execution_id":"=HYPERLINK(\"http://evil.example/\",\"x\")","session_id":"\t=1+1","task_id":"+SUM(1+1)","provider":"@cmd","model":"-2+3","prompt_tokens":7,"completion_tokens":3,"total_tokens":10,"cost_usd":0,"status":"success","error":"\r=1+1"}`,
+		`{"timestamp":"` + nowStr + `","execution_id":"exec-ok","session_id":"sess-ok","task_id":"BLI-123","provider":"anthropic","model":"gpt-4o","prompt_tokens":12,"completion_tokens":8,"total_tokens":20,"cost_usd":0.0025,"status":"success"}`,
+	}, "\n") + "\n"
+	require.NoError(t, fileutil.WriteSecureFile(ledgerPath, []byte(reproLines)))
+
+	// Verify stdout CSV export neutralizes formula cells and preserves numeric columns.
+	stdoutCSV, err := execUsageCmd(t, root, "--export-csv", "-")
+	require.NoError(t, err)
+	rows, err := csv.NewReader(strings.NewReader(stdoutCSV)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, swarm.UsageCSVHeader(), rows[0])
+
+	// Repro row: every dangerous text cell starts with `'`, numeric columns stay numeric.
+	assert.Equal(t, nowStr, rows[1][0])
+	assert.Equal(t, `'=HYPERLINK("http://evil.example/","x")`, rows[1][1])
+	assert.Equal(t, "'\t=1+1", rows[1][2])
+	assert.Equal(t, "'+SUM(1+1)", rows[1][3])
+	assert.Equal(t, "'@cmd", rows[1][4])
+	assert.Equal(t, "'-2+3", rows[1][5])
+	assert.Equal(t, "7", rows[1][6])
+	assert.Equal(t, "3", rows[1][7])
+	assert.Equal(t, "10", rows[1][8])
+	assert.Equal(t, "0.000000", rows[1][9])
+	assert.Equal(t, "success", rows[1][10])
+	assert.Equal(t, "'\r=1+1", rows[1][11])
+
+	// Benign row: normal text cells are NOT prefixed with `'`.
+	assert.Equal(t, []string{
+		nowStr,
+		"exec-ok",
+		"sess-ok",
+		"BLI-123",
+		"anthropic",
+		"gpt-4o",
+		"12",
+		"8",
+		"20",
+		"0.002500",
+		"success",
+		"",
+	}, rows[2])
+
+	// Verify file export produces identical neutralized CSV output.
+	outFile := filepath.Join(t.TempDir(), "usage_neutralized.csv")
+	_, err = execUsageCmd(t, root, "--export-csv", outFile)
+	require.NoError(t, err)
+	rawFile, err := fileutil.ReadFile(outFile)
+	require.NoError(t, err)
+	assert.Equal(t, stdoutCSV, string(rawFile))
+}
+
 func TestAgentUsageCmd_ByPlan(t *testing.T) {
 	t.Parallel()
 
