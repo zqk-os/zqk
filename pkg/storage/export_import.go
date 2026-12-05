@@ -96,11 +96,53 @@ type ImportOptions struct {
 
 // ImportResult holds the result of an import operation.
 type ImportResult struct {
-	Created int
-	Updated int
-	Skipped int
-	Failed  int
-	Errors  []BulkOperationError
+	Created      int
+	Updated      int
+	Skipped      int
+	Failed       int
+	Errors       []BulkOperationError
+	SkippedItems []ImportSkip
+}
+
+// ImportSkip describes an object skipped during import (e.g. already exists in create_only mode).
+type ImportSkip struct {
+	ID     string
+	Index  int
+	Reason string
+}
+
+const (
+	provenanceFieldCASAddress     = "cas_address"
+	provenanceFieldHash           = "hash"
+	importIDPathSeparators        = "/\\"
+	importIDTraversalSegment      = ".."
+	importSkipReasonAlreadyExists = "already exists"
+)
+
+func validateImportObjectID(id string) error {
+	if strings.ContainsAny(id, importIDPathSeparators) || strings.Contains(id, importIDTraversalSegment) {
+		return errfmt.Errorf("invalid object id %q: path separators and traversal segments are not allowed", id)
+	}
+	return nil
+}
+
+func stripSystemProvenanceFields(obj map[string]any) {
+	delete(obj, objects.FieldKeyCreatedAt)
+	delete(obj, objects.FieldKeyCreatedBy)
+	delete(obj, objects.FieldKeyUpdatedAt)
+	delete(obj, objects.FieldKeyUpdatedBy)
+	delete(obj, provenanceFieldCASAddress)
+	delete(obj, provenanceFieldHash)
+}
+
+func recordImportFailure(result *ImportResult, id string, index int, err error) {
+	result.Failed++
+	result.Errors = append(result.Errors, BulkOperationError{
+		ID:      id,
+		Index:   index,
+		Error:   err,
+		Message: err.Error(),
+	})
 }
 
 // ImportObjects deserializes data (YAML or JSON array of objects) and creates/updates them
@@ -125,77 +167,177 @@ func ImportObjects(
 	result := &ImportResult{}
 
 	if options.ValidateOnly {
-		// Validate-only: attempt create in memory or run validation per object; for simplicity, count as skipped
-		result.Skipped = len(importRecords)
-		return result, nil
+		return validateImportRecordsOnly(importRecords, options, result)
 	}
 
 	switch options.Mode {
 	case ImportModeCreateOnly:
-		br, err := provider.BulkCreate(ctx, secCtx, importRecords)
-		if err != nil {
-			return nil, errfmt.Newf("bulk create").Wrap(err)
+		if err := importCreateOnly(ctx, provider, secCtx, importRecords, options, result); err != nil {
+			return result, err
 		}
-		result.Created = br.SuccessCount
-		result.Failed = br.FailureCount
-		result.Errors = br.Errors
 	case ImportModeUpsert:
-		for i, obj := range importRecords {
-			id, _ := obj[objects.FieldKeyID].(string)
-			if id == emptyValue {
-				result.Failed++
-				result.Errors = append(result.Errors, BulkOperationError{Index: i, Message: ConstMiscObjectMissingId})
-				if !options.ContinueOnError {
-					return result, nil
-				}
-				continue
-			}
-			exists, err := provider.Exists(ctx, secCtx, id)
-			if err != nil {
-				result.Failed++
-				result.Errors = append(result.Errors, BulkOperationError{ID: id, Index: i, Error: err, Message: err.Error()})
-				if !options.ContinueOnError {
-					return result, err
-				}
-				continue
-			}
-			if exists {
-				// Update: build updates map from object (exclude id, kind, created_at, created_by)
-				updates := make(map[string]any)
-				for k, v := range obj {
-					switch k {
-					case objects.FieldKeyID, objects.FieldKeyKind, objects.FieldKeyCreatedAt, objects.FieldKeyCreatedBy:
-						continue
-					default:
-						updates[k] = v
-					}
-				}
-				if err := provider.Update(ctx, secCtx, id, updates); err != nil {
-					result.Failed++
-					result.Errors = append(result.Errors, BulkOperationError{ID: id, Index: i, Error: err, Message: err.Error()})
-					if !options.ContinueOnError {
-						return result, err
-					}
-					continue
-				}
-				result.Updated++
-			} else {
-				if err := provider.Create(ctx, secCtx, obj); err != nil {
-					result.Failed++
-					result.Errors = append(result.Errors, BulkOperationError{ID: id, Index: i, Error: err, Message: err.Error()})
-					if !options.ContinueOnError {
-						return result, err
-					}
-					continue
-				}
-				result.Created++
-			}
+		if err := importUpsert(ctx, provider, secCtx, importRecords, options, result); err != nil {
+			return result, err
 		}
 	default:
 		return nil, errfmt.Errorf(ConstMiscUnsupportedImportModeSUseCreateOnlyOrUps, options.Mode)
 	}
 
+	if result.Failed > 0 {
+		return result, errfmt.Errorf("import completed with %d failure(s)", result.Failed)
+	}
+
 	return result, nil
+}
+
+func validateImportRecordsOnly(
+	importRecords []map[string]any,
+	options ImportOptions,
+	result *ImportResult,
+) (*ImportResult, error) {
+	for i, obj := range importRecords {
+		id, _ := obj[objects.FieldKeyID].(string)
+		if id != emptyValue {
+			if err := validateImportObjectID(id); err != nil {
+				recordImportFailure(result, id, i, err)
+				if !options.ContinueOnError {
+					return result, err
+				}
+				continue
+			}
+		}
+		result.Skipped++
+	}
+	if result.Failed > 0 {
+		return result, errfmt.Errorf("import dry-run validation failed with %d error(s)", result.Failed)
+	}
+	return result, nil
+}
+
+func importCreateOnly(
+	ctx context.Context,
+	provider ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	importRecords []map[string]any,
+	options ImportOptions,
+	result *ImportResult,
+) error {
+	for i, obj := range importRecords {
+		id, _ := obj[objects.FieldKeyID].(string)
+		if id != emptyValue {
+			if err := validateImportObjectID(id); err != nil {
+				recordImportFailure(result, id, i, err)
+				if !options.ContinueOnError {
+					return err
+				}
+				continue
+			}
+			exists, err := provider.Exists(ctx, secCtx, id)
+			if err != nil {
+				recordImportFailure(result, id, i, err)
+				if !options.ContinueOnError {
+					return err
+				}
+				continue
+			}
+			if exists {
+				result.Skipped++
+				result.SkippedItems = append(result.SkippedItems, ImportSkip{
+					ID:     id,
+					Index:  i,
+					Reason: importSkipReasonAlreadyExists,
+				})
+				continue
+			}
+		}
+
+		stripSystemProvenanceFields(obj)
+		if err := provider.Create(ctx, secCtx, obj); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
+			}
+			continue
+		}
+		result.Created++
+	}
+	return nil
+}
+
+func importUpsert(
+	ctx context.Context,
+	provider ObjectStorageProvider,
+	secCtx *pkgctx.SecurityContext,
+	importRecords []map[string]any,
+	options ImportOptions,
+	result *ImportResult,
+) error {
+	for i, obj := range importRecords {
+		id, _ := obj[objects.FieldKeyID].(string)
+		if id == emptyValue {
+			missingErr := errfmt.Errorf(ConstMiscObjectMissingId)
+			recordImportFailure(result, emptyValue, i, missingErr)
+			if !options.ContinueOnError {
+				return missingErr
+			}
+			continue
+		}
+		if err := validateImportObjectID(id); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
+			}
+			continue
+		}
+
+		stripSystemProvenanceFields(obj)
+
+		exists, err := provider.Exists(ctx, secCtx, id)
+		if err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
+			}
+			continue
+		}
+		if exists {
+			updates := buildImportUpdates(obj)
+			if err := provider.Update(ctx, secCtx, id, updates); err != nil {
+				recordImportFailure(result, id, i, err)
+				if !options.ContinueOnError {
+					return err
+				}
+				continue
+			}
+			result.Updated++
+		} else {
+			if err := provider.Create(ctx, secCtx, obj); err != nil {
+				recordImportFailure(result, id, i, err)
+				if !options.ContinueOnError {
+					return err
+				}
+				continue
+			}
+			result.Created++
+		}
+	}
+	return nil
+}
+
+func buildImportUpdates(obj map[string]any) map[string]any {
+	updates := make(map[string]any, len(obj))
+	for k, v := range obj {
+		switch k {
+		case objects.FieldKeyID, objects.FieldKeyKind,
+			objects.FieldKeyCreatedAt, objects.FieldKeyCreatedBy,
+			objects.FieldKeyUpdatedAt, objects.FieldKeyUpdatedBy,
+			provenanceFieldCASAddress, provenanceFieldHash:
+			continue
+		default:
+			updates[k] = v
+		}
+	}
+	return updates
 }
 
 func unmarshalImport(data []byte, format ExportFormat) ([]map[string]any, error) {

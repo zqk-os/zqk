@@ -41,6 +41,10 @@ Examples:
 	return cmd
 }
 
+const (
+	importUnknownObjectID = "<unknown>"
+)
+
 func runImport(cmd *cobra.Command, _ []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		filePath, data, err := readRequiredFileFlag(cmd)
@@ -58,9 +62,9 @@ func runImport(cmd *cobra.Command, _ []string) error {
 		continueOnError, _ := cmd.Flags().GetBool("continue-on-error")
 		modeStr, _ := cmd.Flags().GetString("mode")
 
-		mode := storage.ImportModeCreateOnly
-		if modeStr == "upsert" {
-			mode = storage.ImportModeUpsert
+		mode := storage.ImportMode(modeStr)
+		if modeStr == emptyValue {
+			mode = storage.ImportModeCreateOnly
 		}
 
 		options := storage.ImportOptions{
@@ -77,32 +81,75 @@ func runImport(cmd *cobra.Command, _ []string) error {
 			format,
 			options,
 		)
+
+		writeImportReport(cmd, proc, result, dryRun)
+
 		if err != nil {
 			logging.FluentEvent(proc.Logger()).Error("Import failed", err).Log()
 			return cli.Guard(cmd).Err(err).Wrapf("import failed: %w").Return()
 		}
-
-		if dryRun {
-			logging.FluentEvent(proc.Logger()).Info("Import dry-run completed").
-				Int("objects", result.Skipped).
-				Log()
-			return nil
+		if result != nil && result.Failed > 0 {
+			failErr := fmt.Errorf("import completed with %d failure(s)", result.Failed)
+			logging.FluentEvent(proc.Logger()).Error("Import failed", failErr).Log()
+			return cli.Guard(cmd).Err(failErr).Return()
 		}
 
-		logging.FluentEvent(proc.Logger()).Info("Import completed").
-			Int("created", result.Created).
-			Int("updated", result.Updated).
-			Int("failed", result.Failed).
-			Log()
-		if result.Failed > 0 && len(result.Errors) > 0 {
-			for _, e := range result.Errors {
-				logging.FluentEvent(proc.Logger()).Warn("Import error").
-					String("id", e.ID).
-					Int("index", e.Index).
-					String("message", e.Message).
-					Log()
-			}
-		}
 		return nil
 	})(cmd, nil)
+}
+
+func writeImportReport(cmd *cobra.Command, proc *cli.Processor, result *storage.ImportResult, dryRun bool) {
+	if result == nil {
+		return
+	}
+
+	out := cmd.OutOrStdout()
+	errOut := cmd.ErrOrStderr()
+
+	if dryRun {
+		for _, e := range result.Errors {
+			idLabel := e.ID
+			if idLabel == emptyValue {
+				idLabel = importUnknownObjectID
+			}
+			_, _ = fmt.Fprintf(errOut, "failed [%s] (index %d): %s\n", idLabel, e.Index, e.Message)
+		}
+		_, _ = fmt.Fprintf(out, "dry-run: validated %d, failed %d\n", result.Skipped, result.Failed)
+		logging.FluentEvent(proc.Logger()).Info("Import dry-run completed").
+			Int("objects", result.Skipped).
+			Int("failed", result.Failed).
+			Log()
+		return
+	}
+
+	for _, s := range result.SkippedItems {
+		idLabel := s.ID
+		if idLabel == emptyValue {
+			idLabel = importUnknownObjectID
+		}
+		_, _ = fmt.Fprintf(out, "skipped [%s] (index %d): %s\n", idLabel, s.Index, s.Reason)
+	}
+
+	for _, e := range result.Errors {
+		idLabel := e.ID
+		if idLabel == emptyValue {
+			idLabel = importUnknownObjectID
+		}
+		_, _ = fmt.Fprintf(errOut, "failed [%s] (index %d): %s\n", idLabel, e.Index, e.Message)
+		logging.FluentEvent(proc.Logger()).Warn("Import error").
+			String("id", e.ID).
+			Int("index", e.Index).
+			String("message", e.Message).
+			Log()
+	}
+
+	imported := result.Created + result.Updated
+	_, _ = fmt.Fprintf(out, "imported %d, skipped %d, failed %d\n", imported, result.Skipped, result.Failed)
+
+	logging.FluentEvent(proc.Logger()).Info("Import completed").
+		Int("created", result.Created).
+		Int("updated", result.Updated).
+		Int("skipped", result.Skipped).
+		Int("failed", result.Failed).
+		Log()
 }
