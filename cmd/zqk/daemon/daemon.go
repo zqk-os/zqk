@@ -27,6 +27,7 @@ import (
 func NewDaemonCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonCommandBuilder()
 	cmd.AddCommand(newStatusCmd())
+	cmd.AddCommand(newTopCmd())
 	cmd.AddCommand(newStartCmd())
 	cmd.AddCommand(newStopCmd())
 	cmd.AddCommand(newRestartCmd())
@@ -163,53 +164,60 @@ func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []ove
 	return payload
 }
 
+func resolveDaemonStatuses(cmd *cobra.Command, args []string) (string, bool, []overseer.DaemonStatus, error) {
+	projectRoot, client := getDaemonClient(cmd)
+
+	var target string
+	if len(args) > 0 {
+		target = args[0]
+	}
+
+	if client.IsRunning() {
+		resp, err := sendOverseerAction(cmd.Context(), client, "status", target)
+		if err != nil {
+			return projectRoot, true, nil, err
+		}
+		return projectRoot, true, resp.Daemons, nil
+	}
+
+	// Overseer not running; fallback to reading persistent registry and probing singleton locks
+	reg, err := loadDaemonRegistry(projectRoot)
+	if err != nil {
+		return projectRoot, false, nil, err
+	}
+
+	specs := reg.List()
+	sort.Slice(specs, func(i, j int) bool {
+		return specs[i].Name < specs[j].Name
+	})
+
+	var statuses []overseer.DaemonStatus
+	for _, sp := range specs {
+		if target != "" && sp.Name != target {
+			continue
+		}
+		statuses = append(statuses, overseer.DaemonStatus{
+			Name:         sp.Name,
+			DesiredState: sp.DesiredState,
+			ActualState:  overseer.ActualStateStopped,
+		})
+	}
+
+	if target != "" && len(statuses) == 0 {
+		return projectRoot, false, nil, errfmt.Errorf("daemon %q not found in registry", target)
+	}
+
+	return projectRoot, false, statuses, nil
+}
+
 func newStatusCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonStatusCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		projectRoot, client := getDaemonClient(cmd)
-		currentBin := overseer.CurrentBinaryFingerprint()
-
-		var target string
-		if len(args) > 0 {
-			target = args[0]
-		}
-
-		if client.IsRunning() {
-			resp, err := sendOverseerAction(cmd.Context(), client, "status", target)
-			if err != nil {
-				return err
-			}
-			return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, true, resp.Daemons, currentBin))
-		}
-
-		// Overseer not running; fallback to reading persistent registry and probing singleton locks
-		reg, err := loadDaemonRegistry(projectRoot)
+		projectRoot, overseerRunning, statuses, err := resolveDaemonStatuses(cmd, args)
 		if err != nil {
 			return err
 		}
-
-		specs := reg.List()
-		sort.Slice(specs, func(i, j int) bool {
-			return specs[i].Name < specs[j].Name
-		})
-
-		var statuses []overseer.DaemonStatus
-		for _, sp := range specs {
-			if target != "" && sp.Name != target {
-				continue
-			}
-			statuses = append(statuses, overseer.DaemonStatus{
-				Name:         sp.Name,
-				DesiredState: sp.DesiredState,
-				ActualState:  overseer.ActualStateStopped,
-			})
-		}
-
-		if target != "" && len(statuses) == 0 {
-			return errfmt.Errorf("daemon %q not found in registry", target)
-		}
-
-		return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, false, statuses, currentBin))
+		return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, overseerRunning, statuses, overseer.CurrentBinaryFingerprint()))
 	}
 	cli.AddCommonFlags(cmd)
 	return cmd
