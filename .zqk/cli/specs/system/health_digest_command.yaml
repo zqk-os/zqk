@@ -1,0 +1,35 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "health-digest"
+short: "Emit an executive workspace health summary of alignment, search ROI compliance, and LLM spend"
+description: |
+  Emit a concise, read-only executive summary combining cached kernel alignment
+  score, rolling zgrep search ROI compliance ratio, and rolling LLM spend over
+  the requested lookback window.
+
+  Missing or empty telemetry files degrade gracefully into non-fatal warnings.
+  Supports table (default), json, and yaml output via -f/--format.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "since"
+    type: "string"
+    default: "24h"
+    description: "Lookback window for rolling telemetry (e.g. 24h, 7d, 168h)"
+
+help:
+  examples:
+    - comment: "Emit 24-hour executive workspace health digest"
+      command: "%s system health-digest"
+    - comment: "Emit 7-day rolling health digest"
+      command: "%s system health-digest --since 7d"
+    - comment: "Output structured JSON health digest"
+      command: "%s system health-digest --since 24h -f json"
+    - comment: "Output structured YAML health digest"
+      command: "%s system health-digest --since 24h -f yaml"
+
+run_e: "runSystemHealthDigest"
+common_flags: false
