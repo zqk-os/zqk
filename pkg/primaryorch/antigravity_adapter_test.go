@@ -177,6 +177,7 @@ func TestAntigravityAdapter_PeerSeatsFallback(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "csrf-val")
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	t.Setenv("AGY_CONVERSATION_ID", "")
+	t.Setenv("ANTIGRAVITY_PID", "")
 
 	// Write .zqk/state/mesh/peer_seats.json
 	peerSeatsDir := filepath.Join(root, paths.ProjectDataDir, paths.StateDir, paths.MeshStateSubdir)
@@ -264,6 +265,7 @@ func TestAntigravityAdapter_MissingCredentials(t *testing.T) {
 		t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "some-csrf")
 		t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 		t.Setenv("AGY_CONVERSATION_ID", "")
+		t.Setenv("ANTIGRAVITY_PID", "")
 
 		adapter := AntigravityAdapter{AgentAPIBin: "/bin/echo"}
 		_, err := adapter.Wake(context.Background(), root, Binding{AgentID: "p1"}, WakeRequest{Message: "test"})
@@ -325,6 +327,7 @@ func TestAntigravityAdapter_AgentAPIError(t *testing.T) {
 func TestAntigravityAdapter_AgyCLIFlags(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	t.Setenv("AGY_CONVERSATION_ID", "")
+	t.Setenv("ANTIGRAVITY_PID", "")
 	root := t.TempDir()
 	logPath := filepath.Join(root, "agy_args.log")
 
