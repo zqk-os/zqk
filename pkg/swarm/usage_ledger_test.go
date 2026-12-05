@@ -620,3 +620,68 @@ func TestComputeBurnRate(t *testing.T) {
 		}))
 	})
 }
+
+func TestSanitizeCSVTextCell(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"normal text", "claude-3-7-sonnet", "claude-3-7-sonnet"},
+		{"leading equals", `=HYPERLINK("http://evil.example/","x")`, `'=HYPERLINK("http://evil.example/","x")`},
+		{"leading plus", "+SUM(1+1)", "'+SUM(1+1)"},
+		{"leading minus", "-2+3", "'-2+3"},
+		{"leading at", "@cmd", "'@cmd"},
+		{"leading tab", "\t=1+1", "'\t=1+1"},
+		{"leading cr", "\r=1+1", "'\r=1+1"},
+		{"mid-string formula char safe", "gpt-4o+mini=v1", "gpt-4o+mini=v1"},
+	}
+
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, SanitizeCSVTextCell(tc.in), tc.name)
+	}
+}
+
+func TestFormatUsageCSV_FormulaInjectionNeutralized(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	err := FormatUsageCSV(&buf, []UsageRecord{
+		{
+			Timestamp:        "2026-12-05T08:00:00Z",
+			ExecutionID:      `=HYPERLINK("http://evil.example/","x")`,
+			SessionID:        "\t=CMD()",
+			TaskID:           "+SUM(1+1)",
+			Provider:         "@cmd",
+			Model:            "-2+3",
+			PromptTokens:     7,
+			CompletionTokens: 3,
+			TotalTokens:      10,
+			CostUSD:          0,
+			Status:           "success",
+			Error:            "\r+1+2",
+		},
+	})
+	require.NoError(t, err)
+
+	rows, err := csv.NewReader(&buf).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, UsageCSVHeader(), rows[0])
+	assert.Equal(t, "2026-12-05T08:00:00Z", rows[1][0])
+	assert.Equal(t, `'=HYPERLINK("http://evil.example/","x")`, rows[1][1])
+	assert.Equal(t, "'\t=CMD()", rows[1][2])
+	assert.Equal(t, "'+SUM(1+1)", rows[1][3])
+	assert.Equal(t, "'@cmd", rows[1][4])
+	assert.Equal(t, "'-2+3", rows[1][5])
+	// Numeric columns remain strictly unprefixed numeric values.
+	assert.Equal(t, "7", rows[1][6])
+	assert.Equal(t, "3", rows[1][7])
+	assert.Equal(t, "10", rows[1][8])
+	assert.Equal(t, "0.000000", rows[1][9])
+	assert.Equal(t, "success", rows[1][10])
+	assert.Equal(t, "'\r+1+2", rows[1][11])
+}

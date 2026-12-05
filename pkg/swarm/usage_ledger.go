@@ -621,8 +621,28 @@ func UsageCSVHeader() []string {
 	}
 }
 
+const csvFormulaNeutralizePrefix = "'"
+
+// SanitizeCSVTextCell neutralizes spreadsheet formula injection (CWE-1236) per
+// OWASP CSV Injection guidance by prefixing text cells that begin with '=', '+',
+// '-', '@', TAB ('\t'), or CR ('\r') with a leading single quote ('\”).
+// Numeric columns should be formatted separately without calling this helper.
+func SanitizeCSVTextCell(cell string) string {
+	if cell == "" {
+		return cell
+	}
+	switch cell[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return csvFormulaNeutralizePrefix + cell
+	default:
+		return cell
+	}
+}
+
 // FormatUsageCSV writes usage records in RFC 4180 CSV format to w, always emitting
-// the header row first even when records is empty.
+// the header row first even when records is empty. Text columns are neutralized
+// against CSV/spreadsheet formula injection (CWE-1236) while numeric columns
+// remain unprefixed numeric values.
 func FormatUsageCSV(w io.Writer, records []UsageRecord) error {
 	if w == nil {
 		return errfmt.Errorf("writer is required to format usage CSV")
@@ -639,18 +659,18 @@ func FormatUsageCSV(w io.Writer, records []UsageRecord) error {
 			totalTokens = rec.PromptTokens + rec.CompletionTokens
 		}
 		row := []string{
-			rec.Timestamp,
-			rec.ExecutionID,
-			rec.SessionID,
-			rec.TaskID,
-			rec.Provider,
-			rec.Model,
+			SanitizeCSVTextCell(rec.Timestamp),
+			SanitizeCSVTextCell(rec.ExecutionID),
+			SanitizeCSVTextCell(rec.SessionID),
+			SanitizeCSVTextCell(rec.TaskID),
+			SanitizeCSVTextCell(rec.Provider),
+			SanitizeCSVTextCell(rec.Model),
 			strconv.Itoa(rec.PromptTokens),
 			strconv.Itoa(rec.CompletionTokens),
 			strconv.Itoa(totalTokens),
 			strconv.FormatFloat(roundCostUSD(rec.CostUSD), 'f', 6, 64),
-			rec.Status,
-			rec.Error,
+			SanitizeCSVTextCell(rec.Status),
+			SanitizeCSVTextCell(rec.Error),
 		}
 		if err := cw.Write(row); err != nil {
 			return errfmt.Newf("write usage CSV row").Wrap(err)

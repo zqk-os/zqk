@@ -421,6 +421,41 @@ func TestAgentUsageCmd_ExportCSV(t *testing.T) {
 	assert.Contains(t, err.Error(), "export usage CSV")
 }
 
+func TestAgentUsageCmd_ExportCSV_NeutralizesFormulaInjection(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	now := time.Now().UTC()
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-5 * time.Minute).Format(time.RFC3339),
+		ExecutionID:      `=HYPERLINK("http://evil.example/","x")`,
+		TaskID:           "+SUM(1+1)",
+		Provider:         "@cmd",
+		Model:            "-2+3",
+		PromptTokens:     7,
+		CompletionTokens: 3,
+		TotalTokens:      10,
+		CostUSD:          0,
+		Status:           "success",
+	}))
+
+	stdoutCSV, err := execUsageCmd(t, root, "--since", "24h", "--export-csv", "-")
+	require.NoError(t, err)
+
+	rows, err := csv.NewReader(strings.NewReader(stdoutCSV)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, `'=HYPERLINK("http://evil.example/","x")`, rows[1][1])
+	assert.Equal(t, "'+SUM(1+1)", rows[1][3])
+	assert.Equal(t, "'@cmd", rows[1][4])
+	assert.Equal(t, "'-2+3", rows[1][5])
+	assert.Equal(t, "7", rows[1][6])
+	assert.Equal(t, "3", rows[1][7])
+	assert.Equal(t, "10", rows[1][8])
+	assert.Equal(t, "0.000000", rows[1][9])
+	assert.Equal(t, "success", rows[1][10])
+}
+
 func TestAgentUsageCmd_ByPlan(t *testing.T) {
 	t.Parallel()
 
