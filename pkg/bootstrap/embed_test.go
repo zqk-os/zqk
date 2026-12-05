@@ -1,7 +1,17 @@
 package bootstrap
 
 import (
+	"bytes"
+	"io"
+	"path/filepath"
+	"slices"
 	"testing"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestReadEmbeddedFile(t *testing.T) {
@@ -69,5 +79,49 @@ func TestManifestPaths_Properties(t *testing.T) {
 		if p == "" {
 			t.Fatal("manifest should not contain empty entries")
 		}
+	}
+}
+
+// TestEmbeddedBootstrapArchive_PersonaLifecycleDemoteFromImplemented guards against
+// issue #1571 regressing when packs/agent/lifecycles/persona_lifecycle.yaml changes
+// without rebuilding pkg/bootstrap/archive/bootstrap.tar.gz.
+func TestEmbeddedBootstrapArchive_PersonaLifecycleDemoteFromImplemented(t *testing.T) {
+	t.Parallel()
+
+	projectRoot := t.TempDir()
+	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewJSONFormatter(pkgctx.NewSystemContext()))
+	if err := ExtractTo(projectRoot, logger, true); err != nil {
+		t.Fatalf("ExtractTo temp project: %v", err)
+	}
+
+	lifecyclesDir := filepath.Join(projectRoot, paths.ProcessInternalDir, "lifecycles")
+
+	topBytes, err := fileutil.ReadFile(filepath.Join(lifecyclesDir, "persona_lifecycle.yaml"))
+	if err != nil {
+		t.Fatalf("read extracted lifecycles/persona_lifecycle.yaml: %v", err)
+	}
+	agentBytes, err := fileutil.ReadFile(filepath.Join(lifecyclesDir, "agent", "persona_lifecycle.yaml"))
+	if err != nil {
+		t.Fatalf("read extracted lifecycles/agent/persona_lifecycle.yaml: %v", err)
+	}
+	if !bytes.Equal(topBytes, agentBytes) {
+		t.Fatal("extracted lifecycles/persona_lifecycle.yaml and lifecycles/agent/persona_lifecycle.yaml differ")
+	}
+
+	loader := objects.NewLifecycleLoader(lifecyclesDir)
+	lc, err := loader.LoadLifecycle("persona")
+	if err != nil {
+		t.Fatalf("LoadLifecycle(persona) from extracted archive: %v", err)
+	}
+
+	targets := objects.DemoteTransitionTargets(lc, "implemented")
+	if !slices.Contains(targets, "approved") {
+		t.Fatalf("DemoteTransitionTargets(persona, implemented) = %v, want to include %q", targets, "approved")
+	}
+
+	gotPath, ok := objects.DemotePath(lc, "implemented", "proposed")
+	wantPath := []string{"approved", "proposed"}
+	if !ok || !slices.Equal(gotPath, wantPath) {
+		t.Fatalf("DemotePath(persona, implemented, proposed) = (%v, %v), want (%v, true)", gotPath, ok, wantPath)
 	}
 }
