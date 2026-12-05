@@ -319,7 +319,7 @@ func TestWriteAmbientIssuesSnapshot_RoundTripWithWhatsNext(t *testing.T) {
 }
 
 func TestSyncAll_UpgradeBackfillsStaleJobsAndMissingPolicies(t *testing.T) {
-	t.Parallel()
+	// Not parallel: mutates process-wide path alias cache and CAS sync handlers.
 
 	root := t.TempDir()
 	require.NoError(t, bootstrap.ExtractTo(root, nil, true))
@@ -519,7 +519,7 @@ func testStringSlice(raw any) []string {
 }
 
 func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.T) {
-	t.Parallel()
+	// Not parallel: mutates process-wide path alias cache and CAS sync handlers.
 
 	// Start from an older-release project state:
 	// - outdated built-in spec (scheduler_job.yaml missing cap_heartbeat)
