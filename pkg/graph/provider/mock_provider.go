@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -186,13 +187,18 @@ func (s *MockStore) saveToDisk() {
 
 func (s *MockStore) getPersistPath() string {
 	// Use .zqk/cache/mock_graph.json
-	projectRoot := zqkenv.ProjectRoot().Get()
+	inTest := testing.Testing() || strings.HasSuffix(os.Args[0], ".test")
+	projectRoot := strings.TrimSpace(zqkenv.ProjectRoot().Get())
 	if projectRoot == "" {
 		// Prevent tests from polluting package directories with .zqk folders
-		if strings.HasSuffix(os.Args[0], ".test") {
+		if inTest {
 			return ""
 		}
 		projectRoot = "."
+	} else if inTest && !fileutil.IsPathWithinDir(projectRoot, os.TempDir()) {
+		// Prevent tests inheriting a live developer/agent ZQK_PROJECT_ROOT from
+		// mutating the live repository's .zqk/cache/mock_graph.json.
+		return ""
 	}
 	// Verify directory exists
 	cacheDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir)
