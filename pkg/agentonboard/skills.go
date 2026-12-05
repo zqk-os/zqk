@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +27,14 @@ const (
 	defaultEmbeddedSkillsDir = "scripts/default_agent_skills"
 	defaultSkillSealVersion  = "1.0.0"
 	defaultSkillSealIssuer   = "system:agent-onboard"
+	skillFieldSlug           = "slug"
+	skillFieldKernelSource   = "kernel_source"
+	skillFilename            = "SKILL.md"
 )
+
+// generatedNanosHexSkillIDPattern matches auto-generated user-minted agent_skill IDs
+// of the form ASK-<digits>-<hex> so slug derivation prefers the human title/name.
+var generatedNanosHexSkillIDPattern = regexp.MustCompile(`(?i)^ASK-[0-9]{6,}-[0-9a-f]{4,}$`)
 
 // SkillSyncResult summarizes the projection of kernel skills into workspace roots
 // and the pruning of unmanaged snowflakes.
@@ -59,10 +67,103 @@ type namedKernelSkill struct {
 	obj  map[string]any
 }
 
+type existingSkillDirInfo struct {
+	slug         string
+	rawContent   string
+	bodyHash     string
+	trimBodyHash string
+}
+
+type existingSkillDirIndex struct {
+	bySlug         map[string]existingSkillDirInfo
+	byKernelSource map[string]string
+	byBodyHash     map[string]string
+	byTrimBodyHash map[string]string
+}
+
+func scanExistingKernelSkillDirs(kernelSkillsDir string) existingSkillDirIndex {
+	idx := existingSkillDirIndex{
+		bySlug:         map[string]existingSkillDirInfo{},
+		byKernelSource: map[string]string{},
+		byBodyHash:     map[string]string{},
+		byTrimBodyHash: map[string]string{},
+	}
+	if !pathExists(kernelSkillsDir) {
+		return idx
+	}
+	entries, err := fileutil.ReadDir(kernelSkillsDir)
+	if err != nil {
+		return idx
+	}
+	dirNames := make([]string, 0, len(entries))
+	for _, ent := range entries {
+		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+			continue
+		}
+		dirNames = append(dirNames, ent.Name())
+	}
+	sort.Strings(dirNames)
+
+	for _, dirName := range dirNames {
+		skillPath := filepath.Join(kernelSkillsDir, dirName, skillFilename)
+		rawBytes, rerr := fileutil.ReadFile(skillPath)
+		if rerr != nil {
+			continue
+		}
+		raw := string(rawBytes)
+		body, _ := skill.ExtractBody(raw)
+		bodyHash := skill.ComputeBodyHash(body)
+		trimBodyHash := ""
+		if trimmed := strings.TrimSpace(body); trimmed != "" {
+			trimBodyHash = skill.ComputeBodyHash(trimmed)
+		}
+		idx.bySlug[dirName] = existingSkillDirInfo{
+			slug:         dirName,
+			rawContent:   raw,
+			bodyHash:     bodyHash,
+			trimBodyHash: trimBodyHash,
+		}
+		if ks := strings.TrimSpace(skill.ExtractFrontmatterField(raw, skillFieldKernelSource)); ks != "" {
+			if _, exists := idx.byKernelSource[ks]; !exists {
+				idx.byKernelSource[ks] = dirName
+			}
+		}
+		if _, exists := idx.byBodyHash[bodyHash]; !exists {
+			idx.byBodyHash[bodyHash] = dirName
+		}
+		if trimBodyHash != "" {
+			if _, exists := idx.byTrimBodyHash[trimBodyHash]; !exists {
+				idx.byTrimBodyHash[trimBodyHash] = dirName
+			}
+		}
+	}
+	return idx
+}
+
+func (idx existingSkillDirIndex) matchExistingSlug(skillID, renderedBody string) (string, bool) {
+	if skillID != "" {
+		if slug, ok := idx.byKernelSource[skillID]; ok {
+			return slug, true
+		}
+	}
+	bodyHash := skill.ComputeBodyHash(renderedBody)
+	if slug, ok := idx.byBodyHash[bodyHash]; ok {
+		return slug, true
+	}
+	if trimmed := strings.TrimSpace(renderedBody); trimmed != "" {
+		if slug, ok := idx.byTrimBodyHash[skill.ComputeBodyHash(trimmed)]; ok {
+			return slug, true
+		}
+	}
+	return "", false
+}
+
 // MaterializeKernelSkills materializes all kernel agent_skill objects (from CAS storage,
 // .zqk/process/agent_skill YAML files, and embedded default skills) into canonical
 // .zqk/skills/<slug>/SKILL.md files with valid cryptographic seals (passing skill.VerifySeal).
-// Existing SKILL.md files are preserved untouched unless Force is true.
+// Existing SKILL.md files are preserved untouched unless Force is true. If an existing
+// .zqk/skills/<other>/SKILL.md already matches an ASK object by kernel_source or body hash,
+// it is adopted in place instead of creating a duplicate skill directory.
 func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions) (*MaterializeSkillsResult, error) {
 	if strings.TrimSpace(opts.ProjectRoot) == "" {
 		return nil, errfmt.Errorf("project root is required")
@@ -74,14 +175,43 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 		return nil, err
 	}
 
+	kernelSkillsDir := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
+	existingIdx := scanExistingKernelSkillDirs(kernelSkillsDir)
+
 	res := &MaterializeSkillsResult{}
 	for _, item := range skills {
-		relSlash := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, item.slug, "SKILL.md"))
+		targetSlug := item.slug
+		relSlash := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, targetSlug, skillFilename))
 		absPath := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
 
+		skillID := strings.TrimSpace(objects.GetString(item.obj, objects.FieldKeyID))
+		renderedBody := renderKernelSkillBody(targetSlug, item.obj)
+		adopted := false
+		if !pathExists(absPath) {
+			if existingSlug, ok := existingIdx.matchExistingSlug(skillID, renderedBody); ok {
+				targetSlug = existingSlug
+				relSlash = filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, targetSlug, skillFilename))
+				absPath = filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
+				adopted = true
+			}
+		}
+
 		if pathExists(absPath) && !opts.Force {
-			res.Skipped = append(res.Skipped, relSlash)
-			continue
+			shouldRefreshAdopted := false
+			if adopted {
+				if info, ok := existingIdx.bySlug[targetSlug]; ok {
+					renderedTrimHash := skill.ComputeBodyHash(strings.TrimSpace(renderedBody))
+					bodyMatches := info.bodyHash == skill.ComputeBodyHash(renderedBody) ||
+						(info.trimBodyHash != "" && info.trimBodyHash == renderedTrimHash)
+					if bodyMatches && !skill.VerifySeal(info.rawContent).Valid {
+						shouldRefreshAdopted = true
+					}
+				}
+			}
+			if !shouldRefreshAdopted {
+				res.Skipped = append(res.Skipped, relSlash)
+				continue
+			}
 		}
 
 		if opts.DryRun {
@@ -89,9 +219,9 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 			continue
 		}
 
-		content := RenderKernelSkillMarkdown(item.slug, item.obj)
+		content := RenderKernelSkillMarkdown(targetSlug, item.obj)
 		if err := fileutil.EnsureDir(filepath.Dir(absPath)); err != nil {
-			return res, errfmt.Newf("ensure skill dir for %s", item.slug).Wrap(err)
+			return res, errfmt.Newf("ensure skill dir for %s", targetSlug).Wrap(err)
 		}
 		if err := fileutil.WriteSecureFile(absPath, []byte(content)); err != nil {
 			return res, errfmt.Newf("write skill file %s", relSlash).Wrap(err)
@@ -102,9 +232,7 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 	return res, nil
 }
 
-// RenderKernelSkillMarkdown renders a canonical, sealed SKILL.md document from a kernel
-// agent_skill object. The rendered document always passes skill.VerifySeal.
-func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
+func renderKernelSkillBody(slug string, skillObj map[string]any) string {
 	title := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyTitle))
 	if title == "" {
 		title = slug
@@ -123,7 +251,26 @@ func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
 		instructions = fmt.Sprintf("# %s\n\n%s", title, desc)
 	}
 	instructions = paths.RewriteCanonicalCLIInvocations(instructions)
-	body := "\n\n" + instructions + "\n"
+	return "\n\n" + instructions + "\n"
+}
+
+// RenderKernelSkillMarkdown renders a canonical, sealed SKILL.md document from a kernel
+// agent_skill object. The rendered document always passes skill.VerifySeal.
+func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
+	title := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyTitle))
+	if title == "" {
+		title = slug
+	}
+	desc := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyInstructionsSummary))
+	if desc == "" {
+		desc = conciseSummaryLine(objects.GetString(skillObj, objects.FieldKeyDescription))
+	}
+	if desc == "" {
+		desc = title
+	}
+	desc = strings.ReplaceAll(strings.Join(strings.Fields(desc), " "), "---", "--")
+
+	body := renderKernelSkillBody(slug, skillObj)
 
 	version := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeySchemaVersion))
 	if version == "" {
@@ -141,22 +288,36 @@ func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
 	}
 
 	sealData := skill.GenerateSealData(body, version, defaultSkillSealIssuer, sealDate)
-	return fmt.Sprintf("---\nname: %s\ndescription: %s\n%s\n---%s",
-		slug,
-		strconv.Quote(desc),
-		sealData,
-		body,
-	)
+	var header strings.Builder
+	header.WriteString("---\n")
+	header.WriteString("name: " + slug + "\n")
+	header.WriteString("description: " + strconv.Quote(desc) + "\n")
+	if id := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyID)); id != "" {
+		header.WriteString(skillFieldKernelSource + ": " + id + "\n")
+	}
+	header.WriteString(sealData + "\n")
+	header.WriteString("---")
+	header.WriteString(body)
+	return header.String()
 }
 
-func deriveSkillSlug(obj map[string]any) string {
-	if raw := strings.TrimSpace(objects.GetString(obj, "slug")); raw != "" {
+// DeriveSkillSlug derives a clean kebab-case skill directory and frontmatter slug
+// from an agent_skill object. Explicit slug/name fields win; semantic IDs like
+// ASK-SYSTEM-ARCH-DESIGN produce short slugs (arch-design); generated nanos-hex IDs
+// (ASK-<digits>-<hex>) derive their slug from title before falling back to the ID.
+func DeriveSkillSlug(obj map[string]any) string {
+	if raw := strings.TrimSpace(objects.GetString(obj, skillFieldSlug)); raw != "" {
+		if slug := sanitizeKebabSlug(raw); slug != "" {
+			return slug
+		}
+	}
+	if raw := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyName)); raw != "" {
 		if slug := sanitizeKebabSlug(raw); slug != "" {
 			return slug
 		}
 	}
 	id := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyID))
-	if id != "" {
+	if id != "" && !generatedNanosHexSkillIDPattern.MatchString(id) {
 		raw := id
 		upper := strings.ToUpper(raw)
 		for _, prefix := range []string{"ASK-COMMUNITY-", "ASK-DEFAULT-", "ASK-SYSTEM-", "ASK-"} {
@@ -169,7 +330,22 @@ func deriveSkillSlug(obj map[string]any) string {
 			return slug
 		}
 	}
-	return sanitizeKebabSlug(objects.GetString(obj, objects.FieldKeyTitle))
+	if slug := sanitizeKebabSlug(objects.GetString(obj, objects.FieldKeyTitle)); slug != "" {
+		return slug
+	}
+	if id != "" {
+		raw := id
+		upper := strings.ToUpper(raw)
+		if strings.HasPrefix(upper, "ASK-") {
+			raw = raw[len("ASK-"):]
+		}
+		return sanitizeKebabSlug(raw)
+	}
+	return ""
+}
+
+func deriveSkillSlug(obj map[string]any) string {
+	return DeriveSkillSlug(obj)
 }
 
 func isInactiveSkill(obj map[string]any) bool {

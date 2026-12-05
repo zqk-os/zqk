@@ -24,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
+	pkgskill "github.com/zqk-os/zqk/pkg/skill"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
@@ -708,5 +709,80 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 		assert.Empty(t, secondRes.BuiltinsSync.PoliciesBackfilled)
 		assert.Empty(t, secondRes.BuiltinsSync.PromptsBackfilled)
 		assert.Empty(t, secondRes.BuiltinsSync.JobsUpdated)
+	}
+}
+
+func TestSyncAll_RefreshesLegacyUnsealedZQKExpertAndVerifies(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, bootstrap.ExtractTo(root, nil, true))
+
+	// Simulate upgraded v0.9.3 workspace with legacy unsealed zqk-expert/SKILL.md (no seal_hash frontmatter).
+	expertPath := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir, "zqk-expert", "SKILL.md")
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(expertPath)))
+	legacyUnsealed := "---\nname: zqk-expert\ndescription: Legacy v0.9.3 zqk-expert\n---\n\n# ZQK Expert\n\nLegacy unsealed content.\n"
+	require.NoError(t, fileutil.WriteFile(expertPath, []byte(legacyUnsealed), paths.FilePerm644))
+	require.False(t, pkgskill.VerifySeal(legacyUnsealed).Valid)
+
+	// 1. Dry-run detects outdated zqk-expert skill.
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		require.NoError(t, cmd.Flags().Set(FlagDryRun, "true"))
+
+		require.Error(t, cmd.RunE(cmd, nil))
+
+		var pre SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &pre))
+		assert.False(t, pre.OK)
+		assert.GreaterOrEqual(t, pre.SkillsOutdated, 1)
+		assert.Contains(t, pre.OutdatedSkills, "zqk-expert")
+	}
+
+	// 2. Live `zqk sync all` refreshes zqk-expert and reports skills_updated >= 1.
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+
+		require.NoError(t, cmd.RunE(cmd, nil))
+
+		var live SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &live))
+		assert.True(t, live.OK)
+		assert.GreaterOrEqual(t, live.SkillsUpdated, 1)
+		assert.Contains(t, live.UpdatedSkills, "zqk-expert")
+	}
+
+	// 3. Verify zqk-expert now passes VerifySeal with version 1.2.0 and issuer system:cli.
+	raw, err := fileutil.ReadFile(expertPath)
+	require.NoError(t, err)
+	vres := pkgskill.VerifySeal(string(raw))
+	require.True(t, vres.Valid, "expected refreshed zqk-expert to pass VerifySeal: %s", vres.Error)
+	assert.Equal(t, "1.2.0", vres.Version)
+	assert.Equal(t, "system:cli", vres.Issuer)
+
+	// 4. Subsequent dry-run exits 0 with zero outdated skills.
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		require.NoError(t, cmd.Flags().Set(FlagDryRun, "true"))
+
+		require.NoError(t, cmd.RunE(cmd, nil))
+
+		var post SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &post))
+		assert.True(t, post.OK)
+		assert.Equal(t, 0, post.SkillsOutdated)
 	}
 }
