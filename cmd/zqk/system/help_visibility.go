@@ -25,6 +25,7 @@ var everydayVisibleSystemSubcommands = map[string]struct{}{
 	"sync-git-hooks":     {},
 	"sync-specs":         {},
 	"truth-sentinel":     {},
+	"upgrade":            {},
 	"validate":           {},
 	"version":            {},
 }

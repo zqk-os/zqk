@@ -1,0 +1,44 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "upgrade"
+short: "Run all post-upgrade sync, daemon recycle, and MCP health checks"
+description: |
+  Provide a single idempotent post-upgrade command that refreshes built-in
+  specs, seeded scheduler jobs, policies, prompt templates, git hooks,
+  agent onboarding files, recycles supervised daemons onto the new binary,
+  and verifies project-local MCP health.
+
+  Use --dry-run to preview all pending upgrade actions without modifying disk
+  or restarting daemons. Exits non-zero when actions are pending, 0 when up to date.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Preview pending upgrade actions without mutating disk or restarting daemons"
+  - name: "no-recycle"
+    type: "bool"
+    default: false
+    description: "Skip recycling supervised daemons onto the new binary"
+  - name: "no-onboard"
+    type: "bool"
+    default: false
+    description: "Skip refreshing agent-onboard configs, hooks, and skills"
+
+help:
+  examples:
+    - comment: "Run full post-upgrade synchronization"
+      command: "%s system upgrade"
+    - comment: "Preview pending upgrade actions without modifying disk"
+      command: "%s system upgrade --dry-run"
+    - comment: "Upgrade in CI/headless environments without recycling daemons"
+      command: "%s system upgrade --no-recycle"
+    - comment: "Output structured JSON upgrade report"
+      command: "%s system upgrade --dry-run -f json"
+
+run_e: "runSystemUpgrade"
+common_flags: false
