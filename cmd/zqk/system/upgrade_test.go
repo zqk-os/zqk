@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
+	systempkg "github.com/zqk-os/zqk/pkg/system"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -238,4 +239,79 @@ func TestSystemUpgrade_RegisteredAndVisibleOnSystemCmd(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "upgrade subcommand must be registered on system command")
+}
+
+func TestSystemUpgrade_SelfTestDryRunRecordsPendingAction(t *testing.T) {
+	root, _ := setupLegacyUpgradeProject(t)
+
+	// Bring workspace up to date first without --self-test.
+	_, err := runUpgradeCmdForTest(t, root, map[string]string{
+		upgradeFlagNoRecycle: "true",
+		upgradeFlagNoOnboard: "true",
+	})
+	require.NoError(t, err)
+
+	// Run --dry-run --self-test: should record the pending self-test action without executing it.
+	rawOut, err := runUpgradeCmdForTest(t, root, map[string]string{
+		upgradeFlagDryRun:    "true",
+		upgradeFlagNoRecycle: "true",
+		upgradeFlagNoOnboard: "true",
+		upgradeFlagSelfTest:  "true",
+		"format":             "json",
+	})
+	require.Error(t, err, "--dry-run --self-test must exit non-zero due to pending self-test action")
+
+	var res SystemUpgradeResult
+	require.NoError(t, json.Unmarshal([]byte(rawOut), &res), "JSON output must unmarshal cleanly: %s", rawOut)
+	assert.True(t, res.DryRun)
+	assert.False(t, res.UpToDate)
+	assert.Equal(t, 1, res.PendingCount)
+	assert.Contains(t, res.PendingActions, "run offline post-upgrade self-test")
+	assert.Nil(t, res.SelfTest, "--dry-run must not execute self-test")
+}
+
+func TestSystemUpgrade_SelfTestSummaryRendering(t *testing.T) {
+	t.Parallel()
+
+	passOut := formatSystemUpgradeSummary(&SystemUpgradeResult{
+		UpToDate: true,
+		SelfTest: &systempkg.SelfTestReport{
+			Passed:       true,
+			Total:        4,
+			PassedCount:  3,
+			FailedCount:  0,
+			SkippedCount: 1,
+		},
+	})
+	assert.Contains(t, passOut, "Self-Test:")
+	assert.Contains(t, passOut, "PASS (3/4 passed, 0 failed, 1 skipped)")
+
+	failOut := formatSystemUpgradeSummary(&SystemUpgradeResult{
+		UpToDate: true,
+		SelfTest: &systempkg.SelfTestReport{
+			Passed:       false,
+			Total:        4,
+			PassedCount:  2,
+			FailedCount:  1,
+			SkippedCount: 1,
+		},
+	})
+	assert.Contains(t, failOut, "Self-Test:")
+	assert.Contains(t, failOut, "FAIL (2/4 passed, 1 failed, 1 skipped)")
+}
+
+func TestSystemUpgrade_SelfTestLiveFailureRendersBeforeError(t *testing.T) {
+	root, _ := setupLegacyUpgradeProject(t)
+
+	// Without .mcp.json in the temp workspace, the mcp_config self-test check fails.
+	humanOut, err := runUpgradeCmdForTest(t, root, map[string]string{
+		upgradeFlagNoRecycle: "true",
+		upgradeFlagNoOnboard: "true",
+		upgradeFlagSelfTest:  "true",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "post-upgrade self-test failed")
+	assert.Contains(t, humanOut, "System Upgrade Summary")
+	assert.Contains(t, humanOut, "Self-Test:")
+	assert.Contains(t, humanOut, "FAIL")
 }
