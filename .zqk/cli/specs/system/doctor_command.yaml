@@ -1,0 +1,35 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "doctor"
+short: "Run unified pre-flight diagnostics across daemons, MCP, skills, alignment, and hygiene"
+description: |
+  Run a fast, read-only, non-destructive pre-flight health check across five
+  workspace dimensions: supervised daemons, project-local MCP configuration,
+  workspace skill seal integrity, strategic alignment cache freshness, and
+  host storage hygiene (stale locks and orphaned temp files).
+
+  Exits non-zero on failures. Pass --strict to also exit non-zero on warnings.
+
+args:
+  type: "exact"
+  count: 0
+
+flags:
+  - name: "strict"
+    type: "bool"
+    default: false
+    description: "Exit non-zero on warnings as well as failures"
+
+help:
+  examples:
+    - comment: "Run unified pre-flight diagnostics"
+      command: "%s system doctor"
+    - comment: "Fail on warnings as well as failures (CI/pre-flight gate)"
+      command: "%s system doctor --strict"
+    - comment: "Output structured JSON diagnostics report"
+      command: "%s system doctor -f json"
+    - comment: "Output structured YAML diagnostics report"
+      command: "%s system doctor -f yaml"
+
+run_e: "runSystemDoctor"
+common_flags: false
