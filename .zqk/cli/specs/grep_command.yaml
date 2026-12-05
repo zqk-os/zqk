@@ -35,6 +35,12 @@ flags:
   - name: refs
     type: string
     description: "Find cross-file definitions and references for a symbol across polyglot AST languages"
+  - name: callers
+    type: bool
+    description: "Find 1-hop enclosing function/method callers of a symbol across polyglot AST languages"
+  - name: lang
+    type: stringSlice
+    description: "Filter files by language (e.g. --lang go,python,typescript)"
   - name: context
     shorthand: C
     type: int
@@ -85,6 +91,8 @@ help:
       command: "%s grep --ast --recv Engine"
     - comment: "Cross-file symbol definitions and references across polyglot AST languages"
       command: "%s grep --refs Engine -f compact"
+    - comment: "Find 1-hop callers of a symbol across polyglot AST languages"
+      command: "%s grep --callers Start -f compact"
     - comment: "Compact token-budgeted output for AI agent context consumption"
       command: "%s grep 'error' -f compact --max-tokens 2000"
     - comment: "Rebuild and refresh persistent trigram index"

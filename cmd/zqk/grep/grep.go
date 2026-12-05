@@ -41,6 +41,7 @@ func NewGrepCmd() *cobra.Command {
 		AddExample("Polyglot AST search for structs/classes", "%s grep --ast --kind struct").
 		AddExample("Polyglot AST search for methods on a receiver/class", "%s grep --ast --recv Engine").
 		AddExample("Cross-file symbol definitions and references", "%s grep --refs Engine -f compact").
+		AddExample("Find 1-hop callers of a symbol across polyglot AST languages", "%s grep --callers Start -f compact").
 		AddExample("Compact token-budgeted output for AI agents", "%s grep 'error' --max-tokens 2000 -f compact").
 		AddExample("Token-budgeted JSON output for structured parsing", "%s grep 'error' --max-tokens 2000 -f json").
 		AddExample("Pilot ROI compliance & token savings scorecard", "%s grep --roi").
@@ -79,6 +80,8 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	astKind := flags.String(cmd, "kind")
 	astReceiver := flags.String(cmd, "recv")
 	refsSymbol := flags.String(cmd, "refs")
+	callersMode := flags.Bool(cmd, "callers")
+	rawLangs := flags.StringArray(cmd, "lang")
 	contextLines := flags.Int(cmd, "context")
 	maxCount := flags.Int(cmd, "max-count")
 	maxTokens := flags.Int(cmd, "max-tokens")
@@ -97,38 +100,29 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	}
 
 	refsChanged := cmd.Flags().Changed("refs")
+	if callersMode && refsChanged {
+		return search.SearchOptions{}, false, "", fmt.Errorf("--callers cannot be combined with --refs")
+	}
 	refsSymbol = strings.TrimSpace(refsSymbol)
 	if refsChanged && refsSymbol == "" {
 		return search.SearchOptions{}, false, "", fmt.Errorf("symbol name required for --refs (e.g. %s)", paths.CLIUsage("grep --refs Engine"))
 	}
 
-	var fileExts []string
-	for _, e := range rawExts {
-		for _, part := range strings.Split(e, ",") {
-			part = strings.TrimSpace(part)
-			if part != "" {
-				fileExts = append(fileExts, part)
-			}
-		}
+	fileExts, extErr := collectGrepExtensions(rawExts, rawLangs)
+	if extErr != nil {
+		return search.SearchOptions{}, false, "", extErr
 	}
 
-	var query, searchPath string
-	if refsChanged {
-		searchPath = defaultSearchPath(pathFlag)
-		if pathFlag == "" && len(args) > 0 {
-			searchPath = args[0]
-		}
-	} else {
-		query, searchPath = resolveQueryAndPath(args, pathFlag, astMode, astKind, astReceiver, reindex)
-		if query == "" && pathFlag == "" && !astMode && astKind == "" && astReceiver == "" && !reindex {
-			return search.SearchOptions{}, false, "", fmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(errQueryRequired))
-		}
+	query, searchPath, targetErr := resolveGrepTarget(args, pathFlag, callersMode, refsChanged, astMode, astKind, astReceiver, reindex)
+	if targetErr != nil {
+		return search.SearchOptions{}, false, "", targetErr
 	}
 
 	mode := search.ModeText
-	if refsChanged {
+	switch {
+	case refsChanged:
 		mode = search.ModeRefs
-	} else if astMode || astKind != "" || astReceiver != "" {
+	case astMode || astKind != "" || astReceiver != "":
 		mode = search.ModeAST
 	}
 
@@ -158,6 +152,49 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	}
 
 	return opts, reindex, format, nil
+}
+
+func collectGrepExtensions(rawExts, rawLangs []string) ([]string, error) {
+	var fileExts []string
+	for _, e := range rawExts {
+		for _, part := range strings.Split(e, ",") {
+			part = strings.TrimSpace(part)
+			if part != "" {
+				fileExts = append(fileExts, part)
+			}
+		}
+	}
+	langExts, err := extensionsForLanguages(rawLangs)
+	if err != nil {
+		return nil, err
+	}
+	return append(fileExts, langExts...), nil
+}
+
+func resolveGrepTarget(args []string, pathFlag string, callersMode, refsChanged, astMode bool, astKind, astReceiver string, reindex bool) (string, string, error) {
+	switch {
+	case callersMode:
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return "", "", fmt.Errorf("symbol name required for --callers (e.g. %s)", paths.CLIUsage("grep --callers Start"))
+		}
+		searchPath := defaultSearchPath(pathFlag)
+		if pathFlag == "" && len(args) > 1 {
+			searchPath = args[1]
+		}
+		return strings.TrimSpace(args[0]), searchPath, nil
+	case refsChanged:
+		searchPath := defaultSearchPath(pathFlag)
+		if pathFlag == "" && len(args) > 0 {
+			searchPath = args[0]
+		}
+		return "", searchPath, nil
+	default:
+		query, searchPath := resolveQueryAndPath(args, pathFlag, astMode, astKind, astReceiver, reindex)
+		if query == "" && pathFlag == "" && !astMode && astKind == "" && astReceiver == "" && !reindex {
+			return "", "", fmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(errQueryRequired))
+		}
+		return query, searchPath, nil
+	}
 }
 
 func resolveQueryAndPath(args []string, pathFlag string, astMode bool, astKind, astReceiver string, reindex bool) (string, string) {
@@ -274,8 +311,12 @@ func runGrepReindex(out io.Writer, engine *search.Engine, opts search.SearchOpti
 func runGrepExecution(cmd *cobra.Command, args []string) error {
 	var roiFlags clipkg.FlagBag
 	roiMode := roiFlags.Bool(cmd, "roi")
+	callersMode := roiFlags.Bool(cmd, "callers")
 	if err := roiFlags.Err(); err != nil {
 		return err
+	}
+	if roiMode && callersMode {
+		return fmt.Errorf("--callers cannot be combined with --roi")
 	}
 	if roiMode {
 		return runGrepROI(cmd, args)
@@ -317,6 +358,10 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 		if idxErr != nil || done {
 			return idxErr
 		}
+	}
+
+	if callersMode {
+		return runGrepCallers(cmd.OutOrStdout(), engine, opts, opts.Query, format)
 	}
 
 	result, err := engine.Search(cmd.Context(), opts)
