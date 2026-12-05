@@ -520,6 +520,48 @@ func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
 			expectedModel: "haiku",
 			expectedHost:  "claude_code",
 		},
+		{
+			name:          "complexity_trivial_downgrades_tpm_to_fast_haiku",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
+			expectedTier:  "fast",
+			expectedModel: "haiku",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "complexity_trivial_downgrades_engineer_to_fast_haiku",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
+			expectedTier:  "fast",
+			expectedModel: "haiku",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "complexity_high_escalates_engineer_to_heavy_opus",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
+			expectedTier:  "heavy",
+			expectedModel: "opus",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "complexity_high_escalates_qa_to_heavy_opus",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
+			expectedTier:  "heavy",
+			expectedModel: "opus",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "explicit_tier_override_wins_over_high_complexity",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--tier", "fast", "--format", "json"},
+			expectedTier:  "fast",
+			expectedModel: "haiku",
+			expectedHost:  "claude_code",
+		},
+		{
+			name:          "explicit_model_override_wins_over_trivial_complexity",
+			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--model", "opus", "--format", "json"},
+			expectedTier:  "heavy",
+			expectedModel: "opus",
+			expectedHost:  "claude_code",
+		},
 	}
 
 	for _, tc := range cases {
