@@ -31,6 +31,7 @@ type VerificationResult struct {
 // VerifyOptions configures the verification parameters
 type VerifyOptions struct {
 	IDs             []string
+	Paths           []string
 	Subtrees        []string
 	ShippedOnly     bool
 	AutoSeal        bool
@@ -91,6 +92,39 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		subtrees = ShippedInitDocSubtrees
 	}
 
+	// Filter by explicit file paths if configured (fail-closed before any mutation)
+	if len(opts.Paths) > 0 {
+		requestedOrder, requestedSet := normalizeVerifyPaths(v.projectRoot, opts.Paths)
+		if len(requestedSet) == 0 {
+			return nil, errfmt.Errorf("no valid paths provided to --path")
+		}
+
+		filtered := make([]map[string]any, 0, len(requestedSet))
+		matchedPaths := make(map[string]struct{}, len(requestedSet))
+		for _, docObj := range docObjects {
+			rawPath, _ := docObj[objects.FieldKeyPath].(string)
+			normRel := paths.NormalizeDocEntryPathForKey(rawPath)
+			if len(subtrees) > 0 && !matchesSubtree(normRel, subtrees) {
+				continue
+			}
+			if _, ok := requestedSet[normRel]; ok {
+				matchedPaths[normRel] = struct{}{}
+				filtered = append(filtered, docObj)
+			}
+		}
+
+		var missingPaths []string
+		for _, reqPath := range requestedOrder {
+			if _, ok := matchedPaths[reqPath]; !ok {
+				missingPaths = append(missingPaths, reqPath)
+			}
+		}
+		if len(missingPaths) > 0 {
+			return nil, errfmt.Errorf("requested path(s) not registered as doc_entry: %s", strings.Join(missingPaths, ", "))
+		}
+		docObjects = filtered
+	}
+
 	result := &VerificationResult{}
 
 	for _, docObj := range docObjects {
@@ -98,18 +132,8 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		rawPath, _ := docObj[objects.FieldKeyPath].(string)
 		normRel := paths.NormalizeDocEntryPathForKey(rawPath)
 
-		if len(subtrees) > 0 {
-			matched := false
-			for _, sub := range subtrees {
-				subClean := strings.TrimPrefix(strings.TrimPrefix(sub, "./"), "/")
-				if strings.HasPrefix(normRel, subClean) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
+		if len(subtrees) > 0 && !matchesSubtree(normRel, subtrees) {
+			continue
 		}
 
 		status, _ := docObj[objects.FieldKeyStatus].(string)
@@ -220,4 +244,63 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 	}
 
 	return result, nil
+}
+
+func matchesSubtree(normRel string, subtrees []string) bool {
+	for _, sub := range subtrees {
+		subClean := strings.TrimPrefix(strings.TrimPrefix(sub, "./"), "/")
+		if strings.HasPrefix(normRel, subClean) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeVerifyPaths(projectRoot string, rawPaths []string) ([]string, map[string]struct{}) {
+	cleanRoot := ""
+	resolvedRoot := ""
+	if projectRoot != "" {
+		cleanRoot = filepath.Clean(projectRoot)
+		if eval, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+			resolvedRoot = eval
+		}
+	}
+
+	order := make([]string, 0, len(rawPaths))
+	set := make(map[string]struct{}, len(rawPaths))
+
+	for _, entry := range rawPaths {
+		for _, part := range strings.Split(entry, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
+			}
+
+			if filepath.IsAbs(token) && cleanRoot != "" {
+				cleanToken := filepath.Clean(token)
+				if rel, err := filepath.Rel(cleanRoot, cleanToken); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					token = rel
+				} else if resolvedRoot != "" {
+					if evalToken, evalErr := filepath.EvalSymlinks(cleanToken); evalErr == nil {
+						if rel, relErr := filepath.Rel(resolvedRoot, evalToken); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+							token = rel
+						}
+					}
+				}
+			}
+
+			token = strings.ReplaceAll(token, "\\", "/")
+			norm := paths.NormalizeDocEntryPathForKey(token)
+			if norm == "" || norm == "." {
+				continue
+			}
+
+			if _, exists := set[norm]; !exists {
+				set[norm] = struct{}{}
+				order = append(order, norm)
+			}
+		}
+	}
+
+	return order, set
 }

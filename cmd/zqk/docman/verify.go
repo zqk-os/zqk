@@ -27,6 +27,10 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 	if err != nil {
 		return errfmt.Newf("failed to get ids flag").Wrap(err)
 	}
+	pathFilters, err := cmd.Flags().GetStringArray(bldr_cli_cmd_v1.FlagDocmanVerifyPath)
+	if err != nil {
+		return errfmt.Newf("failed to get path flag").Wrap(err)
+	}
 	autoSeal, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyAutoSeal)
 	strict, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyStrict)
 	includeArchived, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyIncludeArchived)
@@ -37,6 +41,7 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 
 	opts := docman.VerifyOptions{
 		IDs:             ids,
+		Paths:           pathFilters,
 		Subtrees:        env.subtrees,
 		ShippedOnly:     env.shippedOnly,
 		AutoSeal:        autoSeal,
@@ -48,6 +53,7 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 
 	logging.Fluent(env.logger).Info("Running doc_entry cryptographic verification").
 		Int("ids_count", len(ids)).
+		Int("paths_count", len(pathFilters)).
 		Int("subtrees_count", len(env.subtrees)).
 		Bool("shipped_only", env.shippedOnly).
 		Bool("auto_seal", autoSeal).

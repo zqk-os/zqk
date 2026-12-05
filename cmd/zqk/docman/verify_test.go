@@ -283,3 +283,101 @@ func TestDocmanVerify_ArchiveMissing_CLI(t *testing.T) {
 		t.Errorf("unexpected subsequent verify output: %s", afterOut)
 	}
 }
+
+func TestDocmanVerify_PathFilter_CLI(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: false, SkipFileStorage: false})
+	tmpDir := proj.Root
+
+	relA := "docs/architecture/path_filter_a.md"
+	relB := "docs/architecture/path_filter_b.md"
+	fullA := filepath.Join(tmpDir, relA)
+	fullB := filepath.Join(tmpDir, relB)
+
+	if err := fileutil.MkdirAll(filepath.Dir(fullA), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullA, []byte("# Path Filter A\nOriginal A."), paths.FilePerm644); err != nil {
+		t.Fatalf("write doc A failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullB, []byte("# Path Filter B\nOriginal B."), paths.FilePerm644); err != nil {
+		t.Fatalf("write doc B failed: %v", err)
+	}
+
+	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
+
+	originalDir, err := fileutil.Getwd()
+	if err != nil {
+		t.Fatalf("getwd failed: %v", err)
+	}
+	defer fileutil.Chdir(originalDir)
+	if err := fileutil.Chdir(tmpDir); err != nil {
+		t.Fatalf("chdir failed: %v", err)
+	}
+
+	// Register both docs via CLI
+	regCmd := NewRegisterCmd()
+	regCmd.SetArgs([]string{"--shipped-only"})
+	if err := regCmd.Execute(); err != nil {
+		t.Fatalf("register failed: %v", err)
+	}
+
+	// Tamper doc B so it drifts while doc A stays clean
+	if err := fileutil.WriteFile(fullB, []byte("# Path Filter B\nDrifted B!"), paths.FilePerm644); err != nil {
+		t.Fatalf("write drifted doc B failed: %v", err)
+	}
+
+	// 1. Single --path on clean doc A -> passes without being affected by drifted doc B
+	outSingle, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", relA})
+	if err != nil {
+		t.Fatalf("single --path verify failed: %v, output: %s", err, outSingle)
+	}
+	if !strings.Contains(outSingle, "Scanned 1 doc_entry object(s):") || !strings.Contains(outSingle, "Passed: 1") {
+		t.Errorf("unexpected single --path output: %s", outSingle)
+	}
+
+	// 2. ./-prefixed relative path -> normalizes cleanly and passes
+	outDotRel, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", "./" + relA})
+	if err != nil {
+		t.Fatalf("./-prefixed --path verify failed: %v, output: %s", err, outDotRel)
+	}
+	if !strings.Contains(outDotRel, "Scanned 1 doc_entry object(s):") || !strings.Contains(outDotRel, "Passed: 1") {
+		t.Errorf("unexpected ./-prefixed --path output: %s", outDotRel)
+	}
+
+	// 3. Comma-separated --path including drifted doc B -> fails closed in strict mode
+	outComma, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", relA + "," + relB})
+	if err == nil {
+		t.Fatalf("expected comma-separated --path with drifted doc B to fail, output: %s", outComma)
+	}
+	if !strings.Contains(outComma, "Scanned 2 doc_entry object(s):") || !strings.Contains(outComma, "Drifted: 1") {
+		t.Errorf("unexpected comma-separated --path output: %s", outComma)
+	}
+
+	// 4. --path + --auto-seal on drifted doc B -> heals doc B only
+	outSeal, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", relB, "--auto-seal"})
+	if err != nil {
+		t.Fatalf("--path --auto-seal failed: %v, output: %s", err, outSeal)
+	}
+	if !strings.Contains(outSeal, "Scanned 1 doc_entry object(s):") || !strings.Contains(outSeal, "Auto-sealed: 1") {
+		t.Errorf("unexpected --path --auto-seal output: %s", outSeal)
+	}
+
+	// 5. Repeatable --path on both docs -> both pass now
+	outRepeat, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", relA, "--path", relB})
+	if err != nil {
+		t.Fatalf("repeatable --path verify failed: %v, output: %s", err, outRepeat)
+	}
+	if !strings.Contains(outRepeat, "Scanned 2 doc_entry object(s):") || !strings.Contains(outRepeat, "Passed: 2") {
+		t.Errorf("unexpected repeatable --path output: %s", outRepeat)
+	}
+
+	// 6. Fail-closed on unregistered path
+	_, err = executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", "docs/architecture/unregistered_doc.md"})
+	if err == nil {
+		t.Fatalf("expected unregistered --path to fail closed, but succeeded")
+	}
+	if !strings.Contains(err.Error(), "docs/architecture/unregistered_doc.md") {
+		t.Errorf("expected error to mention unregistered path, got: %v", err)
+	}
+}

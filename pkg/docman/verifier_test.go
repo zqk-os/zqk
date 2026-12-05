@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -214,5 +215,137 @@ func TestVerifier_ArchiveMissingAndDryRun(t *testing.T) {
 	}
 	if resAfter.TotalChecked != 1 || resAfter.Passed != 1 || resAfter.Missing != 0 || resAfter.SkippedArchived != 1 || len(resAfter.Violations) != 0 {
 		t.Fatalf("expected subsequent verify to skip archived entry cleanly, got: %+v", resAfter)
+	}
+}
+
+func TestVerifier_PathFilter(t *testing.T) {
+	tmpDir := t.TempDir()
+	ctx := context.Background()
+
+	alphaRel := "docs/architecture/alpha.md"
+	betaRel := "docs/architecture/beta.md"
+	gammaRel := "docs/guides/gamma.md"
+
+	writeDoc := func(rel, content string) (string, int64) {
+		t.Helper()
+		full := filepath.Join(tmpDir, rel)
+		if err := fileutil.MkdirAll(filepath.Dir(full), paths.DirPerm750); err != nil {
+			t.Fatalf("mkdir failed for %s: %v", rel, err)
+		}
+		if err := fileutil.WriteFile(full, []byte(content), paths.FilePerm644); err != nil {
+			t.Fatalf("write failed for %s: %v", rel, err)
+		}
+		sum := sha256.Sum256([]byte(content))
+		return hex.EncodeToString(sum[:]), int64(len(content))
+	}
+
+	alphaHash, alphaSize := writeDoc(alphaRel, "# Alpha\nSealed alpha content.")
+	betaHash, betaSize := writeDoc(betaRel, "# Beta\nSealed beta content.")
+	_, _ = writeDoc(gammaRel, "# Gamma\nUnsealed gamma content.")
+
+	mockStorage := newMockDocStorageProvider()
+	_ = mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-ALPHA-001",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   alphaRel,
+		"content_hash":         alphaHash,
+		"content_size":         alphaSize,
+	})
+	_ = mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-BETA-001",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   betaRel,
+		"content_hash":         betaHash,
+		"content_size":         betaSize,
+	})
+	_ = mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-GAMMA-001",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   gammaRel,
+	})
+
+	verifier := NewVerifier(mockStorage, tmpDir)
+
+	// 1. Single path filter checks only alpha (ignores unsealed gamma)
+	resSingle, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths: []string{alphaRel},
+	})
+	if err != nil {
+		t.Fatalf("single path verify error: %v", err)
+	}
+	if resSingle.TotalChecked != 1 || resSingle.Passed != 1 || len(resSingle.Violations) != 0 {
+		t.Fatalf("unexpected single path result: %+v", resSingle)
+	}
+
+	// 2. ./-prefixed relative path normalizes cleanly
+	resDotRel, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths: []string{"./" + alphaRel},
+	})
+	if err != nil {
+		t.Fatalf("./-prefixed path verify error: %v", err)
+	}
+	if resDotRel.TotalChecked != 1 || resDotRel.Passed != 1 || len(resDotRel.Violations) != 0 {
+		t.Fatalf("unexpected ./-prefixed path result: %+v", resDotRel)
+	}
+
+	// 3. Absolute path inside projectRoot normalizes to workspace-relative POSIX path
+	resAbs, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths: []string{filepath.Join(tmpDir, alphaRel)},
+	})
+	if err != nil {
+		t.Fatalf("absolute path verify error: %v", err)
+	}
+	if resAbs.TotalChecked != 1 || resAbs.Passed != 1 || len(resAbs.Violations) != 0 {
+		t.Fatalf("unexpected absolute path result: %+v", resAbs)
+	}
+
+	// 4. Comma-separated and repeatable paths with deduplication
+	resMulti, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths: []string{alphaRel + ", ./" + betaRel, alphaRel},
+	})
+	if err != nil {
+		t.Fatalf("multi path verify error: %v", err)
+	}
+	if resMulti.TotalChecked != 2 || resMulti.Passed != 2 || len(resMulti.Violations) != 0 {
+		t.Fatalf("unexpected multi path result: %+v", resMulti)
+	}
+
+	// 5. Fail-closed on unregistered path (mixed with unsealed gamma + AutoSeal must NOT mutate gamma)
+	_, err = verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths:    []string{gammaRel, "docs/architecture/unregistered.md"},
+		AutoSeal: true,
+	})
+	if err == nil {
+		t.Fatalf("expected error for unregistered path, got nil")
+	}
+	if !strings.Contains(err.Error(), "docs/architecture/unregistered.md") {
+		t.Fatalf("expected error to name unregistered path, got: %v", err)
+	}
+	gammaObj, readErr := mockStorage.Read(ctx, nil, "DOC-GAMMA-001")
+	if readErr != nil {
+		t.Fatalf("failed reading gamma doc: %v", readErr)
+	}
+	if _, hasHash := gammaObj["content_hash"]; hasHash {
+		t.Fatalf("expected gamma to remain unmutated on fail-closed path error, got: %+v", gammaObj)
+	}
+
+	// 6. --path + --auto-seal seals targeted unsealed gamma doc
+	resSeal, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths:    []string{gammaRel},
+		AutoSeal: true,
+	})
+	if err != nil {
+		t.Fatalf("path auto-seal error: %v", err)
+	}
+	if resSeal.TotalChecked != 1 || resSeal.AutoSealed != 1 || resSeal.Passed != 1 || len(resSeal.Violations) != 0 {
+		t.Fatalf("unexpected path auto-seal result: %+v", resSeal)
+	}
+
+	// 7. Empty/whitespace-only path filter fails closed
+	if _, err := verifier.Verify(ctx, "debug", VerifyOptions{Paths: []string{" , "}}); err == nil {
+		t.Fatalf("expected error for empty/whitespace-only Paths, got nil")
 	}
 }

@@ -10,6 +10,7 @@ const (
 	// Flag name constants
 	FlagDocmanVerifyIds             = "ids"
 	FlagDocmanVerifyIDs             = FlagDocmanVerifyIds
+	FlagDocmanVerifyPath            = "path"
 	FlagDocmanVerifySubtrees        = "subtrees"
 	FlagDocmanVerifyShippedOnly     = "shipped-only"
 	FlagDocmanVerifyAutoSeal        = "auto-seal"
