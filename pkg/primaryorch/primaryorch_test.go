@@ -3,6 +3,7 @@ package primaryorch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,4 +108,53 @@ func TestWakePrimary_UnknownAdapter(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
+}
+
+func TestRunWithTextFileBusyRetry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("recovers after transient text file busy", func(t *testing.T) {
+		t.Parallel()
+		attempts := 0
+		err := runWithTextFileBusyRetry(context.Background(), func() error {
+			attempts++
+			if attempts < 3 {
+				return errors.New("fork/exec /tmp/wake.sh: text file busy")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("expected recovery after transient ETXTBSY, got: %v", err)
+		}
+		if attempts != 3 {
+			t.Fatalf("expected 3 attempts, got %d", attempts)
+		}
+	})
+
+	t.Run("does not retry non-ETXTBSY error", func(t *testing.T) {
+		t.Parallel()
+		attempts := 0
+		err := runWithTextFileBusyRetry(context.Background(), func() error {
+			attempts++
+			return errors.New("permission denied")
+		})
+		if err == nil {
+			t.Fatal("expected non-nil error")
+		}
+		if attempts != 1 {
+			t.Fatalf("expected 1 attempt for non-ETXTBSY error, got %d", attempts)
+		}
+	})
+
+	t.Run("respects context cancellation", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := runWithTextFileBusyRetry(ctx, func() error {
+			return errors.New("fork/exec /tmp/wake.sh: text file busy")
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got: %v", err)
+		}
+	})
 }
