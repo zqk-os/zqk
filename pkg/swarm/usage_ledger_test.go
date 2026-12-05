@@ -1,6 +1,7 @@
 package swarm
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -266,4 +267,89 @@ func TestUsageLedger_MalformedJSONLResilience(t *testing.T) {
 	assert.Equal(t, 1, summary.ErrorRuns)
 	assert.Equal(t, 45, summary.TotalTokens)
 	assert.InDelta(t, 0.003, summary.TotalCostUSD, 1e-9)
+}
+
+func TestEvaluateUsageBudget(t *testing.T) {
+	t.Parallel()
+
+	t.Run("disabled when both thresholds are zero", func(t *testing.T) {
+		eval, err := EvaluateUsageBudget(UsageSummary{TotalCostUSD: 1.50}, 0, 0)
+		require.NoError(t, err)
+		assert.Nil(t, eval)
+	})
+
+	t.Run("ok within max and below warn", func(t *testing.T) {
+		eval, err := EvaluateUsageBudget(UsageSummary{TotalCostUSD: 0.50}, 2.00, 1.00)
+		require.NoError(t, err)
+		require.NotNil(t, eval)
+		assert.Equal(t, BudgetStatusOK, eval.Status)
+		assert.False(t, eval.Exceeded)
+		assert.False(t, eval.Warning)
+		assert.InDelta(t, 0.50, eval.ActualCostUSD, 1e-9)
+		assert.InDelta(t, 2.00, eval.MaxCostUSD, 1e-9)
+		assert.InDelta(t, 1.00, eval.WarnCostUSD, 1e-9)
+		assert.InDelta(t, 25.0, eval.PercentOfMax, 1e-9)
+		assert.Contains(t, eval.Message, "within budget limit")
+	})
+
+	t.Run("exact equality to max is not exceeded", func(t *testing.T) {
+		eval, err := EvaluateUsageBudget(UsageSummary{TotalCostUSD: 2.00}, 2.00, 0)
+		require.NoError(t, err)
+		require.NotNil(t, eval)
+		assert.Equal(t, BudgetStatusOK, eval.Status)
+		assert.False(t, eval.Exceeded)
+		assert.InDelta(t, 100.0, eval.PercentOfMax, 1e-9)
+	})
+
+	t.Run("warn-only threshold met", func(t *testing.T) {
+		eval, err := EvaluateUsageBudget(UsageSummary{TotalCostUSD: 1.00}, 0, 1.00)
+		require.NoError(t, err)
+		require.NotNil(t, eval)
+		assert.Equal(t, BudgetStatusWarn, eval.Status)
+		assert.False(t, eval.Exceeded)
+		assert.True(t, eval.Warning)
+		assert.Equal(t, 0.0, eval.PercentOfMax)
+		assert.Contains(t, eval.Message, "reached warning threshold")
+	})
+
+	t.Run("warn triggered with max configured", func(t *testing.T) {
+		eval, err := EvaluateUsageBudget(UsageSummary{TotalCostUSD: 1.50}, 2.00, 1.00)
+		require.NoError(t, err)
+		require.NotNil(t, eval)
+		assert.Equal(t, BudgetStatusWarn, eval.Status)
+		assert.False(t, eval.Exceeded)
+		assert.True(t, eval.Warning)
+		assert.InDelta(t, 75.0, eval.PercentOfMax, 1e-9)
+		assert.Contains(t, eval.Message, "reached warning threshold")
+	})
+
+	t.Run("exceeded max cost", func(t *testing.T) {
+		eval, err := EvaluateUsageBudget(UsageSummary{TotalCostUSD: 2.50}, 2.00, 1.00)
+		require.NoError(t, err)
+		require.NotNil(t, eval)
+		assert.Equal(t, BudgetStatusExceeded, eval.Status)
+		assert.True(t, eval.Exceeded)
+		assert.True(t, eval.Warning)
+		assert.InDelta(t, 125.0, eval.PercentOfMax, 1e-9)
+		assert.Contains(t, eval.Message, "exceeded max budget")
+	})
+
+	t.Run("negative NaN and infinite thresholds fail closed", func(t *testing.T) {
+		cases := []struct {
+			name string
+			max  float64
+			warn float64
+		}{
+			{"negative max", -0.01, 0},
+			{"negative warn", 0, -1.0},
+			{"nan max", math.NaN(), 0},
+			{"inf warn", 0, math.Inf(1)},
+			{"neg inf max", math.Inf(-1), 0},
+		}
+		for _, tc := range cases {
+			eval, err := EvaluateUsageBudget(UsageSummary{TotalCostUSD: 0.1}, tc.max, tc.warn)
+			assert.Error(t, err, tc.name)
+			assert.Nil(t, eval, tc.name)
+		}
+	})
 }

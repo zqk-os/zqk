@@ -16,12 +16,14 @@ import (
 )
 
 const (
-	usageFlagSince    = "since"
-	usageFlagTaskID   = "task-id"
-	usageFlagProvider = "provider"
-	usageFlagModel    = "model"
-	usageFlagStatus   = "status"
-	usageFlagLimit    = "limit"
+	usageFlagSince      = "since"
+	usageFlagTaskID     = "task-id"
+	usageFlagProvider   = "provider"
+	usageFlagModel      = "model"
+	usageFlagStatus     = "status"
+	usageFlagLimit      = "limit"
+	usageFlagMaxCostUSD = "max-cost-usd"
+	usageFlagBudgetWarn = "budget-warn"
 
 	usageMaxErrorPreviewLen = 48
 )
@@ -49,12 +51,17 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	model := flags.String(cmd, usageFlagModel)
 	status := flags.String(cmd, usageFlagStatus)
 	limit := flags.Int(cmd, usageFlagLimit)
+	maxCostUSD := flags.Float64(cmd, usageFlagMaxCostUSD)
+	budgetWarn := flags.Float64(cmd, usageFlagBudgetWarn)
 	if err := flags.Err(); err != nil {
 		return err
 	}
 
 	if limit < 0 {
 		return errfmt.Errorf("--%s must be >= 0, got %d", usageFlagLimit, limit)
+	}
+	if err := swarm.ValidateUsageBudgetThresholds(maxCostUSD, budgetWarn); err != nil {
+		return err
 	}
 
 	sinceDur, err := swarm.ParseUsageDuration(sinceRaw)
@@ -78,6 +85,23 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	summary := swarm.SummarizeUsageWithLimit(queryRes.Records, limit)
 	summary.MalformedLines = queryRes.MalformedLines
 
+	budgetEval, err := swarm.EvaluateUsageBudget(summary, maxCostUSD, budgetWarn)
+	if err != nil {
+		return err
+	}
+	summary.Budget = budgetEval
+
+	if err := writeUsageSummaryOutput(cmd, summary); err != nil {
+		return err
+	}
+	if summary.Budget != nil && summary.Budget.Exceeded {
+		cmd.SilenceUsage = true
+		return errfmt.Errorf("LLM usage budget exceeded: %s", summary.Budget.Message)
+	}
+	return nil
+}
+
+func writeUsageSummaryOutput(cmd *cobra.Command, summary swarm.UsageSummary) error {
 	format := cli.GetFormat(cmd)
 	if format == cli.FormatJSON || format == cli.FormatYAML {
 		return cli.FormatOutput(cmd, summary)
@@ -94,6 +118,9 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 	fmt.Fprintf(&b, "Runs:           %d total (%d success, %d errors)\n", summary.TotalRuns, summary.SuccessRuns, summary.ErrorRuns)
 	fmt.Fprintf(&b, "Tokens:         %d total (%d prompt, %d completion)\n", summary.TotalTokens, summary.PromptTokens, summary.CompletionTokens)
 	fmt.Fprintf(&b, "Total Cost USD: $%.6f\n", summary.TotalCostUSD)
+	if summary.Budget != nil {
+		fmt.Fprintf(&b, "Budget Status:  %s (%s)\n", strings.ToUpper(summary.Budget.Status), summary.Budget.Message)
+	}
 	if summary.MalformedLines > 0 {
 		fmt.Fprintf(&b, "Skipped Lines:  %d malformed JSONL line(s)\n", summary.MalformedLines)
 	}

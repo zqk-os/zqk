@@ -64,7 +64,7 @@
           },
           "type": {
             "type": "string",
-            "enum": ["string", "bool", "int", "string_array", "stringSlice", "duration"]
+            "enum": ["string", "bool", "int", "float", "float64", "string_array", "stringSlice", "duration"]
           },
           "default": {
             "description": "Default value (type depends on flag type)"

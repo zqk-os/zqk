@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -24,10 +25,18 @@ const (
 	// included in a UsageSummary.
 	DefaultUsageRecentLimit = 20
 
+	// BudgetStatusOK indicates LLM spend is within configured warning and maximum thresholds.
+	BudgetStatusOK = "ok"
+	// BudgetStatusWarn indicates LLM spend met or exceeded the warning threshold without exceeding the max cap.
+	BudgetStatusWarn = "warn"
+	// BudgetStatusExceeded indicates LLM spend exceeded the configured maximum USD cap.
+	BudgetStatusExceeded = "exceeded"
+
 	usageLedgerInitialScanBufBytes = 64 * 1024   // 64 KiB
 	maxUsageLedgerScanLineBytes    = 1024 * 1024 // 1 MiB
 	hoursPerDay                    = 24
 	costUSDRoundFactor             = 1e8
+	percentRoundFactor             = 100
 )
 
 var usageLedgerMu sync.Mutex
@@ -80,6 +89,18 @@ type ProviderModelUsage struct {
 	TotalCostUSD     float64 `json:"total_cost_usd" yaml:"total_cost_usd"`
 }
 
+// BudgetEvaluation captures threshold evaluation results against a UsageSummary's total cost.
+type BudgetEvaluation struct {
+	MaxCostUSD    float64 `json:"max_cost_usd,omitempty" yaml:"max_cost_usd,omitempty"`
+	WarnCostUSD   float64 `json:"warn_cost_usd,omitempty" yaml:"warn_cost_usd,omitempty"`
+	ActualCostUSD float64 `json:"actual_cost_usd" yaml:"actual_cost_usd"`
+	Status        string  `json:"status" yaml:"status"`
+	Exceeded      bool    `json:"exceeded" yaml:"exceeded"`
+	Warning       bool    `json:"warning" yaml:"warning"`
+	PercentOfMax  float64 `json:"percent_of_max,omitempty" yaml:"percent_of_max,omitempty"`
+	Message       string  `json:"message" yaml:"message"`
+}
+
 // UsageSummary captures aggregated LLM token, cost, and error analytics.
 type UsageSummary struct {
 	TotalRuns        int                  `json:"total_runs" yaml:"total_runs"`
@@ -90,6 +111,7 @@ type UsageSummary struct {
 	TotalTokens      int                  `json:"total_tokens" yaml:"total_tokens"`
 	TotalCostUSD     float64              `json:"total_cost_usd" yaml:"total_cost_usd"`
 	MalformedLines   int                  `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
+	Budget           *BudgetEvaluation    `json:"budget,omitempty" yaml:"budget,omitempty"`
 	ByProviderModel  []ProviderModelUsage `json:"by_provider_model" yaml:"by_provider_model"`
 	Recent           []UsageRecord        `json:"recent" yaml:"recent"`
 }
@@ -471,6 +493,79 @@ func isUsageError(rec UsageRecord) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// ValidateUsageBudgetThresholds rejects negative, NaN, or infinite USD budget thresholds fail-closed.
+func ValidateUsageBudgetThresholds(maxCostUSD, warnCostUSD float64) error {
+	if math.IsNaN(maxCostUSD) || math.IsInf(maxCostUSD, 0) || maxCostUSD < 0 {
+		return errfmt.Errorf("max-cost-usd must be a finite number >= 0, got %v", maxCostUSD)
+	}
+	if math.IsNaN(warnCostUSD) || math.IsInf(warnCostUSD, 0) || warnCostUSD < 0 {
+		return errfmt.Errorf("budget-warn must be a finite number >= 0, got %v", warnCostUSD)
+	}
+	return nil
+}
+
+// EvaluateUsageBudget evaluates summary.TotalCostUSD against optional max and warning USD thresholds.
+// Returns nil, nil when both thresholds are 0 (disabled). Negative, NaN, or infinite thresholds fail closed.
+func EvaluateUsageBudget(summary UsageSummary, maxCostUSD, warnCostUSD float64) (*BudgetEvaluation, error) {
+	if err := ValidateUsageBudgetThresholds(maxCostUSD, warnCostUSD); err != nil {
+		return nil, err
+	}
+	if maxCostUSD == 0 && warnCostUSD == 0 {
+		return nil, nil
+	}
+
+	actual := roundCostUSD(summary.TotalCostUSD)
+	maxRounded := roundCostUSD(maxCostUSD)
+	warnRounded := roundCostUSD(warnCostUSD)
+
+	eval := &BudgetEvaluation{
+		MaxCostUSD:    maxRounded,
+		WarnCostUSD:   warnRounded,
+		ActualCostUSD: actual,
+		Status:        BudgetStatusOK,
+	}
+
+	if maxRounded > 0 {
+		eval.PercentOfMax = math.Round((actual/maxRounded)*100*percentRoundFactor) / percentRoundFactor
+		if actual > maxRounded {
+			eval.Exceeded = true
+			eval.Status = BudgetStatusExceeded
+		}
+	}
+
+	if warnRounded > 0 && actual >= warnRounded {
+		eval.Warning = true
+		if !eval.Exceeded {
+			eval.Status = BudgetStatusWarn
+		}
+	}
+
+	eval.Message = formatBudgetEvaluationMessage(eval)
+	return eval, nil
+}
+
+func formatBudgetEvaluationMessage(eval *BudgetEvaluation) string {
+	switch eval.Status {
+	case BudgetStatusExceeded:
+		return fmt.Sprintf("LLM spend $%.6f exceeded max budget $%.6f (%.1f%% of limit)",
+			eval.ActualCostUSD, eval.MaxCostUSD, eval.PercentOfMax)
+	case BudgetStatusWarn:
+		if eval.MaxCostUSD > 0 {
+			return fmt.Sprintf("LLM spend $%.6f reached warning threshold $%.6f (%.1f%% of $%.6f max)",
+				eval.ActualCostUSD, eval.WarnCostUSD, eval.PercentOfMax, eval.MaxCostUSD)
+		}
+		return fmt.Sprintf("LLM spend $%.6f reached warning threshold $%.6f",
+			eval.ActualCostUSD, eval.WarnCostUSD)
+	default:
+		if eval.MaxCostUSD > 0 {
+			return fmt.Sprintf("LLM spend $%.6f within budget limit $%.6f (%.1f%% of limit)",
+				eval.ActualCostUSD, eval.MaxCostUSD, eval.PercentOfMax)
+		}
+		return fmt.Sprintf("LLM spend $%.6f below warning threshold $%.6f",
+			eval.ActualCostUSD, eval.WarnCostUSD)
 	}
 }
 
