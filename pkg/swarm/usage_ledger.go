@@ -3,9 +3,11 @@ package swarm
 import (
 	"bufio"
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -54,6 +56,7 @@ type UsageRecord struct {
 	CompletionTokens int     `json:"completion_tokens" yaml:"completion_tokens"`
 	TotalTokens      int     `json:"total_tokens" yaml:"total_tokens"`
 	CostUSD          float64 `json:"cost_usd" yaml:"cost_usd"`
+	DurationMs       int64   `json:"duration_ms,omitempty" yaml:"duration_ms,omitempty"`
 	Status           string  `json:"status" yaml:"status"`
 	Error            string  `json:"error,omitempty" yaml:"error,omitempty"`
 }
@@ -571,4 +574,59 @@ func formatBudgetEvaluationMessage(eval *BudgetEvaluation) string {
 
 func roundCostUSD(v float64) float64 {
 	return math.Round(v*costUSDRoundFactor) / costUSDRoundFactor
+}
+
+// WriteUsageRecordsCSV encodes LLM usage records as deterministic RFC 4180 CSV
+// with a fixed header row suitable for spreadsheets and cost audits.
+func WriteUsageRecordsCSV(w io.Writer, records []UsageRecord) error {
+	if w == nil {
+		return errfmt.Errorf("csv output writer is required")
+	}
+
+	cw := csv.NewWriter(w)
+	header := []string{
+		"timestamp",
+		"task_id",
+		"provider",
+		"model",
+		"status",
+		"prompt_tokens",
+		"completion_tokens",
+		"total_tokens",
+		"cost_usd",
+		"duration_ms",
+		"error",
+	}
+	if err := cw.Write(header); err != nil {
+		return errfmt.Newf("write usage CSV header").Wrap(err)
+	}
+
+	for _, rec := range records {
+		totalTokens := rec.TotalTokens
+		if totalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
+			totalTokens = rec.PromptTokens + rec.CompletionTokens
+		}
+		row := []string{
+			rec.Timestamp,
+			rec.TaskID,
+			rec.Provider,
+			rec.Model,
+			rec.Status,
+			strconv.Itoa(rec.PromptTokens),
+			strconv.Itoa(rec.CompletionTokens),
+			strconv.Itoa(totalTokens),
+			strconv.FormatFloat(rec.CostUSD, 'f', 6, 64),
+			strconv.FormatInt(rec.DurationMs, 10),
+			rec.Error,
+		}
+		if err := cw.Write(row); err != nil {
+			return errfmt.Newf("write usage CSV row").Wrap(err)
+		}
+	}
+
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		return errfmt.Newf("flush usage CSV").Wrap(err)
+	}
+	return nil
 }

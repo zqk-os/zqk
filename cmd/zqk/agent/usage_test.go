@@ -3,8 +3,10 @@ package agent_test
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -303,4 +305,127 @@ func TestAgentUsageCmd_BudgetAlerts(t *testing.T) {
 	require.NotNil(t, fullSummary.Budget)
 	assert.True(t, fullSummary.Budget.Exceeded)
 	assert.InDelta(t, 6.25, fullSummary.Budget.ActualCostUSD, 1e-9)
+}
+
+func TestAgentUsageCmd_ExportCSV(t *testing.T) {
+	t.Parallel()
+
+	wantHeader := []string{
+		"timestamp",
+		"task_id",
+		"provider",
+		"model",
+		"status",
+		"prompt_tokens",
+		"completion_tokens",
+		"total_tokens",
+		"cost_usd",
+		"duration_ms",
+		"error",
+	}
+
+	t.Run("empty ledger emits header-only CSV to stdout", func(t *testing.T) {
+		root := t.TempDir()
+		out, err := execUsageCmd(t, root, "--export-csv", "-")
+		require.NoError(t, err)
+
+		rows, err := csv.NewReader(strings.NewReader(out)).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, wantHeader, rows[0])
+	})
+
+	root := t.TempDir()
+	now := time.Now().UTC()
+	tsStale := now.Add(-72 * time.Hour).Format(time.RFC3339)
+	tsRecent1 := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	tsRecent2 := now.Add(-20 * time.Minute).Format(time.RFC3339)
+
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        tsStale,
+		TaskID:           "ATK-STALE",
+		Provider:         "openai",
+		Model:            "gpt-4o",
+		PromptTokens:     1000,
+		CompletionTokens: 500,
+		TotalTokens:      1500,
+		CostUSD:          2.50,
+		DurationMs:       3200,
+		Status:           "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        tsRecent1,
+		TaskID:           "ATK-RECENT-1",
+		Provider:         "anthropic",
+		Model:            "claude-3-7-sonnet",
+		PromptTokens:     200,
+		CompletionTokens: 100,
+		TotalTokens:      300,
+		CostUSD:          0.75,
+		DurationMs:       950,
+		Status:           "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        tsRecent2,
+		TaskID:           "ATK-RECENT-2",
+		Provider:         "openai",
+		Model:            "gpt-4o-mini",
+		PromptTokens:     100,
+		CompletionTokens: 50,
+		TotalTokens:      150,
+		CostUSD:          0.50,
+		DurationMs:       410,
+		Status:           "failed",
+		Error:            "timeout, retry",
+	}))
+
+	t.Run("stdout export with --since filter", func(t *testing.T) {
+		out, err := execUsageCmd(t, root, "--since", "24h", "--export-csv", "-")
+		require.NoError(t, err)
+
+		rows, err := csv.NewReader(strings.NewReader(out)).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		assert.Equal(t, wantHeader, rows[0])
+		assert.Equal(t, []string{
+			tsRecent1, "ATK-RECENT-1", "anthropic", "claude-3-7-sonnet", "success",
+			"200", "100", "300", "0.750000", "950", "",
+		}, rows[1])
+		assert.Equal(t, []string{
+			tsRecent2, "ATK-RECENT-2", "openai", "gpt-4o-mini", "failed",
+			"100", "50", "150", "0.500000", "410", "timeout, retry",
+		}, rows[2])
+	})
+
+	t.Run("file export creates parent directories and writes valid CSV", func(t *testing.T) {
+		exportPath := filepath.Join(t.TempDir(), "reports", "nested", "usage.csv")
+		out, err := execUsageCmd(t, root, "--export-csv", exportPath)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Exported 3 LLM usage record(s)")
+		assert.Contains(t, out, exportPath)
+
+		raw, err := fileutil.ReadFile(exportPath)
+		require.NoError(t, err)
+		rows, err := csv.NewReader(bytes.NewReader(raw)).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 4)
+		assert.Equal(t, wantHeader, rows[0])
+		assert.Equal(t, "ATK-STALE", rows[1][1])
+		assert.Equal(t, "ATK-RECENT-1", rows[2][1])
+		assert.Equal(t, "ATK-RECENT-2", rows[3][1])
+	})
+
+	t.Run("file export still enforces --max-cost-usd exit status", func(t *testing.T) {
+		exportPath := filepath.Join(t.TempDir(), "audit.csv")
+		out, err := execUsageCmd(t, root, "--since", "24h", "--max-cost-usd", "1.00", "--export-csv", exportPath)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "budget exceeded")
+		assert.Contains(t, out, "Exported 2 LLM usage record(s)")
+
+		raw, readErr := fileutil.ReadFile(exportPath)
+		require.NoError(t, readErr)
+		rows, parseErr := csv.NewReader(bytes.NewReader(raw)).ReadAll()
+		require.NoError(t, parseErr)
+		require.Len(t, rows, 3)
+	})
 }

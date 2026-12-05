@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bytes"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/swarm"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -24,7 +27,9 @@ const (
 	usageFlagLimit      = "limit"
 	usageFlagMaxCostUSD = "max-cost-usd"
 	usageFlagBudgetWarn = "budget-warn"
+	usageFlagExportCSV  = "export-csv"
 
+	usageCSVStdoutMarker    = "-"
 	usageMaxErrorPreviewLen = 48
 )
 
@@ -53,6 +58,7 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	limit := flags.Int(cmd, usageFlagLimit)
 	maxCostUSD := flags.Float64(cmd, usageFlagMaxCostUSD)
 	budgetWarn := flags.Float64(cmd, usageFlagBudgetWarn)
+	exportCSV := strings.TrimSpace(flags.String(cmd, usageFlagExportCSV))
 	if err := flags.Err(); err != nil {
 		return err
 	}
@@ -91,14 +97,48 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	}
 	summary.Budget = budgetEval
 
-	if err := writeUsageSummaryOutput(cmd, summary); err != nil {
-		return err
+	if exportCSV != "" {
+		if err := writeUsageCSVExport(cmd, exportCSV, queryRes.Records, summary); err != nil {
+			return err
+		}
+	} else {
+		if err := writeUsageSummaryOutput(cmd, summary); err != nil {
+			return err
+		}
 	}
 	if summary.Budget != nil && summary.Budget.Exceeded {
 		cmd.SilenceUsage = true
 		return errfmt.Errorf("LLM usage budget exceeded: %s", summary.Budget.Message)
 	}
 	return nil
+}
+
+func writeUsageCSVExport(cmd *cobra.Command, target string, records []swarm.UsageRecord, summary swarm.UsageSummary) error {
+	if target == usageCSVStdoutMarker {
+		return swarm.WriteUsageRecordsCSV(cmd.OutOrStdout(), records)
+	}
+
+	var buf bytes.Buffer
+	if err := swarm.WriteUsageRecordsCSV(&buf, records); err != nil {
+		return err
+	}
+
+	cleanPath := filepath.Clean(target)
+	if dir := filepath.Dir(cleanPath); dir != "" && dir != "." {
+		if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
+			return errfmt.Newf("create CSV export directory %q", dir).Wrap(err)
+		}
+	}
+	if err := fileutil.WriteFile(cleanPath, buf.Bytes(), paths.FilePerm644); err != nil {
+		return errfmt.Newf("write CSV export file %q", cleanPath).Wrap(err)
+	}
+
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, summary)
+	}
+	msg := fmt.Sprintf("Exported %d LLM usage record(s) to %s\n", len(records), cleanPath)
+	return cli.WriteOutput(cmd, []byte(msg))
 }
 
 func writeUsageSummaryOutput(cmd *cobra.Command, summary swarm.UsageSummary) error {

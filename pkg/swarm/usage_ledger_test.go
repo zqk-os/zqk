@@ -1,6 +1,8 @@
 package swarm
 
 import (
+	"bytes"
+	"encoding/csv"
 	"math"
 	"path/filepath"
 	"testing"
@@ -351,5 +353,83 @@ func TestEvaluateUsageBudget(t *testing.T) {
 			assert.Error(t, err, tc.name)
 			assert.Nil(t, eval, tc.name)
 		}
+	})
+}
+
+func TestWriteUsageRecordsCSV(t *testing.T) {
+	t.Parallel()
+
+	wantHeader := []string{
+		"timestamp",
+		"task_id",
+		"provider",
+		"model",
+		"status",
+		"prompt_tokens",
+		"completion_tokens",
+		"total_tokens",
+		"cost_usd",
+		"duration_ms",
+		"error",
+	}
+
+	t.Run("nil writer fails closed", func(t *testing.T) {
+		err := WriteUsageRecordsCSV(nil, nil)
+		require.Error(t, err)
+	})
+
+	t.Run("empty records emits header only", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, WriteUsageRecordsCSV(&buf, nil))
+
+		rows, err := csv.NewReader(&buf).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, wantHeader, rows[0])
+	})
+
+	t.Run("encodes rows with escaping and computed total tokens", func(t *testing.T) {
+		var buf bytes.Buffer
+		records := []UsageRecord{
+			{
+				Timestamp:        "2026-12-05T10:00:00Z",
+				TaskID:           "ATK-1",
+				Provider:         "anthropic",
+				Model:            "claude-3-7-sonnet",
+				Status:           "success",
+				PromptTokens:     200,
+				CompletionTokens: 100,
+				TotalTokens:      0, // should fall back to prompt + completion
+				CostUSD:          0.00525,
+				DurationMs:       1420,
+			},
+			{
+				Timestamp:        "2026-12-05T10:05:00Z",
+				TaskID:           "ATK-2",
+				Provider:         "openai",
+				Model:            "gpt-4o-mini",
+				Status:           "failed",
+				PromptTokens:     50,
+				CompletionTokens: 0,
+				TotalTokens:      50,
+				CostUSD:          0.0001,
+				DurationMs:       350,
+				Error:            `rate limit, retry "later"`,
+			},
+		}
+
+		require.NoError(t, WriteUsageRecordsCSV(&buf, records))
+		rows, err := csv.NewReader(&buf).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		assert.Equal(t, wantHeader, rows[0])
+		assert.Equal(t, []string{
+			"2026-12-05T10:00:00Z", "ATK-1", "anthropic", "claude-3-7-sonnet", "success",
+			"200", "100", "300", "0.005250", "1420", "",
+		}, rows[1])
+		assert.Equal(t, []string{
+			"2026-12-05T10:05:00Z", "ATK-2", "openai", "gpt-4o-mini", "failed",
+			"50", "0", "50", "0.000100", "350", `rate limit, retry "later"`,
+		}, rows[2])
 	})
 }
