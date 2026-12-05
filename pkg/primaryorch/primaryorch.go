@@ -221,6 +221,39 @@ type ScriptAdapter struct{}
 
 func (ScriptAdapter) Name() string { return AdapterScript }
 
+const (
+	scriptETXTBSYMaxAttempts = 5
+	scriptETXTBSYInitialWait = 10 * time.Millisecond
+)
+
+// isTextFileBusyError detects the transient Linux ETXTBSY race (golang/go#22315)
+// when a newly written script is executed concurrently with another fork.
+func isTextFileBusyError(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "text file busy")
+}
+
+// runWithTextFileBusyRetry executes fn, retrying with bounded exponential backoff
+// only on transient ETXTBSY ("text file busy") errors while honoring ctx cancellation.
+func runWithTextFileBusyRetry(ctx context.Context, fn func() error) error {
+	wait := scriptETXTBSYInitialWait
+	var err error
+	for attempt := 1; attempt <= scriptETXTBSYMaxAttempts; attempt++ {
+		err = fn()
+		if err == nil || !isTextFileBusyError(err) || attempt == scriptETXTBSYMaxAttempts {
+			return err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		wait *= 2
+	}
+	return err
+}
+
 func (ScriptAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
 	script := strings.TrimSpace(b.Script)
 	if script == "" {
@@ -229,9 +262,12 @@ func (ScriptAdapter) Wake(ctx context.Context, projectRoot string, b Binding, re
 	if !filepath.IsAbs(script) {
 		script = filepath.Join(projectRoot, script)
 	}
-	cmd := execwrap.CommandContext(ctx, script, req.Message)
-	cmd.Dir = projectRoot
-	if err := cmd.Run(); err != nil {
+	err := runWithTextFileBusyRetry(ctx, func() error {
+		cmd := execwrap.CommandContext(ctx, script, req.Message)
+		cmd.Dir = projectRoot
+		return cmd.Run()
+	})
+	if err != nil {
 		return WakeResult{}, errfmt.Newf("primaryorch: script %s", script).Wrap(err)
 	}
 	return WakeResult{AgentID: b.AgentID, Adapter: AdapterScript, DeliveredTo: "script:" + script}, nil
