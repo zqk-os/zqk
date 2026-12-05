@@ -1,0 +1,549 @@
+package system
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/daemon/overseer"
+	"github.com/zqk-os/zqk/pkg/daemon/singleton"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/mcp"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
+	"github.com/zqk-os/zqk/pkg/safepath"
+	pkgskill "github.com/zqk-os/zqk/pkg/skill"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	doctorFlagStrict = "strict"
+
+	// DoctorStatusPass indicates a healthy diagnostic check.
+	DoctorStatusPass = "pass"
+	// DoctorStatusWarn indicates a non-fatal warning condition.
+	DoctorStatusWarn = "warn"
+	// DoctorStatusFail indicates a failing diagnostic check.
+	DoctorStatusFail = "fail"
+
+	doctorCheckDaemons   = "daemons"
+	doctorCheckMCP       = "mcp"
+	doctorCheckSkills    = "skills"
+	doctorCheckAlignment = "alignment"
+	doctorCheckHygiene   = "hygiene"
+
+	doctorOverseerIPCTimeout = 2 * time.Second
+	doctorMCPProbeTimeout    = 5 * time.Second
+	doctorAlignmentMaxAge    = 30 * time.Minute
+	doctorAlignmentMinScore  = 90.0
+)
+
+// DoctorCheck captures the diagnostic result for a single pre-flight dimension.
+type DoctorCheck struct {
+	Name        string `json:"name" yaml:"name"`
+	Status      string `json:"status" yaml:"status"`
+	Detail      string `json:"detail" yaml:"detail"`
+	Remediation string `json:"remediation,omitempty" yaml:"remediation,omitempty"`
+}
+
+// DoctorReport is the structured output of `system doctor`.
+type DoctorReport struct {
+	ProjectRoot   string        `json:"project_root" yaml:"project_root"`
+	OverallStatus string        `json:"overall_status" yaml:"overall_status"`
+	Passed        int           `json:"passed" yaml:"passed"`
+	Warned        int           `json:"warned" yaml:"warned"`
+	Failed        int           `json:"failed" yaml:"failed"`
+	Checks        []DoctorCheck `json:"checks" yaml:"checks"`
+}
+
+type doctorCheckFunc func(ctx context.Context, projectRoot string) DoctorCheck
+
+type doctorDeps struct {
+	checkDaemons   doctorCheckFunc
+	checkMCP       doctorCheckFunc
+	checkSkills    doctorCheckFunc
+	checkAlignment doctorCheckFunc
+	checkHygiene   doctorCheckFunc
+}
+
+func defaultDoctorDeps() doctorDeps {
+	return doctorDeps{
+		checkDaemons:   checkDoctorDaemons,
+		checkMCP:       checkDoctorMCP,
+		checkSkills:    checkDoctorSkills,
+		checkAlignment: checkDoctorAlignment,
+		checkHygiene:   checkDoctorHygiene,
+	}
+}
+
+// NewDoctorCmd creates the unified read-only pre-flight diagnostics command.
+func NewDoctorCmd() *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder()
+	cli.AddCommonFlags(cmd)
+	cli.RequireSession(cmd, false)
+	cli.RequireStorage(cmd, false)
+	cmd.RunE = runSystemDoctor
+	return cmd
+}
+
+func newDoctorCmdWithDeps(deps doctorDeps) *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder()
+	cli.AddCommonFlags(cmd)
+	cli.RequireSession(cmd, false)
+	cli.RequireStorage(cmd, false)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		return runSystemDoctorWithDeps(cmd, args, deps)
+	}
+	return cmd
+}
+
+func runSystemDoctor(cmd *cobra.Command, args []string) error {
+	return runSystemDoctorWithDeps(cmd, args, defaultDoctorDeps())
+}
+
+func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) error {
+	projectRoot := resolveUpgradeProjectRoot(cmd)
+	if projectRoot == emptyValue {
+		return errfmt.Errorf("project root not found")
+	}
+	if !isInitializedUpgradeProject(projectRoot) {
+		return errfmt.Errorf(
+			"directory %s is not an initialized project (missing %s); run '%s' first",
+			projectRoot,
+			paths.ProjectDataDir,
+			paths.CLIUsage("system", "init"),
+		)
+	}
+
+	strict, _ := cmd.Flags().GetBool(doctorFlagStrict)
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	report := evaluateDoctorReport(ctx, projectRoot, deps)
+
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
+		if err := cli.FormatOutput(cmd, report); err != nil {
+			return err
+		}
+	} else {
+		if err := cli.WriteOutput(cmd, []byte(formatDoctorReportTable(report))); err != nil {
+			return err
+		}
+	}
+
+	if report.Failed > 0 {
+		return errfmt.Errorf("system doctor failed (%d failed, %d warned)", report.Failed, report.Warned)
+	}
+	if strict && report.Warned > 0 {
+		return errfmt.Errorf("system doctor strict mode failed (%d warning(s))", report.Warned)
+	}
+	return nil
+}
+
+func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDeps) *DoctorReport {
+	defaults := defaultDoctorDeps()
+	if deps.checkDaemons == nil {
+		deps.checkDaemons = defaults.checkDaemons
+	}
+	if deps.checkMCP == nil {
+		deps.checkMCP = defaults.checkMCP
+	}
+	if deps.checkSkills == nil {
+		deps.checkSkills = defaults.checkSkills
+	}
+	if deps.checkAlignment == nil {
+		deps.checkAlignment = defaults.checkAlignment
+	}
+	if deps.checkHygiene == nil {
+		deps.checkHygiene = defaults.checkHygiene
+	}
+
+	checks := []DoctorCheck{
+		deps.checkDaemons(ctx, projectRoot),
+		deps.checkMCP(ctx, projectRoot),
+		deps.checkSkills(ctx, projectRoot),
+		deps.checkAlignment(ctx, projectRoot),
+		deps.checkHygiene(ctx, projectRoot),
+	}
+
+	report := &DoctorReport{
+		ProjectRoot: projectRoot,
+		Checks:      checks,
+	}
+	for _, chk := range checks {
+		switch chk.Status {
+		case DoctorStatusPass:
+			report.Passed++
+		case DoctorStatusWarn:
+			report.Warned++
+		case DoctorStatusFail:
+			report.Failed++
+		default:
+			report.Failed++
+		}
+	}
+
+	switch {
+	case report.Failed > 0:
+		report.OverallStatus = DoctorStatusFail
+	case report.Warned > 0:
+		report.OverallStatus = DoctorStatusWarn
+	default:
+		report.OverallStatus = DoctorStatusPass
+	}
+	return report
+}
+
+func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
+	currentBin := overseer.CurrentBinaryFingerprint()
+	client := overseer.NewIPCClient(overseer.SocketPath(projectRoot))
+	overseerRunning := client.IsRunning()
+
+	staleSeen := make(map[string]struct{})
+	var staleNames []string
+	recordStale := func(name string) {
+		if _, exists := staleSeen[name]; !exists {
+			staleSeen[name] = struct{}{}
+			staleNames = append(staleNames, name)
+		}
+	}
+
+	var notRunning []string
+	runningCount := 0
+
+	if overseerRunning {
+		reqCtx, cancel := context.WithTimeout(ctx, doctorOverseerIPCTimeout)
+		resp, err := client.Send(reqCtx, overseer.IPCRequest{Action: "status"})
+		cancel()
+		if err != nil {
+			return DoctorCheck{
+				Name:        doctorCheckDaemons,
+				Status:      DoctorStatusWarn,
+				Detail:      fmt.Sprintf("overseer IPC status query failed: %v", err),
+				Remediation: paths.CLIUsage("daemon", "recycle"),
+			}
+		}
+		if resp != nil && resp.Success {
+			for i := range resp.Daemons {
+				overseer.EnrichDaemonStatus(projectRoot, &resp.Daemons[i], currentBin)
+				d := resp.Daemons[i]
+				if d.StaleBinary {
+					recordStale(d.Name)
+				}
+				if d.DesiredState == overseer.DesiredStateEnabled {
+					if d.ActualState == overseer.ActualStateRunning {
+						runningCount++
+					} else {
+						notRunning = append(notRunning, d.Name)
+					}
+				}
+			}
+		}
+	}
+
+	if activePIDs, err := singleton.ActiveDaemonPIDs(projectRoot); err == nil {
+		for name := range activePIDs {
+			st := overseer.DaemonStatus{
+				Name:        name,
+				ActualState: overseer.ActualStateStopped,
+			}
+			overseer.EnrichDaemonStatus(projectRoot, &st, currentBin)
+			if st.StaleBinary {
+				recordStale(name)
+			}
+		}
+	}
+
+	sort.Strings(staleNames)
+	sort.Strings(notRunning)
+
+	if len(staleNames) > 0 {
+		return DoctorCheck{
+			Name:        doctorCheckDaemons,
+			Status:      DoctorStatusFail,
+			Detail:      fmt.Sprintf("%d daemon(s) running on stale binary: %s", len(staleNames), strings.Join(staleNames, ", ")),
+			Remediation: paths.CLIUsage("daemon", "recycle"),
+		}
+	}
+	if !overseerRunning {
+		return DoctorCheck{
+			Name:        doctorCheckDaemons,
+			Status:      DoctorStatusWarn,
+			Detail:      "overseer daemon is not running",
+			Remediation: paths.CLIUsage("daemon", "recycle"),
+		}
+	}
+	if len(notRunning) > 0 {
+		return DoctorCheck{
+			Name:        doctorCheckDaemons,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("%d enabled daemon(s) not running: %s", len(notRunning), strings.Join(notRunning, ", ")),
+			Remediation: paths.CLIUsage("daemon", "recycle"),
+		}
+	}
+	return DoctorCheck{
+		Name:   doctorCheckDaemons,
+		Status: DoctorStatusPass,
+		Detail: fmt.Sprintf("overseer running; %d enabled daemon(s) healthy on current binary", runningCount),
+	}
+}
+
+func checkDoctorMCP(ctx context.Context, projectRoot string) DoctorCheck {
+	mcpJSON := filepath.Join(projectRoot, ".mcp.json")
+	cursorMCP := filepath.Join(projectRoot, ".cursor", "mcp.json")
+	if !fileutil.IsRegularFile(mcpJSON) && !fileutil.IsRegularFile(cursorMCP) {
+		return DoctorCheck{
+			Name:        doctorCheckMCP,
+			Status:      DoctorStatusWarn,
+			Detail:      "project-local MCP config (.mcp.json) not found",
+			Remediation: paths.CLIUsage("mcp", "doctor"),
+		}
+	}
+
+	report, err := mcp.RunDoctor(ctx, mcp.DoctorOptions{
+		ProjectRoot:  projectRoot,
+		Probes:       0,
+		ProbesSet:    true,
+		ProbeTimeout: doctorMCPProbeTimeout,
+	})
+	if err != nil {
+		return DoctorCheck{
+			Name:        doctorCheckMCP,
+			Status:      DoctorStatusFail,
+			Detail:      fmt.Sprintf("MCP doctor failed: %v", err),
+			Remediation: paths.CLIUsage("mcp", "doctor"),
+		}
+	}
+	if !report.OK {
+		var failedDetails []string
+		for _, chk := range report.Checks {
+			if chk.Status == DoctorStatusFail {
+				failedDetails = append(failedDetails, fmt.Sprintf("%s: %s", chk.Name, chk.Detail))
+			}
+		}
+		detail := "MCP configuration check reported failures"
+		if len(failedDetails) > 0 {
+			detail = strings.Join(failedDetails, "; ")
+		}
+		return DoctorCheck{
+			Name:        doctorCheckMCP,
+			Status:      DoctorStatusFail,
+			Detail:      detail,
+			Remediation: paths.CLIUsage("mcp", "doctor"),
+		}
+	}
+	return DoctorCheck{
+		Name:   doctorCheckMCP,
+		Status: DoctorStatusPass,
+		Detail: fmt.Sprintf("MCP config healthy (%s)", report.ConfigPath),
+	}
+}
+
+func checkDoctorSkills(_ context.Context, projectRoot string) DoctorCheck {
+	skillsBase := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
+	entries, err := fileutil.ReadDir(skillsBase)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return DoctorCheck{
+				Name:        doctorCheckSkills,
+				Status:      DoctorStatusWarn,
+				Detail:      fmt.Sprintf("skills directory %s not found", filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir)),
+				Remediation: paths.CLIUsage("skill", "verify", "--all"),
+			}
+		}
+		return DoctorCheck{
+			Name:        doctorCheckSkills,
+			Status:      DoctorStatusFail,
+			Detail:      fmt.Sprintf("read skills directory failed: %v", err),
+			Remediation: paths.CLIUsage("skill", "verify", "--all"),
+		}
+	}
+
+	var skillNames []string
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		skillMD := filepath.Join(skillsBase, entry.Name(), "SKILL.md")
+		if fileutil.Exists(skillMD) {
+			skillNames = append(skillNames, entry.Name())
+		}
+	}
+	sort.Strings(skillNames)
+
+	if len(skillNames) == 0 {
+		return DoctorCheck{
+			Name:        doctorCheckSkills,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("no skill packs found under %s", filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir)),
+			Remediation: paths.CLIUsage("skill", "verify", "--all"),
+		}
+	}
+
+	var failed []string
+	for _, name := range skillNames {
+		skillPath, pathErr := safepath.JoinUnderRoot(skillsBase, name, "SKILL.md")
+		if pathErr != nil {
+			failed = append(failed, name)
+			continue
+		}
+		raw, readErr := fileutil.ReadFile(skillPath)
+		if readErr != nil {
+			failed = append(failed, name)
+			continue
+		}
+		if res := pkgskill.VerifySeal(string(raw)); !res.Valid {
+			failed = append(failed, name)
+		}
+	}
+
+	if len(failed) > 0 {
+		return DoctorCheck{
+			Name:        doctorCheckSkills,
+			Status:      DoctorStatusFail,
+			Detail:      fmt.Sprintf("%d of %d skill(s) failed seal verification: %s", len(failed), len(skillNames), strings.Join(failed, ", ")),
+			Remediation: paths.CLIUsage("skill", "verify", "--all"),
+		}
+	}
+	return DoctorCheck{
+		Name:   doctorCheckSkills,
+		Status: DoctorStatusPass,
+		Detail: fmt.Sprintf("all %d workspace skill(s) verified", len(skillNames)),
+	}
+}
+
+type doctorAlignCachePayload struct {
+	AlignmentScore *float64 `json:"alignment_score"`
+	Alignment      *struct {
+		AlignmentScore *float64 `json:"alignment_score"`
+	} `json:"alignment"`
+}
+
+func checkDoctorAlignment(_ context.Context, projectRoot string) DoctorCheck {
+	cachePath := filepath.Join(projectRoot, paths.ProjectDataDir, "state", "ambient", "align-latest.json")
+	info, err := fileutil.Stat(cachePath)
+	if err != nil {
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      "alignment cache (.zqk/state/ambient/align-latest.json) not found",
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+
+	raw, err := fileutil.ReadFile(cachePath)
+	if err != nil {
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("failed to read alignment cache: %v", err),
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+
+	var payload doctorAlignCachePayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      "alignment cache is malformed JSON",
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+
+	var score float64
+	switch {
+	case payload.AlignmentScore != nil:
+		score = *payload.AlignmentScore
+	case payload.Alignment != nil && payload.Alignment.AlignmentScore != nil:
+		score = *payload.Alignment.AlignmentScore
+	default:
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      "alignment cache missing alignment_score field",
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+
+	age := time.Since(info.ModTime())
+	if age > doctorAlignmentMaxAge {
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("alignment cache is stale (%s old; score %.1f%%)", age.Truncate(time.Minute), score),
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+	if score < doctorAlignmentMinScore {
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("alignment score %.1f%% is below %.0f%% threshold", score, doctorAlignmentMinScore),
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+	return DoctorCheck{
+		Name:   doctorCheckAlignment,
+		Status: DoctorStatusPass,
+		Detail: fmt.Sprintf("alignment score %.1f%% (fresh)", score),
+	}
+}
+
+func checkDoctorHygiene(ctx context.Context, projectRoot string) DoctorCheck {
+	telemetry, err := resourcehygiene.InspectIOResources(ctx, projectRoot)
+	if err != nil {
+		return DoctorCheck{
+			Name:        doctorCheckHygiene,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("resource hygiene inspection failed: %v", err),
+			Remediation: paths.CLIUsage("system", "resource-hygiene", "--dry-run"),
+		}
+	}
+	if telemetry.StaleLocksCount > 0 || telemetry.OrphanedTempCount > 0 {
+		return DoctorCheck{
+			Name:        doctorCheckHygiene,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("%d stale lock(s), %d orphaned temp file(s)", telemetry.StaleLocksCount, telemetry.OrphanedTempCount),
+			Remediation: paths.CLIUsage("system", "resource-hygiene"),
+		}
+	}
+	return DoctorCheck{
+		Name:   doctorCheckHygiene,
+		Status: DoctorStatusPass,
+		Detail: "no stale locks or orphaned temp files",
+	}
+}
+
+func formatDoctorReportTable(report *DoctorReport) string {
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "System Doctor Diagnostics (%s)\n", strings.ToUpper(report.OverallStatus))
+	buf.WriteString("=================================\n")
+
+	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL\tREMEDIATION")
+	for _, chk := range report.Checks {
+		remediation := chk.Remediation
+		if remediation == emptyValue {
+			remediation = "-"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", chk.Name, strings.ToUpper(chk.Status), chk.Detail, remediation)
+	}
+	_ = tw.Flush()
+
+	fmt.Fprintf(&buf, "\nSummary: %d passed, %d warned, %d failed\n", report.Passed, report.Warned, report.Failed)
+	return buf.String()
+}
