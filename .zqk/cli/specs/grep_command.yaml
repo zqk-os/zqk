@@ -38,6 +38,19 @@ flags:
   - name: callers
     type: bool
     description: "Find 1-hop enclosing function/method callers of a symbol across polyglot AST languages"
+  - name: callees
+    type: bool
+    description: "Find 1-hop symbols called by the target symbol across polyglot AST languages"
+  - name: impact
+    type: bool
+    description: "Compute multi-hop transitive caller impact graph for a symbol across polyglot AST languages"
+  - name: depth
+    type: int
+    default: 2
+    description: "Maximum hop depth for --impact traversal"
+  - name: graph-format
+    type: string
+    description: "Render call/impact graph diagram format: mermaid, dot (with --callers, --callees, or --impact)"
   - name: lang
     type: stringSlice
     description: "Filter files by language (e.g. --lang go,python,typescript)"
@@ -93,6 +106,12 @@ help:
       command: "%s grep --refs Engine -f compact"
     - comment: "Find 1-hop callers of a symbol across polyglot AST languages"
       command: "%s grep --callers Start -f compact"
+    - comment: "Find 1-hop outgoing callees of a symbol across polyglot AST languages"
+      command: "%s grep --callees BootAll -f compact"
+    - comment: "Compute multi-hop transitive caller impact graph"
+      command: "%s grep --impact Start --depth 2 -f json"
+    - comment: "Render call/impact graph as Mermaid or Graphviz DOT"
+      command: "%s grep --impact Start --depth 2 --graph-format mermaid"
     - comment: "Compact token-budgeted output for AI agent context consumption"
       command: "%s grep 'error' -f compact --max-tokens 2000"
     - comment: "Rebuild and refresh persistent trigram index"
