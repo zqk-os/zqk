@@ -16,7 +16,7 @@ func TestNewCiReleasePreflightCommandBuilder(t *testing.T) {
 	if cmd == nil || cmd.Use != "release-preflight" {
 		t.Fatalf("NewCiReleasePreflightCommandBuilder Use=%v", cmd)
 	}
-	for _, flagName := range []string{"version", "repo-root", "skip-git", "format"} {
+	for _, flagName := range []string{"version", "repo-root", "skip-git", "check-docs-parity", "docs-portal-root", "website-root", "homebrew-formula", "format"} {
 		if cmd.Flags().Lookup(flagName) == nil {
 			t.Fatalf("expected flag %q on release-preflight command", flagName)
 		}
