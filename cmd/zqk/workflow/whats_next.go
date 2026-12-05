@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,10 +22,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	observerpkg "github.com/zqk-os/zqk/pkg/observer"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
 	"github.com/zqk-os/zqk/pkg/storage"
 	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 	"github.com/zqk-os/zqk/pkg/tpm"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
@@ -639,7 +642,69 @@ func renderWhatsNextOutput(cmd *cobra.Command, projectRoot string, out whatsNext
 func finalizeWhatsNextAmbienceAndDrive(out *whatsNextOut, amb *whatsnext.KernelAmbience, ctx context.Context, sp workflowStorage, projectRoot, personaFlag, agentIDFlag string, personaIDs []string) {
 	applyWhatsNextAmbienceAndSeat(out, amb, projectRoot, agentIDFlag)
 	compileWhatsNextDrive(out, ctx, sp, strings.TrimSpace(personaFlag), personaIDs)
+	appendMissingBuiltinsSyncHint(ctx, sp, projectRoot, out)
 	out.AgentInstruction = whatsnext.ApplyFillToInstruction(out.AgentInstruction, out.FillItem)
+}
+
+func appendMissingBuiltinsSyncHint(ctx context.Context, sp workflowStorage, projectRoot string, out *whatsNextOut) {
+	if out == nil || sp == nil || strings.TrimSpace(projectRoot) == emptyValue {
+		return
+	}
+	processInfo, err := fileutil.Stat(filepath.Join(projectRoot, paths.ProcessDir))
+	if err != nil || !processInfo.IsDir() {
+		return
+	}
+
+	sec := pkgctx.GetSecurityContext(ctx)
+	if sec == nil {
+		sec = pkgctx.NewSystemSecurityContext()
+	}
+
+	requiredPolicies := []string{
+		interactionpolicy.PolicyCAPProductAlignment,
+		interactionpolicy.PolicyTPMTracePipeline,
+		interactionpolicy.PolicyTPMGroomAhead,
+		interactionpolicy.PolicyTPMProcessAdmin,
+	}
+	missingPolicies := 0
+	for _, polID := range requiredPolicies {
+		if obj, rerr := sp.Read(ctx, sec, polID); rerr != nil || obj == nil {
+			missingPolicies++
+		}
+	}
+
+	missingPrompts := 0
+	if obj, rerr := sp.Read(ctx, sec, agentprompt.CapStagePreambleTemplateID); rerr != nil || obj == nil {
+		missingPrompts++
+	}
+
+	specsMissing := false
+	if st, serr := fileutil.Stat(filepath.Join(projectRoot, paths.ProcessInternalDir)); serr != nil || !st.IsDir() {
+		specsMissing = true
+	}
+
+	var parts []string
+	if missingPolicies > 0 {
+		parts = append(parts, fmt.Sprintf("%d built-in policy object(s)", missingPolicies))
+	}
+	if missingPrompts > 0 {
+		parts = append(parts, fmt.Sprintf("%d built-in prompt template(s)", missingPrompts))
+	}
+	if specsMissing {
+		parts = append(parts, "built-in specs")
+	}
+	if len(parts) == 0 {
+		return
+	}
+
+	syncCmd := paths.CLIUsage("sync", "all")
+	hint := fmt.Sprintf("Missing built-in kernel objects (%s): run '%s' to backfill missing built-in policies, prompt templates, and specs", strings.Join(parts, ", "), syncCmd)
+	for _, existing := range out.RemedyRecipes {
+		if existing == hint {
+			return
+		}
+	}
+	out.RemedyRecipes = append(out.RemedyRecipes, hint)
 }
 
 func applyWhatsNextAmbienceAndSeat(out *whatsNextOut, amb *whatsnext.KernelAmbience, projectRoot, agentIDFlag string) {

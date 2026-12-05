@@ -1,6 +1,7 @@
 package agentonboard
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -301,5 +302,84 @@ func TestWriteVendorConfigs_ProvisionsAgentHooks(t *testing.T) {
 	}
 	if !foundSkipped {
 		t.Fatalf("expected .agents/hooks.json in skipped, got: %v", wr2.Skipped)
+	}
+}
+
+func TestRun_SyncBuiltinsHook(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	// 1. DetectOnly skips SyncBuiltins.
+	called := false
+	res, err := Run(Options{
+		ProjectRoot: root,
+		DetectOnly:  true,
+		SessionOK:   true,
+		SyncBuiltins: func(string, bool) (*BuiltinSyncResult, error) {
+			called = true
+			return &BuiltinSyncResult{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("DetectOnly must not invoke SyncBuiltins")
+	}
+	if res.BuiltinsSync != nil {
+		t.Fatalf("expected nil BuiltinsSync in DetectOnly, got %+v", res.BuiltinsSync)
+	}
+
+	// 2. DryRun passes dryRun=true and records missing items.
+	var gotDryRun bool
+	res, err = Run(Options{
+		ProjectRoot: root,
+		DryRun:      true,
+		SkipSeat:    true,
+		SessionOK:   true,
+		SyncBuiltins: func(_ string, dryRun bool) (*BuiltinSyncResult, error) {
+			called = true
+			gotDryRun = dryRun
+			return &BuiltinSyncResult{
+				PoliciesMissing: []string{"POL-AGENT-CAP-PRODUCT-ALIGNMENT-001"},
+				PromptsMissing:  []string{"PROMPT-CAP-STAGE-PREAMBLE-001"},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called || !gotDryRun {
+		t.Fatalf("expected SyncBuiltins(dryRun=true), got called=%t dryRun=%t", called, gotDryRun)
+	}
+	if res.BuiltinsSync == nil || len(res.BuiltinsSync.PoliciesMissing) != 1 || len(res.BuiltinsSync.PromptsMissing) != 1 {
+		t.Fatalf("unexpected BuiltinsSync: %+v", res.BuiltinsSync)
+	}
+
+	// 3. Error from SyncBuiltins is recorded as warning without failing onboard.
+	res, err = Run(Options{
+		ProjectRoot: root,
+		DryRun:      true,
+		SkipSeat:    true,
+		SessionOK:   true,
+		SyncBuiltins: func(string, bool) (*BuiltinSyncResult, error) {
+			return nil, errors.New("synthetic sync failure")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != ResultSuccess {
+		t.Fatalf("expected ResultSuccess with warning, got %s", res.Status)
+	}
+	foundWarn := false
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "synthetic sync failure") {
+			foundWarn = true
+			break
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("expected warning mentioning synthetic sync failure, got %v", res.Warnings)
 	}
 }
