@@ -1988,6 +1988,7 @@ func TestCoverageElevation_GraphConnectionMockAndDisabled(t *testing.T) {
 	}
 
 	// 2. Mock graph requested via env
+	t.Setenv(brand.EnvVar("PROJECT_ROOT"), t.TempDir())
 	t.Setenv(brand.EnvVar("GRAPH_BACKEND_ENABLED"), "true")
 	t.Setenv(brand.EnvVar("MOCK_GRAPH"), "true")
 
