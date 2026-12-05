@@ -22,9 +22,13 @@ func NewSystemHealthDigestCommandBuilder() *cobra.Command {
 	help.AddExample("Emit 7-day rolling health digest", "%s system health-digest --since 7d")
 	help.AddExample("Output structured JSON health digest", "%s system health-digest --since 24h -f json")
 	help.AddExample("Output structured YAML health digest", "%s system health-digest --since 24h -f yaml")
+	help.AddExample("Enforce strict CI/SLA gate requiring HEALTHY status", "%s system health-digest --strict")
+	help.AddExample("Enforce minimum cached alignment score threshold", "%s system health-digest --min-alignment-score 90")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.ExactArgs(0))
 	builder.AddStringFlag("since", "", "24h", "Lookback window for rolling telemetry (e.g. 24h, 7d, 168h)")
+	builder.AddBoolFlag("strict", "", false, "Exit non-zero if overall workspace health digest status is not HEALTHY (e.g. ATTENTION or DEGRADED)")
+	builder.AddFloatFlag("min-alignment-score", "", 0, "Minimum acceptable cached kernel alignment score (0-100); exits non-zero when > 0 and alignment is missing or below threshold")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd

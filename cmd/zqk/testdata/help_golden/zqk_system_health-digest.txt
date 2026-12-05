@@ -18,6 +18,10 @@ Supports table (default), json, and yaml output via -f/--format.
   zqk system health-digest --since 24h -f json
   Output structured YAML health digest
   zqk system health-digest --since 24h -f yaml
+  Enforce strict CI/SLA gate requiring HEALTHY status
+  zqk system health-digest --strict
+  Enforce minimum cached alignment score threshold
+  zqk system health-digest --min-alignment-score 90
 
 Usage:
   zqk system health-digest [flags]
@@ -26,9 +30,11 @@ Flags:
       --columns string                       Override column widths for table output (format: field:width)
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
+      --min-alignment-score float            Minimum acceptable cached kernel alignment score (0-100); exits non-zero when > 0 and alignment is missing or below threshold
   -o, --output string                        Write output to file
   -q, --quiet[=true|false]                   Suppress non-essential output
       --since string                         Lookback window for rolling telemetry (e.g. 24h, 7d, 168h) (default "24h")
+      --strict[=true|false]                  Exit non-zero if overall workspace health digest status is not HEALTHY (e.g. ATTENTION or DEGRADED)
       --timeout duration                     Timeout for command execution (0 = auto-calculate)
   -v, --verbose[=true|false]                 Verbose output
 

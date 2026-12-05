@@ -19,6 +19,14 @@ flags:
     type: "string"
     default: "24h"
     description: "Lookback window for rolling telemetry (e.g. 24h, 7d, 168h)"
+  - name: "strict"
+    type: "bool"
+    default: false
+    description: "Exit non-zero if overall workspace health digest status is not HEALTHY (e.g. ATTENTION or DEGRADED)"
+  - name: "min-alignment-score"
+    type: "float64"
+    default: 0
+    description: "Minimum acceptable cached kernel alignment score (0-100); exits non-zero when > 0 and alignment is missing or below threshold"
 
 help:
   examples:
@@ -30,6 +38,10 @@ help:
       command: "%s system health-digest --since 24h -f json"
     - comment: "Output structured YAML health digest"
       command: "%s system health-digest --since 24h -f yaml"
+    - comment: "Enforce strict CI/SLA gate requiring HEALTHY status"
+      command: "%s system health-digest --strict"
+    - comment: "Enforce minimum cached alignment score threshold"
+      command: "%s system health-digest --min-alignment-score 90"
 
 run_e: "runSystemHealthDigest"
 common_flags: false
