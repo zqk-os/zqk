@@ -23,6 +23,11 @@ import (
 // DefaultStaleLockTTL is the default duration after which an unattended lock is considered stale.
 const DefaultStaleLockTTL = 5 * time.Minute
 
+// deadPIDReclaimGrace prevents reclaimIfStale from unlinking a freshly acquired lock
+// when a previous holder exited moments earlier and a live process now holds flock
+// before its own writeOwnershipMetadata call flushes to disk.
+const deadPIDReclaimGrace = 2 * time.Second
+
 // LockMetadata captures provenance information stored inside a file lock.
 type LockMetadata struct {
 	PID       int       `json:"pid"`
@@ -303,6 +308,13 @@ func (fl *FileLock) reclaimIfStale() bool {
 	lockTime := info.ModTime()
 	if meta != nil && !meta.CreatedAt.IsZero() {
 		lockTime = meta.CreatedAt
+	}
+	grace := deadPIDReclaimGrace
+	if fl.config.StaleLockTTL > 0 && fl.config.StaleLockTTL < grace {
+		grace = fl.config.StaleLockTTL
+	}
+	if isDeadProcess && now.Sub(lockTime) < grace {
+		isDeadProcess = false
 	}
 	isExpired := fl.config.StaleLockTTL > 0 && now.Sub(lockTime) > fl.config.StaleLockTTL
 
