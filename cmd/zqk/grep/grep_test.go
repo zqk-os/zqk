@@ -3,6 +3,8 @@ package grep
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -342,4 +344,69 @@ func TestGrepCmd_BoundaryAndErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, buf.String())
 	})
+
+	t.Run("negative max-tokens returns validation error", func(t *testing.T) {
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetArgs([]string{"Engine", dir, "--max-tokens", "-5"})
+
+		err := cmd.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--max-tokens must be >= 0")
+	})
+}
+
+func TestGrepCmd_TrigramCacheAutoRefresh_Issue1627(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	// Create >50 filler files so the persistent trigram index cache is activated.
+	fillerDir := filepath.Join(dir, "filler")
+	require.NoError(t, fileutil.EnsureDir(fillerDir))
+	for i := 0; i < 55; i++ {
+		p := filepath.Join(fillerDir, fmt.Sprintf("item_%03d.txt", i))
+		require.NoError(t, fileutil.WriteFile(p, []byte(fmt.Sprintf("filler content %d\n", i)), paths.FilePerm644))
+	}
+	editPath := filepath.Join(dir, "edit.txt")
+	newPath := filepath.Join(dir, "new.txt")
+	require.NoError(t, fileutil.WriteFile(editPath, []byte("needle_v1\n"), paths.FilePerm644))
+
+	runGrep := func(query string) string {
+		t.Helper()
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetArgs([]string{query, dir, "-f", "compact"})
+		require.NoError(t, cmd.Execute())
+		return buf.String()
+	}
+
+	// 1. Initial search builds and caches the trigram index.
+	outV1 := runGrep("needle_v1")
+	assert.Contains(t, outV1, "edit.txt")
+
+	// 2. Add new.txt and overwrite edit.txt with same-length needle_v2 without --reindex.
+	require.NoError(t, fileutil.WriteFile(newPath, []byte("brand_new\n"), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(editPath, []byte("needle_v2\n"), paths.FilePerm644))
+
+	outNew := runGrep("brand_new")
+	assert.Contains(t, outNew, "new.txt")
+
+	outV2 := runGrep("needle_v2")
+	assert.Contains(t, outV2, "edit.txt")
+
+	outOld := runGrep("needle_v1")
+	assert.NotContains(t, outOld, "edit.txt")
+
+	// 3. Deleting new.txt removes it cleanly from subsequent searches.
+	require.NoError(t, fileutil.Remove(newPath))
+	assert.NotContains(t, runGrep("brand_new"), "new.txt")
+
+	// 4. Symlink pointing outside repo root is NOT followed during incremental refresh.
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "external.txt")
+	require.NoError(t, fileutil.WriteFile(outsideFile, []byte("external_symlink_secret\n"), paths.FilePerm644))
+	require.NoError(t, os.Symlink(outsideFile, filepath.Join(dir, "escape.txt")))
+	assert.NotContains(t, runGrep("external_symlink_secret"), "escape.txt")
 }

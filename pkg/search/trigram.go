@@ -3,6 +3,9 @@ package search
 import (
 	"bytes"
 	"encoding/gob"
+	"fmt"
+	"hash/fnv"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +14,29 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+const (
+	// TrigramIndexFormatVersion is the serialized cache schema version.
+	// Bumping this invalidates legacy on-disk caches automatically.
+	TrigramIndexFormatVersion = 2
+
+	// trigramRacyWindow is the mtime window within which a file modified near the
+	// index build timestamp is re-hashed to catch same-size, same-tick edits.
+	trigramRacyWindow = 2 * time.Second
+
+	trigramWorkerCount            = 8
+	trigramResultsBufSize         = 64
+	trigramFileChanBufSize        = 128
+	trigramBuildWaitTimeout       = 60 * time.Second
+	trigramInvalidDocID     int32 = -1
+	trigramCacheFilePerm          = 0o644
+)
+
+func hashFileContent(data []byte) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write(data)
+	return h.Sum64()
+}
 
 // PackTrigram converts 3 bytes into a single uint32 for fast hashing and comparison.
 func PackTrigram(b0, b1, b2 byte) uint32 {
@@ -70,52 +96,81 @@ func ExtractQueryTrigrams(query string, caseInsensitive bool) []uint32 {
 	return result
 }
 
+// IndexedFileMeta stores lightweight filesystem metadata and a content hash
+// used to detect added, modified, or deleted files during incremental refresh.
+type IndexedFileMeta struct {
+	ModTimeUnixNano int64
+	Size            int64
+	ContentHash     uint64
+}
+
 // TrigramIndex stores an inverted index mapping trigrams to candidate document IDs.
 type TrigramIndex struct {
-	mu       sync.RWMutex
-	files    []string
-	postings map[uint32][]int32
+	mu              sync.RWMutex
+	version         int
+	builtAtUnixNano int64
+	files           []string
+	fileMeta        []IndexedFileMeta
+	postings        map[uint32][]int32
 }
 
 // NewTrigramIndex constructs an empty TrigramIndex.
 func NewTrigramIndex() *TrigramIndex {
 	return &TrigramIndex{
-		postings: make(map[uint32][]int32),
+		version:         TrigramIndexFormatVersion,
+		builtAtUnixNano: time.Now().UnixNano(),
+		postings:        make(map[uint32][]int32),
 	}
 }
 
-// BuildIndex builds a trigram index over a collection of file paths.
-func BuildIndex(files []string) (*TrigramIndex, error) {
-	idx := NewTrigramIndex()
-	idx.files = make([]string, len(files))
-	copy(idx.files, files)
+type indexedTarget struct {
+	docID int32
+	path  string
+	data  []byte // optional pre-read content (e.g. from racy-mtime verification)
+}
 
-	type fileTrigrams struct {
-		docID int32
-		tgs   map[uint32]struct{}
+func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMeta, postings map[uint32][]int32) {
+	if len(targets) == 0 {
+		return
 	}
 
-	results := make(chan fileTrigrams, 64)
+	type fileTrigrams struct {
+		docID       int32
+		contentHash uint64
+		tgs         map[uint32]struct{}
+	}
+
+	results := make(chan fileTrigrams, trigramResultsBufSize)
 	var wg sync.WaitGroup
 
-	// Worker pool reading and extracting trigrams in parallel
-	numWorkers := 8
-	fileChan := make(chan int32, 128)
+	numWorkers := trigramWorkerCount
+	if len(targets) < numWorkers {
+		numWorkers = len(targets)
+	}
+	targetChan := make(chan indexedTarget, trigramFileChanBufSize)
 
 	for w := 0; w < numWorkers; w++ {
 		wg.Add(1)
 		goroutinelabels.NewGoroutine("search.trigram_worker", "extract trigrams from candidate files").
 			StartSimple(func() {
 				defer wg.Done()
-				for docID := range fileChan {
-					path := files[docID]
-					data, err := fileutil.ReadFile(path)
-					if err != nil || IsBinary(data) {
+				for target := range targetChan {
+					data := target.data
+					if data == nil {
+						var err error
+						data, err = fileutil.ReadFile(target.path)
+						if err != nil {
+							continue
+						}
+					}
+					contentHash := hashFileContent(data)
+					if IsBinary(data) {
+						results <- fileTrigrams{docID: target.docID, contentHash: contentHash}
 						continue
 					}
 					// Always index in case-insensitive lowercase form for universal lookup
 					tgs := ExtractTrigrams(data, true)
-					results <- fileTrigrams{docID: docID, tgs: tgs}
+					results <- fileTrigrams{docID: target.docID, contentHash: contentHash, tgs: tgs}
 				}
 			})
 	}
@@ -129,24 +184,236 @@ func BuildIndex(files []string) (*TrigramIndex, error) {
 
 	goroutinelabels.NewGoroutine("search.trigram_feed", "feed files to trigram workers").
 		StartSimple(func() {
-			for i := range files {
-				fileChan <- int32(i)
+			for _, target := range targets {
+				targetChan <- target
 			}
-			close(fileChan)
+			close(targetChan)
 			select {
 			case <-waitDone:
-			case <-time.After(60 * time.Second):
+			case <-time.After(trigramBuildWaitTimeout):
 			}
 			close(results)
 		})
 
 	for ft := range results {
+		if int(ft.docID) >= 0 && int(ft.docID) < len(fileMeta) {
+			fileMeta[ft.docID].ContentHash = ft.contentHash
+		}
 		for tg := range ft.tgs {
-			idx.postings[tg] = append(idx.postings[tg], ft.docID)
+			postings[tg] = append(postings[tg], ft.docID)
+		}
+	}
+}
+
+// BuildIndex builds a trigram index over a collection of file paths.
+func BuildIndex(files []string) (*TrigramIndex, error) {
+	collected := make([]collectedFile, len(files))
+	for i, path := range files {
+		cf := collectedFile{path: path}
+		if info, err := fileutil.Stat(path); err == nil {
+			cf.meta = IndexedFileMeta{
+				ModTimeUnixNano: info.ModTime().UnixNano(),
+				Size:            info.Size(),
+			}
+		}
+		collected[i] = cf
+	}
+	return buildIndexFromCollected(collected)
+}
+
+func buildIndexFromCollected(collected []collectedFile) (*TrigramIndex, error) {
+	idx := NewTrigramIndex()
+	idx.populateFromCollected(collected)
+	return idx, nil
+}
+
+func (idx *TrigramIndex) populateFromCollected(collected []collectedFile) {
+	idx.version = TrigramIndexFormatVersion
+	idx.builtAtUnixNano = time.Now().UnixNano()
+	idx.files = make([]string, len(collected))
+	idx.fileMeta = make([]IndexedFileMeta, len(collected))
+	idx.postings = make(map[uint32][]int32)
+
+	targets := make([]indexedTarget, len(collected))
+	for i, cf := range collected {
+		idx.files[i] = cf.path
+		idx.fileMeta[i] = cf.meta
+		targets[i] = indexedTarget{docID: int32(i), path: cf.path}
+	}
+	indexTargetsIntoPostings(targets, idx.fileMeta, idx.postings)
+}
+
+type modifiedFileEntry struct {
+	file collectedFile
+	data []byte
+}
+
+func (idx *TrigramIndex) isFileModified(oldMeta IndexedFileMeta, cf collectedFile) (bool, []byte) {
+	if oldMeta.ModTimeUnixNano != cf.meta.ModTimeUnixNano || oldMeta.Size != cf.meta.Size {
+		return true, nil
+	}
+	// Racy-mtime window check: if the file was modified near the index build time,
+	// verify its content hash to catch same-second, same-length overwrites.
+	if idx.builtAtUnixNano-oldMeta.ModTimeUnixNano <= int64(trigramRacyWindow) {
+		data, err := fileutil.ReadFile(cf.path)
+		if err != nil {
+			return false, nil
+		}
+		if hashFileContent(data) != oldMeta.ContentHash {
+			return true, data
+		}
+	}
+	return false, nil
+}
+
+// Refresh incrementally reconciles the trigram index against currentFiles.
+// Added and modified files (by ModTimeUnixNano, Size, or racy-window ContentHash)
+// are indexed, deleted files matching pruneScope (or all missing files when
+// pruneScope is nil) and stale postings for modified files are removed, and
+// unchanged files outside the racy window are never read from disk.
+// Returns true if the index was modified.
+func (idx *TrigramIndex) Refresh(currentFiles []collectedFile, pruneScope func(cleanPath string) bool) (bool, error) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+
+	if idx.postings == nil {
+		idx.postings = make(map[uint32][]int32)
+	}
+
+	// Legacy cached indexes without current version or per-file metadata cannot
+	// be incrementally diffed; rebuild once so subsequent loads have full metadata.
+	if idx.version != TrigramIndexFormatVersion || len(idx.fileMeta) != len(idx.files) {
+		idx.populateFromCollected(currentFiles)
+		return true, nil
+	}
+
+	refreshStart := time.Now().UnixNano()
+	existingByPath := make(map[string]int32, len(idx.files))
+	for i, p := range idx.files {
+		existingByPath[filepath.Clean(p)] = int32(i)
+	}
+
+	seenExisting := make([]bool, len(idx.files))
+	modifiedDocIDs := make(map[int32]struct{})
+	var modifiedFiles []modifiedFileEntry
+	var addedFiles []collectedFile
+
+	for _, cf := range currentFiles {
+		cleanPath := filepath.Clean(cf.path)
+		docID, exists := existingByPath[cleanPath]
+		if !exists {
+			addedFiles = append(addedFiles, cf)
+			continue
+		}
+		if seenExisting[docID] {
+			continue
+		}
+		seenExisting[docID] = true
+		if changed, preRead := idx.isFileModified(idx.fileMeta[docID], cf); changed {
+			modifiedDocIDs[docID] = struct{}{}
+			modifiedFiles = append(modifiedFiles, modifiedFileEntry{file: cf, data: preRead})
 		}
 	}
 
-	return idx, nil
+	deletedDocIDs := make(map[int32]struct{})
+	for i, seen := range seenExisting {
+		if seen {
+			continue
+		}
+		if pruneScope == nil || pruneScope(filepath.Clean(idx.files[i])) {
+			deletedDocIDs[int32(i)] = struct{}{}
+		}
+	}
+
+	if len(addedFiles) == 0 && len(modifiedFiles) == 0 && len(deletedDocIDs) == 0 {
+		return false, nil
+	}
+
+	// Fast path: only new files were added, so existing docIDs and postings stay intact.
+	if len(deletedDocIDs) == 0 && len(modifiedFiles) == 0 {
+		targets := make([]indexedTarget, 0, len(addedFiles))
+		for _, cf := range addedFiles {
+			newID := int32(len(idx.files))
+			idx.files = append(idx.files, cf.path)
+			idx.fileMeta = append(idx.fileMeta, cf.meta)
+			targets = append(targets, indexedTarget{docID: newID, path: cf.path})
+		}
+		indexTargetsIntoPostings(targets, idx.fileMeta, idx.postings)
+		idx.builtAtUnixNano = refreshStart
+		return true, nil
+	}
+
+	idx.compactAndReindex(deletedDocIDs, modifiedDocIDs, modifiedFiles, addedFiles, refreshStart)
+	return true, nil
+}
+
+func (idx *TrigramIndex) compactAndReindex(
+	deletedDocIDs map[int32]struct{},
+	modifiedDocIDs map[int32]struct{},
+	modifiedFiles []modifiedFileEntry,
+	addedFiles []collectedFile,
+	refreshStart int64,
+) {
+	oldToNew := make([]int32, len(idx.files))
+	for i := range oldToNew {
+		oldToNew[i] = trigramInvalidDocID
+	}
+
+	var newFiles []string
+	var newMeta []IndexedFileMeta
+
+	for i, p := range idx.files {
+		oldID := int32(i)
+		if _, isDeleted := deletedDocIDs[oldID]; isDeleted {
+			continue
+		}
+		if _, isModified := modifiedDocIDs[oldID]; isModified {
+			continue
+		}
+		oldToNew[i] = int32(len(newFiles))
+		newFiles = append(newFiles, p)
+		newMeta = append(newMeta, idx.fileMeta[i])
+	}
+
+	var targets []indexedTarget
+	for _, mf := range modifiedFiles {
+		newID := int32(len(newFiles))
+		newFiles = append(newFiles, mf.file.path)
+		newMeta = append(newMeta, mf.file.meta)
+		targets = append(targets, indexedTarget{docID: newID, path: mf.file.path, data: mf.data})
+	}
+	for _, cf := range addedFiles {
+		newID := int32(len(newFiles))
+		newFiles = append(newFiles, cf.path)
+		newMeta = append(newMeta, cf.meta)
+		targets = append(targets, indexedTarget{docID: newID, path: cf.path})
+	}
+
+	// Strip deleted and modified docIDs from postings and remap surviving docIDs.
+	for tg, list := range idx.postings {
+		writeIdx := 0
+		for _, oldID := range list {
+			if oldID < 0 || int(oldID) >= len(oldToNew) {
+				continue
+			}
+			newID := oldToNew[oldID]
+			if newID == trigramInvalidDocID {
+				continue
+			}
+			list[writeIdx] = newID
+			writeIdx++
+		}
+		if writeIdx == 0 {
+			delete(idx.postings, tg)
+		} else {
+			idx.postings[tg] = list[:writeIdx]
+		}
+	}
+
+	idx.files = newFiles
+	idx.fileMeta = newMeta
+	indexTargetsIntoPostings(targets, idx.fileMeta, idx.postings)
+	idx.builtAtUnixNano = refreshStart
 }
 
 // FilterCandidates returns candidate file paths that match all query trigrams.
@@ -273,8 +540,11 @@ func LineSearch(filePath string, data []byte, matcher func(line []byte) (int, in
 
 // SerializedTrigramIndex is the on-disk format for the cached trigram index.
 type SerializedTrigramIndex struct {
-	Files    []string
-	Postings map[uint32][]int32
+	Version         int
+	BuiltAtUnixNano int64
+	Files           []string
+	FileMeta        []IndexedFileMeta
+	Postings        map[uint32][]int32
 }
 
 // SaveToFile serializes the trigram index to disk using encoding/gob.
@@ -284,17 +554,26 @@ func (idx *TrigramIndex) SaveToFile(path string) error {
 
 	var buf bytes.Buffer
 	enc := gob.NewEncoder(&buf)
+	version := idx.version
+	if version == 0 {
+		version = TrigramIndexFormatVersion
+	}
 	payload := SerializedTrigramIndex{
-		Files:    idx.files,
-		Postings: idx.postings,
+		Version:         version,
+		BuiltAtUnixNano: idx.builtAtUnixNano,
+		Files:           idx.files,
+		FileMeta:        idx.fileMeta,
+		Postings:        idx.postings,
 	}
 	if err := enc.Encode(&payload); err != nil {
 		return err
 	}
-	return fileutil.WriteDurableFile(path, buf.Bytes(), 0o644)
+	return fileutil.WriteDurableFile(path, buf.Bytes(), trigramCacheFilePerm)
 }
 
 // LoadIndexFromFile deserializes a cached trigram index from disk.
+// Legacy cache files with an unsupported version return an error so callers
+// transparently rebuild them with current per-file metadata.
 func LoadIndexFromFile(path string) (*TrigramIndex, error) {
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
@@ -306,9 +585,18 @@ func LoadIndexFromFile(path string) (*TrigramIndex, error) {
 	if err := dec.Decode(&payload); err != nil {
 		return nil, err
 	}
+	if payload.Version != TrigramIndexFormatVersion {
+		return nil, fmt.Errorf("unsupported trigram index cache version %d (expected %d)", payload.Version, TrigramIndexFormatVersion)
+	}
+	if payload.Postings == nil {
+		payload.Postings = make(map[uint32][]int32)
+	}
 
 	return &TrigramIndex{
-		files:    payload.Files,
-		postings: payload.Postings,
+		version:         payload.Version,
+		builtAtUnixNano: payload.BuiltAtUnixNano,
+		files:           payload.Files,
+		fileMeta:        payload.FileMeta,
+		postings:        payload.Postings,
 	}, nil
 }

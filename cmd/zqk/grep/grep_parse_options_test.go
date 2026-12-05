@@ -35,12 +35,19 @@ func TestParseGrepOptions_JsonAndJsonlTokens(t *testing.T) {
 	assert.Equal(t, search.DefaultMaxTokens, optsJSON.MaxTokens)
 
 	cmdJSONL := NewGrepCmd()
-	err = cmdJSONL.ParseFlags([]string{"--format", "jsonl", "--max-tokens", "-1"})
+	err = cmdJSONL.ParseFlags([]string{"--format", "jsonl", "--max-tokens", "0"})
 	require.NoError(t, err)
 	optsJSONL, _, formatJSONL, err := parseGrepOptions(cmdJSONL, []string{"sampleQuery"})
 	require.NoError(t, err)
 	assert.Equal(t, "jsonl", formatJSONL)
 	assert.Equal(t, search.DefaultMaxTokens, optsJSONL.MaxTokens)
+
+	cmdNeg := NewGrepCmd()
+	err = cmdNeg.ParseFlags([]string{"--format", "compact", "--max-tokens", "-5"})
+	require.NoError(t, err)
+	_, _, _, err = parseGrepOptions(cmdNeg, []string{"sampleQuery"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--max-tokens must be >= 0")
 
 	cmdCompact := NewGrepCmd()
 	err = cmdCompact.ParseFlags([]string{"--compact", "--max-tokens", "0"})

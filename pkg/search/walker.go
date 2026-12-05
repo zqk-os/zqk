@@ -140,8 +140,38 @@ func ShouldSkipDir(name string, includeHidden bool, customExcludes []string) boo
 	return false
 }
 
+const (
+	// maxCollectedFileBytes caps per-file size (2 MiB) to prevent memory exhaustion and I/O stalls.
+	maxCollectedFileBytes = 2 * 1024 * 1024
+	// execFilePermMask identifies executable permission bits on extensionless binaries.
+	execFilePermMask = 0o111
+)
+
+// collectedFile pairs a collected file path with its lightweight filesystem metadata.
+type collectedFile struct {
+	path string
+	meta IndexedFileMeta
+}
+
 // CollectFiles gathers candidate file paths under root that pass extension and directory filters.
 func CollectFiles(root string, opts SearchOptions) ([]string, error) {
+	collected, err := collectFilesWithMeta(root, opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(collected) == 0 {
+		return nil, nil
+	}
+	files := make([]string, len(collected))
+	for i, cf := range collected {
+		files[i] = cf.path
+	}
+	return files, nil
+}
+
+// collectFilesWithMeta walks root using the canonical ignore and symlink rules
+// (never following symlinks) and returns each candidate file alongside its mtime/size metadata.
+func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, error) {
 	root = filepath.Clean(root)
 	info, err := fileutil.Stat(root)
 	if err != nil {
@@ -155,10 +185,18 @@ func CollectFiles(root string, opts SearchOptions) ([]string, error) {
 		if IsBinaryFile(root) {
 			return nil, nil
 		}
-		return []string{root}, nil
+		return []collectedFile{
+			{
+				path: root,
+				meta: IndexedFileMeta{
+					ModTimeUnixNano: info.ModTime().UnixNano(),
+					Size:            info.Size(),
+				},
+			},
+		}, nil
 	}
 
-	var files []string
+	var files []collectedFile
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // Skip unreadable paths without terminating walk
@@ -192,19 +230,26 @@ func CollectFiles(root string, opts SearchOptions) ([]string, error) {
 			return nil
 		}
 
-		info, err := d.Info()
-		if err == nil {
-			// Skip oversized files (>2MB) to prevent memory exhaustion and I/O stalls
-			if info.Size() > 2*1024*1024 {
-				return nil
-			}
-			// Skip executable files with no extension (compiled Mach-O/ELF binaries)
-			if filepath.Ext(name) == "" && info.Mode()&0111 != 0 {
-				return nil
-			}
+		entryInfo, statErr := d.Info()
+		if statErr != nil {
+			return nil
+		}
+		// Skip oversized files (>2MB) to prevent memory exhaustion and I/O stalls
+		if entryInfo.Size() > maxCollectedFileBytes {
+			return nil
+		}
+		// Skip executable files with no extension (compiled Mach-O/ELF binaries)
+		if filepath.Ext(name) == "" && entryInfo.Mode()&execFilePermMask != 0 {
+			return nil
 		}
 
-		files = append(files, path)
+		files = append(files, collectedFile{
+			path: path,
+			meta: IndexedFileMeta{
+				ModTimeUnixNano: entryInfo.ModTime().UnixNano(),
+				Size:            entryInfo.Size(),
+			},
+		})
 		return nil
 	})
 
