@@ -54,7 +54,7 @@ func TestHandleAgentExecuteBashTool(t *testing.T) {
 		},
 		{
 			name:      "failing bash command",
-			args:      map[string]any{objects.FieldKeyCommand: "ls /nonexistent_dir_for_test"},
+			args:      map[string]any{objects.FieldKeyCommand: "ls nonexistent_dir_for_test"},
 			expectErr: false, // The tool itself succeeds in running bash and returns the stderr in the result payload
 			expectOut: "No such file or directory",
 		},

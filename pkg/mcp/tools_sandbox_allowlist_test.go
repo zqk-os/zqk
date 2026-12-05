@@ -290,10 +290,15 @@ func TestCheckSandboxAllowlist_redirection(t *testing.T) {
 		cmd     string
 		wantErr bool
 	}{
-		{"go build ./pkg/reqharness/ 2>&1 | head -20", false},
-		{"go test ./pkg/... >& /dev/null", false},
-		{"cat file.txt 2>&1", false},
-		{"echo hello 1>&2", false},
+		{"go build ./pkg/reqharness/ 2>&1 | head -20", true},
+		{"go test ./pkg/... >& /dev/null", true},
+		{"cat file.txt 2>&1", true},
+		{"echo hello 1>&2", true},
+		{"echo x > out.txt", true},
+		{"cat f >> out.txt", true},
+		{"cat < input.txt", true},
+		{"echo 'a > b'", false},
+		{"grep \"x < y\" file.txt", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.cmd, func(t *testing.T) {
