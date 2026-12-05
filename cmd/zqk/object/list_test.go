@@ -48,6 +48,13 @@ func TestNewListCmd_Structure(t *testing.T) {
 	if f.DefValue != "" {
 		t.Errorf("expected default value empty, got %q", f.DefValue)
 	}
+	sf := cmd.Flags().Lookup("status")
+	if sf == nil {
+		t.Fatal("expected --status flag to be registered on list command")
+	}
+	if sf.Value.Type() != "stringArray" {
+		t.Errorf("expected --status flag type 'stringArray', got %q", sf.Value.Type())
+	}
 }
 
 func TestInProcess_List_SingleKind_Matrix(t *testing.T) {
@@ -294,4 +301,160 @@ func TestObjectList_KindFlagSymmetry(t *testing.T) {
 	if errAll != nil || !strings.Contains(outAll, "BLI-KND-001") {
 		t.Fatalf("default list all kinds failed: err=%v, out=%s", errAll, outAll)
 	}
+}
+
+func TestParseStatusFilterValues(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		raw  []string
+		want []string
+	}{
+		{name: "nil", raw: nil, want: nil},
+		{name: "empty", raw: []string{"", " , , "}, want: nil},
+		{name: "single", raw: []string{"originated"}, want: []string{"originated"}},
+		{name: "csv", raw: []string{"originated,in_progress"}, want: []string{"originated", "in_progress"}},
+		{name: "csv_whitespace_and_empties", raw: []string{" originated , , in_progress , "}, want: []string{"originated", "in_progress"}},
+		{name: "repeated", raw: []string{"originated", "in_progress"}, want: []string{"originated", "in_progress"}},
+		{name: "mixed_dedupe", raw: []string{"originated,planned", "planned,in_progress"}, want: []string{"originated", "planned", "in_progress"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := parseStatusFilterValues(tc.raw)
+			if len(got) != len(tc.want) {
+				t.Fatalf("parseStatusFilterValues(%v) = %v, want %v", tc.raw, got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Errorf("index %d: got %q, want %q", i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestInProcess_List_StatusFlag(t *testing.T) {
+	tempDir, provider, secCtx, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	ctx := stdctx.Background()
+	bOrigHigh := plannedBLI("BLI-STS-101", "Originated High", map[string]any{
+		objects.FieldKeyStatus:   "originated",
+		objects.FieldKeyPriority: "high",
+	})
+	bOrigLow := plannedBLI("BLI-STS-102", "Originated Low", map[string]any{
+		objects.FieldKeyStatus:   "originated",
+		objects.FieldKeyPriority: "low",
+	})
+	bInProgHigh := plannedBLI("BLI-STS-103", "InProgress High", map[string]any{
+		objects.FieldKeyStatus:   objectStatusInProgress,
+		objects.FieldKeyPriority: "high",
+	})
+	bPlanned := plannedBLI("BLI-STS-104", "Planned Item", map[string]any{
+		objects.FieldKeyStatus:   objectStatusPlanned,
+		objects.FieldKeyPriority: "high",
+	})
+	bComplete := completeBLI("BLI-STS-105", "Complete Item")
+
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bOrigHigh, "originated")
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bOrigLow, "originated")
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bInProgHigh, objectStatusInProgress)
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bPlanned, objectStatusPlanned)
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bComplete, objectStatusComplete)
+
+	t.Run("single_status", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--status", "originated")
+		if err != nil {
+			t.Fatalf("single --status failed: %v", err)
+		}
+		if !strings.Contains(out, "BLI-STS-101") || !strings.Contains(out, "BLI-STS-102") {
+			t.Errorf("expected originated items in output, got:\n%s", out)
+		}
+		if strings.Contains(out, "BLI-STS-103") || strings.Contains(out, "BLI-STS-104") || strings.Contains(out, "BLI-STS-105") {
+			t.Errorf("unexpected non-originated item in output:\n%s", out)
+		}
+	})
+
+	t.Run("csv_multi_status", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--status", " originated , , in_progress ")
+		if err != nil {
+			t.Fatalf("CSV --status failed: %v", err)
+		}
+		for _, id := range []string{"BLI-STS-101", "BLI-STS-102", "BLI-STS-103"} {
+			if !strings.Contains(out, id) {
+				t.Errorf("expected %s in CSV --status output, got:\n%s", id, out)
+			}
+		}
+		if strings.Contains(out, "BLI-STS-104") || strings.Contains(out, "BLI-STS-105") {
+			t.Errorf("unexpected planned/complete item in CSV --status output:\n%s", out)
+		}
+	})
+
+	t.Run("repeated_status_flag", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--status", "originated", "--status", "in_progress")
+		if err != nil {
+			t.Fatalf("repeated --status failed: %v", err)
+		}
+		for _, id := range []string{"BLI-STS-101", "BLI-STS-102", "BLI-STS-103"} {
+			if !strings.Contains(out, id) {
+				t.Errorf("expected %s in repeated --status output, got:\n%s", id, out)
+			}
+		}
+		if strings.Contains(out, "BLI-STS-104") || strings.Contains(out, "BLI-STS-105") {
+			t.Errorf("unexpected planned/complete item in repeated --status output:\n%s", out)
+		}
+	})
+
+	t.Run("combined_status_filter_and_count", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item",
+			"--status", "originated,in_progress",
+			"--filter", "priority=high",
+			"--fields", "id,status,priority",
+			"--format", "json",
+		)
+		if err != nil {
+			t.Fatalf("combined --status + --filter + --fields + --format json failed: %v", err)
+		}
+		if !strings.Contains(out, "BLI-STS-101") || !strings.Contains(out, "BLI-STS-103") {
+			t.Errorf("expected BLI-STS-101 and BLI-STS-103, got:\n%s", out)
+		}
+		if strings.Contains(out, "BLI-STS-102") || strings.Contains(out, "BLI-STS-104") {
+			t.Errorf("unexpected item in combined filtered output:\n%s", out)
+		}
+
+		outCount, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item",
+			"--status", "originated,in_progress",
+			"--filter", "priority=high",
+			"--count",
+		)
+		if err != nil {
+			t.Fatalf("combined --status + --filter + --count failed: %v", err)
+		}
+		if !strings.Contains(outCount, "2") {
+			t.Errorf("expected count 2, got:\n%s", outCount)
+		}
+	})
+
+	t.Run("unknown_status_returns_zero", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--status", "nonexistent_status_xyz")
+		if err != nil {
+			t.Fatalf("unknown --status should not error, got: %v", err)
+		}
+		for _, id := range []string{"BLI-STS-101", "BLI-STS-102", "BLI-STS-103", "BLI-STS-104", "BLI-STS-105"} {
+			if strings.Contains(out, id) {
+				t.Errorf("expected 0 results for unknown status, found %s in:\n%s", id, out)
+			}
+		}
+
+		outCount, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--status", "nonexistent_status_xyz", "--count")
+		if err != nil {
+			t.Fatalf("unknown --status --count should not error, got: %v", err)
+		}
+		if !strings.Contains(outCount, "0") {
+			t.Errorf("expected count 0 for unknown status, got:\n%s", outCount)
+		}
+	})
 }

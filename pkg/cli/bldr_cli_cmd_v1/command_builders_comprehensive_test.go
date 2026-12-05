@@ -196,6 +196,13 @@ func TestCoreObjectCommandBuilders(t *testing.T) {
 	if listCmd.Use != "list" {
 		t.Errorf("expected Use='list', got '%s'", listCmd.Use)
 	}
+	statusFlag := listCmd.Flags().Lookup(FlagObjectListStatus)
+	if statusFlag == nil {
+		t.Fatalf("expected --%s flag to be registered on object list command", FlagObjectListStatus)
+	}
+	if statusFlag.Value.Type() != "stringArray" {
+		t.Errorf("expected --%s flag type 'stringArray', got %q", FlagObjectListStatus, statusFlag.Value.Type())
+	}
 
 	draftCmd := NewObjectDraftCommandBuilder()
 	if draftCmd == nil {
