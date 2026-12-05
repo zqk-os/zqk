@@ -99,10 +99,9 @@ func SyncBuiltinSkills(projectRoot string, dryRun bool) (*SyncBuiltinSkillsResul
 		return res, err
 	}
 
-	sort.Strings(res.Updated)
-	sort.Strings(res.Outdated)
-	sort.Strings(res.UpToDate)
-	sort.Strings(res.Skipped)
+	for _, list := range []*[]string{&res.Updated, &res.Outdated, &res.UpToDate, &res.Skipped} {
+		sort.Strings(*list)
+	}
 	return res, nil
 }
 
