@@ -1,0 +1,30 @@
+$schema: schemas/command_spec.schema.json
+
+name: "skill"
+short: "Verify and cryptographically seal kernel skill packs"
+aliases:
+  - skills
+description: |
+  Manage SHA-256 frontmatter seals for canonical kernel skill packs under .zqk/skills/<name>/SKILL.md.
+
+help:
+  examples:
+    - comment: "Verify the seal of a single skill pack"
+      command: "%s skill verify zqk-expert"
+    - comment: "Verify all kernel skill packs as JSON"
+      command: "%s skill verify --all -f json"
+    - comment: "Seal a skill pack with a specific version"
+      command: "%s skill seal zqk-expert --version 1.2.0"
+    - comment: "Seal all kernel skill packs"
+      command: "%s skill seal --all"
+
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
+
+subcommands:
+  - name: verify
+    spec_ref: skill/verify_command.yaml
+  - name: seal
+    spec_ref: skill/seal_command.yaml

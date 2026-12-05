@@ -1,6 +1,10 @@
 ---
 name: community-arch-design
 description: Package boundaries and layering for community kernel work.
+seal_hash: e34994db927eae986f55cf81ed4e892c80dfb7ea99dfda799ad9918b595d4b17
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T17:04:14-08:00
 ---
 
 # System Architecture and Package Boundary Design

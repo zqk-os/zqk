@@ -70,8 +70,7 @@ func VerifySeal(content string) VerificationResult {
 	}
 
 	// Compute actual hash of the body part (everything after the second ---)
-	actualHash := sha256.Sum256([]byte(body))
-	actualHashStr := hex.EncodeToString(actualHash[:])
+	actualHashStr := ComputeBodyHash(body)
 
 	if hashStr != actualHashStr {
 		return VerificationResult{
@@ -88,11 +87,86 @@ func VerifySeal(content string) VerificationResult {
 	}
 }
 
-// GenerateSealData returns the key-value strings to be injected into frontmatter
-func GenerateSealData(body string, version string, issuer string, date time.Time) string {
+// ComputeBodyHash computes the canonical SHA-256 hex digest of a skill body
+// (everything after the second "---" frontmatter delimiter).
+func ComputeBodyHash(body string) string {
 	actualHash := sha256.Sum256([]byte(body))
-	actualHashStr := hex.EncodeToString(actualHash[:])
+	return hex.EncodeToString(actualHash[:])
+}
+
+// ExtractFrontmatterField returns the unquoted value of a top-level YAML frontmatter
+// key (such as "seal_hash", "seal_version", or "seal_issuer"), or "" if absent.
+func ExtractFrontmatterField(content, key string) string {
+	parts := strings.SplitN(content, "---", 3)
+	if len(parts) < 3 {
+		return ""
+	}
+	prefix := key + ":"
+	for _, line := range strings.Split(parts[1], "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, prefix) {
+			val := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+			return strings.Trim(val, `"'`)
+		}
+	}
+	return ""
+}
+
+// ExtractBody returns the raw skill body (everything after the second "---" delimiter)
+// and whether YAML frontmatter was present.
+func ExtractBody(content string) (string, bool) {
+	parts := strings.SplitN(content, "---", 3)
+	if len(parts) < 3 {
+		return content, false
+	}
+	return parts[2], true
+}
+
+// GenerateSealData returns the key-value strings to be injected into frontmatter.
+func GenerateSealData(body string, version string, issuer string, date time.Time) string {
+	actualHashStr := ComputeBodyHash(body)
 
 	return fmt.Sprintf("seal_hash: %s\nseal_version: %s\nseal_issuer: %s\nseal_date: %s",
 		actualHashStr, version, issuer, date.Format(time.RFC3339))
+}
+
+// SealContent strips any existing seal_* headers from the skill's YAML frontmatter
+// (or creates frontmatter if absent), injects freshly computed seal headers for the
+// exact body bytes, and returns the sealed file content and its SHA-256 hex hash.
+func SealContent(content, version, issuer string, date time.Time) (sealed string, hash string) {
+	parts := strings.SplitN(content, "---", 3)
+	var bodyContent string
+	var frontmatterLines []string
+	if len(parts) >= 3 {
+		bodyContent = parts[2]
+		for _, line := range strings.Split(parts[1], "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "seal_") {
+				continue
+			}
+			if trimmed != "" {
+				frontmatterLines = append(frontmatterLines, line)
+			}
+		}
+	} else {
+		bodyContent = content
+		if !strings.HasPrefix(bodyContent, "\n") {
+			bodyContent = "\n" + bodyContent
+		}
+	}
+
+	if version == "" {
+		version = "1.0.0"
+	}
+	if issuer == "" {
+		issuer = "system:cli"
+	}
+
+	hash = ComputeBodyHash(bodyContent)
+	sealHeader := GenerateSealData(bodyContent, version, issuer, date)
+	if len(frontmatterLines) > 0 {
+		sealHeader = strings.Join(frontmatterLines, "\n") + "\n" + sealHeader
+	}
+	sealed = "---\n" + sealHeader + "\n---" + bodyContent
+	return sealed, hash
 }

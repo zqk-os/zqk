@@ -1,0 +1,35 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "verify [name]"
+short: "Verify the cryptographic seal of one or all kernel skill packs"
+description: |
+  Verify that one or all skill packs under .zqk/skills/<name>/SKILL.md match their declared
+  SHA-256 frontmatter seal. Exits non-zero if any verified skill is missing a valid seal or
+  has a hash mismatch.
+
+args:
+  type: "maximum"
+  max: 1
+
+flags:
+  - name: "all"
+    type: "bool"
+    default: false
+    description: "Verify all skill packs under .zqk/skills/"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "table"
+    description: "Output format: table, json, or yaml"
+
+help:
+  examples:
+    - comment: "Verify a single skill pack"
+      command: "%s skill verify zqk-expert"
+    - comment: "Verify all skill packs in JSON format"
+      command: "%s skill verify --all -f json"
+
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

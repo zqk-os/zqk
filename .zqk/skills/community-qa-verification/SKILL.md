@@ -1,6 +1,10 @@
 ---
 name: community-qa-verification
 description: REQ/CRIT/BLI traceability and VDS done-gates for community.
+seal_hash: 194024c73758f716a6a5631f08e84b9ffb662736e3915559ad7ab4cf01e5e927
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T17:04:14-08:00
 ---
 
 # QA Audit and Done-Gate Verification

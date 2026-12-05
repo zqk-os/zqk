@@ -57,6 +57,7 @@ import (
 	routercmd "github.com/zqk-os/zqk/cmd/zqk/router"
 	"github.com/zqk-os/zqk/cmd/zqk/scheduler"
 	"github.com/zqk-os/zqk/cmd/zqk/semantic"
+	skillcmd "github.com/zqk-os/zqk/cmd/zqk/skill"
 	"github.com/zqk-os/zqk/cmd/zqk/spec"
 	"github.com/zqk-os/zqk/cmd/zqk/state"
 	steercmd "github.com/zqk-os/zqk/cmd/zqk/steer"
@@ -289,6 +290,11 @@ func registerCommands() {
 	syncCmdInst := synccmd.NewSyncCmd()
 	syncCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(syncCmdInst)
+
+	// Kernel skill pack seal & verification (zqk skill verify|seal)
+	skillCmdInst := skillcmd.NewSkillCmd()
+	skillCmdInst.GroupID = "integrations"
+	rootCmd.AddCommand(skillCmdInst)
 
 	// Observer agent (AST extraction, knowledge kernel)
 	observerCmdInst := observer.NewObserverCmd()

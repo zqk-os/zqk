@@ -6,10 +6,10 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2
-seal_version: 1.1.1
+seal_hash: 241ce6ffc8f5f308fe7b5e48774eba81b48d78091fa71b1b86ec448f08194d68
+seal_version: 1.2.0
 seal_issuer: system:cli
-seal_date: 2026-12-04T13:00:00-08:00
+seal_date: 2026-12-04T17:04:23-08:00
 ---
 
 # ZQK Expert
@@ -257,3 +257,14 @@ Do not publish unpublished Open-Core trees. Push toward public orgs requires hum
 - Plan primaries ignoring workstream balance (e.g. never scheduling tech-debt lanes) until sequencing collapses into mayhem
 - **1:1 Symptom-Mirroring (Epistemic Bloat)**: Mechanically turning a defect or evaluation finding list into a 1:1 constellation of requirements, criteria, and backlog items. Always cluster findings into root-cause work packages (target ratio: ≥ 5:1 findings-to-BLI).
 - **Open-Loop Action Drift**: Executing speculative actions without formulating a target state projection hypothesis, measuring empirical delta against baseline, or feeding signals ambiently back to the kernel.
+
+## Field notes (verified operating traps)
+
+- **Backlog item into CAS needs a parent.** `zqk new bli --cas ...` fails with `"backlog_item crossing CAS requires a hierarchical parent"`. Fix: pass `--req <REQ-id>` or `--goal <GOAL-id>`.
+- **Upgrade refresh sequence.** After replacing `bin/zqk` with a newer release, the upgrade does not automatically refresh project content. Run, in order: `zqk sync all --dry-run` (shows missing built-in policies, prompt templates, specs, stale jobs, and outdated built-in skills), `zqk sync all`, `zqk system agent-onboard --vendors claude_code` (rewrites vendor hooks, agents, and skills config), then `zqk daemon recycle`. Then reconnect the MCP server with `/mcp` (a running `zqk mcp serve` keeps the old binary).
+- **Adopt standalone daemons with `zqk daemon recycle`.** It stops standalone scheduler/ambient daemons and restarts them supervised. `zqk daemon run` alone does not adopt already-running standalone daemons. Verify with `zqk daemon status` (`supervised: true`). Baseline other projects' `zqk` PIDs before and after.
+- **Discard draft-plane objects with `zqk object draft sweep`.** Always `--dry-run` first with `--kind K --id-prefix ID`; apply with `--max 1 --all --dry-run=false`, plus `--force` in a local workspace without an ACC account. Never `rm` files under `.zqk/`.
+- **Do not trust a promote's output alone.** After `zqk object promote`, re-read with `zqk object get <id> -f yaml | grep ^status`. A failed hop can leave a draft-plane copy beside the CAS object; `zqk system check` reports `"dual-plane split-brain"`. Report it upstream; never hand-edit `.zqk/process`.
+- **Done means evidence.** Claim completion only with passing tests, `zqk system check` clean of blocking issues, and the object's status re-read.
+- **Do not update one object from several processes at once.** Concurrent `zqk object update` on one CAS object can fail with `"failed to commit live CAS identity"` or lose updates. Serialize writers.
+- **Skills live in the kernel.** The canonical copy is `.zqk/skills/<name>/SKILL.md`; `zqk system agent-onboard` symlinks every skill there into `.claude/skills/`, `.agent/skills/`, `.cursor/skills/`, and `.ide/skills/`. Edit only the kernel copy, re-seal it with `zqk skill seal <name>` (and verify with `zqk skill verify <name>`), then re-run `zqk system agent-onboard`. Vendor copies are derived.

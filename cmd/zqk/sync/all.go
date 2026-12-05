@@ -28,6 +28,8 @@ type SyncAllResult struct {
 	PoliciesMissing    int      `json:"policies_missing,omitempty" yaml:"policies_missing,omitempty"`
 	PromptsBackfilled  int      `json:"prompts_backfilled" yaml:"prompts_backfilled"`
 	PromptsMissing     int      `json:"prompts_missing,omitempty" yaml:"prompts_missing,omitempty"`
+	SkillsUpdated      int      `json:"skills_updated" yaml:"skills_updated"`
+	SkillsOutdated     int      `json:"skills_outdated,omitempty" yaml:"skills_outdated,omitempty"`
 	UpdatedSpecs       []string `json:"updated_specs,omitempty" yaml:"updated_specs,omitempty"`
 	UpdatedHooks       []string `json:"updated_hooks,omitempty" yaml:"updated_hooks,omitempty"`
 	UpdatedJobs        []string `json:"updated_jobs,omitempty" yaml:"updated_jobs,omitempty"`
@@ -36,6 +38,8 @@ type SyncAllResult struct {
 	MissingPolicies    []string `json:"missing_policies,omitempty" yaml:"missing_policies,omitempty"`
 	BackfilledPrompts  []string `json:"backfilled_prompts,omitempty" yaml:"backfilled_prompts,omitempty"`
 	MissingPrompts     []string `json:"missing_prompts,omitempty" yaml:"missing_prompts,omitempty"`
+	UpdatedSkills      []string `json:"updated_skills,omitempty" yaml:"updated_skills,omitempty"`
+	OutdatedSkills     []string `json:"outdated_skills,omitempty" yaml:"outdated_skills,omitempty"`
 	OK                 bool     `json:"ok" yaml:"ok"`
 }
 
@@ -70,12 +74,18 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 		return errfmt.Newf("sync built-in policies and prompts").Wrap(err)
 	}
 
+	skillsRes, err := systemcmd.SyncBuiltinSkills(projectRoot, dryRun)
+	if err != nil {
+		return errfmt.Newf("sync built-in skills").Wrap(err)
+	}
+
 	specsOutOfSync := dryRun && len(specsRes.Outdated) > 0
 	hooksOutOfSync := hooksErr != nil
 	jobsOutOfSync := dryRun && len(jobsRes.Outdated) > 0
 	policiesOutOfSync := dryRun && len(seededRes.PoliciesMissing) > 0
 	promptsOutOfSync := dryRun && len(seededRes.PromptsMissing) > 0
-	ok := !specsOutOfSync && !hooksOutOfSync && !jobsOutOfSync && !policiesOutOfSync && !promptsOutOfSync
+	skillsOutOfSync := dryRun && len(skillsRes.Outdated) > 0
+	ok := !specsOutOfSync && !hooksOutOfSync && !jobsOutOfSync && !policiesOutOfSync && !promptsOutOfSync && !skillsOutOfSync
 
 	summary := SyncAllResult{
 		DryRun:             dryRun,
@@ -90,6 +100,8 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 		PoliciesMissing:    len(seededRes.PoliciesMissing),
 		PromptsBackfilled:  len(seededRes.PromptsBackfilled),
 		PromptsMissing:     len(seededRes.PromptsMissing),
+		SkillsUpdated:      len(skillsRes.Updated),
+		SkillsOutdated:     len(skillsRes.Outdated),
 		UpdatedSpecs:       specsRes.Updated,
 		UpdatedHooks:       hooksRes.Updated,
 		UpdatedJobs:        jobsRes.Updated,
@@ -98,6 +110,8 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 		MissingPolicies:    seededRes.PoliciesMissing,
 		BackfilledPrompts:  seededRes.PromptsBackfilled,
 		MissingPrompts:     seededRes.PromptsMissing,
+		UpdatedSkills:      skillsRes.Updated,
+		OutdatedSkills:     skillsRes.Outdated,
 		OK:                 ok,
 	}
 
@@ -110,8 +124,8 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 		if dryRun {
 			mode = "dry-run"
 		}
-		cmd.Printf("Unified %s summary: specs_updated=%d hooks_updated=%d jobs_updated=%d policies_backfilled=%d prompts_backfilled=%d ok=%t\n",
-			mode, summary.SpecsUpdated, summary.HooksUpdated, summary.JobsUpdated, summary.PoliciesBackfilled, summary.PromptsBackfilled, summary.OK)
+		cmd.Printf("Unified %s summary: specs_updated=%d hooks_updated=%d jobs_updated=%d policies_backfilled=%d prompts_backfilled=%d skills_updated=%d ok=%t\n",
+			mode, summary.SpecsUpdated, summary.HooksUpdated, summary.JobsUpdated, summary.PoliciesBackfilled, summary.PromptsBackfilled, summary.SkillsUpdated, summary.OK)
 		syncAllHint := paths.CLIInvocation("sync all")
 		if specsOutOfSync {
 			cmd.Printf("  specs out of date: %d (run '%s')\n", summary.SpecsOutdated, syncAllHint)
@@ -128,6 +142,9 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 		if promptsOutOfSync {
 			cmd.Printf("  built-in prompt templates missing: %d (%s; run '%s')\n", summary.PromptsMissing, strings.Join(summary.MissingPrompts, ", "), syncAllHint)
 		}
+		if skillsOutOfSync {
+			cmd.Printf("  built-in skills outdated: %d (%s; run '%s')\n", summary.SkillsOutdated, strings.Join(summary.OutdatedSkills, ", "), syncAllHint)
+		}
 	}
 
 	var driftReasons []string
@@ -135,7 +152,7 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in spec file(s) out of date", len(specsRes.Outdated)))
 	}
 	if hooksOutOfSync {
-		if len(driftReasons) == 0 && !jobsOutOfSync && !policiesOutOfSync && !promptsOutOfSync {
+		if len(driftReasons) == 0 && !jobsOutOfSync && !policiesOutOfSync && !promptsOutOfSync && !skillsOutOfSync {
 			return hooksErr
 		}
 		driftReasons = append(driftReasons, "git hooks out of sync")
@@ -148,6 +165,9 @@ func runSyncAll(cmd *cobra.Command, _ []string) error {
 	}
 	if promptsOutOfSync {
 		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in prompt_template object(s) missing", len(seededRes.PromptsMissing)))
+	}
+	if skillsOutOfSync {
+		driftReasons = append(driftReasons, fmt.Sprintf("%d built-in skill(s) outdated", len(skillsRes.Outdated)))
 	}
 	if len(driftReasons) > 0 {
 		return errfmt.Errorf("%s", strings.Join(driftReasons, "; "))

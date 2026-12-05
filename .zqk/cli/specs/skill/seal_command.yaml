@@ -1,0 +1,44 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "seal [name]"
+short: "Generate or refresh the cryptographic seal for one or all kernel skill packs"
+description: |
+  Compute the canonical SHA-256 frontmatter seal (seal_hash, seal_version, seal_issuer, seal_date)
+  for one or all skill packs under .zqk/skills/<name>/SKILL.md and rewrite the file atomically.
+
+args:
+  type: "maximum"
+  max: 1
+
+flags:
+  - name: "all"
+    type: "bool"
+    default: false
+    description: "Seal all skill packs under .zqk/skills/"
+  - name: "version"
+    type: "string"
+    default: ""
+    description: "Seal version to write (preserves existing seal_version or defaults to 1.0.0)"
+  - name: "issuer"
+    type: "string"
+    default: "system:cli"
+    description: "Seal issuer identity"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "table"
+    description: "Output format: table, json, or yaml"
+
+help:
+  examples:
+    - comment: "Seal a single skill pack"
+      command: "%s skill seal zqk-expert"
+    - comment: "Seal a skill pack with explicit version"
+      command: "%s skill seal zqk-expert --version 1.2.0"
+    - comment: "Seal all skill packs as JSON"
+      command: "%s skill seal --all -f json"
+
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

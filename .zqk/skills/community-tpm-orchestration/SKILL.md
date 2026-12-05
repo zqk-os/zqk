@@ -1,6 +1,10 @@
 ---
 name: community-tpm-orchestration
 description: Technical program management, priority plans, and work claiming for this SKU.
+seal_hash: 8561d96eea2be76f99d1df24d9be16642c5351a273026c2fb54a4d15003c7f92
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T17:04:14-08:00
 ---
 
 # Technical Program Management and Swarm Orchestration

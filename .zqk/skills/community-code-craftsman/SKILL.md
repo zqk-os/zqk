@@ -1,6 +1,10 @@
 ---
 name: community-code-craftsman
 description: TDD, idiomatic implementation, and clean PRs on the community kernel.
+seal_hash: d6944be3cacfcfd87733de1a9e13e499ef161db6986c9a69cfd6520ff11c3b1d
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T17:04:14-08:00
 ---
 
 # Software Engineering and Code Craftsmanship
