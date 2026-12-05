@@ -16,7 +16,7 @@ In an autonomous multi-agent delivery pipeline with GitHub squash auto-merge ena
    A public ZQK release spans four independently deployed distribution surfaces:
    - **GitHub Releases** (compiled cross-platform binaries, checksums, keyless Cosign signatures)
    - **Homebrew Tap** (`zqk-os/homebrew-tap` `Formula/zqk.rb` version & platform SHA-256 checksums)
-   - **Documentation Portal** (`https://docs.zqk.dev/releases/vX.Y.Z.html`)
+   - **Documentation Portal** (`https://docs.zqk.dev/docs/releases/vX.Y.Z.html`)
    - **Marketing Website** (`https://zqk.dev` displayed release version and install pointers)
 
    If any surface lags behind the tagged version, operators experience broken install commands, stale release notes, or checksum mismatches.
@@ -55,7 +55,7 @@ flowchart LR
 - **Pre-Tag Verification (`zqk ci release-preflight`)**:
   Validates SemVer format, `docs/releases/vX.Y.Z.md` presence and public-hygiene rules (zero internal IDs), workspace skill seals, clean worktree state, and optional docs-portal / website / Homebrew formula parity.
 - **Post-Tag Verification**:
-  Confirms `release.yml` completion and Cosign signatures, `Formula/zqk.rb` version and 4-platform SHA-256 alignment, `HTTP 200` on `https://docs.zqk.dev/releases/vX.Y.Z.html`, and `HTTP 200` on `https://zqk.dev`.
+  Confirms `release.yml` completion and Cosign signatures, `Formula/zqk.rb` version and 4-platform SHA-256 alignment, `HTTP 200` on `https://docs.zqk.dev/docs/releases/vX.Y.Z.html`, and `HTTP 200` on `https://zqk.dev`.
 
 ---
 
