@@ -816,6 +816,9 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			slog.Info("Cleaned up stale scheduler lock files on startup", "cleaned_count", cleaned)
 		}
 	}
+	if reconciled := s.reconcileOrphanedInProgressStatesOnStart(); reconciled > 0 {
+		slog.Info("Reconciled orphaned in_progress job states from dead processes on startup", "reconciled_count", reconciled)
+	}
 
 	// Contract-change shockwave: demote shovel_ready|execution_locked that fail new invariants.
 	// TRACK: follow-up in kernel backlog
@@ -1107,4 +1110,43 @@ func (s *Scheduler) CleanStaleLocks(threshold time.Duration) (int, error) {
 		}
 	}
 	return totalCleaned, nil
+}
+
+// reconcileOrphanedInProgressStatesOnStart completes persisted in_progress execution states
+// owned by dead OS processes (e.g. from a prior daemon crash or `zqk daemon recycle`) so
+// recurring jobs such as SCH-cap-heartbeat resume immediately instead of waiting for lease expiry.
+func (s *Scheduler) reconcileOrphanedInProgressStatesOnStart() int {
+	if s == nil || s.stateRegistry == nil {
+		return 0
+	}
+	inProgress, err := s.stateRegistry.ListInProgress()
+	if err != nil || len(inProgress) == 0 {
+		return 0
+	}
+	curPID := os.Getpid()
+	reconciled := 0
+	for _, st := range inProgress {
+		if st == nil || st.State != jobExecutionStateInProgress {
+			continue
+		}
+		if st.ProcessID <= 0 || st.ProcessID == curPID {
+			continue
+		}
+		if IsProcessAlive(st.ProcessID) {
+			continue
+		}
+		if err := s.stateRegistry.CompleteExecution(st.JobID, st.ExecutionID, "failed_stale_orphan"); err == nil {
+			reconciled++
+			if s.logger != nil {
+				SchedulerPolicyEngineLog(s.logger).Warn(LogEventSchedulerPolicyReconcilingStaleInProgress).
+					JobID(st.JobID).
+					String("execution_id", st.ExecutionID).
+					Int("recorded_process_id", st.ProcessID).
+					Int("current_process_id", curPID).
+					String("started_at", st.StartedAt.Format(time.RFC3339)).
+					Log()
+			}
+		}
+	}
+	return reconciled
 }

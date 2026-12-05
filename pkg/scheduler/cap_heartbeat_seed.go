@@ -58,14 +58,19 @@ func EnsureCapHeartbeatJob(
 	existing, err := sp.Read(ctx, sec, CapHeartbeatJobID)
 	if err == nil && existing != nil {
 		info := extractCAPHeartbeatJobInfo(existing)
+		updates := map[string]any{}
 		if !info.Enabled {
-			if err := sp.Update(ctx, sec, CapHeartbeatJobID, map[string]any{
-				capHeartbeatFieldEnabled: true,
-			}); err != nil {
+			updates[capHeartbeatFieldEnabled] = true
+			info.Enabled = true
+		}
+		if _, hasMax := existing[objects.FieldKeyMaxRuntimeSeconds]; !hasMax {
+			updates[objects.FieldKeyMaxRuntimeSeconds] = DefaultCapHeartbeatMaxRuntimeSeconds
+		}
+		if len(updates) > 0 {
+			if err := sp.Update(ctx, sec, CapHeartbeatJobID, updates); err != nil {
 				return CAPHeartbeatJobInfo{}, err
 			}
 			_ = storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob})
-			info.Enabled = true
 		}
 		return info, nil
 	}
@@ -80,6 +85,7 @@ func EnsureCapHeartbeatJob(
 		objects.FieldKeyJobType:            JobTypeCapHeartbeat,
 		capHeartbeatFieldTriggerType:       capHeartbeatTriggerTypeTimer,
 		objects.FieldKeyScheduleExpression: DefaultCapHeartbeatScheduleExpr,
+		objects.FieldKeyMaxRuntimeSeconds:  DefaultCapHeartbeatMaxRuntimeSeconds,
 		capHeartbeatFieldEnabled:           true,
 		capHeartbeatFieldExecutionMode:     capHeartbeatExecutionModeReusable,
 		capHeartbeatFieldCategory:          CapHeartbeatJobCategory,

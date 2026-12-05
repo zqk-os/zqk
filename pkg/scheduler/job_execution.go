@@ -13,8 +13,6 @@ import (
 
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 
-	"github.com/robfig/cron/v3"
-
 	"github.com/zqk-os/zqk/pkg/circuitbreaker"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -430,6 +428,11 @@ func (s *Scheduler) executeJob(ctx context.Context, job *ScheduledJob, handler J
 		} else if decision != nil {
 			switch decision.Action {
 			case decisionSkip:
+				SchedulerJobExecutionLog(s.logger).Warn("Job execution skipped by policy engine").
+					JobID(job.ID).
+					SchedulerJobType(job.JobType).
+					String("reason", decision.Reason).
+					Log()
 				if errPub := s.coordinationChannel.PublishEvent(Event{
 					Type:           jobExecEventSkipped,
 					Timestamp:      time.Now().UTC(),
@@ -963,8 +966,7 @@ func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
 		nextRun := entry.Schedule.Next(time.Now())
 		job.NextRunAt = &nextRun
 	} else if job.TriggerType == "timer" && job.ScheduleExpr != "" {
-		parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
-		if schedule, err := parser.Parse(job.ScheduleExpr); err == nil {
+		if schedule, err := parseCronScheduleExpr(job.ScheduleExpr); err == nil {
 			nextRun := schedule.Next(time.Now())
 			job.NextRunAt = &nextRun
 		}

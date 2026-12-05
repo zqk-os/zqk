@@ -191,18 +191,25 @@ func (pe *PolicyEngine) EvaluateWithContext(ctx context.Context, jobID string, j
 }
 
 // inProgressStateIsStale returns true when persisted in_progress almost certainly does not
-// represent a live run (other PID after grace, or same PID far beyond 2×max_runtime slack).
+// represent a live run (dead other PID after grace even if lease has not expired, other PID
+// without a valid lease after grace, or same PID far beyond 2×max_runtime slack).
 func (pe *PolicyEngine) inProgressStateIsStale(st *JobExecutionState, job *ScheduledJob) bool {
 	if st == nil || st.State != jobExecutionStateInProgress {
 		return false
 	}
 	now := time.Now().UTC()
+	age := now.Sub(st.StartedAt)
+	otherPID := st.ProcessID > 0 && st.ProcessID != os.Getpid()
+	// A lease held by a dead process (e.g. after daemon crash or `zqk daemon recycle`)
+	// cannot represent a live run and must not block future ticks until lease expiry.
+	if otherPID && age >= staleInProgressOtherPIDAfter && !IsProcessAlive(st.ProcessID) {
+		return true
+	}
 	// Active lease means the run is legitimately occupied until CompleteExecution or max_runtime.
 	if st.Lease != nil && st.Lease.IsValid(now) {
 		return false
 	}
-	age := now.Sub(st.StartedAt)
-	if st.ProcessID > 0 && st.ProcessID != os.Getpid() && age >= staleInProgressOtherPIDAfter {
+	if otherPID && age >= staleInProgressOtherPIDAfter {
 		return true
 	}
 	maxSec := 0
