@@ -326,6 +326,10 @@ func languageForExtension(ext string) string {
 		return "javascript"
 	case ".vue":
 		return "vue"
+	case ".rb":
+		return "ruby"
+	case ".sh", ".bash", ".zsh":
+		return "shell"
 	default:
 		return strings.TrimPrefix(strings.ToLower(ext), ".")
 	}

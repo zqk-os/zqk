@@ -123,7 +123,7 @@ pub fn init_ledger() -> Ledger {
 }
 `))
 
-	// Ruby & Shell: recognized non-AST languages (1 file each, 0 symbols -> 0% coverage)
+	// Ruby (1 symbol -> 100% coverage) & Shell (script without functions -> 0 symbols, 0% coverage)
 	writeStatsFixtureFile(t, dir, "ops/helper.rb", []byte("def greet\n  puts 'hi'\nend\n"))
 	writeStatsFixtureFile(t, dir, "ops/deploy.sh", []byte("#!/usr/bin/env bash\necho ok\n"))
 
@@ -138,8 +138,8 @@ pub fn init_ledger() -> Ledger {
 	if stats.TotalFiles != 8 {
 		t.Fatalf("expected TotalFiles=8, got %d", stats.TotalFiles)
 	}
-	if stats.TotalIndexedFiles != 5 {
-		t.Fatalf("expected TotalIndexedFiles=5, got %d", stats.TotalIndexedFiles)
+	if stats.TotalIndexedFiles != 6 {
+		t.Fatalf("expected TotalIndexedFiles=6, got %d", stats.TotalIndexedFiles)
 	}
 	if stats.LanguagesDetected != 7 {
 		t.Fatalf("expected LanguagesDetected=7, got %d", stats.LanguagesDetected)
@@ -194,8 +194,8 @@ pub fn init_ledger() -> Ledger {
 		t.Fatalf("unexpected java stats: %+v", byLang["java"])
 	}
 
-	// Verify Ruby & Shell (1 file scanned, 0 symbols, 0% coverage)
-	if byLang["ruby"].FilesScanned != 1 || byLang["ruby"].FilesWithSymbols != 0 || byLang["ruby"].CoveragePct != 0 {
+	// Verify Ruby (1 symbol, 100% coverage) & Shell (no functions in fixture -> 0 symbols, 0% coverage)
+	if byLang["ruby"].FilesScanned != 1 || byLang["ruby"].FilesWithSymbols != 1 || byLang["ruby"].SymbolCount != 1 || byLang["ruby"].CoveragePct != 100.0 {
 		t.Fatalf("unexpected ruby stats: %+v", byLang["ruby"])
 	}
 	if byLang["shell"].FilesScanned != 1 || byLang["shell"].FilesWithSymbols != 0 || byLang["shell"].CoveragePct != 0 {
@@ -204,7 +204,7 @@ pub fn init_ledger() -> Ledger {
 
 	// Verify deterministic sort order:
 	// SymbolCount desc -> FilesScanned desc -> Language asc
-	// Expected: typescript(4,1), go(3,2), python(3,1), java(2,1), rust(2,1), ruby(0,1), shell(0,1)
+	// Expected: typescript(4,1), go(3,2), python(3,1), java(2,1), rust(2,1), ruby(1,1), shell(0,1)
 	expectedOrder := []string{"typescript", "go", "python", "java", "rust", "ruby", "shell"}
 	if len(stats.ByLanguage) != len(expectedOrder) {
 		t.Fatalf("expected %d languages, got %d", len(expectedOrder), len(stats.ByLanguage))

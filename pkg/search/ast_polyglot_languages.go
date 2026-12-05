@@ -26,6 +26,15 @@ var (
 	reVueScriptOpen  = regexp.MustCompile(`(?i)^\s*<script\b[^>]*>`)
 	reVueScriptClose = regexp.MustCompile(`(?i)</script\s*>`)
 	reVueCompName    = regexp.MustCompile(`^\s*name\s*:\s*['"]([A-Za-z_][A-Za-z0-9_-]*)['"]`)
+
+	// Shell (bash / sh / zsh) function declarations
+	reShellFuncKeyword = regexp.MustCompile(`^\s*function\s+([A-Za-z_][A-Za-z0-9_:-]*)(?:\s*\(\s*\))?\s*(?:\{|$)`)
+	reShellFuncPOSIX   = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_:-]*)\s*\(\s*\)\s*(?:\{|$)`)
+
+	// Ruby declarations
+	reRubyModule = regexp.MustCompile(`^(\s*)module\s+([A-Z][A-Za-z0-9_:]*)`)
+	reRubyClass  = regexp.MustCompile(`^(\s*)class\s+([A-Z][A-Za-z0-9_:]*)`)
+	reRubyDef    = regexp.MustCompile(`^(\s*)def\s+(?:self\.)?([A-Za-z_][A-Za-z0-9_]*[!?=]?)`)
 )
 
 var cCppControlKeywords = map[string]bool{
@@ -278,6 +287,122 @@ func extractVueSymbols(lines [][]byte) []polyglotSymbol {
 	}
 	if inScript {
 		flushScript()
+	}
+	return syms
+}
+
+var shellControlKeywords = map[string]bool{
+	"if": true, "then": true, "else": true, "elif": true, "fi": true,
+	"for": true, "while": true, "until": true, "do": true, "done": true,
+	"case": true, "esac": true, "select": true, "in": true, "time": true,
+}
+
+func extractShellSymbols(lines [][]byte) []polyglotSymbol {
+	var syms []polyglotSymbol
+	for i, raw := range lines {
+		line := string(raw)
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		lineNo := i + 1
+		if m := reShellFuncKeyword.FindStringSubmatchIndex(line); m != nil {
+			name := line[m[2]:m[3]]
+			if !shellControlKeywords[name] {
+				syms = append(syms, polyglotSymbol{
+					Kind:   "func",
+					Name:   name,
+					Line:   lineNo,
+					Column: m[2] + 1,
+				})
+			}
+		} else if m := reShellFuncPOSIX.FindStringSubmatchIndex(line); m != nil {
+			name := line[m[2]:m[3]]
+			if !shellControlKeywords[name] {
+				syms = append(syms, polyglotSymbol{
+					Kind:   "func",
+					Name:   name,
+					Line:   lineNo,
+					Column: m[2] + 1,
+				})
+			}
+		}
+	}
+	return syms
+}
+
+func extractRubySymbols(lines [][]byte) []polyglotSymbol {
+	var syms []polyglotSymbol
+	type rubyScope struct {
+		name   string
+		indent int
+	}
+	var scopeStack []rubyScope
+	inBlockComment := false
+
+	for i, raw := range lines {
+		line := string(raw)
+		trimmed := strings.TrimSpace(line)
+		if inBlockComment {
+			if strings.HasPrefix(trimmed, "=end") {
+				inBlockComment = false
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "=begin") {
+			inBlockComment = true
+			continue
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if trimmed == "end" || strings.HasPrefix(trimmed, "end ") || strings.HasPrefix(trimmed, "end#") {
+			for len(scopeStack) > 0 && indent <= scopeStack[len(scopeStack)-1].indent {
+				scopeStack = scopeStack[:len(scopeStack)-1]
+			}
+			continue
+		}
+		for len(scopeStack) > 0 && indent <= scopeStack[len(scopeStack)-1].indent {
+			scopeStack = scopeStack[:len(scopeStack)-1]
+		}
+
+		lineNo := i + 1
+		if m := reRubyModule.FindStringSubmatchIndex(line); m != nil {
+			name := line[m[4]:m[5]]
+			syms = append(syms, polyglotSymbol{
+				Kind:   "module",
+				Name:   name,
+				Line:   lineNo,
+				Column: m[4] + 1,
+			})
+			scopeStack = append(scopeStack, rubyScope{name: name, indent: indent})
+		} else if m := reRubyClass.FindStringSubmatchIndex(line); m != nil {
+			name := line[m[4]:m[5]]
+			syms = append(syms, polyglotSymbol{
+				Kind:   "class",
+				Name:   name,
+				Line:   lineNo,
+				Column: m[4] + 1,
+			})
+			scopeStack = append(scopeStack, rubyScope{name: name, indent: indent})
+		} else if m := reRubyDef.FindStringSubmatchIndex(line); m != nil {
+			name := line[m[4]:m[5]]
+			kind := "func"
+			recv := ""
+			if len(scopeStack) > 0 && indent > scopeStack[len(scopeStack)-1].indent {
+				kind = "method"
+				recv = scopeStack[len(scopeStack)-1].name
+			}
+			syms = append(syms, polyglotSymbol{
+				Kind:     kind,
+				Name:     name,
+				Receiver: recv,
+				Line:     lineNo,
+				Column:   m[4] + 1,
+			})
+		}
 	}
 	return syms
 }

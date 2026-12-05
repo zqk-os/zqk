@@ -226,3 +226,99 @@ export function useKernelStream(endpoint: string) {
 	assert.Equal(t, "class", typeKinds["TelemetryPanel"])
 	assert.Equal(t, "interface", typeKinds["CardProps"])
 }
+
+func TestPolyglotAST_ShellAndRuby(t *testing.T) {
+	root := t.TempDir()
+
+	shellSrc := `#!/usr/bin/env bash
+# commented_fn() { echo ignored; }
+
+function deploy_portal() {
+  echo "deploying"
+}
+
+function verify_release {
+  echo "verifying"
+}
+
+run_smoke_check() {
+  echo "smoke"
+}
+`
+	rubySrc := `# class IgnoredClass
+=begin
+def ignored_block_method
+end
+=end
+
+module ReleaseTools
+  class FormulaUpdater < BaseFormula
+    def update_checksums(version)
+      version
+    end
+
+    def self.verify!
+      true
+    end
+  end
+end
+
+def standalone_helper
+  :ok
+end
+`
+
+	require.NoError(t, fileutil.WriteFile(filepath.Join(root, "deploy.sh"), []byte(shellSrc), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(root, "formula.rb"), []byte(rubySrc), paths.FilePerm644))
+
+	engine := NewEngine(root)
+	ctx := context.Background()
+
+	resFuncs, err := engine.Search(ctx, SearchOptions{
+		Mode:    ModeAST,
+		ASTKind: "func",
+	})
+	require.NoError(t, err)
+
+	got := make(map[string]Match, len(resFuncs.Matches))
+	for _, m := range resFuncs.Matches {
+		got[m.SymbolName] = m
+	}
+
+	assert.Contains(t, got, "deploy_portal")
+	assert.Contains(t, got, "verify_release")
+	assert.Contains(t, got, "run_smoke_check")
+	assert.NotContains(t, got, "commented_fn")
+
+	assert.Contains(t, got, "update_checksums")
+	assert.Equal(t, "FormulaUpdater", got["update_checksums"].Receiver)
+	assert.Equal(t, "method", got["update_checksums"].SymbolKind)
+
+	assert.Contains(t, got, "verify!")
+	assert.Equal(t, "FormulaUpdater", got["verify!"].Receiver)
+
+	assert.Contains(t, got, "standalone_helper")
+	assert.Equal(t, "", got["standalone_helper"].Receiver)
+	assert.Equal(t, "func", got["standalone_helper"].SymbolKind)
+	assert.NotContains(t, got, "ignored_block_method")
+
+	resRubyRecv, err := engine.Search(ctx, SearchOptions{
+		Mode:        ModeAST,
+		ASTKind:     "method",
+		ASTReceiver: "FormulaUpdater",
+	})
+	require.NoError(t, err)
+	assert.Len(t, resRubyRecv.Matches, 2)
+
+	resAll, err := engine.Search(ctx, SearchOptions{
+		Mode: ModeAST,
+	})
+	require.NoError(t, err)
+	kinds := make(map[string]string, len(resAll.Matches))
+	for _, m := range resAll.Matches {
+		kinds[m.SymbolName] = m.SymbolKind
+	}
+	assert.Equal(t, "module", kinds["ReleaseTools"])
+	assert.Equal(t, "class", kinds["FormulaUpdater"])
+	assert.NotContains(t, kinds, "IgnoredClass")
+}
