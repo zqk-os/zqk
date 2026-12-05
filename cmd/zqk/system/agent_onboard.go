@@ -53,6 +53,7 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			ProjectRoot:  root,
 			Logger:       logger,
 			Seat:         SeedDefaultAgentSeatingPack,
+			SyncBuiltins: syncBuiltinsForOnboard,
 			DryRun:       dryRun,
 			DetectOnly:   detectOnly,
 			SkipSeat:     skipSeat,
@@ -140,6 +141,25 @@ func resolveOnboardMCPVendorIDs(res *agentonboard.Result, vendorsRaw string, all
 	return ids
 }
 
+func syncBuiltinsForOnboard(projectRoot string, dryRun bool) (*agentonboard.BuiltinSyncResult, error) {
+	seededRes, err := SyncSeededPoliciesAndPrompts(projectRoot, dryRun)
+	if err != nil {
+		return nil, errfmt.Newf("sync built-in policies and prompts").Wrap(err)
+	}
+	jobsRes, err := SyncSeededSchedulerJobs(projectRoot, dryRun)
+	if err != nil {
+		return nil, errfmt.Newf("sync built-in scheduler jobs").Wrap(err)
+	}
+	return &agentonboard.BuiltinSyncResult{
+		PoliciesBackfilled: seededRes.PoliciesBackfilled,
+		PoliciesMissing:    seededRes.PoliciesMissing,
+		PromptsBackfilled:  seededRes.PromptsBackfilled,
+		PromptsMissing:     seededRes.PromptsMissing,
+		JobsUpdated:        jobsRes.Updated,
+		JobsOutdated:       jobsRes.Outdated,
+	}, nil
+}
+
 func renderAgentOnboardSummary(cmd *cobra.Command, res *agentonboard.Result) {
 	_ = cli.WriteOutput(cmd, []byte(formatAgentOnboardSummary(res)))
 }
@@ -177,6 +197,22 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	}
 	if res.SpecsSync != nil && len(res.SpecsSync.Updated) > 0 {
 		buf.WriteString(fmt.Sprintf("  • Refreshed %d built-in spec file(s) from binary (%s)\n", len(res.SpecsSync.Updated), paths.ProcessInternalDir))
+	}
+	if res.BuiltinsSync != nil {
+		if len(res.BuiltinsSync.PoliciesBackfilled) > 0 {
+			buf.WriteString(fmt.Sprintf("  • Backfilled %d missing built-in policy object(s)\n", len(res.BuiltinsSync.PoliciesBackfilled)))
+		}
+		if len(res.BuiltinsSync.PromptsBackfilled) > 0 {
+			buf.WriteString(fmt.Sprintf("  • Backfilled %d missing built-in prompt template(s)\n", len(res.BuiltinsSync.PromptsBackfilled)))
+		}
+		if len(res.BuiltinsSync.JobsUpdated) > 0 {
+			buf.WriteString(fmt.Sprintf("  • Refreshed %d stale built-in scheduler job(s)\n", len(res.BuiltinsSync.JobsUpdated)))
+		}
+		missingTotal := len(res.BuiltinsSync.PoliciesMissing) + len(res.BuiltinsSync.PromptsMissing) + len(res.BuiltinsSync.JobsOutdated)
+		if missingTotal > 0 {
+			buf.WriteString(fmt.Sprintf("  • Dry-run detected %d missing/stale built-in kernel object(s) (run '%s' or re-run without --dry-run)\n",
+				missingTotal, paths.CLIUsage("sync", "all")))
+		}
 	}
 	if len(res.Warnings) > 0 {
 		buf.WriteString("\n⚠️  Directive Freshness Warnings:\n")

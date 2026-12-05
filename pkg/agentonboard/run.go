@@ -20,11 +20,28 @@ import (
 // without an import cycle (system → agentonboard).
 type SeatFunc func(projectRoot string, logger logging.Logger) (created int, err error)
 
+// BuiltinSyncResult summarizes built-in policy, prompt_template, and scheduler_job
+// synchronization performed during agent-onboard (reusing `zqk sync all` backfill logic).
+type BuiltinSyncResult struct {
+	PoliciesBackfilled []string `json:"policies_backfilled,omitempty" yaml:"policies_backfilled,omitempty"`
+	PoliciesMissing    []string `json:"policies_missing,omitempty" yaml:"policies_missing,omitempty"`
+	PromptsBackfilled  []string `json:"prompts_backfilled,omitempty" yaml:"prompts_backfilled,omitempty"`
+	PromptsMissing     []string `json:"prompts_missing,omitempty" yaml:"prompts_missing,omitempty"`
+	JobsUpdated        []string `json:"jobs_updated,omitempty" yaml:"jobs_updated,omitempty"`
+	JobsOutdated       []string `json:"jobs_outdated,omitempty" yaml:"jobs_outdated,omitempty"`
+}
+
+// BuiltinSyncFunc synchronizes missing built-in policies, prompt templates, and stale
+// built-in scheduler jobs; injected so CLI can wire system.SyncSeededPoliciesAndPrompts
+// and system.SyncSeededSchedulerJobs without an import cycle (system → agentonboard).
+type BuiltinSyncFunc func(projectRoot string, dryRun bool) (*BuiltinSyncResult, error)
+
 // Options configures a Vector A/B onboard run.
 type Options struct {
 	ProjectRoot  string
 	Logger       logging.Logger
 	Seat         SeatFunc
+	SyncBuiltins BuiltinSyncFunc
 	DryRun       bool
 	DetectOnly   bool
 	SkipSeat     bool
@@ -56,6 +73,7 @@ type Result struct {
 	SpecializationTier string                     `json:"specialization_tier,omitempty"`
 	PackPaths          []string                   `json:"pack_paths,omitempty"`
 	SpecsSync          *bootstrap.SyncSpecsResult `json:"specs_sync,omitempty"`
+	BuiltinsSync       *BuiltinSyncResult         `json:"builtins_sync,omitempty"`
 	SkillsSync         *SkillSyncResult           `json:"skills_sync,omitempty"`
 	AgentsExported     []string                   `json:"agents_exported,omitempty"`
 	Warnings           []string                   `json:"warnings,omitempty"`
@@ -126,14 +144,30 @@ func Run(opts Options) (*Result, error) {
 	}
 
 	// Automatically refresh stale project-local built-in specs from the embedded
-	// bootstrap archive when .zqk/specs exists (upgraded projects, e.g. #1431).
+	// bootstrap archive when .zqk/specs or .zqk/process exists (upgraded projects, e.g. #1431, #1486).
 	specsDir := filepath.Join(root, paths.ProcessInternalDir)
-	if info, err := fileutil.Stat(specsDir); err == nil && info.IsDir() {
+	processDir := filepath.Join(root, paths.ProcessDir)
+	specsInfo, specsStatErr := fileutil.Stat(specsDir)
+	processInfo, processStatErr := fileutil.Stat(processDir)
+	hasSpecsDir := specsStatErr == nil && specsInfo.IsDir()
+	hasProcessDir := processStatErr == nil && processInfo.IsDir()
+	if hasSpecsDir || hasProcessDir {
 		specSyncRes, specErr := bootstrap.SyncBuiltinSpecs(root, bootstrap.SyncSpecsOptions{DryRun: opts.DryRun})
 		if specErr != nil {
 			res.Warnings = append(res.Warnings, "failed to sync built-in specs: "+specErr.Error())
 		} else {
 			res.SpecsSync = specSyncRes
+		}
+	}
+
+	// Automatically backfill missing built-in policies, prompt templates, and stale
+	// built-in scheduler jobs on upgraded projects using the exact same logic as `zqk sync all` (#1486).
+	if opts.SyncBuiltins != nil {
+		builtinsRes, builtinsErr := opts.SyncBuiltins(root, opts.DryRun)
+		if builtinsErr != nil {
+			res.Warnings = append(res.Warnings, "failed to sync built-in kernel objects: "+builtinsErr.Error())
+		} else if builtinsRes != nil {
+			res.BuiltinsSync = builtinsRes
 		}
 	}
 

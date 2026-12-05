@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	systemcmd "github.com/zqk-os/zqk/cmd/zqk/system"
 	syncpkg "github.com/zqk-os/zqk/pkg/adapters/sync"
+	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/bootstrap"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
@@ -29,7 +31,9 @@ import (
 
 func setTestFormatJSON(t *testing.T, cmd *cobra.Command) {
 	t.Helper()
-	cmd.Flags().String("format", "", "output format")
+	if cmd.Flags().Lookup("format") == nil {
+		cmd.Flags().String("format", "", "output format")
+	}
 	require.NoError(t, cmd.Flags().Set("format", string(cli.FormatJSON)))
 }
 
@@ -511,5 +515,198 @@ func testStringSlice(raw any) []string {
 		return out
 	default:
 		return nil
+	}
+}
+
+func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.T) {
+	t.Parallel()
+
+	// Start from an older-release project state:
+	// - outdated built-in spec (scheduler_job.yaml missing cap_heartbeat)
+	// - initialized .zqk/process missing newer built-in policies and prompt templates
+	// - stale built-in scheduler job (SCH-autofix-run)
+	// - user-customized policy (POL-AGENT-TPM-GROOM-AHEAD-001) and custom scheduler job (SCH-objcount-report)
+	root, schedSpecPath := setupStaleSpecWorkspace(t)
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(root, paths.ProcessDir), paths.DirPerm755))
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	sysCtx := pkgctx.WithPromoteOnCreate(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storage.BuildPathAliasCacheForProject(root)
+	factory, err := storage.NewStorageFactory(sysCtx, root)
+	require.NoError(t, err)
+	sp := factory.GetStorage()
+	require.NotNil(t, sp)
+
+	createJob := func(id, title string, args []string) {
+		t.Helper()
+		syncCtx := storage.WithSyncCreateForSchedulerJob(sysCtx)
+		require.NoError(t, sp.Create(syncCtx, secCtx, map[string]any{
+			objects.FieldKeyKind:               objects.KindSchedulerJob,
+			objects.FieldKeyID:                 id,
+			objects.FieldKeyTitle:              title,
+			objects.FieldKeyJobType:            "run_wrapper",
+			"trigger_type":                     "timer",
+			objects.FieldKeyScheduleExpression: "0 */5 * * * *",
+			objects.FieldKeyCategory:           "maintenance",
+			"execution_mode":                   "reusable",
+			objects.FieldKeyMaxRuntimeSeconds:  600,
+			"enabled":                          true,
+			objects.FieldKeyStatus:             objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+			objects.FieldKeyCommand:            "/bin/sh",
+			objects.FieldKeyCommandArgs:        args,
+			objects.FieldKeyCreatedAt:          now,
+			objects.FieldKeyUpdatedAt:          now,
+			objects.FieldKeyCreatedBy:          pkgctx.SystemAccountID,
+			objects.FieldKeyUpdatedBy:          pkgctx.SystemAccountID,
+		}))
+	}
+
+	staleAutofixArgs := []string{
+		"-c",
+		"set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix --auto-fix-scheduler --skip-if-locked --timeout 540s",
+	}
+	createJob("SCH-autofix-run", "Auto-fix run (stale)", staleAutofixArgs)
+
+	customUserArgs := []string{"-c", "/usr/local/bin/my-custom-objcount.sh --notify"}
+	createJob("SCH-objcount-report", "Custom Objcount", customUserArgs)
+
+	customPolicyBody := "USER CUSTOMIZED POLICY BODY — MUST SURVIVE ONBOARD"
+	require.NoError(t, sp.Create(sysCtx, secCtx, map[string]any{
+		objects.FieldKeyKind:          objects.KindPolicy,
+		objects.FieldKeyID:            interactionpolicy.PolicyTPMGroomAhead,
+		objects.FieldKeyTitle:         "TPM Anticipatory Groom-Ahead and Zero No-Op Grooming",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeyCategory:      "agent_guidance",
+		objects.FieldKeyPolicyType:    "requirement",
+		objects.FieldKeyBody:          customPolicyBody,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyCreatedAt:     now,
+		objects.FieldKeyUpdatedAt:     now,
+		objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
+		objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
+	}))
+	require.NoError(t, sp.Shutdown(context.Background()))
+
+	// 1. Precondition: `zqk sync all --dry-run` fails and reports missing policies, prompts, outdated spec, and stale job.
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		require.NoError(t, cmd.Flags().Set(FlagDryRun, "true"))
+
+		require.Error(t, cmd.RunE(cmd, nil))
+
+		var pre SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &pre))
+		assert.False(t, pre.OK)
+		assert.Greater(t, pre.SpecsOutdated, 0)
+		assert.Greater(t, pre.PoliciesMissing, 0)
+		assert.Greater(t, pre.PromptsMissing, 0)
+		assert.Equal(t, 1, pre.JobsOutdated)
+	}
+
+	// 2. Run `zqk system agent-onboard --headless --skip-seat --format json` on the upgraded project.
+	{
+		outPath := filepath.Join(t.TempDir(), "onboard1.json")
+		onboardCmd := systemcmd.NewAgentOnboardCmd()
+		cli.SetContext(onboardCmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, onboardCmd)
+		require.NoError(t, onboardCmd.Flags().Set("output", outPath))
+		require.NoError(t, onboardCmd.Flags().Set("headless", "true"))
+		require.NoError(t, onboardCmd.Flags().Set("skip-seat", "true"))
+
+		require.NoError(t, onboardCmd.RunE(onboardCmd, nil))
+
+		rawOut, rerr := fileutil.ReadFile(outPath)
+		require.NoError(t, rerr)
+		var onboardRes agentonboard.Result
+		require.NoError(t, json.Unmarshal(rawOut, &onboardRes))
+		assert.Equal(t, agentonboard.ResultSuccess, onboardRes.Status)
+		require.NotNil(t, onboardRes.SpecsSync)
+		assert.NotEmpty(t, onboardRes.SpecsSync.Updated)
+		require.NotNil(t, onboardRes.BuiltinsSync)
+		assert.Contains(t, onboardRes.BuiltinsSync.PoliciesBackfilled, interactionpolicy.PolicyCAPProductAlignment)
+		assert.Contains(t, onboardRes.BuiltinsSync.PoliciesBackfilled, interactionpolicy.PolicyTPMTracePipeline)
+		assert.Contains(t, onboardRes.BuiltinsSync.PromptsBackfilled, agentprompt.CapStagePreambleTemplateID)
+		assert.Contains(t, onboardRes.BuiltinsSync.JobsUpdated, "SCH-autofix-run")
+	}
+
+	// 3. Subsequent `zqk sync all --dry-run` exits 0 with nothing missing or out of date.
+	{
+		cmd := newSyncAllCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, cmd)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		require.NoError(t, cmd.Flags().Set(FlagDryRun, "true"))
+
+		require.NoError(t, cmd.RunE(cmd, nil))
+
+		var post SyncAllResult
+		require.NoError(t, json.Unmarshal(out.Bytes(), &post))
+		assert.True(t, post.DryRun)
+		assert.True(t, post.OK)
+		assert.Equal(t, 0, post.SpecsOutdated)
+		assert.Equal(t, 0, post.PoliciesMissing)
+		assert.Equal(t, 0, post.PromptsMissing)
+		assert.Equal(t, 0, post.JobsOutdated)
+	}
+
+	// 4. Verify cited policies resolve as active, spec is refreshed, and user objects are preserved.
+	{
+		rawSpec, rerr := fileutil.ReadFile(schedSpecPath)
+		require.NoError(t, rerr)
+		assert.Contains(t, string(rawSpec), scheduler.JobTypeCapHeartbeat)
+
+		verifyFactory, ferr := storage.NewStorageFactory(sysCtx, root)
+		require.NoError(t, ferr)
+		vsp := verifyFactory.GetStorage()
+		defer func() { _ = vsp.Shutdown(context.Background()) }()
+
+		for _, polID := range []string{
+			interactionpolicy.PolicyCAPProductAlignment,
+			interactionpolicy.PolicyTPMTracePipeline,
+		} {
+			pol, rerr := vsp.Read(sysCtx, secCtx, polID)
+			require.NoError(t, rerr, "expected %s to resolve after agent-onboard", polID)
+			assert.Equal(t, objects.ObjectStatusActive, objects.GetString(pol, objects.FieldKeyStatus), "expected %s to be active", polID)
+		}
+
+		customPol, rerr := vsp.Read(sysCtx, secCtx, interactionpolicy.PolicyTPMGroomAhead)
+		require.NoError(t, rerr)
+		assert.Equal(t, customPolicyBody, objects.GetString(customPol, objects.FieldKeyBody), "user-customized policy must not be overwritten")
+
+		customJob, rerr := vsp.Read(sysCtx, secCtx, "SCH-objcount-report")
+		require.NoError(t, rerr)
+		assert.Equal(t, customUserArgs, testStringSlice(customJob[objects.FieldKeyCommandArgs]), "user-customized scheduler job must not be overwritten")
+	}
+
+	// 5. Idempotency: second `agent-onboard` backfills 0 additional items.
+	{
+		outPath := filepath.Join(t.TempDir(), "onboard2.json")
+		onboardCmd := systemcmd.NewAgentOnboardCmd()
+		cli.SetContext(onboardCmd, cli.ContextForProjectRoot(root))
+		setTestFormatJSON(t, onboardCmd)
+		require.NoError(t, onboardCmd.Flags().Set("output", outPath))
+		require.NoError(t, onboardCmd.Flags().Set("headless", "true"))
+		require.NoError(t, onboardCmd.Flags().Set("skip-seat", "true"))
+
+		require.NoError(t, onboardCmd.RunE(onboardCmd, nil))
+
+		rawOut, rerr := fileutil.ReadFile(outPath)
+		require.NoError(t, rerr)
+		var secondRes agentonboard.Result
+		require.NoError(t, json.Unmarshal(rawOut, &secondRes))
+		assert.Equal(t, agentonboard.ResultSuccess, secondRes.Status)
+		require.NotNil(t, secondRes.BuiltinsSync)
+		assert.Empty(t, secondRes.BuiltinsSync.PoliciesBackfilled)
+		assert.Empty(t, secondRes.BuiltinsSync.PromptsBackfilled)
+		assert.Empty(t, secondRes.BuiltinsSync.JobsUpdated)
 	}
 }
