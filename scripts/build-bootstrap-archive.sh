@@ -142,7 +142,14 @@ TOUCH_TS="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M.%S' 2>/dev/null || date
 find "$STAGING" -exec touch -h -t "$TOUCH_TS" {} + 2>/dev/null || true
 
 unset GZIP 2>/dev/null || true
-(cd "$STAGING" && find . | sort | tar --no-recursion -cf - -T - | gzip -n > "$ARCHIVE_TMP")
+# Strip macOS BSD tar extended attributes (e.g. LIBARCHIVE.xattr.com.apple.provenance)
+# so Linux GNU tar does not emit unknown-header warnings when extracting the archive.
+TAR_EXTRA_FLAGS=""
+if (cd "$STAGING" && tar --no-xattrs --no-mac-metadata -cf /dev/null . >/dev/null 2>&1); then
+	TAR_EXTRA_FLAGS="--no-xattrs --no-mac-metadata"
+fi
+# shellcheck disable=SC2086
+(cd "$STAGING" && find . | sort | tar $TAR_EXTRA_FLAGS --no-recursion -cf - -T - | gzip -n > "$ARCHIVE_TMP")
 # Traceability: list all paths in the archive (REQ-9011)
 tar tzf "$ARCHIVE_TMP" | sort > "$MANIFEST_TMP"
 mv "$ARCHIVE_TMP" "$ARCHIVE"
