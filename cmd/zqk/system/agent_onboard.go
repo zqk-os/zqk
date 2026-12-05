@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/zqk-os/zqk/cmd/zqk/ambient"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -81,8 +80,8 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			if err := EnsureGitHooks(root, logger); err != nil {
 				logging.Fluent(logger).Warn("Failed to ensure git pre-commit hook during agent-onboard").WithError(err).Log()
 			}
-			if err := ambient.EnsureDaemon(root, logger); err != nil {
-				logging.Fluent(logger).Warn("Failed to ensure ambient daemon during agent-onboard").WithError(err).Log()
+			if err := ensureSupervisedDaemonRegistry(cmd.Context(), root, logger); err != nil {
+				logging.Fluent(logger).Warn("Failed to configure overseer daemon registry during agent-onboard").WithError(err).Log()
 			}
 			if _, _, err := vds.EnsureSpineProfile(root); err != nil {
 				logging.Fluent(logger).Warn("Failed to seed default VDS spine profile during agent-onboard").WithError(err).Log()
@@ -266,7 +265,7 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	} else {
 		buf.WriteString("  • Git hooks: repository not detected (.git missing)\n")
 	}
-	buf.WriteString("  • Ambient event-driven daemon: running\n")
+	buf.WriteString(fmt.Sprintf("  • Overseer daemon registry: configured (start unified supervision with '%s')\n", paths.CLIUsage("daemon", "run")))
 
 	// 5. Connect Your AI Agent
 	cmdName := paths.CLICommandName

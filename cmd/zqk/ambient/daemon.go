@@ -335,7 +335,8 @@ func StartDaemon(projectRoot string, out interface{ Write([]byte) (int, error) }
 	}
 
 	if out != nil {
-		_, _ = fmt.Fprintf(out, "Started ambient daemon (PID: %d)\nLogs: %s\n", daemonCmd.Process.Pid, logPath)
+		_, _ = fmt.Fprintf(out, "Started ambient daemon (PID: %d)\nLogs: %s\nNote: Running standalone (unsupervised). For unified supervision, run '%s' or '%s'.\n",
+			daemonCmd.Process.Pid, logPath, paths.CLIUsage("daemon", "run"), paths.CLIUsage("daemon", "recycle"))
 	}
 	return nil
 }

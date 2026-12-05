@@ -319,10 +319,11 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 		logging.Fluent(logger).Warn("Failed to ensure service role symlinks on init").WithError(err).Log()
 	}
 
-	progress.Step(7, 7, "Starting ambient filesystem and heuristics daemon...")
-	// Ensure ambient daemon is running
-	if err := ambient.EnsureDaemon(projectRoot, logger); err != nil {
-		logging.Fluent(logger).Warn("Failed to ensure ambient daemon on init").WithError(err).Log()
+	progress.Step(7, 7, "Configuring overseer-supervised daemon registry...")
+	// Seed the overseer daemon registry (and request supervised ambient start only if
+	// the project overseer is already active) so init never leaves an unsupervised daemon.
+	if err := ensureSupervisedDaemonRegistry(cmd.Context(), projectRoot, logger); err != nil {
+		logging.Fluent(logger).Warn("Failed to configure overseer daemon registry on init").WithError(err).Log()
 	}
 
 	// Warm the test dashboard lite projection from storage

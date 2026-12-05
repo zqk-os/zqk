@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 // initProgress provides in-process interactive stage updates and periodic heartbeats
@@ -96,7 +97,7 @@ func (p *initProgress) Summary(projectRoot string) {
 		fmt.Fprintln(p.out, "  • Living Glossary  : VDS (Verifiable Decomposition Spine) & CAP loop active")
 		fmt.Fprintln(p.out, "  • Onboarding Spine : 5-layer cascade seeded (PRI-STARTER-COMMUNITY-001)")
 		fmt.Fprintln(p.out, "  • Verification     : Fail-closed Git hooks installed & active")
-		fmt.Fprintln(p.out, "  • System Daemon    : Ambient filesystem daemon running")
+		fmt.Fprintf(p.out, "  • System Daemons   : Overseer registry configured (start with '%s')\n", paths.CLIUsage("daemon", "run"))
 		fmt.Fprintln(p.out, "────────────────────────────────────────────────────────────────────────────────")
 		fmt.Fprintln(p.out, "🚀 Next Step: Hand off to your AI Assistant")
 		fmt.Fprintln(p.out, "   Copy and paste this prompt into your AI coding assistant (Cursor, Claude, Windsurf, Cline, Gemini):")
