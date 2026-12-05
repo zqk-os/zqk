@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
+	systempkg "github.com/zqk-os/zqk/pkg/system"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -238,4 +239,62 @@ func TestSystemUpgrade_RegisteredAndVisibleOnSystemCmd(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "upgrade subcommand must be registered on system command")
+}
+
+func TestSystemUpgrade_SelfTestDryRunRecordsPendingAction(t *testing.T) {
+	root, _ := setupLegacyUpgradeProject(t)
+
+	// Bring workspace up to date first so only --self-test is pending in dry-run.
+	_, err := runUpgradeCmdForTest(t, root, map[string]string{
+		upgradeFlagNoRecycle: "true",
+		upgradeFlagNoOnboard: "true",
+	})
+	require.NoError(t, err)
+
+	rawOut, err := runUpgradeCmdForTest(t, root, map[string]string{
+		upgradeFlagDryRun:    "true",
+		upgradeFlagNoRecycle: "true",
+		upgradeFlagNoOnboard: "true",
+		upgradeFlagSelfTest:  "true",
+		"format":             "json",
+	})
+	require.Error(t, err, "--dry-run --self-test must exit non-zero when self-test is pending")
+
+	var res SystemUpgradeResult
+	require.NoError(t, json.Unmarshal([]byte(rawOut), &res), "JSON output must unmarshal cleanly: %s", rawOut)
+	assert.True(t, res.DryRun)
+	assert.False(t, res.UpToDate)
+	assert.Equal(t, 1, res.PendingCount)
+	assert.Contains(t, res.PendingActions, "run offline post-upgrade self-test")
+	assert.Nil(t, res.SelfTest, "--dry-run must not execute self-test")
+}
+
+func TestSystemUpgrade_SelfTestSummaryRendering(t *testing.T) {
+	t.Parallel()
+
+	passSummary := formatSystemUpgradeSummary(&SystemUpgradeResult{
+		UpToDate: true,
+		SelfTest: &systempkg.SelfTestReport{
+			Passed:          true,
+			Total:           4,
+			PassedCount:     3,
+			FailedCount:     0,
+			SkippedCount:    1,
+			TotalDurationMs: 12,
+		},
+	})
+	assert.Contains(t, passSummary, "Self-Test:      pass (3/4 passed, 0 failed, 1 skipped, 12ms)")
+
+	failSummary := formatSystemUpgradeSummary(&SystemUpgradeResult{
+		UpToDate: true,
+		SelfTest: &systempkg.SelfTestReport{
+			Passed:          false,
+			Total:           4,
+			PassedCount:     2,
+			FailedCount:     1,
+			SkippedCount:    1,
+			TotalDurationMs: 25,
+		},
+	})
+	assert.Contains(t, failSummary, "Self-Test:      fail (2/4 passed, 1 failed, 1 skipped, 25ms)")
 }

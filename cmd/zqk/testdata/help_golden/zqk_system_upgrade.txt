@@ -19,6 +19,8 @@ date.
   zqk system upgrade --dry-run
   Upgrade in CI/headless environments without recycling daemons
   zqk system upgrade --no-recycle
+  Run post-upgrade sync followed by offline self-test verification
+  zqk system upgrade --self-test
   Output structured JSON upgrade report
   zqk system upgrade --dry-run -f json
 
@@ -34,6 +36,7 @@ Flags:
       --no-recycle[=true|false]              Skip recycling supervised daemons onto the new binary
   -o, --output string                        Write output to file
   -q, --quiet[=true|false]                   Suppress non-essential output
+      --self-test[=true|false]               Run offline post-upgrade self-test verification after upgrade completes
       --timeout duration                     Timeout for command execution (0 = auto-calculate)
   -v, --verbose[=true|false]                 Verbose output
 
