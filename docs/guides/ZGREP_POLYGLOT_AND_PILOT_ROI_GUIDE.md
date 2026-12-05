@@ -142,4 +142,4 @@ These graph and coverage views help agents and engineers scope blast radius befo
 - [Verification Data Spec & Evidence Guide](./VERIFICATION_DATA_SPEC_AND_EVIDENCE_GUIDE.md)
 - [Kernel Object Administration Guide](./KERNEL_OBJECT_ADMINISTRATION.md)
 
-- [Polyglot AST Call-Graph & Transitive Impact ADR](../architecture/ADR_POLYGLOT_CALLGRAPH_AND_IMPACT.md)
+- [Polyglot AST Call-Graph & Transitive Impact ADR](../architecture/ADR_POLYGLOT_AST_CALLGRAPH_AND_IMPACT_ENGINE.md)
