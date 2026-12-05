@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -234,10 +235,30 @@ func resolveDaemonStatuses(cmd *cobra.Command, args []string) (string, bool, []o
 	return projectRoot, false, statuses, nil
 }
 
+func evaluateStrictDaemonHealth(overseerRunning bool, statuses []overseer.DaemonStatus) error {
+	var reasons []string
+	if !overseerRunning {
+		reasons = append(reasons, "overseer is not running")
+	}
+	for _, st := range statuses {
+		if st.DesiredState == overseer.DesiredStateEnabled && !overseer.IsRunningActualState(st.ActualState) {
+			reasons = append(reasons, fmt.Sprintf("enabled daemon %q is %s", st.Name, st.ActualState))
+		}
+		if st.StaleBinary {
+			reasons = append(reasons, fmt.Sprintf("daemon %q is running on a stale binary", st.Name))
+		}
+	}
+	if len(reasons) > 0 {
+		return errfmt.Errorf("daemon strict health check failed: %s", strings.Join(reasons, "; "))
+	}
+	return nil
+}
+
 func newStatusCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonStatusCommandBuilder()
 	cmd.Flags().Bool("enabled-only", false, "Only show daemons whose desired state is enabled (hide disabled daemons)")
 	cmd.Flags().Bool("stale-only", false, "Only show daemons running on a stale binary (stalebinary=true)")
+	cmd.Flags().Bool("strict", false, "Fail with a non-zero exit code if the overseer is stopped, any enabled daemon is not running, or any daemon is running on a stale binary")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		projectRoot, overseerRunning, statuses, err := resolveDaemonStatuses(cmd, args)
 		if err != nil {
@@ -245,11 +266,19 @@ func newStatusCmd() *cobra.Command {
 		}
 		enabledOnly, _ := cmd.Flags().GetBool("enabled-only")
 		staleOnly, _ := cmd.Flags().GetBool("stale-only")
+		strictMode, _ := cmd.Flags().GetBool("strict")
 		opts := statusFilterOptions{
 			EnabledOnly: enabledOnly,
 			StaleOnly:   staleOnly,
 		}
-		return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, overseerRunning, statuses, overseer.CurrentBinaryFingerprint(), opts))
+		payload := buildStatusPayload(projectRoot, overseerRunning, statuses, overseer.CurrentBinaryFingerprint(), opts)
+		if fmtErr := cli.FormatOutput(cmd, payload); fmtErr != nil {
+			return fmtErr
+		}
+		if strictMode {
+			return evaluateStrictDaemonHealth(overseerRunning, statuses)
+		}
+		return nil
 	}
 	cli.AddCommonFlags(cmd)
 	return cmd

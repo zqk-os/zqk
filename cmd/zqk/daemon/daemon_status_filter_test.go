@@ -265,3 +265,95 @@ func TestDaemonStatusFilters_OfflineRegistry(t *testing.T) {
 		assert.Equal(t, overseer.DesiredStateEnabled, d.DesiredState)
 	}
 }
+
+func TestDaemonStatusStrict_HealthyPasses(t *testing.T) {
+	projectRoot := setupTestProject(t)
+	current := overseer.CurrentBinaryFingerprint()
+
+	setupMockIPCServerWithHandler(t, projectRoot, func(_ overseer.IPCRequest) overseer.IPCResponse {
+		return overseer.IPCResponse{
+			Success: true,
+			Daemons: []overseer.DaemonStatus{
+				{
+					Name:          "scheduler",
+					DesiredState:  overseer.DesiredStateEnabled,
+					ActualState:   overseer.ActualStateRunning,
+					Supervised:    true,
+					PID:           1234,
+					BinaryPath:    current.Path,
+					BinaryVersion: current.Version,
+					BinaryMtime:   current.Mtime,
+					BinarySHA256:  current.SHA256,
+				},
+				{
+					Name:         "mcp",
+					DesiredState: overseer.DesiredStateDisabled,
+					ActualState:  overseer.ActualStateStopped,
+				},
+			},
+		}
+	})
+
+	out, err := executeDaemonCmd(t, projectRoot, "status", "--strict", "--format", "json")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"overseer_running": true`)
+}
+
+func TestDaemonStatusStrict_FailsOnStoppedEnabledOrStaleBinary(t *testing.T) {
+	t.Run("fails when enabled daemon is stopped", func(t *testing.T) {
+		projectRoot := setupTestProject(t)
+		setupMockIPCServerWithHandler(t, projectRoot, func(_ overseer.IPCRequest) overseer.IPCResponse {
+			return overseer.IPCResponse{
+				Success: true,
+				Daemons: []overseer.DaemonStatus{
+					{
+						Name:         "scheduler",
+						DesiredState: overseer.DesiredStateEnabled,
+						ActualState:  overseer.ActualStateStopped,
+					},
+				},
+			}
+		})
+
+		out, err := executeDaemonCmd(t, projectRoot, "status", "--strict", "--format", "json")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `enabled daemon "scheduler" is stopped`)
+		assert.Contains(t, out, `"scheduler"`)
+	})
+
+	t.Run("fails when running daemon is on stale binary", func(t *testing.T) {
+		projectRoot := setupTestProject(t)
+		setupMockIPCServerWithHandler(t, projectRoot, func(_ overseer.IPCRequest) overseer.IPCResponse {
+			return overseer.IPCResponse{
+				Success: true,
+				Daemons: []overseer.DaemonStatus{
+					{
+						Name:          "ambient",
+						DesiredState:  overseer.DesiredStateEnabled,
+						ActualState:   overseer.ActualStateRunning,
+						Supervised:    true,
+						PID:           2345,
+						BinaryPath:    "/old/zqk",
+						BinaryVersion: "v0.0.1-stale",
+						BinarySHA256:  "0000000000000000000000000000000000000000000000000000000000000000",
+					},
+				},
+			}
+		})
+
+		_, err := executeDaemonCmd(t, projectRoot, "status", "--strict", "--enabled-only", "--format", "json")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `daemon "ambient" is running on a stale binary`)
+	})
+
+	t.Run("fails when overseer is offline", func(t *testing.T) {
+		projectRoot := setupTestProject(t)
+		_, err := executeDaemonCmd(t, projectRoot, "add", "offline-enabled", "--enabled", "--", "echo", "hi")
+		require.NoError(t, err)
+
+		_, err = executeDaemonCmd(t, projectRoot, "status", "--strict", "--format", "json")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "overseer is not running")
+		assert.Contains(t, err.Error(), `enabled daemon "offline-enabled" is stopped`)
+	})
+}
