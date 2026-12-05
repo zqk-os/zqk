@@ -27,6 +27,7 @@ import (
 func NewDaemonCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonCommandBuilder()
 	cmd.AddCommand(newStatusCmd())
+	cmd.AddCommand(newTopCmd())
 	cmd.AddCommand(newStartCmd())
 	cmd.AddCommand(newStopCmd())
 	cmd.AddCommand(newRestartCmd())
@@ -163,16 +164,20 @@ func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []ove
 	return payload
 }
 
+func resolveDaemonQueryContext(cmd *cobra.Command, args []string) (string, *overseer.IPCClient, overseer.BinaryFingerprint, string) {
+	projectRoot, client := getDaemonClient(cmd)
+	currentBin := overseer.CurrentBinaryFingerprint()
+	var target string
+	if len(args) > 0 {
+		target = args[0]
+	}
+	return projectRoot, client, currentBin, target
+}
+
 func newStatusCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonStatusCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		projectRoot, client := getDaemonClient(cmd)
-		currentBin := overseer.CurrentBinaryFingerprint()
-
-		var target string
-		if len(args) > 0 {
-			target = args[0]
-		}
+		projectRoot, client, currentBin, target := resolveDaemonQueryContext(cmd, args)
 
 		if client.IsRunning() {
 			resp, err := sendOverseerAction(cmd.Context(), client, "status", target)

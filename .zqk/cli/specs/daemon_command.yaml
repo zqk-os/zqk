@@ -10,6 +10,8 @@ description: |-
 
       Check daemon status matrix
       zqk daemon status
+      Show live daemon resource telemetry and test pressure
+      zqk daemon top
       Start a daemon
       zqk daemon start scheduler
       Stop a daemon

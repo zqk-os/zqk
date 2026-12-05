@@ -21,6 +21,8 @@ func NewDaemonCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("  Check daemon status matrix")
 	help.WithDescriptionLines("  zqk daemon status")
+	help.WithDescriptionLines("  Show live daemon resource telemetry and test pressure")
+	help.WithDescriptionLines("  zqk daemon top")
 	help.WithDescriptionLines("  Start a daemon")
 	help.WithDescriptionLines("  zqk daemon start scheduler")
 	help.WithDescriptionLines("  Stop a daemon")

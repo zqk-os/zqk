@@ -1,0 +1,25 @@
+$schema: ../schemas/command_spec.schema.json
+name: top [daemon]
+short: Show live resource telemetry (RSS, CPU, FDs, children) and test process pressure
+description: |-
+  Display live per-daemon resource telemetry (RSS memory, CPU%, open file descriptors,
+  child PIDs, and binary staleness) for the overseer and supervised daemons, alongside
+  a host-wide Go .test process pressure summary.
+args:
+  type: maximum
+  max: 1
+flags:
+  - name: warn-test-procs
+    type: int
+    default: 8
+    description: Active .test process count threshold for elevated pressure warnings
+help:
+  examples:
+    - comment: Show live resource telemetry for all daemons
+      command: '%s daemon top'
+    - comment: Show live resource telemetry as JSON
+      command: '%s daemon top -f json'
+    - comment: Show live resource telemetry with a custom test-process warning threshold
+      command: '%s daemon top --warn-test-procs 4'
+run_e: runDaemonTop
+common_flags: true

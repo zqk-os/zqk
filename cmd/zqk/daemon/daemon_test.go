@@ -15,7 +15,7 @@ func TestDaemonCommandStructure(t *testing.T) {
 	require.NotNil(t, cmd)
 	assert.Equal(t, "daemon", cmd.Use)
 
-	expected := []string{"status", "start", "stop", "restart", "enable", "disable", "add", "remove", "run", "service"}
+	expected := []string{"status", "top", "start", "stop", "restart", "enable", "disable", "add", "remove", "run", "service"}
 	for _, exp := range expected {
 		sub, _, err := cmd.Find([]string{exp})
 		require.NoError(t, err)
