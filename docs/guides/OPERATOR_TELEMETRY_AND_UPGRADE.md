@@ -130,3 +130,28 @@ zqk daemon top --max-rss-mb 512 --max-test-procs 10
 # Roll up LLM spend and daily burn-rate projections by priority plan
 zqk agent usage --since 7d --by-plan
 ```
+
+---
+
+## 7. Auto-Remediation, CI/SLA Gates & Release-Docs Parity (`v0.11.7`)
+
+`v0.11.7` extends the operator diagnostics suite with safe auto-remediation, CI/SLA threshold gates, polyglot symbol-index telemetry, and multi-surface release parity verification:
+
+```bash
+# Safe opt-in auto-remediation for stale locks, orphaned temps, and stale daemons
+zqk system doctor --fix
+
+# Run post-upgrade self-test verification automatically after sync + daemon recycle + mcp doctor
+zqk system upgrade --self-test
+
+# Enforce CI/SLA health gates on alignment score and warnings
+zqk system health-digest --since 24h --min-alignment-score 95
+zqk system health-digest --since 24h --strict
+
+# Inspect per-language polyglot symbol-index coverage and kind distribution
+zqk grep --stats
+zqk grep --stats --stats-lang go
+
+# Verify release notes, docs portal, and website version parity before cutting a release
+zqk ci release-preflight --version v0.11.7 --check-docs-parity --website-root ../zqkos-website
+```
