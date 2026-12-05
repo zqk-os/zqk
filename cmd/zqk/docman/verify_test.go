@@ -283,3 +283,75 @@ func TestDocmanVerify_ArchiveMissing_CLI(t *testing.T) {
 		t.Errorf("unexpected subsequent verify output: %s", afterOut)
 	}
 }
+
+func TestDocmanVerify_PathFilterAndStructuredFormats_CLI(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: false, SkipFileStorage: false})
+	tmpDir := proj.Root
+
+	docARel := "docs/architecture/path_a.md"
+	docBRel := "docs/architecture/path_b.md"
+	fullA := filepath.Join(tmpDir, docARel)
+	fullB := filepath.Join(tmpDir, docBRel)
+
+	if err := fileutil.MkdirAll(filepath.Dir(fullA), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullA, []byte("# Path A\nInitial content."), paths.FilePerm644); err != nil {
+		t.Fatalf("write A failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullB, []byte("# Path B\nInitial content."), paths.FilePerm644); err != nil {
+		t.Fatalf("write B failed: %v", err)
+	}
+
+	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
+
+	originalDir, err := fileutil.Getwd()
+	if err != nil {
+		t.Fatalf("getwd failed: %v", err)
+	}
+	defer fileutil.Chdir(originalDir)
+	if err := fileutil.Chdir(tmpDir); err != nil {
+		t.Fatalf("chdir failed: %v", err)
+	}
+
+	regCmd := NewRegisterCmd()
+	regCmd.SetArgs([]string{"--shipped-only"})
+	if err := regCmd.Execute(); err != nil {
+		t.Fatalf("register failed: %v", err)
+	}
+
+	// 1. --path with -f json verifies strictly the targeted document
+	jsonOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", "./" + docARel, "-f", "json"})
+	if err != nil {
+		t.Fatalf("verify --path -f json failed: %v, output: %s", err, jsonOut)
+	}
+	if !strings.Contains(jsonOut, `"total_checked": 1`) || !strings.Contains(jsonOut, `"passed": 1`) {
+		t.Errorf("expected structured JSON with total_checked=1, passed=1, got: %s", jsonOut)
+	}
+
+	// 2. Repeatable --path with -f yaml verifies both targeted documents
+	yamlOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", docARel, "--path", docBRel, "-f", "yaml"})
+	if err != nil {
+		t.Fatalf("verify --path -f yaml failed: %v, output: %s", err, yamlOut)
+	}
+	if !strings.Contains(yamlOut, "totalchecked: 2") && !strings.Contains(yamlOut, "total_checked: 2") {
+		t.Errorf("expected structured YAML with total_checked=2, got: %s", yamlOut)
+	}
+
+	// 3. Drift on doc B fails strict mode even in JSON output, while targeting doc A still passes
+	if err := fileutil.WriteFile(fullB, []byte("# Path B\nMutated content!"), paths.FilePerm644); err != nil {
+		t.Fatalf("mutate B failed: %v", err)
+	}
+	passAOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", docARel, "--strict=true", "-f", "json"})
+	if err != nil {
+		t.Fatalf("expected --path docA to pass despite drift on docB, got: %v, output: %s", err, passAOut)
+	}
+	failBOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--path", docBRel, "--strict=true", "-f", "json"})
+	if err == nil {
+		t.Fatalf("expected --path docB --strict=true to fail on drift, output: %s", failBOut)
+	}
+	if !strings.Contains(failBOut, `"drifted": 1`) {
+		t.Errorf("expected JSON violation payload with drifted=1, got: %s", failBOut)
+	}
+}
