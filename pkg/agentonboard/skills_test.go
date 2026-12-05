@@ -101,6 +101,7 @@ func TestSyncSkills_ProjectsAndPrunes(t *testing.T) {
 	}
 
 	// Third pass: Idempotency check — second real execution should skip already linked skills
+	// across both .agents/skills (primary) and .agent/skills (backward compatibility).
 	idemRes, err := SyncSkills(root, detected, false, false, false, false)
 	if err != nil {
 		t.Fatalf("SyncSkills idempotent execution failed: %v", err)
@@ -111,8 +112,8 @@ func TestSyncSkills_ProjectsAndPrunes(t *testing.T) {
 	if len(idemRes.Linked) != 0 {
 		t.Errorf("expected 0 newly linked, got %v", idemRes.Linked)
 	}
-	if len(idemRes.Skipped) != 2 {
-		t.Errorf("expected 2 skipped, got %v", idemRes.Skipped)
+	if len(idemRes.Skipped) != 4 {
+		t.Errorf("expected 4 skipped (2 in .agents/skills + 2 in .agent/skills), got %v", idemRes.Skipped)
 	}
 }
 

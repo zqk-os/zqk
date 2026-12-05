@@ -421,21 +421,41 @@ func loadKernelAgentSkills(
 // DefaultSkillDestinations returns the relative workspace destination paths for skill projection.
 // Destinations are active if their parent marker exists on disk, or if allVendors is true.
 // In headless mode (unless allVendors is set), no IDE skill destinations are activated.
+//
+// Antigravity reads <workspace>/.agents/skills/<slug>/SKILL.md (with .agent/skills retained
+// for backward compatibility). Cursor natively reads .claude/skills/ in addition to
+// .cursor/skills/, so .cursor/skills is skipped whenever .claude/skills is projected in the
+// same workspace to prevent duplicate skill entries in Cursor.
 func DefaultSkillDestinations(projectRoot string, detected []DetectedVendor, allVendors, headless bool) []string {
 	if headless && !allVendors {
 		return nil
 	}
 	var dests []string
-	check := func(parentDir, dest string, vID VendorID) {
-		if allVendors || pathExists(filepath.Join(projectRoot, filepath.FromSlash(parentDir))) || hasVendor(detected, vID) {
-			dests = append(dests, filepath.ToSlash(dest))
-		}
-	}
 
-	check(".cursor", ".cursor/skills", VendorIDE)
-	check(".agent", ".agent/skills", VendorAgent)
-	check(".ide", ".ide/skills", VendorIDE)
-	check(".claude", ".claude/skills", VendorClaudeCode)
+	claudeActive := allVendors ||
+		pathExists(filepath.Join(projectRoot, ".claude")) ||
+		hasVendor(detected, VendorClaudeCode)
+	agentActive := allVendors ||
+		pathExists(filepath.Join(projectRoot, ".agent")) ||
+		hasVendor(detected, VendorAgent)
+	agentsSkillsActive := agentActive ||
+		pathExists(filepath.Join(projectRoot, ".agents", "skills")) ||
+		(hasVendor(detected, VendorAgentsMD) && !claudeActive)
+	cursorActive := !claudeActive && (pathExists(filepath.Join(projectRoot, ".cursor")) ||
+		hasVendor(detected, VendorIDE))
+
+	if agentsSkillsActive {
+		dests = append(dests, ".agents/skills")
+	}
+	if agentActive {
+		dests = append(dests, ".agent/skills")
+	}
+	if cursorActive {
+		dests = append(dests, ".cursor/skills")
+	}
+	if claudeActive {
+		dests = append(dests, ".claude/skills")
+	}
 
 	return dests
 }
@@ -450,8 +470,8 @@ func hasVendor(detected []DetectedVendor, id VendorID) bool {
 }
 
 // SyncSkills synchronizes kernel skills from .zqk/skills into workspace skill roots
-// (e.g. .agent/skills, .cursor/skills) as relative symlinks, and actively prunes
-// any unmanaged snowflake files or directories that have no backing in the kernel.
+// (e.g. .agents/skills, .agent/skills, .claude/skills, .cursor/skills) as relative symlinks,
+// and actively prunes any unmanaged snowflake files or directories that have no backing in the kernel.
 func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headless, dryRun, force bool) (*SkillSyncResult, error) {
 	res := &SkillSyncResult{}
 	kernelSkillsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)

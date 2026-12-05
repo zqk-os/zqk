@@ -69,12 +69,14 @@ func TestRun_MaterializesAllKernelSkillsAndSymlinksAllVendors(t *testing.T) {
 		}
 	}
 
-	// 2. Verify all 4 vendor skill directories symlink all 9 skills into .zqk/skills/<slug>.
+	// 2. Verify active vendor skill directories symlink all 9 skills into .zqk/skills/<slug>:
+	// - .agents/skills (Antigravity primary workspace location)
+	// - .agent/skills (Antigravity backward-compatible location)
+	// - .claude/skills (Claude Code + Cursor shared location)
 	vendorSkillRoots := []string{
-		".claude/skills",
+		".agents/skills",
 		".agent/skills",
-		".cursor/skills",
-		".ide/skills",
+		".claude/skills",
 	}
 	for _, vendorRoot := range vendorSkillRoots {
 		for _, slug := range expectedDefaultKernelSkillSlugs {
@@ -96,6 +98,90 @@ func TestRun_MaterializesAllKernelSkillsAndSymlinksAllVendors(t *testing.T) {
 			}
 		}
 	}
+
+	// 3. Verify .cursor/skills is NOT projected alongside .claude/skills (Cursor natively reads
+	// .claude/skills/, so projecting both would list every skill twice) and dead .ide/skills is not created.
+	for _, skippedRoot := range []string{".cursor/skills", ".ide/skills"} {
+		if pathExists(filepath.Join(root, filepath.FromSlash(skippedRoot))) {
+			t.Errorf("expected %s not to be projected when --all-vendors projects .claude/skills", skippedRoot)
+		}
+	}
+}
+
+func TestRun_CursorStandaloneProjectsCursorSkillsButDeduplicatesWithClaude(t *testing.T) {
+	t.Parallel()
+
+	t.Run("standalone_cursor_projects_cursor_skills", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		if err := fileutil.EnsureDir(filepath.Join(root, ".cursor")); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := Run(Options{
+			ProjectRoot:  root,
+			SessionOK:    true,
+			SkipSeat:     true,
+			VendorFilter: NormalizeVendorFilter("ide"),
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Status != ResultSuccess {
+			t.Fatalf("expected status=%s, got %s", ResultSuccess, res.Status)
+		}
+
+		for _, slug := range expectedDefaultKernelSkillSlugs {
+			linkPath := filepath.Join(root, ".cursor", "skills", slug)
+			fi, lerr := os.Lstat(linkPath)
+			if lerr != nil {
+				t.Fatalf("expected standalone Cursor symlink at .cursor/skills/%s: %v", slug, lerr)
+			}
+			if fi.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("expected .cursor/skills/%s to be a symlink", slug)
+			}
+		}
+		if pathExists(filepath.Join(root, ".claude", "skills")) {
+			t.Errorf("did not expect .claude/skills for standalone Cursor onboarding")
+		}
+		if pathExists(filepath.Join(root, ".ide", "skills")) {
+			t.Errorf("did not expect dead .ide/skills to be projected")
+		}
+	})
+
+	t.Run("cursor_with_existing_claude_skills_skips_cursor_skills", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		if err := fileutil.EnsureDir(filepath.Join(root, ".cursor")); err != nil {
+			t.Fatal(err)
+		}
+		if err := fileutil.EnsureDir(filepath.Join(root, ".claude", "skills")); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := Run(Options{
+			ProjectRoot:  root,
+			SessionOK:    true,
+			SkipSeat:     true,
+			VendorFilter: NormalizeVendorFilter("ide"),
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Status != ResultSuccess {
+			t.Fatalf("expected status=%s, got %s", ResultSuccess, res.Status)
+		}
+
+		if pathExists(filepath.Join(root, ".cursor", "skills")) {
+			t.Errorf("expected .cursor/skills to be skipped when .claude/skills already exists")
+		}
+		for _, slug := range expectedDefaultKernelSkillSlugs {
+			linkPath := filepath.Join(root, ".claude", "skills", slug)
+			if fi, lerr := os.Lstat(linkPath); lerr != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("expected .claude/skills/%s symlink, err=%v", slug, lerr)
+			}
+		}
+	})
 }
 
 func TestRun_PreservesExistingUserModifiedAndCustomSkills(t *testing.T) {
