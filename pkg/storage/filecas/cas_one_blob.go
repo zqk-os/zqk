@@ -100,6 +100,11 @@ func ensureExactlyOneLiveCASBlob(objectID, keeperHash, kindDir string) error {
 	// Fail-closed guard (#1534): NEVER delete sibling blobs unless keeperHash.yaml is
 	// verified present on disk. Otherwise two racing writers could delete each other's
 	// blobs and leave 0 live files.
+	// Fall back to direct filename lookup in kindDir/buckets when a deduplicated or raw
+	// payload's embedded YAML id differs from objectID.
+	if keeperPath == emptyValue {
+		keeperPath = findCASBlobByFilename(keeperBase, kindDir)
+	}
 	if keeperPath == emptyValue {
 		return errfmt.Errorf("CAS identity commit refused: keeper blob %s for %s missing on disk (%d sibling(s) preserved)", keeperBase, objectID, len(extras))
 	}
@@ -128,12 +133,39 @@ func ensureExactlyOneLiveCASBlob(objectID, keeperHash, kindDir string) error {
 		}
 	}
 	if !keeperPresent {
+		keeperPresent = findCASBlobByFilename(keeperBase, kindDir) != emptyValue
+	}
+	if !keeperPresent {
 		return errfmt.Errorf("CAS update left 0 live blobs for %s (keeper %s vanished after cleanup)", objectID, keeperHash)
 	}
 	if len(remainingExtras) > 0 {
 		return errfmt.Errorf("CAS update left %d extra blob(s) for %s (keeper %s): %s", len(remainingExtras), objectID, keeperHash, strings.Join(remainingExtras, ", "))
 	}
 	return nil
+}
+
+func findCASBlobByFilename(keeperBase, kindDir string) string {
+	if keeperBase == emptyValue || kindDir == emptyValue {
+		return emptyValue
+	}
+	direct := filepath.Join(kindDir, keeperBase)
+	if info, err := fileutil.Stat(direct); err == nil && !info.IsDir() {
+		return direct
+	}
+	entries, err := fileutil.ReadDir(kindDir)
+	if err != nil {
+		return emptyValue
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		candidate := filepath.Join(kindDir, e.Name(), keeperBase)
+		if info, statErr := fileutil.Stat(candidate); statErr == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return emptyValue
 }
 
 func listLiveCASBlobsForObjectID(objectID, kindDir string) []string {
