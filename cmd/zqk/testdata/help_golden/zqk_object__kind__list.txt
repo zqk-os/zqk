@@ -30,6 +30,8 @@ If no kind is specified, shows available object kinds.
   zqk list team --federated
   List with sorting
   zqk list backlog_item --sort-by title --sort-asc
+  List with descending sort
+  zqk list backlog_item --sort-by title --sort-desc
   List id and updated_at only (projection)
   zqk list backlog_item --fields id,updated_at --sort-by updated_at
   List with pagination
@@ -67,6 +69,7 @@ Flags:
       --offset int                    Pagination offset
       --sort-asc[=true|false]         Sort ascending (default: true) (default true)
       --sort-by string                Field to sort by
+      --sort-desc[=true|false]        Sort descending (shorthand for --sort-asc=false)
       --status stringArray            Filter by status (single value, comma-separated, or repeatable, e.g. --status originated,in_progress)
 
 Global Flags:

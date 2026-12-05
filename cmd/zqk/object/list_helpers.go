@@ -40,6 +40,11 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 		}
 	}
 
+	// Object-specific: Apply --sort-desc shorthand (mutually exclusive with explicit --sort-asc=true)
+	if err := applySortDescFlag(cmd, flags); err != nil {
+		return nil, NamespaceQueryScope{}, err
+	}
+
 	// Object-specific: Apply --status CSV/repeatable shorthand filter before quiet profile defaults
 	if err := applyStatusFilterFlag(cmd, flags.Filters); err != nil {
 		return nil, NamespaceQueryScope{}, err
@@ -98,6 +103,27 @@ func applyStatusFilterFlag(cmd *cobra.Command, filters map[string]any) error {
 	default:
 		filters[objects.FieldKeyStatus] = map[string]any{string(storage.OpIn): statuses}
 	}
+	return nil
+}
+
+// applySortDescFlag translates --sort-desc into flags.SortAsc = false.
+// If the caller explicitly passes both --sort-desc and --sort-asc=true, it fails
+// closed with an actionable mutually exclusive sort direction error.
+func applySortDescFlag(cmd *cobra.Command, flags *ListFlags) error {
+	if cmd == nil || flags == nil || cmd.Flags().Lookup(bldr_cli_cmd_v1.FlagObjectListSortDesc) == nil {
+		return nil
+	}
+	sortDesc, err := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagObjectListSortDesc)
+	if err != nil {
+		return err
+	}
+	if !sortDesc {
+		return nil
+	}
+	if cmd.Flags().Changed("sort-asc") && flags.SortAsc {
+		return errfmt.Errorf("cannot combine --sort-desc with --sort-asc=true: specify only one sort direction")
+	}
+	flags.SortAsc = false
 	return nil
 }
 

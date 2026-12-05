@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -54,6 +55,16 @@ func TestNewListCmd_Structure(t *testing.T) {
 	}
 	if sf.Value.Type() != "stringArray" {
 		t.Errorf("expected --status flag type 'stringArray', got %q", sf.Value.Type())
+	}
+	sdf := cmd.Flags().Lookup("sort-desc")
+	if sdf == nil {
+		t.Fatal("expected --sort-desc flag to be registered on list command")
+	}
+	if sdf.Value.Type() != "bool" {
+		t.Errorf("expected --sort-desc flag type 'bool', got %q", sdf.Value.Type())
+	}
+	if sdf.DefValue != "false" {
+		t.Errorf("expected --sort-desc default value 'false', got %q", sdf.DefValue)
 	}
 }
 
@@ -455,6 +466,120 @@ func TestInProcess_List_StatusFlag(t *testing.T) {
 		}
 		if !strings.Contains(outCount, "0") {
 			t.Errorf("expected count 0 for unknown status, got:\n%s", outCount)
+		}
+	})
+}
+
+func executeKindScopedObjectCommand(t *testing.T, projectRoot string, provider storage.ObjectStorageProvider, kinds []string, args ...string) (string, error) {
+	t.Helper()
+	rootCmd := NewObjectCmd()
+	if rootCmd.PersistentFlags().Lookup("format") == nil {
+		rootCmd.PersistentFlags().String("format", "table", "Output format")
+	}
+	RegisterKindCommandsForKinds(rootCmd, kinds)
+	rootCmd.SetArgs(args)
+
+	var buf strings.Builder
+	testCtx := setTestCLIContext(t, rootCmd, projectRoot, provider)
+	testCtx = pkgctx.WithCommandOutputWriter(testCtx, &buf)
+	rootCmd.SetOut(&buf)
+	rootCmd.SetErr(&buf)
+	rootCmd.SetContext(testCtx)
+
+	var propagate func(c *cobra.Command)
+	propagate = func(c *cobra.Command) {
+		c.SetContext(testCtx)
+		c.SetOut(&buf)
+		c.SetErr(&buf)
+		for _, child := range c.Commands() {
+			propagate(child)
+		}
+	}
+	propagate(rootCmd)
+
+	err := rootCmd.ExecuteContext(testCtx)
+	return buf.String(), err
+}
+
+func TestInProcess_List_SortDescFlag(t *testing.T) {
+	tempDir, provider, secCtx, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	ctx := stdctx.Background()
+	bAlpha := plannedBLI("BLI-SD-101", "Alpha Title", nil)
+	bBeta := plannedBLI("BLI-SD-102", "Beta Title", nil)
+	bGamma := plannedBLI("BLI-SD-103", "Gamma Title", nil)
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bAlpha, objectStatusPlanned)
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bBeta, objectStatusPlanned)
+	storage.CreateCASVisible(t, provider, ctx, secCtx, bGamma, objectStatusPlanned)
+
+	assertDescOrder := func(t *testing.T, out string) {
+		t.Helper()
+		idxGamma := strings.Index(out, "Gamma Title")
+		idxBeta := strings.Index(out, "Beta Title")
+		idxAlpha := strings.Index(out, "Alpha Title")
+		if idxGamma < 0 || idxBeta < 0 || idxAlpha < 0 {
+			t.Fatalf("expected all three titles in output, got:\n%s", out)
+		}
+		if !(idxGamma < idxBeta && idxBeta < idxAlpha) {
+			t.Errorf("expected descending order (Gamma < Beta < Alpha), got indices gamma=%d beta=%d alpha=%d\noutput:\n%s",
+				idxGamma, idxBeta, idxAlpha, out)
+		}
+	}
+
+	assertAscOrder := func(t *testing.T, out string) {
+		t.Helper()
+		idxAlpha := strings.Index(out, "Alpha Title")
+		idxBeta := strings.Index(out, "Beta Title")
+		idxGamma := strings.Index(out, "Gamma Title")
+		if idxAlpha < 0 || idxBeta < 0 || idxGamma < 0 {
+			t.Fatalf("expected all three titles in output, got:\n%s", out)
+		}
+		if !(idxAlpha < idxBeta && idxBeta < idxGamma) {
+			t.Errorf("expected ascending order (Alpha < Beta < Gamma), got indices alpha=%d beta=%d gamma=%d\noutput:\n%s",
+				idxAlpha, idxBeta, idxGamma, out)
+		}
+	}
+
+	t.Run("object_list_sort_desc", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--sort-by", "title", "--sort-desc")
+		if err != nil {
+			t.Fatalf("object list --sort-desc failed: %v", err)
+		}
+		assertDescOrder(t, out)
+	})
+
+	t.Run("kind_scoped_list_sort_desc", func(t *testing.T) {
+		out, err := executeKindScopedObjectCommand(t, tempDir, provider, []string{"backlog_item"}, "backlog_item", "list", "--sort-by", "title", "--sort-desc")
+		if err != nil {
+			t.Fatalf("kind-scoped object backlog_item list --sort-desc failed: %v", err)
+		}
+		assertDescOrder(t, out)
+	})
+
+	t.Run("sort_desc_with_sort_asc_false_allowed", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--sort-by", "title", "--sort-desc", "--sort-asc=false")
+		if err != nil {
+			t.Fatalf("expected --sort-desc --sort-asc=false to succeed, got: %v", err)
+		}
+		assertDescOrder(t, out)
+	})
+
+	t.Run("sort_desc_false_with_sort_asc_true_allowed", func(t *testing.T) {
+		out, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--sort-by", "title", "--sort-desc=false", "--sort-asc=true")
+		if err != nil {
+			t.Fatalf("expected --sort-desc=false --sort-asc=true to succeed, got: %v", err)
+		}
+		assertAscOrder(t, out)
+	})
+
+	t.Run("negative_boundary_mutually_exclusive_sort_desc_and_sort_asc_true", func(t *testing.T) {
+		_, err := executeObjectCommand(t, tempDir, provider, "list", "backlog_item", "--sort-by", "title", "--sort-desc", "--sort-asc=true")
+		if err == nil {
+			t.Fatal("expected validation error when combining --sort-desc with --sort-asc=true, got nil")
+		}
+		if !strings.Contains(err.Error(), "sort-desc") || !strings.Contains(err.Error(), "sort-asc") {
+			t.Errorf("expected actionable error mentioning --sort-desc and --sort-asc, got: %v", err)
 		}
 	})
 }
