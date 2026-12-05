@@ -15,14 +15,17 @@ import (
 
 // VerificationResult summarizes the results of doc_entry cryptographic verification
 type VerificationResult struct {
-	TotalChecked    int                             `json:"total_checked"`
-	Passed          int                             `json:"passed"`
-	Drifted         int                             `json:"drifted"`
-	Unsealed        int                             `json:"unsealed"`
-	Missing         int                             `json:"missing"`
-	AutoSealed      int                             `json:"auto_sealed"`
-	SkippedArchived int                             `json:"skipped_archived,omitempty"`
-	Violations      []storage.DocIntegrityViolation `json:"violations,omitempty"`
+	TotalChecked       int                             `json:"total_checked"`
+	Passed             int                             `json:"passed"`
+	Drifted            int                             `json:"drifted"`
+	Unsealed           int                             `json:"unsealed"`
+	Missing            int                             `json:"missing"`
+	AutoSealed         int                             `json:"auto_sealed"`
+	SkippedArchived    int                             `json:"skipped_archived,omitempty"`
+	ArchivedMissing    int                             `json:"archived_missing,omitempty"`
+	ArchivedMissingIDs []string                        `json:"archived_missing_ids,omitempty"`
+	DryRunArchiveIDs   []string                        `json:"dry_run_archive_ids,omitempty"`
+	Violations         []storage.DocIntegrityViolation `json:"violations,omitempty"`
 }
 
 // VerifyOptions configures the verification parameters
@@ -33,6 +36,8 @@ type VerifyOptions struct {
 	AutoSeal        bool
 	Strict          bool
 	IncludeArchived bool
+	ArchiveMissing  bool
+	DryRun          bool
 }
 
 // Verifier executes cryptographic verification and drift detection for doc_entries
@@ -108,7 +113,8 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		}
 
 		status, _ := docObj[objects.FieldKeyStatus].(string)
-		if !opts.IncludeArchived && strings.EqualFold(strings.TrimSpace(status), objects.ObjectStatusArchived) {
+		isAlreadyArchived := strings.EqualFold(strings.TrimSpace(status), objects.ObjectStatusArchived)
+		if !opts.IncludeArchived && isAlreadyArchived {
 			result.SkippedArchived++
 			continue
 		}
@@ -124,10 +130,14 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		hasDrift := false
 		hasUnsealed := false
 		hasMissing := false
+		hasTargetMissing := false
 
 		for _, viol := range violations {
 			switch viol.Code {
-			case storage.DocIntegrityCodeTargetMissing, storage.DocIntegrityCodeTargetUnreadable:
+			case storage.DocIntegrityCodeTargetMissing:
+				hasMissing = true
+				hasTargetMissing = true
+			case storage.DocIntegrityCodeTargetUnreadable:
 				hasMissing = true
 			case storage.DocIntegrityCodeUnsealedPublished:
 				hasUnsealed = true
@@ -144,8 +154,35 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 			result.Unsealed++
 		}
 
+		// Opt-in remediation: archive doc_entry objects whose target file does not exist on disk
+		if opts.ArchiveMissing && hasTargetMissing && !isAlreadyArchived {
+			if opts.DryRun {
+				result.DryRunArchiveIDs = append(result.DryRunArchiveIDs, id)
+				logging.Fluent(logger).Info("Dry-run: would archive doc_entry with missing target file").
+					ObjectID(id).
+					String("path", rawPath).
+					Log()
+			} else {
+				updates := map[string]any{
+					objects.FieldKeyStatus: objects.ObjectStatusArchived,
+				}
+				if updateErr := v.storageProvider.Update(ctx, secCtx, id, updates); updateErr == nil {
+					result.ArchivedMissing++
+					result.ArchivedMissingIDs = append(result.ArchivedMissingIDs, id)
+					logging.Fluent(logger).Info("Archived doc_entry with missing target file").
+						ObjectID(id).
+						String("path", rawPath).
+						Log()
+					// Clear violations since the missing-target entry has been archived
+					violations = nil
+				} else {
+					logging.Fluent(logger).Warn("Archive-missing update failed").ObjectID(id).WithError(updateErr).Log()
+				}
+			}
+		}
+
 		// Check if auto-sealing is enabled and target is readable
-		if opts.AutoSeal && !hasMissing {
+		if opts.AutoSeal && !hasMissing && !opts.DryRun {
 			resolvedPath, err := paths.ResolveDocEntryPath(v.projectRoot, rawPath)
 			if err != nil || resolvedPath == "" {
 				resolvedPath = filepath.Join(v.projectRoot, normRel)

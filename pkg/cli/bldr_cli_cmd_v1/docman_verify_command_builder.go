@@ -18,6 +18,8 @@ func NewDocmanVerifyCommandBuilder() *cobra.Command {
 	help.AddExample("Verify specific doc_entry IDs", "%s docman verify --ids DOC-001,DOC-002")
 	help.AddExample("Verify and auto-seal drifted or unsealed documents", "%s docman verify --shipped-only --auto-seal")
 	help.AddExample("Verify all documentation including archived entries (historical audit)", "%s docman verify --include-archived")
+	help.AddExample("Preview missing-target doc_entries that would be archived", "%s docman verify --archive-missing --dry-run")
+	help.AddExample("Archive doc_entries whose target files no longer exist on disk", "%s docman verify --archive-missing")
 	builder.WithHelpBuilder(help)
 	builder.AddStringArrayFlag("ids", "", "Specific doc_entry IDs to verify")
 	builder.AddStringArrayFlag("subtrees", "", "Specific subtrees to verify (defaults to all doc_entries)")
@@ -25,6 +27,8 @@ func NewDocmanVerifyCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("auto-seal", "", false, "Compute and update cryptographic content_hash and content_size in storage")
 	builder.AddBoolFlag("strict", "", true, "Fail closed (exit with non-zero code) if any verification violations occur")
 	builder.AddBoolFlag("include-archived", "", false, "Include archived doc_entry objects in verification (skipped by default)")
+	builder.AddBoolFlag("archive-missing", "", false, "Transition doc_entry objects whose target files do not exist on disk to archived status")
+	builder.AddBoolFlag("dry-run", "", false, "Preview remediation actions (such as --archive-missing) without mutating storage")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd

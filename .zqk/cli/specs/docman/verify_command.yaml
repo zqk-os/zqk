@@ -28,6 +28,14 @@ flags:
     type: "bool"
     default: false
     description: "Include archived doc_entry objects in verification (skipped by default)"
+  - name: "archive-missing"
+    type: "bool"
+    default: false
+    description: "Transition doc_entry objects whose target files do not exist on disk to archived status"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Preview remediation actions (such as --archive-missing) without mutating storage"
 
 help:
   examples:
@@ -39,6 +47,10 @@ help:
       command: "%s docman verify --shipped-only --auto-seal"
     - comment: "Verify all documentation including archived entries (historical audit)"
       command: "%s docman verify --include-archived"
+    - comment: "Preview missing-target doc_entries that would be archived"
+      command: "%s docman verify --archive-missing --dry-run"
+    - comment: "Archive doc_entries whose target files no longer exist on disk"
+      command: "%s docman verify --archive-missing"
 
 run_e: "runVerify"
 common_flags: true

@@ -194,3 +194,92 @@ func TestDocmanVerify_ArchivedFilter_CLI(t *testing.T) {
 		t.Errorf("expected Missing target: 1 for missing active doc, got: %s", activeMissingOut)
 	}
 }
+
+func TestDocmanVerify_ArchiveMissing_CLI(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: false, SkipFileStorage: false})
+	tmpDir := proj.Root
+
+	keepRel := "docs/architecture/keep_verify_doc.md"
+	dropRel := "docs/architecture/drop_verify_doc.md"
+	fullKeep := filepath.Join(tmpDir, keepRel)
+	fullDrop := filepath.Join(tmpDir, dropRel)
+
+	if err := fileutil.MkdirAll(filepath.Dir(fullKeep), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullKeep, []byte("# Keep Verify Doc\nKept content."), paths.FilePerm644); err != nil {
+		t.Fatalf("write keep doc failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullDrop, []byte("# Drop Verify Doc\nRemoved content."), paths.FilePerm644); err != nil {
+		t.Fatalf("write drop doc failed: %v", err)
+	}
+
+	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
+
+	originalDir, err := fileutil.Getwd()
+	if err != nil {
+		t.Fatalf("getwd failed: %v", err)
+	}
+	defer fileutil.Chdir(originalDir)
+	if err := fileutil.Chdir(tmpDir); err != nil {
+		t.Fatalf("chdir failed: %v", err)
+	}
+
+	// Register both docs via CLI
+	regCmd := NewRegisterCmd()
+	regCmd.SetArgs([]string{"--shipped-only"})
+	if err := regCmd.Execute(); err != nil {
+		t.Fatalf("register failed: %v", err)
+	}
+
+	// Delete the drop doc from disk to simulate a removed documentation file
+	if err := fileutil.Remove(fullDrop); err != nil {
+		t.Fatalf("failed to remove drop doc: %v", err)
+	}
+
+	// 1. Default read-only mode fails closed and does NOT archive the entry
+	defaultOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=true"})
+	if err == nil {
+		t.Fatalf("expected default verify to fail on missing target, output: %s", defaultOut)
+	}
+	if !strings.Contains(defaultOut, "Missing target: 1") {
+		t.Errorf("expected Missing target: 1 in default output, got: %s", defaultOut)
+	}
+
+	// 2. --dry-run without --archive-missing behaves safely without mutating
+	dryOnlyOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=false", "--dry-run"})
+	if err != nil {
+		t.Fatalf("expected --strict=false --dry-run to exit nil, got: %v, output: %s", err, dryOnlyOut)
+	}
+	if strings.Contains(dryOnlyOut, "Would archive") || strings.Contains(dryOnlyOut, "Archived (missing)") {
+		t.Errorf("unexpected archive output when --archive-missing is false: %s", dryOnlyOut)
+	}
+
+	// 3. --archive-missing --dry-run reports candidate ID without mutating storage
+	dryArchiveOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=false", "--archive-missing", "--dry-run"})
+	if err != nil {
+		t.Fatalf("expected --archive-missing --dry-run --strict=false to succeed, got: %v, output: %s", err, dryArchiveOut)
+	}
+	if !strings.Contains(dryArchiveOut, "Would archive (missing, dry-run): 1") || !strings.Contains(dryArchiveOut, "Dry-run archive candidates") {
+		t.Errorf("expected dry-run archive summary in output, got: %s", dryArchiveOut)
+	}
+
+	// 4. --archive-missing transitions missing-target doc_entry to archived and succeeds in strict mode
+	archiveOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=true", "--archive-missing"})
+	if err != nil {
+		t.Fatalf("expected --archive-missing to remediate missing target and pass strict mode, got: %v, output: %s", err, archiveOut)
+	}
+	if !strings.Contains(archiveOut, "Archived (missing): 1") || !strings.Contains(archiveOut, "Archived missing doc_entry object(s):") {
+		t.Errorf("expected archived summary in output, got: %s", archiveOut)
+	}
+
+	// 5. Subsequent default verify skips the newly archived entry and passes with 0 violations
+	afterOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=true"})
+	if err != nil {
+		t.Fatalf("expected subsequent default verify to pass after archiving missing entry, got: %v, output: %s", err, afterOut)
+	}
+	if !strings.Contains(afterOut, "Missing target: 0") || !strings.Contains(afterOut, "Skipped (archived): 1") {
+		t.Errorf("unexpected subsequent verify output: %s", afterOut)
+	}
+}
