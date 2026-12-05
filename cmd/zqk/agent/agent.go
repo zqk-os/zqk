@@ -81,6 +81,7 @@ Enables task routing, context delegation to specialized sub-agents, and shared s
 	cmd.AddCommand(NewAgentHookCmd())
 	cmd.AddCommand(NewCAPCmd())
 	cmd.AddCommand(NewRosterCmd())
+	cmd.AddCommand(NewUsageCmd())
 
 	return cmd
 }

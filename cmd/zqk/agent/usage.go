@@ -1,0 +1,172 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/swarm"
+)
+
+const (
+	usageFlagSince    = "since"
+	usageFlagTaskID   = "task-id"
+	usageFlagProvider = "provider"
+	usageFlagModel    = "model"
+	usageFlagStatus   = "status"
+	usageFlagLimit    = "limit"
+
+	usageMaxErrorPreviewLen = 48
+)
+
+// NewUsageCmd creates the `agent usage` subcommand for querying LLM token, cost, and error analytics.
+func NewUsageCmd() *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewAgentUsageCommandBuilder()
+	cmd.RunE = runAgentUsage
+	return cmd
+}
+
+func runAgentUsage(cmd *cobra.Command, _ []string) error {
+	projectRoot, err := cli.ResolveCommandProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(projectRoot) == "" {
+		return errfmt.Errorf("project root is required")
+	}
+
+	var flags clipkg.FlagBag
+	sinceRaw := flags.String(cmd, usageFlagSince)
+	taskID := flags.String(cmd, usageFlagTaskID)
+	provider := flags.String(cmd, usageFlagProvider)
+	model := flags.String(cmd, usageFlagModel)
+	status := flags.String(cmd, usageFlagStatus)
+	limit := flags.Int(cmd, usageFlagLimit)
+	if err := flags.Err(); err != nil {
+		return err
+	}
+
+	if limit < 0 {
+		return errfmt.Errorf("--%s must be >= 0, got %d", usageFlagLimit, limit)
+	}
+
+	sinceDur, err := swarm.ParseUsageDuration(sinceRaw)
+	if err != nil {
+		return errfmt.Newf("invalid --%s value", usageFlagSince).Wrap(err)
+	}
+
+	filter := swarm.UsageFilter{
+		Since:    sinceDur,
+		TaskID:   strings.TrimSpace(taskID),
+		Provider: strings.TrimSpace(provider),
+		Model:    strings.TrimSpace(model),
+		Status:   strings.TrimSpace(status),
+	}
+
+	queryRes, err := swarm.QueryUsageLedger(projectRoot, filter)
+	if err != nil {
+		return err
+	}
+
+	summary := swarm.SummarizeUsageWithLimit(queryRes.Records, limit)
+	summary.MalformedLines = queryRes.MalformedLines
+
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, summary)
+	}
+
+	rendered := renderUsageSummaryTable(summary)
+	return cli.WriteOutput(cmd, []byte(rendered))
+}
+
+func renderUsageSummaryTable(summary swarm.UsageSummary) string {
+	var b strings.Builder
+	b.WriteString("LLM Usage Analytics\n")
+	b.WriteString("===================\n\n")
+	fmt.Fprintf(&b, "Runs:           %d total (%d success, %d errors)\n", summary.TotalRuns, summary.SuccessRuns, summary.ErrorRuns)
+	fmt.Fprintf(&b, "Tokens:         %d total (%d prompt, %d completion)\n", summary.TotalTokens, summary.PromptTokens, summary.CompletionTokens)
+	fmt.Fprintf(&b, "Total Cost USD: $%.6f\n", summary.TotalCostUSD)
+	if summary.MalformedLines > 0 {
+		fmt.Fprintf(&b, "Skipped Lines:  %d malformed JSONL line(s)\n", summary.MalformedLines)
+	}
+
+	if summary.TotalRuns == 0 {
+		fmt.Fprintf(&b, "\nNo LLM usage records found. Run `%s` to generate usage telemetry.\n", paths.CLIUsage("agent", "execute"))
+		return b.String()
+	}
+
+	if len(summary.ByProviderModel) > 0 {
+		b.WriteString("\nBy Provider / Model:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "PROVIDER\tMODEL\tRUNS\tOK\tERR\tPROMPT\tCOMPLETION\tTOTAL_TOKENS\tCOST_USD")
+		for _, pm := range summary.ByProviderModel {
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t$%.6f\n",
+				usageCellOrDash(pm.Provider),
+				usageCellOrDash(pm.Model),
+				pm.TotalRuns,
+				pm.SuccessRuns,
+				pm.ErrorRuns,
+				pm.PromptTokens,
+				pm.CompletionTokens,
+				pm.TotalTokens,
+				pm.TotalCostUSD,
+			)
+		}
+		_ = tw.Flush()
+	}
+
+	if len(summary.Recent) > 0 {
+		b.WriteString("\nRecent Executions:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "TIMESTAMP\tTASK_ID\tPROVIDER\tMODEL\tTOKENS\tCOST_USD\tSTATUS\tERROR")
+		for _, rec := range summary.Recent {
+			tokens := rec.TotalTokens
+			if tokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
+				tokens = rec.PromptTokens + rec.CompletionTokens
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t$%.6f\t%s\t%s\n",
+				usageCellOrDash(rec.Timestamp),
+				usageCellOrDash(rec.TaskID),
+				usageCellOrDash(rec.Provider),
+				usageCellOrDash(rec.Model),
+				tokens,
+				rec.CostUSD,
+				usageCellOrDash(rec.Status),
+				truncateUsagePreview(rec.Error, usageMaxErrorPreviewLen),
+			)
+		}
+		_ = tw.Flush()
+	}
+
+	return b.String()
+}
+
+func usageCellOrDash(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return "-"
+	}
+	return trimmed
+}
+
+func truncateUsagePreview(s string, maxLen int) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return "-"
+	}
+	if maxLen <= 0 || len(trimmed) <= maxLen {
+		return trimmed
+	}
+	if maxLen <= 3 {
+		return trimmed[:maxLen]
+	}
+	return trimmed[:maxLen-3] + "..."
+}

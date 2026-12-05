@@ -1,0 +1,50 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "usage"
+short: "Analyze LLM token consumption, cost, and error metrics"
+description: |
+  Queries the workspace LLM usage ledger (.zqk/state/llm_usage.jsonl) and reports
+  total runs, token counts, cost in USD, per-provider/model rollups, and recent executions.
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "since"
+    type: "string"
+    default: ""
+    description: "Filter records within trailing duration (e.g. 15m, 24h, 7d)"
+  - name: "task-id"
+    type: "string"
+    default: ""
+    description: "Filter by task ID"
+  - name: "provider"
+    type: "string"
+    default: ""
+    description: "Filter by LLM provider"
+  - name: "model"
+    type: "string"
+    default: ""
+    description: "Filter by LLM model"
+  - name: "status"
+    type: "string"
+    default: ""
+    description: "Filter by execution status (e.g. success, failed)"
+  - name: "limit"
+    type: "int"
+    default: 20
+    description: "Maximum recent records to include (0 omits recent rows)"
+
+help:
+  examples:
+    - comment: "Show all recorded LLM usage"
+      command: "%s agent usage"
+    - comment: "Filter to the last 24 hours in JSON"
+      command: "%s agent usage --since 24h -f json"
+    - comment: "Filter by provider and status"
+      command: "%s agent usage --provider openai --status failed"
+
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

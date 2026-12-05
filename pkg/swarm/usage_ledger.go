@@ -5,8 +5,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,23 +19,79 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const (
+	// DefaultUsageRecentLimit is the default maximum number of recent usage records
+	// included in a UsageSummary.
+	DefaultUsageRecentLimit = 20
+
+	usageLedgerInitialScanBufBytes = 64 * 1024   // 64 KiB
+	maxUsageLedgerScanLineBytes    = 1024 * 1024 // 1 MiB
+	hoursPerDay                    = 24
+	costUSDRoundFactor             = 1e8
+)
+
 var usageLedgerMu sync.Mutex
 
 // UsageRecord captures LLM token consumption and cost telemetry for an agent execution.
 type UsageRecord struct {
-	Timestamp        string  `json:"timestamp"`
-	ExecutionID      string  `json:"execution_id,omitempty"`
-	SessionID        string  `json:"session_id,omitempty"`
-	TaskID           string  `json:"task_id,omitempty"`
-	Provider         string  `json:"provider"`
-	Model            string  `json:"model"`
-	BaseURL          string  `json:"base_url,omitempty"`
-	PromptTokens     int     `json:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens"`
-	TotalTokens      int     `json:"total_tokens"`
-	CostUSD          float64 `json:"cost_usd"`
-	Status           string  `json:"status"`
-	Error            string  `json:"error,omitempty"`
+	Timestamp        string  `json:"timestamp" yaml:"timestamp"`
+	ExecutionID      string  `json:"execution_id,omitempty" yaml:"execution_id,omitempty"`
+	SessionID        string  `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	TaskID           string  `json:"task_id,omitempty" yaml:"task_id,omitempty"`
+	Provider         string  `json:"provider" yaml:"provider"`
+	Model            string  `json:"model" yaml:"model"`
+	BaseURL          string  `json:"base_url,omitempty" yaml:"base_url,omitempty"`
+	PromptTokens     int     `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens" yaml:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens" yaml:"total_tokens"`
+	CostUSD          float64 `json:"cost_usd" yaml:"cost_usd"`
+	Status           string  `json:"status" yaml:"status"`
+	Error            string  `json:"error,omitempty" yaml:"error,omitempty"`
+}
+
+// UsageFilter scopes queries over the LLM usage ledger.
+type UsageFilter struct {
+	Since    time.Duration
+	Now      time.Time
+	TaskID   string
+	Provider string
+	Model    string
+	Status   string
+}
+
+// UsageQueryResult contains filtered usage records and ledger parse diagnostics.
+type UsageQueryResult struct {
+	Records        []UsageRecord
+	MalformedLines int
+	LedgerPath     string
+	LedgerExists   bool
+}
+
+// ProviderModelUsage aggregates LLM token, cost, and run metrics for a single provider/model pair.
+type ProviderModelUsage struct {
+	Provider         string  `json:"provider" yaml:"provider"`
+	Model            string  `json:"model" yaml:"model"`
+	TotalRuns        int     `json:"total_runs" yaml:"total_runs"`
+	SuccessRuns      int     `json:"success_runs" yaml:"success_runs"`
+	ErrorRuns        int     `json:"error_runs" yaml:"error_runs"`
+	PromptTokens     int     `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens" yaml:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens" yaml:"total_tokens"`
+	TotalCostUSD     float64 `json:"total_cost_usd" yaml:"total_cost_usd"`
+}
+
+// UsageSummary captures aggregated LLM token, cost, and error analytics.
+type UsageSummary struct {
+	TotalRuns        int                  `json:"total_runs" yaml:"total_runs"`
+	SuccessRuns      int                  `json:"success_runs" yaml:"success_runs"`
+	ErrorRuns        int                  `json:"error_runs" yaml:"error_runs"`
+	PromptTokens     int                  `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens int                  `json:"completion_tokens" yaml:"completion_tokens"`
+	TotalTokens      int                  `json:"total_tokens" yaml:"total_tokens"`
+	TotalCostUSD     float64              `json:"total_cost_usd" yaml:"total_cost_usd"`
+	MalformedLines   int                  `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
+	ByProviderModel  []ProviderModelUsage `json:"by_provider_model" yaml:"by_provider_model"`
+	Recent           []UsageRecord        `json:"recent" yaml:"recent"`
 }
 
 // AppendUsageRecord persists a single UsageRecord as a JSONL entry under
@@ -110,4 +169,311 @@ func ReadUsageRecords(projectRoot string) ([]UsageRecord, error) {
 		return nil, errfmt.Newf("scan LLM usage ledger").Wrap(err)
 	}
 	return records, nil
+}
+
+// ParseUsageDuration parses a duration string supporting standard Go durations (e.g. "15m", "24h")
+// as well as day suffixes (e.g. "7d", "1d12h"). An empty string returns 0, nil.
+func ParseUsageDuration(raw string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+
+	if dIdx := strings.IndexAny(trimmed, "dD"); dIdx > 0 {
+		daysPart := trimmed[:dIdx]
+		restPart := trimmed[dIdx+1:]
+		days, err := strconv.Atoi(daysPart)
+		if err != nil {
+			return 0, errfmt.Errorf("invalid duration %q: %v", raw, err)
+		}
+		if days < 0 {
+			return 0, errfmt.Errorf("duration must be positive, got %q", raw)
+		}
+		const maxSafeDays = int(math.MaxInt64 / int64(hoursPerDay*time.Hour))
+		if days > maxSafeDays {
+			return 0, errfmt.Errorf("duration %q overflows maximum supported range", raw)
+		}
+		total := time.Duration(days) * hoursPerDay * time.Hour
+		if restPart != "" {
+			restDur, err := time.ParseDuration(restPart)
+			if err != nil {
+				return 0, errfmt.Errorf("invalid duration %q: %v", raw, err)
+			}
+			if restDur < 0 {
+				return 0, errfmt.Errorf("duration must be positive, got %q", raw)
+			}
+			if total > math.MaxInt64-restDur {
+				return 0, errfmt.Errorf("duration %q overflows maximum supported range", raw)
+			}
+			total += restDur
+		}
+		if total <= 0 {
+			return 0, errfmt.Errorf("duration must be positive, got %q", raw)
+		}
+		return total, nil
+	}
+
+	dur, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, errfmt.Errorf("invalid duration %q: %v", raw, err)
+	}
+	if dur <= 0 {
+		return 0, errfmt.Errorf("duration must be positive, got %q", raw)
+	}
+	return dur, nil
+}
+
+// QueryUsageLedger reads and filters records from <projectRoot>/.zqk/state/llm_usage.jsonl.
+// Missing ledger files return an empty result with nil error. Blank lines are skipped and
+// malformed JSONL lines are counted in MalformedLines rather than aborting the query.
+func QueryUsageLedger(projectRoot string, filter UsageFilter) (UsageQueryResult, error) {
+	root := strings.TrimSpace(projectRoot)
+	if root == "" {
+		return UsageQueryResult{}, errfmt.Errorf("project root is required to query LLM usage ledger")
+	}
+
+	ledgerPath := paths.LLMUsageLedgerPath(root)
+	res := UsageQueryResult{
+		Records:    make([]UsageRecord, 0),
+		LedgerPath: ledgerPath,
+	}
+
+	raw, err := fileutil.ReadFile(ledgerPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return res, nil
+		}
+		return UsageQueryResult{}, errfmt.Newf("read LLM usage ledger").Wrap(err)
+	}
+	res.LedgerExists = true
+
+	var cutoff time.Time
+	if filter.Since > 0 {
+		now := filter.Now
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		cutoff = now.Add(-filter.Since)
+	}
+
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, usageLedgerInitialScanBufBytes), maxUsageLedgerScanLineBytes)
+	for scanner.Scan() {
+		trimmed := strings.TrimSpace(scanner.Text())
+		if trimmed == "" {
+			continue
+		}
+		var rec UsageRecord
+		if err := json.Unmarshal([]byte(trimmed), &rec); err != nil {
+			res.MalformedLines++
+			continue
+		}
+		if !matchesUsageFilter(rec, filter, cutoff) {
+			continue
+		}
+		res.Records = append(res.Records, rec)
+	}
+	if err := scanner.Err(); err != nil {
+		return UsageQueryResult{}, errfmt.Newf("scan LLM usage ledger").Wrap(err)
+	}
+	return res, nil
+}
+
+// ReadUsageLedger loads filtered UsageRecord entries from <projectRoot>/.zqk/state/llm_usage.jsonl.
+// Missing ledger files return an empty slice and nil error; malformed JSONL lines are skipped.
+func ReadUsageLedger(projectRoot string, filter UsageFilter) ([]UsageRecord, error) {
+	res, err := QueryUsageLedger(projectRoot, filter)
+	if err != nil {
+		return nil, err
+	}
+	return res.Records, nil
+}
+
+func matchesUsageFilter(rec UsageRecord, filter UsageFilter, cutoff time.Time) bool {
+	if !cutoff.IsZero() {
+		ts, ok := parseUsageTimestamp(rec.Timestamp)
+		if !ok || ts.Before(cutoff) {
+			return false
+		}
+	}
+	if want := strings.TrimSpace(filter.TaskID); want != "" {
+		if !strings.EqualFold(strings.TrimSpace(rec.TaskID), want) {
+			return false
+		}
+	}
+	if want := strings.TrimSpace(filter.Provider); want != "" {
+		if !strings.EqualFold(strings.TrimSpace(rec.Provider), want) {
+			return false
+		}
+	}
+	if want := strings.TrimSpace(filter.Model); want != "" {
+		if !strings.EqualFold(strings.TrimSpace(rec.Model), want) {
+			return false
+		}
+	}
+	if want := strings.TrimSpace(filter.Status); want != "" {
+		if !strings.EqualFold(strings.TrimSpace(rec.Status), want) {
+			return false
+		}
+	}
+	return true
+}
+
+func parseUsageTimestamp(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return ts, true
+}
+
+// SummarizeUsage computes totals, deterministic provider/model rollups, and up to
+// DefaultUsageRecentLimit most recent records.
+func SummarizeUsage(records []UsageRecord) UsageSummary {
+	return SummarizeUsageWithLimit(records, DefaultUsageRecentLimit)
+}
+
+// SummarizeUsageWithLimit computes totals, deterministic provider/model rollups, and up to
+// recentLimit most recent records (0 omits recent records).
+func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummary {
+	summary := UsageSummary{
+		ByProviderModel: make([]ProviderModelUsage, 0),
+		Recent:          make([]UsageRecord, 0),
+	}
+	if len(records) == 0 {
+		return summary
+	}
+
+	type pmKey struct {
+		provider string
+		model    string
+	}
+	grouped := make(map[pmKey]*ProviderModelUsage)
+
+	for _, rec := range records {
+		totalTokens := rec.TotalTokens
+		if totalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
+			totalTokens = rec.PromptTokens + rec.CompletionTokens
+		}
+
+		isSuccess := isUsageSuccess(rec)
+		isError := isUsageError(rec)
+
+		summary.TotalRuns++
+		if isSuccess {
+			summary.SuccessRuns++
+		}
+		if isError {
+			summary.ErrorRuns++
+		}
+		summary.PromptTokens += rec.PromptTokens
+		summary.CompletionTokens += rec.CompletionTokens
+		summary.TotalTokens += totalTokens
+		summary.TotalCostUSD += rec.CostUSD
+
+		key := pmKey{
+			provider: strings.TrimSpace(rec.Provider),
+			model:    strings.TrimSpace(rec.Model),
+		}
+		bucket, exists := grouped[key]
+		if !exists {
+			bucket = &ProviderModelUsage{
+				Provider: key.provider,
+				Model:    key.model,
+			}
+			grouped[key] = bucket
+		}
+		bucket.TotalRuns++
+		if isSuccess {
+			bucket.SuccessRuns++
+		}
+		if isError {
+			bucket.ErrorRuns++
+		}
+		bucket.PromptTokens += rec.PromptTokens
+		bucket.CompletionTokens += rec.CompletionTokens
+		bucket.TotalTokens += totalTokens
+		bucket.TotalCostUSD += rec.CostUSD
+	}
+
+	summary.TotalCostUSD = roundCostUSD(summary.TotalCostUSD)
+
+	byPM := make([]ProviderModelUsage, 0, len(grouped))
+	for _, bucket := range grouped {
+		bucket.TotalCostUSD = roundCostUSD(bucket.TotalCostUSD)
+		byPM = append(byPM, *bucket)
+	}
+	sort.Slice(byPM, func(i, j int) bool {
+		if byPM[i].TotalTokens != byPM[j].TotalTokens {
+			return byPM[i].TotalTokens > byPM[j].TotalTokens
+		}
+		if byPM[i].Provider != byPM[j].Provider {
+			return byPM[i].Provider < byPM[j].Provider
+		}
+		return byPM[i].Model < byPM[j].Model
+	})
+	summary.ByProviderModel = byPM
+
+	if recentLimit > 0 {
+		type indexedRecord struct {
+			idx int
+			ts  time.Time
+			ok  bool
+			rec UsageRecord
+		}
+		ordered := make([]indexedRecord, len(records))
+		for i, rec := range records {
+			ts, ok := parseUsageTimestamp(rec.Timestamp)
+			ordered[i] = indexedRecord{idx: i, ts: ts, ok: ok, rec: rec}
+		}
+		sort.SliceStable(ordered, func(i, j int) bool {
+			if ordered[i].ok && ordered[j].ok && !ordered[i].ts.Equal(ordered[j].ts) {
+				return ordered[i].ts.After(ordered[j].ts)
+			}
+			if ordered[i].ok != ordered[j].ok {
+				return ordered[i].ok
+			}
+			return ordered[i].idx > ordered[j].idx
+		})
+		capLen := min(recentLimit, len(ordered))
+		recent := make([]UsageRecord, 0, capLen)
+		for i := 0; i < capLen; i++ {
+			recent = append(recent, ordered[i].rec)
+		}
+		summary.Recent = recent
+	}
+
+	return summary
+}
+
+func isUsageSuccess(rec UsageRecord) bool {
+	if strings.TrimSpace(rec.Error) != "" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(rec.Status)) {
+	case "success", "ok", "completed":
+		return true
+	default:
+		return false
+	}
+}
+
+func isUsageError(rec UsageRecord) bool {
+	if strings.TrimSpace(rec.Error) != "" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(rec.Status)) {
+	case "failed", "error", "errored", "timeout":
+		return true
+	default:
+		return false
+	}
+}
+
+func roundCostUSD(v float64) float64 {
+	return math.Round(v*costUSDRoundFactor) / costUSDRoundFactor
 }
