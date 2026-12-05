@@ -57,6 +57,12 @@ type SearchOptions struct {
 
 	// IncludeHidden includes hidden files and dot-directories.
 	IncludeHidden bool `json:"include_hidden,omitempty" yaml:"include_hidden,omitempty"`
+	// IncludeVendor includes vendor directories in search (--vendor).
+	IncludeVendor bool `json:"include_vendor,omitempty" yaml:"include_vendor,omitempty"`
+	// FilesWithMatches returns only unique file paths containing at least one match (-l/--files-with-matches).
+	FilesWithMatches bool `json:"files_with_matches,omitempty" yaml:"files_with_matches,omitempty"`
+	// Count returns per-file match counts without emitting match lines (-c/--count).
+	Count bool `json:"count,omitempty" yaml:"count,omitempty"`
 	// UseIndex indicates whether to use or build a trigram index when available.
 	UseIndex bool `json:"use_index,omitempty" yaml:"use_index,omitempty"`
 	// OutputFormat calibrates token budgeting and EstimatedTokens to the rendered format
@@ -93,12 +99,62 @@ type Match struct {
 	EnclosingSymbol string `json:"enclosing_symbol,omitempty" yaml:"enclosing_symbol,omitempty"`
 }
 
+// FileMatchCount represents the number of matches found in a single file.
+type FileMatchCount struct {
+	// File is the relative or normalized file path.
+	File string `json:"file" yaml:"file"`
+	// Count is the number of matches found in File.
+	Count int `json:"count" yaml:"count"`
+}
+
+// SearchResultMeta holds shared timing, budgeting, and truncation metadata across search result payloads.
+type SearchResultMeta struct {
+	// FilesSearched is the total number of files scanned.
+	FilesSearched int `json:"files_searched" yaml:"files_searched"`
+	// Duration is the total execution time.
+	Duration time.Duration `json:"duration_ns" yaml:"duration_ns"`
+	// DurationMs is execution time in milliseconds.
+	DurationMs float64 `json:"duration_ms" yaml:"duration_ms"`
+	// EstimatedTokens is the estimated token count of the output payload.
+	EstimatedTokens int `json:"estimated_tokens" yaml:"estimated_tokens"`
+	// Truncated indicates whether results were capped by MaxMatches or MaxTokens.
+	Truncated bool `json:"truncated" yaml:"truncated"`
+	// TruncateReason indicates why results were truncated ("max_matches", "max_tokens", "").
+	TruncateReason string `json:"truncate_reason,omitempty" yaml:"truncate_reason,omitempty"`
+}
+
+// FilesWithMatchesResult is the structured output payload for -l/--files-with-matches.
+type FilesWithMatchesResult struct {
+	// Files is the sorted list of unique file paths containing at least one match.
+	Files []string `json:"files" yaml:"files"`
+	// TotalFiles is the number of unique matching files.
+	TotalFiles       int `json:"total_files" yaml:"total_files"`
+	SearchResultMeta `yaml:",inline"`
+}
+
+// CountResult is the structured output payload for -c/--count.
+type CountResult struct {
+	// Counts is the sorted list of per-file match counts.
+	Counts []FileMatchCount `json:"counts" yaml:"counts"`
+	// TotalMatches is the sum of matches across all matching files.
+	TotalMatches int `json:"total_matches" yaml:"total_matches"`
+	// TotalFiles is the number of unique matching files.
+	TotalFiles       int `json:"total_files" yaml:"total_files"`
+	SearchResultMeta `yaml:",inline"`
+}
+
 // SearchResult aggregates matches and performance metadata.
 type SearchResult struct {
 	// Matches is the list of matches found within limits.
 	Matches []Match `json:"matches" yaml:"matches"`
+	// Files lists unique matching file paths when SearchOptions.FilesWithMatches is true.
+	Files []string `json:"files,omitempty" yaml:"files,omitempty"`
+	// FileCounts lists per-file match counts when SearchOptions.Count is true.
+	FileCounts []FileMatchCount `json:"file_counts,omitempty" yaml:"file_counts,omitempty"`
 	// TotalMatches is the total count of matches found before truncation.
 	TotalMatches int `json:"total_matches" yaml:"total_matches"`
+	// TotalFiles is the count of unique matching files (populated for -l and -c modes).
+	TotalFiles int `json:"total_files,omitempty" yaml:"total_files,omitempty"`
 	// FilesSearched is the total number of files scanned.
 	FilesSearched int `json:"files_searched" yaml:"files_searched"`
 	// Duration is the total execution time.

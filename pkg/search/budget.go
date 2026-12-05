@@ -2,6 +2,7 @@ package search
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -132,6 +133,21 @@ func estimateJSONMatchBytes(m Match) int {
 		n += len(fmt.Sprintf("%d", m.Line)) - 3
 	}
 	return n
+}
+
+func estimateFileSummaryBytes(file string, count int, opts SearchOptions) int {
+	switch strings.ToLower(strings.TrimSpace(opts.OutputFormat)) {
+	case "compact", "lines", "text", "table":
+		if opts.Count {
+			return len(file) + len(strconv.Itoa(count)) + 3
+		}
+		return len(file) + 1
+	default:
+		if opts.Count {
+			return jsonEscapedLen(file) + len(strconv.Itoa(count)) + 48
+		}
+		return jsonEscapedLen(file) + 8
+	}
 }
 
 func jsonEscapedLen(s string) int {

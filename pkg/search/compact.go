@@ -107,3 +107,71 @@ func formatCompactMatch(b *strings.Builder, m Match) {
 		b.WriteByte('\n')
 	}
 }
+
+// FormatFilesWithMatches renders unique matching file paths, one per line.
+func FormatFilesWithMatches(result *SearchResult) string {
+	if result == nil || len(result.Files) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range result.Files {
+		b.WriteString(f)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// FormatFileCounts renders per-file match counts as "<path>: <count>\n".
+func FormatFileCounts(result *SearchResult) string {
+	if result == nil || len(result.FileCounts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, fc := range result.FileCounts {
+		fmt.Fprintf(&b, "%s: %d\n", fc.File, fc.Count)
+	}
+	return b.String()
+}
+
+func extractSearchResultMeta(result *SearchResult) SearchResultMeta {
+	if result == nil {
+		return SearchResultMeta{}
+	}
+	return SearchResultMeta{
+		FilesSearched:   result.FilesSearched,
+		Duration:        result.Duration,
+		DurationMs:      result.DurationMs,
+		EstimatedTokens: result.EstimatedTokens,
+		Truncated:       result.Truncated,
+		TruncateReason:  result.TruncateReason,
+	}
+}
+
+// ToFilesWithMatchesResult projects a SearchResult into the structured JSON/YAML payload for -l/--files-with-matches.
+func ToFilesWithMatchesResult(result *SearchResult) FilesWithMatchesResult {
+	out := FilesWithMatchesResult{
+		Files:            []string{},
+		SearchResultMeta: extractSearchResultMeta(result),
+	}
+	if result != nil && len(result.Files) > 0 {
+		out.Files = append(out.Files, result.Files...)
+	}
+	out.TotalFiles = len(out.Files)
+	return out
+}
+
+// ToCountResult projects a SearchResult into the structured JSON/YAML payload for -c/--count.
+func ToCountResult(result *SearchResult) CountResult {
+	out := CountResult{
+		Counts:           []FileMatchCount{},
+		SearchResultMeta: extractSearchResultMeta(result),
+	}
+	if result != nil {
+		if len(result.FileCounts) > 0 {
+			out.Counts = append(out.Counts, result.FileCounts...)
+		}
+		out.TotalMatches = result.TotalMatches
+	}
+	out.TotalFiles = len(out.Counts)
+	return out
+}

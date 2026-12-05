@@ -34,6 +34,12 @@ zqk grep -i -e "func.*Start\("
 
 # File extension filter
 zqk grep "StorageProvider" --ext .go,.yaml
+
+# List unique file paths containing at least one match (-l / --files-with-matches)
+zqk grep -l "StorageProvider"
+
+# Print per-file match counts without emitting matching lines (-c / --count)
+zqk grep -c "StorageProvider" -f json
 ```
 
 ### B. Go AST Structural Search

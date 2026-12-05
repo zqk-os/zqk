@@ -169,6 +169,18 @@ func CollectFiles(root string, opts SearchOptions) ([]string, error) {
 	return files, nil
 }
 
+func shouldSkipDirForOptions(name string, opts SearchOptions) bool {
+	if name == "vendor" && opts.IncludeVendor {
+		for _, exclude := range opts.ExcludePatterns {
+			if strings.EqualFold(name, exclude) {
+				return true
+			}
+		}
+		return false
+	}
+	return ShouldSkipDir(name, opts.IncludeHidden, opts.ExcludePatterns)
+}
+
 // collectFilesWithMeta walks root using the canonical ignore and symlink rules
 // (never following symlinks) and returns each candidate file alongside its mtime/size metadata.
 func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, error) {
@@ -206,7 +218,7 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 			if path == root {
 				return nil
 			}
-			if ShouldSkipDir(d.Name(), opts.IncludeHidden, opts.ExcludePatterns) {
+			if shouldSkipDirForOptions(d.Name(), opts) {
 				return filepath.SkipDir
 			}
 			return nil

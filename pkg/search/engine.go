@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -176,6 +177,10 @@ func (e *Engine) loadOrBuildIndexWithCollected(opts SearchOptions, targetRoot st
 // Search executes an in-process search adhering to the provided options.
 func (e *Engine) Search(ctx context.Context, opts SearchOptions) (*SearchResult, error) {
 	start := time.Now()
+
+	if opts.FilesWithMatches && opts.Count {
+		return nil, fmt.Errorf("-l/--files-with-matches and -c/--count cannot be combined; choose one")
+	}
 
 	// Default fallbacks
 	if opts.MaxMatches <= 0 {
@@ -365,6 +370,27 @@ func (e *Engine) searchText(ctx context.Context, targetRoot string, opts SearchO
 					relPath = path
 				}
 
+				if opts.FilesWithMatches {
+					if !hasLineMatch(data, matcher) {
+						continue
+					}
+					state.matchesMu.Lock()
+					state.appendFileMatch(relPath, 1, opts)
+					state.matchesMu.Unlock()
+					continue
+				}
+
+				if opts.Count {
+					matchCount := countLineMatches(data, matcher)
+					if matchCount == 0 {
+						continue
+					}
+					state.matchesMu.Lock()
+					state.appendFileMatch(relPath, matchCount, opts)
+					state.matchesMu.Unlock()
+					continue
+				}
+
 				fileMatches := LineSearch(relPath, data, matcher, opts.ContextLines)
 				if len(fileMatches) == 0 {
 					continue
@@ -434,6 +460,13 @@ func (e *Engine) searchAST(ctx context.Context, targetRoot string, opts SearchOp
 					continue
 				}
 
+				if opts.FilesWithMatches || opts.Count {
+					state.matchesMu.Lock()
+					state.appendFileMatch(relPath, len(astMatches), opts)
+					state.matchesMu.Unlock()
+					continue
+				}
+
 				state.matchesMu.Lock()
 				for _, m := range astMatches {
 					m.File = relPath
@@ -477,12 +510,9 @@ func newSearchExecutionState(fileCount, chanBuf int) *searchExecutionState {
 	}
 }
 
-func (s *searchExecutionState) appendMatch(m Match, opts SearchOptions) bool {
+func (s *searchExecutionState) reserveBudget(deltaBytes int, opts SearchOptions) (int64, bool) {
 	curBytes := atomic.LoadInt64(&s.accumulatedBytes)
 	curCount := atomic.LoadInt32(&s.totalMatches)
-
-	_, fileSeen := s.seenFiles[m.File]
-	deltaBytes := EstimateMatchPayloadBytes(m, opts.OutputFormat, !fileSeen)
 	if curCount == 0 {
 		deltaBytes += EnvelopePayloadBytes(opts.OutputFormat)
 	}
@@ -493,13 +523,24 @@ func (s *searchExecutionState) appendMatch(m Match, opts SearchOptions) bool {
 		s.result.Truncated = true
 		s.result.TruncateReason = "max_tokens"
 		atomic.StoreInt32(&s.stopped, 1)
-		return false
+		return 0, false
 	}
 
 	if opts.MaxMatches > 0 && int(curCount) >= opts.MaxMatches {
 		s.result.Truncated = true
 		s.result.TruncateReason = "max_matches"
 		atomic.StoreInt32(&s.stopped, 1)
+		return 0, false
+	}
+
+	return nextBytes, true
+}
+
+func (s *searchExecutionState) appendMatch(m Match, opts SearchOptions) bool {
+	_, fileSeen := s.seenFiles[m.File]
+	deltaBytes := EstimateMatchPayloadBytes(m, opts.OutputFormat, !fileSeen)
+	nextBytes, ok := s.reserveBudget(deltaBytes, opts)
+	if !ok {
 		return false
 	}
 
@@ -508,6 +549,62 @@ func (s *searchExecutionState) appendMatch(m Match, opts SearchOptions) bool {
 	atomic.AddInt32(&s.totalMatches, 1)
 	s.result.Matches = append(s.result.Matches, m)
 	return true
+}
+
+func (s *searchExecutionState) appendFileMatch(file string, count int, opts SearchOptions) bool {
+	if _, alreadySeen := s.seenFiles[file]; alreadySeen {
+		return true
+	}
+
+	deltaBytes := estimateFileSummaryBytes(file, count, opts)
+	nextBytes, ok := s.reserveBudget(deltaBytes, opts)
+	if !ok {
+		return false
+	}
+
+	s.seenFiles[file] = struct{}{}
+	atomic.StoreInt64(&s.accumulatedBytes, nextBytes)
+	atomic.AddInt32(&s.totalMatches, 1)
+	if opts.FilesWithMatches {
+		s.result.Files = append(s.result.Files, file)
+	} else if opts.Count {
+		s.result.FileCounts = append(s.result.FileCounts, FileMatchCount{
+			File:  file,
+			Count: count,
+		})
+	}
+	return true
+}
+
+func hasLineMatch(data []byte, matcher func(line []byte) (int, int, bool)) bool {
+	for {
+		idx := bytes.IndexByte(data, '\n')
+		if idx == -1 {
+			_, _, ok := matcher(data)
+			return ok
+		}
+		if _, _, ok := matcher(data[:idx]); ok {
+			return true
+		}
+		data = data[idx+1:]
+	}
+}
+
+func countLineMatches(data []byte, matcher func(line []byte) (int, int, bool)) int {
+	count := 0
+	for {
+		idx := bytes.IndexByte(data, '\n')
+		if idx == -1 {
+			if _, _, ok := matcher(data); ok {
+				count++
+			}
+			return count
+		}
+		if _, _, ok := matcher(data[:idx]); ok {
+			count++
+		}
+		data = data[idx+1:]
+	}
 }
 
 func searchWorkerCount() int {
@@ -551,7 +648,31 @@ func dispatchFilesAndWait(ctx context.Context, files []string, fileCh chan strin
 }
 
 func finalizeSearchResult(result *SearchResult, accumulatedBytes int64, opts SearchOptions, start time.Time) {
-	if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
+	if opts.FilesWithMatches {
+		sort.Strings(result.Files)
+		result.TotalFiles = len(result.Files)
+		result.TotalMatches = len(result.Files)
+		if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
+			result.EstimatedTokens = EstimateTokensFromBytes(len(FormatFilesWithMatches(result)))
+		} else {
+			result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
+		}
+	} else if opts.Count {
+		sort.Slice(result.FileCounts, func(i, j int) bool {
+			return result.FileCounts[i].File < result.FileCounts[j].File
+		})
+		result.TotalFiles = len(result.FileCounts)
+		total := 0
+		for _, fc := range result.FileCounts {
+			total += fc.Count
+		}
+		result.TotalMatches = total
+		if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
+			result.EstimatedTokens = EstimateTokensFromBytes(len(FormatFileCounts(result)))
+		} else {
+			result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
+		}
+	} else if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
 		if result.Truncated && opts.MaxTokens > 0 {
 			for len(result.Matches) > 0 && EstimateTokensFromBytes(len(FormatCompact(result))) > opts.MaxTokens {
 				result.Matches = result.Matches[:len(result.Matches)-1]

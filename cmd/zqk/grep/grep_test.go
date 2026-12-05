@@ -29,6 +29,8 @@ func TestNewGrepCmd(t *testing.T) {
 	assert.NotNil(t, cmd.Flags().Lookup("max-tokens"))
 	assert.NotNil(t, cmd.Flags().Lookup("format"))
 	assert.NotNil(t, cmd.Flags().Lookup("compact"))
+	assert.NotNil(t, cmd.Flags().Lookup("files-with-matches"))
+	assert.NotNil(t, cmd.Flags().Lookup("count"))
 	assert.NotContains(t, cmd.Long, "sub-15ms")
 }
 

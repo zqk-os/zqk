@@ -47,6 +47,8 @@ func NewGrepCmd() *cobra.Command {
 		AddExample("Render call/impact graph as Mermaid or Graphviz DOT", "%s grep --impact Start --depth 2 --graph-format mermaid").
 		AddExample("Compact token-budgeted output for AI agents", "%s grep 'error' --max-tokens 2000 -f compact").
 		AddExample("Token-budgeted JSON output for structured parsing", "%s grep 'error' --max-tokens 2000 -f json").
+		AddExample("List unique file paths containing matches", "%s grep -l 'Engine'").
+		AddExample("Count matches per file without emitting match lines", "%s grep -c 'Engine'").
 		AddExample("Polyglot symbol-index coverage telemetry", "%s grep --stats").
 		AddExample("Per-language symbol-index telemetry in JSON", "%s grep --stats --stats-lang go,python -f json").
 		AddExample("Pilot ROI compliance & token savings scorecard", "%s grep --roi").
@@ -66,6 +68,8 @@ func NewGrepCmd() *cobra.Command {
 		fmtFlag.Usage = "Output format: lines, compact, table, json, yaml"
 	}
 	cmd.Flags().Bool("compact", false, "Shorthand for --format compact (file-grouped output without JSON envelope)")
+	cmd.Flags().BoolP("files-with-matches", "l", false, "Print only unique file paths containing at least one match")
+	cmd.Flags().BoolP("count", "c", false, "Print per-file match counts without emitting matching lines")
 	cmd.Flags().Bool("vendor", false, "Include vendor directories in search")
 	cmd.Flags().Bool("roi", false, "Display zgrep compliance ratio and estimated token savings ROI scorecard")
 	cmd.Flags().Float64("min-compliance", 0, "With --roi, fail closed if zgrep compliance ratio is below this percentage (0-100)")
@@ -93,6 +97,9 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	useIndex := flags.Bool(cmd, "use-index")
 	reindex := flags.Bool(cmd, "reindex")
 	includeHidden := flags.Bool(cmd, "hidden")
+	includeVendor := flags.Bool(cmd, "vendor")
+	filesWithMatches := flags.Bool(cmd, "files-with-matches")
+	countMode := flags.Bool(cmd, "count")
 	pathFlag := flags.String(cmd, "path")
 	format := flags.String(cmd, "format")
 	compact := flags.Bool(cmd, "compact")
@@ -104,6 +111,9 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	}
 	cgOpts, err := parseCallGraphOptions(cmd)
 	if err != nil {
+		return search.SearchOptions{}, false, "", err
+	}
+	if err := validateGrepSummaryFlags(filesWithMatches, countMode, cgOpts.Mode); err != nil {
 		return search.SearchOptions{}, false, "", err
 	}
 	if compact && (strings.TrimSpace(format) == "" || strings.EqualFold(strings.TrimSpace(format), "lines")) {
@@ -144,25 +154,41 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	}
 
 	opts := search.SearchOptions{
-		Query:           query,
-		Path:            searchPath,
-		Mode:            mode,
-		CaseInsensitive: ignoreCase,
-		Regex:           useRegex,
-		WordMatch:       wordRegexp,
-		ASTKind:         astKind,
-		ASTReceiver:     astReceiver,
-		RefsSymbol:      refsSymbol,
-		FileExtensions:  fileExts,
-		MaxMatches:      maxCount,
-		MaxTokens:       effectiveMaxTokens,
-		ContextLines:    contextLines,
-		IncludeHidden:   includeHidden,
-		UseIndex:        useIndex,
-		OutputFormat:    normalizedFormat,
+		Query:            query,
+		Path:             searchPath,
+		Mode:             mode,
+		CaseInsensitive:  ignoreCase,
+		Regex:            useRegex,
+		WordMatch:        wordRegexp,
+		ASTKind:          astKind,
+		ASTReceiver:      astReceiver,
+		RefsSymbol:       refsSymbol,
+		FileExtensions:   fileExts,
+		MaxMatches:       maxCount,
+		MaxTokens:        effectiveMaxTokens,
+		ContextLines:     contextLines,
+		IncludeHidden:    includeHidden,
+		IncludeVendor:    includeVendor,
+		FilesWithMatches: filesWithMatches,
+		Count:            countMode,
+		UseIndex:         useIndex,
+		OutputFormat:     normalizedFormat,
 	}
 
 	return opts, reindex, format, nil
+}
+
+func validateGrepSummaryFlags(filesWithMatches, countMode bool, cgMode callGraphMode) error {
+	if filesWithMatches && countMode {
+		return fmt.Errorf("-l/--files-with-matches and -c/--count cannot be combined; choose one")
+	}
+	if filesWithMatches && cgMode != callGraphModeNone {
+		return fmt.Errorf("%s cannot be combined with -l/--files-with-matches", cgMode)
+	}
+	if countMode && cgMode != callGraphModeNone {
+		return fmt.Errorf("%s cannot be combined with -c/--count", cgMode)
+	}
+	return nil
 }
 
 func collectGrepExtensions(rawExts, rawLangs []string) ([]string, error) {
@@ -396,7 +422,68 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if opts.FilesWithMatches {
+		return renderFilesWithMatchesResult(cmd.OutOrStdout(), format, result)
+	}
+	if opts.Count {
+		return renderCountResult(cmd.OutOrStdout(), format, result)
+	}
+
 	return renderGrepResult(cmd.OutOrStdout(), format, result)
+}
+
+func renderFilesWithMatchesResult(out io.Writer, format string, result *search.SearchResult) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(search.ToFilesWithMatchesResult(result))
+
+	case "yaml":
+		return yaml.NewEncoder(out).Encode(search.ToFilesWithMatchesResult(result))
+
+	case "table":
+		if result == nil || len(result.Files) == 0 {
+			return nil
+		}
+		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "FILE")
+		for _, f := range result.Files {
+			fmt.Fprintln(tw, f)
+		}
+		return tw.Flush()
+
+	default:
+		_, err := io.WriteString(out, search.FormatFilesWithMatches(result))
+		return err
+	}
+}
+
+func renderCountResult(out io.Writer, format string, result *search.SearchResult) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(search.ToCountResult(result))
+
+	case "yaml":
+		return yaml.NewEncoder(out).Encode(search.ToCountResult(result))
+
+	case "table":
+		if result == nil || len(result.FileCounts) == 0 {
+			return nil
+		}
+		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "FILE\tCOUNT")
+		for _, fc := range result.FileCounts {
+			fmt.Fprintf(tw, "%s\t%d\n", fc.File, fc.Count)
+		}
+		return tw.Flush()
+
+	default:
+		_, err := io.WriteString(out, search.FormatFileCounts(result))
+		return err
+	}
 }
 
 func renderGrepResult(out io.Writer, format string, result *search.SearchResult) error {
