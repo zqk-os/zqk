@@ -472,3 +472,59 @@ func TestCICmd_ReleasePreflight_HomebrewFormulaStaleFailsClosed(t *testing.T) {
 	assert.Contains(t, brewChk.Detail, "0.11.17")
 	assert.Contains(t, brewChk.Remediation, "scripts/open-core/update-homebrew-formula.sh v0.11.17")
 }
+
+func TestCICmd_ReleasePreflight_AllowUntrackedRuntimeFlag(t *testing.T) {
+	repo, _ := setupTestGitRepo(t)
+	t.Setenv("ZQK_PROJECT_ROOT", repo)
+
+	notesPath := writePreflightFixtureNotes(t, repo, "v0.11.18", "# Release v0.11.18\n\n- Clean release notes.\n")
+	commitAllFixtureChanges(t, repo, "add release notes for v0.11.18")
+
+	// Seed untracked live runtime and IDE onboarding files.
+	writePreflightFixtureFile(t, repo, ".zqk/runtime.json", "{}\n")
+	writePreflightFixtureFile(t, repo, ".mcp.json", "{}\n")
+	writePreflightFixtureFile(t, repo, ".zed/settings.json", "{}\n")
+	writePreflightFixtureFile(t, repo, ".aider.conf.yml", "auto-commits: false\n")
+
+	// 1. Default strict mode fails closed on untracked runtime files.
+	strictOut, err := executeReleasePreflight(t, "--version", "v0.11.18", "-f", "json")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "release pre-flight failed")
+
+	var strictReport releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(strictOut), &strictReport))
+	assert.False(t, strictReport.Passed)
+	assert.Equal(t, releasegate.PreflightStatusFail, findPreflightCheck(t, &strictReport, "clean_worktree").Status)
+
+	// 2. --allow-untracked-runtime passes and reports ignored runtime path count.
+	liveOut, err := executeReleasePreflight(t, "--version", "v0.11.18", "--allow-untracked-runtime", "-f", "json")
+	require.NoError(t, err)
+
+	var liveReport releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(liveOut), &liveReport))
+	assert.True(t, liveReport.Passed)
+	wtChk := findPreflightCheck(t, &liveReport, "clean_worktree")
+	assert.Equal(t, releasegate.PreflightStatusPass, wtChk.Status)
+	assert.Contains(t, wtChk.Detail, "ignored 4 untracked runtime path(s)")
+
+	// 3. Negative boundary: untracked non-runtime file fails closed.
+	draftPath := writePreflightFixtureFile(t, repo, "docs/draft.md", "# Draft\n")
+	draftOut, err := executeReleasePreflight(t, "--version", "v0.11.18", "--allow-untracked-runtime", "-f", "json")
+	require.Error(t, err)
+
+	var draftReport releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(draftOut), &draftReport))
+	assert.False(t, draftReport.Passed)
+	assert.Equal(t, releasegate.PreflightStatusFail, findPreflightCheck(t, &draftReport, "clean_worktree").Status)
+	require.NoError(t, fileutil.Remove(draftPath))
+
+	// 4. Negative boundary: modified tracked file fails closed.
+	require.NoError(t, fileutil.WriteFile(notesPath, []byte("# Release v0.11.18\n\n- Uncommitted edit.\n"), paths.FilePerm644))
+	modOut, err := executeReleasePreflight(t, "--version", "v0.11.18", "--allow-untracked-runtime", "-f", "json")
+	require.Error(t, err)
+
+	var modReport releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(modOut), &modReport))
+	assert.False(t, modReport.Passed)
+	assert.Equal(t, releasegate.PreflightStatusFail, findPreflightCheck(t, &modReport, "clean_worktree").Status)
+}

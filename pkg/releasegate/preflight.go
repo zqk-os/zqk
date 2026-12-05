@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,21 +29,38 @@ const (
 	// PreflightStatusFail indicates a pre-flight check failed and blocks release.
 	PreflightStatusFail = "fail"
 
-	gitStatusTimeout = 5 * time.Second
+	gitStatusTimeout         = 5 * time.Second
+	untrackedPorcelainPrefix = "?? "
 )
 
 var (
 	preflightVersionPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 	internalKernelIDPattern = regexp.MustCompile(`\b(?:BLI-\d{15,}-[a-f0-9]{8}|PRI-\d{15,}-[a-f0-9]{8}|GOAL-\d{15,}-[a-f0-9]{8}|CHA-\d{6,})\b`)
+
+	allowedUntrackedRuntimeDirs = []string{
+		paths.ProjectDataDir,
+		".continue",
+		".roo",
+		".zed",
+		".cursor",
+		".claude",
+		".agents",
+		".agent",
+	}
+	allowedUntrackedRuntimeFiles = []string{
+		".mcp.json",
+		".aider.conf.yml",
+	}
 )
 
 // PreflightOptions configures the release pre-flight verification engine.
 type PreflightOptions struct {
-	ProjectRoot          string
-	Version              string
-	RequireCleanWorktree bool
-	CheckGitStatus       func(root string) (clean bool, summary string, err error)
-	CheckSkills          func(root string) (ok bool, summary string, err error)
+	ProjectRoot           string
+	Version               string
+	RequireCleanWorktree  bool
+	AllowUntrackedRuntime bool
+	CheckGitStatus        func(root string) (clean bool, summary string, err error)
+	CheckSkills           func(root string) (ok bool, summary string, err error)
 }
 
 // PreflightCheck records the outcome of a single pre-flight verification gate.
@@ -110,7 +128,10 @@ func RunPreflight(opts PreflightOptions) (*PreflightReport, error) {
 	// 5. Clean Worktree Check
 	gitChecker := opts.CheckGitStatus
 	if gitChecker == nil {
-		gitChecker = defaultCheckGitStatus
+		allowUntrackedRuntime := opts.AllowUntrackedRuntime
+		gitChecker = func(root string) (bool, string, error) {
+			return defaultCheckGitStatusWithOptions(root, allowUntrackedRuntime)
+		}
 	}
 	report.Checks = append(report.Checks, runCleanWorktreeCheck(opts.ProjectRoot, opts.RequireCleanWorktree, gitChecker))
 
@@ -376,6 +397,10 @@ func defaultCheckSkills(root string) (bool, string, error) {
 }
 
 func defaultCheckGitStatus(root string) (bool, string, error) {
+	return defaultCheckGitStatusWithOptions(root, false)
+}
+
+func defaultCheckGitStatusWithOptions(root string, allowUntrackedRuntime bool) (bool, string, error) {
 	cmd, cancel := execwrap.CommandWithTimeout(context.Background(), gitStatusTimeout, "git", "-C", root, "status", "--porcelain")
 	defer cancel()
 
@@ -388,11 +413,74 @@ func defaultCheckGitStatus(root string) (bool, string, error) {
 		return false, "", errors.New(msg)
 	}
 
-	trimmed := strings.TrimSpace(stdout)
-	if trimmed != "" {
-		lines := strings.Split(trimmed, "\n")
-		return false, fmt.Sprintf("worktree dirty (%d modified/untracked path(s))", len(lines)), nil
+	clean, summary := evaluatePorcelainStatus(stdout, allowUntrackedRuntime)
+	return clean, summary, nil
+}
+
+func evaluatePorcelainStatus(stdout string, allowUntrackedRuntime bool) (bool, string) {
+	rawLines := strings.Split(stdout, "\n")
+	lines := make([]string, 0, len(rawLines))
+	for _, rawLine := range rawLines {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		lines = append(lines, line)
 	}
 
-	return true, "git worktree is clean", nil
+	if len(lines) == 0 {
+		return true, "git worktree is clean"
+	}
+	if !allowUntrackedRuntime {
+		return false, fmt.Sprintf("worktree dirty (%d modified/untracked path(s))", len(lines))
+	}
+
+	ignoredRuntime := 0
+	blocking := 0
+	for _, line := range lines {
+		if isAllowedUntrackedRuntimePorcelainLine(line) {
+			ignoredRuntime++
+			continue
+		}
+		blocking++
+	}
+
+	if blocking > 0 {
+		if ignoredRuntime > 0 {
+			return false, fmt.Sprintf("worktree dirty (%d blocking modified/untracked path(s); ignored %d untracked runtime path(s))", blocking, ignoredRuntime)
+		}
+		return false, fmt.Sprintf("worktree dirty (%d modified/untracked path(s))", blocking)
+	}
+
+	return true, fmt.Sprintf("git worktree is clean (ignored %d untracked runtime path(s))", ignoredRuntime)
+}
+
+func isAllowedUntrackedRuntimePorcelainLine(line string) bool {
+	if !strings.HasPrefix(line, untrackedPorcelainPrefix) {
+		return false
+	}
+
+	rawPath := strings.TrimSpace(strings.TrimPrefix(line, untrackedPorcelainPrefix))
+	if rawPath == "" {
+		return false
+	}
+	if len(rawPath) >= 2 && rawPath[0] == '"' && rawPath[len(rawPath)-1] == '"' {
+		if unquoted, err := strconv.Unquote(rawPath); err == nil {
+			rawPath = unquoted
+		}
+	}
+
+	normPath := filepath.ToSlash(rawPath)
+	for _, allowedFile := range allowedUntrackedRuntimeFiles {
+		if normPath == allowedFile {
+			return true
+		}
+	}
+	for _, allowedDir := range allowedUntrackedRuntimeDirs {
+		if normPath == allowedDir || strings.HasPrefix(normPath, allowedDir+"/") {
+			return true
+		}
+	}
+
+	return false
 }
