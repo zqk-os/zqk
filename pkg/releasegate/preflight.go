@@ -58,6 +58,8 @@ var (
 	allowedUntrackedRuntimeFiles = []string{
 		".mcp.json",
 		".aider.conf.yml",
+		".cursorrules",
+		"CLAUDE.md",
 	}
 )
 
