@@ -1019,7 +1019,7 @@ func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
 					if cur, ok := s.jobs[job.ID]; ok && cur != nil {
 						target = cur
 					}
-					if target.Enabled && target.TriggerType == TriggerTypeTimer && target.ScheduleExpr != emptyValue &&
+					if s.handlerFactory != nil && target.Enabled && target.TriggerType == TriggerTypeTimer && target.ScheduleExpr != emptyValue &&
 						(target.CronEntryID == 0 || !s.cron.Entry(target.CronEntryID).Valid()) {
 						if err := s.scheduleTimerJob(target); err == nil {
 							liveJob = target

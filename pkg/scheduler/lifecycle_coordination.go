@@ -639,7 +639,7 @@ func (s *Scheduler) reconcileStaleTimerJobsWithIDs(ctx context.Context, now time
 		_ = concurrency.RunInLockWithLogger(
 			&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, lockLog,
 			func() error {
-				if s.cron != nil {
+				if s.cron != nil && s.handlerFactory != nil {
 					if job.CronEntryID != 0 {
 						s.cron.Remove(job.CronEntryID)
 						job.CronEntryID = 0
@@ -891,11 +891,11 @@ func (s *Scheduler) recoverMissedJob(job *ScheduledJob) {
 		Log()
 
 	if s.cron != nil && job != nil && job.Enabled && job.TriggerType == TriggerTypeTimer && job.ScheduleExpr != emptyValue {
-		if job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid() {
+		if s.handlerFactory != nil && (job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid()) {
 			_ = concurrency.RunInLockWithLogger(
 				&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 				func() error {
-					if job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid() {
+					if s.handlerFactory != nil && (job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid()) {
 						_ = s.scheduleTimerJob(job)
 					}
 					return nil
