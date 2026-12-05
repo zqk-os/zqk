@@ -39,6 +39,10 @@ flags:
   - name: "status"
     type: "stringArray"
     description: "Filter by status (single value, comma-separated, or repeatable, e.g. --status originated,in_progress)"
+  - name: "sort-desc"
+    type: "bool"
+    default: false
+    description: "Sort descending (shorthand for --sort-asc=false)"
 
 help:
   examples:
@@ -56,6 +60,8 @@ help:
       command: "%s list team --federated"
     - comment: "List with sorting"
       command: "%s list backlog_item --sort-by title --sort-asc"
+    - comment: "List with descending sort"
+      command: "%s list backlog_item --sort-by updated_at --sort-desc --limit 10"
     - comment: "List id and updated_at only (projection)"
       command: "%s list backlog_item --fields id,updated_at --sort-by updated_at"
     - comment: "List with pagination"
@@ -94,5 +100,7 @@ conditional_traits:
     traits: ["filterable"]  # Shorthand for status filtering; requires filterable trait
   - flag: "sort-by"
     traits: ["sortable"]    # Requires sortable trait when --sort-by is used
+  - flag: "sort-desc"
+    traits: ["sortable"]    # Shorthand for descending sort; requires sortable trait
   - flag: "fields"
     traits: ["listable"]    # Same as list; projection is post-load only

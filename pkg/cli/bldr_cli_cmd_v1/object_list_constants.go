@@ -13,4 +13,5 @@ const (
 	FlagObjectListFederated     = "federated"
 	FlagObjectListAllNamespaces = "all-namespaces"
 	FlagObjectListStatus        = "status"
+	FlagObjectListSortDesc      = "sort-desc"
 )
