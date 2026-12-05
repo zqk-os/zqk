@@ -10,6 +10,7 @@ import (
 )
 
 func TestVectorCmd_List(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 	cmd := NewVectorCmd()
 
@@ -33,6 +34,7 @@ func TestVectorCmd_List(t *testing.T) {
 }
 
 func TestVectorCmd_ListPrioritized(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 	cmd := NewVectorCmd()
 
@@ -52,6 +54,7 @@ func TestVectorCmd_ListPrioritized(t *testing.T) {
 }
 
 func TestVectorCmd_ListJSON(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 	cmd := NewVectorCmd()
 
@@ -71,6 +74,7 @@ func TestVectorCmd_ListJSON(t *testing.T) {
 }
 
 func TestVectorCmd_Evaluate(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 	bus := events.GetDefaultBus()
 	var evaluatedReceived bool
@@ -102,6 +106,7 @@ func TestVectorCmd_Evaluate(t *testing.T) {
 }
 
 func TestVectorCmd_EvaluateJSON(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 	cmd := NewVectorCmd()
 
@@ -121,6 +126,7 @@ func TestVectorCmd_EvaluateJSON(t *testing.T) {
 }
 
 func TestVectorCmd_SteerDelta(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 	bus := events.GetDefaultBus()
 	var steeredReceived bool
@@ -149,6 +155,7 @@ func TestVectorCmd_SteerDelta(t *testing.T) {
 }
 
 func TestVectorCmd_SteerNaturalLanguage(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 	cmd := NewVectorCmd()
 
