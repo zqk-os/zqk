@@ -232,7 +232,7 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 	return res, nil
 }
 
-func renderKernelSkillBody(slug string, skillObj map[string]any) string {
+func resolveKernelSkillMeta(slug string, skillObj map[string]any) (string, string) {
 	title := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyTitle))
 	if title == "" {
 		title = slug
@@ -245,6 +245,11 @@ func renderKernelSkillBody(slug string, skillObj map[string]any) string {
 		desc = title
 	}
 	desc = strings.ReplaceAll(strings.Join(strings.Fields(desc), " "), "---", "--")
+	return title, desc
+}
+
+func renderKernelSkillBody(slug string, skillObj map[string]any) string {
+	title, desc := resolveKernelSkillMeta(slug, skillObj)
 
 	instructions := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyInstructions))
 	if instructions == "" {
@@ -257,19 +262,7 @@ func renderKernelSkillBody(slug string, skillObj map[string]any) string {
 // RenderKernelSkillMarkdown renders a canonical, sealed SKILL.md document from a kernel
 // agent_skill object. The rendered document always passes skill.VerifySeal.
 func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
-	title := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyTitle))
-	if title == "" {
-		title = slug
-	}
-	desc := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyInstructionsSummary))
-	if desc == "" {
-		desc = conciseSummaryLine(objects.GetString(skillObj, objects.FieldKeyDescription))
-	}
-	if desc == "" {
-		desc = title
-	}
-	desc = strings.ReplaceAll(strings.Join(strings.Fields(desc), " "), "---", "--")
-
+	_, desc := resolveKernelSkillMeta(slug, skillObj)
 	body := renderKernelSkillBody(slug, skillObj)
 
 	version := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeySchemaVersion))
