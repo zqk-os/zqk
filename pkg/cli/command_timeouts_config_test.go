@@ -189,3 +189,20 @@ func TestCommandTimeouts_grepRulesAllowLargeRepoStatsAndReindex(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandTimeouts_daemonTopAllowsMultiSamplePolling(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	rule := findMatchingRule("zqk daemon top --count 10 --interval 2s", &cfg)
+	if rule == nil {
+		t.Fatal("no timeout rule found for 'daemon top'")
+	}
+	to := parseRuleDuration(t, "timeout", "daemon top", rule.Timeout)
+	if to < 5*time.Minute {
+		t.Errorf("daemon top has timeout %v, want >= 5m for multi-sample polling", to)
+	}
+	idle := parseRuleDuration(t, "idle_shutdown_duration", "daemon top", rule.IdleShutdownDuration)
+	if idle < 2*time.Minute {
+		t.Errorf("daemon top has idle_shutdown_duration %v, want >= 2m", idle)
+	}
+}
