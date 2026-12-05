@@ -79,7 +79,7 @@ zqk agent usage --since 7d --export-csv reports/llm-usage-7d.csv
 
 ## 4. Polyglot `zgrep` Cross-File References & ROI Telemetry
 
-ZQK's AST-aware search engine supports 9 priority languages: **Go, C, C++, Rust, Java, Python, TypeScript, Vue.js (`.vue`), and React (`.tsx`/`.jsx`)**.
+ZQK's AST-aware search engine supports 11 priority languages: **Go, C, C++, Rust, Java, Python, TypeScript, Vue.js (`.vue`), React (`.tsx`/`.jsx`), Ruby, and Shell**.
 
 ```bash
 # Find cross-file definitions and references for a symbol across all 9 languages
@@ -180,4 +180,26 @@ zqk grep -c 'Engine'
 
 # Reverse-sort object listings without verbose sort flags
 zqk object list priority_plan --sort-by id --sort-desc --limit 5
+```
+
+---
+
+## 9. Strict Daemon Gating, MCP YAML Parity & Scoped Docman/Search Filters (`v0.11.10`)
+
+`v0.11.10` adds fail-closed daemon fleet gating, structured YAML output for MCP diagnostics, repeatable `--include`/`--exclude` search globs, and `--path`-scoped docman registration and verification:
+
+```bash
+# Fail closed if the overseer is down or any enabled daemon is stopped/stale
+zqk daemon status --strict
+
+# Emit machine-readable YAML from MCP diagnostics and session pruning
+zqk mcp doctor -f yaml
+zqk mcp prune --dry-run -f yaml
+
+# Scope docman registration and cryptographic verification to specific files or subtrees
+zqk docman register --path docs/releases/v0.11.10.md
+zqk docman verify --path docs/releases/v0.11.10.md -f json
+
+# Combine repeatable --include and --exclude globs in polyglot zgrep
+zqk grep --include '*.go' --exclude '*_test.go' -l "Engine"
 ```
