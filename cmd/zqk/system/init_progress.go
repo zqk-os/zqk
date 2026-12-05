@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // initProgress provides in-process interactive stage updates and periodic heartbeats
@@ -115,9 +115,9 @@ func (p *initProgress) Summary(projectRoot string) {
 
 		docsIndexPath := filepath.Join(projectRoot, "docs", "INDEX.md")
 		gettingStartedPath := filepath.Join(projectRoot, "ZQK_GETTING_STARTED.md")
-		if _, err := os.Stat(docsIndexPath); err == nil {
+		if _, err := fileutil.Stat(docsIndexPath); err == nil {
 			fmt.Fprintln(p.out, "  • Docs & Architecture:       docs/INDEX.md")
-		} else if _, err := os.Stat(gettingStartedPath); err == nil {
+		} else if _, err := fileutil.Stat(gettingStartedPath); err == nil {
 			fmt.Fprintln(p.out, "  • Getting Started Guide:     ZQK_GETTING_STARTED.md")
 		} else {
 			fmt.Fprintln(p.out, "  • Online Documentation:      https://docs.zqk.dev")

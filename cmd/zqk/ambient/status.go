@@ -3,7 +3,6 @@ package ambient
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -136,7 +135,7 @@ func buildStoppedStatus() (map[string]any, *ambient.AmbientTelemetryReport) {
 func buildRunningStatus(projectRoot string, pid int) (map[string]any, *ambient.AmbientTelemetryReport) {
 	var uptime time.Duration
 	pidPath := ambientPIDFilePath(projectRoot)
-	if fi, err := os.Stat(pidPath); err == nil {
+	if fi, err := fileutil.Stat(pidPath); err == nil {
 		uptime = time.Since(fi.ModTime()).Round(time.Millisecond)
 	}
 
