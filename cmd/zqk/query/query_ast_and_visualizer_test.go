@@ -44,6 +44,7 @@ func setupCycle100TestKernel(t *testing.T) (string, *cli.Processor) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := NewQueryCmd()
@@ -144,6 +145,7 @@ func TestCycle100_RunQuery_ExecutionWithMatchedRows(t *testing.T) {
 func TestCycle100_RunQuery_StdinReadErrors(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	// Stdin error via args[0] == "-"
@@ -204,6 +206,7 @@ func TestCycle100_ExtractTargetKinds_ComplexAST(t *testing.T) {
 func TestCycle100_PopulateIndexFromStorage_EdgeCases(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := NewQueryCmd()
@@ -388,6 +391,7 @@ func TestCycle100_REPL_PrintKindsAndRelations_NilAndEdgeCases(t *testing.T) {
 func TestCycle100_REPL_ScannerError(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := NewQueryCmd()
