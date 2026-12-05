@@ -15,4 +15,6 @@ const (
 	FlagDocmanVerifyAutoSeal        = "auto-seal"
 	FlagDocmanVerifyStrict          = "strict"
 	FlagDocmanVerifyIncludeArchived = "include-archived"
+	FlagDocmanVerifyArchiveMissing  = "archive-missing"
+	FlagDocmanVerifyDryRun          = "dry-run"
 )

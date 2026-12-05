@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -17,7 +16,7 @@ func TestVerifier_VerifyAndAutoSeal(t *testing.T) {
 	tmpDir := t.TempDir()
 	relDoc := "docs/architecture/test_doc.md"
 	fullDocPath := filepath.Join(tmpDir, relDoc)
-	if err := os.MkdirAll(filepath.Dir(fullDocPath), paths.DirPerm750); err != nil {
+	if err := fileutil.MkdirAll(filepath.Dir(fullDocPath), paths.DirPerm750); err != nil {
 		t.Fatalf("failed to create dir: %v", err)
 	}
 
@@ -93,5 +92,127 @@ func TestVerifier_VerifyAndAutoSeal(t *testing.T) {
 	}
 	if resDrift.Drifted != 1 || len(resDrift.Violations) == 0 {
 		t.Fatalf("expected drift violation, got: %+v", resDrift)
+	}
+}
+
+func TestVerifier_ArchiveMissingAndDryRun(t *testing.T) {
+	tmpDir := t.TempDir()
+	existingRel := "docs/architecture/existing_doc.md"
+	missingRel := "docs/architecture/deleted_doc.md"
+	fullExisting := filepath.Join(tmpDir, existingRel)
+	if err := fileutil.MkdirAll(filepath.Dir(fullExisting), paths.DirPerm750); err != nil {
+		t.Fatalf("failed to create dir: %v", err)
+	}
+
+	content := "# Existing Doc\nStill present on disk."
+	if err := fileutil.WriteFile(fullExisting, []byte(content), paths.FilePerm644); err != nil {
+		t.Fatalf("failed to write existing doc: %v", err)
+	}
+	h := sha256.Sum256([]byte(content))
+	existingHash := hex.EncodeToString(h[:])
+	existingSize := int64(len(content))
+
+	mockStorage := newMockDocStorageProvider()
+	ctx := context.Background()
+
+	existingID := "DOC-EXIST-001"
+	missingID := "DOC-MISS-001"
+
+	_ = mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     existingID,
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   existingRel,
+		"content_hash":         existingHash,
+		"content_size":         existingSize,
+	})
+	_ = mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     missingID,
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   missingRel,
+		"content_hash":         existingHash,
+		"content_size":         existingSize,
+	})
+
+	verifier := NewVerifier(mockStorage, tmpDir)
+
+	// 1. Default read-only mode: missing target reported as violation, NOT mutated
+	resDefault, err := verifier.Verify(ctx, "debug", VerifyOptions{})
+	if err != nil {
+		t.Fatalf("default verify error: %v", err)
+	}
+	if resDefault.TotalChecked != 2 || resDefault.Passed != 1 || resDefault.Missing != 1 || len(resDefault.Violations) != 1 {
+		t.Fatalf("unexpected default verify result: %+v", resDefault)
+	}
+	if resDefault.ArchivedMissing != 0 || len(resDefault.DryRunArchiveIDs) != 0 {
+		t.Fatalf("expected zero archive actions in default mode, got: %+v", resDefault)
+	}
+	missingObj, _ := mockStorage.Read(ctx, nil, missingID)
+	if missingObj[objects.FieldKeyStatus] != objects.ObjectStatusActive {
+		t.Fatalf("expected missing doc status to remain active in default mode, got %v", missingObj[objects.FieldKeyStatus])
+	}
+
+	// 2. Negative/boundary case: --dry-run without --archive-missing behaves safely without mutating
+	resDryOnly, err := verifier.Verify(ctx, "debug", VerifyOptions{DryRun: true})
+	if err != nil {
+		t.Fatalf("dry-run only verify error: %v", err)
+	}
+	if resDryOnly.Missing != 1 || len(resDryOnly.Violations) != 1 || resDryOnly.ArchivedMissing != 0 || len(resDryOnly.DryRunArchiveIDs) != 0 {
+		t.Fatalf("unexpected dry-run only result: %+v", resDryOnly)
+	}
+	missingObj, _ = mockStorage.Read(ctx, nil, missingID)
+	if missingObj[objects.FieldKeyStatus] != objects.ObjectStatusActive {
+		t.Fatalf("expected missing doc status to remain active with dry-run only, got %v", missingObj[objects.FieldKeyStatus])
+	}
+
+	// 3. --archive-missing --dry-run: reports candidate missing entry, status remains unchanged
+	resDryArchive, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		ArchiveMissing: true,
+		DryRun:         true,
+	})
+	if err != nil {
+		t.Fatalf("archive-missing dry-run error: %v", err)
+	}
+	if resDryArchive.Missing != 1 || resDryArchive.ArchivedMissing != 0 || len(resDryArchive.DryRunArchiveIDs) != 1 || resDryArchive.DryRunArchiveIDs[0] != missingID {
+		t.Fatalf("unexpected archive-missing dry-run result: %+v", resDryArchive)
+	}
+	if len(resDryArchive.Violations) != 1 {
+		t.Fatalf("expected violation preserved during dry-run, got: %+v", resDryArchive.Violations)
+	}
+	missingObj, _ = mockStorage.Read(ctx, nil, missingID)
+	if missingObj[objects.FieldKeyStatus] != objects.ObjectStatusActive {
+		t.Fatalf("expected missing doc status to remain active after dry-run, got %v", missingObj[objects.FieldKeyStatus])
+	}
+
+	// 4. --archive-missing: archives missing-target entry, leaves existing entry active, clears violation
+	resArchive, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		ArchiveMissing: true,
+	})
+	if err != nil {
+		t.Fatalf("archive-missing error: %v", err)
+	}
+	if resArchive.Missing != 1 || resArchive.ArchivedMissing != 1 || len(resArchive.ArchivedMissingIDs) != 1 || resArchive.ArchivedMissingIDs[0] != missingID {
+		t.Fatalf("unexpected archive-missing result: %+v", resArchive)
+	}
+	if len(resArchive.Violations) != 0 {
+		t.Fatalf("expected 0 remaining violations after archiving missing target, got: %+v", resArchive.Violations)
+	}
+	missingObj, _ = mockStorage.Read(ctx, nil, missingID)
+	if missingObj[objects.FieldKeyStatus] != objects.ObjectStatusArchived {
+		t.Fatalf("expected missing doc status to be archived, got %v", missingObj[objects.FieldKeyStatus])
+	}
+	existingObj, _ := mockStorage.Read(ctx, nil, existingID)
+	if existingObj[objects.FieldKeyStatus] != objects.ObjectStatusActive {
+		t.Fatalf("expected existing doc status to remain active, got %v", existingObj[objects.FieldKeyStatus])
+	}
+
+	// 5. Subsequent Verify skips newly archived entry with 0 violations
+	resAfter, err := verifier.Verify(ctx, "debug", VerifyOptions{})
+	if err != nil {
+		t.Fatalf("subsequent verify error: %v", err)
+	}
+	if resAfter.TotalChecked != 1 || resAfter.Passed != 1 || resAfter.Missing != 0 || resAfter.SkippedArchived != 1 || len(resAfter.Violations) != 0 {
+		t.Fatalf("expected subsequent verify to skip archived entry cleanly, got: %+v", resAfter)
 	}
 }

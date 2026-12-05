@@ -30,6 +30,8 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 	autoSeal, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyAutoSeal)
 	strict, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyStrict)
 	includeArchived, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyIncludeArchived)
+	archiveMissing, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyArchiveMissing)
+	dryRun, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyDryRun)
 
 	verifier := docman.NewVerifier(env.storageProvider, env.projectRoot)
 
@@ -40,6 +42,8 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 		AutoSeal:        autoSeal,
 		Strict:          strict,
 		IncludeArchived: includeArchived,
+		ArchiveMissing:  archiveMissing,
+		DryRun:          dryRun,
 	}
 
 	logging.Fluent(env.logger).Info("Running doc_entry cryptographic verification").
@@ -48,6 +52,8 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 		Bool("shipped_only", env.shippedOnly).
 		Bool("auto_seal", autoSeal).
 		Bool("include_archived", includeArchived).
+		Bool("archive_missing", archiveMissing).
+		Bool("dry_run", dryRun).
 		Log()
 
 	res, err := verifier.Verify(env.ctx, env.profile, opts)
@@ -66,6 +72,27 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 	}
 	if autoSeal {
 		sb.WriteString(fmt.Sprintf("  - Auto-sealed: %d\n", res.AutoSealed))
+	}
+	if archiveMissing {
+		if dryRun {
+			sb.WriteString(fmt.Sprintf("  - Would archive (missing, dry-run): %d\n", len(res.DryRunArchiveIDs)))
+		} else {
+			sb.WriteString(fmt.Sprintf("  - Archived (missing): %d\n", res.ArchivedMissing))
+		}
+	}
+
+	if len(res.DryRunArchiveIDs) > 0 {
+		sb.WriteString("\nDry-run archive candidates (no changes made):\n")
+		for _, id := range res.DryRunArchiveIDs {
+			sb.WriteString(fmt.Sprintf("  - %s\n", id))
+		}
+	}
+
+	if len(res.ArchivedMissingIDs) > 0 {
+		sb.WriteString("\nArchived missing doc_entry object(s):\n")
+		for _, id := range res.ArchivedMissingIDs {
+			sb.WriteString(fmt.Sprintf("  - %s\n", id))
+		}
 	}
 
 	if len(res.Violations) > 0 {
