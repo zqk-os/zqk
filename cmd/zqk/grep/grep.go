@@ -50,6 +50,7 @@ func NewGrepCmd() *cobra.Command {
 		AddExample("List unique file paths containing matches", "%s grep -l 'Engine'").
 		AddExample("Count matches per file without emitting match lines", "%s grep -c 'Engine'").
 		AddExample("Exclude test files from search", "%s grep 'Engine' --exclude '*_test.go'").
+		AddExample("Restrict search to test files only", "%s grep 'Engine' --include '*_test.go'").
 		AddExample("Polyglot symbol-index coverage telemetry", "%s grep --stats").
 		AddExample("Per-language symbol-index telemetry in JSON", "%s grep --stats --stats-lang go,python -f json").
 		AddExample("Pilot ROI compliance & token savings scorecard", "%s grep --roi").
@@ -75,6 +76,7 @@ func NewGrepCmd() *cobra.Command {
 	cmd.Flags().BoolP("files-with-matches", "l", false, "Print only unique file paths containing at least one match")
 	cmd.Flags().BoolP("count", "c", false, "Print per-file match counts without emitting matching lines")
 	cmd.Flags().Bool("vendor", false, "Include vendor directories in search")
+	cmd.Flags().StringArray("include", nil, "Restrict search to files matching glob pattern (repeatable or comma-separated, e.g. --include '*_test.go' --include 'docs/*')")
 	cmd.Flags().StringArray("exclude", nil, "Exclude files or directories matching glob pattern (repeatable or comma-separated, e.g. --exclude '*_test.go' --exclude 'docs/*')")
 	cmd.Flags().Bool("roi", false, "Display zgrep compliance ratio and estimated token savings ROI scorecard")
 	cmd.Flags().Float64("min-compliance", 0, "With --roi, fail closed if zgrep compliance ratio is below this percentage (0-100)")
@@ -99,6 +101,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	maxCount := flags.Int(cmd, "max-count")
 	maxTokens := flags.Int(cmd, "max-tokens")
 	rawExts := flags.StringArray(cmd, "ext")
+	rawIncludes := flags.StringArray(cmd, "include")
 	rawExcludes := flags.StringArray(cmd, "exclude")
 	useIndex := flags.Bool(cmd, "use-index")
 	reindex := flags.Bool(cmd, "reindex")
@@ -139,26 +142,15 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	if extErr != nil {
 		return search.SearchOptions{}, false, "", extErr
 	}
-	excludePatterns := collectGrepExcludes(rawExcludes)
+	includePatterns := collectGrepGlobs(rawIncludes)
+	excludePatterns := collectGrepGlobs(rawExcludes)
 
 	query, searchPath, targetErr := resolveGrepTarget(args, pathFlag, cgOpts.Mode, refsChanged, astMode, astKind, astReceiver, reindex)
 	if targetErr != nil {
 		return search.SearchOptions{}, false, "", targetErr
 	}
 
-	mode := search.ModeText
-	switch {
-	case refsChanged:
-		mode = search.ModeRefs
-	case astMode || astKind != "" || astReceiver != "":
-		mode = search.ModeAST
-	}
-
-	effectiveMaxTokens := maxTokens
-	normalizedFormat := strings.ToLower(strings.TrimSpace(format))
-	if effectiveMaxTokens <= 0 && (normalizedFormat == "compact" || normalizedFormat == "json" || normalizedFormat == "jsonl") {
-		effectiveMaxTokens = search.DefaultMaxTokens
-	}
+	mode, effectiveMaxTokens, normalizedFormat := resolveGrepModeAndTokens(refsChanged, astMode, astKind, astReceiver, maxTokens, format)
 
 	opts := search.SearchOptions{
 		Query:            query,
@@ -171,6 +163,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 		ASTReceiver:      astReceiver,
 		RefsSymbol:       refsSymbol,
 		FileExtensions:   fileExts,
+		IncludePatterns:  includePatterns,
 		ExcludePatterns:  excludePatterns,
 		MaxMatches:       maxCount,
 		MaxTokens:        effectiveMaxTokens,
@@ -184,6 +177,22 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	}
 
 	return opts, reindex, format, nil
+}
+
+func resolveGrepModeAndTokens(refsChanged, astMode bool, astKind, astReceiver string, maxTokens int, format string) (search.Mode, int, string) {
+	mode := search.ModeText
+	switch {
+	case refsChanged:
+		mode = search.ModeRefs
+	case astMode || astKind != "" || astReceiver != "":
+		mode = search.ModeAST
+	}
+	effectiveMaxTokens := maxTokens
+	normalizedFormat := strings.ToLower(strings.TrimSpace(format))
+	if effectiveMaxTokens <= 0 && (normalizedFormat == "compact" || normalizedFormat == "json" || normalizedFormat == "jsonl") {
+		effectiveMaxTokens = search.DefaultMaxTokens
+	}
+	return mode, effectiveMaxTokens, normalizedFormat
 }
 
 func validateGrepSummaryFlags(filesWithMatches, countMode bool, cgMode callGraphMode) error {
@@ -216,9 +225,9 @@ func collectGrepExtensions(rawExts, rawLangs []string) ([]string, error) {
 	return append(fileExts, langExts...), nil
 }
 
-func collectGrepExcludes(rawExcludes []string) []string {
+func collectGrepGlobs(rawPatterns []string) []string {
 	var patterns []string
-	for _, entry := range rawExcludes {
+	for _, entry := range rawPatterns {
 		for _, part := range strings.Split(entry, ",") {
 			part = strings.TrimSpace(part)
 			if part != "" {
