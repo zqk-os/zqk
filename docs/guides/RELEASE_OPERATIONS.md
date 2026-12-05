@@ -1,6 +1,11 @@
 # Release Operations & Multi-Surface Synchronization Runbook
 
-Canonical operator runbook for cutting formal `v0.x.y` releases of the **ZQK Knowledge Kernel** and keeping all three public surfaces — **GitHub Releases + Homebrew Tap**, **Documentation Portal (`https://docs.zqk.dev`)**, and **Marketing Website (`https://zqk.dev`)** — strictly synchronized with zero version drift.
+Canonical operator runbook for cutting formal `v0.x.y` releases of the **ZQK Knowledge Kernel** and keeping all **4 public release surfaces** strictly synchronized with zero version drift:
+
+1. **GitHub Releases + Cosign/Syft** (`https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z`)
+2. **Homebrew Tap** (`zqk-os/homebrew-tap/Formula/zqk.rb`)
+3. **Documentation Portal** (`https://docs.zqk.dev`)
+4. **Marketing Website** (`https://zqk.dev`)
 
 ---
 
@@ -20,9 +25,23 @@ go build -o bin/zqk-vet ./cmd/zqk-vet
 ./bin/zqk daemon recycle --timeout 30s
 ./bin/zqk system doctor
 
-# 4. Run automated release pre-flight verification (SemVer, git cleanliness, release notes, zero leaked internal IDs)
-./bin/zqk ci release-preflight --version vX.Y.Z
+# 4. Run automated release pre-flight verification across all 4 public release surfaces
+./bin/zqk ci release-preflight \
+  --version vX.Y.Z \
+  --allow-untracked-runtime \
+  --check-docs-parity \
+  --website-root <path-to-website-checkout> \
+  --homebrew-formula <path-to-homebrew-tap>/Formula/zqk.rb
 ```
+
+Key `zqk ci release-preflight` flags:
+
+- `--version vX.Y.Z`: Target semantic version tag; verifies SemVer format, release notes presence (`docs/releases/vX.Y.Z.md`), public docs hygiene, and zero leaked internal IDs.
+- `--allow-untracked-runtime` (PR #1634): Permits live untracked `.zqk/` runtime state and IDE onboarding files during clean-worktree verification while still **failing closed** on any tracked modifications or non-runtime untracked source/docs files.
+- `--check-docs-parity`: Verifies release docs, Documentation Portal HTML, Marketing Website version badge, and Homebrew Tap formula version/checksum parity (auto-enabled whenever `--docs-portal-root`, `--website-root`, or `--homebrew-formula` is provided).
+- `--docs-portal-root <path>`: Optional static docs-portal checkout root path for HTML release-page parity.
+- `--website-root <path>`: Optional Marketing Website checkout root path for displayed version badge parity.
+- `--homebrew-formula <path>`: Optional `Formula/zqk.rb` path for Homebrew Tap version and `sha256` parity.
 
 > **Important:** Always rebuild `bin/zqk-vet` alongside `bin/zqk` whenever CLI commands or `.zqk/cli/specs/` files have changed on `main`. The pre-push hook validates CLI specs against the compiled `bin/zqk-vet` binary.
 
@@ -57,23 +76,30 @@ git push origin vX.Y.Z
 
 Pushing `vX.Y.Z` triggers `.github/workflows/release.yml`, which:
 - Cross-compiles all release archives via GoReleaser
-- Signs checksums with keyless Cosign (OIDC)
+- Signs checksums with keyless Cosign (OIDC) and generates SPDX/CycloneDX SBOMs via Syft
 - Publishes the GitHub Release at `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z`
-- Updates the Homebrew formula in `zqk-os/homebrew-tap`
+- Updates the Homebrew formula in `zqk-os/homebrew-tap` (`Formula/zqk.rb`)
 - Runs the Docs Portal verification job
 
-### Verifying & Manually Syncing Homebrew Tap (`zqk-os/homebrew-tap`)
+### Verifying & Manually Syncing Homebrew Tap (`zqk-os/homebrew-tap/Formula/zqk.rb`)
 
-If `HOMEBREW_TAP_GITHUB_TOKEN` is not configured in GitHub Actions secrets, `release.yml` logs a warning and skips updating `Formula/zqk.rb`. Always verify the tap formula version and sync directly from the published checksums if needed:
+If `HOMEBREW_TAP_GITHUB_TOKEN` is not configured in GitHub Actions secrets, `release.yml` logs a warning and skips updating `Formula/zqk.rb`. Always verify the tap formula version and synchronize directly from the official GoReleaser checksums using `scripts/open-core/update-homebrew-formula.sh vX.Y.Z <checksums.txt>`:
 
 ```bash
-# Verify current Homebrew formula version
+# Verify current Homebrew formula version and checksums
 gh api repos/zqk-os/homebrew-tap/contents/Formula/zqk.rb --jq '.content' | base64 -d | grep -E "version|sha256"
 
-# Sync Formula/zqk.rb atomically from official GitHub Release checksums
+# Download the official GitHub Release checksums file
 gh release download vX.Y.Z --pattern '*checksums.txt' --dir /tmp
-bash scripts/open-core/update-homebrew-formula.sh vX.Y.Z /tmp/zqk_X.Y.Z_checksums.txt
+
+# Optional: preview rendered Formula/zqk.rb without pushing to GitHub
+scripts/open-core/update-homebrew-formula.sh vX.Y.Z /tmp/zqk_X.Y.Z_checksums.txt --dry-run
+
+# Sync Formula/zqk.rb atomically across macOS/Linux (arm64/amd64) via GitHub API
+scripts/open-core/update-homebrew-formula.sh vX.Y.Z /tmp/zqk_X.Y.Z_checksums.txt
 ```
+
+> **Note:** `scripts/open-core/update-homebrew-formula.sh` extracts `darwin_arm64`, `darwin_amd64`, `linux_arm64`, and `linux_amd64` SHA-256 digests from `<checksums.txt>` and commits the updated `Formula/zqk.rb` to `zqk-os/homebrew-tap` (override target repo with `HOMEBREW_TAP`; requires `GH_TOKEN` / authenticated `gh` with `contents:write` unless `--dry-run` is passed).
 
 Monitor completion:
 
@@ -119,9 +145,21 @@ npm run build
 
 ## 6. Post-Release Verification & Hygiene
 
-- Verify all three surfaces match `vX.Y.Z`:
-  - `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z`
-  - `https://docs.zqk.dev/releases/vX.Y.Z.html`
-  - `https://zqk.dev`
+- Verify all **4 public release surfaces** match `vX.Y.Z`:
+  1. **GitHub Releases + Cosign/Syft**: `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z` (release archives, `checksums.txt`, keyless Cosign signatures, and Syft SBOMs)
+  2. **Homebrew Tap**: `zqk-os/homebrew-tap/Formula/zqk.rb` (`version` and all 4 platform `sha256` digests match `checksums.txt`)
+  3. **Documentation Portal**: `https://docs.zqk.dev/releases/vX.Y.Z.html`
+  4. **Marketing Website**: `https://zqk.dev`
+- Re-run `zqk ci release-preflight` with full multi-surface parity flags to confirm zero version drift across local checkouts:
+
+```bash
+./bin/zqk ci release-preflight \
+  --version vX.Y.Z \
+  --allow-untracked-runtime \
+  --check-docs-parity \
+  --website-root <path-to-website-checkout> \
+  --homebrew-formula <path-to-homebrew-tap>/Formula/zqk.rb
+```
+
 - Run `./bin/zqk docman register` so `docs/releases/vX.Y.Z.md` is indexed in the Knowledge Kernel CAS.
 - Archive completed priority plans via `./bin/zqk object park <PRI-ID> --to archived` while maintaining the 3-plan runway.

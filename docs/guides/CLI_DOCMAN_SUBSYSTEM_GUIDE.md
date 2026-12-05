@@ -21,7 +21,7 @@ The `zqk docman` command group provides an integrated suite of documentation ope
 | Command | Category | Purpose | Primary Flags & Options | Example |
 |---|---|---|---|---|
 | `zqk docman register` | Registration Pipeline | Discovers markdown documents and registers them as `doc_entry` graph objects | `--subtrees`, `--shipped-only`, `--dry-run`, `--update-existing`, `--format`, `--context` | `zqk docman register --shipped-only` |
-| `zqk docman verify` | Integrity & Drift | Cryptographically verifies `doc_entry` objects against disk and detects drift | `--ids`, `--subtrees`, `--shipped-only`, `--auto-seal`, `--strict`, `--format`, `--context` | `zqk docman verify --strict` |
+| `zqk docman verify` | Integrity & Drift | Cryptographically verifies `doc_entry` objects against disk and detects drift | `--ids`, `--subtrees`, `--shipped-only`, `--auto-seal`, `--strict`, `--include-archived`, `--archive-missing`, `--dry-run`, `--format`, `--context` | `zqk docman verify --strict` |
 
 ### 1. `zqk docman register` Flags & Options
 
@@ -46,6 +46,9 @@ The `zqk docman` command group provides an integrated suite of documentation ope
 | `--shipped-only` | - | `bool` | `false` | Only verify shipped documentation subtrees |
 | `--auto-seal` | - | `bool` | `false` | Compute current SHA-256 hash and byte length on disk and update stored `doc_entry` hashes (heals drift) |
 | `--strict` | - | `bool` | `true` | Fail closed with a non-zero exit code if any drift, unsealed, or missing documents are detected |
+| `--include-archived` | - | `bool` | `false` | Include archived `doc_entry` objects in verification (PR #1623: archived entries are skipped by default; pass `--include-archived` for full historical audits) |
+| `--archive-missing` | - | `bool` | `false` | Opt-in archival of orphaned `doc_entry` records whose target file no longer exists on disk, transitioning them to `archived` status (PR #1638) |
+| `--dry-run` | - | `bool` | `false` | Preview missing-target archival and other remediation actions without mutating Knowledge Kernel CAS storage |
 | `--format` | `-f` | `string` | `table` | Output format: `table`, `json`, `yaml`, `raw` |
 | `--output` | `-o` | `string` | stdout | Write verification report to target file path |
 
@@ -135,6 +138,8 @@ The verifier (`docman.Verifier`) guarantees documentation integrity:
   - `Drifted`: File has been altered on disk; hash or size does not match stored values.
   - `Unsealed`: `doc_entry` exists in storage but lacks content hash or size metadata.
   - `Missing`: `doc_entry` references a target path that does not exist on disk.
+- **Archived Entry Filtering (`--include-archived`)**: By default (PR #1623), `zqk docman verify` skips `doc_entry` objects whose status is `archived` so retired or historical documents do not block active verification runs. Pass `--include-archived` when performing a full historical audit across all registered entries.
+- **Orphaned Entry Archival (`--archive-missing`, `--dry-run`)**: When a tracked markdown document is intentionally removed from the repository, its `doc_entry` becomes `Missing`. Pass `--archive-missing` (PR #1638) to opt in to transitioning those orphaned `doc_entry` records to `archived` status. Combine with `--dry-run` first to preview which missing-target entries would be archived without mutating Knowledge Kernel CAS storage.
 - **Auto-Sealing (`--auto-seal`)**: When files are intentionally updated by developers or agents, running verify with `--auto-seal` re-computes hashes and sizes, updating the CAS storage and restoring pristine status.
 - **Fail-Closed Gate (`--strict`)**: In CI/CD pipelines and pre-commit checks, strict mode exits with an error if any drift or unsealed documents are present, preventing unverified changes from reaching production.
 
@@ -194,6 +199,21 @@ Heal drifted documents after intentional content updates:
 ```bash
 # Recompute SHA-256 signatures and seal all updated documents in storage
 zqk docman verify --shipped-only --auto-seal
+```
+
+### Recipe 6: Historical Audits & Orphaned Entry Archival
+
+Audit archived documentation entries or safely archive orphaned `doc_entry` records whose target files were removed from disk:
+
+```bash
+# Include archived doc_entry objects for a full historical audit (skipped by default)
+zqk docman verify --include-archived
+
+# Preview which missing-target doc_entry objects would be archived without mutating CAS
+zqk docman verify --archive-missing --dry-run
+
+# Archive orphaned doc_entry records whose target markdown files no longer exist on disk
+zqk docman verify --archive-missing
 ```
 
 ---
