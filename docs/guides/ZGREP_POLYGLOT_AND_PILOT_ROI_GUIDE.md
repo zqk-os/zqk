@@ -109,8 +109,37 @@ Telemetry Log:                 /path/to/repo/.zqk/logs/zgrep_compliance.jsonl
 
 ---
 
-## 5. Related References
+## 5. Polyglot Call-Graph, Transitive Impact & Symbol-Index Telemetry
+
+Beyond literal and AST declaration queries, `zqk grep` provides zero-CGO polyglot call-graph traversal and symbol-index coverage telemetry across all 9 supported languages (Go, TypeScript/JS, Python, Rust, Java, C#, C/C++, Ruby, and PHP):
+
+```bash
+# 1-hop incoming callers of a symbol
+zqk grep --callers FindCallers pkg/search
+
+# 1-hop outgoing callees invoked by a symbol
+zqk grep --callees FindCallers pkg/search
+
+# Multi-hop transitive impact analysis with bounded depth (default 3, max 10)
+zqk grep --impact FindCallers --depth 2 pkg/search
+
+# Export call-graph or impact subgraph as Mermaid or Graphviz DOT
+zqk grep --impact FindCallers --depth 2 --graph-format mermaid pkg/search
+zqk grep --callers FindCallers --graph-format dot pkg/search
+
+# Inspect polyglot symbol-index coverage and per-language breakdown
+zqk grep --stats pkg/search
+zqk grep --stats --stats-lang go,python -f json
+```
+
+These graph and coverage views help agents and engineers scope blast radius before editing, verify polyglot symbol indexing health, and embed up-to-date call-graph diagrams directly into architecture docs and PR descriptions.
+
+---
+
+## 6. Related References
 
 - [Community First-Run Walkthrough](../onboarding/COMMUNITY_FIRST_RUN.md)
 - [Verification Data Spec & Evidence Guide](./VERIFICATION_DATA_SPEC_AND_EVIDENCE_GUIDE.md)
 - [Kernel Object Administration Guide](./KERNEL_OBJECT_ADMINISTRATION.md)
+
+- [Polyglot AST Call-Graph & Transitive Impact ADR](../architecture/ADR_POLYGLOT_AST_CALLGRAPH_AND_IMPACT_ENGINE.md)
