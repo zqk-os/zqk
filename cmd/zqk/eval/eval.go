@@ -334,13 +334,19 @@ func newLLMScrutinyCmd() *cobra.Command {
 				report.Rankings = report.Rankings[:topFlag]
 			}
 
-			switch strings.ToLower(formatFlag) {
+			switch strings.ToLower(strings.TrimSpace(formatFlag)) {
 			case "json":
 				data, err := json.MarshalIndent(report, "", "  ")
 				if err != nil {
 					return err
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), string(data))
+			case "yaml", "yml":
+				data, err := yaml.Marshal(report)
+				if err != nil {
+					return err
+				}
+				fmt.Fprint(cmd.OutOrStdout(), string(data))
 			case "md", "markdown":
 				fmt.Fprint(cmd.OutOrStdout(), eval.FormatMarkdown(report))
 			default:
