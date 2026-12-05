@@ -128,6 +128,7 @@ func TestMigrationSubsystem_OperationalDynamicProof(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -388,6 +389,7 @@ func TestMigrationSubsystem_AdversarialBoundary_Prerequisites(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -456,6 +458,7 @@ func TestMigrationSubsystem_AdversarialBoundary_SnapshotsAndContinueOnError(t *t
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	ctx := context.Background()
@@ -557,6 +560,7 @@ func TestMigrationSubsystem_AdversarialBoundary_ValidationRules(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -635,6 +639,7 @@ func TestMigrationSubsystem_AdversarialBoundary_StepsDetailedEdgeCases(t *testin
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -885,6 +890,7 @@ func TestMigrationSubsystem_AdversarialBoundary_CoordinationAndHistory(t *testin
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	// 1. createContextWithLoggingProfile profile variations
 	profiles := []string{

@@ -45,6 +45,15 @@ func (e *Executor) SetSnapshotCreator(c SnapshotCreator) {
 	e.snapshotCreator = c
 }
 
+// Drain waits for all asynchronous migration coordinator event emitters for this
+// executor's project root to finish before callers tear down storage or temp dirs.
+func (e *Executor) Drain() {
+	if e == nil {
+		return
+	}
+	DrainMigrationEvents(e.projectRoot)
+}
+
 // Execute executes a migration spec
 func (e *Executor) Execute(ctx context.Context, spec *Spec, options ExecutionOptions) (*ExecutionResult, error) {
 	startTime := time.Now()

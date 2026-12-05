@@ -3,6 +3,8 @@ package migration
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"sync"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -12,6 +14,92 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
+
+type migrationEventTracker struct {
+	mu       sync.Mutex
+	cond     *sync.Cond
+	inFlight map[string]int
+}
+
+func newMigrationEventTracker() *migrationEventTracker {
+	t := &migrationEventTracker{
+		inFlight: make(map[string]int),
+	}
+	t.cond = sync.NewCond(&t.mu)
+	return t
+}
+
+func (t *migrationEventTracker) add(projectRoot string) {
+	key := filepath.Clean(projectRoot)
+	t.mu.Lock()
+	t.inFlight[key]++
+	t.mu.Unlock()
+}
+
+func (t *migrationEventTracker) done(projectRoot string) {
+	key := filepath.Clean(projectRoot)
+	t.mu.Lock()
+	if n := t.inFlight[key]; n <= 1 {
+		delete(t.inFlight, key)
+	} else {
+		t.inFlight[key] = n - 1
+	}
+	t.cond.Broadcast()
+	t.mu.Unlock()
+}
+
+func (t *migrationEventTracker) drain(projectRoot string) {
+	if projectRoot == emptyValue {
+		return
+	}
+	key := filepath.Clean(projectRoot)
+	t.mu.Lock()
+	for t.inFlight[key] > 0 {
+		t.cond.Wait()
+	}
+	t.mu.Unlock()
+}
+
+func (t *migrationEventTracker) drainAll() {
+	t.mu.Lock()
+	for len(t.inFlight) > 0 {
+		t.cond.Wait()
+	}
+	t.mu.Unlock()
+}
+
+func (t *migrationEventTracker) count(projectRoot string) int {
+	if projectRoot == emptyValue {
+		return 0
+	}
+	key := filepath.Clean(projectRoot)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.inFlight[key]
+}
+
+var migrationEvents = newMigrationEventTracker()
+
+func init() {
+	storage.RegisterProjectTestTeardownHook(DrainMigrationEvents)
+}
+
+// DrainMigrationEvents blocks until all asynchronous migration coordinator event
+// emitters for projectRoot have completed. Call before tearing down storage or
+// removing a temporary project directory.
+func DrainMigrationEvents(projectRoot string) {
+	migrationEvents.drain(projectRoot)
+}
+
+// DrainAllMigrationEvents blocks until all asynchronous migration coordinator
+// event emitters across all project roots have completed.
+func DrainAllMigrationEvents() {
+	migrationEvents.drainAll()
+}
+
+func inFlightMigrationEvents(projectRoot string) int {
+	return migrationEvents.count(projectRoot)
+}
 
 // createContextWithLoggingProfile creates a context with LoggingContext embedded from profile string
 // This ensures coordinator logging events respect --context profile settings
@@ -153,9 +241,11 @@ func emitMigrationEventViaCoordinator(
 		eventCtx = eventCtx.WithDuration(duration)
 	}
 
-	// Emit via coordinator (async, non-blocking)
+	// Emit via coordinator (async, non-blocking, tracked for clean teardown)
+	migrationEvents.add(projectRoot)
 	goroutinelabels.NewGoroutine("migration_event_emitter", "emitting migration event").
 		StartSimple(func() {
+			defer migrationEvents.done(projectRoot)
 			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
 		})
 }
