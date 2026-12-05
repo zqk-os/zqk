@@ -106,3 +106,27 @@ zqk system check --refresh-cache
 ```
 
 Starting in `v0.11.5`, `--refresh-cache` rebuilds `reverse-reference-index.json` alongside the object ID cache so Tier-1 orphan reverse-reference checks reflect the exact live CAS graph.
+
+
+---
+
+## 6. Post-Install Self-Test, Doctor Auto-Remediation & Daemon Guardrails
+
+For rapid offline verification after upgrading or recycling daemons, ZQK provides three complementary diagnostics commands:
+
+```bash
+# Run bounded offline self-test (<50ms): workspace layout, Go+Python call-graph, skill seals, and project-local MCP config
+zqk system self-test
+zqk system self-test -f json
+
+# Inspect pre-flight health and opt-in to safe auto-remediation (stale locks, alignment cache, stale daemon binary)
+zqk system doctor
+zqk system doctor --fix
+
+# Live supervised daemon RSS, CPU%, FD count, and active test-process guardrails
+zqk daemon top
+zqk daemon top --max-rss-mb 512 --max-test-procs 10
+zqk daemon top --watch --interval 5s --max-snapshots 3 -f json
+```
+
+For release engineering pre-flight and multi-surface docs/website version-parity checks, see the [Release Operations & Multi-Surface Synchronization Runbook](./RELEASE_OPERATIONS.md) (`zqk ci release-preflight --version vX.Y.Z --check-docs-parity`).
