@@ -62,6 +62,19 @@ Pushing `vX.Y.Z` triggers `.github/workflows/release.yml`, which:
 - Updates the Homebrew formula in `zqk-os/homebrew-tap`
 - Runs the Docs Portal verification job
 
+### Verifying & Manually Syncing Homebrew Tap (`zqk-os/homebrew-tap`)
+
+If `HOMEBREW_TAP_GITHUB_TOKEN` is not configured in GitHub Actions secrets, `release.yml` logs a warning and skips updating `Formula/zqk.rb`. Always verify the tap formula version and sync directly from the published checksums if needed:
+
+```bash
+# Verify current Homebrew formula version
+gh api repos/zqk-os/homebrew-tap/contents/Formula/zqk.rb --jq '.content' | base64 -d | grep -E "version|sha256"
+
+# Sync Formula/zqk.rb atomically from official GitHub Release checksums
+gh release download vX.Y.Z --pattern '*checksums.txt' --dir /tmp
+bash scripts/open-core/update-homebrew-formula.sh vX.Y.Z /tmp/zqk_X.Y.Z_checksums.txt
+```
+
 Monitor completion:
 
 ```bash
