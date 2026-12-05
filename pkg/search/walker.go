@@ -190,6 +190,9 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 	if err := validateExcludePatterns(opts.ExcludePatterns); err != nil {
 		return nil, err
 	}
+	if err := validateIncludePatterns(opts.IncludePatterns); err != nil {
+		return nil, err
+	}
 
 	root = filepath.Clean(root)
 	info, err := fileutil.Stat(root)
@@ -198,6 +201,9 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 	}
 
 	if !info.IsDir() {
+		if !matchesIncludePattern(root, opts.IncludePatterns) {
+			return nil, nil
+		}
 		if matchesExcludePattern(root, opts.ExcludePatterns) {
 			return nil, nil
 		}
@@ -242,12 +248,15 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 			return nil
 		}
 
-		if len(opts.ExcludePatterns) > 0 {
+		if len(opts.ExcludePatterns) > 0 || len(opts.IncludePatterns) > 0 {
 			relPath, relErr := filepath.Rel(root, path)
 			if relErr != nil {
 				relPath = path
 			}
-			if matchesExcludePattern(relPath, opts.ExcludePatterns) {
+			if len(opts.IncludePatterns) > 0 && !matchesIncludePattern(relPath, opts.IncludePatterns) {
+				return nil
+			}
+			if len(opts.ExcludePatterns) > 0 && matchesExcludePattern(relPath, opts.ExcludePatterns) {
 				return nil
 			}
 		}

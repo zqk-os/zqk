@@ -27,22 +27,43 @@ func normalizeExcludePattern(raw string) string {
 	return normalizeSlashTrimmed(p)
 }
 
-// validateExcludePatterns validates all non-empty exclude glob patterns upfront,
+// validateGlobPatterns validates all non-empty glob patterns upfront,
 // failing closed with a descriptive error if any pattern has malformed glob syntax.
-func validateExcludePatterns(patterns []string) error {
+func validateGlobPatterns(kind string, patterns []string) error {
 	for _, raw := range patterns {
 		norm := normalizeExcludePattern(raw)
 		if norm == "" {
 			continue
 		}
 		if _, err := filepath.Match(norm, ""); err != nil {
-			return fmt.Errorf("invalid exclude glob pattern %q: %w", raw, err)
+			return fmt.Errorf("invalid %s glob pattern %q: %w", kind, raw, err)
 		}
 		if _, err := path.Match(norm, ""); err != nil {
-			return fmt.Errorf("invalid exclude glob pattern %q: %w", raw, err)
+			return fmt.Errorf("invalid %s glob pattern %q: %w", kind, raw, err)
 		}
 	}
 	return nil
+}
+
+// validateExcludePatterns validates all non-empty exclude glob patterns upfront,
+// failing closed with a descriptive error if any pattern has malformed glob syntax.
+func validateExcludePatterns(patterns []string) error {
+	return validateGlobPatterns("exclude", patterns)
+}
+
+// validateIncludePatterns validates all non-empty include glob patterns upfront,
+// failing closed with a descriptive error if any pattern has malformed glob syntax.
+func validateIncludePatterns(patterns []string) error {
+	return validateGlobPatterns("include", patterns)
+}
+
+// matchesIncludePattern reports whether relPath matches any of the supplied include patterns.
+// When patterns is empty, all files are included.
+func matchesIncludePattern(relPath string, patterns []string) bool {
+	if len(patterns) == 0 {
+		return true
+	}
+	return matchesExcludePattern(relPath, patterns)
 }
 
 // matchesExcludePattern reports whether relPath matches any of the supplied exclude patterns.
