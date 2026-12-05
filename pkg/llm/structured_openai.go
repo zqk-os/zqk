@@ -113,6 +113,11 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 				} `json:"tool_calls"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -124,8 +129,17 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 	}
 
 	msg := result.Choices[0].Message
+	usage := TokenUsage{
+		PromptTokens:     result.Usage.PromptTokens,
+		CompletionTokens: result.Usage.CompletionTokens,
+		TotalTokens:      result.Usage.TotalTokens,
+	}
+	if usage.TotalTokens == 0 && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
 	response := StructuredCompletionResponse{
 		Content: msg.Content,
+		Usage:   usage,
 	}
 
 	for _, tc := range msg.ToolCalls {

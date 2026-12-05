@@ -359,3 +359,35 @@ func TestOpenAIClient_ShouldMock(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAIClient_GenerateStructuredCompletion_DecodesUsage(t *testing.T) {
+	t.Parallel()
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": "PONG"}},
+			},
+			"usage": map[string]any{
+				"prompt_tokens":     21,
+				"completion_tokens": 9,
+			},
+		})
+	}))
+	defer ts.Close()
+
+	client := NewOpenAIClient(context.Background(), &Config{
+		Provider:  "openai",
+		BaseURL:   ts.URL,
+		APIKey:    "dummy",
+		ChatModel: "local-test-model",
+	})
+	resp, err := client.GenerateStructuredCompletion(context.Background(), []Message{{Role: "user", Content: "ping"}}, nil)
+	if err != nil {
+		t.Fatalf("GenerateStructuredCompletion failed: %v", err)
+	}
+	if resp.Usage.PromptTokens != 21 || resp.Usage.CompletionTokens != 9 || resp.Usage.TotalTokens != 30 {
+		t.Fatalf("unexpected usage: %+v", resp.Usage)
+	}
+}
