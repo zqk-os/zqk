@@ -32,7 +32,9 @@ The `zqk grep` command group (and alias `zgrep`) provides an integrated suite of
 | `--max-count` | `-m` | `int` | `0` (no limit) | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
 | `--context` | `-C` | `int` | `0` | Number of context lines before and after each matching line | `zqk grep -C 2 'Validate'` |
 | `--ext` | - | `[]string` | all code | Comma-separated file extension filter (e.g. `go,txt,md`) | `zqk grep --ext go 'type Client'` |
-| `--format` | `-f` | `string` | `lines` | Output format: `lines` (text), `json`, or `yaml` | `zqk grep 'TODO' -f json` |
+| `--format` | `-f` | `string` | `lines` | Output format: `lines` (text), `compact`, `table`, `json`, or `yaml` | `zqk grep 'TODO' -f json` |
+| `--files-with-matches` | `-l` | `bool` | `false` | Print only unique file paths containing at least one match | `zqk grep -l 'Engine'` |
+| `--count` | `-c` | `bool` | `false` | Print per-file match counts without emitting matching lines | `zqk grep -c 'Engine'` |
 | `--reindex` | - | `bool` | `false` | Force re-indexing of candidate files and update trigram cache | `zqk grep --reindex` |
 | `--bench` | - | `bool` | `false` | Instant in-process self-benchmark: raw search vs token-budgeted zgrep on this repo | `zqk grep --bench "func "` |
 | `--hidden` | - | `bool` | `false` | Include dotfiles and hidden directories in search | `zqk grep --hidden 'config'` |

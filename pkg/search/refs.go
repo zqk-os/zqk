@@ -72,6 +72,13 @@ func (e *Engine) searchRefs(ctx context.Context, targetRoot string, opts SearchO
 					continue
 				}
 
+				if opts.FilesWithMatches || opts.Count {
+					state.matchesMu.Lock()
+					state.appendFileMatch(relPath, len(refMatches), opts)
+					state.matchesMu.Unlock()
+					continue
+				}
+
 				state.matchesMu.Lock()
 				for _, m := range refMatches {
 					m.File = relPath
