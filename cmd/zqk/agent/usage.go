@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"text/tabwriter"
@@ -13,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/swarm"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -24,8 +26,10 @@ const (
 	usageFlagLimit      = "limit"
 	usageFlagMaxCostUSD = "max-cost-usd"
 	usageFlagBudgetWarn = "budget-warn"
+	usageFlagExportCSV  = "export-csv"
 
-	usageMaxErrorPreviewLen = 48
+	usageExportStdoutSentinel = "-"
+	usageMaxErrorPreviewLen   = 48
 )
 
 // NewUsageCmd creates the `agent usage` subcommand for querying LLM token, cost, and error analytics.
@@ -53,6 +57,7 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	limit := flags.Int(cmd, usageFlagLimit)
 	maxCostUSD := flags.Float64(cmd, usageFlagMaxCostUSD)
 	budgetWarn := flags.Float64(cmd, usageFlagBudgetWarn)
+	exportCSV := strings.TrimSpace(flags.String(cmd, usageFlagExportCSV))
 	if err := flags.Err(); err != nil {
 		return err
 	}
@@ -91,7 +96,11 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	}
 	summary.Budget = budgetEval
 
-	if err := writeUsageSummaryOutput(cmd, summary); err != nil {
+	if exportCSV != "" {
+		if err := exportUsageCSVOutput(cmd, exportCSV, queryRes.Records, summary); err != nil {
+			return err
+		}
+	} else if err := writeUsageSummaryOutput(cmd, summary); err != nil {
 		return err
 	}
 	if summary.Budget != nil && summary.Budget.Exceeded {
@@ -99,6 +108,27 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("LLM usage budget exceeded: %s", summary.Budget.Message)
 	}
 	return nil
+}
+
+func exportUsageCSVOutput(cmd *cobra.Command, target string, records []swarm.UsageRecord, summary swarm.UsageSummary) error {
+	var buf bytes.Buffer
+	if err := swarm.FormatUsageCSV(&buf, records); err != nil {
+		return err
+	}
+
+	if target == usageExportStdoutSentinel {
+		return cli.WriteOutput(cmd, buf.Bytes())
+	}
+
+	if err := fileutil.WriteDurableStandardFile(target, buf.Bytes()); err != nil {
+		return errfmt.Newf("export usage CSV to %q", target).Wrap(err)
+	}
+
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, summary)
+	}
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("Exported %d usage record(s) to %s\n", len(records), target)))
 }
 
 func writeUsageSummaryOutput(cmd *cobra.Command, summary swarm.UsageSummary) error {
