@@ -49,6 +49,7 @@ func NewGrepCmd() *cobra.Command {
 		AddExample("Token-budgeted JSON output for structured parsing", "%s grep 'error' --max-tokens 2000 -f json").
 		AddExample("List unique file paths containing matches", "%s grep -l 'Engine'").
 		AddExample("Count matches per file without emitting match lines", "%s grep -c 'Engine'").
+		AddExample("Exclude test files from search", "%s grep 'Engine' --exclude '*_test.go'").
 		AddExample("Polyglot symbol-index coverage telemetry", "%s grep --stats").
 		AddExample("Per-language symbol-index telemetry in JSON", "%s grep --stats --stats-lang go,python -f json").
 		AddExample("Pilot ROI compliance & token savings scorecard", "%s grep --roi").
@@ -71,6 +72,7 @@ func NewGrepCmd() *cobra.Command {
 	cmd.Flags().BoolP("files-with-matches", "l", false, "Print only unique file paths containing at least one match")
 	cmd.Flags().BoolP("count", "c", false, "Print per-file match counts without emitting matching lines")
 	cmd.Flags().Bool("vendor", false, "Include vendor directories in search")
+	cmd.Flags().StringArray("exclude", nil, "Exclude files or directories matching glob pattern (repeatable or comma-separated, e.g. --exclude '*_test.go' --exclude 'docs/*')")
 	cmd.Flags().Bool("roi", false, "Display zgrep compliance ratio and estimated token savings ROI scorecard")
 	cmd.Flags().Float64("min-compliance", 0, "With --roi, fail closed if zgrep compliance ratio is below this percentage (0-100)")
 	cmd.Flags().StringSlice("repos", nil, "With --roi, aggregate compliance telemetry across multiple repository root paths")
@@ -94,6 +96,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	maxCount := flags.Int(cmd, "max-count")
 	maxTokens := flags.Int(cmd, "max-tokens")
 	rawExts := flags.StringArray(cmd, "ext")
+	rawExcludes := flags.StringArray(cmd, "exclude")
 	useIndex := flags.Bool(cmd, "use-index")
 	reindex := flags.Bool(cmd, "reindex")
 	includeHidden := flags.Bool(cmd, "hidden")
@@ -133,6 +136,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	if extErr != nil {
 		return search.SearchOptions{}, false, "", extErr
 	}
+	excludePatterns := collectGrepExcludes(rawExcludes)
 
 	query, searchPath, targetErr := resolveGrepTarget(args, pathFlag, cgOpts.Mode, refsChanged, astMode, astKind, astReceiver, reindex)
 	if targetErr != nil {
@@ -164,6 +168,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 		ASTReceiver:      astReceiver,
 		RefsSymbol:       refsSymbol,
 		FileExtensions:   fileExts,
+		ExcludePatterns:  excludePatterns,
 		MaxMatches:       maxCount,
 		MaxTokens:        effectiveMaxTokens,
 		ContextLines:     contextLines,
@@ -206,6 +211,19 @@ func collectGrepExtensions(rawExts, rawLangs []string) ([]string, error) {
 		return nil, err
 	}
 	return append(fileExts, langExts...), nil
+}
+
+func collectGrepExcludes(rawExcludes []string) []string {
+	var patterns []string
+	for _, entry := range rawExcludes {
+		for _, part := range strings.Split(entry, ",") {
+			part = strings.TrimSpace(part)
+			if part != "" {
+				patterns = append(patterns, part)
+			}
+		}
+	}
+	return patterns
 }
 
 func resolveGrepTarget(args []string, pathFlag string, cgMode callGraphMode, refsChanged, astMode bool, astKind, astReceiver string, reindex bool) (string, string, error) {
