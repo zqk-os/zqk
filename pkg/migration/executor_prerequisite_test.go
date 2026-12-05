@@ -24,14 +24,16 @@ func setupExecutorForPrereqTest(t *testing.T) (*Executor, func()) {
 	specsDir := filepath.Join(processDir, "_internal", "object_specs")
 	_ = fileutil.MkdirAll(specsDir, paths.DirPerm755)
 
-	storageProvider, err := storage.NewFileObjectStorage(tmpDir)
+	storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 	if err != nil {
-		t.Fatalf("NewFileObjectStorage: %v", err)
+		t.Fatalf("NewFileObjectStorageForTest: %v", err)
 	}
 	testkit.RegisterStorageTestCleanup(t, tmpDir, storageProvider)
 	logger := logging.GetLoggerFromProfile("test")
 	executor := NewExecutor(storageProvider, tmpDir, logger)
+	t.Cleanup(executor.Drain)
 	return executor, func() {
+		executor.Drain()
 		_ = storageProvider.Shutdown(context.Background())
 	}
 }

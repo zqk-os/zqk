@@ -286,6 +286,7 @@ func TestSteps_ReadAndCreateObjectsSteps(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -448,6 +449,7 @@ func TestMigrationCoordination_LoggingAndEvents(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	emitMigrationEventViaCoordinator(context.Background(), tmpDir, nil, "op1", "test", "success", "MIG-1", map[string]any{"k": "v"}, nil, 10*time.Millisecond, "human")
 	emitMigrationEventViaCoordinator(context.Background(), tmpDir, fs, "op2", "test", "failed", "MIG-1", nil, fmt.Errorf("sample error"), 20*time.Millisecond, "human")
@@ -460,6 +462,7 @@ func TestDatacellPilot_MigrateKindToGraph(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	factory := storage.NewStorageFactoryForTesting(fs)
 	if err := MigrateKindToGraph(context.Background(), factory, objects.KindGoal); err != nil {
@@ -478,6 +481,7 @@ func TestSteps_DeleteObjectsStep(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -528,6 +532,7 @@ func TestSteps_TransformStep_LifecycleAndYAML(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -601,6 +606,7 @@ func TestExecutor_Execute_EndToEndAndSnapshots(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -684,6 +690,7 @@ func TestExecutor_Execute_FailureAndContinueOnError(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
@@ -761,6 +768,7 @@ func TestSteps_ReadAndCreate_ErrorAndBranchMatrix(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
 	ctx := context.Background()
@@ -811,6 +819,7 @@ func TestExecutor_ExecuteStep_AllTypes(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
 	ctx := context.Background()
@@ -858,6 +867,7 @@ func TestLifecycleMigration_MigrateFile_ForceAndErrors(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 	logger := logging.GetLoggerFromProfile("test")
 	helper := &lifecycleMigrationHelper{
 		storageProvider: fs,
@@ -905,6 +915,7 @@ func TestSteps_TransformStep_MoreBuildersAndErrors(t *testing.T) {
 		t.Fatalf("failed to create storage: %v", err)
 	}
 	testkit.RegisterTempProjectTeardown(t, tmpDir, fs)
+	t.Cleanup(func() { DrainMigrationEvents(tmpDir) })
 	logger := logging.GetLoggerFromProfile("test")
 	exec := NewExecutor(fs, tmpDir, logger)
 	ctx := context.Background()

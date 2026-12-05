@@ -47,8 +47,10 @@ func setupDeleteObjectsTest(t *testing.T) (storage.ObjectStorageProvider, *Execu
 	// Create executor
 	logger := logging.GetLoggerFromProfile("test")
 	executor := NewExecutor(storageProvider, tmpDir, logger)
+	t.Cleanup(executor.Drain)
 
 	cleanup := func() {
+		executor.Drain()
 		_ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, storageProvider))
 	}
 
