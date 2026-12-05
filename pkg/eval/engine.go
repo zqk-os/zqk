@@ -169,6 +169,43 @@ func (e *Engine) resolveTargetFiles(tmpl *EvalTemplate, targetOverride string) (
 	return files, nil
 }
 
+// prohibitedOSFilesystemCalls enumerates stdlib os.* filesystem operations that must route
+// through pkg/utils/fileutil under POL-CODE-006. Non-filesystem process/environment calls
+// (such as os.Getpid, os.Getuid, os.Environ, os.Getenv, os.Exit) are intentionally excluded.
+var prohibitedOSFilesystemCalls = map[string]bool{
+	"Chdir":        true,
+	"Chmod":        true,
+	"Chtimes":      true,
+	"Create":       true,
+	"CreateTemp":   true,
+	"Executable":   true,
+	"Exit":         true,
+	"Getwd":        true,
+	"IsExist":      true,
+	"IsNotExist":   true,
+	"IsPermission": true,
+	"Link":         true,
+	"Lstat":        true,
+	"Mkdir":        true,
+	"MkdirAll":     true,
+	"MkdirTemp":    true,
+	"Open":         true,
+	"OpenFile":     true,
+	"ReadDir":      true,
+	"ReadFile":     true,
+	"Readlink":     true,
+	"Remove":       true,
+	"RemoveAll":    true,
+	"Rename":       true,
+	"Stat":         true,
+	"Symlink":      true,
+	"TempDir":      true,
+	"Truncate":     true,
+	"UserCacheDir": true,
+	"UserHomeDir":  true,
+	"WriteFile":    true,
+}
+
 func (e *Engine) inspectFile(relPath string, tmpl *EvalTemplate) []Violation {
 	var violations []Violation
 	if !strings.HasSuffix(relPath, ".go") || strings.HasSuffix(relPath, "_test.go") {
@@ -204,8 +241,8 @@ func (e *Engine) inspectFile(relPath string, tmpl *EvalTemplate) []Violation {
 			return true
 		}
 
-		// Fast-path rule: Check direct 'os.*' calls
-		if pkgIdent.Name == "os" {
+		// Fast-path rule: Check direct 'os.*' filesystem calls (POL-CODE-006)
+		if pkgIdent.Name == "os" && prohibitedOSFilesystemCalls[sel.Sel.Name] {
 			pos := fset.Position(call.Pos())
 			violations = append(violations, Violation{
 				File:     relPath,
