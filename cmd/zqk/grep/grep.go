@@ -47,6 +47,8 @@ func NewGrepCmd() *cobra.Command {
 		AddExample("Render call/impact graph as Mermaid or Graphviz DOT", "%s grep --impact Start --depth 2 --graph-format mermaid").
 		AddExample("Compact token-budgeted output for AI agents", "%s grep 'error' --max-tokens 2000 -f compact").
 		AddExample("Token-budgeted JSON output for structured parsing", "%s grep 'error' --max-tokens 2000 -f json").
+		AddExample("Polyglot symbol-index coverage telemetry", "%s grep --stats").
+		AddExample("Per-language symbol-index telemetry in JSON", "%s grep --stats --stats-lang go,python -f json").
 		AddExample("Pilot ROI compliance & token savings scorecard", "%s grep --roi").
 		AddExample("Rebuild persistent index cache", "%s grep --reindex")
 
@@ -315,9 +317,10 @@ func runGrepReindex(out io.Writer, engine *search.Engine, opts search.SearchOpti
 }
 
 func runGrepExecution(cmd *cobra.Command, args []string) error {
-	var roiFlags clipkg.FlagBag
-	roiMode := roiFlags.Bool(cmd, "roi")
-	if err := roiFlags.Err(); err != nil {
+	var modeFlags clipkg.FlagBag
+	roiMode := modeFlags.Bool(cmd, "roi")
+	statsMode := modeFlags.Bool(cmd, "stats")
+	if err := modeFlags.Err(); err != nil {
 		return err
 	}
 	cgOpts, err := parseCallGraphOptions(cmd)
@@ -327,8 +330,20 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 	if roiMode && cgOpts.Mode != callGraphModeNone {
 		return fmt.Errorf("%s cannot be combined with --roi", cgOpts.Mode)
 	}
+	if statsMode && cgOpts.Mode != callGraphModeNone {
+		return fmt.Errorf("%s cannot be combined with --stats", cgOpts.Mode)
+	}
+	if statsMode && roiMode {
+		return fmt.Errorf("--stats cannot be combined with --roi")
+	}
+	if statsMode && cmd.Flags().Changed("refs") {
+		return fmt.Errorf("--stats cannot be combined with --refs")
+	}
 	if roiMode {
 		return runGrepROI(cmd, args)
+	}
+	if statsMode {
+		return runGrepStats(cmd, args)
 	}
 
 	opts, reindex, format, err := parseGrepOptions(cmd, args)
