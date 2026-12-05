@@ -35,6 +35,7 @@ Available Commands:
   sync-git-hooks                 Sync git hook templates to a git hooks directory
   sync-specs                     Sync built-in kernel and CLI specs from this binary
   truth-sentinel                 Run the Truth Sentinel daemon or a one-shot audit
+  upgrade                        Run all post-upgrade sync, daemon recycle, and MCP health checks
   validate                       Validate object(s) against schema
 
 Flags:
