@@ -29,6 +29,8 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[CLI Command Taxonomy](./architecture/CLI_COMMAND_TAXONOMY_STANDARDS.md)** | Canonical taxonomy standards, verb-noun structures, and AST verification rules. |
 | **[Tiered Storage Lifecycle](./architecture/TIERED_STORAGE_AND_ARCHIVAL_LIFECYCLE.md)** | Storage compaction, subtree flattening, and historical capsule archival. |
 | **[Tray Cryptographic Security](./architecture/TRAY_COMMAND_CRYPTOGRAPHIC_SECURITY.md)** | HMAC envelopes, payload attestation, and secure indirect command execution. |
+| **[ADR: Polyglot AST Call-Graph & Impact Engine](./architecture/ADR_POLYGLOT_AST_CALLGRAPH_AND_IMPACT_ENGINE.md)** | Zero-CGO 9-language caller/callee lookup, transitive impact analysis, and Mermaid/DOT call-graph rendering in `zqk grep`. |
+| **[ADR: Unified Operator Diagnostics & Self-Healing](./architecture/ADR_OPERATOR_DIAGNOSTICS_AND_SELF_HEALING.md)** | Architecture of `zqk system doctor`, `zqk system self-test`, `zqk system upgrade`, and `zqk daemon top`. |
 | **[Polyglot AST Search Roadmap](./architecture/POLYGLOT_AST_SEARCH_ROADMAP.md)** | In-process Tree-sitter architecture, cross-language symbol taxonomy, and token budgeting for `zqk grep`. |
 | **[Pack Composition Root](../PACK-COMPOSITION.md)** | Architecture, manifests, and CLI tool generation contracts. |
 
@@ -59,6 +61,8 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[ZQL Declarative Mutations Manual](./manual/ZQL_MUTATIONS.md)** | Developer manual for crafting declarative atomic mutations and batch updates. |
 | **[Object Inspector & Policy Studio](./manual/OBJECT_INSPECTOR_AND_POLICY_STUDIO.md)** | Reference manual for the interactive object inspector, keybindings, and policy testing. |
 | **[Mission Control UI & Diagnostics Visual Guide](./manual/MISSION_CONTROL_UI_VISUAL_GUIDE.md)** | Complete visual walkthrough of all 8 TUI tabs, Web Studio timeline/DAG, and test dashboards with ASCII captures. |
+| **[Operator Telemetry, Skill Verification & Upgrade Guide](./guides/OPERATOR_TELEMETRY_AND_UPGRADE.md)** | Unified guide to `zqk system doctor`, `zqk system health-digest`, `zqk daemon top`, `zqk agent usage`, `zqk skill verify`, and `zqk system upgrade`. |
+| **[Release Operations & Multi-Surface Synchronization Runbook](./guides/RELEASE_OPERATIONS.md)** | End-to-end release runbook keeping GitHub Releases, Homebrew Tap, `docs.zqk.dev`, and `zqk.dev` synchronized. |
 | **[Polyglot zgrep AST, Compliance & Pilot ROI Guide](./guides/ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md)** | Zero-bloat `zqk init --lite`, polyglot TypeScript/Python/Rust/Go AST queries, Day-25 ROI scorecards (`--repos`, `--since`, `-f markdown`), and CI compliance gates. |
 | **[Open-Weight Inference & Local-First IDE Ecosystem Guide](./guides/OPEN_WEIGHT_AND_IDE_ECOSYSTEM_GUIDE.md)** | Canonical OpenAI-compatible open-weight presets (`Ollama`, `Together AI`, `Fireworks AI`, `Baseten`, `Groq`), Study 2 portable handoff packets, and multi-host IDE onboarding (`Cursor`, `Claude Code`, `Cline`, `Roo Code`, `Zed`, `Windsurf`, `Gemini CLI`). |
 | **[ZQL & ZPARQL Agent Guide](./guides/ZQL_ZPARQL_AGENT_GUIDE.md)** | Field guide for AI agents executing queries, mutating graph state, and handling errors. |
