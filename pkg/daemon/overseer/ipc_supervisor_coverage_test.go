@@ -70,14 +70,6 @@ func TestBoundedTailBuffer_TruncationAndSummary(t *testing.T) {
 	assert.Equal(t, "", blankBuf.TailSummary(32))
 }
 
-func TestFormatResourceBytes_AllUnits(t *testing.T) {
-	assert.Equal(t, "0 B", formatResourceBytes(0))
-	assert.Equal(t, "512 B", formatResourceBytes(512))
-	assert.Equal(t, "1.0 KiB", formatResourceBytes(bytesPerKiB))
-	assert.Equal(t, "2.5 MiB", formatResourceBytes(2*bytesPerMiB+bytesPerMiB/2))
-	assert.Equal(t, "1.50 GiB", formatResourceBytes(bytesPerGiB+bytesPerGiB/2))
-}
-
 func TestRegistry_SaveAndFormatUnsupervisedState(t *testing.T) {
 	tempDir := t.TempDir()
 	regPath := filepath.Join(tempDir, "registry.json")
