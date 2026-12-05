@@ -66,6 +66,8 @@ type WhatsNextOut struct {
 	PipelineConvergenceCue string `json:"pipeline_convergence_cue,omitempty"`
 	// SearchCompliance surfaces rolling zgrep vs. raw grep/find ROI telemetry and steering cues.
 	SearchCompliance *interceptor.ComplianceSteeringSignal `json:"search_compliance,omitempty"`
+	// LLMSpend surfaces rolling-window LLM token and cost telemetry from the usage ledger.
+	LLMSpend *LLMSpendSummary `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 }
 
 type WhatsNextPriorityPlan struct {
@@ -772,6 +774,9 @@ func Execute(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot 
 		if sig.SteeringCue != "" {
 			out.ObserverTips = append(out.ObserverTips, sig.SteeringCue)
 		}
+	}
+	if spend := EvaluateLLMSpend(projectRoot); spend != nil {
+		out.LLMSpend = spend
 	}
 	if out.AgentInstruction == "" {
 		// Peek only — AdvanceCAPStage runs after stage delivery evidence.
