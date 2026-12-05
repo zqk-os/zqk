@@ -147,6 +147,7 @@ func NewSystemCmd() *cobra.Command {
 	systemCmd.AddCommand(NewAuditStreamCmd())
 	systemCmd.AddCommand(NewSyncGitHooksCmd())
 	systemCmd.AddCommand(NewSyncSpecsCmd())
+	systemCmd.AddCommand(NewUpgradeCmd())
 	systemCmd.AddCommand(NewOrchestrateBatchCmd())
 	systemCmd.AddCommand(NewSealSkillCmd())
 	systemCmd.AddCommand(NewGitCmd())
