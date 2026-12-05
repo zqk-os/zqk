@@ -165,7 +165,8 @@ func isSafeAgentFileName(name string) bool {
 func isReadOnlySubagentName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	switch lower {
-	case "explore", "plan", "qa", "auditor", "reviewer":
+	case "explore", "plan", "qa", "auditor", "reviewer", "research",
+		"claude-code-guide", "web-fetch", "statusline-setup":
 		return true
 	}
 	for _, suffix := range []string{"-qa", "_qa", "-auditor", "_auditor", "-reviewer", "_reviewer"} {
@@ -174,4 +175,27 @@ func isReadOnlySubagentName(name string) bool {
 		}
 	}
 	return false
+}
+
+// IsReadOnlyUtilitySubagent reports whether subagentType is a built-in utility subagent
+// without repository file-edit tools (e.g. docs lookup, web fetch, statusline helper)
+// whose tool_input must be passed through unchanged by pre-subagent hooks.
+func IsReadOnlyUtilitySubagent(subagentType string) bool {
+	switch strings.ToLower(strings.TrimSpace(subagentType)) {
+	case "claude-code-guide", "web-fetch", "statusline-setup":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsGenericSubagent reports whether subagentType is a generic/ad-hoc built-in subagent
+// rather than an explicit ZQK implementation/craftsman persona.
+func IsGenericSubagent(subagentType string) bool {
+	switch strings.ToLower(strings.TrimSpace(subagentType)) {
+	case "", "general-purpose", "claude":
+		return true
+	default:
+		return false
+	}
 }

@@ -56,6 +56,9 @@ func TestClassifyWorkClass_ReadOnlyMarkers(t *testing.T) {
 		"Read-only check of release artifacts.",
 		"Read-only inspection of auth logs.",
 		"Audit only: check policy drift.",
+		"Answer from the documentation only. Do not edit any file and do not run tests.",
+		"Docs only lookup: explain how hooks work.",
+		"Research only — summarize the architecture without editing files.",
 	}
 	for _, p := range readOnlyPrompts {
 		if got := ClassifyWorkClass(p); got != WorkClassReadOnly {
@@ -151,6 +154,31 @@ func TestIsSubagentReadOnly(t *testing.T) {
 	}
 	if !IsSubagentReadOnly(root, "Explore") {
 		t.Error("Explore built-in must be read-only")
+	}
+	for _, utilType := range []string{"claude-code-guide", "web-fetch", "statusline-setup", "research"} {
+		if !IsSubagentReadOnly(root, utilType) {
+			t.Errorf("%q must be read-only", utilType)
+		}
+	}
+	for _, utilType := range []string{"claude-code-guide", "web-fetch", "statusline-setup"} {
+		if !IsReadOnlyUtilitySubagent(utilType) {
+			t.Errorf("IsReadOnlyUtilitySubagent(%q) = false, want true", utilType)
+		}
+	}
+	for _, nonUtil := range []string{"general-purpose", "claude", "Explore", "Plan", "zqk-engineer", ""} {
+		if IsReadOnlyUtilitySubagent(nonUtil) {
+			t.Errorf("IsReadOnlyUtilitySubagent(%q) = true, want false", nonUtil)
+		}
+	}
+	for _, gen := range []string{"", "general-purpose", "claude", "General-Purpose", "Claude"} {
+		if !IsGenericSubagent(gen) {
+			t.Errorf("IsGenericSubagent(%q) = false, want true", gen)
+		}
+	}
+	for _, nonGen := range []string{"zqk-engineer", "zqk-qa", "Explore", "Plan"} {
+		if IsGenericSubagent(nonGen) {
+			t.Errorf("IsGenericSubagent(%q) = true, want false", nonGen)
+		}
 	}
 	if IsSubagentReadOnly(root, "../escape") {
 		t.Error("path traversal must return false")

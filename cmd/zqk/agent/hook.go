@@ -261,9 +261,15 @@ func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContex
 	if agentprompt.HasPreparedContextMarker(prompt) {
 		return prompt, false
 	}
+	// Pass through built-in utility subagents without file-edit tools untouched so
+	// host hooks (e.g. Claude Code auto mode) do not rewrite or reject docs/fetch lookups.
+	if agentprompt.IsReadOnlyUtilitySubagent(opts.subagentType) {
+		return prompt, false
+	}
 
+	subagentType := strings.TrimSpace(opts.subagentType)
 	req := PreparedContextInput{
-		SubagentType:     strings.TrimSpace(opts.subagentType),
+		SubagentType:     subagentType,
 		DelegationPrompt: prompt,
 		ProjectRoot:      projectRoot,
 		IncludeTDD:       true,
@@ -274,12 +280,16 @@ func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContex
 		req.TaskID = targetID
 		req.Depth = 1
 		req.Scope = agentprompt.ContextScopeStandard
+		// Only emit synthesized mutation-mandate steps when dispatching an explicit kernel
+		// task to a non-generic persona; keep generic subagents strictly declarative.
+		req.OmitMutationMandate = agentprompt.IsGenericSubagent(subagentType)
 	} else {
 		// Enrich built-in / ad-hoc subagent spawns (general-purpose, Explore, Plan, etc.)
-		// with the compact Coding Standards & Architecture Base Layer + context hash fingerprint.
+		// with declarative kernel context only — never inject imperative mutation steps.
 		req.Description = compactDescription(prompt, 240)
 		req.Depth = 0
 		req.Scope = agentprompt.ContextScopeNarrow
+		req.OmitMutationMandate = true
 	}
 
 	prepared, prepErr := AssemblePreparedContext(ctx, sec, sp, req)
