@@ -168,6 +168,7 @@ func TestVisualizer_FormattingBranches(t *testing.T) {
 func TestRunQuery_ErrorsAndOutputs(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	// 1. Missing query argument
@@ -227,6 +228,7 @@ func TestRunQuery_ErrorsAndOutputs(t *testing.T) {
 func TestREPL_MetaCommandsAndExecution(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	input := strings.Join([]string{
@@ -327,6 +329,7 @@ func TestRenderQueryResult_Branches(t *testing.T) {
 func TestPopulateIndexFromStorage_WithData(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	// Create test objects in storage

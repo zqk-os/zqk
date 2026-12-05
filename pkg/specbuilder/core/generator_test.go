@@ -5,6 +5,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 )
 
 type mockWriter struct {
+	mu           sync.Mutex
 	writtenFiles map[string]TestArtifact
 	writeErr     error
 }
@@ -32,7 +34,9 @@ func (w *mockWriter) WriteToFile(artifact TestArtifact, filePath string) error {
 	if w.writeErr != nil {
 		return w.writeErr
 	}
+	w.mu.Lock()
 	w.writtenFiles[filePath] = artifact
+	w.mu.Unlock()
 	return nil
 }
 

@@ -25,6 +25,7 @@ func TestMutateCmd_Help(t *testing.T) {
 func TestMutateCmd_DryRunFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	scriptFile := filepath.Join(tmpDir, "test.zql")
 	script := `
@@ -52,6 +53,7 @@ func TestMutateCmd_DryRunFile(t *testing.T) {
 func TestMutateCmd_DirectString(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := mutate.NewMutateCmd()
@@ -67,6 +69,7 @@ func TestMutateCmd_DirectString(t *testing.T) {
 func TestMutateCmd_BreakGlassValidation(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	t.Run("missing_reason_rejected", func(t *testing.T) {
@@ -95,6 +98,7 @@ func TestMutateCmd_BreakGlassValidation(t *testing.T) {
 func TestMutateCmd_SystemFieldRejectionAndOverride(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	scriptWithSystemField := `
@@ -155,6 +159,7 @@ func findModuleRoot() (string, error) {
 func TestMutateCmd_NonDryRun_CreateAndUpdatePersistence(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	repoRoot, err := findModuleRoot()
