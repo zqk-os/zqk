@@ -5,28 +5,128 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/skill"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+// SyncBuiltinSkillsResult summarizes built-in skill file refresh status on upgrade.
+type SyncBuiltinSkillsResult struct {
+	Updated  []string `json:"updated,omitempty" yaml:"updated,omitempty"`
+	Outdated []string `json:"outdated,omitempty" yaml:"outdated,omitempty"`
+	UpToDate []string `json:"up_to_date,omitempty" yaml:"up_to_date,omitempty"`
+	Skipped  []string `json:"skipped,omitempty" yaml:"skipped,omitempty"`
+}
+
+// knownBuiltinZQKExpertSealHashes lists historical seal_hash values shipped in official
+// zqk-expert built-in releases so upgrades can safely refresh unmodified built-in copies.
+var knownBuiltinZQKExpertSealHashes = map[string]bool{
+	"53d963ff3c8a861178125d60a75a428378c0b59951d265cc8877b1c65b5674d9": true, // v1.0.0 / v0.11.3
+	"3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2": true, // v1.1.1
+}
+
+// knownBuiltinZQKExpertBodyHashes lists historical body SHA-256 digests shipped in official
+// zqk-expert built-in releases (including stale-sealed releases) so unmodified built-in
+// copies are refreshed while any user-edited body is preserved untouched.
+var knownBuiltinZQKExpertBodyHashes = map[string]bool{
+	"53d963ff3c8a861178125d60a75a428378c0b59951d265cc8877b1c65b5674d9": true, // v1.0.0 original body
+	"1929d9abd6d1df33754bc7e4db2a3848f7049d8625edbc4658ec1473e9c7575e": true, // v0.11.3 shipped body
+	"3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2": true, // v1.1.1 original body
+	"a40eaec1da78ab421b15196ac192043ad88525da1f4ed91ebdeafa12373a89a6": true, // v1.1.1 repo body
+}
+
+// isRefreshableBuiltinZQKExpert returns true only when existingContent matches a known
+// unmodified built-in zqk-expert skill shipped by a previous release, ensuring user
+// edits (sealed or unsealed) are never clobbered during upgrades.
+func isRefreshableBuiltinZQKExpert(existingContent string) bool {
+	if existingContent == ZQKExpertSkillContent {
+		return false
+	}
+	issuer := skill.ExtractFrontmatterField(existingContent, "seal_issuer")
+	if issuer != "system:cli" {
+		return false
+	}
+	body, ok := skill.ExtractBody(existingContent)
+	if !ok {
+		return false
+	}
+	bodyHash := skill.ComputeBodyHash(body)
+	if knownBuiltinZQKExpertBodyHashes[bodyHash] {
+		return true
+	}
+	declaredHash := skill.ExtractFrontmatterField(existingContent, "seal_hash")
+	if knownBuiltinZQKExpertSealHashes[declaredHash] && skill.VerifySeal(existingContent).Valid {
+		return true
+	}
+	return false
+}
+
+// SyncBuiltinSkills ensures canonical built-in skills under .zqk/skills/ exist and refreshes
+// unmodified built-in copies from older releases without clobbering user-modified skills.
+func SyncBuiltinSkills(projectRoot string, dryRun bool) (*SyncBuiltinSkillsResult, error) {
+	res := &SyncBuiltinSkillsResult{}
+	if projectRoot == emptyValue {
+		return res, nil
+	}
+
+	zqkSkillsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir, "zqk-expert")
+	zqkSkillPath := filepath.Join(zqkSkillsDir, "SKILL.md")
+
+	if !fileutil.Exists(zqkSkillPath) {
+		if dryRun {
+			res.Outdated = append(res.Outdated, "zqk-expert")
+			return res, nil
+		}
+		if err := fileutil.EnsureDir(zqkSkillsDir); err != nil {
+			return res, err
+		}
+		if err := fileutil.WriteFile(zqkSkillPath, []byte(ZQKExpertSkillContent), paths.FilePerm644); err != nil {
+			return res, err
+		}
+		res.Updated = append(res.Updated, "zqk-expert")
+		return res, nil
+	}
+
+	existingBytes, err := fileutil.ReadFile(zqkSkillPath)
+	if err != nil {
+		return res, err
+	}
+	existing := string(existingBytes)
+	if existing == ZQKExpertSkillContent {
+		res.UpToDate = append(res.UpToDate, "zqk-expert")
+		return res, nil
+	}
+
+	if !isRefreshableBuiltinZQKExpert(existing) {
+		res.Skipped = append(res.Skipped, "zqk-expert")
+		return res, nil
+	}
+
+	if dryRun {
+		res.Outdated = append(res.Outdated, "zqk-expert")
+		return res, nil
+	}
+	if err := fileutil.WriteFile(zqkSkillPath, []byte(ZQKExpertSkillContent), paths.FilePerm644); err != nil {
+		return res, err
+	}
+	res.Updated = append(res.Updated, "zqk-expert")
+	return res, nil
+}
+
 // EnsureDefaultSkillsFiles verifies that the canonical zqk-expert skill pack exists in the project root
-// under .zqk/skills/zqk-expert/SKILL.md and is linked/exposed to .agent/skills/zqk-expert for IDE agents.
+// under .zqk/skills/zqk-expert/SKILL.md (refreshing unmodified built-in copies on upgrade) and is
+// linked/exposed to .agent/skills/zqk-expert for IDE agents.
 func EnsureDefaultSkillsFiles(projectRoot string, logger logging.Logger) error {
 	if projectRoot == emptyValue {
 		return nil
 	}
 
-	zqkSkillsDir := filepath.Join(projectRoot, paths.ProjectDataDir, "skills", "zqk-expert")
-	if err := fileutil.EnsureDir(zqkSkillsDir); err != nil {
+	syncRes, err := SyncBuiltinSkills(projectRoot, false)
+	if err != nil {
 		return err
 	}
-	zqkSkillPath := filepath.Join(zqkSkillsDir, "SKILL.md")
-	if !fileutil.Exists(zqkSkillPath) {
-		if err := fileutil.WriteFile(zqkSkillPath, []byte(ZQKExpertSkillContent), paths.FilePerm644); err != nil {
-			return err
-		}
-		if logger != nil {
-			logging.Fluent(logger).Info("Installed canonical zqk-expert skill pack").String("path", zqkSkillPath).Log()
-		}
+	if logger != nil && len(syncRes.Updated) > 0 {
+		zqkSkillPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir, "zqk-expert", "SKILL.md")
+		logging.Fluent(logger).Info("Installed/refreshed canonical zqk-expert skill pack").String("path", zqkSkillPath).Log()
 	}
 
 	agentSkillsDir := filepath.Join(projectRoot, ".agent", "skills")
@@ -35,7 +135,7 @@ func EnsureDefaultSkillsFiles(projectRoot string, logger logging.Logger) error {
 	}
 	agentSkillLink := filepath.Join(agentSkillsDir, "zqk-expert")
 	if !fileutil.Exists(agentSkillLink) {
-		relTarget := filepath.Join("..", "..", paths.ProjectDataDir, "skills", "zqk-expert")
+		relTarget := filepath.Join("..", "..", paths.ProjectDataDir, paths.SkillsSubdir, "zqk-expert")
 		if err := fileutil.Symlink(relTarget, agentSkillLink); err != nil {
 			agentExpertDir := filepath.Join(agentSkillsDir, "zqk-expert")
 			_ = fileutil.EnsureDir(agentExpertDir)
@@ -55,10 +155,10 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 53d963ff3c8a861178125d60a75a428378c0b59951d265cc8877b1c65b5674d9
-seal_version: 1.0.0
+seal_hash: b44627ed56d316c26300df18c8ed65fffdbb3728ba0133acf8bca87c3ddfc5d0
+seal_version: 1.2.0
 seal_issuer: system:cli
-seal_date: 2026-09-29T00:35:33-07:00
+seal_date: 2026-12-04T17:00:00-08:00
 ---
 
 # ZQK Expert
@@ -170,4 +270,15 @@ Before claiming stage progress: name ` + "`stage` + `chunk_id`" + `, show ` + "`
 2. Agents work in isolated **git worktrees** off that branch — never ` + "`git checkout`" + ` between seats.
 3. Merge up into the plan branch after pedantic/build gates.
 4. TPM opens the **single PR** to ` + "`main`" + `.
+
+## Field notes (verified operating traps)
+
+- **Backlog item into CAS needs a parent.** ` + "`zqk new bli --cas ...`" + ` fails with "backlog_item crossing CAS requires a hierarchical parent". Fix: pass ` + "`--req <REQ-id>`" + ` or ` + "`--goal <GOAL-id>`" + `.
+- **Upgrade refresh sequence.** After replacing ` + "`bin/zqk`" + ` with a newer release, the upgrade does not automatically refresh project content. Run, in order: ` + "`zqk sync all --dry-run`" + ` (shows missing built-in policies, prompt templates, specs, stale jobs, and outdated built-in skills), ` + "`zqk sync all`" + `, ` + "`zqk system agent-onboard --vendors claude_code`" + ` (rewrites vendor hooks, agents, and skills config), then ` + "`zqk daemon recycle`" + `. Then reconnect the MCP server with ` + "`/mcp`" + ` (a running ` + "`zqk mcp serve`" + ` keeps the old binary).
+- **Adopt standalone daemons with ` + "`zqk daemon recycle`" + `.** It stops standalone scheduler/ambient daemons and restarts them supervised. ` + "`zqk daemon run`" + ` alone does not adopt already-running standalone daemons. Verify with ` + "`zqk daemon status`" + ` (` + "`supervised: true`" + `). Baseline other projects' ` + "`zqk`" + ` PIDs before and after.
+- **Discard draft-plane objects with ` + "`zqk object draft sweep`" + `.** Always ` + "`--dry-run`" + ` first with ` + "`--kind K --id-prefix ID`" + `; apply with ` + "`--max 1 --all --dry-run=false`" + `, plus ` + "`--force`" + ` in a local workspace without an ACC account. Never ` + "`rm`" + ` files under ` + "`.zqk/`" + `.
+- **Do not trust a promote's output alone.** After ` + "`zqk object promote`" + `, re-read with ` + "`zqk object get <id> -f yaml | grep ^status`" + `. A failed hop can leave a draft-plane copy beside the CAS object; ` + "`zqk system check`" + ` reports "dual-plane split-brain". Report it upstream; never hand-edit ` + "`.zqk/process`" + `.
+- **Done means evidence.** Claim completion only with passing tests, ` + "`zqk system check`" + ` clean of blocking issues, and the object's status re-read.
+- **Do not update one object from several processes at once.** Concurrent ` + "`zqk object update`" + ` on one CAS object can fail with "failed to commit live CAS identity" or lose updates. Serialize writers.
+- **Skills live in the kernel.** The canonical copy is ` + "`.zqk/skills/<name>/SKILL.md`" + `; ` + "`zqk system agent-onboard`" + ` symlinks every skill there into ` + "`.claude/skills/`" + `, ` + "`.agent/skills/`" + `, ` + "`.cursor/skills/`" + `, and ` + "`.ide/skills/`" + `. Edit only the kernel copy, re-seal it with ` + "`zqk skill seal <name>`" + ` (and verify with ` + "`zqk skill verify <name>`" + `), then re-run ` + "`zqk system agent-onboard`" + `. Vendor copies are derived.
 `

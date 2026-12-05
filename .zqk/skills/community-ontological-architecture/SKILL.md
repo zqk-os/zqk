@@ -1,6 +1,10 @@
 ---
 name: community-ontological-architecture
 description: Rigorous ontological decomposition of goals, requirements, criteria, test cases, and execution plans.
+seal_hash: 7362b32ff3c15bf4ab2a4c5c1cb0f5e23aad8d83547310f93f6b0ea4eb4abb2f
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T17:04:14-08:00
 ---
 
 # Ontological Architecture & Verifiable Decomposition

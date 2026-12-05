@@ -430,6 +430,10 @@
 ./cli_specs/service/tray_command.yaml
 ./cli_specs/service/uninstall_command.yaml
 ./cli_specs/service_command.yaml
+./cli_specs/skill/
+./cli_specs/skill/seal_command.yaml
+./cli_specs/skill/verify_command.yaml
+./cli_specs/skill_command.yaml
 ./cli_specs/spec/
 ./cli_specs/spec/fields_command.yaml
 ./cli_specs/spec/get_command.yaml

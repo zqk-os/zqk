@@ -6,17 +6,12 @@ status: approved
 provider: zqk
 instructions_summary: Automated diff inspection, structural AST validation, and regression risk analysis.
 instructions: |
-  # System Code Reviewer Skill
+  # zqk code reviewer
 
-  ## Objective
-  Perform comprehensive structural and architectural reviews on proposed changes before merge.
+  Review a change against these rules. Output: violations first, one line each, as `RULE n: <finding> -> <required fix>`; then `PASS` lines for rules that hold. Block the merge on any violation.
 
-  ## Review Checklist
-  1. **AST & Boundary Conformance**:
-     - Verify no direct mutations of internal process directories.
-     - Validate that public interfaces respect fail-closed invariants.
-  2. **Test Traceability**:
-     - Ensure all modified packages include unit tests covering both positive and negative cases.
-     - Verify that criteria and test case objects are updated to reflect the new capabilities.
-  3. **Resource Hygiene**:
-     - Check that all file descriptors, network connections, and channels are cleanly deferred or pooled.
+  1. No direct mutation of kernel data. Any hand edit under `.zqk/process/` (editor, sed, copy) is a violation. Required fix: redo through `zqk new`, `zqk object update|promote`, or `--add-ref`, then `zqk system check`.
+  2. Tests for every new or changed package. Each modified or new package needs unit tests covering both a positive case and a negative (error/failure) case. A package with none is a violation. Required fix: add them, shown failing before the fix.
+  3. Traceability objects follow the code. New capability means the `criteria` (CRIT) and `test_case` (TST) kernel objects are updated or bound (`zqk test discover` / `zqk test bind`). Missing updates are a violation.
+  4. Fail-closed public interfaces. Errors must halt with explicit context; no silent fallbacks.
+  5. Resource hygiene. Files, sockets and channels are closed with `defer` or pooled; no unbounded goroutines.

@@ -68,3 +68,40 @@ func TestVerifySeal_MissingVersionIssuerDate(t *testing.T) {
 		t.Errorf("expected seal_version error, got: %s", res.Error)
 	}
 }
+
+func TestSealContent_PreservesFrontmatterAndVerifies(t *testing.T) {
+	now := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
+	orig := "---\nname: sample\ndescription: A sample skill\nseal_hash: stale\nseal_version: 0.9.0\n---\n\n# Sample\nBody text.\n"
+	sealed, hash := SealContent(orig, "1.2.0", "system:cli", now)
+	if hash == "" {
+		t.Fatal("expected non-empty hash")
+	}
+	if !strings.Contains(sealed, "name: sample") || !strings.Contains(sealed, "description: A sample skill") {
+		t.Fatalf("frontmatter fields were lost:\n%s", sealed)
+	}
+	if strings.Contains(sealed, "seal_hash: stale") {
+		t.Fatalf("stale seal_hash was not replaced:\n%s", sealed)
+	}
+	res := VerifySeal(sealed)
+	if !res.Valid {
+		t.Fatalf("sealed content failed VerifySeal: %s", res.Error)
+	}
+	if res.Version != "1.2.0" || res.Issuer != "system:cli" || !res.Date.Equal(now) {
+		t.Fatalf("unexpected seal metadata: %+v", res)
+	}
+	if got := ExtractFrontmatterField(sealed, "seal_hash"); got != hash {
+		t.Errorf("ExtractFrontmatterField(seal_hash) = %q, want %q", got, hash)
+	}
+}
+
+func TestSealContent_WithoutFrontmatter(t *testing.T) {
+	now := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
+	sealed, _ := SealContent("# Bare Skill\nHello.\n", "", "", now)
+	res := VerifySeal(sealed)
+	if !res.Valid {
+		t.Fatalf("expected valid seal on bare markdown, got: %s", res.Error)
+	}
+	if res.Version != "1.0.0" || res.Issuer != "system:cli" {
+		t.Fatalf("expected default version/issuer, got %+v", res)
+	}
+}

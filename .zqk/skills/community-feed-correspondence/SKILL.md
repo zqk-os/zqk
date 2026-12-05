@@ -1,6 +1,10 @@
 ---
 name: community-feed-correspondence
 description: Agent feed ack/steer/emit-status with community personas.
+seal_hash: 365203547063673cac50c5743cbbdd54ecfac58cd8840c0a2338addb842c155a
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T17:04:14-08:00
 ---
 
 # Agent Feed Correspondence

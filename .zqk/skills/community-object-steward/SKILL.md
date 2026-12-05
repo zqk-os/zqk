@@ -1,6 +1,10 @@
 ---
 name: community-object-steward
 description: CLI-only CAS: mint/update/promote via the branded CLI, never edit .zqk/process YAML.
+seal_hash: 231cc3d53bb3a9bddcb6321b42a1104c8c747dfeee8676d7e5e6a589e8c67537
+seal_version: 1.0.0
+seal_issuer: system:cli
+seal_date: 2026-12-04T17:04:14-08:00
 ---
 
 # Kernel Object Stewardship (CLI-only CAS)
