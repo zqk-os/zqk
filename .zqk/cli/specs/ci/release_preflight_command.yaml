@@ -1,7 +1,7 @@
 $schema: ../schemas/command_spec.schema.json
 name: release-preflight
 short: Run automated release pre-flight verification gates
-description: Verifies release readiness including semantic version format, release notes presence, public docs hygiene, workspace skill seals, and git worktree cleanliness.
+description: Verifies release readiness including semantic version format, release notes presence, public docs hygiene, workspace skill seals, git worktree cleanliness, and optional release docs/portal/website version parity.
 args:
     type: maximum
     count: 0
@@ -18,6 +18,18 @@ flags:
       type: bool
       default: "false"
       description: Skip git clean worktree check (useful for offline or fixture verification)
+    - name: check-docs-parity
+      type: bool
+      default: "false"
+      description: Verify release docs, docs-portal HTML, and website version parity (auto-enabled when --docs-portal-root or --website-root is set)
+    - name: docs-portal-root
+      type: string
+      default: ""
+      description: Optional static docs-portal checkout root path (auto-enables --check-docs-parity)
+    - name: website-root
+      type: string
+      default: ""
+      description: Optional marketing website checkout root path for version badge parity (auto-enables --check-docs-parity)
 help:
     examples:
         - comment: Run release pre-flight checks for a target version
@@ -26,5 +38,7 @@ help:
           command: "%s ci release-preflight --version v0.11.6 -f json"
         - comment: Run offline release pre-flight checks skipping git status
           command: "%s ci release-preflight --version v0.11.6 --skip-git"
+        - comment: Verify release docs, docs-portal, and website version parity
+          command: "%s ci release-preflight --version v0.11.6 --check-docs-parity --docs-portal-root ../zqk-docs --website-root ../zqk-web"
 run_e: runReleasePreflight
 common_flags: true
