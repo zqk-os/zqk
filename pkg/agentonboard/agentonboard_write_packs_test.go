@@ -465,8 +465,8 @@ func TestSkills_IgnoredEntriesAndOverwriting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SyncSkills failed: %v", err)
 	}
-	if len(syncRes.Linked) != 1 || syncRes.Linked[0] != ".agent/skills/valid-skill" {
-		t.Errorf("expected valid-skill to be linked, got: %+v", syncRes)
+	if len(syncRes.Linked) != 2 || syncRes.Linked[0] != ".agents/skills/valid-skill" || syncRes.Linked[1] != ".agent/skills/valid-skill" {
+		t.Errorf("expected valid-skill to be linked in .agents/skills and .agent/skills, got: %+v", syncRes)
 	}
 
 	// Foreign link must not be pruned without force

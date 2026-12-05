@@ -28,8 +28,8 @@ func TestRun_MaterializesAllKernelSkillsAndSymlinksAllVendors(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 
-	// Create all 4 vendor markers so every vendor skill root is active.
-	for _, markerDir := range []string{".claude", ".agent", ".cursor", ".ide"} {
+	// Create all 5 vendor markers so every vendor skill root is active.
+	for _, markerDir := range []string{".claude", ".agents", ".agent", ".cursor", ".ide"} {
 		if err := fileutil.EnsureDir(filepath.Join(root, markerDir)); err != nil {
 			t.Fatalf("ensure %s: %v", markerDir, err)
 		}
@@ -69,9 +69,10 @@ func TestRun_MaterializesAllKernelSkillsAndSymlinksAllVendors(t *testing.T) {
 		}
 	}
 
-	// 2. Verify all 4 vendor skill directories symlink all 9 skills into .zqk/skills/<slug>.
+	// 2. Verify all 5 vendor skill directories symlink all 9 skills into .zqk/skills/<slug>.
 	vendorSkillRoots := []string{
 		".claude/skills",
+		".agents/skills",
 		".agent/skills",
 		".cursor/skills",
 		".ide/skills",

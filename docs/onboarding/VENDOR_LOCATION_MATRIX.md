@@ -30,7 +30,7 @@ When you run `zqk system agent-onboard`, ZQK keeps durable process state and can
 | Vendor (`--vendors`) | Detection Markers | Directive File(s) | Skills Projection (Symlinks → `../../.zqk/skills/<slug>`) | Hooks / Host Settings | Subagents / MCP Config |
 |----------------------|-------------------|-------------------|----------------------------------------------------------|-----------------------|------------------------|
 | **Claude Code** (`claude_code`) | `.claude`, `CLAUDE.md`, `.mcp.json`, or `CLAUDECODE` / `CLAUDE_CODE_ENTRYPOINT` env | `CLAUDE.md` | `.claude/skills/<slug>` | `.claude/settings.json` (non-destructive merge of `SessionStart`, `PreToolUse`, `Stop` hooks) | Subagents: `.claude/agents/<slug>.md` (from approved `persona` objects)<br>MCP: `.mcp.json` (project-local) |
-| **Agent / Antigravity** (`agent`) | `.agent`, `ANTIGRAVITY.md` | `ANTIGRAVITY.md`, `.agents/AGENTS.md` | `.agent/skills/<slug>` | `.agents/hooks.json`, `.agent/hooks.json` | MCP: stdio (`zqk mcp serve`) |
+| **Agent / Antigravity** (`agent`) | `.agent`, `ANTIGRAVITY.md` (plus `.agents` for skill projection) | `ANTIGRAVITY.md`, `.agents/AGENTS.md` | `.agents/skills/<slug>` (canonical), `.agent/skills/<slug>` (legacy compatibility) | `.agents/hooks.json`, `.agent/hooks.json` | MCP: stdio (`zqk mcp serve`) |
 | **Cursor / IDE** (`ide`) | `.ide`, `.iderules`, `.ide/mcp.json` (plus `.cursor` for skill projection) | `.iderules`, `.agents/AGENTS.md` | `.cursor/skills/<slug>`, `.ide/skills/<slug>` | — | MCP: `.cursor/mcp.json`, `.ide/mcp.json` (project-local) |
 | **Cline** (`cline`) | `.clinerules`, `.cline` | `.clinerules` | — | — | MCP: `cline_mcp_settings.json` |
 | **Roo Code** (`roo_code`) | `.roorules`, `.roo` | `.roorules` | — | — | MCP: stdio (`zqk mcp serve`) |
@@ -42,13 +42,17 @@ When you run `zqk system agent-onboard`, ZQK keeps durable process state and can
 | **OpenClaw** (`openclaw`) | `.openclaw`, `OPENCLAW.md` | `OPENCLAW.md` | — | — | Kernel seating + feed notify |
 | **Ollama** (`ollama`) | `.ollama`, `OLLAMA.md`, `OLLAMA_HOST`, `LLM_PROVIDER=ollama`, or `127.0.0.1:11434` | `OLLAMA.md` | — | — | Offline local API (`127.0.0.1:11434`) |
 
+> **Notes on Skills Projection:**
+> - **Cursor cross-reading:** Cursor reads `.cursor/skills/`, `.claude/skills/`, and `.codex/skills/`. When onboarding both Claude Code and Cursor (or `--all-vendors`), Cursor will list skills from both `.cursor/skills/` and `.claude/skills/`; operators using both tools may remove `.cursor/skills/` if they prefer single-entry listing in Cursor.
+> - **`.ide/skills/` consumer:** `.ide/skills/<slug>` is ZQK's vendor-neutral generic IDE fallback projection for custom/non-enumerated IDE adapters and legacy ZQK workspaces.
+
 ---
 
 ## 4. Skill Materialization & Projection Semantics
 
 1. **Canonical Materialization:** During `zqk system agent-onboard`, ZQK loads all active kernel `agent_skill` objects (from CAS storage, `.zqk/process/agent_skill/`, and the 9 embedded community default skills) and materializes each as `.zqk/skills/<slug>/SKILL.md` with valid frontmatter and cryptographic seal (`seal_hash`, `seal_version`, `seal_issuer`, `seal_date`).
 2. **User-Edit Preservation:** Existing files under `.zqk/skills/<slug>/SKILL.md` are never overwritten unless `--force` is passed. Additional user-created skill directories under `.zqk/skills/` are preserved untouched and automatically included in vendor symlinks.
-3. **Vendor Symlinks:** For each active skill destination (`.claude/skills/`, `.agent/skills/`, `.cursor/skills/`, `.ide/skills/`), ZQK creates relative symlinks pointing to `../../.zqk/skills/<slug>`.
+3. **Vendor Symlinks:** For each active skill destination (`.claude/skills/`, `.agents/skills/`, `.agent/skills/`, `.cursor/skills/`, `.ide/skills/`), ZQK creates relative symlinks pointing to `../../.zqk/skills/<slug>`.
 4. **Orphan Pruning:** Symlinks pointing to removed `.zqk/skills/` targets are pruned automatically; non-symlink user directories in vendor skill folders are never deleted without `--force`.
 
 ---

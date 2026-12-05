@@ -111,9 +111,87 @@ func TestSyncSkills_ProjectsAndPrunes(t *testing.T) {
 	if len(idemRes.Linked) != 0 {
 		t.Errorf("expected 0 newly linked, got %v", idemRes.Linked)
 	}
-	if len(idemRes.Skipped) != 2 {
-		t.Errorf("expected 2 skipped, got %v", idemRes.Skipped)
+	if len(idemRes.Skipped) != 4 {
+		t.Errorf("expected 4 skipped (.agents/skills and .agent/skills), got %v", idemRes.Skipped)
 	}
+}
+
+func TestSyncSkills_AgentsCanonicalDestination(t *testing.T) {
+	t.Parallel()
+
+	skillSlugs := []string{"arch-design", "code-craftsman", "zqk-expert"}
+	setupKernelSkills := func(t *testing.T, root string) {
+		t.Helper()
+		kernelSkillsDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)
+		for _, slug := range skillSlugs {
+			dir := filepath.Join(kernelSkillsDir, slug)
+			if err := fileutil.EnsureDir(dir); err != nil {
+				t.Fatalf("ensure %s: %v", dir, err)
+			}
+			if err := fileutil.WriteSecureFile(filepath.Join(dir, "SKILL.md"), []byte("# "+slug)); err != nil {
+				t.Fatalf("write SKILL.md for %s: %v", slug, err)
+			}
+		}
+	}
+
+	assertSymlinks := func(t *testing.T, root, destRoot string) {
+		t.Helper()
+		for _, slug := range skillSlugs {
+			linkPath := filepath.Join(root, filepath.FromSlash(destRoot), slug)
+			fi, err := os.Lstat(linkPath)
+			if err != nil {
+				t.Fatalf("expected symlink at %s/%s: %v", destRoot, slug, err)
+			}
+			if fi.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("expected %s/%s to be a symlink", destRoot, slug)
+			}
+			target, err := os.Readlink(linkPath)
+			if err != nil {
+				t.Fatalf("readlink %s/%s: %v", destRoot, slug, err)
+			}
+			expectedTarget := "../../" + filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, slug))
+			if filepath.Clean(target) != filepath.Clean(expectedTarget) {
+				t.Errorf("%s/%s target = %q, want %q", destRoot, slug, target, expectedTarget)
+			}
+		}
+	}
+
+	t.Run("vendor_agent_links_canonical_and_legacy", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		setupKernelSkills(t, root)
+
+		res, err := SyncSkills(root, []DetectedVendor{{ID: VendorAgent, DisplayName: "Agent"}}, false, false, false, false)
+		if err != nil {
+			t.Fatalf("SyncSkills failed: %v", err)
+		}
+		if len(res.Linked) != len(skillSlugs)*2 {
+			t.Errorf("expected %d linked skills across .agents/skills and .agent/skills, got %d: %v", len(skillSlugs)*2, len(res.Linked), res.Linked)
+		}
+		assertSymlinks(t, root, ".agents/skills")
+		assertSymlinks(t, root, ".agent/skills")
+	})
+
+	t.Run("dot_agents_marker_links_canonical_only", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		setupKernelSkills(t, root)
+		if err := fileutil.EnsureDir(filepath.Join(root, ".agents")); err != nil {
+			t.Fatalf("ensure .agents: %v", err)
+		}
+
+		res, err := SyncSkills(root, nil, false, false, false, false)
+		if err != nil {
+			t.Fatalf("SyncSkills failed: %v", err)
+		}
+		if len(res.Linked) != len(skillSlugs) {
+			t.Errorf("expected %d linked skills in .agents/skills, got %d: %v", len(skillSlugs), len(res.Linked), res.Linked)
+		}
+		assertSymlinks(t, root, ".agents/skills")
+		if _, err := os.Lstat(filepath.Join(root, ".agent", "skills")); !os.IsNotExist(err) {
+			t.Errorf("did not expect .agent/skills to be created when only .agents marker exists")
+		}
+	})
 }
 
 func TestSyncSkills_OrphanedSymlinkPrunedWithoutForce(t *testing.T) {

@@ -433,6 +433,7 @@ func DefaultSkillDestinations(projectRoot string, detected []DetectedVendor, all
 	}
 
 	check(".cursor", ".cursor/skills", VendorIDE)
+	check(".agents", ".agents/skills", VendorAgent)
 	check(".agent", ".agent/skills", VendorAgent)
 	check(".ide", ".ide/skills", VendorIDE)
 	check(".claude", ".claude/skills", VendorClaudeCode)
@@ -450,7 +451,7 @@ func hasVendor(detected []DetectedVendor, id VendorID) bool {
 }
 
 // SyncSkills synchronizes kernel skills from .zqk/skills into workspace skill roots
-// (e.g. .agent/skills, .cursor/skills) as relative symlinks, and actively prunes
+// (e.g. .agents/skills, .agent/skills, .cursor/skills) as relative symlinks, and actively prunes
 // any unmanaged snowflake files or directories that have no backing in the kernel.
 func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headless, dryRun, force bool) (*SkillSyncResult, error) {
 	res := &SkillSyncResult{}
