@@ -347,9 +347,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 		}
 	}
 
-	out.ObserverTips = getObserverTips()
-	applySearchComplianceSignal(&out, projectRoot)
-	applyLLMSpendSummary(&out, projectRoot)
+	applyWhatsNextTelemetrySignals(&out, projectRoot)
 
 	secCtx := pkgctx.GetSecurityContext(ctx)
 	personaIDs := resolveWhatsNextPersonaIDs(ctx, nil, projectRoot, personaFlag, agentIDFlag)
@@ -587,9 +585,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 		}
 	}
 
-	out.ObserverTips = getObserverTips()
-	applySearchComplianceSignal(&out, projectRoot)
-	applyLLMSpendSummary(&out, projectRoot)
+	applyWhatsNextTelemetrySignals(&out, projectRoot)
 
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
@@ -746,6 +742,15 @@ func applySearchComplianceSignal(out *whatsNextOut, projectRoot string) {
 	if sig.SteeringCue != "" {
 		out.ObserverTips = append(out.ObserverTips, sig.SteeringCue)
 	}
+}
+
+func applyWhatsNextTelemetrySignals(out *whatsNextOut, projectRoot string) {
+	if out == nil {
+		return
+	}
+	out.ObserverTips = getObserverTips()
+	applySearchComplianceSignal(out, projectRoot)
+	applyLLMSpendSummary(out, projectRoot)
 }
 
 func applyLLMSpendSummary(out *whatsNextOut, projectRoot string) {
