@@ -167,15 +167,32 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 				return nil
 			}
 			// Pass 1: timers, manual, workflow, event, lifecycle, jobs_paused register-only, etc.
+			var missingPriorTimers []*ScheduledJob
 			_ = concurrency.RunInLockWithLogger(
 				&s.jobsMu,
 				LockNameSchedulerLoadAndScheduleJobs,
 				lockLog,
 				func() error {
 					priorJobs = s.unscheduleAllJobs()
-					return schedulePass(false)
+					if err := schedulePass(false); err != nil {
+						return err
+					}
+					if in.reload && priorJobs != nil {
+						for id, prev := range priorJobs {
+							if prev == nil || !prev.Enabled || prev.TriggerType != TriggerTypeTimer || prev.ScheduleExpr == emptyValue {
+								continue
+							}
+							if _, exists := s.jobs[id]; !exists {
+								missingPriorTimers = append(missingPriorTimers, prev)
+							}
+						}
+					}
+					return nil
 				},
 			)
+			if in.reload && len(missingPriorTimers) > 0 {
+				s.preserveMissingTimerJobsOnReload(pctx.Ctx, missingPriorTimers)
+			}
 			if s.TestHookLoadSchedulingPhase != nil {
 				s.TestHookLoadSchedulingPhase("after_timers_before_cron_and_bootstrap")
 			}
@@ -358,6 +375,7 @@ var criticalJobTypesForSubmission = map[string]bool{
 	objects.FieldKeyRetentionTolerance: true,
 	JobTypeDataCellEnvelopeTick:        true,
 	JobTypeCapOrchestrator:             true,
+	JobTypeCapHeartbeat:                true,
 }
 
 // priorityDispatchJob is true when the job should use the priority triggered pool and may bypass
@@ -624,6 +642,93 @@ func parseCronScheduleExpr(scheduleExpr string) (cron.Schedule, error) {
 	normalized := normalizeCronScheduleExpr(scheduleExpr)
 	specParser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
 	return specParser.Parse(normalized)
+}
+
+// EstimateCronScheduleInterval returns the nominal interval between two consecutive
+// firings of scheduleExpr, or (0, false) if scheduleExpr cannot be parsed.
+func EstimateCronScheduleInterval(scheduleExpr string) (time.Duration, bool) {
+	if strings.TrimSpace(scheduleExpr) == emptyValue {
+		return 0, false
+	}
+	schedule, err := parseCronScheduleExpr(scheduleExpr)
+	if err != nil {
+		return 0, false
+	}
+	ref := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	first := schedule.Next(ref)
+	if first.IsZero() {
+		return 0, false
+	}
+	second := schedule.Next(first)
+	if second.IsZero() || !second.After(first) {
+		return 0, false
+	}
+	return second.Sub(first), true
+}
+
+// preserveMissingTimerJobsOnReload verifies any enabled timer jobs that were present before
+// ReloadJobs but omitted from the storage List pass (e.g. transient CAS index lag right after
+// updateJobInStorage rewrites the job's CAS file). If direct storage.Read confirms the job is
+// still enabled and active, it is re-armed in s.cron and restored to s.jobs so recurring jobs
+// like SCH-cap-heartbeat never silently drop out of the schedule.
+func (s *Scheduler) preserveMissingTimerJobsOnReload(ctx context.Context, missing []*ScheduledJob) {
+	if s == nil || len(missing) == 0 {
+		return
+	}
+	lockLog := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
+	for _, prev := range missing {
+		if prev == nil || prev.ID == emptyValue {
+			continue
+		}
+		live := s.readJobForAdmission(ctx, prev.ID)
+		if live == nil || !live.Enabled || live.Status == objects.ObjectStatusArchived || live.Status == StatusDisabled {
+			continue
+		}
+		if live.TriggerType != TriggerTypeTimer || live.ScheduleExpr == emptyValue {
+			continue
+		}
+		if live.AllowParallelExecution {
+			live.ConcurrentAllowed = true
+		} else {
+			live.ConcurrentAllowed = s.isConcurrentAllowed(live.JobType, live.Category)
+		}
+		if prev.IsRunning() {
+			live.Running = true
+			live.executionCtx = prev.executionCtx
+			live.executionCancel = prev.executionCancel
+		}
+		if prev.LastRunAt != nil && (live.LastRunAt == nil || prev.LastRunAt.After(*live.LastRunAt)) {
+			live.LastRunAt = prev.LastRunAt
+		}
+		_ = concurrency.RunInLockWithLogger(
+			&s.jobsMu,
+			LockNameSchedulerLoadAndScheduleJobs,
+			lockLog,
+			func() error {
+				if _, already := s.jobs[live.ID]; already {
+					return nil
+				}
+				pauseBlocks := s.onlyManualJobs && !s.isJobsPausedScheduleExempt(live.ID)
+				var err error
+				if pauseBlocks {
+					err = s.registerTriggeredJob(live)
+				} else {
+					err = s.scheduleTimerJob(live)
+				}
+				if err != nil {
+					SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
+						WithFields(jobLogFieldsWithErr(live, err)...).
+						Log()
+					return nil
+				}
+				s.jobs[live.ID] = live
+				SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtTimerJobPreservedOnReload).
+					WithFields(jobLogFieldsWithSchedule(live)...).
+					Log()
+				return nil
+			},
+		)
+	}
 }
 
 // scheduleTimerJob schedules a timer-based job with cron

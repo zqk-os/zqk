@@ -316,9 +316,11 @@ func (s *Scheduler) executeJobAfterHandlerReturns(
 
 	// Final step: clear execution context and Running flag under lock so observers (e.g. waitForJobFinalized)
 	// only observe Running == false after all storage, audit, event, and log writes are finalized.
+	var completedCtx context.Context
 	if err := concurrency.RunInLockWithLogger(
 		&job.RunningMu, LockNameSchedulerJobClearContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
+			completedCtx = job.executionCtx
 			job.executionCtx = nil
 			job.executionCancel = nil
 			job.Running = false
@@ -326,6 +328,39 @@ func (s *Scheduler) executeJobAfterHandlerReturns(
 		},
 	); err != nil {
 		SchedulerJobExecutionLog(s.logger).Warn("Failed to clear job execution context under lock").WithError(err).Log()
+	}
+
+	// If ReloadJobs replaced s.jobs[job.ID] with a new *ScheduledJob while this run was in flight,
+	// ReloadJobs copied Running=true + executionCtx onto the new struct. Clear it on the live struct in s.jobs
+	// (never a cloneSnapshot) so the replaced job never stays stuck with Running=true after completion.
+	var live *ScheduledJob
+	_ = concurrency.RunInRLockWithLogger(
+		&s.jobsMu, LockNameSchedulerJobInCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			live = s.jobs[job.ID]
+			return nil
+		},
+	)
+	if live != nil && live != job {
+		_ = concurrency.RunInLockWithLogger(
+			&live.RunningMu, LockNameSchedulerJobClearContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+			func() error {
+				if live.executionCtx == completedCtx || live.executionCtx == nil {
+					live.executionCtx = nil
+					live.executionCancel = nil
+					live.Running = false
+				}
+				if job.LastRunAt != nil && (live.LastRunAt == nil || job.LastRunAt.After(*live.LastRunAt)) {
+					t := *job.LastRunAt
+					live.LastRunAt = &t
+				}
+				if job.NextRunAt != nil && (live.NextRunAt == nil || job.NextRunAt.After(*live.NextRunAt)) {
+					t := *job.NextRunAt
+					live.NextRunAt = &t
+				}
+				return nil
+			},
+		)
 	}
 
 	unregisterCallback()
@@ -958,17 +993,72 @@ func (s *Scheduler) handleJobExecutionOutcome(ctx context.Context, job *Schedule
 	}
 }
 
-// updateJobInStorage updates the job's last_run_at and next_run_at in storage
+// updateJobInStorage updates the job's last_run_at and next_run_at in storage,
+// and guarantees enabled timer jobs retain a valid armed cron entry after execution.
 func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
-	// Get the job entry from cron to calculate next run
-	entry := s.cron.Entry(job.CronEntryID)
-	if entry.Valid() {
-		nextRun := entry.Schedule.Next(time.Now())
-		job.NextRunAt = &nextRun
-	} else if job.TriggerType == "timer" && job.ScheduleExpr != "" {
+	liveJob := job
+	_ = concurrency.RunInRLockWithLogger(
+		&s.jobsMu, LockNameSchedulerJobInCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			if cur, ok := s.jobs[job.ID]; ok && cur != nil {
+				liveJob = cur
+			}
+			return nil
+		},
+	)
+
+	// Ensure an enabled timer job still has a valid armed cron entry after finishing a run
+	// (e.g. if ReloadJobs or AdmitJobFromStorage left it without a live cron entry).
+	pauseBlocks := s.onlyManualJobs && !s.isJobsPausedScheduleExempt(liveJob.ID)
+	if liveJob.Enabled && liveJob.TriggerType == TriggerTypeTimer && liveJob.ScheduleExpr != emptyValue && !pauseBlocks && s.cron != nil {
+		if liveJob.CronEntryID == 0 || !s.cron.Entry(liveJob.CronEntryID).Valid() {
+			_ = concurrency.RunInLockWithLogger(
+				&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+				func() error {
+					target := liveJob
+					if cur, ok := s.jobs[job.ID]; ok && cur != nil {
+						target = cur
+					}
+					if s.handlerFactory != nil && target.Enabled && target.TriggerType == TriggerTypeTimer && target.ScheduleExpr != emptyValue &&
+						(target.CronEntryID == 0 || !s.cron.Entry(target.CronEntryID).Valid()) {
+						if err := s.scheduleTimerJob(target); err == nil {
+							liveJob = target
+						}
+					}
+					return nil
+				},
+			)
+		}
+	}
+	if liveJob != job && liveJob.CronEntryID != 0 {
+		job.CronEntryID = liveJob.CronEntryID
+	}
+
+	// Get the job entry from cron to calculate next run (prefer liveJob's CronEntryID if reloaded mid-run).
+	var nextRun time.Time
+	if s.cron != nil {
+		if entry := s.cron.Entry(liveJob.CronEntryID); entry.Valid() {
+			nextRun = entry.Schedule.Next(time.Now())
+		} else if entry := s.cron.Entry(job.CronEntryID); entry.Valid() {
+			nextRun = entry.Schedule.Next(time.Now())
+		}
+	}
+	if nextRun.IsZero() && job.TriggerType == TriggerTypeTimer && job.ScheduleExpr != emptyValue {
 		if schedule, err := parseCronScheduleExpr(job.ScheduleExpr); err == nil {
-			nextRun := schedule.Next(time.Now())
-			job.NextRunAt = &nextRun
+			nextRun = schedule.Next(time.Now())
+		}
+	}
+	if !nextRun.IsZero() {
+		job.NextRunAt = &nextRun
+		if liveJob != job {
+			_ = concurrency.RunInLockWithLogger(
+				&liveJob.RunningMu, LockNameSchedulerJobClearContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+				func() error {
+					t := nextRun
+					liveJob.NextRunAt = &t
+					return nil
+				},
+			)
 		}
 	}
 

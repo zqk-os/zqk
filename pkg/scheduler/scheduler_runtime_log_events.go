@@ -64,6 +64,7 @@ const (
 	LogEventSchedulerLifecycleHealthMetricRecorded                 = schedulerLifecycleWirePrefix + "_health_metric_recorded"
 	LogEventSchedulerLifecycleCASReconcileSecondReloadFailed       = schedulerLifecycleWirePrefix + "_cas_reconcile_second_reload_failed"
 	LogEventSchedulerLifecycleManualTriggerJob                     = schedulerLifecycleWirePrefix + "_manual_trigger_job"
+	LogEventSchedulerLifecycleStaleTimerJobRearmed                 = schedulerLifecycleWirePrefix + "_stale_timer_job_rearmed"
 )
 
 // Job load/schedule/cron (job_management.go).
@@ -86,6 +87,7 @@ const (
 	LogEventSchedulerJobMgmtStartupBootstrapSubmitFailed       = schedulerJobMgmtWirePrefix + "_startup_bootstrap_submit_failed"
 	LogEventSchedulerJobMgmtImmediateLoadChunking              = schedulerJobMgmtWirePrefix + "_immediate_load_chunking"
 	LogEventSchedulerJobMgmtAdmissionTimeout                   = schedulerJobMgmtWirePrefix + "_admission_timeout"
+	LogEventSchedulerJobMgmtTimerJobPreservedOnReload          = schedulerJobMgmtWirePrefix + "_timer_job_preserved_on_reload"
 )
 
 // Job execution path (job_execution.go).

@@ -249,3 +249,64 @@ func RunAggregation(projectRoot, eventsPath, summaryPath string) (*SchedulerMetr
 	}
 	return summary, linesRead, nil
 }
+
+// LastJobStartedAtFromDiagnostics scans <projectRoot>/.zqk/scheduler/diagnostics.jsonl
+// and returns the most recent scheduler_job_started timestamp for jobID, if any.
+func LastJobStartedAtFromDiagnostics(projectRoot, jobID string) (time.Time, bool) {
+	if projectRoot == emptyValue || jobID == emptyValue {
+		return time.Time{}, false
+	}
+	eventsPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SchedulerDir, SchedulerEventsFileName)
+	f, err := fileutil.Open(eventsPath)
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer func() { _ = f.Close() }()
+
+	startedMarker := []byte(auditEventSchedulerStarted)
+	jobIDMarker := []byte(jobID)
+	reader := bufio.NewReaderSize(f, 64*1024)
+	var latest time.Time
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 && bytes.Contains(line, startedMarker) && bytes.Contains(line, jobIDMarker) {
+			var ev map[string]any
+			if jsonErr := json.Unmarshal(bytes.TrimSpace(line), &ev); jsonErr == nil {
+				evType, _ := ev[objects.FieldKeyEventType].(string)
+				evJobID, _ := ev["job_id"].(string)
+				if evJobID == emptyValue {
+					evJobID, _ = ev[objects.FieldKeyTargetID].(string)
+				}
+				if evType == auditEventSchedulerStarted && evJobID == jobID {
+					tsRaw, _ := ev["timestamp"].(string)
+					if ts, ok := parseDiagnosticsTimestamp(tsRaw); ok && ts.After(latest) {
+						latest = ts
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			break
+		}
+	}
+	if latest.IsZero() {
+		return time.Time{}, false
+	}
+	return latest.UTC(), true
+}
+
+func parseDiagnosticsTimestamp(raw string) (time.Time, bool) {
+	if raw == emptyValue {
+		return time.Time{}, false
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return ts.UTC(), true
+	}
+	if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+		return ts.UTC(), true
+	}
+	return time.Time{}, false
+}
