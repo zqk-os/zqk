@@ -1,0 +1,52 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "eval [name]"
+short: "Run smoke-verification checks on kernel skill seal, schema, and rule triggers"
+description: |
+  Evaluate one or all kernel skill packs under .zqk/skills/<name>/SKILL.md (or embedded
+  bootstrap skills via --embedded) for SHA-256 seal integrity, frontmatter schema validity,
+  and deterministic rule-trigger hygiene. Exits non-zero when --strict is enabled (default)
+  and any skill fails a check.
+
+args:
+  type: "maximum"
+  max: 1
+
+flags:
+  - name: "all"
+    type: "bool"
+    default: false
+    description: "Evaluate all skill packs under .zqk/skills/"
+  - name: "embedded"
+    type: "bool"
+    default: false
+    description: "Evaluate embedded built-in skills from the bootstrap archive"
+  - name: "fixtures"
+    type: "string"
+    default: ""
+    description: "Optional directory containing YAML rule-trigger fixture files"
+  - name: "strict"
+    type: "bool"
+    default: true
+    description: "Exit non-zero if any evaluated skill fails seal, schema, or rule checks"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "table"
+    description: "Output format: table, json, or yaml"
+
+help:
+  examples:
+    - comment: "Evaluate a single workspace skill pack"
+      command: "%s skill eval zqk-expert"
+    - comment: "Evaluate all workspace skill packs as JSON"
+      command: "%s skill eval --all -f json"
+    - comment: "Evaluate all embedded built-in skills"
+      command: "%s skill eval --embedded -f json"
+    - comment: "Evaluate with external rule fixtures (non-strict reporting)"
+      command: "%s skill eval --all --fixtures ./skill-fixtures --strict=false"
+
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

@@ -19,6 +19,7 @@ func NewSkillCommandBuilder() *cobra.Command {
 	help.AddExample("Verify all kernel skill packs as JSON", "%s skill verify --all -f json")
 	help.AddExample("Seal a skill pack with a specific version", "%s skill seal zqk-expert --version 1.2.0")
 	help.AddExample("Seal all kernel skill packs", "%s skill seal --all")
+	help.AddExample("Smoke-evaluate all kernel skill packs as JSON", "%s skill eval --all -f json")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
