@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -299,8 +300,193 @@ func TestSystemDoctor_RegisteredAndVisibleOnSystemCmd(t *testing.T) {
 		if sub.Name() == "doctor" {
 			found = true
 			assert.False(t, sub.Hidden, "system doctor must be visible in default system help")
+			assert.NotNil(t, sub.Flags().Lookup(doctorFlagFix), "system doctor must expose --fix flag")
 			break
 		}
 	}
 	assert.True(t, found, "doctor subcommand must be registered on system command")
+}
+
+func TestSystemDoctor_DefaultReadOnlyNeverInvokesRemediations(t *testing.T) {
+	t.Parallel()
+	root := setupInitializedDoctorProject(t)
+
+	hygieneCalled := 0
+	alignmentCalled := 0
+	daemonsCalled := 0
+
+	deps := allPassDoctorDeps()
+	deps.checkHygiene = func(_ context.Context, _ string) DoctorCheck {
+		return DoctorCheck{
+			Name:        doctorCheckHygiene,
+			Status:      DoctorStatusWarn,
+			Detail:      "2 stale lock(s), 1 orphaned temp file(s)",
+			Remediation: paths.CLIUsage("system", "resource-hygiene"),
+		}
+	}
+	deps.checkAlignment = func(_ context.Context, _ string) DoctorCheck {
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      "alignment cache is stale (1h0m old; score 96.0%)",
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+	deps.checkDaemons = func(_ context.Context, _ string) DoctorCheck {
+		return DoctorCheck{
+			Name:        doctorCheckDaemons,
+			Status:      DoctorStatusFail,
+			Detail:      "1 daemon(s) running on stale binary: scheduler",
+			Remediation: paths.CLIUsage("daemon", "recycle"),
+		}
+	}
+	deps.remediateHygiene = func(_ context.Context, _ string) (string, error) {
+		hygieneCalled++
+		return "hygiene: reaped", nil
+	}
+	deps.remediateAlignment = func(_ context.Context, _ string) (string, error) {
+		alignmentCalled++
+		return "alignment: refreshed", nil
+	}
+	deps.remediateDaemons = func(_ context.Context, _ string) (string, error) {
+		daemonsCalled++
+		return "daemons: recycled", nil
+	}
+
+	rawOut, err := runDoctorCmdForTest(t, root, deps, map[string]string{"format": "json"})
+	require.Error(t, err, "stale daemon failure must exit non-zero")
+	assert.Equal(t, 0, hygieneCalled, "default read-only mode must never invoke hygiene remediation")
+	assert.Equal(t, 0, alignmentCalled, "default read-only mode must never invoke alignment remediation")
+	assert.Equal(t, 0, daemonsCalled, "default read-only mode must never invoke daemon remediation")
+
+	var rawMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(rawOut), &rawMap))
+	assert.NotContains(t, rawMap, "remediations", "remediations must be omitted when empty")
+}
+
+func TestSystemDoctor_FixRemediatesAndReverifiesToPass(t *testing.T) {
+	t.Parallel()
+	root := setupInitializedDoctorProject(t)
+
+	hygieneFixed := false
+	alignmentFixed := false
+	daemonsFixed := false
+	hygieneCalls := 0
+	alignmentCalls := 0
+	daemonsCalls := 0
+
+	deps := allPassDoctorDeps()
+	deps.checkHygiene = func(_ context.Context, _ string) DoctorCheck {
+		if !hygieneFixed {
+			return DoctorCheck{
+				Name:        doctorCheckHygiene,
+				Status:      DoctorStatusWarn,
+				Detail:      "2 stale lock(s), 1 orphaned temp file(s)",
+				Remediation: paths.CLIUsage("system", "resource-hygiene"),
+			}
+		}
+		return DoctorCheck{Name: doctorCheckHygiene, Status: DoctorStatusPass, Detail: "no stale locks or orphaned temp files"}
+	}
+	deps.checkAlignment = func(_ context.Context, _ string) DoctorCheck {
+		if !alignmentFixed {
+			return DoctorCheck{
+				Name:        doctorCheckAlignment,
+				Status:      DoctorStatusWarn,
+				Detail:      "alignment cache is stale (2h0m old; score 97.0%)",
+				Remediation: paths.CLIUsage("system", "align"),
+			}
+		}
+		return DoctorCheck{Name: doctorCheckAlignment, Status: DoctorStatusPass, Detail: "alignment score 100.0% (fresh)"}
+	}
+	deps.checkDaemons = func(_ context.Context, _ string) DoctorCheck {
+		if !daemonsFixed {
+			return DoctorCheck{
+				Name:        doctorCheckDaemons,
+				Status:      DoctorStatusFail,
+				Detail:      "1 daemon(s) running on stale binary: scheduler",
+				Remediation: paths.CLIUsage("daemon", "recycle"),
+			}
+		}
+		return DoctorCheck{Name: doctorCheckDaemons, Status: DoctorStatusPass, Detail: "overseer running; 2 enabled daemon(s) healthy on current binary"}
+	}
+	deps.remediateHygiene = func(_ context.Context, _ string) (string, error) {
+		hygieneCalls++
+		hygieneFixed = true
+		return "hygiene: reaped 2 stale lock(s) and 1 orphaned temp file(s)", nil
+	}
+	deps.remediateAlignment = func(_ context.Context, _ string) (string, error) {
+		alignmentCalls++
+		alignmentFixed = true
+		return "alignment: refreshed alignment cache (score 100.0%)", nil
+	}
+	deps.remediateDaemons = func(_ context.Context, _ string) (string, error) {
+		daemonsCalls++
+		daemonsFixed = true
+		return "daemons: recycled project daemons (stopped 1, overseer_started=true)", nil
+	}
+
+	jsonOut, err := runDoctorCmdForTest(t, root, deps, map[string]string{
+		doctorFlagFix: "true",
+		"format":      "json",
+	})
+	require.NoError(t, err, "--fix should remediate all 3 checks and re-verify to PASS")
+	assert.Equal(t, 1, hygieneCalls)
+	assert.Equal(t, 1, alignmentCalls)
+	assert.Equal(t, 1, daemonsCalls)
+
+	var report DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	assert.Equal(t, DoctorStatusPass, report.OverallStatus)
+	assert.Equal(t, 5, report.Passed)
+	assert.Equal(t, 0, report.Warned)
+	assert.Equal(t, 0, report.Failed)
+	require.Len(t, report.Remediations, 3)
+	assert.Contains(t, report.Remediations[0], "hygiene: reaped 2 stale lock(s)")
+	assert.Contains(t, report.Remediations[1], "alignment: refreshed alignment cache")
+	assert.Contains(t, report.Remediations[2], "daemons: recycled project daemons")
+
+	// Also verify table output renders the Remediations Applied section
+	hygieneFixed = false
+	tableOut, err := runDoctorCmdForTest(t, root, deps, map[string]string{
+		doctorFlagFix: "true",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, tableOut, "System Doctor Diagnostics (PASS)")
+	assert.Contains(t, tableOut, "Remediations Applied:")
+	assert.Contains(t, tableOut, "hygiene: reaped 2 stale lock(s)")
+	assert.Equal(t, 2, hygieneCalls, "only unhealthy hygiene check should re-run")
+	assert.Equal(t, 1, alignmentCalls, "healthy alignment check must not invoke remediation")
+	assert.Equal(t, 1, daemonsCalls, "healthy daemons check must not invoke remediation")
+}
+
+func TestSystemDoctor_FixRemediationErrorSurfacesAndExitsNonZero(t *testing.T) {
+	t.Parallel()
+	root := setupInitializedDoctorProject(t)
+
+	deps := allPassDoctorDeps()
+	deps.checkHygiene = func(_ context.Context, _ string) DoctorCheck {
+		return DoctorCheck{
+			Name:        doctorCheckHygiene,
+			Status:      DoctorStatusWarn,
+			Detail:      "1 stale lock(s), 0 orphaned temp file(s)",
+			Remediation: paths.CLIUsage("system", "resource-hygiene"),
+		}
+	}
+	deps.remediateHygiene = func(_ context.Context, _ string) (string, error) {
+		return "", errors.New("permission denied removing stale lock")
+	}
+
+	rawOut, err := runDoctorCmdForTest(t, root, deps, map[string]string{
+		doctorFlagFix: "true",
+		"format":      "json",
+	})
+	require.Error(t, err, "remediation hook error must exit non-zero")
+	assert.Contains(t, err.Error(), "remediation error")
+	assert.Contains(t, err.Error(), "permission denied removing stale lock")
+
+	var report DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(rawOut), &report))
+	assert.Equal(t, DoctorStatusWarn, report.OverallStatus)
+	require.Len(t, report.Remediations, 1)
+	assert.Contains(t, report.Remediations[0], "hygiene: remediation failed: permission denied removing stale lock")
 }

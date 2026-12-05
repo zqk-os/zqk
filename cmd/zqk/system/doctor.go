@@ -15,6 +15,7 @@ import (
 
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -23,11 +24,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/safepath"
 	pkgskill "github.com/zqk-os/zqk/pkg/skill"
+	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/swarm"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
 	doctorFlagStrict = "strict"
+	doctorFlagFix    = "fix"
 
 	// DoctorStatusPass indicates a healthy diagnostic check.
 	DoctorStatusPass = "pass"
@@ -64,25 +68,33 @@ type DoctorReport struct {
 	Warned        int           `json:"warned" yaml:"warned"`
 	Failed        int           `json:"failed" yaml:"failed"`
 	Checks        []DoctorCheck `json:"checks" yaml:"checks"`
+	Remediations  []string      `json:"remediations,omitempty" yaml:"remediations,omitempty"`
 }
 
 type doctorCheckFunc func(ctx context.Context, projectRoot string) DoctorCheck
+type doctorRemediationFunc func(ctx context.Context, projectRoot string) (string, error)
 
 type doctorDeps struct {
-	checkDaemons   doctorCheckFunc
-	checkMCP       doctorCheckFunc
-	checkSkills    doctorCheckFunc
-	checkAlignment doctorCheckFunc
-	checkHygiene   doctorCheckFunc
+	checkDaemons       doctorCheckFunc
+	checkMCP           doctorCheckFunc
+	checkSkills        doctorCheckFunc
+	checkAlignment     doctorCheckFunc
+	checkHygiene       doctorCheckFunc
+	remediateHygiene   doctorRemediationFunc
+	remediateAlignment doctorRemediationFunc
+	remediateDaemons   doctorRemediationFunc
 }
 
 func defaultDoctorDeps() doctorDeps {
 	return doctorDeps{
-		checkDaemons:   checkDoctorDaemons,
-		checkMCP:       checkDoctorMCP,
-		checkSkills:    checkDoctorSkills,
-		checkAlignment: checkDoctorAlignment,
-		checkHygiene:   checkDoctorHygiene,
+		checkDaemons:       checkDoctorDaemons,
+		checkMCP:           checkDoctorMCP,
+		checkSkills:        checkDoctorSkills,
+		checkAlignment:     checkDoctorAlignment,
+		checkHygiene:       checkDoctorHygiene,
+		remediateHygiene:   remediateDoctorHygiene,
+		remediateAlignment: remediateDoctorAlignment,
+		remediateDaemons:   remediateDoctorDaemons,
 	}
 }
 
@@ -111,12 +123,23 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 	}
 
 	strict, _ := cmd.Flags().GetBool(doctorFlagStrict)
+	fix, _ := cmd.Flags().GetBool(doctorFlagFix)
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	report := evaluateDoctorReport(ctx, projectRoot, deps)
+
+	var remediationErrors []string
+	if fix {
+		var applied []string
+		applied, remediationErrors = applyDoctorRemediations(ctx, projectRoot, report, deps)
+		if len(applied) > 0 {
+			report = evaluateDoctorReport(ctx, projectRoot, deps)
+			report.Remediations = applied
+		}
+	}
 
 	format := cli.GetFormat(cmd)
 	if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
@@ -129,6 +152,9 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 		}
 	}
 
+	if len(remediationErrors) > 0 {
+		return errfmt.Errorf("system doctor --fix encountered %d remediation error(s): %s", len(remediationErrors), strings.Join(remediationErrors, "; "))
+	}
 	if report.Failed > 0 {
 		return errfmt.Errorf("system doctor failed (%d failed, %d warned)", report.Failed, report.Warned)
 	}
@@ -138,7 +164,7 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 	return nil
 }
 
-func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDeps) *DoctorReport {
+func resolveDoctorDeps(deps doctorDeps) doctorDeps {
 	defaults := defaultDoctorDeps()
 	if deps.checkDaemons == nil {
 		deps.checkDaemons = defaults.checkDaemons
@@ -155,6 +181,20 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 	if deps.checkHygiene == nil {
 		deps.checkHygiene = defaults.checkHygiene
 	}
+	if deps.remediateHygiene == nil {
+		deps.remediateHygiene = defaults.remediateHygiene
+	}
+	if deps.remediateAlignment == nil {
+		deps.remediateAlignment = defaults.remediateAlignment
+	}
+	if deps.remediateDaemons == nil {
+		deps.remediateDaemons = defaults.remediateDaemons
+	}
+	return deps
+}
+
+func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDeps) *DoctorReport {
+	deps = resolveDoctorDeps(deps)
 
 	checks := []DoctorCheck{
 		deps.checkDaemons(ctx, projectRoot),
@@ -511,6 +551,91 @@ func checkDoctorHygiene(ctx context.Context, projectRoot string) DoctorCheck {
 	}
 }
 
+func applyDoctorRemediations(ctx context.Context, projectRoot string, report *DoctorReport, deps doctorDeps) ([]string, []string) {
+	deps = resolveDoctorDeps(deps)
+
+	needsFix := make(map[string]bool, len(report.Checks))
+	for _, chk := range report.Checks {
+		if chk.Status == DoctorStatusWarn || chk.Status == DoctorStatusFail {
+			needsFix[chk.Name] = true
+		}
+	}
+
+	type remediationStep struct {
+		name string
+		fn   doctorRemediationFunc
+	}
+	// Strictly project-local remediations only; never mutate global user IDE configs or skill seals.
+	steps := []remediationStep{
+		{name: doctorCheckHygiene, fn: deps.remediateHygiene},
+		{name: doctorCheckAlignment, fn: deps.remediateAlignment},
+		{name: doctorCheckDaemons, fn: deps.remediateDaemons},
+	}
+
+	var applied []string
+	var errs []string
+	for _, step := range steps {
+		if !needsFix[step.name] {
+			continue
+		}
+		summary, err := step.fn(ctx, projectRoot)
+		if err != nil {
+			errMsg := fmt.Sprintf("%s: remediation failed: %v", step.name, err)
+			applied = append(applied, errMsg)
+			errs = append(errs, errMsg)
+			continue
+		}
+		summary = strings.TrimSpace(summary)
+		if summary == emptyValue {
+			summary = fmt.Sprintf("%s: remediated", step.name)
+		}
+		applied = append(applied, summary)
+	}
+	return applied, errs
+}
+
+func remediateDoctorHygiene(_ context.Context, projectRoot string) (string, error) {
+	opts := resourcehygiene.DefaultHygieneOptions()
+	opts.ReapLocks = true
+	opts.ReapTemp = true
+	opts.ReapProcesses = false
+	opts.EnforceRetention = false
+	opts.ReapScorecards = false
+	opts.ReapMetrics = false
+	opts.DryRun = false
+
+	res, err := resourcehygiene.ExecuteHygiene(projectRoot, opts)
+	if err != nil {
+		return emptyValue, err
+	}
+	if len(res.Errors) > 0 {
+		return emptyValue, errfmt.Errorf("resource hygiene errors: %s", strings.Join(res.Errors, "; "))
+	}
+	return fmt.Sprintf("hygiene: reaped %d stale lock(s) and %d orphaned temp file(s)", res.LocksReaped, res.TempReaped), nil
+}
+
+func remediateDoctorAlignment(ctx context.Context, projectRoot string) (string, error) {
+	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	if err != nil {
+		return emptyValue, errfmt.Newf("open storage for alignment refresh").Wrap(err)
+	}
+	pulse, err := swarm.RunAlignmentPulse(ctx, projectRoot, factory.GetStorage(), pkgctx.NewSystemSecurityContext(), false)
+	if err != nil {
+		return emptyValue, err
+	}
+	return fmt.Sprintf("alignment: refreshed alignment cache (score %.1f%%)", pulse.AlignmentScore), nil
+}
+
+func remediateDoctorDaemons(ctx context.Context, projectRoot string) (string, error) {
+	res, err := overseer.RecycleProjectDaemons(ctx, overseer.RecycleOptions{
+		ProjectRoot: projectRoot,
+	})
+	if err != nil {
+		return emptyValue, err
+	}
+	return fmt.Sprintf("daemons: recycled project daemons (stopped %d, overseer_started=%t)", len(res.StoppedDaemons), res.OverseerStarted), nil
+}
+
 func formatDoctorReportTable(report *DoctorReport) string {
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "System Doctor Diagnostics (%s)\n", strings.ToUpper(report.OverallStatus))
@@ -526,6 +651,13 @@ func formatDoctorReportTable(report *DoctorReport) string {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", chk.Name, strings.ToUpper(chk.Status), chk.Detail, remediation)
 	}
 	_ = tw.Flush()
+
+	if len(report.Remediations) > 0 {
+		buf.WriteString("\nRemediations Applied:\n")
+		for _, item := range report.Remediations {
+			fmt.Fprintf(&buf, "  - %s\n", item)
+		}
+	}
 
 	fmt.Fprintf(&buf, "\nSummary: %d passed, %d warned, %d failed\n", report.Passed, report.Warned, report.Failed)
 	return buf.String()
