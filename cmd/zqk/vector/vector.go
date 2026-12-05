@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/events"
@@ -59,6 +61,27 @@ func getRegistry() *vectorpkg.Registry {
 	return reg
 }
 
+func writeVectorStructured(cmd *cobra.Command, format string, payload any) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		data, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return true, err
+		}
+		cmd.Println(string(data))
+		return true, nil
+	case "yaml":
+		data, err := yaml.Marshal(payload)
+		if err != nil {
+			return true, err
+		}
+		cmd.Print(string(data))
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 func runVectorList(cmd *cobra.Command, args []string) error {
 	reg := getRegistry()
 	prioritized, _ := cmd.Flags().GetBool("prioritized")
@@ -66,13 +89,8 @@ func runVectorList(cmd *cobra.Command, args []string) error {
 
 	vectors := reg.List(prioritized)
 
-	if format == "json" {
-		data, err := json.MarshalIndent(vectors, "", "  ")
-		if err != nil {
-			return err
-		}
-		cmd.Println(string(data))
-		return nil
+	if handled, err := writeVectorStructured(cmd, format, vectors); handled {
+		return err
 	}
 
 	cmd.Printf("%-18s %-14s %-6s %-8s %-10s %-8s %s\n", "VECTOR ID", "DIMENSION", "RANK", "WEIGHT", "THRESHOLD", "SCORE", "STATUS")
@@ -118,19 +136,14 @@ func runVectorEvaluate(cmd *cobra.Command, args []string) error {
 		overallScore = math.Round((weightedScoreSum/totalWeight)*100) / 100
 	}
 
-	if format == "json" {
-		out := map[string]any{
-			"results":              results,
-			"overall_health_score": overallScore,
-			"total_evaluated":      len(results),
-			"breached_count":       breachedCount,
-		}
-		data, err := json.MarshalIndent(out, "", "  ")
-		if err != nil {
-			return err
-		}
-		cmd.Println(string(data))
-		return nil
+	out := map[string]any{
+		"results":              results,
+		"overall_health_score": overallScore,
+		"total_evaluated":      len(results),
+		"breached_count":       breachedCount,
+	}
+	if handled, err := writeVectorStructured(cmd, format, out); handled {
+		return err
 	}
 
 	cmd.Println("📊 Vector Evaluation Results:")
@@ -219,13 +232,8 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 
 	_ = reg.Save()
 
-	if format == "json" {
-		data, err := json.MarshalIndent(vec, "", "  ")
-		if err != nil {
-			return err
-		}
-		cmd.Println(string(data))
-		return nil
+	if handled, err := writeVectorStructured(cmd, format, vec); handled {
+		return err
 	}
 
 	cmd.Printf("🎯 Vector Steered Successfully: %s\n", vec.ID)
