@@ -16,9 +16,11 @@ func NewAgentCapStatusCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Inspects .zqk/state/cap_gate.json, .zqk/state/cap_loop_active, active priority plans, and .zqk/state/cap_heartbeat_last.json.")
 	help.AddExample("Show CAP gate status", "%s agent cap status")
 	help.AddExample("Show CAP gate status as JSON", "%s agent cap status --format json")
+	help.AddExample("Exit non-zero if CAP is enabled but unhealthy", "%s agent cap status --strict")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("format", "f", "text", "Output format (text, json, yaml)")
+	builder.AddBoolFlag("strict", "", false, "Exit non-zero when CAP is enabled but unhealthy (scheduler stopped, heartbeat overdue, or quarantined)")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd

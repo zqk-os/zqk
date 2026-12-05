@@ -9,6 +9,10 @@ flags:
     type: string
     default: "text"
     description: "Output format (text, json, yaml)"
+  - name: strict
+    type: bool
+    default: false
+    description: "Exit non-zero when CAP is enabled but unhealthy (scheduler stopped, heartbeat overdue, or quarantined)"
 args:
   type: no_args
 help:
@@ -17,5 +21,7 @@ help:
       command: '%s agent cap status'
     - comment: Show CAP gate status as JSON
       command: '%s agent cap status --format json'
+    - comment: Exit non-zero if CAP is enabled but unhealthy
+      command: '%s agent cap status --strict'
 run_e: runCAPStatus
 common_flags: true

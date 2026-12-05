@@ -50,6 +50,7 @@ const (
 	capFlagReason          = "reason"
 	capFlagOperatorEngaged = "operator-engaged"
 	capFlagFormat          = "format"
+	capFlagStrict          = "strict"
 
 	capFormatText  = "text"
 	capFormatTable = "table"
@@ -251,6 +252,7 @@ func runCAPStatus(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	}
 
 	var flags clipkg.FlagBag
+	strict := flags.Bool(cmd, capFlagStrict)
 	format, err := resolveCAPFormat(cmd, &flags)
 	if err != nil {
 		return err
@@ -262,9 +264,42 @@ func runCAPStatus(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		return err
 	}
 
-	return renderCAPGateOutput(cmd, format, payload, func(w io.Writer) error {
+	if err := renderCAPGateOutput(cmd, format, payload, func(w io.Writer) error {
 		return renderCAPStatusText(w, payload)
-	})
+	}); err != nil {
+		return err
+	}
+
+	if strict {
+		return evaluateCAPStrictHealth(payload)
+	}
+	return nil
+}
+
+// evaluateCAPStrictHealth enforces the --strict health gate for `zqk agent cap status`.
+// Disabled CAP gates pass cleanly; enabled gates fail when the scheduler is stopped,
+// the heartbeat is overdue, or the current stage is quarantined.
+func evaluateCAPStrictHealth(payload capStatusPayload) error {
+	if !payload.Enabled {
+		return nil
+	}
+	var reasons []string
+	if !payload.SchedulerRunning {
+		reasons = append(reasons, "scheduler_running=false")
+	}
+	if payload.HeartbeatOverdue {
+		reasons = append(reasons, "heartbeat_overdue=true")
+	}
+	if payload.Quarantined {
+		reasons = append(reasons, "quarantined=true")
+	}
+	if len(reasons) == 0 {
+		return nil
+	}
+	if warn := strings.TrimSpace(payload.HealthWarning); warn != "" {
+		return errfmt.Errorf("CAP strict health check failed: %s (%s)", strings.Join(reasons, ", "), warn)
+	}
+	return errfmt.Errorf("CAP strict health check failed: %s", strings.Join(reasons, ", "))
 }
 
 func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string) (capStatusPayload, error) {
