@@ -499,7 +499,7 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 			if id == emptyValue {
 				continue
 			}
-			updateReverseReferenceIndexOnCreate(id, obj)
+			r.indexObjectFromScan(id, obj)
 		}
 	}
 	r.isReady.Store(true)
@@ -509,6 +509,21 @@ func (r *ReverseReferenceIndex) BuildFromScan(projectRoot, processDir string, ki
 		Int("kinds", len(kinds)).
 		Log()
 	return nil
+}
+
+// indexObjectFromScan indexes an object's outgoing references directly into r during
+// BuildFromScan without calling afterReverseReferenceIndexMutation (which would reload
+// the stale on-disk cache while r.isReady is false or schedule redundant debounce timers).
+func (r *ReverseReferenceIndex) indexObjectFromScan(objectID string, obj map[string]any) {
+	if !shouldIndexInReverseReferenceIndex(objectID, obj) || obj == nil {
+		return
+	}
+	refIDs := extractReferenceIDsFromObject(obj)
+	for _, refID := range refIDs {
+		if refID != emptyValue {
+			r.AddReference(objectID, refID)
+		}
+	}
 }
 
 // GetReferencedObjectIDs returns all object IDs referenced by the given object (one level).
