@@ -9,6 +9,8 @@ import (
 )
 
 func TestGoalSpecResolvesFromWorkPack(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	loader := NewSpecLoader("")
 	got := loader.resolveSpecFilePath("goal.yaml")
 	if !strings.Contains(got, filepath.Join("packs", "work", "specs")) {
@@ -24,6 +26,8 @@ func TestGoalSpecResolvesFromWorkPack(t *testing.T) {
 }
 
 func TestGoalLifecycleResolvesFromWorkPack(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	loader := NewLifecycleLoader("")
 	lifecycle, err := loader.LoadLifecycle("goal")
 	if err != nil {
