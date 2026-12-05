@@ -1039,7 +1039,7 @@ func GetOrRecoverPayload(ctx context.Context, sp storage.ObjectStorageProvider, 
 		reason := "cold_boot_materialized_projection_missing"
 		if errors.Is(err, os.ErrPermission) {
 			reason = "materialized_projection_permission_denied"
-		} else if err != nil && !os.IsNotExist(err) {
+		} else if err != nil && !fileutil.IsNotExist(err) {
 			reason = fmt.Sprintf("materialized_projection_corrupted: %v", err)
 		}
 		bootstrap := newBootstrapPayload(reason)
