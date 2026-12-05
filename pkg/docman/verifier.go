@@ -31,6 +31,7 @@ type VerificationResult struct {
 // VerifyOptions configures the verification parameters
 type VerifyOptions struct {
 	IDs             []string
+	Paths           []string
 	Subtrees        []string
 	ShippedOnly     bool
 	AutoSeal        bool
@@ -38,6 +39,29 @@ type VerifyOptions struct {
 	IncludeArchived bool
 	ArchiveMissing  bool
 	DryRun          bool
+}
+
+func normalizeTargetPaths(rawPaths []string) map[string]struct{} {
+	if len(rawPaths) == 0 {
+		return nil
+	}
+	normalized := make(map[string]struct{}, len(rawPaths))
+	for _, entry := range rawPaths {
+		for _, part := range strings.Split(entry, ",") {
+			cleaned := strings.TrimSpace(part)
+			if cleaned == "" {
+				continue
+			}
+			key := paths.NormalizeDocEntryPathForKey(filepath.ToSlash(cleaned))
+			if key != "" {
+				normalized[key] = struct{}{}
+			}
+		}
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
 }
 
 // Verifier executes cryptographic verification and drift detection for doc_entries
@@ -90,6 +114,7 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 	if opts.ShippedOnly && len(subtrees) == 0 {
 		subtrees = ShippedInitDocSubtrees
 	}
+	targetPaths := normalizeTargetPaths(opts.Paths)
 
 	result := &VerificationResult{}
 
@@ -97,6 +122,12 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		id, _ := docObj[objects.FieldKeyID].(string)
 		rawPath, _ := docObj[objects.FieldKeyPath].(string)
 		normRel := paths.NormalizeDocEntryPathForKey(rawPath)
+
+		if len(targetPaths) > 0 {
+			if _, ok := targetPaths[normRel]; !ok {
+				continue
+			}
+		}
 
 		if len(subtrees) > 0 {
 			matched := false
