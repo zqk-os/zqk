@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -39,6 +40,7 @@ func NewGrepCmd() *cobra.Command {
 		AddExample("Regex search", "%s grep -e 'func.*Start\\('").
 		AddExample("Polyglot AST search for structs/classes", "%s grep --ast --kind struct").
 		AddExample("Polyglot AST search for methods on a receiver/class", "%s grep --ast --recv Engine").
+		AddExample("Cross-file symbol definitions and references", "%s grep --refs Engine -f compact").
 		AddExample("Compact token-budgeted output for AI agents", "%s grep 'error' --max-tokens 2000 -f compact").
 		AddExample("Token-budgeted JSON output for structured parsing", "%s grep 'error' --max-tokens 2000 -f json").
 		AddExample("Pilot ROI compliance & token savings scorecard", "%s grep --roi").
@@ -55,7 +57,7 @@ func NewGrepCmd() *cobra.Command {
 
 	helpBuilder.ApplyToCommand(cmd)
 	if fmtFlag := cmd.Flags().Lookup("format"); fmtFlag != nil {
-		fmtFlag.Usage = "Output format: lines, compact, json, yaml"
+		fmtFlag.Usage = "Output format: lines, compact, table, json, yaml"
 	}
 	cmd.Flags().Bool("compact", false, "Shorthand for --format compact (file-grouped output without JSON envelope)")
 	cmd.Flags().Bool("vendor", false, "Include vendor directories in search")
@@ -76,6 +78,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	astMode := flags.Bool(cmd, "ast")
 	astKind := flags.String(cmd, "kind")
 	astReceiver := flags.String(cmd, "recv")
+	refsSymbol := flags.String(cmd, "refs")
 	contextLines := flags.Int(cmd, "context")
 	maxCount := flags.Int(cmd, "max-count")
 	maxTokens := flags.Int(cmd, "max-tokens")
@@ -93,6 +96,12 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 		format = "compact"
 	}
 
+	refsChanged := cmd.Flags().Changed("refs")
+	refsSymbol = strings.TrimSpace(refsSymbol)
+	if refsChanged && refsSymbol == "" {
+		return search.SearchOptions{}, false, "", fmt.Errorf("symbol name required for --refs (e.g. %s)", paths.CLIUsage("grep --refs Engine"))
+	}
+
 	var fileExts []string
 	for _, e := range rawExts {
 		for _, part := range strings.Split(e, ",") {
@@ -103,13 +112,23 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 		}
 	}
 
-	query, searchPath := resolveQueryAndPath(args, pathFlag, astMode, astKind, astReceiver, reindex)
-	if query == "" && pathFlag == "" && !astMode && astKind == "" && astReceiver == "" && !reindex {
-		return search.SearchOptions{}, false, "", fmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(errQueryRequired))
+	var query, searchPath string
+	if refsChanged {
+		searchPath = defaultSearchPath(pathFlag)
+		if pathFlag == "" && len(args) > 0 {
+			searchPath = args[0]
+		}
+	} else {
+		query, searchPath = resolveQueryAndPath(args, pathFlag, astMode, astKind, astReceiver, reindex)
+		if query == "" && pathFlag == "" && !astMode && astKind == "" && astReceiver == "" && !reindex {
+			return search.SearchOptions{}, false, "", fmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(errQueryRequired))
+		}
 	}
 
 	mode := search.ModeText
-	if astMode || astKind != "" || astReceiver != "" {
+	if refsChanged {
+		mode = search.ModeRefs
+	} else if astMode || astKind != "" || astReceiver != "" {
 		mode = search.ModeAST
 	}
 
@@ -128,6 +147,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 		WordMatch:       wordRegexp,
 		ASTKind:         astKind,
 		ASTReceiver:     astReceiver,
+		RefsSymbol:      refsSymbol,
 		FileExtensions:  fileExts,
 		MaxMatches:      maxCount,
 		MaxTokens:       effectiveMaxTokens,
@@ -313,6 +333,9 @@ func renderGrepResult(out io.Writer, format string, result *search.SearchResult)
 		_, err := io.WriteString(out, search.FormatCompact(result))
 		return err
 
+	case "table":
+		return renderTableMatches(out, result)
+
 	case "json":
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -352,16 +375,7 @@ func renderTextMatches(out io.Writer, result *search.SearchResult) error {
 			fmt.Fprintf(out, "%s- %s\n", m.File, before)
 		}
 
-		if m.SymbolKind != "" {
-			recvPart := ""
-			if m.Receiver != "" {
-				recvPart = fmt.Sprintf("(%s) ", m.Receiver)
-			}
-			fmt.Fprintf(out, fmtTextSymbol,
-				m.File, m.Line, m.Column, m.SymbolKind, recvPart, m.SymbolName, strings.TrimSpace(m.LineContent))
-		} else {
-			fmt.Fprintf(out, fmtTextNormal, m.File, m.Line, m.Column, m.LineContent)
-		}
+		renderTextMatchLine(out, m)
 
 		for _, after := range m.ContextAfter {
 			fmt.Fprintf(out, "%s+ %s\n", m.File, after)
@@ -369,6 +383,83 @@ func renderTextMatches(out io.Writer, result *search.SearchResult) error {
 	}
 
 	return nil
+}
+
+func renderTextMatchLine(out io.Writer, m search.Match) {
+	switch {
+	case m.RefRole == search.RefRoleDefinition:
+		kindPart := m.SymbolKind
+		if kindPart == "" {
+			kindPart = "symbol"
+		}
+		recvPart := ""
+		if m.Receiver != "" {
+			recvPart = fmt.Sprintf("(%s) ", m.Receiver)
+		}
+		fmt.Fprintf(out, "%s:%d:%d: [definition %s] %s%s: %s\n",
+			m.File, m.Line, m.Column, kindPart, recvPart, m.SymbolName, strings.TrimSpace(m.LineContent))
+	case m.RefRole != "":
+		enclosingPart := ""
+		if m.EnclosingSymbol != "" {
+			enclosingPart = fmt.Sprintf("(in %s) ", m.EnclosingSymbol)
+		}
+		fmt.Fprintf(out, "%s:%d:%d: [reference] %s%s\n",
+			m.File, m.Line, m.Column, enclosingPart, strings.TrimSpace(m.LineContent))
+	case m.SymbolKind != "":
+		recvPart := ""
+		if m.Receiver != "" {
+			recvPart = fmt.Sprintf("(%s) ", m.Receiver)
+		}
+		fmt.Fprintf(out, fmtTextSymbol,
+			m.File, m.Line, m.Column, m.SymbolKind, recvPart, m.SymbolName, strings.TrimSpace(m.LineContent))
+	default:
+		fmt.Fprintf(out, fmtTextNormal, m.File, m.Line, m.Column, m.LineContent)
+	}
+}
+
+func renderTableMatches(out io.Writer, result *search.SearchResult) error {
+	if result == nil || len(result.Matches) == 0 {
+		return nil
+	}
+
+	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	hasRefs := result.Matches[0].RefRole != ""
+	if hasRefs {
+		fmt.Fprintln(tw, "ROLE\tFILE\tLINE\tCONTEXT\tLINE_CONTENT")
+		for _, m := range result.Matches {
+			ctxCol := "-"
+			if m.RefRole == search.RefRoleDefinition {
+				kindPart := m.SymbolKind
+				if kindPart == "" {
+					kindPart = "symbol"
+				}
+				if m.Receiver != "" {
+					ctxCol = fmt.Sprintf("%s (%s)", kindPart, m.Receiver)
+				} else {
+					ctxCol = kindPart
+				}
+			} else if m.EnclosingSymbol != "" {
+				ctxCol = "in " + m.EnclosingSymbol
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n",
+				m.RefRole, m.File, m.Line, ctxCol, strings.TrimSpace(m.LineContent))
+		}
+	} else {
+		fmt.Fprintln(tw, "FILE\tLINE\tCOL\tSYMBOL\tLINE_CONTENT")
+		for _, m := range result.Matches {
+			symCol := "-"
+			if m.SymbolKind != "" {
+				if m.Receiver != "" {
+					symCol = fmt.Sprintf("[%s] (%s) %s", m.SymbolKind, m.Receiver, m.SymbolName)
+				} else {
+					symCol = fmt.Sprintf("[%s] %s", m.SymbolKind, m.SymbolName)
+				}
+			}
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\n",
+				m.File, m.Line, m.Column, symCol, strings.TrimSpace(m.LineContent))
+		}
+	}
+	return tw.Flush()
 }
 
 func resolveROIProjectRoot(pathFlag string, args []string) string {

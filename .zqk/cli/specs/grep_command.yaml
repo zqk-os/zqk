@@ -32,6 +32,9 @@ flags:
   - name: recv
     type: string
     description: "Filter AST methods by receiver type name"
+  - name: refs
+    type: string
+    description: "Find cross-file definitions and references for a symbol across polyglot AST languages"
   - name: context
     shorthand: C
     type: int
@@ -67,7 +70,7 @@ flags:
     shorthand: f
     type: string
     default: "lines"
-    description: "Output format: lines, json, yaml"
+    description: "Output format: lines, compact, table, json, yaml"
 help:
   examples:
     - comment: "Literal string search across repository"
@@ -80,6 +83,8 @@ help:
       command: "%s grep --ast --kind struct"
     - comment: "AST search for methods on a specific receiver"
       command: "%s grep --ast --recv Engine"
+    - comment: "Cross-file symbol definitions and references across polyglot AST languages"
+      command: "%s grep --refs Engine -f compact"
     - comment: "Compact token-budgeted output for AI agent context consumption"
       command: "%s grep 'error' -f compact --max-tokens 2000"
     - comment: "Rebuild and refresh persistent trigram index"

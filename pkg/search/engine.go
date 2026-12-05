@@ -155,8 +155,24 @@ func (e *Engine) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 		queryRegex = re
 	}
 
+	if opts.Mode == ModeRefs || opts.RefsSymbol != "" {
+		sym := strings.TrimSpace(opts.RefsSymbol)
+		if sym == "" {
+			sym = strings.TrimSpace(opts.Query)
+		}
+		if sym == "" {
+			return nil, fmt.Errorf("symbol name required for --refs lookup")
+		}
+		opts.Mode = ModeRefs
+		opts.RefsSymbol = sym
+		if len(opts.FileExtensions) == 0 {
+			opts.FileExtensions = SupportedASTExtensions()
+		}
+		return e.searchRefs(ctx, targetRoot, opts, start)
+	}
+
 	if opts.Mode == ModeAST {
-		// Polyglot AST search supports Go, TypeScript/JS, Python, and Rust (GH-1219)
+		// Polyglot AST search supports Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, and React
 		if len(opts.FileExtensions) == 0 {
 			opts.FileExtensions = SupportedASTExtensions()
 		}

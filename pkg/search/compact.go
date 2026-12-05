@@ -67,7 +67,29 @@ func formatCompactMatch(b *strings.Builder, m Match) {
 		b.WriteByte('\n')
 	}
 
-	if m.SymbolKind != "" {
+	if m.RefRole != "" {
+		if m.RefRole == RefRoleDefinition {
+			kindPart := m.SymbolKind
+			if kindPart == "" {
+				kindPart = "symbol"
+			}
+			if m.Receiver != "" {
+				fmt.Fprintf(b, "  %d:[definition %s] (%s) %s: %s\n",
+					m.Line, kindPart, m.Receiver, m.SymbolName, strings.TrimSpace(m.LineContent))
+			} else {
+				fmt.Fprintf(b, "  %d:[definition %s] %s: %s\n",
+					m.Line, kindPart, m.SymbolName, strings.TrimSpace(m.LineContent))
+			}
+		} else {
+			if m.EnclosingSymbol != "" {
+				fmt.Fprintf(b, "  %d:[reference] (in %s) %s\n",
+					m.Line, m.EnclosingSymbol, strings.TrimSpace(m.LineContent))
+			} else {
+				fmt.Fprintf(b, "  %d:[reference] %s\n",
+					m.Line, strings.TrimSpace(m.LineContent))
+			}
+		}
+	} else if m.SymbolKind != "" {
 		if m.Receiver != "" {
 			fmt.Fprintf(b, "  %d:[%s] (%s) %s: %s\n",
 				m.Line, m.SymbolKind, m.Receiver, m.SymbolName, strings.TrimSpace(m.LineContent))
