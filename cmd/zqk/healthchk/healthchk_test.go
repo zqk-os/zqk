@@ -178,6 +178,8 @@ func TestHealthchkBulkDisable(t *testing.T) {
 }
 
 func TestResolveHealthcheckProjectRoot_ErrorCases(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	t.Chdir(t.TempDir())
 	cmd := NewHealthchkCmd()
 	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
