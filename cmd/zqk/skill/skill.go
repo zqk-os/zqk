@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -244,22 +243,7 @@ func resolveFormat(cmd *cobra.Command, localFormat string) string {
 }
 
 func discoverSkillNames(skillsBase string) ([]string, error) {
-	entries, err := fileutil.ReadDir(skillsBase)
-	if err != nil {
-		return nil, errfmt.Newf("read skills directory %s", skillsBase).Wrap(err)
-	}
-	var names []string
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		skillMD := filepath.Join(skillsBase, entry.Name(), "SKILL.md")
-		if fileutil.Exists(skillMD) {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
-	return names, nil
+	return pkgskill.DiscoverWorkspaceSkillNames(skillsBase)
 }
 
 func verifySingleSkill(skillsBase, name string) VerifyEntry {

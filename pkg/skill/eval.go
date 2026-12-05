@@ -452,6 +452,19 @@ func resolveWorkspaceEvalTargets(skillsBase string, skillNames []string, allFlag
 		return out, nil
 	}
 
+	names, err := DiscoverWorkspaceSkillNames(skillsBase)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return nil, errfmt.Errorf("no skill packs found under %s", skillsBase)
+	}
+	return names, nil
+}
+
+// DiscoverWorkspaceSkillNames lists sorted skill directory names under skillsBase
+// that contain a SKILL.md manifest.
+func DiscoverWorkspaceSkillNames(skillsBase string) ([]string, error) {
 	entries, err := fileutil.ReadDir(skillsBase)
 	if err != nil {
 		return nil, errfmt.Newf("read skills directory %s", skillsBase).Wrap(err)
@@ -467,9 +480,6 @@ func resolveWorkspaceEvalTargets(skillsBase string, skillNames []string, allFlag
 		}
 	}
 	sort.Strings(names)
-	if len(names) == 0 {
-		return nil, errfmt.Errorf("no skill packs found under %s", skillsBase)
-	}
 	return names, nil
 }
 
