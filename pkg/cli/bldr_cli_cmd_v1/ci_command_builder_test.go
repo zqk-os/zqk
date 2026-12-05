@@ -9,3 +9,16 @@ func TestNewCiCommandBuilder(t *testing.T) {
 		t.Fatalf("NewCiCommandBuilder Use=%v", cmd)
 	}
 }
+
+func TestNewCiReleasePreflightCommandBuilder(t *testing.T) {
+	t.Parallel()
+	cmd := NewCiReleasePreflightCommandBuilder()
+	if cmd == nil || cmd.Use != "release-preflight" {
+		t.Fatalf("NewCiReleasePreflightCommandBuilder Use=%v", cmd)
+	}
+	for _, flagName := range []string{"version", "repo-root", "skip-git", "format"} {
+		if cmd.Flags().Lookup(flagName) == nil {
+			t.Fatalf("expected flag %q on release-preflight command", flagName)
+		}
+	}
+}
