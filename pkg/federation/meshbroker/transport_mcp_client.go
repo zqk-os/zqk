@@ -65,7 +65,11 @@ func (t *MCPClientTransport) mcpArgv() (string, []string) {
 }
 
 func (t *MCPClientTransport) SendHandshake(ctx context.Context, endpoint string, req federation.HandshakeRequest) (*federation.HandshakeResponse, error) {
-	cliTransport := federation.NewLocalCLITransport(paths.ResolveProductCLI(""))
+	binPath := strings.TrimSpace(t.BinaryPath)
+	if binPath == "" {
+		binPath = paths.ResolveProductCLI("")
+	}
+	cliTransport := federation.NewLocalCLITransport(binPath)
 	return cliTransport.SendHandshake(ctx, endpoint, req)
 }
 

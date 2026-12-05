@@ -4,6 +4,7 @@ package meshbroker
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -129,7 +130,8 @@ func TestExtraSkillAndComputeBroker(t *testing.T) {
 		t.Fatalf("token = %q %v", tok, err)
 	}
 
-	tr := NewMCPClientTransport("")
+	missingBin := filepath.Join(t.TempDir(), "nonexistent-zqk-cli")
+	tr := NewMCPClientTransport(missingBin)
 	if err := tr.SendHeartbeat(ctx, "ep", "k"); err != nil {
 		t.Fatal(err)
 	}
