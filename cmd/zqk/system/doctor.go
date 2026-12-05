@@ -88,23 +88,16 @@ func defaultDoctorDeps() doctorDeps {
 
 // NewDoctorCmd creates the unified read-only pre-flight diagnostics command.
 func NewDoctorCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder()
-	cli.AddCommonFlags(cmd)
-	cli.RequireSession(cmd, false)
-	cli.RequireStorage(cmd, false)
-	cmd.RunE = runSystemDoctor
-	return cmd
+	return configureStandaloneSystemCmd(bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder(), runSystemDoctor)
 }
 
 func newDoctorCmdWithDeps(deps doctorDeps) *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder()
-	cli.AddCommonFlags(cmd)
-	cli.RequireSession(cmd, false)
-	cli.RequireStorage(cmd, false)
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		return runSystemDoctorWithDeps(cmd, args, deps)
-	}
-	return cmd
+	return configureStandaloneSystemCmd(
+		bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder(),
+		func(cmd *cobra.Command, args []string) error {
+			return runSystemDoctorWithDeps(cmd, args, deps)
+		},
+	)
 }
 
 func runSystemDoctor(cmd *cobra.Command, args []string) error {
@@ -112,17 +105,9 @@ func runSystemDoctor(cmd *cobra.Command, args []string) error {
 }
 
 func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) error {
-	projectRoot := resolveUpgradeProjectRoot(cmd)
-	if projectRoot == emptyValue {
-		return errfmt.Errorf("project root not found")
-	}
-	if !isInitializedUpgradeProject(projectRoot) {
-		return errfmt.Errorf(
-			"directory %s is not an initialized project (missing %s); run '%s' first",
-			projectRoot,
-			paths.ProjectDataDir,
-			paths.CLIUsage("system", "init"),
-		)
+	projectRoot, err := requireInitializedSystemProjectRoot(cmd)
+	if err != nil {
+		return err
 	}
 
 	strict, _ := cmd.Flags().GetBool(doctorFlagStrict)
@@ -208,9 +193,7 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 }
 
 func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
-	currentBin := overseer.CurrentBinaryFingerprint()
-	client := overseer.NewIPCClient(overseer.SocketPath(projectRoot))
-	overseerRunning := client.IsRunning()
+	currentBin, client, overseerRunning := probeSystemOverseer(projectRoot)
 
 	staleSeen := make(map[string]struct{})
 	var staleNames []string

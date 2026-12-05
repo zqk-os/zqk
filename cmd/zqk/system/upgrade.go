@@ -90,26 +90,46 @@ type SystemUpgradeResult struct {
 
 // NewUpgradeCmd creates the unified one-shot post-upgrade orchestration command.
 func NewUpgradeCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewSystemUpgradeCommandBuilder()
+	return configureStandaloneSystemCmd(bldr_cli_cmd_v1.NewSystemUpgradeCommandBuilder(), runSystemUpgrade)
+}
+
+func configureStandaloneSystemCmd(cmd *cobra.Command, runE func(*cobra.Command, []string) error) *cobra.Command {
+	if cmd == nil {
+		return nil
+	}
+	cmd.RunE = runE
 	cli.AddCommonFlags(cmd)
 	cli.RequireSession(cmd, false)
 	cli.RequireStorage(cmd, false)
-	cmd.RunE = runSystemUpgrade
 	return cmd
 }
 
-func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
+func requireInitializedSystemProjectRoot(cmd *cobra.Command) (string, error) {
 	projectRoot := resolveUpgradeProjectRoot(cmd)
 	if projectRoot == emptyValue {
-		return errfmt.Errorf("project root not found")
+		return emptyValue, errfmt.Errorf("project root not found")
 	}
 	if !isInitializedUpgradeProject(projectRoot) {
-		return errfmt.Errorf(
+		return emptyValue, errfmt.Errorf(
 			"directory %s is not an initialized project (missing %s); run '%s' first",
 			projectRoot,
 			paths.ProjectDataDir,
 			paths.CLIUsage("system", "init"),
 		)
+	}
+	return projectRoot, nil
+}
+
+func probeSystemOverseer(projectRoot string) (overseer.BinaryFingerprint, *overseer.IPCClient, bool) {
+	currentBin := overseer.CurrentBinaryFingerprint()
+	client := overseer.NewIPCClient(overseer.SocketPath(projectRoot))
+	return currentBin, client, client.IsRunning()
+}
+
+func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
+	projectRoot, err := requireInitializedSystemProjectRoot(cmd)
+	if err != nil {
+		return err
 	}
 
 	dryRun, _ := cmd.Flags().GetBool(upgradeFlagDryRun)
@@ -409,9 +429,7 @@ func runUpgradeDaemonRecycle(
 		return &UpgradeDaemonResult{Skipped: true}, nil
 	}
 
-	currentBin := overseer.CurrentBinaryFingerprint()
-	client := overseer.NewIPCClient(overseer.SocketPath(projectRoot))
-	overseerRunning := client.IsRunning()
+	currentBin, client, overseerRunning := probeSystemOverseer(projectRoot)
 
 	out := &UpgradeDaemonResult{
 		OverseerRunning: overseerRunning,

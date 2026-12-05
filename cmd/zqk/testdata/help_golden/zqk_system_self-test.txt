@@ -1,0 +1,38 @@
+Run a fast, bounded (<5s), offline, zero-subprocess post-install verification
+
+across four core dimensions: workspace CAS layout, polyglot search (Go and
+
+Python callers/callees), workspace skill seal integrity, and project-local
+
+MCP configuration.
+
+
+
+Supports human-readable text (default), json, and yaml output via -f/--format.
+
+Exits non-zero when any check fails.
+
+  Run bounded offline post-install self-test
+  zqk system self-test
+  Skip MCP configuration check
+  zqk system self-test --skip-mcp
+  Output structured JSON self-test report
+  zqk system self-test -f json
+  Output structured YAML self-test report
+  zqk system self-test -f yaml
+
+Usage:
+  zqk system self-test [flags]
+
+Flags:
+      --columns string                       Override column widths for table output (format: field:width)
+  -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
+      --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
+  -o, --output string                        Write output to file
+  -q, --quiet[=true|false]                   Suppress non-essential output
+      --skip-mcp[=true|false]                Skip project-local MCP configuration verification check
+      --timeout duration                     Timeout for command execution (0 = auto-calculate)
+  -v, --verbose[=true|false]                 Verbose output
+
+Global Flags:
+      --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

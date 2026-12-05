@@ -21,6 +21,7 @@ var everydayVisibleSystemSubcommands = map[string]struct{}{
 	"init":               {},
 	"metrics":            {},
 	"repair":             {},
+	"self-test":          {},
 	"status":             {},
 	"sync":               {},
 	"sync-git-hooks":     {},

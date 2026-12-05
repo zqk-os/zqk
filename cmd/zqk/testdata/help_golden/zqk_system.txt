@@ -32,6 +32,7 @@ Available Commands:
   improvement-report             Generate system improvement report with comparative analysis and prioritized work items
   init                           Initialize a new ZQK project
   metrics                        View command execution metrics and statistics
+  self-test                      Run a bounded fast offline post-install self-test of workspace, search, skills, and MCP
   status                         Show system status and health summary
   sync                           Sync objects between backends or environments
   sync-git-hooks                 Sync git hook templates to a git hooks directory
