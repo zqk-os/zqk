@@ -73,6 +73,7 @@ func TestNewCICmd_Hierarchy(t *testing.T) {
 	assert.True(t, subNames["status"], "ci command must have status subcommand")
 	assert.True(t, subNames["demote"], "ci command must have demote subcommand")
 	assert.True(t, subNames["init"], "ci command must have init subcommand")
+	assert.True(t, subNames["release-preflight"], "ci command must have release-preflight subcommand")
 }
 
 func TestCICmd_Status_Unset(t *testing.T) {

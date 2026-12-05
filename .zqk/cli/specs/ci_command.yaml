@@ -31,3 +31,5 @@ subcommands:
     spec_ref: ci/checkout_command.yaml
   - name: status
     spec_ref: ci/status_command.yaml
+  - name: release-preflight
+    spec_ref: ci/release_preflight_command.yaml
