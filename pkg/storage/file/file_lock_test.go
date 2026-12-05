@@ -510,3 +510,48 @@ func TestFileLock_StaleLockRecovery_TTLExpired(t *testing.T) {
 
 	_ = fl.Unlock()
 }
+
+func TestFileLock_ReclaimIfStale_RespectsDeadPIDGraceWindow(t *testing.T) {
+	tmpDir := t.TempDir()
+	lockFile := filepath.Join(tmpDir, "fresh_dead_pid.lock")
+
+	holder, err := NewFileLockWithConfig(lockFile, FileLockConfig{
+		StaleLockTTL: 5 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("NewFileLock holder failed: %v", err)
+	}
+	defer holder.Close()
+
+	if err := holder.Lock(); err != nil {
+		t.Fatalf("holder.Lock failed: %v", err)
+	}
+	defer func() { _ = holder.Unlock() }()
+
+	// Simulate a freshly exited previous holder's PID still present on disk while a live
+	// holder owns flock (before writeOwnershipMetadata completes).
+	freshDeadMeta := &LockMetadata{
+		PID:       9999999,
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := WriteLockMetadata(lockFile, freshDeadMeta); err != nil {
+		t.Fatalf("WriteLockMetadata failed: %v", err)
+	}
+
+	contender, err := NewFileLockWithConfig(lockFile, FileLockConfig{
+		StaleLockTTL: 5 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("NewFileLock contender failed: %v", err)
+	}
+	defer contender.Close()
+
+	acquired, err := contender.TryLock()
+	if err != nil {
+		t.Fatalf("contender.TryLock returned unexpected error: %v", err)
+	}
+	if acquired {
+		_ = contender.Unlock()
+		t.Fatalf("contender.TryLock reclaimed a lock within the dead-PID grace window while live holder held flock")
+	}
+}
