@@ -3,8 +3,10 @@ package agent_test
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -303,4 +305,118 @@ func TestAgentUsageCmd_BudgetAlerts(t *testing.T) {
 	require.NotNil(t, fullSummary.Budget)
 	assert.True(t, fullSummary.Budget.Exceeded)
 	assert.InDelta(t, 6.25, fullSummary.Budget.ActualCostUSD, 1e-9)
+}
+
+func TestAgentUsageCmd_ExportCSV(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	now := time.Now().UTC()
+
+	// 1. Empty ledger writes header-only CSV to stdout when target is '-'.
+	emptyCSV, err := execUsageCmd(t, root, "--export-csv", "-")
+	require.NoError(t, err)
+	emptyRows, err := csv.NewReader(strings.NewReader(emptyCSV)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, emptyRows, 1)
+	assert.Equal(t, swarm.UsageCSVHeader(), emptyRows[0])
+
+	// Seed records across time windows, providers, models, and statuses.
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-72 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-stale",
+		SessionID:        "sess-stale",
+		TaskID:           "ATK-STALE",
+		Provider:         "openai",
+		Model:            "gpt-4o",
+		PromptTokens:     500,
+		CompletionTokens: 250,
+		TotalTokens:      750,
+		CostUSD:          0.015,
+		Status:           "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-2 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-1",
+		SessionID:        "sess-1",
+		TaskID:           "ATK-1",
+		Provider:         "anthropic",
+		Model:            "claude-3-7-sonnet",
+		PromptTokens:     200,
+		CompletionTokens: 100,
+		TotalTokens:      300,
+		CostUSD:          0.005,
+		Status:           "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-30 * time.Minute).Format(time.RFC3339),
+		ExecutionID:      "exec-2",
+		SessionID:        "sess-2",
+		TaskID:           "ATK-2",
+		Provider:         "openai",
+		Model:            "gpt-4o-mini",
+		PromptTokens:     100,
+		CompletionTokens: 50,
+		TotalTokens:      150,
+		CostUSD:          0.001,
+		Status:           "failed",
+		Error:            `upstream timeout, "retry" later`,
+	}))
+
+	// 2. Stdout export ('-') respects --since filter and preserves CSV escaping.
+	stdoutCSV, err := execUsageCmd(t, root, "--since", "24h", "--export-csv", "-")
+	require.NoError(t, err)
+	rows, err := csv.NewReader(strings.NewReader(stdoutCSV)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, swarm.UsageCSVHeader(), rows[0])
+	assert.Equal(t, "exec-1", rows[1][1])
+	assert.Equal(t, "ATK-1", rows[1][3])
+	assert.Equal(t, "0.005000", rows[1][9])
+	assert.Equal(t, "exec-2", rows[2][1])
+	assert.Equal(t, `upstream timeout, "retry" later`, rows[2][11])
+
+	// 3. File export writes atomically to nested path and respects --model filter.
+	outFile := filepath.Join(t.TempDir(), "reports", "usage_export.csv")
+	fileOut, err := execUsageCmd(t, root, "--model", "claude-3-7-sonnet", "--export-csv", outFile)
+	require.NoError(t, err)
+	assert.Contains(t, fileOut, "Exported 1 usage record(s)")
+	assert.Contains(t, fileOut, outFile)
+
+	rawCSV, err := fileutil.ReadFile(outFile)
+	require.NoError(t, err)
+	fileRows, err := csv.NewReader(bytes.NewReader(rawCSV)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, fileRows, 2)
+	assert.Equal(t, "claude-3-7-sonnet", fileRows[1][5])
+
+	// 4. File export with -f json still outputs valid JSON summary to stdout.
+	jsonOutFile := filepath.Join(t.TempDir(), "usage_json.csv")
+	jsonOut, err := execUsageCmd(t, root, "--since", "24h", "--export-csv", jsonOutFile, "-f", "json")
+	require.NoError(t, err)
+	var summary swarm.UsageSummary
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &summary))
+	assert.Equal(t, 2, summary.TotalRuns)
+	rawJSONCSV, err := fileutil.ReadFile(jsonOutFile)
+	require.NoError(t, err)
+	jsonCSVRows, err := csv.NewReader(bytes.NewReader(rawJSONCSV)).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, jsonCSVRows, 3)
+
+	// 5. Budget exceeded still exports CSV first and returns budget error.
+	budgetCSVFile := filepath.Join(t.TempDir(), "budget.csv")
+	_, err = execUsageCmd(t, root, "--since", "24h", "--max-cost-usd", "0.002", "--export-csv", budgetCSVFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "budget exceeded")
+	budgetRaw, readErr := fileutil.ReadFile(budgetCSVFile)
+	require.NoError(t, readErr)
+	budgetRows, parseErr := csv.NewReader(bytes.NewReader(budgetRaw)).ReadAll()
+	require.NoError(t, parseErr)
+	require.Len(t, budgetRows, 3)
+
+	// 6. Negative boundary: exporting to an existing directory fails closed.
+	existingDir := t.TempDir()
+	_, err = execUsageCmd(t, root, "--export-csv", existingDir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "export usage CSV")
 }

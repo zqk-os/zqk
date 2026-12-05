@@ -3,9 +3,11 @@ package swarm
 import (
 	"bufio"
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -571,4 +573,65 @@ func formatBudgetEvaluationMessage(eval *BudgetEvaluation) string {
 
 func roundCostUSD(v float64) float64 {
 	return math.Round(v*costUSDRoundFactor) / costUSDRoundFactor
+}
+
+// UsageCSVHeader returns the ordered CSV column names written by FormatUsageCSV.
+func UsageCSVHeader() []string {
+	return []string{
+		"timestamp",
+		"execution_id",
+		"session_id",
+		"task_id",
+		"provider",
+		"model",
+		"prompt_tokens",
+		"completion_tokens",
+		"total_tokens",
+		"cost_usd",
+		"status",
+		"error",
+	}
+}
+
+// FormatUsageCSV writes usage records in RFC 4180 CSV format to w, always emitting
+// the header row first even when records is empty.
+func FormatUsageCSV(w io.Writer, records []UsageRecord) error {
+	if w == nil {
+		return errfmt.Errorf("writer is required to format usage CSV")
+	}
+
+	cw := csv.NewWriter(w)
+	if err := cw.Write(UsageCSVHeader()); err != nil {
+		return errfmt.Newf("write usage CSV header").Wrap(err)
+	}
+
+	for _, rec := range records {
+		totalTokens := rec.TotalTokens
+		if totalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
+			totalTokens = rec.PromptTokens + rec.CompletionTokens
+		}
+		row := []string{
+			rec.Timestamp,
+			rec.ExecutionID,
+			rec.SessionID,
+			rec.TaskID,
+			rec.Provider,
+			rec.Model,
+			strconv.Itoa(rec.PromptTokens),
+			strconv.Itoa(rec.CompletionTokens),
+			strconv.Itoa(totalTokens),
+			strconv.FormatFloat(roundCostUSD(rec.CostUSD), 'f', 6, 64),
+			rec.Status,
+			rec.Error,
+		}
+		if err := cw.Write(row); err != nil {
+			return errfmt.Newf("write usage CSV row").Wrap(err)
+		}
+	}
+
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		return errfmt.Newf("flush usage CSV writer").Wrap(err)
+	}
+	return nil
 }

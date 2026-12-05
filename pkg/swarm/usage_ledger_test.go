@@ -1,6 +1,8 @@
 package swarm
 
 import (
+	"bytes"
+	"encoding/csv"
 	"math"
 	"path/filepath"
 	"testing"
@@ -351,5 +353,92 @@ func TestEvaluateUsageBudget(t *testing.T) {
 			assert.Error(t, err, tc.name)
 			assert.Nil(t, eval, tc.name)
 		}
+	})
+}
+
+func TestFormatUsageCSV(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil writer fails closed", func(t *testing.T) {
+		err := FormatUsageCSV(nil, nil)
+		require.Error(t, err)
+	})
+
+	t.Run("empty ledger still emits header row", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, FormatUsageCSV(&buf, nil))
+
+		rows, err := csv.NewReader(&buf).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, UsageCSVHeader(), rows[0])
+	})
+
+	t.Run("formats rows derives total tokens and escapes special characters", func(t *testing.T) {
+		records := []UsageRecord{
+			{
+				Timestamp:        "2026-12-05T10:00:00Z",
+				ExecutionID:      "exec-1",
+				SessionID:        "sess-1",
+				TaskID:           "ATK-1",
+				Provider:         "anthropic",
+				Model:            "claude-3-7-sonnet",
+				PromptTokens:     120,
+				CompletionTokens: 80,
+				// TotalTokens intentionally 0 to verify derived sum.
+				CostUSD: 0.0123456,
+				Status:  "success",
+			},
+			{
+				Timestamp:        "2026-12-05T10:05:00Z",
+				ExecutionID:      "exec-2",
+				SessionID:        "sess-2",
+				TaskID:           "ATK-2",
+				Provider:         "openai",
+				Model:            "gpt-4o",
+				PromptTokens:     50,
+				CompletionTokens: 0,
+				TotalTokens:      50,
+				CostUSD:          0.0005,
+				Status:           "failed",
+				Error:            "rate limit, \"retry\" after\n5s",
+			},
+		}
+
+		var buf bytes.Buffer
+		require.NoError(t, FormatUsageCSV(&buf, records))
+
+		rows, err := csv.NewReader(&buf).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, rows, 3)
+		assert.Equal(t, UsageCSVHeader(), rows[0])
+		assert.Equal(t, []string{
+			"2026-12-05T10:00:00Z",
+			"exec-1",
+			"sess-1",
+			"ATK-1",
+			"anthropic",
+			"claude-3-7-sonnet",
+			"120",
+			"80",
+			"200",
+			"0.012346",
+			"success",
+			"",
+		}, rows[1])
+		assert.Equal(t, []string{
+			"2026-12-05T10:05:00Z",
+			"exec-2",
+			"sess-2",
+			"ATK-2",
+			"openai",
+			"gpt-4o",
+			"50",
+			"0",
+			"50",
+			"0.000500",
+			"failed",
+			"rate limit, \"retry\" after\n5s",
+		}, rows[2])
 	})
 }
