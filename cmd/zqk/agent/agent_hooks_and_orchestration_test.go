@@ -374,8 +374,9 @@ func TestElevation_Cycle92_NewAgent_ExecutionAndPromote(t *testing.T) {
 	// Same from and to status -> returns nil
 	assert.NoError(t, rejectNonManualPromoteHop("persona", "approved", "approved"))
 
-	// Illegal non-manual one-hop transition
-	assert.Error(t, rejectNonManualPromoteHop("persona", "approved", "proposed"))
+	// Illegal or non-progress one-hop transitions (approved -> proposed is now a legal manual demotion)
+	assert.Error(t, rejectNonManualPromoteHop("persona", "approved", "archived"))
+	assert.Error(t, rejectNonManualPromoteHop("persona", "proposed", "implemented"))
 	assert.Error(t, rejectNonManualPromoteHop("persona", "proposed", "completed"))
 
 	// 6. Test promoteStatusOneHop error on non-existent object
