@@ -316,6 +316,10 @@ func languageForExtension(ext string) string {
 		return "rust"
 	case ".java":
 		return "java"
+	case ".kt", ".kts":
+		return "kotlin"
+	case ".swift":
+		return "swift"
 	case ".py":
 		return "python"
 	case ".ts":
