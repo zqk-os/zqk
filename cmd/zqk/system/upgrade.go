@@ -93,18 +93,7 @@ type SystemUpgradeResult struct {
 
 // NewUpgradeCmd creates the unified one-shot post-upgrade orchestration command.
 func NewUpgradeCmd() *cobra.Command {
-	return configureStandaloneSystemCmd(bldr_cli_cmd_v1.NewSystemUpgradeCommandBuilder(), runSystemUpgrade)
-}
-
-func configureStandaloneSystemCmd(cmd *cobra.Command, runE func(*cobra.Command, []string) error) *cobra.Command {
-	if cmd == nil {
-		return nil
-	}
-	cmd.RunE = runE
-	cli.AddCommonFlags(cmd)
-	cli.RequireSession(cmd, false)
-	cli.RequireStorage(cmd, false)
-	return cmd
+	return cli.ConfigureStandaloneCommand(bldr_cli_cmd_v1.NewSystemUpgradeCommandBuilder(), runSystemUpgrade)
 }
 
 func requireInitializedSystemProjectRoot(cmd *cobra.Command) (string, error) {

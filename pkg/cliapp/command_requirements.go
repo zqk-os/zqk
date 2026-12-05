@@ -139,6 +139,21 @@ func ConfigureRequirements(cmd *cobra.Command, requireSession, requireStorage bo
 	RequireStorage(cmd, requireStorage)
 }
 
+// ConfigureStandaloneCommand configures a standalone command that runs without
+// requiring an active session or initialized storage. If cmd is nil, it returns nil.
+// When runE is non-nil, it is assigned to cmd.RunE.
+func ConfigureStandaloneCommand(cmd *cobra.Command, runE func(*cobra.Command, []string) error) *cobra.Command {
+	if cmd == nil {
+		return nil
+	}
+	if runE != nil {
+		cmd.RunE = runE
+	}
+	AddCommonFlags(cmd)
+	ConfigureRequirements(cmd, false, false)
+	return cmd
+}
+
 // RequireSchedulerCheck sets whether root should run the scheduler daemon status check.
 func RequireSchedulerCheck(cmd *cobra.Command, require bool) {
 	if cmd.Annotations == nil {

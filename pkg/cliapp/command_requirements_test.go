@@ -151,3 +151,56 @@ func TestApplyAnnotation_Variants(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigureStandaloneCommand(t *testing.T) {
+	if got := ConfigureStandaloneCommand(nil, nil); got != nil {
+		t.Fatalf("expected nil for nil command, got %v", got)
+	}
+
+	called := false
+	runE := func(_ *cobra.Command, _ []string) error {
+		called = true
+		return nil
+	}
+
+	cmd := &cobra.Command{Use: "standalone"}
+	got := ConfigureStandaloneCommand(cmd, runE)
+	if got != cmd {
+		t.Fatalf("expected returned command to match input")
+	}
+	if cmd.RunE == nil {
+		t.Fatalf("expected RunE to be set")
+	}
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatalf("unexpected RunE error: %v", err)
+	}
+	if !called {
+		t.Errorf("expected RunE callback to be invoked")
+	}
+	if cmd.Flags().Lookup(FlagFormat) == nil {
+		t.Errorf("expected common flag %q to be registered", FlagFormat)
+	}
+	if !SessionOptional(cmd) {
+		t.Errorf("expected SessionOptional=true")
+	}
+	if cmd.Annotations[AnnRequiresStorage] != "false" {
+		t.Errorf("expected AnnRequiresStorage='false', got %q", cmd.Annotations[AnnRequiresStorage])
+	}
+
+	// Nil runE should preserve an existing RunE while still wiring flags and requirements.
+	existingCalled := false
+	cmdWithRunE := &cobra.Command{
+		Use: "existing",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			existingCalled = true
+			return nil
+		},
+	}
+	ConfigureStandaloneCommand(cmdWithRunE, nil)
+	if err := cmdWithRunE.RunE(cmdWithRunE, nil); err != nil {
+		t.Fatalf("unexpected existing RunE error: %v", err)
+	}
+	if !existingCalled {
+		t.Errorf("expected existing RunE to be preserved when runE is nil")
+	}
+}

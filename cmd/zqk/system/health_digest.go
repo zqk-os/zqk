@@ -22,7 +22,7 @@ const (
 
 // NewHealthDigestCmd creates the read-only workspace executive health digest command.
 func NewHealthDigestCmd() *cobra.Command {
-	return configureStandaloneSystemCmd(bldr_cli_cmd_v1.NewSystemHealthDigestCommandBuilder(), runSystemHealthDigest)
+	return cli.ConfigureStandaloneCommand(bldr_cli_cmd_v1.NewSystemHealthDigestCommandBuilder(), runSystemHealthDigest)
 }
 
 func runSystemHealthDigest(cmd *cobra.Command, _ []string) error {

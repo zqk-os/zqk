@@ -88,11 +88,11 @@ func defaultDoctorDeps() doctorDeps {
 
 // NewDoctorCmd creates the unified read-only pre-flight diagnostics command.
 func NewDoctorCmd() *cobra.Command {
-	return configureStandaloneSystemCmd(bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder(), runSystemDoctor)
+	return cli.ConfigureStandaloneCommand(bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder(), runSystemDoctor)
 }
 
 func newDoctorCmdWithDeps(deps doctorDeps) *cobra.Command {
-	return configureStandaloneSystemCmd(
+	return cli.ConfigureStandaloneCommand(
 		bldr_cli_cmd_v1.NewSystemDoctorCommandBuilder(),
 		func(cmd *cobra.Command, args []string) error {
 			return runSystemDoctorWithDeps(cmd, args, deps)

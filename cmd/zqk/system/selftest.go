@@ -18,7 +18,7 @@ const (
 
 // NewSelfTestCmd creates the bounded offline post-install self-test command.
 func NewSelfTestCmd() *cobra.Command {
-	return configureStandaloneSystemCmd(bldr_cli_cmd_v1.NewSystemSelfTestCommandBuilder(), runSystemSelfTest)
+	return cli.ConfigureStandaloneCommand(bldr_cli_cmd_v1.NewSystemSelfTestCommandBuilder(), runSystemSelfTest)
 }
 
 func runSystemSelfTest(cmd *cobra.Command, _ []string) error {
