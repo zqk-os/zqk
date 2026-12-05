@@ -34,13 +34,14 @@ func setupCycle140TestProject(t *testing.T) (string, storage.ObjectStorageProvid
 		}
 	})
 
-	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	repoRoot := zqkenv.ProjectRoot().Get()
 	if repoRoot == "" {
 		if root, err := findModuleRootForTestPkg(); err == nil {
 			repoRoot = root
 		}
 	}
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	bootErr := testenvroot.BootstrapRoot(testRoot, repoRoot)
 	require.NoError(t, bootErr)
 
