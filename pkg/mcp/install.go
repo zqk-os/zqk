@@ -231,11 +231,14 @@ func InstallToIDE(ideName, configPath, execPath, projectRoot string, logger logg
 	config.MCPServers[serverName] = entry
 	rawConfig["mcpServers"] = config.MCPServers
 
-	// Write back
+	// Write back without HTML-escaping shell operators (&&, >) in portable .mcp.json.
 	data, err := json.MarshalIndent(rawConfig, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
+	data = bytes.ReplaceAll(data, []byte(`\u0026`), []byte("&"))
+	data = bytes.ReplaceAll(data, []byte(`\u003e`), []byte(">"))
+	data = bytes.ReplaceAll(data, []byte(`\u003c`), []byte("<"))
 
 	if err := fileutil.WriteStandardFile(configPath, data); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
@@ -284,7 +287,14 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 	var command string
 	var args []string
 
-	if projectRoot != "" {
+	if isPortableProjectMCPJSON(configPath) {
+		serverName = exeName
+		command, args = portableMCPServeCommand(exeName)
+		env = map[string]string{
+			zqkenv.Managed().Name(): "1",
+		}
+		cwd = ""
+	} else if projectRoot != "" {
 		mcpEnv := map[string]string{
 			zqkenv.ProjectRoot().Name():   projectRoot,
 			zqkenv.MCPConfigPath().Name(): paths.MCPConfigPath(projectRoot),
@@ -357,6 +367,43 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 		entry.Cwd = ""
 	}
 	return serverName, entry
+}
+
+// isPortableProjectMCPJSON reports whether configPath is the git-tracked project
+// `.mcp.json` file (used by Claude Code and compatible clients) that must remain
+// portable across git worktrees and clones without baking origin absolute paths (#1509).
+func isPortableProjectMCPJSON(configPath string) bool {
+	return filepath.Base(strings.TrimSpace(configPath)) == ".mcp.json"
+}
+
+// portableMCPServeCommand returns a worktree- and clone-portable stdio launcher
+// for git-tracked project `.mcp.json` files (#1509):
+//  1. Resolves ROOT from CLAUDE_PROJECT_DIR (falling back to PWD) so the server
+//     always targets the active worktree or clone rather than the origin repo.
+//  2. Prefers $ROOT/bin/<exe> if present and executable.
+//  3. In git worktrees where bin/<exe> is gitignored, falls back to the main
+//     checkout's bin/<exe> via `git -C "$ROOT" rev-parse --git-common-dir`.
+//  4. Falls back to `<exe>` on PATH (e.g. a fresh git clone).
+//  5. Exports <BRAND>_PROJECT_ROOT="$ROOT" and unsets <BRAND>_MCP_CONFIG_PATH
+//     before exec'ing `"$BIN" mcp serve`.
+func portableMCPServeCommand(exeName string) (string, []string) {
+	projectRootEnv := zqkenv.ProjectRoot().Name()
+	mcpConfigEnv := zqkenv.MCPConfigPath().Name()
+	script := fmt.Sprintf(
+		`ROOT="$CLAUDE_PROJECT_DIR"; if [ -z "$ROOT" ]; then ROOT="$PWD"; fi; `+
+			`BIN="$ROOT/bin/%s"; `+
+			`if [ ! -x "$BIN" ]; then `+
+			`_GDIR=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null); `+
+			`if [ -n "$_GDIR" ]; then `+
+			`_MAIN=$(cd "$ROOT" && cd "$_GDIR/.." 2>/dev/null && pwd); `+
+			`if [ -n "$_MAIN" ] && [ -x "$_MAIN/bin/%s" ]; then BIN="$_MAIN/bin/%s"; fi; `+
+			`fi; `+
+			`fi; `+
+			`if [ ! -x "$BIN" ]; then BIN="%s"; fi; `+
+			`export %s="$ROOT"; unset %s; exec "$BIN" mcp serve`,
+		exeName, exeName, exeName, exeName, projectRootEnv, mcpConfigEnv,
+	)
+	return "sh", []string{"-c", script}
 }
 
 // resolveMCPServerCommand preserves project-local executable isolation (GH-1216):
