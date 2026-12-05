@@ -111,7 +111,7 @@ Telemetry Log:                 /path/to/repo/.zqk/logs/zgrep_compliance.jsonl
 
 ## 5. Polyglot Call-Graph, Transitive Impact & Symbol-Index Telemetry
 
-Beyond literal and AST declaration queries, `zqk grep` provides zero-CGO polyglot call-graph traversal and symbol-index coverage telemetry across all 9 supported languages (Go, TypeScript/JS, Python, Rust, Java, C#, C/C++, Ruby, and PHP):
+Beyond literal and AST declaration queries, `zqk grep` provides zero-CGO polyglot call-graph traversal and symbol-index coverage telemetry across all 11 supported languages (Go, TypeScript/JS, React, Vue.js, Python, Rust, Java, C/C++, Ruby, and Shell):
 
 ```bash
 # 1-hop incoming callers of a symbol
