@@ -70,10 +70,6 @@ func runUpdateAll(cmd *cobra.Command, args []string) error {
 		objectsToUpdate := countObjectsToUpdate(result, kind, updates, addMissingFields, proc)
 		useBulkInvalidation := shouldUseBulkInvalidation(objectsToUpdate, totalObjects, dryRun)
 
-		if useBulkInvalidation {
-			performBulkCacheInvalidation(kind, proc)
-		}
-
 		// Track results
 		successCount := 0
 		errorCount := 0
@@ -174,6 +170,9 @@ func runUpdateAll(cmd *cobra.Command, args []string) error {
 				fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("Warning: Update all completed, but index refresh is delayed."))
 			}
 			logSlowCLIObjectMutationFlush(proc.Logger(), "update_all", "(bulk)", []string{kind}, time.Since(t0), 0)
+			if useBulkInvalidation {
+				performBulkCacheInvalidation(kind, proc)
+			}
 			proc.TriggerCacheFreshnessCheck("update_all", []string{kind})
 		}
 
