@@ -16,12 +16,19 @@ import (
 // ListFlags is an alias for the shared QueryFlags for backward compatibility
 type ListFlags = clipkg.QueryFlags
 
+const listFlagSortAsc = "sort-asc"
+
 // parseListFlags parses all list command flags using shared utilities
 // Adds object-specific logic: dynamic synonym resolution and quiet profile filters
 func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, NamespaceQueryScope, error) {
 	// Use shared flag parsing utility (pass proc as Logger interface)
 	flags, err := clipkg.ParseQueryFlags(cmd, proc.Logger(), ParseFilterString)
 	if err != nil {
+		return nil, NamespaceQueryScope{}, err
+	}
+
+	// Object-specific: Apply --sort-desc shorthand (and reject conflict with explicit --sort-asc=true)
+	if err := applySortDescFlag(cmd, flags); err != nil {
 		return nil, NamespaceQueryScope{}, err
 	}
 
@@ -98,6 +105,26 @@ func applyStatusFilterFlag(cmd *cobra.Command, filters map[string]any) error {
 	default:
 		filters[objects.FieldKeyStatus] = map[string]any{string(storage.OpIn): statuses}
 	}
+	return nil
+}
+
+// applySortDescFlag translates --sort-desc into flags.SortAsc = false,
+// rejecting conflicting explicit --sort-asc=true combined with --sort-desc=true.
+func applySortDescFlag(cmd *cobra.Command, flags *ListFlags) error {
+	if cmd == nil || flags == nil || cmd.Flags().Lookup(bldr_cli_cmd_v1.FlagObjectListSortDesc) == nil {
+		return nil
+	}
+	sortDesc, err := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagObjectListSortDesc)
+	if err != nil {
+		return err
+	}
+	if !sortDesc {
+		return nil
+	}
+	if cmd.Flags().Changed(listFlagSortAsc) && flags.SortAsc {
+		return errfmt.Errorf("conflicting sort flags: cannot specify both --sort-asc=true and --sort-desc")
+	}
+	flags.SortAsc = false
 	return nil
 }
 
