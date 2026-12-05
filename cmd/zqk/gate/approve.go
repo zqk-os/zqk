@@ -41,8 +41,11 @@ func NewApproveCmd() *cobra.Command {
 				return err
 			}
 
-			if jsonOutput {
+			switch resolveGateFormat(cmd, jsonOutput) {
+			case "json":
 				return printGateJSON(cmd, req)
+			case "yaml", "yml":
+				return printGateYAML(cmd, req)
 			}
 
 			cmd.Println("Approval successfully granted and recorded to audit ledger.")

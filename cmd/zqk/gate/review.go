@@ -36,8 +36,11 @@ func NewReviewCmd() *cobra.Command {
 				return err
 			}
 
-			if gctx.jsonOutput {
+			switch resolveGateFormat(cmd, gctx.jsonOutput) {
+			case "json":
 				return printGateJSON(cmd, req)
+			case "yaml", "yml":
+				return printGateYAML(cmd, req)
 			}
 
 			cmd.Println("================================================================================")

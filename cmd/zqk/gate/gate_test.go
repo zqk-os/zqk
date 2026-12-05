@@ -16,11 +16,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/gate"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 func executeGate(t *testing.T, projectRoot string, args ...string) (string, error) {
 	t.Helper()
 	cmd := NewGateCmd()
+	cmd.PersistentFlags().StringP("format", "f", "", "Output format")
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
 	cmd.SetContext(ctx)
@@ -168,4 +170,54 @@ func TestGate_RejectLifecycle(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot approve rejected request")
 	_ = approveOut
+}
+
+func TestGateCommands_YAMLFormatParity(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+	payloadFile := filepath.Join(proj.Root, "yaml-payload.json")
+	require.NoError(t, fileutil.WriteStandardFile(payloadFile, []byte(`{"action":"yaml-test"}`)))
+
+	// Stage two requests: one to approve, one to reject
+	stageApproveOut, err := executeGate(t, proj.Root, "stage", "--type", "mutation", "--target", "policy-a", "--payload", payloadFile, "--json")
+	require.NoError(t, err, "stage approve target failed: %s", stageApproveOut)
+	var reqA gate.ApprovalRequest
+	require.NoError(t, json.Unmarshal([]byte(stageApproveOut), &reqA))
+
+	stageRejectOut, err := executeGate(t, proj.Root, "stage", "--type", "mutation", "--target", "policy-b", "--payload", payloadFile, "--json")
+	require.NoError(t, err, "stage reject target failed: %s", stageRejectOut)
+	var reqB gate.ApprovalRequest
+	require.NoError(t, json.Unmarshal([]byte(stageRejectOut), &reqB))
+
+	// 1. list -f yaml
+	listYAML, err := executeGate(t, proj.Root, "list", "-f", "yaml")
+	require.NoError(t, err, "list -f yaml failed: %s", listYAML)
+	var listed []gate.ApprovalRequest
+	require.NoError(t, yaml.Unmarshal([]byte(listYAML), &listed), "invalid YAML from gate list: %s", listYAML)
+	require.GreaterOrEqual(t, len(listed), 2)
+
+	// 2. review -f yaml
+	reviewYAML, err := executeGate(t, proj.Root, "review", reqA.ID, "-f", "yaml")
+	require.NoError(t, err, "review -f yaml failed: %s", reviewYAML)
+	var reviewed gate.ApprovalRequest
+	require.NoError(t, yaml.Unmarshal([]byte(reviewYAML), &reviewed), "invalid YAML from gate review: %s", reviewYAML)
+	assert.Equal(t, reqA.ID, reviewed.ID)
+	assert.Equal(t, gate.StatusStaged, reviewed.Status)
+
+	// 3. approve -f yaml
+	approveYAML, err := executeGate(t, proj.Root, "approve", reqA.ID, "--reviewer", "operator-alice", "-f", "yaml")
+	require.NoError(t, err, "approve -f yaml failed: %s", approveYAML)
+	var approved gate.ApprovalRequest
+	require.NoError(t, yaml.Unmarshal([]byte(approveYAML), &approved), "invalid YAML from gate approve: %s", approveYAML)
+	assert.Equal(t, reqA.ID, approved.ID)
+	assert.Equal(t, gate.StatusApproved, approved.Status)
+	assert.Equal(t, "operator-alice", approved.Reviewer)
+
+	// 4. reject -f yml (alias)
+	rejectYAML, err := executeGate(t, proj.Root, "reject", reqB.ID, "--reviewer", "operator-bob", "--reason", "Audit hold", "-f", "yml")
+	require.NoError(t, err, "reject -f yml failed: %s", rejectYAML)
+	var rejected gate.ApprovalRequest
+	require.NoError(t, yaml.Unmarshal([]byte(rejectYAML), &rejected), "invalid YAML from gate reject: %s", rejectYAML)
+	assert.Equal(t, reqB.ID, rejected.ID)
+	assert.Equal(t, gate.StatusRejected, rejected.Status)
+	assert.Equal(t, "Audit hold", rejected.Reason)
 }
