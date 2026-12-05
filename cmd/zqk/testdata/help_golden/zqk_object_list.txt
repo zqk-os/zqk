@@ -22,6 +22,8 @@ If no kind is specified, shows available object kinds.
   zqk list --kind backlog_item
   List with filtering
   zqk list backlog_item --filter status=exploring
+  List by status shorthand (single or comma-separated)
+  zqk list backlog_item --status originated,in_progress
   List a specific namespace
   zqk list team --namespace tenant:acme
   List across namespaces
@@ -65,6 +67,7 @@ Flags:
       --offset int                    Pagination offset
       --sort-asc[=true|false]         Sort ascending (default: true) (default true)
       --sort-by string                Field to sort by
+      --status stringArray            Filter by status (single value, comma-separated, or repeatable, e.g. --status originated,in_progress)
 
 Global Flags:
       --internal[=true|false]   Elevated access mode for built-in and internal kinds (requires Enterprise license or zqk-admin)

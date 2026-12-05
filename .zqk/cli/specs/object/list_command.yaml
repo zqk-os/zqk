@@ -36,6 +36,9 @@ flags:
     type: "string"
     default: ""
     description: "Object kind to list (can also be specified as positional argument)"
+  - name: "status"
+    type: "stringArray"
+    description: "Filter by status (single value, comma-separated, or repeatable, e.g. --status originated,in_progress)"
 
 help:
   examples:
@@ -45,6 +48,8 @@ help:
       command: "%s list --kind backlog_item"
     - comment: "List with filtering"
       command: "%s list backlog_item --filter status=exploring"
+    - comment: "List by status shorthand (single or comma-separated)"
+      command: "%s list backlog_item --status originated,in_progress"
     - comment: "List a specific namespace"
       command: "%s list team --namespace tenant:acme"
     - comment: "List across namespaces"
@@ -85,6 +90,8 @@ conditional_traits:
     traits: ["groupable"]  # Requires groupable trait when --group-by is used
   - flag: "filter"
     traits: ["filterable"]  # Requires filterable trait when --filter is used
+  - flag: "status"
+    traits: ["filterable"]  # Shorthand for status filtering; requires filterable trait
   - flag: "sort-by"
     traits: ["sortable"]    # Requires sortable trait when --sort-by is used
   - flag: "fields"

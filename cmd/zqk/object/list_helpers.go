@@ -1,8 +1,11 @@
 package object
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -37,6 +40,11 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 		}
 	}
 
+	// Object-specific: Apply --status CSV/repeatable shorthand filter before quiet profile defaults
+	if err := applyStatusFilterFlag(cmd, flags.Filters); err != nil {
+		return nil, NamespaceQueryScope{}, err
+	}
+
 	// Object-specific: Apply quiet profile filters (exclude terminal statuses)
 	applyQuietProfileFilters(cmd, flags.Filters)
 
@@ -44,6 +52,53 @@ func parseListFlags(cmd *cobra.Command, proc *cli.Processor) (*ListFlags, Namesp
 	scope := applyNamespaceBoundaries(cmd, flags.Filters)
 
 	return flags, scope, nil
+}
+
+// parseStatusFilterValues splits comma-separated status segments across one or more
+// --status flag values, trimming whitespace, ignoring empty segments, and deduplicating
+// while preserving order.
+func parseStatusFilterValues(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// applyStatusFilterFlag translates --status shorthand values into filters["status"],
+// matching --filter status=... and --filter status="a|b" ($in) semantics.
+func applyStatusFilterFlag(cmd *cobra.Command, filters map[string]any) error {
+	if cmd == nil || cmd.Flags().Lookup(bldr_cli_cmd_v1.FlagObjectListStatus) == nil {
+		return nil
+	}
+	raw, err := cmd.Flags().GetStringArray(bldr_cli_cmd_v1.FlagObjectListStatus)
+	if err != nil {
+		return err
+	}
+	statuses := parseStatusFilterValues(raw)
+	switch len(statuses) {
+	case 0:
+		return nil
+	case 1:
+		filters[objects.FieldKeyStatus] = statuses[0]
+	default:
+		filters[objects.FieldKeyStatus] = map[string]any{string(storage.OpIn): statuses}
+	}
+	return nil
 }
 
 // buildListFilter builds a ListFilter from flags and kind using shared utilities.

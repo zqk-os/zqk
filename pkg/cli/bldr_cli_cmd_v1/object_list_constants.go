@@ -12,4 +12,5 @@ const (
 	FlagObjectListNamespace     = "namespace"
 	FlagObjectListFederated     = "federated"
 	FlagObjectListAllNamespaces = "all-namespaces"
+	FlagObjectListStatus        = "status"
 )
