@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -450,6 +451,10 @@ func (s *Scheduler) checkAndRecoverMissedJobs(ctx context.Context) (checkedCount
 		return 0, 0
 	}
 
+	// Self-healing pass: detect enabled timer jobs whose cron entry dropped, whose next_run_at
+	// is stuck in the past, or whose Running flag is a zombie with no live runner, and re-arm them.
+	rearmedIDs := s.reconcileStaleTimerJobsWithIDs(ctx, now)
+
 	// Prefer activity cache for completion times to avoid slow audit_event List (e.g. 904s with many events).
 	type completionMapBuildState struct {
 		auditResult     *storagepkg.QueryResult
@@ -517,8 +522,11 @@ func (s *Scheduler) checkAndRecoverMissedJobs(ctx context.Context) (checkedCount
 	}
 
 	// Check each job for missed triggers and recover
-	recoveredCount = 0
+	recoveredCount = len(rearmedIDs)
 	for _, job := range timerJobs {
+		if rearmedIDs[job.ID] {
+			continue
+		}
 		if s.isJobMissed(job, now, maxLookback, lastCompletions, auditResult) {
 			s.recoverMissedJob(job)
 			recoveredCount++
@@ -529,6 +537,165 @@ func (s *Scheduler) checkAndRecoverMissedJobs(ctx context.Context) (checkedCount
 	missedCount := s.countMissedJobs(timerJobs, now, maxLookback, lastCompletions, auditResult)
 
 	return missedCount, recoveredCount
+}
+
+const staleTimerNextRunGrace = 30 * time.Second
+
+// hasLiveInFlightRunner reports whether job currently has a real live runner executing
+// either in this process (tracked by conflictMgr) or in another live OS process with a valid lease.
+func (s *Scheduler) hasLiveInFlightRunner(job *ScheduledJob, now time.Time) bool {
+	if s == nil || job == nil {
+		return false
+	}
+	if s.conflictMgr != nil && s.conflictMgr.HasRunningJob(job.ID) {
+		return true
+	}
+	if s.stateRegistry != nil {
+		if st, err := s.stateRegistry.GetExecutionState(job.ID); err == nil && st != nil && st.State == jobExecutionStateInProgress {
+			curPID := os.Getpid()
+			if st.ProcessID > 0 && st.ProcessID != curPID && IsProcessAlive(st.ProcessID) && st.Lease != nil && st.Lease.IsValid(now) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reconcileStaleTimerJobs detects enabled timer jobs whose next_run_at is stale in the past,
+// whose cron entry is missing/invalid, or whose Running flag is stuck without a live runner,
+// and automatically re-arms them with a fresh future cron slot (and catch-up run if overdue).
+func (s *Scheduler) reconcileStaleTimerJobs(ctx context.Context, now time.Time) int {
+	return len(s.reconcileStaleTimerJobsWithIDs(ctx, now))
+}
+
+func (s *Scheduler) reconcileStaleTimerJobsWithIDs(ctx context.Context, now time.Time) map[string]bool {
+	rearmed := make(map[string]bool)
+	if s == nil {
+		return rearmed
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	timerJobs, _ := s.collectTimerJobs()
+	lockLog := logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem))
+
+	for _, job := range timerJobs {
+		if job == nil || !job.Enabled || job.TriggerType != TriggerTypeTimer || job.ScheduleExpr == emptyValue {
+			continue
+		}
+		if s.onlyManualJobs && !s.isJobsPausedScheduleExempt(job.ID) {
+			continue
+		}
+		if s.hasLiveInFlightRunner(job, now) {
+			continue
+		}
+
+		missingCron := s.cron != nil && (job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid())
+		staleNextRun := job.NextRunAt != nil && !job.NextRunAt.IsZero() && job.NextRunAt.Before(now.Add(-staleTimerNextRunGrace))
+		zombieRunning := job.IsRunning()
+		if !missingCron && !staleNextRun && !zombieRunning {
+			continue
+		}
+
+		reasons := make([]string, 0, 3)
+		if missingCron {
+			reasons = append(reasons, "missing_cron_entry")
+		}
+		if staleNextRun {
+			reasons = append(reasons, "stale_next_run_at")
+		}
+		if zombieRunning {
+			reasons = append(reasons, "zombie_running_flag")
+		}
+		reason := strings.Join(reasons, ",")
+
+		prevNextRunStr := ""
+		if job.NextRunAt != nil && !job.NextRunAt.IsZero() {
+			prevNextRunStr = zqktime.FormatRFC3339UTCPtr(job.NextRunAt)
+		}
+
+		// Clear zombie in-memory running flag since no live runner exists.
+		if zombieRunning {
+			_ = concurrency.RunInLockWithLogger(
+				&job.RunningMu, LockNameSchedulerJobClearContext, lockLog,
+				func() error {
+					job.Running = false
+					job.executionCtx = nil
+					job.executionCancel = nil
+					return nil
+				},
+			)
+		}
+
+		// Reconcile any orphaned non-live in_progress state in the state registry so PolicyEngine does not skip.
+		if s.stateRegistry != nil {
+			if st, err := s.stateRegistry.GetExecutionState(job.ID); err == nil && st != nil && st.State == jobExecutionStateInProgress {
+				_ = s.stateRegistry.CompleteExecution(job.ID, st.ExecutionID, "failed_stale_reconcile")
+			}
+		}
+
+		// Re-arm the cron entry and compute a fresh future next_run_at.
+		var rearmErr error
+		_ = concurrency.RunInLockWithLogger(
+			&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, lockLog,
+			func() error {
+				if s.cron != nil {
+					if job.CronEntryID != 0 {
+						s.cron.Remove(job.CronEntryID)
+						job.CronEntryID = 0
+					}
+					rearmErr = s.scheduleTimerJob(job)
+					return nil
+				}
+				if schedule, err := parseCronScheduleExpr(job.ScheduleExpr); err == nil {
+					nextRun := schedule.Next(now)
+					job.NextRunAt = &nextRun
+				} else {
+					rearmErr = err
+				}
+				return nil
+			},
+		)
+		if rearmErr != nil {
+			SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleMissedJobTriggerRecovery).
+				JobID(job.ID).
+				SchedulerJobType(job.JobType).
+				String("reason", reason).
+				WithError(rearmErr).
+				Log()
+			continue
+		}
+
+		if s.storage != nil {
+			s.updateJobInStorage(ctx, job)
+		}
+
+		newNextRunStr := ""
+		if job.NextRunAt != nil && !job.NextRunAt.IsZero() {
+			newNextRunStr = zqktime.FormatRFC3339UTCPtr(job.NextRunAt)
+		}
+
+		SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleStaleTimerJobRearmed).
+			JobID(job.ID).
+			SchedulerJobType(job.JobType).
+			String("reason", reason).
+			String("previous_next_run_at", prevNextRunStr).
+			String("new_next_run_at", newNextRunStr).
+			Log()
+		s.EmitTriggerQueueEvent(map[string]any{
+			objects.FieldKeyEventType: "stale_timer_job_rearmed",
+			triggerQueueKeyJobID:      job.ID,
+			objects.FieldKeyReason:    reason,
+			"previous_next_run_at":    prevNextRunStr,
+			"new_next_run_at":         newNextRunStr,
+		})
+
+		if staleNextRun && s.hasTriggeredPool() {
+			s.recoverMissedJob(job)
+		}
+		rearmed[job.ID] = true
+	}
+	return rearmed
 }
 
 // collectTimerJobs collects enabled timer jobs
@@ -715,12 +882,27 @@ func (s *Scheduler) parseCronSchedule(expr string) (cron.Schedule, error) {
 	return ParseCronSchedule(expr)
 }
 
-// recoverMissedJob attempts to recover a missed job by submitting to the bounded pool (same as cron/event/lifecycle).
+// recoverMissedJob attempts to recover a missed job by ensuring its cron entry is armed
+// and submitting a catch-up run to the bounded pool (same as cron/event/lifecycle).
 func (s *Scheduler) recoverMissedJob(job *ScheduledJob) {
 	SchedulerLifecycleLog(s.logger).Warn(LogEventSchedulerLifecycleMissedJobTriggerRecovery).
 		JobID(job.ID).
 		SchedulerJobType(job.JobType).
 		Log()
+
+	if s.cron != nil && job != nil && job.Enabled && job.TriggerType == TriggerTypeTimer && job.ScheduleExpr != emptyValue {
+		if job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid() {
+			_ = concurrency.RunInLockWithLogger(
+				&s.jobsMu, LockNameSchedulerLoadAndScheduleJobs, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+				func() error {
+					if job.CronEntryID == 0 || !s.cron.Entry(job.CronEntryID).Valid() {
+						_ = s.scheduleTimerJob(job)
+					}
+					return nil
+				},
+			)
+		}
+	}
 
 	if !s.hasTriggeredPool() {
 		return

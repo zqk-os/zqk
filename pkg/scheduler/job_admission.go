@@ -182,6 +182,12 @@ func (s *Scheduler) AdmitJobFromStorage(ctx context.Context, jobID string) bool 
 				return nil
 			}
 			s.jobs[jobID] = job
+			pauseBlocks := s.onlyManualJobs && !s.isJobsPausedScheduleExempt(job.ID)
+			if job.TriggerType == TriggerTypeTimer && job.ScheduleExpr != emptyValue && !pauseBlocks && s.cron != nil {
+				if err := s.scheduleTimerJob(job); err == nil {
+					return nil
+				}
+			}
 			return s.registerTriggeredJob(job)
 		},
 	)

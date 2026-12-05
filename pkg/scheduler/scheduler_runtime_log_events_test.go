@@ -70,6 +70,7 @@ func TestSchedulerRuntimeLogEvents_wirePrefixes(t *testing.T) {
 		LogEventSchedulerLifecycleHealthMetricRecorded,
 		LogEventSchedulerLifecycleCASReconcileSecondReloadFailed,
 		LogEventSchedulerLifecycleManualTriggerJob,
+		LogEventSchedulerLifecycleStaleTimerJobRearmed,
 	})
 	requireWirePrefix(t, schedulerJobMgmtWirePrefix, []string{
 		LogEventSchedulerJobMgmtJobsPausedOnlyManual,
@@ -88,6 +89,7 @@ func TestSchedulerRuntimeLogEvents_wirePrefixes(t *testing.T) {
 		LogEventSchedulerJobMgmtStartupBootstrapSubmitFailed,
 		LogEventSchedulerJobMgmtImmediateLoadChunking,
 		LogEventSchedulerJobMgmtAdmissionTimeout,
+		LogEventSchedulerJobMgmtTimerJobPreservedOnReload,
 	})
 	requireWirePrefix(t, schedulerJobExecWirePrefix, []string{
 		LogEventSchedulerJobExecPanicked,

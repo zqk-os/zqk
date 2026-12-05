@@ -86,10 +86,15 @@ type capStatusPayload struct {
 	LastHeartbeat          any                               `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
 	SchedulerRunning       bool                              `json:"scheduler_running" yaml:"scheduler_running"`
 	HeartbeatStale         bool                              `json:"heartbeat_stale,omitempty" yaml:"heartbeat_stale,omitempty"`
+	HeartbeatOverdue       bool                              `json:"heartbeat_overdue" yaml:"heartbeat_overdue"`
 	HealthWarning          string                            `json:"health_warning,omitempty" yaml:"health_warning,omitempty"`
 }
 
-const capHeartbeatStaleThreshold = 15 * time.Minute
+const (
+	capHeartbeatStaleThreshold    = 15 * time.Minute
+	defaultCAPHeartbeatInterval   = 5 * time.Minute
+	capHeartbeatOverdueMultiplier = 2
+)
 
 // NewCAPCmd creates the `zqk agent cap` command group for controlling the kernel CAP gate.
 func NewCAPCmd() *cobra.Command {
@@ -283,7 +288,13 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 
 	lastHB := loadLastCAPHeartbeat(projectRoot)
 	schedulerRunning := scheduler.IsSchedulerRunningForRoot(projectRoot)
-	hbStale, healthWarn := evaluateCAPHealth(gate.Enabled, schedulerRunning, lastHB, time.Now().UTC())
+	now := time.Now().UTC()
+	hbStale, healthWarn := evaluateCAPHealth(gate.Enabled, schedulerRunning, lastHB, now)
+	lastDiagStart, hasDiagStart := scheduler.LastJobStartedAtFromDiagnostics(projectRoot, scheduler.CapHeartbeatJobID)
+	hbOverdue, overdueWarn := evaluateCAPHeartbeatOverdue(gate.Enabled, hbJob, lastHB, lastDiagStart, hasDiagStart, now)
+	if hbOverdue && overdueWarn != "" && (healthWarn == "" || schedulerRunning) {
+		healthWarn = overdueWarn
+	}
 
 	payload := capStatusPayload{
 		Enabled:          gate.Enabled,
@@ -307,6 +318,7 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 		LastHeartbeat:    lastHB,
 		SchedulerRunning: schedulerRunning,
 		HeartbeatStale:   hbStale,
+		HeartbeatOverdue: hbOverdue,
 		HealthWarning:    healthWarn,
 	}
 	if lastAdv, ok := whatsnext.LastCapAdvanceJournalEntry(projectRoot); ok {
@@ -383,6 +395,86 @@ func evaluateCAPHealth(enabled, schedulerRunning bool, lastHeartbeat any, now ti
 		return true, fmt.Sprintf("CAP heartbeat is stale (last beat %s ago); inspect daemons with '%s'", age.Round(time.Second), paths.CLIUsage("daemon status"))
 	}
 	return false, ""
+}
+
+// evaluateCAPHeartbeatOverdue reports whether an armed CAP gate's heartbeat has missed more
+// than 2 schedule intervals based on the latest start/run timestamp or a stale next_run_at (#1611).
+func evaluateCAPHeartbeatOverdue(
+	enabled bool,
+	hbJob scheduler.CAPHeartbeatJobInfo,
+	lastHeartbeat any,
+	lastDiagStart time.Time,
+	hasDiagStart bool,
+	now time.Time,
+) (overdue bool, warning string) {
+	if !enabled {
+		return false, ""
+	}
+	interval := defaultCAPHeartbeatInterval
+	if strings.TrimSpace(hbJob.ScheduleExpr) != "" {
+		if d, ok := scheduler.EstimateCronScheduleInterval(hbJob.ScheduleExpr); ok && d > 0 {
+			interval = d
+		}
+	}
+	threshold := capHeartbeatOverdueMultiplier * interval
+
+	var latestStart time.Time
+	if hasDiagStart && !lastDiagStart.IsZero() {
+		latestStart = lastDiagStart.UTC()
+	}
+	if ts, ok := parseCAPStatusTimestamp(hbJob.LastRunAt); ok && ts.After(latestStart) {
+		latestStart = ts
+	}
+	if hbMap, ok := lastHeartbeat.(map[string]any); ok {
+		if tsRaw, _ := hbMap["timestamp"].(string); strings.TrimSpace(tsRaw) != "" {
+			if ts, ok := parseCAPStatusTimestamp(tsRaw); ok && ts.After(latestStart) {
+				latestStart = ts
+			}
+		}
+	}
+
+	if !latestStart.IsZero() {
+		age := now.Sub(latestStart)
+		if age > threshold {
+			return true, fmt.Sprintf(
+				"CAP heartbeat is overdue (last start %s ago, threshold %s); run '%s' or '%s' to re-arm",
+				age.Round(time.Second),
+				threshold.Round(time.Second),
+				paths.CLIUsage("agent cap start"),
+				paths.CLIUsage("daemon recycle"),
+			)
+		}
+	}
+
+	if nextRun, ok := parseCAPStatusTimestamp(hbJob.NextRunAt); ok {
+		overdueBy := now.Sub(nextRun)
+		if overdueBy > threshold {
+			return true, fmt.Sprintf(
+				"CAP heartbeat is overdue (next_run_at %s is %s in the past, threshold %s); run '%s' or '%s' to re-arm",
+				hbJob.NextRunAt,
+				overdueBy.Round(time.Second),
+				threshold.Round(time.Second),
+				paths.CLIUsage("agent cap start"),
+				paths.CLIUsage("daemon recycle"),
+			)
+		}
+	}
+
+	return false, ""
+}
+
+func parseCAPStatusTimestamp(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return ts.UTC(), true
+	}
+	if ts, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return ts.UTC(), true
+	}
+	return time.Time{}, false
 }
 
 func resolveCAPFormat(cmd *cobra.Command, flags *clipkg.FlagBag) (string, error) {
@@ -480,6 +572,7 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	fmt.Fprintf(&b, "  operator_engaged: %t\n", st.OperatorEngaged)
 	fmt.Fprintf(&b, "  marker_present:   %t\n", st.MarkerPresent)
 	fmt.Fprintf(&b, "  scheduler_running: %t\n", st.SchedulerRunning)
+	fmt.Fprintf(&b, "  heartbeat_overdue: %t\n", st.HeartbeatOverdue)
 	if st.HeartbeatStale {
 		fmt.Fprintf(&b, "  heartbeat_stale:  %t\n", st.HeartbeatStale)
 	}
