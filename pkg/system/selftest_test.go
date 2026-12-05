@@ -234,6 +234,124 @@ func TestRunSelfTest_NegativeBoundaries(t *testing.T) {
 	})
 }
 
+func buildSyntheticSealedSkillDoc(name string) string {
+	skillBody := fmt.Sprintf("\n# %s\n\nDeterministic offline verification skill body.\n", name)
+	sealHash := skill.ComputeBodyHash(skillBody)
+	return fmt.Sprintf(
+		"---\nname: %s\ndescription: Synthetic sealed skill\nseal_hash: %s\nseal_version: 1.0.0\nseal_issuer: test:harness\nseal_date: %s\n---%s",
+		name,
+		sealHash,
+		time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC).Format(time.RFC3339),
+		skillBody,
+	)
+}
+
+func TestCheckSelfTestSkillSeals_PrefersCanonicalProjectDataSkills(t *testing.T) {
+	root := t.TempDir()
+	if err := fileutil.EnsureDir(filepath.Join(root, paths.ProcessDir)); err != nil {
+		t.Fatalf("create process dir: %v", err)
+	}
+
+	canonicalDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir, "canonical-skill")
+	if err := fileutil.EnsureDir(canonicalDir); err != nil {
+		t.Fatalf("create canonical skill dir: %v", err)
+	}
+	if err := fileutil.WriteStandardFile(filepath.Join(canonicalDir, selfTestSkillDocName), []byte(buildSyntheticSealedSkillDoc("canonical-skill"))); err != nil {
+		t.Fatalf("write canonical SKILL.md: %v", err)
+	}
+
+	// Place an unsealed skill under .agent/skills; canonical .zqk/skills must win.
+	agentSkillDir := filepath.Join(root, selfTestAgentDirName, paths.SkillsSubdir, "ide-only-unsealed")
+	if err := fileutil.EnsureDir(agentSkillDir); err != nil {
+		t.Fatalf("create agent skill dir: %v", err)
+	}
+	unsealed := "---\nname: ide-only-unsealed\ndescription: Unsealed IDE skill\n---\n# Unsealed\n"
+	if err := fileutil.WriteStandardFile(filepath.Join(agentSkillDir, selfTestSkillDocName), []byte(unsealed)); err != nil {
+		t.Fatalf("write unsealed SKILL.md: %v", err)
+	}
+
+	report := RunSelfTest(context.Background(), SelfTestOptions{
+		ProjectRoot: root,
+		SkipMCP:     true,
+	})
+	if !report.Passed {
+		t.Fatalf("expected self-test to prefer canonical %s/%s and pass, got:\n%s",
+			paths.ProjectDataDir, paths.SkillsSubdir, FormatSelfTestText(report))
+	}
+	chk := findSelfTestCheck(t, report, SelfTestCheckSkillSeals)
+	if chk.Status != SelfTestStatusPass || !strings.Contains(chk.Detail, "verified 1 sealed") {
+		t.Fatalf("expected skill_seals pass for 1 canonical pack, got status=%q detail=%q", chk.Status, chk.Detail)
+	}
+}
+
+func TestCheckSelfTestSkillSeals_ResolvesSymlinkedAgentSkills(t *testing.T) {
+	t.Run("agent_skills_symlink_to_valid_sealed_dir_passes", func(t *testing.T) {
+		root := t.TempDir()
+		if err := fileutil.EnsureDir(filepath.Join(root, paths.ProcessDir)); err != nil {
+			t.Fatalf("create process dir: %v", err)
+		}
+
+		targetDir := filepath.Join(t.TempDir(), "linked-skill")
+		if err := fileutil.EnsureDir(targetDir); err != nil {
+			t.Fatalf("create symlink target dir: %v", err)
+		}
+		if err := fileutil.WriteStandardFile(filepath.Join(targetDir, selfTestSkillDocName), []byte(buildSyntheticSealedSkillDoc("linked-skill"))); err != nil {
+			t.Fatalf("write target SKILL.md: %v", err)
+		}
+
+		agentSkillsDir := filepath.Join(root, selfTestAgentDirName, paths.SkillsSubdir)
+		if err := fileutil.EnsureDir(agentSkillsDir); err != nil {
+			t.Fatalf("create agent skills dir: %v", err)
+		}
+		if err := fileutil.Symlink(targetDir, filepath.Join(agentSkillsDir, "linked-skill")); err != nil {
+			t.Fatalf("create skill symlink: %v", err)
+		}
+
+		report := RunSelfTest(context.Background(), SelfTestOptions{
+			ProjectRoot: root,
+			SkipMCP:     true,
+		})
+		if !report.Passed {
+			t.Fatalf("expected symlinked agent skill to pass, got:\n%s", FormatSelfTestText(report))
+		}
+		chk := findSelfTestCheck(t, report, SelfTestCheckSkillSeals)
+		if chk.Status != SelfTestStatusPass || !strings.Contains(chk.Detail, "verified 1 sealed") {
+			t.Fatalf("expected skill_seals pass for 1 symlinked pack, got status=%q detail=%q", chk.Status, chk.Detail)
+		}
+	})
+
+	t.Run("empty_canonical_skills_dir_falls_back_to_agent_skills_symlink", func(t *testing.T) {
+		root := t.TempDir()
+		if err := fileutil.EnsureDir(filepath.Join(root, paths.ProcessDir)); err != nil {
+			t.Fatalf("create process dir: %v", err)
+		}
+		if err := fileutil.EnsureDir(filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)); err != nil {
+			t.Fatalf("create empty canonical skills dir: %v", err)
+		}
+
+		targetDir := filepath.Join(t.TempDir(), "fallback-skill")
+		if err := fileutil.EnsureDir(targetDir); err != nil {
+			t.Fatalf("create fallback target dir: %v", err)
+		}
+		if err := fileutil.WriteStandardFile(filepath.Join(targetDir, selfTestSkillDocName), []byte(buildSyntheticSealedSkillDoc("fallback-skill"))); err != nil {
+			t.Fatalf("write fallback SKILL.md: %v", err)
+		}
+
+		agentSkillsDir := filepath.Join(root, selfTestAgentDirName, paths.SkillsSubdir)
+		if err := fileutil.EnsureDir(agentSkillsDir); err != nil {
+			t.Fatalf("create agent skills dir: %v", err)
+		}
+		if err := fileutil.Symlink(targetDir, filepath.Join(agentSkillsDir, "fallback-skill")); err != nil {
+			t.Fatalf("create fallback symlink: %v", err)
+		}
+
+		status, detail := checkSelfTestSkillSeals(root)
+		if status != SelfTestStatusPass || !strings.Contains(detail, "verified 1 sealed") {
+			t.Fatalf("expected fallback to symlinked agent skill to pass, got status=%q detail=%q", status, detail)
+		}
+	})
+}
+
 func TestFormatSelfTestText_Deterministic(t *testing.T) {
 	if got := FormatSelfTestText(nil); got != "Self-Test: no report available\n" {
 		t.Fatalf("nil report output mismatch: %q", got)

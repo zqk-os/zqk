@@ -258,43 +258,41 @@ func checkSelfTestSkillSeals(projectRoot string) (string, string) {
 	}
 
 	candidates := []string{
-		filepath.Join(projectRoot, selfTestAgentDirName, paths.SkillsSubdir),
 		filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir),
+		filepath.Join(projectRoot, selfTestAgentDirName, paths.SkillsSubdir),
 	}
 
-	skillsDir := ""
+	var skillsDir string
+	var names []string
+	foundAnyDir := false
 	for _, dir := range candidates {
-		if info, err := fileutil.Stat(dir); err == nil && info.IsDir() {
+		info, err := fileutil.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		foundAnyDir = true
+		discovered, derr := discoverSelfTestSkillPacks(dir)
+		if derr != nil {
+			return SelfTestStatusFail, fmt.Sprintf("read skill directory: %v", derr)
+		}
+		if len(discovered) > 0 {
 			skillsDir = dir
+			names = discovered
 			break
 		}
 	}
-	if skillsDir == "" {
+	if !foundAnyDir {
 		return SelfTestStatusSkip, "no workspace skill packs directory found"
 	}
-
-	entries, err := fileutil.ReadDir(skillsDir)
-	if err != nil {
-		return SelfTestStatusFail, fmt.Sprintf("read skill directory: %v", err)
+	if skillsDir == "" || len(names) == 0 {
+		return SelfTestStatusSkip, "no workspace skill packs found"
 	}
-
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
 
 	checked := 0
 	var invalid []string
 	var firstErr string
 	for _, name := range names {
 		skillPath := filepath.Join(skillsDir, name, selfTestSkillDocName)
-		if !fileutil.Exists(skillPath) {
-			continue
-		}
 		raw, rerr := fileutil.ReadFile(skillPath)
 		if rerr != nil {
 			invalid = append(invalid, name)
@@ -322,6 +320,41 @@ func checkSelfTestSkillSeals(projectRoot string) (string, string) {
 	}
 
 	return SelfTestStatusPass, fmt.Sprintf("verified %d sealed workspace skill pack(s)", checked)
+}
+
+func discoverSelfTestSkillPacks(skillsDir string) ([]string, error) {
+	entries, err := fileutil.ReadDir(skillsDir)
+	if err != nil {
+		return nil, err
+	}
+
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !isSelfTestSkillDirEntry(skillsDir, entry) {
+			continue
+		}
+		skillPath := filepath.Join(skillsDir, entry.Name(), selfTestSkillDocName)
+		if !fileutil.Exists(skillPath) {
+			continue
+		}
+		names = append(names, entry.Name())
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func isSelfTestSkillDirEntry(skillsDir string, entry fileutil.DirEntry) bool {
+	if strings.HasPrefix(entry.Name(), ".") {
+		return false
+	}
+	if entry.IsDir() {
+		return true
+	}
+	if entry.Type()&fileutil.ModeSymlink == 0 {
+		return false
+	}
+	info, err := fileutil.Stat(filepath.Join(skillsDir, entry.Name()))
+	return err == nil && info.IsDir()
 }
 
 func checkSelfTestMCPConfig(projectRoot string) (string, string) {
