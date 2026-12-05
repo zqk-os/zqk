@@ -15,6 +15,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	iopkg "github.com/zqk-os/zqk/pkg/io"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"gopkg.in/yaml.v3"
 )
 
 func executeIO(t *testing.T, projectRoot string, args ...string) (string, error) {
@@ -115,4 +116,12 @@ func TestIO_Fetch_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, rawOut, "<html>")
 	assert.Contains(t, rawOut, "real-time CAS scraping")
+
+	// 5. Fetch with -f yaml
+	yamlOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "-f", "yaml")
+	require.NoError(t, err, "fetch -f yaml failed: %s", yamlOut)
+	var yamlRes iopkg.FetchResult
+	require.NoError(t, yaml.Unmarshal([]byte(yamlOut), &yamlRes))
+	assert.Equal(t, 200, yamlRes.StatusCode)
+	assert.Contains(t, yamlRes.CleanContent, "# Respiration Gateway")
 }
