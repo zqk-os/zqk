@@ -397,6 +397,24 @@ func resolvePreparedModelRouting(
 				complexity = e
 			}
 		}
+		if complexity == "" {
+			var taskTexts []string
+			if desc := strings.TrimSpace(in.Description); desc != "" {
+				taskTexts = append(taskTexts, desc)
+			}
+			if dp := strings.TrimSpace(in.DelegationPrompt); dp != "" {
+				taskTexts = append(taskTexts, dp)
+			}
+			if task != nil {
+				if t := strings.TrimSpace(objects.GetString(task, objects.FieldKeyTitle)); t != "" {
+					taskTexts = append(taskTexts, t)
+				}
+				if d := strings.TrimSpace(objects.GetString(task, objects.FieldKeyDescription)); d != "" {
+					taskTexts = append(taskTexts, d)
+				}
+			}
+			complexity = router.ClassifyTaskComplexity(taskTexts...)
+		}
 		if complexity == "" && personaObj != nil {
 			if rawTier := strings.TrimSpace(objects.GetString(personaObj, "model_tier")); rawTier != "" {
 				if parsed, ok := router.ParseModelTier(rawTier); ok {

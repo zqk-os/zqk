@@ -3,6 +3,7 @@ package router
 import (
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // Valid reports whether the ModelTier is one of the recognized tiers.
@@ -204,4 +205,264 @@ func containsAny(haystack string, needles []string) bool {
 		}
 	}
 	return false
+}
+
+const (
+	// ComplexityHigh is the canonical complexity label that routes to TierHeavy.
+	ComplexityHigh = "high"
+	// ComplexityLow is the canonical complexity label that routes to TierFast.
+	ComplexityLow = "low"
+
+	longSpecCharThreshold      = 300
+	longSpecSentenceThreshold  = 3
+	shortTrivialCharUpperBound = 120
+)
+
+var (
+	// highComplexitySignals are word-boundary-matched phrases indicating architectural,
+	// distributed, concurrency, security, or cross-cutting complexity that warrants TierHeavy.
+	highComplexitySignals = []string{
+		"redesign",
+		"re design",
+		"rearchitect",
+		"re architect",
+		"architecture",
+		"architectural",
+		"concurrency",
+		"concurrent",
+		"multi writer",
+		"multiwriter",
+		"distributed",
+		"consensus",
+		"replication",
+		"sharding",
+		"partitioning",
+		"crash injection",
+		"fault injection",
+		"chaos testing",
+		"data loss",
+		"durability",
+		"prove",
+		"formal proof",
+		"proof of",
+		"security audit",
+		"threat model",
+		"cryptographic",
+		"cryptography",
+		"zero trust",
+		"privilege escalation",
+		"vulnerability",
+		"migration",
+		"storage layer",
+		"storage engine",
+		"write ahead log",
+		"deadlock",
+		"race condition",
+		"data race",
+		"memory leak",
+		"lock free",
+		"cross package",
+		"across multiple packages",
+		"multiple packages",
+		"system wide",
+		"state machine",
+		"compaction",
+		"isolation level",
+	}
+
+	// strongTrivialSignals are unambiguous word-boundary-matched phrases indicating
+	// low-complexity maintenance work that routes down to TierFast when no
+	// high-complexity signals are present.
+	strongTrivialSignals = []string{
+		"typo",
+		"typos",
+		"misspelling",
+		"spelling",
+		"docstring",
+		"docstrings",
+		"godoc",
+		"javadoc",
+		"changelog",
+		"release notes",
+		"gofmt",
+		"prettier",
+		"whitespace",
+		"indentation",
+		"nitpick",
+		"trivial",
+		"doc fix",
+		"docs fix",
+		"documentation fix",
+		"documentation typo",
+		"fix doc",
+		"fix docs",
+		"update doc",
+		"update docs",
+		"readme comment",
+		"readme tweak",
+		"readme typo",
+		"readme fix",
+		"update readme",
+		"fix readme",
+		"edit readme",
+		"in readme",
+		"in a readme",
+		"code comment",
+		"comment typo",
+		"fix comment",
+		"update comment",
+		"add comment",
+		"remove comment",
+		"lint fix",
+		"fix lint",
+		"small lint",
+		"linter warning",
+		"unused import",
+		"dead import",
+		"bump version",
+		"version bump",
+		"formatting fix",
+		"fix formatting",
+		"format code",
+		"rename variable",
+		"rename field",
+		"rename function",
+		"rename file",
+		"simple rename",
+	}
+
+	// contextualTrivialSignals indicate low-complexity work only for short descriptions
+	// that do not contain substantive implementation indicators.
+	contextualTrivialSignals = []string{
+		"readme",
+		"comment",
+		"comments",
+		"formatting",
+		"rename",
+		"tweak",
+		"nit",
+	}
+
+	substantiveWorkSignals = []string{
+		"implement",
+		"build",
+		"create",
+		"design",
+		"system",
+		"service",
+		"endpoint",
+		"feature",
+		"engine",
+		"package",
+		"module",
+		"schema",
+		"database",
+		"table",
+		"api",
+		"handler",
+		"middleware",
+		"pipeline",
+		"workflow",
+		"refactor",
+	}
+)
+
+// ClassifyTaskComplexity inspects task text signals (descriptions, titles, prompts)
+// and deterministically classifies task complexity for model routing:
+//   - Returns ComplexityHigh ("high") when architectural, concurrency, distributed,
+//     security, or multi-sentence specification signals are present.
+//   - Returns ComplexityLow ("low") when trivial/maintenance signals (typos, comments,
+//     formatting, small doc/lint fixes) are present and no high-complexity signals match.
+//   - Returns "" when neutral or empty, allowing ResolveTier to fall back cleanly to
+//     the persona's default tier.
+func ClassifyTaskComplexity(texts ...string) string {
+	var nonEmpty []string
+	for _, t := range texts {
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			nonEmpty = append(nonEmpty, trimmed)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return ""
+	}
+
+	raw := strings.Join(nonEmpty, "\n")
+	normalized := normalizeComplexityText(raw)
+	if normalized == " " {
+		return ""
+	}
+
+	// High-complexity signals always take precedence over trivial signals.
+	if containsBoundedPhrase(normalized, highComplexitySignals) {
+		return ComplexityHigh
+	}
+	if len(raw) >= longSpecCharThreshold && countSentences(raw) >= longSpecSentenceThreshold {
+		return ComplexityHigh
+	}
+
+	// Trivial / low-complexity signals route down to TierFast.
+	if containsBoundedPhrase(normalized, strongTrivialSignals) {
+		return ComplexityLow
+	}
+	if len(raw) <= shortTrivialCharUpperBound &&
+		containsBoundedPhrase(normalized, contextualTrivialSignals) &&
+		!containsBoundedPhrase(normalized, substantiveWorkSignals) {
+		return ComplexityLow
+	}
+
+	return ""
+}
+
+// normalizeComplexityText lowercases text, replaces non-alphanumeric characters
+// (including punctuation, hyphens, and underscores) with single spaces, and pads
+// with leading and trailing spaces for exact word-boundary phrase matching.
+func normalizeComplexityText(raw string) string {
+	var sb strings.Builder
+	sb.Grow(len(raw) + 2)
+	sb.WriteByte(' ')
+	prevSpace := true
+	for _, r := range strings.ToLower(raw) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			sb.WriteRune(r)
+			prevSpace = false
+		} else if !prevSpace {
+			sb.WriteByte(' ')
+			prevSpace = true
+		}
+	}
+	if !prevSpace {
+		sb.WriteByte(' ')
+	}
+	return sb.String()
+}
+
+func containsBoundedPhrase(paddedNormalized string, phrases []string) bool {
+	for _, phrase := range phrases {
+		if strings.Contains(paddedNormalized, " "+phrase+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+func countSentences(raw string) int {
+	count := 0
+	inWord := false
+	for _, r := range raw {
+		switch r {
+		case '.', '!', '?', ';', '\n':
+			if inWord {
+				count++
+				inWord = false
+			}
+		default:
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				inWord = true
+			}
+		}
+	}
+	if inWord {
+		count++
+	}
+	return count
 }

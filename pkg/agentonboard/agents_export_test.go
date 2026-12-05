@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/storage/wal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -148,7 +149,10 @@ func TestExportHostAgents_ClaudeCodeFrontmatterToolsAndSkills(t *testing.T) {
 	assert.Contains(t, eng, "name: "+exe+"-engineer\n")
 	assert.Contains(t, eng, "PER-COMMUNITY-SOFTWARE-ENGINEER")
 	assert.Contains(t, eng, "tools: Read, Edit, Write, MultiEdit, Grep, Glob, Bash\n")
-	assert.Contains(t, eng, "model: sonnet\n")
+	assert.Contains(t, eng, "model: inherit\n")
+	assert.NotContains(t, eng, "model: sonnet\n")
+	assert.NotContains(t, eng, "model: opus\n")
+	assert.NotContains(t, eng, "model: haiku\n")
 	assert.Contains(t, eng, "ASK-COMMUNITY-CODE-CRAFTSMAN")
 	assert.Contains(t, eng, "TDD workflow, idiomatic implementation, resource hygiene, and clean PR preparation.")
 	assert.Contains(t, eng, "./bin/"+exe+" agent prepare-context <TASK_ID> --persona-ref PER-COMMUNITY-SOFTWARE-ENGINEER --host claude_code")
@@ -156,16 +160,15 @@ func TestExportHostAgents_ClaudeCodeFrontmatterToolsAndSkills(t *testing.T) {
 	assert.NotContains(t, eng, "NEVER yield control")
 	assert.Contains(t, eng, "<!-- "+exe+"-generated: sha256=")
 
-	// TPM, Architect, QA get read-only tools and routed model aliases
+	// TPM, Architect, QA get read-only tools and model: inherit (zero pinned concrete models)
 	for _, tc := range []struct {
 		slug      string
 		personaID string
 		skillHint string
-		model     string
 	}{
-		{exe + "-tpm", "PER-COMMUNITY-TPM", "Manage kernel objects via CLI only", "opus"},
-		{exe + "-architect", "PER-COMMUNITY-SYSTEM-ARCHITECT", "Enforce clean package boundaries", "opus"},
-		{exe + "-qa", "PER-COMMUNITY-QA-AUDITOR", "Verify requirement criteria", "haiku"},
+		{exe + "-tpm", "PER-COMMUNITY-TPM", "Manage kernel objects via CLI only"},
+		{exe + "-architect", "PER-COMMUNITY-SYSTEM-ARCHITECT", "Enforce clean package boundaries"},
+		{exe + "-qa", "PER-COMMUNITY-QA-AUDITOR", "Verify requirement criteria"},
 	} {
 		raw, rerr := fileutil.ReadFile(filepath.Join(root, ".claude", "agents", tc.slug+".md"))
 		require.NoError(t, rerr, "expected %s.md to exist", tc.slug)
@@ -173,7 +176,10 @@ func TestExportHostAgents_ClaudeCodeFrontmatterToolsAndSkills(t *testing.T) {
 		assert.Contains(t, body, "name: "+tc.slug+"\n")
 		assert.Contains(t, body, tc.personaID)
 		assert.Contains(t, body, "tools: Read, Grep, Glob, Bash\n", "expected read-only tools for %s", tc.slug)
-		assert.Contains(t, body, "model: "+tc.model+"\n", "expected model %s for %s", tc.model, tc.slug)
+		assert.Contains(t, body, "model: inherit\n", "expected model: inherit for %s", tc.slug)
+		assert.NotContains(t, body, "model: opus\n", "must not pin opus for %s", tc.slug)
+		assert.NotContains(t, body, "model: sonnet\n", "must not pin sonnet for %s", tc.slug)
+		assert.NotContains(t, body, "model: haiku\n", "must not pin haiku for %s", tc.slug)
 		assert.Contains(t, body, tc.skillHint)
 	}
 
@@ -278,17 +284,22 @@ func TestRun_ClaudeCodeExportsPersonaAgents(t *testing.T) {
 	assert.Zero(t, wal.ObjectWALRefCountForTest(root), "Run must drain and release WAL/storage opened during agent export before returning")
 }
 
-func TestClaudeCodeModelForPersona_ExplicitTierAndInheritFallback(t *testing.T) {
+func TestClaudeCodeModelForPersona_AlwaysEmitsInheritWhilePreservingPersonaTier(t *testing.T) {
 	t.Parallel()
 
-	// Explicit model_tier overrides role heuristic
+	// Explicit model_tier still drives ResolvePersonaModelTier (persona default),
+	// while generated .claude/agents/*.md frontmatter always emits model: inherit.
 	explicitHeavy := map[string]any{
 		"id":         "PER-CUSTOM-SCOUT",
 		"role":       "scout",
 		"title":      "Scout",
 		"model_tier": "heavy",
 	}
-	assert.Equal(t, "opus", ClaudeCodeModelForPersona(explicitHeavy))
+	assert.Equal(t, router.TierHeavy, ResolvePersonaModelTier(explicitHeavy))
+	assert.Equal(t, "inherit", ClaudeCodeModelForPersona(explicitHeavy))
+	renderedHeavy := RenderClaudeCodeAgentMarkdown(explicitHeavy, "zqk-scout", nil)
+	assert.Contains(t, renderedHeavy, "model: inherit\n")
+	assert.NotContains(t, renderedHeavy, "model: opus\n")
 
 	// Unrecognized custom persona with no explicit model_tier defaults to inherit
 	customUnknown := map[string]any{
@@ -296,6 +307,7 @@ func TestClaudeCodeModelForPersona_ExplicitTierAndInheritFallback(t *testing.T) 
 		"role":  "widget_operator",
 		"title": "Widget Operator",
 	}
+	assert.Equal(t, router.TierInherit, ResolvePersonaModelTier(customUnknown))
 	assert.Equal(t, "inherit", ClaudeCodeModelForPersona(customUnknown))
 	rendered := RenderClaudeCodeAgentMarkdown(customUnknown, "zqk-widget", nil)
 	assert.Contains(t, rendered, "model: inherit\n")

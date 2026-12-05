@@ -149,3 +149,125 @@ func TestResolveTier_PersonaAndComplexity(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyTaskComplexity(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		texts    []string
+		expected string
+	}{
+		// Trivial / low-complexity signals
+		{
+			name:     "readme_typo_comment",
+			texts:    []string{"fix a typo in a README comment"},
+			expected: ComplexityLow,
+		},
+		{
+			name:     "bump_version",
+			texts:    []string{"bump version to 0.12.0 in changelog"},
+			expected: ComplexityLow,
+		},
+		{
+			name:     "small_lint_fix",
+			texts:    []string{"small lint fix for unused import"},
+			expected: ComplexityLow,
+		},
+		{
+			name:     "docstring_update",
+			texts:    []string{"update docstring on helper"},
+			expected: ComplexityLow,
+		},
+		{
+			name:     "simple_rename",
+			texts:    []string{"rename variable foo to bar"},
+			expected: ComplexityLow,
+		},
+		{
+			name:     "formatting_fix",
+			texts:    []string{"fix formatting and whitespace"},
+			expected: ComplexityLow,
+		},
+
+		// High-complexity / architectural signals
+		{
+			name:     "storage_layer_redesign_concurrency_crash_injection",
+			texts:    []string{"redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection"},
+			expected: ComplexityHigh,
+		},
+		{
+			name:     "deadlock_race_condition",
+			texts:    []string{"investigate deadlock and race condition in worker pool"},
+			expected: ComplexityHigh,
+		},
+		{
+			name:     "security_audit",
+			texts:    []string{"conduct a security audit of token validation"},
+			expected: ComplexityHigh,
+		},
+		{
+			name:     "cross_package_refactor",
+			texts:    []string{"refactor across multiple packages to isolate state"},
+			expected: ComplexityHigh,
+		},
+		{
+			name:     "high_overrides_trivial_in_same_text",
+			texts:    []string{"redesign the storage layer and fix a typo in README"},
+			expected: ComplexityHigh,
+		},
+		{
+			name: "long_multi_sentence_spec",
+			texts: []string{
+				"Coordinate four independent subsystems to synchronize workspace state across nodes. " +
+					"Define clear ownership boundaries for each subsystem and specify retry budgets. " +
+					"Ensure backward compatibility with older snapshots during rolling upgrades. " +
+					"Provide deterministic telemetry counters and end-to-end verification hooks for operators.",
+			},
+			expected: ComplexityHigh,
+		},
+
+		// Neutral / empty -> falls back to persona default
+		{
+			name:     "empty",
+			texts:    []string{"", "   "},
+			expected: "",
+		},
+		{
+			name:     "neutral_implement_api",
+			texts:    []string{"Implement API"},
+			expected: "",
+		},
+		{
+			name:     "neutral_verify_criteria",
+			texts:    []string{"Verify criteria"},
+			expected: "",
+		},
+		{
+			name:     "neutral_design_adr",
+			texts:    []string{"Design ADR"},
+			expected: "",
+		},
+		{
+			name:     "no_false_positive_approve_vs_prove",
+			texts:    []string{"approve the pending request"},
+			expected: "",
+		},
+		{
+			name:     "no_false_positive_implement_comment_system",
+			texts:    []string{"implement user comment system"},
+			expected: "",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ClassifyTaskComplexity(tc.texts...)
+			if got != tc.expected {
+				t.Errorf("ClassifyTaskComplexity(%q) = %q, expected %q", tc.texts, got, tc.expected)
+			}
+		})
+	}
+}

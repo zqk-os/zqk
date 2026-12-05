@@ -11,7 +11,6 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/zqk-os/zqk/pkg/agentdelivery"
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -281,12 +280,12 @@ func ResolvePersonaModelTier(persona map[string]any) router.ModelTier {
 	return router.ResolveTier(combined, "")
 }
 
-// ClaudeCodeModelForPersona resolves the Claude Code subagent frontmatter `model:` alias
-// from the persona's vendor-neutral routed tier via the thin HostModelAdapter registry.
-// Defaults to "inherit" when no routing rule matches.
-func ClaudeCodeModelForPersona(persona map[string]any) string {
-	tier := ResolvePersonaModelTier(persona)
-	return agentdelivery.ResolveHostModelAlias(string(VendorClaudeCode), tier)
+// ClaudeCodeModelForPersona returns the Claude Code subagent frontmatter `model:` value.
+// Generated `.claude/agents/*.md` files always emit `inherit` so runtime task-complexity
+// model routing and explicit caller `model` overrides take effect without editing generated
+// files. Persona default tiers remain available via ResolvePersonaModelTier.
+func ClaudeCodeModelForPersona(_ map[string]any) string {
+	return string(router.TierInherit)
 }
 
 func derivePersonaAgentSlug(persona map[string]any) string {
