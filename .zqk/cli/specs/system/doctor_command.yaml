@@ -1,22 +1,28 @@
 $schema: "../schemas/command_spec.schema.json"
 
 name: "doctor"
-short: "Run unified pre-flight diagnostics across daemons, MCP, skills, alignment, and hygiene"
+short: "Run unified pre-flight diagnostics across daemons, MCP, skills, alignment, hygiene, and disk"
 description: |
-  Run a fast, read-only, non-destructive pre-flight health check across five
+  Run a fast, read-only, non-destructive pre-flight health check across six
   workspace dimensions: supervised daemons, project-local MCP configuration,
-  workspace skill seal integrity, strategic alignment cache freshness, and
-  host storage hygiene (stale locks and orphaned temp files).
+  workspace skill seal integrity, strategic alignment cache freshness,
+  host storage hygiene (stale locks and orphaned temp files), and workspace
+  disk space.
 
-  Exits non-zero on failures. Pass --strict to also exit non-zero on warnings.
-  Pass --fix to safely auto-remediate fixable issues (stale locks/temps, stale
-  alignment cache, and stale/stopped daemons) and re-verify.
+  Use --check to run a specific subset of checks (daemons, mcp, skills,
+  alignment, hygiene, disk). Exits non-zero on failures. Pass --strict to
+  also exit non-zero on warnings. Pass --fix to safely auto-remediate fixable
+  issues (stale locks/temps, stale alignment cache, and stale/stopped daemons)
+  and re-verify.
 
 args:
   type: "exact"
   count: 0
 
 flags:
+  - name: "check"
+    type: "stringArray"
+    description: "Filter checks to run (daemons, mcp, skills, alignment, hygiene, disk; comma-separated or repeatable)"
   - name: "strict"
     type: "bool"
     default: false
@@ -30,6 +36,8 @@ help:
   examples:
     - comment: "Run unified pre-flight diagnostics"
       command: "%s system doctor"
+    - comment: "Run only specific diagnostic checks"
+      command: "%s system doctor --check daemons,disk"
     - comment: "Safely auto-remediate fixable issues and re-verify"
       command: "%s system doctor --fix"
     - comment: "Fail on warnings as well as failures (CI/pre-flight gate)"

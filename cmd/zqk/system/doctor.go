@@ -30,6 +30,7 @@ import (
 )
 
 const (
+	doctorFlagCheck  = "check"
 	doctorFlagStrict = "strict"
 	doctorFlagFix    = "fix"
 
@@ -120,6 +121,12 @@ func runSystemDoctor(cmd *cobra.Command, args []string) error {
 }
 
 func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) error {
+	rawChecks, _ := cmd.Flags().GetStringArray(doctorFlagCheck)
+	selectedChecks, err := parseDoctorChecks(rawChecks)
+	if err != nil {
+		return err
+	}
+
 	projectRoot, err := requireInitializedSystemProjectRoot(cmd)
 	if err != nil {
 		return err
@@ -132,14 +139,14 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 		ctx = context.Background()
 	}
 
-	report := evaluateDoctorReport(ctx, projectRoot, deps)
+	report := evaluateDoctorReport(ctx, projectRoot, deps, selectedChecks)
 
 	var remediationErrors []string
 	if fix {
 		var applied []string
 		applied, remediationErrors = applyDoctorRemediations(ctx, projectRoot, report, deps)
 		if len(applied) > 0 {
-			report = evaluateDoctorReport(ctx, projectRoot, deps)
+			report = evaluateDoctorReport(ctx, projectRoot, deps, selectedChecks)
 			report.Remediations = applied
 		}
 	}
@@ -199,16 +206,88 @@ func resolveDoctorDeps(deps doctorDeps) doctorDeps {
 	return deps
 }
 
-func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDeps) *DoctorReport {
-	deps = resolveDoctorDeps(deps)
+func canonicalDoctorChecks() []string {
+	return []string{
+		doctorCheckDaemons,
+		doctorCheckMCP,
+		doctorCheckSkills,
+		doctorCheckAlignment,
+		doctorCheckHygiene,
+		doctorCheckDisk,
+	}
+}
 
-	checks := []DoctorCheck{
-		deps.checkDaemons(ctx, projectRoot),
-		deps.checkMCP(ctx, projectRoot),
-		deps.checkSkills(ctx, projectRoot),
-		deps.checkAlignment(ctx, projectRoot),
-		deps.checkHygiene(ctx, projectRoot),
-		deps.checkDisk(ctx, projectRoot),
+func parseDoctorChecks(rawValues []string) ([]string, error) {
+	canonical := canonicalDoctorChecks()
+	if len(rawValues) == 0 {
+		return canonical, nil
+	}
+
+	valid := make(map[string]struct{}, len(canonical))
+	for _, name := range canonical {
+		valid[name] = struct{}{}
+	}
+
+	selected := make(map[string]bool, len(canonical))
+	unknownSeen := make(map[string]struct{})
+	var unknown []string
+
+	for _, raw := range rawValues {
+		for _, part := range strings.Split(raw, ",") {
+			name := strings.ToLower(strings.TrimSpace(part))
+			if name == emptyValue {
+				continue
+			}
+			if _, ok := valid[name]; !ok {
+				if _, seen := unknownSeen[name]; !seen {
+					unknownSeen[name] = struct{}{}
+					unknown = append(unknown, name)
+				}
+				continue
+			}
+			selected[name] = true
+		}
+	}
+
+	if len(unknown) > 0 {
+		if len(unknown) == 1 {
+			return nil, errfmt.Errorf("unknown doctor check %q; valid checks: %s", unknown[0], strings.Join(canonical, ", "))
+		}
+		return nil, errfmt.Errorf("unknown doctor checks: %s; valid checks: %s", strings.Join(unknown, ", "), strings.Join(canonical, ", "))
+	}
+	if len(selected) == 0 {
+		return nil, errfmt.Errorf("no valid doctor checks specified; valid checks: %s", strings.Join(canonical, ", "))
+	}
+
+	ordered := make([]string, 0, len(selected))
+	for _, name := range canonical {
+		if selected[name] {
+			ordered = append(ordered, name)
+		}
+	}
+	return ordered, nil
+}
+
+func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDeps, selectedChecks []string) *DoctorReport {
+	deps = resolveDoctorDeps(deps)
+	if len(selectedChecks) == 0 {
+		selectedChecks = canonicalDoctorChecks()
+	}
+
+	checkFns := map[string]doctorCheckFunc{
+		doctorCheckDaemons:   deps.checkDaemons,
+		doctorCheckMCP:       deps.checkMCP,
+		doctorCheckSkills:    deps.checkSkills,
+		doctorCheckAlignment: deps.checkAlignment,
+		doctorCheckHygiene:   deps.checkHygiene,
+		doctorCheckDisk:      deps.checkDisk,
+	}
+
+	checks := make([]DoctorCheck, 0, len(selectedChecks))
+	for _, name := range selectedChecks {
+		if fn, ok := checkFns[name]; ok {
+			checks = append(checks, fn(ctx, projectRoot))
+		}
 	}
 
 	report := &DoctorReport{

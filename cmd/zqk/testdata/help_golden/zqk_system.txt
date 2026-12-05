@@ -26,7 +26,7 @@ Available Commands:
   check                          Check object health: registration, lifecycle, and policy compliance
   check-policy                   Check repository policy compliance
   dashboard                      Display real-time system metrics, kernel vitality, and active jobs dashboard
-  doctor                         Run unified pre-flight diagnostics across daemons, MCP, skills, alignment, and hygiene
+  doctor                         Run unified pre-flight diagnostics across daemons, MCP, skills, alignment, hygiene, and disk
   git                            Git commit analysis and integration with work items
   health-digest                  Emit an executive workspace health summary of alignment, search ROI compliance, and LLM spend
   improvement-report             Generate system improvement report with comparative analysis and prioritized work items
