@@ -99,6 +99,9 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	if err := flags.Err(); err != nil {
 		return search.SearchOptions{}, false, "", err
 	}
+	if maxTokens < 0 {
+		return search.SearchOptions{}, false, "", fmt.Errorf("--max-tokens must be >= 0 (got %d)", maxTokens)
+	}
 	cgOpts, err := parseCallGraphOptions(cmd)
 	if err != nil {
 		return search.SearchOptions{}, false, "", err

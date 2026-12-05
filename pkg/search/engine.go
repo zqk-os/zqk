@@ -16,6 +16,11 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const (
+	// trigramIndexMinFiles is the minimum candidate file count before automatic trigram indexing kicks in.
+	trigramIndexMinFiles = 50
+)
+
 // Engine is the central in-process search orchestrator.
 type Engine struct {
 	projectRoot string
@@ -35,6 +40,54 @@ func (e *Engine) CachePath() string {
 	return resolveTrigramCachePath(e.projectRoot)
 }
 
+func (e *Engine) resolveRoot(optPath string) string {
+	root := e.projectRoot
+	if optPath != "" {
+		if filepath.IsAbs(optPath) {
+			root = optPath
+		} else {
+			root = filepath.Join(e.projectRoot, optPath)
+		}
+	}
+	return filepath.Clean(root)
+}
+
+func isPathWithinRoot(cleanPath, cleanRoot string) bool {
+	if cleanPath == cleanRoot {
+		return true
+	}
+	rel, err := filepath.Rel(cleanRoot, cleanPath)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (e *Engine) buildPruneScope(targetRoot string, opts SearchOptions) func(cleanPath string) bool {
+	cleanTarget := filepath.Clean(targetRoot)
+	cleanProject := filepath.Clean(e.projectRoot)
+	if cleanTarget == cleanProject && len(opts.FileExtensions) == 0 && len(opts.ExcludePatterns) == 0 {
+		return nil // full workspace walk: prune any missing cached file
+	}
+	return func(cleanPath string) bool {
+		return isPathWithinRoot(cleanPath, cleanTarget) && MatchExtension(cleanPath, opts.FileExtensions)
+	}
+}
+
+func (e *Engine) persistIndex(idx *TrigramIndex) (string, int64) {
+	if e.projectRoot == "" || idx == nil {
+		return "", 0
+	}
+	cachePath := e.CachePath()
+	_ = fileutil.EnsureDir(filepath.Dir(cachePath))
+	if saveErr := idx.SaveToFile(cachePath); saveErr == nil {
+		if info, statErr := fileutil.Stat(cachePath); statErr == nil {
+			return cachePath, info.Size()
+		}
+	}
+	return cachePath, 0
+}
+
 // BuildTrigramIndex explicitly builds and caches an in-memory and on-disk trigram index.
 func (e *Engine) BuildTrigramIndex(opts SearchOptions) error {
 	_, err := e.BuildTrigramIndexStats(opts)
@@ -47,21 +100,14 @@ func (e *Engine) BuildTrigramIndexStats(opts SearchOptions) (IndexBuildStats, er
 	start := time.Now()
 	var stats IndexBuildStats
 
-	root := e.projectRoot
-	if opts.Path != "" {
-		if filepath.IsAbs(opts.Path) {
-			root = opts.Path
-		} else {
-			root = filepath.Join(e.projectRoot, opts.Path)
-		}
-	}
+	root := e.resolveRoot(opts.Path)
 
-	files, err := CollectFiles(root, opts)
+	collected, err := collectFilesWithMeta(root, opts)
 	if err != nil {
 		return stats, err
 	}
 
-	idx, err := BuildIndex(files)
+	idx, err := buildIndexFromCollected(collected)
 	if err != nil {
 		return stats, err
 	}
@@ -70,50 +116,60 @@ func (e *Engine) BuildTrigramIndexStats(opts SearchOptions) (IndexBuildStats, er
 	e.cachedIndex = idx
 	e.indexMu.Unlock()
 
-	stats.IndexedFiles = len(files)
-	if e.projectRoot != "" {
-		cachePath := e.CachePath()
-		stats.CachePath = cachePath
-		_ = fileutil.EnsureDir(filepath.Dir(cachePath))
-		if saveErr := idx.SaveToFile(cachePath); saveErr == nil {
-			if info, statErr := fileutil.Stat(cachePath); statErr == nil {
-				stats.IndexBytes = info.Size()
-			}
-		}
-	}
+	stats.IndexedFiles = len(collected)
+	stats.CachePath, stats.IndexBytes = e.persistIndex(idx)
 	stats.BuildDurationMs = float64(time.Since(start).Microseconds()) / 1000.0
 	return stats, nil
 }
 
-// LoadOrBuildIndex loads the index from memory or disk cache, or builds and saves it if absent.
+// LoadOrBuildIndex loads the index from memory or disk cache, incrementally refreshes
+// added/modified/deleted files, or builds and saves it if absent or legacy.
 func (e *Engine) LoadOrBuildIndex(opts SearchOptions) (*TrigramIndex, error) {
+	root := e.resolveRoot(opts.Path)
+	collected, err := collectFilesWithMeta(root, opts)
+	if err != nil {
+		return nil, err
+	}
+	return e.loadOrBuildIndexWithCollected(opts, root, collected)
+}
+
+func (e *Engine) loadOrBuildIndexWithCollected(opts SearchOptions, targetRoot string, collected []collectedFile) (*TrigramIndex, error) {
 	e.indexMu.RLock()
 	idx := e.cachedIndex
 	e.indexMu.RUnlock()
-	if idx != nil {
-		return idx, nil
-	}
 
-	if e.projectRoot != "" {
+	if idx == nil && e.projectRoot != "" {
 		cachePath := e.CachePath()
 		if fileutil.Exists(cachePath) {
-			loaded, err := LoadIndexFromFile(cachePath)
-			if err == nil && loaded != nil {
+			if loaded, err := LoadIndexFromFile(cachePath); err == nil && loaded != nil {
 				e.indexMu.Lock()
 				e.cachedIndex = loaded
+				idx = loaded
 				e.indexMu.Unlock()
-				return loaded, nil
 			}
 		}
 	}
 
-	if err := e.BuildTrigramIndex(opts); err != nil {
-		return nil, err
+	if idx == nil {
+		built, err := buildIndexFromCollected(collected)
+		if err != nil {
+			return nil, err
+		}
+		e.indexMu.Lock()
+		e.cachedIndex = built
+		e.indexMu.Unlock()
+		e.persistIndex(built)
+		return built, nil
 	}
 
-	e.indexMu.RLock()
-	idx = e.cachedIndex
-	e.indexMu.RUnlock()
+	pruneScope := e.buildPruneScope(targetRoot, opts)
+	changed, err := idx.Refresh(collected, pruneScope)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		e.persistIndex(idx)
+	}
 	return idx, nil
 }
 
@@ -183,14 +239,18 @@ func (e *Engine) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 }
 
 func (e *Engine) searchText(ctx context.Context, targetRoot string, opts SearchOptions, queryRegex *regexp.Regexp, start time.Time) (*SearchResult, error) {
-	files, err := CollectFiles(targetRoot, opts)
+	collected, err := collectFilesWithMeta(targetRoot, opts)
 	if err != nil {
 		return nil, err
 	}
+	files := make([]string, len(collected))
+	for i, cf := range collected {
+		files[i] = cf.path
+	}
 
 	// If trigram index is enabled or query is candidate-filterable (len >= 3 and not regex), narrow candidate files
-	if len(files) > 50 && (opts.UseIndex || len(opts.Query) >= 3) && !opts.Regex && len(opts.Query) >= 3 {
-		idx, _ := e.LoadOrBuildIndex(opts)
+	if len(files) > trigramIndexMinFiles && (opts.UseIndex || len(opts.Query) >= trigramMinQueryLen) && !opts.Regex && len(opts.Query) >= trigramMinQueryLen {
+		idx, _ := e.loadOrBuildIndexWithCollected(opts, targetRoot, collected)
 		if idx != nil {
 			candidates := idx.FilterCandidates(opts.Query)
 			candidateMap := make(map[string]bool, len(candidates))
