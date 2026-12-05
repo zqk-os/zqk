@@ -28,29 +28,35 @@ const (
 	docsParityCheckReleaseNotesNoInternalIDs = "release_notes_no_internal_ids"
 	docsParityCheckDocsPortalScriptPresent   = "docs_portal_script_present"
 	docsParityCheckWebsiteVersionParity      = "website_version_parity"
+	docsParityCheckHomebrewFormulaParity     = "homebrew_formula_parity"
 
-	docsParityTotalChecks = 4
+	docsParityTotalChecks          = 5
+	docsParityHomebrewMinChecksums = 4
 
-	docsParityVerdictPass    = "PASS"
-	docsParityVerdictFail    = "FAIL"
-	docsParityStatusUnknown  = "UNKNOWN"
-	docsParityReleaseDirRel  = "docs/releases"
-	docsParityPortalScript   = "scripts/open-core/docs-portal/deploy-docs-portal.sh"
-	docsParityDefaultWebFile = "src/App.tsx"
+	docsParityVerdictPass          = "PASS"
+	docsParityVerdictFail          = "FAIL"
+	docsParityStatusUnknown        = "UNKNOWN"
+	docsParityReleaseDirRel        = "docs/releases"
+	docsParityPortalScript         = "scripts/open-core/docs-portal/deploy-docs-portal.sh"
+	docsParityHomebrewUpdateScript = "scripts/open-core/update-homebrew-formula.sh"
+	docsParityDefaultWebFile       = "src/App.tsx"
 )
 
 var (
-	docsParityVersionPattern    = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
-	docsParitySemVerTokenRegex  = regexp.MustCompile(`\bv\d+\.\d+\.\d+\b`)
-	docsParityInternalIDPattern = regexp.MustCompile(`\b(?:PRI|BLI|REQ|CRIT|TDE|ATK)-\d+-[0-9a-f]+\b`)
+	docsParityVersionPattern       = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	docsParitySemVerTokenRegex     = regexp.MustCompile(`\bv\d+\.\d+\.\d+\b`)
+	docsParityInternalIDPattern    = regexp.MustCompile(`\b(?:PRI|BLI|REQ|CRIT|TDE|ATK)-\d+-[0-9a-f]+\b`)
+	docsParityHomebrewVersionRegex = regexp.MustCompile(`(?m)^\s*version\s+"([^"]+)"`)
+	docsParityHomebrewSHA256Regex  = regexp.MustCompile(`(?m)^\s*sha256\s+"([0-9a-fA-F]{64})"`)
 )
 
-// DocsParityOptions configures release documentation, docs-portal, and website parity verification.
+// DocsParityOptions configures release documentation, docs-portal, website, and Homebrew parity verification.
 type DocsParityOptions struct {
-	RepoRoot           string
-	Version            string
-	WebsiteRoot        string
-	WebsiteVersionFile string
+	RepoRoot            string
+	Version             string
+	WebsiteRoot         string
+	WebsiteVersionFile  string
+	HomebrewFormulaPath string
 }
 
 // DocsParityCheck records the outcome of a single documentation parity verification gate.
@@ -106,6 +112,9 @@ func VerifyReleaseDocsParity(opts DocsParityOptions) (*DocsParityReport, error) 
 
 	// 4. Optional website version parity.
 	report.Checks = append(report.Checks, checkWebsiteVersionParity(opts.WebsiteRoot, opts.WebsiteVersionFile, version))
+
+	// 5. Optional Homebrew Tap formula version and checksum parity.
+	report.Checks = append(report.Checks, checkHomebrewFormulaParity(opts.HomebrewFormulaPath, version))
 
 	finalizeDocsParityReport(report)
 	return report, nil
@@ -299,6 +308,68 @@ func checkWebsiteVersionParity(websiteRoot, websiteVersionFile, version string) 
 		Status:      DocsParityStatusFail,
 		Detail:      detail,
 		Remediation: fmt.Sprintf("Update %s in website root to reference %s before cutting the release tag.", relFile, version),
+	}
+}
+
+func checkHomebrewFormulaParity(formulaPath, version string) DocsParityCheck {
+	trimmedPath := strings.TrimSpace(formulaPath)
+	if trimmedPath == "" {
+		return DocsParityCheck{
+			Name:   docsParityCheckHomebrewFormulaParity,
+			Status: DocsParityStatusSkip,
+			Detail: "homebrew formula parity skipped (no HomebrewFormulaPath configured)",
+		}
+	}
+
+	remediation := fmt.Sprintf("Run %s %s <checksums_file>", docsParityHomebrewUpdateScript, version)
+
+	data, err := fileutil.ReadFile(trimmedPath)
+	if err != nil {
+		return DocsParityCheck{
+			Name:        docsParityCheckHomebrewFormulaParity,
+			Status:      DocsParityStatusFail,
+			Detail:      fmt.Sprintf("homebrew formula missing or unreadable at %s: %v", trimmedPath, err),
+			Remediation: remediation,
+		}
+	}
+
+	content := string(data)
+	expected := strings.TrimPrefix(version, "v")
+
+	verMatch := docsParityHomebrewVersionRegex.FindStringSubmatch(content)
+	if len(verMatch) < 2 {
+		return DocsParityCheck{
+			Name:        docsParityCheckHomebrewFormulaParity,
+			Status:      DocsParityStatusFail,
+			Detail:      fmt.Sprintf("homebrew formula %s is missing a version declaration (expected %q)", trimmedPath, expected),
+			Remediation: remediation,
+		}
+	}
+
+	foundVersion := verMatch[1]
+	if foundVersion != expected {
+		return DocsParityCheck{
+			Name:        docsParityCheckHomebrewFormulaParity,
+			Status:      DocsParityStatusFail,
+			Detail:      fmt.Sprintf("homebrew formula %s declares version %q, expected %q", trimmedPath, foundVersion, expected),
+			Remediation: remediation,
+		}
+	}
+
+	shaMatches := docsParityHomebrewSHA256Regex.FindAllStringSubmatch(content, -1)
+	if len(shaMatches) < docsParityHomebrewMinChecksums {
+		return DocsParityCheck{
+			Name:        docsParityCheckHomebrewFormulaParity,
+			Status:      DocsParityStatusFail,
+			Detail:      fmt.Sprintf("homebrew formula %s has %d valid 64-hex sha256 checksum(s), expected at least %d (darwin_arm64, darwin_amd64, linux_arm64, linux_amd64)", trimmedPath, len(shaMatches), docsParityHomebrewMinChecksums),
+			Remediation: remediation,
+		}
+	}
+
+	return DocsParityCheck{
+		Name:   docsParityCheckHomebrewFormulaParity,
+		Status: DocsParityStatusPass,
+		Detail: fmt.Sprintf("homebrew formula %s matches version %s with %d valid sha256 checksums", trimmedPath, expected, len(shaMatches)),
 	}
 }
 
