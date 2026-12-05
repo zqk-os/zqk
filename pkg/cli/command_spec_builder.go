@@ -16,6 +16,8 @@ const (
 	specFlagTypeString      = "string"
 	specFlagTypeBool        = "bool"
 	specFlagTypeInt         = "int"
+	specFlagTypeFloat       = "float"
+	specFlagTypeFloat64     = "float64"
 	specFlagTypeStringArray = "string_array"
 )
 
@@ -23,6 +25,8 @@ var specFlagTypeToRuntimeType = map[string]FlagType{
 	specFlagTypeString:      FlagTypeString,
 	specFlagTypeBool:        FlagTypeBool,
 	specFlagTypeInt:         FlagTypeInt,
+	specFlagTypeFloat:       FlagTypeFloat,
+	specFlagTypeFloat64:     FlagTypeFloat,
 	specFlagTypeStringArray: FlagTypeStringArray,
 }
 

@@ -26,13 +26,13 @@ func execUsageCmd(t *testing.T, root string, args ...string) (string, error) {
 	cli.SetContext(cmd, cli.ContextForProjectRoot(root))
 	cmd.SetArgs(args)
 
-	var buf bytes.Buffer
-	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf))
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
+	var outBuf, errBuf bytes.Buffer
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &outBuf))
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
 
 	err := cmd.Execute()
-	return buf.String(), err
+	return outBuf.String(), err
 }
 
 func TestAgentUsageCmd_RegisteredOnAgentRoot(t *testing.T) {
@@ -187,4 +187,120 @@ func TestAgentUsageCmd_MalformedLinesAndInvalidFlags(t *testing.T) {
 
 	_, err = execUsageCmd(t, root, "--limit", "-1")
 	require.Error(t, err)
+
+	_, err = execUsageCmd(t, root, "--max-cost-usd", "-0.5")
+	require.Error(t, err)
+
+	_, err = execUsageCmd(t, root, "--budget-warn", "-1")
+	require.Error(t, err)
+}
+
+func TestAgentUsageCmd_BudgetAlerts(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	now := time.Now().UTC()
+
+	// Stale record outside 24h window ($5.00).
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-48 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-old",
+		TaskID:           "ATK-OLD",
+		Provider:         "openai",
+		Model:            "gpt-4o",
+		PromptTokens:     1000,
+		CompletionTokens: 500,
+		TotalTokens:      1500,
+		CostUSD:          5.00,
+		Status:           "success",
+	}))
+	// Recent records inside 24h window ($1.25 total).
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-2 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-recent-1",
+		TaskID:           "ATK-NEW-1",
+		Provider:         "anthropic",
+		Model:            "claude-3-7-sonnet",
+		PromptTokens:     500,
+		CompletionTokens: 250,
+		TotalTokens:      750,
+		CostUSD:          0.75,
+		Status:           "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-30 * time.Minute).Format(time.RFC3339),
+		ExecutionID:      "exec-recent-2",
+		TaskID:           "ATK-NEW-2",
+		Provider:         "openai",
+		Model:            "gpt-4o",
+		PromptTokens:     300,
+		CompletionTokens: 200,
+		TotalTokens:      500,
+		CostUSD:          0.50,
+		Status:           "success",
+	}))
+
+	// 1. Disabled thresholds omit budget field and budget status line.
+	noBudgetJSON, err := execUsageCmd(t, root, "--since", "24h", "-f", "json")
+	require.NoError(t, err)
+	assert.NotContains(t, noBudgetJSON, `"budget"`)
+
+	noBudgetTable, err := execUsageCmd(t, root, "--since", "24h")
+	require.NoError(t, err)
+	assert.NotContains(t, noBudgetTable, "Budget Status:")
+
+	// 2. Combined --since 24h + --max-cost-usd 2.00 is OK (ignores $5.00 stale record).
+	okTable, err := execUsageCmd(t, root, "--since", "24h", "--max-cost-usd", "2.00", "--budget-warn", "1.50")
+	require.NoError(t, err)
+	assert.Contains(t, okTable, "Budget Status:  OK")
+
+	okJSON, err := execUsageCmd(t, root, "--since", "24h", "--max-cost-usd", "2.00", "--budget-warn", "1.50", "-f", "json")
+	require.NoError(t, err)
+	var okSummary swarm.UsageSummary
+	require.NoError(t, json.Unmarshal([]byte(okJSON), &okSummary))
+	require.NotNil(t, okSummary.Budget)
+	assert.Equal(t, swarm.BudgetStatusOK, okSummary.Budget.Status)
+	assert.False(t, okSummary.Budget.Exceeded)
+	assert.False(t, okSummary.Budget.Warning)
+	assert.InDelta(t, 62.5, okSummary.Budget.PercentOfMax, 1e-9)
+
+	// 3. Warn-only threshold met returns exit 0 with structured warning in JSON, YAML, and table.
+	warnTable, err := execUsageCmd(t, root, "--since", "24h", "--budget-warn", "1.00")
+	require.NoError(t, err)
+	assert.Contains(t, warnTable, "Budget Status:  WARN")
+
+	warnYAML, err := execUsageCmd(t, root, "--since", "24h", "--budget-warn", "1.25", "-f", "yaml")
+	require.NoError(t, err)
+	var warnSummary swarm.UsageSummary
+	require.NoError(t, yaml.Unmarshal([]byte(warnYAML), &warnSummary))
+	require.NotNil(t, warnSummary.Budget)
+	assert.Equal(t, swarm.BudgetStatusWarn, warnSummary.Budget.Status)
+	assert.True(t, warnSummary.Budget.Warning)
+	assert.False(t, warnSummary.Budget.Exceeded)
+
+	// 4. Exceeded --max-cost-usd renders JSON/YAML/table output FIRST AND returns a non-zero error.
+	exceededJSON, err := execUsageCmd(t, root, "--since", "24h", "--max-cost-usd", "1.00", "--budget-warn", "0.50", "-f", "json")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "budget exceeded")
+	var exceededSummary swarm.UsageSummary
+	require.NoError(t, json.Unmarshal([]byte(exceededJSON), &exceededSummary))
+	require.NotNil(t, exceededSummary.Budget)
+	assert.Equal(t, swarm.BudgetStatusExceeded, exceededSummary.Budget.Status)
+	assert.True(t, exceededSummary.Budget.Exceeded)
+	assert.True(t, exceededSummary.Budget.Warning)
+	assert.InDelta(t, 125.0, exceededSummary.Budget.PercentOfMax, 1e-9)
+
+	exceededTable, err := execUsageCmd(t, root, "--since", "24h", "--max-cost-usd", "1.00")
+	require.Error(t, err)
+	assert.Contains(t, exceededTable, "LLM Usage Analytics")
+	assert.Contains(t, exceededTable, "Budget Status:  EXCEEDED")
+
+	// 5. Without --since, full window ($6.25) exceeds --max-cost-usd 2.00.
+	fullExceededYAML, err := execUsageCmd(t, root, "--max-cost-usd", "2.00", "-f", "yaml")
+	require.Error(t, err)
+	var fullSummary swarm.UsageSummary
+	require.NoError(t, yaml.Unmarshal([]byte(fullExceededYAML), &fullSummary))
+	require.NotNil(t, fullSummary.Budget)
+	assert.True(t, fullSummary.Budget.Exceeded)
+	assert.InDelta(t, 6.25, fullSummary.Budget.ActualCostUSD, 1e-9)
 }
