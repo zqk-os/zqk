@@ -18,6 +18,10 @@ flags:
       type: bool
       default: "false"
       description: Skip git clean worktree check (useful for offline or fixture verification)
+    - name: allow-untracked-runtime
+      type: bool
+      default: "false"
+      description: Ignore untracked local ZQK runtime and IDE onboarding files during clean worktree verification (still fails on tracked changes or untracked source/docs files)
     - name: check-docs-parity
       type: bool
       default: "false"
@@ -42,6 +46,8 @@ help:
           command: "%s ci release-preflight --version v0.11.6 -f json"
         - comment: Run offline release pre-flight checks skipping git status
           command: "%s ci release-preflight --version v0.11.6 --skip-git"
+        - comment: Run release pre-flight in a live workspace ignoring untracked local runtime files
+          command: "%s ci release-preflight --version v0.11.6 --allow-untracked-runtime"
         - comment: Verify release docs, docs-portal, website, and Homebrew formula parity
           command: "%s ci release-preflight --version v0.11.6 --check-docs-parity --docs-portal-root ../zqk-docs --website-root ../zqk-web --homebrew-formula ../homebrew-tap/Formula/zqk.rb"
 run_e: runReleasePreflight

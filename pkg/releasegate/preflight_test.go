@@ -5,6 +5,7 @@
 package releasegate
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/skill"
@@ -421,4 +423,219 @@ func TestRunPreflight_ConcurrentRaceSafety(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func runTestGitCmd(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd, cancel := execwrap.CommandWithTimeout(context.Background(), gitStatusTimeout, "git", append([]string{"-C", dir}, args...)...)
+	defer cancel()
+	stdout, stderr, err := execwrap.RunWithBuffers(cmd)
+	if err != nil {
+		t.Fatalf("git %s failed: %v (stdout=%q stderr=%q)", strings.Join(args, " "), err, stdout, stderr)
+	}
+}
+
+func writeTestRepoFile(t *testing.T, root, relPath, content string) string {
+	t.Helper()
+	absPath := filepath.Join(root, filepath.FromSlash(relPath))
+	if err := fileutil.MkdirAll(filepath.Dir(absPath), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir %s: %v", relPath, err)
+	}
+	if err := fileutil.WriteFile(absPath, []byte(content), paths.FilePerm644); err != nil {
+		t.Fatalf("write %s: %v", relPath, err)
+	}
+	return absPath
+}
+
+func TestEvaluatePorcelainStatus_AllowUntrackedRuntime(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name                  string
+		stdout                string
+		allowUntrackedRuntime bool
+		wantClean             bool
+		wantDetailContains    []string
+	}{
+		{
+			name:                  "empty output is clean when strict",
+			stdout:                "",
+			allowUntrackedRuntime: false,
+			wantClean:             true,
+			wantDetailContains:    []string{"git worktree is clean"},
+		},
+		{
+			name:                  "empty output is clean when allow untracked runtime",
+			stdout:                "\n",
+			allowUntrackedRuntime: true,
+			wantClean:             true,
+			wantDetailContains:    []string{"git worktree is clean"},
+		},
+		{
+			name:                  "default strict fails on untracked runtime files",
+			stdout:                "?? .zqk/state.json\n?? .mcp.json\n",
+			allowUntrackedRuntime: false,
+			wantClean:             false,
+			wantDetailContains:    []string{"worktree dirty", "2 modified/untracked"},
+		},
+		{
+			name: "allow untracked runtime passes for known runtime and IDE prefixes",
+			stdout: strings.Join([]string{
+				"?? .zqk/runtime.db",
+				"?? .mcp.json",
+				"?? .aider.conf.yml",
+				"?? .continue/config.json",
+				"?? .roo/rules.md",
+				"?? .zed/settings.json",
+				"?? .cursor/rules/local.mdc",
+				"?? .claude/settings.json",
+				"?? .agents/local.md",
+				"?? .agent/local.md",
+			}, "\n") + "\n",
+			allowUntrackedRuntime: true,
+			wantClean:             true,
+			wantDetailContains:    []string{"git worktree is clean", "ignored 10 untracked runtime path(s)"},
+		},
+		{
+			name:                  "negative boundary fails on unstaged modified tracked file with leading space",
+			stdout:                " M pkg/releasegate/preflight.go\n?? .zqk/state.json\n",
+			allowUntrackedRuntime: true,
+			wantClean:             false,
+			wantDetailContains:    []string{"1 blocking", "ignored 1 untracked runtime"},
+		},
+		{
+			name:                  "negative boundary fails on staged tracked file",
+			stdout:                "M  pkg/releasegate/preflight.go\n",
+			allowUntrackedRuntime: true,
+			wantClean:             false,
+			wantDetailContains:    []string{"worktree dirty", "1 modified/untracked"},
+		},
+		{
+			name:                  "negative boundary fails on modified tracked runtime file",
+			stdout:                " M .agents/AGENTS.md\nA  .zqk/cli/specs/ci/release_preflight_command.yaml\n",
+			allowUntrackedRuntime: true,
+			wantClean:             false,
+			wantDetailContains:    []string{"2 modified/untracked"},
+		},
+		{
+			name:                  "negative boundary fails on untracked non-runtime source or docs files",
+			stdout:                "?? .zqk/state.json\n?? stray.go\n?? docs/draft.md\n?? .zqk-evil.go\n?? .mcp.json.bak\n",
+			allowUntrackedRuntime: true,
+			wantClean:             false,
+			wantDetailContains:    []string{"4 blocking", "ignored 1 untracked runtime"},
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			clean, detail := evaluatePorcelainStatus(tc.stdout, tc.allowUntrackedRuntime)
+			if clean != tc.wantClean {
+				t.Fatalf("evaluatePorcelainStatus() clean=%v, want %v (detail=%q)", clean, tc.wantClean, detail)
+			}
+			for _, want := range tc.wantDetailContains {
+				if !strings.Contains(detail, want) {
+					t.Fatalf("expected detail %q to contain %q", detail, want)
+				}
+			}
+		})
+	}
+}
+
+func TestRunPreflight_AllowUntrackedRuntimeRealGitWorktree(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	runTestGitCmd(t, root, "init", "-q")
+	runTestGitCmd(t, root, "config", "user.email", "release-test@example.com")
+	runTestGitCmd(t, root, "config", "user.name", "Release Test")
+
+	notesPath := writeTestReleaseNotes(t, root, "v0.11.18", "# Release v0.11.18\n\nClean release notes.\n")
+	runTestGitCmd(t, root, "add", "-A")
+	runTestGitCmd(t, root, "commit", "-q", "-m", "initial release notes")
+
+	// Add untracked local ZQK runtime & IDE onboarding files.
+	writeTestRepoFile(t, root, ".zqk/runtime.json", "{}\n")
+	writeTestRepoFile(t, root, ".mcp.json", "{}\n")
+	writeTestRepoFile(t, root, ".zed/settings.json", "{}\n")
+	writeTestRepoFile(t, root, ".aider.conf.yml", "auto-commits: false\n")
+
+	// 1. Default (AllowUntrackedRuntime: false) fails closed.
+	strictReport, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.18",
+		RequireCleanWorktree: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected strict preflight error: %v", err)
+	}
+	if strictReport.Passed {
+		t.Fatalf("expected strict preflight to fail with untracked runtime files")
+	}
+	if chk := findPreflightCheck(t, strictReport, "clean_worktree"); chk.Status != PreflightStatusFail {
+		t.Fatalf("expected clean_worktree fail in strict mode, got %q", chk.Status)
+	}
+
+	// 2. AllowUntrackedRuntime: true passes when only runtime/IDE files are untracked.
+	liveReport, err := RunPreflight(PreflightOptions{
+		ProjectRoot:           root,
+		Version:               "v0.11.18",
+		RequireCleanWorktree:  true,
+		AllowUntrackedRuntime: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected live preflight error: %v", err)
+	}
+	if !liveReport.Passed {
+		t.Fatalf("expected live preflight to pass with only untracked runtime files, got %+v", liveReport)
+	}
+	wtChk := findPreflightCheck(t, liveReport, "clean_worktree")
+	if wtChk.Status != PreflightStatusPass {
+		t.Fatalf("expected clean_worktree pass, got %q (%s)", wtChk.Status, wtChk.Detail)
+	}
+	if !strings.Contains(wtChk.Detail, "ignored 4 untracked runtime path(s)") {
+		t.Fatalf("expected clean_worktree detail to report ignored runtime count, got %q", wtChk.Detail)
+	}
+
+	// 3. Negative boundary: untracked non-runtime source file fails closed.
+	strayPath := writeTestRepoFile(t, root, "stray.go", "package stray\n")
+	strayReport, err := RunPreflight(PreflightOptions{
+		ProjectRoot:           root,
+		Version:               "v0.11.18",
+		RequireCleanWorktree:  true,
+		AllowUntrackedRuntime: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected stray preflight error: %v", err)
+	}
+	if strayReport.Passed {
+		t.Fatalf("expected preflight to fail closed when untracked stray.go exists")
+	}
+	if chk := findPreflightCheck(t, strayReport, "clean_worktree"); chk.Status != PreflightStatusFail {
+		t.Fatalf("expected clean_worktree fail for stray.go, got %q", chk.Status)
+	}
+	if err := fileutil.Remove(strayPath); err != nil {
+		t.Fatalf("remove stray.go: %v", err)
+	}
+
+	// 4. Negative boundary: modified tracked file fails closed even with AllowUntrackedRuntime: true.
+	if err := fileutil.WriteFile(notesPath, []byte("# Release v0.11.18\n\nModified tracked notes.\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("modify tracked notes: %v", err)
+	}
+	modReport, err := RunPreflight(PreflightOptions{
+		ProjectRoot:           root,
+		Version:               "v0.11.18",
+		RequireCleanWorktree:  true,
+		AllowUntrackedRuntime: true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected modified-tracked preflight error: %v", err)
+	}
+	if modReport.Passed {
+		t.Fatalf("expected preflight to fail closed when tracked file is modified")
+	}
+	if chk := findPreflightCheck(t, modReport, "clean_worktree"); chk.Status != PreflightStatusFail {
+		t.Fatalf("expected clean_worktree fail for modified tracked file, got %q", chk.Status)
+	}
 }

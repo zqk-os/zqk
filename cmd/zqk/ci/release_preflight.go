@@ -21,13 +21,14 @@ import (
 )
 
 const (
-	flagVersion         = "version"
-	flagRepoRoot        = "repo-root"
-	flagSkipGit         = "skip-git"
-	flagCheckDocsParity = "check-docs-parity"
-	flagDocsPortalRoot  = "docs-portal-root"
-	flagWebsiteRoot     = "website-root"
-	flagHomebrewFormula = "homebrew-formula"
+	flagVersion               = "version"
+	flagRepoRoot              = "repo-root"
+	flagSkipGit               = "skip-git"
+	flagAllowUntrackedRuntime = "allow-untracked-runtime"
+	flagCheckDocsParity       = "check-docs-parity"
+	flagDocsPortalRoot        = "docs-portal-root"
+	flagWebsiteRoot           = "website-root"
+	flagHomebrewFormula       = "homebrew-formula"
 
 	docsParityCheckPrefix    = "docs_parity:"
 	checkDocsPortalHTML      = "docs_parity:docs_portal_html_parity"
@@ -70,6 +71,7 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	version, _ := cmd.Flags().GetString(flagVersion)
 	trimmedVersion := strings.TrimSpace(version)
 	skipGit, _ := cmd.Flags().GetBool(flagSkipGit)
+	allowUntrackedRuntime, _ := cmd.Flags().GetBool(flagAllowUntrackedRuntime)
 	checkDocsParity, _ := cmd.Flags().GetBool(flagCheckDocsParity)
 	docsPortalRoot, _ := cmd.Flags().GetString(flagDocsPortalRoot)
 	websiteRoot, _ := cmd.Flags().GetString(flagWebsiteRoot)
@@ -82,9 +84,10 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	}
 
 	report, runErr := releasegate.RunPreflight(releasegate.PreflightOptions{
-		ProjectRoot:          repoRoot,
-		Version:              trimmedVersion,
-		RequireCleanWorktree: !skipGit,
+		ProjectRoot:           repoRoot,
+		Version:               trimmedVersion,
+		RequireCleanWorktree:  !skipGit,
+		AllowUntrackedRuntime: allowUntrackedRuntime,
 	})
 
 	if runErr == nil && checkDocsParity && report != nil {
