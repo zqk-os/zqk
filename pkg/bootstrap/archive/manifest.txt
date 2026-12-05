@@ -84,6 +84,7 @@
 ./cli_specs/agent/swarm_init_command.yaml
 ./cli_specs/agent/sync-loop_command.yaml
 ./cli_specs/agent/synthesize-skill_command.yaml
+./cli_specs/agent/usage_command.yaml
 ./cli_specs/agent/validate_command.yaml
 ./cli_specs/agent_command.yaml
 ./cli_specs/ambient/
@@ -122,6 +123,7 @@
 ./cli_specs/ci/checkout_command.yaml
 ./cli_specs/ci/demote_command.yaml
 ./cli_specs/ci/init_command.yaml
+./cli_specs/ci/release_preflight_command.yaml
 ./cli_specs/ci/run_command.yaml
 ./cli_specs/ci/status_command.yaml
 ./cli_specs/ci_command.yaml
@@ -154,6 +156,7 @@
 ./cli_specs/daemon/start_command.yaml
 ./cli_specs/daemon/status_command.yaml
 ./cli_specs/daemon/stop_command.yaml
+./cli_specs/daemon/top_command.yaml
 ./cli_specs/daemon_command.yaml
 ./cli_specs/demo_command.yaml
 ./cli_specs/do_command.yaml
@@ -431,6 +434,7 @@
 ./cli_specs/service/uninstall_command.yaml
 ./cli_specs/service_command.yaml
 ./cli_specs/skill/
+./cli_specs/skill/eval_command.yaml
 ./cli_specs/skill/seal_command.yaml
 ./cli_specs/skill/verify_command.yaml
 ./cli_specs/skill_command.yaml
@@ -486,6 +490,7 @@
 ./cli_specs/system/dashboard_command.yaml
 ./cli_specs/system/data_cells_command.yaml
 ./cli_specs/system/disk_usage_command.yaml
+./cli_specs/system/doctor_command.yaml
 ./cli_specs/system/emergency_manager_command.yaml
 ./cli_specs/system/ensure_retention_jobs_command.yaml
 ./cli_specs/system/evolve_command.yaml
@@ -502,6 +507,7 @@
 ./cli_specs/system/git/query_command.yaml
 ./cli_specs/system/git_command.yaml
 ./cli_specs/system/health_data_command.yaml
+./cli_specs/system/health_digest_command.yaml
 ./cli_specs/system/holon_command.yaml
 ./cli_specs/system/holon_status_command.yaml
 ./cli_specs/system/improvement_report_command.yaml
@@ -559,6 +565,7 @@
 ./cli_specs/system/retention_tolerance_command.yaml
 ./cli_specs/system/seal_skill_command.yaml
 ./cli_specs/system/seed_default_agent_seating_command.yaml
+./cli_specs/system/self_test_command.yaml
 ./cli_specs/system/semantic_bridge_daemon_command.yaml
 ./cli_specs/system/shutdown_command.yaml
 ./cli_specs/system/snapshot_command.yaml
@@ -581,6 +588,7 @@
 ./cli_specs/system/test_drive_command.yaml
 ./cli_specs/system/truth_sentinel_command.yaml
 ./cli_specs/system/update_specs_command.yaml
+./cli_specs/system/upgrade_command.yaml
 ./cli_specs/system/validate/
 ./cli_specs/system/validate/agent_command.yaml
 ./cli_specs/system/validate/build_prompt_command.yaml
