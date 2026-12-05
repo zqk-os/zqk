@@ -318,3 +318,14 @@ rules:
     child_max_timeout_exempt: true
     child_max_timeout_exempt_if_explicit: true
 
+  # In-process code search (grep / zgrep): regular trigram queries finish in milliseconds,
+  # which otherwise causes the metrics baseline to clamp the command to a ~15s floor and
+  # cancel large-repo --stats, --reindex, or multi-hop --impact scans mid-flight.
+  - pattern: "zgrep"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+  - pattern: "grep"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
+

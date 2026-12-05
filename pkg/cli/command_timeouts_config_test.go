@@ -170,3 +170,22 @@ func TestCommandTimeouts_ambientDaemonMatchesEstablishedDaemonPattern(t *testing
 		t.Errorf("ambient daemon must have child_max_timeout_exempt=true")
 	}
 }
+
+func TestCommandTimeouts_grepRulesAllowLargeRepoStatsAndReindex(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	for _, pat := range []string{"zgrep", "grep"} {
+		rule := findMatchingRule("zqk "+pat+" --stats", &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q", pat)
+		}
+		to := parseRuleDuration(t, "timeout", pat, rule.Timeout)
+		if to < 2*time.Minute {
+			t.Errorf("%q has timeout %v, want >= 2m for large-repo --stats/--reindex", pat, to)
+		}
+		idle := parseRuleDuration(t, "idle_shutdown_duration", pat, rule.IdleShutdownDuration)
+		if idle < 2*time.Minute {
+			t.Errorf("%q has idle_shutdown_duration %v, want >= 2m", pat, idle)
+		}
+	}
+}
