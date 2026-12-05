@@ -1072,10 +1072,17 @@ func (c *ObjectIDCache) BuildCache(buildCtx stdcontext.Context, projectRoot stri
 	when.When(func() bool { return err != nil }).Then(func() {
 		logging.Fluent(ctx.Logger).Warn("Failed to save object ID cache").WithError(err).Log()
 	}).OrElse(func() {
-		// Ensure reverse reference index is ready (load or build from same kinds)
+		// Ensure reverse reference index is ready (load or rebuild from same kinds).
+		// When forceRebuild is true (e.g. `zqk system check --refresh-cache`), always
+		// rebuild and persist from live CAS objects so stale orphan entries are cleared.
 		processDir := datacell.ProcessPrimaryDir(projectRoot)
 		revIndex := storage.GetGlobalReverseReferenceIndex()
-		if revLoaded, _ := revIndex.LoadCache(projectRoot); !revLoaded {
+		shouldRebuildRev := forceRebuild
+		if !shouldRebuildRev {
+			revLoaded, _ := revIndex.LoadCache(projectRoot)
+			shouldRebuildRev = !revLoaded
+		}
+		if shouldRebuildRev {
 			if buildErr := revIndex.BuildFromScan(projectRoot, processDir, kinds); buildErr != nil {
 				logging.Fluent(ctx.Logger).Debug("Reverse reference index build failed (non-fatal)").WithError(buildErr).Log()
 			} else if saveErr := revIndex.SaveCache(projectRoot); saveErr != nil {
