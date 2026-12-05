@@ -6,7 +6,7 @@ Welcome. This document outlines the operational directives, seating configuratio
 
 ## 🔌 Agent Seating & Connection Matrix
 
-ZQK is built to interface seamlessly with any AI agent via the Model Context Protocol (MCP) or direct CLI execution. Choose your host below:
+ZQK is built to interface seamlessly with any AI agent via the Model Context Protocol (MCP) or direct CLI execution. See the [Per-Vendor Onboarding Asset Location Matrix](./VENDOR_LOCATION_MATRIX.md) for the complete map of `.claude/`, `.agent/`, `.cursor/`, `.ide/`, `.mcp.json`, root `AGENTS.md` / `CLAUDE.md`, and kernel-canonical `.zqk/skills/` paths. Choose your host below:
 
 ### 1. Cursor
 - **Directives:** Cursor automatically reads `.agents/AGENTS.md` and `.cursorrules` in your project root.

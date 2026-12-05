@@ -38,10 +38,11 @@ func vendorAddendum(v Vendor) string {
 - Keep orchestration coordinated via the kernel (feed/scheduler/orchestrate), ensuring proper initialization context is provided.
 `, exe)
 	case VendorClaudeCode:
+		regenCmd := paths.CLIUsage("system", "agent-onboard", "--vendors", "claude_code")
 		return fmt.Sprintf(`## Vendor: Claude Code
-- Treat `+"`CLAUDE.md`"+` as regenerable via `+"`./bin/%s system agent-onboard --vendors claude_code`"+`; keep durable project intent, requirements, criteria, and backlog items in the Knowledge Kernel.
+- Treat `+"`CLAUDE.md`"+` as regenerable via `+"`%s`"+`; keep durable project intent, requirements, criteria, and backlog items in the Knowledge Kernel.
 - Recommended Claude Code MCP permission hygiene: review `+"`.claude/settings.json`"+` permissions for shell/write MCP tools (`+"`mcp__%s__%s_execute_bash`"+`, `+"`mcp__%s__%s_write_file`"+`, `+"`mcp__%s__%s_write_code`"+`, `+"`mcp__%s__%s_server_shutdown`"+`) using `+"`permissions.ask`"+` or `+"`permissions.deny`"+` according to your trust preference.
-`, exe, exe, exe, exe, exe, exe, exe, exe, exe)
+`, regenCmd, exe, exe, exe, exe, exe, exe, exe, exe)
 	case VendorCline:
 		return `## Vendor: Cline
 - Regenerable .clinerules must not become a second source of truth outside the kernel.
