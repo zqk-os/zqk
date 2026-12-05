@@ -114,7 +114,7 @@ Starting in `v0.11.5`, `--refresh-cache` rebuilds `reverse-reference-index.json`
 `v0.11.6` introduces a unified operator diagnostics suite for rapid pre-flight checks, offline verification, and live daemon resource monitoring:
 
 ```bash
-# Run all 5 unified workspace pre-flight checks (daemons, MCP, skills, alignment, hygiene)
+# Run all 6 unified workspace pre-flight checks (daemons, MCP, skills, alignment, hygiene, disk)
 zqk system doctor
 zqk system doctor -f json
 
@@ -154,4 +154,30 @@ zqk grep --stats --stats-lang go
 
 # Verify release notes, docs portal, and website version parity before cutting a release
 zqk ci release-preflight --version v0.11.7 --check-docs-parity --website-root ../zqkos-website
+```
+
+---
+
+## 8. Targeted Diagnostics, Strict CAP Gates & 11-Language Search (`v0.11.9`)
+
+`v0.11.9` adds targeted filtering and fail-closed CI gates across operator diagnostics and expands `zqk grep` to 11 polyglot AST languages (including Shell and Ruby):
+
+```bash
+# Run only selected health checks (daemons, mcp, skills, alignment, hygiene, disk)
+zqk system doctor --check daemons,disk
+
+# Filter daemon telemetry to active enabled or stale-binary daemons
+zqk daemon status --enabled-only
+zqk daemon status --stale-only
+
+# Fail closed if the CAP scheduler is stopped, heartbeat is overdue, or loop is quarantined
+zqk agent cap status --strict
+
+# Inspect Shell and Ruby polyglot AST symbol coverage or emit compact match summaries
+zqk grep --stats --stats-lang shell,ruby
+zqk grep -l 'Engine'
+zqk grep -c 'Engine'
+
+# Reverse-sort object listings without verbose sort flags
+zqk object list priority_plan --sort-by id --sort-desc --limit 5
 ```
