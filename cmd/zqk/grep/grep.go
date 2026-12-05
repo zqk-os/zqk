@@ -475,6 +475,51 @@ func resolveROIProjectRoot(pathFlag string, args []string) string {
 	return "."
 }
 
+func formatTopInterceptedText(top []interceptor.InterceptedToolStat) string {
+	parts := make([]string, 0, len(top))
+	for _, stat := range top {
+		parts = append(parts, fmt.Sprintf("%s (%d)", stat.Tool, stat.Count))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func renderComplianceROIMarkdown(out io.Writer, projectRoot, telemetrySource string, summary interceptor.ComplianceSummary) error {
+	fmt.Fprintf(out, "## zgrep Pilot ROI Scorecard\n\n")
+	fmt.Fprintf(out, "- **Repository:** `%s`\n", projectRoot)
+	fmt.Fprintf(out, "- **Telemetry Source:** `%s`\n\n", telemetrySource)
+	fmt.Fprintf(out, "| Metric | Value |\n")
+	fmt.Fprintf(out, "|---|---:|\n")
+	fmt.Fprintf(out, "| Total Search Invocations | %d |\n", summary.TotalSearchInvocations)
+	fmt.Fprintf(out, "| zgrep Compliant Invocations | %d |\n", summary.ZgrepCompliantCount)
+	fmt.Fprintf(out, "| Raw Shell Searches Intercepted | %d |\n", summary.RawSearchNonCompliantCount)
+	fmt.Fprintf(out, "| **zgrep Compliance Ratio** | **%.1f%%** |\n", summary.ComplianceRatioPct)
+	fmt.Fprintf(out, "| **Estimated Context Tokens Saved** | **%d** |\n", summary.EstimatedTokensSaved)
+	if len(summary.TopIntercepted) > 0 {
+		fmt.Fprintf(out, "\n### Top Intercepted Legacy Tools\n\n")
+		fmt.Fprintf(out, "| Tool | Intercepted Count |\n")
+		fmt.Fprintf(out, "|---|---:|\n")
+		for _, stat := range summary.TopIntercepted {
+			fmt.Fprintf(out, "| `%s` | %d |\n", stat.Tool, stat.Count)
+		}
+	}
+	return nil
+}
+
+func renderComplianceROIText(out io.Writer, projectRoot, telemetrySource string, summary interceptor.ComplianceSummary) error {
+	fmt.Fprintf(out, "zgrep Pilot ROI Scorecard (%s)\n", projectRoot)
+	fmt.Fprintf(out, "------------------------------------------------------------\n")
+	fmt.Fprintf(out, "Total Search Invocations:      %d\n", summary.TotalSearchInvocations)
+	fmt.Fprintf(out, "zgrep Compliant Invocations:   %d\n", summary.ZgrepCompliantCount)
+	fmt.Fprintf(out, "Raw Shell Search Intercepted:  %d\n", summary.RawSearchNonCompliantCount)
+	fmt.Fprintf(out, "zgrep Compliance Ratio:        %.1f%%\n", summary.ComplianceRatioPct)
+	fmt.Fprintf(out, "Estimated Tokens Saved:        %d\n", summary.EstimatedTokensSaved)
+	if len(summary.TopIntercepted) > 0 {
+		fmt.Fprintf(out, "Top Intercepted Legacy Tools:  %s\n", formatTopInterceptedText(summary.TopIntercepted))
+	}
+	fmt.Fprintf(out, "Telemetry Log:                 %s\n", telemetrySource)
+	return nil
+}
+
 func renderComplianceROI(out io.Writer, format, projectRoot, telemetrySource string, summary interceptor.ComplianceSummary) error {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
@@ -485,26 +530,8 @@ func renderComplianceROI(out io.Writer, format, projectRoot, telemetrySource str
 		enc := yaml.NewEncoder(out)
 		return enc.Encode(summary)
 	case "markdown", "md":
-		fmt.Fprintf(out, "## zgrep Pilot ROI Scorecard\n\n")
-		fmt.Fprintf(out, "- **Repository:** `%s`\n", projectRoot)
-		fmt.Fprintf(out, "- **Telemetry Source:** `%s`\n\n", telemetrySource)
-		fmt.Fprintf(out, "| Metric | Value |\n")
-		fmt.Fprintf(out, "|---|---:|\n")
-		fmt.Fprintf(out, "| Total Search Invocations | %d |\n", summary.TotalSearchInvocations)
-		fmt.Fprintf(out, "| zgrep Compliant Invocations | %d |\n", summary.ZgrepCompliantCount)
-		fmt.Fprintf(out, "| Raw Shell Searches Intercepted | %d |\n", summary.RawSearchNonCompliantCount)
-		fmt.Fprintf(out, "| **zgrep Compliance Ratio** | **%.1f%%** |\n", summary.ComplianceRatioPct)
-		fmt.Fprintf(out, "| **Estimated Context Tokens Saved** | **%d** |\n", summary.EstimatedTokensSaved)
-		return nil
+		return renderComplianceROIMarkdown(out, projectRoot, telemetrySource, summary)
 	default:
-		fmt.Fprintf(out, "zgrep Pilot ROI Scorecard (%s)\n", projectRoot)
-		fmt.Fprintf(out, "------------------------------------------------------------\n")
-		fmt.Fprintf(out, "Total Search Invocations:      %d\n", summary.TotalSearchInvocations)
-		fmt.Fprintf(out, "zgrep Compliant Invocations:   %d\n", summary.ZgrepCompliantCount)
-		fmt.Fprintf(out, "Raw Shell Search Intercepted:  %d\n", summary.RawSearchNonCompliantCount)
-		fmt.Fprintf(out, "zgrep Compliance Ratio:        %.1f%%\n", summary.ComplianceRatioPct)
-		fmt.Fprintf(out, "Estimated Tokens Saved:        %d\n", summary.EstimatedTokensSaved)
-		fmt.Fprintf(out, "Telemetry Log:                 %s\n", telemetrySource)
-		return nil
+		return renderComplianceROIText(out, projectRoot, telemetrySource, summary)
 	}
 }
