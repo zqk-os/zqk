@@ -1980,7 +1980,9 @@ func TestCoverageElevation_CLIBridgeBinaryResolution(t *testing.T) {
 func TestCoverageElevation_GraphConnectionMockAndDisabled(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv(brand.EnvVar("PROJECT_ROOT"), t.TempDir())
-	t.Setenv(brand.EnvVar("GRAPH_BACKEND_ENABLED"), "")
+	t.Setenv(brand.EnvVar(graphEnvSuffixEnabled), "")
+	t.Setenv(brand.DefaultEnvPrefix+"_"+graphEnvSuffixEnabled, "")
+	t.Setenv("GRAPH_ENABLED", "")
 	t.Setenv(brand.EnvVar("MOCK_GRAPH"), "")
 
 	// 1. Backend disabled
