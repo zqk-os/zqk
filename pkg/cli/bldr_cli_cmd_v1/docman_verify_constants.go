@@ -8,10 +8,11 @@ const (
 	CmdDocmanVerify     = "verify"
 
 	// Flag name constants
-	FlagDocmanVerifyIds         = "ids"
-	FlagDocmanVerifyIDs         = FlagDocmanVerifyIds
-	FlagDocmanVerifySubtrees    = "subtrees"
-	FlagDocmanVerifyShippedOnly = "shipped-only"
-	FlagDocmanVerifyAutoSeal    = "auto-seal"
-	FlagDocmanVerifyStrict      = "strict"
+	FlagDocmanVerifyIds             = "ids"
+	FlagDocmanVerifyIDs             = FlagDocmanVerifyIds
+	FlagDocmanVerifySubtrees        = "subtrees"
+	FlagDocmanVerifyShippedOnly     = "shipped-only"
+	FlagDocmanVerifyAutoSeal        = "auto-seal"
+	FlagDocmanVerifyStrict          = "strict"
+	FlagDocmanVerifyIncludeArchived = "include-archived"
 )

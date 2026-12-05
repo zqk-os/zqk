@@ -3,9 +3,13 @@ package docman
 import (
 	"bytes"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -84,5 +88,109 @@ func TestDocmanVerify_CLI(t *testing.T) {
 	finalCmd.SetArgs([]string{"--shipped-only", "--strict=true"})
 	if err := finalCmd.Execute(); err != nil {
 		t.Fatalf("final verify failed after auto-seal: %v, output: %s", err, finalBuf.String())
+	}
+}
+
+func TestDocmanVerify_ArchivedFilter_CLI(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: false, SkipFileStorage: false})
+	tmpDir := proj.Root
+
+	activeRel := "docs/architecture/active_verify_doc.md"
+	archivedRel := "docs/architecture/archived_verify_doc.md"
+	fullActive := filepath.Join(tmpDir, activeRel)
+	fullArchived := filepath.Join(tmpDir, archivedRel)
+
+	if err := fileutil.MkdirAll(filepath.Dir(fullActive), paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullActive, []byte("# Active Verify Doc\nActive content."), paths.FilePerm644); err != nil {
+		t.Fatalf("write active doc failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullArchived, []byte("# Archived Verify Doc\nArchived content."), paths.FilePerm644); err != nil {
+		t.Fatalf("write archived doc failed: %v", err)
+	}
+
+	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
+
+	originalDir, err := fileutil.Getwd()
+	if err != nil {
+		t.Fatalf("getwd failed: %v", err)
+	}
+	defer fileutil.Chdir(originalDir)
+	if err := fileutil.Chdir(tmpDir); err != nil {
+		t.Fatalf("chdir failed: %v", err)
+	}
+
+	// Register both docs via CLI
+	regCmd := NewRegisterCmd()
+	regCmd.SetArgs([]string{"--shipped-only"})
+	if err := regCmd.Execute(); err != nil {
+		t.Fatalf("register failed: %v", err)
+	}
+
+	// Transition archived_verify_doc.md doc_entry to archived status
+	ctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storageCtx := pkgctx.NewStorageContext()
+	factory, err := storage.NewStorageFactory(ctx, tmpDir)
+	if err != nil {
+		t.Fatalf("NewStorageFactory failed: %v", err)
+	}
+	sp := factory.GetStorageForKind(objects.KindDocEntry)
+	listRes, err := sp.List(ctx, secCtx, storageCtx, storage.ListFilter{Kind: objects.KindDocEntry})
+	if err != nil {
+		t.Fatalf("List doc_entry failed: %v", err)
+	}
+	var archivedID string
+	for _, obj := range listRes.Objects {
+		rawPath, _ := obj[objects.FieldKeyPath].(string)
+		if strings.HasSuffix(paths.NormalizeDocEntryPathForKey(rawPath), archivedRel) {
+			archivedID, _ = obj[objects.FieldKeyID].(string)
+			break
+		}
+	}
+	if archivedID == "" {
+		t.Fatalf("could not find registered doc_entry for %s", archivedRel)
+	}
+	if err := sp.Update(ctx, secCtx, archivedID, map[string]any{
+		objects.FieldKeyStatus: objects.ObjectStatusArchived,
+	}); err != nil {
+		t.Fatalf("failed to archive doc_entry %s: %v", archivedID, err)
+	}
+
+	// Remove the archived doc's target file from disk
+	if err := fileutil.Remove(fullArchived); err != nil {
+		t.Fatalf("failed to remove archived doc file: %v", err)
+	}
+
+	// 1. Default verify (--strict=true, no --include-archived) -> skips archived doc and passes
+	defaultOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=true"})
+	if err != nil {
+		t.Fatalf("expected default verify to skip archived missing doc and pass, got error: %v, output: %s", err, defaultOut)
+	}
+	if !strings.Contains(defaultOut, "Missing target: 0") || !strings.Contains(defaultOut, "Skipped (archived): 1") {
+		t.Errorf("unexpected default verify output: %s", defaultOut)
+	}
+
+	// 2. Opt-in verify (--include-archived --strict=true) -> checks archived doc and fails with Missing target: 1
+	inclOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=true", "--include-archived"})
+	if err == nil {
+		t.Fatalf("expected verify --include-archived to fail on missing archived target, but succeeded! output: %s", inclOut)
+	}
+	if !strings.Contains(inclOut, "Missing target: 1") {
+		t.Errorf("expected Missing target: 1 in --include-archived output, got: %s", inclOut)
+	}
+
+	// 3. Remove active doc's target file -> default verify STILL fails closed
+	if err := fileutil.Remove(fullActive); err != nil {
+		t.Fatalf("failed to remove active doc file: %v", err)
+	}
+	activeMissingOut, err := executeElevationCommandWithOutput(NewVerifyCmd(), []string{"--shipped-only", "--strict=true"})
+	if err == nil {
+		t.Fatalf("expected default verify to fail on missing active doc, but succeeded! output: %s", activeMissingOut)
+	}
+	if !strings.Contains(activeMissingOut, "Missing target: 1") {
+		t.Errorf("expected Missing target: 1 for missing active doc, got: %s", activeMissingOut)
 	}
 }

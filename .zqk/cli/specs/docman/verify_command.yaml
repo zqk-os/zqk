@@ -24,6 +24,10 @@ flags:
     type: "bool"
     default: true
     description: "Fail closed (exit with non-zero code) if any verification violations occur"
+  - name: "include-archived"
+    type: "bool"
+    default: false
+    description: "Include archived doc_entry objects in verification (skipped by default)"
 
 help:
   examples:
@@ -33,6 +37,8 @@ help:
       command: "%s docman verify --ids DOC-001,DOC-002"
     - comment: "Verify and auto-seal drifted or unsealed documents"
       command: "%s docman verify --shipped-only --auto-seal"
+    - comment: "Verify all documentation including archived entries (historical audit)"
+      command: "%s docman verify --include-archived"
 
 run_e: "runVerify"
 common_flags: true
