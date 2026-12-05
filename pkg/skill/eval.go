@@ -130,9 +130,9 @@ func BuiltinRuleFixtures() []RuleFixture {
 			Aliases: []string{"ASK-COMMUNITY-ZQK-EXPERT", "zqk_expert"},
 			MustContain: []string{
 				paths.ProcessDir,
-				"zqk grep",
-				"zqk workflow whats-next",
-				"zqk do",
+				paths.CLIUsage("grep"),
+				paths.CLIUsage("workflow whats-next"),
+				paths.CLIUsage("do"),
 				"seal",
 			},
 		},
@@ -141,8 +141,8 @@ func BuiltinRuleFixtures() []RuleFixture {
 			Aliases: []string{"ASK-COMMUNITY-OBJECT-STEWARD", "object_steward"},
 			MustContain: []string{
 				paths.ProcessDir,
-				"zqk new",
-				"zqk object",
+				paths.CLIUsage("new"),
+				paths.CLIUsage("object"),
 			},
 		},
 		{
@@ -249,14 +249,16 @@ func EvaluateSkillMarkdown(expectedSlug, source, path, content string, extraFixt
 	}
 
 	// 3. Deterministic rule-trigger and body hygiene checks.
-	ruleIssues := validateSkillRules(expectedSlug, body, extraFixtures)
+	finalizeRuleEval(&res, validateSkillRules(expectedSlug, body, extraFixtures))
+	return res
+}
+
+func finalizeRuleEval(res *EvalSkillResult, ruleIssues []EvalIssue) {
 	if len(ruleIssues) > 0 {
 		res.RulesOK = false
 		res.Issues = append(res.Issues, ruleIssues...)
 	}
-
 	res.Passed = res.SealOK && res.SchemaOK && res.RulesOK
-	return res
 }
 
 // EvaluateEmbeddedAgentSkillYAML validates an embedded scripts/default_agent_skills/*.yaml
@@ -369,12 +371,7 @@ func EvaluateEmbeddedAgentSkillYAML(filename string, raw []byte, extraFixtures [
 	if len(ruleIssues) == 0 && slug != res.Skill {
 		ruleIssues = validateSkillRules(slug, doc.Instructions, extraFixtures)
 	}
-	if len(ruleIssues) > 0 {
-		res.RulesOK = false
-		res.Issues = append(res.Issues, ruleIssues...)
-	}
-
-	res.Passed = res.SealOK && res.SchemaOK && res.RulesOK
+	finalizeRuleEval(&res, ruleIssues)
 	return res
 }
 
