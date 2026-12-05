@@ -139,7 +139,7 @@ func autoInstallScoped(projectRoot string, includeGlobal bool, logger logging.Lo
 		if err != nil {
 			return fmt.Errorf("failed to get user home directory: %w", err)
 		}
-		if zqkenv.IsInTest() || zqkenv.TestRoot().Get() != "" {
+		if isMCPTestProcess() {
 			homeDir = ""
 		}
 	}
@@ -178,6 +178,14 @@ func findMCPConfigs(homeDir, projectRoot string) map[string]string {
 
 // InstallToIDE registers the ZQK MCP server in the specific IDE configuration file.
 func InstallToIDE(ideName, configPath, execPath, projectRoot string, logger logging.Logger) error {
+	if projectRoot == "" {
+		projectRoot = paths.ResolveProjectRoot(".")
+	}
+
+	if err := GuardHostGlobalConfigWrite(projectRoot, configPath); err != nil {
+		return err
+	}
+
 	dir := filepath.Dir(configPath)
 	if isIDEStdioAdapterConfig(ideName, configPath) || isWorkspaceConfig(ideName, projectRoot, configPath) {
 		if err := fileutil.EnsureDir(dir); err != nil {
@@ -185,10 +193,6 @@ func InstallToIDE(ideName, configPath, execPath, projectRoot string, logger logg
 		}
 	} else if !fileutil.Exists(dir) {
 		return fmt.Errorf("config directory does not exist: %s", dir)
-	}
-
-	if projectRoot == "" {
-		projectRoot = paths.ResolveProjectRoot(".")
 	}
 
 	rawConfig, config, err := readExistingMCPConfig(ideName, configPath)

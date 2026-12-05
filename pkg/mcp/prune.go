@@ -89,7 +89,7 @@ func PruneStaleEntries(opts PruneOptions) (*PruneReport, error) {
 		}
 
 		report.ScannedFiles++
-		fileRes, pruned, err := pruneConfigFile(label, cfgPath, opts.DryRun)
+		fileRes, pruned, err := pruneConfigFile(label, cfgPath, opts.ProjectRoot, opts.DryRun)
 		if err != nil {
 			return nil, err
 		}
@@ -128,7 +128,7 @@ func collectPruneTargets(opts PruneOptions, homeDir string) map[string]string {
 	return targets
 }
 
-func pruneConfigFile(label, cfgPath string, dryRun bool) (*PruneFileResult, []PrunedEntry, error) {
+func pruneConfigFile(label, cfgPath, projectRoot string, dryRun bool) (*PruneFileResult, []PrunedEntry, error) {
 	data, err := fileutil.ReadFile(cfgPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", cfgPath, err)
@@ -205,6 +205,9 @@ func pruneConfigFile(label, cfgPath string, dryRun bool) (*PruneFileResult, []Pr
 	}
 
 	if len(pruned) > 0 && !dryRun {
+		if err := GuardHostGlobalConfigWrite(projectRoot, cfgPath); err != nil {
+			return nil, nil, err
+		}
 		updatedServers, err := json.Marshal(rawServers)
 		if err != nil {
 			return nil, nil, fmt.Errorf("marshal mcpServers for %s: %w", cfgPath, err)
