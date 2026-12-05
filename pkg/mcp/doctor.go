@@ -364,7 +364,7 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 		addCheck("config_type", doctorStatusPass, "type=stdio")
 	}
 
-	portable := isPortableProjectMCPJSON(configPath) && isPortableMCPServeEntry(entry)
+	portable := IsPortableProjectMCPJSON(configPath) && IsPortableMCPServeCommand(entry.Command, entry.Args)
 
 	// Validate command exists/resolves
 	cmdStr := strings.TrimSpace(entry.Command)
@@ -408,40 +408,14 @@ func validateDoctorConfigShape(projectRoot, host, configPath string) (string, *m
 	}
 
 	// Validate env.ZQK_PROJECT_ROOT matches projectRoot (or is omitted in portable .mcp.json)
-	envPin := ""
-	projectRootKey := zqkenv.ProjectRoot().Name()
-	for k, v := range entry.Env {
-		if strings.EqualFold(k, projectRootKey) || strings.EqualFold(k, "ZQK_PROJECT_ROOT") {
-			envPin = strings.TrimSpace(v)
-			break
-		}
-	}
-	if envPin == "" {
-		if portable {
-			addCheck("config_project_root_env", doctorStatusPass, "portable (dynamic CWD / CLAUDE_PROJECT_DIR)")
-		} else {
-			addCheck("config_project_root_env", doctorStatusFail, fmt.Sprintf("missing env.%s", projectRootKey))
-		}
-	} else if !sameProjectRootPath(envPin, projectRoot) {
-		addCheck("config_project_root_env", doctorStatusFail, fmt.Sprintf("env.%s=%s does not match project root %s", projectRootKey, envPin, projectRoot))
+	scopeRes := VerifyServerProjectRootScope(configPath, projectRoot, entry.Command, entry.Args, entry.Env, entry.Cwd, false)
+	if scopeRes.OK {
+		addCheck("config_project_root_env", doctorStatusPass, scopeRes.Detail)
 	} else {
-		addCheck("config_project_root_env", doctorStatusPass, envPin)
+		addCheck("config_project_root_env", doctorStatusFail, scopeRes.Detail)
 	}
 
 	return serverKey, &entry, checks, ok
-}
-
-func isPortableMCPServeEntry(entry mcpServerConfig) bool {
-	cmd := strings.TrimSpace(entry.Command)
-	if cmd != "sh" && cmd != "/bin/sh" {
-		return false
-	}
-	if len(entry.Args) != 2 || entry.Args[0] != "-c" {
-		return false
-	}
-	script := entry.Args[1]
-	return strings.Contains(script, "mcp serve") &&
-		strings.Contains(script, "rev-parse --git-common-dir")
 }
 
 func resolvePortableMCPBinary(projectRoot, exeName string) (string, bool) {
@@ -542,7 +516,7 @@ func runPipelinedStdioProbe(ctx context.Context, probeIdx int, projectRoot, clie
 	}
 	baseEnv := os.Environ()
 	var env []string
-	portableProbe := isPortableMCPServeEntry(cfg)
+	portableProbe := IsPortableMCPServeCommand(cfg.Command, cfg.Args)
 	for _, kv := range baseEnv {
 		if portableProbe && strings.HasPrefix(kv, "CLAUDE_PROJECT_DIR=") {
 			continue

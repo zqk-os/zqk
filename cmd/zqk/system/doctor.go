@@ -22,7 +22,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
-	"github.com/zqk-os/zqk/pkg/safepath"
 	pkgskill "github.com/zqk-os/zqk/pkg/skill"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/swarm"
@@ -376,17 +375,8 @@ func checkDoctorMCP(ctx context.Context, projectRoot string) DoctorCheck {
 }
 
 func checkDoctorSkills(_ context.Context, projectRoot string) DoctorCheck {
-	skillsBase := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
-	entries, err := fileutil.ReadDir(skillsBase)
+	summary, err := pkgskill.VerifyWorkspaceSkillSeals(projectRoot)
 	if err != nil {
-		if fileutil.IsNotExist(err) {
-			return DoctorCheck{
-				Name:        doctorCheckSkills,
-				Status:      DoctorStatusWarn,
-				Detail:      fmt.Sprintf("skills directory %s not found", filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir)),
-				Remediation: paths.CLIUsage("skill", "verify", "--all"),
-			}
-		}
 		return DoctorCheck{
 			Name:        doctorCheckSkills,
 			Status:      DoctorStatusFail,
@@ -394,20 +384,15 @@ func checkDoctorSkills(_ context.Context, projectRoot string) DoctorCheck {
 			Remediation: paths.CLIUsage("skill", "verify", "--all"),
 		}
 	}
-
-	var skillNames []string
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		skillMD := filepath.Join(skillsBase, entry.Name(), "SKILL.md")
-		if fileutil.Exists(skillMD) {
-			skillNames = append(skillNames, entry.Name())
+	if !summary.DirFound {
+		return DoctorCheck{
+			Name:        doctorCheckSkills,
+			Status:      DoctorStatusWarn,
+			Detail:      fmt.Sprintf("skills directory %s not found", filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir)),
+			Remediation: paths.CLIUsage("skill", "verify", "--all"),
 		}
 	}
-	sort.Strings(skillNames)
-
-	if len(skillNames) == 0 {
+	if len(summary.SkillNames) == 0 {
 		return DoctorCheck{
 			Name:        doctorCheckSkills,
 			Status:      DoctorStatusWarn,
@@ -415,36 +400,18 @@ func checkDoctorSkills(_ context.Context, projectRoot string) DoctorCheck {
 			Remediation: paths.CLIUsage("skill", "verify", "--all"),
 		}
 	}
-
-	var failed []string
-	for _, name := range skillNames {
-		skillPath, pathErr := safepath.JoinUnderRoot(skillsBase, name, "SKILL.md")
-		if pathErr != nil {
-			failed = append(failed, name)
-			continue
-		}
-		raw, readErr := fileutil.ReadFile(skillPath)
-		if readErr != nil {
-			failed = append(failed, name)
-			continue
-		}
-		if res := pkgskill.VerifySeal(string(raw)); !res.Valid {
-			failed = append(failed, name)
-		}
-	}
-
-	if len(failed) > 0 {
+	if len(summary.Failed) > 0 {
 		return DoctorCheck{
 			Name:        doctorCheckSkills,
 			Status:      DoctorStatusFail,
-			Detail:      fmt.Sprintf("%d of %d skill(s) failed seal verification: %s", len(failed), len(skillNames), strings.Join(failed, ", ")),
+			Detail:      fmt.Sprintf("%d of %d skill(s) failed seal verification: %s", len(summary.Failed), len(summary.SkillNames), strings.Join(summary.FailedNames, ", ")),
 			Remediation: paths.CLIUsage("skill", "verify", "--all"),
 		}
 	}
 	return DoctorCheck{
 		Name:   doctorCheckSkills,
 		Status: DoctorStatusPass,
-		Detail: fmt.Sprintf("all %d workspace skill(s) verified", len(skillNames)),
+		Detail: fmt.Sprintf("all %d workspace skill(s) verified", len(summary.SkillNames)),
 	}
 }
 

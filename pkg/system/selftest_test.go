@@ -14,9 +14,17 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/skill"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
+)
+
+const (
+	selfTestAgentDirName = ".agent"
+	selfTestSkillDocName = "SKILL.md"
 )
 
 func buildSyntheticHealthyWorkspace(t *testing.T, withMCP bool) string {
@@ -59,7 +67,7 @@ func writeSyntheticMCPConfig(t *testing.T, root, scopedRoot string) {
 				Command: filepath.Join(root, paths.RepoBinDir, brand.ExecutableName()),
 				Args:    paths.MCPServeArgs,
 				Env: map[string]string{
-					brand.EnvPrefix() + selfTestProjectRootEnvS: scopedRoot,
+					zqkenv.ProjectRoot().Name(): scopedRoot,
 				},
 			},
 		},
@@ -387,4 +395,107 @@ func TestFormatSelfTestText_Deterministic(t *testing.T) {
 	if got1 != got2 {
 		t.Fatalf("FormatSelfTestText is non-deterministic")
 	}
+}
+
+func TestRunSelfTest_PortableMCPAndProjectDataSkillsParity_Issue1617(t *testing.T) {
+	t.Run("portable_sh_c_mcp_json_and_zqk_skills_pass", func(t *testing.T) {
+		root := t.TempDir()
+		if err := fileutil.EnsureDir(filepath.Join(root, paths.ProcessDir)); err != nil {
+			t.Fatalf("create process dir: %v", err)
+		}
+
+		// Write sealed skill under canonical .zqk/skills/<slug>/SKILL.md.
+		skillDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir, "canonical-skill")
+		if err := fileutil.EnsureDir(skillDir); err != nil {
+			t.Fatalf("create canonical skill dir: %v", err)
+		}
+		rawSkill := "---\nname: canonical-skill\ndescription: Canonical skill\n---\n# Canonical Skill\n\nBody.\n"
+		sealed, _ := skill.SealContent(rawSkill, "1.0.0", "test:1617", time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
+		if err := fileutil.WriteStandardFile(filepath.Join(skillDir, "SKILL.md"), []byte(sealed)); err != nil {
+			t.Fatalf("write canonical SKILL.md: %v", err)
+		}
+
+		// Create an empty .agent/skills dir as well to prove .zqk/skills is preferred
+		// and skill_seals does NOT falsely SKIP.
+		if err := fileutil.EnsureDir(filepath.Join(root, ".agent", paths.SkillsSubdir)); err != nil {
+			t.Fatalf("create empty .agent/skills dir: %v", err)
+		}
+
+		// Generate the exact portable .mcp.json produced by `agent-onboard --vendors claude_code`.
+		logger := logging.GetLoggerFromProfile("")
+		if err := mcp.AutoInstallProjectOnlyForVendors(root, []string{"claude_code"}, logger); err != nil {
+			t.Fatalf("AutoInstallProjectOnlyForVendors: %v", err)
+		}
+
+		report := RunSelfTest(context.Background(), SelfTestOptions{
+			ProjectRoot: root,
+			Timeout:     DefaultSelfTestTimeout,
+		})
+		if !report.Passed {
+			t.Fatalf("expected self-test to pass on portable .mcp.json + .zqk/skills, got:\n%s", FormatSelfTestText(report))
+		}
+		if report.SkippedCount != 0 || report.FailedCount != 0 || report.PassedCount != 4 {
+			t.Fatalf("expected 4/4 pass and 0 skip/fail, got:\n%s", FormatSelfTestText(report))
+		}
+
+		mcpChk := findSelfTestCheck(t, report, SelfTestCheckMCPConfig)
+		if mcpChk.Status != SelfTestStatusPass || !strings.Contains(mcpChk.Detail, "portable") {
+			t.Errorf("mcp_config: got status=%q detail=%q, want pass mentioning portable", mcpChk.Status, mcpChk.Detail)
+		}
+
+		skillChk := findSelfTestCheck(t, report, SelfTestCheckSkillSeals)
+		if skillChk.Status != SelfTestStatusPass || !strings.Contains(skillChk.Detail, "1 sealed workspace skill pack") {
+			t.Errorf("skill_seals: got status=%q detail=%q, want pass for 1 skill", skillChk.Status, skillChk.Detail)
+		}
+	})
+
+	t.Run("non_scoped_mcp_json_still_fails_closed", func(t *testing.T) {
+		root := buildSyntheticHealthyWorkspace(t, false)
+		doc := selfTestMCPDocument{
+			MCPServers: map[string]selfTestMCPServer{
+				brand.NamespacePrefix(): {
+					Type:    selfTestMCPTransport,
+					Command: brand.ExecutableName(),
+					Args:    paths.MCPServeArgs,
+				},
+			},
+		}
+		raw, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal .mcp.json: %v", err)
+		}
+		if err := fileutil.WriteStandardFile(filepath.Join(root, selfTestMCPConfigName), raw); err != nil {
+			t.Fatalf("write .mcp.json: %v", err)
+		}
+
+		report := RunSelfTest(context.Background(), SelfTestOptions{ProjectRoot: root})
+		if report.Passed {
+			t.Fatalf("expected non-scoped .mcp.json to fail closed")
+		}
+		chk := findSelfTestCheck(t, report, SelfTestCheckMCPConfig)
+		if chk.Status != SelfTestStatusFail || !strings.Contains(chk.Detail, zqkenv.ProjectRoot().Name()) {
+			t.Fatalf("expected mcp_config failure mentioning %s, got status=%q detail=%q",
+				zqkenv.ProjectRoot().Name(), chk.Status, chk.Detail)
+		}
+	})
+
+	t.Run("unsealed_and_tampered_zqk_skills_fail_closed", func(t *testing.T) {
+		root := buildSyntheticHealthyWorkspace(t, true)
+		unsealedDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir, "unsealed-skill")
+		if err := fileutil.EnsureDir(unsealedDir); err != nil {
+			t.Fatalf("create unsealed skill dir: %v", err)
+		}
+		if err := fileutil.WriteStandardFile(filepath.Join(unsealedDir, "SKILL.md"), []byte("---\nname: unsealed-skill\n---\n# Unsealed\n")); err != nil {
+			t.Fatalf("write unsealed SKILL.md: %v", err)
+		}
+
+		report := RunSelfTest(context.Background(), SelfTestOptions{ProjectRoot: root})
+		if report.Passed {
+			t.Fatalf("expected unsealed .zqk/skills skill to fail closed")
+		}
+		chk := findSelfTestCheck(t, report, SelfTestCheckSkillSeals)
+		if chk.Status != SelfTestStatusFail || !strings.Contains(chk.Detail, "unsealed-skill") {
+			t.Fatalf("expected skill_seals failure naming unsealed-skill, got status=%q detail=%q", chk.Status, chk.Detail)
+		}
+	})
 }

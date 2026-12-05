@@ -287,7 +287,7 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 	var command string
 	var args []string
 
-	if isPortableProjectMCPJSON(configPath) {
+	if IsPortableProjectMCPJSON(configPath) {
 		serverName = exeName
 		command, args = portableMCPServeCommand(exeName)
 		env = map[string]string{
@@ -367,13 +367,6 @@ func buildMCPServerConfig(ideName, configPath, execPath, projectRoot string, exi
 		entry.Cwd = ""
 	}
 	return serverName, entry
-}
-
-// isPortableProjectMCPJSON reports whether configPath is the git-tracked project
-// `.mcp.json` file (used by Claude Code and compatible clients) that must remain
-// portable across git worktrees and clones without baking origin absolute paths (#1509).
-func isPortableProjectMCPJSON(configPath string) bool {
-	return filepath.Base(strings.TrimSpace(configPath)) == ".mcp.json"
 }
 
 // portableMCPServeCommand returns a worktree- and clone-portable stdio launcher
