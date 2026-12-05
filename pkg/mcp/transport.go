@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -12,6 +13,10 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
+
+// ErrMalformedJSON indicates a raw JSON line could not be parsed as valid JSON.
+// Callers on JSON-RPC transports should emit a -32700 Parse error and keep reading.
+var ErrMalformedJSON = errors.New("malformed JSON")
 
 // Transport handles reading and writing MCP messages
 // It abstracts the underlying message format (raw JSON vs Content-Length framed)
@@ -34,10 +39,7 @@ type MessageFormat struct {
 
 // DefaultTransport is the default implementation that handles both formats
 type DefaultTransport struct {
-	decMu     sync.Mutex
-	dec       *json.Decoder
-	decReader *bufio.Reader // decoder is bound to this reader; never reuse across readers
-	writeMu   sync.Mutex    // serializes atomic frame write + flush on shared writers
+	writeMu sync.Mutex // serializes atomic frame write + flush on shared writers
 }
 
 // NewDefaultTransport creates a new default transport
@@ -45,48 +47,8 @@ func NewDefaultTransport() *DefaultTransport {
 	return &DefaultTransport{}
 }
 
-// bufferedFirstNonWhitespace inspects any bytes already buffered inside dec
-// (from an earlier read-ahead) without advancing dec's cursor.
-func bufferedFirstNonWhitespace(dec *json.Decoder) byte {
-	if dec == nil {
-		return 0
-	}
-	bufReader := dec.Buffered()
-	if bufReader == nil {
-		return 0
-	}
-	var b [1]byte
-	for {
-		n, err := bufReader.Read(b[:])
-		if n > 0 && !isWhitespace(b[0]) {
-			return b[0]
-		}
-		if err != nil {
-			return 0
-		}
-	}
-}
-
 // ReadMessage reads a message and detects its format
 func (t *DefaultTransport) ReadMessage(reader *bufio.Reader) ([]byte, *MessageFormat, error) {
-	// If an existing json.Decoder for this reader already buffered the start of
-	// the next raw JSON message (e.g., pipelined notifications/initialized +
-	// tools/list arriving in the same Read), decode from it directly instead of
-	// blocking on reader.Peek(1).
-	t.decMu.Lock()
-	if t.dec != nil && t.decReader == reader {
-		if first := bufferedFirstNonWhitespace(t.dec); first == '{' || first == '[' {
-			var raw json.RawMessage
-			err := t.dec.Decode(&raw)
-			t.decMu.Unlock()
-			if err != nil {
-				return nil, nil, errfmt.Newf("failed to decode raw JSON").Wrap(err)
-			}
-			return raw, &MessageFormat{IsRawJSON: true}, nil
-		}
-	}
-	t.decMu.Unlock()
-
 	// Skip leading whitespace
 	for {
 		b, err := reader.Peek(1)
@@ -108,20 +70,24 @@ func (t *DefaultTransport) ReadMessage(reader *bufio.Reader) ([]byte, *MessageFo
 		return nil, nil, err
 	}
 
-	// If starts with { or [, it's raw JSON
+	// If starts with { or [, it's newline-delimited raw JSON.
+	// Read strictly up to '\n' (preserving EOF-without-newline) so a truncated
+	// JSON frame never consumes or corrupts subsequent pipelined lines.
 	if first[0] == '{' || first[0] == '[' {
-		// json.Decoder buffers; one decoder per reader. Sharing a Decoder across
-		// stdin + TCP (proxy) races and panics inside encoding/json.
-		t.decMu.Lock()
-		if t.dec == nil || t.decReader != reader {
-			t.dec = json.NewDecoder(reader)
-			t.decReader = reader
+		line, readErr := reader.ReadBytes('\n')
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return nil, nil, readErr
+		}
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			if readErr != nil {
+				return nil, nil, readErr
+			}
+			return nil, nil, io.EOF
 		}
 		var raw json.RawMessage
-		err := t.dec.Decode(&raw)
-		t.decMu.Unlock()
-		if err != nil {
-			return nil, nil, errfmt.Newf("failed to decode raw JSON").Wrap(err)
+		if unmarshalErr := json.Unmarshal(trimmed, &raw); unmarshalErr != nil {
+			return nil, &MessageFormat{IsRawJSON: true}, fmt.Errorf("%w: %w", ErrMalformedJSON, unmarshalErr)
 		}
 		return raw, &MessageFormat{IsRawJSON: true}, nil
 	}
@@ -188,31 +154,45 @@ func writeAll(writer *bufio.Writer, data []byte) error {
 // readContentLengthMessage reads a Content-Length framed message
 func readContentLengthMessage(reader *bufio.Reader) ([]byte, error) {
 	var contentLength = -1
+	firstLine := true
 
 	// Read headers until blank line
 	for {
 		line, err := reader.ReadString('\n')
-		if err != nil {
+		if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
 			return nil, err
 		}
 		line = strings.TrimRight(line, "\r\n")
 		if line == emptyValue {
+			if err != nil {
+				return nil, err
+			}
 			break
 		}
 
 		// Parse header (key: value)
 		parts := strings.SplitN(line, ":", 2)
 		if len(parts) != 2 {
+			if firstLine {
+				return nil, fmt.Errorf("%w: unexpected non-JSON line", ErrMalformedJSON)
+			}
 			continue
 		}
 		key := strings.ToLower(strings.TrimSpace(parts[0]))
 		value := strings.TrimSpace(parts[1])
+		if firstLine && key != "content-length" && key != "content-type" {
+			return nil, fmt.Errorf("%w: unexpected non-JSON line", ErrMalformedJSON)
+		}
+		firstLine = false
 		if key == "content-length" {
-			length, err := strconv.Atoi(value)
-			if err != nil {
-				return nil, errfmt.Newf("invalid Content-Length value").Wrap(err)
+			length, convErr := strconv.Atoi(value)
+			if convErr != nil {
+				return nil, errfmt.Newf("invalid Content-Length value").Wrap(convErr)
 			}
 			contentLength = length
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 

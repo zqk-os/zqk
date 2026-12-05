@@ -104,6 +104,13 @@ func (a *Adapter) Run(ctx context.Context) error {
 	for {
 		msg, format, err := a.stdioXport.ReadMessage(reader)
 		if err != nil {
+			if errors.Is(err, mcp.ErrMalformedJSON) {
+				if format == nil {
+					format = &mcp.MessageFormat{IsRawJSON: true}
+				}
+				_ = a.writeError(writer, format, nil, mcp.ParseError, "Parse error")
+				continue
+			}
 			a.session.Close()
 			if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "EOF") {
 				diagf("ide stdio EOF (IDE disconnected)")
@@ -314,7 +321,8 @@ func (a *Adapter) writeResult(writer *bufio.Writer, format *mcp.MessageFormat, i
 
 func (a *Adapter) writeError(writer *bufio.Writer, format *mcp.MessageFormat, id json.RawMessage, code int, message string) error {
 	payload := map[string]any{
-		rpcKeyJSONRPC: mcp.JSONRPCVersion,
+		rpcKeyJSONRPC:      mcp.JSONRPCVersion,
+		objects.FieldKeyID: nil,
 		rpcKeyError: map[string]any{
 			rpcKeyCode:    code,
 			rpcKeyMessage: message,
