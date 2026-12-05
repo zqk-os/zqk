@@ -27,6 +27,7 @@ const (
 	usageFlagMaxCostUSD = "max-cost-usd"
 	usageFlagBudgetWarn = "budget-warn"
 	usageFlagExportCSV  = "export-csv"
+	usageFlagByPlan     = "by-plan"
 
 	usageExportStdoutSentinel = "-"
 	usageMaxErrorPreviewLen   = 48
@@ -58,6 +59,7 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	maxCostUSD := flags.Float64(cmd, usageFlagMaxCostUSD)
 	budgetWarn := flags.Float64(cmd, usageFlagBudgetWarn)
 	exportCSV := strings.TrimSpace(flags.String(cmd, usageFlagExportCSV))
+	byPlan := flags.Bool(cmd, usageFlagByPlan)
 	if err := flags.Err(); err != nil {
 		return err
 	}
@@ -95,6 +97,16 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	summary.Budget = budgetEval
+
+	if byPlan {
+		summary.ByPlan = swarm.SummarizeUsageByPlan(queryRes.Records)
+		burnWindow := sinceDur
+		if burnWindow <= 0 {
+			burnWindow = swarm.InferUsageWindow(queryRes.Records)
+		}
+		burnRate := swarm.ComputeBurnRate(summary, burnWindow)
+		summary.BurnRate = &burnRate
+	}
 
 	if exportCSV != "" {
 		if err := exportUsageCSVOutput(cmd, exportCSV, queryRes.Records, summary); err != nil {
@@ -158,6 +170,34 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 	if summary.TotalRuns == 0 {
 		fmt.Fprintf(&b, "\nNo LLM usage records found. Run `%s` to generate usage telemetry.\n", paths.CLIUsage("agent", "execute"))
 		return b.String()
+	}
+
+	if summary.BurnRate != nil {
+		if summary.BurnRate.WindowHours > 0 {
+			fmt.Fprintf(&b, "\nBurn Rate Projection (window: %.2fh):\n", summary.BurnRate.WindowHours)
+			fmt.Fprintf(&b, "  Daily:   $%.6f/day (%d tokens/day)\n", summary.BurnRate.DailyCostUSD, summary.BurnRate.DailyTokens)
+			fmt.Fprintf(&b, "  Weekly:  $%.6f/week\n", summary.BurnRate.WeeklyCostUSD)
+			fmt.Fprintf(&b, "  30-Day:  $%.6f/30d\n", summary.BurnRate.MonthlyCostUSD)
+		} else {
+			b.WriteString("\nBurn Rate Projection: insufficient window (pass --since, e.g. --since 24h)\n")
+		}
+	}
+
+	if len(summary.ByPlan) > 0 {
+		b.WriteString("\nBy Plan:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "PLAN_ID\tCALLS\tERR\tTOTAL_TOKENS\tCOST_USD\tSHARE")
+		for _, plan := range summary.ByPlan {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t$%.6f\t%.2f%%\n",
+				usageCellOrDash(plan.PlanID),
+				plan.Calls,
+				plan.ErrorCalls,
+				plan.TotalTokens,
+				plan.CostUSD,
+				plan.SharePct,
+			)
+		}
+		_ = tw.Flush()
 	}
 
 	if len(summary.ByProviderModel) > 0 {

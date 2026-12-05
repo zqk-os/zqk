@@ -442,3 +442,181 @@ func TestFormatUsageCSV(t *testing.T) {
 		}, rows[2])
 	})
 }
+
+func TestSummarizeUsageByPlan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty records returns empty slice", func(t *testing.T) {
+		rollups := SummarizeUsageByPlan(nil)
+		assert.NotNil(t, rollups)
+		assert.Empty(t, rollups)
+	})
+
+	t.Run("unassigned fallback and deterministic multi-plan sort with share pct", func(t *testing.T) {
+		records := []UsageRecord{
+			// PRI-BETA: $0.50, 2000 tokens, 2 calls (1 error)
+			{
+				PlanID:           "PRI-BETA",
+				TaskID:           "ATK-1",
+				PromptTokens:     700,
+				CompletionTokens: 300,
+				CostUSD:          0.30,
+				Status:           "success",
+			},
+			{
+				PlanID:      "PRI-BETA",
+				TaskID:      "ATK-2",
+				TotalTokens: 1000,
+				CostUSD:     0.20,
+				Status:      "failed",
+				Error:       "timeout",
+			},
+			// PRI-ALPHA: $0.50, 2000 tokens (ties CostUSD & TotalTokens with PRI-BETA -> PRI-ALPHA < PRI-BETA)
+			{
+				TaskID:      "PRI-ALPHA/ATK-9",
+				TotalTokens: 2000,
+				CostUSD:     0.50,
+				Status:      "success",
+			},
+			// PRI-TOP: $1.00, 1500 tokens (highest CostUSD -> first)
+			{
+				PlanID:      "PRI-TOP",
+				TotalTokens: 1500,
+				CostUSD:     1.00,
+				Status:      "success",
+			},
+			// BLI-ONLY: $0.50, 3000 tokens (same CostUSD as PRI-ALPHA/BETA, higher TotalTokens -> second)
+			{
+				BLIID:       "BLI-ONLY",
+				TotalTokens: 3000,
+				CostUSD:     0.50,
+				Status:      "success",
+			},
+			// Unassigned (regular ATK task with no PlanID or BLIID): $0.00, 500 tokens -> last
+			{
+				TaskID:      "ATK-UNASSIGNED",
+				TotalTokens: 500,
+				CostUSD:     0.00,
+				Status:      "success",
+			},
+		}
+
+		// Total cost = 1.00 + 0.50 + 0.50 + 0.50 + 0.00 = 2.50
+		rollups := SummarizeUsageByPlan(records)
+		require.Len(t, rollups, 5)
+
+		assert.Equal(t, "PRI-TOP", rollups[0].PlanID)
+		assert.Equal(t, 1, rollups[0].Calls)
+		assert.Equal(t, 0, rollups[0].ErrorCalls)
+		assert.Equal(t, int64(1500), rollups[0].TotalTokens)
+		assert.InDelta(t, 1.00, rollups[0].CostUSD, 1e-9)
+		assert.InDelta(t, 40.0, rollups[0].SharePct, 1e-9)
+
+		assert.Equal(t, "BLI-ONLY", rollups[1].PlanID)
+		assert.Equal(t, int64(3000), rollups[1].TotalTokens)
+		assert.InDelta(t, 0.50, rollups[1].CostUSD, 1e-9)
+		assert.InDelta(t, 20.0, rollups[1].SharePct, 1e-9)
+
+		assert.Equal(t, "PRI-ALPHA", rollups[2].PlanID)
+		assert.Equal(t, int64(2000), rollups[2].TotalTokens)
+		assert.InDelta(t, 0.50, rollups[2].CostUSD, 1e-9)
+		assert.InDelta(t, 20.0, rollups[2].SharePct, 1e-9)
+
+		assert.Equal(t, "PRI-BETA", rollups[3].PlanID)
+		assert.Equal(t, 2, rollups[3].Calls)
+		assert.Equal(t, 1, rollups[3].ErrorCalls)
+		assert.Equal(t, int64(2000), rollups[3].TotalTokens)
+		assert.InDelta(t, 0.50, rollups[3].CostUSD, 1e-9)
+		assert.InDelta(t, 20.0, rollups[3].SharePct, 1e-9)
+
+		assert.Equal(t, UnassignedPlanLabel, rollups[4].PlanID)
+		assert.Equal(t, 1, rollups[4].Calls)
+		assert.Equal(t, int64(500), rollups[4].TotalTokens)
+		assert.InDelta(t, 0.0, rollups[4].CostUSD, 1e-9)
+		assert.InDelta(t, 0.0, rollups[4].SharePct, 1e-9)
+	})
+
+	t.Run("zero-cost local models fall back to token share", func(t *testing.T) {
+		records := []UsageRecord{
+			{PlanID: "PRI-LOCAL-A", TotalTokens: 750, CostUSD: 0, Status: "success"},
+			{TotalTokens: 250, CostUSD: 0, Status: "success"},
+		}
+		rollups := SummarizeUsageByPlan(records)
+		require.Len(t, rollups, 2)
+		assert.Equal(t, "PRI-LOCAL-A", rollups[0].PlanID)
+		assert.InDelta(t, 75.0, rollups[0].SharePct, 1e-9)
+		assert.Equal(t, UnassignedPlanLabel, rollups[1].PlanID)
+		assert.InDelta(t, 25.0, rollups[1].SharePct, 1e-9)
+	})
+}
+
+func TestComputeBurnRate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("24h window", func(t *testing.T) {
+		proj := ComputeBurnRate(UsageSummary{
+			TotalRuns:    10,
+			TotalTokens:  50000,
+			TotalCostUSD: 2.00,
+		}, 24*time.Hour)
+
+		assert.InDelta(t, 24.0, proj.WindowHours, 1e-9)
+		assert.InDelta(t, 2.00, proj.DailyCostUSD, 1e-9)
+		assert.InDelta(t, 14.00, proj.WeeklyCostUSD, 1e-9)
+		assert.InDelta(t, 60.00, proj.MonthlyCostUSD, 1e-9)
+		assert.Equal(t, int64(50000), proj.DailyTokens)
+	})
+
+	t.Run("6h window extrapolation", func(t *testing.T) {
+		proj := ComputeBurnRate(UsageSummary{
+			TotalRuns:    4,
+			TotalTokens:  12500,
+			TotalCostUSD: 1.50,
+		}, 6*time.Hour)
+
+		assert.InDelta(t, 6.0, proj.WindowHours, 1e-9)
+		assert.InDelta(t, 6.00, proj.DailyCostUSD, 1e-9)
+		assert.InDelta(t, 42.00, proj.WeeklyCostUSD, 1e-9)
+		assert.InDelta(t, 180.00, proj.MonthlyCostUSD, 1e-9)
+		assert.Equal(t, int64(50000), proj.DailyTokens)
+	})
+
+	t.Run("zero window negative window and zero runs are safe without NaN or Inf", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			summary UsageSummary
+			window  time.Duration
+		}{
+			{"zero window", UsageSummary{TotalRuns: 3, TotalTokens: 1000, TotalCostUSD: 1.0}, 0},
+			{"negative window", UsageSummary{TotalRuns: 3, TotalTokens: 1000, TotalCostUSD: 1.0}, -1 * time.Hour},
+			{"zero runs", UsageSummary{TotalRuns: 0, TotalTokens: 0, TotalCostUSD: 0}, 24 * time.Hour},
+			{"nan cost", UsageSummary{TotalRuns: 1, TotalTokens: 100, TotalCostUSD: math.NaN()}, 24 * time.Hour},
+			{"inf cost", UsageSummary{TotalRuns: 1, TotalTokens: 100, TotalCostUSD: math.Inf(1)}, 24 * time.Hour},
+		}
+
+		for _, tc := range cases {
+			proj := ComputeBurnRate(tc.summary, tc.window)
+			assert.False(t, math.IsNaN(proj.WindowHours) || math.IsInf(proj.WindowHours, 0), tc.name)
+			assert.False(t, math.IsNaN(proj.DailyCostUSD) || math.IsInf(proj.DailyCostUSD, 0), tc.name)
+			assert.False(t, math.IsNaN(proj.WeeklyCostUSD) || math.IsInf(proj.WeeklyCostUSD, 0), tc.name)
+			assert.False(t, math.IsNaN(proj.MonthlyCostUSD) || math.IsInf(proj.MonthlyCostUSD, 0), tc.name)
+			assert.GreaterOrEqual(t, proj.DailyTokens, int64(0), tc.name)
+			if tc.window <= 0 || tc.summary.TotalRuns == 0 {
+				assert.Equal(t, BurnRateProjection{}, proj, tc.name)
+			}
+		}
+	})
+
+	t.Run("infer usage window from timestamps", func(t *testing.T) {
+		now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+		assert.Equal(t, time.Duration(0), InferUsageWindow(nil))
+		assert.Equal(t, time.Duration(0), InferUsageWindow([]UsageRecord{
+			{Timestamp: now.Format(time.RFC3339)},
+		}))
+		assert.Equal(t, 6*time.Hour, InferUsageWindow([]UsageRecord{
+			{Timestamp: now.Add(-6 * time.Hour).Format(time.RFC3339)},
+			{Timestamp: "invalid-ts"},
+			{Timestamp: now.Format(time.RFC3339)},
+		}))
+	})
+}
