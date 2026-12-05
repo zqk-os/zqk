@@ -221,3 +221,156 @@ func TestSystemHealthDigest_InvalidSinceFailsClosed(t *testing.T) {
 		assert.Contains(t, err.Error(), "invalid --since")
 	}
 }
+
+func seedHealthDigestWorkspace(t *testing.T, root string, fixedNow time.Time, alignScore float64) {
+	t.Helper()
+
+	alignPath := filepath.Join(root, paths.ProjectDataDir, pkgsystem.AlignLatestRelPath)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(alignPath)))
+	alignPayload, err := json.Marshal(map[string]any{
+		"overall_alignment_score": alignScore,
+		"goals_count":             4,
+		"measured_at":             fixedNow.Add(-5 * time.Minute).Format(time.RFC3339),
+		"goal_work": map[string]any{
+			"items_with_goals":    12,
+			"items_without_goals": 0,
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFile(alignPath, alignPayload, paths.FilePerm644))
+
+	compliancePath := interceptor.ComplianceLogPath(root)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(compliancePath)))
+	evBytes, err := json.Marshal(interceptor.ComplianceEvent{
+		Timestamp:            fixedNow.Add(-1 * time.Hour).Format(time.RFC3339),
+		Kind:                 interceptor.ComplianceKindZgrep,
+		Tool:                 "zgrep",
+		Compliant:            true,
+		EstimatedTokensSaved: 1500,
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFile(compliancePath, append(evBytes, '\n'), paths.FilePerm644))
+
+	ledgerPath := paths.LLMUsageLedgerPath(root)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(ledgerPath)))
+	recBytes, err := json.Marshal(map[string]any{
+		"timestamp":         fixedNow.Add(-30 * time.Minute).Format(time.RFC3339),
+		"provider":          "anthropic",
+		"model":             "claude-sonnet-4",
+		"prompt_tokens":     1000,
+		"completion_tokens": 500,
+		"total_tokens":      1500,
+		"cost_usd":          0.02,
+		"status":            "success",
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileutil.WriteFile(ledgerPath, append(recBytes, '\n'), paths.FilePerm644))
+}
+
+func TestSystemHealthDigest_StrictGateBehavior(t *testing.T) {
+	t.Parallel()
+	fixedNow := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return fixedNow }
+
+	t.Run("default_without_strict_allows_attention_status", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		seedHealthDigestWorkspace(t, root, fixedNow, 60.0)
+
+		out, err := runHealthDigestCmdForTest(t, root, nowFn, nil)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Workspace Health Digest [ATTENTION]")
+	})
+
+	t.Run("strict_fails_on_attention_after_rendering_report", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		seedHealthDigestWorkspace(t, root, fixedNow, 60.0)
+
+		out, err := runHealthDigestCmdForTest(t, root, nowFn, map[string]string{"strict": "true"})
+		require.Error(t, err)
+		assert.Contains(t, out, "Workspace Health Digest [ATTENTION]")
+		assert.Contains(t, err.Error(), "ATTENTION")
+		assert.Contains(t, err.Error(), "warning(s)")
+
+		jsonOut, err := runHealthDigestCmdForTest(t, root, nowFn, map[string]string{
+			"strict": "true",
+			"format": "json",
+		})
+		require.Error(t, err)
+		var digest pkgsystem.HealthDigest
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &digest))
+		assert.Equal(t, pkgsystem.HealthStatusAttention, digest.OverallStatus)
+	})
+
+	t.Run("strict_fails_on_degraded_after_rendering_report", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+
+		out, err := runHealthDigestCmdForTest(t, root, nowFn, map[string]string{"strict": "true"})
+		require.Error(t, err)
+		assert.Contains(t, out, "Workspace Health Digest [DEGRADED]")
+		assert.Contains(t, err.Error(), "DEGRADED")
+		assert.Contains(t, err.Error(), "3 warning(s)")
+	})
+
+	t.Run("strict_passes_on_healthy_status", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		seedHealthDigestWorkspace(t, root, fixedNow, 96.5)
+
+		out, err := runHealthDigestCmdForTest(t, root, nowFn, map[string]string{"strict": "true"})
+		require.NoError(t, err)
+		assert.Contains(t, out, "Workspace Health Digest [HEALTHY]")
+	})
+}
+
+func TestSystemHealthDigest_MinAlignmentScoreGate(t *testing.T) {
+	t.Parallel()
+	fixedNow := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return fixedNow }
+
+	t.Run("fails_when_alignment_missing_after_rendering", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+
+		out, err := runHealthDigestCmdForTest(t, root, nowFn, map[string]string{"min-alignment-score": "90"})
+		require.Error(t, err)
+		assert.Contains(t, out, "Workspace Health Digest [DEGRADED]")
+		assert.Contains(t, err.Error(), "unavailable")
+	})
+
+	t.Run("fails_when_score_below_threshold_after_rendering", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		seedHealthDigestWorkspace(t, root, fixedNow, 85.0)
+
+		out, err := runHealthDigestCmdForTest(t, root, nowFn, map[string]string{"min-alignment-score": "90"})
+		require.Error(t, err)
+		assert.Contains(t, out, "Score:  85.0 / 100")
+		assert.Contains(t, err.Error(), "85.0")
+		assert.Contains(t, err.Error(), "90.0")
+	})
+
+	t.Run("passes_when_score_meets_or_exceeds_threshold", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		seedHealthDigestWorkspace(t, root, fixedNow, 90.0)
+
+		out, err := runHealthDigestCmdForTest(t, root, nowFn, map[string]string{"min-alignment-score": "90"})
+		require.NoError(t, err)
+		assert.Contains(t, out, "Workspace Health Digest [HEALTHY]")
+	})
+}
+
+func TestSystemHealthDigest_MinAlignmentScoreInvalidRangeFailsClosed(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	for _, raw := range []string{"-1", "-0.1", "100.1", "105", "NaN"} {
+		out, err := runHealthDigestCmdForTest(t, root, nil, map[string]string{"min-alignment-score": raw})
+		require.Error(t, err, "expected invalid --min-alignment-score %q to fail closed", raw)
+		assert.Contains(t, err.Error(), "invalid --min-alignment-score")
+		assert.Empty(t, out, "validation error should fail before rendering digest")
+	}
+}

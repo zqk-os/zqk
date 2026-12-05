@@ -15,9 +15,13 @@ import (
 )
 
 const (
-	healthDigestFlagSince   = "since"
-	healthDigestHoursPerDay = 24
-	healthDigestDaysPerWeek = 7
+	healthDigestFlagSince             = "since"
+	healthDigestFlagStrict            = "strict"
+	healthDigestFlagMinAlignmentScore = "min-alignment-score"
+	healthDigestHoursPerDay           = 24
+	healthDigestDaysPerWeek           = 7
+	healthDigestMinScoreFloor         = 0.0
+	healthDigestMaxScoreCeiling       = 100.0
 )
 
 // NewHealthDigestCmd creates the read-only workspace executive health digest command.
@@ -44,6 +48,18 @@ func runSystemHealthDigestWithNow(cmd *cobra.Command, nowFn func() time.Time) er
 		return err
 	}
 
+	strict, err := cmd.Flags().GetBool(healthDigestFlagStrict)
+	if err != nil {
+		return err
+	}
+	minAlignmentScore, err := cmd.Flags().GetFloat64(healthDigestFlagMinAlignmentScore)
+	if err != nil {
+		return err
+	}
+	if err := validateMinAlignmentScore(minAlignmentScore); err != nil {
+		return err
+	}
+
 	digest, err := pkgsystem.BuildHealthDigest(pkgsystem.HealthDigestOptions{
 		ProjectRoot: projectRoot,
 		Since:       window,
@@ -53,11 +69,44 @@ func runSystemHealthDigestWithNow(cmd *cobra.Command, nowFn func() time.Time) er
 		return err
 	}
 
+	if err := renderHealthDigestOutput(cmd, digest); err != nil {
+		return err
+	}
+
+	return evaluateHealthDigestGates(digest, strict, minAlignmentScore)
+}
+
+func validateMinAlignmentScore(score float64) error {
+	if math.IsNaN(score) || math.IsInf(score, 0) || score < healthDigestMinScoreFloor || score > healthDigestMaxScoreCeiling {
+		return errfmt.Errorf("invalid --%s %v: must be between %.0f and %.0f", healthDigestFlagMinAlignmentScore, score, healthDigestMinScoreFloor, healthDigestMaxScoreCeiling)
+	}
+	return nil
+}
+
+func renderHealthDigestOutput(cmd *cobra.Command, digest *pkgsystem.HealthDigest) error {
 	format := cli.GetFormat(cmd)
 	if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
 		return cli.FormatOutput(cmd, digest)
 	}
 	return cli.WriteOutput(cmd, []byte(pkgsystem.FormatHealthDigestText(digest)))
+}
+
+func evaluateHealthDigestGates(digest *pkgsystem.HealthDigest, strict bool, minAlignmentScore float64) error {
+	if digest == nil {
+		return nil
+	}
+	if minAlignmentScore > healthDigestMinScoreFloor {
+		if !digest.Alignment.Available {
+			return errfmt.Errorf("alignment gate failed: cached alignment telemetry is unavailable (required --%s >= %.1f)", healthDigestFlagMinAlignmentScore, minAlignmentScore)
+		}
+		if digest.Alignment.Score < minAlignmentScore {
+			return errfmt.Errorf("alignment gate failed: cached alignment score %.1f is below --%s %.1f", digest.Alignment.Score, healthDigestFlagMinAlignmentScore, minAlignmentScore)
+		}
+	}
+	if strict && digest.OverallStatus != pkgsystem.HealthStatusHealthy {
+		return errfmt.Errorf("strict health gate failed: workspace health digest status is %s (%d warning(s))", strings.ToUpper(digest.OverallStatus), len(digest.Warnings))
+	}
+	return nil
 }
 
 // parseHealthDigestSince parses a positive lookback duration supporting standard
