@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/events"
@@ -41,6 +43,27 @@ func newSteerMetabolizer(loadRegistry bool) *steerpkg.Metabolizer {
 	return steerpkg.NewMetabolizer(projectRoot, reg, bus)
 }
 
+func writeSteerStructured(cmd *cobra.Command, format string, payload any) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		data, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return true, err
+		}
+		cmd.Println(string(data))
+		return true, nil
+	case "yaml":
+		data, err := yaml.Marshal(payload)
+		if err != nil {
+			return true, err
+		}
+		cmd.Print(string(data))
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 func runSteer(cmd *cobra.Command, args []string) error {
 	metabolizer := newSteerMetabolizer(true)
 
@@ -55,13 +78,8 @@ func runSteer(cmd *cobra.Command, args []string) error {
 			return nil
 		}
 
-		if format == "json" {
-			data, err := json.MarshalIndent(st, "", "  ")
-			if err != nil {
-				return err
-			}
-			cmd.Println(string(data))
-			return nil
+		if handled, err := writeSteerStructured(cmd, format, st); handled {
+			return err
 		}
 
 		cmd.Println("Active Steering State:")
@@ -79,13 +97,8 @@ func runSteer(cmd *cobra.Command, args []string) error {
 
 	if dryRun {
 		parsed := steerpkg.ParseIntent(intentText)
-		if format == "json" {
-			data, err := json.MarshalIndent(parsed, "", "  ")
-			if err != nil {
-				return err
-			}
-			cmd.Println(string(data))
-			return nil
+		if handled, err := writeSteerStructured(cmd, format, parsed); handled {
+			return err
 		}
 
 		cmd.Printf("🔍 [Dry Run] Parsed Steering Intent: %q\n", intentText)
@@ -101,13 +114,8 @@ func runSteer(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("applying steering: %w", err)
 	}
 
-	if format == "json" {
-		data, err := json.MarshalIndent(outcome, "", "  ")
-		if err != nil {
-			return err
-		}
-		cmd.Println(string(data))
-		return nil
+	if handled, err := writeSteerStructured(cmd, format, outcome); handled {
+		return err
 	}
 
 	cmd.Printf("🎯 Steering Applied: %q\n", intentText)

@@ -2,8 +2,11 @@ package matrix
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
@@ -16,15 +19,28 @@ func NewMatrixDimensionsCmd() *cobra.Command {
 	builder.WithLong(`Displays the authoritative evaluation dimensions (HCODE, EFFPERF, ERRHYG, CONCURR, SECOBS, DOCSIG)
 tracked in the Continuous Source Verification Matrix, along with their bound Knowledge Kernel policy IDs.`)
 	builder.AddBoolFlag("json", "", false, "Output dimensions in JSON format")
+	builder.AddStringFlag("format", "f", "table", "Output format: table | json | yaml")
 	builder.WithRunE(func(cmd *cobra.Command, _ []string) error {
 		dims := matrix.DefaultDimensions()
 
 		isJSON, _ := cmd.Flags().GetBool("json")
 		formatVal, _ := cmd.Flags().GetString("format")
-		if isJSON || formatVal == "json" {
+		formatNorm := strings.ToLower(strings.TrimSpace(formatVal))
+		if isJSON {
+			formatNorm = "json"
+		}
+		switch formatNorm {
+		case "json":
 			enc := json.NewEncoder(cmd.OutOrStdout())
 			enc.SetIndent("", "  ")
 			return enc.Encode(dims)
+		case "yaml":
+			data, err := yaml.Marshal(dims)
+			if err != nil {
+				return err
+			}
+			cmd.Print(string(data))
+			return nil
 		}
 
 		cmd.Println("================================================================================")

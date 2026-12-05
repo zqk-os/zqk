@@ -98,6 +98,26 @@ func TestSteerCmd_JsonFormat(t *testing.T) {
 	}
 }
 
+func TestSteerCmd_YamlFormat(t *testing.T) {
+	isolateSteerTestRoot(t)
+	cmd := NewSteerCmd()
+
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs([]string{"boost speed and efficiency", "--dry-run", "-f", "yaml"})
+
+	err := cmd.ExecuteContext(context.Background())
+	if err != nil {
+		t.Fatalf("steer yaml format failed: %v", err)
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "direction:") {
+		t.Fatalf("expected valid YAML output containing direction:, got:\n%s", out)
+	}
+}
+
 func TestSteerCmd_DispatchesEvent(t *testing.T) {
 	isolateSteerTestRoot(t)
 	bus := events.GetDefaultBus()

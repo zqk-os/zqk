@@ -2,9 +2,12 @@ package io
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -39,6 +42,7 @@ func NewFetchCmd() *cobra.Command {
 			diffMode := flagsBag.Bool(cmd, "diff")
 			rawMode := flagsBag.Bool(cmd, "raw")
 			jsonOutput := flagsBag.Bool(cmd, "json")
+			formatVal := flagsBag.String(cmd, "format")
 			timeoutStr := flagsBag.String(cmd, "timeout")
 
 			if flagsBag.Err() != nil {
@@ -76,12 +80,24 @@ func NewFetchCmd() *cobra.Command {
 				return err
 			}
 
+			formatNorm := strings.ToLower(strings.TrimSpace(formatVal))
 			if jsonOutput {
+				formatNorm = "json"
+			}
+			switch formatNorm {
+			case "json":
 				out, err := json.MarshalIndent(result, "", "  ")
 				if err != nil {
 					return errfmt.Newf("failed to format JSON: %v", err)
 				}
 				cmd.Println(string(out))
+				return nil
+			case "yaml":
+				out, err := yaml.Marshal(result)
+				if err != nil {
+					return errfmt.Newf("failed to format YAML: %v", err)
+				}
+				cmd.Print(string(out))
 				return nil
 			}
 
@@ -122,6 +138,7 @@ func NewFetchCmd() *cobra.Command {
 	cmd.Flags().Bool("diff", false, "Output semantic diff against previous cached fetch if available")
 	cmd.Flags().Bool("raw", false, "Output raw fetched response body instead of extracted clean text")
 	cmd.Flags().Bool("json", false, "Output result in JSON format")
+	cmd.Flags().StringP("format", "f", "table", "Output format: table | json | yaml")
 	cmd.Flags().String("timeout", "30s", "HTTP request timeout duration")
 
 	return cmd

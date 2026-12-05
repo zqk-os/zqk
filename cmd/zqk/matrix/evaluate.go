@@ -2,8 +2,11 @@ package matrix
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -30,6 +33,7 @@ assigned to the fixer persona (PER-COMMUNITY-SOFTWARE-ENGINEER).`)
 	cmd.Flags().Bool("auto-mint", true, "Automatically mint kernel technical_debt and backlog_item on policy violation")
 	cmd.Flags().String("evaluator", "PER-HARDCODING-ERADICATION-CZAR", "Evaluating agent or persona identity")
 	cmd.Flags().Bool("json", false, "Output evaluated scorecard in JSON format")
+	cmd.Flags().StringP("format", "f", "table", "Output format: table | json | yaml")
 	_ = cmd.MarkFlagRequired("file")
 
 	return cmd
@@ -47,6 +51,7 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 	autoMint, _ := flags.GetBool("auto-mint")
 	evaluator, _ := flags.GetString("evaluator")
 	outputJSON, _ := flags.GetBool("json")
+	formatVal, _ := flags.GetString("format")
 
 	engine.SetRemediationHook(NewZQKRemediationHook(projectRoot))
 
@@ -78,12 +83,27 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 
 	_ = engine.SaveLedger()
 
+	formatNorm := strings.ToLower(strings.TrimSpace(formatVal))
 	if outputJSON {
+		formatNorm = "json"
+	}
+	switch formatNorm {
+	case "json":
 		data, err := json.MarshalIndent(sc, "", "  ")
 		if err != nil {
 			return errfmt.Errorf("failed to format json: %w", err)
 		}
 		cmd.Println(string(data))
+		if !eval.Passed {
+			return errfmt.Errorf("scorecard failed policy check for %s", targetFile)
+		}
+		return nil
+	case "yaml":
+		data, err := yaml.Marshal(sc)
+		if err != nil {
+			return errfmt.Errorf("failed to format yaml: %w", err)
+		}
+		cmd.Print(string(data))
 		if !eval.Passed {
 			return errfmt.Errorf("scorecard failed policy check for %s", targetFile)
 		}
