@@ -242,6 +242,18 @@ func (gm *GoroutineManager) lookupTracked(id string) (*TrackedGoroutine, bool) {
 	return tracked, exists
 }
 
+func drainTrackedResources(tracked *TrackedGoroutine) []Resource {
+	var resources []Resource
+	_ = concurrency.RunInLock(tracked.Mu(), func() error {
+		if len(tracked.Resources) > 0 {
+			resources = tracked.Resources
+			tracked.Resources = nil
+		}
+		return nil
+	})
+	return resources
+}
+
 // Stop stops a specific goroutine by ID
 func (gm *GoroutineManager) Stop(id string) error {
 	tracked, exists := gm.lookupTracked(id)
@@ -252,8 +264,8 @@ func (gm *GoroutineManager) Stop(id string) error {
 	// Cancel context
 	tracked.Cancel()
 
-	// Cleanup resources
-	for _, resource := range tracked.Resources {
+	// Atomically claim and cleanup resources at most once across Stop/stopGoroutine.
+	for _, resource := range drainTrackedResources(tracked) {
 		if resource.CleanupFunc != nil {
 			if err := resource.CleanupFunc(); err != nil {
 				// Log but don't fail
@@ -397,8 +409,8 @@ func (gm *GoroutineManager) stopGoroutine(id string, err error, onStop func(stri
 		return
 	}
 
-	// Cleanup resources
-	for _, resource := range tracked.Resources {
+	// Atomically claim and cleanup resources at most once across Stop/stopGoroutine.
+	for _, resource := range drainTrackedResources(tracked) {
 		if resource.CleanupFunc != nil {
 			_ = resource.CleanupFunc() // Best effort
 		}
