@@ -13,6 +13,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 type claudeCodePreEditDenyOutput struct {
@@ -91,7 +92,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 			resolvedTarget = filepath.Join(baseDir, resolvedTarget)
 		}
 		canonicalTarget := canonicalizeHookPath(resolvedTarget)
-		if isPathWithinDir(canonicalTarget, canonicalProcessDir) {
+		if fileutil.IsPathWithinDir(canonicalTarget, canonicalProcessDir) {
 			return emitClaudeCodePreEditDeny(out)
 		}
 	}
@@ -164,17 +165,6 @@ func canonicalizeHookPath(p string) string {
 			return filepath.Clean(filepath.Join(parts...))
 		}
 	}
-}
-
-func isPathWithinDir(target, dir string) bool {
-	if target == "" || dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, target)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 func emitClaudeCodePreEditDeny(out io.Writer) error {
