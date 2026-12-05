@@ -1,0 +1,17 @@
+$schema: ../schemas/command_spec.schema.json
+name: top [daemon]
+short: Show live resource telemetry (RSS, CPU, FDs, child processes) for managed daemons
+description: Show live resource telemetry (RSS, CPU%, open FDs, child process counts, and host .test process warnings) for all managed daemons or a specific daemon.
+args:
+  type: maximum
+  max: 1
+help:
+  examples:
+    - comment: Show live resource telemetry for all managed daemons
+      command: '%s daemon top'
+    - comment: Show live resource telemetry as JSON
+      command: '%s daemon top --format json'
+    - comment: Show live resource telemetry for a specific daemon
+      command: '%s daemon top scheduler'
+run_e: runDaemonTop
+common_flags: true
