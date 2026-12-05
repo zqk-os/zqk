@@ -349,3 +349,126 @@ func TestCICmd_ReleasePreflight_DocsParityStaleDocsPortalHTMLFailsClosed(t *test
 	assert.Contains(t, portalChk.Detail, "v0.11.5")
 	assert.Contains(t, portalChk.Detail, "v0.11.6")
 }
+
+func sampleHomebrewFormulaFixture(version string) string {
+	return strings.Join([]string{
+		"class Zqk < Formula",
+		"  desc \"ZQK Knowledge Kernel\"",
+		"  version \"" + version + "\"",
+		"  on_macos do",
+		"    on_arm do",
+		"      sha256 \"1111111111111111111111111111111111111111111111111111111111111111\"",
+		"    end",
+		"    on_intel do",
+		"      sha256 \"2222222222222222222222222222222222222222222222222222222222222222\"",
+		"    end",
+		"  end",
+		"  on_linux do",
+		"    on_arm do",
+		"      sha256 \"3333333333333333333333333333333333333333333333333333333333333333\"",
+		"    end",
+		"    on_intel do",
+		"      sha256 \"4444444444444444444444444444444444444444444444444444444444444444\"",
+		"    end",
+		"  end",
+		"end",
+	}, "\n") + "\n"
+}
+
+func TestCICmd_ReleasePreflight_HomebrewFormulaPassHumanAndJSON(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := t.TempDir()
+	docsPortalRoot := t.TempDir()
+	websiteRoot := t.TempDir()
+	tapRoot := t.TempDir()
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.17", "# Release v0.11.17\n\n- Clean public release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\nset -euo pipefail\n")
+	writePreflightFixtureFile(t, docsPortalRoot, "index.html", "<html><body><h1>ZQK Docs v0.11.17</h1></body></html>\n")
+	writePreflightFixtureFile(t, websiteRoot, "src/App.tsx", "export const RELEASE_BADGE = \"v0.11.17\";\n")
+	formulaPath := writePreflightFixtureFile(t, tapRoot, "Formula/zqk.rb", sampleHomebrewFormulaFixture("0.11.17"))
+
+	// Human output with all 4 public release surfaces
+	humanOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.17",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--docs-portal-root", docsPortalRoot,
+		"--website-root", websiteRoot,
+		"--homebrew-formula", formulaPath,
+	)
+	require.NoError(t, err)
+	assert.Contains(t, humanOut, "Status: PASS")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:release_notes_present")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:docs_portal_html_parity")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:website_version_parity")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:homebrew_formula_parity")
+
+	// JSON output with --homebrew-formula alone (verifies auto-enabling --check-docs-parity)
+	jsonOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.17",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--homebrew-formula", formulaPath,
+		"-f", "json",
+	)
+	require.NoError(t, err)
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	assert.True(t, report.Passed)
+
+	brewChk := findPreflightCheck(t, &report, "docs_parity:homebrew_formula_parity")
+	assert.Equal(t, releasegate.PreflightStatusPass, brewChk.Status)
+	assert.Contains(t, brewChk.Detail, "0.11.17")
+}
+
+func TestCICmd_ReleasePreflight_HomebrewFormulaStaleFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := t.TempDir()
+	tapRoot := t.TempDir()
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.17", "# Release v0.11.17\n\n- Clean release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+	formulaPath := writePreflightFixtureFile(t, tapRoot, "Formula/zqk.rb", sampleHomebrewFormulaFixture("0.11.16"))
+
+	// Human output check
+	humanOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.17",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--homebrew-formula", formulaPath,
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "release pre-flight failed")
+	assert.Contains(t, humanOut, "Status: FAIL")
+	assert.Contains(t, humanOut, "[FAIL] docs_parity:homebrew_formula_parity")
+	assert.Contains(t, humanOut, "update-homebrew-formula.sh")
+
+	// JSON output check
+	jsonOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.17",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--homebrew-formula", formulaPath,
+		"-f", "json",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "release pre-flight failed")
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	assert.False(t, report.Passed)
+
+	brewChk := findPreflightCheck(t, &report, "docs_parity:homebrew_formula_parity")
+	assert.Equal(t, releasegate.PreflightStatusFail, brewChk.Status)
+	assert.Contains(t, brewChk.Detail, "0.11.16")
+	assert.Contains(t, brewChk.Detail, "0.11.17")
+	assert.Contains(t, brewChk.Remediation, "scripts/open-core/update-homebrew-formula.sh v0.11.17")
+}

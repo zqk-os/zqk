@@ -27,6 +27,7 @@ const (
 	flagCheckDocsParity = "check-docs-parity"
 	flagDocsPortalRoot  = "docs-portal-root"
 	flagWebsiteRoot     = "website-root"
+	flagHomebrewFormula = "homebrew-formula"
 
 	docsParityCheckPrefix    = "docs_parity:"
 	checkDocsPortalHTML      = "docs_parity:docs_portal_html_parity"
@@ -72,9 +73,11 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	checkDocsParity, _ := cmd.Flags().GetBool(flagCheckDocsParity)
 	docsPortalRoot, _ := cmd.Flags().GetString(flagDocsPortalRoot)
 	websiteRoot, _ := cmd.Flags().GetString(flagWebsiteRoot)
+	homebrewFormula, _ := cmd.Flags().GetString(flagHomebrewFormula)
 	docsPortalRoot = strings.TrimSpace(docsPortalRoot)
 	websiteRoot = strings.TrimSpace(websiteRoot)
-	if docsPortalRoot != "" || websiteRoot != "" {
+	homebrewFormula = strings.TrimSpace(homebrewFormula)
+	if docsPortalRoot != "" || websiteRoot != "" || homebrewFormula != "" {
 		checkDocsParity = true
 	}
 
@@ -85,7 +88,7 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	})
 
 	if runErr == nil && checkDocsParity && report != nil {
-		if parityErr := appendDocsParityChecks(report, repoRoot, trimmedVersion, docsPortalRoot, websiteRoot); parityErr != nil {
+		if parityErr := appendDocsParityChecks(report, repoRoot, trimmedVersion, docsPortalRoot, websiteRoot, homebrewFormula); parityErr != nil {
 			runErr = parityErr
 		}
 	}
@@ -110,11 +113,12 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func appendDocsParityChecks(report *releasegate.PreflightReport, repoRoot, version, docsPortalRoot, websiteRoot string) error {
+func appendDocsParityChecks(report *releasegate.PreflightReport, repoRoot, version, docsPortalRoot, websiteRoot, homebrewFormula string) error {
 	parityReport, err := releasegate.VerifyReleaseDocsParity(releasegate.DocsParityOptions{
-		RepoRoot:    repoRoot,
-		Version:     version,
-		WebsiteRoot: websiteRoot,
+		RepoRoot:            repoRoot,
+		Version:             version,
+		WebsiteRoot:         websiteRoot,
+		HomebrewFormulaPath: homebrewFormula,
 	})
 	if err != nil {
 		return err
