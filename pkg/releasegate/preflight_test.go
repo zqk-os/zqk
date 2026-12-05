@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 ZQK Authors. All rights reserved.
+// Use of this source code is governed by an Apache-2.0 license.
+
+package releasegate
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/skill"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+func writeTestReleaseNotes(t *testing.T, root, version, content string) string {
+	t.Helper()
+	notesDir := filepath.Join(root, "docs", "releases")
+	if err := fileutil.MkdirAll(notesDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir releases dir: %v", err)
+	}
+	notesPath := filepath.Join(notesDir, version+".md")
+	if err := fileutil.WriteFile(notesPath, []byte(content), paths.FilePerm644); err != nil {
+		t.Fatalf("write release notes: %v", err)
+	}
+	return notesPath
+}
+
+func findPreflightCheck(t *testing.T, report *PreflightReport, name string) PreflightCheck {
+	t.Helper()
+	for _, chk := range report.Checks {
+		if chk.Name == name {
+			return chk
+		}
+	}
+	t.Fatalf("expected check %q in report, got %+v", name, report.Checks)
+	return PreflightCheck{}
+}
+
+func TestRunPreflight_InvalidVersionFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	invalidVersions := []string{
+		"",
+		"0.11.6",
+		"v0.11",
+		"v0.11.6-beta.1",
+		"../v0.11.6",
+		"v1.2.3.4",
+	}
+
+	for _, ver := range invalidVersions {
+		ver := ver
+		t.Run("version_"+ver, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			report, err := RunPreflight(PreflightOptions{
+				ProjectRoot: root,
+				Version:     ver,
+			})
+			if err == nil {
+				t.Fatalf("expected error for invalid version %q, got nil", ver)
+			}
+			if report == nil {
+				t.Fatalf("expected non-nil failing report for invalid version %q", ver)
+			}
+			if report.Passed {
+				t.Fatalf("expected report.Passed=false for invalid version %q", ver)
+			}
+			chk := findPreflightCheck(t, report, "version_format")
+			if chk.Status != PreflightStatusFail {
+				t.Fatalf("expected version_format status fail, got %q", chk.Status)
+			}
+			if strings.TrimSpace(chk.Remediation) == "" {
+				t.Fatalf("expected non-empty remediation for invalid version %q", ver)
+			}
+		})
+	}
+}
+
+func TestRunPreflight_BlankProjectRootFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	report, err := RunPreflight(PreflightOptions{
+		ProjectRoot: "   ",
+		Version:     "v0.11.11",
+	})
+	if err == nil {
+		t.Fatalf("expected error for blank project root")
+	}
+	if report != nil {
+		t.Fatalf("expected nil report for blank project root, got %+v", report)
+	}
+}
+
+func TestRunPreflight_MissingReleaseNotesTriggersFailWithRemediation(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	report, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.11",
+		RequireCleanWorktree: true,
+		CheckSkills: func(string) (bool, string, error) {
+			return true, "all skills valid", nil
+		},
+		CheckGitStatus: func(string) (bool, string, error) {
+			return true, "clean", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if report.Passed {
+		t.Fatalf("expected Passed=false when release notes are missing")
+	}
+
+	presence := findPreflightCheck(t, report, "release_notes_presence")
+	if presence.Status != PreflightStatusFail {
+		t.Fatalf("expected release_notes_presence fail, got %q", presence.Status)
+	}
+	if !strings.Contains(presence.Remediation, filepath.Join("docs", "releases", "v0.11.11.md")) {
+		t.Fatalf("expected remediation to mention release notes path, got %q", presence.Remediation)
+	}
+
+	hygiene := findPreflightCheck(t, report, "public_docs_hygiene")
+	if hygiene.Status != PreflightStatusFail {
+		t.Fatalf("expected public_docs_hygiene fail when notes missing, got %q", hygiene.Status)
+	}
+}
+
+func TestRunPreflight_LeakedNanosHexIDTriggersFailWithLineAndTokenDetail(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	content := strings.Join([]string{
+		"# Release v0.11.11",
+		"",
+		"## Highlights & Strategic Capabilities",
+		"- Added release pre-flight verification engine.",
+		"- Internal tracking ref: BLI-1796442391147904000-b411acbf",
+		"- Plan ref: PRI-1796442381641841000-e161da43",
+		"- Goal ref: GOAL-1795573458004896000-ab764af3 and CHA-123456",
+	}, "\n")
+	writeTestReleaseNotes(t, root, "v0.11.11", content)
+
+	report, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.11",
+		RequireCleanWorktree: true,
+		CheckSkills: func(string) (bool, string, error) {
+			return true, "all skills valid", nil
+		},
+		CheckGitStatus: func(string) (bool, string, error) {
+			return true, "clean", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if report.Passed {
+		t.Fatalf("expected Passed=false when release notes contain internal kernel IDs")
+	}
+
+	hygiene := findPreflightCheck(t, report, "public_docs_hygiene")
+	if hygiene.Status != PreflightStatusFail {
+		t.Fatalf("expected public_docs_hygiene fail, got %q", hygiene.Status)
+	}
+	expectedTokens := []string{
+		"line 5: BLI-1796442391147904000-b411acbf",
+		"line 6: PRI-1796442381641841000-e161da43",
+		"line 7: GOAL-1795573458004896000-ab764af3",
+		"line 7: CHA-123456",
+	}
+	for _, want := range expectedTokens {
+		if !strings.Contains(hygiene.Detail, want) {
+			t.Fatalf("expected hygiene detail to contain %q, got %q", want, hygiene.Detail)
+		}
+	}
+	if strings.TrimSpace(hygiene.Remediation) == "" {
+		t.Fatalf("expected non-empty remediation for leaked kernel IDs")
+	}
+}
+
+func TestRunPreflight_AllChecksPass(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTestReleaseNotes(t, root, "v0.11.11", "# Release v0.11.11\n\nAll public notes are clean.\n")
+
+	report, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.11",
+		RequireCleanWorktree: true,
+		CheckSkills: func(string) (bool, string, error) {
+			return true, "verified 3 skill seals", nil
+		},
+		CheckGitStatus: func(string) (bool, string, error) {
+			return true, "git worktree is clean", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !report.Passed {
+		t.Fatalf("expected Passed=true, got false: %+v", report)
+	}
+	if len(report.Checks) != 5 {
+		t.Fatalf("expected 5 checks, got %d", len(report.Checks))
+	}
+	for _, chk := range report.Checks {
+		if chk.Status != PreflightStatusPass {
+			t.Fatalf("expected check %q to pass, got %q (%s)", chk.Name, chk.Status, chk.Detail)
+		}
+	}
+	if !strings.Contains(report.Summary, "5/5 checks passed") {
+		t.Fatalf("expected summary to report 5/5 checks passed, got %q", report.Summary)
+	}
+}
+
+func TestRunPreflight_DirtyWorktreeFailsWhenRequired(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTestReleaseNotes(t, root, "v0.11.11", "# Release v0.11.11\n\nClean notes.\n")
+
+	report, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.11",
+		RequireCleanWorktree: true,
+		CheckSkills: func(string) (bool, string, error) {
+			return true, "skills ok", nil
+		},
+		CheckGitStatus: func(string) (bool, string, error) {
+			return false, "worktree dirty (2 modified/untracked path(s))", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if report.Passed {
+		t.Fatalf("expected Passed=false when worktree is dirty and RequireCleanWorktree=true")
+	}
+
+	wt := findPreflightCheck(t, report, "clean_worktree")
+	if wt.Status != PreflightStatusFail {
+		t.Fatalf("expected clean_worktree fail, got %q", wt.Status)
+	}
+	if strings.TrimSpace(wt.Remediation) == "" {
+		t.Fatalf("expected non-empty remediation for dirty worktree")
+	}
+}
+
+func TestRunPreflight_DefaultCheckSkillsVerifiesWorkspaceSeals(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTestReleaseNotes(t, root, "v0.11.11", "# Release v0.11.11\n\nClean notes.\n")
+
+	skillDir := filepath.Join(root, ".agent", "skills", "demo-skill")
+	if err := fileutil.MkdirAll(skillDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir skill dir: %v", err)
+	}
+	sealed, _ := skill.SealContent("# Demo Skill\n\nBody content.\n", "1.0.0", "test:issuer", time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	if err := fileutil.WriteFile(skillPath, []byte(sealed), paths.FilePerm644); err != nil {
+		t.Fatalf("write sealed skill: %v", err)
+	}
+
+	passReport, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.11",
+		RequireCleanWorktree: false,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !passReport.Passed {
+		t.Fatalf("expected sealed workspace skill to pass, got %+v", passReport)
+	}
+
+	// Tamper with the skill body without updating its seal.
+	if err := fileutil.WriteFile(skillPath, []byte(sealed+"\ntampered line\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("tamper skill: %v", err)
+	}
+
+	failReport, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.11",
+		RequireCleanWorktree: false,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if failReport.Passed {
+		t.Fatalf("expected tampered skill seal to fail preflight")
+	}
+	chk := findPreflightCheck(t, failReport, "skill_seals")
+	if chk.Status != PreflightStatusFail {
+		t.Fatalf("expected skill_seals fail, got %q", chk.Status)
+	}
+	if !strings.Contains(chk.Detail, "seal hash mismatch") {
+		t.Fatalf("expected seal hash mismatch detail, got %q", chk.Detail)
+	}
+}
+
+func TestRunPreflight_CheckerErrorsFailClosed(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTestReleaseNotes(t, root, "v0.11.11", "# Release v0.11.11\n\nClean notes.\n")
+
+	report, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.11.11",
+		RequireCleanWorktree: true,
+		CheckSkills: func(string) (bool, string, error) {
+			return false, "", errors.New("skill store unreadable")
+		},
+		CheckGitStatus: func(string) (bool, string, error) {
+			return false, "", errors.New("not a git repository")
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if report.Passed {
+		t.Fatalf("expected Passed=false when skill and git checkers return errors")
+	}
+	if findPreflightCheck(t, report, "skill_seals").Status != PreflightStatusFail {
+		t.Fatalf("expected skill_seals to fail on error")
+	}
+	if findPreflightCheck(t, report, "clean_worktree").Status != PreflightStatusFail {
+		t.Fatalf("expected clean_worktree to fail on error")
+	}
+}
+
+func TestFormatPreflightReport_Deterministic(t *testing.T) {
+	t.Parallel()
+
+	if got := FormatPreflightReport(nil); got != "Release Pre-Flight Report: <nil>\n" {
+		t.Fatalf("unexpected nil report format: %q", got)
+	}
+
+	report := &PreflightReport{
+		Version: "v0.11.11",
+		Passed:  false,
+		Summary: "Release pre-flight FAIL (v0.11.11): 1/2 checks passed, 1 failed",
+		Checks: []PreflightCheck{
+			{
+				Name:   "version_format",
+				Status: PreflightStatusPass,
+				Detail: "version v0.11.11 matches vMAJOR.MINOR.PATCH",
+			},
+			{
+				Name:        "public_docs_hygiene",
+				Status:      PreflightStatusFail,
+				Detail:      "detected 1 leaked internal kernel ID(s) in docs/releases/v0.11.11.md (line 5: BLI-1796442391147904000-b411acbf)",
+				Remediation: "Remove all internal nanos-hex kernel IDs from docs/releases/v0.11.11.md before publishing.",
+			},
+		},
+	}
+
+	want := strings.Join([]string{
+		"Release Pre-Flight Report (v0.11.11)",
+		"Status: FAIL",
+		"Summary: Release pre-flight FAIL (v0.11.11): 1/2 checks passed, 1 failed",
+		"",
+		"  [PASS] version_format: version v0.11.11 matches vMAJOR.MINOR.PATCH",
+		"  [FAIL] public_docs_hygiene: detected 1 leaked internal kernel ID(s) in docs/releases/v0.11.11.md (line 5: BLI-1796442391147904000-b411acbf)",
+		"         Remediation: Remove all internal nanos-hex kernel IDs from docs/releases/v0.11.11.md before publishing.",
+		"",
+	}, "\n")
+
+	first := FormatPreflightReport(report)
+	second := FormatPreflightReport(report)
+	if first != want {
+		t.Fatalf("FormatPreflightReport mismatch:\ngot:\n%s\nwant:\n%s", first, want)
+	}
+	if first != second {
+		t.Fatalf("FormatPreflightReport was non-deterministic")
+	}
+}
+
+func TestRunPreflight_ConcurrentRaceSafety(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTestReleaseNotes(t, root, "v0.11.11", "# Release v0.11.11\n\nClean concurrent release notes.\n")
+
+	const workers = 8
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		goroutinelabels.NewGoroutine("preflight-race-worker", "verify RunPreflight concurrency safety").StartSimple(func() {
+			defer wg.Done()
+			report, err := RunPreflight(PreflightOptions{
+				ProjectRoot:          root,
+				Version:              "v0.11.11",
+				RequireCleanWorktree: true,
+				CheckSkills: func(string) (bool, string, error) {
+					return true, "ok", nil
+				},
+				CheckGitStatus: func(string) (bool, string, error) {
+					return true, "clean", nil
+				},
+			})
+			if err != nil {
+				t.Errorf("concurrent RunPreflight error: %v", err)
+				return
+			}
+			if !report.Passed {
+				t.Errorf("expected concurrent RunPreflight to pass")
+			}
+			_ = FormatPreflightReport(report)
+		})
+	}
+	wg.Wait()
+}

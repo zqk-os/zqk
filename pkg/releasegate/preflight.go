@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 ZQK Authors. All rights reserved.
+// Use of this source code is governed by an Apache-2.0 license.
+
+package releasegate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/skill"
+	"github.com/zqk-os/zqk/pkg/strutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	// PreflightStatusPass indicates a pre-flight check succeeded.
+	PreflightStatusPass = "pass"
+	// PreflightStatusWarn indicates a pre-flight check produced a non-blocking warning.
+	PreflightStatusWarn = "warn"
+	// PreflightStatusFail indicates a pre-flight check failed and blocks release.
+	PreflightStatusFail = "fail"
+
+	gitStatusTimeout = 5 * time.Second
+)
+
+var (
+	preflightVersionPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	internalKernelIDPattern = regexp.MustCompile(`\b(?:BLI-\d{15,}-[a-f0-9]{8}|PRI-\d{15,}-[a-f0-9]{8}|GOAL-\d{15,}-[a-f0-9]{8}|CHA-\d{6,})\b`)
+)
+
+// PreflightOptions configures the release pre-flight verification engine.
+type PreflightOptions struct {
+	ProjectRoot          string
+	Version              string
+	RequireCleanWorktree bool
+	CheckGitStatus       func(root string) (clean bool, summary string, err error)
+	CheckSkills          func(root string) (ok bool, summary string, err error)
+}
+
+// PreflightCheck records the outcome of a single pre-flight verification gate.
+type PreflightCheck struct {
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Detail      string `json:"detail"`
+	Remediation string `json:"remediation,omitempty"`
+}
+
+// PreflightReport aggregates all release pre-flight check outcomes.
+type PreflightReport struct {
+	Version string           `json:"version"`
+	Passed  bool             `json:"passed"`
+	Checks  []PreflightCheck `json:"checks"`
+	Summary string           `json:"summary"`
+}
+
+// RunPreflight executes all release pre-flight verification gates for a target release version.
+// Invalid version formats fail closed immediately with a non-nil error and a failing report.
+func RunPreflight(opts PreflightOptions) (*PreflightReport, error) {
+	if err := strutil.ErrorOnBlank(opts.ProjectRoot, "project root cannot be blank"); err != nil {
+		return nil, err
+	}
+
+	version := strings.TrimSpace(opts.Version)
+	report := &PreflightReport{
+		Version: version,
+		Checks:  make([]PreflightCheck, 0, 5),
+	}
+
+	// 1. Version Format (fail closed if invalid)
+	if !preflightVersionPattern.MatchString(version) {
+		report.Checks = append(report.Checks, PreflightCheck{
+			Name:        "version_format",
+			Status:      PreflightStatusFail,
+			Detail:      fmt.Sprintf("version %q does not match vMAJOR.MINOR.PATCH", version),
+			Remediation: "Provide a semantic release version tag formatted as vMAJOR.MINOR.PATCH (for example, v0.11.6).",
+		})
+		finalizePreflightReport(report)
+		return report, fmt.Errorf("invalid release version %q: must match vMAJOR.MINOR.PATCH", version)
+	}
+	report.Checks = append(report.Checks, PreflightCheck{
+		Name:   "version_format",
+		Status: PreflightStatusPass,
+		Detail: fmt.Sprintf("version %s matches vMAJOR.MINOR.PATCH", version),
+	})
+
+	// 2. Release Notes Presence
+	relNotesPath := filepath.Join("docs", "releases", version+".md")
+	absNotesPath := filepath.Join(opts.ProjectRoot, relNotesPath)
+	notesContent, notesCheck := checkReleaseNotesPresence(absNotesPath, relNotesPath, version)
+	report.Checks = append(report.Checks, notesCheck)
+
+	// 3. Public Docs Hygiene (Zero Internal Nanos-Hex IDs)
+	report.Checks = append(report.Checks, checkPublicDocsHygiene(notesContent, notesCheck.Status == PreflightStatusPass, relNotesPath))
+
+	// 4. Skill Seals Check
+	skillChecker := opts.CheckSkills
+	if skillChecker == nil {
+		skillChecker = defaultCheckSkills
+	}
+	report.Checks = append(report.Checks, runSkillSealsCheck(opts.ProjectRoot, skillChecker))
+
+	// 5. Clean Worktree Check
+	gitChecker := opts.CheckGitStatus
+	if gitChecker == nil {
+		gitChecker = defaultCheckGitStatus
+	}
+	report.Checks = append(report.Checks, runCleanWorktreeCheck(opts.ProjectRoot, opts.RequireCleanWorktree, gitChecker))
+
+	finalizePreflightReport(report)
+	return report, nil
+}
+
+// FormatPreflightReport renders a deterministic, human-readable terminal report.
+func FormatPreflightReport(r *PreflightReport) string {
+	if r == nil {
+		return "Release Pre-Flight Report: <nil>\n"
+	}
+
+	verdict := "PASS"
+	if !r.Passed {
+		verdict = "FAIL"
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Release Pre-Flight Report (%s)\n", r.Version)
+	fmt.Fprintf(&b, "Status: %s\n", verdict)
+	fmt.Fprintf(&b, "Summary: %s\n", r.Summary)
+
+	if len(r.Checks) > 0 {
+		b.WriteString("\n")
+		for _, chk := range r.Checks {
+			tag := strings.ToUpper(chk.Status)
+			if tag == "" {
+				tag = "UNKNOWN"
+			}
+			fmt.Fprintf(&b, "  [%s] %s: %s\n", tag, chk.Name, chk.Detail)
+			if strings.TrimSpace(chk.Remediation) != "" {
+				fmt.Fprintf(&b, "         Remediation: %s\n", chk.Remediation)
+			}
+		}
+	}
+
+	return b.String()
+}
+
+func checkReleaseNotesPresence(absPath, relPath, version string) (string, PreflightCheck) {
+	data, err := fileutil.ReadFile(absPath)
+	if err != nil {
+		return "", PreflightCheck{
+			Name:        "release_notes_presence",
+			Status:      PreflightStatusFail,
+			Detail:      fmt.Sprintf("release notes missing or unreadable at %s: %v", relPath, err),
+			Remediation: fmt.Sprintf("Create non-empty release notes at %s before releasing %s.", relPath, version),
+		}
+	}
+
+	content := string(data)
+	if strings.TrimSpace(content) == "" {
+		return "", PreflightCheck{
+			Name:        "release_notes_presence",
+			Status:      PreflightStatusFail,
+			Detail:      fmt.Sprintf("release notes file %s is empty", relPath),
+			Remediation: fmt.Sprintf("Populate %s with release highlights and upgrade notes before releasing %s.", relPath, version),
+		}
+	}
+
+	return content, PreflightCheck{
+		Name:   "release_notes_presence",
+		Status: PreflightStatusPass,
+		Detail: fmt.Sprintf("found %s (%d bytes)", relPath, len(data)),
+	}
+}
+
+func checkPublicDocsHygiene(content string, notesPresent bool, relPath string) PreflightCheck {
+	if !notesPresent {
+		return PreflightCheck{
+			Name:        "public_docs_hygiene",
+			Status:      PreflightStatusFail,
+			Detail:      fmt.Sprintf("cannot scan %s for leaked kernel IDs because release notes are missing or empty", relPath),
+			Remediation: fmt.Sprintf("Create %s without internal nanos-hex kernel IDs.", relPath),
+		}
+	}
+
+	var findings []string
+	lines := strings.Split(content, "\n")
+	for idx, line := range lines {
+		matches := internalKernelIDPattern.FindAllString(line, -1)
+		for _, token := range matches {
+			findings = append(findings, fmt.Sprintf("line %d: %s", idx+1, token))
+		}
+	}
+
+	if len(findings) > 0 {
+		return PreflightCheck{
+			Name:        "public_docs_hygiene",
+			Status:      PreflightStatusFail,
+			Detail:      fmt.Sprintf("detected %d leaked internal kernel ID(s) in %s (%s)", len(findings), relPath, strings.Join(findings, ", ")),
+			Remediation: fmt.Sprintf("Remove all internal nanos-hex kernel IDs from %s before publishing.", relPath),
+		}
+	}
+
+	return PreflightCheck{
+		Name:   "public_docs_hygiene",
+		Status: PreflightStatusPass,
+		Detail: fmt.Sprintf("zero internal kernel IDs found in %s", relPath),
+	}
+}
+
+func runSkillSealsCheck(root string, checker func(string) (bool, string, error)) PreflightCheck {
+	ok, summary, err := checker(root)
+	if err != nil {
+		return PreflightCheck{
+			Name:        "skill_seals",
+			Status:      PreflightStatusFail,
+			Detail:      fmt.Sprintf("skill seal verification error: %v", err),
+			Remediation: fmt.Sprintf("Inspect workspace skills and verify seals with %s.", paths.CLIUsage("system", "verify-skills")),
+		}
+	}
+	if !ok {
+		detail := strings.TrimSpace(summary)
+		if detail == "" {
+			detail = "one or more workspace skill seals failed verification"
+		}
+		return PreflightCheck{
+			Name:        "skill_seals",
+			Status:      PreflightStatusFail,
+			Detail:      detail,
+			Remediation: fmt.Sprintf("Re-seal modified skills with %s before releasing.", paths.CLIUsage("system", "seal-skills")),
+		}
+	}
+
+	detail := strings.TrimSpace(summary)
+	if detail == "" {
+		detail = "all workspace skill seals verified"
+	}
+	return PreflightCheck{
+		Name:   "skill_seals",
+		Status: PreflightStatusPass,
+		Detail: detail,
+	}
+}
+
+func runCleanWorktreeCheck(root string, required bool, checker func(string) (bool, string, error)) PreflightCheck {
+	if !required {
+		return PreflightCheck{
+			Name:   "clean_worktree",
+			Status: PreflightStatusPass,
+			Detail: "clean worktree check skipped (not required)",
+		}
+	}
+
+	clean, summary, err := checker(root)
+	if err != nil {
+		return PreflightCheck{
+			Name:        "clean_worktree",
+			Status:      PreflightStatusFail,
+			Detail:      fmt.Sprintf("git status check failed: %v", err),
+			Remediation: "Ensure the project root is a valid git repository and retry.",
+		}
+	}
+	if !clean {
+		detail := strings.TrimSpace(summary)
+		if detail == "" {
+			detail = "git worktree contains uncommitted changes"
+		}
+		return PreflightCheck{
+			Name:        "clean_worktree",
+			Status:      PreflightStatusFail,
+			Detail:      detail,
+			Remediation: "Commit, stash, or discard uncommitted changes before cutting a release.",
+		}
+	}
+
+	detail := strings.TrimSpace(summary)
+	if detail == "" {
+		detail = "git worktree is clean"
+	}
+	return PreflightCheck{
+		Name:   "clean_worktree",
+		Status: PreflightStatusPass,
+		Detail: detail,
+	}
+}
+
+func finalizePreflightReport(report *PreflightReport) {
+	passCount := 0
+	warnCount := 0
+	failCount := 0
+	for _, chk := range report.Checks {
+		switch chk.Status {
+		case PreflightStatusPass:
+			passCount++
+		case PreflightStatusWarn:
+			warnCount++
+		case PreflightStatusFail:
+			failCount++
+		}
+	}
+
+	report.Passed = failCount == 0
+	verdict := "PASS"
+	if !report.Passed {
+		verdict = "FAIL"
+	}
+
+	summary := fmt.Sprintf("Release pre-flight %s (%s): %d/%d checks passed", verdict, report.Version, passCount, len(report.Checks))
+	if failCount > 0 {
+		summary += fmt.Sprintf(", %d failed", failCount)
+	}
+	if warnCount > 0 {
+		summary += fmt.Sprintf(", %d warning(s)", warnCount)
+	}
+	report.Summary = summary
+}
+
+func defaultCheckSkills(root string) (bool, string, error) {
+	skillRoots := []string{
+		filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir),
+		filepath.Join(root, ".agent", "skills"),
+		filepath.Join(root, "skills"),
+	}
+
+	verified := 0
+	var failures []string
+
+	for _, dir := range skillRoots {
+		entries, err := fileutil.ReadDir(dir)
+		if err != nil {
+			if fileutil.IsNotExist(err) {
+				continue
+			}
+			return false, "", fmt.Errorf("read skill directory %s: %w", dir, err)
+		}
+
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			skillPath := filepath.Join(dir, entry.Name(), "SKILL.md")
+			data, err := fileutil.ReadFile(skillPath)
+			if err != nil {
+				if fileutil.IsNotExist(err) {
+					continue
+				}
+				return false, "", fmt.Errorf("read skill file %s: %w", skillPath, err)
+			}
+
+			res := skill.VerifySeal(string(data))
+			if !res.Valid {
+				rel, relErr := filepath.Rel(root, skillPath)
+				if relErr != nil {
+					rel = skillPath
+				}
+				failures = append(failures, fmt.Sprintf("%s (%s)", rel, res.Error))
+				continue
+			}
+			verified++
+		}
+	}
+
+	if len(failures) > 0 {
+		return false, fmt.Sprintf("%d invalid skill seal(s): %s", len(failures), strings.Join(failures, "; ")), nil
+	}
+	if verified == 0 {
+		return true, "no workspace skill files found to verify", nil
+	}
+	return true, fmt.Sprintf("verified %d workspace skill seal(s)", verified), nil
+}
+
+func defaultCheckGitStatus(root string) (bool, string, error) {
+	cmd, cancel := execwrap.CommandWithTimeout(context.Background(), gitStatusTimeout, "git", "-C", root, "status", "--porcelain")
+	defer cancel()
+
+	stdout, stderr, err := execwrap.RunWithBuffers(cmd)
+	if err != nil {
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return false, "", errors.New(msg)
+	}
+
+	trimmed := strings.TrimSpace(stdout)
+	if trimmed != "" {
+		lines := strings.Split(trimmed, "\n")
+		return false, fmt.Sprintf("worktree dirty (%d modified/untracked path(s))", len(lines)), nil
+	}
+
+	return true, "git worktree is clean", nil
+}
