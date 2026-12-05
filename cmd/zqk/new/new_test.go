@@ -426,6 +426,7 @@ func TestAutoTracePipeline_BLI1789335658105469000_Discipline(t *testing.T) {
 
 func TestRunNewCommandSpec_RichScaffold(t *testing.T) {
 	tmpDir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	root := &cobra.Command{Use: "zqk"}
@@ -485,6 +486,7 @@ func TestRunNewCommandSpec_RichScaffold(t *testing.T) {
 
 func TestRunNewCommandSpec_FromCmdIntrospection(t *testing.T) {
 	tmpDir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	root := &cobra.Command{Use: "zqk"}
@@ -563,6 +565,8 @@ func TestRunNewCommandSpec_FromCmdIntrospection(t *testing.T) {
 
 func TestRunNewCommandSpec_CustomFlagsAndExamples(t *testing.T) {
 	tmpDir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	root := &cobra.Command{Use: "zqk"}

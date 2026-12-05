@@ -12,6 +12,7 @@ import (
 	evalcmd "github.com/zqk-os/zqk/cmd/zqk/eval"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 func TestEvalCmd_ThroughRoot(t *testing.T) {
@@ -113,6 +114,24 @@ func TestEvalCmd_RunCommand_FormatMarkdownAndJSON(t *testing.T) {
 			out := outBuf.String()
 			assert.Contains(t, out, "ZQK Evaluation Scorecard:")
 			assert.Contains(t, out, "| Dimension | Score |")
+		})
+	}
+
+	for _, format := range []string{"yaml", "yml"} {
+		t.Run("format_"+format, func(t *testing.T) {
+			cmd := evalcmd.NewEvalCmd()
+			cmd.PersistentFlags().StringP("format", "f", "", "Output format")
+			var outBuf bytes.Buffer
+			cmd.SetOut(&outBuf)
+			cmd.SetErr(&outBuf)
+			cmd.SetArgs([]string{"run", "--template", templatePath, "--target", "pkg/eval", "--auto-mint=false", "-f", format})
+
+			err := cmd.Execute()
+			require.NoError(t, err, "eval run -f %s should succeed, out: %s", format, outBuf.String())
+			var parsed map[string]any
+			require.NoError(t, yaml.Unmarshal(outBuf.Bytes(), &parsed))
+			assert.Equal(t, true, parsed["passed"])
+			assert.Equal(t, "pkg/eval", parsed["target"])
 		})
 	}
 
