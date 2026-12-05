@@ -301,3 +301,248 @@ func TestGrepROI_SinceWindowFiltering(t *testing.T) {
 		t.Fatalf("expected invalid --since error, got: %v", err)
 	}
 }
+
+func TestGrepROI_EmptyProjectZeroEventsUnchanged(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "text", args: []string{"--roi", "--path", root}},
+		{name: "markdown", args: []string{"--roi", "-f", "markdown", "--path", root}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := NewGrepCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(tc.args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("%s --roi on empty project failed: %v", tc.name, err)
+			}
+			if strings.Contains(buf.String(), "Top Intercepted Legacy Tools") {
+				t.Errorf("expected zero-event %s output to omit Top Intercepted Legacy Tools, got:\n%s", tc.name, buf.String())
+			}
+		})
+	}
+}
+
+func TestGrepROI_ToolBreakdownAllFormatsAndSince(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	now := time.Now().UTC()
+
+	events := []interceptor.ComplianceEvent{
+		// Old event outside --since 7d window (should only appear without --since).
+		{
+			Timestamp:            now.Add(-14 * 24 * time.Hour).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
+			Tool:                 "ag",
+			Compliant:            false,
+			CommandLine:          "ag legacy_symbol .",
+			EstimatedTokensSaved: 6000,
+		},
+		// Recent events inside --since 7d window: grep x3, rg x2, find x1, zgrep x2.
+		{
+			Timestamp:            now.Add(-6 * time.Hour).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindZgrep,
+			Tool:                 "zgrep",
+			Compliant:            true,
+			CommandLine:          "zgrep Engine pkg/search",
+			EstimatedTokensSaved: 6000,
+		},
+		{
+			Timestamp:            now.Add(-5 * time.Hour).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindZgrep,
+			Tool:                 "zqk grep",
+			Compliant:            true,
+			CommandLine:          "zqk grep --ast --kind struct",
+			EstimatedTokensSaved: 6000,
+		},
+		{
+			Timestamp:            now.Add(-4 * time.Hour).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
+			Tool:                 "grep",
+			Compliant:            false,
+			CommandLine:          "grep -rn TODO .",
+			EstimatedTokensSaved: 6000,
+		},
+		{
+			Timestamp:            now.Add(-3 * time.Hour).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
+			Tool:                 "grep",
+			Compliant:            false,
+			CommandLine:          "grep -rn FIXME .",
+			EstimatedTokensSaved: 6000,
+		},
+		{
+			Timestamp:            now.Add(-2 * time.Hour).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
+			Tool:                 "grep",
+			Compliant:            false,
+			CommandLine:          "grep -rn HACK .",
+			EstimatedTokensSaved: 6000,
+		},
+		{
+			Timestamp:            now.Add(-90 * time.Minute).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
+			Tool:                 "rg",
+			Compliant:            false,
+			CommandLine:          "rg ComplianceSummary .",
+			EstimatedTokensSaved: 6000,
+		},
+		{
+			Timestamp:            now.Add(-60 * time.Minute).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
+			Tool:                 "rg",
+			Compliant:            false,
+			CommandLine:          "rg TopIntercepted .",
+			EstimatedTokensSaved: 6000,
+		},
+		{
+			Timestamp:            now.Add(-30 * time.Minute).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindRawFindNudge,
+			Tool:                 "find",
+			Compliant:            false,
+			CommandLine:          "find . -name '*.go'",
+			EstimatedTokensSaved: 0,
+		},
+	}
+	for _, ev := range events {
+		if err := interceptor.RecordComplianceEvent(root, ev); err != nil {
+			t.Fatalf("RecordComplianceEvent failed: %v", err)
+		}
+	}
+
+	t.Run("text_since_7d", func(t *testing.T) {
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"--roi", "--since", "7d", root})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("text --roi --since 7d failed: %v", err)
+		}
+		out := buf.String()
+		wantLine := "Top Intercepted Legacy Tools:  grep (3), rg (2), find (1)"
+		if !strings.Contains(out, wantLine) {
+			t.Errorf("expected text output to contain %q, got:\n%s", wantLine, out)
+		}
+		if strings.Contains(out, "ag (1)") {
+			t.Errorf("expected old tool outside --since 7d to be excluded, got:\n%s", out)
+		}
+	})
+
+	t.Run("markdown_since_7d", func(t *testing.T) {
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"--roi", "--since", "7d", "-f", "markdown", root})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("markdown --roi --since 7d failed: %v", err)
+		}
+		out := buf.String()
+		for _, want := range []string{
+			"### Top Intercepted Legacy Tools",
+			"| Tool | Intercepted Count |",
+			"| `grep` | 3 |",
+			"| `rg` | 2 |",
+			"| `find` | 1 |",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("expected markdown output to contain %q, got:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "| `ag` |") {
+			t.Errorf("expected old tool outside --since 7d to be excluded from markdown, got:\n%s", out)
+		}
+	})
+
+	t.Run("json_since_7d", func(t *testing.T) {
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"--roi", "--since", "7d", "-f", "json", root})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("json --roi --since 7d failed: %v", err)
+		}
+		var got interceptor.ComplianceSummary
+		if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatalf("invalid json output: %v\n%s", err, buf.String())
+		}
+		if len(got.TopIntercepted) != 3 ||
+			got.TopIntercepted[0] != (interceptor.InterceptedToolStat{Tool: "grep", Count: 3}) ||
+			got.TopIntercepted[1] != (interceptor.InterceptedToolStat{Tool: "rg", Count: 2}) ||
+			got.TopIntercepted[2] != (interceptor.InterceptedToolStat{Tool: "find", Count: 1}) {
+			t.Fatalf("unexpected TopIntercepted in json: %+v", got.TopIntercepted)
+		}
+		if got.InterceptedByTool["grep"] != 3 || got.InterceptedByTool["rg"] != 2 || got.InterceptedByTool["find"] != 1 {
+			t.Fatalf("unexpected InterceptedByTool in json: %+v", got.InterceptedByTool)
+		}
+		if _, exists := got.InterceptedByTool["ag"]; exists {
+			t.Fatalf("expected old tool 'ag' excluded by --since 7d in json, got: %+v", got.InterceptedByTool)
+		}
+		if got.CompliantByTool["zgrep"] != 1 || got.CompliantByTool["zqk grep"] != 1 {
+			t.Fatalf("unexpected CompliantByTool in json: %+v", got.CompliantByTool)
+		}
+	})
+
+	t.Run("yaml_since_7d", func(t *testing.T) {
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"--roi", "--since", "7d", "-f", "yaml", root})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("yaml --roi --since 7d failed: %v", err)
+		}
+		var got interceptor.ComplianceSummary
+		if err := yaml.Unmarshal(buf.Bytes(), &got); err != nil {
+			t.Fatalf("invalid yaml output: %v\n%s", err, buf.String())
+		}
+		if len(got.TopIntercepted) != 3 ||
+			got.TopIntercepted[0] != (interceptor.InterceptedToolStat{Tool: "grep", Count: 3}) ||
+			got.TopIntercepted[1] != (interceptor.InterceptedToolStat{Tool: "rg", Count: 2}) ||
+			got.TopIntercepted[2] != (interceptor.InterceptedToolStat{Tool: "find", Count: 1}) {
+			t.Fatalf("unexpected TopIntercepted in yaml: %+v", got.TopIntercepted)
+		}
+		if got.InterceptedByTool["grep"] != 3 || got.InterceptedByTool["rg"] != 2 || got.InterceptedByTool["find"] != 1 {
+			t.Fatalf("unexpected InterceptedByTool in yaml: %+v", got.InterceptedByTool)
+		}
+	})
+
+	t.Run("compliant_only_omits_top_intercepted", func(t *testing.T) {
+		compliantRoot := t.TempDir()
+		if err := interceptor.RecordComplianceEvent(compliantRoot, interceptor.ComplianceEvent{
+			Timestamp:            now.Add(-1 * time.Hour).Format(time.RFC3339),
+			Kind:                 interceptor.ComplianceKindZgrep,
+			Tool:                 "zgrep",
+			Compliant:            true,
+			CommandLine:          "zgrep Engine pkg/search",
+			EstimatedTokensSaved: 6000,
+		}); err != nil {
+			t.Fatalf("RecordComplianceEvent failed: %v", err)
+		}
+		for _, format := range []string{"", "markdown"} {
+			cmd := NewGrepCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			args := []string{"--roi", compliantRoot}
+			if format != "" {
+				args = []string{"--roi", "-f", format, compliantRoot}
+			}
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("compliant-only format=%q failed: %v", format, err)
+			}
+			if strings.Contains(buf.String(), "Top Intercepted Legacy Tools") {
+				t.Errorf("expected compliant-only format=%q to omit Top Intercepted Legacy Tools, got:\n%s", format, buf.String())
+			}
+		}
+	})
+}
