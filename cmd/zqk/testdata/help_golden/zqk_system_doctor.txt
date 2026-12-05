@@ -1,21 +1,29 @@
-Run a fast, read-only, non-destructive pre-flight health check across five
+Run a fast, read-only, non-destructive pre-flight health check across six
 
 workspace dimensions: supervised daemons, project-local MCP configuration,
 
-workspace skill seal integrity, strategic alignment cache freshness, and
+workspace skill seal integrity, strategic alignment cache freshness,
 
-host storage hygiene (stale locks and orphaned temp files).
+host storage hygiene (stale locks and orphaned temp files), and workspace
+
+disk space.
 
 
 
-Exits non-zero on failures. Pass --strict to also exit non-zero on warnings.
+Use --check to run a specific subset of checks (daemons, mcp, skills,
 
-Pass --fix to safely auto-remediate fixable issues (stale locks/temps, stale
+alignment, hygiene, disk). Exits non-zero on failures. Pass --strict to
 
-alignment cache, and stale/stopped daemons) and re-verify.
+also exit non-zero on warnings. Pass --fix to safely auto-remediate fixable
+
+issues (stale locks/temps, stale alignment cache, and stale/stopped daemons)
+
+and re-verify.
 
   Run unified pre-flight diagnostics
   zqk system doctor
+  Run only specific diagnostic checks
+  zqk system doctor --check daemons,disk
   Safely auto-remediate fixable issues and re-verify
   zqk system doctor --fix
   Fail on warnings as well as failures (CI/pre-flight gate)
@@ -29,6 +37,7 @@ Usage:
   zqk system doctor [flags]
 
 Flags:
+      --check stringArray                    Filter checks to run (daemons, mcp, skills, alignment, hygiene, disk; comma-separated or repeatable)
       --columns string                       Override column widths for table output (format: field:width)
       --fix[=true|false]                     Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons) and re-check
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")

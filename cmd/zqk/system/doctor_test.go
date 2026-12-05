@@ -31,6 +31,15 @@ func setupInitializedDoctorProject(t *testing.T) string {
 
 func runDoctorCmdForTest(t *testing.T, root string, deps doctorDeps, flags map[string]string) (string, error) {
 	t.Helper()
+	var flagPairs [][2]string
+	for k, v := range flags {
+		flagPairs = append(flagPairs, [2]string{k, v})
+	}
+	return runDoctorCmdForTestWithFlagPairs(t, root, deps, flagPairs)
+}
+
+func runDoctorCmdForTestWithFlagPairs(t *testing.T, root string, deps doctorDeps, flags [][2]string) (string, error) {
+	t.Helper()
 	cmd := newDoctorCmdWithDeps(deps)
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -41,8 +50,8 @@ func runDoctorCmdForTest(t *testing.T, root string, deps doctorDeps, flags map[s
 		baseCtx = context.Background()
 	}
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(baseCtx, &out))
-	for k, v := range flags {
-		require.NoError(t, cmd.Flags().Set(k, v))
+	for _, kv := range flags {
+		require.NoError(t, cmd.Flags().Set(kv[0], kv[1]))
 	}
 	err := cmd.RunE(cmd, nil)
 	return out.String(), err
@@ -306,6 +315,13 @@ func TestSystemDoctor_RegisteredAndVisibleOnSystemCmd(t *testing.T) {
 			found = true
 			assert.False(t, sub.Hidden, "system doctor must be visible in default system help")
 			assert.NotNil(t, sub.Flags().Lookup(doctorFlagFix), "system doctor must expose --fix flag")
+			checkFlag := sub.Flags().Lookup(doctorFlagCheck)
+			require.NotNil(t, checkFlag, "system doctor must expose --check flag")
+			assert.Equal(t, "stringArray", checkFlag.Value.Type())
+			assert.Contains(t, sub.Short, "disk")
+			assert.Contains(t, sub.Long, "six")
+			assert.Contains(t, sub.Long, "disk space")
+			assert.Contains(t, sub.Long, "--check")
 			break
 		}
 	}
@@ -611,4 +627,224 @@ func TestSystemDoctor_DiskVerdictsAndStrictMode(t *testing.T) {
 	assert.Equal(t, DoctorStatusFail, byName[doctorCheckDisk].Status)
 	assert.Contains(t, byName[doctorCheckDisk].Detail, "below fail threshold")
 	assert.Contains(t, byName[doctorCheckDisk].Remediation, "ENOSPC")
+}
+
+func countingPassDoctorDeps(counts map[string]int) doctorDeps {
+	return doctorDeps{
+		checkDaemons: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckDaemons]++
+			return DoctorCheck{Name: doctorCheckDaemons, Status: DoctorStatusPass, Detail: "all daemons running"}
+		},
+		checkMCP: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckMCP]++
+			return DoctorCheck{Name: doctorCheckMCP, Status: DoctorStatusPass, Detail: "MCP config healthy"}
+		},
+		checkSkills: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckSkills]++
+			return DoctorCheck{Name: doctorCheckSkills, Status: DoctorStatusPass, Detail: "all skills verified"}
+		},
+		checkAlignment: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckAlignment]++
+			return DoctorCheck{Name: doctorCheckAlignment, Status: DoctorStatusPass, Detail: "alignment score 100.0% (fresh)"}
+		},
+		checkHygiene: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckHygiene]++
+			return DoctorCheck{Name: doctorCheckHygiene, Status: DoctorStatusPass, Detail: "no stale locks"}
+		},
+		checkDisk: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckDisk]++
+			return DoctorCheck{Name: doctorCheckDisk, Status: DoctorStatusPass, Detail: "available disk space 42.00 GiB"}
+		},
+	}
+}
+
+func TestSystemDoctor_CheckFilterSelectionModes(t *testing.T) {
+	t.Parallel()
+	root := setupInitializedDoctorProject(t)
+
+	// 1. Single check (--check disk)
+	singleCounts := map[string]int{}
+	singleOut, err := runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(singleCounts), [][2]string{
+		{doctorFlagCheck, "disk"},
+		{"format", "json"},
+	})
+	require.NoError(t, err)
+	var singleReport DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(singleOut), &singleReport))
+	assert.Equal(t, DoctorStatusPass, singleReport.OverallStatus)
+	assert.Equal(t, 1, singleReport.Passed)
+	assert.Equal(t, 0, singleReport.Warned)
+	assert.Equal(t, 0, singleReport.Failed)
+	require.Len(t, singleReport.Checks, 1)
+	assert.Equal(t, doctorCheckDisk, singleReport.Checks[0].Name)
+	assert.Equal(t, map[string]int{doctorCheckDisk: 1}, singleCounts)
+
+	// 2. CSV in reverse order (--check disk,daemons) preserves canonical order
+	csvCounts := map[string]int{}
+	csvOut, err := runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(csvCounts), [][2]string{
+		{doctorFlagCheck, "disk,daemons"},
+		{"format", "json"},
+	})
+	require.NoError(t, err)
+	var csvReport DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(csvOut), &csvReport))
+	assert.Equal(t, 2, csvReport.Passed)
+	require.Len(t, csvReport.Checks, 2)
+	assert.Equal(t, doctorCheckDaemons, csvReport.Checks[0].Name)
+	assert.Equal(t, doctorCheckDisk, csvReport.Checks[1].Name)
+	assert.Equal(t, map[string]int{doctorCheckDaemons: 1, doctorCheckDisk: 1}, csvCounts)
+
+	// 3. Repeatable flags (--check mcp --check skills)
+	repCounts := map[string]int{}
+	repOut, err := runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(repCounts), [][2]string{
+		{doctorFlagCheck, "mcp"},
+		{doctorFlagCheck, "skills"},
+		{"format", "json"},
+	})
+	require.NoError(t, err)
+	var repReport DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(repOut), &repReport))
+	assert.Equal(t, 2, repReport.Passed)
+	require.Len(t, repReport.Checks, 2)
+	assert.Equal(t, doctorCheckMCP, repReport.Checks[0].Name)
+	assert.Equal(t, doctorCheckSkills, repReport.Checks[1].Name)
+	assert.Equal(t, map[string]int{doctorCheckMCP: 1, doctorCheckSkills: 1}, repCounts)
+
+	// 4. Case-insensitivity, whitespace trimming, and deduplication + table summary
+	dedupCounts := map[string]int{}
+	tableOut, err := runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(dedupCounts), [][2]string{
+		{doctorFlagCheck, " DISK , Alignment "},
+		{doctorFlagCheck, "disk"},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, tableOut, "alignment")
+	assert.Contains(t, tableOut, "disk")
+	assert.NotContains(t, tableOut, "daemons")
+	assert.Contains(t, tableOut, "Summary: 2 passed, 0 warned, 0 failed")
+	assert.Equal(t, map[string]int{doctorCheckAlignment: 1, doctorCheckDisk: 1}, dedupCounts)
+}
+
+func TestSystemDoctor_CheckFilterScopesExitStatusAndFix(t *testing.T) {
+	t.Parallel()
+	root := setupInitializedDoctorProject(t)
+
+	hygieneFixed := false
+	hygieneRemediations := 0
+	alignmentRemediations := 0
+	daemonsRemediations := 0
+	daemonsChecks := 0
+	alignmentChecks := 0
+
+	deps := allPassDoctorDeps()
+	deps.checkDaemons = func(_ context.Context, _ string) DoctorCheck {
+		daemonsChecks++
+		return DoctorCheck{
+			Name:        doctorCheckDaemons,
+			Status:      DoctorStatusFail,
+			Detail:      "1 daemon(s) running on stale binary: scheduler",
+			Remediation: paths.CLIUsage("daemon", "recycle"),
+		}
+	}
+	deps.checkAlignment = func(_ context.Context, _ string) DoctorCheck {
+		alignmentChecks++
+		return DoctorCheck{
+			Name:        doctorCheckAlignment,
+			Status:      DoctorStatusWarn,
+			Detail:      "alignment cache is stale",
+			Remediation: paths.CLIUsage("system", "align"),
+		}
+	}
+	deps.checkHygiene = func(_ context.Context, _ string) DoctorCheck {
+		if !hygieneFixed {
+			return DoctorCheck{
+				Name:        doctorCheckHygiene,
+				Status:      DoctorStatusWarn,
+				Detail:      "1 stale lock(s), 0 orphaned temp file(s)",
+				Remediation: paths.CLIUsage("system", "resource-hygiene"),
+			}
+		}
+		return DoctorCheck{Name: doctorCheckHygiene, Status: DoctorStatusPass, Detail: "no stale locks"}
+	}
+	deps.remediateHygiene = func(_ context.Context, _ string) (string, error) {
+		hygieneRemediations++
+		hygieneFixed = true
+		return "hygiene: reaped 1 stale lock(s) and 0 orphaned temp file(s)", nil
+	}
+	deps.remediateAlignment = func(_ context.Context, _ string) (string, error) {
+		alignmentRemediations++
+		return "alignment: refreshed", nil
+	}
+	deps.remediateDaemons = func(_ context.Context, _ string) (string, error) {
+		daemonsRemediations++
+		return "daemons: recycled", nil
+	}
+
+	// Selecting only disk passes even in --strict mode despite unselected daemons fail & alignment warn.
+	diskOut, err := runDoctorCmdForTestWithFlagPairs(t, root, deps, [][2]string{
+		{doctorFlagCheck, "disk"},
+		{doctorFlagStrict, "true"},
+		{"format", "json"},
+	})
+	require.NoError(t, err)
+	var diskReport DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(diskOut), &diskReport))
+	assert.Equal(t, DoctorStatusPass, diskReport.OverallStatus)
+	assert.Equal(t, 1, diskReport.Passed)
+	assert.Equal(t, 0, diskReport.Warned)
+	assert.Equal(t, 0, diskReport.Failed)
+	assert.Equal(t, 0, daemonsChecks)
+	assert.Equal(t, 0, alignmentChecks)
+
+	// Selecting --check hygiene --fix remediates ONLY hygiene and never touches unselected checks/remediations.
+	fixOut, err := runDoctorCmdForTestWithFlagPairs(t, root, deps, [][2]string{
+		{doctorFlagCheck, "hygiene"},
+		{doctorFlagFix, "true"},
+		{"format", "json"},
+	})
+	require.NoError(t, err)
+	var fixReport DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(fixOut), &fixReport))
+	assert.Equal(t, DoctorStatusPass, fixReport.OverallStatus)
+	assert.Equal(t, 1, fixReport.Passed)
+	assert.Equal(t, 0, fixReport.Warned)
+	assert.Equal(t, 0, fixReport.Failed)
+	require.Len(t, fixReport.Checks, 1)
+	assert.Equal(t, doctorCheckHygiene, fixReport.Checks[0].Name)
+	require.Len(t, fixReport.Remediations, 1)
+	assert.Contains(t, fixReport.Remediations[0], "hygiene: reaped 1 stale lock(s)")
+	assert.Equal(t, 1, hygieneRemediations)
+	assert.Equal(t, 0, alignmentRemediations)
+	assert.Equal(t, 0, daemonsRemediations)
+	assert.Equal(t, 0, daemonsChecks)
+	assert.Equal(t, 0, alignmentChecks)
+}
+
+func TestSystemDoctor_CheckFilterUnknownFailsClosed(t *testing.T) {
+	t.Parallel()
+	root := setupInitializedDoctorProject(t)
+
+	counts := map[string]int{}
+	_, err := runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(counts), [][2]string{
+		{doctorFlagCheck, "bogus"},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bogus")
+	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk")
+	assert.Empty(t, counts, "invalid --check must fail closed before running any diagnostic checks")
+
+	_, err = runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(counts), [][2]string{
+		{doctorFlagCheck, "daemons,bogus,nope"},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bogus")
+	assert.Contains(t, err.Error(), "nope")
+	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk")
+	assert.Empty(t, counts)
+
+	_, err = runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(counts), [][2]string{
+		{doctorFlagCheck, " , "},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk")
+	assert.Empty(t, counts)
 }
