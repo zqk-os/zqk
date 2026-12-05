@@ -31,6 +31,14 @@ const (
 
 	gitStatusTimeout         = 5 * time.Second
 	untrackedPorcelainPrefix = "?? "
+
+	defaultSiblingWebsiteDirName = "zqkos-website"
+	defaultWebsiteManifestFile   = "package.json"
+	defaultSiblingHomebrewTapDir = "homebrew-tap"
+	defaultHomebrewFormulaSubdir = "Formula"
+	defaultHomebrewFormulaFile   = "zqk.rb"
+	defaultDocsDirName           = "docs"
+	defaultDocsIndexFile         = "index.html"
 )
 
 var (
@@ -77,6 +85,88 @@ type PreflightReport struct {
 	Passed  bool             `json:"passed"`
 	Checks  []PreflightCheck `json:"checks"`
 	Summary string           `json:"summary"`
+}
+
+// ReleaseSurfaceDiscoveryOptions configures auto-discovery of sibling release parity surfaces
+// relative to a repository root. Explicit paths always take precedence over auto-discovery.
+type ReleaseSurfaceDiscoveryOptions struct {
+	RepoRoot            string
+	DocsPortalRoot      string
+	WebsiteRoot         string
+	HomebrewFormulaPath string
+}
+
+// DiscoveredReleaseSurfaces holds resolved paths and discovery metadata for release parity surfaces.
+type DiscoveredReleaseSurfaces struct {
+	DocsPortalRoot           string
+	DocsPortalAutoDiscovered bool
+
+	WebsiteRoot           string
+	WebsiteAutoDiscovered bool
+	WebsiteNote           string
+
+	HomebrewFormulaPath    string
+	HomebrewAutoDiscovered bool
+	HomebrewNote           string
+}
+
+// DiscoverReleaseSurfaces resolves release parity surface paths relative to RepoRoot.
+// Explicit DocsPortalRoot, WebsiteRoot, and HomebrewFormulaPath values always override auto-discovery.
+// When omitted:
+//   - DocsPortalRoot checks <repo>/docs/index.html and uses <repo>/docs if present.
+//   - WebsiteRoot checks ../zqkos-website (requiring package.json to be present).
+//   - HomebrewFormulaPath checks ../homebrew-tap/Formula/zqk.rb (requiring a regular file).
+func DiscoverReleaseSurfaces(opts ReleaseSurfaceDiscoveryOptions) DiscoveredReleaseSurfaces {
+	res := DiscoveredReleaseSurfaces{
+		DocsPortalRoot:      strings.TrimSpace(opts.DocsPortalRoot),
+		WebsiteRoot:         strings.TrimSpace(opts.WebsiteRoot),
+		HomebrewFormulaPath: strings.TrimSpace(opts.HomebrewFormulaPath),
+	}
+
+	repoRoot := strings.TrimSpace(opts.RepoRoot)
+	if repoRoot == "" {
+		return res
+	}
+
+	absRepoRoot, err := filepath.Abs(repoRoot)
+	if err != nil {
+		absRepoRoot = repoRoot
+	}
+	parentDir := filepath.Dir(absRepoRoot)
+
+	if res.DocsPortalRoot == "" {
+		docsDir := filepath.Join(absRepoRoot, defaultDocsDirName)
+		docsIndex := filepath.Join(docsDir, defaultDocsIndexFile)
+		if info, statErr := fileutil.Stat(docsIndex); statErr == nil && !info.IsDir() {
+			res.DocsPortalRoot = docsDir
+			res.DocsPortalAutoDiscovered = true
+		}
+	}
+
+	if res.WebsiteRoot == "" {
+		websiteCandidate := filepath.Join(parentDir, defaultSiblingWebsiteDirName)
+		manifestPath := filepath.Join(websiteCandidate, defaultWebsiteManifestFile)
+		dirInfo, dirErr := fileutil.Stat(websiteCandidate)
+		pkgInfo, pkgErr := fileutil.Stat(manifestPath)
+		if dirErr == nil && dirInfo.IsDir() && pkgErr == nil && !pkgInfo.IsDir() {
+			res.WebsiteRoot = websiteCandidate
+			res.WebsiteAutoDiscovered = true
+		} else {
+			res.WebsiteNote = fmt.Sprintf("auto-discovery did not find sibling website repo at %s (expected directory containing %s); skipping website version parity check", websiteCandidate, defaultWebsiteManifestFile)
+		}
+	}
+
+	if res.HomebrewFormulaPath == "" {
+		formulaCandidate := filepath.Join(parentDir, defaultSiblingHomebrewTapDir, defaultHomebrewFormulaSubdir, defaultHomebrewFormulaFile)
+		if info, statErr := fileutil.Stat(formulaCandidate); statErr == nil && !info.IsDir() {
+			res.HomebrewFormulaPath = formulaCandidate
+			res.HomebrewAutoDiscovered = true
+		} else {
+			res.HomebrewNote = fmt.Sprintf("auto-discovery did not find local Homebrew formula at %s; skipping homebrew formula parity check", formulaCandidate)
+		}
+	}
+
+	return res
 }
 
 // RunPreflight executes all release pre-flight verification gates for a target release version.

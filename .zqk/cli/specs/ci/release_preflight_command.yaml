@@ -22,6 +22,10 @@ flags:
       type: bool
       default: "false"
       description: Ignore untracked local ZQK runtime and IDE onboarding files during clean worktree verification (still fails on tracked changes or untracked source/docs files)
+    - name: check-all
+      type: bool
+      default: "false"
+      description: Enable --check-docs-parity and auto-discover sibling release surfaces (../zqkos-website, ../homebrew-tap/Formula/zqk.rb, and local docs/index.html); explicit path flags override auto-discovery
     - name: check-docs-parity
       type: bool
       default: "false"
@@ -48,6 +52,8 @@ help:
           command: "%s ci release-preflight --version v0.11.6 --skip-git"
         - comment: Run release pre-flight in a live workspace ignoring untracked local runtime files
           command: "%s ci release-preflight --version v0.11.6 --allow-untracked-runtime"
+        - comment: Verify all 4 release surfaces with automatic sibling discovery
+          command: "%s ci release-preflight --version v0.11.6 --check-all"
         - comment: Verify release docs, docs-portal, website, and Homebrew formula parity
           command: "%s ci release-preflight --version v0.11.6 --check-docs-parity --docs-portal-root ../zqk-docs --website-root ../zqk-web --homebrew-formula ../homebrew-tap/Formula/zqk.rb"
 run_e: runReleasePreflight

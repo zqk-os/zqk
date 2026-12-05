@@ -528,3 +528,199 @@ func TestCICmd_ReleasePreflight_AllowUntrackedRuntimeFlag(t *testing.T) {
 	assert.False(t, modReport.Passed)
 	assert.Equal(t, releasegate.PreflightStatusFail, findPreflightCheck(t, &modReport, "clean_worktree").Status)
 }
+
+func TestCICmd_ReleasePreflight_CheckAllAutoDiscoversAllSurfaces(t *testing.T) {
+	t.Parallel()
+
+	parentDir := t.TempDir()
+	repoRoot := filepath.Join(parentDir, "zqk")
+	websiteRoot := filepath.Join(parentDir, "zqkos-website")
+	tapRoot := filepath.Join(parentDir, "homebrew-tap")
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.19", "# Release v0.11.19\n\n- Clean public release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\nset -euo pipefail\n")
+	writePreflightFixtureFile(t, repoRoot, "docs/index.html", "<html><body><h1>ZQK Docs v0.11.19</h1></body></html>\n")
+	writePreflightFixtureFile(t, repoRoot, "docs/guides/GETTING_STARTED.md", "# Getting Started\n")
+	writePreflightFixtureFile(t, repoRoot, "docs/guides/README.md", "# Guides\n\n- [Getting Started](./GETTING_STARTED.md)\n")
+	writePreflightFixtureFile(t, websiteRoot, "package.json", "{\"name\":\"zqkos-website\"}\n")
+	writePreflightFixtureFile(t, websiteRoot, "src/App.tsx", "export const RELEASE_BADGE = \"v0.11.19\";\n")
+	writePreflightFixtureFile(t, tapRoot, "Formula/zqk.rb", sampleHomebrewFormulaFixture("0.11.19"))
+
+	// Human output
+	humanOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.19",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--check-all",
+	)
+	require.NoError(t, err)
+	assert.Contains(t, humanOut, "Status: PASS")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:release_notes_present")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:docs_portal_html_parity")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:website_version_parity")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:homebrew_formula_parity")
+	assert.Contains(t, humanOut, "[PASS] docs_parity:docs_guides_relative_links")
+
+	// JSON output
+	jsonOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.19",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--check-all",
+		"-f", "json",
+	)
+	require.NoError(t, err)
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	assert.True(t, report.Passed)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:docs_portal_html_parity").Status)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:website_version_parity").Status)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:homebrew_formula_parity").Status)
+}
+
+func TestCICmd_ReleasePreflight_CheckAllExplicitOverridesAutoDiscovery(t *testing.T) {
+	t.Parallel()
+
+	parentDir := t.TempDir()
+	repoRoot := filepath.Join(parentDir, "zqk")
+	staleWebsite := filepath.Join(parentDir, "zqkos-website")
+	staleTap := filepath.Join(parentDir, "homebrew-tap")
+	freshWebsite := filepath.Join(parentDir, "override-website")
+	freshTap := filepath.Join(parentDir, "override-tap")
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.19", "# Release v0.11.19\n\n- Clean release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+
+	// Seed STALE sibling repos that would fail if auto-discovery were not overridden.
+	writePreflightFixtureFile(t, staleWebsite, "package.json", "{\"name\":\"zqkos-website\"}\n")
+	writePreflightFixtureFile(t, staleWebsite, "src/App.tsx", "export const RELEASE_BADGE = \"v0.11.18\";\n")
+	writePreflightFixtureFile(t, staleTap, "Formula/zqk.rb", sampleHomebrewFormulaFixture("0.11.18"))
+
+	// Seed FRESH explicit override surfaces.
+	writePreflightFixtureFile(t, freshWebsite, "src/App.tsx", "export const RELEASE_BADGE = \"v0.11.19\";\n")
+	freshFormulaPath := writePreflightFixtureFile(t, freshTap, "Formula/zqk.rb", sampleHomebrewFormulaFixture("0.11.19"))
+
+	jsonOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.19",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--check-all",
+		"--website-root", freshWebsite,
+		"--homebrew-formula", freshFormulaPath,
+		"-f", "json",
+	)
+	require.NoError(t, err)
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	assert.True(t, report.Passed)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:website_version_parity").Status)
+	assert.Equal(t, releasegate.PreflightStatusPass, findPreflightCheck(t, &report, "docs_parity:homebrew_formula_parity").Status)
+}
+
+func TestCICmd_ReleasePreflight_CheckAllStaleAutoDiscoveredSurfacesFailClosed(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stale_auto_discovered_website", func(t *testing.T) {
+		t.Parallel()
+
+		parentDir := t.TempDir()
+		repoRoot := filepath.Join(parentDir, "zqk")
+		websiteRoot := filepath.Join(parentDir, "zqkos-website")
+
+		writePreflightFixtureNotes(t, repoRoot, "v0.11.19", "# Release v0.11.19\n\n- Clean release notes.\n")
+		writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+		writePreflightFixtureFile(t, websiteRoot, "package.json", "{\"name\":\"zqkos-website\"}\n")
+		writePreflightFixtureFile(t, websiteRoot, "src/App.tsx", "export const RELEASE_BADGE = \"v0.11.18\";\n")
+
+		jsonOut, err := executeReleasePreflight(
+			t,
+			"--version", "v0.11.19",
+			"--repo-root", repoRoot,
+			"--skip-git",
+			"--check-all",
+			"-f", "json",
+		)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "release pre-flight failed")
+
+		var report releasegate.PreflightReport
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+		assert.False(t, report.Passed)
+
+		webChk := findPreflightCheck(t, &report, "docs_parity:website_version_parity")
+		assert.Equal(t, releasegate.PreflightStatusFail, webChk.Status)
+		assert.Contains(t, webChk.Detail, "v0.11.18")
+		assert.Contains(t, webChk.Detail, "v0.11.19")
+	})
+
+	t.Run("stale_auto_discovered_homebrew_formula", func(t *testing.T) {
+		t.Parallel()
+
+		parentDir := t.TempDir()
+		repoRoot := filepath.Join(parentDir, "zqk")
+		tapRoot := filepath.Join(parentDir, "homebrew-tap")
+
+		writePreflightFixtureNotes(t, repoRoot, "v0.11.19", "# Release v0.11.19\n\n- Clean release notes.\n")
+		writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+		writePreflightFixtureFile(t, tapRoot, "Formula/zqk.rb", sampleHomebrewFormulaFixture("0.11.18"))
+
+		jsonOut, err := executeReleasePreflight(
+			t,
+			"--version", "v0.11.19",
+			"--repo-root", repoRoot,
+			"--skip-git",
+			"--check-all",
+			"-f", "json",
+		)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "release pre-flight failed")
+
+		var report releasegate.PreflightReport
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+		assert.False(t, report.Passed)
+
+		brewChk := findPreflightCheck(t, &report, "docs_parity:homebrew_formula_parity")
+		assert.Equal(t, releasegate.PreflightStatusFail, brewChk.Status)
+		assert.Contains(t, brewChk.Detail, "0.11.18")
+		assert.Contains(t, brewChk.Detail, "0.11.19")
+	})
+}
+
+func TestCICmd_ReleasePreflight_CheckAllMissingSiblingsSkipWithDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	parentDir := t.TempDir()
+	repoRoot := filepath.Join(parentDir, "zqk")
+
+	writePreflightFixtureNotes(t, repoRoot, "v0.11.19", "# Release v0.11.19\n\n- Clean release notes.\n")
+	writePreflightFixtureFile(t, repoRoot, "scripts/open-core/docs-portal/deploy-docs-portal.sh", "#!/usr/bin/env bash\n")
+
+	jsonOut, err := executeReleasePreflight(
+		t,
+		"--version", "v0.11.19",
+		"--repo-root", repoRoot,
+		"--skip-git",
+		"--check-all",
+		"-f", "json",
+	)
+	require.NoError(t, err)
+
+	var report releasegate.PreflightReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	assert.True(t, report.Passed)
+
+	webChk := findPreflightCheck(t, &report, "docs_parity:website_version_parity")
+	assert.Equal(t, releasegate.DocsParityStatusSkip, webChk.Status)
+	assert.Contains(t, webChk.Detail, "zqkos-website")
+	assert.Contains(t, webChk.Remediation, "--website-root")
+
+	brewChk := findPreflightCheck(t, &report, "docs_parity:homebrew_formula_parity")
+	assert.Equal(t, releasegate.DocsParityStatusSkip, brewChk.Status)
+	assert.Contains(t, brewChk.Detail, "zqk.rb")
+	assert.Contains(t, brewChk.Remediation, "--homebrew-formula")
+}

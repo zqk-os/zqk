@@ -25,25 +25,30 @@ const (
 	flagRepoRoot              = "repo-root"
 	flagSkipGit               = "skip-git"
 	flagAllowUntrackedRuntime = "allow-untracked-runtime"
+	flagCheckAll              = "check-all"
 	flagCheckDocsParity       = "check-docs-parity"
 	flagDocsPortalRoot        = "docs-portal-root"
 	flagWebsiteRoot           = "website-root"
 	flagHomebrewFormula       = "homebrew-formula"
 
-	docsParityCheckPrefix    = "docs_parity:"
-	checkDocsPortalHTML      = "docs_parity:docs_portal_html_parity"
-	checkDocsGuidesLinks     = "docs_parity:docs_guides_relative_links"
-	docsGuidesReadmeRelPath  = "docs/guides/README.md"
-	docsPortalDeployScript   = "scripts/open-core/docs-portal/deploy-docs-portal.sh"
-	htmlFileExt              = ".html"
-	preflightVerdictPass     = "PASS"
-	preflightVerdictFail     = "FAIL"
-	httpSchemePrefix         = "http://"
-	httpsSchemePrefix        = "https://"
-	mailtoSchemePrefix       = "mailto:"
-	markdownAnchorPrefix     = "#"
-	markdownQuerySeparator   = "?"
-	preflightFailureFallback = "blocking pre-flight checks failed"
+	docsParityCheckPrefix       = "docs_parity:"
+	docsParityWebsiteCheckName  = "website_version_parity"
+	docsParityHomebrewCheckName = "homebrew_formula_parity"
+	checkDocsPortalHTML         = "docs_parity:docs_portal_html_parity"
+	checkDocsGuidesLinks        = "docs_parity:docs_guides_relative_links"
+	docsGuidesReadmeRelPath     = "docs/guides/README.md"
+	docsPortalDeployScript      = "scripts/open-core/docs-portal/deploy-docs-portal.sh"
+	websiteAutoDiscoverRemedy   = "Clone zqkos-website next to this repository or pass --website-root <path> to enforce website version parity."
+	homebrewAutoDiscoverRemedy  = "Clone homebrew-tap next to this repository or pass --homebrew-formula <path> to enforce Homebrew formula parity."
+	htmlFileExt                 = ".html"
+	preflightVerdictPass        = "PASS"
+	preflightVerdictFail        = "FAIL"
+	httpSchemePrefix            = "http://"
+	httpsSchemePrefix           = "https://"
+	mailtoSchemePrefix          = "mailto:"
+	markdownAnchorPrefix        = "#"
+	markdownQuerySeparator      = "?"
+	preflightFailureFallback    = "blocking pre-flight checks failed"
 )
 
 var (
@@ -72,6 +77,7 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	trimmedVersion := strings.TrimSpace(version)
 	skipGit, _ := cmd.Flags().GetBool(flagSkipGit)
 	allowUntrackedRuntime, _ := cmd.Flags().GetBool(flagAllowUntrackedRuntime)
+	checkAll, _ := cmd.Flags().GetBool(flagCheckAll)
 	checkDocsParity, _ := cmd.Flags().GetBool(flagCheckDocsParity)
 	docsPortalRoot, _ := cmd.Flags().GetString(flagDocsPortalRoot)
 	websiteRoot, _ := cmd.Flags().GetString(flagWebsiteRoot)
@@ -79,7 +85,20 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	docsPortalRoot = strings.TrimSpace(docsPortalRoot)
 	websiteRoot = strings.TrimSpace(websiteRoot)
 	homebrewFormula = strings.TrimSpace(homebrewFormula)
-	if docsPortalRoot != "" || websiteRoot != "" || homebrewFormula != "" {
+
+	var discovered releasegate.DiscoveredReleaseSurfaces
+	if checkAll {
+		checkDocsParity = true
+		discovered = releasegate.DiscoverReleaseSurfaces(releasegate.ReleaseSurfaceDiscoveryOptions{
+			RepoRoot:            repoRoot,
+			DocsPortalRoot:      docsPortalRoot,
+			WebsiteRoot:         websiteRoot,
+			HomebrewFormulaPath: homebrewFormula,
+		})
+		docsPortalRoot = discovered.DocsPortalRoot
+		websiteRoot = discovered.WebsiteRoot
+		homebrewFormula = discovered.HomebrewFormulaPath
+	} else if docsPortalRoot != "" || websiteRoot != "" || homebrewFormula != "" {
 		checkDocsParity = true
 	}
 
@@ -91,7 +110,7 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	})
 
 	if runErr == nil && checkDocsParity && report != nil {
-		if parityErr := appendDocsParityChecks(report, repoRoot, trimmedVersion, docsPortalRoot, websiteRoot, homebrewFormula); parityErr != nil {
+		if parityErr := appendDocsParityChecks(report, repoRoot, trimmedVersion, docsPortalRoot, websiteRoot, homebrewFormula, discovered); parityErr != nil {
 			runErr = parityErr
 		}
 	}
@@ -116,7 +135,7 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func appendDocsParityChecks(report *releasegate.PreflightReport, repoRoot, version, docsPortalRoot, websiteRoot, homebrewFormula string) error {
+func appendDocsParityChecks(report *releasegate.PreflightReport, repoRoot, version, docsPortalRoot, websiteRoot, homebrewFormula string, discovered releasegate.DiscoveredReleaseSurfaces) error {
 	parityReport, err := releasegate.VerifyReleaseDocsParity(releasegate.DocsParityOptions{
 		RepoRoot:            repoRoot,
 		Version:             version,
@@ -128,11 +147,27 @@ func appendDocsParityChecks(report *releasegate.PreflightReport, repoRoot, versi
 	}
 
 	for _, chk := range parityReport.Checks {
+		detail := chk.Detail
+		remediation := chk.Remediation
+		if chk.Status == releasegate.DocsParityStatusSkip {
+			switch chk.Name {
+			case docsParityWebsiteCheckName:
+				if discovered.WebsiteNote != "" {
+					detail = discovered.WebsiteNote
+					remediation = websiteAutoDiscoverRemedy
+				}
+			case docsParityHomebrewCheckName:
+				if discovered.HomebrewNote != "" {
+					detail = discovered.HomebrewNote
+					remediation = homebrewAutoDiscoverRemedy
+				}
+			}
+		}
 		report.Checks = append(report.Checks, releasegate.PreflightCheck{
 			Name:        docsParityCheckPrefix + chk.Name,
 			Status:      chk.Status,
-			Detail:      chk.Detail,
-			Remediation: chk.Remediation,
+			Detail:      detail,
+			Remediation: remediation,
 		})
 	}
 
