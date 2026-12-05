@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
+	"gopkg.in/yaml.v3"
 )
 
 func TestDoctorCmd_MetadataAndFlags(t *testing.T) {
@@ -166,4 +167,40 @@ func TestDoctorCmd_SideEffectsCLI(t *testing.T) {
 	assert.True(t, report.OK)
 	require.NotNil(t, report.SideEffects)
 	assert.True(t, report.SideEffects.OK)
+}
+
+func TestDoctorCmd_YAMLOutputClean(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh-based test runs on unix")
+	}
+	projectRoot := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+	cmd := NewDoctorCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--side-effects", "-f", "yaml", "--", "sh", "-c", "true"})
+
+	err := cmd.Execute()
+	require.NoError(t, err)
+
+	var decoded map[string]any
+	require.NoError(t, yaml.Unmarshal(stdout.Bytes(), &decoded), "stdout must be valid YAML, got: %s", stdout.String())
+	assert.Equal(t, true, decoded["ok"])
+}
+
+func TestDoctorCmd_UnsupportedFormatFailsClosed(t *testing.T) {
+	cmd := NewDoctorCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"-f", "xml"})
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported --format")
+	assert.Contains(t, err.Error(), "yaml")
 }
