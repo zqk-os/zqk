@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	primepkg "github.com/zqk-os/zqk/pkg/prime"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -94,12 +95,20 @@ func runPrimeExecution(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if strings.ToLower(format) == primepkg.FormatJSON {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case primepkg.FormatJSON:
 		data, mErr := json.MarshalIndent(result, "", "  ")
 		if mErr != nil {
 			return mErr
 		}
 		data = append(data, '\n')
+		_, err := cmd.OutOrStdout().Write(data)
+		return err
+	case "yaml", "yml":
+		data, mErr := yaml.Marshal(result)
+		if mErr != nil {
+			return mErr
+		}
 		_, err := cmd.OutOrStdout().Write(data)
 		return err
 	}
