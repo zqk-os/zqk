@@ -120,7 +120,7 @@ scripts/open-core/docs-portal/deploy-docs-portal.sh
 git checkout -- pkg/README.md internal/README.md
 
 # Verify HTTP 200 on the published release notes page
-curl -sI "https://docs.zqk.dev/releases/vX.Y.Z.html" | head -n 5
+curl -sI "https://docs.zqk.dev/docs/releases/vX.Y.Z.html" | head -n 5
 ```
 
 ---
@@ -148,7 +148,7 @@ npm run build
 - Verify all **4 public release surfaces** match `vX.Y.Z`:
   1. **GitHub Releases + Cosign/Syft**: `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z` (release archives, `checksums.txt`, keyless Cosign signatures, and Syft SBOMs)
   2. **Homebrew Tap**: `zqk-os/homebrew-tap/Formula/zqk.rb` (`version` and all 4 platform `sha256` digests match `checksums.txt`)
-  3. **Documentation Portal**: `https://docs.zqk.dev/releases/vX.Y.Z.html`
+  3. **Documentation Portal**: `https://docs.zqk.dev/docs/releases/vX.Y.Z.html`
   4. **Marketing Website**: `https://zqk.dev`
 - Re-run `zqk ci release-preflight` with full multi-surface parity flags to confirm zero version drift across local checkouts:
 
