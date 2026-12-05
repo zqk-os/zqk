@@ -63,12 +63,13 @@ const CVSDatacellTickJobID = "SCH-cvs-datacell-tick"
 // CapHeartbeatJobID is the fixed scheduler_job id for the cap_heartbeat job.
 // Intentionally NOT in jobs_paused_schedule_exempt_job_ids so it honors jobs_paused.
 const (
-	CapHeartbeatJobID               = "SCH-cap-heartbeat"
-	DefaultCapHeartbeatScheduleExpr = "*/5 * * * *"
-	CapHeartbeatJobTitle            = "CAP Heartbeat"
-	CapHeartbeatJobDescription      = "Kernel-owned periodic CAP heartbeat for idle autonomous seats"
-	CapHeartbeatJobCategory         = "maintenance"
-	CapHeartbeatJobNamespaceID      = "zqk:kernel"
+	CapHeartbeatJobID                    = "SCH-cap-heartbeat"
+	DefaultCapHeartbeatScheduleExpr      = "*/5 * * * *"
+	DefaultCapHeartbeatMaxRuntimeSeconds = 120
+	CapHeartbeatJobTitle                 = "CAP Heartbeat"
+	CapHeartbeatJobDescription           = "Kernel-owned periodic CAP heartbeat for idle autonomous seats"
+	CapHeartbeatJobCategory              = "maintenance"
+	CapHeartbeatJobNamespaceID           = "zqk:kernel"
 )
 
 // CAP heartbeat job environment keys.

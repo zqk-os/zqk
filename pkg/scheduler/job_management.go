@@ -609,6 +609,23 @@ func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload 
 	return job, nil
 }
 
+// normalizeCronScheduleExpr converts a 5-field cron expression into the 6-field
+// format (seconds-prepended) expected by robfig/cron with cron.Second enabled.
+func normalizeCronScheduleExpr(scheduleExpr string) string {
+	trimmed := strings.TrimSpace(scheduleExpr)
+	if len(strings.Fields(trimmed)) == 5 {
+		return "0 " + trimmed
+	}
+	return trimmed
+}
+
+// parseCronScheduleExpr parses both 5-field and 6-field cron expressions (plus descriptors).
+func parseCronScheduleExpr(scheduleExpr string) (cron.Schedule, error) {
+	normalized := normalizeCronScheduleExpr(scheduleExpr)
+	specParser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+	return specParser.Parse(normalized)
+}
+
 // scheduleTimerJob schedules a timer-based job with cron
 func (s *Scheduler) scheduleTimerJob(job *ScheduledJob) error {
 	if job.TriggerType != "timer" {
@@ -617,16 +634,8 @@ func (s *Scheduler) scheduleTimerJob(job *ScheduledJob) error {
 
 	// Parse cron expression
 	// Support both 5-field (minute hour day month weekday) and 6-field (second minute hour day month weekday)
-	scheduleExpr := job.ScheduleExpr
-
-	// If 5-field, prepend "0 " to make it 6-field (run at start of minute)
-	parts := len(strings.Fields(scheduleExpr))
-	if parts == 5 {
-		scheduleExpr = "0 " + scheduleExpr
-	}
-
-	specParser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
-	schedule, err := specParser.Parse(scheduleExpr)
+	scheduleExpr := normalizeCronScheduleExpr(job.ScheduleExpr)
+	schedule, err := parseCronScheduleExpr(scheduleExpr)
 	if err != nil {
 		return errfmt.Newf("invalid cron expression").Wrap(err)
 	}
