@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	mcppkg "github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"gopkg.in/yaml.v3"
 )
 
 const doctorBudgetBuffer = 30 * time.Second
@@ -80,13 +81,11 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	}
 
 	out := cmd.OutOrStdout()
-	if format == "json" {
-		b, mErr := json.MarshalIndent(report, "", "  ")
-		if mErr != nil {
-			return errfmt.Newf("marshal doctor report").Wrap(mErr)
-		}
-		_, _ = io.WriteString(out, string(b)+"\n")
-	} else {
+	handled, wErr := writeStructuredMCPReport(out, format, report, "doctor report")
+	if wErr != nil {
+		return wErr
+	}
+	if !handled {
 		renderDoctorHuman(out, report)
 	}
 
@@ -105,10 +104,31 @@ func parseMCPReportFormat(cmd *cobra.Command, flags *clipkg.FlagBag) (string, er
 	if format == "" {
 		return "table", nil
 	}
-	if format != "table" && format != "human" && format != "json" {
-		return "", errfmt.Errorf("unsupported --format %q (expected table or json)", format)
+	if format != "table" && format != "human" && format != "json" && format != "yaml" {
+		return "", errfmt.Errorf("unsupported --format %q (expected table, json, or yaml)", format)
 	}
 	return format, nil
+}
+
+func writeStructuredMCPReport(out io.Writer, format string, report any, label string) (bool, error) {
+	switch format {
+	case "json":
+		b, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return true, errfmt.Newf("marshal %s", label).Wrap(err)
+		}
+		_, _ = io.WriteString(out, string(b)+"\n")
+		return true, nil
+	case "yaml":
+		b, err := yaml.Marshal(report)
+		if err != nil {
+			return true, errfmt.Newf("marshal %s", label).Wrap(err)
+		}
+		_, _ = out.Write(b)
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 func doctorOverallBudget(opts mcppkg.DoctorOptions) time.Duration {
