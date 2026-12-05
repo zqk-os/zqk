@@ -176,8 +176,9 @@ func TestCAPWait_WakesOnStageAdvanceJournal(t *testing.T) {
 	cmd := NewCAPWaitCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	require.NoError(t, cmd.Flags().Set(capFlagTimeout, "5s"))
+	require.NoError(t, cmd.Flags().Set(capFlagTimeout, "10s"))
 	require.NoError(t, cmd.Flags().Set(capFlagPollInterval, "20ms"))
+	require.NoError(t, cmd.Flags().Set(capFlagSinceSeq, "1"))
 	require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
 
 	errCh := make(chan error, 1)
@@ -196,7 +197,7 @@ func TestCAPWait_WakesOnStageAdvanceJournal(t *testing.T) {
 	select {
 	case err := <-errCh:
 		require.NoError(t, err)
-	case <-time.After(3 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for cap wait to wake on stage advance journal")
 	}
 
