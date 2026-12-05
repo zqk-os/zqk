@@ -219,43 +219,9 @@ func (s *Supervisor) Reconcile(ctx context.Context) error {
 	s.reconcileMu.Lock()
 	defer s.reconcileMu.Unlock()
 
-	// Phase 1: identify enabled daemons not currently supervised so we can adopt
-	// any pre-existing standalone instances outside the supervisor lock.
-	s.mu.Lock()
-	initialSpecs := s.registry.List()
-	trackedPIDs := make(map[int]struct{}, len(s.processes))
-	for _, cmd := range s.processes {
-		if cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
-			trackedPIDs[cmd.Process.Pid] = struct{}{}
-		}
-	}
-	adoptionCandidates := make([]*DaemonSpec, 0, len(initialSpecs))
-	for _, spec := range initialSpecs {
-		if spec.DesiredState != DesiredStateEnabled {
-			continue
-		}
-		status, exists := s.statuses[spec.Name]
-		if !exists || status.ActualState != ActualStateRunning {
-			adoptionCandidates = append(adoptionCandidates, spec)
-		}
-	}
-	s.mu.Unlock()
+	adoptedNames, adoptErrors := s.adoptStandaloneCandidates(ctx)
 
-	// Phase 2: gracefully terminate project-scoped standalone daemons before launching.
-	adoptedNames := make(map[string]bool)
-	adoptErrors := make(map[string]error)
-	for _, spec := range adoptionCandidates {
-		adopted, err := s.adoptStandaloneDaemon(ctx, spec, trackedPIDs)
-		if err != nil {
-			adoptErrors[spec.Name] = err
-			continue
-		}
-		if adopted {
-			adoptedNames[spec.Name] = true
-		}
-	}
-
-	// Phase 3: reconcile desired vs actual state under supervisor lock.
+	// Reconcile desired vs actual state under supervisor lock.
 	s.mu.Lock()
 	select {
 	case <-s.stopCh:
@@ -331,6 +297,45 @@ func (s *Supervisor) Reconcile(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// adoptStandaloneCandidates identifies enabled daemons not currently supervised
+// and gracefully terminates any pre-existing project-scoped standalone instances
+// outside the supervisor lock so Reconcile can launch supervised replacements.
+func (s *Supervisor) adoptStandaloneCandidates(ctx context.Context) (map[string]bool, map[string]error) {
+	s.mu.Lock()
+	initialSpecs := s.registry.List()
+	trackedPIDs := make(map[int]struct{}, len(s.processes))
+	for _, cmd := range s.processes {
+		if cmd != nil && cmd.Process != nil && cmd.Process.Pid > 0 {
+			trackedPIDs[cmd.Process.Pid] = struct{}{}
+		}
+	}
+	adoptionCandidates := make([]*DaemonSpec, 0, len(initialSpecs))
+	for _, spec := range initialSpecs {
+		if spec.DesiredState != DesiredStateEnabled {
+			continue
+		}
+		status, exists := s.statuses[spec.Name]
+		if !exists || status.ActualState != ActualStateRunning {
+			adoptionCandidates = append(adoptionCandidates, spec)
+		}
+	}
+	s.mu.Unlock()
+
+	adoptedNames := make(map[string]bool)
+	adoptErrors := make(map[string]error)
+	for _, spec := range adoptionCandidates {
+		adopted, err := s.adoptStandaloneDaemon(ctx, spec, trackedPIDs)
+		if err != nil {
+			adoptErrors[spec.Name] = err
+			continue
+		}
+		if adopted {
+			adoptedNames[spec.Name] = true
+		}
+	}
+	return adoptedNames, adoptErrors
 }
 
 // adoptStandaloneDaemon checks whether an unmanaged process holds the project-local
