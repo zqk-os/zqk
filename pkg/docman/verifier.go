@@ -15,22 +15,24 @@ import (
 
 // VerificationResult summarizes the results of doc_entry cryptographic verification
 type VerificationResult struct {
-	TotalChecked int                             `json:"total_checked"`
-	Passed       int                             `json:"passed"`
-	Drifted      int                             `json:"drifted"`
-	Unsealed     int                             `json:"unsealed"`
-	Missing      int                             `json:"missing"`
-	AutoSealed   int                             `json:"auto_sealed"`
-	Violations   []storage.DocIntegrityViolation `json:"violations,omitempty"`
+	TotalChecked    int                             `json:"total_checked"`
+	Passed          int                             `json:"passed"`
+	Drifted         int                             `json:"drifted"`
+	Unsealed        int                             `json:"unsealed"`
+	Missing         int                             `json:"missing"`
+	AutoSealed      int                             `json:"auto_sealed"`
+	SkippedArchived int                             `json:"skipped_archived,omitempty"`
+	Violations      []storage.DocIntegrityViolation `json:"violations,omitempty"`
 }
 
 // VerifyOptions configures the verification parameters
 type VerifyOptions struct {
-	IDs         []string
-	Subtrees    []string
-	ShippedOnly bool
-	AutoSeal    bool
-	Strict      bool
+	IDs             []string
+	Subtrees        []string
+	ShippedOnly     bool
+	AutoSeal        bool
+	Strict          bool
+	IncludeArchived bool
 }
 
 // Verifier executes cryptographic verification and drift detection for doc_entries
@@ -103,6 +105,12 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 			if !matched {
 				continue
 			}
+		}
+
+		status, _ := docObj[objects.FieldKeyStatus].(string)
+		if !opts.IncludeArchived && strings.EqualFold(strings.TrimSpace(status), objects.ObjectStatusArchived) {
+			result.SkippedArchived++
+			continue
 		}
 
 		result.TotalChecked++

@@ -8,6 +8,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -95,6 +96,90 @@ func TestVerifier_SubtreeFilterAndMissingFile(t *testing.T) {
 	}
 	if resShipped.TotalChecked == 0 {
 		t.Errorf("expected non-zero docs checked under ShippedOnly")
+	}
+}
+
+func TestVerifier_ArchivedFilter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+
+	mockStorage := newMockDocStorageProvider()
+
+	// Active doc with valid, sealed file on disk
+	relActive := "docs/architecture/active.md"
+	absActive := filepath.Join(tmpDir, relActive)
+	if err := fileutil.MkdirAll(filepath.Dir(absActive), paths.DirPerm750); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := fileutil.WriteFile(absActive, []byte("# Active Doc\nSealed content."), paths.FilePerm600); err != nil {
+		t.Fatalf("write file failed: %v", err)
+	}
+	activeHash, activeSize, err := storage.ComputeFileIntegrity(absActive)
+	if err != nil {
+		t.Fatalf("compute integrity failed: %v", err)
+	}
+	if err := mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-ACTIVE-001",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   relActive,
+		"content_hash":         activeHash,
+		"content_size":         activeSize,
+	}); err != nil {
+		t.Fatalf("create active doc failed: %v", err)
+	}
+
+	// Archived doc whose target file is missing on disk
+	if err := mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-ARCHIVED-001",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusArchived,
+		objects.FieldKeyPath:   "docs/architecture/retired.md",
+	}); err != nil {
+		t.Fatalf("create archived doc failed: %v", err)
+	}
+
+	verifier := NewVerifier(mockStorage, tmpDir)
+
+	// 1. Default (IncludeArchived: false) -> archived doc is skipped, 0 missing, passes
+	resDefault, err := verifier.Verify(ctx, "debug", VerifyOptions{})
+	if err != nil {
+		t.Fatalf("Verify default failed: %v", err)
+	}
+	if resDefault.TotalChecked != 1 || resDefault.Passed != 1 || resDefault.Missing != 0 || resDefault.SkippedArchived != 1 || len(resDefault.Violations) != 0 {
+		t.Errorf("default verify mismatch: got checked=%d passed=%d missing=%d skipped_archived=%d violations=%d",
+			resDefault.TotalChecked, resDefault.Passed, resDefault.Missing, resDefault.SkippedArchived, len(resDefault.Violations))
+	}
+
+	// 2. Opt-in (IncludeArchived: true) -> archived doc IS checked and reports Missing == 1
+	resIncl, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		IncludeArchived: true,
+	})
+	if err != nil {
+		t.Fatalf("Verify IncludeArchived failed: %v", err)
+	}
+	if resIncl.TotalChecked != 2 || resIncl.Passed != 1 || resIncl.Missing != 1 || resIncl.SkippedArchived != 0 || len(resIncl.Violations) != 1 {
+		t.Errorf("include-archived verify mismatch: got checked=%d passed=%d missing=%d skipped_archived=%d violations=%d",
+			resIncl.TotalChecked, resIncl.Passed, resIncl.Missing, resIncl.SkippedArchived, len(resIncl.Violations))
+	}
+
+	// 3. Active (non-archived) doc with missing target file STILL fails closed by default
+	if err := mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-ACTIVE-MISSING-001",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   "docs/architecture/active_missing.md",
+	}); err != nil {
+		t.Fatalf("create active missing doc failed: %v", err)
+	}
+	resActiveMissing, err := verifier.Verify(ctx, "debug", VerifyOptions{})
+	if err != nil {
+		t.Fatalf("Verify with active missing failed: %v", err)
+	}
+	if resActiveMissing.TotalChecked != 2 || resActiveMissing.Passed != 1 || resActiveMissing.Missing != 1 || resActiveMissing.SkippedArchived != 1 || len(resActiveMissing.Violations) != 1 {
+		t.Errorf("active missing verify mismatch: got checked=%d passed=%d missing=%d skipped_archived=%d violations=%d",
+			resActiveMissing.TotalChecked, resActiveMissing.Passed, resActiveMissing.Missing, resActiveMissing.SkippedArchived, len(resActiveMissing.Violations))
 	}
 }
 

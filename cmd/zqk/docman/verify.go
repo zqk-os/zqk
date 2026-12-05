@@ -27,17 +27,19 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 	if err != nil {
 		return errfmt.Newf("failed to get ids flag").Wrap(err)
 	}
-	autoSeal, _ := cmd.Flags().GetBool("auto-seal")
-	strict, _ := cmd.Flags().GetBool("strict")
+	autoSeal, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyAutoSeal)
+	strict, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyStrict)
+	includeArchived, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyIncludeArchived)
 
 	verifier := docman.NewVerifier(env.storageProvider, env.projectRoot)
 
 	opts := docman.VerifyOptions{
-		IDs:         ids,
-		Subtrees:    env.subtrees,
-		ShippedOnly: env.shippedOnly,
-		AutoSeal:    autoSeal,
-		Strict:      strict,
+		IDs:             ids,
+		Subtrees:        env.subtrees,
+		ShippedOnly:     env.shippedOnly,
+		AutoSeal:        autoSeal,
+		Strict:          strict,
+		IncludeArchived: includeArchived,
 	}
 
 	logging.Fluent(env.logger).Info("Running doc_entry cryptographic verification").
@@ -45,6 +47,7 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 		Int("subtrees_count", len(env.subtrees)).
 		Bool("shipped_only", env.shippedOnly).
 		Bool("auto_seal", autoSeal).
+		Bool("include_archived", includeArchived).
 		Log()
 
 	res, err := verifier.Verify(env.ctx, env.profile, opts)
@@ -58,6 +61,9 @@ func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 	sb.WriteString(fmt.Sprintf("  - Drifted: %d\n", res.Drifted))
 	sb.WriteString(fmt.Sprintf("  - Unsealed: %d\n", res.Unsealed))
 	sb.WriteString(fmt.Sprintf("  - Missing target: %d\n", res.Missing))
+	if res.SkippedArchived > 0 {
+		sb.WriteString(fmt.Sprintf("  - Skipped (archived): %d\n", res.SkippedArchived))
+	}
 	if autoSeal {
 		sb.WriteString(fmt.Sprintf("  - Auto-sealed: %d\n", res.AutoSealed))
 	}
