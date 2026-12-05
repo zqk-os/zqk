@@ -639,3 +639,104 @@ func TestRunPreflight_AllowUntrackedRuntimeRealGitWorktree(t *testing.T) {
 		t.Fatalf("expected clean_worktree fail for modified tracked file, got %q", chk.Status)
 	}
 }
+
+func TestDiscoverReleaseSurfaces_AutoDiscoversSiblingsAndLocalDocsPortal(t *testing.T) {
+	t.Parallel()
+
+	parentDir := t.TempDir()
+	repoRoot := filepath.Join(parentDir, "zqk")
+	websiteRoot := filepath.Join(parentDir, "zqkos-website")
+	homebrewTapRoot := filepath.Join(parentDir, "homebrew-tap")
+
+	writeTestRepoFile(t, repoRoot, "docs/index.html", "<html><body>v0.11.19</body></html>\n")
+	writeTestRepoFile(t, websiteRoot, "package.json", "{\"name\":\"zqkos-website\"}\n")
+	formulaPath := writeTestRepoFile(t, homebrewTapRoot, "Formula/zqk.rb", "class Zqk < Formula\n  version \"0.11.19\"\nend\n")
+
+	discovered := DiscoverReleaseSurfaces(ReleaseSurfaceDiscoveryOptions{
+		RepoRoot: repoRoot,
+	})
+
+	if !discovered.DocsPortalAutoDiscovered || discovered.DocsPortalRoot != filepath.Join(repoRoot, "docs") {
+		t.Fatalf("expected auto-discovered docs portal %q, got %+v", filepath.Join(repoRoot, "docs"), discovered)
+	}
+	if !discovered.WebsiteAutoDiscovered || discovered.WebsiteRoot != websiteRoot {
+		t.Fatalf("expected auto-discovered website root %q, got %+v", websiteRoot, discovered)
+	}
+	if discovered.WebsiteNote != "" {
+		t.Fatalf("expected empty website diagnostic note when discovered, got %q", discovered.WebsiteNote)
+	}
+	if !discovered.HomebrewAutoDiscovered || discovered.HomebrewFormulaPath != formulaPath {
+		t.Fatalf("expected auto-discovered homebrew formula %q, got %+v", formulaPath, discovered)
+	}
+	if discovered.HomebrewNote != "" {
+		t.Fatalf("expected empty homebrew diagnostic note when discovered, got %q", discovered.HomebrewNote)
+	}
+}
+
+func TestDiscoverReleaseSurfaces_ExplicitOverridesTakePrecedence(t *testing.T) {
+	t.Parallel()
+
+	parentDir := t.TempDir()
+	repoRoot := filepath.Join(parentDir, "zqk")
+	websiteRoot := filepath.Join(parentDir, "zqkos-website")
+	homebrewTapRoot := filepath.Join(parentDir, "homebrew-tap")
+	overridePortal := filepath.Join(parentDir, "custom-docs")
+	overrideWebsite := filepath.Join(parentDir, "custom-web")
+	overrideFormula := filepath.Join(parentDir, "custom-tap", "Formula", "zqk.rb")
+
+	writeTestRepoFile(t, repoRoot, "docs/index.html", "<html><body>v0.11.19</body></html>\n")
+	writeTestRepoFile(t, websiteRoot, "package.json", "{\"name\":\"zqkos-website\"}\n")
+	writeTestRepoFile(t, homebrewTapRoot, "Formula/zqk.rb", "class Zqk < Formula\n  version \"0.11.19\"\nend\n")
+
+	discovered := DiscoverReleaseSurfaces(ReleaseSurfaceDiscoveryOptions{
+		RepoRoot:            repoRoot,
+		DocsPortalRoot:      overridePortal,
+		WebsiteRoot:         overrideWebsite,
+		HomebrewFormulaPath: overrideFormula,
+	})
+
+	if discovered.DocsPortalAutoDiscovered || discovered.DocsPortalRoot != overridePortal {
+		t.Fatalf("expected explicit docs portal %q, got %+v", overridePortal, discovered)
+	}
+	if discovered.WebsiteAutoDiscovered || discovered.WebsiteRoot != overrideWebsite {
+		t.Fatalf("expected explicit website root %q, got %+v", overrideWebsite, discovered)
+	}
+	if discovered.HomebrewAutoDiscovered || discovered.HomebrewFormulaPath != overrideFormula {
+		t.Fatalf("expected explicit homebrew formula %q, got %+v", overrideFormula, discovered)
+	}
+}
+
+func TestDiscoverReleaseSurfaces_MissingOrIncompleteSiblingsEmitDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	parentDir := t.TempDir()
+	repoRoot := filepath.Join(parentDir, "zqk")
+	if err := fileutil.MkdirAll(repoRoot, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir repo root: %v", err)
+	}
+	// Create ../zqkos-website WITHOUT package.json to verify negative boundary.
+	incompleteWebsite := filepath.Join(parentDir, "zqkos-website")
+	if err := fileutil.MkdirAll(incompleteWebsite, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir incomplete website: %v", err)
+	}
+
+	discovered := DiscoverReleaseSurfaces(ReleaseSurfaceDiscoveryOptions{
+		RepoRoot: repoRoot,
+	})
+
+	if discovered.DocsPortalRoot != "" || discovered.DocsPortalAutoDiscovered {
+		t.Fatalf("expected no docs portal when docs/index.html absent, got %+v", discovered)
+	}
+	if discovered.WebsiteRoot != "" || discovered.WebsiteAutoDiscovered {
+		t.Fatalf("expected website without package.json to be skipped, got %+v", discovered)
+	}
+	if !strings.Contains(discovered.WebsiteNote, "package.json") {
+		t.Fatalf("expected actionable website diagnostic mentioning package.json, got %q", discovered.WebsiteNote)
+	}
+	if discovered.HomebrewFormulaPath != "" || discovered.HomebrewAutoDiscovered {
+		t.Fatalf("expected missing homebrew formula to be skipped, got %+v", discovered)
+	}
+	if !strings.Contains(discovered.HomebrewNote, "zqk.rb") {
+		t.Fatalf("expected actionable homebrew diagnostic mentioning zqk.rb, got %q", discovered.HomebrewNote)
+	}
+}
