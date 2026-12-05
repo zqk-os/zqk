@@ -81,7 +81,7 @@ scripts/open-core/docs-portal/deploy-docs-portal.sh
 git checkout -- pkg/README.md internal/README.md
 
 # Verify HTTP 200 on the published release notes page
-curl -sI "https://docs.zqk.dev/docs/releases/vX.Y.Z.html" | head -n 5
+curl -sI "https://docs.zqk.dev/releases/vX.Y.Z.html" | head -n 5
 ```
 
 ---
@@ -108,7 +108,7 @@ npm run build
 
 - Verify all three surfaces match `vX.Y.Z`:
   - `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z`
-  - `https://docs.zqk.dev/docs/releases/vX.Y.Z.html`
+  - `https://docs.zqk.dev/releases/vX.Y.Z.html`
   - `https://zqk.dev`
 - Run `./bin/zqk docman register` so `docs/releases/vX.Y.Z.md` is indexed in the Knowledge Kernel CAS.
 - Archive completed priority plans via `./bin/zqk object park <PRI-ID> --to archived` while maintaining the 3-plan runway.

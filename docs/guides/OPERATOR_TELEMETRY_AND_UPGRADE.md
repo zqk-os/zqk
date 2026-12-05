@@ -5,7 +5,7 @@ description: "Unified reference for ZQK post-upgrade synchronization, skill eval
 
 # Operator Telemetry, Cost Controls, and One-Shot Upgrade Guide
 
-This guide documents the operational CLI surface introduced across ZQK `v0.11.4` and `v0.11.5` for keeping workspaces synchronized after binary upgrades, auditing LLM spend, measuring `zgrep` token savings, and verifying kernel skill seals.
+This guide documents the operational CLI surface introduced across ZQK `v0.11.4` through `v0.11.6` for keeping workspaces synchronized after binary upgrades, auditing LLM spend, measuring `zgrep` token savings, and verifying kernel skill seals.
 
 ---
 
@@ -106,3 +106,27 @@ zqk system check --refresh-cache
 ```
 
 Starting in `v0.11.5`, `--refresh-cache` rebuilds `reverse-reference-index.json` alongside the object ID cache so Tier-1 orphan reverse-reference checks reflect the exact live CAS graph.
+
+---
+
+## 6. Unified Diagnostics, Self-Test, Health Digest & Daemon Telemetry (`v0.11.6`)
+
+`v0.11.6` introduces a unified operator diagnostics suite for rapid pre-flight checks, offline verification, and live daemon resource monitoring:
+
+```bash
+# Run all 5 unified workspace pre-flight checks (daemons, MCP, skills, alignment, hygiene)
+zqk system doctor
+zqk system doctor -f json
+
+# Run fast (<50ms) bounded offline post-install self-test (layout, polyglot search, skill seals, MCP)
+zqk system self-test
+
+# Inspect unified 24h/7d workspace health digest (alignment score, zgrep ROI, rolling LLM spend)
+zqk system health-digest --since 24h
+
+# Monitor supervised daemon RSS, CPU, file descriptors, and active .test processes with threshold alerts
+zqk daemon top --max-rss-mb 512 --max-test-procs 10
+
+# Roll up LLM spend and daily burn-rate projections by priority plan
+zqk agent usage --since 7d --by-plan
+```
