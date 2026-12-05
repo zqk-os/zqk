@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -44,6 +45,8 @@ const (
 	daysPerMonth                   = 30
 	costUSDRoundFactor             = 1e8
 	percentRoundFactor             = 100
+	csvFormulaEscapePrefix         = "'"
+	csvFormulaTriggerChars         = "=+-@\t\r"
 )
 
 var usageLedgerMu sync.Mutex
@@ -621,8 +624,34 @@ func UsageCSVHeader() []string {
 	}
 }
 
+// neutralizeCSVFormulaCell mitigates CSV/spreadsheet formula injection (CWE-1236)
+// per OWASP guidance by prefixing text cells that begin with formula trigger
+// characters (=, +, -, @, TAB, CR) — including after leading whitespace — with a
+// single quote so spreadsheet applications treat them as literal text.
+func neutralizeCSVFormulaCell(val string) string {
+	if val == "" {
+		return val
+	}
+	if isCSVFormulaTrigger(val) {
+		return csvFormulaEscapePrefix + val
+	}
+	trimmed := strings.TrimLeftFunc(val, unicode.IsSpace)
+	if trimmed != "" && isCSVFormulaTrigger(trimmed) {
+		return csvFormulaEscapePrefix + val
+	}
+	return val
+}
+
+func isCSVFormulaTrigger(s string) bool {
+	if s == "" {
+		return false
+	}
+	return strings.IndexByte(csvFormulaTriggerChars, s[0]) >= 0
+}
+
 // FormatUsageCSV writes usage records in RFC 4180 CSV format to w, always emitting
-// the header row first even when records is empty.
+// the header row first even when records is empty. Text cells are neutralized
+// against CSV formula injection (CWE-1236) while numeric columns remain numeric.
 func FormatUsageCSV(w io.Writer, records []UsageRecord) error {
 	if w == nil {
 		return errfmt.Errorf("writer is required to format usage CSV")
@@ -639,18 +668,18 @@ func FormatUsageCSV(w io.Writer, records []UsageRecord) error {
 			totalTokens = rec.PromptTokens + rec.CompletionTokens
 		}
 		row := []string{
-			rec.Timestamp,
-			rec.ExecutionID,
-			rec.SessionID,
-			rec.TaskID,
-			rec.Provider,
-			rec.Model,
+			neutralizeCSVFormulaCell(rec.Timestamp),
+			neutralizeCSVFormulaCell(rec.ExecutionID),
+			neutralizeCSVFormulaCell(rec.SessionID),
+			neutralizeCSVFormulaCell(rec.TaskID),
+			neutralizeCSVFormulaCell(rec.Provider),
+			neutralizeCSVFormulaCell(rec.Model),
 			strconv.Itoa(rec.PromptTokens),
 			strconv.Itoa(rec.CompletionTokens),
 			strconv.Itoa(totalTokens),
 			strconv.FormatFloat(roundCostUSD(rec.CostUSD), 'f', 6, 64),
-			rec.Status,
-			rec.Error,
+			neutralizeCSVFormulaCell(rec.Status),
+			neutralizeCSVFormulaCell(rec.Error),
 		}
 		if err := cw.Write(row); err != nil {
 			return errfmt.Newf("write usage CSV row").Wrap(err)
