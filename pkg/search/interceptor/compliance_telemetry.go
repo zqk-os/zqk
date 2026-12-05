@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +35,8 @@ const (
 	// DefaultComplianceSteeringMinPct is the compliance ratio threshold below which a steering cue fires.
 	DefaultComplianceSteeringMinPct = 80.0
 
-	complianceLogRelFile = "zgrep_compliance.jsonl"
+	complianceLogRelFile      = "zgrep_compliance.jsonl"
+	unknownComplianceToolName = "unknown"
 )
 
 var complianceWriteMu sync.Mutex
@@ -51,13 +53,22 @@ type ComplianceEvent struct {
 	EstimatedTokensSaved int    `json:"estimated_tokens_saved"`
 }
 
+// InterceptedToolStat pairs an intercepted non-compliant tool name with its observation count.
+type InterceptedToolStat struct {
+	Tool  string `json:"tool" yaml:"tool"`
+	Count int    `json:"count" yaml:"count"`
+}
+
 // ComplianceSummary aggregates zgrep vs. raw-search compliance and token savings.
 type ComplianceSummary struct {
-	TotalSearchInvocations     int     `json:"total_search_invocations"`
-	ZgrepCompliantCount        int     `json:"zgrep_compliant_count"`
-	RawSearchNonCompliantCount int     `json:"raw_search_non_compliant_count"`
-	ComplianceRatioPct         float64 `json:"compliance_ratio_pct"`
-	EstimatedTokensSaved       int     `json:"estimated_tokens_saved"`
+	TotalSearchInvocations     int                   `json:"total_search_invocations"`
+	ZgrepCompliantCount        int                   `json:"zgrep_compliant_count"`
+	RawSearchNonCompliantCount int                   `json:"raw_search_non_compliant_count"`
+	ComplianceRatioPct         float64               `json:"compliance_ratio_pct"`
+	EstimatedTokensSaved       int                   `json:"estimated_tokens_saved"`
+	InterceptedByTool          map[string]int        `json:"intercepted_by_tool,omitempty" yaml:"intercepted_by_tool,omitempty"`
+	CompliantByTool            map[string]int        `json:"compliant_by_tool,omitempty" yaml:"compliant_by_tool,omitempty"`
+	TopIntercepted             []InterceptedToolStat `json:"top_intercepted,omitempty" yaml:"top_intercepted,omitempty"`
 }
 
 // DetectZgrepCompliant returns true when commandLine invokes zgrep or `<brand> grep`.
@@ -222,6 +233,53 @@ func ParseSinceWindow(raw string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid --since value %q (use duration like 7d, 24h, or RFC3339 timestamp)", raw)
 }
 
+func normalizeComplianceToolName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return unknownComplianceToolName
+	}
+	return trimmed
+}
+
+func incrementToolCount(dst *map[string]int, tool string, delta int) {
+	if delta <= 0 {
+		return
+	}
+	if *dst == nil {
+		*dst = make(map[string]int)
+	}
+	(*dst)[tool] += delta
+}
+
+func mergeToolCounts(dst *map[string]int, src map[string]int) {
+	if len(src) == 0 {
+		return
+	}
+	for tool, count := range src {
+		incrementToolCount(dst, tool, count)
+	}
+}
+
+func buildTopIntercepted(counts map[string]int) []InterceptedToolStat {
+	if len(counts) == 0 {
+		return nil
+	}
+	top := make([]InterceptedToolStat, 0, len(counts))
+	for tool, count := range counts {
+		top = append(top, InterceptedToolStat{
+			Tool:  tool,
+			Count: count,
+		})
+	}
+	sort.Slice(top, func(i, j int) bool {
+		if top[i].Count != top[j].Count {
+			return top[i].Count > top[j].Count
+		}
+		return top[i].Tool < top[j].Tool
+	})
+	return top
+}
+
 // SummarizeCompliance computes aggregate zgrep compliance ratio and estimated token savings.
 func SummarizeCompliance(projectRoot string) (ComplianceSummary, error) {
 	return SummarizeComplianceSince(projectRoot, time.Time{})
@@ -261,10 +319,13 @@ func SummarizeComplianceSince(projectRoot string, since time.Time) (ComplianceSu
 			}
 		}
 		summary.TotalSearchInvocations++
+		toolName := normalizeComplianceToolName(ev.Tool)
 		if ev.Compliant {
 			summary.ZgrepCompliantCount++
+			incrementToolCount(&summary.CompliantByTool, toolName, 1)
 		} else {
 			summary.RawSearchNonCompliantCount++
+			incrementToolCount(&summary.InterceptedByTool, toolName, 1)
 		}
 		summary.EstimatedTokensSaved += ev.EstimatedTokensSaved
 	}
@@ -274,6 +335,7 @@ func SummarizeComplianceSince(projectRoot string, since time.Time) (ComplianceSu
 	if summary.TotalSearchInvocations > 0 {
 		summary.ComplianceRatioPct = float64(summary.ZgrepCompliantCount) * 100.0 / float64(summary.TotalSearchInvocations)
 	}
+	summary.TopIntercepted = buildTopIntercepted(summary.InterceptedByTool)
 	return summary, nil
 }
 
@@ -299,10 +361,13 @@ func SummarizeComplianceMultiSince(projectRoots []string, since time.Time) (Comp
 		total.ZgrepCompliantCount += sub.ZgrepCompliantCount
 		total.RawSearchNonCompliantCount += sub.RawSearchNonCompliantCount
 		total.EstimatedTokensSaved += sub.EstimatedTokensSaved
+		mergeToolCounts(&total.InterceptedByTool, sub.InterceptedByTool)
+		mergeToolCounts(&total.CompliantByTool, sub.CompliantByTool)
 	}
 	if total.TotalSearchInvocations > 0 {
 		total.ComplianceRatioPct = float64(total.ZgrepCompliantCount) * 100.0 / float64(total.TotalSearchInvocations)
 	}
+	total.TopIntercepted = buildTopIntercepted(total.InterceptedByTool)
 	return total, nil
 }
 
