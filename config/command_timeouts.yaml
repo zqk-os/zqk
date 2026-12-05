@@ -328,4 +328,10 @@ rules:
     timeout: 2m
     idle_shutdown_duration: 2m
 
+  # Daemon telemetry sampling (daemon top): single-shot probes finish in <1s, which otherwise
+  # causes the metrics baseline to clamp --count > 1 / --interval polling or loaded hosts to 10s.
+  - pattern: "daemon top"
+    timeout: 5m
+    idle_shutdown_duration: 2m
+
 
