@@ -315,6 +315,7 @@ func TestResolveCommandSpecsDir_AbsPathConfig(t *testing.T) {
 func TestWriteDraft_OutputsAndSanitization(t *testing.T) {
 	testRoot := t.TempDir()
 	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
+	t.Setenv(zqkenv.ProjectRoot().Name(), testRoot)
 
 	// 1. Stdout output
 	var outBuf bytes.Buffer
