@@ -13,14 +13,14 @@ import (
 )
 
 const (
-	portableProjectMCPJSONFilename = ".mcp.json"
-	portableShellName              = "sh"
-	portableShellAbsPath           = "/bin/sh"
-	portableShellFlag              = "-c"
-	portableLauncherMCPServeToken  = "mcp serve"
-	portableLauncherGitCommonToken = "rev-parse --git-common-dir"
-	legacyProjectRootEnvKey        = "ZQK_PROJECT_ROOT"
-	portableRootScopeDetail        = "portable (dynamic CWD / CLAUDE_PROJECT_DIR)"
+	portableProjectMCPJSONFilename  = ".mcp.json"
+	portableShellName               = "sh"
+	portableShellAbsPath            = "/bin/sh"
+	portableShellFlag               = "-c"
+	portableLauncherMCPServeMarker  = "mcp serve"
+	portableLauncherGitCommonMarker = "rev-parse --git-common-dir"
+	legacyProjectRootEnvKey         = "ZQK_PROJECT_ROOT"
+	portableRootScopeDetail         = "portable (dynamic CWD / CLAUDE_PROJECT_DIR)"
 )
 
 // ProjectRootScopeResult summarizes canonical project-root scoping validation for an
@@ -57,8 +57,8 @@ func IsPortableMCPServeCommand(command string, args []string) bool {
 	scopesRoot := strings.Contains(script, projectRootKey+"=") ||
 		strings.Contains(script, legacyProjectRootEnvKey+"=")
 	return scopesRoot &&
-		strings.Contains(script, portableLauncherMCPServeToken) &&
-		strings.Contains(script, portableLauncherGitCommonToken)
+		strings.Contains(script, portableLauncherMCPServeMarker) &&
+		strings.Contains(script, portableLauncherGitCommonMarker)
 }
 
 // VerifyServerProjectRootScope validates that an MCP server entry is properly scoped
