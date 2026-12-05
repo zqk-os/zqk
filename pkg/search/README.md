@@ -33,9 +33,10 @@ zqk grep "MaterializedView"
 # Case-insensitive regex
 zqk grep -i -e "func.*Start\("
 
-# File extension or language filter
+# File extension, language, or glob exclude filter
 zqk grep "StorageProvider" --ext .go,.yaml
 zqk grep "deploy" --lang shell,ruby
+zqk grep "Engine" --exclude "*_test.go" --exclude "docs/*"
 
 # List unique file paths containing at least one match (-l / --files-with-matches)
 zqk grep -l "StorageProvider"
@@ -100,6 +101,7 @@ zqk grep --bench
 | `callgraph_render.go` | Mermaid and Graphviz DOT renderer for `--callers`, `--callees`, and `--impact`. |
 | `trigram.go` | Trigram generator and inverted index for rapid sub-word candidate filtering. |
 | `engine.go` / `walker.go` | High-throughput parallel file walker with ignore filters (`.git`, `node_modules`, vendor). |
+| `exclude.go` | Normalized glob/path matcher and fail-closed validator for `--exclude` filtering. |
 | `budget.go` / `compact.go` | Token counting, file-grouped compact output, and dynamic truncation for LLM consumption. |
 | `index_stats.go` / `bench.go` | Polyglot symbol-index coverage telemetry (`--stats`) and in-process self-benchmark (`--bench`). |
 | `interceptor/` | Agent search compliance telemetry (`--roi`) and shell grep/find steering hooks. |
