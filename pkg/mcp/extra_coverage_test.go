@@ -415,6 +415,9 @@ func TestMCPServerAdapter_Comprehensive(t *testing.T) {
 }
 
 func TestGraphConnectionManager_MockOperations(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
+	t.Chdir(tmpDir)
 	ctx := context.Background()
 	mockProvider := provider.NewMockGraphProvider()
 	pool, err := mockProvider.CreatePool(ctx, provider.ConnectionConfig{})
