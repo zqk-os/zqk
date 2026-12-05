@@ -75,22 +75,23 @@ func seatWorkerPromptTruncationFooter(label string, class agentprompt.WorkClass)
 
 // PreparedContextInput is the shared warm-start contract for agent cognition.
 type PreparedContextInput struct {
-	TaskID           string
-	Persona          string
-	SubagentType     string
-	Description      string
-	DelegationPrompt string
-	ProjectRoot      string
-	Depth            int
-	IncludeTDD       bool
-	Host             string
-	Tier             string
-	Model            string
-	Complexity       string
-	Scope            agentprompt.ContextScope
-	WorkClass        agentprompt.WorkClass
-	CompactContext   bool
-	Supervision      *supervision.SupervisionEnvelope
+	TaskID              string
+	Persona             string
+	SubagentType        string
+	Description         string
+	DelegationPrompt    string
+	ProjectRoot         string
+	Depth               int
+	IncludeTDD          bool
+	Host                string
+	Tier                string
+	Model               string
+	Complexity          string
+	Scope               agentprompt.ContextScope
+	WorkClass           agentprompt.WorkClass
+	CompactContext      bool
+	OmitMutationMandate bool
+	Supervision         *supervision.SupervisionEnvelope
 }
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
@@ -271,7 +272,10 @@ func AssemblePreparedContext(
 	if out.Task != nil {
 		taskStepsRaw = out.Task[objects.FieldKeyTaskSteps]
 	}
-	taskSteps := agentprompt.FormatTaskStepsPromptSectionForHost(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot)
+	var taskSteps string
+	if !(in.OmitMutationMandate && workClass.IsCode() && taskStepsRaw == nil) {
+		taskSteps = agentprompt.FormatTaskStepsPromptSectionForHost(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot)
+	}
 
 	var upstreamDeliverables string
 	if len(out.Deps) > 0 {

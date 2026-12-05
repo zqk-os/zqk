@@ -68,6 +68,23 @@ var (
 		"review only",
 		"verification only",
 		"verify only",
+		"documentation only",
+		"docs only",
+		"answer only",
+		"research only",
+		"do not edit any file",
+		"do not edit files",
+		"don't edit any file",
+		"don't edit files",
+		"do not modify any file",
+		"do not modify files",
+		"don't modify any file",
+		"don't modify files",
+		"do not make any edits",
+		"do not make any changes",
+		"no file edits",
+		"do not run tests",
+		"don't run tests",
 	}
 
 	readOnlyLinePrefixes = []string{

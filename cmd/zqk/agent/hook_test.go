@@ -735,6 +735,8 @@ func TestPreSubagentHook_EnrichesBuiltInSubagentsWithoutTaskID1449(t *testing.T)
 	assert.Contains(t, enrichedGP, "## Subagent Specific Instructions")
 	assert.Contains(t, enrichedGP, "Add ReadOnly flag to config struct")
 	assert.NotContains(t, enrichedGP, "Read-Only Discipline")
+	assert.NotContains(t, enrichedGP, "Mandatory Execution Steps")
+	assert.NotContains(t, enrichedGP, "Mutation Evidence Required")
 
 	// 2. Idempotency: re-running hook on a prompt carrying zqk_context_hash: passes through unchanged.
 	idempotentPayload, err := json.Marshal(claudeCodeHookInput{
@@ -801,6 +803,107 @@ func TestPreSubagentHook_EnrichesBuiltInSubagentsWithoutTaskID1449(t *testing.T)
 	require.True(t, ok)
 	assert.Contains(t, enrichedAG, "## Coding Standards & Architecture Base Layer (scope: narrow)")
 	assert.Contains(t, enrichedAG, "zqk_context_hash:")
+}
+
+func TestPreSubagentHook_ClaudeCode_NoMutationMandateIssue1612(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test_issue_1612",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	const reproPrompt = "Answer from the documentation only. Do not edit any file and do not run tests."
+
+	// 1. Read-only utility subagent types without edit tools must pass through without rewriting updatedInput.
+	utilityTypes := []string{"claude-code-guide", "web-fetch", "statusline-setup"}
+	for _, subType := range utilityTypes {
+		t.Run("utility_passthrough_"+subType, func(t *testing.T) {
+			payload, err := json.Marshal(claudeCodeHookInput{
+				SessionID:     "sess-1612-" + subType,
+				HookEventName: "PreToolUse",
+				ToolName:      "Agent",
+				ToolInput: map[string]any{
+					"prompt":        reproPrompt,
+					"subagent_type": subType,
+				},
+				Cwd: root,
+			})
+			require.NoError(t, err)
+
+			var outBuf bytes.Buffer
+			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+			assert.Empty(t, outBuf.String(), "utility subagent %q must pass through without updatedInput rewrite, got: %s", subType, outBuf.String())
+		})
+	}
+
+	// 2. General-purpose and claude subagents with read-only repro prompt must never receive
+	// mutation mandates, edit instructions, or zqk-vet ./... and must preserve the caller's prompt intact.
+	generalTypes := []string{"general-purpose", "claude"}
+	forbiddenPhrases := []string{
+		"Mandatory Execution Steps",
+		"Mutation Evidence Required",
+		"Apply necessary edits",
+		"zqk-vet ./...",
+	}
+	for _, subType := range generalTypes {
+		t.Run("readonly_prompt_"+subType, func(t *testing.T) {
+			payload, err := json.Marshal(claudeCodeHookInput{
+				SessionID:     "sess-1612-" + subType,
+				HookEventName: "PreToolUse",
+				ToolName:      "Agent",
+				ToolInput: map[string]any{
+					"prompt":        reproPrompt,
+					"subagent_type": subType,
+				},
+				Cwd: root,
+			})
+			require.NoError(t, err)
+
+			var outBuf bytes.Buffer
+			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+			require.NotEmpty(t, outBuf.String())
+
+			var hookOut claudeCodePreToolUseOutput
+			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
+			enriched, ok := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+			require.True(t, ok, "expected updatedInput.prompt string")
+
+			assert.Contains(t, enriched, reproPrompt, "caller prompt must be preserved intact")
+			for _, forbidden := range forbiddenPhrases {
+				assert.NotContains(t, enriched, forbidden, "subagent %q must not receive %q:\n%s", subType, forbidden, enriched)
+			}
+		})
+
+		t.Run("generic_prompt_no_mutation_mandate_"+subType, func(t *testing.T) {
+			genericPrompt := "Summarize how pkg/router selects models."
+			payload, err := json.Marshal(claudeCodeHookInput{
+				SessionID:     "sess-1612-generic-" + subType,
+				HookEventName: "PreToolUse",
+				ToolName:      "Agent",
+				ToolInput: map[string]any{
+					"prompt":        genericPrompt,
+					"subagent_type": subType,
+				},
+				Cwd: root,
+			})
+			require.NoError(t, err)
+
+			var outBuf bytes.Buffer
+			require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(payload), &outBuf))
+			require.NotEmpty(t, outBuf.String())
+
+			var hookOut claudeCodePreToolUseOutput
+			require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut), "raw: %s", outBuf.String())
+			enriched, ok := hookOut.HookSpecificOutput.UpdatedInput["prompt"].(string)
+			require.True(t, ok)
+
+			assert.Contains(t, enriched, genericPrompt)
+			assert.NotContains(t, enriched, "Mandatory Execution Steps")
+			assert.NotContains(t, enriched, "Mutation Evidence Required")
+			assert.NotContains(t, enriched, "Apply necessary edits")
+		})
+	}
 }
 
 func TestPreSubagentHook_ClaudeCode_NoOpExitsEmpty(t *testing.T) {
