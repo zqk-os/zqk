@@ -103,3 +103,65 @@ func TestTransitionClearFields(t *testing.T) {
 		t.Errorf("expected nil for non-matching edge, got %v", clearedNone)
 	}
 }
+
+func TestDemoteTransitionTargetsAndPath(t *testing.T) {
+	personaLC := &Lifecycle{
+		ObjectType: KindPersona,
+		Statuses: []Status{
+			{Value: "conceptual", Preliminary: true},
+			{Value: "originated"},
+			{Value: "proposed"},
+			{Value: "approved"},
+			{Value: "in_progress"},
+			{Value: "implemented", Terminal: true},
+			{Value: "archived", Terminal: true, Archive: true},
+			{Value: "error", System: true},
+		},
+		Transitions: []Transition{
+			{From: "conceptual", To: "originated", Manual: true},
+			{From: "originated", To: "proposed", Manual: true, Auto: true},
+			{From: "proposed", To: "approved", Manual: true},
+			{From: "approved", To: "in_progress", Manual: true},
+			{From: "in_progress", To: "implemented", Manual: true},
+			{From: "implemented", To: "approved", Manual: true},
+			{From: "in_progress", To: "approved", Manual: true},
+			{From: "approved", To: "proposed", Manual: true},
+			{From: "*", To: "archived", Manual: true},
+			{From: "*", To: "error", Auto: true},
+		},
+		PercentComplete: PercentCompleteConfig{
+			DefaultByStatus: map[string]any{
+				"conceptual":  0,
+				"originated":  5,
+				"proposed":    15,
+				"approved":    25,
+				"in_progress": 50,
+				"implemented": 100,
+				"archived":    100,
+				"error":       0,
+			},
+		},
+	}
+
+	if got := DemoteTransitionTargets(personaLC, "implemented"); !reflect.DeepEqual(got, []string{"approved"}) {
+		t.Fatalf("DemoteTransitionTargets(implemented) = %v, want [approved]", got)
+	}
+	if got := ReachableDemoteTargets(personaLC, "implemented"); !reflect.DeepEqual(got, []string{"approved", "proposed"}) {
+		t.Fatalf("ReachableDemoteTargets(implemented) = %v, want [approved proposed]", got)
+	}
+
+	path, ok := DemotePath(personaLC, "implemented", "approved")
+	if !ok || !reflect.DeepEqual(path, []string{"approved"}) {
+		t.Fatalf("DemotePath(implemented, approved) = (%v, %v), want ([approved], true)", path, ok)
+	}
+	path, ok = DemotePath(personaLC, "implemented", "proposed")
+	if !ok || !reflect.DeepEqual(path, []string{"approved", "proposed"}) {
+		t.Fatalf("DemotePath(implemented, proposed) = (%v, %v), want ([approved proposed], true)", path, ok)
+	}
+	if path, ok := DemotePath(personaLC, "implemented", "conceptual"); ok || len(path) != 0 {
+		t.Fatalf("DemotePath(implemented, conceptual) = (%v, %v), want (nil, false)", path, ok)
+	}
+	if path, ok := DemotePath(personaLC, "approved", "implemented"); ok || len(path) != 0 {
+		t.Fatalf("DemotePath(approved, implemented) = (%v, %v), want (nil, false)", path, ok)
+	}
+}

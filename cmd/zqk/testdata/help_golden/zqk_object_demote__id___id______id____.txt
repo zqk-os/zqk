@@ -1,5 +1,14 @@
+Steps one valid downward lifecycle hop by default, or walks valid downward hops
+to --to <status>.
+
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
+  Demote one step down
+  zqk object demote PER-001
+  Demote to an explicit target status
+  zqk object demote PER-001 --to approved
+  Preview demotion without mutating storage
+  zqk object demote PER-001 --to approved --dry-run
   Demote many (comma-separated)
   zqk object demote ATK-001,ATK-002
 
@@ -7,7 +16,9 @@ Usage:
   zqk object demote <id>[,id...] [id...] [flags]
 
 Flags:
-      --ids string   Comma-separated list of object IDs (same as positional multi-ID / comma lists)
+      --dry-run[=true|false]   Preview demotion plan and preconditions without mutating storage
+      --ids string             Comma-separated list of object IDs (same as positional multi-ID / comma lists)
+      --to string              Target lifecycle status to demote to (walks valid downward hops)
 
 Global Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

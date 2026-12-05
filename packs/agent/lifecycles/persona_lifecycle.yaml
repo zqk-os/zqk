@@ -84,6 +84,27 @@ transitions:
     auto: false
     postconditions:
       - role is terminal
+  - from: implemented
+    to: approved
+    description: Step back an implemented persona to approved for re-seating or agent generation
+    manual: true
+    auto: false
+    postconditions:
+      - role is shovel_ready
+  - from: in_progress
+    to: approved
+    description: Step back an active persona to approved
+    manual: true
+    auto: false
+    postconditions:
+      - role is shovel_ready
+  - from: approved
+    to: proposed
+    description: Demote an approved persona back to proposed for revision
+    manual: true
+    auto: false
+    postconditions:
+      - role is realign
   - from: '*'
     to: archived
     description: Archive persona from any status

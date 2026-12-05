@@ -132,6 +132,30 @@ func (b *PersonaLifecycleBuilder) addPersonaLifecycleData() {
 	})
 
 	b.AddTransition(objects.Transition{
+		From:        "implemented",
+		To:          "approved",
+		Description: "Step back an implemented persona to approved for re-seating or agent generation",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
+		From:        "in_progress",
+		To:          "approved",
+		Description: "Step back an active persona to approved",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
+		From:        "approved",
+		To:          "proposed",
+		Description: "Demote an approved persona back to proposed for revision",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",
 		Description: "Archive persona from any status",
