@@ -148,6 +148,7 @@ func NewSystemCmd() *cobra.Command {
 	systemCmd.AddCommand(NewSyncGitHooksCmd())
 	systemCmd.AddCommand(NewSyncSpecsCmd())
 	systemCmd.AddCommand(NewDoctorCmd())
+	systemCmd.AddCommand(NewHealthDigestCmd())
 	systemCmd.AddCommand(NewUpgradeCmd())
 	systemCmd.AddCommand(NewOrchestrateBatchCmd())
 	systemCmd.AddCommand(NewSealSkillCmd())

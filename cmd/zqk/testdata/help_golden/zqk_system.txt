@@ -28,6 +28,7 @@ Available Commands:
   dashboard                      Display real-time system metrics, kernel vitality, and active jobs dashboard
   doctor                         Run unified pre-flight diagnostics across daemons, MCP, skills, alignment, and hygiene
   git                            Git commit analysis and integration with work items
+  health-digest                  Emit an executive workspace health summary of alignment, search ROI compliance, and LLM spend
   improvement-report             Generate system improvement report with comparative analysis and prioritized work items
   init                           Initialize a new ZQK project
   metrics                        View command execution metrics and statistics
