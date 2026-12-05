@@ -5,6 +5,23 @@ description: Show live resource telemetry (RSS, CPU%, open FDs, child process co
 args:
   type: maximum
   max: 1
+flags:
+  - name: max-rss-mb
+    type: float64
+    default: 0
+    description: Fail with non-zero exit code when total managed daemon RSS exceeds this threshold in MiB (0 disables)
+  - name: max-test-procs
+    type: int
+    default: 0
+    description: Fail with non-zero exit code when host active .test process count exceeds this threshold (0 disables)
+  - name: count
+    type: int
+    default: 1
+    description: Number of telemetry snapshots to collect (must be >= 1)
+  - name: interval
+    type: duration
+    default: "2s"
+    description: Interval between snapshots when --count > 1 (respects context cancellation)
 help:
   examples:
     - comment: Show live resource telemetry for all managed daemons
@@ -13,5 +30,9 @@ help:
       command: '%s daemon top --format json'
     - comment: Show live resource telemetry for a specific daemon
       command: '%s daemon top scheduler'
+    - comment: Alert in CI if total daemon RSS exceeds 512 MiB or host .test processes exceed 16
+      command: '%s daemon top --max-rss-mb 512 --max-test-procs 16'
+    - comment: Collect 3 bounded snapshots spaced 2 seconds apart
+      command: '%s daemon top --count 3 --interval 2s'
 run_e: runDaemonTop
 common_flags: true
