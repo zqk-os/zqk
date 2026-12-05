@@ -296,3 +296,121 @@ func TestExecuteCmd_ClosedPortSurfacesEndpointErrorAndFailsTask(t *testing.T) {
 	assert.Equal(t, objects.ObjectStatusFailed, records[0].Status)
 	assert.Contains(t, records[0].Error, "connection refused")
 }
+
+func TestAgentTaskTransitionSteps(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t,
+		[]string{objects.ObjectStatusProposed, objects.ObjectStatusApproved, objects.ObjectStatusInProgress},
+		agentTaskTransitionSteps(objects.ObjectStatusOriginated, objects.ObjectStatusInProgress),
+	)
+	assert.Equal(t,
+		[]string{objects.ObjectStatusPendingVerification},
+		agentTaskTransitionSteps(objects.ObjectStatusInProgress, objects.ObjectStatusPendingVerification),
+	)
+	assert.Equal(t,
+		[]string{objects.ObjectStatusProposed, objects.ObjectStatusApproved, objects.ObjectStatusInProgress, objects.ObjectStatusPendingVerification},
+		agentTaskTransitionSteps(objects.ObjectStatusOriginated, objects.ObjectStatusPendingVerification),
+	)
+	assert.Equal(t,
+		[]string{objects.ObjectStatusError},
+		agentTaskTransitionSteps(objects.ObjectStatusOriginated, objects.ObjectStatusError),
+	)
+	assert.Nil(t, agentTaskTransitionSteps(objects.ObjectStatusPendingVerification, objects.ObjectStatusPendingVerification))
+}
+
+// TestExecuteCmd_SuccessTransitionsUnassignedOriginatedTaskWithoutOrchAlpha reproduces GH#1491:
+// a freshly initialized project seeds PER-DEFAULT-OPERATOR / PER-DEFAULT-AGENT (not PER-ORCH-ALPHA),
+// and `zqk new object agent_task --cas` creates an originated task without assignee_persona_ref or
+// claimed_by. Successful `zqk agent execute --task-id <id> --prompt ...` must walk valid lifecycle
+// transitions to pending_verification instead of silently failing reference/occupancy validation.
+func TestExecuteCmd_SuccessTransitionsUnassignedOriginatedTaskWithoutOrchAlpha(t *testing.T) {
+	var turns atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if turns.Add(1) == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": "",
+							"tool_calls": []map[string]any{
+								{
+									"id":   "call_1",
+									"type": "function",
+									"function": map[string]any{
+										"name":      "zqk_write_file",
+										"arguments": `{"path":"pong.txt","content":"PONG"}`,
+									},
+								},
+							},
+						},
+					},
+				},
+				"usage": map[string]any{
+					"prompt_tokens":     80,
+					"completion_tokens": 15,
+					"total_tokens":      95,
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"content": "Created pong.txt containing PONG.",
+					},
+				},
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_BASE_URL", srv.URL+"/v1")
+	t.Setenv("LLM_API_KEY", "dummy")
+	t.Setenv("LLM_CHAT_MODEL", "qwen3.8:latest")
+
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+	withStubExecuteMCPExecutor(t, tempDir)
+
+	ctx := storage.WithSyncCreateForKind(pkgctx.NewSystemContext(), objects.KindAgentTask)
+	ctx = storage.WithSkipWriteBehind(ctx)
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Verify PER-ORCH-ALPHA does not exist in this fresh project fixture (matching `zqk system init`).
+	_, orchErr := provider.Read(ctx, secCtx, objects.ConstPersonaOrchestratorAlpha)
+	require.Error(t, orchErr, "fixture must not have PER-ORCH-ALPHA to reproduce fresh init")
+
+	// Mint an originated agent_task without assignee_persona_ref or claimed_by (matching `zqk new object agent_task --cas`).
+	taskID := "ATK-UNASSIGNED-1491"
+	task := map[string]any{
+		objects.FieldKeyID:              taskID,
+		objects.FieldKeyKind:            objects.KindAgentTask,
+		objects.FieldKeyTitle:           "Local write probe",
+		objects.FieldKeyDescription:     "Create pong.txt containing PONG",
+		objects.FieldKeyStatus:          objects.ObjectStatusOriginated,
+		objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
+		objects.FieldKeyEstimatedEffort: "2h",
+	}
+	storage.CreateCASVisible(t, provider, ctx, secCtx, task, objects.ObjectStatusOriginated)
+
+	out, err := executeAgentCommand(t, tempDir, provider,
+		"execute", "--task-id", taskID, "--prompt", "Create pong.txt containing PONG", "--timeout", "30s",
+	)
+	require.NoError(t, err)
+	assert.Contains(t, out, "Created pong.txt containing PONG.")
+
+	bypassCtx := pkgctx.WithBypassCache(pkgctx.NewSystemContext())
+	updated, err := provider.Read(bypassCtx, secCtx, taskID)
+	require.NoError(t, err)
+	assert.Equal(t, objects.ObjectStatusPendingVerification, updated[objects.FieldKeyStatus])
+	assert.NotEmpty(t, updated[objects.FieldKeyClaimedBy])
+	assignee := objects.GetString(updated, objects.FieldKeyAssigneePersonaRef)
+	assert.NotEmpty(t, assignee)
+	assert.NotEqual(t, objects.ConstPersonaOrchestratorAlpha, assignee)
+	_, assigneeErr := provider.Read(bypassCtx, secCtx, assignee)
+	require.NoError(t, assigneeErr, "fallback assignee_persona_ref must reference an existing persona")
+}

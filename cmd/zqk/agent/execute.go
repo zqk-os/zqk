@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/swarm"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -109,7 +110,71 @@ var newExecuteMCPExecutor = func(ctx context.Context, mcpPath, workDir string) (
 	return swarm.NewMCPExecutorAt(ctx, mcpPath, workDir)
 }
 
-func transitionExecuteAgentTask(ctx context.Context, proc *cli.Processor, taskID, newStatus string) {
+func resolveExecuteAssigneePersonaRef(ctx context.Context, secCtx *pkgctx.SecurityContext, sp storage.ObjectStorageProvider) string {
+	candidates := []string{
+		objects.ConstPersonaDefaultAgent,
+		objects.ConstPersonaDefaultOperator,
+		objects.ConstPersonaOrchestratorAlpha,
+	}
+	for _, id := range candidates {
+		if _, err := sp.Read(ctx, secCtx, id); err == nil {
+			return id
+		}
+	}
+	if res, err := sp.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindPersona}); err == nil && res != nil {
+		for _, obj := range res.Objects {
+			if id := objects.GetString(obj, objects.FieldKeyID); id != "" {
+				return id
+			}
+		}
+	}
+	return objects.ConstPersonaDefaultAgent
+}
+
+func agentTaskTransitionSteps(currentStatus, targetStatus string) []string {
+	if currentStatus == targetStatus || targetStatus == "" {
+		return nil
+	}
+	if targetStatus == objects.ObjectStatusError {
+		return []string{objects.ObjectStatusError}
+	}
+	if targetStatus == objects.ObjectStatusInProgress || targetStatus == objects.ObjectStatusPendingVerification {
+		var steps []string
+		switch currentStatus {
+		case objects.ObjectStatusConceptual:
+			steps = append(steps,
+				objects.ObjectStatusOriginated,
+				objects.ObjectStatusProposed,
+				objects.ObjectStatusApproved,
+				objects.ObjectStatusInProgress,
+			)
+		case objects.ObjectStatusOriginated:
+			steps = append(steps,
+				objects.ObjectStatusProposed,
+				objects.ObjectStatusApproved,
+				objects.ObjectStatusInProgress,
+			)
+		case objects.ObjectStatusProposed:
+			steps = append(steps,
+				objects.ObjectStatusApproved,
+				objects.ObjectStatusInProgress,
+			)
+		case objects.ObjectStatusApproved, objects.ObjectStatusError, objects.ObjectStatusImplemented:
+			steps = append(steps, objects.ObjectStatusInProgress)
+		case objects.ObjectStatusInProgress:
+			// Already in_progress.
+		default:
+			steps = append(steps, objects.ObjectStatusInProgress)
+		}
+		if targetStatus == objects.ObjectStatusPendingVerification {
+			steps = append(steps, objects.ObjectStatusPendingVerification)
+		}
+		return steps
+	}
+	return []string{targetStatus}
+}
+
+func transitionExecuteAgentTask(ctx context.Context, cmd *cobra.Command, proc *cli.Processor, taskID, newStatus string) {
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" || proc == nil || proc.Storage() == nil {
 		return
@@ -129,19 +194,52 @@ func transitionExecuteAgentTask(ctx context.Context, proc *cli.Processor, taskID
 	if kind != objects.KindAgentTask {
 		return
 	}
-	updates := map[string]any{
-		objects.FieldKeyStatus: newStatus,
+	currentStatus := objects.GetString(task, objects.FieldKeyStatus)
+	steps := agentTaskTransitionSteps(currentStatus, newStatus)
+	if len(steps) == 0 {
+		return
 	}
-	if task[objects.FieldKeyAssigneePersonaRef] == nil || task[objects.FieldKeyAssigneePersonaRef] == "" {
-		updates[objects.FieldKeyAssigneePersonaRef] = objects.ConstPersonaOrchestratorAlpha
+
+	assigneePersona := objects.GetString(task, objects.FieldKeyAssigneePersonaRef)
+	needAssignee := assigneePersona == ""
+	if needAssignee {
+		assigneePersona = resolveExecuteAssigneePersonaRef(writeCtx, secCtx, proc.Storage())
 	}
-	updateCtx := pkgctx.WithLifecycleBreakGlass(writeCtx, fmt.Sprintf("agent execute transition to %s", newStatus))
-	if err := proc.Storage().Update(updateCtx, secCtx, taskID, updates); err != nil {
-		logging.FluentEvent(proc.Logger()).Warn("Failed to transition agent_task status").
-			String("task_id", taskID).
-			String(objects.FieldKeyStatus, newStatus).
-			WithError(err).
-			Log()
+	claimedBy := objects.GetString(task, objects.FieldKeyClaimedBy)
+	needClaim := claimedBy == ""
+	if needClaim {
+		claimedBy = resolveClaimantIdentity(cmd, proc)
+	}
+
+	for _, step := range steps {
+		updates := map[string]any{
+			objects.FieldKeyStatus: step,
+		}
+		if needAssignee && assigneePersona != "" {
+			updates[objects.FieldKeyAssigneePersonaRef] = assigneePersona
+		}
+		if step == objects.ObjectStatusInProgress && needClaim && claimedBy != "" {
+			updates[objects.FieldKeyClaimedBy] = claimedBy
+		}
+		stepCtx := writeCtx
+		if step == objects.ObjectStatusError {
+			stepCtx = pkgctx.WithLifecycleBreakGlass(writeCtx, fmt.Sprintf("agent execute transition to %s", step))
+		}
+		if err := proc.Storage().Update(stepCtx, secCtx, taskID, updates); err != nil {
+			logging.FluentEvent(proc.Logger()).Warn("Failed to transition agent_task status").
+				String("task_id", taskID).
+				String(objects.FieldKeyStatus, step).
+				String("target_status", newStatus).
+				WithError(err).
+				Log()
+			return
+		}
+		if needAssignee && assigneePersona != "" {
+			needAssignee = false
+		}
+		if step == objects.ObjectStatusInProgress && needClaim && claimedBy != "" {
+			needClaim = false
+		}
 	}
 }
 
@@ -349,7 +447,7 @@ func NewExecuteCmd() *cobra.Command {
 				Path(mcpPath).
 				WithError(err).
 				Log()
-			transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusError)
+			transitionExecuteAgentTask(ctx, cmd, proc, taskID, objects.ObjectStatusError)
 			recordExecuteUsage(proc, config, eID, sessionID, taskID, llm.TokenUsage{}, objects.ObjectStatusFailed, err)
 			if isExecuteTimeoutError(execCtx, err) {
 				timeoutErr := errfmt.Newf("agent execute timed out while initializing MCP executor after %s", config.Timeout).Wrap(err)
@@ -361,7 +459,7 @@ func NewExecuteCmd() *cobra.Command {
 		}
 		defer executor.Close()
 
-		transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusInProgress)
+		transitionExecuteAgentTask(ctx, cmd, proc, taskID, objects.ObjectStatusInProgress)
 
 		engine := swarm.NewEngine(client, executor, swarm.PreserveToolSchemas, eID).
 			WithRunIdentity(sessionID, taskID).
@@ -382,7 +480,7 @@ func NewExecuteCmd() *cobra.Command {
 				SessionID(eID).
 				WithError(err).
 				Log()
-			transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusError)
+			transitionExecuteAgentTask(ctx, cmd, proc, taskID, objects.ObjectStatusError)
 			recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), objects.ObjectStatusFailed, err)
 			if isExecuteTimeoutError(execCtx, err) {
 				timeoutErr := errfmt.Newf("agent execute timed out after %s (execution_id=%s)", config.Timeout, eID).Wrap(err)
@@ -394,7 +492,7 @@ func NewExecuteCmd() *cobra.Command {
 		}
 
 		recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), "success", nil)
-		transitionExecuteAgentTask(ctx, proc, taskID, objects.ObjectStatusPendingVerification)
+		transitionExecuteAgentTask(ctx, cmd, proc, taskID, objects.ObjectStatusPendingVerification)
 
 		logDir := filepath.Join(proc.ProjectRoot(), paths.ProjectDataDir, paths.LogsDir, "agent-execute")
 		_ = fileutil.EnsureDir(logDir)
