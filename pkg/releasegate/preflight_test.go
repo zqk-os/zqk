@@ -484,6 +484,8 @@ func TestEvaluatePorcelainStatus_AllowUntrackedRuntime(t *testing.T) {
 				"?? .zqk/runtime.db",
 				"?? .mcp.json",
 				"?? .aider.conf.yml",
+				"?? .cursorrules",
+				"?? CLAUDE.md",
 				"?? .continue/config.json",
 				"?? .roo/rules.md",
 				"?? .zed/settings.json",
@@ -494,7 +496,7 @@ func TestEvaluatePorcelainStatus_AllowUntrackedRuntime(t *testing.T) {
 			}, "\n") + "\n",
 			allowUntrackedRuntime: true,
 			wantClean:             true,
-			wantDetailContains:    []string{"git worktree is clean", "ignored 10 untracked runtime path(s)"},
+			wantDetailContains:    []string{"git worktree is clean", "ignored 12 untracked runtime path(s)"},
 		},
 		{
 			name:                  "negative boundary fails on unstaged modified tracked file with leading space",
