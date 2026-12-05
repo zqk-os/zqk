@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -608,14 +609,23 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 		return nil, err
 	}
 
+	sandboxRoot := s.fileSandboxRoot()
 	dir := ""
 	var fallbackMsg string
 	if rawDir, ok := args["dir"].(string); ok && rawDir != "" {
-		if _, err := fileutil.Stat(rawDir); err == nil {
-			dir = rawDir
+		resolvedDir, err := resolveSandboxPath(sandboxRoot, rawDir)
+		if err != nil {
+			return nil, fmt.Errorf("access denied: path %q escapes project root", rawDir)
+		}
+		if _, err := fileutil.Stat(resolvedDir); err == nil {
+			dir = resolvedDir
 		} else {
 			fallbackMsg = fmt.Sprintf("Warning: specified working directory %q does not exist; falling back to current directory.\n", rawDir)
 		}
+	}
+
+	if err := checkSandboxCommandPaths(command, sandboxRoot, dir); err != nil {
+		return nil, err
 	}
 
 	if s.isHighRiskBashCommand(ctx, command) {
@@ -647,10 +657,11 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 	defer cancel()
 
 	cmd := execwrap.CommandContext(execCtx, "bash", "-c", command)
+	cmd.Env = sandboxedBashEnv(os.Environ())
 	if dir != "" {
 		cmd.Dir = dir
-	} else if root := s.fileSandboxRoot(); root != "" && root != "." {
-		cmd.Dir = root
+	} else if sandboxRoot != "" && sandboxRoot != "." {
+		cmd.Dir = sandboxRoot
 	}
 
 	var stdout, stderr bytes.Buffer
