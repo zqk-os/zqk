@@ -1,7 +1,9 @@
 package swarm
 
 import (
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,4 +70,200 @@ func TestUsageLedger_AppendAndRead(t *testing.T) {
 	assert.Equal(t, 0, records[1].TotalTokens)
 	assert.Equal(t, "failed", records[1].Status)
 	assert.Equal(t, "connection refused", records[1].Error)
+}
+
+func TestParseUsageDuration(t *testing.T) {
+	t.Parallel()
+
+	d, err := ParseUsageDuration("")
+	require.NoError(t, err)
+	assert.Equal(t, time.Duration(0), d)
+
+	d, err = ParseUsageDuration("24h")
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, d)
+
+	d, err = ParseUsageDuration("7d")
+	require.NoError(t, err)
+	assert.Equal(t, 7*24*time.Hour, d)
+
+	d, err = ParseUsageDuration("1d12h")
+	require.NoError(t, err)
+	assert.Equal(t, 36*time.Hour, d)
+
+	for _, bad := range []string{"0s", "-5h", "-2d", "0d", "notaduration", "999999999999d"} {
+		_, err := ParseUsageDuration(bad)
+		assert.Error(t, err, "expected error for duration %q", bad)
+	}
+}
+
+func TestUsageLedger_QueryFilterAndSummarize(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	// Missing ledger returns empty result and zero summary without error.
+	missingRes, err := QueryUsageLedger(root, UsageFilter{Now: now})
+	require.NoError(t, err)
+	assert.False(t, missingRes.LedgerExists)
+	assert.Empty(t, missingRes.Records)
+	assert.Equal(t, 0, missingRes.MalformedLines)
+	emptySummary := SummarizeUsage(missingRes.Records)
+	assert.Equal(t, 0, emptySummary.TotalRuns)
+	assert.Empty(t, emptySummary.ByProviderModel)
+	assert.Empty(t, emptySummary.Recent)
+
+	recordsToWrite := []UsageRecord{
+		{
+			Timestamp:        now.Add(-48 * time.Hour).Format(time.RFC3339),
+			ExecutionID:      "exec-old",
+			TaskID:           "ATK-OLD",
+			Provider:         "openai",
+			Model:            "gpt-4o",
+			PromptTokens:     500,
+			CompletionTokens: 200,
+			TotalTokens:      700,
+			CostUSD:          0.015,
+			Status:           "success",
+		},
+		{
+			Timestamp:        now.Add(-2 * time.Hour).Format(time.RFC3339),
+			ExecutionID:      "exec-1",
+			TaskID:           "ATK-100",
+			Provider:         "anthropic",
+			Model:            "claude-3-7-sonnet",
+			PromptTokens:     1000,
+			CompletionTokens: 500,
+			TotalTokens:      1500,
+			CostUSD:          0.0105,
+			Status:           "success",
+		},
+		{
+			Timestamp:        now.Add(-1 * time.Hour).Format(time.RFC3339),
+			ExecutionID:      "exec-2",
+			TaskID:           "ATK-100",
+			Provider:         "openai",
+			Model:            "gpt-4o-mini",
+			PromptTokens:     400,
+			CompletionTokens: 100,
+			TotalTokens:      500,
+			CostUSD:          0.002,
+			Status:           "failed",
+			Error:            "rate limit exceeded",
+		},
+		{
+			Timestamp:        now.Add(-30 * time.Minute).Format(time.RFC3339),
+			ExecutionID:      "exec-3",
+			TaskID:           "ATK-200",
+			Provider:         "anthropic",
+			Model:            "claude-3-7-sonnet",
+			PromptTokens:     300,
+			CompletionTokens: 200,
+			TotalTokens:      500,
+			CostUSD:          0.0045,
+			Status:           "success",
+		},
+		{
+			Timestamp:        now.Add(-10 * time.Minute).Format(time.RFC3339),
+			ExecutionID:      "exec-4",
+			TaskID:           "ATK-200",
+			Provider:         "google",
+			Model:            "gemini-2.5-pro",
+			PromptTokens:     300,
+			CompletionTokens: 200,
+			TotalTokens:      500,
+			CostUSD:          0.003,
+			Status:           "success",
+		},
+	}
+	for _, rec := range recordsToWrite {
+		require.NoError(t, AppendUsageRecord(root, rec))
+	}
+
+	// Filter by --since 24h excludes exec-old.
+	recent24h, err := ReadUsageLedger(root, UsageFilter{Since: 24 * time.Hour, Now: now})
+	require.NoError(t, err)
+	require.Len(t, recent24h, 4)
+
+	summary := SummarizeUsageWithLimit(recent24h, 2)
+	assert.Equal(t, 4, summary.TotalRuns)
+	assert.Equal(t, 3, summary.SuccessRuns)
+	assert.Equal(t, 1, summary.ErrorRuns)
+	assert.Equal(t, 2000, summary.PromptTokens)
+	assert.Equal(t, 1000, summary.CompletionTokens)
+	assert.Equal(t, 3000, summary.TotalTokens)
+	assert.InDelta(t, 0.02, summary.TotalCostUSD, 1e-9)
+
+	// Deterministic ByProviderModel ordering: TotalTokens desc, then Provider asc, then Model asc.
+	// anthropic/claude-3-7-sonnet: 2000 tokens
+	// google/gemini-2.5-pro: 500 tokens (google < openai)
+	// openai/gpt-4o-mini: 500 tokens
+	require.Len(t, summary.ByProviderModel, 3)
+	assert.Equal(t, "anthropic", summary.ByProviderModel[0].Provider)
+	assert.Equal(t, "claude-3-7-sonnet", summary.ByProviderModel[0].Model)
+	assert.Equal(t, 2000, summary.ByProviderModel[0].TotalTokens)
+	assert.Equal(t, 2, summary.ByProviderModel[0].SuccessRuns)
+	assert.Equal(t, 0, summary.ByProviderModel[0].ErrorRuns)
+
+	assert.Equal(t, "google", summary.ByProviderModel[1].Provider)
+	assert.Equal(t, 500, summary.ByProviderModel[1].TotalTokens)
+
+	assert.Equal(t, "openai", summary.ByProviderModel[2].Provider)
+	assert.Equal(t, "gpt-4o-mini", summary.ByProviderModel[2].Model)
+	assert.Equal(t, 500, summary.ByProviderModel[2].TotalTokens)
+	assert.Equal(t, 1, summary.ByProviderModel[2].ErrorRuns)
+
+	// Recent is capped at 2 and ordered newest-first.
+	require.Len(t, summary.Recent, 2)
+	assert.Equal(t, "exec-4", summary.Recent[0].ExecutionID)
+	assert.Equal(t, "exec-3", summary.Recent[1].ExecutionID)
+
+	// Filter by TaskID, Provider, Model, Status.
+	byTask, err := ReadUsageLedger(root, UsageFilter{TaskID: "atk-100"})
+	require.NoError(t, err)
+	assert.Len(t, byTask, 2)
+
+	byProvider, err := ReadUsageLedger(root, UsageFilter{Provider: "OPENAI"})
+	require.NoError(t, err)
+	assert.Len(t, byProvider, 2)
+
+	byModel, err := ReadUsageLedger(root, UsageFilter{Model: "gpt-4o-mini"})
+	require.NoError(t, err)
+	assert.Len(t, byModel, 1)
+
+	byStatus, err := ReadUsageLedger(root, UsageFilter{Status: "failed"})
+	require.NoError(t, err)
+	require.Len(t, byStatus, 1)
+	assert.Equal(t, "exec-2", byStatus[0].ExecutionID)
+}
+
+func TestUsageLedger_MalformedJSONLResilience(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	ledgerPath := paths.LLMUsageLedgerPath(root)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(ledgerPath)))
+
+	content := "\n" +
+		`{"timestamp":"2026-12-05T10:00:00Z","task_id":"ATK-1","provider":"openai","model":"gpt-4o","prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"cost_usd":0.001,"status":"success"}` + "\n" +
+		"   \n" +
+		"{not valid json\n" +
+		`{"timestamp":"2026-12-05T11:00:00Z","task_id":"ATK-2","provider":"anthropic","model":"claude","prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"cost_usd":0.002,"status":"failed","error":"boom"}` + "\n" +
+		"truncated-garbage\n"
+
+	require.NoError(t, fileutil.WriteSecureFile(ledgerPath, []byte(content)))
+
+	res, err := QueryUsageLedger(root, UsageFilter{})
+	require.NoError(t, err)
+	assert.True(t, res.LedgerExists)
+	assert.Equal(t, 2, res.MalformedLines)
+	require.Len(t, res.Records, 2)
+
+	summary := SummarizeUsage(res.Records)
+	assert.Equal(t, 2, summary.TotalRuns)
+	assert.Equal(t, 1, summary.SuccessRuns)
+	assert.Equal(t, 1, summary.ErrorRuns)
+	assert.Equal(t, 45, summary.TotalTokens)
+	assert.InDelta(t, 0.003, summary.TotalCostUSD, 1e-9)
 }
