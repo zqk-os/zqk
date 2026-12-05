@@ -25,6 +25,7 @@ func NewRegisterCmd() *cobra.Command {
 		"  - Skips files that already have registered doc_entry objects",
 	).
 		AddExample("Register all documentation files", "%s docman register").
+		AddExample("Register a single documentation file", "%s docman register --path docs/releases/v0.11.8.md").
 		AddExample("Dry run to see what would be registered", "%s docman register --dry-run").
 		ExcludeCommonFlags()
 
@@ -43,6 +44,7 @@ func NewRegisterCmd() *cobra.Command {
 	registerCmd.Flags().Bool("update-existing", false, "Update existing doc_entries to include missing reference fields per spec")
 	registerCmd.Flags().StringSlice("subtrees", nil, "Specific subtrees to scan and register (defaults to all docs/)")
 	registerCmd.Flags().Bool("shipped-only", false, "Only scan and register shipped documentation subtrees (architecture, best-practices, onboarding)")
+	registerCmd.Flags().StringArray("path", nil, "Specific documentation file path(s) to register (comma-separated or repeatable)")
 
 	// Add common flags
 	cli.AddCommonFlags(registerCmd)
@@ -54,6 +56,10 @@ func runRegister(cmd *cobra.Command, env *docmanEnv) error {
 
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	updateExisting, _ := cmd.Flags().GetBool("update-existing")
+	pathFilters, err := cmd.Flags().GetStringArray("path")
+	if err != nil {
+		return errfmt.Newf("failed to get path flag").Wrap(err)
+	}
 
 	subtrees := env.subtrees
 	if env.shippedOnly && len(subtrees) == 0 {
@@ -83,7 +89,12 @@ func runRegister(cmd *cobra.Command, env *docmanEnv) error {
 		String("dry_run", fmt.Sprintf("%v", dryRun)).
 		Log()
 
-	created, skipped, err := registry.RegisterSubtrees(env.ctx, env.profile, subtrees, dryRun)
+	var created, skipped int
+	if len(pathFilters) > 0 {
+		created, skipped, err = registry.RegisterPaths(env.ctx, env.profile, pathFilters, dryRun)
+	} else {
+		created, skipped, err = registry.RegisterSubtrees(env.ctx, env.profile, subtrees, dryRun)
+	}
 	if err != nil {
 		if !dryRun && created > 0 {
 			msg := fmt.Sprintf("Created %d doc_entry objects before interruption\nSkipped %d files (already registered)\n", created, skipped)
