@@ -33,6 +33,8 @@ The architecture is built on four core pillars:
 - **[Tiered Storage & Capsule Archival](./TIERED_STORAGE_AND_ARCHIVAL_LIFECYCLE.md)**: 4-tier lifecycle (Hot → Warm → Cold → Abyss) and immutable Semantic Capsules.
 - **[Tray Cryptographic Security](./TRAY_COMMAND_CRYPTOGRAPHIC_SECURITY.md)**: P-256 ECDSA mutual handshake and HMAC-SHA256 authentication for privileged operations.
 - **[Polyglot AST Code Search Roadmap](./POLYGLOT_AST_SEARCH_ROADMAP.md)**: In-process Tree-sitter architecture, cross-language symbol taxonomy, and token budgeting for `zqk grep`.
+- **[Zero-CGO Polyglot AST Call-Graph & Impact Engine ADR](./ADR_POLYGLOT_AST_CALLGRAPH_AND_IMPACT_ENGINE.md)**: Bidirectional 1-hop caller/callee resolution, multi-hop transitive impact traversal, and Mermaid/DOT rendering across 9 languages.
+- **[Unified Operator Diagnostics & Post-Upgrade Self-Healing ADR](./ADR_OPERATOR_DIAGNOSTICS_AND_SELF_HEALING.md)**: Layered diagnostic surface (`zqk system upgrade`, `doctor`, `health-digest`, `self-test`, `daemon top`), project-local MCP isolation, and SHA-256 stale-binary verification.
 
 ---
 
