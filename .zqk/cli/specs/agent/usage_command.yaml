@@ -46,6 +46,10 @@ flags:
     type: "string"
     default: ""
     description: "Export filtered usage records as CSV to file path (or '-' for stdout)"
+  - name: "by-plan"
+    type: "bool"
+    default: false
+    description: "Group usage by priority plan / BLI and include daily/weekly/30-day burn-rate projection"
 
 help:
   examples:
@@ -59,6 +63,8 @@ help:
       command: "%s agent usage --since 24h --budget-warn 1.00 --max-cost-usd 2.50"
     - comment: "Export the last 7 days of usage records to a CSV file"
       command: "%s agent usage --since 7d --export-csv usage.csv"
+    - comment: "Roll up last 24h spend by plan with burn-rate projection"
+      command: "%s agent usage --since 24h --by-plan"
 
 common_flags: true
 requires_storage: false

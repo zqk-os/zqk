@@ -420,3 +420,115 @@ func TestAgentUsageCmd_ExportCSV(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "export usage CSV")
 }
+
+func TestAgentUsageCmd_ByPlan(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	now := time.Now().UTC()
+
+	// Stale record outside 24h window.
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-48 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-stale",
+		PlanID:           "PRI-STALE",
+		Provider:         "openai",
+		Model:            "gpt-4o",
+		PromptTokens:     500,
+		CompletionTokens: 500,
+		TotalTokens:      1000,
+		CostUSD:          2.00,
+		Status:           "success",
+	}))
+	// Recent records inside 24h window ($2.00 total, 4000 tokens).
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-6 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-plan-a-1",
+		PlanID:           "PRI-PLAN-A",
+		TaskID:           "ATK-1",
+		Provider:         "anthropic",
+		Model:            "claude-3-7-sonnet",
+		PromptTokens:     1000,
+		CompletionTokens: 500,
+		TotalTokens:      1500,
+		CostUSD:          1.00,
+		Status:           "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-3 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-plan-a-2",
+		PlanID:           "PRI-PLAN-A",
+		TaskID:           "ATK-2",
+		Provider:         "anthropic",
+		Model:            "claude-3-7-sonnet",
+		PromptTokens:     500,
+		CompletionTokens: 500,
+		TotalTokens:      1000,
+		CostUSD:          0.50,
+		Status:           "failed",
+		Error:            "rate limited",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-1 * time.Hour).Format(time.RFC3339),
+		ExecutionID:      "exec-unassigned",
+		TaskID:           "ATK-3",
+		Provider:         "openai",
+		Model:            "gpt-4o-mini",
+		PromptTokens:     1000,
+		CompletionTokens: 500,
+		TotalTokens:      1500,
+		CostUSD:          0.50,
+		Status:           "success",
+	}))
+
+	// 1. Without --by-plan, by_plan and burn_rate are omitted from JSON and table.
+	defaultJSON, err := execUsageCmd(t, root, "--since", "24h", "-f", "json")
+	require.NoError(t, err)
+	assert.NotContains(t, defaultJSON, `"by_plan"`)
+	assert.NotContains(t, defaultJSON, `"burn_rate"`)
+
+	defaultTable, err := execUsageCmd(t, root, "--since", "24h")
+	require.NoError(t, err)
+	assert.NotContains(t, defaultTable, "By Plan:")
+	assert.NotContains(t, defaultTable, "Burn Rate Projection")
+
+	// 2. Table output with --since 24h --by-plan renders plan rollup and burn-rate section.
+	tableOut, err := execUsageCmd(t, root, "--since", "24h", "--by-plan")
+	require.NoError(t, err)
+	assert.Contains(t, tableOut, "Burn Rate Projection (window: 24.00h):")
+	assert.Contains(t, tableOut, "Daily:   $2.000000/day (4000 tokens/day)")
+	assert.Contains(t, tableOut, "Weekly:  $14.000000/week")
+	assert.Contains(t, tableOut, "30-Day:  $60.000000/30d")
+	assert.Contains(t, tableOut, "By Plan:")
+	assert.Contains(t, tableOut, "PRI-PLAN-A")
+	assert.Contains(t, tableOut, "75.00%")
+	assert.Contains(t, tableOut, swarm.UnassignedPlanLabel)
+	assert.Contains(t, tableOut, "25.00%")
+	assert.NotContains(t, tableOut, "PRI-STALE")
+
+	// 3. JSON output with --since 24h --by-plan contains structured by_plan and burn_rate.
+	jsonOut, err := execUsageCmd(t, root, "--since", "24h", "--by-plan", "-f", "json")
+	require.NoError(t, err)
+	var summary swarm.UsageSummary
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &summary))
+	require.Len(t, summary.ByPlan, 2)
+	assert.Equal(t, "PRI-PLAN-A", summary.ByPlan[0].PlanID)
+	assert.Equal(t, 2, summary.ByPlan[0].Calls)
+	assert.Equal(t, 1, summary.ByPlan[0].ErrorCalls)
+	assert.Equal(t, int64(2500), summary.ByPlan[0].TotalTokens)
+	assert.InDelta(t, 1.50, summary.ByPlan[0].CostUSD, 1e-9)
+	assert.InDelta(t, 75.0, summary.ByPlan[0].SharePct, 1e-9)
+
+	assert.Equal(t, swarm.UnassignedPlanLabel, summary.ByPlan[1].PlanID)
+	assert.Equal(t, 1, summary.ByPlan[1].Calls)
+	assert.Equal(t, int64(1500), summary.ByPlan[1].TotalTokens)
+	assert.InDelta(t, 0.50, summary.ByPlan[1].CostUSD, 1e-9)
+	assert.InDelta(t, 25.0, summary.ByPlan[1].SharePct, 1e-9)
+
+	require.NotNil(t, summary.BurnRate)
+	assert.InDelta(t, 24.0, summary.BurnRate.WindowHours, 1e-9)
+	assert.InDelta(t, 2.00, summary.BurnRate.DailyCostUSD, 1e-9)
+	assert.InDelta(t, 14.00, summary.BurnRate.WeeklyCostUSD, 1e-9)
+	assert.InDelta(t, 60.00, summary.BurnRate.MonthlyCostUSD, 1e-9)
+	assert.Equal(t, int64(4000), summary.BurnRate.DailyTokens)
+}

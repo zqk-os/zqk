@@ -34,9 +34,14 @@ const (
 	// BudgetStatusExceeded indicates LLM spend exceeded the configured maximum USD cap.
 	BudgetStatusExceeded = "exceeded"
 
+	// UnassignedPlanLabel is the rollup bucket name for usage records without a plan or BLI reference.
+	UnassignedPlanLabel = "(unassigned)"
+
 	usageLedgerInitialScanBufBytes = 64 * 1024   // 64 KiB
 	maxUsageLedgerScanLineBytes    = 1024 * 1024 // 1 MiB
 	hoursPerDay                    = 24
+	daysPerWeek                    = 7
+	daysPerMonth                   = 30
 	costUSDRoundFactor             = 1e8
 	percentRoundFactor             = 100
 )
@@ -49,6 +54,8 @@ type UsageRecord struct {
 	ExecutionID      string  `json:"execution_id,omitempty" yaml:"execution_id,omitempty"`
 	SessionID        string  `json:"session_id,omitempty" yaml:"session_id,omitempty"`
 	TaskID           string  `json:"task_id,omitempty" yaml:"task_id,omitempty"`
+	PlanID           string  `json:"plan_id,omitempty" yaml:"plan_id,omitempty"`
+	BLIID            string  `json:"bli_id,omitempty" yaml:"bli_id,omitempty"`
 	Provider         string  `json:"provider" yaml:"provider"`
 	Model            string  `json:"model" yaml:"model"`
 	BaseURL          string  `json:"base_url,omitempty" yaml:"base_url,omitempty"`
@@ -103,6 +110,25 @@ type BudgetEvaluation struct {
 	Message       string  `json:"message" yaml:"message"`
 }
 
+// PlanUsageRollup aggregates LLM token consumption, cost, and error metrics for a single priority plan or BLI.
+type PlanUsageRollup struct {
+	PlanID      string  `json:"plan_id" yaml:"plan_id"`
+	Calls       int     `json:"calls" yaml:"calls"`
+	ErrorCalls  int     `json:"error_calls" yaml:"error_calls"`
+	TotalTokens int64   `json:"total_tokens" yaml:"total_tokens"`
+	CostUSD     float64 `json:"cost_usd" yaml:"cost_usd"`
+	SharePct    float64 `json:"share_pct" yaml:"share_pct"`
+}
+
+// BurnRateProjection extrapolates observed LLM spend and token velocity over daily, weekly, and 30-day horizons.
+type BurnRateProjection struct {
+	WindowHours    float64 `json:"window_hours" yaml:"window_hours"`
+	DailyCostUSD   float64 `json:"daily_cost_usd" yaml:"daily_cost_usd"`
+	WeeklyCostUSD  float64 `json:"weekly_cost_usd" yaml:"weekly_cost_usd"`
+	MonthlyCostUSD float64 `json:"monthly_cost_usd" yaml:"monthly_cost_usd"`
+	DailyTokens    int64   `json:"daily_tokens" yaml:"daily_tokens"`
+}
+
 // UsageSummary captures aggregated LLM token, cost, and error analytics.
 type UsageSummary struct {
 	TotalRuns        int                  `json:"total_runs" yaml:"total_runs"`
@@ -114,6 +140,8 @@ type UsageSummary struct {
 	TotalCostUSD     float64              `json:"total_cost_usd" yaml:"total_cost_usd"`
 	MalformedLines   int                  `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
 	Budget           *BudgetEvaluation    `json:"budget,omitempty" yaml:"budget,omitempty"`
+	ByPlan           []PlanUsageRollup    `json:"by_plan,omitempty" yaml:"by_plan,omitempty"`
+	BurnRate         *BurnRateProjection  `json:"burn_rate,omitempty" yaml:"burn_rate,omitempty"`
 	ByProviderModel  []ProviderModelUsage `json:"by_provider_model" yaml:"by_provider_model"`
 	Recent           []UsageRecord        `json:"recent" yaml:"recent"`
 }
@@ -634,4 +662,165 @@ func FormatUsageCSV(w io.Writer, records []UsageRecord) error {
 		return errfmt.Newf("flush usage CSV writer").Wrap(err)
 	}
 	return nil
+}
+
+// SummarizeUsageByPlan groups LLM usage records by PlanID (falling back to BLIID, a PRI-/BLI-
+// prefixed TaskID, or UnassignedPlanLabel) and returns deterministically sorted rollups:
+// descending CostUSD, then descending TotalTokens, then ascending PlanID.
+func SummarizeUsageByPlan(records []UsageRecord) []PlanUsageRollup {
+	if len(records) == 0 {
+		return make([]PlanUsageRollup, 0)
+	}
+
+	grouped := make(map[string]*PlanUsageRollup)
+	var grandTotalCost float64
+	var grandTotalTokens int64
+
+	for _, rec := range records {
+		totalTokens := rec.TotalTokens
+		if totalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
+			totalTokens = rec.PromptTokens + rec.CompletionTokens
+		}
+		tokens64 := int64(totalTokens)
+
+		planKey := resolveUsagePlanKey(rec)
+		bucket, exists := grouped[planKey]
+		if !exists {
+			bucket = &PlanUsageRollup{PlanID: planKey}
+			grouped[planKey] = bucket
+		}
+		bucket.Calls++
+		if isUsageError(rec) {
+			bucket.ErrorCalls++
+		}
+		bucket.TotalTokens += tokens64
+		if !math.IsNaN(rec.CostUSD) && !math.IsInf(rec.CostUSD, 0) {
+			bucket.CostUSD += rec.CostUSD
+			grandTotalCost += rec.CostUSD
+		}
+		grandTotalTokens += tokens64
+	}
+
+	grandTotalCost = roundCostUSD(grandTotalCost)
+
+	rollups := make([]PlanUsageRollup, 0, len(grouped))
+	for _, bucket := range grouped {
+		bucket.CostUSD = roundCostUSD(bucket.CostUSD)
+		switch {
+		case grandTotalCost > 0:
+			bucket.SharePct = math.Round((bucket.CostUSD/grandTotalCost)*100*percentRoundFactor) / percentRoundFactor
+		case grandTotalTokens > 0:
+			bucket.SharePct = math.Round((float64(bucket.TotalTokens)/float64(grandTotalTokens))*100*percentRoundFactor) / percentRoundFactor
+		default:
+			bucket.SharePct = 0
+		}
+		rollups = append(rollups, *bucket)
+	}
+
+	sort.Slice(rollups, func(i, j int) bool {
+		if rollups[i].CostUSD != rollups[j].CostUSD {
+			return rollups[i].CostUSD > rollups[j].CostUSD
+		}
+		if rollups[i].TotalTokens != rollups[j].TotalTokens {
+			return rollups[i].TotalTokens > rollups[j].TotalTokens
+		}
+		return rollups[i].PlanID < rollups[j].PlanID
+	})
+
+	return rollups
+}
+
+func resolveUsagePlanKey(rec UsageRecord) string {
+	if planID := strings.TrimSpace(rec.PlanID); planID != "" {
+		return planID
+	}
+	if bliID := strings.TrimSpace(rec.BLIID); bliID != "" {
+		return bliID
+	}
+	if taskID := strings.TrimSpace(rec.TaskID); taskID != "" {
+		upper := strings.ToUpper(taskID)
+		if strings.HasPrefix(upper, "PRI-") || strings.HasPrefix(upper, "BLI-") {
+			if idx := strings.IndexAny(taskID, "/:"); idx > 0 {
+				return strings.TrimSpace(taskID[:idx])
+			}
+			return taskID
+		}
+	}
+	return UnassignedPlanLabel
+}
+
+// InferUsageWindow computes the elapsed duration between the earliest and latest valid
+// timestamps in records. Returns 0 when fewer than two distinct valid timestamps exist.
+func InferUsageWindow(records []UsageRecord) time.Duration {
+	var earliest, latest time.Time
+	for _, rec := range records {
+		ts, ok := parseUsageTimestamp(rec.Timestamp)
+		if !ok {
+			continue
+		}
+		if earliest.IsZero() || ts.Before(earliest) {
+			earliest = ts
+		}
+		if latest.IsZero() || ts.After(latest) {
+			latest = ts
+		}
+	}
+	if earliest.IsZero() || !latest.After(earliest) {
+		return 0
+	}
+	return latest.Sub(earliest)
+}
+
+// ComputeBurnRate extrapolates daily, weekly, and 30-day spend and daily token velocity from
+// summary over the given observation window. Gracefully returns zeros without NaN or Inf
+// when window <= 0 or summary has no runs.
+func ComputeBurnRate(summary UsageSummary, window time.Duration) BurnRateProjection {
+	if window <= 0 || summary.TotalRuns <= 0 {
+		return BurnRateProjection{}
+	}
+
+	windowHours := window.Hours()
+	if windowHours <= 0 || math.IsNaN(windowHours) || math.IsInf(windowHours, 0) {
+		return BurnRateProjection{}
+	}
+
+	scaleToDay := float64(hoursPerDay) / windowHours
+	if math.IsNaN(scaleToDay) || math.IsInf(scaleToDay, 0) {
+		return BurnRateProjection{}
+	}
+
+	totalCost := summary.TotalCostUSD
+	if math.IsNaN(totalCost) || math.IsInf(totalCost, 0) || totalCost < 0 {
+		totalCost = 0
+	}
+
+	dailyCostRaw := totalCost * scaleToDay
+	weeklyCostRaw := dailyCostRaw * daysPerWeek
+	monthlyCostRaw := dailyCostRaw * daysPerMonth
+
+	proj := BurnRateProjection{
+		WindowHours: math.Round(windowHours*percentRoundFactor) / percentRoundFactor,
+	}
+	if !math.IsNaN(dailyCostRaw) && !math.IsInf(dailyCostRaw, 0) {
+		proj.DailyCostUSD = roundCostUSD(dailyCostRaw)
+	}
+	if !math.IsNaN(weeklyCostRaw) && !math.IsInf(weeklyCostRaw, 0) {
+		proj.WeeklyCostUSD = roundCostUSD(weeklyCostRaw)
+	}
+	if !math.IsNaN(monthlyCostRaw) && !math.IsInf(monthlyCostRaw, 0) {
+		proj.MonthlyCostUSD = roundCostUSD(monthlyCostRaw)
+	}
+
+	if summary.TotalTokens > 0 {
+		dailyTokensFloat := math.Round(float64(summary.TotalTokens) * scaleToDay)
+		if !math.IsNaN(dailyTokensFloat) && !math.IsInf(dailyTokensFloat, 0) && dailyTokensFloat > 0 {
+			if dailyTokensFloat >= float64(math.MaxInt64) {
+				proj.DailyTokens = math.MaxInt64
+			} else {
+				proj.DailyTokens = int64(dailyTokensFloat)
+			}
+		}
+	}
+
+	return proj
 }
