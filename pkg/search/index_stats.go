@@ -285,14 +285,7 @@ func classifyStatsLanguage(path string) (lang string, astSupported bool, ok bool
 	if ext == ".go" || isPolyglotASTExt(ext) {
 		return languageForExtension(ext), true, true
 	}
-	switch ext {
-	case ".rb":
-		return "ruby", false, true
-	case ".sh", ".bash", ".zsh":
-		return "shell", false, true
-	default:
-		return "", false, false
-	}
+	return "", false, false
 }
 
 func normalizeLanguageFilter(languages []string) map[string]bool {
