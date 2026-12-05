@@ -511,3 +511,21 @@ func TestFormatHealthDigestText_Deterministic(t *testing.T) {
 		t.Fatalf("FormatHealthDigestText is not deterministic:\n%s\nvs\n%s", got, got2)
 	}
 }
+
+func TestCollectLLMSpendDigest_MissingLedgerSuggestsAgentUsage(t *testing.T) {
+	tmpDir := t.TempDir()
+	digest, warnings := collectLLMSpendDigest(tmpDir, time.Now().Add(-24*time.Hour))
+	if digest.Available {
+		t.Fatalf("expected Available=false when ledger does not exist")
+	}
+	if len(warnings) == 0 {
+		t.Fatalf("expected missing-ledger warning")
+	}
+	joined := strings.Join(warnings, "\n")
+	if !strings.Contains(joined, "agent usage") {
+		t.Errorf("expected warning to reference 'agent usage', got: %s", joined)
+	}
+	if strings.Contains(joined, "swarm usage") {
+		t.Errorf("warning must not reference nonexistent 'swarm usage', got: %s", joined)
+	}
+}

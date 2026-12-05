@@ -310,7 +310,7 @@ func collectLLMSpendDigest(projectRoot string, cutoff time.Time) (LLMSpendDigest
 		if errors.Is(err, os.ErrNotExist) {
 			return out, []string{
 				fmt.Sprintf("LLM spend ledger unavailable; run `%s` after agent executions record usage",
-					paths.CLIUsage("swarm", "usage"),
+					paths.CLIUsage("agent", "usage"),
 				),
 			}
 		}
