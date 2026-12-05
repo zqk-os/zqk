@@ -10,8 +10,14 @@ host storage hygiene (stale locks and orphaned temp files).
 
 Exits non-zero on failures. Pass --strict to also exit non-zero on warnings.
 
+Pass --fix to safely auto-remediate fixable issues (stale locks/temps, stale
+
+alignment cache, and stale/stopped daemons) and re-verify.
+
   Run unified pre-flight diagnostics
   zqk system doctor
+  Safely auto-remediate fixable issues and re-verify
+  zqk system doctor --fix
   Fail on warnings as well as failures (CI/pre-flight gate)
   zqk system doctor --strict
   Output structured JSON diagnostics report
@@ -24,6 +30,7 @@ Usage:
 
 Flags:
       --columns string                       Override column widths for table output (format: field:width)
+      --fix[=true|false]                     Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons) and re-check
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
   -o, --output string                        Write output to file

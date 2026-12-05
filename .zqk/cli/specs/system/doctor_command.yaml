@@ -9,6 +9,8 @@ description: |
   host storage hygiene (stale locks and orphaned temp files).
 
   Exits non-zero on failures. Pass --strict to also exit non-zero on warnings.
+  Pass --fix to safely auto-remediate fixable issues (stale locks/temps, stale
+  alignment cache, and stale/stopped daemons) and re-verify.
 
 args:
   type: "exact"
@@ -19,11 +21,17 @@ flags:
     type: "bool"
     default: false
     description: "Exit non-zero on warnings as well as failures"
+  - name: "fix"
+    type: "bool"
+    default: false
+    description: "Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons) and re-check"
 
 help:
   examples:
     - comment: "Run unified pre-flight diagnostics"
       command: "%s system doctor"
+    - comment: "Safely auto-remediate fixable issues and re-verify"
+      command: "%s system doctor --fix"
     - comment: "Fail on warnings as well as failures (CI/pre-flight gate)"
       command: "%s system doctor --strict"
     - comment: "Output structured JSON diagnostics report"
