@@ -25,6 +25,7 @@ import (
 	pkgskill "github.com/zqk-os/zqk/pkg/skill"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/swarm"
+	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -44,6 +45,7 @@ const (
 	doctorCheckSkills    = "skills"
 	doctorCheckAlignment = "alignment"
 	doctorCheckHygiene   = "hygiene"
+	doctorCheckDisk      = "disk"
 
 	doctorOverseerIPCTimeout = 2 * time.Second
 	doctorMCPProbeTimeout    = 5 * time.Second
@@ -79,6 +81,7 @@ type doctorDeps struct {
 	checkSkills        doctorCheckFunc
 	checkAlignment     doctorCheckFunc
 	checkHygiene       doctorCheckFunc
+	checkDisk          doctorCheckFunc
 	remediateHygiene   doctorRemediationFunc
 	remediateAlignment doctorRemediationFunc
 	remediateDaemons   doctorRemediationFunc
@@ -91,6 +94,7 @@ func defaultDoctorDeps() doctorDeps {
 		checkSkills:        checkDoctorSkills,
 		checkAlignment:     checkDoctorAlignment,
 		checkHygiene:       checkDoctorHygiene,
+		checkDisk:          checkDoctorDisk,
 		remediateHygiene:   remediateDoctorHygiene,
 		remediateAlignment: remediateDoctorAlignment,
 		remediateDaemons:   remediateDoctorDaemons,
@@ -180,6 +184,9 @@ func resolveDoctorDeps(deps doctorDeps) doctorDeps {
 	if deps.checkHygiene == nil {
 		deps.checkHygiene = defaults.checkHygiene
 	}
+	if deps.checkDisk == nil {
+		deps.checkDisk = defaults.checkDisk
+	}
 	if deps.remediateHygiene == nil {
 		deps.remediateHygiene = defaults.remediateHygiene
 	}
@@ -201,6 +208,7 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 		deps.checkSkills(ctx, projectRoot),
 		deps.checkAlignment(ctx, projectRoot),
 		deps.checkHygiene(ctx, projectRoot),
+		deps.checkDisk(ctx, projectRoot),
 	}
 
 	report := &DoctorReport{
@@ -515,6 +523,36 @@ func checkDoctorHygiene(ctx context.Context, projectRoot string) DoctorCheck {
 		Name:   doctorCheckHygiene,
 		Status: DoctorStatusPass,
 		Detail: "no stale locks or orphaned temp files",
+	}
+}
+
+func checkDoctorDisk(_ context.Context, projectRoot string) DoctorCheck {
+	report, err := pkgsystem.ProbeDiskSpace(projectRoot, pkgsystem.DefaultDiskSpaceThresholds())
+	if err != nil {
+		return DoctorCheck{
+			Name:   doctorCheckDisk,
+			Status: DoctorStatusWarn,
+			Detail: fmt.Sprintf("unable to probe workspace disk space: %v", err),
+		}
+	}
+	return mapDiskReportToDoctorCheck(report)
+}
+
+func mapDiskReportToDoctorCheck(report pkgsystem.DiskSpaceReport) DoctorCheck {
+	status := DoctorStatusWarn
+	switch report.Status {
+	case pkgsystem.DiskStatusPass:
+		status = DoctorStatusPass
+	case pkgsystem.DiskStatusWarn:
+		status = DoctorStatusWarn
+	case pkgsystem.DiskStatusFail:
+		status = DoctorStatusFail
+	}
+	return DoctorCheck{
+		Name:        doctorCheckDisk,
+		Status:      status,
+		Detail:      report.Detail,
+		Remediation: report.Remediation,
 	}
 }
 
