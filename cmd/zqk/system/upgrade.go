@@ -102,8 +102,7 @@ func configureStandaloneSystemCmd(cmd *cobra.Command, runE func(*cobra.Command, 
 	}
 	cmd.RunE = runE
 	cli.AddCommonFlags(cmd)
-	cli.RequireSession(cmd, false)
-	cli.RequireStorage(cmd, false)
+	cli.ConfigureRequirements(cmd, false, false)
 	return cmd
 }
 
