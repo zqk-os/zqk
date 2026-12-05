@@ -197,7 +197,9 @@ func TestExtraQueryEngineBranches(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
+	engine.mu.Lock()
 	engine.pending["QRY-wait"] = make(chan *QueryResponse, 1)
+	engine.mu.Unlock()
 	if _, err := engine.ResponseListener(canceled, "QRY-wait"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled listener = %v", err)
 	}
