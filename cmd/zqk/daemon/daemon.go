@@ -128,22 +128,46 @@ func setDesiredStateOffline(projectRoot, name string, state overseer.DesiredStat
 	return reg.SetDesiredState(name, state)
 }
 
-func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []overseer.DaemonStatus, currentBin overseer.BinaryFingerprint) map[string]any {
-	unsupervisedCount := 0
-	staleCount := 0
+type statusFilterOptions struct {
+	EnabledOnly bool
+	StaleOnly   bool
+}
+
+func filterDaemonStatuses(statuses []overseer.DaemonStatus, opts statusFilterOptions) []overseer.DaemonStatus {
+	filtered := make([]overseer.DaemonStatus, 0, len(statuses))
+	for _, st := range statuses {
+		if opts.EnabledOnly && st.DesiredState != overseer.DesiredStateEnabled {
+			continue
+		}
+		if opts.StaleOnly && !st.StaleBinary {
+			continue
+		}
+		filtered = append(filtered, st)
+	}
+	return filtered
+}
+
+func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []overseer.DaemonStatus, currentBin overseer.BinaryFingerprint, opts statusFilterOptions) map[string]any {
 	for i := range statuses {
 		overseer.EnrichDaemonStatus(projectRoot, &statuses[i], currentBin)
-		if !statuses[i].Supervised && (statuses[i].PID > 0 || overseer.IsRunningActualState(statuses[i].ActualState)) {
+	}
+
+	filtered := filterDaemonStatuses(statuses, opts)
+
+	unsupervisedCount := 0
+	staleCount := 0
+	for i := range filtered {
+		if !filtered[i].Supervised && (filtered[i].PID > 0 || overseer.IsRunningActualState(filtered[i].ActualState)) {
 			unsupervisedCount++
 		}
-		if statuses[i].StaleBinary {
+		if filtered[i].StaleBinary {
 			staleCount++
 		}
 	}
 
 	payload := map[string]any{
 		"overseer_running": overseerRunning,
-		"daemons":          statuses,
+		"daemons":          filtered,
 	}
 	if unsupervisedCount > 0 {
 		payload["unsupervised_daemons_detected"] = true
@@ -212,12 +236,20 @@ func resolveDaemonStatuses(cmd *cobra.Command, args []string) (string, bool, []o
 
 func newStatusCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewDaemonStatusCommandBuilder()
+	cmd.Flags().Bool("enabled-only", false, "Only show daemons whose desired state is enabled (hide disabled daemons)")
+	cmd.Flags().Bool("stale-only", false, "Only show daemons running on a stale binary (stalebinary=true)")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		projectRoot, overseerRunning, statuses, err := resolveDaemonStatuses(cmd, args)
 		if err != nil {
 			return err
 		}
-		return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, overseerRunning, statuses, overseer.CurrentBinaryFingerprint()))
+		enabledOnly, _ := cmd.Flags().GetBool("enabled-only")
+		staleOnly, _ := cmd.Flags().GetBool("stale-only")
+		opts := statusFilterOptions{
+			EnabledOnly: enabledOnly,
+			StaleOnly:   staleOnly,
+		}
+		return cli.FormatOutput(cmd, buildStatusPayload(projectRoot, overseerRunning, statuses, overseer.CurrentBinaryFingerprint(), opts))
 	}
 	cli.AddCommonFlags(cmd)
 	return cmd
