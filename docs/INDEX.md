@@ -31,6 +31,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[Tray Cryptographic Security](./architecture/TRAY_COMMAND_CRYPTOGRAPHIC_SECURITY.md)** | HMAC envelopes, payload attestation, and secure indirect command execution. |
 | **[ADR: Polyglot AST Call-Graph & Impact Engine](./architecture/ADR_POLYGLOT_AST_CALLGRAPH_AND_IMPACT_ENGINE.md)** | Zero-CGO 9-language caller/callee lookup, transitive impact analysis, and Mermaid/DOT call-graph rendering in `zqk grep`. |
 | **[ADR: Unified Operator Diagnostics & Self-Healing](./architecture/ADR_OPERATOR_DIAGNOSTICS_AND_SELF_HEALING.md)** | Architecture of `zqk system doctor`, `zqk system self-test`, `zqk system upgrade`, and `zqk daemon top`. |
+| **[ADR: 19-Gate Main Protection & Multi-Surface Release Parity](./architecture/ADR_MAIN_BRANCH_PROTECTION_AND_MULTI_SURFACE_RELEASE_PARITY.md)** | Fail-closed 19-check `main` branch protection, zero-bypass rulesets, and synchronized 4-surface release parity (`GitHub Releases`, `Homebrew Tap`, `docs.zqk.dev`, `zqk.dev`). |
 | **[Polyglot AST Search Roadmap](./architecture/POLYGLOT_AST_SEARCH_ROADMAP.md)** | In-process Tree-sitter architecture, cross-language symbol taxonomy, and token budgeting for `zqk grep`. |
 | **[Pack Composition Root](../PACK-COMPOSITION.md)** | Architecture, manifests, and CLI tool generation contracts. |
 
