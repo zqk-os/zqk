@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -115,8 +114,9 @@ type claudeCodePreToolUseOutput struct {
 }
 
 type claudeCodePreToolUseSpecific struct {
-	HookEventName string         `json:"hookEventName"`
-	UpdatedInput  map[string]any `json:"updatedInput"`
+	HookEventName     string         `json:"hookEventName"`
+	AdditionalContext string         `json:"additionalContext,omitempty"`
+	UpdatedInput      map[string]any `json:"updatedInput,omitempty"`
 }
 
 // commandIO resolves standard input and output streams for a command, falling back to os.Stdin/os.Stdout.
@@ -254,17 +254,17 @@ func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp st
 	return hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, prompt, hydratePromptOpts{})
 }
 
-func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
+func buildHookKernelContext(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
 	if strings.TrimSpace(prompt) == "" {
-		return prompt, false
+		return "", false
 	}
 	if agentprompt.HasPreparedContextMarker(prompt) {
-		return prompt, false
+		return "", false
 	}
 	// Pass through built-in utility subagents without file-edit tools untouched so
 	// host hooks (e.g. Claude Code auto mode) do not rewrite or reject docs/fetch lookups.
 	if agentprompt.IsReadOnlyUtilitySubagent(opts.subagentType) {
-		return prompt, false
+		return "", false
 	}
 
 	subagentType := strings.TrimSpace(opts.subagentType)
@@ -294,9 +294,17 @@ func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContex
 
 	prepared, prepErr := AssemblePreparedContext(ctx, sec, sp, req)
 	if prepErr == nil && prepared.Prompt != "" {
-		return fmt.Sprintf("%s\n\n## Subagent Specific Instructions\n%s", prepared.Prompt, prompt), true
+		return prepared.Prompt, true
 	}
-	return prompt, false
+	return "", false
+}
+
+func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
+	kernelCtx, ok := buildHookKernelContext(ctx, sec, sp, projectRoot, prompt, opts)
+	if !ok {
+		return prompt, false
+	}
+	return fmt.Sprintf("%s\n\n## Subagent Specific Instructions\n%s", kernelCtx, prompt), true
 }
 
 func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, in io.Reader, out io.Writer) error {
@@ -319,23 +327,21 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 	}
 
 	subagentType, _ := hookIn.ToolInput["subagent_type"].(string)
-	enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
+	kernelCtx, ok := buildHookKernelContext(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
 		vendor:       agentprompt.HostClaudeCode,
 		subagentType: subagentType,
 	})
-	if !changed {
+	if !ok {
 		return nil
 	}
 
-	updatedInput := make(map[string]any, len(hookIn.ToolInput))
-	maps.Copy(updatedInput, hookIn.ToolInput)
-	updatedInput["prompt"] = enriched
-
+	// Deliver ZQK kernel context via additionalContext without emitting updatedInput so
+	// tool_input.prompt remains byte-identical (required by Claude Code auto mode).
 	// Do NOT emit permissionDecision: leaving it unset preserves the operator's normal permission prompt.
 	hookOut := claudeCodePreToolUseOutput{
 		HookSpecificOutput: claudeCodePreToolUseSpecific{
-			HookEventName: "PreToolUse",
-			UpdatedInput:  updatedInput,
+			HookEventName:     "PreToolUse",
+			AdditionalContext: kernelCtx,
 		},
 	}
 	return encodeHookJSON(out, hookOut)
