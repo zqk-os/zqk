@@ -10,6 +10,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"gopkg.in/yaml.v3"
 )
 
 // NewExplainCmd creates the `zqk explain` (and `zqk glossary`) command.
@@ -27,6 +28,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 
 		syncFlag, _ := cmd.Flags().GetBool("sync")
 		formatFlag, _ := cmd.Flags().GetString("format")
+		formatNorm := strings.ToLower(strings.TrimSpace(formatFlag))
 		schemeFlag, _ := cmd.Flags().GetString("scheme")
 		if schemeFlag == "" {
 			schemeFlag = acronyms.KernelAcronymsSchemeID
@@ -53,12 +55,19 @@ func runExplain(cmd *cobra.Command, args []string) error {
 				all = acronyms.ListAll()
 			}
 
-			if formatFlag == "json" {
+			switch formatNorm {
+			case "json":
 				data, err := json.MarshalIndent(all, "", "  ")
 				if err != nil {
 					return err
 				}
 				return cli.WriteOutput(cmd, append(data, '\n'))
+			case "yaml", "yml":
+				data, err := yaml.Marshal(all)
+				if err != nil {
+					return err
+				}
+				return cli.WriteOutput(cmd, data)
 			}
 			return cli.WriteOutput(cmd, []byte(acronyms.FormatTable(all)))
 		}
@@ -89,12 +98,19 @@ func runExplain(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("unknown kernel acronym %q.%s\nRun 'zqk explain' without arguments to see all registered acronyms", query, hint)
 		}
 
-		if formatFlag == "json" {
+		switch formatNorm {
+		case "json":
 			data, err := json.MarshalIndent(item, "", "  ")
 			if err != nil {
 				return err
 			}
 			return cli.WriteOutput(cmd, append(data, '\n'))
+		case "yaml", "yml":
+			data, err := yaml.Marshal(item)
+			if err != nil {
+				return err
+			}
+			return cli.WriteOutput(cmd, data)
 		}
 
 		var sb strings.Builder
