@@ -263,3 +263,204 @@ func TestRun_ClaudeMDIncludesMCPPermissionAdviceAndRegenCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestMaterializeKernelSkills_UserMintedNanosHexSlugDerivation(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+
+	skillDir := filepath.Join(root, paths.ProjectDataDir, "process", "agent_skill")
+	if err := fileutil.EnsureDir(skillDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. User-minted nanos-hex ID with title only -> slug derived from title.
+	titleOnlyYAML := `kind: agent_skill
+schema_version: "2.0.0"
+id: ASK-1796430936410987000-105319d0
+title: My Custom Release Auditor
+status: approved
+provider: zqk
+instructions_summary: Audits release artifacts before cutting tags.
+instructions: |
+  # My Custom Release Auditor
+
+  Always verify checksums and release notes before tagging.
+`
+	if err := fileutil.WriteSecureFile(filepath.Join(skillDir, "ASK-1796430936410987000-105319d0.yaml"), []byte(titleOnlyYAML)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. User-minted nanos-hex ID with explicit name field -> name wins over title.
+	namedYAML := `kind: agent_skill
+schema_version: "2.0.0"
+id: ASK-1796430936410987001-abcdef12
+name: Release Gatekeeper
+title: Verbose Release Gatekeeper Title
+status: approved
+provider: zqk
+instructions_summary: Enforces release gates.
+instructions: |
+  # Release Gatekeeper
+
+  Block releases when checks fail.
+`
+	if err := fileutil.WriteSecureFile(filepath.Join(skillDir, "ASK-1796430936410987001-abcdef12.yaml"), []byte(namedYAML)); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Run(Options{
+		ProjectRoot:  root,
+		SessionOK:    true,
+		SkipSeat:     true,
+		VendorFilter: NormalizeVendorFilter("claude_code"),
+	})
+	if err != nil {
+		t.Fatalf("Run failed: %v", err)
+	}
+	if res.Status != ResultSuccess {
+		t.Fatalf("expected status=%s, got %s", ResultSuccess, res.Status)
+	}
+
+	kernelSkillsDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)
+
+	// Verify title-derived slug directory & frontmatter name, and no raw nanos-hex dir.
+	auditorPath := filepath.Join(kernelSkillsDir, "my-custom-release-auditor", "SKILL.md")
+	rawAuditor, err := fileutil.ReadFile(auditorPath)
+	if err != nil {
+		t.Fatalf("expected skill at %s: %v", auditorPath, err)
+	}
+	if vres := skill.VerifySeal(string(rawAuditor)); !vres.Valid {
+		t.Fatalf("my-custom-release-auditor failed VerifySeal: %s", vres.Error)
+	}
+	if got := skill.ExtractFrontmatterField(string(rawAuditor), "name"); got != "my-custom-release-auditor" {
+		t.Errorf("frontmatter name = %q, want %q", got, "my-custom-release-auditor")
+	}
+	if got := skill.ExtractFrontmatterField(string(rawAuditor), "kernel_source"); got != "ASK-1796430936410987000-105319d0" {
+		t.Errorf("frontmatter kernel_source = %q, want %q", got, "ASK-1796430936410987000-105319d0")
+	}
+	if pathExists(filepath.Join(kernelSkillsDir, "1796430936410987000-105319d0")) {
+		t.Errorf("unexpected raw nanos-hex skill directory created")
+	}
+
+	// Verify name-derived slug directory & frontmatter name.
+	gatekeeperPath := filepath.Join(kernelSkillsDir, "release-gatekeeper", "SKILL.md")
+	rawGatekeeper, err := fileutil.ReadFile(gatekeeperPath)
+	if err != nil {
+		t.Fatalf("expected skill at %s: %v", gatekeeperPath, err)
+	}
+	if vres := skill.VerifySeal(string(rawGatekeeper)); !vres.Valid {
+		t.Fatalf("release-gatekeeper failed VerifySeal: %s", vres.Error)
+	}
+	if got := skill.ExtractFrontmatterField(string(rawGatekeeper), "name"); got != "release-gatekeeper" {
+		t.Errorf("frontmatter name = %q, want %q", got, "release-gatekeeper")
+	}
+}
+
+func TestMaterializeKernelSkills_AdoptsExistingDirWithoutDuplicate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("adopt_by_kernel_source", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		if err := fileutil.EnsureDir(filepath.Join(root, ".claude")); err != nil {
+			t.Fatal(err)
+		}
+
+		kernelSkillsDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)
+		existingPath := filepath.Join(kernelSkillsDir, "zqk-arch-design", "SKILL.md")
+		existingContent := "---\nname: zqk-arch-design\ndescription: Hand-exported arch design\nkernel_source: ASK-COMMUNITY-ARCH-DESIGN\n---\n\n# Hand Exported Arch Design\n"
+		if err := fileutil.EnsureDir(filepath.Dir(existingPath)); err != nil {
+			t.Fatal(err)
+		}
+		if err := fileutil.WriteSecureFile(existingPath, []byte(existingContent)); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := Run(Options{
+			ProjectRoot:  root,
+			SessionOK:    true,
+			SkipSeat:     true,
+			VendorFilter: NormalizeVendorFilter("claude_code"),
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Status != ResultSuccess {
+			t.Fatalf("expected status=%s, got %s", ResultSuccess, res.Status)
+		}
+
+		// Must NOT create duplicate .zqk/skills/arch-design/ directory.
+		if pathExists(filepath.Join(kernelSkillsDir, "arch-design")) {
+			t.Fatalf("duplicate skill directory .zqk/skills/arch-design was created despite existing zqk-arch-design with matching kernel_source")
+		}
+		// Existing zqk-arch-design must remain and be symlinked into .claude/skills/.
+		if !pathExists(existingPath) {
+			t.Fatalf("adopted skill %s missing", existingPath)
+		}
+		if _, lerr := os.Lstat(filepath.Join(root, ".claude", "skills", "zqk-arch-design")); lerr != nil {
+			t.Fatalf("expected .claude/skills/zqk-arch-design symlink: %v", lerr)
+		}
+		if _, lerr := os.Lstat(filepath.Join(root, ".claude", "skills", "arch-design")); !os.IsNotExist(lerr) {
+			t.Fatalf("unexpected duplicate .claude/skills/arch-design symlink")
+		}
+	})
+
+	t.Run("adopt_by_body_hash_and_seal_unsealed", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		if err := fileutil.EnsureDir(filepath.Join(root, ".claude")); err != nil {
+			t.Fatal(err)
+		}
+
+		// Load the exact embedded ASK-COMMUNITY-ARCH-DESIGN body via a temporary materialization.
+		refRoot := t.TempDir()
+		if _, err := MaterializeKernelSkills(t.Context(), MaterializeSkillsOptions{ProjectRoot: refRoot}); err != nil {
+			t.Fatalf("reference MaterializeKernelSkills failed: %v", err)
+		}
+		refBytes, err := fileutil.ReadFile(filepath.Join(refRoot, paths.ProjectDataDir, paths.SkillsSubdir, "arch-design", "SKILL.md"))
+		if err != nil {
+			t.Fatalf("read reference arch-design: %v", err)
+		}
+		refBody, _ := skill.ExtractBody(string(refBytes))
+
+		// Pre-populate .zqk/skills/zqk-arch-design/SKILL.md with same body, NO kernel_source, NO seal.
+		kernelSkillsDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)
+		existingPath := filepath.Join(kernelSkillsDir, "zqk-arch-design", "SKILL.md")
+		handExported := "---\nname: zqk-arch-design\ndescription: Hand-exported copy\n---" + refBody
+		if err := fileutil.EnsureDir(filepath.Dir(existingPath)); err != nil {
+			t.Fatal(err)
+		}
+		if err := fileutil.WriteSecureFile(existingPath, []byte(handExported)); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := Run(Options{
+			ProjectRoot:  root,
+			SessionOK:    true,
+			SkipSeat:     true,
+			VendorFilter: NormalizeVendorFilter("claude_code"),
+		})
+		if err != nil {
+			t.Fatalf("Run failed: %v", err)
+		}
+		if res.Status != ResultSuccess {
+			t.Fatalf("expected status=%s, got %s", ResultSuccess, res.Status)
+		}
+
+		// Must NOT create duplicate .zqk/skills/arch-design/ directory.
+		if pathExists(filepath.Join(kernelSkillsDir, "arch-design")) {
+			t.Fatalf("duplicate skill directory .zqk/skills/arch-design was created despite existing zqk-arch-design with matching body hash")
+		}
+		// Adopted unsealed file with identical body should now be sealed in place with name: zqk-arch-design.
+		afterBytes, err := fileutil.ReadFile(existingPath)
+		if err != nil {
+			t.Fatalf("read adopted skill: %v", err)
+		}
+		if vres := skill.VerifySeal(string(afterBytes)); !vres.Valid {
+			t.Fatalf("adopted skill failed VerifySeal: %s", vres.Error)
+		}
+		if got := skill.ExtractFrontmatterField(string(afterBytes), "name"); got != "zqk-arch-design" {
+			t.Errorf("adopted frontmatter name = %q, want %q", got, "zqk-arch-design")
+		}
+	})
+}

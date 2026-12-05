@@ -1,12 +1,29 @@
 package system
 
 import (
+	"context"
 	"path/filepath"
+	"sort"
+	"strings"
+	"time"
 
+	"github.com/zqk-os/zqk/pkg/agentonboard"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/skill"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	zqkExpertSkillSlug       = "zqk-expert"
+	skillMarkdownFilename    = "SKILL.md"
+	skillSealIssuerCLI       = "system:cli"
+	skillSealIssuerOnboard   = "system:agent-onboard"
+	skillFrontmatterHash     = "seal_hash"
+	skillFrontmatterIssuer   = "seal_issuer"
+	skillFrontmatterKernelID = "kernel_source"
 )
 
 // SyncBuiltinSkillsResult summarizes built-in skill file refresh status on upgrade.
@@ -34,15 +51,22 @@ var knownBuiltinZQKExpertBodyHashes = map[string]bool{
 	"a40eaec1da78ab421b15196ac192043ad88525da1f4ed91ebdeafa12373a89a6": true, // v1.1.1 repo body
 }
 
-// isRefreshableBuiltinZQKExpert returns true only when existingContent matches a known
-// unmodified built-in zqk-expert skill shipped by a previous release, ensuring user
-// edits (sealed or unsealed) are never clobbered during upgrades.
+// isRefreshableBuiltinZQKExpert returns true when existingContent is either a legacy
+// pre-seal zqk-expert (no seal_hash frontmatter at all) or matches a known unmodified
+// built-in zqk-expert skill shipped by a previous release, ensuring user-edited sealed
+// copies are never clobbered during upgrades.
 func isRefreshableBuiltinZQKExpert(existingContent string) bool {
 	if existingContent == ZQKExpertSkillContent {
 		return false
 	}
-	issuer := skill.ExtractFrontmatterField(existingContent, "seal_issuer")
-	if issuer != "system:cli" {
+	declaredHash := skill.ExtractFrontmatterField(existingContent, skillFrontmatterHash)
+	if declaredHash == emptyValue {
+		// Legacy pre-seal zqk-expert (e.g., v0.9.3) had no seal_hash frontmatter at all
+		// and fails `zqk skill verify --all`; refresh it to the current sealed built-in copy.
+		return true
+	}
+	issuer := skill.ExtractFrontmatterField(existingContent, skillFrontmatterIssuer)
+	if issuer != skillSealIssuerCLI {
 		return false
 	}
 	body, ok := skill.ExtractBody(existingContent)
@@ -53,7 +77,6 @@ func isRefreshableBuiltinZQKExpert(existingContent string) bool {
 	if knownBuiltinZQKExpertBodyHashes[bodyHash] {
 		return true
 	}
-	declaredHash := skill.ExtractFrontmatterField(existingContent, "seal_hash")
 	if knownBuiltinZQKExpertSealHashes[declaredHash] && skill.VerifySeal(existingContent).Valid {
 		return true
 	}
@@ -61,55 +84,225 @@ func isRefreshableBuiltinZQKExpert(existingContent string) bool {
 }
 
 // SyncBuiltinSkills ensures canonical built-in skills under .zqk/skills/ exist and refreshes
-// unmodified built-in copies from older releases without clobbering user-modified skills.
+// unmodified built-in copies (including legacy unsealed zqk-expert and stale seeded
+// agent_skill objects/exports) from older releases without clobbering user-modified skills.
 func SyncBuiltinSkills(projectRoot string, dryRun bool) (*SyncBuiltinSkillsResult, error) {
 	res := &SyncBuiltinSkillsResult{}
 	if projectRoot == emptyValue {
 		return res, nil
 	}
 
-	zqkSkillsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir, "zqk-expert")
-	zqkSkillPath := filepath.Join(zqkSkillsDir, "SKILL.md")
+	if err := syncZQKExpertSkillFile(projectRoot, dryRun, res); err != nil {
+		return res, err
+	}
+	if err := syncSeededAgentSkills(projectRoot, dryRun, res); err != nil {
+		return res, err
+	}
+
+	sort.Strings(res.Updated)
+	sort.Strings(res.Outdated)
+	sort.Strings(res.UpToDate)
+	sort.Strings(res.Skipped)
+	return res, nil
+}
+
+func syncZQKExpertSkillFile(projectRoot string, dryRun bool, res *SyncBuiltinSkillsResult) error {
+	zqkSkillsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir, zqkExpertSkillSlug)
+	zqkSkillPath := filepath.Join(zqkSkillsDir, skillMarkdownFilename)
 
 	if !fileutil.Exists(zqkSkillPath) {
 		if dryRun {
-			res.Outdated = append(res.Outdated, "zqk-expert")
-			return res, nil
+			res.Outdated = append(res.Outdated, zqkExpertSkillSlug)
+			return nil
 		}
 		if err := fileutil.EnsureDir(zqkSkillsDir); err != nil {
-			return res, err
+			return err
 		}
 		if err := fileutil.WriteFile(zqkSkillPath, []byte(ZQKExpertSkillContent), paths.FilePerm644); err != nil {
-			return res, err
+			return err
 		}
-		res.Updated = append(res.Updated, "zqk-expert")
-		return res, nil
+		res.Updated = append(res.Updated, zqkExpertSkillSlug)
+		return nil
 	}
 
 	existingBytes, err := fileutil.ReadFile(zqkSkillPath)
 	if err != nil {
-		return res, err
+		return err
 	}
 	existing := string(existingBytes)
 	if existing == ZQKExpertSkillContent {
-		res.UpToDate = append(res.UpToDate, "zqk-expert")
-		return res, nil
+		res.UpToDate = append(res.UpToDate, zqkExpertSkillSlug)
+		return nil
 	}
 
 	if !isRefreshableBuiltinZQKExpert(existing) {
-		res.Skipped = append(res.Skipped, "zqk-expert")
-		return res, nil
+		res.Skipped = append(res.Skipped, zqkExpertSkillSlug)
+		return nil
 	}
 
 	if dryRun {
-		res.Outdated = append(res.Outdated, "zqk-expert")
-		return res, nil
+		res.Outdated = append(res.Outdated, zqkExpertSkillSlug)
+		return nil
 	}
 	if err := fileutil.WriteFile(zqkSkillPath, []byte(ZQKExpertSkillContent), paths.FilePerm644); err != nil {
-		return res, err
+		return err
 	}
-	res.Updated = append(res.Updated, "zqk-expert")
-	return res, nil
+	res.Updated = append(res.Updated, zqkExpertSkillSlug)
+	return nil
+}
+
+func syncSeededAgentSkills(projectRoot string, dryRun bool, res *SyncBuiltinSkillsResult) error {
+	templates, err := loadEmbeddedFirstYAMLTemplates(projectRoot, defaultSkillsRelDir, func(root string) ([]map[string]any, error) {
+		return loadYAMLTemplates(root, defaultSkillsRelDir, embeddedDefaultAgentSkillTemplates)
+	})
+	if err != nil || len(templates) == 0 {
+		return nil
+	}
+
+	// 1. Refresh unmodified seeded agent_skill objects in CAS storage if initialized.
+	if hasInitializedProcessDir(projectRoot) {
+		if abs, absErr := filepath.Abs(projectRoot); absErr == nil {
+			projectRoot = abs
+		}
+		ctx := pkgctx.NewSystemContext()
+		sp, secCtx, serr := initSeedingStorage(ctx, projectRoot, "sync seeded agent skills")
+		if serr == nil {
+			defer func() { _ = sp.Shutdown(context.Background()) }()
+			for _, tmpl := range templates {
+				id := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyID))
+				if id == emptyValue {
+					continue
+				}
+				existing, rerr := sp.Read(ctx, secCtx, id)
+				if rerr != nil || existing == nil {
+					continue
+				}
+				updatedBy := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyUpdatedBy))
+				if updatedBy != emptyValue && updatedBy != pkgctx.SystemAccountID {
+					continue
+				}
+				wantInstr := paths.RewriteCanonicalCLIInvocations(strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyInstructions)))
+				gotInstr := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyInstructions))
+				wantSummary := paths.RewriteCanonicalCLIInvocations(strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyInstructionsSummary)))
+				gotSummary := strings.TrimSpace(objects.GetString(existing, objects.FieldKeyInstructionsSummary))
+				if wantInstr == gotInstr && wantSummary == gotSummary {
+					continue
+				}
+				if dryRun {
+					res.Outdated = append(res.Outdated, id)
+					continue
+				}
+				patch := map[string]any{
+					objects.FieldKeyInstructions:        wantInstr,
+					objects.FieldKeyInstructionsSummary: wantSummary,
+				}
+				if title := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyTitle)); title != emptyValue {
+					patch[objects.FieldKeyTitle] = title
+				}
+				if sv := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeySchemaVersion)); sv != emptyValue {
+					patch[objects.FieldKeySchemaVersion] = sv
+				}
+				updateCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				uerr := sp.Update(updateCtx, secCtx, id, patch)
+				cancel()
+				if uerr != nil {
+					return uerr
+				}
+				res.Updated = append(res.Updated, id)
+			}
+		}
+	}
+
+	// 2. Refresh unmodified exported .zqk/skills/<slug>/SKILL.md files for seeded skills.
+	skillsBase := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
+	if !fileutil.Exists(skillsBase) {
+		return nil
+	}
+	byKernelSource := indexSkillDirsByKernelSource(skillsBase)
+
+	for _, tmpl := range templates {
+		id := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyID))
+		slug := agentonboard.DeriveSkillSlug(tmpl)
+		if slug == emptyValue || slug == zqkExpertSkillSlug {
+			continue
+		}
+		targetSlug := slug
+		skillPath := filepath.Join(skillsBase, targetSlug, skillMarkdownFilename)
+		if !fileutil.Exists(skillPath) && id != emptyValue {
+			if adoptedSlug, ok := byKernelSource[id]; ok {
+				targetSlug = adoptedSlug
+				skillPath = filepath.Join(skillsBase, targetSlug, skillMarkdownFilename)
+			}
+		}
+		if !fileutil.Exists(skillPath) {
+			continue
+		}
+
+		existingBytes, rerr := fileutil.ReadFile(skillPath)
+		if rerr != nil {
+			continue
+		}
+		existing := string(existingBytes)
+		rendered := agentonboard.RenderKernelSkillMarkdown(targetSlug, tmpl)
+		existingBody, _ := skill.ExtractBody(existing)
+		renderedBody, _ := skill.ExtractBody(rendered)
+
+		if skill.ComputeBodyHash(existingBody) == skill.ComputeBodyHash(renderedBody) && skill.VerifySeal(existing).Valid {
+			res.UpToDate = append(res.UpToDate, targetSlug)
+			continue
+		}
+
+		if !isRefreshableSeededSkillExport(existing, id) {
+			res.Skipped = append(res.Skipped, targetSlug)
+			continue
+		}
+
+		if dryRun {
+			res.Outdated = append(res.Outdated, targetSlug)
+			continue
+		}
+		if err := fileutil.WriteSecureFile(skillPath, []byte(rendered)); err != nil {
+			return err
+		}
+		res.Updated = append(res.Updated, targetSlug)
+	}
+	return nil
+}
+
+func indexSkillDirsByKernelSource(skillsBase string) map[string]string {
+	out := map[string]string{}
+	entries, err := fileutil.ReadDir(skillsBase)
+	if err != nil {
+		return out
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
+			continue
+		}
+		rawBytes, rerr := fileutil.ReadFile(filepath.Join(skillsBase, ent.Name(), skillMarkdownFilename))
+		if rerr != nil {
+			continue
+		}
+		if ks := strings.TrimSpace(skill.ExtractFrontmatterField(string(rawBytes), skillFrontmatterKernelID)); ks != emptyValue {
+			if _, exists := out[ks]; !exists {
+				out[ks] = ent.Name()
+			}
+		}
+	}
+	return out
+}
+
+func isRefreshableSeededSkillExport(existingContent, skillID string) bool {
+	issuer := skill.ExtractFrontmatterField(existingContent, skillFrontmatterIssuer)
+	if issuer == skillSealIssuerOnboard && skill.VerifySeal(existingContent).Valid {
+		return true
+	}
+	declaredHash := skill.ExtractFrontmatterField(existingContent, skillFrontmatterHash)
+	kernelSource := strings.TrimSpace(skill.ExtractFrontmatterField(existingContent, skillFrontmatterKernelID))
+	if declaredHash == emptyValue && skillID != emptyValue && kernelSource == skillID {
+		return true
+	}
+	return false
 }
 
 // EnsureDefaultSkillsFiles verifies that the canonical zqk-expert skill pack exists in the project root
