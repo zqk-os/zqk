@@ -463,7 +463,7 @@ func resolveWorkspaceEvalTargets(skillsBase string, skillNames []string, allFlag
 }
 
 // DiscoverWorkspaceSkillNames lists sorted skill directory names under skillsBase
-// that contain a SKILL.md manifest.
+// (including symlinked skill directories) that contain a SKILL.md manifest.
 func DiscoverWorkspaceSkillNames(skillsBase string) ([]string, error) {
 	entries, err := fileutil.ReadDir(skillsBase)
 	if err != nil {
@@ -471,7 +471,7 @@ func DiscoverWorkspaceSkillNames(skillsBase string) ([]string, error) {
 	}
 	var names []string
 	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+		if !isSkillDirectoryEntry(skillsBase, entry) {
 			continue
 		}
 		skillMD := filepath.Join(skillsBase, entry.Name(), skillMarkdownFilename)

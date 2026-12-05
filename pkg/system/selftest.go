@@ -9,11 +9,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
 	"github.com/zqk-os/zqk/pkg/skill"
@@ -37,15 +37,12 @@ const (
 	SelfTestCheckSkillSeals      = "skill_seals"
 	SelfTestCheckMCPConfig       = "mcp_config"
 
-	selfTestAgentDirName    = ".agent"
-	selfTestSkillDocName    = "SKILL.md"
-	selfTestMCPConfigName   = ".mcp.json"
-	selfTestMCPTransport    = "stdio"
-	selfTestProjectRootEnvS = "_PROJECT_ROOT"
-	selfTestTempDirPrefix   = "selftest-polyglot-*"
-	selfTestTargetSymbol    = "selfTestTarget"
-	selfTestGoCallerSymbol  = "selfTestGoCaller"
-	selfTestPyCallerSymbol  = "selfTestPyCaller"
+	selfTestMCPConfigName  = ".mcp.json"
+	selfTestMCPTransport   = "stdio"
+	selfTestTempDirPrefix  = "selftest-polyglot-*"
+	selfTestTargetSymbol   = "selfTestTarget"
+	selfTestGoCallerSymbol = "selfTestGoCaller"
+	selfTestPyCallerSymbol = "selfTestPyCaller"
 )
 
 // SelfTestOptions configures a bounded offline post-install self-test run.
@@ -257,104 +254,23 @@ func checkSelfTestSkillSeals(projectRoot string) (string, string) {
 		return SelfTestStatusFail, "project root is required"
 	}
 
-	candidates := []string{
-		filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir),
-		filepath.Join(projectRoot, selfTestAgentDirName, paths.SkillsSubdir),
+	summary, err := skill.VerifyWorkspaceSkillSeals(projectRoot)
+	if err != nil {
+		return SelfTestStatusFail, fmt.Sprintf("read skill directory: %v", err)
 	}
-
-	var skillsDir string
-	var names []string
-	foundAnyDir := false
-	for _, dir := range candidates {
-		info, err := fileutil.Stat(dir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		foundAnyDir = true
-		discovered, derr := discoverSelfTestSkillPacks(dir)
-		if derr != nil {
-			return SelfTestStatusFail, fmt.Sprintf("read skill directory: %v", derr)
-		}
-		if len(discovered) > 0 {
-			skillsDir = dir
-			names = discovered
-			break
-		}
-	}
-	if !foundAnyDir {
+	if !summary.DirFound {
 		return SelfTestStatusSkip, "no workspace skill packs directory found"
 	}
-	if skillsDir == "" || len(names) == 0 {
+	if len(summary.SkillNames) == 0 {
 		return SelfTestStatusSkip, "no workspace skill packs found"
 	}
-
-	checked := 0
-	var invalid []string
-	var firstErr string
-	for _, name := range names {
-		skillPath := filepath.Join(skillsDir, name, selfTestSkillDocName)
-		raw, rerr := fileutil.ReadFile(skillPath)
-		if rerr != nil {
-			invalid = append(invalid, name)
-			if firstErr == "" {
-				firstErr = fmt.Sprintf("%s: %v", name, rerr)
-			}
-			continue
-		}
-		checked++
-		res := skill.VerifySeal(string(raw))
-		if !res.Valid {
-			invalid = append(invalid, name)
-			if firstErr == "" {
-				firstErr = fmt.Sprintf("%s: %s", name, res.Error)
-			}
-		}
+	if len(summary.Failed) > 0 {
+		first := summary.Failed[0]
+		return SelfTestStatusFail, fmt.Sprintf("%d/%d skill seal(s) invalid (%s); first: %s: %s",
+			len(summary.Failed), len(summary.SkillNames), strings.Join(summary.FailedNames, ", "), first.Skill, first.Error)
 	}
 
-	if checked == 0 && len(invalid) == 0 {
-		return SelfTestStatusSkip, "no workspace skill packs found"
-	}
-	if len(invalid) > 0 {
-		return SelfTestStatusFail, fmt.Sprintf("%d/%d skill seal(s) invalid (%s); first: %s",
-			len(invalid), checked, strings.Join(invalid, ", "), firstErr)
-	}
-
-	return SelfTestStatusPass, fmt.Sprintf("verified %d sealed workspace skill pack(s)", checked)
-}
-
-func discoverSelfTestSkillPacks(skillsDir string) ([]string, error) {
-	entries, err := fileutil.ReadDir(skillsDir)
-	if err != nil {
-		return nil, err
-	}
-
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !isSelfTestSkillDirEntry(skillsDir, entry) {
-			continue
-		}
-		skillPath := filepath.Join(skillsDir, entry.Name(), selfTestSkillDocName)
-		if !fileutil.Exists(skillPath) {
-			continue
-		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
-	return names, nil
-}
-
-func isSelfTestSkillDirEntry(skillsDir string, entry fileutil.DirEntry) bool {
-	if strings.HasPrefix(entry.Name(), ".") {
-		return false
-	}
-	if entry.IsDir() {
-		return true
-	}
-	if entry.Type()&fileutil.ModeSymlink == 0 {
-		return false
-	}
-	info, err := fileutil.Stat(filepath.Join(skillsDir, entry.Name()))
-	return err == nil && info.IsDir()
+	return SelfTestStatusPass, fmt.Sprintf("verified %d sealed workspace skill pack(s)", summary.Verified)
 }
 
 func checkSelfTestMCPConfig(projectRoot string) (string, string) {
@@ -386,21 +302,18 @@ func checkSelfTestMCPConfig(projectRoot string) (string, string) {
 		return SelfTestStatusFail, fmt.Sprintf("MCP server %q is missing command", serverKey)
 	}
 
-	projectRootEnvKey := brand.EnvPrefix() + selfTestProjectRootEnvS
-	scopedRoot := strings.TrimSpace(entry.Env[projectRootEnvKey])
-	if scopedRoot == "" {
-		scopedRoot = strings.TrimSpace(entry.Cwd)
-	}
-	if scopedRoot == "" {
-		return SelfTestStatusFail, fmt.Sprintf("MCP server %q is not scoped to project root (missing env.%s)", serverKey, projectRootEnvKey)
-	}
-
-	wantRoot := canonicalSelfTestPath(projectRoot)
-	gotRoot := canonicalSelfTestPath(scopedRoot)
-	if wantRoot != gotRoot {
-		return SelfTestStatusFail, fmt.Sprintf("MCP server %q scoped to %s, expected %s", serverKey, gotRoot, wantRoot)
+	scopeRes := mcp.VerifyServerProjectRootScope(mcpPath, projectRoot, entry.Command, entry.Args, entry.Env, entry.Cwd, true)
+	if !scopeRes.OK {
+		if scopeRes.Pin != "" {
+			return SelfTestStatusFail, fmt.Sprintf("MCP server %q scoped to %s, expected %s",
+				serverKey, canonicalSelfTestPath(scopeRes.Pin), canonicalSelfTestPath(projectRoot))
+		}
+		return SelfTestStatusFail, fmt.Sprintf("MCP server %q is not scoped to project root (%s)", serverKey, scopeRes.Detail)
 	}
 
+	if scopeRes.Portable {
+		return SelfTestStatusPass, fmt.Sprintf("verified %s MCP server %q scoped to project root (%s)", selfTestMCPTransport, serverKey, scopeRes.Detail)
+	}
 	return SelfTestStatusPass, fmt.Sprintf("verified %s MCP server %q scoped to project root", selfTestMCPTransport, serverKey)
 }
 
