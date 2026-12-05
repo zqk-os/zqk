@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 // NewEvalCmd creates the root 'eval' command suite.
@@ -115,6 +116,13 @@ func renderEvalRunOutput(out io.Writer, formatNorm string, tmpl *eval.EvalTempla
 			return mErr
 		}
 		fmt.Fprintln(out, string(data))
+		return nil
+	case "yaml", "yml":
+		data, mErr := yaml.Marshal(result)
+		if mErr != nil {
+			return mErr
+		}
+		fmt.Fprint(out, string(data))
 		return nil
 	case "markdown", "md":
 		fmt.Fprint(out, eval.FormatEvalResultMarkdown(result))
@@ -224,6 +232,13 @@ func renderEvalMatrixOutput(out io.Writer, formatNorm, sessionID, templateID str
 			return mErr
 		}
 		fmt.Fprintln(out, string(data))
+		return nil
+	case "yaml", "yml":
+		data, mErr := yaml.Marshal(result)
+		if mErr != nil {
+			return mErr
+		}
+		fmt.Fprint(out, string(data))
 		return nil
 	case "markdown", "md":
 		fmt.Fprint(out, eval.FormatMatrixResultMarkdown(result))

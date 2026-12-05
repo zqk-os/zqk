@@ -22,7 +22,6 @@ import (
 func setupTestProjectRoot(t *testing.T) string {
 	t.Helper()
 	testRoot := t.TempDir()
-	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	repoRoot := zqkenv.ProjectRoot().Get()
 	if repoRoot == "" {
 		root, err := findModuleRoot()
@@ -31,9 +30,12 @@ func setupTestProjectRoot(t *testing.T) string {
 		}
 		repoRoot = root
 	}
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	if err := testenvroot.BootstrapRoot(testRoot, repoRoot); err != nil {
 		t.Fatalf("BootstrapRoot: %v", err)
 	}
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 	t.Cleanup(func() {
 		if teardownErr := storage.RunProjectTestTeardown(storage.TempProjectTeardown(testRoot, nil)); teardownErr != nil {
 			t.Logf("teardown error: %v", teardownErr)

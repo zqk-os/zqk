@@ -266,7 +266,13 @@ func TestGoroutineManager_DetectLeaksThreshold(t *testing.T) {
 	close(unblock)
 	waitForCondition(t, 2*time.Second, func() bool {
 		tItem, getErr := manager.GetGoroutine(id)
-		return getErr == nil && tItem.Status == StatusStopped
+		if getErr != nil {
+			return false
+		}
+		tItem.Mu().RLock()
+		status := tItem.Status
+		tItem.Mu().RUnlock()
+		return status == StatusStopped
 	}, "waiting for goroutine to stop")
 
 	leaksAfterStop := manager.DetectLeaks()

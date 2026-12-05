@@ -307,6 +307,8 @@ func TestBrandSettings_HelpersAndWorkspace(t *testing.T) {
 	_ = readPersistedCurrentRoot(tmpDir)
 
 	// ResolveProjectRootFromSettings error paths
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	_, _, err := ResolveProjectRootFromSettings(filepath.Join(tmpDir, "does-not-exist"))
 	if err == nil {
 		t.Errorf("expected error for non-existent path")
