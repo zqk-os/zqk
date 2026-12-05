@@ -34,6 +34,25 @@ func TestEnsureExactlyOneLiveCASBlob_RemovesExtraAndKeepsHash(t *testing.T) {
 	}
 }
 
+func TestEnsureExactlyOneLiveCASBlob_RefusesDeleteWhenKeeperMissing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	missingKeeper := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	liveSibling := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	siblingPath := filepath.Join(dir, liveSibling+".yaml")
+	body := []byte("id: REQ-MISSING-KEEPER\nkind: requirement\n")
+	if err := fileutil.WriteStandardFile(siblingPath, body); err != nil {
+		t.Fatal(err)
+	}
+	err := ensureExactlyOneLiveCASBlob("REQ-MISSING-KEEPER", missingKeeper, dir)
+	if err == nil {
+		t.Fatal("expected error when keeper blob is missing on disk")
+	}
+	if !fileutil.Exists(siblingPath) {
+		t.Fatal("existing sibling blob must NOT be deleted when keeper is missing on disk (prevents 0-blob silent deletion)")
+	}
+}
+
 func TestWithSweepLock_CleansUpLockFileOnSuccess(t *testing.T) {
 	dir := t.TempDir()
 	cas := &ContentAddressableStorage{kindDir: dir, kind: "test_kind"}

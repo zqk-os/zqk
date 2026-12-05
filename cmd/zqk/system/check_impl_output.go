@@ -301,8 +301,8 @@ func PrepareCompactCheckOutputData(cmd *cobra.Command, results []CheckResult, bu
 			summary.IOResourceTelemetry = ioTel
 		}
 	}
-	casDupInv := inventoryCASDuplicateIDsForOutput(cmd, projectRoot)
-	results = appendCASDuplicateIDCheckResults(results, casDupInv)
+	var casDupInv caspkg.CASDuplicateIDInventory
+	results, casDupInv, _ = appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
 	for _, result := range results {
 		isInternal := isInternalKind(result.ObjectKind)
 		when.When(func() bool { return isInternal }).Then(func() { summary.InternalObjects++ }).OrElse(func() { summary.PublicObjects++ }).Run()
@@ -496,8 +496,8 @@ func outputYAML(cmd *cobra.Command, results []CheckResult, bufferCount int, buff
 
 	// Calculate summary statistics
 	output.Summary.TotalObjects = len(results)
-	casDupInv := inventoryCASDuplicateIDsForOutput(cmd, projectRoot)
-	results = appendCASDuplicateIDCheckResults(results, casDupInv)
+	var casDupInv caspkg.CASDuplicateIDInventory
+	results, casDupInv, _ = appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
 	for _, result := range results {
 		output.Summary.AutoFixed += len(result.AutoFixed)
 		for _, issue := range result.Issues {
@@ -549,8 +549,9 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	if !checkFastModeEnabled(cmd) && cmd != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Verifying CAS duplicate IDs across index...")
 	}
-	casDupInv := inventoryCASDuplicateIDsForOutput(cmd, projectRoot)
-	results = appendCASDuplicateIDCheckResults(results, casDupInv)
+	var casDupInv caspkg.CASDuplicateIDInventory
+	var revOrphanInv ReverseRefOrphanInventory
+	results, casDupInv, revOrphanInv = appendOutputCASAndReverseRefInventories(cmd, projectRoot, results)
 
 	if cmd != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Formatting compliance summary...")
@@ -574,6 +575,7 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	writeObjectDraftPlaneSummary(&buf, projectRoot)
 	writeLayeredSummary(&buf, results, cmd)
 	writeCASDuplicateIDSummary(&buf, casDupInv)
+	writeReverseRefOrphanSummary(&buf, revOrphanInv)
 	writeIOResourceHygieneSummary(&buf, projectRoot)
 	writeRemedySummary(&buf, cmd, projectRoot, results)
 

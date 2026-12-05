@@ -55,6 +55,15 @@ func (h *fileLockHandle) Release() error {
 	// Calculate lock duration for metrics
 	lockDuration := time.Since(h.acquiredAt)
 
+	// Perform strategy-specific cleanup (e.g., remove lock file) BEFORE releasing
+	// the flock so we never unlink a subsequent holder's newly created lock inode.
+	if h.cleanup != nil {
+		if err := h.cleanup(); err != nil {
+			// Log but don't fail - cleanup errors are non-critical
+			logging.LogSwallowedError(err)
+		}
+	}
+
 	// Close releases the flock() lock
 	if err := h.fileLock.Close(); err != nil {
 		return errfmt.Newf(ConstMiscFailedToCloseFileLock).Wrap(err)
@@ -63,14 +72,6 @@ func (h *fileLockHandle) Release() error {
 	// Record metrics
 	metrics := GetFileLockStrategyMetrics()
 	metrics.RecordAcquisition(h.strategyName, h.resourceType, lockDuration)
-
-	// Perform strategy-specific cleanup (e.g., remove lock file)
-	if h.cleanup != nil {
-		if err := h.cleanup(); err != nil {
-			// Log but don't fail - cleanup errors are non-critical
-			return nil
-		}
-	}
 
 	return nil
 }

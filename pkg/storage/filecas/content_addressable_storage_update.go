@@ -107,11 +107,16 @@ func (cas *ContentAddressableStorage) updateNewObjectLocked(objectID string, dat
 func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string, data []byte, oldHash, wantTargetDir string) error {
 	newHash := CalculateSHA256Hash(data)
 
+	oldHashFile, oldBucketDir := cas.resolveOldHashFileAndBucket(oldHash, objectID)
+
 	if oldHash == newHash {
+		// Ensure the blob actually exists on disk before sweeping any extras
+		// (prevents stale in-memory index hash from deleting a live sibling blob).
+		if err := cas.ensureDurableHashFileOnDisk(oldHashFile, data); err != nil {
+			return err
+		}
 		return cas.ensureExactlyOneLiveBlob(objectID, newHash)
 	}
-
-	oldHashFile, oldBucketDir := cas.resolveOldHashFileAndBucket(oldHash, objectID)
 
 	storageDir := oldBucketDir
 	indexBucketKey := ""
@@ -257,23 +262,22 @@ func (cas *ContentAddressableStorage) UpdateWithIDChange(oldID, newID string, da
 	}
 
 	if oldID == newID {
-
 		return cas.Update(newID, data)
 	}
 
-	oldHash, err := cas.index.GetHash(oldID)
-	if err != nil {
-		return errfmt.Errorf(ConstMiscObjectNotFoundWithOldIdSW, oldID, err)
-	}
-
-	newHash := CalculateSHA256Hash(data)
-
-	oldHashFile, oldBucketDir := cas.resolveOldHashFileAndBucket(oldHash, oldID)
-
-	storageDir := oldBucketDir
-	newHashFile := filepath.Join(storageDir, newHash+".yaml")
-
 	return cas.WithSweepLock(func() error {
+		oldHash, err := cas.GetHashForID(oldID)
+		if err != nil {
+			return errfmt.Errorf(ConstMiscObjectNotFoundWithOldIdSW, oldID, err)
+		}
+
+		newHash := CalculateSHA256Hash(data)
+
+		oldHashFile, oldBucketDir := cas.resolveOldHashFileAndBucket(oldHash, oldID)
+
+		storageDir := oldBucketDir
+		newHashFile := filepath.Join(storageDir, newHash+".yaml")
+
 		if oldHash != newHash {
 			if err := cas.WriteFileWithSync(newHashFile, data); err != nil {
 				return errfmt.Newf(ConstMiscFailedToWriteNewHashFile).Wrap(err)
