@@ -65,12 +65,13 @@ type SealReport struct {
 	Skills []SealEntry `json:"skills" yaml:"skills"`
 }
 
-// NewSkillCmd creates the top-level `skill` command group for verifying and sealing kernel skills.
+// NewSkillCmd creates the top-level `skill` command group for verifying, sealing, and evaluating kernel skills.
 func NewSkillCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSkillCommandBuilder(), &cobra.Command{})
 	cmd.PersistentFlags().String("project-root", "", "Project root containing .zqk/skills/ (defaults to current workspace)")
 	cmd.AddCommand(newVerifyCmd())
 	cmd.AddCommand(newSealCmd())
+	cmd.AddCommand(newEvalCmd())
 	return cmd
 }
 
@@ -146,6 +147,43 @@ func newSealCmd() *cobra.Command {
 			}
 
 			return writeSealReport(cmd, resolveFormat(cmd, formatFlag), report)
+		},
+	})
+	return cmd
+}
+
+func newEvalCmd() *cobra.Command {
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSkillEvalCommandBuilder(), &cobra.Command{
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			allFlag, _ := cmd.Flags().GetBool("all")
+			embeddedFlag, _ := cmd.Flags().GetBool("embedded")
+			fixturesDir, _ := cmd.Flags().GetString("fixtures")
+			strictFlag, _ := cmd.Flags().GetBool("strict")
+			formatFlag, _ := cmd.Flags().GetString("format")
+
+			opts := pkgskill.EvalOptions{
+				ProjectRoot: resolveProjectRoot(cmd),
+				SkillNames:  args,
+				All:         allFlag,
+				Embedded:    embeddedFlag,
+				FixturesDir: fixturesDir,
+				Strict:      strictFlag,
+			}
+
+			report, err := pkgskill.RunEval(opts)
+			if err != nil {
+				return err
+			}
+
+			if err := writeEvalReport(cmd, resolveFormat(cmd, formatFlag), report); err != nil {
+				return err
+			}
+
+			if strictFlag && !report.OK {
+				return errfmt.Errorf("skill eval failed for %d of %d skill(s)", report.Summary.Failed, report.Summary.Total)
+			}
+			return nil
 		},
 	})
 	return cmd
@@ -368,4 +406,66 @@ func writeSealReport(cmd *cobra.Command, format string, report SealReport) error
 		}
 		return tw.Flush()
 	}
+}
+
+func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalReport) error {
+	out := cmd.OutOrStdout()
+	switch format {
+	case "json":
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
+	case "yaml":
+		data, err := yaml.Marshal(report)
+		if err != nil {
+			return err
+		}
+		_, err = out.Write(data)
+		return err
+	default:
+		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "SKILL\tSOURCE\tSEAL\tSCHEMA\tRULES\tSTATUS\tISSUES")
+		for _, s := range report.Skills {
+			status := "pass"
+			if !s.Passed {
+				status = "fail"
+			}
+			issueSummary := "-"
+			if len(s.Issues) > 0 {
+				codes := make([]string, 0, len(s.Issues))
+				for _, iss := range s.Issues {
+					codes = append(codes, iss.Code)
+				}
+				issueSummary = strings.Join(codes, ",")
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				s.Skill,
+				s.Source,
+				boolPassLabel(s.SealOK),
+				boolPassLabel(s.SchemaOK),
+				boolPassLabel(s.RulesOK),
+				status,
+				issueSummary,
+			)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "\nSummary: %d/%d passed (%d failed: seal=%d schema=%d rules=%d)\n",
+			report.Summary.Passed,
+			report.Summary.Total,
+			report.Summary.Failed,
+			report.Summary.SealFailed,
+			report.Summary.SchemaFailed,
+			report.Summary.RulesFailed,
+		)
+		return nil
+	}
+}
+
+func boolPassLabel(ok bool) string {
+	if ok {
+		return "ok"
+	}
+	return "FAIL"
 }

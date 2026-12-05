@@ -17,6 +17,8 @@ help:
       command: "%s skill seal zqk-expert --version 1.2.0"
     - comment: "Seal all kernel skill packs"
       command: "%s skill seal --all"
+    - comment: "Smoke-evaluate all kernel skill packs as JSON"
+      command: "%s skill eval --all -f json"
 
 common_flags: false
 requires_storage: false
@@ -28,3 +30,5 @@ subcommands:
     spec_ref: skill/verify_command.yaml
   - name: seal
     spec_ref: skill/seal_command.yaml
+  - name: eval
+    spec_ref: skill/eval_command.yaml
