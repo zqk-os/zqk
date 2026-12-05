@@ -34,6 +34,42 @@ func TestEnsureExactlyOneLiveCASBlob_RemovesExtraAndKeepsHash(t *testing.T) {
 	}
 }
 
+func TestEnsureExactlyOneLiveCASBlob_RefusesDeleteWhenKeeperMissing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	missingKeeper := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	liveSibling := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	siblingPath := filepath.Join(dir, liveSibling+".yaml")
+	body := []byte("id: REQ-MISSING-KEEPER\nkind: requirement\n")
+	if err := fileutil.WriteStandardFile(siblingPath, body); err != nil {
+		t.Fatal(err)
+	}
+	err := ensureExactlyOneLiveCASBlob("REQ-MISSING-KEEPER", missingKeeper, dir)
+	if err == nil {
+		t.Fatal("expected error when keeper blob is missing on disk")
+	}
+	if !fileutil.Exists(siblingPath) {
+		t.Fatal("existing sibling blob must NOT be deleted when keeper is missing on disk (prevents 0-blob silent deletion)")
+	}
+}
+
+func TestEnsureExactlyOneLiveCASBlob_AcceptsDeduplicatedPayloadWithDifferentBodyID(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	keeper := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	keeperPath := filepath.Join(dir, keeper+".yaml")
+	body := []byte("id: SHARED\nkind: audit_aggregation_metric\n")
+	if err := fileutil.WriteStandardFile(keeperPath, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureExactlyOneLiveCASBlob("AAM-007", keeper, dir); err != nil {
+		t.Fatalf("expected deduplicated blob present on disk to pass identity commit, got: %v", err)
+	}
+	if !fileutil.Exists(keeperPath) {
+		t.Fatal("deduplicated keeper blob must remain on disk")
+	}
+}
+
 func TestWithSweepLock_CleansUpLockFileOnSuccess(t *testing.T) {
 	dir := t.TempDir()
 	cas := &ContentAddressableStorage{kindDir: dir, kind: "test_kind"}

@@ -164,32 +164,83 @@ func (fl *FileLock) Lock() error {
 				return errfmt.Errorf(ConstMiscFileLockAlreadyHeld)
 			}
 
-			// Try non-blocking acquisition first to allow stale lock reclamation
-			err := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB)
-			if err == nil {
-				fl.recordLockAcquired(start, metrics)
-				return nil
-			}
-			if errors.Is(err, syscallutil.EWouldBlock) {
-				if fl.config.StaleLockTTL > 0 && fl.reclaimIfStale() {
+			for {
+				// Try non-blocking acquisition first to allow stale lock reclamation
+				err := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB)
+				if err == nil {
+					if fl.verifyInodeLocked() {
+						fl.recordLockAcquired(start, metrics)
+						return nil
+					}
+					if reopenErr := fl.reopenLockFileLocked(); reopenErr != nil {
+						if fl.config.EnableMetrics {
+							metrics.RecordFailure()
+						}
+						return errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(reopenErr)
+					}
+					continue
+				}
+				if errors.Is(err, syscallutil.EWouldBlock) {
+					if fl.config.StaleLockTTL > 0 && fl.reclaimIfStale() {
+						fl.recordLockAcquired(start, metrics)
+						return nil
+					}
+				}
+
+				// Use flock for advisory locking (works across processes)
+				err = syscallutil.FileFlock(fl.file, syscallutil.LockEx)
+				if err != nil {
+					if fl.config.EnableMetrics {
+						metrics.RecordFailure()
+					}
+					return errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(err)
+				}
+
+				if fl.verifyInodeLocked() {
 					fl.recordLockAcquired(start, metrics)
 					return nil
 				}
-			}
-
-			// Use flock for advisory locking (works across processes)
-			err = syscallutil.FileFlock(fl.file, syscallutil.LockEx)
-			if err != nil {
-				if fl.config.EnableMetrics {
-					metrics.RecordFailure()
+				if reopenErr := fl.reopenLockFileLocked(); reopenErr != nil {
+					if fl.config.EnableMetrics {
+						metrics.RecordFailure()
+					}
+					return errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(reopenErr)
 				}
-				return errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(err)
 			}
-
-			fl.recordLockAcquired(start, metrics)
-			return nil
 		},
 	)
+}
+
+// verifyInodeLocked verifies that fl.file still refers to the live inode at fl.filePath.
+// Prevents the POSIX unlink-on-unlock split-inode race where a waiter acquires flock on an
+// unlinked inode while another process creates and locks a new inode at the same path.
+func (fl *FileLock) verifyInodeLocked() bool {
+	if fl.file == nil || fl.filePath == "" {
+		return true
+	}
+	pathInfo, pathErr := fileutil.Stat(fl.filePath)
+	if pathErr != nil {
+		return false
+	}
+	fdInfo, fdErr := fl.file.Stat()
+	if fdErr != nil {
+		return false
+	}
+	return os.SameFile(pathInfo, fdInfo)
+}
+
+func (fl *FileLock) reopenLockFileLocked() error {
+	if fl.file != nil {
+		_ = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
+		_ = fl.file.Close()
+		fl.file = nil
+	}
+	newFile, err := fileutil.OpenFile(fl.filePath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
+	if err != nil {
+		return err
+	}
+	fl.file = newFile
+	return nil
 }
 
 func (fl *FileLock) writeOwnershipMetadata() {
@@ -270,7 +321,14 @@ func (fl *FileLock) reclaimIfStale() bool {
 	fl.file = newFile
 
 	lockErr := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB)
-	return lockErr == nil
+	if lockErr != nil {
+		return false
+	}
+	if !fl.verifyInodeLocked() {
+		_ = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
+		return false
+	}
+	return true
 }
 
 // TryLock attempts to acquire an exclusive lock (non-blocking)
@@ -291,29 +349,47 @@ func (fl *FileLock) TryLock() (bool, error) {
 				return nil
 			}
 
-			// Use LOCK_NB (non-blocking) flag
-			err := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB)
-			if err != nil {
-				if errors.Is(err, syscallutil.EWouldBlock) {
-					if fl.config.StaleLockTTL > 0 && fl.reclaimIfStale() {
-						fl.recordLockAcquired(start, metrics)
-						acquired = true
-						return nil
+			const maxInodeRetries = 5
+			for range maxInodeRetries {
+				// Use LOCK_NB (non-blocking) flag
+				err := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB)
+				if err != nil {
+					if errors.Is(err, syscallutil.EWouldBlock) {
+						if fl.config.StaleLockTTL > 0 && fl.reclaimIfStale() {
+							fl.recordLockAcquired(start, metrics)
+							acquired = true
+							return nil
+						}
+						if fl.config.EnableMetrics {
+							metrics.RecordContention()
+						}
+						return nil // Lock is held by another process
 					}
 					if fl.config.EnableMetrics {
-						metrics.RecordContention()
+						metrics.RecordFailure()
 					}
-					return nil // Lock is held by another process
+					lockErr = errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(err)
+					return nil
 				}
-				if fl.config.EnableMetrics {
-					metrics.RecordFailure()
+
+				if fl.verifyInodeLocked() {
+					fl.recordLockAcquired(start, metrics)
+					acquired = true
+					return nil
 				}
-				lockErr = errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(err)
-				return nil
+				// Lock file was unlinked/replaced while we were waiting; reopen and retry.
+				if reopenErr := fl.reopenLockFileLocked(); reopenErr != nil {
+					if fl.config.EnableMetrics {
+						metrics.RecordFailure()
+					}
+					lockErr = errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(reopenErr)
+					return nil
+				}
 			}
 
-			fl.recordLockAcquired(start, metrics)
-			acquired = true
+			if fl.config.EnableMetrics {
+				metrics.RecordContention()
+			}
 			return nil
 		},
 	)

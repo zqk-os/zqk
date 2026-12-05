@@ -196,8 +196,26 @@ func (cas *ContentAddressableStorage) Create(objectID string, data []byte, bucke
 
 // Read reads an object by ID
 // Looks up hash in index, then reads the hash-based file
-// For bucketed storage, searches all bucket directories to find the file
+// For bucketed storage, searches all bucket directories to find the file.
+// Retries briefly on ENOENT when a concurrent cross-process Update rotates the hash file.
 func (cas *ContentAddressableStorage) Read(objectID string) ([]byte, error) {
+	const maxReadRotateRetries = 3
+	var lastErr error
+	for attempt := range maxReadRotateRetries {
+		data, err := cas.readOnce(objectID)
+		if err == nil {
+			return data, nil
+		}
+		lastErr = err
+		if !fileutil.IsNotExist(err) || attempt == maxReadRotateRetries-1 {
+			return nil, err
+		}
+		time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+	}
+	return nil, lastErr
+}
+
+func (cas *ContentAddressableStorage) readOnce(objectID string) ([]byte, error) {
 	start := time.Now()
 	metrics := GetMetrics()
 
