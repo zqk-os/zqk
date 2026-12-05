@@ -1978,9 +1978,15 @@ func TestCoverageElevation_CLIBridgeBinaryResolution(t *testing.T) {
 
 // TestCoverageElevation_GraphConnectionMockAndDisabled tests pool creation when disabled and with mock graph.
 func TestCoverageElevation_GraphConnectionMockAndDisabled(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv(brand.EnvVar("PROJECT_ROOT"), tmpDir)
+	t.Setenv(brand.EnvVar("TEST_ROOT"), tmpDir)
 	ctx := context.Background()
 
 	// 1. Backend disabled
+	t.Setenv(brand.EnvVar(graphEnvSuffixEnabled), "false")
+	t.Setenv("GRAPH_ENABLED", "false")
+	t.Setenv(brand.EnvVar("MOCK_GRAPH"), "false")
 	mgrDisabled := &GraphConnectionManager{}
 	_, err := mgrDisabled.GetPool(ctx)
 	if err == nil {
@@ -1988,7 +1994,7 @@ func TestCoverageElevation_GraphConnectionMockAndDisabled(t *testing.T) {
 	}
 
 	// 2. Mock graph requested via env
-	t.Setenv(brand.EnvVar("GRAPH_BACKEND_ENABLED"), "true")
+	t.Setenv(brand.EnvVar(graphEnvSuffixEnabled), "true")
 	t.Setenv(brand.EnvVar("MOCK_GRAPH"), "true")
 
 	mgrMock := &GraphConnectionManager{}
