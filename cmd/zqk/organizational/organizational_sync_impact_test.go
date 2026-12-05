@@ -364,7 +364,8 @@ func TestElevation_Sync_ImportErrorAndReporting(t *testing.T) {
 		"--file", missingIDYaml,
 		"--continue-on-error",
 	})
-	require.NoError(t, errMissingID)
+	require.Error(t, errMissingID)
+	assert.Contains(t, errMissingID.Error(), "organizational sync failed")
 	assert.Empty(t, outMissingID)
 
 	// 2. Storage provider failure on Exists during import
