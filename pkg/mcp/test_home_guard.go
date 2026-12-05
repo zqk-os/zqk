@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -39,13 +40,13 @@ func GuardHostGlobalConfigWrite(projectRoot, targetPath string) error {
 
 	resolvedTarget := resolvePathForContainment(targetPath)
 	if trimmedRoot := strings.TrimSpace(projectRoot); trimmedRoot != "" {
-		if pathWithinDir(resolvedTarget, resolvePathForContainment(trimmedRoot)) {
+		if fileutil.IsPathWithinDir(resolvedTarget, resolvePathForContainment(trimmedRoot)) {
 			return nil
 		}
 	}
 
 	tempRoot := resolvePathForContainment(os.TempDir())
-	if tempRoot != "" && pathWithinDir(resolvedTarget, tempRoot) {
+	if tempRoot != "" && fileutil.IsPathWithinDir(resolvedTarget, tempRoot) {
 		return nil
 	}
 
@@ -84,18 +85,4 @@ func resolvePathForContainment(p string) string {
 			return filepath.Clean(filepath.Join(parts...))
 		}
 	}
-}
-
-func pathWithinDir(target, dir string) bool {
-	if target == "" || dir == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, target)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
