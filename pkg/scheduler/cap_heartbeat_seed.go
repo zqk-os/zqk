@@ -37,6 +37,8 @@ type CAPHeartbeatJobInfo struct {
 	ID           string
 	Enabled      bool
 	ScheduleExpr string
+	LastRunAt    string
+	NextRunAt    string
 	Present      bool
 }
 
@@ -170,10 +172,14 @@ func extractCAPSchedulerJobInfo(obj map[string]any, fallbackID string) CAPHeartb
 	}
 	enabled, _ := obj[capHeartbeatFieldEnabled].(bool)
 	scheduleExpr, _ := obj[objects.FieldKeyScheduleExpression].(string)
+	lastRunAt, _ := obj[objects.FieldKeyLastRunAt].(string)
+	nextRunAt, _ := obj[objects.FieldKeyNextRunAt].(string)
 	return CAPHeartbeatJobInfo{
 		ID:           strings.TrimSpace(id),
 		Enabled:      enabled,
 		ScheduleExpr: strings.TrimSpace(scheduleExpr),
+		LastRunAt:    strings.TrimSpace(lastRunAt),
+		NextRunAt:    strings.TrimSpace(nextRunAt),
 		Present:      true,
 	}
 }

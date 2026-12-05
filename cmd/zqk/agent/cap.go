@@ -59,37 +59,44 @@ const (
 
 // capStatusPayload is the structured response for `zqk agent cap status`.
 type capStatusPayload struct {
-	Enabled                bool                              `json:"enabled" yaml:"enabled"`
-	OperatorEngaged        bool                              `json:"operator_engaged" yaml:"operator_engaged"`
-	Vendor                 string                            `json:"vendor,omitempty" yaml:"vendor,omitempty"`
-	AgentID                string                            `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
-	SessionID              string                            `json:"session_id,omitempty" yaml:"session_id,omitempty"`
-	DispatchMode           string                            `json:"dispatch_mode,omitempty" yaml:"dispatch_mode,omitempty"`
-	PermissionMode         string                            `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
-	AllowedTools           []string                          `json:"allowed_tools,omitempty" yaml:"allowed_tools,omitempty"`
-	StartedBy              string                            `json:"started_by,omitempty" yaml:"started_by,omitempty"`
-	StoppedBy              string                            `json:"stopped_by,omitempty" yaml:"stopped_by,omitempty"`
-	Reason                 string                            `json:"reason,omitempty" yaml:"reason,omitempty"`
-	UpdatedAt              string                            `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
-	MarkerPresent          bool                              `json:"marker_present" yaml:"marker_present"`
-	ActivePlanID           string                            `json:"active_plan_id,omitempty" yaml:"active_plan_id,omitempty"`
-	Stage                  string                            `json:"stage,omitempty" yaml:"stage,omitempty"`
-	StageDriver            string                            `json:"stage_driver" yaml:"stage_driver"`
-	Attempts               int                               `json:"attempts" yaml:"attempts"`
-	Quarantined            bool                              `json:"quarantined" yaml:"quarantined"`
-	LastAdvance            *whatsnext.CapAdvanceJournalEntry `json:"last_advance,omitempty" yaml:"last_advance,omitempty"`
-	HeartbeatJobID         string                            `json:"heartbeat_job_id,omitempty" yaml:"heartbeat_job_id,omitempty"`
-	HeartbeatJobEnabled    bool                              `json:"heartbeat_job_enabled" yaml:"heartbeat_job_enabled"`
-	HeartbeatJobSchedule   string                            `json:"heartbeat_job_schedule,omitempty" yaml:"heartbeat_job_schedule,omitempty"`
-	OrchestratorJobID      string                            `json:"orchestrator_job_id,omitempty" yaml:"orchestrator_job_id,omitempty"`
-	OrchestratorJobEnabled bool                              `json:"orchestrator_job_enabled,omitempty" yaml:"orchestrator_job_enabled,omitempty"`
-	LastHeartbeat          any                               `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
-	SchedulerRunning       bool                              `json:"scheduler_running" yaml:"scheduler_running"`
-	HeartbeatStale         bool                              `json:"heartbeat_stale,omitempty" yaml:"heartbeat_stale,omitempty"`
-	HealthWarning          string                            `json:"health_warning,omitempty" yaml:"health_warning,omitempty"`
+	Enabled                 bool                              `json:"enabled" yaml:"enabled"`
+	OperatorEngaged         bool                              `json:"operator_engaged" yaml:"operator_engaged"`
+	Vendor                  string                            `json:"vendor,omitempty" yaml:"vendor,omitempty"`
+	AgentID                 string                            `json:"agent_id,omitempty" yaml:"agent_id,omitempty"`
+	SessionID               string                            `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	DispatchMode            string                            `json:"dispatch_mode,omitempty" yaml:"dispatch_mode,omitempty"`
+	PermissionMode          string                            `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
+	AllowedTools            []string                          `json:"allowed_tools,omitempty" yaml:"allowed_tools,omitempty"`
+	StartedBy               string                            `json:"started_by,omitempty" yaml:"started_by,omitempty"`
+	StoppedBy               string                            `json:"stopped_by,omitempty" yaml:"stopped_by,omitempty"`
+	Reason                  string                            `json:"reason,omitempty" yaml:"reason,omitempty"`
+	UpdatedAt               string                            `json:"updated_at,omitempty" yaml:"updated_at,omitempty"`
+	MarkerPresent           bool                              `json:"marker_present" yaml:"marker_present"`
+	ActivePlanID            string                            `json:"active_plan_id,omitempty" yaml:"active_plan_id,omitempty"`
+	Stage                   string                            `json:"stage,omitempty" yaml:"stage,omitempty"`
+	StageDriver             string                            `json:"stage_driver" yaml:"stage_driver"`
+	Attempts                int                               `json:"attempts" yaml:"attempts"`
+	Quarantined             bool                              `json:"quarantined" yaml:"quarantined"`
+	LastAdvance             *whatsnext.CapAdvanceJournalEntry `json:"last_advance,omitempty" yaml:"last_advance,omitempty"`
+	HeartbeatJobID          string                            `json:"heartbeat_job_id,omitempty" yaml:"heartbeat_job_id,omitempty"`
+	HeartbeatJobEnabled     bool                              `json:"heartbeat_job_enabled" yaml:"heartbeat_job_enabled"`
+	HeartbeatJobSchedule    string                            `json:"heartbeat_job_schedule,omitempty" yaml:"heartbeat_job_schedule,omitempty"`
+	OrchestratorJobID       string                            `json:"orchestrator_job_id,omitempty" yaml:"orchestrator_job_id,omitempty"`
+	OrchestratorJobEnabled  bool                              `json:"orchestrator_job_enabled,omitempty" yaml:"orchestrator_job_enabled,omitempty"`
+	LastHeartbeat           any                               `json:"last_heartbeat,omitempty" yaml:"last_heartbeat,omitempty"`
+	SchedulerRunning        bool                              `json:"scheduler_running" yaml:"scheduler_running"`
+	HeartbeatStale          bool                              `json:"heartbeat_stale,omitempty" yaml:"heartbeat_stale,omitempty"`
+	HeartbeatOverdue        bool                              `json:"heartbeat_overdue" yaml:"heartbeat_overdue"`
+	HeartbeatLastStartedAt  string                            `json:"heartbeat_last_started_at,omitempty" yaml:"heartbeat_last_started_at,omitempty"`
+	HeartbeatOverdueSeconds int64                             `json:"heartbeat_overdue_seconds,omitempty" yaml:"heartbeat_overdue_seconds,omitempty"`
+	HealthWarning           string                            `json:"health_warning,omitempty" yaml:"health_warning,omitempty"`
 }
 
-const capHeartbeatStaleThreshold = 15 * time.Minute
+const (
+	capHeartbeatStaleThreshold      = 15 * time.Minute
+	capHeartbeatOverdueIntervalMult = 2
+	capHeartbeatDefaultInterval     = 5 * time.Minute
+)
 
 // NewCAPCmd creates the `zqk agent cap` command group for controlling the kernel CAP gate.
 func NewCAPCmd() *cobra.Command {
@@ -281,33 +288,42 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 	stageState := scheduler.InspectCAPStageState(projectRoot, stage)
 	stageDriver := scheduler.ResolveCAPStageDriver(hbJob, orchJob)
 
+	now := time.Now().UTC()
 	lastHB := loadLastCAPHeartbeat(projectRoot)
 	schedulerRunning := scheduler.IsSchedulerRunningForRoot(projectRoot)
-	hbStale, healthWarn := evaluateCAPHealth(gate.Enabled, schedulerRunning, lastHB, time.Now().UTC())
+	hbStale, healthWarn := evaluateCAPHealth(gate.Enabled, schedulerRunning, lastHB, now)
+	diagStartedAt, _ := scheduler.ReadLastJobStartedAt(projectRoot, scheduler.CapHeartbeatJobID)
+	overdueEval := evaluateCAPHeartbeatOverdue(gate.Enabled, hbJob, diagStartedAt, lastHB, gate.UpdatedAt, now)
+	if overdueEval.Overdue && healthWarn == "" {
+		healthWarn = overdueEval.Warning
+	}
 
 	payload := capStatusPayload{
-		Enabled:          gate.Enabled,
-		OperatorEngaged:  gate.OperatorEngaged,
-		Vendor:           gate.Vendor,
-		AgentID:          gate.AgentID,
-		SessionID:        gate.SessionID,
-		DispatchMode:     gate.DispatchMode,
-		PermissionMode:   gate.PermissionMode,
-		AllowedTools:     gate.AllowedTools,
-		StartedBy:        gate.StartedBy,
-		StoppedBy:        gate.StoppedBy,
-		Reason:           gate.Reason,
-		UpdatedAt:        gate.UpdatedAt,
-		MarkerPresent:    gov.IsActive(),
-		ActivePlanID:     activePlanID,
-		Stage:            stage,
-		StageDriver:      stageDriver,
-		Attempts:         stageState.Attempts,
-		Quarantined:      stageState.Quarantined,
-		LastHeartbeat:    lastHB,
-		SchedulerRunning: schedulerRunning,
-		HeartbeatStale:   hbStale,
-		HealthWarning:    healthWarn,
+		Enabled:                 gate.Enabled,
+		OperatorEngaged:         gate.OperatorEngaged,
+		Vendor:                  gate.Vendor,
+		AgentID:                 gate.AgentID,
+		SessionID:               gate.SessionID,
+		DispatchMode:            gate.DispatchMode,
+		PermissionMode:          gate.PermissionMode,
+		AllowedTools:            gate.AllowedTools,
+		StartedBy:               gate.StartedBy,
+		StoppedBy:               gate.StoppedBy,
+		Reason:                  gate.Reason,
+		UpdatedAt:               gate.UpdatedAt,
+		MarkerPresent:           gov.IsActive(),
+		ActivePlanID:            activePlanID,
+		Stage:                   stage,
+		StageDriver:             stageDriver,
+		Attempts:                stageState.Attempts,
+		Quarantined:             stageState.Quarantined,
+		LastHeartbeat:           lastHB,
+		SchedulerRunning:        schedulerRunning,
+		HeartbeatStale:          hbStale,
+		HeartbeatOverdue:        overdueEval.Overdue,
+		HeartbeatLastStartedAt:  overdueEval.LastStartedAt,
+		HeartbeatOverdueSeconds: overdueEval.OverdueSeconds,
+		HealthWarning:           healthWarn,
 	}
 	if lastAdv, ok := whatsnext.LastCapAdvanceJournalEntry(projectRoot); ok {
 		payload.LastAdvance = &lastAdv
@@ -383,6 +399,95 @@ func evaluateCAPHealth(enabled, schedulerRunning bool, lastHeartbeat any, now ti
 		return true, fmt.Sprintf("CAP heartbeat is stale (last beat %s ago); inspect daemons with '%s'", age.Round(time.Second), paths.CLIUsage("daemon status"))
 	}
 	return false, ""
+}
+
+type capHeartbeatOverdueResult struct {
+	Overdue        bool
+	LastStartedAt  string
+	OverdueSeconds int64
+	Warning        string
+}
+
+func parseCAPTimestamp(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return ts.UTC(), true
+	}
+	if ts, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return ts.UTC(), true
+	}
+	return time.Time{}, false
+}
+
+// evaluateCAPHeartbeatOverdue reports whether SCH-cap-heartbeat has missed more than 2 cron
+// intervals since its last observed start (diagnostics.jsonl, job last_run_at, or last heartbeat
+// evidence) while the CAP gate is armed (#1611).
+func evaluateCAPHeartbeatOverdue(
+	enabled bool,
+	hbJob scheduler.CAPHeartbeatJobInfo,
+	diagLastStartedAt time.Time,
+	lastHeartbeat any,
+	gateUpdatedAt string,
+	now time.Time,
+) capHeartbeatOverdueResult {
+	var lastStarted time.Time
+	if !diagLastStartedAt.IsZero() {
+		lastStarted = diagLastStartedAt.UTC()
+	}
+	if ts, ok := parseCAPTimestamp(hbJob.LastRunAt); ok && ts.After(lastStarted) {
+		lastStarted = ts
+	}
+	if hbMap, ok := lastHeartbeat.(map[string]any); ok {
+		if tsRaw, ok := hbMap["timestamp"].(string); ok {
+			if ts, ok := parseCAPTimestamp(tsRaw); ok && ts.After(lastStarted) {
+				lastStarted = ts
+			}
+		}
+	}
+
+	res := capHeartbeatOverdueResult{}
+	if !lastStarted.IsZero() {
+		res.LastStartedAt = lastStarted.UTC().Format(time.RFC3339)
+	}
+	if !enabled {
+		return res
+	}
+
+	scheduleExpr := strings.TrimSpace(hbJob.ScheduleExpr)
+	if scheduleExpr == "" {
+		scheduleExpr = scheduler.DefaultCapHeartbeatScheduleExpr
+	}
+	interval, err := scheduler.CronIntervalForExpr(scheduleExpr, now)
+	if err != nil || interval <= 0 {
+		interval = capHeartbeatDefaultInterval
+	}
+	threshold := interval * capHeartbeatOverdueIntervalMult
+
+	refTime := lastStarted
+	if refTime.IsZero() {
+		if armedAt, ok := parseCAPTimestamp(gateUpdatedAt); ok {
+			refTime = armedAt
+		}
+	}
+	if refTime.IsZero() {
+		return res
+	}
+	age := now.UTC().Sub(refTime)
+	if age > threshold {
+		res.Overdue = true
+		res.OverdueSeconds = int64(age.Seconds())
+		res.Warning = fmt.Sprintf(
+			"CAP heartbeat is overdue (last start %s ago, threshold %s); re-arm with '%s' or inspect '%s'",
+			age.Round(time.Second),
+			threshold,
+			paths.CLIUsage("agent cap start"),
+			paths.CLIUsage("daemon status"),
+		)
+	}
+	return res
 }
 
 func resolveCAPFormat(cmd *cobra.Command, flags *clipkg.FlagBag) (string, error) {
@@ -480,6 +585,13 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	fmt.Fprintf(&b, "  operator_engaged: %t\n", st.OperatorEngaged)
 	fmt.Fprintf(&b, "  marker_present:   %t\n", st.MarkerPresent)
 	fmt.Fprintf(&b, "  scheduler_running: %t\n", st.SchedulerRunning)
+	fmt.Fprintf(&b, "  heartbeat_overdue: %t\n", st.HeartbeatOverdue)
+	if st.HeartbeatLastStartedAt != "" {
+		fmt.Fprintf(&b, "  heartbeat_last_started_at: %s\n", st.HeartbeatLastStartedAt)
+	}
+	if st.HeartbeatOverdue && st.HeartbeatOverdueSeconds > 0 {
+		fmt.Fprintf(&b, "  heartbeat_overdue_seconds: %d\n", st.HeartbeatOverdueSeconds)
+	}
 	if st.HeartbeatStale {
 		fmt.Fprintf(&b, "  heartbeat_stale:  %t\n", st.HeartbeatStale)
 	}

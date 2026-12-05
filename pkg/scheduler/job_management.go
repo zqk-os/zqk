@@ -149,12 +149,12 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 					}
 					if in.reload && priorJobs != nil {
 						if existing, ok := priorJobs[job.ID]; ok && existing != nil {
-							if existing.IsRunning() {
+							if s.conflictMgr != nil && s.conflictMgr.HasRunningJob(job.ID) {
 								job.Running = true
 								job.executionCtx = existing.executionCtx
 								job.executionCancel = existing.executionCancel
 							}
-							if existing.LastRunAt != nil && job.LastRunAt == nil {
+							if existing.LastRunAt != nil && (job.LastRunAt == nil || existing.LastRunAt.After(*job.LastRunAt)) {
 								job.LastRunAt = existing.LastRunAt
 							}
 						}
@@ -239,12 +239,12 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 								}
 								if in.reload && priorJobs != nil {
 									if existing, ok := priorJobs[job.ID]; ok && existing != nil {
-										if existing.IsRunning() {
+										if s.conflictMgr != nil && s.conflictMgr.HasRunningJob(job.ID) {
 											job.Running = true
 											job.executionCtx = existing.executionCtx
 											job.executionCancel = existing.executionCancel
 										}
-										if existing.LastRunAt != nil && job.LastRunAt == nil {
+										if existing.LastRunAt != nil && (job.LastRunAt == nil || existing.LastRunAt.After(*job.LastRunAt)) {
 											job.LastRunAt = existing.LastRunAt
 										}
 									}
@@ -357,6 +357,7 @@ var criticalJobTypesForSubmission = map[string]bool{
 	"cache_prewarm":                    true,
 	objects.FieldKeyRetentionTolerance: true,
 	JobTypeDataCellEnvelopeTick:        true,
+	JobTypeCapHeartbeat:                true,
 	JobTypeCapOrchestrator:             true,
 }
 

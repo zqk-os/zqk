@@ -404,8 +404,12 @@ func (s *Scheduler) healthMonitor(ctx context.Context) {
 				continue
 			}
 
+			// Re-arm any stalled cron timers (missing entry, stale next_run_at, or >2 missed slots)
+			rearmedCount := s.reconcileStalledTimerJobs(ctx, time.Now().UTC())
+
 			// Check for missed triggers and recover
 			missedCount, recoveredCount := s.checkAndRecoverMissedJobs(ctx)
+			recoveredCount += rearmedCount
 
 			// Periodic stale lock sweep (clean unheld lock files older than 5 minutes)
 			if s.projectRoot != emptyValue {
@@ -519,6 +523,9 @@ func (s *Scheduler) checkAndRecoverMissedJobs(ctx context.Context) (checkedCount
 	// Check each job for missed triggers and recover
 	recoveredCount = 0
 	for _, job := range timerJobs {
+		if s.isTimerJobInFlight(job) {
+			continue
+		}
 		if s.isJobMissed(job, now, maxLookback, lastCompletions, auditResult) {
 			s.recoverMissedJob(job)
 			recoveredCount++

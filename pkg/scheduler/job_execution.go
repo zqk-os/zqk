@@ -329,6 +329,24 @@ func (s *Scheduler) executeJobAfterHandlerReturns(
 	}
 
 	unregisterCallback()
+
+	// Also clear Running on the live cached ScheduledJob entry in s.jobs (executeJob runs on a
+	// cloned snapshot, so clearing only the snapshot could leave a reloaded s.jobs entry stale).
+	_ = concurrency.RunInLockWithLogger(
+		&s.jobsMu, lockNameSchedulerSyncJobCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			if cached, exists := s.jobs[job.ID]; exists && cached != nil {
+				if s.conflictMgr == nil || !s.conflictMgr.HasRunningJob(job.ID) {
+					cached.RunningMu.Lock()
+					cached.Running = false
+					cached.executionCtx = nil
+					cached.executionCancel = nil
+					cached.RunningMu.Unlock()
+				}
+			}
+			return nil
+		},
+	)
 }
 
 func shouldInvokeConfiguredJobCallback(ctx context.Context, job *ScheduledJob) bool {
@@ -958,19 +976,55 @@ func (s *Scheduler) handleJobExecutionOutcome(ctx context.Context, job *Schedule
 	}
 }
 
-// updateJobInStorage updates the job's last_run_at and next_run_at in storage
+// updateJobInStorage updates the job's last_run_at and next_run_at in storage,
+// syncs the live in-memory s.jobs cache, and immediately re-arms any enabled timer job
+// whose cron entry was lost during execution or reload.
 func (s *Scheduler) updateJobInStorage(ctx context.Context, job *ScheduledJob) {
+	nowUTC := time.Now().UTC()
 	// Get the job entry from cron to calculate next run
 	entry := s.cron.Entry(job.CronEntryID)
 	if entry.Valid() {
-		nextRun := entry.Schedule.Next(time.Now())
+		nextRun := entry.Schedule.Next(nowUTC)
 		job.NextRunAt = &nextRun
-	} else if job.TriggerType == "timer" && job.ScheduleExpr != "" {
+	} else if job.TriggerType == TriggerTypeTimer && job.ScheduleExpr != emptyValue {
 		if schedule, err := parseCronScheduleExpr(job.ScheduleExpr); err == nil {
-			nextRun := schedule.Next(time.Now())
+			nextRun := schedule.Next(nowUTC)
 			job.NextRunAt = &nextRun
 		}
 	}
+
+	// Sync LastRunAt/NextRunAt back to the live cached job in s.jobs (executeJob operates on a
+	// cloned snapshot) and re-arm its cron entry if it became missing or stale.
+	_ = concurrency.RunInLockWithLogger(
+		&s.jobsMu, lockNameSchedulerSyncJobCache, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			cached, exists := s.jobs[job.ID]
+			if !exists || cached == nil {
+				return nil
+			}
+			if job.LastRunAt != nil && (cached.LastRunAt == nil || job.LastRunAt.After(*cached.LastRunAt)) {
+				lastCopy := *job.LastRunAt
+				cached.LastRunAt = &lastCopy
+			}
+			if cached.TriggerType == TriggerTypeTimer && cached.Enabled && cached.ScheduleExpr != emptyValue &&
+				s.cron != nil && (!s.onlyManualJobs || s.isJobsPausedScheduleExempt(cached.ID)) {
+				cachedEntry := s.cron.Entry(cached.CronEntryID)
+				if !cachedEntry.Valid() {
+					if rearmedNext, ok := s.rearmTimerJobLocked(cached, nowUTC, timerRearmReasonMissingAfterRun, 0); ok && !rearmedNext.IsZero() {
+						job.NextRunAt = &rearmedNext
+						job.CronEntryID = cached.CronEntryID
+					}
+				} else if job.NextRunAt != nil {
+					nextCopy := *job.NextRunAt
+					cached.NextRunAt = &nextCopy
+				}
+			} else if job.NextRunAt != nil {
+				nextCopy := *job.NextRunAt
+				cached.NextRunAt = &nextCopy
+			}
+			return nil
+		},
+	)
 
 	// Update the scheduler_job object
 	// Format timestamps as UTC with Z suffix (YYYY-MM-DDTHH:MM:SSZ) to match validation pattern
