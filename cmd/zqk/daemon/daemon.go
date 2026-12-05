@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 )
 
@@ -131,7 +132,7 @@ func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []ove
 	staleCount := 0
 	for i := range statuses {
 		overseer.EnrichDaemonStatus(projectRoot, &statuses[i], currentBin)
-		if !statuses[i].Supervised && statuses[i].PID > 0 {
+		if !statuses[i].Supervised && (statuses[i].PID > 0 || overseer.IsRunningActualState(statuses[i].ActualState)) {
 			unsupervisedCount++
 		}
 		if statuses[i].StaleBinary {
@@ -145,11 +146,19 @@ func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []ove
 	}
 	if unsupervisedCount > 0 {
 		payload["unsupervised_daemons_detected"] = true
-		payload["adopt_hint"] = "One or more daemons are running outside the overseer. Run 'zqk daemon recycle' or 'zqk daemon run' (or 'zqk daemon start') to adopt them under unified supervision."
+		payload["adopt_hint"] = fmt.Sprintf(
+			"One or more daemons are running outside the overseer. Run '%s' or '%s' (or '%s') to adopt them under unified supervision.",
+			paths.CLIUsage("daemon", "recycle"),
+			paths.CLIUsage("daemon", "run"),
+			paths.CLIUsage("daemon", "start"),
+		)
 	}
 	if staleCount > 0 {
 		payload["stale_daemons_detected"] = true
-		payload["upgrade_hint"] = "One or more daemons are running on a stale binary. Run 'zqk daemon recycle' to restart them on the current binary."
+		payload["upgrade_hint"] = fmt.Sprintf(
+			"One or more daemons are running on a stale binary. Run '%s' to restart them on the current binary.",
+			paths.CLIUsage("daemon", "recycle"),
+		)
 	}
 	return payload
 }
@@ -287,7 +296,7 @@ func newRestartCmd() *cobra.Command {
 
 		name := args[0]
 		if !client.IsRunning() {
-			return errfmt.Errorf("cannot restart %q: overseer is not running (run 'zqk daemon recycle' or 'zqk daemon restart' with no arguments to recycle and start the overseer)", name)
+			return errfmt.Errorf("cannot restart %q: overseer is not running (run '%s' or '%s' with no arguments to recycle and start the overseer)", name, paths.CLIUsage("daemon", "recycle"), paths.CLIUsage("daemon", "restart"))
 		}
 
 		resp, err := sendOverseerAction(cmd.Context(), client, "restart", name)
