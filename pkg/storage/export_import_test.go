@@ -3,6 +3,7 @@ package storage_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -71,6 +72,84 @@ func TestImportObjects_ValidateOnly(t *testing.T) {
 	}
 	if result.Skipped != 0 {
 		t.Errorf("ImportObjects validate_only: got Skipped=%d", result.Skipped)
+	}
+}
+
+func TestImportObjects_RejectsPathSeparatorIDs(t *testing.T) {
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	st := setupFileStorageForExportImport(t)
+
+	payload := []byte(`- id: GOAL-../../../../outside_id
+  kind: goal
+  title: Hostile ID
+  description: Hostile description long enough for validation.
+  status: proposed
+`)
+	for _, opts := range []storage.ImportOptions{
+		{Mode: storage.ImportModeCreateOnly},
+		{Mode: storage.ImportModeUpsert},
+		{ValidateOnly: true},
+	} {
+		res, err := storage.ImportObjects(ctx, st, secCtx, payload, storage.ExportFormatYAML, opts)
+		if err == nil {
+			t.Fatalf("expected error for hostile ID with opts=%+v, got nil", opts)
+		}
+		if res == nil || res.Failed != 1 || len(res.Errors) != 1 {
+			t.Fatalf("expected 1 recorded failure for opts=%+v, got %+v", opts, res)
+		}
+		if !strings.Contains(res.Errors[0].Message, "path separators") {
+			t.Errorf("expected path separator message, got %q", res.Errors[0].Message)
+		}
+	}
+}
+
+func TestImportObjects_StripsProvenanceOnUpsertAndCreateOnly(t *testing.T) {
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	st := setupFileStorageForExportImport(t)
+
+	payload := []byte(`- id: GOAL-PROV-1639-001
+  kind: goal
+  title: Provenance round trip goal
+  description: Valid description long enough for schema validation.
+  status: proposed
+  created_at: "2025-01-01T00:00:00Z"
+  updated_at: "2025-01-02T00:00:00Z"
+  created_by: ACC-SOURCE-PROJECT
+  updated_by: ACC-SOURCE-PROJECT
+`)
+
+	res, err := storage.ImportObjects(ctx, st, secCtx, payload, storage.ExportFormatYAML, storage.ImportOptions{
+		Mode: storage.ImportModeCreateOnly,
+	})
+	if err != nil {
+		t.Fatalf("create_only import with provenance failed: %v", err)
+	}
+	if res.Created != 1 || res.Skipped != 0 || res.Failed != 0 {
+		t.Fatalf("unexpected create_only result: %+v", res)
+	}
+
+	// Second create_only skips existing cleanly.
+	resSkip, err := storage.ImportObjects(ctx, st, secCtx, payload, storage.ExportFormatYAML, storage.ImportOptions{
+		Mode: storage.ImportModeCreateOnly,
+	})
+	if err != nil {
+		t.Fatalf("second create_only failed: %v", err)
+	}
+	if resSkip.Created != 0 || resSkip.Skipped != 1 || resSkip.Failed != 0 || len(resSkip.SkippedItems) != 1 {
+		t.Fatalf("unexpected skip result: %+v", resSkip)
+	}
+
+	// Upsert updates existing object without tripping provenance mutation guard.
+	resUpsert, err := storage.ImportObjects(ctx, st, secCtx, payload, storage.ExportFormatYAML, storage.ImportOptions{
+		Mode: storage.ImportModeUpsert,
+	})
+	if err != nil {
+		t.Fatalf("upsert import with provenance failed: %v", err)
+	}
+	if resUpsert.Updated != 1 || resUpsert.Failed != 0 {
+		t.Fatalf("unexpected upsert result: %+v", resUpsert)
 	}
 }
 
