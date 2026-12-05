@@ -28,6 +28,10 @@ flags:
     type: "bool"
     default: false
     description: "Skip refreshing agent-onboard configs, hooks, and skills"
+  - name: "self-test"
+    type: "bool"
+    default: false
+    description: "Run offline post-upgrade self-test verification after upgrade completes"
 
 help:
   examples:
@@ -37,6 +41,8 @@ help:
       command: "%s system upgrade --dry-run"
     - comment: "Upgrade in CI/headless environments without recycling daemons"
       command: "%s system upgrade --no-recycle"
+    - comment: "Run upgrade followed by offline post-upgrade self-test verification"
+      command: "%s system upgrade --self-test"
     - comment: "Output structured JSON upgrade report"
       command: "%s system upgrade --dry-run -f json"
 

@@ -137,6 +137,9 @@ func rejectNonManualPromoteHop(kind, from, to string) error {
 	if _, ok := objects.PromoteTransitionTargets(lc, from)[to]; !ok {
 		return errfmt.Errorf("%s: %s → %s is not a manual one-hop promote", kind, from, to)
 	}
+	if objects.LifecycleProgressPercent(to, lc.PercentComplete) < objects.LifecycleProgressPercent(from, lc.PercentComplete) {
+		return errfmt.Errorf("%s: %s → %s is a downward demote transition, not a promote hop", kind, from, to)
+	}
 	var meta objects.Status
 	for _, st := range lc.Statuses {
 		if st.Value == to {
