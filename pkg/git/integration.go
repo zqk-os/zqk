@@ -260,26 +260,14 @@ func (cis *CommitIntegrationService) createCodeReference(ctx context.Context, co
 	return codeRef, nil
 }
 
-// updateWorkItemsWithCommit updates work items to reference the commit
+// updateWorkItemsWithCommit updates backlog items to reference the commit.
+// Only backlog_item defines commit_hashes in v2 schemas; goal and milestone
+// objects are linked to commits via code_reference (goal_refs, milestone_refs)
+// rather than mutating deprecated commit_hashes fields on them.
 func (cis *CommitIntegrationService) updateWorkItemsWithCommit(ctx context.Context, commit *Commit) error {
-	// Update backlog items
 	for _, bliID := range commit.BacklogItemRefs {
 		if err := cis.addCommitToWorkItem(ctx, objects.KindBacklogItem, bliID, commit); err != nil {
 			return errfmt.Errorf("failed to update backlog item %s: %w", bliID, err)
-		}
-	}
-
-	// Update milestones
-	for _, milID := range commit.MilestoneRefs {
-		if err := cis.addCommitToWorkItem(ctx, objects.KindMilestone, milID, commit); err != nil {
-			return errfmt.Errorf("failed to update milestone %s: %w", milID, err)
-		}
-	}
-
-	// Update goals
-	for _, goalID := range commit.GoalRefs {
-		if err := cis.addCommitToWorkItem(ctx, objects.KindGoal, goalID, commit); err != nil {
-			return errfmt.Errorf("failed to update goal %s: %w", goalID, err)
 		}
 	}
 

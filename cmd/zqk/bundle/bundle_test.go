@@ -125,3 +125,106 @@ standards:
 		require.Contains(t, buf.String(), "No language bundles currently installed")
 	}
 }
+
+func TestBundleCLI_YAMLFormatAndErrorPaths(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	manifestContent := `schema_version: "1"
+name: yaml-bundle
+language: rust
+version: 2.0.0
+description: Test Rust Bundle
+standards:
+  - id: RS-STD-001
+    title: No Unwrap
+    description: Prefer explicit error propagation
+    severity: warning
+`
+	manifestPath := filepath.Join(tmpDir, "rust-bundle.yaml")
+	require.NoError(t, fileutil.WriteFile(manifestPath, []byte(manifestContent), paths.FilePerm644))
+
+	// Add missing --file fails closed
+	{
+		cmd := newInstallCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(tmpDir))
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		err := cmd.Execute()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "--file flag is required")
+	}
+
+	// Add nonexistent manifest file fails closed
+	{
+		cmd := newInstallCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(tmpDir))
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		cmd.SetArgs([]string{"--file", filepath.Join(tmpDir, "missing.yaml")})
+		err := cmd.Execute()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "load manifest")
+	}
+
+	// Install valid bundle
+	{
+		cmd := newInstallCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(tmpDir))
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetArgs([]string{"--file", manifestPath})
+		require.NoError(t, cmd.Execute())
+	}
+
+	// List YAML format
+	{
+		cmd := newListCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(tmpDir))
+		buf := new(bytes.Buffer)
+		cmd.SetOut(buf)
+		cmd.SetArgs([]string{"--format", "yaml"})
+		require.NoError(t, cmd.Execute())
+		require.Contains(t, buf.String(), "name: yaml-bundle")
+		require.Contains(t, buf.String(), "language: rust")
+	}
+
+	// Info YAML format
+	{
+		cmd := newInfoCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(tmpDir))
+		buf := new(bytes.Buffer)
+		cmd.SetOut(buf)
+		cmd.SetArgs([]string{"yaml-bundle", "--format", "yaml"})
+		require.NoError(t, cmd.Execute())
+		require.Contains(t, buf.String(), "name: yaml-bundle")
+		require.Contains(t, buf.String(), "RS-STD-001")
+	}
+
+	// Info missing bundle fails closed
+	{
+		cmd := newInfoCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(tmpDir))
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		cmd.SetArgs([]string{"does-not-exist"})
+		require.Error(t, cmd.Execute())
+	}
+
+	// Remove missing bundle fails closed
+	{
+		cmd := newRemoveCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(tmpDir))
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		cmd.SetArgs([]string{"does-not-exist"})
+		require.Error(t, cmd.Execute())
+	}
+
+	// resolveRoot fallback without explicit context still returns non-empty root
+	{
+		t.Setenv("ZQK_PROJECT_ROOT", "")
+		t.Setenv("ZQK_TEST_ROOT", "")
+		t.Chdir(t.TempDir())
+		cmd := newListCmd()
+		require.Equal(t, ".", resolveRoot(cmd))
+	}
+}

@@ -109,6 +109,8 @@ func Hello() string { return "world" }
 }
 
 func TestPrimeCmd_DefaultDir(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	tempDir := t.TempDir()
 	origDir, err := fileutil.Getwd()
 	require.NoError(t, err)
