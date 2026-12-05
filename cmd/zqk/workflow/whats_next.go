@@ -61,6 +61,7 @@ type whatsNextOut struct {
 	RemedyRecipes                  []string                              `json:"remedy_recipes,omitempty"`
 	RemedyReport                   *pkgsystem.RemedyReport               `json:"remedy_report,omitempty"`
 	SearchCompliance               *interceptor.ComplianceSteeringSignal `json:"search_compliance,omitempty"`
+	LLMSpend                       *whatsnext.LLMSpendSummary            `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
@@ -348,6 +349,7 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 
 	out.ObserverTips = getObserverTips()
 	applySearchComplianceSignal(&out, projectRoot)
+	applyLLMSpendSummary(&out, projectRoot)
 
 	secCtx := pkgctx.GetSecurityContext(ctx)
 	personaIDs := resolveWhatsNextPersonaIDs(ctx, nil, projectRoot, personaFlag, agentIDFlag)
@@ -587,6 +589,7 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 
 	out.ObserverTips = getObserverTips()
 	applySearchComplianceSignal(&out, projectRoot)
+	applyLLMSpendSummary(&out, projectRoot)
 
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
@@ -742,6 +745,15 @@ func applySearchComplianceSignal(out *whatsNextOut, projectRoot string) {
 	out.SearchCompliance = sig
 	if sig.SteeringCue != "" {
 		out.ObserverTips = append(out.ObserverTips, sig.SteeringCue)
+	}
+}
+
+func applyLLMSpendSummary(out *whatsNextOut, projectRoot string) {
+	if out == nil {
+		return
+	}
+	if spend := whatsnext.EvaluateLLMSpend(projectRoot); spend != nil {
+		out.LLMSpend = spend
 	}
 }
 
@@ -1139,6 +1151,43 @@ func writeWhatsNextTable(cmd *cobra.Command, out whatsNextOut) error {
 	return cli.WriteOutput(cmd, []byte(formatWhatsNextTable(out)))
 }
 
+func formatWhatsNextLLMSpendLine(s *whatsnext.LLMSpendSummary) string {
+	if s == nil {
+		return ""
+	}
+	window := strings.TrimSpace(s.Window)
+	if window == "" {
+		window = "24h"
+	}
+	runWord := "runs"
+	if s.Runs == 1 {
+		runWord = "run"
+	}
+	errPart := ""
+	if s.ErrorRuns > 0 {
+		errWord := "errors"
+		if s.ErrorRuns == 1 {
+			errWord = "error"
+		}
+		errPart = fmt.Sprintf(" (%d %s)", s.ErrorRuns, errWord)
+	}
+	modelPart := ""
+	if strings.TrimSpace(s.TopModel) != "" {
+		modelPart = fmt.Sprintf(", top model: %s", strings.TrimSpace(s.TopModel))
+	}
+	usageHint := paths.CLIUsage("agent", "usage", "--since", window)
+	return fmt.Sprintf("\nLLM Spend (%s): $%.4f across %d %s%s, %d tokens%s (see: %s)\n",
+		window,
+		s.TotalCostUSD,
+		s.Runs,
+		runWord,
+		errPart,
+		s.TotalTokens,
+		modelPart,
+		usageHint,
+	)
+}
+
 func formatWhatsNextTable(out whatsNextOut) string {
 	var b strings.Builder
 	b.WriteString("Workflow whats-next (composite)\n")
@@ -1194,6 +1243,9 @@ func formatWhatsNextTable(out whatsNextOut) string {
 			s.RawSearchNonCompliantCount,
 			s.EstimatedTokensSaved,
 		))
+	}
+	if out.LLMSpend != nil {
+		b.WriteString(formatWhatsNextLLMSpendLine(out.LLMSpend))
 	}
 	if out.KernelAmbience != nil && out.KernelAmbience.StewardFocus != "" {
 		b.WriteString("\nKernel steward (ambience):\n  ")
