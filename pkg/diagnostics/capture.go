@@ -197,15 +197,17 @@ func captureThreadDump(filePath string) error {
 				done <- result{n: n, buf: buf}
 			})
 
+		dumpTimer := time.NewTimer(threadDumpTimeout)
 		select {
 		case res := <-done:
+			dumpTimer.Stop()
 			if _, err := file.Write(res.buf[:res.n]); err != nil {
 				return err
 			}
 			if res.n >= len(res.buf) && len(res.buf) > 0 {
 				fmt.Fprintf(file, "\n[warning: runtime.Stack filled %d-byte buffer; output may be truncated. Prefer *_goroutines.pb.gz or increase threadDumpStackBufSize.]\n", len(res.buf))
 			}
-		case <-time.After(threadDumpTimeout):
+		case <-dumpTimer.C:
 			fmt.Fprintf(file, "[thread dump skipped: timeout after %s with %d goroutines; runtime.Stack did not complete. Use _goroutines.txt or _goroutines.pb.gz from this run, or reduce load before dumping.]\n",
 				threadDumpTimeout, goroutineCount)
 		}
