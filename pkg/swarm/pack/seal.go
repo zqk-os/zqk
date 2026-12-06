@@ -3,6 +3,7 @@ package pack
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -63,6 +64,8 @@ func ComputePackDigest(packDir string) (string, error) {
 		hash:    hex.EncodeToString(hManifest[:]),
 	})
 
+	realPackDir, realPackErr := filepath.EvalSymlinks(packDir)
+
 	// Walk packDir for additional files (e.g. templates, membranes, schemas)
 	err = filepath.Walk(packDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil {
@@ -81,6 +84,16 @@ func ComputePackDigest(packDir string) (string, error) {
 		rel = filepath.ToSlash(rel)
 		if rel == "swarm.yaml" || strings.HasPrefix(rel, ".") {
 			return nil
+		}
+		if info.Mode()&fileutil.ModeSymlink != 0 && realPackErr == nil {
+			resolved, evalErr := filepath.EvalSymlinks(path)
+			if evalErr != nil {
+				return fmt.Errorf("cannot resolve symlink %q in pack: %w", rel, evalErr)
+			}
+			realRel, relErr := filepath.Rel(realPackDir, resolved)
+			if relErr != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(fileutil.PathSeparator)) {
+				return fmt.Errorf("symlink %q escapes pack directory", rel)
+			}
 		}
 
 		fBytes, err := fileutil.ReadFile(path)
@@ -141,6 +154,9 @@ func stripIntegrityFromNode(n *yaml.Node) {
 // SealPack signs the swarm package in packDir using the provided Ed25519 private key.
 // It updates swarm.yaml with the calculated Merkle content digest and Ed25519 signature.
 func SealPack(packDir string, privKey ed25519.PrivateKey, signerID string) (*Integrity, error) {
+	if len(privKey) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("invalid ed25519 private key length: got %d, want %d", len(privKey), ed25519.PrivateKeySize)
+	}
 	manifestPath := filepath.Join(packDir, "swarm.yaml")
 	pkg, err := LoadManifestFile(manifestPath)
 	if err != nil {
@@ -168,7 +184,7 @@ func SealPack(packDir string, privKey ed25519.PrivateKey, signerID string) (*Int
 		return nil, fmt.Errorf("failed to marshal signed manifest: %w", err)
 	}
 
-	if err := fileutil.WriteFile(manifestPath, updatedBytes, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(manifestPath, updatedBytes, paths.FilePerm644); err != nil {
 		return nil, fmt.Errorf("failed to write sealed manifest: %w", err)
 	}
 
@@ -197,7 +213,7 @@ func VerifyPackIntegrity(packDir string, pubKey ed25519.PublicKey) (*SwarmPackag
 		return nil, fmt.Errorf("failed to compute pack digest during verification: %w", err)
 	}
 
-	if currentDigest != pkg.Integrity.ContentDigest {
+	if subtle.ConstantTimeCompare([]byte(currentDigest), []byte(pkg.Integrity.ContentDigest)) != 1 {
 		return nil, fmt.Errorf("%w: recorded %s, recomputed %s", ErrDigestMismatch, pkg.Integrity.ContentDigest, currentDigest)
 	}
 
@@ -207,6 +223,9 @@ func VerifyPackIntegrity(packDir string, pubKey ed25519.PublicKey) (*SwarmPackag
 	}
 
 	if len(pubKey) > 0 {
+		if len(pubKey) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("%w: invalid ed25519 public key length %d", ErrInvalidSignature, len(pubKey))
+		}
 		if !ed25519.Verify(pubKey, []byte(pkg.Integrity.ContentDigest), sigBytes) {
 			return nil, ErrInvalidSignature
 		}
