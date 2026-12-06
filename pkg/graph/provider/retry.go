@@ -2,17 +2,39 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"math"
 	"time"
 )
 
 // Retry executes a function with retry logic based on the provided configuration
 func Retry(ctx context.Context, config *RetryConfig, fn func() error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if fn == nil {
+		return &GraphError{
+			Code:    ErrorCodeValidationFailed,
+			Message: "retry function is nil",
+		}
+	}
 	if config == nil {
 		config = DefaultRetryConfig()
 	}
 
 	var lastErr error
 	delay := config.InitialDelay
+	if delay < 0 {
+		delay = 0
+	}
+	maxDelay := config.MaxDelay
+	if maxDelay < 0 {
+		maxDelay = 0
+	}
+	backoff := config.BackoffFactor
+	if math.IsNaN(backoff) || math.IsInf(backoff, 0) || backoff <= 0 {
+		backoff = 1.0
+	}
 
 	for attempt := 0; attempt < config.MaxAttempts; attempt++ {
 		// Check context cancellation
@@ -32,9 +54,9 @@ func Retry(ctx context.Context, config *RetryConfig, fn func() error) error {
 
 		lastErr = err
 
-		// Check if error is retryable
-		graphErr, ok := err.(*GraphError)
-		if !ok {
+		// Check if error is retryable (supports wrapped *GraphError)
+		var graphErr *GraphError
+		if !errors.As(err, &graphErr) {
 			// Not a GraphError, check if it's a timeout or context error
 			if ctx.Err() != nil {
 				return &GraphError{
@@ -67,7 +89,7 @@ func Retry(ctx context.Context, config *RetryConfig, fn func() error) error {
 			break
 		}
 
-		// Wait before retry
+		// Wait before retry using an explicitly stopped timer
 		retryTimer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -86,10 +108,19 @@ func Retry(ctx context.Context, config *RetryConfig, fn func() error) error {
 			// Continue to next attempt
 		}
 
-		// Exponential backoff
-		delay = time.Duration(float64(delay) * config.BackoffFactor)
-		if delay > config.MaxDelay {
-			delay = config.MaxDelay
+		// Exponential backoff with overflow/NaN protection
+		nextNs := float64(delay) * backoff
+		if math.IsNaN(nextNs) || math.IsInf(nextNs, 0) || nextNs >= float64(math.MaxInt64) {
+			if maxDelay > 0 {
+				delay = maxDelay
+			} else {
+				delay = time.Duration(math.MaxInt64)
+			}
+		} else {
+			delay = time.Duration(nextNs)
+			if maxDelay > 0 && delay > maxDelay {
+				delay = maxDelay
+			}
 		}
 	}
 
@@ -103,6 +134,9 @@ func Retry(ctx context.Context, config *RetryConfig, fn func() error) error {
 
 // WithTimeout wraps a context with a timeout if not already set
 func WithTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if _, hasDeadline := ctx.Deadline(); hasDeadline {
 		// Context already has a deadline, return as-is
 		return ctx, func() {}
