@@ -28,6 +28,19 @@ func NormalizePackagePath(packagePath string) string {
 	return strings.TrimPrefix(strings.TrimSpace(packagePath), "./")
 }
 
+func applyMinLimit(dst map[string]int, rawKey string, v int) {
+	kk := NormalizePackagePath(rawKey)
+	if kk == "" || v <= 0 {
+		return
+	}
+	if v > 32 {
+		v = 32
+	}
+	if cur, ok := dst[kk]; !ok || v < cur {
+		dst[kk] = v
+	}
+}
+
 // ReadLimitsMap loads max concurrent run_wrapper jobs per package from disk.
 // Missing file returns (nil, nil). Invalid JSON returns an error.
 func ReadLimitsMap(projectRoot string) (map[string]int, error) {
@@ -51,14 +64,7 @@ func ReadLimitsMap(projectRoot string) (map[string]int, error) {
 	}
 	out := make(map[string]int, len(f.MaxConcurrentJobsByPackage))
 	for k, v := range f.MaxConcurrentJobsByPackage {
-		kk := NormalizePackagePath(k)
-		if kk == "" || v <= 0 {
-			continue
-		}
-		if v > 32 {
-			v = 32
-		}
-		out[kk] = v
+		applyMinLimit(out, k, v)
 	}
 	return out, nil
 }
@@ -68,17 +74,10 @@ func ReadLimitsMap(projectRoot string) (map[string]int, error) {
 func MergeLimitMaps(a, b map[string]int) map[string]int {
 	out := make(map[string]int)
 	for k, v := range a {
-		if v > 0 {
-			out[k] = v
-		}
+		applyMinLimit(out, k, v)
 	}
 	for k, v := range b {
-		if v <= 0 {
-			continue
-		}
-		if cur, ok := out[k]; !ok || v < cur {
-			out[k] = v
-		}
+		applyMinLimit(out, k, v)
 	}
 	return out
 }
