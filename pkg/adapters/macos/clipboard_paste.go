@@ -46,8 +46,21 @@ func (a *ClipboardPasteAdapter) Vendor() string { return VendorID }
 // Deliver implements adapters.MessageDelivery.
 func (a *ClipboardPasteAdapter) Deliver(ctx context.Context, message string, msgID string, renderDetails map[string]string) error {
 	_ = msgID
+	if a == nil {
+		return fmt.Errorf("macos clipboard-paste adapter is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("macos clipboard-paste canceled: %w", err)
+		}
+	}
 	if a.NewCommand == nil && runtime.GOOS != "darwin" {
 		return fmt.Errorf("macos clipboard-paste adapter requires darwin (got %s)", runtime.GOOS)
+	}
+
+	target := a.resolveTargetApp(renderDetails)
+	if strings.ContainsAny(target, "\r\n\x00") {
+		return fmt.Errorf("macos clipboard-paste: invalid target app name containing control characters")
 	}
 
 	pbCmd := a.command(ctx, pbcopyBin)
@@ -56,7 +69,6 @@ func (a *ClipboardPasteAdapter) Deliver(ctx context.Context, message string, msg
 		return fmt.Errorf("macos pbcopy failed: %w", err)
 	}
 
-	target := a.resolveTargetApp(renderDetails)
 	script := focusedPasteAppleScript(target)
 	osaCmd := a.command(ctx, osascriptBin, "-e", script)
 	if err := osaCmd.Run(); err != nil {
@@ -133,7 +145,14 @@ func focusedPasteAppleScript(targetApp string) string {
 }
 
 func appleScriptQuoted(s string) string {
-	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	// Escape backslashes first so a trailing backslash before a quote cannot break out
+	// of the AppleScript string literal, and neutralize control characters.
+	s = strings.ReplaceAll(s, "\x00", "")
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	return `"` + s + `"`
 }
 
 func appleScriptQuotedList(names []string) string {
