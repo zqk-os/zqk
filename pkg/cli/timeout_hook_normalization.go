@@ -74,6 +74,9 @@ func (h *TimeoutHook) isVariableArg(arg string) bool {
 }
 
 func isAllUpperOrDigit(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
@@ -84,6 +87,9 @@ func isAllUpperOrDigit(s string) bool {
 }
 
 func isHexString(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
