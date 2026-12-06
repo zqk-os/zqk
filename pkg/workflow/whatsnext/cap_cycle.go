@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	strutil "github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/walutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
@@ -144,8 +145,8 @@ func RestoreCAPStageFromJournal(projectRoot string) (string, bool) {
 
 // AppendCapAdvanceJournal writes one JSONL advance record.
 func AppendCapAdvanceJournal(projectRoot string, e CapAdvanceJournalEntry) error {
-	if strings.TrimSpace(projectRoot) == "" {
-		return fmt.Errorf("cap_cycle: projectRoot cannot be empty")
+	if err := strutil.ErrorOnBlank(projectRoot, "cap_cycle: projectRoot cannot be empty"); err != nil {
+		return err
 	}
 	if e.Timestamp == "" {
 		e.Timestamp = zqktime.NowRFC3339UTC()
