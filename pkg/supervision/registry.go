@@ -34,15 +34,27 @@ func NewExemplarRegistry() *ExemplarRegistry {
 
 // Register adds an exemplar under a specific category key.
 func (r *ExemplarRegistry) Register(category string, ex CanonicalExemplar) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.exemplars == nil {
+		r.exemplars = make(map[string][]CanonicalExemplar)
+	}
 	normCat := strings.ToLower(strings.TrimSpace(category))
+	if normCat == "" {
+		return
+	}
 	r.exemplars[normCat] = append(r.exemplars[normCat], ex)
 }
 
 // Resolve retrieves exemplars matching any of the specified categories or tags.
 func (r *ExemplarRegistry) Resolve(categories ...string) []CanonicalExemplar {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -51,6 +63,9 @@ func (r *ExemplarRegistry) Resolve(categories ...string) []CanonicalExemplar {
 
 	for _, cat := range categories {
 		normCat := strings.ToLower(strings.TrimSpace(cat))
+		if normCat == "" {
+			continue
+		}
 		for _, ex := range r.exemplars[normCat] {
 			if !seenTitles[ex.Title] {
 				result = append(result, ex)
