@@ -319,6 +319,16 @@ To ensure multi-agent execution remains deterministic, stable, and conflict-free
 
 ---
 
+## 5.5 Autonomous Dispatch, Heartbeat & Cell Spawning (`dispatch`, `heartbeat`, `spawn`)
+
+Beyond `init`, `run`, and `status`, `zqk swarm` provides three direct operational verbs for bounded execution, cadence sweeps, and cell-archetype provisioning:
+
+- **`zqk swarm dispatch`**: Dispatches an autonomous worker swarm runner with bounded token budgets (`--token-budget`, default `100000`), concurrency caps (`--max-parallel`, default `4`), entrypoint phase (`--entrypoint`, default `auto-pilot`), and `--dry-run` validation.
+- **`zqk swarm heartbeat`**: Runs automated hygiene sweeps, ambient alignment pulses, and reactive wakeups either as a single pulse (`--once`) or on a recurring interval (`--cadence`, default `30m`).
+- **`zqk swarm spawn`**: Dynamically provisions persona pods from a `team_configuration` archetype (`--team-config TCFG-*`) and optionally scopes/attaches a priority plan (`--plan PRI-*`).
+
+---
+
 ## 6. Identifier Standards Reference
 
 All objects minted or referenced within the Swarm Subsystem must conform to human-legible, typed, uppercase identifiers. Nanosecond timestamps and studio hexadecimal strings are strictly prohibited:
