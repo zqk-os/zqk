@@ -150,13 +150,21 @@ func VerifyKindFiles(baseDir string, kinds []string) error {
 			return fmt.Errorf("metric pack kind error: %w", err)
 		}
 		specPath := resolveKindPath(baseDir, SpecDir, kind+".yaml")
-		if _, err := fileutil.Stat(specPath); err != nil {
+		specInfo, err := fileutil.Stat(specPath)
+		if err != nil {
 			return fmt.Errorf("metric pack spec for %q missing or unreadable: %w", kind, err)
+		}
+		if specInfo.IsDir() {
+			return fmt.Errorf("metric pack spec for %q is a directory: %s", kind, specPath)
 		}
 		if HasLifecycle(kind) {
 			lifecyclePath := resolveKindPath(baseDir, LifecycleDir, kind+"_lifecycle.yaml")
-			if _, err := fileutil.Stat(lifecyclePath); err != nil {
+			lcInfo, err := fileutil.Stat(lifecyclePath)
+			if err != nil {
 				return fmt.Errorf("metric pack lifecycle for %q missing or unreadable: %w", kind, err)
+			}
+			if lcInfo.IsDir() {
+				return fmt.Errorf("metric pack lifecycle for %q is a directory: %s", kind, lifecyclePath)
 			}
 		}
 	}
@@ -172,13 +180,19 @@ func VerifyFiles(baseDir string) error {
 // ResolveModuleRoot searches up from startDir (or current working directory if empty)
 // to find the root of the repository containing go.mod with the zqk module declaration.
 func ResolveModuleRoot(startDir string) (string, error) {
-	dir := startDir
+	dir := strings.TrimSpace(startDir)
 	if dir == "" {
 		cwd, err := getwd()
 		if err != nil {
 			return "", fmt.Errorf("resolve module root getwd: %w", err)
 		}
 		dir = cwd
+	} else if !filepath.IsAbs(dir) {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return "", fmt.Errorf("resolve module root abs %q: %w", startDir, err)
+		}
+		dir = abs
 	}
 	dir = filepath.Clean(dir)
 	for {
