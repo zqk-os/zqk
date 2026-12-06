@@ -122,18 +122,20 @@ root = sys.argv[1]
 pat = re.compile(r'(BLI|REQ|DEC|PRI|ATK|CRIT|TEST|GOAL|CVS)-[0-9]{13,}-[a-f0-9]{6,}')
 
 for dirpath, dirnames, filenames in os.walk(root):
-    if '.git' in dirpath:
-        continue
+    dirnames[:] = [d for d in dirnames if d != '.git']
     for fname in filenames:
         fpath = os.path.join(dirpath, fname)
         try:
-            with open(fpath, 'r', encoding='utf-8', errors='ignore') as f:
-                content = f.read()
+            with open(fpath, 'rb') as f:
+                raw = f.read()
+            if b'\x00' in raw:
+                continue
+            content = raw.decode('utf-8')
             new_content, n = pat.subn(r'\1-REDACTED', content)
             if n > 0:
                 with open(fpath, 'w', encoding='utf-8') as f:
                     f.write(new_content)
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             pass
 EOF
 
