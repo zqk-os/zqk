@@ -527,7 +527,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 					}
 					if !validSkills[name] {
 						entryPath := filepath.Join(destAbs, name)
-						fi, lerr := os.Lstat(entryPath)
+						fi, lerr := fileutil.Lstat(entryPath)
 						if lerr != nil {
 							continue
 						}
@@ -579,7 +579,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 			linkAbs := filepath.Join(destAbs, skillName)
 
 			// Check existing link/file state
-			fi, lerr := os.Lstat(linkAbs)
+			fi, lerr := fileutil.Lstat(linkAbs)
 			if lerr == nil {
 				if fi.Mode()&os.ModeSymlink != 0 {
 					curTarget, err := os.Readlink(linkAbs)

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"os/exec"
 	"sync"
@@ -129,12 +130,12 @@ func (s *SupervisorAdapter) startLocked(id string) error {
 	}
 
 	if spec.StandardOutPath != "" {
-		if f, err := os.OpenFile(spec.StandardOutPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, paths.FilePerm644); err == nil {
+		if f, err := fileutil.OpenFile(spec.StandardOutPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, paths.FilePerm644); err == nil {
 			cmd.Stdout = f
 		}
 	}
 	if spec.StandardErrorPath != "" {
-		if f, err := os.OpenFile(spec.StandardErrorPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, paths.FilePerm644); err == nil {
+		if f, err := fileutil.OpenFile(spec.StandardErrorPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, paths.FilePerm644); err == nil {
 			cmd.Stderr = f
 		}
 	}

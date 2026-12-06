@@ -311,7 +311,7 @@ func (g *CAPGovernor) Activate() error {
 
 // Deactivate removes the cap_loop_active marker.
 func (g *CAPGovernor) Deactivate() error {
-	if err := os.Remove(g.markerPath); err != nil && !os.IsNotExist(err) {
+	if err := fileutil.Remove(g.markerPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to remove cap marker: %w", err)
 	}
 	return nil
@@ -319,7 +319,7 @@ func (g *CAPGovernor) Deactivate() error {
 
 // IsActive returns whether the marker file exists on disk.
 func (g *CAPGovernor) IsActive() bool {
-	info, err := os.Stat(g.markerPath)
+	info, err := fileutil.Stat(g.markerPath)
 	return err == nil && !info.IsDir()
 }
 
