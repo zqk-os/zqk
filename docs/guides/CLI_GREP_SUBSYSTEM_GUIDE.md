@@ -21,15 +21,22 @@ The `zqk grep` command group (and alias `zgrep`) provides an integrated suite of
 | Flag / Option | Short | Type | Default | Description | Example |
 |---|---|---|---|---|---|
 | `[query]` | - | `string` | - | Literal string, regular expression, or AST symbol pattern | `zqk grep 'Engine'` |
-| `[path]` / `--path` | - | `string` | `.` | Target directory or file path to search | `zqk grep 'Engine' pkg/search` |
+| `[path]` / `--path` | `-p` | `string` | `.` | Target directory or file path to search | `zqk grep 'Engine' -p pkg/search` |
 | `--ignore-case` | `-i` | `bool` | `false` | Case-insensitive matching across text patterns | `zqk grep -i 'wal_subscriber'` |
 | `--regex` | `-e` | `bool` | `false` | Treat search query as a Go regular expression | `zqk grep -e 'func.*Start\('` |
 | `--word-regexp` | `-w` | `bool` | `false` | Match whole words only, ignoring substring fragments | `zqk grep -w 'Run'` |
 | `--ast` | - | `bool` | `false` | Enable polyglot AST structural symbol query mode (Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Ruby, Shell) | `zqk grep --ast --kind struct` |
-| `--kind` | - | `string` | `""` | AST declaration kind (`struct`, `func`, `interface`, `method`) | `zqk grep --ast --kind func` |
+| `--kind` | - | `string` | `""` | AST declaration kind (`func`, `method`, `struct`, `interface`, `type`, `var`, `const`) | `zqk grep --ast --kind func` |
 | `--recv` | - | `string` | `""` | Filter AST methods by struct receiver name | `zqk grep --ast --recv Engine` |
+| `--callers` | - | `bool` | `false` | Find 1-hop enclosing function/method callers of a symbol across polyglot AST languages | `zqk grep --callers 'ValidatePath'` |
+| `--callees` | - | `bool` | `false` | Find 1-hop symbols called by the target symbol across polyglot AST languages | `zqk grep --callees 'BuildGraph'` |
+| `--refs` | - | `string` | `""` | Find cross-file definitions and references for a symbol across polyglot AST languages | `zqk grep --refs 'Engine'` |
+| `--impact` | - | `bool` | `false` | Compute multi-hop transitive caller impact graph for a symbol across polyglot AST languages | `zqk grep --impact --depth 3 'JoinUnderRoot'` |
+| `--depth` | - | `int` | `2` | Maximum hop depth for `--impact` transitive caller traversal | `zqk grep --impact --depth 3 'JoinUnderRoot'` |
+| `--graph-format` | - | `string` | `""` | Render call/impact graph diagram format (`mermaid` or `dot`) with `--callers`, `--callees`, or `--impact` | `zqk grep --impact --graph-format mermaid 'JoinUnderRoot'` |
+| `--lang` | - | `[]string` | all | Filter files by language (e.g. `go,python,typescript`) | `zqk grep --lang go,python 'TODO'` |
 | `--max-tokens` | - | `int` | `4000` | Maximum estimated tokens allowed in compact/JSON payload before truncation | `zqk grep 'error' -f compact --max-tokens 2000` |
-| `--max-count` | `-m` | `int` | `0` (no limit) | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
+| `--max-count` | `-m` | `int` | `100` | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
 | `--context` | `-C` | `int` | `0` | Number of context lines before and after each matching line | `zqk grep -C 2 'Validate'` |
 | `--ext` | - | `[]string` | all code | Comma-separated file extension filter (e.g. `go,txt,md`) | `zqk grep --ext go 'type Client'` |
 | `--include` | - | `[]string` | none | Repeatable glob pattern(s) restricting search to matching file paths | `zqk grep --include '*.md' -l 'release'` |
@@ -100,15 +107,22 @@ To keep warm search lookups fast on repeated invocations:
 - Developers and agents can force a cache refresh at any time via `zqk grep --reindex`.
 - Use `zqk grep --bench <query>` (and `-f json`) for an instant side-by-side raw vs budgeted search proof on the local tree; `zqk grep --reindex -f json` emits cold-index build telemetry.
 
-## 3. Go AST Structural Parsing
+## 3. Polyglot AST Structural Parsing & Call-Graph Impact Analysis
 
 AI agents and software engineers frequently require exact architectural symbol lookups rather than fuzzy string matches. Searching for `func Start(` with regular expressions can produce hundreds of false matches across comments, test fixtures, string constants, and markdown documentation.
 
-The AST engine operates directly on the Go syntax tree:
-- **Struct Declarations**: `--ast --kind struct` parses type declarations and matches only `type <Name> struct { ... }`.
-- **Method Receiver Binding**: `--ast --recv <Receiver>` filters methods that belong specifically to the declared receiver type (e.g. `func (e *Engine) Start()`).
-- **Function Declarations**: `--ast --kind func` isolates top-level package functions from struct methods.
-- **Zero Comment / String False Positives**: Code enclosed in comments (`// ...`, `/* ... */`) or string literals (`"..."`, `` `...` ``) is ignored by structural AST queries.
+The polyglot AST engine supports Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Shell, and Ruby:
+- **Struct & Type Declarations**: `--ast --kind struct` parses type declarations and matches only structural definitions.
+- **Method Receiver Binding**: `--ast --recv <Receiver>` filters methods belonging specifically to the declared receiver type (e.g. `func (e *Engine) Start()`).
+- **1-Hop Callers & Callees**: `--callers <symbol>` and `--callees <symbol>` resolve direct call relationships across files.
+- **Cross-File References**: `--refs <symbol>` locates definitions and references across the workspace.
+- **Transitive Impact Graphs**: `--impact --depth <N>` computes multi-hop caller blast radius, and `--graph-format mermaid|dot` emits ready-to-render dependency diagrams:
+
+```bash
+# Inspect 1-hop callers and 3-hop impact blast radius as structured YAML or Mermaid
+zqk grep --callers 'JoinUnderRoot' -f yaml
+zqk grep --impact --depth 3 --graph-format mermaid 'JoinUnderRoot'
+```
 
 ## 4. Token-Budgeted AI Agent Output
 
