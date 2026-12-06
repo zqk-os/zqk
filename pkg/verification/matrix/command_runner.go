@@ -29,17 +29,27 @@ func NewCommandCheckRunner(checkID string, command string, targetClasses []FileC
 
 // Run executes the command substitution against the target file.
 func (r *CommandCheckRunner) Run(ctx context.Context, repoRoot string, entry *FileEntry) (CheckResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if r.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, r.Timeout)
 		defer cancel()
 	}
+	if entry == nil {
+		return CheckResult{
+			CheckID:     r.CheckID,
+			Status:      CheckStatusSkipped,
+			Evaluator:   "runner:command",
+			EvaluatedAt: time.Now().UTC(),
+			Feedback:    "Nil file entry",
+		}, nil
+	}
 
-	// Substitute {{file}} or {{path}} with entry.Path
-	cmdStr := strings.ReplaceAll(r.Command, "{{file}}", entry.Path)
-	cmdStr = strings.ReplaceAll(cmdStr, "{{path}}", entry.Path)
-
-	parts := strings.Fields(cmdStr)
+	// Tokenize template first, then substitute {{file}}/{{path}} per argv element
+	// so filenames containing spaces cannot split into extra CLI flags/arguments.
+	parts := strings.Fields(r.Command)
 	if len(parts) == 0 {
 		return CheckResult{
 			CheckID:     r.CheckID,
@@ -49,6 +59,12 @@ func (r *CommandCheckRunner) Run(ctx context.Context, repoRoot string, entry *Fi
 			Feedback:    "Empty command definition",
 		}, nil
 	}
+	for i, p := range parts {
+		p = strings.ReplaceAll(p, "{{file}}", entry.Path)
+		p = strings.ReplaceAll(p, "{{path}}", entry.Path)
+		parts[i] = p
+	}
+	cmdStr := strings.Join(parts, " ")
 
 	combinedOutput, err := runCommandCaptured(ctx, repoRoot, parts)
 	evaluatedAt := time.Now().UTC()
