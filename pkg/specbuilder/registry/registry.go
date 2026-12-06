@@ -3,11 +3,12 @@ package registry
 import (
 	"encoding/json"
 	"fmt"
-
 	"sort"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/specbuilder/builders"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -42,11 +43,14 @@ func GenerateRegistry() (*FieldRegistry, error) {
 			continue
 		}
 		builder, err := reg.GetBuilder(ontology, version)
-		if err != nil {
+		if err != nil || builder == nil {
 			continue
 		}
 
 		spec := builder.Build()
+		if spec == nil {
+			continue
+		}
 
 		// Sort field keys to ensure deterministic order
 		keys := make([]string, 0, len(spec.Fields))
@@ -89,11 +93,17 @@ func GenerateRegistry() (*FieldRegistry, error) {
 	return registry, nil
 }
 
-// SaveRegistry writes the registry to the specified file path.
+// SaveRegistry writes the registry to the specified file path atomically.
 func SaveRegistry(path string, registry *FieldRegistry) error {
+	if err := strutil.ErrorOnBlank(path, "registry path is required"); err != nil {
+		return err
+	}
+	if registry == nil {
+		return fmt.Errorf("registry cannot be nil")
+	}
 	data, err := json.MarshalIndent(registry, "", "  ")
 	if err != nil {
 		return err
 	}
-	return fileutil.WriteSecureFile(path, data)
+	return fileutil.WriteFileAtomic(path, data, paths.FilePerm600)
 }
