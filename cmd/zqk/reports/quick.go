@@ -104,8 +104,8 @@ func runQuickQuestions(cmd *cobra.Command, proc *cli.Processor, strict bool) err
 		summary := ""
 		if q, ok := obj[objects.FieldKeyQuestionText].(string); ok {
 			summary = q
-			if len(summary) > 60 {
-				summary = summary[:57] + "..."
+			if runes := []rune(summary); len(runes) > 60 {
+				summary = string(runes[:57]) + "..."
 			}
 		}
 		nextSteps := ""
