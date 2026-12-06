@@ -41,6 +41,7 @@ var appendMu sync.Mutex
 
 // ContextEventsJSONLPath returns .zqk/metrics/context_events.jsonl for projectRoot.
 func ContextEventsJSONLPath(projectRoot string) string {
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" {
 		return ""
 	}
@@ -66,6 +67,7 @@ type Record struct {
 // Append marshals rec and appends one line to context_events.jsonl. Errors are returned for tests;
 // production callers often ignore errors (best-effort observability).
 func Append(projectRoot string, rec *Record) error {
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" || rec == nil {
 		return nil
 	}
@@ -138,6 +140,9 @@ func MergePayloadJSON(dst map[string]any, raw []byte) (map[string]any, error) {
 	var obj map[string]any
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return dst, err
+	}
+	if len(obj) == 0 {
+		return dst, nil
 	}
 	if dst == nil {
 		dst = make(map[string]any, len(obj))
