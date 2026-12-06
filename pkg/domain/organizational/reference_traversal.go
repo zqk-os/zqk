@@ -56,9 +56,16 @@ func extractOrgObjectIDs(affectedObjects map[string]any) []string {
 	var ids []string
 
 	for _, objList := range affectedObjects {
-		if list, ok := objList.([]any); ok {
+		switch list := objList.(type) {
+		case []any:
 			for _, item := range list {
 				if id, ok := item.(string); ok && id != emptyRefValue {
+					ids = append(ids, id)
+				}
+			}
+		case []string:
+			for _, id := range list {
+				if id != emptyRefValue {
 					ids = append(ids, id)
 				}
 			}
@@ -150,15 +157,18 @@ func referencesAnyOrgObject(obj map[string]any, orgIDSet map[string]bool, refere
 				if orgIDSet[v] || orgIDSet[extractIDFromNamespace(v)] {
 					return true
 				}
-			case
-
-				// Handle list of references
-				[]any:
+			case []any:
 				for _, item := range v {
 					if refStr, ok := item.(string); ok {
 						if orgIDSet[refStr] || orgIDSet[extractIDFromNamespace(refStr)] {
 							return true
 						}
+					}
+				}
+			case []string:
+				for _, refStr := range v {
+					if orgIDSet[refStr] || orgIDSet[extractIDFromNamespace(refStr)] {
+						return true
 					}
 				}
 			}
