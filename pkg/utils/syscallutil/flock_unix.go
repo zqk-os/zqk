@@ -11,9 +11,19 @@ import (
 )
 
 // FileFlock calls syscall.Flock on an open *os.File. Wraps the uintptr→int conversion
-// required by syscall.Flock (gosec G115) in one place.
+// required by syscall.Flock (gosec G115) in one place, guards nil file handles, and
+// retries on EINTR so runtime preemption signals do not cause spurious lock failures.
 func FileFlock(f *fileutil.File, how int) error {
-	return syscall.Flock(int(f.Fd()), how) //nolint:gosec // G115: FD from *os.File is valid for flock on Unix
+	if f == nil {
+		return syscall.EBADF
+	}
+	fd := int(f.Fd()) //nolint:gosec // G115: FD from *os.File is valid for flock on Unix
+	for {
+		err := syscall.Flock(fd, how)
+		if !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
 }
 
 // IsProcessAlive checks whether the given PID represents an active running process.
