@@ -157,7 +157,7 @@ func IsChanged(cmd *cobra.Command, name string) bool {
 
 // IsTrue reports whether a parsed flag value is a valid true boolean.
 func IsTrue(f *pflag.Flag) bool {
-	if f == nil {
+	if f == nil || f.Value == nil {
 		return false
 	}
 	v, err := strconv.ParseBool(f.Value.String())
