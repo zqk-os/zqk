@@ -37,6 +37,13 @@ func setupTestStudio(t *testing.T) (*Server, string) {
 	return server, tmpDir
 }
 
+func newAuthorizedStudioPost(server *Server, path string, body []byte) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HeaderStudioToken, server.SessionToken())
+	return req
+}
+
 // TestInboxInspect verifies CRI-CEF-UI-INBOX-INSPECT: structured inspection of unacknowledged correspondence.
 func TestInboxInspect(t *testing.T) {
 	server, root := setupTestStudio(t)
@@ -119,7 +126,7 @@ func TestInboxAcknowledge(t *testing.T) {
 
 	// 1. Missing in_reply_to fails closed
 	badBody := []byte(`{"agent_id": "operator"}`)
-	reqBad := httptest.NewRequest(http.MethodPost, "/api/inbox/ack", bytes.NewReader(badBody))
+	reqBad := newAuthorizedStudioPost(server, "/api/inbox/ack", badBody)
 	recBad := httptest.NewRecorder()
 	server.handleInboxAck(recBad, reqBad)
 	if recBad.Code != http.StatusBadRequest {
@@ -134,7 +141,7 @@ func TestInboxAcknowledge(t *testing.T) {
 		Summary:    "Confirmed receipt from peer-agent-1",
 	}
 	body, _ := json.Marshal(ackPayload)
-	req := httptest.NewRequest(http.MethodPost, "/api/inbox/ack", bytes.NewReader(body))
+	req := newAuthorizedStudioPost(server, "/api/inbox/ack", body)
 	rec := httptest.NewRecorder()
 	server.handleInboxAck(rec, req)
 
@@ -172,7 +179,7 @@ func TestInboxRespondAndReject(t *testing.T) {
 		Message:   "Hello",
 	}
 	body1, _ := json.Marshal(badReq1)
-	req1 := httptest.NewRequest(http.MethodPost, "/api/inbox/respond", bytes.NewReader(body1))
+	req1 := newAuthorizedStudioPost(server, "/api/inbox/respond", body1)
 	rec1 := httptest.NewRecorder()
 	server.handleInboxRespond(rec1, req1)
 	if rec1.Code != http.StatusBadRequest {
@@ -185,7 +192,7 @@ func TestInboxRespondAndReject(t *testing.T) {
 		Message:   "   ",
 	}
 	body2, _ := json.Marshal(badReq2)
-	req2 := httptest.NewRequest(http.MethodPost, "/api/inbox/respond", bytes.NewReader(body2))
+	req2 := newAuthorizedStudioPost(server, "/api/inbox/respond", body2)
 	rec2 := httptest.NewRecorder()
 	server.handleInboxRespond(rec2, req2)
 	if rec2.Code != http.StatusBadRequest {
@@ -199,7 +206,7 @@ func TestInboxRespondAndReject(t *testing.T) {
 		AwaitPeerAck: false,
 	}
 	body3, _ := json.Marshal(badReq3)
-	req3 := httptest.NewRequest(http.MethodPost, "/api/inbox/respond", bytes.NewReader(body3))
+	req3 := newAuthorizedStudioPost(server, "/api/inbox/respond", body3)
 	rec3 := httptest.NewRecorder()
 	server.handleInboxRespond(rec3, req3)
 	if rec3.Code != http.StatusBadRequest {
@@ -214,7 +221,7 @@ func TestInboxRespondAndReject(t *testing.T) {
 		AwaitPeerAck: true,
 	}
 	bodyValid, _ := json.Marshal(validReq)
-	reqValid := httptest.NewRequest(http.MethodPost, "/api/inbox/respond", bytes.NewReader(bodyValid))
+	reqValid := newAuthorizedStudioPost(server, "/api/inbox/respond", bodyValid)
 	recValid := httptest.NewRecorder()
 	server.handleInboxRespond(recValid, reqValid)
 
