@@ -2,12 +2,12 @@ package profile_builders
 
 import (
 	"context"
-	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	sbcore "github.com/zqk-os/zqk/pkg/specbuilder/core"
 	sbyaml "github.com/zqk-os/zqk/pkg/specbuilder/yaml"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -36,6 +36,9 @@ func (pg *ProfileGenerator) EnsureOutputDir() error {
 
 // GenerateProfile generates a profile file for a specific name and version
 func (pg *ProfileGenerator) GenerateProfile(name, version string) error {
+	if pg == nil || pg.registry == nil || pg.writer == nil {
+		return errfmt.Errorf("profile generator is not initialized")
+	}
 	builder, err := pg.registry.GetBuilder(name, version)
 	if err != nil {
 		return errfmt.Errorf("failed to get builder for %s@%s: %w", name, version, err)
@@ -43,7 +46,10 @@ func (pg *ProfileGenerator) GenerateProfile(name, version string) error {
 
 	profile := builder.Build()
 	filename := name + sbcore.FileExtYAML
-	filePath := filepath.Join(pg.outputDir, filename)
+	filePath, err := safepath.JoinUnderRoot(pg.outputDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid profile output path").Wrap(err)
+	}
 
 	if err := pg.writer.WriteToFile(profile, filePath); err != nil {
 		return errfmt.Newf("failed to write profile file").Wrap(err)
