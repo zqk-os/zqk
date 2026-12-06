@@ -240,10 +240,12 @@ func executeListener(ctx context.Context, reg registeredListener, ctxObj any) (a
 // WaitForResult waits for a processing result with an optional timeout
 func WaitForResult(resultChan <-chan *ProcessingResult, timeout time.Duration) (*ProcessingResult, error) {
 	if timeout > 0 {
+		waitTimer := time.NewTimer(timeout)
 		select {
 		case result := <-resultChan:
+			waitTimer.Stop()
 			return result, nil
-		case <-time.After(timeout):
+		case <-waitTimer.C:
 			return nil, errfmt.Errorf("timeout waiting for processing result")
 		}
 	}
