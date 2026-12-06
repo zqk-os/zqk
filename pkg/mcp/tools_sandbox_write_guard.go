@@ -100,10 +100,11 @@ func resolveTargetPathWithSymlinks(absPath string) (string, error) {
 			if !filepath.IsAbs(linkTarget) {
 				linkTarget = filepath.Join(filepath.Dir(prefix), linkTarget)
 			}
-			parts := make([]string, 0, 1+len(tail))
-			parts = append(parts, linkTarget)
-			parts = append(parts, tail...)
-			cur = filepath.Clean(filepath.Join(parts...))
+			cur = linkTarget
+			for _, seg := range tail {
+				cur = filepath.Join(cur, seg)
+			}
+			cur = filepath.Clean(cur)
 			continue
 		}
 
@@ -113,10 +114,11 @@ func resolveTargetPathWithSymlinks(absPath string) (string, error) {
 		if ev, err := filepath.EvalSymlinks(prefix); err == nil {
 			evalPrefix = ev
 		}
-		parts := make([]string, 0, 1+len(tail))
-		parts = append(parts, evalPrefix)
-		parts = append(parts, tail...)
-		return filepath.Clean(filepath.Join(parts...)), nil
+		resolved := evalPrefix
+		for _, seg := range tail {
+			resolved = filepath.Join(resolved, seg)
+		}
+		return filepath.Clean(resolved), nil
 	}
 
 	return "", fmt.Errorf("access denied: too many symlink hops resolving %q", absPath)
