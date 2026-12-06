@@ -22,15 +22,32 @@ func TestRegisterMCPDaemonCleanup_And_EdgeCases(t *testing.T) {
 	tmpRoot := t.TempDir()
 	RegisterMCPDaemonCleanup(t, tmpRoot)
 
-	// Invalid PID and self-PID files are skipped cleanly
-	stateDir := filepath.Join(tmpRoot, paths.ProjectDataDir, "state")
-	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
+	// Invalid PID, self-PID, duplicate PID, dead PID, and direct .zqk/mcp.pid files under discovered MCP paths
+	mcpDir := paths.MCPDirPath(tmpRoot)
+	if err := fileutil.MkdirAll(mcpDir, paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
-	_ = fileutil.WriteFile(filepath.Join(stateDir, "mcp.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), paths.FilePerm644)
-	_ = fileutil.WriteFile(filepath.Join(stateDir, "mcp.supervise.pid"), []byte("not-a-pid\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(filepath.Join(mcpDir, "a.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(filepath.Join(mcpDir, "b.pid"), []byte("99999999\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(filepath.Join(mcpDir, "a.supervise.pid"), []byte("not-a-pid\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(filepath.Join(mcpDir, "b.supervise.pid"), []byte("not-a-pid-2\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(filepath.Join(tmpRoot, paths.ProjectDataDir, "mcp.pid"), []byte("0\n"), paths.FilePerm644)
 	if stopped := StopMCPDaemonsUnderRoot(t, tmpRoot); len(stopped) != 0 {
-		t.Fatalf("expected 0 stopped for self/invalid PIDs, got %v", stopped)
+		t.Fatalf("expected 0 stopped for self/invalid/dead PIDs, got %v", stopped)
+	}
+
+	// Live process referenced by two PID files: terminates once on SIGTERM and removes both PID files
+	liveCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+	if err := liveCmd.Start(); err != nil {
+		t.Fatalf("failed to start sleep helper: %v", err)
+	}
+	livePID := liveCmd.Process.Pid
+	_ = fileutil.WriteFile(filepath.Join(mcpDir, "live1.pid"), []byte(strconv.Itoa(livePID)+"\n"), paths.FilePerm644)
+	_ = fileutil.WriteFile(filepath.Join(mcpDir, "live2.pid"), []byte(strconv.Itoa(livePID)+"\n"), paths.FilePerm644)
+	stopped := StopMCPDaemonsUnderRoot(t, tmpRoot)
+	_ = liveCmd.Wait()
+	if len(stopped) != 1 || stopped[0] != livePID {
+		t.Fatalf("expected [%d] stopped, got %v", livePID, stopped)
 	}
 
 	// TerminateProcessAndWait guard rails: <=0 and self PID return false
@@ -41,13 +58,13 @@ func TestRegisterMCPDaemonCleanup_And_EdgeCases(t *testing.T) {
 		t.Fatal("expected false for self pid")
 	}
 
-	// Escalation path: spawn a subprocess that ignores SIGTERM so TerminateProcessAndWait escalates to SIGKILL
-	cmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", `trap '' TERM; sleep 30`)
+	// Escalation path: spawn a subprocess that traps SIGTERM and stays alive until SIGKILL.
+	cmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", `trap '' TERM; while :; do :; done`)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("failed to start SIGTERM-ignoring helper: %v", err)
 	}
 	// Give shell a brief moment to install the TERM trap
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	if !TerminateProcessAndWait(t, cmd.Process.Pid, 80*time.Millisecond) {
 		t.Fatalf("expected TerminateProcessAndWait to kill PID %d via SIGKILL escalation", cmd.Process.Pid)
 	}
