@@ -8,7 +8,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -403,9 +402,8 @@ func (f *FileObjectStorage) hasDateSubdirectories(kindDir string) bool {
 		return false
 	}
 
-	datePattern := regexp.MustCompile(`^\d{4}-\d{2}(-\d{2})?$`)
 	for _, entry := range entries {
-		if entry.IsDir() && datePattern.MatchString(entry.Name()) {
+		if entry.IsDir() && bucketDateDirRe.MatchString(entry.Name()) {
 			return true
 		}
 	}

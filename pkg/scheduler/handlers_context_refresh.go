@@ -22,6 +22,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
+var (
+	isoDayRe    = regexp.MustCompile(`(\d+)D`)
+	isoWeekRe   = regexp.MustCompile(`(\d+)W`)
+	isoHourRe   = regexp.MustCompile(`(\d+)H`)
+	isoMinuteRe = regexp.MustCompile(`(\d+)M`)
+	isoSecondRe = regexp.MustCompile(`(\d+)S`)
+)
+
 // Log events for context_refresh handler (POL-CODE-007 stable keys).
 const (
 	LogEventContextRefreshJobStart               = JobTypeContextRefresh + "_job_start"
@@ -305,15 +313,13 @@ func parseISODuration(s string) (time.Duration, error) {
 	// Parse date part (D for days, W for weeks, M for months, Y for years)
 	// For simplicity, we'll handle D (days) and W (weeks)
 	// M and Y would require calendar calculations
-	dayRegex := regexp.MustCompile(`(\d+)D`)
-	if matches := dayRegex.FindStringSubmatch(datePart); len(matches) > 1 {
+	if matches := isoDayRe.FindStringSubmatch(datePart); len(matches) > 1 {
 		if days, err := strconv.Atoi(matches[1]); err == nil {
 			totalDuration += time.Duration(days) * 24 * time.Hour
 		}
 	}
 
-	weekRegex := regexp.MustCompile(`(\d+)W`)
-	if matches := weekRegex.FindStringSubmatch(datePart); len(matches) > 1 {
+	if matches := isoWeekRe.FindStringSubmatch(datePart); len(matches) > 1 {
 		if weeks, err := strconv.Atoi(matches[1]); err == nil {
 			totalDuration += time.Duration(weeks) * 7 * 24 * time.Hour
 		}
@@ -321,22 +327,19 @@ func parseISODuration(s string) (time.Duration, error) {
 
 	// Parse time part (H for hours, M for minutes, S for seconds)
 	if timePart != emptyValue {
-		hourRegex := regexp.MustCompile(`(\d+)H`)
-		if matches := hourRegex.FindStringSubmatch(timePart); len(matches) > 1 {
+		if matches := isoHourRe.FindStringSubmatch(timePart); len(matches) > 1 {
 			if hours, err := strconv.Atoi(matches[1]); err == nil {
 				totalDuration += time.Duration(hours) * time.Hour
 			}
 		}
 
-		minuteRegex := regexp.MustCompile(`(\d+)M`)
-		if matches := minuteRegex.FindStringSubmatch(timePart); len(matches) > 1 {
+		if matches := isoMinuteRe.FindStringSubmatch(timePart); len(matches) > 1 {
 			if minutes, err := strconv.Atoi(matches[1]); err == nil {
 				totalDuration += time.Duration(minutes) * time.Minute
 			}
 		}
 
-		secondRegex := regexp.MustCompile(`(\d+)S`)
-		if matches := secondRegex.FindStringSubmatch(timePart); len(matches) > 1 {
+		if matches := isoSecondRe.FindStringSubmatch(timePart); len(matches) > 1 {
 			if seconds, err := strconv.Atoi(matches[1]); err == nil {
 				totalDuration += time.Duration(seconds) * time.Second
 			}
