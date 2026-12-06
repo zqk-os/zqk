@@ -33,7 +33,30 @@ if [[ -n "${DOCS_PAT:-}" ]]; then
 elif [[ -n "${GITHUB_TOKEN:-}" && "${DOCS_REPO}" == git@github.com:* ]]; then
   DOCS_REPO="https://x-access-token:${GITHUB_TOKEN}@github.com/zqk-os/zqk-docs.git"
 fi
+DOCS_REPO_DISPLAY="$(printf '%s' "${DOCS_REPO}" | sed -E 's#(https?://)[^/@]+@#\1***@#g')"
 CUSTOM_DOMAIN="docs.zqk.dev"
+
+validate_build_dir() {
+  local target="$1"
+  if [[ -z "${target}" ]]; then
+    echo "ERROR: BUILD_DIR must not be empty" >&2
+    exit 1
+  fi
+  local norm="${target%/}"
+  [[ -z "${norm}" ]] && norm="/"
+  local home_norm="${HOME%/}"
+  local repo_norm="${REPO_ROOT%/}"
+  if [[ "${norm}" == "/" || "${norm}" == "${home_norm}" || "${norm}" == "${repo_norm}" ]]; then
+    echo "ERROR: refusing destructive rm -rf on protected path: ${target}" >&2
+    exit 1
+  fi
+  case "${repo_norm}/" in
+    "${norm}/"*)
+      echo "ERROR: refusing destructive rm -rf on repository ancestor: ${target}" >&2
+      exit 1
+      ;;
+  esac
+}
 
 echo "🛡️ [0/4] Executing zqk-vet documentation scrutiny & quality gate..."
 if [[ -x "${REPO_ROOT}/bin/zqk-vet" ]]; then
@@ -41,6 +64,7 @@ if [[ -x "${REPO_ROOT}/bin/zqk-vet" ]]; then
 fi
 
 echo "🚀 [1/4] Generating static documentation portal into ${BUILD_DIR} from ZQK Core..."
+validate_build_dir "${BUILD_DIR}"
 rm -rf "${BUILD_DIR}"
 python3 "${SCRIPT_DIR}/generate_docs_portal.py" "${BUILD_DIR}"
 
@@ -56,7 +80,7 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   exit 0
 fi
 
-echo "📦 [3/4] Preparing Git deployment to ${DOCS_REPO} (main)..."
+echo "📦 [3/4] Preparing Git deployment to ${DOCS_REPO_DISPLAY} (main)..."
 cd "${BUILD_DIR}"
 BUILD_DIR="$(pwd -P)"
 cd "${BUILD_DIR}"
@@ -70,7 +94,7 @@ git commit -m "docs: publish canonical open-core documentation portal [commit ${
 
 git remote add origin "${DOCS_REPO}"
 
-echo "📡 [4/4] Pushing to ${DOCS_REPO}..."
+echo "📡 [4/4] Pushing to ${DOCS_REPO_DISPLAY}..."
 git push --force origin main
 
 echo "✨ Open-Core Documentation portal successfully published to https://${CUSTOM_DOMAIN}"
