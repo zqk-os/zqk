@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 
@@ -9,7 +8,6 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
-	"github.com/zqk-os/zqk/pkg/errfmt"
 	mcppkg "github.com/zqk-os/zqk/pkg/mcp"
 )
 
@@ -44,12 +42,11 @@ func runPrune(cmd *cobra.Command, _ []string) error {
 	}
 
 	out := cmd.OutOrStdout()
-	if format == "json" {
-		b, mErr := json.MarshalIndent(report, "", "  ")
-		if mErr != nil {
-			return errfmt.Newf("marshal prune report").Wrap(mErr)
-		}
-		_, _ = io.WriteString(out, string(b)+"\n")
+	handled, wErr := writeStructuredMCPReport(out, format, report, "prune report")
+	if wErr != nil {
+		return wErr
+	}
+	if handled {
 		return nil
 	}
 

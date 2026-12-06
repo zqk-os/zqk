@@ -228,7 +228,7 @@ func asyncValidatorStopStageCloseProgress(_ *pipeline.Context, payload any) (any
 	p := payload.(*asyncValidatorStopPayload)
 	av := p.av
 	err := concurrency.RunInLockWithLogger(
-		&av.mu,
+		&av.progressMu,
 		LockNameAsyncValidatorStopCloseChannel,
 		lockLoggerSystem(),
 		func() error {

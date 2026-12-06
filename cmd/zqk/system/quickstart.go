@@ -92,7 +92,7 @@ func NewQuickstartCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewSystemQuickstartCommandBuilder()
 	cmd.Aliases = []string{"quick-start", "start-here"}
 	if cmd.Flags().Lookup("format") == nil {
-		cmd.Flags().String("format", "text", "Output format (text|json)")
+		cmd.Flags().String("format", "text", "Output format (text|json|yaml)")
 	}
 	cmd.RunE = runQuickstart
 	return cmd
@@ -102,7 +102,7 @@ func runQuickstart(cmd *cobra.Command, args []string) error {
 	projectRoot, _ := resolveCommandProjectRoot(cmd)
 
 	format, _ := cmd.Flags().GetString("format")
-	if format == "json" {
+	if outFmt, ok := parseStructuredOutputFormat(format); ok {
 		exe := brand.ExecutableName()
 		isInit := projectRoot != "" && paths.IsValidProjectRoot(projectRoot)
 		initStep := fmt.Sprintf("1. Initialize: %s system init", exe)
@@ -149,7 +149,7 @@ func runQuickstart(cmd *cobra.Command, args []string) error {
 			},
 			"docs_url": "docs/INDEX.md",
 		}
-		return cli.FormatOutputAs(cmd, cli.FormatJSON, payload)
+		return cli.FormatOutputAs(cmd, outFmt, payload)
 	}
 	return cli.WriteOutput(cmd, []byte(renderQuickstartGuide(projectRoot)))
 }

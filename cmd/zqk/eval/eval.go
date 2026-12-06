@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 // NewEvalCmd creates the root 'eval' command suite.
@@ -115,6 +116,13 @@ func renderEvalRunOutput(out io.Writer, formatNorm string, tmpl *eval.EvalTempla
 			return mErr
 		}
 		fmt.Fprintln(out, string(data))
+		return nil
+	case "yaml", "yml":
+		data, mErr := yaml.Marshal(result)
+		if mErr != nil {
+			return mErr
+		}
+		fmt.Fprint(out, string(data))
 		return nil
 	case "markdown", "md":
 		fmt.Fprint(out, eval.FormatEvalResultMarkdown(result))
@@ -225,6 +233,13 @@ func renderEvalMatrixOutput(out io.Writer, formatNorm, sessionID, templateID str
 		}
 		fmt.Fprintln(out, string(data))
 		return nil
+	case "yaml", "yml":
+		data, mErr := yaml.Marshal(result)
+		if mErr != nil {
+			return mErr
+		}
+		fmt.Fprint(out, string(data))
+		return nil
 	case "markdown", "md":
 		fmt.Fprint(out, eval.FormatMatrixResultMarkdown(result))
 		return nil
@@ -319,13 +334,19 @@ func newLLMScrutinyCmd() *cobra.Command {
 				report.Rankings = report.Rankings[:topFlag]
 			}
 
-			switch strings.ToLower(formatFlag) {
+			switch strings.ToLower(strings.TrimSpace(formatFlag)) {
 			case "json":
 				data, err := json.MarshalIndent(report, "", "  ")
 				if err != nil {
 					return err
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), string(data))
+			case "yaml", "yml":
+				data, err := yaml.Marshal(report)
+				if err != nil {
+					return err
+				}
+				fmt.Fprint(cmd.OutOrStdout(), string(data))
 			case "md", "markdown":
 				fmt.Fprint(cmd.OutOrStdout(), eval.FormatMarkdown(report))
 			default:

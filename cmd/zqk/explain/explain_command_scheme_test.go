@@ -203,7 +203,7 @@ func TestExplainCmd_CoverageElevation_FormatOptionsAndAliases(t *testing.T) {
 	require.NoError(t, cmdYamlList.Execute())
 	assert.Contains(t, yamlListBuf.String(), "BLI")
 
-	// 3. Format yaml fallback for single item
+	// 3. Format yaml for single item
 	var yamlItemBuf bytes.Buffer
 	baseCtx = pkgctx.WithCommandOutputWriter(context.Background(), &yamlItemBuf)
 	baseCtx = pkgctx.WithSecurityContext(baseCtx, pkgctx.NewSystemSecurityContext())
@@ -211,7 +211,7 @@ func TestExplainCmd_CoverageElevation_FormatOptionsAndAliases(t *testing.T) {
 	cmdYamlItem.SetContext(cli.WithStorageProvider(baseCtx, proj.FileStorage))
 	cmdYamlItem.SetArgs([]string{"BLI", "-f", "yaml"})
 	require.NoError(t, cmdYamlItem.Execute())
-	assert.Contains(t, yamlItemBuf.String(), "ACRONYM    : BLI")
+	assert.Contains(t, yamlItemBuf.String(), "code: BLI")
 
 	// 4. Argument count constraint validation (maximum 1 arg allowed)
 	cmdExtraArgs := NewExplainCmd()

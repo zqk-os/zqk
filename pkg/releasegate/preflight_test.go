@@ -484,6 +484,8 @@ func TestEvaluatePorcelainStatus_AllowUntrackedRuntime(t *testing.T) {
 				"?? .zqk/runtime.db",
 				"?? .mcp.json",
 				"?? .aider.conf.yml",
+				"?? .cursorrules",
+				"?? CLAUDE.md",
 				"?? .continue/config.json",
 				"?? .roo/rules.md",
 				"?? .zed/settings.json",
@@ -494,7 +496,7 @@ func TestEvaluatePorcelainStatus_AllowUntrackedRuntime(t *testing.T) {
 			}, "\n") + "\n",
 			allowUntrackedRuntime: true,
 			wantClean:             true,
-			wantDetailContains:    []string{"git worktree is clean", "ignored 10 untracked runtime path(s)"},
+			wantDetailContains:    []string{"git worktree is clean", "ignored 12 untracked runtime path(s)"},
 		},
 		{
 			name:                  "negative boundary fails on unstaged modified tracked file with leading space",
@@ -738,5 +740,13 @@ func TestDiscoverReleaseSurfaces_MissingOrIncompleteSiblingsEmitDiagnostics(t *t
 	}
 	if !strings.Contains(discovered.HomebrewNote, "zqk.rb") {
 		t.Fatalf("expected actionable homebrew diagnostic mentioning zqk.rb, got %q", discovered.HomebrewNote)
+	}
+}
+
+func TestGitStatusTimeout_ResilientBudget(t *testing.T) {
+	t.Parallel()
+
+	if gitStatusTimeout < 30*time.Second {
+		t.Fatalf("expected gitStatusTimeout >= 30s to prevent cold-cache git status kills on large repos, got %v", gitStatusTimeout)
 	}
 }

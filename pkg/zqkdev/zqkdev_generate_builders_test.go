@@ -13,16 +13,17 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkdev"
 )
 
 func createMockModuleWorkspace(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/zqk-os/zqk\n\ngo 1.22\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/zqk-os/zqk\n\ngo 1.22\n"), 0o600))
 	pkgObj := filepath.Join(dir, "pkg", "objects")
-	require.NoError(t, os.MkdirAll(pkgObj, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(pkgObj, "field_keys.go"), []byte("package objects\n\nconst (\n\tFieldKeyStatus = \"status\"\n\tFieldKeyEnabled = \"enabled\"\n)\n"), 0o600))
+	require.NoError(t, fileutil.MkdirAll(pkgObj, 0o755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(pkgObj, "field_keys.go"), []byte("package objects\n\nconst (\n\tFieldKeyStatus = \"status\"\n\tFieldKeyEnabled = \"enabled\"\n)\n"), 0o600))
 	return dir
 }
 
@@ -49,28 +50,28 @@ func TestCycle244_CollectGenerateItems(t *testing.T) {
 
 	// Create test files
 	validYaml := filepath.Join(tmpDir, "valid_item.yaml")
-	require.NoError(t, os.WriteFile(validYaml, []byte("title: Valid Item\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(validYaml, []byte("title: Valid Item\n"), 0o600))
 
 	validYml := filepath.Join(tmpDir, "second_item.yml")
-	require.NoError(t, os.WriteFile(validYml, []byte("title: Second Item\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(validYml, []byte("title: Second Item\n"), 0o600))
 
 	nonYaml := filepath.Join(tmpDir, "notes.txt")
-	require.NoError(t, os.WriteFile(nonYaml, []byte("hello\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(nonYaml, []byte("hello\n"), 0o600))
 
 	appleDouble := filepath.Join(tmpDir, "._hidden.yaml")
-	require.NoError(t, os.WriteFile(appleDouble, []byte("junk\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(appleDouble, []byte("junk\n"), 0o600))
 
 	gitDir := filepath.Join(tmpDir, ".git")
-	require.NoError(t, os.MkdirAll(gitDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(gitDir, "HEAD.yaml"), []byte("ref: refs/heads/main\n"), 0o600))
+	require.NoError(t, fileutil.MkdirAll(gitDir, 0o755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(gitDir, "HEAD.yaml"), []byte("ref: refs/heads/main\n"), 0o600))
 
 	placeholder := filepath.Join(tmpDir, "_placeholder.yaml")
-	require.NoError(t, os.WriteFile(placeholder, []byte("placeholder\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(placeholder, []byte("placeholder\n"), 0o600))
 
 	// Output destination
 	outDir := t.TempDir()
 	existingOutput := filepath.Join(outDir, "valid_item_out.go")
-	require.NoError(t, os.WriteFile(existingOutput, []byte("// existing\n"), 0o600))
+	require.NoError(t, fileutil.WriteFile(existingOutput, []byte("// existing\n"), 0o600))
 
 	logger := logging.GetLoggerFromProfile("human")
 
@@ -152,9 +153,9 @@ func TestCycle244_GenerateCommandBuilders(t *testing.T) {
 	t.Run("OutputDirCreationFailure", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		specsDir := filepath.Join(tmpDir, "specs")
-		require.NoError(t, os.MkdirAll(specsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(specsDir, 0o755))
 		blockingFile := filepath.Join(tmpDir, "file_as_dir")
-		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		require.NoError(t, fileutil.WriteFile(blockingFile, []byte("x"), 0o600))
 
 		cmd := zqkdev.NewGenerateCommandBuildersCmd()
 		cmd.SetArgs([]string{"--specs-dir", specsDir, "--output-dir", filepath.Join(blockingFile, "sub")})
@@ -165,21 +166,21 @@ func TestCycle244_GenerateCommandBuilders(t *testing.T) {
 	t.Run("SuccessAndFilterBranches", func(t *testing.T) {
 		ws := createMockModuleWorkspace(t)
 		specsDir := filepath.Join(ws, "specs")
-		require.NoError(t, os.MkdirAll(specsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(specsDir, 0o755))
 		schedulerDir := filepath.Join(specsDir, "scheduler")
-		require.NoError(t, os.MkdirAll(schedulerDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(schedulerDir, 0o755))
 		outDir := filepath.Join(ws, "pkg", "cli")
 
 		// Scheduler directory file should be skipped
-		require.NoError(t, os.WriteFile(filepath.Join(schedulerDir, "sched.yaml"), []byte("name: sched\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(schedulerDir, "sched.yaml"), []byte("name: sched\n"), 0o600))
 		// AppleDouble file skipped
-		require.NoError(t, os.WriteFile(filepath.Join(specsDir, "._cmd.yaml"), []byte("apple\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(specsDir, "._cmd.yaml"), []byte("apple\n"), 0o600))
 		// Non-yaml skipped
-		require.NoError(t, os.WriteFile(filepath.Join(specsDir, "notes.txt"), []byte("notes\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(specsDir, "notes.txt"), []byte("notes\n"), 0o600))
 
 		// Process CAS command spec (skipped unless --include-process-command-specs)
 		casSpec := filepath.Join(specsDir, "CSPEC-test-v1.yaml")
-		require.NoError(t, os.WriteFile(casSpec, []byte("id: CSPEC-test-v1\nkind: command_spec\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(casSpec, []byte("id: CSPEC-test-v1\nkind: command_spec\n"), 0o600))
 
 		// Valid CRUD command spec
 		validCmd := filepath.Join(specsDir, "valid_cmd.yaml")
@@ -189,7 +190,7 @@ short: Sample command
 description: Long sample description
 operation_type: read
 `
-		require.NoError(t, os.WriteFile(validCmd, []byte(validYAML), 0o600))
+		require.NoError(t, fileutil.WriteFile(validCmd, []byte(validYAML), 0o600))
 
 		// 1. Run without --include-process-command-specs and with --overwrite
 		cmd := zqkdev.NewGenerateCommandBuildersCmd()
@@ -215,16 +216,16 @@ operation_type: read
 
 		// 4. Refuse numeric stem
 		numericSpec := filepath.Join(specsDir, "1785199714348041000_411cd659.yaml")
-		require.NoError(t, os.WriteFile(numericSpec, []byte("type: custom\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(numericSpec, []byte("type: custom\n"), 0o600))
 		cmdNumeric := zqkdev.NewGenerateCommandBuildersCmd()
 		cmdNumeric.SetArgs([]string{"--specs-dir", specsDir, "--output-dir", outDir, "--overwrite"})
 		err = cmdNumeric.ExecuteContext(ctx)
 		assert.Error(t, err)
-		_ = os.Remove(numericSpec)
+		_ = fileutil.Remove(numericSpec)
 
 		// 5. Invalid YAML error branch
 		badYAML := filepath.Join(specsDir, "bad.yaml")
-		require.NoError(t, os.WriteFile(badYAML, []byte("bad: [invalid\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(badYAML, []byte("bad: [invalid\n"), 0o600))
 		cmd4 := zqkdev.NewGenerateCommandBuildersCmd()
 		cmd4.SetArgs([]string{"--specs-dir", specsDir, "--output-dir", outDir, "--overwrite"})
 		err = cmd4.ExecuteContext(ctx)
@@ -246,9 +247,9 @@ func TestCycle244_GenerateConfigBuilders(t *testing.T) {
 	t.Run("OutputDirCreationFailure", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		configsDir := filepath.Join(tmpDir, "configs")
-		require.NoError(t, os.MkdirAll(configsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(configsDir, 0o755))
 		blockingFile := filepath.Join(tmpDir, "blocking_file")
-		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		require.NoError(t, fileutil.WriteFile(blockingFile, []byte("x"), 0o600))
 
 		cmd := zqkdev.NewGenerateConfigBuildersCmd()
 		cmd.SetArgs([]string{"--configs-dir", configsDir, "--output-dir", filepath.Join(blockingFile, "sub")})
@@ -259,22 +260,22 @@ func TestCycle244_GenerateConfigBuilders(t *testing.T) {
 	t.Run("SuccessAndFilterBranches", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		configsDir := filepath.Join(tmpDir, "configs")
-		require.NoError(t, os.MkdirAll(configsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(configsDir, 0o755))
 		outDir := filepath.Join(tmpDir, "pkg", "specbuilder", "config_builders")
 
 		// Create files to exercise filters
 		subDir := filepath.Join(configsDir, "sub")
-		require.NoError(t, os.MkdirAll(subDir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(configsDir, "._hidden_config.yaml"), []byte("apple"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(configsDir, "notes.txt"), []byte("text"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(configsDir, "not_a_config.yaml"), []byte("version: 1.0\n"), 0o600))
+		require.NoError(t, fileutil.MkdirAll(subDir, 0o755))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(configsDir, "._hidden_config.yaml"), []byte("apple"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(configsDir, "notes.txt"), []byte("text"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(configsDir, "not_a_config.yaml"), []byte("version: 1.0\n"), 0o600))
 		// 64-char hashed filename ending in _config.yaml
 		hashedFile := filepath.Join(configsDir, "1234567890123456789012345678901234567890123456789012345678901234_config.yaml")
-		require.NoError(t, os.WriteFile(hashedFile, []byte("version: 1.0\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(hashedFile, []byte("version: 1.0\n"), 0o600))
 
 		// Valid config file
 		validConfig := filepath.Join(configsDir, "sample_test_config.yaml")
-		require.NoError(t, os.WriteFile(validConfig, []byte("version: 1.0.0\nname: sample_test\nenabled: true\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(validConfig, []byte("version: 1.0.0\nname: sample_test\nenabled: true\n"), 0o600))
 
 		// 1. First run with overwrite
 		cmd := zqkdev.NewGenerateConfigBuildersCmd()
@@ -304,9 +305,9 @@ func TestCycle244_GenerateProfileBuilders(t *testing.T) {
 	t.Run("OutputDirCreationFailure", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		profilesDir := filepath.Join(tmpDir, "profiles")
-		require.NoError(t, os.MkdirAll(profilesDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(profilesDir, 0o755))
 		blockingFile := filepath.Join(tmpDir, "blocking_file")
-		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		require.NoError(t, fileutil.WriteFile(blockingFile, []byte("x"), 0o600))
 
 		cmd := zqkdev.NewGenerateProfileBuildersCmd()
 		cmd.SetArgs([]string{"--profiles-dir", profilesDir, "--output-dir", filepath.Join(blockingFile, "sub")})
@@ -317,17 +318,17 @@ func TestCycle244_GenerateProfileBuilders(t *testing.T) {
 	t.Run("SuccessAndFilterBranches", func(t *testing.T) {
 		ws := createMockModuleWorkspace(t)
 		profilesDir := filepath.Join(ws, "profiles")
-		require.NoError(t, os.MkdirAll(profilesDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(profilesDir, 0o755))
 		outDir := filepath.Join(ws, "pkg", "specbuilder", "profile_builders")
 
 		// Filter items
 		subDir := filepath.Join(profilesDir, "sub")
-		require.NoError(t, os.MkdirAll(subDir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(profilesDir, "._hidden.yaml"), []byte("apple"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(profilesDir, "notes.txt"), []byte("text"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(profilesDir, "_placeholder.yaml"), []byte("p"), 0o600))
+		require.NoError(t, fileutil.MkdirAll(subDir, 0o755))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(profilesDir, "._hidden.yaml"), []byte("apple"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(profilesDir, "notes.txt"), []byte("text"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(profilesDir, "_placeholder.yaml"), []byte("p"), 0o600))
 		hashedFile := filepath.Join(profilesDir, "1234567890123456789012345678901234567890123456789012345678901234.yaml")
-		require.NoError(t, os.WriteFile(hashedFile, []byte("h"), 0o600))
+		require.NoError(t, fileutil.WriteFile(hashedFile, []byte("h"), 0o600))
 
 		// Valid profile
 		validProfile := filepath.Join(profilesDir, "test_prof.yaml")
@@ -339,7 +340,7 @@ metadata:
 spec:
   enabled: true
 `
-		require.NoError(t, os.WriteFile(validProfile, []byte(validYAML), 0o600))
+		require.NoError(t, fileutil.WriteFile(validProfile, []byte(validYAML), 0o600))
 
 		// 1. Run with overwrite
 		cmd := zqkdev.NewGenerateProfileBuildersCmd()
@@ -369,9 +370,9 @@ func TestCycle244_GenerateRoutingBuilders(t *testing.T) {
 	t.Run("OutputDirCreationFailure", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		rulesDir := filepath.Join(tmpDir, "rules")
-		require.NoError(t, os.MkdirAll(rulesDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(rulesDir, 0o755))
 		blockingFile := filepath.Join(tmpDir, "blocking_file")
-		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		require.NoError(t, fileutil.WriteFile(blockingFile, []byte("x"), 0o600))
 
 		cmd := zqkdev.NewGenerateRoutingBuildersCmd()
 		cmd.SetArgs([]string{"--rules-dir", rulesDir, "--output-dir", filepath.Join(blockingFile, "sub")})
@@ -382,23 +383,23 @@ func TestCycle244_GenerateRoutingBuilders(t *testing.T) {
 	t.Run("SuccessAndFilterBranches", func(t *testing.T) {
 		ws := createMockModuleWorkspace(t)
 		rulesDir := filepath.Join(ws, "rules")
-		require.NoError(t, os.MkdirAll(rulesDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(rulesDir, 0o755))
 		outDir := filepath.Join(ws, "pkg", "specbuilder", "routing_builders")
 
 		// Filter items
 		subDir := filepath.Join(rulesDir, "sub")
-		require.NoError(t, os.MkdirAll(subDir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(rulesDir, "._hidden.yaml"), []byte("apple"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(rulesDir, "notes.txt"), []byte("text"), 0o600))
+		require.NoError(t, fileutil.MkdirAll(subDir, 0o755))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(rulesDir, "._hidden.yaml"), []byte("apple"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(rulesDir, "notes.txt"), []byte("text"), 0o600))
 		hashedFile := filepath.Join(rulesDir, "1234567890123456789012345678901234567890123456789012345678901234.yaml")
-		require.NoError(t, os.WriteFile(hashedFile, []byte("h"), 0o600))
+		require.NoError(t, fileutil.WriteFile(hashedFile, []byte("h"), 0o600))
 
 		// Valid routing rule
 		validRule := filepath.Join(rulesDir, "sample_rules.yaml")
 		validYAML := `- route: test
   destination: sink
 `
-		require.NoError(t, os.WriteFile(validRule, []byte(validYAML), 0o600))
+		require.NoError(t, fileutil.WriteFile(validRule, []byte(validYAML), 0o600))
 
 		// 1. Run with overwrite
 		cmd := zqkdev.NewGenerateRoutingBuildersCmd()
@@ -428,9 +429,9 @@ func TestCycle244_GenerateTraitBuilders(t *testing.T) {
 	t.Run("OutputDirCreationFailure", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		traitsDir := filepath.Join(tmpDir, "traits")
-		require.NoError(t, os.MkdirAll(traitsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(traitsDir, 0o755))
 		blockingFile := filepath.Join(tmpDir, "blocking_file")
-		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		require.NoError(t, fileutil.WriteFile(blockingFile, []byte("x"), 0o600))
 
 		cmd := zqkdev.NewGenerateTraitBuildersCmd()
 		cmd.SetArgs([]string{"--traits-dir", traitsDir, "--output-dir", filepath.Join(blockingFile, "sub")})
@@ -441,16 +442,16 @@ func TestCycle244_GenerateTraitBuilders(t *testing.T) {
 	t.Run("SuccessAndFilterAndStatusBranches", func(t *testing.T) {
 		ws := createMockModuleWorkspace(t)
 		traitsDir := filepath.Join(ws, "traits")
-		require.NoError(t, os.MkdirAll(traitsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(traitsDir, 0o755))
 		outDir := filepath.Join(ws, "pkg", "specbuilder", "trait_builders")
 
 		// Filter items
 		subDir := filepath.Join(traitsDir, "sub")
-		require.NoError(t, os.MkdirAll(subDir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(traitsDir, "._hidden.yaml"), []byte("apple"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(traitsDir, "notes.txt"), []byte("text"), 0o600))
+		require.NoError(t, fileutil.MkdirAll(subDir, 0o755))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(traitsDir, "._hidden.yaml"), []byte("apple"), 0o600))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(traitsDir, "notes.txt"), []byte("text"), 0o600))
 		hashedFile := filepath.Join(traitsDir, "1234567890123456789012345678901234567890123456789012345678901234.yaml")
-		require.NoError(t, os.WriteFile(hashedFile, []byte("h"), 0o600))
+		require.NoError(t, fileutil.WriteFile(hashedFile, []byte("h"), 0o600))
 
 		// Valid trait
 		validTrait := filepath.Join(traitsDir, "sample_trait.yaml")
@@ -458,14 +459,14 @@ func TestCycle244_GenerateTraitBuilders(t *testing.T) {
 description: Sample trait
 status: active
 `
-		require.NoError(t, os.WriteFile(validTrait, []byte(validYAML), 0o600))
+		require.NoError(t, fileutil.WriteFile(validTrait, []byte(validYAML), 0o600))
 
 		// Inactive trait (triggers strings.Contains(err.Error(), "status") skip branch)
 		inactiveTrait := filepath.Join(traitsDir, "inactive_trait.yaml")
 		inactiveYAML := `name: inactive_trait
 status: inactive
 `
-		require.NoError(t, os.WriteFile(inactiveTrait, []byte(inactiveYAML), 0o600))
+		require.NoError(t, fileutil.WriteFile(inactiveTrait, []byte(inactiveYAML), 0o600))
 
 		// 1. Run with overwrite
 		cmd := zqkdev.NewGenerateTraitBuildersCmd()
@@ -481,7 +482,7 @@ status: inactive
 
 		// 3. Error branch (invalid YAML in trait)
 		badTrait := filepath.Join(traitsDir, "bad.yaml")
-		require.NoError(t, os.WriteFile(badTrait, []byte("bad: [unclosed\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(badTrait, []byte("bad: [unclosed\n"), 0o600))
 		cmd3 := zqkdev.NewGenerateTraitBuildersCmd()
 		cmd3.SetArgs([]string{"--traits-dir", traitsDir, "--output-dir", outDir, "--overwrite"})
 		err = cmd3.ExecuteContext(ctx)
@@ -503,9 +504,9 @@ func TestCycle244_GenerateInstanceBuilders(t *testing.T) {
 	t.Run("OutputDirCreationFailure", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		specsDir := filepath.Join(tmpDir, "specs")
-		require.NoError(t, os.MkdirAll(specsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(specsDir, 0o755))
 		blockingFile := filepath.Join(tmpDir, "blocking_file")
-		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		require.NoError(t, fileutil.WriteFile(blockingFile, []byte("x"), 0o600))
 
 		cmd := zqkdev.NewGenerateInstanceBuildersCmd()
 		cmd.SetArgs([]string{"--specs-dir", specsDir, "--output-dir", filepath.Join(blockingFile, "sub")})
@@ -516,7 +517,7 @@ func TestCycle244_GenerateInstanceBuilders(t *testing.T) {
 	t.Run("SuccessAndFilterBranches", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		specsDir := filepath.Join(tmpDir, "specs")
-		require.NoError(t, os.MkdirAll(specsDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(specsDir, 0o755))
 		outDir := filepath.Join(tmpDir, "pkg", "specbuilder", "instance_builders")
 
 		// Create a valid spec
@@ -527,7 +528,7 @@ fields:
   title:
     type: string
 `
-		require.NoError(t, os.WriteFile(validSpec, []byte(validYAML), 0o600))
+		require.NoError(t, fileutil.WriteFile(validSpec, []byte(validYAML), 0o600))
 
 		// 1. Run with overwrite
 		cmd := zqkdev.NewGenerateInstanceBuildersCmd()
@@ -557,9 +558,9 @@ func TestCycle244_GenerateLifecycleBuilders(t *testing.T) {
 	t.Run("OutputDirCreationFailure", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		lifecyclesDir := filepath.Join(tmpDir, "lifecycles")
-		require.NoError(t, os.MkdirAll(lifecyclesDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(lifecyclesDir, 0o755))
 		blockingFile := filepath.Join(tmpDir, "blocking_file")
-		require.NoError(t, os.WriteFile(blockingFile, []byte("x"), 0o600))
+		require.NoError(t, fileutil.WriteFile(blockingFile, []byte("x"), 0o600))
 
 		cmd := zqkdev.NewGenerateLifecycleBuildersCmd()
 		cmd.SetArgs([]string{"--lifecycles-dir", lifecyclesDir, "--output-dir", filepath.Join(blockingFile, "sub")})
@@ -570,7 +571,7 @@ func TestCycle244_GenerateLifecycleBuilders(t *testing.T) {
 	t.Run("SuccessAndFilterBranches", func(t *testing.T) {
 		ws := createMockModuleWorkspace(t)
 		lifecyclesDir := filepath.Join(ws, "lifecycles")
-		require.NoError(t, os.MkdirAll(lifecyclesDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(lifecyclesDir, 0o755))
 		outDir := filepath.Join(ws, "pkg", "specbuilder", "lifecycle_builders")
 
 		// Create a valid lifecycle YAML
@@ -579,7 +580,7 @@ func TestCycle244_GenerateLifecycleBuilders(t *testing.T) {
 statuses:
   - value: active
 `
-		require.NoError(t, os.WriteFile(validLC, []byte(validYAML), 0o600))
+		require.NoError(t, fileutil.WriteFile(validLC, []byte(validYAML), 0o600))
 
 		// 1. Run with overwrite
 		cmd := zqkdev.NewGenerateLifecycleBuildersCmd()
@@ -617,6 +618,8 @@ func TestCycle244_GenerateFieldKeys(t *testing.T) {
 	t.Run("RelativeOutputPath", func(t *testing.T) {
 		emptyDir := t.TempDir()
 		subDir := t.TempDir()
+		t.Setenv("ZQK_PROJECT_ROOT", "")
+		t.Setenv("ZQK_TEST_ROOT", "")
 		t.Chdir(subDir)
 
 		cmd := zqkdev.NewGenerateFieldKeysCmd()
@@ -651,7 +654,7 @@ func TestCycle244_GenerateSpecIndex(t *testing.T) {
 	t.Run("WithRealSpecsAndCustomOutput", func(t *testing.T) {
 		root := zqkdev.ProjectRootOrResolve("")
 		specsDir := filepath.Join(root, ".zqk", "specs", "objects")
-		if _, err := os.Stat(specsDir); os.IsNotExist(err) {
+		if _, err := fileutil.Stat(specsDir); os.IsNotExist(err) {
 			t.Skip("real specs dir not present")
 		}
 
@@ -679,6 +682,8 @@ func TestCycle244_GenerateLifecycleIDList_AllCases(t *testing.T) {
 
 	t.Run("StorageFactoryError", func(t *testing.T) {
 		tmpDir := t.TempDir()
+		t.Setenv("ZQK_PROJECT_ROOT", "")
+		t.Setenv("ZQK_TEST_ROOT", "")
 		// No .zqk or storage layout inside tmpDir
 		t.Chdir(tmpDir)
 
@@ -693,9 +698,9 @@ func TestCycle244_GenerateLifecycleIDList_AllCases(t *testing.T) {
 		tmpDir := t.TempDir()
 		t.Setenv("ZQK_TEST_ROOT", tmpDir)
 		t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, ".zqk", "process"), 0o755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, ".zqk", "wal"), 0o755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, ".zqk", "specs", "_internal", "migrations"), 0o755))
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(tmpDir, ".zqk", "process"), 0o755))
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(tmpDir, ".zqk", "wal"), 0o755))
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(tmpDir, ".zqk", "specs", "_internal", "migrations"), 0o755))
 
 		t.Chdir(tmpDir)
 
@@ -711,11 +716,11 @@ func TestCycle244_GenerateLifecycleIDList_AllCases(t *testing.T) {
 		t.Setenv("ZQK_TEST_ROOT", tmpDir)
 		t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
 		lifecycleDir := filepath.Join(tmpDir, ".zqk", "process", "lifecycles")
-		require.NoError(t, os.MkdirAll(lifecycleDir, 0o755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, ".zqk", "wal"), 0o755))
+		require.NoError(t, fileutil.MkdirAll(lifecycleDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(tmpDir, ".zqk", "wal"), 0o755))
 
 		oldIDFile := filepath.Join(lifecycleDir, "LIFECYCLE-task-v1.yaml")
-		require.NoError(t, os.WriteFile(oldIDFile, []byte("id: LIFECYCLE-task-v1\nkind: lifecycle\ntitle: Task Lifecycle\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(oldIDFile, []byte("id: LIFECYCLE-task-v1\nkind: lifecycle\ntitle: Task Lifecycle\n"), 0o600))
 
 		t.Chdir(tmpDir)
 
@@ -725,7 +730,7 @@ func TestCycle244_GenerateLifecycleIDList_AllCases(t *testing.T) {
 		err := cmd.ExecuteContext(ctx)
 		assert.NoError(t, err)
 
-		data, err := os.ReadFile(outFile)
+		data, err := fileutil.ReadFile(outFile)
 		assert.NoError(t, err)
 		assert.Contains(t, string(data), "LIFECYCLE-task-v1")
 	})
@@ -735,11 +740,11 @@ func TestCycle244_GenerateLifecycleIDList_AllCases(t *testing.T) {
 		t.Setenv("ZQK_TEST_ROOT", tmpDir)
 		t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
 		lifecycleDir := filepath.Join(tmpDir, ".zqk", "process", "lifecycles")
-		require.NoError(t, os.MkdirAll(lifecycleDir, 0o755))
-		require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, ".zqk", "wal"), 0o755))
+		require.NoError(t, fileutil.MkdirAll(lifecycleDir, 0o755))
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(tmpDir, ".zqk", "wal"), 0o755))
 
 		oldIDFile := filepath.Join(lifecycleDir, "LIFECYCLE-task-v1.yaml")
-		require.NoError(t, os.WriteFile(oldIDFile, []byte("id: LIFECYCLE-task-v1\nkind: lifecycle\ntitle: Task Lifecycle\n"), 0o600))
+		require.NoError(t, fileutil.WriteFile(oldIDFile, []byte("id: LIFECYCLE-task-v1\nkind: lifecycle\ntitle: Task Lifecycle\n"), 0o600))
 
 		t.Chdir(tmpDir)
 

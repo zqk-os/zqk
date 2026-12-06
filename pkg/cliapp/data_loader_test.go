@@ -124,6 +124,7 @@ func TestDataLoader_DraftAndStdin(t *testing.T) {
 	}
 
 	// Write draft pointer in tmpDir
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	hint := &LastDraftHint{Scope: LastDraftScopeObject, Kind: "goal"}
 	pointerErr := WriteLastDraftPointer(tmpDir, hint.Scope, hint.Kind, draftFile)

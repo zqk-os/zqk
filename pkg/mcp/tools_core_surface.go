@@ -64,7 +64,7 @@ func registerWhatsNextTool(server *Server) {
 func registerGrepTool(server *Server) {
 	NewToolBuilder(
 		GetToolName(coreToolGrep),
-		"In-process trigram and polyglot AST code search with token budgeting (Go, TypeScript/JS, Python, Rust). Prefer this over raw shell grep/find for fast, token-budgeted symbol and text search.",
+		"In-process trigram and polyglot AST code search with token budgeting (Go, TypeScript/JS, Python, Rust, Java, C#, C/C++, PHP, Kotlin, Shell, Ruby). Prefer this over raw shell grep/find for fast, token-budgeted symbol and text search.",
 	).
 		AddStringProperty("query", "Search pattern or symbol substring (optional when ast=true with kind/recv)").
 		AddStringProperty(objects.FieldKeyPath, "Optional relative path within project root to scope search (default '.')").
@@ -74,6 +74,8 @@ func registerGrepTool(server *Server) {
 		AddBooleanPropertyWithDefault("ignore_case", "Case-insensitive search", false).
 		AddBooleanPropertyWithDefault("regex", "Treat query as a regular expression", false).
 		AddArrayProperty("ext", "Optional file extensions filter (e.g., ['.go', '.ts'])", "string").
+		AddArrayProperty("include", "Optional glob patterns to include (e.g., ['*_test.go', 'pkg/**/*.go'])", "string").
+		AddArrayProperty("exclude", "Optional glob patterns to exclude (e.g., ['*_test.go', 'vendor/**'])", "string").
 		AddNumberPropertyWithDefault("max_count", "Maximum number of matches to return", coreToolGrepMaxMatches).
 		AddNumberPropertyWithDefault("max_tokens", "Token budget cap for output (default 2000)", coreToolGrepMaxTokens).
 		AddFormatProperty([]string{"json", "compact"}, "json").
@@ -237,6 +239,8 @@ func HandleGrep(ctx context.Context, server *Server, args map[string]any) (any, 
 		ASTKind:         astKind,
 		ASTReceiver:     astRecv,
 		FileExtensions:  coreToolStringSliceArg(args, "ext"),
+		IncludePatterns: coreToolStringSliceArg(args, "include"),
+		ExcludePatterns: coreToolStringSliceArg(args, "exclude"),
 		MaxMatches:      maxMatches,
 		MaxTokens:       maxTokens,
 		UseIndex:        mode == search.ModeText,

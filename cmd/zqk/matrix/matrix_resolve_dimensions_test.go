@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
+	"gopkg.in/yaml.v3"
 )
 
 func clearProjectRootEnv(t *testing.T) {
@@ -47,6 +48,14 @@ func TestCoverageElevation_DimensionsJSON(t *testing.T) {
 	err = json.Unmarshal([]byte(outFormat), &dimsFormat)
 	require.NoError(t, err)
 	assert.NotEmpty(t, dimsFormat)
+
+	// 3. -f yaml flag
+	outYAML, err := executeMatrixCmd(t, []string{"dimensions", "-f", "yaml"})
+	require.NoError(t, err)
+	var dimsYAML []matrix.DimensionSpec
+	err = yaml.Unmarshal([]byte(outYAML), &dimsYAML)
+	require.NoError(t, err)
+	assert.Equal(t, len(dims), len(dimsYAML))
 }
 
 func TestCoverageElevation_MatrixCmdContextAndInit(t *testing.T) {

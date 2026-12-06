@@ -227,7 +227,19 @@ The ZQK MCP subsystem includes native auto-configuration and adapter harnesses f
 - Leverages structured JSON-RPC 2.0 streaming with telemetry subscription support.
 
 ### One-Click Installation (`zqk mcp install`)
-Running `zqk mcp install` inside any project root automatically inspects installed IDE environments, generates the requisite configuration JSON payloads, registers role symlinks, and sets up project hooks.
+Running `zqk mcp install` inside any project root automatically inspects installed IDE environments, generates the requisite project-local `.mcp.json` configuration payloads, registers role symlinks, and sets up project hooks.
+
+### Diagnostics & Stale Process Hygiene (`zqk mcp doctor` & `zqk mcp prune`)
+Operators and CI pipelines can verify project-local MCP configuration health and reclaim stale daemon processes with structured output parity (`table`, `json`, or `yaml`):
+
+```bash
+# Audit project-local .mcp.json configuration, socket health, and daemon binary freshness
+zqk mcp doctor -f yaml
+zqk mcp doctor -f json
+
+# Prune orphaned or stale MCP processes cleanly
+zqk mcp prune -f yaml
+```
 
 ---
 

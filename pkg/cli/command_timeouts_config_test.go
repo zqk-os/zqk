@@ -170,3 +170,84 @@ func TestCommandTimeouts_ambientDaemonMatchesEstablishedDaemonPattern(t *testing
 		t.Errorf("ambient daemon must have child_max_timeout_exempt=true")
 	}
 }
+
+func TestCommandTimeouts_grepRulesAllowLargeRepoStatsAndReindex(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	for _, pat := range []string{"zgrep", "grep"} {
+		rule := findMatchingRule("zqk "+pat+" --stats", &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q", pat)
+		}
+		to := parseRuleDuration(t, "timeout", pat, rule.Timeout)
+		if to < 2*time.Minute {
+			t.Errorf("%q has timeout %v, want >= 2m for large-repo --stats/--reindex", pat, to)
+		}
+		idle := parseRuleDuration(t, "idle_shutdown_duration", pat, rule.IdleShutdownDuration)
+		if idle < 2*time.Minute {
+			t.Errorf("%q has idle_shutdown_duration %v, want >= 2m", pat, idle)
+		}
+	}
+}
+
+func TestCommandTimeouts_daemonTopAllowsMultiSamplePolling(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	rule := findMatchingRule("zqk daemon top --count 10 --interval 2s", &cfg)
+	if rule == nil {
+		t.Fatal("no timeout rule found for 'daemon top'")
+	}
+	to := parseRuleDuration(t, "timeout", "daemon top", rule.Timeout)
+	if to < 5*time.Minute {
+		t.Errorf("daemon top has timeout %v, want >= 5m for multi-sample polling", to)
+	}
+	idle := parseRuleDuration(t, "idle_shutdown_duration", "daemon top", rule.IdleShutdownDuration)
+	if idle < 2*time.Minute {
+		t.Errorf("daemon top has idle_shutdown_duration %v, want >= 2m", idle)
+	}
+}
+
+func TestCommandTimeouts_evalScrutinyAndReleasePreflight(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	for _, cmd := range []string{
+		"zqk eval llm-scrutiny -f yaml",
+		"zqk ci release-preflight --version v0.11.11 --check-all",
+	} {
+		rule := findMatchingRule(cmd, &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q", cmd)
+		}
+		to := parseRuleDuration(t, "timeout", cmd, rule.Timeout)
+		if to < 3*time.Minute {
+			t.Errorf("%q has timeout %v, want >= 3m", cmd, to)
+		}
+		idle := parseRuleDuration(t, "idle_shutdown_duration", cmd, rule.IdleShutdownDuration)
+		if idle < 2*time.Minute {
+			t.Errorf("%q has idle_shutdown_duration %v, want >= 2m", cmd, idle)
+		}
+	}
+}
+
+func TestCommandTimeouts_systemAlignAllowsGraphScan(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	for _, cmd := range []string{
+		"zqk system align --format json -o .zqk/state/ambient/align-latest.json",
+		"zqk system doctor --fix",
+		"zqk mcp doctor -f yaml",
+	} {
+		rule := findMatchingRule(cmd, &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q", cmd)
+		}
+		to := parseRuleDuration(t, "timeout", cmd, rule.Timeout)
+		if to < 2*time.Minute {
+			t.Errorf("%q has timeout %v, want >= 2m", cmd, to)
+		}
+		idle := parseRuleDuration(t, "idle_shutdown_duration", cmd, rule.IdleShutdownDuration)
+		if idle < 2*time.Minute {
+			t.Errorf("%q has idle_shutdown_duration %v, want >= 2m", cmd, idle)
+		}
+	}
+}

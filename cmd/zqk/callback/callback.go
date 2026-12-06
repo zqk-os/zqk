@@ -215,5 +215,5 @@ func maybeClearInflight(path string) {
 	if path == "" {
 		return
 	}
-	_ = os.Remove(path)
+	_ = fileutil.Remove(path)
 }

@@ -25,16 +25,19 @@ The `zqk grep` command group (and alias `zgrep`) provides an integrated suite of
 | `--ignore-case` | `-i` | `bool` | `false` | Case-insensitive matching across text patterns | `zqk grep -i 'wal_subscriber'` |
 | `--regex` | `-e` | `bool` | `false` | Treat search query as a Go regular expression | `zqk grep -e 'func.*Start\('` |
 | `--word-regexp` | `-w` | `bool` | `false` | Match whole words only, ignoring substring fragments | `zqk grep -w 'Run'` |
-| `--ast` | - | `bool` | `false` | Enable polyglot AST structural symbol query mode (Go, C, C++, Rust, Java, Python, TypeScript, Vue.js, React) | `zqk grep --ast --kind struct` |
+| `--ast` | - | `bool` | `false` | Enable polyglot AST structural symbol query mode (Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Ruby, Shell) | `zqk grep --ast --kind struct` |
 | `--kind` | - | `string` | `""` | AST declaration kind (`struct`, `func`, `interface`, `method`) | `zqk grep --ast --kind func` |
 | `--recv` | - | `string` | `""` | Filter AST methods by struct receiver name | `zqk grep --ast --recv Engine` |
 | `--max-tokens` | - | `int` | `4000` | Maximum estimated tokens allowed in compact/JSON payload before truncation | `zqk grep 'error' -f compact --max-tokens 2000` |
 | `--max-count` | `-m` | `int` | `0` (no limit) | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
 | `--context` | `-C` | `int` | `0` | Number of context lines before and after each matching line | `zqk grep -C 2 'Validate'` |
 | `--ext` | - | `[]string` | all code | Comma-separated file extension filter (e.g. `go,txt,md`) | `zqk grep --ext go 'type Client'` |
+| `--include` | - | `[]string` | none | Repeatable glob pattern(s) restricting search to matching file paths | `zqk grep --include '*.md' -l 'release'` |
+| `--exclude` | - | `[]string` | none | Repeatable glob pattern(s) excluding matching file paths from search | `zqk grep --exclude '*_test.go' 'Engine'` |
 | `--format` | `-f` | `string` | `lines` | Output format: `lines` (text), `compact`, `table`, `json`, or `yaml` | `zqk grep 'TODO' -f json` |
 | `--files-with-matches` | `-l` | `bool` | `false` | Print only unique file paths containing at least one match | `zqk grep -l 'Engine'` |
 | `--count` | `-c` | `bool` | `false` | Print per-file match counts without emitting matching lines | `zqk grep -c 'Engine'` |
+| `--stats` | - | `bool` | `false` | Print trigram index telemetry (indexed files, tokens, cache freshness) | `zqk grep --stats -f json` |
 | `--reindex` | - | `bool` | `false` | Force re-indexing of candidate files and update trigram cache | `zqk grep --reindex` |
 | `--bench` | - | `bool` | `false` | Instant in-process self-benchmark: raw search vs token-budgeted zgrep on this repo | `zqk grep --bench "func "` |
 | `--hidden` | - | `bool` | `false` | Include dotfiles and hidden directories in search | `zqk grep --hidden 'config'` |

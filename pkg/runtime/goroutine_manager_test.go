@@ -144,8 +144,11 @@ func TestGoroutineManager_StartStop(t *testing.T) {
 	}
 
 	// Verify events were emitted
-	if len(mockCoord.events) < 2 {
-		t.Errorf("Expected at least 2 events (start, stop), got %d", len(mockCoord.events))
+	mockCoord.mu.Lock()
+	eventCount := len(mockCoord.events)
+	mockCoord.mu.Unlock()
+	if eventCount < 2 {
+		t.Errorf("Expected at least 2 events (start, stop), got %d", eventCount)
 	}
 }
 
@@ -291,16 +294,21 @@ func TestGoroutineManager_ErrorHandling(t *testing.T) {
 		t.Fatalf("Failed to get goroutine: %v", err)
 	}
 
-	if tracked.Error == nil {
+	tracked.Mu().RLock()
+	trackedErr := tracked.Error
+	trackedStatus := tracked.Status
+	tracked.Mu().RUnlock()
+
+	if trackedErr == nil {
 		t.Fatal("Expected error to be tracked")
 	}
 
-	if tracked.Error.Error() != testErr.Error() {
-		t.Errorf("Expected error %v, got %v", testErr, tracked.Error)
+	if trackedErr.Error() != testErr.Error() {
+		t.Errorf("Expected error %v, got %v", testErr, trackedErr)
 	}
 
-	if tracked.Status != StatusError {
-		t.Errorf("Expected status %s, got %s", StatusError, tracked.Status)
+	if trackedStatus != StatusError {
+		t.Errorf("Expected status %s, got %s", StatusError, trackedStatus)
 	}
 
 	// Verify error count

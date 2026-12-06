@@ -1,8 +1,6 @@
 package gate
 
 import (
-	"strings"
-
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/gate"
@@ -37,17 +35,11 @@ func NewListCmd() *cobra.Command {
 				return err
 			}
 
-			formatNorm := ""
-			if formatFlag := cmd.Flags().Lookup("format"); formatFlag != nil {
-				formatNorm = strings.ToLower(strings.TrimSpace(formatFlag.Value.String()))
-			}
-			if gctx.jsonOutput {
-				formatNorm = "json"
-			}
-
-			switch formatNorm {
+			switch resolveGateFormat(cmd, gctx.jsonOutput) {
 			case "json":
 				return printGateJSON(cmd, list)
+			case "yaml", "yml":
+				return printGateYAML(cmd, list)
 			case "markdown", "md":
 				cmd.Print(gate.FormatApprovalsMarkdown(list))
 				return nil

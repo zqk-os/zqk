@@ -1,8 +1,6 @@
 package gate
 
 import (
-	"encoding/json"
-
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -72,13 +70,11 @@ func NewStageCmd() *cobra.Command {
 				return err
 			}
 
-			if jsonOutput {
-				out, err := json.MarshalIndent(req, "", "  ")
-				if err != nil {
-					return errfmt.Newf("failed to format json: %v", err)
-				}
-				cmd.Println(string(out))
-				return nil
+			switch resolveGateFormat(cmd, jsonOutput) {
+			case "json":
+				return printGateJSON(cmd, req)
+			case "yaml", "yml":
+				return printGateYAML(cmd, req)
 			}
 
 			cmd.Println("Approval request staged successfully.")

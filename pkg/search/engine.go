@@ -67,11 +67,26 @@ func isPathWithinRoot(cleanPath, cleanRoot string) bool {
 func (e *Engine) buildPruneScope(targetRoot string, opts SearchOptions) func(cleanPath string) bool {
 	cleanTarget := filepath.Clean(targetRoot)
 	cleanProject := filepath.Clean(e.projectRoot)
-	if cleanTarget == cleanProject && len(opts.FileExtensions) == 0 && len(opts.ExcludePatterns) == 0 {
+	if cleanTarget == cleanProject && len(opts.FileExtensions) == 0 && len(opts.ExcludePatterns) == 0 && len(opts.IncludePatterns) == 0 {
 		return nil // full workspace walk: prune any missing cached file
 	}
 	return func(cleanPath string) bool {
-		return isPathWithinRoot(cleanPath, cleanTarget) && MatchExtension(cleanPath, opts.FileExtensions)
+		if !isPathWithinRoot(cleanPath, cleanTarget) || !MatchExtension(cleanPath, opts.FileExtensions) {
+			return false
+		}
+		if len(opts.ExcludePatterns) > 0 || len(opts.IncludePatterns) > 0 {
+			relPath, err := filepath.Rel(cleanTarget, cleanPath)
+			if err != nil {
+				relPath = cleanPath
+			}
+			if len(opts.IncludePatterns) > 0 && !matchesIncludePattern(relPath, opts.IncludePatterns) {
+				return false
+			}
+			if len(opts.ExcludePatterns) > 0 && matchesExcludePattern(relPath, opts.ExcludePatterns) {
+				return false
+			}
+		}
+		return true
 	}
 }
 
@@ -180,6 +195,12 @@ func (e *Engine) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 
 	if opts.FilesWithMatches && opts.Count {
 		return nil, fmt.Errorf("-l/--files-with-matches and -c/--count cannot be combined; choose one")
+	}
+	if err := validateExcludePatterns(opts.ExcludePatterns); err != nil {
+		return nil, err
+	}
+	if err := validateIncludePatterns(opts.IncludePatterns); err != nil {
+		return nil, err
 	}
 
 	// Default fallbacks

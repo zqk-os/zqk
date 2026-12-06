@@ -54,6 +54,7 @@ func TestRegisterReportTools(t *testing.T) {
 
 func TestNewReportHandlers(t *testing.T) {
 	server := NewServer()
+	server.SetProjectRoot(t.TempDir())
 	RegisterReportTools(server)
 
 	tools := server.ListTools()

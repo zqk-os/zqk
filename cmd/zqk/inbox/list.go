@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"gopkg.in/yaml.v3"
 )
 
 // NewListCmd creates the 'inbox list' command that lists pending agent_instruction proposals.
@@ -69,8 +70,15 @@ func NewListCmd() *cobra.Command {
 		})
 
 		format := cli.GetFormat(cmd)
-		if format == cli.FormatJSON {
+		switch format {
+		case cli.FormatJSON:
 			data, err := json.MarshalIndent(items, "", "  ")
+			if err != nil {
+				return errfmt.Newf("failed to marshal results").Wrap(err)
+			}
+			return cli.WriteOutput(cmd, data)
+		case cli.FormatYAML:
+			data, err := yaml.Marshal(items)
 			if err != nil {
 				return errfmt.Newf("failed to marshal results").Wrap(err)
 			}

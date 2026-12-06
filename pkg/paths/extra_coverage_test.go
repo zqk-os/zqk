@@ -1,10 +1,10 @@
 package paths
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -90,13 +90,13 @@ func TestExtraCoverage_ProjectRootDiscovery(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	subDir := filepath.Join(tmpDir, "sub1", "sub2")
-	if err := os.MkdirAll(subDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(subDir, 0755); err != nil {
 		t.Fatalf("mkdir subDir failed: %v", err)
 	}
 
 	// Create .zqk directly in tmpDir so tmpDir is closest candidate
 	zqkDir := filepath.Join(tmpDir, ".zqk")
-	if err := os.MkdirAll(zqkDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(zqkDir, 0755); err != nil {
 		t.Fatalf("mkdir zqkDir failed: %v", err)
 	}
 
@@ -107,7 +107,7 @@ func TestExtraCoverage_ProjectRootDiscovery(t *testing.T) {
 
 	// Create workspace marker .zqk-workspace in tmpDir
 	markerPath := filepath.Join(tmpDir, ".zqk-workspace")
-	if err := os.WriteFile(markerPath, []byte("{}"), 0644); err != nil {
+	if err := fileutil.WriteFile(markerPath, []byte("{}"), 0644); err != nil {
 		t.Fatalf("write marker failed: %v", err)
 	}
 
@@ -119,20 +119,21 @@ func TestExtraCoverage_ProjectRootDiscovery(t *testing.T) {
 	// ReadPersistedCurrentRoot
 	_ = ReadPersistedCurrentRoot(subDir)
 
-	// ResolveProjectRoot with env overrides
-	prevPR := zqkenv.ProjectRoot().Get()
-	zqkenv.ProjectRoot().Set(tmpDir)
+	// ResolveProjectRoot with env overrides (isolate from host shell env)
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+
+	t.Setenv(zqkenv.ProjectRoot().Name(), tmpDir)
 	if pr := ResolveProjectRoot(subDir); pr != tmpDir {
 		t.Errorf("ResolveProjectRoot with ProjectRoot env got %s, want %s", pr, tmpDir)
 	}
-	zqkenv.ProjectRoot().Set(prevPR)
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 
-	prevTR := zqkenv.TestRoot().Get()
-	zqkenv.TestRoot().Set(tmpDir)
+	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
 	if tr := ResolveProjectRoot(subDir); tr != tmpDir {
 		t.Errorf("ResolveProjectRoot with TestRoot env got %s, want %s", tr, tmpDir)
 	}
-	zqkenv.TestRoot().Set(prevTR)
+	t.Setenv(zqkenv.TestRoot().Name(), "")
 
 	// PathResolver nil receiver coverage
 	var nilResolver *pathResolver

@@ -7,7 +7,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -41,7 +40,7 @@ func TestReliabilityHardening_PanicFree_StaticFloor(t *testing.T) {
 	for _, fileRel := range filesToAudit {
 		absPath, err := filepath.Abs(fileRel)
 		require.NoError(t, err, "failed to resolve path for %s", fileRel)
-		content, err := os.ReadFile(absPath)
+		content, err := fileutil.ReadFile(absPath)
 		require.NoError(t, err, "failed to read file %s", absPath)
 
 		fset := token.NewFileSet()
@@ -89,7 +88,7 @@ func TestReliabilityHardening_WALPoisonQuarantine_OperationalProof(t *testing.T)
 		[]byte(`{"seq":2,"payload":"` + strings.Repeat("A", 1000) + `"}` + "\n"),
 		[]byte(`{"seq":3,"payload":"valid_3"}` + "\n"),
 	}
-	f, err := fileutil.OpenFile(walPath, os.O_CREATE|os.O_RDWR, fileutil.StandardFilePerm)
+	f, err := fileutil.OpenFile(walPath, fileutil.O_CREATE|fileutil.O_RDWR, fileutil.StandardFilePerm)
 	require.NoError(t, err)
 	for _, l := range lines {
 		_, err := f.Write(l)
@@ -131,7 +130,7 @@ func TestReliabilityHardening_WALPoisonQuarantine_OperationalProof(t *testing.T)
 
 	// Verify quarantine directory was populated with corrupt records
 	quarantineDir := filepath.Join(tempDir, "quarantine")
-	entries, err := os.ReadDir(quarantineDir)
+	entries, err := fileutil.ReadDir(quarantineDir)
 	require.NoError(t, err)
 	require.NotEmpty(t, entries, "quarantine directory must contain poisoned WAL lines")
 
@@ -159,6 +158,8 @@ func TestReliabilityHardening_WALPoisonQuarantine_OperationalProof(t *testing.T)
 // CRIT-CEF-RELIABILITY-FEED-BACKLOG-001 (Negative Boundary)
 // Feed doctor detects stalled unacked awaits older than 10 minutes and flags feed as degraded.
 func TestReliabilityHardening_FeedBacklogDegraded_NegativeBoundary(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	tempDir := t.TempDir()
 
 	feedPath := datacell.AgentChatChannelEventsJSONLPath(tempDir)

@@ -24,6 +24,7 @@ func TestQueryCmd_Help(t *testing.T) {
 func TestQueryCmd_ExecuteFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 	queryFile := filepath.Join(tmpDir, "test.zparql")
 	err := fileutil.WriteFile(queryFile, []byte("MATCH (b:backlog_item) RETURN b.id;"), 0644)
@@ -41,6 +42,7 @@ func TestQueryCmd_ExecuteFile(t *testing.T) {
 func TestQueryCmd_ExecuteDirectString(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := query.NewQueryCmd()
@@ -55,6 +57,7 @@ func TestQueryCmd_ExecuteDirectString(t *testing.T) {
 func TestQueryCmd_ExecuteWildcard(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := query.NewQueryCmd()
@@ -69,6 +72,7 @@ func TestQueryCmd_ExecuteWildcard(t *testing.T) {
 func TestQueryCmd_InteractiveREPL_HelpAndExit(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := query.NewQueryCmd()
@@ -91,6 +95,7 @@ func TestQueryCmd_InteractiveREPL_HelpAndExit(t *testing.T) {
 func TestQueryCmd_InteractiveREPL_MetaCommands(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	input := ".kinds\n.tables\n.schema\n.schema goal\n.format json\n.visualize on\n.clear\n.quit\n"
@@ -117,6 +122,7 @@ func TestQueryCmd_InteractiveREPL_MetaCommands(t *testing.T) {
 func TestQueryCmd_InteractiveREPL_MultiLineQuery(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	input := "MATCH (b:backlog_item)\nRETURN b.id;\n.exit\n"
@@ -139,6 +145,7 @@ func TestQueryCmd_InteractiveREPL_MultiLineQuery(t *testing.T) {
 func TestQueryCmd_VisualizeFlag(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := query.NewQueryCmd()

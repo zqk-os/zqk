@@ -714,6 +714,7 @@ func TestCoverageElevation_ServerLifecycleBuilder(t *testing.T) {
 	t.Parallel()
 
 	server := createTestServerWithoutRegistry()
+	server.SetProjectRoot(t.TempDir())
 	cfg := &ServerConfig{}
 	cfg.MCPServer.Async.MaxConcurrent = 4
 	cfg.MCPServer.Async.Timeout = "10s"
@@ -1857,6 +1858,7 @@ func TestCoverageElevation_ServerInitRegistryAndAuthFlow(t *testing.T) {
 	t.Parallel()
 
 	server := createTestServerWithoutRegistry()
+	server.SetProjectRoot(t.TempDir())
 	cfg := &ServerConfig{}
 	cfg.MCPServer.Security.AgentRegistry = map[string]AgentConfig{
 		"myagent": {
@@ -1979,6 +1981,11 @@ func TestCoverageElevation_CLIBridgeBinaryResolution(t *testing.T) {
 // TestCoverageElevation_GraphConnectionMockAndDisabled tests pool creation when disabled and with mock graph.
 func TestCoverageElevation_GraphConnectionMockAndDisabled(t *testing.T) {
 	ctx := context.Background()
+	t.Setenv(brand.EnvVar("PROJECT_ROOT"), t.TempDir())
+	t.Setenv(brand.EnvVar(graphEnvSuffixEnabled), "")
+	t.Setenv(brand.DefaultEnvPrefix+"_"+graphEnvSuffixEnabled, "")
+	t.Setenv("GRAPH_ENABLED", "")
+	t.Setenv(brand.EnvVar("MOCK_GRAPH"), "")
 
 	// 1. Backend disabled
 	mgrDisabled := &GraphConnectionManager{}
@@ -2896,6 +2903,7 @@ func TestCoverageElevation_RoleEnforcementAndPromptsAndInteractive(t *testing.T)
 	_ = genObs.GenerateBigPicturePrompt()
 
 	// 5. ServeCoordinator
+	server.SetProjectRoot(t.TempDir())
 	lifecycle := NewServerLifecycleBuilder(server)
 	sc := NewServeCoordinator(server, nil, lifecycle)
 	sc.logReadResult(nil)
@@ -3500,6 +3508,7 @@ func TestCoverageElevation_InteractiveAdapterMessagingWorkflowFinal(t *testing.T
 	_, _ = HandleGetNextBacklogItem(ctx, wfServer, map[string]any{})
 
 	// 6. Trace logging & permission format examples
+	server.SetProjectRoot(t.TempDir())
 	b := NewServerLifecycleBuilder(server)
 	cfg := &ServerConfig{}
 	cfg.MCPServer.Trace.Enabled = true
@@ -3854,6 +3863,7 @@ func TestCoverageElevation_Cycle312_DeepStatementBooster(t *testing.T) {
 	_ = goodStore.UpdateClientID("seq_1", "new_client")
 
 	// 11. server_lifecycle_builder: InitializeTraceLogging & GetBaseContext
+	server.SetProjectRoot(tmpDir)
 	b := NewServerLifecycleBuilder(server)
 	b.InitializeTraceLogging()
 	b.Cleanup()

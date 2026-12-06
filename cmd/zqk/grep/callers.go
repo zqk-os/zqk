@@ -62,6 +62,16 @@ var languageExtensions = map[string][]string{
 	"javascript": {".js", ".mjs", ".cjs"},
 	"js":         {".js", ".mjs", ".cjs"},
 	"vue":        {".vue"},
+	"shell":      {".sh", ".bash", ".zsh"},
+	"sh":         {".sh", ".bash", ".zsh"},
+	"bash":       {".sh", ".bash", ".zsh"},
+	"zsh":        {".sh", ".bash", ".zsh"},
+	"ruby":       {".rb"},
+	"rb":         {".rb"},
+	"kotlin":     {".kt", ".kts"},
+	"kt":         {".kt", ".kts"},
+	"kts":        {".kt", ".kts"},
+	"swift":      {".swift"},
 }
 
 func splitRawLanguages(rawLangs []string) []string {
@@ -92,7 +102,7 @@ func extensionsForLanguages(rawLangs []string) ([]string, error) {
 	for _, lang := range langs {
 		mapped, ok := languageExtensions[lang]
 		if !ok {
-			return nil, fmt.Errorf("unsupported language %q for --lang (supported: go, c, cpp, rust, java, python, typescript, react, javascript, vue)", lang)
+			return nil, fmt.Errorf("unsupported language %q for --lang (supported: go, c, cpp, rust, java, kotlin, swift, python, typescript, react, javascript, vue, shell, ruby)", lang)
 		}
 		for _, ext := range mapped {
 			if _, exists := seen[ext]; !exists {

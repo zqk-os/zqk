@@ -138,6 +138,7 @@ func TestDeep4_ToolsWorkflow_Comprehensive(t *testing.T) {
 	}
 
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	RegisterWorkflowTools(s, secAdmin)
 
 	ctx := context.Background()

@@ -150,7 +150,7 @@ func newRunCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE:  runRun,
 	})
-	cmd.Flags().String("format", "table", "Output format: table | json")
+	cmd.Flags().StringP("format", "f", "table", "Output format: table | json | yaml")
 	return cmd
 }
 
@@ -176,12 +176,17 @@ func runRun(cmd *cobra.Command, args []string) error {
 		_ = storage.CreateHealthCheckChangeJournalEntry(cmd.Context(), projectRoot, nil, id, result.Status, result.Summary, result.Details)
 	}
 	format, _ := cmd.Flags().GetString("format")
-	if format == "json" {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
 		// Subcommand uses local --format (not global --format); use explicit JSON handler + WriteOutput routing.
 		if err := cli.FormatOutputAs(cmd, cli.FormatJSON, result); err != nil {
 			return err
 		}
-	} else {
+	case "yaml":
+		if err := cli.FormatOutputAs(cmd, cli.FormatYAML, result); err != nil {
+			return err
+		}
+	default:
 		if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("status=%s summary=%s\n", result.Status, result.Summary))); err != nil {
 			return err
 		}

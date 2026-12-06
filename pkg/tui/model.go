@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/cmd/zqk/state"
@@ -364,6 +364,11 @@ type UIModel struct {
 	// Discovered kinds and counts
 	ObjectCounts map[string]int
 	LastUpdated  time.Time
+
+	// Lifecycle and synchronization for delayed scheduled-job timers
+	timerMu       sync.Mutex
+	pendingTimers []*time.Timer
+	closed        bool
 }
 
 // NewUIModel constructs an initialized UIModel.
@@ -667,7 +672,7 @@ func (m *UIModel) RefreshDynamicMessage() {
 	}
 	// Check agent chat channel for recent kernel events
 	chatFile := filepath.Join(m.ProjectRoot, paths.ProjectDataDir, paths.LogsDir, "ide-hooks", "agent_chat_channel.jsonl")
-	if data, err := os.ReadFile(chatFile); err == nil {
+	if data, err := fileutil.ReadFile(chatFile); err == nil {
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 		for i := len(lines) - 1; i >= 0; i-- {
 			line := strings.TrimSpace(lines[i])
@@ -1509,7 +1514,7 @@ func (m *UIModel) RefreshHealth() {
 		// Dequeued by scheduler — inspect scheduler diagnostics log for outcome
 		statusFound := false
 		diagPath := filepath.Join(m.ProjectRoot, paths.ProjectDataDir, paths.SchedulerDir, "diagnostics.jsonl")
-		if data, dErr := os.ReadFile(diagPath); dErr == nil && len(data) > 0 {
+		if data, dErr := fileutil.ReadFile(diagPath); dErr == nil && len(data) > 0 {
 			scanData := data
 			if len(scanData) > 262144 {
 				scanData = scanData[len(scanData)-262144:]
@@ -1793,31 +1798,99 @@ func (m *UIModel) TriggerActionCenter(key string) bool {
 	return true
 }
 
+func (m *UIModel) withTimerLock(fn func()) {
+	if m == nil {
+		return
+	}
+	m.timerMu.Lock()
+	defer m.timerMu.Unlock()
+	fn()
+}
+
+// Close cancels any pending delayed trigger timers and marks the model closed
+// so background timer callbacks cannot touch model state after shutdown.
+func (m *UIModel) Close() {
+	m.withTimerLock(func() {
+		m.closed = true
+		for _, t := range m.pendingTimers {
+			if t != nil {
+				t.Stop()
+			}
+		}
+		m.pendingTimers = nil
+	})
+}
+
+// GetDynamicMessage returns the current dynamic ambient banner safely.
+func (m *UIModel) GetDynamicMessage() string {
+	var msg string
+	m.withTimerLock(func() {
+		msg = m.DynamicMessage
+	})
+	return msg
+}
+
+// SetDynamicMessage updates the dynamic ambient banner safely.
+func (m *UIModel) SetDynamicMessage(msg string) {
+	m.withTimerLock(func() {
+		m.DynamicMessage = msg
+	})
+}
+
 // TriggerScheduledJob enqueues a scheduled job into the JobTriggerQueue immediately or with a delay.
 func (m *UIModel) TriggerScheduledJob(jobID string, delaySeconds int) bool {
-	if m.ProjectRoot == "" || jobID == "" {
+	projectRoot := m.ProjectRoot
+	if projectRoot == "" || jobID == "" {
 		return false
 	}
-	tq := schedulerpkg.NewJobTriggerQueue(m.ProjectRoot)
+	tq := schedulerpkg.NewJobTriggerQueue(projectRoot)
 	if delaySeconds <= 0 {
 		err := tq.EnqueueTriggerRequest(jobID)
 		if err != nil {
-			m.DynamicMessage = fmt.Sprintf("✗ Trigger queue error for %s: %v", jobID, err)
+			m.SetDynamicMessage(fmt.Sprintf("✗ Trigger queue error for %s: %v", jobID, err))
 			return true
 		}
-		m.DynamicMessage = fmt.Sprintf("⚡ Enqueued [%s] to scheduler trigger queue (immediate)", jobID)
+		m.SetDynamicMessage(fmt.Sprintf("⚡ Enqueued [%s] to scheduler trigger queue (immediate)", jobID))
 		return true
 	}
 
+	m.timerMu.Lock()
+	if m.closed {
+		m.timerMu.Unlock()
+		return false
+	}
 	m.DynamicMessage = fmt.Sprintf("⏳ Scheduled [%s] to trigger in %d seconds...", jobID, delaySeconds)
-	time.AfterFunc(time.Duration(delaySeconds)*time.Second, func() {
-		tqInner := schedulerpkg.NewJobTriggerQueue(m.ProjectRoot)
-		if err := tqInner.EnqueueTriggerRequest(jobID); err != nil {
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Duration(delaySeconds)*time.Second, func() {
+		m.timerMu.Lock()
+		if m.closed {
+			m.timerMu.Unlock()
+			return
+		}
+		for i, pending := range m.pendingTimers {
+			if pending == timer {
+				m.pendingTimers = append(m.pendingTimers[:i], m.pendingTimers[i+1:]...)
+				break
+			}
+		}
+		m.timerMu.Unlock()
+
+		tqInner := schedulerpkg.NewJobTriggerQueue(projectRoot)
+		err := tqInner.EnqueueTriggerRequest(jobID)
+
+		m.timerMu.Lock()
+		defer m.timerMu.Unlock()
+		if m.closed {
+			return
+		}
+		if err != nil {
 			m.DynamicMessage = fmt.Sprintf("✗ Delayed trigger failed for %s: %v", jobID, err)
 		} else {
 			m.DynamicMessage = fmt.Sprintf("✓ Delayed trigger enqueued [%s] to scheduler queue", jobID)
 		}
 	})
+	m.pendingTimers = append(m.pendingTimers, timer)
+	m.timerMu.Unlock()
 	return true
 }
 

@@ -160,6 +160,7 @@ type AsyncValidator struct {
 	cancel         context.CancelFunc
 	wg             sync.WaitGroup // Wait group for worker goroutines only
 	validationWg   sync.WaitGroup // Separate wait group for validation goroutines (not waited in Stop())
+	progressMu     sync.RWMutex   // Serializes sendProgress (RLock) against close(progressChan) (Lock)
 	progressChan   chan ValidationProgress
 	progressClosed bool
 	validationFunc ValidationFunc // Optional: if set, uses real validation logic
@@ -216,23 +217,16 @@ type ValidationProgress struct {
 	Errors        []string
 }
 
-func (av *AsyncValidator) sendProgress(progress ValidationProgress) (sent bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			sent = false
-		}
-	}()
+func (av *AsyncValidator) sendProgress(progress ValidationProgress) bool {
+	av.progressMu.RLock()
+	defer av.progressMu.RUnlock()
 
-	av.mu.Lock()
-	if av.progressClosed {
-		av.mu.Unlock()
+	if av.progressClosed || av.progressChan == nil {
 		return false
 	}
-	ch := av.progressChan
-	av.mu.Unlock()
 
 	select {
-	case ch <- progress:
+	case av.progressChan <- progress:
 		return true
 	case <-av.ctx.Done():
 		return false

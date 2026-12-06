@@ -42,13 +42,14 @@ func setupTestProject(t *testing.T) (string, func()) {
 	t.Helper()
 	testRoot := t.TempDir()
 	testkit.RegisterStorageTestCleanup(t, testRoot, nil)
-	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	repoRoot := zqkenv.ProjectRoot().Get()
 	if repoRoot == "" {
 		if root, err := findModuleRootForTestPkg(); err == nil {
 			repoRoot = root
 		}
 	}
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	if err := testenvroot.BootstrapRoot(testRoot, repoRoot); err != nil {
 		t.Fatalf("BootstrapRoot: %v", err)
 	}

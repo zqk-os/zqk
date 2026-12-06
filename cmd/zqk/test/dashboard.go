@@ -323,7 +323,7 @@ func (s *DashboardState) LoadFromLiteFile(projectRoot string) (bool, error) {
 	eng := s.EnsureEngine(projectRoot)
 	env, err := eng.LoadFromLiteFile()
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return false, nil
 		}
 		return false, err

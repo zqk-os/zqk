@@ -285,6 +285,6 @@ The test suite spans comprehensive behavioral scenarios in `config_test.go` and 
 | :--- | :--- | :--- |
 | **Inspect Cleanup Config** | `cat .zqk/cleanup/config.yaml` | View active declarative cleanup steps |
 | **Run On-Demand Cleanup** | `zqk scheduler submit --job-type cleanup` | Trigger immediate cleanup evaluation via scheduler |
-| **Run Maintenance Sweep** | `zqk system doctor --auto-remedy` | Execute system hygiene sweeps across locks and temp files |
+| **Run Maintenance Sweep** | `zqk system doctor --fix` | Execute safe auto-remediation across stale locks, orphaned temp files, and daemons |
 | **Verify Unit Coverage** | `ZQK_ALLOW_FOREGROUND_GO_TEST=1 go test -v -timeout 30s -cover ./pkg/cleanup` | Execute hermetic package test suite |
 | **Verify Subsystem Hygiene** | `./bin/zqk-vet -suite hygiene,tree` | Execute static tree and code hygiene linters |

@@ -53,8 +53,8 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 		recent[i], recent[j] = recent[j], recent[i]
 	}
 
-	if format == "json" && !follow {
-		return cli.FormatOutputAs(cmd, cli.FormatJSON, map[string]any{
+	if outFmt, ok := parseStateStructuredFormat(format); ok && !follow {
+		return cli.FormatOutputAs(cmd, outFmt, map[string]any{
 			"count":     len(recent),
 			"mutations": recent,
 		})

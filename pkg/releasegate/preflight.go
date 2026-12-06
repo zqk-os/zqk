@@ -29,7 +29,7 @@ const (
 	// PreflightStatusFail indicates a pre-flight check failed and blocks release.
 	PreflightStatusFail = "fail"
 
-	gitStatusTimeout         = 5 * time.Second
+	gitStatusTimeout         = 30 * time.Second
 	untrackedPorcelainPrefix = "?? "
 
 	defaultSiblingWebsiteDirName = "zqkos-website"
@@ -58,6 +58,8 @@ var (
 	allowedUntrackedRuntimeFiles = []string{
 		".mcp.json",
 		".aider.conf.yml",
+		".cursorrules",
+		"CLAUDE.md",
 	}
 )
 

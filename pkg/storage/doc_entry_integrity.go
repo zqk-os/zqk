@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -84,9 +83,9 @@ func ValidateDocEntryIntegrity(projectRoot string, docObj map[string]any) []DocI
 		resolvedPath = filepath.Join(projectRoot, normRel)
 	}
 
-	info, err := os.Stat(resolvedPath)
+	info, err := fileutil.Stat(resolvedPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			violations = append(violations, DocIntegrityViolation{
 				ObjectID: id,
 				Path:     rawPath,

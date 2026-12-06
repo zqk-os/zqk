@@ -84,8 +84,8 @@ func RunStateTSDB(cmd *cobra.Command, projectRoot string, sinceStr string, jobID
 		telem.RecentPoints = filteredPts
 	}
 
-	if format == "json" {
-		return cli.FormatOutputAs(cmd, cli.FormatJSON, telem)
+	if outFmt, ok := parseStateStructuredFormat(format); ok {
+		return cli.FormatOutputAs(cmd, outFmt, telem)
 	}
 
 	out := FormatTSDBTelemetryText(telem, sinceStr)

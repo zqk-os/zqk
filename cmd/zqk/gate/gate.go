@@ -2,6 +2,7 @@ package gate
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -9,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"gopkg.in/yaml.v3"
 )
 
 // NewGateCmd creates the 'zqk gate' command group for cryptographic human-in-the-loop mutation approval gates.
@@ -91,11 +93,30 @@ func parseReviewerFlags(cmd *cobra.Command, flagsBag *clipkg.FlagBag) (string, b
 	return reviewer, jsonOutput, nil
 }
 
+func resolveGateFormat(cmd *cobra.Command, jsonFlag bool) string {
+	if jsonFlag {
+		return "json"
+	}
+	if formatFlag := cmd.Flags().Lookup("format"); formatFlag != nil {
+		return strings.ToLower(strings.TrimSpace(formatFlag.Value.String()))
+	}
+	return ""
+}
+
 func printGateJSON(cmd *cobra.Command, v any) error {
 	out, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return errfmt.Newf("failed to format json: %v", err)
 	}
 	cmd.Println(string(out))
+	return nil
+}
+
+func printGateYAML(cmd *cobra.Command, v any) error {
+	out, err := yaml.Marshal(v)
+	if err != nil {
+		return errfmt.Newf("failed to format yaml: %v", err)
+	}
+	cmd.Print(string(out))
 	return nil
 }

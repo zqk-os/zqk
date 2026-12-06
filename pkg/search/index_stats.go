@@ -51,6 +51,8 @@ var polyglotLanguageAliases = map[string]string{
 	"jsx":   "react",
 	"tsx":   "react",
 	"vuejs": "vue",
+	"kt":    "kotlin",
+	"kts":   "kotlin",
 }
 
 // PolyglotIndexStatsOptions configures polyglot symbol-index coverage telemetry.

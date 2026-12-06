@@ -45,6 +45,7 @@ func TestTouchSessionLastActivity_noSessionID(t *testing.T) {
 func TestTouchSessionLastActivity_throttlesPersist(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	s.SetCurrentSessionID("MCP-999")
 
 	TouchSessionLastActivity(s)
@@ -78,6 +79,7 @@ func TestTouchSessionLastActivity_throttlesPersist(t *testing.T) {
 func TestCurrentSessionLeaseExpired(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	if s.CurrentSessionLeaseExpired(DefaultSessionLeaseTTL) {
 		t.Fatal("no session should not report expired lease")
 	}

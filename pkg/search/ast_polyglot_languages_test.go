@@ -322,3 +322,140 @@ end
 	assert.Equal(t, "class", kinds["FormulaUpdater"])
 	assert.NotContains(t, kinds, "IgnoredClass")
 }
+
+func TestPolyglotAST_KotlinAndSwift(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	kotlinSrc := `package dev.zqk.mobile
+
+/*
+class IgnoredKotlinClass {
+    fun ignoredKotlinFun() {}
+}
+*/
+
+typealias KernelID = String
+
+enum class SyncState {
+    IDLE,
+    RUNNING
+}
+
+interface SyncDriver {
+    suspend fun pushDelta(id: KernelID)
+}
+
+data class SyncPayload(val id: KernelID)
+
+object SyncRegistry {
+    fun register(driver: SyncDriver) {
+        println(driver)
+    }
+}
+
+fun SyncPayload.normalizedID(): String = id.trim()
+
+fun bootstrapSync() {
+    println("ready")
+}
+`
+
+	swiftSrc := `import Foundation
+
+/*
+struct IgnoredSwiftStruct {
+    func ignoredSwiftFunc() {}
+}
+*/
+
+public typealias ObjectKey = String
+
+public protocol CacheBackend {
+    func fetch(key: ObjectKey) -> Data?
+}
+
+public actor SyncCoordinator {
+    public func coordinate(key: ObjectKey) async {
+        print(key)
+    }
+}
+
+public struct KernelNode {
+    public func validate() -> Bool {
+        return true
+    }
+}
+
+extension KernelNode {
+    public func summary() -> String {
+        return "ok"
+    }
+}
+
+public func bootRuntime() {
+    print("boot")
+}
+`
+
+	require.NoError(t, fileutil.WriteFile(filepath.Join(root, "Sync.kt"), []byte(kotlinSrc), paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(root, "Runtime.swift"), []byte(swiftSrc), paths.FilePerm644))
+
+	engine := NewEngine(root)
+	ctx := context.Background()
+
+	resAll, err := engine.Search(ctx, SearchOptions{
+		Mode: ModeAST,
+	})
+	require.NoError(t, err)
+
+	byName := make(map[string]Match, len(resAll.Matches))
+	for _, m := range resAll.Matches {
+		byName[m.SymbolName] = m
+	}
+
+	// Kotlin assertions
+	assert.Equal(t, "type", byName["KernelID"].SymbolKind)
+	assert.Equal(t, "enum", byName["SyncState"].SymbolKind)
+	assert.Equal(t, "interface", byName["SyncDriver"].SymbolKind)
+	assert.Equal(t, "method", byName["pushDelta"].SymbolKind)
+	assert.Equal(t, "SyncDriver", byName["pushDelta"].Receiver)
+	assert.Equal(t, "class", byName["SyncPayload"].SymbolKind)
+	assert.Equal(t, "class", byName["SyncRegistry"].SymbolKind)
+	assert.Equal(t, "method", byName["register"].SymbolKind)
+	assert.Equal(t, "SyncRegistry", byName["register"].Receiver)
+	assert.Equal(t, "method", byName["normalizedID"].SymbolKind)
+	assert.Equal(t, "SyncPayload", byName["normalizedID"].Receiver)
+	assert.Equal(t, "func", byName["bootstrapSync"].SymbolKind)
+	assert.Equal(t, "", byName["bootstrapSync"].Receiver)
+	assert.NotContains(t, byName, "IgnoredKotlinClass")
+	assert.NotContains(t, byName, "ignoredKotlinFun")
+
+	// Swift assertions
+	assert.Equal(t, "type", byName["ObjectKey"].SymbolKind)
+	assert.Equal(t, "interface", byName["CacheBackend"].SymbolKind)
+	assert.Equal(t, "method", byName["fetch"].SymbolKind)
+	assert.Equal(t, "CacheBackend", byName["fetch"].Receiver)
+	assert.Equal(t, "class", byName["SyncCoordinator"].SymbolKind)
+	assert.Equal(t, "method", byName["coordinate"].SymbolKind)
+	assert.Equal(t, "SyncCoordinator", byName["coordinate"].Receiver)
+	assert.Equal(t, "struct", byName["KernelNode"].SymbolKind)
+	assert.Equal(t, "method", byName["validate"].SymbolKind)
+	assert.Equal(t, "KernelNode", byName["validate"].Receiver)
+	assert.Equal(t, "method", byName["summary"].SymbolKind)
+	assert.Equal(t, "KernelNode", byName["summary"].Receiver)
+	assert.Equal(t, "func", byName["bootRuntime"].SymbolKind)
+	assert.Equal(t, "", byName["bootRuntime"].Receiver)
+	assert.NotContains(t, byName, "IgnoredSwiftStruct")
+	assert.NotContains(t, byName, "ignoredSwiftFunc")
+
+	// Receiver query across struct + extension in Swift
+	resKernelNode, err := engine.Search(ctx, SearchOptions{
+		Mode:        ModeAST,
+		ASTKind:     "method",
+		ASTReceiver: "KernelNode",
+	})
+	require.NoError(t, err)
+	assert.Len(t, resKernelNode.Matches, 2)
+}

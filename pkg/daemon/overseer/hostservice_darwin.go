@@ -40,8 +40,8 @@ func CleanLegacyLaunchAgentsForRoot(projectRoot string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(dir); err != nil {
-		if os.IsNotExist(err) {
+	if _, err := fileutil.Stat(dir); err != nil {
+		if fileutil.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, errfmt.Newf("stat LaunchAgents dir %s", dir).Wrap(err)
@@ -60,7 +60,7 @@ func CleanLegacyLaunchAgentsForRoot(projectRoot string) ([]string, error) {
 	uid := currentUID()
 
 	cleanInDir := func(d string) {
-		entries, err := os.ReadDir(d)
+		entries, err := fileutil.ReadDir(d)
 		if err != nil {
 			return
 		}
