@@ -26,7 +26,9 @@ The `zqk test` suite encompasses core verification commands, AST audits, interac
 | `zqk test check-contamination` | Schema Plane Guard | Executes a test command while snapshotting the schema plane (`.zqk/process`) before and after, asserting zero file modification or contamination during testing. |
 | `zqk test identify-parallel` | Concurrency Audit | Analyzes Go AST test functions for parallel execution safety (`t.Parallel()`), detecting shared mutable state, environment manipulation (`Setenv`), or unsafe patterns. |
 | `zqk test stream [pkg]` | Real-Time Runner | Runs Go test suites with live JSON/text streaming, sub-process timeout enforcement, and aggregate status reporting. |
-| `zqk test flaky` | Flakiness Diagnostic | Inspects test run histories, quarantine statuses, and variance metrics to isolate non-deterministic test failures before release gating. |
+
+> [!NOTE]
+> Persistent test-failure history, quarantine management, and flakiness diagnostics are exposed under `zqk scheduler test-failures` (see [CLI_SCHEDULER_SUBSYSTEM_GUIDE.md](CLI_SCHEDULER_SUBSYSTEM_GUIDE.md)).
 
 ## Command Flags & Common Options
 

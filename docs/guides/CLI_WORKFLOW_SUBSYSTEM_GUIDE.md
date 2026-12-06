@@ -26,6 +26,7 @@ The `zqk workflow` command group provides a cohesive operational toolkit:
 | `zqk workflow add <bli-id...> [order\|plan]` | Work Ingestion | Attaches backlog items to priority plans and milestones; auto-scaffolds plan/milestone/goal resources if absent | `--milestone`, `--priority`, `--override`, `--reason-code` |
 | `zqk workflow check` | Adherence Verification | Validates working copy clean status, branch naming conventions, plan alignment, and base commit synchronization | None |
 | `zqk workflow coach` | Real-time Guidance | Generates dynamic observer tips by evaluating active plans, scheduler status, and swarm parallelism | `--update-tips`, `--format json\|yaml` |
+| `zqk workflow do [task_or_bli_id]` | Autonomous Execution | Discovers, claims, context-prepares, verifies, and latches a backlog item or task in one invocation (aliases `auto-exec`, `auto-do`) | `--by`, `--persona-ref`, `--verify`, `--dry-run`, `-f table\|json\|yaml` |
 | `zqk workflow gen-trace-pipeline <id>` | Slicing & Synthesis | Generates complete verification cascades (criteria, test cases, atomic backlog items) for requirements, goals, or milestones | `--criteria-count`, `--format` |
 | `zqk workflow link <obj-id> <target-ref>` | Graph Binding | Attaches arbitrary kernel objects to traceability pipelines via criteria references | None |
 | `zqk workflow tree` | Graph Visualization | Resolves and prints hierarchical dependency DAGs from priority plans down to atomic acceptance criteria | `--priority-plan`, `--depth`, `--format json\|yaml` |
