@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -421,7 +422,7 @@ func (b *EpistemicStateBridge) ReceiveDelta(frame StateDeltaFrame) error {
 		if frame.Sequence != sess.LastRecvSeq+1 {
 			return ErrNonMonotonicSequence
 		}
-		if ComputeCASDigest(frame.Payload) != frame.CASDigest {
+		if subtle.ConstantTimeCompare([]byte(ComputeCASDigest(frame.Payload)), []byte(frame.CASDigest)) != 1 {
 			return ErrCASDigestMismatch
 		}
 

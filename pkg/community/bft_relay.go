@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -159,7 +160,7 @@ func (e BFTRelayEnvelope) ValidateStatic() error {
 	if len(e.Attestations) != int(e.HopCount) {
 		return ErrMalformedRelayEnvelope
 	}
-	if len(e.PayloadHash) != sha256.Size*2 || e.PayloadHash != e.ComputePayloadHash() {
+	if len(e.PayloadHash) != sha256.Size*2 || subtle.ConstantTimeCompare([]byte(e.PayloadHash), []byte(e.ComputePayloadHash())) != 1 {
 		return ErrContentHashMismatch
 	}
 	return nil
