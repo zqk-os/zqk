@@ -33,15 +33,18 @@ old = "github.com/lanceman/zqk"
 new = "github.com/zqk-os/zqk"
 skip_dirs = {".git", "vendor"}
 
-for dirpath, dirnames, filenames in os.walk(root):
+for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
     current = pathlib.Path(dirpath)
     dirnames[:] = [
         name
         for name in dirnames
         if name not in skip_dirs
+        and not current.joinpath(name).is_symlink()
         and current.joinpath(name) != root.joinpath(".zqk", "process")
     ]
     for name in filenames:
+        if name.startswith("._"):
+            continue
         path = current / name
         if path.is_symlink():
             continue

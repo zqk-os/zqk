@@ -63,6 +63,9 @@ EOF
 fi
 
 if [ -f "$DEST/.gitignore" ]; then
-  { grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$DEST/.gitignore" || true; } > "$DEST/.gitignore.tmp"
-  mv "$DEST/.gitignore.tmp" "$DEST/.gitignore"
+  GITIGNORE_TMP=$(mktemp "$DEST/.gitignore.XXXXXX")
+  trap 'rm -f "$GITIGNORE_TMP"' EXIT
+  grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$DEST/.gitignore" > "$GITIGNORE_TMP" || true
+  chmod 0644 "$GITIGNORE_TMP"
+  mv "$GITIGNORE_TMP" "$DEST/.gitignore"
 fi
