@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -667,7 +666,7 @@ func (m *UIModel) RefreshDynamicMessage() {
 	}
 	// Check agent chat channel for recent kernel events
 	chatFile := filepath.Join(m.ProjectRoot, paths.ProjectDataDir, paths.LogsDir, "ide-hooks", "agent_chat_channel.jsonl")
-	if data, err := os.ReadFile(chatFile); err == nil {
+	if data, err := fileutil.ReadFile(chatFile); err == nil {
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 		for i := len(lines) - 1; i >= 0; i-- {
 			line := strings.TrimSpace(lines[i])
@@ -1509,7 +1508,7 @@ func (m *UIModel) RefreshHealth() {
 		// Dequeued by scheduler — inspect scheduler diagnostics log for outcome
 		statusFound := false
 		diagPath := filepath.Join(m.ProjectRoot, paths.ProjectDataDir, paths.SchedulerDir, "diagnostics.jsonl")
-		if data, dErr := os.ReadFile(diagPath); dErr == nil && len(data) > 0 {
+		if data, dErr := fileutil.ReadFile(diagPath); dErr == nil && len(data) > 0 {
 			scanData := data
 			if len(scanData) > 262144 {
 				scanData = scanData[len(scanData)-262144:]

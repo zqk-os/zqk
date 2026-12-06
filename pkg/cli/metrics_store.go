@@ -553,7 +553,7 @@ func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, erro
 		return result, nil
 	}
 
-	entries, err := os.ReadDir(s.chunksDir)
+	entries, err := fileutil.ReadDir(s.chunksDir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return result, nil
@@ -592,7 +592,7 @@ func (s *FileMetricsStore) GetMetricsSince(d time.Duration) (map[string]*Command
 	cutoff := time.Now().UTC().Add(-d)
 	cutoffDateStr := cutoff.Format("20060102")
 
-	entries, err := os.ReadDir(s.chunksDir)
+	entries, err := fileutil.ReadDir(s.chunksDir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return result, nil
@@ -631,7 +631,7 @@ func (s *FileMetricsStore) ListRolledDates() ([]string, error) {
 	if s.chunksDir == "" {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(s.chunksDir)
+	entries, err := fileutil.ReadDir(s.chunksDir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
 			return nil, nil
