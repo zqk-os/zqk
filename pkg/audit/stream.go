@@ -25,6 +25,7 @@ type AuditRecord struct {
 
 type AuditStream struct {
 	mu          sync.RWMutex
+	walMu       sync.Mutex
 	subscribers map[chan AuditRecord]context.CancelFunc
 	projectRoot string // absolute project root; WAL writes go here instead of CWD
 }
@@ -67,19 +68,18 @@ func (a *AuditStream) Subscribe(ctx context.Context) <-chan AuditRecord {
 }
 
 func (a *AuditStream) Publish(ctx context.Context, record AuditRecord) {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-
-	// Phase 3: Write to JSONL WAL
+	// Phase 3: Write to JSONL WAL under dedicated walMu (not subscriber RLock)
+	// with owner-only 0600 permissions and serialized appends.
 	b, err := json.Marshal(record)
 	if err != nil {
 		logging.FluentEvent(logging.GetLogger()).Error("Failed to marshal audit record", err).Log()
 	} else {
+		a.walMu.Lock()
 		walDir := filepath.Join(a.projectRoot, paths.ProjectDataDir, paths.LogsDir, "audit")
 		if err := fileutil.EnsureDir(walDir); err != nil {
 			logging.FluentEvent(logging.GetLogger()).Error("Failed to create audit WAL directory", err).Log()
 		} else {
-			if f, err := fileutil.OpenFile(filepath.Join(walDir, "wal.jsonl"), fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644); err == nil {
+			if f, err := fileutil.OpenFile(filepath.Join(walDir, "wal.jsonl"), fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600); err == nil {
 				if _, err := f.Write(append(b, '\n')); err != nil {
 					logging.FluentEvent(logging.GetLogger()).Error("Failed to write to audit WAL", err).Log()
 				}
@@ -88,7 +88,11 @@ func (a *AuditStream) Publish(ctx context.Context, record AuditRecord) {
 				logging.FluentEvent(logging.GetLogger()).Error("Failed to open audit WAL file", err).Log()
 			}
 		}
+		a.walMu.Unlock()
 	}
+
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 
 	for ch, cancel := range a.subscribers {
 		select {
