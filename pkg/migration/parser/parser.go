@@ -11,7 +11,10 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-const emptyValue = ""
+const (
+	emptyValue       = ""
+	maxRefFieldDepth = 64
+)
 
 // ParsedObject represents a parsed YAML object
 type ParsedObject struct {
@@ -92,11 +95,17 @@ func (p *YAMLParser) ParseBytes(content []byte) (*ParsedObject, error) {
 // ExtractReferenceFields extracts all reference fields from properties (recursively)
 func (p *YAMLParser) ExtractReferenceFields(properties map[string]any) map[string]any {
 	refs := make(map[string]any)
-	p.extractReferenceFieldsRecursive(properties, refs, "")
+	if p == nil || len(properties) == 0 {
+		return refs
+	}
+	p.extractReferenceFieldsRecursive(properties, refs, "", 0)
 	return refs
 }
 
-func (p *YAMLParser) extractReferenceFieldsRecursive(properties map[string]any, refs map[string]any, prefix string) {
+func (p *YAMLParser) extractReferenceFieldsRecursive(properties map[string]any, refs map[string]any, prefix string, depth int) {
+	if depth >= maxRefFieldDepth {
+		return
+	}
 	for key, value := range properties {
 		fullKey := key
 		if prefix != "" {
@@ -123,7 +132,7 @@ func (p *YAMLParser) extractReferenceFieldsRecursive(properties map[string]any, 
 		// Recursively check maps and slices
 		switch v := value.(type) {
 		case map[string]any:
-			p.extractReferenceFieldsRecursive(v, refs, fullKey)
+			p.extractReferenceFieldsRecursive(v, refs, fullKey, depth+1)
 		case map[interface{}]interface{}:
 			// Convert to map[string]any if possible
 			m := make(map[string]any)
@@ -132,11 +141,11 @@ func (p *YAMLParser) extractReferenceFieldsRecursive(properties map[string]any, 
 					m[mks] = mv
 				}
 			}
-			p.extractReferenceFieldsRecursive(m, refs, fullKey)
+			p.extractReferenceFieldsRecursive(m, refs, fullKey, depth+1)
 		case []any:
 			for i, item := range v {
 				if m, ok := item.(map[string]any); ok {
-					p.extractReferenceFieldsRecursive(m, refs, fmt.Sprintf("%s[%d]", fullKey, i))
+					p.extractReferenceFieldsRecursive(m, refs, fmt.Sprintf("%s[%d]", fullKey, i), depth+1)
 				} else if m, ok := item.(map[interface{}]interface{}); ok {
 					ms := make(map[string]any)
 					for mk, mv := range m {
@@ -144,7 +153,7 @@ func (p *YAMLParser) extractReferenceFieldsRecursive(properties map[string]any, 
 							ms[mks] = mv
 						}
 					}
-					p.extractReferenceFieldsRecursive(ms, refs, fmt.Sprintf("%s[%d]", fullKey, i))
+					p.extractReferenceFieldsRecursive(ms, refs, fmt.Sprintf("%s[%d]", fullKey, i), depth+1)
 				}
 			}
 		}
@@ -153,6 +162,9 @@ func (p *YAMLParser) extractReferenceFieldsRecursive(properties map[string]any, 
 
 // ExtractEmbeddingText extracts text for embedding generation
 func (p *YAMLParser) ExtractEmbeddingText(obj *ParsedObject) string {
+	if obj == nil {
+		return ""
+	}
 	var parts []string
 
 	// Add title
