@@ -159,3 +159,40 @@ func TestBaseAPISpecGenBuilder(t *testing.T) {
 	assert.Contains(t, string(yamlBytes), "title: Test API")
 	assert.Contains(t, string(yamlBytes), "version: 1.0.0")
 }
+
+func TestDefaultBuilder_ErrorBodyBoundedAndNilSafe(t *testing.T) {
+	oversized := bytes.Repeat([]byte("x"), maxErrorResponseBodyBytes+64*1024)
+	mockClient := &mockHTTPClient{
+		doFunc: func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Body:       io.NopCloser(bytes.NewReader(oversized)),
+			}, nil
+		},
+	}
+
+	resp, err := NewBuilder().
+		SetURL("https://example.com/oversized").
+		SetClient(mockClient).
+		Build(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	got, readErr := io.ReadAll(resp.Body)
+	require.NoError(t, readErr)
+	assert.Len(t, got, maxErrorResponseBodyBytes)
+
+	// Nil error response body must not panic.
+	mockClient.doFunc = func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Body:       nil,
+		}, nil
+	}
+	resp, err = NewBuilder().
+		SetURL("https://example.com/nil-body").
+		SetClient(mockClient).
+		Build(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+}
