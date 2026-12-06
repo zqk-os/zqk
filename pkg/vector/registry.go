@@ -128,11 +128,14 @@ func (r *Registry) Register(v Vector) error {
 
 // Get retrieves a vector by ID.
 func (r *Registry) Get(id string) (Vector, bool) {
+	if r == nil {
+		return Vector{}, false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	vec, ok := r.vectors[id]
-	if !ok {
+	if !ok || vec == nil {
 		return Vector{}, false
 	}
 	return *vec, true
@@ -141,11 +144,17 @@ func (r *Registry) Get(id string) (Vector, bool) {
 // List returns all registered vectors.
 // If prioritized is true, vectors are sorted descending by PriorityRank.
 func (r *Registry) List(prioritized bool) []Vector {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	out := make([]Vector, 0, len(r.vectors))
 	for _, v := range r.vectors {
+		if v == nil {
+			continue
+		}
 		out = append(out, *v)
 	}
 
@@ -167,34 +176,58 @@ func (r *Registry) List(prioritized bool) []Vector {
 
 // Evaluate evaluates vectors and emits events.
 func (r *Registry) Evaluate(ctx context.Context, all bool) ([]EvaluationResult, error) {
-	r.mu.Lock()
-	vecList := make([]*Vector, 0, len(r.vectors))
-	for _, v := range r.vectors {
-		vecList = append(vecList, v)
+	if r == nil {
+		return nil, fmt.Errorf("vector registry is nil")
 	}
-	r.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	r.mu.RLock()
+	evaluator := r.evaluator
+	projectRoot := r.projectRoot
+	bus := r.bus
+	vecList := make([]Vector, 0, len(r.vectors))
+	for _, v := range r.vectors {
+		if v == nil {
+			continue
+		}
+		vecList = append(vecList, *v)
+	}
+	r.mu.RUnlock()
+
+	if evaluator == nil {
+		return nil, fmt.Errorf("vector evaluator is nil")
+	}
+
+	sort.Slice(vecList, func(i, j int) bool {
+		return vecList[i].ID < vecList[j].ID
+	})
 
 	var results []EvaluationResult
-	for _, vec := range vecList {
-		res, err := r.evaluator(ctx, r.projectRoot, vec)
+	for i := range vecList {
+		vecCopy := vecList[i]
+		res, err := evaluator(ctx, projectRoot, &vecCopy)
 		if err != nil {
-			return nil, fmt.Errorf("evaluating vector %s: %w", vec.ID, err)
+			return nil, fmt.Errorf("evaluating vector %s: %w", vecCopy.ID, err)
 		}
 
 		r.mu.Lock()
-		vec.CurrentScore = res.Score
-		vec.Status = res.Status
-		vec.LastEvaluated = res.EvaluatedAt
+		if live, ok := r.vectors[vecCopy.ID]; ok && live != nil {
+			live.CurrentScore = res.Score
+			live.Status = res.Status
+			live.LastEvaluated = res.EvaluatedAt
+		}
 		r.mu.Unlock()
 
 		results = append(results, res)
 
 		// Dispatch vector.evaluated event
-		if r.bus != nil {
-			_ = r.bus.Publish(ctx, EventVectorEvaluated, res)
+		if bus != nil {
+			_ = bus.Publish(ctx, EventVectorEvaluated, res)
 			if res.Breached {
 				// Dispatch vector.threshold_breached event
-				_ = r.bus.Publish(ctx, EventVectorThresholdBreach, res)
+				_ = bus.Publish(ctx, EventVectorThresholdBreach, res)
 			}
 		}
 	}
@@ -207,11 +240,27 @@ func (r *Registry) Evaluate(ctx context.Context, all bool) ([]EvaluationResult, 
 
 // Steer applies a steering delta to a vector and emits vector.steered event.
 func (r *Registry) Steer(ctx context.Context, delta VectorSteerDelta) (*Vector, error) {
+	if r == nil {
+		return nil, fmt.Errorf("vector registry is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if delta.WeightDelta != nil && (math.IsNaN(*delta.WeightDelta) || math.IsInf(*delta.WeightDelta, 0)) {
+		return nil, fmt.Errorf("weight delta must be a finite number")
+	}
+	if delta.NewWeight != nil && (math.IsNaN(*delta.NewWeight) || math.IsInf(*delta.NewWeight, 0)) {
+		return nil, fmt.Errorf("new weight must be a finite number")
+	}
+	if delta.NewThreshold != nil && (math.IsNaN(*delta.NewThreshold) || math.IsInf(*delta.NewThreshold, 0)) {
+		return nil, fmt.Errorf("new threshold must be a finite number")
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	vec, ok := r.vectors[delta.VectorID]
-	if !ok {
+	if !ok || vec == nil {
 		return nil, fmt.Errorf("vector %q not found", delta.VectorID)
 	}
 
@@ -258,7 +307,8 @@ func (r *Registry) Steer(ctx context.Context, delta VectorSteerDelta) (*Vector, 
 		_ = r.bus.Publish(ctx, EventVectorSteered, steerEventPayload)
 	}
 
-	return vec, nil
+	out := *vec
+	return &out, nil
 }
 
 // RegistryPath returns the JSON file path for persisting vector state.
@@ -272,6 +322,9 @@ func (r *Registry) RegistryPath() string {
 
 // Save persists the vectors to disk via fileutil.
 func (r *Registry) Save() error {
+	if r == nil {
+		return fmt.Errorf("vector registry is nil")
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -286,11 +339,14 @@ func (r *Registry) Save() error {
 		return err
 	}
 
-	return fileutil.WriteFile(path, data, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(path, data, paths.FilePerm644)
 }
 
 // Load loads persisted vectors from disk via fileutil.
 func (r *Registry) Load() error {
+	if r == nil {
+		return fmt.Errorf("vector registry is nil")
+	}
 	path := r.RegistryPath()
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
@@ -305,6 +361,9 @@ func (r *Registry) Load() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for k, v := range loaded {
+		if v == nil {
+			continue
+		}
 		r.vectors[k] = v
 	}
 	return nil
