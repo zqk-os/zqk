@@ -653,7 +653,25 @@ def render_markdown_to_html(content: str, current_html_rel: str, link_map: dict,
 def get_portal_style_css() -> str:
     return _load_asset("portal.css", fallback=":root { --bg-primary: #05070c; }")
 
+def _validate_target_dir(repo_root: str, target_dir: str) -> str:
+    """Fail closed before destructive rmtree on protected or repo-ancestor paths."""
+    if not target_dir or not target_dir.strip():
+        raise ValueError("Refusing empty output directory.")
+    real_target = os.path.realpath(target_dir)
+    real_repo = os.path.realpath(repo_root)
+    protected = {os.path.sep, real_repo}
+    home_env = os.environ.get("HOME", "").strip()
+    if home_env:
+        protected.add(os.path.realpath(home_env))
+    if real_target in protected:
+        raise ValueError(f"Refusing to overwrite protected directory: {real_target}")
+    if real_repo.startswith(real_target.rstrip(os.path.sep) + os.path.sep):
+        raise ValueError(f"Refusing to overwrite ancestor directory of repository: {real_target}")
+    return real_target
+
+
 def build_portal(repo_root: str, target_dir: str):
+    _validate_target_dir(repo_root, target_dir)
     print(f"📚 Generating ZQK Core Documentation Portal into {target_dir}...")
     
     if os.path.exists(target_dir):
@@ -1197,7 +1215,17 @@ def verify_tarball(tarball_path: str) -> bool:
     try:
         import tarfile
         with tarfile.open(tarball_path, "r:gz") as tar:
-            names = tar.getnames()
+            members = tar.getmembers()
+            names = []
+            for member in members:
+                norm_name = member.name.replace("\\", "/")
+                if norm_name.startswith("/") or os.path.isabs(member.name) or ".." in norm_name.split("/"):
+                    print(f"Error: tarball contains unsafe path traversal member: {member.name}", file=sys.stderr)
+                    return False
+                if member.issym() or member.islnk():
+                    print(f"Error: tarball contains disallowed link member: {member.name}", file=sys.stderr)
+                    return False
+                names.append(norm_name)
             has_index = any(n.endswith("index.html") for n in names)
             has_style = any("assets/style.css" in n for n in names)
             if has_index and has_style:
