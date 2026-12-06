@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -10,6 +9,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // 1. ServerInit comprehensive tests
@@ -120,6 +120,7 @@ func TestDeep3_MCPSpecApplier_Comprehensive(t *testing.T) {
 // 6. ReportTools comprehensive tests
 func TestDeep3_ReportTools_Comprehensive(t *testing.T) {
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	RegisterReportTools(s)
 
 	tools := []string{"report_pcs", "report_edd", "report_blockers"}
@@ -136,6 +137,7 @@ func TestDeep3_ReportTools_Comprehensive(t *testing.T) {
 // 7. VerificationTools comprehensive tests
 func TestDeep3_VerificationTools_Comprehensive(t *testing.T) {
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	RegisterVerificationTools(s)
 
 	res, err := s.handleAgentTriggerVerificationTool(context.Background(), map[string]any{
@@ -149,7 +151,7 @@ func TestDeep3_VerificationTools_Comprehensive(t *testing.T) {
 // 8. ServerConfig comprehensive tests
 func TestDeep3_ServerConfig_Comprehensive(t *testing.T) {
 	tmpDir := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(tmpDir, paths.ProjectDataDir, "mcp"), paths.DirPerm755)
+	_ = fileutil.MkdirAll(filepath.Join(tmpDir, paths.ProjectDataDir, "mcp"), paths.DirPerm755)
 	cfg := &ServerConfig{}
 	cfg.MCPServer.IdleTimeout = "10m"
 

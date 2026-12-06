@@ -1063,7 +1063,7 @@ func removeHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp st
 		schedulerRoot := paths.ResolvePathFromCacheOrConstant(projectRoot, "scheduler", filepath.Join(paths.ProjectDataDir, paths.SchedulerDir))
 		hourglassDir := filepath.Join(schedulerRoot, "hourglass")
 		filePath := filepath.Join(hourglassDir, taskID+".json")
-		if err := fileutil.Remove(filePath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(filePath); err != nil && !fileutil.IsNotExist(err) {
 			logging.FluentEvent(logging.GetLogger()).Warn("removeHourglass remove file failed").WithError(err).Log()
 		}
 	}

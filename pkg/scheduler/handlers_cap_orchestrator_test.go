@@ -125,6 +125,7 @@ exit 1
 	// Override PATH so resolveCLIExecutable finds our mock zqk
 	oldPath := zqkenv.OSPath().Get()
 	t.Setenv(zqkenv.OSPath().Name(), tempDir+string(fileutil.PathListSeparator)+oldPath)
+	t.Setenv(zqkenv.ProjectRoot().Name(), tempDir)
 
 	storage := &mockStorage{data: make(map[string]map[string]any)}
 	h := NewCapOrchestratorHandler(storage, tempDir, logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)))
@@ -892,6 +893,7 @@ exit 0
 
 	oldPath := zqkenv.OSPath().Get()
 	t.Setenv(zqkenv.OSPath().Name(), tempDir+string(fileutil.PathListSeparator)+oldPath)
+	t.Setenv(zqkenv.ProjectRoot().Name(), tempDir)
 
 	// Write system-check cache and align cache to prevent FillItem compilation
 	checkPath := filepath.Join(tempDir, paths.ProjectDataDir, paths.LogsDir, "system-check.json")

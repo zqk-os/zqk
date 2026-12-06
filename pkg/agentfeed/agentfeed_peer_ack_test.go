@@ -473,6 +473,7 @@ func TestCycle146_PeerSeats_SaveLoadRoundtrip(t *testing.T) {
 }
 
 func TestCycle146_Doctor_InspectFeed(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	dir := setupTestFeedRoot(t)
 
 	// Write an event so feedPath is non-empty

@@ -98,7 +98,7 @@ func WriteReloadConfigRequest(projectRoot string) error {
 	}
 	path := filepath.Join(dir, ReloadConfigRequestFile)
 	if err := fileutil.WriteDurableSecureFile(path, nil); err != nil {
-		if os.IsNotExist(err) || errors.Is(err, os.ErrNotExist) {
+		if fileutil.IsNotExist(err) || errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err

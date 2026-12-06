@@ -318,3 +318,50 @@ rules:
     child_max_timeout_exempt: true
     child_max_timeout_exempt_if_explicit: true
 
+  # In-process code search (grep / zgrep): regular trigram queries finish in milliseconds,
+  # which otherwise causes the metrics baseline to clamp the command to a ~15s floor and
+  # cancel large-repo --stats, --reindex, or multi-hop --impact scans mid-flight.
+  - pattern: "zgrep"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+  - pattern: "grep"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
+  # Daemon telemetry sampling (daemon top): single-shot probes finish in <1s, which otherwise
+  # causes the metrics baseline to clamp --count > 1 / --interval polling or loaded hosts to 10s.
+  - pattern: "daemon top"
+    timeout: 5m
+    idle_shutdown_duration: 2m
+
+  # LLM scrutiny log analysis (eval llm-scrutiny): scans hundreds of JSONL interaction logs across
+  # .zqk/logs/; allow 3m so large workspaces are never cut off by the default 30s CLI floor.
+  - pattern: "eval llm-scrutiny"
+    timeout: 3m
+    idle_shutdown_duration: 2m
+
+  # Multi-surface release preflight (ci release-preflight): validates git, docman, Homebrew tap,
+  # docs portal, and marketing website parity; allow 3m under cold network/disk conditions.
+  - pattern: "ci release-preflight"
+    timeout: 3m
+    idle_shutdown_duration: 2m
+
+  # Alignment index computation (system align): scans the full CAS graph; under load or large
+  # workspaces it can exceed the ~10-11s metrics baseline clamp.
+  - pattern: "system align"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
+  # Workspace diagnostics (system doctor): probes daemons, MCP, skills, alignment, hygiene, and disk;
+  # under load (--fix) it can exceed the ~10s metrics baseline clamp.
+  - pattern: "system doctor"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
+  # MCP diagnostics (mcp doctor): runs 3 stdio server probes + cross-root/sovereignty checks;
+  # under host load it can exceed the 10s default CLI timeout.
+  - pattern: "mcp doctor"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
+

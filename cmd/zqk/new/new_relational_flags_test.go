@@ -32,6 +32,7 @@ func setupRelationalFlagsTestEnv(t *testing.T) string {
 	if err := testenvroot.BootstrapRoot(testRoot, repoRoot); err != nil {
 		t.Fatalf("BootstrapRoot: %v", err)
 	}
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 	t.Cleanup(func() {
 		waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = objectidcache.WaitProjectCacheBackgroundWork(waitCtx, testRoot)

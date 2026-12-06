@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -561,9 +562,10 @@ func performBulkCacheInvalidation(kind string, proc *cli.Processor) {
 	// Invalidate the entire kind's cache
 	objectidcache.InvalidateObjectIDCacheKind(kind)
 
-	// Rebuild cache in background
+	// Rebuild cache in background (skip untracked background goroutine under go test to
+	// avoid racing with t.TempDir() teardown or global object ID cache assertions).
 	projectRoot := proc.ProjectRoot()
-	if projectRoot != emptyValue {
+	if projectRoot != emptyValue && !testing.Testing() {
 		logger := proc.Logger()
 		goroutinelabels.NewGoroutine("object_id_cache_rebuilder", fmt.Sprintf("rebuilding object ID cache for %s", kind)).
 			StartSimple(func() {

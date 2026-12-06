@@ -24,8 +24,8 @@ func newJournalCmd() *cobra.Command {
 			mutations := readRecentJournalMutations(projectRoot, limit)
 
 			format, _ := cmd.Flags().GetString("format")
-			if format == "json" {
-				return cli.FormatOutputAs(cmd, cli.FormatJSON, map[string]any{
+			if outFmt, ok := parseStateStructuredFormat(format); ok {
+				return cli.FormatOutputAs(cmd, outFmt, map[string]any{
 					"count":     len(mutations),
 					"mutations": mutations,
 				})
@@ -62,4 +62,15 @@ func newJournalCmd() *cobra.Command {
 		})(cmd, args)
 	}
 	return cmd
+}
+
+func parseStateStructuredFormat(format string) (cli.OutputFormat, bool) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		return cli.FormatJSON, true
+	case "yaml", "yml":
+		return cli.FormatYAML, true
+	default:
+		return "", false
+	}
 }

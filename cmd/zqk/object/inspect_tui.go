@@ -909,7 +909,7 @@ func (m *InspectTUIModel) executeEditObject() {
 		return
 	}
 	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
+	defer fileutil.Remove(tmpPath)
 
 	if _, err := tmpFile.Write(data); err != nil {
 		_ = tmpFile.Close()

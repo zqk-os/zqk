@@ -117,6 +117,7 @@ func TestGetMCPIdleTimeout_reloadsWhenStampMoves(t *testing.T) {
 	if err := fileutil.EnsureDir(filepath.Dir(configPath)); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Chdir(root)
 
 	hook := NewTimeoutHook()

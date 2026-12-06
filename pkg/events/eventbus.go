@@ -25,11 +25,17 @@ type EventBus interface {
 	ClearHistory()
 }
 
+type subscribedHandler struct {
+	id uint64
+	fn EventHandler
+}
+
 // TopicBus is an in-memory, thread-safe implementation of EventBus.
 type TopicBus struct {
 	mu          sync.RWMutex
-	handlers    map[string][]EventHandler
-	allHandlers []EventHandler
+	nextSubID   uint64
+	handlers    map[string][]subscribedHandler
+	allHandlers []subscribedHandler
 	history     []EventRecord
 	maxHistory  int
 }
@@ -53,50 +59,54 @@ func NewTopicBus(maxHistory int) *TopicBus {
 		maxHistory = 500
 	}
 	return &TopicBus{
-		handlers:   make(map[string][]EventHandler),
+		handlers:   make(map[string][]subscribedHandler),
 		maxHistory: maxHistory,
 	}
 }
 
-// Subscribe registers a handler for a specific topic.
-// Returns an unsubscribe function.
-func (b *TopicBus) Subscribe(topic string, handler EventHandler) func() {
+func removeSubscription(list []subscribedHandler, subID uint64) []subscribedHandler {
+	for i, h := range list {
+		if h.id == subID {
+			return append(list[:i], list[i+1:]...)
+		}
+	}
+	return list
+}
+
+func (b *TopicBus) subscribe(topic string, all bool, handler EventHandler) func() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	b.handlers[topic] = append(b.handlers[topic], handler)
+	b.nextSubID++
+	subID := b.nextSubID
+	entry := subscribedHandler{id: subID, fn: handler}
+	if all {
+		b.allHandlers = append(b.allHandlers, entry)
+	} else {
+		b.handlers[topic] = append(b.handlers[topic], entry)
+	}
 
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		list := b.handlers[topic]
-		for i, h := range list {
-			// Compare function pointers
-			if &h == &handler {
-				b.handlers[topic] = append(list[:i], list[i+1:]...)
-				break
-			}
+		if all {
+			b.allHandlers = removeSubscription(b.allHandlers, subID)
+		} else {
+			b.handlers[topic] = removeSubscription(b.handlers[topic], subID)
 		}
 	}
 }
 
+// Subscribe registers a handler for a specific topic.
+// Returns an idempotent unsubscribe function.
+func (b *TopicBus) Subscribe(topic string, handler EventHandler) func() {
+	return b.subscribe(topic, false, handler)
+}
+
 // SubscribeAll registers a handler that receives all topics.
+// Returns an idempotent unsubscribe function.
 func (b *TopicBus) SubscribeAll(handler EventHandler) func() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.allHandlers = append(b.allHandlers, handler)
-
-	return func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		for i, h := range b.allHandlers {
-			if &h == &handler {
-				b.allHandlers = append(b.allHandlers[:i], b.allHandlers[i+1:]...)
-				break
-			}
-		}
-	}
+	return b.subscribe("", true, handler)
 }
 
 // Publish emits a payload to all subscribers of the topic and records it in history.
@@ -115,9 +125,13 @@ func (b *TopicBus) Publish(ctx context.Context, topic string, payload any) error
 	// Copy handlers to execute outside write lock
 	var targetHandlers []EventHandler
 	if topicHandlers, ok := b.handlers[topic]; ok {
-		targetHandlers = append(targetHandlers, topicHandlers...)
+		for _, h := range topicHandlers {
+			targetHandlers = append(targetHandlers, h.fn)
+		}
 	}
-	targetHandlers = append(targetHandlers, b.allHandlers...)
+	for _, h := range b.allHandlers {
+		targetHandlers = append(targetHandlers, h.fn)
+	}
 	b.mu.Unlock()
 
 	for _, handler := range targetHandlers {

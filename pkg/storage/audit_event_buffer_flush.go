@@ -185,13 +185,19 @@ func (b *AuditEventBuffer) emitFlushEvent(
 	operationID := fmt.Sprintf("%s_%s_%d", OpNameAuditBufferFlush, key, time.Now().UnixNano())
 	operationType := OpNameAuditBufferFlush
 
+	// Snapshot mutable fields under RLock before spawning async emitter
+	b.mu.RLock()
+	projectRoot := b.projectRoot
+	fileStorage := b.fileStorage
+	b.mu.RUnlock()
+
 	// Emit via coordinator (async, non-blocking)
 	goroutinelabels.NewGoroutine(OpNameAuditBufferCoordinatorEvent, fmt.Sprintf(DescEmitFlushEvent, key)).
 		StartSimple(func() {
 			callback(
 				ctx,
-				b.projectRoot,
-				b.fileStorage,
+				projectRoot,
+				fileStorage,
 				operationID,
 				operationType,
 				status,
@@ -208,10 +214,16 @@ func (b *AuditEventBuffer) emitFlushEvent(
 
 // flushExtractedGroup flushes a specific group that has been extracted from the buffer (no locks held)
 func (b *AuditEventBuffer) flushExtractedGroup(ctx context.Context, key string, group *AggregationGroup) error {
+	b.mu.RLock()
+	projectRoot := b.projectRoot
+	secCtx := b.secCtx
+	fileStorage := b.fileStorage
+	tsdb := b.tsdb
+	b.mu.RUnlock()
 
 	// Create aggregated_summary audit event
 	now := time.Now().UTC()
-	auditDir := audit.MonthlyDir(b.projectRoot, now)
+	auditDir := audit.MonthlyDir(projectRoot, now)
 	if err := fileutil.MkdirAll(auditDir, paths.DirPerm755); err != nil {
 		return errfmt.Newf(ErrMsgCreateAuditDir).Wrap(err)
 	}
@@ -224,14 +236,14 @@ func (b *AuditEventBuffer) flushExtractedGroup(ctx context.Context, key string, 
 		auditDir,
 		func(allocCtx context.Context, dir string) audit.IDAllocator {
 			var storageProvider ObjectStorageProvider
-			if b.fileStorage != nil {
-				storageProvider = b.fileStorage
+			if fileStorage != nil {
+				storageProvider = fileStorage
 			}
 			return GetAuditIDGenerator(allocCtx, dir, storageProvider)
 		},
-		auditFlushSink{tsdb: b.tsdb, fileStorage: b.fileStorage},
+		auditFlushSink{tsdb: tsdb, fileStorage: fileStorage},
 		GetGlobalAuditMetricsCollector(),
-		audit.FlushActorFromSec(b.secCtx),
+		audit.FlushActorFromSec(secCtx),
 		key,
 		group,
 		now,
@@ -263,8 +275,12 @@ func (b *AuditEventBuffer) flushExtractedGroup(ctx context.Context, key string, 
 		return errfmt.Newf(ErrMsgWriteAggEvent).Wrap(written.Err)
 	}
 
-	// Remove group from buffer
-	delete(b.buffer, key)
+	// Remove group from buffer under write lock (guarding against deleting a newer replacement group)
+	b.mu.Lock()
+	if b.buffer[key] == group {
+		delete(b.buffer, key)
+	}
+	b.mu.Unlock()
 
 	// Emit flush completion event via coordinator
 	b.emitFlushEvent(StatusComplete, key, group, time.Since(now), nil)

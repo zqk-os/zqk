@@ -2,7 +2,6 @@ package matrix
 
 import (
 	"errors"
-	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -30,7 +29,7 @@ func runMatrixReport(cmd *cobra.Command, _ []string) error {
 
 	sum, err := quality.SummarizeMatrixFromPaths(resolved.CSVPath, resolved.ProfilePath, goOnly, resolved.SessionRefColumn)
 	if err != nil {
-		if os.IsNotExist(err) || fileutil.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			cmd.PrintErrf("Warning: matrix file missing (%v). Returning empty summary.\n", err)
 			sum := &quality.MatrixReportSummary{
 				MatrixName:    resolved.Alias,

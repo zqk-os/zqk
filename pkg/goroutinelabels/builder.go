@@ -351,10 +351,12 @@ func (b *GoroutineBuilder) Start(fn func() error) {
 	}
 
 	go func() {
+		// Register wg.Done() first so LIFO defer order releases the budget slot
+		// BEFORE unblocking wg.Wait() callers (happens-before guarantee).
+		defer deferDone(wg)()
 		if releaseBudget != nil {
 			defer releaseBudget()
 		}
-		defer deferDone(wg)()
 		defer recoverGoroutine(name, purpose, onPanic)
 
 		// Always set goroutine label first

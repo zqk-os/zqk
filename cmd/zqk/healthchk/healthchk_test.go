@@ -178,6 +178,8 @@ func TestHealthchkBulkDisable(t *testing.T) {
 }
 
 func TestResolveHealthcheckProjectRoot_ErrorCases(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	t.Chdir(t.TempDir())
 	cmd := NewHealthchkCmd()
 	initCtx := pkgctx.NewCliInitializationContext(cli.ResolveProjectRoot, ".")
@@ -315,6 +317,15 @@ func TestHealthchk_Run(t *testing.T) {
 	}
 	if !strings.Contains(jsonOut, targetID) && !strings.Contains(jsonOut, "status") {
 		t.Fatalf("expected json result with status, got: %s", jsonOut)
+	}
+
+	// Run single monitor with yaml format (-f yaml)
+	yamlOut, err := executeHealthchk(t, proj.Root, "run", targetID, "-f", "yaml")
+	if err != nil {
+		t.Fatalf("healthchk run %s -f yaml failed: %v, out: %s", targetID, err, yamlOut)
+	}
+	if !strings.Contains(yamlOut, "status:") {
+		t.Fatalf("expected yaml result with status:, got: %s", yamlOut)
 	}
 
 	// Run all monitors

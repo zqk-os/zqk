@@ -37,6 +37,8 @@ The architecture is built on four core pillars:
 - **[Unified Operator Diagnostics & Post-Upgrade Self-Healing ADR](./ADR_OPERATOR_DIAGNOSTICS_AND_SELF_HEALING.md)**: Layered diagnostic surface (`zqk system upgrade`, `doctor`, `health-digest`, `self-test`, `daemon top`), project-local MCP isolation, and SHA-256 stale-binary verification.
 - **[Full-Matrix Main Branch Protection & Multi-Surface Release Parity ADR](./ADR_MAIN_BRANCH_PROTECTION_AND_MULTI_SURFACE_RELEASE_PARITY.md)**: Fail-closed 19-gate `main` branch protection and automated 4-surface release parity verification (`pkg/releasegate`, `zqk ci release-preflight`).
 - **[Deterministic Test Isolation, Host-Global Config Guards & LIFO TempDir Teardown ADR](./ADR_DETERMINISTIC_TEST_ISOLATION_AND_TEARDOWN.md)**: Fail-closed `go test` guards preventing host-global MCP pollution, `HOME`/`XDG_CONFIG_HOME` test isolation, and LIFO `t.Cleanup` draining.
+- **[Test Resource Governance & Fork-Bomb Prevention ADR](./ADR_TEST_RESOURCE_GOVERNANCE_AND_FORK_BOMB_PREVENTION.md)**: Bounded test process concurrency, process-group reaping, and `zqk daemon top` host telemetry guardrails.
+- **[Continuous CAP Loop Lifecycle Governor & Zero-Idle Progression ADR](./ADR_CAP_LOOP_LIFECYCLE_GOVERNOR_AND_ZERO_IDLE_PROGRESSION.md)**: Autonomous CAP loop progression, strict anti-polling discipline, and fail-closed post-merge self-continuation.
 
 ---
 

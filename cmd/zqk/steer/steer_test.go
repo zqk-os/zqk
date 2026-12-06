@@ -9,8 +9,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/events"
 )
 
-func TestSteerCmd_Execution(t *testing.T) {
+func isolateSteerTestRoot(t *testing.T) {
+	t.Helper()
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+}
+
+func TestSteerCmd_Execution(t *testing.T) {
+	isolateSteerTestRoot(t)
 	cmd := NewSteerCmd()
 
 	var buf bytes.Buffer
@@ -33,7 +39,7 @@ func TestSteerCmd_Execution(t *testing.T) {
 }
 
 func TestSteerCmd_DryRun(t *testing.T) {
-	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	isolateSteerTestRoot(t)
 	cmd := NewSteerCmd()
 
 	var buf bytes.Buffer
@@ -53,7 +59,7 @@ func TestSteerCmd_DryRun(t *testing.T) {
 }
 
 func TestSteerCmd_Reset(t *testing.T) {
-	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	isolateSteerTestRoot(t)
 	cmd := NewSteerCmd()
 
 	var buf bytes.Buffer
@@ -73,7 +79,7 @@ func TestSteerCmd_Reset(t *testing.T) {
 }
 
 func TestSteerCmd_JsonFormat(t *testing.T) {
-	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	isolateSteerTestRoot(t)
 	cmd := NewSteerCmd()
 
 	var buf bytes.Buffer
@@ -92,8 +98,28 @@ func TestSteerCmd_JsonFormat(t *testing.T) {
 	}
 }
 
+func TestSteerCmd_YamlFormat(t *testing.T) {
+	isolateSteerTestRoot(t)
+	cmd := NewSteerCmd()
+
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs([]string{"boost speed and efficiency", "--dry-run", "-f", "yaml"})
+
+	err := cmd.ExecuteContext(context.Background())
+	if err != nil {
+		t.Fatalf("steer yaml format failed: %v", err)
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "direction:") {
+		t.Fatalf("expected valid YAML output containing direction:, got:\n%s", out)
+	}
+}
+
 func TestSteerCmd_DispatchesEvent(t *testing.T) {
-	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	isolateSteerTestRoot(t)
 	bus := events.GetDefaultBus()
 	var received bool
 	bus.Subscribe("steering.applied", func(ctx context.Context, topic string, payload any) error {
@@ -117,7 +143,7 @@ func TestSteerCmd_DispatchesEvent(t *testing.T) {
 }
 
 func TestSteerCmd_NoArgsShowsState(t *testing.T) {
-	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+	isolateSteerTestRoot(t)
 	cmd := NewSteerCmd()
 
 	var buf bytes.Buffer

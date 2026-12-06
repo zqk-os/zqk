@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -189,5 +190,15 @@ func TestFindCommitHashesByGrep(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Fatalf(`expected 0 commit hashes, got %d`, len(empty))
+	}
+}
+
+func TestAheadProbeTimeout_ResilientUnderContention(t *testing.T) {
+	t.Parallel()
+	if AheadProbeTimeout < time.Second {
+		t.Fatalf("AheadProbeTimeout=%v is too aggressive for contended CI/-race environments (want >= 1s)", AheadProbeTimeout)
+	}
+	if AheadProbeTimeout > 5*time.Second {
+		t.Fatalf("AheadProbeTimeout=%v is too slow for whats-next hot path (want <= 5s)", AheadProbeTimeout)
 	}
 }

@@ -14,10 +14,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"gopkg.in/yaml.v3"
 )
 
 const (
 	defaultHolonFormatFlag   = "table"
+	holonFormatJSON          = "json"
+	holonFormatYAML          = "yaml"
 	minHealthyAlignment      = 0.70
 	defaultRuntimeHolonCount = 6
 )
@@ -76,14 +79,32 @@ and river convergence pipelines, evaluating alignment scores and system vitality
 }
 
 func addHolonStatusFlags(cmd *cobra.Command) {
-	if cmd.Flags().Lookup("format") == nil {
-		cmd.Flags().StringP("format", "f", defaultHolonFormatFlag, "Output format (table, json)")
+	if f := cmd.Flags().Lookup("format"); f == nil {
+		cmd.Flags().StringP("format", "f", defaultHolonFormatFlag, "Output format (table, json, yaml)")
+	} else {
+		f.Usage = "Output format (table, json, yaml)"
 	}
 	if cmd.Flags().Lookup("json") == nil {
 		cmd.Flags().Bool("json", false, "Output telemetry snapshot as JSON")
 	}
 	if cmd.Flags().Lookup("engine") == nil {
 		cmd.Flags().Bool("engine", false, "Output ambient engine runtime telemetry report")
+	}
+}
+
+func resolveHolonOutputFormat(formatFlag string, jsonFlag bool) (string, error) {
+	if jsonFlag {
+		return holonFormatJSON, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(formatFlag)) {
+	case "", defaultHolonFormatFlag:
+		return defaultHolonFormatFlag, nil
+	case holonFormatJSON:
+		return holonFormatJSON, nil
+	case holonFormatYAML, "yml":
+		return holonFormatYAML, nil
+	default:
+		return "", errfmt.Errorf("holon status: unsupported --format %q (expected table, json, or yaml)", formatFlag)
 	}
 }
 
@@ -96,20 +117,34 @@ func runHolonStatusFromCommand(cmd *cobra.Command) error {
 	if err != nil {
 		return errfmt.Newf("holon status: parse format flag").Wrap(err)
 	}
-	isJSON := jsonFlag || strings.EqualFold(formatFlag, "json")
+	format, err := resolveHolonOutputFormat(formatFlag, jsonFlag)
+	if err != nil {
+		return err
+	}
 
 	engineFlag, err := cmd.Flags().GetBool("engine")
 	if err != nil {
 		return errfmt.Newf("holon status: parse engine flag").Wrap(err)
 	}
 	if engineFlag {
-		return runHolonStatusWithEngine(cmd.OutOrStdout(), isJSON)
+		return runHolonStatusWithEngineFormat(cmd.OutOrStdout(), format)
 	}
 
-	return runHolonStatus(cmd.OutOrStdout(), isJSON)
+	return runHolonStatusWithFormat(cmd.OutOrStdout(), format)
+}
+
+func holonFormatFromBool(jsonOut bool) string {
+	if jsonOut {
+		return holonFormatJSON
+	}
+	return defaultHolonFormatFlag
 }
 
 func runHolonStatusWithEngine(w io.Writer, jsonOut bool) error {
+	return runHolonStatusWithEngineFormat(w, holonFormatFromBool(jsonOut))
+}
+
+func runHolonStatusWithEngineFormat(w io.Writer, format string) error {
 	projectRoot := paths.ResolveProjectRoot(".")
 	report, err := ambient.LoadTelemetryReport(projectRoot)
 	if err != nil || report == nil || report.Status == ambient.TelemetryStatusStopped {
@@ -153,24 +188,48 @@ func runHolonStatusWithEngine(w io.Writer, jsonOut bool) error {
 			}),
 		)
 	}
-	return RenderAmbientTelemetryReport(w, report, jsonOut)
+	return RenderAmbientTelemetryReportWithFormat(w, report, format)
 }
 
 func runHolonStatusWithReport(w io.Writer, report *ambient.AmbientTelemetryReport, jsonOut bool) error {
 	return RenderAmbientTelemetryReport(w, report, jsonOut)
 }
 
+func writeStructuredHolonOutput(w io.Writer, payload any, format string) (bool, error) {
+	switch format {
+	case holonFormatJSON:
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return true, enc.Encode(payload)
+	case holonFormatYAML:
+		enc := yaml.NewEncoder(w)
+		enc.SetIndent(2)
+		err := enc.Encode(payload)
+		closeErr := enc.Close()
+		if err != nil {
+			return true, err
+		}
+		return true, closeErr
+	default:
+		return false, nil
+	}
+}
+
 // RenderAmbientTelemetryReport renders an AmbientTelemetryReport to w in either JSON or human-readable tabular format.
 // It is guaranteed to be nil-safe against uninitialized or nil reports.
 func RenderAmbientTelemetryReport(w io.Writer, report *ambient.AmbientTelemetryReport, jsonOut bool) error {
+	return RenderAmbientTelemetryReportWithFormat(w, report, holonFormatFromBool(jsonOut))
+}
+
+// RenderAmbientTelemetryReportWithFormat renders an AmbientTelemetryReport to w in table, json, or yaml format.
+// It is guaranteed to be nil-safe against uninitialized or nil reports.
+func RenderAmbientTelemetryReportWithFormat(w io.Writer, report *ambient.AmbientTelemetryReport, format string) error {
 	if report == nil {
 		report = ambient.NewAmbientTelemetryReport(ambient.WithStatus(ambient.TelemetryStatusStopped))
 	}
 
-	if jsonOut {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		return enc.Encode(report)
+	if handled, err := writeStructuredHolonOutput(w, report, format); handled {
+		return err
 	}
 
 	_, err := fmt.Fprint(w, report.SummaryTable())
@@ -179,16 +238,19 @@ func RenderAmbientTelemetryReport(w io.Writer, report *ambient.AmbientTelemetryR
 
 // RenderHolonTelemetryPayload formats output cleanly for either AmbientTelemetryReport or MiddleBrainTelemetrySnapshot.
 func RenderHolonTelemetryPayload(w io.Writer, payload any, jsonOut bool) error {
+	return RenderHolonTelemetryPayloadWithFormat(w, payload, holonFormatFromBool(jsonOut))
+}
+
+// RenderHolonTelemetryPayloadWithFormat formats output cleanly in table, json, or yaml format.
+func RenderHolonTelemetryPayloadWithFormat(w io.Writer, payload any, format string) error {
 	switch p := payload.(type) {
 	case *ambient.AmbientTelemetryReport:
-		return RenderAmbientTelemetryReport(w, p, jsonOut)
+		return RenderAmbientTelemetryReportWithFormat(w, p, format)
 	case *ambient.MiddleBrainTelemetrySnapshot:
-		return RenderHolonTelemetry(w, p, jsonOut)
+		return RenderHolonTelemetryWithFormat(w, p, format)
 	default:
-		if jsonOut {
-			enc := json.NewEncoder(w)
-			enc.SetIndent("", "  ")
-			return enc.Encode(payload)
+		if handled, err := writeStructuredHolonOutput(w, payload, format); handled {
+			return err
 		}
 		_, err := fmt.Fprintln(w, payload)
 		return err
@@ -196,14 +258,22 @@ func RenderHolonTelemetryPayload(w io.Writer, payload any, jsonOut bool) error {
 }
 
 func runHolonStatus(w io.Writer, jsonOut bool) error {
+	return runHolonStatusWithFormat(w, holonFormatFromBool(jsonOut))
+}
+
+func runHolonStatusWithFormat(w io.Writer, format string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ambient.DefaultTelemetryTimeout)
 	defer cancel()
 
 	agg := defaultTelemetryAggregator(ctx)
-	return runHolonStatusWithAggregator(w, jsonOut, agg)
+	return runHolonStatusWithAggregatorFormat(w, format, agg)
 }
 
 func runHolonStatusWithAggregator(w io.Writer, jsonOut bool, aggregator *ambient.HolonTelemetryAggregator) error {
+	return runHolonStatusWithAggregatorFormat(w, holonFormatFromBool(jsonOut), aggregator)
+}
+
+func runHolonStatusWithAggregatorFormat(w io.Writer, format string, aggregator *ambient.HolonTelemetryAggregator) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ambient.DefaultTelemetryTimeout)
 	defer cancel()
 
@@ -215,12 +285,18 @@ func runHolonStatusWithAggregator(w io.Writer, jsonOut bool, aggregator *ambient
 		snapshot = nilAgg.Snapshot(ctx)
 	}
 
-	return RenderHolonTelemetry(w, snapshot, jsonOut)
+	return RenderHolonTelemetryWithFormat(w, snapshot, format)
 }
 
 // RenderHolonTelemetry renders a snapshot to w in either JSON or human-readable tabular format.
 // It is guaranteed to be nil-safe against uninitialized or nil snapshots.
 func RenderHolonTelemetry(w io.Writer, snapshot *ambient.MiddleBrainTelemetrySnapshot, jsonOut bool) error {
+	return RenderHolonTelemetryWithFormat(w, snapshot, holonFormatFromBool(jsonOut))
+}
+
+// RenderHolonTelemetryWithFormat renders a snapshot to w in table, json, or yaml format.
+// It is guaranteed to be nil-safe against uninitialized or nil snapshots.
+func RenderHolonTelemetryWithFormat(w io.Writer, snapshot *ambient.MiddleBrainTelemetrySnapshot, format string) error {
 	if snapshot == nil {
 		snapshot = &ambient.MiddleBrainTelemetrySnapshot{
 			Timestamp:    time.Now(),
@@ -230,10 +306,8 @@ func RenderHolonTelemetry(w io.Writer, snapshot *ambient.MiddleBrainTelemetrySna
 		}
 	}
 
-	if jsonOut {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		return enc.Encode(snapshot)
+	if handled, err := writeStructuredHolonOutput(w, snapshot, format); handled {
+		return err
 	}
 
 	// Human-readable tabular output

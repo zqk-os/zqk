@@ -105,9 +105,9 @@ func runResourceHygiene(cmd *cobra.Command, args []string) error {
 
 		telemetry, _ := resourcehygiene.InspectIOResources(context.Background(), root)
 
-		isJSON, _ := cmd.Flags().GetString("format")
-		if isJSON == "json" {
-			return cli.FormatOutput(cmd, map[string]any{
+		formatFlag, _ := cmd.Flags().GetString("format")
+		if outFmt, ok := parseStructuredOutputFormat(formatFlag); ok {
+			return cli.FormatOutputAs(cmd, outFmt, map[string]any{
 				objects.FieldKeyStatus: objects.ObjectStatusSuccess,
 				"report":               report,
 				"telemetry":            telemetry,

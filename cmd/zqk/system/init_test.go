@@ -140,6 +140,7 @@ func registerInitTestCleanup(t *testing.T, dir string) {
 		_ = ambient.StopDaemon(dir)
 		_ = WaitProjectCacheBackgroundWork(context.Background(), dir)
 		validation.StopSharedValidationCacheForTest(dir)
+		_ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(dir, nil))
 		if provider, ok := storage.GetGlobalStorageProviderCache().Get(dir); ok {
 			_ = provider.Shutdown(context.Background())
 			storage.GetGlobalStorageProviderCache().Delete(dir)

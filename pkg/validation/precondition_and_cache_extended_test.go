@@ -281,7 +281,7 @@ func TestValidationTierConfig_GlobalAndTiers(t *testing.T) {
 }
 
 func TestNamespaceRegistry_loadDefaultNamespaces(t *testing.T) {
-	nr := NewNamespaceRegistry("")
+	nr := NewNamespaceRegistry(t.TempDir())
 	nr.loadDefaultNamespaces()
 
 	ns := nr.GetNamespaceForKind(objects.KindBacklogItem)

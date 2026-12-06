@@ -860,6 +860,7 @@ func TestToolsWorkflow_Comprehensive(t *testing.T) {
 	_ = enabled
 
 	server := NewServer()
+	server.SetProjectRoot(t.TempDir())
 	RegisterWorkflowTools(server, secCtx)
 
 	// workflowExecContext

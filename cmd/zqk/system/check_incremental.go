@@ -1,8 +1,8 @@
 package system
 
 import (
-	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/fatih/color"
@@ -199,8 +199,19 @@ func deduplicateIssues(issues []Issue) []Issue {
 	return deduped
 }
 
+func parseStructuredOutputFormat(format string) (cli.OutputFormat, bool) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "json":
+		return cli.FormatJSON, true
+	case "yaml", "yml":
+		return cli.FormatYAML, true
+	default:
+		return "", false
+	}
+}
+
 func renderIncrementalClean(cmd *cobra.Command, format string, stagedOnly bool, duration time.Duration) error {
-	if format == "json" {
+	if outFmt, ok := parseStructuredOutputFormat(format); ok {
 		summary := systemcheck.IncrementalCheckSummary{
 			DirtyFilesCount:   0,
 			DeletedFilesCount: 0,
@@ -210,11 +221,7 @@ func renderIncrementalClean(cmd *cobra.Command, format string, stagedOnly bool, 
 			BlockingIssues:    0,
 			Duration:          duration,
 		}
-		data, err := json.MarshalIndent(summary, "", "  ")
-		if err != nil {
-			return err
-		}
-		return cli.WriteOutput(cmd, append(data, '\n'))
+		return cli.FormatOutputAs(cmd, outFmt, summary)
 	}
 
 	green := color.New(color.FgGreen, color.Bold).SprintFunc()
@@ -257,7 +264,7 @@ func renderIncrementalResults(
 		}
 	}
 
-	if format == "json" {
+	if outFmt, ok := parseStructuredOutputFormat(format); ok {
 		summary := systemcheck.IncrementalCheckSummary{
 			DirtyFilesCount:   len(dirtyFiles),
 			DeletedFilesCount: len(deletedPaths),
@@ -267,11 +274,7 @@ func renderIncrementalResults(
 			BlockingIssues:    blockingIssues,
 			Duration:          duration,
 		}
-		data, err := json.MarshalIndent(summary, "", "  ")
-		if err != nil {
-			return err
-		}
-		_ = cli.WriteOutput(cmd, append(data, '\n'))
+		_ = cli.FormatOutputAs(cmd, outFmt, summary)
 		return evaluateSystemCheckPristine(results, nil, ctx.ProjectRoot)
 	}
 

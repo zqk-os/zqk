@@ -223,6 +223,8 @@ func TestContextBuilder_FindNodeByName(t *testing.T) {
 }
 
 func TestBrandSettings_ErrorBranches(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", "")
 	if _, err := LoadBrandSettings(""); err == nil {
 		t.Fatal("expected error for empty projectRoot in LoadBrandSettings")
 	}

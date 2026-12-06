@@ -118,6 +118,7 @@ func TestEnqueueMintPromoteJob(t *testing.T) {
 
 	// Valid job creation with isolated project
 	testRoot := t.TempDir()
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	repoRoot := zqkenv.ProjectRoot().Get()
 	if repoRoot == "" {
@@ -145,6 +146,7 @@ func TestEnqueueMintPromoteJob(t *testing.T) {
 
 func TestNewObject_EdgeCases(t *testing.T) {
 	testRoot := t.TempDir()
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	repoRoot := zqkenv.ProjectRoot().Get()
 	if repoRoot == "" {
@@ -205,6 +207,7 @@ func TestNewTestCase_Aliases(t *testing.T) {
 
 func TestNewCriteria_DefaultCategory(t *testing.T) {
 	testRoot := t.TempDir()
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	repoRoot := zqkenv.ProjectRoot().Get()
 	if repoRoot == "" {
@@ -260,6 +263,7 @@ func TestNewCriteria_DefaultCategory(t *testing.T) {
 
 func TestNewObject_AgentTaskEstimatedEffort(t *testing.T) {
 	testRoot := t.TempDir()
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
 	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 	repoRoot := zqkenv.ProjectRoot().Get()
 	if repoRoot == "" {

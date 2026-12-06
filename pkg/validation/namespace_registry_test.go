@@ -13,7 +13,7 @@ import (
 
 func TestNamespaceRegistry_GetNamespaceForKind(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 	if err := registry.LoadNamespaces(); err != nil {
 		t.Fatalf("Failed to load namespaces: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestNamespaceRegistry_GetNamespaceForKind(t *testing.T) {
 
 func TestNamespaceRegistry_RegisterNamespace(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 
 	// Register a custom namespace
 	registry.RegisterNamespace("custom_kind", "domain:custom")
@@ -67,7 +67,7 @@ func TestNamespaceRegistry_RegisterNamespace(t *testing.T) {
 
 func TestNamespaceRegistry_GetAllNamespaces(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 	if err := registry.LoadNamespaces(); err != nil {
 		t.Fatalf("Failed to load namespaces: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestNamespaceRegistry_GetAllNamespaces(t *testing.T) {
 
 func TestNamespaceRegistry_InferNamespaceFromKind(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 
 	tests := []struct {
 		kind        string
@@ -142,7 +142,7 @@ func TestNamespaceRegistry_InferNamespaceFromKind(t *testing.T) {
 // TestNamespaceRegistry_InferNamespaceFromKind_WithRegistered tests inference with registered namespaces
 func TestNamespaceRegistry_InferNamespaceFromKind_WithRegistered(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 
 	// Register a custom namespace
 	registry.RegisterNamespace("custom_kind", "domain:custom")
@@ -186,10 +186,15 @@ func TestGetNamespaceRegistry(t *testing.T) {
 		t.Error("GetNamespaceRegistry() returned registry with no namespaces")
 	}
 
-	// Verify it can resolve a known kind
+	// Verify it can resolve a known kind (workspace specs may map goal to a pack namespace such as zqk:project_mgmt)
 	namespace := registry1.GetNamespaceForKind("goal")
-	if namespace != DefaultNamespaceKernel {
-		t.Errorf("GetNamespaceRegistry() registry returned wrong namespace for 'goal': got %q, want DefaultNamespaceKernel", namespace)
+	if namespace == "" {
+		t.Error("GetNamespaceRegistry() registry returned empty namespace for 'goal'")
+	}
+
+	// Verify unknown kinds fall back to DefaultNamespaceKernel
+	if got := registry1.GetNamespaceForKind("unknown_singleton_kind"); got != DefaultNamespaceKernel {
+		t.Errorf("GetNamespaceRegistry() registry returned wrong default namespace for unknown kind: got %q, want %q", got, DefaultNamespaceKernel)
 	}
 }
 
@@ -226,7 +231,7 @@ func TestGetNamespaceRegistry_ConcurrentAccess(t *testing.T) {
 // This tests loadDefaultNamespaces() indirectly through LoadNamespaces()
 func TestNamespaceRegistry_LoadDefaultNamespaces(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 
 	// LoadNamespaces should call loadDefaultNamespaces internally
 	if err := registry.LoadNamespaces(); err != nil {
@@ -277,18 +282,25 @@ func TestDiscoverSpecsDirForRegistry(t *testing.T) {
 		t.Logf("LoadNamespaces() failed (may be expected if specs dir not found): %v", err)
 	}
 
-	// Even if specs dir is not found, default namespaces should still work
+	// Even if specs dir is not found, namespaces should still resolve (workspace specs may map goal to a pack namespace)
 	namespace := registry.GetNamespaceForKind("goal")
-	if namespace != DefaultNamespaceKernel {
-		t.Errorf("GetNamespaceForKind(\"goal\") = %q, want DefaultNamespaceKernel (should work even if specs dir not found)", namespace)
+	if namespace == "" {
+		t.Error("GetNamespaceForKind(\"goal\") returned empty namespace (should work even if specs dir not found)")
+	}
+	if got := registry.GetNamespaceForKind("unknown_discovered_kind"); got != DefaultNamespaceKernel {
+		t.Errorf("GetNamespaceForKind(\"unknown_discovered_kind\") = %q, want %q", got, DefaultNamespaceKernel)
 	}
 }
 
 // TestNewNamespaceRegistry_WithSpecsDir tests explicit specs directory
 func TestNewNamespaceRegistry_WithSpecsDir(t *testing.T) {
 	t.Parallel()
-	// Test with explicit specs directory (if it exists)
-	specsDir := paths.ProcessInternalObjectSpecsDir
+	// Use a controlled temporary specs directory fixture so the test does not depend on live workspace specs
+	specsDir := t.TempDir()
+	specPath := filepath.Join(specsDir, "fixture_kind.yaml")
+	if err := fileutil.WriteFile(specPath, []byte("kind: fixture_kind\nnamespace_id: domain:fixture\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("Failed to write fixture spec: %v", err)
+	}
 
 	registry := NewNamespaceRegistry(specsDir)
 	if registry == nil {
@@ -296,15 +308,19 @@ func TestNewNamespaceRegistry_WithSpecsDir(t *testing.T) {
 	}
 
 	// Should be able to load namespaces
-	err := registry.LoadNamespaces()
-	if err != nil {
-		t.Logf("LoadNamespaces() failed (may be expected if specs dir doesn't exist): %v", err)
+	if err := registry.LoadNamespaces(); err != nil {
+		t.Fatalf("LoadNamespaces() failed: %v", err)
+	}
+
+	// Should load spec overlay from explicit specs directory
+	if got := registry.GetNamespaceForKind("fixture_kind"); got != "domain:fixture" {
+		t.Errorf("GetNamespaceForKind(\"fixture_kind\") = %q, want %q", got, "domain:fixture")
 	}
 
 	// Should still have default namespaces
 	namespace := registry.GetNamespaceForKind("goal")
 	if namespace != DefaultNamespaceKernel {
-		t.Errorf("GetNamespaceForKind(\"goal\") = %q, want DefaultNamespaceKernel", namespace)
+		t.Errorf("GetNamespaceForKind(\"goal\") = %q, want %q", namespace, DefaultNamespaceKernel)
 	}
 }
 
@@ -473,7 +489,7 @@ fields:
 // TestNamespaceRegistry_GetSubordinateNamespaces tests subordinate namespace retrieval
 func TestNamespaceRegistry_GetSubordinateNamespaces(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 	if err := registry.LoadNamespaces(); err != nil {
 		t.Fatalf("Failed to load namespaces: %v", err)
 	}
@@ -526,7 +542,7 @@ func TestNamespaceRegistry_GetSubordinateNamespaces(t *testing.T) {
 // TestNamespaceRegistry_IsSubordinateOf tests hierarchy checks
 func TestNamespaceRegistry_IsSubordinateOf(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 
 	tests := []struct {
 		childNamespaceID  string
@@ -591,7 +607,7 @@ func TestNamespaceRegistry_IsSubordinateOf(t *testing.T) {
 // TestNamespaceRegistry_GetParentNamespace tests parent namespace extraction
 func TestNamespaceRegistry_GetParentNamespace(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 
 	tests := []struct {
 		subordinateNamespaceID string
@@ -653,7 +669,7 @@ func TestNamespaceRegistry_GetParentNamespace(t *testing.T) {
 // TestNamespaceRegistry_LoadSubordinateNamespaces tests that subordinate namespaces are loaded from config
 func TestNamespaceRegistry_LoadSubordinateNamespaces(t *testing.T) {
 	t.Parallel()
-	registry := NewNamespaceRegistry("")
+	registry := NewNamespaceRegistry(t.TempDir())
 	if err := registry.LoadNamespaces(); err != nil {
 		t.Fatalf("Failed to load namespaces: %v", err)
 	}

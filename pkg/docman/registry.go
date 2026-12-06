@@ -13,10 +13,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
-const emptyValue = ""
+const (
+	emptyValue            = ""
+	markdownFileExtension = ".md"
+	pathListSeparator     = ","
+)
 
 // Registry manages doc_entry object creation and registration
 type Registry struct {
@@ -176,6 +181,107 @@ func (r *Registry) RegisterSubtrees(ctx context.Context, profile string, subtree
 		Int("count", len(files)).
 		Log()
 
+	return r.registerFiles(ctx, profile, files, dryRun)
+}
+
+// RegisterPaths validates and registers specific markdown file path(s) without scanning the docs tree.
+// Entries in rawPaths may be repeatable and/or comma-separated, relative to projectRoot or absolute paths inside projectRoot.
+// Fails closed if any path escapes projectRoot, does not exist on disk, is a directory, or is not a .md file.
+func (r *Registry) RegisterPaths(ctx context.Context, profile string, rawPaths []string, dryRun bool) (created int, skipped int, err error) {
+	files, err := r.resolveMarkdownPaths(rawPaths)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	logger := logging.GetLoggerFromProfile(profile)
+	logging.Fluent(logger).Info("Resolved targeted markdown files").
+		Int("count", len(files)).
+		Log()
+
+	return r.registerFiles(ctx, profile, files, dryRun)
+}
+
+// resolveMarkdownPaths splits, trims, normalizes, and validates raw path arguments into MarkdownFile targets.
+func (r *Registry) resolveMarkdownPaths(rawPaths []string) ([]*MarkdownFile, error) {
+	if strings.TrimSpace(r.projectRoot) == emptyValue {
+		return nil, errfmt.Errorf("project root cannot be empty")
+	}
+	absRoot, err := filepath.Abs(r.projectRoot)
+	if err != nil {
+		return nil, errfmt.Newf("failed to resolve project root %q", r.projectRoot).Wrap(err)
+	}
+	absRoot = filepath.Clean(absRoot)
+
+	candidates := make([]string, 0, len(rawPaths))
+	for _, entry := range rawPaths {
+		for _, part := range strings.Split(entry, pathListSeparator) {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == emptyValue {
+				continue
+			}
+			candidates = append(candidates, trimmed)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, errfmt.Errorf("no documentation paths specified")
+	}
+
+	files := make([]*MarkdownFile, 0, len(candidates))
+	for _, raw := range candidates {
+		file, err := resolveSingleMarkdownPath(absRoot, raw)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+
+	return files, nil
+}
+
+// resolveSingleMarkdownPath normalizes and validates a single markdown file path within absRoot.
+func resolveSingleMarkdownPath(absRoot, raw string) (*MarkdownFile, error) {
+	var absPath string
+	var normRel string
+
+	if filepath.IsAbs(raw) {
+		absPath = filepath.Clean(raw)
+		if !fileutil.IsPathWithinDir(absPath, absRoot) {
+			return nil, errfmt.Errorf("documentation path %q escapes project root", raw)
+		}
+		rel, err := filepath.Rel(absRoot, absPath)
+		if err != nil {
+			return nil, errfmt.Newf("failed to compute relative path for %q", raw).Wrap(err)
+		}
+		normRel = paths.NormalizeDocEntryPathForKey(rel)
+	} else {
+		normRel = paths.NormalizeDocEntryPathForKey(raw)
+		absPath = filepath.Join(absRoot, filepath.FromSlash(normRel))
+		if !fileutil.IsPathWithinDir(absPath, absRoot) {
+			return nil, errfmt.Errorf("documentation path %q escapes project root", raw)
+		}
+	}
+
+	info, err := fileutil.Stat(absPath)
+	if err != nil {
+		return nil, errfmt.Newf("documentation path %q not found", raw).Wrap(err)
+	}
+	if info.IsDir() {
+		return nil, errfmt.Errorf("documentation path %q is a directory, expected a markdown file", raw)
+	}
+	if !strings.HasSuffix(strings.ToLower(normRel), markdownFileExtension) {
+		return nil, errfmt.Errorf("documentation path %q is not a markdown (%s) file", raw, markdownFileExtension)
+	}
+
+	return &MarkdownFile{
+		Path:    absPath,
+		RelPath: normRel,
+	}, nil
+}
+
+// registerFiles parses metadata and creates doc_entry objects for the given markdown files.
+func (r *Registry) registerFiles(ctx context.Context, profile string, files []*MarkdownFile, dryRun bool) (registered, skipped int, err error) {
+	logger := logging.GetLoggerFromProfile(profile)
+
 	// Get existing entries
 	existing, maxID, err := r.GetExistingEntries(ctx, profile)
 	if err != nil {
@@ -231,6 +337,7 @@ func (r *Registry) RegisterSubtrees(ctx context.Context, profile string, subtree
 				String("title", metadata.Title).
 				Log()
 			created++
+			existing[key] = docID
 			continue
 		}
 

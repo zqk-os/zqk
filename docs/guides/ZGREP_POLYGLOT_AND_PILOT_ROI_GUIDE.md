@@ -49,6 +49,7 @@ zqk init --merge
 | Find methods belonging to a class, struct, or Rust `impl` | `zqk grep --ast --recv OrderService` |
 | Find functions/methods matching a symbol name | `zqk grep --ast --kind func "Validate"` |
 | Token-budgeted compact output for AI coding agents | `zqk grep "payment" -f compact --max-tokens 2000` |
+| Repeatable `--include` and `--exclude` glob filtering | `zqk grep --include '*.go' --exclude '*_test.go' -l "Engine"` |
 | Instant side-by-side token & latency self-benchmark | `zqk grep --bench "payment"` (or `-f json`) |
 | Rebuild persistent trigram index cache (with cold-index stats) | `zqk grep --reindex -f json` |
 

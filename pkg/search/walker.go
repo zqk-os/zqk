@@ -169,7 +169,10 @@ func CollectFiles(root string, opts SearchOptions) ([]string, error) {
 	return files, nil
 }
 
-func shouldSkipDirForOptions(name string, opts SearchOptions) bool {
+func shouldSkipDirForOptions(name, relDir string, opts SearchOptions) bool {
+	if len(opts.ExcludePatterns) > 0 && matchesExcludePattern(relDir, opts.ExcludePatterns) {
+		return true
+	}
 	if name == "vendor" && opts.IncludeVendor {
 		for _, exclude := range opts.ExcludePatterns {
 			if strings.EqualFold(name, exclude) {
@@ -184,6 +187,13 @@ func shouldSkipDirForOptions(name string, opts SearchOptions) bool {
 // collectFilesWithMeta walks root using the canonical ignore and symlink rules
 // (never following symlinks) and returns each candidate file alongside its mtime/size metadata.
 func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, error) {
+	if err := validateExcludePatterns(opts.ExcludePatterns); err != nil {
+		return nil, err
+	}
+	if err := validateIncludePatterns(opts.IncludePatterns); err != nil {
+		return nil, err
+	}
+
 	root = filepath.Clean(root)
 	info, err := fileutil.Stat(root)
 	if err != nil {
@@ -191,6 +201,12 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 	}
 
 	if !info.IsDir() {
+		if !matchesIncludePattern(root, opts.IncludePatterns) {
+			return nil, nil
+		}
+		if matchesExcludePattern(root, opts.ExcludePatterns) {
+			return nil, nil
+		}
 		if !MatchExtension(root, opts.FileExtensions) {
 			return nil, nil
 		}
@@ -218,7 +234,11 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 			if path == root {
 				return nil
 			}
-			if shouldSkipDirForOptions(d.Name(), opts) {
+			relDir, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				relDir = d.Name()
+			}
+			if shouldSkipDirForOptions(d.Name(), relDir, opts) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -226,6 +246,19 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 
 		if !d.Type().IsRegular() {
 			return nil
+		}
+
+		if len(opts.ExcludePatterns) > 0 || len(opts.IncludePatterns) > 0 {
+			relPath, relErr := filepath.Rel(root, path)
+			if relErr != nil {
+				relPath = path
+			}
+			if len(opts.IncludePatterns) > 0 && !matchesIncludePattern(relPath, opts.IncludePatterns) {
+				return nil
+			}
+			if len(opts.ExcludePatterns) > 0 && matchesExcludePattern(relPath, opts.ExcludePatterns) {
+				return nil
+			}
 		}
 
 		name := d.Name()

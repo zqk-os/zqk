@@ -7,7 +7,7 @@ Aliases:
   quickstart, quick-start, start-here
 
 Flags:
-      --format string   Output format (text|json) (default "text")
+      --format string   Output format (text|json|yaml) (default "text")
 
 Global Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

@@ -216,3 +216,85 @@ func TestVerifier_ArchiveMissingAndDryRun(t *testing.T) {
 		t.Fatalf("expected subsequent verify to skip archived entry cleanly, got: %+v", resAfter)
 	}
 }
+
+func TestVerifier_Verify_PathsFilter(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	docARel := "docs/architecture/a.md"
+	docBRel := "docs/guides/b.md"
+	fullA := filepath.Join(tmpDir, docARel)
+	fullB := filepath.Join(tmpDir, docBRel)
+
+	for _, full := range []string{fullA, fullB} {
+		if err := fileutil.MkdirAll(filepath.Dir(full), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir failed: %v", err)
+		}
+	}
+
+	contentA := "# Doc A\nAlpha"
+	contentB := "# Doc B\nBeta"
+	if err := fileutil.WriteFile(fullA, []byte(contentA), paths.FilePerm644); err != nil {
+		t.Fatalf("write A failed: %v", err)
+	}
+	if err := fileutil.WriteFile(fullB, []byte(contentB), paths.FilePerm644); err != nil {
+		t.Fatalf("write B failed: %v", err)
+	}
+
+	hashA := sha256.Sum256([]byte(contentA))
+	hashB := sha256.Sum256([]byte(contentB))
+
+	mockStorage := newMockDocStorageProvider()
+	ctx := context.Background()
+
+	_ = mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-PATH-A",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   docARel,
+		"content_hash":         hex.EncodeToString(hashA[:]),
+		"content_size":         int64(len(contentA)),
+	})
+	_ = mockStorage.Create(ctx, nil, map[string]any{
+		objects.FieldKeyID:     "DOC-PATH-B",
+		objects.FieldKeyKind:   objects.KindDocEntry,
+		objects.FieldKeyStatus: objects.ObjectStatusActive,
+		objects.FieldKeyPath:   docBRel,
+		"content_hash":         hex.EncodeToString(hashB[:]),
+		"content_size":         int64(len(contentB)),
+	})
+
+	verifier := NewVerifier(mockStorage, tmpDir)
+
+	// 1. Single path with leading ./ normalizes cleanly and verifies only doc A
+	resSingle, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths: []string{"./docs/architecture/a.md"},
+	})
+	if err != nil {
+		t.Fatalf("single path verify error: %v", err)
+	}
+	if resSingle.TotalChecked != 1 || resSingle.Passed != 1 || len(resSingle.Violations) != 0 {
+		t.Fatalf("expected 1 checked / 1 passed for single path, got: %+v", resSingle)
+	}
+
+	// 2. Comma-separated paths verify both docs
+	resCSV, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths: []string{"docs/architecture/a.md, docs/guides/b.md"},
+	})
+	if err != nil {
+		t.Fatalf("csv path verify error: %v", err)
+	}
+	if resCSV.TotalChecked != 2 || resCSV.Passed != 2 {
+		t.Fatalf("expected 2 checked / 2 passed for csv paths, got: %+v", resCSV)
+	}
+
+	// 3. Unmatched path checks 0 entries cleanly
+	resUnmatched, err := verifier.Verify(ctx, "debug", VerifyOptions{
+		Paths: []string{"docs/nonexistent.md"},
+	})
+	if err != nil {
+		t.Fatalf("unmatched path verify error: %v", err)
+	}
+	if resUnmatched.TotalChecked != 0 || resUnmatched.Passed != 0 {
+		t.Fatalf("expected 0 checked for unmatched path, got: %+v", resUnmatched)
+	}
+}

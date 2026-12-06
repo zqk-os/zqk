@@ -42,6 +42,7 @@ func setupCycle138TestKernel(t *testing.T) (string, *cli.Processor) {
 			t.Logf("cleanup teardown error: %v", teardownErr)
 		}
 	})
+	t.Setenv("ZQK_PROJECT_ROOT", "")
 	t.Setenv("ZQK_TEST_ROOT", tmpDir)
 
 	cmd := NewQueryCmd()

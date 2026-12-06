@@ -179,7 +179,9 @@ func saveToIoIndex(projectRoot, targetURL string, rec *IoCacheRecord) {
 	index[targetURL] = rec
 	data, err := json.Marshal(index)
 	if err == nil {
-		_ = fileutil.WriteSecureFile(indexPath, data)
+		if mkErr := fileutil.MkdirAll(filepath.Dir(indexPath), fileutil.StandardDirPerm); mkErr == nil {
+			_ = fileutil.WriteSecureFile(indexPath, data)
+		}
 	}
 }
 
