@@ -95,10 +95,10 @@ func (e *BranchHygieneEngine) CurrentBranch(ctx context.Context) (string, error)
 // EvaluateConvergence evaluates whether an integration branch is fully merged into trunk
 // and calculates ahead/behind commit divergence metrics.
 func (e *BranchHygieneEngine) EvaluateConvergence(ctx context.Context, branchName string) (*ConvergenceGateResult, error) {
-	branch := strings.TrimSpace(branchName)
-	if branch == "" {
-		return nil, errfmt.Errorf("branch name cannot be empty")
+	if err := validateGitArg("branchName", branchName); err != nil {
+		return nil, err
 	}
+	branch := strings.TrimSpace(branchName)
 
 	trunkRef := e.trunkBranch
 	// Prefer remote tracking trunk if available
