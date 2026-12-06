@@ -1,6 +1,8 @@
 package snapshot
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -46,7 +48,7 @@ func ExpandCheckSnapshotBackground(snapshotPath, outputPath string, logger loggi
 	}
 	defer outFile.Close()
 
-	decoder := json.NewDecoder(file)
+	reader := bufio.NewReader(file)
 	encoder := json.NewEncoder(outFile)
 	encoder.SetEscapeHTML(false)
 
@@ -54,26 +56,32 @@ func ExpandCheckSnapshotBackground(snapshotPath, outputPath string, logger loggi
 	skippedCount := 0
 
 	for {
-		var result systemcheck.CheckResult
-		if err := decoder.Decode(&result); err != nil {
-			if err == io.EOF {
+		line, readErr := reader.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			var result systemcheck.CheckResult
+			if err := json.Unmarshal(trimmed, &result); err != nil {
+				if skippedCount == 0 {
+					logging.Fluent(logger).Warn("Skipping malformed line in snapshot (likely corruption)").WithError(err).Log()
+				}
+				skippedCount++
+			} else {
+				enriched := EnrichCheckResult(&result)
+				if err := encoder.Encode(enriched); err != nil {
+					return errfmt.Newf("failed to encode result").Wrap(err)
+				}
+
+				processedCount++
+				if processedCount%1000 == 0 {
+					_ = outFile.Sync()
+				}
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
 				break
 			}
-			if skippedCount == 0 {
-				logging.Fluent(logger).Warn("Skipping malformed line in snapshot (likely corruption)").WithError(err).Log()
-			}
-			skippedCount++
-			continue
-		}
-
-		enriched := EnrichCheckResult(&result)
-		if err := encoder.Encode(enriched); err != nil {
-			return errfmt.Newf("failed to encode result").Wrap(err)
-		}
-
-		processedCount++
-		if processedCount%1000 == 0 {
-			_ = outFile.Sync()
+			return errfmt.Newf("failed to read snapshot line").Wrap(readErr)
 		}
 	}
 
