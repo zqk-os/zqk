@@ -52,17 +52,17 @@ type RouteRequest struct {
 
 // RouteDecision captures the decision, rewrites, and metrics resulting from gradient router pipeline evaluation.
 type RouteDecision struct {
-	OriginalCommand  string `json:"original_command,omitempty"`
-	RewrittenCommand string `json:"rewritten_command,omitempty"`
-	TargetTool       string `json:"target_tool,omitempty"`
-	Action           string `json:"action"` // "intercept", "passthrough", "fallback"
-	Intercepted      bool   `json:"intercepted"`
-	Bypassed         bool   `json:"bypassed"`
-	Fallback         bool   `json:"fallback"`
-	Reason           string `json:"reason,omitempty"`
-	Stage            string `json:"stage,omitempty"`
-	TokenBudget      int    `json:"token_budget,omitempty"`
-	EstimatedTokens  int    `json:"estimated_tokens,omitempty"`
+	OriginalCommand  string `json:"original_command,omitempty" yaml:"original_command,omitempty"`
+	RewrittenCommand string `json:"rewritten_command,omitempty" yaml:"rewritten_command,omitempty"`
+	TargetTool       string `json:"target_tool,omitempty" yaml:"target_tool,omitempty"`
+	Action           string `json:"action" yaml:"action"` // "intercept", "passthrough", "fallback"
+	Intercepted      bool   `json:"intercepted" yaml:"intercepted"`
+	Bypassed         bool   `json:"bypassed" yaml:"bypassed"`
+	Fallback         bool   `json:"fallback" yaml:"fallback"`
+	Reason           string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Stage            string `json:"stage,omitempty" yaml:"stage,omitempty"`
+	TokenBudget      int    `json:"token_budget,omitempty" yaml:"token_budget,omitempty"`
+	EstimatedTokens  int    `json:"estimated_tokens,omitempty" yaml:"estimated_tokens,omitempty"`
 }
 
 // routingState tracks mutable context as a RouteRequest progresses through the routing pipeline.
