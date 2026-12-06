@@ -57,7 +57,22 @@ func newRecallCmd() *cobra.Command {
 	return cmd
 }
 
+func sanitizeNote(note string) string {
+	cleaned := strings.ReplaceAll(note, "\r\n", " ")
+	cleaned = strings.ReplaceAll(cleaned, "\n", " ")
+	cleaned = strings.ReplaceAll(cleaned, "\r", " ")
+	return strings.TrimSpace(cleaned)
+}
+
 func runSnapshot(cmd *cobra.Command, sessionID, pageID, note string) error {
+	if cmd == nil {
+		return fmt.Errorf("context snapshot: command is nil")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	pageID = strings.TrimSpace(pageID)
+	if sessionID == "" || pageID == "" {
+		return fmt.Errorf("context snapshot: session-id and page-id are required")
+	}
 	root := paths.ResolveProjectRoot(".")
 	hot, err := sessionpaging.NewStore(root)
 	if err != nil {
@@ -71,8 +86,8 @@ func runSnapshot(cmd *cobra.Command, sessionID, pageID, note string) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(note) != "" {
-		annotated := append(append([]byte{}, payload...), []byte("\n# note: "+note)...)
+	if cleanNote := sanitizeNote(note); cleanNote != "" {
+		annotated := append(append([]byte{}, payload...), []byte("\n# note: "+cleanNote)...)
 		if err := cold.Put(sessionID, pageID, annotated); err != nil {
 			return err
 		}
@@ -83,6 +98,14 @@ func runSnapshot(cmd *cobra.Command, sessionID, pageID, note string) error {
 }
 
 func runRecall(cmd *cobra.Command, sessionID, episodeID string) error {
+	if cmd == nil {
+		return fmt.Errorf("context recall: command is nil")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	episodeID = strings.TrimSpace(episodeID)
+	if sessionID == "" || episodeID == "" {
+		return fmt.Errorf("context recall: session-id and episode-id are required")
+	}
 	root := paths.ResolveProjectRoot(".")
 	cold, err := sessionpaging.NewColdStore(root)
 	if err != nil {
