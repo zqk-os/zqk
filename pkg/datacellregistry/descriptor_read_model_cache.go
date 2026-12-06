@@ -2,6 +2,7 @@ package datacellregistry
 
 import (
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -19,9 +20,10 @@ type descriptorReadModelCache struct {
 	snap *datacell.DescriptorReadModel
 }
 
-// normalizeProjectRootKey is the sync.Map key for descriptor caches so Abs-equivalent roots
-// (e.g. "/proj" vs "/proj/.") dedupe. See registry_test.go TestInvalidateDescriptorReadModelCache_equivalentProjectRoots.
+// normalizeProjectRootKey is the sync.Map key for descriptor caches so Abs- and symlink-equivalent
+// roots (e.g. "/proj" vs "/proj/." or "/var/..." vs "/private/var/...") dedupe.
 func normalizeProjectRootKey(root string) string {
+	root = strings.TrimSpace(root)
 	if root == "" {
 		return ""
 	}
@@ -29,15 +31,18 @@ func normalizeProjectRootKey(root string) string {
 	if err != nil {
 		return filepath.Clean(root)
 	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
 	return abs
 }
 
 func descriptorCacheForProject(root string) *descriptorReadModelCache {
-	if root == "" {
-		return &descriptorReadModelCache{root: root}
-	}
 	key := normalizeProjectRootKey(root)
-	v, _ := projectDescriptorCaches.LoadOrStore(key, &descriptorReadModelCache{root: root})
+	if key == "" {
+		return &descriptorReadModelCache{root: ""}
+	}
+	v, _ := projectDescriptorCaches.LoadOrStore(key, &descriptorReadModelCache{root: key})
 	return v.(*descriptorReadModelCache)
 }
 
@@ -47,10 +52,11 @@ func descriptorCacheForProject(root string) *descriptorReadModelCache {
 // stay aligned with on-disk index revisions. Any string that [filepath.Abs] resolves like
 // projectRoot clears the same entry (see [normalizeProjectRootKey]).
 func InvalidateDescriptorReadModelCache(projectRoot string) {
-	if projectRoot == "" {
+	key := normalizeProjectRootKey(projectRoot)
+	if key == "" {
 		return
 	}
-	projectDescriptorCaches.Delete(normalizeProjectRootKey(projectRoot))
+	projectDescriptorCaches.Delete(key)
 }
 
 // DescriptorReadModelForProject returns a [datacell.DescriptorReadModel] for projectRoot.
@@ -59,6 +65,7 @@ func InvalidateDescriptorReadModelCache(projectRoot string) {
 // [datacell.ReadModelIsStale] is false against that revision; otherwise reloads under lock
 // ([concurrency.RunInLock]).
 func DescriptorReadModelForProject(projectRoot string, currentSpecCacheRevision uint64) (*datacell.DescriptorReadModel, error) {
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" {
 		return nil, errfmt.Errorf("project root is required")
 	}
