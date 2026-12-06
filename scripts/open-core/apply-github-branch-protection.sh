@@ -23,6 +23,11 @@ if [ -z "$REPO" ]; then
   fi
 fi
 
+if ! [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || [[ "$REPO" == *".."* ]]; then
+  echo "❌ Error: Invalid GitHub repository identifier '${REPO}'. Expected OWNER/REPO." >&2
+  exit 2
+fi
+
 echo "🔒 Configuring branch protection for: ${REPO} (branch: main)"
 
 # Check gh CLI
