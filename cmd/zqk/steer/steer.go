@@ -147,13 +147,8 @@ func runSteerReset(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("resetting steering offsets: %w", err)
 	}
 
-	if format == "json" {
-		data, err := json.MarshalIndent(outcome, "", "  ")
-		if err != nil {
-			return err
-		}
-		cmd.Println(string(data))
-		return nil
+	if handled, err := writeSteerStructured(cmd, format, outcome); handled {
+		return err
 	}
 
 	cmd.Println("✓ Successfully reset all steering offsets and vector weights to kernel defaults.")
