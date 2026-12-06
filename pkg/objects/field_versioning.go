@@ -2,6 +2,8 @@ package objects
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -148,7 +150,7 @@ func GetFieldVersionInfo(fieldDef map[string]any) *FieldVersionInfo {
 
 // SetFieldVersionInfo sets version info in a field definition
 func SetFieldVersionInfo(fieldDef map[string]any, versionInfo *FieldVersionInfo) {
-	if fieldDef == nil {
+	if fieldDef == nil || versionInfo == nil {
 		return
 	}
 
@@ -305,17 +307,16 @@ func DetectBreakingChange(oldFieldDef, newFieldDef map[string]any) (bool, []stri
 		breakingReasons = append(breakingReasons, fmt.Sprintf("type changed from %s to %s", oldType, newType))
 	}
 
-	// Check required changes (adding required is breaking)
+	// Check required changes (adding required is breaking, including when old field had no validation block)
 	oldValidation, oldHasValidation := oldFieldDef[fieldSpecKeyValidation].(map[string]any)
 	newValidation, newHasValidation := newFieldDef[fieldSpecKeyValidation].(map[string]any)
-	if oldHasValidation && newHasValidation {
-		oldRequired, oldHasRequired := oldValidation[fieldSpecKeyRequired].(bool)
+	if newHasValidation {
+		oldRequired := false
+		if oldHasValidation {
+			oldRequired, _ = oldValidation[fieldSpecKeyRequired].(bool)
+		}
 		newRequired, newHasRequired := newValidation[fieldSpecKeyRequired].(bool)
-		if oldHasRequired && newHasRequired {
-			if !oldRequired && newRequired {
-				breakingReasons = append(breakingReasons, "field changed from optional to required")
-			}
-		} else if !oldHasRequired && newHasRequired && newRequired {
+		if newHasRequired && !oldRequired && newRequired {
 			breakingReasons = append(breakingReasons, "field changed from optional to required")
 		}
 	}
@@ -370,70 +371,55 @@ func DetectBreakingChange(oldFieldDef, newFieldDef map[string]any) (bool, []stri
 	return len(breakingReasons) > 0, breakingReasons
 }
 
-// incrementMajorVersion increments the major version (e.g., InitialFieldVersion -> DefaultSchemaVersion)
-func incrementMajorVersion(version string) string {
-	// Simple version increment - assumes SemVer format
-	// For production, use a proper SemVer library
-	if version == emptyValue {
-		return InitialFieldVersion
+func parseSemVerCore(version string) (major, minor, patch int, ok bool) {
+	trimmed := strings.TrimSpace(version)
+	trimmed = strings.TrimPrefix(trimmed, "v")
+	if idx := strings.IndexAny(trimmed, "-+"); idx >= 0 {
+		trimmed = trimmed[:idx]
 	}
-	// Simple increment: find first number and increment
-	// This is a simplified version - proper SemVer parsing would be better
-	parts := []rune(version)
-	for i, r := range parts {
-		if r >= '0' && r <= '9' {
-			// Found first digit - increment
-			if r == '9' {
-				// Handle carry
-				parts[i] = '0'
-				// Find next digit or add one
-				if i+1 < len(parts) && parts[i+1] == '.' {
-					// Look for next number
-					for j := i + 2; j < len(parts); j++ {
-						if parts[j] >= '0' && parts[j] <= '9' {
-							if parts[j] == '9' {
-								parts[j] = '0'
-							} else {
-								parts[j]++
-								break
-							}
-						}
-					}
-				}
-			} else {
-				parts[i]++
-			}
-			break
+	parts := strings.Split(trimmed, ".")
+	if len(parts) < 2 {
+		return 0, 0, 0, false
+	}
+	maj, err := strconv.Atoi(parts[0])
+	if err != nil || maj < 0 {
+		return 0, 0, 0, false
+	}
+	min, err := strconv.Atoi(parts[1])
+	if err != nil || min < 0 {
+		return 0, 0, 0, false
+	}
+	pat := 0
+	if len(parts) >= 3 {
+		p, err := strconv.Atoi(parts[2])
+		if err != nil || p < 0 {
+			return 0, 0, 0, false
 		}
+		pat = p
 	}
-	return string(parts)
+	return maj, min, pat, true
 }
 
-// incrementMinorVersion increments the minor version (e.g., InitialFieldVersion -> 1.1.0)
-func incrementMinorVersion(version string) string {
-	// Simple version increment - assumes SemVer format
-	// For production, use a proper SemVer library
-	if version == emptyValue {
+// incrementMajorVersion increments the major version (e.g., 1.2.3 -> 2.0.0, 9.0.0 -> 10.0.0)
+func incrementMajorVersion(version string) string {
+	if strings.TrimSpace(version) == emptyValue {
 		return InitialFieldVersion
 	}
-	// Find second number (after first dot) and increment
-	parts := []rune(version)
-	dotCount := 0
-	for i, r := range parts {
-		if r == '.' {
-			dotCount++
-			if dotCount == 1 {
-				// Found first dot, increment next number
-				if i+1 < len(parts) && parts[i+1] >= '0' && parts[i+1] <= '9' {
-					if parts[i+1] == '9' {
-						parts[i+1] = '0'
-					} else {
-						parts[i+1]++
-					}
-				}
-				break
-			}
-		}
+	major, _, _, ok := parseSemVerCore(version)
+	if !ok {
+		return version
 	}
-	return string(parts)
+	return fmt.Sprintf("%d.0.0", major+1)
+}
+
+// incrementMinorVersion increments the minor version (e.g., 1.9.3 -> 1.10.0)
+func incrementMinorVersion(version string) string {
+	if strings.TrimSpace(version) == emptyValue {
+		return InitialFieldVersion
+	}
+	major, minor, _, ok := parseSemVerCore(version)
+	if !ok {
+		return version
+	}
+	return fmt.Sprintf("%d.%d.0", major, minor+1)
 }
