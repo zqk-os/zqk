@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 ZQK Authors. All rights reserved.
+// Use of this source code is governed by an Apache-2.0 license.
+
+package skill
+
+import (
+	"bytes"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
+	"github.com/zqk-os/zqk/pkg/paths"
+	pkgskill "github.com/zqk-os/zqk/pkg/skill"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+type failingSkillWriter struct{}
+
+func (failingSkillWriter) Write(_ []byte) (int, error) {
+	return 0, errors.New("synthetic write failure")
+}
+
+func TestSkillVerifyAndSeal_TableYAMLAndEdgePaths(t *testing.T) {
+	t.Parallel()
+	root := setupTestSkillsProject(t, map[string]string{
+		"alpha": "---\nname: alpha\ndescription: Alpha skill\n---\n\n# Alpha\nBody.\n",
+		"beta":  "---\nname: beta\ndescription: Beta skill\n---\n\n# Beta\nBody.\n",
+	})
+
+	// Seal alpha with YAML output (testing "yml" alias and explicit --issuer).
+	sealYAMLOut, err := runSkillCommand(t, root, "seal", "alpha", "--issuer", "ops:release", "-f", "yml")
+	if err != nil {
+		t.Fatalf("seal alpha yaml failed: %v\n%s", err, sealYAMLOut)
+	}
+	var sealReport SealReport
+	if yerr := yaml.Unmarshal([]byte(sealYAMLOut), &sealReport); yerr != nil {
+		t.Fatalf("parse seal yaml: %v (raw=%s)", yerr, sealYAMLOut)
+	}
+	if !sealReport.OK || sealReport.Sealed != 1 || sealReport.Skills[0].Issuer != "ops:release" {
+		t.Fatalf("unexpected seal yaml report: %+v", sealReport)
+	}
+
+	// Verify --all in table format: alpha passes (truncated hash), beta fails (shows error).
+	tableOut, err := runSkillCommand(t, root, "verify", "--all", "-f", "table")
+	if err == nil {
+		t.Fatalf("expected verify --all table to fail because beta is unsealed, got:\n%s", tableOut)
+	}
+	if !strings.Contains(tableOut, "SKILL") || !strings.Contains(tableOut, "alpha") || !strings.Contains(tableOut, "beta") || !strings.Contains(tableOut, "failed") {
+		t.Fatalf("unexpected verify table output:\n%s", tableOut)
+	}
+
+	// Verify with conflicting name + --all fails cleanly.
+	if _, err := runSkillCommand(t, root, "verify", "alpha", "--all"); err == nil {
+		t.Fatal("expected error when verify specifies both skill name and --all")
+	}
+
+	// Seal non-existent skill fails cleanly.
+	if _, err := runSkillCommand(t, root, "seal", "does-not-exist"); err == nil {
+		t.Fatal("expected error sealing non-existent skill")
+	}
+
+	// Empty .zqk/skills directory yields "no skill packs found".
+	emptyRoot := t.TempDir()
+	emptySkillsDir := filepath.Join(emptyRoot, paths.ProjectDataDir, paths.SkillsSubdir)
+	if err := fileutil.MkdirAll(emptySkillsDir, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir empty skills dir: %v", err)
+	}
+	if _, err := runSkillCommand(t, emptyRoot, "verify", "--all"); err == nil || !strings.Contains(err.Error(), "no skill packs found") {
+		t.Fatalf("expected no skill packs found error, got: %v", err)
+	}
+
+	// Missing .zqk/skills directory fails discoverSkillNames.
+	missingRoot := t.TempDir()
+	if _, err := runSkillCommand(t, missingRoot, "verify", "--all"); err == nil {
+		t.Fatal("expected error when .zqk/skills directory does not exist")
+	}
+}
+
+func TestSkillHelpers_ResolveAndWriterErrorPaths(t *testing.T) {
+	t.Parallel()
+
+	// resolveFormat covers yml, yaml, json, and default table fallback.
+	if got := resolveFormat(nil, "yml"); got != "yaml" {
+		t.Fatalf("expected yaml for yml alias, got %q", got)
+	}
+	if got := resolveFormat(nil, "JSON"); got != "json" {
+		t.Fatalf("expected json, got %q", got)
+	}
+	if got := resolveFormat(nil, "invalid-format"); got != "table" {
+		t.Fatalf("expected table fallback, got %q", got)
+	}
+
+	// resolveProjectRoot fallback when cmd is nil or has empty --project-root.
+	if root := resolveProjectRoot(nil); strings.TrimSpace(root) == "" {
+		t.Fatal("expected non-empty fallback project root for nil cmd")
+	}
+	cmdNoFlag := &cobra.Command{Use: "test"}
+	if root := resolveProjectRoot(cmdNoFlag); strings.TrimSpace(root) == "" {
+		t.Fatal("expected non-empty fallback project root for command without flag")
+	}
+
+	// Writer error propagation across verify, seal, and eval reports.
+	failCmd := &cobra.Command{Use: "test"}
+	failCmd.SetOut(failingSkillWriter{})
+
+	vReport := VerifyReport{
+		OK:      true,
+		Checked: 1,
+		Skills:  []VerifyEntry{{Skill: "alpha", Valid: true, Status: "ok", SealHash: "0123456789abcdef"}},
+	}
+	for _, f := range []string{"json", "yaml", "table"} {
+		if err := writeVerifyReport(failCmd, f, vReport); err == nil {
+			t.Fatalf("expected writeVerifyReport(%s) to propagate writer error", f)
+		}
+	}
+
+	sReport := SealReport{
+		OK:     true,
+		Sealed: 1,
+		Skills: []SealEntry{{Skill: "alpha", Status: "sealed", SealHash: "0123456789abcdef"}},
+	}
+	for _, f := range []string{"json", "yaml", "table"} {
+		if err := writeSealReport(failCmd, f, sReport); err == nil {
+			t.Fatalf("expected writeSealReport(%s) to propagate writer error", f)
+		}
+	}
+
+	eReport := &pkgskill.EvalReport{
+		OK: false,
+		Skills: []pkgskill.EvalSkillResult{
+			{Skill: "alpha", Source: "workspace", SealOK: true, SchemaOK: false, RulesOK: true, Passed: false},
+		},
+		Summary: pkgskill.EvalSummary{Total: 1, Failed: 1, SchemaFailed: 1},
+	}
+	for _, f := range []string{"json", "yaml", "table"} {
+		if err := writeEvalReport(failCmd, f, eReport); err == nil {
+			t.Fatalf("expected writeEvalReport(%s) to propagate writer error", f)
+		}
+	}
+
+	// Verify eval writer error propagates cleanly from RunE as well.
+	root := setupTestSkillsProject(t, map[string]string{
+		"alpha": "---\nname: alpha\ndescription: Alpha skill\n---\n\n# Alpha\nBody.\n",
+	})
+	cmd := NewSkillCmd()
+	cmd.SetOut(failingSkillWriter{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--project-root", root, "verify", "alpha", "-f", "json"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "synthetic write failure") {
+		t.Fatalf("expected synthetic write failure from verify RunE, got: %v", err)
+	}
+}
