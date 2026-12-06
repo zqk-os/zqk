@@ -279,10 +279,17 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 					}
 					chunkNum++
 					if end < len(immIndices) && pauseBetween > 0 {
+						pauseTimer := time.NewTimer(pauseBetween)
 						select {
 						case <-pctx.Ctx.Done():
+							if !pauseTimer.Stop() {
+								select {
+								case <-pauseTimer.C:
+								default:
+								}
+							}
 							return nil, pctx.Ctx.Err()
-						case <-time.After(pauseBetween):
+						case <-pauseTimer.C:
 						}
 					}
 				}
