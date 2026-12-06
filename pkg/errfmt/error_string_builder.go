@@ -45,6 +45,9 @@ func NewErrorStringBuilder(template string, args ...any) *ErrorStringBuilder {
 
 // With appends another formatted message segment.
 func (b *ErrorStringBuilder) With(template string, args ...any) *ErrorStringBuilder {
+	if b == nil {
+		b = &ErrorStringBuilder{}
+	}
 	if strings.Contains(template, "%w") {
 		b.parts = append(b.parts, fmt.Errorf(template, args...).Error())
 		return b
@@ -55,6 +58,9 @@ func (b *ErrorStringBuilder) With(template string, args ...any) *ErrorStringBuil
 
 // AndOrDefault appends value, or defaultValue when value is empty after trimming.
 func (b *ErrorStringBuilder) AndOrDefault(value, defaultValue string) *ErrorStringBuilder {
+	if b == nil {
+		b = &ErrorStringBuilder{}
+	}
 	if strings.TrimSpace(value) == "" {
 		b.parts = append(b.parts, defaultValue)
 		return b
