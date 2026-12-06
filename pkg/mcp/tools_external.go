@@ -152,9 +152,11 @@ func HandleFetchChunk(ctx context.Context, args map[string]any) (any, error) {
 			wg.Wait()
 			close(waitDone)
 		})
+	chunkTimer := time.NewTimer(30 * time.Second)
+	defer chunkTimer.Stop()
 	select {
 	case <-waitDone:
-	case <-time.After(30 * time.Second):
+	case <-chunkTimer.C:
 		return nil, fmt.Errorf("timeout waiting for chunker")
 	}
 

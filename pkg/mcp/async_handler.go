@@ -127,8 +127,10 @@ func (a *AsyncHandler) Handle(ctx context.Context, method string, params json.Ra
 			timeoutData := map[string]any{"timeout": a.timeout.String()}
 			// Give the handler goroutine a moment to send partial result (with stderr) after process kill.
 			// Stderr may contain [MCP_INIT_TRACE] lines showing where CLI init hung.
+			partialTimer := time.NewTimer(200 * time.Millisecond)
 			select {
 			case res := <-resultChan:
+				partialTimer.Stop()
 				if res.result != nil {
 					if m, ok := res.result.(map[string]any); ok {
 						if s, ok := m["stderr"].(string); ok && s != emptyValue {
@@ -137,7 +139,7 @@ func (a *AsyncHandler) Handle(ctx context.Context, method string, params json.Ra
 						}
 					}
 				}
-			case <-time.After(200 * time.Millisecond):
+			case <-partialTimer.C:
 			}
 			return nil, &JSONRPCError{
 				Code:    ServerError,
