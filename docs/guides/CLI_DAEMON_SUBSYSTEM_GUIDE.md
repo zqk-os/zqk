@@ -71,10 +71,12 @@ The CLI entrypoint for daemon management is `zqk daemon`. It provides a clean, p
 
 | Subcommand | Syntax | Mode | Description |
 | :--- | :--- | :--- | :--- |
-| `status` | `zqk daemon status [name]` | Online / Offline | Displays running state, PID, PGID, restart counts, or offline registry specs. |
+| `status` | `zqk daemon status [name] [--enabled-only] [--stale-only] [--strict]` | Online / Offline | Displays running state, PID, PGID, restart counts, binary freshness, or offline registry specs. Use `--strict` to fail closed if the overseer is stopped, any enabled daemon is not running, or any daemon runs a stale binary. |
 | `start` | `zqk daemon start <name>` | Online / Offline | Signals the overseer to start a daemon immediately, or marks it `enabled` offline. |
 | `stop` | `zqk daemon stop <name>` | Online / Offline | Stops a running daemon via overseer, or marks it `disabled` offline. |
 | `restart` | `zqk daemon restart <name>` | Online Only | Triggers an immediate in-flight restart of a managed process via IPC. |
+| `recycle` | `zqk daemon recycle [--stop-only]` | Online / Host | Gracefully stops standalone or overseer-managed daemons for the current project root and restarts them under the unified overseer on the current binary (or stops only with `--stop-only`). |
+| `top` | `zqk daemon top [name] [--count N] [--interval 2s] [--max-rss-mb M] [--max-test-procs P]` | Online | Displays live resource telemetry (RSS, CPU%, open FDs, child process counts, and host `.test` process warnings) with optional CI failure thresholds. |
 | `enable` | `zqk daemon enable <name>` | Online / Offline | Sets desired state to `enabled` (online triggers start; offline sets autostart). |
 | `disable` | `zqk daemon disable <name>` | Online / Offline | Sets desired state to `disabled` (online stops; offline clears autostart). |
 | `add` | `zqk daemon add <name> [flags] -- <cmd...>` | Online / Offline | Registers a new daemon specification in the registry and overseer runtime. |
@@ -274,7 +276,22 @@ zqk daemon service cleanup-legacy
 zqk daemon service uninstall
 ```
 
-### 7.3 Troubleshooting & Diagnostics
+### 7.3 Recycling & Live Telemetry
+```bash
+# Recycle all project daemons onto a newly rebuilt zqk binary
+zqk daemon recycle
+
+# Fail closed in scripts if any enabled daemon is stopped or running a stale binary
+zqk daemon status --strict
+
+# Inspect live RSS, CPU%, open FDs, child processes, and host .test process count
+zqk daemon top
+
+# Enforce resource budgets in CI (non-zero exit if thresholds are exceeded)
+zqk daemon top --max-rss-mb 1024 --max-test-procs 16 -f json
+```
+
+### 7.4 Troubleshooting & Diagnostics
 - **Check socket connectivity**: `ls -la .zqk/state/daemon/overseer.sock`
 - **Check lock status**: If the overseer refuses to start, check `.zqk/state/locks/overseer.lock` for stale PID flock holders.
 - **View overseer output**: Tail `<projectRoot>/.zqk/logs/overseer.launchd.err` for host-level launch exceptions.

@@ -82,7 +82,7 @@ pkg/localci/
 
 ## Command Taxonomy & Ergonomics
 
-The Local CI interface exposes four primary subcommands under `zqk ci`:
+The Local CI interface exposes six subcommands under `zqk ci` (`checkout`, `run`, `status`, `demote`, `init`, and `release-preflight`):
 
 ### 1. `zqk ci checkout`
 
@@ -160,6 +160,41 @@ zqk ci demote
 ```text
 local-ci demote: worktrees and pointer files removed
 ```
+
+---
+
+## Release Preflight & Workflow Scaffolding
+
+### 5. `zqk ci init`
+
+Scaffolds a production-grade GitHub Actions audit workflow (`.github/workflows/zqk-audit.yml`) and Homebrew formula template (`Formula/zqk.rb`):
+
+```bash
+zqk ci init [--dry-run] [--force] [--workflow-path <path>] [--formula-path <path>]
+```
+
+**Supported Flags:**
+- `--dry-run`: Preview workflow and formula generation without writing files.
+- `--force`: Overwrite existing workflow or formula files.
+- `--workflow-path <path>`: Custom relative path for the generated workflow file.
+- `--formula-path <path>`: Custom relative path for the generated Homebrew formula file.
+
+### 6. `zqk ci release-preflight`
+
+Verifies release readiness including semantic version format, release notes presence, public docs hygiene, workspace skill seals, git worktree cleanliness, and optional 4-surface release parity (docs, docs-portal, marketing website, and Homebrew tap formula):
+
+```bash
+zqk ci release-preflight --version v0.11.6 [--check-all] [--allow-untracked-runtime] [-f json]
+```
+
+**Supported Flags:**
+- `--version <tag>`: Target semantic release version tag (e.g. `v0.11.6`).
+- `--check-all`: Enable `--check-docs-parity` and auto-discover sibling release surfaces (`../zqkos-website`, `../homebrew-tap/Formula/zqk.rb`, and local `docs/index.html`).
+- `--check-docs-parity`: Verify release docs, docs-portal HTML, website, and Homebrew formula version parity.
+- `--docs-portal-root <path>`, `--website-root <path>`, `--homebrew-formula <path>`: Explicit release surface paths (each auto-enables `--check-docs-parity`).
+- `--allow-untracked-runtime`: Ignore untracked local ZQK runtime and IDE onboarding files during clean worktree verification while still failing on tracked changes or untracked source/docs files.
+- `--skip-git`: Skip git clean worktree verification for offline or fixture checks.
+- `--repo-root <path>`: Optional repository root override (defaults to workspace root).
 
 ---
 
