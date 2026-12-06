@@ -2,12 +2,19 @@ package api_builders
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
+)
+
+const (
+	// DefaultMaxRetryBodyBytes caps the request body buffered for retry replay.
+	DefaultMaxRetryBodyBytes int64 = 10 << 20
+	maxRetryBackoff                = 30 * time.Second
 )
 
 // APISpec defines the configuration for an external API integration.
@@ -33,12 +40,22 @@ type Interceptor func(next http.RoundTripper) http.RoundTripper
 func TelemetryInterceptor(spec APISpec) Interceptor {
 	return func(next http.RoundTripper) http.RoundTripper {
 		return RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if next == nil {
+				return nil, errors.New("next round tripper is nil")
+			}
+			if req == nil {
+				return nil, errors.New("http request is nil")
+			}
 			start := time.Now()
 			logger := logging.GetLoggerFromContext(req.Context())
+			reqURL := ""
+			if req.URL != nil {
+				reqURL = req.URL.String()
+			}
 
 			logging.FluentEvent(logger).
 				Info(fmt.Sprintf("%s_request_start", spec.Name)).
-				URL(req.URL.String()).
+				URL(reqURL).
 				Log()
 
 			resp, err := next.RoundTrip(req)
@@ -50,7 +67,7 @@ func TelemetryInterceptor(spec APISpec) Interceptor {
 					Error(fmt.Sprintf("%s_request_failure", spec.Name), err).
 					Int("latency_ms", int(duration.Milliseconds())).
 					Log()
-			} else {
+			} else if resp != nil {
 				logging.FluentEvent(logger).
 					Info(fmt.Sprintf("%s_request_success", spec.Name)).
 					Int("latency_ms", int(duration.Milliseconds())).
@@ -67,6 +84,12 @@ func TelemetryInterceptor(spec APISpec) Interceptor {
 func ResiliencyInterceptor(spec APISpec) Interceptor {
 	return func(next http.RoundTripper) http.RoundTripper {
 		return RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if next == nil {
+				return nil, errors.New("next round tripper is nil")
+			}
+			if req == nil {
+				return nil, errors.New("http request is nil")
+			}
 			var resp *http.Response
 			var err error
 
@@ -75,17 +98,24 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 				maxRetries = 1
 			}
 
-			// Read body into memory to allow retries
+			// Read body into memory with a strict upper bound to allow retries safely.
 			var bodyBytes []byte
 			if req.Body != nil {
-				bodyBytes, err = io.ReadAll(req.Body)
+				bodyBytes, err = io.ReadAll(io.LimitReader(req.Body, DefaultMaxRetryBodyBytes+1))
+				_ = req.Body.Close()
 				if err != nil {
 					return nil, fmt.Errorf("failed to read request body for resiliency: %w", err)
 				}
-				_ = req.Body.Close()
+				if int64(len(bodyBytes)) > DefaultMaxRetryBodyBytes {
+					return nil, fmt.Errorf("request body exceeds retry buffer limit of %d bytes", DefaultMaxRetryBodyBytes)
+				}
 			}
 
 			for i := 0; i < maxRetries; i++ {
+				if ctxErr := req.Context().Err(); ctxErr != nil {
+					return nil, ctxErr
+				}
+
 				// Clone request for retry
 				clonedReq := req.Clone(req.Context())
 				if len(bodyBytes) > 0 {
@@ -96,7 +126,7 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 				}
 
 				resp, err = next.RoundTrip(clonedReq)
-				if err == nil && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+				if err == nil && resp != nil && resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
 					break
 				}
 
@@ -104,7 +134,21 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 					if resp != nil && resp.Body != nil {
 						_ = resp.Body.Close()
 					}
-					time.Sleep(time.Duration(1<<i) * 100 * time.Millisecond) // Exponential backoff
+					shift := i
+					if shift > 10 {
+						shift = 10
+					}
+					backoff := time.Duration(1<<shift) * 100 * time.Millisecond
+					if backoff > maxRetryBackoff {
+						backoff = maxRetryBackoff
+					}
+					timer := time.NewTimer(backoff)
+					select {
+					case <-req.Context().Done():
+						timer.Stop()
+						return nil, req.Context().Err()
+					case <-timer.C:
+					}
 				}
 			}
 
@@ -122,6 +166,9 @@ func BuildPipeline(baseTransport http.RoundTripper, spec APISpec, interceptors .
 	transport := baseTransport
 	// Apply in reverse order so the first interceptor is the outermost
 	for i := len(interceptors) - 1; i >= 0; i-- {
+		if interceptors[i] == nil {
+			continue
+		}
 		transport = interceptors[i](transport)
 	}
 
