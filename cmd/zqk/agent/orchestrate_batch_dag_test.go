@@ -128,4 +128,20 @@ func TestOrchestrateCmd_BatchPlanFlag_EmitsConflictPartitionedDAG(t *testing.T) 
 	assert.Contains(t, yamlOut, "plan_branch: integration/PRI-BATCH-001")
 	assert.Contains(t, yamlOut, "wave: 1")
 	assert.Contains(t, yamlOut, "wave: 2")
+
+	// Explicit --plan-id flag selects the target plan without a positional arg (issue #1878).
+	flagOut, err := executeAgentCommand(t, tempDir, provider, "orchestrate", "--plan-id", "PRI-BATCH-001", "--batch-plan", "--format", "json")
+	require.NoError(t, err)
+	var flagResp map[string]any
+	require.NoError(t, json.Unmarshal([]byte(flagOut), &flagResp))
+	assert.Equal(t, "integration/PRI-BATCH-001", flagResp["plan_branch"])
+	assert.Equal(t, "batch_plan_emitted", flagResp["delivery_result"])
+	flagDAG, ok := flagResp["parallel_batch_plan"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "PRI-BATCH-001", flagDAG["plan_id"])
+
+	// Conflicting positional plan arg and --plan-id must fail closed.
+	_, conflictErr := executeAgentCommand(t, tempDir, provider, "orchestrate", "PRI-BATCH-001", "--plan-id", "PRI-OTHER-001", "--batch-plan")
+	require.Error(t, conflictErr)
+	assert.Contains(t, conflictErr.Error(), "conflicting plan targets")
 }
