@@ -108,11 +108,18 @@ func (b *SpecCacheUpdateBuffer) Enqueue(update *CacheUpdate) {
 			b.applyUpdateToShard(update.Shard, update)
 		} else {
 			// Worker is idle - it will drain soon, so block briefly
-			// Use a short timeout to prevent indefinite blocking
+			// Use a stopped timer to avoid leaking 10ms timers when enqueue succeeds.
+			waitTimer := time.NewTimer(10 * time.Millisecond)
 			select {
 			case b.updates <- update:
+				if !waitTimer.Stop() {
+					select {
+					case <-waitTimer.C:
+					default:
+					}
+				}
 				// Successfully queued after brief wait
-			case <-time.After(10 * time.Millisecond):
+			case <-waitTimer.C:
 				// Worker didn't drain in time - fallback to direct Store()
 				b.applyUpdateToShard(update.Shard, update)
 			}

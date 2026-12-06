@@ -259,6 +259,15 @@ func PollLifecycleWAL(
 		pollInterval = 200 * time.Millisecond
 	}
 
+	pollTimer := time.NewTimer(pollInterval)
+	if !pollTimer.Stop() {
+		select {
+		case <-pollTimer.C:
+		default:
+		}
+	}
+	defer pollTimer.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -286,10 +295,17 @@ func PollLifecycleWAL(
 			onBatchComplete()
 		}
 
+		pollTimer.Reset(pollInterval)
 		select {
 		case <-ctx.Done():
+			if !pollTimer.Stop() {
+				select {
+				case <-pollTimer.C:
+				default:
+				}
+			}
 			return
-		case <-time.After(pollInterval):
+		case <-pollTimer.C:
 		}
 	}
 }
