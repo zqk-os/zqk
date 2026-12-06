@@ -145,7 +145,7 @@ func GenerateQASuccessReport(ctx context.Context, args map[string]any) (any, err
 	}
 
 	rep := computeQAData(args)
-	if opts.Threshold > 0 && rep.CoveragePct < opts.Threshold {
+	if opts.Threshold > 0 && rep.CoveragePct < opts.Threshold && rep.Status != StatusFailed {
 		rep.Status = StatusDegraded
 		rep.Message = fmt.Sprintf("Coverage %.2f%% is below threshold %.2f%%", rep.CoveragePct, opts.Threshold)
 	}
@@ -217,7 +217,7 @@ func GenerateTelemetrySummary(ctx context.Context, results []ReportResult, opts 
 	applied := ApplyOptions(opts...)
 	summary := summarizeResults(results)
 
-	if applied.Threshold > 0 && summary.AverageHealthScore < applied.Threshold {
+	if applied.Threshold > 0 && summary.AverageHealthScore < applied.Threshold && summary.Status != StatusFailed {
 		summary.Status = StatusDegraded
 		summary.Message = fmt.Sprintf("Average health score %.2f is below threshold %.2f",
 			summary.AverageHealthScore, applied.Threshold)
