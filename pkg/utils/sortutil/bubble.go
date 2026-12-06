@@ -5,6 +5,9 @@ package sortutil
 // This is provided as a zero-dependency sorting utility for small slices.
 func BubbleSort[T any](slice []T, less func(a, b T) bool) {
 	n := len(slice)
+	if less == nil || n < 2 {
+		return
+	}
 	for i := 0; i < n; i++ {
 		for j := i + 1; j < n; j++ {
 			if less(slice[j], slice[i]) {
