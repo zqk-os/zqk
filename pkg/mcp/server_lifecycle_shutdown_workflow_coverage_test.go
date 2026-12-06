@@ -24,6 +24,7 @@ func TestDeep10_ServerLifecycle_ShutdownHook(t *testing.T) {
 // 2. ToolsCommon handlers (Get, Count, Status, Check)
 func TestDeep10_ToolsCommon_HandleObjectGet(t *testing.T) {
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	RegisterCommonTools(s)
 	ctx := context.Background()
 
@@ -67,6 +68,7 @@ func TestDeep10_ToolsCommon_HandleObjectGet(t *testing.T) {
 // 3. ToolsWorkflow handlers and lead plan extractors
 func TestDeep10_ToolsWorkflow_Handlers(t *testing.T) {
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	ctx := context.Background()
 
 	// Missing plan ID -> elicitation error

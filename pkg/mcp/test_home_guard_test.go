@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -8,6 +10,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+func TestMain(m *testing.M) {
+	hadNestedDataDir := fileutil.Exists(paths.ProjectDataDir)
+	code := m.Run()
+	if code == 0 && !hadNestedDataDir && fileutil.Exists(paths.ProjectDataDir) {
+		fmt.Fprintf(os.Stderr, "FAIL: pkg/mcp tests created nested %s directory in package dir; isolate server.SetProjectRoot(t.TempDir())\n", paths.ProjectDataDir)
+		os.Exit(1)
+	}
+	os.Exit(code)
+}
 
 func TestGuardHostGlobalConfigWrite_BlocksNonTempGlobalPathUnderGoTest(t *testing.T) {
 	projectRoot := t.TempDir()
