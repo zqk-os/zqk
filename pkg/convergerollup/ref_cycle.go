@@ -18,29 +18,42 @@ func DetectCVSRefCycle(root string, refsFor func(id string) ([]string, error), m
 	if root == "" || refsFor == nil || maxDepth < 0 {
 		return nil, false
 	}
-	var dfs func(path []string, id string, depth int) ([]string, bool)
-	dfs = func(path []string, id string, depth int) ([]string, bool) {
+	completeCycleFree := make(map[string]bool)
+	var dfs func(path []string, id string, depth int) (cyc []string, found bool, truncated bool)
+	dfs = func(path []string, id string, depth int) ([]string, bool, bool) {
 		if slices.Contains(path, id) {
 			out := append(slices.Clone(path), id)
-			return out, true
+			return out, true, false
+		}
+		if completeCycleFree[id] {
+			return nil, false, false
 		}
 		newPath := append(slices.Clone(path), id)
 		if depth >= maxDepth {
-			return nil, false
+			return nil, false, true
 		}
 		refs, err := refsFor(id)
 		if err != nil {
-			return nil, false
+			return nil, false, true
 		}
+		anyTruncated := false
 		for _, r := range refs {
 			if r == "" || !strings.HasPrefix(r, "CVS-") {
 				continue
 			}
-			if c, found := dfs(newPath, r, depth+1); found {
-				return c, true
+			c, found, trunc := dfs(newPath, r, depth+1)
+			if found {
+				return c, true, false
+			}
+			if trunc {
+				anyTruncated = true
 			}
 		}
-		return nil, false
+		if !anyTruncated {
+			completeCycleFree[id] = true
+		}
+		return nil, false, anyTruncated
 	}
-	return dfs(nil, root, 0)
+	c, found, _ := dfs(nil, root, 0)
+	return c, found
 }
