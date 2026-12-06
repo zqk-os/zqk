@@ -39,6 +39,23 @@ func NewIdleWatchdog(timeout, probeTick time.Duration) *IdleWatchdog {
 
 // Execute runs the given task protected by the watchdog timer and context cancellation.
 func (w *IdleWatchdog) Execute(ctx context.Context, subagentID string, task func(tctx context.Context) error) error {
+	if w == nil {
+		return fmt.Errorf("idle watchdog is nil")
+	}
+	if task == nil {
+		return fmt.Errorf("idle watchdog task cannot be nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	timeout := w.IdleTimeout
+	if timeout <= 0 {
+		timeout = defaultIdleTimeout
+	}
+
 	taskCtx, taskCancel := context.WithCancel(ctx)
 	defer taskCancel()
 
@@ -47,7 +64,7 @@ func (w *IdleWatchdog) Execute(ctx context.Context, subagentID string, task func
 		done <- task(taskCtx)
 	})
 
-	timer := time.NewTimer(w.IdleTimeout)
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
 	select {
@@ -58,6 +75,6 @@ func (w *IdleWatchdog) Execute(ctx context.Context, subagentID string, task func
 		return ctx.Err()
 	case <-timer.C:
 		taskCancel()
-		return fmt.Errorf("%s: subagent %s timed out after %s", idleErrMsgSubagentStalled, subagentID, w.IdleTimeout)
+		return fmt.Errorf("%s: subagent %s timed out after %s", idleErrMsgSubagentStalled, subagentID, timeout)
 	}
 }
