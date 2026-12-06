@@ -3,6 +3,7 @@ package mesh
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -28,9 +29,10 @@ func WebhookHandler(store storage.ObjectStorageProvider) http.HandlerFunc {
 	return transport.NewHTTPHandler(opts, func(req transport.Request[WebhookPayload]) (transport.Response[map[string]any], error) {
 		payload := req.Payload
 
-		// A valid completion payload must have either a URL (from external generator)
-		// or a "success" status (from Tool Pods).
-		isValidCompletion := (payload.Status == objects.ObjectStatusCompleted && payload.URL != "") || payload.Status == "success"
+		// A valid completion payload must have a non-blank JobID and either a URL
+		// (from external generator) or a "success" status (from Tool Pods).
+		jobID := strings.TrimSpace(payload.JobID)
+		isValidCompletion := jobID != "" && ((payload.Status == objects.ObjectStatusCompleted && payload.URL != "") || payload.Status == "success")
 
 		if isValidCompletion {
 			if store != nil {
@@ -44,7 +46,7 @@ func WebhookHandler(store storage.ObjectStorageProvider) http.HandlerFunc {
 				if reqCtx == nil {
 					reqCtx = context.Background()
 				}
-				if err := store.Update(reqCtx, nil, payload.JobID, updates); err != nil {
+				if err := store.Update(reqCtx, nil, jobID, updates); err != nil {
 					return transport.Response[map[string]any]{
 						StatusCode: http.StatusInternalServerError,
 					}, err

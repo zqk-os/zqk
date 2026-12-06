@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
+	"strings"
 )
 
 // SyncedState represents state coming from a remote Hive Mind node.
@@ -34,7 +35,17 @@ func NewTrustVerifier(r Registry) *TrustVerifier {
 
 // VerifyState cryptographically verifies a piece of state from a remote node.
 func (t *TrustVerifier) VerifyState(ctx context.Context, state SyncedState) error {
-	remote, err := t.registry.Verify(ctx, state.NodeID)
+	if t == nil || t.registry == nil {
+		return ErrUnknownNode
+	}
+	nodeID := strings.TrimSpace(state.NodeID)
+	if nodeID == "" {
+		return ErrUnknownNode
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	remote, err := t.registry.Verify(ctx, nodeID)
 	if err != nil {
 		return err
 	}
