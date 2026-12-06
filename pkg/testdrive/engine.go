@@ -66,6 +66,15 @@ func NewEngine(opts TestDriveOptions) (*Engine, error) {
 
 // Run executes the complete 4-stage test drive experience.
 func (e *Engine) Run(ctx context.Context) (*TestDriveReport, error) {
+	if e == nil {
+		return nil, errfmt.Errorf("testdrive engine is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 
 	e.printHeader()
@@ -95,7 +104,9 @@ func (e *Engine) Run(ctx context.Context) (*TestDriveReport, error) {
 	report.Stages = append(report.Stages, s1)
 	report.MintedObjects = append(report.MintedObjects, objs1...)
 
-	e.sleep()
+	if err := e.sleep(ctx); err != nil {
+		return nil, err
+	}
 
 	// Stage 2: Intent Crystallization (5-Layer Cascade)
 	stage2Start := time.Now()
@@ -107,7 +118,9 @@ func (e *Engine) Run(ctx context.Context) (*TestDriveReport, error) {
 	report.Stages = append(report.Stages, s2)
 	report.MintedObjects = append(report.MintedObjects, objs2...)
 
-	e.sleep()
+	if err := e.sleep(ctx); err != nil {
+		return nil, err
+	}
 
 	// Stage 3: Concurrent Swarm Execution & AST Proofs
 	stage3Start := time.Now()
@@ -119,7 +132,9 @@ func (e *Engine) Run(ctx context.Context) (*TestDriveReport, error) {
 	report.Stages = append(report.Stages, s3)
 	report.SwarmWorkers = workers
 
-	e.sleep()
+	if err := e.sleep(ctx); err != nil {
+		return nil, err
+	}
 
 	// Stage 4: Cryptographic Verification Receipt & VDS Done-Gate
 	stage4Start := time.Now()
@@ -172,6 +187,10 @@ func (e *Engine) resolveIntent() (string, error) {
 			}
 			return text, nil
 		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return "", errfmt.Newf("failed to read intent input").Wrap(err)
 	}
 
 	return DefaultIntentPrompt, nil
@@ -359,8 +378,16 @@ func (e *Engine) printSummary(report *TestDriveReport) {
 	_, _ = fmt.Fprintf(e.writer, "\nFor full interactive docs, visit: https://docs.zqk.dev\n\n")
 }
 
-func (e *Engine) sleep() {
-	if e.delay > 0 {
-		time.Sleep(e.delay)
+func (e *Engine) sleep(ctx context.Context) error {
+	if e.delay <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(e.delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
