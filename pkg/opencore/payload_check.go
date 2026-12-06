@@ -124,7 +124,7 @@ func pathToRegexp(pattern string) string {
 		case '?':
 			sb.WriteByte('.')
 		default:
-			sb.WriteRune(rune(ch))
+			sb.WriteString(regexp.QuoteMeta(string(ch)))
 		}
 	}
 	return sb.String()
