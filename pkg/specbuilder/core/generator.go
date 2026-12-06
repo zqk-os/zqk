@@ -53,7 +53,14 @@ func NewBaseGeneratorWithConstants[S Spec, T any](
 
 // GenerateFromSpec generates a single artifact from a spec
 func (bg *BaseGenerator[S, T]) GenerateFromSpec(spec S) (T, error) {
+	var zero T
+	if bg == nil || bg.builderFactory == nil {
+		return zero, errfmt.Errorf("builder factory not set")
+	}
 	builder := bg.builderFactory.CreateBuilder(spec)
+	if builder == nil {
+		return zero, errfmt.Errorf("builder factory returned nil builder")
+	}
 	artifact := builder.Build()
 
 	return artifact, nil
@@ -61,6 +68,9 @@ func (bg *BaseGenerator[S, T]) GenerateFromSpec(spec S) (T, error) {
 
 // GenerateFromSpecs generates multiple artifacts from specs
 func (bg *BaseGenerator[S, T]) GenerateFromSpecs(specs []S) ([]T, error) {
+	if bg == nil || bg.builderFactory == nil {
+		return nil, errfmt.Errorf("builder factory not set")
+	}
 	artifacts := make([]T, len(specs))
 
 	g, _ := errgroup.WithContext(context.Background())
@@ -87,6 +97,9 @@ func (bg *BaseGenerator[S, T]) GenerateFromSpecs(specs []S) ([]T, error) {
 
 // GenerateAndWriteFromSpec generates and writes an artifact from a spec
 func (bg *BaseGenerator[S, T]) GenerateAndWriteFromSpec(spec S, filePath string) error {
+	if bg == nil || bg.writer == nil {
+		return errfmt.Errorf("writer not set")
+	}
 	artifact, err := bg.GenerateFromSpec(spec)
 	if err != nil {
 		return err
@@ -95,6 +108,22 @@ func (bg *BaseGenerator[S, T]) GenerateAndWriteFromSpec(spec S, filePath string)
 	if filePath == emptyValue {
 		// Generate filename from spec name
 		filePath = bg.generateFilename(spec.GetName(), 0)
+	} else if bg.outputDir != emptyValue {
+		if filepath.IsAbs(filePath) {
+			return errfmt.Errorf("file path %q must be relative to output directory", filePath)
+		}
+		absOut, err := filepath.Abs(bg.outputDir)
+		if err != nil {
+			return errfmt.Newf("resolve output directory").Wrap(err)
+		}
+		absFull, err := filepath.Abs(filepath.Join(absOut, filePath))
+		if err != nil {
+			return errfmt.Newf("resolve output file path").Wrap(err)
+		}
+		rel, err := filepath.Rel(absOut, absFull)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return errfmt.Errorf("file path %q escapes output directory", filePath)
+		}
 	}
 
 	fullPath := filepath.Join(bg.outputDir, filePath)
@@ -103,6 +132,9 @@ func (bg *BaseGenerator[S, T]) GenerateAndWriteFromSpec(spec S, filePath string)
 
 // GenerateAndWriteFromSpecs generates and writes artifacts from specs
 func (bg *BaseGenerator[S, T]) GenerateAndWriteFromSpecs(specs []S) error {
+	if bg == nil || bg.writer == nil {
+		return errfmt.Errorf("writer not set")
+	}
 	if bg.outputDir != "" {
 		if err := fileutil.MkdirAll(bg.outputDir, OutputDirectoryPerm); err != nil {
 			return errfmt.Errorf("failed to ensure output directory: %w", err)
@@ -155,27 +187,39 @@ func (bg *BaseGenerator[S, T]) generateFilename(name string, index int) string {
 
 // SetOutputDir sets the output directory
 func (bg *BaseGenerator[S, T]) SetOutputDir(dir string) {
+	if bg == nil {
+		return
+	}
 	bg.outputDir = dir
 }
 
 // GetOutputDir returns the output directory
 func (bg *BaseGenerator[S, T]) GetOutputDir() string {
+	if bg == nil {
+		return emptyValue
+	}
 	return bg.outputDir
 }
 
 // SetConstantsGenerator sets the constants generator
 func (bg *BaseGenerator[S, T]) SetConstantsGenerator(constantsGen ConstantsGenerator[S]) {
+	if bg == nil {
+		return
+	}
 	bg.constantsGen = constantsGen
 }
 
 // GetConstantsGenerator returns the constants generator
 func (bg *BaseGenerator[S, T]) GetConstantsGenerator() ConstantsGenerator[S] {
+	if bg == nil {
+		return nil
+	}
 	return bg.constantsGen
 }
 
 // GenerateConstants generates constants from a spec
 func (bg *BaseGenerator[S, T]) GenerateConstants(spec S) (Constants, error) {
-	if bg.constantsGen == nil {
+	if bg == nil || bg.constantsGen == nil {
 		return nil, errfmt.Errorf("constants generator not set")
 	}
 	return bg.constantsGen.GenerateConstants(spec)
@@ -183,7 +227,7 @@ func (bg *BaseGenerator[S, T]) GenerateConstants(spec S) (Constants, error) {
 
 // GenerateConstantsFromSpecs generates constants from multiple specs
 func (bg *BaseGenerator[S, T]) GenerateConstantsFromSpecs(specs []S) ([]Constants, error) {
-	if bg.constantsGen == nil {
+	if bg == nil || bg.constantsGen == nil {
 		return nil, errfmt.Errorf("constants generator not set")
 	}
 	return bg.constantsGen.GenerateConstantsFromSpecs(specs)
@@ -207,10 +251,11 @@ func SanitizeFilename(name string) string {
 
 	filename := result.String()
 
-	// Remove trailing underscore
-	if filename != emptyValue && filename[len(filename)-1] == '_' {
-		filename = filename[:len(filename)-1]
+	// Prevent dot-only traversal names (".", "..") and collapse repeated dots.
+	for strings.Contains(filename, "..") {
+		filename = strings.ReplaceAll(filename, "..", ".")
 	}
+	filename = strings.Trim(filename, "._")
 
 	// Ensure not empty
 	if filename == emptyValue {
