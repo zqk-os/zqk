@@ -96,15 +96,19 @@ func GetColumnWidth(fieldName string, cmd *cobra.Command, spec *objects.Spec, de
 	return defaultWidth
 }
 
-// TruncateString truncates a string to the specified length, adding "..." if truncated
+// TruncateString truncates a string to the specified rune length, adding "..." if truncated.
 func TruncateString(s string, maxLen int) string {
-	if len(s) <= maxLen {
+	if maxLen <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
 	if maxLen <= 3 {
-		return s[:maxLen]
+		return string(runes[:maxLen])
 	}
-	return s[:maxLen-3] + "..."
+	return string(runes[:maxLen-3]) + "..."
 }
 
 // RenderTable formats a table using go-pretty/table with specified column widths.

@@ -77,9 +77,13 @@ const maxErrorTitleLength = 200
 // buildBatchMetricErrorRecord builds a minimal base_metric with status=error for a failed create.
 // Callers can persist it so the failure is queryable (e.g. filter status=error); remediation: run `zqk system check --verbose`.
 func buildBatchMetricErrorRecord(metricID, batchID, nowStr string, createErr error) map[string]any {
-	title := fmt.Sprintf("Auto-fix batch %s: create failed - %s", batchID, createErr.Error())
-	if len(title) > maxErrorTitleLength {
-		title = title[:maxErrorTitleLength-3] + "..."
+	errMsg := "unknown error"
+	if createErr != nil {
+		errMsg = createErr.Error()
+	}
+	title := fmt.Sprintf("Auto-fix batch %s: create failed - %s", batchID, errMsg)
+	if runes := []rune(title); len(runes) > maxErrorTitleLength {
+		title = string(runes[:maxErrorTitleLength-3]) + "..."
 	}
 	builder := instance_builders.NewForKind(objects.KindBaseMetric, objects.DefaultSchemaVersion)
 	builder.SetID(metricID)

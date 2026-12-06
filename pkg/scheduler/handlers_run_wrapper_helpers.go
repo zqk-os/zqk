@@ -48,8 +48,11 @@ func firstLine(s string, maxLen int) string {
 		s = s[:idx]
 	}
 	s = strings.TrimSpace(s)
-	if len(s) > maxLen {
-		s = s[:maxLen] + "..."
+	if maxLen <= 0 {
+		return ""
+	}
+	if runes := []rune(s); len(runes) > maxLen {
+		s = string(runes[:maxLen]) + "..."
 	}
 	return s
 }
