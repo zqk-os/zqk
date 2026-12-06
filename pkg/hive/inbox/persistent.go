@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -43,8 +44,8 @@ type PersistentInbox struct {
 // NewPersistentInbox creates a new inbox backed by an append-only log in stateDir.
 func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 	stateDir = strings.TrimSpace(stateDir)
-	if stateDir == "" {
-		return nil, fmt.Errorf("state directory is required")
+	if err := strutil.ErrorOnBlank(stateDir, "state directory is required"); err != nil {
+		return nil, err
 	}
 	if err := fileutil.EnsureDir(stateDir); err != nil {
 		return nil, fmt.Errorf("failed to create state dir: %w", err)
@@ -92,12 +93,10 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 	}, nil
 }
 
-func (p *PersistentInbox) writeEvent(ev TDEEvent) error {
+func (p *PersistentInbox) writeEventLocked(ev TDEEvent) error {
 	if p == nil || p.logFile == nil {
-		return fmt.Errorf("persistent inbox is nil or closed")
+		return ErrInboxClosed
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
 
 	data, err := json.Marshal(ev)
 	if err != nil {
@@ -114,25 +113,31 @@ func (p *PersistentInbox) writeEvent(ev TDEEvent) error {
 }
 
 func (p *PersistentInbox) Submit(env TDEEnvelope) error {
-	if p == nil || p.inner == nil {
-		return fmt.Errorf("persistent inbox is nil")
+	if p == nil {
+		return ErrInboxClosed
 	}
-	err := p.inner.Submit(env)
-	if err != nil {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.logFile == nil || p.inner == nil {
+		return ErrInboxClosed
+	}
+
+	cloned := cloneEnvelope(env)
+	if err := p.inner.Submit(cloned); err != nil {
 		return err
 	}
 
 	ev := TDEEvent{
 		Op:        OpSubmit,
 		Timestamp: time.Now().UTC(),
-		Envelope:  env,
+		Envelope:  cloned,
 	}
-	return p.writeEvent(ev)
+	return p.writeEventLocked(ev)
 }
 
 func (p *PersistentInbox) Get(id string) (TDEEnvelope, error) {
 	if p == nil || p.inner == nil {
-		return TDEEnvelope{}, fmt.Errorf("persistent inbox is nil")
+		return TDEEnvelope{}, ErrInboxClosed
 	}
 	return p.inner.Get(id)
 }
@@ -145,11 +150,16 @@ func (p *PersistentInbox) ListPending() []TDEEnvelope {
 }
 
 func (p *PersistentInbox) Approve(id string) error {
-	if p == nil || p.inner == nil {
-		return fmt.Errorf("persistent inbox is nil")
+	if p == nil {
+		return ErrInboxClosed
 	}
-	err := p.inner.Approve(id)
-	if err != nil {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.logFile == nil || p.inner == nil {
+		return ErrInboxClosed
+	}
+
+	if err := p.inner.Approve(id); err != nil {
 		return err
 	}
 
@@ -158,27 +168,43 @@ func (p *PersistentInbox) Approve(id string) error {
 		Timestamp:  time.Now().UTC(),
 		EnvelopeID: id,
 	}
-	return p.writeEvent(ev)
+	return p.writeEventLocked(ev)
 }
 
 func (p *PersistentInbox) Reject(id string, reason string) error {
-	err := p.inner.Reject(id, reason)
-	if err != nil {
+	if p == nil {
+		return ErrInboxClosed
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.logFile == nil || p.inner == nil {
+		return ErrInboxClosed
+	}
+
+	if err := p.inner.Reject(id, reason); err != nil {
 		return err
 	}
 
 	ev := TDEEvent{
 		Op:         OpReject,
-		Timestamp:  time.Now(),
+		Timestamp:  time.Now().UTC(),
 		EnvelopeID: id,
 		Reason:     reason,
 	}
-	return p.writeEvent(ev)
+	return p.writeEventLocked(ev)
 }
 
 // Close gracefully closes the log file.
 func (p *PersistentInbox) Close() error {
+	if p == nil {
+		return nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.logFile.Close()
+	if p.logFile == nil {
+		return nil
+	}
+	err := p.logFile.Close()
+	p.logFile = nil
+	return err
 }
