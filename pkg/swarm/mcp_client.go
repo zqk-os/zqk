@@ -78,21 +78,12 @@ func NewMCPExecutorAt(ctx context.Context, mcpPath, workDir string) (*MCPExecuto
 	if workDir != "" {
 		cmd.Dir = workDir
 	}
-	var traceFile, stderrFile string
-	if projectRoot != "" {
-		logsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir)
-		_ = fileutil.EnsureDir(logsDir)
-		traceFile = filepath.Join(logsDir, "mcp-trace.log")
-		stderrFile = filepath.Join(logsDir, "mcp-stderr.log")
-	} else {
-		traceFile = filepath.Join(fileutil.TempDir(), "mcp_trace.log")
-		stderrFile = filepath.Join(fileutil.TempDir(), "mcp_stderr.log")
-	}
+	traceFile, stderrFile := resolveMCPLogFiles(projectRoot)
 
 	cmd.Env = mcpChildEnviron(os.Environ(), workDir)
 	cmd.Env = append(cmd.Env, zqkenv.MCPTrace().Name()+"=true", zqkenv.MCPTraceFile().Name()+"="+traceFile)
 
-	f, _ := fileutil.OpenFile(stderrFile, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, 0666)
+	f, _ := openPrivateMCPLogFile(stderrFile)
 	if f != nil {
 		cmd.Stderr = f
 	}
@@ -539,4 +530,20 @@ func (e *MCPExecutor) normalizeToolName(callName string) (string, error) {
 
 	// Not found
 	return "", fmt.Errorf("tool not found: %q. did you mean: %q? Use exact tool names with underscores.", callName, bestMatch)
+}
+
+func resolveMCPLogFiles(projectRoot string) (traceFile, stderrFile string) {
+	if projectRoot != "" {
+		logsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir)
+		_ = fileutil.EnsureDir(logsDir)
+		return filepath.Join(logsDir, "mcp-trace.log"), filepath.Join(logsDir, "mcp-stderr.log")
+	}
+	if privateDir, err := fileutil.MkdirTemp("", "zqk-mcp-logs-*"); err == nil {
+		return filepath.Join(privateDir, "mcp_trace.log"), filepath.Join(privateDir, "mcp_stderr.log")
+	}
+	return filepath.Join(fileutil.TempDir(), "mcp_trace.log"), filepath.Join(fileutil.TempDir(), "mcp_stderr.log")
+}
+
+func openPrivateMCPLogFile(path string) (*os.File, error) {
+	return fileutil.OpenFile(path, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
 }
