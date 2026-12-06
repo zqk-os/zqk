@@ -259,11 +259,15 @@ func truncateUsagePreview(s string, maxLen int) string {
 	if trimmed == "" {
 		return "-"
 	}
-	if maxLen <= 0 || len(trimmed) <= maxLen {
+	if maxLen <= 0 {
+		return trimmed
+	}
+	runes := []rune(trimmed)
+	if len(runes) <= maxLen {
 		return trimmed
 	}
 	if maxLen <= 3 {
-		return trimmed[:maxLen]
+		return string(runes[:maxLen])
 	}
-	return trimmed[:maxLen-3] + "..."
+	return string(runes[:maxLen-3]) + "..."
 }
