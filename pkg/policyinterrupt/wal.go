@@ -212,12 +212,27 @@ func CompactAckWAL(projectRoot string) error {
 		return nil
 	})
 
+	// Capture paths and close the WAL handle before renaming over aw.Path()
+	// so open descriptors do not block atomic replacement on Windows or flush stale buffers.
+	walPath := aw.Path()
+	ckPath := aw.CheckpointPath()
+	if err := aw.Close(); err != nil {
+		return err
+	}
+
 	// Rewrite WAL atomically
-	tmp := aw.Path() + tmpFileSuffix
+	tmp := walPath + tmpFileSuffix
 	f, err := fileutil.OpenFile(tmp, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, walFilePerm)
 	if err != nil {
 		return err
 	}
+	renamed := false
+	defer func() {
+		_ = f.Close()
+		if !renamed {
+			_ = fileutil.Remove(tmp)
+		}
+	}()
 	bw := bufio.NewWriter(f)
 	keys := make([]string, 0, len(latest))
 	for k := range latest {
@@ -234,35 +249,37 @@ func CompactAckWAL(projectRoot string) error {
 		newSeq++
 		line, err := json.Marshal(rec)
 		if err != nil {
-			continue
-		}
-		if _, err := bw.Write(line); err != nil {
-			_ = f.Close()
 			return err
 		}
-		_ = bw.WriteByte('\n')
+		if _, err := bw.Write(line); err != nil {
+			return err
+		}
+		if err := bw.WriteByte('\n'); err != nil {
+			return err
+		}
 	}
 	if err := bw.Flush(); err != nil {
-		_ = f.Close()
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := fileutil.Rename(tmp, aw.Path()); err != nil {
+	if err := fileutil.Rename(tmp, walPath); err != nil {
 		return err
 	}
+	renamed = true
 
 	if maxSeq > 0 {
 		ck.LastCompactedSeq = maxSeq
 		// Reset replay checkpoint to 0 so next LoadAcksIncremental replays the compacted WAL.
 		// LoadAcksIncremental will then advance LastReplayedSeq to the new (small) max seq.
 		ck.LastReplayedSeq = 0
-		_ = writeCheckpointAtomic(aw.CheckpointPath(), ck)
+		if err := writeCheckpointAtomic(ckPath, ck); err != nil {
+			return err
+		}
 	}
 	return nil
 }
