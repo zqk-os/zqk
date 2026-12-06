@@ -3,6 +3,7 @@ package translation
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -90,6 +91,7 @@ func (t *openapiTranslator) Translate(raw []byte, opts *TranslateOptions) (*Tran
 		result.Objects = []TranslatedObject{}
 		return result, nil
 	}
+	sort.Strings(names)
 
 	domains := make([]map[string]any, 0, len(names))
 	for _, name := range names {
