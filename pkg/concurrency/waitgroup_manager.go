@@ -93,7 +93,9 @@ func (m *WaitGroupManager) CreateGroupForGoroutine(id, operation string) *sync.W
 
 // GetGroup returns an existing WaitGroup by ID, or nil if it doesn't exist.
 func (m *WaitGroupManager) GetGroup(id string) *sync.WaitGroup {
-	entry, _, exists := m.getEntryAndObserver(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, exists := m.wgs[id]
 	if !exists {
 		return nil
 	}
@@ -188,6 +190,9 @@ func (m *WaitGroupManager) WaitWithTimeout(id string, timeout time.Duration) boo
 
 // WaitWithContext blocks until the WaitGroup counter is zero or context is cancelled.
 func (m *WaitGroupManager) WaitWithContext(ctx context.Context, id string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	entry, observer, exists := m.getEntryAndObserver(id)
 	if !exists {
 		return nil
