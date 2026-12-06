@@ -25,6 +25,8 @@ var kindsWithoutLifecycle = map[string]struct{}{
 
 // VerifiedSpec returns the spec path recorded when this pack was verified.
 func VerifiedSpec(kind string) (string, bool) {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
 	if verifiedSpecs == nil {
 		return "", false
 	}
@@ -33,7 +35,11 @@ func VerifiedSpec(kind string) (string, bool) {
 }
 
 // VerifyError is the last verification failure. It is nil after a successful Enable.
-func VerifyError() error { return verifyErr }
+func VerifyError() error {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	return verifyErr
+}
 
 func verifyOwnedKinds() (map[string]string, error) {
 	root, err := moduleRoot()

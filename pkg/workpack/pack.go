@@ -4,6 +4,8 @@
 package workpack
 
 import (
+	"sync"
+
 	"github.com/spf13/cobra"
 
 	packbldr "github.com/zqk-os/zqk/packs/work/bldr_instance_v1"
@@ -57,6 +59,7 @@ func Kinds() []string {
 }
 
 var (
+	stateMu    sync.RWMutex
 	enabled    bool
 	linkedRoot bool
 	builders   = []any{
@@ -96,22 +99,30 @@ func Enable() {
 		// Outside the dev repository (e.g. standalone binary in greenfield workspace),
 		// moduleRoot cannot find go.mod. The pack instance constructors are already compiled
 		// into this binary, so we remain enabled with recorded fallback specs.
-		enabled = true
 		fallback := make(map[string]string, len(Kinds()))
 		for _, k := range Kinds() {
 			fallback[k] = k + ".yaml"
 		}
+		stateMu.Lock()
 		verifiedSpecs = fallback
 		verifyErr = nil
+		enabled = true
+		stateMu.Unlock()
 		return
 	}
+	stateMu.Lock()
 	verifiedSpecs = recorded
 	verifyErr = nil
 	enabled = true
+	stateMu.Unlock()
 }
 
 // Enabled reports whether the composition root linked this pack.
-func Enabled() bool { return enabled }
+func Enabled() bool {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	return enabled
+}
 
 // Register records that the composition root handed this pack the command tree.
 // The composition root attaches this pack's kind commands through the object registrar.
@@ -120,8 +131,14 @@ func Register(root *cobra.Command) {
 	if root == nil {
 		return
 	}
+	stateMu.Lock()
 	linkedRoot = true
+	stateMu.Unlock()
 }
 
 // LinkedRoot reports whether Register received the composition root command.
-func LinkedRoot() bool { return linkedRoot }
+func LinkedRoot() bool {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+	return linkedRoot
+}
