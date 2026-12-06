@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure/crypto"
 )
@@ -30,6 +32,9 @@ type TrustDomainEnvelope struct {
 
 // Hash returns the SHA-256 hash of the TDE (excluding the signature).
 func (tde *TrustDomainEnvelope) Hash() ([]byte, error) {
+	if tde == nil {
+		return nil, fmt.Errorf("TDE is nil")
+	}
 	copyTDE := *tde
 	copyTDE.Signature = "" // Strip signature before hashing
 	copyTDE.PublicKey = "" // Strip public key before hashing
@@ -44,6 +49,12 @@ func (tde *TrustDomainEnvelope) Hash() ([]byte, error) {
 
 // Sign uses the provided crypto.Signer to sign the TDE.
 func (tde *TrustDomainEnvelope) Sign(signer crypto.Signer) error {
+	if tde == nil {
+		return fmt.Errorf("TDE is nil")
+	}
+	if signer == nil {
+		return fmt.Errorf("signer is nil")
+	}
 	hash, err := tde.Hash()
 	if err != nil {
 		return err
@@ -59,8 +70,14 @@ func (tde *TrustDomainEnvelope) Sign(signer crypto.Signer) error {
 
 // Verify validates the TDE's signature and core schema requirements.
 func (tde *TrustDomainEnvelope) Verify() error {
-	if tde.Signature == "" || tde.PublicKey == "" {
+	if tde == nil {
+		return fmt.Errorf("TDE is nil")
+	}
+	if strings.TrimSpace(tde.Signature) == "" || strings.TrimSpace(tde.PublicKey) == "" {
 		return fmt.Errorf("TDE lacks signature or public key")
+	}
+	if crypto.GlobalVerifier == nil {
+		return fmt.Errorf("crypto verifier is not configured")
 	}
 
 	hash, err := tde.Hash()
@@ -76,7 +93,7 @@ func (tde *TrustDomainEnvelope) Verify() error {
 		return fmt.Errorf("invalid TDE signature")
 	}
 
-	if tde.Scope == "" {
+	if strings.TrimSpace(tde.Scope) == "" {
 		return fmt.Errorf("TDE lacks scope")
 	}
 	if len(tde.AllowedNamespaces) == 0 {
@@ -92,10 +109,14 @@ func (tde *TrustDomainEnvelope) Verify() error {
 	if tde.Neurological == nil {
 		return fmt.Errorf("ABORT: Neurological governance payload missing in TDE transport")
 	}
-	if tde.Neurological.Confidence < 0.75 {
-		return fmt.Errorf("ABORT: Neurological confidence too low for TDE transport")
+	conf := tde.Neurological.Confidence
+	if math.IsNaN(conf) || math.IsInf(conf, 0) || conf > 1.0 {
+		return fmt.Errorf("ABORT: Neurological confidence out of valid range [0.75, 1.0] for TDE transport")
 	}
-	if tde.Neurological.DecisionBranch == "" {
+	if conf < 0.75 {
+		return fmt.Errorf("ABORT: Neurological confidence too low (< 0.75) for TDE transport")
+	}
+	if strings.TrimSpace(tde.Neurological.DecisionBranch) == "" {
 		return fmt.Errorf("ABORT: Neurological DecisionBranch required for TDE transport")
 	}
 
