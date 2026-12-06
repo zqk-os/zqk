@@ -2,6 +2,7 @@ package validator
 
 import (
 	"fmt"
+	"slices"
 )
 
 // ValidationError represents a validation error
@@ -11,6 +12,9 @@ type ValidationError struct {
 }
 
 func (e *ValidationError) Error() string {
+	if e == nil {
+		return ""
+	}
 	return fmt.Sprintf("%s: %s", e.Field, e.Message)
 }
 
@@ -26,8 +30,14 @@ func NewValidator() *Validator {
 func (v *Validator) ValidateReferences(resolvedRefs map[string]bool) []*ValidationError {
 	var errors []*ValidationError
 
-	for refID, exists := range resolvedRefs {
-		if !exists {
+	refIDs := make([]string, 0, len(resolvedRefs))
+	for refID := range resolvedRefs {
+		refIDs = append(refIDs, refID)
+	}
+	slices.Sort(refIDs)
+
+	for _, refID := range refIDs {
+		if !resolvedRefs[refID] {
 			errors = append(errors, &ValidationError{
 				Field:   "reference",
 				Message: fmt.Sprintf("unresolved reference: %s", refID),
