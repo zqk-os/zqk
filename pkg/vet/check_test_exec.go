@@ -26,7 +26,7 @@ func walkTestFileCallExprs(root string, cfg *GatesConfig, visitor func(fset *tok
 
 	for _, dir := range dirs {
 		absDir := filepath.Join(root, dir)
-		if _, err := os.Stat(absDir); err != nil {
+		if _, err := fileutil.Stat(absDir); err != nil {
 			continue
 		}
 

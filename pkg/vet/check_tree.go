@@ -22,7 +22,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 	// 1. Check forbidden directories/paths
 	for _, relPath := range tp.ForbiddenPaths {
 		fullPath := filepath.Join(root, relPath)
-		if _, err := os.Stat(fullPath); err == nil {
+		if _, err := fileutil.Stat(fullPath); err == nil {
 			findings = append(findings, Finding{
 				CheckID:  "tree/forbidden-path",
 				Suite:    "tree_police",
@@ -36,7 +36,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 	// 2. Check forbidden files
 	for _, relFile := range tp.ForbiddenFiles {
 		fullFile := filepath.Join(root, relFile)
-		if _, err := os.Stat(fullFile); err == nil {
+		if _, err := fileutil.Stat(fullFile); err == nil {
 			findings = append(findings, Finding{
 				CheckID:  "tree/forbidden-file",
 				Suite:    "tree_police",
@@ -63,7 +63,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 
 	for _, dir := range docDirs {
 		dirPath := filepath.Join(root, dir)
-		if fi, err := os.Stat(dirPath); err == nil && fi.IsDir() {
+		if fi, err := fileutil.Stat(dirPath); err == nil && fi.IsDir() {
 			_ = filepath.WalkDir(dirPath, func(path string, d fs.DirEntry, err error) error {
 				if err != nil || !d.IsDir() {
 					return nil
@@ -86,7 +86,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 	// 4. Check extra scripts in scripts/ (G11 rule)
 	if len(tp.AllowedScripts) > 0 || len(tp.AllowedScriptPrefixes) > 0 {
 		scriptsDir := filepath.Join(root, "scripts")
-		if fi, err := os.Stat(scriptsDir); err == nil && fi.IsDir() {
+		if fi, err := fileutil.Stat(scriptsDir); err == nil && fi.IsDir() {
 			_ = filepath.WalkDir(scriptsDir, func(path string, d fs.DirEntry, err error) error {
 				if err != nil || d.IsDir() {
 					return nil
@@ -149,7 +149,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 	}
 	for _, sr := range docScanRoots {
 		srPath := filepath.Join(root, sr)
-		if fi, err := os.Stat(srPath); err == nil && fi.IsDir() {
+		if fi, err := fileutil.Stat(srPath); err == nil && fi.IsDir() {
 			_ = filepath.WalkDir(srPath, func(path string, d fs.DirEntry, err error) error {
 				if err != nil {
 					return nil
@@ -183,7 +183,7 @@ func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
 					return nil
 				}
 				if d.Type()&os.ModeSymlink != 0 {
-					if targetInfo, err := os.Stat(path); err == nil {
+					if targetInfo, err := fileutil.Stat(path); err == nil {
 						info = targetInfo
 					}
 				}

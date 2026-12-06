@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -51,7 +50,7 @@ func CheckMagicBuffers(projectRoot string, files []string, cfg *GatesConfig) ([]
 
 		src, err := fileutil.ReadFile(abs)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if fileutil.IsNotExist(err) {
 				continue
 			}
 			return nil, err
