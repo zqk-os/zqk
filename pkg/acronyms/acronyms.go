@@ -433,15 +433,20 @@ func ListFromStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 
 // LookupInStore dynamically looks up an acronym/term in kernel storage.
 func LookupInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, query string, schemeRef string) (Acronym, bool, error) {
+	upper := strings.ToUpper(strings.TrimSpace(query))
+	if upper == "" {
+		return Acronym{}, false, nil
+	}
 	if store == nil {
 		a, found := Lookup(query)
 		return a, found, nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}
-
-	upper := strings.ToUpper(strings.TrimSpace(query))
 
 	// 1. Direct ID lookup if prefixed
 	directID := upper
@@ -472,6 +477,9 @@ func LookupInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store st
 // FindClosestInStore suggests similar terms from live kernel storage.
 func FindClosestInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider, query string, schemeRef string) ([]string, error) {
 	upper := strings.ToUpper(strings.TrimSpace(query))
+	if upper == "" {
+		return nil, nil
+	}
 	all, err := ListFromStore(ctx, secCtx, store, schemeRef)
 	if err != nil {
 		return FindClosest(query), nil
@@ -496,6 +504,15 @@ func FindClosestInStore(ctx context.Context, secCtx *pkgctx.SecurityContext, sto
 	return matches, nil
 }
 
+func cloneAcronym(a Acronym) Acronym {
+	if len(a.RelatedRefs) > 0 {
+		cloned := make([]string, len(a.RelatedRefs))
+		copy(cloned, a.RelatedRefs)
+		a.RelatedRefs = cloned
+	}
+	return a
+}
+
 // LoadFromKernel queries live glossary_term objects under VOC-KERNEL-ACRONYMS
 // from storage, augmenting the registry dynamically from Knowledge Kernel state.
 func LoadFromKernel(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) error {
@@ -506,7 +523,7 @@ func LoadFromKernel(ctx context.Context, secCtx *pkgctx.SecurityContext, store s
 
 	registryMu.Lock()
 	for _, a := range items {
-		registry[a.Code] = a
+		registry[a.Code] = cloneAcronym(a)
 	}
 	registryMu.Unlock()
 	return nil
@@ -515,10 +532,16 @@ func LoadFromKernel(ctx context.Context, secCtx *pkgctx.SecurityContext, store s
 // Lookup finds an acronym by case-insensitive key from memory/fallback cache.
 func Lookup(key string) (Acronym, bool) {
 	upper := strings.ToUpper(strings.TrimSpace(key))
+	if upper == "" {
+		return Acronym{}, false
+	}
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	acronym, found := registry[upper]
-	return acronym, found
+	if !found {
+		return Acronym{}, false
+	}
+	return cloneAcronym(acronym), true
 }
 
 // ListAll returns all documented acronyms sorted alphabetically by code from memory/fallback cache.
@@ -527,7 +550,7 @@ func ListAll() []Acronym {
 	defer registryMu.RUnlock()
 	list := make([]Acronym, 0, len(registry))
 	for _, a := range registry {
-		list = append(list, a)
+		list = append(list, cloneAcronym(a))
 	}
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].Code < list[j].Code
@@ -538,6 +561,9 @@ func ListAll() []Acronym {
 // FindClosest suggests acronyms that are similar to an unknown query string.
 func FindClosest(query string) []string {
 	upper := strings.ToUpper(strings.TrimSpace(query))
+	if upper == "" {
+		return nil
+	}
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	var matches []string
@@ -580,6 +606,12 @@ func FormatTable(items []Acronym) string {
 func SyncToKernel(ctx context.Context, secCtx *pkgctx.SecurityContext, store storage.ObjectStorageProvider) (int, error) {
 	if store == nil {
 		return 0, fmt.Errorf("storage provider is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
