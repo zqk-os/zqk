@@ -225,12 +225,21 @@ func (av *AsyncValidator) sendProgress(progress ValidationProgress) bool {
 		return false
 	}
 
+	// Fast path: avoid timer allocation when progress channel has capacity
+	select {
+	case av.progressChan <- progress:
+		return true
+	default:
+	}
+
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
 	select {
 	case av.progressChan <- progress:
 		return true
 	case <-av.ctx.Done():
 		return false
-	case <-time.After(100 * time.Millisecond):
+	case <-timer.C:
 		return false
 	}
 }
