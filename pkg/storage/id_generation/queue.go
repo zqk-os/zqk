@@ -95,9 +95,13 @@ func (q *IDQueue) Pop() (string, error) {
 				return nil
 			}
 
-			// Pop from front (FIFO)
+			// Pop from front (FIFO) and clear reference to avoid retaining popped strings.
 			id = q.ids[0]
+			q.ids[0] = ""
 			q.ids = q.ids[1:]
+			if len(q.ids) == 0 {
+				q.ids = make([]string, 0, q.maxSize)
+			}
 
 			// Note: We don't wake worker here because:
 			// 1. Worker checks queues periodically (1 second interval)
@@ -363,7 +367,10 @@ func (qm *QueueManager) startBackgroundWorker() {
 						// Reset idle timer - we did work
 						lastWorkTime = time.Now()
 						if !idleTicker.Stop() {
-							<-idleTicker.C
+							select {
+							case <-idleTicker.C:
+							default:
+							}
 						}
 						idleTicker.Reset(idQueueIdleTimeout)
 					}
@@ -484,10 +491,13 @@ func (qm *QueueManager) Stop() {
 			qm.wg.Wait()
 		})
 
+	stopTimer := time.NewTimer(stopTimeout)
+	defer stopTimer.Stop()
+
 	select {
 	case <-done:
 		// Worker stopped normally
-	case <-time.After(stopTimeout):
+	case <-stopTimer.C:
 		// Timeout - log warning but proceed
 		// Worker may still be running, but we proceed with stop
 	}
@@ -533,10 +543,13 @@ func (qm *QueueManager) Drain(ctx context.Context) error {
 		}
 	}
 
+	drainTimer := time.NewTimer(drainTimeout)
+	defer drainTimer.Stop()
+
 	select {
 	case <-done:
 		return nil
-	case <-time.After(drainTimeout):
+	case <-drainTimer.C:
 		// Timeout - return error
 		return errfmt.Errorf(ConstDrainTimeoutAfterV, drainTimeout)
 	case <-ctx.Done():

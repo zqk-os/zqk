@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
@@ -52,12 +52,18 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 	if count <= 0 {
 		count = 1
 	}
-	// Safe filename: prefix with dash removed, e.g. AUD -> AUD, CHA -> CHA
+	// Safe filename: reject traversal/path separators in prefix, strip dashes (e.g. AUD -> AUD)
+	if strings.ContainsAny(prefix, "/\\\x00") || strings.Contains(prefix, "..") {
+		return nil, errfmt.Errorf("invalid sequence prefix %q", prefix)
+	}
 	safePrefix := strings.ReplaceAll(prefix, "-", "")
 	if safePrefix == emptyValue {
 		safePrefix = "seq"
 	}
-	seqPath := filepath.Join(dir, sequenceFilePrefix+safePrefix+sequenceFileSuffix)
+	seqPath, err := safepath.JoinUnderRoot(dir, sequenceFilePrefix+safePrefix+sequenceFileSuffix)
+	if err != nil {
+		return nil, errfmt.Newf("invalid sequence file path").Wrap(err)
+	}
 	procMu := getSeqFileMutex(seqPath)
 	procMu.Lock()
 	defer procMu.Unlock()
@@ -75,7 +81,7 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 		if flockErr == nil {
 			break
 		}
-		if !errors.Is(flockErr, syscallutil.EWouldBlock) && !errors.Is(flockErr, syscallutil.EWouldBlock) {
+		if !errors.Is(flockErr, syscallutil.EWouldBlock) {
 			return nil, errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
 		}
 		if time.Now().After(deadline) {
