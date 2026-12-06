@@ -3,6 +3,7 @@ package semantic
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -33,21 +34,39 @@ type ReconcileResult struct {
 	Error            error
 }
 
+func (r *SemanticReconciler) listObjects(ctx context.Context, secCtx *pkgctx.SecurityContext, filter storage.ListFilter, desc string) (context.Context, []map[string]any, error) {
+	if r == nil || r.store == nil {
+		return nil, nil, errfmt.Errorf("semantic reconciler storage provider is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	listResult, err := r.store.List(ctx, secCtx, pkgctx.NewStorageContext(), filter)
+	if err != nil {
+		return nil, nil, errfmt.Newf("failed to list %s", desc).Wrap(err)
+	}
+	if listResult == nil {
+		return ctx, nil, nil
+	}
+	return ctx, listResult.Objects, nil
+}
+
 // CheckDrift evaluates all import_tracking objects for source file changes.
 func (r *SemanticReconciler) CheckDrift(ctx context.Context, secCtx *pkgctx.SecurityContext) ([]ReconcileResult, error) {
-	storageCtx := pkgctx.NewStorageContext()
-
 	// 1. List all import_tracking objects
-	listResult, err := r.store.List(ctx, secCtx, storageCtx, storage.ListFilter{
+	ctx, listedObjects, err := r.listObjects(ctx, secCtx, storage.ListFilter{
 		Kind: objects.KindImportTracking,
-	})
+	}, "import_tracking")
 	if err != nil {
-		return nil, errfmt.Newf("failed to list import_tracking").Wrap(err)
+		return nil, err
 	}
 
-	results := make([]ReconcileResult, 0, len(listResult.Objects))
+	results := make([]ReconcileResult, 0, len(listedObjects))
 
-	for _, obj := range listResult.Objects {
+	for _, obj := range listedObjects {
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
 		id, _ := obj[objects.FieldKeyID].(string)
 		sourceFile, _ := obj[objects.FieldKeySourceFile].(string)
 		storedHash, _ := obj[objects.FieldKeySourceHash].(string)
@@ -86,7 +105,7 @@ func (r *SemanticReconciler) CheckDrift(ctx context.Context, secCtx *pkgctx.Secu
 		}
 
 		// 4. Compare Hash
-		if currentHash != storedHash {
+		if subtle.ConstantTimeCompare([]byte(currentHash), []byte(storedHash)) != 1 {
 			result.Drifted = true
 		}
 
@@ -117,21 +136,19 @@ type ConvergenceResult struct {
 
 // CheckConvergenceDrift identifies sessions that are trending away from their goals.
 func (r *SemanticReconciler) CheckConvergenceDrift(ctx context.Context, secCtx *pkgctx.SecurityContext) ([]ConvergenceResult, error) {
-	storageCtx := pkgctx.NewStorageContext()
-
 	// List active convergence sessions
-	listResult, err := r.store.List(ctx, secCtx, storageCtx, storage.ListFilter{
+	_, listedObjects, err := r.listObjects(ctx, secCtx, storage.ListFilter{
 		Kind: objects.KindConvergenceSession,
 		Filters: map[string]any{
 			objects.FieldKeyStatus: "active",
 		},
-	})
+	}, "convergence sessions")
 	if err != nil {
-		return nil, errfmt.Newf("failed to list convergence sessions").Wrap(err)
+		return nil, err
 	}
 
-	results := make([]ConvergenceResult, 0, len(listResult.Objects))
-	for _, obj := range listResult.Objects {
+	results := make([]ConvergenceResult, 0, len(listedObjects))
+	for _, obj := range listedObjects {
 		id, _ := obj[objects.FieldKeyID].(string)
 		title, _ := obj[objects.FieldKeyTitle].(string)
 		delta, _ := obj[objects.FieldKeyDeltaAssessment].(string)

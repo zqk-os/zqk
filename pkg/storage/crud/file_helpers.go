@@ -2,7 +2,9 @@ package crud
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"path/filepath"
 	"strings"
 
@@ -77,7 +79,7 @@ func CalculateSHA256Hash(content []byte) string {
 // Returns an error only on mismatch (integrity failure).
 func VerifyContentHash(content []byte, expectedHash string) error {
 	actual := CalculateSHA256Hash(content)
-	if actual != expectedHash {
+	if subtle.ConstantTimeCompare([]byte(actual), []byte(expectedHash)) != 1 {
 		return errfmt.Errorf("hash mismatch: expected %s, got %s", expectedHash, actual)
 	}
 	return nil
@@ -115,7 +117,7 @@ func VerifyEmbeddedChecksum(data []byte, obj map[string]any) error {
 	}
 	filteredData := []byte(strings.Join(filtered, "\n"))
 	actualChecksum := CalculateSHA256Hash(filteredData)
-	if actualChecksum != expectedChecksum {
+	if subtle.ConstantTimeCompare([]byte(actualChecksum), []byte(expectedChecksum)) != 1 {
 		return errfmt.Errorf("integrity verification failed: expected checksum %s, got %s", expectedChecksum, actualChecksum)
 	}
 	return nil
@@ -140,14 +142,13 @@ func IsExpectedMissingErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	if fileutil.IsNotExist(err) || err == ErrObjectNotFound {
+	if fileutil.IsNotExist(err) || errors.Is(err, ErrObjectNotFound) {
 		return true
 	}
 	errStr := err.Error()
 	return strings.Contains(errStr, "no such file or directory") ||
 		strings.Contains(errStr, "object not found") ||
 		strings.Contains(errStr, "not in stream") ||
-		strings.Contains(errStr, "no such file or directory") ||
 		strings.Contains(errStr, "stale cas index") ||
 		strings.Contains(errStr, "failed to read file")
 }

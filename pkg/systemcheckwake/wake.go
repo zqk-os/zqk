@@ -77,20 +77,23 @@ type Result struct {
 	Error             string       `json:"error,omitempty"`
 }
 
+func intPtr(v int) *int {
+	return &v
+}
+
 // DefaultConfig returns built-in thresholds (any count ≥ 1 for draft/error/blocking/warning/info).
 func DefaultConfig() Config {
-	one := 1
 	pulse := true
 	feed := true
 	return Config{
 		SchemaVersion:    SchemaVersion,
 		PulseHuman:       &pulse,
 		FeedWake:         &feed,
-		MinDraftPlane:    &one,
-		MinErrorStatus:   &one,
-		MinBlocking:      &one,
-		MinWarnings:      &one,
-		MinInformational: &one,
+		MinDraftPlane:    intPtr(1),
+		MinErrorStatus:   intPtr(1),
+		MinBlocking:      intPtr(1),
+		MinWarnings:      intPtr(1),
+		MinInformational: intPtr(1),
 	}
 }
 
