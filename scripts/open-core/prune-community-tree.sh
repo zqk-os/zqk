@@ -10,6 +10,10 @@ if [ -z "$DEST" ] || [ ! -d "$DEST" ]; then
   exit 2
 fi
 DEST=$(CDPATH= cd -- "$DEST" && pwd)
+if [ "$DEST" = "/" ] || [ "$DEST" = "${HOME%/}" ]; then
+  echo "ERROR: refusing to prune protected path: $DEST" >&2
+  exit 2
+fi
 
 # Do not ship launch / archive docs.
 rm -rf "$DEST/docs/launch"
@@ -55,5 +59,6 @@ EOF
 fi
 
 if [ -f "$DEST/.gitignore" ]; then
-  grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$DEST/.gitignore" > "$DEST/.gitignore.tmp" && mv "$DEST/.gitignore.tmp" "$DEST/.gitignore"
+  (grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$DEST/.gitignore" || true) > "$DEST/.gitignore.tmp"
+  mv "$DEST/.gitignore.tmp" "$DEST/.gitignore"
 fi
