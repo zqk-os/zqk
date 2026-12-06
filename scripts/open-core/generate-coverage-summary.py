@@ -13,10 +13,11 @@ from collections import defaultdict
 def parse_coverage(coverprofile_path):
     packages = defaultdict(lambda: [0, 0])  # pkg -> [total_stmts, covered_stmts]
     files = defaultdict(lambda: [0, 0])     # file -> [total_stmts, covered_stmts]
+    blocks = {}                             # loc -> [file_path, stmts, covered_bool]
     total_stmts = 0
     covered_stmts = 0
 
-    if not os.path.exists(coverprofile_path) or os.path.getsize(coverprofile_path) == 0:
+    if not os.path.isfile(coverprofile_path) or os.path.getsize(coverprofile_path) == 0:
         return None, None, 0, 0
 
     with open(coverprofile_path, "r", encoding="utf-8") as f:
@@ -29,29 +30,44 @@ def parse_coverage(coverprofile_path):
             if len(parts) != 3:
                 continue
             loc, stmts_str, count_str = parts
+            if ":" not in loc:
+                continue
             try:
                 stmts = int(stmts_str)
                 count = int(count_str)
             except ValueError:
                 continue
+            if stmts < 0 or count < 0:
+                continue
 
-            file_path = loc.split(":")[0]
+            file_path = loc.rsplit(":", 1)[0]
             # Strip the public module prefix from go cover lines.
             clean_path = file_path
             prefix = "github.com/zqk-os/zqk/"
             if clean_path.startswith(prefix):
                 clean_path = clean_path[len(prefix):]
 
-            pkg_name = os.path.dirname(clean_path) or clean_path
+            # Deduplicate repeated blocks (e.g. merged multi-package coverprofiles)
+            # so statements are never double-counted.
+            existing = blocks.get(loc)
+            if existing is None:
+                blocks[loc] = [clean_path, stmts, count > 0]
+            else:
+                if stmts > existing[1]:
+                    existing[1] = stmts
+                if count > 0:
+                    existing[2] = True
 
-            packages[pkg_name][0] += stmts
-            files[clean_path][0] += stmts
-            total_stmts += stmts
+    for clean_path, stmts, is_covered in blocks.values():
+        pkg_name = os.path.dirname(clean_path) or clean_path
+        packages[pkg_name][0] += stmts
+        files[clean_path][0] += stmts
+        total_stmts += stmts
 
-            if count > 0:
-                packages[pkg_name][1] += stmts
-                files[clean_path][1] += stmts
-                covered_stmts += stmts
+        if is_covered:
+            packages[pkg_name][1] += stmts
+            files[clean_path][1] += stmts
+            covered_stmts += stmts
 
     return packages, files, total_stmts, covered_stmts
 
