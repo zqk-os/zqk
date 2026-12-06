@@ -30,6 +30,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 		formatFlag, _ := cmd.Flags().GetString("format")
 		formatNorm := strings.ToLower(strings.TrimSpace(formatFlag))
 		schemeFlag, _ := cmd.Flags().GetString("scheme")
+		schemeFlag = strings.TrimSpace(schemeFlag)
 		if schemeFlag == "" {
 			schemeFlag = acronyms.KernelAcronymsSchemeID
 		}
@@ -72,7 +73,10 @@ func runExplain(cmd *cobra.Command, args []string) error {
 			return cli.WriteOutput(cmd, []byte(acronyms.FormatTable(all)))
 		}
 
-		query := args[0]
+		query := strings.TrimSpace(args[0])
+		if query == "" {
+			return fmt.Errorf("acronym query must not be empty")
+		}
 		var item acronyms.Acronym
 		var found bool
 
