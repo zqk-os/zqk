@@ -113,13 +113,15 @@ func (f *FileObjectStorage) readObjectFileViaQueue(ctx context.Context, filePath
 	}
 
 	// Wait for result (with timeout)
+	readTimer := time.NewTimer(5 * time.Second)
+	defer readTimer.Stop()
 	select {
 	case result := <-resultChan:
 		if result.Err != nil {
 			return nil, result.Err
 		}
 		return result.Obj, nil
-	case <-time.After(5 * time.Second):
+	case <-readTimer.C:
 		// Fallback to direct read on timeout
 		obj, directErr := f.readObjectFileNoCache(filePath)
 		if directErr != nil {
