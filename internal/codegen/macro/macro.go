@@ -1,7 +1,10 @@
 package macro
 
 import (
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/internal/codegen/generators"
 	"github.com/zqk-os/zqk/pkg/dna"
@@ -18,6 +21,9 @@ func NewSchemaMacroExpander() *SchemaMacroExpander {
 
 // ExpandMetaSchema converts a dna.MetaSchema into an EntitySpec suitable for code generation.
 func (sme *SchemaMacroExpander) ExpandMetaSchema(pkgName string, schema *dna.MetaSchema) (*generators.EntitySpec, error) {
+	if sme == nil {
+		return nil, errfmt.Errorf("schema macro expander is nil")
+	}
 	if schema == nil {
 		return nil, errfmt.Errorf("schema cannot be nil")
 	}
@@ -28,7 +34,14 @@ func (sme *SchemaMacroExpander) ExpandMetaSchema(pkgName string, schema *dna.Met
 	entityName := toPascalCase(schema.TargetKind)
 	var fields []generators.FieldDefinition
 
-	for fieldName, rule := range schema.Fields {
+	fieldNames := make([]string, 0, len(schema.Fields))
+	for fieldName := range schema.Fields {
+		fieldNames = append(fieldNames, fieldName)
+	}
+	slices.Sort(fieldNames)
+
+	for _, fieldName := range fieldNames {
+		rule := schema.Fields[fieldName]
 		goType := "string"
 		switch rule.Type {
 		case dna.TypeInt:
@@ -72,8 +85,9 @@ func toPascalCase(s string) string {
 	var result strings.Builder
 	for _, part := range parts {
 		if len(part) > 0 {
-			result.WriteString(strings.ToUpper(part[0:1]))
-			result.WriteString(part[1:])
+			r, size := utf8.DecodeRuneInString(part)
+			result.WriteRune(unicode.ToUpper(r))
+			result.WriteString(part[size:])
 		}
 	}
 	return result.String()

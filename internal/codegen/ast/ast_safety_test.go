@@ -6,6 +6,12 @@ func TestASTInspector_NilZeroAndPointerEmbeddedGuards(t *testing.T) {
 	t.Parallel()
 
 	var nilInspector *ASTInspector
+	if _, err := nilInspector.ParseSource("a.go", []byte("package a")); err == nil {
+		t.Fatal("expected error for nil ASTInspector.ParseSource")
+	}
+	if _, err := nilInspector.ParseFile("a.go"); err == nil {
+		t.Fatal("expected error for nil ASTInspector.ParseFile")
+	}
 	if got := nilInspector.FindStructNames(nil); got != nil {
 		t.Fatalf("expected nil FindStructNames(nil), got %v", got)
 	}
