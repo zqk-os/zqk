@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -83,41 +84,60 @@ func (a *SystemdAdapter) systemctlArgs(extra ...string) []string {
 	return append(args, extra...)
 }
 
+func sanitizeSystemdLine(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
+func quoteSystemdArg(s string) string {
+	clean := sanitizeSystemdLine(s)
+	if strings.ContainsAny(clean, " \t\"'\\") {
+		return strconv.Quote(clean)
+	}
+	return clean
+}
+
 // UnitContent generates the standard systemd unit file content.
 func (a *SystemdAdapter) UnitContent(spec ServiceSpec) string {
 	var b strings.Builder
 	b.WriteString("[Unit]\n")
 	if spec.DisplayName != "" {
-		b.WriteString(fmt.Sprintf("Description=%s\n", spec.DisplayName))
+		b.WriteString(fmt.Sprintf("Description=%s\n", sanitizeSystemdLine(spec.DisplayName)))
 	} else if spec.Description != "" {
-		b.WriteString(fmt.Sprintf("Description=%s\n", spec.Description))
+		b.WriteString(fmt.Sprintf("Description=%s\n", sanitizeSystemdLine(spec.Description)))
 	} else {
-		b.WriteString(fmt.Sprintf("Description=%s\n", spec.ID))
+		b.WriteString(fmt.Sprintf("Description=%s\n", sanitizeSystemdLine(spec.ID)))
 	}
 	b.WriteString("After=network.target\n\n")
 
 	b.WriteString("[Service]\n")
 	b.WriteString("Type=simple\n")
 
-	execLine := spec.Executable
-	if len(spec.Arguments) > 0 {
-		execLine += " " + strings.Join(spec.Arguments, " ")
+	execParts := []string{quoteSystemdArg(spec.Executable)}
+	for _, arg := range spec.Arguments {
+		execParts = append(execParts, quoteSystemdArg(arg))
 	}
-	b.WriteString(fmt.Sprintf("ExecStart=%s\n", execLine))
+	b.WriteString(fmt.Sprintf("ExecStart=%s\n", strings.Join(execParts, " ")))
 
 	if spec.WorkingDir != "" {
-		b.WriteString(fmt.Sprintf("WorkingDirectory=%s\n", spec.WorkingDir))
+		b.WriteString(fmt.Sprintf("WorkingDirectory=%s\n", sanitizeSystemdLine(spec.WorkingDir)))
 	}
 
-	for k, v := range spec.Environment {
-		b.WriteString(fmt.Sprintf("Environment=\"%s=%s\"\n", k, v))
+	if len(spec.Environment) > 0 {
+		keys := make([]string, 0, len(spec.Environment))
+		for k := range spec.Environment {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteString(fmt.Sprintf("Environment=%s\n", strconv.Quote(sanitizeSystemdLine(k)+"="+sanitizeSystemdLine(spec.Environment[k]))))
+		}
 	}
 
 	if spec.StandardOutPath != "" {
-		b.WriteString(fmt.Sprintf("StandardOutput=append:%s\n", spec.StandardOutPath))
+		b.WriteString(fmt.Sprintf("StandardOutput=append:%s\n", sanitizeSystemdLine(spec.StandardOutPath)))
 	}
 	if spec.StandardErrorPath != "" {
-		b.WriteString(fmt.Sprintf("StandardError=append:%s\n", spec.StandardErrorPath))
+		b.WriteString(fmt.Sprintf("StandardError=append:%s\n", sanitizeSystemdLine(spec.StandardErrorPath)))
 	}
 
 	restart := "on-failure"
@@ -181,15 +201,7 @@ func (a *SystemdAdapter) Install(ctx context.Context, spec ServiceSpec) error {
 }
 
 func (a *SystemdAdapter) serviceUnitFile(id string) (string, error) {
-	dir, err := a.getDir()
-	if err != nil {
-		return "", err
-	}
-	unitFile := filepath.Join(dir, a.unitName(id))
-	if _, err := os.Stat(unitFile); os.IsNotExist(err) {
-		return "", fmt.Errorf("%w: %s", ErrServiceNotFound, id)
-	}
-	return unitFile, nil
+	return resolveExistingServiceFile(id, a.unitName(id), a.getDir)
 }
 
 func (a *SystemdAdapter) systemctlAction(ctx context.Context, action, id string) error {
@@ -206,6 +218,9 @@ func (a *SystemdAdapter) systemctlAction(ctx context.Context, action, id string)
 }
 
 func (a *SystemdAdapter) Uninstall(ctx context.Context, id string) error {
+	if err := ValidateServiceID(id); err != nil {
+		return err
+	}
 	unitFile, err := a.serviceUnitFile(id)
 	if a.IsAvailable() {
 		_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("disable", "--now", a.unitName(id))...)
