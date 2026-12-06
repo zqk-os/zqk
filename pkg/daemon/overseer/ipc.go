@@ -115,9 +115,11 @@ func (s *IPCServer) Stop() error {
 			close(done)
 		})
 
+	drainTimer := time.NewTimer(1 * time.Second)
+	defer drainTimer.Stop()
 	select {
 	case <-done:
-	case <-time.After(1 * time.Second):
+	case <-drainTimer.C:
 	}
 	return nil
 }

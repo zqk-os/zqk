@@ -106,9 +106,11 @@ func (t *Throttler) WaitDomain(ctx context.Context, domain string) error {
 	t.mu.Unlock()
 
 	if waitDuration > 0 {
+		waitTimer := time.NewTimer(waitDuration)
 		select {
-		case <-time.After(waitDuration):
+		case <-waitTimer.C:
 		case <-ctx.Done():
+			waitTimer.Stop()
 			return ctx.Err()
 		}
 	}

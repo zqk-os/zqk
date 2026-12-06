@@ -146,7 +146,8 @@ func (m *ProcessGroupManager) TerminateGroup(ctx context.Context, targetPgid int
 	// 2. Poll for termination up to gracePeriod with context awareness
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
-	timeout := time.After(gracePeriod)
+	graceTimer := time.NewTimer(gracePeriod)
+	defer graceTimer.Stop()
 
 	for {
 		err := unix.Kill(-pgid, 0)
@@ -158,7 +159,7 @@ func (m *ProcessGroupManager) TerminateGroup(ctx context.Context, targetPgid int
 		case <-ctx.Done():
 			_ = m.SignalGroup(pgid, syscall.SIGKILL)
 			return ctx.Err()
-		case <-timeout:
+		case <-graceTimer.C:
 			// Grace period expired, force kill with SIGKILL
 			if err := m.SignalGroup(pgid, syscall.SIGKILL); err != nil && err != unix.ESRCH && err != unix.EPERM {
 				return err
