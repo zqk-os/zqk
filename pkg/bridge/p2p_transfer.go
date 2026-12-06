@@ -2,8 +2,10 @@ package bridge
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 
@@ -30,21 +32,40 @@ func NewP2PTransferProtocol(spine infrastructure.SpinalSpine, signer crypto.Sign
 
 // Transfer initiates a P2P transfer of a DataCell.
 func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, targetID string, cell *hts.DataCell) error {
+	if p == nil {
+		return fmt.Errorf("p2p transfer protocol is nil")
+	}
+	if p.spine == nil {
+		return fmt.Errorf("p2p transfer spine is nil")
+	}
+	if cell == nil {
+		return fmt.Errorf("refusing to transfer nil cell")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	cellID, ok := cell.Metadata["cell_id"].(string)
+	cellID = strings.TrimSpace(cellID)
+	if !ok || cellID == "" {
+		return fmt.Errorf("refusing to transfer cell without valid string cell_id metadata")
+	}
+
 	// 1. Sign locally if a signer is available
 	if p.signer != nil {
 		if err := cell.Sign(p.signer); err != nil {
-			return fmt.Errorf("failed to sign cell: %v", err)
+			return fmt.Errorf("failed to sign cell: %w", err)
 		}
 	}
 
 	// 2. Verify locally before sending
 	if err := cell.Verify(); err != nil {
-		return fmt.Errorf("refusing to transfer invalid cell: %v", err)
+		return fmt.Errorf("refusing to transfer invalid cell: %w", err)
 	}
 
 	// 3. Create TDE Envelope for Transfer
 	tde := &policy.TrustDomainEnvelope{
-		ID:                "TDE-P2P-" + cell.Metadata["cell_id"].(string),
+		ID:                "TDE-P2P-" + cellID,
 		Scope:             "cell_transfer",
 		AllowedNamespaces: []string{"*"},
 		MaxRuntimeSeconds: 30,
@@ -65,13 +86,13 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 	}
 	if p.signer != nil {
 		if err := tde.Sign(p.signer); err != nil {
-			return fmt.Errorf("failed to sign TDE: %v", err)
+			return fmt.Errorf("failed to sign TDE: %w", err)
 		}
 	}
 
 	// 4. Publish Transfer Event to the Industrial Spine
 	event := infrastructure.Event{
-		ObjectID: cell.Metadata["cell_id"].(string),
+		ObjectID: cellID,
 		Kind:     "cell_transfer",
 		Op:       "initiated",
 		Payload: map[string]any{
@@ -84,7 +105,11 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 
 	sigStatus := "unsigned"
 	if tde.Signature != "" {
-		sigStatus = "signed:" + tde.Signature[:8]
+		sigPrefix := tde.Signature
+		if len(sigPrefix) > 8 {
+			sigPrefix = sigPrefix[:8]
+		}
+		sigStatus = "signed:" + sigPrefix
 	}
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [transfer] [%s] %s: Sending expertise cell %s to %s\n", sigStatus, sourceID, event.ObjectID, targetID)).Log()
 
@@ -93,6 +118,12 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 
 // HandleTransfer receives a transfer event and performs verification (Handshaker-ee).
 func (p *P2PTransferProtocol) HandleTransfer(ctx context.Context, event infrastructure.Event) error {
+	if p == nil {
+		return fmt.Errorf("ABORT: p2p transfer protocol is nil")
+	}
+	if event.Payload == nil {
+		return fmt.Errorf("ABORT: Handshake rejected: missing event payload")
+	}
 	// 1. Enforce TDE
 	tdeRaw, ok := event.Payload["tde_envelope"]
 	if !ok {
@@ -143,7 +174,7 @@ func (p *P2PTransferProtocol) HandleTransfer(ctx context.Context, event infrastr
 		return fmt.Errorf("ABORT: Cell Merkle proof / integrity verification failed: %v", err)
 	}
 
-	if cell.RootHash != rootHash {
+	if rootHash == "" || subtle.ConstantTimeCompare([]byte(cell.RootHash), []byte(rootHash)) != 1 {
 		return fmt.Errorf("ABORT: Cell root hash does not match TDE authorized root hash")
 	}
 
