@@ -82,8 +82,13 @@ func NewCanaryProbeFilter(breaker *QualityCircuitBreaker) (*CanaryProbeFilter, e
 // CheckDispatch verifies whether the intended dispatch is allowed.
 // Regular dispatches are rejected when the breaker is Open or HalfOpen; only canary probes are allowed in HalfOpen.
 func (f *CanaryProbeFilter) CheckDispatch(ctx context.Context, isCanary bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	if f == nil || f.breaker == nil {
+		return errfmt.Errorf("canary probe filter is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	allowed, err := f.breaker.AllowDispatch(isCanary)
 	if !allowed {
