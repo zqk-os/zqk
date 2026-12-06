@@ -50,7 +50,7 @@ const (
 
 const (
 	defaultCAPHeartbeatIdleThreshold        = 120 * time.Second
-	defaultCAPHeartbeatMaxDispatchesPerHour = 12
+	defaultCAPHeartbeatMaxDispatchesPerHour = 30
 	capHeartbeatBudgetWindow                = time.Hour
 	capHeartbeatStateDirName                = "state"
 	capHeartbeatContinuationBudgetFile      = "continuation_budget.json"
@@ -84,6 +84,7 @@ type CAPHeartbeatEvidence struct {
 	PlanID            string `json:"plan_id,omitempty"`
 	Stage             string `json:"stage,omitempty"`
 	StageAdvancedTo   string `json:"stage_advanced_to,omitempty"`
+	StageHoldReason   string `json:"stage_hold_reason,omitempty"`
 	NextStep          string `json:"next_step,omitempty"`
 }
 
@@ -243,7 +244,7 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 	// 3b. Evaluate vendor-neutral CAP stage gate in host-driven mode (zero LLM key required)
 	// when SCH-cap-orchestrator is not enabled. Runs before busy/budget skips so continuous
 	// host-session delivery still advances cap_cycle and appends cap_advance_journal.jsonl.
-	currentStage, advancedTo := h.evaluateHostDrivenCAPStage(ctx, now, gov)
+	currentStage, advancedTo, stageHoldReason := h.evaluateHostDrivenCAPStage(ctx, now, gov)
 
 	// 4. Seat idleness check via active_turn.lock, operator_activity.json, and continuation_budget.json.
 	threshold := resolveCAPHeartbeatIdleThreshold(h.idleThreshold, job)
@@ -258,6 +259,7 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 			DispatchMode:    binding.DispatchMode,
 			Stage:           currentStage,
 			StageAdvancedTo: advancedTo,
+			StageHoldReason: stageHoldReason,
 		}
 		h.recordAndLog(ev, nil)
 		return nil
@@ -277,20 +279,21 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 			DispatchMode:    binding.DispatchMode,
 			Stage:           currentStage,
 			StageAdvancedTo: advancedTo,
+			StageHoldReason: stageHoldReason,
 		}
 		h.recordAndLog(ev, nil)
 		return nil
 	}
 
 	// 6. Compute next step summary (best-effort; never fails if storage is nil).
-	planID, nextStep := h.computeNextStep(ctx, gov)
+	planID, nextStep := h.computeNextStepForStage(ctx, gov, currentStage, stageHoldReason)
 
 	// 7. Dispatch wake through the resolved primaryorch.Binding adapter.
 	req := primaryorch.WakeRequest{
 		TaskID:  jobID,
 		Persona: binding.AgentID,
 		PlanID:  planID,
-		Message: buildCAPHeartbeatWakeMessage(planID, nextStep),
+		Message: buildCAPHeartbeatWakeMessageForStage(planID, currentStage, stageHoldReason, nextStep),
 	}
 
 	wakeFn := h.wakeFn
@@ -311,6 +314,7 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 			PlanID:          planID,
 			Stage:           currentStage,
 			StageAdvancedTo: advancedTo,
+			StageHoldReason: stageHoldReason,
 			NextStep:        nextStep,
 		}
 		h.recordAndLog(ev, err)
@@ -320,10 +324,15 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 	// 8. Persist rolling dispatch budget window and record dispatched evidence.
 	h.recordDispatchTimestamp(recentDispatches, now)
 
+	dispatchReason := emptyValue
+	if stageHoldReason != emptyValue {
+		dispatchReason = "stage held: " + stageHoldReason
+	}
 	ev := CAPHeartbeatEvidence{
 		Timestamp:         now.Format(time.RFC3339),
 		JobID:             jobID,
 		Outcome:           CAPHeartbeatOutcomeDispatched,
+		Reason:            dispatchReason,
 		Vendor:            binding.Adapter,
 		AgentID:           binding.AgentID,
 		DispatchMode:      binding.DispatchMode,
@@ -332,6 +341,7 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 		PlanID:            planID,
 		Stage:             currentStage,
 		StageAdvancedTo:   advancedTo,
+		StageHoldReason:   stageHoldReason,
 		NextStep:          nextStep,
 	}
 	h.recordAndLog(ev, nil)
@@ -346,14 +356,14 @@ func (h *CapHeartbeatHandler) evaluateHostDrivenCAPStage(
 	ctx context.Context,
 	now time.Time,
 	gov *community.CAPGovernor,
-) (currentStage, advancedTo string) {
+) (currentStage, advancedTo, holdReason string) {
 	if h == nil || h.storage == nil {
-		return emptyValue, emptyValue
+		return emptyValue, emptyValue, emptyValue
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
 	if orchJob := InspectCapOrchestratorJob(ctx, secCtx, h.storage); orchJob.Present && orchJob.Enabled {
-		return whatsnext.PeekCAPStage(h.projectRoot), emptyValue
+		return whatsnext.PeekCAPStage(h.projectRoot), emptyValue, emptyValue
 	}
 
 	logger := h.logger
@@ -366,13 +376,13 @@ func (h *CapHeartbeatHandler) evaluateHostDrivenCAPStage(
 		logger.Warn("cap_cycle_tamper_detected",
 			logging.String("restored", restored),
 			logging.Bool("ok", ok))
-		return whatsnext.PeekCAPStage(h.projectRoot), emptyValue
+		return whatsnext.PeekCAPStage(h.projectRoot), emptyValue, "cap_cycle tamper detected; restored from journal"
 	}
 
 	counts := h.countBacklogByStatus(ctx, secCtx)
 	stage := whatsnext.SelectCAPInstruction(h.projectRoot, counts)
 	if !strings.HasPrefix(stage, "cap_stage_") {
-		return stage, emptyValue
+		return stage, emptyValue, emptyValue
 	}
 
 	var planID string
@@ -390,11 +400,12 @@ func (h *CapHeartbeatHandler) evaluateHostDrivenCAPStage(
 	orch.markStageEntered(stage, planID)
 
 	if pending, err := orch.readPendingStage(); err == nil && orch.capStageQuarantineActive(pending) {
+		reason := fmt.Sprintf("stage quarantined after %d failure attempts", pending.FailureAttempts)
 		logger.Info("cap_heartbeat_stage_quarantine_hold",
 			logging.StageField(stage),
 			logging.PlanIDField(planID),
 			logging.Int("failure_attempts", pending.FailureAttempts))
-		return stage, emptyValue
+		return stage, emptyValue, reason
 	}
 
 	_, cvsID, focus := orch.readPendingAndResolveBoundCVS(ctx)
@@ -403,7 +414,7 @@ func (h *CapHeartbeatHandler) evaluateHostDrivenCAPStage(
 		logger.Info("cap_heartbeat_stage_held",
 			logging.StageField(stage),
 			logging.String("reason", detail))
-		return stage, emptyValue
+		return stage, emptyValue, detail
 	}
 
 	arts := orch.readReceiptArtifactIDs()
@@ -423,7 +434,7 @@ func (h *CapHeartbeatHandler) evaluateHostDrivenCAPStage(
 		logging.String("next", next),
 		logging.String("cvs_id", cvsID),
 		logging.String("source", CAPStageDriverHeartbeat))
-	return next, next
+	return next, next, emptyValue
 }
 
 func (h *CapHeartbeatHandler) countBacklogByStatus(ctx context.Context, secCtx *pkgctx.SecurityContext) map[string]int {
@@ -609,6 +620,31 @@ func resolveCAPHeartbeatMaxDispatchesPerHour(job *ScheduledJob) int {
 		}
 	}
 	return defaultCAPHeartbeatMaxDispatchesPerHour
+}
+
+func (h *CapHeartbeatHandler) computeNextStepForStage(
+	ctx context.Context,
+	gov *community.CAPGovernor,
+	stage string,
+	holdReason string,
+) (planID, nextStep string) {
+	planID, baseNext := h.computeNextStep(ctx, gov)
+	switch stage {
+	case "cap_stage_review":
+		if planID != emptyValue {
+			return planID, fmt.Sprintf("review & verify plan %s (produce .zqk/state/cap_review_result.json or verified .zqk/state/cap_stage_receipt.json)", planID)
+		}
+		return planID, "review & verify cycle deliverables (produce .zqk/state/cap_review_result.json or verified .zqk/state/cap_stage_receipt.json)"
+	case "cap_stage_metrics":
+		return planID, "capture cycle metrics (produce .zqk/state/cap_metrics_latest.json or verified .zqk/state/cap_stage_receipt.json)"
+	case "cap_stage_self_improvement":
+		return planID, "run self-improvement audit (produce .zqk/state/cap_self_improvement_result.json or verified .zqk/state/cap_stage_receipt.json)"
+	case "cap_stage_sentinel":
+		return planID, "run sentinel inspection (produce .zqk/state/cap_sentinel_directive.txt or verified .zqk/state/cap_stage_receipt.json)"
+	default:
+		_ = holdReason
+		return planID, baseNext
+	}
 }
 
 func (h *CapHeartbeatHandler) computeNextStep(ctx context.Context, gov *community.CAPGovernor) (planID, nextStep string) {
@@ -835,13 +871,23 @@ func formatCAPNextStepIDs(ids []string, limit int) string {
 }
 
 func buildCAPHeartbeatWakeMessage(planID, nextStep string) string {
+	return buildCAPHeartbeatWakeMessageForStage(planID, emptyValue, emptyValue, nextStep)
+}
+
+func buildCAPHeartbeatWakeMessageForStage(planID, stage, holdReason, nextStep string) string {
 	var parts []string
 	parts = append(parts, "CAP heartbeat wake:")
+	if strings.TrimSpace(stage) != emptyValue {
+		parts = append(parts, "stage="+strings.TrimSpace(stage))
+	}
 	if strings.TrimSpace(planID) != emptyValue {
 		parts = append(parts, "plan="+strings.TrimSpace(planID))
 	}
 	if strings.TrimSpace(nextStep) != emptyValue {
 		parts = append(parts, "next="+strings.TrimSpace(nextStep))
+	}
+	if strings.TrimSpace(holdReason) != emptyValue {
+		parts = append(parts, "hold="+strings.TrimSpace(holdReason))
 	}
 	return strings.Join(parts, " ")
 }
@@ -899,6 +945,9 @@ func (h *CapHeartbeatHandler) recordAndLog(ev CAPHeartbeatEvidence, wakeErr erro
 	}
 	if ev.StageAdvancedTo != emptyValue {
 		fields = append(fields, logging.String("stage_advanced_to", ev.StageAdvancedTo))
+	}
+	if ev.StageHoldReason != emptyValue {
+		fields = append(fields, logging.String("stage_hold_reason", ev.StageHoldReason))
 	}
 
 	switch ev.Outcome {
