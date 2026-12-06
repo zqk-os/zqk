@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"sort"
@@ -133,7 +134,7 @@ func Approve(
 	if expectedDigest == "" {
 		expectedDigest = appReq.Hash
 	}
-	if currentDigest != expectedDigest {
+	if subtle.ConstantTimeCompare([]byte(currentDigest), []byte(expectedDigest)) != 1 {
 		return nil, errfmt.Errorf("tamper detected: stored payload digest %s does not match staged digest %s", currentDigest, expectedDigest)
 	}
 
@@ -268,7 +269,7 @@ func VerifyApproval(
 		expectedHash = appReq.Hash
 	}
 	actualHash := ComputePayloadDigest(payloadBytes)
-	if expectedHash != actualHash {
+	if subtle.ConstantTimeCompare([]byte(expectedHash), []byte(actualHash)) != 1 {
 		return false, errfmt.Errorf("fail-closed gate verification: cryptographic digest mismatch for %s: expected %s, got %s", approvalID, expectedHash, actualHash)
 	}
 
