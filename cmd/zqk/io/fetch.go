@@ -41,6 +41,7 @@ func NewFetchCmd() *cobra.Command {
 			cacheCAS := flagsBag.Bool(cmd, "cache-cas")
 			diffMode := flagsBag.Bool(cmd, "diff")
 			rawMode := flagsBag.Bool(cmd, "raw")
+			allowPrivate := flagsBag.Bool(cmd, "allow-private")
 			jsonOutput := flagsBag.Bool(cmd, "json")
 			formatVal := flagsBag.String(cmd, "format")
 			timeoutStr := flagsBag.String(cmd, "timeout")
@@ -68,11 +69,12 @@ func NewFetchCmd() *cobra.Command {
 			}
 
 			opts := iopkg.FetchOptions{
-				CacheCAS:    cacheCAS,
-				Diff:        diffMode,
-				Raw:         rawMode,
-				Timeout:     timeout,
-				ProjectRoot: projectRoot,
+				CacheCAS:             cacheCAS,
+				Diff:                 diffMode,
+				Raw:                  rawMode,
+				AllowPrivateNetworks: allowPrivate,
+				Timeout:              timeout,
+				ProjectRoot:          projectRoot,
 			}
 
 			result, err := iopkg.Fetch(cmd.Context(), store, iopkg.DefaultThrottler, targetURL, opts)
@@ -103,7 +105,7 @@ func NewFetchCmd() *cobra.Command {
 
 			if diffMode && result.Diff != "" {
 				cmd.Println("================================================================================")
-				cmd.Printf("SEMANTIC DIFF: %s\n", targetURL)
+				cmd.Printf("SEMANTIC DIFF: %s\n", result.URL)
 				cmd.Println("================================================================================")
 				cmd.Println(result.Diff)
 				cmd.Println("================================================================================")
@@ -119,8 +121,12 @@ func NewFetchCmd() *cobra.Command {
 			cmd.Printf("URL:        %s\n", result.URL)
 			cmd.Printf("Domain:     %s\n", result.Domain)
 			cmd.Printf("Status:     %d\n", result.StatusCode)
+			cmd.Printf("Provenance: %s (UNTRUSTED)\n", result.Provenance)
 			cmd.Printf("Raw Hash:   %s\n", result.RawHash)
 			cmd.Printf("Clean Hash: %s\n", result.CleanHash)
+			if result.Truncated {
+				cmd.Printf("Truncated:  true\n")
+			}
 			if result.Cached {
 				cmd.Printf("Cached CAS: true\n")
 			}
@@ -137,6 +143,7 @@ func NewFetchCmd() *cobra.Command {
 	cmd.Flags().Bool("cache-cas", false, "Store raw and clean content into CAS keyed by hash")
 	cmd.Flags().Bool("diff", false, "Output semantic diff against previous cached fetch if available")
 	cmd.Flags().Bool("raw", false, "Output raw fetched response body instead of extracted clean text")
+	cmd.Flags().Bool("allow-private", false, "Explicitly allow fetching loopback, link-local, and private network addresses (disables SSRF guard)")
 	cmd.Flags().Bool("json", false, "Output result in JSON format")
 	cmd.Flags().StringP("format", "f", "table", "Output format: table | json | yaml")
 	cmd.Flags().String("timeout", "30s", "HTTP request timeout duration")
