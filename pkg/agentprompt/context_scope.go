@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -175,7 +175,7 @@ func discoverArchitectureDocs(projectRoot string, limit int) []string {
 		return nil
 	}
 	archDir := filepath.Join(root, "docs", "architecture")
-	entries, err := os.ReadDir(archDir)
+	entries, err := fileutil.ReadDir(archDir)
 	if err != nil {
 		return nil
 	}

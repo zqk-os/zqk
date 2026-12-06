@@ -2,8 +2,8 @@ package opencore
 
 import (
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -76,7 +76,7 @@ func PayloadCheck(rootDir string, opts PayloadCheckOptions) (*PayloadReport, err
 		}
 
 		// Check for sensitive patterns in text files.
-		data, err := os.ReadFile(filepath.Clean(path)) //nolint:gosec // intentional static payload security scan
+		data, err := fileutil.ReadFile(filepath.Clean(path)) //nolint:gosec // intentional static payload security scan
 		if err != nil {
 			return fmt.Errorf("read file: %w", err)
 		}

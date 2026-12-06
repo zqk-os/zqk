@@ -32,7 +32,7 @@ func SnapshotPlane(projectRoot, planePath string) (PlaneSnapshot, error) {
 		fullPlane = filepath.Join(projectRoot, planePath)
 	}
 
-	info, err := os.Stat(fullPlane)
+	info, err := fileutil.Stat(fullPlane)
 	if err != nil {
 		return nil, errfmt.Newf("stat plane directory %q", fullPlane).Wrap(err)
 	}

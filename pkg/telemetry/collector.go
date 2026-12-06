@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"net/http"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -177,7 +177,7 @@ func ExportToFile(filePath string, events []MetricEvent) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, data, paths.FilePerm600)
+	return fileutil.WriteFile(filePath, data, paths.FilePerm600)
 }
 
 // AsyncExport launches background export adhering to ZQK goroutine policies.
