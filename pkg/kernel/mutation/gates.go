@@ -31,6 +31,9 @@ func NewGateEngine() *GateEngine {
 
 // Subscribe registers a shockwave listener.
 func (ge *GateEngine) Subscribe(listener ShockwaveListener) {
+	if ge == nil || listener == nil {
+		return
+	}
 	ge.mu.Lock()
 	defer ge.mu.Unlock()
 	ge.listeners = append(ge.listeners, listener)
@@ -38,6 +41,9 @@ func (ge *GateEngine) Subscribe(listener ShockwaveListener) {
 
 // History returns a copy of emitted shockwave events.
 func (ge *GateEngine) History() []ShockwaveEvent {
+	if ge == nil {
+		return nil
+	}
 	ge.mu.RLock()
 	defer ge.mu.RUnlock()
 	out := make([]ShockwaveEvent, len(ge.eventHistory))
@@ -80,13 +86,30 @@ func (ge *GateEngine) initMatrices() {
 
 // EvaluateMutation validates the mutation request against lifecycle transition matrices and lineage invariants.
 func (ge *GateEngine) EvaluateMutation(ctx context.Context, req KernelMutationRequest) MutationGateResult {
+	now := time.Now().UTC()
 	event := ShockwaveEvent{
-		EventID:        fmt.Sprintf("SW-%d", time.Now().UnixNano()),
+		EventID:        fmt.Sprintf("SW-%d", now.UnixNano()),
 		ObjectID:       req.ObjectID,
 		Kind:           req.Kind,
 		TransitionFrom: req.CurrentStatus,
 		TransitionTo:   req.TargetStatus,
-		Timestamp:      time.Now(),
+		Timestamp:      now,
+	}
+	if ge == nil {
+		err := fmt.Errorf("mutation gate engine is nil")
+		event.Accepted = false
+		event.RollbackNeeded = true
+		event.Reason = err.Error()
+		return MutationGateResult{Allowed: false, Error: err, Shockwave: event}
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			event.Accepted = false
+			event.RollbackNeeded = true
+			event.Reason = err.Error()
+			ge.emit(event)
+			return MutationGateResult{Allowed: false, Error: err, Shockwave: event}
+		}
 	}
 
 	// 1. Static Floor: Per-Kind State Transition Matrix

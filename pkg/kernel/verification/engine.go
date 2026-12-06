@@ -3,6 +3,7 @@ package verification
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,6 +24,9 @@ func NewEngine() *Engine {
 
 // ValidateOrganizer asserts that the organizer meets architectural standards (CRIT:TST >= 2:1).
 func (e *Engine) ValidateOrganizer(org *ExecutionOrganizer) error {
+	if e == nil {
+		return fmt.Errorf("verification engine is nil")
+	}
 	if org == nil {
 		return ErrNilOrganizer
 	}
@@ -36,6 +40,12 @@ func (e *Engine) ValidateOrganizer(org *ExecutionOrganizer) error {
 // Execute runs the stages defined in the execution organizer according to its topology mode.
 func (e *Engine) Execute(ctx context.Context, org *ExecutionOrganizer) (*VerificationReport, error) {
 	if err := e.ValidateOrganizer(org); err != nil {
+		return nil, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -132,6 +142,7 @@ func (e *Engine) executeHybridDAG(ctx context.Context, stages []VerificationStag
 			ready = append(ready, id)
 		}
 	}
+	slices.Sort(ready)
 
 	processedCount := 0
 
