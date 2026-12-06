@@ -132,10 +132,17 @@ func executeWithRetry[T any](
 		}
 
 		// Wait before retry
+		retryTimer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			if !retryTimer.Stop() {
+				select {
+				case <-retryTimer.C:
+				default:
+				}
+			}
 			return zero, ctx.Err()
-		case <-time.After(delay):
+		case <-retryTimer.C:
 			// Continue to next attempt
 		}
 
@@ -201,10 +208,17 @@ func ExecuteSimpleRetry(ctx context.Context, config *RetryConfig, operation func
 
 		// Wait before retry with exponential backoff
 		if ctx != nil {
+			retryTimer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				return ctx.Err()
-			case <-time.After(delay):
+			case <-retryTimer.C:
 				// Continue to next attempt
 			}
 		} else {

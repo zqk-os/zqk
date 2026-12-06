@@ -209,6 +209,8 @@ func (b *ObjectWriteBuffer) WaitUntilEmpty(ctx context.Context) error {
 		if dl, ok := ctx.Deadline(); ok {
 			deadline = dl
 		}
+		pollTimer := time.NewTimer(20 * time.Millisecond)
+		defer pollTimer.Stop()
 		for {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -219,10 +221,17 @@ func (b *ObjectWriteBuffer) WaitUntilEmpty(ctx context.Context) error {
 			if !deadline.IsZero() && time.Now().After(deadline) {
 				return errfmt.Errorf(ConstStreamTimeoutWaitingForWriteBufferToDrain)
 			}
+			if !pollTimer.Stop() {
+				select {
+				case <-pollTimer.C:
+				default:
+				}
+			}
+			pollTimer.Reset(20 * time.Millisecond)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(20 * time.Millisecond):
+			case <-pollTimer.C:
 			}
 		}
 	}

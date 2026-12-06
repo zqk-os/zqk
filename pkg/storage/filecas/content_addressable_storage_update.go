@@ -84,9 +84,16 @@ func (cas *ContentAddressableStorage) updateNewObjectLocked(objectID string, dat
 		return cas.commitLiveIdentity(objectID, newHash, newHashFile)
 	}
 	var indexErr error
+	indexWaitTimer := time.NewTimer(casIndexUpdateWaitTimeout)
 	select {
 	case indexErr = <-done:
-	case <-time.After(casIndexUpdateWaitTimeout):
+		if !indexWaitTimer.Stop() {
+			select {
+			case <-indexWaitTimer.C:
+			default:
+			}
+		}
+	case <-indexWaitTimer.C:
 		StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 			Warn(LogEventStorageCASIndexUpdateNewObjectTimeoutWarn).
 			Kind(cas.kind).
@@ -167,9 +174,16 @@ func (cas *ContentAddressableStorage) updateExistingObjectLocked(objectID string
 	if done != nil {
 		// Wait for index update to complete (with timeout so updates don't hang when queue is congested)
 		var indexUpdateErr error
+		indexWaitTimer := time.NewTimer(casIndexUpdateWaitTimeout)
 		select {
 		case indexUpdateErr = <-done:
-		case <-time.After(casIndexUpdateWaitTimeout):
+			if !indexWaitTimer.Stop() {
+				select {
+				case <-indexWaitTimer.C:
+				default:
+				}
+			}
+		case <-indexWaitTimer.C:
 			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 				Warn(LogEventStorageCASIndexUpdateTimeoutCongestedWarn).
 				Kind(cas.kind).
