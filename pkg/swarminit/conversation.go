@@ -17,9 +17,15 @@ import (
 // ProbeConversationViaAgentAPI calls agentapi get-conversation-metadata.
 // Empty conversation or "trajectory not found" is a hard failure.
 func ProbeConversationViaAgentAPI(ctx context.Context, bin, lsAddr, conversationID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	conv := strings.TrimSpace(conversationID)
 	if conv == "" {
 		return errfmt.Errorf("conversation id is empty")
+	}
+	if strings.HasPrefix(conv, "-") {
+		return errfmt.Errorf("invalid conversation id %q: must not start with '-'", conv)
 	}
 	bin = strings.TrimSpace(bin)
 	if bin == "" {
@@ -89,6 +95,9 @@ func LookPathAgentAPI() string {
 // DiscoverLSHTTP picks the agy HTTP listen port for pid (skips gRPC ports that
 // fail with "error reading server preface"). Mirrors scripts/wake-agy discover_ls_http.
 func DiscoverLSHTTP(ctx context.Context, agentapiBin string, pid int) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if pid <= 0 {
 		return ""
 	}
