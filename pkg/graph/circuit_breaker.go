@@ -61,7 +61,8 @@ func (g *GraphImpl) HasCommittedMutation(ctx context.Context, ik string) (bool, 
 	if result == nil {
 		return false, nil
 	}
-	return result["exists"].(bool), nil
+	exists, _ := result["exists"].(bool)
+	return exists, nil
 }
 
 func (g *GraphImpl) CommitWithResilience(ctx context.Context, ik string, mutations []mutation.Mutation, taskID string) error {
@@ -70,6 +71,9 @@ func (g *GraphImpl) CommitWithResilience(ctx context.Context, ik string, mutatio
 	maxRetries := 5
 
 	for attempt := 0; attempt < maxRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return errfmt.Errorf("commit canceled: %w", err)
+		}
 		if err := breaker.AllowRequest(); err != nil {
 			return errfmt.Errorf("commit rejected by circuit: %w", err)
 		}
@@ -90,10 +94,19 @@ func (g *GraphImpl) CommitWithResilience(ctx context.Context, ik string, mutatio
 		}
 
 		breaker.RecordFailure()
+		if attempt == maxRetries-1 {
+			break
+		}
 
 		delay := retryDelay << uint(attempt)
 		jitter := time.Duration(rand.Intn(int(delay/2) + 1)) //nolint:gosec
-		time.Sleep(delay + jitter)
+		timer := time.NewTimer(delay + jitter)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errfmt.Errorf("commit canceled during retry backoff: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
 
 	return errfmt.Errorf("commit exhausted %d retries", maxRetries)
