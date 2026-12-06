@@ -208,12 +208,15 @@ func (e *FederatedQueryEngine) ResponseListener(ctx context.Context, requestID s
 		e.mu.Unlock()
 	}()
 
+	respTimer := time.NewTimer(30 * time.Second)
+	defer respTimer.Stop()
+
 	select {
 	case resp := <-ch:
 		return resp, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-time.After(30 * time.Second):
+	case <-respTimer.C:
 		return nil, fmt.Errorf("timeout waiting for response to %s", requestID)
 	}
 }
