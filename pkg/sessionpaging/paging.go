@@ -99,9 +99,11 @@ func RefuseStudioModulePath(modulePath string) error {
 
 // Put writes a hot page for sessionID and enforces the hot-page bound.
 func (s *Store) Put(sessionID, pageID string, payload []byte) error {
-	if s == nil {
+	if s == nil || strings.TrimSpace(s.projectRoot) == "" {
 		return ErrEmptyProjectRoot
 	}
+	sessionID = strings.TrimSpace(sessionID)
+	pageID = strings.TrimSpace(pageID)
 	if err := validateIDs(sessionID, pageID); err != nil {
 		return err
 	}
@@ -117,9 +119,11 @@ func (s *Store) Put(sessionID, pageID string, payload []byte) error {
 
 // Get reads a hot page. Missing pages return ErrPageNotFound.
 func (s *Store) Get(sessionID, pageID string) ([]byte, error) {
-	if s == nil {
+	if s == nil || strings.TrimSpace(s.projectRoot) == "" {
 		return nil, ErrEmptyProjectRoot
 	}
+	sessionID = strings.TrimSpace(sessionID)
+	pageID = strings.TrimSpace(pageID)
 	if err := validateIDs(sessionID, pageID); err != nil {
 		return nil, err
 	}
@@ -139,7 +143,7 @@ func (s *Store) Get(sessionID, pageID string) ([]byte, error) {
 
 // ListPageIDs returns page ids for a session (unsorted).
 func (s *Store) ListPageIDs(sessionID string) ([]string, error) {
-	if s == nil {
+	if s == nil || strings.TrimSpace(s.projectRoot) == "" {
 		return nil, ErrEmptyProjectRoot
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -147,7 +151,7 @@ func (s *Store) ListPageIDs(sessionID string) ([]string, error) {
 		return nil, ErrEmptySessionID
 	}
 	root := s.sessionDir(sessionID)
-	entries, err := os.ReadDir(root)
+	entries, err := fileutil.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -160,7 +164,7 @@ func (s *Store) ListPageIDs(sessionID string) ([]string, error) {
 			continue
 		}
 		bucket := filepath.Join(root, ent.Name())
-		files, err := os.ReadDir(bucket)
+		files, err := fileutil.ReadDir(bucket)
 		if err != nil {
 			return nil, err
 		}
@@ -186,11 +190,11 @@ func validateIDs(sessionID, pageID string) error {
 	if pageID == "" {
 		return ErrEmptyPageID
 	}
-	if strings.Contains(pageID, "/") || strings.Contains(pageID, `\`) || pageID == "." || pageID == ".." {
+	if strings.Contains(pageID, "/") || strings.Contains(pageID, `\`) || strings.ContainsRune(pageID, '\x00') || pageID == "." || pageID == ".." {
 		return ErrInvalidPageID
 	}
 	for _, r := range pageID {
-		if unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
 			return ErrInvalidPageID
 		}
 	}
@@ -223,7 +227,7 @@ func sanitizeSegment(id string) string {
 		}
 	}
 	out := b.String()
-	if out == "" {
+	if out == "" || out == "." || out == ".." {
 		return "session"
 	}
 	return out
@@ -266,15 +270,19 @@ func (s *Store) evictOldest(sessionID string) error {
 		}
 		return err
 	}
-	if len(pages) <= s.maxHotPages {
+	maxPages := s.maxHotPages
+	if maxPages < 1 {
+		maxPages = DefaultMaxHotPages
+	}
+	if len(pages) <= maxPages {
 		return nil
 	}
 	sort.Slice(pages, func(i, j int) bool {
 		return pages[i].mod.Before(pages[j].mod)
 	})
-	overflow := len(pages) - s.maxHotPages
+	overflow := len(pages) - maxPages
 	for i := 0; i < overflow; i++ {
-		if err := os.Remove(pages[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := fileutil.Remove(pages[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
