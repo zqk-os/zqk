@@ -3,6 +3,7 @@ package processhygiene
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -68,6 +69,9 @@ func ScanObjectsForDupIDs(objectList []map[string]any) []Finding {
 			})
 		}
 	}
+	sort.Slice(findings, func(i, j int) bool {
+		return findings[i].ID < findings[j].ID
+	})
 	return findings
 }
 
