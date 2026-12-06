@@ -45,6 +45,8 @@ func TestExtensibleCLIExamples(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping extensible CLI integration examples in short mode (build zqk + subprocesses)")
 	}
+	t.Setenv("GRAPH_ENABLED", "")
+	t.Setenv("ZQK_GRAPH_ENABLED", "")
 	// Not t.Parallel(): subtests use setupIsolatedCLITestProject → PrepareIsolatedTempProject (t.Setenv).
 	// Find project root
 	projectRoot := cli.ResolveProjectRoot(".")
