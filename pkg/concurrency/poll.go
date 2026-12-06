@@ -8,6 +8,12 @@ import (
 // PollUntil repeatedly calls condition at interval until condition returns true or ctx is done.
 // Returns true if condition succeeded before ctx expiration, false otherwise.
 func PollUntil(ctx context.Context, interval time.Duration, condition func() bool) bool {
+	if condition == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if condition() {
 		return true
 	}
