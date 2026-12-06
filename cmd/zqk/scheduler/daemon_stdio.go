@@ -115,10 +115,12 @@ func setupCombinedDaemonStdio(daemonLogDir string, factory *logging.RollingWrite
 				copyWg.Wait()
 				close(done)
 			})
+		cleanupTimer := time.NewTimer(daemonStdioCleanupWait)
 		select {
 		case <-done:
+			cleanupTimer.Stop()
 			// Copy goroutines finished
-		case <-time.After(daemonStdioCleanupWait):
+		case <-cleanupTimer.C:
 			// Timeout: proceed so process can exit; copy goroutines may still be running
 		}
 		_ = daemonStdio.Close()

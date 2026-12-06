@@ -46,10 +46,12 @@ func runJoin(cmd *cobra.Command, args []string) error {
 
 		// 2. IDENTIFY & HANDSHAKE
 		fmt.Fprintf(cmd.OutOrStdout(), "%s Connecting to %s...\n", cyan("➤"), peerURL)
+		beatTimer := time.NewTimer(500 * time.Millisecond)
 		select {
 		case <-proc.OperationContext().Done():
+			beatTimer.Stop()
 			return proc.OperationContext().Err()
-		case <-time.After(500 * time.Millisecond):
+		case <-beatTimer.C:
 		} // UX beat
 
 		// Prepare local capabilities (hardcoded for now, future: dynamic discovery)
