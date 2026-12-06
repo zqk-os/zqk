@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -105,19 +106,24 @@ func (s *RelayServer) Start() error {
 	slog.Info("[Sovereign Relay] Booting node", "addr", s.addr)
 
 	srv := s.BuildHTTPServer()
+	listenDone := make(chan struct{})
+	defer close(listenDone)
 
-	goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
+	goroutinelabels.NewGoroutine("relay.signal_shutdown", "listening for shutdown signals").
 		StartSimple(func() {
-			func() {
-				sigChan := make(chan os.Signal, 1)
-				signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-				<-sigChan
+			sigChan := make(chan os.Signal, 1)
+			signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+			defer signal.Stop(sigChan)
+			select {
+			case <-sigChan:
 				slog.Info("[Sovereign Relay] Shutting down gracefully...")
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				_ = srv.Shutdown(ctx)
 				_ = s.Close()
-			}()
+			case <-s.ctx.Done():
+			case <-listenDone:
+			}
 		})
 
 	slog.Info("[Sovereign Relay] Listening", "addr", s.addr)
@@ -193,17 +199,24 @@ func (s *RelayServer) Allow(clientID string) bool {
 // BufferPayload temporarily buffers a payload for a disconnected client.
 // Caps per-client queue at MaxBufferQueueSize to prevent unbounded memory growth.
 func (s *RelayServer) BufferPayload(clientID string, payload []byte) {
+	if s == nil {
+		return
+	}
 	s.bufferMu.Lock()
 	defer s.bufferMu.Unlock()
 
+	entry := BufferedPayload{
+		Data:      bytes.Clone(payload),
+		ExpiresAt: time.Now().Add(BufferTTL),
+	}
 	queue := s.buffers[clientID]
 	if len(queue) >= MaxBufferQueueSize {
-		queue = queue[1:]
+		copy(queue, queue[1:])
+		queue[len(queue)-1] = entry
+		s.buffers[clientID] = queue
+		return
 	}
-	s.buffers[clientID] = append(queue, BufferedPayload{
-		Data:      payload,
-		ExpiresAt: time.Now().Add(BufferTTL),
-	})
+	s.buffers[clientID] = append(queue, entry)
 }
 
 // GetBufferedPayloads retrieves and removes all valid payloads for a client.
@@ -245,9 +258,14 @@ func (s *RelayServer) cleanupLoop() {
 
 // Close gracefully terminates the background cleanup loop and releases server resources.
 func (s *RelayServer) Close() error {
+	if s == nil {
+		return nil
+	}
 	if s.cancel != nil {
 		s.cancel()
-		<-s.done
+		if s.done != nil {
+			<-s.done
+		}
 	}
 	return nil
 }
