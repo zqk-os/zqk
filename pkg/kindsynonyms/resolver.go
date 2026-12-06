@@ -51,6 +51,9 @@ func (r *Resolver) registerDefaults() {
 // Register registers a custom synonym alias for a canonical kind.
 // Returns an error if canonicalKind or synonym is empty, or if synonym is already mapped to another kind.
 func (r *Resolver) Register(canonicalKind, synonym string) error {
+	if r == nil {
+		return errfmt.Errorf("resolver cannot be nil")
+	}
 	normKind := NormalizeKind(canonicalKind)
 	if normKind == "" {
 		return errfmt.Errorf("canonical kind cannot be empty")
@@ -62,6 +65,20 @@ func (r *Resolver) Register(canonicalKind, synonym string) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if r.canonicalMap == nil {
+		r.canonicalMap = make(map[string]bool)
+	}
+	if r.synonymToKind == nil {
+		r.synonymToKind = make(map[string]string)
+	}
+	if r.kindToAliases == nil {
+		r.kindToAliases = make(map[string][]string)
+	}
+
+	if normSynonym != normKind && r.canonicalMap[normSynonym] {
+		return errfmt.Errorf("synonym %q is already registered as a canonical kind", synonym)
+	}
 
 	r.canonicalMap[normKind] = true
 	if normSynonym == normKind {
@@ -91,8 +108,8 @@ func (r *Resolver) Register(canonicalKind, synonym string) error {
 // If input is unknown, it returns the normalized input (pass-through fallback).
 func (r *Resolver) ResolveKind(raw string) string {
 	normalized := NormalizeKind(raw)
-	if normalized == "" {
-		return ""
+	if normalized == "" || r == nil {
+		return normalized
 	}
 
 	r.mu.RLock()
@@ -121,6 +138,9 @@ func (r *Resolver) ResolveKind(raw string) string {
 // ResolveKindStrict resolves raw input to its canonical kind.
 // Returns an error if input is empty or resolves to an unknown kind.
 func (r *Resolver) ResolveKindStrict(raw string) (string, error) {
+	if r == nil {
+		return "", errfmt.Errorf("resolver cannot be nil")
+	}
 	normalized := NormalizeKind(raw)
 	if normalized == "" {
 		return "", errfmt.Errorf("kind argument cannot be empty")
@@ -134,6 +154,9 @@ func (r *Resolver) ResolveKindStrict(raw string) (string, error) {
 
 // IsCanonical reports whether the kind is a known canonical kind.
 func (r *Resolver) IsCanonical(kind string) bool {
+	if r == nil {
+		return false
+	}
 	normalized := NormalizeKind(kind)
 	if normalized == "" {
 		return false
@@ -145,6 +168,9 @@ func (r *Resolver) IsCanonical(kind string) bool {
 
 // AliasesForKind returns all registered aliases for a canonical kind.
 func (r *Resolver) AliasesForKind(kind string) []string {
+	if r == nil {
+		return []string{}
+	}
 	normalized := NormalizeKind(kind)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -156,6 +182,9 @@ func (r *Resolver) AliasesForKind(kind string) []string {
 
 // AllCanonicalKinds returns a sorted slice of all registered canonical kinds.
 func (r *Resolver) AllCanonicalKinds() []string {
+	if r == nil {
+		return []string{}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	kinds := make([]string, 0, len(r.canonicalMap))
