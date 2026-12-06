@@ -2,7 +2,9 @@ package zqkdev
 
 import (
 	"context"
+	"fmt"
 	"runtime"
+	"sort"
 	"sync"
 	"sync/atomic"
 
@@ -46,6 +48,23 @@ type GenerateFunc func(ctx context.Context, item GenerateItem) error
 func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFunc) GenerateResult {
 	if len(items) == 0 {
 		return GenerateResult{}
+	}
+	if fn == nil {
+		details := make([]GenerateErrorDetail, 0, len(items))
+		nilErr := fmt.Errorf("zqkdev: generate function is nil")
+		for _, item := range items {
+			details = append(details, GenerateErrorDetail{Path: item.YAMLPath, Err: nilErr})
+		}
+		sort.Slice(details, func(i, j int) bool {
+			return details[i].Path < details[j].Path
+		})
+		return GenerateResult{
+			Errors:       len(details),
+			ErrorDetails: details,
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	logger := logging.GetLogger()
@@ -99,6 +118,10 @@ func ConcurrentGenerate(ctx context.Context, items []GenerateItem, fn GenerateFu
 
 	// Wait for all workers; since individual funcs return nil, this won't error.
 	_ = eg.Wait()
+
+	sort.Slice(errorDetails, func(i, j int) bool {
+		return errorDetails[i].Path < errorDetails[j].Path
+	})
 
 	return GenerateResult{
 		Generated:    int(generated.Load()),
