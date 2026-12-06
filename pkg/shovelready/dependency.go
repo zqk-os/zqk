@@ -139,7 +139,7 @@ func (d *DependencyGraphAnalyzer) NodeCount() int {
 	return len(d.nodes)
 }
 
-// GetNode retrieves a registered node by ID.
+// GetNode retrieves a registered node by ID with a defensively cloned Dependencies slice.
 func (d *DependencyGraphAnalyzer) GetNode(id string) (*DependencyNode, bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -148,6 +148,7 @@ func (d *DependencyGraphAnalyzer) GetNode(id string) (*DependencyNode, bool) {
 		return nil, false
 	}
 	cp := *node
+	cp.Dependencies = slices.Clone(node.Dependencies)
 	return &cp, true
 }
 
@@ -156,9 +157,12 @@ func (d *DependencyGraphAnalyzer) GetNode(id string) (*DependencyNode, bool) {
 func (d *DependencyGraphAnalyzer) ValidateAcyclic() ([]string, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
+	return d.validateAcyclicLocked()
+}
 
-	visited := make(map[string]int) // 0=unvisited, 1=visiting, 2=visited
-	parent := make(map[string]string)
+func (d *DependencyGraphAnalyzer) validateAcyclicLocked() ([]string, error) {
+	visited := make(map[string]int, len(d.nodes)) // 0=unvisited, 1=visiting, 2=visited
+	parent := make(map[string]string, len(d.nodes))
 
 	var cyclePath []string
 	var dfs func(u string) bool
@@ -186,7 +190,13 @@ func (d *DependencyGraphAnalyzer) ValidateAcyclic() ([]string, error) {
 		return false
 	}
 
+	keys := make([]string, 0, len(d.nodes))
 	for id := range d.nodes {
+		keys = append(keys, id)
+	}
+	sort.Strings(keys)
+
+	for _, id := range keys {
 		if visited[id] == 0 {
 			if dfs(id) {
 				return cyclePath, fmt.Errorf("%w: %s", ErrCycleDetected, strings.Join(cyclePath, " -> "))
@@ -275,14 +285,15 @@ func (d *DependencyGraphAnalyzer) HandleMissingReferences(knownIDs map[string]st
 }
 
 // GetTopologicalOrder computes a valid topological execution order (dependencies first).
+// Holds a single RLock across cycle validation and topological traversal to prevent TOCTOU races.
 func (d *DependencyGraphAnalyzer) GetTopologicalOrder() ([]string, error) {
-	cyclePath, err := d.ValidateAcyclic()
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	cyclePath, err := d.validateAcyclicLocked()
 	if err != nil {
 		return nil, fmt.Errorf("cannot compute topological order: %w (path: %s)", err, strings.Join(cyclePath, " -> "))
 	}
-
-	d.mu.RLock()
-	defer d.mu.RUnlock()
 
 	visited := make(map[string]bool)
 	var order []string
