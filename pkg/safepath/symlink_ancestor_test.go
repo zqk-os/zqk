@@ -1,10 +1,11 @@
-package safepath
+package safepath_test
 
 import (
 	"path/filepath"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -25,7 +26,7 @@ func TestJoinUnderRoot_RejectsNonExistentTargetUnderEscapingSymlinkDir(t *testin
 		{"escape_dir", "newfile.txt"},
 		{"escape_dir", "nested", "deeper", "pwned.yaml"},
 	} {
-		if got, err := JoinUnderRoot(root, elems...); err == nil {
+		if got, err := safepath.JoinUnderRoot(root, elems...); err == nil {
 			t.Fatalf("expected JoinUnderRoot(%q, %v) to reject non-existent path under escaping symlink, got %q", root, elems, got)
 		}
 	}
@@ -43,10 +44,10 @@ func TestJoinUnderRoot_RejectsDanglingSymlinkEscapingRoot(t *testing.T) {
 		t.Fatalf("symlink failed: %v", err)
 	}
 
-	if got, err := JoinUnderRoot(root, "dangling_escape"); err == nil {
+	if got, err := safepath.JoinUnderRoot(root, "dangling_escape"); err == nil {
 		t.Fatalf("expected JoinUnderRoot to reject dangling symlink escaping root, got %q", got)
 	}
-	if got, err := JoinUnderRoot(root, "dangling_escape", "sub.txt"); err == nil {
+	if got, err := safepath.JoinUnderRoot(root, "dangling_escape", "sub.txt"); err == nil {
 		t.Fatalf("expected JoinUnderRoot to reject path under dangling symlink escaping root, got %q", got)
 	}
 }
@@ -64,7 +65,7 @@ func TestJoinUnderRoot_AllowsNonExistentTargetUnderInternalSymlinkDir(t *testing
 		t.Fatalf("symlink failed: %v", err)
 	}
 
-	got, err := JoinUnderRoot(root, "link_sub", "future.txt")
+	got, err := safepath.JoinUnderRoot(root, "link_sub", "future.txt")
 	if err != nil {
 		t.Fatalf("expected internal symlink dir to allow non-existent child, got err: %v", err)
 	}
