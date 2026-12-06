@@ -150,7 +150,7 @@ func (v *FalGenerator) GenerateVideo(ctx context.Context, req VideoRequest) (str
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBytes, err := io.ReadAll(resp.Body)
+		respBytes, err := readBoundedErrorBody(resp.Body)
 		if err != nil {
 			respBytes = []byte(fmt.Sprintf("failed to read body: %v", err))
 		}
@@ -218,7 +218,7 @@ func (v *FalGenerator) PollStatus(ctx context.Context, jobID string) (string, er
 	// To handle Fal's structure cleanly:
 	// If it's completed, we hit a different endpoint or extract the URL.
 	// For simplicity in the mock, we assume the status payload returns the result if done.
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := readBoundedPayload(resp.Body, maxMediaStatusBodyBytes)
 	if err != nil {
 		logging.FluentEvent(logger).Error("fal_poll_status_read_failure", err).Log()
 		return "", fmt.Errorf("failed to read status body: %w", err)
@@ -323,7 +323,7 @@ func (v *FalGenerator) executeWithResilience(ctx context.Context, builder api_bu
 		}
 
 		if resp.StatusCode >= 500 || resp.StatusCode == 429 {
-			_, readErr := io.ReadAll(resp.Body)
+			_, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxMediaErrorBodyBytes))
 			if readErr != nil {
 				logger := logging.GetLoggerFromContext(ctx)
 				logging.FluentEvent(logger).Error("fal_resilience_read_body_error", readErr).Log()
