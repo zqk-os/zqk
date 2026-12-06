@@ -187,7 +187,7 @@ func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.Fi
 	}
 
 	// Lock belongs to a foreign project root: unlink and acquire a fresh local lock file.
-	if remErr := fileutil.Remove(lockPath); remErr != nil && !os.IsNotExist(remErr) {
+	if remErr := fileutil.Remove(lockPath); remErr != nil && !fileutil.IsNotExist(remErr) {
 		return nil, fmt.Errorf("failed to replace foreign daemon lock file %s: %w", lockPath, remErr)
 	}
 	f2, err2 := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
@@ -240,7 +240,7 @@ func (l *DaemonLock) Release() error {
 	if closeErr := l.file.Close(); closeErr != nil && firstErr == nil {
 		firstErr = closeErr
 	}
-	if remErr := fileutil.Remove(l.LockPath); remErr != nil && !os.IsNotExist(remErr) && firstErr == nil {
+	if remErr := fileutil.Remove(l.LockPath); remErr != nil && !fileutil.IsNotExist(remErr) && firstErr == nil {
 		firstErr = remErr
 	}
 	l.file = nil
