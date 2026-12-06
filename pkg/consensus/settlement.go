@@ -54,12 +54,20 @@ func NewSettlementEngine(ledger *ConsensusLedger, totalPeers int) *SettlementEng
 }
 
 func (s *SettlementEngine) Subscribe(listener func(*ShockwaveEvent)) {
+	if listener == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.subscribers = append(s.subscribers, listener)
 }
 
 func (s *SettlementEngine) EmitShockwave(ctx context.Context, ev *ShockwaveEvent) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	if ev == nil || ev.EventID == "" || ev.Source == "" {
 		return errors.New("invalid shockwave event")
 	}
@@ -77,8 +85,16 @@ func (s *SettlementEngine) EmitShockwave(ctx context.Context, ev *ShockwaveEvent
 }
 
 func (s *SettlementEngine) SettleProposal(ctx context.Context, prop *SettlementProposal) (*LedgerEntry, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if prop == nil {
 		return nil, errors.New("proposal cannot be nil")
+	}
+	if s.ledger == nil {
+		return nil, errors.New("consensus ledger cannot be nil")
 	}
 
 	s.mu.RLock()
@@ -92,6 +108,9 @@ func (s *SettlementEngine) SettleProposal(ctx context.Context, prop *SettlementP
 	approvedVotes := 0
 	signatures := make(map[string]string)
 	for voter, vote := range prop.Votes {
+		if vote == nil {
+			continue
+		}
 		if vote.Approved {
 			approvedVotes++
 			signatures[voter] = vote.Signature

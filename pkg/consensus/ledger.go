@@ -111,13 +111,31 @@ func (l *ConsensusLedger) SetEpoch(epoch int64) {
 	}
 }
 
+func cloneLedgerEntry(entry *LedgerEntry) *LedgerEntry {
+	if entry == nil {
+		return nil
+	}
+	cp := *entry
+	if entry.Payload != nil {
+		cp.Payload = make([]byte, len(entry.Payload))
+		copy(cp.Payload, entry.Payload)
+	}
+	if entry.Signatures != nil {
+		cp.Signatures = make(map[string]string, len(entry.Signatures))
+		for k, v := range entry.Signatures {
+			cp.Signatures[k] = v
+		}
+	}
+	return &cp
+}
+
 func (l *ConsensusLedger) Head() *LedgerEntry {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	if len(l.chain) == 0 {
 		return nil
 	}
-	return l.chain[len(l.chain)-1]
+	return cloneLedgerEntry(l.chain[len(l.chain)-1])
 }
 
 func (l *ConsensusLedger) Len() int {
@@ -161,10 +179,11 @@ func (l *ConsensusLedger) AppendEntry(entry *LedgerEntry) error {
 		return ErrHashMismatch
 	}
 
-	l.chain = append(l.chain, entry)
-	l.entries[entry.Hash] = entry
-	if entry.Epoch > l.epoch {
-		l.epoch = entry.Epoch
+	stored := cloneLedgerEntry(entry)
+	l.chain = append(l.chain, stored)
+	l.entries[stored.Hash] = stored
+	if stored.Epoch > l.epoch {
+		l.epoch = stored.Epoch
 	}
 	return nil
 }
