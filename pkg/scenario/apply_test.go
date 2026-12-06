@@ -375,7 +375,11 @@ objects:
 		t.Fatalf("ApplyScenarioBundle: %v", err)
 	}
 
-	summaryPath := filepath.Join(scenarioSummaryDir(projectRoot, summary.BundleName), "scenario-summary.json")
+	summaryDir, err := scenarioSummaryDir(projectRoot, summary.BundleName)
+	if err != nil {
+		t.Fatalf("scenarioSummaryDir: %v", err)
+	}
+	summaryPath := filepath.Join(summaryDir, "scenario-summary.json")
 	data, err := fileutil.ReadFile(summaryPath)
 	if err != nil {
 		t.Fatalf("read scenario-summary.json: %v", err)

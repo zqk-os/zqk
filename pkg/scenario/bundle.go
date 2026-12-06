@@ -187,6 +187,9 @@ type BundleStep struct {
 // apply any objects or steps. Callers are expected to pass the resulting
 // Bundle to ApplyScenarioBundle.
 func LoadBundle(r io.Reader) (*Bundle, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("bundle reader is nil")
+	}
 	var b Bundle
 	dec := yaml.NewDecoder(r)
 	if err := dec.Decode(&b); err != nil {
