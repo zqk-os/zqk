@@ -492,10 +492,17 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 }
 
 func verifyMCPSymlinkAncestorsUnderRoot(evalRoot, absRoot, targetPath string) error {
-	curr := filepath.Clean(targetPath)
+	cleanTarget := filepath.Clean(targetPath)
+	curr := cleanTarget
 	for {
 		if ev, err := filepath.EvalSymlinks(curr); err == nil {
 			if !paths.UnderProjectRoot(evalRoot, ev) {
+				if curr == cleanTarget {
+					if evalDir, dirErr := filepath.EvalSymlinks(filepath.Dir(cleanTarget)); dirErr == nil && !paths.UnderProjectRoot(evalRoot, evalDir) {
+						return fmt.Errorf("access denied: directory symlink traversal outside project root")
+					}
+					return fmt.Errorf("access denied: file symlink traversal outside project root")
+				}
 				return fmt.Errorf("access denied: directory symlink traversal outside project root")
 			}
 			return nil
