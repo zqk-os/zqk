@@ -3,6 +3,8 @@ package seatworker
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,7 +140,7 @@ func TestProgramArgsAndUnitPaths(t *testing.T) {
 }
 
 func TestExtraInstallWriteOnlyAndLoadDarwinCancel(t *testing.T) {
-	base := filepath.Join(fileutil.TempDir(), "zqk-seatworker-extra-cov")
+	base := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-seatworker-extra-cov-%d", os.Getpid()))
 	_ = fileutil.RemoveAll(base)
 	t.Cleanup(func() { _ = fileutil.RemoveAll(base) })
 	home := filepath.Join(base, "home")
