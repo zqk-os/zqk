@@ -42,6 +42,21 @@ type fileObjectUpdatePrep struct {
 	runtimeDeltaOnly        bool
 }
 
+// tdeInboxFilePath builds a traversal-safe UTC-timestamped TDE override filename under .zqk/inbox/human.
+func tdeInboxFilePath(projectRoot, id string, now time.Time) (string, bool) {
+	root := strings.TrimSpace(projectRoot)
+	cleanID := strings.TrimSpace(id)
+	if root == "" || cleanID == "" || cleanID == "." || cleanID == ".." {
+		return "", false
+	}
+	if strings.ContainsAny(cleanID, `/\`) || strings.Contains(cleanID, "..") || filepath.Base(cleanID) != cleanID {
+		return "", false
+	}
+	inboxPath := filepath.Join(root, paths.ProjectDataDir, paths.InboxSubdir, "human")
+	filename := "tde_" + cleanID + "_" + now.UTC().Format("20060102150405") + ".json"
+	return filepath.Join(inboxPath, filename), true
+}
+
 func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) (*fileObjectUpdatePrep, error) {
 	// Infer kind from ID first (more reliable than reading from file)
 	if err := f.idValidator.LoadPatterns(); err != nil {
@@ -220,16 +235,16 @@ func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx 
 				default:
 					updates[objects.FieldKeyStatus] = "pending_verification"
 				}
-				inboxPath := filepath.Join(f.projectRoot, paths.ProjectDataDir, paths.InboxSubdir, "human")
-				_ = fileutil.EnsureDir(inboxPath)
-				tdePath := filepath.Join(inboxPath, "tde_"+id+"_"+time.Now().Format("20060102150405")+".json")
-				tdePayload := map[string]string{
-					"id":               id,
-					"action":           "status_override",
-					"requested_status": statusVal,
-				}
-				if tdeData, err := json.Marshal(tdePayload); err == nil {
-					_ = fileutil.WriteStandardFile(tdePath, tdeData)
+				if tdePath, ok := tdeInboxFilePath(f.projectRoot, id, time.Now().UTC()); ok {
+					_ = fileutil.EnsureDir(filepath.Dir(tdePath))
+					tdePayload := map[string]string{
+						"id":               id,
+						"action":           "status_override",
+						"requested_status": statusVal,
+					}
+					if tdeData, err := json.Marshal(tdePayload); err == nil {
+						_ = fileutil.WriteFileAtomic(tdePath, tdeData, paths.FilePerm644)
+					}
 				}
 			}
 		}
