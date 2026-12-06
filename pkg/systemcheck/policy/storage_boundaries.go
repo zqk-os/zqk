@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // StorageBoundariesGate validates import boundaries within pkg/storage.
@@ -28,7 +30,7 @@ func (g *StorageBoundariesGate) Run(ctx context.Context, opts RunOptions) (*Resu
 	}
 
 	storageDir := filepath.Join(root, "pkg", "storage")
-	if _, err := os.Stat(storageDir); os.IsNotExist(err) {
+	if _, err := fileutil.Stat(storageDir); fileutil.IsNotExist(err) {
 		return &Result{
 			GateName: g.Name(),
 			Passed:   true,
