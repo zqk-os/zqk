@@ -83,10 +83,17 @@ func runSupervise(cmd *cobra.Command, _ []string) error {
 				if logF != nil {
 					_ = logF.Close()
 				}
+				ensureTimer := time.NewTimer(5 * time.Second)
 				select {
 				case <-proc.OperationContext().Done():
+					if !ensureTimer.Stop() {
+						select {
+						case <-ensureTimer.C:
+						default:
+						}
+					}
 					return nil
-				case <-time.After(5 * time.Second):
+				case <-ensureTimer.C:
 				}
 			}
 		}
