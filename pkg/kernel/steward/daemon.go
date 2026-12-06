@@ -42,8 +42,15 @@ func NewRunwayMonitor(targetBuffer int) *RunwayMonitor {
 	}
 }
 
+const maxSweepHistory = 1000
+
 // EvaluateRunway inspects priority plans and computes buffer metrics and starvation risks.
 func (rm *RunwayMonitor) EvaluateRunway(plans []PriorityPlanSummary) (RunwayStatus, []AmbientSignal) {
+	targetBuffer := MinimumShovelReadyRunway
+	if rm != nil && rm.targetBuffer > 0 {
+		targetBuffer = rm.targetBuffer
+	}
+
 	shovelReadyCount := 0
 	for _, p := range plans {
 		if p.ShovelReady || p.Status == "planned" || p.Status == "active" {
@@ -51,19 +58,24 @@ func (rm *RunwayMonitor) EvaluateRunway(plans []PriorityPlanSummary) (RunwayStat
 		}
 	}
 
-	deficit := rm.targetBuffer - shovelReadyCount
+	deficit := targetBuffer - shovelReadyCount
 	if deficit < 0 {
 		deficit = 0
 	}
 
-	starvationRisk := shovelReadyCount < rm.targetBuffer
+	starvationRisk := shovelReadyCount < targetBuffer
+
+	var activePlans []PriorityPlanSummary
+	if len(plans) > 0 {
+		activePlans = append([]PriorityPlanSummary(nil), plans...)
+	}
 
 	status := RunwayStatus{
 		ShovelReadyBuffer: shovelReadyCount,
-		TargetBuffer:      rm.targetBuffer,
+		TargetBuffer:      targetBuffer,
 		BufferDeficit:     deficit,
 		IsStarvationRisk:  starvationRisk,
-		ActivePlans:       plans,
+		ActivePlans:       activePlans,
 		MeasuredAt:        time.Now(),
 	}
 
@@ -72,7 +84,7 @@ func (rm *RunwayMonitor) EvaluateRunway(plans []PriorityPlanSummary) (RunwayStat
 		signals = append(signals, AmbientSignal{
 			SignalID:  fmt.Sprintf("SIG-RUNWAY-%d", time.Now().UnixNano()),
 			Priority:  "P4-RUNWAY-REPLENISHMENT",
-			Message:   fmt.Sprintf("Roadmap runway lead (%d plans) is below target buffer (%d). Autonomous steward replenishing queue.", shovelReadyCount, rm.targetBuffer),
+			Message:   fmt.Sprintf("Roadmap runway lead (%d plans) is below target buffer (%d). Autonomous steward replenishing queue.", shovelReadyCount, targetBuffer),
 			Timestamp: time.Now(),
 		})
 	}
@@ -104,6 +116,12 @@ func NewDaemon(hygiene HygieneProvider, plans PlanProvider, monitor *RunwayMonit
 
 // ExecuteSweep runs a single comprehensive kernel hygiene and runway sweep.
 func (d *Daemon) ExecuteSweep(ctx context.Context) (*SweepResult, error) {
+	if d == nil {
+		return nil, ErrInvalidConfiguration
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	start := time.Now()
 	sweep := &SweepResult{
 		SweepID: fmt.Sprintf("SWEEP-%d", time.Now().UnixNano()),
@@ -144,13 +162,22 @@ func (d *Daemon) ExecuteSweep(ctx context.Context) (*SweepResult, error) {
 		}
 	}
 
-	runway, signals := d.monitor.EvaluateRunway(candidates)
+	monitor := d.monitor
+	if monitor == nil {
+		monitor = NewRunwayMonitor(MinimumShovelReadyRunway)
+	}
+	runway, signals := monitor.EvaluateRunway(candidates)
 	sweep.Runway = runway
 	sweep.SignalsGenerated = signals
 	sweep.Duration = time.Since(start)
 
 	d.mu.Lock()
 	d.sweepHistory = append(d.sweepHistory, *sweep)
+	if len(d.sweepHistory) > maxSweepHistory {
+		trimmed := make([]SweepResult, maxSweepHistory)
+		copy(trimmed, d.sweepHistory[len(d.sweepHistory)-maxSweepHistory:])
+		d.sweepHistory = trimmed
+	}
 	d.mu.Unlock()
 
 	return sweep, nil
