@@ -55,9 +55,16 @@ func NewConvergenceCmd() *cobra.Command {
 	// Add record-cvs-orchestrate-run subcommand
 	cmd.AddCommand(scheduler.NewRecordCvsOrchestrateRunCmd())
 
-	// Add convergence measure / overseer subcommands
+	// Add convergence measure / overseer subcommands not already registered above
+	existing := make(map[string]bool, len(cmd.Commands()))
+	for _, c := range cmd.Commands() {
+		existing[c.Name()] = true
+	}
 	schedConv := scheduler.NewSchedulerConvergenceCmd()
 	for _, sub := range schedConv.Commands() {
+		if existing[sub.Name()] {
+			continue
+		}
 		cmd.AddCommand(sub)
 	}
 
