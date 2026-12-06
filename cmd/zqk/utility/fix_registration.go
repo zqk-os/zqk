@@ -361,20 +361,13 @@ func applyRegistrationFix(cmd *cobra.Command, projectRoot string, issues []regis
 		return added, nil
 	}
 
-	// Write config: marshal and write atomically (temp then rename)
+	// Write config atomically with 0600 permissions
 	data, marshalErr := yaml.Marshal(config)
 	if marshalErr != nil {
 		return nil, errfmt.Newf("failed to marshal id_prefixes config").Wrap(marshalErr)
 	}
-	tmpPath := configPath + ".tmp"
-	if writeErr := fileutil.WriteFile(tmpPath, data, paths.FilePerm644); writeErr != nil { //nolint:gosec // config file - 0600 is standard
+	if writeErr := fileutil.WriteFileAtomic(configPath, data, paths.FilePerm600); writeErr != nil {
 		return nil, errfmt.Newf("failed to write id_prefixes config").Wrap(writeErr)
-	}
-	if renameErr := fileutil.Rename(tmpPath, configPath); renameErr != nil {
-		if rmErr := fileutil.Remove(tmpPath); rmErr != nil {
-			// best effort cleanup
-		}
-		return nil, errfmt.Newf("failed to replace id_prefixes config").Wrap(renameErr)
 	}
 	return added, nil
 }
@@ -382,6 +375,9 @@ func applyRegistrationFix(cmd *cobra.Command, projectRoot string, issues []regis
 // ensurePrefixForKind adds prefix to the kind's list in config if not already present.
 // Returns true if the prefix was added.
 func ensurePrefixForKind(config *validation.IDPrefixesConfig, kind, prefix string) bool {
+	if config == nil {
+		return false
+	}
 	if config.KindToPrefixes == nil {
 		config.KindToPrefixes = make(map[string][]string)
 	}

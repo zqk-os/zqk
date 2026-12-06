@@ -7,6 +7,7 @@ import (
 
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -268,10 +269,11 @@ func fixHashForFile(stdCtx context.Context, file string, data []byte, kind, objI
 	hasher.Write(data)
 	hash := fmt.Sprintf("%x", hasher.Sum(nil))
 
-	// Check if hash already exists and matches
+	// Check if hash already exists and matches (constant-time comparison)
 	filename := filepath.Base(file)
 	existingHash := registry.GetHash(filename)
-	if existingHash == hash {
+	hashMatches := existingHash != emptyValue && subtle.ConstantTimeCompare([]byte(existingHash), []byte(hash)) == 1
+	if hashMatches {
 		// Hash already correct, skip
 		result.SkippedCount++
 		if !flags.Quiet {
@@ -283,7 +285,7 @@ func fixHashForFile(stdCtx context.Context, file string, data []byte, kind, objI
 	}
 
 	// Check for hash mismatch
-	isMismatch := existingHash != emptyValue && existingHash != hash
+	isMismatch := existingHash != emptyValue && !hashMatches
 	if isMismatch {
 		if !flags.Force {
 			result.ErrorCount++
@@ -364,6 +366,9 @@ func collectFilesByKind(projectRoot, kind string, logger logging.Logger, quiet b
 			return err
 		}
 		if appledouble.SkipDirOrSidecar(info.IsDir(), path) {
+			return nil
+		}
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {

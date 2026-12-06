@@ -342,8 +342,7 @@ Extends human profile but overrides logging level to show info messages.`,
 		return errfmt.Errorf("failed to marshal %s profile: %w", ScenarioBuilderProfileName, err)
 	}
 
-	//nolint:gosec // G306: 0600 is appropriate for readable config files
-	if err := fileutil.WriteFile(targetProfilePath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(targetProfilePath, data, paths.FilePerm600); err != nil {
 		duration := time.Since(startTime)
 		_ = recorder.Record(infraMetricProfileCreation, NewMetricBuilder(infraMetricProfileCreation).
 			WithField(infraFieldProfileName, ScenarioBuilderProfileName).
