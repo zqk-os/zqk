@@ -3,6 +3,7 @@ package validate
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -198,8 +199,13 @@ func assembleTree(planID string, planObj map[string]any, entities *treeEntities)
 		Status: objects.GetString(planObj, objects.FieldKeyStatus),
 	}
 
-	// 1. Add Goals to the tree
+	// 1. Add Goals to the tree (sorted deterministically by goal ID)
+	goalIDs := make([]string, 0, len(planGoalsSet))
 	for goalID := range planGoalsSet {
+		goalIDs = append(goalIDs, goalID)
+	}
+	slices.Sort(goalIDs)
+	for _, goalID := range goalIDs {
 		goalObj, exists := goalMap[goalID]
 		if !exists {
 			continue

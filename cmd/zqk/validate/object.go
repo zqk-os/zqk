@@ -29,9 +29,17 @@ func NewValidateObjectCmd() *cobra.Command {
 
 func runVerify(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		id := args[0]
+		id := strings.TrimSpace(args[0])
+		if id == "" {
+			return fmt.Errorf("object id must not be empty")
+		}
+		store := proc.Storage()
+		if store == nil {
+			return fmt.Errorf("storage provider unavailable")
+		}
 
-		obj, err := proc.Storage().Read(cmd.Context(), proc.SecurityContext(), id)
+		ctx := proc.OperationContext()
+		obj, err := store.Read(ctx, proc.SecurityContext(), id)
 		if err != nil {
 			return fmt.Errorf("failed to read object %s: %w", id, err)
 		}
@@ -80,7 +88,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 			shell = "sh"
 		}
 
-		execCmd := execwrap.CommandContext(cmd.Context(), shell, "-c", commandToRun)
+		execCmd := execwrap.CommandContext(ctx, shell, "-c", commandToRun)
 		execCmd.Stdout = cmd.OutOrStdout()
 		execCmd.Stderr = cmd.ErrOrStderr()
 		execCmd.Stdin = cmd.InOrStdin()
