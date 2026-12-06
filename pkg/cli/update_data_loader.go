@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"maps"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -18,6 +20,7 @@ const (
 	updateFieldFlagName = "field"
 	updateFileFlagName  = "file"
 	updateDataFlagName  = "data"
+	maxUpdateStdinBytes = 16 << 20 // 16 MiB cap for piped update payloads
 )
 
 // UpdateDataLoaderLogger interface for logging in update data loading
@@ -46,6 +49,9 @@ func ParseFieldFlag(fieldStr string, logger UpdateDataLoaderLogger) (fieldName s
 		}
 	}
 	fieldName = strings.TrimSpace(fieldPart)
+	if err := strutil.ErrorOnBlank(fieldName, "field name"); err != nil {
+		return "", "", errfmt.Errorf("invalid field format: %s (%w)", fieldStr, err)
+	}
 	fieldValue = strings.TrimSpace(valuePart)
 	return fieldName, fieldValue, nil
 }
@@ -145,25 +151,39 @@ func LoadUpdatesFromData(cmd *cobra.Command, logger UpdateDataLoaderLogger) (map
 // LoadUpdatesFromStdin loads updates from stdin
 // Returns nil, nil if stdin is empty (not an error)
 func LoadUpdatesFromStdin(logger UpdateDataLoaderLogger) (map[string]any, error) {
+	if os.Stdin == nil {
+		return nil, nil
+	}
+	return loadUpdatesFromReader(os.Stdin, logger)
+}
+
+func loadUpdatesFromReader(r io.Reader, logger UpdateDataLoaderLogger) (map[string]any, error) {
+	if r == nil {
+		return nil, nil
+	}
 	if logger != nil {
 		logger.LogDebug("Reading update data from stdin")
 	}
-	var stdinData strings.Builder
-	buf := make([]byte, 1024)
-	for {
-		n, err := os.Stdin.Read(buf)
-		if n > 0 {
-			stdinData.Write(buf[:n])
+	limited := io.LimitReader(r, maxUpdateStdinBytes+1)
+	raw, err := io.ReadAll(limited)
+	if err != nil {
+		if logger != nil {
+			logger.LogError("Failed to read update data from stdin", err)
 		}
-		if err != nil {
-			break
-		}
+		return nil, errfmt.Newf("failed to read update data from stdin").Wrap(err)
 	}
-	if stdinData.Len() == 0 {
+	if int64(len(raw)) > maxUpdateStdinBytes {
+		sizeErr := errfmt.Errorf("stdin update payload exceeds maximum size of %d bytes", maxUpdateStdinBytes)
+		if logger != nil {
+			logger.LogError("Update data from stdin exceeds limit", sizeErr)
+		}
+		return nil, sizeErr
+	}
+	if len(raw) == 0 {
 		return nil, nil
 	}
 	var stdinUpdates map[string]any
-	if err := yaml.Unmarshal([]byte(stdinData.String()), &stdinUpdates); err != nil {
+	if err := yaml.Unmarshal(raw, &stdinUpdates); err != nil {
 		if logger != nil {
 			logger.LogError("Failed to parse YAML from stdin", err)
 		}
