@@ -97,9 +97,9 @@ func outputTableArray(cmd *cobra.Command, objs []map[string]any) error {
 		kind, _ := obj[objects.FieldKeyKind].(string)
 		title, _ := obj[objects.FieldKeyTitle].(string)
 
-		// Truncate long titles
-		if len(title) > 57 {
-			title = title[:54] + "..."
+		// Truncate long titles safely on UTF-8 rune boundaries
+		if runes := []rune(title); len(runes) > 57 {
+			title = string(runes[:54]) + "..."
 		}
 
 		fmt.Fprintf(&buf, "%-15s %-20s %-60s\n", id, kind, title)

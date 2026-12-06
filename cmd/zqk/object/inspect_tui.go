@@ -669,8 +669,8 @@ func (m *InspectTUIModel) renderDetailModal(width, height int) string {
 		sort.Strings(keys)
 		for _, k := range keys {
 			valStr := fmt.Sprintf("%v", rawObj[k])
-			if len(valStr) > 60 {
-				valStr = valStr[:57] + "..."
+			if runes := []rune(valStr); len(runes) > 60 {
+				valStr = string(runes[:57]) + "..."
 			}
 			lines = append(lines, fmt.Sprintf("  %-20s: %s", k, valStr))
 		}

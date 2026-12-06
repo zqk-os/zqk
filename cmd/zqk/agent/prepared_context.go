@@ -541,8 +541,10 @@ func compactDescription(raw string, maxLen int) string {
 	if collapsed == "" {
 		return ""
 	}
-	if maxLen > 0 && len(collapsed) > maxLen {
-		return strings.TrimSpace(collapsed[:maxLen]) + "..."
+	if maxLen > 0 {
+		if runes := []rune(collapsed); len(runes) > maxLen {
+			return strings.TrimSpace(string(runes[:maxLen])) + "..."
+		}
 	}
 	return collapsed
 }
