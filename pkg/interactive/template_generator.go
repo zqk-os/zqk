@@ -2,12 +2,15 @@ package interactive
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
+
+var compiledTokenPattern = regexp.MustCompile(tokenPatternRegex)
 
 const (
 	emptyValue            = ""
@@ -45,13 +48,16 @@ type TemplateGenerator struct {
 
 // GetFieldRegistry returns the field registry (for use by update loop)
 func (stg *TemplateGenerator) GetFieldRegistry() *objects.FieldRegistry {
+	if stg == nil {
+		return nil
+	}
 	return stg.fieldRegistry
 }
 
 // GetSchemaVersion returns the schema version for a given kind
 func (stg *TemplateGenerator) GetSchemaVersion(kind string) string {
 	schemaVersion := objects.DefaultSchemaVersion // Default fallback
-	if stg.specLoader != nil {
+	if stg != nil && stg.specLoader != nil {
 		specFile := kind + yamlSpecExt
 		if spec, err := stg.specLoader.LoadSpecWithInheritance(specFile); err == nil {
 			if spec.SchemaVersion != emptyValue {
@@ -104,6 +110,9 @@ type FieldTokenInfo struct {
 // GenerateTemplateWithTokens generates a YAML template with {field_name} tokens
 // Returns the template and information about all tokens
 func (stg *TemplateGenerator) GenerateTemplateWithTokens(kind string) (*TemplateWithTokens, error) {
+	if stg == nil || stg.fieldRegistry == nil {
+		return nil, errfmt.Errorf("template generator or field registry is nil")
+	}
 	// Get field information for the kind
 	kindFields, err := stg.fieldRegistry.GetFieldsForKind(kind)
 	if err != nil {
@@ -210,13 +219,20 @@ func (stg *TemplateGenerator) GenerateTemplateWithTokens(kind string) (*Template
 	}, nil
 }
 
+func sanitizeYAMLComment(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	return s
+}
+
 // writeFieldWithToken writes a field to the template with a {field_name} token
 func writeFieldWithToken(builder *strings.Builder, field *objects.FieldInfo, _ *FieldTokenInfo) {
 	// Add field comment with description
 	if field.Description != emptyValue {
-		fmt.Fprintf(builder, "# %s", field.Description)
+		fmt.Fprintf(builder, "# %s", sanitizeYAMLComment(field.Description))
 		if field.Type != emptyValue {
-			fmt.Fprintf(builder, " (type: %s)", field.Type)
+			fmt.Fprintf(builder, " (type: %s)", sanitizeYAMLComment(field.Type))
 		}
 		if !field.Required {
 			builder.WriteString(" [optional]")
@@ -247,8 +263,7 @@ func writeFieldWithToken(builder *strings.Builder, field *objects.FieldInfo, _ *
 // DetectTokensInTemplate detects all {field_name} tokens in a template string
 func DetectTokensInTemplate(template string) ([]string, error) {
 	// Token format: {field_name}
-	tokenPattern := regexp.MustCompile(tokenPatternRegex)
-	matches := tokenPattern.FindAllStringSubmatch(template, -1)
+	matches := compiledTokenPattern.FindAllStringSubmatch(template, -1)
 
 	tokens := make([]string, 0, len(matches))
 	seen := make(map[string]bool)
@@ -268,13 +283,8 @@ func DetectTokensInTemplate(template string) ([]string, error) {
 
 // ReplaceTokensInTemplate replaces {field_name} tokens with actual values
 func ReplaceTokensInTemplate(template string, fieldValues map[string]any) (string, error) {
-	result := template
-
-	// Token format: {field_name}
-	tokenPattern := regexp.MustCompile(tokenPatternRegex)
-
 	// Replace each token with its value
-	result = tokenPattern.ReplaceAllStringFunc(result, func(match string) string {
+	result := compiledTokenPattern.ReplaceAllStringFunc(template, func(match string) string {
 		// Extract field name from {field_name}
 		fieldName := match[1 : len(match)-1]
 
@@ -339,6 +349,9 @@ func ValidateFieldCompleteness(
 ) (missingRequired []string, invalidFields map[string]string) {
 	missingRequired = []string{}
 	invalidFields = make(map[string]string)
+	if templateWithTokens == nil {
+		return missingRequired, invalidFields
+	}
 
 	// Check all required fields
 	for _, fieldName := range templateWithTokens.RequiredFields {
@@ -391,9 +404,13 @@ func validateFieldType(_ string, value any, tokenInfo *FieldTokenInfo) error {
 			return errfmt.Errorf("field must be a string, got %T", value)
 		}
 	case fieldTypeInteger, fieldTypeNumber:
-		switch value.(type) {
-		case int, int64, float64:
-			// Valid numeric type
+		switch n := value.(type) {
+		case int, int64:
+			// Valid integer numeric type
+		case float64:
+			if math.IsNaN(n) || math.IsInf(n, 0) {
+				return errfmt.Errorf("field must be a finite number, got %v", n)
+			}
 		default:
 			return errfmt.Errorf("field must be a number, got %T", value)
 		}
