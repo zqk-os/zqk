@@ -46,6 +46,9 @@ func NewInteractiveSessionManager(timeout time.Duration) *InteractiveSessionMana
 
 // GenerateSessionID generates a unique session ID
 func (ism *InteractiveSessionManager) GenerateSessionID() string {
+	if ism == nil {
+		return fmt.Sprintf("interactive-%d-0", time.Now().UnixNano())
+	}
 	var counter int64
 	_ = concurrency.RunInLockWithLogger(
 		&ism.counterMu, LockNameSessionManagerGenerateId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -65,19 +68,26 @@ func (ism *InteractiveSessionManager) CreateSession(kind string, loopState *Loop
 
 // CreateSessionWithBuilder creates a new interactive session with builder
 func (ism *InteractiveSessionManager) CreateSessionWithBuilder(kind string, loopState *LoopState, builder any, schemaVersion string) string {
+	if ism == nil {
+		return ""
+	}
 	sessionID := ism.GenerateSessionID()
 
 	_ = concurrency.RunInLockWithLogger(
 		&ism.mu, LockNameSessionManagerCreate, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
+			if ism.sessions == nil {
+				ism.sessions = make(map[string]*InteractiveSessionState)
+			}
+			now := time.Now()
 			ism.sessions[sessionID] = &InteractiveSessionState{
 				SessionID:     sessionID,
 				Kind:          kind,
 				LoopState:     loopState,
 				Builder:       builder,
 				SchemaVersion: schemaVersion,
-				CreatedAt:     time.Now(),
-				LastUpdatedAt: time.Now(),
+				CreatedAt:     now,
+				LastUpdatedAt: now,
 			}
 			return nil
 		},
@@ -85,30 +95,32 @@ func (ism *InteractiveSessionManager) CreateSessionWithBuilder(kind string, loop
 	return sessionID
 }
 
-// GetSession retrieves a session by ID
+// GetSession retrieves a snapshot copy of an active session by ID.
 func (ism *InteractiveSessionManager) GetSession(sessionID string) (*InteractiveSessionState, bool) {
-	var session *InteractiveSessionState
-	var exists bool
-	var timeout time.Duration
+	if ism == nil {
+		return nil, false
+	}
+	var snapshot *InteractiveSessionState
 	_ = concurrency.RunInRLockWithLogger(
 		&ism.mu, LockNameSessionManagerGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			session, exists = ism.sessions[sessionID]
-			timeout = ism.timeout
+			session, exists := ism.sessions[sessionID]
+			if !exists || session == nil {
+				return nil
+			}
+			if time.Since(session.LastUpdatedAt) > ism.timeout {
+				return nil
+			}
+			cp := *session
+			snapshot = &cp
 			return nil
 		},
 	)
 
-	if !exists {
+	if snapshot == nil {
 		return nil, false
 	}
-
-	// Check if session has expired
-	if time.Since(session.LastUpdatedAt) > timeout {
-		return nil, false
-	}
-
-	return session, true
+	return snapshot, true
 }
 
 // UpdateSession updates an existing session
@@ -118,11 +130,14 @@ func (ism *InteractiveSessionManager) UpdateSession(sessionID string, loopState 
 
 // UpdateSessionWithBuilder updates an existing session with builder (if provided)
 func (ism *InteractiveSessionManager) UpdateSessionWithBuilder(sessionID string, loopState *LoopState, builder any, schemaVersion string) error {
+	if ism == nil {
+		return errfmt.Errorf("interactive session manager is nil")
+	}
 	return concurrency.RunInLockWithLogger(
 		&ism.mu, LockNameSessionManagerUpdateBuilder, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			session, exists := ism.sessions[sessionID]
-			if !exists {
+			if !exists || session == nil {
 				return errfmt.Errorf("session not found: %s", sessionID)
 			}
 
@@ -146,6 +161,9 @@ func (ism *InteractiveSessionManager) UpdateSessionWithBuilder(sessionID string,
 
 // DeleteSession deletes a session
 func (ism *InteractiveSessionManager) DeleteSession(sessionID string) {
+	if ism == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&ism.mu, LockNameSessionManagerDelete, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -157,6 +175,9 @@ func (ism *InteractiveSessionManager) DeleteSession(sessionID string) {
 
 // CleanupExpiredSessions removes expired sessions
 func (ism *InteractiveSessionManager) CleanupExpiredSessions() int {
+	if ism == nil {
+		return 0
+	}
 	var count int
 	var timeout time.Duration
 	_ = concurrency.RunInLockWithLogger(
@@ -167,7 +188,7 @@ func (ism *InteractiveSessionManager) CleanupExpiredSessions() int {
 			count = 0
 
 			for sessionID, session := range ism.sessions {
-				if now.Sub(session.LastUpdatedAt) > timeout {
+				if session == nil || now.Sub(session.LastUpdatedAt) > timeout {
 					delete(ism.sessions, sessionID)
 					count++
 				}
