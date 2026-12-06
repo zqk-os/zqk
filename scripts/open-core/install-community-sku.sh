@@ -9,9 +9,17 @@ if [ -z "$DEST" ] || [ ! -d "$DEST" ]; then
   echo "usage: $0 <dest-root>" >&2
   exit 2
 fi
-DEST=$(CDPATH= cd -- "$DEST" && pwd)
-HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-SOURCE_ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+DEST=$(CDPATH= cd -P -- "$DEST" && pwd)
+HOME_REAL=""
+if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
+  HOME_REAL=$(CDPATH= cd -P -- "$HOME" && pwd)
+fi
+if [ "$DEST" = "/" ] || { [ -n "$HOME_REAL" ] && [ "$DEST" = "$HOME_REAL" ]; }; then
+  echo "REFUSE: refusing to install SKU overlay into protected directory: $DEST" >&2
+  exit 2
+fi
+HERE=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)
+SOURCE_ROOT=$(CDPATH= cd -P -- "$HERE/../.." && pwd)
 
 if [ -x "$HERE/install-community-makefile.sh" ]; then
   sh "$HERE/install-community-makefile.sh" "$DEST"
@@ -37,6 +45,8 @@ install_apache_license() {
   src=$1
   dst=$2
   if [ -f "$src" ]; then
+    mkdir -p "$(dirname "$dst")"
+    tmp_dst=$(mktemp "$(dirname "$dst")/.license.tmp.XXXXXX")
     awk '
       /^--------------------------------------------------------------------------------$/ { found_separator=1; exit }
       { lines[NR]=$0 }
@@ -45,7 +55,8 @@ install_apache_license() {
         while (last > 0 && lines[last] == "") last--
         for (i=1; i<=last; i++) print lines[i]
       }
-    ' "$src" >"$dst"
+    ' "$src" >"$tmp_dst"
+    mv -f "$tmp_dst" "$dst"
     echo "sku-overlay: $(basename "$dst")"
   fi
 }

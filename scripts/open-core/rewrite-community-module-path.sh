@@ -8,7 +8,15 @@ if [ -z "$DEST" ] || [ ! -d "$DEST" ]; then
 	echo "usage: $0 <community-export-root>" >&2
 	exit 2
 fi
-DEST=$(CDPATH= cd -- "$DEST" && pwd)
+DEST=$(CDPATH= cd -P -- "$DEST" && pwd)
+HOME_REAL=""
+if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
+	HOME_REAL=$(CDPATH= cd -P -- "$HOME" && pwd)
+fi
+if [ "$DEST" = "/" ] || { [ -n "$HOME_REAL" ] && [ "$DEST" = "$HOME_REAL" ]; }; then
+	echo "REFUSE: refusing to rewrite module paths in protected directory: $DEST" >&2
+	exit 2
+fi
 
 if [ -e "$DEST/cmd/zqk-admin" ]; then
 	echo "REFUSE: destination still contains cmd/zqk-admin; not a bounded community export" >&2
@@ -35,6 +43,8 @@ for dirpath, dirnames, filenames in os.walk(root):
     ]
     for name in filenames:
         path = current / name
+        if path.is_symlink():
+            continue
         if name != "go.mod" and path.suffix != ".go":
             continue
         data = path.read_text(encoding="utf-8")
