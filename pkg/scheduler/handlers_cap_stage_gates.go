@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -111,8 +110,8 @@ func (h *CapOrchestratorHandler) markStageEntered(stage, planID string) {
 }
 
 func (h *CapOrchestratorHandler) clearGroomingPlannedZeroLatch() {
-	_ = os.Remove(h.capStatePath(capGroomingPlannedZeroFile))
-	_ = os.Remove(h.legacyCapStatePath(capGroomingPlannedZeroFile))
+	_ = fileutil.Remove(h.capStatePath(capGroomingPlannedZeroFile))
+	_ = fileutil.Remove(h.legacyCapStatePath(capGroomingPlannedZeroFile))
 }
 
 // groomingPlannedZeroExhausted is true after N cap_stage_grooming ticks with

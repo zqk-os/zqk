@@ -3,7 +3,6 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -112,7 +112,7 @@ func ConvertCommandTreeToJSONLD(rootCmd *cobra.Command, includeMetrics bool) (*J
 	if includeMetrics {
 		// Try to load metrics (non-blocking - if it fails, continue without metrics)
 		metricsPath := filepath.Join(paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
-		if data, err := os.ReadFile(metricsPath); err == nil { //nolint:gosec
+		if data, err := fileutil.ReadFile(metricsPath); err == nil { //nolint:gosec
 			var fileData map[string]*CommandMetrics
 			if err := json.Unmarshal(data, &fileData); err == nil {
 				allMetrics = fileData

@@ -12,11 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/cmd/zqk/daemon"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func shortTempSocket(t *testing.T) string {
 	sock := filepath.Join("/tmp", fmt.Sprintf("ov_%d_%d.sock", os.Getpid(), time.Now().UnixNano()%1000000))
-	t.Cleanup(func() { _ = os.Remove(sock) })
+	t.Cleanup(func() { _ = fileutil.Remove(sock) })
 	return sock
 }
 
