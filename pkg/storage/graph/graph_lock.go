@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/graph/provider"
@@ -13,7 +14,7 @@ type GraphLock struct {
 	pool       provider.ConnectionPool
 	resourceID string
 	ownerID    string
-	locked     bool
+	locked     atomic.Bool
 }
 
 // NewGraphLock creates a new graph-based lock for the given resource
@@ -27,6 +28,12 @@ func NewGraphLock(pool provider.ConnectionPool, resourceID, ownerID string) *Gra
 
 // TryLock attempts to acquire an exclusive lock (non-blocking)
 func (gl *GraphLock) TryLock(ctx context.Context) (bool, error) {
+	if gl == nil || gl.pool == nil {
+		return false, fmt.Errorf("graph lock is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	conn, err := gl.pool.GetConnection(ctx)
 	if err != nil {
 		return false, err
@@ -59,15 +66,21 @@ func (gl *GraphLock) TryLock(ctx context.Context) (bool, error) {
 	}
 
 	if acquired {
-		gl.locked = true
+		gl.locked.Store(true)
 	}
 	return acquired, nil
 }
 
 // Unlock releases the graph lock
 func (gl *GraphLock) Unlock(ctx context.Context) error {
-	if !gl.locked {
+	if gl == nil || gl.pool == nil {
+		return fmt.Errorf("graph lock is not initialized")
+	}
+	if !gl.locked.Load() {
 		return fmt.Errorf("lock not held")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	conn, err := gl.pool.GetConnection(ctx)
@@ -93,12 +106,21 @@ func (gl *GraphLock) Unlock(ctx context.Context) error {
 		return err
 	}
 
-	gl.locked = false
+	gl.locked.Store(false)
 	return nil
 }
 
 // LockWithTimeout attempts to acquire a lock with a timeout
 func (gl *GraphLock) LockWithTimeout(ctx context.Context, timeout time.Duration) error {
+	if gl == nil || gl.pool == nil {
+		return fmt.Errorf("graph lock is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -126,5 +148,8 @@ func (gl *GraphLock) LockWithTimeout(ctx context.Context, timeout time.Duration)
 
 // IsLocked returns whether the lock is currently held by this instance
 func (gl *GraphLock) IsLocked() bool {
-	return gl.locked
+	if gl == nil {
+		return false
+	}
+	return gl.locked.Load()
 }
