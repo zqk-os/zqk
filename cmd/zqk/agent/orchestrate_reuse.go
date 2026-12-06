@@ -321,11 +321,39 @@ func findExistingOrchestrationTask(
 	return id, status, disp, nil
 }
 
-func ensureOrchestrationWorktree(ctx context.Context, projectRoot, taskID string) (string, error) {
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
+func validateOrchestrationTaskID(taskID string) (string, error) {
+	id := strings.TrimSpace(taskID)
+	if id == "" {
 		return "", errfmt.Errorf("empty task id for orchestration worktree")
 	}
+	if id == "." || id == ".." || strings.HasPrefix(id, "-") ||
+		strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") ||
+		strings.ContainsAny(id, " \t\r\n\x00") || filepath.Base(id) != id {
+		return "", errfmt.Errorf("invalid task id %q for orchestration worktree", taskID)
+	}
+	return id, nil
+}
+
+func isSafeGitRefArg(ref string) bool {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" || trimmed != ref {
+		return false
+	}
+	if strings.HasPrefix(trimmed, "-") || strings.ContainsAny(ref, " \t\r\n\x00") {
+		return false
+	}
+	return true
+}
+
+func ensureOrchestrationWorktree(ctx context.Context, projectRoot, taskID string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	id, err := validateOrchestrationTaskID(taskID)
+	if err != nil {
+		return "", err
+	}
+	taskID = id
 	worktreePath := paths.AgentWorktreeDir(projectRoot, taskID)
 	baseRef := orchestrationWorktreeBaseRef(ctx, projectRoot)
 	if isGitWorktreeCheckout(worktreePath) {
@@ -381,15 +409,27 @@ func orchestrationWorktreeBaseRef(ctx context.Context, projectRoot string) strin
 }
 
 func gitRevExists(ctx context.Context, projectRoot, rev string) bool {
+	if !isSafeGitRefArg(rev) {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cmd := execwrap.CommandContext(ctx, "git", "rev-parse", "--verify", rev)
 	cmd.Dir = projectRoot
 	return cmd.Run() == nil
 }
 
 func resetOrchestrationWorktree(ctx context.Context, worktreePath, baseRef string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	baseRef = strings.TrimSpace(baseRef)
 	if baseRef == "" {
 		baseRef = "HEAD"
+	}
+	if !isSafeGitRefArg(baseRef) {
+		return errfmt.Errorf("invalid base ref %q for orchestration worktree reset", baseRef)
 	}
 	reset := execwrap.CommandContext(ctx, "git", "reset", "--hard", baseRef)
 	reset.Dir = worktreePath
@@ -414,6 +454,12 @@ func isGitWorktreeCheckout(path string) bool {
 }
 
 func gitRefExists(ctx context.Context, projectRoot, ref string) bool {
+	if !isSafeGitRefArg(ref) {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cmd := execwrap.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", ref)
 	cmd.Dir = projectRoot
 	return cmd.Run() == nil
