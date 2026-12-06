@@ -23,18 +23,23 @@ type CRUDLogger interface {
 
 // EnsureKindMatches ensures the object's kind matches the command's kind
 func EnsureKindMatches(objData map[string]any, kind string, logger CRUDLogger) error {
+	if objData == nil {
+		return errfmt.Errorf("object data is nil")
+	}
 	if objData[objects.FieldKeyKind] == nil {
 		objData[objects.FieldKeyKind] = kind
 	} else if objData[objects.FieldKeyKind] != kind {
-		if r, ok := logging.TryFluentEvent(logger); ok {
-			r.Warn("Kind mismatch detected").
-				String("object_kind", fmt.Sprintf("%v", objData[objects.FieldKeyKind])).
-				String("command_kind", kind).
-				Log()
-		} else {
-			logger.LogWarning("Kind mismatch detected",
-				logging.String("object_kind", fmt.Sprintf("%v", objData[objects.FieldKeyKind])),
-				logging.String("command_kind", kind))
+		if logger != nil {
+			if r, ok := logging.TryFluentEvent(logger); ok {
+				r.Warn("Kind mismatch detected").
+					String("object_kind", fmt.Sprintf("%v", objData[objects.FieldKeyKind])).
+					String("command_kind", kind).
+					Log()
+			} else {
+				logger.LogWarning("Kind mismatch detected",
+					logging.String("object_kind", fmt.Sprintf("%v", objData[objects.FieldKeyKind])),
+					logging.String("command_kind", kind))
+			}
 		}
 		return errfmt.Errorf("kind mismatch: object has kind %v, but command specified %s", objData[objects.FieldKeyKind], kind)
 	}
@@ -67,13 +72,15 @@ func CleanupSourceFile(cmd *cobra.Command, filePath string, logger CRUDLogger) {
 	}
 
 	if err := fileutil.Remove(filePath); err != nil {
-		if r, ok := logging.TryFluentEvent(logger); ok {
-			r.Warn("Failed to remove source file").File(filePath).WithError(err).Log()
-		} else {
-			logger.LogWarning("Failed to remove source file", logging.Error(err), logging.FileField(filePath))
+		if logger != nil {
+			if r, ok := logging.TryFluentEvent(logger); ok {
+				r.Warn("Failed to remove source file").File(filePath).WithError(err).Log()
+			} else {
+				logger.LogWarning("Failed to remove source file", logging.Error(err), logging.FileField(filePath))
+			}
 		}
 		// Don't fail the command if cleanup fails
-	} else {
+	} else if logger != nil {
 		if r, ok := logging.TryFluentEvent(logger); ok {
 			r.Info("Source file removed").File(filePath).Log()
 		} else {
@@ -90,24 +97,26 @@ func resolveObjectTypeLabel(objectType, defaultLabel string) string {
 }
 
 func logAndFormatSuccess(id string, logger CRUDLogger, logMsg, cliMsg string, extraFields ...logging.Field) string {
-	if r, ok := logging.TryFluentEvent(logger); ok {
-		event := r.Info(logMsg)
-		if id != emptyValue {
-			event = event.ObjectID(id)
-		}
-		for _, f := range extraFields {
-			if f.Key == "kind" {
-				if k, ok := f.Value.(string); ok {
-					event = event.Kind(k)
+	if logger != nil {
+		if r, ok := logging.TryFluentEvent(logger); ok {
+			event := r.Info(logMsg)
+			if id != emptyValue {
+				event = event.ObjectID(id)
+			}
+			for _, f := range extraFields {
+				if f.Key == "kind" {
+					if k, ok := f.Value.(string); ok {
+						event = event.Kind(k)
+					}
 				}
 			}
+			event.Log()
+		} else if id != emptyValue {
+			fields := append([]logging.Field{logging.IDField(id)}, extraFields...)
+			logger.LogInfo(logMsg, fields...)
+		} else {
+			logger.LogInfo(logMsg, extraFields...)
 		}
-		event.Log()
-	} else if id != emptyValue {
-		fields := append([]logging.Field{logging.IDField(id)}, extraFields...)
-		logger.LogInfo(logMsg, fields...)
-	} else {
-		logger.LogInfo(logMsg, extraFields...)
 	}
 
 	successIcon := color.New(color.FgGreen).Sprint("✓")
