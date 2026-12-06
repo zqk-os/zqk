@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -62,6 +63,9 @@ func logInitialDebugState(checkCtx *CheckObjectContext) {
 
 // logFinalDebugState logs final debug state
 func logFinalDebugState(checkCtx *CheckObjectContext, objMap map[string]any) {
+	if checkCtx == nil || checkCtx.Logger == nil {
+		return
+	}
 	logging.Fluent(checkCtx.Logger).Info("=== POL-DEBUG-001 DEBUG: FINAL objMap BEFORE VALIDATION ===").
 		Int("objMap_len", len(objMap)).
 		Log()
@@ -69,10 +73,7 @@ func logFinalDebugState(checkCtx *CheckObjectContext, objMap map[string]any) {
 		bodyVal, bodyExists := objMap[objects.FieldKeyBody]
 		categoryVal, categoryExists := objMap[objects.FieldKeyCategory]
 		policyTypeVal, policyTypeExists := objMap[objects.FieldKeyPolicyType]
-		bodyStr := fmt.Sprintf("%v", bodyVal)
-		if len(bodyStr) > 100 {
-			bodyStr = bodyStr[:100] + "..."
-		}
+		bodyStr := truncatePreviewUTF8(fmt.Sprintf("%v", bodyVal), 100)
 		logging.Fluent(checkCtx.Logger).Info("Final objMap state").
 			String("body_exists", fmt.Sprintf("%v", bodyExists)).
 			String("body_type", fmt.Sprintf("%T", bodyVal)).
@@ -83,6 +84,20 @@ func logFinalDebugState(checkCtx *CheckObjectContext, objMap map[string]any) {
 			String("policy_type_value", fmt.Sprintf("%v", policyTypeVal)).
 			Log()
 	}
+}
+
+func truncatePreviewUTF8(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := 0
+	for idx := range s {
+		if runes == maxRunes {
+			return s[:idx] + "..."
+		}
+		runes++
+	}
+	return s
 }
 func discoverObjectKinds(processDir string) []string {
 	var kinds []string

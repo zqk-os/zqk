@@ -43,13 +43,13 @@ func ToSteerInput(projectRoot string, msg IngressMessage) (agentfeed.AppendEvent
 	if text == "" {
 		return agentfeed.AppendEventInput{}, errfmt.Errorf("bridge ingress missing text")
 	}
-	ch := msg.Channel
+	ch := Channel(strings.ToLower(strings.TrimSpace(string(msg.Channel))))
 	if ch == "" {
 		ch = ChannelGeneric
 	}
 	sender := agentfeed.FeedSenderMessagingBridge
-	if suffix := strings.TrimSpace(string(ch)); suffix != "" && suffix != string(ChannelGeneric) {
-		sender = agentfeed.FeedSenderMessagingBridge + "_" + suffix
+	if ch != ChannelGeneric {
+		sender = agentfeed.FeedSenderMessagingBridge + "_" + string(ch)
 	}
 	in := agentfeed.AppendEventInput{
 		ProjectRoot: projectRoot,
