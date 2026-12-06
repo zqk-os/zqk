@@ -1235,8 +1235,10 @@ func trimJobLogFileIfNeeded(logFilePath string, maxLines int) {
 	if err != nil {
 		return
 	}
+	const maxJobLogLineBytes = 4 * 1024 * 1024
 	var lines []string
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), maxJobLogLineBytes)
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.TrimSpace(line) != emptyValue {
@@ -1248,15 +1250,8 @@ func trimJobLogFileIfNeeded(logFilePath string, maxLines int) {
 		return
 	}
 	keep := lines[len(lines)-maxLines:]
-	w, err := fileutil.Create(logFilePath)
-	if err != nil {
-		return
-	}
-	defer w.Close()
-	for _, line := range keep {
-		_, _ = w.WriteString(line)
-		_, _ = w.WriteString("\n")
-	}
+	content := strings.Join(keep, "\n") + "\n"
+	_ = fileutil.WriteSecureFile(logFilePath, []byte(content))
 }
 
 // dispatchContextForScheduledJob returns the context stored on triggeredJobWork for pool dispatch.
