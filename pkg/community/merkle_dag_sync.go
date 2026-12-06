@@ -2,6 +2,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -108,7 +109,7 @@ func (n MerkleDAGNode) Validate() error {
 		return err
 	}
 	expected := ComputeMerkleNodeHash(n.NodeID, n.RegionID, n.Sequence, n.ContentHash, n.ParentHashes)
-	if n.MerkleHash != expected {
+	if subtle.ConstantTimeCompare([]byte(n.MerkleHash), []byte(expected)) != 1 {
 		return fmt.Errorf("%w: node %s expected %s, got %s", ErrTamperedMerkleRoot, n.NodeID, expected, n.MerkleHash)
 	}
 	return nil
@@ -219,7 +220,7 @@ func VerifyRangeProof(proof RangeProof) error {
 		return fmt.Errorf("%w: missing boundary path", ErrInvalidRangeProof)
 	}
 	expectedBoundaryTag := ComputeSHA256Hex([]byte(proof.RegionID + "|" + proof.StartKey + "|" + proof.EndKey))
-	if proof.BoundaryPath[0] != expectedBoundaryTag {
+	if subtle.ConstantTimeCompare([]byte(proof.BoundaryPath[0]), []byte(expectedBoundaryTag)) != 1 {
 		return fmt.Errorf("%w: boundary tag mismatch", ErrInvalidRangeProof)
 	}
 
@@ -227,7 +228,7 @@ func VerifyRangeProof(proof RangeProof) error {
 	for _, sibling := range proof.BoundaryPath {
 		acc = merkleHashPair(acc, sibling)
 	}
-	if acc != proof.ExpectedRoot {
+	if subtle.ConstantTimeCompare([]byte(acc), []byte(proof.ExpectedRoot)) != 1 {
 		return fmt.Errorf("%w: expected %s, computed %s", ErrTamperedMerkleRoot, proof.ExpectedRoot, acc)
 	}
 	return nil
