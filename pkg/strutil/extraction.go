@@ -9,6 +9,9 @@ func ExtractFirstPrefixedValue(lines []string, prefixes ...string) string {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		for _, prefix := range prefixes {
+			if prefix == "" {
+				continue
+			}
 			if strings.HasPrefix(line, prefix) {
 				return strings.TrimSpace(strings.TrimPrefix(line, prefix))
 			}
@@ -22,6 +25,9 @@ func FindLineWithPrefix(lines []string, prefixes ...string) string {
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		for _, prefix := range prefixes {
+			if prefix == "" {
+				continue
+			}
 			if strings.HasPrefix(line, prefix) {
 				return line
 			}
