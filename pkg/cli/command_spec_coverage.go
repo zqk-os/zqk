@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -158,7 +159,7 @@ func WriteCommandSpecCoverageBaseline(path string, coverage CommandSpecCoverage)
 		return err
 	}
 	data = append(data, '\n')
-	return fileutil.WriteFile(path, data, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(path, data, paths.FilePerm644)
 }
 
 func compareCoverageSets(current, baseline []string) (added, removed []string) {
@@ -184,6 +185,9 @@ func compareCoverageSets(current, baseline []string) (added, removed []string) {
 }
 
 func walkStaticCommands(command *cobra.Command, parentPath string, commands map[string]string) {
+	if command == nil {
+		return
+	}
 	path := command.Name()
 	if parentPath != "" {
 		path = parentPath + " " + command.Name()
@@ -207,7 +211,7 @@ func LoadCommandSpecIDs(specsDir string) (map[string]string, error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || !isCommandSpecYAML(path) {
+		if entry.IsDir() || appledouble.IsSidecarFileName(entry.Name()) || !isCommandSpecYAML(path) {
 			return nil
 		}
 		relativePath, err := filepath.Rel(specsDir, path)
