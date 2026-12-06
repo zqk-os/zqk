@@ -234,10 +234,12 @@ func (r *ResilientSubscriber) acquireConcurrencySlot(ctx context.Context) (func(
 		if blockTimeout <= 0 {
 			blockTimeout = 500 * time.Millisecond
 		}
+		blockTimer := time.NewTimer(blockTimeout)
+		defer blockTimer.Stop()
 		select {
 		case r.sem <- struct{}{}:
 			acquired = true
-		case <-time.After(blockTimeout):
+		case <-blockTimer.C:
 			r.dropped.Add(1)
 			return nil, errfmt.Errorf("backpressure: subscriber %s timed out waiting for concurrency slot", r.Name())
 		case <-ctx.Done():

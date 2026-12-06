@@ -157,10 +157,12 @@ func runSchedulerControlWithTimeoutDur(op string, timeout time.Duration, fn func
 			return st, nil
 		}).
 		AddStage(pipeline.StageCommit, func(pctx *pipeline.Context, payload any) (any, error) {
+			opTimer := time.NewTimer(timeout)
+			defer opTimer.Stop()
 			select {
 			case err := <-st.done:
 				st.err = err
-			case <-time.After(timeout):
+			case <-opTimer.C:
 				st.err = errfmt.Errorf("%s timed out after %s", op, timeout)
 			}
 			return st, nil
