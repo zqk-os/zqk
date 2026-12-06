@@ -151,10 +151,14 @@ const DefaultFormulaTemplate = `class Zqk < Formula
 end
 `
 
+func isRelEscape(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // ValidateTargetSecurity ensures the target file path cannot escape the repository root
 // and refuses paths that traverse through or terminate on symlinks pointing outside the root.
 func ValidateTargetSecurity(repoRoot, targetPath string) (string, error) {
-	if repoRoot == "" {
+	if strings.TrimSpace(repoRoot) == "" {
 		return "", errfmt.Errorf("repository root cannot be empty")
 	}
 
@@ -177,7 +181,7 @@ func ValidateTargetSecurity(repoRoot, targetPath string) (string, error) {
 
 	// Negative Boundary 1: Relativized traversal escaping root
 	rel, err := filepath.Rel(cleanRoot, fullPath)
-	if err != nil || strings.HasPrefix(rel, "..") || rel == ".." {
+	if err != nil || isRelEscape(rel) {
 		return "", errfmt.Errorf("path traversal violation: %s escapes repository root %s", fullPath, cleanRoot)
 	}
 
@@ -191,6 +195,10 @@ func ValidateTargetSecurity(repoRoot, targetPath string) (string, error) {
 
 // verifyNoSymlinkEscapes traverses every ancestor component of fullPath to detect external symlinks.
 func verifyNoSymlinkEscapes(cleanRoot, fullPath string) error {
+	realRoot := cleanRoot
+	if resolved, err := filepath.EvalSymlinks(cleanRoot); err == nil {
+		realRoot = resolved
+	}
 	curr := fullPath
 	for {
 		fi, err := fileutil.Lstat(curr)
@@ -200,8 +208,8 @@ func verifyNoSymlinkEscapes(cleanRoot, fullPath string) error {
 				if err != nil {
 					return errfmt.Errorf("failed to evaluate symlink %s: %w", curr, err)
 				}
-				relTarget, err := filepath.Rel(cleanRoot, realTarget)
-				if err != nil || strings.HasPrefix(relTarget, "..") || relTarget == ".." {
+				relTarget, err := filepath.Rel(realRoot, realTarget)
+				if err != nil || isRelEscape(relTarget) {
 					return errfmt.Errorf("target path is a symlink pointing outside repository root: %s -> %s", curr, realTarget)
 				}
 			}
@@ -219,7 +227,12 @@ func verifyNoSymlinkEscapes(cleanRoot, fullPath string) error {
 
 // InitCI executes the zero-config CI scaffolding pipeline.
 func InitCI(ctx context.Context, opts InitOptions) (*InitResult, error) {
-	if opts.RepoRoot == "" {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if strings.TrimSpace(opts.RepoRoot) == "" {
 		return nil, errfmt.Errorf("repository root must be provided")
 	}
 
@@ -288,7 +301,7 @@ func writeScaffoldFile(path string, content []byte, force bool) error {
 		return errfmt.Errorf("target file already exists: %s (use --force to overwrite)", path)
 	}
 
-	if err := fileutil.WriteFile(path, content, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(path, content, paths.FilePerm644); err != nil {
 		return errfmt.Errorf("failed to write %s: %w", path, err)
 	}
 	return nil
@@ -296,6 +309,11 @@ func writeScaffoldFile(path string, content []byte, force bool) error {
 
 // DispatchSwarmRunner coordinates the autonomous worker swarm dispatching.
 func DispatchSwarmRunner(ctx context.Context, opts SwarmRunnerOptions) (*SwarmRunnerResult, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	// Boundary validation: Reject missing or non-positive token budget
 	if opts.TokenBudget <= 0 {
 		return nil, errfmt.Errorf("missing or non-positive token budget: %d (must be strictly positive, >= %d)", opts.TokenBudget, MinTokenBudget)
