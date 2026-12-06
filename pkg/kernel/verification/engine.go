@@ -3,11 +3,14 @@ package verification
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
+
+const defaultStageTimeout = 30 * time.Second
 
 // Engine dispatches verification topologies with deterministic barrier controls and panic safety.
 type Engine struct {
@@ -17,7 +20,7 @@ type Engine struct {
 // NewEngine creates a verification topology engine.
 func NewEngine() *Engine {
 	return &Engine{
-		defaultTimeout: 30 * time.Second,
+		defaultTimeout: defaultStageTimeout,
 	}
 }
 
@@ -35,6 +38,12 @@ func (e *Engine) ValidateOrganizer(org *ExecutionOrganizer) error {
 
 // Execute runs the stages defined in the execution organizer according to its topology mode.
 func (e *Engine) Execute(ctx context.Context, org *ExecutionOrganizer) (*VerificationReport, error) {
+	if e == nil {
+		return nil, fmt.Errorf("verification engine is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := e.ValidateOrganizer(org); err != nil {
 		return nil, err
 	}
@@ -132,10 +141,12 @@ func (e *Engine) executeHybridDAG(ctx context.Context, stages []VerificationStag
 			ready = append(ready, id)
 		}
 	}
+	sort.Strings(ready)
 
 	processedCount := 0
 
 	for len(ready) > 0 {
+		sort.Strings(ready)
 		currentBatch := ready
 		ready = nil
 
@@ -193,10 +204,16 @@ func (e *Engine) runSingleStage(ctx context.Context, stage VerificationStage) (r
 		StageID:  stage.ID,
 		Category: stage.Category,
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	timeout := stage.Timeout
 	if timeout <= 0 {
 		timeout = e.defaultTimeout
+	}
+	if timeout <= 0 {
+		timeout = defaultStageTimeout
 	}
 
 	stageCtx, cancel := context.WithTimeout(ctx, timeout)
