@@ -67,6 +67,9 @@ type PlanBranchResult struct {
 func NewBranchCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewPlanBranchCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return errfmt.Errorf("plan ID argument is required")
+		}
 		baseRef, _ := cmd.Flags().GetString("base")
 		dryRun, _ := cmd.Flags().GetBool("dry-run")
 		noFetch, _ := cmd.Flags().GetBool("no-fetch")
@@ -116,6 +119,11 @@ func ProvisionPlanBranch(ctx context.Context, opts PlanBranchOptions) (*PlanBran
 		return nil, err
 	}
 	worktreePath := strings.TrimSpace(opts.WorktreePath)
+	if worktreePath != "" {
+		if err := validateWorktreePath(worktreePath); err != nil {
+			return nil, err
+		}
+	}
 	if opts.Checkout && worktreePath != "" {
 		return nil, errfmt.Errorf("--checkout and --worktree cannot be used together")
 	}
@@ -136,6 +144,9 @@ func ProvisionPlanBranch(ctx context.Context, opts PlanBranchOptions) (*PlanBran
 		}
 		baseRef = detected
 	}
+	if err := validateBaseRef(baseRef); err != nil {
+		return nil, err
+	}
 
 	branchName := batchdag.PlanBranchName(planID)
 	res := &PlanBranchResult{
@@ -147,6 +158,9 @@ func ProvisionPlanBranch(ctx context.Context, opts PlanBranchOptions) (*PlanBran
 	}
 
 	remote, remoteBranch, hasRemotePrefix := splitRemoteRef(baseRef)
+	if hasRemotePrefix && (strings.HasPrefix(remote, "-") || strings.HasPrefix(remoteBranch, "-")) {
+		return nil, errfmt.Errorf("invalid base ref %q: remote and branch segments must not start with '-'", baseRef)
+	}
 	remoteExists := false
 	if hasRemotePrefix && !opts.NoFetch {
 		remoteExists = gitRemoteExists(ctx, repoDir, remote)
@@ -156,7 +170,7 @@ func ProvisionPlanBranch(ctx context.Context, opts PlanBranchOptions) (*PlanBran
 		fetchCmd := fmt.Sprintf("git fetch %s %s", remote, remoteBranch)
 		res.Commands = append(res.Commands, fetchCmd)
 		if !opts.DryRun {
-			if out, err := runGit(ctx, repoDir, gitconstants.SubcmdFetch, remote, remoteBranch); err != nil {
+			if out, err := runGit(ctx, repoDir, gitconstants.SubcmdFetch, "--", remote, remoteBranch); err != nil {
 				return nil, errfmt.Errorf("failed to fetch %s/%s: %v (%s)", remote, remoteBranch, err, strings.TrimSpace(out))
 			}
 			res.Fetched = true
@@ -178,6 +192,29 @@ func ProvisionPlanBranch(ctx context.Context, opts PlanBranchOptions) (*PlanBran
 		return provisionPlanCheckout(ctx, repoDir, branchName, baseRef, existsLocally, opts.DryRun, opts.Force, res)
 	}
 	return provisionPlanRefOnly(ctx, repoDir, branchName, baseRef, existsLocally, opts.DryRun, res)
+}
+
+func validateBaseRef(ref string) error {
+	if ref == "" {
+		return errfmt.Errorf("base ref cannot be empty")
+	}
+	if strings.HasPrefix(ref, "-") {
+		return errfmt.Errorf("invalid base ref %q: must not start with '-'", ref)
+	}
+	if strings.Contains(ref, "..") || strings.ContainsAny(ref, " \t\r\n\x00") {
+		return errfmt.Errorf("invalid base ref %q: contains forbidden characters or '..'", ref)
+	}
+	return nil
+}
+
+func validateWorktreePath(path string) error {
+	if strings.HasPrefix(path, "-") {
+		return errfmt.Errorf("invalid --worktree path %q: must not start with '-'", path)
+	}
+	if strings.ContainsAny(path, "\r\n\x00") {
+		return errfmt.Errorf("invalid --worktree path %q: contains control characters", path)
+	}
+	return nil
 }
 
 func provisionPlanRefOnly(
