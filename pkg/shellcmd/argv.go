@@ -42,6 +42,7 @@ func init() {
 // ResolveShell returns the shell executable and flag for the specified operating system and COMSPEC.
 func ResolveShell(goos, comspec string) (string, string) {
 	if goos == "windows" {
+		comspec = strings.TrimSpace(comspec)
 		if comspec != "" {
 			return comspec, ShellFlagCWindows
 		}
@@ -52,7 +53,7 @@ func ResolveShell(goos, comspec string) (string, string) {
 
 // shellMetaChars are the characters a shell interprets: quoting, redirection,
 // pipelines, chaining, substitution, globbing, and comments (POSIX and Windows).
-const shellMetaChars = "|&;<>()$`\\\"'*?[#\n%^"
+const shellMetaChars = "|&;<>()$`\\\"'*?[#\n\r%^"
 
 // NeedsShell reports whether command uses syntax that only a shell can honor.
 func NeedsShell(command string) bool {
