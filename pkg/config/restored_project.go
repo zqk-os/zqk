@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -55,6 +57,7 @@ approval_block:
 // under `root/.zqk/`. It is idempotent: running it multiple times yields an
 // identical directory tree with no errors on subsequent invocations.
 func RestoreConfig(root string) error {
+	root = strings.TrimSpace(root)
 	if root == "" {
 		return fmt.Errorf("RestoreConfig: root must not be empty")
 	}
@@ -80,23 +83,38 @@ func RestoreConfig(root string) error {
 		return fmt.Errorf("RestoreConfig: create data dir: %w", err)
 	}
 
-	// Write config — overwrites in place with secure permissions
-	if err := fileutil.WriteSecureFile(configPath, []byte(DefaultConfigContent)); err != nil {
+	// Write config atomically with secure permissions.
+	if err := fileutil.WriteFileAtomic(configPath, []byte(DefaultConfigContent), paths.FilePerm600); err != nil {
 		return fmt.Errorf("RestoreConfig: write config: %w", err)
 	}
 
-	// Write wipe guard — defaults to fail-closed (is_unguarded: false) with secure permissions
-	if err := fileutil.WriteSecureFile(guardPath, []byte(DefaultWipeGuardContent)); err != nil {
+	// Write wipe guard atomically — defaults to fail-closed (is_unguarded: false) with secure permissions.
+	if err := fileutil.WriteFileAtomic(guardPath, []byte(DefaultWipeGuardContent), paths.FilePerm600); err != nil {
 		return fmt.Errorf("RestoreConfig: write wipe_guard: %w", err)
 	}
 
 	return nil
 }
 
-// CanWipeProject checks the wipe guard for `root` and returns true only if the
-// project is explicitly unguarded AND has a valid approval block. Otherwise it
-// returns an error explaining why the wipe is blocked.
+type wipeGuardDocument struct {
+	IsUnguarded bool `yaml:"is_unguarded"`
+	Project     struct {
+		Name        string `yaml:"name"`
+		IsUnguarded bool   `yaml:"is_unguarded"`
+	} `yaml:"project"`
+	ApprovalBlock struct {
+		ApprovedBy string `yaml:"approved_by"`
+		ApprovedAt string `yaml:"approved_at"`
+		Reason     string `yaml:"reason"`
+	} `yaml:"approval_block"`
+}
+
+// CanWipeProject checks the wipe guard for `root` and returns nil only if the
+// project is explicitly unguarded AND has a valid non-empty approval block.
+// Otherwise it returns an error explaining why the wipe is blocked.
 func CanWipeProject(root, projectName string) error {
+	root = strings.TrimSpace(root)
+	projectName = strings.TrimSpace(projectName)
 	if root == "" || projectName == "" {
 		return fmt.Errorf("CanWipeProject: root and projectName must not be empty")
 	}
@@ -108,25 +126,25 @@ func CanWipeProject(root, projectName string) error {
 		return fmt.Errorf("CanWipeProject: read wipe guard: %w (run RestoreConfig first?)", err)
 	}
 
-	content := string(data)
-
-	// Check is_unguarded flag
-	if strings.Contains(content, "is_unguarded: true") || strings.Contains(content, "is_unguarded:true") {
-		// Guard is open — now require approval block
-		if hasApprovalBlock(content) {
-			return nil // Approved and unguarded — allowed
-		}
+	var doc wipeGuardDocument
+	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return ErrWipeNotApproved
 	}
 
-	// Default: fail-closed — deny
-	return ErrWipeNotApproved
+	if !(doc.Project.IsUnguarded || doc.IsUnguarded) {
+		return ErrWipeNotApproved
+	}
+	if !hasValidApprovalBlock(&doc) {
+		return ErrWipeNotApproved
+	}
+	return nil
 }
 
 // WipeProject performs a destructive wipe of project files *except* config/
 // and .zqk/ (the guard itself must survive to protect against future
 // accidental wipes). It first calls CanWipeProject which enforces the approval gate.
 func WipeProject(root, projectName string) error {
+	root = strings.TrimSpace(root)
 	// Gate: fail-closed by default
 	if err := CanWipeProject(root, projectName); err != nil {
 		return err
@@ -151,10 +169,11 @@ func WipeProject(root, projectName string) error {
 	return nil
 }
 
-// hasApprovalBlock checks if the wipe guard content contains all three required
-// fields in the approval_block section.
-func hasApprovalBlock(content string) bool {
-	return strings.Contains(content, "approved_by:") &&
-		strings.Contains(content, "approved_at:") &&
-		strings.Contains(content, "reason:")
+func hasValidApprovalBlock(doc *wipeGuardDocument) bool {
+	if doc == nil {
+		return false
+	}
+	return strings.TrimSpace(doc.ApprovalBlock.ApprovedBy) != "" &&
+		strings.TrimSpace(doc.ApprovalBlock.ApprovedAt) != "" &&
+		strings.TrimSpace(doc.ApprovalBlock.Reason) != ""
 }
