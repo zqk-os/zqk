@@ -4,9 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/skill"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -435,12 +437,13 @@ func TestSkills_IgnoredEntriesAndOverwriting(t *testing.T) {
 	if err := fileutil.EnsureDir(filepath.Join(validKernelDir, "no_skill_md")); err != nil {
 		t.Fatalf("ensure dir failed: %v", err)
 	}
-	// Valid skill directory
+	// Valid sealed skill directory
 	validSkill := filepath.Join(validKernelDir, "valid-skill")
 	if err := fileutil.EnsureDir(validSkill); err != nil {
 		t.Fatalf("ensure dir failed: %v", err)
 	}
-	if err := fileutil.WriteSecureFile(filepath.Join(validSkill, "SKILL.md"), []byte("# Valid Skill")); err != nil {
+	sealedValidSkill, _ := skill.SealContent("---\nname: valid-skill\ndescription: Valid skill\n---\n\n# Valid Skill\n", "1.0.0", "system:test", time.Now().UTC())
+	if err := fileutil.WriteSecureFile(filepath.Join(validSkill, "SKILL.md"), []byte(sealedValidSkill)); err != nil {
 		t.Fatalf("write SKILL.md failed: %v", err)
 	}
 

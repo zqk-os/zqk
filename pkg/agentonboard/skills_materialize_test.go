@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -194,9 +195,9 @@ func TestRun_PreservesExistingUserModifiedAndCustomSkills(t *testing.T) {
 
 	kernelSkillsDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)
 
-	// 1. User-modified copy of a default skill (arch-design)
+	// 1. User-modified (re-sealed) copy of a default skill (arch-design)
 	modifiedArchPath := filepath.Join(kernelSkillsDir, "arch-design", "SKILL.md")
-	modifiedContent := "---\nname: arch-design\ndescription: Custom team architecture rules\n---\n\n# Custom Team Arch Rules\n"
+	modifiedContent, _ := skill.SealContent("---\nname: arch-design\ndescription: Custom team architecture rules\n---\n\n# Custom Team Arch Rules\n", "1.0.0", "user:team", time.Now().UTC())
 	if err := fileutil.EnsureDir(filepath.Dir(modifiedArchPath)); err != nil {
 		t.Fatal(err)
 	}
@@ -204,9 +205,9 @@ func TestRun_PreservesExistingUserModifiedAndCustomSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Brand-new user custom skill (my-team-skill)
+	// 2. Brand-new user custom (sealed) skill (my-team-skill)
 	customSkillPath := filepath.Join(kernelSkillsDir, "my-team-skill", "SKILL.md")
-	customContent := "---\nname: my-team-skill\ndescription: Custom team workflow\n---\n\n# My Team Skill\n"
+	customContent, _ := skill.SealContent("---\nname: my-team-skill\ndescription: Custom team workflow\n---\n\n# My Team Skill\n", "1.0.0", "user:team", time.Now().UTC())
 	if err := fileutil.EnsureDir(filepath.Dir(customSkillPath)); err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +455,7 @@ func TestMaterializeKernelSkills_AdoptsExistingDirWithoutDuplicate(t *testing.T)
 
 		kernelSkillsDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)
 		existingPath := filepath.Join(kernelSkillsDir, "zqk-arch-design", "SKILL.md")
-		existingContent := "---\nname: zqk-arch-design\ndescription: Hand-exported arch design\nkernel_source: ASK-COMMUNITY-ARCH-DESIGN\n---\n\n# Hand Exported Arch Design\n"
+		existingContent, _ := skill.SealContent("---\nname: zqk-arch-design\ndescription: Hand-exported arch design\nkernel_source: ASK-COMMUNITY-ARCH-DESIGN\n---\n\n# Hand Exported Arch Design\n", "1.0.0", "user:team", time.Now().UTC())
 		if err := fileutil.EnsureDir(filepath.Dir(existingPath)); err != nil {
 			t.Fatal(err)
 		}
