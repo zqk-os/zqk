@@ -1,7 +1,6 @@
 package bldr_cli_cmd_v1
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -172,7 +171,7 @@ func GenerateRules(projectRoot string, opts RulesGenerateOptions) (*RulesGenerat
 		root = paths.FindNearestProjectRoot(".")
 		if root == "" {
 			var err error
-			root, err = os.Getwd()
+			root, err = fileutil.Getwd()
 			if err != nil {
 				return nil, errfmt.Newf("resolve project root").Wrap(err)
 			}
@@ -242,7 +241,7 @@ func RunRulesGenerate(cmd *cobra.Command, _ []string) error {
 	}
 	if root == "" {
 		var err error
-		root, err = os.Getwd()
+		root, err = fileutil.Getwd()
 		if err != nil {
 			return err
 		}
