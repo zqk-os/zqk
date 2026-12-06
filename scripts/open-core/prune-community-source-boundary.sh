@@ -7,7 +7,15 @@ if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
 	echo "usage: $0 <community-root>" >&2
 	exit 2
 fi
-ROOT=$(CDPATH= cd -- "$ROOT" && pwd)
+ROOT=$(CDPATH= cd -P -- "$ROOT" && pwd)
+HOME_PHYS=""
+if [ -n "${HOME:-}" ] && [ -d "${HOME}" ]; then
+	HOME_PHYS=$(CDPATH= cd -P -- "${HOME}" && pwd)
+fi
+if [ "$ROOT" = "/" ] || { [ -n "$HOME_PHYS" ] && [ "$ROOT" = "$HOME_PHYS" ]; }; then
+	echo "REFUSE: refusing to prune protected directory $ROOT" >&2
+	exit 2
+fi
 
 rm -rf "$ROOT/docs/launch" "$ROOT/pkg/mesh" "$ROOT/pkg/agent"
 if [ -d "$ROOT/docs" ]; then
@@ -56,7 +64,7 @@ EOF
 fi
 
 if [ -f "$ROOT/.gitignore" ]; then
-	grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$ROOT/.gitignore" >"$ROOT/.gitignore.tmp"
+	{ grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$ROOT/.gitignore" || true; } >"$ROOT/.gitignore.tmp"
 	mv "$ROOT/.gitignore.tmp" "$ROOT/.gitignore"
 	grep -Fqx '.zcom/' "$ROOT/.gitignore" || printf '%s\n' '.zcom/' >>"$ROOT/.gitignore"
 	grep -Fqx 'config/zqk-local.yaml' "$ROOT/.gitignore" || printf '%s\n' 'config/zqk-local.yaml' >>"$ROOT/.gitignore"
