@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -256,11 +257,18 @@ func (b *AuditEventBuffer) findExistingAuditEvent(targetID, eventType string) (e
 
 	// Scan audit events in this month
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".yaml") {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if appledouble.SkipNameInReadDir(name) {
+			continue
+		}
+		if !strings.HasSuffix(name, ".yaml") {
 			continue
 		}
 
-		auditPath := filepath.Join(auditDir, entry.Name())
+		auditPath := filepath.Join(auditDir, name)
 		data, err := fileutil.ReadFile(auditPath)
 		if err != nil {
 			continue
