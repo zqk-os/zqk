@@ -34,8 +34,11 @@ done
 echo "✓ Static invariants verified"
 
 # 3. Test execution with --standalone in an isolated temp directory
+TEST_DIR=""
+TEST_DIR2=""
+TEST_DIR3=""
+trap 'rm -rf "$TEST_DIR" "$TEST_DIR2" "$TEST_DIR3"' EXIT HUP INT TERM
 TEST_DIR="$(mktemp -d)"
-trap 'rm -rf "$TEST_DIR"' EXIT
 
 echo "Testing execution: scripts/install.sh --standalone..."
 ZQK_INSTALL_DIR="${TEST_DIR}/bin" sh "$INSTALL_SCRIPT" --standalone > "${TEST_DIR}/output.log" 2>&1

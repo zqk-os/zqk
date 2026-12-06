@@ -13,7 +13,7 @@ ROOT=${1:-}
 if [ -z "$ROOT" ]; then
   ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 fi
-ROOT=$(CDPATH= cd -- "$ROOT" && pwd)
+ROOT=$(CDPATH= cd -P -- "$ROOT" && pwd)
 say() { printf '%s\n' "$*"; }
 FAIL=0
 WIN_FAIL=0
@@ -27,8 +27,7 @@ cd "$ROOT"
 PKG=./cmd/zqk
 [ -d cmd/zqk-community ] && [ ! -f cmd/zqk/main.go ] && PKG=./cmd/zqk-community
 
-LOGDIR="${TMPDIR:-/tmp}/zqk-g13-hammer-$$"
-mkdir -p "$LOGDIR"
+LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/zqk-g13-hammer.XXXXXX")
 trap 'rm -rf "$LOGDIR"' EXIT HUP INT TERM
 
 say "== native build =="
