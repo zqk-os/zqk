@@ -10,8 +10,16 @@ if [ -z "$DEST" ] || [ ! -d "$DEST" ]; then
   echo "usage: $0 <dest-root>" >&2
   exit 2
 fi
-DEST=$(CDPATH= cd -- "$DEST" && pwd)
-HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+DEST=$(CDPATH= cd -P -- "$DEST" && pwd)
+HOME_PHYS=""
+if [ -n "${HOME:-}" ] && [ -d "${HOME}" ]; then
+  HOME_PHYS=$(CDPATH= cd -P -- "${HOME}" && pwd)
+fi
+if [ "$DEST" = "/" ] || { [ -n "$HOME_PHYS" ] && [ "$DEST" = "$HOME_PHYS" ]; }; then
+  echo "REFUSE: refusing to prune protected directory $DEST" >&2
+  exit 2
+fi
+HERE=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)
 ONB="$DEST/docs/onboarding"
 
 # Studio incident notes, mesh/MMORCH dogfood, dated handoffs, and brew/admin
@@ -79,6 +87,7 @@ do
 done
 rm -f "$DEST/docs/cli-reference.md"
 if [ -f "$HERE/sku-overlay/GETTING_STARTED.md" ]; then
+  mkdir -p "$DEST/docs"
   cp "$HERE/sku-overlay/GETTING_STARTED.md" "$DEST/docs/getting-started.md"
 fi
 if [ -f "$HERE/sku-overlay/ZQK_GETTING_STARTED.md" ]; then
