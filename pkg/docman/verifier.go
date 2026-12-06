@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -80,6 +81,9 @@ func NewVerifier(storageProvider storage.ObjectStorageProvider, projectRoot stri
 
 // Verify runs cryptographic verification across matched doc_entry objects
 func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOptions) (*VerificationResult, error) {
+	if v == nil || v.storageProvider == nil {
+		return nil, errfmt.Errorf("storage provider unavailable")
+	}
 	logger := logging.GetLoggerFromProfile(profile)
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storageCtx := pkgctx.NewStorageContext()
@@ -106,7 +110,9 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		if err != nil {
 			return nil, errfmt.Errorf("failed to list doc_entries: %w", err)
 		}
-		docObjects = res.Objects
+		if res != nil {
+			docObjects = res.Objects
+		}
 	}
 
 	// Filter by subtrees or shippedOnly if configured
@@ -130,15 +136,7 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		}
 
 		if len(subtrees) > 0 {
-			matched := false
-			for _, sub := range subtrees {
-				subClean := strings.TrimPrefix(strings.TrimPrefix(sub, "./"), "/")
-				if strings.HasPrefix(normRel, subClean) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
+			if !matchesDocSubtree(normRel, subtrees) {
 				continue
 			}
 		}
@@ -216,30 +214,32 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 		if opts.AutoSeal && !hasMissing && !opts.DryRun {
 			resolvedPath, err := paths.ResolveDocEntryPath(v.projectRoot, rawPath)
 			if err != nil || resolvedPath == "" {
-				resolvedPath = filepath.Join(v.projectRoot, normRel)
+				resolvedPath, err = safepath.JoinUnderRoot(v.projectRoot, normRel)
 			}
-			newHash, newSize, err := storage.ComputeFileIntegrity(resolvedPath)
-			if err == nil {
-				_, readErr := v.storageProvider.Read(ctx, secCtx, id)
-				if readErr != nil {
-					logging.Fluent(logger).Warn("Auto-seal read failed").ObjectID(id).WithError(readErr).Log()
-				} else {
-					updates := map[string]any{
-						"content_hash": newHash,
-						"content_size": newSize,
-					}
-					if updateErr := v.storageProvider.Update(ctx, secCtx, id, updates); updateErr == nil {
-						result.AutoSealed++
-						logging.Fluent(logger).Info("Auto-sealed doc_entry cryptographic integrity").
-							ObjectID(id).
-							String("content_hash", newHash).
-							Int("content_size", int(newSize)).
-							Log()
-						// Clear violations since it was auto-sealed
-						violations = nil
-						result.Passed++
+			if err == nil && resolvedPath != "" {
+				newHash, newSize, err := storage.ComputeFileIntegrity(resolvedPath)
+				if err == nil {
+					_, readErr := v.storageProvider.Read(ctx, secCtx, id)
+					if readErr != nil {
+						logging.Fluent(logger).Warn("Auto-seal read failed").ObjectID(id).WithError(readErr).Log()
 					} else {
-						logging.Fluent(logger).Warn("Auto-seal update failed").ObjectID(id).WithError(updateErr).Log()
+						updates := map[string]any{
+							"content_hash": newHash,
+							"content_size": newSize,
+						}
+						if updateErr := v.storageProvider.Update(ctx, secCtx, id, updates); updateErr == nil {
+							result.AutoSealed++
+							logging.Fluent(logger).Info("Auto-sealed doc_entry cryptographic integrity").
+								ObjectID(id).
+								String("content_hash", newHash).
+								Int("content_size", int(newSize)).
+								Log()
+							// Clear violations since it was auto-sealed
+							violations = nil
+							result.Passed++
+						} else {
+							logging.Fluent(logger).Warn("Auto-seal update failed").ObjectID(id).WithError(updateErr).Log()
+						}
 					}
 				}
 			}
@@ -251,4 +251,21 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 	}
 
 	return result, nil
+}
+
+func matchesDocSubtree(normRel string, subtrees []string) bool {
+	normRel = strings.TrimPrefix(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(normRel)), "./"), "/")
+	if normRel == "" {
+		return false
+	}
+	for _, sub := range subtrees {
+		subClean := strings.Trim(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(sub)), "./"), "/")
+		if subClean == "" {
+			continue
+		}
+		if normRel == subClean || strings.HasPrefix(normRel, subClean+"/") {
+			return true
+		}
+	}
+	return false
 }
