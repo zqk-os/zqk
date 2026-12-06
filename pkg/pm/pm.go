@@ -41,6 +41,9 @@ type BacklogItem struct {
 
 // GetID returns the entity ID, resolving from URN if ID field is empty.
 func (b *BacklogItem) GetID() string {
+	if b == nil {
+		return ""
+	}
 	if b.ID != "" {
 		return b.ID
 	}
@@ -92,22 +95,28 @@ func NewBacklogItem(id, title, description string) (*BacklogItem, error) {
 
 // TransitionTo executes a lifecycle transition and updates plane/timestamps on BacklogItem.
 func (b *BacklogItem) TransitionTo(ctx context.Context, targetStatus string) error {
-	if err := b.Lifecycle.Transition(ctx, b, targetStatus); err != nil {
+	if b == nil {
+		return errfmt.Errorf("backlog item cannot be nil")
+	}
+	normalized := strings.ToLower(strings.TrimSpace(targetStatus))
+	if err := b.Lifecycle.Transition(ctx, b, normalized); err != nil {
 		return err
 	}
-	b.Status = targetStatus
+	b.Status = normalized
 	now := time.Now().UTC()
 	b.UpdatedAt = now
-	switch targetStatus {
+	switch normalized {
 	case "in_progress":
 		b.Plane = dna.PlaneStaged
 		if b.StartedAt == nil {
-			b.StartedAt = &now
+			started := now
+			b.StartedAt = &started
 		}
 	case "complete":
 		b.Plane = dna.PlanePromoted
 		if b.CompletedAt == nil {
-			b.CompletedAt = &now
+			completed := now
+			b.CompletedAt = &completed
 		}
 	case "archived":
 		b.Plane = dna.PlaneApoptotic
@@ -188,7 +197,7 @@ func NewProvenanceInvariantGate(id, targetKind, targetStatus string) (*Invariant
 
 // Evaluate runs the gate predicate against an object.
 func (g *InvariantGate) Evaluate(ctx context.Context, obj any) error {
-	if g.Predicate == nil {
+	if g == nil || g.Predicate == nil {
 		return nil
 	}
 	return g.Predicate(ctx, obj)
@@ -251,8 +260,8 @@ func NewEpic(id, title, description string) (*Epic, error) {
 	// until all member work units have cleared their invariant gates and reached complete status.
 	ep.RegisterInvariantGate("complete", func(ctx context.Context, obj any) error {
 		epicObj, ok := obj.(*Epic)
-		if !ok {
-			return errfmt.Errorf("expected *Epic for promotion gate evaluation")
+		if !ok || epicObj == nil {
+			return errfmt.Errorf("expected non-nil *Epic for promotion gate evaluation")
 		}
 		return epicObj.CanPromote(ctx)
 	})
@@ -262,7 +271,7 @@ func NewEpic(id, title, description string) (*Epic, error) {
 
 // AddMemberWorkUnit registers a child work unit (BacklogItem) within the epic's enclave scope.
 func (e *Epic) AddMemberWorkUnit(bli *BacklogItem) {
-	if bli == nil {
+	if e == nil || bli == nil {
 		return
 	}
 	e.MemberWorkUnits = append(e.MemberWorkUnits, bli)
@@ -270,15 +279,27 @@ func (e *Epic) AddMemberWorkUnit(bli *BacklogItem) {
 	if id == "" {
 		id = bli.URN.ID
 	}
-	found := false
+	if id == "" {
+		return
+	}
+	foundRef := false
 	for _, ref := range e.BacklogItemRefs {
 		if ref == id {
-			found = true
+			foundRef = true
 			break
 		}
 	}
-	if !found && id != "" {
+	if !foundRef {
 		e.BacklogItemRefs = append(e.BacklogItemRefs, id)
+	}
+	foundChild := false
+	for _, ref := range e.ChildItemRefs {
+		if ref == id {
+			foundChild = true
+			break
+		}
+	}
+	if !foundChild {
 		e.ChildItemRefs = append(e.ChildItemRefs, id)
 	}
 }
@@ -286,6 +307,9 @@ func (e *Epic) AddMemberWorkUnit(bli *BacklogItem) {
 // CheckEnclaveScope checks whether a target package, file path, or URN falls within
 // this Epic's declared EnclaveScope boundary.
 func (e *Epic) CheckEnclaveScope(target string) bool {
+	if e == nil {
+		return false
+	}
 	if strings.TrimSpace(e.EnclaveScope) == "" {
 		return true // Unbounded if not explicitly specified
 	}
@@ -306,9 +330,13 @@ func (e *Epic) CheckEnclaveScope(target string) bool {
 // CanPromote verifies that all member work units have cleared their invariant gates
 // and reached 'complete' status before allowing Epic promotion.
 func (e *Epic) CanPromote(ctx context.Context) error {
+	if e == nil {
+		return errfmt.Errorf("epic cannot be nil")
+	}
 	if len(e.MemberWorkUnits) == 0 && len(e.BacklogItemRefs) > 0 {
 		return errfmt.Errorf("cannot promote epic %s: member work units referenced (%d) but not loaded for invariant verification", e.URN, len(e.BacklogItemRefs))
 	}
+	loaded := make(map[string]struct{}, len(e.MemberWorkUnits))
 	for _, unit := range e.MemberWorkUnits {
 		if unit == nil {
 			continue
@@ -322,6 +350,21 @@ func (e *Epic) CanPromote(ctx context.Context) error {
 		}
 		if unit.Plane != dna.PlanePromoted {
 			return errfmt.Errorf("cannot promote epic %s: member work unit %s has not reached PlanePromoted (current plane: %s)", e.URN, unitID, unit.Plane)
+		}
+		if unit.ID != "" {
+			loaded[unit.ID] = struct{}{}
+		}
+		if unit.URN.ID != "" {
+			loaded[unit.URN.ID] = struct{}{}
+		}
+	}
+	for _, ref := range e.BacklogItemRefs {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := loaded[trimmed]; !ok {
+			return errfmt.Errorf("cannot promote epic %s: referenced member work unit %s is not loaded for invariant verification", e.URN, trimmed)
 		}
 	}
 	return nil
@@ -382,8 +425,8 @@ func NewADR(id, title, contextText, decision, consequences string) (*ADR, error)
 	// Register invariant gate for superseded state requiring valid reference
 	adr.RegisterInvariantGate("superseded", func(ctx context.Context, obj any) error {
 		a, ok := obj.(*ADR)
-		if !ok {
-			return errfmt.Errorf("expected *ADR")
+		if !ok || a == nil {
+			return errfmt.Errorf("expected non-nil *ADR")
 		}
 		if strings.TrimSpace(a.SupersededByRef) == "" {
 			return errfmt.Errorf("cannot transition ADR to superseded without specifying SupersededByRef")
