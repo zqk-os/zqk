@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"net/http"
 	"runtime"
 	"strings"
