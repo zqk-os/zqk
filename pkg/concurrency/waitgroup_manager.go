@@ -175,11 +175,13 @@ func (m *WaitGroupManager) WaitWithTimeout(id string, timeout time.Duration) boo
 	}
 
 	done := m.waitAsync(entry, "waitgroup_wait_timeout", "waiting for group completion")
+	waitTimer := time.NewTimer(timeout)
+	defer waitTimer.Stop()
 	select {
 	case <-done:
 		m.recordCompleted(id, observer, start)
 		return true
-	case <-time.After(timeout):
+	case <-waitTimer.C:
 		return false
 	}
 }
