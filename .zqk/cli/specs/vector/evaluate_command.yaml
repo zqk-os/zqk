@@ -14,7 +14,7 @@ flags:
     shorthand: f
     type: string
     default: text
-    description: "Output format: text, json"
+    description: "Output format: text, json, yaml"
 help:
   examples:
     - comment: "Evaluate vectors against current codebase"
