@@ -147,9 +147,9 @@ func (s *Store) ListPageIDs(sessionID string) ([]string, error) {
 		return nil, ErrEmptySessionID
 	}
 	root := s.sessionDir(sessionID)
-	entries, err := os.ReadDir(root)
+	entries, err := fileutil.ReadDir(root)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if fileutil.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, err
@@ -160,7 +160,7 @@ func (s *Store) ListPageIDs(sessionID string) ([]string, error) {
 			continue
 		}
 		bucket := filepath.Join(root, ent.Name())
-		files, err := os.ReadDir(bucket)
+		files, err := fileutil.ReadDir(bucket)
 		if err != nil {
 			return nil, err
 		}
@@ -186,7 +186,7 @@ func validateIDs(sessionID, pageID string) error {
 	if pageID == "" {
 		return ErrEmptyPageID
 	}
-	if strings.Contains(pageID, "/") || strings.Contains(pageID, `\`) || pageID == "." || pageID == ".." {
+	if strings.Contains(pageID, "/") || strings.Contains(pageID, `\`) || strings.ContainsRune(pageID, '\x00') || pageID == "." || pageID == ".." {
 		return ErrInvalidPageID
 	}
 	for _, r := range pageID {
@@ -223,7 +223,7 @@ func sanitizeSegment(id string) string {
 		}
 	}
 	out := b.String()
-	if out == "" {
+	if out == "" || out == "." || out == ".." {
 		return "session"
 	}
 	return out
