@@ -39,6 +39,7 @@ const (
 	nextAssignID     = "assign a stable requirement id"
 	nextWriteClaim   = "write one independently verifiable claim sentence"
 	nextAttachCrit   = "attach at least one test_criterion predicate"
+	nextProvideReq   = "provide at least one requirement to verify"
 	detailBadRequest = "invalid predicate shape: "
 	nextFixGrammar   = "fix predicate grammar on "
 	detailNotReg     = "predicate not registered (registered: "
@@ -222,7 +223,16 @@ func judgeCriterion(ctx context.Context, c Criterion) critOutcome {
 // Unknown predicates are reported (skipped + detail) and fail the requirement:
 // the harness never credits evidence it cannot run.
 func Verify(ctx context.Context, reqs []Requirement) *Report {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	rep := &Report{Schema: SchemaRequirementsV1, NextActions: []string{}}
+	if len(reqs) == 0 {
+		rep.Verdict = VerdictFail
+		rep.NextActions = []string{nextProvideReq}
+		rep.AgentBrief = briefEvidence
+		return rep
+	}
 	allPass := true
 
 	for _, req := range reqs {
@@ -234,11 +244,11 @@ func Verify(ctx context.Context, reqs []Requirement) *Report {
 		}
 
 		structOK := true
-		if req.RequirementID == "" {
+		if strings.TrimSpace(req.RequirementID) == "" {
 			structOK = false
 			rr.NextActions = append(rr.NextActions, nextAssignID)
 		}
-		if req.Claim == "" {
+		if strings.TrimSpace(req.Claim) == "" {
 			structOK = false
 			rr.NextActions = append(rr.NextActions, nextWriteClaim)
 		}
