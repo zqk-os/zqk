@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -16,6 +17,15 @@ type KafkaSpine struct {
 
 // NewKafkaSpine creates a new KafkaSpine.
 func NewKafkaSpine(ctx context.Context, endpoint string, creds string) (infrastructure.SpinalSpine, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return nil, fmt.Errorf("kafka endpoint is required")
+	}
 	logging.LogSwallowedError(fmt.Errorf("engaging Kafka spine at %s", endpoint))
 	return &KafkaSpine{
 		endpoint: endpoint,
@@ -24,21 +34,51 @@ func NewKafkaSpine(ctx context.Context, endpoint string, creds string) (infrastr
 }
 
 func (s *KafkaSpine) Publish(ctx context.Context, event infrastructure.Event) error {
+	if s == nil {
+		return fmt.Errorf("kafka spine is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	// In a real implementation, this would use sarama or segmentio/kafka-go
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Publishing event %s (%s) to %s\n", event.ObjectID, event.Op, s.endpoint)).Log()
 	return nil
 }
 
 func (s *KafkaSpine) Subscribe(ctx context.Context, kind string, handler infrastructure.Handler) error {
+	if s == nil {
+		return fmt.Errorf("kafka spine is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Subscribing to kind %s on %s\n", kind, s.endpoint)).Log()
 	return nil
 }
 
 func (s *KafkaSpine) Replay(ctx context.Context, appliedSeq int64, handler infrastructure.Handler) error {
+	if s == nil {
+		return fmt.Errorf("kafka spine is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if appliedSeq < 0 {
+		return fmt.Errorf("appliedSeq cannot be negative: %d", appliedSeq)
+	}
 	return nil
 }
 
 func (s *KafkaSpine) Close() error {
+	if s == nil {
+		return nil
+	}
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA PROXY] Closing connection to %s\n", s.endpoint)).Log()
 	return nil
 }
