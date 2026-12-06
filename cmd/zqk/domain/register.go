@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -45,6 +46,10 @@ func runRegister(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("failed to get dry-run flag").Wrap(err)
 		}
 
+		domainID = strings.TrimSpace(domainID)
+		namespace = strings.TrimSpace(namespace)
+		specFile = strings.TrimSpace(specFile)
+
 		if domainID == emptyValue {
 			return errfmt.Errorf("%s", errfmt.Newf("--domain-id is required").Build())
 		}
@@ -70,9 +75,17 @@ func runRegister(cmd *cobra.Command, args []string) error {
 		}
 
 		ctx, secCtx, store := proc.StorageTuple()
+		if store == nil {
+			return errfmt.Errorf("storage provider unavailable")
+		}
 
-		if len(listResult.Objects) == 0 {
-			regID := internal.NextSequentialID(listResult.Objects, domainRegistryIDRe, "DOMAIN-REG-%03d")
+		var existingRegs []map[string]any
+		if listResult != nil {
+			existingRegs = listResult.Objects
+		}
+
+		if len(existingRegs) == 0 {
+			regID := internal.NextSequentialID(existingRegs, domainRegistryIDRe, "DOMAIN-REG-%03d")
 			obj := map[string]any{
 				objects.FieldKeyID:            regID,
 				objects.FieldKeyKind:          objects.KindDomainRegistry,
@@ -89,19 +102,36 @@ func runRegister(cmd *cobra.Command, args []string) error {
 			return cli.WriteOutput(cmd, []byte(msg))
 		}
 
-		regObj := listResult.Objects[0]
+		regObj := existingRegs[0]
 		regID, _ := regObj[objects.FieldKeyID].(string)
-		domains, _ := regObj[objects.FieldKeyDomains].([]any)
-		if domains == nil {
-			domains = []any{}
+		if strings.TrimSpace(regID) == "" {
+			return errfmt.Errorf("existing domain_registry is missing an id")
 		}
+		domains := extractDomainEntries(regObj[objects.FieldKeyDomains])
 		domains = append(domains, entry)
-		regObj[objects.FieldKeyDomains] = domains
 		opCtx := pkgctx.WithCacheUpdate(ctx, regID, objects.KindDomainRegistry, "")
 		if err := store.Update(opCtx, secCtx, regID, map[string]any{objects.FieldKeyDomains: domains}); err != nil {
 			return errfmt.Newf("failed to update domain_registry").Wrap(err)
 		}
+		regObj[objects.FieldKeyDomains] = domains
 		msg := fmt.Sprintf("Domain registered: %s\nRegistry: %s\n", domainID, regID)
 		return cli.WriteOutput(cmd, []byte(msg))
 	})(cmd, args)
+}
+
+func extractDomainEntries(raw any) []any {
+	switch v := raw.(type) {
+	case []any:
+		out := make([]any, len(v))
+		copy(out, v)
+		return out
+	case []map[string]any:
+		out := make([]any, 0, len(v))
+		for _, m := range v {
+			out = append(out, m)
+		}
+		return out
+	default:
+		return []any{}
+	}
 }

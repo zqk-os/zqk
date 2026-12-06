@@ -2,6 +2,8 @@ package domain
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -27,23 +29,32 @@ func runDiscover(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("failed to list domain_registry objects").Wrap(err)
 		}
 
-		if len(listResult.Objects) == 0 {
+		if listResult == nil || len(listResult.Objects) == 0 {
 			msg := paths.RewriteCanonicalCLIInvocations("No domain registries found.\nUse 'zqk object create domain_registry --file <yaml>' to register a domain.\n")
 			return cli.WriteOutput(cmd, []byte(msg))
 		}
 
-		msg := fmt.Sprintf("Discovered %d domain registr(y/ies):\n", len(listResult.Objects))
-		for _, obj := range listResult.Objects {
+		sortedObjs := make([]map[string]any, len(listResult.Objects))
+		copy(sortedObjs, listResult.Objects)
+		sort.Slice(sortedObjs, func(i, j int) bool {
+			idI, _ := sortedObjs[i][objects.FieldKeyID].(string)
+			idJ, _ := sortedObjs[j][objects.FieldKeyID].(string)
+			return idI < idJ
+		})
+
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "Discovered %d domain registr(y/ies):\n", len(sortedObjs))
+		for _, obj := range sortedObjs {
 			id, _ := obj[objects.FieldKeyID].(string)
 			title, _ := obj[objects.FieldKeyTitle].(string)
 			if id != emptyValue {
-				msg += fmt.Sprintf("  - %s", id)
+				fmt.Fprintf(&sb, "  - %s", id)
 				if title != emptyValue {
-					msg += fmt.Sprintf(" (%s)", title)
+					fmt.Fprintf(&sb, " (%s)", title)
 				}
-				msg += "\n"
+				sb.WriteByte('\n')
 			}
 		}
-		return cli.WriteOutput(cmd, []byte(msg))
+		return cli.WriteOutput(cmd, []byte(sb.String()))
 	})(cmd, args)
 }

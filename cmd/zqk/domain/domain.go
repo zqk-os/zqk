@@ -6,12 +6,16 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 func listDomainRegistries(proc *cli.Processor, limit int) (*storage.QueryResult, error) {
 	ctx, secCtx, store := proc.StorageTuple()
+	if store == nil {
+		return nil, errfmt.Errorf("storage provider unavailable")
+	}
 	storageCtx := pkgctx.NewStorageContext()
 
 	return store.List(ctx, secCtx, storageCtx, storage.ListFilter{
