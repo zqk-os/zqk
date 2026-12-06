@@ -110,6 +110,9 @@ func (h *ChaosHarness) Execute(ctx context.Context, op func(ctx context.Context)
 		}
 	}
 
+	if op == nil {
+		return fmt.Errorf("chaos harness operation is nil")
+	}
 	err := op(ctx)
 	if err == nil {
 		h.mu.Lock()

@@ -430,20 +430,28 @@ func (d *WebhookDispatcher) Dispatch(ctx context.Context, event WebhookEvent) []
 		close(waitDone)
 	})
 
+	dispatchTimer := time.NewTimer(30 * time.Second)
 	select {
 	case <-waitDone:
-	case <-time.After(30 * time.Second):
+		dispatchTimer.Stop()
+	case <-dispatchTimer.C:
 	case <-ctx.Done():
+		dispatchTimer.Stop()
 	}
 
+	statusMu.Lock()
+	snapshot := make([]DeliveryStatus, len(results))
+	copy(snapshot, results)
+	statusMu.Unlock()
+
 	d.mu.Lock()
-	d.history = append(d.history, results...)
+	d.history = append(d.history, snapshot...)
 	if len(d.history) > d.maxHistory {
 		d.history = d.history[len(d.history)-d.maxHistory:]
 	}
 	d.mu.Unlock()
 
-	return results
+	return snapshot
 }
 
 // deliverWithRetry attempts HTTP delivery to a single subscription with retries.
