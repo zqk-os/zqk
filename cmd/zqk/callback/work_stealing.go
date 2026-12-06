@@ -1184,6 +1184,16 @@ func (p *PartitionedSubscriberPool) signalWake() {
 }
 
 func (p *PartitionedSubscriberPool) runWorker(ctx context.Context, primaryNode string, workerID int) {
+	const idleWaitInterval = 5 * time.Millisecond
+	idleTimer := time.NewTimer(idleWaitInterval)
+	if !idleTimer.Stop() {
+		select {
+		case <-idleTimer.C:
+		default:
+		}
+	}
+	defer idleTimer.Stop()
+
 	order := p.cfg.ProcessingOrder
 	for {
 		if p.closed.Load() {
@@ -1213,13 +1223,20 @@ func (p *PartitionedSubscriberPool) runWorker(ctx context.Context, primaryNode s
 			continue
 		}
 
+		idleTimer.Reset(idleWaitInterval)
 		select {
 		case <-p.stopCh:
 			return
 		case <-ctx.Done():
 			return
 		case <-p.wakeCh:
-		case <-time.After(5 * time.Millisecond):
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+		case <-idleTimer.C:
 		}
 	}
 }
