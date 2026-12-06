@@ -3,6 +3,8 @@ package sync
 import (
 	"context"
 	"fmt"
+	"maps"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,23 +31,37 @@ type SyncOperation struct {
 	Timestamp time.Time
 }
 
+type lockLease struct {
+	owner     uint64
+	expiresAt time.Time
+}
+
 // memorySyncProtocol provides a basic in-memory implementation of SyncProtocol.
 type memorySyncProtocol struct {
 	mu         sync.Mutex
 	operations []SyncOperation
-	locks      map[string]time.Time
+	locks      map[string]lockLease
+	nextOwner  uint64
 }
 
 // NewMemorySyncProtocol creates a new in-memory SyncProtocol.
 func NewMemorySyncProtocol() SyncProtocol {
 	return &memorySyncProtocol{
 		operations: make([]SyncOperation, 0),
-		locks:      make(map[string]time.Time),
+		locks:      make(map[string]lockLease),
 	}
 }
 
 // Sync processes all registered operations.
 func (p *memorySyncProtocol) Sync(ctx context.Context) error {
+	if p == nil {
+		return fmt.Errorf("sync protocol is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// Process operations...
@@ -56,6 +72,15 @@ func (p *memorySyncProtocol) Sync(ctx context.Context) error {
 
 // RegisterOperation adds an operation to the sync queue.
 func (p *memorySyncProtocol) RegisterOperation(ctx context.Context, op SyncOperation) error {
+	if p == nil {
+		return fmt.Errorf("sync protocol is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	op.Payload = maps.Clone(op.Payload)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.operations = append(p.operations, op)
@@ -67,20 +92,42 @@ var ErrLockAcquisitionFailed = fmt.Errorf("failed to acquire consensus lock")
 
 // AcquireConsensusLock acquires a lock for consensus.
 func (p *memorySyncProtocol) AcquireConsensusLock(ctx context.Context, resourceID string, ttl time.Duration) (func() error, error) {
+	if p == nil {
+		return nil, fmt.Errorf("sync protocol is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if strings.TrimSpace(resourceID) == "" {
+		return nil, fmt.Errorf("resource ID cannot be empty")
+	}
+	if ttl <= 0 {
+		return nil, fmt.Errorf("lock TTL must be positive")
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	now := time.Now()
-	if exp, exists := p.locks[resourceID]; exists && now.Before(exp) {
+	if lease, exists := p.locks[resourceID]; exists && now.Before(lease.expiresAt) {
 		return nil, ErrLockAcquisitionFailed
 	}
 
-	p.locks[resourceID] = now.Add(ttl)
+	p.nextOwner++
+	ownerID := p.nextOwner
+	p.locks[resourceID] = lockLease{
+		owner:     ownerID,
+		expiresAt: now.Add(ttl),
+	}
 
 	release := func() error {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		delete(p.locks, resourceID)
+		if cur, ok := p.locks[resourceID]; ok && cur.owner == ownerID {
+			delete(p.locks, resourceID)
+		}
 		return nil
 	}
 	return release, nil
