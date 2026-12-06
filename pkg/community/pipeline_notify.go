@@ -191,8 +191,9 @@ func (d *PipelineNotificationDispatcher) Dispatch(ctx context.Context, payload P
 			continue
 		}
 
-		// Read and discard body to allow connection reuse.
-		if _, copyErr := io.Copy(io.Discard, resp.Body); copyErr != nil {
+		// Read and discard a bounded body prefix to allow connection reuse without unbounded streaming.
+		const maxWebhookDiscardBytes = 64 * 1024
+		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxWebhookDiscardBytes)); copyErr != nil {
 			lastErr = copyErr
 		}
 		if closeErr := resp.Body.Close(); closeErr != nil && lastErr == nil {
