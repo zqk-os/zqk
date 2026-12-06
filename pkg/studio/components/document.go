@@ -24,13 +24,16 @@ func NewDefaultDocument(title string) *DocumentComponent {
 
 // WriteHTMLHead writes standard metadata tags and title to the builder.
 func WriteHTMLHead(sb *strings.Builder, title, styleSheet string) {
+	if sb == nil {
+		return
+	}
 	sb.WriteString("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n")
 	sb.WriteString("  <meta charset=\"UTF-8\">\n")
 	sb.WriteString("  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n")
 	sb.WriteString("  <meta http-equiv=\"Cache-Control\" content=\"no-cache, no-store, must-revalidate\">\n")
 	sb.WriteString("  <meta http-equiv=\"Pragma\" content=\"no-cache\">\n")
 	sb.WriteString("  <meta http-equiv=\"Expires\" content=\"0\">\n")
-	fmt.Fprintf(sb, "  <title>%s</title>\n", title)
+	fmt.Fprintf(sb, "  <title>%s</title>\n", escapeHTML(title))
 
 	if styleSheet != "" {
 		sb.WriteString("  <style>\n")
@@ -44,6 +47,9 @@ func WriteHTMLHead(sb *strings.Builder, title, styleSheet string) {
 
 // RenderHTML generates the complete HTML document string.
 func (d *DocumentComponent) RenderHTML() string {
+	if d == nil {
+		return ""
+	}
 	var sb strings.Builder
 	WriteHTMLHead(&sb, d.Title, d.StyleSheet)
 	sb.WriteString("</head>\n")

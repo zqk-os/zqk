@@ -37,6 +37,9 @@ func NewDefaultHeader() *HeaderComponent {
 
 // RenderHTML generates the HTML string for the header bar.
 func (h *HeaderComponent) RenderHTML() string {
+	if h == nil {
+		return ""
+	}
 	var sb strings.Builder
 
 	dagActive := ""
@@ -50,8 +53,8 @@ func (h *HeaderComponent) RenderHTML() string {
 
 	sb.WriteString("  <header>\n")
 	sb.WriteString("    <div class=\"brand\">\n")
-	fmt.Fprintf(&sb, "      <span class=\"brand-icon\">%s</span>\n", h.BrandIcon)
-	fmt.Fprintf(&sb, "      <h1>%s</h1>\n", h.Title)
+	fmt.Fprintf(&sb, "      <span class=\"brand-icon\">%s</span>\n", escapeHTML(h.BrandIcon))
+	fmt.Fprintf(&sb, "      <h1>%s</h1>\n", escapeHTML(h.Title))
 	sb.WriteString("    </div>\n\n")
 
 	sb.WriteString("    <!-- View Mode Switcher -->\n")
@@ -68,7 +71,7 @@ func (h *HeaderComponent) RenderHTML() string {
 		if opt.Selected {
 			sel = " selected"
 		}
-		fmt.Fprintf(&sb, "        <option value=\"%s\"%s>%s</option>\n", opt.Value, sel, opt.Label)
+		fmt.Fprintf(&sb, "        <option value=\"%s\"%s>%s</option>\n", escapeHTML(opt.Value), sel, escapeHTML(opt.Label))
 	}
 	sb.WriteString("      </select>\n\n")
 
@@ -79,18 +82,18 @@ func (h *HeaderComponent) RenderHTML() string {
 		if opt.Selected {
 			sel = " selected"
 		}
-		fmt.Fprintf(&sb, "        <option value=\"%s\"%s>%s</option>\n", opt.Value, sel, opt.Label)
+		fmt.Fprintf(&sb, "        <option value=\"%s\"%s>%s</option>\n", escapeHTML(opt.Value), sel, escapeHTML(opt.Label))
 	}
 	sb.WriteString("      </select>\n\n")
 
 	sb.WriteString("      <div class=\"search-box\">\n")
 	sb.WriteString("        <span class=\"search-icon\">🔍</span>\n")
-	fmt.Fprintf(&sb, "        <input type=\"text\" id=\"global-search\" class=\"search-input\" placeholder=\"%s\">\n", h.SearchPlaceholder)
+	fmt.Fprintf(&sb, "        <input type=\"text\" id=\"global-search\" class=\"search-input\" placeholder=\"%s\">\n", escapeHTML(h.SearchPlaceholder))
 	sb.WriteString("      </div>\n\n")
 
 	sb.WriteString("      <div class=\"status-pill\" id=\"live-indicator\">\n")
 	sb.WriteString("        <span class=\"pulse-dot\"></span>\n")
-	fmt.Fprintf(&sb, "        <span>%s</span>\n", h.LiveStatusText)
+	fmt.Fprintf(&sb, "        <span>%s</span>\n", escapeHTML(h.LiveStatusText))
 	sb.WriteString("      </div>\n\n")
 
 	sb.WriteString("      <button class=\"btn\" id=\"btn-refresh\" onclick=\"loadDAG()\">⟳ Refresh</button>\n")
