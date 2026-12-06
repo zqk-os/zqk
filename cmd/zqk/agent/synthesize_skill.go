@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/skill"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 
@@ -60,7 +61,32 @@ func synthesizeSkillCommitContext(opCtx context.Context) context.Context {
 	return pkgctx.WithPromoteOnCreate(opCtx)
 }
 
+func validateAndBuildSkillSlug(capability string) (string, error) {
+	trimmed := strings.TrimSpace(capability)
+	if trimmed == "" {
+		return "", fmt.Errorf("capability name is required")
+	}
+	slug := strings.ToLower(strings.ReplaceAll(trimmed, " ", "-"))
+	if slug == "." || slug == ".." || strings.Contains(slug, "..") || strings.ContainsAny(slug, `/\`) {
+		return "", fmt.Errorf("invalid capability name %q: path traversal and separators are forbidden", capability)
+	}
+	for i, r := range slug {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+		isAllowedPunct := r == '-' || r == '_' || r == '.'
+		if i == 0 && !isAlphaNum {
+			return "", fmt.Errorf("invalid capability name %q: must start with an alphanumeric character", capability)
+		}
+		if !isAlphaNum && !isAllowedPunct {
+			return "", fmt.Errorf("invalid capability name %q: contains disallowed character %q", capability, r)
+		}
+	}
+	return slug, nil
+}
+
 func runSynthesizeSkill(cmd *cobra.Command, opts SynthesizeSkillOptions) error {
+	if _, err := validateAndBuildSkillSlug(opts.Capability); err != nil {
+		return err
+	}
 	proc, err := cli.NewProcessor(cmd)
 	if err != nil {
 		return err
@@ -88,8 +114,15 @@ func runSynthesizeSkill(cmd *cobra.Command, opts SynthesizeSkillOptions) error {
 			_ = cli.WriteOutput(cmd, []byte(color.New(color.FgYellow).Sprint("   [Phase 2] Forging procedural knowledge and generating AST hooks...\n")))
 			in := payload.(*synthesizeSkillPayload)
 
-			skillSlug := strings.ToLower(strings.ReplaceAll(in.opts.Capability, " ", "-"))
-			skillDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir, skillSlug)
+			skillSlug, slugErr := validateAndBuildSkillSlug(in.opts.Capability)
+			if slugErr != nil {
+				return nil, slugErr
+			}
+			skillsRoot := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
+			skillDir, joinErr := safepath.JoinUnderRoot(skillsRoot, skillSlug)
+			if joinErr != nil {
+				return nil, fmt.Errorf("invalid skill directory for capability %q: %w", in.opts.Capability, joinErr)
+			}
 			if err := fileutil.EnsureDir(skillDir); err != nil {
 				return nil, err
 			}
