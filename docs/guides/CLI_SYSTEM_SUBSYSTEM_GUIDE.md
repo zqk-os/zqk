@@ -14,15 +14,18 @@ The `zqk system` parent command exposes a structured CLI taxonomy covering inspe
 
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
-| `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--auto-remedy`, `--auto-fix`, `--refresh-cache`, `--dry-run` |
+| `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--incremental`, `--auto-remedy`, `--auto-fix`, `--dry-run`, `-f json\|yaml` |
+| `zqk system doctor` | Diagnostics | 6-point health suite (daemons, project-local `.mcp.json`, skills, alignment, hygiene, disk) | `-f json\|yaml` |
 | `zqk system align` | Strategic Alignment | Quantifies goal-to-work coverage and identifies alignment gaps | `--dashboard`, `--gaps`, `--goal <ID>`, `--score` |
 | `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `--format json\|yaml` |
+| `zqk system holon-status` | Ambient Telemetry | Reports active ambient holons, convergence scores, and stream metrics | `-f json\|yaml` |
 | `zqk system service` | Infrastructure Lifecycle | Manages external service backends (e.g., MemGraph) | `start`, `stop`, `status`, `list` |
 | `zqk system dashboard` | Strategic Radar | Situational room pulse across PCS, variance, entropy, and synergy | `--watch <duration>` |
 | `zqk system metrics` | Command Performance | Aggregates execution timing, frequency, error rates, and timeouts | `--command`, `--filter`, `--summary`, `--all-time` |
 | `zqk system whoami` | Identity & Seating | Inspects authenticated account (ACC), lane, roles, and permissions | `--format json\|yaml` |
+| `zqk system quickstart` | Onboarding | Guided first-run environment and kernel onboarding check | `--format json\|yaml` |
 | `zqk system start-here` | Onboarding | Interactive walkthrough of object-first operational philosophy | None |
-| `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temp files, and expired metric chunks | `--dry-run`, `--reap-processes`, `--reap-locks` |
+| `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temp files, and expired metric chunks | `--dry-run`, `--reap-processes`, `--reap-locks`, `-f json\|yaml` |
 | `zqk system vet-config` | Configuration Vetting | Asserts project configuration, brand settings, and storage roots | None |
 
 ---
@@ -158,6 +161,29 @@ zqk system metrics --summary
 
 # Inspect slow commands taking > 10 seconds
 zqk system metrics --filter slow
+```
+
+---
+
+## System Diagnostics & Structured Output Parity
+
+Core health, ambient telemetry, and hygiene subcommands emit machine-readable JSON and YAML reports for CI pipelines and autonomous agent loops:
+
+```bash
+# Run the 6-point diagnostic suite (daemons, project-local .mcp.json, skills, alignment, hygiene, disk)
+zqk system doctor
+zqk system doctor -f yaml
+
+# Fast sub-second incremental CAS membrane check in YAML
+zqk system check --incremental -f yaml
+
+# Ambient holon runtime status in structured YAML or JSON
+zqk system holon-status -f yaml
+zqk system holon-status -f json
+
+# Dry-run resource hygiene audit and onboarding quickstart in YAML
+zqk system resource-hygiene --dry-run -f yaml
+zqk system quickstart --format yaml
 ```
 
 ---
