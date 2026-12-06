@@ -90,6 +90,7 @@ type PulseTicker struct {
 	cadenceMS int
 	mu        sync.RWMutex
 	phase     string
+	stopOnce  sync.Once
 	stopCh    chan struct{}
 	doneCh    chan struct{}
 }
@@ -125,15 +126,12 @@ func (pt *PulseTicker) UpdatePhase(phase string) {
 }
 
 // Stop cleanly terminates the pulse ticker loop and waits for the goroutine to finish.
+// Safe to call concurrently or multiple times.
 func (pt *PulseTicker) Stop() {
-	select {
-	case <-pt.stopCh:
-		// already stopped
-		return
-	default:
+	pt.stopOnce.Do(func() {
 		close(pt.stopCh)
-		<-pt.doneCh
-	}
+	})
+	<-pt.doneCh
 }
 
 func (pt *PulseTicker) run(ctx context.Context) {
