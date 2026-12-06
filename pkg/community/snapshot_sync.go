@@ -2,10 +2,12 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,12 +52,16 @@ type SnapshotEnvelope struct {
 
 // VerifyChecksum validates that the SHA-256 hash of the payload matches Header.PayloadSHA256.
 func (env *SnapshotEnvelope) VerifyChecksum() error {
+	if env == nil {
+		return errors.New("snapshot envelope cannot be nil")
+	}
 	if err := env.Header.Validate(); err != nil {
 		return fmt.Errorf("invalid header: %w", err)
 	}
 	sum := sha256.Sum256(env.Payload)
 	actualHex := hex.EncodeToString(sum[:])
-	if actualHex != env.Header.PayloadSHA256 {
+	expectedHex := strings.ToLower(strings.TrimSpace(env.Header.PayloadSHA256))
+	if subtle.ConstantTimeCompare([]byte(actualHex), []byte(expectedHex)) != 1 {
 		return fmt.Errorf("cryptographic checksum mismatch: expected %s, got %s", env.Header.PayloadSHA256, actualHex)
 	}
 	return nil
@@ -149,6 +155,9 @@ func (c *SnapshotSyncController) RestoreSnapshot(env *SnapshotEnvelope) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if env.Header.ClusterID != c.clusterID {
+		return fmt.Errorf("snapshot cluster mismatch: expected %q, got %q", c.clusterID, env.Header.ClusterID)
+	}
 	if env.Header.Epoch < c.currentEpoch {
 		return fmt.Errorf("cannot regress epoch from %d to %d", c.currentEpoch, env.Header.Epoch)
 	}

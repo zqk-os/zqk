@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -147,6 +148,7 @@ func (m *VerificationMesh) SubmitClaim(claim MeshClaim) (string, error) {
 		claim.Timestamp = time.Now().UTC()
 	}
 
+	claim.Payload = append([]byte(nil), claim.Payload...)
 	m.claims[claim.ID] = &claim
 	if _, ok := m.claimVotes[claim.ID]; !ok {
 		m.claimVotes[claim.ID] = make(map[string]*PeerVote)
@@ -230,17 +232,19 @@ func (m *VerificationMesh) EvaluateConsensus(claimID string) (*VerificationResul
 		voters = append(voters, peerID)
 	}
 
+	sort.Strings(voters)
+
 	h := sha256.Sum256(claim.Payload)
 	digest := hex.EncodeToString(h[:])
 
-	// Quorum check: total voted stake must be at least quorumPct of total network stake
-	quorumStakeNeeded := (totalNetworkStake*uint64(m.quorumPct) + 99) / 100
+	// Quorum check: total voted stake must be at least quorumPct of total network stake (overflow-safe).
+	quorumStakeNeeded := ceilStakePct(totalNetworkStake, uint64(m.quorumPct))
 	quorumMet := totalVotedStake >= quorumStakeNeeded
 
-	// Approval check: approval stake must be >= quorumPct of total voted stake
+	// Approval check: approval stake must be >= quorumPct of total voted stake (overflow-safe).
 	var approved bool
 	if quorumMet && totalVotedStake > 0 {
-		approvalNeeded := (totalVotedStake*uint64(m.quorumPct) + 99) / 100
+		approvalNeeded := ceilStakePct(totalVotedStake, uint64(m.quorumPct))
 		approved = approvalStake >= approvalNeeded
 	}
 
@@ -254,4 +258,9 @@ func (m *VerificationMesh) EvaluateConsensus(claimID string) (*VerificationResul
 		Voters:          voters,
 		EvaluatedAt:     time.Now().UTC(),
 	}, nil
+}
+
+// ceilStakePct computes ceil(total * pct / 100) without uint64 multiplication overflow.
+func ceilStakePct(total, pct uint64) uint64 {
+	return (total/100)*pct + ((total%100)*pct+99)/100
 }
