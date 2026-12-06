@@ -20,7 +20,12 @@ func WireCLISubprocessForIsolatedProject(cmd *exec.Cmd, projectRoot string) {
 // and registered with t.Cleanup to guarantee full process tree termination upon test exit.
 // This prevents orphan compiler, daemon, or tool processes from consuming CPU in the background.
 func ManagedCommand(t testing.TB, ctx context.Context, name string, args ...string) *exec.Cmd {
-	t.Helper()
+	if t != nil {
+		t.Helper()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	execwrap.ApplyTestBinarySpawnGuard(cmd, name)
 	setProcessGroup(cmd)
@@ -29,9 +34,11 @@ func ManagedCommand(t testing.TB, ctx context.Context, name string, args ...stri
 	}
 	cmd.WaitDelay = 2 * time.Second
 
-	t.Cleanup(func() {
-		_ = killProcessGroup(cmd)
-	})
+	if t != nil {
+		t.Cleanup(func() {
+			_ = killProcessGroup(cmd)
+		})
+	}
 	return cmd
 }
 
