@@ -3,6 +3,7 @@ package steer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"path/filepath"
 	"sync"
@@ -39,7 +40,10 @@ func NewMetabolizer(projectRoot string, reg *vector.Registry, bus events.EventBu
 
 // StatePath returns the file path for persisting steering state.
 func (m *Metabolizer) StatePath() string {
-	root := m.projectRoot
+	var root string
+	if m != nil {
+		root = m.projectRoot
+	}
 	if root == "" {
 		root = paths.ResolveProjectRoot(".")
 	}
@@ -49,10 +53,20 @@ func (m *Metabolizer) StatePath() string {
 // Metabolize parses natural language intent, adjusts vector weights/ranks and scheduler weights,
 // persists state, and dispatches the 'steering.applied' event.
 func (m *Metabolizer) Metabolize(ctx context.Context, intentText string) (*SteeringOutcome, error) {
+	if m == nil {
+		return nil, errors.New("metabolizer is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	intent := ParseIntent(intentText)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	if m.registry == nil {
+		m.registry = vector.NewRegistry(m.projectRoot, m.bus)
+	}
 
 	sign := 1.0
 	if intent.Direction == "reduce" {
@@ -126,6 +140,12 @@ func (m *Metabolizer) Metabolize(ctx context.Context, intentText string) (*Steer
 
 // Reset restores vector weights, ranks, and scheduler offsets to baseline defaults.
 func (m *Metabolizer) Reset(ctx context.Context) (*SteeringOutcome, error) {
+	if m == nil {
+		return nil, errors.New("metabolizer is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -180,12 +200,18 @@ func (m *Metabolizer) saveState(outcome *SteeringOutcome) error {
 		return err
 	}
 
-	return fileutil.WriteFile(p, data, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(p, data, paths.FilePerm644)
 }
 
 // LoadState reads persisted steering state from disk.
 func (m *Metabolizer) LoadState() (*SteeringState, error) {
+	if m == nil {
+		return nil, errors.New("metabolizer is nil")
+	}
+	m.mu.RLock()
 	p := m.StatePath()
+	m.mu.RUnlock()
+
 	data, err := fileutil.ReadFile(p)
 	if err != nil {
 		return nil, err

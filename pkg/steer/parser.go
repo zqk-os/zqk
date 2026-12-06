@@ -2,6 +2,7 @@ package steer
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/vector"
@@ -116,9 +117,14 @@ func ParseIntent(raw string) SteeringIntent {
 	}
 
 	dimensions := make([]vector.Dimension, 0, len(matchedDimensions))
-	targetVectorIDs := make([]string, 0, len(matchedDimensions))
 	for dim := range matchedDimensions {
 		dimensions = append(dimensions, dim)
+	}
+	slices.Sort(dimensions)
+	slices.Sort(matchedKeywords)
+
+	targetVectorIDs := make([]string, 0, len(dimensions))
+	for _, dim := range dimensions {
 		targetVectorIDs = append(targetVectorIDs, "VEC-"+strings.ToUpper(string(dim)))
 	}
 
