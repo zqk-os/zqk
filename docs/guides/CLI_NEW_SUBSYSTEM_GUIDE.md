@@ -67,7 +67,7 @@ The root command acts as a gateway to:
 - **DNA Scaffolding**: `zqk new command-spec <command-path>`
 - **Scenario Bundles**: `zqk new bundle`
 - **Swarm Packages**: `zqk new swarm`
-- **Ontology Extension**: `zqk new kind-spec <ontology>`
+- **Ontology Extension**: `zqk new object-spec <ontology>`
 
 ### 1.2 First-Class Kind Convenience Commands
 
@@ -103,7 +103,7 @@ The ZQK Knowledge Kernel enforces a strict boundary between mutable draft templa
 The system maintains two distinct drafting mechanisms:
 
 1. **File-Based Template Drafting (`.zqk/drafts/`)**:
-   - Generated when using `zqk new bundle`, `zqk new swarm`, `zqk new kind-spec`, or `writeDraft`.
+   - Generated when using `zqk new bundle`, `zqk new swarm`, `zqk new object-spec`, or `writeDraft`.
    - Files follow the deterministic naming format: `.zqk/drafts/<sanitized-name>-<timestamp>.yaml`.
    - The file `.zqk/drafts/last-draft.yaml` records the pointer to the most recently generated template, including scope, kind, and absolute filesystem path.
    - Allows human developers or autonomous agents to inspect, fill out complex YAML properties, and review prior to committing.
