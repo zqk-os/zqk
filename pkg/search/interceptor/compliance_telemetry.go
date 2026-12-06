@@ -295,7 +295,7 @@ func SummarizeComplianceSince(projectRoot string, since time.Time) (ComplianceSu
 	logPath := ComplianceLogPath(projectRoot)
 	f, err := fileutil.OpenFile(logPath, os.O_RDONLY, 0)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return summary, nil
 		}
 		return summary, err
