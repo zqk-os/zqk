@@ -357,9 +357,11 @@ func (a *AmbientConsensusArbiter) Stop() error {
 	done := a.doneCh
 	a.mu.Unlock()
 
+	shutdownTimer := time.NewTimer(DefaultShutdownWaitTime)
+	defer shutdownTimer.Stop()
 	select {
 	case <-done:
-	case <-time.After(DefaultShutdownWaitTime):
+	case <-shutdownTimer.C:
 	}
 	return nil
 }
