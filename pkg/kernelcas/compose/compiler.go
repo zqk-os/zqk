@@ -156,29 +156,35 @@ func kindOverlayName(kind string) string {
 // DefaultRegistry is process-wide compiled definitions (init / Warm).
 var (
 	defaultRegistry   = NewRegistry()
-	defaultWarmOnce   sync.Once
+	defaultWarmed     bool
 	defaultWarmErr    error
 	defaultCompilerMu sync.Mutex
 )
 
 // WarmDefaultRegistry compiles all critical kind definitions into the process registry.
 func WarmDefaultRegistry(projectRoot string) error {
-	defaultWarmOnce.Do(func() {
-		c := NewCompiler(projectRoot)
-		defs, err := c.CompileAllCritical()
-		if err != nil {
-			defaultWarmErr = err
-			return
-		}
-		for _, d := range defs {
-			defaultRegistry.Put(d)
-		}
-	})
-	return defaultWarmErr
+	defaultCompilerMu.Lock()
+	defer defaultCompilerMu.Unlock()
+	if defaultWarmed {
+		return defaultWarmErr
+	}
+	c := NewCompiler(projectRoot)
+	defs, err := c.CompileAllCritical()
+	defaultWarmed = true
+	if err != nil {
+		defaultWarmErr = err
+		return defaultWarmErr
+	}
+	for _, d := range defs {
+		defaultRegistry.Put(d)
+	}
+	return nil
 }
 
 // Default returns the process registry (may be empty until WarmDefaultRegistry).
 func Default() *Registry {
+	defaultCompilerMu.Lock()
+	defer defaultCompilerMu.Unlock()
 	return defaultRegistry
 }
 
@@ -187,6 +193,6 @@ func ResetDefaultForTest() {
 	defaultCompilerMu.Lock()
 	defer defaultCompilerMu.Unlock()
 	defaultRegistry = NewRegistry()
-	defaultWarmOnce = sync.Once{}
+	defaultWarmed = false
 	defaultWarmErr = nil
 }
