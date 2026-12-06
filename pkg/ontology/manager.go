@@ -1,6 +1,9 @@
 package ontology
 
-import "sync"
+import (
+	"maps"
+	"sync"
+)
 
 // OntologyManager defines the core interface for the Ontology Versioning Layer.
 type OntologyManager interface {
@@ -23,12 +26,37 @@ func NewManager() OntologyManager {
 	}
 }
 
+func cloneClass(c Class) Class {
+	if c.Properties != nil {
+		c.Properties = maps.Clone(c.Properties)
+	}
+	return c
+}
+
+func cloneOntology(o Ontology) Ontology {
+	if o.Classes != nil {
+		cloned := make(map[string]Class, len(o.Classes))
+		for name, class := range o.Classes {
+			cloned[name] = cloneClass(class)
+		}
+		o.Classes = cloned
+	}
+	return o
+}
+
 func (m *defaultManager) Register(o Ontology) error {
+	cloned := cloneOntology(o)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.ontologies[o.ID] = o
-	for name, class := range o.Classes {
-		m.classCache[name] = class
+	if m.ontologies == nil {
+		m.ontologies = make(map[string]Ontology)
+	}
+	if m.classCache == nil {
+		m.classCache = make(map[string]Class)
+	}
+	m.ontologies[cloned.ID] = cloned
+	for name, class := range cloned.Classes {
+		m.classCache[name] = cloneClass(class)
 	}
 	return nil
 }
@@ -37,7 +65,7 @@ func (m *defaultManager) ResolveClass(name string) (Class, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if c, ok := m.classCache[name]; ok {
-		return c, nil
+		return cloneClass(c), nil
 	}
 	return Class{}, ErrClassNotFound
 }
