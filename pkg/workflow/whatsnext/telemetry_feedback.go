@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -51,6 +53,7 @@ const (
 var (
 	ErrMalformedTelemetryFeedback = errors.New("telemetry feedback: malformed or unparseable JSON payload")
 	ErrNegativeDuration           = errors.New("telemetry feedback: duration cannot be negative")
+	ErrInvalidTelemetryMetric     = errors.New("telemetry feedback: invalid non-finite or negative metric value")
 )
 
 // PipelineTelemetrySummary models build/pipeline execution telemetry and convergence guidance.
@@ -79,6 +82,15 @@ func (s *PipelineTelemetrySummary) Validate() error {
 	}
 	if s.Duration < 0 || s.DurationMs < 0 {
 		return ErrNegativeDuration
+	}
+	if s.TotalJobs < 0 || s.TotalSteps < 0 || s.FailedSteps < 0 {
+		return ErrInvalidTelemetryMetric
+	}
+	if math.IsNaN(s.ThroughputPerMinute) || math.IsInf(s.ThroughputPerMinute, 0) || s.ThroughputPerMinute < 0 {
+		return ErrInvalidTelemetryMetric
+	}
+	if math.IsNaN(s.ConvergenceScore) || math.IsInf(s.ConvergenceScore, 0) || s.ConvergenceScore < 0 {
+		return ErrInvalidTelemetryMetric
 	}
 	return nil
 }
@@ -118,8 +130,15 @@ func LoadPipelineTelemetrySummary(projectRoot string) (*PipelineTelemetrySummary
 	}
 
 	targetPath := filepath.Join(paths.StateDirPath(projectRoot), PipelineTelemetryFileName)
-	if !fileutil.Exists(targetPath) {
-		return nil, nil
+	info, err := fileutil.Lstat(targetPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("telemetry feedback: refusing to read non-regular file %s", targetPath)
 	}
 
 	data, err := fileutil.ReadFile(targetPath)
@@ -160,7 +179,10 @@ func IngestPipelineTelemetry(projectRoot string, summary *PipelineTelemetrySumma
 	}
 
 	targetPath := filepath.Join(stateDir, PipelineTelemetryFileName)
-	if err := fileutil.WriteFile(targetPath, data, paths.FilePerm644); err != nil {
+	if info, lstatErr := fileutil.Lstat(targetPath); lstatErr == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("telemetry feedback: refusing to overwrite non-regular file %s", targetPath)
+	}
+	if err := fileutil.WriteFileAtomic(targetPath, data, paths.FilePerm600); err != nil {
 		return fmt.Errorf("telemetry feedback: write file: %w", err)
 	}
 	return nil

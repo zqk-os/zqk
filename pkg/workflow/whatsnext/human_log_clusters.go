@@ -20,6 +20,8 @@ const (
 	// Scanner buffer limits for parsing human log streams with large stack fragments.
 	humanLogScannerInitBufCap = 64 * 1024   // 64 KiB initial scan buffer capacity
 	humanLogScannerMaxBufCap  = 1024 * 1024 // 1 MiB maximum scan buffer limit
+	maxHumanLogMsgRunes       = 120
+	humanLogTruncateEllipsis  = "..."
 )
 
 // HumanLogClusters is a ranked rollup of human-log [error]/[warn] message bodies.
@@ -31,7 +33,14 @@ type HumanLogClusters struct {
 // ParseHumanLogClusters ranks error/warn messages from log-events-human.log.
 // Missing log → empty clusters (not an error).
 func ParseHumanLogClusters(projectRoot string) HumanLogClusters {
+	if strings.TrimSpace(projectRoot) == "" {
+		return HumanLogClusters{}
+	}
 	humanLogPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir, paths.LogEventsPrefix+"human.log")
+	info, err := fileutil.Lstat(humanLogPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return HumanLogClusters{}
+	}
 	f, err := fileutil.Open(humanLogPath)
 	if err != nil {
 		return HumanLogClusters{}
@@ -105,8 +114,9 @@ func normalizeHumanLogMessage(payload string) string {
 		}
 	}
 
-	if len(msg) > 120 {
-		msg = msg[:117] + "..."
+	runes := []rune(msg)
+	if len(runes) > maxHumanLogMsgRunes {
+		msg = string(runes[:maxHumanLogMsgRunes-len(humanLogTruncateEllipsis)]) + humanLogTruncateEllipsis
 	}
 	return msg
 }
