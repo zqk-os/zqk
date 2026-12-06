@@ -3,6 +3,7 @@ package ambient
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -373,16 +374,16 @@ func UnmarshalCheckpoint(data []byte) (*EpochCheckpoint, error) {
 	if chk == "" {
 		chk = cp.Checksum
 	}
-	if chk == "" || chk != expected {
+	if chk == "" || subtle.ConstantTimeCompare([]byte(chk), []byte(expected)) != 1 {
 		return nil, ErrChecksumMismatch
 	}
-	if cp.Checksum != "" && cp.Checksum != expected {
+	if cp.Checksum != "" && subtle.ConstantTimeCompare([]byte(cp.Checksum), []byte(expected)) != 1 {
 		return nil, ErrChecksumMismatch
 	}
-	if cp.StateChecksum != "" && cp.StateChecksum != expected {
+	if cp.StateChecksum != "" && subtle.ConstantTimeCompare([]byte(cp.StateChecksum), []byte(expected)) != 1 {
 		return nil, ErrChecksumMismatch
 	}
-	if cp.AggregateChecksum != "" && cp.AggregateChecksum != expected {
+	if cp.AggregateChecksum != "" && subtle.ConstantTimeCompare([]byte(cp.AggregateChecksum), []byte(expected)) != 1 {
 		return nil, ErrChecksumMismatch
 	}
 	if cp.EpochNumber == 0 && cp.EpochID > 0 {
