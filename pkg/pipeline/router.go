@@ -43,8 +43,11 @@ func NewRouter(logger logging.Logger, ds PlanDataSource) *Router {
 
 	b.AddStage("breakdown", func(ctx *Context, payload any) (any, error) {
 		p, ok := payload.(*RouterPayload)
-		if !ok {
+		if !ok || p == nil {
 			return nil, fmt.Errorf("invalid payload type")
+		}
+		if ds == nil {
+			return nil, fmt.Errorf("router data source is nil")
 		}
 
 		items, err := ds.GetBacklogItemsForPlan(ctx.Ctx, p.PriorityPlanID)
@@ -74,8 +77,11 @@ func NewRouter(logger logging.Logger, ds PlanDataSource) *Router {
 
 	b.AddStage("assign_personas", func(ctx *Context, payload any) (any, error) {
 		res, ok := payload.(*RouterResult)
-		if !ok {
+		if !ok || res == nil {
 			return nil, fmt.Errorf("invalid payload type")
+		}
+		if res.Assignments == nil {
+			res.Assignments = make(map[string]string)
 		}
 
 		for _, taskID := range res.AgentTaskIDs {
@@ -131,6 +137,12 @@ func NewRouter(logger logging.Logger, ds PlanDataSource) *Router {
 
 // Route executes the routing logic.
 func (r *Router) Route(ctx context.Context, planID string) (*RouterResult, error) {
+	if r == nil || r.pipeline == nil {
+		return nil, fmt.Errorf("router is nil")
+	}
+	if r.ds == nil {
+		return nil, fmt.Errorf("router data source is nil")
+	}
 	pctx := &Context{Ctx: pkgctx.NewSystemContext(), Outcome: make(map[string]any)}
 	if ctx != nil {
 		pctx.Ctx = ctx
@@ -142,5 +154,9 @@ func (r *Router) Route(ctx context.Context, planID string) (*RouterResult, error
 		return nil, err
 	}
 
-	return res.(*RouterResult), nil
+	rr, ok := res.(*RouterResult)
+	if !ok || rr == nil {
+		return nil, fmt.Errorf("unexpected router result type %T", res)
+	}
+	return rr, nil
 }

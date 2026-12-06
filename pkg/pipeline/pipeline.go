@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/circuitbreaker"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
@@ -185,7 +186,15 @@ func (b *Builder) AddRetryStage(name string, maxRetries int, backoff time.Durati
 	if fn == nil || name == emptyValue {
 		return b
 	}
+	if maxRetries < 0 {
+		maxRetries = 0
+	}
 	retryFn := func(ctx *Context, payload any) (any, error) {
+		if ctx == nil {
+			ctx = NewContext(nil)
+		} else if ctx.Ctx == nil {
+			ctx.Ctx = pkgctx.NewSystemContext()
+		}
 		var lastErr error
 		var result any
 		for i := 0; i <= maxRetries; i++ {
@@ -208,10 +217,16 @@ func (b *Builder) AddRetryStage(name string, maxRetries int, backoff time.Durati
 						WithError(lastErr).
 						Log()
 				}
-				select {
-				case <-ctx.Ctx.Done():
+				if backoff > 0 {
+					timer := time.NewTimer(backoff)
+					select {
+					case <-ctx.Ctx.Done():
+						timer.Stop()
+						return nil, ctx.Ctx.Err()
+					case <-timer.C:
+					}
+				} else if ctx.Ctx.Err() != nil {
 					return nil, ctx.Ctx.Err()
-				case <-time.After(backoff):
 				}
 			}
 		}
@@ -228,6 +243,11 @@ func (b *Builder) AddTPMStage(name string, limiter *circuitbreaker.TPMRateLimite
 		return b
 	}
 	tpmFn := func(ctx *Context, payload any) (any, error) {
+		if ctx == nil {
+			ctx = NewContext(nil)
+		} else if ctx.Ctx == nil {
+			ctx.Ctx = pkgctx.NewSystemContext()
+		}
 		tokens := 1
 		if tokenEstimator != nil {
 			tokens = tokenEstimator(payload)
@@ -255,7 +275,7 @@ func (b *Builder) AddIdlePreventionStage(name, agentID string, opts IdlePreventi
 // [StageMetricsResolve] stage is prepended.
 func (b *Builder) Build() *Pipeline {
 	cfg := resolveMetricsConfig(b.metricsConfig)
-	stages := b.stages
+	stages := append([]namedStage(nil), b.stages...)
 	if cfg != nil {
 		stages = prependMetricsResolveStage(stages, b.kind, cfg)
 	}
@@ -272,10 +292,18 @@ func (b *Builder) Build() *Pipeline {
 // Stages run in the order they were added; the output of each stage becomes the input
 // to the next stage.
 func (p *Pipeline) Run(ctx *Context, payload any) (any, error) {
+	if p == nil {
+		return nil, errfmt.Errorf("pipeline is nil")
+	}
 	if ctx == nil {
 		ctx = &Context{Ctx: pkgctx.NewSystemContext(), Outcome: make(map[string]any)}
-	} else if ctx.Ctx == nil {
-		ctx.Ctx = pkgctx.NewSystemContext()
+	} else {
+		if ctx.Ctx == nil {
+			ctx.Ctx = pkgctx.NewSystemContext()
+		}
+		if ctx.Outcome == nil {
+			ctx.Outcome = make(map[string]any)
+		}
 	}
 	current := payload
 	for _, st := range p.stages {
