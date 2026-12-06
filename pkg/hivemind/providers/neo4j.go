@@ -12,6 +12,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
+const defaultMissingVectorBatchSize = 100
+
 // MemGraphMemoryStore implements hivemind.MemoryStore using MemGraph.
 type MemGraphMemoryStore struct {
 	graphConn provider.GraphConnection
@@ -24,8 +26,18 @@ func NewMemGraphMemoryStore(conn provider.GraphConnection) *MemGraphMemoryStore 
 	}
 }
 
+func (s *MemGraphMemoryStore) ensureConn() error {
+	if s == nil || s.graphConn == nil {
+		return fmt.Errorf("graph connection is required")
+	}
+	return nil
+}
+
 // RetrieveSemantically performs K-Nearest Neighbors search in the vector index.
 func (s *MemGraphMemoryStore) RetrieveSemantically(ctx context.Context, query string, k int) ([]hivemind.MemoryResult, error) {
+	if err := s.ensureConn(); err != nil {
+		return nil, err
+	}
 	vq := provider.VectorQuery{
 		Query: query,
 		Limit: k,
@@ -34,12 +46,20 @@ func (s *MemGraphMemoryStore) RetrieveSemantically(ctx context.Context, query st
 	if err != nil {
 		return nil, fmt.Errorf(ConstVectorSearchFailedW, err)
 	}
+	if res == nil || len(res.Rows) == 0 {
+		return nil, nil
+	}
 
 	var results []hivemind.MemoryResult
 	for _, row := range res.Rows {
 		// Mapping row data to MemoryResult
 		id, _ := row[objects.FieldKeyID].(string)
-		score, _ := row[objects.FieldKeyScore].(float32)
+		var score float32
+		if v, ok := row[objects.FieldKeyScore].(float32); ok {
+			score = v
+		} else if v, ok := row[objects.FieldKeyScore].(float64); ok {
+			score = float32(v)
+		}
 		results = append(results, hivemind.MemoryResult{
 			ID:       id,
 			Score:    score,
@@ -51,6 +71,12 @@ func (s *MemGraphMemoryStore) RetrieveSemantically(ctx context.Context, query st
 
 // FindObjectsMissingVectors finds objects that lack vector embeddings.
 func (s *MemGraphMemoryStore) FindObjectsMissingVectors(ctx context.Context, batchSize int) ([]string, error) {
+	if err := s.ensureConn(); err != nil {
+		return nil, err
+	}
+	if batchSize <= 0 {
+		batchSize = defaultMissingVectorBatchSize
+	}
 	q := provider.Query{
 		Language: provider.QueryLanguageCypher,
 		Query:    fmt.Sprintf(`MATCH (n:ZQK_Object) WHERE n.vector_id IS NULL OR n.vector_id = "" RETURN n.id AS id LIMIT %d`, batchSize),
@@ -58,6 +84,9 @@ func (s *MemGraphMemoryStore) FindObjectsMissingVectors(ctx context.Context, bat
 	res, err := s.graphConn.ExecuteQuery(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find objects missing vectors: %w", err)
+	}
+	if res == nil || len(res.Rows) == 0 {
+		return nil, nil
 	}
 	var ids []string
 	for _, row := range res.Rows {
@@ -70,6 +99,9 @@ func (s *MemGraphMemoryStore) FindObjectsMissingVectors(ctx context.Context, bat
 
 // LinkVectorID links a generated vector ID back to the graph object.
 func (s *MemGraphMemoryStore) LinkVectorID(ctx context.Context, objectID string, vectorID string) error {
+	if err := s.ensureConn(); err != nil {
+		return err
+	}
 	q := provider.Query{
 		Language: provider.QueryLanguageCypher,
 		Query:    `MATCH (n:ZQK_Object {id: $id}) SET n.vector_id = $vector_id`,
@@ -87,6 +119,9 @@ func (s *MemGraphMemoryStore) LinkVectorID(ctx context.Context, objectID string,
 
 // RetrieveGraphContext fetches structural neighbors for a given ID.
 func (s *MemGraphMemoryStore) RetrieveGraphContext(ctx context.Context, id string, depth int) (*hivemind.GraphSubgraph, error) {
+	if err := s.ensureConn(); err != nil {
+		return nil, err
+	}
 	traversal := provider.TraversalQuery{
 		StartNodeID: id,
 		MaxDepth:    depth,
@@ -94,6 +129,12 @@ func (s *MemGraphMemoryStore) RetrieveGraphContext(ctx context.Context, id strin
 	res, err := s.graphConn.ExecuteTraversal(ctx, traversal)
 	if err != nil {
 		return nil, fmt.Errorf(ConstGraphTraversalFailedW, err)
+	}
+	if res == nil {
+		return &hivemind.GraphSubgraph{
+			Nodes: make(map[string]any),
+			Edges: make([]map[string]any, 0),
+		}, nil
 	}
 
 	// Mapping graph query results to GraphSubgraph
@@ -119,6 +160,9 @@ func (s *MemGraphMemoryStore) RetrieveGraphContext(ctx context.Context, id strin
 // QueryHybrid performs a combined semantic-structural query (Hierarchical Retrieval).
 // It retrieves semantic chunks and groups them by their parent structural objects (Macro-to-Micro flow).
 func (s *MemGraphMemoryStore) QueryHybrid(ctx context.Context, query string, limit int, constraints hivemind.HybridConstraints) ([]hivemind.MemoryResult, error) {
+	if err := s.ensureConn(); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 10
 	}
@@ -221,7 +265,10 @@ RETURN c.id AS chunk_id, macro.id AS parent_id, properties(macro) AS parent_prop
 	}
 
 	sort.Slice(finalResults, func(i, j int) bool {
-		return finalResults[i].Score > finalResults[j].Score
+		if finalResults[i].Score != finalResults[j].Score {
+			return finalResults[i].Score > finalResults[j].Score
+		}
+		return finalResults[i].ID < finalResults[j].ID
 	})
 
 	return finalResults, nil
@@ -229,6 +276,9 @@ RETURN c.id AS chunk_id, macro.id AS parent_id, properties(macro) AS parent_prop
 
 // Upsert adds or updates the vector embedding for a given object ID.
 func (s *MemGraphMemoryStore) Upsert(ctx context.Context, id string, vector []float32) error {
+	if err := s.ensureConn(); err != nil {
+		return err
+	}
 	// Simple Cypher to upsert the vector on the node
 	// In MemGraph, assuming a node with label :ZQK_Object and an index on id
 	q := provider.Query{
