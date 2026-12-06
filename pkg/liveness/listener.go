@@ -2,14 +2,18 @@ package liveness
 
 import (
 	"context"
+	"maps"
 	"net"
+	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -57,23 +61,53 @@ func NewDecayTracker(onIschemia IschemiaHandler, onReperfusion ReperfusionHandle
 	}
 }
 
+func clonePulsePacket(p *PulsePacket) *PulsePacket {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	if p.Metadata != nil {
+		cp.Metadata = maps.Clone(p.Metadata)
+	}
+	return &cp
+}
+
+func cloneHolonRecord(rec *HolonRecord) *HolonRecord {
+	if rec == nil {
+		return nil
+	}
+	cp := *rec
+	cp.LastPacket = clonePulsePacket(rec.LastPacket)
+	return &cp
+}
+
 // RecordPulse ingests an incoming PulsePacket, updating the holon's decay deadline.
 func (dt *DecayTracker) RecordPulse(p *PulsePacket) {
-	if p == nil || p.HolonID == "" {
+	if dt == nil || p == nil || p.HolonID == "" {
 		return
 	}
+
+	cloned := clonePulsePacket(p)
 
 	dt.mu.Lock()
 	defer dt.mu.Unlock()
 
+	if dt.records == nil {
+		dt.records = make(map[string]*HolonRecord)
+	}
+
 	now := time.Now()
-	timeoutDur := time.Duration(p.CadenceMS*DefaultIschemicMultiplier) * time.Millisecond
+	cadenceMS := cloned.CadenceMS
+	if cadenceMS <= 0 {
+		cadenceMS = DefaultCadenceMS
+	}
+	timeoutDur := time.Duration(cadenceMS*DefaultIschemicMultiplier) * time.Millisecond
 	deadline := now.Add(timeoutDur)
 
-	rec, exists := dt.records[p.HolonID]
+	rec, exists := dt.records[cloned.HolonID]
 	if !exists {
-		dt.records[p.HolonID] = &HolonRecord{
-			LastPacket: p,
+		dt.records[cloned.HolonID] = &HolonRecord{
+			LastPacket: cloned,
 			ReceivedAt: now,
 			Deadline:   deadline,
 			PulseCount: 1,
@@ -83,20 +117,23 @@ func (dt *DecayTracker) RecordPulse(p *PulsePacket) {
 	}
 
 	wasIschemic := rec.Ischemic
-	rec.LastPacket = p
+	rec.LastPacket = cloned
 	rec.ReceivedAt = now
 	rec.Deadline = deadline
 	rec.PulseCount++
 	rec.Ischemic = false
 
 	if wasIschemic && dt.onReperfusion != nil {
-		recCopy := *rec
-		goroutinelabels.NewGoroutine("liveness_reperfusion", "handle holon reperfusion").StartSimple(func() { dt.onReperfusion(&recCopy) })
+		recCopy := cloneHolonRecord(rec)
+		goroutinelabels.NewGoroutine("liveness_reperfusion", "handle holon reperfusion").StartSimple(func() { dt.onReperfusion(recCopy) })
 	}
 }
 
 // Sweep checks all tracked holons against their deadlines and fires ischemia handlers for breaches.
 func (dt *DecayTracker) Sweep(now time.Time) []string {
+	if dt == nil {
+		return nil
+	}
 	dt.mu.Lock()
 	defer dt.mu.Unlock()
 
@@ -106,22 +143,29 @@ func (dt *DecayTracker) Sweep(now time.Time) []string {
 			rec.Ischemic = true
 			ischemicIDs = append(ischemicIDs, id)
 			if dt.onIschemia != nil {
-				recCopy := *rec
-				goroutinelabels.NewGoroutine("liveness_ischemia", "handle holon ischemia").StartSimple(func() { dt.onIschemia(&recCopy) })
+				recCopy := cloneHolonRecord(rec)
+				goroutinelabels.NewGoroutine("liveness_ischemia", "handle holon ischemia").StartSimple(func() { dt.onIschemia(recCopy) })
 			}
 		}
 	}
+	sort.Strings(ischemicIDs)
 	return ischemicIDs
 }
 
 // VitalitySnapshot returns a point-in-time slice of vitality metrics across all tracked holons.
 func (dt *DecayTracker) VitalitySnapshot() []HolonVitality {
+	if dt == nil {
+		return nil
+	}
 	dt.mu.RLock()
 	defer dt.mu.RUnlock()
 
 	now := time.Now()
 	res := make([]HolonVitality, 0, len(dt.records))
 	for id, rec := range dt.records {
+		if rec == nil || rec.LastPacket == nil {
+			continue
+		}
 		v := HolonVitality{
 			HolonID:       id,
 			PID:           rec.LastPacket.PID,
@@ -130,15 +174,21 @@ func (dt *DecayTracker) VitalitySnapshot() []HolonVitality {
 			LastSeenAgoMS: now.Sub(rec.ReceivedAt).Milliseconds(),
 			Ischemic:      rec.Ischemic,
 			PulseCount:    rec.PulseCount,
-			Metadata:      rec.LastPacket.Metadata,
+			Metadata:      maps.Clone(rec.LastPacket.Metadata),
 		}
 		res = append(res, v)
 	}
+	sort.Slice(res, func(i, j int) bool {
+		return res[i].HolonID < res[j].HolonID
+	})
 	return res
 }
 
 // Remove cleans up a terminated or completed holon from the decay table.
 func (dt *DecayTracker) Remove(holonID string) {
+	if dt == nil {
+		return
+	}
 	dt.mu.Lock()
 	delete(dt.records, holonID)
 	dt.mu.Unlock()
@@ -150,8 +200,10 @@ type PulseListener struct {
 	tracker    *DecayTracker
 	conn       net.PacketConn
 	mu         sync.Mutex
+	started    bool
+	stopped    bool
 	stopCh     chan struct{}
-	doneCh     chan struct{}
+	wg         sync.WaitGroup
 }
 
 // NewPulseListener creates a pulse listener bound to socketPath.
@@ -163,14 +215,30 @@ func NewPulseListener(socketPath string, tracker *DecayTracker) *PulseListener {
 		socketPath: socketPath,
 		tracker:    tracker,
 		stopCh:     make(chan struct{}),
-		doneCh:     make(chan struct{}),
 	}
 }
 
 // Start begins listening on the Unix domain datagram socket and starts background decay sweeping.
 func (pl *PulseListener) Start(ctx context.Context) error {
+	if pl == nil {
+		return errfmt.Errorf("cannot start nil pulse listener")
+	}
+	if err := strutil.ErrorOnBlank(pl.socketPath, "liveness socket path is required"); err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
+
+	if pl.started {
+		return errfmt.Errorf("pulse listener already started")
+	}
+	if pl.stopped {
+		return errfmt.Errorf("pulse listener already stopped")
+	}
 
 	// Ensure parent directory exists
 	if paths.IsShortRuntimeSocketPath(pl.socketPath) {
@@ -184,9 +252,16 @@ func (pl *PulseListener) Start(ctx context.Context) error {
 		}
 	}
 
-	// Remove stale socket file if present
-	if rmErr := fileutil.Remove(pl.socketPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-		// Non-fatal stale socket cleanup
+	// Refuse to remove an existing non-socket file at socketPath (fail closed).
+	if info, statErr := fileutil.Lstat(pl.socketPath); statErr == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return errfmt.Errorf("refusing to remove non-socket path %q", pl.socketPath)
+		}
+		if rmErr := fileutil.Remove(pl.socketPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+			return errfmt.Errorf("remove stale socket %q: %w", pl.socketPath, rmErr)
+		}
+	} else if !fileutil.IsNotExist(statErr) {
+		return errfmt.Errorf("stat socket path %q: %w", pl.socketPath, statErr)
 	}
 
 	addr := &net.UnixAddr{Name: pl.socketPath, Net: "unixgram"}
@@ -201,44 +276,60 @@ func (pl *PulseListener) Start(ctx context.Context) error {
 	}
 
 	pl.conn = conn
+	pl.started = true
 
-	goroutinelabels.NewGoroutine("liveness_read_loop", "read incoming liveness datagrams").StartSimple(pl.readLoop)
+	pl.wg.Add(2)
+	goroutinelabels.NewGoroutine("liveness_read_loop", "read incoming liveness datagrams").StartSimple(func() { pl.readLoop(conn) })
 	goroutinelabels.NewGoroutine("liveness_sweep_loop", "sweep decay table for ischemic holons").StartSimple(func() { pl.sweepLoop(ctx) })
 	return nil
 }
 
 // Tracker returns the underlying DecayTracker.
 func (pl *PulseListener) Tracker() *DecayTracker {
+	if pl == nil {
+		return nil
+	}
 	return pl.tracker
 }
 
 // Stop cleanly unbinds the socket and terminates processing loops.
 func (pl *PulseListener) Stop() error {
-	pl.mu.Lock()
-	defer pl.mu.Unlock()
-
-	select {
-	case <-pl.stopCh:
+	if pl == nil {
 		return nil
-	default:
-		close(pl.stopCh)
 	}
+	pl.mu.Lock()
+	if pl.stopped {
+		pl.mu.Unlock()
+		return nil
+	}
+	pl.stopped = true
+	started := pl.started
+	conn := pl.conn
+	pl.conn = nil
+	close(pl.stopCh)
+	pl.mu.Unlock()
 
-	if pl.conn != nil {
-		if closeErr := pl.conn.Close(); closeErr != nil {
+	if conn != nil {
+		if closeErr := conn.Close(); closeErr != nil {
 			// Best-effort socket close.
 		}
 	}
-	<-pl.doneCh
-
-	if rmErr := fileutil.Remove(pl.socketPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
-		// Cleanup is best-effort.
+	if started {
+		pl.wg.Wait()
+		if info, statErr := fileutil.Lstat(pl.socketPath); statErr == nil && info.Mode()&os.ModeSocket != 0 {
+			if rmErr := fileutil.Remove(pl.socketPath); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				// Cleanup is best-effort.
+			}
+		}
 	}
 	return nil
 }
 
-func (pl *PulseListener) readLoop() {
-	defer close(pl.doneCh)
+func (pl *PulseListener) readLoop(conn net.PacketConn) {
+	defer pl.wg.Done()
+	if conn == nil {
+		return
+	}
 	buf := make([]byte, MaxPulsePacketBytes)
 
 	for {
@@ -248,10 +339,10 @@ func (pl *PulseListener) readLoop() {
 		default:
 		}
 
-		if dlErr := pl.conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); dlErr != nil {
+		if dlErr := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); dlErr != nil {
 			return
 		}
-		n, _, err := pl.conn.ReadFrom(buf)
+		n, _, err := conn.ReadFrom(buf)
 		if err != nil {
 			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
 				continue
@@ -280,6 +371,7 @@ func (pl *PulseListener) readLoop() {
 }
 
 func (pl *PulseListener) sweepLoop(ctx context.Context) {
+	defer pl.wg.Done()
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 

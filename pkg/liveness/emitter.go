@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // Emitter emits connectionless neuro-metabolic datagram pulses to an ambient pulse listener.
@@ -35,6 +36,12 @@ func NewEmitterForProject(projectRoot string) *Emitter {
 // It is guaranteed to be non-blocking: write operations carry an immediate deadline.
 // If the socket is missing or unmonitored, Emit returns an error without stalling the caller.
 func (e *Emitter) Emit(p *PulsePacket) error {
+	if e == nil {
+		return errfmt.Errorf("cannot emit with nil emitter")
+	}
+	if err := strutil.ErrorOnBlank(e.socketPath, "liveness socket path is required"); err != nil {
+		return err
+	}
 	if p == nil {
 		return errfmt.Errorf("cannot emit nil pulse packet")
 	}
@@ -90,12 +97,16 @@ type PulseTicker struct {
 	cadenceMS int
 	mu        sync.RWMutex
 	phase     string
+	stopOnce  sync.Once
 	stopCh    chan struct{}
 	doneCh    chan struct{}
 }
 
 // StartPulseTicker starts an autonomous pulse ticker loop emitting heartbeats to socketPath.
 func StartPulseTicker(ctx context.Context, socketPath string, holonID string, phase string, cadenceMS int) *PulseTicker {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if cadenceMS <= 0 {
 		cadenceMS = DefaultCadenceMS
 	}
@@ -119,6 +130,9 @@ func StartPulseTickerForProject(ctx context.Context, projectRoot string, holonID
 
 // UpdatePhase dynamically updates the execution phase reported on subsequent pulses.
 func (pt *PulseTicker) UpdatePhase(phase string) {
+	if pt == nil {
+		return
+	}
 	pt.mu.Lock()
 	pt.phase = phase
 	pt.mu.Unlock()
@@ -126,14 +140,13 @@ func (pt *PulseTicker) UpdatePhase(phase string) {
 
 // Stop cleanly terminates the pulse ticker loop and waits for the goroutine to finish.
 func (pt *PulseTicker) Stop() {
-	select {
-	case <-pt.stopCh:
-		// already stopped
+	if pt == nil {
 		return
-	default:
-		close(pt.stopCh)
-		<-pt.doneCh
 	}
+	pt.stopOnce.Do(func() {
+		close(pt.stopCh)
+	})
+	<-pt.doneCh
 }
 
 func (pt *PulseTicker) run(ctx context.Context) {
