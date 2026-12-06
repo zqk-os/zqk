@@ -1,6 +1,8 @@
 package agentfeed
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -531,7 +533,7 @@ func TestLoadCorrespondence_WorktreeEnvBindsToSeatedRoot(t *testing.T) {
 	}
 
 	// 1. Unbonded worktree (no settings) must be refused
-	unbondedWorktree := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", "ATK-unbonded")
+	unbondedWorktree := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", fmt.Sprintf("ATK-unbonded-%d", os.Getpid()))
 	if err := fileutil.EnsureDir(unbondedWorktree); err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +554,7 @@ func TestLoadCorrespondence_WorktreeEnvBindsToSeatedRoot(t *testing.T) {
 	}
 
 	// 2. Bound worktree (with settings paths.project_root) must resolve to seated studio root
-	boundWorktree := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", "ATK-bound")
+	boundWorktree := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", fmt.Sprintf("ATK-bound-%d", os.Getpid()))
 	if err := fileutil.EnsureDir(boundWorktree); err != nil {
 		t.Fatal(err)
 	}
