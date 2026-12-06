@@ -1,6 +1,7 @@
 package specbuilder
 
 import (
+	"fmt"
 	"net/http"
 )
 
@@ -69,5 +70,11 @@ type defaultAPIClient struct {
 }
 
 func (c *defaultAPIClient) Do(req *http.Request) (*http.Response, error) {
+	if c == nil || c.client == nil {
+		return nil, fmt.Errorf("api client is nil")
+	}
+	if req == nil {
+		return nil, fmt.Errorf("http request is nil")
+	}
 	return c.client.Do(req) //nolint:gosec
 }
