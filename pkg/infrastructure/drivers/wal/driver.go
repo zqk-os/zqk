@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -72,8 +73,17 @@ func (s *WALSpine) readLastSeq() (int64, error) {
 
 // Publish persists the event to the WAL.
 func (s *WALSpine) Publish(ctx context.Context, event infrastructure.Event) error {
+	if s == nil {
+		return errfmt.Errorf("WAL spine is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.file == nil || s.bw == nil {
+		return errfmt.Errorf("WAL spine is closed")
+	}
 
 	seq := atomic.AddInt64(&s.nextSeq, 1) - 1
 	rec := walRecord{
@@ -112,9 +122,23 @@ func (s *WALSpine) Subscribe(ctx context.Context, kind string, handler infrastru
 
 // Replay reads the WAL and calls the handler for each event with seq > appliedSeq.
 func (s *WALSpine) Replay(ctx context.Context, appliedSeq int64, handler infrastructure.Handler) error {
+	if s == nil {
+		return errfmt.Errorf("WAL spine is nil")
+	}
+	if handler == nil {
+		return errfmt.Errorf("replay handler is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	var handlerErr error
 	err := walutil.ScanFileLines(s.path, 0, func(line []byte) {
 		if handlerErr != nil {
+			return
+		}
+		if ctx != nil && ctx.Err() != nil {
+			handlerErr = ctx.Err()
 			return
 		}
 		var rec walRecord
@@ -135,15 +159,22 @@ func (s *WALSpine) Replay(ctx context.Context, appliedSeq int64, handler infrast
 }
 
 func (s *WALSpine) Close() error {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var flushErr error
 	if s.bw != nil {
-		_ = s.bw.Flush()
+		flushErr = s.bw.Flush()
+		s.bw = nil
 	}
+	var closeErr error
 	if s.file != nil {
-		return s.file.Close() //nolint:gosec
+		closeErr = s.file.Close() //nolint:gosec
+		s.file = nil
 	}
-	return nil
+	return errors.Join(flushErr, closeErr)
 }
 
 func init() {
