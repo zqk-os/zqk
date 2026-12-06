@@ -31,36 +31,48 @@ type IdlePreventionOptions struct {
 // It checks periodically if the agent is idle and engages it using the ChatResponder.
 func IdlePreventionMiddleware(agentID string, opts IdlePreventionOptions, next StageFunc) StageFunc {
 	return func(pctx *Context, payload any) (any, error) {
-		ctx, cancel := context.WithCancel(pctx.Ctx)
+		if next == nil {
+			return nil, fmt.Errorf("IdlePreventionMiddleware requires non-nil next stage")
+		}
+		baseCtx := context.Background()
+		if pctx != nil && pctx.Ctx != nil {
+			baseCtx = pctx.Ctx
+		}
+		ctx, cancel := context.WithCancel(baseCtx)
 		defer cancel()
 
-		if opts.Detector == nil || opts.Responder == nil {
+		localOpts := opts
+		if localOpts.Detector == nil || localOpts.Responder == nil {
 			return nil, fmt.Errorf("IdlePreventionMiddleware requires valid Detector and Responder")
 		}
 
-		if opts.IdleThreshold <= 0 {
-			opts.IdleThreshold = 5 * time.Minute
+		if localOpts.IdleThreshold <= 0 {
+			localOpts.IdleThreshold = 5 * time.Minute
 		}
-		if opts.WakeupMessage == "" {
-			opts.WakeupMessage = "Agent is idle. Please provide a status update or continue execution."
+		if localOpts.WakeupMessage == "" {
+			localOpts.WakeupMessage = "Agent is idle. Please provide a status update or continue execution."
+		}
+		tickInterval := localOpts.IdleThreshold / 2
+		if tickInterval <= 0 {
+			tickInterval = time.Millisecond
 		}
 
 		// Run idle monitor in background
 		goroutinelabels.StartNamedGoroutine("idle-prevention", "prevent idle timeout", func() {
 			func(ctx context.Context) {
-				ticker := time.NewTicker(opts.IdleThreshold / 2)
+				ticker := time.NewTicker(tickInterval)
 				defer ticker.Stop()
 				for {
 					select {
 					case <-ctx.Done():
 						return
 					case <-ticker.C:
-						idle, err := opts.Detector.IsIdle(ctx, agentID)
+						idle, err := localOpts.Detector.IsIdle(ctx, agentID)
 						if err == nil && idle {
 							// Attempt to wake up the agent
-							_ = opts.Responder.Engage(ctx, agentID, opts.WakeupMessage)
+							_ = localOpts.Responder.Engage(ctx, agentID, localOpts.WakeupMessage)
 							// Optimistically mark as active to prevent spam
-							_ = opts.Detector.MarkActive(ctx, agentID)
+							_ = localOpts.Detector.MarkActive(ctx, agentID)
 						}
 					}
 				}

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"slices"
 	"sort"
 )
 
@@ -28,6 +29,9 @@ func NewAllocator(maxTokens int) *Allocator {
 // Allocate takes a set of candidates, applies the hierarchical budget,
 // and returns the prioritized nodes topologically sorted.
 func (a *Allocator) Allocate(candidates []ContextNode) []ContextNode {
+	if a == nil || len(candidates) == 0 {
+		return nil
+	}
 	nodeMap := make(map[string]ContextNode)
 	for _, c := range candidates {
 		nodeMap[c.ID] = c
@@ -76,9 +80,13 @@ func (a *Allocator) Allocate(candidates []ContextNode) []ContextNode {
 
 	addNodes := func(nodes []ContextNode) {
 		for _, n := range nodes {
-			if n.Tokens <= budget {
+			cost := n.Tokens
+			if cost < 0 {
+				cost = 0
+			}
+			if cost <= budget {
 				selected = append(selected, n)
-				budget -= n.Tokens
+				budget -= cost
 			}
 		}
 	}
@@ -91,7 +99,7 @@ func (a *Allocator) Allocate(candidates []ContextNode) []ContextNode {
 }
 
 func (a *Allocator) traverseDependencies(node ContextNode, nodeMap map[string]ContextNode, mandatoryIDs map[string]bool) {
-	edges := append(node.PartOf, node.DependsOn...)
+	edges := append(slices.Clone(node.PartOf), node.DependsOn...)
 	for _, depID := range edges {
 		if !mandatoryIDs[depID] {
 			if _, exists := nodeMap[depID]; exists {
@@ -121,7 +129,7 @@ func (a *Allocator) topologicalSort(nodes []ContextNode) []ContextNode {
 		if !visited[nodeID] {
 			tempMark[nodeID] = true
 			node := selectedMap[nodeID]
-			edges := append(node.PartOf, node.DependsOn...)
+			edges := append(slices.Clone(node.PartOf), node.DependsOn...)
 			for _, depID := range edges {
 				if _, ok := selectedMap[depID]; ok {
 					visit(depID)

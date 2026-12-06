@@ -28,7 +28,7 @@ func (p *PerformanceMetricsPlugin) Execute(ctx context.Context, payload map[stri
 	}
 
 	metrics, ok := payload["performance_metrics"].(map[string]any)
-	if !ok {
+	if !ok || metrics == nil {
 		metrics = make(map[string]any)
 	}
 
