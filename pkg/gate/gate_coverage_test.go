@@ -2,123 +2,174 @@ package gate
 
 import (
 	"context"
-	"errors"
+	"strings"
 	"testing"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
-type stubGateStore struct {
-	storage.NoopObjectStorage
-	listRes *storage.QueryResult
-	listErr error
-}
+func TestFromMap_EdgeCasesAndNormalization(t *testing.T) {
+	// nil map
+	_, err := FromMap(nil)
+	require.Error(t, err)
 
-func (s stubGateStore) List(_ context.Context, _ *pkgctx.SecurityContext, _ *pkgctx.StorageContext, _ storage.ListFilter) (*storage.QueryResult, error) {
-	if s.listErr != nil {
-		return nil, s.listErr
-	}
-	return s.listRes, nil
-}
+	// unmarshalable value
+	_, err = FromMap(map[string]any{"bad": make(chan int)})
+	require.Error(t, err)
 
-func TestApprovalRequest_ToMapAndFromMap_EdgeCases(t *testing.T) {
-	req := &ApprovalRequest{
-		ID:          "APR-001",
-		Type:        "deploy",
-		Target:      "prod",
-		Payload:     `{"k":"v"}`,
-		PayloadHash: "sha256:abc",
-		Hash:        "sha256:abc",
-		Status:      StatusApproved,
-		CreatedAt:   "2026-12-05T00:00:00Z",
-		CreatedBy:   "agent-1",
-		Reviewer:    "operator",
-		ReviewedAt:  "2026-12-05T00:05:00Z",
-		Reason:      "verified",
-	}
-
-	m := req.ToMap()
-	if m[objects.FieldKeyTitle] != "Gate Approval Request: deploy -> prod" {
-		t.Fatalf("unexpected default title: %v", m[objects.FieldKeyTitle])
-	}
-	if m["reviewer"] != "operator" || m["reviewed_at"] != "2026-12-05T00:05:00Z" || m["reason"] != "verified" {
-		t.Fatalf("expected optional review fields in map: %v", m)
-	}
-
-	if _, err := FromMap(nil); err == nil {
-		t.Fatal("expected error for nil map")
-	}
-
-	// Normalize proposed -> staged and mirror payload_hash -> hash
-	staged, err := FromMap(map[string]any{
-		objects.FieldKeyID:        "APR-002",
+	// status normalization: proposed -> staged, archived -> rejected, and Hash/PayloadHash backfill
+	proposed, err := FromMap(map[string]any{
+		objects.FieldKeyID:        "APR-norm-1",
+		objects.FieldKeyTitle:     "Proposed Gate",
 		objects.FieldKeyStatus:    "proposed",
-		objects.FieldKeyCreatedAt: "2026-12-05T01:00:00Z",
-		"payload_hash":            "sha256:only-payload",
+		objects.FieldKeyCreatedAt: "2026-01-01T00:00:00Z",
+		objects.FieldKeyUpdatedAt: "2026-01-01T00:00:01Z",
+		"hash":                    "sha256:abc",
 	})
-	if err != nil {
-		t.Fatalf("FromMap proposed failed: %v", err)
-	}
-	if staged.Status != StatusStaged || staged.Hash != "sha256:only-payload" {
-		t.Fatalf("unexpected staged normalization: %+v", staged)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, StatusStaged, proposed.Status)
+	assert.Equal(t, "sha256:abc", proposed.PayloadHash)
 
-	// Normalize archived -> rejected and mirror hash -> payload_hash
-	rejected, err := FromMap(map[string]any{
-		objects.FieldKeyID:     "APR-003",
+	archived, err := FromMap(map[string]any{
+		objects.FieldKeyID:     "APR-norm-2",
 		objects.FieldKeyStatus: "archived",
-		"hash":                 "sha256:only-hash",
+		"payload_hash":         "sha256:def",
 	})
-	if err != nil {
-		t.Fatalf("FromMap archived failed: %v", err)
-	}
-	if rejected.Status != StatusRejected || rejected.PayloadHash != "sha256:only-hash" {
-		t.Fatalf("unexpected rejected normalization: %+v", rejected)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, StatusRejected, archived.Status)
+	assert.Equal(t, "sha256:def", archived.Hash)
 }
 
-func TestListApprovals_FilteringSortingAndErrors(t *testing.T) {
-	if _, err := ListApprovals(context.Background(), nil, ""); err == nil {
-		t.Fatal("expected error when store is nil")
-	}
+func TestGate_NilStoreAndBoundaryGuards(t *testing.T) {
+	ctx := context.Background()
+	store := newMockStorage()
 
-	errStore := stubGateStore{listErr: errors.New("storage down")}
-	if _, err := ListApprovals(context.Background(), errStore, ""); err == nil {
-		t.Fatal("expected error when store.List fails")
-	}
+	_, err := StageApproval(ctx, nil, "", "op", []byte("payload"), "actor")
+	require.Error(t, err)
 
-	store := stubGateStore{
-		listRes: &storage.QueryResult{
-			Objects: []map[string]any{
-				{
-					objects.FieldKeyID:        "APR-OLD",
-					objects.FieldKeyStatus:    "proposed",
-					objects.FieldKeyCreatedAt: "2026-12-01T00:00:00Z",
-				},
-				{
-					objects.FieldKeyID:        "APR-NEW",
-					objects.FieldKeyStatus:    StatusApproved,
-					objects.FieldKeyCreatedAt: "2026-12-05T00:00:00Z",
-				},
-			},
-		},
-	}
+	_, err = GetApproval(ctx, nil, "APR-1")
+	require.Error(t, err)
+	_, err = GetApproval(ctx, store, "")
+	require.Error(t, err)
+	_, err = GetApproval(ctx, store, "APR-missing")
+	require.Error(t, err)
 
-	all, err := ListApprovals(context.Background(), store, "")
-	if err != nil {
-		t.Fatalf("ListApprovals all failed: %v", err)
-	}
-	if len(all) != 2 || all[0].ID != "APR-NEW" || all[1].ID != "APR-OLD" {
-		t.Fatalf("expected descending CreatedAt sort, got: %+v", all)
-	}
+	_, err = Approve(ctx, nil, "", "APR-1", "actor")
+	require.Error(t, err)
+	_, err = Approve(ctx, store, "", "", "actor")
+	require.Error(t, err)
+	_, err = Approve(ctx, store, "", "APR-missing", "actor")
+	require.Error(t, err)
 
-	stagedOnly, err := ListApprovals(context.Background(), store, StatusStaged)
-	if err != nil {
-		t.Fatalf("ListApprovals staged failed: %v", err)
+	_, err = Reject(ctx, nil, "", "APR-1", "actor", "no")
+	require.Error(t, err)
+	_, err = Reject(ctx, store, "", "", "actor", "no")
+	require.Error(t, err)
+	_, err = Reject(ctx, store, "", "APR-missing", "actor", "no")
+	require.Error(t, err)
+
+	_, err = ListApprovals(ctx, nil, "")
+	require.Error(t, err)
+
+	ok, err := VerifyApproval(ctx, nil, "APR-1", []byte("x"))
+	assert.False(t, ok)
+	require.Error(t, err)
+
+	ok, err = VerifyApproval(ctx, store, "", []byte("x"))
+	assert.False(t, ok)
+	require.Error(t, err)
+
+	ok, err = VerifyApproval(ctx, store, "APR-1", nil)
+	assert.False(t, ok)
+	require.Error(t, err)
+
+	ok, err = VerifyApproval(ctx, store, "APR-missing", []byte("x"))
+	assert.False(t, ok)
+	require.Error(t, err)
+}
+
+func TestGate_StateTransitionGuards_And_PayloadContentMismatch(t *testing.T) {
+	ctx := context.Background()
+	store := newMockStorage()
+
+	payload := []byte(`{"action":"release","version":"v0.11.11"}`)
+	staged, err := StageApproval(ctx, store, "release", "v0.11.11", payload, "tpm")
+	require.NoError(t, err)
+
+	// Empty reviewer fails closed
+	_, err = Approve(ctx, store, "", staged.ID, "")
+	require.Error(t, err)
+	_, err = Reject(ctx, store, "", staged.ID, "", "reason")
+	require.Error(t, err)
+
+	// Approve once succeeds
+	approved, err := Approve(ctx, store, "", staged.ID, "operator")
+	require.NoError(t, err)
+	assert.Equal(t, StatusApproved, approved.Status)
+
+	// Mutate stored payload content while keeping matching digest to exercise payload content mismatch guard
+	store.mu.Lock()
+	store.objects[staged.ID]["payload"] = `{"action":"tampered"}`
+	store.mu.Unlock()
+	ok, err := VerifyApproval(ctx, store, staged.ID, payload)
+	assert.False(t, ok)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "payload content mismatch")
+
+	// Tamper detected during Approve
+	_, err = Approve(ctx, store, "", staged.ID, "operator")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tamper detected")
+
+	// Reject a second staged approval and verify Approve-after-Reject fails closed
+	staged2, err := StageApproval(ctx, store, "deploy", "prod", []byte("deploy"), "tpm")
+	require.NoError(t, err)
+	rejected, err := Reject(ctx, store, "", staged2.ID, "operator", "not ready")
+	require.NoError(t, err)
+	assert.Equal(t, StatusRejected, rejected.Status)
+
+	_, err = Approve(ctx, store, "", staged2.ID, "operator")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot approve rejected request")
+
+	// ListApprovals with status filter
+	approvedList, err := ListApprovals(ctx, store, StatusApproved)
+	require.NoError(t, err)
+	assert.Len(t, approvedList, 1)
+
+	rejectedList, err := ListApprovals(ctx, store, StatusRejected)
+	require.NoError(t, err)
+	assert.Len(t, rejectedList, 1)
+
+	// FormatApprovalsMarkdown on empty and non-empty lists
+	emptyMD := FormatApprovalsMarkdown(nil)
+	assert.NotEmpty(t, emptyMD)
+	popMD := FormatApprovalsMarkdown(approvedList)
+	assert.True(t, strings.Contains(popMD, staged.ID))
+}
+
+func TestListApprovals_IncludesDraftPlaneApprovals(t *testing.T) {
+	ctx := context.Background()
+	testRoot, fos, _ := storage.SetupTestingFactoryCompleteTestEnvironmentForTest(t)
+
+	staged, err := StageApproval(ctx, fos, "release", "v0.11.11", []byte("v0.11.11"), "tpm")
+	require.NoError(t, err)
+
+	all, err := ListApprovals(ctx, fos, "")
+	require.NoError(t, err)
+	found := false
+	for _, a := range all {
+		if a.ID == staged.ID {
+			found = true
+			break
+		}
 	}
-	if len(stagedOnly) != 1 || stagedOnly[0].ID != "APR-OLD" {
-		t.Fatalf("expected only APR-OLD staged, got: %+v", stagedOnly)
-	}
+	assert.True(t, found, "expected ListApprovals to surface staged draft-plane approval %s", staged.ID)
+
+	// Approve with real projectRoot to exercise recordAuditLedger with projectRoot != ""
+	_, err = Approve(ctx, fos, testRoot, staged.ID, "operator")
+	require.NoError(t, err)
 }
