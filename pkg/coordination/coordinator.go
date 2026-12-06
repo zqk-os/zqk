@@ -169,9 +169,11 @@ func (c *Coordinator) Drain(timeout time.Duration) error {
 	if timeout <= 0 {
 		<-done
 	} else {
+		drainTimer := time.NewTimer(timeout)
 		select {
 		case <-done:
-		case <-time.After(timeout):
+			drainTimer.Stop()
+		case <-drainTimer.C:
 			drainErr = errfmt.Errorf("coordinator drain timed out after %v", timeout)
 		}
 	}
