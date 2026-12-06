@@ -159,10 +159,12 @@ func darwinSleepPoll(ctx context.Context, d time.Duration) error {
 		time.Sleep(d)
 		return nil
 	}
+	pollTimer := time.NewTimer(d)
+	defer pollTimer.Stop()
 	select {
 	case <-ctx.Done():
 		return context.Cause(ctx)
-	case <-time.After(d):
+	case <-pollTimer.C:
 		return nil
 	}
 }
