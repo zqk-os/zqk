@@ -2,6 +2,7 @@ package vet
 
 import (
 	"path/filepath"
+	"strings"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
@@ -86,13 +87,15 @@ type PayloadConfig struct {
 }
 
 // LoadConfig loads GatesConfig from a yaml file. If path is empty, looks for config/gates.yaml in projectRoot.
+// An explicit non-empty configPath that does not exist fails closed instead of silently falling back to DefaultConfig.
 func LoadConfig(projectRoot, configPath string) (*GatesConfig, error) {
-	if configPath == "" {
+	explicit := strings.TrimSpace(configPath) != ""
+	if !explicit {
 		configPath = filepath.Join(projectRoot, "config", "gates.yaml")
 	}
 	data, err := fileutil.ReadFile(configPath)
 	if err != nil {
-		if fileutil.IsNotExist(err) {
+		if !explicit && fileutil.IsNotExist(err) {
 			return DefaultConfig(), nil
 		}
 		return nil, err

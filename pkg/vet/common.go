@@ -47,8 +47,11 @@ func collectGitFiles(root string) ([]string, error) {
 			}
 			return nil
 		}
-		rel, _ := filepath.Rel(root, path)
-		files = append(files, rel)
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return nil
+		}
+		files = append(files, filepath.ToSlash(rel))
 		return nil
 	})
 	return files, err
@@ -59,7 +62,10 @@ func collectGitFiles(root string) ([]string, error) {
 func isPathExempt(path string, exemptions []string) bool {
 	path = filepath.ToSlash(path)
 	for _, ex := range exemptions {
-		ex = filepath.ToSlash(ex)
+		ex = strings.TrimSpace(filepath.ToSlash(ex))
+		if ex == "" || ex == "/" {
+			continue
+		}
 		if path == ex {
 			return true
 		}
@@ -68,7 +74,7 @@ func isPathExempt(path string, exemptions []string) bool {
 		}
 		if strings.HasSuffix(ex, "/*") {
 			prefix := strings.TrimSuffix(ex, "/*")
-			if strings.HasPrefix(path, prefix+"/") || path == prefix {
+			if prefix != "" && (strings.HasPrefix(path, prefix+"/") || path == prefix) {
 				return true
 			}
 		}
@@ -127,12 +133,20 @@ func collectGoFiles(root string, scanDirs []string) ([]string, error) {
 }
 
 func matchesScanDirs(rel string, scanDirs []string) bool {
+	rel = filepath.ToSlash(rel)
 	if len(scanDirs) == 0 {
 		return !strings.HasPrefix(rel, "vendor/")
 	}
 	for _, dir := range scanDirs {
-		dir = filepath.ToSlash(dir)
-		if strings.HasPrefix(rel, dir) {
+		dir = strings.TrimSpace(filepath.ToSlash(dir))
+		if dir == "" {
+			continue
+		}
+		trimmed := strings.TrimSuffix(dir, "/")
+		if trimmed == "" {
+			continue
+		}
+		if rel == trimmed || strings.HasPrefix(rel, trimmed+"/") {
 			return true
 		}
 	}
