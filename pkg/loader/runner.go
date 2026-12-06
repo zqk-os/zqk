@@ -90,10 +90,12 @@ func (r *Runner) waitForCompletion(ctx context.Context) error {
 			ch = x.(chan struct{})
 			break
 		}
+		pollTimer := time.NewTimer(waitForChannelPollInterval)
 		select {
 		case <-ctx.Done():
+			pollTimer.Stop()
 			return ctx.Err()
-		case <-time.After(waitForChannelPollInterval):
+		case <-pollTimer.C:
 		}
 	}
 	if ch == nil {
@@ -102,6 +104,8 @@ func (r *Runner) waitForCompletion(ctx context.Context) error {
 		}
 		return errfmt.Errorf(errWaitChannelTimeoutFmt, cfg.PublishChannel)
 	}
+	waitTimer := time.NewTimer(cfg.WaitForCompletion)
+	defer waitTimer.Stop()
 	select {
 	case <-ch:
 		if r.loaded.Load() {
@@ -113,7 +117,7 @@ func (r *Runner) waitForCompletion(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(cfg.WaitForCompletion):
+	case <-waitTimer.C:
 		r.callback.OnTimeout()
 		return errfmt.Errorf(errWaitLoadTimeoutFmt, cfg.WaitForCompletion)
 	}

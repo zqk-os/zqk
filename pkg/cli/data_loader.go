@@ -147,6 +147,8 @@ func LoadObjectDataFromStdin(logger DataLoaderLogger) (objData map[string]any, f
 		}{n, err}
 	})
 
+	stdinTimer := time.NewTimer(2 * time.Second)
+	defer stdinTimer.Stop()
 	select {
 	case res := <-ch:
 		if res.n > 0 {
@@ -166,7 +168,7 @@ func LoadObjectDataFromStdin(logger DataLoaderLogger) (objData map[string]any, f
 				}
 			}
 		}
-	case <-time.After(2 * time.Second):
+	case <-stdinTimer.C:
 		return nil, "", errfmt.Errorf("stdin read timeout: possible deadlock from empty pipe without args (use --file, --data, or close pipe)")
 	}
 
