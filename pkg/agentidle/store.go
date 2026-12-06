@@ -84,9 +84,13 @@ func (fs *FileStore) load() error {
 func (fs *FileStore) save() error {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
+	return fs.saveLocked()
+}
 
+// saveLocked writes the current state to disk atomically while fs.mu is held.
+func (fs *FileStore) saveLocked() error {
 	dir := filepath.Dir(fs.filePath)
-	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
+	if err := fileutil.MkdirAll(dir, paths.DirPerm750); err != nil {
 		return errfmt.Newf("failed to create idle store directory").Wrap(err)
 	}
 
@@ -105,6 +109,10 @@ func (fs *FileStore) save() error {
 		_ = fileutil.Remove(tmpFile)
 		return errfmt.Newf("failed to write tmp idle store file").Wrap(err)
 	}
+	if err := fileutil.Chmod(tmpFile, paths.FilePerm600); err != nil {
+		_ = fileutil.Remove(tmpFile)
+		return errfmt.Newf("failed to chmod tmp idle store file").Wrap(err)
+	}
 
 	if err := fileutil.Rename(tmpFile, fs.filePath); err != nil {
 		_ = fileutil.Remove(tmpFile)
@@ -114,15 +122,25 @@ func (fs *FileStore) save() error {
 	return nil
 }
 
-// Accumulate adds idle time to the specified agent/task binding.
+// Accumulate adds idle time to the specified agent/task binding atomically.
+// If persistence fails, the in-memory accumulator is rolled back.
 func (fs *FileStore) Accumulate(agentID, taskID string, duration time.Duration) error {
 	key := fs.getRecordKey(agentID, taskID)
 
 	fs.mu.Lock()
-	fs.records[key] += duration
-	fs.mu.Unlock()
+	defer fs.mu.Unlock()
 
-	return fs.save()
+	prev, existed := fs.records[key]
+	fs.records[key] = prev + duration
+	if err := fs.saveLocked(); err != nil {
+		if existed {
+			fs.records[key] = prev
+		} else {
+			delete(fs.records, key)
+		}
+		return err
+	}
+	return nil
 }
 
 // GetIdleTime retrieves the accumulated idle time for a binding.
