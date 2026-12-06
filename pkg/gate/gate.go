@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"sort"
@@ -27,6 +28,13 @@ func GenerateApprovalID() string {
 func ComputePayloadDigest(payloadBytes []byte) string {
 	sum := sha256.Sum256(payloadBytes)
 	return hex.EncodeToString(sum[:])
+}
+
+func digestsMatch(expected, actual string) bool {
+	if expected == "" || actual == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(actual)) == 1
 }
 
 // StageApproval stages a mutation approval request in the Knowledge Kernel CAS.
@@ -133,7 +141,7 @@ func Approve(
 	if expectedDigest == "" {
 		expectedDigest = appReq.Hash
 	}
-	if currentDigest != expectedDigest {
+	if !digestsMatch(expectedDigest, currentDigest) {
 		return nil, errfmt.Errorf("tamper detected: stored payload digest %s does not match staged digest %s", currentDigest, expectedDigest)
 	}
 
@@ -268,11 +276,11 @@ func VerifyApproval(
 		expectedHash = appReq.Hash
 	}
 	actualHash := ComputePayloadDigest(payloadBytes)
-	if expectedHash != actualHash {
+	if !digestsMatch(expectedHash, actualHash) {
 		return false, errfmt.Errorf("fail-closed gate verification: cryptographic digest mismatch for %s: expected %s, got %s", approvalID, expectedHash, actualHash)
 	}
 
-	if appReq.Payload != "" && appReq.Payload != string(payloadBytes) {
+	if appReq.Payload != "" && subtle.ConstantTimeCompare([]byte(appReq.Payload), payloadBytes) != 1 {
 		return false, errfmt.Errorf("fail-closed gate verification: payload content mismatch for %s", approvalID)
 	}
 
