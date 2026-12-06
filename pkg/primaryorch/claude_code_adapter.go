@@ -101,6 +101,9 @@ func (a ClaudeCodeAdapter) Wake(ctx context.Context, projectRoot string, b Bindi
 }
 
 func (ClaudeCodeAdapter) wakeViaAgentFeed(projectRoot string, b Binding, msg string) (WakeResult, error) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return WakeResult{}, errfmt.Errorf("primaryorch: claude_code agent_feed requires project root")
+	}
 	cfg, err := datacell.ReadAgentChatChannelConfig(projectRoot)
 	if err != nil {
 		return WakeResult{}, errfmt.Newf("primaryorch: claude_code agent_feed config").Wrap(err)
@@ -159,9 +162,15 @@ func newClaudeWakeEventID() string {
 }
 
 func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string, b Binding, msg string) (WakeResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	permMode, tools, err := validateClaudePermissionPosture(b.PermissionMode, b.AllowedTools, true)
 	if err != nil {
 		return WakeResult{}, err
+	}
+	if strings.HasPrefix(permMode, "-") {
+		return WakeResult{}, errfmt.Errorf("primaryorch: claude_code adapter: invalid permission_mode %q (must not start with '-')", permMode)
 	}
 
 	binary := strings.TrimSpace(b.Binary)
@@ -170,6 +179,9 @@ func (a ClaudeCodeAdapter) wakeHeadless(ctx context.Context, projectRoot string,
 	}
 
 	sessionID := strings.TrimSpace(b.SessionID)
+	if strings.HasPrefix(sessionID, "-") {
+		return WakeResult{}, errfmt.Errorf("primaryorch: claude_code adapter: invalid session_id %q (must not start with '-')", sessionID)
+	}
 	var args []string
 	deliveredTo := claudeDeliveredContinueTarget
 	if sessionID != "" {

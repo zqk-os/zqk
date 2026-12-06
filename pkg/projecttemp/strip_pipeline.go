@@ -6,6 +6,7 @@ import (
 
 	"io"
 	"path/filepath"
+	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -27,10 +28,19 @@ func NewIsolatedRootStripPipeline() *pipeline.Pipeline {
 		Build()
 }
 
+func isUnsafeStripRoot(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == emptyValue {
+		return true
+	}
+	clean := filepath.Clean(trimmed)
+	return clean == "." || clean == ".." || clean == string(filepath.Separator) || filepath.Dir(clean) == clean
+}
+
 func stageGuardStripPreconditions() pipeline.StageFunc {
 	return func(pctx *pipeline.Context, payload any) (any, error) {
 		root, _ := payload.(string)
-		if root == emptyValue {
+		if isUnsafeStripRoot(root) {
 			pctx.Outcome[OutcomeStripSkippedEmpty] = true
 			return payload, nil
 		}

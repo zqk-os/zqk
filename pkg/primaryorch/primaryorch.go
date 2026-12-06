@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -255,12 +256,25 @@ func runWithTextFileBusyRetry(ctx context.Context, fn func() error) error {
 }
 
 func (ScriptAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	script := strings.TrimSpace(b.Script)
 	if script == "" {
 		return WakeResult{}, errfmt.Errorf("primaryorch: script adapter requires binding.script")
 	}
 	if !filepath.IsAbs(script) {
-		script = filepath.Join(projectRoot, script)
+		cleanRoot := strings.TrimSpace(projectRoot)
+		if cleanRoot == "" {
+			return WakeResult{}, errfmt.Errorf("primaryorch: script adapter requires project root for relative script %q", script)
+		}
+		cleanRoot = filepath.Clean(cleanRoot)
+		joined := filepath.Join(cleanRoot, script)
+		rel, err := filepath.Rel(cleanRoot, joined)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return WakeResult{}, errfmt.Errorf("primaryorch: script path %q escapes project root", script)
+		}
+		script = joined
 	}
 	err := runWithTextFileBusyRetry(ctx, func() error {
 		cmd := execwrap.CommandContext(ctx, script, req.Message)
@@ -280,11 +294,14 @@ func (AgentChatAdapter) Name() string { return AdapterAgentChat }
 
 func (AgentChatAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
 	_ = ctx
+	if strings.TrimSpace(projectRoot) == "" {
+		return WakeResult{}, errfmt.Errorf("primaryorch: agent_chat adapter requires project root")
+	}
 	if err := datacell.EnsureAgentChatChannelEventsDir(projectRoot); err != nil {
 		return WakeResult{}, errfmt.Newf("primaryorch: agent_chat mkdir").Wrap(err)
 	}
 	eventPath := datacell.AgentChatChannelEventsJSONLPath(projectRoot)
-	f, err := fileutil.OpenFile(eventPath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644)
+	f, err := fileutil.OpenFile(eventPath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
 	if err != nil {
 		return WakeResult{}, errfmt.Newf("primaryorch: agent_chat open").Wrap(err)
 	}
@@ -315,6 +332,9 @@ func (InboxAdapter) Name() string { return AdapterInbox }
 
 func (InboxAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
 	_ = ctx
+	if strings.TrimSpace(projectRoot) == "" {
+		return WakeResult{}, errfmt.Errorf("primaryorch: inbox adapter requires project root")
+	}
 	leaf := strings.TrimSpace(b.InboxSubdir)
 	if leaf == "" {
 		leaf = b.AgentID
@@ -330,7 +350,7 @@ func (InboxAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req
 	}
 	path := filepath.Join(dir, name)
 	body := req.Message + "\n"
-	if err := fileutil.WriteFile(path, []byte(body), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(path, []byte(body), paths.FilePerm600); err != nil {
 		return WakeResult{}, errfmt.Newf("primaryorch: inbox write").Wrap(err)
 	}
 	return WakeResult{AgentID: b.AgentID, Adapter: AdapterInbox, DeliveredTo: "inbox:" + path}, nil
@@ -384,6 +404,9 @@ type AntigravityAdapter struct {
 func (AntigravityAdapter) Name() string { return AdapterAntigravity }
 
 func (a AntigravityAdapter) Wake(ctx context.Context, projectRoot string, b Binding, req WakeRequest) (WakeResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// 1. Resolve connection parameters: LS address, CSRF token, conversation ID, PID.
 	lsAddr := strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_LS_ADDRESS").OrDefault(b.LSAddress))
 	csrf := strings.TrimSpace(zqkenv.Get("ANTIGRAVITY_CSRF_TOKEN").OrDefault(b.CSRFToken))
@@ -414,9 +437,15 @@ func (a AntigravityAdapter) Wake(ctx context.Context, projectRoot string, b Bind
 				pid = seat.PID
 			}
 		}
-		// If still missing, check any seat with non-empty fields
+		// If still missing, check any seat with non-empty fields in deterministic order
 		if convID == "" || pid <= 0 || lsAddr == "" || csrf == "" {
-			for _, seat := range peerSeats {
+			seatKeys := make([]string, 0, len(peerSeats))
+			for k := range peerSeats {
+				seatKeys = append(seatKeys, k)
+			}
+			sort.Strings(seatKeys)
+			for _, k := range seatKeys {
+				seat := peerSeats[k]
 				if convID == "" && strings.TrimSpace(seat.Conversation) != "" {
 					convID = strings.TrimSpace(seat.Conversation)
 				}
