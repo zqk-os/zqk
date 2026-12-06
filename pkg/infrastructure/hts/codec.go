@@ -2,6 +2,7 @@ package hts
 
 import (
 	"context"
+	"maps"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -48,8 +49,12 @@ func (c *Codec) Compress(ctx context.Context, obj map[string]any) (map[string]an
 func (c *Codec) Decompress(ctx context.Context, obj map[string]any) (map[string]any, error) {
 	// In a real implementation, this would look up the object_spec
 	// and fill in missing fields with their default values.
-	if _, ok := obj[objects.FieldKeySchemaVersion]; !ok {
-		obj[objects.FieldKeySchemaVersion] = objects.DefaultSchemaVersion
+	out := maps.Clone(obj)
+	if out == nil {
+		out = make(map[string]any)
 	}
-	return obj, nil
+	if _, ok := out[objects.FieldKeySchemaVersion]; !ok {
+		out[objects.FieldKeySchemaVersion] = objects.DefaultSchemaVersion
+	}
+	return out, nil
 }

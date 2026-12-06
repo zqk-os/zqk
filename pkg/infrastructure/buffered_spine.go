@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -10,15 +11,20 @@ import (
 
 // BufferedSpine wraps a SpinalSpine with an internal ring buffer to prevent blocking.
 type BufferedSpine struct {
-	inner  SpinalSpine
-	queue  chan Event
-	wg     sync.WaitGroup
-	ctx    context.Context
-	cancel context.CancelFunc
+	inner     SpinalSpine
+	queue     chan Event
+	wg        sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewBufferedSpine creates a new BufferedSpine with the specified buffer size.
 func NewBufferedSpine(inner SpinalSpine, bufferSize int) *BufferedSpine {
+	if bufferSize < 0 {
+		bufferSize = 0
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &BufferedSpine{
 		inner:  inner,
@@ -34,28 +40,35 @@ func (s *BufferedSpine) start() {
 	s.wg.Add(1)
 	goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
 		StartSimple(func() {
-			func() {
-				defer s.wg.Done()
-				goroutinelabels.SetGoroutineLabel(ConstStreamInfrastructureSpine, "worker")
-				for {
-					select {
-					case <-s.ctx.Done():
-						return
-					case event, ok := <-s.queue:
-						if !ok {
-							return
-						}
-						// Attempt to publish to the inner spine with a timeout
-						publishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						_ = s.inner.Publish(publishCtx, event)
-						cancel()
+			defer s.wg.Done()
+			goroutinelabels.SetGoroutineLabel(ConstStreamInfrastructureSpine, "worker")
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case event := <-s.queue:
+					if s.inner == nil {
+						continue
 					}
+					// Attempt to publish to the inner spine with a timeout
+					publishCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+					_ = s.inner.Publish(publishCtx, event)
+					cancel()
 				}
-			}()
+			}
 		})
 }
 
 func (s *BufferedSpine) Publish(ctx context.Context, event Event) error {
+	if s == nil {
+		return errors.New("buffered spine is nil")
+	}
+	if s.ctx.Err() != nil {
+		return context.Canceled
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	select {
 	case <-s.ctx.Done():
 		return context.Canceled
@@ -69,18 +82,31 @@ func (s *BufferedSpine) Publish(ctx context.Context, event Event) error {
 }
 
 func (s *BufferedSpine) Subscribe(ctx context.Context, kind string, handler Handler) error {
+	if s == nil || s.inner == nil {
+		return errors.New("inner spine is nil")
+	}
 	return s.inner.Subscribe(ctx, kind, handler)
 }
 
 func (s *BufferedSpine) Replay(ctx context.Context, appliedSeq int64, handler Handler) error {
+	if s == nil || s.inner == nil {
+		return errors.New("inner spine is nil")
+	}
 	return s.inner.Replay(ctx, appliedSeq, handler)
 }
 
 func (s *BufferedSpine) Close() error {
-	s.cancel()
-	close(s.queue)
-	s.wg.Wait()
-	return s.inner.Close()
+	if s == nil {
+		return nil
+	}
+	s.closeOnce.Do(func() {
+		s.cancel()
+		s.wg.Wait()
+		if s.inner != nil {
+			s.closeErr = s.inner.Close()
+		}
+	})
+	return s.closeErr
 }
 
 // Constants for goroutine labels
