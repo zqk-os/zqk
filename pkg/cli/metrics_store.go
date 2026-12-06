@@ -15,6 +15,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -39,6 +40,9 @@ func cloneCommandMetricsMap(src map[string]*CommandMetrics) map[string]*CommandM
 	}
 	out := make(map[string]*CommandMetrics, len(src))
 	for k, v := range src {
+		if v == nil {
+			continue
+		}
 		vCopy := *v
 		out[k] = &vCopy
 	}
@@ -73,6 +77,9 @@ func NewFileMetricsStoreWithConfig(filePath, chunksDir string, retentionDays int
 
 // WindowDate returns the current active window date (YYYY-MM-DD).
 func (s *FileMetricsStore) WindowDate() string {
+	if s == nil {
+		return ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.windowDate
@@ -80,6 +87,9 @@ func (s *FileMetricsStore) WindowDate() string {
 
 // Load loads metrics from file, automatically performing day-rolling if date has changed.
 func (s *FileMetricsStore) Load() error {
+	if s == nil {
+		return errfmt.Errorf("metrics store is nil")
+	}
 	today := time.Now().UTC().Format("2006-01-02")
 
 	var data []byte
@@ -156,6 +166,9 @@ func (s *FileMetricsStore) Load() error {
 
 // Save saves metrics to file
 func (s *FileMetricsStore) Save() error {
+	if s == nil {
+		return errfmt.Errorf("metrics store is nil")
+	}
 	s.mu.Lock()
 	windowDate := s.windowDate
 	metricsCopy := cloneCommandMetricsMap(s.metrics.Load().(map[string]*CommandMetrics))
@@ -199,6 +212,9 @@ func (s *FileMetricsStore) saveMetrics(metrics map[string]*CommandMetrics, windo
 
 // RollDay rolls the current metrics under the given dateStr into chunks and resets for the current day.
 func (s *FileMetricsStore) RollDay(dateStr string) error {
+	if s == nil {
+		return errfmt.Errorf("metrics store is nil")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -235,8 +251,14 @@ func (s *FileMetricsStore) archiveRolledMetrics(metrics map[string]*CommandMetri
 	}
 
 	compactDate := strings.ReplaceAll(dateStr, "-", "")
+	if strings.ContainsAny(compactDate, "/\\\x00") || strings.Contains(compactDate, "..") {
+		return errfmt.Errorf("invalid metrics archive date: %q", dateStr)
+	}
 	chunkFileName := fmt.Sprintf("command_metrics_%s.json", compactDate)
-	chunkFilePath := filepath.Join(s.chunksDir, chunkFileName)
+	chunkFilePath, err := safepath.JoinUnderRoot(s.chunksDir, chunkFileName)
+	if err != nil {
+		return errfmt.Newf("invalid metrics chunk path").Wrap(err)
+	}
 
 	fileData := struct {
 		Metrics    map[string]*CommandMetrics `json:"metrics"`
@@ -274,6 +296,9 @@ func (s *FileMetricsStore) writeTimeseriesPoints(m map[string]*CommandMetrics, d
 
 	var totalInvocations, totalFailures, totalTimeouts int64
 	for cmdName, cmdM := range m {
+		if cmdM == nil {
+			continue
+		}
 		totalInvocations += int64(cmdM.InvocationCount)
 		totalFailures += int64(cmdM.FailureCount)
 		totalTimeouts += int64(cmdM.TimeoutCount)
@@ -307,7 +332,6 @@ func writeTimeSeriesPoint(dir, series string, pTime time.Time, value int64) erro
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 
 	w := bufio.NewWriter(f)
 
@@ -318,6 +342,7 @@ func writeTimeSeriesPoint(dir, series string, pTime time.Time, value int64) erro
 	var buf [binary.MaxVarintLen64]byte
 	n := binary.PutVarint(buf[:], dt)
 	if _, err := w.Write(buf[:n]); err != nil {
+		_ = f.Close()
 		return err
 	}
 
@@ -326,10 +351,15 @@ func writeTimeSeriesPoint(dir, series string, pTime time.Time, value int64) erro
 	ux := (u << 1) ^ (u >> 63)
 	n = binary.PutUvarint(buf[:], ux)
 	if _, err := w.Write(buf[:n]); err != nil {
+		_ = f.Close()
 		return err
 	}
 
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func sanitizeSeriesName(s string) string {
@@ -380,6 +410,9 @@ func (s *FileMetricsStore) pruneChunks() error {
 
 // PruneOldChunks explicitly triggers chunk pruning.
 func (s *FileMetricsStore) PruneOldChunks() error {
+	if s == nil {
+		return errfmt.Errorf("metrics store is nil")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.pruneChunks()
@@ -389,6 +422,9 @@ func (s *FileMetricsStore) PruneOldChunks() error {
 // and persists the updated metrics atomically to disk before returning so short-lived CLI
 // processes never exit mid-write and leak .tmp files.
 func (s *FileMetricsStore) RecordCommandExecution(metric *CommandMetric) error {
+	if s == nil || metric == nil {
+		return errfmt.Errorf("metrics store or metric is nil")
+	}
 	metricsCopy, windowDate := s.recordInMemory(metric)
 
 	s.flusherWg.Add(1)
