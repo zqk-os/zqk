@@ -1,10 +1,17 @@
 package filter
 
 import (
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+)
+
+const (
+	// maxRelativeDateUnits bounds AddDate offsets so absurdly large inputs cannot
+	// overflow year/day arithmetic or wrap timestamps into the future.
+	maxRelativeDateUnits = 10000
 )
 
 var (
@@ -25,6 +32,11 @@ func ResolveTimeTokens(val any) any {
 	case []any:
 		for i, arrVal := range v {
 			v[i] = ResolveTimeTokens(arrVal)
+		}
+		return v
+	case []string:
+		for i, strVal := range v {
+			v[i] = resolveTimeString(strVal)
 		}
 		return v
 	default:
@@ -54,23 +66,41 @@ func resolveTimeString(s string) string {
 	matches := lastNRegex.FindStringSubmatch(lower)
 	if len(matches) == 3 {
 		n, err := strconv.Atoi(matches[1])
-		if err != nil {
+		if err != nil || n < 0 {
 			return s
 		}
 		unit := matches[2]
 
 		switch unit {
 		case "second":
+			if int64(n) > math.MaxInt64/int64(time.Second) {
+				return s
+			}
 			return now.Add(-time.Duration(n) * time.Second).Format(time.RFC3339)
 		case "minute":
+			if int64(n) > math.MaxInt64/int64(time.Minute) {
+				return s
+			}
 			return now.Add(-time.Duration(n) * time.Minute).Format(time.RFC3339)
 		case "hour":
+			if int64(n) > math.MaxInt64/int64(time.Hour) {
+				return s
+			}
 			return now.Add(-time.Duration(n) * time.Hour).Format(time.RFC3339)
 		case "day":
+			if n > maxRelativeDateUnits {
+				return s
+			}
 			return now.AddDate(0, 0, -n).Format(time.RFC3339)
 		case "month":
+			if n > maxRelativeDateUnits {
+				return s
+			}
 			return now.AddDate(0, -n, 0).Format(time.RFC3339)
 		case "year":
+			if n > maxRelativeDateUnits {
+				return s
+			}
 			return now.AddDate(-n, 0, 0).Format(time.RFC3339)
 		}
 	}
