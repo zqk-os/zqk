@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,13 +200,13 @@ func TestDeterministicWaitConditions(t *testing.T) {
 	})
 
 	t.Run("wait with timeout helper", func(t *testing.T) {
-		flag := false
+		var flag atomic.Bool
 		goroutinelabels.NewGoroutine("testing", "delayed flag").StartSimple(func() {
 			time.Sleep(15 * time.Millisecond)
-			flag = true
+			flag.Store(true)
 		})
 		res := WaitForConditionWithTimeout(ctx, func() bool {
-			return flag
+			return flag.Load()
 		}, 500*time.Millisecond, 5*time.Millisecond)
 		assert.True(t, res)
 
