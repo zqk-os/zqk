@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/ambient"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
+	"gopkg.in/yaml.v3"
 )
 
 func TestHolonStatusCommand_HumanOutput(t *testing.T) {
@@ -554,6 +555,70 @@ func TestHolonStatus_OperationalProof_EngineFlag(t *testing.T) {
 	}
 	if report.CircuitBreakerStatus != ambient.CircuitBreakerStatusClosed {
 		t.Fatalf("expected circuit breaker closed, got %s", report.CircuitBreakerStatus)
+	}
+}
+
+func executeHolonStatusStandalone(args ...string) (*bytes.Buffer, error) {
+	cmd := NewHolonStatusCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs(args)
+	return &buf, cmd.Execute()
+}
+
+// TestHolonStatus_YAMLParityAndUnsupportedFormat verifies -f yaml output parity
+// across holon-status, holon status, --engine, nil-safety renderers, and fail-closed
+// rejection of unsupported format values.
+func TestHolonStatus_YAMLParityAndUnsupportedFormat(t *testing.T) {
+	// 1. Standalone holon-status -f yaml
+	bufStatus, err := executeHolonStatusStandalone("-f", "yaml")
+	if err != nil {
+		t.Fatalf("holon-status -f yaml failed: %v", err)
+	}
+	var snap map[string]any
+	if err := yaml.Unmarshal(bufStatus.Bytes(), &snap); err != nil {
+		t.Fatalf("failed to decode YAML from holon-status: %v\noutput:\n%s", err, bufStatus.String())
+	}
+	if _, ok := snap["healthstatus"]; !ok {
+		if _, ok2 := snap["health_status"]; !ok2 {
+			t.Fatalf("expected health status field in YAML output, got keys: %v", snap)
+		}
+	}
+
+	// 2. Engine mode --engine -f yaml via holon status subcommand
+	bufEngine, err := executeHolonStatusSubCmd("--engine", "-f", "yaml")
+	if err != nil {
+		t.Fatalf("holon status --engine -f yaml failed: %v", err)
+	}
+	var report map[string]any
+	if err := yaml.Unmarshal(bufEngine.Bytes(), &report); err != nil {
+		t.Fatalf("failed to decode YAML from engine mode: %v\noutput:\n%s", err, bufEngine.String())
+	}
+	if len(report) == 0 {
+		t.Fatal("expected non-empty YAML engine telemetry report")
+	}
+
+	// 3. Nil-safety and payload dispatcher with yaml format
+	var nilSnapBuf bytes.Buffer
+	if err := RenderHolonTelemetryWithFormat(&nilSnapBuf, nil, holonFormatYAML); err != nil {
+		t.Fatalf("RenderHolonTelemetryWithFormat(nil, yaml) failed: %v", err)
+	}
+	var nilRepBuf bytes.Buffer
+	if err := RenderAmbientTelemetryReportWithFormat(&nilRepBuf, nil, holonFormatYAML); err != nil {
+		t.Fatalf("RenderAmbientTelemetryReportWithFormat(nil, yaml) failed: %v", err)
+	}
+	var genericBuf bytes.Buffer
+	if err := RenderHolonTelemetryPayloadWithFormat(&genericBuf, map[string]string{"status": "ok"}, holonFormatYAML); err != nil {
+		t.Fatalf("RenderHolonTelemetryPayloadWithFormat(generic, yaml) failed: %v", err)
+	}
+	if !strings.Contains(genericBuf.String(), "status: ok") {
+		t.Fatalf("expected YAML generic payload, got: %s", genericBuf.String())
+	}
+
+	// 4. Negative boundary: unsupported format must fail closed
+	if _, err := executeHolonStatusStandalone("-f", "xml"); err == nil || !strings.Contains(err.Error(), "unsupported --format") {
+		t.Fatalf("expected unsupported --format error for -f xml, got: %v", err)
 	}
 }
 
