@@ -23,8 +23,7 @@ mkdir -p "$ARCHIVE_DIR"
 ARCHIVE_TMP="$(mktemp "${ARCHIVE_DIR}/.bootstrap.tar.gz.XXXXXX")"
 MANIFEST_TMP="$(mktemp "${ARCHIVE_DIR}/.manifest.txt.XXXXXX")"
 # Staging: _internal at root, cli_specs under cli_specs/, scripts/scheduler_jobs under scripts/ for extract mapping
-STAGING="${TMPDIR:-/tmp}/zqk-bootstrap-staging.$$"
-mkdir -p "$STAGING"
+STAGING="$(mktemp -d "${TMPDIR:-/tmp}/zqk-bootstrap-staging.XXXXXX")"
 trap 'rm -rf "$STAGING"; rm -f "$ARCHIVE_TMP" "$MANIFEST_TMP"' EXIT
 
 # macOS: avoid copying AppleDouble sidecars; COPYFILE_DISABLE also suppresses creating new ones during cp.

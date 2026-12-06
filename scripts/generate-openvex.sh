@@ -24,19 +24,24 @@ if [[ "${1:-}" == "--verify" ]]; then
     exit 1
   fi
 
-  python3 -c "
+  python3 - "$VEX_FILE" <<'PYEOF'
 import sys, json
 
+vex_file = sys.argv[1]
 try:
-    with open('$VEX_FILE', 'r', encoding='utf-8') as f:
+    with open(vex_file, 'r', encoding='utf-8') as f:
         doc = json.load(f)
 except Exception as e:
     print(f'Error: Failed to parse OpenVEX JSON: {e}', file=sys.stderr)
     sys.exit(1)
 
+if not isinstance(doc, dict):
+    print('Error: OpenVEX document root must be a JSON object', file=sys.stderr)
+    sys.exit(1)
+
 # Check required top-level OpenVEX v0.2.0 fields
 context = doc.get('@context', '')
-if not context.startswith('https://openvex.dev/ns'):
+if not isinstance(context, str) or not (context == 'https://openvex.dev/ns' or context.startswith('https://openvex.dev/ns/')):
     print(f'Error: Invalid @context: {context}', file=sys.stderr)
     sys.exit(1)
 
@@ -57,8 +62,11 @@ if not isinstance(statements, list) or len(statements) == 0:
 
 valid_statuses = {'not_affected', 'affected', 'fixed', 'under_investigation'}
 for idx, stmt in enumerate(statements):
+    if not isinstance(stmt, dict):
+        print(f'Error: Statement {idx} must be a JSON object', file=sys.stderr)
+        sys.exit(1)
     vuln = stmt.get('vulnerability', {})
-    if not vuln or not vuln.get('name'):
+    if not isinstance(vuln, dict) or not vuln.get('name'):
         print(f'Error: Statement {idx} missing vulnerability.name', file=sys.stderr)
         sys.exit(1)
     status = stmt.get('status')
@@ -73,7 +81,7 @@ for idx, stmt in enumerate(statements):
         sys.exit(1)
 
 print('✅ OpenVEX document validation passed: conforms to OpenVEX v0.2.0 specification.')
-"
+PYEOF
   exit 0
 fi
 
@@ -84,7 +92,7 @@ OUTPUT_FILE="${2:-${REPO_ROOT}/dist/openvex.json}"
 mkdir -p "$(dirname "$OUTPUT_FILE")"
 
 if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
-  TIMESTAMP="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  TIMESTAMP="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')"
 else
   TIMESTAMP="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 fi

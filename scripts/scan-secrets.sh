@@ -38,7 +38,7 @@ if [ -d "$TARGET" ]; then
 			':!pkg/osslaunch/launch_prep_test.go' \
 			':!config/gates.yaml' 2>/dev/null || true)
 	else
-		MATCHES=$(grep -r -E -n "$PATTERN" "$TARGET" \
+		MATCHES=$(grep -r -E -n \
 			--exclude-dir=".git" \
 			--exclude-dir=".zqk" \
 			--exclude-dir="bin" \
@@ -55,10 +55,11 @@ if [ -d "$TARGET" ]; then
 			--exclude="release_security.go" \
 			--exclude="release_security_test.go" \
 			--exclude="launch_prep_test.go" \
-			--exclude="gates.yaml" 2>/dev/null || true)
+			--exclude="gates.yaml" \
+			-- "$PATTERN" "$TARGET" 2>/dev/null || true)
 	fi
 else
-	MATCHES=$(grep -E -n "$PATTERN" "$TARGET" 2>/dev/null || true)
+	MATCHES=$(grep -E -n -- "$PATTERN" "$TARGET" 2>/dev/null || true)
 fi
 
 if [ -n "$MATCHES" ]; then
