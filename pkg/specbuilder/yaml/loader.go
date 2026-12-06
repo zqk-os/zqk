@@ -55,6 +55,9 @@ func (sl *YAMLSpecLoader[S]) getSchemaValidator() *SchemaValidator {
 		if sl.baseDir != emptyValue {
 			// Look for .zqk directory starting from baseDir
 			dir := sl.baseDir
+			if abs, err := filepath.Abs(dir); err == nil {
+				dir = abs
+			}
 			for i := 0; i < 10; i++ { // Limit depth
 				testPath := filepath.Join(dir, paths.ProjectDataDir, "cli", "specs", "schemas")
 				if _, err := fileutil.Stat(testPath); err == nil {
