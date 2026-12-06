@@ -6,6 +6,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cli" // ProfileLoader and Profile types
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const profileFileExtYAML = ".yaml"
@@ -49,8 +50,14 @@ func NewProfileLoader(profilesDir string) *ProfileLoader {
 // LoadProfileWithInheritance loads a profile spec and resolves its inheritance chain
 // Results are cached by profile name to avoid reloading the same profile
 func (pl *ProfileLoader) LoadProfileWithInheritance(profileFile string) (*ProfileSpec, error) {
+	if pl == nil || pl.cliLoader == nil {
+		return nil, errfmt.Errorf("profile loader is not initialized")
+	}
+	if err := strutil.ErrorOnBlank(profileFile, "profile file"); err != nil {
+		return nil, err
+	}
 	// Convert file name to profile name (remove .yaml extension, handle hyphens/underscores)
-	profileName := normalizeProfileName(profileFile)
+	profileName := normalizeProfileName(strings.TrimSpace(profileFile))
 
 	// Load using CLI namespace loader
 	cliProfile, err := pl.cliLoader.LoadProfile(profileName)
@@ -90,10 +97,13 @@ func ApplyProfileSpecToContext(ctx *Context, spec *ProfileSpec) {
 // ApplyNamedProfile resolves profile by CLI name (e.g. "ai-agent", "human") and applies it to ctx.
 // ctx.Profile should already be set to the same name by the caller.
 func (pl *ProfileLoader) ApplyNamedProfile(ctx *Context, profile string) error {
-	if pl == nil || ctx == nil {
+	if pl == nil || pl.cliLoader == nil || ctx == nil {
 		return errfmt.Errorf("profile loader or context is nil")
 	}
-	profileFile := strings.ReplaceAll(profile, "-", "_") + profileFileExtYAML
+	if err := strutil.ErrorOnBlank(profile, "profile"); err != nil {
+		return err
+	}
+	profileFile := strings.ReplaceAll(strings.TrimSpace(profile), "-", "_") + profileFileExtYAML
 	spec, err := pl.LoadProfileWithInheritance(profileFile)
 	if err != nil {
 		return err
@@ -107,6 +117,9 @@ func (pl *ProfileLoader) ApplyNamedProfile(ctx *Context, profile string) error {
 
 // convertCLIProfileToSpec converts a CLI Profile to a ProfileSpec
 func convertCLIProfileToSpec(cp *cli.Profile) *ProfileSpec {
+	if cp == nil {
+		return nil
+	}
 	spec := &ProfileSpec{
 		SchemaVersion:    cp.SchemaVersion,
 		Ontology:         cp.Name, // For backward compatibility
@@ -160,6 +173,9 @@ func normalizeProfileName(profileFile string) string {
 
 // ClearCache clears the profile cache, forcing reload of all profiles on next access
 func (pl *ProfileLoader) ClearCache() {
+	if pl == nil || pl.cliLoader == nil {
+		return
+	}
 	pl.cliLoader.ClearCache()
 }
 
