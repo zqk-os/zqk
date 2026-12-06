@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -15,7 +16,48 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-const emptyValue = ""
+const (
+	emptyValue              = ""
+	defaultCommitTimeout    = 30 * time.Second
+	defaultCommitMaxWorkers = 5
+)
+
+// validateGitRefArg rejects empty, flag-like ("-..."), or whitespace/control-containing
+// git revision or range arguments to prevent git CLI flag injection.
+func validateGitRefArg(ref, label string) error {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == emptyValue {
+		return errfmt.Errorf("%s cannot be empty", label)
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return errfmt.Errorf("invalid %s %q: leading dash is not allowed", label, ref)
+	}
+	if trimmed != ref || strings.ContainsAny(ref, " \t\r\n\x00") {
+		return errfmt.Errorf("invalid %s %q: whitespace or control characters are not allowed", label, ref)
+	}
+	return nil
+}
+
+func (ca *CommitAnalyzer) effectiveTimeout() time.Duration {
+	if ca != nil && ca.defaultTimeout > 0 {
+		return ca.defaultTimeout
+	}
+	return defaultCommitTimeout
+}
+
+func (ca *CommitAnalyzer) effectiveMaxWorkers() int {
+	if ca != nil && ca.maxWorkers > 0 {
+		return ca.maxWorkers
+	}
+	return defaultCommitMaxWorkers
+}
+
+func normalizeAnalyzerContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
 
 // Commit represents a Git commit with extracted work item references
 type Commit struct {
@@ -78,28 +120,22 @@ type RetryConfig struct {
 
 // NewCommitAnalyzer creates a new commit analyzer for the given repository path
 func NewCommitAnalyzer(repoPath string) *CommitAnalyzer {
-	return &CommitAnalyzer{
-		repoPath:       repoPath,
-		defaultTimeout: 30 * time.Second,
-		maxWorkers:     5,
-	}
+	return NewCommitAnalyzerWithConfig(repoPath, nil)
 }
 
 // NewCommitAnalyzerWithConfig creates a new commit analyzer with custom configuration
 func NewCommitAnalyzerWithConfig(repoPath string, config *CommitAnalysisConfig) *CommitAnalyzer {
 	analyzer := &CommitAnalyzer{
-		repoPath: repoPath,
+		repoPath:       repoPath,
+		defaultTimeout: defaultCommitTimeout,
+		maxWorkers:     defaultCommitMaxWorkers,
 	}
 	if config != nil {
 		if config.Timeout > 0 {
 			analyzer.defaultTimeout = config.Timeout
-		} else {
-			analyzer.defaultTimeout = 30 * time.Second
 		}
 		if config.MaxWorkers > 0 {
 			analyzer.maxWorkers = config.MaxWorkers
-		} else {
-			analyzer.maxWorkers = 5
 		}
 	}
 	return analyzer
@@ -117,8 +153,15 @@ func DefaultRetryConfig() *RetryConfig {
 
 // AnalyzeCommit analyzes a single commit by hash with timeout and retry support
 func (ca *CommitAnalyzer) AnalyzeCommit(ctx context.Context, hash string) (*Commit, error) {
+	if ca == nil {
+		return nil, errfmt.Errorf("commit analyzer is nil")
+	}
+	if err := validateGitRefArg(hash, "commit hash"); err != nil {
+		return nil, err
+	}
+	ctx = normalizeAnalyzerContext(ctx)
 	// Create context with timeout
-	timeoutCtx, cancel := context.WithTimeout(ctx, ca.defaultTimeout)
+	timeoutCtx, cancel := context.WithTimeout(ctx, ca.effectiveTimeout())
 	defer cancel()
 
 	// Execute with retry if configured
@@ -162,7 +205,7 @@ func (ca *CommitAnalyzer) analyzeCommitWithRetry(ctx context.Context, hash strin
 		// Record retry
 		RecordRetry()
 
-		// Wait before retry
+		// Wait before retry without leaking timer on context cancellation.
 		retryTimer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
@@ -185,6 +228,9 @@ func (ca *CommitAnalyzer) analyzeCommitWithRetry(ctx context.Context, hash strin
 
 // analyzeCommitOnce performs a single commit analysis attempt
 func (ca *CommitAnalyzer) analyzeCommitOnce(ctx context.Context, hash string) (*Commit, error) {
+	if err := validateGitRefArg(hash, "commit hash"); err != nil {
+		return nil, err
+	}
 	startTime := time.Now()
 	defer func() {
 		duration := time.Since(startTime)
@@ -198,7 +244,7 @@ func (ca *CommitAnalyzer) analyzeCommitOnce(ctx context.Context, hash string) (*
 	if err != nil {
 		duration := time.Since(startTime)
 		RecordAnalysis(duration, false)
-		if err == context.DeadlineExceeded || err == context.Canceled {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			RecordTimeout()
 		}
 		return nil, errfmt.Newf("failed to get commit details").Wrap(err)
@@ -253,12 +299,16 @@ func (ca *CommitAnalyzer) analyzeCommitOnce(ctx context.Context, hash string) (*
 
 // AnalyzeCommits analyzes multiple commits concurrently with worker pool
 func (ca *CommitAnalyzer) AnalyzeCommits(ctx context.Context, hashes []string) ([]*Commit, error) {
+	if ca == nil {
+		return nil, errfmt.Errorf("commit analyzer is nil")
+	}
 	if len(hashes) == 0 {
 		return []*Commit{}, nil
 	}
+	ctx = normalizeAnalyzerContext(ctx)
 
 	// Create context with timeout for entire operation
-	timeoutCtx, cancel := context.WithTimeout(ctx, ca.defaultTimeout*time.Duration(len(hashes)))
+	timeoutCtx, cancel := context.WithTimeout(ctx, ca.effectiveTimeout()*time.Duration(len(hashes)))
 	defer cancel()
 
 	// Use worker pool for concurrent analysis
@@ -279,7 +329,8 @@ func (ca *CommitAnalyzer) AnalyzeCommits(ctx context.Context, hashes []string) (
 
 	// Start workers
 	var wg sync.WaitGroup
-	for w := 0; w < ca.maxWorkers && w < len(hashes); w++ {
+	workers := ca.effectiveMaxWorkers()
+	for w := 0; w < workers && w < len(hashes); w++ {
 		goroutinelabels.NewGoroutine(fmt.Sprintf("git_commit_analyzer_%d", w), fmt.Sprintf("analyzing commits (worker %d)", w)).
 			WithWaitGroup(&wg).
 			StartWithContext(timeoutCtx, func(ctx context.Context) error {
@@ -320,6 +371,13 @@ func (ca *CommitAnalyzer) AnalyzeCommits(ctx context.Context, hashes []string) (
 
 // AnalyzeRange analyzes commits in a range (e.g., "HEAD~10..HEAD" or "main..feature")
 func (ca *CommitAnalyzer) AnalyzeRange(ctx context.Context, rangeSpec string) ([]*Commit, error) {
+	if ca == nil {
+		return nil, errfmt.Errorf("commit analyzer is nil")
+	}
+	if err := validateGitRefArg(rangeSpec, "range spec"); err != nil {
+		return nil, err
+	}
+	ctx = normalizeAnalyzerContext(ctx)
 	// Get commit hashes in range
 	cmd := execwrap.CommandContext(ctx, "git", "log", "--format=%H", rangeSpec)
 	cmd.Dir = ca.repoPath
@@ -338,6 +396,12 @@ func (ca *CommitAnalyzer) AnalyzeRange(ctx context.Context, rangeSpec string) ([
 
 // AnalyzeRecent analyzes recent commits (last N commits)
 func (ca *CommitAnalyzer) AnalyzeRecent(ctx context.Context, count int) ([]*Commit, error) {
+	if ca == nil {
+		return nil, errfmt.Errorf("commit analyzer is nil")
+	}
+	if count <= 0 {
+		return nil, errfmt.Errorf("commit count must be positive, got %d", count)
+	}
 	rangeSpec := fmt.Sprintf("HEAD~%d..HEAD", count)
 	return ca.AnalyzeRange(ctx, rangeSpec)
 }
