@@ -85,14 +85,18 @@ func NewMCPExecutorAt(ctx context.Context, mcpPath, workDir string) (*MCPExecuto
 		traceFile = filepath.Join(logsDir, "mcp-trace.log")
 		stderrFile = filepath.Join(logsDir, "mcp-stderr.log")
 	} else {
-		traceFile = filepath.Join(fileutil.TempDir(), "mcp_trace.log")
-		stderrFile = filepath.Join(fileutil.TempDir(), "mcp_stderr.log")
+		tmpLogsDir, mkErr := fileutil.MkdirTemp("", "zqk-mcp-logs-*")
+		if mkErr != nil {
+			tmpLogsDir = fileutil.TempDir()
+		}
+		traceFile = filepath.Join(tmpLogsDir, "mcp_trace.log")
+		stderrFile = filepath.Join(tmpLogsDir, "mcp_stderr.log")
 	}
 
 	cmd.Env = mcpChildEnviron(os.Environ(), workDir)
 	cmd.Env = append(cmd.Env, zqkenv.MCPTrace().Name()+"=true", zqkenv.MCPTraceFile().Name()+"="+traceFile)
 
-	f, _ := fileutil.OpenFile(stderrFile, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, 0666)
+	f, _ := fileutil.OpenFile(stderrFile, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
 	if f != nil {
 		cmd.Stderr = f
 	}

@@ -207,8 +207,10 @@ func ReadUsageRecords(projectRoot string) ([]UsageRecord, error) {
 		return nil, errfmt.Newf("read LLM usage ledger").Wrap(err)
 	}
 
+	const maxUsageLedgerLineBytes = 4 * 1024 * 1024
 	var records []UsageRecord
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 0, 64*1024), maxUsageLedgerLineBytes)
 	for scanner.Scan() {
 		trimmed := strings.TrimSpace(scanner.Text())
 		if trimmed == "" {
