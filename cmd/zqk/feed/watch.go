@@ -83,6 +83,7 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 	_, _ = conn.Write(append(initBytes, '\n'))
 
 	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var resp map[string]any
