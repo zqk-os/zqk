@@ -347,17 +347,17 @@ func TestAuditAndObservers(t *testing.T) {
 	)
 	defer SetCacheLifecycleObservers(nil, nil, nil, nil)
 
-	if onCacheSave != nil {
-		onCacheSave("root", 1, time.Millisecond)
+	if fn := getCacheSaveObserver(); fn != nil {
+		fn("root", 1, time.Millisecond)
 	}
-	if onCacheBuild != nil {
-		onCacheBuild("root", "build", 1, false, time.Millisecond)
+	if fn := getCacheBuildObserver(); fn != nil {
+		fn("root", "build", 1, false, time.Millisecond)
 	}
-	if onCacheHit != nil {
-		onCacheHit("OBJ-1", nil)
+	if fn := getCacheHitObserver(); fn != nil {
+		fn("OBJ-1", nil)
 	}
-	if onCacheMiss != nil {
-		onCacheMiss("OBJ-2", 0, nil)
+	if fn := getCacheMissObserver(); fn != nil {
+		fn("OBJ-2", 0, nil)
 	}
 
 	if !saveFired.Load() || !buildFired.Load() || !hitFired.Load() || !missFired.Load() {
