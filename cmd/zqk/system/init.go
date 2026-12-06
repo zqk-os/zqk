@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -270,8 +271,7 @@ updated_at: %s
 	if hash, err := cas.GetIndex().GetHash(accID); err == nil && hash != "" {
 		credPath := paths.CredentialsPath(projectRoot)
 		if !fileutil.Exists(credPath) {
-			_ = fileutil.EnsureDir(filepath.Dir(credPath))
-			_ = fileutil.WriteSecureFile(credPath, []byte(accID+"\n"))
+			_ = authcred.WriteSignedCredential(credPath, projectRoot, accID, 0)
 		}
 		return nil
 	}
@@ -280,8 +280,7 @@ updated_at: %s
 	}
 	credPath := paths.CredentialsPath(projectRoot)
 	if !fileutil.Exists(credPath) {
-		_ = fileutil.EnsureDir(filepath.Dir(credPath))
-		_ = fileutil.WriteSecureFile(credPath, []byte(accID+"\n"))
+		_ = authcred.WriteSignedCredential(credPath, projectRoot, accID, 0)
 	}
 	return nil
 }
