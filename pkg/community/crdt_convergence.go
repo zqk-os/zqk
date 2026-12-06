@@ -2,6 +2,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -361,7 +362,7 @@ func (d *CRDTDelta) Validate() error {
 	if err := validateElementRecordMap(d.Removed); err != nil {
 		return err
 	}
-	if strutil.IsBlank(d.Digest) || d.Digest != d.ComputeDigest() {
+	if strutil.IsBlank(d.Digest) || subtle.ConstantTimeCompare([]byte(d.Digest), []byte(d.ComputeDigest())) != 1 {
 		return ErrDigestMismatch
 	}
 	return nil
@@ -589,7 +590,7 @@ func (doc *CRDTDocument) ApplyDelta(delta *CRDTDelta) error {
 
 // Merge converges another CRDTDocument state into this document.
 func (doc *CRDTDocument) Merge(other *CRDTDocument) error {
-	if other == nil {
+	if doc == nil || other == nil || doc == other {
 		return nil
 	}
 
