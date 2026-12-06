@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
@@ -27,7 +29,14 @@ func NewZQKRemediationHook(repoRoot string) *ZQKRemediationHook {
 
 // OnPolicyFailure materializes technical_debt and backlog_item into the ZQK kernel.
 func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.FileScorecard, failures []string) (*matrix.RemediationBlock, error) {
-	dimCode := string(sc.Dimension)
+	if sc == nil {
+		return nil, fmt.Errorf("scorecard must not be nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	dimCode := strings.TrimSpace(string(sc.Dimension))
 	if dimCode == "" {
 		dimCode = "HCODE"
 	}
@@ -72,24 +81,24 @@ func (h *ZQKRemediationHook) OnPolicyFailure(ctx context.Context, sc *matrix.Fil
    `+"`"+`%s`+"`"+`
 `, dimCode, sc.FilePath, sc.ContentHash, sc.Evaluator, sc.PolicyID, sc.DiamondLabel, findingsMd.String(), sc.FilePath, paths.CLIInvocation("matrix verify --file "+sc.FilePath))
 
-	targetDate := time.Now().AddDate(0, 0, 14).Format("2006-01-02")
-	tdeYaml := fmt.Sprintf(`kind: technical_debt
-title: %q
-description: %q
-debt_type: maintainability
-impact_assessment: critical
-target_resolution_date: %q
-file_path: %q
-goal_refs:
-  - GOAL-LAUNCH-SURFACE-COMPLETENESS
-tags:
-  - matrix-failure
-  - %s
-  - auto-minted-remediation
-`, tdeTitle, tdeDesc, targetDate, sc.FilePath, dimCode)
+	targetDate := time.Now().UTC().AddDate(0, 0, 14).Format("2006-01-02")
+	tdeYamlBytes, err := marshalRemediationTDE(tdeTitle, tdeDesc, targetDate, sc.FilePath, dimCode)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal technical_debt yaml: %w", err)
+	}
 
-	tmpTdePath := filepath.Join(h.repoRoot, paths.ProjectDataDir, fmt.Sprintf("tmp-tde-%d.yaml", time.Now().UnixNano()))
-	if err := fileutil.WriteSecureFile(tmpTdePath, []byte(tdeYaml)); err != nil {
+	tmpDir := filepath.Join(h.repoRoot, paths.ProjectDataDir)
+	if err := fileutil.MkdirAll(tmpDir, paths.DirPerm755); err != nil {
+		return nil, fmt.Errorf("failed to ensure temp yaml directory: %w", err)
+	}
+	tmpTdeFile, err := fileutil.CreateTemp(tmpDir, "tmp-tde-*.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create temp tde yaml: %w", err)
+	}
+	tmpTdePath := tmpTdeFile.Name()
+	_ = tmpTdeFile.Close()
+	if err := fileutil.WriteSecureFile(tmpTdePath, tdeYamlBytes); err != nil {
+		_ = fileutil.Remove(tmpTdePath)
 		return nil, fmt.Errorf("failed to write temp tde yaml: %w", err)
 	}
 	defer func() { _ = fileutil.Remove(tmpTdePath) }()
@@ -109,17 +118,19 @@ tags:
 	bliTitle := fmt.Sprintf("[Fixer] Remediate %s violations in %s", dimCode, sc.FilePath)
 	bliDesc := fmt.Sprintf("Remediate hardcoded literals and policy violations in %s as specced in %s.", sc.FilePath, tdeID)
 
-	bliYaml := fmt.Sprintf(`kind: backlog_item
-title: %q
-description: %q
-goal_refs:
-  - GOAL-LAUNCH-SURFACE-COMPLETENESS
-persona_refs:
-  - PER-COMMUNITY-SOFTWARE-ENGINEER
-`, bliTitle, bliDesc)
+	bliYamlBytes, err := marshalRemediationBLI(bliTitle, bliDesc)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal backlog_item yaml: %w", err)
+	}
 
-	tmpBliPath := filepath.Join(h.repoRoot, paths.ProjectDataDir, fmt.Sprintf("tmp-bli-%d.yaml", time.Now().UnixNano()))
-	if err := fileutil.WriteSecureFile(tmpBliPath, []byte(bliYaml)); err != nil {
+	tmpBliFile, err := fileutil.CreateTemp(tmpDir, "tmp-bli-*.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create temp bli yaml: %w", err)
+	}
+	tmpBliPath := tmpBliFile.Name()
+	_ = tmpBliFile.Close()
+	if err := fileutil.WriteSecureFile(tmpBliPath, bliYamlBytes); err != nil {
+		_ = fileutil.Remove(tmpBliPath)
 		return nil, fmt.Errorf("failed to write temp bli yaml: %w", err)
 	}
 	defer func() { _ = fileutil.Remove(tmpBliPath) }()
@@ -142,6 +153,32 @@ persona_refs:
 		MintedAt:        time.Now().UTC(),
 		Status:          "pending",
 	}, nil
+}
+
+func marshalRemediationTDE(title, desc, targetDate, filePath, dimCode string) ([]byte, error) {
+	payload := map[string]any{
+		"kind":                   "technical_debt",
+		"title":                  title,
+		"description":            desc,
+		"debt_type":              "maintainability",
+		"impact_assessment":      "critical",
+		"target_resolution_date": targetDate,
+		"file_path":              filePath,
+		"goal_refs":              []string{"GOAL-LAUNCH-SURFACE-COMPLETENESS"},
+		"tags":                   []string{"matrix-failure", dimCode, "auto-minted-remediation"},
+	}
+	return yaml.Marshal(payload)
+}
+
+func marshalRemediationBLI(title, desc string) ([]byte, error) {
+	payload := map[string]any{
+		"kind":         "backlog_item",
+		"title":        title,
+		"description":  desc,
+		"goal_refs":    []string{"GOAL-LAUNCH-SURFACE-COMPLETENESS"},
+		"persona_refs": []string{"PER-COMMUNITY-SOFTWARE-ENGINEER"},
+	}
+	return yaml.Marshal(payload)
 }
 
 func extractObjectIDFromOutput(out string) string {

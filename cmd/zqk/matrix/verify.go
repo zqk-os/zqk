@@ -1,6 +1,8 @@
 package matrix
 
 import (
+	"slices"
+
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -54,7 +56,13 @@ func runMatrixVerify(cmd *cobra.Command, _ []string) error {
 			}
 		}
 		cmd.Printf("File: %s [%s] (%s, %s)\n", entry.Path, entry.Class, statusStr, hitStr)
-		for id, chk := range entry.Checks {
+		checkIDs := make([]string, 0, len(entry.Checks))
+		for id := range entry.Checks {
+			checkIDs = append(checkIDs, id)
+		}
+		slices.Sort(checkIDs)
+		for _, id := range checkIDs {
+			chk := entry.Checks[id]
 			cmd.Printf("  - Check %s: %s (%s)\n", id, chk.Status, chk.Evaluator)
 			for _, f := range chk.Findings {
 				cmd.Printf("    [%s] line %d: %s (%s)\n", f.Severity, f.Line, f.Message, f.RuleID)
@@ -84,7 +92,14 @@ func runMatrixVerify(cmd *cobra.Command, _ []string) error {
 	cmd.Printf("Evaluated In Flight : %d\n", summary.Evaluated)
 	cmd.Println("--------------------------------------------------")
 	cmd.Println("Breakdown by Class:")
-	for class, stats := range summary.ByClass {
+	classes := make([]string, 0, len(summary.ByClass))
+	for class := range summary.ByClass {
+		classes = append(classes, string(class))
+	}
+	slices.Sort(classes)
+	for _, className := range classes {
+		class := matrix.FileClass(className)
+		stats := summary.ByClass[class]
 		cmd.Printf("  [%-14s] total=%-4d clean=%-4d violating=%-4d pending=%-4d\n",
 			class, stats.Total, stats.Clean, stats.Violating, stats.Pending)
 	}

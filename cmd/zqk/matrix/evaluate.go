@@ -47,6 +47,10 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 
 	flags := cmd.Flags()
 	targetFile, _ := flags.GetString("file")
+	targetFile = strings.TrimSpace(targetFile)
+	if targetFile == "" {
+		return errfmt.Errorf("--file must not be empty")
+	}
 	dimStr, _ := flags.GetString("dimension")
 	autoMint, _ := flags.GetBool("auto-mint")
 	evaluator, _ := flags.GetString("evaluator")
@@ -98,7 +102,7 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 			return errfmt.Errorf("scorecard failed policy check for %s", targetFile)
 		}
 		return nil
-	case "yaml":
+	case "yaml", "yml":
 		data, err := yaml.Marshal(sc)
 		if err != nil {
 			return errfmt.Errorf("failed to format yaml: %w", err)
