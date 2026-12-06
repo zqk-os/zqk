@@ -2,7 +2,7 @@
 
 ## 1. Overview and Problem Statement
 
-In distributed multi-agent systems and developer IDE integrations, agent harnesses and client orchestrators execute background tasks, async scheduler jobs, and criteria verification workflows. Historically, client harnesses relied on polling loops (`zqk status`, `sleep`, or recurring tool calls) to detect when background tasks concluded.
+In distributed multi-agent systems and developer IDE integrations, agent harnesses and client orchestrators execute background tasks, async scheduler jobs, and criteria verification workflows. Historically, client harnesses relied on polling loops (`zqk system status`, `sleep`, or recurring tool calls) to detect when background tasks concluded.
 
 This polling pattern introduced two major architectural failure modes:
 1. **Prolonged Latency & CPU Overhead**: Polling intervals created artificial delays (often seconds) between job completion and agent wake-up.
