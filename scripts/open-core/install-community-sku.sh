@@ -10,6 +10,10 @@ if [ -z "$DEST" ] || [ ! -d "$DEST" ]; then
   exit 2
 fi
 DEST=$(CDPATH= cd -- "$DEST" && pwd)
+if [ "$DEST" = "/" ] || [ "$DEST" = "${HOME:-}" ]; then
+  echo "error: refusing to install community SKU overlay into unsafe destination: $DEST" >&2
+  exit 2
+fi
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 SOURCE_ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 
@@ -37,7 +41,9 @@ install_apache_license() {
   src=$1
   dst=$2
   if [ -f "$src" ]; then
-    awk '
+    mkdir -p "$(dirname "$dst")"
+    tmp=$(mktemp "$(dirname "$dst")/.LICENSE.XXXXXX")
+    if awk '
       /^--------------------------------------------------------------------------------$/ { found_separator=1; exit }
       { lines[NR]=$0 }
       END {
@@ -45,8 +51,14 @@ install_apache_license() {
         while (last > 0 && lines[last] == "") last--
         for (i=1; i<=last; i++) print lines[i]
       }
-    ' "$src" >"$dst"
-    echo "sku-overlay: $(basename "$dst")"
+    ' "$src" >"$tmp"; then
+      chmod 0644 "$tmp"
+      mv -f "$tmp" "$dst"
+      echo "sku-overlay: $(basename "$dst")"
+    else
+      rm -f "$tmp"
+      return 1
+    fi
   fi
 }
 
