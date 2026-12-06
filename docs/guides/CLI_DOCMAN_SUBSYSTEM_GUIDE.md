@@ -20,14 +20,15 @@ The `zqk docman` command group provides an integrated suite of documentation ope
 
 | Command | Category | Purpose | Primary Flags & Options | Example |
 |---|---|---|---|---|
-| `zqk docman register` | Registration Pipeline | Discovers markdown documents and registers them as `doc_entry` graph objects | `--subtrees`, `--shipped-only`, `--dry-run`, `--update-existing`, `--format`, `--context` | `zqk docman register --shipped-only` |
-| `zqk docman verify` | Integrity & Drift | Cryptographically verifies `doc_entry` objects against disk and detects drift | `--ids`, `--subtrees`, `--shipped-only`, `--auto-seal`, `--strict`, `--include-archived`, `--archive-missing`, `--dry-run`, `--format`, `--context` | `zqk docman verify --strict` |
+| `zqk docman register` | Registration Pipeline | Discovers markdown documents and registers them as `doc_entry` graph objects | `--path`, `--subtrees`, `--shipped-only`, `--dry-run`, `--update-existing`, `--format`, `--context` | `zqk docman register --path docs/releases/v0.11.10.md` |
+| `zqk docman verify` | Integrity & Drift | Cryptographically verifies `doc_entry` objects against disk and detects drift | `--path`, `--ids`, `--subtrees`, `--shipped-only`, `--auto-seal`, `--strict`, `--include-archived`, `--archive-missing`, `--dry-run`, `--format`, `--context` | `zqk docman verify --path docs/guides/ -f json` |
 
 ### 1. `zqk docman register` Flags & Options
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
 | `--dry-run` | - | `bool` | `false` | Inspect candidate files and show what would be registered without creating graph objects |
+| `--path` | - | `[]string` | all | Specific file path(s) or directory prefix(es) to register (repeatable) |
 | `--shipped-only` | - | `bool` | `false` | Only scan and register core shipped documentation subtrees (`docs/architecture`, `docs/best-practices`, `docs/onboarding`) |
 | `--subtrees` | - | `[]string` | `docs/` | Specific relative subtree directories to scan (comma-separated or repeated) |
 | `--update-existing` | - | `bool` | `false` | Backfill missing reference fields on existing `doc_entry` objects to comply with schema contracts |
@@ -41,6 +42,7 @@ The `zqk docman` command group provides an integrated suite of documentation ope
 
 | Flag | Short | Type | Default | Description |
 |---|---|---|---|---|
+| `--path` | - | `[]string` | all | Specific file path(s) or directory prefix(es) to verify (repeatable) |
 | `--ids` | - | `[]string` | all | Specific `doc_entry` IDs to verify (e.g. `DOC-001,DOC-002`) |
 | `--subtrees` | - | `[]string` | all | Restrict verification to documents under specified relative subtrees |
 | `--shipped-only` | - | `bool` | `false` | Only verify shipped documentation subtrees |
