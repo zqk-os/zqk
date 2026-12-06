@@ -10,7 +10,8 @@ The Mesh Subsystem enables sovereign autonomous kernels to:
 1. **Discover & Inspect Peer Capabilities**: Query the sovereign marketplace via `zqk mesh market` with optional capability filtering.
 2. **Broadcast Local Capacity**: Announce available compute, agent seats, storage, or specialized agent skills via `zqk mesh advertise`.
 3. **Establish Cryptographically Authorized Leases**: Secure time-bounded leases and generate authorization tokens via `zqk mesh lease`.
-4. **Coordinate Across Transports**: Seamlessly bridge peer kernels using local CLI execution harnesses and Model Context Protocol (MCP) transports.
+4. **Synchronize External Trackers**: Synchronize Knowledge Kernel backlog items with external issue trackers via `zqk mesh sync`.
+5. **Coordinate Across Transports**: Seamlessly bridge peer kernels using local CLI execution harnesses and Model Context Protocol (MCP) transports.
 
 ---
 
