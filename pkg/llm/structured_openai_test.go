@@ -391,3 +391,33 @@ func TestOpenAIClient_GenerateStructuredCompletion_DecodesUsage(t *testing.T) {
 		t.Fatalf("unexpected usage: %+v", resp.Usage)
 	}
 }
+
+func TestOpenAIClient_BoundsOversizedErrorResponse(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		// Stream 2 MiB of error text; client must cap at 1 MiB.
+		chunk := make([]byte, 64*1024)
+		for i := range chunk {
+			chunk[i] = 'E'
+		}
+		for i := 0; i < 32; i++ {
+			_, _ = w.Write(chunk)
+		}
+	}))
+	defer ts.Close()
+
+	client := NewOpenAIClient(context.Background(), &Config{
+		Provider:  "openai",
+		BaseURL:   ts.URL,
+		APIKey:    "dummy",
+		ChatModel: "test-model",
+	})
+	_, err := client.GenerateStructuredCompletion(context.Background(), []Message{{Role: "user", Content: "ping"}}, nil)
+	if err == nil {
+		t.Fatal("expected error for 500 response")
+	}
+	const maxAllowed = (1 << 20) + 1024 // 1 MiB body cap + error prefix
+	if len(err.Error()) > maxAllowed {
+		t.Fatalf("error body was not bounded: got %d bytes, max %d", len(err.Error()), maxAllowed)
+	}
+}
