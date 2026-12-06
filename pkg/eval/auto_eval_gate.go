@@ -44,11 +44,14 @@ type AutoEvalGate struct {
 
 // Validate checks static invariants on GateConfig.
 func (c *GateConfig) Validate() error {
-	if c.MinPassRate < 0.0 || c.MinPassRate > 1.0 {
-		return errfmt.Errorf("min_pass_rate must be between 0.0 and 1.0 (got %f)", c.MinPassRate)
+	if c == nil {
+		return errfmt.Errorf("gate config cannot be nil")
 	}
-	if c.MaxVariance < 0.0 {
-		return errfmt.Errorf("max_variance must be non-negative (got %f)", c.MaxVariance)
+	if math.IsNaN(c.MinPassRate) || math.IsInf(c.MinPassRate, 0) || c.MinPassRate < 0.0 || c.MinPassRate > 1.0 {
+		return errfmt.Errorf("min_pass_rate must be finite and between 0.0 and 1.0 (got %f)", c.MinPassRate)
+	}
+	if math.IsNaN(c.MaxVariance) || math.IsInf(c.MaxVariance, 0) || c.MaxVariance < 0.0 {
+		return errfmt.Errorf("max_variance must be finite and non-negative (got %f)", c.MaxVariance)
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -31,10 +32,13 @@ func resolveEvalNow(customNow ...time.Time) time.Time {
 
 // RecordEvaluation evaluates a candidate scorecard against baseline and updates the circuit breaker state.
 func (cb *QualityCircuitBreaker) RecordEvaluation(current *RegressionScorecard, customNow ...time.Time) (*RegressionEvaluationResult, error) {
+	if cb == nil {
+		return nil, errfmt.Errorf("quality circuit breaker cannot be nil")
+	}
 	if current == nil {
 		return nil, errfmt.Errorf("candidate benchmark scorecard cannot be nil")
 	}
-	if current.CompositeScore < 0 {
+	if math.IsNaN(current.CompositeScore) || math.IsInf(current.CompositeScore, 0) || current.CompositeScore < 0 {
 		return nil, ErrInvalidRegressionScore
 	}
 
@@ -193,8 +197,13 @@ func (g *BenchmarkRegressionGate) Breaker() *QualityCircuitBreaker {
 
 // Evaluate performs regression checking for a given benchmark scorecard under context deadline.
 func (g *BenchmarkRegressionGate) Evaluate(ctx context.Context, current *RegressionScorecard) (*RegressionEvaluationResult, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if g == nil || g.breaker == nil {
+		return nil, errfmt.Errorf("benchmark regression gate is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	return g.breaker.RecordEvaluation(current)
 }

@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"math"
 	"sync"
 	"time"
 
@@ -55,8 +56,11 @@ func DefaultQualityCircuitBreakerConfig() QualityCircuitBreakerConfig {
 
 // Validate verifies static invariants on the circuit breaker configuration.
 func (c *QualityCircuitBreakerConfig) Validate() error {
-	if c.MaxAllowedRegressionDelta < 0.0 || c.MaxAllowedRegressionDelta > 1.0 {
-		return errfmt.Errorf("max_allowed_regression_delta must be between 0.0 and 1.0 (got %f)", c.MaxAllowedRegressionDelta)
+	if c == nil {
+		return errfmt.Errorf("circuit breaker config cannot be nil")
+	}
+	if math.IsNaN(c.MaxAllowedRegressionDelta) || math.IsInf(c.MaxAllowedRegressionDelta, 0) || c.MaxAllowedRegressionDelta < 0.0 || c.MaxAllowedRegressionDelta > 1.0 {
+		return errfmt.Errorf("max_allowed_regression_delta must be finite and between 0.0 and 1.0 (got %f)", c.MaxAllowedRegressionDelta)
 	}
 	if c.CooldownDuration <= 0 {
 		return errfmt.Errorf("cooldown_duration must be positive (got %v)", c.CooldownDuration)
@@ -175,10 +179,13 @@ func (cb *QualityCircuitBreaker) Baseline() *RegressionScorecard {
 
 // SetBaseline explicitly updates the benchmark baseline scorecard.
 func (cb *QualityCircuitBreaker) SetBaseline(b *RegressionScorecard) error {
+	if cb == nil {
+		return errfmt.Errorf("quality circuit breaker cannot be nil")
+	}
 	if b == nil {
 		return errfmt.Errorf("baseline scorecard cannot be nil")
 	}
-	if b.CompositeScore < 0 {
+	if math.IsNaN(b.CompositeScore) || math.IsInf(b.CompositeScore, 0) || b.CompositeScore < 0 {
 		return ErrInvalidRegressionScore
 	}
 	cb.mu.Lock()
