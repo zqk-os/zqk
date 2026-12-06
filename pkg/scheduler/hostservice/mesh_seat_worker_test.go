@@ -1,6 +1,8 @@
 package hostservice_test
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -59,7 +61,7 @@ func TestRefuseMeshSeatWorkerRoot_TempDir(t *testing.T) {
 }
 
 func TestRefuseMeshSeatWorkerRoot_stableUnderLaunchAgentsOverride(t *testing.T) {
-	home := filepath.Join(fileutil.TempDir(), "zqk-hs-mesh-home-"+t.Name())
+	home := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-hs-mesh-home-%s-%d", t.Name(), os.Getpid()))
 	_ = fileutil.RemoveAll(home)
 	if err := fileutil.MkdirAll(home, paths.DirPerm755); err != nil {
 		t.Fatal(err)
@@ -95,7 +97,7 @@ func TestGCMeshSeatWorkerZombies_legacyAndTestRoot(t *testing.T) {
 	if err := fileutil.WriteFile(legacyPlist, []byte(body), paths.FilePerm644); err != nil {
 		t.Fatal(err)
 	}
-	liveHome := filepath.Join(fileutil.TempDir(), "zqk-hs-live-"+strings.ReplaceAll(t.Name(), "/", "_"))
+	liveHome := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-hs-live-%s-%d", strings.ReplaceAll(t.Name(), "/", "_"), os.Getpid()))
 	_ = fileutil.RemoveAll(liveHome)
 	liveRoot := filepath.Join(liveHome, "proj")
 	if err := fileutil.MkdirAll(liveRoot, paths.DirPerm755); err != nil {
@@ -146,7 +148,7 @@ func TestGC_alsoRemovesLegacyMeshSeatWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	liveHome := filepath.Join(fileutil.TempDir(), "zqk-hs-gc-live-"+strings.ReplaceAll(t.Name(), "/", "_"))
+	liveHome := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-hs-gc-live-%s-%d", strings.ReplaceAll(t.Name(), "/", "_"), os.Getpid()))
 	_ = fileutil.RemoveAll(liveHome)
 	liveRoot := filepath.Join(liveHome, "proj")
 	if err := fileutil.MkdirAll(liveRoot, paths.DirPerm755); err != nil {
@@ -179,7 +181,7 @@ func TestShouldCleanupLegacyMeshLabel(t *testing.T) {
 	if !hostservice.ShouldCleanupLegacyMeshLabel(legacy, "") {
 		t.Fatal("legacy must clean")
 	}
-	home := filepath.Join(fileutil.TempDir(), "zqk-hs-keep-"+t.Name())
+	home := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-hs-keep-%s-%d", t.Name(), os.Getpid()))
 	_ = fileutil.RemoveAll(home)
 	root := filepath.Join(home, "k")
 	if err := fileutil.MkdirAll(root, paths.DirPerm755); err != nil {
