@@ -280,19 +280,23 @@ func (av *AsyncValidator) worker(id int) {
 
 				// Wait a bit before checking again
 				av.workerStates.Store(id, "waiting")
+				checkTimer := time.NewTimer(asyncValidatorCheckInterval)
 				select {
 				case <-av.ctx.Done():
+					checkTimer.Stop()
 					return
 				case <-av.shutdown:
+					checkTimer.Stop()
 					return
 				case <-av.taskAvailable:
+					checkTimer.Stop()
 					// Task available - try to dequeue again
 					task = av.priorityQueue.Dequeue()
 					if task == nil {
 						// Spurious wake-up or task already taken - continue loop
 						continue
 					}
-				case <-time.After(asyncValidatorCheckInterval):
+				case <-checkTimer.C:
 					// Periodic check - continue loop to check idle timeout
 					continue
 				}
