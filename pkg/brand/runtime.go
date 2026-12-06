@@ -1,6 +1,7 @@
 package brand
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,6 +233,9 @@ func RoleDifferentiatorNames(role string) []string {
 
 // IsProductExecutable returns true if base matches any executable name belonging to the branded ecosystem.
 func IsProductExecutable(name string) bool {
+	if strings.TrimSpace(name) == emptyBrandValue {
+		return false
+	}
 	base := filepath.Base(name)
 	if len(base) > 4 && strings.EqualFold(base[len(base)-4:], ".exe") {
 		base = base[:len(base)-4]
@@ -268,6 +272,7 @@ func IsProductExecutable(name string) bool {
 }
 
 func SetExecutableName(name string) {
+	name = strings.TrimSpace(name)
 	if name == emptyBrandValue {
 		return
 	}
@@ -292,6 +297,7 @@ func ProductName() string {
 
 // SetProductName sets the product name for branding.
 func SetProductName(name string) {
+	name = strings.TrimSpace(name)
 	if name == emptyBrandValue {
 		return
 	}
@@ -313,6 +319,7 @@ func NamespacePrefix() string {
 // stay zqk_* — not zqk-stable_*. Seat-workers that exec as zqk-stable would
 // otherwise require mutation evidence the MCP child never advertises.
 func SetNamespacePrefix(prefix string) {
+	prefix = strings.TrimSpace(prefix)
 	if prefix == emptyBrandValue {
 		return
 	}
@@ -353,9 +360,13 @@ func LoadFromProject(root string) ProjectBrandConfig {
 		ProductName:     defaultProductNameValue,
 		NamespacePrefix: defaultNamespacePrefixValue,
 	}
+	if strings.TrimSpace(root) == emptyBrandValue {
+		return cfg
+	}
 
-	loadConfigFile := func(p string) {
-		data, err := os.ReadFile(p)
+	rootFS := os.DirFS(root)
+	loadConfigFile := func(relPath string) {
+		data, err := fs.ReadFile(rootFS, relPath)
 		if err != nil {
 			return
 		}
@@ -367,26 +378,27 @@ func LoadFromProject(root string) ProjectBrandConfig {
 			} `yaml:"brand"`
 		}
 		if err := yaml.Unmarshal(data, &parsed); err == nil {
-			if parsed.Brand.ExecutableName != "" {
-				cfg.ExecutableName = parsed.Brand.ExecutableName
+			if exe := strings.TrimSpace(parsed.Brand.ExecutableName); exe != emptyBrandValue {
+				cfg.ExecutableName = exe
 			}
-			if parsed.Brand.ProductName != "" {
-				cfg.ProductName = parsed.Brand.ProductName
+			if prod := strings.TrimSpace(parsed.Brand.ProductName); prod != emptyBrandValue {
+				cfg.ProductName = prod
 			}
-			if parsed.Brand.NamespacePrefix != "" {
-				cfg.NamespacePrefix = parsed.Brand.NamespacePrefix
+			if ns := strings.TrimSpace(parsed.Brand.NamespacePrefix); ns != emptyBrandValue {
+				cfg.NamespacePrefix = ns
 			}
 		}
 	}
 
-	loadConfigFile(filepath.Join(root, "config", "zqk.yaml"))
-	loadConfigFile(filepath.Join(root, "config", "zqk-local.yaml"))
+	loadConfigFile("config/zqk.yaml")
+	loadConfigFile("config/zqk-local.yaml")
 	return cfg
 }
 
 // ApplyCanonicalExecutable substitutes the canonical executable token with the custom name.
 func ApplyCanonicalExecutable(content, exe string) string {
-	if exe == "" || exe == CanonicalExecutableToken {
+	exe = strings.TrimSpace(exe)
+	if exe == emptyBrandValue || exe == CanonicalExecutableToken {
 		return content
 	}
 	return strings.ReplaceAll(content, CanonicalExecutableToken, exe)
