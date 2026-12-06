@@ -4,10 +4,20 @@
 package lifecycle
 
 import (
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
+
+func canonicalLifecycleRootKey(projectRoot string) string {
+	trimmed := strings.TrimSpace(projectRoot)
+	if trimmed == emptyValue {
+		return emptyValue
+	}
+	return filepath.Clean(trimmed)
+}
 
 var (
 	walCache   = make(map[string]*LifecycleEventWAL)
@@ -18,36 +28,38 @@ var (
 // Caller must not hold locks that could block WAL append. Close is not required for process lifetime;
 // the process typically exits after CLI/scheduler run.
 func GetOrCreateLifecycleWAL(projectRoot string) (*LifecycleEventWAL, error) {
-	if projectRoot == emptyValue {
+	key := canonicalLifecycleRootKey(projectRoot)
+	if key == emptyValue {
 		return nil, errfmt.Errorf("lifecycle WAL requires non-empty project root")
 	}
 	walCacheMu.RLock()
-	w := walCache[projectRoot]
+	w := walCache[key]
 	walCacheMu.RUnlock()
 	if w != nil {
 		return w, nil
 	}
 	walCacheMu.Lock()
 	defer walCacheMu.Unlock()
-	if w := walCache[projectRoot]; w != nil {
+	if w := walCache[key]; w != nil {
 		return w, nil
 	}
-	w, err := NewLifecycleEventWAL(projectRoot)
+	w, err := NewLifecycleEventWAL(key)
 	if err != nil {
 		return nil, err
 	}
-	walCache[projectRoot] = w
+	walCache[key] = w
 	return w, nil
 }
 
 // CloseLifecycleWAL closes and removes the cached lifecycle event WAL for projectRoot.
 func CloseLifecycleWAL(projectRoot string) error {
-	if projectRoot == emptyValue {
+	key := canonicalLifecycleRootKey(projectRoot)
+	if key == emptyValue {
 		return nil
 	}
 	walCacheMu.Lock()
-	w := walCache[projectRoot]
-	delete(walCache, projectRoot)
+	w := walCache[key]
+	delete(walCache, key)
 	walCacheMu.Unlock()
 	if w != nil {
 		return w.Close()
