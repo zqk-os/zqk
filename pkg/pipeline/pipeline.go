@@ -208,10 +208,12 @@ func (b *Builder) AddRetryStage(name string, maxRetries int, backoff time.Durati
 						WithError(lastErr).
 						Log()
 				}
+				retryTimer := time.NewTimer(backoff)
 				select {
 				case <-ctx.Ctx.Done():
+					retryTimer.Stop()
 					return nil, ctx.Ctx.Err()
-				case <-time.After(backoff):
+				case <-retryTimer.C:
 				}
 			}
 		}
