@@ -164,10 +164,12 @@ func RecycleProjectDaemons(ctx context.Context, opts RecycleOptions) (*RecycleRe
 				}
 				break
 			}
+			pollTimer := time.NewTimer(recyclePollInterval)
 			select {
 			case <-ctx.Done():
+				pollTimer.Stop()
 				return result, nil
-			case <-time.After(recyclePollInterval):
+			case <-pollTimer.C:
 			}
 		}
 	}
@@ -185,10 +187,12 @@ func waitForDaemonLockRelease(ctx context.Context, projectRoot, daemonName strin
 		if time.Now().After(deadline) {
 			return false
 		}
+		pollTimer := time.NewTimer(recyclePollInterval)
 		select {
 		case <-ctx.Done():
+			pollTimer.Stop()
 			return false
-		case <-time.After(recyclePollInterval):
+		case <-pollTimer.C:
 		}
 	}
 }
