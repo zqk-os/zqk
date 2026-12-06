@@ -3,6 +3,8 @@ package tde
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -10,6 +12,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+const defaultDaemonInterval = time.Second
 
 // Mutator is the interface for applying high-risk mutations.
 type Mutator interface {
@@ -22,22 +26,50 @@ type Daemon struct {
 	wal         *StagingWAL
 	mutator     Mutator
 	interval    time.Duration
+	mu          sync.Mutex
+	started     bool
+	stopped     bool
 	stopCh      chan struct{}
+	doneCh      chan struct{}
 }
 
 // NewDaemon creates a new TDE daemon.
 func NewDaemon(projectRoot string, wal *StagingWAL, mutator Mutator, interval time.Duration) *Daemon {
+	if interval <= 0 {
+		interval = defaultDaemonInterval
+	}
 	return &Daemon{
 		projectRoot: projectRoot,
 		wal:         wal,
 		mutator:     mutator,
 		interval:    interval,
 		stopCh:      make(chan struct{}),
+		doneCh:      make(chan struct{}),
 	}
 }
 
 // Start begins the background loop.
 func (d *Daemon) Start() {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.started || d.stopped {
+		d.mu.Unlock()
+		return
+	}
+	if d.interval <= 0 {
+		d.interval = defaultDaemonInterval
+	}
+	if d.stopCh == nil {
+		d.stopCh = make(chan struct{})
+	}
+	if d.doneCh == nil {
+		d.doneCh = make(chan struct{})
+	}
+	d.started = true
+	d.mu.Unlock()
+
 	goroutinelabels.NewGoroutine("tde.daemon_loop", "running TDE daemon commit loop").StartSimple(func() {
 		d.loop()
 	})
@@ -45,10 +77,29 @@ func (d *Daemon) Start() {
 
 // Stop halts the background loop.
 func (d *Daemon) Stop() {
-	close(d.stopCh)
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.stopped {
+		d.mu.Unlock()
+		return
+	}
+	d.stopped = true
+	started := d.started
+	if d.stopCh != nil {
+		close(d.stopCh)
+	}
+	doneCh := d.doneCh
+	d.mu.Unlock()
+
+	if started && doneCh != nil {
+		<-doneCh
+	}
 }
 
 func (d *Daemon) loop() {
+	defer close(d.doneCh)
 	ticker := time.NewTicker(d.interval)
 	defer ticker.Stop()
 
@@ -75,6 +126,22 @@ func (d *Daemon) processExpired() {
 }
 
 func (d *Daemon) processExpiredContext(ctx context.Context) error {
+	if d == nil {
+		return errfmt.Errorf("tde daemon is nil")
+	}
+	if d.mutator == nil {
+		return errfmt.Errorf("tde daemon mutator is required")
+	}
+	if d.wal == nil {
+		return errfmt.Errorf("tde daemon staging WAL is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	active, err := LoadActive(d.projectRoot)
 	if err != nil {
 		return errfmt.Newf("load active envelopes").Wrap(err)
@@ -82,6 +149,9 @@ func (d *Daemon) processExpiredContext(ctx context.Context) error {
 
 	now := time.Now().UTC()
 	for _, env := range active {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if now.After(env.ExecuteAt) || now.Equal(env.ExecuteAt) {
 			// REQ-503: Hard-Block Governance (Crystalline Fortress)
 			// High-risk mutations (policy, keystore, requirement) require explicit human authorization.
@@ -122,15 +192,17 @@ func isHighRisk(env Envelope) bool {
 		"reputation":  true,
 	}
 
-	if highRiskKinds[env.Kind] {
+	normalizedKind := strings.ToLower(strings.TrimSpace(env.Kind))
+	if highRiskKinds[normalizedKind] {
 		return true
 	}
 
 	// REQ-503: Harden check by ID prefix (Defense in Depth)
-	// Even if Kind is lied about, we block known system ID patterns.
+	// Even if Kind is lied about, we block known system ID patterns (case- and whitespace-normalized).
+	normalizedTargetID := strings.ToUpper(strings.TrimSpace(env.TargetID))
 	idPrefixes := []string{"POL-", "REQ-", "GOAL-", "KEY-", "REP-"}
 	for _, prefix := range idPrefixes {
-		if len(env.TargetID) >= len(prefix) && env.TargetID[:len(prefix)] == prefix {
+		if strings.HasPrefix(normalizedTargetID, prefix) {
 			return true
 		}
 	}

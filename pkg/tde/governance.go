@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // GovernanceStatus represents the result of a cognitive governance evaluation.
@@ -59,6 +60,9 @@ func DefaultTransportEnforcer() *TransportEnforcer {
 
 // EvaluateTransport inspects a TDE envelope and enforces neurological governance policies before dispatch.
 func (e *TransportEnforcer) EvaluateTransport(ctx context.Context, env *Envelope) (*EvaluationResult, error) {
+	if e == nil || e.engine == nil {
+		return nil, errors.New("transport enforcer is not initialized")
+	}
 	if env == nil {
 		return nil, errors.New("cannot evaluate transport on nil envelope")
 	}
@@ -94,8 +98,9 @@ func (s *SkillSigningEvaluator) Evaluate(ctx context.Context, env *Envelope) (*E
 	if env == nil {
 		return nil, errors.New("nil envelope")
 	}
-	if env.Kind == "agent_skill" || env.Kind == "script" {
-		if env.Signature == "" || env.MerkleProof == "" {
+	normalizedKind := strings.ToLower(strings.TrimSpace(env.Kind))
+	if normalizedKind == "agent_skill" || normalizedKind == "script" {
+		if strings.TrimSpace(env.Signature) == "" || strings.TrimSpace(env.MerkleProof) == "" {
 			return &EvaluationResult{
 				Status: GovernanceBlocked,
 				Results: []PolicyResult{
@@ -165,17 +170,32 @@ func NewGovernanceEngine(evaluators []CognitiveEvaluator) *GovernanceEngine {
 
 // Review checks an envelope against all registered evaluators.
 func (e *GovernanceEngine) Review(ctx context.Context, env *Envelope) (*EvaluationResult, error) {
+	if e == nil {
+		return nil, errors.New("governance engine is nil")
+	}
 	if env == nil {
 		return nil, errors.New("cannot review nil envelope")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	finalStatus := GovernanceApproved
 	var allResults []PolicyResult
 
 	for _, evaluator := range e.evaluators {
+		if evaluator == nil {
+			continue
+		}
 		res, err := evaluator.Evaluate(ctx, env)
 		if err != nil {
 			return nil, fmt.Errorf("evaluator error: %w", err)
+		}
+		if res == nil {
+			return nil, errors.New("evaluator returned nil result")
 		}
 
 		allResults = append(allResults, res.Results...)

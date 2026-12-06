@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/walutil"
 )
@@ -36,6 +37,9 @@ func NewStagingWAL(projectRoot string) (*StagingWAL, error) {
 
 // Stage appends a new TDE envelope to the WAL with StatusStaged.
 func (w *StagingWAL) Stage(env Envelope) error {
+	if w == nil || w.inner == nil {
+		return errfmt.Errorf("tde staging WAL is nil or closed")
+	}
 	env.Status = StatusStaged
 	if env.CreatedAt.IsZero() {
 		env.CreatedAt = time.Now().UTC()
@@ -48,6 +52,9 @@ func (w *StagingWAL) Stage(env Envelope) error {
 
 // Revoke appends a status change to StatusCancelled for the given envelope ID.
 func (w *StagingWAL) Revoke(id string) error {
+	if w == nil || w.inner == nil {
+		return errfmt.Errorf("tde staging WAL is nil or closed")
+	}
 	env := Envelope{
 		ID:     id,
 		Status: StatusCancelled,
@@ -60,6 +67,9 @@ func (w *StagingWAL) Revoke(id string) error {
 
 // MarkCommitted appends a status change to StatusCommitted for the given envelope ID.
 func (w *StagingWAL) MarkCommitted(id string) error {
+	if w == nil || w.inner == nil {
+		return errfmt.Errorf("tde staging WAL is nil or closed")
+	}
 	env := Envelope{
 		ID:     id,
 		Status: StatusCommitted,
@@ -72,11 +82,17 @@ func (w *StagingWAL) MarkCommitted(id string) error {
 
 // Sync flushes the buffer and syncs the WAL file to disk.
 func (w *StagingWAL) Sync() error {
+	if w == nil || w.inner == nil {
+		return errfmt.Errorf("tde staging WAL is nil or closed")
+	}
 	return w.inner.Sync()
 }
 
 // Close closes the WAL file (flushes first).
 func (w *StagingWAL) Close() error {
+	if w == nil || w.inner == nil {
+		return nil
+	}
 	return w.inner.Close()
 }
 
