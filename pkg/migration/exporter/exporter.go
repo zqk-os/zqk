@@ -2,13 +2,15 @@ package exporter
 
 import (
 	"context"
-	"path/filepath"
+	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -35,9 +37,14 @@ type ExportOptions struct {
 
 // ExportAll exports all entities from graph to YAML files
 func (e *GraphExporter) ExportAll(ctx context.Context, opts ExportOptions) error {
-	if opts.OutputDir == emptyValue {
+	if e == nil {
+		return errfmt.Errorf("graph exporter is nil")
+	}
+	outputDir := strings.TrimSpace(opts.OutputDir)
+	if outputDir == emptyValue {
 		return errfmt.Errorf("output directory is required")
 	}
+	opts.OutputDir = outputDir
 
 	// Create output directory
 	if err := fileutil.MkdirAll(opts.OutputDir, paths.DirPerm755); err != nil {
@@ -67,22 +74,29 @@ func (e *GraphExporter) ExportEntity(ctx context.Context, entityID, outputPath s
 func (e *GraphExporter) exportEntities(_ context.Context, opts ExportOptions) error {
 	// Group entities by type for directory structure
 	typeGroups := make(map[string][]map[string]any)
-	for _, objType := range opts.ObjectTypes {
-		if objType != emptyValue {
-			typeGroups[objType] = nil
+	for _, rawType := range opts.ObjectTypes {
+		objType := strings.TrimSpace(rawType)
+		if objType == emptyValue {
+			continue
 		}
+		if objType == "." || objType == ".." || strings.ContainsAny(objType, "/\\\x00") {
+			return errfmt.Errorf("invalid object type %q: path separators and traversal segments are forbidden", rawType)
+		}
+		typeGroups[objType] = nil
 	}
 
-	// This is a placeholder implementation
-	// Full implementation would:
-	// 1. Query all entities from graph
-	// 2. Group by object type (from kind property or label)
-	// 3. For each entity, reconstruct YAML from properties
-	// 4. Write to appropriate directory structure
-
-	// Create directories for each object type
+	// Create directories for each object type in deterministic order, contained under OutputDir
+	objTypes := make([]string, 0, len(typeGroups))
 	for objType := range typeGroups {
-		dirPath := filepath.Join(opts.OutputDir, objType)
+		objTypes = append(objTypes, objType)
+	}
+	sort.Strings(objTypes)
+
+	for _, objType := range objTypes {
+		dirPath, err := safepath.JoinUnderRoot(opts.OutputDir, objType)
+		if err != nil {
+			return errfmt.Errorf("invalid export directory for object type %q: %w", objType, err)
+		}
 		if err := fileutil.MkdirAll(dirPath, paths.DirPerm755); err != nil {
 			return errfmt.Errorf("failed to create directory %s: %w", dirPath, err)
 		}
