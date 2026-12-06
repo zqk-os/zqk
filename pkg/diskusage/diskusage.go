@@ -181,7 +181,7 @@ func pathDepth(root, path string) int {
 	if rel == "." {
 		return 0
 	}
-	if strings.HasPrefix(rel, "..") {
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return -1
 	}
 	n := 0
