@@ -149,12 +149,24 @@ func (b *HelpBuilder) WithIncludeCommonFlags(include bool) *HelpBuilder {
 
 // ExcludeFlag excludes a flag from auto-discovery documentation
 func (b *HelpBuilder) ExcludeFlag(flagName string) *HelpBuilder {
+	if b == nil {
+		return nil
+	}
+	if b.excludeFlags == nil {
+		b.excludeFlags = make(map[string]bool)
+	}
 	b.excludeFlags[flagName] = true
 	return b
 }
 
 // ExcludeFlags excludes multiple flags from auto-discovery documentation
 func (b *HelpBuilder) ExcludeFlags(flagNames ...string) *HelpBuilder {
+	if b == nil {
+		return nil
+	}
+	if b.excludeFlags == nil {
+		b.excludeFlags = make(map[string]bool)
+	}
 	for _, name := range flagNames {
 		b.excludeFlags[name] = true
 	}
@@ -173,6 +185,12 @@ func (b *HelpBuilder) ExcludeCommonFlagsWithout(flagName string) *HelpBuilder {
 
 // CategorizeFlag adds a flag to a category for organized flag documentation
 func (b *HelpBuilder) CategorizeFlag(category, flagName string) *HelpBuilder {
+	if b == nil {
+		return nil
+	}
+	if b.flagCategories == nil {
+		b.flagCategories = make(map[string][]string)
+	}
 	b.flagCategories[category] = append(b.flagCategories[category], flagName)
 	return b
 }
@@ -200,6 +218,9 @@ func (b *HelpBuilder) Build() string {
 // BuildForCommand builds the complete help text for a specific command
 // Auto-discovers flags and subcommands if enabled
 func (b *HelpBuilder) BuildForCommand(cmd *cobra.Command) string {
+	if b == nil {
+		return emptyValue
+	}
 	width := b.getTerminalWidth()
 	var parts []string
 
@@ -259,24 +280,25 @@ func (b *HelpBuilder) BuildForCommand(cmd *cobra.Command) string {
 	}
 
 	// Add examples section if any examples exist
-	hasExamples := len(b.examples) > 0
+	examplesHeaderEmitted := false
 
 	// Generate spec-driven examples if enabled
 	if b.enableSpecExamples && b.specExampleKind != emptyValue {
 		specExamples := b.generateSpecExamples()
 		if len(specExamples) > 0 {
-			if !hasExamples {
+			if !examplesHeaderEmitted {
 				parts = append(parts, "Examples:")
+				examplesHeaderEmitted = true
 			}
 			parts = append(parts, specExamples...)
-			hasExamples = true
 		}
 	}
 
 	// Add manual examples
 	if len(b.examples) > 0 {
-		if !hasExamples {
+		if !examplesHeaderEmitted {
 			parts = append(parts, "Examples:")
+			examplesHeaderEmitted = true
 		}
 		for _, ex := range b.examples {
 			if ex.Comment != emptyValue {
@@ -286,10 +308,9 @@ func (b *HelpBuilder) BuildForCommand(cmd *cobra.Command) string {
 			command := strings.ReplaceAll(ex.Command, "%s", paths.CLICommandName)
 			parts = append(parts, fmt.Sprintf("  %s", command))
 		}
-		hasExamples = true
 	}
 
-	if hasExamples {
+	if examplesHeaderEmitted {
 		parts = append(parts, "") // Blank line after examples
 	}
 
@@ -343,10 +364,14 @@ func (b *HelpBuilder) discoverFlags(cmd *cobra.Command) string {
 			return
 		}
 
+		flagType := ""
+		if flag.Value != nil {
+			flagType = flag.Value.Type()
+		}
 		flags = append(flags, flagInfo{
 			Name:      flag.Name,
 			Shorthand: flag.Shorthand,
-			Type:      flag.Value.Type(),
+			Type:      flagType,
 			Default:   flag.DefValue,
 			Usage:     flag.Usage,
 			Category:  b.getFlagCategory(flag.Name),
@@ -412,8 +437,16 @@ func (b *HelpBuilder) discoverFlags(cmd *cobra.Command) string {
 
 // getFlagCategory returns the category for a flag
 func (b *HelpBuilder) getFlagCategory(flagName string) string {
-	for category, flags := range b.flagCategories {
-		if slices.Contains(flags, flagName) {
+	if b == nil || len(b.flagCategories) == 0 {
+		return ""
+	}
+	categories := make([]string, 0, len(b.flagCategories))
+	for category := range b.flagCategories {
+		categories = append(categories, category)
+	}
+	slices.Sort(categories)
+	for _, category := range categories {
+		if slices.Contains(b.flagCategories[category], flagName) {
 			return category
 		}
 	}
@@ -439,6 +472,9 @@ type flagInfo struct {
 // ApplyToCommand applies the help builder to a cobra command
 // Auto-discovers flags and subcommands if enabled
 func (b *HelpBuilder) ApplyToCommand(cmd *cobra.Command) {
+	if b == nil || cmd == nil {
+		return
+	}
 	if b.short != emptyValue {
 		cmd.Short = b.short
 	}
