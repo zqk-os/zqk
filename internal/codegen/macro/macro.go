@@ -1,7 +1,10 @@
 package macro
 
 import (
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/internal/codegen/generators"
 	"github.com/zqk-os/zqk/pkg/dna"
@@ -21,14 +24,24 @@ func (sme *SchemaMacroExpander) ExpandMetaSchema(pkgName string, schema *dna.Met
 	if schema == nil {
 		return nil, errfmt.Errorf("schema cannot be nil")
 	}
-	if strings.TrimSpace(schema.TargetKind) == "" {
+	targetKind := strings.TrimSpace(schema.TargetKind)
+	if targetKind == "" {
 		return nil, errfmt.Errorf("schema target kind is required")
 	}
 
-	entityName := toPascalCase(schema.TargetKind)
-	var fields []generators.FieldDefinition
+	entityName := toPascalCase(targetKind)
+	fieldNames := make([]string, 0, len(schema.Fields))
+	for fieldName := range schema.Fields {
+		if strings.TrimSpace(fieldName) == "" {
+			continue
+		}
+		fieldNames = append(fieldNames, fieldName)
+	}
+	slices.Sort(fieldNames)
 
-	for fieldName, rule := range schema.Fields {
+	fields := make([]generators.FieldDefinition, 0, len(fieldNames))
+	for _, fieldName := range fieldNames {
+		rule := schema.Fields[fieldName]
 		goType := "string"
 		switch rule.Type {
 		case dna.TypeInt:
@@ -55,9 +68,9 @@ func (sme *SchemaMacroExpander) ExpandMetaSchema(pkgName string, schema *dna.Met
 	}
 
 	return &generators.EntitySpec{
-		PackageName:      pkgName,
+		PackageName:      strings.TrimSpace(pkgName),
 		EntityName:       entityName,
-		Kind:             schema.TargetKind,
+		Kind:             targetKind,
 		SchemaRef:        "1.0.0",
 		IncludeAudit:     true,
 		IncludeLifecycle: true,
@@ -72,8 +85,9 @@ func toPascalCase(s string) string {
 	var result strings.Builder
 	for _, part := range parts {
 		if len(part) > 0 {
-			result.WriteString(strings.ToUpper(part[0:1]))
-			result.WriteString(part[1:])
+			r, size := utf8.DecodeRuneInString(part)
+			result.WriteRune(unicode.ToUpper(r))
+			result.WriteString(part[size:])
 		}
 	}
 	return result.String()
