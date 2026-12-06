@@ -237,12 +237,20 @@ func (r *ResilientSubscriber) acquireConcurrencySlot(ctx context.Context) (func(
 		select {
 		case r.sem <- struct{}{}:
 			acquired = true
-		case <-time.After(blockTimeout):
-			r.dropped.Add(1)
-			return nil, errfmt.Errorf("backpressure: subscriber %s timed out waiting for concurrency slot", r.Name())
-		case <-ctx.Done():
-			r.dropped.Add(1)
-			return nil, ctx.Err()
+		default:
+			timer := time.NewTimer(blockTimeout)
+			select {
+			case r.sem <- struct{}{}:
+				timer.Stop()
+				acquired = true
+			case <-timer.C:
+				r.dropped.Add(1)
+				return nil, errfmt.Errorf("backpressure: subscriber %s timed out waiting for concurrency slot", r.Name())
+			case <-ctx.Done():
+				timer.Stop()
+				r.dropped.Add(1)
+				return nil, ctx.Err()
+			}
 		}
 	}
 
