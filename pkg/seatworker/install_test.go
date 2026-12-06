@@ -2,6 +2,8 @@ package seatworker
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -35,7 +37,7 @@ func TestDarwinPlist_noVendorLLM(t *testing.T) {
 
 func stableTestRoot(t *testing.T) (home, root string) {
 	t.Helper()
-	home = filepath.Join(fileutil.TempDir(), "zqk-seatworker-home-"+strings.ReplaceAll(t.Name(), "/", "_"))
+	home = filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-seatworker-home-%s-%d", strings.ReplaceAll(t.Name(), "/", "_"), os.Getpid()))
 	_ = fileutil.RemoveAll(home)
 	root = filepath.Join(home, "Projects", "kernel")
 	if err := fileutil.MkdirAll(root, paths.DirPerm755); err != nil {
@@ -127,7 +129,7 @@ func TestInstall_twoRootsDistinctLabels(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("supervisor units are darwin/linux")
 	}
-	base := filepath.Join(fileutil.TempDir(), "zqk-seatworker-two-roots")
+	base := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-seatworker-two-roots-%d", os.Getpid()))
 	_ = fileutil.RemoveAll(base)
 	t.Cleanup(func() { _ = fileutil.RemoveAll(base) })
 	home := filepath.Join(base, "home")

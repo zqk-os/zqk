@@ -2,6 +2,8 @@ package nodesovereignty_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,7 +28,7 @@ func TestAssess_okWhenAligned(t *testing.T) {
 }
 
 func TestAssess_mcpPinHijack(t *testing.T) {
-	base := filepath.Join(fileutil.TempDir(), "zqk-nodesov-mcp-hijack")
+	base := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-nodesov-mcp-hijack-%d", os.Getpid()))
 	_ = fileutil.RemoveAll(base)
 	t.Cleanup(func() { _ = fileutil.RemoveAll(base) })
 	home := filepath.Join(base, "home")
@@ -128,7 +130,7 @@ func TestAssess_HostScopedSovereignty_1336(t *testing.T) {
 
 	makeEnv := func(t *testing.T, suffix string) (home, seated, other string) {
 		t.Helper()
-		base := filepath.Join(fileutil.TempDir(), "zqk-nodesov-1336-"+suffix)
+		base := filepath.Join(fileutil.TempDir(), fmt.Sprintf("zqk-nodesov-1336-%s-%d", suffix, os.Getpid()))
 		_ = fileutil.RemoveAll(base)
 		t.Cleanup(func() { _ = fileutil.RemoveAll(base) })
 		home = filepath.Join(base, "home")
