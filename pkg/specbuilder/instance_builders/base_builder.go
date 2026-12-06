@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -283,7 +284,10 @@ func (b *BaseInstanceBuilder) applyKindDefaults(instance map[string]any) {
 
 // LoadFromYAML loads an instance from a YAML file
 func (b *BaseInstanceBuilder) LoadFromYAML(yamlPath string) (map[string]any, error) {
-	data, err := fileutil.ReadFile(yamlPath)
+	if err := strutil.ErrorOnBlank(yamlPath, "yaml path is required"); err != nil {
+		return nil, err
+	}
+	data, err := fileutil.ReadFile(strings.TrimSpace(yamlPath))
 	if err != nil {
 		return nil, errfmt.Newf("failed to read YAML file").Wrap(err)
 	}
@@ -292,12 +296,19 @@ func (b *BaseInstanceBuilder) LoadFromYAML(yamlPath string) (map[string]any, err
 	if err := yaml.Unmarshal(data, &instance); err != nil {
 		return nil, errfmt.Newf("failed to parse YAML").Wrap(err)
 	}
+	if instance == nil {
+		instance = make(map[string]any)
+	}
 
 	return instance, nil
 }
 
 // WriteToYAML writes an instance to a YAML file
 func (b *BaseInstanceBuilder) WriteToYAML(instance map[string]any, yamlPath string) error {
+	if err := strutil.ErrorOnBlank(yamlPath, "yaml path is required"); err != nil {
+		return err
+	}
+	yamlPath = strings.TrimSpace(yamlPath)
 	// Ensure directory exists
 	dir := filepath.Dir(yamlPath)
 	if err := fileutil.MkdirAll(dir, baseBuilderDirectoryPerm); err != nil {
@@ -309,7 +320,7 @@ func (b *BaseInstanceBuilder) WriteToYAML(instance map[string]any, yamlPath stri
 		return errfmt.Newf("failed to marshal YAML").Wrap(err)
 	}
 
-	if err := fileutil.WriteFile(yamlPath, data, baseBuilderFilePerm); err != nil {
+	if err := fileutil.WriteFileAtomic(yamlPath, data, baseBuilderFilePerm); err != nil {
 		return errfmt.Newf("failed to write YAML file").Wrap(err)
 	}
 
@@ -318,6 +329,10 @@ func (b *BaseInstanceBuilder) WriteToYAML(instance map[string]any, yamlPath stri
 
 // WriteToSequence writes an instance to a sequence file (compact format: values in order)
 func (b *BaseInstanceBuilder) WriteToSequence(instance map[string]any, sequencePath string) error {
+	if err := strutil.ErrorOnBlank(sequencePath, "sequence path is required"); err != nil {
+		return err
+	}
+	sequencePath = strings.TrimSpace(sequencePath)
 	// Ensure directory exists
 	dir := filepath.Dir(sequencePath)
 	if err := fileutil.MkdirAll(dir, baseBuilderDirectoryPerm); err != nil {
@@ -338,7 +353,7 @@ func (b *BaseInstanceBuilder) WriteToSequence(instance map[string]any, sequenceP
 
 	line := strings.Join(values, "|") + "\n"
 
-	if err := fileutil.WriteFile(sequencePath, []byte(line), baseBuilderFilePerm); err != nil {
+	if err := fileutil.WriteFileAtomic(sequencePath, []byte(line), baseBuilderFilePerm); err != nil {
 		return errfmt.Newf("failed to write sequence file").Wrap(err)
 	}
 
