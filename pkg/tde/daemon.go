@@ -3,6 +3,8 @@ package tde
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -10,6 +12,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+const defaultDaemonInterval = time.Second
 
 // Mutator is the interface for applying high-risk mutations.
 type Mutator interface {
@@ -23,10 +27,14 @@ type Daemon struct {
 	mutator     Mutator
 	interval    time.Duration
 	stopCh      chan struct{}
+	stopOnce    sync.Once
 }
 
 // NewDaemon creates a new TDE daemon.
 func NewDaemon(projectRoot string, wal *StagingWAL, mutator Mutator, interval time.Duration) *Daemon {
+	if interval <= 0 {
+		interval = defaultDaemonInterval
+	}
 	return &Daemon{
 		projectRoot: projectRoot,
 		wal:         wal,
@@ -43,9 +51,11 @@ func (d *Daemon) Start() {
 	})
 }
 
-// Stop halts the background loop.
+// Stop halts the background loop idempotently.
 func (d *Daemon) Stop() {
-	close(d.stopCh)
+	d.stopOnce.Do(func() {
+		close(d.stopCh)
+	})
 }
 
 func (d *Daemon) loop() {
@@ -97,6 +107,9 @@ func (d *Daemon) processExpiredContext(ctx context.Context) error {
 			}
 
 			// Apply mutation
+			if d.mutator == nil {
+				return errfmt.Newf("tde daemon mutator is nil")
+			}
 			if err := d.mutator.ApplyEnvelope(ctx, env); err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				logger.Error("Failed to apply TDE envelope", err, logging.String("envelope_id", env.ID))
@@ -104,12 +117,18 @@ func (d *Daemon) processExpiredContext(ctx context.Context) error {
 			}
 
 			// Mark committed
+			if d.wal == nil {
+				return errfmt.Newf("tde daemon wal is nil")
+			}
 			if err := d.wal.MarkCommitted(env.ID); err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				logger.Error("Failed to mark TDE envelope committed", err, logging.String("envelope_id", env.ID))
 				continue
 			}
 		}
+	}
+	if d.wal == nil {
+		return nil
 	}
 	return d.wal.Sync()
 }
@@ -122,15 +141,17 @@ func isHighRisk(env Envelope) bool {
 		"reputation":  true,
 	}
 
-	if highRiskKinds[env.Kind] {
+	normKind := strings.ToLower(strings.TrimSpace(env.Kind))
+	if highRiskKinds[normKind] {
 		return true
 	}
 
 	// REQ-503: Harden check by ID prefix (Defense in Depth)
-	// Even if Kind is lied about, we block known system ID patterns.
+	// Even if Kind is lied about or mixed-case/padded, block known system ID patterns.
+	normTargetID := strings.ToUpper(strings.TrimSpace(env.TargetID))
 	idPrefixes := []string{"POL-", "REQ-", "GOAL-", "KEY-", "REP-"}
 	for _, prefix := range idPrefixes {
-		if len(env.TargetID) >= len(prefix) && env.TargetID[:len(prefix)] == prefix {
+		if strings.HasPrefix(normTargetID, prefix) {
 			return true
 		}
 	}
