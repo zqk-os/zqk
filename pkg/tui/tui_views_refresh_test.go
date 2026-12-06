@@ -463,6 +463,7 @@ func TestCycle133_RefreshHealth_FullDiagnostics(t *testing.T) {
 	require.NoError(t, fileutil.WriteFile(filepath.Join(cacheDir, paths.ValidationCacheFile), rawCache, 0644))
 
 	m := NewUIModel(tmpDir, "health")
+	defer m.Close()
 	m.RefreshHealth()
 	assert.Len(t, m.HealthViolations, 4)
 	assert.Equal(t, "BLOCKED", m.HealthSummary.OverallStatus)
