@@ -308,6 +308,15 @@ When the ZQK kernel initializes:
 
 ## Verification & Cryptographic Provenance
 
+### Structured Output Parity (`zqk pack validate -f yaml|json|text`)
+
+`zqk pack validate [pack_dir]` supports `-f, --format` with `text` (default), `json`, and `yaml` structured output, plus optional `--key <path>` Ed25519 signature verification:
+
+```bash
+zqk pack validate ./packs/my-swarm -f yaml
+zqk pack validate ./packs/my-swarm -f json --key ./keys/signer.pub
+```
+
 All packages within the ZQK ecosystem enforce strict cryptographic guarantees:
 
 | Feature | Swarm Pack (`zqk pack`) | Kind Pack (`zqk kindpack`) |
