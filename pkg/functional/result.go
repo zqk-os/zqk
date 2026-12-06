@@ -82,6 +82,10 @@ func (r Result[T]) UnwrapOr(defaultValue T) T {
 // UnwrapOrElse returns the value or computes a default from the error
 func (r Result[T]) UnwrapOrElse(fn func(error) T) T {
 	if r.err != nil {
+		if fn == nil {
+			var zero T
+			return zero
+		}
 		return fn(r.err)
 	}
 	return r.value
@@ -92,12 +96,15 @@ func Map[T, U any](r Result[T], fn func(T) U) Result[U] {
 	if r.err != nil {
 		return Err[U](r.err)
 	}
+	if fn == nil {
+		return Err[U](fmt.Errorf("functional: Map callback is nil"))
+	}
 	return Ok(fn(r.value))
 }
 
 // MapErr applies a function to the error if failed, returning a new Result
 func MapErr[T any](r Result[T], fn func(error) error) Result[T] {
-	if r.err == nil {
+	if r.err == nil || fn == nil {
 		return r
 	}
 	return Err[T](fn(r.err))
@@ -107,6 +114,9 @@ func MapErr[T any](r Result[T], fn func(error) error) Result[T] {
 func AndThen[T, U any](r Result[T], fn func(T) Result[U]) Result[U] {
 	if r.err != nil {
 		return Err[U](r.err)
+	}
+	if fn == nil {
+		return Err[U](fmt.Errorf("functional: AndThen callback is nil"))
 	}
 	return fn(r.value)
 }
@@ -171,7 +181,7 @@ func OrElse[T any](r Result[T], alternative Result[T]) Result[T] {
 
 // OrElseGet returns the Result if successful, otherwise computes an alternative
 func OrElseGet[T any](r Result[T], fn func(error) Result[T]) Result[T] {
-	if r.err == nil {
+	if r.err == nil || fn == nil {
 		return r
 	}
 	return fn(r.err)
@@ -184,9 +194,14 @@ func Apply[T, U any](
 	fn func(T) (U, error),
 	opts ...ApplyOption,
 ) Result[U] {
+	if fn == nil {
+		return Err[U](fmt.Errorf("functional: Apply callback is nil"))
+	}
 	config := defaultApplyConfig()
 	for _, opt := range opts {
-		opt(config)
+		if opt != nil {
+			opt(config)
+		}
 	}
 
 	start := time.Now()
@@ -232,6 +247,9 @@ func ApplyOrElse[T, U any](
 ) Result[U] {
 	result := Apply(ctx, target, fn, opts...)
 	if result.IsOk() {
+		return result
+	}
+	if fallback == nil {
 		return result
 	}
 
