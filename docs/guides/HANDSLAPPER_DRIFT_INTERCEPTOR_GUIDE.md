@@ -153,7 +153,7 @@ The Knowledge Kernel restricts raw shell primitives to prevent token explosion, 
 | `awk` | Ad-hoc text manipulation prone to delimiter misalignment and silent data corruption. | Structured ZPARQL queries or Go AST inspection | `zqk query --pattern <pattern>` or AST tools |
 | `sed` | In-place file mutations bypassing version control, CAS hashing, and audit trails. | Authoritative CLI mutation or safe file editing | `zqk mutate` or programmatic API tools |
 | `cat` | Unbudgeted full-file dumping into agent prompts, exhausting context windows. | Context preparation or targeted file inspection | `zqk agent prepare-context` or bounded read |
-| `ls` | Ephemeral directory listings lacking graph ontology or relationship context. | Object listing or filesystem tree inspection | `zqk object list <kind>` or `zqk status` |
+| `ls` | Ephemeral directory listings lacking graph ontology or relationship context. | Object listing or filesystem tree inspection | `zqk object list <kind>` or `zqk system status` |
 | `find` | Slow recursive filesystem walks, walking through cache directories and `.git`. | Indexed code search or graph traversal | `zqk grep --ast` or `zqk object list` |
 
 ### Wrapped Invocation Traps
