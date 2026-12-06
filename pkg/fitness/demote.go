@@ -13,7 +13,8 @@ type DemoteDecision struct {
 // Only IssueClassProcessFailure may demote, and only when AutofixMayDemoteKind(kind).
 // Soft field/completeness issues must not yank process position.
 func ShouldDemoteToError(kind, currentStatus string, issues []IssueInput) DemoteDecision {
-	switch currentStatus {
+	normStatus := strings.ToLower(strings.TrimSpace(currentStatus))
+	switch normStatus {
 	case "", "error":
 		return DemoteDecision{}
 	}
@@ -30,7 +31,7 @@ func ShouldDemoteToError(kind, currentStatus string, issues []IssueInput) Demote
 			continue
 		}
 		// True terminals: only yank when the status token itself is illegal for the kind.
-		switch currentStatus {
+		switch normStatus {
 		case "archived", "rejected", "deferred", "deprecated", "superseded", "answered", "resolved":
 			if !strings.Contains(in.Message, "Invalid lifecycle status") {
 				continue

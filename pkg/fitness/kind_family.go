@@ -1,5 +1,7 @@
 package fitness
 
+import "strings"
+
 // KindFamily groups kinds by how lifecycle error / fitness should be interpreted.
 type KindFamily string
 
@@ -20,7 +22,7 @@ const (
 
 // FamilyOfKind returns the fitness kind family for a schema kind name.
 func FamilyOfKind(kind string) KindFamily {
-	switch kind {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "agent_task", "scheduler_job", "convergence_session", "mcp_session", "zqk_session",
 		"agent_feed", "agent_instruction", "agent_onboarding_preparation":
 		return KindFamilyWorkAttempt
