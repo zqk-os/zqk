@@ -2,6 +2,8 @@ package trait_builders
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -19,6 +21,7 @@ type TraitBuilder interface {
 
 // VersionedTraitBuilderRegistry manages versioned trait builders
 type VersionedTraitBuilderRegistry struct {
+	mu       sync.RWMutex
 	builders map[string]map[string]TraitBuilder // name -> version -> builder
 }
 
@@ -31,9 +34,17 @@ func NewVersionedTraitBuilderRegistry() *VersionedTraitBuilderRegistry {
 
 // Register registers a builder for a specific trait name and version
 func (r *VersionedTraitBuilderRegistry) Register(builder TraitBuilder) {
+	if r == nil || builder == nil {
+		return
+	}
 	name := builder.GetName()
 	version := builder.GetVersion()
 
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.builders == nil {
+		r.builders = make(map[string]map[string]TraitBuilder)
+	}
 	if r.builders[name] == nil {
 		r.builders[name] = make(map[string]TraitBuilder)
 	}
@@ -42,6 +53,11 @@ func (r *VersionedTraitBuilderRegistry) Register(builder TraitBuilder) {
 
 // GetBuilder returns the builder for a specific trait name and version
 func (r *VersionedTraitBuilderRegistry) GetBuilder(name, version string) (TraitBuilder, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("trait builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.builders[name] == nil {
 		return nil, errfmt.Errorf("no builders found for trait: %s", name)
 	}
@@ -54,6 +70,11 @@ func (r *VersionedTraitBuilderRegistry) GetBuilder(name, version string) (TraitB
 
 // GetLatestVersion returns the latest version for a trait name
 func (r *VersionedTraitBuilderRegistry) GetLatestVersion(name string) (string, error) {
+	if r == nil {
+		return "", errfmt.Errorf("trait builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if len(r.builders[name]) == 0 {
 		return "", errfmt.Errorf("no builders found for trait: %s", name)
 	}
@@ -62,7 +83,13 @@ func (r *VersionedTraitBuilderRegistry) GetLatestVersion(name string) (string, e
 	latestVersion := ""
 	var maxMajor, maxMinor, maxPatch = -1, -1, -1
 
+	versions := make([]string, 0, len(r.builders[name]))
 	for version := range r.builders[name] {
+		versions = append(versions, version)
+	}
+	slices.Sort(versions)
+
+	for _, version := range versions {
 		// Parse semantic version (format "v1_0_0" -> major=1, minor=0, patch=0)
 		var major, minor, patch int
 		if _, err := fmt.Sscanf(version, "v%d_%d_%d", &major, &minor, &patch); err == nil {
@@ -79,10 +106,8 @@ func (r *VersionedTraitBuilderRegistry) GetLatestVersion(name string) (string, e
 	}
 
 	if latestVersion == emptyValue {
-		// Fallback: return any version if parsing failed
-		for version := range r.builders[name] {
-			return version, nil
-		}
+		// Fallback: deterministically return the lexicographically highest version
+		return versions[len(versions)-1], nil
 	}
 
 	return latestVersion, nil
@@ -90,15 +115,26 @@ func (r *VersionedTraitBuilderRegistry) GetLatestVersion(name string) (string, e
 
 // GetAllNames returns all trait names with builders
 func (r *VersionedTraitBuilderRegistry) GetAllNames() []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	names := make([]string, 0, len(r.builders))
 	for name := range r.builders {
 		names = append(names, name)
 	}
+	slices.Sort(names)
 	return names
 }
 
 // GetVersions returns all versions for a trait name
 func (r *VersionedTraitBuilderRegistry) GetVersions(name string) []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.builders[name] == nil {
 		return nil
 	}
@@ -106,5 +142,6 @@ func (r *VersionedTraitBuilderRegistry) GetVersions(name string) []string {
 	for version := range r.builders[name] {
 		versions = append(versions, version)
 	}
+	slices.Sort(versions)
 	return versions
 }

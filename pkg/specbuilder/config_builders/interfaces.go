@@ -2,6 +2,8 @@ package config_builders
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
@@ -21,6 +23,7 @@ type ConfigBuilder interface {
 
 // VersionedConfigBuilderRegistry manages versioned config builders
 type VersionedConfigBuilderRegistry struct {
+	mu       sync.RWMutex
 	builders map[string]map[string]ConfigBuilder // fileName -> version -> builder
 }
 
@@ -33,9 +36,17 @@ func NewVersionedConfigBuilderRegistry() *VersionedConfigBuilderRegistry {
 
 // Register registers a builder for a specific file name and version
 func (r *VersionedConfigBuilderRegistry) Register(builder ConfigBuilder) {
+	if r == nil || builder == nil {
+		return
+	}
 	fileName := builder.GetFileName()
 	version := builder.GetVersion()
 
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.builders == nil {
+		r.builders = make(map[string]map[string]ConfigBuilder)
+	}
 	if r.builders[fileName] == nil {
 		r.builders[fileName] = make(map[string]ConfigBuilder)
 	}
@@ -44,6 +55,11 @@ func (r *VersionedConfigBuilderRegistry) Register(builder ConfigBuilder) {
 
 // GetBuilder returns the builder for a specific file name and version
 func (r *VersionedConfigBuilderRegistry) GetBuilder(fileName, version string) (ConfigBuilder, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("config builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.builders[fileName] == nil {
 		return nil, errfmt.Errorf("no builders found for config: %s", fileName)
 	}
@@ -56,6 +72,11 @@ func (r *VersionedConfigBuilderRegistry) GetBuilder(fileName, version string) (C
 
 // GetLatestVersion returns the latest version for a file name
 func (r *VersionedConfigBuilderRegistry) GetLatestVersion(fileName string) (string, error) {
+	if r == nil {
+		return "", errfmt.Errorf("config builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if len(r.builders[fileName]) == 0 {
 		return "", errfmt.Errorf("no builders found for config: %s", fileName)
 	}
@@ -64,7 +85,13 @@ func (r *VersionedConfigBuilderRegistry) GetLatestVersion(fileName string) (stri
 	latestVersion := ""
 	var maxMajor, maxMinor, maxPatch = -1, -1, -1
 
+	versions := make([]string, 0, len(r.builders[fileName]))
 	for version := range r.builders[fileName] {
+		versions = append(versions, version)
+	}
+	slices.Sort(versions)
+
+	for _, version := range versions {
 		// Parse semantic version (format "v1_0_0" -> major=1, minor=0, patch=0)
 		var major, minor, patch int
 		if _, err := fmt.Sscanf(version, "v%d_%d_%d", &major, &minor, &patch); err == nil {
@@ -81,10 +108,8 @@ func (r *VersionedConfigBuilderRegistry) GetLatestVersion(fileName string) (stri
 	}
 
 	if latestVersion == emptyValue {
-		// Fallback: return any version if parsing failed
-		for version := range r.builders[fileName] {
-			return version, nil
-		}
+		// Fallback: deterministically return the lexicographically highest version
+		return versions[len(versions)-1], nil
 	}
 
 	return latestVersion, nil
@@ -92,15 +117,26 @@ func (r *VersionedConfigBuilderRegistry) GetLatestVersion(fileName string) (stri
 
 // GetAllFileNames returns all config file names with builders
 func (r *VersionedConfigBuilderRegistry) GetAllFileNames() []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	fileNames := make([]string, 0, len(r.builders))
 	for fileName := range r.builders {
 		fileNames = append(fileNames, fileName)
 	}
+	slices.Sort(fileNames)
 	return fileNames
 }
 
 // GetVersions returns all versions for a file name
 func (r *VersionedConfigBuilderRegistry) GetVersions(fileName string) []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.builders[fileName] == nil {
 		return nil
 	}
@@ -108,5 +144,6 @@ func (r *VersionedConfigBuilderRegistry) GetVersions(fileName string) []string {
 	for version := range r.builders[fileName] {
 		versions = append(versions, version)
 	}
+	slices.Sort(versions)
 	return versions
 }
