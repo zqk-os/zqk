@@ -3,6 +3,7 @@ package hts
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -31,11 +32,9 @@ func Assemble(ctx context.Context, cellID string, items []map[string]any) (*Data
 		Metadata: make(map[string]any),
 	}
 
-	hashes := []string{}
-
 	for _, obj := range items {
 		id, ok := obj[objects.FieldKeyID].(string)
-		if !ok {
+		if !ok || strings.TrimSpace(id) == "" {
 			return nil, fmt.Errorf("object missing ID")
 		}
 
@@ -45,21 +44,27 @@ func Assemble(ctx context.Context, cellID string, items []map[string]any) (*Data
 		}
 
 		hash := fmt.Sprintf("%x", sha256.Sum256(data))
-		hashes = append(hashes, hash)
 		cell.Objects[id] = obj
 		cell.Manifest[id] = hash
 	}
 
+	hashes := make([]string, 0, len(cell.Manifest))
+	for _, h := range cell.Manifest {
+		hashes = append(hashes, h)
+	}
 	cell.RootHash = computeMerkleRootHash(hashes)
 
 	cell.Metadata["cell_id"] = cellID
-	cell.Metadata[objects.FieldKeyObjectCount] = len(items)
+	cell.Metadata[objects.FieldKeyObjectCount] = len(cell.Objects)
 
 	return cell, nil
 }
 
 // CellPackage writes the DataCell to a .skill Merkle-archive.
 func CellPackage(ctx context.Context, cell *DataCell, outputPath string) error {
+	if cell == nil {
+		return fmt.Errorf("nil data cell")
+	}
 	data, err := json.MarshalIndent(cell, "", "  ")
 	if err != nil {
 		return err
@@ -68,8 +73,13 @@ func CellPackage(ctx context.Context, cell *DataCell, outputPath string) error {
 }
 
 // Sign applies a cryptographic signature to the DataCell's RootHash.
-
 func (c *DataCell) Sign(signer crypto.Signer) error {
+	if c == nil {
+		return fmt.Errorf("nil data cell")
+	}
+	if signer == nil {
+		return fmt.Errorf("nil signer")
+	}
 	sig, err := signer.Sign([]byte(c.RootHash))
 	if err != nil {
 		return err
@@ -81,7 +91,10 @@ func (c *DataCell) Sign(signer crypto.Signer) error {
 
 // Verify checks the integrity of a DataCell against its RootHash and verifies the signature if present.
 func (c *DataCell) Verify() error {
-	hashes := []string{}
+	if c == nil {
+		return fmt.Errorf("nil data cell")
+	}
+	hashes := make([]string, 0, len(c.Objects))
 	for _, obj := range c.Objects {
 		data, err := json.Marshal(obj)
 		if err != nil {
@@ -92,12 +105,15 @@ func (c *DataCell) Verify() error {
 
 	calculatedRoot := computeMerkleRootHash(hashes)
 
-	if calculatedRoot != c.RootHash {
+	if subtle.ConstantTimeCompare([]byte(calculatedRoot), []byte(c.RootHash)) != 1 {
 		return fmt.Errorf("integrity violation: calculated root %s does not match cell root %s", calculatedRoot, c.RootHash)
 	}
 
 	// Verify Signature if present
 	if c.Signature != "" {
+		if crypto.GlobalVerifier == nil {
+			return fmt.Errorf("signature verification error: global verifier is nil")
+		}
 		valid, err := crypto.GlobalVerifier.Verify([]byte(c.RootHash), c.Signature, c.PublicKey)
 		if err != nil {
 			return fmt.Errorf("signature verification error: %v", err)
