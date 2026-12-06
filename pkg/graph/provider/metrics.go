@@ -225,26 +225,14 @@ func NewMetricsCollectorWithConfig(config *MetricsConfig) *DefaultMetricsCollect
 	// Start async recording if enabled
 	if config.Enabled && config.AsyncRecording {
 		collector.recordChan = make(chan func(), config.BufferSize)
-		collector.stopChan = make(chan struct{})
+		stopCh := make(chan struct{})
+		collector.stopChan = stopCh
 		atomic.StoreInt32(&collector.running, 1)
 		goroutinelabels.NewGoroutine("graph_provider_metrics_async_recorder", "recording graph provider metrics asynchronously").
-			StartSimple(collector.asyncRecorder)
+			StartSimple(func() { collector.asyncRecorderWithStop(stopCh) })
 	}
 
 	return collector
-}
-
-// asyncRecorder processes metrics recording in the background
-func (m *DefaultMetricsCollector) asyncRecorder() {
-	for {
-		select {
-		case <-m.stopChan:
-			return
-		case recordFn := <-m.recordChan:
-			// Execute the recording function
-			recordFn()
-		}
-	}
 }
 
 // recordAsync queues a recording operation for async execution
@@ -282,9 +270,19 @@ func (m *DefaultMetricsCollector) shouldSample() bool {
 
 // Stop stops async recording (call before shutdown)
 func (m *DefaultMetricsCollector) Stop() {
-	if atomic.LoadInt32(&m.running) == 1 {
-		atomic.StoreInt32(&m.running, 0)
-		close(m.stopChan)
+	if atomic.CompareAndSwapInt32(&m.running, 1, 0) {
+		var stopCh chan struct{}
+		_ = concurrency.RunInLockWithLogger(
+			&m.mu, LockNameMetricsCollectorUpdateConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+			func() error {
+				stopCh = m.stopChan
+				m.stopChan = nil
+				return nil
+			},
+		)
+		if stopCh != nil {
+			close(stopCh)
+		}
 		// Drain remaining records
 		for {
 			select {
@@ -300,29 +298,50 @@ func (m *DefaultMetricsCollector) Stop() {
 // UpdateConfig updates the metrics configuration
 func (m *DefaultMetricsCollector) UpdateConfig(config *MetricsConfig) {
 	var oldAsync bool
+	var startAsync bool
+	var stopCh chan struct{}
 	_ = concurrency.RunInLockWithLogger(
 		&m.mu, LockNameMetricsCollectorUpdateConfig, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			oldAsync = m.config.AsyncRecording
 			m.config = *config
+			if config.Enabled && config.AsyncRecording && !oldAsync {
+				if m.recordChan == nil {
+					bufSize := config.BufferSize
+					if bufSize <= 0 {
+						bufSize = 1000
+					}
+					m.recordChan = make(chan func(), bufSize)
+				}
+				// Always allocate a fresh stop channel so restarting after Stop()
+				// never reuses a closed channel.
+				m.stopChan = make(chan struct{})
+				stopCh = m.stopChan
+				startAsync = true
+			}
 			return nil
 		},
 	)
 
 	// Restart async recorder if needed
-	if config.Enabled && config.AsyncRecording && !oldAsync {
-		if m.recordChan == nil {
-			m.recordChan = make(chan func(), config.BufferSize)
-		}
-		if m.stopChan == nil {
-			m.stopChan = make(chan struct{})
-		}
+	if startAsync {
 		atomic.StoreInt32(&m.running, 1)
 		goroutinelabels.NewGoroutine("graph_provider_metrics_async_recorder", "recording graph provider metrics asynchronously").
-			StartSimple(m.asyncRecorder)
+			StartSimple(func() { m.asyncRecorderWithStop(stopCh) })
 	} else if !config.AsyncRecording && oldAsync {
 		// Stop async recorder
 		m.Stop()
+	}
+}
+
+func (m *DefaultMetricsCollector) asyncRecorderWithStop(stopCh <-chan struct{}) {
+	for {
+		select {
+		case <-stopCh:
+			return
+		case recordFn := <-m.recordChan:
+			recordFn()
+		}
 	}
 }
 
