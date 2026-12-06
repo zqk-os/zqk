@@ -2,10 +2,12 @@ package validation
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -55,6 +57,9 @@ func resolveStringForPatternValidationWithField(fieldName string, fieldValue any
 		}
 		return "", false
 	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return "", false
+		}
 		// schema_version in YAML is often unmarshaled as float64 (e.g. 2.0.0 -> 2.0)
 		if fieldName == "schema_version" {
 			return formatSchemaVersionFromFloat(v), true
@@ -72,15 +77,18 @@ func resolveStringForPatternValidationWithField(fieldName string, fieldValue any
 
 // formatSchemaVersionFromFloat formats a float64 from YAML (e.g. 2.0) as "X.Y.Z" for pattern ^\d+\.\d+\.\d+$.
 func formatSchemaVersionFromFloat(f float64) string {
-	if f < 0 {
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
 		return "0.0.0"
 	}
-	major := int(f)
-	if major > 999 {
-		major = 999
+	if f >= 999 {
+		return "999.0.0"
 	}
+	major := int(f)
 	rest := f - float64(major)
 	minor := int(rest*10 + 0.5)
+	if minor < 0 {
+		minor = 0
+	}
 	if minor > 99 {
 		minor = 99
 	}
@@ -211,7 +219,7 @@ func ValidateRequiredField(fieldName string, fieldValue any, exists bool, checkE
 					Rule:    "placeholder",
 				}
 			}
-			if len(trimmed) < 10 {
+			if utf8.RuneCountInString(trimmed) < 10 {
 				return &ValidationError{
 					Field:   fieldName,
 					Message: fmt.Sprintf("field '%s' is too short (min 10 characters required)", fieldName),
