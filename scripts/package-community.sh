@@ -62,6 +62,15 @@ fi
 
 export GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 
+# Guard against destructive rm -rf on /, HOME, REPO_ROOT, or relative dot paths
+DIST_DIR_CLEAN="${DIST_DIR%/}"
+case "$DIST_DIR_CLEAN" in
+  ""|"/"|"."|".."|"${HOME%/}"|"${REPO_ROOT%/}")
+    echo "Error: Refusing to delete unsafe DIST_DIR '${DIST_DIR}'." >&2
+    exit 1
+    ;;
+esac
+
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 
@@ -205,6 +214,13 @@ DARWIN_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_arm64.tar.gz
 DARWIN_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_amd64.tar.gz")"
 LINUX_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_arm64.tar.gz")"
 LINUX_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_amd64.tar.gz")"
+
+for sha_val in "$DARWIN_ARM64_SHA" "$DARWIN_AMD64_SHA" "$LINUX_ARM64_SHA" "$LINUX_AMD64_SHA"; do
+  if [[ ! "$sha_val" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "Error: Invalid or missing SHA256 digest '${sha_val}' when generating Formula/zqk.rb." >&2
+    exit 1
+  fi
+done
 
 mkdir -p "${DIST_DIR}/Formula"
 cat <<EOF > "${DIST_DIR}/Formula/zqk.rb"
