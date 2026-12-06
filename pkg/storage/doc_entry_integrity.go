@@ -3,6 +3,7 @@ package storage
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,48 @@ type DocIntegrityViolation struct {
 	ActualHash   string `json:"actual_hash,omitempty"`
 	ExpectedSize int64  `json:"expected_size,omitempty"`
 	ActualSize   int64  `json:"actual_size,omitempty"`
+}
+
+// ErrDocPathOutsideRoot indicates a doc_entry path escapes the project root lexically or via symlink.
+var ErrDocPathOutsideRoot = errors.New("doc_entry path escapes project root")
+
+// ResolveContainedDocEntryPath resolves pathRef strictly within projectRoot and verifies
+// both lexical and symlink containment before any file integrity read or auto-seal.
+func ResolveContainedDocEntryPath(projectRoot, pathRef string) (string, error) {
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(pathRef) == "" {
+		return "", ErrDocPathOutsideRoot
+	}
+	resolved, err := paths.ResolveDocEntryPath(projectRoot, pathRef)
+	if err != nil || resolved == "" {
+		normRel := paths.NormalizeDocEntryPathForKey(pathRef)
+		if normRel == "" {
+			return "", ErrDocPathOutsideRoot
+		}
+		resolved = filepath.Join(projectRoot, normRel)
+	}
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", ErrDocPathOutsideRoot
+	}
+	absResolved, err := filepath.Abs(resolved)
+	if err != nil || !paths.UnderProjectRoot(absRoot, absResolved) {
+		return "", ErrDocPathOutsideRoot
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", ErrDocPathOutsideRoot
+	}
+	realResolved, err := filepath.EvalSymlinks(absResolved)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return absResolved, nil
+		}
+		return "", ErrDocPathOutsideRoot
+	}
+	if !paths.UnderProjectRoot(realRoot, realResolved) {
+		return "", ErrDocPathOutsideRoot
+	}
+	return realResolved, nil
 }
 
 // ComputeFileIntegrity calculates the SHA-256 hash and byte size of a target file.
@@ -75,12 +118,17 @@ func ValidateDocEntryIntegrity(projectRoot string, docObj map[string]any) []DocI
 		return violations
 	}
 
-	// Resolve the target file path
-	resolvedPath, err := paths.ResolveDocEntryPath(projectRoot, rawPath)
-	if err != nil || resolvedPath == "" {
-		// Fallback to direct path normalization
-		normRel := paths.NormalizeDocEntryPathForKey(rawPath)
-		resolvedPath = filepath.Join(projectRoot, normRel)
+	// Resolve the target file path strictly within projectRoot (lexical + symlink containment)
+	resolvedPath, err := ResolveContainedDocEntryPath(projectRoot, rawPath)
+	if err != nil {
+		violations = append(violations, DocIntegrityViolation{
+			ObjectID: id,
+			Path:     rawPath,
+			Code:     DocIntegrityCodeTargetUnreadable,
+			Severity: "error",
+			Message:  fmt.Sprintf("target document path escapes project root: %s", rawPath),
+		})
+		return violations
 	}
 
 	info, err := fileutil.Stat(resolvedPath)

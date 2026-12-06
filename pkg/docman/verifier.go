@@ -214,9 +214,16 @@ func (v *Verifier) Verify(ctx context.Context, profile string, opts VerifyOption
 
 		// Check if auto-sealing is enabled and target is readable
 		if opts.AutoSeal && !hasMissing && !opts.DryRun {
-			resolvedPath, err := paths.ResolveDocEntryPath(v.projectRoot, rawPath)
-			if err != nil || resolvedPath == "" {
-				resolvedPath = filepath.Join(v.projectRoot, normRel)
+			resolvedPath, resolveErr := storage.ResolveContainedDocEntryPath(v.projectRoot, rawPath)
+			if resolveErr != nil {
+				logging.Fluent(logger).Warn("Auto-seal refused path outside project root").
+					ObjectID(id).
+					String("path", rawPath).
+					Log()
+				if len(violations) > 0 {
+					result.Violations = append(result.Violations, violations...)
+				}
+				continue
 			}
 			newHash, newSize, err := storage.ComputeFileIntegrity(resolvedPath)
 			if err == nil {
