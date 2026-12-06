@@ -473,12 +473,11 @@ func TestSaveToLiteFile_ErrorBranches_Cycle231(t *testing.T) {
 		t.Fatal("expected error when state dir creation fails, got nil")
 	}
 
-	// 2. Error writing tmp file (a directory exists where tmp file should be written)
+	// 2. Error writing atomic lite file (a directory exists at the destination path)
 	tempDir2 := t.TempDir()
 	litePath := StrategicReadinessLiteFilePath(tempDir2)
-	tmpPath := litePath + ".tmp"
-	if err := fileutil.MkdirAll(tmpPath, paths.DirPerm755); err != nil {
-		t.Fatalf("mkdir tmp blocker: %v", err)
+	if err := fileutil.MkdirAll(litePath, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir dest blocker: %v", err)
 	}
 
 	viewBlockedTmp := &StrategicReadinessView{
