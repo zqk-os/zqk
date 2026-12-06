@@ -30,6 +30,9 @@ const (
 	jsonFieldSeq          = "seq"
 )
 
+// ErrWALClosed is returned when Append or Sync is called on a closed JSONLineWAL.
+var ErrWALClosed = errors.New("WAL is closed")
+
 // JSONLineWAL is an append-only WAL storing one JSON object per line.
 // Thread-safe: Append and Sync may be called concurrently; ReplayFrom is for a single reader.
 type JSONLineWAL[T any] struct {
@@ -155,8 +158,10 @@ func openJSONLineWALWithNextSeqAndSyncDir[T any](
 func (w *JSONLineWAL[T]) Append(assign func(seq int64, ts time.Time) T, maxLineSize int) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.file == nil {
+		return ErrWALClosed
+	}
 	seq := w.nextSeq
-	w.nextSeq++
 	ts := time.Now().UTC()
 	ev := assign(seq, ts)
 	line, err := json.Marshal(ev)
@@ -169,12 +174,19 @@ func (w *JSONLineWAL[T]) Append(assign func(seq int64, ts time.Time) T, maxLineS
 	if _, err := w.bw.Write(line); err != nil {
 		return err
 	}
-	return w.bw.WriteByte('\n')
+	if err := w.bw.WriteByte('\n'); err != nil {
+		return err
+	}
+	w.nextSeq++
+	return nil
 }
 
 func (w *JSONLineWAL[T]) Sync() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.file == nil {
+		return ErrWALClosed
+	}
 	if err := w.bw.Flush(); err != nil {
 		return err
 	}
