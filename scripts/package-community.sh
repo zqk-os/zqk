@@ -29,8 +29,8 @@ fi
 DIST_DIR="${ZQK_DIST_DIR:-${REPO_ROOT}/dist-community}"
 GIT_COMMIT="$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --pretty=%ct 2>/dev/null || date +%s)}"
-export TOUCH_TS="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M.%S' 2>/dev/null || date -u '+%Y%m%d%H%M.%S')"
-BUILD_DATE="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')"
+export TOUCH_TS="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M.%S' 2>/dev/null || date -u -d "@$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M.%S' 2>/dev/null || date -u '+%Y%m%d%H%M.%S')"
+BUILD_DATE="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
 # Public module is github.com/zqk-os/zqk; the community SKU ships ./cmd/zqk.
 # Archive/binary name stays zqk-community so Homebrew formula + dist tests stay stable.
@@ -91,7 +91,6 @@ for platform in "${PLATFORMS[@]}"; do
   [ -f "${REPO_ROOT}/README.md" ] && cp "${REPO_ROOT}/README.md" "$STAGE_DIR/"
 
   # Normalize file timestamps for reproducible builds
-  TOUCH_TS="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M.%S' 2>/dev/null || date -u '+%Y%m%d%H%M.%S')"
   find "$STAGE_DIR" -exec touch -h -t "$TOUCH_TS" {} + 2>/dev/null || true
 
   # macOS Code Signing & Notarization Gate
@@ -162,19 +161,29 @@ fi
 # Generate checksums
 echo ""
 echo "  🔒 Generating checksums"
-(cd "$DIST_DIR" && (shasum -a 256 *.tar.gz *.tgz openvex.json 2>/dev/null || shasum -a 256 *.tar.gz) > checksums.txt)
+sha256_cmd() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$@"
+  else
+    echo "Error: neither sha256sum nor shasum found" >&2
+    return 1
+  fi
+}
+(cd "$DIST_DIR" && (sha256_cmd *.tar.gz *.tgz openvex.json 2>/dev/null || sha256_cmd *.tar.gz) > checksums.txt)
 
 echo "  🔍 Verifying checksum manifest integrity"
-(cd "$DIST_DIR" && shasum -a 256 -c checksums.txt)
+(cd "$DIST_DIR" && sha256_cmd -c checksums.txt)
 
 # Sign release manifest with Cosign (F-SUPPLY-002)
 if command -v cosign >/dev/null 2>&1; then
   echo ""
   echo "  🔒 Signing release manifest with cosign"
   if [ -n "${COSIGN_KEY:-}" ] || [ -f "${COSIGN_KEY_FILE:-}" ]; then
-    key_arg=""
-    [ -n "${COSIGN_KEY_FILE:-}" ] && key_arg="--key ${COSIGN_KEY_FILE}"
-    (cd "$DIST_DIR" && cosign sign-blob --yes ${key_arg} --output-signature checksums.txt.sig checksums.txt)
+    key_args=()
+    [ -n "${COSIGN_KEY_FILE:-}" ] && key_args=(--key "${COSIGN_KEY_FILE}")
+    (cd "$DIST_DIR" && cosign sign-blob --yes "${key_args[@]}" --output-signature checksums.txt.sig checksums.txt)
   elif [ "${COSIGN_REQUIRED:-0}" = "1" ] || [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
     (cd "$DIST_DIR" && cosign sign-blob --yes --output-signature checksums.txt.sig checksums.txt)
   else
@@ -188,10 +197,20 @@ fi
 # Generate Homebrew tap formula
 echo ""
 echo "  🍺 Generating Homebrew formula"
-DARWIN_ARM64_SHA="$(grep -F "zqk-community_${VER_NUM}_darwin_arm64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
-DARWIN_AMD64_SHA="$(grep -F "zqk-community_${VER_NUM}_darwin_amd64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
-LINUX_ARM64_SHA="$(grep -F "zqk-community_${VER_NUM}_linux_arm64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
-LINUX_AMD64_SHA="$(grep -F "zqk-community_${VER_NUM}_linux_amd64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
+extract_sha256() {
+  local fname="$1"
+  local sha
+  sha="$(awk -v f="$fname" '$NF == f { print $1; exit }' "${DIST_DIR}/checksums.txt")"
+  if [[ ! "$sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "Error: invalid or missing SHA256 for ${fname} in checksums.txt" >&2
+    exit 1
+  fi
+  printf '%s' "$sha"
+}
+DARWIN_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_arm64.tar.gz")"
+DARWIN_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_amd64.tar.gz")"
+LINUX_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_arm64.tar.gz")"
+LINUX_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_amd64.tar.gz")"
 
 mkdir -p "${DIST_DIR}/Formula"
 cat <<EOF > "${DIST_DIR}/Formula/zqk.rb"
