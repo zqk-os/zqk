@@ -150,6 +150,17 @@ sequenceDiagram
 
 ---
 
+## Usage Telemetry, CAP Gate, Roster & Claim-Gate Operators
+
+Four additional operational subcommands support cost governance, autonomous loop control, host persona export, and fail-closed write gating:
+
+- **`zqk agent usage`**: Queries the workspace LLM usage ledger (`.zqk/state/llm_usage.jsonl`) for token counts, USD spend, per-provider/model rollups, and plan burn-rate projections. Supports `--since`, `--provider`, `--model`, `--status`, `--task-id`, `--by-plan`, `--budget-warn`, `--max-cost-usd`, `--export-csv <path|->`, `--limit`, and `-f table|json|yaml`.
+- **`zqk agent cap <start|stop|status|wait>`**: Controls the persistent kernel CAP gate (`.zqk/state/cap_gate.json`) to activate autonomous progression, yield cleanly to an engaged human operator (`stop --operator-engaged`), inspect gate posture, or block reactively until the next CAP heartbeat dispatch (`wait`).
+- **`zqk agent roster export`**: Exports approved kernel personas into host-native subagent definitions (for example `.claude/agents/*.md` via `--vendor claude_code`).
+- **`zqk agent claim-gate`**: Fail-closed occupancy check enforcing that the calling seat holds a live `zqk agent claim` before mutating workspace state. Supports `--assignment`, `--auto-assign`, `--require-assignment`, `--by`, and `--wake`.
+
+---
+
 ## Verification & Statement Coverage Invariant
 
 To maintain microkernel stability, the `cmd/zqk/agent` package enforces a strict statement coverage floor:
