@@ -87,13 +87,16 @@ func (a *Adapter) Run(ctx context.Context) error {
 		StartSimple(func() { a.forwardDaemonNotifications(ctx) })
 	goroutinelabels.NewGoroutine("mcp_ide_adapter", "daemon heartbeat after first connect").
 		StartSimple(func() {
+			waitTicker := time.NewTicker(100 * time.Millisecond)
 			for !a.session.Alive() {
 				select {
 				case <-ctx.Done():
+					waitTicker.Stop()
 					return
-				case <-time.After(100 * time.Millisecond):
+				case <-waitTicker.C:
 				}
 			}
+			waitTicker.Stop()
 			a.session.HeartbeatLoop(ctx)
 		})
 	goroutinelabels.NewGoroutine("mcp_ide_adapter", "ide stdio keepalive").

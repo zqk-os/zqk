@@ -104,10 +104,12 @@ func (p *ProxyForwarder) Start(ctx context.Context) error {
 		conn, err := p.dialer(ctx)
 		if err != nil {
 			p.logger.LogError("Failed to connect to backend, retrying...", err)
+			retryTimer := time.NewTimer(p.reconnectDelay)
 			select {
 			case <-ctx.Done():
+				retryTimer.Stop()
 				return ctx.Err()
-			case <-time.After(p.reconnectDelay):
+			case <-retryTimer.C:
 			}
 			continue
 		}

@@ -254,13 +254,28 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 	nonCriticalDone := make(chan bool, 1)
 	goroutinelabels.NewGoroutine("process_group_cleanup", "cleaning up process group goroutines").
 		StartSimple(func() {
+			waitTimer := time.NewTimer(100 * time.Millisecond)
+			if !waitTimer.Stop() {
+				select {
+				case <-waitTimer.C:
+				default:
+				}
+			}
+			defer waitTimer.Stop()
 			for _, g := range goroutines {
 				if !g.Critical {
 					// Wait for context to be cancelled (goroutine should exit)
+					waitTimer.Reset(100 * time.Millisecond)
 					select {
 					case <-g.Ctx.Done():
+						if !waitTimer.Stop() {
+							select {
+							case <-waitTimer.C:
+							default:
+							}
+						}
 						// Goroutine exited
-					case <-time.After(100 * time.Millisecond):
+					case <-waitTimer.C:
 						// Timeout - goroutine didn't exit quickly
 					}
 				}
