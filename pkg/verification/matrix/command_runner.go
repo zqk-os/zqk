@@ -29,17 +29,22 @@ func NewCommandCheckRunner(checkID string, command string, targetClasses []FileC
 
 // Run executes the command substitution against the target file.
 func (r *CommandCheckRunner) Run(ctx context.Context, repoRoot string, entry *FileEntry) (CheckResult, error) {
+	if r == nil {
+		return CheckResult{}, fmt.Errorf("command check runner is nil")
+	}
+	if entry == nil {
+		return CheckResult{}, fmt.Errorf("file entry is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if r.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, r.Timeout)
 		defer cancel()
 	}
 
-	// Substitute {{file}} or {{path}} with entry.Path
-	cmdStr := strings.ReplaceAll(r.Command, "{{file}}", entry.Path)
-	cmdStr = strings.ReplaceAll(cmdStr, "{{path}}", entry.Path)
-
-	parts := strings.Fields(cmdStr)
+	parts := buildCommandArgv(r.Command, entry.Path)
 	if len(parts) == 0 {
 		return CheckResult{
 			CheckID:     r.CheckID,
@@ -49,6 +54,7 @@ func (r *CommandCheckRunner) Run(ctx context.Context, repoRoot string, entry *Fi
 			Feedback:    "Empty command definition",
 		}, nil
 	}
+	cmdStr := strings.Join(parts, " ")
 
 	combinedOutput, err := runCommandCaptured(ctx, repoRoot, parts)
 	evaluatedAt := time.Now().UTC()
@@ -81,7 +87,26 @@ func (r *CommandCheckRunner) Run(ctx context.Context, repoRoot string, entry *Fi
 	}, nil
 }
 
+// buildCommandArgv tokenizes command before substituting {{file}}/{{path}}
+// so paths containing whitespace cannot split into extra CLI arguments or flags.
+func buildCommandArgv(command, filePath string) []string {
+	rawParts := strings.Fields(command)
+	if len(rawParts) == 0 {
+		return nil
+	}
+	parts := make([]string, len(rawParts))
+	for i, tok := range rawParts {
+		tok = strings.ReplaceAll(tok, "{{file}}", filePath)
+		tok = strings.ReplaceAll(tok, "{{path}}", filePath)
+		parts[i] = tok
+	}
+	return parts
+}
+
 func runCommandCaptured(ctx context.Context, dir string, args []string) (string, error) {
+	if len(args) == 0 {
+		return "", fmt.Errorf("empty command arguments")
+	}
 	stdout := new(bytes.Buffer)
 	stderr := new(bytes.Buffer)
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
