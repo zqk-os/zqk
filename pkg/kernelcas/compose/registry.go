@@ -1,6 +1,10 @@
 package compose
 
-import "sync"
+import (
+	"slices"
+	"strings"
+	"sync"
+)
 
 // Registry is an in-memory map of CompositionKey → Definition.
 type Registry struct {
@@ -20,6 +24,9 @@ func (r *Registry) Put(d *Definition) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.byKey == nil {
+		r.byKey = make(map[string]*Definition)
+	}
 	r.byKey[d.Key.String()] = d
 }
 
@@ -57,14 +64,19 @@ func (r *Registry) Len() int {
 	return count
 }
 
-// All returns a snapshot of all definitions.
+// All returns a deterministically sorted snapshot of all definitions.
 func (r *Registry) All() []*Definition {
 	var out []*Definition
 	r.withRLock(func() {
 		out = make([]*Definition, 0, len(r.byKey))
 		for _, d := range r.byKey {
-			out = append(out, d)
+			if d != nil {
+				out = append(out, d)
+			}
 		}
+	})
+	slices.SortFunc(out, func(a, b *Definition) int {
+		return strings.Compare(a.Key.String(), b.Key.String())
 	})
 	return out
 }
@@ -74,7 +86,7 @@ func (r *Registry) CoverageCount(objectKind string) int {
 	var n int
 	r.withRLock(func() {
 		for _, d := range r.byKey {
-			if d.Key.ObjectKind == objectKind {
+			if d != nil && d.Key.ObjectKind == objectKind {
 				n++
 			}
 		}
