@@ -52,6 +52,12 @@ func checkInterceptionResult(isValid bool, err error) error {
 
 // InterceptVideoGeneration is the core hook invoked during video render cycles.
 func (s *VideoSentinel) InterceptVideoGeneration(ctx context.Context, jobID string, script string, frameData []byte) error {
+	if s == nil || s.client == nil {
+		return context.Canceled
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	isValid, _, err := s.client.AnalyzeVideo(ctx, script, frameData)
 	return checkInterceptionResult(isValid, err)
 }
@@ -63,6 +69,12 @@ type AudioSentinel struct {
 
 // InterceptAudioGeneration intercepts audio render cycles to verify logic/truthfulness against the script.
 func (s *AudioSentinel) InterceptAudioGeneration(ctx context.Context, jobID string, script string, audioData []byte) error {
+	if s == nil || s.client == nil {
+		return context.Canceled
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	isValid, _, err := s.client.AnalyzeAudio(ctx, script, audioData)
 	return checkInterceptionResult(isValid, err)
 }
