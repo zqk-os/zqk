@@ -106,10 +106,12 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 			poll = lifecycle.NextWALIdlePoll(poll)
 		}
 
+		pollTimer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
+			pollTimer.Stop()
 			return ctx.Err()
-		case <-time.After(poll):
+		case <-pollTimer.C:
 		}
 	}
 }

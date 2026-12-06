@@ -159,9 +159,11 @@ func scanIntegrityConcurrently(projectRoot string, streamBackedDirs []string) Pr
 		StartSimple(func() {
 			integrity = GatherProcessIntegrity(projectRoot, streamBackedDirs)
 		})
+	integrityTimer := time.NewTimer(IntegrityTimeout)
 	select {
 	case <-integrityDone:
-	case <-time.After(IntegrityTimeout):
+		integrityTimer.Stop()
+	case <-integrityTimer.C:
 		tLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		logging.Fluent(tLogger).Debug("process integrity scan timed out; omitting from report (run system check for full scan)").
 			String("timeout", IntegrityTimeout.String()).

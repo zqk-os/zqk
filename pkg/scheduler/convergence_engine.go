@@ -86,11 +86,14 @@ func (s *Scheduler) StartConvergenceEngine(ctx context.Context) (stop func(conte
 					close(done)
 				}()
 			})
+		shutdownTimer := time.NewTimer(convergenceEngineShutdownTimeout)
+		defer shutdownTimer.Stop()
+
 		select {
 		case <-done:
 		case <-ctx.Done():
 			SchedulerDaemonLog(s.logger).Warn("convergence_engine: shutdown canceled by context").Log()
-		case <-time.After(convergenceEngineShutdownTimeout):
+		case <-shutdownTimer.C:
 			SchedulerDaemonLog(s.logger).Warn("convergence_engine: shutdown timed out; forcing exit").Log()
 		}
 	}

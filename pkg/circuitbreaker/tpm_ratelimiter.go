@@ -55,10 +55,12 @@ func (rl *TPMRateLimiter) Wait(ctx context.Context, requestedTokens int) error {
 		waitDuration := time.Duration(waitSeconds * float64(time.Second))
 		rl.mu.Unlock()
 
+		waitTimer := time.NewTimer(waitDuration)
 		select {
 		case <-ctx.Done():
+			waitTimer.Stop()
 			return ctx.Err()
-		case <-time.After(waitDuration):
+		case <-waitTimer.C:
 			// Check again after waiting
 		}
 	}
