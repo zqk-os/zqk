@@ -198,6 +198,16 @@ _verify_archive_sha256() {
   fi
   expected=$(printf '%s' "$expected" | tr 'A-F' 'a-f')
   actual=$(printf '%s' "$actual" | tr 'A-F' 'a-f')
+  case "$expected" in
+    *[!0-9a-f]*|"")
+      echo "Invalid SHA256 digest in checksums.txt for ${name}" >&2
+      exit 1
+      ;;
+  esac
+  if [ "${#expected}" -ne 64 ] || [ "${#actual}" -ne 64 ]; then
+    echo "Invalid SHA256 digest length for ${name}" >&2
+    exit 1
+  fi
   if [ "$expected" != "$actual" ]; then
     echo "Checksum mismatch for ${name}" >&2
     exit 1
@@ -262,36 +272,47 @@ install_binary() {
 
   echo "📥 Downloading ZQK ${ver} (${OS}/${ARCH})..."
 
-  TMPDIR="$(mktemp -d)"
-  trap 'rm -rf "$TMPDIR"' EXIT
+  WORK_DIR="$(mktemp -d)"
+  trap 'rm -rf "$WORK_DIR"' EXIT
 
-  local archive_path="${TMPDIR}/${archive}"
-  local checksums_path="${TMPDIR}/checksums.txt"
+  local archive_path=""
+  local checksums_path="${WORK_DIR}/checksums.txt"
 
   local base_url="https://github.com/${REPO}/releases/download/${ver}"
   local downloaded=0
   for arch_cand in "${archive}" "${comm_archive}"; do
-    if curl -sSLf "${base_url}/${arch_cand}" -o "${archive_path}" 2>/dev/null; then
+    local cand_path="${WORK_DIR}/${arch_cand}"
+    if curl -sSLf "${base_url}/${arch_cand}" -o "${cand_path}" 2>/dev/null; then
+      archive_path="${cand_path}"
       downloaded=1
       break
     fi
+    rm -f "${cand_path}"
   done
 
   if [ "$downloaded" -eq 1 ]; then
+    local sums_downloaded=0
     for sums_cand in "checksums.txt" "zqk_${ver_num}_checksums.txt" "zqk-community_${ver_num}_checksums.txt"; do
       if curl -sSLf "${base_url}/${sums_cand}" -o "${checksums_path}" 2>/dev/null; then
         curl -sSLf "${base_url}/${sums_cand}.sig" -o "${checksums_path}.sig" 2>/dev/null || true
         curl -sSLf "${base_url}/${sums_cand}.pem" -o "${checksums_path}.pem" 2>/dev/null || true
+        sums_downloaded=1
         break
       fi
     done
+    if [ "$sums_downloaded" -eq 0 ]; then
+      echo "Checksums file not found in release ${ver}" >&2
+      exit 1
+    fi
   elif [ "$INSTALL_UNAUTH" != "1" ] && { [ -n "$GITHUB_TOKEN" ] || command -v gh >/dev/null 2>&1; }; then
     # Private / pre-release path only (token or authenticated gh).
-    if ! _download_private "$ver" "$archive" "${archive_path}"; then
-      if ! _download_private "$ver" "$comm_archive" "${archive_path}"; then
-        echo "Neither ${archive} nor ${comm_archive} found in release ${ver}" >&2
-        exit 1
-      fi
+    if _download_private "$ver" "$archive" "${WORK_DIR}/${archive}"; then
+      archive_path="${WORK_DIR}/${archive}"
+    elif _download_private "$ver" "$comm_archive" "${WORK_DIR}/${comm_archive}"; then
+      archive_path="${WORK_DIR}/${comm_archive}"
+    else
+      echo "Neither ${archive} nor ${comm_archive} found in release ${ver}" >&2
+      exit 1
     fi
     local sums_downloaded=0
     for sums_cand in "checksums.txt" "zqk_${ver_num}_checksums.txt" "zqk-community_${ver_num}_checksums.txt"; do
@@ -324,14 +345,14 @@ install_binary() {
   fi
 
   echo "🔒 Verifying checksum..."
-  _verify_archive_sha256 "${checksums_path}" "${archive_path}"
   _verify_checksums_signature "${checksums_path}"
+  _verify_archive_sha256 "${checksums_path}" "${archive_path}"
 
   echo "📦 Extracting..."
-  tar -xzf "${archive_path}" -C "$TMPDIR"
-  local extract_dir="${TMPDIR}/zqk_${ver_num}_${OS}_${ARCH}"
-  [ -d "$extract_dir" ] || extract_dir="${TMPDIR}/zqk-community_${ver_num}_${OS}_${ARCH}"
-  [ -d "$extract_dir" ] || extract_dir="${TMPDIR}"  # goreleaser flat layout fallback
+  tar -xzf "${archive_path}" -C "$WORK_DIR"
+  local extract_dir="${WORK_DIR}/zqk_${ver_num}_${OS}_${ARCH}"
+  [ -d "$extract_dir" ] || extract_dir="${WORK_DIR}/zqk-community_${ver_num}_${OS}_${ARCH}"
+  [ -d "$extract_dir" ] || extract_dir="${WORK_DIR}"  # goreleaser flat layout fallback
 
   if [ -f "$extract_dir/zqk-community" ] && [ ! -f "$extract_dir/zqk" ]; then
     cp "$extract_dir/zqk-community" "$extract_dir/zqk"
@@ -391,7 +412,7 @@ except Exception:
     fi
 
     if [ -n "$asset_url" ]; then
-      if curl -sSL -H "Authorization: Bearer $token" \
+      if curl -sSLf -H "Authorization: Bearer $token" \
         -H "Accept: application/octet-stream" "$asset_url" -o "$out"; then
         return 0
       fi
