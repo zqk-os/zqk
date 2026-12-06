@@ -28,13 +28,13 @@ func NewKernelSyncStore(sp storage.ObjectStorageProvider, secCtx *pkgctx.Securit
 }
 
 func (s *KernelSyncStore) listBacklogObjects(ctx context.Context) ([]map[string]any, error) {
-	if s.sp == nil {
+	if s == nil || s.sp == nil {
 		return nil, nil
 	}
 	res, err := s.sp.List(ctx, s.secCtx, nil, storage.ListFilter{
 		Kind: objects.KindBacklogItem,
 	})
-	if err != nil {
+	if err != nil || res == nil {
 		return nil, err
 	}
 	return res.Objects, nil
@@ -42,12 +42,15 @@ func (s *KernelSyncStore) listBacklogObjects(ctx context.Context) ([]map[string]
 
 // GetBacklogItemByExternalID retrieves a backlog item matching source and external ID.
 func (s *KernelSyncStore) GetBacklogItemByExternalID(ctx context.Context, source ExternalSource, extID string) (*BacklogItemSyncData, error) {
+	targetExtID := strings.TrimSpace(extID)
+	if targetExtID == "" {
+		return nil, nil
+	}
 	objs, err := s.listBacklogObjects(ctx)
 	if err != nil || len(objs) == 0 {
 		return nil, err
 	}
 
-	targetExtID := strings.TrimSpace(extID)
 	for _, obj := range objs {
 		origSys, _ := obj[objects.FieldKeyOriginSystem].(string)
 		id, _ := obj[objects.FieldKeyID].(string)
@@ -65,7 +68,7 @@ func (s *KernelSyncStore) GetBacklogItemByExternalID(ctx context.Context, source
 
 // UpsertBacklogItem creates or updates a BacklogItemSyncData in kernel storage.
 func (s *KernelSyncStore) UpsertBacklogItem(ctx context.Context, item *BacklogItemSyncData) error {
-	if s.sp == nil || item == nil {
+	if s == nil || s.sp == nil || item == nil {
 		return nil
 	}
 
@@ -129,7 +132,7 @@ func mapObjectToSyncData(obj map[string]any, source ExternalSource, extID string
 		}
 	}
 
-	updatedAt := time.Now()
+	updatedAt := time.Now().UTC()
 	if tStr := objects.GetString(obj, objects.FieldKeyUpdatedAt); tStr != "" {
 		if parsed, err := time.Parse(time.RFC3339, tStr); err == nil {
 			updatedAt = parsed

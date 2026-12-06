@@ -37,6 +37,8 @@ const (
 	TierP4 = "P4"
 
 	// Error messages
+	errMsgEngineNil                 = "sync engine is nil"
+	errMsgStoreNotConfigured        = "kernel store not configured"
 	errMsgGHClientNotConfigured     = "github client not configured"
 	errMsgLinearClientNotConfigured = "linear client not configured"
 	fmtErrListGitHubIssues          = "listing github issues: %w"
@@ -278,6 +280,9 @@ func MapLinearIssueToKernel(lin LinearIssue) *BacklogItemSyncData {
 
 // MapKernelToGitHub maps a kernel BacklogItemSyncData to an outgoing GitHubIssue.
 func MapKernelToGitHub(item *BacklogItemSyncData) GitHubIssue {
+	if item == nil {
+		return GitHubIssue{State: "open"}
+	}
 	state := "open"
 	if item.Status == StatusComplete {
 		state = "closed"
@@ -312,6 +317,9 @@ func MapKernelToGitHub(item *BacklogItemSyncData) GitHubIssue {
 
 // MapKernelToLinear maps a kernel BacklogItemSyncData to an outgoing LinearIssue.
 func MapKernelToLinear(item *BacklogItemSyncData) LinearIssue {
+	if item == nil {
+		return LinearIssue{State: "Todo", Priority: 3}
+	}
 	state := "Todo"
 	switch item.Status {
 	case StatusComplete:
@@ -352,7 +360,15 @@ func MapKernelToLinear(item *BacklogItemSyncData) LinearIssue {
 	}
 }
 
-func (e *SyncEngine) withSyncLock(fn func() (SyncStats, error)) (SyncStats, error) {
+func (e *SyncEngine) withSyncLock(ctx context.Context, fn func() (SyncStats, error)) (SyncStats, error) {
+	if e == nil {
+		return SyncStats{}, errors.New(errMsgEngineNil)
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return SyncStats{}, err
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return fn()
@@ -399,13 +415,33 @@ func (e *SyncEngine) reconcileItem(
 	return nil
 }
 
+func (e *SyncEngine) requireGitHubReady() error {
+	if e.ghClient == nil {
+		return errors.New(errMsgGHClientNotConfigured)
+	}
+	if e.store == nil {
+		return errors.New(errMsgStoreNotConfigured)
+	}
+	return nil
+}
+
+func (e *SyncEngine) requireLinearReady() error {
+	if e.linearClient == nil {
+		return errors.New(errMsgLinearClientNotConfigured)
+	}
+	if e.store == nil {
+		return errors.New(errMsgStoreNotConfigured)
+	}
+	return nil
+}
+
 // IngestGitHub synchronizes all issues from GitHub into the kernel store.
 // It resolves conflicts idempotently using monotonic timestamp resolution.
 func (e *SyncEngine) IngestGitHub(ctx context.Context) (SyncStats, error) {
-	return e.withSyncLock(func() (SyncStats, error) {
+	return e.withSyncLock(ctx, func() (SyncStats, error) {
 		var stats SyncStats
-		if e.ghClient == nil {
-			return stats, errors.New(errMsgGHClientNotConfigured)
+		if err := e.requireGitHubReady(); err != nil {
+			return stats, err
 		}
 
 		issues, err := e.ghClient.ListIssues(ctx)
@@ -427,10 +463,10 @@ func (e *SyncEngine) IngestGitHub(ctx context.Context) (SyncStats, error) {
 
 // IngestLinear synchronizes all issues from Linear into the kernel store.
 func (e *SyncEngine) IngestLinear(ctx context.Context) (SyncStats, error) {
-	return e.withSyncLock(func() (SyncStats, error) {
+	return e.withSyncLock(ctx, func() (SyncStats, error) {
 		var stats SyncStats
-		if e.linearClient == nil {
-			return stats, errors.New(errMsgLinearClientNotConfigured)
+		if err := e.requireLinearReady(); err != nil {
+			return stats, err
 		}
 
 		issues, err := e.linearClient.ListIssues(ctx)
@@ -452,10 +488,10 @@ func (e *SyncEngine) IngestLinear(ctx context.Context) (SyncStats, error) {
 
 // PushKernelToGitHub pushes updated kernel backlog items originating from GitHub back to GitHub.
 func (e *SyncEngine) PushKernelToGitHub(ctx context.Context) (SyncStats, error) {
-	return e.withSyncLock(func() (SyncStats, error) {
+	return e.withSyncLock(ctx, func() (SyncStats, error) {
 		var stats SyncStats
-		if e.ghClient == nil {
-			return stats, errors.New(errMsgGHClientNotConfigured)
+		if err := e.requireGitHubReady(); err != nil {
+			return stats, err
 		}
 
 		items, err := e.store.ListBacklogItems(ctx)
@@ -464,7 +500,7 @@ func (e *SyncEngine) PushKernelToGitHub(ctx context.Context) (SyncStats, error) 
 		}
 
 		for _, item := range items {
-			if item.ExternalSource != SourceGitHub {
+			if item == nil || item.ExternalSource != SourceGitHub {
 				continue
 			}
 
@@ -487,10 +523,10 @@ func (e *SyncEngine) PushKernelToGitHub(ctx context.Context) (SyncStats, error) 
 
 // PushKernelToLinear pushes updated kernel backlog items originating from Linear back to Linear.
 func (e *SyncEngine) PushKernelToLinear(ctx context.Context) (SyncStats, error) {
-	return e.withSyncLock(func() (SyncStats, error) {
+	return e.withSyncLock(ctx, func() (SyncStats, error) {
 		var stats SyncStats
-		if e.linearClient == nil {
-			return stats, errors.New(errMsgLinearClientNotConfigured)
+		if err := e.requireLinearReady(); err != nil {
+			return stats, err
 		}
 
 		items, err := e.store.ListBacklogItems(ctx)
@@ -499,11 +535,11 @@ func (e *SyncEngine) PushKernelToLinear(ctx context.Context) (SyncStats, error) 
 		}
 
 		for _, item := range items {
-			if item.ExternalSource != SourceLinear {
+			if item == nil || item.ExternalSource != SourceLinear {
 				continue
 			}
 
-			linID := strings.TrimPrefix(item.ExternalID, "linear-")
+			linID := strings.TrimSpace(strings.TrimPrefix(item.ExternalID, "linear-"))
 			if linID == "" {
 				continue
 			}
