@@ -67,9 +67,14 @@ func (c *Chain) OrElse(fn func()) *Chain {
 
 // Run evaluates conditions in order and runs the first matching action, then returns.
 func (c *Chain) Run() {
+	if c == nil {
+		return
+	}
 	for _, cl := range c.clauses {
-		if cl.cond() {
-			cl.action()
+		if cl.cond != nil && cl.cond() {
+			if cl.action != nil {
+				cl.action()
+			}
 			return
 		}
 	}
@@ -77,9 +82,14 @@ func (c *Chain) Run() {
 
 // Execute runs like Run but returns a flow signal for explicit caller control.
 func (c *Chain) Execute() FlowSignal {
+	if c == nil {
+		return FlowNone
+	}
 	for _, cl := range c.clauses {
-		if cl.cond() {
-			cl.action()
+		if cl.cond != nil && cl.cond() {
+			if cl.action != nil {
+				cl.action()
+			}
 			return cl.flow
 		}
 	}
