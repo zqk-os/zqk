@@ -72,18 +72,9 @@ func resolveSandboxPath(root, path string) (string, error) {
 		evalRoot = ev
 	}
 
-	// If the target exists (or its directory exists), verify symlinks don't escape evalRoot
-	evalDir, evalErr := filepath.EvalSymlinks(filepath.Dir(resolvedPath))
-	if evalErr == nil {
-		if !paths.UnderProjectRoot(evalRoot, evalDir) {
-			return "", fmt.Errorf("access denied: directory symlink traversal outside project root")
-		}
-	}
-	evalPath, evalErr := filepath.EvalSymlinks(resolvedPath)
-	if evalErr == nil {
-		if !paths.UnderProjectRoot(evalRoot, evalPath) {
-			return "", fmt.Errorf("access denied: file symlink traversal outside project root")
-		}
+	// Verify symlink containment across all existing ancestors and dangling symlinks.
+	if err := verifyMCPSymlinkAncestorsUnderRoot(evalRoot, absRoot, resolvedPath); err != nil {
+		return "", err
 	}
 
 	return resolvedPath, nil
@@ -461,10 +452,6 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 		return err
 	}
 
-	if err := fileutil.EnsureDir(filepath.Dir(resolvedPath)); err != nil {
-		return err
-	}
-
 	// Evaluate absRoot to resolve symlinks (e.g. macOS /var -> /private/var)
 	// so we can compare evaluated paths correctly.
 	evalRoot := absRoot
@@ -472,7 +459,17 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 		evalRoot = ev
 	}
 
-	// CRIT-CEF-R2-SEC-PATH-TRAVERSAL: Prevent symlink-based escapes
+	// Verify symlink containment across all existing ancestors and dangling symlinks
+	// BEFORE creating any parent directories (prevents mkdir outside project root).
+	if err := verifyMCPSymlinkAncestorsUnderRoot(evalRoot, absRoot, resolvedPath); err != nil {
+		return err
+	}
+
+	if err := fileutil.EnsureDir(filepath.Dir(resolvedPath)); err != nil {
+		return err
+	}
+
+	// CRIT-CEF-R2-SEC-PATH-TRAVERSAL: Re-verify symlink containment after EnsureDir
 	// 1. Evaluate the directory to ensure a symlink directory didn't escape root
 	evalDir, evalErr := filepath.EvalSymlinks(filepath.Dir(resolvedPath))
 	if evalErr != nil {
@@ -482,18 +479,51 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 		return fmt.Errorf("access denied: directory symlink traversal outside project root")
 	}
 
-	// 2. Evaluate the file itself if it exists to ensure we don't overwrite via a file symlink
-	evalPath, evalErr := filepath.EvalSymlinks(resolvedPath)
-	if evalErr == nil {
-		if !paths.UnderProjectRoot(evalRoot, evalPath) {
+	// 2. Reject dangling symlinks and any existing file symlink pointing outside root
+	if fi, lErr := fileutil.Lstat(resolvedPath); lErr == nil && fi.Mode()&os.ModeSymlink != 0 {
+		evalPath, sErr := filepath.EvalSymlinks(resolvedPath)
+		if sErr != nil || !paths.UnderProjectRoot(evalRoot, evalPath) {
 			return fmt.Errorf("access denied: file symlink traversal outside project root")
 		}
-	} else if !fileutil.IsNotExist(evalErr) {
-		return fmt.Errorf("failed to evaluate symlinks for file %q: %w", resolvedPath, evalErr)
 	}
 
 	return fileutil.WriteSecureFile(resolvedPath, []byte(content))
 
+}
+
+func verifyMCPSymlinkAncestorsUnderRoot(evalRoot, absRoot, targetPath string) error {
+	curr := filepath.Clean(targetPath)
+	for {
+		if ev, err := filepath.EvalSymlinks(curr); err == nil {
+			if !paths.UnderProjectRoot(evalRoot, ev) {
+				return fmt.Errorf("access denied: directory symlink traversal outside project root")
+			}
+			return nil
+		}
+
+		if fi, lErr := fileutil.Lstat(curr); lErr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			linkTarget, rlErr := fileutil.Readlink(curr)
+			if rlErr != nil {
+				return fmt.Errorf("access denied: file symlink traversal outside project root")
+			}
+			if !filepath.IsAbs(linkTarget) {
+				linkTarget = filepath.Join(filepath.Dir(curr), linkTarget)
+			}
+			linkTarget = filepath.Clean(linkTarget)
+			if !paths.UnderProjectRoot(evalRoot, linkTarget) && !paths.UnderProjectRoot(absRoot, linkTarget) {
+				return fmt.Errorf("access denied: file symlink traversal outside project root")
+			}
+		}
+
+		if curr == absRoot || curr == evalRoot {
+			return nil
+		}
+		parent := filepath.Dir(curr)
+		if parent == curr {
+			return nil
+		}
+		curr = parent
+	}
 }
 
 // requireSandboxPathAndContent reads the required path and content arguments from a tool call.
