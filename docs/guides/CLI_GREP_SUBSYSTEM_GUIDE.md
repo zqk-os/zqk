@@ -21,26 +21,40 @@ The `zqk grep` command group (and alias `zgrep`) provides an integrated suite of
 | Flag / Option | Short | Type | Default | Description | Example |
 |---|---|---|---|---|---|
 | `[query]` | - | `string` | - | Literal string, regular expression, or AST symbol pattern | `zqk grep 'Engine'` |
-| `[path]` / `--path` | - | `string` | `.` | Target directory or file path to search | `zqk grep 'Engine' pkg/search` |
+| `[path]` / `--path` | `-p` | `string` | `.` | Target directory or file path to search | `zqk grep 'Engine' pkg/search` |
 | `--ignore-case` | `-i` | `bool` | `false` | Case-insensitive matching across text patterns | `zqk grep -i 'wal_subscriber'` |
 | `--regex` | `-e` | `bool` | `false` | Treat search query as a Go regular expression | `zqk grep -e 'func.*Start\('` |
 | `--word-regexp` | `-w` | `bool` | `false` | Match whole words only, ignoring substring fragments | `zqk grep -w 'Run'` |
-| `--ast` | - | `bool` | `false` | Enable polyglot AST structural symbol query mode (Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Ruby, Shell) | `zqk grep --ast --kind struct` |
-| `--kind` | - | `string` | `""` | AST declaration kind (`struct`, `func`, `interface`, `method`) | `zqk grep --ast --kind func` |
-| `--recv` | - | `string` | `""` | Filter AST methods by struct receiver name | `zqk grep --ast --recv Engine` |
+| `--ast` | - | `bool` | `false` | Enable polyglot AST structural symbol query mode (Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Shell, Ruby) | `zqk grep --ast --kind struct` |
+| `--kind` | - | `string` | `""` | AST declaration kind (`func`, `method`, `struct`, `interface`, `type`, `var`, `const`) | `zqk grep --ast --kind func` |
+| `--recv` | - | `string` | `""` | Filter AST methods by struct receiver or class name | `zqk grep --ast --recv Engine` |
+| `--refs` | - | `string` | `""` | Find cross-file definitions and references for a symbol across polyglot AST languages | `zqk grep --refs Engine -f compact` |
+| `--callers` | - | `bool` | `false` | Find 1-hop enclosing function/method callers of a symbol across polyglot AST languages | `zqk grep --callers Start -f compact` |
+| `--callees` | - | `bool` | `false` | Find 1-hop symbols called by the target symbol across polyglot AST languages | `zqk grep --callees BootAll -f compact` |
+| `--impact` | - | `bool` | `false` | Compute multi-hop transitive caller impact graph for a symbol across polyglot AST languages | `zqk grep --impact Start --depth 2 -f json` |
+| `--depth` | - | `int` | `2` | Maximum hop depth for `--impact` traversal | `zqk grep --impact Start --depth 3` |
+| `--graph-format` | - | `string` | `""` | Render call/impact graph diagram format: `mermaid` or `dot` (with `--callers`, `--callees`, or `--impact`) | `zqk grep --impact Start --depth 2 --graph-format mermaid` |
 | `--max-tokens` | - | `int` | `4000` | Maximum estimated tokens allowed in compact/JSON payload before truncation | `zqk grep 'error' -f compact --max-tokens 2000` |
-| `--max-count` | `-m` | `int` | `0` (no limit) | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
+| `--max-count` | `-m` | `int` | `100` | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
 | `--context` | `-C` | `int` | `0` | Number of context lines before and after each matching line | `zqk grep -C 2 'Validate'` |
-| `--ext` | - | `[]string` | all code | Comma-separated file extension filter (e.g. `go,txt,md`) | `zqk grep --ext go 'type Client'` |
+| `--ext` | - | `[]string` | all code | Filter files by extension (e.g. `.go,.yaml`) | `zqk grep --ext .go 'type Client'` |
+| `--lang` | - | `[]string` | all | Filter files by language (e.g. `go,python,typescript`) | `zqk grep --lang go,python 'Validate'` |
 | `--include` | - | `[]string` | none | Repeatable glob pattern(s) restricting search to matching file paths | `zqk grep --include '*.md' -l 'release'` |
 | `--exclude` | - | `[]string` | none | Repeatable glob pattern(s) excluding matching file paths from search | `zqk grep --exclude '*_test.go' 'Engine'` |
 | `--format` | `-f` | `string` | `lines` | Output format: `lines` (text), `compact`, `table`, `json`, or `yaml` | `zqk grep 'TODO' -f json` |
+| `--compact` | - | `bool` | `false` | Shorthand for `--format compact` (file-grouped output without JSON envelope) | `zqk grep --compact 'Engine'` |
 | `--files-with-matches` | `-l` | `bool` | `false` | Print only unique file paths containing at least one match | `zqk grep -l 'Engine'` |
 | `--count` | `-c` | `bool` | `false` | Print per-file match counts without emitting matching lines | `zqk grep -c 'Engine'` |
-| `--stats` | - | `bool` | `false` | Print trigram index telemetry (indexed files, tokens, cache freshness) | `zqk grep --stats -f json` |
+| `--stats` | - | `bool` | `false` | Display polyglot symbol-index coverage telemetry (per-language file counts, symbol counts, and coverage percentages) | `zqk grep --stats -f json` |
+| `--stats-lang` | - | `string` | `""` | With `--stats`, filter telemetry by comma-separated languages (e.g. `go,python,typescript`) | `zqk grep --stats --stats-lang go,python -f json` |
+| `--roi` | - | `bool` | `false` | Display zgrep compliance ratio and estimated token savings ROI scorecard | `zqk grep --roi` |
+| `--min-compliance` | - | `float` | `0` | With `--roi`, fail closed if zgrep compliance ratio is below this percentage (`0`–`100`) | `zqk grep --roi --min-compliance 85` |
+| `--repos` | - | `[]string` | current | With `--roi`, aggregate compliance telemetry across multiple repository root paths | `zqk grep --roi --repos /repo/a,/repo/b` |
+| `--since` | - | `string` | `""` | With `--roi`, filter telemetry to events within a rolling window (e.g. `7d`, `24h`, or RFC3339 timestamp) | `zqk grep --roi --since 7d` |
 | `--reindex` | - | `bool` | `false` | Force re-indexing of candidate files and update trigram cache | `zqk grep --reindex` |
 | `--bench` | - | `bool` | `false` | Instant in-process self-benchmark: raw search vs token-budgeted zgrep on this repo | `zqk grep --bench "func "` |
 | `--hidden` | - | `bool` | `false` | Include dotfiles and hidden directories in search | `zqk grep --hidden 'config'` |
+| `--vendor` | - | `bool` | `false` | Include `vendor/` directories in search | `zqk grep --vendor 'Client'` |
 | `--use-index` | - | `bool` | `true` | Utilize persistent trigram index cache if available | `zqk grep --use-index=false 'raw'` |
 
 ---
@@ -190,6 +204,33 @@ zqk grep --bench "func " -f json
 
 # Rebuild index and emit cold-index build timing / disk footprint as JSON
 zqk grep --reindex -f json
+```
+
+### Recipe 7: Polyglot Call-Graph, Impact Analysis & Diagram Export
+
+```bash
+# Cross-file symbol definitions and references across polyglot AST languages
+zqk grep --refs Engine -f compact
+
+# Find 1-hop callers or outgoing callees of a symbol
+zqk grep --callers Start -f compact
+zqk grep --callees BootAll -f compact
+
+# Compute multi-hop transitive caller impact graph as JSON or Mermaid/DOT diagram
+zqk grep --impact Start --depth 2 -f json
+zqk grep --impact Start --depth 2 --graph-format mermaid
+```
+
+### Recipe 8: Symbol-Index Telemetry & Pilot ROI Scorecard
+
+```bash
+# Inspect polyglot symbol-index coverage across all or selected languages
+zqk grep --stats
+zqk grep --stats --stats-lang go,python -f json
+
+# Check zgrep compliance ratio and enforce a minimum compliance gate in CI
+zqk grep --roi --since 7d
+zqk grep --roi --min-compliance 85
 ```
 
 ---
