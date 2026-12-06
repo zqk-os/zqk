@@ -2,6 +2,7 @@ package studio
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -17,6 +18,8 @@ const (
 	errMsgMethodNotAllowed     = "method not allowed"
 	errMsgLoadCorrespondence   = "Failed to load correspondence for inbox"
 	errMsgInvalidJSONPayload   = "invalid json payload: "
+	errMsgRequestBodyTooLarge  = "request body too large"
+	maxStudioInboxBodyBytes    = 1 << 20 // 1 MiB
 	errMsgFailedStagingWAL     = "failed to open staging WAL: "
 	errMsgFailedCommitEnvelope = "failed to commit envelope: "
 	errMsgReplyOrEnvRequired   = "in_reply_to or envelope_id is required"
@@ -188,8 +191,14 @@ func (s *Server) handleInboxAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxStudioInboxBodyBytes)
 	var req InboxAckRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, errMsgRequestBodyTooLarge)
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, errMsgInvalidJSONPayload+err.Error())
 		return
 	}
@@ -281,8 +290,14 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxStudioInboxBodyBytes)
 	var req InboxRespondRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, errMsgRequestBodyTooLarge)
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, errMsgInvalidJSONPayload+err.Error())
 		return
 	}
