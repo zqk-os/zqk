@@ -52,6 +52,9 @@ func sanitizeSingleLineComment(s string) string {
 
 // GenerateEntityCode emits formatted Go source code conforming to cellular microkernel primitives.
 func (eg *EntityGenerator) GenerateEntityCode(spec EntitySpec) ([]byte, error) {
+	if eg == nil {
+		return nil, errfmt.Errorf("entity generator is nil")
+	}
 	pkgName := strings.TrimSpace(spec.PackageName)
 	if pkgName == "" {
 		return nil, errfmt.Errorf("package name is required")

@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -31,6 +32,9 @@ func GenerateStamp(privateKey ed25519.PrivateKey, claims jwt.MapClaims) (string,
 	if len(privateKey) != ed25519.PrivateKeySize {
 		return "", fmt.Errorf("%w: got %d, expected %d", ErrInvalidPrivateKeySize, len(privateKey), ed25519.PrivateKeySize)
 	}
+	if claims == nil {
+		claims = jwt.MapClaims{}
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	return token.SignedString(privateKey)
 }
@@ -39,6 +43,9 @@ func GenerateStamp(privateKey ed25519.PrivateKey, claims jwt.MapClaims) (string,
 func VerifyStamp(stamp string, publicKey ed25519.PublicKey) (jwt.MapClaims, error) {
 	if len(publicKey) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("%w: got %d, expected %d", ErrInvalidPublicKeySize, len(publicKey), ed25519.PublicKeySize)
+	}
+	if strings.TrimSpace(stamp) == "" {
+		return nil, ErrInvalidStamp
 	}
 	authentic := jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()})
 
@@ -49,7 +56,7 @@ func VerifyStamp(stamp string, publicKey ed25519.PublicKey) (jwt.MapClaims, erro
 		return publicKey, nil
 	}, authentic)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidStamp, err)
+		return nil, fmt.Errorf("%w: %w", ErrInvalidStamp, err)
 	}
 	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
 		return claims, nil
