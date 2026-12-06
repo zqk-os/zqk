@@ -126,26 +126,35 @@ zqk ci run [flags]
 
 ### 3. `zqk ci status`
 
-Displays the current state of the Local CI subsystem, including active commit pointer and workdir link:
+Displays the current state of the Local CI subsystem, including active commit pointer and workdir link. Supports human-readable text output as well as structured JSON and YAML output via `-f json` / `-f yaml`:
 
 ```bash
 zqk ci status
+zqk ci status -f json
+zqk ci status -f yaml
 ```
 
 **Output Formats:**
 
-*Unconfigured / Pre-checkout State:*
+*Unconfigured / Pre-checkout State (table/text):*
 ```text
 Local CI status
   SOURCE_SHA=(not set — run: zqk ci checkout)
   workdir=(missing)
 ```
 
-*Populated / Active State:*
+*Populated / Active State (table/text):*
 ```text
 Local CI status
   SOURCE_SHA=a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
   workdir=/path/to/repo/.zqk/local-ci/workdir
+```
+
+*Structured YAML (`zqk ci status -f yaml`):*
+```yaml
+source_sha: a1b2c3d4e5f60718293a4b5c6d7e8f9012345678
+workdir: /path/to/repo/.zqk/local-ci/workdir
+workdir_ready: true
 ```
 
 ### 4. `zqk ci demote`
@@ -159,6 +168,44 @@ zqk ci demote
 **Console Output:**
 ```text
 local-ci demote: worktrees and pointer files removed
+```
+
+---
+
+## Release Preflight & CI Scaffolding
+
+### 1. `zqk ci release-preflight`
+
+Runs automated release pre-flight verification gates before tagging and publishing a release, covering semantic version format, release notes completeness, public documentation hygiene, workspace skill seals, clean worktree state, and 4-surface release parity (GitHub release notes, static docs portal, marketing website, and Homebrew tap formula):
+
+```bash
+# Verify core release readiness for a target version
+zqk ci release-preflight --version v0.11.11
+
+# Verify all 4 public release surfaces with sibling auto-discovery in a live workspace
+zqk ci release-preflight --version v0.11.11 --allow-untracked-runtime --check-all
+
+# Emit machine-readable JSON or YAML report for CI pipelines
+zqk ci release-preflight --version v0.11.11 --check-all -f json
+zqk ci release-preflight --version v0.11.11 --check-all -f yaml
+```
+
+**Key Flags:**
+| Flag | Default | Purpose |
+| :--- | :--- | :--- |
+| `--version <tag>` | (required) | Target semantic release version tag (e.g. `v0.11.11`) |
+| `--check-all` | `false` | Enable `--check-docs-parity` and auto-discover sibling surfaces (`../zqkos-website`, `../homebrew-tap/Formula/zqk.rb`, local docs portal) |
+| `--check-docs-parity` | `false` | Verify release docs, docs-portal HTML, website, and Homebrew formula version/SHA256 parity |
+| `--allow-untracked-runtime` | `false` | Ignore untracked local `.zqk` runtime and IDE onboarding files while still failing on tracked or untracked source/docs drift |
+| `--skip-git` | `false` | Skip git clean-worktree check for offline or fixture verification |
+| `-f, --format <fmt>` | `table` | Structured output format (`table`, `json`, `yaml`, `jsonl`, `csv`, `md`) |
+
+### 2. `zqk ci init`
+
+Initializes a zero-config GitHub Actions CI/CD workflow and Homebrew packaging scaffold for projects adopting ZQK:
+
+```bash
+zqk ci init
 ```
 
 ---
