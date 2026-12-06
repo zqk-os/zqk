@@ -52,6 +52,9 @@ type ApprovalRequest struct {
 
 // ToMap serializes the ApprovalRequest into a generic map for storage.
 func (a *ApprovalRequest) ToMap() map[string]any {
+	if a == nil {
+		return map[string]any{}
+	}
 	title := a.Title
 	if title == "" {
 		title = "Gate Approval Request: " + a.Type + " -> " + a.Target
