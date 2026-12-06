@@ -75,6 +75,8 @@ func All() []Adapter {
 func FindConfigs(homeDir, projectRoot string) map[string]string {
 	configs := make(map[string]string)
 	allAdapters := All()
+	homeDir = strings.TrimSpace(homeDir)
+	projectRoot = strings.TrimSpace(projectRoot)
 
 	// 1. Collect workspace configs
 	if projectRoot != "" {
@@ -104,15 +106,24 @@ func FindConfigs(homeDir, projectRoot string) map[string]string {
 	cleanHome := filepath.Clean(homeDir)
 
 	var searchDirs []string
+	seenSearchDirs := make(map[string]struct{})
 	knownFiles := make(map[string]string)
 
 	for _, a := range allAdapters {
 		for _, dir := range a.SearchDirs(homeDir, goos, appData) {
-			cleanDir := filepath.Clean(strings.TrimSpace(dir))
+			trimmedDir := strings.TrimSpace(dir)
+			if trimmedDir == "" {
+				continue
+			}
+			cleanDir := filepath.Clean(trimmedDir)
 			// Never walk $HOME itself or a filesystem root (#1339).
 			if cleanDir == "" || cleanDir == "." || cleanDir == cleanHome || cleanDir == filepath.Dir(cleanDir) {
 				continue
 			}
+			if _, dup := seenSearchDirs[cleanDir]; dup {
+				continue
+			}
+			seenSearchDirs[cleanDir] = struct{}{}
 			searchDirs = append(searchDirs, cleanDir)
 		}
 		for filename, label := range a.KnownFiles() {
@@ -166,29 +177,43 @@ func IsIDEStdioAdapterConfig(ideName, configPath string) bool {
 	return false
 }
 
+func isPathWithinRoot(cleanRoot, cleanPath string) bool {
+	rel, err := filepath.Rel(cleanRoot, cleanPath)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
 // IsWorkspaceConfig reports whether a configuration path belongs inside a project workspace.
 func IsWorkspaceConfig(ideName, projectRoot, configPath string) bool {
-	if projectRoot == "" {
+	trimmedRoot := strings.TrimSpace(projectRoot)
+	trimmedPath := strings.TrimSpace(configPath)
+	if trimmedRoot == "" || trimmedPath == "" {
 		return false
 	}
 	if strings.Contains(ideName, "Desktop") || strings.Contains(ideName, "Global") {
 		return false
 	}
-	cleanRoot := filepath.Clean(projectRoot)
-	cleanPath := filepath.Clean(configPath)
-	return strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) || cleanPath == cleanRoot
+	cleanRoot := filepath.Clean(trimmedRoot)
+	cleanPath := filepath.Clean(trimmedPath)
+	return isPathWithinRoot(cleanRoot, cleanPath)
 }
 
 // IsForeignWorkspaceConfig reports whether configPath is a project-workspace MCP configuration
 // that belongs to a different project root (not projectRoot and not an explicit host-global config).
 func IsForeignWorkspaceConfig(homeDir, projectRoot, configPath string) bool {
-	cleanPath := filepath.Clean(strings.TrimSpace(configPath))
-	if cleanPath == "" || cleanPath == "." {
+	trimmedPath := strings.TrimSpace(configPath)
+	if trimmedPath == "" {
 		return false
 	}
-	if projectRoot != "" {
-		cleanRoot := filepath.Clean(strings.TrimSpace(projectRoot))
-		if cleanPath == cleanRoot || strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) {
+	cleanPath := filepath.Clean(trimmedPath)
+	if cleanPath == "." {
+		return false
+	}
+	if trimmedRoot := strings.TrimSpace(projectRoot); trimmedRoot != "" {
+		cleanRoot := filepath.Clean(trimmedRoot)
+		if isPathWithinRoot(cleanRoot, cleanPath) {
 			return false
 		}
 	}

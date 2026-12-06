@@ -47,11 +47,11 @@ func (w *WindsurfAdapter) KnownFiles() map[string]string {
 }
 
 func (w *WindsurfAdapter) IsForeign(ideName, configPath string) bool {
-	p := filepath.ToSlash(configPath)
-	if strings.Contains(p, "/.codeium/") {
+	p := strings.ToLower(filepath.ToSlash(strings.TrimSpace(configPath)))
+	if strings.HasPrefix(p, ".codeium/") || strings.Contains(p, "/.codeium/") {
 		return true
 	}
-	return strings.Contains(ideName, "Windsurf")
+	return strings.Contains(strings.ToLower(strings.TrimSpace(ideName)), "windsurf")
 }
 
 func (w *WindsurfAdapter) IsStdioAdapter(ideName, configPath string) bool {
