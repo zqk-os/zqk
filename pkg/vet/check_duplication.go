@@ -9,7 +9,6 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -125,7 +124,7 @@ func auditFileDuplication(fset *token.FileSet, projectRoot, rel string, exemptio
 
 	src, err := fileutil.ReadFile(abs)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return nil
 		}
 		return err
