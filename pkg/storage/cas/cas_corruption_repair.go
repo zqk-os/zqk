@@ -107,8 +107,19 @@ func RepairCASHFilenameMismatch(
 	if quarantineDir == "" {
 		quarantineDir = filepath.Join(projectRoot, paths.ProjectDataDir, paths.SystemHealthDir, paths.QuarantineDir)
 	}
-	kindQuarantine := filepath.Join(quarantineDir, kind)
+	if !isSafeCASPathSegment(kind) {
+		return res, errfmt.Errorf("invalid kind %q: path traversal not allowed", kind)
+	}
+	if !isSafeCASPathSegment(objectID) {
+		return res, errfmt.Errorf("invalid object id %q: path traversal not allowed", objectID)
+	}
+	cleanQuarantineDir := filepath.Clean(quarantineDir)
+	kindQuarantine := filepath.Join(cleanQuarantineDir, kind)
 	quarantinePath := filepath.Join(kindQuarantine, fmt.Sprintf("%s-%s%s", objectID, oldNameHash, ext))
+	relQuarantine, relErr := filepath.Rel(cleanQuarantineDir, quarantinePath)
+	if relErr != nil || relQuarantine == ".." || strings.HasPrefix(relQuarantine, ".."+string(fileutil.PathSeparator)) {
+		return res, errfmt.Errorf("quarantine path %q escapes quarantine directory", quarantinePath)
+	}
 	res.QuarantinedTo = quarantinePath
 
 	// Dry-run should be cheap: do NOT load CAS index files or perform any writes.
@@ -141,8 +152,8 @@ func RepairCASHFilenameMismatch(
 	}
 
 	if err := fileutil.Rename(corruptFilePath, quarantinePath); err != nil {
-		// If rename fails (e.g., cross-device), fall back to copy+remove.
-		if writeErr := fileutil.WriteFile(quarantinePath, data, paths.FilePerm644); writeErr != nil { //nolint:gosec // quarantine file
+		// If rename fails (e.g., cross-device), fall back to atomic copy+remove.
+		if writeErr := fileutil.WriteFileAtomic(quarantinePath, data, paths.FilePerm600); writeErr != nil {
 			return res, errfmt.Errorf("failed to quarantine corrupt file: rename failed: %v, copy failed: %w", err, writeErr)
 		}
 		if removeErr := fileutil.Remove(corruptFilePath); removeErr != nil && options.Logger != nil {
@@ -166,6 +177,17 @@ type CASCorruptionRepairItem struct {
 	CorruptFilePath string
 }
 
+func isSafeCASPathSegment(seg string) bool {
+	trimmed := strings.TrimSpace(seg)
+	if trimmed == "" || trimmed == "." || trimmed == ".." {
+		return false
+	}
+	if strings.ContainsAny(trimmed, `/\`) || strings.ContainsRune(trimmed, 0) || strings.Contains(trimmed, "..") {
+		return false
+	}
+	return true
+}
+
 // BatchRepairCASMismatch performs batch repair of multiple CAS filename/content hash mismatches.
 func BatchRepairCASMismatch(
 	ctx context.Context,
@@ -173,6 +195,9 @@ func BatchRepairCASMismatch(
 	items []CASCorruptionRepairItem,
 	options *CASCorruptionRepairOptions,
 ) ([]*CASCorruptionRepairResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	results := make([]*CASCorruptionRepairResult, 0, len(items))
 	for _, item := range items {
 		select {
