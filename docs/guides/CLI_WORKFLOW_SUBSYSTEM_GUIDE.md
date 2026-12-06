@@ -10,7 +10,7 @@ The Workflow Subsystem bridges human engineering intent with autonomous AI swarm
 1. **What is next?** (`zqk workflow whats-next`, `zqk workflow next`) — Evaluates graph state, precedence rules, and ambient signals to compute the optimal next action without human intervention.
 2. **How is work scoped and linked?** (`zqk workflow add`, `zqk workflow link`, `zqk workflow gen-trace-pipeline`) — Slices features into atomic, token-budgeted backlog items satisfying the Three-Fold Verification Proof.
 3. **Is execution adhering to process?** (`zqk workflow check`, `zqk workflow vds`) — Verifies git branch topology, commit state, and Verifiable Decomposition Spine (VDS) compliance.
-4. **What does the full graph look like?** (`zqk workflow tree`) — Visualizes hierarchical dependencies from strategic compass down to atomic criteria.
+4. **How do I execute a single item end-to-end?** (`zqk workflow do`, top-level `zqk do`) — Autonomously discovers, claims, context-prepares, verifies, and latches a backlog item or task in a single invocation.
 5. **How can agents self-correct?** (`zqk workflow coach`) — Synthesizes real-time system state tips for human and AI pair programmers.
 
 ---
@@ -26,9 +26,9 @@ The `zqk workflow` command group provides a cohesive operational toolkit:
 | `zqk workflow add <bli-id...> [order\|plan]` | Work Ingestion | Attaches backlog items to priority plans and milestones; auto-scaffolds plan/milestone/goal resources if absent | `--milestone`, `--priority`, `--override`, `--reason-code` |
 | `zqk workflow check` | Adherence Verification | Validates working copy clean status, branch naming conventions, plan alignment, and base commit synchronization | None |
 | `zqk workflow coach` | Real-time Guidance | Generates dynamic observer tips by evaluating active plans, scheduler status, and swarm parallelism | `--update-tips`, `--format json\|yaml` |
+| `zqk workflow do [task_or_bli_id]` | Single-Command Loop | Autonomously discovers, claims, context-prepares, verifies, and latches a backlog item or task (aliases: `auto-exec`, `auto-do`, top-level `zqk do`) | `--by`, `--dry-run`, `--persona-ref`, `--verify`, `--format` |
 | `zqk workflow gen-trace-pipeline <id>` | Slicing & Synthesis | Generates complete verification cascades (criteria, test cases, atomic backlog items) for requirements, goals, or milestones | `--criteria-count`, `--format` |
 | `zqk workflow link <obj-id> <target-ref>` | Graph Binding | Attaches arbitrary kernel objects to traceability pipelines via criteria references | None |
-| `zqk workflow tree` | Graph Visualization | Resolves and prints hierarchical dependency DAGs from priority plans down to atomic acceptance criteria | `--priority-plan`, `--depth`, `--format json\|yaml` |
 | `zqk workflow vds <subcommand>` | Spine Verification | Manages Verifiable Decomposition Spine operations (`checklist`, `evaluate`, `project`, `init`) and hard-gate reviews | `--file`, `--persist`, `--apply-verify`, `--provider`, `--all`, `--write`, `--check` |
 
 ---
@@ -38,7 +38,7 @@ The `zqk workflow` command group provides a cohesive operational toolkit:
 ```mermaid
 flowchart TD
     subgraph ExecutionPlane["Execution Plane (Human Operator & AI Agents)"]
-        CLI["CLI Command Invocations<br/>(zqk workflow whats-next, next, add, tree)"]
+        CLI["CLI Command Invocations<br/>(zqk workflow whats-next, next, add, do)"]
     end
 
     subgraph WorkflowEngine["Workflow Engine (cmd/zqk/workflow)"]
@@ -178,8 +178,8 @@ zqk workflow gen-trace-pipeline REQ-SAMPLE-001 --criteria-count 3
 # Attach the generated backlog items to an active cycle
 zqk workflow add BLI-SAMPLE-001 1 --milestone MIL-SAMPLE-001 --priority high
 
-# Inspect full relational dependency tree
-zqk workflow tree --priority-plan PRI-STARTER-COMMUNITY-001 --depth 3
+# Inspect full relational dependency tree (via validate subsystem)
+zqk validate tree --priority-plan PRI-STARTER-COMMUNITY-001
 ```
 
 ### Recipe 3: Pre-PR Adherence Verification & VDS Evaluation

@@ -36,6 +36,18 @@ The `zqk scheduler` CLI commands provide comprehensive controls across daemon su
 | `zqk scheduler skip-window` | Maintenance Windows | Sets temporary execution pause windows (`set`, `clear`, `list`) suppressing scheduled job triggers during maintenance. |
 | `zqk scheduler config` | Configuration | Manages runtime scheduler configuration flags, worker concurrency limits, and log level verbosity. |
 
+## Diagnostics, Issues & Convergence Subcommands
+
+| Command / Invocation | Primary Mode | Description & Operational Behavior |
+|---|---|---|
+| `zqk scheduler bundle-progress` | Live Matrix | Renders live test bundle execution progress matrix across active bundles. |
+| `zqk scheduler convergence` | Convergence | Measures convergence across test bundles, rollups, and agent handoffs. |
+| `zqk scheduler events` | Telemetry | Displays scheduler health events over the metrics summary log. |
+| `zqk scheduler state` | Health Summary | Summarizes scheduler state-file health and freshness under `.zqk/scheduler/`. |
+| `zqk scheduler issues` | Issue Inspection | Lists active scheduler issues recorded in `.zqk/scheduler/issues.json`. |
+| `zqk scheduler clear-issues` | Remediation | Clears resolved entries from the scheduler issues file. |
+| `zqk scheduler issues-bundle-health` | Cross-Check | Cross-checks `issues.json` against test-bundle `health.jsonl` for drift. |
+
 ## Command Flags & Common Options
 
 The scheduler subsystem provides precise flags for background execution, structured data serialization, and duration filtering:
