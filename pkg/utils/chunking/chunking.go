@@ -2,6 +2,7 @@ package chunking
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -23,7 +24,13 @@ func ComputeHash(data []byte) string {
 
 // Chunker reads from an io.Reader and emits chunks to the given channel.
 func Chunker(reader io.Reader, chunkSize int, out chan<- Chunk) error {
+	if out == nil {
+		return errors.New("output channel must not be nil")
+	}
 	defer close(out)
+	if reader == nil {
+		return errors.New("reader must not be nil")
+	}
 	if chunkSize <= 0 {
 		return errors.New("chunk size must be greater than 0")
 	}
@@ -96,16 +103,38 @@ func NewReassembler(writer io.Writer) *Reassembler {
 
 // AddChunk adds an out-of-order chunk and writes to the underlying writer if possible.
 func (r *Reassembler) AddChunk(c Chunk) error {
-	// Verify hash
-	if ComputeHash(c.Data) != c.Hash {
+	if r == nil {
+		return errors.New("reassembler is nil")
+	}
+	if r.writer == nil {
+		return errors.New("reassembler writer is nil")
+	}
+	if c.SequenceID < 0 {
+		return errors.New("chunk sequence ID must be non-negative")
+	}
+	// Verify hash in constant time.
+	computed := ComputeHash(c.Data)
+	if subtle.ConstantTimeCompare([]byte(computed), []byte(c.Hash)) != 1 {
 		return errors.New("hash verification failed")
 	}
-
+	// Reject already-written sequence IDs so stale/replayed chunks cannot leak in r.chunks.
+	if c.SequenceID < r.nextSeq {
+		return errors.New("chunk sequence ID already written")
+	}
+	if r.isLastSeen && c.SequenceID > r.lastSeq {
+		return errors.New("chunk sequence ID exceeds last sequence ID")
+	}
 	if c.IsLast {
+		if r.isLastSeen && c.SequenceID != r.lastSeq {
+			return errors.New("conflicting last chunk sequence ID")
+		}
 		r.isLastSeen = true
 		r.lastSeq = c.SequenceID
 	}
 
+	if r.chunks == nil {
+		r.chunks = make(map[int]Chunk)
+	}
 	r.chunks[c.SequenceID] = c
 
 	// Try to write contiguous chunks
@@ -129,5 +158,8 @@ func (r *Reassembler) AddChunk(c Chunk) error {
 
 // IsComplete returns true if all chunks have been received and written.
 func (r *Reassembler) IsComplete() bool {
+	if r == nil {
+		return false
+	}
 	return r.isLastSeen && r.nextSeq > r.lastSeq
 }
