@@ -181,9 +181,11 @@ func handleFallbackTimeout(vpc *ValidationProgressContext) (bool, error) {
 			logging.Fluent(vpc.Logger).Warn("Failed to stop validator on fallback timeout").WithError(err).Log()
 		}
 
+		drainTimer := time.NewTimer(2 * time.Second)
 		select {
 		case <-vpc.DrainDone:
-		case <-time.After(2 * time.Second):
+			drainTimer.Stop()
+		case <-drainTimer.C:
 		}
 
 		completedCopy := vpc.copyCompletedObjectIDs()

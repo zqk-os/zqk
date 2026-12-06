@@ -312,9 +312,11 @@ func checkStuckCondition(vpc *ValidationProgressContext, currentCompleted, curre
 				}
 			})
 
+		stopTimer := time.NewTimer(1 * time.Second)
 		select {
 		case <-stopCtx.Done():
-		case <-time.After(1 * time.Second):
+			stopTimer.Stop()
+		case <-stopTimer.C:
 		}
 
 		errMsg := fmt.Sprintf("validation stuck: no progress for %v (accounted: %d/%d, queue: %d). Validator stopped to prevent further hangs",

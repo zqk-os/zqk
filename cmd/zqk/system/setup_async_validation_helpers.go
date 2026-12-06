@@ -202,10 +202,12 @@ func buildObjectIDCacheIfNeeded(cmd *cobra.Command, ctx *cli.Context, projectRoo
 				size, isNil := objectIDCache.SnapshotStats()
 				verifyCh <- verifyResult{size: size, isNil: isNil}
 			})
+			verifyTimer := time.NewTimer(5 * time.Second)
 			select {
 			case res := <-verifyCh:
+				verifyTimer.Stop()
 				cacheSize, cacheIsNil = res.size, res.isNil
-			case <-time.After(5 * time.Second):
+			case <-verifyTimer.C:
 				logging.Fluent(logger).Warn("Object ID cache verification timed out (5s) - continuing; cache may be in use elsewhere").Log()
 				cacheIsNil = false
 				cacheSize = 0
