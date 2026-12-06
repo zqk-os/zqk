@@ -40,6 +40,7 @@ func RunTUI(ctx context.Context, projectRoot string, initialTab string, sp stora
 	// Non-interactive fallback: render a single-shot frame
 	if !term.IsTerminal(stdinFd) || !term.IsTerminal(stdoutFd) {
 		m := NewUIModel(projectRoot, initialTab)
+		defer m.Close()
 		m.Storage = sp
 		m.SecCtx = sec
 		m.Width, m.Height = 100, 30
@@ -64,6 +65,7 @@ func RunTUI(ctx context.Context, projectRoot string, initialTab string, sp stora
 	defer restore()
 
 	m := NewUIModel(projectRoot, initialTab)
+	defer m.Close()
 	m.Storage = sp
 	m.SecCtx = sec
 	w, h, err := term.GetSize(stdoutFd)
