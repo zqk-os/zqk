@@ -57,6 +57,9 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 	if safePrefix == emptyValue {
 		safePrefix = "seq"
 	}
+	if err := validateSequencePrefix(safePrefix); err != nil {
+		return nil, err
+	}
 	seqPath := filepath.Join(dir, sequenceFilePrefix+safePrefix+sequenceFileSuffix)
 	procMu := getSeqFileMutex(seqPath)
 	procMu.Lock()
@@ -75,7 +78,7 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 		if flockErr == nil {
 			break
 		}
-		if !errors.Is(flockErr, syscallutil.EWouldBlock) && !errors.Is(flockErr, syscallutil.EWouldBlock) {
+		if !errors.Is(flockErr, syscallutil.EWouldBlock) {
 			return nil, errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
 		}
 		if time.Now().After(deadline) {
@@ -150,4 +153,16 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+func validateSequencePrefix(prefix string) error {
+	if strings.Contains(prefix, "..") || strings.ContainsAny(prefix, `/\`) || strings.ContainsRune(prefix, '\x00') {
+		return errfmt.Errorf("invalid sequence prefix %q: must not contain path separators, '..', or NUL bytes", prefix)
+	}
+	for _, r := range prefix {
+		if r < 0x20 || r == 0x7f {
+			return errfmt.Errorf("invalid sequence prefix %q: must not contain control characters", prefix)
+		}
+	}
+	return nil
 }
