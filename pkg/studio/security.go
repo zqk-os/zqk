@@ -14,8 +14,8 @@ import (
 
 const (
 	// HeaderStudioToken carries the per-session CSRF token required on all Studio write endpoints.
-	HeaderStudioToken       = "X-ZQK-Studio-Token"
-	studioMaxWriteBodyBytes = 1 << 20 // 1 MiB
+	HeaderStudioToken       = "X-ZQK-Studio-Token" //nolint:gosec // G101: HTTP header name, not a credential
+	studioMaxWriteBodyBytes = 1 << 20              // 1 MiB
 )
 
 func generateSessionToken() string {
