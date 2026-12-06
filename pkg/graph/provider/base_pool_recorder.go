@@ -6,11 +6,11 @@ import (
 	"github.com/zqk-os/zqk/pkg/observability"
 )
 
-// getPoolMetricsRecorder gets a metrics recorder for pool operations
-// This is in a separate file to help manage import cycles
+// getPoolMetricsRecorder gets a metrics recorder for pool operations.
+// Does not mutate p.recorder so concurrent pool callers never race.
 func (p *BasePool) getPoolMetricsRecorder() observability.Recorder {
-	if p.recorder == nil {
-		p.recorder = observability.GetNoOpRecorder()
+	if p == nil || p.recorder == nil {
+		return observability.GetNoOpRecorder()
 	}
 	if recorder, ok := p.recorder.(observability.Recorder); ok {
 		return recorder

@@ -280,10 +280,9 @@ func (m *DefaultMetricsCollector) shouldSample() bool {
 	return time.Now().UnixNano()%100 < int64(m.config.SampleRate*100)
 }
 
-// Stop stops async recording (call before shutdown)
+// Stop stops async recording (call before shutdown). Safe for concurrent calls.
 func (m *DefaultMetricsCollector) Stop() {
-	if atomic.LoadInt32(&m.running) == 1 {
-		atomic.StoreInt32(&m.running, 0)
+	if atomic.CompareAndSwapInt32(&m.running, 1, 0) {
 		close(m.stopChan)
 		// Drain remaining records
 		for {
