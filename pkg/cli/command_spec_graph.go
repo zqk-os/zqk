@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
@@ -102,8 +104,17 @@ func NewCommandSpecGraph(specsDir string) *CommandSpecGraph {
 
 // BuildGraph scans all command spec files and builds the graph structure
 func (csg *CommandSpecGraph) BuildGraph() error {
+	if csg == nil {
+		return errfmt.Errorf("command spec graph is nil")
+	}
 	if csg.specsDir == emptyValue {
 		return errfmt.Errorf("specs directory not provided")
+	}
+	if csg.specs == nil {
+		csg.specs = make(map[string]*CommandSpecInfo)
+	}
+	if csg.edges == nil {
+		csg.edges = make(map[string][]string)
 	}
 
 	// Scan spec directory
@@ -114,7 +125,11 @@ func (csg *CommandSpecGraph) BuildGraph() error {
 
 	// First pass: collect all command specs
 	for _, entry := range entries {
-		if entry.IsDir() || (!strings.HasSuffix(entry.Name(), commandSpecExtYAML) && !strings.HasSuffix(entry.Name(), commandSpecExtYML)) {
+		if entry.IsDir() || appledouble.IsSidecarFileName(entry.Name()) {
+			continue
+		}
+		lowerName := strings.ToLower(entry.Name())
+		if !strings.HasSuffix(lowerName, commandSpecExtYAML) && !strings.HasSuffix(lowerName, commandSpecExtYML) {
 			continue
 		}
 
@@ -290,6 +305,9 @@ func (csg *CommandSpecGraph) extractTargetKind(name, description string) string 
 
 // GetSpecInfo returns spec info for a command
 func (csg *CommandSpecGraph) GetSpecInfo(commandName string) (*CommandSpecInfo, error) {
+	if csg == nil {
+		return nil, errfmt.Errorf("command spec graph is nil")
+	}
 	info, exists := csg.specs[commandName]
 	if !exists {
 		return nil, errfmt.Errorf("command spec not found: %s", commandName)
@@ -299,11 +317,17 @@ func (csg *CommandSpecGraph) GetSpecInfo(commandName string) (*CommandSpecInfo, 
 
 // GetAllSpecs returns all command spec infos
 func (csg *CommandSpecGraph) GetAllSpecs() map[string]*CommandSpecInfo {
+	if csg == nil {
+		return nil
+	}
 	return csg.specs
 }
 
 // GetEdges returns edges for a command
 func (csg *CommandSpecGraph) GetEdges(commandName string) []string {
+	if csg == nil {
+		return nil
+	}
 	return csg.edges[commandName]
 }
 
@@ -314,12 +338,34 @@ func edgeToken(edgeType, value string) string {
 // StoreInGraph stores command specs as nodes in the graph backend
 // This enables GraphRAG queries and relationship discovery
 func (csg *CommandSpecGraph) StoreInGraph(ctx context.Context, conn provider.GraphConnection) error {
+	if csg == nil {
+		return errfmt.Errorf("command spec graph is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if conn == nil {
 		return errfmt.Errorf("graph connection not provided")
 	}
 
-	// Store each command spec as a node
-	for name, info := range csg.specs {
+	names := make([]string, 0, len(csg.specs))
+	for name := range csg.specs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	// Store each command spec as a node in deterministic order
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info := csg.specs[name]
+		if info == nil {
+			continue
+		}
 		node := provider.Node{
 			ID:     fmt.Sprintf("cmd_spec_%s", name),
 			Labels: []string{"CommandSpec", "Spec"},
@@ -433,6 +479,12 @@ func (csg *CommandSpecGraph) StoreInGraph(ctx context.Context, conn provider.Gra
 
 // QueryCommandSpecs queries the graph for command specs matching criteria
 func QueryCommandSpecs(ctx context.Context, conn provider.GraphConnection, filter CommandSpecFilter) ([]*CommandSpecInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if conn == nil {
 		return nil, errfmt.Errorf("graph connection not provided")
 	}
@@ -473,6 +525,9 @@ func QueryCommandSpecs(ctx context.Context, conn provider.GraphConnection, filte
 
 	// Convert results to CommandSpecInfo
 	specs := []*CommandSpecInfo{}
+	if result == nil {
+		return specs, nil
+	}
 
 	// Use Nodes if available (preferred - contains full node structure)
 	if len(result.Nodes) > 0 {
