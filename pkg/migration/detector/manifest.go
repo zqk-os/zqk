@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -71,8 +72,11 @@ func LoadBinaryManifest(manifestPath string) (*BinaryManifest, error) {
 	return &manifest, nil
 }
 
-// SaveBinaryManifest saves the migration binary manifest
+// SaveBinaryManifest saves the migration binary manifest atomically
 func SaveBinaryManifest(manifest *BinaryManifest, manifestPath string) error {
+	if manifest == nil {
+		return errfmt.Errorf("binary manifest cannot be nil")
+	}
 	if manifestPath == emptyValue {
 		manifestPath = filepath.Join(paths.ProjectDataDir, "migration-binary-manifest.yaml")
 	}
@@ -87,11 +91,14 @@ func SaveBinaryManifest(manifest *BinaryManifest, manifestPath string) error {
 		return errfmt.Newf("failed to marshal manifest").Wrap(err)
 	}
 
-	return fileutil.WriteFile(manifestPath, data, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(manifestPath, data, paths.FilePerm644)
 }
 
 // GetEntryForPlatform gets the manifest entry for the current platform
 func (m *BinaryManifest) GetEntryForPlatform(osName, arch string) *BinaryManifestEntry {
+	if m == nil {
+		return nil
+	}
 	platform := fmt.Sprintf("%s/%s", osName, arch)
 	for i := range m.Entries {
 		if m.Entries[i].Platform == platform {
@@ -103,6 +110,9 @@ func (m *BinaryManifest) GetEntryForPlatform(osName, arch string) *BinaryManifes
 
 // UpdateEntry updates or adds an entry for a platform
 func (m *BinaryManifest) UpdateEntry(entry *BinaryManifestEntry) {
+	if m == nil || entry == nil {
+		return
+	}
 	platform := entry.Platform
 	for i := range m.Entries {
 		if m.Entries[i].Platform == platform {
@@ -116,6 +126,9 @@ func (m *BinaryManifest) UpdateEntry(entry *BinaryManifestEntry) {
 
 // VerifyBinaryAgainstManifest verifies binary against manifest entry
 func VerifyBinaryAgainstManifest(binaryPath string, manifest *BinaryManifest) error {
+	if manifest == nil {
+		return errfmt.Errorf("binary manifest cannot be nil")
+	}
 	entry := manifest.GetEntryForPlatform(runtime.GOOS, runtime.GOARCH)
 	if entry == nil {
 		return errfmt.Errorf("no manifest entry for platform %s/%s", runtime.GOOS, runtime.GOARCH)
@@ -143,6 +156,9 @@ func VerifyBinaryAgainstManifest(binaryPath string, manifest *BinaryManifest) er
 
 // VerifyCompatibility verifies that the current environment meets compatibility requirements
 func VerifyCompatibility(compat *CompatibilityConstraints) error {
+	if compat == nil {
+		return nil
+	}
 	// Verify CLI version if specified
 	if compat.CLIVersion != emptyValue {
 		if err := VerifyCLIVersion(compat.CLIVersion); err != nil {
@@ -150,16 +166,26 @@ func VerifyCompatibility(compat *CompatibilityConstraints) error {
 		}
 	}
 
-	// Verify module versions if specified
-	for module, constraint := range compat.Modules {
-		if err := VerifyModuleVersion(module, constraint); err != nil {
+	// Verify module versions in deterministic order
+	modules := make([]string, 0, len(compat.Modules))
+	for module := range compat.Modules {
+		modules = append(modules, module)
+	}
+	sort.Strings(modules)
+	for _, module := range modules {
+		if err := VerifyModuleVersion(module, compat.Modules[module]); err != nil {
 			return errfmt.Errorf("module %s version requirement not met: %w", module, err)
 		}
 	}
 
-	// Verify backend versions if specified
-	for backend, constraint := range compat.Backends {
-		if err := VerifyBackendVersion(backend, constraint); err != nil {
+	// Verify backend versions in deterministic order
+	backends := make([]string, 0, len(compat.Backends))
+	for backend := range compat.Backends {
+		backends = append(backends, backend)
+	}
+	sort.Strings(backends)
+	for _, backend := range backends {
+		if err := VerifyBackendVersion(backend, compat.Backends[backend]); err != nil {
 			return errfmt.Errorf("backend %s version requirement not met: %w", backend, err)
 		}
 	}

@@ -3,6 +3,7 @@ package detector
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -317,11 +318,27 @@ func (d *BinaryDetector) verifyLinuxSignature(binaryPath string) error {
 	return nil
 }
 
+// buildPowerShellAuthenticodeCommand builds a safe PowerShell command for Authenticode verification.
+// Rejects control characters and escapes single quotes to prevent command injection.
+func buildPowerShellAuthenticodeCommand(binaryPath string) (string, error) {
+	if strings.TrimSpace(binaryPath) == emptyValue {
+		return "", errfmt.Errorf("binary path cannot be empty")
+	}
+	if strings.ContainsAny(binaryPath, "\x00\r\n") {
+		return "", errfmt.Errorf("binary path contains invalid control characters")
+	}
+	escaped := strings.ReplaceAll(binaryPath, "'", "''")
+	return fmt.Sprintf("Get-AuthenticodeSignature -LiteralPath '%s' | Select-Object Status, SignerCertificate", escaped), nil
+}
+
 // verifyWindowsSignature verifies Windows Authenticode signature (REQUIRED)
 func (d *BinaryDetector) verifyWindowsSignature(binaryPath string) error {
-	// Use PowerShell to verify signature
-	psCmd := fmt.Sprintf("Get-AuthenticodeSignature -FilePath '%s' | Select-Object Status, SignerCertificate", binaryPath)
-	cmd := execwrap.Command("powershell", "-Command", psCmd)
+	// Use PowerShell to verify signature with safely escaped literal path
+	psCmd, err := buildPowerShellAuthenticodeCommand(binaryPath)
+	if err != nil {
+		return err
+	}
+	cmd := execwrap.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psCmd)
 	output, err := cmd.Output()
 	if err != nil {
 		return errfmt.Newf("failed to check Windows signature").Wrap(err)
@@ -342,8 +359,15 @@ func (d *BinaryDetector) verifyWindowsSignature(binaryPath string) error {
 
 // isTrustedSigner checks if the signer identity is in the trusted list (macOS)
 func (d *BinaryDetector) isTrustedSigner(identityOutput string) bool {
+	if d == nil {
+		return false
+	}
 	for _, trusted := range d.trustedSigners {
-		if strings.Contains(identityOutput, trusted) {
+		trimmed := strings.TrimSpace(trusted)
+		if trimmed == emptyValue {
+			continue
+		}
+		if strings.Contains(identityOutput, trimmed) {
 			return true
 		}
 	}
@@ -352,6 +376,9 @@ func (d *BinaryDetector) isTrustedSigner(identityOutput string) bool {
 
 // verifyTrustedGPGKey verifies the GPG key fingerprint is trusted (Linux)
 func (d *BinaryDetector) verifyTrustedGPGKey(gpgOutput string) error {
+	if d == nil {
+		return errfmt.Errorf("binary detector is nil")
+	}
 	// Extract key fingerprint from output
 	// GPG output format: "Primary key fingerprint: ABCD 1234 ..."
 	for line := range strings.SplitSeq(gpgOutput, "\n") {
@@ -359,10 +386,17 @@ func (d *BinaryDetector) verifyTrustedGPGKey(gpgOutput string) error {
 			// Extract fingerprint
 			parts := strings.Split(line, "Primary key fingerprint:")
 			if len(parts) > 1 {
-				fingerprint := strings.TrimSpace(strings.ReplaceAll(parts[1], " ", ""))
-				// Check against trusted keys
+				fingerprint := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(parts[1], " ", "")))
+				if fingerprint == emptyValue {
+					continue
+				}
+				// Check against trusted keys using exact constant-time match
 				for _, trusted := range d.trustedSigners {
-					if strings.EqualFold(fingerprint, trusted) || strings.Contains(fingerprint, trusted) {
+					cleanTrusted := strings.ToLower(strings.TrimSpace(strings.ReplaceAll(trusted, " ", "")))
+					if cleanTrusted == emptyValue {
+						continue
+					}
+					if subtle.ConstantTimeCompare([]byte(fingerprint), []byte(cleanTrusted)) == 1 {
 						return nil
 					}
 				}
@@ -375,10 +409,17 @@ func (d *BinaryDetector) verifyTrustedGPGKey(gpgOutput string) error {
 
 // isTrustedWindowsSigner checks if Windows signer is trusted
 func (d *BinaryDetector) isTrustedWindowsSigner(output string) bool {
+	if d == nil {
+		return false
+	}
 	// Parse certificate thumbprint or subject from output
 	// Check against trusted signers list
 	for _, trusted := range d.trustedSigners {
-		if strings.Contains(output, trusted) {
+		trimmed := strings.TrimSpace(trusted)
+		if trimmed == emptyValue {
+			continue
+		}
+		if strings.Contains(output, trimmed) {
 			return true
 		}
 	}
@@ -403,13 +444,18 @@ func GetBinaryHash(binaryPath string) (string, error) {
 
 // VerifyBinaryIntegrity verifies the migration binary against expected checksum
 func VerifyBinaryIntegrity(binaryPath, expectedHash string) error {
+	expected := strings.ToLower(strings.TrimSpace(expectedHash))
+	if expected == emptyValue {
+		return errfmt.Errorf("expected hash cannot be empty")
+	}
+
 	actualHash, err := GetBinaryHash(binaryPath)
 	if err != nil {
 		return err
 	}
 
-	if actualHash != expectedHash {
-		return errfmt.Errorf("hash mismatch: expected %s, got %s", expectedHash, actualHash)
+	if subtle.ConstantTimeCompare([]byte(strings.ToLower(actualHash)), []byte(expected)) != 1 {
+		return errfmt.Errorf("hash mismatch: expected %s, got %s", expected, actualHash)
 	}
 
 	return nil
