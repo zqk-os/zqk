@@ -14,8 +14,23 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+func validateGitArg(field, value string) error {
+	if err := strutil.ErrorOnBlank(value, "git %s is required", field); err != nil {
+		return err
+	}
+	trimmed := strings.TrimSpace(value)
+	if strings.HasPrefix(trimmed, "-") {
+		return errfmt.Errorf("git %s must not start with '-': %q", field, value)
+	}
+	if strings.ContainsRune(value, '\x00') {
+		return errfmt.Errorf("git %s must not contain NUL bytes", field)
+	}
+	return nil
+}
 
 const (
 	// DefaultGitRefPrefix is the default root for kernel git plumbing refs.
@@ -94,12 +109,15 @@ func (p *PlumbingEngine) RefPrefix() string {
 // Snapshot captures the storage directory into an isolated Git tree and commit,
 // pointing the given ref (under refPrefix) to it. Does not modify the working tree or index.
 func (p *PlumbingEngine) Snapshot(ctx context.Context, refName string, message string) (*SnapshotInfo, error) {
-	if refName == "" {
-		return nil, errfmt.Errorf("ref name is required")
+	if err := validateGitArg("refName", refName); err != nil {
+		return nil, err
 	}
 	fullRef := refName
 	if !strings.HasPrefix(fullRef, "refs/") {
 		fullRef = p.refPrefix + strings.TrimPrefix(refName, "/")
+	}
+	if err := validateGitArg("fullRef", fullRef); err != nil {
+		return nil, err
 	}
 
 	info, err := fileutil.Stat(p.storageDir)
@@ -110,14 +128,14 @@ func (p *PlumbingEngine) Snapshot(ctx context.Context, refName string, message s
 		return nil, errfmt.Errorf("storage dir is not a directory: %s", p.storageDir)
 	}
 
-	tmpIndex, err := os.CreateTemp("", "zqk-git-index-*")
+	tmpIndex, err := fileutil.CreateTemp("", "zqk-git-index-*")
 	if err != nil {
 		return nil, errfmt.Errorf("create temp index: %w", err)
 	}
 	tmpIndexPath := tmpIndex.Name()
 	_ = tmpIndex.Close()
-	_ = os.Remove(tmpIndexPath)
-	defer os.Remove(tmpIndexPath)
+	_ = fileutil.Remove(tmpIndexPath)
+	defer fileutil.Remove(tmpIndexPath)
 
 	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndexPath)
 
@@ -185,15 +203,18 @@ func (p *PlumbingEngine) Snapshot(ctx context.Context, refName string, message s
 // Restore unpacks the contents of the given snapshot ref into targetDir
 // without touching git working tree or index.
 func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir string) error {
-	if refName == "" {
-		return errfmt.Errorf("ref name is required")
+	if err := validateGitArg("refName", refName); err != nil {
+		return err
 	}
 	fullRef := refName
 	if !strings.HasPrefix(fullRef, "refs/") {
 		fullRef = p.refPrefix + strings.TrimPrefix(refName, "/")
 	}
+	if err := validateGitArg("fullRef", fullRef); err != nil {
+		return err
+	}
 
-	if err := os.MkdirAll(targetDir, paths.DirPerm755); err != nil {
+	if err := fileutil.MkdirAll(targetDir, paths.DirPerm755); err != nil {
 		return errfmt.Errorf("mkdir target dir: %w", err)
 	}
 
@@ -202,7 +223,7 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 		return errfmt.Errorf("rel storage dir: %w", err)
 	}
 
-	archiveCmd := execwrap.CommandContext(ctx, "git", "archive", fullRef, relStorageDir)
+	archiveCmd := execwrap.CommandContext(ctx, "git", "archive", fullRef, "--", relStorageDir)
 	archiveCmd.Dir = p.repoRoot
 	var tarBuf bytes.Buffer
 	archiveCmd.Stdout = &tarBuf
@@ -239,14 +260,19 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 		}
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(destPath, paths.DirPerm755); err != nil {
+			if err := fileutil.MkdirAll(destPath, paths.DirPerm755); err != nil {
 				return errfmt.Errorf("mkdir %s: %w", destPath, err)
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(destPath), paths.DirPerm755); err != nil {
+			if err := fileutil.MkdirAll(filepath.Dir(destPath), paths.DirPerm755); err != nil {
 				return errfmt.Errorf("mkdir parent %s: %w", destPath, err)
 			}
-			outFile, err := os.OpenFile(destPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(header.Mode))
+			// Strip special mode bits (SUID/SGID/sticky) from tar headers.
+			fileMode := os.FileMode(header.Mode) & 0o777
+			if fileMode == 0 {
+				fileMode = paths.FilePerm644
+			}
+			outFile, err := fileutil.OpenFile(destPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, fileMode)
 			if err != nil {
 				return errfmt.Errorf("create file %s: %w", destPath, err)
 			}
@@ -263,34 +289,32 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 
 // Push pushes plumbing refs to remote.
 func (p *PlumbingEngine) Push(ctx context.Context, remote string, refSpec string) error {
-	if remote == "" {
-		remote = p.remoteName
-	}
-	if refSpec == "" {
-		refSpec = fmt.Sprintf("%s*:%s*", p.refPrefix, p.refPrefix)
-	}
-
-	cmd := execwrap.CommandContext(ctx, "git", "push", remote, refSpec)
-	cmd.Dir = p.repoRoot
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errfmt.Errorf("git push %s %s (%s): %w", remote, refSpec, strings.TrimSpace(string(out)), err)
-	}
-	return nil
+	return p.runRemoteRefSpec(ctx, "push", remote, refSpec)
 }
 
 // Fetch fetches plumbing refs from remote.
 func (p *PlumbingEngine) Fetch(ctx context.Context, remote string, refSpec string) error {
+	return p.runRemoteRefSpec(ctx, "fetch", remote, refSpec)
+}
+
+func (p *PlumbingEngine) runRemoteRefSpec(ctx context.Context, verb, remote, refSpec string) error {
 	if remote == "" {
 		remote = p.remoteName
 	}
 	if refSpec == "" {
 		refSpec = fmt.Sprintf("%s*:%s*", p.refPrefix, p.refPrefix)
 	}
+	if err := validateGitArg("remote", remote); err != nil {
+		return err
+	}
+	if err := validateGitArg("refSpec", refSpec); err != nil {
+		return err
+	}
 
-	cmd := execwrap.CommandContext(ctx, "git", "fetch", remote, refSpec)
+	cmd := execwrap.CommandContext(ctx, "git", verb, "--", remote, refSpec)
 	cmd.Dir = p.repoRoot
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return errfmt.Errorf("git fetch %s %s (%s): %w", remote, refSpec, strings.TrimSpace(string(out)), err)
+		return errfmt.Errorf("git %s %s %s (%s): %w", verb, remote, refSpec, strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }
