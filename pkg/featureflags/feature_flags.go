@@ -9,6 +9,8 @@ package featureflags
 import (
 	"encoding/json"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -59,9 +61,15 @@ func NewFeatureFlags(projectRoot string) *FeatureFlags {
 // Load loads feature flags from disk
 // Fast, synchronous operation - no goroutines or timeouts that could hang
 func (ff *FeatureFlags) Load() error {
+	if ff == nil {
+		return errfmt.Errorf("feature flags manager is nil")
+	}
 	return concurrency.RunInLockWithLogger(
 		&ff.mu, LockNameFeatureFlagsLoad, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
+			if ff.flags == nil {
+				ff.flags = make(map[string]*FeatureFlag)
+			}
 
 			// Create directory if it doesn't exist
 			if err := fileutil.MkdirAll(filepath.Dir(ff.filePath), paths.DirPerm755); err != nil {
@@ -93,9 +101,16 @@ func (ff *FeatureFlags) Load() error {
 				return nil // Don't error on parse failure, just use defaults
 			}
 
-			// Load flags into map
+			// Load flags into map, skipping nil or blank-named entries
 			for _, flag := range flagsData.Flags {
-				ff.flags[flag.Name] = flag
+				if flag == nil || strings.TrimSpace(flag.Name) == "" {
+					continue
+				}
+				ff.flags[flag.Name] = &FeatureFlag{
+					Name:        flag.Name,
+					Enabled:     flag.Enabled,
+					Description: flag.Description,
+				}
 			}
 
 			// Ensure defaults exist
@@ -108,7 +123,10 @@ func (ff *FeatureFlags) Load() error {
 
 // Save saves feature flags to disk
 func (ff *FeatureFlags) Save() error {
-	return concurrency.RunInRLockWithLogger(
+	if ff == nil {
+		return errfmt.Errorf("feature flags manager is nil")
+	}
+	return concurrency.RunInLockWithLogger(
 		&ff.mu, LockNameFeatureFlagsSave, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			return ff.saveUnlocked()
@@ -117,13 +135,19 @@ func (ff *FeatureFlags) Save() error {
 }
 
 // saveUnlocked saves feature flags to disk without acquiring a lock
-// Caller must hold the lock (either RLock or Lock)
+// Caller must hold the exclusive lock
 func (ff *FeatureFlags) saveUnlocked() error {
-	// Convert map to array
+	// Convert map to deterministically sorted slice
 	flags := make([]*FeatureFlag, 0, len(ff.flags))
 	for _, flag := range ff.flags {
+		if flag == nil {
+			continue
+		}
 		flags = append(flags, flag)
 	}
+	sort.Slice(flags, func(i, j int) bool {
+		return flags[i].Name < flags[j].Name
+	})
 
 	flagsData := struct {
 		Flags []*FeatureFlag `json:"flags"`
@@ -141,7 +165,7 @@ func (ff *FeatureFlags) saveUnlocked() error {
 		return errfmt.Newf("failed to create feature flags directory").Wrap(err)
 	}
 
-	if err := fileutil.WriteFile(ff.filePath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(ff.filePath, data, paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write feature flags file").Wrap(err)
 	}
 
@@ -182,12 +206,15 @@ func (ff *FeatureFlags) initializeDefaults() {
 
 // IsEnabled checks if a feature flag is enabled
 func (ff *FeatureFlags) IsEnabled(name string) bool {
+	if ff == nil {
+		return false
+	}
 	var enabled bool
 	_ = concurrency.RunInRLockWithLogger(
 		&ff.mu, LockNameFeatureFlagsIsEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			flag, exists := ff.flags[name]
-			if !exists {
+			if !exists || flag == nil {
 				enabled = false
 				return nil
 			}
@@ -200,11 +227,17 @@ func (ff *FeatureFlags) IsEnabled(name string) bool {
 
 // SetEnabled sets a feature flag's enabled state
 func (ff *FeatureFlags) SetEnabled(name string, enabled bool) error {
+	if ff == nil {
+		return errfmt.Errorf("feature flags manager is nil")
+	}
 	return concurrency.RunInLockWithLogger(
 		&ff.mu, LockNameFeatureFlagsSetEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
+			if ff.flags == nil {
+				ff.flags = make(map[string]*FeatureFlag)
+			}
 			flag, exists := ff.flags[name]
-			if !exists {
+			if !exists || flag == nil {
 				// Create new flag
 				flag = &FeatureFlag{
 					Name:    name,
@@ -221,16 +254,26 @@ func (ff *FeatureFlags) SetEnabled(name string, enabled bool) error {
 	)
 }
 
-// GetFlag returns a feature flag by name
+// GetFlag returns a cloned copy of a feature flag by name
 func (ff *FeatureFlags) GetFlag(name string) (*FeatureFlag, bool) {
+	if ff == nil {
+		return nil, false
+	}
 	var flag *FeatureFlag
 	var exists bool
 	_ = concurrency.RunInRLockWithLogger(
 		&ff.mu, LockNameFeatureFlagsGetFlag, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			var ok bool
-			flag, ok = ff.flags[name]
-			exists = ok
+			existing, ok := ff.flags[name]
+			if !ok || existing == nil {
+				return nil
+			}
+			flag = &FeatureFlag{
+				Name:        existing.Name,
+				Enabled:     existing.Enabled,
+				Description: existing.Description,
+			}
+			exists = true
 			return nil
 		},
 	)
@@ -239,6 +282,9 @@ func (ff *FeatureFlags) GetFlag(name string) (*FeatureFlag, bool) {
 
 // GetAllFlags returns all feature flags
 func (ff *FeatureFlags) GetAllFlags() map[string]*FeatureFlag {
+	if ff == nil {
+		return map[string]*FeatureFlag{}
+	}
 	var result map[string]*FeatureFlag
 	_ = concurrency.RunInRLockWithLogger(
 		&ff.mu, LockNameFeatureFlagsGetAll, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -246,6 +292,9 @@ func (ff *FeatureFlags) GetAllFlags() map[string]*FeatureFlag {
 			// Return a copy
 			result = make(map[string]*FeatureFlag)
 			for name, flag := range ff.flags {
+				if flag == nil {
+					continue
+				}
 				result[name] = &FeatureFlag{
 					Name:        flag.Name,
 					Enabled:     flag.Enabled,
