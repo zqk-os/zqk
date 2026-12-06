@@ -92,17 +92,42 @@ func ValidateEvidence(repoRoot string, ev Evidence) error {
 		return fmt.Errorf("closure evidence requires a non-empty bundle_command_fingerprint")
 	}
 
-	// 1. Check bundle log on disk
+	// 1. Check bundle log on disk and enforce containment within repoRoot
+	absRoot, err := filepath.Abs(repoRoot)
+	if err != nil {
+		return fmt.Errorf("invalid repo root %q: %w", repoRoot, err)
+	}
+	if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = realRoot
+	}
+
 	resolvedLogPath := logPath
 	if !filepath.IsAbs(resolvedLogPath) {
-		resolvedLogPath = filepath.Join(repoRoot, resolvedLogPath)
+		resolvedLogPath = filepath.Join(absRoot, resolvedLogPath)
 	}
+	resolvedLogPath, err = filepath.Abs(resolvedLogPath)
+	if err != nil {
+		return fmt.Errorf("invalid bundle log path %q: %w", logPath, err)
+	}
+
 	fi, err := fileutil.Stat(resolvedLogPath)
 	if err != nil {
 		return fmt.Errorf("bundle log %q not found on disk: %w", logPath, err)
 	}
+	if fi.IsDir() {
+		return fmt.Errorf("bundle log %q is a directory, expected a regular file", logPath)
+	}
 	if fi.Size() == 0 {
 		return fmt.Errorf("bundle log %q is empty", logPath)
+	}
+
+	realLogPath, err := filepath.EvalSymlinks(resolvedLogPath)
+	if err != nil {
+		return fmt.Errorf("cannot resolve bundle log path %q: %w", logPath, err)
+	}
+	relLog, err := filepath.Rel(absRoot, realLogPath)
+	if err != nil || relLog == ".." || strings.HasPrefix(relLog, ".."+string(filepath.Separator)) || filepath.IsAbs(relLog) {
+		return fmt.Errorf("bundle log %q escapes repository root", logPath)
 	}
 
 	// 2. Read and verify health.jsonl
