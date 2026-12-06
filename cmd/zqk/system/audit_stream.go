@@ -17,7 +17,10 @@ func NewAuditStreamCmd() *cobra.Command {
 		Use:   "audit-stream",
 		Short: "Stream real-time audit events",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := context.Background() // Background: request-or-shutdown derived
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background() // Background: request-or-shutdown derived
+			}
 
 			// For demonstration of the in-memory Event Bus stream pattern:
 			// (In production, this would tail a JSONL WAL file or connect to daemon RPC)
@@ -26,14 +29,20 @@ func NewAuditStreamCmd() *cobra.Command {
 			ch := stream.Subscribe(ctx)
 
 			// A real CLI would connect to the daemon and receive events over IPC.
-			// For now, it blocks waiting on the stream.
-			for record := range ch {
-				b, err := json.Marshal(record)
-				if err == nil {
-					fmt.Fprintln(cmd.OutOrStdout(), string(b))
+			for {
+				select {
+				case <-ctx.Done():
+					return nil
+				case record, ok := <-ch:
+					if !ok {
+						return nil
+					}
+					b, err := json.Marshal(record)
+					if err == nil {
+						fmt.Fprintln(cmd.OutOrStdout(), string(b))
+					}
 				}
 			}
-			return nil
 		},
 	})
 	return cmd

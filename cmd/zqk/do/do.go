@@ -100,6 +100,9 @@ func runDo(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 }
 
 func renderDoSummary(cmd *cobra.Command, res *clipkg.AutoExecResult) {
+	if res == nil {
+		return
+	}
 	var buf strings.Builder
 	target := res.TargetBLIID
 	if target == "" {

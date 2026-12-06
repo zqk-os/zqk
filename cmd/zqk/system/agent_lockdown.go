@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
@@ -32,6 +33,9 @@ func runAgentLockdown(cmd *cobra.Command, unlock bool) error {
 		return err
 	}
 	projectRoot := ProjectRootOrResolve("")
+	if projectRoot == emptyValue {
+		return errfmt.Errorf("project root not found")
+	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
 	dirs := []string{".gemini", ".ide", ".claude"}
@@ -40,10 +44,10 @@ func runAgentLockdown(cmd *cobra.Command, unlock bool) error {
 		target := filepath.Join(projectRoot, dir)
 		var args []string
 		if unlock {
-			args = []string{"-R", "nouchg", target}
+			args = []string{"-R", "nouchg", "--", target}
 			logger.Info("Unlocking agent directory: " + target)
 		} else {
-			args = []string{"-R", "uchg", target}
+			args = []string{"-R", "uchg", "--", target}
 			logger.Info("Locking agent directory: " + target)
 		}
 
