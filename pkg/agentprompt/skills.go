@@ -18,7 +18,17 @@ import (
 
 // SyncASKTwins scans the .zqk/skills/ directory and creates missing kernel agent_skill objects.
 func SyncASKTwins(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, projectRoot string) error {
-	skillsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
+	if sp == nil {
+		return fmt.Errorf("agentprompt: storage provider is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	root := strings.TrimSpace(projectRoot)
+	if root == "" {
+		return fmt.Errorf("agentprompt: project root is required")
+	}
+	skillsDir := filepath.Join(root, paths.ProjectDataDir, paths.SkillsSubdir)
 	entries, err := fileutil.ReadDir(skillsDir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
@@ -101,6 +111,9 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 	if sp == nil {
 		return &SkillEnforcement{}, nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	storageCtx := &pkgctx.StorageContext{}
 
 	filter := storage.ListFilter{
@@ -142,7 +155,12 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 
 		path, _ := skillObj[objects.FieldKeyFilePath].(string)
 		if path != "" {
-			skillMdPath := resolveSkillMarkdownPath(opt.ProjectRoot, path)
+			skillMdPath, err := resolveSkillMarkdownPathSafe(opt.ProjectRoot, path)
+			if err != nil {
+				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+				logger.Error("Skill path failed containment check", err, logging.String("skill", id), logging.String("path", path))
+				return fmt.Errorf("skill %s failed seal verification: %w", id, err)
+			}
 			content, err := fileutil.ReadFile(skillMdPath)
 			if err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -236,22 +254,40 @@ func relatedASKRefs(persona map[string]any) []string {
 
 // resolveSkillMarkdownPath joins projectRoot for relative paths and maps skill
 // directories to SKILL.md. Paths that already end in .md are used as-is.
+// Returns empty string if a relative path escapes projectRoot.
 func resolveSkillMarkdownPath(projectRoot, path string) string {
-	skillMdPath := strings.TrimSpace(path)
-	if skillMdPath == "" {
-		return skillMdPath
+	resolved, err := resolveSkillMarkdownPathSafe(projectRoot, path)
+	if err != nil {
+		return ""
 	}
-	if !filepath.IsAbs(skillMdPath) && projectRoot != "" {
-		skillMdPath = filepath.Join(projectRoot, skillMdPath)
+	return resolved
+}
+
+// resolveSkillMarkdownPathSafe joins projectRoot for relative paths and maps skill
+// directories to SKILL.md, rejecting relative paths that escape projectRoot.
+func resolveSkillMarkdownPathSafe(projectRoot, path string) (string, error) {
+	rawPath := strings.TrimSpace(path)
+	if rawPath == "" {
+		return rawPath, nil
+	}
+	skillMdPath := rawPath
+	cleanRoot := strings.TrimSpace(projectRoot)
+	if !filepath.IsAbs(rawPath) && cleanRoot != "" {
+		cleanRoot = filepath.Clean(cleanRoot)
+		skillMdPath = filepath.Join(cleanRoot, rawPath)
+		rel, err := filepath.Rel(cleanRoot, skillMdPath)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("skill path %q escapes project root", rawPath)
+		}
 	}
 	lower := strings.ToLower(skillMdPath)
 	if strings.HasSuffix(lower, ".md") {
-		return skillMdPath
+		return skillMdPath, nil
 	}
 	if st, err := fileutil.Stat(skillMdPath); err == nil && !st.IsDir() {
-		return skillMdPath
+		return skillMdPath, nil
 	}
-	return filepath.Join(skillMdPath, "SKILL.md")
+	return filepath.Join(skillMdPath, "SKILL.md"), nil
 }
 
 func skillMatchesQuery(query, title, desc, summary string) bool {
@@ -388,7 +424,7 @@ func (s *SkillEnforcement) GeneratePromptSection() string {
 
 // GeneratePromptSectionRefs is the default skill section: links, not copied instruction bodies.
 func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
-	if len(s.RelevantSkills) == 0 {
+	if s == nil || len(s.RelevantSkills) == 0 {
 		return "## Relevant Agent Skills\nNo specialized skills discovered for this task.\n"
 	}
 
@@ -415,7 +451,7 @@ func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
 
 // GeneratePromptSectionOpts inlines instruction bodies. Do not persist this on agent_task.
 func (s *SkillEnforcement) GeneratePromptSectionOpts(maxInstrRunes int) string {
-	if len(s.RelevantSkills) == 0 {
+	if s == nil || len(s.RelevantSkills) == 0 {
 		return "## Relevant Agent Skills\nNo specialized skills discovered for this task.\n"
 	}
 	if maxInstrRunes <= 0 {

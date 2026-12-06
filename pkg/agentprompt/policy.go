@@ -19,6 +19,12 @@ type PolicyEnforcement struct {
 // LoadActivePolicies fetches all active policy objects from the Knowledge Kernel.
 // Prefer LoadBoundPolicies for task prompts — the full catalog must not be inlined.
 func LoadActivePolicies(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) (*PolicyEnforcement, error) {
+	if sp == nil {
+		return &PolicyEnforcement{}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	storageCtx := &pkgctx.StorageContext{}
 	filter := storage.ListFilter{
 		Kind: objects.KindPolicy,
@@ -42,6 +48,9 @@ func LoadActivePolicies(ctx context.Context, sp storage.ObjectStorageProvider, s
 func LoadBoundPolicies(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, personaID string) (*PolicyEnforcement, error) {
 	if sp == nil {
 		return &PolicyEnforcement{}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	var ids []string
 	if pid := strings.TrimSpace(personaID); pid != "" && strings.HasPrefix(strings.ToUpper(pid), "PER-") {
@@ -143,7 +152,7 @@ func (p *PolicyEnforcement) GeneratePromptSection() string {
 
 // GeneratePromptSectionRefs is the default policy section: links, not copied bodies.
 func (p *PolicyEnforcement) GeneratePromptSectionRefs() string {
-	if len(p.ActivePolicies) == 0 {
+	if p == nil || len(p.ActivePolicies) == 0 {
 		return paths.RewriteCanonicalCLIInvocations("## Policy Compliance\nBound by the active policy catalog (`zqk object list policy --filter status=active`).\n")
 	}
 
@@ -165,7 +174,7 @@ func (p *PolicyEnforcement) GeneratePromptSectionRefs() string {
 
 // GeneratePromptSectionBodies inlines policy descriptions. Do not persist this on agent_task.
 func (p *PolicyEnforcement) GeneratePromptSectionBodies() string {
-	if len(p.ActivePolicies) == 0 {
+	if p == nil || len(p.ActivePolicies) == 0 {
 		return "## Policy Compliance\nNo active policies found.\n"
 	}
 

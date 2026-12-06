@@ -3,6 +3,7 @@ package nodesovereignty
 import (
 	"encoding/json"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -40,6 +41,14 @@ func RegisterIDEPinAdapter(a IDEPinAdapter) {
 	idePinAdapters = append(idePinAdapters, a)
 }
 
+func snapshotIDEPinAdapters() []IDEPinAdapter {
+	idePinAdaptersMu.RLock()
+	adapters := make([]IDEPinAdapter, len(idePinAdapters))
+	copy(adapters, idePinAdapters)
+	idePinAdaptersMu.RUnlock()
+	return adapters
+}
+
 // IsGlobalMCPConfig reports whether configPath is a host-global MCP configuration
 // pin rather than a project workspace configuration.
 // If an adapter is provided, detection is delegated to that adapter; otherwise
@@ -52,19 +61,16 @@ func IsGlobalMCPConfig(projectRoot, configPath string, adapter ...IDEPinAdapter)
 	if len(adapter) > 0 && adapter[0] != nil {
 		return adapter[0].IsGlobalConfig(projectRoot, clean)
 	}
-	idePinAdaptersMu.RLock()
-	for _, a := range idePinAdapters {
+	for _, a := range snapshotIDEPinAdapters() {
 		if a.IsGlobalConfig(projectRoot, clean) {
-			idePinAdaptersMu.RUnlock()
 			return true
 		}
 	}
-	idePinAdaptersMu.RUnlock()
 
-	if projectRoot != "" {
+	if strings.TrimSpace(projectRoot) != "" {
 		root := filepath.Clean(strings.TrimSpace(projectRoot))
 		rel, err := filepath.Rel(root, clean)
-		if err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return false
 		}
 	}
@@ -89,15 +95,25 @@ func ReadGlobalMCPPin(configPath string, adapter ...IDEPinAdapter) string {
 	if servers == nil {
 		return ""
 	}
-	for _, raw := range servers {
-		cfg, _ := raw.(map[string]any)
+	keys := make([]string, 0, len(servers))
+	for k := range servers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, name := range keys {
+		cfg, _ := servers[name].(map[string]any)
 		if cfg == nil {
 			continue
 		}
 		if env, ok := cfg["env"].(map[string]any); ok {
-			for k, v := range env {
+			envKeys := make([]string, 0, len(env))
+			for k := range env {
+				envKeys = append(envKeys, k)
+			}
+			sort.Strings(envKeys)
+			for _, k := range envKeys {
 				if strings.EqualFold(k, "ZQK_PROJECT_ROOT") || strings.EqualFold(k, zqkenv.ProjectRoot().Name()) {
-					if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+					if s, ok := env[k].(string); ok && strings.TrimSpace(s) != "" {
 						return strings.TrimSpace(s)
 					}
 				}
@@ -118,14 +134,12 @@ func RefuseGlobalMCPPinRewrite(projectRoot, configPath string, adapter ...IDEPin
 	if len(adapter) > 0 && adapter[0] != nil {
 		activeAdapter = adapter[0]
 	} else {
-		idePinAdaptersMu.RLock()
-		for _, a := range idePinAdapters {
+		for _, a := range snapshotIDEPinAdapters() {
 			if a.IsGlobalConfig(projectRoot, configPath) {
 				activeAdapter = a
 				break
 			}
 		}
-		idePinAdaptersMu.RUnlock()
 	}
 
 	if activeAdapter != nil {

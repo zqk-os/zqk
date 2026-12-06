@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // ContextScope controls the breadth of prepared agent context.
@@ -183,10 +185,13 @@ func discoverArchitectureDocs(projectRoot string, limit int) []string {
 	var adrs []string
 	var other []string
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			continue
 		}
 		name := entry.Name()
+		if appledouble.SkipNameInReadDir(name) || strings.HasPrefix(name, ".") {
+			continue
+		}
 		if !strings.HasSuffix(strings.ToLower(name), ".md") {
 			continue
 		}
