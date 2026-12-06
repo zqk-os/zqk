@@ -759,22 +759,17 @@ func (v *WhatsNextMaterializedView) SaveToLiteFile() error {
 	if err := fileutil.EnsureDir(filepath.Dir(targetPath)); err != nil {
 		return fmt.Errorf("mkdir .zqk/state: %w", err)
 	}
+	if info, lstatErr := fileutil.Lstat(targetPath); lstatErr == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to overwrite non-regular whats_next_lite file %s", targetPath)
+	}
 
 	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal whats_next_lite: %w", err)
 	}
 
-	tmpFile := fmt.Sprintf("%s.tmp.%d", targetPath, time.Now().UnixNano())
-	if err := fileutil.WriteFile(tmpFile, data, paths.FilePerm644); err != nil {
-		return fmt.Errorf("write temp whats_next_lite: %w", err)
-	}
-
-	if err := fileutil.Rename(tmpFile, targetPath); err != nil {
-		if rErr := fileutil.Remove(tmpFile); rErr != nil {
-			// clean up attempt complete
-		}
-		return fmt.Errorf("rename whats_next_lite: %w", err)
+	if err := fileutil.WriteFileAtomic(targetPath, data, paths.FilePerm600); err != nil {
+		return fmt.Errorf("write whats_next_lite: %w", err)
 	}
 
 	return nil
@@ -1101,9 +1096,11 @@ func GetOrRecoverPayload(ctx context.Context, sp storage.ObjectStorageProvider, 
 			payload.Recovering = false
 			payload.DegradedReason = ""
 			targetPath := WhatsNextLiteFilePath(projectRoot)
-			if data, errM := json.MarshalIndent(payload, "", "  "); errM == nil {
-				if wErr := fileutil.WriteFile(targetPath, data, paths.FilePerm644); wErr != nil {
-					// write attempted
+			if info, lstatErr := fileutil.Lstat(targetPath); lstatErr != nil || info.Mode().IsRegular() {
+				if data, errM := json.MarshalIndent(payload, "", "  "); errM == nil {
+					if wErr := fileutil.WriteFileAtomic(targetPath, data, paths.FilePerm600); wErr != nil {
+						// write attempted
+					}
 				}
 			}
 			return payload, nil
