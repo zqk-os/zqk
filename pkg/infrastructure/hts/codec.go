@@ -2,6 +2,7 @@ package hts
 
 import (
 	"context"
+	"maps"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -20,9 +21,17 @@ func NewCodec(store storage.ObjectStorageProvider) *Codec {
 
 // Compress removes redundant fields from an object based on its spec.
 func (c *Codec) Compress(ctx context.Context, obj map[string]any) (map[string]any, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if obj == nil {
+		return nil, nil
+	}
 	kind, _ := obj[objects.FieldKeyKind].(string)
 	if kind == "" {
-		return obj, nil
+		return maps.Clone(obj), nil
 	}
 
 	// For the prototype, we simply omit fields that have empty values
@@ -46,10 +55,19 @@ func (c *Codec) Compress(ctx context.Context, obj map[string]any) (map[string]an
 
 // Decompress restores omitted fields using the local ontology.
 func (c *Codec) Decompress(ctx context.Context, obj map[string]any) (map[string]any, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	// In a real implementation, this would look up the object_spec
 	// and fill in missing fields with their default values.
-	if _, ok := obj[objects.FieldKeySchemaVersion]; !ok {
-		obj[objects.FieldKeySchemaVersion] = objects.DefaultSchemaVersion
+	out := maps.Clone(obj)
+	if out == nil {
+		out = make(map[string]any)
 	}
-	return obj, nil
+	if _, ok := out[objects.FieldKeySchemaVersion]; !ok {
+		out[objects.FieldKeySchemaVersion] = objects.DefaultSchemaVersion
+	}
+	return out, nil
 }

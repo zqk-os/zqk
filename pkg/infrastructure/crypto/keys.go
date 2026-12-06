@@ -54,11 +54,17 @@ func NewEd25519ManagerFromSeed(seedHex string) (*Ed25519Manager, error) {
 }
 
 func (m *Ed25519Manager) Sign(data []byte) (string, error) {
+	if m == nil || len(m.privateKey) != ed25519.PrivateKeySize {
+		return "", fmt.Errorf("invalid private key size: expected %d", ed25519.PrivateKeySize)
+	}
 	sig := ed25519.Sign(m.privateKey, data)
 	return hex.EncodeToString(sig), nil
 }
 
 func (m *Ed25519Manager) PublicKey() string {
+	if m == nil {
+		return ""
+	}
 	return hex.EncodeToString(m.publicKey)
 }
 
@@ -66,6 +72,9 @@ func (m *Ed25519Manager) Verify(data []byte, signature string, publicKey string)
 	sig, err := hex.DecodeString(signature)
 	if err != nil {
 		return false, err
+	}
+	if len(sig) != ed25519.SignatureSize {
+		return false, nil
 	}
 	pub, err := hex.DecodeString(publicKey)
 	if err != nil {
