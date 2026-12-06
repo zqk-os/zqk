@@ -274,7 +274,20 @@ zqk daemon service cleanup-legacy
 zqk daemon service uninstall
 ```
 
-### 7.3 Troubleshooting & Diagnostics
+### 7.3 Strict Health Gating, Binary Recycle & Resource Telemetry
+```bash
+# Fail-closed fleet health gate (exits non-zero if overseer is down or any enabled daemon is stopped, errored, or stale)
+zqk daemon status --strict
+
+# Recycle all enabled daemons onto a freshly compiled binary
+zqk daemon recycle --timeout 30s
+
+# Live RSS, CPU, and host .test process telemetry with CI alert thresholds
+zqk daemon top --format json
+zqk daemon top --max-rss-mb 512 --max-test-procs 16 --count 3 --interval 2s
+```
+
+### 7.4 Troubleshooting & Diagnostics
 - **Check socket connectivity**: `ls -la .zqk/state/daemon/overseer.sock`
 - **Check lock status**: If the overseer refuses to start, check `.zqk/state/locks/overseer.lock` for stale PID flock holders.
 - **View overseer output**: Tail `<projectRoot>/.zqk/logs/overseer.launchd.err` for host-level launch exceptions.
