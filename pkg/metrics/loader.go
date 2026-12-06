@@ -39,16 +39,37 @@ func NewProfileLoader(profilesDir string) *ProfileLoader {
 	}
 }
 
+func validateMetricsProfileName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == emptyValue || trimmed == "." || trimmed == ".." || strings.ContainsAny(trimmed, "/\\\x00") {
+		return emptyValue, errfmt.Errorf("invalid metrics profile name %q", name)
+	}
+	return trimmed, nil
+}
+
 // LoadProfile loads a profile and resolves its inheritance chain
 func (pl *ProfileLoader) LoadProfile(name string) (*SamplerProfile, error) {
-	path := pl.resolveProfilePath(name)
-	return pl.cache.Load(name, stampmemo.Of(path), func() (*SamplerProfile, error) {
-		return pl.loadProfileRecursive(name, make(map[string]bool))
+	if pl == nil {
+		return nil, errfmt.Errorf("profile loader is nil")
+	}
+	cleanName, err := validateMetricsProfileName(name)
+	if err != nil {
+		return nil, err
+	}
+	path := pl.resolveProfilePath(cleanName)
+	return pl.cache.Load(cleanName, stampmemo.Of(path), func() (*SamplerProfile, error) {
+		return pl.loadProfileRecursive(cleanName, make(map[string]bool))
 	})
 }
 
 // loadProfileRecursive recursively loads profile and resolves inheritance
 func (pl *ProfileLoader) loadProfileRecursive(name string, visited map[string]bool) (*SamplerProfile, error) {
+	cleanName, err := validateMetricsProfileName(name)
+	if err != nil {
+		return nil, err
+	}
+	name = cleanName
+
 	// Check for circular inheritance
 	if visited[name] {
 		return nil, errfmt.Errorf("circular inheritance detected: %s", name)
@@ -59,6 +80,9 @@ func (pl *ProfileLoader) loadProfileRecursive(name string, visited map[string]bo
 	profilePath := pl.resolveProfilePath(name)
 	if profilePath == emptyValue {
 		return nil, errfmt.Errorf("metrics profile not found: %s", name)
+	}
+	if pl.profilesDir != emptyValue && !paths.UnderProjectRoot(pl.profilesDir, profilePath) {
+		return nil, errfmt.Errorf("metrics profile path escapes profiles directory: %s", name)
 	}
 
 	// Load the profile file
@@ -126,5 +150,8 @@ func findMetricsProfilesDir() string {
 
 // ClearCache clears the profile cache
 func (pl *ProfileLoader) ClearCache() {
+	if pl == nil {
+		return
+	}
 	pl.cache.Reset()
 }
