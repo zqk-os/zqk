@@ -77,7 +77,7 @@ pkg/adapters/sync/
 
 ## Command Taxonomy & Ergonomics
 
-The CLI sync interface exposes six subcommands under `zqk sync` (supporting global `-f, --format` output in `json`, `yaml`, `table`, `json-rpc`, or `stream`):
+The CLI sync interface exposes three primary subcommands under `zqk sync`:
 
 ### 1. `zqk sync github`
 
@@ -119,46 +119,6 @@ zqk sync status
 - `GitHub Issues Synchronized`: Total count of backlog items originating from GitHub.
 - `Linear Tickets Synchronized`: Total count of backlog items originating from Linear.
 - `Total Synced Work Units`: Combined sum of all externally synchronized backlog units.
-
-### 4. `zqk sync specs`
-
-Synchronizes built-in kernel and CLI specs embedded in the active `zqk` binary to the local workspace:
-
-```bash
-zqk sync specs [--dry-run] [-f yaml|json]
-```
-
-**Supported Flags:**
-- `--dry-run`: Report outdated or missing built-in specs without modifying disk.
-
-### 5. `zqk sync hooks`
-
-Synchronizes managed git hook templates (`tools/git-hooks` → `.git/hooks`) and manages hook enablement state:
-
-```bash
-zqk sync hooks [--dry-run] [--list] [--from-builtin] [--force]
-```
-
-**Supported Flags:**
-- `--source`: Source directory containing git hook templates (default `tools/git-hooks`).
-- `--target`: Target directory to install git hooks (default `.git/hooks`).
-- `--dry-run`: Report drift only and exit with an error if hooks are out of sync.
-- `--list`: List installed hooks with their enabled or disabled state.
-- `--enable <hook>`: Re-enable a previously disabled hook (e.g. `pre-commit`).
-- `--disable <hook>`: Disable a hook by name without removing its template.
-- `--from-builtin`: Refresh managed hook templates from the built-in `zqk` templates before syncing.
-- `--force`: Overwrite custom or hand-edited hook templates with the built-in `zqk` templates.
-
-### 6. `zqk sync all`
-
-Synchronizes both built-in specs and managed git hooks in a single idempotent pass:
-
-```bash
-zqk sync all [--dry-run] [-f yaml|json]
-```
-
-**Supported Flags:**
-- `--dry-run`: Report outdated specs and git hooks without modifying disk.
 
 ---
 
