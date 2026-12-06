@@ -73,38 +73,38 @@ func removeSubscription(list []subscribedHandler, subID uint64) []subscribedHand
 	return list
 }
 
-// Subscribe registers a handler for a specific topic.
-// Returns an idempotent unsubscribe function.
-func (b *TopicBus) Subscribe(topic string, handler EventHandler) func() {
+func (b *TopicBus) addSubscription(handler EventHandler, attach func(subscribedHandler), detach func(uint64)) func() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-
 	b.nextSubID++
 	subID := b.nextSubID
-	b.handlers[topic] = append(b.handlers[topic], subscribedHandler{id: subID, fn: handler})
+	attach(subscribedHandler{id: subID, fn: handler})
+	b.mu.Unlock()
 
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		b.handlers[topic] = removeSubscription(b.handlers[topic], subID)
+		detach(subID)
 	}
+}
+
+// Subscribe registers a handler for a specific topic.
+// Returns an idempotent unsubscribe function.
+func (b *TopicBus) Subscribe(topic string, handler EventHandler) func() {
+	return b.addSubscription(
+		handler,
+		func(entry subscribedHandler) { b.handlers[topic] = append(b.handlers[topic], entry) },
+		func(subID uint64) { b.handlers[topic] = removeSubscription(b.handlers[topic], subID) },
+	)
 }
 
 // SubscribeAll registers a handler that receives all topics.
 // Returns an idempotent unsubscribe function.
 func (b *TopicBus) SubscribeAll(handler EventHandler) func() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.nextSubID++
-	subID := b.nextSubID
-	b.allHandlers = append(b.allHandlers, subscribedHandler{id: subID, fn: handler})
-
-	return func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.allHandlers = removeSubscription(b.allHandlers, subID)
-	}
+	return b.addSubscription(
+		handler,
+		func(entry subscribedHandler) { b.allHandlers = append(b.allHandlers, entry) },
+		func(subID uint64) { b.allHandlers = removeSubscription(b.allHandlers, subID) },
+	)
 }
 
 // Publish emits a payload to all subscribers of the topic and records it in history.
