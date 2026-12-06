@@ -37,6 +37,10 @@ const (
 
 	complianceLogRelFile      = "zgrep_compliance.jsonl"
 	unknownComplianceToolName = "unknown"
+
+	complianceScannerInitBufSize = 64 * 1024
+	complianceScannerMaxBufSize  = 2 * 1024 * 1024
+	maxSinceWindowDays           = 100000
 )
 
 var complianceWriteMu sync.Mutex
@@ -130,12 +134,22 @@ func DetectRawFindNonCompliance(commandLine, projectRoot string) (bool, string) 
 	return false, ""
 }
 
+func isSystemTempPath(target string) bool {
+	cleaned := filepath.Clean(target)
+	for _, prefix := range []string{"/tmp", "/var", "/private/tmp"} {
+		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func isOutsideRepoTarget(target, projectRoot string) bool {
 	if target == "" || target == "." || !filepath.IsAbs(target) {
-		return strings.HasPrefix(target, "/tmp") || strings.HasPrefix(target, "/var") || strings.HasPrefix(target, "/private/tmp")
+		return isSystemTempPath(target)
 	}
 	if strings.TrimSpace(projectRoot) == "" {
-		return strings.HasPrefix(target, "/tmp") || strings.HasPrefix(target, "/var") || strings.HasPrefix(target, "/private/tmp")
+		return isSystemTempPath(target)
 	}
 	absRoot, errRoot := filepath.Abs(projectRoot)
 	absTarget, errTarget := filepath.Abs(target)
@@ -216,8 +230,8 @@ func ParseSinceWindow(raw string, now time.Time) (time.Time, error) {
 	}
 	if strings.HasSuffix(trimmed, "d") && len(trimmed) > 1 {
 		days, err := strconv.Atoi(strings.TrimSuffix(trimmed, "d"))
-		if err != nil || days <= 0 {
-			return time.Time{}, fmt.Errorf("invalid --since day duration %q (expected positive integer like 7d)", raw)
+		if err != nil || days <= 0 || days > maxSinceWindowDays {
+			return time.Time{}, fmt.Errorf("invalid --since day duration %q (expected positive integer <= %d like 7d)", raw, maxSinceWindowDays)
 		}
 		return now.UTC().Add(-time.Duration(days) * 24 * time.Hour), nil
 	}
@@ -303,6 +317,7 @@ func SummarizeComplianceSince(projectRoot string, since time.Time) (ComplianceSu
 	defer func() { _ = f.Close() }()
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, complianceScannerInitBufSize), complianceScannerMaxBufSize)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
