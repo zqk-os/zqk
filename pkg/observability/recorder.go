@@ -113,14 +113,22 @@ func (b *defaultBuilder) Build() (Data, error) {
 		return Data{}, errfmt.Errorf("metric operation is required")
 	}
 
+	// Clone tags and fields so subsequent builder mutations cannot alter built Data snapshots.
+	tagsCopy := make([]string, len(b.tags))
+	copy(tagsCopy, b.tags)
+	fieldsCopy := make(map[string]any, len(b.fields))
+	for k, v := range b.fields {
+		fieldsCopy[k] = v
+	}
+
 	// Build metric data
 	data := Data{
 		Operation: b.operation,
 		Duration:  b.duration,
 		Success:   b.err == nil,
 		Timestamp: time.Now(),
-		Tags:      b.tags,
-		Fields:    b.fields,
+		Tags:      tagsCopy,
+		Fields:    fieldsCopy,
 	}
 
 	if b.err != nil {
@@ -179,6 +187,9 @@ func (r *InMemoryRecorder) Record(operation string, builder Builder) error {
 	if !r.enabled {
 		return nil
 	}
+	if builder == nil {
+		return errfmt.Errorf("metric builder is required")
+	}
 	data, err := builder.Build()
 	if err != nil {
 		return err
@@ -201,6 +212,7 @@ func (r *InMemoryRecorder) Records() []Data {
 func (r *InMemoryRecorder) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	clear(r.records)
 	r.records = r.records[:0]
 }
 
