@@ -25,6 +25,8 @@ cmd/zqk/mcp/
 ├── daemon.go                                   # 'zqk mcp daemon': Long-lived multi-client TCP service
 ├── daemon_control.go                           # PID management, process liveness check, diagnostics payload
 ├── ensure.go                                   # 'zqk mcp ensure': Idempotent daemon & role symlink healthcheck
+├── doctor.go                                   # 'zqk mcp doctor': End-to-end config, socket, probe & side-effect diagnostics
+├── prune.go                                    # 'zqk mcp prune': Reclaim stale ZQK-managed MCP config entries (workspace or global)
 ├── supervise.go                                # 'zqk mcp supervise': Process watchdog, auto-restart loop, stop lifecycle
 ├── proxy.go                                    # 'zqk mcp proxy': Lightweight stdio-to-TCP bridge
 ├── ide_adapter.go                              # 'zqk mcp ide-adapter' / 'cursor-adapter': IDE stdio harness
@@ -114,6 +116,8 @@ The MCP command suite exposes specialized entrypoints designed for both manual o
 | `zqk mcp supervise` | Self-healing daemon watchdog | Background daemon | Detached Setsid (`--loop`) | Automated background reliability management |
 | `zqk mcp ensure` | Idempotent health validator | One-shot execution | Local socket probe | Pre-launch IDE hooks, CI pipelines, shell init |
 | `zqk mcp install` | Automatic IDE configuration | One-shot configuration | Filesystem CAS | Developer onboarding, IDE setup |
+| `zqk mcp doctor` | End-to-end MCP diagnostics & probes | One-shot audit | Local config + socket probes | Operator triage, CI pipelines (`-f text\|json\|yaml`) |
+| `zqk mcp prune` | Reclaim stale ZQK-managed MCP entries | One-shot cleanup | Filesystem config hygiene | Workspace/global config cleanup (`--dry-run`, `--global`) |
 | `zqk mcp list-tools` | Introspect exposed MCP tools | One-shot query | stdout table / JSON | Debugging, agent capability verification |
 
 ---
@@ -229,16 +233,23 @@ The ZQK MCP subsystem includes native auto-configuration and adapter harnesses f
 ### One-Click Installation (`zqk mcp install`)
 Running `zqk mcp install` inside any project root automatically inspects installed IDE environments, generates the requisite project-local `.mcp.json` configuration payloads, registers role symlinks, and sets up project hooks.
 
-### Diagnostics & Stale Process Hygiene (`zqk mcp doctor` & `zqk mcp prune`)
-Operators and CI pipelines can verify project-local MCP configuration health and reclaim stale daemon processes with structured output parity (`table`, `json`, or `yaml`):
+### Diagnostics & Stale Config Hygiene (`zqk mcp doctor` & `zqk mcp prune`)
+Operators and CI pipelines can verify project-local MCP configuration health, run live protocol probes, and reclaim stale ZQK-managed MCP entries with structured output parity (`text`, `json`, or `yaml`):
 
 ```bash
 # Audit project-local .mcp.json configuration, socket health, and daemon binary freshness
 zqk mcp doctor -f yaml
 zqk mcp doctor -f json
 
-# Prune orphaned or stale MCP processes cleanly
-zqk mcp prune -f yaml
+# Run targeted host diagnostics with custom probe count and timeout
+zqk mcp doctor --host claude-code --probes 3 --probe-timeout 5s -f yaml
+
+# Optionally verify a side-effect command after '--'
+zqk mcp doctor --side-effects -- zqk system check --incremental
+
+# Preview or apply stale ZQK-managed MCP entry pruning (workspace or global)
+zqk mcp prune --dry-run -f yaml
+zqk mcp prune --global --dry-run -f json
 ```
 
 ---
