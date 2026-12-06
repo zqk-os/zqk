@@ -7,6 +7,7 @@ package cli
 
 import (
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
 const (
@@ -57,6 +58,9 @@ func FieldsHarnessFlagNames(includeListKinds bool) []string {
 }
 
 func AddFieldsFlags(cmd *cobra.Command, includeListKinds bool) {
+	if cmd == nil || cmd.Flags() == nil {
+		return
+	}
 	if includeListKinds {
 		cmd.Flags().Bool(fieldsFlagListKinds, false, fieldsFlagHelpListKinds)
 	}
@@ -71,6 +75,9 @@ func AddFieldsFlags(cmd *cobra.Command, includeListKinds bool) {
 // Use for any command that uses AddFieldsFlags. Skips flags not present on cmd (zero value).
 // Returns an error when a registered flag cannot be read (does not swallow Get* errors).
 func ParseFieldsFlags(cmd *cobra.Command) (FieldsOptions, error) {
+	if cmd == nil || cmd.Flags() == nil {
+		return FieldsOptions{}, errfmt.Errorf("command is nil")
+	}
 	opts := FieldsOptions{}
 	var bag FlagBag
 	if cmd.Flags().Lookup(fieldsFlagListKinds) != nil {
