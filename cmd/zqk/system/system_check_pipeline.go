@@ -380,6 +380,7 @@ func runSystemCheckPipelineWithOutcome(
 			if plLoad.cancelCtx != nil {
 				select {
 				case <-setupDone:
+					setupTimer.Stop()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, msgLoadersReady)
 					}
@@ -389,11 +390,13 @@ func runSystemCheckPipelineWithOutcome(
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, "Loaders timed out, continuing...")
 					}
 				case <-plLoad.cancelCtx.Done():
+					setupTimer.Stop()
 					return nil, plLoad.cancelCtx.Err()
 				}
 			} else {
 				select {
 				case <-setupDone:
+					setupTimer.Stop()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, msgLoadersReady)
 					}
