@@ -123,8 +123,14 @@ func EvaluateTeleologicalAlignment(obj map[string]any, taxonomy *TaxonomyConfig)
 	// Phase 1: Prohibited domain boundary check (Zero-Tolerance Contact Inhibition)
 	for _, domain := range domains {
 		normDomain := normalizeDomain(domain)
+		if normDomain == "" {
+			continue
+		}
 		for _, prohibited := range taxonomy.Prohibited {
 			normProh := normalizeDomain(prohibited)
+			if normProh == "" {
+				continue
+			}
 			if normDomain == normProh || strings.Contains(normDomain, normProh) || strings.Contains(normProh, normDomain) {
 				return &TeleologicalReceipt{
 					Status:            "TELEOLOGICAL_DRIFT_REFUSED",
@@ -145,8 +151,14 @@ func EvaluateTeleologicalAlignment(obj map[string]any, taxonomy *TaxonomyConfig)
 		var matchedInScope string
 		for _, domain := range domains {
 			normDomain := normalizeDomain(domain)
+			if normDomain == "" {
+				continue
+			}
 			for _, inScope := range taxonomy.InScope {
 				normInScope := normalizeDomain(inScope)
+				if normInScope == "" {
+					continue
+				}
 				if normDomain == normInScope || strings.Contains(normDomain, normInScope) || strings.Contains(normInScope, normDomain) {
 					matched = true
 					matchedInScope = inScope
