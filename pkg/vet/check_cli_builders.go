@@ -161,10 +161,11 @@ func CheckCLIBuilders(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Find
 			}
 
 			cmdName := extractCommandNameFromFunc(fn)
-			if cmdName == "" {
+			cmdFields := strings.Fields(cmdName)
+			if len(cmdFields) == 0 {
 				continue
 			}
-			primaryCmd := strings.Fields(cmdName)[0]
+			primaryCmd := cmdFields[0]
 			fullCmdPath := resolveFullCommandPath(subpkg, primaryCmd)
 
 			fnStem := strings.TrimPrefix(fn.Name.Name, "New")

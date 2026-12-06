@@ -89,9 +89,10 @@ func CheckCommandSpecs(projectRoot string, cfg *GatesConfig, rootCmd any) ([]Fin
 		knownSpecs[canonicalID] = rel
 		specMapsByCanonID[canonicalID] = specMap
 		name, _ := specMap["name"].(string)
-		if name != "" {
+		nameFields := strings.Fields(name)
+		if len(nameFields) > 0 {
 			dir := filepath.Dir(relToSpecs)
-			firstWord := strings.Fields(name)[0]
+			firstWord := nameFields[0]
 			if dir == "." || dir == "" {
 				knownSpecsByName[firstWord] = rel
 				specMapsByName[firstWord] = specMap
