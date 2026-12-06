@@ -3,11 +3,12 @@ package llmtranscript
 import (
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // EvaluateTurns processes interaction turns and calculates empirical model correctness metrics,
@@ -208,14 +209,19 @@ func generatePromptHoningTips(patterns []FailurePattern) []string {
 // AnalyzeDirectory scans a root folder of conversation trees for transcript.jsonl
 // for all transcript.jsonl files, parses them, and returns an EvaluationReport.
 func AnalyzeDirectory(rootDir string, defaultModel string) (*EvaluationReport, error) {
+	rootDir = strings.TrimSpace(rootDir)
+	if rootDir == "" {
+		return nil, fmt.Errorf("transcript root directory cannot be empty")
+	}
+
 	var allSteps []TranscriptStep
 	conversationsCount := 0
 
-	err := filepath.Walk(rootDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
+	err := filepath.Walk(rootDir, func(path string, info fileutil.FileInfo, err error) error {
+		if err != nil || info == nil {
 			return nil
 		}
-		if info.IsDir() {
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		if info.Name() == "transcript.jsonl" {
@@ -236,7 +242,7 @@ func AnalyzeDirectory(rootDir string, defaultModel string) (*EvaluationReport, e
 	rankings := EvaluateTurns(turns)
 
 	return &EvaluationReport{
-		GeneratedAt:           time.Now(),
+		GeneratedAt:           time.Now().UTC(),
 		ConversationsAnalyzed: conversationsCount,
 		TotalSteps:            len(allSteps),
 		TotalTurns:            len(turns),

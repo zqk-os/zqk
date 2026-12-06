@@ -22,6 +22,9 @@ const maxScanTokenSize = 16 * 1024 * 1024 // 16MB buffer for large diffs
 
 // ParseTranscript streams and parses lines from an io.Reader into TranscriptStep slices.
 func ParseTranscript(r io.Reader) ([]TranscriptStep, error) {
+	if r == nil {
+		return nil, fmt.Errorf("transcript reader cannot be nil")
+	}
 	scanner := bufio.NewScanner(r)
 	buf := make([]byte, 64*1024)
 	scanner.Buffer(buf, maxScanTokenSize)
