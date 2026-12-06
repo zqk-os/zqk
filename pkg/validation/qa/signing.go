@@ -1,6 +1,7 @@
 package qa
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -16,6 +17,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	p256CoordBytes       = 32
+	p256RawPubKeyBytes   = p256CoordBytes * 2
+	p256RawPubKeyHexLen  = p256RawPubKeyBytes * 2
+	p256UncompressedFlag = 0x04
 )
 
 // Signer is the interface for signing QA reports.
@@ -58,7 +66,7 @@ func NewAuditorSigner(keyPath string) (*AuditorSigner, error) {
 			}
 			if block != nil && block.Type == "EC PRIVATE KEY" {
 				priv, err := x509.ParseECPrivateKey(block.Bytes)
-				if err == nil {
+				if err == nil && priv.Curve == elliptic.P256() {
 					return &AuditorSigner{privateKey: priv}, nil
 				}
 			}
@@ -91,6 +99,9 @@ func NewAuditorSigner(keyPath string) (*AuditorSigner, error) {
 
 // Sign signs the provided data and returns a hex-encoded signature.
 func (s *AuditorSigner) Sign(data []byte) (string, error) {
+	if s == nil || s.privateKey == nil {
+		return "", fmt.Errorf("auditor signer is nil or uninitialized")
+	}
 	hash := sha256.Sum256(data)
 	sig, err := ecdsa.SignASN1(rand.Reader, s.privateKey, hash[:])
 	if err != nil {
@@ -101,12 +112,18 @@ func (s *AuditorSigner) Sign(data []byte) (string, error) {
 
 // PublicKey returns the hex-encoded public key.
 func (s *AuditorSigner) PublicKey() string {
+	if s == nil || s.privateKey == nil || s.privateKey.PublicKey.X == nil || s.privateKey.PublicKey.Y == nil {
+		return ""
+	}
 	pub := s.privateKey.PublicKey
 	return fmt.Sprintf("%064x%064x", pub.X, pub.Y)
 }
 
 // PrivateKey returns the underlying ECDSA private key.
 func (s *AuditorSigner) PrivateKey() *ecdsa.PrivateKey {
+	if s == nil {
+		return nil
+	}
 	return s.privateKey
 }
 
@@ -129,6 +146,12 @@ func GetAuditorPublicKeyHex(keyPath string) (string, error) {
 			return "", fmt.Errorf("parse PKIX public key: %w", err)
 		}
 		if ecPub, ok := pubInterface.(*ecdsa.PublicKey); ok {
+			if ecPub.Curve != elliptic.P256() {
+				return "", fmt.Errorf("auditor public key must use P-256 curve")
+			}
+			if ecPub.X == nil || ecPub.Y == nil {
+				return "", fmt.Errorf("auditor public key has nil coordinates")
+			}
 			return fmt.Sprintf("%064x%064x", ecPub.X, ecPub.Y), nil
 		}
 		return "", fmt.Errorf("auditor public key is not ECDSA")
@@ -137,6 +160,9 @@ func GetAuditorPublicKeyHex(keyPath string) (string, error) {
 		priv, err := x509.ParseECPrivateKey(block.Bytes)
 		if err != nil {
 			return "", fmt.Errorf("parse EC private key: %w", err)
+		}
+		if priv.Curve != elliptic.P256() {
+			return "", fmt.Errorf("auditor private key must use P-256 curve")
 		}
 		pub := priv.PublicKey
 		return fmt.Sprintf("%064x%064x", pub.X, pub.Y), nil
@@ -163,14 +189,24 @@ func VerifySignature(pubHex string, data []byte, sigHex string) error {
 		return fmt.Errorf("invalid signature hex: %w", err)
 	}
 
-	if len(pubHex) < 64 {
-		return fmt.Errorf("invalid public key length")
+	if len(pubHex) != p256RawPubKeyHexLen {
+		return fmt.Errorf("invalid public key length: expected %d hex chars, got %d", p256RawPubKeyHexLen, len(pubHex))
 	}
 
-	x := new(big.Int)
-	y := new(big.Int)
-	x.SetString(pubHex[:len(pubHex)/2], 16)
-	y.SetString(pubHex[len(pubHex)/2:], 16)
+	pubBytes, err := hex.DecodeString(pubHex)
+	if err != nil || len(pubBytes) != p256RawPubKeyBytes {
+		return fmt.Errorf("invalid public key hex: %w", err)
+	}
+
+	var uncompressed [1 + p256RawPubKeyBytes]byte
+	uncompressed[0] = p256UncompressedFlag
+	copy(uncompressed[1:], pubBytes)
+	if _, err := ecdh.P256().NewPublicKey(uncompressed[:]); err != nil {
+		return fmt.Errorf("invalid P-256 public key point: %w", err)
+	}
+
+	x := new(big.Int).SetBytes(pubBytes[:p256CoordBytes])
+	y := new(big.Int).SetBytes(pubBytes[p256CoordBytes:])
 
 	pub := &ecdsa.PublicKey{
 		Curve: elliptic.P256(),
