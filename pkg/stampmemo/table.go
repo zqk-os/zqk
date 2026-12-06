@@ -1,10 +1,14 @@
 package stampmemo
 
 import (
+	"errors"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// ErrNilLoader is returned when Table.Load is called with a nil loadFn.
+var ErrNilLoader = errors.New("stampmemo: nil load function")
 
 // Stamp is a filesystem generation, typically mtime nanoseconds.
 // Zero means the path is missing or unreadable. Stamp is not a cache key.
@@ -63,6 +67,13 @@ func (t *Table[T]) slot(key string) *entry[T] {
 // Load returns the retained value while stamp is unchanged. loadFn runs on miss
 // or stamp change and replaces the existing entry.
 func (t *Table[T]) Load(key string, stamp Stamp, loadFn func() (T, error)) (T, error) {
+	var zero T
+	if loadFn == nil {
+		return zero, ErrNilLoader
+	}
+	if t == nil {
+		return loadFn()
+	}
 	return t.slot(key).load(stamp, loadFn)
 }
 
@@ -71,6 +82,9 @@ func (t *Table[T]) Load(key string, stamp Stamp, loadFn func() (T, error)) (T, e
 // so hot paths can stay non-blocking (GetFieldsForKindIfLoaded).
 func (t *Table[T]) Peek(key string, stamp Stamp) (T, bool) {
 	var zero T
+	if t == nil {
+		return zero, false
+	}
 	v, ok := t.m.Load(key)
 	if !ok {
 		return zero, false
@@ -89,12 +103,18 @@ func (t *Table[T]) Peek(key string, stamp Stamp) (T, bool) {
 // Delete drops the memo for key after an out-of-band write (mtime may not have
 // moved yet). It is not required when the stamp already changed.
 func (t *Table[T]) Delete(key string) {
+	if t == nil {
+		return
+	}
 	t.m.Delete(key)
 }
 
 // Reset drops every memo because the key space itself is invalid (chdir in
 // tests, explicit ClearCache). It is not a size cap or idle timeout.
 func (t *Table[T]) Reset() {
+	if t == nil {
+		return
+	}
 	t.m.Range(func(k, _ any) bool {
 		t.m.Delete(k)
 		return true

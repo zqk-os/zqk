@@ -1,6 +1,12 @@
 package stampmemo
 
-import "sync"
+import (
+	"errors"
+	"sync"
+)
+
+// ErrNilParser is returned when View.Get is called with a nil parse function.
+var ErrNilParser = errors.New("stampmemo: nil parse function")
 
 type viewHit[T any] struct {
 	raw []byte
@@ -27,13 +33,19 @@ func SameBacking(a, b []byte) bool {
 
 // Get returns the parsed value for key. parse runs only when raw is a new backing array.
 func (v *View[T]) Get(key string, raw []byte, parse func([]byte) (T, error)) (T, error) {
+	var zero T
+	if parse == nil {
+		return zero, ErrNilParser
+	}
+	if v == nil {
+		return parse(raw)
+	}
 	if hit, ok := v.m.Load(key); ok {
 		parsed := hit.(viewHit[T])
 		if SameBacking(parsed.raw, raw) {
 			return parsed.val, nil
 		}
 	}
-	var zero T
 	val, err := parse(raw)
 	if err != nil {
 		return zero, err

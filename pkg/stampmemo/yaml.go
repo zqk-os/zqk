@@ -15,6 +15,9 @@ func WalkYAML(dir string, fn func(fileID, path string, data []byte)) error {
 	if err != nil {
 		return err
 	}
+	if fn == nil {
+		return nil
+	}
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, yamlExt) || strings.HasPrefix(name, ".") {
