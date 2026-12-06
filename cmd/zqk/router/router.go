@@ -25,8 +25,8 @@ func NewRouterCmd() *cobra.Command {
 		"",
 		"Ensures token budgeting, in-repo interception, AST optimization, and graceful fallback.",
 	).
-		AddExample("Evaluate a command route", paths.CLIUsage("router", "eval", "grep -rn 'foo' pkg/")).
-		AddExample("Evaluate route with token budget", paths.CLIUsage("router", "eval", "grep 'foo' pkg/", "--token-budget", "1500")).
+		AddExample("Evaluate a command route", paths.CLIUsage("router", "eval", "--", "grep -rn 'foo' pkg/")).
+		AddExample("Evaluate route with token budget", paths.CLIUsage("router", "eval", "--token-budget", "1500", "--", "grep 'foo' pkg/")).
 		AddExample("View router runtime statistics", paths.CLIUsage("router", "stats"))
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewRouterCommandBuilder(), &cobra.Command{
@@ -73,17 +73,21 @@ func newEvalCmd() *cobra.Command {
 			}
 
 			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "", "text", "table":
+				// handled below
 			case "json":
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
 				return enc.Encode(decision)
-			case "yaml":
+			case "yaml", "yml":
 				data, err := yaml.Marshal(decision)
 				if err != nil {
 					return err
 				}
 				_, err = cmd.OutOrStdout().Write(data)
 				return err
+			default:
+				return errfmt.Errorf("unsupported format %q: supported formats are text, table, json, yaml", format)
 			}
 
 			out := cmd.OutOrStdout()

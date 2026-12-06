@@ -63,6 +63,8 @@ func getRegistry() *vectorpkg.Registry {
 
 func writeVectorStructured(cmd *cobra.Command, format string, payload any) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "table", "text":
+		return false, nil
 	case "json":
 		data, err := json.MarshalIndent(payload, "", "  ")
 		if err != nil {
@@ -70,7 +72,7 @@ func writeVectorStructured(cmd *cobra.Command, format string, payload any) (bool
 		}
 		cmd.Println(string(data))
 		return true, nil
-	case "yaml":
+	case "yaml", "yml":
 		data, err := yaml.Marshal(payload)
 		if err != nil {
 			return true, err
@@ -78,7 +80,7 @@ func writeVectorStructured(cmd *cobra.Command, format string, payload any) (bool
 		cmd.Print(string(data))
 		return true, nil
 	default:
-		return false, nil
+		return true, fmt.Errorf("unsupported format %q: supported formats are table, json, yaml", format)
 	}
 }
 
@@ -196,14 +198,14 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 
 		if strings.HasPrefix(valStr, "+") || strings.HasPrefix(valStr, "-") {
 			v, err := strconv.ParseFloat(valStr, 64)
-			if err != nil {
-				return fmt.Errorf("invalid delta value %q: %w", valStr, err)
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("invalid finite delta value %q", valStr)
 			}
 			delta.WeightDelta = &v
 		} else {
 			v, err := strconv.ParseFloat(valStr, 64)
-			if err != nil {
-				return fmt.Errorf("invalid weight value %q: %w", valStr, err)
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("invalid finite weight value %q", valStr)
 			}
 			delta.NewWeight = &v
 		}
