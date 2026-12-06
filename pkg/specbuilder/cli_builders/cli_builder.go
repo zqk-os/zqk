@@ -3,6 +3,7 @@ package cli_builders
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // CLIBuilder provides a type-safe fluent builder for constructing and executing CLI commands.
@@ -34,38 +35,60 @@ func NewCLIBuilder(spec CLISpec, pipeline RunnerFunc) *CLIBuilder {
 
 // WithArg appends a single argument to the command.
 func (b *CLIBuilder) WithArg(arg string) *CLIBuilder {
+	if b == nil {
+		return nil
+	}
 	b.args = append(b.args, arg)
 	return b
 }
 
 // WithArgs appends multiple arguments to the command.
 func (b *CLIBuilder) WithArgs(args ...string) *CLIBuilder {
+	if b == nil {
+		return nil
+	}
 	b.args = append(b.args, args...)
 	return b
 }
 
 // WithEnv sets the environment variables for the execution.
 func (b *CLIBuilder) WithEnv(env []string) *CLIBuilder {
-	b.env = env
+	if b == nil {
+		return nil
+	}
+	b.env = slices.Clone(env)
 	return b
 }
 
 // WithDir sets the working directory for the command.
 func (b *CLIBuilder) WithDir(dir string) *CLIBuilder {
+	if b == nil {
+		return nil
+	}
 	b.dir = dir
 	return b
 }
 
 // Execute runs the assembled command through the pipeline.
 func (b *CLIBuilder) Execute(ctx context.Context) ([]byte, error) {
+	if b == nil {
+		return nil, fmt.Errorf("cli builder is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pipeline := b.pipeline
+	if pipeline == nil {
+		pipeline = BaseRunner
+	}
 	execCtx := &Execution{
 		Spec: b.spec,
-		Args: b.args,
-		Env:  b.env,
+		Args: slices.Clone(b.args),
+		Env:  slices.Clone(b.env),
 		Dir:  b.dir,
 	}
 
-	err := b.pipeline(ctx, execCtx)
+	err := pipeline(ctx, execCtx)
 	if err != nil {
 		return nil, fmt.Errorf("command execution failed: %w, stderr: %s", err, execCtx.Stderr.String())
 	}
