@@ -1,12 +1,14 @@
 package scanner
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -37,8 +39,13 @@ func NewYAMLScanner(rootPath string) *YAMLScanner {
 		config = getDefaultScannerConfig()
 	}
 
+	cleanRoot := strings.TrimSpace(rootPath)
+	if cleanRoot != emptyValue {
+		cleanRoot = filepath.Clean(cleanRoot)
+	}
+
 	return &YAMLScanner{
-		rootPath:        rootPath,
+		rootPath:        cleanRoot,
 		excludeDirs:     config.GetExcludeDirectories("yaml_scanner"),
 		excludePatterns: config.GetExcludePatterns("yaml_scanner"),
 	}
@@ -46,9 +53,16 @@ func NewYAMLScanner(rootPath string) *YAMLScanner {
 
 // Scan scans the root directory for YAML files
 func (s *YAMLScanner) Scan() ([]*YAMLFile, error) {
+	if s == nil {
+		return nil, errors.New("yaml scanner is nil")
+	}
+	if err := strutil.ErrorOnBlank(s.rootPath, "scanner root path cannot be blank"); err != nil {
+		return nil, err
+	}
+	cleanRoot := filepath.Clean(strings.TrimSpace(s.rootPath))
 	var files []*YAMLFile
 
-	err := filepath.WalkDir(s.rootPath, func(path string, d fileutil.DirEntry, err error) error {
+	err := filepath.WalkDir(cleanRoot, func(path string, d fileutil.DirEntry, err error) error {
 		if err != nil {
 			if fileutil.IsNotExist(err) {
 				return nil
@@ -58,6 +72,9 @@ func (s *YAMLScanner) Scan() ([]*YAMLFile, error) {
 
 		// Skip directories
 		if d.IsDir() {
+			if path == cleanRoot {
+				return nil
+			}
 			// Check if directory should be excluded
 			baseName := filepath.Base(path)
 			for _, excludeDir := range s.excludeDirs {
@@ -79,7 +96,7 @@ func (s *YAMLScanner) Scan() ([]*YAMLFile, error) {
 		}
 
 		// Check exclude patterns
-		relPath, err := filepath.Rel(s.rootPath, path)
+		relPath, err := filepath.Rel(cleanRoot, path)
 		if err != nil {
 			return err
 		}
@@ -217,16 +234,23 @@ func (s *YAMLScanner) extractIDAndKindFromFile(filePath string) (id, kind string
 
 // extractObjectID extracts the object ID from the filename
 func (s *YAMLScanner) extractObjectID(filename string) string {
-	// Remove .yaml/.yml extension
-	name := strings.TrimSuffix(filename, ".yaml")
-	name = strings.TrimSuffix(name, ".yml")
-
-	// Return the filename as the ID (e.g., "BLI-001" from "BLI-001.yaml")
-	return name
+	// Remove .yaml/.yml extension case-insensitively
+	lower := strings.ToLower(filename)
+	switch {
+	case strings.HasSuffix(lower, ".yaml"):
+		return filename[:len(filename)-len(".yaml")]
+	case strings.HasSuffix(lower, ".yml"):
+		return filename[:len(filename)-len(".yml")]
+	default:
+		return filename
+	}
 }
 
 // isHexString checks if a string contains only hexadecimal characters
 func (s *YAMLScanner) isHexString(str string) bool {
+	if str == emptyValue {
+		return false
+	}
 	for _, c := range str {
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 			return false

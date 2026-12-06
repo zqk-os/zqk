@@ -140,24 +140,30 @@ func (c *ScannerConfig) validate() {
 	}
 }
 
-// GetExcludeDirectories returns exclude directories for a scanner
+// GetExcludeDirectories returns a defensive copy of exclude directories for a scanner
 func (c *ScannerConfig) GetExcludeDirectories(scannerName string) []string {
+	if c == nil {
+		return nil
+	}
 	// Check for scanner-specific override
 	if override, ok := c.Scanners[scannerName]; ok && len(override.ExcludeDirectories) > 0 {
-		return override.ExcludeDirectories
+		return append([]string(nil), override.ExcludeDirectories...)
 	}
 	// Use global defaults
-	return c.ExcludeDirectories
+	return append([]string(nil), c.ExcludeDirectories...)
 }
 
-// GetExcludePatterns returns exclude patterns for a scanner
+// GetExcludePatterns returns a defensive copy of exclude patterns for a scanner
 func (c *ScannerConfig) GetExcludePatterns(scannerName string) []string {
+	if c == nil {
+		return nil
+	}
 	// Check for scanner-specific override
 	if override, ok := c.Scanners[scannerName]; ok && len(override.ExcludePatterns) > 0 {
-		return override.ExcludePatterns
+		return append([]string(nil), override.ExcludePatterns...)
 	}
 	// Use global defaults
-	return c.ExcludePatterns
+	return append([]string(nil), c.ExcludePatterns...)
 }
 
 func findScannerConfig() string {
