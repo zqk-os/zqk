@@ -50,6 +50,43 @@ type discoverNode struct {
 	children []*discoverNode
 }
 
+type discoverOutputNode struct {
+	ID       string                `json:"id" yaml:"id"`
+	Kind     string                `json:"kind,omitempty" yaml:"kind,omitempty"`
+	Title    string                `json:"title,omitempty" yaml:"title,omitempty"`
+	Children []*discoverOutputNode `json:"children,omitempty" yaml:"children,omitempty"`
+}
+
+func (n *discoverNode) toOutput() *discoverOutputNode {
+	if n == nil {
+		return nil
+	}
+	out := &discoverOutputNode{
+		ID:    n.id,
+		Kind:  n.kind,
+		Title: n.title,
+	}
+	if len(n.children) > 0 {
+		out.Children = make([]*discoverOutputNode, 0, len(n.children))
+		for _, child := range n.children {
+			out.Children = append(out.Children, child.toOutput())
+		}
+	}
+	return out
+}
+
+func outputDiscoverTree(cmd *cobra.Command, rootNode *discoverNode) error {
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, rootNode.toOutput())
+	}
+
+	var sb strings.Builder
+	sb.WriteString("Relationship Discovery for:\n")
+	renderTree(&sb, rootNode, "", true, true)
+	return cli.WriteOutput(cmd, []byte(sb.String()))
+}
+
 func runDiscover(cmd *cobra.Command, id string, maxDepth int) error {
 	proc, err := cli.NewProcessor(cmd)
 	if err != nil {
@@ -83,12 +120,7 @@ func runDiscover(cmd *cobra.Command, id string, maxDepth int) error {
 	}
 
 	// Render output
-	var sb strings.Builder
-	sb.WriteString("Relationship Discovery for:\n")
-
-	renderTree(&sb, rootNode, "", true, true)
-
-	return cli.WriteOutput(cmd, []byte(sb.String()))
+	return outputDiscoverTree(cmd, rootNode)
 }
 
 func buildTree(proc *cli.Processor, node *discoverNode, currentDepth, maxDepth int, visited map[string]bool) error {
