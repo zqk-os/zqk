@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -18,7 +19,7 @@ const (
 // context, body, or content. Callers must never persist obj after this if they would use
 // truncated values—persisted object YAML must contain full field values only.
 func AddDisplayFieldsForTable(obj map[string]any, spec *objects.Spec, cmd *cobra.Command) {
-	if spec == nil {
+	if obj == nil || spec == nil {
 		return
 	}
 
@@ -47,8 +48,8 @@ func AddDisplayFieldsForTable(obj map[string]any, spec *objects.Spec, cmd *cobra
 			continue // Only truncate strings
 		}
 
-		// Check if value exceeds display_length
-		if len(strValue) <= displayLength {
+		// Check if value exceeds display_length (measured in runes for UTF-8 safety)
+		if utf8.RuneCountInString(strValue) <= displayLength {
 			continue // No truncation needed
 		}
 
