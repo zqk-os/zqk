@@ -188,9 +188,16 @@ func (c *HighVolumeEventCache) buildCacheData(ctx stdcontext.Context, _ string, 
 				wg.Wait()
 				close(waitDone)
 			})
+		buildWaitTimer := time.NewTimer(30 * time.Second)
 		select {
 		case <-waitDone:
-		case <-time.After(30 * time.Second):
+			if !buildWaitTimer.Stop() {
+				select {
+				case <-buildWaitTimer.C:
+				default:
+				}
+			}
+		case <-buildWaitTimer.C:
 			return nil, nil, errfmt.Errorf("high volume event cache build timed out waiting for worker goroutines")
 		}
 		if firstErr != nil {
