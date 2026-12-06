@@ -2,6 +2,7 @@
 package gemini
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -29,8 +30,16 @@ func (Adapter) Match(provider, _ string) bool {
 }
 
 func (Adapter) IsPublicCloud(baseURL string) bool {
-	u := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	return strings.HasPrefix(u, "https://generativelanguage.googleapis.com")
+	u := strings.TrimSpace(baseURL)
+	if u == "" {
+		return false
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(parsed.Scheme, "https") &&
+		strings.EqualFold(parsed.Hostname(), "generativelanguage.googleapis.com")
 }
 
 func (Adapter) Detect(cfg *llm.Config) bool {
