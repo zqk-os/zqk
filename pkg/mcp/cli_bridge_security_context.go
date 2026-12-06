@@ -74,7 +74,9 @@ func applySecurityContextDefaults(accountID string, roles []string, permissions 
 	return roles, permissions
 }
 
-// isSystemAccount checks if an account ID represents a system account
+// isSystemAccount checks if an account ID represents a system account.
+// Requires an exact match for pkgctx.SystemAccountID (not a prefix match, which
+// would allow spoofed IDs like "ACC-SYSTEM-FAKE" to escalate to admin).
 func isSystemAccount(accountID string) bool {
-	return accountID == pkgctx.SystemAccountID || strings.HasPrefix(accountID, "system:") || strings.HasPrefix(accountID, pkgctx.SystemAccountID)
+	return accountID == pkgctx.SystemAccountID || strings.HasPrefix(accountID, "system:")
 }
