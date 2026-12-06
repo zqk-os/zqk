@@ -1,7 +1,10 @@
 package inbox
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -52,6 +55,12 @@ func NewMemoryInbox() Inbox {
 	}
 }
 
+func cloneEnvelope(env TDEEnvelope) TDEEnvelope {
+	env.CapabilityRefs = slices.Clone(env.CapabilityRefs)
+	env.Payload = bytes.Clone(env.Payload)
+	return env
+}
+
 func (i *memoryInbox) Submit(env TDEEnvelope) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -60,8 +69,9 @@ func (i *memoryInbox) Submit(env TDEEnvelope) error {
 		return ErrEnvelopeExists
 	}
 
-	env.Status = StatusPending
-	i.envelopes[env.ID] = &env
+	copied := cloneEnvelope(env)
+	copied.Status = StatusPending
+	i.envelopes[copied.ID] = &copied
 	return nil
 }
 
@@ -70,7 +80,7 @@ func (i *memoryInbox) Get(id string) (TDEEnvelope, error) {
 	defer i.mu.RUnlock()
 
 	if env, ok := i.envelopes[id]; ok {
-		return *env, nil
+		return cloneEnvelope(*env), nil
 	}
 	return TDEEnvelope{}, ErrEnvelopeNotFound
 }
@@ -82,9 +92,12 @@ func (i *memoryInbox) ListPending() []TDEEnvelope {
 	var pending []TDEEnvelope
 	for _, env := range i.envelopes {
 		if env.Status == StatusPending {
-			pending = append(pending, *env)
+			pending = append(pending, cloneEnvelope(*env))
 		}
 	}
+	slices.SortFunc(pending, func(a, b TDEEnvelope) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
 	return pending
 }
 
