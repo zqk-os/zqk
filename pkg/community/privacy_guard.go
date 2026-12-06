@@ -193,12 +193,15 @@ func (g *PrivacyGuard) SanitizeText(raw string) (string, int) {
 	return raw, redactionCount
 }
 
+var urlCredentialsRe = regexp.MustCompile(`(https?://)([^/\s:@]+):([^/\s:@]+)@([^\s]+)`)
+
 // sanitizeURLCredentials removes user:password@ credentials from any URLs present in text.
 func sanitizeURLCredentials(text string, count *int) string {
-	urlRegex := regexp.MustCompile(`(https?://)([^/\s:@]+):([^/\s:@]+)@([^\s]+)`)
-	return urlRegex.ReplaceAllStringFunc(text, func(m string) string {
-		*count++
-		return urlRegex.ReplaceAllString(m, fmt.Sprintf("${1}%s${4}", RedactedURLCredsPlaceholder))
+	return urlCredentialsRe.ReplaceAllStringFunc(text, func(m string) string {
+		if count != nil {
+			*count++
+		}
+		return urlCredentialsRe.ReplaceAllString(m, fmt.Sprintf("${1}%s${4}", RedactedURLCredsPlaceholder))
 	})
 }
 

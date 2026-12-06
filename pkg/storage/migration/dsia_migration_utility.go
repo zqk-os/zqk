@@ -63,15 +63,16 @@ func (m *DSIAMigrationUtility) MigrateKindToDSIA(ctx context.Context, secCtx *pk
 	return migrated, errs
 }
 
+var dsiaHashYAMLRe = regexp.MustCompile(`^[a-f0-9]{64}\.yaml$`)
+
 func (m *DSIAMigrationUtility) scanHashBasedFilesRecursive(kindDir, kind string) map[string]string {
 	hashToPath := make(map[string]string)
-	hashPattern := regexp.MustCompile(`^[a-f0-9]{64}\.yaml$`)
 
 	_ = filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil || info == nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		if hashPattern.MatchString(filepath.Base(path)) {
+		if dsiaHashYAMLRe.MatchString(filepath.Base(path)) {
 			hash := strings.TrimSuffix(filepath.Base(path), ".yaml")
 			hashToPath[hash] = path
 		}
