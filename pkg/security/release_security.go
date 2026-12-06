@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -25,6 +26,9 @@ var (
 
 	// Regular expression for studio ID detection
 	studioIDRegex = regexp.MustCompile(`\b(BLI|REQ|DEC|PRI|ATK|CRIT|TEST|GOAL|CVS)-[0-9]{13,}-[a-f0-9]{6,}\b`)
+
+	// vulnCountRegex matches both singular ("1 vulnerability") and plural ("N vulnerabilities") govulncheck summaries.
+	vulnCountRegex = regexp.MustCompile(`Your code is affected by (\d+) vulnerabilit(?:y|ies)`)
 )
 
 // Violation represents a specific security rule breach in a release candidate payload.
@@ -72,6 +76,9 @@ type AuditReport struct {
 // AuditPayload inspects a directory tree for leaked secrets, forbidden studio artifacts,
 // and excessive script budgets according to fail-closed release candidate policies.
 func AuditPayload(root string, opts AuditOptions) (*AuditReport, error) {
+	if err := strutil.ErrorOnBlank(root, "target root cannot be blank"); err != nil {
+		return nil, err
+	}
 	cleanRoot := filepath.Clean(root)
 	info, err := fileutil.Stat(cleanRoot)
 	if err != nil {
@@ -227,6 +234,9 @@ func AuditPayload(root string, opts AuditOptions) (*AuditReport, error) {
 
 // VerifyLicenseIntegrity asserts that LICENSE exists, is non-empty, and matches recognized open-source requirements.
 func VerifyLicenseIntegrity(root string) error {
+	if err := strutil.ErrorOnBlank(root, "project root cannot be blank"); err != nil {
+		return err
+	}
 	cleanRoot := filepath.Clean(root)
 	licPath := filepath.Join(cleanRoot, "LICENSE")
 	data, err := fileutil.ReadFile(licPath)
@@ -264,6 +274,20 @@ type VulnAuditResult struct {
 
 // AuditStaticVulnerabilities invokes govulncheck if available on system, ensuring 0 symbol-level CVEs.
 func AuditStaticVulnerabilities(ctx context.Context, projectRoot, targetPkg string) (*VulnAuditResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := strutil.ErrorOnBlank(projectRoot, "project root cannot be blank"); err != nil {
+		return nil, err
+	}
+	if err := strutil.ErrorOnBlank(targetPkg, "target package cannot be blank"); err != nil {
+		return nil, err
+	}
+	trimmedPkg := strings.TrimSpace(targetPkg)
+	if strings.HasPrefix(trimmedPkg, "-") {
+		return nil, fmt.Errorf("invalid target package %q: leading dash is not allowed", trimmedPkg)
+	}
+
 	var binPath string
 	candidates := []string{
 		"govulncheck",
@@ -289,7 +313,7 @@ func AuditStaticVulnerabilities(ctx context.Context, projectRoot, targetPkg stri
 	}
 
 	start := time.Now()
-	cmd := execwrap.CommandContext(ctx, binPath, targetPkg)
+	cmd := execwrap.CommandContext(ctx, binPath, "--", trimmedPkg)
 	cmd.Dir = projectRoot
 
 	stdout, stderr, runErr := execwrap.RunWithBuffers(cmd)
@@ -306,18 +330,22 @@ func AuditStaticVulnerabilities(ctx context.Context, projectRoot, targetPkg stri
 		return res, fmt.Errorf("govulncheck failed: %w (output: %s)", runErr, combined)
 	}
 
-	if strings.Contains(combined, "Your code is affected by") {
-		re := regexp.MustCompile(`Your code is affected by (\d+) vulnerabilities`)
-		m := re.FindStringSubmatch(combined)
-		if len(m) > 1 && m[1] != "0" {
-			var count int
-			_, _ = fmt.Sscanf(m[1], "%d", &count)
-			res.VulnerabilitiesCount = count
-			return res, fmt.Errorf("affected by %d vulnerabilities", count)
-		}
+	if count := parseAffectedVulnerabilities(combined); count > 0 {
+		res.VulnerabilitiesCount = count
+		return res, fmt.Errorf("affected by %d vulnerabilities", count)
 	}
 
 	return res, nil
+}
+
+func parseAffectedVulnerabilities(output string) int {
+	m := vulnCountRegex.FindStringSubmatch(output)
+	if len(m) < 2 {
+		return 0
+	}
+	var count int
+	_, _ = fmt.Sscanf(m[1], "%d", &count)
+	return count
 }
 
 // g11AllowlistedScript reports whether rel (path under scripts/) is a living
