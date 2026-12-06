@@ -22,6 +22,10 @@ if [ "${3:-}" = "--dry-run" ]; then
 fi
 
 VERSION="${TAG#v}"
+if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+  echo "ERROR: invalid semver tag: ${TAG}" >&2
+  exit 1
+fi
 TAP_REPO="${HOMEBREW_TAP:-zqk-os/homebrew-tap}"
 
 if [ ! -f "${CHECKSUMS_FILE}" ]; then
@@ -29,14 +33,30 @@ if [ ! -f "${CHECKSUMS_FILE}" ]; then
   exit 1
 fi
 
-SHA_DARWIN_ARM64=$(awk '$2 ~ /darwin_arm64\.tar\.gz$/ {print $1}' "${CHECKSUMS_FILE}")
-SHA_DARWIN_AMD64=$(awk '$2 ~ /darwin_amd64\.tar\.gz$/ {print $1}' "${CHECKSUMS_FILE}")
-SHA_LINUX_ARM64=$(awk '$2 ~ /linux_arm64\.tar\.gz$/ {print $1}' "${CHECKSUMS_FILE}")
-SHA_LINUX_AMD64=$(awk '$2 ~ /linux_amd64\.tar\.gz$/ {print $1}' "${CHECKSUMS_FILE}")
+extract_sha() {
+  local target_suffix="$1"
+  local exact="zqk_${VERSION}_${target_suffix}"
+  local sha
+  sha=$(awk -v exact="${exact}" '$2 == exact || $2 ~ ("/" exact "$") {print $1; exit}' "${CHECKSUMS_FILE}")
+  if [ -z "${sha}" ]; then
+    sha=$(awk -v suf="${target_suffix}" '$2 ~ (suf "$") {print $1; exit}' "${CHECKSUMS_FILE}")
+  fi
+  printf '%s' "${sha}"
+}
+
+SHA_DARWIN_ARM64=$(extract_sha "darwin_arm64.tar.gz")
+SHA_DARWIN_AMD64=$(extract_sha "darwin_amd64.tar.gz")
+SHA_LINUX_ARM64=$(extract_sha "linux_arm64.tar.gz")
+SHA_LINUX_AMD64=$(extract_sha "linux_amd64.tar.gz")
 
 for name in SHA_DARWIN_ARM64 SHA_DARWIN_AMD64 SHA_LINUX_ARM64 SHA_LINUX_AMD64; do
-  if [ -z "${!name}" ]; then
+  val="${!name}"
+  if [ -z "${val}" ]; then
     echo "ERROR: missing ${name} in ${CHECKSUMS_FILE}" >&2
+    exit 1
+  fi
+  if [[ ! "${val}" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "ERROR: invalid SHA256 for ${name}: ${val}" >&2
     exit 1
   fi
 done
