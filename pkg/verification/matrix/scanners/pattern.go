@@ -132,8 +132,30 @@ func (s *PatternScanner) Rules() []PatternRule {
 	return cp
 }
 
+const (
+	patternScannerInitBufBytes = 64 * 1024       // 64 KiB
+	patternScannerMaxBufBytes  = 4 * 1024 * 1024 // 4 MiB
+)
+
 // Run executes all configured pattern rules line-by-line against the target file.
 func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix.FileEntry) (matrix.CheckResult, error) {
+	if s == nil {
+		return matrix.CheckResult{}, fmt.Errorf("pattern scanner is nil")
+	}
+	if entry == nil {
+		return matrix.CheckResult{}, fmt.Errorf("file entry is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return matrix.CheckResult{
+				CheckID:     s.checkID,
+				Status:      matrix.CheckStatusFailed,
+				Evaluator:   "scanner:" + s.checkID,
+				EvaluatedAt: time.Now().UTC(),
+				Feedback:    fmt.Sprintf("Scan cancelled: %v", err),
+			}, err
+		}
+	}
 	fullPath := filepath.Join(repoRoot, entry.Path)
 	file, err := fileutil.OpenRead(fullPath)
 	if err != nil {
@@ -149,9 +171,21 @@ func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix
 
 	var findings []matrix.Finding
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, patternScannerInitBufBytes), patternScannerMaxBufBytes)
 	lineNum := 0
 
 	for scanner.Scan() {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return matrix.CheckResult{
+					CheckID:     s.checkID,
+					Status:      matrix.CheckStatusFailed,
+					Evaluator:   "scanner:" + s.checkID,
+					EvaluatedAt: time.Now().UTC(),
+					Feedback:    fmt.Sprintf("Scan cancelled: %v", err),
+				}, err
+			}
+		}
 		lineNum++
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
@@ -219,6 +253,16 @@ func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix
 				})
 			}
 		}
+	}
+
+	if scanErr := scanner.Err(); scanErr != nil {
+		return matrix.CheckResult{
+			CheckID:     s.checkID,
+			Status:      matrix.CheckStatusFailed,
+			Evaluator:   "scanner:" + s.checkID,
+			EvaluatedAt: time.Now().UTC(),
+			Feedback:    fmt.Sprintf("Failed while scanning %s: %v", entry.Path, scanErr),
+		}, scanErr
 	}
 
 	status := matrix.CheckStatusPassed
