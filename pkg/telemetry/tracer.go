@@ -22,13 +22,18 @@ type traceKey struct{}
 
 // WithTraceContext injects a TraceContext into the Go context.
 func WithTraceContext(ctx context.Context, tc TraceContext) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, traceKey{}, tc)
 }
 
 // GetTraceContext extracts the TraceContext from context, or creates a new root context.
 func GetTraceContext(ctx context.Context) TraceContext {
-	if tc, ok := ctx.Value(traceKey{}).(TraceContext); ok {
-		return tc
+	if ctx != nil {
+		if tc, ok := ctx.Value(traceKey{}).(TraceContext); ok {
+			return tc
+		}
 	}
 	return NewTraceContext()
 }
@@ -56,11 +61,34 @@ func (tc TraceContext) FormatTraceparent() string {
 	return fmt.Sprintf("00-%s-%s-%s", tc.TraceID, tc.SpanID, flags)
 }
 
+func isValidLowerHexNonZero(s string) bool {
+	if s == "" {
+		return false
+	}
+	allZero := true
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isDigit := c >= '0' && c <= '9'
+		isHexAlpha := c >= 'a' && c <= 'f'
+		if !isDigit && !isHexAlpha {
+			return false
+		}
+		if c != '0' {
+			allZero = false
+		}
+	}
+	return !allZero
+}
+
 // ParseTraceparent parses a W3C traceparent header string into a TraceContext.
 func ParseTraceparent(header string) (TraceContext, error) {
 	parts := strings.Split(strings.TrimSpace(header), "-")
-	if len(parts) != 4 || parts[0] != "00" || len(parts[1]) != 32 || len(parts[2]) != 16 {
+	if len(parts) != 4 || parts[0] != "00" || len(parts[1]) != 32 || len(parts[2]) != 16 || len(parts[3]) != 2 ||
+		!isValidLowerHexNonZero(parts[1]) || !isValidLowerHexNonZero(parts[2]) {
 		return NewTraceContext(), fmt.Errorf("invalid traceparent header format: %s", header)
+	}
+	if _, err := hex.DecodeString(parts[3]); err != nil {
+		return NewTraceContext(), fmt.Errorf("invalid traceparent flags: %s", header)
 	}
 
 	return TraceContext{
@@ -100,7 +128,7 @@ func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
 	span := &Span{
 		Name:      name,
 		TraceCtx:  child,
-		StartTime: time.Now(),
+		StartTime: time.Now().UTC(),
 		Tags:      make(map[string]string),
 	}
 
@@ -109,14 +137,23 @@ func StartSpan(ctx context.Context, name string) (context.Context, *Span) {
 
 // SetTag attaches a key/value tag to the span.
 func (s *Span) SetTag(key, value string) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Tags == nil {
+		s.Tags = make(map[string]string)
+	}
 	s.Tags[key] = value
 }
 
 // End finishes the span.
 func (s *Span) End() {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.EndTime = time.Now()
+	s.EndTime = time.Now().UTC()
 }

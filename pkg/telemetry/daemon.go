@@ -28,6 +28,14 @@ func NewDaemon(logger logging.Logger) *Daemon {
 
 // Aggregate runs the aggregation of logs and metrics into unified graph nodes.
 func (d *Daemon) Aggregate(ctx context.Context) error {
+	if d == nil {
+		return nil
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	logging.Fluent(d.logger).Info("Aggregating logs and metrics from agent tasks into unified graph nodes...").Log()
 
 	mgr := GlobalManager()
@@ -63,6 +71,9 @@ func (d *Daemon) Aggregate(ctx context.Context) error {
 
 // GetSummary returns the most recent aggregation summary.
 func (d *Daemon) GetSummary() map[string]any {
+	if d == nil {
+		return make(map[string]any)
+	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	res := make(map[string]any, len(d.summary))
@@ -75,6 +86,12 @@ func (d *Daemon) GetSummary() map[string]any {
 // RunBackgroundGC starts a blocking loop that periodically runs CompactOldSegments.
 // It stops when the provided context is canceled.
 func (d *Daemon) RunBackgroundGC(ctx context.Context, roots []string, maxAge time.Duration, interval time.Duration) {
+	if d == nil || interval <= 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 

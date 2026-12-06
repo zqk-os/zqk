@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -89,21 +90,45 @@ func NewThroughputAggregator(opts ...Option) *ThroughputAggregator {
 		lastActivity:  make(map[string]time.Time),
 	}
 	for _, opt := range opts {
-		opt(a)
+		if opt != nil {
+			opt(a)
+		}
 	}
 	return a
 }
 
 // RecordWorkerSample records tokens processed by a worker at the current timestamp.
 func (a *ThroughputAggregator) RecordWorkerSample(ctx context.Context, workerID string, tokens int) error {
+	if a == nil {
+		return errors.New("throughput aggregator is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	workerID = strings.TrimSpace(workerID)
 	if workerID == "" {
 		return errEmptyWorkerID
 	}
 
-	now := a.clock()
+	clockFn := a.clock
+	if clockFn == nil {
+		clockFn = time.Now
+	}
+	now := clockFn()
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.workerTokens == nil {
+		a.workerTokens = make(map[string]int)
+	}
+	if a.workerSamples == nil {
+		a.workerSamples = make(map[string]int)
+	}
+	if a.lastActivity == nil {
+		a.lastActivity = make(map[string]time.Time)
+	}
 
 	a.samples = append(a.samples, sample{
 		timestamp: now,
@@ -118,6 +143,9 @@ func (a *ThroughputAggregator) RecordWorkerSample(ctx context.Context, workerID 
 }
 
 func (a *ThroughputAggregator) withRLock(fn func()) {
+	if a == nil {
+		return
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	fn()
@@ -230,6 +258,9 @@ func (a *ThroughputAggregator) WorkerDetails() []WorkerThroughput {
 
 // Reset clears all recorded samples and worker records.
 func (a *ThroughputAggregator) Reset() {
+	if a == nil {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
