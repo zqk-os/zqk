@@ -2,6 +2,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"sync"
@@ -149,7 +150,9 @@ func (d *ByzantineDetector) ProcessAssertion(assertion SignedAssertion) (*Quaran
 	prior, exists := d.seenAssertions[nodeID][assertion.Sequence]
 	if exists {
 		// If same sequence has different digest or signature in the same view, equivocation detected!
-		if prior.View == assertion.View && (prior.Digest != assertion.Digest || prior.Signature != assertion.Signature) {
+		digestMismatch := subtle.ConstantTimeCompare([]byte(prior.Digest), []byte(assertion.Digest)) != 1
+		sigMismatch := subtle.ConstantTimeCompare([]byte(prior.Signature), []byte(assertion.Signature)) != 1
+		if prior.View == assertion.View && (digestMismatch || sigMismatch) {
 			evidence := FaultEvidence{
 				FaultType:         FaultEquivocation,
 				AccusedNode:       nodeID,
