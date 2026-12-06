@@ -168,6 +168,8 @@ func handleCallback(cliCtx *cli.Context, cmd *cobra.Command) error {
 		format = outputtypes.IDJSONL
 	case cli.FormatJSON:
 		format = outputtypes.IDJSON
+	case cli.FormatYAML:
+		format = outputtypes.IDYAML
 	case cli.FormatTable:
 		format = outputtypes.IDText
 	default:

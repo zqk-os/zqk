@@ -78,7 +78,7 @@ zqk callback notify [flags]
 | `--append` | `-a` | bool | `true` | Append to destination log file rather than truncating existing content. |
 | `--queue-size` | | int | `0` | Queue buffer capacity (`0` = synchronous direct processing, `>0` = asynchronous queue). |
 | `--sort` | | string | `"timestamp"` | Ingestion sorting strategy: `"timestamp"` (oldest first) or `"priority"` (highest first). |
-| `--format` | `-f` | string | `"text"` | Output format: `"text"`, `"json"`, or `"jsonl"`. |
+| `--format` | `-f` | string | `"text"` | Output format: `"text"`, `"json"`, `"jsonl"`, or `"yaml"` (append-safe multi-document YAML). |
 
 ### Scheduler Callback Example
 
