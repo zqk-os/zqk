@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -158,6 +159,8 @@ func Fetch(
 	return result, nil
 }
 
+var ioIndexMu sync.Mutex
+
 func getIoIndexPath(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.ProjectDataDir, "cache", "cas", "io_index.json")
 }
@@ -166,6 +169,9 @@ func saveToIoIndex(projectRoot, targetURL string, rec *IoCacheRecord) {
 	if projectRoot == "" || rec == nil {
 		return
 	}
+	ioIndexMu.Lock()
+	defer ioIndexMu.Unlock()
+
 	indexPath := getIoIndexPath(projectRoot)
 	index := make(map[string]*IoCacheRecord)
 
@@ -180,7 +186,7 @@ func saveToIoIndex(projectRoot, targetURL string, rec *IoCacheRecord) {
 	data, err := json.Marshal(index)
 	if err == nil {
 		if mkErr := fileutil.MkdirAll(filepath.Dir(indexPath), fileutil.StandardDirPerm); mkErr == nil {
-			_ = fileutil.WriteSecureFile(indexPath, data)
+			_ = fileutil.WriteFileAtomic(indexPath, data, paths.FilePerm600)
 		}
 	}
 }
