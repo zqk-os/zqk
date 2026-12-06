@@ -37,6 +37,9 @@ type IDQueue struct {
 // The queue is pre-filled immediately to reduce initial latency
 // ctx: parent context from command entry point (should not be created here)
 func NewIDQueue(ctx context.Context, kindDir, kind, prefix string, minDigits, startAt, bufferSize int) *IDQueue {
+	if ctx == nil {
+		ctx = pkgctx.NewSystemContext()
+	}
 	// Create underlying generator for refilling
 	generator := NewBatchIDGenerator(ctx, kindDir, kind, prefix, minDigits, startAt)
 
@@ -95,8 +98,9 @@ func (q *IDQueue) Pop() (string, error) {
 				return nil
 			}
 
-			// Pop from front (FIFO)
+			// Pop from front (FIFO) and clear backing slot to avoid retaining popped strings
 			id = q.ids[0]
+			q.ids[0] = ""
 			q.ids = q.ids[1:]
 
 			// Note: We don't wake worker here because:

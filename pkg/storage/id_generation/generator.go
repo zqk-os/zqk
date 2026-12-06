@@ -28,6 +28,14 @@ func NewGenerator(idValidator *validation.IDValidator, projectRoot string) *Gene
 // GenerateNextID generates the next ID for an object kind using the configured strategy
 // If no strategy is configured, uses the default sequential strategy
 func (g *Generator) GenerateNextID(ctx context.Context, kind string, strategyConfig StrategyConfig) (string, error) {
+	if g == nil || g.idValidator == nil {
+		return "", errfmt.Errorf("id generator or validator is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
 	// Load ID patterns
 	if err := g.idValidator.LoadPatterns(); err != nil {
 		return "", errfmt.Newf(ConstFailedToLoadIDPatterns).Wrap(err)

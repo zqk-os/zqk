@@ -30,6 +30,8 @@ func (g *BatchIDGenerator) scanDirectory() error {
 	}
 
 	g.ensurePattern()
+	cacheKey := fmt.Sprintf("%s:%s", g.kindDir, g.prefix)
+
 	// Check cache first (fast path, no I/O)
 	var cached *dirScanResult
 	var exists bool
@@ -39,7 +41,7 @@ func (g *BatchIDGenerator) scanDirectory() error {
 		&dirScanCacheLock, locknames.LockNameBatchGeneratorScanCacheCheck, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			var ok bool
-			cached, ok = dirScanCache[g.kindDir]
+			cached, ok = dirScanCache[cacheKey]
 			exists = ok
 			if exists {
 				_ = concurrency.RunInRLockOrLog(
@@ -64,8 +66,6 @@ func (g *BatchIDGenerator) scanDirectory() error {
 			return nil
 		}
 	}
-
-	cacheKey := fmt.Sprintf("%s:%s", g.kindDir, g.prefix)
 
 	dirLock := getDirScanLock(ctx, cacheKey)
 	return concurrency.RunInLockWithLogger(
@@ -161,7 +161,6 @@ func (g *BatchIDGenerator) scanDirectory() error {
 						default:
 						}
 					}
-
 					return errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
 				}
 

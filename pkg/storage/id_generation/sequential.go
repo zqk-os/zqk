@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
@@ -54,6 +55,15 @@ func (s *SequentialStrategy) Description() string {
 // Note: kindDir is inferred from existingIDs context (legacy interface compatibility)
 // For new code, use GetBatchIDGenerator directly with known kindDir
 func (s *SequentialStrategy) GenerateNextID(ctx context.Context, kind string, prefix string, existingIDs []string) (string, error) {
+	if s == nil {
+		return "", errfmt.Errorf("sequential strategy is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
+	prefix = strings.TrimSpace(prefix)
 	if prefix == emptyValue {
 		return "", errfmt.Errorf(ConstPrefixIsRequiredForSequentialIDGeneration)
 	}
@@ -115,7 +125,10 @@ func (s *SequentialStrategy) generateFromExistingIDs(prefix string, existingIDs 
 	}
 
 	// Format with minimum digits
-	formatStr := fmt.Sprintf("%%s%%0%dd", s.minDigits)
+	formatStr := "%s%d"
+	if s.minDigits > 0 {
+		formatStr = fmt.Sprintf("%%s%%0%dd", s.minDigits)
+	}
 	id := fmt.Sprintf(formatStr, prefixWithDash, nextSeq)
 
 	return id, nil

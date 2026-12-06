@@ -8,7 +8,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
@@ -46,18 +46,25 @@ func getSeqFileMutex(path string) *sync.Mutex {
 // current from existing data. Returns IDs in the form prefix-N (e.g. AUD-1, AUD-2) with optional
 // zero-padding when minDigits > 0. startAt is the minimum first sequence (e.g. 1).
 func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, seedMax func() (int, error)) ([]string, error) {
+	dir = strings.TrimSpace(dir)
 	if dir == emptyValue {
 		return nil, errfmt.Errorf(ConstSequenceFileDirIsEmpty)
 	}
 	if count <= 0 {
 		count = 1
 	}
-	// Safe filename: prefix with dash removed, e.g. AUD -> AUD, CHA -> CHA
-	safePrefix := strings.ReplaceAll(prefix, "-", "")
+	// Safe filename: reject traversal or path separators in prefix, then strip dashes.
+	if strings.Contains(prefix, "..") || strings.ContainsAny(prefix, "/\\\x00") {
+		return nil, errfmt.Errorf("invalid sequence prefix: must not contain path separators or traversal segments")
+	}
+	safePrefix := strings.ReplaceAll(strings.TrimSpace(prefix), "-", "")
 	if safePrefix == emptyValue {
 		safePrefix = "seq"
 	}
-	seqPath := filepath.Join(dir, sequenceFilePrefix+safePrefix+sequenceFileSuffix)
+	seqPath, err := safepath.JoinUnderRoot(dir, sequenceFilePrefix+safePrefix+sequenceFileSuffix)
+	if err != nil {
+		return nil, errfmt.Newf(ConstOpenSequenceFile).Wrap(err)
+	}
 	procMu := getSeqFileMutex(seqPath)
 	procMu.Lock()
 	defer procMu.Unlock()
@@ -75,7 +82,7 @@ func AllocateSequenceRange(dir, prefix string, minDigits, startAt, count int, se
 		if flockErr == nil {
 			break
 		}
-		if !errors.Is(flockErr, syscallutil.EWouldBlock) && !errors.Is(flockErr, syscallutil.EWouldBlock) {
+		if !errors.Is(flockErr, syscallutil.EWouldBlock) {
 			return nil, errfmt.Newf(ConstLockSequenceFile).Wrap(flockErr)
 		}
 		if time.Now().After(deadline) {
