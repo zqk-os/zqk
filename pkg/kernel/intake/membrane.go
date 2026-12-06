@@ -2,6 +2,7 @@ package intake
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"unicode"
@@ -18,8 +19,12 @@ type IntakeMembrane struct {
 type Option func(*IntakeMembrane)
 
 // WithSimilarityThreshold sets the Jaccard similarity threshold for clustering.
+// Non-finite or out-of-range (<0 or >1) values are ignored so comparisons never fail on NaN/Inf.
 func WithSimilarityThreshold(threshold float64) Option {
 	return func(m *IntakeMembrane) {
+		if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold < 0 || threshold > 1 {
+			return
+		}
 		m.similarityThreshold = threshold
 	}
 }
@@ -38,13 +43,18 @@ func NewIntakeMembrane(opts ...Option) *IntakeMembrane {
 		strictAntiChain:     true,
 	}
 	for _, opt := range opts {
-		opt(m)
+		if opt != nil {
+			opt(m)
+		}
 	}
 	return m
 }
 
 // ProcessIntake executes the two-stage intake membrane pipeline.
 func (m *IntakeMembrane) ProcessIntake(requests []IntakeRequest) (*IntakeSynthesisResult, error) {
+	if m == nil {
+		return nil, fmt.Errorf("intake membrane is nil")
+	}
 	if len(requests) == 0 {
 		return nil, ErrEmptyIntakeRequests
 	}
@@ -71,9 +81,14 @@ func (m *IntakeMembrane) ProcessIntake(requests []IntakeRequest) (*IntakeSynthes
 				domainMap[req.DomainCategory]++
 			}
 		}
-		for _, count := range domainMap {
-			if count >= 2 {
-				return nil, fmt.Errorf("%w: detected %d fragmented singletons under domain", ErrRedundantOneToOneChains, count)
+		domains := make([]string, 0, len(domainMap))
+		for d := range domainMap {
+			domains = append(domains, d)
+		}
+		sort.Strings(domains)
+		for _, d := range domains {
+			if count := domainMap[d]; count >= 2 {
+				return nil, fmt.Errorf("%w: detected %d fragmented singletons under domain %s", ErrRedundantOneToOneChains, count, d)
 			}
 		}
 	}
@@ -98,6 +113,9 @@ func (m *IntakeMembrane) ProcessIntake(requests []IntakeRequest) (*IntakeSynthes
 
 // ClusterRequests groups requests based on domain and text token Jaccard similarity.
 func (m *IntakeMembrane) ClusterRequests(requests []IntakeRequest) ([]*ClusteredWorkstream, error) {
+	if m == nil {
+		return nil, fmt.Errorf("intake membrane is nil")
+	}
 	if len(requests) == 0 {
 		return nil, ErrEmptyIntakeRequests
 	}
