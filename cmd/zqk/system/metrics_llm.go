@@ -143,8 +143,7 @@ func writeModelPatternsAndTips(buf *strings.Builder, rankings []llmtranscript.Mo
 	}
 }
 
-func truncateSample(s string, maxLen int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
+func truncateRunes(s string, maxLen int, includeEllipsisInLimit bool) string {
 	if maxLen <= 0 {
 		return ""
 	}
@@ -152,8 +151,15 @@ func truncateSample(s string, maxLen int) string {
 	if len(runes) <= maxLen {
 		return s
 	}
+	if !includeEllipsisInLimit {
+		return string(runes[:maxLen]) + "..."
+	}
 	if maxLen <= 3 {
 		return string(runes[:maxLen])
 	}
 	return string(runes[:maxLen-3]) + "..."
+}
+
+func truncateSample(s string, maxLen int) string {
+	return truncateRunes(strings.ReplaceAll(s, "\n", " "), maxLen, true)
 }
