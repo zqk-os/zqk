@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -277,13 +279,61 @@ func validateWebhookCallbackURL(rawURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+	var scheme string
+	switch strings.ToLower(parsed.Scheme) {
+	case "http":
+		scheme = "http"
+	case "https":
+		scheme = "https"
+	default:
 		return "", fmt.Errorf("unsupported webhook scheme %q", parsed.Scheme)
 	}
-	if parsed.Host == "" {
+	if parsed.User != nil {
+		return "", fmt.Errorf("webhook URL must not include userinfo")
+	}
+	hostname := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if hostname == "" {
 		return "", fmt.Errorf("webhook URL missing host")
 	}
-	return parsed.String(), nil
+
+	var safeHost string
+	switch hostname {
+	case "localhost":
+		safeHost = "localhost"
+	case "127.0.0.1":
+		safeHost = "127.0.0.1"
+	case "::1":
+		safeHost = "[::1]"
+	default:
+		ip := net.ParseIP(hostname)
+		if ip == nil || !ip.IsLoopback() {
+			return "", fmt.Errorf("webhook URL host %q must be a loopback address", hostname)
+		}
+		if ip.To4() != nil {
+			safeHost = "127.0.0.1"
+		} else {
+			safeHost = "[::1]"
+		}
+	}
+
+	authority := safeHost
+	if portStr := parsed.Port(); portStr != "" {
+		portNum, convErr := strconv.Atoi(portStr)
+		if convErr != nil || portNum < 1 || portNum > 65535 {
+			return "", fmt.Errorf("invalid webhook port %q", portStr)
+		}
+		authority = safeHost + ":" + strconv.Itoa(portNum)
+	}
+
+	trimmedPath := strings.TrimLeft(parsed.EscapedPath(), "/")
+	if strings.Contains(trimmedPath, "..") || strings.ContainsAny(trimmedPath, "\\@") {
+		return "", fmt.Errorf("webhook URL path contains disallowed characters")
+	}
+	rebuilt := scheme + "://" + authority + "/" + trimmedPath
+	if parsed.RawQuery != "" {
+		rebuilt += "?" + parsed.RawQuery
+	}
+	return rebuilt, nil
 }
 
 func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, rawURL string, payload map[string]any) {
@@ -315,7 +365,12 @@ func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, rawURL
 	}
 	req.Header.Set(httpHeaderContentType, contentTypeJSON)
 	req.Header.Set(httpHeaderUserAgent, schedulerUserAgent)
-	client := &http.Client{Timeout: callbackTimeoutWebhook}
+	client := &http.Client{
+		Timeout: callbackTimeoutWebhook,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackWebhookRequestFailed).

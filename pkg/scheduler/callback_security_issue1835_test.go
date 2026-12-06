@@ -125,14 +125,29 @@ func TestHandleEmitEvent_SanitizesHTTPPayloadBeforeTriggering(t *testing.T) {
 }
 
 func TestValidateWebhookCallbackURL_RejectsUnsupportedSchemes(t *testing.T) {
-	for _, bad := range []string{"", "file:///etc/passwd", "javascript:alert(1)", "http://", "://bad-url"} {
+	for _, bad := range []string{
+		"",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"http://",
+		"://bad-url",
+		"http://169.254.169.254/latest/meta-data",
+		"https://example.com/hook",
+		"http://user:pass@127.0.0.1:8080/hook",
+	} {
 		if _, err := validateWebhookCallbackURL(bad); err == nil {
 			t.Errorf("expected validateWebhookCallbackURL(%q) to fail", bad)
 		}
 	}
-	got, err := validateWebhookCallbackURL("https://example.com/hook")
-	if err != nil || got != "https://example.com/hook" {
-		t.Fatalf("validateWebhookCallbackURL(valid) = (%q, %v)", got, err)
+	for _, valid := range []string{
+		"http://127.0.0.1:8080/hook",
+		"https://localhost/hook",
+		"http://[::1]:9000/hook",
+	} {
+		got, err := validateWebhookCallbackURL(valid)
+		if err != nil || got != valid {
+			t.Fatalf("validateWebhookCallbackURL(%q) = (%q, %v)", valid, got, err)
+		}
 	}
 
 	// executeWebhookWithLogger must fail closed without panicking on invalid URLs.
