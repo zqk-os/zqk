@@ -26,7 +26,20 @@ func NewLevelUpCmd() *cobra.Command {
 }
 
 func runLevelUp(cmd *cobra.Command, args []string) error {
-	skillID := args[0]
+	if cmd == nil {
+		return fmt.Errorf("ops level-up: command is nil")
+	}
+	if len(args) == 0 {
+		return fmt.Errorf("ops level-up: skill ID is required")
+	}
+	skillID := strings.TrimSpace(args[0])
+	if skillID == "" {
+		return fmt.Errorf("ops level-up: skill ID is required")
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	projectRoot := paths.ResolveProjectRoot(".")
 
 	st, ok := cli.GetObjectStorageForProjectRoot(projectRoot)
@@ -34,29 +47,35 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("storage provider not initialized for project root: %s", projectRoot)
 	}
 
-	secCtx := pkgctx.GetSecurityContext(cmd.Context())
+	secCtx := pkgctx.GetSecurityContext(ctx)
 	if secCtx == nil {
 		secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
 	}
 
-	obj, err := st.Read(cmd.Context(), secCtx, skillID)
+	obj, err := st.Read(ctx, secCtx, skillID)
 	if err != nil {
 		return fmt.Errorf("failed to fetch agent_skill %s: %w", skillID, err)
 	}
+	if obj == nil {
+		return fmt.Errorf("agent_skill %s not found", skillID)
+	}
 
 	instructions, ok := obj[objects.FieldKeyInstructions].(string)
-	if !ok || instructions == "" {
+	if !ok || strings.TrimSpace(instructions) == "" {
 		return fmt.Errorf("agent_skill %s does not contain valid instructions", skillID)
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Evaluating skill: %s...\n", skillID)
 	fmt.Fprintf(cmd.OutOrStdout(), "Path: kernel://agent_skill/%s\n\n", skillID)
 
-	client := llm.NewClient(cmd.Context(), nil)
-	systemPrompt := loadSkillEvaluatorPrompt(cmd.Context(), st, secCtx)
+	client := llm.NewClient(ctx, nil)
+	if client == nil {
+		return fmt.Errorf("LLM client not initialized")
+	}
+	systemPrompt := loadSkillEvaluatorPrompt(ctx, st, secCtx)
 	prompt := fmt.Sprintf("Evaluate the following agent skill instructions:\n\n%s", instructions)
 
-	resp, err := client.GenerateCompletion(cmd.Context(), prompt, systemPrompt)
+	resp, err := client.GenerateCompletion(ctx, prompt, systemPrompt)
 	if err != nil {
 		return fmt.Errorf("LLM evaluation failed: %w", err)
 	}
@@ -71,6 +90,9 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 func loadSkillEvaluatorPrompt(ctx context.Context, st storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) string {
 	if st == nil {
 		return skillEvaluatorFallbackPrompt
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	listed, err := st.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindPromptTemplate})
 	if err != nil || listed == nil {
