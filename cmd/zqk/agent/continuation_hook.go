@@ -453,7 +453,7 @@ func saveContinuationBudget(projectRoot string, st continuationBudgetState) {
 	if err != nil {
 		return
 	}
-	_ = fileutil.WriteFile(budgetPath, append(data, '\n'), paths.FilePerm644)
+	_ = fileutil.WriteFileAtomic(budgetPath, append(data, '\n'), paths.FilePerm600)
 }
 
 func policyExistsInStorage(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, policyID string) bool {
