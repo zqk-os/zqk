@@ -99,8 +99,8 @@ func runStateTree(cmd *cobra.Command, proc *cli.Processor) error {
 	if err != nil {
 		return err
 	}
-	if format == "json" {
-		return cli.FormatOutputAs(cmd, cli.FormatJSON, payload)
+	if outFmt, ok := parseStateStructuredFormat(format); ok {
+		return cli.FormatOutputAs(cmd, outFmt, payload)
 	}
 
 	return renderStateTreeText(cmd, payload)
