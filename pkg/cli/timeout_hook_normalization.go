@@ -9,15 +9,26 @@ import (
 // normalizeCommand normalizes a command for metrics tracking
 // This is exported via NormalizeCommand() in command_tracker.go for use outside the package
 func (h *TimeoutHook) normalizeCommand(command string, args []string) string {
-	// Basic normalization: remove file paths, IDs, and other variable data
-	// This allows grouping similar commands together
-	normalized := command
+	// Basic normalization: remove file paths, IDs, free-form flag values, secrets, and other variable data
+	// This allows grouping similar commands together without persisting sensitive values (#1951).
+	normalized := RedactSecrets(command)
+	redactNext := false
 	for _, arg := range args {
-		// Skip file paths, IDs, and other variable data
-		if h.isVariableArg(arg) {
+		if redactNext {
+			normalized += " <arg>"
+			redactNext = false
+			continue
+		}
+		if isSensitiveValueFlag(arg) {
+			normalized += " " + arg
+			redactNext = true
+			continue
+		}
+		// Skip file paths, IDs, secrets, multi-word text, and other variable data
+		if h.isVariableArg(arg) || ContainsSecret(arg) || strings.ContainsAny(arg, " \t\n\r") {
 			normalized += " <arg>"
 		} else {
-			normalized += " " + arg
+			normalized += " " + RedactSecrets(arg)
 		}
 	}
 	return normalized
@@ -89,11 +100,22 @@ func isNumericString(s string) bool {
 // sanitizeArgs sanitizes command arguments for privacy
 func (h *TimeoutHook) sanitizeArgs(args []string) []string {
 	sanitized := make([]string, 0, len(args))
+	redactNext := false
 	for _, arg := range args {
-		if h.isVariableArg(arg) {
+		if redactNext {
+			sanitized = append(sanitized, "<sanitized>")
+			redactNext = false
+			continue
+		}
+		if isSensitiveValueFlag(arg) {
+			sanitized = append(sanitized, arg)
+			redactNext = true
+			continue
+		}
+		if h.isVariableArg(arg) || ContainsSecret(arg) || strings.ContainsAny(arg, " \t\n\r") {
 			sanitized = append(sanitized, "<sanitized>")
 		} else {
-			sanitized = append(sanitized, arg)
+			sanitized = append(sanitized, RedactSecrets(arg))
 		}
 	}
 	return sanitized
@@ -104,8 +126,5 @@ func (h *TimeoutHook) sanitizeError(err error) string {
 	if err == nil {
 		return ""
 	}
-	// Remove file paths and sensitive data from error messages
-	msg := err.Error()
-	// Basic sanitization - can be enhanced
-	return msg
+	return RedactSecrets(err.Error())
 }

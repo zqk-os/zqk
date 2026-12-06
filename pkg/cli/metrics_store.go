@@ -190,7 +190,7 @@ func (s *FileMetricsStore) saveMetrics(metrics map[string]*CommandMetrics, windo
 		return errfmt.Newf("failed to marshal metrics").Wrap(err)
 	}
 
-	if err := fileutil.WriteFileAtomic(s.filePath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(s.filePath, data, paths.FilePerm600); err != nil {
 		return errfmt.Newf("failed to write metrics file").Wrap(err)
 	}
 
@@ -253,7 +253,7 @@ func (s *FileMetricsStore) archiveRolledMetrics(metrics map[string]*CommandMetri
 		return errfmt.Newf("failed to marshal rolled metrics").Wrap(err)
 	}
 
-	if err := fileutil.WriteFileAtomic(chunkFilePath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(chunkFilePath, data, paths.FilePerm600); err != nil {
 		return errfmt.Newf("failed to write rolled chunk file").Wrap(err)
 	}
 
@@ -303,7 +303,7 @@ func writeTimeSeriesPoint(dir, series string, pTime time.Time, value int64) erro
 	chunkName := fmt.Sprintf("%s_%s.chunk", sanitizeSeriesName(series), start.Format("20060102T1504"))
 	chunkPath := filepath.Join(dir, chunkName)
 
-	f, err := fileutil.OpenFile(chunkPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, paths.FilePerm644)
+	f, err := fileutil.OpenFile(chunkPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, paths.FilePerm600)
 	if err != nil {
 		return err
 	}
@@ -422,16 +422,19 @@ func (s *FileMetricsStore) recordInMemory(metric *CommandMetric) (map[string]*Co
 	current := s.metrics.Load().(map[string]*CommandMetrics)
 	newMetrics := cloneCommandMetricsMap(current)
 
-	cmdMetrics, exists := newMetrics[metric.NormalizedCmd]
+	normalizedKey := RedactSecrets(metric.NormalizedCmd)
+	safeCommand := RedactSecrets(metric.Command)
+
+	cmdMetrics, exists := newMetrics[normalizedKey]
 	if !exists {
 		cmdMetrics = &CommandMetrics{
-			Command:         metric.Command,
-			NormalizedCmd:   metric.NormalizedCmd,
+			Command:         safeCommand,
+			NormalizedCmd:   normalizedKey,
 			FirstSeen:       metric.Timestamp,
 			FastestDuration: metric.Duration,
 			SlowestDuration: metric.Duration,
 		}
-		newMetrics[metric.NormalizedCmd] = cmdMetrics
+		newMetrics[normalizedKey] = cmdMetrics
 	}
 
 	// Update metrics
