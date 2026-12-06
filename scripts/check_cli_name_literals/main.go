@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/tools/go/ast/astutil"
 
@@ -187,14 +188,17 @@ func firstCanonicalCLIHit(s string) (bool, string) {
 			return false, ""
 		}
 		if i > 0 {
-			prev := rune(rest[i-1])
+			prev, _ := utf8.DecodeLastRuneInString(rest[:i])
 			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '-' {
 				rest = rest[i+len(needle):]
 				continue
 			}
 		}
 		after := rest[i+len(needle):]
-		verb, _, _ := strings.Cut(after, " ")
+		verb := after
+		if idx := strings.IndexFunc(after, unicode.IsSpace); idx >= 0 {
+			verb = after[:idx]
+		}
 		verb = strings.TrimRight(verb, "\"'`.,;:)")
 		if paths.IsProductCLIVerb(verb) {
 			return true, verb
