@@ -145,8 +145,15 @@ func writeModelPatternsAndTips(buf *strings.Builder, rankings []llmtranscript.Mo
 
 func truncateSample(s string, maxLen int) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) > maxLen {
-		return s[:maxLen-3] + "..."
+	if maxLen <= 0 {
+		return ""
 	}
-	return s
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	if maxLen <= 3 {
+		return string(runes[:maxLen])
+	}
+	return string(runes[:maxLen-3]) + "..."
 }
