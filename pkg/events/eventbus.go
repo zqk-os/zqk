@@ -67,15 +67,23 @@ func NewTopicBus(maxHistory int) *TopicBus {
 func removeSubscription(list []subscribedHandler, subID uint64) []subscribedHandler {
 	for i, h := range list {
 		if h.id == subID {
-			return append(list[:i], list[i+1:]...)
+			copy(list[i:], list[i+1:])
+			list[len(list)-1] = subscribedHandler{}
+			return list[:len(list)-1]
 		}
 	}
 	return list
 }
 
 func (b *TopicBus) subscribe(topic string, all bool, handler EventHandler) func() {
+	if b == nil || handler == nil {
+		return func() {}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.handlers == nil {
+		b.handlers = make(map[string][]subscribedHandler)
+	}
 
 	b.nextSubID++
 	subID := b.nextSubID
@@ -92,7 +100,12 @@ func (b *TopicBus) subscribe(topic string, all bool, handler EventHandler) func(
 		if all {
 			b.allHandlers = removeSubscription(b.allHandlers, subID)
 		} else {
-			b.handlers[topic] = removeSubscription(b.handlers[topic], subID)
+			remaining := removeSubscription(b.handlers[topic], subID)
+			if len(remaining) == 0 {
+				delete(b.handlers, topic)
+			} else {
+				b.handlers[topic] = remaining
+			}
 		}
 	}
 }
@@ -111,26 +124,40 @@ func (b *TopicBus) SubscribeAll(handler EventHandler) func() {
 
 // Publish emits a payload to all subscribers of the topic and records it in history.
 func (b *TopicBus) Publish(ctx context.Context, topic string, payload any) error {
+	if b == nil {
+		return nil
+	}
 	b.mu.Lock()
+	maxHist := b.maxHistory
+	if maxHist <= 0 {
+		maxHist = 500
+	}
 	rec := EventRecord{
 		Topic:     topic,
 		Payload:   payload,
 		Timestamp: time.Now().UTC(),
 	}
 	b.history = append(b.history, rec)
-	if len(b.history) > b.maxHistory {
-		b.history = b.history[len(b.history)-b.maxHistory:]
+	if len(b.history) > maxHist {
+		excess := len(b.history) - maxHist
+		copy(b.history, b.history[excess:])
+		clear(b.history[maxHist:])
+		b.history = b.history[:maxHist]
 	}
 
 	// Copy handlers to execute outside write lock
 	var targetHandlers []EventHandler
 	if topicHandlers, ok := b.handlers[topic]; ok {
 		for _, h := range topicHandlers {
-			targetHandlers = append(targetHandlers, h.fn)
+			if h.fn != nil {
+				targetHandlers = append(targetHandlers, h.fn)
+			}
 		}
 	}
 	for _, h := range b.allHandlers {
-		targetHandlers = append(targetHandlers, h.fn)
+		if h.fn != nil {
+			targetHandlers = append(targetHandlers, h.fn)
+		}
 	}
 	b.mu.Unlock()
 
@@ -144,6 +171,9 @@ func (b *TopicBus) Publish(ctx context.Context, topic string, payload any) error
 
 // History returns a copy of past events, optionally filtered by topic.
 func (b *TopicBus) History(topic string) []EventRecord {
+	if b == nil {
+		return nil
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -164,6 +194,9 @@ func (b *TopicBus) History(topic string) []EventRecord {
 
 // ClearHistory resets the recorded events.
 func (b *TopicBus) ClearHistory() {
+	if b == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.history = nil
