@@ -3,13 +3,16 @@ package yaml
 import (
 	"encoding/json"
 	"io"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v5"
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -19,6 +22,7 @@ import (
 
 // SchemaValidator validates YAML files against JSON schemas
 type SchemaValidator struct {
+	mu          sync.RWMutex
 	schemaCache map[string]*jsonschema.Schema
 	schemasDir  string
 }
@@ -37,6 +41,9 @@ func NewSchemaValidator(schemasDir string) *SchemaValidator {
 //   - Relative path (resolved from schemasDir)
 //   - Schema ID (e.g., "https://zqk.dev/schemas/object_spec.schema.json")
 func (sv *SchemaValidator) ValidateYAML(yamlPath string, schemaPath string) error {
+	if sv == nil {
+		return errfmt.Errorf("schema validator is nil")
+	}
 	// Read YAML file
 	yamlData, err := fileutil.ReadFile(yamlPath)
 	if err != nil {
@@ -98,6 +105,9 @@ func (sv *SchemaValidator) ValidateYAML(yamlPath string, schemaPath string) erro
 
 // resolveSchemaPath resolves a schema path to an absolute file path
 func (sv *SchemaValidator) resolveSchemaPath(schemaPath string) (string, error) {
+	if sv == nil {
+		return "", errfmt.Errorf("schema validator is nil")
+	}
 	// If it's an absolute path, use it directly
 	if filepath.IsAbs(schemaPath) {
 		return schemaPath, nil
@@ -105,24 +115,25 @@ func (sv *SchemaValidator) resolveSchemaPath(schemaPath string) (string, error) 
 
 	// If it's a URL (starts with http:// or https://), try to resolve from schemasDir
 	if strings.HasPrefix(schemaPath, "http://") || strings.HasPrefix(schemaPath, "https://") {
-		// Extract schema filename from URL
+		// Extract schema filename from URL safely
 		// e.g., "https://zqk.dev/schemas/object_spec.schema.json" -> "object_spec.schema.json"
-		parts := strings.Split(schemaPath, "/")
-		if len(parts) > 0 {
-			schemaFile := parts[len(parts)-1]
-			resolved := filepath.Join(sv.schemasDir, schemaFile)
-			if _, err := fileutil.Stat(resolved); err == nil {
-				return resolved, nil
+		schemaFile := path.Base(schemaPath)
+		if sv.schemasDir != emptyValue && schemaFile != "" && schemaFile != "." && schemaFile != ".." && schemaFile != "/" {
+			if resolved, err := safepath.JoinUnderRoot(sv.schemasDir, schemaFile); err == nil {
+				if _, err := fileutil.Stat(resolved); err == nil {
+					return resolved, nil
+				}
 			}
 		}
 		return "", errfmt.Errorf("schema not found: %s", schemaPath)
 	}
 
-	// If it's a relative path, resolve from schemasDir
+	// If it's a relative path, resolve strictly under schemasDir
 	if sv.schemasDir != emptyValue {
-		resolved := filepath.Join(sv.schemasDir, schemaPath)
-		if _, err := fileutil.Stat(resolved); err == nil {
-			return resolved, nil
+		if resolved, err := safepath.JoinUnderRoot(sv.schemasDir, schemaPath); err == nil {
+			if _, err := fileutil.Stat(resolved); err == nil {
+				return resolved, nil
+			}
 		}
 	}
 
@@ -141,10 +152,16 @@ func (sv *SchemaValidator) resolveSchemaPath(schemaPath string) (string, error) 
 
 // loadSchema loads a JSON schema with caching
 func (sv *SchemaValidator) loadSchema(schemaPath string) (*jsonschema.Schema, error) {
-	// Check cache
+	if sv == nil {
+		return nil, errfmt.Errorf("schema validator is nil")
+	}
+	// Check cache under read lock
+	sv.mu.RLock()
 	if schema, ok := sv.schemaCache[schemaPath]; ok {
+		sv.mu.RUnlock()
 		return schema, nil
 	}
+	sv.mu.RUnlock()
 
 	// Convert to file:// URL for jsonschema compiler
 	schemaURL := "file://" + schemaPath
@@ -158,7 +175,7 @@ func (sv *SchemaValidator) loadSchema(schemaPath string) (*jsonschema.Schema, er
 
 	// Compile schema
 	compiler := jsonschema.NewCompiler()
-	// Allow relative $ref resolution from schema directory
+	// Allow relative $ref resolution from schema directory with containment checks
 	compiler.LoadURL = func(s string) (io.ReadCloser, error) {
 		// Handle file:// URLs
 		if strings.HasPrefix(s, "file://") {
@@ -170,20 +187,18 @@ func (sv *SchemaValidator) loadSchema(schemaPath string) (*jsonschema.Schema, er
 
 		// Try resolving relative to schema directory
 		if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") && !strings.HasPrefix(s, "file://") {
-			relPath := filepath.Join(filepath.Dir(schemaPath), s)
-			if f, err := fileutil.Open(relPath); err == nil {
-				return f, nil
-			}
-			// Also try from schemasDir
-			if sv.schemasDir != emptyValue {
-				relPath2 := filepath.Join(sv.schemasDir, s)
-				if f, err := fileutil.Open(relPath2); err == nil {
+			if relPath, err := safepath.JoinUnderRoot(filepath.Dir(schemaPath), s); err == nil {
+				if f, err := fileutil.Open(relPath); err == nil {
 					return f, nil
 				}
 			}
-			// Try as absolute or relative path
-			if f, err := fileutil.Open(s); err == nil {
-				return f, nil
+			// Also try from schemasDir
+			if sv.schemasDir != emptyValue {
+				if relPath2, err := safepath.JoinUnderRoot(sv.schemasDir, s); err == nil {
+					if f, err := fileutil.Open(relPath2); err == nil {
+						return f, nil
+					}
+				}
 			}
 		}
 		return nil, errfmt.Errorf("failed to load schema reference: %s", s)
@@ -194,8 +209,13 @@ func (sv *SchemaValidator) loadSchema(schemaPath string) (*jsonschema.Schema, er
 		return nil, errfmt.Newf("failed to compile schema").Wrap(err)
 	}
 
-	// Cache schema (use original path as key)
+	// Cache schema under write lock (use original path as key)
+	sv.mu.Lock()
+	if sv.schemaCache == nil {
+		sv.schemaCache = make(map[string]*jsonschema.Schema)
+	}
 	sv.schemaCache[schemaPath] = schema
+	sv.mu.Unlock()
 
 	return schema, nil
 }
