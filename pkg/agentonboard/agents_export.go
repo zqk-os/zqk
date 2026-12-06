@@ -346,15 +346,17 @@ func conciseSummaryLine(raw string) string {
 	if cleaned == "" {
 		return ""
 	}
-	const maxLen = 180
-	if len(cleaned) <= maxLen {
+	const maxRunes = 180
+	runes := []rune(cleaned)
+	if len(runes) <= maxRunes {
 		return cleaned
 	}
-	cut := strings.LastIndex(cleaned[:maxLen], " ")
+	prefix := string(runes[:maxRunes])
+	cut := strings.LastIndex(prefix, " ")
 	if cut <= 40 {
-		cut = maxLen
+		return strings.TrimRight(prefix, ".,;:") + "..."
 	}
-	return strings.TrimRight(cleaned[:cut], ".,;:") + "..."
+	return strings.TrimRight(prefix[:cut], ".,;:") + "..."
 }
 
 func extractStringSlice(raw any) []string {
