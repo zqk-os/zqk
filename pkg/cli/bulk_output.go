@@ -88,9 +88,19 @@ func OutputBulkResult(totalCount, successCount, failureCount int, results []map[
 func OutputBulkResultJSON(outputData map[string]any, operation string, totalCount, successCount, failureCount int) ([]byte, error) {
 	jsonData, err := json.MarshalIndent(outputData, "", "  ")
 	if err != nil {
-		// Fallback to simple output if marshaling fails
-		fallback := fmt.Sprintf(`{"operation":%q,"total":%d,"success":%d,"failure":%d,"error":"failed to marshal result: %v"}`, operation, totalCount, successCount, failureCount, err)
-		return []byte(fallback), nil
+		// Fallback to structured JSON so error text and operation names are properly escaped.
+		fallbackObj := map[string]any{
+			bulkOutputKeyOperation: operation,
+			bulkOutputKeyTotal:     totalCount,
+			bulkOutputKeySuccess:   successCount,
+			bulkOutputKeyFailure:   failureCount,
+			"error":                fmt.Sprintf("failed to marshal result: %v", err),
+		}
+		fallbackBytes, fallbackErr := json.Marshal(fallbackObj)
+		if fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		return fallbackBytes, nil
 	}
 	return jsonData, nil
 }
@@ -99,9 +109,19 @@ func OutputBulkResultJSON(outputData map[string]any, operation string, totalCoun
 func OutputBulkResultYAML(outputData map[string]any, operation string, totalCount, successCount, failureCount int) ([]byte, error) {
 	yamlData, err := yaml.Marshal(outputData)
 	if err != nil {
-		// Fallback to simple output if marshaling fails
-		fallback := fmt.Sprintf("operation: %s\ntotal: %d\nsuccess: %d\nfailure: %d\nerror: failed to marshal result: %v\n", operation, totalCount, successCount, failureCount, err)
-		return []byte(fallback), nil
+		// Fallback to structured YAML so error text and operation names cannot inject YAML keys.
+		fallbackObj := map[string]any{
+			bulkOutputKeyOperation: operation,
+			bulkOutputKeyTotal:     totalCount,
+			bulkOutputKeySuccess:   successCount,
+			bulkOutputKeyFailure:   failureCount,
+			"error":                fmt.Sprintf("failed to marshal result: %v", err),
+		}
+		fallbackBytes, fallbackErr := yaml.Marshal(fallbackObj)
+		if fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		return fallbackBytes, nil
 	}
 	return yamlData, nil
 }

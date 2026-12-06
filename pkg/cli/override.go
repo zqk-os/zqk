@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fatih/color"
@@ -66,11 +68,15 @@ func EnforceOverrideFriction(
 	}
 
 	// 4. Interactive TTY confirmation
+	var errOut io.Writer = os.Stderr
+	if cmd != nil {
+		errOut = cmd.ErrOrStderr()
+	}
 	if term.IsTerminal(stdinFd) {
-		fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("⚠️  WARNING: Bypassing lifecycle validation will introduce technical debt and requires manual remediation."))
-		fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString("To proceed, you must type the following confirmation phrase exactly:"))
-		fmt.Fprintf(cmd.ErrOrStderr(), "  %q\n\n", OverrideConfirmationPhrase)
-		fmt.Fprintf(cmd.ErrOrStderr(), "Type the phrase: ")
+		fmt.Fprintln(errOut, color.YellowString("⚠️  WARNING: Bypassing lifecycle validation will introduce technical debt and requires manual remediation."))
+		fmt.Fprintln(errOut, color.YellowString("To proceed, you must type the following confirmation phrase exactly:"))
+		fmt.Fprintf(errOut, "  %q\n\n", OverrideConfirmationPhrase)
+		fmt.Fprintf(errOut, "Type the phrase: ")
 
 		// Cursor/IDE parent is not zqk; TimeoutHook
 		// idle watchdog (~10s default) cancels OperationContext while the human types the phrase.
@@ -86,10 +92,13 @@ func EnforceOverrideFriction(
 		if input != OverrideConfirmationPhrase {
 			return fmt.Errorf("override aborted: confirmation phrase did not match exactly")
 		}
-		fmt.Fprintln(cmd.ErrOrStderr(), color.GreenString("✓ Confirmation accepted."))
+		fmt.Fprintln(errOut, color.GreenString("✓ Confirmation accepted."))
 	}
 
 	// 5. Record Technical Debt directly in storage
+	if store == nil {
+		return fmt.Errorf("override storage is nil: cannot record process debt")
+	}
 	title := fmt.Sprintf("Snap-remedy on %s (Reason: %s)", targetID, reasonCode)
 	debtObj := map[string]any{
 		objects.FieldKeyKind:                 "technical_debt",
@@ -106,8 +115,10 @@ func EnforceOverrideFriction(
 
 	// Debt create must not inherit a deadline already spent waiting on stdin.
 	createBase := ctx
-	if ctx != nil && ctx.Err() != nil {
-		createBase = context.WithoutCancel(ctx)
+	if createBase == nil {
+		createBase = context.Background()
+	} else if createBase.Err() != nil {
+		createBase = context.WithoutCancel(createBase)
 	}
 	// Do not arm lifecycle break_glass here. technical_debt is a critical kind;
 	// storage refuses IsLifecycleBreakGlass ∧ critical ∧ !AllowCoreObjectDelete with a
@@ -116,10 +127,10 @@ func EnforceOverrideFriction(
 	// TRACK: follow-up in kernel backlog
 	createCtx := pkgctx.WithCacheUpdate(createBase, "", "technical_debt", "")
 	if err := store.Create(createCtx, secCtx, debtObj); err != nil {
-		fmt.Fprintln(cmd.ErrOrStderr(), color.RedString(fmt.Sprintf("⚠️ WARNING: Failed to record technical debt in storage: %v", err)))
+		fmt.Fprintln(errOut, color.RedString(fmt.Sprintf("⚠️ WARNING: Failed to record technical debt in storage: %v", err)))
 	} else {
 		debtID, _ := debtObj[objects.FieldKeyID].(string)
-		fmt.Fprintln(cmd.ErrOrStderr(), color.YellowString(fmt.Sprintf("⚠️ WARNING: Manual status override detected. Process debt recorded: %s", debtID)))
+		fmt.Fprintln(errOut, color.YellowString(fmt.Sprintf("⚠️ WARNING: Manual status override detected. Process debt recorded: %s", debtID)))
 	}
 
 	return nil
@@ -130,6 +141,7 @@ func EnforceOverrideFriction(
 func pulseMeaningfulActivityWhileWaiting() (stop func()) {
 	process.TouchMeaningfulActivity()
 	done := make(chan struct{})
+	var once sync.Once
 	goroutinelabels.NewGoroutine("override_idle_pulse", "touch meaningful activity during TTY override confirmation").
 		StartSimple(func() {
 			ticker := time.NewTicker(2 * time.Second)
@@ -143,5 +155,9 @@ func pulseMeaningfulActivityWhileWaiting() (stop func()) {
 				}
 			}
 		})
-	return func() { close(done) }
+	return func() {
+		once.Do(func() {
+			close(done)
+		})
+	}
 }
