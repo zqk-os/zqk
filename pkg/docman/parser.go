@@ -232,18 +232,27 @@ func (p *Parser) cleanMarkdown(text string) string {
 }
 
 // takeFirstSentence takes the first sentence from text
+var sentenceSplitRe = regexp.MustCompile(`[.!?]\s+`)
+
 func (p *Parser) takeFirstSentence(text string) string {
-	sentences := regexp.MustCompile(`[.!?]\s+`).Split(text, 2)
+	sentences := sentenceSplitRe.Split(text, 2)
 	if len(sentences) > 0 {
 		return sentences[0]
 	}
 	return text
 }
 
-// truncateToMax truncates text to max length
+// truncateToMax truncates text to max length using UTF-8 rune boundaries.
 func (p *Parser) truncateToMax(text string, maxLen int) string {
-	if len(text) > maxLen {
-		return text[:maxLen-3] + "..."
+	if maxLen <= 0 {
+		return ""
 	}
-	return text
+	runes := []rune(text)
+	if len(runes) <= maxLen {
+		return text
+	}
+	if maxLen <= 3 {
+		return string(runes[:maxLen])
+	}
+	return string(runes[:maxLen-3]) + "..."
 }

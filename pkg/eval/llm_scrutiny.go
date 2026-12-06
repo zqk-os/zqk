@@ -14,6 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	strutil "github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -634,22 +635,35 @@ func FormatMarkdown(rep ScrutinyReport) string {
 }
 
 func truncateStr(s string, maxLen int) string {
-	if len(s) <= maxLen {
+	if maxLen <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
-	return s[:maxLen-3] + "..."
+	if maxLen <= 3 {
+		return string(runes[:maxLen])
+	}
+	return string(runes[:maxLen-3]) + "..."
 }
 
 // SaveMetrics writes the scrutiny report summary into .zqk/metrics/llm_scrutiny_metrics.json.
 func SaveMetrics(projectRoot string, report ScrutinyReport) error {
+	if err := strutil.ErrorOnBlank(projectRoot, "eval: projectRoot cannot be empty"); err != nil {
+		return err
+	}
 	metricsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir)
 	if err := fileutil.EnsureDir(metricsDir); err != nil {
 		return err
 	}
 	outPath := filepath.Join(metricsDir, "llm_scrutiny_metrics.json")
+	if info, err := fileutil.Lstat(outPath); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("eval: refusing to overwrite non-regular metrics file %s", outPath)
+	}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
 	}
-	return fileutil.WriteFile(outPath, data, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(outPath, data, paths.FilePerm600)
 }
