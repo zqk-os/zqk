@@ -17,6 +17,9 @@ func TestLevenshteinDistance(t *testing.T) {
 		{"short", "a much longer string", 16},
 		{"a much longer string", "short", 16},
 		{"abcdef", "azcedf", 3},
+		{"café", "cafe", 1},
+		{"日本語", "日本", 1},
+		{"🚀✨", "🚀🔥", 1},
 	}
 
 	for _, tt := range tests {

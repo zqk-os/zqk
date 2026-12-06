@@ -4,9 +4,10 @@ import "math"
 
 const maxLevenshteinStringLen = 4096
 
-// LevenshteinDistance calculates the Levenshtein distance between two strings.
+// LevenshteinDistance calculates the Unicode rune-level Levenshtein distance between two strings.
 func LevenshteinDistance(s1, s2 string) int {
-	la, lb := len(s1), len(s2)
+	r1, r2 := []rune(s1), []rune(s2)
+	la, lb := len(r1), len(r2)
 	if la == 0 {
 		return lb
 	}
@@ -20,9 +21,9 @@ func LevenshteinDistance(s1, s2 string) int {
 		return lb
 	}
 
-	// Swap so s2 is always the shorter string for O(min(la, lb)) space
+	// Swap so r2 is always the shorter slice for O(min(la, lb)) space
 	if la < lb {
-		s1, s2 = s2, s1
+		r1, r2 = r2, r1
 		la, lb = lb, la
 	}
 
@@ -41,7 +42,7 @@ func LevenshteinDistance(s1, s2 string) int {
 		curr[0] = i
 		for j := 1; j < cols; j++ {
 			cost := 1
-			if s1[i-1] == s2[j-1] {
+			if r1[i-1] == r2[j-1] {
 				cost = 0
 			}
 			curr[j] = min(prev[j]+1, min(curr[j-1]+1, prev[j-1]+cost))
