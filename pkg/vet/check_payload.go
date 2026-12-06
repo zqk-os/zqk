@@ -11,6 +11,9 @@ import (
 
 // CheckPayload verifies required files, forbidden files, sensitive files, and pattern leaks.
 func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
 	var findings []Finding
 	pl := cfg.Payload
 
@@ -49,7 +52,7 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 	}
 	goModBytes, err := fileutil.ReadFile(filepath.Join(root, "go.mod"))
 	if err == nil {
-		if !strings.Contains(string(goModBytes), "module "+reqMod) {
+		if !goModDeclaresModule(string(goModBytes), reqMod) {
 			findings = append(findings, Finding{
 				CheckID:  "payload/invalid-module-path",
 				Suite:    "payload",
@@ -122,6 +125,24 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 	}
 
 	return findings, nil
+}
+
+func goModDeclaresModule(content, reqMod string) bool {
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if strings.HasPrefix(line, "//") {
+			continue
+		}
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "module" {
+			mod := strings.Trim(fields[1], `"`)
+			return mod == reqMod
+		}
+	}
+	return false
 }
 
 func checkSensitiveTrackedFiles(root string, patterns []string) ([]string, error) {
