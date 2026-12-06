@@ -118,7 +118,7 @@ func ClearLineIfInteractive(w io.Writer) {
 		return
 	}
 	f, ok := w.(*os.File)
-	if !ok || !term.IsTerminal(int(f.Fd())) { // #nosec G115 - file descriptor check
+	if !ok || f == nil || !term.IsTerminal(int(f.Fd())) { // #nosec G115 - file descriptor check
 		return
 	}
 	_, _ = io.WriteString(w, "\r\033[K")
@@ -168,6 +168,9 @@ func NewStepTracker(stepName string) *StepTracker {
 }
 
 func (st *StepTracker) runIfActive(fn func()) {
+	if st == nil || fn == nil {
+		return
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if !st.active {
@@ -186,8 +189,14 @@ func (st *StepTracker) Update(detail string) {
 
 // Elapsed returns the duration since this step was started.
 func (st *StepTracker) Elapsed() time.Duration {
+	if st == nil {
+		return 0
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.startTime.IsZero() {
+		return 0
+	}
 	return time.Since(st.startTime)
 }
 
