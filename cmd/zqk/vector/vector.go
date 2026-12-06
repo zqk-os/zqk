@@ -121,10 +121,10 @@ func runVectorEvaluate(cmd *cobra.Command, args []string) error {
 	var totalWeight, weightedScoreSum float64
 	breachedCount := 0
 	for _, res := range results {
-		vec, _ := reg.Get(res.VectorID)
-		w := vec.Weight
-		if w <= 0 {
-			w = 0.5
+		vec, ok := reg.Get(res.VectorID)
+		w := 0.5
+		if ok && vec.Weight > 0 {
+			w = vec.Weight
 		}
 		totalWeight += w
 		weightedScoreSum += w * res.Score
@@ -169,7 +169,7 @@ func runVectorEvaluate(cmd *cobra.Command, args []string) error {
 }
 
 func runVectorSteer(cmd *cobra.Command, args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
 		return fmt.Errorf("steering directive required. Usage: %s", paths.CLIUsage("vector", "steer", "<natural language or delta>"))
 	}
 
@@ -187,6 +187,9 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 		parts := strings.SplitN(input, sep, 2)
 		target := strings.TrimSpace(parts[0])
 		valStr := strings.TrimSpace(parts[1])
+		if target == "" {
+			return fmt.Errorf("invalid steering directive %q: missing target vector", input)
+		}
 
 		targetID := target
 		if !strings.HasPrefix(targetID, "VEC-") {
@@ -199,13 +202,13 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 		if strings.HasPrefix(valStr, "+") || strings.HasPrefix(valStr, "-") {
 			v, err := strconv.ParseFloat(valStr, 64)
 			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-				return fmt.Errorf("invalid delta value %q: must be finite", valStr)
+				return fmt.Errorf("invalid delta value %q: must be a finite number", valStr)
 			}
 			delta.WeightDelta = &v
 		} else {
 			v, err := strconv.ParseFloat(valStr, 64)
 			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-				return fmt.Errorf("invalid weight value %q: must be finite", valStr)
+				return fmt.Errorf("invalid weight value %q: must be a finite number", valStr)
 			}
 			delta.NewWeight = &v
 		}
@@ -232,7 +235,9 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("steering vector: %w", err)
 	}
 
-	_ = reg.Save()
+	if err := reg.Save(); err != nil {
+		return fmt.Errorf("saving vector registry: %w", err)
+	}
 
 	if handled, err := writeVectorStructured(cmd, format, vec); handled {
 		return err
