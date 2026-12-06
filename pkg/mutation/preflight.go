@@ -3,13 +3,17 @@ package mutation
 import (
 	"context"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
+
+var defaultMutationIDPattern = regexp.MustCompile(`^[a-zA-Z0-9]+(-[a-zA-Z0-9_-]+)+$`)
 
 // SchemaViolation details a specific schema or constraint violation.
 type SchemaViolation struct {
@@ -112,7 +116,7 @@ func NewDefaultPreflightValidator() *DefaultPreflightValidator {
 			"cas_address":     true,
 			"hash":            true,
 		},
-		idPattern:       regexp.MustCompile(`^[a-zA-Z0-9]+(-[a-zA-Z0-9_-]+)+$`),
+		idPattern:       defaultMutationIDPattern,
 		specLoader:      objects.GetGlobalSpecLoader(),
 		lifecycleLoader: objects.GetGlobalLifecycleLoader(),
 	}
@@ -120,24 +124,39 @@ func NewDefaultPreflightValidator() *DefaultPreflightValidator {
 
 // WithStatusResolver sets a status resolver function for inspecting existing object state.
 func (v *DefaultPreflightValidator) WithStatusResolver(fn StatusResolverFunc) *DefaultPreflightValidator {
+	if v == nil {
+		return nil
+	}
 	v.statusResolver = fn
 	return v
 }
 
 // WithSpecLoader sets the spec loader used for schema constraint evaluation.
 func (v *DefaultPreflightValidator) WithSpecLoader(sl *objects.SpecLoader) *DefaultPreflightValidator {
+	if v == nil {
+		return nil
+	}
 	v.specLoader = sl
 	return v
 }
 
 // WithLifecycleLoader sets the lifecycle loader used for transition evaluation.
 func (v *DefaultPreflightValidator) WithLifecycleLoader(ll *objects.LifecycleLoader) *DefaultPreflightValidator {
+	if v == nil {
+		return nil
+	}
 	v.lifecycleLoader = ll
 	return v
 }
 
 // Validate evaluates an individual mutation entirely in-memory.
 func (v *DefaultPreflightValidator) Validate(ctx context.Context, mut *Mutation) (*PreflightDiagnosticReceipt, error) {
+	if v == nil {
+		return nil, fmt.Errorf("nil DefaultPreflightValidator")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if mut == nil {
 		return &PreflightDiagnosticReceipt{
 			Valid:       false,
@@ -218,7 +237,13 @@ func (v *DefaultPreflightValidator) Validate(ctx context.Context, mut *Mutation)
 	if mut.Fields != nil {
 		// 5a. System-Managed Fields Check (forbidden unless BreakGlass authorized)
 		if !pkgctx.IsLifecycleBreakGlass(ctx) {
-			for fName, fVal := range mut.Fields {
+			fieldNames := make([]string, 0, len(mut.Fields))
+			for fName := range mut.Fields {
+				fieldNames = append(fieldNames, fName)
+			}
+			slices.Sort(fieldNames)
+			for _, fName := range fieldNames {
+				fVal := mut.Fields[fName]
 				if fName == "id" || fName == "kind" {
 					continue
 				}
@@ -543,9 +568,16 @@ func parseNumericValue(val any) (float64, bool) {
 	case int64:
 		return float64(v), true
 	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
 		return v, true
 	case float32:
-		return float64(v), true
+		f := float64(v)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	default:
 		return 0, false
 	}
