@@ -2,11 +2,11 @@ package config_builders
 
 import (
 	"context"
-	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	sbcore "github.com/zqk-os/zqk/pkg/specbuilder/core"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -32,6 +32,9 @@ func (cg *ConfigGenerator) EnsureOutputDir() error {
 
 // GenerateConfig generates a config file for a specific file name and version
 func (cg *ConfigGenerator) GenerateConfig(fileName, version string) error {
+	if cg == nil || cg.registry == nil {
+		return errfmt.Errorf("config generator is not initialized")
+	}
 	builder, err := cg.registry.GetBuilder(fileName, version)
 	if err != nil {
 		return errfmt.Errorf("failed to get builder for %s@%s: %w", fileName, version, err)
@@ -43,7 +46,10 @@ func (cg *ConfigGenerator) GenerateConfig(fileName, version string) error {
 	}
 
 	filename := fileName + sbcore.FileExtYAML
-	filePath := filepath.Join(cg.outputDir, filename)
+	filePath, err := safepath.JoinUnderRoot(cg.outputDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid config output path").Wrap(err)
+	}
 
 	if err := fileutil.WriteFile(filePath, yamlData, sbcore.OutputFilePerm); err != nil {
 		return errfmt.Newf("failed to write config file").Wrap(err)

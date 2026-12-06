@@ -31,12 +31,22 @@ func (yw *YAMLWriter[T]) SetIndent(indent int) {
 
 // Write implements core.Writer
 func (yw *YAMLWriter[T]) Write(artifact T, writer io.Writer) error {
+	if writer == nil {
+		return errfmt.Errorf("yaml writer target is nil")
+	}
+	indent := 2
+	if yw != nil && yw.indent > 0 {
+		indent = yw.indent
+	}
 	encoder := yaml.NewEncoder(writer)
-	encoder.SetIndent(yw.indent)
-	defer encoder.Close()
+	encoder.SetIndent(indent)
 
 	if err := encoder.Encode(artifact); err != nil {
+		_ = encoder.Close()
 		return errfmt.Newf("failed to encode to YAML").Wrap(err)
+	}
+	if err := encoder.Close(); err != nil {
+		return errfmt.Newf("failed to finalize YAML encoding").Wrap(err)
 	}
 
 	return nil
@@ -50,15 +60,16 @@ func (yw *YAMLWriter[T]) WriteToFile(artifact T, filePath string) error {
 		return errfmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
-	// Open file for writing
-	file, err := fileutil.Create(filePath)
+	data, err := yw.WriteToBytes(artifact)
 	if err != nil {
-		return errfmt.Errorf("failed to create file %s: %w", filePath, err)
+		return err
 	}
-	defer file.Close()
 
-	// Write artifact
-	return yw.Write(artifact, file)
+	if err := fileutil.WriteFileAtomic(filePath, data, paths.FilePerm644); err != nil {
+		return errfmt.Errorf("failed to write file %s: %w", filePath, err)
+	}
+
+	return nil
 }
 
 // WriteToBytes implements core.Writer

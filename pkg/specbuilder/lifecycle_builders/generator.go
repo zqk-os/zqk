@@ -3,13 +3,13 @@ package lifecycle_builders
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	sbyaml "github.com/zqk-os/zqk/pkg/specbuilder/yaml"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -37,6 +37,9 @@ func (lg *LifecycleGenerator) EnsureOutputDir() error {
 
 // GenerateLifecycle generates a lifecycle file for a specific object type and version
 func (lg *LifecycleGenerator) GenerateLifecycle(objectType, version string) error {
+	if lg == nil || lg.registry == nil || lg.writer == nil {
+		return errfmt.Errorf("lifecycle generator is not initialized")
+	}
 	builder, err := lg.registry.GetBuilder(objectType, version)
 	if err != nil {
 		return errfmt.Errorf("failed to get builder for %s@%s: %w", objectType, version, err)
@@ -44,7 +47,10 @@ func (lg *LifecycleGenerator) GenerateLifecycle(objectType, version string) erro
 
 	lifecycle := builder.Build()
 	filename := fmt.Sprintf("%s_lifecycle.yaml", objectType)
-	filePath := filepath.Join(lg.outputDir, filename)
+	filePath, err := safepath.JoinUnderRoot(lg.outputDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid lifecycle output path").Wrap(err)
+	}
 
 	if err := lg.writer.WriteToFile(lifecycle, filePath); err != nil {
 		return errfmt.Newf("failed to write lifecycle file").Wrap(err)
