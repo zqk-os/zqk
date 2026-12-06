@@ -24,6 +24,9 @@ import (
 //	    fmt.Fprintf(w, "Scheduler started (PID: %d).\n", pid)
 //	}, 2*time.Second)
 func RunWithMaxWait(fn func(), maxWait time.Duration) {
+	if fn == nil {
+		return
+	}
 	done := make(chan bool, 1)
 	goroutinelabels.NewGoroutine("run_with_max_wait", "run fn with max wait cap; returns when fn completes or timeout").
 		WithSignalOnExit(done).
