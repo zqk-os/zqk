@@ -16,6 +16,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/specbuilder"
 )
 
+const maxHTTPDeliveryDrainBytes = 1 << 20 // 1 MiB
+
 // httpDoer is satisfied by *http.Client and specbuilder.APIClient.
 type httpDoer interface {
 	Do(req *http.Request) (*http.Response, error)
@@ -108,12 +110,19 @@ func marshalHTTPDeliveryPayload(p Prompt) ([]byte, error) {
 }
 
 func newHTTPDeliveryPOSTRequest(ctx context.Context, endpoint string, body []byte, bearer string) (*http.Request, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	t := strings.TrimSpace(bearer)
+	if strings.ContainsAny(t, "\r\n") {
+		return nil, errfmt.Errorf("agentdelivery: bearer token must not contain CR or LF")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, errfmt.Newf("agentdelivery: http request").Wrap(err)
 	}
 	req.Header.Set(httpheaders.ContentType, "application/json")
-	if t := strings.TrimSpace(bearer); t != "" {
+	if t != "" {
 		req.Header.Set(httpheaders.Authorization, "Bearer "+t)
 	}
 	return req, nil
@@ -151,14 +160,23 @@ func sharedAPISpecHTTPClient() httpDoer {
 		if err != nil || client == nil {
 			client, _ = specbuilder.NewBuilder().WithSpec(spec).Build()
 		}
+		if client == nil {
+			apiSpecHTTPShared = &http.Client{Timeout: 30 * time.Second}
+			return
+		}
 		apiSpecHTTPShared = client
 	})
 	return apiSpecHTTPShared
 }
 
 func finishHTTPDelivery(endpoint string, resp *http.Response) (Result, error) {
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp == nil {
+		return Result{DeliveredTo: "http:" + endpoint}, errfmt.Errorf("agentdelivery: nil http response")
+	}
+	if resp.Body != nil {
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxHTTPDeliveryDrainBytes))
+	}
 	tag := "http:" + endpoint
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return Result{DeliveredTo: tag, HTTPStatusCode: resp.StatusCode},
