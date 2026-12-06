@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -88,17 +89,11 @@ func (m *WaitGroupManager) CreateGroupForGoroutine(id, operation string) *sync.W
 
 // GetGroup returns an existing WaitGroup by ID, or nil if it doesn't exist
 func (m *WaitGroupManager) GetGroup(id string) *sync.WaitGroup {
-	var wg *sync.WaitGroup
-	_ = concurrency.RunInRLockOrLog(&m.mu, locknames.LockNameWaitgroupManagerGetGroup, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		entry, exists := m.wgs[id]
-		if !exists {
-			return nil
-		}
-		entry.Touch()
-		wg = entry.WG
+	entry, _, exists := m.getAndTouchGroupEntry(locknames.LockNameWaitgroupManagerGetGroup, id)
+	if !exists {
 		return nil
-	})
-	return wg
+	}
+	return entry.WG
 }
 
 func (m *WaitGroupManager) getGroupEntry(lockName, id string) (*concurrency.WaitGroupEntry, WaitGroupObserver, bool) {
@@ -113,10 +108,25 @@ func (m *WaitGroupManager) getGroupEntry(lockName, id string) (*concurrency.Wait
 	return entry, observer, exists
 }
 
+func (m *WaitGroupManager) getAndTouchGroupEntry(lockName, id string) (*concurrency.WaitGroupEntry, WaitGroupObserver, bool) {
+	var entry *concurrency.WaitGroupEntry
+	var exists bool
+	var observer WaitGroupObserver
+	_ = concurrency.RunInLockOrLog(&m.mu, lockName, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		entry, exists = m.wgs[id]
+		observer = m.observer
+		if exists {
+			entry.Touch()
+		}
+		return nil
+	})
+	return entry, observer, exists
+}
+
 // Add increments the WaitGroup counter for the given ID
 // Panics if the group doesn't exist (to catch bugs early)
 func (m *WaitGroupManager) Add(id string, delta int) {
-	entry, observer, exists := m.getGroupEntry(locknames.LockNameWaitgroupManagerAdd, id)
+	entry, observer, exists := m.getAndTouchGroupEntry(locknames.LockNameWaitgroupManagerAdd, id)
 	if !exists {
 		// Under extreme contention or ID collision, another caller may have already deleted this group.
 		// Log and no-op instead of panic so the scheduler does not crash (observe-hypothesize-test-verify).
@@ -128,7 +138,6 @@ func (m *WaitGroupManager) Add(id string, delta int) {
 	}
 
 	entry.WG.Add(delta)
-	entry.Touch()
 
 	// Notify observer outside lock
 	if observer != nil {
@@ -139,7 +148,7 @@ func (m *WaitGroupManager) Add(id string, delta int) {
 // Done decrements the WaitGroup counter for the given ID.
 // If the group does not exist (e.g. already deleted by another caller under contention), logs and no-ops instead of panicking.
 func (m *WaitGroupManager) Done(id string) {
-	entry, observer, exists := m.getGroupEntry(locknames.LockNameWaitgroupManagerDone, id)
+	entry, observer, exists := m.getAndTouchGroupEntry(locknames.LockNameWaitgroupManagerDone, id)
 	if !exists {
 		// Group may have been deleted already (e.g. list_cas/list_parse race under contention). Log and no-op to avoid panic.
 		StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
@@ -150,7 +159,6 @@ func (m *WaitGroupManager) Done(id string) {
 	}
 
 	entry.WG.Done()
-	entry.Touch()
 
 	// Notify observer outside lock
 	if observer != nil {
@@ -230,10 +238,11 @@ func (m *WaitGroupManager) GetGroupInfo(id string) (operation string, createdAt,
 	var created, accessed time.Time
 	var found bool
 	err := concurrency.RunInRLockWithLogger(&m.mu, locknames.LockNameWaitgroupManagerGetInfo, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		entry, found := m.wgs[id]
-		if !found {
+		entry, ok := m.wgs[id]
+		if !ok {
 			return nil
 		}
+		found = true
 		op = entry.Operation
 		created = entry.CreatedAt
 		accessed = entry.LastAccess
@@ -264,6 +273,7 @@ func (m *WaitGroupManager) ListGroups() []string {
 		}
 		return nil
 	})
+	slices.Sort(ids)
 	return ids
 }
 
