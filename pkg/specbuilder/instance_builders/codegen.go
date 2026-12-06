@@ -13,6 +13,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -154,6 +156,9 @@ func moduleRelativeDir(dir string) bool {
 // GenerateInstanceBuilderFromSpec reads a spec file and generates an instance builder
 // This creates ONE builder per object type (not per instance)
 func GenerateInstanceBuilderFromSpec(specPath, outputDir string, schemaVersion string) error {
+	if err := strutil.ErrorOnBlank(outputDir, "output directory"); err != nil {
+		return err
+	}
 	// Generate enum package first so generated builders can import typed enums.
 	if err := generateEnumsForSpec(specPath, outputDir); err != nil {
 		return errfmt.Newf("failed to generate enums").Wrap(err)
@@ -222,10 +227,13 @@ func GenerateInstanceBuilderFromSpec(specPath, outputDir string, schemaVersion s
 		return errfmt.Newf("failed to create version directory").Wrap(err)
 	}
 
-	// Write file
+	// Write file atomically inside versionDir
 	filename := fmt.Sprintf("%s_instance_builder.go", ontology)
-	outputPath := filepath.Join(versionDir, filename)
-	if err := fileutil.WriteFile(outputPath, formatted, defaultFilePerm); err != nil {
+	outputPath, err := safepath.JoinUnderRoot(versionDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid output file path for ontology %q", ontology).Wrap(err)
+	}
+	if err := fileutil.WriteFileAtomic(outputPath, formatted, defaultFilePerm); err != nil {
 		return errfmt.Newf("failed to write builder file").Wrap(err)
 	}
 

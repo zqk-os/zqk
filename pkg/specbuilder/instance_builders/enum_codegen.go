@@ -14,6 +14,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -49,6 +51,9 @@ type sharedStatusPackage struct {
 }
 
 func generateEnumsForSpec(specPath, outputDir string) error {
+	if err := strutil.ErrorOnBlank(outputDir, "output directory"); err != nil {
+		return err
+	}
 	data, err := fileutil.ReadFile(specPath)
 	if err != nil {
 		return errfmt.Newf("failed to read spec file").Wrap(err)
@@ -98,13 +103,16 @@ func generateEnumsForSpec(specPath, outputDir string) error {
 	}
 
 	enumRoot := EnumOutput(outputDir)
-	enumDir := filepath.Join(enumRoot, sanitizePackageName(ontology))
+	enumDir, err := safepath.JoinUnderRoot(enumRoot, sanitizePackageName(ontology))
+	if err != nil {
+		return errfmt.Newf("invalid enum package dir for %q", ontology).Wrap(err)
+	}
 	if err := fileutil.MkdirAll(enumDir, defaultDirectoryPerm); err != nil {
 		return errfmt.Newf("failed to create enum package dir").Wrap(err)
 	}
 
 	outPath := filepath.Join(enumDir, "enums_generated.go")
-	if err := fileutil.WriteFile(outPath, formatted, defaultFilePerm); err != nil {
+	if err := fileutil.WriteFileAtomic(outPath, formatted, defaultFilePerm); err != nil {
 		return errfmt.Newf("failed to write enum package").Wrap(err)
 	}
 	return nil
@@ -286,12 +294,15 @@ func ensureDomainSharedStatusPackage(specPath, outputDir, ontology string) (*sha
 		formatted = []byte(file.String())
 	}
 	enumRoot := EnumOutput(outputDir)
-	outDir := filepath.Join(enumRoot, pkgSegment)
+	outDir, err := safepath.JoinUnderRoot(enumRoot, pkgSegment)
+	if err != nil {
+		return nil, errfmt.Newf("invalid shared status dir for %q", domain).Wrap(err)
+	}
 	if err := fileutil.MkdirAll(outDir, defaultDirectoryPerm); err != nil {
 		return nil, errfmt.Newf("create shared status dir").Wrap(err)
 	}
 	outPath := filepath.Join(outDir, "status_enums_generated.go")
-	if err := fileutil.WriteFile(outPath, formatted, defaultFilePerm); err != nil {
+	if err := fileutil.WriteFileAtomic(outPath, formatted, defaultFilePerm); err != nil {
 		return nil, errfmt.Newf("write shared status file").Wrap(err)
 	}
 
