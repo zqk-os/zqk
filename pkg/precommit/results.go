@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -138,10 +139,23 @@ func IntegrityOutputPath(projectRoot string) string {
 	return filepath.Join(CategoryDir(projectRoot), "integrity-output.txt")
 }
 
+func validateCategoryName(category string) error {
+	if strings.TrimSpace(category) == emptyValue || category != strings.TrimSpace(category) {
+		return errfmt.Errorf("invalid pre-commit category name %q", category)
+	}
+	if strings.HasPrefix(category, ".") || strings.Contains(category, "..") || strings.ContainsAny(category, `/\`+"\x00") {
+		return errfmt.Errorf("invalid pre-commit category name %q: path traversal or separator not allowed", category)
+	}
+	return nil
+}
+
 // WriteCategory writes a single category result to projectRoot/.zqk/pre-commit/<category>.json
 func WriteCategory(projectRoot, category string, result CategoryResult) error {
 	if projectRoot == emptyValue || category == emptyValue {
 		return errors.New(errProjectCategoryRequired)
+	}
+	if err := validateCategoryName(category); err != nil {
+		return err
 	}
 	dir := CategoryDir(projectRoot)
 	if err := fileutil.MkdirAll(dir, preCommitDirPerm); err != nil {
@@ -152,7 +166,7 @@ func WriteCategory(projectRoot, category string, result CategoryResult) error {
 	if err != nil {
 		return err
 	}
-	return fileutil.WriteFile(path, data, preCommitFilePerm)
+	return fileutil.WriteFileAtomic(path, data, preCommitFilePerm)
 }
 
 // ReadCategory reads a category result from projectRoot/.zqk/pre-commit/<category>.json
@@ -196,6 +210,9 @@ func Aggregate(projectRoot string) (*AggregatedResult, error) {
 			continue
 		}
 		name := e.Name()
+		if appledouble.SkipNameInReadDir(name) {
+			continue // skip macOS AppleDouble resource-fork sidecars (._*)
+		}
 		if name == paths.PreCommitResultsFile {
 			continue // skip aggregated file; only merge category files
 		}
@@ -243,7 +260,7 @@ func WriteAggregated(projectRoot string, a *AggregatedResult) error {
 	if err != nil {
 		return err
 	}
-	return fileutil.WriteFile(path, data, preCommitFilePerm)
+	return fileutil.WriteFileAtomic(path, data, preCommitFilePerm)
 }
 
 // ReadAggregated reads the single results file used by the hook
