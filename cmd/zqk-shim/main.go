@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -101,7 +102,7 @@ func runShim(rawArgs []string, getenv func(string) string, out io.Writer, errOut
 	}
 
 	// 3.5. Inject Cryptographic Stamp for PR creation
-	if cmdName == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "create" {
+	if cmdName == "gh" && isGHPRCreate(args) {
 		projectRoot := cli.ResolveProjectRoot(".")
 		stamp := generateCryptographicStampWithEnv(projectRoot, getenv)
 		args = injectPRBodyStamp(args, stamp)
@@ -121,11 +122,61 @@ func runShim(rawArgs []string, getenv func(string) string, out io.Writer, errOut
 }
 
 func isMutatingOperation(cmdName string, args []string) bool {
-	if cmdName == "git" && len(args) > 0 && args[0] == "commit" {
+	if cmdName == "git" && isGitCommit(args) {
 		return true
 	}
-	if cmdName == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "create" {
+	if cmdName == "gh" && isGHPRCreate(args) {
 		return true
+	}
+	return false
+}
+
+// isGitCommit inspects git args while skipping global flags (e.g. -C, -c, --git-dir, --no-pager)
+// so global flags cannot bypass commit traceability enforcement.
+func isGitCommit(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return false
+		}
+		switch arg {
+		case "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env", "--list-cmds":
+			i++ // skip flag value
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		return arg == "commit"
+	}
+	return false
+}
+
+// isGHPRCreate inspects gh args while skipping global flags (e.g. -R/--repo)
+// so global flags cannot bypass PR traceability or cryptographic stamp injection.
+func isGHPRCreate(args []string) bool {
+	seenPR := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return false
+		}
+		switch arg {
+		case "-R", "--repo":
+			i++ // skip flag value
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if !seenPR {
+			if arg != "pr" {
+				return false
+			}
+			seenPR = true
+			continue
+		}
+		return arg == "create"
 	}
 	return false
 }
@@ -141,7 +192,7 @@ func hasBreakGlassOverride(getenv func(string) string) (bool, string) {
 	if reason == "" {
 		reason = strings.TrimSpace(getenv("BREAK_GLASS_REASON"))
 	}
-	if len(reason) >= minBreakGlassReasonLen {
+	if utf8.RuneCountInString(reason) >= minBreakGlassReasonLen {
 		return true, reason
 	}
 	return false, reason
@@ -174,7 +225,7 @@ func validateCommitTraceabilityWithEnv(projectRoot string, getenv func(string) s
 		if reason == "" {
 			return fmt.Errorf("unvalidated shim traceability bypass rejected: human break-glass requires explicit justification in %s (min %d chars)", zqkenv.BreakGlassReason().Name(), minBreakGlassReasonLen)
 		}
-		return fmt.Errorf("unvalidated shim traceability bypass rejected: human break-glass justification too short (%d chars, min %d required)", len(reason), minBreakGlassReasonLen)
+		return fmt.Errorf("unvalidated shim traceability bypass rejected: human break-glass justification too short (%d chars, min %d required)", utf8.RuneCountInString(reason), minBreakGlassReasonLen)
 	}
 
 	if projectRoot == "" {
@@ -231,6 +282,9 @@ func validateCommitTraceabilityWithEnv(projectRoot string, getenv func(string) s
 }
 
 func findRealBinary(cmdName string) string {
+	if strings.TrimSpace(cmdName) == "" || cmdName == "." || cmdName == ".." || strings.ContainsAny(cmdName, `/\`) {
+		return ""
+	}
 	pathEnv := zqkenv.OSPath().Get()
 	paths := strings.Split(pathEnv, string(fileutil.PathListSeparator))
 
@@ -246,6 +300,10 @@ func findRealBinary(cmdName string) string {
 	}
 
 	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			// Skip empty PATH segments to prevent implicit CWD binary hijacking.
+			continue
+		}
 		if shimDir != "" && filepath.Clean(p) == filepath.Clean(shimDir) {
 			continue
 		}
@@ -346,17 +404,22 @@ func generateCryptographicStampWithEnv(projectRoot string, getenv func(string) s
 
 func injectPRBodyStamp(args []string, stamp string) []string {
 	stampStr := fmt.Sprintf("\n\n[ZQK_AGENT_STAMP: %s]", stamp)
+	out := append([]string(nil), args...)
 
-	for i, arg := range args {
+	for i, arg := range out {
 		if arg == "--body" || arg == "-b" {
-			if i+1 < len(args) {
-				args[i+1] = args[i+1] + stampStr
-				return args
+			if i+1 < len(out) {
+				out[i+1] = out[i+1] + stampStr
+				return out
 			}
+		}
+		if strings.HasPrefix(arg, "--body=") || strings.HasPrefix(arg, "-b=") {
+			out[i] = arg + stampStr
+			return out
 		}
 	}
 
 	// If no body argument was provided, we can append it
-	args = append(args, "--body", strings.TrimSpace(stampStr))
-	return args
+	out = append(out, "--body", strings.TrimSpace(stampStr))
+	return out
 }
