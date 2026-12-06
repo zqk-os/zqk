@@ -1,12 +1,20 @@
 package mcpkeepalive
 
 import (
+	"bytes"
+	"encoding/xml"
 	"path/filepath"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
+
+func escapePlistText(s string) string {
+	var buf bytes.Buffer
+	_ = xml.EscapeText(&buf, []byte(s))
+	return buf.String()
+}
 
 const (
 	plistXMLHeader = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -48,18 +56,18 @@ func (t LaunchAgentTemplate) Render() string {
 	b.WriteString(plistOpenTag)
 	b.WriteString("<dict>\n")
 	b.WriteString("\t<key>Label</key>\n")
-	b.WriteString("\t<string>" + t.Label + "</string>\n")
+	b.WriteString("\t<string>" + escapePlistText(t.Label) + "</string>\n")
 	b.WriteString("\t<key>ProgramArguments</key>\n")
 	b.WriteString("\t<array>\n")
-	b.WriteString("\t\t<string>" + binPath + "</string>\n")
+	b.WriteString("\t\t<string>" + escapePlistText(binPath) + "</string>\n")
 	b.WriteString("\t\t<string>" + mcpSubcommand + "</string>\n")
 	b.WriteString("\t\t<string>" + superviseVerb + "</string>\n")
 	b.WriteString("\t\t<string>" + tcpFlag + "</string>\n")
-	b.WriteString("\t\t<string>" + t.TCPAddr + "</string>\n")
+	b.WriteString("\t\t<string>" + escapePlistText(t.TCPAddr) + "</string>\n")
 	b.WriteString("\t\t<string>" + loopFlag + "</string>\n")
 	b.WriteString("\t</array>\n")
 	b.WriteString("\t<key>WorkingDirectory</key>\n")
-	b.WriteString("\t<string>" + t.ProjectRoot + "</string>\n")
+	b.WriteString("\t<string>" + escapePlistText(t.ProjectRoot) + "</string>\n")
 	b.WriteString("\t<key>RunAtLoad</key>\n")
 	b.WriteString("\t<true/>\n")
 	b.WriteString("\t<key>KeepAlive</key>\n")
@@ -67,19 +75,19 @@ func (t LaunchAgentTemplate) Render() string {
 	b.WriteString("\t<key>ThrottleInterval</key>\n")
 	b.WriteString("\t<integer>5</integer>\n")
 	b.WriteString("\t<key>StandardOutPath</key>\n")
-	b.WriteString("\t<string>" + logsDir + "/mcp-daemon-keepalive.launchd.out</string>\n")
+	b.WriteString("\t<string>" + escapePlistText(logsDir+"/mcp-daemon-keepalive.launchd.out") + "</string>\n")
 	b.WriteString("\t<key>StandardErrorPath</key>\n")
-	b.WriteString("\t<string>" + logsDir + "/mcp-daemon-keepalive.launchd.err</string>\n")
+	b.WriteString("\t<string>" + escapePlistText(logsDir+"/mcp-daemon-keepalive.launchd.err") + "</string>\n")
 	b.WriteString("\t<key>EnvironmentVariables</key>\n")
 	b.WriteString("\t<dict>\n")
-	b.WriteString("\t\t<key>" + zqkenv.ProjectRoot().Name() + "</key>\n")
-	b.WriteString("\t\t<string>" + t.ProjectRoot + "</string>\n")
-	b.WriteString("\t\t<key>" + zqkenv.IsDaemon().Name() + "</key>\n")
+	b.WriteString("\t\t<key>" + escapePlistText(zqkenv.ProjectRoot().Name()) + "</key>\n")
+	b.WriteString("\t\t<string>" + escapePlistText(t.ProjectRoot) + "</string>\n")
+	b.WriteString("\t\t<key>" + escapePlistText(zqkenv.IsDaemon().Name()) + "</key>\n")
 	b.WriteString("\t\t<string>1</string>\n")
 	b.WriteString("\t\t<key>HOME</key>\n")
-	b.WriteString("\t\t<string>" + home + "</string>\n")
+	b.WriteString("\t\t<string>" + escapePlistText(home) + "</string>\n")
 	b.WriteString("\t\t<key>PATH</key>\n")
-	b.WriteString("\t\t<string>" + pathEnv + "</string>\n")
+	b.WriteString("\t\t<string>" + escapePlistText(pathEnv) + "</string>\n")
 	b.WriteString("\t</dict>\n")
 	b.WriteString("</dict>\n")
 	b.WriteString("</plist>\n")
