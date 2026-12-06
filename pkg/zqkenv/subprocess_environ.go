@@ -1,10 +1,12 @@
 package zqkenv
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 )
@@ -139,10 +141,14 @@ var (
 
 func initGoEnv() {
 	goEnvInitOnce.Do(func() {
-		if out, err := exec.Command("go", "env", "GOPATH").Output(); err == nil {
+		ctx1, cancel1 := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel1()
+		if out, err := exec.CommandContext(ctx1, "go", "env", "GOPATH").Output(); err == nil {
 			goPathCache = strings.TrimSpace(string(out))
 		}
-		if out, err := exec.Command("go", "env", "GOCACHE").Output(); err == nil {
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel2()
+		if out, err := exec.CommandContext(ctx2, "go", "env", "GOCACHE").Output(); err == nil {
 			goCacheCache = strings.TrimSpace(string(out))
 		}
 	})

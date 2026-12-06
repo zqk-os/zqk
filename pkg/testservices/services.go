@@ -248,9 +248,13 @@ func BuildDockerRunArgs(containerName, image string, ports, env map[string]strin
 	return args
 }
 
+const dockerProbeTimeout = 10 * time.Second
+
 // IsDockerAvailable checks if Docker is installed and running on the host.
 func IsDockerAvailable() bool {
-	cmd := exec.Command("docker", "info")
+	ctx, cancel := context.WithTimeout(context.Background(), dockerProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "info")
 	return cmd.Run() == nil
 }
 
@@ -260,7 +264,9 @@ func (sm *ServiceManager) isDockerAvailable() bool {
 
 // IsDockerContainerRunning checks if a docker container with the exact container name is running.
 func IsDockerContainerRunning(containerName string) bool {
-	cmd := exec.Command("docker", "ps", "--filter", fmt.Sprintf("name=%s", containerName), "--format", "{{.Names}}") //nolint:gosec // Docker command with sanitized container name
+	ctx, cancel := context.WithTimeout(context.Background(), dockerProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "ps", "--filter", fmt.Sprintf("name=%s", containerName), "--format", "{{.Names}}") //nolint:gosec // Docker command with sanitized container name
 	output, err := cmd.Output()
 	if err != nil {
 		return false
@@ -280,8 +286,10 @@ func (sm *ServiceManager) hostPortsAlreadyPublished(config ServiceConfig) bool {
 		return false
 	}
 	for hostPort := range config.Ports {
-		cmd := exec.Command("docker", "ps", "--filter", "publish="+hostPort, "--format", "{{.ID}}") //nolint:gosec // host port from test config
+		ctx, cancel := context.WithTimeout(context.Background(), dockerProbeTimeout)
+		cmd := exec.CommandContext(ctx, "docker", "ps", "--filter", "publish="+hostPort, "--format", "{{.ID}}") //nolint:gosec // host port from test config
 		output, err := cmd.Output()
+		cancel()
 		if err != nil || strings.TrimSpace(string(output)) == "" {
 			return false
 		}

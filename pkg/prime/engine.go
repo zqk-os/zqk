@@ -390,9 +390,12 @@ func isGitRepository(dir string) bool {
 	return err == nil && stat.IsDir()
 }
 
-// runGitStatus runs `git status --porcelain --untracked-files=no` in the specified directory.
+// runGitStatus runs `git status --porcelain --untracked-files=no` in the specified directory
+// with a bounded timeout so a stalled git lock cannot hang prime indefinitely.
 func runGitStatus(dir string) (string, error) {
-	cmd := exec.Command("git", "status", "--porcelain", "--untracked-files=no")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "status", "--porcelain", "--untracked-files=no")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
