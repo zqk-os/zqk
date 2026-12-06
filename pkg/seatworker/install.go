@@ -190,14 +190,18 @@ func resolveWorkerBinary(root, override string) (string, error) {
 }
 
 func installOne(ctx context.Context, root, rootID, bin, seat, persona string, poll int, execNC, writeOnly bool) error {
+	return installOneForGOOS(ctx, runtime.GOOS, root, rootID, bin, seat, persona, poll, execNC, writeOnly)
+}
+
+func installOneForGOOS(ctx context.Context, goos, root, rootID, bin, seat, persona string, poll int, execNC, writeOnly bool) error {
 	label := UnitLabel(rootID, seat)
 	logDir := filepath.Join(paths.LogsDirPath(root), paths.MeshStateSubdir)
 	if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err != nil {
 		return errfmt.Newf("mesh log dir").Wrap(err)
 	}
 	// Migrate: boot out legacy seat-only label so last-install-wins zombies die.
-	_ = removeLegacySeatUnit(ctx, seat, writeOnly)
-	switch runtime.GOOS {
+	_ = removeLegacySeatUnitForGOOS(ctx, goos, seat, writeOnly)
+	switch goos {
 	case "darwin":
 		plist := darwinPlist(root, rootID, bin, seat, persona, poll, execNC, logDir)
 		path, err := darwinPlistPath(label)
@@ -235,13 +239,17 @@ func installOne(ctx context.Context, root, rootID, bin, seat, persona string, po
 		}
 		return nil
 	default:
-		return errfmt.Errorf("seat-worker install: unsupported GOOS %s", runtime.GOOS)
+		return errfmt.Errorf("seat-worker install: unsupported GOOS %s", goos)
 	}
 }
 
 func removeLegacySeatUnit(ctx context.Context, seat string, writeOnly bool) error {
+	return removeLegacySeatUnitForGOOS(ctx, runtime.GOOS, seat, writeOnly)
+}
+
+func removeLegacySeatUnitForGOOS(ctx context.Context, goos, seat string, writeOnly bool) error {
 	legacy := LegacyUnitLabel(seat)
-	switch runtime.GOOS {
+	switch goos {
 	case "darwin":
 		path, err := darwinPlistPath(legacy)
 		if err != nil {
@@ -353,10 +361,29 @@ func darwinPlist(root, rootID, bin, seat, persona string, poll int, execNC bool,
 		xmlText(stdout), xmlText(stderr))
 }
 
+func sanitizeSystemdLine(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
+func quoteSystemdArg(s string) string {
+	clean := sanitizeSystemdLine(s)
+	if strings.ContainsAny(clean, " \t\"'\\") {
+		return strconv.Quote(clean)
+	}
+	return clean
+}
+
 func linuxUnit(root, rootID, bin, seat, persona string, poll int, execNC bool) string {
 	args := seatWorkerCommandArgs(bin, seat, persona, poll, execNC)
-	execStart := strings.Join(args, " ")
-	label := UnitLabel(rootID, seat)
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = quoteSystemdArg(a)
+	}
+	execStart := strings.Join(quoted, " ")
+	label := sanitizeSystemdLine(UnitLabel(rootID, seat))
+	cleanRoot := sanitizeSystemdLine(root)
+	cleanSeat := sanitizeSystemdLine(seat)
+	envVal := quoteSystemdArg(zqkenv.ProjectRoot().Name() + "=" + cleanRoot)
 	return fmt.Sprintf(`[Unit]
 Description=%s seat-worker %s (%s)
 After=default.target
@@ -364,14 +391,14 @@ After=default.target
 [Service]
 Type=simple
 WorkingDirectory=%s
-Environment=%s=%s
+Environment=%s
 ExecStart=%s
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=default.target
-`, brand.ExecutableName(), seat, label, root, zqkenv.ProjectRoot().Name(), root, execStart)
+`, brand.ExecutableName(), cleanSeat, label, cleanRoot, envVal, execStart)
 }
 
 func loadDarwin(ctx context.Context, label, plist string) error {
@@ -381,10 +408,12 @@ func loadDarwin(ctx context.Context, label, plist string) error {
 	var last error
 	for i := 0; i < loadAttempts; i++ {
 		if i > 0 {
+			timer := time.NewTimer(time.Second)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return ctx.Err()
-			case <-time.After(time.Second):
+			case <-timer.C:
 			}
 		}
 		err := execwrap.CommandContext(ctx, "launchctl", "bootstrap", domain, plist).Run()
