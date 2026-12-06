@@ -1,13 +1,23 @@
 package agentonboard
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/skill"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+func mustSealTestSkill(t *testing.T, name, body string) []byte {
+	t.Helper()
+	raw := fmt.Sprintf("---\nname: %s\ndescription: Test skill %s\n---\n\n%s\n", name, name, body)
+	sealed, _ := skill.SealContent(raw, "1.0.0", "test", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	return []byte(sealed)
+}
 
 func TestSyncSkills_ProjectsAndPrunes(t *testing.T) {
 	root := t.TempDir()
@@ -22,10 +32,10 @@ func TestSyncSkills_ProjectsAndPrunes(t *testing.T) {
 	if err := fileutil.EnsureDir(skill2Dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := fileutil.WriteSecureFile(filepath.Join(skill1Dir, "SKILL.md"), []byte("# Arch Design")); err != nil {
+	if err := fileutil.WriteSecureFile(filepath.Join(skill1Dir, "SKILL.md"), mustSealTestSkill(t, "arch-design", "# Arch Design")); err != nil {
 		t.Fatal(err)
 	}
-	if err := fileutil.WriteSecureFile(filepath.Join(skill2Dir, "SKILL.md"), []byte("# Code Craftsman")); err != nil {
+	if err := fileutil.WriteSecureFile(filepath.Join(skill2Dir, "SKILL.md"), mustSealTestSkill(t, "code-craftsman", "# Code Craftsman")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -129,7 +139,7 @@ func TestSyncSkills_OrphanedSymlinkPrunedWithoutForce(t *testing.T) {
 	if err := fileutil.EnsureDir(filepath.Join(kernelSkillsDir, "active-skill")); err != nil {
 		t.Fatal(err)
 	}
-	_ = fileutil.WriteSecureFile(filepath.Join(kernelSkillsDir, "active-skill", "SKILL.md"), []byte("# Active"))
+	_ = fileutil.WriteSecureFile(filepath.Join(kernelSkillsDir, "active-skill", "SKILL.md"), mustSealTestSkill(t, "active-skill", "# Active"))
 
 	// Create an orphaned symlink pointing to an old kernel skill that no longer exists
 	orphanLink := filepath.Join(agentDir, "old-deleted-skill")
@@ -165,7 +175,7 @@ func TestSyncSkills_CollisionWithoutForceErrors(t *testing.T) {
 	if err := fileutil.EnsureDir(filepath.Join(kernelSkillsDir, "arch-design")); err != nil {
 		t.Fatal(err)
 	}
-	_ = fileutil.WriteSecureFile(filepath.Join(kernelSkillsDir, "arch-design", "SKILL.md"), []byte("# Arch"))
+	_ = fileutil.WriteSecureFile(filepath.Join(kernelSkillsDir, "arch-design", "SKILL.md"), mustSealTestSkill(t, "arch-design", "# Arch"))
 
 	detected := []DetectedVendor{{ID: VendorAgent, DisplayName: "Agent"}}
 	_, err := SyncSkills(root, detected, false, false, false, false)
