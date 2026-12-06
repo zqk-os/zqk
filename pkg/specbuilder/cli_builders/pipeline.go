@@ -3,13 +3,15 @@ package cli_builders
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
-
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // CLISpec defines the configuration for a wrapped CLI tool execution.
@@ -43,9 +45,19 @@ type Interceptor func(next RunnerFunc) RunnerFunc
 
 // BaseRunner is the innermost function that actually executes the command via os/exec.
 func BaseRunner(ctx context.Context, execCtx *Execution) error {
-	cmdPath := execCtx.Spec.Command
-	if execCtx.Spec.PathOverride != "" {
-		cmdPath = execCtx.Spec.PathOverride
+	if execCtx == nil {
+		return fmt.Errorf("execution context is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmdPath := strings.TrimSpace(execCtx.Spec.Command)
+	if strings.TrimSpace(execCtx.Spec.PathOverride) != "" {
+		cmdPath = strings.TrimSpace(execCtx.Spec.PathOverride)
+	}
+	if err := strutil.ErrorOnBlank(cmdPath, "command is required"); err != nil {
+		execCtx.Err = err
+		return err
 	}
 	cmd := execwrap.CommandContext(ctx, cmdPath, execCtx.Args...)
 
@@ -67,6 +79,15 @@ func BaseRunner(ctx context.Context, execCtx *Execution) error {
 func ContextEnforcer() Interceptor {
 	return func(next RunnerFunc) RunnerFunc {
 		return func(ctx context.Context, execCtx *Execution) error {
+			if execCtx == nil {
+				return fmt.Errorf("execution context is nil")
+			}
+			if next == nil {
+				return fmt.Errorf("next runner is nil")
+			}
+			if ctx == nil {
+				ctx = context.Background()
+			}
 			if execCtx.Spec.Timeout > 0 {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, execCtx.Spec.Timeout)
@@ -81,11 +102,20 @@ func ContextEnforcer() Interceptor {
 func TelemetryInterceptor() Interceptor {
 	return func(next RunnerFunc) RunnerFunc {
 		return func(ctx context.Context, execCtx *Execution) error {
+			if execCtx == nil {
+				return fmt.Errorf("execution context is nil")
+			}
+			if next == nil {
+				return fmt.Errorf("next runner is nil")
+			}
+			if ctx == nil {
+				ctx = context.Background()
+			}
 			logger := logging.GetLoggerFromContext(ctx)
 			start := time.Now()
 
 			logging.FluentEvent(logger).
-				Info(fmt.Sprintf("cli_exec_start")).
+				Info("cli_exec_start").
 				String("cli_command", execCtx.Spec.Command).
 				Log()
 
@@ -94,7 +124,8 @@ func TelemetryInterceptor() Interceptor {
 
 			exitCode := 0
 			if err != nil {
-				if exitErr, ok := err.(*exec.ExitError); ok {
+				var exitErr *exec.ExitError
+				if errors.As(err, &exitErr) {
 					exitCode = exitErr.ExitCode()
 				} else {
 					exitCode = -1 // System or timeout error
@@ -124,6 +155,9 @@ func TelemetryInterceptor() Interceptor {
 func BuildPipeline(interceptors ...Interceptor) RunnerFunc {
 	runner := BaseRunner
 	for i := len(interceptors) - 1; i >= 0; i-- {
+		if interceptors[i] == nil {
+			continue
+		}
 		runner = interceptors[i](runner)
 	}
 	return runner
