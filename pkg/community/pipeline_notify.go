@@ -163,12 +163,29 @@ func (d *PipelineNotificationDispatcher) Dispatch(ctx context.Context, payload P
 	backoff := d.cfg.RetryBackoff
 
 	var lastErr error
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for attempt := 0; attempt <= d.cfg.MaxRetries; attempt++ {
 		if attempt > 0 {
+			if timer == nil {
+				timer = time.NewTimer(backoff)
+			} else {
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(backoff)
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(backoff):
+			case <-timer.C:
 				backoff *= 2
 			}
 		}

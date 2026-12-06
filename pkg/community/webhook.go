@@ -521,11 +521,13 @@ func (d *WebhookDispatcher) deliverWithRetry(ctx context.Context, sub WebhookSub
 
 		// Backoff briefly before retry if not on last attempt
 		if attempt < maxAttempts {
+			retryTimer := time.NewTimer(time.Duration(attempt*20) * time.Millisecond)
 			select {
 			case <-ctx.Done():
+				retryTimer.Stop()
 				lastStatus.Error = ctx.Err().Error()
 				return lastStatus
-			case <-time.After(time.Duration(attempt*20) * time.Millisecond):
+			case <-retryTimer.C:
 			}
 		}
 	}

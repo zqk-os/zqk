@@ -600,13 +600,30 @@ func (h *FormatHandlerWithPermissions) Stream(ctx context.Context, data any, wri
 
 	// Delegate to underlying handler with retry logic for fault tolerance
 	var lastErr error
+	var retryTimer *time.Timer
+	defer func() {
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+	}()
 	for attempt := 0; attempt < h.maxRetries; attempt++ {
 		if attempt > 0 {
 			// Wait before retry
+			if retryTimer == nil {
+				retryTimer = time.NewTimer(h.retryDelay)
+			} else {
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
+				retryTimer.Reset(h.retryDelay)
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(h.retryDelay):
+			case <-retryTimer.C:
 			}
 		}
 
