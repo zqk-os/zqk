@@ -86,6 +86,9 @@ type commandTimeoutRule struct {
 // getTimeoutForCommand gets the timeout for a command based on metrics
 // args are passed for dynamic calculation (e.g., system check needs object count estimation)
 func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) time.Duration {
+	if h == nil {
+		return 0
+	}
 	var commandTimeoutsCopy map[string]time.Duration
 	var maxTimeout time.Duration
 	var metricsStore MetricsStore
@@ -133,16 +136,20 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 		if isDisabled {
 			// Timeout is disabled (idle_timeout: "0") - return a very large duration
 			// that will be treated as infinite by wrapCommandWithResettableTimeout
-			h.logger.LogDebug("MCP idle timeout is disabled (idle_timeout: \"0\")",
-				logging.String("command", normalizedCmd))
+			if h.logger != nil {
+				h.logger.LogDebug("MCP idle timeout is disabled (idle_timeout: \"0\")",
+					logging.String("command", normalizedCmd))
+			}
 			config := h.getTimeoutConfig()
 			return config.InfiniteTimeout
 		}
 		if mcpTimeout > 0 {
 			// Log that we're using MCP config timeout (for debugging)
-			h.logger.LogDebug("Using MCP config idle timeout",
-				logging.String("command", normalizedCmd),
-				logging.String("timeout", mcpTimeout.String()))
+			if h.logger != nil {
+				h.logger.LogDebug("Using MCP config idle timeout",
+					logging.String("command", normalizedCmd),
+					logging.String("timeout", mcpTimeout.String()))
+			}
 			return mcpTimeout
 		}
 		// If MCP config read failed or not set, continue to fallback
@@ -154,7 +161,7 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 
 	metrics, err := metricsStore.GetCommandMetrics(normalizedCmd)
 	if err != nil || metrics == nil {
-		return h.maxTimeout
+		return maxTimeout
 	}
 
 	// Calculate timeout based on baseline + margin
@@ -182,7 +189,11 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 
 			// Use same calculation as async_check.go with config values
 			config := h.getTimeoutConfig()
-			estimatedTime := time.Duration(estimatedObjectCount) * config.SystemCheckTimeoutConfig.BaseTimePerObject / time.Duration(config.SystemCheckTimeoutConfig.WorkerCount)
+			workerCount := config.SystemCheckTimeoutConfig.WorkerCount
+			if workerCount <= 0 {
+				workerCount = 1
+			}
+			estimatedTime := time.Duration(estimatedObjectCount) * config.SystemCheckTimeoutConfig.BaseTimePerObject / time.Duration(workerCount)
 			// Add safety margin + overhead for enqueueing and result collection
 			dynamicTimeout := time.Duration(float64(estimatedTime)*config.SystemCheckTimeoutConfig.SafetyMargin) + config.SystemCheckTimeoutConfig.Overhead
 			if volumeScaledTimeout > dynamicTimeout {
@@ -231,8 +242,8 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 			// Even with baseline * 3, don't let it grow beyond reasonable limit unless maxTimeout is higher
 			config := h.getTimeoutConfig()
 			maxReasonableTimeout := config.DefaultTimeoutBounds.MaxReasonableTimeout
-			if h.maxTimeout < maxReasonableTimeout {
-				maxReasonableTimeout = h.maxTimeout
+			if maxTimeout < maxReasonableTimeout {
+				maxReasonableTimeout = maxTimeout
 			}
 			if timeout > maxReasonableTimeout {
 				return maxReasonableTimeout
@@ -259,7 +270,11 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 			volumeScaledTimeout = 30 * time.Second
 		}
 
-		estimatedTime := time.Duration(estimatedObjectCount) * config.SystemCheckTimeoutConfig.BaseTimePerObject / time.Duration(config.SystemCheckTimeoutConfig.WorkerCount)
+		workerCount := config.SystemCheckTimeoutConfig.WorkerCount
+		if workerCount <= 0 {
+			workerCount = 1
+		}
+		estimatedTime := time.Duration(estimatedObjectCount) * config.SystemCheckTimeoutConfig.BaseTimePerObject / time.Duration(workerCount)
 		timeout := time.Duration(float64(estimatedTime)*config.SystemCheckTimeoutConfig.SafetyMargin) + config.SystemCheckTimeoutConfig.Overhead
 		if volumeScaledTimeout > timeout {
 			timeout = volumeScaledTimeout
@@ -288,6 +303,9 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 var commandTimeouts stampmemo.Table[*commandTimeoutsConfig]
 
 func (h *TimeoutHook) loadCommandTimeoutsConfig() *commandTimeoutsConfig {
+	if h == nil {
+		return nil
+	}
 	projectRoot := h.findProjectRoot()
 	if projectRoot == emptyValue {
 		return nil
@@ -330,6 +348,9 @@ func findMatchingRule(normalizedCmd string, cfg *commandTimeoutsConfig) *command
 // getTimeoutFromCommandTimeoutsConfig returns a timeout if the normalized command matches any rule
 // in config/command_timeouts.yaml. First match wins. Returns 0 if no match.
 func (h *TimeoutHook) getTimeoutFromCommandTimeoutsConfig(normalizedCmd string, maxTimeout time.Duration) time.Duration {
+	if h == nil {
+		return 0
+	}
 	cfg := h.loadCommandTimeoutsConfig()
 	if cfg == nil {
 		return 0
@@ -343,10 +364,10 @@ func (h *TimeoutHook) getTimeoutFromCommandTimeoutsConfig(normalizedCmd string, 
 			continue
 		}
 		d, err := time.ParseDuration(rule.Timeout)
-		if err != nil {
+		if err != nil || d <= 0 {
 			continue
 		}
-		if d > maxTimeout {
+		if maxTimeout > 0 && d > maxTimeout {
 			d = maxTimeout
 		}
 		return d
@@ -362,6 +383,9 @@ func (h *TimeoutHook) isChildMaxTimeoutExempt(normalizedCmd string, timeoutExpli
 	if isBuiltinChildMaxTimeoutExempt(normalizedCmd) {
 		return true
 	}
+	if h == nil {
+		return false
+	}
 	cfg := h.loadCommandTimeoutsConfig()
 	rule := findMatchingRule(normalizedCmd, cfg)
 	if rule == nil {
@@ -373,6 +397,12 @@ func (h *TimeoutHook) isChildMaxTimeoutExempt(normalizedCmd string, timeoutExpli
 // getIdleShutdownDuration returns the idle watchdog window for the command, falling back to
 // defaultDuration when no rule matches or no IdleShutdownDuration is configured.
 func (h *TimeoutHook) getIdleShutdownDuration(normalizedCmd string, defaultDuration time.Duration) time.Duration {
+	if h == nil {
+		if fallbackIdle, ok := builtinDefaultIdleShutdown(normalizedCmd); ok {
+			return fallbackIdle
+		}
+		return defaultDuration
+	}
 	cfg := h.loadCommandTimeoutsConfig()
 	rule := findMatchingRule(normalizedCmd, cfg)
 	if rule == nil || rule.IdleShutdownDuration == emptyValue {
@@ -382,7 +412,7 @@ func (h *TimeoutHook) getIdleShutdownDuration(normalizedCmd string, defaultDurat
 		return defaultDuration
 	}
 	d, err := time.ParseDuration(rule.IdleShutdownDuration)
-	if err != nil {
+	if err != nil || d <= 0 {
 		if fallbackIdle, ok := builtinDefaultIdleShutdown(normalizedCmd); ok {
 			return fallbackIdle
 		}
@@ -410,6 +440,9 @@ var mcpIdleTimeouts stampmemo.Table[mcpIdleMemo] // keyed by project root; stamp
 // Returns (duration, false) if timeout is configured with a duration
 // This avoids circular dependencies by reading the config file directly
 func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
+	if h == nil {
+		return 0, false
+	}
 	projectRoot := h.findProjectRoot()
 	if projectRoot == emptyValue {
 		return 0, false
@@ -435,7 +468,7 @@ func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
 			return mcpIdleMemo{}, nil
 		}
 		d, err := time.ParseDuration(config.MCPServer.IdleTimeout)
-		if err != nil {
+		if err != nil || d <= 0 {
 			return mcpIdleMemo{}, nil
 		}
 		return mcpIdleMemo{timeout: d}, nil
@@ -499,6 +532,9 @@ func (h *TimeoutHook) estimateObjectCountForSystemCheck(args []string) int {
 
 // getBaselineDuration gets the baseline duration for a command (for logging)
 func (h *TimeoutHook) getBaselineDuration(normalizedCmd string) time.Duration {
+	if h == nil {
+		return 0
+	}
 	var d time.Duration
 	_ = concurrency.RunInRLockWithLogger(
 		&h.mu, LockNameTimeoutHookBaselineDuration, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
