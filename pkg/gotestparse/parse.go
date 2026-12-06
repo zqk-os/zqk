@@ -19,6 +19,17 @@ const (
 	goBoundaryPackageOK    = "ok"
 	goFailureJoinSeparator = "\n"
 	errParseOutputFmt      = "failed to parse test output: %w"
+	scannerInitBufSize     = 64 * 1024
+	scannerMaxBufSize      = 4 * 1024 * 1024
+)
+
+var (
+	passPattern        = regexp.MustCompile(`^--- PASS:\s+(\S+)\s+\(([0-9.]+)s\)`)
+	failPattern        = regexp.MustCompile(`^--- FAIL:\s+(\S+)`)
+	skipPattern        = regexp.MustCompile(`^--- SKIP:\s+(\S+)`)
+	runPattern         = regexp.MustCompile(`^=== RUN\s+(\S+)`)
+	packagePassPattern = regexp.MustCompile(`^ok\s+(\S+)\s+([0-9.]+)s`)
+	foundRacePattern   = regexp.MustCompile(`Found (\d+) data race\(s\)`)
 )
 
 // DataRaceIncident captures a data race event reported by the Go race detector.
@@ -65,13 +76,7 @@ func ParseGoTestOutput(output string) (*TestRunSummary, error) {
 	}
 
 	scanner := bufio.NewScanner(strings.NewReader(output))
-
-	passPattern := regexp.MustCompile(`^--- PASS:\s+(\S+)\s+\(([0-9.]+)s\)`)
-	failPattern := regexp.MustCompile(`^--- FAIL:\s+(\S+)`)
-	skipPattern := regexp.MustCompile(`^--- SKIP:\s+(\S+)`)
-	runPattern := regexp.MustCompile(`^=== RUN\s+(\S+)`)
-	packagePassPattern := regexp.MustCompile(`^ok\s+(\S+)\s+([0-9.]+)s`)
-	foundRacePattern := regexp.MustCompile(`Found (\d+) data race\(s\)`)
+	scanner.Buffer(make([]byte, 0, scannerInitBufSize), scannerMaxBufSize)
 
 	var currentTest *TestResult
 	var inFailureBlock bool
