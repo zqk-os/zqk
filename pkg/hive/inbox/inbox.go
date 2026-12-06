@@ -2,13 +2,18 @@ package inbox
 
 import (
 	"errors"
+	"slices"
+	"sort"
 	"sync"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var (
 	ErrEnvelopeNotFound = errors.New("envelope not found")
 	ErrEnvelopeExists   = errors.New("envelope already exists")
 	ErrNotPending       = errors.New("envelope is not pending")
+	ErrInboxClosed      = errors.New("inbox is closed")
 )
 
 // EnvelopeStatus represents the lifecycle state of a TDE Envelope.
@@ -52,7 +57,21 @@ func NewMemoryInbox() Inbox {
 	}
 }
 
+func cloneEnvelope(env TDEEnvelope) TDEEnvelope {
+	cp := env
+	if env.CapabilityRefs != nil {
+		cp.CapabilityRefs = slices.Clone(env.CapabilityRefs)
+	}
+	if env.Payload != nil {
+		cp.Payload = slices.Clone(env.Payload)
+	}
+	return cp
+}
+
 func (i *memoryInbox) Submit(env TDEEnvelope) error {
+	if err := strutil.ErrorOnBlank(env.ID, "envelope ID is required"); err != nil {
+		return err
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
@@ -60,8 +79,9 @@ func (i *memoryInbox) Submit(env TDEEnvelope) error {
 		return ErrEnvelopeExists
 	}
 
-	env.Status = StatusPending
-	i.envelopes[env.ID] = &env
+	cp := cloneEnvelope(env)
+	cp.Status = StatusPending
+	i.envelopes[cp.ID] = &cp
 	return nil
 }
 
@@ -70,7 +90,7 @@ func (i *memoryInbox) Get(id string) (TDEEnvelope, error) {
 	defer i.mu.RUnlock()
 
 	if env, ok := i.envelopes[id]; ok {
-		return *env, nil
+		return cloneEnvelope(*env), nil
 	}
 	return TDEEnvelope{}, ErrEnvelopeNotFound
 }
@@ -82,9 +102,12 @@ func (i *memoryInbox) ListPending() []TDEEnvelope {
 	var pending []TDEEnvelope
 	for _, env := range i.envelopes {
 		if env.Status == StatusPending {
-			pending = append(pending, *env)
+			pending = append(pending, cloneEnvelope(*env))
 		}
 	}
+	sort.Slice(pending, func(a, b int) bool {
+		return pending[a].ID < pending[b].ID
+	})
 	return pending
 }
 
