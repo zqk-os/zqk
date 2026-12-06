@@ -122,6 +122,42 @@ zqk sync status
 
 ---
 
+## Local Workspace Sync (`all`, `specs`, `hooks`)
+
+In addition to external issue trackers, `zqk sync` ships three local workspace synchronization commands for refreshing built-in specs and git hooks after upgrading the `zqk` binary:
+
+### 1. `zqk sync all`
+
+Runs both built-in spec synchronization (`specs`) and git hook synchronization (`hooks`) in a single idempotent pass:
+
+```bash
+zqk sync all [--dry-run]
+```
+
+### 2. `zqk sync specs`
+
+Refreshes project-local built-in specs (`.zqk/specs` and `.zqk/cli/specs`) from the bootstrap archive embedded in the binary without touching user process data:
+
+```bash
+zqk sync specs [--dry-run]
+```
+
+### 3. `zqk sync hooks`
+
+Installs missing git hooks, refreshes drifted hook templates, and restores executable permissions:
+
+```bash
+zqk sync hooks [--dry-run] [--list] [--enable <hook>] [--disable <hook>] [--from-builtin] [--force] [--source <dir>] [--target <dir>]
+```
+
+- `--dry-run`: Report drift and exit non-zero if out of sync without modifying disk.
+- `--list`: Show installed hooks and their enabled/disabled state.
+- `--enable` / `--disable`: Toggle a specific hook by name (e.g. `pre-commit`).
+- `--from-builtin` / `--force`: Refresh managed templates from built-in defaults or overwrite customized templates.
+- `--source` / `--target`: Override template source (`tools/git-hooks`) and destination (`.git/hooks`) directories.
+
+---
+
 ## Adapter Architecture & Knowledge Kernel Mapping
 
 The sync subsystem implements a decoupled adapter architecture using `KernelSyncStore` (`pkg/adapters/sync/storage_store.go`), bridging `storage.ObjectStorageProvider` with the domain model `BacklogItemSyncData`.
