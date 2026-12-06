@@ -2,11 +2,11 @@ package routing_builders
 
 import (
 	"context"
-	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	sbcore "github.com/zqk-os/zqk/pkg/specbuilder/core"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -32,6 +32,9 @@ func (rg *RoutingRuleGenerator) EnsureOutputDir() error {
 
 // GenerateRoutingRules generates a routing rules file for a specific file name and version
 func (rg *RoutingRuleGenerator) GenerateRoutingRules(fileName, version string) error {
+	if rg == nil || rg.registry == nil {
+		return errfmt.Errorf("routing rule generator is not initialized")
+	}
 	builder, err := rg.registry.GetBuilder(fileName, version)
 	if err != nil {
 		return errfmt.Errorf("failed to get builder for %s@%s: %w", fileName, version, err)
@@ -43,7 +46,10 @@ func (rg *RoutingRuleGenerator) GenerateRoutingRules(fileName, version string) e
 	}
 
 	filename := fileName + sbcore.FileExtYAML
-	filePath := filepath.Join(rg.outputDir, filename)
+	filePath, err := safepath.JoinUnderRoot(rg.outputDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid routing rules output path").Wrap(err)
+	}
 
 	if err := fileutil.WriteFile(filePath, yamlData, sbcore.OutputFilePerm); err != nil {
 		return errfmt.Newf("failed to write routing rules file").Wrap(err)

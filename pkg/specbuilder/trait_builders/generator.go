@@ -2,12 +2,12 @@ package trait_builders
 
 import (
 	"context"
-	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	sbcore "github.com/zqk-os/zqk/pkg/specbuilder/core"
 	sbyaml "github.com/zqk-os/zqk/pkg/specbuilder/yaml"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -36,6 +36,9 @@ func (tg *TraitGenerator) EnsureOutputDir() error {
 
 // GenerateTrait generates a trait file for a specific name and version
 func (tg *TraitGenerator) GenerateTrait(name, version string) error {
+	if tg == nil || tg.registry == nil || tg.writer == nil {
+		return errfmt.Errorf("trait generator is not initialized")
+	}
 	builder, err := tg.registry.GetBuilder(name, version)
 	if err != nil {
 		return errfmt.Errorf("failed to get builder for %s@%s: %w", name, version, err)
@@ -43,7 +46,10 @@ func (tg *TraitGenerator) GenerateTrait(name, version string) error {
 
 	trait := builder.Build()
 	filename := name + sbcore.FileExtYAML
-	filePath := filepath.Join(tg.outputDir, filename)
+	filePath, err := safepath.JoinUnderRoot(tg.outputDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid trait output path").Wrap(err)
+	}
 
 	if err := tg.writer.WriteToFile(trait, filePath); err != nil {
 		return errfmt.Newf("failed to write trait file").Wrap(err)
