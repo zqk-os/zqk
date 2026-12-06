@@ -2,12 +2,13 @@ package api_builders
 
 import (
 	"context"
-	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	sbcore "github.com/zqk-os/zqk/pkg/specbuilder/core"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -27,11 +28,29 @@ func NewAPIGenerator(outputDir string) *APIGenerator {
 
 // EnsureOutputDir ensures the output directory exists
 func (cg *APIGenerator) EnsureOutputDir() error {
+	if cg == nil {
+		return errfmt.Errorf("api generator is nil")
+	}
+	if err := strutil.ErrorOnBlank(cg.outputDir, "output directory"); err != nil {
+		return err
+	}
 	return fileutil.MkdirAll(cg.outputDir, sbcore.OutputDirectoryPerm)
 }
 
 // GenerateAPI generates a api file for a specific file name and version
 func (cg *APIGenerator) GenerateAPI(fileName, version string) error {
+	if cg == nil {
+		return errfmt.Errorf("api generator is nil")
+	}
+	if cg.registry == nil {
+		return errfmt.Errorf("api generator registry is nil")
+	}
+	if err := strutil.ErrorOnBlank(cg.outputDir, "output directory"); err != nil {
+		return err
+	}
+	if err := strutil.ErrorOnBlank(fileName, "file name"); err != nil {
+		return err
+	}
 	builder, err := cg.registry.GetBuilder(fileName, version)
 	if err != nil {
 		return errfmt.Errorf("failed to get builder for %s@%s: %w", fileName, version, err)
@@ -43,9 +62,12 @@ func (cg *APIGenerator) GenerateAPI(fileName, version string) error {
 	}
 
 	filename := fileName + sbcore.FileExtYAML
-	filePath := filepath.Join(cg.outputDir, filename)
+	filePath, err := safepath.JoinUnderRoot(cg.outputDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid output path for %q", fileName).Wrap(err)
+	}
 
-	if err := fileutil.WriteFile(filePath, yamlData, sbcore.OutputFilePerm); err != nil {
+	if err := fileutil.WriteFileAtomic(filePath, yamlData, sbcore.OutputFilePerm); err != nil {
 		return errfmt.Newf("failed to write api file").Wrap(err)
 	}
 
@@ -54,6 +76,12 @@ func (cg *APIGenerator) GenerateAPI(fileName, version string) error {
 
 // GenerateLatestAPI generates the latest version of a api
 func (cg *APIGenerator) GenerateLatestAPI(fileName string) error {
+	if cg == nil {
+		return errfmt.Errorf("api generator is nil")
+	}
+	if cg.registry == nil {
+		return errfmt.Errorf("api generator registry is nil")
+	}
 	version, err := cg.registry.GetLatestVersion(fileName)
 	if err != nil {
 		return errfmt.Errorf("failed to get latest version for %s: %w", fileName, err)
@@ -64,6 +92,12 @@ func (cg *APIGenerator) GenerateLatestAPI(fileName string) error {
 
 // GenerateAllAPIs generates all apis from all registered builders (latest version only)
 func (cg *APIGenerator) GenerateAllAPIs() error {
+	if cg == nil {
+		return errfmt.Errorf("api generator is nil")
+	}
+	if cg.registry == nil {
+		return errfmt.Errorf("api generator registry is nil")
+	}
 	if err := cg.EnsureOutputDir(); err != nil {
 		return errfmt.Errorf("failed to ensure output directory: %w", err)
 	}
