@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	pkgswarm "github.com/zqk-os/zqk/pkg/swarm"
 )
 
 const (
@@ -95,6 +96,8 @@ func BuildSwarmStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec
 		throughputHint = "instructions_pending"
 	}
 
+	usageSummary := summarizeSwarmUsage(sp)
+
 	return map[string]any{
 		"swarm": map[string]any{
 			"throughput_hint":              throughputHint,
@@ -105,6 +108,16 @@ func BuildSwarmStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec
 			"agent_instructions_by_status": agiByStatus,
 			"active_priority_plans":        activePlans,
 			"persona_skill_bound":          personaReady,
+			"usage": map[string]any{
+				"total_runs":        usageSummary.TotalRuns,
+				"success_runs":      usageSummary.SuccessRuns,
+				"error_runs":        usageSummary.ErrorRuns,
+				"prompt_tokens":     usageSummary.PromptTokens,
+				"completion_tokens": usageSummary.CompletionTokens,
+				"total_tokens":      usageSummary.TotalTokens,
+				"total_cost_usd":    usageSummary.TotalCostUSD,
+				"by_model":          usageSummary.ByProviderModel,
+			},
 			"cap_orchestrator_job": map[string]any{
 				objects.FieldKeyID: capOrchestratorJobID,
 				"present":          capPresent,
@@ -112,12 +125,26 @@ func BuildSwarmStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec
 			},
 			"related_commands": []string{
 				paths.CLIUsage("agent", "status"),
+				paths.CLIUsage("agent", "usage"),
 				paths.CLIUsage("feed", "pending"),
 				paths.CLIUsage("workflow", "whats-next", "--format", "json"),
 				paths.CLIUsage("scheduler", "history", "--job-id", capOrchestratorJobID),
 			},
 		},
 	}, nil
+}
+
+func summarizeSwarmUsage(sp storage.ObjectStorageProvider) pkgswarm.UsageSummary {
+	fs := storage.UnwrapToFileObjectStorage(sp)
+	if fs == nil || strings.TrimSpace(fs.GetProjectRoot()) == "" {
+		return pkgswarm.SummarizeUsageWithLimit(nil, 0)
+	}
+	records, err := pkgswarm.ReadUsageLedger(fs.GetProjectRoot(), pkgswarm.UsageFilter{})
+	if err != nil {
+		logging.FluentEvent(logging.GetLogger()).Debug("swarm status: read LLM usage ledger").WithError(err).Log()
+		return pkgswarm.SummarizeUsageWithLimit(nil, 0)
+	}
+	return pkgswarm.SummarizeUsageWithLimit(records, 0)
 }
 
 func countByStatus(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, kind string) (map[string]int, int, error) {
