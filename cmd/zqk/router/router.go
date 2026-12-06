@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
@@ -70,10 +72,18 @@ func newEvalCmd() *cobra.Command {
 				return errfmt.Errorf("router eval failed: %w", err)
 			}
 
-			if strings.ToLower(format) == "json" {
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "json":
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				enc.SetIndent("", "  ")
 				return enc.Encode(decision)
+			case "yaml":
+				data, err := yaml.Marshal(decision)
+				if err != nil {
+					return err
+				}
+				_, err = cmd.OutOrStdout().Write(data)
+				return err
 			}
 
 			out := cmd.OutOrStdout()
@@ -110,7 +120,8 @@ func newStatsCmd() *cobra.Command {
 			gr := routerpkg.NewGradientRouter(nil, nil)
 			stats := gr.Stats()
 
-			if strings.ToLower(format) == "text" {
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "text":
 				out := cmd.OutOrStdout()
 				fmt.Fprintf(out, "Model Requests:  %d\n", stats.ModelRequestsTotal)
 				fmt.Fprintf(out, "Tool Calls:      %d\n", stats.ToolCallsTotal)
@@ -119,6 +130,13 @@ func newStatsCmd() *cobra.Command {
 				fmt.Fprintf(out, "Fallback Events: %d\n", stats.FallbackEventsTotal)
 				fmt.Fprintf(out, "Route Requests:  %d\n", stats.RouteRequestsTotal)
 				return nil
+			case "yaml":
+				data, err := yaml.Marshal(stats)
+				if err != nil {
+					return err
+				}
+				_, err = cmd.OutOrStdout().Write(data)
+				return err
 			}
 
 			enc := json.NewEncoder(cmd.OutOrStdout())
