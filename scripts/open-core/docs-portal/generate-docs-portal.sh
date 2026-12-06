@@ -16,6 +16,13 @@ if [[ "${1:-}" == "--verify" ]]; then
 fi
 
 OUT_DIR="${1:-dist-docs}"
+while [[ "${OUT_DIR}" == */ ]]; do
+  OUT_DIR="${OUT_DIR%/}"
+done
+if [[ -z "${OUT_DIR}" ]]; then
+  echo "Error: refusing empty or root output directory" >&2
+  exit 2
+fi
 "${PYTHON}" "${SCRIPT_DIR}/generate_docs_portal.py" "${OUT_DIR}"
 
 # Create tarball archive for distribution & verification
