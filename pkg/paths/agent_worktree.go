@@ -113,7 +113,7 @@ func IsAgentWorktreePath(p string) bool {
 	}
 	base := filepath.Base(cleanP)
 	if strings.HasPrefix(base, "ATK-") || strings.HasPrefix(base, "atk-") {
-		if pathUnderRoot(fileutil.TempDir(), cleanP) || strings.HasPrefix(cleanP, "/tmp/") || strings.HasPrefix(cleanP, "/private/tmp/") || strings.HasPrefix(cleanP, "/var/tmp/") {
+		if pathUnderRoot(fileutil.TempDir(), cleanP) || pathUnderRoot("/tmp", cleanP) || pathUnderRoot("/private/tmp", cleanP) || pathUnderRoot("/var/tmp", cleanP) {
 			return true
 		}
 	}
