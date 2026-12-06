@@ -649,9 +649,11 @@ func (d *DampedSubscriber) Notify(ctx context.Context, entry *CallbackEntry) err
 			prevSleep = sleepDur
 			d.totalRetries.Add(1)
 
+			timer := time.NewTimer(sleepDur)
 			select {
-			case <-time.After(sleepDur):
+			case <-timer.C:
 			case <-ctx.Done():
+				timer.Stop()
 				d.totalFailures.Add(1)
 				return ctx.Err()
 			}
