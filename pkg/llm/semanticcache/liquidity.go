@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -36,9 +37,23 @@ func NewCognitiveLiquidityPool(graphPool provider.ConnectionPool, ttl time.Durat
 	}
 }
 
+func (p *CognitiveLiquidityPool) requireReady(ctx context.Context) (context.Context, error) {
+	if p == nil || p.graphPool == nil {
+		return nil, errfmt.Errorf("cognitive liquidity pool is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return ctx, nil
+}
+
 // Store saves a context state into the pool and returns a unique liquidity handle (ID).
 func (p *CognitiveLiquidityPool) Store(ctx context.Context, state any) (string, error) {
-	now := time.Now()
+	ctx, err := p.requireReady(ctx)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC()
 
 	// Generate a unique ID using crypto/rand
 	b := make([]byte, 16)
@@ -78,10 +93,18 @@ func (p *CognitiveLiquidityPool) Store(ctx context.Context, state any) (string, 
 // Retrieve fetches a context state by its unique handle.
 // Returns an error if the state is not found or has expired.
 func (p *CognitiveLiquidityPool) Retrieve(ctx context.Context, id string) (any, error) {
+	ctx, err := p.requireReady(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, errfmt.Errorf("context state id is required")
+	}
 	var stateStr string
 	var expiresAtStr string
 
-	err := p.graphPool.Execute(ctx, func(conn provider.GraphConnection) error {
+	err = p.graphPool.Execute(ctx, func(conn provider.GraphConnection) error {
 		node, err := conn.GetNode(ctx, id, []string{"CognitiveLiquidityState"})
 		if err != nil {
 			return err
@@ -111,7 +134,7 @@ func (p *CognitiveLiquidityPool) Retrieve(ctx context.Context, id string) (any, 
 		return nil, errfmt.Errorf("failed to parse expiration time: %v", err)
 	}
 
-	if time.Now().After(expiresAt) {
+	if time.Now().UTC().After(expiresAt) {
 		return nil, errfmt.Errorf("context state %q has expired", id)
 	}
 
@@ -125,7 +148,11 @@ func (p *CognitiveLiquidityPool) Retrieve(ctx context.Context, id string) (any, 
 
 // Cleanup purges expired context states from the pool.
 func (p *CognitiveLiquidityPool) Cleanup(ctx context.Context) error {
-	now := time.Now().Format(time.RFC3339)
+	ctx, err := p.requireReady(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
 
 	query := provider.Query{
 		Language: provider.QueryLanguageCypher,
@@ -139,9 +166,9 @@ func (p *CognitiveLiquidityPool) Cleanup(ctx context.Context) error {
 		},
 	}
 
-	err := p.graphPool.Execute(ctx, func(conn provider.GraphConnection) error {
-		_, err := conn.ExecuteQuery(ctx, query)
-		return err
+	err = p.graphPool.Execute(ctx, func(conn provider.GraphConnection) error {
+		_, execErr := conn.ExecuteQuery(ctx, query)
+		return execErr
 	})
 
 	if err != nil {
