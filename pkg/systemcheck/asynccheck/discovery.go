@@ -93,11 +93,13 @@ func ExtractObjectIDFromFileWithContext(ctx context.Context, filePath, kind stri
 }
 
 func extractIDFromContentWithSem(ctx context.Context, filePath, kind string, logger logging.Logger) string {
+	semTimer := time.NewTimer(50 * time.Millisecond)
+	defer semTimer.Stop()
 	select {
 	case extractObjectIDReadSem <- struct{}{}:
 	case <-ctx.Done():
 		return ""
-	case <-time.After(50 * time.Millisecond):
+	case <-semTimer.C:
 		skipped := atomic.AddUint64(&extractObjectIDSkippedReads, 1)
 		if skipped == 1 || skipped%1000 == 0 {
 			logging.Fluent(logger).Warn(logMsgSkippedContentionReads).
@@ -124,13 +126,15 @@ func extractIDFromContentWithSem(ctx context.Context, filePath, kind string, log
 		}
 	})
 
+	readTimer := time.NewTimer(2 * time.Second)
+	defer readTimer.Stop()
 	select {
 	case data := <-resultChan:
 		if len(data) == 0 {
 			return ""
 		}
 		return parseIDFromYAMLBytes(data)
-	case <-time.After(2 * time.Second):
+	case <-readTimer.C:
 		logging.Fluent(logger).Debug(logMsgTimeoutRead).
 			File(filePath).
 			Kind(kind).
@@ -247,6 +251,7 @@ func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider sto
 	})
 
 	statTimer := time.NewTimer(1 * time.Second)
+	defer statTimer.Stop()
 	select {
 	case indexExists = <-statDone:
 		statTimer.Stop()
@@ -294,6 +299,7 @@ func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider sto
 
 	var entries []fileutil.DirEntry
 	readDirTimer := time.NewTimer(2 * time.Second)
+	defer readDirTimer.Stop()
 	select {
 	case entries = <-readDirDone:
 		readDirTimer.Stop()
@@ -402,9 +408,11 @@ func scanFromFilesystemWalk(ctx context.Context, dir, kind string, logger loggin
 			Kind(kind).
 			WithError(walkCtx.Err()).
 			Log()
+		collectTimer := time.NewTimer(1 * time.Second)
+		defer collectTimer.Stop()
 		select {
 		case <-collectDone:
-		case <-time.After(1 * time.Second):
+		case <-collectTimer.C:
 		}
 		return files, walkCtx.Err()
 	}
