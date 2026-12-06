@@ -72,18 +72,20 @@ func resolveSandboxPath(root, path string) (string, error) {
 		evalRoot = ev
 	}
 
-	// If the target exists (or its directory exists), verify symlinks don't escape evalRoot
-	evalDir, evalErr := filepath.EvalSymlinks(filepath.Dir(resolvedPath))
-	if evalErr == nil {
-		if !paths.UnderProjectRoot(evalRoot, evalDir) {
-			return "", fmt.Errorf("access denied: directory symlink traversal outside project root")
-		}
+	evalDir, err := resolveTargetPathWithSymlinks(filepath.Dir(resolvedPath))
+	if err != nil {
+		return "", err
 	}
-	evalPath, evalErr := filepath.EvalSymlinks(resolvedPath)
-	if evalErr == nil {
-		if !paths.UnderProjectRoot(evalRoot, evalPath) {
-			return "", fmt.Errorf("access denied: file symlink traversal outside project root")
-		}
+	if !paths.UnderProjectRoot(evalRoot, evalDir) {
+		return "", fmt.Errorf("access denied: directory symlink traversal outside project root")
+	}
+
+	finalTarget, err := resolveTargetPathWithSymlinks(resolvedPath)
+	if err != nil {
+		return "", err
+	}
+	if !paths.UnderProjectRoot(evalRoot, finalTarget) {
+		return "", fmt.Errorf("access denied: file symlink traversal outside project root")
 	}
 
 	return resolvedPath, nil
@@ -449,9 +451,12 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 		return fmt.Errorf("access denied: cannot overwrite project root %q as a file", path)
 	}
 
-	// Verify against kernel guard using relative path from projectRoot
+	// Verify against kernel guard and MCP write denylist using relative path from projectRoot
 	if rel, err := filepath.Rel(absRoot, resolvedPath); err == nil {
 		if err := checkAgentShellGuard(rel, false); err != nil {
+			return err
+		}
+		if err := checkMCPWritePathDenylist(rel); err != nil {
 			return err
 		}
 	}
@@ -460,8 +465,7 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 	if err := checkAgentShellGuard(path, false); err != nil {
 		return err
 	}
-
-	if err := fileutil.EnsureDir(filepath.Dir(resolvedPath)); err != nil {
+	if err := checkMCPWritePathDenylist(path); err != nil {
 		return err
 	}
 
@@ -472,27 +476,42 @@ func writeGuardedWorkspaceFileWithRoot(projectRoot, path, content string) error 
 		evalRoot = ev
 	}
 
-	// CRIT-CEF-R2-SEC-PATH-TRAVERSAL: Prevent symlink-based escapes
-	// 1. Evaluate the directory to ensure a symlink directory didn't escape root
-	evalDir, evalErr := filepath.EvalSymlinks(filepath.Dir(resolvedPath))
-	if evalErr != nil {
-		return fmt.Errorf("failed to evaluate symlinks for directory %q: %w", filepath.Dir(resolvedPath), evalErr)
+	// CRIT-CEF-R2-SEC-PATH-TRAVERSAL (issues #1842, #1843): Resolve parent directory
+	// and final target BEFORE EnsureDir so dangling directory/file symlinks cannot create
+	// directories or files outside evalRoot, and re-verify guarded/denied paths on the real target.
+	evalDir, err := resolveTargetPathWithSymlinks(filepath.Dir(resolvedPath))
+	if err != nil {
+		return err
 	}
 	if !paths.UnderProjectRoot(evalRoot, evalDir) {
 		return fmt.Errorf("access denied: directory symlink traversal outside project root")
 	}
 
-	// 2. Evaluate the file itself if it exists to ensure we don't overwrite via a file symlink
-	evalPath, evalErr := filepath.EvalSymlinks(resolvedPath)
-	if evalErr == nil {
-		if !paths.UnderProjectRoot(evalRoot, evalPath) {
-			return fmt.Errorf("access denied: file symlink traversal outside project root")
-		}
-	} else if !fileutil.IsNotExist(evalErr) {
-		return fmt.Errorf("failed to evaluate symlinks for file %q: %w", resolvedPath, evalErr)
+	finalTarget, err := resolveTargetPathWithSymlinks(resolvedPath)
+	if err != nil {
+		return err
+	}
+	if finalTarget == evalRoot {
+		return fmt.Errorf("access denied: cannot overwrite project root %q as a file", path)
+	}
+	if !paths.UnderProjectRoot(evalRoot, finalTarget) {
+		return fmt.Errorf("access denied: file symlink traversal outside project root")
 	}
 
-	return fileutil.WriteSecureFile(resolvedPath, []byte(content))
+	if evalRel, relErr := filepath.Rel(evalRoot, finalTarget); relErr == nil {
+		if err := checkAgentShellGuard(evalRel, false); err != nil {
+			return err
+		}
+		if err := checkMCPWritePathDenylist(evalRel); err != nil {
+			return err
+		}
+	}
+
+	if err := fileutil.EnsureDir(filepath.Dir(finalTarget)); err != nil {
+		return err
+	}
+
+	return fileutil.WriteSecureFile(finalTarget, []byte(content))
 
 }
 
