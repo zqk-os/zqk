@@ -8,7 +8,20 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
+
+type wipeGuardDocument struct {
+	Project struct {
+		Name        string `yaml:"name"`
+		IsUnguarded bool   `yaml:"is_unguarded"`
+	} `yaml:"project"`
+	ApprovalBlock struct {
+		ApprovedBy string `yaml:"approved_by"`
+		ApprovedAt string `yaml:"approved_at"`
+		Reason     string `yaml:"reason"`
+	} `yaml:"approval_block"`
+}
 
 // ErrWipeNotApproved is returned when a wipe operation is attempted without
 // explicit human approval in the wipe guard file.
@@ -108,19 +121,21 @@ func CanWipeProject(root, projectName string) error {
 		return fmt.Errorf("CanWipeProject: read wipe guard: %w (run RestoreConfig first?)", err)
 	}
 
-	content := string(data)
-
-	// Check is_unguarded flag
-	if strings.Contains(content, "is_unguarded: true") || strings.Contains(content, "is_unguarded:true") {
-		// Guard is open — now require approval block
-		if hasApprovalBlock(content) {
-			return nil // Approved and unguarded — allowed
-		}
-		return ErrWipeNotApproved
+	var doc wipeGuardDocument
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("CanWipeProject: parse wipe guard: %w: %w", ErrWipeNotApproved, err)
 	}
 
-	// Default: fail-closed — deny
-	return ErrWipeNotApproved
+	if !doc.Project.IsUnguarded {
+		return ErrWipeNotApproved
+	}
+	if guardName := strings.TrimSpace(doc.Project.Name); guardName != "" && guardName != strings.TrimSpace(projectName) {
+		return fmt.Errorf("%w: guard project %q does not match requested project %q", ErrWipeNotApproved, guardName, projectName)
+	}
+	if !hasValidApprovalBlock(doc) {
+		return ErrWipeNotApproved
+	}
+	return nil
 }
 
 // WipeProject performs a destructive wipe of project files *except* config/
@@ -151,10 +166,10 @@ func WipeProject(root, projectName string) error {
 	return nil
 }
 
-// hasApprovalBlock checks if the wipe guard content contains all three required
-// fields in the approval_block section.
-func hasApprovalBlock(content string) bool {
-	return strings.Contains(content, "approved_by:") &&
-		strings.Contains(content, "approved_at:") &&
-		strings.Contains(content, "reason:")
+// hasValidApprovalBlock verifies that all three required approval fields are
+// populated with non-blank values after YAML unmarshaling.
+func hasValidApprovalBlock(doc wipeGuardDocument) bool {
+	return strings.TrimSpace(doc.ApprovalBlock.ApprovedBy) != "" &&
+		strings.TrimSpace(doc.ApprovalBlock.ApprovedAt) != "" &&
+		strings.TrimSpace(doc.ApprovalBlock.Reason) != ""
 }
