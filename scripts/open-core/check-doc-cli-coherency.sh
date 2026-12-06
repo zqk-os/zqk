@@ -24,44 +24,44 @@ echo "  Found $CMD_COUNT commands/aliases in manifest"
 
 echo "Scanning documentation for zqk command references..."
 PHANTOMS=0
-# Exclude build artifacts (dist-community, dist-docs), hidden dirs, and vendor
-MD_FILES=$(find . -name "*.md" -not -path "*/\.*" -not -path "*/node_modules/*" -not -path "./dist-docs/*" -not -path "./dist-community/*" -not -path "./vendor/*" || true)
 
 VALID_CACHE=$(mktemp)
 INVALID_CACHE=$(mktemp)
 trap 'rm -f "$MANIFEST" "$VALID_CACHE" "$INVALID_CACHE"' EXIT
 
-for file in $MD_FILES; do
+while IFS= read -r -d '' file; do
     COMMANDS_IN_DOC=$(grep -oE '\`zqk [a-z0-9-][a-z0-9 -]*\`' "$file" | tr -d '`' || true)
     
     while IFS= read -r doc_cmd; do
         [ -z "$doc_cmd" ] && continue
         
-        words=($doc_cmd)
+        read -r -a words <<< "$doc_cmd"
         root_cmd="${words[1]:-}"
         
         if [ -n "$root_cmd" ] && [[ "$root_cmd" =~ ^[a-z0-9-]+$ ]]; then
-            if ! grep -Fxq "$root_cmd" "$MANIFEST"; then
+            if ! grep -Fxq -- "$root_cmd" "$MANIFEST"; then
                 echo "Phantom command found in $file: 'zqk $root_cmd' (extracted from '$doc_cmd')"
                 PHANTOMS=1
             else
                 current_cmd="zqk $root_cmd"
+                cmd_args=("$root_cmd")
                 for ((i=2; i<${#words[@]}; i++)); do
                     word="${words[$i]}"
                     if [[ ! "$word" =~ ^[a-z0-9-]+$ ]]; then break; fi
                     
                     current_cmd="$current_cmd $word"
+                    cmd_args+=("$word")
 
-                    if grep -Fxq "$current_cmd" "$VALID_CACHE" 2>/dev/null; then
+                    if grep -Fxq -- "$current_cmd" "$VALID_CACHE" 2>/dev/null; then
                         continue
                     fi
-                    if grep -Fxq "$current_cmd" "$INVALID_CACHE" 2>/dev/null; then
+                    if grep -Fxq -- "$current_cmd" "$INVALID_CACHE" 2>/dev/null; then
                         echo "Phantom command found in $file: '$current_cmd' (extracted from '$doc_cmd')"
                         PHANTOMS=1
                         break
                     fi
 
-                    if ./bin/zqk ${current_cmd#zqk } --help 2>&1 | grep -q "unknown command"; then
+                    if ./bin/zqk "${cmd_args[@]}" --help 2>&1 | grep -q "unknown command"; then
                         echo "$current_cmd" >> "$INVALID_CACHE"
                         echo "Phantom command found in $file: '$current_cmd' (extracted from '$doc_cmd')"
                         PHANTOMS=1
@@ -73,7 +73,7 @@ for file in $MD_FILES; do
             fi
         fi
     done <<< "$COMMANDS_IN_DOC"
-done
+done < <(find . -name "*.md" -not -path "*/\.*" -not -path "*/node_modules/*" -not -path "./dist-docs/*" -not -path "./dist-community/*" -not -path "./vendor/*" -print0 || true)
 
 if [ $PHANTOMS -ne 0 ]; then
     echo "Validation failed: Phantom CLI features found in docs."

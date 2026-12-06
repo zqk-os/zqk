@@ -29,7 +29,7 @@ say "=========================================================="
 get_fd_count() {
 	pid="$1"
 	if command -v lsof >/dev/null 2>&1; then
-		lsof -p "$pid" 2>/dev/null | wc -l | tr -d ' '
+		lsof -p "$pid" 2>/dev/null | awk 'NR>1{c++} END{print c+0}'
 	elif [ -d "/proc/$pid/fd" ]; then
 		ls -1 "/proc/$pid/fd" 2>/dev/null | wc -l | tr -d ' '
 	else
@@ -59,7 +59,7 @@ if [ -n "$ZQK_PIDS" ]; then
 			case "$full_cmd" in
 				/*)
 					case "$full_cmd" in
-						"$ROOT"*) ;;
+						"$ROOT"/*) ;;
 						*) continue ;;
 					esac
 					;;
