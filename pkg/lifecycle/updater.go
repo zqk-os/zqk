@@ -165,40 +165,52 @@ func completionOverrideContext(ctx context.Context, secCtx *pkgctx.SecurityConte
 // RunListenerAndUpdater starts the listener and updater in separate goroutines and returns a stop function.
 // Uses one goroutine for the listener and one for the updater (bounded). transitionCh is created with buffer size 64.
 func RunListenerAndUpdater(ctx context.Context, projectRoot string, wal *LifecycleEventWAL, getStorage StorageProvider) (stop func()) {
+	if wal == nil {
+		return func() {}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	transitionCh := make(chan TransitionRequest, 64)
 	rules := DefaultTransitionRules()
 	listener := NewListener(projectRoot, wal, rules, transitionCh, StorageProviderForCriterion(getStorage))
 	updater := NewUpdater(projectRoot, getStorage, transitionCh)
 
-	var wg sync.WaitGroup
+	var listenerWg sync.WaitGroup
+	var updaterWg sync.WaitGroup
 	listenerCtx, cancel := context.WithCancel(ctx)
-	wg.Add(1)
+
+	// WithWaitGroup calls Add(1) internally; do not pre-call Add(1) or Wait hangs until timeout.
 	goroutinelabels.NewGoroutine("lifecycle_listener", "running lifecycle listener").
-		WithWaitGroup(&wg).
+		WithWaitGroup(&listenerWg).
 		StartSimple(func() { _ = listener.Run(listenerCtx) })
 
-	wg.Add(1)
 	goroutinelabels.NewGoroutine("lifecycle_updater", "running lifecycle updater").
-		WithWaitGroup(&wg).
+		WithWaitGroup(&updaterWg).
 		StartSimple(func() { _ = updater.Run(listenerCtx) })
 
+	var stopOnce sync.Once
 	stop = func() {
-		cancel()
-		// Listener exits on cancel; close channel so updater drains and exits
-		close(transitionCh)
+		stopOnce.Do(func() {
+			cancel()
 
-		done := make(chan struct{})
-		goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
-			StartSimple(func() {
-				func() {
-					wg.Wait()
+			done := make(chan struct{})
+			goroutinelabels.NewGoroutine("lifecycle_shutdown_wait", "waiting for lifecycle listener and updater shutdown").
+				StartSimple(func() {
+					// Wait for listener (sole producer) to exit before closing transitionCh
+					// so listener cannot panic sending on a closed channel.
+					listenerWg.Wait()
+					close(transitionCh)
+					updaterWg.Wait()
 					close(done)
-				}()
-			})
-		select {
-		case <-done:
-		case <-time.After(15 * time.Second):
-		}
+				})
+			shutdownTimer := time.NewTimer(15 * time.Second)
+			select {
+			case <-done:
+				shutdownTimer.Stop()
+			case <-shutdownTimer.C:
+			}
+		})
 	}
 	return stop
 }
