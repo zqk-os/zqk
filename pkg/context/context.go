@@ -4,6 +4,7 @@ import (
 	stdcontext "context"
 	"io"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -324,21 +325,27 @@ func NewSystemContext() stdcontext.Context {
 }
 
 var (
-	globalStorageContextProvider = NewStorageContext
+	globalStorageContextProviderMu sync.RWMutex
+	globalStorageContextProvider   = NewStorageContext
 )
 
 // RegisterStorageContextProvider registers a custom provider for StorageContext.
 // This allows injection of specialized contexts without direct instantiation.
 func RegisterStorageContextProvider(p func() *StorageContext) {
+	globalStorageContextProviderMu.Lock()
+	defer globalStorageContextProviderMu.Unlock()
 	globalStorageContextProvider = p
 }
 
 // GetStorageContext returns a new StorageContext using the registered provider.
 func GetStorageContext() *StorageContext {
-	if globalStorageContextProvider == nil {
+	globalStorageContextProviderMu.RLock()
+	p := globalStorageContextProvider
+	globalStorageContextProviderMu.RUnlock()
+	if p == nil {
 		return NewStorageContext()
 	}
-	return globalStorageContextProvider()
+	return p()
 }
 
 // StorageContext represents context-specific parameters for storage operations

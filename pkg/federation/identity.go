@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -72,19 +73,27 @@ func (m *IdentityManager) GetPublicKey() (string, error) {
 }
 
 // Global provider for dependency injection
-var globalIdentityManagerProvider = func() *IdentityManager {
-	return NewIdentityManager("")
-}
+var (
+	globalIdentityManagerMu       sync.RWMutex
+	globalIdentityManagerProvider = func() *IdentityManager {
+		return NewIdentityManager("")
+	}
+)
 
 // RegisterIdentityManagerProvider registers a custom provider.
 func RegisterIdentityManagerProvider(p func() *IdentityManager) {
+	globalIdentityManagerMu.Lock()
+	defer globalIdentityManagerMu.Unlock()
 	globalIdentityManagerProvider = p
 }
 
 // GetIdentityManager returns an IdentityManager via the registered provider.
 func GetIdentityManager() *IdentityManager {
-	if globalIdentityManagerProvider == nil {
+	globalIdentityManagerMu.RLock()
+	p := globalIdentityManagerProvider
+	globalIdentityManagerMu.RUnlock()
+	if p == nil {
 		return NewIdentityManager("")
 	}
-	return globalIdentityManagerProvider()
+	return p()
 }
