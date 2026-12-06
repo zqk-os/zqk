@@ -2,7 +2,9 @@ package bootstrap
 
 import (
 	"encoding/base64"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -10,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
@@ -197,15 +200,18 @@ func isYAMLFile(path string) bool {
 
 // getFileList returns a sorted list of file keys
 func getFileList(files map[string][]byte) []string {
-	list := make([]string, 0, len(files))
-	for k := range files {
-		list = append(list, k)
-	}
-	return list
+	return slices.Sorted(maps.Keys(files))
 }
 
 // SaveToFile saves the bootstrap capture to a YAML file
 func (bc *BootstrapCapture) SaveToFile(filePath string) error {
+	if bc == nil {
+		return errfmt.Newf("bootstrap capture cannot be nil")
+	}
+	if err := strutil.ErrorOnBlank(filePath, "bootstrap file path is required"); err != nil {
+		return err
+	}
+	filePath = strings.TrimSpace(filePath)
 	// Create a serializable structure
 	type SerializableCapture struct {
 		Version  string            `yaml:"version"`
@@ -257,7 +263,7 @@ func (bc *BootstrapCapture) SaveToFile(filePath string) error {
 		return errfmt.Newf("failed to create directory").Wrap(err)
 	}
 
-	if err := fileutil.WriteFile(filePath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(filePath, data, paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write bootstrap file").Wrap(err)
 	}
 
