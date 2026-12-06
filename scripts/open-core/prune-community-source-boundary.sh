@@ -8,6 +8,12 @@ if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
 	exit 2
 fi
 ROOT=$(CDPATH= cd -- "$ROOT" && pwd)
+case "$ROOT" in
+	"/"|"${HOME:-}")
+		echo "REFUSE: unsafe community root '$ROOT'" >&2
+		exit 2
+		;;
+esac
 
 rm -rf "$ROOT/docs/launch" "$ROOT/pkg/mesh" "$ROOT/pkg/agent"
 if [ -d "$ROOT/docs" ]; then
@@ -56,8 +62,11 @@ EOF
 fi
 
 if [ -f "$ROOT/.gitignore" ]; then
-	grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$ROOT/.gitignore" >"$ROOT/.gitignore.tmp"
-	mv "$ROOT/.gitignore.tmp" "$ROOT/.gitignore"
-	grep -Fqx '.zcom/' "$ROOT/.gitignore" || printf '%s\n' '.zcom/' >>"$ROOT/.gitignore"
-	grep -Fqx 'config/zqk-local.yaml' "$ROOT/.gitignore" || printf '%s\n' 'config/zqk-local.yaml' >>"$ROOT/.gitignore"
+	GITIGNORE_TMP=$(mktemp "$ROOT/.gitignore.XXXXXX")
+	trap 'rm -f "$GITIGNORE_TMP"' EXIT
+	grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$ROOT/.gitignore" >"$GITIGNORE_TMP" || true
+	grep -Fqx '.zcom/' "$GITIGNORE_TMP" || printf '%s\n' '.zcom/' >>"$GITIGNORE_TMP"
+	grep -Fqx 'config/zqk-local.yaml' "$GITIGNORE_TMP" || printf '%s\n' 'config/zqk-local.yaml' >>"$GITIGNORE_TMP"
+	chmod 0644 "$GITIGNORE_TMP"
+	mv "$GITIGNORE_TMP" "$ROOT/.gitignore"
 fi
