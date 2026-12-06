@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"sort"
 	"strings"
 	"sync"
 
@@ -46,6 +47,9 @@ func NewAliasRegistry() *AliasRegistry {
 
 // RegisterDefaults registers default aliases for semantic traversal
 func (ar *AliasRegistry) RegisterDefaults() {
+	if ar == nil {
+		return
+	}
 	// Object kind aliases (baseline defaults)
 	for _, e := range kindsynonyms.DefaultKindAliasEntries() {
 		ar.Register(e.Kind, e.Aliases)
@@ -61,33 +65,54 @@ func (ar *AliasRegistry) RegisterDefaults() {
 // Example: Register("backlog_item", []string{"task", "tasks"})
 // This means "task" and "tasks" will resolve to "backlog_item"
 func (ar *AliasRegistry) Register(canonical string, aliases []string) {
+	if ar == nil {
+		return
+	}
+	// Normalize canonical name
+	canonical = strings.ToLower(strings.TrimSpace(canonical))
+	if canonical == emptyValue {
+		return
+	}
+
 	ar.mu.Lock()
 	defer ar.mu.Unlock()
 
-	// Normalize canonical name
-	canonical = strings.ToLower(strings.TrimSpace(canonical))
+	if ar.aliases == nil {
+		ar.aliases = make(map[string][]string)
+	}
+	if ar.canonicalToAlias == nil {
+		ar.canonicalToAlias = make(map[string][]string)
+	}
 
 	// Store aliases -> canonical mapping
+	cleanAliases := make([]string, 0, len(aliases))
 	for _, alias := range aliases {
 		alias = strings.ToLower(strings.TrimSpace(alias))
 		if alias == emptyValue {
 			continue
 		}
 		ar.aliases[alias] = appendUnique(ar.aliases[alias], canonical)
+		cleanAliases = append(cleanAliases, alias)
 	}
 
 	// Store canonical -> aliases mapping (reverse lookup)
-	ar.canonicalToAlias[canonical] = appendUnique(ar.canonicalToAlias[canonical], aliases...)
+	ar.canonicalToAlias[canonical] = appendUnique(ar.canonicalToAlias[canonical], cleanAliases...)
 }
 
 // Resolve resolves an alias or synonym to canonical names
 // Returns empty slice if no alias found (caller can use original term)
 // Returns multiple values if alias maps to multiple canonicals
 func (ar *AliasRegistry) Resolve(alias string) []string {
+	if ar == nil {
+		return []string{}
+	}
 	ar.mu.RLock()
 	defer ar.mu.RUnlock()
 
 	normalized := strings.ToLower(strings.TrimSpace(alias))
+	if normalized == emptyValue {
+		return []string{}
+	}
 	if canonicals, ok := ar.aliases[normalized]; ok {
 		// Return copy to prevent external modification
 		result := make([]string, len(canonicals))
@@ -115,6 +140,9 @@ func (ar *AliasRegistry) ResolveToSingle(alias string) string {
 
 // GetAliases returns all aliases for a canonical name
 func (ar *AliasRegistry) GetAliases(canonical string) []string {
+	if ar == nil {
+		return []string{}
+	}
 	ar.mu.RLock()
 	defer ar.mu.RUnlock()
 
@@ -130,10 +158,16 @@ func (ar *AliasRegistry) GetAliases(canonical string) []string {
 
 // HasAlias checks if a term has registered aliases
 func (ar *AliasRegistry) HasAlias(term string) bool {
+	if ar == nil {
+		return false
+	}
 	ar.mu.RLock()
 	defer ar.mu.RUnlock()
 
 	normalized := strings.ToLower(strings.TrimSpace(term))
+	if normalized == emptyValue {
+		return false
+	}
 	_, hasAlias := ar.aliases[normalized]
 	_, isCanonical := ar.canonicalToAlias[normalized]
 	return hasAlias || isCanonical
@@ -147,6 +181,9 @@ func appendUnique(slice []string, values ...string) []string {
 	// Add existing values
 	for _, v := range slice {
 		normalized := strings.ToLower(strings.TrimSpace(v))
+		if normalized == emptyValue {
+			continue
+		}
 		if !seen[normalized] {
 			seen[normalized] = true
 			result = append(result, normalized)
@@ -156,6 +193,9 @@ func appendUnique(slice []string, values ...string) []string {
 	// Add new values
 	for _, v := range values {
 		normalized := strings.ToLower(strings.TrimSpace(v))
+		if normalized == emptyValue {
+			continue
+		}
 		if !seen[normalized] {
 			seen[normalized] = true
 			result = append(result, normalized)
@@ -168,15 +208,22 @@ func appendUnique(slice []string, values ...string) []string {
 // LoadAliasesFromSpecs loads aliases from command spec files
 // This allows specs to define their own aliases
 func (ar *AliasRegistry) LoadAliasesFromSpecs(specsDir string) error {
+	if ar == nil {
+		return errfmt.Errorf("alias registry is nil")
+	}
 	graph := NewCommandSpecGraph(specsDir)
 	if err := graph.BuildGraph(); err != nil {
 		return errfmt.Newf("failed to build graph").Wrap(err)
 	}
 
-	// Extract aliases from command specs
-	// For now, we'll use a simple heuristic - could be enhanced with explicit alias fields in specs
+	// Extract aliases from command specs in deterministic sorted order
 	allSpecs := graph.GetAllSpecs()
+	names := make([]string, 0, len(allSpecs))
 	for name := range allSpecs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		// Extract potential aliases from command name
 		// e.g., "object get" might have alias "get"
 		parts := strings.Fields(name)
