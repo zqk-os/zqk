@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -34,31 +35,32 @@ func IsPrivilegedArgv(argv []string) (bool, string) {
 
 	var prevArg string
 	for _, arg := range argv {
+		norm := strings.ToLower(strings.TrimSpace(arg))
 		for _, flag := range restrictedFlags {
-			if arg == flag || strings.HasPrefix(arg, flag+"=") {
+			if norm == flag || strings.HasPrefix(norm, flag+"=") {
 				return true, flag
 			}
 		}
 
 		if prevArg != "" {
 			for _, v := range twoWordVerbs {
-				if prevArg == v.w1 && arg == v.w2 {
+				if prevArg == v.w1 && norm == v.w2 {
 					return true, v.token
 				}
 			}
 		}
 
 		for _, v := range twoWordVerbs {
-			if arg == v.token {
+			if norm == v.token {
 				return true, v.token
 			}
 		}
 
-		if arg == "delete" {
+		if norm == "delete" {
 			return true, "delete"
 		}
 
-		prevArg = arg
+		prevArg = norm
 	}
 
 	return false, ""
@@ -114,11 +116,14 @@ func SignEntry(e *Entry, privKey *ecdsa.PrivateKey, accountID string) error {
 // ParsePublicKeyHex parses a public key from hex format (X and Y coordinates, elliptic.P256).
 func ParsePublicKeyHex(pubHex string) (*ecdsa.PublicKey, error) {
 	pubHex = strings.TrimSpace(pubHex)
-	if strings.HasPrefix(pubHex, "04") && len(pubHex) == 130 {
+	if strings.HasPrefix(strings.ToLower(pubHex), "04") && len(pubHex) == 130 {
 		pubHex = pubHex[2:]
 	}
 	if len(pubHex) < 64 {
 		return nil, fmt.Errorf("public key hex too short: length %d", len(pubHex))
+	}
+	if len(pubHex) > 128 || len(pubHex)%2 != 0 {
+		return nil, fmt.Errorf("invalid public key hex length: %d", len(pubHex))
 	}
 	half := len(pubHex) / 2
 	x := new(big.Int)
@@ -128,6 +133,18 @@ func ParsePublicKeyHex(pubHex string) (*ecdsa.PublicKey, error) {
 	}
 	if _, ok := y.SetString(pubHex[half:], 16); !ok {
 		return nil, fmt.Errorf("invalid Y coordinate in public key hex")
+	}
+	xBytes := x.Bytes()
+	yBytes := y.Bytes()
+	if len(xBytes) > 32 || len(yBytes) > 32 {
+		return nil, fmt.Errorf("public key coordinate exceeds P-256 size")
+	}
+	uncompressed := make([]byte, 65)
+	uncompressed[0] = 0x04
+	copy(uncompressed[1+32-len(xBytes):33], xBytes)
+	copy(uncompressed[33+32-len(yBytes):65], yBytes)
+	if _, err := ecdh.P256().NewPublicKey(uncompressed); err != nil {
+		return nil, fmt.Errorf("public key point is not on P-256 curve: %w", err)
 	}
 	return &ecdsa.PublicKey{
 		Curve: elliptic.P256(),
