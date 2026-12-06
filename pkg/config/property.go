@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -20,11 +22,15 @@ func envKey(name string) string {
 
 	// Convert camelCase to snake_case
 	var result strings.Builder
-	for i, r := range name {
-		if i > 0 && r >= 'A' && r <= 'Z' && name[i-1] >= 'a' && name[i-1] <= 'z' {
+	var prevRune rune
+	hasPrev := false
+	for _, r := range name {
+		if hasPrev && r >= 'A' && r <= 'Z' && prevRune >= 'a' && prevRune <= 'z' {
 			result.WriteRune('_')
 		}
 		result.WriteRune(r)
+		prevRune = r
+		hasPrev = true
 	}
 
 	return brand.EnvVar(strings.ToUpper(result.String()))
@@ -53,18 +59,21 @@ func (p Property[T]) OrDefault(def T) T {
 			case string:
 				return any(val).(T)
 			case bool:
-				if val == "true" || val == "1" {
+				trimmed := strings.TrimSpace(val)
+				if strings.EqualFold(trimmed, "true") || trimmed == "1" {
 					return any(true).(T)
 				}
-				return any(false).(T)
+				if strings.EqualFold(trimmed, "false") || trimmed == "0" {
+					return any(false).(T)
+				}
 			case int:
-				var i int
-				_, _ = fmt.Sscanf(val, "%d", &i)
-				return any(i).(T)
+				if i, err := strconv.Atoi(strings.TrimSpace(val)); err == nil {
+					return any(i).(T)
+				}
 			case float64:
-				var f float64
-				_, _ = fmt.Sscanf(val, "%f", &f)
-				return any(f).(T)
+				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+					return any(f).(T)
+				}
 			}
 		}
 	}

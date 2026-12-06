@@ -47,6 +47,9 @@ func NewSchedulerMaintenanceLoader(projectRoot string) *SchedulerMaintenanceLoad
 
 // Load loads and returns the scheduler maintenance config. Missing file returns nil, error.
 func (l *SchedulerMaintenanceLoader) Load() (*SchedulerMaintenanceConfig, error) {
+	if l == nil {
+		return nil, errfmt.Errorf("scheduler maintenance loader is nil")
+	}
 	return schedulerMaintenanceYAML.Load(l.configPath, stampmemo.Of(l.configPath), func() (*SchedulerMaintenanceConfig, error) {
 		if l.configPath == emptyPath {
 			return nil, errfmt.Errorf("scheduler maintenance config path is empty")
