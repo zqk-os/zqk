@@ -227,4 +227,26 @@ standards:
 		cmd := newListCmd()
 		require.Equal(t, ".", resolveRoot(cmd))
 	}
+
+	// ListInstalled and Install fail closed when .zqk/bundles is a regular file instead of a directory
+	{
+		corruptRoot := t.TempDir()
+		require.NoError(t, fileutil.MkdirAll(filepath.Join(corruptRoot, paths.ProjectDataDir), paths.DirPerm755))
+		require.NoError(t, fileutil.WriteFile(filepath.Join(corruptRoot, paths.ProjectDataDir, "bundles"), []byte("not-a-dir"), paths.FilePerm644))
+
+		listCmd := newListCmd()
+		cliapp.SetContext(listCmd, cliapp.ContextForProjectRoot(corruptRoot))
+		listCmd.SetOut(new(bytes.Buffer))
+		listCmd.SetErr(new(bytes.Buffer))
+		require.Error(t, listCmd.Execute())
+
+		installCmd := newInstallCmd()
+		cliapp.SetContext(installCmd, cliapp.ContextForProjectRoot(corruptRoot))
+		installCmd.SetOut(new(bytes.Buffer))
+		installCmd.SetErr(new(bytes.Buffer))
+		installCmd.SetArgs([]string{"--file", manifestPath})
+		err := installCmd.Execute()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "install bundle")
+	}
 }
