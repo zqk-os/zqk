@@ -3,6 +3,7 @@ package scanners
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
@@ -18,6 +19,9 @@ type AgentEvaluatorFunc func(ctx context.Context, repoRoot string, entry *matrix
 
 // EvaluateRubric invokes the function.
 func (f AgentEvaluatorFunc) EvaluateRubric(ctx context.Context, repoRoot string, entry *matrix.FileEntry, rubric string) (matrix.DiamondScore, string, []matrix.Finding, error) {
+	if f == nil {
+		return matrix.ScoreCritical, "evaluator function is nil", nil, fmt.Errorf("agent evaluator function is nil")
+	}
 	return f(ctx, repoRoot, entry, rubric)
 }
 
@@ -38,13 +42,31 @@ func NewAgentScanner(checkID string, rubric string, evaluator AgentRubricEvaluat
 		checkID:       checkID,
 		rubric:        rubric,
 		evaluator:     evaluator,
-		targetClasses: targetClasses,
+		targetClasses: slices.Clone(targetClasses),
 	}
 }
 
 // Run executes the blind rubric evaluation for the target file entry.
 func (s *AgentScanner) Run(ctx context.Context, repoRoot string, entry *matrix.FileEntry) (matrix.CheckResult, error) {
 	evaluatedAt := time.Now().UTC()
+	if s == nil {
+		return matrix.CheckResult{
+			Status:       matrix.CheckStatusFailed,
+			DiamondScore: matrix.ScoreCritical,
+			EvaluatedAt:  evaluatedAt,
+			Feedback:     "AgentScanner is nil",
+		}, fmt.Errorf("agent scanner is nil")
+	}
+	if entry == nil {
+		return matrix.CheckResult{
+			CheckID:      s.checkID,
+			Status:       matrix.CheckStatusFailed,
+			DiamondScore: matrix.ScoreCritical,
+			Evaluator:    "scanner:agent:" + s.checkID,
+			EvaluatedAt:  evaluatedAt,
+			Feedback:     "FileEntry is nil",
+		}, fmt.Errorf("file entry is nil")
+	}
 
 	// Check target classes filter if configured
 	if len(s.targetClasses) > 0 {

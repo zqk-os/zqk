@@ -2,7 +2,9 @@ package scanners
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
 )
@@ -32,6 +34,12 @@ func NewHardcodedLogicScanner() *HardcodedLogicScanner {
 
 // WithCustomRules adds custom pattern rules to the scanner.
 func (s *HardcodedLogicScanner) WithCustomRules(rules []CustomRule) *HardcodedLogicScanner {
+	if s == nil {
+		return nil
+	}
+	if s.scanner == nil {
+		s.scanner = NewPatternScanner("hardcoded-logic", DefaultPatternRules()...)
+	}
 	for _, r := range rules {
 		s.scanner.AddRules(PatternRule{
 			ID:               r.ID,
@@ -48,10 +56,20 @@ func (s *HardcodedLogicScanner) WithCustomRules(rules []CustomRule) *HardcodedLo
 
 // Scanner returns the underlying PatternScanner instance.
 func (s *HardcodedLogicScanner) Scanner() *PatternScanner {
+	if s == nil {
+		return nil
+	}
 	return s.scanner
 }
 
 // Run executes the scanner on a target file entry.
 func (s *HardcodedLogicScanner) Run(ctx context.Context, repoRoot string, entry *matrix.FileEntry) (matrix.CheckResult, error) {
+	if s == nil || s.scanner == nil {
+		return matrix.CheckResult{
+			Status:      matrix.CheckStatusFailed,
+			EvaluatedAt: time.Now().UTC(),
+			Feedback:    "HardcodedLogicScanner is nil",
+		}, fmt.Errorf("hardcoded logic scanner is nil")
+	}
 	return s.scanner.Run(ctx, repoRoot, entry)
 }
