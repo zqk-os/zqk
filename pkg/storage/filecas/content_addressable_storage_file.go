@@ -1,6 +1,7 @@
 package filecas
 
 import (
+	"crypto/subtle"
 	"path/filepath"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func (cas *ContentAddressableStorage) WriteFileWithSync(filePath string, data []
 	if existing, err := fileutil.ReadFile(filePath); err == nil {
 		expectedHash := CalculateSHA256Hash(data)
 		actualHash := CalculateSHA256Hash(existing)
-		if actualHash != expectedHash {
+		if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
 			return errfmt.Errorf(ConstMiscExistingCasFileHashMismatchExpectedSGotS, expectedHash, actualHash)
 		}
 		return nil
@@ -140,7 +141,7 @@ func (cas *ContentAddressableStorage) WriteFileWithSync(filePath string, data []
 				}
 				expectedHash := CalculateSHA256Hash(data)
 				actualHash := CalculateSHA256Hash(existing)
-				if actualHash != expectedHash {
+				if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
 					return errfmt.Errorf(ConstMiscExistingCasFileHashMismatchAfterLinkRace, expectedHash, actualHash)
 				}
 				return nil
