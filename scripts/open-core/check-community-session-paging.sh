@@ -68,16 +68,18 @@ fi
 
 # Hot-page continuity: Put/Get/evict + refuse Studio module paths (no Studio pack/CAP).
 if command -v go >/dev/null 2>&1 && [ -d "$ROOT/pkg/sessionpaging" ]; then
+  GOTEST_OUT=$(mktemp "${TMPDIR:-/tmp}/zqk-session-paging-gotest.XXXXXX")
   if (
     cd "$ROOT" && go test ./pkg/sessionpaging -timeout 60s -count=1 \
       -run 'TestStore_PutGetEvict|TestRefuseStudioModulePath|TestStore_FailClosedEmptyAndUnsafe|TestStore_PagesUnderStateTree' \
-      >/tmp/zqk-session-paging-gotest.out 2>&1
+      >"$GOTEST_OUT" 2>&1
   ); then
     say "OK: pkg/sessionpaging hot-page continuity unit tests"
   else
     fail "pkg/sessionpaging hot-page continuity unit tests failed"
-    say "$(tail -c 600 /tmp/zqk-session-paging-gotest.out 2>/dev/null || true)"
+    say "$(tail -c 600 "$GOTEST_OUT" 2>/dev/null || true)"
   fi
+  rm -f "$GOTEST_OUT"
 else
   fail "go + pkg/sessionpaging required for hot-page continuity proof"
 fi

@@ -11,6 +11,10 @@ if [ -z "$DEST" ] || [ ! -d "$DEST" ]; then
   exit 2
 fi
 DEST=$(CDPATH= cd -- "$DEST" && pwd)
+if [ "$DEST" = "/" ] || [ "$DEST" = "${HOME%/}" ]; then
+  echo "ERROR: refusing to prune protected path: $DEST" >&2
+  exit 2
+fi
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 ONB="$DEST/docs/onboarding"
 
