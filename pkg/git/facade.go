@@ -49,16 +49,31 @@ func (f *Facade) CurrentBranch() (string, error) {
 }
 
 func (f *Facade) BranchExists(branch string) bool {
-	cmd := execwrap.Command(gitCommandName, gitCmdShowRef, gitFlagVerify, gitFlagQuiet, gitRefHeadsPrefix+branch)
+	if f == nil || validateGitToken("branch", branch) != nil {
+		return false
+	}
+	cmd := execwrap.Command(gitCommandName, gitCmdShowRef, gitFlagVerify, gitFlagQuiet, "--", gitRefHeadsPrefix+branch)
 	cmd.Dir = f.repoPath
 	return cmd.Run() == nil
 }
 
 func (f *Facade) CreateBranch(branch string) ([]byte, error) {
+	if f == nil {
+		return nil, errfmt.Errorf("git facade is nil")
+	}
+	if err := validateGitToken("branch", branch); err != nil {
+		return nil, err
+	}
 	return f.combinedOutput(gitCmdCheckout, "-b", branch)
 }
 
 func (f *Facade) CheckoutBranch(branch string) ([]byte, error) {
+	if f == nil {
+		return nil, errfmt.Errorf("git facade is nil")
+	}
+	if err := validateGitToken("branch", branch); err != nil {
+		return nil, err
+	}
 	return f.combinedOutput(gitCmdCheckout, branch)
 }
 
@@ -118,6 +133,12 @@ func (f *Facade) Pull(verify bool) ([]byte, error) {
 }
 
 func (f *Facade) CommitsAheadOneline(branch string) ([]byte, error) {
+	if f == nil {
+		return nil, errfmt.Errorf("git facade is nil")
+	}
+	if err := validateGitToken("branch", branch); err != nil {
+		return nil, err
+	}
 	return f.output("log", "origin/"+branch+"..HEAD", "--oneline")
 }
 

@@ -3,10 +3,28 @@ package git
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+func validateGitToken(label, val string) error {
+	if err := strutil.ErrorOnBlank(val, "git %s is required", label); err != nil {
+		return err
+	}
+	trimmed := strings.TrimSpace(val)
+	if strings.HasPrefix(trimmed, "-") {
+		return errfmt.Errorf("git %s must not start with '-': %q", label, val)
+	}
+	for _, r := range val {
+		if r < 0x20 || r == 0x7f {
+			return errfmt.Errorf("git %s contains invalid control character", label)
+		}
+	}
+	return nil
+}
 
 // CloneOptions configures git clone operations.
 type CloneOptions struct {
@@ -18,6 +36,16 @@ type CloneOptions struct {
 
 // Clone clones a git repository from cloneURL into destDir using execwrap.
 func Clone(ctx context.Context, cloneURL, destDir string, opts ...CloneOptions) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := validateGitToken("clone URL", cloneURL); err != nil {
+		return err
+	}
+	if err := validateGitToken("destination directory", destDir); err != nil {
+		return err
+	}
+
 	args := []string{"clone"}
 
 	var opt CloneOptions
@@ -32,13 +60,16 @@ func Clone(ctx context.Context, cloneURL, destDir string, opts ...CloneOptions) 
 		args = append(args, "--single-branch")
 	}
 	if opt.Branch != "" {
+		if err := validateGitToken("branch", opt.Branch); err != nil {
+			return err
+		}
 		args = append(args, "--branch", opt.Branch)
 	}
 	if opt.Quiet {
 		args = append(args, "--quiet")
 	}
 
-	args = append(args, cloneURL, destDir)
+	args = append(args, "--", cloneURL, destDir)
 
 	cmd := execwrap.CommandContext(ctx, gitCommandName, args...)
 	out, err := cmd.CombinedOutput()
