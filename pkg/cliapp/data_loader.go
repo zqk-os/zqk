@@ -126,10 +126,12 @@ func (dl *DataLoader) loadFromPipedStdin(hint *LastDraftHint) (map[string]any, s
 
 	var stdinData []byte
 	var stdinErr error
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case stdinData = <-ch:
 	case stdinErr = <-errCh:
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		return nil, "", errfmt.Errorf("stdin read timeout: possible deadlock from empty pipe without args (use --file, --data, or close pipe)")
 	}
 

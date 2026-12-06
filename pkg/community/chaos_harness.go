@@ -88,9 +88,11 @@ func (h *ChaosHarness) Execute(ctx context.Context, op func(ctx context.Context)
 	}
 
 	if policy.DelayDuration > 0 {
+		timer := time.NewTimer(policy.DelayDuration)
 		select {
-		case <-time.After(policy.DelayDuration):
+		case <-timer.C:
 		case <-ctx.Done():
+			timer.Stop()
 			return ctx.Err()
 		}
 	}
