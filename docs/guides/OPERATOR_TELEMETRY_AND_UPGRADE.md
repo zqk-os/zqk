@@ -203,3 +203,23 @@ zqk docman verify --path docs/releases/v0.11.10.md -f json
 # Combine repeatable --include and --exclude globs in polyglot zgrep
 zqk grep --include '*.go' --exclude '*_test.go' -l "Engine"
 ```
+
+---
+
+## 10. Uniform Structured YAML (`-f yaml`) CLI Parity (`v0.11.11`)
+
+`v0.11.11` extends machine-readable `-f yaml` structured output across ZQK's explainability, inbox, health check, matrix, query, mutation, router, vector, eval, and steering command surfaces:
+
+```bash
+# Inspect kernel acronyms, autonomy inbox, and health checks in YAML
+zqk explain BLI -f yaml
+zqk inbox list -f yaml
+zqk healthchk run wal_backlog -f yaml
+
+# Query vectors, ZPARQL graphs, and LLM scrutiny telemetry in YAML
+zqk vector list -f yaml
+zqk eval llm-scrutiny -f yaml
+
+# Verify release notes cryptographic sealing in YAML
+zqk docman verify --path docs/releases/v0.11.11.md -f yaml
+```
