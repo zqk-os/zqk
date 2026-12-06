@@ -325,6 +325,8 @@ func (ar *AsyncRouter) RouteAsyncWithTimeout(ctx context.Context, message types.
 	}
 
 	// Try to queue (non-blocking with timeout)
+	queueTimer := time.NewTimer(timeout)
+	defer queueTimer.Stop()
 	select {
 	case ar.queue <- task:
 		// Update queue depth metric
@@ -339,7 +341,7 @@ func (ar *AsyncRouter) RouteAsyncWithTimeout(ctx context.Context, message types.
 		ar.wakeWorkerIfNeeded()
 
 		return nil
-	case <-time.After(timeout):
+	case <-queueTimer.C:
 		// Queue full or router shutting down
 		if ar.metrics != nil {
 			ar.metrics.RecordQueueFull()
