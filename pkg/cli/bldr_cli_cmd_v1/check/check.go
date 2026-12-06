@@ -26,6 +26,9 @@ func NewCheckResult() *CheckResult {
 
 // Score returns the adherence score (0-100%).
 func (r *CheckResult) Score() int {
+	if r == nil {
+		return 0
+	}
 	total := 8
 	passed := 0
 	if r.sessionValid {
@@ -57,6 +60,9 @@ func (r *CheckResult) Score() int {
 
 // Summary returns a human-readable summary of the check results.
 func (r *CheckResult) Summary() string {
+	if r == nil {
+		return NewCheckResult().Summary()
+	}
 	summary := fmt.Sprintf("Workflow State Check Result (Score: %d%%):\n", r.Score())
 	summary += fmt.Sprintf("  Session context: %v\n", statusLabel(r.sessionValid))
 	summary += fmt.Sprintf("  Priority plan aligned: %v\n", statusLabel(r.planAligned))
