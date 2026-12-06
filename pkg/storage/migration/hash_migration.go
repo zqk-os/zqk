@@ -1,8 +1,10 @@
 package migration
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/appledouble"
@@ -59,8 +61,10 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 		OldHashFiles:   []string{},
 	}
 
-	// Map to track hashes by kind
+	// Map to track hashes and source .hash files by kind so we never delete files
+	// for a kind whose registry.Load() or registry.Save() failed.
 	hashesByKind := make(map[string]map[string]string) // kind -> filename -> hash
+	oldHashFilesByKind := make(map[string][]string)
 
 	// Scan for all .hash files
 	hashFiles, err := hm.findHashFiles()
@@ -68,7 +72,7 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 		return nil, errfmt.Newf(storage.ConstMiscFailedToFindHashFiles).Wrap(err)
 	}
 
-	if hm.verbose {
+	if hm.verbose && hm.logger != nil {
 		storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationFoundFilesInfo).
 			Int("count", len(hashFiles)).
 			Log()
@@ -109,7 +113,7 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 				if existingHash == hashStr {
 					// Hash already exists in index, skip
 					result.HashesSkipped++
-					if hm.verbose {
+					if hm.verbose && hm.logger != nil {
 						storage.StorageLog(hm.logger.Logger()).Debug(storage.LogEventStorageHashMigrationSkippingIndexedDebug).
 							String("file", hashFile).
 							Log()
@@ -124,11 +128,18 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 
 		// Add to migration map
 		hashesByKind[kind][filename] = hashStr
-		result.OldHashFiles = append(result.OldHashFiles, hashFile)
+		oldHashFilesByKind[kind] = append(oldHashFilesByKind[kind], hashFile)
 	}
 
-	// Write hash indexes for each kind
-	for kind, hashes := range hashesByKind {
+	// Write hash indexes for each kind in deterministic sorted order
+	kinds := make([]string, 0, len(hashesByKind))
+	for kind := range hashesByKind {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+
+	for _, kind := range kinds {
+		hashes := hashesByKind[kind]
 		if len(hashes) == 0 {
 			continue
 		}
@@ -145,7 +156,6 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 		// Add migrated hashes
 		for filename, hash := range hashes {
 			registry.SetHash(filename, hash)
-			result.HashesMigrated++
 		}
 
 		// Save registry
@@ -154,14 +164,14 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 				result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToSaveRegistryForSW, kind, err))
 				continue
 			}
-			if hm.verbose {
+			if hm.verbose && hm.logger != nil {
 				storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationRegistryUpdatedInfo).
 					Kind(kind).
 					String("file", fmt.Sprintf("hash-index for %s", kind)).
 					Int("hash_count", len(hashes)).
 					Log()
 			}
-		} else if hm.verbose {
+		} else if hm.verbose && hm.logger != nil {
 			storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationDryRunWouldUpdateInfo).
 				Kind(kind).
 				String("file", fmt.Sprintf("hash-index for %s", kind)).
@@ -169,15 +179,17 @@ func (hm *HashMigration) Migrate(dryRun bool) (*MigrationResult, error) {
 				Log()
 		}
 
+		result.HashesMigrated += len(hashes)
+		result.OldHashFiles = append(result.OldHashFiles, oldHashFilesByKind[kind]...)
 		result.KindsProcessed = append(result.KindsProcessed, kind)
 	}
 
-	// Remove old .hash files if not dry run
+	// Remove old .hash files if not dry run (only for kinds whose registry saved cleanly)
 	if !dryRun && len(result.OldHashFiles) > 0 {
 		for _, oldHashFile := range result.OldHashFiles {
 			if err := fileutil.Remove(oldHashFile); err != nil {
 				result.Errors = append(result.Errors, errfmt.Errorf(storage.ConstMiscFailedToRemoveSW, oldHashFile, err))
-			} else if hm.verbose {
+			} else if hm.verbose && hm.logger != nil {
 				storage.StorageLog(hm.logger.Logger()).Info(storage.LogEventStorageHashMigrationRemovedOldFileInfo).
 					String("file", oldHashFile).
 					Log()
@@ -259,5 +271,5 @@ func VerifyHash(filePath, expectedHash string) (bool, error) {
 	// Use shared hash calculation function to ensure consistency
 	actualHash := storage.CalculateSHA256Hash(data)
 
-	return actualHash == expectedHash, nil
+	return subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) == 1, nil
 }
