@@ -1,7 +1,5 @@
 package objects
 
-import "maps"
-
 // Clone returns a deep copy of the ParsedObject, safe for modification
 func (p *ParsedObject) Clone() *ParsedObject {
 	if p == nil {
@@ -25,10 +23,9 @@ func (p *ParsedObject) Clone() *ParsedObject {
 		UpdatedAt:     p.UpdatedAt,
 	}
 
-	// Deep clone Raw map
+	// Deep clone Raw map (recursive for nested maps and slices)
 	if p.Raw != nil {
-		clone.Raw = make(map[string]any, len(p.Raw))
-		maps.Copy(clone.Raw, p.Raw)
+		clone.Raw = deepCloneMap(p.Raw)
 	}
 
 	// Clone slices
@@ -65,4 +62,53 @@ func cloneStringSlice(s []string) []string {
 	c := make([]string, len(s))
 	copy(c, s)
 	return c
+}
+
+func deepCloneMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = deepCloneValue(v)
+	}
+	return out
+}
+
+func deepCloneValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return deepCloneMap(typed)
+	case map[any]any:
+		if typed == nil {
+			return nil
+		}
+		out := make(map[any]any, len(typed))
+		for k, val := range typed {
+			out[k] = deepCloneValue(val)
+		}
+		return out
+	case []any:
+		if typed == nil {
+			return nil
+		}
+		out := make([]any, len(typed))
+		for i, elem := range typed {
+			out[i] = deepCloneValue(elem)
+		}
+		return out
+	case []string:
+		return cloneStringSlice(typed)
+	case []map[string]any:
+		if typed == nil {
+			return nil
+		}
+		out := make([]map[string]any, len(typed))
+		for i, elem := range typed {
+			out[i] = deepCloneMap(elem)
+		}
+		return out
+	default:
+		return v
+	}
 }
