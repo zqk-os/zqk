@@ -334,4 +334,17 @@ rules:
     timeout: 5m
     idle_shutdown_duration: 2m
 
+  # LLM scrutiny log analysis (eval llm-scrutiny): scans hundreds of JSONL interaction logs across
+  # .zqk/logs/; allow 3m so large workspaces are never cut off by the default 30s CLI floor.
+  - pattern: "eval llm-scrutiny"
+    timeout: 3m
+    idle_shutdown_duration: 2m
+
+  # Multi-surface release preflight (ci release-preflight): validates git, docman, Homebrew tap,
+  # docs portal, and marketing website parity; allow 3m under cold network/disk conditions.
+  - pattern: "ci release-preflight"
+    timeout: 3m
+    idle_shutdown_duration: 2m
+
+
 
