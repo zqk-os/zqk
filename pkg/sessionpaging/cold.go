@@ -47,9 +47,11 @@ func NewColdStore(projectRoot string) (*ColdStore, error) {
 
 // Put writes a cold episode for sessionID.
 func (c *ColdStore) Put(sessionID, episodeID string, payload []byte) error {
-	if c == nil {
+	if c == nil || strings.TrimSpace(c.projectRoot) == "" {
 		return ErrEmptyProjectRoot
 	}
+	sessionID = strings.TrimSpace(sessionID)
+	episodeID = strings.TrimSpace(episodeID)
 	if err := validateEpisodeIDs(sessionID, episodeID); err != nil {
 		return err
 	}
@@ -62,9 +64,11 @@ func (c *ColdStore) Put(sessionID, episodeID string, payload []byte) error {
 
 // Recall reads a cold episode. Missing episodes return ErrEpisodeNotFound.
 func (c *ColdStore) Recall(sessionID, episodeID string) ([]byte, error) {
-	if c == nil {
+	if c == nil || strings.TrimSpace(c.projectRoot) == "" {
 		return nil, ErrEmptyProjectRoot
 	}
+	sessionID = strings.TrimSpace(sessionID)
+	episodeID = strings.TrimSpace(episodeID)
 	if err := validateEpisodeIDs(sessionID, episodeID); err != nil {
 		return nil, err
 	}
@@ -112,11 +116,11 @@ func validateEpisodeIDs(sessionID, episodeID string) error {
 	if episodeID == "" {
 		return ErrEmptyEpisodeID
 	}
-	if strings.Contains(episodeID, "/") || strings.Contains(episodeID, `\`) || episodeID == "." || episodeID == ".." {
+	if strings.Contains(episodeID, "/") || strings.Contains(episodeID, `\`) || strings.ContainsRune(episodeID, '\x00') || episodeID == "." || episodeID == ".." {
 		return ErrInvalidEpisodeID
 	}
 	for _, r := range episodeID {
-		if unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
 			return ErrInvalidEpisodeID
 		}
 	}
