@@ -12,6 +12,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
+const defaultSyncInterval = time.Second
+
 // Indexer represents the dependency capable of indexing a document
 type Indexer interface {
 	Index(ctx context.Context, id string, text string) error
@@ -29,6 +31,7 @@ type HiveMindSynchronizer struct {
 	loader ObjectLoader
 	mu     stdsync.Mutex
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // NewHiveMindSynchronizer creates a new synchronizer instance
@@ -49,17 +52,21 @@ func (s *HiveMindSynchronizer) Start(ctx context.Context, interval time.Duration
 		ctx = context.Background()
 	}
 	if interval <= 0 {
-		interval = time.Second
+		interval = defaultSyncInterval
 	}
+
+	s.Stop()
+
 	syncCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
 	s.mu.Lock()
-	if s.cancel != nil {
-		s.cancel()
-	}
 	s.cancel = cancel
+	s.done = done
 	s.mu.Unlock()
 
 	goroutinelabels.NewGoroutine("HiveMindSynchronizer", "Periodic reconciliation of graph and vector indices").StartSimple(func() {
+		defer close(done)
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -84,10 +91,16 @@ func (s *HiveMindSynchronizer) Stop() {
 	}
 	s.mu.Lock()
 	cancel := s.cancel
+	done := s.done
 	s.cancel = nil
+	s.done = nil
 	s.mu.Unlock()
+
 	if cancel != nil {
 		cancel()
+	}
+	if done != nil {
+		<-done
 	}
 }
 
@@ -98,6 +111,9 @@ func (s *HiveMindSynchronizer) SyncNow(ctx context.Context) error {
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
@@ -114,6 +130,9 @@ func (s *HiveMindSynchronizer) SyncNow(ctx context.Context) error {
 	logging.Fluent(logger).Info("Reconciling objects missing vector indices").Int("count", len(missingIDs)).Log()
 
 	for _, id := range missingIDs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Load the object content
 		content, err := s.loader.LoadContent(ctx, id)
 		if err != nil {
