@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 // ZQLExecutionReceipt aggregates transaction disposition and individual mutation outcomes.
@@ -108,6 +110,11 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 		return receipt, err
 	}
 
+	// Track explicit transaction boundaries so truncated/uncommitted BEGIN blocks
+	// and nested BEGIN statements fail closed (#1971).
+	hasBegin := false
+	hasCommit := false
+
 	// Process statements
 	for _, stmt := range program.Statements {
 		select {
@@ -120,10 +127,24 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 
 		switch stmt.NodeType {
 		case StmtBeginTransaction:
-			// Handled
+			if hasBegin {
+				_ = tx.Rollback(ctx)
+				err := fmt.Errorf("nested BEGIN transaction is not allowed")
+				receipt.Error = err.Error()
+				receipt.Committed = false
+				return receipt, err
+			}
+			hasBegin = true
 
 		case StmtCommitTransaction:
-			// Handled at end of batch
+			if hasCommit {
+				_ = tx.Rollback(ctx)
+				err := fmt.Errorf("duplicate COMMIT statement in transaction")
+				receipt.Error = err.Error()
+				receipt.Committed = false
+				return receipt, err
+			}
+			hasCommit = true
 
 		case StmtRollbackTransaction:
 			_ = tx.Rollback(ctx)
@@ -205,6 +226,15 @@ func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExe
 		}
 	}
 
+	if hasBegin && !hasCommit {
+		_ = tx.Rollback(ctx)
+		err := fmt.Errorf("unterminated transaction: BEGIN without matching COMMIT")
+		receipt.Error = err.Error()
+		receipt.Receipts = tx.Receipts()
+		receipt.Committed = false
+		return receipt, err
+	}
+
 	// Execute transaction through TransactionEngine with preflight validator
 	if err := e.engine.ExecuteTransactionWithValidator(ctx, tx, e.validator); err != nil {
 		receipt.Error = err.Error()
@@ -234,7 +264,7 @@ func (e *ZQLExecutor) buildMutation(u *UpsertExpr, bindings map[string]any) (Mut
 		}
 		targetID = fmt.Sprintf("%v", idVal)
 	} else {
-		targetID = fmt.Sprintf("%s-%d-%s", strings.ToUpper(u.Kind[:min(len(u.Kind), 3)]), time.Now().UnixNano(), randomHex(3))
+		targetID = generateIDForKind(u.Kind)
 	}
 
 	fields := make(map[string]any, len(u.Payload.Fields))
@@ -360,6 +390,51 @@ func (e *ZQLExecutor) resolveExpression(expr ZQLExpression, bindings map[string]
 	}
 
 	return nil, fmt.Errorf("unsupported expression type %T", expr)
+}
+
+var canonicalKindIDPrefixes = map[string]string{
+	"goal":               "GOAL",
+	"backlog_item":       "BLI",
+	"priority_plan":      "PRI",
+	"requirement":        "REQ",
+	"criteria":           "CRIT",
+	"test_case":          "TST",
+	"milestone":          "MLS",
+	"epic":               "EPC",
+	"technical_debt":     "TD",
+	"decision":           "DEC",
+	"agent_task":         "ATK",
+	"risk_blocker":       "RSK",
+	"policy":             "POL",
+	"persona":            "PER",
+	"doc_entry":          "DOC",
+	"workstream":         "WKS",
+	"roadmap":            "RDM",
+	"account":            "ACC",
+	"agent_skill":        "ASK",
+	"interaction_policy": "POL",
+}
+
+func resolveKindIDPrefix(kind string) string {
+	normalized := strings.ToLower(strings.TrimSpace(kind))
+	if loader := objects.GetGlobalSpecLoader(); loader != nil && normalized != "" {
+		if spec, err := loader.LoadSpecWithInheritance(normalized + ".yaml"); err == nil && spec != nil && len(spec.IDPrefixes) > 0 {
+			if p := strings.TrimRight(strings.TrimSpace(spec.IDPrefixes[0]), "-"); p != "" {
+				return strings.ToUpper(p)
+			}
+		}
+	}
+	if p, ok := canonicalKindIDPrefixes[normalized]; ok {
+		return p
+	}
+	if normalized == "" {
+		return "OBJ"
+	}
+	return strings.ToUpper(normalized[:min(len(normalized), 3)])
+}
+
+func generateIDForKind(kind string) string {
+	return fmt.Sprintf("%s-%d-%s", resolveKindIDPrefix(kind), time.Now().UnixNano(), randomHex(4))
 }
 
 func randomHex(bytes int) string {
