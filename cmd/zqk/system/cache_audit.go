@@ -44,7 +44,7 @@ func NewCacheAuditCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 
 	cmd.Flags().Bool("clean", false, "Clean stale entries from cache after audit")
-	cmd.Flags().String("format", "table", "Output format (table, json, yaml)")
+	cmd.Flags().StringP("format", "f", "table", "Output format (table, json, yaml)")
 
 	return cmd
 }

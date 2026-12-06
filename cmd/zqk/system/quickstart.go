@@ -92,7 +92,7 @@ func NewQuickstartCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewSystemQuickstartCommandBuilder()
 	cmd.Aliases = []string{"quick-start", "start-here"}
 	if cmd.Flags().Lookup("format") == nil {
-		cmd.Flags().String("format", "text", "Output format (text|json|yaml)")
+		cmd.Flags().StringP("format", "f", "text", "Output format (text|json|yaml)")
 	}
 	cmd.RunE = runQuickstart
 	return cmd
