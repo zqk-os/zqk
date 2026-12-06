@@ -112,7 +112,7 @@ func LoadMatrixRegistry(projectRoot, registryRel string) (*MatrixRegistry, error
 			}
 			raw, _ := yaml.Marshal(defaultReg)
 			if dirErr := fileutil.EnsureDir(filepath.Dir(p)); dirErr == nil {
-				_ = fileutil.WriteSecureFile(p, raw)
+				_ = fileutil.WriteFileAtomic(p, raw, paths.FilePerm600)
 			}
 			return &defaultReg, nil
 		}
@@ -130,6 +130,10 @@ func LoadMatrixRegistry(projectRoot, registryRel string) (*MatrixRegistry, error
 
 // Resolve returns the named entry with csv/profile paths joined to projectRoot when relative.
 func (r *MatrixRegistry) Resolve(projectRoot, name string) (MatrixRegistryEntry, string, string, error) {
+	regPath := filepath.Join(paths.DocsQualityDir, "matrix_registry.yaml")
+	if r == nil || len(r.Matrices) == 0 {
+		return MatrixRegistryEntry{}, "", "", fmt.Errorf("%w (%s). Define an entry under 'matrices' to report or update.", ErrNoMatricesConfigured, regPath)
+	}
 	if strings.TrimSpace(name) == "" {
 		name = r.DefaultName
 		if strings.TrimSpace(name) == "" {
@@ -137,10 +141,6 @@ func (r *MatrixRegistry) Resolve(projectRoot, name string) (MatrixRegistryEntry,
 		}
 	}
 	name = strings.TrimSpace(name)
-	regPath := filepath.Join(paths.DocsQualityDir, "matrix_registry.yaml")
-	if r == nil || len(r.Matrices) == 0 {
-		return MatrixRegistryEntry{}, "", "", fmt.Errorf("%w (%s). Define an entry under 'matrices' to report or update.", ErrNoMatricesConfigured, regPath)
-	}
 	if name == "" {
 		return MatrixRegistryEntry{}, "", "", fmt.Errorf("%w (%s). Specify --name <matrix> or set default_name.", ErrNoDefaultMatrix, regPath)
 	}
@@ -195,7 +195,10 @@ func ResolveMatrixForCLI(projectRoot, name, registryRel, matrixOverride, profile
 	}
 	alias := strings.TrimSpace(name)
 	if alias == "" {
-		alias = reg.DefaultName
+		alias = strings.TrimSpace(reg.DefaultName)
+		if alias == "" {
+			alias = strings.TrimSpace(reg.Default)
+		}
 	}
 	return MatrixResolution{
 		CSVPath:           csv,
