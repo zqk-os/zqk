@@ -207,7 +207,7 @@ func installOne(ctx context.Context, root, rootID, bin, seat, persona string, po
 		if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
 			return err
 		}
-		if err := fileutil.WriteFile(path, []byte(plist), paths.FilePerm644); err != nil {
+		if err := fileutil.WriteFileAtomic(path, []byte(plist), paths.FilePerm644); err != nil {
 			return errfmt.Newf("write LaunchAgent").Wrap(err)
 		}
 		if writeOnly {
@@ -223,7 +223,7 @@ func installOne(ctx context.Context, root, rootID, bin, seat, persona string, po
 		if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
 			return err
 		}
-		if err := fileutil.WriteFile(path, []byte(body), paths.FilePerm644); err != nil {
+		if err := fileutil.WriteFileAtomic(path, []byte(body), paths.FilePerm644); err != nil {
 			return errfmt.Newf("write systemd unit").Wrap(err)
 		}
 		if writeOnly {
@@ -353,10 +353,34 @@ func darwinPlist(root, rootID, bin, seat, persona string, poll int, execNC bool,
 		xmlText(stdout), xmlText(stderr))
 }
 
+func sanitizeSystemdLine(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", "")
+	return s
+}
+
+func quoteSystemdValue(s string) string {
+	clean := sanitizeSystemdLine(s)
+	clean = strings.ReplaceAll(clean, `\`, `\\`)
+	clean = strings.ReplaceAll(clean, `"`, `\"`)
+	clean = strings.ReplaceAll(clean, `%`, `%%`)
+	if strings.ContainsAny(clean, " \t'\"\\") {
+		return `"` + clean + `"`
+	}
+	return clean
+}
+
 func linuxUnit(root, rootID, bin, seat, persona string, poll int, execNC bool) string {
 	args := seatWorkerCommandArgs(bin, seat, persona, poll, execNC)
-	execStart := strings.Join(args, " ")
-	label := UnitLabel(rootID, seat)
+	quotedArgs := make([]string, len(args))
+	for i, a := range args {
+		quotedArgs[i] = quoteSystemdValue(a)
+	}
+	execStart := strings.Join(quotedArgs, " ")
+	label := sanitizeSystemdLine(UnitLabel(rootID, seat))
+	safeSeat := sanitizeSystemdLine(seat)
+	safeRoot := quoteSystemdValue(root)
+	safeEnv := quoteSystemdValue(zqkenv.ProjectRoot().Name() + "=" + sanitizeSystemdLine(root))
 	return fmt.Sprintf(`[Unit]
 Description=%s seat-worker %s (%s)
 After=default.target
@@ -364,14 +388,14 @@ After=default.target
 [Service]
 Type=simple
 WorkingDirectory=%s
-Environment=%s=%s
+Environment=%s
 ExecStart=%s
 Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=default.target
-`, brand.ExecutableName(), seat, label, root, zqkenv.ProjectRoot().Name(), root, execStart)
+`, sanitizeSystemdLine(brand.ExecutableName()), safeSeat, label, safeRoot, safeEnv, execStart)
 }
 
 func loadDarwin(ctx context.Context, label, plist string) error {
