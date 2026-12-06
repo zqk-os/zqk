@@ -1,6 +1,7 @@
 package integrity
 
 import (
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,7 +43,7 @@ func CollectWorkspaceEvidence(pRoot string, hints []EvidenceHint) (map[EvidenceK
 		switch h.Kind {
 		case EviDirExists:
 			if pRoot != "" && h.Path != "" {
-				st, err := os.Stat(filepath.Join(pRoot, h.Path))
+				st, err := fileutil.Stat(filepath.Join(pRoot, h.Path))
 				if st != nil {
 					evidence[h.Kind] = &WorkspaceObservation{Kind: h.Kind, Present: st.IsDir()}
 				} else {
@@ -53,7 +54,7 @@ func CollectWorkspaceEvidence(pRoot string, hints []EvidenceHint) (map[EvidenceK
 			}
 		case EviFileExists:
 			if pRoot != "" && h.Path != "" {
-				_, err := os.Stat(filepath.Join(pRoot, h.Path))
+				_, err := fileutil.Stat(filepath.Join(pRoot, h.Path))
 				if err == nil {
 					evidence[h.Kind] = &WorkspaceObservation{Kind: h.Kind, Present: true}
 				} else if err == os.ErrNotExist {
