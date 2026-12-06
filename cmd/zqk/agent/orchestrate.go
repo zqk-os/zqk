@@ -51,12 +51,16 @@ func NewOrchestrateCmd() *cobra.Command {
 	if cmd.Flags().Lookup("batch-plan") == nil {
 		cmd.Flags().Bool("batch-plan", false, "Emit a conflict-partitioned parallel batch DAG without launching agent execution processes")
 	}
+	if cmd.Flags().Lookup("plan-id") == nil {
+		cmd.Flags().String("plan-id", "", "Explicit priority_plan, pipeline, or strategic_plan ID to orchestrate")
+	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		sessionID, _ := cmd.Flags().GetString("session-id")
 		ambientContext, _ := cmd.Flags().GetString("ambient-context")
 		personaID, _ := cmd.Flags().GetString("persona-id")
 		noExecute, _ := cmd.Flags().GetBool("no-execute")
 		batchPlan, _ := cmd.Flags().GetBool("batch-plan")
+		planIDFlag, _ := cmd.Flags().GetString("plan-id")
 		timeout := cli.GetTimeout(cmd)
 		opts := OrchestrateOptions{
 			SessionID:      sessionID,
@@ -68,7 +72,14 @@ func NewOrchestrateCmd() *cobra.Command {
 		}
 		var planArg string
 		if len(args) > 0 {
-			planArg = args[0]
+			planArg = strings.TrimSpace(args[0])
+		}
+		planIDFlag = strings.TrimSpace(planIDFlag)
+		if planIDFlag != "" {
+			if planArg != "" && planArg != planIDFlag {
+				return errfmt.Errorf("conflicting plan targets: positional %q and --plan-id %q", planArg, planIDFlag)
+			}
+			planArg = planIDFlag
 		}
 		return runOrchestrate(cmd, planArg, opts)
 	}

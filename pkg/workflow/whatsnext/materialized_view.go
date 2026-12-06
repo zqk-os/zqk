@@ -263,6 +263,24 @@ func EvaluatePhiLead(plans []*PlanNode, targetPersonaIDs []string) (*PlanNode, [
 		return nil, nil
 	}
 
+	// Exclude the starter onboarding plan once any real candidate plan exists.
+	hasNonStarter := false
+	for _, p := range matched {
+		if p.ID != defaultAlphaPriorityPlanID {
+			hasNonStarter = true
+			break
+		}
+	}
+	if hasNonStarter {
+		realOnly := make([]*PlanNode, 0, len(matched))
+		for _, p := range matched {
+			if p.ID != defaultAlphaPriorityPlanID {
+				realOnly = append(realOnly, p)
+			}
+		}
+		matched = realOnly
+	}
+
 	sort.SliceStable(matched, func(i, j int) bool {
 		pi, pj := matched[i], matched[j]
 		ri := rankPlanStatus(pi.Status)
