@@ -25,8 +25,11 @@ func (a *AntigravityAdapter) Name() string {
 }
 
 func (a *AntigravityAdapter) Invoke(ctx context.Context, invocation agentdelivery.SubagentInvocation) (agentdelivery.Result, error) {
-	if a.caller == nil {
+	if a == nil || a.caller == nil {
 		return agentdelivery.Result{}, fmt.Errorf("antigravity adapter: caller function not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	typeName := invocation.TypeName
 	if typeName == "" {

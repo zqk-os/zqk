@@ -110,9 +110,11 @@ var CombinedRegex = regexp.MustCompile(`(` +
 
 // AllRegexes returns an ordered slice of all individual compiled regular expressions.
 func AllRegexes() []*regexp.Regexp {
-	regexes := make([]*regexp.Regexp, len(Definitions))
-	for i, d := range Definitions {
-		regexes[i] = d.Regex
+	regexes := make([]*regexp.Regexp, 0, len(Definitions))
+	for _, d := range Definitions {
+		if d.Regex != nil {
+			regexes = append(regexes, d.Regex)
+		}
 	}
 	return regexes
 }
@@ -121,6 +123,9 @@ func AllRegexes() []*regexp.Regexp {
 func Detect(content string) []string {
 	var detected []string
 	for _, d := range Definitions {
+		if d.Regex == nil {
+			continue
+		}
 		if loc := d.Regex.FindString(content); loc != "" {
 			detected = append(detected, loc)
 		}
@@ -132,6 +137,9 @@ func Detect(content string) []string {
 func DetectAll(content string) []string {
 	var detected []string
 	for _, d := range Definitions {
+		if d.Regex == nil {
+			continue
+		}
 		matches := d.Regex.FindAllString(content, -1)
 		detected = append(detected, matches...)
 	}
@@ -140,8 +148,9 @@ func DetectAll(content string) []string {
 
 // Redact masks sensitive credentials, leaving only boundary characters visible for diagnostic identification.
 func Redact(secret string) string {
-	if len(secret) <= 8 {
-		return strings.Repeat("*", len(secret))
+	runes := []rune(secret)
+	if len(runes) <= 8 {
+		return strings.Repeat("*", len(runes))
 	}
-	return secret[:4] + strings.Repeat("*", len(secret)-8) + secret[len(secret)-4:]
+	return string(runes[:4]) + strings.Repeat("*", len(runes)-8) + string(runes[len(runes)-4:])
 }
