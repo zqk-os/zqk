@@ -844,6 +844,7 @@ func TestDeep13_ObjectsSpecLoaderAdapter(t *testing.T) {
 // 19. Server Serve Lifecycle
 func TestDeep13_Server_ServeLifecycle(t *testing.T) {
 	s := NewServer()
+	s.SetProjectRoot(t.TempDir())
 	goroutinelabels.NewGoroutine("test.mcp.server_lifecycle_shutdown", "trigger server shutdown cancel").StartSimple(func() {
 		time.Sleep(10 * time.Millisecond)
 		s.shutdownCancel()
