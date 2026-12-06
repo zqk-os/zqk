@@ -52,8 +52,13 @@ func (a *FitnessAssessor) Compare(ctx context.Context, componentID string, shado
 		objects.FieldKeyGraduationStatus:  "maturation",
 	}
 
-	_ = a.store.Update(ctx, nil, report[objects.FieldKeyID].(string), report)
-	_ = a.store.Create(ctx, nil, report)
+	if a == nil || a.store == nil {
+		return fitness, nil
+	}
+
+	if err := a.store.Update(ctx, nil, report[objects.FieldKeyID].(string), report); err != nil {
+		_ = a.store.Create(ctx, nil, report)
+	}
 
 	return fitness, nil
 }

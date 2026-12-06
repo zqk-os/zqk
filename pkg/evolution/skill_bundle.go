@@ -2,8 +2,10 @@ package evolution
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure/crypto"
 )
@@ -18,6 +20,9 @@ type SkillBundle struct {
 
 // BundleSkill cryptographically signs and packages skill data into a verifiable bundle.
 func BundleSkill(skillData []byte, signer crypto.Signer) (*SkillBundle, error) {
+	if signer == nil {
+		return nil, fmt.Errorf("signer cannot be nil")
+	}
 	hashBytes := sha256.Sum256(skillData)
 	hash := hex.EncodeToString(hashBytes[:])
 
@@ -36,14 +41,22 @@ func BundleSkill(skillData []byte, signer crypto.Signer) (*SkillBundle, error) {
 
 // Verify ensures the skill bundle's hash and signature are valid.
 func (b *SkillBundle) Verify() error {
-	// 1. Verify Hash
+	if b == nil {
+		return fmt.Errorf("skill bundle cannot be nil")
+	}
+
+	// 1. Verify Hash (constant-time comparison)
 	hashBytes := sha256.Sum256(b.SkillData)
 	computedHash := hex.EncodeToString(hashBytes[:])
-	if computedHash != b.Hash {
+	expectedHash := strings.ToLower(strings.TrimSpace(b.Hash))
+	if subtle.ConstantTimeCompare([]byte(computedHash), []byte(expectedHash)) != 1 {
 		return fmt.Errorf("skill data hash mismatch: expected %s, got %s", b.Hash, computedHash)
 	}
 
 	// 2. Verify Signature
+	if crypto.GlobalVerifier == nil {
+		return fmt.Errorf("signature verifier is not configured")
+	}
 	valid, err := crypto.GlobalVerifier.Verify(hashBytes[:], b.Signature, b.PublicKey)
 	if err != nil {
 		return fmt.Errorf("signature verification failed: %v", err)
