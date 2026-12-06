@@ -75,6 +75,7 @@ func InspectIOResources(ctx context.Context, projectRoot string) (*IOResourceTel
 	report.OpenFileDescriptors = openFDs
 	report.MaxFileDescriptors = maxFDs
 
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" {
 		return report, nil
 	}
