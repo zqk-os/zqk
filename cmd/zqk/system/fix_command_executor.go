@@ -298,10 +298,12 @@ func (fce *FixCommandExecutor) Stop() error {
 			fce.wg.Wait()
 		})
 
+	stopTimer := time.NewTimer(workerTimeout)
+	defer stopTimer.Stop()
 	select {
 	case <-stopDone:
 		// All workers finished normally
-	case <-time.After(workerTimeout):
+	case <-stopTimer.C:
 		logging.Fluent(fce.logger).Warn("Timeout waiting for workers to stop").
 			String("timeout", workerTimeout.String()).
 			Log()

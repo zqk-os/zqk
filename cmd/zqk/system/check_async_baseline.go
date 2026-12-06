@@ -195,15 +195,17 @@ func runAsyncValidator(projectRoot string, workers int, cmd *cobra.Command, ctx 
 	logging.Fluent(logger).Info("Enqueued objects for async validation").Total(totalEnqueued).Log()
 
 	// Wait for all validations to complete
-	timeout := time.After(10 * time.Minute) // Increased timeout for large datasets
-	tick := time.Tick(1 * time.Second)      // Check every second
+	timeoutTimer := time.NewTimer(10 * time.Minute) // Increased timeout for large datasets
+	defer timeoutTimer.Stop()
+	ticker := time.NewTicker(1 * time.Second) // Check every second
+	defer ticker.Stop()
 
 	lastQueueSize := -1
 	stableCount := 0
 
 	for {
 		select {
-		case <-timeout:
+		case <-timeoutTimer.C:
 			// Get final stats before timeout
 			total, stale, _, queueSize := validator.GetValidationStats()
 			logging.Fluent(logger).Warn("Timeout waiting for async validation").
@@ -244,7 +246,7 @@ func runAsyncValidator(projectRoot string, workers int, cmd *cobra.Command, ctx 
 			// Continue to collect results anyway
 			results := collectAsyncResults(validator, processDir)
 			return results, nil
-		case <-tick:
+		case <-ticker.C:
 			total, stale, withIssues, queueSize := validator.GetValidationStats()
 
 			// Log progress periodically (also emit via coordinator if available)
