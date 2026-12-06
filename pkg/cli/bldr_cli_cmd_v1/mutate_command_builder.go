@@ -27,8 +27,8 @@ func NewMutateCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("format", "", "table", "Output format (table, json)")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
-	cli.RequireStorage(cmd, false)
-	cli.RequireSession(cmd, false)
+	cli.RequireStorage(cmd, true)
+	cli.RequireSession(cmd, true)
 	cli.RequireSchedulerCheck(cmd, false)
 	return cmd
 }
