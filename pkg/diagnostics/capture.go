@@ -83,7 +83,7 @@ func CaptureDiagnostics(outputDir, prefix string) error {
 // captureGoroutineDump writes all goroutine stack traces to file in panic-style text.
 // Goroutine labels (name/purpose from goroutinelabels) do not appear in this format;
 func withCreatedFile(filePath string, fn func(file *os.File) error) error {
-	file, err := fileutil.Create(filePath)
+	file, err := fileutil.OpenFile(filePath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm600)
 	if err != nil {
 		return err
 	}
