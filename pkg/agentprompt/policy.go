@@ -61,7 +61,7 @@ func LoadBoundPolicies(ctx context.Context, sp storage.ObjectStorageProvider, se
 	// Check candidate IDs from legacy standing refs if they exist in storage
 	for _, standingID := range StandingPolicyRefs() {
 		if obj, err := sp.Read(ctx, secCtx, standingID); err == nil && obj != nil {
-			ids = append(ids, standingID)
+			ids = uniqueIDs(ids, []string{standingID})
 		}
 	}
 
