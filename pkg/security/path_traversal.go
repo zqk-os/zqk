@@ -1,9 +1,12 @@
 package security
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // NormalizeAndValidatePath canonicalizes the supplied path and verifies it is
@@ -110,24 +113,81 @@ func (s *Sandbox) ValidatePath(unchecked string) (string, error) {
 		return "", ErrSandboxPathDenied
 	}
 
-	// F-SEC-006: Verify symlink containment if target exists
-	if realPath, err := filepath.EvalSymlinks(validPath); err == nil {
-		matched := false
-		for _, root := range roots {
-			if realRoot, rErr := filepath.EvalSymlinks(root); rErr == nil {
-				realRel, relErr := filepath.Rel(realRoot, realPath)
-				if relErr == nil && realRel != ".." && !strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
-					matched = true
-					break
-				}
-			}
-		}
-		if !matched {
-			return "", ErrSandboxPathDenied
-		}
+	// F-SEC-006: Verify symlink containment for existing targets, non-existent targets
+	// under symlinked ancestor directories, and dangling symlinks pointing outside roots.
+	if !verifySandboxSymlinkContainment(validPath, roots) {
+		return "", ErrSandboxPathDenied
 	}
 
 	return validPath, nil
+}
+
+func isPathUnderRoot(base, candidate string) bool {
+	rel, err := filepath.Rel(base, candidate)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func verifySandboxSymlinkContainment(validPath string, roots []string) bool {
+	realRoots := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if realRoot, err := filepath.EvalSymlinks(root); err == nil {
+			realRoots = append(realRoots, realRoot)
+		}
+	}
+	if len(realRoots) == 0 {
+		return true
+	}
+
+	matchesAnyRealRoot := func(candidate string) bool {
+		for _, realRoot := range realRoots {
+			if isPathUnderRoot(realRoot, candidate) {
+				return true
+			}
+		}
+		return false
+	}
+
+	matchesAnyRootOrRealRoot := func(candidate string) bool {
+		if matchesAnyRealRoot(candidate) {
+			return true
+		}
+		for _, root := range roots {
+			if isPathUnderRoot(root, candidate) {
+				return true
+			}
+		}
+		return false
+	}
+
+	curr := validPath
+	for {
+		if realPath, err := filepath.EvalSymlinks(curr); err == nil {
+			return matchesAnyRealRoot(realPath)
+		}
+
+		if fi, lErr := fileutil.Lstat(curr); lErr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			target, rlErr := fileutil.Readlink(curr)
+			if rlErr != nil {
+				return false
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(curr), target)
+			}
+			target = filepath.Clean(target)
+			if !matchesAnyRootOrRealRoot(target) {
+				return false
+			}
+		}
+
+		parent := filepath.Dir(curr)
+		if parent == curr {
+			return true
+		}
+		curr = parent
+	}
 }
 
 // IsAllowed returns true if the path is permitted under the sandbox allowlist.
