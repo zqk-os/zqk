@@ -2,6 +2,7 @@ package supply
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -49,7 +50,7 @@ func (v *Verifier) VerifyOpenVEXBytes(data []byte) error {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("failed to parse OpenVEX JSON: %w", err)
 	}
-	if !strings.HasPrefix(doc.Context, "https://openvex.dev/ns") {
+	if doc.Context != "https://openvex.dev/ns" && !strings.HasPrefix(doc.Context, "https://openvex.dev/ns/") {
 		return fmt.Errorf("invalid @context: %s (must start with https://openvex.dev/ns)", doc.Context)
 	}
 	if err := strutil.ErrorOnBlank(doc.ID, "missing @id in OpenVEX document"); err != nil {
@@ -77,6 +78,9 @@ func (v *Verifier) VerifyOpenVEXBytes(data []byte) error {
 
 // VerifyChecksums validates file hashes against a sha256 checksums manifest (format: "<hash>  <filename>").
 func (v *Verifier) VerifyChecksums(manifestData []byte, readFile func(filename string) ([]byte, error)) error {
+	if readFile == nil {
+		return fmt.Errorf("readFile callback is nil")
+	}
 	lines := strings.Split(string(manifestData), "\n")
 	verified := 0
 	for lineNum, line := range lines {
@@ -89,7 +93,16 @@ func (v *Verifier) VerifyChecksums(manifestData []byte, readFile func(filename s
 			return fmt.Errorf("line %d: invalid checksum line format: %q", lineNum+1, line)
 		}
 		expectedHash := strings.ToLower(fields[0])
-		filename := fields[1]
+		if len(expectedHash) != sha256.Size*2 {
+			return fmt.Errorf("line %d: invalid sha256 digest length: %q", lineNum+1, expectedHash)
+		}
+		if _, err := hex.DecodeString(expectedHash); err != nil {
+			return fmt.Errorf("line %d: invalid sha256 hex digest: %w", lineNum+1, err)
+		}
+		filename := strings.TrimPrefix(fields[1], "*")
+		if filename == "" {
+			return fmt.Errorf("line %d: empty filename in checksum manifest", lineNum+1)
+		}
 
 		content, err := readFile(filename)
 		if err != nil {
@@ -97,7 +110,7 @@ func (v *Verifier) VerifyChecksums(manifestData []byte, readFile func(filename s
 		}
 		actualSum := sha256.Sum256(content)
 		actualHash := hex.EncodeToString(actualSum[:])
-		if actualHash != expectedHash {
+		if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
 			return fmt.Errorf("file %q checksum mismatch: expected %s, got %s", filename, expectedHash, actualHash)
 		}
 		verified++
