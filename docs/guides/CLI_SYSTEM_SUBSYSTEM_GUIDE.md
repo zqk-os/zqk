@@ -14,16 +14,19 @@ The `zqk system` parent command exposes a structured CLI taxonomy covering inspe
 
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
-| `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--auto-remedy`, `--auto-fix`, `--refresh-cache`, `--dry-run` |
-| `zqk system align` | Strategic Alignment | Quantifies goal-to-work coverage and identifies alignment gaps | `--dashboard`, `--gaps`, `--goal <ID>`, `--score` |
-| `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `--format json\|yaml` |
-| `zqk system service` | Infrastructure Lifecycle | Manages external service backends (e.g., MemGraph) | `start`, `stop`, `status`, `list` |
+| `zqk system doctor` | Pre-Flight Diagnostics | Read-only 6-dimension health check (daemons, MCP, skills, alignment, hygiene, disk) with safe auto-remediation | `--check`, `--fix`, `--strict`, `-f table\|json\|yaml` |
+| `zqk system self-test` | Post-Install Verification | Fast (<5s), offline, zero-subprocess verification of CAS, search, skills, and MCP | `--skip-mcp`, `-f table\|json\|yaml` |
+| `zqk system health-digest` | Executive Health Summary | Combines cached alignment score, rolling `zgrep` ROI compliance, and rolling LLM spend | `--since`, `--strict`, `--min-alignment-score`, `-f table\|json\|yaml` |
+| `zqk system check` | Verification & Remediation | 4-Layer Compliance Cake validation and automated graph healing | `--incremental`, `--auto-fix`, `--fast`, `--background`, `-f table\|json\|yaml` |
+| `zqk system align` | Strategic Alignment | Quantifies goal-to-work coverage and identifies alignment gaps | `--dashboard`, `--gaps`, `--goal <ID>`, `--score`, `-f table\|json\|yaml`, `-o <file>` |
+| `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `-f table\|json\|yaml` |
 | `zqk system dashboard` | Strategic Radar | Situational room pulse across PCS, variance, entropy, and synergy | `--watch <duration>` |
 | `zqk system metrics` | Command Performance | Aggregates execution timing, frequency, error rates, and timeouts | `--command`, `--filter`, `--summary`, `--all-time` |
-| `zqk system whoami` | Identity & Seating | Inspects authenticated account (ACC), lane, roles, and permissions | `--format json\|yaml` |
-| `zqk system start-here` | Onboarding | Interactive walkthrough of object-first operational philosophy | None |
-| `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temp files, and expired metric chunks | `--dry-run`, `--reap-processes`, `--reap-locks` |
-| `zqk system vet-config` | Configuration Vetting | Asserts project configuration, brand settings, and storage roots | None |
+| `zqk system agent-onboard` | Agent Seating & Sync | Detects agent hosts, seeds default seating, and syncs workspace↔kernel directives | `-f table\|json\|yaml` |
+| `zqk system upgrade` | Post-Upgrade Lifecycle | Runs post-upgrade sync, daemon recycle, and MCP health verification | `--timeout` |
+| `zqk system truth-sentinel` | Integrity Auditing | Runs the Truth Sentinel daemon or a one-shot repository audit | `--timeout` |
+| `zqk system validate` | Schema Validation | Validates one or more kernel objects against their schema | `-f table\|json\|yaml` |
+| `zqk system sync` | Backend Synchronization | Synchronizes kernel objects between backends or environments | `--dry-run` |
 
 ---
 
@@ -73,16 +76,42 @@ flowchart TD
 
 ---
 
-## Automated Remediation Engine (`--auto-remedy` & `--auto-fix`)
+## Unified Pre-Flight Diagnostics (`zqk system doctor`, `self-test`, `health-digest`)
 
-The system check engine includes an automated remediation subsystem that repairs safe, deterministic discrepancies without manual intervention:
+All diagnostic commands support structured output via `-f json` and `-f yaml` (in addition to default human-readable `table` output) for CI gates and autonomous agent pipelines:
 
 ```bash
-# Preview auto-remedy repairs without applying mutations
-zqk system check --auto-remedy --dry-run
+# Run all 6 pre-flight checks (daemons, mcp, skills, alignment, hygiene, disk)
+zqk system doctor
 
-# Execute safe system remediation
-zqk system check --auto-remedy
+# Filter checks, auto-remediate safe issues, or fail CI on warnings
+zqk system doctor --check daemons,disk
+zqk system doctor --fix
+zqk system doctor --strict -f yaml
+
+# Fast (<5s), offline, zero-subprocess post-install verification
+zqk system self-test
+zqk system self-test --skip-mcp -f json
+zqk system self-test -f yaml
+
+# Executive workspace health digest (alignment, search ROI, LLM spend)
+zqk system health-digest --since 7d -f yaml
+zqk system health-digest --strict --min-alignment-score 90 -f json
+```
+
+---
+
+## Automated Remediation & Incremental Checking (`zqk system check`)
+
+The system check engine supports both sub-second incremental verification (`--incremental`) and full-project automated remediation (`--auto-fix`):
+
+```bash
+# Sub-second CAS membrane and dirty-object verification
+zqk system check --incremental
+
+# Preview or execute full-project validation with structured YAML output
+zqk system check all -f yaml
+zqk system check all --auto-fix --timeout 3600s
 ```
 
 ### Remediation Capabilities:
@@ -120,26 +149,10 @@ Alignment Gaps          4               Items missing goal alignment
 ```bash
 # Extract numeric score only for CI gating (e.g. require >= 85.0)
 SCORE=$(zqk system align --score)
-```
 
----
-
-## Service Management Subsystem (`zqk system service`)
-
-The `zqk system service` command provides decoupled supervision for external dependencies required by graph analysis engines:
-
-- **MemGraph Backend**: Controls the high-performance property graph database used for topological AST and ontology relationship traversing.
-- **Pluggable Adapters**: Supports direct Docker-managed containers and host-native process supervisors via the decoupled `service.Manager` abstraction.
-
-```bash
-# Check service health
-zqk system service status memgraph
-
-# Start background service container
-zqk system service start memgraph
-
-# List registered service adapters
-zqk system service list
+# Refresh ambient alignment cache in structured JSON or emit YAML
+zqk system align --timeout 90s -f json -o .zqk/state/ambient/align-latest.json
+zqk system align --gaps -f yaml
 ```
 
 ---
