@@ -129,7 +129,7 @@ func (m *MubertGenerator) authenticate(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBytes, _ := io.ReadAll(resp.Body)
+		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		err := fmt.Errorf("auth error %d: %s", resp.StatusCode, string(respBytes))
 		if m.logger != nil {
 			logging.FluentEvent(m.logger).Error("Mubert authentication failed", err).Log()
@@ -245,7 +245,7 @@ func (m *MubertGenerator) GenerateAudio(ctx context.Context, req AudioRequest) (
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBytes, _ := io.ReadAll(resp.Body)
+		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		wrappedErr := fmt.Errorf("%w: API returned %d: %s", ErrGenerationFailed, resp.StatusCode, string(respBytes))
 		if m.logger != nil {
 			logging.FluentEvent(m.logger).Error("Mubert GenerateAudio task failed", wrappedErr).Log()
