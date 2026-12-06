@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -38,19 +40,24 @@ func StageApproval(
 	payloadBytes []byte,
 	createdBy string,
 ) (*ApprovalRequest, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if store == nil {
 		return nil, errfmt.Errorf("storage provider is required")
 	}
-	if reqType == "" {
+	if strings.TrimSpace(reqType) == "" {
 		return nil, errfmt.Errorf("approval type is required")
 	}
-	if target == "" {
+	if strings.TrimSpace(target) == "" {
 		return nil, errfmt.Errorf("approval target is required")
 	}
 	if len(payloadBytes) == 0 {
 		return nil, errfmt.Errorf("payload cannot be empty")
 	}
-	if createdBy == "" {
+	if strings.TrimSpace(createdBy) == "" {
 		createdBy = "system"
 	}
 
@@ -87,10 +94,15 @@ func GetApproval(
 	store storage.ObjectStorageProvider,
 	approvalID string,
 ) (*ApprovalRequest, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if store == nil {
 		return nil, errfmt.Errorf("storage provider is required")
 	}
-	if approvalID == "" {
+	if strings.TrimSpace(approvalID) == "" {
 		return nil, errfmt.Errorf("approval ID is required")
 	}
 
@@ -112,13 +124,18 @@ func Approve(
 	approvalID string,
 	reviewer string,
 ) (*ApprovalRequest, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if store == nil {
 		return nil, errfmt.Errorf("storage provider is required")
 	}
-	if approvalID == "" {
+	if strings.TrimSpace(approvalID) == "" {
 		return nil, errfmt.Errorf("approval ID is required")
 	}
-	if reviewer == "" {
+	if strings.TrimSpace(reviewer) == "" {
 		return nil, errfmt.Errorf("reviewer is required for approval")
 	}
 
@@ -127,13 +144,13 @@ func Approve(
 		return nil, err
 	}
 
-	// Validate payload digest against stored payload (tamper prevention)
+	// Validate payload digest against stored payload (tamper prevention, constant-time)
 	currentDigest := ComputePayloadDigest([]byte(appReq.Payload))
 	expectedDigest := appReq.PayloadHash
 	if expectedDigest == "" {
 		expectedDigest = appReq.Hash
 	}
-	if currentDigest != expectedDigest {
+	if expectedDigest == "" || subtle.ConstantTimeCompare([]byte(currentDigest), []byte(expectedDigest)) != 1 {
 		return nil, errfmt.Errorf("tamper detected: stored payload digest %s does not match staged digest %s", currentDigest, expectedDigest)
 	}
 
@@ -181,16 +198,21 @@ func Reject(
 	reviewer string,
 	reason string,
 ) (*ApprovalRequest, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if store == nil {
 		return nil, errfmt.Errorf("storage provider is required")
 	}
-	if approvalID == "" {
+	if strings.TrimSpace(approvalID) == "" {
 		return nil, errfmt.Errorf("approval ID is required")
 	}
-	if reviewer == "" {
+	if strings.TrimSpace(reviewer) == "" {
 		return nil, errfmt.Errorf("reviewer is required for rejection")
 	}
-	if reason == "" {
+	if strings.TrimSpace(reason) == "" {
 		return nil, errfmt.Errorf("reason is required for rejection")
 	}
 
@@ -244,10 +266,15 @@ func VerifyApproval(
 	approvalID string,
 	payloadBytes []byte,
 ) (bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
 	if store == nil {
 		return false, errfmt.Errorf("fail-closed gate verification: nil storage provider")
 	}
-	if approvalID == "" {
+	if strings.TrimSpace(approvalID) == "" {
 		return false, errfmt.Errorf("fail-closed gate verification: empty approval ID")
 	}
 	if len(payloadBytes) == 0 {
@@ -268,11 +295,11 @@ func VerifyApproval(
 		expectedHash = appReq.Hash
 	}
 	actualHash := ComputePayloadDigest(payloadBytes)
-	if expectedHash != actualHash {
+	if expectedHash == "" || subtle.ConstantTimeCompare([]byte(expectedHash), []byte(actualHash)) != 1 {
 		return false, errfmt.Errorf("fail-closed gate verification: cryptographic digest mismatch for %s: expected %s, got %s", approvalID, expectedHash, actualHash)
 	}
 
-	if appReq.Payload != "" && appReq.Payload != string(payloadBytes) {
+	if appReq.Payload != "" && subtle.ConstantTimeCompare([]byte(appReq.Payload), payloadBytes) != 1 {
 		return false, errfmt.Errorf("fail-closed gate verification: payload content mismatch for %s", approvalID)
 	}
 
@@ -285,6 +312,11 @@ func ListApprovals(
 	store storage.ObjectStorageProvider,
 	statusFilter string,
 ) ([]*ApprovalRequest, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if store == nil {
 		return nil, errfmt.Errorf("storage provider is required")
 	}
@@ -301,9 +333,13 @@ func ListApprovals(
 		return nil, errfmt.Newf("failed to list approvals: %v", err)
 	}
 
-	seen := make(map[string]struct{}, len(res.Objects))
+	var listObjs []map[string]any
+	if res != nil {
+		listObjs = res.Objects
+	}
+	seen := make(map[string]struct{}, len(listObjs))
 	var out []*ApprovalRequest
-	for _, raw := range res.Objects {
+	for _, raw := range listObjs {
 		parsed, err := FromMap(raw)
 		if err == nil {
 			seen[parsed.ID] = struct{}{}
