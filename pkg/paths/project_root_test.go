@@ -1,6 +1,8 @@
 package paths
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -35,7 +37,7 @@ func TestIsValidProjectRoot(t *testing.T) {
 }
 
 func TestResolveProjectRoot_AgentWorktreeRefusedWithoutSettings(t *testing.T) {
-	worktreeDir := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", "ATK-failclosed-"+t.Name())
+	worktreeDir := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", fmt.Sprintf("ATK-failclosed-%s-%d", t.Name(), os.Getpid()))
 	if err := fileutil.EnsureDir(filepath.Join(worktreeDir, ProjectDataDir)); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +56,7 @@ func TestResolveProjectRoot_AgentWorktreeBindsToSettingsProjectRoot(t *testing.T
 		t.Fatal(err)
 	}
 
-	worktreeDir := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", "ATK-bound-"+t.Name())
+	worktreeDir := filepath.Join(fileutil.TempDir(), "zqk-worktrees", "test-repo", fmt.Sprintf("ATK-bound-%s-%d", t.Name(), os.Getpid()))
 	if err := fileutil.EnsureDir(filepath.Join(worktreeDir, ProjectDataDir)); err != nil {
 		t.Fatal(err)
 	}
