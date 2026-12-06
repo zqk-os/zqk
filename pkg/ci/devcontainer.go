@@ -129,10 +129,14 @@ func validateSecurityBoundaries(rawContent string, cfg *DevcontainerConfig, pass
 	// Rejection of privileged mode and root capabilities
 	hasCapDrop := false
 	for _, arg := range cfg.RunArgs {
-		if strings.Contains(arg, "--privileged") {
+		trimmedArg := strings.TrimSpace(arg)
+		if strings.Contains(trimmedArg, "--privileged") {
 			return fmt.Errorf("security invariant violated: --privileged mode is prohibited")
 		}
-		if arg == "--cap-drop=ALL" {
+		if strings.HasPrefix(trimmedArg, "--cap-add") {
+			return fmt.Errorf("security invariant violated: --cap-add is prohibited (%q)", trimmedArg)
+		}
+		if trimmedArg == "--cap-drop=ALL" {
 			hasCapDrop = true
 		}
 	}
@@ -142,7 +146,7 @@ func validateSecurityBoundaries(rawContent string, cfg *DevcontainerConfig, pass
 	*passed = append(*passed, "cap_drop_isolation_enforced")
 
 	// Secrets leakage check
-	secretSignatures := []string{"ghp_", "gho_", "glpat-", "AKIA", "PRIVATE KEY"}
+	secretSignatures := []string{"ghp_", "gho_", "github_pat_", "glpat-", "AKIA", "PRIVATE KEY"}
 	for _, sig := range secretSignatures {
 		if strings.Contains(rawContent, sig) {
 			return fmt.Errorf("security invariant violated: detected possible hardcoded credential pattern %q", sig)
