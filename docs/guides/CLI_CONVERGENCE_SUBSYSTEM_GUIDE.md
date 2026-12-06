@@ -61,6 +61,7 @@ The `zqk convergence` command group exposes nest management veneers, metrics com
 | `zqk convergence measure` | Telemetry | Measure convergence score, entropy delta, and flake rate | Validate whether multi-agent iterations are converging |
 | `zqk convergence overseer` | Supervision | Run convergence overseer checks and health assessments | Autonomous watchdog evaluation of running sessions |
 | `zqk convergence record-cvs-orchestrate-run` | Ingestion | Ingest structured JSON run records from worker runs | Store execution telemetry from worker subprocesses |
+| `zqk convergence record-overseer-run` | Supervision | Record a native coordinator overseer snapshot | Persist overseer telemetry across nested CVS runs |
 | `zqk convergence promotion-readiness` | Evaluation | Check whether a session is eligible for phase promotion | Gate phase transitions against objective criteria |
 
 ---
