@@ -1,5 +1,18 @@
 package components
 
+import (
+	"html"
+	"html/template"
+)
+
+func escapeHTML(s string) string {
+	return html.EscapeString(s)
+}
+
+func escapeJSAttr(s string) string {
+	return html.EscapeString(template.JSEscapeString(s))
+}
+
 // Component represents an abstraction that can dynamically render HTML markup.
 type Component interface {
 	RenderHTML() string

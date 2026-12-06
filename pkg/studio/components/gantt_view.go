@@ -42,6 +42,9 @@ func NewDefaultGanttView() *GanttViewComponent {
 
 // RenderHTML generates the HTML string for the Gantt view.
 func (g *GanttViewComponent) RenderHTML() string {
+	if g == nil {
+		return ""
+	}
 	var sb strings.Builder
 
 	activeClass := ""
@@ -63,7 +66,7 @@ func (g *GanttViewComponent) RenderHTML() string {
 		}
 		statusKey := strings.TrimPrefix(f.ID, "gantt-pill-")
 		fmt.Fprintf(&sb, "            <button class=\"gantt-filter-pill%s\" id=\"%s\" onclick=\"setGanttStatusFilter('%s')\">%s</button>\n",
-			pillActive, f.ID, statusKey, f.Label)
+			pillActive, escapeHTML(f.ID), escapeJSAttr(statusKey), escapeHTML(f.Label))
 	}
 	sb.WriteString("          </div>\n")
 	sb.WriteString("          <div class=\"gantt-filter-group\">\n")
@@ -82,7 +85,7 @@ func (g *GanttViewComponent) RenderHTML() string {
 		if opt.Selected {
 			sel = " selected"
 		}
-		fmt.Fprintf(&sb, "              <option value=\"%s\"%s>%s</option>\n", opt.Value, sel, opt.Label)
+		fmt.Fprintf(&sb, "              <option value=\"%s\"%s>%s</option>\n", escapeHTML(opt.Value), sel, escapeHTML(opt.Label))
 	}
 	sb.WriteString("            </select>\n")
 	sb.WriteString("          </div>\n")
@@ -97,12 +100,12 @@ func (g *GanttViewComponent) RenderHTML() string {
 	for _, item := range g.LegendItems {
 		sb.WriteString("            <div class=\"gantt-legend-item\">\n")
 		if item.IsLine {
-			fmt.Fprintf(&sb, "              <span class=\"%s\"></span>\n", item.Class)
-			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-text\" style=\"color: %s; font-weight: 600;\">%s</span>\n", item.IconColor, item.Label)
+			fmt.Fprintf(&sb, "              <span class=\"%s\"></span>\n", escapeHTML(item.Class))
+			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-text\" style=\"color: %s; font-weight: 600;\">%s</span>\n", escapeHTML(item.IconColor), escapeHTML(item.Label))
 		} else {
-			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-icon\" style=\"color: %s;\">%s</span>\n", item.IconColor, item.Icon)
-			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-swatch %s\"></span>\n", item.Class)
-			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-text\">%s</span>\n", item.Label)
+			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-icon\" style=\"color: %s;\">%s</span>\n", escapeHTML(item.IconColor), escapeHTML(item.Icon))
+			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-swatch %s\"></span>\n", escapeHTML(item.Class))
+			fmt.Fprintf(&sb, "              <span class=\"gantt-legend-text\">%s</span>\n", escapeHTML(item.Label))
 		}
 		sb.WriteString("            </div>\n")
 	}

@@ -29,6 +29,9 @@ func NewDefaultSidebar() *SidebarComponent {
 
 // RenderHTML generates the HTML string for the sidebar panel.
 func (s *SidebarComponent) RenderHTML() string {
+	if s == nil {
+		return ""
+	}
 	var sb strings.Builder
 
 	sb.WriteString("    <!-- Right: Multi-Tab Sidebar (Shared) -->\n")
@@ -41,10 +44,10 @@ func (s *SidebarComponent) RenderHTML() string {
 		}
 		if tab.CountID != "" {
 			fmt.Fprintf(&sb, "        <div class=\"tab-btn%s\" id=\"tab-btn-%s\" onclick=\"switchTab('%s')\">%s (<span id=\"%s\">0</span>)</div>\n",
-				active, tab.ID, tab.ID, tab.Label, tab.CountID)
+				active, escapeHTML(tab.ID), escapeJSAttr(tab.ID), escapeHTML(tab.Label), escapeHTML(tab.CountID))
 		} else {
 			fmt.Fprintf(&sb, "        <div class=\"tab-btn%s\" id=\"tab-btn-%s\" onclick=\"switchTab('%s')\">%s</div>\n",
-				active, tab.ID, tab.ID, tab.Label)
+				active, escapeHTML(tab.ID), escapeJSAttr(tab.ID), escapeHTML(tab.Label))
 		}
 	}
 	sb.WriteString("      </div>\n\n")
@@ -59,8 +62,8 @@ func (s *SidebarComponent) RenderHTML() string {
 	sb.WriteString("        <div id=\"inspector-content\">\n")
 	sb.WriteString("          <div class=\"empty-state\">\n")
 	sb.WriteString("            <div class=\"empty-state-icon\">🎯</div>\n")
-	fmt.Fprintf(&sb, "            <div class=\"empty-state-title\">%s</div>\n", s.EmptyStateTitle)
-	fmt.Fprintf(&sb, "            <div style=\"font-size: 12px; margin-top: 4px;\">%s</div>\n", s.EmptyStateSubtitle)
+	fmt.Fprintf(&sb, "            <div class=\"empty-state-title\">%s</div>\n", escapeHTML(s.EmptyStateTitle))
+	fmt.Fprintf(&sb, "            <div style=\"font-size: 12px; margin-top: 4px;\">%s</div>\n", escapeHTML(s.EmptyStateSubtitle))
 	sb.WriteString("          </div>\n")
 	sb.WriteString("        </div>\n")
 	sb.WriteString("      </div>\n\n")
