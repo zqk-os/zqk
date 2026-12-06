@@ -33,10 +33,10 @@ zqk grep "MaterializedView"
 # Case-insensitive regex
 zqk grep -i -e "func.*Start\("
 
-# File extension, language, or glob exclude filter
+# File extension, language, or glob include/exclude filter
 zqk grep "StorageProvider" --ext .go,.yaml
 zqk grep "deploy" --lang shell,ruby
-zqk grep "Engine" --exclude "*_test.go" --exclude "docs/*"
+zqk grep "Engine" --include "*.go" --exclude "*_test.go" --exclude "docs/*"
 
 # List unique file paths containing at least one match (-l / --files-with-matches)
 zqk grep -l "StorageProvider"
@@ -114,7 +114,7 @@ zqk grep --bench
 | Metric | External `grep -rn` | `ripgrep` (`rg`) | `zqk grep` (`zgrep`) |
 |---|---|---|---|
 | **External Binary Required** | Yes (`grep`) | Yes (`rg`) | **No (Built-in Pure Go)** |
-| **Polyglot AST Symbol Awareness** | None | None | **Native (`--ast`, 11 languages)** |
+| **Polyglot AST Symbol Awareness** | None | None | **Native (`--ast`, 13 languages)** |
 | **Call & Impact Graphs** | None | None | **Native (`--refs`, `--callers`, `--callees`, `--impact`)** |
 | **Token Budget Ceiling** | None (overflows) | None (overflows) | **Strict (`--max-tokens`)** |
 | **Average Query Time (Warm Index)** | ~45ms | ~8ms | **~12ms** |
