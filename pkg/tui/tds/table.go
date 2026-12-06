@@ -1,6 +1,8 @@
 package tds
 
 import (
+	"fmt"
+	"math"
 	"strings"
 
 	"github.com/fatih/color"
@@ -47,14 +49,22 @@ func NewTable(totalWidth int) *Table {
 	}
 }
 
+func sanitizeColumnWeight(weight float64) float64 {
+	if math.IsNaN(weight) || math.IsInf(weight, 0) || weight <= 0.0001 {
+		return 1.0
+	}
+	return weight
+}
+
 // AddColumn appends a column definition.
 func (t *Table) AddColumn(title string, align Alignment, minWidth int, weight float64) *Table {
+	if t == nil {
+		return nil
+	}
 	if minWidth < 3 {
 		minWidth = 3
 	}
-	if weight <= 0.0001 {
-		weight = 1.0
-	}
+	weight = sanitizeColumnWeight(weight)
 	t.Columns = append(t.Columns, Column{
 		Title:    title,
 		Align:    align,
@@ -66,15 +76,27 @@ func (t *Table) AddColumn(title string, align Alignment, minWidth int, weight fl
 
 // AddRow appends a row of cell strings.
 func (t *Table) AddRow(cells ...string) *Table {
+	if t == nil {
+		return nil
+	}
 	t.Rows = append(t.Rows, cells)
 	return t
 }
 
 // Render compiles the table into an ANSI-formatted string.
 func (t *Table) Render() string {
+	if t == nil {
+		return ""
+	}
 	numCols := len(t.Columns)
 	if numCols == 0 {
 		return ""
+	}
+	if t.dimLine == nil {
+		t.dimLine = fmt.Sprint
+	}
+	if t.boldTitle == nil {
+		t.boldTitle = fmt.Sprint
 	}
 
 	// 1. Calculate column widths
@@ -87,11 +109,15 @@ func (t *Table) Render() string {
 
 	totalWeight := 0.0
 	totalMin := 0
-	for _, col := range t.Columns {
-		totalWeight += col.Weight
-		totalMin += col.MinWidth
+	for i := range t.Columns {
+		t.Columns[i].Weight = sanitizeColumnWeight(t.Columns[i].Weight)
+		if t.Columns[i].MinWidth < 1 {
+			t.Columns[i].MinWidth = 1
+		}
+		totalWeight += t.Columns[i].Weight
+		totalMin += t.Columns[i].MinWidth
 	}
-	if totalWeight <= 0 {
+	if math.IsNaN(totalWeight) || math.IsInf(totalWeight, 0) || totalWeight <= 0 {
 		totalWeight = float64(numCols)
 	}
 

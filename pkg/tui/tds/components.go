@@ -2,6 +2,7 @@ package tds
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/fatih/color"
@@ -79,10 +80,10 @@ func StatRow(items []StatItem, totalWidth int) string {
 
 // ProgressBar renders a normalized graphical bar: [██████░░░░] 60%
 func ProgressBar(fraction float64, barWidth int) string {
-	if fraction < 0 {
+	if math.IsNaN(fraction) || fraction < 0 {
 		fraction = 0
 	}
-	if fraction > 1.0 {
+	if math.IsInf(fraction, 1) || fraction > 1.0 {
 		fraction = 1.0
 	}
 	if barWidth < 5 {
