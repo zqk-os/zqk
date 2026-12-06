@@ -38,6 +38,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // NewSyncLoopCmd creates the agent sync-loop command
@@ -588,7 +589,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 					ID:        fmt.Sprintf("overlay-update-%s-%s", taskID, stepName),
 					Action:    "validation_overlay",
 					Target:    taskID,
-					Timestamp: time.Now().Format(time.RFC3339),
+					Timestamp: zqktime.NowRFC3339UTC(),
 					Status:    newStepStatus,
 					Overlay:   stepName,
 				})
@@ -844,7 +845,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 			ID:        ik,
 			Action:    "pre_flight",
 			Target:    taskID,
-			Timestamp: time.Now().Format(time.RFC3339),
+			Timestamp: zqktime.NowRFC3339UTC(),
 		})
 
 		// 6. HIL Gate Safety Check
@@ -898,7 +899,7 @@ func runSyncLoop(cmd *cobra.Command, taskID string) (runErr error) {
 			ID:        ik,
 			Action:    "applied",
 			Target:    taskID,
-			Timestamp: time.Now().Format(time.RFC3339),
+			Timestamp: zqktime.NowRFC3339UTC(),
 			Status:    objects.ObjectStatusSuccess,
 		})
 
@@ -962,7 +963,7 @@ func applyStateMutationWithFields(ctx context.Context, secCtx *storage.SecurityC
 		ID:        ik,
 		Action:    string(mut.Action),
 		Target:    taskID,
-		Timestamp: time.Now().Format(time.RFC3339),
+		Timestamp: zqktime.NowRFC3339UTC(),
 	})
 
 	if auditErr := createIdempotencyAuditStamp(ctx, secCtx, tx, ik, taskID, &mut); auditErr != nil {
@@ -989,7 +990,7 @@ func applyStateMutationWithFields(ctx context.Context, secCtx *storage.SecurityC
 		ID:        fmt.Sprintf("status-update-%s", taskID),
 		Action:    "status_transition",
 		Target:    taskID,
-		Timestamp: time.Now().Format(time.RFC3339),
+		Timestamp: zqktime.NowRFC3339UTC(),
 		Status:    newStatus,
 	})
 
@@ -1009,7 +1010,7 @@ func createIdempotencyAuditStamp(ctx context.Context, secCtx *storage.SecurityCo
 			"action":               string(mut.Action),
 			"safety_class":         string(mut.SafetyClass),
 			objects.FieldKeyStatus: objects.ObjectStatusApplied,
-			"timestamp":            time.Now().Format(time.RFC3339),
+			"timestamp":            zqktime.NowRFC3339UTC(),
 		},
 	})
 }
@@ -1020,30 +1021,47 @@ func transitionToError(ctx context.Context, secCtx *storage.SecurityContext, sp 
 	}
 }
 
+func hourglassFilePath(projectRoot, taskID string) (string, bool) {
+	root := strings.TrimSpace(projectRoot)
+	id := strings.TrimSpace(taskID)
+	if root == "" || id == "" || id == "." || id == ".." {
+		return "", false
+	}
+	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") || filepath.Base(id) != id {
+		return "", false
+	}
+	schedulerRoot := paths.ResolvePathFromCacheOrConstant(root, "scheduler", filepath.Join(paths.ProjectDataDir, paths.SchedulerDir))
+	hourglassDir := filepath.Join(schedulerRoot, "hourglass")
+	return filepath.Join(hourglassDir, id+".json"), true
+}
+
 func flipHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp storage.ObjectStorageProvider, taskID string, projectRoot string) {
-	if err := sp.Update(ctx, secCtx, taskID, map[string]any{
-		"agent_heartbeat": time.Now().Format(time.RFC3339),
-		"agent_pid":       os.Getpid(),
-	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("flipHourglass update failed").WithError(err).
-			String("task_id", taskID).Log()
+	if sp != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if err := sp.Update(ctx, secCtx, taskID, map[string]any{
+			"agent_heartbeat": zqktime.NowRFC3339UTC(),
+			"agent_pid":       os.Getpid(),
+		}); err != nil {
+			logging.FluentEvent(logging.GetLogger()).Warn("flipHourglass update failed").WithError(err).
+				String("task_id", taskID).Log()
+		}
 	}
 
-	if projectRoot != "" {
-		expiresAt := time.Now().Add(5 * time.Minute)
-		schedulerRoot := paths.ResolvePathFromCacheOrConstant(projectRoot, "scheduler", filepath.Join(paths.ProjectDataDir, paths.SchedulerDir))
-		hourglassDir := filepath.Join(schedulerRoot, "hourglass")
-		if err := fileutil.EnsureDir(hourglassDir); err != nil {
+	if filePath, ok := hourglassFilePath(projectRoot, taskID); ok {
+		expiresAt := time.Now().UTC().Add(5 * time.Minute)
+		if err := fileutil.EnsureDir(filepath.Dir(filePath)); err != nil {
 			logging.FluentEvent(logging.GetLogger()).Warn("flipHourglass ensure dir failed").WithError(err).Log()
+			return
 		}
-		filePath := filepath.Join(hourglassDir, taskID+".json")
 		data := map[string]any{
-			"task_id":                 taskID,
+			"task_id":                 strings.TrimSpace(taskID),
 			"pid":                     os.Getpid(),
-			objects.FieldKeyExpiresAt: expiresAt.Format(time.RFC3339),
+			objects.FieldKeyExpiresAt: zqktime.FormatRFC3339UTC(expiresAt),
 		}
 		if b, err := json.Marshal(data); err == nil {
-			if wErr := fileutil.WriteStandardFile(filePath, b); wErr != nil {
+			if wErr := fileutil.WriteFileAtomic(filePath, b, paths.FilePerm644); wErr != nil {
 				logging.FluentEvent(logging.GetLogger()).Warn("flipHourglass write file failed").WithError(wErr).Log()
 			}
 		}
@@ -1051,18 +1069,20 @@ func flipHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp stor
 }
 
 func removeHourglass(ctx context.Context, secCtx *storage.SecurityContext, sp storage.ObjectStorageProvider, taskID string, projectRoot string) {
-	// If sync-loop context is canceled (timeout or interrupt), sp.Update will fail. Use a detached context.
-	cleanupCtx := context.WithoutCancel(ctx)
-	if err := sp.Update(cleanupCtx, secCtx, taskID, map[string]any{
-		"agent_pid": nil,
-	}); err != nil {
-		logging.FluentEvent(logging.GetLogger()).Warn("removeHourglass update failed").WithError(err).
-			String("task_id", taskID).Log()
+	if sp != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		// If sync-loop context is canceled (timeout or interrupt), sp.Update will fail. Use a detached context.
+		cleanupCtx := context.WithoutCancel(ctx)
+		if err := sp.Update(cleanupCtx, secCtx, taskID, map[string]any{
+			"agent_pid": nil,
+		}); err != nil {
+			logging.FluentEvent(logging.GetLogger()).Warn("removeHourglass update failed").WithError(err).
+				String("task_id", taskID).Log()
+		}
 	}
-	if projectRoot != "" {
-		schedulerRoot := paths.ResolvePathFromCacheOrConstant(projectRoot, "scheduler", filepath.Join(paths.ProjectDataDir, paths.SchedulerDir))
-		hourglassDir := filepath.Join(schedulerRoot, "hourglass")
-		filePath := filepath.Join(hourglassDir, taskID+".json")
+	if filePath, ok := hourglassFilePath(projectRoot, taskID); ok {
 		if err := fileutil.Remove(filePath); err != nil && !fileutil.IsNotExist(err) {
 			logging.FluentEvent(logging.GetLogger()).Warn("removeHourglass remove file failed").WithError(err).Log()
 		}

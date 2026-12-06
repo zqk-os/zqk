@@ -22,6 +22,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // NewNextCmd creates the next command for agent tasks
@@ -83,7 +84,7 @@ func runNext(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	}
 
 	verificationEvent := map[string]any{
-		"timestamp":               time.Now().Format(time.RFC3339),
+		"timestamp":               zqktime.NowRFC3339UTC(),
 		objects.FieldKeyEventType: "verification_signal",
 		"task_id":                 id,
 		"test_pattern":            testPattern,

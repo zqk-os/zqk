@@ -27,6 +27,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // EvolveOptions holds the execution options for evolve
@@ -278,9 +279,9 @@ func runEvolve(cmd *cobra.Command, opts *EvolveOptions) error {
 	evolutionEntry := map[string]any{
 		objects.FieldKeyID:                  fmt.Sprintf("EVOL-%d", time.Now().Unix()),
 		objects.FieldKeyKind:                objects.KindEvolutionManagement,
-		objects.FieldKeyTitle:               fmt.Sprintf("Evolution Cycle: %s", time.Now().Format(time.RFC3339)),
+		objects.FieldKeyTitle:               fmt.Sprintf("Evolution Cycle: %s", zqktime.NowRFC3339UTC()),
 		objects.FieldKeyStrategy:            "adaptive",
-		objects.FieldKeyPeriod:              time.Now().Format("2006-01-02"),
+		objects.FieldKeyPeriod:              time.Now().UTC().Format("2006-01-02"),
 		objects.FieldKeyDescription:         fmt.Sprintf("Autonomous healing cycle targeting complexity > %d. Processed %d candidates.", opts.MaxComplexity, len(candidates)),
 		objects.FieldKeyAdaptiveAdjustments: []string{fmt.Sprintf("Processed %d candidates", len(candidates))},
 		// complete, not implemented: the evolution_management lifecycle is
