@@ -25,28 +25,76 @@ const (
 // implement adapters.CompletionGate; seating does not hard-code .go / go test.
 var seatWorkerCompletionGate adapters.CompletionGate = golang.CompletionGate{}
 
+// sanitizeSeatWritePath resolves a seat-reported relative path within root,
+// rejecting blank paths, absolute paths, and lexical traversal outside root.
+func sanitizeSeatWritePath(absRoot, rawFile string) (relSlash string, absTarget string, err error) {
+	trimmed := strings.TrimSpace(rawFile)
+	if trimmed == "" {
+		return "", "", errfmt.Errorf("empty path")
+	}
+	if strings.Contains(trimmed, `\`) || filepath.IsAbs(trimmed) {
+		return "", "", errfmt.Errorf("path %q escapes workspace root", rawFile)
+	}
+	candidate := filepath.Join(absRoot, filepath.Clean(trimmed))
+	rel, err := filepath.Rel(absRoot, candidate)
+	if err != nil {
+		return "", "", errfmt.Errorf("path %q cannot be resolved against root: %w", rawFile, err)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", "", errfmt.Errorf("path %q escapes workspace root", rawFile)
+	}
+	return filepath.ToSlash(rel), candidate, nil
+}
+
+func isKernelDataRelPath(relSlash string) bool {
+	return relSlash == paths.ProcessDir ||
+		strings.HasPrefix(relSlash, paths.ProcessDir+"/") ||
+		relSlash == paths.ProjectDataDir ||
+		strings.HasPrefix(relSlash, paths.ProjectDataDir+"/")
+}
+
 // revertSeatWrites undoes the files a rejected run wrote so a seat cannot
 // leave the tree broken for the next agent or human. Tracked files go back to
 // HEAD; files the run created are removed.
 func revertSeatWrites(ctx context.Context, root string, files []string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return errfmt.Errorf("revert seat writes: workspace root is empty")
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return errfmt.Errorf("revert seat writes: resolve root: %w", err)
+	}
+
 	var failures []string
 	for _, file := range files {
-		// Kernel CAS instance data is never reverted through git.
-		if strings.HasPrefix(file, paths.ProcessDir+"/") || strings.HasPrefix(file, paths.ProjectDataDir+"/") {
+		if strings.TrimSpace(file) == "" {
 			continue
 		}
-		tracked := execwrap.CommandContext(ctx, "git", "ls-files", "--error-unmatch", file)
-		tracked.Dir = root
+		relSlash, absTarget, pathErr := sanitizeSeatWritePath(absRoot, file)
+		if pathErr != nil {
+			failures = append(failures, pathErr.Error())
+			continue
+		}
+		// Kernel CAS instance data is never reverted through git.
+		if isKernelDataRelPath(relSlash) {
+			continue
+		}
+		tracked := execwrap.CommandContext(ctx, "git", "ls-files", "--error-unmatch", "--", relSlash)
+		tracked.Dir = absRoot
 		if err := tracked.Run(); err == nil {
-			restore := execwrap.CommandContext(ctx, "git", "checkout", "--", file)
-			restore.Dir = root
+			restore := execwrap.CommandContext(ctx, "git", "checkout", "--", relSlash)
+			restore.Dir = absRoot
 			if out, err := restore.CombinedOutput(); err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %s", file, strings.TrimSpace(string(out))))
+				failures = append(failures, fmt.Sprintf("%s: %s", relSlash, strings.TrimSpace(string(out))))
 			}
 			continue
 		}
-		if err := fileutil.Remove(filepath.Join(root, file)); err != nil && !fileutil.IsNotExist(err) {
-			failures = append(failures, fmt.Sprintf("%s: %v", file, err))
+		if err := fileutil.Remove(absTarget); err != nil && !fileutil.IsNotExist(err) {
+			failures = append(failures, fmt.Sprintf("%s: %v", relSlash, err))
 		}
 	}
 	if len(failures) > 0 {
