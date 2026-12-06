@@ -3,18 +3,23 @@ package studio
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 )
 
 // StartWithPortFallback attempts to start the server on ports from startPort to endPort inclusive.
 // Returns the actual port selected on success.
 func (s *Server) StartWithPortFallback(host string, startPort, endPort int) (int, error) {
-	if startPort > endPort {
+	if s == nil {
+		return 0, fmt.Errorf("studio: server is nil")
+	}
+	if startPort < 1 || endPort > 65535 || startPort > endPort {
 		return 0, fmt.Errorf("studio: invalid port range %d-%d", startPort, endPort)
 	}
 	for p := startPort; p <= endPort; p++ {
-		addr := fmt.Sprintf("%s:%d", host, p)
+		addr := net.JoinHostPort(host, strconv.Itoa(p))
 		if err := s.Start(addr); err == nil {
 			return p, nil
 		}

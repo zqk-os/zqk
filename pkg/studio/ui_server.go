@@ -62,7 +62,9 @@ func NewServer(projectRoot string, opts ...ServerOption) *Server {
 		dashboard:   NewDashboardBuilder(projectRoot),
 	}
 	for _, opt := range opts {
-		opt(s)
+		if opt != nil {
+			opt(s)
+		}
 	}
 	if s.indexer == nil {
 		s.indexer = storage.NewPureGoIndexer()
@@ -76,11 +78,17 @@ func NewServer(projectRoot string, opts ...ServerOption) *Server {
 
 // Dashboard returns the underlying DashboardBuilder for programmatic customization.
 func (s *Server) Dashboard() *DashboardBuilder {
+	if s == nil {
+		return nil
+	}
 	return s.dashboard
 }
 
 // Start launches the HTTP server on addr (e.g. "127.0.0.1:0" for dynamic port or "127.0.0.1:8080").
 func (s *Server) Start(addr string) error {
+	if s == nil {
+		return fmt.Errorf("studio: server is nil")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -128,6 +136,9 @@ func (s *Server) Start(addr string) error {
 
 // Addr returns the resolved network address (host:port) that the server is listening on.
 func (s *Server) Addr() string {
+	if s == nil {
+		return ""
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.listener != nil {
@@ -138,6 +149,9 @@ func (s *Server) Addr() string {
 
 // Shutdown gracefully stops the server.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

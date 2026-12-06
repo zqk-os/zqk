@@ -34,6 +34,8 @@ const (
 	queryParamLimit            = "limit"
 	defaultCoordinatorSeat     = "coordinator"
 	defaultOperatorSeat        = "operator"
+	maxStudioRequestBytes      = 1 << 20 // 1 MiB cap for studio JSON POST payloads
+	maxInboxLimit              = 1000
 )
 
 // StagedEnvelopeItem summarizes a staged TDE envelope for UI inbox inspection.
@@ -120,6 +122,9 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	limit := 50
 	if lStr := q.Get(queryParamLimit); lStr != "" {
 		if l, err := strconv.Atoi(lStr); err == nil && l > 0 {
+			if l > maxInboxLimit {
+				l = maxInboxLimit
+			}
 			limit = l
 		}
 	}
@@ -188,6 +193,7 @@ func (s *Server) handleInboxAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxStudioRequestBytes)
 	var req InboxAckRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, errMsgInvalidJSONPayload+err.Error())
@@ -281,6 +287,7 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxStudioRequestBytes)
 	var req InboxRespondRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, errMsgInvalidJSONPayload+err.Error())
@@ -370,8 +377,12 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 
 func truncateText(s string, max int) string {
 	s = strings.TrimSpace(s)
-	if len(s) <= max {
+	if max <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
 		return s
 	}
-	return s[:max] + "..."
+	return string(runes[:max]) + "..."
 }
