@@ -2,8 +2,10 @@ package bridge
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 
@@ -30,6 +32,17 @@ func NewP2PTransferProtocol(spine infrastructure.SpinalSpine, signer crypto.Sign
 
 // Transfer initiates a P2P transfer of a DataCell.
 func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, targetID string, cell *hts.DataCell) error {
+	if p == nil || p.spine == nil {
+		return fmt.Errorf("p2p transfer spine is required")
+	}
+	if cell == nil {
+		return fmt.Errorf("refusing to transfer nil cell")
+	}
+	cellID, _ := cell.Metadata["cell_id"].(string)
+	if strings.TrimSpace(cellID) == "" {
+		return fmt.Errorf("refusing to transfer cell without string cell_id metadata")
+	}
+
 	// 1. Sign locally if a signer is available
 	if p.signer != nil {
 		if err := cell.Sign(p.signer); err != nil {
@@ -44,7 +57,7 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 
 	// 3. Create TDE Envelope for Transfer
 	tde := &policy.TrustDomainEnvelope{
-		ID:                "TDE-P2P-" + cell.Metadata["cell_id"].(string),
+		ID:                "TDE-P2P-" + cellID,
 		Scope:             "cell_transfer",
 		AllowedNamespaces: []string{"*"},
 		MaxRuntimeSeconds: 30,
@@ -71,7 +84,7 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 
 	// 4. Publish Transfer Event to the Industrial Spine
 	event := infrastructure.Event{
-		ObjectID: cell.Metadata["cell_id"].(string),
+		ObjectID: cellID,
 		Kind:     "cell_transfer",
 		Op:       "initiated",
 		Payload: map[string]any{
@@ -84,7 +97,11 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 
 	sigStatus := "unsigned"
 	if tde.Signature != "" {
-		sigStatus = "signed:" + tde.Signature[:8]
+		prefix := tde.Signature
+		if len(prefix) > 8 {
+			prefix = prefix[:8]
+		}
+		sigStatus = "signed:" + prefix
 	}
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [transfer] [%s] %s: Sending expertise cell %s to %s\n", sigStatus, sourceID, event.ObjectID, targetID)).Log()
 
@@ -143,7 +160,7 @@ func (p *P2PTransferProtocol) HandleTransfer(ctx context.Context, event infrastr
 		return fmt.Errorf("ABORT: Cell Merkle proof / integrity verification failed: %v", err)
 	}
 
-	if cell.RootHash != rootHash {
+	if strings.TrimSpace(rootHash) == "" || subtle.ConstantTimeCompare([]byte(cell.RootHash), []byte(rootHash)) != 1 {
 		return fmt.Errorf("ABORT: Cell root hash does not match TDE authorized root hash")
 	}
 
