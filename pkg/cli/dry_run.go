@@ -22,6 +22,9 @@ type DryRunResult struct {
 }
 
 func isDryRunActive(cmd *cobra.Command, objectType string) (bool, string) {
+	if cmd == nil || cmd.Flags() == nil {
+		return false, ""
+	}
 	var flags FlagBag
 	dryRun := flags.Bool(cmd, "dry-run")
 	if flags.Err() != nil || !dryRun {
@@ -34,6 +37,9 @@ func isDryRunActive(cmd *cobra.Command, objectType string) (bool, string) {
 }
 
 func logDryRunAction(logger DryRunLogger, action string, id string, kind string) {
+	if logger == nil {
+		return
+	}
 	if r, ok := logging.TryFluentEvent(logger); ok {
 		event := r.Info("Dry-run mode: showing what would be " + action)
 		if id != emptyValue {
