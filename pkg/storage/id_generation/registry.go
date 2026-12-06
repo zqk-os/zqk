@@ -2,6 +2,7 @@ package id_generation
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -66,6 +67,7 @@ func ListStrategies() []string {
 		for name := range strategies {
 			names = append(names, name)
 		}
+		sort.Strings(names)
 		return nil
 	})
 	return names
