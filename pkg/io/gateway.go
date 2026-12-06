@@ -38,6 +38,11 @@ func Fetch(
 		return nil, errfmt.Errorf("target URL cannot be empty")
 	}
 
+	if err := ValidateFetchURL(ctx, targetURL, opts.AllowPrivateNetworks); err != nil {
+		return nil, err
+	}
+	safeURL := RedactFetchURL(targetURL)
+
 	domain, err := ExtractDomain(targetURL)
 	if err != nil {
 		return nil, err
@@ -48,36 +53,34 @@ func Fetch(
 	}
 
 	// Apply per-domain throttle
-	if err := throttler.Wait(ctx, targetURL); err != nil {
+	if err := throttler.Wait(ctx, safeURL); err != nil {
 		return nil, errfmt.Newf("rate limit throttle aborted for %s: %v", domain, err)
 	}
 
-	// Prepare HTTP client
-	client := opts.HTTPClient
-	if client == nil {
-		timeout := opts.Timeout
-		if timeout <= 0 {
-			timeout = defaultFetchTimeout
-		}
-		client = &http.Client{Timeout: timeout}
-	}
+	// Prepare hardened HTTP client (enforces SSRF checks across redirects and dials)
+	client := newHardenedFetchClient(opts.HTTPClient, opts.Timeout, opts.AllowPrivateNetworks)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
-		return nil, errfmt.Newf("failed to create HTTP request for %s: %v", targetURL, err)
+		return nil, errfmt.Newf("failed to create HTTP request for %s: %v", safeURL, err)
 	}
 	req.Header.Set("User-Agent", userAgentRespiration)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errfmt.Newf("failed to fetch URL %s: %v", targetURL, err)
+		return nil, errfmt.Newf("failed to fetch URL %s: %v", safeURL, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodySize))
+	rawBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodySize+1))
 	if err != nil {
-		return nil, errfmt.Newf("failed to read response body from %s: %v", targetURL, err)
+		return nil, errfmt.Newf("failed to read response body from %s: %v", safeURL, err)
+	}
+	truncated := false
+	if len(rawBytes) > maxResponseBodySize {
+		truncated = true
+		rawBytes = rawBytes[:maxResponseBodySize]
 	}
 
 	rawHash := ComputeSHA256(rawBytes)
@@ -86,7 +89,8 @@ func Fetch(
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	result := &FetchResult{
-		URL:          targetURL,
+		URL:          safeURL,
+		SourceURL:    safeURL,
 		Domain:       domain,
 		StatusCode:   resp.StatusCode,
 		RawHash:      rawHash,
@@ -94,11 +98,14 @@ func Fetch(
 		CleanContent: cleanContent,
 		RawContent:   string(rawBytes),
 		FetchedAt:    now,
+		Untrusted:    true,
+		Provenance:   ProvenanceExternalWebUntrusted,
+		Truncated:    truncated,
 	}
 
 	// Look up previous cached version if diff is requested or for history tracking
 	var previousRecord *IoCacheRecord
-	previousRecord = findPreviousFetch(ctx, store, opts.ProjectRoot, targetURL)
+	previousRecord = findPreviousFetch(ctx, store, opts.ProjectRoot, safeURL)
 
 	if previousRecord != nil {
 		result.PreviousHash = previousRecord.CleanHash
@@ -119,7 +126,8 @@ func Fetch(
 			ID:           recordID,
 			Kind:         KindIoCache,
 			Title:        fmt.Sprintf("Respiration Cache: %s", domain),
-			URL:          targetURL,
+			URL:          safeURL,
+			SourceURL:    safeURL,
 			Domain:       domain,
 			RawHash:      rawHash,
 			CleanHash:    cleanHash,
@@ -127,6 +135,9 @@ func Fetch(
 			CleanContent: cleanContent,
 			FetchedAt:    now,
 			Status:       "active",
+			Untrusted:    true,
+			Provenance:   ProvenanceExternalWebUntrusted,
+			Truncated:    truncated,
 		}
 
 		if opts.ProjectRoot != "" {
@@ -139,7 +150,7 @@ func Fetch(
 			_ = fileutil.WriteSecureFile(rawBlobPath, rawBytes)
 			_ = fileutil.WriteSecureFile(cleanBlobPath, []byte(cleanContent))
 
-			saveToIoIndex(opts.ProjectRoot, targetURL, rec)
+			saveToIoIndex(opts.ProjectRoot, safeURL, rec)
 		}
 
 		if store != nil {

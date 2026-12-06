@@ -76,17 +76,18 @@ func TestIO_Fetch_Lifecycle(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	// 1. Fetch plain text
-	out, err := executeIO(t, proj.Root, "fetch", ts.URL)
+	// 1. Fetch plain text (explicit --allow-private for local httptest server)
+	out, err := executeIO(t, proj.Root, "fetch", ts.URL, "--allow-private")
 	require.NoError(t, err, "fetch failed: %s", out)
 	assert.Contains(t, out, "# Respiration Gateway")
 	assert.Contains(t, out, "Universal external content ingester for ZQK.")
+	assert.Contains(t, out, "UNTRUSTED")
 	assert.NotContains(t, out, "tracker")
 	assert.NotContains(t, out, "Footer discard")
 	assert.Contains(t, out, "Clean Hash:")
 
 	// 2. Fetch JSON format with --cache-cas
-	jsonOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "--cache-cas", "--json")
+	jsonOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "--allow-private", "--cache-cas", "--json")
 	require.NoError(t, err, "fetch --cache-cas --json failed: %s", jsonOut)
 
 	var res iopkg.FetchResult
@@ -94,6 +95,8 @@ func TestIO_Fetch_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 200, res.StatusCode)
 	assert.True(t, res.Cached)
+	assert.True(t, res.Untrusted)
+	assert.Equal(t, iopkg.ProvenanceExternalWebUntrusted, res.Provenance)
 	assert.Contains(t, res.CleanContent, "# Respiration Gateway")
 
 	// 3. Mutate server response and fetch with --diff
@@ -105,23 +108,29 @@ func TestIO_Fetch_Lifecycle(t *testing.T) {
 </body>
 </html>`
 
-	diffOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "--diff")
+	diffOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "--allow-private", "--diff")
 	require.NoError(t, err, "fetch --diff failed: %s", diffOut)
 	assert.Contains(t, diffOut, "SEMANTIC DIFF:")
 	assert.Contains(t, diffOut, "- Universal external content ingester for ZQK.")
 	assert.Contains(t, diffOut, "+ Universal external content ingester for ZQK with real-time CAS scraping.")
 
 	// 4. Fetch with --raw
-	rawOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "--raw")
+	rawOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "--allow-private", "--raw")
 	require.NoError(t, err)
 	assert.Contains(t, rawOut, "<html>")
 	assert.Contains(t, rawOut, "real-time CAS scraping")
 
 	// 5. Fetch with -f yaml
-	yamlOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "-f", "yaml")
+	yamlOut, err := executeIO(t, proj.Root, "fetch", ts.URL, "--allow-private", "-f", "yaml")
 	require.NoError(t, err, "fetch -f yaml failed: %s", yamlOut)
 	var yamlRes iopkg.FetchResult
 	require.NoError(t, yaml.Unmarshal([]byte(yamlOut), &yamlRes))
 	assert.Equal(t, 200, yamlRes.StatusCode)
+	assert.True(t, yamlRes.Untrusted)
 	assert.Contains(t, yamlRes.CleanContent, "# Respiration Gateway")
+
+	// 6. Default (without --allow-private) must block loopback SSRF fail-closed.
+	_, ssrfErr := executeIO(t, proj.Root, "fetch", ts.URL)
+	require.Error(t, ssrfErr)
+	assert.Contains(t, ssrfErr.Error(), "SSRF guard blocked")
 }

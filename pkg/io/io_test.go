@@ -284,9 +284,10 @@ func TestFetch_Integration(t *testing.T) {
 
 	// 1. Initial fetch with --cache-cas
 	res1, err := Fetch(context.Background(), store, throttler, server.URL, FetchOptions{
-		CacheCAS:   true,
-		Diff:       false,
-		HTTPClient: server.Client(),
+		CacheCAS:             true,
+		Diff:                 false,
+		AllowPrivateNetworks: true,
+		HTTPClient:           server.Client(),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 200, res1.StatusCode)
@@ -306,9 +307,10 @@ func TestFetch_Integration(t *testing.T) {
 </html>`
 
 	res2, err := Fetch(context.Background(), store, throttler, server.URL, FetchOptions{
-		CacheCAS:   true,
-		Diff:       true,
-		HTTPClient: server.Client(),
+		CacheCAS:             true,
+		Diff:                 true,
+		AllowPrivateNetworks: true,
+		HTTPClient:           server.Client(),
 	})
 	require.NoError(t, err)
 	assert.NotEmpty(t, res2.Diff)
