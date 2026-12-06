@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -141,6 +142,7 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 	}
 
 	results := make(chan fileTrigrams, trigramResultsBufSize)
+	stopCh := make(chan struct{})
 	var wg sync.WaitGroup
 
 	numWorkers := trigramWorkerCount
@@ -155,6 +157,11 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 			StartSimple(func() {
 				defer wg.Done()
 				for target := range targetChan {
+					select {
+					case <-stopCh:
+						return
+					default:
+					}
 					data := target.data
 					if data == nil {
 						var err error
@@ -164,13 +171,16 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 						}
 					}
 					contentHash := hashFileContent(data)
-					if IsBinary(data) {
-						results <- fileTrigrams{docID: target.docID, contentHash: contentHash}
-						continue
+					ft := fileTrigrams{docID: target.docID, contentHash: contentHash}
+					if !IsBinary(data) {
+						// Always index in case-insensitive lowercase form for universal lookup
+						ft.tgs = ExtractTrigrams(data, true)
 					}
-					// Always index in case-insensitive lowercase form for universal lookup
-					tgs := ExtractTrigrams(data, true)
-					results <- fileTrigrams{docID: target.docID, contentHash: contentHash, tgs: tgs}
+					select {
+					case results <- ft:
+					case <-stopCh:
+						return
+					}
 				}
 			})
 	}
@@ -180,12 +190,25 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 		StartSimple(func() {
 			wg.Wait()
 			close(waitDone)
+			close(results)
 		})
 
 	goroutinelabels.NewGoroutine("search.trigram_feed", "feed files to trigram workers").
 		StartSimple(func() {
+			timer := time.NewTimer(trigramBuildWaitTimeout)
+			defer timer.Stop()
+			var stopOnce sync.Once
+			signalStop := func() {
+				stopOnce.Do(func() { close(stopCh) })
+			}
 			for _, target := range targets {
-				targetChan <- target
+				select {
+				case targetChan <- target:
+				case <-timer.C:
+					signalStop()
+					close(targetChan)
+					return
+				}
 			}
 			close(targetChan)
 			buildTimer := time.NewTimer(trigramBuildWaitTimeout)
@@ -198,8 +221,8 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 					}
 				}
 			case <-buildTimer.C:
+				signalStop()
 			}
-			close(results)
 		})
 
 	for ft := range results {
@@ -470,22 +493,23 @@ func (idx *TrigramIndex) FilterCandidates(query string) []string {
 
 	var candidates []string
 	for docID := range candidateSet {
-		if int(docID) < len(idx.files) {
+		if int(docID) >= 0 && int(docID) < len(idx.files) {
 			candidates = append(candidates, idx.files[docID])
 		}
 	}
+	sort.Strings(candidates)
 	return candidates
 }
 
 // IsWordBoundary returns true if position is adjacent to non-alphanumeric runes.
 func IsWordBoundary(line []byte, start, end int) bool {
-	if start > 0 {
+	if start > 0 && start <= len(line) {
 		prev := rune(line[start-1])
 		if unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' {
 			return false
 		}
 	}
-	if end < len(line) {
+	if end >= 0 && end < len(line) {
 		next := rune(line[end])
 		if unicode.IsLetter(next) || unicode.IsDigit(next) || next == '_' {
 			return false
@@ -496,6 +520,9 @@ func IsWordBoundary(line []byte, start, end int) bool {
 
 // LineSearch scans lines of a file for matches with surrounding context.
 func LineSearch(filePath string, data []byte, matcher func(line []byte) (int, int, bool), contextLines int) []Match {
+	if matcher == nil {
+		return nil
+	}
 	var matches []Match
 	lines := bytes.Split(data, []byte("\n"))
 	numLines := len(lines)
@@ -556,6 +583,9 @@ type SerializedTrigramIndex struct {
 
 // SaveToFile serializes the trigram index to disk using encoding/gob.
 func (idx *TrigramIndex) SaveToFile(path string) error {
+	if idx == nil {
+		return fmt.Errorf("trigram index is nil")
+	}
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
@@ -594,6 +624,9 @@ func LoadIndexFromFile(path string) (*TrigramIndex, error) {
 	}
 	if payload.Version != TrigramIndexFormatVersion {
 		return nil, fmt.Errorf("unsupported trigram index cache version %d (expected %d)", payload.Version, TrigramIndexFormatVersion)
+	}
+	if len(payload.FileMeta) != len(payload.Files) {
+		return nil, fmt.Errorf("corrupt trigram index cache: files (%d) != fileMeta (%d)", len(payload.Files), len(payload.FileMeta))
 	}
 	if payload.Postings == nil {
 		payload.Postings = make(map[uint32][]int32)
