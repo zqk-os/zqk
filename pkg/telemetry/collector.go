@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 var (
@@ -177,7 +177,7 @@ func ExportToFile(filePath string, events []MetricEvent) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, data, paths.FilePerm600)
+	return fileutil.WriteFile(filePath, data, paths.FilePerm600)
 }
 
 // AsyncExport launches background export adhering to ZQK goroutine policies.

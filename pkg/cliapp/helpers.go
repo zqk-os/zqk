@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -596,7 +595,7 @@ func ReadRequiredFileFlag(cmd *cobra.Command, flagName string) ([]byte, error) {
 func WriteOutputStream(cmd *cobra.Command, writeFunc func(io.Writer) error) error {
 	outputPath := GetOutputPath(cmd)
 	if outputPath != emptyValue && outputPath != "-" {
-		f, err := os.Create(filepath.Clean(outputPath)) //nolint:gosec // user-specified output path flag
+		f, err := fileutil.Create(filepath.Clean(outputPath)) //nolint:gosec // user-specified output path flag
 		if err != nil {
 			return err
 		}

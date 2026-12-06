@@ -47,12 +47,12 @@ func verifyKindFiles(root string, kinds []string, specRel, lifecycleRel string) 
 	recorded := make(map[string]string, len(kinds))
 	for _, kind := range kinds {
 		specPath := filepath.Join(root, specRel, kind+".yaml")
-		if _, err := os.Stat(specPath); err != nil {
+		if _, err := fileutil.Stat(specPath); err != nil {
 			return nil, fmt.Errorf("work pack kind %s spec: %w", kind, err)
 		}
 		if _, skip := kindsWithoutLifecycle[kind]; !skip {
 			lifecyclePath := filepath.Join(root, lifecycleRel, kind+"_lifecycle.yaml")
-			if _, err := os.Stat(lifecyclePath); err != nil {
+			if _, err := fileutil.Stat(lifecyclePath); err != nil {
 				return nil, fmt.Errorf("work pack kind %s lifecycle: %w", kind, err)
 			}
 		}
