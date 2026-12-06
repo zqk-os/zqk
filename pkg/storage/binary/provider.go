@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 
 	"github.com/zqk-os/zqk/pkg/specbuilder/registry"
 )
@@ -23,7 +24,27 @@ func NewBinaryStorageProvider(reg *registry.FieldRegistry) *BinaryStorageProvide
 
 // WriteObject writes an object using stable FieldID-based positional indices.
 func (p *BinaryStorageProvider) WriteObject(w io.Writer, data map[string]any) error {
-	for _, meta := range p.registry.Fields {
+	if p == nil || p.registry == nil {
+		return errors.New("binary storage provider registry is nil")
+	}
+	if w == nil {
+		return errors.New("binary storage writer is nil")
+	}
+
+	keys := make([]string, 0, len(p.registry.Fields))
+	for k := range p.registry.Fields {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		fi, fj := p.registry.Fields[keys[i]], p.registry.Fields[keys[j]]
+		if fi.ID != fj.ID {
+			return fi.ID < fj.ID
+		}
+		return keys[i] < keys[j]
+	})
+
+	for _, k := range keys {
+		meta := p.registry.Fields[k]
 		val, ok := data[meta.Name]
 		if !ok {
 			continue
