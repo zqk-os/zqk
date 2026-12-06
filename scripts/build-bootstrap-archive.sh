@@ -23,8 +23,7 @@ mkdir -p "$ARCHIVE_DIR"
 ARCHIVE_TMP="$(mktemp "${ARCHIVE_DIR}/.bootstrap.tar.gz.XXXXXX")"
 MANIFEST_TMP="$(mktemp "${ARCHIVE_DIR}/.manifest.txt.XXXXXX")"
 # Staging: _internal at root, cli_specs under cli_specs/, scripts/scheduler_jobs under scripts/ for extract mapping
-STAGING="${TMPDIR:-/tmp}/zqk-bootstrap-staging.$$"
-mkdir -p "$STAGING"
+STAGING="$(mktemp -d "${TMPDIR:-/tmp}/zqk-bootstrap-staging.XXXXXX")"
 trap 'rm -rf "$STAGING"; rm -f "$ARCHIVE_TMP" "$MANIFEST_TMP"' EXIT
 
 # macOS: avoid copying AppleDouble sidecars; COPYFILE_DISABLE also suppresses creating new ones during cp.
@@ -138,6 +137,12 @@ rm -f "$STAGING/cli_specs/agent/orchestrate_command.yaml" 2>/dev/null || true
 # A commit-derived default makes committing the archive invalidate it immediately
 # when HEAD advances. Release builders may override this standard fixed epoch.
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-946684800}"
+case "$SOURCE_DATE_EPOCH" in
+	''|*[!0-9]*)
+		echo "Error: SOURCE_DATE_EPOCH must be a non-negative integer (got '$SOURCE_DATE_EPOCH')" >&2
+		exit 1
+		;;
+esac
 TOUCH_TS="$(date -u -r "$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M.%S' 2>/dev/null || date -u -d "@$SOURCE_DATE_EPOCH" '+%Y%m%d%H%M.%S' 2>/dev/null || date -u '+%Y%m%d%H%M.%S')"
 find "$STAGING" -exec touch -h -t "$TOUCH_TS" {} + 2>/dev/null || true
 
@@ -152,6 +157,7 @@ fi
 (cd "$STAGING" && find . | sort | tar $TAR_EXTRA_FLAGS --no-recursion -cf - -T - | gzip -n > "$ARCHIVE_TMP")
 # Traceability: list all paths in the archive (REQ-9011)
 tar tzf "$ARCHIVE_TMP" | sort > "$MANIFEST_TMP"
+chmod 0644 "$ARCHIVE_TMP" "$MANIFEST_TMP"
 mv "$ARCHIVE_TMP" "$ARCHIVE"
 mv "$MANIFEST_TMP" "$MANIFEST"
 ENTRY_COUNT="$(wc -l < "$MANIFEST" | tr -d ' ')"

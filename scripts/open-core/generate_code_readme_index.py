@@ -11,6 +11,7 @@ and providing accurate descriptions for every component.
 import os
 import re
 import sys
+import tempfile
 from typing import Dict, List, Optional, Tuple
 
 PACKAGE_FALLBACK_DESCRIPTIONS: Dict[str, str] = {
@@ -250,7 +251,10 @@ PACKAGE_FALLBACK_DESCRIPTIONS: Dict[str, str] = {
 
 def extract_go_doc_comment(pkg_dir: str) -> str:
     """Inspects Go files in the package directory to find package doc comments."""
-    go_files = [f for f in os.listdir(pkg_dir) if f.endswith(".go")]
+    go_files = sorted(
+        f for f in os.listdir(pkg_dir)
+        if f.endswith(".go") and not f.startswith("._") and not os.path.islink(os.path.join(pkg_dir, f))
+    )
     if not go_files:
         return ""
         
@@ -333,16 +337,22 @@ def extract_readme_description(readme_path: str) -> str:
 
 def inspect_package(base_dir: str, pkg_name: str, import_prefix: str) -> Dict:
     pkg_dir = os.path.join(base_dir, pkg_name)
-    all_files = os.listdir(pkg_dir) if os.path.isdir(pkg_dir) else []
-    go_files = [f for f in all_files if f.endswith(".go")]
+    all_files = sorted(os.listdir(pkg_dir)) if os.path.isdir(pkg_dir) else []
+    go_files = [
+        f for f in all_files
+        if f.endswith(".go") and not f.startswith("._") and not os.path.islink(os.path.join(pkg_dir, f))
+    ]
     impl_files = [f for f in go_files if not f.endswith("_test.go")]
     test_files = [f for f in go_files if f.endswith("_test.go")]
 
     subpkgs = []
-    for d in sorted(all_files):
+    for d in all_files:
         sub_p = os.path.join(pkg_dir, d)
-        if os.path.isdir(sub_p) and not d.startswith("."):
-            if any(f.endswith(".go") for f in os.listdir(sub_p)):
+        if os.path.isdir(sub_p) and not os.path.islink(sub_p) and not d.startswith("."):
+            if any(
+                f.endswith(".go") and not f.startswith("._") and not os.path.islink(os.path.join(sub_p, f))
+                for f in os.listdir(sub_p)
+            ):
                 subpkgs.append(d)
 
     readme_path = os.path.join(pkg_dir, "README.md")
@@ -395,8 +405,10 @@ def generate_readme_index(repo_root: str, target_sub: str = "pkg") -> str:
     section_title = "Internal Packages Index" if is_internal else "Packages Index"
 
     subdirs = sorted([
-        d for d in os.listdir(base_dir) 
-        if os.path.isdir(os.path.join(base_dir, d)) and not d.startswith(".")
+        d for d in os.listdir(base_dir)
+        if os.path.isdir(os.path.join(base_dir, d))
+        and not os.path.islink(os.path.join(base_dir, d))
+        and not d.startswith(".")
     ])
 
     pkg_infos = []
@@ -479,15 +491,26 @@ def generate_readme_index(repo_root: str, target_sub: str = "pkg") -> str:
 
     content = "\n".join(lines)
     readme_out = os.path.join(base_dir, "README.md")
-    with open(readme_out, "w", encoding="utf-8") as f:
-        f.write(content)
+    fd, tmp_path = tempfile.mkstemp(prefix=".README.md.", dir=base_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, readme_out)
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
 
     print(f"✅ Generated {readme_out} with {len(pkg_infos)} packages (100% documented, zero blanks).")
     return content
 
 def main():
     target = sys.argv[1] if len(sys.argv) > 1 else "all"
-    
+    if target not in ("pkg", "internal", "all"):
+        print(f"Error: unknown target '{target}' (expected: pkg, internal, or all)", file=sys.stderr)
+        sys.exit(2)
+
     script_dir = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.abspath(os.path.join(script_dir, "../.."))
 
