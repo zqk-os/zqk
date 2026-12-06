@@ -16,9 +16,31 @@ seated_kernel() {
   [ -d "$1/.zqk/process" ] || [ -f "$1/.env" ]
 }
 
-if [ -d "$CANDIDATE_DIR" ]; then
-  CANDIDATE_DIR="$(cd "$CANDIDATE_DIR" && pwd)"
+if [ -z "${CANDIDATE_DIR:-}" ]; then
+  echo "REFUSE: CANDIDATE_DIR cannot be empty." >&2
+  exit 2
 fi
+if [ -d "$CANDIDATE_DIR" ]; then
+  CANDIDATE_DIR="$(cd -P "$CANDIDATE_DIR" && pwd)"
+fi
+REPO_ROOT_PHYS="$(cd -P "$REPO_ROOT" && pwd)"
+HOME_PHYS=""
+if [ -n "${HOME:-}" ] && [ -d "${HOME}" ]; then
+  HOME_PHYS="$(cd -P "${HOME}" && pwd)"
+fi
+# Hard fail-closed guard against destructive rm -rf on /, $HOME, $REPO_ROOT, or any ancestor of $REPO_ROOT.
+if [ "$CANDIDATE_DIR" = "/" ] || \
+   { [ -n "$HOME_PHYS" ] && [ "$CANDIDATE_DIR" = "$HOME_PHYS" ]; } || \
+   [ "$CANDIDATE_DIR" = "$REPO_ROOT_PHYS" ]; then
+  echo "REFUSE: refusing to rm -rf protected directory $CANDIDATE_DIR" >&2
+  exit 2
+fi
+case "$REPO_ROOT_PHYS" in
+  "$CANDIDATE_DIR"/*)
+    echo "REFUSE: refusing to rm -rf ancestor of repository root ($CANDIDATE_DIR)" >&2
+    exit 2
+    ;;
+esac
 # Refuse by directory name, not "parent of this script". A worktree's parent is
 # not ~/zqk-restore-clone, so path equality against SIBLING is not enough.
 if [ "$(basename "$CANDIDATE_DIR")" = "zqk-public-candidate" ] && [ "${ZQK_PUBLIC_CANDIDATE_ALLOW_CLOBBER:-}" != "1" ]; then
