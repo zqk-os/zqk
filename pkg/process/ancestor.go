@@ -84,7 +84,11 @@ func IsAncestorPID(ancestor, descendant int) bool {
 		seen[pid] = struct{}{}
 		var next int
 		if pmap != nil {
-			next = pmap[pid]
+			if p, ok := pmap[pid]; ok {
+				next = p
+			} else {
+				next = ParentPID(pid)
+			}
 		} else {
 			next = ParentPID(pid)
 		}
