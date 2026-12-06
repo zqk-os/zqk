@@ -30,6 +30,15 @@ func NewListener(router *events.Router, engine *Engine) *Listener {
 // Start subscribes to the event mesh and processes events in the background.
 // When a MaturationReport is mutated, it autonomously triggers a breeding pass.
 func (l *Listener) Start(ctx context.Context) {
+	if l == nil || l.router == nil || l.engine == nil || l.ch == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return
+	}
 	l.router.Subscribe(l.insp, l.ch)
 
 	goroutinelabels.StartNamedGoroutine("skill-breeding-listener", "listen for skill breeding events", func() {
@@ -39,7 +48,10 @@ func (l *Listener) Start(ctx context.Context) {
 				select {
 				case <-ctx.Done():
 					return
-				case shape := <-l.ch:
+				case shape, ok := <-l.ch:
+					if !ok {
+						return
+					}
 					if shape.Kind == objects.MaturationReport {
 						log := logging.GetLoggerFromContext(ctx)
 						log.LogInfo("ambient event triggered breeding check", logging.String("target_id", shape.TargetID))

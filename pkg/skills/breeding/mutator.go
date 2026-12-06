@@ -9,7 +9,6 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -27,6 +26,19 @@ func NewLLMSkillMutator(client llm.Client) *LLMSkillMutator {
 // MutateSkill reads the skill file at originalFilePath, generates an improved version
 // guided by feedback, writes the mutated skill to a new file, and returns the new file path.
 func (m *LLMSkillMutator) MutateSkill(ctx context.Context, originalFilePath string, feedback []string) (string, error) {
+	if m == nil {
+		return "", fmt.Errorf("skill mutator is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	originalFilePath = strings.TrimSpace(originalFilePath)
+	if originalFilePath == "" {
+		return "", fmt.Errorf("original skill file path cannot be empty")
+	}
 	contentBytes, err := fileutil.ReadFile(originalFilePath)
 	if err != nil {
 		return "", fmt.Errorf("read original skill %s: %w", originalFilePath, err)
@@ -36,7 +48,7 @@ func (m *LLMSkillMutator) MutateSkill(ctx context.Context, originalFilePath stri
 	dir := filepath.Dir(originalFilePath)
 	ext := filepath.Ext(originalFilePath)
 	base := strings.TrimSuffix(filepath.Base(originalFilePath), ext)
-	newFilename := fmt.Sprintf("%s_mutated_%d%s", base, time.Now().UnixNano(), ext)
+	newFilename := fmt.Sprintf("%s_mutated_%d%s", base, time.Now().UTC().UnixNano(), ext)
 	newPath := filepath.Join(dir, newFilename)
 
 	var mutatedContent string
@@ -71,7 +83,7 @@ func (m *LLMSkillMutator) MutateSkill(ctx context.Context, originalFilePath stri
 		)
 	}
 
-	if err := fileutil.WriteFile(newPath, []byte(mutatedContent), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteStandardFile(newPath, []byte(mutatedContent)); err != nil {
 		return "", fmt.Errorf("write mutated skill %s: %w", newPath, err)
 	}
 
