@@ -1213,13 +1213,17 @@ func (p *PartitionedSubscriberPool) runWorker(ctx context.Context, primaryNode s
 			continue
 		}
 
+		idleTimer := time.NewTimer(5 * time.Millisecond)
 		select {
 		case <-p.stopCh:
+			idleTimer.Stop()
 			return
 		case <-ctx.Done():
+			idleTimer.Stop()
 			return
 		case <-p.wakeCh:
-		case <-time.After(5 * time.Millisecond):
+			idleTimer.Stop()
+		case <-idleTimer.C:
 		}
 	}
 }

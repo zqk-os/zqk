@@ -49,10 +49,12 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		for {
 			runSubscriberLoop(cmd.Context(), logger, tcpAddr, root, agentID, personaRef, autoAck)
 
+			retryTimer := time.NewTimer(5 * time.Second)
 			select {
 			case <-cmd.Context().Done():
+				retryTimer.Stop()
 				return nil
-			case <-time.After(5 * time.Second):
+			case <-retryTimer.C:
 			}
 		}
 	})(cmd, nil)

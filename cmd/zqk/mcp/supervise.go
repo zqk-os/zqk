@@ -83,10 +83,12 @@ func runSupervise(cmd *cobra.Command, _ []string) error {
 				if logF != nil {
 					_ = logF.Close()
 				}
+				pollTimer := time.NewTimer(5 * time.Second)
 				select {
 				case <-proc.OperationContext().Done():
+					pollTimer.Stop()
 					return nil
-				case <-time.After(5 * time.Second):
+				case <-pollTimer.C:
 				}
 			}
 		}
@@ -115,10 +117,12 @@ func runSupervise(cmd *cobra.Command, _ []string) error {
 		// Persist the child pid immediately so --status is useful before the loop writes it.
 		_ = writePIDFile(target.supPidFile, supCmd.Process.Pid)
 
+		bootTimer := time.NewTimer(300 * time.Millisecond)
 		select {
 		case <-proc.OperationContext().Done():
+			bootTimer.Stop()
 			return proc.OperationContext().Err()
-		case <-time.After(300 * time.Millisecond):
+		case <-bootTimer.C:
 		}
 		runEnsureOnce(target.projectRoot, target.addr)
 
