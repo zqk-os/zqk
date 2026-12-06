@@ -2,13 +2,17 @@ package cli
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -45,6 +49,7 @@ type CommandSpecBuilder struct {
 	runERegistry map[string]func(*cobra.Command, []string) error // Registry for RunE functions
 	processor    ProcessorProvider                               // Optional processor for context-constrained loading
 	specsDir     string                                          // Base directory for resolving spec references
+	visitedSpecs map[string]bool                                 // Active ancestor spec paths for cycle detection
 }
 
 // NewCommandSpecBuilder creates a new command spec builder
@@ -58,6 +63,9 @@ func NewCommandSpecBuilder(spec *CommandSpec) *CommandSpecBuilder {
 // WithProcessor sets the processor provider for context-constrained resource loading
 // This enables loading external spec references with proper project root resolution
 func (b *CommandSpecBuilder) WithProcessor(processor ProcessorProvider) *CommandSpecBuilder {
+	if b == nil {
+		return nil
+	}
 	b.processor = processor
 	return b
 }
@@ -65,6 +73,9 @@ func (b *CommandSpecBuilder) WithProcessor(processor ProcessorProvider) *Command
 // WithSpecsDir sets the base directory for resolving spec references
 // If not set, will use project root from processor if available
 func (b *CommandSpecBuilder) WithSpecsDir(specsDir string) *CommandSpecBuilder {
+	if b == nil {
+		return nil
+	}
 	b.specsDir = specsDir
 	return b
 }
@@ -72,12 +83,21 @@ func (b *CommandSpecBuilder) WithSpecsDir(specsDir string) *CommandSpecBuilder {
 // RegisterRunE registers a RunE function by name
 // This allows specs to reference RunE functions by name
 func (b *CommandSpecBuilder) RegisterRunE(name string, runE func(*cobra.Command, []string) error) *CommandSpecBuilder {
+	if b == nil {
+		return nil
+	}
+	if b.runERegistry == nil {
+		b.runERegistry = make(map[string]func(*cobra.Command, []string) error)
+	}
 	b.runERegistry[name] = runE
 	return b
 }
 
 // Build builds a cobra.Command from the spec
 func (b *CommandSpecBuilder) Build() (*cobra.Command, error) {
+	if b == nil || b.spec == nil {
+		return nil, errfmt.Errorf("command spec is nil")
+	}
 	if err := b.spec.Validate(); err != nil {
 		return nil, errfmt.Newf("invalid command spec").Wrap(err)
 	}
@@ -149,25 +169,40 @@ func (b *CommandSpecBuilder) Build() (*cobra.Command, error) {
 
 // buildArgs builds cobra.PositionalArgs from ArgsSpec
 func (b *CommandSpecBuilder) buildArgs(spec *ArgsSpec) (cobra.PositionalArgs, error) {
+	if spec == nil {
+		return nil, errfmt.Errorf("args spec is nil")
+	}
 	switch spec.Type {
 	case "exact":
 		if spec.Count == nil {
 			return nil, errfmt.Errorf("exact args type requires count")
+		}
+		if *spec.Count < 0 {
+			return nil, errfmt.Errorf("exact args count must be non-negative (got %d)", *spec.Count)
 		}
 		return cobra.ExactArgs(*spec.Count), nil
 	case "minimum":
 		if spec.Min == nil {
 			return nil, errfmt.Errorf("minimum args type requires min")
 		}
+		if *spec.Min < 0 {
+			return nil, errfmt.Errorf("minimum args min must be non-negative (got %d)", *spec.Min)
+		}
 		return cobra.MinimumNArgs(*spec.Min), nil
 	case "maximum":
 		if spec.Max == nil {
 			return nil, errfmt.Errorf("maximum args type requires max")
 		}
+		if *spec.Max < 0 {
+			return nil, errfmt.Errorf("maximum args max must be non-negative (got %d)", *spec.Max)
+		}
 		return cobra.MaximumNArgs(*spec.Max), nil
 	case "range":
 		if spec.Min == nil || spec.Max == nil {
 			return nil, errfmt.Errorf("range args type requires both min and max")
+		}
+		if *spec.Min < 0 || *spec.Max < 0 || *spec.Min > *spec.Max {
+			return nil, errfmt.Errorf("invalid range args bounds: min=%d max=%d", *spec.Min, *spec.Max)
 		}
 		return cobra.RangeArgs(*spec.Min, *spec.Max), nil
 	case "no_args":
@@ -254,6 +289,11 @@ func (b *CommandSpecBuilder) buildSubcommand(spec SubcommandSpec) (*cobra.Comman
 			return nil, errfmt.Errorf("failed to resolve spec path for %s: %w", spec.SpecRef, err)
 		}
 
+		cleanPath := filepath.Clean(specPath)
+		if b.visitedSpecs[cleanPath] {
+			return nil, errfmt.Errorf("circular spec_ref detected: %s", cleanPath)
+		}
+
 		// Load spec from file
 		loadedSpec, err := b.loadSpecFromFile(specPath)
 		if err != nil {
@@ -262,6 +302,9 @@ func (b *CommandSpecBuilder) buildSubcommand(spec SubcommandSpec) (*cobra.Comman
 
 		// Build subcommand from loaded spec
 		subBuilder := NewCommandSpecBuilder(loadedSpec)
+		subBuilder.visitedSpecs = make(map[string]bool, len(b.visitedSpecs))
+		maps.Copy(subBuilder.visitedSpecs, b.visitedSpecs)
+		subBuilder.visitedSpecs[cleanPath] = true
 		// Copy runE registry and processor
 		for k, v := range b.runERegistry {
 			subBuilder.RegisterRunE(k, v)
@@ -282,52 +325,63 @@ func (b *CommandSpecBuilder) buildSubcommand(spec SubcommandSpec) (*cobra.Comman
 // resolveSpecPath resolves a spec reference to an absolute file path
 // Uses coordinator pattern: project root from processor > specsDir > current directory
 func (b *CommandSpecBuilder) resolveSpecPath(specRef string) (string, error) {
-	// If already absolute, return as-is
+	if err := strutil.ErrorOnBlank(specRef, "spec_ref"); err != nil {
+		return "", err
+	}
+
+	var absPath string
 	if filepath.IsAbs(specRef) {
-		return specRef, nil
-	}
-
-	// Try to resolve relative to specsDir or project root (coordinator pattern)
-	var baseDir string
-	if b.specsDir != emptyValue {
-		baseDir = b.specsDir
-	} else if b.processor != nil {
-		projectRoot := b.processor.ProjectRoot()
-		if projectRoot != emptyValue {
-			// Use standard command specs directory structure
-			baseDir = filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
+		absPath = filepath.Clean(specRef)
+	} else {
+		// Try to resolve relative to specsDir or project root (coordinator pattern)
+		var baseDir string
+		if b.specsDir != emptyValue {
+			joined, err := safepath.JoinUnderRoot(b.specsDir, specRef)
+			if err != nil {
+				return "", errfmt.Errorf("spec path traversal detected: %w", err)
+			}
+			absPath, err = filepath.Abs(joined)
+			if err != nil {
+				return "", errfmt.Newf("failed to resolve absolute path").Wrap(err)
+			}
+		} else {
+			if b.processor != nil {
+				projectRoot := b.processor.ProjectRoot()
+				if projectRoot != emptyValue {
+					// Use standard command specs directory structure
+					baseDir = filepath.Join(projectRoot, paths.ProjectDataDir, paths.CLISpecsDir)
+				}
+			}
+			if baseDir == emptyValue {
+				// Fallback to current directory
+				cwd, err := fileutil.Getwd()
+				if err != nil {
+					return "", errfmt.Newf("failed to get current directory").Wrap(err)
+				}
+				baseDir = cwd
+			}
+			var err error
+			absPath, err = filepath.Abs(filepath.Join(baseDir, specRef))
+			if err != nil {
+				return "", errfmt.Newf("failed to resolve absolute path").Wrap(err)
+			}
 		}
 	}
 
-	if baseDir == emptyValue {
-		// Fallback to current directory
-		cwd, err := fileutil.Getwd()
-		if err != nil {
-			return "", errfmt.Newf("failed to get current directory").Wrap(err)
-		}
-		baseDir = cwd
-	}
-
-	// Resolve path (coordinator pattern: respect context constraints)
-	resolved := filepath.Join(baseDir, specRef)
-
-	// Ensure it's absolute
-	absPath, err := filepath.Abs(resolved)
-	if err != nil {
-		return "", errfmt.Newf("failed to resolve absolute path").Wrap(err)
-	}
-
-	// Validate path is within project root (security constraint - coordinator pattern)
+	// Validate path is within project root (security constraint - coordinator pattern),
+	// including when specRef was provided as an absolute path.
 	if b.processor != nil {
 		projectRoot := b.processor.ProjectRoot()
 		if projectRoot != emptyValue {
-			// Ensure resolved path is within project root (coordinator pattern constraint)
-			relPath, err := filepath.Rel(projectRoot, absPath)
+			absRoot, err := filepath.Abs(projectRoot)
+			if err != nil {
+				return "", errfmt.Newf("failed to resolve project root").Wrap(err)
+			}
+			relPath, err := filepath.Rel(absRoot, absPath)
 			if err != nil {
 				return "", errfmt.Newf("spec path outside project root").Wrap(err)
 			}
-			// Check for path traversal attempts
-			if filepath.IsAbs(relPath) || relPath == ".." || len(relPath) >= 3 && relPath[:3] == "../" {
+			if filepath.IsAbs(relPath) || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
 				return "", errfmt.Errorf("spec path traversal detected: %s", relPath)
 			}
 		}
@@ -381,24 +435,39 @@ func NewCRUDCommandSpecBuilder(spec *CRUDCommandSpec) *CRUDCommandSpecBuilder {
 
 // WithProcessor sets the processor provider for context-constrained resource loading
 func (b *CRUDCommandSpecBuilder) WithProcessor(processor ProcessorProvider) *CRUDCommandSpecBuilder {
+	if b == nil {
+		return nil
+	}
 	b.processor = processor
 	return b
 }
 
 // WithSpecsDir sets the base directory for resolving spec references
 func (b *CRUDCommandSpecBuilder) WithSpecsDir(specsDir string) *CRUDCommandSpecBuilder {
+	if b == nil {
+		return nil
+	}
 	b.specsDir = specsDir
 	return b
 }
 
 // RegisterRunE registers a RunE function by name
 func (b *CRUDCommandSpecBuilder) RegisterRunE(name string, runE func(*cobra.Command, []string) error) *CRUDCommandSpecBuilder {
+	if b == nil {
+		return nil
+	}
+	if b.runERegistry == nil {
+		b.runERegistry = make(map[string]func(*cobra.Command, []string) error)
+	}
 	b.runERegistry[name] = runE
 	return b
 }
 
 // Build builds a cobra.Command from the CRUD spec
 func (b *CRUDCommandSpecBuilder) Build() (*cobra.Command, error) {
+	if b == nil || b.spec == nil {
+		return nil, errfmt.Errorf("CRUD command spec is nil")
+	}
 	if err := b.spec.Validate(); err != nil {
 		return nil, errfmt.Newf("invalid CRUD command spec").Wrap(err)
 	}
