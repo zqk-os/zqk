@@ -6,6 +6,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -471,7 +472,7 @@ func (a *RSAAccumulator) VerifyAttestation(att *StateAttestation) (bool, error) 
 	if _, seen := a.seenNonces[att.Nonce]; seen {
 		return false, fmt.Errorf("%w: attestation nonce %q already consumed", ErrReplayDetected, att.Nonce)
 	}
-	if att.StateDigest != a.stateDigestLocked() {
+	if subtle.ConstantTimeCompare([]byte(att.StateDigest), []byte(a.stateDigestLocked())) != 1 {
 		return false, fmt.Errorf("%w: attestation state digest mismatch", ErrInvalidWitness)
 	}
 	if att.Epoch != a.epoch || att.Witness.Epoch != att.Epoch {

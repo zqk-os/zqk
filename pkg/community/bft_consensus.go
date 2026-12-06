@@ -1,6 +1,7 @@
 package community
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"sync"
@@ -241,11 +242,12 @@ func (e *BFTEngine) SubmitProposal(p Proposal) error {
 	}
 	key := roundKey{height: p.Height, view: p.View}
 	if existing, ok := e.rounds[key]; ok {
-		if existing.proposal.ProposerID == p.ProposerID && existing.proposal.Digest != p.Digest {
+		digestDiffers := subtle.ConstantTimeCompare([]byte(existing.proposal.Digest), []byte(p.Digest)) != 1
+		if existing.proposal.ProposerID == p.ProposerID && digestDiffers {
 			e.slashLocked(p.ProposerID, p.Height, p.View, PhasePrepare, existing.proposal.Digest, p.Digest)
 			return errors.New(errEquivocationDetect)
 		}
-		if existing.proposal.Digest != p.Digest {
+		if digestDiffers {
 			return errors.New("conflicting proposal already active for round")
 		}
 		return nil
@@ -278,7 +280,7 @@ func (e *BFTEngine) CastVote(v Vote) (ConsensusPhase, error) {
 	}
 	phaseVotes := e.ensurePhaseVotesLocked(round, v.Phase)
 	if prev, seen := phaseVotes[v.ValidatorID]; seen {
-		if prev.ProposalDigest != v.ProposalDigest {
+		if subtle.ConstantTimeCompare([]byte(prev.ProposalDigest), []byte(v.ProposalDigest)) != 1 {
 			e.slashLocked(v.ValidatorID, v.Height, v.View, v.Phase, prev.ProposalDigest, v.ProposalDigest)
 			delete(phaseVotes, v.ValidatorID)
 			return round.phase, errors.New(errEquivocationDetect)
@@ -288,7 +290,7 @@ func (e *BFTEngine) CastVote(v Vote) (ConsensusPhase, error) {
 	if v.Phase != round.phase {
 		return round.phase, errors.New(errInvalidPhaseOrder)
 	}
-	if v.ProposalDigest != round.proposal.Digest {
+	if subtle.ConstantTimeCompare([]byte(v.ProposalDigest), []byte(round.proposal.Digest)) != 1 {
 		return round.phase, errors.New(errDigestMismatch)
 	}
 	phaseVotes[v.ValidatorID] = v
