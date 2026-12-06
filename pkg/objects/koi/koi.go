@@ -46,7 +46,11 @@ func checkStatus(m map[string]any, fn func(sc objects.IStatusChecker, kind, stat
 	if kind == "" || st == "" {
 		return false
 	}
-	return fn(objects.GetGlobalStatusChecker(), kind, st)
+	sc := objects.GetGlobalStatusChecker()
+	if sc == nil {
+		return false
+	}
+	return fn(sc, kind, st)
 }
 
 // IsTerminal reports whether the object has reached a terminal lifecycle state,
@@ -136,12 +140,16 @@ func getInt(v any) (int, bool) {
 		}
 		return int(val), true
 	case float64:
-		if val < float64(math.MinInt) || val > float64(math.MaxInt) {
+		if math.IsNaN(val) || math.IsInf(val, 0) || val < float64(math.MinInt) || val >= float64(math.MaxInt) {
 			return 0, false
 		}
 		return int(val), true
 	case float32:
-		return int(val), true
+		f := float64(val)
+		if math.IsNaN(f) || math.IsInf(f, 0) || f < float64(math.MinInt) || f >= float64(math.MaxInt) {
+			return 0, false
+		}
+		return int(f), true
 	case json.Number:
 		if i, err := strconv.Atoi(string(val)); err == nil {
 			return i, true
@@ -163,9 +171,16 @@ func getInt64(v any) (int64, bool) {
 	case int32:
 		return int64(val), true
 	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) || val < float64(math.MinInt64) || val >= float64(math.MaxInt64) {
+			return 0, false
+		}
 		return int64(val), true
 	case float32:
-		return int64(val), true
+		f := float64(val)
+		if math.IsNaN(f) || math.IsInf(f, 0) || f < float64(math.MinInt64) || f >= float64(math.MaxInt64) {
+			return 0, false
+		}
+		return int64(f), true
 	case json.Number:
 		if i, err := val.Int64(); err == nil {
 			return i, true
