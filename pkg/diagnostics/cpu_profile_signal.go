@@ -101,7 +101,7 @@ func runCPUProfileDump() {
 			Log()
 		return
 	}
-	f, err := fileutil.Create(path)
+	f, err := fileutil.OpenFile(path, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm600)
 	if err != nil {
 		logging.Fluent(logger).Warn("[pprof] CPU profile failed (create)").
 			WithError(err).
