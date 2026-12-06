@@ -1,6 +1,8 @@
 package testing
 
 import (
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -37,9 +39,16 @@ func init() {
 
 // Register registers a named processor factory
 func (r *ProcessorRegistry) Register(name string, factory func() ResponseProcessor) {
+	name = strings.TrimSpace(name)
+	if r == nil || name == "" || factory == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&r.mu, pkgmcp.LockNameProcessorRegistryRegister, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
+			if r.processors == nil {
+				r.processors = make(map[string]func() ResponseProcessor)
+			}
 			r.processors[name] = factory
 			return nil
 		},
@@ -48,6 +57,9 @@ func (r *ProcessorRegistry) Register(name string, factory func() ResponseProcess
 
 // Get creates an instance of a named processor
 func (r *ProcessorRegistry) Get(name string) (ResponseProcessor, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("processor registry is nil")
+	}
 	var factory func() ResponseProcessor
 	var exists bool
 	_ = concurrency.RunInRLockWithLogger(
@@ -60,7 +72,7 @@ func (r *ProcessorRegistry) Get(name string) (ResponseProcessor, error) {
 		},
 	)
 
-	if !exists {
+	if !exists || factory == nil {
 		return nil, errfmt.Errorf("unknown processor: %s", name)
 	}
 	return factory(), nil
@@ -68,6 +80,9 @@ func (r *ProcessorRegistry) Get(name string) (ResponseProcessor, error) {
 
 // List returns all registered processor names
 func (r *ProcessorRegistry) List() []string {
+	if r == nil {
+		return nil
+	}
 	var names []string
 	_ = concurrency.RunInRLockWithLogger(
 		&r.mu, pkgmcp.LockNameProcessorRegistryList, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
@@ -79,6 +94,7 @@ func (r *ProcessorRegistry) List() []string {
 			return nil
 		},
 	)
+	sort.Strings(names)
 	return names
 }
 
