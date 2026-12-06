@@ -3,10 +3,12 @@ package capability
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var (
@@ -50,16 +52,33 @@ func NewRegistry() Registry {
 }
 
 func (r *defaultRegistry) Register(c Capability) error {
+	if r == nil {
+		return errors.New("capability registry is nil")
+	}
+	if c == nil {
+		return errors.New("capability is nil")
+	}
+	name := strings.TrimSpace(c.Name())
+	if err := strutil.ErrorOnBlank(name, "capability name cannot be blank"); err != nil {
+		return err
+	}
 	return concurrency.RunInLock(&r.mu, func() error {
-		if _, exists := r.capabilities[c.Name()]; exists {
+		if r.capabilities == nil {
+			r.capabilities = make(map[string]Capability)
+		}
+		if _, exists := r.capabilities[name]; exists {
 			return ErrCapabilityExists
 		}
-		r.capabilities[c.Name()] = c
+		r.capabilities[name] = c
 		return nil
 	})
 }
 
 func (r *defaultRegistry) Get(name string) (Capability, error) {
+	if r == nil {
+		return nil, ErrCapabilityNotFound
+	}
+	name = strings.TrimSpace(name)
 	var c Capability
 	err := concurrency.RunInRLock(&r.mu, func() error {
 		capVal, ok := r.capabilities[name]
@@ -76,6 +95,9 @@ func (r *defaultRegistry) Get(name string) (Capability, error) {
 }
 
 func (r *defaultRegistry) List() []Capability {
+	if r == nil {
+		return nil
+	}
 	var list []Capability
 	_ = concurrency.RunInRLock(&r.mu, func() error {
 		list = make([]Capability, 0, len(r.capabilities))
@@ -83,6 +105,9 @@ func (r *defaultRegistry) List() []Capability {
 			list = append(list, c)
 		}
 		return nil
+	})
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].Name() < list[j].Name()
 	})
 	return list
 }
@@ -95,12 +120,15 @@ func Authorize(ctx context.Context, reg Registry, name string, evalCtx EvalConte
 	if reg == nil {
 		return ErrPolicyRejected
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return ErrPolicyRejected
 	}
 	c, err := reg.Get(name)
-	if err != nil {
+	if err != nil || c == nil {
 		return ErrPolicyRejected
 	}
 	ok, err := c.EvaluatePolicy(ctx, evalCtx)
@@ -143,6 +171,12 @@ func NewSynthesisPipeline(r Registry) *SynthesisPipeline {
 
 // Synthesize validates that capability synthesis has at least one associated test_case before registration.
 func (p *SynthesisPipeline) Synthesize(c Capability, testCaseRefs []string) error {
+	if p == nil || p.registry == nil {
+		return errors.New("synthesis pipeline registry is nil")
+	}
+	if c == nil {
+		return errors.New("capability is nil")
+	}
 	validCount := 0
 	for _, ref := range testCaseRefs {
 		if strings.TrimSpace(ref) != "" {
