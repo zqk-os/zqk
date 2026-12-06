@@ -89,10 +89,18 @@ func stageIngest(_ *pipeline.Context, payload any) (any, error) {
 	return s, nil
 }
 
-func stageNormalize(pctx *pipeline.Context, pl any) (any, error) {
+func requireState(stage string, pl any) (*State, error) {
 	s, ok := pl.(*State)
-	if !ok {
-		return nil, errfmt.Errorf("SPEC_ORIGIN_NORMALIZE: expected *State, got %T", pl)
+	if !ok || s == nil {
+		return nil, errfmt.Errorf("%s: expected non-nil *State, got %T", stage, pl)
+	}
+	return s, nil
+}
+
+func stageNormalize(pctx *pipeline.Context, pl any) (any, error) {
+	s, err := requireState("SPEC_ORIGIN_NORMALIZE", pl)
+	if err != nil {
+		return nil, err
 	}
 	if pctx != nil && pctx.Outcome != nil {
 		pctx.Outcome[pipeline.OutcomeKeySpecPath] = s.SpecPath
@@ -106,9 +114,9 @@ func stageNormalize(pctx *pipeline.Context, pl any) (any, error) {
 }
 
 func stageDecide(pctx *pipeline.Context, pl any) (any, error) {
-	s, ok := pl.(*State)
-	if !ok {
-		return nil, errfmt.Errorf("SPEC_ORIGIN_DECIDE: expected *State, got %T", pl)
+	s, err := requireState("SPEC_ORIGIN_DECIDE", pl)
+	if err != nil {
+		return nil, err
 	}
 	if pctx != nil && pctx.Outcome != nil {
 		pctx.Outcome[pipeline.OutcomeKeyPlanDryRun] = s.Opts.DryRun
@@ -120,9 +128,9 @@ func stageDecide(pctx *pipeline.Context, pl any) (any, error) {
 }
 
 func stageCommit(pctx *pipeline.Context, pl any) (any, error) {
-	s, ok := pl.(*State)
-	if !ok {
-		return nil, errfmt.Errorf("SPEC_ORIGIN_COMMIT: expected *State, got %T", pl)
+	s, err := requireState("SPEC_ORIGIN_COMMIT", pl)
+	if err != nil {
+		return nil, err
 	}
 	st, err := fileutil.Stat(s.SpecPath)
 	if err != nil {
@@ -138,9 +146,9 @@ func stageCommit(pctx *pipeline.Context, pl any) (any, error) {
 }
 
 func stageCrossMembrane(pctx *pipeline.Context, pl any) (any, error) {
-	s, ok := pl.(*State)
-	if !ok {
-		return nil, errfmt.Errorf("SPEC_ORIGIN_CROSS_MEMBRANE: expected *State, got %T", pl)
+	s, err := requireState("SPEC_ORIGIN_CROSS_MEMBRANE", pl)
+	if err != nil {
+		return nil, err
 	}
 
 	if s.Opts.DryRun {
@@ -233,6 +241,9 @@ func loadYAMLConfigDoc(path string) (*yamlDoc, error) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
+	if doc == nil {
+		doc = make(map[string]any)
+	}
 	if schema != "" {
 		delete(doc, "$schema")
 	}
@@ -245,7 +256,7 @@ func writeYAMLConfigDoc(path string, doc *yamlDoc) error {
 		return err
 	}
 	finalOutput := []byte(doc.schema + string(outData))
-	return fileutil.WriteFile(path, finalOutput, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(path, finalOutput, paths.FilePerm644)
 }
 
 func mutateKindMappings(doc map[string]any, kind, dirName string) {
@@ -305,9 +316,9 @@ func mutateNamespaces(doc map[string]any, kind, namespace string) error {
 }
 
 func stageMaterializeIndexes(pctx *pipeline.Context, pl any) (any, error) {
-	s, ok := pl.(*State)
-	if !ok {
-		return nil, errfmt.Errorf("SPEC_ORIGIN_MATERIALIZE_INDEXES: expected *State, got %T", pl)
+	s, err := requireState("SPEC_ORIGIN_MATERIALIZE_INDEXES", pl)
+	if err != nil {
+		return nil, err
 	}
 	if s.Opts.DryRun {
 		if pctx != nil && pctx.Outcome != nil {
@@ -332,7 +343,7 @@ func stageMaterializeIndexes(pctx *pipeline.Context, pl any) (any, error) {
 			return nil, errfmt.Errorf("generate field_keys.go: %w", err)
 		}
 		outPath := filepath.Join(s.Opts.ProjectRoot, "pkg", "objects", "field_keys.go")
-		if err := fileutil.WriteFile(outPath, src, paths.FilePerm644); err != nil {
+		if err := fileutil.WriteFileAtomic(outPath, src, paths.FilePerm644); err != nil {
 			return nil, errfmt.Errorf("write field_keys.go: %w", err)
 		}
 		if pctx != nil && pctx.Outcome != nil {
@@ -343,9 +354,9 @@ func stageMaterializeIndexes(pctx *pipeline.Context, pl any) (any, error) {
 }
 
 func stageTrigger(pctx *pipeline.Context, pl any) (any, error) {
-	s, ok := pl.(*State)
-	if !ok {
-		return nil, errfmt.Errorf("SPEC_ORIGIN_TRIGGER: expected *State, got %T", pl)
+	s, err := requireState("SPEC_ORIGIN_TRIGGER", pl)
+	if err != nil {
+		return nil, err
 	}
 	note := strings.Join([]string{
 		"After spec changes, run when applicable:", paths.RewriteCanonicalCLIInvocations("  zqk system sync-glossary-from-specs [--apply]"), paths.RewriteCanonicalCLIInvocations("  zqk system generate-instance-builders --overwrite"), paths.RewriteCanonicalCLIInvocations("  zqk system path-cache  (optional)"), "Or pass --apply-trigger (not with --dry-run) to run these steps automatically.",
@@ -377,9 +388,9 @@ func stageTrigger(pctx *pipeline.Context, pl any) (any, error) {
 }
 
 func stageFinalize(pctx *pipeline.Context, pl any) (any, error) {
-	s, ok := pl.(*State)
-	if !ok {
-		return nil, errfmt.Errorf("SPEC_ORIGIN_FINALIZE: expected *State, got %T", pl)
+	s, err := requireState("SPEC_ORIGIN_FINALIZE", pl)
+	if err != nil {
+		return nil, err
 	}
 	ctx := context.Background()
 	if pctx != nil && pctx.Ctx != nil {
