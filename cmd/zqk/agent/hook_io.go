@@ -31,10 +31,12 @@ func safeDrainInput(in io.Reader) ([]byte, error) {
 			ch <- readResult{data: data, err: err}
 		})
 
+	drainTimer := time.NewTimer(200 * time.Millisecond)
+	defer drainTimer.Stop()
 	select {
 	case res := <-ch:
 		return res.data, res.err
-	case <-time.After(200 * time.Millisecond):
+	case <-drainTimer.C:
 		return nil, nil
 	}
 }

@@ -164,10 +164,12 @@ func startSchedulerInBackground(ctx *cli.Context, cmd *cobra.Command) error {
 	if cmd != nil && cmd.Context() != nil {
 		cmdCtx = cmd.Context()
 	}
+	startupTimer := time.NewTimer(2 * time.Second)
+	defer startupTimer.Stop()
 	select {
 	case <-cmdCtx.Done():
 		return cmdCtx.Err()
-	case <-time.After(2 * time.Second):
+	case <-startupTimer.C:
 	}
 	running, pid, errRunningCheck := schedulerpkg.IsSchedulerRunning(projectRoot)
 	if errRunningCheck != nil {
