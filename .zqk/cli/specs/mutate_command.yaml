@@ -23,7 +23,7 @@ flags:
   - name: format
     type: string
     default: "table"
-    description: Output format (table, json)
+    description: Output format (table, json, yaml)
 help:
   examples:
     - comment: "Create plan and backlog item atomically"

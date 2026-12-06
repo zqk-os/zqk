@@ -23,7 +23,7 @@ func NewEvalLlmScrutinyCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("model", "m", "", "Filter scrutiny to a specific model name")
 	builder.AddDurationFlag("since", "s", "168h", "Only scrutinize logs modified within this duration (e.g. 24h, 168h)")
 	builder.AddIntFlag("top", "", 10, "Limit report to top N ranked models")
-	builder.AddStringFlag("format", "f", "table", "Output format (table, json, markdown)")
+	builder.AddStringFlag("format", "f", "table", "Output format (table, json, yaml, markdown)")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	cli.RequireStorage(cmd, false)
