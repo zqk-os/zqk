@@ -60,6 +60,19 @@ func (rl *ResourceLoader) LoadResource(uri string) (*ResourceLoadResult, error) 
 	// Resolve file path (handle relative paths)
 	resolvedPath := rl.resolveFilePath(filePath)
 
+	// Enforce project-root lexical and symlink containment when projectRoot is configured.
+	if rl.projectRoot != emptyValue {
+		absRoot, absRootErr := filepath.Abs(rl.projectRoot)
+		absTarget, absTargetErr := filepath.Abs(resolvedPath)
+		if absRootErr != nil || absTargetErr != nil {
+			return nil, errfmt.Errorf("failed to resolve resource path for %q", uri)
+		}
+		rel, relErr := filepath.Rel(absRoot, absTarget)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || !isContainedWithinRealRoot(absRoot, absTarget) {
+			return nil, errfmt.Errorf("resource URI %q escapes project root", uri)
+		}
+	}
+
 	// Read file content
 	content, err := fileutil.ReadFile(resolvedPath)
 	if err != nil {
