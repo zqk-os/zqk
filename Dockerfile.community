@@ -28,7 +28,7 @@ ENV HOME=/home/zqk
 ENV ZQK_CONTEXT=ai-agent
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD ["/usr/local/bin/zqk", "system", "status", "--quiet"] || exit 1
+  CMD /usr/local/bin/zqk system status --quiet || exit 1
 
 ENTRYPOINT ["/usr/local/bin/zqk"]
 CMD ["--help"]

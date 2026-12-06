@@ -32,7 +32,7 @@ COPY --from=llama-builder /src/build/bin/llama-server /usr/local/bin/llama-serve
 COPY scripts/open-core/entrypoint-standalone.sh /usr/local/bin/entrypoint-standalone.sh
 RUN chmod +x /usr/local/bin/entrypoint-standalone.sh
 
-USER 10001
+USER 10001:10001
 WORKDIR /workspace
 ENV HOME=/home/zqk
 ENV ZQK_CONTEXT=ai-agent
@@ -43,7 +43,7 @@ ENV MODEL_PATH=/models/model.gguf
 EXPOSE 8080 8443
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["/usr/local/bin/zqk", "system", "status", "--quiet"] || exit 1
+  CMD /usr/local/bin/zqk system status --quiet || exit 1
 
 ENTRYPOINT ["/usr/local/bin/entrypoint-standalone.sh"]
 CMD ["do"]
