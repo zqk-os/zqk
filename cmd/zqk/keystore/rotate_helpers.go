@@ -51,6 +51,9 @@ func validateKeystoreEntry(existing map[string]any, keyID string) error {
 
 // checkPermissions checks if the user has permission to perform the operation
 func checkPermissions(secCtx *pkgctx.SecurityContext, accountID string, requireSystem bool) (isAdmin, hasPermission bool, err error) {
+	if secCtx == nil {
+		return false, false, errfmt.Errorf("missing security context")
+	}
 	isSystem := secCtx.AccountID == pkgctx.SystemAccountID
 	isAdmin = false
 	for _, role := range secCtx.Roles {
@@ -108,6 +111,9 @@ func buildRotationUpdates(newVal, keyType string) (map[string]any, error) {
 
 // buildAllUpdates builds all updates for rotation and revocation
 func buildAllUpdates(flags *RotateFlags, keyType string) (map[string]any, error) {
+	if flags == nil {
+		return nil, errfmt.Errorf("rotate flags are required")
+	}
 	updates := make(map[string]any)
 
 	// Handle revocation
