@@ -1,9 +1,12 @@
 package inbox_test
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/hive/inbox"
+	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -70,5 +73,65 @@ func TestPersistentInbox_Errors(t *testing.T) {
 	_, err := inbox.NewPersistentInbox("/root/forbidden-dir-test-xyz")
 	if err == nil {
 		t.Errorf("Expected error creating persistent inbox in forbidden dir")
+	}
+}
+
+func TestPersistentInbox_ReplayLargeEnvelopeOver64KiBAndCorruptLine(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	ibx, err := inbox.NewPersistentInbox(dir)
+	if err != nil {
+		t.Fatalf("NewPersistentInbox: %v", err)
+	}
+
+	largeIntent := strings.Repeat("A", 80*1024)
+	if err := ibx.Submit(inbox.TDEEnvelope{
+		ID:      "env-large",
+		AgentID: "agent-1",
+		Intent:  largeIntent,
+	}); err != nil {
+		t.Fatalf("Submit large: %v", err)
+	}
+	if err := ibx.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Inject a malformed line into the WAL, then reopen and submit/approve a follow-on envelope
+	walPath := filepath.Join(dir, "inbox_tde.jsonl")
+	existing, err := fileutil.ReadFile(walPath)
+	if err != nil {
+		t.Fatalf("ReadFile WAL: %v", err)
+	}
+	if err := fileutil.WriteFile(walPath, append(existing, []byte("{corrupt-json\n")...), paths.FilePerm600); err != nil {
+		t.Fatalf("WriteFile WAL: %v", err)
+	}
+
+	ibx2, err := inbox.NewPersistentInbox(dir)
+	if err != nil {
+		t.Fatalf("Reopen after large + corrupt line: %v", err)
+	}
+	if err := ibx2.Submit(inbox.TDEEnvelope{ID: "env-after", AgentID: "agent-2", Intent: "after large"}); err != nil {
+		t.Fatalf("Submit after: %v", err)
+	}
+	if err := ibx2.Approve("env-after"); err != nil {
+		t.Fatalf("Approve after: %v", err)
+	}
+	_ = ibx2.Close()
+
+	// Final reopen must recover both >64KiB envelope and subsequent approved envelope
+	ibx3, err := inbox.NewPersistentInbox(dir)
+	if err != nil {
+		t.Fatalf("Final reopen: %v", err)
+	}
+	defer ibx3.Close()
+
+	gotLarge, err := ibx3.Get("env-large")
+	if err != nil || len(gotLarge.Intent) != len(largeIntent) {
+		t.Fatalf("expected large envelope replayed intact (len=%d), got err=%v len=%d", len(largeIntent), err, len(gotLarge.Intent))
+	}
+	gotAfter, err := ibx3.Get("env-after")
+	if err != nil || gotAfter.Status != inbox.StatusApproved {
+		t.Fatalf("expected env-after approved after >64KiB line, got err=%v status=%s", err, gotAfter.Status)
 	}
 }
