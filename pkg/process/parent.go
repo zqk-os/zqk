@@ -2,6 +2,7 @@
 package process
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,11 +21,11 @@ import (
 )
 
 var (
-	lastMeaningfulActivity     time.Time
-	lastMeaningfulActivityMu   sync.RWMutex
-	timeoutMonitorDisconnected atomic.Bool
-	pagerExitCallbacksMu       sync.Mutex
-	pagerExitCallbacks         []func()
+	lastMeaningfulActivity        time.Time
+	lastMeaningfulActivityMu      sync.RWMutex
+	timeoutMonitorDisconnectDepth atomic.Int32
+	pagerExitCallbacksMu          sync.Mutex
+	pagerExitCallbacks            []func()
 )
 
 const emptyValue = ""
@@ -32,8 +33,10 @@ const emptyValue = ""
 // DisconnectTimeoutMonitor temporarily disconnects the command timeout monitor and idle watchdog
 // for interactive sessions (such as pagers). It registers optional onExit callbacks and returns
 // a reconnect function that must be called when the interactive session ends.
+// Nested calls are reference-counted so an inner session ending does not prematurely reconnect
+// while an outer interactive session is still active.
 func DisconnectTimeoutMonitor(onExit ...func()) func() {
-	timeoutMonitorDisconnected.Store(true)
+	timeoutMonitorDisconnectDepth.Add(1)
 	TouchMeaningfulActivity()
 
 	if len(onExit) > 0 {
@@ -45,8 +48,14 @@ func DisconnectTimeoutMonitor(onExit ...func()) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			timeoutMonitorDisconnected.Store(false)
+			remaining := timeoutMonitorDisconnectDepth.Add(-1)
 			TouchMeaningfulActivity()
+			if remaining > 0 {
+				return
+			}
+			if remaining < 0 {
+				timeoutMonitorDisconnectDepth.Store(0)
+			}
 
 			pagerExitCallbacksMu.Lock()
 			callbacks := pagerExitCallbacks
@@ -64,7 +73,7 @@ func DisconnectTimeoutMonitor(onExit ...func()) func() {
 
 // IsTimeoutMonitorDisconnected reports whether the timeout monitor is currently disconnected.
 func IsTimeoutMonitorDisconnected() bool {
-	return timeoutMonitorDisconnected.Load()
+	return timeoutMonitorDisconnectDepth.Load() > 0
 }
 
 // RegisterPagerExitCallback registers a callback to be invoked when the pager/interactive session exits.
@@ -112,7 +121,9 @@ func ParentProcessName(pid int) string {
 	if runtime.GOOS == "windows" {
 		return emptyValue
 	}
-	out, err := execwrap.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := execwrap.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
 	if err != nil {
 		return emptyValue
 	}
