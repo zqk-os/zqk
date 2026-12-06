@@ -9,11 +9,13 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -21,6 +23,8 @@ import (
 	strutil "github.com/zqk-os/zqk/pkg/stringutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+const maxZipSymlinkTargetBytes = 4096
 
 // PayloadVerificationOptions configures the public release payload verification.
 // TRACK: /
@@ -54,11 +58,17 @@ func NewPublicPayloadChecker(opts PayloadVerificationOptions) *PublicPayloadChec
 
 // Options returns the underlying PayloadVerificationOptions.
 func (c *PublicPayloadChecker) Options() PayloadVerificationOptions {
+	if c == nil {
+		return PayloadVerificationOptions{}
+	}
 	return c.opts
 }
 
 // Verify executes verification on the configured payload.
 func (c *PublicPayloadChecker) Verify() (*PayloadVerificationResult, error) {
+	if c == nil {
+		return nil, errors.New("public payload checker is nil")
+	}
 	return VerifyPublicReleasePayload(c.opts)
 }
 
@@ -154,7 +164,7 @@ func verifyPlatformArchive(opts PayloadVerificationOptions, manifest map[string]
 	}
 
 	actualHash := hex.EncodeToString(hasher.Sum(nil))
-	if !strings.EqualFold(actualHash, expectedHash) {
+	if subtle.ConstantTimeCompare([]byte(strings.ToLower(actualHash)), []byte(strings.ToLower(expectedHash))) != 1 {
 		res.Issues = append(res.Issues, fmt.Sprintf("checksum mismatch for %s: expected %s, computed %s", expectedArchive, expectedHash, actualHash))
 		return
 	}
@@ -187,6 +197,30 @@ func containsSensitivePattern(lower string) bool {
 		strings.Contains(lower, ".ds_store") ||
 		strings.HasSuffix(lower, ".pem") ||
 		strings.HasSuffix(lower, ".key")
+}
+
+func isInsecureArchivePath(entry string) bool {
+	if strings.HasPrefix(entry, "/") || strings.HasPrefix(entry, "\\") {
+		return true
+	}
+	if len(entry) >= 2 && entry[1] == ':' && ((entry[0] >= 'a' && entry[0] <= 'z') || (entry[0] >= 'A' && entry[0] <= 'Z')) {
+		return true
+	}
+	normalized := strings.ReplaceAll(entry, "\\", "/")
+	clean := path.Clean(normalized)
+	if clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(normalized, "../") {
+		return true
+	}
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func isInsecureLinkTarget(target string) bool {
+	return isInsecureArchivePath(target) || strings.Contains(target, "..")
 }
 
 func verifyTarGzContents(archivePath string, opts PayloadVerificationOptions) (retErr error) {
@@ -223,14 +257,17 @@ func verifyTarGzContents(archivePath string, opts PayloadVerificationOptions) (r
 			return fmt.Errorf("corrupted tar archive: %w", err)
 		}
 
-		cleanName := filepath.Clean(hdr.Name)
-		if strings.HasPrefix(cleanName, "..") || strings.HasPrefix(hdr.Name, "/") || strings.Contains(hdr.Name, "../") {
+		if isInsecureArchivePath(hdr.Name) {
 			return fmt.Errorf("insecure path traversal detected in archive entry: %s", hdr.Name)
 		}
 
 		if hdr.Typeflag == tar.TypeSymlink {
-			if strings.HasPrefix(hdr.Linkname, "/") || strings.Contains(hdr.Linkname, "..") {
+			if isInsecureLinkTarget(hdr.Linkname) {
 				return fmt.Errorf("insecure symlink target in archive: %s -> %s", hdr.Name, hdr.Linkname)
+			}
+		} else if hdr.Typeflag == tar.TypeLink {
+			if isInsecureLinkTarget(hdr.Linkname) {
+				return fmt.Errorf("insecure hardlink target in archive: %s -> %s", hdr.Name, hdr.Linkname)
 			}
 		}
 
@@ -256,14 +293,14 @@ func verifyTarGzContents(archivePath string, opts PayloadVerificationOptions) (r
 	return validateArchiveBasics(hasBinary, hasLicense, opts.RequireLicense)
 }
 
-func verifyZipContents(archivePath string, opts PayloadVerificationOptions) error {
+func verifyZipContents(archivePath string, opts PayloadVerificationOptions) (retErr error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return fmt.Errorf("corrupted zip archive: %w", err)
 	}
 	defer func() {
-		if cErr := zr.Close(); cErr != nil && err == nil {
-			err = cErr
+		if cErr := zr.Close(); cErr != nil && retErr == nil {
+			retErr = cErr
 		}
 	}()
 
@@ -271,8 +308,7 @@ func verifyZipContents(archivePath string, opts PayloadVerificationOptions) erro
 	hasBinary := false
 
 	for _, f := range zr.File {
-		cleanName := filepath.Clean(f.Name)
-		if strings.HasPrefix(cleanName, "..") || strings.HasPrefix(f.Name, "/") || strings.Contains(f.Name, "../") {
+		if isInsecureArchivePath(f.Name) {
 			return fmt.Errorf("insecure path traversal detected in archive entry: %s", f.Name)
 		}
 
@@ -325,13 +361,16 @@ func inspectZipSymlink(f *zip.File) (retErr error) {
 		}
 	}()
 
-	linkTarget, err := io.ReadAll(rc)
+	linkTarget, err := io.ReadAll(io.LimitReader(rc, maxZipSymlinkTargetBytes+1))
 	if err != nil {
 		return fmt.Errorf("failed to read symlink target %s: %w", f.Name, err)
 	}
+	if len(linkTarget) > maxZipSymlinkTargetBytes {
+		return fmt.Errorf("symlink target in archive exceeds maximum length (%d bytes): %s", maxZipSymlinkTargetBytes, f.Name)
+	}
 
 	targetStr := string(linkTarget)
-	if strings.HasPrefix(targetStr, "/") || strings.Contains(targetStr, "..") {
+	if isInsecureLinkTarget(targetStr) {
 		return fmt.Errorf("insecure symlink target in archive: %s -> %s", f.Name, targetStr)
 	}
 	return nil
