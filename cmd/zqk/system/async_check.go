@@ -640,18 +640,21 @@ func discoverObjectsParallel(ctx stdcontext.Context, projectRoot string, operati
 
 			// Acquire semaphore with timeout to prevent blocking indefinitely
 			// If we can't acquire within 1 second, skip this kind (others are stuck)
+			semTimer := time.NewTimer(1 * time.Second)
 			select {
 			case sem <- struct{}{}:
+				semTimer.Stop()
 				// Acquired semaphore - proceed with discovery
 				atomic.StoreInt32(&semAcquired, 1)
 			case <-kindCtx.Done():
+				semTimer.Stop()
 				// Context cancelled before we could start
 				logging.Fluent(logger).Debug("Kind discovery cancelled before semaphore acquisition").
 					Kind(k).
 					WithError(kindCtx.Err()).
 					Log()
 				return
-			case <-time.After(1 * time.Second):
+			case <-semTimer.C:
 				// Can't acquire semaphore - likely all slots taken by stuck goroutines
 				logging.Fluent(logger).Warn("Kind discovery skipped - semaphore unavailable (other kinds may be stuck)").
 					Kind(k).
@@ -718,19 +721,22 @@ func discoverObjectsParallel(ctx stdcontext.Context, projectRoot string, operati
 	})
 
 	// Wait with timeout OR early completion signal - proceed immediately when count stabilizes
+	discTimer := time.NewTimer(timeout)
 	select {
 	case <-waitDone:
+		discTimer.Stop()
 		// All goroutines completed normally
 		logging.Fluent(logger).Debug("Discovery completed - all goroutines finished").
 			Int("total_found", int(atomic.LoadInt64(&totalFound))).
 			Log()
 	case <-discoveryComplete:
+		discTimer.Stop()
 		// Count stabilized - proceed with results found so far
 		logging.Fluent(logger).Debug("Discovery count stabilized - proceeding with results found so far").
 			Int("total_found", int(atomic.LoadInt64(&totalFound))).
 			DiagNote("Some kinds may still be running in background - proceeding with files found so far").
 			Log()
-	case <-time.After(timeout):
+	case <-discTimer.C:
 		// Timeout - proceed immediately with partial results
 		// Don't wait for wg.Wait() - stuck goroutines will continue in background
 		logging.Fluent(logger).Warn("Discovery timeout - proceeding with partial results immediately").
@@ -739,6 +745,7 @@ func discoverObjectsParallel(ctx stdcontext.Context, projectRoot string, operati
 			DiagNote("Some kinds may still be running in background - proceeding with files found so far").
 			Log()
 	case <-ctx.Done():
+		discTimer.Stop()
 		// Context cancelled
 		logging.Fluent(logger).Debug("Discovery cancelled while waiting").
 			WithError(ctx.Err()).
@@ -766,14 +773,16 @@ func discoverObjectsParallel(ctx stdcontext.Context, projectRoot string, operati
 	})
 
 	var allFiles []scannedFile
+	collectTimer := time.NewTimer(collectionTimeout)
 	select {
 	case allFiles = <-collectionDone:
+		collectTimer.Stop()
 		// Collection completed successfully
 		logging.Fluent(logger).Debug("Discovery result collection completed").
 			Int("files_collected", len(allFiles)).
 			Int("total_found_counter", int(atomic.LoadInt64(&totalFound))).
 			Log()
-	case <-time.After(collectionTimeout):
+	case <-collectTimer.C:
 		// Collection timeout - wrapper goroutine may be stuck
 		// Use the counter value as estimate (files were already counted as they were discovered)
 		logging.Fluent(logger).Warn("Discovery result collection timeout - wrapper goroutine may be stuck").
