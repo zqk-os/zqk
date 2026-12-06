@@ -170,7 +170,11 @@ zqk ci demote
 local-ci demote: worktrees and pointer files removed
 ```
 
-### 5. `zqk ci release-preflight`
+---
+
+## Release Preflight & CI Scaffolding
+
+### 1. `zqk ci release-preflight`
 
 Runs automated release pre-flight verification gates before tagging and publishing a release, covering semantic version format, release notes completeness, public documentation hygiene, workspace skill seals, clean worktree state, and 4-surface release parity (GitHub release notes, static docs portal, marketing website, and Homebrew tap formula):
 
@@ -196,7 +200,7 @@ zqk ci release-preflight --version v0.11.11 --check-all -f yaml
 | `--skip-git` | `false` | Skip git clean-worktree check for offline or fixture verification |
 | `-f, --format <fmt>` | `table` | Structured output format (`table`, `json`, `yaml`, `jsonl`, `csv`, `md`) |
 
-### 6. `zqk ci init`
+### 2. `zqk ci init`
 
 Initializes a zero-config GitHub Actions CI/CD workflow and Homebrew packaging scaffold for projects adopting ZQK:
 
