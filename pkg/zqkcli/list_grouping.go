@@ -26,6 +26,9 @@ func groupResults(result *storage.QueryResult, groupBy string) *storage.QueryRes
 	}
 
 	for _, obj := range result.Objects {
+		if obj == nil {
+			continue
+		}
 		// Ensure object has an ID (for consistency)
 		ensureObjectID(obj)
 
@@ -125,6 +128,9 @@ func groupResults(result *storage.QueryResult, groupBy string) *storage.QueryRes
 // ensureObjectID ensures an object has an 'id' field
 // If missing, tries to generate one from other fields or uses a fallback
 func ensureObjectID(obj map[string]any) {
+	if obj == nil {
+		return
+	}
 	// Check if ID already exists
 	if id, ok := obj[objects.FieldKeyID].(string); ok && id != emptyValue {
 		return // ID already present

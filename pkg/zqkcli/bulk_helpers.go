@@ -3,6 +3,7 @@ package internal
 import (
 	"bytes"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -44,6 +45,7 @@ func uniqueKindsFromObjectIDs(ids []string) []string {
 	for k := range seen {
 		out = append(out, k)
 	}
+	sort.Strings(out)
 	return out
 }
 
