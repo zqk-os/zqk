@@ -18,7 +18,7 @@ The `zqk object` command hierarchy is partitioned into distinct functional group
 |---|---|---|---|
 | `zqk object create <kind>` | Core Verbs | Mints a new kernel object from CLI data or schema file | `--data <json>`, `--file <path>`, `--dry-run`, `--cas`, `--promote` |
 | `zqk object get <id>` | Core Verbs | Retrieves an object by ID with projection and overlays | `--format json\|yaml\|table`, `--fields`, `--view` |
-| `zqk object list <kind>` | Core Verbs | Lists objects of a specific kind or all kinds | `--filter <expr>`, `--sort-by <field>`, `--group-by <field>`, `--count` |
+| `zqk object list <kind>` | Core Verbs | Lists objects of a specific kind or all kinds | `--filter <expr>`, `--status <list>`, `--fields <keys>`, `--sort-by <field>`, `--sort-desc`, `--group-by <field>`, `--namespace <ns>`, `--federated`, `--all-kinds`, `--count` |
 | `zqk object update <id>` | Core Verbs | Applies granular mutations and optimistic locking | `--field <k=v>`, `--add-ref`, `--remove-ref`, `--expected-updated-at` |
 | `zqk object delete <id>` | Core Verbs | Deletes objects with referential integrity check-valves | `--unlink-references`, `--cascade`, `--dry-run`, `--reason-code` |
 | `zqk object promote <id>` | Core Verbs | Advances object status forward along lifecycle edges | `--dry-run`, `--skip-hooks`, `--relaxed` |
