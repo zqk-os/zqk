@@ -312,11 +312,18 @@ func (v *FalGenerator) executeWithResilience(ctx context.Context, builder api_bu
 				return nil, err
 			}
 			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec
+			retryTimer := time.NewTimer(backoff + jitter)
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				v.cb.RecordFailure()
 				return nil, ctx.Err()
-			case <-time.After(backoff + jitter):
+			case <-retryTimer.C:
 			}
 			backoff *= 2
 			continue
@@ -335,11 +342,18 @@ func (v *FalGenerator) executeWithResilience(ctx context.Context, builder api_bu
 				return resp, nil
 			}
 			jitter := time.Duration(rand.Intn(1000)) * time.Millisecond //nolint:gosec
+			retryTimer := time.NewTimer(backoff + jitter)
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				v.cb.RecordFailure()
 				return nil, ctx.Err()
-			case <-time.After(backoff + jitter):
+			case <-retryTimer.C:
 			}
 			backoff *= 2
 			continue
