@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -83,7 +84,7 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 
 		var wakePtr *agentfeed.PeerWakeResult
 		if !zqkenv.IsCommunityEdition && !noWake && agentfeed.ShouldWakePeer(res.DeliveryMode) {
-			wake := agentfeed.WakePeerOpts(cmd.Context(), agentfeed.WakePeerOptions{
+			wake := agentfeed.WakePeerOpts(proc.OperationContext(), agentfeed.WakePeerOptions{
 				ProjectRoot:  root,
 				Message:      in.Message,
 				InReplyTo:    res.EventID,
@@ -111,6 +112,8 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 	})(cmd, args)
 }
 
+const maxBridgePayloadBytes = 4 * 1024 * 1024
+
 func readBridgePayload(payloadFile, payloadInline string) ([]byte, error) {
 	file := strings.TrimSpace(payloadFile)
 	inline := strings.TrimSpace(payloadInline)
@@ -118,12 +121,26 @@ func readBridgePayload(payloadFile, payloadInline string) ([]byte, error) {
 	case file != "" && inline != "":
 		return nil, errfmt.Errorf("provide only one of --payload-file or --payload")
 	case file != "":
-		b, err := fileutil.ReadFile(file)
+		if strings.ContainsRune(file, '\x00') {
+			return nil, errfmt.Errorf("invalid --payload-file: contains NUL byte")
+		}
+		f, err := fileutil.Open(file)
 		if err != nil {
 			return nil, errfmt.Newf("read --payload-file").Wrap(err)
 		}
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, maxBridgePayloadBytes+1))
+		if err != nil {
+			return nil, errfmt.Newf("read --payload-file").Wrap(err)
+		}
+		if len(b) > maxBridgePayloadBytes {
+			return nil, errfmt.Errorf("--payload-file exceeds maximum size of %d bytes", maxBridgePayloadBytes)
+		}
 		return b, nil
 	case inline != "":
+		if len(inline) > maxBridgePayloadBytes {
+			return nil, errfmt.Errorf("--payload exceeds maximum size of %d bytes", maxBridgePayloadBytes)
+		}
 		return []byte(inline), nil
 	default:
 		return nil, errfmt.Errorf("missing required parameter: --payload-file or --payload")

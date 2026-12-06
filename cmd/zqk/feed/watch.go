@@ -14,14 +14,19 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/idebridge"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-// wakeStubBodyPrefix marks inbox entries that carry only a wake stub, so operators
-// can tell them apart from steering events with real correspondence.
-const wakeStubBodyPrefix = "[wake/notify] "
+const (
+	// wakeStubBodyPrefix marks inbox entries that carry only a wake stub, so operators
+	// can tell them apart from steering events with real correspondence.
+	wakeStubBodyPrefix = "[wake/notify] "
+
+	maxFeedScannerLineBytes = 4 * 1024 * 1024
+)
 
 // NewWatchCmd creates the feed watch command.
 func NewWatchCmd() *cobra.Command {
@@ -45,11 +50,12 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 		}
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
+		ctx := proc.OperationContext()
 
 		reconnectTimer := time.NewTimer(5 * time.Second)
 		defer reconnectTimer.Stop()
 		for {
-			runSubscriberLoop(cmd.Context(), logger, tcpAddr, root, agentID, personaRef, autoAck)
+			runSubscriberLoop(ctx, logger, tcpAddr, root, agentID, personaRef, autoAck)
 
 			if !reconnectTimer.Stop() {
 				select {
@@ -59,7 +65,7 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 			}
 			reconnectTimer.Reset(5 * time.Second)
 			select {
-			case <-cmd.Context().Done():
+			case <-ctx.Done():
 				return nil
 			case <-reconnectTimer.C:
 			}
@@ -68,6 +74,9 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 }
 
 func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root, agentID, personaRef string, autoAck bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", tcpAddr)
 	if err != nil {
@@ -75,6 +84,17 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 		return
 	}
 	defer conn.Close()
+
+	done := make(chan struct{})
+	defer close(done)
+	goroutinelabels.NewGoroutine("feed_watch_conn_cancel", "close feed watch TCP connection on context cancellation").
+		StartSimple(func() {
+			select {
+			case <-ctx.Done():
+				_ = conn.Close()
+			case <-done:
+			}
+		})
 
 	logging.Fluent(logger).Info("Connected to MCP daemon. Initializing...").Log()
 
@@ -89,10 +109,12 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 		},
 	}
 	initBytes, _ := json.Marshal(initMsg)
-	_, _ = conn.Write(append(initBytes, '\n'))
+	if _, err := conn.Write(append(initBytes, '\n')); err != nil {
+		return
+	}
 
 	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxFeedScannerLineBytes)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var resp map[string]any
@@ -102,13 +124,18 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 			}
 		}
 	}
+	if err := scanner.Err(); err != nil || ctx.Err() != nil {
+		return
+	}
 
 	initializedMsg := map[string]any{
 		"jsonrpc":              "2.0",
 		objects.FieldKeyMethod: "notifications/initialized",
 	}
 	initdBytes, _ := json.Marshal(initializedMsg)
-	_, _ = conn.Write(append(initdBytes, '\n'))
+	if _, err := conn.Write(append(initdBytes, '\n')); err != nil {
+		return
+	}
 
 	logging.Fluent(logger).Info("Subscribing to events...").Log()
 	subMsg := map[string]any{
@@ -118,7 +145,9 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 		"params":               map[string]any{},
 	}
 	subBytes, _ := json.Marshal(subMsg)
-	_, _ = conn.Write(append(subBytes, '\n'))
+	if _, err := conn.Write(append(subBytes, '\n')); err != nil {
+		return
+	}
 
 	logging.Fluent(logger).Info("Listening for events...").Log()
 
