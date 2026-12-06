@@ -3,16 +3,17 @@ package policy
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-// ResolveProjectRoot resolves the project root from RunOptions, falling back to os.Getwd().
+// ResolveProjectRoot resolves the project root from RunOptions, falling back to fileutil.Getwd().
 func ResolveProjectRoot(opts RunOptions) (string, error) {
 	if opts.ProjectRoot != "" {
 		return opts.ProjectRoot, nil
 	}
-	root, err := os.Getwd()
+	root, err := fileutil.Getwd()
 	if err != nil {
 		return "", fmt.Errorf("failed to get current working directory: %w", err)
 	}
