@@ -653,9 +653,23 @@ def render_markdown_to_html(content: str, current_html_rel: str, link_map: dict,
 def get_portal_style_css() -> str:
     return _load_asset("portal.css", fallback=":root { --bg-primary: #05070c; }")
 
+def _assert_safe_target_dir(repo_root: str, target_dir: str) -> None:
+    """Fail closed before shutil.rmtree if target_dir is /, HOME, repo_root, or an ancestor of repo_root."""
+    if not target_dir or not target_dir.strip():
+        raise ValueError("Refusing to clean empty target_dir")
+    resolved_target = os.path.realpath(os.path.abspath(target_dir))
+    resolved_repo = os.path.realpath(os.path.abspath(repo_root))
+    resolved_home = os.path.realpath(os.path.expanduser("~"))
+    if resolved_target in ("/", resolved_home, resolved_repo):
+        raise ValueError(f"Refusing to delete protected target_dir: {resolved_target}")
+    if resolved_repo.startswith(resolved_target.rstrip(os.sep) + os.sep):
+        raise ValueError(f"Refusing to delete ancestor of repo_root: {resolved_target}")
+
+
 def build_portal(repo_root: str, target_dir: str):
     print(f"📚 Generating ZQK Core Documentation Portal into {target_dir}...")
-    
+
+    _assert_safe_target_dir(repo_root, target_dir)
     if os.path.exists(target_dir):
         shutil.rmtree(target_dir)
 
@@ -1051,8 +1065,8 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
                 is_active = (it["html_rel"] == current_html_rel)
                 active_cls = ' class="active"' if is_active else ''
                 nav_title = html.escape(get_clean_nav_title(it["title"], it["rel_path"]))
-                full_title = html.escape(it["title"])
-                href = f"{root_rel}{it['html_rel']}"
+                full_title = html.escape(it["title"], quote=True)
+                href = html.escape(f"{root_rel}{it['html_rel']}", quote=True)
                 nav_html.append(f'<li><a href="{href}"{active_cls} title="{full_title}">{nav_title}</a></li>')
             nav_html.append('</ul>')
             nav_html.append('</details>')
@@ -1080,7 +1094,7 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
             .replace("{{HEADER_LOGO_SVG}}", ZQK_HEADER_LOGO_SVG) \
             .replace("{{CATEGORY}}", html.escape(item["category"])) \
             .replace("{{SIDEBAR_NAV_HTML}}", sidebar_nav_html) \
-            .replace("{{CLEAN_MD_REL}}", item['clean_md_rel']) \
+            .replace("{{CLEAN_MD_REL}}", html.escape(item['clean_md_rel'], quote=True)) \
             .replace("{{RENDERED_BODY}}", rendered_body) \
             .replace("{{PORTAL_BUILD_ID}}", portal_build_id)
         target_file_path = os.path.join(target_dir, item["html_rel"])
@@ -1102,9 +1116,9 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
         if not items:
             continue
         first_doc = items[0]
-        preview_links = "".join([f'<li><a href="{it["html_rel"]}">{html.escape(get_clean_nav_title(it["title"], it["rel_path"]))}</a></li>' for it in items[:4]])
+        preview_links = "".join([f'<li><a href="{html.escape(it["html_rel"], quote=True)}">{html.escape(get_clean_nav_title(it["title"], it["rel_path"]))}</a></li>' for it in items[:4]])
         if len(items) > 4:
-            preview_links += f'<li class="more-link"><a href="{first_doc["html_rel"]}">+ {len(items)-4} more guides &rarr;</a></li>'
+            preview_links += f'<li class="more-link"><a href="{html.escape(first_doc["html_rel"], quote=True)}">+ {len(items)-4} more guides &rarr;</a></li>'
         cat_desc_map = {
             "Kernel Subsystems — Core Engines": "Architectural design, interface contracts, and core engine implementations across the Go microkernel.",
             "Kernel Subsystems — Spec & Command Builders": "Spec-driven builder patterns, versioned code generation engines, and generated Cobra command builders.",
@@ -1119,7 +1133,7 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
         cat_cards_html += f"""
         <div class="cat-card">
           <div class="cat-card-header">
-            <h4><a href="{first_doc['html_rel']}">{html.escape(cat_name)}</a></h4>
+            <h4><a href="{html.escape(first_doc['html_rel'], quote=True)}">{html.escape(cat_name)}</a></h4>
             <span class="cat-card-count">{len(items)} articles</span>
           </div>
           <p>{card_desc}</p>
@@ -1162,17 +1176,20 @@ Official documentation portal for [ZQK Core](https://github.com/zqk-os/zqk), dep
                 os.makedirs(os.path.dirname(alias_path), exist_ok=True)
                 alias_dir = os.path.dirname(clean_alias_rel)
                 rel_to_canonical = os.path.relpath(html_rel, alias_dir) if alias_dir else html_rel
+                escaped_rel_attr = html.escape(rel_to_canonical, quote=True)
+                js_rel_literal = json.dumps(rel_to_canonical).replace("<", "\\u003c")
+                canonical_slug = html.escape(html_rel[:-5] if html_rel.endswith('.html') else html_rel, quote=True)
                 redirect_html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="refresh" content="0; url={rel_to_canonical}">
-  <link rel="canonical" href="https://docs.zqk.dev/{html_rel[:-5] if html_rel.endswith('.html') else html_rel}">
-  <script>window.location.replace('{rel_to_canonical}' + window.location.hash);</script>
+  <meta http-equiv="refresh" content="0; url={escaped_rel_attr}">
+  <link rel="canonical" href="https://docs.zqk.dev/{canonical_slug}">
+  <script>window.location.replace({js_rel_literal} + window.location.hash);</script>
   <title>Redirecting to {html.escape(item['title'])} — ZQK Docs</title>
 </head>
 <body style="background:#05070a;color:#c9d1d9;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
-  <p>Redirecting to <a href="{rel_to_canonical}" style="color:#00e5ff;">canonical documentation</a>...</p>
+  <p>Redirecting to <a href="{escaped_rel_attr}" style="color:#00e5ff;">canonical documentation</a>...</p>
 </body>
 </html>
 """
