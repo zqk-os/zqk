@@ -5,21 +5,36 @@ import (
 	"sync"
 )
 
-type cachedRegexpEntry struct {
-	re  *regexp.Regexp
-	err error
-}
+const maxCachedRegexps = 512
 
-var regexpCache sync.Map // map[string]cachedRegexpEntry
+var (
+	regexpCacheMu sync.RWMutex
+	regexpCache   = make(map[string]*regexp.Regexp)
+)
 
 func getCachedRegexp(pattern string) (*regexp.Regexp, error) {
-	if v, ok := regexpCache.Load(pattern); ok {
-		entry := v.(cachedRegexpEntry)
-		return entry.re, entry.err
+	regexpCacheMu.RLock()
+	re, ok := regexpCache[pattern]
+	regexpCacheMu.RUnlock()
+	if ok {
+		return re, nil
 	}
 
-	re, err := regexp.Compile(pattern)
-	entry := cachedRegexpEntry{re: re, err: err}
-	regexpCache.Store(pattern, entry)
-	return re, err
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		// Never cache compilation errors so invalid patterns cannot pollute or evict valid entries.
+		return nil, err
+	}
+
+	regexpCacheMu.Lock()
+	if existing, found := regexpCache[pattern]; found {
+		regexpCacheMu.Unlock()
+		return existing, nil
+	}
+	if len(regexpCache) >= maxCachedRegexps {
+		regexpCache = make(map[string]*regexp.Regexp, maxCachedRegexps)
+	}
+	regexpCache[pattern] = compiled
+	regexpCacheMu.Unlock()
+	return compiled, nil
 }

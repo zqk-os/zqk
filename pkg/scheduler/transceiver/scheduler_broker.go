@@ -4,6 +4,7 @@ import (
 	"context"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/scheduler/transceiver/types"
 )
@@ -39,6 +40,9 @@ func NewSchedulerBroker(router *Router, logger logging.Logger) *SchedulerBroker 
 //
 //nolint:gocritic // Message passed by value to avoid shared mutation
 func (sb *SchedulerBroker) RouteAsync(ctx context.Context, message types.Message) error {
+	if sb == nil || sb.router == nil {
+		return errfmt.Errorf("scheduler broker router is nil")
+	}
 	// Future: Create scheduler job for routing
 	// For now, just route synchronously
 	return sb.router.Route(ctx, message)
@@ -48,5 +52,8 @@ func (sb *SchedulerBroker) RouteAsync(ctx context.Context, message types.Message
 //
 //nolint:gocritic // Message passed by value to avoid shared mutation
 func (sb *SchedulerBroker) RouteSync(ctx context.Context, message types.Message) error {
+	if sb == nil || sb.router == nil {
+		return errfmt.Errorf("scheduler broker router is nil")
+	}
 	return sb.router.Route(ctx, message)
 }

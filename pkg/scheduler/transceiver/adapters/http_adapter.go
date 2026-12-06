@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -16,7 +20,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/scheduler/transceiver/types"
 )
 
-const emptyValue = ""
+const (
+	emptyValue                     = ""
+	maxWebhookResponseSnippetBytes = 1024
+)
 
 // HTTPAdapter implements the ProtocolAdapter interface for HTTP/webhook communication
 type HTTPAdapter struct {
@@ -47,21 +54,34 @@ func (a *HTTPAdapter) Validate(action types.Action) error {
 	if action.Endpoint == emptyValue {
 		return errfmt.Errorf("endpoint required for webhook protocol")
 	}
-	// Basic URL validation
-	if !strings.HasPrefix(action.Endpoint, "http://") && !strings.HasPrefix(action.Endpoint, "https://") {
+	u, err := url.Parse(action.Endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == emptyValue {
 		return errfmt.Errorf("endpoint must be a valid HTTP/HTTPS URL")
 	}
 	return nil
+}
+
+func prepareSendContextAndPayload(ctx context.Context, payload any) (context.Context, []byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	jsonData, err := json.Marshal(payload)
+	if err != nil {
+		return nil, nil, errfmt.Newf("failed to marshal message").Wrap(err)
+	}
+	return ctx, jsonData, nil
 }
 
 // Send sends a message via HTTP POST
 //
 //nolint:gocritic // Message passed by value to avoid mutation during routing
 func (a *HTTPAdapter) Send(ctx context.Context, message types.Message, action types.Action) error {
-	// Marshal message payload to JSON
-	jsonData, err := json.Marshal(message.Payload)
+	if a == nil || a.client == nil {
+		return errfmt.Errorf("http adapter is not initialized")
+	}
+	ctx, jsonData, err := prepareSendContextAndPayload(ctx, message.Payload)
 	if err != nil {
-		return errfmt.Newf("failed to marshal message").Wrap(err)
+		return err
 	}
 
 	// Create HTTP request with context
@@ -103,10 +123,9 @@ func (a *HTTPAdapter) Send(ctx context.Context, message types.Message, action ty
 	}
 	defer resp.Body.Close()
 
-	// Read response body (limit to 1KB)
-	body := make([]byte, 1024)
-	n, _ := resp.Body.Read(body) //nolint:errcheck // EOF is expected, partial read is acceptable
-	responseBody := string(body[:n])
+	// Read bounded response body snippet (limit to maxWebhookResponseSnippetBytes)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxWebhookResponseSnippetBytes))
+	responseBody := string(body)
 
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		logging.Fluent(a.logger).Debug(LogEventSchedulerTransceiverHTTPWebhookSucceeded).
@@ -174,7 +193,8 @@ func (a *HTTPAdapter) toHeaderCase(s string) string {
 	parts := strings.Split(s, "_")
 	for i, part := range parts {
 		if part != emptyValue {
-			parts[i] = strings.ToUpper(part[:1]) + strings.ToLower(part[1:])
+			r, size := utf8.DecodeRuneInString(part)
+			parts[i] = string(unicode.ToUpper(r)) + strings.ToLower(part[size:])
 		}
 	}
 	return strings.Join(parts, "-")
