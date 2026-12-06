@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -22,6 +23,9 @@ type ObjectCreator func(kind string, data map[string]any) (string, error)
 
 // ProcessQuickBundle contains the native logic to create and link bundle objects.
 func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, logger *logging.EventLogger) error {
+	if createObj == nil {
+		return errfmt.Errorf("object creator callback is nil")
+	}
 	var bundle QuickBundleData
 	if err := yaml.Unmarshal(data, &bundle); err != nil {
 		return errfmt.Errorf("failed to parse bundle: %w", err)
@@ -43,8 +47,8 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 	if err != nil {
 		return errfmt.Errorf("failed to create backlog item: %w", err)
 	}
-	if bliID == "" {
-		return errfmt.Errorf("unable to verify creation: backlog item ID is empty")
+	if err := strutil.ErrorOnBlank(bliID, "backlog item ID"); err != nil {
+		return errfmt.Errorf("unable to verify creation: %w", err)
 	}
 	if logger != nil {
 		logging.FluentEvent(logger).Info("Backlog item created from bundle").ObjectID(bliID).Log()
@@ -56,6 +60,9 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 	// Create Criteria
 	var criteriaIDs []string
 	for i, critData := range bundle.Criteria {
+		if critData == nil {
+			return errfmt.Errorf("criteria %d in bundle is nil", i)
+		}
 		critData[objects.FieldKeyKind] = objects.KindCriteria
 		appendRef(critData, "backlog_item_refs", bliID)
 
@@ -63,8 +70,8 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 		if err != nil {
 			return errfmt.Errorf("failed to create criteria %d: %w", i, err)
 		}
-		if critID == "" {
-			return errfmt.Errorf("unable to verify creation: criteria ID is empty")
+		if err := strutil.ErrorOnBlank(critID, "criteria ID"); err != nil {
+			return errfmt.Errorf("unable to verify creation: %w", err)
 		}
 		criteriaIDs = append(criteriaIDs, critID)
 		if logger != nil {
@@ -77,6 +84,9 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 
 	// Create AgentTasks
 	for i, taskData := range bundle.AgentTasks {
+		if taskData == nil {
+			return errfmt.Errorf("agent_task %d in bundle is nil", i)
+		}
 		taskData[objects.FieldKeyKind] = objects.KindAgentTask
 		appendRef(taskData, "backlog_item_refs", bliID)
 
@@ -88,8 +98,8 @@ func ProcessQuickBundle(data []byte, createObj ObjectCreator, out io.Writer, log
 		if err != nil {
 			return errfmt.Errorf("failed to create agent_task %d: %w", i, err)
 		}
-		if taskID == "" {
-			return errfmt.Errorf("unable to verify creation: agent_task ID is empty")
+		if err := strutil.ErrorOnBlank(taskID, "agent_task ID"); err != nil {
+			return errfmt.Errorf("unable to verify creation: %w", err)
 		}
 		if logger != nil {
 			logging.FluentEvent(logger).Info("Agent task created from bundle").ObjectID(taskID).Log()

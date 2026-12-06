@@ -55,6 +55,9 @@ func ExpandCommaSeparatedIDs(tokens ...string) []string {
 // LoadIDsFromFlags loads IDs from --ids flag (comma-separated) or --file flag (YAML array)
 // Returns the IDs and an error if neither flag is provided or if loading fails
 func LoadIDsFromFlags(cmd *cobra.Command, logger IDLoaderLogger) ([]string, error) {
+	if cmd == nil || cmd.Flags() == nil {
+		return nil, errfmt.Errorf("command is nil")
+	}
 	var ids []string
 	idsFlag, err := cmd.Flags().GetString(idLoaderFlagIDs)
 	if err != nil {
@@ -64,6 +67,8 @@ func LoadIDsFromFlags(cmd *cobra.Command, logger IDLoaderLogger) ([]string, erro
 	if err != nil {
 		filePath = ""
 	}
+	idsFlag = strings.TrimSpace(idsFlag)
+	filePath = strings.TrimSpace(filePath)
 
 	if idsFlag != emptyValue {
 		ids = ExpandCommaSeparatedIDs(idsFlag)
@@ -81,7 +86,8 @@ func LoadIDsFromFlags(cmd *cobra.Command, logger IDLoaderLogger) ([]string, erro
 			return nil, errfmt.Newf("failed to read file").Wrap(err)
 		}
 
-		if err := yaml.Unmarshal(data, &ids); err != nil {
+		var rawIDs []string
+		if err := yaml.Unmarshal(data, &rawIDs); err != nil {
 			if logger != nil {
 				if r, ok := logging.TryFluentEvent(logger); ok {
 					r.Error("Failed to parse YAML", err).Log()
@@ -91,6 +97,7 @@ func LoadIDsFromFlags(cmd *cobra.Command, logger IDLoaderLogger) ([]string, erro
 			}
 			return nil, errfmt.Newf("failed to parse YAML").Wrap(err)
 		}
+		ids = ExpandCommaSeparatedIDs(rawIDs...)
 	} else {
 		return nil, errfmt.Errorf("either --ids or --file must be provided")
 	}
