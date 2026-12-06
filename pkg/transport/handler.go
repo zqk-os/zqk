@@ -3,12 +3,15 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+const defaultMaxRequestBodyBytes int64 = 10 << 20 // 10 MiB
 
 // Request encapsulates a decoded payload along with the raw HTTP request context.
 type Request[Req any] struct {
@@ -32,19 +35,26 @@ type ErrorHandler func(w http.ResponseWriter, r *http.Request, err error)
 
 // Options configures the StandardHandler.
 type Options struct {
-	Logger      logging.Logger
-	HandlerName string
-	OnError     ErrorHandler
+	Logger       logging.Logger
+	HandlerName  string
+	OnError      ErrorHandler
+	MaxBodyBytes int64 // Maximum JSON request body size; defaults to 10 MiB when <= 0.
 }
 
 // NewHTTPHandler creates an http.HandlerFunc from a typed Handler.
 // It centralizes payload decoding, error handling, JSON serialization, and telemetry.
 func NewHTTPHandler[Req any, Res any](opts Options, handle Handler[Req, Res]) http.HandlerFunc {
+	maxBodyBytes := opts.MaxBodyBytes
+	if maxBodyBytes <= 0 {
+		maxBodyBytes = defaultMaxRequestBodyBytes
+	}
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
 		var payload Req
-		if r.Body != nil && r.ContentLength > 0 {
+		if r.Body != nil && r.ContentLength != 0 {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil && err != io.EOF {
 				if opts.Logger != nil {
 					opts.Logger.Warn("Failed to parse request body",
@@ -55,7 +65,12 @@ func NewHTTPHandler[Req any, Res any](opts Options, handle Handler[Req, Res]) ht
 				if opts.OnError != nil {
 					opts.OnError(w, r, err)
 				} else {
-					http.Error(w, "Invalid payload", http.StatusBadRequest)
+					var maxBytesErr *http.MaxBytesError
+					if errors.As(err, &maxBytesErr) {
+						http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+					} else {
+						http.Error(w, "Invalid payload", http.StatusBadRequest)
+					}
 				}
 				return
 			}
