@@ -370,8 +370,12 @@ func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
 
 func truncateText(s string, max int) string {
 	s = strings.TrimSpace(s)
-	if len(s) <= max {
+	if max <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
 		return s
 	}
-	return s[:max] + "..."
+	return string(runes[:max]) + "..."
 }
