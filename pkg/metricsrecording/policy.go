@@ -82,12 +82,13 @@ func Enabled() bool {
 }
 
 func isTruthy(value string) bool {
+	value = strings.TrimSpace(value)
 	return value == envEnabledNumeric || strings.EqualFold(value, envEnabledLiteral)
 }
 
 // CollectAndReset executes collection if metrics recording is enabled, then executes reset.
 func CollectAndReset(collect func() (string, error), reset func()) (string, error) {
-	if !Enabled() {
+	if !Enabled() || collect == nil {
 		return "", nil
 	}
 	metricID, err := collect()
