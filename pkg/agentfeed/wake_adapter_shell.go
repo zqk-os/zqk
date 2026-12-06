@@ -53,7 +53,13 @@ func (a *ShellPeerWakeAdapter) Wake(ctx context.Context, req PeerWakeRequest) (P
 	if a == nil {
 		a = NewShellPeerWakeAdapter()
 	}
-	script := a.scriptPath(req.ProjectRoot, req.SeatKind)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	script, err := a.resolveScriptPath(req.ProjectRoot, req.SeatKind)
+	if err != nil {
+		return PeerWakeAdapterResult{}, err
+	}
 	if !fileutil.IsRegularFile(script) {
 		if a.Fallback != nil {
 			return a.Fallback.Wake(ctx, req)
@@ -76,18 +82,35 @@ func (a *ShellPeerWakeAdapter) Wake(ctx context.Context, req PeerWakeRequest) (P
 	return res, nil
 }
 
-func (a *ShellPeerWakeAdapter) scriptPath(projectRoot, seatKind string) string {
-	name := a.WorkerScript
+func (a *ShellPeerWakeAdapter) resolveScriptPath(projectRoot, seatKind string) (string, error) {
+	name := strings.TrimSpace(a.WorkerScript)
 	if name == "" {
 		name = shellWakeWorkerScript
 	}
 	if seatKind == SeatKindCoordinator {
-		name = a.CoordinatorScript
+		name = strings.TrimSpace(a.CoordinatorScript)
 		if name == "" {
 			name = shellWakeCoordinatorScript
 		}
 	}
-	return filepath.Join(paths.ScriptsDirPath(projectRoot), name)
+	if name == "." || name == ".." || strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
+		return "", errfmt.Errorf("invalid wake script basename %q: path traversal not allowed", name)
+	}
+	scriptsDir := filepath.Clean(paths.ScriptsDirPath(projectRoot))
+	script := filepath.Join(scriptsDir, name)
+	rel, err := filepath.Rel(scriptsDir, script)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(fileutil.PathSeparator)) {
+		return "", errfmt.Errorf("wake script %q escapes scripts directory", name)
+	}
+	return script, nil
+}
+
+func (a *ShellPeerWakeAdapter) scriptPath(projectRoot, seatKind string) string {
+	script, err := a.resolveScriptPath(projectRoot, seatKind)
+	if err != nil {
+		return ""
+	}
+	return script
 }
 
 func (a *ShellPeerWakeAdapter) args(req PeerWakeRequest) []string {
