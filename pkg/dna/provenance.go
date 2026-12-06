@@ -19,6 +19,9 @@ func (p Provenance) Actor() string {
 // agentRef may be a URN, *URN, or string identifier. If a string is given that parses
 // as a valid URN, AgentURN will be populated as well.
 func (p *Provenance) Attest(agentRef any, payload []byte) {
+	if p == nil {
+		return
+	}
 	switch a := agentRef.(type) {
 	case URN:
 		p.AgentURN = a
@@ -52,10 +55,16 @@ func (p Provenance) ComputeDigest() string {
 
 // GetProvenance returns the embedded provenance vector.
 func (a *Auditable) GetProvenance() Provenance {
+	if a == nil {
+		return Provenance{}
+	}
 	return a.Provenance
 }
 
 // ComputeDigest returns the cryptographic digest of the embedded provenance.
 func (a *Auditable) ComputeDigest() (string, error) {
+	if a == nil {
+		return Provenance{}.ComputeDigest(), nil
+	}
 	return a.Provenance.ComputeDigest(), nil
 }
