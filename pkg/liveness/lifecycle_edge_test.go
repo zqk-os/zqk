@@ -55,6 +55,10 @@ func TestPulseListener_StartErrorsAndIdempotentStop(t *testing.T) {
 
 	t.Run("socket_path_is_directory", func(t *testing.T) {
 		dir := t.TempDir()
+		// Keep directory non-empty so os.Remove(dir) fails with ENOTEMPTY on Linux and macOS.
+		if err := fileutil.WriteFile(filepath.Join(dir, "keep"), []byte("x"), paths.FilePerm600); err != nil {
+			t.Fatalf("write keep file: %v", err)
+		}
 		pl := NewPulseListener(dir, nil)
 		err := pl.Start(ctx)
 		if err == nil {
