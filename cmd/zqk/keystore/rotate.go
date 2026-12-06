@@ -1,6 +1,8 @@
 package keystore
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -53,7 +55,10 @@ func NewRotateCmd() *cobra.Command {
 
 func runRotate(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		keyID := args[0]
+		if len(args) == 0 || strings.TrimSpace(args[0]) == emptyValue {
+			return errfmt.Errorf("key-id is required")
+		}
+		keyID := strings.TrimSpace(args[0])
 
 		var err error
 		_ = err

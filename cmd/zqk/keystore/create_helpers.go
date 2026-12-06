@@ -65,6 +65,9 @@ func validateKeyType(keyType string) error {
 
 // determineAccountID determines the account ID with permission checks
 func determineAccountID(flags *CreateFlags, secCtx *pkgctx.SecurityContext) (string, error) {
+	if flags == nil || secCtx == nil {
+		return "", errfmt.Errorf("missing flags or security context")
+	}
 	if flags.AccountID == emptyValue {
 		// Use current user's account ID
 		accountID := secCtx.AccountID
@@ -93,7 +96,9 @@ func determineAccountID(flags *CreateFlags, secCtx *pkgctx.SecurityContext) (str
 
 // hashUserKey hashes a user secret key using bcrypt with built-in salt.
 func hashUserKey(rawSecret string) (string, error) {
-	hashBytes, err := bcrypt.GenerateFromPassword([]byte(rawSecret), bcrypt.DefaultCost)
+	secretBytes := []byte(rawSecret)
+	defer clear(secretBytes)
+	hashBytes, err := bcrypt.GenerateFromPassword(secretBytes, bcrypt.DefaultCost)
 	if err != nil {
 		return "", errfmt.Newf("failed to hash secret").Wrap(err)
 	}

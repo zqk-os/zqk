@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
@@ -65,6 +66,19 @@ func runIssue(cmd *cobra.Command, args []string) error {
 		accountID = strings.TrimSpace(accountID)
 		if !strings.HasPrefix(accountID, "ACC-") {
 			return errfmt.Errorf("account-id must be ACC-* form")
+		}
+		if strings.Contains(accountID, "..") || strings.ContainsAny(accountID, "/\\\x00 \t\r\n") {
+			return errfmt.Errorf("invalid account-id %q: must not contain path separators, traversal segments, or whitespace", accountID)
+		}
+		title = strings.TrimSpace(title)
+		if title == "" {
+			return errfmt.Errorf("title cannot be blank")
+		}
+		expiresAt = strings.TrimSpace(expiresAt)
+		if expiresAt != "" {
+			if _, parseErr := time.Parse(time.RFC3339, expiresAt); parseErr != nil {
+				return errfmt.Newf("invalid --expires-at (expected RFC3339)").Wrap(parseErr)
+			}
 		}
 
 		secCtx := proc.SecurityContext()
@@ -127,7 +141,7 @@ func runIssue(cmd *cobra.Command, args []string) error {
 		}
 
 		switch cli.GetFormat(cmd) {
-		case "json", "yaml":
+		case "json", "yaml", "yml":
 			return cli.FormatOutput(cmd, result)
 		default:
 			var buf strings.Builder
@@ -163,6 +177,7 @@ func authorizeIssueForAccount(secCtx *pkgctx.SecurityContext, accountID string) 
 
 func generateSeatCode() (string, error) {
 	var b [24]byte
+	defer clear(b[:])
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", errfmt.Newf("generate key").Wrap(err)
 	}
