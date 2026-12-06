@@ -2,6 +2,7 @@ package storage
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
@@ -83,6 +84,20 @@ func ValidateDocEntryIntegrity(projectRoot string, docObj map[string]any) []DocI
 		resolvedPath = filepath.Join(projectRoot, normRel)
 	}
 
+	// Enforce projectRoot containment (lexical + symlink) for project-relative paths.
+	if projectRoot != "" && !strings.HasPrefix(rawPath, paths.PathSchemeAbs) && !strings.HasPrefix(rawPath, paths.PathSchemeWeb) {
+		if !isDocPathContainedWithinRoot(projectRoot, resolvedPath) {
+			violations = append(violations, DocIntegrityViolation{
+				ObjectID: id,
+				Path:     rawPath,
+				Code:     DocIntegrityCodeTargetUnreadable,
+				Severity: "error",
+				Message:  fmt.Sprintf("target document path escapes project root: %s", rawPath),
+			})
+			return violations
+		}
+	}
+
 	info, err := fileutil.Stat(resolvedPath)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
@@ -141,17 +156,21 @@ func ValidateDocEntryIntegrity(projectRoot string, docObj map[string]any) []DocI
 		})
 	}
 
-	// Validate hash if expected is provided
-	if expectedHash != "" && !strings.EqualFold(expectedHash, actualHash) {
-		violations = append(violations, DocIntegrityViolation{
-			ObjectID:     id,
-			Path:         rawPath,
-			Code:         DocIntegrityCodeHashMismatch,
-			Severity:     "error",
-			Message:      fmt.Sprintf("cryptographic drift detected: expected SHA-256 %s, got %s", expectedHash, actualHash),
-			ExpectedHash: expectedHash,
-			ActualHash:   actualHash,
-		})
+	// Validate hash if expected is provided using constant-time comparison
+	if expectedHash != "" {
+		expectedNorm := strings.ToLower(strings.TrimSpace(expectedHash))
+		actualNorm := strings.ToLower(actualHash)
+		if subtle.ConstantTimeCompare([]byte(expectedNorm), []byte(actualNorm)) != 1 {
+			violations = append(violations, DocIntegrityViolation{
+				ObjectID:     id,
+				Path:         rawPath,
+				Code:         DocIntegrityCodeHashMismatch,
+				Severity:     "error",
+				Message:      fmt.Sprintf("cryptographic drift detected: expected SHA-256 %s, got %s", expectedHash, actualHash),
+				ExpectedHash: expectedHash,
+				ActualHash:   actualHash,
+			})
+		}
 	}
 
 	// Validate size if expected is provided (>0)
@@ -168,4 +187,43 @@ func ValidateDocEntryIntegrity(projectRoot string, docObj map[string]any) []DocI
 	}
 
 	return violations
+}
+
+// isDocPathContainedWithinRoot verifies that candidate stays within projectRoot
+// both lexically and after resolving symlinks (when the target exists).
+func isDocPathContainedWithinRoot(projectRoot, candidate string) bool {
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return false
+	}
+	absCandidate, err := filepath.Abs(candidate)
+	if err != nil {
+		return false
+	}
+	if !isLexicallyWithin(absRoot, absCandidate) {
+		return false
+	}
+
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		realRoot = absRoot
+	}
+	realCandidate, err := filepath.EvalSymlinks(absCandidate)
+	if err != nil {
+		// If the target does not exist yet, lexical containment already passed;
+		// caller's Stat check will emit DocIntegrityCodeTargetMissing.
+		if fileutil.IsNotExist(err) {
+			return true
+		}
+		return false
+	}
+	return isLexicallyWithin(realRoot, realCandidate)
+}
+
+func isLexicallyWithin(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
