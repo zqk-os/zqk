@@ -360,27 +360,30 @@ func runSystemCheckPipelineWithOutcome(
 			}
 			watchdogBuilder.StartSimple(func() {
 				deadline := time.Now().Add(setupTimeout)
+				watchdogTimer := time.NewTimer(setupTimeout)
+				defer watchdogTimer.Stop()
 			watchdog:
 				for i := 0; i < 4; i++ {
-					remaining := time.Until(deadline)
-					if remaining <= 0 {
+					if time.Until(deadline) <= 0 {
 						break
 					}
 					select {
 					case <-loaderDone:
-					case <-time.After(remaining):
+					case <-watchdogTimer.C:
 						break watchdog
 					}
 				}
 			})
 
+			setupTimer := time.NewTimer(setupTimeout)
+			defer setupTimer.Stop()
 			if plLoad.cancelCtx != nil {
 				select {
 				case <-setupDone:
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, msgLoadersReady)
 					}
-				case <-time.After(setupTimeout):
+				case <-setupTimer.C:
 					logging.Fluent(checkCtx.Logger).Warn("Setup phase timed out - continuing with partial loaders").Timeout(setupTimeout.String()).Log()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, "Loaders timed out, continuing...")
@@ -394,7 +397,7 @@ func runSystemCheckPipelineWithOutcome(
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, msgLoadersReady)
 					}
-				case <-time.After(setupTimeout):
+				case <-setupTimer.C:
 					logging.Fluent(checkCtx.Logger).Warn("Setup phase timed out - continuing with partial loaders").Timeout(setupTimeout.String()).Log()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, "Loaders timed out, continuing...")

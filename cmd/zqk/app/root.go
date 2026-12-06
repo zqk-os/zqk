@@ -542,9 +542,11 @@ func Execute() {
 	if !isHelpOrVersion {
 		// Layer 1: watchdog goroutine.
 		goroutinelabels.NewGoroutine("app", "exit watchdog").StartSimple(func() {
+			exitTimer := time.NewTimer(8 * time.Second)
+			defer exitTimer.Stop()
 			select {
 			case <-ctx.Done():
-			case <-time.After(8 * time.Second):
+			case <-exitTimer.C:
 			}
 			os.Exit(exitCode)
 		})
