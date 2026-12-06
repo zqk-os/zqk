@@ -6,9 +6,15 @@ set -eu
 
 TARGET="${1:-.}"
 
+# Fail closed if the scan target does not exist (prevents silent bypass via typos or missing paths)
+if [ ! -e "$TARGET" ]; then
+	echo "ERROR: Scan target does not exist: $TARGET" >&2
+	exit 1
+fi
+
 # Exclude self and test files from secret pattern matching
 if [ -f "$TARGET" ]; then
-	case "$(basename "$TARGET")" in
+	case "$(basename -- "$TARGET")" in
 		scan-secrets.sh|*secret*|*_test.go)
 			exit 0
 			;;
@@ -56,10 +62,10 @@ if [ -d "$TARGET" ]; then
 			--exclude="release_security_test.go" \
 			--exclude="launch_prep_test.go" \
 			--exclude="gates.yaml" \
-			-- "$PATTERN" "$TARGET" 2>/dev/null || true)
+			-e "$PATTERN" -- "$TARGET" 2>/dev/null || true)
 	fi
 else
-	MATCHES=$(grep -E -n -- "$PATTERN" "$TARGET" 2>/dev/null || true)
+	MATCHES=$(grep -E -n -e "$PATTERN" -- "$TARGET" 2>/dev/null || true)
 fi
 
 if [ -n "$MATCHES" ]; then
