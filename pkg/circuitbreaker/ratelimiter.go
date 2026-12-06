@@ -45,10 +45,20 @@ func NewFixedWindowLimiter(limit int, window time.Duration) *FixedWindowLimiter 
 
 // Allow returns true if the key is under the limit, false if rate limit exceeded.
 func (f *FixedWindowLimiter) Allow(key string) bool {
+	if f == nil {
+		return false
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	now := f.nowFunc()
+	if f.counters == nil {
+		f.counters = make(map[string]*windowCount)
+	}
+	nowFn := f.nowFunc
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
 	wc, ok := f.counters[key]
 	if !ok || now.Sub(wc.start) >= f.window {
 		f.counters[key] = &windowCount{count: initialWindowCount, start: now}
@@ -63,6 +73,12 @@ func (f *FixedWindowLimiter) Allow(key string) bool {
 
 // SetNowFunc sets the function used to get current time (for tests).
 func (f *FixedWindowLimiter) SetNowFunc(fn func() time.Time) {
+	if f == nil {
+		return
+	}
+	if fn == nil {
+		fn = time.Now
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nowFunc = fn
