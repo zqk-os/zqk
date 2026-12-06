@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io"
 	"os"
 	"os/exec"
@@ -55,10 +56,10 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 	startTime := time.Now()
 	timestamp := startTime.Format("20060102_150405")
 	logDir := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.LogsDir)
-	_ = os.MkdirAll(logDir, paths.DirPerm755)
+	_ = fileutil.MkdirAll(logDir, paths.DirPerm755)
 	logFile := filepath.Join(logDir, fmt.Sprintf("test-output-%s.txt", timestamp))
 
-	logWriter, err := os.Create(logFile)
+	logWriter, err := fileutil.Create(logFile)
 	if err != nil {
 		return StreamSummary{}, errfmt.Newf("create test log file %q", logFile).Wrap(err)
 	}
