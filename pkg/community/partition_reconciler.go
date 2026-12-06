@@ -2,6 +2,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -480,14 +481,14 @@ func verifyBranchDigests(branch PartitionBranch) error {
 	if err != nil {
 		return err
 	}
-	if branch.StateHash != expectedStateHash {
+	if subtle.ConstantTimeCompare([]byte(branch.StateHash), []byte(expectedStateHash)) != 1 {
 		return ErrForgedBranchDigest
 	}
 	expectedDigest, err := branch.ComputeBranchDigest()
 	if err != nil {
 		return err
 	}
-	if branch.BranchDigest != expectedDigest {
+	if subtle.ConstantTimeCompare([]byte(branch.BranchDigest), []byte(expectedDigest)) != 1 {
 		return ErrForgedBranchDigest
 	}
 	return nil

@@ -2,6 +2,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -141,7 +142,7 @@ func (c *CASCompactor) validateAndNormalizePage(page StoragePage) (StoragePage, 
 	}
 
 	computed := computeSHA256Hex(page.Payload)
-	if page.Checksum != "" && page.Checksum != computed {
+	if page.Checksum != "" && subtle.ConstantTimeCompare([]byte(page.Checksum), []byte(computed)) != 1 {
 		return StoragePage{}, fmt.Errorf("%w: provided %s != computed %s", ErrChecksumMismatch, page.Checksum, computed)
 	}
 
