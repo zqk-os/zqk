@@ -79,9 +79,11 @@ func getSchedulerStatus(ctx *cli.Context) (*SchedulerStatus, error) {
 			resultCh <- runningResult{running: running, pid: pid, err: err}
 		})
 	var rr runningResult
+	statusTimer := time.NewTimer(schedulerStatusCheckTimeout)
 	select {
 	case rr = <-resultCh:
-	case <-time.After(schedulerStatusCheckTimeout):
+		statusTimer.Stop()
+	case <-statusTimer.C:
 		return status, nil
 	}
 	if rr.err != nil {
