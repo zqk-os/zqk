@@ -137,6 +137,27 @@ func (h *TimeoutHook) parseTimeoutFlag(cmdCtx *CommandContext, args []string) (t
 	return timeout, explicitlySet
 }
 
+func (h *TimeoutHook) isEnabled() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.enabled
+}
+
+func (h *TimeoutHook) logDebug(msg string, fields ...logging.Field) {
+	if h != nil && h.logger != nil {
+		h.logger.LogDebug(msg, fields...)
+	}
+}
+
+func (h *TimeoutHook) logWarning(msg string, fields ...logging.Field) {
+	if h != nil && h.logger != nil {
+		h.logger.LogWarning(msg, fields...)
+	}
+}
+
 // applyUserTimeoutOverride applies user-specified timeout override if provided
 func (h *TimeoutHook) applyUserTimeoutOverride(timeout time.Duration, userTimeout time.Duration, timeoutExplicitlySet bool, normalizedCmd string) time.Duration {
 	if !timeoutExplicitlySet {
@@ -150,21 +171,21 @@ func (h *TimeoutHook) applyUserTimeoutOverride(timeout time.Duration, userTimeou
 		if strings.Contains(normalizedCmd, "system check") && strings.Contains(normalizedCmd, "--auto-fix") {
 			minAutoFixTimeout := 2 * time.Minute
 			if userTimeout < minAutoFixTimeout {
-				h.logger.LogDebug("User timeout too short for --auto-fix, enforcing minimum",
+				h.logDebug("User timeout too short for --auto-fix, enforcing minimum",
 					logging.String("command", normalizedCmd),
 					logging.String("user_timeout", userTimeout.String()),
 					logging.String("enforced_timeout", minAutoFixTimeout.String()))
 				return minAutoFixTimeout
 			}
 		}
-		h.logger.LogDebug("Using user-specified timeout",
+		h.logDebug("Using user-specified timeout",
 			logging.String("command", normalizedCmd),
 			logging.String("timeout", userTimeout.String()))
 		return userTimeout
 	}
 
 	// User explicitly set timeout to 0 (disable timeout)
-	h.logger.LogDebug("Timeout disabled by user (--timeout 0)",
+	h.logDebug("Timeout disabled by user (--timeout 0)",
 		logging.String("command", normalizedCmd))
 	return 0
 }
@@ -263,7 +284,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 	errChan := make(chan error, 1)
 
 	// Log context state before starting goroutine
-	h.logger.LogDebug("Starting command executor goroutine",
+	h.logDebug("Starting command executor goroutine",
 		logging.String("command", normalizedCmd),
 		logging.String("timeout", timeout.String()),
 		logging.Bool("timeout_ctx_done", timeoutCtx.Err() != nil))
@@ -282,7 +303,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 	// to exit early without sending to errChan, causing a hang.
 	goroutinelabels.NewGoroutine("command_executor", fmt.Sprintf("executing command: %s", normalizedCmd)).
 		StartSimple(func() {
-			h.logger.LogDebug("Command executor goroutine started",
+			h.logDebug("Command executor goroutine started",
 				logging.String("command", normalizedCmd))
 			defer func() {
 				if r := recover(); r != nil {
@@ -291,7 +312,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 					n := runtime.Stack(buf, false)
 					stackTrace := string(buf[:n])
 
-					h.logger.LogWarning("Panic in command executor",
+					h.logWarning("Panic in command executor",
 						logging.String("command", normalizedCmd),
 						logging.String("panic", fmt.Sprintf("%v", r)),
 						logging.String("stack_trace", stackTrace))
@@ -304,7 +325,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 				}
 			}()
 			result := fn()
-			h.logger.LogDebug("Command executor completed",
+			h.logDebug("Command executor completed",
 				logging.String("command", normalizedCmd),
 				logging.Bool("has_error", result != nil))
 			// Ensure we send to errChan
@@ -319,7 +340,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 	select {
 	case execErr = <-errChan:
 		// Command completed
-		h.logger.LogDebug("Command execution completed",
+		h.logDebug("Command execution completed",
 			logging.String("command", normalizedCmd),
 			logging.Bool("has_error", execErr != nil))
 		if execErr != nil {
@@ -376,7 +397,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 			timedOut = false
 			execErr = errfmt.Errorf("command context cancelled: %s", normalizedCmd)
 			exitCode = 1
-			h.logger.LogDebug("Command context cancelled",
+			h.logDebug("Command context cancelled",
 				logging.String("command", normalizedCmd),
 				logging.String("full_command", command))
 		} else {
@@ -385,7 +406,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 			execErr = errfmt.Errorf("command timed out after %v: %s", timeout, normalizedCmd)
 			exitCode = 124 // Standard timeout exit code
 			baseline := h.getBaselineDuration(normalizedCmd)
-			h.logger.LogWarning("Command timed out",
+			h.logWarning("Command timed out",
 				logging.String("command", normalizedCmd),
 				logging.String("full_command", command),
 				logging.String("timeout", timeout.String()),
@@ -395,7 +416,7 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 		// Interrupted
 		execErr = errfmt.Errorf("command interrupted")
 		exitCode = 130 // Standard interrupt exit code
-		h.logger.LogDebug("Command interrupted",
+		h.logDebug("Command interrupted",
 			logging.String("command", normalizedCmd))
 	}
 
@@ -431,7 +452,9 @@ func (h *TimeoutHook) buildCommandMetric(command, normalizedCmd string, args []s
 		metric.Workstream = cmdCtx.Workstream
 		metric.Milestone = cmdCtx.Milestone
 		metric.ActorID = cmdCtx.ActorID
-		metric.ActorRoles = cmdCtx.ActorRoles
+		if len(cmdCtx.ActorRoles) > 0 {
+			metric.ActorRoles = append([]string(nil), cmdCtx.ActorRoles...)
+		}
 		if cmdCtx.Flags != nil {
 			metric.Flags = sanitizeFlagMap(cmdCtx.Flags)
 		}
@@ -466,13 +489,13 @@ func (h *TimeoutHook) recordMetricsAsync(metric *CommandMetric, normalizedCmd st
 			select {
 			case err := <-done:
 				if err != nil {
-					h.logger.LogWarning("Failed to record command metrics",
+					h.logWarning("Failed to record command metrics",
 						logging.Error(err),
 						logging.String("command", normalizedCmd))
 				}
 			case <-metricsCtx.Done():
 				// Metrics recording timed out - log but don't block
-				h.logger.LogWarning("Metrics recording timed out (non-blocking)",
+				h.logWarning("Metrics recording timed out (non-blocking)",
 					logging.String("command", normalizedCmd),
 					logging.String("timeout", config.MetricsRecordingTimeout.String()))
 			}
@@ -484,7 +507,13 @@ func (h *TimeoutHook) recordMetricsAsync(metric *CommandMetric, normalizedCmd st
 // is cancelled when the timeout fires so that blocking operations (e.g. storage list/count
 // semaphore) can exit instead of blocking until process exit.
 func (h *TimeoutHook) WrapCommandWithContext(ctx context.Context, command string, args []string, cmdCtx *CommandContext, fn func(execCtx context.Context) error) error {
-	if !h.enabled {
+	if fn == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !h.isEnabled() {
 		return fn(ctx)
 	}
 
