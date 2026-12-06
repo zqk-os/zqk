@@ -3,6 +3,7 @@ package snapshot
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -18,19 +19,21 @@ import (
 
 // SaveCheckSnapshot saves check results as a snapshot in the background.
 func SaveCheckSnapshot(results []systemcheck.CheckResult, snapshotPath, projectRoot, command string, logger logging.Logger) error {
+	// Snapshot slice before handing off to background goroutine so caller mutations cannot race.
+	resultsCopy := append([]systemcheck.CheckResult(nil), results...)
 	goroutinelabels.NewGoroutine("check_snapshot_saver", fmt.Sprintf("saving check snapshot to %s", snapshotPath)).
 		StartSimple(func() {
-			if err := SaveCheckSnapshotBackground(results, snapshotPath, projectRoot, command, logger); err != nil {
+			if err := SaveCheckSnapshotBackground(resultsCopy, snapshotPath, projectRoot, command, logger); err != nil {
 				logging.Fluent(logger).Error("Failed to save check snapshot", err).
 					Path(snapshotPath).
-					Int("object_count", len(results)).
+					Int("object_count", len(resultsCopy)).
 					Log()
 			}
 		})
 
 	logging.Fluent(logger).Info("Started check snapshot save in background").
 		Path(snapshotPath).
-		Int("object_count", len(results)).
+		Int("object_count", len(resultsCopy)).
 		Log()
 	return nil
 }
@@ -127,18 +130,33 @@ func SaveJSONSnapshot(saveCtx *SnapshotSaveContext, snapshot systemcheck.CheckSn
 		return "", errfmt.Newf("failed to marshal snapshot").Wrap(err)
 	}
 
-	if err := fileutil.WriteFile(snapshotFile, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(snapshotFile, data, paths.FilePerm644); err != nil {
 		return "", errfmt.Newf("failed to write snapshot file").Wrap(err)
 	}
 
 	return snapshotFile, nil
 }
 
-// CreateLatestSymlink creates a "latest" symlink for easy access.
+func swapSymlinkAtomic(dir, linkName, targetBase string) error {
+	latestFile := filepath.Join(dir, linkName)
+	tmpLink := filepath.Join(dir, fmt.Sprintf(".%s.tmp.%d.%d", linkName, os.Getpid(), time.Now().UnixNano()))
+	_ = fileutil.Remove(tmpLink)
+	if err := fileutil.Symlink(targetBase, tmpLink); err != nil {
+		return err
+	}
+	if err := fileutil.Rename(tmpLink, latestFile); err != nil {
+		_ = fileutil.Remove(tmpLink)
+		return err
+	}
+	return nil
+}
+
+// CreateLatestSymlink creates or atomically updates the "latest" symlink for easy access.
 func CreateLatestSymlink(saveCtx *SnapshotSaveContext, snapshotFile string) {
-	latestFile := filepath.Join(saveCtx.SnapshotPath, "check-snapshot-latest.json")
-	_ = fileutil.Remove(latestFile)
-	if err := fileutil.Symlink(filepath.Base(snapshotFile), latestFile); err != nil {
+	if saveCtx == nil {
+		return
+	}
+	if err := swapSymlinkAtomic(saveCtx.SnapshotPath, "check-snapshot-latest.json", filepath.Base(snapshotFile)); err != nil {
 		logging.Fluent(saveCtx.Logger).Debug("Failed to create latest symlink").WithError(err).Log()
 	}
 }
@@ -194,9 +212,10 @@ func SaveCompressedSnapshot(saveCtx *SnapshotSaveContext, objs []map[string]any,
 }
 
 func createLatestCompressedSymlink(saveCtx *SnapshotSaveContext, compressedFile string) {
-	latestCompressedFile := filepath.Join(saveCtx.SnapshotPath, "check-snapshot-latest.csnap")
-	_ = fileutil.Remove(latestCompressedFile)
-	if err := fileutil.Symlink(filepath.Base(compressedFile), latestCompressedFile); err != nil {
+	if saveCtx == nil {
+		return
+	}
+	if err := swapSymlinkAtomic(saveCtx.SnapshotPath, "check-snapshot-latest.csnap", filepath.Base(compressedFile)); err != nil {
 		logging.Fluent(saveCtx.Logger).Debug("Failed to create latest compressed symlink").WithError(err).Log()
 	}
 }
