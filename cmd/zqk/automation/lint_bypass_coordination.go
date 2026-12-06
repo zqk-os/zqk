@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/coordination"
@@ -25,6 +26,9 @@ func emitLintBypassAuditEventViaCoordinator(
 		// Best effort - skip if no project root
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	// Use git user info as actor
 	actor := gitUser
@@ -38,10 +42,10 @@ func emitLintBypassAuditEventViaCoordinator(
 	// Build operation description
 	operation := "Lint checks bypassed with --no-verify flag"
 	if commitMessage != emptyValue {
-		// Truncate commit message if too long on UTF-8 rune boundaries
-		msgPreview := commitMessage
-		if runes := []rune(msgPreview); len(runes) > 100 {
-			msgPreview = string(runes[:100]) + "..."
+		// Truncate commit message safely along UTF-8 rune boundaries
+		msgPreview := truncateUTF8(commitMessage, 100)
+		if utf8.RuneCountInString(commitMessage) > 100 {
+			msgPreview += "..."
 		}
 		operation = fmt.Sprintf("Lint checks bypassed: %s", msgPreview)
 	}
@@ -68,6 +72,9 @@ func emitLintBypassAuditEventViaCoordinator(
 	}
 
 	ctx, coordinator, auditMetadata := cli.InitAuditCoordination(ctx, projectRoot, storageProvider, profile, options.Metadata)
+	if coordinator == nil {
+		return
+	}
 	auditMetadata[automationAuditKeyEventType] = options.EventType
 	auditMetadata[automationAuditKeyOperation] = options.Operation
 	auditMetadata[automationAuditKeySeverity] = options.Severity
@@ -89,11 +96,11 @@ func emitLintBypassAuditEventViaCoordinator(
 	// Determine status based on event type
 	status := automationStatusComplete
 
-	// Create operation ID from event type
-	operationID := fmt.Sprintf("lint_bypass_%s", strings.Join(stagedFiles[:minInt(3, len(stagedFiles))], "_"))
-	if len(operationID) > 50 {
-		operationID = operationID[:50]
-	}
+	// Create operation ID from event type (UTF-8 rune-safe truncation)
+	operationID := truncateUTF8(
+		fmt.Sprintf("lint_bypass_%s", strings.Join(stagedFiles[:minInt(3, len(stagedFiles))], "_")),
+		50,
+	)
 
 	// Create event context (only audit channel enabled)
 	eventCtx := coordination.NewEventContext(operationID, automationEventTypeLintBypass, status).
@@ -106,6 +113,24 @@ func emitLintBypassAuditEventViaCoordinator(
 		StartSimple(func() {
 			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
 		})
+}
+
+// truncateUTF8 truncates s to at most maxRunes Unicode code points without splitting multi-byte runes.
+func truncateUTF8(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := 0
+	for idx := range s {
+		if runes == maxRunes {
+			return s[:idx]
+		}
+		runes++
+	}
+	return s
 }
 
 // minInt returns the minimum of two integers
