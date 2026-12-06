@@ -153,6 +153,72 @@ func TestImportObjects_StripsProvenanceOnUpsertAndCreateOnly(t *testing.T) {
 	}
 }
 
+func TestImportObjects_RejectsOversizedWALPayload_Issue1936(t *testing.T) {
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	st := setupFileStorageForExportImport(t)
+
+	// 2 MiB raw description base64-encodes to ~2.7 MiB, exceeding wal.MaxWALLineSize (2 MiB).
+	hugeDesc := strings.Repeat("x", 2*1024*1024)
+	payload := []byte("- id: GOAL-OVERSIZED-1936-001\n" +
+		"  kind: goal\n" +
+		"  title: Oversized import goal\n" +
+		"  description: " + hugeDesc + "\n" +
+		"  status: proposed\n")
+
+	for _, opts := range []storage.ImportOptions{
+		{Mode: storage.ImportModeCreateOnly},
+		{Mode: storage.ImportModeUpsert},
+		{ValidateOnly: true},
+	} {
+		res, err := storage.ImportObjects(ctx, st, secCtx, payload, storage.ExportFormatYAML, opts)
+		if err == nil {
+			t.Fatalf("expected WAL max line size error for opts=%+v, got nil", opts)
+		}
+		if res == nil || res.Failed != 1 || len(res.Errors) != 1 {
+			t.Fatalf("expected 1 recorded failure for opts=%+v, got %+v", opts, res)
+		}
+		if !strings.Contains(res.Errors[0].Message, "exceeds max line size") {
+			t.Errorf("expected max line size error for opts=%+v, got %q", opts, res.Errors[0].Message)
+		}
+		exists, existsErr := st.Exists(ctx, secCtx, "GOAL-OVERSIZED-1936-001")
+		if existsErr != nil {
+			t.Fatalf("Exists check failed: %v", existsErr)
+		}
+		if exists {
+			t.Fatalf("oversized object must not be persisted to storage for opts=%+v", opts)
+		}
+	}
+}
+
+func TestFileObjectStorage_Create_RejectsOversizedWALPayload_Issue1936(t *testing.T) {
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	st := setupFileStorageForExportImport(t)
+
+	obj := map[string]any{
+		"id":          "GOAL-CREATE-OVERSIZED-1936-001",
+		"kind":        "goal",
+		"title":       "Oversized direct create goal",
+		"description": strings.Repeat("y", 2*1024*1024),
+		"status":      "proposed",
+	}
+	err := st.Create(ctx, secCtx, obj)
+	if err == nil {
+		t.Fatal("expected Create to reject oversized WAL payload, got nil")
+	}
+	if !strings.Contains(err.Error(), "exceeds max line size") {
+		t.Fatalf("expected max line size error, got %v", err)
+	}
+	exists, existsErr := st.Exists(ctx, secCtx, "GOAL-CREATE-OVERSIZED-1936-001")
+	if existsErr != nil {
+		t.Fatalf("Exists check failed: %v", existsErr)
+	}
+	if exists {
+		t.Fatal("oversized object must not be persisted by Create")
+	}
+}
+
 // setupFileStorageForExportImport creates storage rooted under a test-scenarios
 // path in a temp dir so tests are isolated from actual project data (same
 // pattern as cas_check_output_test and scenario_environment).
