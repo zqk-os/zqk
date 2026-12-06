@@ -1,6 +1,7 @@
 package authcred
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -57,13 +58,14 @@ func parseKeystoreYAML(fileID string, data []byte) (KeystoreRecord, bool) {
 	return KeystoreRecord{FileID: fileID, KeyID: keyID, Entry: entry}, true
 }
 
-// ListKeystoreRecords returns parsed keystore YAML for projectRoot.
+// ListKeystoreRecords returns defensively cloned parsed keystore YAML for projectRoot.
 func ListKeystoreRecords(projectRoot string) ([]KeystoreRecord, error) {
-	if strings.TrimSpace(projectRoot) == "" {
+	trimmedRoot := strings.TrimSpace(projectRoot)
+	if trimmedRoot == "" {
 		return nil, errfmt.Errorf("project root not available")
 	}
-	dir := paths.KeystoreDirPath(projectRoot)
-	return keystoreRecords.Load(projectRoot, stampmemo.Of(dir), func() ([]KeystoreRecord, error) {
+	dir := paths.KeystoreDirPath(trimmedRoot)
+	cached, err := keystoreRecords.Load(trimmedRoot, stampmemo.Of(dir), func() ([]KeystoreRecord, error) {
 		var out []KeystoreRecord
 		err := forEachYAMLFile(dir, func(fileID string, data []byte) {
 			if rec, ok := parseKeystoreYAML(fileID, data); ok {
@@ -75,6 +77,18 @@ func ListKeystoreRecords(projectRoot string) ([]KeystoreRecord, error) {
 		}
 		return out, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	cloned := make([]KeystoreRecord, len(cached))
+	for i, rec := range cached {
+		cloned[i] = KeystoreRecord{
+			FileID: rec.FileID,
+			KeyID:  rec.KeyID,
+			Entry:  maps.Clone(rec.Entry),
+		}
+	}
+	return cloned, nil
 }
 
 // InvalidateKeystore drops the parsed keystore snapshot after a write.
