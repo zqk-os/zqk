@@ -432,10 +432,12 @@ func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) 
 			saveCheckpoint(cursor)
 		}
 
+		timer := time.NewTimer(e.spec.PollInterval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(e.spec.PollInterval):
+		case <-timer.C:
 		}
 	}
 }

@@ -137,10 +137,12 @@ func RunCombinedOutputWithRetry(ctx context.Context, cmdFactory func() *exec.Cmd
 		if !IsTextFileBusy(err) || attempt == maxRetries {
 			return out, err
 		}
+		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return out, ctx.Err()
-		case <-time.After(backoff):
+		case <-timer.C:
 		}
 		backoff *= 2
 		if backoff > 200*time.Millisecond {

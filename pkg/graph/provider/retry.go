@@ -68,14 +68,16 @@ func Retry(ctx context.Context, config *RetryConfig, fn func() error) error {
 		}
 
 		// Wait before retry
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return &GraphError{
 				Code:    ErrorCodeDeadlineExceeded,
 				Message: "context cancelled during retry",
 				Cause:   ctx.Err(),
 			}
-		case <-time.After(delay):
+		case <-timer.C:
 			// Continue to next attempt
 		}
 
