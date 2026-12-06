@@ -52,6 +52,10 @@ func AppendRequest(projectRoot, command, requestID string, args []any) (string, 
 	if !strings.HasPrefix(command, StableCommandPrefix) {
 		return "", errfmt.Errorf("idebridge: command %q must start with %q (stable extension commands only)", command, StableCommandPrefix)
 	}
+	if strings.ContainsAny(command, "\r\n\x00") {
+		return "", errfmt.Errorf("idebridge: command contains disallowed control characters")
+	}
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" {
 		return "", errfmt.Errorf("idebridge: project root is required")
 	}
@@ -78,9 +82,12 @@ func AppendRequest(projectRoot, command, requestID string, args []any) (string, 
 	if err != nil {
 		return "", errfmt.Errorf("idebridge: open control jsonl: %w", err)
 	}
-	defer f.Close()
 	if _, err := f.Write(line); err != nil {
+		_ = f.Close()
 		return "", errfmt.Errorf("idebridge: write control jsonl: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return "", errfmt.Errorf("idebridge: close control jsonl: %w", err)
 	}
 	return path, nil
 }
