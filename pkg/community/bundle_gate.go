@@ -104,8 +104,9 @@ func (e *ProcessPackGateEvaluator) EvaluateBundle(manifest *bundle.LanguageBundl
 	// Boundary 2: Agent directive destination safety
 	for _, directive := range manifest.AgentDirectives {
 		if directive.Path != "" {
-			cleanPath := filepath.Clean(directive.Path)
-			if filepath.IsAbs(cleanPath) || strings.HasPrefix(cleanPath, "..") {
+			normalized := strings.ReplaceAll(directive.Path, "\\", "/")
+			cleanPath := filepath.Clean(normalized)
+			if filepath.IsAbs(cleanPath) || strings.HasPrefix(normalized, "/") || cleanPath == ".." || strings.HasPrefix(cleanPath, ".."+string(filepath.Separator)) {
 				result.Status = PackGateFail
 				result.Findings = append(result.Findings, GateFinding{
 					RuleID:      "BUNDLE-SEC-003",
