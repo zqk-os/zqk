@@ -18,7 +18,7 @@ The `zqk object` command hierarchy is partitioned into distinct functional group
 |---|---|---|---|
 | `zqk object create <kind>` | Core Verbs | Mints a new kernel object from CLI data or schema file | `--data <json>`, `--file <path>`, `--dry-run`, `--cas`, `--promote` |
 | `zqk object get <id>` | Core Verbs | Retrieves an object by ID with projection and overlays | `--format json\|yaml\|table`, `--fields`, `--view` |
-| `zqk object list <kind>` | Core Verbs | Lists objects of a specific kind or all kinds | `--filter <expr>`, `--sort-by <field>`, `--group-by <field>`, `--count` |
+| `zqk object list <kind>` | Core Verbs | Lists objects of a specific kind or all kinds | `--filter <expr>`, `--sort-by <field>`, `--sort-asc`, `--sort-desc`, `--fields <keys>`, `--group-by <field>`, `--count` |
 | `zqk object update <id>` | Core Verbs | Applies granular mutations and optimistic locking | `--field <k=v>`, `--add-ref`, `--remove-ref`, `--expected-updated-at` |
 | `zqk object delete <id>` | Core Verbs | Deletes objects with referential integrity check-valves | `--unlink-references`, `--cascade`, `--dry-run`, `--reason-code` |
 | `zqk object promote <id>` | Core Verbs | Advances object status forward along lifecycle edges | `--dry-run`, `--skip-hooks`, `--relaxed` |
@@ -125,6 +125,10 @@ zqk object create backlog_item --data '{
 
 # Validate object creation without persisting (Dry-Run)
 zqk object create backlog_item --file /tmp/item.yaml --dry-run
+
+# List objects sorted descending with compact field projection
+zqk object list backlog_item --sort-by updated_at --sort-desc --limit 10
+zqk object list backlog_item --fields id,title,status --sort-by updated_at --sort-desc -f yaml
 ```
 
 ### 2. Lifecycle State Progression (Promote, Demote, Park)
