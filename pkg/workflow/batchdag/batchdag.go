@@ -317,8 +317,9 @@ func normalizeDomain(d string) string {
 	}
 	cleaned := filepath.ToSlash(filepath.Clean(d))
 	cleaned = strings.TrimPrefix(cleaned, "./")
+	cleaned = strings.TrimSuffix(cleaned, "/...")
 	cleaned = strings.TrimSuffix(cleaned, "/")
-	if cleaned == "." || cleaned == "" {
+	if cleaned == "." || cleaned == "..." || cleaned == "" {
 		return ""
 	}
 	return cleaned
@@ -376,6 +377,13 @@ func sanitizeBranchSegment(s string) string {
 	for strings.Contains(res, "..") {
 		res = strings.ReplaceAll(res, "..", "-")
 	}
+	for strings.HasSuffix(strings.ToLower(res), ".lock") {
+		res = strings.TrimRight(res[:len(res)-len(".lock")], "-.")
+		if res == "" {
+			return "lock"
+		}
+		res += "-lock"
+	}
 	return res
 }
 
@@ -391,7 +399,14 @@ func extractStringSlice(v any) []string {
 		}
 		return []string{s}
 	case []string:
-		return trimNonEmpty(val)
+		out := make([]string, 0, len(val))
+		for _, item := range val {
+			s := strings.TrimSpace(item)
+			if s != "" && !strings.EqualFold(s, "none") {
+				out = append(out, s)
+			}
+		}
+		return out
 	case []any:
 		out := make([]string, 0, len(val))
 		for _, item := range val {
