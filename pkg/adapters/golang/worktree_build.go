@@ -3,6 +3,7 @@ package golang
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/adapters"
@@ -32,6 +33,10 @@ func (WorktreeBuildCheck) Vendor() string { return "golang" }
 // Verify fail-closes when this tree is a Go module that contains the product
 // CLI package and `go build` of that package fails.
 func (WorktreeBuildCheck) Verify(ctx context.Context, worktreeRoot string) error {
+	worktreeRoot = strings.TrimSpace(worktreeRoot)
+	if worktreeRoot == "" {
+		return nil
+	}
 	if modulePath(worktreeRoot) == missingModuleLabel {
 		return nil
 	}
@@ -42,14 +47,22 @@ func (WorktreeBuildCheck) Verify(ctx context.Context, worktreeRoot string) error
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, worktreeBuildTimeout)
 	defer cancel()
 
-	outBin := filepath.Join(fileutil.TempDir(), "worktree-build-check")
+	tmpDir, err := fileutil.MkdirTemp("", "zqk-worktree-build-check-*")
+	if err != nil {
+		return errfmt.Errorf("worktree build check failed to create temp dir: %w", err)
+	}
+	defer func() { _ = fileutil.RemoveAll(tmpDir) }()
+
+	outBin := filepath.Join(tmpDir, "worktree-build-check")
 	cmd := execwrap.CommandContext(timeoutCtx, goTool, goBuildVerb, goOutputFlag, outBin, pkg)
 	cmd.Dir = worktreeRoot
 	out, err := cmd.CombinedOutput()
-	_ = fileutil.Remove(outBin)
 	if err != nil {
 		msg := truncateFeedback(string(out))
 		if msg == "" {
