@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // SecretsGate scans files for API tokens, private keys, and credential leaks.
@@ -140,16 +141,16 @@ func (g *SecretsGate) Run(ctx context.Context, opts RunOptions) (*Result, error)
 }
 
 func scanFileForSecrets(filePath, root string) ([]string, error) {
-	fi, err := os.Stat(filePath)
+	fi, err := fileutil.Stat(filePath)
 	if err != nil || fi.IsDir() || fi.Size() > 5*1024*1024 {
 		return nil, err
 	}
 
-	f, err := os.Open(filePath)
+	f, err := fileutil.Open(filePath)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	rel, err := filepath.Rel(root, filePath)
 	if err != nil {
