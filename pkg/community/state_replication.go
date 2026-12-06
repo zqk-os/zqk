@@ -2,6 +2,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"sort"
@@ -184,7 +185,7 @@ func (s MerkleSnapshot) Validate() error {
 		return err
 	}
 	computed := ComputeMerkleRoot(s.State)
-	if computed != s.MerkleRoot {
+	if subtle.ConstantTimeCompare([]byte(computed), []byte(s.MerkleRoot)) != 1 {
 		return fmt.Errorf("corrupted snapshot %s: expected merkle root %s, got %s", s.SnapshotID, computed, s.MerkleRoot)
 	}
 	return nil
@@ -260,7 +261,7 @@ func (r *StateReplica) Apply(entry LogEntry) (bool, error) {
 		return false, fmt.Errorf("sequence %d is within compacted range <= %d", entry.Sequence, r.compactedUpTo)
 	}
 	if existing, ok := r.entryBySeq[entry.Sequence]; ok {
-		if existing.Digest == entry.Digest {
+		if subtle.ConstantTimeCompare([]byte(existing.Digest), []byte(entry.Digest)) == 1 {
 			return false, nil
 		}
 		return false, fmt.Errorf("digest divergence at seq %d: expected %s, got %s", entry.Sequence, existing.Digest, entry.Digest)
