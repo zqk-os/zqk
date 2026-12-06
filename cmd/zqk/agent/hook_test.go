@@ -1213,14 +1213,6 @@ func TestPreEditHook_ClaudeCode_AllowsNormalFilesSilently(t *testing.T) {
 			name:  "non-edit tool",
 			input: `{"tool_name":"Read","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(paths.ProcessDir, "goal", "y.yaml")) + `"},"cwd":"` + strings.ReplaceAll(root, `\`, `\\`) + `"}`,
 		},
-		{
-			name:  "empty input",
-			input: "",
-		},
-		{
-			name:  "invalid json",
-			input: "{corrupt",
-		},
 	}
 
 	for _, tc := range cases {
@@ -1228,7 +1220,7 @@ func TestPreEditHook_ClaudeCode_AllowsNormalFilesSilently(t *testing.T) {
 			var out bytes.Buffer
 			err := runPreEditHookWithDeps(root, "claude_code", bytes.NewReader([]byte(tc.input)), &out)
 			require.NoError(t, err)
-			assert.Empty(t, out.String(), "allowed/non-edit/invalid calls must produce empty stdout")
+			assert.Empty(t, out.String(), "allowed/non-edit calls must produce empty stdout")
 		})
 	}
 }

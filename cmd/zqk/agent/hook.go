@@ -258,9 +258,6 @@ func buildHookKernelContext(ctx context.Context, sec *pkgctx.SecurityContext, sp
 	if strings.TrimSpace(prompt) == "" {
 		return "", false
 	}
-	if agentprompt.HasPreparedContextMarker(prompt) {
-		return "", false
-	}
 	// Pass through built-in utility subagents without file-edit tools untouched so
 	// host hooks (e.g. Claude Code auto mode) do not rewrite or reject docs/fetch lookups.
 	if agentprompt.IsReadOnlyUtilitySubagent(opts.subagentType) {
@@ -302,6 +299,12 @@ func buildHookKernelContext(ctx context.Context, sec *pkgctx.SecurityContext, sp
 func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
 	kernelCtx, ok := buildHookKernelContext(ctx, sec, sp, projectRoot, prompt, opts)
 	if !ok {
+		return prompt, false
+	}
+	// Only suppress re-hydration when the prompt already begins with the exact kernel-assembled
+	// context prefix (never skip merely because untrusted prompt text mentions headings like
+	// "## Standing mandates", "# Orchestration Context", or a spoofed zqk_context_hash).
+	if strings.HasPrefix(prompt, kernelCtx+"\n\n## Subagent Specific Instructions\n") {
 		return prompt, false
 	}
 	return fmt.Sprintf("%s\n\n## Subagent Specific Instructions\n%s", kernelCtx, prompt), true
