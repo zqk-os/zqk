@@ -2,6 +2,8 @@ package profile_builders
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/config"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -19,6 +21,7 @@ type ProfileBuilder interface {
 
 // VersionedProfileBuilderRegistry manages versioned profile builders
 type VersionedProfileBuilderRegistry struct {
+	mu       sync.RWMutex
 	builders map[string]map[string]ProfileBuilder // name -> version -> builder
 }
 
@@ -31,9 +34,20 @@ func NewVersionedProfileBuilderRegistry() *VersionedProfileBuilderRegistry {
 
 // Register registers a builder for a specific profile name and version
 func (r *VersionedProfileBuilderRegistry) Register(builder ProfileBuilder) {
+	if r == nil || builder == nil {
+		return
+	}
 	name := builder.GetName()
 	version := builder.GetVersion()
+	if name == emptyValue || version == emptyValue {
+		return
+	}
 
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.builders == nil {
+		r.builders = make(map[string]map[string]ProfileBuilder)
+	}
 	if r.builders[name] == nil {
 		r.builders[name] = make(map[string]ProfileBuilder)
 	}
@@ -42,6 +56,11 @@ func (r *VersionedProfileBuilderRegistry) Register(builder ProfileBuilder) {
 
 // GetBuilder returns the builder for a specific profile name and version
 func (r *VersionedProfileBuilderRegistry) GetBuilder(name, version string) (ProfileBuilder, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("no builders found for profile: %s", name)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.builders[name] == nil {
 		return nil, errfmt.Errorf("no builders found for profile: %s", name)
 	}
@@ -54,18 +73,30 @@ func (r *VersionedProfileBuilderRegistry) GetBuilder(name, version string) (Prof
 
 // GetLatestVersion returns the latest version for a profile name
 func (r *VersionedProfileBuilderRegistry) GetLatestVersion(name string) (string, error) {
-	if len(r.builders[name]) == 0 {
+	if r == nil {
 		return "", errfmt.Errorf("no builders found for profile: %s", name)
 	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	byVersion := r.builders[name]
+	if len(byVersion) == 0 {
+		return "", errfmt.Errorf("no builders found for profile: %s", name)
+	}
+
+	versions := make([]string, 0, len(byVersion))
+	for version := range byVersion {
+		versions = append(versions, version)
+	}
+	slices.Sort(versions)
 
 	// Find highest semantic version
 	latestVersion := ""
 	var maxMajor, maxMinor, maxPatch = -1, -1, -1
 
-	for version := range r.builders[name] {
+	for _, version := range versions {
 		// Parse semantic version (format "v1_0_0" -> major=1, minor=0, patch=0)
 		var major, minor, patch int
-		if _, err := fmt.Sscanf(version, "v%d_%d_%d", &major, &minor, &patch); err == nil {
+		if n, err := fmt.Sscanf(version, "v%d_%d_%d", &major, &minor, &patch); err == nil && n == 3 {
 			// Compare semantic versions (major.minor.patch)
 			if major > maxMajor ||
 				(major == maxMajor && minor > maxMinor) ||
@@ -79,26 +110,35 @@ func (r *VersionedProfileBuilderRegistry) GetLatestVersion(name string) (string,
 	}
 
 	if latestVersion == emptyValue {
-		// Fallback: return any version if parsing failed
-		for version := range r.builders[name] {
-			return version, nil
-		}
+		// Deterministic fallback when version strings are non-semver.
+		return versions[len(versions)-1], nil
 	}
 
 	return latestVersion, nil
 }
 
-// GetAllNames returns all profile names with builders
+// GetAllNames returns all profile names with builders in deterministic sorted order
 func (r *VersionedProfileBuilderRegistry) GetAllNames() []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	names := make([]string, 0, len(r.builders))
 	for name := range r.builders {
 		names = append(names, name)
 	}
+	slices.Sort(names)
 	return names
 }
 
-// GetVersions returns all versions for a profile name
+// GetVersions returns all versions for a profile name in deterministic sorted order
 func (r *VersionedProfileBuilderRegistry) GetVersions(name string) []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.builders[name] == nil {
 		return nil
 	}
@@ -106,5 +146,6 @@ func (r *VersionedProfileBuilderRegistry) GetVersions(name string) []string {
 	for version := range r.builders[name] {
 		versions = append(versions, version)
 	}
+	slices.Sort(versions)
 	return versions
 }
