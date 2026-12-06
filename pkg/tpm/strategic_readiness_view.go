@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -259,7 +258,7 @@ func (v *StrategicReadinessView) LoadFromLiteFile() (bool, error) {
 	if v.engine != nil {
 		env, err := v.engine.LoadFromLiteFile()
 		if err != nil {
-			if os.IsNotExist(err) {
+			if fileutil.IsNotExist(err) {
 				return false, nil
 			}
 			return false, fmt.Errorf("read strategic readiness lite file: %w", err)
