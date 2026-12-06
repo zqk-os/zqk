@@ -41,9 +41,9 @@ func init() {
 
 // ResolveShell returns the shell executable and flag for the specified operating system and COMSPEC.
 func ResolveShell(goos, comspec string) (string, string) {
-	if goos == "windows" {
-		if comspec != "" {
-			return comspec, ShellFlagCWindows
+	if strings.EqualFold(strings.TrimSpace(goos), "windows") {
+		if trimmed := strings.TrimSpace(comspec); trimmed != "" {
+			return trimmed, ShellFlagCWindows
 		}
 		return ShellPathWindows, ShellFlagCWindows
 	}

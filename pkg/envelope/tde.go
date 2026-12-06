@@ -8,6 +8,8 @@ package envelope
 import (
 	"encoding/json"
 	"fmt"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // Status represents the execution or intake state of a Task Decision Envelope.
@@ -41,10 +43,7 @@ func (e *TDEEnvelope) Validate() error {
 	if e == nil {
 		return fmt.Errorf("envelope cannot be nil")
 	}
-	if e.Status == "" {
-		return fmt.Errorf("missing required field: status")
-	}
-	return nil
+	return strutil.ErrorOnBlank(string(e.Status), "missing required field: status")
 }
 
 // Serialize marshals the envelope into JSON format.
