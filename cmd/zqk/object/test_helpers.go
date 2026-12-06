@@ -42,7 +42,7 @@ func prewarmGlobalsOnce(projectRoot string) {
 func getSharedCLIBinary(t *testing.T, projectRoot string) string {
 	sharedCLIOnce.Do(func() {
 		if envBin := zqkenv.SharedTestBin().Get(); envBin != "" {
-			if _, err := os.Stat(envBin); err == nil {
+			if _, err := fileutil.Stat(envBin); err == nil {
 				sharedCLIBinary = envBin
 				return
 			}
@@ -405,7 +405,7 @@ func copyCliSpecsTree(srcRoot, dstRoot string) error {
 		if d.Type()&fs.ModeSymlink != 0 {
 			target, readlinkErr := os.Readlink(path)
 			if readlinkErr == nil {
-				_ = os.Remove(out)
+				_ = fileutil.Remove(out)
 				if err := fileutil.EnsureDir(filepath.Dir(out)); err != nil {
 					return err
 				}
