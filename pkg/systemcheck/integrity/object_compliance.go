@@ -214,6 +214,9 @@ func ReadPenultimateObjectComplianceHistory(histPath string) *ObjectComplianceHi
 }
 
 func ReadObjectComplianceHistoryTail(histPath string, n int) []ObjectComplianceHistoryEntry {
+	if n <= 0 {
+		return nil
+	}
 	b, err := fileutil.ReadFile(histPath)
 	if err != nil || len(b) == 0 {
 		return nil

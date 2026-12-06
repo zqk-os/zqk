@@ -43,6 +43,9 @@ type KernelIntegrityReportPayload struct {
 
 // BuildKernelIntegrityReport constructs a full KernelIntegrityReportPayload.
 func BuildKernelIntegrityReport(ctx context.Context, projectRoot string, store storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) (KernelIntegrityReportPayload, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	kinds := kernelcas.AllKinds()
 	sort.Strings(kinds)
 	if err := compose.WarmDefaultRegistry(projectRoot); err != nil {
