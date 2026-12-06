@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -231,8 +232,20 @@ func newSealCmd() *cobra.Command {
 	return cmd
 }
 
+type packValidateResult struct {
+	Name          string `json:"name" yaml:"name"`
+	Version       string `json:"version" yaml:"version"`
+	Valid         bool   `json:"valid" yaml:"valid"`
+	Sealed        bool   `json:"sealed" yaml:"sealed"`
+	ContentDigest string `json:"content_digest,omitempty" yaml:"content_digest,omitempty"`
+	SignerID      string `json:"signer_id,omitempty" yaml:"signer_id,omitempty"`
+}
+
 func newValidateCmd() *cobra.Command {
-	var keyPath string
+	var (
+		keyPath string
+		format  string
+	)
 
 	cmd := &cobra.Command{
 		Use:   "validate [pack_dir]",
@@ -269,13 +282,41 @@ func newValidateCmd() *cobra.Command {
 				}
 			}
 
+			res := packValidateResult{
+				Name:    pkg.Name,
+				Version: pkg.Version,
+				Valid:   true,
+			}
 			if pkg.Integrity != nil {
 				if _, err := pack.VerifyPackIntegrity(packDir, pubKey); err != nil {
 					return fmt.Errorf("integrity verification failed: %w", err)
 				}
-				cmd.Printf("✓ Swarm package %s v%s is valid and SEALED (%s)\n", pkg.Name, pkg.Version, pkg.Integrity.ContentDigest)
+				res.Sealed = true
+				res.ContentDigest = pkg.Integrity.ContentDigest
+				res.SignerID = pkg.Integrity.SignerID
+			}
+
+			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "json":
+				raw, err := json.MarshalIndent(res, "", "  ")
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), string(raw))
+				return nil
+			case "yaml", "yml":
+				raw, err := yaml.Marshal(res)
+				if err != nil {
+					return err
+				}
+				fmt.Fprint(cmd.OutOrStdout(), string(raw))
+				return nil
+			}
+
+			if res.Sealed {
+				cmd.Printf("✓ Swarm package %s v%s is valid and SEALED (%s)\n", res.Name, res.Version, res.ContentDigest)
 			} else {
-				cmd.Printf("⚠️ Swarm package %s v%s is semantically valid but UNSEALED\n", pkg.Name, pkg.Version)
+				cmd.Printf("⚠️ Swarm package %s v%s is semantically valid but UNSEALED\n", res.Name, res.Version)
 			}
 
 			return nil
@@ -283,6 +324,7 @@ func newValidateCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&keyPath, "key", "", "Path to Ed25519 public key for signature verification (optional)")
+	cmd.Flags().StringVarP(&format, "format", "f", "text", "Output format (text|json|yaml)")
 
 	return cmd
 }
