@@ -587,9 +587,11 @@ func waitGroupWithTimeout(wg *sync.WaitGroup, timeout time.Duration, label strin
 	goroutinelabels.NewGoroutine(label, "waiting for wait group").
 		WithCleanup(func() { close(waitDone) }).
 		StartSimple(func() { wg.Wait() })
+	wgTimer := time.NewTimer(timeout)
+	defer wgTimer.Stop()
 	select {
 	case <-waitDone:
-	case <-time.After(timeout):
+	case <-wgTimer.C:
 	}
 }
 

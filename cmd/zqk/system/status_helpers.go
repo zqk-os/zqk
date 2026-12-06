@@ -136,10 +136,12 @@ func getCurrentPriorityPlan(cmd *cobra.Command, projectRoot string) map[string]a
 		}()
 	})
 
+	fetchTimer := time.NewTimer(3 * time.Second)
+	defer fetchTimer.Stop()
 	select {
 	case plan := <-resultChan:
 		return plan
-	case <-time.After(3 * time.Second):
+	case <-fetchTimer.C:
 		return map[string]any{
 			objects.FieldKeyID:    "unknown",
 			objects.FieldKeyTitle: "timed out fetching priority plan",

@@ -366,35 +366,42 @@ func runSystemCheckPipelineWithOutcome(
 					if remaining <= 0 {
 						break
 					}
+					remTimer := time.NewTimer(remaining)
 					select {
 					case <-loaderDone:
-					case <-time.After(remaining):
+						remTimer.Stop()
+					case <-remTimer.C:
 						break watchdog
 					}
 				}
 			})
 
 			if plLoad.cancelCtx != nil {
+				setupTimer := time.NewTimer(setupTimeout)
 				select {
 				case <-setupDone:
+					setupTimer.Stop()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, msgLoadersReady)
 					}
-				case <-time.After(setupTimeout):
+				case <-setupTimer.C:
 					logging.Fluent(checkCtx.Logger).Warn("Setup phase timed out - continuing with partial loaders").Timeout(setupTimeout.String()).Log()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, "Loaders timed out, continuing...")
 					}
 				case <-plLoad.cancelCtx.Done():
+					setupTimer.Stop()
 					return nil, plLoad.cancelCtx.Err()
 				}
 			} else {
+				setupTimer := time.NewTimer(setupTimeout)
 				select {
 				case <-setupDone:
+					setupTimer.Stop()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, msgLoadersReady)
 					}
-				case <-time.After(setupTimeout):
+				case <-setupTimer.C:
 					logging.Fluent(checkCtx.Logger).Warn("Setup phase timed out - continuing with partial loaders").Timeout(setupTimeout.String()).Log()
 					if checkCtx.OperationID != emptyValue && checkCtx.ProjectRoot != emptyValue {
 						emitObjectIDCacheProgressViaCoordinator(checkCtx.Cmd.Context(), checkCtx.OperationID, progressStageLoading, "Loaders timed out, continuing...")
