@@ -18,14 +18,15 @@ import (
 
 // Server provides an embedded local HTTP server for interactive web visual studio.
 type Server struct {
-	mu          sync.RWMutex
-	httpServer  *http.Server
-	listener    net.Listener
-	projectRoot string
-	indexer     *storage.PureGoIndexer
-	logger      logging.Logger
-	dashboard   *DashboardBuilder
-	started     bool
+	mu           sync.RWMutex
+	httpServer   *http.Server
+	listener     net.Listener
+	projectRoot  string
+	indexer      *storage.PureGoIndexer
+	logger       logging.Logger
+	dashboard    *DashboardBuilder
+	sessionToken string
+	started      bool
 }
 
 // ServerOption configures the UI server.
@@ -57,9 +58,10 @@ func WithCustomAssetsDir(dir string) ServerOption {
 // NewServer constructs an embedded Web Studio UI server.
 func NewServer(projectRoot string, opts ...ServerOption) *Server {
 	s := &Server{
-		projectRoot: projectRoot,
-		logger:      logging.GetLoggerFromProfile(""),
-		dashboard:   NewDashboardBuilder(projectRoot),
+		projectRoot:  projectRoot,
+		logger:       logging.GetLoggerFromProfile(""),
+		dashboard:    NewDashboardBuilder(projectRoot),
+		sessionToken: generateSessionToken(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -157,14 +159,14 @@ func setNoCacheHeaders(w http.ResponseWriter) {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	setNoCacheHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
+	if !prepareReadJSON(w, r) {
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"status":      "ok",
-		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-		"projectRoot": s.projectRoot,
-		"nodeCount":   s.indexer.NodeCount(),
+		"status":    "ok",
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		"nodeCount": s.indexer.NodeCount(),
 	})
 }
 
@@ -241,8 +243,9 @@ func canonicalizeStructuralEdge(nodeID, targetID, rel string) (source, target st
 }
 
 func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
-	setNoCacheHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
+	if !prepareReadJSON(w, r) {
+		return
+	}
 
 	kinds := []string{
 		"mission", "vision", "workstream", "goal", "roadmap", "milestone",
@@ -348,8 +351,9 @@ func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
-	setNoCacheHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
+	if !prepareReadJSON(w, r) {
+		return
+	}
 
 	kindFilter := r.URL.Query().Get("kind")
 	results := make([]*storage.IndexedNode, 0)
@@ -376,8 +380,9 @@ func (s *Server) handleObjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleObjectByID(w http.ResponseWriter, r *http.Request) {
-	setNoCacheHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
+	if !prepareReadJSON(w, r) {
+		return
+	}
 
 	id := strings.TrimPrefix(r.URL.Path, "/api/objects/")
 	if id == "" {
@@ -404,11 +409,13 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	setNoCacheHeaders(w)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
+	var htmlDoc string
 	if s.dashboard != nil {
-		_, _ = w.Write([]byte(s.dashboard.RenderHTML()))
-		return
+		htmlDoc = s.dashboard.RenderHTML()
+	} else {
+		htmlDoc = NewDashboardBuilder(s.projectRoot).RenderHTML()
 	}
-	_, _ = w.Write([]byte(NewDashboardBuilder(s.projectRoot).RenderHTML()))
+	_, _ = w.Write([]byte(injectStudioTokenMeta(htmlDoc, s.sessionToken)))
 }
 
 func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
