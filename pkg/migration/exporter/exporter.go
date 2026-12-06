@@ -2,13 +2,15 @@ package exporter
 
 import (
 	"context"
-	"path/filepath"
+	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -35,7 +37,15 @@ type ExportOptions struct {
 
 // ExportAll exports all entities from graph to YAML files
 func (e *GraphExporter) ExportAll(ctx context.Context, opts ExportOptions) error {
-	if opts.OutputDir == emptyValue {
+	if e == nil {
+		return errfmt.Errorf("graph exporter is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(opts.OutputDir) == emptyValue {
 		return errfmt.Errorf("output directory is required")
 	}
 
@@ -64,25 +74,33 @@ func (e *GraphExporter) ExportEntity(ctx context.Context, entityID, outputPath s
 }
 
 // exportEntities exports entities to YAML files
-func (e *GraphExporter) exportEntities(_ context.Context, opts ExportOptions) error {
+func (e *GraphExporter) exportEntities(ctx context.Context, opts ExportOptions) error {
 	// Group entities by type for directory structure
 	typeGroups := make(map[string][]map[string]any)
 	for _, objType := range opts.ObjectTypes {
-		if objType != emptyValue {
-			typeGroups[objType] = nil
+		trimmed := strings.TrimSpace(objType)
+		if trimmed != emptyValue {
+			typeGroups[trimmed] = nil
 		}
 	}
 
-	// This is a placeholder implementation
-	// Full implementation would:
-	// 1. Query all entities from graph
-	// 2. Group by object type (from kind property or label)
-	// 3. For each entity, reconstruct YAML from properties
-	// 4. Write to appropriate directory structure
-
-	// Create directories for each object type
+	objTypes := make([]string, 0, len(typeGroups))
 	for objType := range typeGroups {
-		dirPath := filepath.Join(opts.OutputDir, objType)
+		objTypes = append(objTypes, objType)
+	}
+	slices.Sort(objTypes)
+
+	// Create directories for each object type strictly contained under OutputDir
+	for _, objType := range objTypes {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		dirPath, err := safepath.JoinUnderRoot(opts.OutputDir, objType)
+		if err != nil {
+			return errfmt.Errorf("invalid object type path %q: %w", objType, err)
+		}
 		if err := fileutil.MkdirAll(dirPath, paths.DirPerm755); err != nil {
 			return errfmt.Errorf("failed to create directory %s: %w", dirPath, err)
 		}

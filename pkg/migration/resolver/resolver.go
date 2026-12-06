@@ -22,6 +22,15 @@ func NewReferenceResolver(conn provider.GraphConnection) *ReferenceResolver {
 
 // ResolveReference checks if a reference exists in the graph
 func (r *ReferenceResolver) ResolveReference(ctx context.Context, refID string) (bool, error) {
+	if r == nil || r.conn == nil {
+		return false, errfmt.Errorf("reference resolver connection is nil")
+	}
+	if ctx == nil {
+		return false, errfmt.Errorf("context cannot be nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	// Query for node with matching ID
 	query := provider.Query{
 		Language: provider.QueryLanguageCypher,
@@ -34,6 +43,9 @@ func (r *ReferenceResolver) ResolveReference(ctx context.Context, refID string) 
 	result, err := r.conn.ExecuteQuery(ctx, query)
 	if err != nil {
 		return false, errfmt.Newf("failed to execute query").Wrap(err)
+	}
+	if result == nil {
+		return false, nil
 	}
 
 	// If we have at least one row, the reference exists
