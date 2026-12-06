@@ -81,14 +81,23 @@ func (q *AsyncDispatchQueue) DequeueBatch(ctx context.Context, maxBatch int) ([]
 		return nil, nil
 	}
 
+	if ctx != nil {
+		stopWake := context.AfterFunc(ctx, func() {
+			q.mu.Lock()
+			q.notEmpty.Broadcast()
+			q.mu.Unlock()
+		})
+		defer stopWake()
+	}
+
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
 	for q.totalLen() == 0 && !q.closed {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 		q.notEmpty.Wait()
 	}
@@ -98,26 +107,27 @@ func (q *AsyncDispatchQueue) DequeueBatch(ctx context.Context, maxBatch int) ([]
 	}
 
 	batch := make([]AsyncMessage, 0, maxBatch)
-
-	// 1. Drain high priority
-	for len(q.highQueue) > 0 && len(batch) < maxBatch {
-		batch = append(batch, q.highQueue[0])
-		q.highQueue = q.highQueue[1:]
-	}
-
-	// 2. Drain normal priority
-	for len(q.normalQueue) > 0 && len(batch) < maxBatch {
-		batch = append(batch, q.normalQueue[0])
-		q.normalQueue = q.normalQueue[1:]
-	}
-
-	// 3. Drain low priority
-	for len(q.lowQueue) > 0 && len(batch) < maxBatch {
-		batch = append(batch, q.lowQueue[0])
-		q.lowQueue = q.lowQueue[1:]
-	}
+	batch = popFromQueue(&q.highQueue, batch, maxBatch)
+	batch = popFromQueue(&q.normalQueue, batch, maxBatch)
+	batch = popFromQueue(&q.lowQueue, batch, maxBatch)
 
 	return batch, nil
+}
+
+func popFromQueue(queue *[]AsyncMessage, batch []AsyncMessage, maxBatch int) []AsyncMessage {
+	rem := maxBatch - len(batch)
+	if rem <= 0 || len(*queue) == 0 {
+		return batch
+	}
+	n := len(*queue)
+	if n > rem {
+		n = rem
+	}
+	batch = append(batch, (*queue)[:n]...)
+	leftover := copy(*queue, (*queue)[n:])
+	clear((*queue)[leftover:])
+	*queue = (*queue)[:leftover]
+	return batch
 }
 
 // Drain immediately extracts all remaining messages across all priority bands without blocking.
@@ -132,6 +142,9 @@ func (q *AsyncDispatchQueue) Drain() []AsyncMessage {
 	res = append(res, q.normalQueue...)
 	res = append(res, q.lowQueue...)
 
+	clear(q.highQueue)
+	clear(q.normalQueue)
+	clear(q.lowQueue)
 	q.highQueue = q.highQueue[:0]
 	q.normalQueue = q.normalQueue[:0]
 	q.lowQueue = q.lowQueue[:0]

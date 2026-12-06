@@ -65,29 +65,41 @@ func (g *GossipSyncer) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen udp: %w", err)
 	}
-	g.conn = conn
 
-	ctx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(ctx)
+	g.mu.Lock()
+	g.conn = conn
 	g.cancel = cancel
+	g.mu.Unlock()
 
 	goroutinelabels.NewGoroutine("mesh.gossip_listen", "listening for gossip UDP messages").StartSimple(func() {
-		g.listen(ctx)
+		g.listen(runCtx, conn)
 	})
 	return nil
 }
 
 func (g *GossipSyncer) Stop() error {
-	if g.cancel != nil {
-		g.cancel()
+	g.mu.Lock()
+	cancel := g.cancel
+	conn := g.conn
+	g.cancel = nil
+	g.conn = nil
+	g.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
 	}
-	if g.conn != nil {
-		return g.conn.Close()
+	if conn != nil {
+		return conn.Close()
 	}
 	return nil
 }
 
 func (g *GossipSyncer) Broadcast(ctx context.Context, event SyncEvent) error {
-	if g.conn == nil {
+	g.mu.RLock()
+	conn := g.conn
+	g.mu.RUnlock()
+	if conn == nil {
 		return fmt.Errorf("syncer not started")
 	}
 
@@ -105,7 +117,7 @@ func (g *GossipSyncer) Broadcast(ctx context.Context, event SyncEvent) error {
 	}
 
 	// We use the same connection to write to the broadcast/multicast address
-	_, err = g.conn.WriteToUDP(data, g.addr)
+	_, err = conn.WriteToUDP(data, g.addr)
 	if err != nil {
 		return fmt.Errorf("broadcast write: %w", err)
 	}
@@ -114,20 +126,23 @@ func (g *GossipSyncer) Broadcast(ctx context.Context, event SyncEvent) error {
 }
 
 func (g *GossipSyncer) Subscribe(handler func(event SyncEvent)) {
+	if handler == nil {
+		return
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.handlers = append(g.handlers, handler)
 }
 
-func (g *GossipSyncer) listen(ctx context.Context) {
+func (g *GossipSyncer) listen(ctx context.Context, conn *net.UDPConn) {
 	buf := make([]byte, 4096)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
-			_ = g.conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-			n, _, err := g.conn.ReadFromUDP(buf)
+			_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+			n, _, err := conn.ReadFromUDP(buf)
 			if err != nil {
 				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
 					continue
@@ -159,7 +174,8 @@ func (g *GossipSyncer) listen(ctx context.Context) {
 			}
 
 			g.mu.RLock()
-			handlers := g.handlers
+			handlers := make([]func(SyncEvent), len(g.handlers))
+			copy(handlers, g.handlers)
 			g.mu.RUnlock()
 
 			for _, h := range handlers {
