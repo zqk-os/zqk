@@ -44,6 +44,7 @@ type SkillSyncResult struct {
 	Linked       []string `json:"linked,omitempty"`
 	Skipped      []string `json:"skipped,omitempty"`
 	Pruned       []string `json:"pruned,omitempty"`
+	SealFailures []string `json:"seal_failures,omitempty"`
 }
 
 // MaterializeSkillsOptions configures materialization of kernel agent_skill objects
@@ -486,6 +487,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 	}
 
 	validSkills := make(map[string]bool)
+	var sealFailures []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -494,16 +496,32 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		skillMD := filepath.Join(kernelSkillsDir, name, "SKILL.md")
-		if pathExists(skillMD) {
-			validSkills[name] = true
+		skillMD := filepath.Join(kernelSkillsDir, name, skillFilename)
+		if !pathExists(skillMD) {
+			continue
 		}
+		rawBytes, rerr := fileutil.ReadFile(skillMD)
+		if rerr != nil {
+			sealFailures = append(sealFailures, fmt.Sprintf("%s: read failed (%v)", name, rerr))
+			continue
+		}
+		sealRes := skill.VerifySeal(string(rawBytes))
+		if !sealRes.Valid {
+			sealFailures = append(sealFailures, fmt.Sprintf("%s: %s", name, sealRes.Error))
+			continue
+		}
+		validSkills[name] = true
 	}
+	sort.Strings(sealFailures)
+	res.SealFailures = sealFailures
 
 	// 2. Identify destination directories
 	dests := DefaultSkillDestinations(projectRoot, detected, allVendors, headless)
 	res.Dests = dests
 	if len(dests) == 0 {
+		if len(sealFailures) > 0 {
+			return res, errfmt.Errorf("skill seal verification failed for %d workspace skill(s): %s (run '%s' to inspect and restore or re-seal)", len(sealFailures), strings.Join(sealFailures, "; "), paths.CLIUsage("skill verify --all"))
+		}
 		return res, nil
 	}
 
@@ -614,6 +632,10 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 				}
 			}
 		}
+	}
+
+	if len(sealFailures) > 0 {
+		return res, errfmt.Errorf("skill seal verification failed for %d workspace skill(s): %s (run '%s' to inspect and restore or re-seal)", len(sealFailures), strings.Join(sealFailures, "; "), paths.CLIUsage("skill verify --all"))
 	}
 
 	return res, nil
