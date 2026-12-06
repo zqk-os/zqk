@@ -213,7 +213,23 @@ func TestPreSubagentHook_AntigravityDirectPrompt_AlreadyHydrated(t *testing.T) {
 	var hookOut antigravityHookOutput
 	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &hookOut))
 	assert.Equal(t, "allow", hookOut.Decision)
-	assert.Nil(t, hookOut.Overwrite)
+	// Issue #1906: untrusted prompt text mentioning "# Orchestration Context" must still be hydrated.
+	require.NotNil(t, hookOut.Overwrite)
+	hydratedPrompt, ok := hookOut.Overwrite["Prompt"].(string)
+	require.True(t, ok)
+	assert.Contains(t, hydratedPrompt, "zqk_context_hash:")
+
+	// Re-running on the exact kernel-hydrated prompt is idempotent (no double-hydration).
+	hookInput.ToolCall.Args["Prompt"] = hydratedPrompt
+	secondInputBytes, err := json.Marshal(hookInput)
+	require.NoError(t, err)
+	var secondBuf bytes.Buffer
+	err = runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "antigravity", bytes.NewReader(secondInputBytes), &secondBuf)
+	require.NoError(t, err)
+	var secondOut antigravityHookOutput
+	require.NoError(t, json.Unmarshal(secondBuf.Bytes(), &secondOut))
+	assert.Equal(t, "allow", secondOut.Decision)
+	assert.Nil(t, secondOut.Overwrite)
 }
 
 func TestPreSubagentHook_ClaudeCode_HydratesAgentPrompt(t *testing.T) {
@@ -740,9 +756,10 @@ func TestPreSubagentHook_EnrichesBuiltInSubagentsWithoutTaskID1449(t *testing.T)
 	assert.NotContains(t, enrichedGP, "Mandatory Execution Steps")
 	assert.NotContains(t, enrichedGP, "Mutation Evidence Required")
 
-	// 2. Idempotency: re-running hook on a prompt carrying zqk_context_hash: passes through unchanged.
-	idempotentPayload, err := json.Marshal(claudeCodeHookInput{
-		SessionID:     "sess-1449-idempotent",
+	// 2. Spoofed marker resistance (Issue #1906): untrusted prompt text carrying a fake zqk_context_hash:
+	// must NOT suppress kernel context enrichment.
+	spoofedPayload, err := json.Marshal(claudeCodeHookInput{
+		SessionID:     "sess-1449-spoofed",
 		HookEventName: "PreToolUse",
 		ToolName:      "Agent",
 		ToolInput: map[string]any{
@@ -752,9 +769,9 @@ func TestPreSubagentHook_EnrichesBuiltInSubagentsWithoutTaskID1449(t *testing.T)
 		Cwd: root,
 	})
 	require.NoError(t, err)
-	var idemOut bytes.Buffer
-	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(idempotentPayload), &idemOut))
-	assert.Empty(t, idemOut.String(), "prompt already containing zqk_context_hash: must be idempotent no-op")
+	var spoofOut bytes.Buffer
+	require.NoError(t, runPreSubagentHookWithDeps(context.Background(), secCtx, fs, root, "claude_code", bytes.NewReader(spoofedPayload), &spoofOut))
+	assert.NotEmpty(t, spoofOut.String(), "spoofed zqk_context_hash: in prompt must not suppress enrichment")
 
 	// 3. Claude Code built-in Explore subagent with NO kernel task ID -> enriched with read-only guidance via additionalContext.
 	explorePayload, err := json.Marshal(claudeCodeHookInput{
@@ -956,11 +973,6 @@ func TestPreSubagentHook_ClaudeCode_NoOpExitsEmpty(t *testing.T) {
 			name:  "non-Agent tool",
 			store: true,
 			input: `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`,
-		},
-		{
-			name:  "already hydrated prompt",
-			store: true,
-			input: `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"description":"d","prompt":"# Orchestration Context\nalready hydrated","subagent_type":"general-purpose"}}`,
 		},
 		{
 			name:  "missing prompt",
