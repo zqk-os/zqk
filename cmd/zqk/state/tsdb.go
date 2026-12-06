@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -94,6 +95,9 @@ func RunStateTSDB(cmd *cobra.Command, projectRoot string, sinceStr string, jobID
 
 // FormatTSDBTelemetryText formats TSDB telemetry into a human-readable table.
 func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
+	if telem == nil {
+		telem = &TSDBTelemetry{}
+	}
 	var buf strings.Builder
 
 	buf.WriteString("\n⚡ ZQK Knowledge Kernel Time-Series Database (TSDB) Telemetry\n")
@@ -181,10 +185,7 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 			cmdColW, "COMMAND", invColW, "RUNS", latColW, "AVG LATENCY", errColW, "ERRORS"))
 		buf.WriteString("  " + tsdbDim(strings.Repeat("─", cmdColW+invColW+latColW+errColW+9)) + "\n")
 		for _, c := range telem.TopCommands {
-			cName := c.Command
-			if len(cName) > cmdColW {
-				cName = cName[:cmdColW-3] + "..."
-			}
+			cName := truncateRunes(c.Command, cmdColW)
 			errStr := fmt.Sprintf("%d", c.Failures)
 			if c.Failures > 0 {
 				errStr = tsdbRedBold(errStr)
@@ -225,10 +226,7 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 			avgDurStr := formatDurationMs(j.AvgDurationMs)
 			minMaxStr := fmt.Sprintf("%s / %s", formatDurationMs(j.MinDurationMs), formatDurationMs(j.MaxDurationMs))
 
-			displayID := j.JobID
-			if len(displayID) > idW {
-				displayID = displayID[:idW-3] + "..."
-			}
+			displayID := truncateRunes(j.JobID, idW)
 
 			buf.WriteString(fmt.Sprintf("%-*s │ %-*d │ %-*d │ %-*s │ %-*s │ %-*s │ %-*s │ %s\n",
 				idW, displayID, runsW, j.Executions, succW, j.Successes, failW, failBadge, avgW, avgDurStr, minMaxW, minMaxStr, lastW, lastRunStr, j.Sparkline))
@@ -250,6 +248,9 @@ func FormatTSDBTelemetryText(telem *TSDBTelemetry, sinceStr string) string {
 }
 
 func formatDurationMs(ms float64) string {
+	if math.IsNaN(ms) || math.IsInf(ms, 0) || ms < 0 {
+		return "0.00ms"
+	}
 	if ms < 1.0 {
 		return fmt.Sprintf("%.2fms", ms)
 	}

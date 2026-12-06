@@ -42,8 +42,8 @@ func newJournalCmd() *cobra.Command {
 				if diff == "" {
 					diff = m.ChangeType
 				}
-				if len(diff) > 40 {
-					diff = diff[:37] + "..."
+				if len([]rune(diff)) > 40 {
+					diff = truncateRunes(diff, 40)
 				}
 				timeStr := ""
 				if m.CreatedAt > 0 {
@@ -51,8 +51,8 @@ func newJournalCmd() *cobra.Command {
 					timeStr = t.Format("15:04:05")
 				}
 				ref := m.ObjectRef
-				if len(ref) > 35 {
-					ref = ref[:32] + "..."
+				if len([]rune(ref)) > 35 {
+					ref = truncateRunes(ref, 35)
 				}
 				buf.WriteString(fmt.Sprintf("%-12s %-8s %-36s %s (%s)\n", m.ID, m.ChangeType, ref, diff, timeStr))
 			}
@@ -73,4 +73,18 @@ func parseStateStructuredFormat(format string) (cli.OutputFormat, bool) {
 	default:
 		return "", false
 	}
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return string(runes[:maxRunes-3]) + "..."
 }
