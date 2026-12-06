@@ -35,6 +35,9 @@ func ParseColumnsFlag(columnsStr string) (map[string]int, error) {
 
 		fieldName := strings.TrimSpace(fieldPart)
 		widthStr := strings.TrimSpace(widthPart)
+		if fieldName == emptyValue {
+			return nil, errfmt.Errorf("invalid column format: %s (field name cannot be empty)", part)
+		}
 
 		width, err := strconv.Atoi(widthStr)
 		if err != nil {
@@ -56,29 +59,31 @@ func ParseColumnsFlag(columnsStr string) (map[string]int, error) {
 // 2. display_length from spec
 // 3. default value
 func GetColumnWidth(fieldName string, cmd *cobra.Command, spec *objects.Spec, defaultWidth int) int {
-	// Check --columns flag first (highest priority)
-	columnsStr, err := cmd.Flags().GetString(columnsFlagName)
-	if err == nil && columnsStr != emptyValue {
-		columns, err := ParseColumnsFlag(columnsStr)
-		if err == nil {
-			if width, ok := columns[fieldName]; ok {
-				return width
+	if cmd != nil && cmd.Flags() != nil {
+		// Check --columns flag first (highest priority)
+		columnsStr, err := cmd.Flags().GetString(columnsFlagName)
+		if err == nil && columnsStr != emptyValue {
+			columns, err := ParseColumnsFlag(columnsStr)
+			if err == nil {
+				if width, ok := columns[fieldName]; ok {
+					return width
+				}
 			}
 		}
-	}
 
-	// Check --fields StringArray flag for embedded widths (e.g., --fields id:55,title:100)
-	if fieldsArr, err := cmd.Flags().GetStringArray("fields"); err == nil && len(fieldsArr) > 0 {
-		for _, s := range fieldsArr {
-			for _, part := range strings.Split(s, ",") {
-				part = strings.TrimSpace(part)
-				if part == "" {
-					continue
-				}
-				fieldPart, widthPart, ok := strings.Cut(part, ":")
-				if ok && strings.TrimSpace(fieldPart) == fieldName {
-					if width, parseErr := strconv.Atoi(strings.TrimSpace(widthPart)); parseErr == nil && width > 0 {
-						return width
+		// Check --fields StringArray flag for embedded widths (e.g., --fields id:55,title:100)
+		if fieldsArr, err := cmd.Flags().GetStringArray("fields"); err == nil && len(fieldsArr) > 0 {
+			for _, s := range fieldsArr {
+				for _, part := range strings.Split(s, ",") {
+					part = strings.TrimSpace(part)
+					if part == "" {
+						continue
+					}
+					fieldPart, widthPart, ok := strings.Cut(part, ":")
+					if ok && strings.TrimSpace(fieldPart) == fieldName {
+						if width, parseErr := strconv.Atoi(strings.TrimSpace(widthPart)); parseErr == nil && width > 0 {
+							return width
+						}
 					}
 				}
 			}
@@ -96,15 +101,19 @@ func GetColumnWidth(fieldName string, cmd *cobra.Command, spec *objects.Spec, de
 	return defaultWidth
 }
 
-// TruncateString truncates a string to the specified length, adding "..." if truncated
+// TruncateString truncates a string to the specified rune length, adding "..." if truncated.
 func TruncateString(s string, maxLen int) string {
-	if len(s) <= maxLen {
+	if maxLen <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
 	if maxLen <= 3 {
-		return s[:maxLen]
+		return string(runes[:maxLen])
 	}
-	return s[:maxLen-3] + "..."
+	return string(runes[:maxLen-3]) + "..."
 }
 
 // RenderTable formats a table using go-pretty/table with specified column widths.
