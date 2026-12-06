@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
+	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -25,17 +28,25 @@ type Transport interface {
 	ExecuteTool(ctx context.Context, endpoint string, toolName string, arguments map[string]any) (json.RawMessage, error)
 }
 
-var defaultTransport Transport
+var (
+	defaultTransportMu sync.RWMutex
+	defaultTransport   Transport
+)
 
 // SetDefaultTransport allows application-level injection of the preferred mesh transport.
 func SetDefaultTransport(t Transport) {
+	defaultTransportMu.Lock()
+	defer defaultTransportMu.Unlock()
 	defaultTransport = t
 }
 
 // GetDefaultTransport returns the configured transport, falling back to LocalCLITransport.
 func GetDefaultTransport() Transport {
-	if defaultTransport != nil {
-		return defaultTransport
+	defaultTransportMu.RLock()
+	t := defaultTransport
+	defaultTransportMu.RUnlock()
+	if t != nil {
+		return t
 	}
 	return NewLocalCLITransport("")
 }
@@ -94,15 +105,31 @@ func (t *LocalCLITransport) ExecuteTool(ctx context.Context, endpoint string, to
 	switch toolName {
 	case "object_list":
 		kind, _ := arguments[objects.FieldKeyKind].(string)
+		kind = strings.TrimSpace(kind)
+		if kind == "" || strings.HasPrefix(kind, "-") {
+			return nil, errfmt.Errorf("invalid object_list kind argument: %q", kind)
+		}
 		cmdArgs = []string{"object", "list", kind, "--format", "json"}
-		// Map filters if any
-		if filters, ok := arguments["filters"].(map[string]any); ok {
-			for k, v := range filters {
-				cmdArgs = append(cmdArgs, "--filter", fmt.Sprintf("%s=%v", k, v))
+		// Map filters deterministically if any
+		if filters, ok := arguments["filters"].(map[string]any); ok && len(filters) > 0 {
+			keys := make([]string, 0, len(filters))
+			for k := range filters {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if strings.TrimSpace(k) == "" || strings.HasPrefix(strings.TrimSpace(k), "-") {
+					return nil, errfmt.Errorf("invalid object_list filter key: %q", k)
+				}
+				cmdArgs = append(cmdArgs, "--filter", fmt.Sprintf("%s=%v", k, filters[k]))
 			}
 		}
 	case "object_read":
 		id, _ := arguments[objects.FieldKeyID].(string)
+		id = strings.TrimSpace(id)
+		if id == "" || strings.HasPrefix(id, "-") {
+			return nil, errfmt.Errorf("invalid object_read id argument: %q", id)
+		}
 		cmdArgs = []string{"object", "get", id, "--format", "json"}
 	default:
 		return nil, errfmt.Errorf("unsupported mesh tool: %s", toolName)
