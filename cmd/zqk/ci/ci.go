@@ -172,21 +172,42 @@ func runTestCasesAfterCheckout(cmd *cobra.Command) error {
 	return run.Execute()
 }
 
+type localCIStatusOutput struct {
+	SourceSHA    string `json:"source_sha,omitempty" yaml:"source_sha,omitempty"`
+	Workdir      string `json:"workdir" yaml:"workdir"`
+	WorkdirReady bool   `json:"workdir_ready" yaml:"workdir_ready"`
+}
+
 func runStatus(cmd *cobra.Command, args []string) error {
 	base, workdir, err := resolveCIWorkdir()
 	if err != nil {
 		return err
 	}
 	shaPath := filepath.Join(base, paths.LocalCISourceSHAFile)
+	status := localCIStatusOutput{
+		Workdir: workdir,
+	}
+	if raw, err := fileutil.ReadFile(shaPath); err == nil {
+		status.SourceSHA = strings.TrimSpace(string(raw))
+	}
+	if st, err := fileutil.Stat(filepath.Join(workdir, "go.mod")); err == nil && !st.IsDir() {
+		status.WorkdirReady = true
+	}
+
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, status)
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "Local CI status\n")
-	if raw, err := fileutil.ReadFile(shaPath); err == nil {
-		fmt.Fprintf(&b, "  SOURCE_SHA=%s\n", strings.TrimSpace(string(raw)))
+	if status.SourceSHA != "" {
+		fmt.Fprintf(&b, "  SOURCE_SHA=%s\n", status.SourceSHA)
 	} else {
 		fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations("  SOURCE_SHA=(not set — run: zqk ci checkout)\n"))
 	}
-	if st, err := fileutil.Stat(filepath.Join(workdir, "go.mod")); err == nil && !st.IsDir() {
-		fmt.Fprintf(&b, "  workdir=%s\n", workdir)
+	if status.WorkdirReady {
+		fmt.Fprintf(&b, "  workdir=%s\n", status.Workdir)
 	} else {
 		fmt.Fprintf(&b, "  workdir=(missing)\n")
 	}
