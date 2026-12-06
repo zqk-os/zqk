@@ -44,6 +44,9 @@ type CacheContext struct {
 // WithCacheOperation adds cache operation metadata to the context
 // This should be called by the CLI layer before storage operations
 func WithCacheOperation(ctx context.Context, cacheCtx *CacheContext) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if cacheCtx == nil {
 		return ctx
 	}
@@ -53,6 +56,9 @@ func WithCacheOperation(ctx context.Context, cacheCtx *CacheContext) context.Con
 // GetCacheContext retrieves cache operation metadata from the context
 // Returns nil if no cache context is present
 func GetCacheContext(ctx context.Context) *CacheContext {
+	if ctx == nil {
+		return nil
+	}
 	if cacheCtx, ok := ctx.Value(cacheContextKey{}).(*CacheContext); ok {
 		return cacheCtx
 	}
@@ -127,12 +133,29 @@ func NewCacheInvalidationContext(ids []string, projectRoot, reason string) *Cach
 
 // WithContext sets the Go context for cancellation/timeout
 func (c *CacheInvalidationContext) WithContext(ctx context.Context) *CacheInvalidationContext {
-	c.ctx = ctx
+	if c == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	_ = concurrency.WithLockCtx(
+		&c.mu,
+		NewSystemContext(),
+		"cache_invalidation_context_set_context",
+		func() error {
+			c.ctx = ctx
+			return nil
+		},
+	)
 	return c
 }
 
 // GetState returns the current state (implements ProcessableContext)
 func (c *CacheInvalidationContext) GetState() ContextState {
+	if c == nil {
+		return StatePending
+	}
 	var state ContextState
 	_ = concurrency.WithRLockCtx(
 		&c.mu,
@@ -148,6 +171,9 @@ func (c *CacheInvalidationContext) GetState() ContextState {
 
 // SetState sets the state (implements ProcessableContext)
 func (c *CacheInvalidationContext) SetState(state ContextState) {
+	if c == nil {
+		return
+	}
 	_ = concurrency.WithLockCtx(
 		&c.mu,
 		NewSystemContext(),
@@ -161,7 +187,20 @@ func (c *CacheInvalidationContext) SetState(state ContextState) {
 
 // GetContext returns the Go context (implements ProcessableContext)
 func (c *CacheInvalidationContext) GetContext() context.Context {
-	return c.ctx
+	if c == nil {
+		return nil
+	}
+	var ctx context.Context
+	_ = concurrency.WithRLockCtx(
+		&c.mu,
+		NewSystemContext(),
+		"cache_invalidation_context_get_context",
+		func() error {
+			ctx = c.ctx
+			return nil
+		},
+	)
+	return ctx
 }
 
 // CacheFreshnessContext carries cache freshness validation metadata
@@ -206,18 +245,38 @@ func NewCacheFreshnessContext(projectRoot, reason, triggerOperation string) *Cac
 
 // WithAffectedKinds sets the affected kinds for this freshness check
 func (c *CacheFreshnessContext) WithAffectedKinds(kinds []string) *CacheFreshnessContext {
+	if c == nil {
+		return nil
+	}
 	c.AffectedKinds = kinds
 	return c
 }
 
 // WithContext sets the Go context for cancellation/timeout
 func (c *CacheFreshnessContext) WithContext(ctx context.Context) *CacheFreshnessContext {
-	c.ctx = ctx
+	if c == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	_ = concurrency.WithLockCtx(
+		&c.mu,
+		NewSystemContext(),
+		"cache_freshness_context_set_context",
+		func() error {
+			c.ctx = ctx
+			return nil
+		},
+	)
 	return c
 }
 
 // GetState returns the current state (implements ProcessableContext)
 func (c *CacheFreshnessContext) GetState() ContextState {
+	if c == nil {
+		return StatePending
+	}
 	var state ContextState
 	_ = concurrency.WithRLockCtx(
 		&c.mu,
@@ -233,6 +292,9 @@ func (c *CacheFreshnessContext) GetState() ContextState {
 
 // SetState sets the state (implements ProcessableContext)
 func (c *CacheFreshnessContext) SetState(state ContextState) {
+	if c == nil {
+		return
+	}
 	_ = concurrency.WithLockCtx(
 		&c.mu,
 		NewSystemContext(),
@@ -246,7 +308,20 @@ func (c *CacheFreshnessContext) SetState(state ContextState) {
 
 // GetContext returns the Go context (implements ProcessableContext)
 func (c *CacheFreshnessContext) GetContext() context.Context {
-	return c.ctx
+	if c == nil {
+		return nil
+	}
+	var ctx context.Context
+	_ = concurrency.WithRLockCtx(
+		&c.mu,
+		NewSystemContext(),
+		"cache_freshness_context_get_context",
+		func() error {
+			ctx = c.ctx
+			return nil
+		},
+	)
+	return ctx
 }
 
 // cacheContextKey is the key type for cache context in context.Context

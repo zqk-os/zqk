@@ -54,12 +54,15 @@ func NewQueryContext(storageCtx *StorageContext, requestedLimit, requestedOffset
 // Compute calculates all derived values based on the context settings
 // This groups all the scattered boolean checks into a single method
 func (q *QueryContext) Compute() {
-	if q.computed {
+	if q == nil || q.computed {
 		return
 	}
 
 	// Compute effective limit (groups all pagination limit checks)
 	q.effectiveLimit = q.RequestedLimit
+	if q.effectiveLimit < 0 {
+		q.effectiveLimit = 0
+	}
 	if q.MaxPageSize > 0 {
 		if q.effectiveLimit == 0 || q.effectiveLimit > q.MaxPageSize {
 			q.effectiveLimit = q.MaxPageSize
@@ -83,29 +86,44 @@ func (q *QueryContext) Compute() {
 
 // GetEffectiveLimit returns the effective limit after applying context constraints
 func (q *QueryContext) GetEffectiveLimit() int {
+	if q == nil {
+		return 0
+	}
 	q.Compute()
 	return q.effectiveLimit
 }
 
 // ShouldPaginate returns whether pagination should be applied
 func (q *QueryContext) ShouldPaginate() bool {
+	if q == nil {
+		return false
+	}
 	q.Compute()
 	return q.shouldPaginate
 }
 
 // ShouldGroup returns whether grouping should be applied
 func (q *QueryContext) ShouldGroup() bool {
+	if q == nil {
+		return false
+	}
 	q.Compute()
 	return q.shouldGroup
 }
 
 // ShouldSort returns whether sorting should be applied
 func (q *QueryContext) ShouldSort() bool {
+	if q == nil {
+		return false
+	}
 	return q.SortBy != emptyContextValue
 }
 
 // GetSortOrder returns the sort order string ("ASC" or "DESC")
 func (q *QueryContext) GetSortOrder() string {
+	if q == nil {
+		return sortOrderDESC
+	}
 	if q.SortAsc {
 		return sortOrderASC
 	}
