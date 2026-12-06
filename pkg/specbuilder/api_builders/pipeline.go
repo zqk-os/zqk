@@ -75,17 +75,29 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 				maxRetries = 1
 			}
 
-			// Read body into memory to allow retries
+			const (
+				maxResiliencyBodyBytes = 10 << 20 // 10 MiB cap for retry buffering
+				maxResiliencyBackoff   = 30 * time.Second
+			)
+
+			// Read bounded body into memory to allow retries without unbounded OOM.
 			var bodyBytes []byte
 			if req.Body != nil {
-				bodyBytes, err = io.ReadAll(req.Body)
+				bodyBytes, err = io.ReadAll(io.LimitReader(req.Body, maxResiliencyBodyBytes+1))
 				if err != nil {
 					return nil, fmt.Errorf("failed to read request body for resiliency: %w", err)
 				}
 				_ = req.Body.Close()
+				if int64(len(bodyBytes)) > maxResiliencyBodyBytes {
+					return nil, fmt.Errorf("request body exceeds resiliency buffer limit of %d bytes", maxResiliencyBodyBytes)
+				}
 			}
 
+			backoff := 100 * time.Millisecond
 			for i := 0; i < maxRetries; i++ {
+				if ctxErr := req.Context().Err(); ctxErr != nil {
+					return nil, ctxErr
+				}
 				// Clone request for retry
 				clonedReq := req.Clone(req.Context())
 				if len(bodyBytes) > 0 {
@@ -104,7 +116,17 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 					if resp != nil && resp.Body != nil {
 						_ = resp.Body.Close()
 					}
-					time.Sleep(time.Duration(1<<i) * 100 * time.Millisecond) // Exponential backoff
+					retryTimer := time.NewTimer(backoff)
+					select {
+					case <-req.Context().Done():
+						retryTimer.Stop()
+						return nil, req.Context().Err()
+					case <-retryTimer.C:
+					}
+					backoff *= 2
+					if backoff > maxResiliencyBackoff {
+						backoff = maxResiliencyBackoff
+					}
 				}
 			}
 

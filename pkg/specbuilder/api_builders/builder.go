@@ -168,7 +168,8 @@ func (b *DefaultBuilder) Build(ctx context.Context) (*http.Response, error) {
 
 	if resp.StatusCode >= 400 {
 		RecordAPIMetrics(duration, false)
-		bodyBytes, readErr := io.ReadAll(resp.Body)
+		const maxErrorBodyBytes = 1 << 20
+		bodyBytes, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		_ = resp.Body.Close()
 		if readErr == nil {
 			resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
