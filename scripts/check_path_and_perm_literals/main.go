@@ -27,8 +27,8 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -36,7 +36,10 @@ import (
 
 	"golang.org/x/tools/go/ast/astutil"
 
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -78,13 +81,13 @@ func main() {
 				fmt.Fprintf(os.Stderr, "unknown flag: %s\n", arg)
 				os.Exit(2)
 			}
-			fi, err := os.Stat(arg)
+			fi, err := fileutil.Stat(arg)
 			if repo == "." && i == 0 && err == nil && fi.IsDir() {
 				repo = arg
 				continue
 			}
 			if err == nil && fi.IsDir() {
-				_ = filepath.Walk(arg, func(path string, info os.FileInfo, walkErr error) error {
+				_ = filepath.Walk(arg, func(path string, info fileutil.FileInfo, walkErr error) error {
 					if walkErr == nil && !info.IsDir() && strings.HasSuffix(path, ".go") {
 						files = append(files, path)
 					}
@@ -146,10 +149,13 @@ func main() {
 			continue
 		}
 
-		abs := filepath.Join(repoAbs, rel)
-		src, err := os.ReadFile(abs)
+		abs := rel
+		if !filepath.IsAbs(rel) {
+			abs = filepath.Join(repoAbs, rel)
+		}
+		src, err := fileutil.ReadFile(abs)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if fileutil.IsNotExist(err) {
 				continue
 			}
 			fmt.Fprintf(os.Stderr, "read %s: %v\n", rel, err)
@@ -194,7 +200,7 @@ func main() {
 				fmt.Fprintf(os.Stderr, "format %s: %v\n", rel, err)
 				os.Exit(2)
 			}
-			if err := os.WriteFile(abs, buf.Bytes(), 0o644); err != nil {
+			if err := fileutil.WriteFile(abs, buf.Bytes(), paths.FilePerm644); err != nil {
 				fmt.Fprintf(os.Stderr, "write %s: %v\n", rel, err)
 				os.Exit(2)
 			}
@@ -355,32 +361,25 @@ func inspectPaths(fset *token.FileSet, f *ast.File, rel string, autoFix bool, pa
 						Message: fmt.Sprintf(`hardcoded ".zqk" path prefix %q in path join — use paths constants`, val),
 					})
 					if autoFix {
-						// Split by slash and construct join
+						// Split by slash and insert ProjectDataDir + sub in place to preserve argument order.
 						sub := strings.TrimPrefix(val, ".zqk/")
+						var subExpr ast.Expr
 						if constName, exists := knownSubdirConstants[sub]; exists {
-							call.Args[i] = &ast.SelectorExpr{
+							subExpr = &ast.SelectorExpr{
 								X:   ast.NewIdent("paths"),
 								Sel: ast.NewIdent(constName),
 							}
-							// Prepend paths.ProjectDataDir before this arg
-							newArgs := make([]ast.Expr, 0, len(call.Args)+1)
-							newArgs = append(newArgs, call.Args[:i]...)
-							newArgs = append(newArgs, &ast.SelectorExpr{
-								X:   ast.NewIdent("paths"),
-								Sel: ast.NewIdent("ProjectDataDir"),
-							})
-							newArgs = append(newArgs, call.Args[i:]...)
-							call.Args = newArgs
 						} else {
-							call.Args[i] = &ast.SelectorExpr{
-								X:   ast.NewIdent("paths"),
-								Sel: ast.NewIdent("ProjectDataDir"),
-							}
-							call.Args = append(call.Args, &ast.BasicLit{
+							subExpr = &ast.BasicLit{
 								Kind:  token.STRING,
 								Value: strconv.Quote(sub),
-							})
+							}
 						}
+						var dirExpr ast.Expr = &ast.SelectorExpr{
+							X:   ast.NewIdent("paths"),
+							Sel: ast.NewIdent("ProjectDataDir"),
+						}
+						call.Args = slices.Replace(call.Args, i, i+1, dirExpr, subExpr)
 						astutil.AddImport(fset, f, pathsImport)
 						modified = true
 					}
@@ -659,6 +658,15 @@ func inspectDuplicateStrings(fset *token.FileSet, f *ast.File, rel string) []Vio
 			})
 		}
 	}
+	slices.SortFunc(violations, func(a, b Violation) int {
+		if a.Pos.Line != b.Pos.Line {
+			return a.Pos.Line - b.Pos.Line
+		}
+		if a.Pos.Column != b.Pos.Column {
+			return a.Pos.Column - b.Pos.Column
+		}
+		return strings.Compare(a.Message, b.Message)
+	})
 
 	return violations
 }
@@ -692,7 +700,7 @@ func isTrivialString(s string) bool {
 // ----------------------------------------------------------------------------
 
 func detectPathsImport(repoRoot string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(repoRoot, "go.mod"))
+	data, err := fileutil.ReadFile(filepath.Join(repoRoot, "go.mod"))
 	if err != nil {
 		return "github.com/zqk-os/zqk/pkg/paths", nil
 	}
@@ -707,7 +715,7 @@ func detectPathsImport(repoRoot string) (string, error) {
 }
 
 func gitGoFiles(repo string) ([]string, error) {
-	cmd := exec.Command("git", "-C", repo, "ls-files", "-z", "--", "*.go")
+	cmd := execwrap.Command("git", "-C", repo, "ls-files", "-z", "--", "*.go")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
