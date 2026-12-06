@@ -29,12 +29,26 @@ The `zqk scheduler` CLI commands provide comprehensive controls across daemon su
 | `zqk scheduler history` | Telemetry / Audit | Analyzes historical job execution runs, success/failure ratios, and execution duration trends across rolling time windows (`--since`, `--limit`). |
 | `zqk scheduler activity` | Live Telemetry | Shows real-time scheduler activity, current busyness, queued triggers, stuck jobs, and missed trigger alerts (`--watch`, `--compact`). |
 | `zqk scheduler wait <job-id>` | Synchronization | Blocks until a submitted or triggered job finishes execution, streams status changes via WAL replay, and exits with the job's completion code. |
-| `zqk scheduler dump` | Diagnostics | Emits complete runtime diagnostics, daemon environment variables, memory state, and active worker goroutine stack traces. |
+| `zqk scheduler dump` | Diagnostics | Sends `SIGUSR1` to capture goroutine dumps, heap profiles, and thread diagnostics into `.zqk/scheduler/diagnostics/`. |
 | `zqk scheduler escalate` | Alerting / Recovery | Triggers dead-letter failure notifications to configured webhooks (Slack/custom) and writes persistent alert issues into `.zqk/scheduler/issues.json`. |
 | `zqk scheduler test-failures` | Quality Engineering | Subsystem for inspecting persistent test failures, managing quarantine lists, debriefing convergence rollups, and auto-scheduling regression reruns. |
-| `zqk scheduler service` | Host Integration | Manages host OS supervisor integration (systemd service units on Linux or launchd property lists on macOS) for automated crash-restart persistence. |
-| `zqk scheduler skip-window` | Maintenance Windows | Sets temporary execution pause windows (`set`, `clear`, `list`) suppressing scheduled job triggers during maintenance. |
+| `zqk scheduler service` | Host Integration | Manages host OS supervisor integration (systemd service units on Linux or launchd property lists on macOS) for automated crash-restart persistence (`install`, `uninstall`, `list`, `status`, `start`, `stop`, `restart`, `rebind`, `gc`). |
+| `zqk scheduler skip-window` | Maintenance Windows | Sets temporary execution pause windows (`set`, `clear`, `status`) suppressing scheduled job triggers during maintenance. |
 | `zqk scheduler config` | Configuration | Manages runtime scheduler configuration flags, worker concurrency limits, and log level verbosity. |
+
+## Bundle Progress, Telemetry & Issue Commands
+
+Additional diagnostic and test-bundle commands complement the core scheduler surface:
+
+| Command / Invocation | Primary Mode | Description & Operational Behavior |
+|---|---|---|
+| `zqk scheduler bundle-progress` | Live Telemetry | Renders the live test-bundle execution progress matrix from `.zqk/logs/scheduler/cvs/test-bundles/` (`-f table\|json\|yaml`). |
+| `zqk scheduler convergence` | Quality Telemetry | Computes convergence measurements across test bundles, coverage rollups, and agent handoffs. |
+| `zqk scheduler events` | Telemetry / Audit | Summarizes recent scheduler lifecycle events and health metrics. |
+| `zqk scheduler state` | Diagnostics | Summarizes scheduler state-file health across lock, queue, and status files. |
+| `zqk scheduler issues` | Alerting / Audit | Lists persisted scheduler issues from `.zqk/scheduler/issues.json`. |
+| `zqk scheduler clear-issues` | Maintenance | Clears persisted entries from `.zqk/scheduler/issues.json`. |
+| `zqk scheduler issues-bundle-health` | Cross-Check | Cross-checks `.zqk/scheduler/issues.json` against test-bundle `health.jsonl` outcomes. |
 
 ## Command Flags & Common Options
 
@@ -54,6 +68,7 @@ The scheduler subsystem provides precise flags for background execution, structu
 | `history` | `--job-id` | | `""` | Restricts history report to a specific job identifier. |
 | `activity` | `--watch` | `-w` | `0s` | Periodic refresh interval for continuous console monitoring (e.g. `2s`, `5s`). |
 | `activity` | `--stuck-stale-after` | | `30m` | Elapsed duration after which an executing job without progress is classified as stuck. |
+| `bundle-progress` | `--format` | `-f` | `table` | Output format for the live test-bundle progress matrix (`table`, `json`, `yaml`, `jsonl`, `csv`). |
 | `escalate` | `--severity` | `-s` | `warning` | Alert severity level: `info`, `warning`, `critical`. |
 | `escalate` | `--dry-run` | `-n` | `false` | Simulates alert payload dispatch without sending actual network requests. |
 | `escalate` | `--inbox-only` | | `false` | Writes escalation directly to local operator inbox without external webhooks. |
