@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"time"
 
@@ -45,15 +46,30 @@ func NewSynthesisService(wal *lifecycle.LifecycleEventWAL, manager orchestration
 
 // Run monitors the WAL and processes intents.
 func (s *SynthesisService) Run(ctx context.Context) error {
+	if s == nil {
+		return fmt.Errorf("synthesis service is nil")
+	}
+	if s.wal == nil {
+		return fmt.Errorf("synthesis service WAL is nil")
+	}
+	if s.manager == nil {
+		return fmt.Errorf("synthesis service manager is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	logger := logging.NewEventLogger(ctx)
 
-	goroutinelabels.NewGoroutine(orchestration.OpNameCapabilitySynthesis, "heartbeat").StartWithContext(ctx, func(gCtx context.Context) error {
-		s.ticker.RunHeartbeat(gCtx, 30*time.Second)
-		return nil
-	})
+	if s.ticker != nil {
+		goroutinelabels.NewGoroutine(orchestration.OpNameCapabilitySynthesis, "heartbeat").StartWithContext(ctx, func(gCtx context.Context) error {
+			s.ticker.RunHeartbeat(gCtx, 30*time.Second)
+			return nil
+		})
+	}
 
 	workers := synthesisIntentWorkers()
-	s.intentCh = make(chan orchestration.RawIntent, workers*2)
+	intentCh := make(chan orchestration.RawIntent, workers*2)
+	s.intentCh = intentCh
 	for i := 0; i < workers; i++ {
 		goroutinelabels.NewGoroutine(orchestration.OpNameCapabilitySynthesis, "process-intent-worker").
 			StartWithContext(ctx, func(gCtx context.Context) error {
@@ -61,7 +77,7 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 					select {
 					case <-gCtx.Done():
 						return gCtx.Err()
-					case intent := <-s.intentCh:
+					case intent := <-intentCh:
 						if _, err := s.manager.ProcessIntent(gCtx, intent); err != nil {
 							logging.GetLoggerFromContext(gCtx).LogError(orchestration.ErrMsgSynthesisError, err)
 						}
@@ -76,12 +92,17 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 	for {
 		var delivered int
 		next, err := s.wal.ReplayFromCursor(cursor, func(ev *lifecycle.LifecycleEvent) error {
+			if ev == nil {
+				return nil
+			}
 			delivered++
 			if ev.EventType != orchestration.LogKeyIntentSubmission {
 				return nil
 			}
 
-			s.ticker.Tick(orchestration.LogKeySynthesisAgent, orchestration.LogFmtOrchestratingIntent+ev.ID)
+			if s.ticker != nil {
+				s.ticker.Tick(orchestration.LogKeySynthesisAgent, orchestration.LogFmtOrchestratingIntent+ev.ID)
+			}
 
 			intent := orchestration.RawIntent{
 				Signature: ev.ID,
@@ -90,7 +111,7 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case s.intentCh <- intent:
+			case intentCh <- intent:
 			}
 			return nil
 		})
@@ -106,10 +127,17 @@ func (s *SynthesisService) Run(ctx context.Context) error {
 			poll = lifecycle.NextWALIdlePoll(poll)
 		}
 
+		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
 			return ctx.Err()
-		case <-time.After(poll):
+		case <-timer.C:
 		}
 	}
 }

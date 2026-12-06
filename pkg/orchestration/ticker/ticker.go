@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -31,15 +32,26 @@ func NewActivityTicker() *ActivityTicker {
 	}
 }
 
+const defaultHeartbeatInterval = 30 * time.Second
+
 // Tick records agent activity.
 func (t *ActivityTicker) Tick(persona, workstream string) {
+	if t == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.active == nil {
+		t.active = make(map[string]ActiveAgent)
+	}
 	t.active[persona] = ActiveAgent{Persona: persona, Workstream: workstream}
 }
 
-// GetStatus returns the current active agent hive status.
+// GetStatus returns the current active agent hive status sorted deterministically by persona.
 func (t *ActivityTicker) GetStatus() []ActiveAgent {
+	if t == nil {
+		return nil
+	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
@@ -47,11 +59,17 @@ func (t *ActivityTicker) GetStatus() []ActiveAgent {
 	for _, agent := range t.active {
 		status = append(status, agent)
 	}
+	sort.Slice(status, func(i, j int) bool {
+		return status[i].Persona < status[j].Persona
+	})
 	return status
 }
 
 // Display surfaces the current status to a persistent log file.
 func (t *ActivityTicker) Display(nextUpdate time.Duration) {
+	if t == nil {
+		return
+	}
 	status := t.GetStatus()
 
 	if len(status) == 0 {
@@ -61,6 +79,10 @@ func (t *ActivityTicker) Display(nextUpdate time.Duration) {
 	// Open or create the log file in .zqk/logs using resolved project root
 	root := paths.ResolveProjectRoot(".")
 	logPath := filepath.Join(root, paths.ProjectDataDir, paths.LogsDir, orchestration.LogKeyHiveActivity)
+	if err := fileutil.MkdirAll(filepath.Dir(logPath), paths.DirPerm755); err != nil {
+		logging.GetLogger().LogError(fmt.Sprintf(orchestration.ErrMsgWriteTickerLog, err), err)
+		return
+	}
 
 	f, err := fileutil.OpenFile(logPath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
 	if err != nil {
@@ -84,6 +106,15 @@ func (t *ActivityTicker) Display(nextUpdate time.Duration) {
 
 // RunHeartbeat periodically displays agent activity.
 func (t *ActivityTicker) RunHeartbeat(ctx context.Context, interval time.Duration) {
+	if t == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if interval <= 0 {
+		interval = defaultHeartbeatInterval
+	}
 	// Initial display on start
 	t.Display(interval)
 
