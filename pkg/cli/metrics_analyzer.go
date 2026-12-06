@@ -65,7 +65,7 @@ type ChurnIndicator struct {
 
 // Analyze performs comprehensive analysis of command metrics
 func (a *MetricsAnalyzer) Analyze() (*AnalysisResult, error) {
-	if a.store == nil {
+	if a == nil || a.store == nil {
 		return nil, errfmt.Errorf("metrics store not set")
 	}
 
@@ -82,10 +82,16 @@ func (a *MetricsAnalyzer) Analyze() (*AnalysisResult, error) {
 		ChurnIndicators:         make([]ChurnIndicator, 0),
 	}
 
-	// Analyze each command
-	for _, metrics := range allMetrics {
-		// Skip commands with insufficient invocation count
-		if metrics.InvocationCount < 3 {
+	keys := make([]string, 0, len(allMetrics))
+	for k := range allMetrics {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	// Analyze each command in deterministic key order
+	for _, k := range keys {
+		metrics := allMetrics[k]
+		if metrics == nil || metrics.InvocationCount < 3 {
 			continue
 		}
 
@@ -198,12 +204,22 @@ func (a *MetricsAnalyzer) detectChurnIndicators(metrics map[string]*CommandMetri
 	// Pattern: Multiple similar commands with failures (suggests user confusion)
 	similarCommands := make(map[string][]*CommandMetrics)
 	for _, m := range metrics {
+		if m == nil {
+			continue
+		}
 		// Group by base command (first word)
 		base := getBaseCommand(m.NormalizedCmd)
 		similarCommands[base] = append(similarCommands[base], m)
 	}
 
-	for base, cmds := range similarCommands {
+	bases := make([]string, 0, len(similarCommands))
+	for base := range similarCommands {
+		bases = append(bases, base)
+	}
+	sort.Strings(bases)
+
+	for _, base := range bases {
+		cmds := similarCommands[base]
 		if len(cmds) > 3 {
 			// Multiple variations suggest confusion
 			failureCount := 0
@@ -211,11 +227,13 @@ func (a *MetricsAnalyzer) detectChurnIndicators(metrics map[string]*CommandMetri
 				failureCount += cmd.FailureCount
 			}
 			if failureCount > 5 {
+				names := getCommandNames(cmds)
+				sort.Strings(names)
 				indicators = append(indicators, ChurnIndicator{
 					Pattern:     "multiple_variations",
 					Description: fmt.Sprintf("Multiple variations of '%s' command with failures suggest user confusion", base),
 					Frequency:   len(cmds),
-					Commands:    getCommandNames(cmds),
+					Commands:    names,
 					Severity:    "medium",
 				})
 			}
@@ -251,6 +269,9 @@ func getCommandNames(cmds []*CommandMetrics) []string {
 func (a *MetricsAnalyzer) GenerateReport(analysis *AnalysisResult) string {
 	report := "# Command Metrics Analysis Report\n\n"
 	report += fmt.Sprintf("Generated: %s\n\n", zqktime.NowRFC3339UTC())
+	if analysis == nil {
+		return report
+	}
 
 	// Summary
 	report += "## Summary\n\n"
@@ -263,10 +284,11 @@ func (a *MetricsAnalyzer) GenerateReport(analysis *AnalysisResult) string {
 	// High failure rate commands
 	if len(analysis.HighFailureRateCommands) > 0 {
 		report += "## High Failure Rate Commands\n\n"
-		sort.Slice(analysis.HighFailureRateCommands, func(i, j int) bool {
-			return analysis.HighFailureRateCommands[i].InvocationCount > analysis.HighFailureRateCommands[j].InvocationCount
+		highFail := append([]CommandIssue(nil), analysis.HighFailureRateCommands...)
+		sort.SliceStable(highFail, func(i, j int) bool {
+			return highFail[i].InvocationCount > highFail[j].InvocationCount
 		})
-		for _, issue := range analysis.HighFailureRateCommands {
+		for _, issue := range highFail {
 			report += fmt.Sprintf("### %s\n", issue.NormalizedCmd)
 			report += fmt.Sprintf("- **Severity**: %s\n", issue.Severity)
 			report += fmt.Sprintf("- **Error Rate**: %.1f%%\n", issue.Value)
@@ -300,11 +322,12 @@ func (a *MetricsAnalyzer) GenerateReport(analysis *AnalysisResult) string {
 	// Improvement suggestions
 	if len(analysis.ImprovementSuggestions) > 0 {
 		report += "## Improvement Suggestions\n\n"
-		sort.Slice(analysis.ImprovementSuggestions, func(i, j int) bool {
-			priorityOrder := map[string]int{"high": 3, "medium": 2, "low": 1}
-			return priorityOrder[analysis.ImprovementSuggestions[i].Priority] > priorityOrder[analysis.ImprovementSuggestions[j].Priority]
+		suggestions := append([]Suggestion(nil), analysis.ImprovementSuggestions...)
+		priorityOrder := map[string]int{"high": 3, "medium": 2, "low": 1}
+		sort.SliceStable(suggestions, func(i, j int) bool {
+			return priorityOrder[suggestions[i].Priority] > priorityOrder[suggestions[j].Priority]
 		})
-		for _, suggestion := range analysis.ImprovementSuggestions {
+		for _, suggestion := range suggestions {
 			report += fmt.Sprintf("### %s [%s]\n", suggestion.Command, suggestion.Priority)
 			report += fmt.Sprintf("- **Type**: %s\n", suggestion.Type)
 			report += fmt.Sprintf("- **Description**: %s\n", suggestion.Description)
