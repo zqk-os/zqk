@@ -235,6 +235,20 @@ The `.zqk/local-ci` directory maintains three deterministic state files:
 3. Unlinks `SOURCE_SHA`, `PROMOTED_AT`, and `CURRENT.env`.
 4. Guarantees that subsequent `zqk ci status` calls return `SOURCE_SHA=(not set)`.
 
+## 6. Release Preflight, Workflow Init, and Structured Output Parity
+
+In addition to Local CI worktree execution, `zqk ci` ships two release/CI automation subcommands and structured output support:
+
+- **`zqk ci init`**: Scaffolds zero-config GitHub Actions CI/CD workflows and Homebrew packaging manifests.
+- **`zqk ci release-preflight`**: Runs automated release pre-flight verification gates prior to cutting a release tag.
+- **Structured Output (`-f json|yaml`)**: `zqk ci status` honors the global `-f, --format` flag (`json`, `yaml`, `table`) for machine-readable CI telemetry.
+
+```bash
+zqk ci status -f yaml
+zqk ci release-preflight
+zqk ci init
+```
+
 ```mermaid
 sequenceDiagram
     autonumber
