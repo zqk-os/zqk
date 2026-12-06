@@ -106,12 +106,18 @@ func loadKindSetForAnalyze(opts Options) (map[string]struct{}, error) {
 
 // Analyze walks RootDir for *.go (excluding vendor), parses each file, and reports drift hotspots.
 func Analyze(opts Options) ([]Finding, error) {
-	if opts.RootDir == emptyValue {
+	if strings.TrimSpace(opts.RootDir) == emptyValue {
 		return nil, errfmt.Errorf("root directory is empty")
 	}
-	kindSet, err := loadKindSetForAnalyze(opts)
+	loadedKinds, err := loadKindSetForAnalyze(opts)
 	if err != nil {
 		return nil, err
+	}
+	// Clone the loaded map so ExtraKindSet never mutates a shared/cached map
+	// returned by kindnames.LoadKindNamesFromSpecsDir or spec index caches.
+	kindSet := make(map[string]struct{}, len(loadedKinds))
+	for k := range loadedKinds {
+		kindSet[k] = struct{}{}
 	}
 	for k := range opts.ExtraKindSet {
 		kindSet[k] = struct{}{}
