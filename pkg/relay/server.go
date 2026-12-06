@@ -106,18 +106,29 @@ func (s *RelayServer) Start() error {
 
 	srv := s.BuildHTTPServer()
 
-	goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	stopWatcher := make(chan struct{})
+	defer func() {
+		signal.Stop(sigChan)
+		close(stopWatcher)
+	}()
+
+	goroutinelabels.NewGoroutine("relay.signal_watcher", "watching OS signals for relay shutdown").
 		StartSimple(func() {
-			func() {
-				sigChan := make(chan os.Signal, 1)
-				signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-				<-sigChan
+			select {
+			case <-sigChan:
 				slog.Info("[Sovereign Relay] Shutting down gracefully...")
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				_ = srv.Shutdown(ctx)
 				_ = s.Close()
-			}()
+			case <-s.ctx.Done():
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = srv.Shutdown(ctx)
+			case <-stopWatcher:
+			}
 		})
 
 	slog.Info("[Sovereign Relay] Listening", "addr", s.addr)
@@ -173,13 +184,15 @@ func (s *RelayServer) Allow(clientID string) bool {
 		elapsed := now.Sub(rl.lastRefill).Seconds()
 		tokensToAdd := int(elapsed * RateLimitRefillSec)
 		if tokensToAdd > 0 {
-			rl.tokens += tokensToAdd
-			if rl.tokens > MaxRateLimitTokens {
+			if rl.tokens+tokensToAdd >= MaxRateLimitTokens {
 				rl.tokens = MaxRateLimitTokens
+				rl.lastRefill = now
+			} else {
+				rl.tokens += tokensToAdd
+				// Adjust lastRefill based on exactly how many tokens we added in time
+				addedDuration := time.Duration((float64(tokensToAdd) / RateLimitRefillSec) * float64(time.Second))
+				rl.lastRefill = rl.lastRefill.Add(addedDuration)
 			}
-			// Adjust lastRefill based on exactly how many tokens we added in time
-			addedDuration := time.Duration((float64(tokensToAdd) / RateLimitRefillSec) * float64(time.Second))
-			rl.lastRefill = rl.lastRefill.Add(addedDuration)
 		}
 
 		if rl.tokens > 0 {
@@ -196,14 +209,19 @@ func (s *RelayServer) BufferPayload(clientID string, payload []byte) {
 	s.bufferMu.Lock()
 	defer s.bufferMu.Unlock()
 
-	queue := s.buffers[clientID]
-	if len(queue) >= MaxBufferQueueSize {
-		queue = queue[1:]
-	}
-	s.buffers[clientID] = append(queue, BufferedPayload{
+	entry := BufferedPayload{
 		Data:      payload,
 		ExpiresAt: time.Now().Add(BufferTTL),
-	})
+	}
+	queue := s.buffers[clientID]
+	if len(queue) >= MaxBufferQueueSize {
+		// Shift in-place so evicted payload byte slices are not pinned in a sliding backing array.
+		copy(queue, queue[1:])
+		queue[len(queue)-1] = entry
+		s.buffers[clientID] = queue
+		return
+	}
+	s.buffers[clientID] = append(queue, entry)
 }
 
 // GetBufferedPayloads retrieves and removes all valid payloads for a client.

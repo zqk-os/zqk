@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/zqk-os/zqk/pkg/license"
 )
@@ -34,7 +35,7 @@ type Client interface {
 type clientImpl struct {
 	remoteURL string
 	validator *license.Validator
-	connected bool
+	connected atomic.Bool
 }
 
 // NewClient creates a new Sovereign Relay client.
@@ -47,6 +48,9 @@ func NewClient(remoteURL string, validator *license.Validator) Client {
 
 // Connect verifies the license offline before attempting to dial out to the relay server.
 func (c *clientImpl) Connect(ctx context.Context, jwtToken string) error {
+	if c.validator == nil {
+		return fmt.Errorf("%w: validator is nil", ErrUnauthorized)
+	}
 	// 1. Offline Cryptographic Verification (Toll Booth Enforcement)
 	// We require the "relay_access" feature flag in the user's Stripe subscription.
 	_, err := c.validator.RequireFeature(jwtToken, "relay_access")
@@ -57,13 +61,13 @@ func (c *clientImpl) Connect(ctx context.Context, jwtToken string) error {
 	// 2. Establish Tunnel (Mocked for now)
 	// In production, this would dial a wss:// websocket to c.remoteURL
 	slog.Info("[Relay] Authenticated via JWT. Establishing tunnel", "remote_url", c.remoteURL)
-	c.connected = true
+	c.connected.Store(true)
 
 	return nil
 }
 
 func (c *clientImpl) Listen(ctx context.Context, handler MessageHandler) error {
-	if !c.connected {
+	if !c.connected.Load() {
 		return fmt.Errorf("%w: must connect first", ErrConnection)
 	}
 
@@ -73,7 +77,7 @@ func (c *clientImpl) Listen(ctx context.Context, handler MessageHandler) error {
 }
 
 func (c *clientImpl) Disconnect(ctx context.Context) error {
-	c.connected = false
+	c.connected.Store(false)
 	slog.Info("[Relay] Disconnected", "remote_url", c.remoteURL)
 	return nil
 }
