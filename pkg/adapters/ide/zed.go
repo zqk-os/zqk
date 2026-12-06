@@ -48,7 +48,9 @@ func (z *ZedAdapter) IsForeign(ideName, configPath string) bool {
 	lowerName := strings.ToLower(strings.TrimSpace(ideName))
 	normPath := strings.ToLower(filepath.ToSlash(strings.TrimSpace(configPath)))
 	return strings.HasPrefix(lowerName, "zed") ||
+		normPath == ".zed/settings.json" ||
 		strings.HasSuffix(normPath, "/.zed/settings.json") ||
+		normPath == "zed/settings.json" ||
 		strings.HasSuffix(normPath, "/zed/settings.json")
 }
 

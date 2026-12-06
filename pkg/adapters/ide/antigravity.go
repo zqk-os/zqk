@@ -39,8 +39,8 @@ func (a *AntigravityAdapter) KnownFiles() map[string]string {
 }
 
 func (a *AntigravityAdapter) IsForeign(ideName, configPath string) bool {
-	p := filepath.ToSlash(configPath)
-	if strings.Contains(p, "/.gemini/") {
+	p := strings.ToLower(filepath.ToSlash(strings.TrimSpace(configPath)))
+	if strings.HasPrefix(p, ".gemini/") || strings.Contains(p, "/.gemini/") {
 		return true
 	}
 	return strings.Contains(ideName, "AGY")

@@ -49,6 +49,7 @@ func (c *ContinueAdapter) IsForeign(ideName, configPath string) bool {
 	lowerName := strings.ToLower(strings.TrimSpace(ideName))
 	normPath := strings.ToLower(filepath.ToSlash(strings.TrimSpace(configPath)))
 	return strings.HasPrefix(lowerName, "continue") ||
+		normPath == ".continue/config.yaml" ||
 		strings.HasSuffix(normPath, "/.continue/config.yaml")
 }
 
