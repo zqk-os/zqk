@@ -3,9 +3,13 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -20,7 +24,19 @@ func (a *InboxAdapter) Vendor() string { return VendorID }
 
 // Deliver implements adapters.MessageDelivery using Antigravity's inbox JSON
 // schema (id/recipient/sender/priority/timestamp/content/renderDetails).
-func (a *InboxAdapter) Deliver(_ context.Context, message string, msgID string, renderDetails map[string]string) error {
+func (a *InboxAdapter) Deliver(ctx context.Context, message string, msgID string, renderDetails map[string]string) error {
+	if a == nil {
+		return fmt.Errorf("antigravity: inbox adapter is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	trimmedID := strings.TrimSpace(msgID)
+	if trimmedID == "" || trimmedID == "." || trimmedID == ".." || strings.ContainsAny(trimmedID, `/\`) {
+		return fmt.Errorf("antigravity: invalid message id %q", msgID)
+	}
 	convRoot, err := ConversationRootFromTranscript(a.TranscriptPath)
 	if err != nil {
 		return err
@@ -28,7 +44,7 @@ func (a *InboxAdapter) Deliver(_ context.Context, message string, msgID string, 
 
 	// Field names and MESSAGE_PRIORITY_HIGH are Antigravity inbox protocol, not kernel objects.
 	payload := map[string]any{
-		"id":            msgID,
+		"id":            trimmedID,
 		"recipient":     ConversationID(convRoot),
 		"sender":        "ZQK-Chat-Responder",
 		"priority":      "MESSAGE_PRIORITY_HIGH",
@@ -47,8 +63,16 @@ func (a *InboxAdapter) Deliver(_ context.Context, message string, msgID string, 
 	}
 
 	messagesDir := filepath.Dir(undelivered)
-	if err := fileutil.WriteSecureFile(filepath.Join(messagesDir, msgID+".json"), b); err != nil {
+	msgJSONPath, err := safepath.JoinUnderRoot(messagesDir, trimmedID+".json")
+	if err != nil {
+		return fmt.Errorf("antigravity: message path escapes inbox: %w", err)
+	}
+	markerPath, err := safepath.JoinUnderRoot(undelivered, trimmedID)
+	if err != nil {
+		return fmt.Errorf("antigravity: marker path escapes undelivered inbox: %w", err)
+	}
+	if err := fileutil.WriteFileAtomic(msgJSONPath, b, paths.FilePerm600); err != nil {
 		return err
 	}
-	return fileutil.WriteSecureFile(filepath.Join(undelivered, msgID), []byte(""))
+	return fileutil.WriteFileAtomic(markerPath, []byte(""), paths.FilePerm600)
 }

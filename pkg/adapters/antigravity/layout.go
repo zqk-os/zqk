@@ -49,7 +49,11 @@ func IsBrainTranscript(path string) bool {
 
 // ConversationID is the Antigravity conversation folder name (opaque vendor id).
 func ConversationID(conversationRoot string) string {
-	base := filepath.Base(conversationRoot)
+	trimmed := strings.TrimSpace(conversationRoot)
+	if trimmed == "" {
+		return ""
+	}
+	base := filepath.Base(trimmed)
 	if base == "" || base == "." || base == string(filepath.Separator) {
 		return ""
 	}
