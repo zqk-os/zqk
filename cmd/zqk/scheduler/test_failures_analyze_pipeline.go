@@ -353,8 +353,8 @@ This test has been failing consistently and requires investigation and fixes.`,
 			uniqueErrors := make(map[string]bool)
 			for _, errMsg := range stats.ErrorMessages {
 				errorPreview := errMsg
-				if len(errorPreview) > 200 {
-					errorPreview = errorPreview[:200] + "..."
+				if runes := []rune(errorPreview); len(runes) > 200 {
+					errorPreview = string(runes[:200]) + "..."
 				}
 				if !uniqueErrors[errorPreview] {
 					description += fmt.Sprintf("- %s\n", errorPreview)

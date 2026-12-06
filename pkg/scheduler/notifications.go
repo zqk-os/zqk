@@ -324,15 +324,7 @@ func CreateJobNotification(jobID, jobType, category, event string, priority Noti
 				notif.Message = fmt.Sprintf("%s (%s) completed", jobTitle, jobID)
 			}).Run()
 			if jobDescription != emptyValue {
-				// Truncate description to first line or 100 chars for notification
-				desc := jobDescription
-				if idx := strings.Index(desc, "\n"); idx > 0 {
-					desc = desc[:idx]
-				}
-				if len(desc) > 100 {
-					desc = desc[:100] + "..."
-				}
-				notif.Message += fmt.Sprintf("\n  %s", desc)
+				notif.Message += fmt.Sprintf("\n  %s", truncateNotificationDescription(jobDescription))
 			}
 		} else {
 			when.When(func() bool { return duration > 0 }).Then(func() {
@@ -433,15 +425,7 @@ func CreateJobNotification(jobID, jobType, category, event string, priority Noti
 					notif.Message = fmt.Sprintf("%s (%s) failed", jobTitle, jobID)
 				}).Run()
 				if jobDescription != emptyValue {
-					// Truncate description to first line or 100 chars for notification
-					desc := jobDescription
-					if idx := strings.Index(desc, "\n"); idx > 0 {
-						desc = desc[:idx]
-					}
-					if len(desc) > 100 {
-						desc = desc[:100] + "..."
-					}
-					notif.Message += fmt.Sprintf("\n  %s", desc)
+					notif.Message += fmt.Sprintf("\n  %s", truncateNotificationDescription(jobDescription))
 				}
 			} else {
 				when.When(func() bool { return err != nil }).Then(func() {
@@ -480,4 +464,14 @@ func CreateJobNotification(jobID, jobType, category, event string, priority Noti
 	}
 
 	return notif
+}
+
+func truncateNotificationDescription(desc string) string {
+	if idx := strings.Index(desc, "\n"); idx > 0 {
+		desc = desc[:idx]
+	}
+	if runes := []rune(desc); len(runes) > 100 {
+		return string(runes[:100]) + "..."
+	}
+	return desc
 }

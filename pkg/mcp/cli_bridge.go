@@ -688,8 +688,8 @@ func executeCLICommandWithContext(ctx context.Context, args map[string]any, secC
 func logMCPCLIDiagnostic(execPath, projectRoot string, cmdArgs []string, duration time.Duration, stderr string, execErr error) {
 	const maxStderr = 500
 	stderrTrim := stderr
-	if len(stderrTrim) > maxStderr {
-		stderrTrim = stderrTrim[:maxStderr] + "..."
+	if runes := []rune(stderrTrim); len(runes) > maxStderr {
+		stderrTrim = string(runes[:maxStderr]) + "..."
 	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileMCP))
 	fe := logging.Fluent(logger).Warn("MCP CLI exec slow or failed").
