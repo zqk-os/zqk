@@ -4,6 +4,7 @@ package authcred
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"strings"
 	"time"
@@ -93,12 +94,12 @@ func ResolveAPIKey(projectRoot, rawKey string) (Match, error) {
 		if rec.Revoked() {
 			continue
 		}
-		if expiresAt := rec.ExpiresAt(); expiresAt != "" {
-			if t, parseErr := time.Parse(time.RFC3339, expiresAt); parseErr == nil && time.Now().UTC().After(t) {
+		if expiresAt := strings.TrimSpace(rec.ExpiresAt()); expiresAt != "" {
+			if t, parseErr := time.Parse(time.RFC3339Nano, expiresAt); parseErr == nil && time.Now().UTC().After(t) {
 				continue
 			}
 		}
-		if NormalizeCredentialHash(rec.CredentialHash()) != want {
+		if subtle.ConstantTimeCompare([]byte(NormalizeCredentialHash(rec.CredentialHash())), []byte(want)) != 1 {
 			continue
 		}
 		accountID := rec.AccountID()
