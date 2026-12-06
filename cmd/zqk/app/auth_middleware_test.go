@@ -426,14 +426,50 @@ func TestAuthMiddleware_ForeignHomeCredentialsFallsBackToLocalSystemAccount(t *t
 		t.Fatalf("expected system account security context, got %#v", sec)
 	}
 
-	// Verify self-healed project-local credentials file was written
+	// Verify self-healed project-local credentials file was written as a signed envelope
 	localCred := paths.CredentialsPath(projectRoot)
 	if !fileutil.Exists(localCred) {
 		t.Fatalf("expected project-local credentials file to be written at %s", localCred)
 	}
-	token := authcred.ReadCredentialToken(localCred)
-	if token != pkgctx.SystemAccountID {
-		t.Fatalf("expected local credentials to have %s, got %s", pkgctx.SystemAccountID, token)
+	rawToken := authcred.ReadCredentialToken(localCred)
+	if !authcred.IsSignedCredentialEnvelope(rawToken) {
+		t.Fatalf("expected local credentials to be a signed envelope, got %q", rawToken)
+	}
+	token, verified, resolveErr := authcred.ResolveFileCredential(localCred, projectRoot)
+	if resolveErr != nil || !verified || token != pkgctx.SystemAccountID {
+		t.Fatalf("expected verified local credentials for %s, got (%q, verified=%v, err=%v)", pkgctx.SystemAccountID, token, verified, resolveErr)
+	}
+}
+
+func TestAuthMiddleware_RejectsTamperedLocalCredentials(t *testing.T) {
+	cmd := &cobra.Command{Use: "status"}
+	cmd.SetContext(context.Background())
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	t.Setenv(zqkenv.APIKey().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+	t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
+
+	projectRoot := t.TempDir()
+	createSchemas(t, projectRoot)
+
+	// Provision signed credentials first (creates out-of-tree signing key)
+	localCred := paths.CredentialsPath(projectRoot)
+	if err := authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0); err != nil {
+		t.Fatalf("WriteSignedCredential failed: %v", err)
+	}
+
+	// Valid signed credentials succeed
+	if err := AuthMiddleware(cmd, projectRoot); err != nil {
+		t.Fatalf("expected valid signed credentials to pass AuthMiddleware, got: %v", err)
+	}
+
+	// Out-of-band rewrite `echo ACC-SYSTEM > .zqk/credentials` must fail closed
+	if err := fileutil.WriteSecureFile(localCred, []byte(pkgctx.SystemAccountID+"\n")); err != nil {
+		t.Fatalf("overwrite credentials failed: %v", err)
+	}
+	if err := AuthMiddleware(cmd, projectRoot); err == nil {
+		t.Fatalf("expected AuthMiddleware to reject unsigned local credentials when signing key is active")
 	}
 }
 

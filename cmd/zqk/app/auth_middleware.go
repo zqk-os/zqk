@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -70,7 +69,14 @@ func AuthMiddleware(cmd *cobra.Command, projectRoot string) error {
 
 	rawAuthInput := zqkenv.APIKey().Get()
 	credPath := authcred.ResolveCredentialPath(projectRoot)
-	fileToken := authcred.ReadCredentialToken(credPath)
+	var fileToken string
+	if rawAuthInput == "" {
+		resolvedToken, _, credErr := authcred.ResolveFileCredential(credPath, projectRoot)
+		if credErr != nil {
+			return credErr
+		}
+		fileToken = resolvedToken
+	}
 
 	if rawAuthInput == "" && fileToken == "" {
 		return errfmt.Errorf("unauthorized: missing token in ~/%s/credentials or %s", paths.ProjectDataDir, zqkenv.APIKey())
@@ -109,11 +115,10 @@ func AuthMiddleware(cmd *cobra.Command, projectRoot string) error {
 			if sysCtx, sysErr := resolveSecurityContext(projectRoot, pkgctx.SystemAccountID); sysErr == nil {
 				secCtx = sysCtx
 				err = nil
-				// Self-heal: persist the working local credentials file so future invocations hit the project credentials directly.
+				// Self-heal: persist a signed local credentials envelope so future invocations hit authenticated project credentials directly.
 				localCred := paths.CredentialsPath(projectRoot)
 				if !fileutil.Exists(localCred) {
-					_ = fileutil.EnsureDir(filepath.Dir(localCred))
-					_ = fileutil.WriteSecureFile(localCred, []byte(pkgctx.SystemAccountID+"\n"))
+					_ = authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0)
 				}
 			}
 		}
