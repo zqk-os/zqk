@@ -323,18 +323,10 @@ func checkCandidatePathArg(candidate, rawDisplay, absRoot, evalRoot, workDir str
 	if !checkExistingSymlink {
 		return nil
 	}
-	// Even without leading '/' or '..' segments, reject existing symlinks that escape projectRoot.
+	// Even without leading '/' or '..' segments, reject existing symlinks (at any ancestor) that escape projectRoot.
 	joined := filepath.Clean(filepath.Join(workDir, candidate))
-	if ev, err := filepath.EvalSymlinks(joined); err == nil {
-		if !paths.UnderProjectRoot(evalRoot, ev) {
-			return fmt.Errorf("access denied: path %q escapes project root", rawDisplay)
-		}
-	} else if strings.Contains(candidate, "/") {
-		if evDir, dirErr := filepath.EvalSymlinks(filepath.Dir(joined)); dirErr == nil {
-			if !paths.UnderProjectRoot(evalRoot, evDir) {
-				return fmt.Errorf("access denied: path %q escapes project root", rawDisplay)
-			}
-		}
+	if err := verifyMCPSymlinkAncestorsUnderRoot(evalRoot, absRoot, joined); err != nil {
+		return fmt.Errorf("access denied: path %q escapes project root", rawDisplay)
 	}
 	return nil
 }
