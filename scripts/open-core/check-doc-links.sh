@@ -13,8 +13,8 @@ while IFS= read -r -d '' file; do
     while IFS= read -r link; do
         [ -z "$link" ] && continue
         
-        # Skip external links, anchors, mailto (exact scheme match so e.g. http_guide.md is still validated)
-        if [[ "$link" == http://* ]] || [[ "$link" == https://* ]] || [[ "$link" == \#* ]] || [[ "$link" == mailto:* ]]; then
+        # Skip external links, anchors, mailto, and javascript (exact scheme match so e.g. http_guide.md is still validated)
+        if [[ "$link" == http://* ]] || [[ "$link" == https://* ]] || [[ "$link" == \#* ]] || [[ "$link" == mailto:* ]] || [[ "$link" == javascript:* ]]; then
             continue
         fi
         
