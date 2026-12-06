@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -52,6 +53,9 @@ func ParseQueryFlags(cmd *cobra.Command, logger Logger, parseFilter func(string)
 		return nil, err
 	}
 
+	if len(filterStrs) > 0 && parseFilter == nil {
+		return nil, errfmt.Errorf("filter parser is nil")
+	}
 	for _, filterStr := range filterStrs {
 		fieldName, filterValue, err := parseFilter(filterStr)
 		if err != nil {
@@ -150,6 +154,9 @@ type StorageContext struct {
 // Returns the filter data that can be used to construct a storage.ListFilter
 // This avoids importing pkg/storage directly
 func BuildListFilterData(kind string, flags *QueryFlags, maxPageSize int) map[string]any {
+	if flags == nil {
+		flags = &QueryFlags{}
+	}
 	effectiveLimit := calculateEffectiveLimit(flags.Limit, maxPageSize)
 
 	return map[string]any{
@@ -178,6 +185,9 @@ func calculateEffectiveLimit(flagLimit, _ int) int {
 // AddQueryFlags adds common query flags to a command
 // This standardizes flag definitions across list/count commands
 func AddQueryFlags(cmd *cobra.Command) {
+	if cmd == nil || cmd.Flags() == nil {
+		return
+	}
 	cmd.Flags().StringArray("filter", []string{}, "Filter by field (format: field=value or field:value, can be used multiple times)")
 	cmd.Flags().String("sort-by", "", "Field to sort by")
 	cmd.Flags().Bool("sort-asc", true, "Sort ascending (default: true)")
@@ -191,6 +201,9 @@ func AddQueryFlags(cmd *cobra.Command) {
 
 // AddCountFlags adds flags specific to count operations
 func AddCountFlags(cmd *cobra.Command) {
+	if cmd == nil || cmd.Flags() == nil {
+		return
+	}
 	cmd.Flags().StringArray("filter", []string{}, "Filter by field (format: field=value or field:value, can be used multiple times)")
 	cmd.Flags().String("group-by", "", "Field to group counts by (returns count per group)")
 	cmd.Flags().Bool("include-zero-count", false, "Include kinds with 0 objects (default omits them to reduce noise)")
@@ -210,6 +223,9 @@ func ParseCountFlags(cmd *cobra.Command, logger Logger, parseFilter func(string)
 	groupBy := bag.String(cmd, "group-by")
 	if err := bag.Err(); err != nil {
 		return nil, "", err
+	}
+	if len(filterStrs) > 0 && parseFilter == nil {
+		return nil, "", errfmt.Errorf("filter parser is nil")
 	}
 	for _, filterStr := range filterStrs {
 		fieldName, filterValue, err := parseFilter(filterStr)
