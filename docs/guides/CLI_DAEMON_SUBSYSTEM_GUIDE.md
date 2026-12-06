@@ -278,3 +278,20 @@ zqk daemon service uninstall
 - **Check socket connectivity**: `ls -la .zqk/state/daemon/overseer.sock`
 - **Check lock status**: If the overseer refuses to start, check `.zqk/state/locks/overseer.lock` for stale PID flock holders.
 - **View overseer output**: Tail `<projectRoot>/.zqk/logs/overseer.launchd.err` for host-level launch exceptions.
+
+### 7.4 Post-Upgrade Recycling, Live Telemetry & Strict Health Gating
+```bash
+# Recycle all supervised daemons onto the newly built binary
+zqk daemon recycle --timeout 30s
+
+# Fail-closed health gate (exits non-zero if overseer is stopped, any enabled daemon
+# is not running, or any daemon is running on a stale binary)
+zqk daemon status --strict
+zqk daemon status --enabled-only -f yaml
+zqk daemon status --stale-only -f json
+
+# Live resource telemetry (RSS, CPU%, open FDs, child processes, host .test processes)
+zqk daemon top
+zqk daemon top --max-rss-mb 512 --max-test-procs 16 -f yaml
+zqk daemon top --count 3 --interval 2s
+```

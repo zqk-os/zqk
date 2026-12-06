@@ -14,15 +14,21 @@ The `zqk system` parent command exposes a structured CLI taxonomy covering inspe
 
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
-| `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--auto-remedy`, `--auto-fix`, `--refresh-cache`, `--dry-run` |
-| `zqk system align` | Strategic Alignment | Quantifies goal-to-work coverage and identifies alignment gaps | `--dashboard`, `--gaps`, `--goal <ID>`, `--score` |
-| `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `--format json\|yaml` |
+| `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--auto-remedy`, `--auto-fix`, `--incremental`, `--dry-run`, `-f json\|yaml` |
+| `zqk system doctor` | Unified Pre-Flight | Six-dimension read-only diagnostics (daemons, MCP, skills, alignment, hygiene, disk) | `--check <list>`, `--fix`, `--strict`, `-f table\|json\|yaml` |
+| `zqk system self-test` | Post-Install Verification | Bounded (<5s), offline, zero-subprocess verification (CAS, polyglot search, skills, MCP) | `--skip-mcp`, `-f table\|json\|yaml` |
+| `zqk system health-digest` | Executive Telemetry | Rolling summary of cached alignment, `zgrep` search ROI, and LLM spend | `--since <dur>`, `--strict`, `--min-alignment-score <N>`, `-f table\|json\|yaml` |
+| `zqk system upgrade` | Post-Upgrade Sync | Idempotent sync of specs, jobs, policies, hooks, onboarding, daemon recycle, and MCP check | `--dry-run`, `--no-recycle`, `--no-onboard`, `--self-test`, `-f table\|json\|yaml` |
+| `zqk system agent-onboard` | First-Contact Setup | Detect IDE/agent hosts (Vector A/B), seed seating, prime vendor directives, and smoke-check | `--headless`, `--detect-only`, `--dry-run`, `--all-vendors`, `--force`, `-f json\|yaml` |
+| `zqk system align` | Strategic Alignment | Quantifies goal-to-work coverage and identifies alignment gaps | `--dashboard`, `--gaps`, `--goal <ID>`, `--score`, `-f json\|yaml` |
+| `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `-f json\|yaml` |
+| `zqk system holon-status` | Holon Telemetry | Inspects holon hierarchy, active priority plans, and workspace readiness | `-f table\|json\|yaml` |
 | `zqk system service` | Infrastructure Lifecycle | Manages external service backends (e.g., MemGraph) | `start`, `stop`, `status`, `list` |
 | `zqk system dashboard` | Strategic Radar | Situational room pulse across PCS, variance, entropy, and synergy | `--watch <duration>` |
 | `zqk system metrics` | Command Performance | Aggregates execution timing, frequency, error rates, and timeouts | `--command`, `--filter`, `--summary`, `--all-time` |
-| `zqk system whoami` | Identity & Seating | Inspects authenticated account (ACC), lane, roles, and permissions | `--format json\|yaml` |
+| `zqk system whoami` | Identity & Seating | Inspects authenticated account (ACC), lane, roles, and permissions | `-f json\|yaml` |
 | `zqk system start-here` | Onboarding | Interactive walkthrough of object-first operational philosophy | None |
-| `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temp files, and expired metric chunks | `--dry-run`, `--reap-processes`, `--reap-locks` |
+| `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temp files, and expired metric chunks | `--dry-run`, `--reap-processes`, `--reap-locks`, `-f json\|yaml` |
 | `zqk system vet-config` | Configuration Vetting | Asserts project configuration, brand settings, and storage roots | None |
 
 ---
@@ -159,6 +165,53 @@ zqk system metrics --summary
 # Inspect slow commands taking > 10 seconds
 zqk system metrics --filter slow
 ```
+
+---
+
+## Unified Pre-Flight Diagnostics, Self-Test & Post-Upgrade Flows
+
+Modern `zqk system` workflows provide deterministic, scriptable diagnostics with full `-f table|json|yaml` structured output parity:
+
+### `zqk system doctor`
+Runs a fast, read-only pre-flight check across six dimensions (`daemons`, `mcp`, `skills`, `alignment`, `hygiene`, `disk`):
+
+```bash
+# Run all six pre-flight checks
+zqk system doctor
+
+# Filter to specific checks and fail closed on warnings (CI gate)
+zqk system doctor --check daemons,mcp,disk --strict
+
+# Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons) and re-check
+zqk system doctor --fix
+
+# Structured machine-readable output
+zqk system doctor -f json
+zqk system doctor -f yaml
+```
+
+### `zqk system self-test`
+Runs a bounded (<5s), offline, zero-subprocess verification of workspace CAS layout, polyglot search (Go and Python callers/callees), workspace skill seal integrity, and project-local MCP configuration:
+
+```bash
+zqk system self-test
+zqk system self-test --skip-mcp -f yaml
+```
+
+### `zqk system health-digest`
+Emits a rolling executive summary combining cached strategic alignment score, `zgrep` search ROI compliance, and rolling LLM spend:
+
+```bash
+# 24-hour executive summary in YAML
+zqk system health-digest --since 24h -f yaml
+
+# Enforce strict CI/SLA gate requiring HEALTHY status and >= 90% alignment
+zqk system health-digest --strict --min-alignment-score 90
+```
+
+### `zqk system upgrade` & `zqk system agent-onboard`
+- `zqk system upgrade` runs a single idempotent post-upgrade synchronization of built-in specs, scheduler jobs, policies, prompts, git hooks, onboarding directives, supervised daemon recycling, and MCP health verification (`--dry-run`, `--no-recycle`, `--no-onboard`, `--self-test`, `-f json|yaml`).
+- `zqk system agent-onboard` detects IDE/agent hosts (Vector A) or headless environments (`--headless`, Vector B), seeds default seating, primes vendor directives, and runs a smoke check (`--detect-only`, `--dry-run`, `--all-vendors`, `--force`).
 
 ---
 
