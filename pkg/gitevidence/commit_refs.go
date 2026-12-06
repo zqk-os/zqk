@@ -24,6 +24,20 @@ func ValidateBacklogCommitHashes(repoRoot, backlogItemID, branchRef string, hash
 	return ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, "", branchRef, hashes)
 }
 
+func validateGitRefToken(label, ref string) error {
+	trimmed := strings.TrimSpace(ref)
+	if trimmed == "" {
+		return fmt.Errorf("%s cannot be empty", label)
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return fmt.Errorf("%s %q must not start with '-'", label, ref)
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n\x00") {
+		return fmt.Errorf("%s %q contains invalid whitespace or control characters", label, ref)
+	}
+	return nil
+}
+
 // ValidateBacklogCommitHashesWithPlan ensures commit_hashes are real non-merge commits that
 // change product paths and mention the backlog item id or priority plan id in the commit message.
 func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branchRef string, hashes []string) error {
@@ -42,6 +56,12 @@ func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branch
 	if root == "" {
 		return fmt.Errorf("git repo root is required for commit_hashes evidence")
 	}
+	branchRef = strings.TrimSpace(branchRef)
+	if branchRef != "" {
+		if err := validateGitRefToken("branch_name", branchRef); err != nil {
+			return err
+		}
+	}
 
 	var last error
 	for _, raw := range hashes {
@@ -49,6 +69,9 @@ func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branch
 		if hash == "" {
 			last = fmt.Errorf("commit_hashes contains an empty entry")
 			continue
+		}
+		if err := validateGitRefToken("commit_hashes entry", hash); err != nil {
+			return err
 		}
 		if err := validateOne(root, bli, plan, branchRef, hash); err != nil {
 			return err
@@ -186,6 +209,9 @@ func ValidateBranchAncestorOfTrunk(repoRoot, branchName string) error {
 	branchName = strings.TrimSpace(branchName)
 	if branchName == "" {
 		return fmt.Errorf("branch_name is required to check ancestor of trunk")
+	}
+	if err := validateGitRefToken("branch_name", branchName); err != nil {
+		return err
 	}
 	root := strings.TrimSpace(repoRoot)
 	if root == "" {
