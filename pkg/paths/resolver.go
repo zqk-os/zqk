@@ -77,15 +77,13 @@ const (
 	PathAliasAuthStrategies = "auth_strategies"
 )
 
-// copySnapshot returns a mutable copy of the current alias map for projectRoot. Must be called from within RunInRLock(&pathAliasMu, ...).
+// copySnapshot returns a mutable copy of the current alias map for projectRoot. Must be called while holding pathAliasMu.
 func copySnapshot(projectRoot string) map[string]string {
 	snap := pathAliasCache[projectRoot]
 	if snap == nil || len(snap.aliases) == 0 {
 		return make(map[string]string)
 	}
-	out := make(map[string]string, len(snap.aliases)+8)
-	maps.Copy(out, snap.aliases)
-	return out
+	return maps.Clone(snap.aliases)
 }
 
 // replacePathCache replaces the cache for projectRoot with the given alias map (atomic swap).
@@ -110,51 +108,48 @@ func ReplacePathCache(projectRoot string, aliases map[string]string) {
 	replacePathCache(projectRoot, aliases)
 }
 
-// BuildPathAliasCache merges aliases into the path cache for projectRoot (copy current snapshot, merge, swap).
+// BuildPathAliasCache merges aliases into the path cache for projectRoot atomically under pathAliasMu.
 // Call from scheduler cache pre-warm (Tier 0), CLI path-cache, or when adding doc_entry paths.
 func BuildPathAliasCache(projectRoot string, aliases map[string]string) {
 	if projectRoot == emptyPathValue || len(aliases) == 0 {
 		return
 	}
-	var merged map[string]string
-	_ = concurrency.RunInRLock(&pathAliasMu, func() error {
-		merged = copySnapshot(projectRoot)
+	_ = concurrency.RunInLock(&pathAliasMu, func() error {
+		merged := copySnapshot(projectRoot)
+		for k, v := range aliases {
+			merged[k] = filepath.Clean(v)
+		}
+		pathAliasCache[projectRoot] = &pathCacheSnapshot{aliases: merged, builtAt: time.Now()}
 		return nil
 	})
-	for k, v := range aliases {
-		merged[k] = filepath.Clean(v)
-	}
-	replacePathCache(projectRoot, merged)
 }
 
-// AddPathAlias adds or updates a single alias for projectRoot (incremental update; copy current, add one, swap).
+// AddPathAlias adds or updates a single alias for projectRoot atomically under pathAliasMu.
 // Use when a new path is added (e.g. new doc_entry or new folder). No-op if projectRoot or alias is empty.
 func AddPathAlias(projectRoot, alias, relPath string) {
 	if projectRoot == emptyPathValue || alias == emptyPathValue {
 		return
 	}
-	var merged map[string]string
-	_ = concurrency.RunInRLock(&pathAliasMu, func() error {
-		merged = copySnapshot(projectRoot)
+	_ = concurrency.RunInLock(&pathAliasMu, func() error {
+		merged := copySnapshot(projectRoot)
+		merged[alias] = filepath.Clean(relPath)
+		pathAliasCache[projectRoot] = &pathCacheSnapshot{aliases: merged, builtAt: time.Now()}
 		return nil
 	})
-	merged[alias] = filepath.Clean(relPath)
-	replacePathCache(projectRoot, merged)
 }
 
-// RemovePathAlias removes a single alias for projectRoot (incremental update; copy current without alias, swap).
+// RemovePathAlias removes a single alias for projectRoot atomically under pathAliasMu.
 // Use when a path is removed (e.g. doc_entry deleted or folder removed). No-op if projectRoot or alias is empty.
 func RemovePathAlias(projectRoot, alias string) {
 	if projectRoot == emptyPathValue || alias == emptyPathValue {
 		return
 	}
-	var merged map[string]string
-	_ = concurrency.RunInRLock(&pathAliasMu, func() error {
-		merged = copySnapshot(projectRoot)
+	_ = concurrency.RunInLock(&pathAliasMu, func() error {
+		merged := copySnapshot(projectRoot)
+		delete(merged, alias)
+		pathAliasCache[projectRoot] = &pathCacheSnapshot{aliases: merged, builtAt: time.Now()}
 		return nil
 	})
-	delete(merged, alias)
-	replacePathCache(projectRoot, merged)
 }
 
 // IsPathCacheBuilt returns true if the path alias cache has been built for projectRoot.
@@ -421,9 +416,12 @@ func DefaultPathAliases() map[string]string {
 }
 
 // MustNotDestroyProjectRoot validates that the given target path is not the project root
-// itself or its core data directories. It returns an error if the path is unsafe to remove.
+// itself, any ancestor directory of the project root, or its core data directories.
+// It returns an error if the path is unsafe to remove.
 // This prevents catastrophic data loss from unguarded os.RemoveAll operations.
 func MustNotDestroyProjectRoot(projectRoot, targetPath string) error {
+	projectRoot = strings.TrimSpace(projectRoot)
+	targetPath = strings.TrimSpace(targetPath)
 	if projectRoot == "" || targetPath == "" {
 		return errfmt.Errorf("PROJECT_ROOT_WIPE_HAZARD: project root or target path cannot be empty")
 	}
@@ -432,6 +430,10 @@ func MustNotDestroyProjectRoot(projectRoot, targetPath string) error {
 
 	if projClean == targetClean {
 		return errfmt.Errorf("PROJECT_ROOT_WIPE_HAZARD: attempt to destroy project root %s", projClean)
+	}
+
+	if rel, err := filepath.Rel(targetClean, projClean); err == nil && rel != "" && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errfmt.Errorf("PROJECT_ROOT_WIPE_HAZARD: attempt to destroy ancestor directory %s of project root %s", targetClean, projClean)
 	}
 
 	if targetClean == filepath.Join(projClean, ProjectDataDir) || targetClean == filepath.Join(projClean, ".git") {

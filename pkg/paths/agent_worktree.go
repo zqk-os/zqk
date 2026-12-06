@@ -34,23 +34,29 @@ func AgentWorktreeContainer(projectRoot string) string {
 	return filepath.Join(fileutil.TempDir(), agentWorktreeTempBucket, worktreeRepoKey(absRoot))
 }
 
+func sanitizeWorktreeTaskID(taskID string) string {
+	id := strings.TrimSpace(taskID)
+	if id == "" {
+		return "unnamed"
+	}
+	replacer := strings.NewReplacer("/", "_", "\\", "_", "\x00", "_", "..", "_")
+	id = strings.TrimSpace(replacer.Replace(id))
+	if id == "" || id == "." || id == ".." {
+		return "unnamed"
+	}
+	return id
+}
+
 // AgentWorktreeDir returns an isolated git-worktree path for taskID that is
 // **not** under projectRoot. Default: $TMPDIR/zqk-worktrees/<repo-key>/<taskID>.
 func AgentWorktreeDir(projectRoot, taskID string) string {
-	id := strings.TrimSpace(taskID)
-	if id == "" {
-		id = "unnamed"
-	}
-	return filepath.Join(AgentWorktreeContainer(projectRoot), id)
+	return filepath.Join(AgentWorktreeContainer(projectRoot), sanitizeWorktreeTaskID(taskID))
 }
 
 // AgentWorktreeLookupDirs is the isolated path plus the legacy in-tree location
 // so teardown/fail-closed still sees old .zqk/worktrees trees.
 func AgentWorktreeLookupDirs(projectRoot, taskID string) []string {
-	id := strings.TrimSpace(taskID)
-	if id == "" {
-		id = "unnamed"
-	}
+	id := sanitizeWorktreeTaskID(taskID)
 	isolated := AgentWorktreeDir(projectRoot, id)
 	legacy := filepath.Join(projectRoot, ProjectDataDir, "worktrees", id)
 	if filepath.Clean(legacy) == filepath.Clean(isolated) {
@@ -107,7 +113,7 @@ func IsAgentWorktreePath(p string) bool {
 	}
 	base := filepath.Base(cleanP)
 	if strings.HasPrefix(base, "ATK-") || strings.HasPrefix(base, "atk-") {
-		if pathUnderRoot(fileutil.TempDir(), cleanP) || strings.HasPrefix(cleanP, "/tmp") || strings.HasPrefix(cleanP, "/private/tmp") || strings.HasPrefix(cleanP, "/var/tmp") {
+		if pathUnderRoot(fileutil.TempDir(), cleanP) || strings.HasPrefix(cleanP, "/tmp/") || strings.HasPrefix(cleanP, "/private/tmp/") || strings.HasPrefix(cleanP, "/var/tmp/") {
 			return true
 		}
 	}
