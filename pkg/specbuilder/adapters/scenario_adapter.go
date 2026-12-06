@@ -22,11 +22,17 @@ func NewScenarioBuilderAdapter(builder *mcptesting.ScenarioBuilder) *ScenarioBui
 
 // Build implements core.Builder by delegating to the existing builder
 func (a *ScenarioBuilderAdapter) Build() *mcptesting.TestScenario {
+	if a == nil || a.builder == nil {
+		return nil
+	}
 	return a.builder.Build()
 }
 
 // GetBuilder returns the underlying builder (for access to builder methods if needed)
 func (a *ScenarioBuilderAdapter) GetBuilder() *mcptesting.ScenarioBuilder {
+	if a == nil {
+		return nil
+	}
 	return a.builder
 }
 
@@ -44,6 +50,9 @@ func NewScenarioSpecAdapter(spec mcptesting.ScenarioSpec) *ScenarioSpecAdapter {
 
 // Validate implements core.Spec
 func (a *ScenarioSpecAdapter) Validate() error {
+	if a == nil {
+		return &ValidationError{Field: "spec", Message: "scenario spec adapter is nil"}
+	}
 	if a.spec.Name == emptyValue {
 		return &ValidationError{Field: "name", Message: "name is required"}
 	}
@@ -55,11 +64,17 @@ func (a *ScenarioSpecAdapter) Validate() error {
 
 // GetName implements core.Spec
 func (a *ScenarioSpecAdapter) GetName() string {
+	if a == nil {
+		return emptyValue
+	}
 	return a.spec.Name
 }
 
 // GetSpec returns the underlying spec
 func (a *ScenarioSpecAdapter) GetSpec() mcptesting.ScenarioSpec {
+	if a == nil {
+		return mcptesting.ScenarioSpec{}
+	}
 	return a.spec
 }
 
@@ -70,6 +85,9 @@ type ValidationError struct {
 }
 
 func (e *ValidationError) Error() string {
+	if e == nil {
+		return ""
+	}
 	return e.Field + ": " + e.Message
 }
 
@@ -83,6 +101,9 @@ func NewScenarioBuilderFactoryAdapter() *ScenarioBuilderFactoryAdapter {
 
 // CreateBuilder implements core.BuilderFactory
 func (f *ScenarioBuilderFactoryAdapter) CreateBuilder(spec *ScenarioSpecAdapter) sbcore.Builder[*mcptesting.TestScenario] {
+	if spec == nil {
+		return NewScenarioBuilderAdapter(mcptesting.NewScenarioBuilder())
+	}
 	// Use the existing scenario builder API
 	builder := mcptesting.NewScenarioBuilder().
 		Name(spec.spec.Name)

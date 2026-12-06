@@ -2,6 +2,9 @@ package builders
 
 import (
 	"fmt"
+	"sort"
+	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -19,6 +22,7 @@ type SpecBuilder interface {
 
 // VersionedBuilderRegistry manages versioned builders
 type VersionedBuilderRegistry struct {
+	mu       sync.RWMutex
 	builders map[string]map[string]SpecBuilder // ontology -> version -> builder
 }
 
@@ -31,9 +35,20 @@ func NewVersionedBuilderRegistry() *VersionedBuilderRegistry {
 
 // Register registers a builder for a specific ontology and version
 func (r *VersionedBuilderRegistry) Register(builder SpecBuilder) {
-	ontology := builder.GetOntology()
-	version := builder.GetVersion()
+	if r == nil || builder == nil {
+		return
+	}
+	ontology := strings.TrimSpace(builder.GetOntology())
+	version := strings.TrimSpace(builder.GetVersion())
+	if ontology == emptyValue || version == emptyValue {
+		return
+	}
 
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.builders == nil {
+		r.builders = make(map[string]map[string]SpecBuilder)
+	}
 	if r.builders[ontology] == nil {
 		r.builders[ontology] = make(map[string]SpecBuilder)
 	}
@@ -42,6 +57,12 @@ func (r *VersionedBuilderRegistry) Register(builder SpecBuilder) {
 
 // GetBuilder returns the builder for a specific ontology and version
 func (r *VersionedBuilderRegistry) GetBuilder(ontology, version string) (SpecBuilder, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if r.builders[ontology] == nil {
 		return nil, errfmt.Errorf("no builders found for ontology: %s", ontology)
 	}
@@ -64,6 +85,12 @@ func (r *VersionedBuilderRegistry) GetBuilder(ontology, version string) (SpecBui
 // GetLatestVersion returns the latest version for an ontology
 // Versions are expected to be in semantic format: "v1_0_0", "v1_1_0", "v2_0_0", etc.
 func (r *VersionedBuilderRegistry) GetLatestVersion(ontology string) (string, error) {
+	if r == nil {
+		return "", errfmt.Errorf("builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if len(r.builders[ontology]) == 0 {
 		return "", errfmt.Errorf("no builders found for ontology: %s", ontology)
 	}
@@ -89,10 +116,13 @@ func (r *VersionedBuilderRegistry) GetLatestVersion(ontology string) (string, er
 	}
 
 	if latestVersion == emptyValue {
-		// Fallback: return any version if parsing failed
+		// Deterministic fallback: return lexicographically highest version if semantic parsing failed.
+		fallback := make([]string, 0, len(r.builders[ontology]))
 		for version := range r.builders[ontology] {
-			return version, nil
+			fallback = append(fallback, version)
 		}
+		sort.Strings(fallback)
+		return fallback[len(fallback)-1], nil
 	}
 
 	return latestVersion, nil
@@ -100,15 +130,28 @@ func (r *VersionedBuilderRegistry) GetLatestVersion(ontology string) (string, er
 
 // GetAllOntologies returns all ontologies with builders
 func (r *VersionedBuilderRegistry) GetAllOntologies() []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	ontologies := make([]string, 0, len(r.builders))
 	for ontology := range r.builders {
 		ontologies = append(ontologies, ontology)
 	}
+	sort.Strings(ontologies)
 	return ontologies
 }
 
 // GetVersions returns all versions for an ontology
 func (r *VersionedBuilderRegistry) GetVersions(ontology string) []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if r.builders[ontology] == nil {
 		return nil
 	}
@@ -116,5 +159,6 @@ func (r *VersionedBuilderRegistry) GetVersions(ontology string) []string {
 	for version := range r.builders[ontology] {
 		versions = append(versions, version)
 	}
+	sort.Strings(versions)
 	return versions
 }
