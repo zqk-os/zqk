@@ -167,27 +167,42 @@ func runRun(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		id = args[0]
 	}
-	result, err := healthcheck.DefaultRegistry.Run(cmd.Context(), projectRoot, id)
+	runCtx := cmd.Context()
+	if runCtx == nil {
+		runCtx = context.Background()
+	}
+	format, _ := cmd.Flags().GetString("format")
+	formatNorm := strings.ToLower(strings.TrimSpace(format))
+	switch formatNorm {
+	case "", "table", "json", "yaml", "yml":
+	default:
+		return errfmt.Errorf("unsupported --format %q (want table|json|yaml)", format)
+	}
+	result, err := healthcheck.DefaultRegistry.Run(runCtx, projectRoot, id)
 	if err != nil {
 		return err
 	}
 	// Append change journal entry for single-monitor run (track over time; aggregate/compact via micro-GC)
 	if id != emptyValue && result != nil && result.Status != healthCheckStatusSkip {
-		_ = storage.CreateHealthCheckChangeJournalEntry(cmd.Context(), projectRoot, nil, id, result.Status, result.Summary, result.Details)
+		_ = storage.CreateHealthCheckChangeJournalEntry(runCtx, projectRoot, nil, id, result.Status, result.Summary, result.Details)
 	}
-	format, _ := cmd.Flags().GetString("format")
-	switch strings.ToLower(strings.TrimSpace(format)) {
+	switch formatNorm {
 	case "json":
 		// Subcommand uses local --format (not global --format); use explicit JSON handler + WriteOutput routing.
 		if err := cli.FormatOutputAs(cmd, cli.FormatJSON, result); err != nil {
 			return err
 		}
-	case "yaml":
+	case "yaml", "yml":
 		if err := cli.FormatOutputAs(cmd, cli.FormatYAML, result); err != nil {
 			return err
 		}
 	default:
-		if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("status=%s summary=%s\n", result.Status, result.Summary))); err != nil {
+		status, summary := "", ""
+		if result != nil {
+			status = result.Status
+			summary = result.Summary
+		}
+		if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("status=%s summary=%s\n", status, summary))); err != nil {
 			return err
 		}
 	}
@@ -263,13 +278,19 @@ func readIDsFromFile(path string) ([]string, error) {
 	// Try YAML array first (e.g. - scheduler_events\n- other)
 	var yamlList []string
 	if err := yaml.Unmarshal(data, &yamlList); err == nil && len(yamlList) > 0 {
-		return yamlList, nil
+		cleaned := make([]string, 0, len(yamlList))
+		for _, item := range yamlList {
+			if trimmed := strings.TrimSpace(item); trimmed != emptyValue {
+				cleaned = append(cleaned, trimmed)
+			}
+		}
+		return cleaned, nil
 	}
 	// Plain list: one id per line (or "- id" YAML-style)
 	var ids []string
 	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
-		if when.IsEmpty(line) {
+		if when.IsEmpty(line) || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if strings.HasPrefix(line, "- ") {
