@@ -2,6 +2,7 @@ package kindnames
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -36,6 +37,7 @@ var kindNameSets stampmemo.Table[map[string]struct{}] // keyed by specsDir; stam
 // spec_index.json), prefer objects.KindNamesFromSpecIndex so the kind set matches the
 // materialized index and participates in the same snapshot story as the spec origin plane.
 func LoadKindNamesFromSpecsDir(specsDir string) (map[string]struct{}, error) {
+	specsDir = strings.TrimSpace(specsDir)
 	if specsDir == emptyValue {
 		return nil, errors.New(errSpecsDirEmpty)
 	}
@@ -50,7 +52,7 @@ func LoadKindNamesFromSpecsDir(specsDir string) (map[string]struct{}, error) {
 	if loadErr != nil {
 		return nil, loadErr
 	}
-	return out, nil
+	return maps.Clone(out), nil
 }
 
 func listSpecYAMLFiles(specsDir string) ([]string, error) {
@@ -86,8 +88,9 @@ func readKindNames(files []string, specsDir string) (map[string]struct{}, error)
 		if err := yaml.Unmarshal(data, &hdr); err != nil {
 			continue
 		}
-		if hdr.Ontology != emptyValue {
-			out[hdr.Ontology] = struct{}{}
+		ontology := strings.TrimSpace(hdr.Ontology)
+		if ontology != emptyValue {
+			out[ontology] = struct{}{}
 		}
 	}
 	if len(out) == 0 {
