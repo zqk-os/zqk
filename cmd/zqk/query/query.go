@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -31,6 +32,19 @@ func NewQueryCmd() *cobra.Command {
 	return cmd
 }
 
+const maxQueryInputBytes = 2 * 1024 * 1024
+
+func readBoundedQueryInput(r io.Reader, source string) (string, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxQueryInputBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("failed to read query from %s: %w", source, err)
+	}
+	if len(b) > maxQueryInputBytes {
+		return "", fmt.Errorf("query from %s exceeds maximum size of %d bytes", source, maxQueryInputBytes)
+	}
+	return string(b), nil
+}
+
 func runQuery(cmd *cobra.Command, args []string) error {
 	filePath, _ := cmd.Flags().GetString("file")
 	format, _ := cmd.Flags().GetString("format")
@@ -46,28 +60,34 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	}
 
 	var queryStr string
+	var readErr error
 
 	if filePath != "" {
 		if filePath == "-" {
-			b, err := io.ReadAll(cmd.InOrStdin())
-			if err != nil {
-				return fmt.Errorf("failed to read query from stdin: %w", err)
+			queryStr, readErr = readBoundedQueryInput(cmd.InOrStdin(), "stdin")
+			if readErr != nil {
+				return readErr
 			}
-			queryStr = string(b)
 		} else {
-			data, err := fileutil.ReadFile(filePath)
+			if strings.ContainsRune(filePath, '\x00') {
+				return fmt.Errorf("invalid query file path: contains NUL byte")
+			}
+			f, err := fileutil.Open(filePath)
 			if err != nil {
 				return fmt.Errorf("failed to read query file: %w", err)
 			}
-			queryStr = string(data)
+			queryStr, readErr = readBoundedQueryInput(f, "file")
+			_ = f.Close()
+			if readErr != nil {
+				return readErr
+			}
 		}
 	} else if len(args) > 0 {
 		if args[0] == "-" {
-			b, err := io.ReadAll(cmd.InOrStdin())
-			if err != nil {
-				return fmt.Errorf("failed to read query from stdin: %w", err)
+			queryStr, readErr = readBoundedQueryInput(cmd.InOrStdin(), "stdin")
+			if readErr != nil {
+				return readErr
 			}
-			queryStr = string(b)
 		} else {
 			queryStr = args[0]
 		}
@@ -80,15 +100,20 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("ZPARQL query syntax error: %w", err)
 	}
 
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	// Build graph index from kernel storage
 	idx := traversal.NewGraphIndex()
 	targetKinds := extractTargetKinds(ast)
 	if proc, procErr := cli.NewProcessor(cmd); procErr == nil && proc.Storage() != nil {
-		_ = PopulateIndexFromStorage(cmd.Context(), proc, idx, targetKinds...)
+		_ = PopulateIndexFromStorage(ctx, proc, idx, targetKinds...)
 	}
 
 	executor := traversal.NewQueryExecutor(idx)
-	result, err := executor.Execute(cmd.Context(), ast)
+	result, err := executor.Execute(ctx, ast)
 	if err != nil {
 		return fmt.Errorf("query execution failed: %w", err)
 	}
@@ -99,7 +124,7 @@ func runQuery(cmd *cobra.Command, args []string) error {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(result)
-	case "yaml":
+	case "yaml", "yml":
 		data, err := yaml.Marshal(result)
 		if err != nil {
 			return err
@@ -153,11 +178,15 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 	for k := range kindsSet {
 		res = append(res, k)
 	}
+	slices.Sort(res)
 	return res
 }
 
 // PopulateIndexFromStorage scans known object kinds and indexes nodes and relationships.
 func PopulateIndexFromStorage(ctx context.Context, proc *cli.Processor, idx *traversal.GraphIndex, targetKinds ...string) error {
+	if proc == nil || proc.Storage() == nil || idx == nil {
+		return nil
+	}
 	var kinds []string
 	if len(targetKinds) > 0 {
 		kinds = targetKinds

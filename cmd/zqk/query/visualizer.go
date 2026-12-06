@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/traversal"
@@ -57,13 +58,18 @@ func formatPathPatternResults(sb *strings.Builder, result *traversal.QueryResult
 				if i == 0 {
 					fmt.Fprintf(sb, "  ● (%s:%s %v)\n", node.Variable, kindStr, nodeVal)
 				} else {
-					edge := p.Edges[i-1]
-					edgeType := edge.EdgeType
+					var edgeType string
+					var direction traversal.EdgeDirection
+					if i-1 < len(p.Edges) {
+						edge := p.Edges[i-1]
+						edgeType = edge.EdgeType
+						direction = edge.Direction
+					}
 					if edgeType == "" {
 						edgeType = "related"
 					}
 					var arrow string
-					switch edge.Direction {
+					switch direction {
 					case traversal.DirectionIncoming:
 						arrow = fmt.Sprintf("◄──[:%s]──", edgeType)
 					case traversal.DirectionUndirected:
@@ -125,8 +131,16 @@ func findNodeValue(row map[string]any, variable string) any {
 	if v, ok := row[titleKey]; ok && v != nil {
 		return v
 	}
-	for k, v := range row {
-		if strings.HasPrefix(k, variable+".") && v != nil {
+	prefix := variable + "."
+	keys := make([]string, 0, len(row))
+	for k := range row {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if v := row[k]; v != nil {
 			return v
 		}
 	}
