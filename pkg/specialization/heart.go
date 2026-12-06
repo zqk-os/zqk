@@ -2,6 +2,7 @@ package specialization
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -24,6 +25,11 @@ type HeartHandler struct {
 }
 
 func (h *HeartHandler) Initialize(ctx context.Context, store storage.ObjectStorageProvider, spine infrastructure.SpinalSpine) error {
+	if h == nil {
+		return fmt.Errorf("heart handler is nil")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.store = store
 	h.spine = spine
 	h.successRate = 1.0 // Start with high confidence
@@ -31,11 +37,20 @@ func (h *HeartHandler) Initialize(ctx context.Context, store storage.ObjectStora
 }
 
 func (h *HeartHandler) Start(ctx context.Context) error {
+	if h == nil {
+		return fmt.Errorf("heart handler is nil")
+	}
+	h.mu.Lock()
+	spine := h.spine
+	h.mu.Unlock()
+	if spine == nil {
+		return fmt.Errorf("heart handler spine is nil")
+	}
 	// Subscribe to operational events that influence vitality
-	if err := h.spine.Subscribe(ctx, objects.KindAuditEvent, h.handleAuditEvent); err != nil {
+	if err := spine.Subscribe(ctx, objects.KindAuditEvent, h.handleAuditEvent); err != nil {
 		return err
 	}
-	return h.spine.Subscribe(ctx, "metrics", h.handleMetricEvent)
+	return spine.Subscribe(ctx, "metrics", h.handleMetricEvent)
 }
 
 func (h *HeartHandler) handleAuditEvent(ctx context.Context, event infrastructure.Event) error {
@@ -77,6 +92,10 @@ func (h *HeartHandler) updateVitalityReport(ctx context.Context) error {
 	}
 
 	h.lastUpdate = time.Now()
+
+	if h.store == nil {
+		return nil
+	}
 
 	// Try update first, then create if not found
 	err := h.store.Update(ctx, nil, "system_vitality", report)

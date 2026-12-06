@@ -3,6 +3,7 @@ package specialization
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 
@@ -18,12 +19,18 @@ type MuscleHandler struct {
 }
 
 func (h *MuscleHandler) Initialize(ctx context.Context, store storage.ObjectStorageProvider, spine infrastructure.SpinalSpine) error {
+	if h == nil {
+		return fmt.Errorf("muscle handler is nil")
+	}
 	h.store = store
 	h.spine = spine
 	return nil
 }
 
 func (h *MuscleHandler) Start(ctx context.Context) error {
+	if h == nil || h.spine == nil {
+		return fmt.Errorf("muscle handler not initialized with spine")
+	}
 	// Subscribe to backlog_item proposals
 	return h.spine.Subscribe(ctx, objects.KindBacklogItem, h.handleBacklogProposal)
 }
@@ -40,17 +47,23 @@ func (h *MuscleHandler) handleBacklogProposal(ctx context.Context, event infrast
 		if priority == "P1" {
 			logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[MUSCLE] P1 detected. Fast-tracking execution of %s\n", event.ObjectID)).Log()
 
-			// Update status to in_progress locally (simulated)
-			event.Payload[objects.FieldKeyStatus] = "in_progress"
+			// Clone payload map so concurrent subscribers on the spine never race on event.Payload.
+			clonedPayload := maps.Clone(event.Payload)
+			if clonedPayload == nil {
+				clonedPayload = make(map[string]any, 1)
+			}
+			clonedPayload[objects.FieldKeyStatus] = "in_progress"
 
 			// Publish execution update
 			execEvent := infrastructure.Event{
 				ObjectID: event.ObjectID,
 				Kind:     objects.KindBacklogItem,
 				Op:       "execute",
-				Payload:  event.Payload,
+				Payload:  clonedPayload,
 			}
-			_ = h.spine.Publish(ctx, execEvent)
+			if h.spine != nil {
+				_ = h.spine.Publish(ctx, execEvent)
+			}
 		}
 	}
 

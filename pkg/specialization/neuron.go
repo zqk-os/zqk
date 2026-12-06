@@ -21,6 +21,9 @@ type NeuronHandler struct {
 }
 
 func (h *NeuronHandler) Initialize(ctx context.Context, store storage.ObjectStorageProvider, spine infrastructure.SpinalSpine) error {
+	if h == nil {
+		return fmt.Errorf("neuron handler is nil")
+	}
 	h.store = store
 	h.spine = spine
 	h.reconciler = semantic.NewSemanticReconciler(store)
@@ -29,11 +32,17 @@ func (h *NeuronHandler) Initialize(ctx context.Context, store storage.ObjectStor
 }
 
 func (h *NeuronHandler) Start(ctx context.Context) error {
+	if h == nil || h.spine == nil {
+		return fmt.Errorf("neuron handler not initialized with spine")
+	}
 	// Subscribe to convergence session updates to detect drift in real-time
 	return h.spine.Subscribe(ctx, objects.KindConvergenceSession, h.handleConvergenceUpdate)
 }
 
 func (h *NeuronHandler) handleConvergenceUpdate(ctx context.Context, event infrastructure.Event) error {
+	if h == nil || h.engine == nil || h.spine == nil {
+		return nil
+	}
 	// 1. Extract session state
 	status, _ := event.Payload[objects.FieldKeyStatus].(string)
 	delta, _ := event.Payload[objects.FieldKeyDeltaAssessment].(string)
