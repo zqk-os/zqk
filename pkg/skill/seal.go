@@ -2,6 +2,7 @@ package skill
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -24,6 +25,12 @@ func VerifySeal(content string) VerificationResult {
 	parts := strings.SplitN(content, "---", 3)
 	if len(parts) < 3 {
 		return VerificationResult{Valid: false, Error: "invalid skill file format: missing frontmatter"}
+	}
+	// Reject any unhashed content prepended before the opening "---" delimiter
+	// (allowing only an optional UTF-8 BOM or leading whitespace).
+	prefix := strings.TrimPrefix(parts[0], "\xef\xbb\xbf")
+	if strings.TrimSpace(prefix) != "" {
+		return VerificationResult{Valid: false, Error: "invalid skill file format: unexpected content before frontmatter"}
 	}
 
 	frontmatter := parts[1]
@@ -72,7 +79,8 @@ func VerifySeal(content string) VerificationResult {
 	// Compute actual hash of the body part (everything after the second ---)
 	actualHashStr := ComputeBodyHash(body)
 
-	if hashStr != actualHashStr {
+	normalizedExpected := strings.ToLower(hashStr)
+	if len(normalizedExpected) != len(actualHashStr) || subtle.ConstantTimeCompare([]byte(normalizedExpected), []byte(actualHashStr)) != 1 {
 		return VerificationResult{
 			Valid: false,
 			Error: fmt.Sprintf("seal hash mismatch: expected %s, got %s", hashStr, actualHashStr),
