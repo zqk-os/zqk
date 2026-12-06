@@ -161,6 +161,9 @@ func resolveListTraitSet(cfg *ListConfig) (ListTraitSet, error) {
 // AddListFlags adds common list-style flags to cmd. Flags are added regardless of trait set;
 // the harness skips or no-ops operations when the trait set does not allow them.
 func AddListFlags(cmd *cobra.Command) {
+	if cmd == nil || cmd.Flags() == nil {
+		return
+	}
 	cmd.Flags().StringArray(listFlagFilter, []string{}, listFlagHelpFilter)
 	cmd.Flags().String(listFlagSortBy, "", listFlagHelpSortBy)
 	cmd.Flags().Bool(listFlagSortAsc, true, listFlagHelpSortAsc)
@@ -176,6 +179,15 @@ func AddListFlags(cmd *cobra.Command) {
 // Run executes the list harness: parse flags, resolve traits, call source.List, apply in-memory
 // filter/sort/group/limit as allowed by the trait set, then write output to w.
 func Run(ctx context.Context, cmd *cobra.Command, source ListSource, cfg *ListConfig, w io.Writer) error {
+	if source == nil {
+		return errfmt.Errorf("list source is nil")
+	}
+	if w == nil {
+		return errfmt.Errorf("output writer is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if cfg == nil {
 		cfg = &ListConfig{}
 	}
@@ -365,10 +377,15 @@ func applyGroup(items []map[string]any, groupBy string, groupLimit int) (map[str
 		}
 		groups[k] = append(groups[k], m)
 	}
-	// Return flat list as well for non-grouped output path (we use grouped=true and pass groups to output)
+	// Return flat list in deterministic sorted group-key order
+	keys := make([]string, 0, len(groups))
+	for k := range groups {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	flat := make([]map[string]any, 0, len(items))
-	for _, g := range groups {
-		flat = append(flat, g...)
+	for _, k := range keys {
+		flat = append(flat, groups[k]...)
 	}
 	return groups, flat
 }
@@ -386,11 +403,14 @@ func groupKey(v any) string {
 }
 
 func applyPagination(items []map[string]any, offset, limit int) []map[string]any {
+	if offset < 0 {
+		offset = 0
+	}
 	if offset >= len(items) {
 		return nil
 	}
 	end := len(items)
-	if limit > 0 && offset+limit < end {
+	if limit > 0 && limit < end-offset {
 		end = offset + limit
 	}
 	return items[offset:end]
@@ -479,6 +499,9 @@ func writeTableRows(w io.Writer, items []map[string]any, cols []string) error {
 	}
 	if len(cols) == 0 {
 		cols = inferColumns(items[0])
+	}
+	if len(cols) == 0 {
+		return nil
 	}
 	// Header
 	for i, c := range cols {
