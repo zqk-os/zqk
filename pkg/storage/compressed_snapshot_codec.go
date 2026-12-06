@@ -3,6 +3,7 @@ package storage
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -332,7 +333,7 @@ func WriteCompressedSnapshot(cs *CompressedSnapshot, filePath string) error {
 		return errfmt.Newf(ErrMsgCreateDir).Wrap(err)
 	}
 
-	return fileutil.WriteFile(filePath, data, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(filePath, data, paths.FilePerm644)
 }
 
 // ReadCompressedSnapshot reads a compressed snapshot from a file
@@ -353,7 +354,7 @@ func ReadCompressedSnapshot(filePath string) (*CompressedSnapshot, error) {
 		return nil, errfmt.Newf(ConstMiscFailedToCalculateChecksum).Wrap(err)
 	}
 
-	if expectedChecksum != actualChecksum {
+	if subtle.ConstantTimeCompare([]byte(expectedChecksum), []byte(actualChecksum)) != 1 {
 		return nil, errfmt.Errorf(ConstMiscChecksumMismatchExpectedSGotS, expectedChecksum, actualChecksum)
 	}
 

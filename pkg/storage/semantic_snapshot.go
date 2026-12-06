@@ -2,6 +2,7 @@ package storage
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -304,8 +305,8 @@ func WriteSemanticSnapshot(snapshot *SemanticSnapshot, filePath string) error {
 		return errfmt.Newf(ErrMsgCreateDir).Wrap(err)
 	}
 
-	// Write to file
-	if err := fileutil.WriteFile(filePath, data, paths.FilePerm600); err != nil {
+	// Write atomically to file
+	if err := fileutil.WriteFileAtomic(filePath, data, paths.FilePerm600); err != nil {
 		return errfmt.Newf(ConstMiscFailedToWriteSemanticSnapshot).Wrap(err)
 	}
 
@@ -331,7 +332,7 @@ func ReadSemanticSnapshot(filePath string) (*SemanticSnapshot, error) {
 		return nil, errfmt.Newf(ConstMiscFailedToCalculateChecksum).Wrap(err)
 	}
 
-	if expectedChecksum != actualChecksum {
+	if subtle.ConstantTimeCompare([]byte(expectedChecksum), []byte(actualChecksum)) != 1 {
 		return nil, errfmt.Errorf(ConstMiscChecksumMismatchExpectedSGotS, expectedChecksum, actualChecksum)
 	}
 
