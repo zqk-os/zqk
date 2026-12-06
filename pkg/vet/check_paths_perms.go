@@ -13,6 +13,9 @@ import (
 
 // CheckPathsAndPerms scans Go source files for hardcoded paths and magic permission numbers.
 func CheckPathsAndPerms(root string, cfg *GatesConfig) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
 	files, err := collectGoFiles(root, cfg.Hygiene.GoScanDirs)
 	if err != nil {
 		return nil, err

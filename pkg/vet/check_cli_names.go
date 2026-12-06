@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -114,14 +115,17 @@ func firstCanonicalCLIHit(s string) (bool, string) {
 			return false, ""
 		}
 		if i > 0 {
-			prev := rune(rest[i-1])
+			prev, _ := utf8.DecodeLastRuneInString(rest[:i])
 			if unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '-' {
 				rest = rest[i+len(needle):]
 				continue
 			}
 		}
 		after := rest[i+len(needle):]
-		verb, _, _ := strings.Cut(after, " ")
+		verb := after
+		if wsIdx := strings.IndexFunc(after, unicode.IsSpace); wsIdx >= 0 {
+			verb = after[:wsIdx]
+		}
 		verb = strings.TrimRight(verb, "\"'`.,;:)")
 		if paths.IsProductCLIVerb(verb) {
 			return true, verb
