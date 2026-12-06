@@ -1,6 +1,9 @@
 package mcp_harness
 
 import (
+	"errors"
+	"strings"
+
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/mcp"
@@ -34,7 +37,7 @@ func NewHarness(opts HarnessOptions) *Harness {
 	secCtx := pkgctx.NewSystemSecurityContext()
 	server.SetSecurityContext(secCtx)
 
-	root := opts.ProjectRoot
+	root := strings.TrimSpace(opts.ProjectRoot)
 	if root == "" {
 		if wd, err := fileutil.Getwd(); err == nil {
 			root = wd
@@ -70,15 +73,23 @@ type ToolRegistration struct {
 
 // RegisterTool registers a specialized tool specific to this utility subkernel.
 func (h *Harness) RegisterTool(tool ToolRegistration) {
+	if h == nil || h.server == nil {
+		return
+	}
 	h.server.RegisterTool(tool.Name, tool.Description, tool.InputSchema, tool.Handler)
 }
 
 // Serve starts the MCP server over stdio
 func (h *Harness) Serve() error {
-	logging.FluentEvent(h.logger).Info("Starting MCP utility harness").
-		String("name", h.Name).
-		String("version", h.Version).
-		Log()
+	if h == nil || h.server == nil {
+		return errors.New("mcp_harness: server is nil")
+	}
+	if h.logger != nil {
+		logging.FluentEvent(h.logger).Info("Starting MCP utility harness").
+			String("name", h.Name).
+			String("version", h.Version).
+			Log()
+	}
 
 	return h.server.Serve()
 }
