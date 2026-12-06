@@ -697,6 +697,7 @@ func TestElevation_Cycle92_SeatWorker_ExecutionAndMarks(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-TEST-CYCLE92-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 
 	// Body without ATK -> ackSeatWorkerSkip
 	errNoATK := handleNonCommsWithAgentX(ctx, nil, provider, sec, tempDir, "seat-1", "PER-1", "SES-1", item, "steer with no task")
@@ -870,6 +871,7 @@ func TestElevation_Cycle92_SeatWorker_LeadPlanDispatch_And_Orch(t *testing.T) {
 	attemptItem := agentfeed.CorrespondenceItem{
 		EventID: "EVT-EXHAUSTED-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, attemptItem.EventID)
 	attemptKey := agentfeed.SeatAttemptKey("EVT-EXHAUSTED-001", "ATK-EXHAUSTED-01")
 	// Increment attempt count to seatWorkerMaxEventAttempts (3)
 	for i := 0; i < seatWorkerMaxEventAttempts; i++ {
@@ -1177,6 +1179,7 @@ func TestElevation_Cycle92_SeatWorker_DocsEval_And_CoordinatorDuty(t *testing.T)
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-DOCSEVAL-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := fmt.Sprintf("Execute %s: author architectural documentation and seating guide", taskID)
 	err := handleNonCommsWithAgentX(ctx, nil, provider, sec, tempDir, "seat-worker-docs", "PER-INPROCESS-ENGINEER", "SES-DOCS-01", item, body)
 	assert.NoError(t, err)
