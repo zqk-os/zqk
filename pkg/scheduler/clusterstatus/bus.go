@@ -5,7 +5,9 @@ package clusterstatus
 
 import (
 	"encoding/json"
+	"math"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,10 +47,16 @@ type Watch struct {
 	TTL    time.Duration
 }
 
+type watchKey struct {
+	rootID string
+	jobID  string
+	taskID string
+}
+
 // Bus is a minimal local status gateway (file-backed emit + in-memory latest).
 type Bus struct {
 	mu     sync.RWMutex
-	latest map[string]Event // key: rootID|jobID|taskID
+	latest map[watchKey]Event
 	path   string
 	ttl    time.Duration
 }
@@ -59,43 +67,70 @@ func NewBus(projectRoot string, ttl time.Duration) *Bus {
 		ttl = DefaultTTL
 	}
 	return &Bus{
-		latest: make(map[string]Event),
+		latest: make(map[watchKey]Event),
 		path:   filepath.Join(projectRoot, paths.ProjectDataDir, logRelPath),
 		ttl:    ttl,
 	}
 }
 
-func eventKey(e Event) string {
-	return e.RootID + "|" + e.JobID + "|" + e.TaskID
+func eventWatchKey(e Event) watchKey {
+	return watchKey{rootID: e.RootID, jobID: e.JobID, taskID: e.TaskID}
 }
 
 // Emit appends an event and updates the latest map.
 func (b *Bus) Emit(e Event) error {
+	if b == nil {
+		return errfmt.Errorf("cluster status bus is nil")
+	}
+	if strings.TrimSpace(b.path) == "" {
+		return errfmt.Errorf("cluster status bus log path is empty")
+	}
+	if math.IsNaN(e.Progress) || math.IsInf(e.Progress, 0) {
+		return errfmt.Errorf("cluster status progress must be finite")
+	}
 	if e.UpdatedAt.IsZero() {
 		e.UpdatedAt = time.Now().UTC()
 	}
+	payload, err := json.Marshal(e)
+	if err != nil {
+		return errfmt.Newf("marshal cluster status event").Wrap(err)
+	}
+	payload = append(payload, '\n')
+
 	b.mu.Lock()
-	b.latest[eventKey(e)] = e
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	if b.latest == nil {
+		b.latest = make(map[watchKey]Event)
+	}
+	b.latest[eventWatchKey(e)] = e
+
 	if err := fileutil.MkdirAll(filepath.Dir(b.path), paths.DirPerm755); err != nil {
 		return errfmt.Newf("cluster status log dir").Wrap(err)
 	}
-	f, err := fileutil.OpenFile(b.path, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644)
+	f, err := fileutil.OpenFile(b.path, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600)
 	if err != nil {
 		return errfmt.Newf("open cluster status log").Wrap(err)
 	}
 	defer f.Close()
-	enc := json.NewEncoder(f)
-	return enc.Encode(e)
+	if _, err := f.Write(payload); err != nil {
+		return errfmt.Newf("write cluster status log").Wrap(err)
+	}
+	return nil
 }
 
 // Latest returns the freshest event for a watch, or stale/degraded if beyond TTL.
 func (b *Bus) Latest(w Watch) (Event, string, error) {
+	if b == nil {
+		return Event{RootID: w.RootID, JobID: w.JobID, TaskID: w.TaskID, Phase: PhaseStale}, PhaseStale, nil
+	}
 	ttl := w.TTL
 	if ttl <= 0 {
 		ttl = b.ttl
 	}
-	key := w.RootID + "|" + w.JobID + "|" + w.TaskID
+	if ttl <= 0 {
+		ttl = DefaultTTL
+	}
+	key := watchKey{rootID: w.RootID, jobID: w.JobID, taskID: w.TaskID}
 	b.mu.RLock()
 	e, ok := b.latest[key]
 	b.mu.RUnlock()
