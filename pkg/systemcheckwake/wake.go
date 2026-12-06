@@ -77,20 +77,23 @@ type Result struct {
 	Error             string       `json:"error,omitempty"`
 }
 
+func intPtr(v int) *int {
+	return &v
+}
+
 // DefaultConfig returns built-in thresholds (any count ≥ 1 for draft/error/blocking/warning/info).
 func DefaultConfig() Config {
-	one := 1
 	pulse := true
 	feed := true
 	return Config{
 		SchemaVersion:    SchemaVersion,
 		PulseHuman:       &pulse,
 		FeedWake:         &feed,
-		MinDraftPlane:    &one,
-		MinErrorStatus:   &one,
-		MinBlocking:      &one,
-		MinWarnings:      &one,
-		MinInformational: &one,
+		MinDraftPlane:    intPtr(1),
+		MinErrorStatus:   intPtr(1),
+		MinBlocking:      intPtr(1),
+		MinWarnings:      intPtr(1),
+		MinInformational: intPtr(1),
 	}
 }
 
@@ -102,7 +105,20 @@ func ConfigPath(projectRoot string) string {
 // LoadConfig reads optional overrides; missing file → DefaultConfig.
 func LoadConfig(projectRoot string) (Config, error) {
 	def := DefaultConfig()
+	if strings.TrimSpace(projectRoot) == "" {
+		return def, nil
+	}
 	p := ConfigPath(projectRoot)
+	info, err := fileutil.Lstat(p)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return def, nil
+		}
+		return Config{}, errfmt.Newf("systemcheckwake: stat config").Wrap(err)
+	}
+	if !info.Mode().IsRegular() {
+		return Config{}, errfmt.Errorf("systemcheckwake: read config: refusing to read non-regular file %s", p)
+	}
 	b, err := fileutil.ReadFile(p)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
@@ -236,6 +252,11 @@ func Notify(opts NotifyOpts) Result {
 	if to == "" {
 		res.Skipped = "empty_to_agent_id"
 		res.Error = "to_agent_id empty"
+		return res
+	}
+	if root == "" {
+		res.Skipped = "empty_project_root"
+		res.Error = "project_root empty"
 		return res
 	}
 
