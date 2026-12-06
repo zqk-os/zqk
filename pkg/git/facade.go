@@ -12,8 +12,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 )
 
-// AheadProbeTimeout bounds whats-next git ahead count (hot path).
-const AheadProbeTimeout = 400 * time.Millisecond
+// AheadProbeTimeout bounds whats-next git ahead/behind count probes.
+// 1.5s preserves sub-second responsiveness on the happy path while avoiding
+// spurious false-zero timeouts under heavy CPU or -race contention.
+const AheadProbeTimeout = 1500 * time.Millisecond
 
 const (
 	gitCommandName    = "git"
