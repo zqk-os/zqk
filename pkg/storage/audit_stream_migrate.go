@@ -121,13 +121,22 @@ func rewriteStreamRegistryPaths(registryPath string, pathMap map[string]string) 
 	defer f.Close()
 
 	tmpPath := registryPath + SuffixTempFile
-	tmp, err := fileutil.Create(tmpPath)
+	tmp, err := fileutil.OpenFile(tmpPath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm600)
 	if err != nil {
 		return false, err
 	}
-	defer tmp.Close()
+	renamed := false
+	defer func() {
+		_ = tmp.Close()
+		if !renamed {
+			if rErr := fileutil.Remove(tmpPath); rErr != nil && !fileutil.IsNotExist(rErr) {
+				logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstAuditFailedToRemoveTempRegistryFileBackslashn, tmpPath, rErr), nil).Log()
+			}
+		}
+	}()
 
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	var changed bool
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -175,14 +184,12 @@ func rewriteStreamRegistryPaths(registryPath string, pathMap map[string]string) 
 		return false, err
 	}
 	if !changed {
-		if rErr := fileutil.Remove(tmpPath); rErr != nil && !fileutil.IsNotExist(rErr) {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstAuditFailedToRemoveTempRegistryFileBackslashn, tmpPath, rErr), nil).Log()
-		}
 		return false, nil
 	}
 	if err := fileutil.Rename(tmpPath, registryPath); err != nil {
 		return false, err
 	}
+	renamed = true
 	return true, nil
 }
 
