@@ -163,11 +163,13 @@ func (ca *CommitAnalyzer) analyzeCommitWithRetry(ctx context.Context, hash strin
 		RecordRetry()
 
 		// Wait before retry
+		retryTimer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			retryTimer.Stop()
 			RecordTimeout()
 			return nil, ctx.Err()
-		case <-time.After(delay):
+		case <-retryTimer.C:
 			// Continue to next attempt
 		}
 
