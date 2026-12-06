@@ -151,6 +151,8 @@ func RecycleProjectDaemons(ctx context.Context, opts RecycleOptions) (*RecycleRe
 	// When using the real detached starter, wait briefly for the IPC socket so we can return live status.
 	if !customStarter {
 		deadline := time.Now().Add(startTimeout)
+		ticker := time.NewTicker(recyclePollInterval)
+		defer ticker.Stop()
 		for time.Now().Before(deadline) {
 			if client.IsRunning() {
 				reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -167,7 +169,7 @@ func RecycleProjectDaemons(ctx context.Context, opts RecycleOptions) (*RecycleRe
 			select {
 			case <-ctx.Done():
 				return result, nil
-			case <-time.After(recyclePollInterval):
+			case <-ticker.C:
 			}
 		}
 	}
@@ -177,6 +179,8 @@ func RecycleProjectDaemons(ctx context.Context, opts RecycleOptions) (*RecycleRe
 
 func waitForDaemonLockRelease(ctx context.Context, projectRoot, daemonName string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(recyclePollInterval)
+	defer ticker.Stop()
 	for {
 		running, _, err := singleton.IsDaemonRunning(projectRoot, daemonName)
 		if err != nil || !running {
@@ -188,7 +192,7 @@ func waitForDaemonLockRelease(ctx context.Context, projectRoot, daemonName strin
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(recyclePollInterval):
+		case <-ticker.C:
 		}
 	}
 }
