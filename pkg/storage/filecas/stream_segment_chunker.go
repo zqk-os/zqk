@@ -5,7 +5,6 @@ import (
 	"compress/zlib"
 	"encoding/json"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -121,7 +120,7 @@ func (m *StreamSegmentCASMembrane) loadMappings() error {
 
 	data, err := fileutil.ReadFile(m.mappingPath)
 	if err != nil {
-		if os.IsNotExist(err) || fileutil.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return nil
 		}
 		return err
@@ -274,7 +273,7 @@ func (m *StreamSegmentCASMembrane) RehydrateChunk(hash string) ([]byte, error) {
 	blobPath := filepath.Join(m.chunksDir, hash+StreamSegmentChunkExtension)
 	compressedData, err := fileutil.ReadFile(blobPath)
 	if err != nil {
-		if os.IsNotExist(err) || fileutil.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return nil, errfmt.Errorf("chunk blob %s: %w", hash, ErrObjectNotFound)
 		}
 		return nil, errfmt.Newf("failed to read chunk blob %s", hash).Wrap(err)
@@ -309,7 +308,7 @@ func (m *StreamSegmentCASMembrane) ChunksDir() string {
 func (m *StreamSegmentCASMembrane) CountLiveChunkBlobs() (int, error) {
 	entries, err := fileutil.ReadDir(m.chunksDir)
 	if err != nil {
-		if os.IsNotExist(err) || fileutil.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return 0, nil
 		}
 		return 0, err
