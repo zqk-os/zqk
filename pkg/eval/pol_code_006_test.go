@@ -16,8 +16,12 @@ func TestEvaluateGoFileAST_POLCode006_FilesystemOnly(t *testing.T) {
 
 import "os"
 
-func inspectProcess() (int, []string, string) {
-	return os.Getpid(), os.Environ(), os.Getenv("HOME")
+func inspectProcess(err error) (int, []string, string, string, bool) {
+	_, _ = os.UserHomeDir()
+	_, _ = os.UserCacheDir()
+	_, _ = os.Getwd()
+	_, _ = os.Executable()
+	return os.Getpid(), os.Environ(), os.Getenv("HOME"), os.TempDir(), os.IsNotExist(err) || os.IsExist(err) || os.IsPermission(err)
 }
 `
 	if err := fileutil.WriteFile(cleanProcessFile, []byte(cleanSrc), 0o644); err != nil {

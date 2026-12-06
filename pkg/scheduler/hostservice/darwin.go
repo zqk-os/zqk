@@ -148,7 +148,7 @@ func (a DarwinAdapter) Uninstall(e Entry) error {
 		_ = fileutil.Remove(plist)
 		return nil
 	}
-	if fi, err := os.Stat(plist); err == nil && !fi.IsDir() {
+	if fi, err := fileutil.Stat(plist); err == nil && !fi.IsDir() {
 		_ = launchctlCmd("bootout", "gui/"+uid(), plist)
 		_ = launchctlCmd("unload", "-w", plist)
 	}
@@ -200,7 +200,7 @@ func (a DarwinAdapter) Stop(e Entry) error {
 		// bootout (not launchctl stop): KeepAlive SuccessfulExit=false respawns after
 		// non-zero signal exits, so plain stop looks successful then immediately runs again.
 		// intentional disable vs crash-only KeepAlive.
-		if fi, err := os.Stat(plist); err == nil && !fi.IsDir() {
+		if fi, err := fileutil.Stat(plist); err == nil && !fi.IsDir() {
 			if err := launchctlCmd("bootout", domain, plist); err != nil {
 				_ = launchctlCmd("bootout", target)
 				_ = launchctlCmd("unload", "-w", plist)
