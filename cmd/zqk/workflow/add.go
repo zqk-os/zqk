@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // NewAddCmd creates the workflow add subcommand
@@ -384,6 +385,8 @@ func scaffoldPlanMilestoneGoal(ctx context.Context, proc *cli.Processor, activeO
 
 	secCtx := proc.SecurityContext()
 
+	nowUTC := zqktime.NowRFC3339UTC()
+
 	// 1. Create Goal
 	goal := map[string]any{
 		objects.FieldKeyID:          goalID,
@@ -394,9 +397,9 @@ func scaffoldPlanMilestoneGoal(ctx context.Context, proc *cli.Processor, activeO
 		objects.FieldKeyMetric:      "Auto-scaffolded plan completion",
 		objects.FieldKeyTarget:      "100%",
 		objects.FieldKeyNamespaceID: "zqk:kernel",
-		objects.FieldKeyCreatedAt:   time.Now().Format(time.RFC3339),
+		objects.FieldKeyCreatedAt:   nowUTC,
 		objects.FieldKeyCreatedBy:   objects.DefaultSystemAccountID,
-		objects.FieldKeyUpdatedAt:   time.Now().Format(time.RFC3339),
+		objects.FieldKeyUpdatedAt:   nowUTC,
 		objects.FieldKeyUpdatedBy:   objects.DefaultSystemAccountID,
 	}
 	if err := proc.Storage().Create(ctx, secCtx, goal); err != nil {
@@ -412,9 +415,9 @@ func scaffoldPlanMilestoneGoal(ctx context.Context, proc *cli.Processor, activeO
 		objects.FieldKeyStatus:      objects.ObjectStatusGrooming,
 		objects.FieldKeyActiveOrder: activeOrder,
 		objects.FieldKeyNamespaceID: "zqk:kernel",
-		objects.FieldKeyCreatedAt:   time.Now().Format(time.RFC3339),
+		objects.FieldKeyCreatedAt:   nowUTC,
 		objects.FieldKeyCreatedBy:   objects.DefaultSystemAccountID,
-		objects.FieldKeyUpdatedAt:   time.Now().Format(time.RFC3339),
+		objects.FieldKeyUpdatedAt:   nowUTC,
 		objects.FieldKeyUpdatedBy:   objects.DefaultSystemAccountID,
 	}
 	if err := proc.Storage().Create(ctx, secCtx, plan); err != nil {
@@ -431,9 +434,9 @@ func scaffoldPlanMilestoneGoal(ctx context.Context, proc *cli.Processor, activeO
 		objects.FieldKeyRelatedObjectRefs: []any{planID},
 		objects.FieldKeyGoalRefs:          []any{goalID},
 		objects.FieldKeyNamespaceID:       "zqk:kernel",
-		objects.FieldKeyCreatedAt:         time.Now().Format(time.RFC3339),
+		objects.FieldKeyCreatedAt:         nowUTC,
 		objects.FieldKeyCreatedBy:         objects.DefaultSystemAccountID,
-		objects.FieldKeyUpdatedAt:         time.Now().Format(time.RFC3339),
+		objects.FieldKeyUpdatedAt:         nowUTC,
 		objects.FieldKeyUpdatedBy:         objects.DefaultSystemAccountID,
 	}
 	if err := proc.Storage().Create(ctx, secCtx, milestone); err != nil {

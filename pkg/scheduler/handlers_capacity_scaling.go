@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -12,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // CapacityScalingHandler automatically updates capacity_advertisement objects
@@ -69,7 +69,7 @@ func (h *CapacityScalingHandler) upsertAdvertisement(ctx context.Context, kernel
 		// Update existing
 		existing[objects.FieldKeyQuantity] = quantity
 		existing[objects.FieldKeyUnits] = units
-		existing[objects.FieldKeyUpdatedAt] = time.Now().Format(time.RFC3339)
+		existing[objects.FieldKeyUpdatedAt] = zqktime.NowRFC3339UTC()
 		return h.storage.Update(ctx, secCtx, id, existing)
 	}
 

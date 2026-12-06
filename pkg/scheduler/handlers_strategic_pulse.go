@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // StrategicPulseHandler periodically captures project health metrics (PCS, EDD)
@@ -48,12 +48,13 @@ func (h *StrategicPulseHandler) Execute(ctx context.Context, job *ScheduledJob) 
 		return errfmt.Newf("create metrics dir").Wrap(err)
 	}
 
-	timestamp := time.Now().Format("2006-01-02")
+	timestamp := zqktime.NowLayoutUTC(zqktime.LayoutDate)
+	nowUTC := zqktime.NowRFC3339UTC()
 
 	// Save PCS
 	pcsData := map[string]any{
 		"pcs":       projectMetrics.PCS,
-		"timestamp": time.Now().Format(time.RFC3339),
+		"timestamp": nowUTC,
 	}
 	if err := h.saveMetric(metricsDir, "pcs-"+timestamp+".json", pcsData); err != nil {
 		return err
@@ -62,7 +63,7 @@ func (h *StrategicPulseHandler) Execute(ctx context.Context, job *ScheduledJob) 
 	// Save EDD
 	eddData := map[string]any{
 		"edd":       projectMetrics.EDD,
-		"timestamp": time.Now().Format(time.RFC3339),
+		"timestamp": nowUTC,
 	}
 	if err := h.saveMetric(metricsDir, "edd-"+timestamp+".json", eddData); err != nil {
 		return err
