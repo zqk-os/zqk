@@ -185,13 +185,16 @@ Calculates a deterministic SHA-256 Merkle root digest across all package files (
 Validates package structure, SemVer adherence, Merkle digest consistency, and optional Ed25519 cryptographic signature.
 - Flags:
   - `--key <path>`: Ed25519 public key file (32-byte raw or hex-encoded) for cryptographic attestation.
+  - `-f, --format <text|json|yaml>`: Output format (`text` default, `json`, or `yaml`/`yml`). Structured output emits `name`, `version`, `valid`, `sealed`, and (when sealed) `content_digest` and `signer_id`.
 - Verification States:
   - **SEALED & Valid**: Content digest matches Merkle calculation and signature checks pass.
   - **UNSEALED Warning**: Package structure and syntax are valid, but no cryptographic integrity block is present.
   - **Fail-Closed Mismatch**: Any file modification or tampered template causes immediate validation failure.
-- Example:
+- Examples:
   ```bash
   zqk pack validate ./packs/compliance-checker --key ./keys/release.pub
+  zqk pack validate ./packs/compliance-checker -f yaml
+  zqk pack validate ./packs/compliance-checker -f json
   ```
 
 ---
