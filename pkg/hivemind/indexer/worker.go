@@ -2,6 +2,8 @@ package indexer
 
 import (
 	"context"
+	"fmt"
+	"strings"
 )
 
 type EmbeddingService interface {
@@ -25,6 +27,19 @@ func NewIndexerWorker(e EmbeddingService, m MemoryStore) *IndexerWorker {
 }
 
 func (w *IndexerWorker) Index(ctx context.Context, id string, text string) error {
+	if w == nil || w.embeddingService == nil || w.memoryStore == nil {
+		return fmt.Errorf("indexer worker, embedding service, or memory store is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("indexer object ID cannot be empty")
+	}
 	vector, err := w.embeddingService.Embed(ctx, text)
 	if err != nil {
 		return err
