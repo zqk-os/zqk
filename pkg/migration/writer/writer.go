@@ -2,7 +2,9 @@ package writer
 
 import (
 	"context"
+	"maps"
 
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/provider"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -23,6 +25,9 @@ func NewGraphWriter(conn provider.GraphConnection) *GraphWriter {
 
 // CreateDocumentNode creates a Document node (Phase 1)
 func (w *GraphWriter) CreateDocumentNode(ctx context.Context, docID, filePath, content string) error {
+	if w == nil || w.conn == nil {
+		return errfmt.Errorf("graph writer connection is nil")
+	}
 	node := provider.Node{
 		ID:     docID,
 		Labels: []string{"Document"},
@@ -38,18 +43,26 @@ func (w *GraphWriter) CreateDocumentNode(ctx context.Context, docID, filePath, c
 
 // CreateEntityNode creates an Entity node (Phase 2)
 func (w *GraphWriter) CreateEntityNode(ctx context.Context, entityID, entityKind string, properties map[string]any, embedding []float32) error {
+	if w == nil || w.conn == nil {
+		return errfmt.Errorf("graph writer connection is nil")
+	}
 	// Convert entity kind to label (e.g., "backlog_item" -> "BacklogItem")
 	label := toLabel(entityKind)
+
+	props := maps.Clone(properties)
+	if props == nil {
+		props = make(map[string]any)
+	}
+
+	// Add embedding if provided without mutating caller's properties map
+	if embedding != nil {
+		props["embedding"] = embedding
+	}
 
 	node := provider.Node{
 		ID:         entityID,
 		Labels:     []string{label, "Entity"},
-		Properties: properties,
-	}
-
-	// Add embedding if provided
-	if embedding != nil {
-		node.Properties["embedding"] = embedding
+		Properties: props,
 	}
 
 	return w.conn.CreateNode(ctx, node)
@@ -57,15 +70,17 @@ func (w *GraphWriter) CreateEntityNode(ctx context.Context, entityID, entityKind
 
 // CreateRelationshipEdge creates a relationship edge (Phase 3)
 func (w *GraphWriter) CreateRelationshipEdge(ctx context.Context, fromID, toID, edgeType string, properties map[string]any) error {
+	if w == nil || w.conn == nil {
+		return errfmt.Errorf("graph writer connection is nil")
+	}
+	props := make(map[string]any, len(properties))
+	maps.Copy(props, properties)
+
 	edge := provider.Edge{
 		FromID:     fromID,
 		ToID:       toID,
 		Type:       edgeType,
-		Properties: properties,
-	}
-
-	if edge.Properties == nil {
-		edge.Properties = make(map[string]any)
+		Properties: props,
 	}
 
 	return w.conn.CreateEdge(ctx, edge)
@@ -83,5 +98,8 @@ func toLabel(kind string) string {
 
 // CreateBatch creates multiple nodes/edges in a batch
 func (w *GraphWriter) CreateBatch(ctx context.Context, operations []provider.Operation) (*provider.BatchResult, error) {
+	if w == nil || w.conn == nil {
+		return nil, errfmt.Errorf("graph writer connection is nil")
+	}
 	return w.conn.ExecuteBatch(ctx, operations)
 }
