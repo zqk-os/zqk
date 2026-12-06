@@ -59,6 +59,9 @@ type DirectiveSpec struct {
 
 // Validate ensures all required static floor invariants are satisfied.
 func (m *LanguageBundleManifest) Validate() error {
+	if m == nil {
+		return errors.New("bundle manifest is nil")
+	}
 	for _, req := range []struct {
 		val  string
 		name string
@@ -74,7 +77,8 @@ func (m *LanguageBundleManifest) Validate() error {
 	}
 
 	// Negative adversarial security boundaries: name sanitization and traversal prevention
-	if strings.Contains(m.Name, "..") || strings.Contains(m.Name, "/") || strings.Contains(m.Name, "\\") {
+	trimmedName := strings.TrimSpace(m.Name)
+	if trimmedName == "." || strings.Contains(m.Name, "..") || strings.Contains(m.Name, "/") || strings.Contains(m.Name, "\\") {
 		return fmt.Errorf("invalid bundle name %q: directory traversal disallowed", m.Name)
 	}
 
@@ -114,7 +118,8 @@ func ParseManifestBytes(data []byte) (*LanguageBundleManifest, error) {
 		return &m, nil
 	}
 
-	// Fallback to YAML
+	// Fallback to YAML (reset struct to avoid partial JSON fields leaking)
+	m = LanguageBundleManifest{}
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("failed to parse manifest as YAML or JSON: %w", err)
 	}
