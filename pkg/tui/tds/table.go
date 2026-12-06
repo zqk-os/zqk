@@ -1,7 +1,6 @@
 package tds
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
@@ -92,11 +91,13 @@ func (t *Table) Render() string {
 	if numCols == 0 {
 		return ""
 	}
-	if t.dimLine == nil {
-		t.dimLine = fmt.Sprint
+	dimLine := t.dimLine
+	if dimLine == nil {
+		dimLine = color.New(color.Faint).SprintFunc()
 	}
-	if t.boldTitle == nil {
-		t.boldTitle = fmt.Sprint
+	boldTitle := t.boldTitle
+	if boldTitle == nil {
+		boldTitle = color.New(color.FgWhite, color.Bold).SprintFunc()
 	}
 
 	// 1. Calculate column widths
@@ -171,25 +172,25 @@ func (t *Table) Render() string {
 	var b strings.Builder
 
 	// Header Divider
-	t.renderHorizontalDivider(&b, "┌", "┬", "┐")
+	t.renderHorizontalDivider(&b, dimLine, "┌", "┬", "┐")
 
 	// Header Row
-	b.WriteString(t.dimLine("│ "))
+	b.WriteString(dimLine("│ "))
 	for i, col := range t.Columns {
-		paddedTitle := t.formatCell(t.boldTitle(col.Title), col.allocated, col.Align)
+		paddedTitle := t.formatCell(boldTitle(col.Title), col.allocated, col.Align)
 		b.WriteString(paddedTitle)
 		if i < numCols-1 {
-			b.WriteString(t.dimLine(" │ "))
+			b.WriteString(dimLine(" │ "))
 		}
 	}
-	b.WriteString(t.dimLine(" │\n"))
+	b.WriteString(dimLine(" │\n"))
 
 	// Header-to-Data Divider
-	t.renderHorizontalDivider(&b, "├", "┼", "┤")
+	t.renderHorizontalDivider(&b, dimLine, "├", "┼", "┤")
 
 	// Data Rows
 	for _, row := range t.Rows {
-		b.WriteString(t.dimLine("│ "))
+		b.WriteString(dimLine("│ "))
 		for i, col := range t.Columns {
 			cellContent := ""
 			if i < len(row) {
@@ -198,14 +199,14 @@ func (t *Table) Render() string {
 			paddedCell := t.formatCell(cellContent, col.allocated, col.Align)
 			b.WriteString(paddedCell)
 			if i < numCols-1 {
-				b.WriteString(t.dimLine(" │ "))
+				b.WriteString(dimLine(" │ "))
 			}
 		}
-		b.WriteString(t.dimLine(" │\n"))
+		b.WriteString(dimLine(" │\n"))
 	}
 
 	// Bottom Divider
-	t.renderHorizontalDivider(&b, "└", "┴", "┘")
+	t.renderHorizontalDivider(&b, dimLine, "└", "┴", "┘")
 
 	return b.String()
 }
@@ -213,6 +214,7 @@ func (t *Table) Render() string {
 func (t *Table) formatCell(content string, width int, align Alignment) string {
 	content = strings.ReplaceAll(content, "\r\n", " ")
 	content = strings.ReplaceAll(content, "\n", " ")
+	content = strings.ReplaceAll(content, "\r", " ")
 	vw := VisibleWidth(content)
 	if vw > width {
 		content = TruncateVisible(content, width, "…")
@@ -238,13 +240,13 @@ func (t *Table) formatCell(content string, width int, align Alignment) string {
 	}
 }
 
-func (t *Table) renderHorizontalDivider(b *strings.Builder, left, mid, right string) {
-	b.WriteString(t.dimLine(left))
+func (t *Table) renderHorizontalDivider(b *strings.Builder, dimLine func(a ...interface{}) string, left, mid, right string) {
+	b.WriteString(dimLine(left))
 	for i, col := range t.Columns {
-		b.WriteString(t.dimLine(strings.Repeat("─", col.allocated+2)))
+		b.WriteString(dimLine(strings.Repeat("─", col.allocated+2)))
 		if i < len(t.Columns)-1 {
-			b.WriteString(t.dimLine(mid))
+			b.WriteString(dimLine(mid))
 		}
 	}
-	b.WriteString(t.dimLine(right + "\n"))
+	b.WriteString(dimLine(right + "\n"))
 }

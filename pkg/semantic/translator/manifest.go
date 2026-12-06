@@ -3,6 +3,7 @@ package translator
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 )
 
 var (
@@ -23,17 +24,25 @@ type ManifestDrivenTranslator struct {
 
 // NewManifestTranslator creates a translator powered by a declarative manifest.
 func NewManifestTranslator(m TranslationManifest) Translator {
+	cloned := TranslationManifest{
+		SourceFormat: m.SourceFormat,
+		TargetClass:  m.TargetClass,
+		Mappings:     maps.Clone(m.Mappings),
+	}
 	return &ManifestDrivenTranslator{
-		manifest: m,
+		manifest: cloned,
 	}
 }
 
 func (m *ManifestDrivenTranslator) SupportedFormat() string {
+	if m == nil {
+		return ""
+	}
 	return m.manifest.SourceFormat
 }
 
 func (m *ManifestDrivenTranslator) TranslateToInternal(className string, externalData []byte) (map[string]any, error) {
-	if className != m.manifest.TargetClass {
+	if m == nil || className != m.manifest.TargetClass {
 		return nil, ErrManifestMismatch
 	}
 
@@ -53,7 +62,7 @@ func (m *ManifestDrivenTranslator) TranslateToInternal(className string, externa
 }
 
 func (m *ManifestDrivenTranslator) TranslateToExternal(className string, internalData map[string]any) ([]byte, error) {
-	if className != m.manifest.TargetClass {
+	if m == nil || className != m.manifest.TargetClass {
 		return nil, ErrManifestMismatch
 	}
 
