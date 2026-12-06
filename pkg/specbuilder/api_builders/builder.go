@@ -14,6 +14,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/metrics"
 )
 
+const (
+	// maxErrorResponseBodyBytes caps buffered HTTP error response bodies to prevent OOM DoS.
+	maxErrorResponseBodyBytes = 1 << 20 // 1 MiB
+	// maxLoggedErrorPayloadBytes caps the error payload snippet written to structured logs.
+	maxLoggedErrorPayloadBytes = 4096 // 4 KiB
+)
+
 var (
 	apiRequestLatency   = metrics.NewPrometheusHistogram([]float64{0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0})
 	apiRequestSuccesses uint64
@@ -168,16 +175,24 @@ func (b *DefaultBuilder) Build(ctx context.Context) (*http.Response, error) {
 
 	if resp.StatusCode >= 400 {
 		RecordAPIMetrics(duration, false)
-		bodyBytes, readErr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if readErr == nil {
-			resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		var bodyBytes []byte
+		if resp.Body != nil {
+			var readErr error
+			bodyBytes, readErr = io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBodyBytes))
+			_ = resp.Body.Close()
+			if readErr == nil {
+				resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			}
 		}
 		if b.logger != nil {
+			logPayload := bodyBytes
+			if len(logPayload) > maxLoggedErrorPayloadBytes {
+				logPayload = logPayload[:maxLoggedErrorPayloadBytes]
+			}
 			logging.FluentEvent(b.logger).Error("APIBuilder request returned error status", fmt.Errorf("status %d", resp.StatusCode)).
 				String("method", b.method).
 				String("url", b.url).
-				String("payload", string(bodyBytes)).
+				String("payload", string(logPayload)).
 				Int("status_code", resp.StatusCode).
 				Int("latency_ms", int(duration.Milliseconds())).
 				Log()
