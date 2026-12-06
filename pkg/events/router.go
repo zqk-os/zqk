@@ -65,7 +65,11 @@ func (r *Router) Subscribe(inspector Inspector, ch chan<- Shape) {
 func (r *Router) Publish(s Shape) {
 	// Run policy cascade inspectors first (they may emit SuspensionTriggered shapes).
 	r.mu.RLock()
-	cascades := r.cascadeInspectors
+	var cascades []*PolicyInspector
+	if len(r.cascadeInspectors) > 0 {
+		cascades = make([]*PolicyInspector, len(r.cascadeInspectors))
+		copy(cascades, r.cascadeInspectors)
+	}
 	r.mu.RUnlock()
 	for _, pi := range cascades {
 		pi.Inspect(s)
@@ -93,7 +97,14 @@ func (r *Router) Unsubscribe(inspector Inspector, ch chan<- Shape) {
 	channels := r.subscribers[inspector]
 	for i, c := range channels {
 		if c == ch {
-			r.subscribers[inspector] = append(channels[:i], channels[i+1:]...)
+			copy(channels[i:], channels[i+1:])
+			channels[len(channels)-1] = nil
+			remaining := channels[:len(channels)-1]
+			if len(remaining) == 0 {
+				delete(r.subscribers, inspector)
+			} else {
+				r.subscribers[inspector] = remaining
+			}
 			return
 		}
 	}
@@ -108,10 +119,13 @@ type CascadePublisher interface {
 // re-publishes a SuspensionTriggered shape to the given CascadePublisher.
 // This is the core of the O(1) cascading suspension mechanism.
 func (r *Router) SubscribeWithCascade(inspector *PolicyInspector, cascade CascadePublisher) {
+	if inspector == nil {
+		return
+	}
+	inspector.setCascade(cascade)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	inspector.cascade = cascade
-	// Register under the router's subscriber map using the inspector itself as a sentinel channel source.
+	// Register under the router's cascade list.
 	// The PolicyInspector handles its own delivery via the cascade path, not a channel.
 	r.cascadeInspectors = append(r.cascadeInspectors, inspector)
 }
@@ -128,8 +142,21 @@ type PolicyInspectorConfig struct {
 // violation is detected. It replaces monolithic graph traversal with an
 // application-layer O(1) check.
 type PolicyInspector struct {
+	mu      sync.RWMutex
 	config  PolicyInspectorConfig
 	cascade CascadePublisher
+}
+
+func (p *PolicyInspector) setCascade(cascade CascadePublisher) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cascade = cascade
+}
+
+func (p *PolicyInspector) getCascade() CascadePublisher {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.cascade
 }
 
 // NewPolicyInspector creates a new PolicyInspector from the given config.
@@ -147,8 +174,8 @@ func (p *PolicyInspector) Inspect(s Shape) bool {
 	}
 	for _, disallowed := range p.config.DisallowedStatuses {
 		if s.Status == disallowed {
-			if p.cascade != nil {
-				p.cascade.Publish(Shape{
+			if cascade := p.getCascade(); cascade != nil {
+				cascade.Publish(Shape{
 					Type:      EventTypeSuspensionTriggered,
 					TargetID:  s.TargetID,
 					SourceID:  s.SourceID,
