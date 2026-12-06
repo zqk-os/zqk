@@ -3,12 +3,9 @@
 set -euo pipefail
 
 BROKEN_LINKS=0
-# Exclude build artifacts, vendor, and hidden dirs
-MD_FILES=$(find . -name "*.md" -not -path "*/\.*" -not -path "*/node_modules/*" -not -path "./dist-docs/*" -not -path "./dist-community/*" -not -path "./vendor/*" || true)
-
 echo "Scanning for broken internal links in documentation..."
 
-for file in $MD_FILES; do
+while IFS= read -r -d '' file; do
     dir=$(dirname "$file")
     
     LINKS=$(grep -oE '\]\([^)]+\)' "$file" | sed -e 's/^\](//' -e 's/)$//' || true)
@@ -17,7 +14,7 @@ for file in $MD_FILES; do
         [ -z "$link" ] && continue
         
         # Skip external links, anchors, mailto
-        if [[ "$link" == http* ]] || [[ "$link" == \#* ]] || [[ "$link" == mailto:* ]] || [[ "$link" == javascript:* ]]; then
+        if [[ "$link" == http://* ]] || [[ "$link" == https://* ]] || [[ "$link" == \#* ]] || [[ "$link" == mailto:* ]] || [[ "$link" == javascript:* ]]; then
             continue
         fi
         
@@ -83,7 +80,7 @@ for file in $MD_FILES; do
             BROKEN_LINKS=1
         fi
     done <<< "$LINKS"
-done
+done < <(find . -name "*.md" -not -path "*/\.*" -not -path "*/node_modules/*" -not -path "./dist-docs/*" -not -path "./dist-community/*" -not -path "./vendor/*" -print0 || true)
 
 if [ $BROKEN_LINKS -ne 0 ]; then
     echo "Validation failed: Broken internal links found."
