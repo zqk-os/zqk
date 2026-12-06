@@ -235,13 +235,14 @@ func getChangedFiles(projectRoot string) ([]string, error) {
 	return changedFiles, nil
 }
 
+var syncBacklogItemIDRe = regexp.MustCompile(`BLI-\d+`)
+
 // extractBacklogItems extracts backlog item IDs from changed files
 func extractBacklogItems(changedFiles []string) map[string]bool {
-	backlogItemPattern := regexp.MustCompile(`BLI-\d+`)
 	backlogItems := make(map[string]bool)
 
 	for _, file := range changedFiles {
-		matches := backlogItemPattern.FindAllString(file, -1)
+		matches := syncBacklogItemIDRe.FindAllString(file, -1)
 		for _, match := range matches {
 			backlogItems[match] = true
 		}

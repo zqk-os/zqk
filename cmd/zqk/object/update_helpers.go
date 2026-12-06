@@ -31,6 +31,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
+var sha256Hex64Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // buildUpdatesFromFieldFlags builds updates map from --field flags using internal/cli FieldParser.
 // Supports append operations (field+=value) when current object is available.
 // BLI-854: Supports dotted field names (e.g. meta.tags) by expanding into nested maps.
@@ -119,8 +121,7 @@ func validateFileHash(filePath string) error {
 	filenameHash := filename[:len(filename)-5]
 
 	// Validate it's a valid hex string (64 hex characters)
-	hexPattern := regexp.MustCompile(`^[0-9a-f]{64}$`)
-	if !hexPattern.MatchString(filenameHash) {
+	if !sha256Hex64Re.MatchString(filenameHash) {
 		// Not a valid hash format, skip validation
 		return nil
 	}

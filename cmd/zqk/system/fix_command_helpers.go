@@ -81,13 +81,13 @@ func buildQueryHintFromMap(queryHints map[string]any) string {
 	return strings.Join(parts, "&")
 }
 
+var fixCommandFieldNameRe = regexp.MustCompile(`--field\s+([\w]+)(\+?)=`)
+
 // extractFieldNameFromCommand extracts the field name from a fix command
 // Example: "<CLI_COMMAND> object update BLI-917 --field milestone_refs+=<MILESTONE_ID:...>" → objects.FieldKeyMilestoneRefs
 func extractFieldNameFromCommand(command string) string {
 	// Match pattern: --field <field_name>+= or --field <field_name>=
-	// Regex: --field\s+([\w_]+)(\+?)=
-	re := regexp.MustCompile(`--field\s+([\w]+)(\+?)=`)
-	matches := re.FindStringSubmatch(command)
+	matches := fixCommandFieldNameRe.FindStringSubmatch(command)
 	if len(matches) >= 2 {
 		return matches[1]
 	}

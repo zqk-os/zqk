@@ -596,12 +596,13 @@ func runSystemHealthCheck(projectRoot string, logger *logging.EventLogger, dryRu
 	return nil
 }
 
+var tier1BlockingTableRe = regexp.MustCompile(`Tier\s+1.*?Blocking.*?:\s*(\d+)`)
+
 // parseTableOutput attempts to extract violation counts from table-format output
 func parseTableOutput(output string, logger *logging.EventLogger) error {
 	// Try to extract Tier 1 count from table output
 	// Pattern: "Tier 1 (Blocking): X" or similar
-	tier1Pattern := regexp.MustCompile(`Tier\s+1.*?Blocking.*?:\s*(\d+)`)
-	matches := tier1Pattern.FindStringSubmatch(output)
+	matches := tier1BlockingTableRe.FindStringSubmatch(output)
 
 	tier1Count := 0
 	if len(matches) > 1 {
