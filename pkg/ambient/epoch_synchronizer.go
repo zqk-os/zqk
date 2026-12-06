@@ -620,12 +620,14 @@ func (s *EpochSynchronizer) awaitBarrierRelease(ctx context.Context, barrierCh c
 		timeout = DefaultEpochTimeout
 	}
 
+	barrierTimer := time.NewTimer(timeout)
+	defer barrierTimer.Stop()
 	select {
 	case <-barrierCh:
 		return s.CurrentEpoch(), nil
 	case <-ctx.Done():
 		return nil, errors.Join(ErrBarrierTimeout, ctx.Err())
-	case <-time.After(timeout):
+	case <-barrierTimer.C:
 		return nil, ErrBarrierTimeout
 	}
 }
