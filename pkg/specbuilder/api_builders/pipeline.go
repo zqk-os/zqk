@@ -63,6 +63,8 @@ func TelemetryInterceptor(spec APISpec) Interceptor {
 	}
 }
 
+const maxRetryRequestBodyBytes int64 = 10 << 20 // 10 MiB
+
 // ResiliencyInterceptor handles basic retries for 429s or 5xxs.
 func ResiliencyInterceptor(spec APISpec) Interceptor {
 	return func(next http.RoundTripper) http.RoundTripper {
@@ -75,14 +77,17 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 				maxRetries = 1
 			}
 
-			// Read body into memory to allow retries
+			// Read body into memory with an upper bound to allow retries safely.
 			var bodyBytes []byte
 			if req.Body != nil {
-				bodyBytes, err = io.ReadAll(req.Body)
+				bodyBytes, err = io.ReadAll(io.LimitReader(req.Body, maxRetryRequestBodyBytes+1))
 				if err != nil {
 					return nil, fmt.Errorf("failed to read request body for resiliency: %w", err)
 				}
 				_ = req.Body.Close()
+				if int64(len(bodyBytes)) > maxRetryRequestBodyBytes {
+					return nil, fmt.Errorf("request body exceeds maximum retry buffer size of %d bytes", maxRetryRequestBodyBytes)
+				}
 			}
 
 			for i := 0; i < maxRetries; i++ {
@@ -104,7 +109,14 @@ func ResiliencyInterceptor(spec APISpec) Interceptor {
 					if resp != nil && resp.Body != nil {
 						_ = resp.Body.Close()
 					}
-					time.Sleep(time.Duration(1<<i) * 100 * time.Millisecond) // Exponential backoff
+					backoff := time.Duration(1<<i) * 100 * time.Millisecond
+					retryTimer := time.NewTimer(backoff)
+					select {
+					case <-req.Context().Done():
+						retryTimer.Stop()
+						return nil, req.Context().Err()
+					case <-retryTimer.C:
+					}
 				}
 			}
 
