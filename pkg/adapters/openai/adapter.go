@@ -2,6 +2,7 @@
 package openai
 
 import (
+	"net/url"
 	"os"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 
 const (
 	id             = "openai"
+	openAIHostname = "api.openai.com"
 	defaultBaseURL = "https://api.openai.com/v1"
 	defaultChat    = "gpt-4o-mini"
 	defaultEmbed   = "text-embedding-3-small"
@@ -25,16 +27,29 @@ type Adapter struct{}
 
 func (Adapter) ID() string { return id }
 
+func parseOpenAIBaseURL(baseURL string) (*url.URL, bool) {
+	trimmed := strings.TrimSpace(baseURL)
+	if trimmed == "" {
+		return nil, false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return nil, false
+	}
+	return u, strings.EqualFold(u.Hostname(), openAIHostname)
+}
+
 func (Adapter) Match(provider, baseURL string) bool {
 	if strings.EqualFold(strings.TrimSpace(provider), id) {
 		return true
 	}
-	return strings.Contains(baseURL, "api.openai.com")
+	_, ok := parseOpenAIBaseURL(baseURL)
+	return ok
 }
 
 func (Adapter) IsPublicCloud(baseURL string) bool {
-	u := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	return strings.HasPrefix(u, "https://api.openai.com")
+	u, ok := parseOpenAIBaseURL(baseURL)
+	return ok && strings.EqualFold(u.Scheme, "https")
 }
 
 func (Adapter) Detect(cfg *llm.Config) bool {
