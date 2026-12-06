@@ -206,3 +206,25 @@ func TestCommandTimeouts_daemonTopAllowsMultiSamplePolling(t *testing.T) {
 		t.Errorf("daemon top has idle_shutdown_duration %v, want >= 2m", idle)
 	}
 }
+
+func TestCommandTimeouts_evalScrutinyAndReleasePreflight(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	for _, cmd := range []string{
+		"zqk eval llm-scrutiny -f yaml",
+		"zqk ci release-preflight --version v0.11.11 --check-all",
+	} {
+		rule := findMatchingRule(cmd, &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q", cmd)
+		}
+		to := parseRuleDuration(t, "timeout", cmd, rule.Timeout)
+		if to < 3*time.Minute {
+			t.Errorf("%q has timeout %v, want >= 3m", cmd, to)
+		}
+		idle := parseRuleDuration(t, "idle_shutdown_duration", cmd, rule.IdleShutdownDuration)
+		if idle < 2*time.Minute {
+			t.Errorf("%q has idle_shutdown_duration %v, want >= 2m", cmd, idle)
+		}
+	}
+}
