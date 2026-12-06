@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -271,21 +272,43 @@ func executeCallbackDirectWithLogger(ctx context.Context, logger logging.Logger,
 	}
 }
 
-func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, url string, payload map[string]any) {
+func validateWebhookCallbackURL(rawURL string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", err
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", fmt.Errorf("unsupported webhook scheme %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return "", fmt.Errorf("webhook URL missing host")
+	}
+	return parsed.String(), nil
+}
+
+func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, rawURL string, payload map[string]any) {
+	validatedURL, err := validateWebhookCallbackURL(rawURL)
+	if err != nil {
+		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackCreateWebhookRequestFailed).
+			String(callbackFieldURL, rawURL).
+			WithError(err).
+			Log()
+		return
+	}
 	webhookCtx, cancel := context.WithTimeout(ctx, callbackTimeoutWebhook)
 	defer cancel()
 	jsonData, err := json.Marshal(payload)
 	if err != nil {
 		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackMarshalWebhookPayloadFailed).
-			String(callbackFieldURL, url).
+			String(callbackFieldURL, validatedURL).
 			WithError(err).
 			Log()
 		return
 	}
-	req, err := http.NewRequestWithContext(webhookCtx, webhookMethodPOST, url, bytes.NewBuffer(jsonData))
+	req, err := http.NewRequestWithContext(webhookCtx, webhookMethodPOST, validatedURL, bytes.NewBuffer(jsonData))
 	if err != nil {
 		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackCreateWebhookRequestFailed).
-			String(callbackFieldURL, url).
+			String(callbackFieldURL, validatedURL).
 			WithError(err).
 			Log()
 		return
@@ -296,7 +319,7 @@ func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, url st
 	resp, err := client.Do(req)
 	if err != nil {
 		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackWebhookRequestFailed).
-			String(callbackFieldURL, url).
+			String(callbackFieldURL, validatedURL).
 			WithError(err).
 			Log()
 		return
@@ -310,12 +333,12 @@ func executeWebhookWithLogger(ctx context.Context, logger logging.Logger, url st
 		return resp.StatusCode >= callbackHTTPStatusMin && resp.StatusCode < callbackHTTPStatusMax
 	}).Then(func() {
 		RunWrapperLog(logger).Debug(LogEventRunWrapperCallbackWebhookSucceeded).
-			String(callbackFieldURL, url).
+			String(callbackFieldURL, validatedURL).
 			Int(callbackFieldStatus, resp.StatusCode).
 			Log()
 	}).OrElse(func() {
 		RunWrapperLog(logger).Warn(LogEventRunWrapperCallbackWebhookNon2xx).
-			String(callbackFieldURL, url).
+			String(callbackFieldURL, validatedURL).
 			Int(callbackFieldStatus, resp.StatusCode).
 			String(callbackFieldResponse, string(body)).
 			Log()

@@ -492,11 +492,52 @@ func (h *CallbackListenerHandler) handleTriggerJob(w http.ResponseWriter, r *htt
 	})
 }
 
+// isValidCallbackEventType enforces a strict character allowlist for callback event types.
+func isValidCallbackEventType(s string) bool {
+	if s == emptyValue || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		isPunct := c == '.' || c == '_' || c == ':' || c == '-'
+		if !isAlphaNum && !isPunct {
+			return false
+		}
+	}
+	return true
+}
+
+// sanitizeCallbackEventPayload constructs a strictly allowlisted event payload from an
+// incoming HTTP callback request so untrusted network input cannot inject privileged
+// scheduler operation_execution fields (e.g. operation_type, data, callback URLs, commands).
+func sanitizeCallbackEventPayload(eventType, listenerJobID string, payload map[string]any) map[string]any {
+	safe := map[string]any{
+		objects.FieldKeyEventType: eventType,
+		"listener_job_id":         listenerJobID,
+		"source":                  "callback_listener",
+	}
+	if payload == nil {
+		return safe
+	}
+	if targetJobID, err := validateCallbackJobID(payload["job_id"]); err == nil && targetJobID != emptyValue {
+		safe["job_id"] = targetJobID
+	}
+	if statusStr, ok := payload[objects.FieldKeyStatus].(string); ok {
+		statusStr = strings.TrimSpace(statusStr)
+		if statusStr != emptyValue && len(statusStr) <= 64 && isValidCallbackEventType(statusStr) {
+			safe[objects.FieldKeyStatus] = statusStr
+		}
+	}
+	return safe
+}
+
 // handleEmitEvent handles event emission requests
 func (h *CallbackListenerHandler) handleEmitEvent(w http.ResponseWriter, r *http.Request, payload map[string]any, job *ScheduledJob) {
 	eventType, _ := payload[objects.FieldKeyEventType].(string)
-	if strings.TrimSpace(eventType) == emptyValue || strings.Contains(eventType, "/") || strings.Contains(eventType, `\`) || strings.Contains(eventType, "..") {
-		http.Error(w, "event_type required and must not contain path separators", http.StatusBadRequest)
+	eventType = strings.TrimSpace(eventType)
+	if !isValidCallbackEventType(eventType) {
+		http.Error(w, "event_type required and must contain only alphanumeric or . _ : - characters", http.StatusBadRequest)
 		return
 	}
 
@@ -505,12 +546,10 @@ func (h *CallbackListenerHandler) handleEmitEvent(w http.ResponseWriter, r *http
 		EventType(eventType).
 		Log()
 
-	// Could trigger event-based jobs, workflows, etc.
-	// For now, trigger jobs that match event filters
+	// Forward only strictly sanitized scalar metadata to event-triggered jobs.
+	safePayload := sanitizeCallbackEventPayload(eventType, job.ID, payload)
 	ctx := r.Context()
-	// TriggerJobByEvent signature: (ctx, eventType, eventFilter, payload)
-	// For now, use eventType as the filter
-	if err := h.scheduler.TriggerJobByEvent(ctx, eventType, eventType, payload); err != nil {
+	if err := h.scheduler.TriggerJobByEvent(ctx, eventType, eventType, safePayload); err != nil {
 		CallbackListenerLog(h.logger).Warn(LogEventCallbackListenerEmitEventReceived).
 			String("reason", "failed to trigger jobs by event").
 			WithError(err).
