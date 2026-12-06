@@ -2,6 +2,8 @@ package crud
 
 import (
 	"fmt"
+	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -71,6 +73,17 @@ func CompareValues(a, b any) int {
 		if !ok {
 			return 0
 		}
+		aNaN := math.IsNaN(vA)
+		bNaN := math.IsNaN(vB)
+		if aNaN && bNaN {
+			return 0
+		}
+		if aNaN {
+			return -1
+		}
+		if bNaN {
+			return 1
+		}
 		if vA < vB {
 			return -1
 		} else if vA > vB {
@@ -103,10 +116,7 @@ func CompareValues(a, b any) int {
 	}
 }
 
-// CompareEqual checks if two values are equal.
-// This is a shared utility for equality comparison used in filtering.
-// It handles slices/arrays (not directly comparable with ==) and
-// falls back to direct comparison for other types.
+// CompareEqual checks if two values are equal without panicking on uncomparable dynamic types.
 func CompareEqual(a, b any) bool {
 	if a == nil && b == nil {
 		return true
@@ -114,10 +124,7 @@ func CompareEqual(a, b any) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	switch
-
-	// Handle slices/arrays (not directly comparable with ==)
-	v := a.(type) {
+	switch v := a.(type) {
 	case []string:
 		bVal, ok := b.([]string)
 		if !ok {
@@ -126,9 +133,11 @@ func CompareEqual(a, b any) bool {
 		return slices.Equal(v, bVal)
 	}
 
-	// Handle []any slices
-
-	// For other types, use direct comparison
+	ta := reflect.TypeOf(a)
+	tb := reflect.TypeOf(b)
+	if !ta.Comparable() || !tb.Comparable() {
+		return reflect.DeepEqual(a, b)
+	}
 	return a == b
 }
 
