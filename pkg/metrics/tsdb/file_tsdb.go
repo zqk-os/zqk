@@ -42,27 +42,43 @@ func OpenFileTSDB(root string) (*FileTSDB, error) {
 
 // Write appends a point for metric (float values stored as milli-units).
 func (db *FileTSDB) Write(ctx context.Context, metric string, point DataPoint) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	if db == nil {
+		return errfmt.Errorf("tsdb: file db is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if metric == "" {
 		return errfmt.Errorf("tsdb: metric name required")
 	}
+	if math.IsNaN(point.Value) || math.IsInf(point.Value, 0) {
+		return errfmt.Errorf("tsdb: point value must be finite")
+	}
 	if point.Timestamp.IsZero() {
 		point.Timestamp = time.Now().UTC()
 	}
-	w, err := db.writerFor(metric)
+	scaled := int64(math.Round(point.Value * fileTSDBValueScale))
+
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	w, err := db.writerForLocked(metric)
 	if err != nil {
 		return err
 	}
-	scaled := int64(math.Round(point.Value * fileTSDBValueScale))
 	return w.Append(metrics.TimeSeriesPoint{Ts: point.Timestamp.UTC(), Value: scaled})
 }
 
 // Read returns points in [start, end] for metric (milli-units converted back to float64).
 func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Time) ([]DataPoint, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if db == nil {
+		return nil, errfmt.Errorf("tsdb: file db is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if metric == "" {
 		return nil, errfmt.Errorf("tsdb: metric name required")
@@ -83,8 +99,10 @@ func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Tim
 	r := metrics.NewTimeSeriesReader(cfg)
 	var out []DataPoint
 	err := r.Range(start.UTC(), end.UTC(), func(p metrics.TimeSeriesPoint) error {
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		out = append(out, DataPoint{
 			Timestamp: p.Ts,
@@ -103,6 +121,9 @@ func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Tim
 
 // Close flushes and closes all open series writers.
 func (db *FileTSDB) Close() error {
+	if db == nil {
+		return nil
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	var first error
@@ -115,9 +136,10 @@ func (db *FileTSDB) Close() error {
 	return first
 }
 
-func (db *FileTSDB) writerFor(metric string) (*metrics.TimeSeriesWriter, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
+func (db *FileTSDB) writerForLocked(metric string) (*metrics.TimeSeriesWriter, error) {
+	if db.writers == nil {
+		db.writers = make(map[string]*metrics.TimeSeriesWriter)
+	}
 	if w, ok := db.writers[metric]; ok {
 		return w, nil
 	}

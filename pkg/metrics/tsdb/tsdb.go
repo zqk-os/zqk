@@ -2,6 +2,7 @@ package tsdb
 
 import (
 	"context"
+	"math"
 	"sync"
 	"time"
 
@@ -40,14 +41,28 @@ func NewMemoryTSDB() *MemoryTSDB {
 
 // Write adds a new data point for a given metric.
 func (db *MemoryTSDB) Write(ctx context.Context, metric string, point DataPoint) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	if db == nil {
+		return errfmt.Errorf("tsdb: memory db is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if math.IsNaN(point.Value) || math.IsInf(point.Value, 0) {
+		return errfmt.Errorf("tsdb: point value must be finite")
 	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
+	if db.data == nil {
+		db.data = make(map[string][]DataPoint)
+	}
 	pts := append(db.data[metric], point)
 	if len(pts) > DefaultMaxPointsPerMetric {
-		pts = pts[len(pts)-DefaultMaxPointsPerMetric:]
+		// Compact into the front of the slice so the backing array does not grow unboundedly.
+		excess := len(pts) - DefaultMaxPointsPerMetric
+		copy(pts, pts[excess:])
+		pts = pts[:DefaultMaxPointsPerMetric]
 	}
 	db.data[metric] = pts
 	return nil
@@ -55,8 +70,13 @@ func (db *MemoryTSDB) Write(ctx context.Context, metric string, point DataPoint)
 
 // Read retrieves data points for a given metric within the time range [start, end].
 func (db *MemoryTSDB) Read(ctx context.Context, metric string, start, end time.Time) ([]DataPoint, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if db == nil {
+		return nil, errfmt.Errorf("tsdb: memory db is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	db.mu.RLock()
 	defer db.mu.RUnlock()
