@@ -9,12 +9,13 @@ import (
 
 // SupportedASTExtensions returns the canonical file extensions supported by
 // ZQK's zero-dependency in-process polyglot AST engine (GH-1219).
-// Prioritizes Go, C, C++, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Ruby, and Shell.
+// Prioritizes Go, C, C++, C#, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Ruby, PHP, and Shell.
 func SupportedASTExtensions() []string {
 	return []string{
 		".go",
 		".c", ".h",
 		".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
+		".cs",
 		".rs",
 		".java",
 		".kt", ".kts",
@@ -23,6 +24,7 @@ func SupportedASTExtensions() []string {
 		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
 		".vue",
 		".rb",
+		".php",
 		".sh", ".bash", ".zsh",
 	}
 }
@@ -67,9 +69,9 @@ var tsMethodKeywords = map[string]bool{
 func isPolyglotASTExt(ext string) bool {
 	switch strings.ToLower(ext) {
 	case ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
-		".rs", ".java", ".kt", ".kts", ".swift", ".py",
+		".cs", ".rs", ".java", ".kt", ".kts", ".swift", ".py",
 		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue",
-		".rb", ".sh", ".bash", ".zsh":
+		".rb", ".php", ".sh", ".bash", ".zsh":
 		return true
 	default:
 		return false
@@ -84,6 +86,8 @@ func polyglotASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]
 	switch ext {
 	case ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx":
 		syms = extractCCppSymbols(lines)
+	case ".cs":
+		syms = extractCSharpSymbols(lines)
 	case ".java":
 		syms = extractJavaSymbols(lines)
 	case ".kt", ".kts":
@@ -100,6 +104,8 @@ func polyglotASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]
 		syms = extractRustSymbols(lines)
 	case ".rb":
 		syms = extractRubySymbols(lines)
+	case ".php":
+		syms = extractPHPSymbols(lines)
 	case ".sh", ".bash", ".zsh":
 		syms = extractShellSymbols(lines)
 	default:
