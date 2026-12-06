@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"time"
 
@@ -73,7 +72,10 @@ func EvaluateLLMSpendWindow(projectRoot string, window time.Duration, now time.T
 	}
 
 	ledgerPath := paths.LLMUsageLedgerPath(root)
-	f, err := fileutil.OpenFile(ledgerPath, os.O_RDONLY, 0)
+	if info, statErr := fileutil.Lstat(ledgerPath); statErr != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	f, err := fileutil.OpenFile(ledgerPath, fileutil.O_RDONLY, 0)
 	if err != nil {
 		return nil
 	}
@@ -107,8 +109,16 @@ func EvaluateLLMSpendWindow(projectRoot string, window time.Duration, now time.T
 		}
 
 		tokens := rec.TotalTokens
+		if tokens < 0 {
+			tokens = 0
+		}
 		if tokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
-			tokens = rec.PromptTokens + rec.CompletionTokens
+			if rec.PromptTokens > 0 {
+				tokens += rec.PromptTokens
+			}
+			if rec.CompletionTokens > 0 {
+				tokens += rec.CompletionTokens
+			}
 		}
 
 		runs++
@@ -116,7 +126,9 @@ func EvaluateLLMSpendWindow(projectRoot string, window time.Duration, now time.T
 			errorRuns++
 		}
 		totalTokens += tokens
-		totalCostUSD += rec.CostUSD
+		if !math.IsNaN(rec.CostUSD) && !math.IsInf(rec.CostUSD, 0) && rec.CostUSD > 0 {
+			totalCostUSD += rec.CostUSD
+		}
 
 		if model := strings.TrimSpace(rec.Model); model != "" {
 			bucket, exists := byModel[model]
