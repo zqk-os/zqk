@@ -147,7 +147,7 @@ func (s *Store) ListPageIDs(sessionID string) ([]string, error) {
 		return nil, ErrEmptySessionID
 	}
 	root := s.sessionDir(sessionID)
-	entries, err := os.ReadDir(root)
+	entries, err := fileutil.ReadDir(root)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -160,7 +160,7 @@ func (s *Store) ListPageIDs(sessionID string) ([]string, error) {
 			continue
 		}
 		bucket := filepath.Join(root, ent.Name())
-		files, err := os.ReadDir(bucket)
+		files, err := fileutil.ReadDir(bucket)
 		if err != nil {
 			return nil, err
 		}
@@ -274,7 +274,7 @@ func (s *Store) evictOldest(sessionID string) error {
 	})
 	overflow := len(pages) - s.maxHotPages
 	for i := 0; i < overflow; i++ {
-		if err := os.Remove(pages[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := fileutil.Remove(pages[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

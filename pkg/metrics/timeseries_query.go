@@ -2,7 +2,6 @@ package metrics
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -21,14 +20,14 @@ type chunkFileInfo struct {
 
 // findSeriesChunks scans dir and returns all existing chunks for the given series, sorted chronologically.
 func findSeriesChunks(cfg TimeSeriesConfig) ([]chunkFileInfo, error) {
-	if _, err := os.Stat(cfg.Dir); err != nil {
+	if _, err := fileutil.Stat(cfg.Dir); err != nil {
 		if fileutil.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
 
-	entries, err := os.ReadDir(cfg.Dir)
+	entries, err := fileutil.ReadDir(cfg.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -198,14 +197,14 @@ func Rollup(ctx context.Context, cfg TimeSeriesConfig, from, to time.Time, step 
 
 // ListSeries discovers series names available in the specified directory.
 func ListSeries(dir string) ([]string, error) {
-	if _, err := os.Stat(dir); err != nil {
+	if _, err := fileutil.Stat(dir); err != nil {
 		if fileutil.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
 
-	entries, err := os.ReadDir(dir)
+	entries, err := fileutil.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}

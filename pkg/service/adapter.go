@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"path/filepath"
 	"time"
@@ -135,10 +136,10 @@ type ServiceAdapter interface {
 }
 
 func readServiceDirEntries(dir string) ([]os.DirEntry, error) {
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
+	if _, err := fileutil.Stat(dir); os.IsNotExist(err) {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fileutil.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read dir %s: %w", dir, err)
 	}
@@ -178,7 +179,7 @@ func checkUnitFilePresent(dir string, dirErr error, unitFileName string, isAvail
 		return st, false, dirErr
 	}
 	unitPath := filepath.Join(dir, unitFileName)
-	if _, err := os.Stat(unitPath); os.IsNotExist(err) || !isAvailable {
+	if _, err := fileutil.Stat(unitPath); os.IsNotExist(err) || !isAvailable {
 		return st, false, nil
 	}
 	return st, true, nil
