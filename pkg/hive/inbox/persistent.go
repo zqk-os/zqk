@@ -9,7 +9,13 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	walScannerInitBuf = 64 * 1024
+	walScannerMaxBuf  = 4 * 1024 * 1024
 )
 
 type Operation string
@@ -39,6 +45,9 @@ type PersistentInbox struct {
 
 // NewPersistentInbox creates a new inbox backed by an append-only log in stateDir.
 func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
+	if err := strutil.ErrorOnBlank(stateDir, "state directory is required"); err != nil {
+		return nil, err
+	}
 	if err := fileutil.EnsureDir(stateDir); err != nil {
 		return nil, fmt.Errorf("failed to create state dir: %w", err)
 	}
@@ -51,8 +60,9 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 
 	inner := NewMemoryInbox()
 
-	// Replay existing events
+	// Replay existing events with an expanded scanner buffer for large payloads.
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, walScannerInitBuf), walScannerMaxBuf)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(line) == 0 {
@@ -74,6 +84,10 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 			_ = inner.Reject(ev.EnvelopeID, ev.Reason)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("failed to replay inbox log: %w", err)
+	}
 
 	return &PersistentInbox{
 		inner:    inner,
@@ -82,9 +96,10 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 	}, nil
 }
 
-func (p *PersistentInbox) writeEvent(ev TDEEvent) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+func (p *PersistentInbox) writeEventLocked(ev TDEEvent) error {
+	if p.logFile == nil {
+		return ErrInboxClosed
+	}
 
 	data, err := json.Marshal(ev)
 	if err != nil {
@@ -101,30 +116,53 @@ func (p *PersistentInbox) writeEvent(ev TDEEvent) error {
 }
 
 func (p *PersistentInbox) Submit(env TDEEnvelope) error {
-	err := p.inner.Submit(env)
-	if err != nil {
+	if p == nil {
+		return ErrInboxClosed
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.logFile == nil || p.inner == nil {
+		return ErrInboxClosed
+	}
+
+	cloned := cloneEnvelope(env)
+	if err := p.inner.Submit(cloned); err != nil {
 		return err
 	}
 
 	ev := TDEEvent{
 		Op:        OpSubmit,
 		Timestamp: time.Now(),
-		Envelope:  env,
+		Envelope:  cloned,
 	}
-	return p.writeEvent(ev)
+	return p.writeEventLocked(ev)
 }
 
 func (p *PersistentInbox) Get(id string) (TDEEnvelope, error) {
+	if p == nil || p.inner == nil {
+		return TDEEnvelope{}, ErrInboxClosed
+	}
 	return p.inner.Get(id)
 }
 
 func (p *PersistentInbox) ListPending() []TDEEnvelope {
+	if p == nil || p.inner == nil {
+		return nil
+	}
 	return p.inner.ListPending()
 }
 
 func (p *PersistentInbox) Approve(id string) error {
-	err := p.inner.Approve(id)
-	if err != nil {
+	if p == nil {
+		return ErrInboxClosed
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.logFile == nil || p.inner == nil {
+		return ErrInboxClosed
+	}
+
+	if err := p.inner.Approve(id); err != nil {
 		return err
 	}
 
@@ -133,12 +171,20 @@ func (p *PersistentInbox) Approve(id string) error {
 		Timestamp:  time.Now(),
 		EnvelopeID: id,
 	}
-	return p.writeEvent(ev)
+	return p.writeEventLocked(ev)
 }
 
 func (p *PersistentInbox) Reject(id string, reason string) error {
-	err := p.inner.Reject(id, reason)
-	if err != nil {
+	if p == nil {
+		return ErrInboxClosed
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.logFile == nil || p.inner == nil {
+		return ErrInboxClosed
+	}
+
+	if err := p.inner.Reject(id, reason); err != nil {
 		return err
 	}
 
@@ -148,12 +194,20 @@ func (p *PersistentInbox) Reject(id string, reason string) error {
 		EnvelopeID: id,
 		Reason:     reason,
 	}
-	return p.writeEvent(ev)
+	return p.writeEventLocked(ev)
 }
 
 // Close gracefully closes the log file.
 func (p *PersistentInbox) Close() error {
+	if p == nil {
+		return nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.logFile.Close()
+	if p.logFile == nil {
+		return nil
+	}
+	err := p.logFile.Close()
+	p.logFile = nil
+	return err
 }
