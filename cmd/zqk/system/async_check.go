@@ -640,18 +640,31 @@ func discoverObjectsParallel(ctx stdcontext.Context, projectRoot string, operati
 
 			// Acquire semaphore with timeout to prevent blocking indefinitely
 			// If we can't acquire within 1 second, skip this kind (others are stuck)
+			semTimer := time.NewTimer(1 * time.Second)
 			select {
 			case sem <- struct{}{}:
+				if !semTimer.Stop() {
+					select {
+					case <-semTimer.C:
+					default:
+					}
+				}
 				// Acquired semaphore - proceed with discovery
 				atomic.StoreInt32(&semAcquired, 1)
 			case <-kindCtx.Done():
+				if !semTimer.Stop() {
+					select {
+					case <-semTimer.C:
+					default:
+					}
+				}
 				// Context cancelled before we could start
 				logging.Fluent(logger).Debug("Kind discovery cancelled before semaphore acquisition").
 					Kind(k).
 					WithError(kindCtx.Err()).
 					Log()
 				return
-			case <-time.After(1 * time.Second):
+			case <-semTimer.C:
 				// Can't acquire semaphore - likely all slots taken by stuck goroutines
 				logging.Fluent(logger).Warn("Kind discovery skipped - semaphore unavailable (other kinds may be stuck)").
 					Kind(k).
