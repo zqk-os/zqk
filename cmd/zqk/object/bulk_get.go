@@ -6,6 +6,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objectget"
 )
 
 // NewBulkGetCmd creates a bulk get command
@@ -30,8 +31,11 @@ func runBulkGet(cmd *cobra.Command, args []string) error {
 }
 
 func executeBulkGet(cmd *cobra.Command, ids []string, proc *cli.Processor) error {
-	var err error
-	_ = err
+	for _, id := range ids {
+		if err := objectget.ValidateLookupID(id); err != nil {
+			return cli.Guard(cmd).Err(err).Return()
+		}
+	}
 
 	viewName, hydration, parseErr := resolveGetViewAndHydration(cmd)
 	if parseErr != nil {
