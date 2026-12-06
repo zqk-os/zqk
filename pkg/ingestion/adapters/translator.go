@@ -26,9 +26,17 @@ func NewAgentTranslator() *AgentTranslator {
 
 // Translate converts external JSON/YAML (like Gemini skills or IDE rules) into native ZQK objects.
 func (t *AgentTranslator) Translate(ctx context.Context, externalData []byte, format, sourceName string) (map[string]any, error) {
+	if t == nil {
+		return nil, fmt.Errorf("agent translator is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	var parsed map[string]any
 
-	format = strings.ToLower(format)
+	format = strings.ToLower(strings.TrimSpace(format))
 	if format == "json" {
 		if err := json.Unmarshal(externalData, &parsed); err != nil {
 			return nil, fmt.Errorf("failed to parse JSON: %w", err)
@@ -39,6 +47,13 @@ func (t *AgentTranslator) Translate(ctx context.Context, externalData []byte, fo
 		}
 	} else {
 		return nil, fmt.Errorf("unsupported format: %s", format)
+	}
+	if parsed == nil {
+		parsed = make(map[string]any)
+	}
+
+	if parsed == nil {
+		parsed = make(map[string]any)
 	}
 
 	// Determine kind based on structure heuristics
