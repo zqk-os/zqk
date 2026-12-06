@@ -2,7 +2,10 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,7 +76,7 @@ func NewBoundEdgeTraverser(labelIndex *VertexLabelIndex, defaultBound int, defau
 
 // IndexNode registers a node in the traverser's node map and vertex-label index.
 func (t *BoundEdgeTraverser) IndexNode(node *Node) {
-	if node == nil || node.ID == "" {
+	if t == nil || node == nil || node.ID == "" {
 		return
 	}
 	t.mu.Lock()
@@ -85,21 +88,76 @@ func (t *BoundEdgeTraverser) IndexNode(node *Node) {
 
 // RemoveNode removes a node and cleans up adjacent edges and label index entries.
 func (t *BoundEdgeTraverser) RemoveNode(nodeID string) {
-	if nodeID == "" {
+	if t == nil || nodeID == "" {
 		return
 	}
 	t.mu.Lock()
 	delete(t.nodes, nodeID)
-	delete(t.outEdges, nodeID)
-	delete(t.inEdges, nodeID)
+
+	// Clean up reverse incoming references for all edges leaving nodeID.
+	if outRelMap, ok := t.outEdges[nodeID]; ok {
+		for edgeType, edges := range outRelMap {
+			for _, e := range edges {
+				if e == nil || e.ToID == nodeID {
+					continue
+				}
+				removeFromRelMap(t.inEdges, e.ToID, edgeType, func(candidate *Edge) bool {
+					return candidate == nil || candidate.FromID == nodeID
+				})
+			}
+		}
+		delete(t.outEdges, nodeID)
+	}
+
+	// Clean up reverse outgoing references for all edges entering nodeID.
+	if inRelMap, ok := t.inEdges[nodeID]; ok {
+		for edgeType, edges := range inRelMap {
+			for _, e := range edges {
+				if e == nil || e.FromID == nodeID {
+					continue
+				}
+				removeFromRelMap(t.outEdges, e.FromID, edgeType, func(candidate *Edge) bool {
+					return candidate == nil || candidate.ToID == nodeID
+				})
+			}
+		}
+		delete(t.inEdges, nodeID)
+	}
 	t.mu.Unlock()
 
 	t.labelIndex.RemoveNode(nodeID)
 }
 
+// removeFromRelMap removes matching edges from adj[ownerID][edgeType], zeroes tail
+// pointers to avoid retaining removed edges, and deletes empty maps.
+func removeFromRelMap(adj map[string]map[string][]*Edge, ownerID, edgeType string, shouldRemove func(*Edge) bool) {
+	relMap, ok := adj[ownerID]
+	if !ok {
+		return
+	}
+	edges := relMap[edgeType]
+	filtered := edges[:0]
+	for _, e := range edges {
+		if !shouldRemove(e) {
+			filtered = append(filtered, e)
+		}
+	}
+	for i := len(filtered); i < len(edges); i++ {
+		edges[i] = nil
+	}
+	if len(filtered) == 0 {
+		delete(relMap, edgeType)
+		if len(relMap) == 0 {
+			delete(adj, ownerID)
+		}
+	} else {
+		relMap[edgeType] = filtered
+	}
+}
+
 // IndexEdge indexes an edge in both outgoing and incoming adjacency indices.
 func (t *BoundEdgeTraverser) IndexEdge(edge *Edge) {
-	if edge == nil || edge.FromID == "" || edge.ToID == "" {
+	if t == nil || edge == nil || edge.FromID == "" || edge.ToID == "" {
 		return
 	}
 
@@ -125,44 +183,30 @@ func (t *BoundEdgeTraverser) IndexEdge(edge *Edge) {
 
 // RemoveEdge removes an edge from the adjacency index.
 func (t *BoundEdgeTraverser) RemoveEdge(fromID, toID, edgeType string) {
+	if t == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if outRelMap, ok := t.outEdges[fromID]; ok {
-		edges := outRelMap[edgeType]
-		filtered := edges[:0]
-		for _, e := range edges {
-			if e.ToID != toID {
-				filtered = append(filtered, e)
-			}
-		}
-		if len(filtered) == 0 {
-			delete(outRelMap, edgeType)
-		} else {
-			outRelMap[edgeType] = filtered
-		}
-	}
-
-	if inRelMap, ok := t.inEdges[toID]; ok {
-		edges := inRelMap[edgeType]
-		filtered := edges[:0]
-		for _, e := range edges {
-			if e.FromID != fromID {
-				filtered = append(filtered, e)
-			}
-		}
-		if len(filtered) == 0 {
-			delete(inRelMap, edgeType)
-		} else {
-			inRelMap[edgeType] = filtered
-		}
-	}
+	removeFromRelMap(t.outEdges, fromID, edgeType, func(e *Edge) bool {
+		return e == nil || e.ToID == toID
+	})
+	removeFromRelMap(t.inEdges, toID, edgeType, func(e *Edge) bool {
+		return e == nil || e.FromID == fromID
+	})
 }
 
 // Traverse1Hop executes a bounded 1-hop edge traversal from StartNodeID.
 // Bounded execution: enforces deadline and result limit; fails closed on error or timeout.
 // Guarantees ZERO full graph scans by navigating direct adjacency maps.
 func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQuery) (*QueryResult, error) {
+	if t == nil {
+		return nil, errfmt.Errorf("bound edge traverser is nil")
+	}
+	if ctx == nil {
+		return nil, errfmt.Errorf("context cannot be nil for 1-hop traversal")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -195,8 +239,13 @@ func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQu
 			if query.Relationship != "" {
 				candidateEdges = append(candidateEdges, outRelMap[query.Relationship]...)
 			} else {
-				for _, edges := range outRelMap {
-					candidateEdges = append(candidateEdges, edges...)
+				relTypes := make([]string, 0, len(outRelMap))
+				for relType := range outRelMap {
+					relTypes = append(relTypes, relType)
+				}
+				slices.Sort(relTypes)
+				for _, relType := range relTypes {
+					candidateEdges = append(candidateEdges, outRelMap[relType]...)
 				}
 			}
 		}
@@ -208,8 +257,13 @@ func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQu
 			if query.Relationship != "" {
 				candidateEdges = append(candidateEdges, inRelMap[query.Relationship]...)
 			} else {
-				for _, edges := range inRelMap {
-					candidateEdges = append(candidateEdges, edges...)
+				relTypes := make([]string, 0, len(inRelMap))
+				for relType := range inRelMap {
+					relTypes = append(relTypes, relType)
+				}
+				slices.Sort(relTypes)
+				for _, relType := range relTypes {
+					candidateEdges = append(candidateEdges, inRelMap[relType]...)
 				}
 			}
 		}
@@ -254,7 +308,10 @@ func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQu
 		}
 
 		// Filter by node properties if specified
-		if len(query.Filter.Properties) > 0 && nodeFound {
+		if len(query.Filter.Properties) > 0 {
+			if !nodeFound {
+				continue
+			}
 			propMatch := true
 			for k, v := range query.Filter.Properties {
 				if actualVal, ok := targetNode.Properties[k]; !ok || actualVal != v {
@@ -284,10 +341,33 @@ func (t *BoundEdgeTraverser) Traverse1Hop(ctx context.Context, query TraversalQu
 	}, nil
 }
 
+func parseCypherLimit(raw string, defaultBound int) int {
+	if raw == "" {
+		return defaultBound
+	}
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) {
+			return defaultBound
+		}
+		return defaultBound
+	}
+	if parsed <= 0 || parsed > defaultBound {
+		return defaultBound
+	}
+	return parsed
+}
+
 // ExecuteCypherSubset parses and accelerates a safe subset of 1-hop Cypher queries
 // using the vertex-label index and bound 1-hop edge traverser without full graph scans.
 // Fails closed on syntax violation, unhandled complex queries, or timeout.
 func (t *BoundEdgeTraverser) ExecuteCypherSubset(ctx context.Context, cypher string, params map[string]any) (*QueryResult, error) {
+	if t == nil {
+		return nil, errfmt.Errorf("bound edge traverser is nil")
+	}
+	if ctx == nil {
+		return nil, errfmt.Errorf("context cannot be nil for Cypher query")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -299,16 +379,7 @@ func (t *BoundEdgeTraverser) ExecuteCypherSubset(ctx context.Context, cypher str
 	// Pattern 1: MATCH (n:Label) RETURN n [LIMIT N]
 	if match := matchLabelPattern.FindStringSubmatch(trimmed); len(match) > 0 {
 		label := match[2]
-		limit := t.defaultBound
-		if match[4] != "" {
-			var parsedLimit int
-			for _, ch := range match[4] {
-				parsedLimit = parsedLimit*10 + int(ch-'0')
-			}
-			if parsedLimit > 0 {
-				limit = parsedLimit
-			}
-		}
+		limit := parseCypherLimit(match[4], t.defaultBound)
 		nodes, err := t.labelIndex.LookupByLabel(ctx, label, limit)
 		if err != nil {
 			return nil, err
@@ -316,11 +387,12 @@ func (t *BoundEdgeTraverser) ExecuteCypherSubset(ctx context.Context, cypher str
 		return &QueryResult{Nodes: nodes}, nil
 	}
 
-	// Pattern 2: MATCH (a:LabelA)-[r:REL]->(b:LabelB) WHERE a.id = $id RETURN b
+	// Pattern 2: MATCH (a:LabelA)-[r:REL]->(b:LabelB) WHERE a.id = $id RETURN b [LIMIT N]
 	if match := match1HopOutgoingPattern.FindStringSubmatch(trimmed); len(match) > 0 {
 		relType := match[4]
 		targetLabel := match[6]
 		paramName := match[8]
+		limit := parseCypherLimit(match[10], t.defaultBound)
 
 		startID := ""
 		if paramName != "" && params != nil {
@@ -340,6 +412,7 @@ func (t *BoundEdgeTraverser) ExecuteCypherSubset(ctx context.Context, cypher str
 			Direction:    DirectionOutgoing,
 			MaxDepth:     1,
 		}
+		tq.Filter.Limit = limit
 		if targetLabel != "" {
 			tq.Filter.Labels = []string{targetLabel}
 		}
@@ -352,10 +425,16 @@ func (t *BoundEdgeTraverser) ExecuteCypherSubset(ctx context.Context, cypher str
 
 // Stats returns the traversal count and verifies 0 full graph scans.
 func (t *BoundEdgeTraverser) Stats() (traversals int64, fullScans int64) {
+	if t == nil {
+		return 0, 0
+	}
 	return atomic.LoadInt64(&t.traversalCount), atomic.LoadInt64(&t.fullScanCount)
 }
 
 // FullScanCount returns the count of full graph scans performed (guaranteed 0).
 func (t *BoundEdgeTraverser) FullScanCount() int64 {
+	if t == nil {
+		return 0
+	}
 	return atomic.LoadInt64(&t.fullScanCount)
 }

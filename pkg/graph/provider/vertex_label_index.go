@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -35,7 +36,7 @@ func NewVertexLabelIndex() *VertexLabelIndex {
 // IndexNode indexes or updates a node under its declared labels.
 // Thread-safe: acquires write lock.
 func (idx *VertexLabelIndex) IndexNode(node *Node) {
-	if node == nil || node.ID == "" {
+	if idx == nil || node == nil || node.ID == "" {
 		return
 	}
 
@@ -74,7 +75,7 @@ func (idx *VertexLabelIndex) IndexNode(node *Node) {
 
 // RemoveNode removes a node and all its label associations from the index.
 func (idx *VertexLabelIndex) RemoveNode(nodeID string) {
-	if nodeID == "" {
+	if idx == nil || nodeID == "" {
 		return
 	}
 
@@ -99,8 +100,14 @@ func (idx *VertexLabelIndex) RemoveNode(nodeID string) {
 
 // LookupByLabel retrieves nodes possessing the given label up to bound limit.
 // Lookup is O(1) map access into the inverted index; it NEVER scans the full graph.
-// Fail-closed: returns error if ctx is cancelled or label is empty.
+// Fail-closed: returns error if ctx is nil/cancelled or label is empty.
 func (idx *VertexLabelIndex) LookupByLabel(ctx context.Context, label string, bound int) ([]*Node, error) {
+	if idx == nil {
+		return nil, errfmt.Errorf("vertex-label index is nil")
+	}
+	if ctx == nil {
+		return nil, errfmt.Errorf("context cannot be nil for vertex-label index lookup")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -124,17 +131,23 @@ func (idx *VertexLabelIndex) LookupByLabel(ctx context.Context, label string, bo
 
 	atomic.AddInt64(&idx.indexHits, 1)
 
-	count := len(nodeMap)
+	nodeIDs := make([]string, 0, len(nodeMap))
+	for id := range nodeMap {
+		nodeIDs = append(nodeIDs, id)
+	}
+	slices.Sort(nodeIDs)
+
+	count := len(nodeIDs)
 	if count > maxBound {
 		count = maxBound
 	}
 
 	results := make([]*Node, 0, count)
-	for _, node := range nodeMap {
+	for _, id := range nodeIDs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		results = append(results, node)
+		results = append(results, nodeMap[id])
 		if len(results) >= maxBound {
 			break
 		}
@@ -145,6 +158,9 @@ func (idx *VertexLabelIndex) LookupByLabel(ctx context.Context, label string, bo
 
 // NodeCountForLabel returns the number of nodes indexed under a label.
 func (idx *VertexLabelIndex) NodeCountForLabel(label string) int {
+	if idx == nil {
+		return 0
+	}
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	return len(idx.labelToNodes[label])
@@ -152,29 +168,42 @@ func (idx *VertexLabelIndex) NodeCountForLabel(label string) int {
 
 // TotalIndexedNodes returns the total count of distinct nodes indexed.
 func (idx *VertexLabelIndex) TotalIndexedNodes() int {
+	if idx == nil {
+		return 0
+	}
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	return len(idx.nodeToLabels)
 }
 
-// IndexedLabels returns a slice of all currently indexed labels.
+// IndexedLabels returns a sorted slice of all currently indexed labels.
 func (idx *VertexLabelIndex) IndexedLabels() []string {
+	if idx == nil {
+		return nil
+	}
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	labels := make([]string, 0, len(idx.labelToNodes))
 	for l := range idx.labelToNodes {
 		labels = append(labels, l)
 	}
+	slices.Sort(labels)
 	return labels
 }
 
 // Stats returns index performance and hit statistics.
 func (idx *VertexLabelIndex) Stats() (hits int64, misses int64, fullScans int64) {
+	if idx == nil {
+		return 0, 0, 0
+	}
 	return atomic.LoadInt64(&idx.indexHits), atomic.LoadInt64(&idx.indexMisses), atomic.LoadInt64(&idx.fullScanCount)
 }
 
 // FullScanCount returns the count of full graph scans performed.
 // Guaranteed to remain 0 when using the index.
 func (idx *VertexLabelIndex) FullScanCount() int64 {
+	if idx == nil {
+		return 0
+	}
 	return atomic.LoadInt64(&idx.fullScanCount)
 }
