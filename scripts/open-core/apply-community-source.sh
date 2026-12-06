@@ -18,6 +18,10 @@ if [ ! -d "$DEST" ]; then
 fi
 
 DEST="$(cd "$DEST" && pwd)"
+if [ "$DEST" = "/" ] || [ "$DEST" = "${HOME:-}" ]; then
+  echo "Error: refusing to overlay onto unsafe destination directory ($DEST)." >&2
+  exit 1
+fi
 if [ "$DEST" = "$REPO_ROOT" ]; then
   echo "Error: destination cannot be the source studio repo root ($REPO_ROOT)." >&2
   exit 1
@@ -93,8 +97,8 @@ for path in "${OVERLAY_PATHS[@]}"; do
     mkdir -p "$(dirname "$dst")"
     if [ -d "$src" ]; then
       mkdir -p "$dst"
-      # Copy directory contents overlaying files without wiping destination
-      cp -R "$src/"* "$dst/" 2>/dev/null || cp -R "$src" "$(dirname "$dst")"
+      # Copy directory contents (including dotfiles) overlaying files without wiping destination
+      cp -R "$src/." "$dst/"
     else
       cp -f "$src" "$dst"
     fi
