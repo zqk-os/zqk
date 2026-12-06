@@ -510,6 +510,14 @@ func (e *DiagnosticsRemedyEngine) applyRunCommand(ctx context.Context, plan Reme
 	}
 }
 
+func isCanonicalCLIExecutable(exePath string) bool {
+	base := strings.TrimSuffix(filepath.Base(strings.TrimSpace(exePath)), ".exe")
+	if base == "" {
+		return false
+	}
+	return base == paths.CLICommandName || base == paths.CLICommandNameDefault || base == paths.CLIName()
+}
+
 func (e *DiagnosticsRemedyEngine) defaultRunner() CommandRunner {
 	return func(ctx context.Context, cmdStr string) (string, error) {
 		tokens := splitCommandArgs(cmdStr)
@@ -521,7 +529,7 @@ func (e *DiagnosticsRemedyEngine) defaultRunner() CommandRunner {
 			projectBin := filepath.Join(e.ProjectRoot, "bin", paths.CLICommandName)
 			if fileutil.Exists(projectBin) {
 				exe = projectBin
-			} else if currentExe, err := os.Executable(); err == nil && strings.Contains(filepath.Base(currentExe), paths.CLICommandName) {
+			} else if currentExe, err := os.Executable(); err == nil && isCanonicalCLIExecutable(currentExe) {
 				exe = currentExe
 			}
 		}
@@ -538,9 +546,55 @@ func (e *DiagnosticsRemedyEngine) defaultRunner() CommandRunner {
 	}
 }
 
+func isRelStrictlyInside(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func (e *DiagnosticsRemedyEngine) isTargetInsideZQK(cleanTarget string) bool {
-	zqkPrefix := filepath.Clean(filepath.Join(e.ProjectRoot, paths.ProjectDataDir))
-	return strings.HasPrefix(cleanTarget, zqkPrefix)
+	if strings.TrimSpace(e.ProjectRoot) == "" || strings.TrimSpace(cleanTarget) == "" {
+		return false
+	}
+	absRoot, err := filepath.Abs(e.ProjectRoot)
+	if err != nil {
+		return false
+	}
+	zqkRoot := filepath.Clean(filepath.Join(absRoot, paths.ProjectDataDir))
+	absTarget, err := filepath.Abs(cleanTarget)
+	if err != nil {
+		return false
+	}
+	if !isRelStrictlyInside(zqkRoot, absTarget) {
+		return false
+	}
+
+	// Resolve symlinks on zqkRoot and walk existing ancestors/target to prevent symlink escapes.
+	realZQKRoot := zqkRoot
+	if resolved, err := filepath.EvalSymlinks(zqkRoot); err == nil {
+		realZQKRoot = resolved
+	}
+	curr := absTarget
+	for {
+		fi, err := fileutil.Lstat(curr)
+		if err == nil {
+			if fi.Mode()&fileutil.ModeSymlink != 0 {
+				resolved, evalErr := filepath.EvalSymlinks(curr)
+				if evalErr != nil || !isRelStrictlyInside(realZQKRoot, resolved) {
+					return false
+				}
+			}
+		} else if !fileutil.IsNotExist(err) {
+			return false
+		}
+		if curr == zqkRoot || curr == filepath.Dir(curr) {
+			break
+		}
+		curr = filepath.Dir(curr)
+	}
+	return true
 }
 
 func (e *DiagnosticsRemedyEngine) applyRemoveFile(plan RemedyPlan) RemedyOutcome {
