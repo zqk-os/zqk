@@ -6,6 +6,7 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -355,7 +356,7 @@ func (c *ElectionCoordinator) ConvergeToCertificate(cert NewViewCertificate) err
 		return err
 	}
 	expectedDigest := ComputeCertificateDigest(cert.ClusterID, cert.View, cert.LeaderID, cert.Claims)
-	if cert.CertificateDigest != expectedDigest {
+	if subtle.ConstantTimeCompare([]byte(cert.CertificateDigest), []byte(expectedDigest)) != 1 {
 		return ErrInvalidCertificate
 	}
 	c.applyCertificateLocked(cert)
@@ -376,7 +377,7 @@ func (c *ElectionCoordinator) validateClaimLocked(claim ViewChangeClaim, floorVi
 		return ErrInvalidStallProof
 	}
 	expected := ComputeStallProofDigest(c.clusterID, claim.CurrentView, claim.TargetView, claim.ValidatorID)
-	if claim.StallProofDigest != expected {
+	if subtle.ConstantTimeCompare([]byte(claim.StallProofDigest), []byte(expected)) != 1 {
 		return ErrInvalidStallProof
 	}
 	return nil

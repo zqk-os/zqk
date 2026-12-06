@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -466,7 +467,7 @@ func (g *EgressGateway) verifyClearanceToken(
 	if g.nowFn().UTC().After(tok.ExpiresAt) {
 		return ErrExpiredEgressToken
 	}
-	if tok.PayloadDigest != digest {
+	if subtle.ConstantTimeCompare([]byte(tok.PayloadDigest), []byte(digest)) != 1 {
 		return ErrPayloadDigestMismatch
 	}
 	return nil
