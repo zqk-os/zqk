@@ -36,6 +36,9 @@ func GetRegistry() *Registry {
 
 // RegisterDriver registers a new driver factory (e.g., "kafka", "kinesis").
 func (r *Registry) RegisterDriver(utilityType string, factory DriverFactory) {
+	if r == nil || factory == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.drivers[utilityType] = factory
@@ -43,6 +46,9 @@ func (r *Registry) RegisterDriver(utilityType string, factory DriverFactory) {
 
 // Engage activates a spine for a specific infrastructure adapter.
 func (r *Registry) Engage(ctx context.Context, id string, utilityType string, endpoint string, creds string) (SpinalSpine, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("infrastructure registry is nil")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -51,7 +57,7 @@ func (r *Registry) Engage(ctx context.Context, id string, utilityType string, en
 	}
 
 	factory, ok := r.drivers[utilityType]
-	if !ok {
+	if !ok || factory == nil {
 		return nil, errfmt.Errorf("no infrastructure driver registered for utility_type: %s", utilityType)
 	}
 
@@ -66,6 +72,9 @@ func (r *Registry) Engage(ctx context.Context, id string, utilityType string, en
 
 // GetSpine retrieves an active spine by adapter ID.
 func (r *Registry) GetSpine(id string) (SpinalSpine, error) {
+	if r == nil {
+		return nil, fmt.Errorf("infrastructure registry is nil")
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
