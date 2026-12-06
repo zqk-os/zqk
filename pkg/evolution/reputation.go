@@ -44,9 +44,19 @@ func NewReputationManager(store storage.ObjectStorageProvider, spine infrastruct
 
 // UpdateScore adds signed deltas to an entity's reputation.
 func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, integrityDelta, utilityDelta, fitnessDelta float64, signature string, publicKey string) error {
+	if m == nil || m.store == nil {
+		return errors.New("reputation manager or store is nil")
+	}
+	if !isFinite(integrityDelta) || !isFinite(utilityDelta) || !isFinite(fitnessDelta) {
+		return errors.New("reputation deltas must be finite numbers")
+	}
+
 	// REQ-502: Mandatory Delta Verification (Crystalline Fortress)
 	// We verify that the reputation update was signed by a trusted authority (or self).
 	if signature != "" {
+		if crypto.GlobalVerifier == nil {
+			return errors.New("global verifier is not configured")
+		}
 		data := []byte(fmt.Sprintf("%s|%v|%v|%v", entityID, integrityDelta, utilityDelta, fitnessDelta))
 		valid, err := crypto.GlobalVerifier.Verify(data, signature, publicKey)
 		if err != nil || !valid {
@@ -80,16 +90,19 @@ func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, in
 		}
 	} else {
 		// Calculate elapsed time for decay
-		lastCalcStr, _ := scoreObj[objects.FieldKeyLastCalculationAt].(string)
-		lastCalc, _ := time.Parse(time.RFC3339, lastCalcStr)
-		elapsedDays := time.Since(lastCalc).Hours() / 24.0
+		decay := 1.0
+		if lastCalcStr, ok := scoreObj[objects.FieldKeyLastCalculationAt].(string); ok && lastCalcStr != "" {
+			if lastCalc, parseErr := time.Parse(time.RFC3339, lastCalcStr); parseErr == nil {
+				elapsedDays := time.Since(lastCalc).Hours() / 24.0
+				if elapsedDays > 0 {
+					decay = math.Exp(-ReputationDecayFactor * elapsedDays)
+				}
+			}
+		}
 
-		// Apply exponential decay
-		decay := math.Exp(-ReputationDecayFactor * elapsedDays)
-
-		integrity := (scoreObj["integrity_delta"].(float64) * decay) + integrityDelta
-		utility := (scoreObj["utility_delta"].(float64) * decay) + utilityDelta
-		fitness := (scoreObj["fitness_delta"].(float64) * decay) + fitnessDelta
+		integrity := (toFloat64(scoreObj["integrity_delta"]) * decay) + integrityDelta
+		utility := (toFloat64(scoreObj["utility_delta"]) * decay) + utilityDelta
+		fitness := (toFloat64(scoreObj["fitness_delta"]) * decay) + fitnessDelta
 
 		updates := map[string]any{
 			"integrity_delta":                 integrity,
@@ -112,7 +125,8 @@ func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, in
 	if m.signer != nil {
 		sig, sigErr := m.signer.Sign([]byte(fmt.Sprintf("%s:%v", entityID, newScore["reputation_score"])))
 		if sigErr == nil {
-			sigStatus = "signed:" + sig[:8]
+			prefixLen := min(len(sig), 8)
+			sigStatus = "signed:" + sig[:prefixLen]
 		}
 	}
 
@@ -132,29 +146,58 @@ func (m *ReputationManager) UpdateScore(ctx context.Context, entityID string, in
 
 // GetDiscount calculates the query cost discount based on reputation score.
 func (m *ReputationManager) GetDiscount(ctx context.Context, entityID string) float64 {
+	if m == nil || m.store == nil {
+		return 0.0
+	}
 	id := fmt.Sprintf("REP-%s", entityID)
 	scoreObj, err := m.store.Read(ctx, nil, id)
 	if err != nil {
 		return 0.0
 	}
 	score, ok := scoreObj["reputation_score"].(float64)
-	if !ok {
+	if !ok || !isFinite(score) || score < 0 {
 		return 0.0
+	}
+	if score > 1.0 {
+		score = 1.0
 	}
 	return score * 0.5
 }
 
 func (m *ReputationManager) calculateScore(integrity, utility, fitness float64) float64 {
 	rawSum := integrity + utility + fitness
-	if rawSum <= 0 {
+	if !isFinite(rawSum) || rawSum <= 0 {
 		return 0.0
 	}
 	score := math.Log10(1+rawSum) / math.Log10(1+ReputationInertiaScale)
+	if !isFinite(score) || score < 0.0 {
+		return 0.0
+	}
 	if score > 1.0 {
 		score = 1.0
 	}
-	if score < 0.0 {
-		score = 0.0
-	}
 	return math.Round(score*100) / 100
+}
+
+func isFinite(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func toFloat64(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		if isFinite(n) {
+			return n
+		}
+	case float32:
+		f := float64(n)
+		if isFinite(f) {
+			return f
+		}
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	}
+	return 0.0
 }
