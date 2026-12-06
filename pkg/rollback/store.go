@@ -155,6 +155,9 @@ func (s *Store) Retain(keepCount int, keepDuration time.Duration) error {
 				filtered = append(filtered, p)
 			}
 		}
+		if keepCount < 0 {
+			keepCount = 0
+		}
 		start := 0
 		if len(filtered) > keepCount {
 			start = len(filtered) - keepCount
@@ -163,14 +166,19 @@ func (s *Store) Retain(keepCount int, keepDuration time.Duration) error {
 		if len(keep) >= len(all) {
 			return nil
 		}
-		// Rewrite file
+		// Rewrite file preserving owner-only storeFilePerm (0600)
 		tmpPath := s.path + tmpFileSuffix
-		wt, err := fileutil.Create(tmpPath)
+		wt, err := fileutil.OpenFile(tmpPath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, storeFilePerm)
 		if err != nil {
 			return err
 		}
 		for _, p := range keep {
-			line, _ := json.Marshal(p)
+			line, err := json.Marshal(p)
+			if err != nil {
+				wt.Close() //nolint:gosec
+				_ = fileutil.Remove(tmpPath)
+				return errfmt.Errorf(errMarshalPointFmt, err)
+			}
 			line = append(line, '\n')
 			if _, err := wt.Write(line); err != nil {
 				wt.Close() //nolint:gosec
