@@ -220,4 +220,24 @@ func TestGateCommands_YAMLFormatParity(t *testing.T) {
 	assert.Equal(t, reqB.ID, rejected.ID)
 	assert.Equal(t, gate.StatusRejected, rejected.Status)
 	assert.Equal(t, "Audit hold", rejected.Reason)
+
+	// 5. stage -f yaml and -f json
+	payloadPath := filepath.Join(proj.Root, "stage_yaml_payload.json")
+	require.NoError(t, fileutil.WriteFile(payloadPath, []byte(`{"op":"verify_yaml"}`), 0o600))
+
+	stageYAML, err := executeGate(t, proj.Root, "stage", "--type", "mutation", "--target", "yaml-target", "--payload", payloadPath, "-f", "yaml")
+	require.NoError(t, err, "stage -f yaml failed: %s", stageYAML)
+	var stagedYAML gate.ApprovalRequest
+	require.NoError(t, yaml.Unmarshal([]byte(stageYAML), &stagedYAML), "invalid YAML from gate stage: %s", stageYAML)
+	assert.Equal(t, "mutation", stagedYAML.Type)
+	assert.Equal(t, "yaml-target", stagedYAML.Target)
+	assert.Equal(t, gate.StatusStaged, stagedYAML.Status)
+	assert.NotEmpty(t, stagedYAML.PayloadHash)
+
+	stageJSON, err := executeGate(t, proj.Root, "stage", "--type", "mutation", "--target", "json-target", "--payload", payloadPath, "-f", "json")
+	require.NoError(t, err, "stage -f json failed: %s", stageJSON)
+	var stagedJSON gate.ApprovalRequest
+	require.NoError(t, json.Unmarshal([]byte(stageJSON), &stagedJSON), "invalid JSON from gate stage: %s", stageJSON)
+	assert.Equal(t, "json-target", stagedJSON.Target)
+	assert.Equal(t, gate.StatusStaged, stagedJSON.Status)
 }
