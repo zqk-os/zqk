@@ -172,7 +172,7 @@ func TestGeneratedSiblingCompiles(t *testing.T) {
 
 func TestGeneratedGoalPackCompiles(t *testing.T) {
 	root := moduleRoot(t)
-	packRoot := filepath.Join(root, "packs", "workgen_goal")
+	packRoot := filepath.Join(root, "packs", "workgen_goal_tmp")
 	t.Cleanup(func() { _ = fileutil.RemoveAll(packRoot) })
 	specPath := filepath.Join(root, "packs", "work", "specs", "goal.yaml")
 	toolDir := filepath.Join(packRoot, "instance_builders")
@@ -187,13 +187,13 @@ func TestGeneratedGoalPackCompiles(t *testing.T) {
 	if !strings.Contains(src, "github.com/zqk-os/zqk/pkg/specbuilder/bldr_enum_v1/base_object") {
 		t.Fatal("goal enums dropped the kernel base_object alias")
 	}
-	if !strings.Contains(src, "github.com/zqk-os/zqk/packs/workgen_goal/bldr_enum_v1/shared_goals") {
+	if !strings.Contains(src, "github.com/zqk-os/zqk/packs/workgen_goal_tmp/bldr_enum_v1/shared_goals") {
 		t.Fatal("goal enums did not import the shared status package written beside the pack")
 	}
-	if strings.Contains(src, "github.com/zqk-os/zqk/packs/workgen_goal/bldr_enum_v1/base_object") {
+	if strings.Contains(src, "github.com/zqk-os/zqk/packs/workgen_goal_tmp/bldr_enum_v1/base_object") {
 		t.Fatal("goal enums imported a pack copy of base_object that was not generated")
 	}
-	cmd := managedcmd.ManagedCommand(t, t.Context(), "go", "build", "./packs/workgen_goal/"+generatedInstancePackage)
+	cmd := managedcmd.ManagedCommand(t, t.Context(), "go", "build", "./packs/workgen_goal_tmp/"+generatedInstancePackage)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -234,8 +234,24 @@ func TestPackSpecFindsKernelParent(t *testing.T) {
 }
 
 func TestKernelSpecFindsPackParent(t *testing.T) {
-	root := moduleRoot(t)
-	got := findSpecPath(filepath.Join(root, ".zqk", "specs", "objects", "kernel"), "work_interval")
+	root := t.TempDir()
+	kernelDir := filepath.Join(root, ".zqk", "specs", "objects", "kernel")
+	packSpecDir := filepath.Join(root, "packs", "work", "specs")
+	if err := fileutil.MkdirAll(kernelDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.MkdirAll(packSpecDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/hermetic\n"), paths.FilePerm600); err != nil {
+		t.Fatal(err)
+	}
+	packSpec := filepath.Join(packSpecDir, "work_interval.yaml")
+	if err := fileutil.WriteFile(packSpec, []byte("kind: work_interval\n"), paths.FilePerm600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := findSpecPath(kernelDir, "work_interval")
 	if !strings.HasSuffix(got, filepath.Join("packs", "work", "specs", "work_interval.yaml")) {
 		t.Fatalf("kernel spec parent resolved to %s", got)
 	}
