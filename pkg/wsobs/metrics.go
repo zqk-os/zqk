@@ -2,6 +2,7 @@ package wsobs
 
 import (
 	"fmt"
+	"math"
 )
 
 // MetricItem represents a single observed metric item with its value and tags.
@@ -28,6 +29,9 @@ func NewMetricSet(id, label string) *MetricSet {
 
 // Add adds a new metric to the set. If key already exists, returns false without overwriting.
 func (ms *MetricSet) Add(key string, val interface{}, tags []string) bool {
+	if ms == nil {
+		return false
+	}
 	if ms.Metrics == nil {
 		ms.Metrics = make(map[string]MetricItem)
 	}
@@ -59,11 +63,17 @@ type MetricSetResult struct {
 
 // Valid returns true if there are no errors in the result.
 func (r *MetricSetResult) Valid() bool {
+	if r == nil {
+		return false
+	}
 	return len(r.Errors) == 0
 }
 
 // AddError records an error.
 func (r *MetricSetResult) AddError(message string, code int) {
+	if r == nil {
+		return
+	}
 	r.Errors = append(r.Errors, MetricError{
 		Message: message,
 		Code:    code,
@@ -81,6 +91,9 @@ type HeuristicViolation struct {
 }
 
 func (v *HeuristicViolation) Error() string {
+	if v == nil {
+		return "heuristic violation: <nil>"
+	}
 	return fmt.Sprintf("heuristic violation %q on field %q: reason=%s tried=%v", v.Name, v.Field, v.Reason, v.Tried)
 }
 
@@ -95,6 +108,9 @@ type Heuristic struct {
 
 // Validate checks a MetricSet against the heuristic.
 func (h *Heuristic) Validate(ms *MetricSet) error {
+	if h == nil {
+		return &HeuristicViolation{Reason: "nil_heuristic"}
+	}
 	if ms == nil || ms.Metrics == nil {
 		if h.HardFail {
 			return &HeuristicViolation{
@@ -149,6 +165,16 @@ func (h *Heuristic) Validate(ms *MetricSet) error {
 		return nil
 	}
 
+	if math.IsNaN(num) {
+		return &HeuristicViolation{
+			Reason:  "invalid_nan",
+			Name:    h.Name,
+			Field:   h.Field,
+			Tried:   num,
+			Lowest:  h.Min,
+			Highest: h.Max,
+		}
+	}
 	if num < h.Min {
 		return &HeuristicViolation{
 			Reason: "below_minimum",
