@@ -61,7 +61,8 @@ func ReadLockMetadata(path string) (*LockMetadata, error) {
 	return &LockMetadata{}, nil
 }
 
-// WriteLockMetadata writes metadata into the lock file.
+// WriteLockMetadata writes metadata into the lock file in place (preserving the flock inode)
+// with owner-only permissions.
 func WriteLockMetadata(path string, meta *LockMetadata) error {
 	if meta == nil {
 		return nil
@@ -70,7 +71,7 @@ func WriteLockMetadata(path string, meta *LockMetadata) error {
 	if err != nil {
 		return err
 	}
-	return fileutil.WriteFile(path, data, paths.FilePerm644)
+	return fileutil.WriteFile(path, data, paths.FilePerm600)
 }
 
 func marshalLockMetadata(meta *LockMetadata) ([]byte, error) {
