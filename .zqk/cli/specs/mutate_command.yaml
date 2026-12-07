@@ -23,7 +23,7 @@ flags:
   - name: format
     type: string
     default: "table"
-    description: Output format (table, json)
+    description: Output format (table, json, yaml)
 help:
   examples:
     - comment: "Create plan and backlog item atomically"
@@ -33,6 +33,6 @@ help:
     - comment: "Output diagnostic receipt as JSON"
       command: "%s mutate -f script.zql --format json"
 common_flags: false
-requires_storage: false
-requires_session: false
+requires_storage: true
+requires_session: true
 requires_scheduler_check: false

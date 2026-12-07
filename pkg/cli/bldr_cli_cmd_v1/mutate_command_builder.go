@@ -24,11 +24,11 @@ func NewMutateCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.MaximumNArgs(1))
 	builder.AddStringFlag("file", "f", "", "Path to file containing ZQL mutation script")
 	builder.AddBoolFlag("dry-run", "", false, "Validate preflight schemas and topological order without persisting")
-	builder.AddStringFlag("format", "", "table", "Output format (table, json)")
+	builder.AddStringFlag("format", "", "table", "Output format (table, json, yaml)")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
-	cli.RequireStorage(cmd, false)
-	cli.RequireSession(cmd, false)
+	cli.RequireStorage(cmd, true)
+	cli.RequireSession(cmd, true)
 	cli.RequireSchedulerCheck(cmd, false)
 	return cmd
 }

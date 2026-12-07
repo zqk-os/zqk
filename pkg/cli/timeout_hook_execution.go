@@ -429,7 +429,7 @@ func (h *TimeoutHook) buildCommandMetric(command, normalizedCmd string, args []s
 		metric.ActorID = cmdCtx.ActorID
 		metric.ActorRoles = cmdCtx.ActorRoles
 		if cmdCtx.Flags != nil {
-			metric.Flags = cmdCtx.Flags
+			metric.Flags = sanitizeFlagMap(cmdCtx.Flags)
 		}
 	}
 

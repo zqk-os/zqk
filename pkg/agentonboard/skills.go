@@ -44,6 +44,7 @@ type SkillSyncResult struct {
 	Linked       []string `json:"linked,omitempty"`
 	Skipped      []string `json:"skipped,omitempty"`
 	Pruned       []string `json:"pruned,omitempty"`
+	Rejected     []string `json:"rejected,omitempty"`
 }
 
 // MaterializeSkillsOptions configures materialization of kernel agent_skill objects
@@ -486,6 +487,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 	}
 
 	validSkills := make(map[string]bool)
+	var sealFailures []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -495,10 +497,25 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 			continue
 		}
 		skillMD := filepath.Join(kernelSkillsDir, name, "SKILL.md")
-		if pathExists(skillMD) {
-			validSkills[name] = true
+		if !pathExists(skillMD) {
+			continue
 		}
+		rawBytes, readErr := fileutil.ReadFile(skillMD)
+		if readErr != nil {
+			res.Rejected = append(res.Rejected, name)
+			sealFailures = append(sealFailures, fmt.Sprintf("%s (read error: %v)", name, readErr))
+			continue
+		}
+		verifyRes := skill.VerifySeal(string(rawBytes))
+		if !verifyRes.Valid {
+			res.Rejected = append(res.Rejected, name)
+			sealFailures = append(sealFailures, fmt.Sprintf("%s (%s)", name, verifyRes.Error))
+			continue
+		}
+		validSkills[name] = true
 	}
+	sort.Strings(res.Rejected)
+	sort.Strings(sealFailures)
 
 	// 2. Identify destination directories
 	dests := DefaultSkillDestinations(projectRoot, detected, allVendors, headless)
@@ -527,7 +544,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 					}
 					if !validSkills[name] {
 						entryPath := filepath.Join(destAbs, name)
-						fi, lerr := os.Lstat(entryPath)
+						fi, lerr := fileutil.Lstat(entryPath)
 						if lerr != nil {
 							continue
 						}
@@ -579,7 +596,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 			linkAbs := filepath.Join(destAbs, skillName)
 
 			// Check existing link/file state
-			fi, lerr := os.Lstat(linkAbs)
+			fi, lerr := fileutil.Lstat(linkAbs)
 			if lerr == nil {
 				if fi.Mode()&os.ModeSymlink != 0 {
 					curTarget, err := os.Readlink(linkAbs)
@@ -614,6 +631,11 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 				}
 			}
 		}
+	}
+
+	if len(sealFailures) > 0 {
+		return res, errfmt.Errorf("skill seal verification failed for %d skill(s) (refused to link): %s (run 'zqk skill verify <name>' or re-seal with 'zqk skill seal <name>')",
+			len(sealFailures), strings.Join(sealFailures, "; "))
 	}
 
 	return res, nil
