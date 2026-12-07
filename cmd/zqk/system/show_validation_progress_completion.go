@@ -562,9 +562,11 @@ func collectAndOutputFinalResults(vpc *ValidationProgressContext) (bool, error) 
 	runIssues.WorkerStopTimedOut = ri.WorkerStopTimedOut
 	runIssues.CacheSaveTimedOut = ri.CacheSaveTimedOut
 
+	drainTimer := time.NewTimer(5 * time.Second)
 	select {
 	case <-vpc.DrainDone:
-	case <-time.After(5 * time.Second):
+		drainTimer.Stop()
+	case <-drainTimer.C:
 		logging.Fluent(vpc.Logger).Warn("Timeout waiting for drain goroutine (proceeding anyway)").Log()
 	}
 

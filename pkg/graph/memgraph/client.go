@@ -73,8 +73,9 @@ func (c *memgraphClient) executeQuery(ctx context.Context, query string, params 
 	}
 	defer resp.Body.Close()
 
-	// Read response body
-	body, err := io.ReadAll(resp.Body)
+	// Read response body (bounded to 16 MiB to prevent unbounded memory allocation)
+	const maxMemgraphResponseBytes = 16 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMemgraphResponseBytes))
 	if err != nil {
 		return nil, errfmt.Newf("failed to read response").Wrap(err)
 	}
