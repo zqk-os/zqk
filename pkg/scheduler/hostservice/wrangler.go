@@ -211,7 +211,7 @@ func (w *RuntimeWrangler) Stop() error {
 				continue
 			}
 			plist := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
-			if fi, err := os.Stat(plist); err == nil && !fi.IsDir() {
+			if fi, err := fileutil.Stat(plist); err == nil && !fi.IsDir() {
 				_ = launchctlCmd("bootout", "gui/"+strconv.Itoa(os.Getuid()), plist)
 				_ = launchctlCmd("unload", "-w", plist)
 			}

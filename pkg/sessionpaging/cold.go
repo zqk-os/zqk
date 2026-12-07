@@ -99,7 +99,7 @@ func EvictHotToCold(hot *Store, cold *ColdStore, sessionID, pageID string) ([]by
 	if err != nil {
 		return payload, nil
 	}
-	_ = os.Remove(path)
+	_ = fileutil.Remove(path)
 	return payload, nil
 }
 

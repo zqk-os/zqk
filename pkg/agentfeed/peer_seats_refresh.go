@@ -92,7 +92,7 @@ func listSeatWorkerAlivePIDs(projectRoot string) (map[string]int, error) {
 		return out, nil
 	}
 	dir := filepath.Join(root, paths.ProjectDataDir, paths.StateDir, "mesh", "seat_workers")
-	entries, err := os.ReadDir(dir)
+	entries, err := fileutil.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return out, nil

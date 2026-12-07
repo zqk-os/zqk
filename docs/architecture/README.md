@@ -39,6 +39,7 @@ The architecture is built on four core pillars:
 - **[Deterministic Test Isolation, Host-Global Config Guards & LIFO TempDir Teardown ADR](./ADR_DETERMINISTIC_TEST_ISOLATION_AND_TEARDOWN.md)**: Fail-closed `go test` guards preventing host-global MCP pollution, `HOME`/`XDG_CONFIG_HOME` test isolation, and LIFO `t.Cleanup` draining.
 - **[Test Resource Governance & Fork-Bomb Prevention ADR](./ADR_TEST_RESOURCE_GOVERNANCE_AND_FORK_BOMB_PREVENTION.md)**: Bounded test process concurrency, process-group reaping, and `zqk daemon top` host telemetry guardrails.
 - **[Continuous CAP Loop Lifecycle Governor & Zero-Idle Progression ADR](./ADR_CAP_LOOP_LIFECYCLE_GOVERNOR_AND_ZERO_IDLE_PROGRESSION.md)**: Autonomous CAP loop progression, strict anti-polling discipline, and fail-closed post-merge self-continuation.
+- **[Uniform Structured YAML (`-f yaml`) CLI Output Parity ADR](./ADR_STRUCTURED_YAML_CLI_PARITY.md)**: Standardizes `-f json` and `-f yaml` structured output parity across all `zqk` CLI subsystems with identical Go struct schemas, clean stdout, help-golden synchronization, and `-race` verification.
 
 ---
 

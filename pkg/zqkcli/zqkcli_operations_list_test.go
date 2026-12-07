@@ -41,6 +41,10 @@ func newCycle243Harness(t *testing.T) *cycle243Harness {
 	p := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		Kind: "internal.coverage_cycle243",
 	})
+	t.Setenv("ZQK_PROJECT_ROOT", p.Root)
+	t.Setenv("ZQK_TEST_ROOT", "")
+	t.Setenv("GRAPH_ENABLED", "")
+	t.Setenv("ZQK_GRAPH_ENABLED", "")
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
