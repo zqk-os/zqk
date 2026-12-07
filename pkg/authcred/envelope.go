@@ -19,7 +19,7 @@ import (
 
 const (
 	// CredentialEnvelopePrefix identifies a v1 HMAC-SHA256 signed credential envelope.
-	CredentialEnvelopePrefix = "zqkcred.v1."
+	CredentialEnvelopePrefix = "zqkcred.v1." //nolint:gosec // format prefix identifier, not a credential
 	// CredentialEnvelopeVersion is the current signed credential schema version.
 	CredentialEnvelopeVersion = "v1"
 
