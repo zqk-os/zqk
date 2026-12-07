@@ -41,9 +41,9 @@ The state command group is invoked via `zqk state <subcommand>`:
 
 | Command | Aliases | Description | Primary Flags |
 | :--- | :--- | :--- | :--- |
-| `zqk state tree` | — | Renders hierarchical ontological cascade and active work | `--format=text\|json` |
-| `zqk state journal` | `log`, `history` | Audits append-only change journal mutations | `--limit=<int>`, `--format=text\|json` |
-| `zqk state tsdb` | — | Queries time-series metrics, scheduler jobs, and vitals | `--since=<dur>`, `--job-id=<str>`, `--limit=<int>`, `--format=text\|json` |
+| `zqk state tree` | — | Renders hierarchical ontological cascade and active work | `--format=text\|json\|yaml` |
+| `zqk state journal` | `log`, `history` | Audits append-only change journal mutations | `--limit=<int>`, `--format=text\|json\|yaml` |
+| `zqk state tsdb` | — | Queries time-series metrics, scheduler jobs, and vitals | `--since=<dur>`, `--job-id=<str>`, `--limit=<int>`, `--format=text\|json\|yaml` |
 | `zqk state stream` | `monitor`, `watch` | Streams real-time kernel seismograph events | `--follow[=bool]`, `--dashboard[=bool]`, `--limit=<int>` |
 
 ---
@@ -193,12 +193,12 @@ All kernel mutations surfaced through the State Seismograph pass through the Con
 
 The CLI State subsystem supports structured and machine-readable output formatting across all commands:
 
-| Command | Text / Table Output | JSON Output (`--format json`) | Stream Output (`--follow`) |
+| Command | Text / Table Output | JSON / YAML Output (`--format json\|yaml`) | Stream Output (`--follow`) |
 | :--- | :--- | :--- | :--- |
-| `zqk state tree` | Human-readable ASCII tree hierarchy | Structured JSON tree with full entity nodes | — |
-| `zqk state journal` | Formatted Unicode table with ID, type, ref, diff, time | JSON payload containing mutation count and records | — |
-| `zqk state tsdb` | Formatted ASCII dashboard with metrics and sparklines | Structured JSON payload containing TSDB measurements | — |
-| `zqk state stream` | Static or live ANSI event log / dashboard | JSON array of historical mutations (`--follow=false`) | Live event stream or ANSI full-screen dashboard |
+| `zqk state tree` | Human-readable ASCII tree hierarchy | Structured JSON or YAML tree with full entity nodes | — |
+| `zqk state journal` | Formatted Unicode table with ID, type, ref, diff, time | JSON or YAML payload containing mutation count and records | — |
+| `zqk state tsdb` | Formatted ASCII dashboard with metrics and sparklines | Structured JSON or YAML payload containing TSDB measurements | — |
+| `zqk state stream` | Static or live ANSI event log / dashboard | JSON or YAML array of historical mutations (`--follow=false`) | Live event stream or ANSI full-screen dashboard |
 
 ---
 
