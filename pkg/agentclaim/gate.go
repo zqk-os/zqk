@@ -155,7 +155,7 @@ func RemoveSeatClaim(projectRoot, claimant, taskID string) error {
 
 func removeTaskFromAllSeatIndexes(projectRoot, taskID string) error {
 	dir := filepath.Dir(SeatClaimIndexPath(projectRoot, "_"))
-	entries, err := os.ReadDir(dir)
+	entries, err := fileutil.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -258,7 +258,7 @@ func LiveClaimIDs(projectRoot, claimant string) ([]string, error) {
 	}
 
 	dir := filepath.Dir(CheckinTimerPath(projectRoot, "_"))
-	entries, err := os.ReadDir(dir)
+	entries, err := fileutil.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
 		return acc.Result(), err
 	}
