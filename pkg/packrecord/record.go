@@ -43,7 +43,7 @@ func Install(src, projectRoot string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("pack record: project root is empty")
 	}
 	dest := recordDir(projectRoot, manifest.Name)
-	if _, err := os.Stat(dest); err == nil {
+	if _, err := fileutil.Stat(dest); err == nil {
 		return Manifest{}, fmt.Errorf("pack record: %s is already recorded", manifest.Name)
 	}
 	if err := copyVerified(src, dest, manifest); err != nil {
@@ -62,9 +62,9 @@ func Load(projectRoot string) error {
 		return nil
 	}
 	store := filepath.Join(projectRoot, paths.ProjectDataDir, storeDirName)
-	buckets, err := os.ReadDir(store)
+	buckets, err := fileutil.ReadDir(store)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return nil
 		}
 		return fmt.Errorf("pack record: %w", err)
@@ -73,7 +73,7 @@ func Load(projectRoot string) error {
 		if !bucket.IsDir() {
 			continue
 		}
-		packs, err := os.ReadDir(filepath.Join(store, bucket.Name()))
+		packs, err := fileutil.ReadDir(filepath.Join(store, bucket.Name()))
 		if err != nil {
 			return fmt.Errorf("pack record: %w", err)
 		}
@@ -82,7 +82,7 @@ func Load(projectRoot string) error {
 				continue
 			}
 			dir := filepath.Join(store, bucket.Name(), pack.Name())
-			if _, err := os.Stat(filepath.Join(dir, manifestName)); err != nil {
+			if _, err := fileutil.Stat(filepath.Join(dir, manifestName)); err != nil {
 				continue
 			}
 			if err := register(dir); err != nil {
@@ -145,10 +145,10 @@ func verify(src string) (Manifest, error) {
 }
 
 func copyVerified(src, dest string, manifest Manifest) error {
-	if err := os.MkdirAll(filepath.Join(dest, specSubdir), dirPerm); err != nil {
+	if err := fileutil.MkdirAll(filepath.Join(dest, specSubdir), dirPerm); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(dest, lifecycleSubdir), dirPerm); err != nil {
+	if err := fileutil.MkdirAll(filepath.Join(dest, lifecycleSubdir), dirPerm); err != nil {
 		return err
 	}
 	encoded, err := yaml.Marshal(manifest)
@@ -177,7 +177,7 @@ func copyFile(src, dest string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePerm)
+	out, err := fileutil.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePerm)
 	if err != nil {
 		return err
 	}
