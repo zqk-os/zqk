@@ -23,7 +23,7 @@ func NewQueryCommandBuilder() *cobra.Command {
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.MaximumNArgs(1))
 	builder.AddStringFlag("file", "f", "", "Path to file containing ZPARQL query")
-	builder.AddStringFlag("format", "", "table", "Output format (table, json)")
+	builder.AddStringFlag("format", "", "table", "Output format (table, json, yaml)")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	cli.RequireStorage(cmd, false)

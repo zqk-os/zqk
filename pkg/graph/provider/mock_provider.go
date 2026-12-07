@@ -195,7 +195,7 @@ func (s *MockStore) getPersistPath() string {
 			return ""
 		}
 		projectRoot = "."
-	} else if inTest && !fileutil.IsPathWithinDir(projectRoot, os.TempDir()) {
+	} else if inTest && !fileutil.IsPathWithinDir(projectRoot, fileutil.TempDir()) {
 		// Prevent tests inheriting a live developer/agent ZQK_PROJECT_ROOT from
 		// mutating the live repository's .zqk/cache/mock_graph.json.
 		return ""

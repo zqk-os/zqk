@@ -93,7 +93,7 @@ func runEnsure(cmd *cobra.Command, _ []string) error {
 		daemonCmd.Dir = target.projectRoot
 		setDetach(daemonCmd)
 
-		devNull, nullErr := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+		devNull, nullErr := fileutil.OpenFile(os.DevNull, os.O_RDWR, 0)
 		if nullErr == nil {
 			daemonCmd.Stdin = devNull
 			defer devNull.Close()

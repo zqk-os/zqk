@@ -7,7 +7,7 @@ package system
 import (
 	"errors"
 	"fmt"
-	"os"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"path/filepath"
 	"strings"
 )
@@ -70,7 +70,7 @@ func ProbeDiskSpace(path string, thresholds DiskSpaceThresholds) (DiskSpaceRepor
 		return DiskSpaceReport{}, errors.New("disk space probe path must not be empty")
 	}
 	cleanPath := filepath.Clean(trimmed)
-	if _, err := os.Stat(cleanPath); err != nil {
+	if _, err := fileutil.Stat(cleanPath); err != nil {
 		return DiskSpaceReport{}, fmt.Errorf("stat disk probe path %q: %w", cleanPath, err)
 	}
 

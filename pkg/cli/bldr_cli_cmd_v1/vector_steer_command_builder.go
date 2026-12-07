@@ -17,7 +17,7 @@ func NewVectorSteerCommandBuilder() *cobra.Command {
 	help.AddExample("Steer vector with natural language", "%s vector steer \"prioritize reliability strictly\"")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.ExactArgs(1))
-	builder.AddStringFlag("format", "f", "text", "Output format: text, json")
+	builder.AddStringFlag("format", "f", "text", "Output format: text, json, yaml")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd
