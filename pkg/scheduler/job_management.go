@@ -79,6 +79,23 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 			storagepkg.InvalidateStreamRegistryCacheForKind(s.projectRoot, objects.KindSchedulerJob)
 		}
 	}
+	if !reload {
+		if crashRecovered := s.reconcileCrashRecoveredRunningJobs(ctx); len(crashRecovered) > 0 {
+			for jobID, lease := range crashRecovered {
+				startedAt := time.Now().UTC()
+				if parsed, parseErr := time.Parse(time.RFC3339, lease.StartedAt); parseErr == nil {
+					startedAt = parsed
+				}
+				if s.storage != nil && lease.ExecutionMode == ExecutionModeOneTime {
+					s.disableJobInStorage(ctx, &ScheduledJob{
+						ID:            jobID,
+						ExecutionMode: lease.ExecutionMode,
+						LastRunAt:     &startedAt,
+					})
+				}
+			}
+		}
+	}
 	s.logger.Info("loadAndScheduleJobs: loading jobs from storage")
 	rawJobs, err := s.jobLoader.LoadJobs(ctx)
 	if err != nil {
