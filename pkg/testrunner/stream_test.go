@@ -22,6 +22,7 @@ func TestStreamTests_EmptyOrSinglePkg(t *testing.T) {
 	var buf bytes.Buffer
 	opts := testrunner.StreamOptions{
 		ProjectRoot: repoRoot,
+		LogDir:      t.TempDir(),
 		Pkg:         "./pkg/systemcheck/policy",
 		Parallel:    2,
 		Timeout:     30 * time.Second,

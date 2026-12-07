@@ -14,12 +14,15 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // StreamOptions controls execution parameters for test progress streaming.
 type StreamOptions struct {
 	ProjectRoot string
+	LogDir      string
 	Pkg         string
 	Parallel    int
 	Timeout     time.Duration
@@ -54,11 +57,14 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 
 	startTime := time.Now()
 	timestamp := startTime.Format("20060102_150405")
-	logDir := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.LogsDir)
-	_ = os.MkdirAll(logDir, paths.DirPerm755)
+	logDir := opts.LogDir
+	if logDir == "" {
+		logDir = filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.LogsDir)
+	}
+	_ = fileutil.MkdirAll(logDir, paths.DirPerm755)
 	logFile := filepath.Join(logDir, fmt.Sprintf("test-output-%s.txt", timestamp))
 
-	logWriter, err := os.Create(logFile)
+	logWriter, err := fileutil.Create(logFile)
 	if err != nil {
 		return StreamSummary{}, errfmt.Newf("create test log file %q", logFile).Wrap(err)
 	}
@@ -81,7 +87,7 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 		"-count=1",
 	}
 
-	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd := execwrap.CommandContext(ctx, "go", args...)
 	cmd.Dir = opts.ProjectRoot
 	cmd.Env = append(os.Environ(),
 		"CGO_ENABLED=0",
