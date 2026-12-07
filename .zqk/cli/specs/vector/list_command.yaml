@@ -12,7 +12,7 @@ flags:
     shorthand: f
     type: string
     default: table
-    description: "Output format: table, json"
+    description: "Output format: table, json, yaml"
 help:
   examples:
     - comment: "List all vectors"

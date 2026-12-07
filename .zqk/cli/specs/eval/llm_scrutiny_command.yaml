@@ -33,7 +33,7 @@ flags:
     type: string
     default: table
     required: false
-    description: "Output format (table, json, markdown)"
+    description: "Output format (table, json, yaml, markdown)"
 help:
   examples:
     - comment: Scrutinize recent logs and display model correctness rankings
