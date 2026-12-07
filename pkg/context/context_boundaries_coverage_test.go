@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTokenBudget_NilReceiverAndClamping(t *testing.T) {
+func TestTokenBudget_NilReceiverAndBoundaryClamping(t *testing.T) {
 	var nilBudget *TokenBudget
 	assert.Equal(t, 0, nilBudget.SoftLimit())
 	assert.Equal(t, 0, nilBudget.HardLimit())
