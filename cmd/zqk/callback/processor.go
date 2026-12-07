@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/outputtypes"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 // Processor handles callback processing with queue and sorting
@@ -289,6 +290,8 @@ func (p *Processor) formatLogEntry(entry *CallbackEntry) ([]byte, error) {
 		return p.formatJSONL(entry)
 	case outputtypes.IDJSON:
 		return p.formatJSON(entry)
+	case outputtypes.IDYAML:
+		return p.formatYAML(entry)
 	case outputtypes.IDText:
 		return []byte(p.formatText(entry)), nil
 	default:
@@ -319,6 +322,17 @@ func (p *Processor) formatJSON(entry *CallbackEntry) ([]byte, error) {
 		return nil, errfmt.Newf("failed to marshal JSON").Wrap(err)
 	}
 	return append(jsonData, '\n'), nil
+}
+
+const yamlDocumentSeparator = "---\n"
+
+// formatYAML formats entry as an append-safe YAML document with a leading document separator.
+func (p *Processor) formatYAML(entry *CallbackEntry) ([]byte, error) {
+	yamlData, err := yaml.Marshal(p.callbackEventMap(entry))
+	if err != nil {
+		return nil, errfmt.Newf("failed to marshal YAML").Wrap(err)
+	}
+	return append([]byte(yamlDocumentSeparator), yamlData...), nil
 }
 
 // formatText formats entry as human-readable text (original format)

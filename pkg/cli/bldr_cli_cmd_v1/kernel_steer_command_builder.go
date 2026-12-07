@@ -22,7 +22,7 @@ func NewKernelSteerCommandBuilder() *cobra.Command {
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.MaximumNArgs(1))
 	builder.AddBoolFlag("dry-run", "", false, "Parse and metabolize intent without mutating persistent state")
-	builder.AddStringFlag("format", "f", "text", "Output format: text, json")
+	builder.AddStringFlag("format", "f", "text", "Output format: text, json, yaml")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd

@@ -60,6 +60,8 @@ type SearchOptions struct {
 
 	// IncludeHidden includes hidden files and dot-directories.
 	IncludeHidden bool `json:"include_hidden,omitempty" yaml:"include_hidden,omitempty"`
+	// NoIgnore disables .gitignore filtering when walking directories (--no-ignore).
+	NoIgnore bool `json:"no_ignore,omitempty" yaml:"no_ignore,omitempty"`
 	// IncludeVendor includes vendor directories in search (--vendor).
 	IncludeVendor bool `json:"include_vendor,omitempty" yaml:"include_vendor,omitempty"`
 	// FilesWithMatches returns only unique file paths containing at least one match (-l/--files-with-matches).
