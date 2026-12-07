@@ -90,6 +90,8 @@ func TestFixCommandExecutor_CallbacksAndExecution(t *testing.T) {
 		t.Fatalf("failed to enqueue task: %v", err)
 	}
 
+	waitTimer := time.NewTimer(5 * time.Second)
+	defer waitTimer.Stop()
 	select {
 	case <-completedCh:
 		completedMu.Lock()
@@ -100,7 +102,7 @@ func TestFixCommandExecutor_CallbacksAndExecution(t *testing.T) {
 		if completedTask.ExecutedAt == nil {
 			t.Fatal("expected ExecutedAt to be set")
 		}
-	case <-time.After(5 * time.Second):
+	case <-waitTimer.C:
 		t.Fatal("timeout waiting for task completion callback")
 	}
 }
@@ -127,12 +129,14 @@ func TestFixCommandExecutor_ApprovalGranted(t *testing.T) {
 		t.Fatalf("failed to enqueue: %v", err)
 	}
 
+	waitTimer := time.NewTimer(5 * time.Second)
+	defer waitTimer.Stop()
 	select {
 	case <-approvedCh:
 		if task.Status != FixCommandStatusCompleted {
 			t.Fatalf("expected completed status, got %v", task.Status)
 		}
-	case <-time.After(5 * time.Second):
+	case <-waitTimer.C:
 		t.Fatal("timeout waiting for approved execution")
 	}
 }
@@ -157,13 +161,19 @@ func TestFixCommandExecutor_ApprovalDenied(t *testing.T) {
 		t.Fatalf("failed to enqueue: %v", err)
 	}
 
+	waitTimer := time.NewTimer(5 * time.Second)
+	defer waitTimer.Stop()
 	select {
 	case <-deniedCh:
-		time.Sleep(50 * time.Millisecond)
+		// Stop waits for worker goroutines to finish processTask, establishing a
+		// happens-before edge before reading task.Status under -race.
+		if err := executor.Stop(); err != nil {
+			t.Fatalf("failed to stop executor: %v", err)
+		}
 		if task.Status != FixCommandStatusCancelled {
 			t.Fatalf("expected status cancelled, got %v", task.Status)
 		}
-	case <-time.After(5 * time.Second):
+	case <-waitTimer.C:
 		t.Fatal("timeout waiting for approval denial")
 	}
 }
@@ -191,6 +201,8 @@ func TestFixCommandExecutor_ApprovalCallbackError(t *testing.T) {
 		t.Fatalf("failed to enqueue: %v", err)
 	}
 
+	waitTimer := time.NewTimer(5 * time.Second)
+	defer waitTimer.Stop()
 	select {
 	case <-errCh:
 		if task.Status != FixCommandStatusFailed {
@@ -199,7 +211,7 @@ func TestFixCommandExecutor_ApprovalCallbackError(t *testing.T) {
 		if task.Error == nil {
 			t.Fatal("expected task.Error to be set")
 		}
-	case <-time.After(5 * time.Second):
+	case <-waitTimer.C:
 		t.Fatal("timeout waiting for error callback")
 	}
 }
