@@ -199,13 +199,13 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 		if strings.HasPrefix(valStr, "+") || strings.HasPrefix(valStr, "-") {
 			v, err := strconv.ParseFloat(valStr, 64)
 			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-				return fmt.Errorf("invalid finite delta value %q", valStr)
+				return fmt.Errorf("invalid delta value %q: must be finite", valStr)
 			}
 			delta.WeightDelta = &v
 		} else {
 			v, err := strconv.ParseFloat(valStr, 64)
 			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-				return fmt.Errorf("invalid finite weight value %q", valStr)
+				return fmt.Errorf("invalid weight value %q: must be finite", valStr)
 			}
 			delta.NewWeight = &v
 		}
