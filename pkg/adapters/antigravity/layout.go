@@ -2,11 +2,11 @@ package antigravity
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -65,12 +65,12 @@ func undeliveredInboxDir(conversationRoot string) string {
 // searches the default Antigravity brain directory for the most recently modified transcript.
 func ResolveActiveTranscript() string {
 	if p := zqkenv.AGTranscriptPath().Get(); p != "" {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := fileutil.Stat(p); err == nil {
 			return p
 		}
 	}
 
-	home, err := os.UserHomeDir()
+	home, err := fileutil.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
@@ -84,7 +84,7 @@ func ResolveActiveTranscript() string {
 	var newestPath string
 	var newestTime time.Time
 	for _, m := range matches {
-		info, err := os.Stat(m)
+		info, err := fileutil.Stat(m)
 		if err != nil {
 			continue
 		}
