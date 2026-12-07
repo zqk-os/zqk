@@ -186,7 +186,7 @@ func (a *SystemdAdapter) serviceUnitFile(id string) (string, error) {
 		return "", err
 	}
 	unitFile := filepath.Join(dir, a.unitName(id))
-	if _, err := os.Stat(unitFile); os.IsNotExist(err) {
+	if _, err := fileutil.Stat(unitFile); os.IsNotExist(err) {
 		return "", fmt.Errorf("%w: %s", ErrServiceNotFound, id)
 	}
 	return unitFile, nil
@@ -214,7 +214,7 @@ func (a *SystemdAdapter) Uninstall(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if removeErr := os.Remove(unitFile); removeErr != nil && !os.IsNotExist(removeErr) {
+	if removeErr := fileutil.Remove(unitFile); removeErr != nil && !os.IsNotExist(removeErr) {
 		return fmt.Errorf("remove unit file %s: %w", unitFile, removeErr)
 	}
 	return nil
@@ -299,7 +299,7 @@ func (a *SystemdAdapter) CleanupLegacy(ctx context.Context, legacyIDs []string) 
 		if a.IsAvailable() {
 			_, _ = a.runCmd(ctx, "systemctl", a.systemctlArgs("disable", "--now", entry.Name())...)
 		}
-		_ = os.Remove(unitPath)
+		_ = fileutil.Remove(unitPath)
 		cleaned = append(cleaned, rawName)
 	}
 
