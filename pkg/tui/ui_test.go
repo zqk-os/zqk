@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/tde"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestAnsiConstants(t *testing.T) {
@@ -781,8 +781,9 @@ func TestUI_SchedulerJobScheduleAndTrigger(t *testing.T) {
 	assert.Contains(t, m.DynamicMessage, "Enqueued [SCH-maintenance-001]")
 
 	// Trigger with delay via 'd'
+	defer m.Close()
 	handleInput(m, []byte{'d'})
-	assert.Contains(t, m.DynamicMessage, "Scheduled [SCH-maintenance-001] to trigger in 10 seconds")
+	assert.Contains(t, m.GetDynamicMessage(), "Scheduled [SCH-maintenance-001] to trigger in 10 seconds")
 }
 
 func TestUI_QAViewTruthfulDoDAndBLICoverage(t *testing.T) {
@@ -929,10 +930,10 @@ func TestUI_RefreshDynamicMessage_FeedIntegration(t *testing.T) {
 	// BLI-OBJECT-INSPECT-MSG-001: Dynamic message hydrates from agent chat feed and mutations
 	tmpDir := t.TempDir()
 	logDir := tmpDir + "/.zqk/logs/ide-hooks"
-	require.NoError(t, os.MkdirAll(logDir, 0755))
+	require.NoError(t, fileutil.MkdirAll(logDir, 0755))
 	chatFile := logDir + "/agent_chat_channel.jsonl"
 	chatEntry := `{"type":"kernel_change","operation":"update","kind":"backlog_item","object_id":"BLI-001","message":"Object backlog_item updated: BLI-001 (backlog_item)"}` + "\n"
-	require.NoError(t, os.WriteFile(chatFile, []byte(chatEntry), 0644))
+	require.NoError(t, fileutil.WriteFile(chatFile, []byte(chatEntry), 0644))
 
 	m := NewUIModel(tmpDir, "state")
 	m.RefreshDynamicMessage()
@@ -1138,9 +1139,7 @@ func TestUI_EditorProfiles_NewbProJedi(t *testing.T) {
 }
 
 func TestUI_TabQA_HotkeysAndModalInteraction(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "zqk-ui-qa-test-*")
-	require.NoError(t, err)
-	defer os.RemoveAll(tempDir)
+	tempDir := t.TempDir()
 
 	m := NewUIModel(tempDir, "qa")
 	assert.Equal(t, TabQA, m.ActiveTab)
@@ -1159,7 +1158,7 @@ func TestUI_TabQA_HotkeysAndModalInteraction(t *testing.T) {
 	}
 	dState.TestCases["TST-SAMPLE-001"] = tc
 	dState.TestCaseOrder = []string{"TST-SAMPLE-001"}
-	err = dState.SaveToLiteFile(tempDir)
+	err := dState.SaveToLiteFile(tempDir)
 	require.NoError(t, err)
 
 	m.RefreshQA(nil, nil, nil)
@@ -1342,7 +1341,7 @@ func TestUI_Render_NoScrollbackBleed(t *testing.T) {
 func TestUI_TabSwarm_InboxCompleteLifecycle(t *testing.T) {
 	tmpDir := t.TempDir()
 	channelDir := filepath.Join(tmpDir, ".zqk", "logs", "ide-hooks")
-	require.NoError(t, os.MkdirAll(channelDir, 0755))
+	require.NoError(t, fileutil.MkdirAll(channelDir, 0755))
 
 	require.NoError(t, datacell.WriteAgentChatChannelConfig(tmpDir, datacell.AgentChatChannelConfig{
 		SchemaVersion: datacell.AgentChatChannelSchemaVersion,

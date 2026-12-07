@@ -19,7 +19,7 @@ func NewVectorEvaluateCommandBuilder() *cobra.Command {
 	help.AddExample("Evaluate all vectors with JSON output", "%s vector evaluate --all -f json")
 	builder.WithHelpBuilder(help)
 	builder.AddBoolFlag("all", "", false, "Evaluate all registered vectors")
-	builder.AddStringFlag("format", "f", "text", "Output format: text, json")
+	builder.AddStringFlag("format", "f", "text", "Output format: text, json, yaml")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd
