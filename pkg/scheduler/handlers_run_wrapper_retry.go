@@ -572,10 +572,17 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 				Int(runWrapperFieldAttempt, attempt+1).
 				Int(runWrapperFieldMaxAttempts, retryCount+1).
 				Log()
+			retryTimer := time.NewTimer(retryDelay)
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				return false
-			case <-time.After(retryDelay):
+			case <-retryTimer.C:
 			}
 		}
 		// Create command with timeout context (same resolution as timeout diagnostics—[effectiveRunWrapperTimeoutSeconds]).
@@ -807,6 +814,20 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 		processGroupID := -processPID // Negative PID for process group
 		subprocessID := fmt.Sprintf("job-%s-attempt-%d", job.ID, attempt)
 
+		// Persist running-job lease on disk so crash recovery detects and reaps
+		// orphaned process groups without re-running one-time jobs (issue #1919).
+		if h.projectRoot != emptyValue && processPID > 0 {
+			_ = writeRunningJobLease(h.projectRoot, RunningJobLease{
+				JobID:             job.ID,
+				ExecutionMode:     job.ExecutionMode,
+				PID:               processPID,
+				PGID:              processPID,
+				SchedulerPID:      os.Getpid(),
+				StartedAt:         zqktime.FormatRFC3339UTC(startTime),
+				MaxRuntimeSeconds: cmdTimeoutSeconds,
+			})
+		}
+
 		// Track for single defer outside loop (cleanup on panic/return)
 		currentProcess.cmd = cmd
 		currentProcess.processGroupID = processGroupID
@@ -869,6 +890,7 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 
 		// Unregister subprocess after completion (cleanup)
 		h.processGroupManager.UnregisterSubprocess(subprocessID)
+		removeRunningJobLease(h.projectRoot, job.ID)
 
 		// Check if command succeeded
 		if err == nil {

@@ -274,7 +274,7 @@ func (s *Store) evictOldest(sessionID string) error {
 	})
 	overflow := len(pages) - s.maxHotPages
 	for i := 0; i < overflow; i++ {
-		if err := os.Remove(pages[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := fileutil.Remove(pages[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
