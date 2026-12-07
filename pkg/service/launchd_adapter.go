@@ -170,7 +170,7 @@ func (a *LaunchdAdapter) servicePlistPath(id string) (string, error) {
 		return "", err
 	}
 	plistPath := filepath.Join(dir, id+".plist")
-	if _, err := os.Stat(plistPath); os.IsNotExist(err) {
+	if _, err := fileutil.Stat(plistPath); os.IsNotExist(err) {
 		return "", fmt.Errorf("%w: %s", ErrServiceNotFound, id)
 	}
 	return plistPath, nil
@@ -190,11 +190,11 @@ func (a *LaunchdAdapter) Uninstall(ctx context.Context, id string) error {
 		_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
 	}
 
-	if _, err := os.Stat(plistPath); os.IsNotExist(err) {
+	if _, err := fileutil.Stat(plistPath); os.IsNotExist(err) {
 		return fmt.Errorf("%w: %s", ErrServiceNotFound, id)
 	}
 
-	if err := os.Remove(plistPath); err != nil && !os.IsNotExist(err) {
+	if err := fileutil.Remove(plistPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove plist %s: %w", plistPath, err)
 	}
 	return nil
@@ -299,7 +299,7 @@ func (a *LaunchdAdapter) CleanupLegacy(ctx context.Context, legacyIDs []string) 
 			_, _ = a.runCmd(ctx, "launchctl", "bootout", "gui/"+uid, plistPath)
 			_, _ = a.runCmd(ctx, "launchctl", "unload", "-w", plistPath)
 		}
-		_ = os.Remove(plistPath)
+		_ = fileutil.Remove(plistPath)
 		cleaned = append(cleaned, label)
 	}
 
