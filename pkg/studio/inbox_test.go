@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func setupTestStudio(t *testing.T) (*Server, string) {
@@ -20,7 +20,7 @@ func setupTestStudio(t *testing.T) (*Server, string) {
 
 	// Seed agent chat channel directory and enabled config
 	channelDir := filepath.Join(tmpDir, ".zqk", "logs", "ide-hooks")
-	if err := os.MkdirAll(channelDir, 0755); err != nil {
+	if err := fileutil.MkdirAll(channelDir, 0755); err != nil {
 		t.Fatalf("failed to create test channel dir: %v", err)
 	}
 
@@ -106,9 +106,9 @@ func TestInboxAcknowledge(t *testing.T) {
 	// Append incoming message
 	res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 		ProjectRoot: root,
-		Message:     "ATTN: operator - please confirm receipt",
+		Message:     "ATTN: peer-agent-1 - please confirm receipt",
 		AgentID:     "peer-seat-2",
-		ToAgentID:   "operator",
+		ToAgentID:   "peer-agent-1",
 		Sender:      agentfeed.FeedSenderHumanSteer,
 		EventType:   agentfeed.FeedEventTypeMeshStatus,
 		SelfACK:     true,
@@ -129,9 +129,9 @@ func TestInboxAcknowledge(t *testing.T) {
 	// 2. Valid ACK succeeds
 	ackPayload := InboxAckRequest{
 		InReplyTo:  res.EventID,
-		AgentID:    "operator",
+		AgentID:    "peer-agent-1",
 		PersonaRef: "PER-DEFAULT-OPERATOR",
-		Summary:    "Confirmed receipt from operator",
+		Summary:    "Confirmed receipt from peer-agent-1",
 	}
 	body, _ := json.Marshal(ackPayload)
 	req := httptest.NewRequest(http.MethodPost, "/api/inbox/ack", bytes.NewReader(body))

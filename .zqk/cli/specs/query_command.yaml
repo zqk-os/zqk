@@ -19,7 +19,7 @@ flags:
   - name: format
     type: string
     default: "table"
-    description: Output format (table, json)
+    description: Output format (table, json, yaml)
 help:
   examples:
     - comment: "Find all planned backlog items"
