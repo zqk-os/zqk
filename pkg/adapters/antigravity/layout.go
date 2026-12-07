@@ -2,12 +2,11 @@ package antigravity
 
 import (
 	"fmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -71,7 +70,7 @@ func ResolveActiveTranscript() string {
 		}
 	}
 
-	home, err := os.UserHomeDir()
+	home, err := fileutil.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
