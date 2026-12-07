@@ -18,7 +18,7 @@ func NewVectorListCommandBuilder() *cobra.Command {
 	help.AddExample("List vectors in JSON format", "%s vector list -f json")
 	builder.WithHelpBuilder(help)
 	builder.AddBoolFlag("prioritized", "", false, "Sort vectors descending by priority rank and weight")
-	builder.AddStringFlag("format", "f", "table", "Output format: table, json")
+	builder.AddStringFlag("format", "f", "table", "Output format: table, json, yaml")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd

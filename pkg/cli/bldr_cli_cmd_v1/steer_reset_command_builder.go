@@ -16,7 +16,7 @@ func NewSteerResetCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("weights back to baseline kernel defaults.")
 	help.AddExample("Reset steering offsets back to defaults", "%s steer reset")
 	builder.WithHelpBuilder(help)
-	builder.AddStringFlag("format", "f", "text", "Output format: text, json")
+	builder.AddStringFlag("format", "f", "text", "Output format: text, json, yaml")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd
