@@ -572,10 +572,17 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 				Int(runWrapperFieldAttempt, attempt+1).
 				Int(runWrapperFieldMaxAttempts, retryCount+1).
 				Log()
+			retryTimer := time.NewTimer(retryDelay)
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				return false
-			case <-time.After(retryDelay):
+			case <-retryTimer.C:
 			}
 		}
 		// Create command with timeout context (same resolution as timeout diagnostics—[effectiveRunWrapperTimeoutSeconds]).
