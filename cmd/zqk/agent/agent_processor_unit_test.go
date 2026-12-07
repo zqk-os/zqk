@@ -88,6 +88,7 @@ func TestHandleNonCommsWithAgentX_ActivePlanAndDocsEval(t *testing.T) {
 	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, activePlan))
 
 	item := agentfeed.CorrespondenceItem{EventID: "EVT-ACTIVE-DIR-001"}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID, "EVT-DOCS-001")
 	err := handleNonCommsWithAgentX(ctx, logger, provider, secCtx, tempDir, "SEAT-1", "PER-COMMUNITY-TPM", "SES-1", item, "ORCHESTRATE_PLAN PRI-ACTIVE-DIRECTIVE-001")
 	assert.NoError(t, err)
 

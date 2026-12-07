@@ -1,6 +1,7 @@
 package router
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -25,8 +26,8 @@ func NewRouterCmd() *cobra.Command {
 		"",
 		"Ensures token budgeting, in-repo interception, AST optimization, and graceful fallback.",
 	).
-		AddExample("Evaluate a command route", paths.CLIUsage("router", "eval", "grep -rn 'foo' pkg/")).
-		AddExample("Evaluate route with token budget", paths.CLIUsage("router", "eval", "grep 'foo' pkg/", "--token-budget", "1500")).
+		AddExample("Evaluate a command route", paths.CLIUsage("router", "eval", "--", "grep -rn 'foo' pkg/")).
+		AddExample("Evaluate route with token budget", paths.CLIUsage("router", "eval", "--token-budget", "1500", "--", "grep 'foo' pkg/")).
 		AddExample("View router runtime statistics", paths.CLIUsage("router", "stats"))
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewRouterCommandBuilder(), &cobra.Command{
@@ -72,35 +73,43 @@ func newEvalCmd() *cobra.Command {
 				return errfmt.Errorf("router eval failed: %w", err)
 			}
 
+			var rendered bytes.Buffer
 			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "", "text", "table":
+				fmt.Fprintf(&rendered, "Action:     %s\n", decision.Action)
+				fmt.Fprintf(&rendered, "Target:     %s\n", decision.TargetTool)
+				fmt.Fprintf(&rendered, "Intercept:  %t\n", decision.Intercepted)
+				fmt.Fprintf(&rendered, "Bypassed:   %t\n", decision.Bypassed)
+				fmt.Fprintf(&rendered, "Fallback:   %t\n", decision.Fallback)
+				if decision.Reason != "" {
+					fmt.Fprintf(&rendered, "Reason:     %s\n", decision.Reason)
+				}
+				if decision.RewrittenCommand != "" {
+					fmt.Fprintf(&rendered, "Rewritten:  %s\n", decision.RewrittenCommand)
+				}
+				fmt.Fprintf(&rendered, "Stage:      %s\n", decision.Stage)
+				fmt.Fprintf(&rendered, "Tokens:     %d\n", decision.TokenBudget)
 			case "json":
-				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc := json.NewEncoder(&rendered)
 				enc.SetIndent("", "  ")
-				return enc.Encode(decision)
-			case "yaml":
+				if err := enc.Encode(decision); err != nil {
+					return err
+				}
+			case "yaml", "yml":
 				data, err := yaml.Marshal(decision)
 				if err != nil {
 					return err
 				}
-				_, err = cmd.OutOrStdout().Write(data)
-				return err
+				rendered.Write(data)
+			default:
+				return errfmt.Errorf("unsupported format %q: supported formats are text, table, json, yaml", format)
 			}
 
-			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "Action:     %s\n", decision.Action)
-			fmt.Fprintf(out, "Target:     %s\n", decision.TargetTool)
-			fmt.Fprintf(out, "Intercept:  %t\n", decision.Intercepted)
-			fmt.Fprintf(out, "Bypassed:   %t\n", decision.Bypassed)
-			fmt.Fprintf(out, "Fallback:   %t\n", decision.Fallback)
-			if decision.Reason != "" {
-				fmt.Fprintf(out, "Reason:     %s\n", decision.Reason)
+			if outPath := cliapp.GetOutputPath(cmd); outPath != "" && outPath != "-" {
+				return cliapp.WriteSafeOutputFile(cmd, outPath, rendered.Bytes(), paths.FilePerm600)
 			}
-			if decision.RewrittenCommand != "" {
-				fmt.Fprintf(out, "Rewritten:  %s\n", decision.RewrittenCommand)
-			}
-			fmt.Fprintf(out, "Stage:      %s\n", decision.Stage)
-			fmt.Fprintf(out, "Tokens:     %d\n", decision.TokenBudget)
-			return nil
+			_, err = cmd.OutOrStdout().Write(rendered.Bytes())
+			return err
 		},
 	})
 

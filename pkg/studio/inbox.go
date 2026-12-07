@@ -17,6 +17,7 @@ const (
 	errMsgMethodNotAllowed     = "method not allowed"
 	errMsgLoadCorrespondence   = "Failed to load correspondence for inbox"
 	errMsgInvalidJSONPayload   = "invalid json payload: "
+	errMsgRequestBodyTooLarge  = "request body exceeds maximum allowed size"
 	errMsgFailedStagingWAL     = "failed to open staging WAL: "
 	errMsgFailedCommitEnvelope = "failed to commit envelope: "
 	errMsgReplyOrEnvRequired   = "in_reply_to or envelope_id is required"
@@ -173,23 +174,17 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	writeJSONResponse(w, http.StatusOK, payload)
 }
 
-func ensurePostJSON(w http.ResponseWriter, r *http.Request) bool {
-	if r.Method != http.MethodPost {
-		http.Error(w, `{"error": "method not allowed"}`, http.StatusMethodNotAllowed)
-		return false
-	}
-	setNoCacheHeaders(w)
-	w.Header().Set("Content-Type", "application/json")
-	return true
-}
-
 func (s *Server) handleInboxAck(w http.ResponseWriter, r *http.Request) {
-	if !ensurePostJSON(w, r) {
+	if !s.ensureWriteRequest(w, r) {
 		return
 	}
 
 	var req InboxAckRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if isMaxBytesErr(err) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, errMsgRequestBodyTooLarge)
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, errMsgInvalidJSONPayload+err.Error())
 		return
 	}
@@ -277,12 +272,16 @@ func (s *Server) handleInboxAck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInboxRespond(w http.ResponseWriter, r *http.Request) {
-	if !ensurePostJSON(w, r) {
+	if !s.ensureWriteRequest(w, r) {
 		return
 	}
 
 	var req InboxRespondRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if isMaxBytesErr(err) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, errMsgRequestBodyTooLarge)
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, errMsgInvalidJSONPayload+err.Error())
 		return
 	}
