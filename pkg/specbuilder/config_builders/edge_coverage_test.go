@@ -5,21 +5,21 @@ import (
 	"testing"
 )
 
-type stubConfigBuilder struct {
+type edgeStubConfigBuilder struct {
 	fileName string
 	version  string
 	data     []byte
 	err      error
 }
 
-func (s *stubConfigBuilder) GetFileName() string        { return s.fileName }
-func (s *stubConfigBuilder) GetVersion() string         { return s.version }
-func (s *stubConfigBuilder) Build() ([]byte, error)     { return s.data, s.err }
-func (s *stubConfigBuilder) BuildToMap() map[string]any { return map[string]any{} }
+func (s *edgeStubConfigBuilder) GetFileName() string        { return s.fileName }
+func (s *edgeStubConfigBuilder) GetVersion() string         { return s.version }
+func (s *edgeStubConfigBuilder) Build() ([]byte, error)     { return s.data, s.err }
+func (s *edgeStubConfigBuilder) BuildToMap() map[string]any { return map[string]any{} }
 
 func TestRegisterBuilderAndGeneratorErrorPaths(t *testing.T) {
 	// Exercise package-level RegisterBuilder (global registry).
-	b := &stubConfigBuilder{
+	b := &edgeStubConfigBuilder{
 		fileName: "edge_cov_test_cfg",
 		version:  "1.0.0",
 		data:     []byte("ok: true\n"),
@@ -32,7 +32,7 @@ func TestRegisterBuilderAndGeneratorErrorPaths(t *testing.T) {
 
 	// Exercise GenerateConfig and GenerateLatestConfig error branches on an isolated registry.
 	reg := NewVersionedConfigBuilderRegistry()
-	reg.Register(&stubConfigBuilder{
+	reg.Register(&edgeStubConfigBuilder{
 		fileName: "failing_cfg",
 		version:  "1.0.0",
 		err:      errors.New("build boom"),
