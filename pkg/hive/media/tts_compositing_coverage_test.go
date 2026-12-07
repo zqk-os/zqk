@@ -83,7 +83,7 @@ func TestOpenAITTSGenerator_FullLifecycle(t *testing.T) {
 	})
 }
 
-func installFakeFFmpeg(t *testing.T, failFilterComplex bool) {
+func installFakeFFmpegFilterComplex(t *testing.T, failFilterComplex bool) {
 	t.Helper()
 	binDir := t.TempDir()
 	script := "#!/bin/sh\n"
@@ -110,7 +110,7 @@ func TestApplyAdvancedCompositing_PathsAndFallbacks(t *testing.T) {
 	}
 
 	t.Run("happy_path_with_audio", func(t *testing.T) {
-		installFakeFFmpeg(t, false)
+		installFakeFFmpegFilterComplex(t, false)
 		outDir := t.TempDir()
 		if err := fileutil.EnsureDir(filepath.Join(outDir, "video")); err != nil {
 			t.Fatal(err)
@@ -133,7 +133,7 @@ func TestApplyAdvancedCompositing_PathsAndFallbacks(t *testing.T) {
 	})
 
 	t.Run("fallback_composite_and_fallback_audio_merge", func(t *testing.T) {
-		installFakeFFmpeg(t, true)
+		installFakeFFmpegFilterComplex(t, true)
 		outDir := t.TempDir()
 		if err := fileutil.EnsureDir(filepath.Join(outDir, "video")); err != nil {
 			t.Fatal(err)
@@ -152,7 +152,7 @@ func TestApplyAdvancedCompositing_PathsAndFallbacks(t *testing.T) {
 	})
 
 	t.Run("without_audio_renames_composited_video", func(t *testing.T) {
-		installFakeFFmpeg(t, false)
+		installFakeFFmpegFilterComplex(t, false)
 		outDir := t.TempDir()
 		if err := fileutil.EnsureDir(filepath.Join(outDir, "video")); err != nil {
 			t.Fatal(err)
