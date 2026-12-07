@@ -169,41 +169,35 @@ func (e *Engine) resolveTargetFiles(tmpl *EvalTemplate, targetOverride string) (
 	return files, nil
 }
 
-// prohibitedOSFilesystemCalls enumerates stdlib os.* filesystem operations that must route
-// through pkg/utils/fileutil under POL-CODE-006. Non-filesystem process/environment calls
-// (such as os.Getpid, os.Getuid, os.Environ, os.Getenv, os.Exit) are intentionally excluded.
+// prohibitedOSFilesystemCalls enumerates stdlib os.* filesystem I/O operations (and os.Exit)
+// that must route through pkg/utils/fileutil under POL-CODE-006. Non-filesystem process/environment
+// calls (such as os.Getpid, os.Getuid, os.Environ, os.Getenv, os.Getwd, os.Executable),
+// pure error predicates (os.IsNotExist, os.IsExist, os.IsPermission), and path-query helpers
+// (os.TempDir, os.UserHomeDir, os.UserCacheDir) are intentionally excluded.
 var prohibitedOSFilesystemCalls = map[string]bool{
-	"Chdir":        true,
-	"Chmod":        true,
-	"Chtimes":      true,
-	"Create":       true,
-	"CreateTemp":   true,
-	"Executable":   true,
-	"Exit":         true,
-	"Getwd":        true,
-	"IsExist":      true,
-	"IsNotExist":   true,
-	"IsPermission": true,
-	"Link":         true,
-	"Lstat":        true,
-	"Mkdir":        true,
-	"MkdirAll":     true,
-	"MkdirTemp":    true,
-	"Open":         true,
-	"OpenFile":     true,
-	"ReadDir":      true,
-	"ReadFile":     true,
-	"Readlink":     true,
-	"Remove":       true,
-	"RemoveAll":    true,
-	"Rename":       true,
-	"Stat":         true,
-	"Symlink":      true,
-	"TempDir":      true,
-	"Truncate":     true,
-	"UserCacheDir": true,
-	"UserHomeDir":  true,
-	"WriteFile":    true,
+	"Chdir":      true,
+	"Chmod":      true,
+	"Chtimes":    true,
+	"Create":     true,
+	"CreateTemp": true,
+	"Exit":       true,
+	"Link":       true,
+	"Lstat":      true,
+	"Mkdir":      true,
+	"MkdirAll":   true,
+	"MkdirTemp":  true,
+	"Open":       true,
+	"OpenFile":   true,
+	"ReadDir":    true,
+	"ReadFile":   true,
+	"Readlink":   true,
+	"Remove":     true,
+	"RemoveAll":  true,
+	"Rename":     true,
+	"Stat":       true,
+	"Symlink":    true,
+	"Truncate":   true,
+	"WriteFile":  true,
 }
 
 func (e *Engine) inspectFile(relPath string, tmpl *EvalTemplate) []Violation {
