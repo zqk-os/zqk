@@ -149,12 +149,12 @@ func runInteractiveWizard(cmd *cobra.Command, kind string, objData map[string]an
 	}
 	_ = tmpFile.Close()
 
-	editor := zqkenv.OSEditor().Get()
+	editor := strings.TrimSpace(zqkenv.OSEditor().Get())
 	if editor == "" {
 		editor = "vi"
 	}
 
-	cmdEdit := execwrap.Command("sh", "-c", editor+" '"+tmpFile.Name()+"'")
+	cmdEdit := execwrap.Command("sh", buildInteractiveEditorShellArgs(editor, tmpFile.Name())...)
 	cmdEdit.Stdin = cmd.InOrStdin()
 	cmdEdit.Stdout = cmd.OutOrStdout()
 	cmdEdit.Stderr = cmd.ErrOrStderr()
@@ -186,4 +186,12 @@ func runInteractiveWizard(cmd *cobra.Command, kind string, objData map[string]an
 
 	fmt.Fprintf(cmd.OutOrStdout(), "-------------------------------------------\n\n")
 	return nil
+}
+
+func buildInteractiveEditorShellArgs(editor, filePath string) []string {
+	trimmed := strings.TrimSpace(editor)
+	if trimmed == "" {
+		trimmed = "vi"
+	}
+	return []string{"-c", trimmed + ` "$1"`, "--", filePath}
 }
