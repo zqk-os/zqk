@@ -8,6 +8,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage/wal"
 	"gopkg.in/yaml.v3"
 )
 
@@ -173,6 +174,19 @@ func validateImportRecord(obj map[string]any, options ImportOptions) error {
 	return nil
 }
 
+func validateImportObjectWALSize(obj map[string]any) error {
+	kind, _ := obj[objects.FieldKeyKind].(string)
+	if StreamStorageEnabledForKind(kind) {
+		return nil
+	}
+	id, _ := obj[objects.FieldKeyID].(string)
+	yamlData, err := yaml.Marshal(obj)
+	if err != nil {
+		return errfmt.Newf(ConstMiscParseImportData).Wrap(err)
+	}
+	return wal.ValidateRecordSize(OpCreate, kind, id, yamlData)
+}
+
 func stripSystemProvenanceFields(obj map[string]any) {
 	delete(obj, objects.FieldKeyCreatedAt)
 	delete(obj, objects.FieldKeyCreatedBy)
@@ -251,6 +265,13 @@ func validateImportRecordsOnly(
 			}
 			continue
 		}
+		if err := validateImportObjectWALSize(obj); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return result, err
+			}
+			continue
+		}
 		result.Skipped++
 	}
 	if result.Failed > 0 {
@@ -297,6 +318,13 @@ func importCreateOnly(
 		}
 
 		stripSystemProvenanceFields(obj)
+		if err := validateImportObjectWALSize(obj); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
+			}
+			continue
+		}
 		if err := provider.Create(ctx, secCtx, obj); err != nil {
 			recordImportFailure(result, id, i, err)
 			if !options.ContinueOnError {
@@ -336,6 +364,13 @@ func importUpsert(
 		}
 
 		stripSystemProvenanceFields(obj)
+		if err := validateImportObjectWALSize(obj); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
+			}
+			continue
+		}
 
 		exists, err := provider.Exists(ctx, secCtx, id)
 		if err != nil {

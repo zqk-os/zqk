@@ -85,7 +85,7 @@ func TestFetch_ErrorAndBoundaryPaths(t *testing.T) {
 			return nil, errors.New("dial refused")
 		}),
 	}
-	if _, err := Fetch(ctx, nil, NewThrottler(time.Millisecond), "https://fail-do.test/page", FetchOptions{HTTPClient: failClient}); err == nil || !strings.Contains(err.Error(), "failed to fetch URL") {
+	if _, err := Fetch(ctx, nil, NewThrottler(time.Millisecond), "https://fail-do.test/page", FetchOptions{HTTPClient: failClient, AllowPrivateNetworks: true}); err == nil || !strings.Contains(err.Error(), "failed to fetch URL") {
 		t.Fatalf("expected fetch error, got %v", err)
 	}
 
@@ -98,7 +98,7 @@ func TestFetch_ErrorAndBoundaryPaths(t *testing.T) {
 			}, nil
 		}),
 	}
-	if _, err := Fetch(ctx, nil, NewThrottler(time.Millisecond), "https://fail-body.test/page", FetchOptions{HTTPClient: bodyErrClient}); err == nil || !strings.Contains(err.Error(), "failed to read response body") {
+	if _, err := Fetch(ctx, nil, NewThrottler(time.Millisecond), "https://fail-body.test/page", FetchOptions{HTTPClient: bodyErrClient, AllowPrivateNetworks: true}); err == nil || !strings.Contains(err.Error(), "failed to read response body") {
 		t.Fatalf("expected body read error, got %v", err)
 	}
 }
@@ -121,9 +121,10 @@ func TestFetch_NilClientDefaultTimeoutDiffNoPreviousAndCreateFallback(t *testing
 	}
 
 	res, err := Fetch(ctx, store, nil, srv.URL, FetchOptions{
-		CacheCAS:    true,
-		Diff:        true,
-		ProjectRoot: root,
+		CacheCAS:             true,
+		Diff:                 true,
+		AllowPrivateNetworks: true,
+		ProjectRoot:          root,
 	})
 	if err != nil {
 		t.Fatalf("Fetch returned unexpected error: %v", err)

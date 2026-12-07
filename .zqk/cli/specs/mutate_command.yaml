@@ -33,6 +33,6 @@ help:
     - comment: "Output diagnostic receipt as JSON"
       command: "%s mutate -f script.zql --format json"
 common_flags: false
-requires_storage: false
-requires_session: false
+requires_storage: true
+requires_session: true
 requires_scheduler_check: false
