@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -98,13 +99,13 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 			Log()
 	}
 
-	// Persist the token to ~/<brand-data-dir>/credentials
+	// Persist a signed credential envelope to ~/<brand-data-dir>/credentials
 	home, err := fileutil.UserHomeDir()
 	if err == nil {
 		credDir := filepath.Join(home, paths.ProjectDataDir)
 		_ = fileutil.MkdirAll(credDir, paths.DirPerm700)
 		credPath := filepath.Join(credDir, paths.CredentialsFile)
-		_ = fileutil.WriteSecureFile(credPath, []byte(sessionID))
+		_ = authcred.WriteSignedCredential(credPath, "", sessionID, 0)
 	}
 
 	// Hint for tying session to this shell (env is process-specific; file is shared across terminals)

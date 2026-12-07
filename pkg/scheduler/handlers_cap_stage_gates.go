@@ -365,14 +365,26 @@ func (h *CapOrchestratorHandler) stageDeliveryComplete(ctx context.Context, stag
 	case "cap_stage_grooming":
 		return h.groomingDeliveryComplete(ctx)
 	case "cap_stage_metrics":
-		return h.stateFileFresh(capMetricsLatestFile, ""), "metrics snapshot missing or stale (>1h)"
+		if h.stateFileFresh(capMetricsLatestFile, "") {
+			return true, ""
+		}
+		return h.stageReceiptOrHold(ctx, stage, "metrics snapshot missing or stale (>1h; write .zqk/state/cap_metrics_latest.json or verified .zqk/state/cap_stage_receipt.json)")
 	case "cap_stage_review":
 		ok, detail := h.reviewDeliveryComplete()
-		return ok, detail
+		if ok {
+			return true, ""
+		}
+		return h.stageReceiptOrHold(ctx, stage, fmt.Sprintf("%s (write .zqk/state/cap_review_result.json with timestamp, system_check=true, scheduler_health=true, tests_passed=true, or verified .zqk/state/cap_stage_receipt.json)", detail))
 	case "cap_stage_self_improvement":
-		return h.stateFileExists("cap_self_improvement_result.json"), "self-improvement report missing"
+		if h.stateFileExists("cap_self_improvement_result.json") {
+			return true, ""
+		}
+		return h.stageReceiptOrHold(ctx, stage, "self-improvement report missing (write .zqk/state/cap_self_improvement_result.json or verified .zqk/state/cap_stage_receipt.json)")
 	case "cap_stage_sentinel":
-		return h.stateFileNonEmpty("cap_sentinel_directive.txt"), "sentinel directive missing or empty"
+		if h.stateFileNonEmpty("cap_sentinel_directive.txt") {
+			return true, ""
+		}
+		return h.stageReceiptOrHold(ctx, stage, "sentinel directive missing or empty (write .zqk/state/cap_sentinel_directive.txt or verified .zqk/state/cap_stage_receipt.json)")
 	case "cap_stage_planning", "cap_stage_design", "cap_stage_orchestrating":
 		return h.dispatchDeliveryComplete(ctx, stage)
 	default:
@@ -383,6 +395,17 @@ func (h *CapOrchestratorHandler) stageDeliveryComplete(ctx context.Context, stag
 		}
 		return false, fmt.Sprintf("no delivery evidence for %s", stage)
 	}
+}
+
+func (h *CapOrchestratorHandler) stageReceiptOrHold(ctx context.Context, stage, primaryHoldReason string) (bool, string) {
+	if h.storage != nil {
+		if ok, detail := h.verifiedStageReceipt(ctx, stage); ok {
+			return true, ""
+		} else if detail != "" {
+			return false, fmt.Sprintf("%s; %s", primaryHoldReason, detail)
+		}
+	}
+	return false, primaryHoldReason
 }
 
 const capMetricsLatestFile = "cap_metrics_latest.json"

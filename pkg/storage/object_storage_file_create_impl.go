@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/process"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
+	"github.com/zqk-os/zqk/pkg/storage/wal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -155,6 +156,14 @@ func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityC
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 		}
 		return err
+	}
+	if !StreamStorageEnabledForKind(kind) {
+		if err := wal.ValidateRecordSize(OpCreate, kind, id, data); err != nil {
+			if trackErr := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "data_size": len(data)}, nil, time.Since(stepStart), err); trackErr != nil && !IsExpectedMissingErr(trackErr) {
+				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, trackErr).Log()
+			}
+			return err
+		}
 	}
 	if err := f.trackPersistenceStep(ctx, secCtx, OpCreate, PersistenceStepMarshal, map[string]any{objects.FieldKeyKind: kind, objects.FieldKeyID: id, "data_size": len(data)}, nil, time.Since(stepStart), nil); err != nil && !IsExpectedMissingErr(err) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
