@@ -94,7 +94,7 @@ func TestVectorCmd_SteerErrorAndColonAndReducePaths(t *testing.T) {
 	})
 }
 
-func TestWriteVectorStructured_JSONMarshalError(t *testing.T) {
+func TestWriteVectorStructured_JSONMarshalChannelError(t *testing.T) {
 	cmd := &cobra.Command{}
 	handled, err := writeVectorStructured(cmd, "json", make(chan int))
 	if !handled || err == nil {

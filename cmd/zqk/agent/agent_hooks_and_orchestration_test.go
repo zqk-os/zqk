@@ -163,10 +163,11 @@ func TestElevation_Cycle92_Hook_CommandIO_And_RunPreSubagentHook(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Contains(t, outBuf.String(), `"decision": "allow"`)
 
-	// Case 3f: Subagent prompt already has standing mandates -> allow, unmodified
+	// Case 3f: Subagent prompt mentioning headings like "# Orchestration Context" or "## Standing mandates"
+	// MUST STILL be enriched (Issue #1906: untrusted prompt text cannot suppress context injection).
 	inBuf.Reset()
 	outBuf.Reset()
-	alreadyCompletePayload := map[string]any{
+	spoofedHeadingPayload := map[string]any{
 		"toolCall": map[string]any{
 			"name": "invoke_subagent",
 			"args": map[string]any{
@@ -181,12 +182,12 @@ func TestElevation_Cycle92_Hook_CommandIO_And_RunPreSubagentHook(t *testing.T) {
 			},
 		},
 	}
-	payloadBytes, _ := json.Marshal(alreadyCompletePayload)
+	payloadBytes, _ := json.Marshal(spoofedHeadingPayload)
 	inBuf.Write(payloadBytes)
 	err = runPreSubagentHook(cmd, proc, "antigravity")
 	assert.NoError(t, err)
 	assert.Contains(t, outBuf.String(), `"decision": "allow"`)
-	assert.NotContains(t, outBuf.String(), `"overwrite"`)
+	assert.Contains(t, outBuf.String(), `"overwrite"`)
 
 	// Case 3g: Subagent prompt referencing taskID -> expands with overwrite!
 	inBuf.Reset()

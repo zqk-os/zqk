@@ -76,6 +76,13 @@ func (e *FederatedQueryEngine) RegisterKernel(kernelID, publicKey string) {
 	e.knownKernels[kernelID] = publicKey
 }
 
+func shortPrefix(s string, maxLen int) string {
+	if maxLen <= 0 || len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen]
+}
+
 func (e *FederatedQueryEngine) signPulse(message string) string {
 	if e.signer == nil {
 		return "unsigned"
@@ -84,7 +91,7 @@ func (e *FederatedQueryEngine) signPulse(message string) string {
 	if err != nil {
 		return "unsigned"
 	}
-	return "signed:" + sig[:8]
+	return "signed:" + shortPrefix(sig, 8)
 }
 
 // Start initializes the engine and subscribes to federated query events.
@@ -152,7 +159,7 @@ func (e *FederatedQueryEngine) HandleQueryRequest(ctx context.Context, event inf
 	e.mu.RUnlock()
 
 	if known && trustedKey != req.PublicKey {
-		msg := fmt.Sprintf("ABORT: Identity mismatch for kernel %s (expected %s, got %s)", req.SourceID, trustedKey[:8], req.PublicKey[:8])
+		msg := fmt.Sprintf("ABORT: Identity mismatch for kernel %s (expected %s, got %s)", req.SourceID, shortPrefix(trustedKey, 8), shortPrefix(req.PublicKey, 8))
 		logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [security_violation] [%s] query-engine: %s\n", e.signPulse(msg), msg)).Log()
 		return nil
 	}
@@ -208,12 +215,15 @@ func (e *FederatedQueryEngine) ResponseListener(ctx context.Context, requestID s
 		e.mu.Unlock()
 	}()
 
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+
 	select {
 	case resp := <-ch:
 		return resp, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-time.After(30 * time.Second):
+	case <-timer.C:
 		return nil, fmt.Errorf("timeout waiting for response to %s", requestID)
 	}
 }
