@@ -67,3 +67,18 @@ func TestAmbientStop_UnrelatedLiveProcessNeverSignaled_Issue1913(t *testing.T) {
 		t.Fatalf("unrelated sleep process (PID %d) was killed or stopped: %v", cmd.Process.Pid, err)
 	}
 }
+
+func startFakeAmbientDaemonPID(t *testing.T) int {
+	t.Helper()
+	cmd := managedcmd.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-ambient", "ambient", "daemon")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start fake ambient daemon: %v", err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		_ = cmd.Wait()
+	})
+	return cmd.Process.Pid
+}
