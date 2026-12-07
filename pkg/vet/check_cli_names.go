@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -52,7 +51,7 @@ func CheckCLINames(projectRoot string, files []string, cfg *GatesConfig) ([]Find
 		}
 		src, err := fileutil.ReadFile(abs)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if fileutil.IsNotExist(err) {
 				continue
 			}
 			return nil, err

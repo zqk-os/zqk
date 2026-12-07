@@ -156,7 +156,12 @@
 
     function escapeHtml(s) {
       if (!s) return '';
-      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function getStudioToken() {
+      const meta = document.querySelector('meta[name="zqk-studio-token"]');
+      return meta ? (meta.getAttribute('content') || '') : '';
     }
 
     function getKindColor(kind) {
@@ -383,7 +388,7 @@
       const current = select.value;
 
       select.innerHTML = '<option value="all">🌐 All Workstreams</option>' +
-        wsNodes.map(w => '<option value="' + w.id + '">' + w.id + ' (' + (w.title || w.kind) + ')</option>').join('');
+        wsNodes.map(w => '<option value="' + escapeHtml(w.id) + '">' + escapeHtml(w.id) + ' (' + escapeHtml(w.title || w.kind) + ')</option>').join('');
 
       if (current && wsNodes.some(w => w.id === current)) {
         select.value = current;
@@ -994,9 +999,9 @@
           info.innerHTML =
             '<div class="gantt-row-title-line">' +
               (indentPx > 0 ? '<span class="gantt-tree-elbow">↳</span>' : '') +
-              '<span class="kind-pill ' + kindClass + '" title="' + escapeHtml(getAcronymTooltip(item.kind)) + '">' + item.kind.replace('_', ' ') + '</span>' +
-              '<span class="gantt-row-id" title="' + escapeHtml(getAcronymTooltip(item.id)) + '">' + item.id + '</span>' +
-              '<span class="status-pill-mini status-' + status + '">' + (item.status || '') + '</span>' +
+              '<span class="kind-pill ' + escapeHtml(kindClass) + '" title="' + escapeHtml(getAcronymTooltip(item.kind)) + '">' + escapeHtml((item.kind || '').replace('_', ' ')) + '</span>' +
+              '<span class="gantt-row-id" title="' + escapeHtml(getAcronymTooltip(item.id)) + '">' + escapeHtml(item.id) + '</span>' +
+              '<span class="status-pill-mini status-' + escapeHtml(status) + '">' + escapeHtml(item.status || '') + '</span>' +
             '</div>' +
             '<div class="gantt-row-title" title="' + escapeHtml(item.title || '') + '">' + escapeHtml(item.title || '') + '</div>';
 
@@ -1093,11 +1098,11 @@
         card.className = 'node-card' + (isSel ? ' selected' : '');
         card.innerHTML =
           '<div class="node-card-top">' +
-            '<span class="kind-pill ' + kindClass + '">' + n.kind.replace('_', ' ') + '</span>' +
-            '<span class="status-pill-mini">' + (n.status || '') + '</span>' +
+            '<span class="kind-pill ' + escapeHtml(kindClass) + '">' + escapeHtml((n.kind || '').replace('_', ' ')) + '</span>' +
+            '<span class="status-pill-mini">' + escapeHtml(n.status || '') + '</span>' +
           '</div>' +
-          '<div class="node-card-id">' + n.id + '</div>' +
-          '<div class="node-card-title">' + (n.title || '') + '</div>';
+          '<div class="node-card-id">' + escapeHtml(n.id) + '</div>' +
+          '<div class="node-card-title">' + escapeHtml(n.title || '') + '</div>';
         card.addEventListener('click', () => selectNode(n.id, true));
         container.appendChild(card);
       });
@@ -1145,8 +1150,8 @@
       const topRow = document.createElement('div');
       topRow.style.cssText = 'display: flex; justify-content: space-between; align-items: center;';
       topRow.innerHTML =
-        '<span class="kind-pill ' + kindClass + '" title="' + escapeHtml(getAcronymTooltip(node.kind)) + '">' + (node.kind || 'object').replace('_', ' ') + '</span>' +
-        '<span class="status-pill-mini">' + (node.status || '') + '</span>';
+        '<span class="kind-pill ' + escapeHtml(kindClass) + '" title="' + escapeHtml(getAcronymTooltip(node.kind)) + '">' + escapeHtml((node.kind || 'object').replace('_', ' ')) + '</span>' +
+        '<span class="status-pill-mini">' + escapeHtml(node.status || '') + '</span>';
 
       const idRow = document.createElement('div');
       idRow.className = 'inspector-id-row';
@@ -1286,7 +1291,7 @@
       try {
         const res = await fetch('/api/inbox/ack', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-ZQK-Studio-Token': getStudioToken() },
           body: JSON.stringify({ envelope_id: envId })
         });
         if (!res.ok) throw new Error('Ack failed');
@@ -1300,7 +1305,7 @@
       try {
         const res = await fetch('/api/inbox/ack', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-ZQK-Studio-Token': getStudioToken() },
           body: JSON.stringify({ in_reply_to: eventId })
         });
         if (!res.ok) throw new Error('Ack failed');
@@ -1316,8 +1321,8 @@
       try {
         const res = await fetch('/api/inbox/respond', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ to_agent_id: toAgent, message: msg.trim(), in_reply_to: replyTo })
+          headers: { 'Content-Type': 'application/json', 'X-ZQK-Studio-Token': getStudioToken() },
+          body: JSON.stringify({ to_agent_id: toAgent, message: msg.trim(), in_reply_to: replyTo, await_peer_ack: true })
         });
         if (!res.ok) throw new Error('Respond failed');
         await fetchInbox();
