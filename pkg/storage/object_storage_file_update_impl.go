@@ -17,17 +17,19 @@ func (f *FileObjectStorage) Update(ctx context.Context, secCtx *pkgctx.SecurityC
 	if err != nil || handled {
 		return err
 	}
-	p, err := f.prepareFileObjectUpdate(ctx, secCtx, id, updates)
-	if err != nil {
-		return err
-	}
-	if err := f.mergeFileObjectUpdate(p); err != nil {
-		return err
-	}
-	if err := checkPreCommitContext(p.ctx); err != nil {
-		return err
-	}
-	return f.persistFileObjectUpdate(p)
+	return f.withObjectUpdateLock(ctx, id, func() error {
+		p, err := f.prepareFileObjectUpdate(ctx, secCtx, id, updates)
+		if err != nil {
+			return err
+		}
+		if err := f.mergeFileObjectUpdate(p); err != nil {
+			return err
+		}
+		if err := checkPreCommitContext(p.ctx); err != nil {
+			return err
+		}
+		return f.persistFileObjectUpdate(p)
+	})
 }
 
 // computeUpdatesMap returns a map of field names to new values for fields that were added or changed.
