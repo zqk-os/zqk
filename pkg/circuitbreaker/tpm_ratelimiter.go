@@ -30,6 +30,13 @@ func (rl *TPMRateLimiter) Wait(ctx context.Context, requestedTokens int) error {
 		requestedTokens = rl.tpm
 	}
 
+	var waitTimer *time.Timer
+	defer func() {
+		if waitTimer != nil {
+			waitTimer.Stop()
+		}
+	}()
+
 	for {
 		rl.mu.Lock()
 		now := time.Now()
@@ -55,10 +62,21 @@ func (rl *TPMRateLimiter) Wait(ctx context.Context, requestedTokens int) error {
 		waitDuration := time.Duration(waitSeconds * float64(time.Second))
 		rl.mu.Unlock()
 
+		if waitTimer == nil {
+			waitTimer = time.NewTimer(waitDuration)
+		} else {
+			waitTimer.Reset(waitDuration)
+		}
 		select {
 		case <-ctx.Done():
+			if !waitTimer.Stop() {
+				select {
+				case <-waitTimer.C:
+				default:
+				}
+			}
 			return ctx.Err()
-		case <-time.After(waitDuration):
+		case <-waitTimer.C:
 			// Check again after waiting
 		}
 	}
