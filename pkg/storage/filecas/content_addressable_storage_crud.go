@@ -164,9 +164,16 @@ func (cas *ContentAddressableStorage) Create(objectID string, data []byte, bucke
 	} else if done != nil {
 		// Wait for index update to complete (consistent with Update)
 		var indexErr error
+		indexWaitTimer := time.NewTimer(casIndexUpdateWaitTimeout)
 		select {
 		case indexErr = <-done:
-		case <-time.After(casIndexUpdateWaitTimeout):
+			if !indexWaitTimer.Stop() {
+				select {
+				case <-indexWaitTimer.C:
+				default:
+				}
+			}
+		case <-indexWaitTimer.C:
 			StorageLog(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
 				Warn(LogEventStorageCASIndexUpdateNewObjectTimeoutWarn).
 				Kind(cas.kind).
