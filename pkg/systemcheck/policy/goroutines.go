@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // GoroutinesGate validates that goroutine spawns adhere to goroutinelabels policies.
@@ -45,7 +47,7 @@ func (g *GoroutinesGate) Run(ctx context.Context, opts RunOptions) (*Result, err
 				filepath.Join(root, "internal"),
 			}
 			for _, dir := range dirs {
-				if _, err := os.Stat(dir); os.IsNotExist(err) {
+				if _, err := fileutil.Stat(dir); fileutil.IsNotExist(err) {
 					continue
 				}
 				_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
@@ -78,7 +80,7 @@ func (g *GoroutinesGate) Run(ctx context.Context, opts RunOptions) (*Result, err
 				fullPath = filepath.Join(root, file)
 			}
 
-			f, openErr := os.Open(fullPath)
+			f, openErr := fileutil.Open(fullPath)
 			if openErr != nil {
 				continue
 			}
@@ -166,7 +168,7 @@ func getStagedGoFiles(root string) []string {
 	if cmd == "" {
 		cmd = "git"
 	}
-	out, err := os.ReadFile(filepath.Join(root, ".git", "index"))
+	out, err := fileutil.ReadFile(filepath.Join(root, ".git", "index"))
 	if err != nil && out == nil {
 		return nil
 	}
