@@ -249,7 +249,7 @@ func renderHeader(b *strings.Builder, m *UIModel) {
 }
 
 func renderDynamicMessage(b *strings.Builder, m *UIModel, w int) {
-	msg := m.DynamicMessage
+	msg := m.GetDynamicMessage()
 	if msg == "" {
 		msg = "System operating normally — ambient telemetry stream active"
 	}

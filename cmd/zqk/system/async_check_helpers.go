@@ -194,8 +194,10 @@ func startSchedulerInBackground(projectRoot string, logger logging.Logger, profi
 		})
 
 		// Wait for check with timeout (2 seconds max)
+		checkTimer := time.NewTimer(2 * time.Second)
 		select {
 		case result := <-checkDone:
+			checkTimer.Stop()
 			if result.err != nil {
 				logging.Fluent(logger).Debug("Failed to check scheduler status, will attempt to start").
 					WithError(result.err).
@@ -207,7 +209,7 @@ func startSchedulerInBackground(projectRoot string, logger logging.Logger, profi
 				return
 			}
 			// If not running, continue to start scheduler (stale PID files are cleaned up by IsSchedulerRunning)
-		case <-time.After(2 * time.Second):
+		case <-checkTimer.C:
 			// Timeout - assume scheduler is not running and continue (non-blocking)
 			logging.Fluent(logger).Debug("Scheduler status check timed out, assuming not running and continuing").Log()
 		}
@@ -457,8 +459,10 @@ func setupMetricsAndCleanup(checkCtx *AsyncCheckContext) {
 		metricsBuilder.StartSimple(func() {
 			saveDone <- checkCtx.Metrics.Save(metricsFile)
 		})
+		saveTimer := time.NewTimer(5 * time.Second)
 		select {
 		case err := <-saveDone:
+			saveTimer.Stop()
 			when.When(func() bool { return err == nil }).Then(func() {
 				opCallback.OnComplete(operationID, map[string]any{
 					"metrics_file": metricsFile,
@@ -467,7 +471,7 @@ func setupMetricsAndCleanup(checkCtx *AsyncCheckContext) {
 				opCallback.OnError(operationID, err)
 				logging.Fluent(checkCtx.Logger).Warn("Failed to save metrics").WithError(err).Log()
 			}).Run()
-		case <-time.After(5 * time.Second):
+		case <-saveTimer.C:
 			opCallback.OnError(operationID, errfmt.Errorf("timeout saving metrics file"))
 			logging.Fluent(checkCtx.Logger).Warn("Timeout saving metrics file - metrics may not be saved").Log()
 		}
