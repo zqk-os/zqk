@@ -62,10 +62,11 @@ func TestFetch_CacheAndDiffRoundTrip(t *testing.T) {
 	}
 
 	res1, err := Fetch(ctx, nil, th, srv.URL, FetchOptions{
-		HTTPClient:  srv.Client(),
-		ProjectRoot: root,
-		CacheCAS:    true,
-		Diff:        true,
+		HTTPClient:           srv.Client(),
+		ProjectRoot:          root,
+		CacheCAS:             true,
+		Diff:                 true,
+		AllowPrivateNetworks: true,
 	})
 	if err != nil {
 		t.Fatalf("Fetch 1 failed: %v", err)
@@ -76,10 +77,11 @@ func TestFetch_CacheAndDiffRoundTrip(t *testing.T) {
 
 	body = "<html><body><h1>Version 2</h1></body></html>"
 	res2, err := Fetch(ctx, nil, th, srv.URL, FetchOptions{
-		HTTPClient:  srv.Client(),
-		ProjectRoot: root,
-		CacheCAS:    true,
-		Diff:        true,
+		HTTPClient:           srv.Client(),
+		ProjectRoot:          root,
+		CacheCAS:             true,
+		Diff:                 true,
+		AllowPrivateNetworks: true,
 	})
 	if err != nil {
 		t.Fatalf("Fetch 2 failed: %v", err)
