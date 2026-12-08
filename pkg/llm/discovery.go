@@ -68,7 +68,8 @@ func (h *LocalEngineHarvester) Discover(ctx context.Context) ([]EndpointProfile,
 			continue
 		}
 
-		bodyBytes, err := io.ReadAll(resp.Body)
+		const maxDiscoveryResponseBytes = 4 << 20 // 4 MiB
+		bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxDiscoveryResponseBytes))
 		resp.Body.Close()
 		if err != nil {
 			continue
