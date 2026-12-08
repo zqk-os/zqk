@@ -231,8 +231,15 @@ func executeWithRetry[T any](ctx context.Context, r *ResilientClient, operation 
 		}
 
 		if i < retries-1 {
+			retryTimer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				if isDeadlineOrTimeoutError(ctx, tCtx, ctx.Err()) {
 					return res, r.wrapDeadlineError(ctx, tCtx, ctx.Err())
 				}
@@ -240,7 +247,7 @@ func executeWithRetry[T any](ctx context.Context, r *ResilientClient, operation 
 					return res, cause
 				}
 				return res, ctx.Err()
-			case <-time.After(delay):
+			case <-retryTimer.C:
 			}
 		}
 	}

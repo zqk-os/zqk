@@ -204,10 +204,12 @@ func (s *HolonSupervisor) Shutdown(timeout time.Duration) error {
 		close(done)
 	})
 
+	shutdownTimer := time.NewTimer(timeout)
+	defer shutdownTimer.Stop()
 	select {
 	case <-done:
 		return errors.Join(stopErrors...)
-	case <-time.After(timeout):
+	case <-shutdownTimer.C:
 		return fmt.Errorf("supervisor shutdown timed out after %v", timeout)
 	}
 }
