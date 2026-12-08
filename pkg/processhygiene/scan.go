@@ -25,7 +25,13 @@ type Finding struct {
 func ScanObjects(objects []map[string]any, rules []Rule) []Finding {
 	var out []Finding
 	for _, obj := range objects {
+		if obj == nil {
+			continue
+		}
 		for _, rule := range rules {
+			if rule == nil {
+				continue
+			}
 			if detail, ok := rule.Evaluate(obj); ok {
 				id, _ := obj[fieldID].(string)
 				kind, _ := obj[fieldKind].(string)
@@ -52,10 +58,14 @@ func ScanObjects(objects []map[string]any, rules []Rule) []Finding {
 }
 
 func trimPreview(s string, max int) string {
-	if len(s) <= max {
+	if max <= 0 {
+		return valueEllipsis
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
 		return s
 	}
-	return s[:max] + valueEllipsis
+	return string(runes[:max]) + valueEllipsis
 }
 
 // CountByRule returns finding counts per rule_id.
