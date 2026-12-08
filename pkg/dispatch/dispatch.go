@@ -36,6 +36,9 @@ func Run(
 	if item == nil {
 		return errfmt.Errorf("dispatch: work item is nil")
 	}
+	if runner == nil {
+		return errfmt.Errorf("dispatch: runner is nil")
+	}
 	if item.OperationID == emptyValue {
 		item.OperationID = fmt.Sprintf("%s_%d", item.OperationType, time.Now().UnixNano())
 	}

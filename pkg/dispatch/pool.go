@@ -29,6 +29,9 @@ var (
 // Uses a dedicated budget so it works when the scheduler is not running. Idempotent;
 // subsequent calls are no-ops if already started. Call StopGlobalPool when the server exits.
 func StartGlobalPool(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	globalPoolMu.Lock()
 	defer globalPoolMu.Unlock()
 	if globalPool != nil {
@@ -70,6 +73,12 @@ func RunViaPool(
 	if item == nil {
 		return errfmt.Errorf("dispatch: work item is nil")
 	}
+	if runner == nil {
+		return errfmt.Errorf("dispatch: runner is nil")
+	}
+	if execCtx == nil {
+		execCtx = context.Background()
+	}
 	if item.OperationID == emptyValue {
 		item.OperationID = fmt.Sprintf("%s_%d", item.OperationType, time.Now().UnixNano())
 	}
@@ -88,5 +97,10 @@ func RunViaPool(
 	if err := pool.Submit(execCtx, fn); err != nil {
 		return err
 	}
-	return <-resultCh
+	select {
+	case err := <-resultCh:
+		return err
+	case <-execCtx.Done():
+		return execCtx.Err()
+	}
 }

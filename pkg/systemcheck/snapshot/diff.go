@@ -1,6 +1,8 @@
 package snapshot
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 
@@ -93,17 +95,23 @@ func LoadCheckResults(filePath string) ([]systemcheck.CheckResult, error) {
 	defer file.Close()
 
 	var results []systemcheck.CheckResult
-	decoder := json.NewDecoder(file)
+	reader := bufio.NewReader(file)
 
 	for {
-		var result systemcheck.CheckResult
-		if err := decoder.Decode(&result); err != nil {
-			if err == io.EOF {
+		line, readErr := reader.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			var result systemcheck.CheckResult
+			if err := json.Unmarshal(trimmed, &result); err == nil {
+				results = append(results, result)
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
 				break
 			}
-			continue
+			return results, readErr
 		}
-		results = append(results, result)
 	}
 
 	return results, nil

@@ -32,6 +32,10 @@ func runFeedEmitStatus(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
+		if err := agentfeed.ValidateCallerAgentID(p.agentID); err != nil {
+			return err
+		}
+
 		persona, err := resolveAndValidatePersona(proc, p.personaRef, "emit-status")
 		if err != nil {
 			return err

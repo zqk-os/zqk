@@ -9,15 +9,16 @@ import (
 )
 
 var (
-	reScript   = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>`)
-	reStyle    = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`)
-	reNav      = regexp.MustCompile(`(?is)<nav\b[^>]*>.*?</nav>`)
-	reFooter   = regexp.MustCompile(`(?is)<footer\b[^>]*>.*?</footer>`)
-	reHeader   = regexp.MustCompile(`(?is)<header\b[^>]*>.*?</header>`)
-	reNoScript = regexp.MustCompile(`(?is)<noscript\b[^>]*>.*?</noscript>`)
-	reIframe   = regexp.MustCompile(`(?is)<iframe\b[^>]*>.*?</iframe>`)
-	reSvg      = regexp.MustCompile(`(?is)<svg\b[^>]*>.*?</svg>`)
-	reComment  = regexp.MustCompile(`(?is)<!--.*?-->`)
+	reScript        = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>`)
+	reStyle         = regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`)
+	reNav           = regexp.MustCompile(`(?is)<nav\b[^>]*>.*?</nav>`)
+	reFooter        = regexp.MustCompile(`(?is)<footer\b[^>]*>.*?</footer>`)
+	reHeader        = regexp.MustCompile(`(?is)<header\b[^>]*>.*?</header>`)
+	reNoScript      = regexp.MustCompile(`(?is)<noscript\b[^>]*>.*?</noscript>`)
+	reIframe        = regexp.MustCompile(`(?is)<iframe\b[^>]*>.*?</iframe>`)
+	reSvg           = regexp.MustCompile(`(?is)<svg\b[^>]*>.*?</svg>`)
+	reComment       = regexp.MustCompile(`(?is)<!--.*?-->`)
+	reHiddenElement = regexp.MustCompile(`(?is)<(?:div|span|p|section|article|aside|li|td|a)\b[^>]*style=["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden)[^"']*["'][^>]*>.*?</(?:div|span|p|section|article|aside|li|td|a)>`)
 
 	// Headings
 	reH1 = regexp.MustCompile(`(?is)<h1\b[^>]*>(.*?)</h1>`)
@@ -65,6 +66,7 @@ func ExtractCleanContent(input string) string {
 	s = reIframe.ReplaceAllString(s, "")
 	s = reSvg.ReplaceAllString(s, "")
 	s = reComment.ReplaceAllString(s, "")
+	s = reHiddenElement.ReplaceAllString(s, "")
 
 	// 2. Pre-process blocks and preformatted code
 	s = rePre.ReplaceAllStringFunc(s, func(m string) string {
