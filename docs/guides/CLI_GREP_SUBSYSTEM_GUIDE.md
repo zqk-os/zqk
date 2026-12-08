@@ -34,6 +34,11 @@ The `zqk grep` command group (and alias `zgrep`) provides an integrated suite of
 | `--impact` | - | `bool` | `false` | Compute multi-hop transitive caller impact graph for a symbol across polyglot AST languages | `zqk grep --impact Start --depth 2 -f json` |
 | `--depth` | - | `int` | `2` | Maximum hop depth for `--impact` traversal | `zqk grep --impact Start --depth 3` |
 | `--graph-format` | - | `string` | `""` | Render call/impact graph diagram format: `mermaid` or `dot` (with `--callers`, `--callees`, or `--impact`) | `zqk grep --impact Start --depth 2 --graph-format mermaid` |
+
+## Filtering, Formatting, Telemetry & Index Flags
+
+| Flag / Option | Short | Type | Default | Description | Example |
+|---|---|---|---|---|---|
 | `--max-tokens` | - | `int` | `4000` | Maximum estimated tokens allowed in compact/JSON payload before truncation | `zqk grep 'error' -f compact --max-tokens 2000` |
 | `--max-count` | `-m` | `int` | `100` | Maximum number of matching lines returned | `zqk grep -m 10 'Context'` |
 | `--context` | `-C` | `int` | `0` | Number of context lines before and after each matching line | `zqk grep -C 2 'Validate'` |
