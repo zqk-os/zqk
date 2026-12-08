@@ -43,14 +43,18 @@ func (e *Engine) RegisterDiscoverer(d Discoverer) {
 
 // Discover scans the project according to the provided options.
 func (e *Engine) Discover(ctx context.Context, opts DiscoveryOptions) ([]DiscoveredTarget, error) {
-	cleanRoot := filepath.Clean(opts.ProjectRoot)
-	if cleanRoot == "" {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	root := strings.TrimSpace(opts.ProjectRoot)
+	if root == "" {
 		var err error
-		cleanRoot, err = fileutil.Getwd()
+		root, err = fileutil.Getwd()
 		if err != nil {
 			return nil, errfmt.Newf("failed to determine project root").Wrap(err)
 		}
 	}
+	cleanRoot := filepath.Clean(root)
 
 	// Resolve symlinks on projectRoot to have canonical comparison
 	canonicalRoot, err := filepath.EvalSymlinks(cleanRoot)
@@ -206,16 +210,15 @@ func (e *Engine) collectCandidateFiles(cleanRoot, canonicalRoot string, opts Dis
 				return nil
 			}
 
-			// Security check: Verify path stays strictly within projectRoot (reject symlink escapes)
+			// Security check: Verify path stays strictly within projectRoot (reject symlink escapes
+			// including sibling-prefix directories like /tmp/proj-evil when root is /tmp/proj).
 			canonicalPath, err := filepath.EvalSymlinks(path)
-			if err == nil {
-				if !strings.HasPrefix(canonicalPath, canonicalRoot) {
-					// Outside project root boundary! Skip or reject
-					if info.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
+			if err != nil || !isPathWithinRoot(canonicalPath, canonicalRoot) {
+				// Outside project root boundary or broken symlink! Skip or reject
+				if info.IsDir() {
+					return filepath.SkipDir
 				}
+				return nil
 			}
 
 			name := info.Name()
@@ -303,6 +306,17 @@ func (e *Engine) GenerateTestCaseObject(target DiscoveredTarget, projectRoot str
 	}
 
 	return tcObj, nil
+}
+
+func isPathWithinRoot(targetPath, rootPath string) bool {
+	rel, err := filepath.Rel(rootPath, targetPath)
+	if err != nil {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	return true
 }
 
 func containsString(slice []string, val string) bool {
