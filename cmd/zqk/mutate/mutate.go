@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -26,6 +27,10 @@ func NewMutateCmd() *cobra.Command {
 	})
 	cmd.Flags().Bool("break-glass", false, "Elevated break-glass execution for emergency overrides")
 	cmd.Flags().String("break-glass-reason", "", "Mandatory justification reason when --break-glass is armed (min 10 characters)")
+	// Issue #1916: require storage and session so root middleware initializes Storage + SecurityContext
+	// (.zqk/credentials) and enforces the exact same RBAC permission checks as 'zqk object update/create/delete'.
+	cli.RequireStorage(cmd, true)
+	cli.RequireSession(cmd, true)
 	cli.BindAsyncProgress(cmd, runMutate)
 	return cmd
 }
@@ -158,8 +163,67 @@ func runMutate(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+type permissionChecker interface {
+	CheckPermission(secCtx *pkgctx.SecurityContext, operation string, kind string) error
+}
+
+func normalizeTimestampFieldsForPersistence(data map[string]any) {
+	for k, v := range data {
+		switch tv := v.(type) {
+		case time.Time:
+			data[k] = tv.UTC().Format(time.RFC3339)
+		case *time.Time:
+			if tv != nil {
+				data[k] = tv.UTC().Format(time.RFC3339)
+			}
+		}
+	}
+}
+
+func isPermissionDeniedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "permission denied")
+}
+
 func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine *mutation.TransactionEngine, receipt *mutation.ZQLExecutionReceipt) error {
 	secCtx := proc.SecurityContext()
+	if secCtx == nil {
+		return fmt.Errorf("permission denied: missing security context for mutation persistence")
+	}
+
+	// Preflight RBAC check across every committed mutation before writing any object,
+	// preventing partial persistence if a later statement in the transaction is unauthorized.
+	if checker, ok := proc.Storage().(permissionChecker); ok {
+		for _, r := range receipt.Receipts {
+			if r.Status != mutation.ReceiptStatusCommitted {
+				continue
+			}
+			kind := r.TargetKind
+			if kind == "" {
+				if data, found := engine.Get(ctx, r.TargetID); found {
+					if k, ok := data[objects.FieldKeyKind].(string); ok {
+						kind = k
+					}
+				}
+			}
+			var op string
+			switch r.Action {
+			case mutation.ActionCreateNode:
+				op = "create"
+			case mutation.ActionUpdateNode:
+				op = "update"
+			case mutation.ActionRemoveEdge:
+				op = "delete"
+			default:
+				continue
+			}
+			if err := checker.CheckPermission(secCtx, op, kind); err != nil {
+				return fmt.Errorf("permission denied for %s on %s (%s): %w", op, kind, r.TargetID, err)
+			}
+		}
+	}
 
 	for _, r := range receipt.Receipts {
 		if r.Status != mutation.ReceiptStatusCommitted {
@@ -181,6 +245,7 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 		if r.TargetID != "" {
 			data[objects.FieldKeyID] = r.TargetID
 		}
+		normalizeTimestampFieldsForPersistence(data)
 
 		switch r.Action {
 		case mutation.ActionCreateNode, mutation.ActionUpdateNode:
@@ -205,13 +270,17 @@ func persistCommittedMutations(ctx context.Context, proc *cli.Processor, engine 
 				}
 			} else {
 				if err := proc.Storage().Create(ctx, secCtx, data); err != nil {
+					if isPermissionDeniedErr(err) {
+						return fmt.Errorf("failed to create node %s: %w", r.TargetID, err)
+					}
 					if updateErr := proc.Storage().Update(ctx, secCtx, r.TargetID, data); updateErr != nil {
 						return fmt.Errorf("failed to persist node %s: %w (create error: %v)", r.TargetID, updateErr, err)
 					}
 				}
 			}
 		case mutation.ActionRemoveEdge:
-			if err := proc.Storage().Delete(ctx, secCtx, r.TargetID, false); err != nil {
+			delCtx := proc.WithCLIOperation()
+			if err := proc.Storage().Delete(delCtx, secCtx, r.TargetID, false); err != nil {
 				return fmt.Errorf("failed to delete node %s: %w", r.TargetID, err)
 			}
 		}

@@ -76,7 +76,13 @@ func IsBinary(data []byte) bool {
 }
 
 // IsBinaryFile inspects the first 512 bytes of a file to check for binary content.
+// Non-regular files (FIFOs, sockets, device nodes) are rejected before open so
+// readers never block on named pipes.
 func IsBinaryFile(path string) bool {
+	info, err := fileutil.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return true // Treat missing, unreadable, or non-regular files as skipped
+	}
 	f, err := fileutil.Open(path)
 	if err != nil {
 		return true // Treat unreadable files as skipped/binary
@@ -201,6 +207,9 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 	}
 
 	if !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return nil, nil
+		}
 		if !matchesIncludePattern(root, opts.IncludePatterns) {
 			return nil, nil
 		}
@@ -224,6 +233,11 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 		}, nil
 	}
 
+	var gitIgnore *gitIgnoreMatcher
+	if !opts.NoIgnore {
+		gitIgnore = loadGitIgnoreForRoot(root)
+	}
+
 	var files []collectedFile
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -241,6 +255,12 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 			if shouldSkipDirForOptions(d.Name(), relDir, opts) {
 				return filepath.SkipDir
 			}
+			if gitIgnore.hasRules() && gitIgnore.IsIgnored(relDir, true) {
+				return filepath.SkipDir
+			}
+			if gitIgnore != nil {
+				gitIgnore.loadNestedGitIgnore(path, relDir)
+			}
 			return nil
 		}
 
@@ -248,10 +268,18 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 			return nil
 		}
 
-		if len(opts.ExcludePatterns) > 0 || len(opts.IncludePatterns) > 0 {
+		name := d.Name()
+		if !opts.IncludeHidden && strings.HasPrefix(name, ".") {
+			return nil
+		}
+
+		if gitIgnore.hasRules() || len(opts.ExcludePatterns) > 0 || len(opts.IncludePatterns) > 0 {
 			relPath, relErr := filepath.Rel(root, path)
 			if relErr != nil {
 				relPath = path
+			}
+			if gitIgnore.hasRules() && gitIgnore.IsIgnored(relPath, false) {
+				return nil
 			}
 			if len(opts.IncludePatterns) > 0 && !matchesIncludePattern(relPath, opts.IncludePatterns) {
 				return nil
@@ -261,7 +289,6 @@ func collectFilesWithMeta(root string, opts SearchOptions) ([]collectedFile, err
 			}
 		}
 
-		name := d.Name()
 		// Skip internal index and cache dump files
 		if strings.HasSuffix(name, "_cache.json") || strings.HasSuffix(name, ".cache.json") || strings.HasSuffix(name, ".idx") {
 			return nil
