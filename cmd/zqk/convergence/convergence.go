@@ -55,9 +55,18 @@ func NewConvergenceCmd() *cobra.Command {
 	// Add record-cvs-orchestrate-run subcommand
 	cmd.AddCommand(scheduler.NewRecordCvsOrchestrateRunCmd())
 
-	// Add convergence measure / overseer subcommands
+	// Add convergence measure / overseer subcommands without duplicating
+	// veneer subcommands already registered above (e.g. nest-spawn, nest-link, nest-status).
+	existing := make(map[string]struct{}, len(cmd.Commands()))
+	for _, c := range cmd.Commands() {
+		existing[c.Name()] = struct{}{}
+	}
 	schedConv := scheduler.NewSchedulerConvergenceCmd()
 	for _, sub := range schedConv.Commands() {
+		if _, dup := existing[sub.Name()]; dup {
+			continue
+		}
+		existing[sub.Name()] = struct{}{}
 		cmd.AddCommand(sub)
 	}
 
