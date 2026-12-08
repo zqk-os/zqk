@@ -608,6 +608,9 @@ func newServiceInstallCmd() *cobra.Command {
 		}
 		bin, _ := cmd.Flags().GetString("binary")
 
+		if err := handoffRunningOverseer(cmd.Context(), root); err != nil {
+			return err
+		}
 		st, err := overseer.InstallOverseerLaunchAgent(root, bin)
 		if err != nil {
 			return err
@@ -623,6 +626,29 @@ func newServiceInstallCmd() *cobra.Command {
 		})
 	}
 	return cmd
+}
+
+func handoffRunningOverseer(ctx context.Context, projectRoot string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	client := overseer.NewIPCClient(overseer.SocketPath(projectRoot))
+	if !client.IsRunning() {
+		return nil
+	}
+	if _, err := sendOverseerAction(waitCtx, client, "shutdown", ""); err != nil {
+		return errfmt.Newf("stop running manual overseer before service install").Wrap(err)
+	}
+
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for client.IsRunning() {
+		select {
+		case <-waitCtx.Done():
+			return errfmt.Newf("wait for running overseer to stop before service install").Wrap(waitCtx.Err())
+		case <-ticker.C:
+		}
+	}
+	return nil
 }
 
 func newServiceUninstallCmd() *cobra.Command {

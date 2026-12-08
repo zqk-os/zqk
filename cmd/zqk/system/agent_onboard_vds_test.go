@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
@@ -15,6 +17,13 @@ func TestAgentOnboard_SeedsVDSProfile(t *testing.T) {
 		SkipFileStorage:          true,
 	})
 	tmpDir := proj.Root
+	credentialPath := paths.CredentialsPath(tmpDir)
+	if err := fileutil.EnsureDir(filepath.Dir(credentialPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(credentialPath, []byte(pkgctx.SystemAccountID)); err != nil {
+		t.Fatal(err)
+	}
 
 	originalDir, err := fileutil.Getwd()
 	if err != nil {

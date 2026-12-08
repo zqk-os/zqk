@@ -43,6 +43,11 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		headless, _ := cmd.Flags().GetBool("headless")
 		force, _ := cmd.Flags().GetBool("force")
 		vendorsRaw, _ := cmd.Flags().GetString("vendors")
+		if !detectOnly && !dryRun {
+			if err := requireInitializedForAgentOnboard(root); err != nil {
+				return err
+			}
+		}
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 		sec := proc.SecurityContext()
@@ -70,7 +75,7 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			if !skipPrime {
 				if mcpVendors := resolveOnboardMCPVendorIDs(res, vendorsRaw, allVendors, headless); len(mcpVendors) > 0 {
 					if err := mcp.AutoInstallProjectOnlyForVendors(root, mcpVendors, logger); err != nil {
-						logging.Fluent(logger).Warn("Failed to sync project MCP configs during agent-onboard").WithError(err).Log()
+						return errfmt.Newf("sync project MCP configs during agent-onboard; fix the reported host config and re-run").Wrap(err)
 					}
 				}
 			}
@@ -103,6 +108,13 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		}
 		return nil
 	})(cmd, nil)
+}
+
+func requireInitializedForAgentOnboard(projectRoot string) error {
+	if fileutil.Exists(paths.CredentialsPath(projectRoot)) {
+		return nil
+	}
+	return errfmt.Errorf("project is not initialized; run %s before agent-onboard", paths.CLIUsage("system", "init"))
 }
 
 func resolveOnboardMCPVendorIDs(res *agentonboard.Result, vendorsRaw string, allVendors, headless bool) []string {

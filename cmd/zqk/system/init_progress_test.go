@@ -106,6 +106,15 @@ func TestDetectLegacyCodebase(t *testing.T) {
 		t.Errorf("expected dir with only bin/zqk to be greenfield (not legacy)")
 	}
 
+	// The installer ships bin/zgrep as a symlink to zqk; it is also a ZQK-owned
+	// artifact and must not turn a fresh project into a legacy init (#2701).
+	if err := fileutil.Symlink("zqk", filepath.Join(dir2, "bin", "zgrep")); err != nil {
+		t.Fatal(err)
+	}
+	if detectLegacyCodebase(dir2) {
+		t.Errorf("expected dir with bin/zqk and bin/zgrep symlink to be greenfield (not legacy)")
+	}
+
 	// 3. Dir with bin/zqk, .gitignore, and ANTIGRAVITY.md
 	if err := fileutil.WriteFile(filepath.Join(dir2, ".gitignore"), []byte(".zqk/\n"), paths.FilePerm644); err != nil {
 		t.Fatal(err)

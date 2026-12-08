@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -259,9 +260,7 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 		detectedVendorIDs = append(detectedVendorIDs, string(h.ID))
 	}
 	if err := mcp.AutoInstallProjectOnlyForVendors(projectRoot, detectedVendorIDs, logger); err != nil {
-		logging.Fluent(logger).Warn("Failed to auto-install MCP server configuration").
-			WithError(err).
-			Log()
+		return errfmt.Newf("configure MCP for detected agent hosts; re-run %s after fixing workspace permissions/config", paths.CLIUsage("mcp", "install")).Wrap(err)
 	}
 
 	progress.Step(6, 7, "Ensuring maintenance schedulers and agent boot protocol...")
@@ -1271,7 +1270,7 @@ func isIgnoredInitEntry(projectRoot string, entry fileutil.DirEntry) bool {
 			allZQK := true
 			for _, be := range binEntries {
 				bName := be.Name()
-				if !strings.HasPrefix(bName, "zqk") {
+				if !strings.HasPrefix(bName, "zqk") && !isZQKBinaryAlias(filepath.Join(projectRoot, "bin", bName)) {
 					allZQK = false
 					break
 				}
@@ -1282,6 +1281,18 @@ func isIgnoredInitEntry(projectRoot string, entry fileutil.DirEntry) bool {
 		}
 	}
 	return false
+}
+
+func isZQKBinaryAlias(path string) bool {
+	info, err := fileutil.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(filepath.Base(target), "zqk")
 }
 
 func seedBundledSpecsAndDocs(projectRoot string, logger logging.Logger, progress *initProgress) error {
