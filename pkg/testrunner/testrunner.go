@@ -139,9 +139,9 @@ func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 		if !filepath.IsAbs(fullPath) && projectRoot != "" {
 			fullPath = filepath.Join(projectRoot, cleanPath)
 		}
-		if _, statErr := os.Stat(fullPath); statErr != nil {
+		if _, statErr := fileutil.Stat(fullPath); statErr != nil {
 			base := filepath.Base(cleanPath)
-			if _, statBaseErr := os.Stat(base); statBaseErr == nil {
+			if _, statBaseErr := fileutil.Stat(base); statBaseErr == nil {
 				fullPath = base
 			}
 		}
@@ -183,7 +183,7 @@ func buildDefaultCommand(pathOrID, critID, projectRoot string) string {
 	if !filepath.IsAbs(fullPath) && projectRoot != "" {
 		fullPath = filepath.Join(projectRoot, cleanPath)
 	}
-	if _, err := os.Stat(fullPath); err == nil {
+	if _, err := fileutil.Stat(fullPath); err == nil {
 		if strings.HasSuffix(cleanPath, ".sh") {
 			return fmt.Sprintf("bash %s %s", cleanPath, critID)
 		}
@@ -652,7 +652,7 @@ func setupIsolatedCommandEnv(cmd *exec.Cmd, tmpDir string, baseEnv []string, ext
 		cmd.Env = append(cmd.Env, baseEnv...)
 	}
 	if os.Getenv("DEVELOPER_DIR") == "" {
-		if _, err := os.Stat("/Library/Developer/CommandLineTools"); err == nil {
+		if _, err := fileutil.Stat("/Library/Developer/CommandLineTools"); err == nil {
 			cmd.Env = append(cmd.Env, "DEVELOPER_DIR=/Library/Developer/CommandLineTools")
 		}
 	}
