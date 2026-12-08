@@ -8,3 +8,5 @@
 // Live pbcopy/osascript is also refused while the process is under test
 // (or bound to a test root) unless a NewCommand stub is injected.
 package macos
+
+// BLI-1796717316770255500-facffc7b / PRI-1796717286761753000-a2d25918: test isolation for host paste.
