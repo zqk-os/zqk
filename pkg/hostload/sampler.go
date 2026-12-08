@@ -63,9 +63,12 @@ func (s *osSampler) snapshotFromSample(now time.Time, ncpu int, load1 float64, l
 	idleFrac := -1.0
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if tickOK && s.prevOK && total > s.prevTot {
+	if tickOK && s.prevOK && total > s.prevTot && idle >= s.prevIdle {
 		dTot := total - s.prevTot
 		dIdle := idle - s.prevIdle
+		if dIdle > dTot {
+			dIdle = dTot
+		}
 		sample := float64(dIdle) / float64(dTot)
 		if s.haveEMA {
 			s.idleEMA = 0.5*sample + 0.5*s.idleEMA
