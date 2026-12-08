@@ -162,12 +162,25 @@ func DefaultScenarioExecutor(ctx context.Context, sc Scenario) (int64, int64, er
 	return p, c, nil
 }
 
-// Run executes all configured scenarios using a bounded worker pool and streams events.
-func (r *BatchRunner) emitBatchStarted(stream chan<- StreamEvent) {
+// sendStreamEvent delivers ev to stream unless ctx is canceled, preventing
+// worker or Run deadlocks when an SSE consumer disconnects mid-batch.
+func sendStreamEvent(ctx context.Context, stream chan<- StreamEvent, ev StreamEvent) {
 	if stream == nil {
 		return
 	}
-	stream <- StreamEvent{
+	if ctx == nil {
+		stream <- ev
+		return
+	}
+	select {
+	case stream <- ev:
+	case <-ctx.Done():
+	}
+}
+
+// Run executes all configured scenarios using a bounded worker pool and streams events.
+func (r *BatchRunner) emitBatchStarted(ctx context.Context, stream chan<- StreamEvent) {
+	sendStreamEvent(ctx, stream, StreamEvent{
 		Type:      EventBatchStarted,
 		Timestamp: time.Now().UTC(),
 		Payload: map[string]any{
@@ -175,14 +188,11 @@ func (r *BatchRunner) emitBatchStarted(stream chan<- StreamEvent) {
 			"concurrency":     r.config.Concurrency,
 			"max_tokens":      r.config.MaxTokens,
 		},
-	}
+	})
 }
 
-func (r *BatchRunner) emitBatchCompleted(stream chan<- StreamEvent, res *BatchResult) {
-	if stream == nil {
-		return
-	}
-	stream <- StreamEvent{
+func (r *BatchRunner) emitBatchCompleted(ctx context.Context, stream chan<- StreamEvent, res *BatchResult) {
+	sendStreamEvent(ctx, stream, StreamEvent{
 		Type:        EventBatchCompleted,
 		Timestamp:   time.Now().UTC(),
 		TotalTokens: res.TotalTokens,
@@ -191,19 +201,17 @@ func (r *BatchRunner) emitBatchCompleted(stream chan<- StreamEvent, res *BatchRe
 			"failed":     res.Failed,
 			"duration":   res.Duration.String(),
 		},
-	}
+	})
 }
 
 func (r *BatchRunner) processScenario(ctx context.Context, sc Scenario, stream chan<- StreamEvent) (ScenarioOutcome, int64) {
 	scStart := time.Now()
-	if stream != nil {
-		stream <- StreamEvent{
-			Type:        EventScenarioProgress,
-			ScenarioID:  sc.ID,
-			Timestamp:   time.Now().UTC(),
-			TotalTokens: r.metrics.TotalTokens(),
-		}
-	}
+	sendStreamEvent(ctx, stream, StreamEvent{
+		Type:        EventScenarioProgress,
+		ScenarioID:  sc.ID,
+		Timestamp:   time.Now().UTC(),
+		TotalTokens: r.metrics.TotalTokens(),
+	})
 
 	pTokens, cTokens, err := r.executor(ctx, sc)
 	dur := time.Since(scStart)
@@ -220,28 +228,24 @@ func (r *BatchRunner) processScenario(ctx context.Context, sc Scenario, stream c
 		atomic.AddInt64(&r.metrics.TotalFailures, 1)
 		outcome.Success = false
 		outcome.Error = err.Error()
-		if stream != nil {
-			stream <- StreamEvent{
-				Type:        EventScenarioFailed,
-				ScenarioID:  sc.ID,
-				Timestamp:   time.Now().UTC(),
-				TokensUsed:  pTokens + cTokens,
-				TotalTokens: totTokens,
-				Error:       err.Error(),
-			}
-		}
+		sendStreamEvent(ctx, stream, StreamEvent{
+			Type:        EventScenarioFailed,
+			ScenarioID:  sc.ID,
+			Timestamp:   time.Now().UTC(),
+			TokensUsed:  pTokens + cTokens,
+			TotalTokens: totTokens,
+			Error:       err.Error(),
+		})
 	} else {
 		atomic.AddInt64(&r.metrics.TotalScenariosRun, 1)
 		outcome.Success = true
-		if stream != nil {
-			stream <- StreamEvent{
-				Type:        EventScenarioCompleted,
-				ScenarioID:  sc.ID,
-				Timestamp:   time.Now().UTC(),
-				TokensUsed:  pTokens + cTokens,
-				TotalTokens: totTokens,
-			}
-		}
+		sendStreamEvent(ctx, stream, StreamEvent{
+			Type:        EventScenarioCompleted,
+			ScenarioID:  sc.ID,
+			Timestamp:   time.Now().UTC(),
+			TokensUsed:  pTokens + cTokens,
+			TotalTokens: totTokens,
+		})
 	}
 
 	return outcome, totTokens
@@ -249,7 +253,9 @@ func (r *BatchRunner) processScenario(ctx context.Context, sc Scenario, stream c
 
 // Run executes the batch of scenarios under concurrency and token constraints.
 func (r *BatchRunner) Run(ctx context.Context, stream chan<- StreamEvent) (*BatchResult, error) {
-	r.emitBatchStarted(stream)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	runCtx := ctx
 	var cancel context.CancelFunc
@@ -257,6 +263,8 @@ func (r *BatchRunner) Run(ctx context.Context, stream chan<- StreamEvent) (*Batc
 		runCtx, cancel = context.WithTimeout(ctx, r.config.Timeout)
 		defer cancel()
 	}
+
+	r.emitBatchStarted(runCtx, stream)
 
 	start := time.Now()
 	scenarios := r.config.Scenarios
@@ -312,7 +320,7 @@ func (r *BatchRunner) Run(ctx context.Context, stream chan<- StreamEvent) (*Batc
 		Outcomes:       outcomes,
 	}
 
-	r.emitBatchCompleted(stream, res)
+	r.emitBatchCompleted(runCtx, stream, res)
 
 	if budgetExceeded.Load() {
 		return res, ErrTokenBudgetExceeded
