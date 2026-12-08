@@ -123,6 +123,9 @@ func (p *Pool) IsFallback() bool {
 // Start starts the worker goroutines. They will run until the context is cancelled or Stop() is called.
 // Call Start exactly once; subsequent calls are no-ops.
 func (p *Pool) Start(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	p.mu.Lock()
 	if p.started || p.stopped {
 		p.mu.Unlock()
@@ -193,6 +196,12 @@ func (p *Pool) withSubmissionContext(fn func(runCtx context.Context) error) erro
 
 // If the pool is stopped or the context is cancelled, Submit returns the context error.
 func (p *Pool) Submit(ctx context.Context, fn func(context.Context) error) error {
+	if fn == nil {
+		return errfmt.Errorf("pool work function is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -212,6 +221,12 @@ func (p *Pool) Submit(ctx context.Context, fn func(context.Context) error) error
 // SubmitNonBlocking enqueues a task if the queue has capacity and returns immediately.
 // Returns ErrPoolFull if the work channel is full or the pool is stopped.
 func (p *Pool) SubmitNonBlocking(ctx context.Context, fn func(context.Context) error) error {
+	if fn == nil {
+		return errfmt.Errorf("pool work function is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return p.withSubmissionContext(func(runCtx context.Context) error {
 		w := poolWork{ctx: ctx, fn: fn}
 		select {
@@ -250,15 +265,17 @@ func (p *Pool) Stop() {
 		return
 	}
 
-	// 1. Lock submitMu to ensure no concurrent Submit call is sending on p.work.
-	p.submitMu.Lock()
-	close(p.work)
-	p.submitMu.Unlock()
-
-	// 2. Cancel runCtx so any pending Submit or idle worker unblocks.
+	// 1. Cancel runCtx first so any Submit blocked on a full p.work channel
+	// unblocks via <-runCtx.Done() and releases submitMu.RLock(). Locking
+	// submitMu before cancelling deadlocks when p.work is full.
 	if cancel != nil {
 		cancel()
 	}
+
+	// 2. Lock submitMu to ensure no concurrent Submit call is sending on p.work.
+	p.submitMu.Lock()
+	close(p.work)
+	p.submitMu.Unlock()
 
 	// 3. Wait for workers to drain remaining work and exit.
 	p.wg.Wait()
