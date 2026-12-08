@@ -13,6 +13,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/httpheaders"
 )
 
+const maxMemgraphResponseBytes = 32 * 1024 * 1024
+
 // memgraphClient handles HTTP communication with MemGraph REST API
 //
 //nolint:unused // Reserved for future MemGraph HTTP client implementation
@@ -73,11 +75,13 @@ func (c *memgraphClient) executeQuery(ctx context.Context, query string, params 
 	}
 	defer resp.Body.Close()
 
-	// Read response body (bounded to 16 MiB to prevent unbounded memory allocation)
-	const maxMemgraphResponseBytes = 16 << 20
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMemgraphResponseBytes))
+	// Read bounded response body to prevent unbounded memory growth from oversized responses.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMemgraphResponseBytes+1))
 	if err != nil {
 		return nil, errfmt.Newf("failed to read response").Wrap(err)
+	}
+	if int64(len(body)) > maxMemgraphResponseBytes {
+		return nil, errfmt.Errorf("memgraph response exceeded %d bytes", maxMemgraphResponseBytes)
 	}
 
 	// Check status code

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
@@ -102,14 +101,13 @@ func (o *OpenAITTSGenerator) GenerateAudio(ctx context.Context, req AudioRequest
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		respBytes, _ := readBoundedErrorBody(resp.Body)
 		err := fmt.Errorf("API returned %d: %s", resp.StatusCode, string(respBytes))
 		logging.FluentEvent(logger).Error("openai_tts_failure", err).Log()
 		return "", fmt.Errorf("%w: %v", ErrGenerationFailed, err)
 	}
 
-	const maxTTSAudioBytes = 64 << 20
-	audioData, err := io.ReadAll(io.LimitReader(resp.Body, maxTTSAudioBytes))
+	audioData, err := readBoundedPayload(resp.Body, maxMediaAudioBodyBytes)
 	if err != nil {
 		logging.FluentEvent(logger).Error("openai_tts_failure", err).Log()
 		return "", err
