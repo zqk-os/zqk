@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,7 +52,7 @@ func TestAmbientDaemon_LifecycleAndSignals(t *testing.T) {
 	// 1. Start daemon when already running reports running PID
 	pidPath := ambientPIDFilePath(root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(pidPath)))
-	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(os.Getpid()))))
+	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(startFakeAmbientDaemonPID(t)))))
 
 	var buf bytes.Buffer
 	err := StartDaemon(root, &buf)
@@ -61,18 +60,12 @@ func TestAmbientDaemon_LifecycleAndSignals(t *testing.T) {
 	assert.Contains(t, buf.String(), "already running")
 
 	// 2. Stop daemon sends SIGTERM to running process and clears PID/lock
-	proc := testkit.ManagedCommand(t, t.Context(), "sleep", "15")
-	require.NoError(t, proc.Start())
-	t.Cleanup(func() {
-		if proc.Process != nil {
-			_ = proc.Process.Kill()
-		}
-	})
+	fakePID := startFakeAmbientDaemonPID(t)
 
-	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(proc.Process.Pid))))
+	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(fakePID))))
 	lockPath := singleton.LockFilePath(root, "ambient")
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(lockPath)))
-	require.NoError(t, fileutil.WriteStandardFile(lockPath, []byte(strconv.Itoa(proc.Process.Pid))))
+	require.NoError(t, fileutil.WriteStandardFile(lockPath, []byte(strconv.Itoa(fakePID))))
 
 	err = StopDaemon(root)
 	require.NoError(t, err)
@@ -99,7 +92,7 @@ func TestAmbientDaemon_SupervisionAndOrphanReaping(t *testing.T) {
 	assert.False(t, fileutil.Exists(pidPath), "stale PID file must be cleaned up")
 
 	// 2. PID file discovery and validation
-	proc := testkit.ManagedCommand(t, t.Context(), "sleep", "10")
+	proc := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "sleep 10 & wait", "zqk-ambient", "ambient", "daemon")
 	require.NoError(t, proc.Start())
 	t.Cleanup(func() {
 		if proc.Process != nil {
@@ -191,9 +184,10 @@ func TestAmbientStatus_FormattingAndEdges(t *testing.T) {
 	assert.Equal(t, "stopped", stoppedData["status"])
 
 	// 2. Status running JSON output
+	runningPID := startFakeAmbientDaemonPID(t)
 	pidPath := ambientPIDFilePath(root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(pidPath)))
-	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(os.Getpid()))))
+	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(runningPID))))
 
 	cmdRunning := newStatusCmd()
 	var bufRunning bytes.Buffer
@@ -205,7 +199,7 @@ func TestAmbientStatus_FormattingAndEdges(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bufRunning.Bytes(), &runningData))
 	assert.Equal(t, "ambient", runningData["component"])
 	assert.Equal(t, "running", runningData["status"])
-	assert.Equal(t, float64(os.Getpid()), runningData["pid"])
+	assert.Equal(t, float64(runningPID), runningData["pid"])
 	assert.Equal(t, root, runningData["project_root"])
 }
 
