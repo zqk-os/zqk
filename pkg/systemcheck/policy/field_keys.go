@@ -4,10 +4,11 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // FieldKeysGate checks that object field keys are referenced via objects.FieldKey* constants
@@ -27,7 +28,7 @@ var keyDefRegex = regexp.MustCompile(`FieldKey[a-zA-Z0-9_]+\s*=\s*"([^"]+)"`)
 func (g *FieldKeysGate) Run(ctx context.Context, opts RunOptions) (*Result, error) {
 	return runWithResolvedRoot(opts, func(root string) (*Result, error) {
 		fieldKeysFile := filepath.Join(root, "pkg", "objects", "field_keys.go")
-		content, err := os.ReadFile(fieldKeysFile)
+		content, err := fileutil.ReadFile(fieldKeysFile)
 		if err != nil {
 			return &Result{
 				GateName: g.Name(),
@@ -88,7 +89,7 @@ func (g *FieldKeysGate) Run(ctx context.Context, opts RunOptions) (*Result, erro
 				fullPath = filepath.Join(root, file)
 			}
 
-			f, openErr := os.Open(fullPath)
+			f, openErr := fileutil.Open(fullPath)
 			if openErr != nil {
 				continue
 			}

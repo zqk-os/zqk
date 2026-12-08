@@ -80,7 +80,9 @@ func (a *TerminalAutomator) AppendTimelineEvent(text string) {
 
 // Start begins the process.
 func (a *TerminalAutomator) Start() error {
+	a.mu.Lock()
 	a.startTime = time.Now()
+	a.mu.Unlock()
 	return a.cmd.Start()
 }
 
@@ -96,11 +98,21 @@ func (a *TerminalAutomator) TypeCommandAndCapture(ctx context.Context, command s
 	if err := a.TypeCommand(command); err != nil {
 		return err
 	}
-	return a.capturer.CaptureScreen(ctx, outputPath)
+	if a.capturer != nil {
+		return a.capturer.CaptureScreen(ctx, outputPath)
+	}
+	return nil
 }
 
 // WaitForOutput reads from the process output until it sees the expected string.
 func (a *TerminalAutomator) WaitForOutput(ctx context.Context, expected string) error {
+	a.mu.Lock()
+	alreadySeen := strings.Contains(a.outputLog.String(), expected)
+	a.mu.Unlock()
+	if alreadySeen {
+		return nil
+	}
+
 	ch := make(chan error, 1)
 
 	goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
