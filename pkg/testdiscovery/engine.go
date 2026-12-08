@@ -46,7 +46,7 @@ func (e *Engine) Discover(ctx context.Context, opts DiscoveryOptions) ([]Discove
 	cleanRoot := filepath.Clean(opts.ProjectRoot)
 	if cleanRoot == "" {
 		var err error
-		cleanRoot, err = os.Getwd()
+		cleanRoot, err = fileutil.Getwd()
 		if err != nil {
 			return nil, errfmt.Newf("failed to determine project root").Wrap(err)
 		}

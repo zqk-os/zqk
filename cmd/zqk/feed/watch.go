@@ -46,13 +46,22 @@ func runFeedWatch(cmd *cobra.Command, _ []string) error {
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 
+		reconnectTimer := time.NewTimer(5 * time.Second)
+		defer reconnectTimer.Stop()
 		for {
 			runSubscriberLoop(cmd.Context(), logger, tcpAddr, root, agentID, personaRef, autoAck)
 
+			if !reconnectTimer.Stop() {
+				select {
+				case <-reconnectTimer.C:
+				default:
+				}
+			}
+			reconnectTimer.Reset(5 * time.Second)
 			select {
 			case <-cmd.Context().Done():
 				return nil
-			case <-time.After(5 * time.Second):
+			case <-reconnectTimer.C:
 			}
 		}
 	})(cmd, nil)
@@ -83,6 +92,7 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 	_, _ = conn.Write(append(initBytes, '\n'))
 
 	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var resp map[string]any
