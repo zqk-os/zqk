@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -130,4 +131,46 @@ payload:
 	out := stdout.String()
 	assert.Contains(t, out, "=== ZQK Verification Engine (zqk-vet) ===")
 	assert.Contains(t, out, "RESULT: PASS")
+}
+
+type failingWriter struct {
+	err error
+}
+
+func (f failingWriter) Write(_ []byte) (int, error) {
+	return 0, f.err
+}
+
+func TestRunMain_JSONEncodeError(t *testing.T) {
+	tempDir := t.TempDir()
+	cfgContent := `version: "1.0.0"
+hygiene:
+  check_paths: false
+  check_perms: false
+  check_dups: false
+  check_cli_names: false
+  check_subprocess_hygiene: false
+  check_command_specs: false
+  check_cli_builders: false
+  check_raw_goroutines: false
+tree_police:
+  forbidden_paths: []
+  forbidden_files: []
+payload:
+  required_module_path: ""
+  required_artifacts: []
+`
+	cfgPath := filepath.Join(tempDir, "gates.yaml")
+	require.NoError(t, fileutil.WriteFile(cfgPath, []byte(cfgContent), fileutil.StandardFilePerm))
+
+	var stderr bytes.Buffer
+	code := runMain([]string{
+		"--root", tempDir,
+		"--config", cfgPath,
+		"--suite", " , hygiene , ",
+		"--json",
+	}, failingWriter{err: errors.New("broken stdout")}, &stderr)
+
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr.String(), "zqk-vet: encode json: broken stdout")
 }

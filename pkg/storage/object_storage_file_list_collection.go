@@ -212,7 +212,7 @@ func (f *FileObjectStorage) collectFilePathsWithStrategy(ctx context.Context, ki
 			StorageLog(eventLogger.Logger()).Debug(LogEventStorageListCollectionWalkingAllSubdirsDebug).
 				String("kind_dir", kindDir).
 				Log()
-			err := filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error {
+			err := filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error { //nolint:gosec // G703: kindDir is derived from validated storage root and canonical kind
 				isYAML, walkErr := isYAMLStorageFile(ctx, path, info, err, eventLogger)
 				if walkErr != nil {
 					return walkErr
@@ -314,7 +314,7 @@ func (f *FileObjectStorage) collectFilePathsUsingStrategy(ctx context.Context, _
 	// Walk the directory structure - the strategy tells us where files might be
 	// For path-based strategies, files are in subdirectories
 	// For chrono strategies, files are in date-based subdirectories
-	err := filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error {
+	err := filepath.Walk(kindDir, func(path string, info fileutil.FileInfo, err error) error { //nolint:gosec // G703: kindDir is derived from validated storage root and canonical kind
 		isYAML, walkErr := isYAMLStorageFile(ctx, path, info, err, eventLogger)
 		if walkErr != nil {
 			return walkErr
