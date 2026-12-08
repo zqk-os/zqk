@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -28,9 +29,39 @@ const (
 	ownerExecuteBit     = 0o100
 )
 
+// removeSymlinkIfPresent unlinks path when Lstat shows it is a symbolic link so
+// subsequent writes replace the link itself rather than following it to an
+// external target (#1967).
+func removeSymlinkIfPresent(path string) error {
+	linfo, err := fileutil.Lstat(path)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if linfo.Mode()&fs.ModeSymlink != 0 {
+		return fileutil.Remove(path)
+	}
+	return nil
+}
+
+// writeHookTemplateSafely writes hook content to path after unlinking any
+// symlink at path so template refreshes cannot overwrite files outside the repo.
+func writeHookTemplateSafely(path string, content []byte) error {
+	if err := removeSymlinkIfPresent(path); err != nil {
+		return err
+	}
+	return fileutil.WriteFile(path, content, paths.DirPerm755)
+}
+
 // installHook copies a hook template into place with the executable mode git
-// requires before it will run the hook.
+// requires before it will run the hook. If installedPath is a symlink, the
+// symlink itself is removed first so sync never writes through to an outside file.
 func installHook(templatePath, installedPath string) error {
+	if err := removeSymlinkIfPresent(installedPath); err != nil {
+		return err
+	}
 	return fileutil.CopyExecutableFile(templatePath, installedPath)
 }
 
@@ -142,8 +173,8 @@ func runSyncGitHooks(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		// Check if installed file exists
-		info, err := fileutil.Stat(installedPath)
+		// Check if installed file exists without following symlinks (#1967).
+		info, err := fileutil.Lstat(installedPath)
 		if fileutil.IsNotExist(err) {
 			outOfSync = true
 			if dryRun {
@@ -153,6 +184,22 @@ func runSyncGitHooks(cmd *cobra.Command, args []string) error {
 					return fmt.Errorf("failed to copy hook %s: %w", hook, err)
 				}
 				cmd.Printf("✅ Installed %s hook from template\n", hook)
+				updated = true
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("failed to inspect hook %s: %w", hook, err)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			outOfSync = true
+			if dryRun {
+				cmd.Printf("⚠️  Hook out of sync: %s (installed path is a symlink; would replace with regular file)\n", hook)
+			} else {
+				if err := installHook(templatePath, installedPath); err != nil {
+					return fmt.Errorf("failed to replace symlinked hook %s: %w", hook, err)
+				}
+				cmd.Printf("✅ Updated %s hook from template (replaced symlink with regular file)\n", hook)
 				updated = true
 			}
 			continue
@@ -798,8 +845,8 @@ func EnsureGitHooks(projectRoot string, logger logging.Logger) error {
 
 	for _, h := range standardHooks {
 		templatePath := filepath.Join(toolsDir, h.name)
-		if _, err := fileutil.Stat(templatePath); fileutil.IsNotExist(err) {
-			if err := fileutil.WriteFile(templatePath, []byte(h.template), paths.DirPerm755); err != nil {
+		if _, err := fileutil.Lstat(templatePath); fileutil.IsNotExist(err) {
+			if err := writeHookTemplateSafely(templatePath, []byte(h.template)); err != nil {
 				return fmt.Errorf("failed to write hook template %s: %w", templatePath, err)
 			}
 		}
@@ -812,9 +859,12 @@ func EnsureGitHooks(projectRoot string, logger logging.Logger) error {
 			continue
 		}
 
-		// Install or update if missing or different
+		// Install or update if missing, symlinked, or different (#1967).
 		needsInstall := false
-		if _, err := fileutil.Stat(installedPath); fileutil.IsNotExist(err) {
+		linfo, lerr := fileutil.Lstat(installedPath)
+		if fileutil.IsNotExist(lerr) {
+			needsInstall = true
+		} else if lerr == nil && linfo.Mode()&fs.ModeSymlink != 0 {
 			needsInstall = true
 		} else {
 			eq, _ := compareFiles(templatePath, installedPath)
