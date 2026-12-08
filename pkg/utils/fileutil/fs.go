@@ -387,6 +387,10 @@ func UserHomeDir() (string, error) {
 	return os.UserHomeDir()
 }
 
+func UserCacheDir() (string, error) {
+	return os.UserCacheDir()
+}
+
 func TempDir() string {
 	return os.TempDir()
 }

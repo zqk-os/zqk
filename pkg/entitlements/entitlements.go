@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -75,11 +77,30 @@ func (e *EnterpriseChecker) CheckBundle(ctx context.Context, bundle string) erro
 	return nil
 }
 
-var globalChecker EntitlementChecker
+var (
+	globalCheckerMu sync.RWMutex
+	globalChecker   EntitlementChecker
+)
+
+func setGlobalChecker(checker EntitlementChecker) {
+	globalCheckerMu.Lock()
+	globalChecker = checker
+	globalCheckerMu.Unlock()
+}
+
+func currentChecker() EntitlementChecker {
+	globalCheckerMu.RLock()
+	c := globalChecker
+	globalCheckerMu.RUnlock()
+	if c == nil {
+		return &CommunityChecker{}
+	}
+	return c
+}
 
 func init() {
 	// Initialize default
-	globalChecker = &CommunityChecker{}
+	setGlobalChecker(&CommunityChecker{})
 	LoadLicense()
 }
 
@@ -88,8 +109,8 @@ var DefaultPublicKeyHex = "f670b62c49174106c5787f90f1d7be0a71e166b3bfe316fd828bb
 
 func LoadLicense() {
 	// 1. Check for license in environment variable
-	if licenseStr := os.Getenv(brand.DefaultEnvPrefix + "_LICENSE_KEY"); licenseStr != "" {
-		globalChecker = &EnterpriseChecker{}
+	if licenseStr := strings.TrimSpace(os.Getenv(brand.DefaultEnvPrefix + "_LICENSE_KEY")); licenseStr != "" {
+		setGlobalChecker(&EnterpriseChecker{})
 		return
 	}
 
@@ -110,47 +131,52 @@ func LoadLicense() {
 		}
 	}
 
+	tokenStr := strings.TrimSpace(string(tokenBytes))
+	if tokenStr == "" {
+		return
+	}
+
 	pubKeyBytes, err := hex.DecodeString(DefaultPublicKeyHex)
 	if err != nil {
 		return
 	}
 
 	validator := license.NewValidator(pubKeyBytes)
-	claims, err := validator.Verify(string(tokenBytes))
+	claims, err := validator.Verify(tokenStr)
 	if err != nil {
 		// Invalid or expired, keep CommunityChecker
 		return
 	}
 
 	// Upgrade to EnterpriseChecker with features from claims
-	globalChecker = &EnterpriseChecker{
+	setGlobalChecker(&EnterpriseChecker{
 		Features: claims.Features,
-	}
+	})
 }
 
 // RegisterChecker registers a custom entitlement checker implementation.
 func RegisterChecker(checker EntitlementChecker) {
 	if checker != nil {
-		globalChecker = checker
+		setGlobalChecker(checker)
 	}
 }
 
 // CurrentCheckerForTest returns the active entitlement checker (tests only).
 func CurrentCheckerForTest() EntitlementChecker {
-	return globalChecker
+	return currentChecker()
 }
 
 // CheckEvolveEntitlement verifies if the current runtime is entitled to execute a high-frequency autonomous refactoring cycle.
 func CheckEvolveEntitlement(ctx context.Context, limit int) error {
-	return globalChecker.CheckEvolveLimit(ctx, limit)
+	return currentChecker().CheckEvolveLimit(ctx, limit)
 }
 
 // CheckMeshEntitlement verifies if the current runtime is entitled to use the Autonomous Mesh.
 func CheckMeshEntitlement(ctx context.Context) error {
-	return globalChecker.CheckMeshEntitlement(ctx)
+	return currentChecker().CheckMeshEntitlement(ctx)
 }
 
 // CheckEntitlementBundle verifies if the current runtime is entitled to the specified feature bundle.
 func CheckEntitlementBundle(ctx context.Context, bundle string) error {
-	return globalChecker.CheckBundle(ctx, bundle)
+	return currentChecker().CheckBundle(ctx, bundle)
 }
