@@ -28,6 +28,9 @@ type Result struct {
 
 // Checkout promotes a committed SHA into a detached git worktree under BaseDir.
 func Checkout(ctx context.Context, opt Options) (Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -39,6 +42,9 @@ func Checkout(ctx context.Context, opt Options) (Result, error) {
 	shaIn := strings.TrimSpace(opt.SHA)
 	if shaIn == "" {
 		shaIn = "HEAD"
+	}
+	if strings.HasPrefix(shaIn, "-") {
+		return Result{}, errfmt.Errorf("invalid commit ref %q: must not start with '-'", shaIn)
 	}
 	sha, err := gitTrim(ctx, git, root, "rev-parse", "--verify", shaIn+"^{commit}")
 	if err != nil {
@@ -91,15 +97,15 @@ func Checkout(ctx context.Context, opt Options) (Result, error) {
 		return Result{}, err
 	}
 
-	if err := fileutil.WriteFile(sourceSHAPath(base), []byte(sha+"\n"), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(sourceSHAPath(base), []byte(sha+"\n"), paths.FilePerm644); err != nil {
 		return Result{}, errfmt.Newf("write SOURCE_SHA").Wrap(err)
 	}
 	promoted := zqktime.NowRFC3339UTC()
-	if err := fileutil.WriteFile(filepath.Join(base, paths.LocalCIPromotedAtFile), []byte(promoted+"\n"), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(filepath.Join(base, paths.LocalCIPromotedAtFile), []byte(promoted+"\n"), paths.FilePerm644); err != nil {
 		return Result{}, errfmt.Newf("write PROMOTED_AT").Wrap(err)
 	}
 	env := fmt.Sprintf("workdir=%s\nsha=%s\nshort=%s\ntree=%s\n", workdir, sha, short, tree)
-	if err := fileutil.WriteFile(filepath.Join(base, paths.LocalCICurrentEnvFile), []byte(env), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(filepath.Join(base, paths.LocalCICurrentEnvFile), []byte(env), paths.FilePerm644); err != nil {
 		return Result{}, errfmt.Newf("write CURRENT.env").Wrap(err)
 	}
 
@@ -127,8 +133,16 @@ func swingWorkdir(base, workdir, short string, git GitRun, ctx context.Context, 
 		return fileutil.Symlink(rel, workdir)
 	}
 	if st.Mode()&fileutil.ModeSymlink != 0 {
-		_ = fileutil.Remove(workdir)
-		return fileutil.Symlink(rel, workdir)
+		tmpLink := filepath.Join(base, fmt.Sprintf("workdir.next.%d", os.Getpid()))
+		_ = fileutil.Remove(tmpLink)
+		if err := fileutil.Symlink(rel, tmpLink); err != nil {
+			return err
+		}
+		if err := fileutil.Rename(tmpLink, workdir); err != nil {
+			_ = fileutil.Remove(tmpLink)
+			return err
+		}
+		return nil
 	}
 	if st.IsDir() {
 		legacy := filepath.Join(base, fmt.Sprintf("workdir.legacy.%d", os.Getpid()))
@@ -185,14 +199,14 @@ func writeArchive(ctx context.Context, git GitRun, root, base, sha, short, promo
 	}
 	drop := fmt.Sprintf("sha=%s\nshort=%s\ntar=%s\nsha256=%s\npromoted_at=%s\n",
 		sha, short, filepath.Base(tarPath), sum, promoted)
-	if err := fileutil.WriteFile(filepath.Join(archiveGit, "drop-"+short+".txt"), []byte(drop), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(filepath.Join(archiveGit, "drop-"+short+".txt"), []byte(drop), paths.FilePerm644); err != nil {
 		return err
 	}
 	manifest, err := listDropManifest(archiveGit)
 	if err != nil {
 		return err
 	}
-	if err := fileutil.WriteFile(filepath.Join(archiveGit, "MANIFEST"), []byte(manifest), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(filepath.Join(archiveGit, "MANIFEST"), []byte(manifest), paths.FilePerm644); err != nil {
 		return err
 	}
 	if _, err := git(ctx, archiveGit, "add", "-A"); err != nil {
