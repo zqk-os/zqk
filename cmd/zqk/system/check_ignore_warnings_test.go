@@ -191,6 +191,7 @@ func TestSystemCheckCommandFlagsExitCode(t *testing.T) {
 
 	t.Run("CmdDefault_ExitCode3OnWarnings", func(t *testing.T) {
 		cmd := NewCheckCmd()
+		cli.SetContext(cmd, ctx)
 		if err := cmd.ParseFlags([]string{"--format", "json", "--output", outputPath}); err != nil {
 			t.Fatalf("failed to parse flags: %v", err)
 		}
@@ -203,6 +204,7 @@ func TestSystemCheckCommandFlagsExitCode(t *testing.T) {
 
 	t.Run("CmdIgnoreWarnings_ExitCode0OnWarnings", func(t *testing.T) {
 		cmd := NewCheckCmd()
+		cli.SetContext(cmd, ctx)
 		if err := cmd.ParseFlags([]string{"--format", "json", "--output", outputPath, "--ignore-warnings"}); err != nil {
 			t.Fatalf("failed to parse flags: %v", err)
 		}
@@ -214,6 +216,7 @@ func TestSystemCheckCommandFlagsExitCode(t *testing.T) {
 
 	t.Run("CmdFailLevelError_ExitCode0OnWarnings", func(t *testing.T) {
 		cmd := NewCheckCmd()
+		cli.SetContext(cmd, ctx)
 		if err := cmd.ParseFlags([]string{"--format", "json", "--output", outputPath, "--fail-level", "error"}); err != nil {
 			t.Fatalf("failed to parse flags: %v", err)
 		}
@@ -225,6 +228,7 @@ func TestSystemCheckCommandFlagsExitCode(t *testing.T) {
 
 	t.Run("CmdFailLevelWarning_ExitCode3OnWarnings", func(t *testing.T) {
 		cmd := NewCheckCmd()
+		cli.SetContext(cmd, ctx)
 		if err := cmd.ParseFlags([]string{"--format", "json", "--output", outputPath, "--fail-level", "warning"}); err != nil {
 			t.Fatalf("failed to parse flags: %v", err)
 		}
@@ -237,6 +241,7 @@ func TestSystemCheckCommandFlagsExitCode(t *testing.T) {
 
 	t.Run("CmdIgnoreWarnings_ExitCode1OnErrors", func(t *testing.T) {
 		cmd := NewCheckCmd()
+		cli.SetContext(cmd, ctx)
 		if err := cmd.ParseFlags([]string{"--format", "json", "--output", outputPath, "--ignore-warnings"}); err != nil {
 			t.Fatalf("failed to parse flags: %v", err)
 		}
@@ -249,6 +254,7 @@ func TestSystemCheckCommandFlagsExitCode(t *testing.T) {
 
 	t.Run("CmdFailLevelError_ExitCode1OnErrors", func(t *testing.T) {
 		cmd := NewCheckCmd()
+		cli.SetContext(cmd, ctx)
 		if err := cmd.ParseFlags([]string{"--format", "json", "--output", outputPath, "--fail-level", "error"}); err != nil {
 			t.Fatalf("failed to parse flags: %v", err)
 		}
