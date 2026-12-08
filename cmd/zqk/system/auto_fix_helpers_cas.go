@@ -183,10 +183,12 @@ func fixCASIndexOutOfSync(fixCtx *AutoFixContext, fixKind string, storageProvide
 		return false, ""
 	}
 	// Wait for callback with timeout so tests and CLI never hang (e.g. queue worker blocked).
+	waitTimer := time.NewTimer(casFixWaitTimeout)
+	defer waitTimer.Stop()
 	var updateErr error
 	select {
 	case updateErr = <-done:
-	case <-time.After(casFixWaitTimeout):
+	case <-waitTimer.C:
 		logging.Fluent(fixCtx.Logger).Warn("CAS index update did not complete within timeout").
 			String("object_id", fixCtx.Obj.ID).
 			Kind(fixKind).
@@ -535,10 +537,17 @@ func fixCASMissingHashWithCAS(fixCtx *AutoFixContext, fixKind, kindDir string, c
 			return false, ""
 		}
 		// Wait for index update to complete with timeout (avoid hanging tests/CLI).
+		missingWaitTimer := time.NewTimer(casFixWaitTimeout)
 		var updateErr error
 		select {
 		case updateErr = <-done:
-		case <-time.After(casFixWaitTimeout):
+			if !missingWaitTimer.Stop() {
+				select {
+				case <-missingWaitTimer.C:
+				default:
+				}
+			}
+		case <-missingWaitTimer.C:
 			logging.Fluent(fixCtx.Logger).Warn("CAS index update (missing hash) did not complete within timeout").
 				String("object_id", fixCtx.Obj.ID).
 				String("hash", hash[:16]+"...").

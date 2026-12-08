@@ -2,6 +2,8 @@ package sync
 
 import (
 	"context"
+	"fmt"
+	stdsync "sync"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -25,6 +27,7 @@ type HiveMindSynchronizer struct {
 	store  hivemind.MemoryStore
 	worker Indexer
 	loader ObjectLoader
+	mu     stdsync.Mutex
 	cancel context.CancelFunc
 }
 
@@ -39,8 +42,22 @@ func NewHiveMindSynchronizer(store hivemind.MemoryStore, worker Indexer, loader 
 
 // Start begins the periodic synchronization loop in the background
 func (s *HiveMindSynchronizer) Start(ctx context.Context, interval time.Duration) {
+	if s == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if interval <= 0 {
+		interval = time.Second
+	}
 	syncCtx, cancel := context.WithCancel(ctx)
+	s.mu.Lock()
+	if s.cancel != nil {
+		s.cancel()
+	}
 	s.cancel = cancel
+	s.mu.Unlock()
 
 	goroutinelabels.NewGoroutine("HiveMindSynchronizer", "Periodic reconciliation of graph and vector indices").StartSimple(func() {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -62,13 +79,26 @@ func (s *HiveMindSynchronizer) Start(ctx context.Context, interval time.Duration
 
 // Stop halts the background synchronizer loop
 func (s *HiveMindSynchronizer) Stop() {
-	if s.cancel != nil {
-		s.cancel()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	cancel := s.cancel
+	s.cancel = nil
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 }
 
 // SyncNow performs a single reconciliation pass immediately
 func (s *HiveMindSynchronizer) SyncNow(ctx context.Context) error {
+	if s == nil || s.store == nil || s.loader == nil || s.worker == nil {
+		return fmt.Errorf("hivemind synchronizer dependencies are nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 
 	// Limit to a reasonable batch size per pass

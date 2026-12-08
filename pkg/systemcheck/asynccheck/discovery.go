@@ -246,11 +246,14 @@ func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider sto
 		}).Run()
 	})
 
+	statTimer := time.NewTimer(1 * time.Second)
 	select {
 	case indexExists = <-statDone:
+		statTimer.Stop()
 	case <-ctx.Done():
+		statTimer.Stop()
 		return nil, false, ctx.Err()
-	case <-time.After(1 * time.Second):
+	case <-statTimer.C:
 		indexExists = false
 	}
 
@@ -290,11 +293,14 @@ func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider sto
 	})
 
 	var entries []fileutil.DirEntry
+	readDirTimer := time.NewTimer(2 * time.Second)
 	select {
 	case entries = <-readDirDone:
+		readDirTimer.Stop()
 	case <-ctx.Done():
+		readDirTimer.Stop()
 		return nil, false, ctx.Err()
-	case <-time.After(2 * time.Second):
+	case <-readDirTimer.C:
 		entries = []fileutil.DirEntry{}
 	}
 
