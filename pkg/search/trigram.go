@@ -188,9 +188,16 @@ func indexTargetsIntoPostings(targets []indexedTarget, fileMeta []IndexedFileMet
 				targetChan <- target
 			}
 			close(targetChan)
+			buildTimer := time.NewTimer(trigramBuildWaitTimeout)
 			select {
 			case <-waitDone:
-			case <-time.After(trigramBuildWaitTimeout):
+				if !buildTimer.Stop() {
+					select {
+					case <-buildTimer.C:
+					default:
+					}
+				}
+			case <-buildTimer.C:
 			}
 			close(results)
 		})
