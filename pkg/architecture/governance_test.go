@@ -15,6 +15,7 @@ func TestArchitectureLayeringClassification(t *testing.T) {
 	assert.Equal(t, LayerAppSurface, ClassifyLayer("pkg/mcp"))
 	assert.Equal(t, LayerCoreEngine, ClassifyLayer("pkg/storage/wal"))
 	assert.Equal(t, LayerCoreEngine, ClassifyLayer("pkg/scheduler"))
+	assert.Equal(t, LayerCoreEngine, ClassifyLayer("pkg/orchestration/engine"))
 	assert.Equal(t, LayerFoundation, ClassifyLayer("pkg/concurrency"))
 	assert.Equal(t, LayerFoundation, ClassifyLayer("pkg/objects"))
 }
@@ -33,6 +34,11 @@ func TestFileComplexityBudget(t *testing.T) {
 	_, err = ValidateFileComplexity(normalFile, 2)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "exceeds maximum line budget")
+
+	// Missing file propagates read error
+	lines, err = ValidateFileComplexity(filepath.Join(tempDir, "does-not-exist.go"), 50)
+	assert.Error(t, err)
+	assert.Equal(t, 0, lines)
 }
 
 func TestParsePackageSummary(t *testing.T) {
@@ -40,4 +46,16 @@ func TestParsePackageSummary(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, meta)
 	assert.GreaterOrEqual(t, meta.FileCount, 1)
+
+	// Empty directory yields no Go packages error
+	emptyDir := t.TempDir()
+	meta, err = ParsePackageSummary(emptyDir)
+	assert.Error(t, err)
+	assert.Nil(t, meta)
+	assert.Contains(t, err.Error(), "no Go packages found")
+
+	// Non-existent directory propagates parser.ParseDir error
+	meta, err = ParsePackageSummary(filepath.Join(emptyDir, "missing-subdir"))
+	assert.Error(t, err)
+	assert.Nil(t, meta)
 }
