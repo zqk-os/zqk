@@ -386,6 +386,19 @@ func TestAutoInstallProjectOnlyForVendors_ScopesToDetectedHosts(t *testing.T) {
 	}
 }
 
+func TestAutoInstallProjectOnlyForVendors_ReturnsWriteFailures(t *testing.T) {
+	projectDir := t.TempDir()
+	logger := logging.GetLoggerFromProfile("")
+	require.NoError(t, fileutil.WriteStandardFile(
+		filepath.Join(projectDir, ".mcp.json"),
+		[]byte(`{not-json`),
+	))
+
+	err := mcp.AutoInstallProjectOnlyForVendors(projectDir, []string{"claude_code"}, logger)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), ".mcp.json")
+}
+
 func TestAutoInstall_GlobalNeverTouchesVictimProjects_1339(t *testing.T) {
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)

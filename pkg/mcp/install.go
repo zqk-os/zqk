@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +79,7 @@ func AutoInstallProjectOnlyForVendors(projectRoot string, vendorIDs []string, lo
 	}
 
 	successCount := 0
+	var installErrs []error
 	for _, a := range ide.All() {
 		if _, ok := allowedAdapters[strings.ToLower(strings.TrimSpace(a.Vendor()))]; !ok {
 			continue
@@ -88,11 +90,15 @@ func AutoInstallProjectOnlyForVendors(projectRoot string, vendorIDs []string, lo
 		}
 		if err := InstallToIDE(label, configPath, execPath, projectRoot, logger); err != nil {
 			logging.Fluent(logger).Warn("Failed to install MCP server").IDE(label).WithError(err).Log()
+			installErrs = append(installErrs, fmt.Errorf("%s (%s): %w", label, configPath, err))
 		} else {
 			successCount++
 		}
 	}
 
+	if len(installErrs) > 0 {
+		return fmt.Errorf("one or more requested MCP host configurations failed: %w", errors.Join(installErrs...))
+	}
 	if successCount > 0 {
 		logging.Fluent(logger).Info("Successfully installed ZQK MCP server").Int("ides_configured", successCount).Log()
 	}

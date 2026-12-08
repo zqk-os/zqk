@@ -25,6 +25,7 @@ func TestInstallCmd_RunInProject(t *testing.T) {
 	t.Setenv(zqkenv.ProjectRoot().Name(), tempRoot)
 
 	cmd := NewInstallCmd()
+	cmd.SetArgs([]string{"--host", "ide"})
 	var outBuf bytes.Buffer
 	cmd.SetOut(&outBuf)
 	cmd.SetErr(&outBuf)

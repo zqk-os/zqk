@@ -3,17 +3,22 @@ $schema: "../../schemas/command_spec.schema.json"
 name: "install"
 short: "Install MCP server configurations for supported IDEs"
 description: |
-  Writes or updates IDE MCP configuration for the current ZQK project so Cursor
-  and other clients can attach to the local MCP server. Restart the IDE after
-  install for changes to take effect.
+  Writes or updates MCP configuration only for hosts detected in the current
+  ZQK project, or hosts explicitly selected with --host. Use --all to opt into
+  every supported host and user-global configuration. Restart configured hosts
+  after install for changes to take effect.
 
 args:
   type: "no_args"
 
 help:
   examples:
-    - comment: "Install project MCP config for supported IDEs"
+    - comment: "Install project MCP config for detected hosts"
       command: "%s mcp install"
+    - comment: "Install only for explicitly selected hosts"
+      command: "%s mcp install --host claude_code,ide"
+    - comment: "Preview detected host targeting without writes"
+      command: "%s mcp install --dry-run"
   exclude_flags:
     - "columns"
     - "ignore-scheduler-down"
