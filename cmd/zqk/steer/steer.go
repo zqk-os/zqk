@@ -3,6 +3,7 @@ package steer
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -52,7 +53,7 @@ func writeSteerStructured(cmd *cobra.Command, format string, payload any) (bool,
 		}
 		cmd.Println(string(data))
 		return true, nil
-	case "yaml":
+	case "yaml", "yml":
 		data, err := yaml.Marshal(payload)
 		if err != nil {
 			return true, err
@@ -84,16 +85,24 @@ func runSteer(cmd *cobra.Command, args []string) error {
 
 		cmd.Println("Active Steering State:")
 		if st.LastIntent != "" {
-			cmd.Printf("  Last Intent: %q (applied %s)\n", st.LastIntent, st.LastAppliedAt.Format("2006-01-02 15:04:05 MST"))
+			cmd.Printf("  Last Intent: %q (applied %s)\n", st.LastIntent, st.LastAppliedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 		}
 		cmd.Println("  Active Offsets:")
-		for k, v := range st.ActiveOffsets {
-			cmd.Printf("    • %s: %+.2f\n", k, v)
+		offsetKeys := make([]string, 0, len(st.ActiveOffsets))
+		for k := range st.ActiveOffsets {
+			offsetKeys = append(offsetKeys, k)
+		}
+		slices.Sort(offsetKeys)
+		for _, k := range offsetKeys {
+			cmd.Printf("    • %s: %+.2f\n", k, st.ActiveOffsets[k])
 		}
 		return nil
 	}
 
 	intentText := strings.TrimSpace(args[0])
+	if intentText == "" {
+		return fmt.Errorf("steering intent cannot be blank. Usage: %s", paths.CLIUsage("steer", "<natural language intent>"))
+	}
 
 	if dryRun {
 		parsed := steerpkg.ParseIntent(intentText)
@@ -129,8 +138,13 @@ func runSteer(cmd *cobra.Command, args []string) error {
 	}
 	if len(outcome.SchedulerWeights) > 0 {
 		cmd.Println("  Scheduler Queue Weights:")
-		for k, v := range outcome.SchedulerWeights {
-			cmd.Printf("    • %s: %.2f\n", k, v)
+		weightKeys := make([]string, 0, len(outcome.SchedulerWeights))
+		for k := range outcome.SchedulerWeights {
+			weightKeys = append(weightKeys, k)
+		}
+		slices.Sort(weightKeys)
+		for _, k := range weightKeys {
+			cmd.Printf("    • %s: %.2f\n", k, outcome.SchedulerWeights[k])
 		}
 	}
 	cmd.Printf("✓ Dispatched event '%s'\n", steerpkg.EventSteeringApplied)

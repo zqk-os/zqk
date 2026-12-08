@@ -112,7 +112,7 @@ func validateEpisodeIDs(sessionID, episodeID string) error {
 	if episodeID == "" {
 		return ErrEmptyEpisodeID
 	}
-	if strings.Contains(episodeID, "/") || strings.Contains(episodeID, `\`) || episodeID == "." || episodeID == ".." {
+	if strings.Contains(episodeID, "/") || strings.Contains(episodeID, `\`) || strings.ContainsRune(episodeID, '\x00') || episodeID == "." || episodeID == ".." {
 		return ErrInvalidEpisodeID
 	}
 	for _, r := range episodeID {
