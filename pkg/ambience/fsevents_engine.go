@@ -2,6 +2,7 @@ package ambience
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,13 @@ func NewFSEventsEngine(mesh EventMesh) *FSEventsEngine {
 
 // Start begins listening to file modification events to proactively load context.
 func (e *FSEventsEngine) Start(ctx context.Context) error {
+	if e == nil || e.mesh == nil {
+		return fmt.Errorf("ambience: fsevents engine mesh is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 

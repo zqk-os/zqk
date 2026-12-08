@@ -3097,7 +3097,7 @@ func TestSchedulerStop_ExternalProcessExecution(t *testing.T) {
 	cliCtx := cli.ContextForProjectRoot(proj.Root)
 
 	// 1. Force kill running process
-	sleep1 := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+	sleep1 := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, sleep1.Start())
 	defer func() { _ = sleep1.Process.Kill() }()
 
@@ -3115,7 +3115,7 @@ func TestSchedulerStop_ExternalProcessExecution(t *testing.T) {
 	assert.Contains(t, bufForce.String(), "SIGKILL")
 
 	// 2. Wait for exit with SIGTERM
-	sleep2 := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+	sleep2 := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, sleep2.Start())
 	defer func() { _ = sleep2.Process.Kill() }()
 
@@ -3131,7 +3131,7 @@ func TestSchedulerStop_ExternalProcessExecution(t *testing.T) {
 	assert.NoError(t, err)
 
 	// 3. Fire-and-forget SIGTERM (neither force nor wait)
-	sleep3 := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+	sleep3 := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, sleep3.Start())
 	defer func() { _ = sleep3.Process.Kill() }()
 
@@ -3506,7 +3506,7 @@ func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 
 	// 1. Force kill flow
 	{
-		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 		require.NoError(t, dummyCmd.Start())
 		pid := dummyCmd.Process.Pid
 		defer func() {
@@ -3533,7 +3533,7 @@ func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 
 	// 2. Wait for exit flow
 	{
-		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 		require.NoError(t, dummyCmd.Start())
 		pid := dummyCmd.Process.Pid
 		defer func() {
@@ -3562,7 +3562,7 @@ func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 
 	// 3. Default async stop flow
 	{
-		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 		require.NoError(t, dummyCmd.Start())
 		pid := dummyCmd.Process.Pid
 		defer func() {
@@ -3602,7 +3602,7 @@ func TestSchedulerDaemon_SpawnAndDetached(t *testing.T) {
 	}
 
 	// Test StartSchedulerDaemonForRoot when scheduler is already running
-	dummyCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+	dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, dummyCmd.Start())
 	defer func() {
 		_ = dummyCmd.Process.Kill()
@@ -3793,7 +3793,7 @@ func TestSchedulerCommands_RunStartDirect(t *testing.T) {
 	// Run with context when already running (mocked via dummy PID)
 	cmd := NewStartCmd()
 	cli.SetContext(cmd, cliCtx)
-	dummyCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+	dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, dummyCmd.Start())
 	defer func() {
 		_ = dummyCmd.Process.Kill()
@@ -3933,7 +3933,7 @@ func TestTriggerJob_RunningInAnotherProcess(t *testing.T) {
 	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
 	cliCtx := cli.ContextForProjectRoot(proj.Root)
 
-	dummyCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "30")
+	dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, dummyCmd.Start())
 	defer func() {
 		_ = dummyCmd.Process.Kill()
@@ -4422,7 +4422,7 @@ func TestSchedulerStop_WithSleepProcessAndForce(t *testing.T) {
 	cliCtx := cli.ContextForProjectRoot(proj.Root)
 
 	// Spawn a real benign sleep subprocess to act as the daemon
-	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "60")
+	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 60 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, sleepCmd.Start())
 	defer func() {
 		if sleepCmd.Process != nil {
@@ -4499,7 +4499,7 @@ func TestSchedulerStop_WithSleepProcessAndWaitTimeout(t *testing.T) {
 	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
 	cliCtx := cli.ContextForProjectRoot(proj.Root)
 
-	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "60")
+	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 60 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, sleepCmd.Start())
 	defer func() {
 		if sleepCmd.Process != nil {
@@ -4536,7 +4536,7 @@ func TestSchedulerHelpers_GetInstanceAndEnqueue(t *testing.T) {
 	assert.Error(t, err)
 
 	// 2. Running in another process
-	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "60")
+	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 60 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, sleepCmd.Start())
 	defer func() {
 		if sleepCmd.Process != nil {
@@ -5117,7 +5117,7 @@ func TestRunDump_WithRunningDaemonProcess(t *testing.T) {
 	cliCtx := cli.ContextForProjectRoot(proj.Root)
 
 	// Spawn a real benign sleep subprocess to act as daemon
-	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sleep", "60")
+	sleepCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 60 & wait", "zqk-scheduler", "scheduler", "start")
 	require.NoError(t, sleepCmd.Start())
 	defer func() {
 		if sleepCmd.Process != nil {

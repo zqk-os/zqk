@@ -365,13 +365,15 @@ func (s *CheckCompletionSubscriber) IsActive() bool {
 
 // Wait waits for the operation to complete with a timeout
 func (s *CheckCompletionSubscriber) Wait(timeout time.Duration) error {
+	waitTimer := time.NewTimer(timeout)
+	defer waitTimer.Stop()
 	select {
 	case <-s.done:
 		s.mu.Lock()
 		result := s.result
 		s.mu.Unlock()
 		return result
-	case <-time.After(timeout):
+	case <-waitTimer.C:
 		return errfmt.Errorf("timeout waiting for check completion after %v", timeout)
 	}
 }
@@ -484,6 +486,8 @@ func runCheckAsyncWithFollow(cmd *cobra.Command, args []string, timeout time.Dur
 	})
 
 	// Wait for check completion, timeout, or interrupt (runCtx cancelled on SIGINT)
+	execTimer := time.NewTimer(timeout)
+	defer execTimer.Stop()
 	select {
 	case err := <-checkDone:
 		if progressSubscriber != nil {
@@ -501,7 +505,7 @@ func runCheckAsyncWithFollow(cmd *cobra.Command, args []string, timeout time.Dur
 			return FormatCheckTimeoutError(cmd, args, timeout)
 		}
 		return runCtx.Err() // e.g. context.Canceled when user pressed Ctrl+C
-	case <-time.After(timeout):
+	case <-execTimer.C:
 		return FormatCheckTimeoutError(cmd, args, timeout)
 	}
 }
