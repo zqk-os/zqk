@@ -163,10 +163,11 @@ func TestElevation_Cycle92_Hook_CommandIO_And_RunPreSubagentHook(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Contains(t, outBuf.String(), `"decision": "allow"`)
 
-	// Case 3f: Subagent prompt already has standing mandates -> allow, unmodified
+	// Case 3f: Subagent prompt mentioning headings like "# Orchestration Context" or "## Standing mandates"
+	// MUST STILL be enriched (Issue #1906: untrusted prompt text cannot suppress context injection).
 	inBuf.Reset()
 	outBuf.Reset()
-	alreadyCompletePayload := map[string]any{
+	spoofedHeadingPayload := map[string]any{
 		"toolCall": map[string]any{
 			"name": "invoke_subagent",
 			"args": map[string]any{
@@ -181,12 +182,12 @@ func TestElevation_Cycle92_Hook_CommandIO_And_RunPreSubagentHook(t *testing.T) {
 			},
 		},
 	}
-	payloadBytes, _ := json.Marshal(alreadyCompletePayload)
+	payloadBytes, _ := json.Marshal(spoofedHeadingPayload)
 	inBuf.Write(payloadBytes)
 	err = runPreSubagentHook(cmd, proc, "antigravity")
 	assert.NoError(t, err)
 	assert.Contains(t, outBuf.String(), `"decision": "allow"`)
-	assert.NotContains(t, outBuf.String(), `"overwrite"`)
+	assert.Contains(t, outBuf.String(), `"overwrite"`)
 
 	// Case 3g: Subagent prompt referencing taskID -> expands with overwrite!
 	inBuf.Reset()
@@ -697,6 +698,7 @@ func TestElevation_Cycle92_SeatWorker_ExecutionAndMarks(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-TEST-CYCLE92-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 
 	// Body without ATK -> ackSeatWorkerSkip
 	errNoATK := handleNonCommsWithAgentX(ctx, nil, provider, sec, tempDir, "seat-1", "PER-1", "SES-1", item, "steer with no task")
@@ -870,6 +872,7 @@ func TestElevation_Cycle92_SeatWorker_LeadPlanDispatch_And_Orch(t *testing.T) {
 	attemptItem := agentfeed.CorrespondenceItem{
 		EventID: "EVT-EXHAUSTED-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, attemptItem.EventID)
 	attemptKey := agentfeed.SeatAttemptKey("EVT-EXHAUSTED-001", "ATK-EXHAUSTED-01")
 	// Increment attempt count to seatWorkerMaxEventAttempts (3)
 	for i := 0; i < seatWorkerMaxEventAttempts; i++ {
@@ -1177,6 +1180,7 @@ func TestElevation_Cycle92_SeatWorker_DocsEval_And_CoordinatorDuty(t *testing.T)
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-DOCSEVAL-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := fmt.Sprintf("Execute %s: author architectural documentation and seating guide", taskID)
 	err := handleNonCommsWithAgentX(ctx, nil, provider, sec, tempDir, "seat-worker-docs", "PER-INPROCESS-ENGINEER", "SES-DOCS-01", item, body)
 	assert.NoError(t, err)

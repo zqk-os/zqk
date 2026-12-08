@@ -127,18 +127,7 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 		}
 	}
 
-	// 2. Check the hardcoded default alpha plan.
-	if obj, err := sp.Read(ctx, secCtx, defaultAlphaPriorityPlanID); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
-		if !koi.IsStatus(obj, objects.ObjectStatusComplete) && !koi.IsStatus(obj, objects.ObjectStatusArchived) {
-			// Only use if it has work linked to it
-			if planHasWork(ctx, sp, defaultAlphaPriorityPlanID) {
-				pID, pSumm := summarizePriorityPlan(obj)
-				return pID, pSumm, nil
-			}
-		}
-	}
-
-	// 3. Collect all candidate plans (operational + strategic).
+	// 2. Collect all candidate plans (operational + strategic).
 	// Shared with CLI whats-next so grooming next-columns appear in ambient.
 	// TRACK: follow-up in kernel backlog
 	planStatuses := objects.PlanWhatsNextCandidateStatuses()
@@ -177,10 +166,6 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 		}
 	}
 
-	if len(candidates) == 0 {
-		return "", nil, nil
-	}
-
 	filtered := candidates[:0]
 	for _, obj := range candidates {
 		if planStatusEligible(koi.Status(obj)) {
@@ -188,7 +173,36 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 		}
 	}
 	candidates = filtered
+
+	// Exclude the starter onboarding plan once any real candidate plan exists.
+	hasNonStarter := false
+	for _, obj := range candidates {
+		if koi.ID(obj) != defaultAlphaPriorityPlanID {
+			hasNonStarter = true
+			break
+		}
+	}
+	if hasNonStarter {
+		realOnly := make([]map[string]any, 0, len(candidates))
+		for _, obj := range candidates {
+			if koi.ID(obj) != defaultAlphaPriorityPlanID {
+				realOnly = append(realOnly, obj)
+			}
+		}
+		candidates = realOnly
+	}
+
+	// 3. Fallback to the hardcoded default starter plan only when no real candidate plans exist
+	// (preserving paused-starter resolution on fresh greenfield projects).
 	if len(candidates) == 0 {
+		if obj, err := sp.Read(ctx, secCtx, defaultAlphaPriorityPlanID); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
+			if !koi.IsStatus(obj, objects.ObjectStatusComplete) && !koi.IsStatus(obj, objects.ObjectStatusArchived) {
+				if planHasWork(ctx, sp, defaultAlphaPriorityPlanID) {
+					pID, pSumm := summarizePriorityPlan(obj)
+					return pID, pSumm, nil
+				}
+			}
+		}
 		return "", nil, nil
 	}
 

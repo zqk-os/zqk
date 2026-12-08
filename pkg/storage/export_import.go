@@ -8,6 +8,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage/wal"
 	"gopkg.in/yaml.v3"
 )
 
@@ -89,9 +90,10 @@ const (
 
 // ImportOptions configures import behavior.
 type ImportOptions struct {
-	Mode            ImportMode // create_only or upsert
-	ValidateOnly    bool       // If true, only validate; do not write
-	ContinueOnError bool       // If true, continue after per-object errors
+	Mode                 ImportMode // create_only or upsert
+	ValidateOnly         bool       // If true, only validate; do not write
+	ContinueOnError      bool       // If true, continue after per-object errors
+	AllowPrivilegedKinds bool       // Internal-only opt-in to allow identity/security kinds (e.g. account, role)
 }
 
 // ImportResult holds the result of an import operation.
@@ -119,11 +121,70 @@ const (
 	importSkipReasonAlreadyExists = "already exists"
 )
 
+// privilegedImportKinds enumerates identity and security object kinds that cannot be
+// created or modified through ordinary object import (issue #1848).
+var privilegedImportKinds = map[string]bool{
+	"account":      true,
+	"role":         true,
+	"permission":   true,
+	"capability":   true,
+	"api_key":      true,
+	"credential":   true,
+	"secret":       true,
+	"token":        true,
+	"identity":     true,
+	"rbac_binding": true,
+}
+
 func validateImportObjectID(id string) error {
 	if strings.ContainsAny(id, importIDPathSeparators) || strings.Contains(id, importIDTraversalSegment) {
 		return errfmt.Errorf("invalid object id %q: path separators and traversal segments are not allowed", id)
 	}
+	if strings.TrimSpace(id) != id || strings.HasPrefix(id, ".") {
+		return errfmt.Errorf("invalid object id %q: leading/trailing whitespace or leading dot is not allowed", id)
+	}
+	for _, r := range id {
+		if r > 0x7f {
+			return errfmt.Errorf("invalid object id %q: non-ASCII characters (including homoglyphs) are not allowed", id)
+		}
+		isAlphaNum := (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+		isAllowedPunct := r == '-' || r == '_' || r == '.' || r == ':'
+		if !isAlphaNum && !isAllowedPunct {
+			return errfmt.Errorf("invalid object id %q: character %q is not allowed (permitted: ASCII alphanumeric, '-', '_', '.', ':')", id, r)
+		}
+	}
 	return nil
+}
+
+func validateImportRecord(obj map[string]any, options ImportOptions) error {
+	id, _ := obj[objects.FieldKeyID].(string)
+	if id != emptyValue {
+		if err := validateImportObjectID(id); err != nil {
+			return err
+		}
+	}
+	rawKind, _ := obj[objects.FieldKeyKind].(string)
+	lowerKind := strings.ToLower(strings.TrimSpace(rawKind))
+	if lowerKind == emptyValue {
+		return errfmt.Errorf("invalid object: missing required field %q", objects.FieldKeyKind)
+	}
+	if !options.AllowPrivilegedKinds && privilegedImportKinds[lowerKind] {
+		return errfmt.Errorf("import refused: kind %q is a privileged identity/security kind and cannot be imported", lowerKind)
+	}
+	return nil
+}
+
+func validateImportObjectWALSize(obj map[string]any) error {
+	kind, _ := obj[objects.FieldKeyKind].(string)
+	if StreamStorageEnabledForKind(kind) {
+		return nil
+	}
+	id, _ := obj[objects.FieldKeyID].(string)
+	yamlData, err := yaml.Marshal(obj)
+	if err != nil {
+		return errfmt.Newf(ConstMiscParseImportData).Wrap(err)
+	}
+	return wal.ValidateRecordSize(OpCreate, kind, id, yamlData)
 }
 
 func stripSystemProvenanceFields(obj map[string]any) {
@@ -197,14 +258,19 @@ func validateImportRecordsOnly(
 ) (*ImportResult, error) {
 	for i, obj := range importRecords {
 		id, _ := obj[objects.FieldKeyID].(string)
-		if id != emptyValue {
-			if err := validateImportObjectID(id); err != nil {
-				recordImportFailure(result, id, i, err)
-				if !options.ContinueOnError {
-					return result, err
-				}
-				continue
+		if err := validateImportRecord(obj, options); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return result, err
 			}
+			continue
+		}
+		if err := validateImportObjectWALSize(obj); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return result, err
+			}
+			continue
 		}
 		result.Skipped++
 	}
@@ -224,14 +290,14 @@ func importCreateOnly(
 ) error {
 	for i, obj := range importRecords {
 		id, _ := obj[objects.FieldKeyID].(string)
-		if id != emptyValue {
-			if err := validateImportObjectID(id); err != nil {
-				recordImportFailure(result, id, i, err)
-				if !options.ContinueOnError {
-					return err
-				}
-				continue
+		if err := validateImportRecord(obj, options); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
 			}
+			continue
+		}
+		if id != emptyValue {
 			exists, err := provider.Exists(ctx, secCtx, id)
 			if err != nil {
 				recordImportFailure(result, id, i, err)
@@ -252,6 +318,13 @@ func importCreateOnly(
 		}
 
 		stripSystemProvenanceFields(obj)
+		if err := validateImportObjectWALSize(obj); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
+			}
+			continue
+		}
 		if err := provider.Create(ctx, secCtx, obj); err != nil {
 			recordImportFailure(result, id, i, err)
 			if !options.ContinueOnError {
@@ -282,7 +355,7 @@ func importUpsert(
 			}
 			continue
 		}
-		if err := validateImportObjectID(id); err != nil {
+		if err := validateImportRecord(obj, options); err != nil {
 			recordImportFailure(result, id, i, err)
 			if !options.ContinueOnError {
 				return err
@@ -291,6 +364,13 @@ func importUpsert(
 		}
 
 		stripSystemProvenanceFields(obj)
+		if err := validateImportObjectWALSize(obj); err != nil {
+			recordImportFailure(result, id, i, err)
+			if !options.ContinueOnError {
+				return err
+			}
+			continue
+		}
 
 		exists, err := provider.Exists(ctx, secCtx, id)
 		if err != nil {
