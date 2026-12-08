@@ -174,11 +174,13 @@ func TestInProcess_ObjectImport_ExportRoundTripWithProvenance_Issue1639(t *testi
 		})
 		require.NoError(t, err)
 
-		out, err := executeObjectCommand(t, projA, providerA, "export", objects.KindGoal, "--out", exportFile)
+		projAExport := filepath.Join(projA, "rt.yaml")
+		out, err := executeObjectCommand(t, projA, providerA, "export", objects.KindGoal, "--out", projAExport)
 		require.NoError(t, err, "export output: %s", out)
 
-		exportedBytes, err := fileutil.ReadFile(exportFile)
+		exportedBytes, err := fileutil.ReadFile(projAExport)
 		require.NoError(t, err)
+		require.NoError(t, fileutil.WriteStandardFile(exportFile, exportedBytes))
 		exportedText := string(exportedBytes)
 		assert.Contains(t, exportedText, objects.FieldKeyCreatedAt)
 		assert.Contains(t, exportedText, objects.FieldKeyUpdatedAt)

@@ -23,7 +23,7 @@ func LookPathAgentAPI() string {
 	if p, err := exec.LookPath("agentapi"); err == nil && strings.TrimSpace(p) != "" {
 		return p
 	}
-	home, err := os.UserHomeDir()
+	home, err := fileutil.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		home = strings.TrimSpace(os.Getenv("HOME"))
 	}

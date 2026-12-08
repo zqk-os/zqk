@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
@@ -45,11 +46,25 @@ func (LinuxAdapter) unitPath(e Entry) string {
 	return filepath.Join(home, ".config", "systemd", "user", e.UnitLabel+".service")
 }
 
+func sanitizeSystemdLine(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
+func quoteSystemdArg(s string) string {
+	clean := sanitizeSystemdLine(s)
+	if strings.ContainsAny(clean, " \t\"'\\") {
+		return strconv.Quote(clean)
+	}
+	return clean
+}
+
 func (a LinuxAdapter) Install(e Entry) error {
 	path := a.unitPath(e)
 	if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
 		return errfmt.Newf("mkdir systemd user units").Wrap(err)
 	}
+	cleanRoot := sanitizeSystemdLine(e.AbsRoot)
+	envVal := quoteSystemdArg(zqkenv.ProjectRoot().Name() + "=" + cleanRoot)
 	body := fmt.Sprintf(`[Unit]
 Description=ZQK scheduler for %s
 After=default.target
@@ -57,14 +72,14 @@ After=default.target
 [Service]
 Type=simple
 WorkingDirectory=%s
-Environment=%s=%s
+Environment=%s
 ExecStart=%s scheduler start --foreground
 Restart=on-failure
 RestartSec=5
 
 [Install]
 WantedBy=default.target
-`, e.AbsRoot, e.AbsRoot, zqkenv.ProjectRoot().Name(), e.AbsRoot, e.BinaryRef)
+`, cleanRoot, cleanRoot, envVal, quoteSystemdArg(e.BinaryRef))
 	if err := fileutil.WriteFile(path, []byte(body), paths.FilePerm644); err != nil {
 		return errfmt.Newf("write systemd unit").Wrap(err)
 	}
