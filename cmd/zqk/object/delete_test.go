@@ -62,12 +62,21 @@ func TestInProcess_Delete_SinglePositive(t *testing.T) {
 
 	// Actual delete with --cascade and reason code
 	seedDeleteTargetObject(t, provider, "BLI-DEL-001")
+	reverseIndex := storage.GetGlobalReverseReferenceIndex()
+	reverseIndex.AddReference("BLI-DEL-CHILD", "BLI-DEL-001")
+	require.NoError(t, reverseIndex.SaveCache(tempDir))
 	out, err = executeObjectCommand(t, tempDir, provider, "delete", "BLI-DEL-001", "--cascade", testDeleteReasonCode)
 	assert.NoError(t, err, "delete output: %s", out)
 
 	exists, err = provider.Exists(ctx, secCtx, "BLI-DEL-001")
 	require.NoError(t, err)
 	assert.False(t, exists, "object should be deleted")
+
+	reloadedIndex := storage.NewReverseReferenceIndexForProject(tempDir)
+	loaded, err := reloadedIndex.LoadCache(tempDir)
+	require.NoError(t, err)
+	require.True(t, loaded)
+	assert.Empty(t, reloadedIndex.GetDependents("BLI-DEL-001"), "delete must persist reverse-index key removal")
 }
 
 func TestInProcess_Delete_CascadeAndUnlink(t *testing.T) {

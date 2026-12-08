@@ -152,6 +152,9 @@ func updateReverseReferenceIndexOnDelete(objectID string) {
 	if objectID == emptyValue {
 		return
 	}
+	// A fresh CLI process may only have the persisted index. Load it before
+	// mutation so the stale disk key is removed rather than loaded afterward.
+	ensureReverseReferenceIndexLoaded(reverseReferenceBoundProjectRoot())
 	index := GetGlobalReverseReferenceIndex()
 	index.RemoveObject(objectID)
 	afterReverseReferenceIndexMutation()

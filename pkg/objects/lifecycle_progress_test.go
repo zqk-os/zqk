@@ -1,7 +1,6 @@
 package objects
 
 import (
-	"strings"
 	"testing"
 )
 
@@ -54,14 +53,14 @@ func TestNextProgressLifecycleStatus(t *testing.T) {
 	}
 }
 
-func TestNextProgressLifecycleStatus_RefusesNonProgressOnlyEdges(t *testing.T) {
+func TestNextProgressLifecycleStatus_DecisionActiveAdvancesToApproved(t *testing.T) {
 	t.Parallel()
 
 	got, err := NextProgressLifecycleStatus(KindDecision, ObjectStatusActive)
-	if err == nil {
-		t.Fatalf("NextProgressLifecycleStatus(active decision) = %q, want error", got)
+	if err != nil {
+		t.Fatalf("NextProgressLifecycleStatus(active decision): %v", err)
 	}
-	if !strings.Contains(err.Error(), "never selects archive, parking, failure, or system statuses") {
-		t.Fatalf("expected safe-action guidance, got: %v", err)
+	if got != ObjectStatusApproved {
+		t.Fatalf("NextProgressLifecycleStatus(active decision) = %q, want %q", got, ObjectStatusApproved)
 	}
 }

@@ -3,6 +3,7 @@ package object
 import (
 	"testing"
 
+	decisionlifecycle "github.com/zqk-os/zqk/packs/decision/bldr_lifecycle_v1"
 	"github.com/zqk-os/zqk/packs/work/bldr_lifecycle_v1"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -30,6 +31,17 @@ func TestIsNonProgressLifecycleProbeCandidate_AllowsSuccessTerminals(t *testing.
 	}
 	if !isNonProgressLifecycleProbeCandidate(objects.ObjectStatusError, objects.Status{System: true}) {
 		t.Fatal("expected system error status to be skipped")
+	}
+}
+
+func TestQuestionLifecycle_OpenProgressesPastOriginated(t *testing.T) {
+	t.Parallel()
+
+	lc := decisionlifecycle.NewQuestionLifecycleBuilder().Build()
+	originated := getPercentComplete(objects.ObjectStatusOriginated, lc.PercentComplete)
+	open := getPercentComplete(objects.ObjectStatusOpen, lc.PercentComplete)
+	if open <= originated {
+		t.Fatalf("question open percent_complete=%v must exceed originated=%v", open, originated)
 	}
 }
 

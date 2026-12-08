@@ -42,6 +42,17 @@ func TestPreliminaryCASIssue(t *testing.T) {
 	}
 }
 
+func TestOutputTable_DoesNotPrintPassWithPreliminaryCASBlocker(t *testing.T) {
+	results := []CheckResult{{
+		ObjectID:   "PER-PROPOSED-001",
+		ObjectKind: objects.KindPersona,
+		Status:     "proposed",
+	}}
+	if !hasPreliminaryCASBlocker(results) {
+		t.Fatal("preliminary CAS object must suppress the success banner")
+	}
+}
+
 func TestOutputJSONL(t *testing.T) {
 	t.Parallel()
 	// Create a temporary file for output

@@ -231,6 +231,7 @@ func outputGroupFooter(out io.Writer, result *storage.QueryResult, groupKey stri
 // outputTableForObjects outputs a table for a list of objects
 func outputTableForObjects(out io.Writer, cmd *cobra.Command, objectList []map[string]any, spec *objects.Spec, tableFieldOrder []string) {
 	columnFields, columnWidths, columnHeaders := parseTableColumns(cmd, spec, tableFieldOrder)
+	widenDefaultIDColumn(cmd, objectList, columnFields, columnWidths)
 
 	rowChan := make(chan []string)
 	goroutinelabels.NewGoroutine("object_table_stream", "streaming object table rows").
@@ -248,6 +249,44 @@ func outputTableForObjects(out io.Writer, cmd *cobra.Command, objectList []map[s
 
 	_ = clipkg.StreamTable(out, "", columnHeaders, columnWidths, rowChan)
 	fmt.Fprint(out, "\n")
+}
+
+func widenDefaultIDColumn(cmd *cobra.Command, objectList []map[string]any, fields []string, widths []int) {
+	if idColumnWidthExplicit(cmd) {
+		return
+	}
+	idColumn := -1
+	for i, field := range fields {
+		if field == objects.FieldKeyID {
+			idColumn = i
+			break
+		}
+	}
+	if idColumn < 0 || idColumn >= len(widths) {
+		return
+	}
+	for _, obj := range objectList {
+		id := clipkg.GetDisplayValue(obj, objects.FieldKeyID, false)
+		if width := len([]rune(id)); width > widths[idColumn] {
+			widths[idColumn] = width
+		}
+	}
+}
+
+func idColumnWidthExplicit(cmd *cobra.Command) bool {
+	if cmd == nil {
+		return false
+	}
+	for _, flagName := range []string{"columns", "fields"} {
+		flag := cmd.Flags().Lookup(flagName)
+		if flag == nil || !flag.Changed {
+			continue
+		}
+		if strings.Contains(flag.Value.String(), "id:") {
+			return true
+		}
+	}
+	return false
 }
 
 func parseTableColumns(cmd *cobra.Command, spec *objects.Spec, tableFieldOrder []string) (fields []string, widths []int, headers []string) {

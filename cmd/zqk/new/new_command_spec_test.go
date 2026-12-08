@@ -186,6 +186,32 @@ func TestNewKindConvenienceCommands_Execution(t *testing.T) {
 	}
 }
 
+func TestNewKindConvenienceCommands_HonorOutputFlag(t *testing.T) {
+	testRoot := setupTestProjectRoot(t)
+	cmd := NewNewCmd()
+	question, _, err := cmd.Find([]string{"question"})
+	if err != nil {
+		t.Fatalf("find question command: %v", err)
+	}
+	outputFlag := question.Flags().Lookup("output")
+	if outputFlag == nil {
+		t.Fatal("zqk new question must accept --output")
+	}
+	if outputFlag.Shorthand != "o" {
+		t.Fatalf("zqk new question output shorthand=%q, want %q", outputFlag.Shorthand, "o")
+	}
+
+	outputPath := filepath.Join(testRoot, "question-output.txt")
+	cmd = NewNewCmd()
+	cmd.SetArgs([]string{"question", "--title", "Output routing probe", "--output", outputPath})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("zqk new question --output: %v", err)
+	}
+	if data, err := fileutil.ReadFile(outputPath); err != nil || len(data) == 0 {
+		t.Fatalf("--output file not written: err=%v data=%q", err, data)
+	}
+}
+
 func TestRunNewCommandSpec_ValidationErrors(t *testing.T) {
 	cmd := NewNewCmd()
 	cmd.SetArgs([]string{"command-spec", "   "})

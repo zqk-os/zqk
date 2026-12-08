@@ -155,6 +155,9 @@ func flushObjectMutationVisibility(proc *cli.Processor, op string, affectedKinds
 
 func flushDeleteVisibility(cmd *cobra.Command, proc *cli.Processor, id string, cascade bool, kinds []string) time.Duration {
 	duration, err := executeDurabilityFlush(proc, kinds)
+	// Delete must persist reverse-index removal before this short-lived CLI
+	// process exits; the normal debounce can otherwise leave stale disk keys.
+	storage.FlushReverseReferenceIndexPersist()
 	if err != nil {
 		evt := logging.FluentEvent(proc.Logger()).Warn("Persist flush after delete timed out, but object is removed").
 			WithError(err).

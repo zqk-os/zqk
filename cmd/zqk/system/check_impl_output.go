@@ -583,7 +583,13 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	// Pending count may already have been cleared by maybeClearStaleAutofixBatchesAfterLiveGreen.
 	pendingAutofixBatches := countUnprocessedAutofixBatches(projectRoot)
 	liveClean := len(grouped.PublicTier1)+len(grouped.InternalTier1)+len(grouped.PublicTier2)+len(grouped.InternalTier2)+len(grouped.PublicTier3)+len(grouped.InternalTier3) == 0
-	allViolationsResolved := liveClean && pendingAutofixBatches == 0
+	draftInv := storage.InventoryObjectDraftPlane(projectRoot)
+	allViolationsResolved := liveClean &&
+		pendingAutofixBatches == 0 &&
+		!hasPreliminaryCASBlocker(results) &&
+		casDupInv.DuplicateCount == 0 &&
+		revOrphanInv.OrphanCount == 0 &&
+		len(draftInv.DualPlaneIDs) == 0
 	if pendingAutofixBatches > 0 {
 		writeUnprocessedAutofixBatches(&buf, pendingAutofixBatches, terminalWidth)
 	}
@@ -634,6 +640,15 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	outWriter := logging.GetCommandOutputWriter(cli.CommandContextOr(cmd, nil))
 	_, err := outWriter.Write([]byte(buf.String()))
 	return err
+}
+
+func hasPreliminaryCASBlocker(results []CheckResult) bool {
+	for _, result := range results {
+		if _, blocked := preliminaryCASIssue(result); blocked {
+			return true
+		}
+	}
+	return false
 }
 
 // writeValidationRunIssues writes a prominent "Validation run issues" section so these are visible without digging through logs.

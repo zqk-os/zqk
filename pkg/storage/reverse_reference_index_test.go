@@ -66,6 +66,17 @@ func TestReverseReferenceIndex_RemoveObject(t *testing.T) {
 	}
 }
 
+func TestReverseReferenceIndex_RemoveObjectPurgesDeletedReferencedID(t *testing.T) {
+	index := NewReverseReferenceIndex()
+
+	index.AddReference("BLI-CHILD", "BLI-DELETED")
+	index.RemoveObject("BLI-DELETED")
+
+	if deps := index.GetDependents("BLI-DELETED"); len(deps) != 0 {
+		t.Fatalf("deleted object remains as reverse-index key with dependents %v", deps)
+	}
+}
+
 // TestReverseReferenceIndex_UpdateReferences tests UpdateReferences (old refs -> new refs).
 func TestReverseReferenceIndex_UpdateReferences(t *testing.T) {
 	index := NewReverseReferenceIndex()

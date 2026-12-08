@@ -680,6 +680,7 @@ func resolveSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targe
 			{"priority_plan_refs", true},
 		},
 		"policy": {
+			{"interaction_policy_refs", true},
 			{"policy_refs", true},
 		},
 		"goal": {

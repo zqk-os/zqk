@@ -98,6 +98,34 @@ func TestReverseReferenceIndex_CUDPersistsAcrossProcessRestart(t *testing.T) {
 	}
 }
 
+func TestReverseReferenceIndex_DeleteLoadsBeforeMutationAndPersists(t *testing.T) {
+	resetReverseReferenceIndexSyncForTest(t)
+	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
+
+	tmpDir := t.TempDir()
+	persisted := NewReverseReferenceIndexForProject(tmpDir)
+	persisted.AddReference("BLI-CHILD-001", "BLI-DELETED-001")
+	if err := persisted.SaveCache(tmpDir); err != nil {
+		t.Fatalf("seed reverse-reference cache: %v", err)
+	}
+
+	// Simulate a fresh short-lived CLI process: root is known but the cache has
+	// not yet been loaded when the delete hook runs.
+	GetGlobalReverseReferenceIndex().Clear()
+	revRefBoundRoot.Store(tmpDir)
+	updateReverseReferenceIndexOnDelete("BLI-DELETED-001")
+	FlushReverseReferenceIndexPersist()
+
+	reloaded := NewReverseReferenceIndexForProject(tmpDir)
+	loaded, err := reloaded.LoadCache(tmpDir)
+	if err != nil || !loaded {
+		t.Fatalf("reload reverse-reference cache: loaded=%v err=%v", loaded, err)
+	}
+	if deps := reloaded.GetDependents("BLI-DELETED-001"); len(deps) != 0 {
+		t.Fatalf("deleted ID persisted as stale reverse-index key: %v", deps)
+	}
+}
+
 func reverseReferenceIndexUnreadableCacheRoot(t *testing.T) string {
 	t.Helper()
 	tmpDir := t.TempDir()

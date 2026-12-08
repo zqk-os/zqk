@@ -110,6 +110,28 @@ func TestResolveRefFieldForTarget(t *testing.T) {
 	if !strings.Contains(err.Error(), "no compatible reference field found") {
 		t.Fatalf("unexpected error message: %v", err)
 	}
+
+	persona := map[string]any{
+		objects.FieldKeyKind:                  objects.KindPersona,
+		objects.FieldKeyInteractionPolicyRefs: []any{},
+		objects.FieldKeyAgentSkillRefs:        []any{},
+		objects.FieldKeyRelatedObjectRefs:     []any{},
+	}
+	field, isSlice, err = resolveRefFieldForTarget(nil, persona, objects.KindPolicy, "POL-AGENT-TEST")
+	if err != nil {
+		t.Fatalf("resolve persona policy field: %v", err)
+	}
+	if field != objects.FieldKeyInteractionPolicyRefs || !isSlice {
+		t.Fatalf("persona policy resolved to (%s, %v), want interaction_policy_refs slice", field, isSlice)
+	}
+
+	field, isSlice, err = resolveRefFieldForTarget(nil, persona, objects.KindAgentSkill, "ASK-TEST")
+	if err != nil {
+		t.Fatalf("resolve persona skill field: %v", err)
+	}
+	if field != objects.FieldKeyAgentSkillRefs || !isSlice {
+		t.Fatalf("persona skill resolved to (%s, %v), want agent_skill_refs slice", field, isSlice)
+	}
 }
 
 func TestFindInTypedRefFields(t *testing.T) {

@@ -63,6 +63,10 @@ func NewNewCmd() *cobra.Command {
 		"(privileged kinds; same last-draft pointer)",
 		"(elevated kinds; Enterprise license or zqk-admin)",
 	)
+	root.Long = strings.ReplaceAll(root.Long,
+		"Default output path when --output is omitted: .zqk/drafts/<name>-<timestamp>.yaml\nUse --output - for stdout.",
+		"Mint command output defaults to stdout. Use --output/-o <path> to write it to a file, or --output - for stdout.",
+	)
 	if root.Long != "" {
 		root.Long = newRootIntro() + "\n\n" + root.Long
 	} else {
@@ -138,6 +142,7 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 	cmd.Flags().Bool("cas", false, "Directly materialize the object into CAS storage")
 	cmd.Flags().Bool("trace-pipeline", false, "Auto-run workflow gen-trace-pipeline after mint (opt-in)")
 	cmd.Flags().Bool("skip-trace-pipeline", false, "Deprecated: auto-run is disabled by default; trace pipeline is opt-in via --trace-pipeline")
+	cli.AddCommonFlags(cmd)
 	ensureRelationalFlags(cmd)
 	return cmd
 }

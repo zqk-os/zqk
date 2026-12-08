@@ -611,6 +611,10 @@ func TestCycle121_CreateHelpersAndCLI(t *testing.T) {
 	out, err = executeObjectCommand(t, tempDir, provider, "create", "backlog_item", "--data", createPayload, "--dry-run")
 	assert.NoError(t, err, "create dry-run: %s", out)
 
+	invalidQuestionID := `{"id":"QST-EXAMPLE-001","kind":"question","title":"Invalid prefix probe"}`
+	_, err = executeObjectCommand(t, tempDir, provider, "create", "question", "--data", invalidQuestionID, "--dry-run")
+	assert.Error(t, err, "create dry-run must reject the same invalid ID prefix as real create")
+
 	// Create negative: missing kind
 	_, err = executeObjectCommand(t, tempDir, provider, "create")
 	assert.Error(t, err)

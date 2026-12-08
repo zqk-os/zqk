@@ -1,6 +1,8 @@
 package object
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -68,5 +70,24 @@ func TestParseTableColumns_projectionMergesFieldsFlagWidths(t *testing.T) {
 	}
 	if w[0] != 50 || w[1] != 10 || w[2] != 25 {
 		t.Fatalf("expected custom widths from --fields, got %v", w)
+	}
+}
+
+func TestOutputTableForObjects_DefaultIDColumnNeverTruncatesIDs(t *testing.T) {
+	t.Parallel()
+
+	cmd := &cobra.Command{}
+	cmd.Flags().String("columns", "", "")
+	id := "POL-WORKFLOW-EXAMPLE-LONG-COPYABLE-001"
+	objects := []map[string]any{{
+		"id":     id,
+		"title":  "A policy with a deliberately long title",
+		"status": "active",
+	}}
+
+	var out bytes.Buffer
+	outputTableForObjects(&out, cmd, objects, nil, nil)
+	if !strings.Contains(out.String(), id) {
+		t.Fatalf("default table truncated object ID %q:\n%s", id, out.String())
 	}
 }

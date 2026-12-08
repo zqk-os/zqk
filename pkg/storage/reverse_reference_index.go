@@ -297,6 +297,25 @@ func (r *ReverseReferenceIndex) RemoveObject(objectID string) {
 			return nil
 		}
 
+		// Remove the deleted ID as a referenced-object key as well as removing
+		// its outgoing references. Leaving this key behind makes the persisted
+		// cache claim a deleted object is still live.
+		for _, dependentID := range r.index[objectID] {
+			refs := r.forwardIndex[dependentID]
+			newRefs := make([]string, 0, len(refs))
+			for _, ref := range refs {
+				if ref != objectID {
+					newRefs = append(newRefs, ref)
+				}
+			}
+			if len(newRefs) == 0 {
+				delete(r.forwardIndex, dependentID)
+			} else {
+				r.forwardIndex[dependentID] = newRefs
+			}
+		}
+		delete(r.index, objectID)
+
 		if r.forwardIndex != nil {
 			refs := r.forwardIndex[objectID]
 			for _, referencedID := range refs {

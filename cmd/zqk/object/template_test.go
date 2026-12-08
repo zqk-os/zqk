@@ -256,3 +256,37 @@ func TestTemplate_AgentTaskIncludesArtifacts(t *testing.T) {
 		t.Fatalf("expected artifacts not to be commented out as optional in agent_task template, got:\n%s", out)
 	}
 }
+
+func TestTemplate_PersonaIncludesPromotionReferenceFields(t *testing.T) {
+	tempDir, provider, _, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	out, err := executeObjectCommand(t, tempDir, provider, "template", "persona")
+	if err != nil {
+		t.Fatalf("template persona failed: %v", err)
+	}
+	for _, field := range []string{
+		"interaction_policy_refs:",
+		"agent_skill_refs:",
+		"goal_refs:",
+		"mission_refs:",
+		"vocabulary_scheme_refs:",
+	} {
+		if !strings.Contains(out, field) {
+			t.Errorf("persona template missing promotion/discovery field %q:\n%s", field, out)
+		}
+	}
+}
+
+func TestTemplate_DocumentsAcceptedIDPrefixes(t *testing.T) {
+	tempDir, provider, _, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	out, err := executeObjectCommand(t, tempDir, provider, "template", "question")
+	if err != nil {
+		t.Fatalf("template question failed: %v", err)
+	}
+	if !strings.Contains(out, "Accepted ID prefixes:") || !strings.Contains(out, "QUE-") {
+		t.Fatalf("question template must document its accepted ID prefix:\n%s", out)
+	}
+}

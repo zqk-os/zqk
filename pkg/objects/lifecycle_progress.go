@@ -183,6 +183,7 @@ func IsSuccessLifecycleTerminal(candidate string) bool {
 		ObjectStatusCompleted,
 		ObjectStatusImplemented,
 		ObjectStatusSuccess,
+		ObjectStatusApproved,
 		ObjectStatusResolved: // TRACK: technical_debt verifying→resolved remains a success path.
 		return true
 	default:

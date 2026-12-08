@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
@@ -100,7 +101,14 @@ func generateTemplate(kind string, kindFields *objects.KindFields, _ *logging.Ev
 	// Write header comment
 	fmt.Fprintf(&builder, "# Template for %s object\n", kind)
 	fmt.Fprintf(&builder, "# Fill in the values below and use: %s object create %s --file <this-file>\n", paths.CLICommandName, kind)
-	builder.WriteString("# (File will be automatically removed after successful creation)\n\n")
+	builder.WriteString("# The input file is retained after creation.\n")
+	idValidator := validation.GetIDValidator()
+	if err := idValidator.LoadPatterns(); err == nil {
+		if prefixes := idValidator.GetValidPrefixes(kind); len(prefixes) > 0 {
+			fmt.Fprintf(&builder, "# Accepted ID prefixes: %s\n", strings.Join(prefixes, ", "))
+		}
+	}
+	builder.WriteString("\n")
 
 	// Start YAML object
 	builder.WriteString("kind: ")
@@ -144,7 +152,7 @@ func generateTemplate(kind string, kindFields *objects.KindFields, _ *logging.Ev
 			requiredFields = append(requiredFields, *field)
 		}).OrElse(func() {
 			// Omit empty reference fields from the YAML template when unset
-			if isOptionalRefField(field) {
+			if isOptionalRefField(field) && !personaTemplateReferenceField(kind, field.Name) {
 				return
 			}
 			optionalFields = append(optionalFields, *field)
@@ -326,4 +334,20 @@ func isOptionalRefField(field *objects.FieldInfo) bool {
 		return false
 	}
 	return isReferenceField(field)
+}
+
+func personaTemplateReferenceField(kind, field string) bool {
+	if kind != objects.KindPersona {
+		return false
+	}
+	switch field {
+	case objects.FieldKeyInteractionPolicyRefs,
+		objects.FieldKeyAgentSkillRefs,
+		objects.FieldKeyGoalRefs,
+		objects.FieldKeyMissionRefs,
+		objects.FieldKeyVocabularySchemeRefs:
+		return true
+	default:
+		return false
+	}
 }
