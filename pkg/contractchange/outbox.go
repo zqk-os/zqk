@@ -42,15 +42,34 @@ func outboxPath(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, subdir, outboxFile)
 }
 
+func validateLifecycleKind(kind string) error {
+	if kind == "" {
+		return errfmt.Errorf("contractchange: project root and kind required")
+	}
+	if kind == "." || kind == ".." ||
+		strings.ContainsAny(kind, "/\\\x00") ||
+		strings.Contains(kind, "..") {
+		return errfmt.Errorf("contractchange: invalid kind %q", kind)
+	}
+	return nil
+}
+
 // FingerprintLifecyclePreconditions hashes stay-in-status precondition text for
 // shovel_ready and execution_locked statuses of kind (empty if lifecycle missing).
 func FingerprintLifecyclePreconditions(projectRoot, kind string) (string, error) {
+	projectRoot = strings.TrimSpace(projectRoot)
 	kind = strings.TrimSpace(kind)
 	if projectRoot == "" || kind == "" {
 		return "", errfmt.Errorf("contractchange: project root and kind required")
 	}
-	lcBase := filepath.Join(projectRoot, paths.ProcessInternalLifecyclesDir)
-	lcPath := filepath.Join(lcBase, kind+"_lifecycle.yaml")
+	if err := validateLifecycleKind(kind); err != nil {
+		return "", err
+	}
+	lcBase := filepath.Clean(filepath.Join(projectRoot, paths.ProcessInternalLifecyclesDir))
+	lcPath := filepath.Clean(filepath.Join(lcBase, kind+"_lifecycle.yaml"))
+	if rel, rErr := filepath.Rel(lcBase, lcPath); rErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errfmt.Errorf("contractchange: lifecycle path escapes lifecycles directory for kind %q", kind)
+	}
 	data, err := fileutil.ReadFile(lcPath) //nolint:gosec // project-local lifecycle
 	if err != nil && fileutil.IsNotExist(err) {
 		targetFile := kind + "_lifecycle.yaml"

@@ -309,14 +309,24 @@ func runAgentSeatWorker(cmd *cobra.Command, _ []string) error {
 			return cli.FormatOutput(cmd, payload)
 		}
 
+		pollInterval := time.Duration(pollSec) * time.Second
+		pollTimer := time.NewTimer(pollInterval)
+		defer pollTimer.Stop()
 		for {
 			if _, err := runOnce(cmd.Context()); err != nil {
 				logging.Fluent(logger).Warn("seat-worker pass failed").WithError(errfmt.Newf("pass").Wrap(err)).Log()
 			}
+			if !pollTimer.Stop() {
+				select {
+				case <-pollTimer.C:
+				default:
+				}
+			}
+			pollTimer.Reset(pollInterval)
 			select {
 			case <-cmd.Context().Done():
 				return nil
-			case <-time.After(time.Duration(pollSec) * time.Second):
+			case <-pollTimer.C:
 			}
 		}
 	})(cmd, nil)

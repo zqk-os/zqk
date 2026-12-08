@@ -35,8 +35,15 @@ func NewDynamicQueryRouter(conn provider.GraphConnection, config RouterConfig) *
 // It switches between exact brute-force over pre-filtered sets for high selectivity constraints,
 // and over-sampled post-filtering for broad constraints.
 func (r *DynamicQueryRouter) RouteHybridQuery(ctx context.Context, vector []float32, limit int, constraints HybridConstraints) ([]MemoryResult, error) {
+	if r == nil || r.graphConn == nil {
+		return nil, fmt.Errorf("graph connection is nil")
+	}
 	if limit <= 0 {
 		limit = 10
+	}
+	oversample := r.config.OversampleFactor
+	if oversample <= 0 {
+		oversample = 5
 	}
 
 	var vq provider.VectorQuery
@@ -64,13 +71,16 @@ ORDER BY similarity DESC LIMIT $limit`, objects.FieldKeyKind)
 		// provider.VectorQuery with an empty Query field allows the provider to use its optimal vector search index.
 		vq = provider.VectorQuery{
 			Vector: vector,
-			Limit:  limit * r.config.OversampleFactor,
+			Limit:  limit * oversample,
 		}
 	}
 
 	res, err := r.graphConn.ExecuteVectorQuery(ctx, vq)
 	if err != nil {
 		return nil, fmt.Errorf("vector query execution failed: %w", err)
+	}
+	if res == nil {
+		return nil, nil
 	}
 
 	var results []MemoryResult

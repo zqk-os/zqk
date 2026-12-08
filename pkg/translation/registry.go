@@ -23,6 +23,9 @@ type RegistryImpl struct {
 // Register adds a translator for its SourceFormat() key.
 // Multiple formats (e.g. "turtle", "rdf_owl") can point to the same translator.
 func Register(t Translator) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLock(&registryMu, func() error {
 		key := t.SourceFormat()
 		if key == emptyValue {

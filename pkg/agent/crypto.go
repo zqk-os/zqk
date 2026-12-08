@@ -28,12 +28,18 @@ import (
 
 // GenerateStamp creates a new JWT stamp signed by a private key.
 func GenerateStamp(privateKey ed25519.PrivateKey, claims jwt.MapClaims) (string, error) {
+	if len(privateKey) != ed25519.PrivateKeySize {
+		return "", fmt.Errorf("invalid private key size: got %d, expected %d", len(privateKey), ed25519.PrivateKeySize)
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	return token.SignedString(privateKey)
 }
 
 // VerifyStamp verifies a JWT stamp using an authorized public key.
 func VerifyStamp(stamp string, publicKey ed25519.PublicKey) (jwt.MapClaims, error) {
+	if len(publicKey) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid public key size: got %d, expected %d", len(publicKey), ed25519.PublicKeySize)
+	}
 	token, err := jwt.Parse(stamp, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodEd25519); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])

@@ -50,19 +50,35 @@ func NewManager() *Manager {
 
 // Register adds an interceptor for a specific hook type.
 func (m *Manager) Register(hookType HookType, interceptor Interceptor) {
+	if m == nil || interceptor == nil {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.interceptors == nil {
+		m.interceptors = make(map[HookType][]Interceptor)
+	}
 	m.interceptors[hookType] = append(m.interceptors[hookType], interceptor)
 }
 
 // Dispatch fires an event to all interceptors registered for its type.
 // If any interceptor returns an error, dispatch is aborted and the error is returned.
 func (m *Manager) Dispatch(ctx context.Context, event Event) error {
+	if m == nil {
+		return nil
+	}
 	m.mu.RLock()
-	interceptors := m.interceptors[event.Type]
+	registered := m.interceptors[event.Type]
+	var snapshot []Interceptor
+	if len(registered) > 0 {
+		snapshot = append([]Interceptor(nil), registered...)
+	}
 	m.mu.RUnlock()
 
-	for _, interceptor := range interceptors {
+	for _, interceptor := range snapshot {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err := interceptor.OnEvent(ctx, event); err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ The Swarm Subsystem enables teams and automated Technical Program Managers (TPMs
 1. Initialize deterministic multi-agent execution pipelines via `zqk swarm init`.
 2. Ingest, stage, and execute portable swarm packages via `zqk swarm run` (or top-level `zqk run`).
 3. Monitor real-time task throughput, instruction delivery, and worker seating health via `zqk swarm status`.
+4. Dispatch autonomous workers, run native swarm heartbeats, and provision cell swarms via `zqk swarm dispatch`, `zqk swarm heartbeat`, and `zqk swarm spawn`.
 
 ---
 

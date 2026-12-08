@@ -76,17 +76,17 @@ func ExtractAPIKey(authHeader, xApiKeyHeader string) string {
 	if auth == "" {
 		return ""
 	}
-	schemes := []string{"apikey ", "bearer ", "key "}
-	for _, scheme := range schemes {
-		if len(auth) > len(scheme) && strings.EqualFold(auth[:len(scheme)], scheme) {
-			token := strings.TrimSpace(auth[len(scheme):])
-			if token != "" {
-				return token
-			}
+	for _, scheme := range []string{"apikey", "bearer", "key"} {
+		if strings.EqualFold(auth, scheme) {
+			return ""
+		}
+		prefix := scheme + " "
+		if len(auth) >= len(prefix) && strings.EqualFold(auth[:len(prefix)], prefix) {
+			return strings.TrimSpace(auth[len(prefix):])
 		}
 	}
 	// Basic auth is not an API key
-	if len(auth) >= 6 && strings.EqualFold(auth[:6], "basic ") {
+	if strings.EqualFold(auth, "basic") || (len(auth) >= 6 && strings.EqualFold(auth[:6], "basic ")) {
 		return ""
 	}
 	return auth

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -33,7 +32,7 @@ func setupRunningDaemonEnv(t *testing.T) (string, int) {
 	root := t.TempDir()
 	t.Setenv("ZQK_PROJECT_ROOT", root)
 
-	pid := os.Getpid()
+	pid := startFakeAmbientDaemonPID(t)
 	pidPath := ambientPIDFilePath(root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(pidPath)))
 	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(pid))))
