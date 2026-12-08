@@ -315,6 +315,20 @@ func AppendPeerAckWithSession(projectRoot, agentID, personaRef, sessionID, inRep
 	if err := AuthorizePeerAck(projectRoot, agentID, inReplyTo); err != nil {
 		return AppendEventResult{}, err
 	}
+	// Idempotency (#1965): repeated peer_ack by the same seat for the same parent
+	// returns the existing event_id without appending duplicate rows.
+	if existingID, exists, _ := HasExistingPeerAck(projectRoot, agentID, inReplyTo); exists {
+		cfg, _ := datacell.ReadAgentChatChannelConfig(projectRoot)
+		eventPath := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
+		_, _ = CompletePeerAckAwaits(projectRoot, inReplyTo, agentID)
+		return AppendEventResult{
+			EventPath:    eventPath,
+			Enabled:      cfg.Enabled,
+			DeliveryMode: cfg.DeliveryMode,
+			FeedID:       cfg.FeedID,
+			EventID:      existingID,
+		}, nil
+	}
 	res, err := AppendEvent(AppendEventInput{
 		ProjectRoot: projectRoot,
 		Message:     msg,

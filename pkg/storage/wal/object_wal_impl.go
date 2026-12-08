@@ -290,6 +290,35 @@ func (w *ObjectWAL) Append(rec *WALRecord) error {
 	return nil
 }
 
+// ValidateRecordSize checks whether an object's marshalled YAML payload fits within
+// MaxWALLineSize when encoded as a compact WAL record. Create and import paths call
+// this upfront so oversized objects are rejected before persisting to CAS rather than
+// succeeding on create/import and failing every subsequent Update when written to WAL.
+func ValidateRecordSize(op, kind, id string, yamlData []byte) error {
+	if len(yamlData) == 0 {
+		return nil
+	}
+	// Fast path: payloads under 512 KiB with normal metadata cannot exceed the 2 MiB WAL line cap.
+	if len(yamlData) <= maxWALLineSize/4 && len(kind)+len(id) <= 1024 {
+		return nil
+	}
+	rec := &WALRecord{
+		Op:      op,
+		Kind:    kind,
+		ID:      id,
+		Seq:     1,
+		DataB64: base64.StdEncoding.EncodeToString(yamlData),
+	}
+	line, err := marshalCompactRecord(rec)
+	if err != nil {
+		return errfmt.Newf(ConstStreamMarshalWalRecord).Wrap(err)
+	}
+	if len(line) > maxWALLineSize {
+		return errfmt.Errorf(ConstStreamWalRecordMarshalledSizeIntExceedsMaxLineSizeInt, len(line), maxWALLineSize, kind, id)
+	}
+	return nil
+}
+
 // AppendBatch appends multiple records in one WAL line (v2 batch format). Assigns sequential Seq to each record. Does not sync; call Sync for durability.
 // Rejects if any record has object ID longer than validation.MaxObjectIDLength or if the marshalled batch line would exceed maxWALLineSize.
 func (w *ObjectWAL) AppendBatch(recs []*WALRecord) error {
