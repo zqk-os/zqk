@@ -109,15 +109,24 @@ func (r *DefaultRegistryImpl) SetEnabled(id string, enabled bool) error {
 	if _, ok := r.monitors[id]; !ok {
 		return fileutil.ErrNotExist
 	}
+	prev, hadPrev := r.enabled[id]
 	r.enabled[id] = enabled
-	return r.saveConfig()
+	if err := r.saveConfig(); err != nil {
+		if hadPrev {
+			r.enabled[id] = prev
+		} else {
+			delete(r.enabled, id)
+		}
+		return err
+	}
+	return nil
 }
 
 func (r *DefaultRegistryImpl) Run(ctx context.Context, projectRoot string, id string) (*Result, error) {
+	r.mu.RLock()
 	if projectRoot == emptyValue {
 		projectRoot = r.projectRoot
 	}
-	r.mu.RLock()
 	var m Monitor
 	var ok bool
 	if id != emptyValue {
@@ -235,5 +244,5 @@ func (r *DefaultRegistryImpl) saveConfig() error {
 	if err != nil {
 		return err
 	}
-	return fileutil.WriteFile(path, data, configFilePerm)
+	return fileutil.WriteFileAtomic(path, data, configFilePerm)
 }
