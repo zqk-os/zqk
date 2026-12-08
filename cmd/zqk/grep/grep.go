@@ -76,6 +76,7 @@ func NewGrepCmd() *cobra.Command {
 	cmd.Flags().BoolP("files-with-matches", "l", false, "Print only unique file paths containing at least one match")
 	cmd.Flags().BoolP("count", "c", false, "Print per-file match counts without emitting matching lines")
 	cmd.Flags().Bool("vendor", false, "Include vendor directories in search")
+	cmd.Flags().Bool("no-ignore", false, "Do not respect .gitignore files")
 	cmd.Flags().StringArray("include", nil, "Restrict search to files matching glob pattern (repeatable or comma-separated, e.g. --include '*_test.go' --include 'docs/*')")
 	cmd.Flags().StringArray("exclude", nil, "Exclude files or directories matching glob pattern (repeatable or comma-separated, e.g. --exclude '*_test.go' --exclude 'docs/*')")
 	cmd.Flags().Bool("roi", false, "Display zgrep compliance ratio and estimated token savings ROI scorecard")
@@ -106,6 +107,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 	useIndex := flags.Bool(cmd, "use-index")
 	reindex := flags.Bool(cmd, "reindex")
 	includeHidden := flags.Bool(cmd, "hidden")
+	noIgnore := flags.Bool(cmd, "no-ignore")
 	includeVendor := flags.Bool(cmd, "vendor")
 	filesWithMatches := flags.Bool(cmd, "files-with-matches")
 	countMode := flags.Bool(cmd, "count")
@@ -169,6 +171,7 @@ func parseGrepOptions(cmd *cobra.Command, args []string) (search.SearchOptions, 
 		MaxTokens:        effectiveMaxTokens,
 		ContextLines:     contextLines,
 		IncludeHidden:    includeHidden,
+		NoIgnore:         noIgnore,
 		IncludeVendor:    includeVendor,
 		FilesWithMatches: filesWithMatches,
 		Count:            countMode,

@@ -167,34 +167,47 @@ func (r *Registry) List(prioritized bool) []Vector {
 
 // Evaluate evaluates vectors and emits events.
 func (r *Registry) Evaluate(ctx context.Context, all bool) ([]EvaluationResult, error) {
-	r.mu.Lock()
-	vecList := make([]*Vector, 0, len(r.vectors))
+	r.mu.RLock()
+	vecSnapshots := make([]Vector, 0, len(r.vectors))
 	for _, v := range r.vectors {
-		vecList = append(vecList, v)
+		if v == nil {
+			continue
+		}
+		vecSnapshots = append(vecSnapshots, *v)
 	}
-	r.mu.Unlock()
+	evaluator := r.evaluator
+	projectRoot := r.projectRoot
+	bus := r.bus
+	r.mu.RUnlock()
+
+	sort.Slice(vecSnapshots, func(i, j int) bool {
+		return vecSnapshots[i].ID < vecSnapshots[j].ID
+	})
 
 	var results []EvaluationResult
-	for _, vec := range vecList {
-		res, err := r.evaluator(ctx, r.projectRoot, vec)
+	for i := range vecSnapshots {
+		vecCopy := vecSnapshots[i]
+		res, err := evaluator(ctx, projectRoot, &vecCopy)
 		if err != nil {
-			return nil, fmt.Errorf("evaluating vector %s: %w", vec.ID, err)
+			return nil, fmt.Errorf("evaluating vector %s: %w", vecCopy.ID, err)
 		}
 
 		r.mu.Lock()
-		vec.CurrentScore = res.Score
-		vec.Status = res.Status
-		vec.LastEvaluated = res.EvaluatedAt
+		if live, ok := r.vectors[vecCopy.ID]; ok && live != nil {
+			live.CurrentScore = res.Score
+			live.Status = res.Status
+			live.LastEvaluated = res.EvaluatedAt
+		}
 		r.mu.Unlock()
 
 		results = append(results, res)
 
 		// Dispatch vector.evaluated event
-		if r.bus != nil {
-			_ = r.bus.Publish(ctx, EventVectorEvaluated, res)
+		if bus != nil {
+			_ = bus.Publish(ctx, EventVectorEvaluated, res)
 			if res.Breached {
 				// Dispatch vector.threshold_breached event
-				_ = r.bus.Publish(ctx, EventVectorThresholdBreach, res)
+				_ = bus.Publish(ctx, EventVectorThresholdBreach, res)
 			}
 		}
 	}
@@ -258,7 +271,8 @@ func (r *Registry) Steer(ctx context.Context, delta VectorSteerDelta) (*Vector, 
 		_ = r.bus.Publish(ctx, EventVectorSteered, steerEventPayload)
 	}
 
-	return vec, nil
+	resCopy := *vec
+	return &resCopy, nil
 }
 
 // RegistryPath returns the JSON file path for persisting vector state.
@@ -286,7 +300,7 @@ func (r *Registry) Save() error {
 		return err
 	}
 
-	return fileutil.WriteFile(path, data, paths.FilePerm644)
+	return fileutil.WriteFileAtomic(path, data, paths.FilePerm644)
 }
 
 // Load loads persisted vectors from disk via fileutil.
@@ -305,7 +319,11 @@ func (r *Registry) Load() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for k, v := range loaded {
-		r.vectors[k] = v
+		if v == nil {
+			continue
+		}
+		vecCopy := *v
+		r.vectors[k] = &vecCopy
 	}
 	return nil
 }
