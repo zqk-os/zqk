@@ -111,9 +111,12 @@ The MCP command suite exposes specialized entrypoints designed for both manual o
 | `zqk mcp daemon` | Multi-client persistent server | Background / Long-lived | TCP loopback (`--tcp`, `--port`) | Shared local development workstation daemon |
 | `zqk mcp proxy` | Lightweight stdio-to-TCP bridge | Foreground per-session | `stdio` bridging to TCP | Claude Desktop, legacy IDE stdio spawners |
 | `zqk mcp ide-adapter` | Resilient IDE stdio connector | Foreground per-session | `stdio` with auto-reconnect | Cursor, Zed, Claude Desktop |
+| `zqk mcp cursor-adapter` | Cursor-specific stdio connector | Foreground per-session | `stdio` bridging to TCP daemon | Cursor IDE (`--tcp 127.0.0.1:8443`) |
 | `zqk mcp supervise` | Self-healing daemon watchdog | Background daemon | Detached Setsid (`--loop`) | Automated background reliability management |
 | `zqk mcp ensure` | Idempotent health validator | One-shot execution | Local socket probe | Pre-launch IDE hooks, CI pipelines, shell init |
 | `zqk mcp install` | Automatic IDE configuration | One-shot configuration | Filesystem CAS | Developer onboarding, IDE setup |
+| `zqk mcp doctor` | Host-faithful MCP diagnostics | One-shot verification | Config, stdio handshake, isolation checks | Pre-flight diagnostics (`-f json\|yaml`) |
+| `zqk mcp prune` | Stale MCP entry cleanup | One-shot cleanup | Host config files | Removing orphaned project MCP entries |
 | `zqk mcp list-tools` | Introspect exposed MCP tools | One-shot query | stdout table / JSON | Debugging, agent capability verification |
 
 ---

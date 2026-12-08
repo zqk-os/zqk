@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"sync"
 	"time"
@@ -121,24 +122,23 @@ func (bw *BufferedWriter) Sync() error {
 	return nil
 }
 
-// Close closes the buffered writer, flushing any remaining data
+// Close closes the buffered writer, flushing any remaining data and always closing
+// the underlying io.Closer even when Flush returns an error.
 func (bw *BufferedWriter) Close() error {
 	if bw.autoFlush {
 		processBufferedFlusher.unregister(bw)
 	}
 
 	bw.mu.Lock()
-	err := bw.buf.Flush()
+	flushErr := bw.buf.Flush()
 	bw.mu.Unlock()
-	if err != nil {
-		return err
-	}
 
+	var closeErr error
 	if closer, ok := bw.writer.(io.Closer); ok {
-		return closer.Close()
+		closeErr = closer.Close()
 	}
 
-	return nil
+	return errors.Join(flushErr, closeErr)
 }
 
 // Buffered returns the number of bytes currently buffered

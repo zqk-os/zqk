@@ -13,7 +13,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // NewExportCmd creates the object export command
@@ -85,7 +84,7 @@ func runExport(cmd *cobra.Command, args []string) error {
 		if outputPath == emptyValue || outputPath == "-" {
 			return cli.WriteOutput(cmd, data)
 		}
-		if err := fileutil.WriteFile(outputPath, data, paths.FilePerm600); err != nil {
+		if err := cli.WriteSafeOutputFile(cmd, outputPath, data, paths.FilePerm600); err != nil {
 			logging.FluentEvent(proc.Logger()).Error("Failed to write output file", err).
 				String("output", outputPath).
 				Log()
