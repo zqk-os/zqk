@@ -88,10 +88,12 @@ func (a *Adapter) Run(ctx context.Context) error {
 	goroutinelabels.NewGoroutine("mcp_ide_adapter", "daemon heartbeat after first connect").
 		StartSimple(func() {
 			for !a.session.Alive() {
+				pollTimer := time.NewTimer(100 * time.Millisecond)
 				select {
 				case <-ctx.Done():
+					pollTimer.Stop()
 					return
-				case <-time.After(100 * time.Millisecond):
+				case <-pollTimer.C:
 				}
 			}
 			a.session.HeartbeatLoop(ctx)
