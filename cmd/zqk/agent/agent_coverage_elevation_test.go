@@ -1127,6 +1127,7 @@ func TestElevation_Agent_SeatWorker_Extended(t *testing.T) {
 	assert.Equal(t, "no_storage", leadNil.Skipped)
 
 	// 7. ackSeatWorkerSkip
+	seedFeedParentEventsForTest(t, tempDir, "evt-1", "evt-steer-01")
 	errAck := ackSeatWorkerSkip(tempDir, "agent-1", "PER-1", "sess-1", "evt-1", "test skip reason")
 	assert.NoError(t, errAck)
 
@@ -1266,6 +1267,7 @@ func TestElevation_Agent_Final_Push(t *testing.T) {
 	logger := logging.GetLogger().Logger()
 
 	// orchestrate plan directive
+	seedFeedParentEventsForTest(t, tempDir, "evt-orch-01", "evt-docs-01")
 	itemOrch := agentfeed.CorrespondenceItem{EventID: "evt-orch-01"}
 	_ = handleNonCommsWithAgentX(context.Background(), logger, store, secCtx, tempDir, "agent-1", objects.ConstPersonaOrchestratorAlpha, "sess-1", itemOrch, "orchestrate plan PRI-NONE")
 

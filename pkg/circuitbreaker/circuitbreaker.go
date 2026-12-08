@@ -59,6 +59,7 @@ func (cb *DefaultCircuitBreaker) RecordSuccess() {
 	_ = cb.withLock(func(_ time.Time) error {
 		cb.state = "closed"
 		cb.failureCount = 0
+		cb.halfOpenAllowed = false
 		return nil
 	})
 }
@@ -72,8 +73,12 @@ func (cb *DefaultCircuitBreaker) RecordFailure() {
 		}
 		cb.failureCount++
 		cb.lastFailure = now
-		if cb.failureCount >= 3 {
+		// A failed half-open probe must immediately re-open the circuit so it
+		// can recover after the cooldown instead of staying stuck in half-open
+		// with halfOpenAllowed == false after the 30s failure-count decay.
+		if cb.state == "half-open" || cb.failureCount >= 3 {
 			cb.state = "open"
+			cb.halfOpenAllowed = false
 		}
 		return nil
 	})
