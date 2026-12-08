@@ -30,7 +30,7 @@ func NewRollbackCmd() *cobra.Command {
 		Short: "List and apply rollback points (lifecycle/maintenance snapshots)",
 		Long:  "List rollback points, apply a stored point (quick path), reconstruct state at a timestamp (beyond-threshold path), or trim the store (retain).",
 	})
-	cmd.PersistentFlags().String("format", "", "Output format (json, yaml, table)")
+	cmd.PersistentFlags().StringP("format", "f", "", "Output format (json, yaml, table)")
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newApplyCmd())
 	cmd.AddCommand(newReconstructCmd())
