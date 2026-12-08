@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	clitool "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -762,6 +763,33 @@ func TestAuth_RunLoginAndLogout_Direct(t *testing.T) {
 
 	err = runLogout(logoutCmd, nil)
 	require.NoError(t, err)
+}
+
+func TestAuth_RunLoginRepairsLegacyBareProjectCredential(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		ForceRemoveRootOnCleanup: true,
+	})
+	defer func() {
+		if proj.FileStorage != nil {
+			require.NoError(t, proj.FileStorage.Shutdown(context.Background()))
+		}
+	}()
+
+	t.Setenv(zqkenv.OSHome().Name(), t.TempDir())
+	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
+	credPath := paths.CredentialsPath(proj.Root)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(credPath)))
+	require.NoError(t, fileutil.WriteSecureFile(credPath, []byte(pkgctx.SystemAccountID+"\n")))
+
+	cmd := NewLoginCmd()
+	cmd.SetContext(cli.WithStorageProvider(context.Background(), proj.FileStorage))
+	cli.RegisterStorageForProjectRoot(proj.Root, proj.FileStorage)
+	require.NoError(t, runLogin(cmd, nil))
+
+	accountID, verified, err := authcred.ResolveFileCredential(credPath, proj.Root)
+	require.NoError(t, err)
+	require.True(t, verified)
+	require.Equal(t, pkgctx.SystemAccountID, accountID)
 }
 
 func TestValidationTriggerBatch_AdditionalEdgeCases(t *testing.T) {

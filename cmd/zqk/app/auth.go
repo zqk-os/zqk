@@ -99,6 +99,13 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 			Log()
 	}
 
+	// Login is an explicit trust-establishing operation. Reissue the project-bound
+	// credential so projects created before signed envelopes are upgraded in place.
+	projectCredPath := paths.CredentialsPath(projectRoot)
+	if err := authcred.WriteSignedCredential(projectCredPath, projectRoot, accountID, 0); err != nil {
+		return errfmt.Newf("write project credential %s", projectCredPath).Wrap(err)
+	}
+
 	// Persist a signed credential envelope to ~/<brand-data-dir>/credentials
 	home, err := fileutil.UserHomeDir()
 	if err == nil {

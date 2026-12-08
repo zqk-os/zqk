@@ -280,8 +280,8 @@ func ResolveFileCredential(path, projectRoot string) (string, bool, error) {
 		return "", false, errfmt.Errorf(
 			"unauthorized: unsigned project credentials file %s rejected while out-of-tree signing key is active (re-authenticate via '%s' or '%s')",
 			path,
-			paths.CLIUsage("system init"),
-			paths.CLIUsage("login"),
+			paths.CLIUsage("init --force"),
+			paths.CLIUsage("auth login"),
 		)
 	}
 	return raw, false, nil

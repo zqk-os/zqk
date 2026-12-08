@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/cmd/zqk/ambient"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -679,6 +680,34 @@ func TestWriteSystemAccount_UsesCASFilename(t *testing.T) {
 	}
 	if len(stem) != 64 {
 		t.Fatalf("want 64-hex CAS basename, got %s", yamlNames[0])
+	}
+}
+
+func TestWriteSystemAccount_RepairsLegacyBareCredential(t *testing.T) {
+	t.Setenv(zqkenv.OSHome().Name(), t.TempDir())
+	projectRoot := t.TempDir()
+	credPath := paths.CredentialsPath(projectRoot)
+	if err := fileutil.EnsureDir(filepath.Dir(credPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(credPath, []byte(pkgctx.SystemAccountID+"\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeSystemAccount(projectRoot); err != nil {
+		t.Fatalf("writeSystemAccount: %v", err)
+	}
+
+	raw := authcred.ReadCredentialToken(credPath)
+	if !authcred.IsSignedCredentialEnvelope(raw) {
+		t.Fatalf("expected legacy credential to be upgraded to a signed envelope, got %q", raw)
+	}
+	accountID, verified, err := authcred.ResolveFileCredential(credPath, projectRoot)
+	if err != nil {
+		t.Fatalf("resolve repaired credential: %v", err)
+	}
+	if !verified || accountID != pkgctx.SystemAccountID {
+		t.Fatalf("resolved credential = (%q, %v), want (%q, true)", accountID, verified, pkgctx.SystemAccountID)
 	}
 }
 

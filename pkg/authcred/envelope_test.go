@@ -116,6 +116,10 @@ func TestResolveFileCredential_RejectsUnsignedRewriteWhenSigningKeyActive(t *tes
 	if !strings.Contains(err.Error(), "unsigned project credentials") {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	if !strings.Contains(err.Error(), paths.CLIUsage("auth login")) ||
+		!strings.Contains(err.Error(), paths.CLIUsage("init --force")) {
+		t.Fatalf("expected actionable repair commands, got: %v", err)
+	}
 }
 
 func TestResolveFileCredential_RejectsWorldWritablePermissions(t *testing.T) {

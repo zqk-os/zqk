@@ -269,18 +269,18 @@ updated_at: %s
 	}
 
 	if hash, err := cas.GetIndex().GetHash(accID); err == nil && hash != "" {
-		credPath := paths.CredentialsPath(projectRoot)
-		if !fileutil.Exists(credPath) {
-			_ = authcred.WriteSignedCredential(credPath, projectRoot, accID, 0)
-		}
-		return nil
+		return writeSystemAccountCredential(projectRoot, accID)
 	}
 	if err := cas.Create(accID, []byte(content)); err != nil {
 		return err
 	}
+	return writeSystemAccountCredential(projectRoot, accID)
+}
+
+func writeSystemAccountCredential(projectRoot, accountID string) error {
 	credPath := paths.CredentialsPath(projectRoot)
-	if !fileutil.Exists(credPath) {
-		_ = authcred.WriteSignedCredential(credPath, projectRoot, accID, 0)
+	if err := authcred.WriteSignedCredential(credPath, projectRoot, accountID, 0); err != nil {
+		return errfmt.Newf("write project credential %s", credPath).Wrap(err)
 	}
 	return nil
 }
