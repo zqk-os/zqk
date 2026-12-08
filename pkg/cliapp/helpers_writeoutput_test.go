@@ -31,6 +31,7 @@ func TestWriteOutput_dash_uses_command_writer_not_file(t *testing.T) {
 
 func TestWriteOutput_explicit_path_writes_file(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", dir)
 	p := filepath.Join(dir, "out.txt")
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &bytes.Buffer{})
 	cmd := pkgcli.NewCommandBuilder("x").Build()
