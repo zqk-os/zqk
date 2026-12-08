@@ -15,10 +15,15 @@ type BufferedSpine struct {
 	wg     sync.WaitGroup
 	ctx    context.Context
 	cancel context.CancelFunc
+	mu     sync.RWMutex
+	closed bool
 }
 
 // NewBufferedSpine creates a new BufferedSpine with the specified buffer size.
 func NewBufferedSpine(inner SpinalSpine, bufferSize int) *BufferedSpine {
+	if bufferSize < 0 {
+		bufferSize = 0
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &BufferedSpine{
 		inner:  inner,
@@ -45,6 +50,9 @@ func (s *BufferedSpine) start() {
 						if !ok {
 							return
 						}
+						if s.inner == nil {
+							continue
+						}
 						// Attempt to publish to the inner spine with a timeout
 						publishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 						_ = s.inner.Publish(publishCtx, event)
@@ -56,6 +64,14 @@ func (s *BufferedSpine) start() {
 }
 
 func (s *BufferedSpine) Publish(ctx context.Context, event Event) error {
+	if s == nil {
+		return context.Canceled
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return context.Canceled
+	}
 	select {
 	case <-s.ctx.Done():
 		return context.Canceled
@@ -69,18 +85,38 @@ func (s *BufferedSpine) Publish(ctx context.Context, event Event) error {
 }
 
 func (s *BufferedSpine) Subscribe(ctx context.Context, kind string, handler Handler) error {
+	if s == nil || s.inner == nil {
+		return context.Canceled
+	}
 	return s.inner.Subscribe(ctx, kind, handler)
 }
 
 func (s *BufferedSpine) Replay(ctx context.Context, appliedSeq int64, handler Handler) error {
+	if s == nil || s.inner == nil {
+		return context.Canceled
+	}
 	return s.inner.Replay(ctx, appliedSeq, handler)
 }
 
 func (s *BufferedSpine) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
 	s.cancel()
 	close(s.queue)
+	s.mu.Unlock()
+
 	s.wg.Wait()
-	return s.inner.Close()
+	if s.inner != nil {
+		return s.inner.Close()
+	}
+	return nil
 }
 
 // Constants for goroutine labels
