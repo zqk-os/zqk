@@ -62,7 +62,9 @@ func (lr *LogRouter) AddDestination(name string, writer io.Writer, level LogLeve
 				// Destination exists - check if we need to update the level
 				// Use more permissive level (lower numeric value = higher priority)
 				// InfoLevel (1) is more permissive than ErrorLevel (3)
+				existingDest.mu.RLock()
 				existingLevel = existingDest.level
+				existingDest.mu.RUnlock()
 			}
 			return nil
 		},
@@ -214,22 +216,28 @@ func (lr *LogRouter) AddStderrDestination(level LogLevel, formatter Formatter) {
 
 // RemoveDestination removes a destination
 func (lr *LogRouter) RemoveDestination(name string) {
+	var buffered *BufferedWriter
+	var closer io.Closer
 	_ = concurrency.WithLock(
 		&lr.mu,
 		"log_router_remove_destination",
 		func() error {
 			if dest, ok := lr.destinations[name]; ok {
 				dest.mu.RLock()
-				closer := dest.closer
+				buffered = dest.buffered
+				closer = dest.closer
 				dest.mu.RUnlock()
-				if closer != nil {
-					_ = closer.Close()
-				}
 			}
 			delete(lr.destinations, name)
 			return nil
 		},
 	)
+	if buffered != nil {
+		_ = buffered.Close()
+	}
+	if closer != nil {
+		_ = closer.Close()
+	}
 }
 
 // GetLogger returns a logger that routes to all destinations

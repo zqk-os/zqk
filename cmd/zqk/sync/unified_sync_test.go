@@ -613,7 +613,7 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 
 	// 2. Run `zqk system agent-onboard --headless --skip-seat --format json` on the upgraded project.
 	{
-		outPath := filepath.Join(t.TempDir(), "onboard1.json")
+		outPath := filepath.Join(root, "onboard1.json")
 		onboardCmd := systemcmd.NewAgentOnboardCmd()
 		cli.SetContext(onboardCmd, cli.ContextForProjectRoot(root))
 		setTestFormatJSON(t, onboardCmd)
@@ -690,7 +690,7 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 
 	// 5. Idempotency: second `agent-onboard` backfills 0 additional items.
 	{
-		outPath := filepath.Join(t.TempDir(), "onboard2.json")
+		outPath := filepath.Join(root, "onboard2.json")
 		onboardCmd := systemcmd.NewAgentOnboardCmd()
 		cli.SetContext(onboardCmd, cli.ContextForProjectRoot(root))
 		setTestFormatJSON(t, onboardCmd)

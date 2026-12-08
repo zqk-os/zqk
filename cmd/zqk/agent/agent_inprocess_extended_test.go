@@ -205,6 +205,7 @@ func TestInProcess_Agent_SeatWorker_DirectHelpers(t *testing.T) {
 	if id := extractATKIDFromSteer("Work on ATK-1791345-abcdef12 right now"); id != "ATK-1791345-abcdef12" {
 		t.Errorf("expected ATK ID extracted, got: %s", id)
 	}
+	seedFeedParentEventsForTest(t, tempDir, "EVT-1")
 	if err := ackSeatWorkerSkip(tempDir, "SEAT-1", "PER-1", "SES-1", "EVT-1", "testing skip"); err != nil {
 		t.Fatalf("ackSeatWorkerSkip failed: %v", err)
 	}
@@ -287,6 +288,7 @@ func TestInProcess_Agent_SeatWorker_HandleNonComms(t *testing.T) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 	logger := logging.GetLoggerFromProfile("")
 	item := agentfeed.CorrespondenceItem{EventID: "EVT-NONCOMMS-001"}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID, "EVT-EXHAUST-001")
 
 	// 1. Steer body without ATK
 	err := handleNonCommsWithAgentX(ctx, logger, provider, secCtx, tempDir, "SEAT-1", "PER-1", "SES-1", item, "steer with no atk")

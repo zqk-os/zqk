@@ -1,7 +1,6 @@
 package vet
 
 import (
-	"os"
 	"path/filepath"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -93,7 +92,7 @@ func LoadConfig(projectRoot, configPath string) (*GatesConfig, error) {
 	}
 	data, err := fileutil.ReadFile(configPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if fileutil.IsNotExist(err) {
 			return DefaultConfig(), nil
 		}
 		return nil, err
