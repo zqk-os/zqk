@@ -6,122 +6,101 @@ Comprehensive guide to Knowledge Kernel external tracker synchronization (`zqk s
 
 ## 1. System Overview & Architecture
 
-The **Sync** and **Observer** CLI subsystems represent two vital sensory and convergence surfaces of the Knowledge Kernel:
-- **`zqk sync`**: Bridges external project management platforms (Jira, Linear, GitHub Issues) with the immutable Knowledge Kernel backlog item graph, ensuring bidirectional consistency and schema mapping.
-- **`zqk observer`**: Performs continuous AST parsing, semantic symbol extraction, structural graph reasoning, and codebase topology observation to feed active agent contexts.
+The **Sync** and **Observer** CLI subsystems are two distinct integration surfaces:
+- **`zqk sync github|linear`**: Synchronizes GitHub Issues or Linear tickets with kernel backlog items. There is no Jira adapter.
+- **`zqk observer extract|populate`**: Extracts Go code entities and optionally writes them to the configured graph backend.
 
 ```mermaid
 flowchart TD
     subgraph SyncSubsystem["External Sync Subsystem (cmd/zqk/sync)"]
-        SyncRun["zqk sync (Run Bidirectional Sync)"]
-        SyncPull["zqk sync --pull-only"]
-        SyncPush["zqk sync --push-only"]
-        SyncDry["zqk sync --dry-run"]
-        SyncConfig["Sync Adapter Config (.zqk/config.yaml)"]
+        SyncGitHub["zqk sync github"]
+        SyncLinear["zqk sync linear"]
+        SyncStatus["zqk sync status"]
     end
 
     subgraph ObserverSubsystem["Observer Agent Subsystem (cmd/zqk/observer)"]
-        ObsStatus["zqk observer status"]
-        ObsScan["zqk observer scan"]
-        ObsWatch["zqk observer watch"]
-        ObsQuery["zqk observer query"]
-        ObsExtract["AST & Symbol Extractor"]
+        ObsExtract["zqk observer extract"]
+        ObsPopulate["zqk observer populate"]
     end
 
     subgraph KnowledgeKernel["Knowledge Kernel Storage Layer"]
-        ProcessGraph["Kernel Graph & Backlog Items (.zqk/process/)"]
-        GraphDB["Semantic Graph Database (Neo4j / Memgraph / Mock)"]
-        EventsWAL["Audit & Event Log (.zqk/events/)"]
+        BacklogItems["Kernel backlog items"]
+        GraphDB["Configured graph backend"]
     end
 
-    SyncRun -->|Reconciles Entities| ProcessGraph
-    SyncConfig -->|Configures Adapters| SyncRun
-    ObsExtract -->|Emits Triples & Nodes| GraphDB
-    ObsWatch -->|Subscribes to FS Events| ObsExtract
-    ObsScan -->|Synchronous Repository Parse| ProcessGraph
-    ObsQuery -->|Queries Semantic Topology| GraphDB
+    SyncGitHub --> BacklogItems
+    SyncLinear --> BacklogItems
+    SyncStatus --> BacklogItems
+    ObsExtract -->|Structured output| ObsPopulate
+    ObsPopulate --> GraphDB
 ```
 
 ---
 
 ## 2. External Tracker Synchronization (`zqk sync`)
 
-### 2.1 Synchronization Flow & Operational Modes
+### 2.1 Supported Trackers and Modes
 
-The `zqk sync` command orchestrates reconciliation between local kernel backlog items and remote project management platforms:
+`zqk sync` is a command group; running it without a subcommand only prints help. External tracker synchronization is available through the `github` and `linear` subcommands:
 
 ```bash
-# Execute standard bidirectional synchronization across configured remote adapters
-zqk sync
+# GitHub: defaults to ingest; GITHUB_TOKEN may supply the token
+zqk sync github --repo owner/repo
+zqk sync github --repo owner/repo --direction push --dry-run
+zqk sync github --repo owner/repo --direction both
 
-# Preview synchronization actions without modifying kernel state or remote trackers
-zqk sync --dry-run
+# Linear: defaults to ingest; LINEAR_API_KEY may supply the API key
+zqk sync linear --team ENG
+zqk sync linear --team ENG --direction both --dry-run
 
-# Pull remote issue changes into local backlog items only
-zqk sync --pull-only
-
-# Push local backlog item mutations and status transitions to remote trackers
-zqk sync --push-only
-
-# Target a specific external tracker tracker adapter (e.g. jira, linear, github)
-zqk sync --adapter linear
+# Report stored GitHub/Linear synchronization statistics
+zqk sync status
 ```
 
-### 2.2 Error Handling & Schema Invariants
+Each tracker subcommand accepts `--direction ingest|push|both` and `--dry-run`. The root command does **not** accept `--adapter`, `--pull-only`, `--push-only`, or `--dry-run`.
 
-- **Idempotency**: All entity synchronizations are keyed by deterministic external references (`external_id`). Multiple executions produce no duplicate records.
-- **Fail-Closed Gate**: If an external API returns authentication failures (401/403) or rate limits (429), sync terminates cleanly and leaves local graph objects uncorrupted.
-- **Structured Output**: Supports `--format json` and `--format yaml` for automated cron triggers and headless orchestrator runs.
+### 2.2 External References and Jira
+
+The GitHub and Linear adapters generate deterministic backlog-item IDs and set `origin_system`. `external_id`, `external_url`, and adapter metadata are internal synchronization data; they are not general schema fields that users can set on arbitrary `backlog_item` objects.
+
+ZQK currently has no Jira adapter and no dedicated Jira-key field. Keep a Jira key in your team's existing descriptive/reference convention if needed, but do not expect `zqk sync` to read or update Jira. Do not use the GitHub or Linear commands as a Jira bridge.
+
+All commands support the global `--format` option. Use `--format json` or `--format yaml` for automation.
 
 ---
 
 ## 3. Observer Agent Subsystem (`zqk observer`)
 
-### 3.1 Codebase Scanning & Symbol Extraction
+### 3.1 Go Code Extraction
 
-The observer inspects the repository AST, extracting packages, interfaces, structs, methods, and functions into structured nodes and edges:
-
-```bash
-# Check observer agent status, index health, and connection to graph backend
-zqk observer status
-
-# Perform a full AST extraction and graph update
-zqk observer scan
-
-# Filter scan to specific package paths or subdirectories
-zqk observer scan --path ./pkg/agentfeed
-
-# Inspect semantic query results for a symbol or relationship
-zqk observer query --symbol RePrimeAgentContext
-```
-
-### 3.2 Continuous File Watcher Mode
-
-In development and swarm orchestration environments, the observer runs as a background watcher:
+The observer walks Go source and extracts functions, methods, types, and interfaces:
 
 ```bash
-# Start the observer daemon to monitor repository filesystem changes
-zqk observer watch
-
-# Run watcher with custom debouncing interval
-zqk observer watch --debounce 500ms
+# Print structured extraction output
+zqk observer extract --dir ./pkg/agentfeed
 ```
 
-### 3.3 Graph Backend Decoupling & Mock Provider
-
-The observer supports both enterprise graph backends (Neo4j, Memgraph) and an in-memory mock provider for hermetic testing and air-gapped CI environments:
+### 3.2 Graph Population
 
 ```bash
-# Enable mock graph mode for automated test suites
-export ZQK_GRAPH_ENABLED=true
-export ZQK_MOCK_GRAPH=true
-zqk observer status --format json
+# Extract and create graph nodes and edges
+zqk observer populate --dir .
+
+# Add semantic intents and embeddings
+zqk observer populate --dir . --semantic
 ```
+
+`populate` requires a configured graph backend. The observer command group does not currently expose `status`, `scan`, `watch`, or `query` subcommands.
 
 ---
 
 ## 4. Verification & Testing Discipline
 
-Both `cmd/zqk/sync` and `cmd/zqk/observer` meet strict continuous verification standards ($\ge 80\%$ statement coverage):
-1. **Sync Test Suite (`sync_extended_test.go`)**: Validates flags, dry-run simulation, invalid arguments, context timeouts, and format outputs across JSON, YAML, and table representations.
-2. **Observer Test Suite (`observer_extended_test.go`)**: Validates root and subcommands (`status`, `scan`, `watch`, `query`), argument edge cases, mock graph activation, and missing repository safety invariants.
+Before scripting either subsystem, verify the installed binary because command surfaces can change:
+
+```bash
+zqk sync --help
+zqk sync github --help
+zqk sync linear --help
+zqk observer --help
+```
