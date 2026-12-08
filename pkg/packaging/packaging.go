@@ -2,6 +2,7 @@ package packaging
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -20,10 +21,34 @@ type FormulaConfig struct {
 	LinuxAmdSHA  string
 }
 
+func validateFormulaStringLiteral(field, value string) error {
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if b < 0x20 || b == 0x7f || b == '"' || b == '\\' || b == '#' {
+			return errfmt.Errorf("formula %s contains forbidden character %q", field, b)
+		}
+	}
+	return nil
+}
+
 // GenerateHomebrewFormula renders a canonical Homebrew ruby formula for zqk.
 func GenerateHomebrewFormula(cfg FormulaConfig) (string, error) {
 	if strings.TrimSpace(cfg.Version) == "" {
 		return "", errfmt.Errorf("formula version cannot be empty")
+	}
+	for _, f := range []struct {
+		name  string
+		value string
+	}{
+		{"version", cfg.Version},
+		{"darwin_arm_sha", cfg.DarwinArmSHA},
+		{"darwin_amd_sha", cfg.DarwinAmdSHA},
+		{"linux_arm_sha", cfg.LinuxArmSHA},
+		{"linux_amd_sha", cfg.LinuxAmdSHA},
+	} {
+		if err := validateFormulaStringLiteral(f.name, f.value); err != nil {
+			return "", err
+		}
 	}
 
 	tmpl := fmt.Sprintf(`class Zqk < Formula
@@ -94,7 +119,8 @@ func VerifyChecksum(filePath, expectedSHA string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(actual, strings.TrimSpace(expectedSHA)) {
+	normalized := strings.ToLower(strings.TrimSpace(expectedSHA))
+	if subtle.ConstantTimeCompare([]byte(actual), []byte(normalized)) != 1 {
 		return errfmt.Errorf("checksum mismatch for %s: expected %s, got %s", filePath, expectedSHA, actual)
 	}
 	return nil
