@@ -196,7 +196,7 @@ func ValidateDocEntryIntegrity(projectRoot string, docObj map[string]any) []DocI
 			Path:         rawPath,
 			Code:         DocIntegrityCodeHashMismatch,
 			Severity:     "error",
-			Message:      fmt.Sprintf("cryptographic drift detected: expected SHA-256 %s, got %s", expectedHash, actualHash),
+			Message:      fmt.Sprintf("cryptographic drift detected: expected SHA-256 %s, got %s; if this content change is intentional, run `%s`", expectedHash, actualHash, paths.CLIInvocation("docman verify --auto-seal")),
 			ExpectedHash: expectedHash,
 			ActualHash:   actualHash,
 		})

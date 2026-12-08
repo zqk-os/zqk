@@ -126,8 +126,6 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 		cmd.Flags().String("owner", "", "Owner account ID (ACC-*; defaults to active account or ACC-SYSTEM)")
 		cmd.Flags().String("entry-point", "", "Canonical doc or entry point describing the workstream")
 	}
-	cmd.Flags().String("req", "", "Parent requirement id (sets requirement_refs; required for backlog_item with --promote/--cas unless --goal)")
-	cmd.Flags().String("goal", "", "Parent goal id (sets goal_refs; required for backlog_item with --promote/--cas unless --req)")
 	if cmd.Flags().Lookup("estimated-effort") == nil {
 		cmd.Flags().String("estimated-effort", "", "Estimated effort duration (e.g. 2h, 30m; required when effort-aware objects enter in_progress)")
 	}
@@ -138,7 +136,7 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 	cmd.Flags().Bool("cas", false, "Directly materialize the object into CAS storage")
 	cmd.Flags().Bool("trace-pipeline", false, "Auto-run workflow gen-trace-pipeline after mint (opt-in)")
 	cmd.Flags().Bool("skip-trace-pipeline", false, "Deprecated: auto-run is disabled by default; trace pipeline is opt-in via --trace-pipeline")
-	ensureRelationalFlags(cmd)
+	ensureRelationalFlagsForKind(cmd, kind)
 	return cmd
 }
 
@@ -540,6 +538,58 @@ func ensureRelationalFlags(cmd *cobra.Command) {
 	}
 	if flags.Lookup("criteria") == nil {
 		flags.String("criteria", "", "Link criteria reference")
+	}
+}
+
+func ensureRelationalFlagsForKind(cmd *cobra.Command, kind string) {
+	if cmd == nil || cmd.Flags() == nil {
+		return
+	}
+	flags := cmd.Flags()
+	for _, relationalFlag := range []struct {
+		name        string
+		description string
+	}{
+		{name: "plan", description: "Link priority plan reference"},
+		{name: "req", description: "Link parent requirement"},
+		{name: "goal", description: "Link root goal"},
+		{name: "bli", description: "Link backlog item reference"},
+		{name: "criteria", description: "Link criteria reference"},
+	} {
+		if kindSupportsRelationalFlag(kind, relationalFlag.name) && flags.Lookup(relationalFlag.name) == nil {
+			flags.String(relationalFlag.name, "", relationalFlag.description)
+		}
+	}
+}
+
+func kindSupportsRelationalFlag(kind, flagName string) bool {
+	if kind == objects.KindPriorityPlan {
+		return flagName == "plan" || flagName == "req" || flagName == "goal"
+	}
+	switch flagName {
+	case "plan":
+		return kindSupportsField(kind, objects.FieldKeyPriorityPlanRef) ||
+			kindSupportsField(kind, objects.FieldKeyPriorityPlanRefs)
+	case "req":
+		return kind == objects.KindCriteria ||
+			kindSupportsField(kind, objects.FieldKeyRequirementRefs) ||
+			kindSupportsField(kind, "requirement_ref")
+	case "goal":
+		return kindSupportsField(kind, objects.FieldKeyGoalRefs) ||
+			kindSupportsField(kind, "goal_ref") ||
+			kindSupportsField(kind, objects.FieldKeyBlockingGoalRefs) ||
+			kindSupportsField(kind, objects.FieldKeyLinkedGoalRefs)
+	case "bli":
+		return kind == objects.KindCriteria ||
+			kindSupportsField(kind, objects.FieldKeyBacklogItemRefs) ||
+			kindSupportsField(kind, objects.FieldKeyBacklogItemRef) ||
+			kindSupportsField(kind, "backlog_ref")
+	case "criteria":
+		return kindSupportsField(kind, objects.FieldKeyCriteriaRefs) ||
+			kindSupportsField(kind, "criteria_ref") ||
+			kindSupportsField(kind, objects.FieldKeyValidationCriteriaRefs)
+	default:
+		return false
 	}
 }
 

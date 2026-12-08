@@ -383,8 +383,8 @@ func TestNewCriteria_BliFlagLinksCriteriaToBacklogItem(t *testing.T) {
 	}
 }
 
-// Negative boundary (#1346): passing any unsupported link flag for a kind fails
-// loudly with a clear validation error instead of silently succeeding as a no-op.
+// Negative boundary (#1346): convenience commands do not register unsupported
+// link flags, so Cobra rejects them before any object can be minted.
 func TestNew_UnsupportedLinkFlagReturnsValidationError(t *testing.T) {
 	_ = setupRelationalFlagsTestEnv(t)
 
@@ -436,8 +436,56 @@ func TestNew_UnsupportedLinkFlagReturnsValidationError(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected validation error for %s, got nil", tc.name)
 			}
-			if !slices.Contains([]bool{true}, len(err.Error()) > 0) || !containsAll(err.Error(), tc.wantFlag, "not supported for kind") {
-				t.Fatalf("expected error mentioning %s and 'not supported for kind', got: %v", tc.wantFlag, err)
+			if !containsAll(err.Error(), tc.wantFlag, "unknown flag") {
+				t.Fatalf("expected unknown-flag error mentioning %s, got: %v", tc.wantFlag, err)
+			}
+		})
+	}
+}
+
+func TestNewKindHelp_OnlyShowsSupportedRelationalFlags(t *testing.T) {
+	tests := []struct {
+		kind        string
+		supported   []string
+		unsupported []string
+	}{
+		{
+			kind:        objects.KindWorkstream,
+			unsupported: []string{"plan", "req", "goal", "bli", "criteria"},
+		},
+		{
+			kind:        objects.KindRequirement,
+			supported:   []string{"goal", "criteria"},
+			unsupported: []string{"plan", "req", "bli"},
+		},
+		{
+			kind:        objects.KindCriteria,
+			supported:   []string{"req", "goal", "bli"},
+			unsupported: []string{"plan", "criteria"},
+		},
+		{
+			kind:        objects.KindBacklogItem,
+			supported:   []string{"plan", "req", "goal", "criteria"},
+			unsupported: []string{"bli"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.kind, func(t *testing.T) {
+			root := NewNewCmd()
+			cmd, _, err := root.Find([]string{tt.kind})
+			if err != nil {
+				t.Fatalf("find %s command: %v", tt.kind, err)
+			}
+			for _, flagName := range tt.supported {
+				if cmd.Flags().Lookup(flagName) == nil {
+					t.Errorf("%s help must include supported --%s", tt.kind, flagName)
+				}
+			}
+			for _, flagName := range tt.unsupported {
+				if cmd.Flags().Lookup(flagName) != nil {
+					t.Errorf("%s help must omit unsupported --%s", tt.kind, flagName)
+				}
 			}
 		})
 	}
