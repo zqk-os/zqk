@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // FFmpegJobRequest matches the struct in cmd/zqk-ffmpeg-worker.
@@ -28,7 +29,7 @@ type HTTPToolPodCoordinator struct {
 
 func NewHTTPToolPodCoordinator() *HTTPToolPodCoordinator {
 	return &HTTPToolPodCoordinator{
-		Client: &http.Client{},
+		Client: &http.Client{Timeout: 30 * time.Second},
 	}
 }
 

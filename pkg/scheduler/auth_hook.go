@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"crypto/subtle"
 	"crypto/x509"
 	"net/http"
 	"strings"
@@ -198,11 +199,19 @@ func (h *APIKeyAuthHook) Authenticate(ctx context.Context, r *http.Request) (aut
 	if h.validKeys == nil {
 		return false, "", nil, nil
 	}
-	subject, ok := h.validKeys[key]
-	if !ok || subject == emptyValue {
+	keyBytes := []byte(key)
+	var matchedSubject string
+	matched := false
+	for candidate, sub := range h.validKeys {
+		if subtle.ConstantTimeCompare([]byte(candidate), keyBytes) == 1 {
+			matchedSubject = sub
+			matched = true
+		}
+	}
+	if !matched || matchedSubject == emptyValue {
 		return false, "", nil, nil
 	}
-	return true, subject, []string{"callback:write"}, nil
+	return true, matchedSubject, []string{"callback:write"}, nil
 }
 
 // OAuth2AuthHook is a stub for OAuth2 token introspection (not yet implemented).
