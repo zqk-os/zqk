@@ -4,7 +4,7 @@
 
 The **ZQK Pack and Kindpack Subsystems** provide a dual-plane architecture for extending the Zen Quantum Kernel (ZQK):
 1. **Holonic Swarm Packages (`zqk pack`)**: Portable, cryptographically sealed bundles of autonomous agent personas, cellular archetypes (neuron, muscle, heart, lungs), prompt templates, and execution membranes.
-2. **Dynamic Kind Packages (`zqk kindpack`)**: Dynamic, zero-rebuild ontology extensions that allow teams to introduce new typed kernel objects, schema definitions, and lifecycle state machines into the persistent Knowledge Kernel at runtime.
+2. **Dynamic Kind Packages (`zqk kind-pack`)**: Dynamic, zero-rebuild ontology extensions that allow teams to introduce new typed kernel objects, schema definitions, and lifecycle state machines into the persistent Knowledge Kernel at runtime.
 
 By decoupling agent team topologies and ontological schema definitions from the core compiled binary, ZQK provides safe, decentralised extensibility while preserving strict fail-closed boundary enforcement, deterministic Merkle attestation, and verifiable graph integrity.
 
@@ -23,11 +23,11 @@ flowchart TD
         P_VAL["zqk pack validate\n(Attestation & Digest Verification)"]
     end
 
-    subgraph KINDPACK ["Dynamic Kindpack Subsystem (zqk kindpack)"]
+    subgraph KINDPACK ["Dynamic Kindpack Subsystem (zqk kind-pack)"]
         K_SPEC["specs/<kind>.yaml\n(Field & Type Definitions)"]
         K_LIFE["lifecycles/<kind>_lifecycle.yaml\n(State Machine & Transitions)"]
         K_MAN["kindpack.yaml\n(Manifest Declarations)"]
-        K_INST["zqk kindpack install\n(Verify & Copy to Store)"]
+        K_INST["zqk kind-pack install\n(Verify & Copy to Store)"]
     end
 
     subgraph KERNEL ["Knowledge Kernel Runtime"]
@@ -208,7 +208,7 @@ Validates package structure, SemVer adherence, Merkle digest consistency, and op
 
 ---
 
-## Dynamic Kind Packages (`zqk kindpack`)
+## Dynamic Kind Packages (`zqk kind-pack`)
 
 Kind packages provide a zero-rebuild mechanism for extending the Knowledge Kernel's object graph. By installing a kindpack, an organization can register custom domain entities (e.g. `device`, `incident`, `service_contract`) with full schema validation and lifecycle state governance.
 
@@ -272,9 +272,9 @@ transitions:
     to: "decommissioned"
 ```
 
-### 2. Command Taxonomy: `zqk kindpack`
+### 2. Command Taxonomy: `zqk kind-pack`
 
-#### `zqk kindpack install <path>`
+#### `zqk kind-pack install <path>`
 Verifies the spec pack invariants and copies the formal specifications into the local project data store under `.zqk/installed-packs/<bucket>/<name>`.
 - **Validation Checks**:
   1. Manifest exists, has a valid lowercase kebab-case name, and declares at least one kind.
@@ -286,7 +286,7 @@ Verifies the spec pack invariants and copies the formal specifications into the 
   - Dynamically invokes `objects.AddSpecRoot(...)` and `objects.AddLifecycleRoot(...)` so that the running session can immediately instantiate, query, and validate objects of the new kind.
 - Example:
   ```bash
-  zqk kindpack install ./packs/telemetry
+  zqk kind-pack install ./packs/telemetry
   # Output: recorded kpk-demo-telemetry (sensor,reading)
   ```
 
@@ -322,7 +322,7 @@ When the ZQK kernel initializes:
 
 All packages within the ZQK ecosystem enforce strict cryptographic guarantees:
 
-| Feature | Swarm Pack (`zqk pack`) | Kind Pack (`zqk kindpack`) |
+| Feature | Swarm Pack (`zqk pack`) | Kind Pack (`zqk kind-pack`) |
 | :--- | :--- | :--- |
 | **Primary Focus** | Agent personas, prompts, tasks, membranes | Ontological kinds, schemas, lifecycles |
 | **Integrity Mechanism** | Deterministic SHA-256 Merkle root digest | Strict AST schema & ontology cross-check |
