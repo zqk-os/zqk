@@ -742,3 +742,11 @@ func TestDiscoverReleaseSurfaces_MissingOrIncompleteSiblingsEmitDiagnostics(t *t
 		t.Fatalf("expected actionable homebrew diagnostic mentioning zqk.rb, got %q", discovered.HomebrewNote)
 	}
 }
+
+func TestGitStatusTimeout_ResilientBudget(t *testing.T) {
+	t.Parallel()
+
+	if gitStatusTimeout < 30*time.Second {
+		t.Fatalf("expected gitStatusTimeout >= 30s to prevent cold-cache git status kills on large repos, got %v", gitStatusTimeout)
+	}
+}

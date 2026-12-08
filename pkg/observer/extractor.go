@@ -180,6 +180,9 @@ func waitForExtraction(ctx context.Context, wg *sync.WaitGroup) error {
 	pulseTicker := time.NewTicker(2 * time.Second)
 	defer pulseTicker.Stop()
 
+	extractTimer := time.NewTimer(15 * time.Minute)
+	defer extractTimer.Stop()
+
 	for {
 		select {
 		case <-waitDone:
@@ -189,7 +192,7 @@ func waitForExtraction(ctx context.Context, wg *sync.WaitGroup) error {
 			return nil
 		case <-pulseTicker.C:
 			process.TouchMeaningfulActivity()
-		case <-time.After(15 * time.Minute):
+		case <-extractTimer.C:
 			return fmt.Errorf("AST extraction timeout")
 		case <-ctx.Done():
 			return ctx.Err()

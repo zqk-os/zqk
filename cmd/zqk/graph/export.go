@@ -11,7 +11,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/graph/databook"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // NewExportCmd creates a new graph export command.
@@ -69,8 +68,8 @@ func runExport(cmd *cobra.Command, format, kind, outputPath string) error {
 		return errfmt.Errorf("unsupported export format %q; valid formats: databook, turtle, json-ld", format)
 	}
 
-	if outputPath != "" {
-		if err := fileutil.WriteFile(outputPath, outputBytes, paths.FilePerm644); err != nil {
+	if outputPath != "" && outputPath != "-" {
+		if err := cli.WriteSafeOutputFile(cmd, outputPath, outputBytes, paths.FilePerm600); err != nil {
 			return errfmt.Newf("failed to write export to %s", outputPath).Wrap(err)
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "Exported %d holons to %s (format: %s)\n", len(db.Holons), outputPath, format)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -56,7 +55,7 @@ func CheckGoFormatting(projectRoot string, files []string, cfg *GatesConfig) ([]
 
 		src, err := fileutil.ReadFile(abs)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if fileutil.IsNotExist(err) {
 				continue
 			}
 			return nil, err
