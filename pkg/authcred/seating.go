@@ -15,9 +15,24 @@ import (
 // TRACK: move to sealed vault when available.
 const SeatingCredentialsDir = "seating/credentials" //nolint:gosec
 
-// SeatKeyPath returns .zqk/seating/credentials/<account_id>.
+func sanitizeSeatAccountID(accountID string) (string, error) {
+	trimmed := strings.TrimSpace(accountID)
+	if trimmed == "" || trimmed == "." || trimmed == ".." || strings.ContainsRune(trimmed, 0) {
+		return "", errfmt.Errorf("invalid seat account id")
+	}
+	safe := strings.NewReplacer("/", "_", "\\", "_").Replace(trimmed)
+	if safe == "" || safe == "." || safe == ".." {
+		return "", errfmt.Errorf("invalid seat account id")
+	}
+	return safe, nil
+}
+
+// SeatKeyPath returns .zqk/seating/credentials/<account_id>, or empty if accountID is invalid.
 func SeatKeyPath(projectRoot, accountID string) string {
-	safe := strings.ReplaceAll(strings.TrimSpace(accountID), string(fileutil.PathSeparator), "_")
+	safe, err := sanitizeSeatAccountID(accountID)
+	if err != nil {
+		return ""
+	}
 	return filepath.Join(projectRoot, paths.ProjectDataDir, SeatingCredentialsDir, safe)
 }
 
@@ -28,6 +43,9 @@ func SeatCredentialPath(projectRoot, accountID string) string {
 
 // WriteSeatKey stores the issued key for orchestrate/sync-loop injection (0600).
 func WriteSeatKey(projectRoot, accountID, rawKey string) error {
+	if _, err := sanitizeSeatAccountID(accountID); err != nil {
+		return err
+	}
 	path := SeatKeyPath(projectRoot, accountID)
 	if err := fileutil.EnsureDir(filepath.Dir(path)); err != nil {
 		return errfmt.Newf("create seating credentials dir").Wrap(err)
@@ -45,6 +63,9 @@ func WriteSeatCredential(projectRoot, accountID, rawKey string) error {
 
 // LoadSeatCredential returns the seating key for accountID, or empty if missing.
 func LoadSeatCredential(projectRoot, accountID string) (string, error) {
+	if _, err := sanitizeSeatAccountID(accountID); err != nil {
+		return "", err
+	}
 	path := SeatCredentialPath(projectRoot, accountID)
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
