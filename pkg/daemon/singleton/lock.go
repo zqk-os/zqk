@@ -109,6 +109,21 @@ func LockFilePath(projectRoot string, daemonName string) string {
 	return filepath.Join(cleanRoot, paths.ProjectDataDir, paths.StateDir, "daemon_locks", cleanName+".lock")
 }
 
+// validateDaemonName ensures daemonName is a single safe filename segment and
+// cannot escape .zqk/state/daemon_locks/ via path traversal or separators.
+func validateDaemonName(name string) error {
+	if name == "." || name == ".." || strings.Contains(name, "..") ||
+		strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, '\x00') {
+		return errfmt.Errorf("invalid daemon name %q: must not contain path separators, '..', or NUL bytes", name)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return errfmt.Errorf("invalid daemon name %q: must not contain control characters", name)
+		}
+	}
+	return nil
+}
+
 // AcquireDaemonLock attempts to acquire an exclusive lock for daemonName under projectRoot.
 // If another instance of the daemon is already running, it returns *ErrDaemonAlreadyRunning.
 // Foreign lock files (recorded project_root != CanonicalProjectRoot(projectRoot)) are treated
@@ -124,6 +139,9 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 
 	cleanRoot := CanonicalProjectRoot(projectRoot)
 	cleanName := strings.ToLower(strings.TrimSpace(daemonName))
+	if err := validateDaemonName(cleanName); err != nil {
+		return nil, err
+	}
 
 	// Invariant: project roots must not be nested
 	if err := paths.ValidateProjectRootNesting(cleanRoot); err != nil {
@@ -187,7 +205,7 @@ func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.Fi
 	}
 
 	// Lock belongs to a foreign project root: unlink and acquire a fresh local lock file.
-	if remErr := fileutil.Remove(lockPath); remErr != nil && !os.IsNotExist(remErr) {
+	if remErr := fileutil.Remove(lockPath); remErr != nil && !fileutil.IsNotExist(remErr) {
 		return nil, fmt.Errorf("failed to replace foreign daemon lock file %s: %w", lockPath, remErr)
 	}
 	f2, err2 := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
@@ -240,7 +258,7 @@ func (l *DaemonLock) Release() error {
 	if closeErr := l.file.Close(); closeErr != nil && firstErr == nil {
 		firstErr = closeErr
 	}
-	if remErr := fileutil.Remove(l.LockPath); remErr != nil && !os.IsNotExist(remErr) && firstErr == nil {
+	if remErr := fileutil.Remove(l.LockPath); remErr != nil && !fileutil.IsNotExist(remErr) && firstErr == nil {
 		firstErr = remErr
 	}
 	l.file = nil

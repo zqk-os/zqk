@@ -18,6 +18,13 @@ type CloneOptions struct {
 
 // Clone clones a git repository from cloneURL into destDir using execwrap.
 func Clone(ctx context.Context, cloneURL, destDir string, opts ...CloneOptions) error {
+	if err := validateGitPositionalArg("cloneURL", cloneURL); err != nil {
+		return err
+	}
+	if err := validateGitPositionalArg("destDir", destDir); err != nil {
+		return err
+	}
+
 	args := []string{"clone"}
 
 	var opt CloneOptions
@@ -32,13 +39,16 @@ func Clone(ctx context.Context, cloneURL, destDir string, opts ...CloneOptions) 
 		args = append(args, "--single-branch")
 	}
 	if opt.Branch != "" {
+		if err := validateGitPositionalArg("branch", opt.Branch); err != nil {
+			return err
+		}
 		args = append(args, "--branch", opt.Branch)
 	}
 	if opt.Quiet {
 		args = append(args, "--quiet")
 	}
 
-	args = append(args, cloneURL, destDir)
+	args = append(args, "--", cloneURL, destDir)
 
 	cmd := execwrap.CommandContext(ctx, gitCommandName, args...)
 	out, err := cmd.CombinedOutput()

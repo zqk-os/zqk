@@ -9,6 +9,10 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+const (
+	stampIssuer = "zqk-agent"
+)
+
 type StampClaims struct {
 	Commit  string `json:"commit"`
 	AgentID string `json:"agent_id"`
@@ -34,7 +38,7 @@ func GenerateStamp(commit, agentID, privateKeyHex string) (string, error) {
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
-			Issuer:    "zqk-agent",
+			Issuer:    stampIssuer,
 		},
 	}
 
@@ -60,7 +64,11 @@ func VerifyStamp(stampStr, publicKeyHex string) (*StampClaims, error) {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
 		return publicKey, nil
-	}, jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}))
+	},
+		jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(stampIssuer),
+	)
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to verify stamp: %w", err)
