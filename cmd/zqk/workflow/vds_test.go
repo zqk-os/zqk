@@ -371,7 +371,7 @@ func TestRunVDSEvaluate_MarkdownOutput(t *testing.T) {
 		t.Run("format_"+format, func(t *testing.T) {
 			cmd := NewVDSEvaluateCmd()
 			initTestCmdContext(t, cmd, proj.Root, nil)
-			outPath := filepath.Join(t.TempDir(), "vds-"+format+".md")
+			outPath := filepath.Join(proj.Root, "vds-"+format+".md")
 			require.NoError(t, cmd.Flags().Set("format", format))
 			require.NoError(t, cmd.Flags().Set("output", outPath))
 
