@@ -3,6 +3,7 @@ package validation
 import (
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"gopkg.in/yaml.v3"
 
@@ -54,27 +55,35 @@ type DefaultStrategyConfig struct {
 	Example string `yaml:"example,omitempty"`
 }
 
+var (
+	missingIDPrefixesLogged  atomic.Bool
+	fallbackIDPrefixesLogged atomic.Bool
+)
+
 // ResetGlobalIDPrefixesConfig drops the process-wide prefixes memo (tests that chdir).
 func ResetGlobalIDPrefixesConfig() {
 	idPrefixConfigs.Reset()
 	resetDiscoveredPaths()
+	missingIDPrefixesLogged.Store(false)
+	fallbackIDPrefixesLogged.Store(false)
 }
 
 // LoadIDPrefixesConfig loads the ID prefixes configuration from file
-// Logs error events for aggregation/analysis when load fails
-
+// Logs events once per process when optional config discovery falls back to defaults.
 func LoadIDPrefixesConfig(configPath string) (*IDPrefixesConfig, error) {
 	if configPath == emptyValue {
 		configPath = findIDPrefixesConfig()
 		if configPath == emptyValue {
-			eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
 			err := errfmt.Errorf("ID prefixes config file not found")
-			logging.FluentEvent(eventLogger).Error("Failed to load ID prefixes config", err).
-				String("event", "config_load").
-				String("config_type", "id_prefixes_config").
-				String("error_type", "file_not_found").
-				String("fallback_to_default", "true").
-				Log()
+			if missingIDPrefixesLogged.CompareAndSwap(false, true) {
+				eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
+				logging.FluentEvent(eventLogger).Debug("Optional ID prefixes config file not found; using defaults").
+					String("event", "config_load").
+					String("config_type", "id_prefixes_config").
+					String("error_type", "file_not_found").
+					String("fallback_to_default", "true").
+					Log()
+			}
 			return nil, err
 		}
 	}
@@ -133,11 +142,15 @@ func GetGlobalIDPrefixesConfig() *IDPrefixesConfig {
 	configPath := findIDPrefixesConfig()
 	cfg, err := LoadIDPrefixesConfig(configPath)
 	if err != nil || cfg == nil {
-		eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
-		eventLogger.LogWarning("Falling back to default ID prefixes config", logging.String("event", "config_load"),
-			logging.String("config_type", "id_prefixes_config"),
-			logging.String("config_file", configPath),
-			logging.String("fallback_to_default", "true"))
+		if fallbackIDPrefixesLogged.CompareAndSwap(false, true) {
+			eventLogger := logging.NewEventLogger(pkgctx.NewSystemContext())
+			logging.FluentEvent(eventLogger).Debug("Falling back to default ID prefixes config").
+				String("event", "config_load").
+				String("config_type", "id_prefixes_config").
+				String("config_file", configPath).
+				String("fallback_to_default", "true").
+				Log()
+		}
 		return getDefaultIDPrefixesConfig()
 	}
 	return cfg
