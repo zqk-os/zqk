@@ -174,13 +174,13 @@ func TestLoadForRootAndRestoreConfig_EdgeCases(t *testing.T) {
 		t.Fatal("expected WipeProject to be blocked when guarded")
 	}
 	guardPath := filepath.Join(wipeRoot, paths.ProjectDataDir, "wipe_guard.yaml")
-	if err := fileutil.WriteFile(guardPath, []byte("is_unguarded: true\n"), paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(guardPath, []byte("project:\n  name: proj\n  is_unguarded: true\n"), paths.FilePerm600); err != nil {
 		t.Fatalf("write unapproved guard: %v", err)
 	}
 	if err := CanWipeProject(wipeRoot, "proj"); err == nil {
 		t.Fatal("expected CanWipeProject to reject unguarded without approval block")
 	}
-	if err := fileutil.WriteFile(guardPath, []byte("is_unguarded: true\napproval_block:\n  approved_by: operator\n  approved_at: 2026-12-06T00:00:00Z\n  reason: test\n"), paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFile(guardPath, []byte("project:\n  name: proj\n  is_unguarded: true\napproval_block:\n  approved_by: operator\n  approved_at: 2026-12-06T00:00:00Z\n  reason: test\n"), paths.FilePerm600); err != nil {
 		t.Fatalf("write open guard: %v", err)
 	}
 	if err := WipeProject(wipeRoot, "proj"); err != nil {
