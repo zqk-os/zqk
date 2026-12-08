@@ -77,7 +77,16 @@ pkg/adapters/sync/
 
 ## Command Taxonomy & Ergonomics
 
-The CLI sync interface exposes three primary subcommands under `zqk sync`:
+The CLI sync interface exposes external tracker commands (`github`, `linear`, `status`) and local workspace synchronization commands (`all`, `hooks`, `specs`) under `zqk sync`:
+
+| Subcommand | Scope | Description |
+|---|---|---|
+| `zqk sync all` | Local Workspace | Synchronize built-in specs and git hooks in one idempotent pass. |
+| `zqk sync specs` | Local Workspace | Sync built-in kernel and CLI specs from this binary. |
+| `zqk sync hooks` | Local Workspace | Sync git hook templates to a git hooks directory. |
+| `zqk sync github` | External Tracker | Synchronize with GitHub Issues. |
+| `zqk sync linear` | External Tracker | Synchronize with Linear Tickets. |
+| `zqk sync status` | External Tracker | Display status and statistics of synchronized external issues. |
 
 ### 1. `zqk sync github`
 

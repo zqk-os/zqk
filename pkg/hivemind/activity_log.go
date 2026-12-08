@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -43,6 +44,9 @@ func NewActivityLog(spine infrastructure.SpinalSpine, signer crypto.Signer) *Act
 
 // Pulse broadcasts a signed, high-fidelity event to the hive and persists it locally.
 func (l *ActivityLog) Pulse(ctx context.Context, source, category, message string, metadata map[string]any) {
+	if l == nil {
+		return
+	}
 	event := HiveEvent{
 		Timestamp: zqktime.NowRFC3339UTC(),
 		Source:    source,
@@ -62,7 +66,9 @@ func (l *ActivityLog) Pulse(ctx context.Context, source, category, message strin
 	l.mu.Lock()
 	l.logs = append(l.logs, event)
 	if len(l.logs) > 1000 {
-		l.logs = l.logs[1:] // Rolling buffer
+		copy(l.logs, l.logs[1:])
+		l.logs[len(l.logs)-1] = HiveEvent{}
+		l.logs = l.logs[:1000]
 	}
 	l.mu.Unlock()
 
@@ -81,21 +87,30 @@ func (l *ActivityLog) Pulse(ctx context.Context, source, category, message strin
 		},
 	}
 
-	_ = l.spine.Publish(ctx, spineEvent)
+	if l.spine != nil {
+		_ = l.spine.Publish(ctx, spineEvent)
+	}
 
 	sigStatus := "unsigned"
 	if event.Signature != "" {
-		sigStatus = "signed:" + event.Signature[:8]
+		preview := event.Signature
+		if len(preview) > 8 {
+			preview = preview[:8]
+		}
+		sigStatus = "signed:" + preview
 	}
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("⚡ [HIVE PULSE] [%s] [%s] %s: %s\n", category, sigStatus, source, message)).Log()
 }
 
-// GetRecent returns the last N events.
+// GetRecent returns a defensive copy of the last N events.
 func (l *ActivityLog) GetRecent(n int) []HiveEvent {
+	if l == nil || n <= 0 {
+		return nil
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if n > len(l.logs) {
 		n = len(l.logs)
 	}
-	return l.logs[len(l.logs)-n:]
+	return slices.Clone(l.logs[len(l.logs)-n:])
 }

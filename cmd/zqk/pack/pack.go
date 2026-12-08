@@ -133,7 +133,7 @@ func newInitCmd() *cobra.Command {
 				return fmt.Errorf("failed to marshal scaffold manifest: %w", err)
 			}
 
-			if err := fileutil.WriteFile(manifestPath, manifestBytes, paths.FilePerm644); err != nil {
+			if err := fileutil.WriteFileAtomic(manifestPath, manifestBytes, paths.FilePerm644); err != nil {
 				return fmt.Errorf("failed to write swarm.yaml: %w", err)
 			}
 
@@ -142,7 +142,7 @@ func newInitCmd() *cobra.Command {
 			tplContent := `prompt: |
   Evaluate the system against defined requirements and record findings.
 `
-			if err := fileutil.WriteFile(sampleTpl, []byte(tplContent), paths.FilePerm644); err != nil {
+			if err := fileutil.WriteFileAtomic(sampleTpl, []byte(tplContent), paths.FilePerm644); err != nil {
 				return fmt.Errorf("failed to write sample template: %w", err)
 			}
 
@@ -177,6 +177,9 @@ func newSealCmd() *cobra.Command {
 
 			var privKey ed25519.PrivateKey
 			var pubKey ed25519.PublicKey
+			defer func() {
+				clear(privKey)
+			}()
 
 			if keyPath != "" {
 				keyData, err := fileutil.ReadFile(keyPath)
@@ -207,7 +210,7 @@ func newSealCmd() *cobra.Command {
 
 			if pubOut != "" {
 				pubHex := hex.EncodeToString(pubKey)
-				if err := fileutil.WriteFile(pubOut, []byte(pubHex), paths.FilePerm644); err != nil {
+				if err := fileutil.WriteFileAtomic(pubOut, []byte(pubHex), paths.FilePerm644); err != nil {
 					return fmt.Errorf("failed to write public key to %s: %w", pubOut, err)
 				}
 			}
@@ -294,9 +297,13 @@ func newValidateCmd() *cobra.Command {
 				res.Sealed = true
 				res.ContentDigest = pkg.Integrity.ContentDigest
 				res.SignerID = pkg.Integrity.SignerID
+			} else if len(pubKey) > 0 {
+				return fmt.Errorf("integrity verification failed: --key was provided but pack %s is unsealed", pkg.Name)
 			}
 
 			switch strings.ToLower(strings.TrimSpace(format)) {
+			case "", "text":
+				// Fall through to text output below.
 			case "json":
 				raw, err := json.MarshalIndent(res, "", "  ")
 				if err != nil {
@@ -311,6 +318,8 @@ func newValidateCmd() *cobra.Command {
 				}
 				fmt.Fprint(cmd.OutOrStdout(), string(raw))
 				return nil
+			default:
+				return fmt.Errorf("unsupported format %q (expected text, json, or yaml)", format)
 			}
 
 			if res.Sealed {
@@ -367,7 +376,7 @@ func newManifestCmd() *cobra.Command {
 				return nil
 			}
 
-			if err := fileutil.WriteFile(outPath, manifestBytes, paths.FilePerm644); err != nil {
+			if err := fileutil.WriteFileAtomic(outPath, manifestBytes, paths.FilePerm644); err != nil {
 				return fmt.Errorf("failed to write manifest to %s: %w", outPath, err)
 			}
 			cmd.Printf("✓ Successfully wrote swarm manifest to %s\n", outPath)

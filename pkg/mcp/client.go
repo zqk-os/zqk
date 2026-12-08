@@ -176,7 +176,9 @@ func (c *Client) sendRequest(ctx context.Context, label, desc string, id int, re
 func (c *Client) waitResponse(ctx context.Context, id int, ch <-chan JSONRPCResponse, timeout time.Duration) (*JSONRPCResponse, error) {
 	var timeoutChan <-chan time.Time
 	if timeout > 0 {
-		timeoutChan = time.After(timeout)
+		respTimer := time.NewTimer(timeout)
+		defer respTimer.Stop()
+		timeoutChan = respTimer.C
 	}
 
 	select {

@@ -79,6 +79,15 @@ func (t *Throttler) Wait(ctx context.Context, targetURL string) error {
 
 // WaitDomain blocks until the per-domain throttle allows making a request to domain.
 func (t *Throttler) WaitDomain(ctx context.Context, domain string) error {
+	if t == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	if domain == "" {
 		return errfmt.Errorf("empty domain provided to throttler")
@@ -87,6 +96,9 @@ func (t *Throttler) WaitDomain(ctx context.Context, domain string) error {
 	var waitDuration time.Duration
 
 	t.mu.Lock()
+	if t.domains == nil {
+		t.domains = make(map[string]time.Time)
+	}
 	interval := t.defaultInterval
 	if custom, ok := t.domainIntervals[domain]; ok {
 		interval = custom
@@ -106,8 +118,10 @@ func (t *Throttler) WaitDomain(ctx context.Context, domain string) error {
 	t.mu.Unlock()
 
 	if waitDuration > 0 {
+		timer := time.NewTimer(waitDuration)
+		defer timer.Stop()
 		select {
-		case <-time.After(waitDuration):
+		case <-timer.C:
 		case <-ctx.Done():
 			return ctx.Err()
 		}

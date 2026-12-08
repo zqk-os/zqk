@@ -45,18 +45,26 @@ func newPreEditHookCmd() *cobra.Command {
 func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Writer) error {
 	_ = vendor // Reserved for future non-Claude vendor adapters; currently emits Claude Code PreToolUse schema.
 
-	hookIn, ok := parseClaudeCodeHookInput(in, "pre-edit")
-	if !ok {
-		return nil
+	inputBytes, readErr := safeDrainInput(in)
+	if readErr != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
+		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: empty or unreadable hook payload (fail-closed).")
 	}
 
-	if !isPreEditTool(hookIn.ToolName) || hookIn.ToolInput == nil {
-		return nil
+	var hookIn claudeCodeHookInput
+	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
+		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: malformed hook JSON payload (fail-closed).")
 	}
 
-	targetPaths := extractPreEditTargetPaths(hookIn.ToolInput)
-	if len(targetPaths) == 0 {
+	if !isPreEditTool(hookIn.ToolName) {
 		return nil
+	}
+	if hookIn.ToolInput == nil {
+		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing tool_input for edit tool (fail-closed).")
+	}
+
+	targetPaths, validTargets := extractPreEditTargetPathsStrict(hookIn.ToolInput)
+	if !validTargets || len(targetPaths) == 0 {
+		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing or invalid target file_path in tool_input (fail-closed).")
 	}
 
 	baseDir := strings.TrimSpace(hookIn.Cwd)
@@ -81,7 +89,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		resolvedRoot = paths.ResolveProjectRoot(".")
 	}
 	if resolvedRoot == "" {
-		return nil
+		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: unable to resolve project root (fail-closed).")
 	}
 
 	canonicalProcessDir := canonicalizeHookPath(filepath.Join(resolvedRoot, paths.ProjectDataDir, paths.ProcessSubdir))
@@ -92,12 +100,21 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 			resolvedTarget = filepath.Join(baseDir, resolvedTarget)
 		}
 		canonicalTarget := canonicalizeHookPath(resolvedTarget)
-		if fileutil.IsPathWithinDir(canonicalTarget, canonicalProcessDir) {
+		if isWithinProtectedProcessDir(canonicalTarget, canonicalProcessDir) {
 			return emitClaudeCodePreEditDeny(out)
 		}
 	}
 
 	return nil
+}
+
+// isWithinProtectedProcessDir checks containment both case-sensitively and case-insensitively
+// so case-variant paths like .ZQK/Process cannot bypass the guard on case-insensitive filesystems (e.g. macOS APFS).
+func isWithinProtectedProcessDir(canonicalTarget, canonicalProcessDir string) bool {
+	if fileutil.IsPathWithinDir(canonicalTarget, canonicalProcessDir) {
+		return true
+	}
+	return fileutil.IsPathWithinDir(strings.ToLower(canonicalTarget), strings.ToLower(canonicalProcessDir))
 }
 
 func isPreEditTool(toolName string) bool {
@@ -109,31 +126,47 @@ func isPreEditTool(toolName string) bool {
 	}
 }
 
-func extractPreEditTargetPaths(toolInput map[string]any) []string {
+func extractPreEditTargetPathsStrict(toolInput map[string]any) ([]string, bool) {
 	var targets []string
 	for _, key := range []string{"file_path", "path", "notebook_path"} {
-		if val, ok := toolInput[key].(string); ok {
-			if trimmed := strings.TrimSpace(val); trimmed != "" {
-				targets = append(targets, trimmed)
-			}
+		raw, exists := toolInput[key]
+		if !exists {
+			continue
+		}
+		val, ok := raw.(string)
+		if !ok {
+			return nil, false
+		}
+		if trimmed := strings.TrimSpace(val); trimmed != "" {
+			targets = append(targets, trimmed)
 		}
 	}
-	if edits, ok := toolInput["edits"].([]any); ok {
+	if rawEdits, exists := toolInput["edits"]; exists {
+		edits, ok := rawEdits.([]any)
+		if !ok {
+			return nil, false
+		}
 		for _, item := range edits {
 			editMap, ok := item.(map[string]any)
 			if !ok {
-				continue
+				return nil, false
 			}
 			for _, key := range []string{"file_path", "path"} {
-				if val, ok := editMap[key].(string); ok {
-					if trimmed := strings.TrimSpace(val); trimmed != "" {
-						targets = append(targets, trimmed)
-					}
+				raw, exists := editMap[key]
+				if !exists {
+					continue
+				}
+				val, ok := raw.(string)
+				if !ok {
+					return nil, false
+				}
+				if trimmed := strings.TrimSpace(val); trimmed != "" {
+					targets = append(targets, trimmed)
 				}
 			}
 		}
 	}
-	return targets
+	return targets, true
 }
 
 // canonicalizeHookPath cleans and resolves symlinks for both existing and not-yet-created paths.
@@ -169,16 +202,20 @@ func canonicalizeHookPath(p string) string {
 
 func emitClaudeCodePreEditDeny(out io.Writer) error {
 	exe := brand.ExecutableName()
+	return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf(
+		"Direct edits under %s/ are prohibited; use '%s object update' or '%s new <kind>' instead.",
+		paths.ProcessDir,
+		exe,
+		exe,
+	))
+}
+
+func emitClaudeCodePreEditDenyWithReason(out io.Writer, reason string) error {
 	payload := claudeCodePreEditDenyOutput{
 		HookSpecificOutput: claudeCodePreEditDenySpecific{
-			HookEventName:      "PreToolUse",
-			PermissionDecision: "deny",
-			PermissionDecisionReason: fmt.Sprintf(
-				"Direct edits under %s/ are prohibited; use '%s object update' or '%s new <kind>' instead.",
-				paths.ProcessDir,
-				exe,
-				exe,
-			),
+			HookEventName:            "PreToolUse",
+			PermissionDecision:       "deny",
+			PermissionDecisionReason: reason,
 		},
 	}
 	raw, err := json.Marshal(payload)
