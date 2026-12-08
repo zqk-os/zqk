@@ -68,9 +68,20 @@ func (r *Registry) ListInstalled() ([]*LanguageBundleManifest, error) {
 	return manifests, nil
 }
 
+func isValidBundleName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed == "." || trimmed == ".." {
+		return false
+	}
+	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.ContainsRune(name, '\x00') {
+		return false
+	}
+	return true
+}
+
 // Get installed bundle by name.
 func (r *Registry) Get(name string) (*LanguageBundleManifest, error) {
-	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+	if !isValidBundleName(name) {
 		return nil, fmt.Errorf("invalid bundle name: %q", name)
 	}
 	installed, err := r.ListInstalled()
@@ -109,7 +120,10 @@ func (r *Registry) Install(m *LanguageBundleManifest) error {
 	// Seed agent directives into the workspace if specified
 	for _, d := range m.AgentDirectives {
 		if d.Path != "" {
-			destPath := filepath.Join(r.workspaceRoot, d.Path)
+			destPath, err := resolveSafeWorkspacePath(r.workspaceRoot, d.Path)
+			if err != nil {
+				return fmt.Errorf("unsafe directive path %q: %w", d.Path, err)
+			}
 			if err := fileutil.MkdirAll(filepath.Dir(destPath), paths.DirPerm755); err != nil {
 				return fmt.Errorf("create directive dir: %w", err)
 			}
@@ -123,9 +137,45 @@ func (r *Registry) Install(m *LanguageBundleManifest) error {
 	return nil
 }
 
+func resolveSafeWorkspacePath(workspaceRoot, relPath string) (string, error) {
+	absRoot, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return "", err
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		realRoot = absRoot
+	}
+	dest := filepath.Clean(filepath.Join(absRoot, relPath))
+	rel, err := filepath.Rel(absRoot, dest)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errors.New("path escapes workspace root")
+	}
+
+	// Walk each existing component under realRoot to block symlinked ancestors and leaf symlinks escaping workspace.
+	cur := realRoot
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		fi, lerr := fileutil.Lstat(cur)
+		if lerr != nil {
+			if fileutil.IsNotExist(lerr) {
+				break
+			}
+			return "", errors.New("path symlink check failed")
+		}
+		if fi.Mode()&fileutil.ModeSymlink != 0 {
+			return "", errors.New("symlink in directive path disallowed")
+		}
+	}
+	return dest, nil
+}
+
 // Remove uninstalls a bundle from .zqk/bundles/.
 func (r *Registry) Remove(name string) error {
-	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+	if !isValidBundleName(name) {
 		return errors.New("invalid bundle name")
 	}
 	targetDir := filepath.Join(r.bundlesDir, name)

@@ -583,8 +583,8 @@ func (c *ObjectIDCache) SaveCache(projectRoot string) error {
 
 	// Best-effort cache save event emission; the storageProvider is currently unused by
 	// emitCacheSaveEventViaCoordinator, so avoid creating extra storage instances (and WAL handles).
-	if onCacheSave != nil {
-		onCacheSave(projectRoot, entryCount, time.Since(saveStart))
+	if fn := getCacheSaveObserver(); fn != nil {
+		fn(projectRoot, entryCount, time.Since(saveStart))
 	}
 	return nil
 }
@@ -639,14 +639,14 @@ func (c *ObjectIDCache) Get(id string) (*ObjectIDCacheEntry, bool) {
 	}
 
 	if !exists {
-		if onCacheMiss != nil {
-			onCacheMiss(id, cacheSize, logger)
+		if fn := getCacheMissObserver(); fn != nil {
+			fn(id, cacheSize, logger)
 		}
 		return nil, false
 	}
 
-	if onCacheHit != nil {
-		onCacheHit(id, logger)
+	if fn := getCacheHitObserver(); fn != nil {
+		fn(id, logger)
 	}
 	return entry, exists
 }
@@ -1006,8 +1006,8 @@ func (c *ObjectIDCache) BuildCache(buildCtx stdcontext.Context, projectRoot stri
 		// Emit cache load event via coordinator (if storage provider available)
 		// storageProvider is currently unused by emitCacheBuildEventViaCoordinator, so avoid creating
 		// extra storage instances (and WAL handles) during tests/warm paths.
-		if onCacheBuild != nil {
-			onCacheBuild(projectRoot, "load", entryCount, false, time.Since(buildStart))
+		if fn := getCacheBuildObserver(); fn != nil {
+			fn(projectRoot, "load", entryCount, false, time.Since(buildStart))
 		}
 		return nil
 	}
@@ -1099,8 +1099,8 @@ func (c *ObjectIDCache) BuildCache(buildCtx stdcontext.Context, projectRoot stri
 		)
 
 		// Emit cache build event via coordinator
-		if onCacheBuild != nil {
-			onCacheBuild(projectRoot, "build", entryCount, forceRebuild, time.Since(buildStart))
+		if fn := getCacheBuildObserver(); fn != nil {
+			fn(projectRoot, "build", entryCount, forceRebuild, time.Since(buildStart))
 		}
 	}).Run()
 
