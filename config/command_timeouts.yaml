@@ -346,5 +346,22 @@ rules:
     timeout: 3m
     idle_shutdown_duration: 2m
 
+  # Alignment index computation (system align): scans the full CAS graph; under load or large
+  # workspaces it can exceed the ~10-11s metrics baseline clamp.
+  - pattern: "system align"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
+  # Workspace diagnostics (system doctor): probes daemons, MCP, skills, alignment, hygiene, and disk;
+  # under load (--fix) it can exceed the ~10s metrics baseline clamp.
+  - pattern: "system doctor"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
+  # MCP diagnostics (mcp doctor): runs 3 stdio server probes + cross-root/sovereignty checks;
+  # under host load it can exceed the 10s default CLI timeout.
+  - pattern: "mcp doctor"
+    timeout: 2m
+    idle_shutdown_duration: 2m
 
 
