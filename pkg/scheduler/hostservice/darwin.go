@@ -1,6 +1,7 @@
 package hostservice
 
 import (
+	"encoding/xml"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -64,6 +65,12 @@ func keepAlivePlistXML() string {
   </dict>`
 }
 
+func escapePlistText(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
 func schedulerEnvironmentPlistXML(e Entry) string {
 	home, _ := fileutil.UserHomeDir()
 	path := zqkenv.OSPath().Get()
@@ -77,7 +84,7 @@ func schedulerEnvironmentPlistXML(e Entry) string {
     <string>%s</string>
     <key>%s</key>
     <string>1</string>
-  </dict>`, home, path, zqkenv.ProjectRoot().Name(), e.AbsRoot, zqkenv.SchedulerDaemonMode().Name())
+  </dict>`, escapePlistText(home), escapePlistText(path), escapePlistText(zqkenv.ProjectRoot().Name()), escapePlistText(e.AbsRoot), escapePlistText(zqkenv.SchedulerDaemonMode().Name()))
 }
 
 func (DarwinAdapter) plistPath(e Entry) string {
@@ -115,10 +122,10 @@ func (a DarwinAdapter) Install(e Entry) error {
   <string>%s</string>
 </dict>
 </plist>
-`, e.UnitLabel, e.BinaryRef, e.AbsRoot, schedulerEnvironmentPlistXML(e),
+`, escapePlistText(e.UnitLabel), escapePlistText(e.BinaryRef), escapePlistText(e.AbsRoot), schedulerEnvironmentPlistXML(e),
 		keepAlivePlistXML(),
-		filepath.Join(e.AbsRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler-service.stdout.log"),
-		filepath.Join(e.AbsRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler-service.stderr.log"),
+		escapePlistText(filepath.Join(e.AbsRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler-service.stdout.log")),
+		escapePlistText(filepath.Join(e.AbsRoot, paths.ProjectDataDir, paths.LogsDir, "scheduler-service.stderr.log")),
 	)
 	if err := fileutil.MkdirAll(filepath.Join(e.AbsRoot, paths.ProjectDataDir, paths.LogsDir), paths.DirPerm755); err != nil {
 		return errfmt.Newf("mkdir scheduler service logs").Wrap(err)
