@@ -2,8 +2,10 @@ package inbox
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sync"
 	"time"
@@ -51,27 +53,30 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 
 	inner := NewMemoryInbox()
 
-	// Replay existing events
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
+	// Replay existing events line-by-line (unbounded line length to avoid 64 KiB bufio.Scanner truncation)
+	reader := bufio.NewReader(file)
+	for {
+		rawLine, readErr := reader.ReadBytes('\n')
+		line := bytes.TrimSpace(rawLine)
+		if len(line) > 0 {
+			var ev TDEEvent
+			if err := json.Unmarshal(line, &ev); err == nil {
+				switch ev.Op {
+				case OpSubmit:
+					_ = inner.Submit(ev.Envelope)
+				case OpApprove:
+					_ = inner.Approve(ev.EnvelopeID)
+				case OpReject:
+					_ = inner.Reject(ev.EnvelopeID, ev.Reason)
+				}
+			}
 		}
-
-		var ev TDEEvent
-		if err := json.Unmarshal(line, &ev); err != nil {
-			// Skip corrupted lines in the WAL to maintain resilience
-			continue
-		}
-
-		switch ev.Op {
-		case OpSubmit:
-			_ = inner.Submit(ev.Envelope)
-		case OpApprove:
-			_ = inner.Approve(ev.EnvelopeID)
-		case OpReject:
-			_ = inner.Reject(ev.EnvelopeID, ev.Reason)
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			_ = file.Close()
+			return nil, fmt.Errorf("failed to replay inbox log: %w", readErr)
 		}
 	}
 

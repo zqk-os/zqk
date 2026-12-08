@@ -9,6 +9,7 @@ package featureflags
 import (
 	"encoding/json"
 	"path/filepath"
+	"sort"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -95,6 +96,9 @@ func (ff *FeatureFlags) Load() error {
 
 			// Load flags into map
 			for _, flag := range flagsData.Flags {
+				if flag == nil || flag.Name == "" {
+					continue
+				}
 				ff.flags[flag.Name] = flag
 			}
 
@@ -108,7 +112,7 @@ func (ff *FeatureFlags) Load() error {
 
 // Save saves feature flags to disk
 func (ff *FeatureFlags) Save() error {
-	return concurrency.RunInRLockWithLogger(
+	return concurrency.RunInLockWithLogger(
 		&ff.mu, LockNameFeatureFlagsSave, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			return ff.saveUnlocked()
@@ -116,14 +120,20 @@ func (ff *FeatureFlags) Save() error {
 	)
 }
 
-// saveUnlocked saves feature flags to disk without acquiring a lock
-// Caller must hold the lock (either RLock or Lock)
+// saveUnlocked saves feature flags to disk atomically without acquiring a lock.
+// Caller must hold ff.mu exclusively.
 func (ff *FeatureFlags) saveUnlocked() error {
-	// Convert map to array
+	// Convert map to deterministically ordered slice
 	flags := make([]*FeatureFlag, 0, len(ff.flags))
 	for _, flag := range ff.flags {
+		if flag == nil {
+			continue
+		}
 		flags = append(flags, flag)
 	}
+	sort.Slice(flags, func(i, j int) bool {
+		return flags[i].Name < flags[j].Name
+	})
 
 	flagsData := struct {
 		Flags []*FeatureFlag `json:"flags"`
@@ -137,11 +147,36 @@ func (ff *FeatureFlags) saveUnlocked() error {
 	}
 
 	// Create directory if it doesn't exist
-	if err := fileutil.MkdirAll(filepath.Dir(ff.filePath), paths.DirPerm755); err != nil {
+	dir := filepath.Dir(ff.filePath)
+	if err := fileutil.MkdirAll(dir, paths.DirPerm750); err != nil {
 		return errfmt.Newf("failed to create feature flags directory").Wrap(err)
 	}
 
-	if err := fileutil.WriteFile(ff.filePath, data, paths.FilePerm644); err != nil {
+	tmp, err := fileutil.CreateTemp(dir, ".feature_flags-*.tmp")
+	if err != nil {
+		return errfmt.Newf("failed to write feature flags file").Wrap(err)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := func() {
+		_ = fileutil.Remove(tmpPath)
+	}
+
+	if err := fileutil.Chmod(tmpPath, paths.FilePerm600); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
+		return errfmt.Newf("failed to write feature flags file").Wrap(err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanupTmp()
+		return errfmt.Newf("failed to write feature flags file").Wrap(err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanupTmp()
+		return errfmt.Newf("failed to write feature flags file").Wrap(err)
+	}
+	if err := fileutil.Rename(tmpPath, ff.filePath); err != nil {
+		cleanupTmp()
 		return errfmt.Newf("failed to write feature flags file").Wrap(err)
 	}
 
