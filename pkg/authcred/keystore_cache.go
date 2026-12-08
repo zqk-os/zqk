@@ -2,6 +2,7 @@ package authcred
 
 import (
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -38,8 +39,14 @@ func (r KeystoreRecord) Revoked() bool {
 }
 
 func (r KeystoreRecord) ExpiresAt() string {
-	s, _ := r.Entry[objects.FieldKeyExpiresAt].(string)
-	return s
+	switch v := r.Entry[objects.FieldKeyExpiresAt].(type) {
+	case string:
+		return v
+	case time.Time:
+		return v.UTC().Format(time.RFC3339Nano)
+	default:
+		return ""
+	}
 }
 
 // keystoreRecords is keyed by project root. Stamp is the keystore YAML dir.

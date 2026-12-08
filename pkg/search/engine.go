@@ -657,12 +657,14 @@ func dispatchFilesAndWait(ctx context.Context, files []string, fileCh chan strin
 		wg.Wait()
 		close(waitDone)
 	})
+	waitTimer := time.NewTimer(30 * time.Second)
+	defer waitTimer.Stop()
 	select {
 	case <-waitDone:
 	case <-ctx.Done():
 		atomic.StoreInt32(stopped, 1)
 		<-waitDone
-	case <-time.After(30 * time.Second):
+	case <-waitTimer.C:
 		atomic.StoreInt32(stopped, 1)
 		<-waitDone
 	}
