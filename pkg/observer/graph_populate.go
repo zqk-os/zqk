@@ -413,9 +413,11 @@ func PopulateBatch(ctx context.Context, conn interface {
 		WithPanicHandler(func(r interface{}) {}).
 		StartSimple(func() { wg.Wait() })
 
+	populateTimer := time.NewTimer(15 * time.Minute)
+	defer populateTimer.Stop()
 	select {
 	case <-waitDone:
-	case <-time.After(15 * time.Minute):
+	case <-populateTimer.C:
 		atomic.StoreInt32(&fallbackNeeded, 1)
 		logging.FluentEvent(logging.GetLogger()).Warn("Graph batch population timed out").Log()
 	case <-ctx.Done():

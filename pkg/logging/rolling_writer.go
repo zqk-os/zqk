@@ -141,6 +141,9 @@ func (w *simpleFileWriter) Write(p []byte) (n int, err error) {
 		pkgctx.NewSystemContext(),
 		"simple_file_writer_write",
 		func() error {
+			if w.file == nil {
+				return errfmt.Errorf("cannot write to closed log writer")
+			}
 			writeN, writeErr = w.file.Write(p)
 			return writeErr
 		},
@@ -248,6 +251,9 @@ func (rtw *SizeBasedRollingWriter) Write(p []byte) (n int, err error) {
 		pkgctx.NewSystemContext(),
 		"rolling_writer_write",
 		func() error {
+			if rtw.currentFile == nil {
+				return errfmt.Errorf("cannot write to closed rolling log writer")
+			}
 			// Refresh on-disk size so concurrent processes appending to the same log file
 			// cannot bypass the configured size budget.
 			if stat, statErr := fileutil.Stat(rtw.basePath); statErr == nil {
@@ -299,7 +305,9 @@ func (rtw *SizeBasedRollingWriter) Write(p []byte) (n int, err error) {
 func (rtw *SizeBasedRollingWriter) rotateLocked() error {
 	// Close current file
 	if rtw.currentFile != nil {
-		if err := rtw.currentFile.Close(); err != nil {
+		err := rtw.currentFile.Close()
+		rtw.currentFile = nil
+		if err != nil {
 			return errfmt.Newf("failed to close current log file").Wrap(err)
 		}
 	}

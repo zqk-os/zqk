@@ -3,6 +3,7 @@ package quality
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -28,6 +29,9 @@ func toSentinelPayload(payload any) (*SentinelPayload, error) {
 	if !ok {
 		return nil, fmt.Errorf("expected *SentinelPayload, got %T", payload)
 	}
+	if p == nil {
+		return nil, fmt.Errorf("sentinel payload is nil")
+	}
 	return p, nil
 }
 
@@ -45,8 +49,12 @@ func BuildSentinelPipeline(logger logging.Logger, analyzer llm.MultimodalAnalyze
 			return p, nil
 		}
 
-		if p.VideoURL == "" {
+		videoURL := strings.TrimSpace(p.VideoURL)
+		if videoURL == "" {
 			return nil, fmt.Errorf("video URL is empty")
+		}
+		if strings.HasPrefix(videoURL, "-") || strings.ContainsRune(videoURL, 0) {
+			return nil, fmt.Errorf("invalid video URL: %q", p.VideoURL)
 		}
 
 		// Use CLIBuilder to extract 3 frames evenly spaced
@@ -93,6 +101,9 @@ func BuildSentinelPipeline(logger logging.Logger, analyzer llm.MultimodalAnalyze
 		if err != nil {
 			return nil, err
 		}
+		if analyzer == nil {
+			return nil, fmt.Errorf("multimodal analyzer is nil")
+		}
 
 		// Extract a purely literal, objective description of the frames
 		desc, err := analyzer.DescribeScene(ctx.Ctx, p.Frames)
@@ -108,6 +119,9 @@ func BuildSentinelPipeline(logger logging.Logger, analyzer llm.MultimodalAnalyze
 		p, err := toSentinelPayload(payload)
 		if err != nil {
 			return nil, err
+		}
+		if analyzer == nil {
+			return nil, fmt.Errorf("multimodal analyzer is nil")
 		}
 
 		// Calculate cosine similarity between the observed description and the expected script

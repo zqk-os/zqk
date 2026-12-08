@@ -2,6 +2,7 @@ package antigaming
 
 import (
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -86,7 +87,7 @@ func normalizeShieldConfig(cfg ShieldConfig) ShieldConfig {
 		cfg.ExternalFrontierBonus = 1.25
 	}
 	if len(cfg.ExternalFrontierPrefixes) == 0 {
-		return DefaultShieldConfig()
+		cfg.ExternalFrontierPrefixes = DefaultShieldConfig().ExternalFrontierPrefixes
 	}
 	return cfg
 }
@@ -137,6 +138,7 @@ func calculateSaturationPenalty(report *AntiGamingReport, cfg ShieldConfig) {
 	}
 
 	if totalSaturationPenalty > 0 {
+		sort.Strings(report.SaturatedDomains)
 		report.DiminishingReturnsApplied = true
 		if totalSaturationPenalty > 0.5 {
 			totalSaturationPenalty = 0.5
@@ -233,8 +235,17 @@ func extractItemDomains(item map[string]any, locs []string) []string {
 func isExternalFrontier(loc string, frontierPrefixes []string) bool {
 	loc = strings.TrimPrefix(loc, "./")
 	for _, p := range frontierPrefixes {
-		p = strings.TrimPrefix(p, "./")
-		if strings.HasPrefix(loc, p) {
+		p = strings.TrimPrefix(strings.TrimSpace(p), "./")
+		if p == "" {
+			continue
+		}
+		if strings.HasSuffix(p, "/") {
+			if strings.HasPrefix(loc, p) {
+				return true
+			}
+			continue
+		}
+		if loc == p || strings.HasPrefix(loc, p+"/") {
 			return true
 		}
 	}
