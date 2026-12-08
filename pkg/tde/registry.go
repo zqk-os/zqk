@@ -16,9 +16,17 @@ var (
 )
 
 // RegisterAction binds a modular operation (e.g., from an add-on) to a specific Envelope Operation string.
+// Passing a nil handler unregisters the operation rather than storing a panicking nil callback.
 func RegisterAction(operation string, handler ActionHandler) {
+	if operation == "" {
+		return
+	}
 	registryMu.Lock()
 	defer registryMu.Unlock()
+	if handler == nil {
+		delete(handlers, operation)
+		return
+	}
 	handlers[operation] = handler
 }
 
@@ -28,7 +36,7 @@ func ExecuteAction(ctx context.Context, env Envelope) error {
 	handler, ok := handlers[env.Operation]
 	registryMu.RUnlock()
 
-	if !ok {
+	if !ok || handler == nil {
 		return fmt.Errorf("no registered action handler for operation: %s", env.Operation)
 	}
 

@@ -2,6 +2,7 @@ package diskusage
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -82,7 +83,12 @@ func ParseSize(s string) (int64, error) {
 	if f < 0 {
 		return 0, fmt.Errorf("size must be non-negative: %q", s)
 	}
-	return int64(f * float64(mult)), nil
+	scaled := f * float64(mult)
+	// float64(math.MaxInt64) rounds up to 2^63, so >= float64(math.MaxInt64) overflows int64.
+	if math.IsNaN(scaled) || math.IsInf(scaled, 0) || scaled >= float64(math.MaxInt64) {
+		return 0, fmt.Errorf("size overflows int64: %q", s)
+	}
+	return int64(scaled), nil
 }
 
 func trimSizeSuffix(s string, suffixes ...string) string {
