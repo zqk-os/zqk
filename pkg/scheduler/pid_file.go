@@ -326,10 +326,36 @@ func processBelongsToProjectRoot(pid int, rootNorm string) bool {
 	return cmdLineBelongsToProjectRoot(process.ProcessCommandLine(pid), rootNorm)
 }
 
+// isTrackedSchedulerPID reports whether pid refers to a ZQK scheduler daemon process
+// (preventing stale or tampered PID files from targeting unrelated processes on stop/status/start).
+// Current-process PID is allowed here so in-process unit tests remain accurate; signaling self is
+// independently refused by RefuseSupervisorSelfStop.
+func isTrackedSchedulerPID(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	if pid == os.Getpid() {
+		return true
+	}
+	cmdLine := process.ProcessCommandLine(pid)
+	if strings.TrimSpace(cmdLine) == "" {
+		return false
+	}
+	if strings.Contains(cmdLine, "scheduler start") || strings.Contains(cmdLine, "zqk-scheduler") {
+		return true
+	}
+	tokens := tokenizeCommandLine(cmdLine)
+	if len(tokens) > 0 && brand.IsProductExecutable(filepath.Base(tokens[0])) && strings.Contains(cmdLine, "scheduler") {
+		return true
+	}
+	return false
+}
+
 // Testable hooks for process scanning in IsSchedulerRunning.
 var (
 	findSchedulerProcessesFunc   = findSchedulerProcessesByCommand
 	isSchedulerDaemonProcessFunc = isSchedulerDaemonProcess
+	isTrackedSchedulerPIDFunc    = isTrackedSchedulerPID
 )
 
 // IsSchedulerRunning checks if the scheduler daemon is running by checking the PID file.
@@ -354,11 +380,11 @@ func IsSchedulerRunning(projectRoot string) (isRunning bool, pid int, err error)
 		pid, err = readPIDFile(projectRoot)
 	}
 	if err == nil {
-		// PID file exists - check if process is actually running
-		if IsProcessRunning(pid) {
+		// PID file exists - verify process is alive AND is a ZQK scheduler daemon (issue #1913).
+		if IsProcessRunning(pid) && isTrackedSchedulerPIDFunc(pid) {
 			return true, pid, nil
 		}
-		// Process is dead - clean up stale PID file and keep-alive file so status checks stay accurate.
+		// Process is dead or PID was reused by an unrelated process - clean up stale PID/keep-alive files.
 		_ = removePIDFile(projectRoot) //nolint:errcheck // Cleanup errors are non-critical
 		if projectRoot != emptyValue {
 			_ = RemoveKeepAlive(projectRoot) //nolint:errcheck // Cleanup errors are non-critical
@@ -456,6 +482,10 @@ func signalSchedulerByPIDWithReason(projectRoot string, sig syscall.Signal, reas
 	}
 	if err := RefuseSupervisorSelfStop(pid); err != nil {
 		return pid, err
+	}
+	if !isTrackedSchedulerPIDFunc(pid) {
+		_ = removePIDFile(projectRoot) //nolint:errcheck
+		return 0, fmt.Errorf("%w: pid %d is not a scheduler daemon", ErrSchedulerDown, pid)
 	}
 	proc, err := os.FindProcess(pid)
 	if err != nil {
