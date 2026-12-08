@@ -32,10 +32,10 @@ func resolveTrigramCachePath(projectRoot string) string {
 
 	baseDir := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME"))
 	if baseDir == "" {
-		if userCache, cacheErr := os.UserCacheDir(); cacheErr == nil && strings.TrimSpace(userCache) != "" {
+		if userCache, cacheErr := fileutil.UserCacheDir(); cacheErr == nil && strings.TrimSpace(userCache) != "" {
 			baseDir = userCache
 		} else {
-			baseDir = os.TempDir()
+			baseDir = fileutil.TempDir()
 		}
 	}
 	return filepath.Join(baseDir, brand.ExecutableName(), repoKey, "trigram.idx")
