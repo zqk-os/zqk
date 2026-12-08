@@ -792,6 +792,30 @@ func TestAuth_RunLoginRepairsLegacyBareProjectCredential(t *testing.T) {
 	require.Equal(t, pkgctx.SystemAccountID, accountID)
 }
 
+func TestAuth_RunLoginSurfacesHomeCredentialWriteFailure(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		ForceRemoveRootOnCleanup: true,
+	})
+	defer func() {
+		if proj.FileStorage != nil {
+			require.NoError(t, proj.FileStorage.Shutdown(context.Background()))
+		}
+	}()
+
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
+	homeCredPath := filepath.Join(home, paths.ProjectDataDir, paths.CredentialsFile)
+	require.NoError(t, fileutil.MkdirAll(homeCredPath, paths.DirPerm700))
+
+	cmd := NewLoginCmd()
+	cmd.SetContext(cli.WithStorageProvider(context.Background(), proj.FileStorage))
+	cli.RegisterStorageForProjectRoot(proj.Root, proj.FileStorage)
+	err := runLogin(cmd, nil)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "write home credential")
+}
+
 func TestValidationTriggerBatch_AdditionalEdgeCases(t *testing.T) {
 	AddValidationTrigger("", "task", "ATK-1", "create")
 	AddValidationTrigger("/tmp/dummy", "session", "S-1", "create")

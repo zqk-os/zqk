@@ -108,11 +108,16 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 
 	// Persist a signed credential envelope to ~/<brand-data-dir>/credentials
 	home, err := fileutil.UserHomeDir()
-	if err == nil {
-		credDir := filepath.Join(home, paths.ProjectDataDir)
-		_ = fileutil.MkdirAll(credDir, paths.DirPerm700)
-		credPath := filepath.Join(credDir, paths.CredentialsFile)
-		_ = authcred.WriteSignedCredential(credPath, "", sessionID, 0)
+	if err != nil {
+		return errfmt.Newf("resolve home credential directory").Wrap(err)
+	}
+	credDir := filepath.Join(home, paths.ProjectDataDir)
+	if err := fileutil.MkdirAll(credDir, paths.DirPerm700); err != nil {
+		return errfmt.Newf("create home credential directory %s", credDir).Wrap(err)
+	}
+	credPath := filepath.Join(credDir, paths.CredentialsFile)
+	if err := authcred.WriteSignedCredential(credPath, "", sessionID, 0); err != nil {
+		return errfmt.Newf("write home credential %s", credPath).Wrap(err)
 	}
 
 	// Hint for tying session to this shell (env is process-specific; file is shared across terminals)

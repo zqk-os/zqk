@@ -420,6 +420,7 @@ func TestInit_ForceOverwrite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	testutil.IsolateHome(t)
 	// Do not run in parallel: same *testing.T uses t.Setenv(ZQK_TEST_ROOT).
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
@@ -443,6 +444,22 @@ func TestInit_ForceOverwrite(t *testing.T) {
 		t.Fatalf("First init failed: %v", err)
 	}
 
+	credPath := paths.CredentialsPath(tmpDir)
+	raw := authcred.ReadCredentialToken(credPath)
+	if !authcred.IsSignedCredentialEnvelope(raw) {
+		t.Fatalf("first init credential is not signed: %q", raw)
+	}
+	tampered := raw[:len(raw)-2] + "AA"
+	if tampered == raw {
+		tampered = raw[:len(raw)-2] + "BB"
+	}
+	if err := fileutil.WriteSecureFile(credPath, []byte(tampered+"\n")); err != nil {
+		t.Fatalf("tamper credential: %v", err)
+	}
+	if _, _, err := authcred.ResolveFileCredential(credPath, tmpDir); err == nil {
+		t.Fatal("expected tampered credential to fail closed before forced init")
+	}
+
 	// Run init again with --force
 	cmd2 := NewInitCmd()
 	cmd2.SetArgs([]string{"--force"})
@@ -454,6 +471,13 @@ func TestInit_ForceOverwrite(t *testing.T) {
 	projectDataDir := filepath.Join(tmpDir, paths.ProjectDataDir)
 	if _, err := fileutil.Stat(projectDataDir); fileutil.IsNotExist(err) {
 		t.Errorf("Project data directory (%s) was removed", paths.ProjectDataDir)
+	}
+	accountID, verified, err := authcred.ResolveFileCredential(credPath, tmpDir)
+	if err != nil {
+		t.Fatalf("resolve repaired credential: %v", err)
+	}
+	if !verified || accountID != pkgctx.SystemAccountID {
+		t.Fatalf("repaired credential = (%q, %v), want (%q, true)", accountID, verified, pkgctx.SystemAccountID)
 	}
 }
 

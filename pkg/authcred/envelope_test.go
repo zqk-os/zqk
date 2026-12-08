@@ -1,6 +1,8 @@
 package authcred
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -93,6 +95,88 @@ func TestSignedCredentialEnvelope_RejectsTamperingAndCrossProjectReplay(t *testi
 	}
 }
 
+func TestVerifyCredentialEnvelope_RejectsMalformedEnvelopes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	projectRoot := t.TempDir()
+	key, err := EnsureCredentialSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signedPayload := func(t *testing.T, payload []byte) string {
+		t.Helper()
+		payloadB64 := base64.RawURLEncoding.EncodeToString(payload)
+		sigB64 := base64.RawURLEncoding.EncodeToString(computeEnvelopeMAC(key, payloadB64))
+		return CredentialEnvelopePrefix + payloadB64 + "." + sigB64
+	}
+	marshalEnvelope := func(t *testing.T, env CredentialEnvelope) []byte {
+		t.Helper()
+		payload, marshalErr := json.Marshal(env)
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		return payload
+	}
+
+	tests := map[string]string{
+		"missing signature part": CredentialEnvelopePrefix + "payload",
+		"invalid signature encoding": CredentialEnvelopePrefix +
+			base64.RawURLEncoding.EncodeToString([]byte(`{}`)) + ".%%%",
+		"malformed payload": signedPayload(t, []byte(`{`)),
+		"incomplete fields": signedPayload(t, marshalEnvelope(t, CredentialEnvelope{
+			Version: CredentialEnvelopeVersion,
+		})),
+		"invalid expiry": signedPayload(t, marshalEnvelope(t, CredentialEnvelope{
+			Version:   CredentialEnvelopeVersion,
+			AccountID: "ACC-SYSTEM",
+			ExpiresAt: "not-a-timestamp",
+		})),
+	}
+	for name, token := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := VerifyCredentialEnvelope(token, projectRoot); err == nil {
+				t.Fatal("expected malformed credential envelope to fail closed")
+			}
+		})
+	}
+}
+
+func TestWriteSignedCredential_FailureAndPermissionRepair(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permission bits not enforced on windows")
+	}
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	projectRoot := t.TempDir()
+
+	directoryTarget := filepath.Join(projectRoot, "credential-directory")
+	if err := fileutil.MkdirAll(directoryTarget, paths.DirPerm700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteSignedCredential(directoryTarget, projectRoot, "ACC-SYSTEM", 0); err == nil {
+		t.Fatal("expected credential write to a directory to fail")
+	}
+
+	credPath := paths.CredentialsPath(projectRoot)
+	if err := WriteSignedCredential(credPath, projectRoot, "ACC-SYSTEM", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.Chmod(credPath, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteSignedCredential(credPath, projectRoot, "ACC-SYSTEM", 0); err != nil {
+		t.Fatalf("repair credential permissions: %v", err)
+	}
+	info, err := fileutil.Stat(credPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("credential mode = %04o, want 0600", got)
+	}
+}
+
 func TestResolveFileCredential_RejectsUnsignedRewriteWhenSigningKeyActive(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(zqkenv.OSHome().Name(), home)
@@ -122,7 +206,7 @@ func TestResolveFileCredential_RejectsUnsignedRewriteWhenSigningKeyActive(t *tes
 	}
 }
 
-func TestResolveFileCredential_RejectsWorldWritablePermissions(t *testing.T) {
+func TestResolveFileCredential_RejectsUnsafeWritablePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix permission bits not enforced on windows")
 	}
@@ -134,16 +218,22 @@ func TestResolveFileCredential_RejectsWorldWritablePermissions(t *testing.T) {
 	if err := WriteSignedCredential(credPath, projectRoot, "ACC-AGENT-CODER", 0); err != nil {
 		t.Fatalf("WriteSignedCredential failed: %v", err)
 	}
-	if err := fileutil.Chmod(credPath, 0o666); err != nil {
-		t.Fatalf("chmod failed: %v", err)
-	}
-
-	_, _, err := ResolveFileCredential(credPath, projectRoot)
-	if err == nil {
-		t.Fatalf("expected world-writable credentials file to fail closed")
-	}
-	if !strings.Contains(err.Error(), "unsafe writable permissions") {
-		t.Fatalf("unexpected error: %v", err)
+	for name, mode := range map[string]fileutil.FileMode{
+		"group writable": 0o620,
+		"world writable": 0o602,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := fileutil.Chmod(credPath, mode); err != nil {
+				t.Fatalf("chmod failed: %v", err)
+			}
+			_, _, err := ResolveFileCredential(credPath, projectRoot)
+			if err == nil {
+				t.Fatal("expected unsafe credentials permissions to fail closed")
+			}
+			if !strings.Contains(err.Error(), "unsafe writable permissions") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
 	}
 }
 
