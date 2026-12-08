@@ -81,6 +81,9 @@ func (q *ListingIndexWriteQueue) FlushKindContext(ctx context.Context, kind stri
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 
+	deadlineTimer := time.NewTimer(time.Until(deadline))
+	defer deadlineTimer.Stop()
+
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		var pendingItems int64
 		var workerProcessing bool
@@ -101,7 +104,7 @@ func (q *ListingIndexWriteQueue) FlushKindContext(ctx context.Context, kind stri
 
 		select {
 		case <-ticker.C:
-		case <-time.After(time.Until(deadline)):
+		case <-deadlineTimer.C:
 			return errfmt.Errorf(ConstStreamTimeoutWaitingForQueueToFlushForKindStrPendingInt, kind, pendingItems)
 		case <-ctx.Done():
 			return errfmt.Errorf(ConstStreamWaitingForListingIndexFlushForKindStrErr, kind, context.Cause(ctx))

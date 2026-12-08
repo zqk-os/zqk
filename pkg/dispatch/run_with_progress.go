@@ -57,6 +57,9 @@ func runProgressHeartbeat(
 	state *progressState,
 	interval time.Duration,
 ) {
+	if interval <= 0 {
+		interval = ProgressHeartbeatInterval
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
