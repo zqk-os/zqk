@@ -33,7 +33,7 @@ The `zqk system` parent command exposes 22 subcommands organized into core valid
 | `zqk system truth-sentinel` | Integrity Sentinel | Runs the Truth Sentinel daemon or a one-shot audit | `--once` |
 | `zqk system self-test` | Post-Install Probe | Bounded fast offline self-test of workspace, search, skills, and MCP | `-f json\|yaml` |
 
-### Lifecycle, Sync & Reporting Subcommands
+## Lifecycle, Sync & Reporting Subcommands
 
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
