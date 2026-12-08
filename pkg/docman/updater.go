@@ -3,13 +3,11 @@ package docman
 import (
 	"context"
 	"maps"
-	"path/filepath"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -62,11 +60,7 @@ func (r *Registry) UpdateExistingEntries(ctx context.Context, profile string) (i
 		// Check and add missing cryptographic fields
 		if _, hasHash := obj["content_hash"]; !hasHash {
 			pathRef, _ := obj[objects.FieldKeyPath].(string)
-			if pathRef != "" {
-				resolved, err := paths.ResolveDocEntryPath(r.projectRoot, pathRef)
-				if err != nil || resolved == "" {
-					resolved = filepath.Join(r.projectRoot, paths.NormalizeDocEntryPathForKey(pathRef))
-				}
+			if resolved, err := storage.ResolveContainedDocEntryPath(r.projectRoot, pathRef); err == nil {
 				if hash, size, err := storage.ComputeFileIntegrity(resolved); err == nil {
 					updates["content_hash"] = hash
 					updates["content_size"] = size
