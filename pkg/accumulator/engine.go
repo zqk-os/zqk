@@ -379,6 +379,12 @@ func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) 
 		heartbeatInterval = time.Minute
 	}
 	lastHeartbeat := time.Now()
+	var pollTimer *time.Timer
+	defer func() {
+		if pollTimer != nil {
+			pollTimer.Stop()
+		}
+	}()
 
 	for {
 		select {
@@ -432,10 +438,21 @@ func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) 
 			saveCheckpoint(cursor)
 		}
 
+		if pollTimer == nil {
+			pollTimer = time.NewTimer(e.spec.PollInterval)
+		} else {
+			pollTimer.Reset(e.spec.PollInterval)
+		}
 		select {
 		case <-ctx.Done():
+			if !pollTimer.Stop() {
+				select {
+				case <-pollTimer.C:
+				default:
+				}
+			}
 			return
-		case <-time.After(e.spec.PollInterval):
+		case <-pollTimer.C:
 		}
 	}
 }

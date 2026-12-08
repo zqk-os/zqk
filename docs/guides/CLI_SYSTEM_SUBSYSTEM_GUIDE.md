@@ -10,20 +10,44 @@ Unlike transient chat harnesses that rely on ephemeral prompt context, ZQK model
 
 ## Subsystem Command Taxonomy
 
-The `zqk system` parent command exposes a structured CLI taxonomy covering inspection, lifecycle management, and remediation:
+The `zqk system` parent command exposes 22 subcommands organized into core validation/health operations and lifecycle/synchronization utilities:
 
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
-| `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--auto-remedy`, `--auto-fix`, `--refresh-cache`, `--dry-run` |
+| `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--incremental`, `--auto-remedy`, `--auto-fix`, `--dry-run`, `-f json\|yaml` |
+| `zqk system doctor` | Unified Pre-Flight | Six-dimension diagnostics (daemons, project-local `.mcp.json`, skills, alignment, hygiene, disk) | `--check`, `--fix`, `--strict`, `-f json\|yaml` |
 | `zqk system align` | Strategic Alignment | Quantifies goal-to-work coverage and identifies alignment gaps | `--dashboard`, `--gaps`, `--goal <ID>`, `--score` |
-| `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `--format json\|yaml` |
+| `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `-f json\|yaml` |
+| `zqk system holon-status` | Ambient Telemetry | Reports active ambient holons, convergence scores, and stream metrics | `-f json\|yaml` |
 | `zqk system service` | Infrastructure Lifecycle | Manages external service backends (e.g., MemGraph) | `start`, `stop`, `status`, `list` |
-| `zqk system dashboard` | Strategic Radar | Situational room pulse across PCS, variance, entropy, and synergy | `--watch <duration>` |
+| `zqk system dashboard` | Strategic Radar | Real-time kernel vitality, metrics, and active jobs dashboard | `--watch <duration>` |
+| `zqk system health-digest` | Executive Summary | Workspace health summary of alignment, search ROI, and LLM spend | `-f json\|yaml` |
 | `zqk system metrics` | Command Performance | Aggregates execution timing, frequency, error rates, and timeouts | `--command`, `--filter`, `--summary`, `--all-time` |
 | `zqk system whoami` | Identity & Seating | Inspects authenticated account (ACC), lane, roles, and permissions | `--format json\|yaml` |
+| `zqk system quickstart` | Onboarding | Guided first-run environment and kernel onboarding check | `--format json\|yaml` |
 | `zqk system start-here` | Onboarding | Interactive walkthrough of object-first operational philosophy | None |
-| `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temp files, and expired metric chunks | `--dry-run`, `--reap-processes`, `--reap-locks` |
+| `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temp files, and expired metric chunks | `--dry-run`, `--reap-processes`, `--reap-locks`, `-f json\|yaml` |
 | `zqk system vet-config` | Configuration Vetting | Asserts project configuration, brand settings, and storage roots | None |
+| `zqk system check-policy` | Policy Compliance | Verifies repository policy compliance against kernel policies | `-f json\|yaml` |
+| `zqk system validate` | Schema Validation | Validates one or more kernel objects against their schemas | `<id...>` |
+| `zqk system truth-sentinel` | Integrity Sentinel | Runs the Truth Sentinel daemon or a one-shot audit | `--once` |
+| `zqk system self-test` | Post-Install Probe | Bounded fast offline self-test of workspace, search, skills, and MCP | `-f json\|yaml` |
+
+## Lifecycle, Sync & Reporting Subcommands
+
+| Command | Category | Purpose | Primary Flags |
+|---|---|---|---|
+| `zqk system init` | Bootstrap | Initializes a new ZQK project workspace | `--force` |
+| `zqk system agent-onboard` | Onboarding | Detects agent hosts, seeds default seating, and syncs directives | `--host`, `--dry-run` |
+| `zqk system upgrade` | Post-Upgrade Sync | Refreshes specs, jobs, policies, hooks, recycles daemons, verifies MCP | `--dry-run`, `--no-recycle`, `--no-onboard`, `--self-test` |
+| `zqk system sync` | Backend Sync | Syncs objects between backends or environments | `--dry-run` |
+| `zqk system sync-git-hooks` | Hook Sync | Syncs git hook templates to the repository git hooks directory | `--force` |
+| `zqk system sync-specs` | Spec Sync | Syncs built-in kernel and CLI specs from the current binary | `--dry-run` |
+| `zqk system pre-commit` | Pre-Commit Checks | Aggregates and writes background pre-commit verification results | `--category` |
+| `zqk system git` | Git Integration | Git commit analysis and integration with kernel work items | `--since` |
+| `zqk system reports` | AI Metrics | Generates AI metrics reports (PCS, EDD, D&B) | `-f json\|yaml` |
+| `zqk system improvement-report` | Program Review | Comparative analysis and prioritized improvement work items | `-f json\|yaml` |
+| `zqk system completion` | Shell UX | Generates shell completion scripts (`bash`, `zsh`, `fish`, `powershell`) | `<shell>` |
 
 ---
 
@@ -158,6 +182,29 @@ zqk system metrics --summary
 
 # Inspect slow commands taking > 10 seconds
 zqk system metrics --filter slow
+```
+
+---
+
+## System Diagnostics & Structured Output Parity
+
+Core health, ambient telemetry, and hygiene subcommands emit machine-readable JSON and YAML reports for CI pipelines and autonomous agent loops:
+
+```bash
+# Run the 6-point diagnostic suite (daemons, project-local .mcp.json, skills, alignment, hygiene, disk)
+zqk system doctor
+zqk system doctor -f yaml
+
+# Fast sub-second incremental CAS membrane check in YAML
+zqk system check --incremental -f yaml
+
+# Ambient holon runtime status in structured YAML or JSON
+zqk system holon-status -f yaml
+zqk system holon-status -f json
+
+# Dry-run resource hygiene audit and onboarding quickstart in YAML
+zqk system resource-hygiene --dry-run -f yaml
+zqk system quickstart --format yaml
 ```
 
 ---
