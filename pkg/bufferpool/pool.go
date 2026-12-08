@@ -8,13 +8,32 @@ package bufferpool
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"sync"
+)
+
+const (
+	maxPooledBufferCap = 1024 * 1024 // 1MB
+	streamReaderSize   = 64 * 1024   // 64KB
+)
+
+var (
+	// ErrNilReader is returned by StreamRead when r is nil.
+	ErrNilReader = errors.New("bufferpool: reader is nil")
+	// ErrNilHandler is returned by StreamRead when handle is nil.
+	ErrNilHandler = errors.New("bufferpool: handler is nil")
 )
 
 var defaultBufferPool = sync.Pool{
 	New: func() interface{} {
 		return new(bytes.Buffer)
+	},
+}
+
+var defaultReaderPool = sync.Pool{
+	New: func() interface{} {
+		return bufio.NewReaderSize(nil, streamReaderSize)
 	},
 }
 
@@ -31,7 +50,7 @@ func Put(buf *bytes.Buffer) {
 		return
 	}
 	// Avoid retaining oversized buffers
-	if buf.Cap() > 1024*1024 { // 1MB
+	if buf.Cap() > maxPooledBufferCap {
 		return
 	}
 	buf.Reset()
@@ -40,6 +59,18 @@ func Put(buf *bytes.Buffer) {
 
 // StreamRead reads from r using a pooled bufio.Reader to prevent eager whole-file allocation.
 func StreamRead(r io.Reader, handle func(reader *bufio.Reader) error) error {
-	br := bufio.NewReaderSize(r, 64*1024)
+	if r == nil {
+		return ErrNilReader
+	}
+	if handle == nil {
+		return ErrNilHandler
+	}
+	br := defaultReaderPool.Get().(*bufio.Reader)
+	br.Reset(r)
+	defer func() {
+		// Release reference to r before returning to pool so callers' readers can be GC'd.
+		br.Reset(nil)
+		defaultReaderPool.Put(br)
+	}()
 	return handle(br)
 }

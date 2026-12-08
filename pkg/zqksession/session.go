@@ -45,9 +45,10 @@ const (
 
 const (
 	sessionTouchThrottleWindow = 5 * time.Second
-	sessionFileLockTimeout     = 5 * time.Second
 	defaultIdleTimeout         = 24 * time.Hour
 )
+
+var sessionFileLockTimeout = 5 * time.Second
 
 // sessionStorageSecCtx returns a SecurityContext authorized for zqk_session storage I/O.
 // always carry the permissions needed for session lifecycle writes.
@@ -222,7 +223,7 @@ func TouchIfNotThrottled(
 		}
 		if shouldTouch {
 			if err := fileutil.MkdirAll(filepath.Dir(touchPath), paths.DirPerm755); err == nil {
-				_ = fileutil.WriteFile(touchPath, []byte(zqktime.NowRFC3339UTC()+"\n"), paths.FilePerm600)
+				_ = fileutil.WriteSecureFile(touchPath, []byte(zqktime.NowRFC3339UTC()+"\n"))
 			}
 		}
 		return nil
@@ -266,7 +267,7 @@ func readSessionFileUnderLock(projectRoot string) string {
 		}
 		defer func() { _ = fl.Close() }()
 		var sessionID string
-		_ = fl.WithLockTimeout(sessionFileLockTimeout, func() error {
+		lockErr := fl.WithLockTimeout(sessionFileLockTimeout, func() error {
 			data, err := fileutil.ReadFile(sessionStatePath(projectRoot))
 			if err != nil {
 				return err
@@ -274,6 +275,9 @@ func readSessionFileUnderLock(projectRoot string) string {
 			sessionID = strings.TrimSpace(string(data))
 			return nil
 		})
+		if lockErr != nil && !fileutil.IsNotExist(lockErr) {
+			return EmptyValue, lockErr
+		}
 		return sessionID, nil
 	})
 	return id
@@ -293,15 +297,13 @@ func writeSessionFileUnderLock(projectRoot, sessionID string) bool {
 	}
 	defer func() { _ = fl.Close() }()
 
-	var writeErr error
-	_ = fl.WithLockTimeout(sessionFileLockTimeout, func() error {
-		writeErr = fileutil.WriteFile(sessionStatePath(projectRoot), []byte(sessionID+"\n"), paths.FilePerm600)
-		return writeErr
+	lockErr := fl.WithLockTimeout(sessionFileLockTimeout, func() error {
+		return fileutil.WriteSecureFile(sessionStatePath(projectRoot), []byte(sessionID+"\n"))
 	})
-	if writeErr == nil {
+	if lockErr == nil {
 		persistedIDs.Delete(projectRoot)
 	}
-	return writeErr == nil
+	return lockErr == nil
 }
 
 func clearSessionFileUnderLock(projectRoot string) {

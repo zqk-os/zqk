@@ -146,9 +146,11 @@ func StopSharedValidationCacheForTest(projectRoot string) {
 	if sc.done == nil {
 		return
 	}
+	stopTimer := time.NewTimer(5 * time.Second)
+	defer stopTimer.Stop()
 	select {
 	case <-sc.done:
-	case <-time.After(5 * time.Second):
+	case <-stopTimer.C:
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Warn(
 			"Timed out waiting for shared validation cache flusher to stop").
 			ProjectRoot(projectRoot).
