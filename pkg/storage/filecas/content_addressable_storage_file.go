@@ -359,9 +359,11 @@ func (cas *ContentAddressableStorage) dropGhostIndexMapping(objectID string) {
 		return
 	}
 	if done != nil {
+		removeTimer := time.NewTimer(2 * time.Second)
+		defer removeTimer.Stop()
 		select {
 		case <-done:
-		case <-time.After(2 * time.Second):
+		case <-removeTimer.C:
 		}
 	}
 }

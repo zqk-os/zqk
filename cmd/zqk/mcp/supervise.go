@@ -83,10 +83,17 @@ func runSupervise(cmd *cobra.Command, _ []string) error {
 				if logF != nil {
 					_ = logF.Close()
 				}
+				ensureTimer := time.NewTimer(5 * time.Second)
 				select {
 				case <-proc.OperationContext().Done():
+					if !ensureTimer.Stop() {
+						select {
+						case <-ensureTimer.C:
+						default:
+						}
+					}
 					return nil
-				case <-time.After(5 * time.Second):
+				case <-ensureTimer.C:
 				}
 			}
 		}
@@ -102,23 +109,30 @@ func runSupervise(cmd *cobra.Command, _ []string) error {
 		supCmd := execwrap.Command(exe, "mcp", "supervise", "--tcp", target.addr, "--loop", "--timeout", mcpSpawnTimeoutArg())
 		supCmd.Dir = target.projectRoot
 		setDetach(supCmd)
-		if logF, err := fileutil.OpenAppend(logFile); err == nil {
+		logF, logErr := fileutil.OpenAppend(logFile)
+		if logErr == nil {
 			supCmd.Stdout = logF
 			supCmd.Stderr = logF
 		}
 
-		if err := supCmd.Start(); err != nil {
-			return errfmt.Newf("failed to start supervisor").Wrap(err)
+		startErr := supCmd.Start()
+		if logF != nil {
+			_ = logF.Close()
+		}
+		if startErr != nil {
+			return errfmt.Newf("failed to start supervisor").Wrap(startErr)
 		}
 
 		logging.Fluent(target.logger).Info("mcp-supervise started").Int("pid", supCmd.Process.Pid).Log()
 		// Persist the child pid immediately so --status is useful before the loop writes it.
 		_ = writePIDFile(target.supPidFile, supCmd.Process.Pid)
 
+		settleTimer := time.NewTimer(300 * time.Millisecond)
 		select {
 		case <-proc.OperationContext().Done():
+			settleTimer.Stop()
 			return proc.OperationContext().Err()
-		case <-time.After(300 * time.Millisecond):
+		case <-settleTimer.C:
 		}
 		runEnsureOnce(target.projectRoot, target.addr)
 

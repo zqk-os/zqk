@@ -1369,7 +1369,7 @@ func TestUI_TabSwarm_InboxCompleteLifecycle(t *testing.T) {
 		ProjectRoot: tmpDir,
 		Message:     "Need review on schema proposal",
 		AgentID:     "lead-architect",
-		ToAgentID:   "operator",
+		ToAgentID:   "peer-agent-1",
 		Sender:      agentfeed.FeedSenderHumanSteer,
 		EventType:   agentfeed.FeedEventTypeMeshStatus,
 		SelfACK:     true,
