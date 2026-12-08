@@ -97,5 +97,9 @@ func (c *DiscoveryCache) Save() error {
 		return err
 	}
 
-	return fileutil.WriteSecureFile(c.path, data)
+	if err := fileutil.WriteFileAtomic(c.path, data, paths.FilePerm600); err != nil {
+		return err
+	}
+	c.dirty = false
+	return nil
 }

@@ -33,7 +33,7 @@ The subsystem is modularized into distinct deliverers, decorators, and protocol 
 flowchart TD
     subgraph Caller["Upstream Orchestration"]
         Sched["Scheduler / CAP Engine"]
-        CLI["CLI Command (zqk agent deliver)"]
+        CLI["CLI Command (zqk agent orchestrate / execute)"]
     end
 
     subgraph CoreEngine["Agent Delivery Engine (pkg/agentdelivery)"]

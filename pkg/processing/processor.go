@@ -48,6 +48,18 @@ func NewProcessor(storageProvider storage.ObjectStorageProvider, profile string)
 
 // ProcessReferenceFile processes a reference file and executes all operations
 func (p *Processor) ProcessReferenceFile(ctx context.Context, refFile *ReferenceFile, dryRun bool) (*ProcessingResult, error) {
+	if p == nil {
+		return nil, errfmt.Errorf("processor is nil")
+	}
+	if refFile == nil {
+		return nil, errfmt.Errorf("reference file is nil")
+	}
+	if !dryRun && p.storageProvider == nil {
+		return nil, errfmt.Errorf("storage provider is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	logger := logging.GetLoggerFromProfile(p.profile)
 
 	secCtx := pkgctx.NewSystemSecurityContext()
@@ -59,6 +71,9 @@ func (p *Processor) ProcessReferenceFile(ctx context.Context, refFile *Reference
 	case formatData:
 		return p.processData(ctx, refFile.Data, secCtx, storageCtx, dryRun, logger)
 	case formatTemplate:
+		if refFile.Template == nil {
+			return nil, errfmt.Errorf("template reference file has nil template")
+		}
 		// Expand template first
 		expanded, err := refFile.Template.ExpandTemplate()
 		if err != nil {

@@ -116,6 +116,10 @@ func isChildOfParent(obj map[string]any, parentKind, parentID string) bool {
 	if obj == nil || parentID == "" {
 		return false
 	}
+	// Never treat the parent object itself as its own child.
+	if objects.GetString(obj, objects.FieldKeyID) == parentID {
+		return false
+	}
 
 	switch parentKind {
 	case objects.KindMilestone:
@@ -142,8 +146,11 @@ func isChildOfParent(obj map[string]any, parentKind, parentID string) bool {
 		return objects.GetString(obj, objects.FieldKeyPriorityPlanRef) == parentID
 	}
 
-	// Generic check: does any field on obj reference parentID?
-	for _, val := range obj {
+	// Generic check: does any non-ID field on obj reference parentID?
+	for k, val := range obj {
+		if k == objects.FieldKeyID {
+			continue
+		}
 		switch v := val.(type) {
 		case string:
 			if v == parentID {

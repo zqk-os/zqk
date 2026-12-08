@@ -178,11 +178,13 @@ func asyncValidatorStopStagePersistCache(_ *pipeline.Context, payload any) (any,
 				if backoff > 2*time.Second {
 					backoff = 2 * time.Second
 				}
+				backoffTimer := time.NewTimer(backoff)
 				select {
 				case <-ctx.Done():
+					backoffTimer.Stop()
 					err = ctx.Err()
 					break
-				case <-time.After(backoff):
+				case <-backoffTimer.C:
 					backoff += 200 * time.Millisecond
 				}
 			}
