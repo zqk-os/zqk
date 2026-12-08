@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -105,6 +106,38 @@ func TestSeatWorker_WriteResult(t *testing.T) {
 	assert.Equal(t, "SUCCESS", string(content))
 }
 
+// seedFeedParentEventsForTest appends undirected steer parent events into the project's
+// agent_chat_channel.jsonl so peer_ack parent-existence validation (#1965) succeeds in unit tests.
+func seedFeedParentEventsForTest(t *testing.T, projectRoot string, eventIDs ...string) {
+	t.Helper()
+	cfg, err := datacell.ReadAgentChatChannelConfig(projectRoot)
+	if err != nil {
+		cfg = datacell.AgentChatChannelConfig{
+			SchemaVersion: datacell.AgentChatChannelSchemaVersion,
+			Enabled:       true,
+			DeliveryMode:  datacell.DeliveryModePaste,
+		}
+		require.NoError(t, datacell.WriteAgentChatChannelConfig(projectRoot, cfg))
+	}
+	path := datacell.EffectiveAgentChatChannelEventsJSONLPath(projectRoot, cfg)
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(path)))
+	f, err := fileutil.OpenFile(path, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, paths.FilePerm600)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	for _, id := range eventIDs {
+		row := map[string]any{
+			agentfeed.JSONFieldEventID: id,
+			"event_type":               "steer",
+			agentfeed.JSONFieldSender:  agentfeed.FeedSenderHumanSteer,
+			"body":                     "seeded parent event for test",
+		}
+		b, mErr := json.Marshal(row)
+		require.NoError(t, mErr)
+		_, wErr := f.Write(append(b, '\n'))
+		require.NoError(t, wErr)
+	}
+}
+
 func TestSeatWorker_AckSkip(t *testing.T) {
 	tmp := t.TempDir()
 	require.NoError(t, datacell.WriteAgentChatChannelConfig(tmp, datacell.AgentChatChannelConfig{
@@ -113,9 +146,7 @@ func TestSeatWorker_AckSkip(t *testing.T) {
 		DeliveryMode:  datacell.DeliveryModePaste,
 	}))
 
-	channelFile := filepath.Join(tmp, paths.ProjectDataDir, paths.LogsDir, "ide-hooks", "agent_chat_channel.jsonl")
-	require.NoError(t, fileutil.EnsureDir(filepath.Dir(channelFile)))
-	require.NoError(t, fileutil.WriteStandardFile(channelFile, []byte("")))
+	seedFeedParentEventsForTest(t, tmp, "EVT-1")
 
 	err := ackSeatWorkerSkip(tmp, "agent-1", "PER-1", "SES-1", "EVT-1", "skip reason")
 	require.NoError(t, err)

@@ -25,6 +25,14 @@ func runFeedSteer(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 
+		// Reject reserved caller identities (kernel, operator) and enforce --feed-id before appending (#1965).
+		if err := agentfeed.ValidateCallerAgentID(p.agentID); err != nil {
+			return err
+		}
+		if err := agentfeed.ValidateExpectedFeedID(root, p.feedID); err != nil {
+			return err
+		}
+
 		// POL-AGENT-PLANNER-DOER-001: directed peer steer is planner-lane only.
 		if err := authcred.DenyPeerSteerIfDoer(proc.SecurityContext(), p.toAgentID); err != nil {
 			return err

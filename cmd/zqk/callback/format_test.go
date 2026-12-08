@@ -1,14 +1,19 @@
 package callback
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/outputtypes"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 func TestProcessor_FormatJSONL(t *testing.T) {
@@ -222,5 +227,89 @@ func TestProcessor_FormatLogEntry_InvalidFormat(t *testing.T) {
 
 	if len(content) == 0 {
 		t.Fatalf("expected log file %s to have content within deadline even with invalid format", logFile)
+	}
+}
+
+func TestProcessor_FormatYAML(t *testing.T) {
+	t.Parallel()
+	p := NewProcessorForTest()
+	tempDir := t.TempDir()
+	logFile := filepath.Join(tempDir, "test.yaml")
+
+	payload := map[string]any{
+		"job_id":                     "TEST-YAML-001",
+		objects.FieldKeyCallbackType: "completion",
+		"success":                    true,
+		"duration":                   1.25,
+		objects.FieldKeyCommand:      "echo yaml",
+	}
+
+	if err := p.ProcessDirect(tempDir, logFile, true, payload, outputtypes.IDYAML); err != nil {
+		t.Fatalf("failed to process YAML callback: %v", err)
+	}
+
+	content, err := fileutil.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("failed to read YAML log file: %v", err)
+	}
+	if !strings.HasPrefix(string(content), yamlDocumentSeparator) {
+		t.Errorf("expected YAML log entry to start with %q, got %q", yamlDocumentSeparator, string(content))
+	}
+
+	var event map[string]any
+	if err := yaml.Unmarshal(content, &event); err != nil {
+		t.Fatalf("failed to parse YAML callback log: %v", err)
+	}
+	if event["job_id"] != "TEST-YAML-001" {
+		t.Errorf("expected job_id TEST-YAML-001, got %v", event["job_id"])
+	}
+	if event[objects.FieldKeyCallbackType] != "completion" {
+		t.Errorf("expected callback_type completion, got %v", event[objects.FieldKeyCallbackType])
+	}
+	if _, ok := event["timestamp"]; !ok {
+		t.Error("expected timestamp field in YAML output")
+	}
+}
+
+func TestProcessor_FormatYAML_AppendMultiDoc(t *testing.T) {
+	t.Parallel()
+	p := NewProcessorForTest()
+	tempDir := t.TempDir()
+	logFile := filepath.Join(tempDir, "multi.yaml")
+
+	for _, jobID := range []string{"TEST-YAML-A", "TEST-YAML-B"} {
+		payload := map[string]any{
+			"job_id":                     jobID,
+			objects.FieldKeyCallbackType: "completion",
+			"success":                    true,
+		}
+		if err := p.ProcessDirect(tempDir, logFile, true, payload, outputtypes.IDYAML); err != nil {
+			t.Fatalf("failed to process %s: %v", jobID, err)
+		}
+	}
+
+	content, err := fileutil.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("failed to read multi-doc YAML log: %v", err)
+	}
+
+	dec := yaml.NewDecoder(bytes.NewReader(content))
+	var docs []map[string]any
+	for {
+		var doc map[string]any
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("failed to decode multi-document YAML stream: %v", err)
+		}
+		docs = append(docs, doc)
+	}
+	if len(docs) != 2 {
+		t.Fatalf("expected 2 YAML documents, got %d", len(docs))
+	}
+	if docs[0]["job_id"] != "TEST-YAML-A" || docs[1]["job_id"] != "TEST-YAML-B" {
+		t.Errorf("unexpected job_id sequence: %v, %v", docs[0]["job_id"], docs[1]["job_id"])
 	}
 }

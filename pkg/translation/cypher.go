@@ -3,6 +3,7 @@ package translation
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -53,6 +54,7 @@ func (t *cypherTranslator) Translate(raw []byte, opts *TranslateOptions) (*Trans
 	for k := range seen {
 		labels = append(labels, k)
 	}
+	sort.Strings(labels)
 	for _, name := range labels {
 		domains = append(domains, map[string]any{
 			objects.FieldKeyID: name,
