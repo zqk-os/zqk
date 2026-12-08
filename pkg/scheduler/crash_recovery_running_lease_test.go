@@ -1,0 +1,105 @@
+package scheduler
+
+import (
+	"context"
+	"os"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+func TestRunningJobLease_ReconcileReapsOrphanedProcessGroupAndRemovesLease(t *testing.T) {
+	tmpRoot := t.TempDir()
+
+	// Spawn a real child process in its own process group to simulate an orphaned
+	// one-time job surviving a SIGKILL of a previous scheduler daemon (issue #1919).
+	cmd := execwrap.Command("/bin/sh", "-c", "sleep 60")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("failed to start child process: %v", err)
+	}
+	orphanPID := cmd.Process.Pid
+	t.Cleanup(func() {
+		_ = killPID(-orphanPID, syscall.SIGKILL)
+		_ = cmd.Wait()
+	})
+
+	// Confirm the child process group is alive before reconciliation.
+	if err := killPID(-orphanPID, syscall.Signal(0)); err != nil {
+		t.Fatalf("expected child process group %d to be alive before reconcile: %v", orphanPID, err)
+	}
+
+	startedAt := time.Now().UTC().Add(-10 * time.Second).Format(time.RFC3339)
+	jobID := "SCH-ISSUE-1919-ORPHAN"
+	if err := writeRunningJobLease(tmpRoot, RunningJobLease{
+		JobID:             jobID,
+		ExecutionMode:     ExecutionModeOneTime,
+		PID:               orphanPID,
+		PGID:              orphanPID,
+		SchedulerPID:      999999, // Previous crashed scheduler PID
+		StartedAt:         startedAt,
+		MaxRuntimeSeconds: 600,
+	}); err != nil {
+		t.Fatalf("writeRunningJobLease failed: %v", err)
+	}
+
+	leasePath := runningJobLeasePath(tmpRoot, jobID)
+	if _, err := fileutil.Stat(leasePath); err != nil {
+		t.Fatalf("expected lease file to exist at %s: %v", leasePath, err)
+	}
+
+	sched := &Scheduler{projectRoot: tmpRoot}
+	recovered := sched.reconcileCrashRecoveredRunningJobs(context.Background())
+
+	lease, ok := recovered[jobID]
+	if !ok {
+		t.Fatalf("expected %s to be returned in crash-recovered map, got %+v", jobID, recovered)
+	}
+	if lease.ExecutionMode != ExecutionModeOneTime {
+		t.Errorf("expected execution_mode=%q, got %q", ExecutionModeOneTime, lease.ExecutionMode)
+	}
+	if lease.StartedAt != startedAt {
+		t.Errorf("expected started_at=%q, got %q", startedAt, lease.StartedAt)
+	}
+
+	// Wait for the child to be reaped by our test harness so it doesn't linger as a zombie.
+	_ = cmd.Wait()
+	if err := killPID(-orphanPID, syscall.Signal(0)); err == nil {
+		t.Fatalf("expected orphaned process group %d to be terminated by crash recovery", orphanPID)
+	}
+
+	if _, err := fileutil.Stat(leasePath); err == nil {
+		t.Fatalf("expected lease file %s to be removed after reconciliation", leasePath)
+	}
+}
+
+func TestRunningJobLease_IgnoresCurrentSchedulerPID(t *testing.T) {
+	tmpRoot := t.TempDir()
+	jobID := "SCH-ISSUE-1919-OWN-PID"
+	if err := writeRunningJobLease(tmpRoot, RunningJobLease{
+		JobID:         jobID,
+		ExecutionMode: ExecutionModeOneTime,
+		PID:           os.Getpid(),
+		PGID:          os.Getpid(),
+		SchedulerPID:  os.Getpid(),
+		StartedAt:     time.Now().UTC().Format(time.RFC3339),
+	}); err != nil {
+		t.Fatalf("writeRunningJobLease failed: %v", err)
+	}
+
+	sched := &Scheduler{projectRoot: tmpRoot}
+	recovered := sched.reconcileCrashRecoveredRunningJobs(context.Background())
+	if len(recovered) != 0 {
+		t.Fatalf("expected current-PID lease to be ignored, got %+v", recovered)
+	}
+	if _, err := fileutil.Stat(runningJobLeasePath(tmpRoot, jobID)); err != nil {
+		t.Fatalf("expected current-PID lease file to remain intact: %v", err)
+	}
+	removeRunningJobLease(tmpRoot, jobID)
+	if _, err := fileutil.Stat(runningJobLeasePath(tmpRoot, jobID)); err == nil {
+		t.Fatalf("expected removeRunningJobLease to delete lease file")
+	}
+}
