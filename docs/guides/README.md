@@ -55,6 +55,7 @@ Every guide is structured to serve both **human pair programmers** using the int
 | **[CLI Application Subsystem Architectural & Operational Guide](./CLI_APP_SUBSYSTEM_GUIDE.md)** | Root application bootstrap, command tree composition, execution context propagation, runtime diagnostics, and authentication middleware. | All Engineers & Agents | `zqk`, `cmd/zqk/app` |
 | **[CLI Code Search Subsystem Operational & Architectural Guide](./CLI_GREP_SUBSYSTEM_GUIDE.md)** | Subsystem command taxonomy, pure-Go in-process search, trigram indexing, Go AST structural queries, and token-budgeted AI agent output. | All Engineers & Agents | `zqk grep`, `zgrep` |
 | **[CLI Documentation Management Subsystem Operational & Architectural Guide](./CLI_DOCMAN_SUBSYSTEM_GUIDE.md)** | Subsystem taxonomy, markdown metadata extraction, doc_entry registration pipeline, cryptographic drift verification, and auto-sealing. | All Engineers & Agents | `zqk docman register`, `zqk docman verify` |
+| **[CLI Scenario Evaluation Subsystem Operational & Architectural Guide](./CLI_EVAL_SUBSYSTEM_GUIDE.md)** | Fast-path Go AST hygiene audits (`POL-CODE-006`), convergence matrix scoring, LLM transcript scrutiny, template schema validation, and `-f json|yaml|markdown` structured output parity. | All Engineers & Agents | `zqk eval run`, `zqk eval matrix`, `zqk eval llm-scrutiny`, `zqk eval validate` |
 | **[Docman Documentation Registry & Cryptographic Verifier Architecture Guide](./DOCMAN_DOCUMENTATION_REGISTRY_AND_VERIFIER_GUIDE.md)** | Subsystem architecture, document discovery hierarchy, Markdown AST parser integration, frontmatter extraction, doc_entry graph registry, read model caching, cryptographic drift verification, and auto-sealing. | Kernel Architects, Documentation Engineers & Autonomous AI Agents | `pkg/docman`, `zqk docman` |
 | **[Paths & Directory Topology Subsystem Operational & Architectural Guide](./PATHS_SUBSYSTEM_GUIDE.md)** | Subsystem filesystem topology, 4-tier project root discovery, runtime layout (.zqk/), ephemeral worktree isolation, trunk lock eviction, path resolver, and >=85.0% coverage invariant. | Kernel Architects, SREs & Agents | `pkg/paths` |
 | **[CLI Query Subsystem Architectural & Operational Guide](./CLI_QUERY_SUBSYSTEM_GUIDE.md)** | Subsystem command taxonomy, declarative ZPARQL pattern queries, interactive REPL console, graph edge path visualization, and >=85.0% coverage invariant. | All Engineers & Agents | `zqk query`, `zqk query -i`, `zqk query --visualize` |
@@ -233,6 +234,40 @@ Every guide is structured to serve both **human pair programmers** using the int
 | **[Workstream Observability, Metric Sets & Heuristic Snapshot Subsystem Operational Architecture Guide](./WORKSTREAM_OBSERVABILITY_AND_METRIC_SNAPSHOT_GUIDE.md)** | Subsystem architecture, point-in-time metric snapshots, tagged metric sets, multi-type heuristic bounds checking, snapshot isolation, workspace thresholds, and 100.0% statement coverage invariant. | All Engineers & Autonomous AI Agents | `pkg/wsobs` |
 | **[Context Events Pipeline, Wire Event Serialization & JSON Codec Multiplexing Subsystem Operational Architecture Guide](./CONTEXT_EVENTS_AND_WIRE_CODEC_GUIDE.md)** | Subsystem architecture, append-only context_events.jsonl pipeline, wire protocol specification, JSON codec multiplexing, backwards-compatible schema fallbacks, 64KB payload bounds, and 100.0% statement coverage invariant. | All Engineers & Autonomous AI Agents | `pkg/contextevents`, `zqk system emit-context-event` |
 | **[Logging & Structured Event Dispatch Subsystem Operational Architecture Guide](./LOGGING_AND_EVENT_DISPATCH_OPERATIONS_GUIDE.md)** | Subsystem architecture, context-aware event routing, MCP protocol stream protection, zero-allocation fluent builder pooling, shared background flush loop, size-based rolling, and >=85.0% statement coverage invariant. | All Engineers & Autonomous AI Agents | `pkg/logging` |
+
+---
+
+## Additional CLI Subsystem Reference Guides
+
+Complete reference guides for all remaining shipped CLI subsystems:
+
+| Guide | Subsystem | Primary CLI Surface |
+| :--- | :--- | :--- |
+| **[CLI Automation Subsystem Guide](./CLI_AUTOMATION_SUBSYSTEM_GUIDE.md)** | Automation | `zqk automation` |
+| **[CLI Callback Subsystem Guide](./CLI_CALLBACK_SUBSYSTEM_GUIDE.md)** | Callbacks | `zqk callback` |
+| **[CLI CI Subsystem Guide](./CLI_CI_SUBSYSTEM_GUIDE.md)** | Continuous Integration | `zqk ci status`, `zqk ci release-preflight` |
+| **[CLI Convergence Subsystem Guide](./CLI_CONVERGENCE_SUBSYSTEM_GUIDE.md)** | Convergence | `zqk convergence` |
+| **[CLI Daemon Subsystem Guide](./CLI_DAEMON_SUBSYSTEM_GUIDE.md)** | Daemon Supervision | `zqk daemon status`, `zqk daemon top`, `zqk daemon recycle` |
+| **[CLI Graph Subsystem Guide](./CLI_GRAPH_SUBSYSTEM_GUIDE.md)** | Knowledge Graph | `zqk graph` |
+| **[CLI Intake Subsystem Guide](./CLI_INTAKE_SUBSYSTEM_GUIDE.md)** | Intent Intake | `zqk intake` |
+| **[CLI Job Subsystem Guide](./CLI_JOB_SUBSYSTEM_GUIDE.md)** | Job Execution | `zqk job` |
+| **[CLI Keystore Subsystem Guide](./CLI_KEYSTORE_SUBSYSTEM_GUIDE.md)** | Credential Keystore | `zqk keystore create`, `zqk keystore issue`, `zqk keystore rotate` |
+| **[CLI Matrix Subsystem Guide](./CLI_MATRIX_SUBSYSTEM_GUIDE.md)** | Verification Matrix | `zqk matrix` |
+| **[CLI MCP Subsystem Guide](./CLI_MCP_SUBSYSTEM_GUIDE.md)** | MCP Server & Doctor | `zqk mcp ensure`, `zqk mcp doctor`, `zqk mcp prune` |
+| **[CLI Mesh Subsystem Guide](./CLI_MESH_SUBSYSTEM_GUIDE.md)** | Multi-Agent Mesh | `zqk mesh` |
+| **[CLI New Subsystem Guide](./CLI_NEW_SUBSYSTEM_GUIDE.md)** | Modern Object Minting | `zqk new <kind>` |
+| **[CLI Observer Subsystem Guide](./CLI_OBSERVER_SUBSYSTEM_GUIDE.md)** | Observer Telemetry | `zqk observer` |
+| **[CLI Pack Subsystem Guide](./CLI_PACK_SUBSYSTEM_GUIDE.md)** | Ontology Packs | `zqk pack list`, `zqk pack validate` |
+| **[CLI Precommit Subsystem Guide](./CLI_PRECOMMIT_SUBSYSTEM_GUIDE.md)** | Pre-Commit Gates | `zqk precommit` |
+| **[CLI Reports Subsystem Guide](./CLI_REPORTS_SUBSYSTEM_GUIDE.md)** | Executive Reports | `zqk reports pcs`, `zqk reports edd`, `zqk reports blockers` |
+| **[CLI Rollback Subsystem Guide](./CLI_ROLLBACK_SUBSYSTEM_GUIDE.md)** | Snapshot Rollback | `zqk rollback` |
+| **[CLI Semantic Subsystem Guide](./CLI_SEMANTIC_SUBSYSTEM_GUIDE.md)** | Semantic Analysis | `zqk semantic` |
+| **[CLI State Subsystem Guide](./CLI_STATE_SUBSYSTEM_GUIDE.md)** | Workspace State | `zqk state` |
+| **[CLI Swarm Subsystem Guide](./CLI_SWARM_SUBSYSTEM_GUIDE.md)** | Swarm Orchestration | `zqk swarm` |
+| **[CLI Sync Subsystem Guide](./CLI_SYNC_SUBSYSTEM_GUIDE.md)** | Hook & Spec Sync | `zqk sync` |
+| **[CLI Tray Subsystem Guide](./CLI_TRAY_SUBSYSTEM_GUIDE.md)** | Desktop System Tray | `zqk tray` |
+| **[CLI Validate Subsystem Guide](./CLI_VALIDATE_SUBSYSTEM_GUIDE.md)** | Validation Engine | `zqk validate` |
+| **[CLI Vendor Subsystem Guide](./CLI_VENDOR_SUBSYSTEM_GUIDE.md)** | Vendor Adapters | `zqk vendor` |
 
 ---
 
