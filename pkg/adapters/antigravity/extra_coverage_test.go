@@ -2,11 +2,12 @@ package antigravity
 
 import (
 	"context"
-	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -43,11 +44,11 @@ func TestInboxAdapter_DeliverErrors(t *testing.T) {
 	convRoot := filepath.Join(tmp, "blocked-conv")
 	transcript := filepath.Join(convRoot, systemGeneratedDir, "logs", "transcript.jsonl")
 	// Make a file where systemGeneratedDir should be a directory
-	if err := os.MkdirAll(convRoot, 0o755); err != nil {
+	if err := fileutil.MkdirAll(convRoot, paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
 	blockedFile := filepath.Join(convRoot, systemGeneratedDir)
-	if err := os.WriteFile(blockedFile, []byte("blocker"), 0o600); err != nil {
+	if err := fileutil.WriteFile(blockedFile, []byte("blocker"), paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -58,12 +59,27 @@ func TestInboxAdapter_DeliverErrors(t *testing.T) {
 	}
 }
 
+func TestResolveActiveTranscript_SkipsOperatorHomeDuringTest(t *testing.T) {
+	t.Setenv(zqkenv.AGTranscriptPath().Key, "")
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := fileutil.UserHomeDir()
+	if err != nil || filepath.Clean(home) != filepath.Clean(account.HomeDir) {
+		t.Skip("HOME is not the operator home")
+	}
+	if got := ResolveActiveTranscript(); got != "" {
+		t.Fatalf("operator home scan during test returned %q", got)
+	}
+}
+
 func TestResolveActiveTranscript(t *testing.T) {
 	tmp := t.TempDir()
 
 	// Scenario 1: AG_TRANSCRIPT_PATH points to an existing file
 	validFile := filepath.Join(tmp, "custom_transcript.jsonl")
-	if err := os.WriteFile(validFile, []byte("{}"), 0o600); err != nil {
+	if err := fileutil.WriteFile(validFile, []byte("{}"), paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(zqkenv.AGTranscriptPath().Key, validFile)
@@ -95,11 +111,11 @@ func TestResolveActiveTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(conv1Log, []byte("conv1"), 0o600); err != nil {
+	if err := fileutil.WriteFile(conv1Log, []byte("conv1"), paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(10 * time.Millisecond)
-	if err := os.WriteFile(conv2Log, []byte("conv2"), 0o600); err != nil {
+	if err := fileutil.WriteFile(conv2Log, []byte("conv2"), paths.FilePerm600); err != nil {
 		t.Fatal(err)
 	}
 

@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"fmt"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
@@ -56,6 +57,20 @@ func ConversationID(conversationRoot string) string {
 	return base
 }
 
+// homeIsOperatorHome reports whether HOME is the real account home.
+// Tests that redirect HOME at a fixture are allowed to scan that fixture.
+func homeIsOperatorHome() bool {
+	envHome, err := fileutil.UserHomeDir()
+	if err != nil || strings.TrimSpace(envHome) == "" {
+		return true
+	}
+	account, err := user.Current()
+	if err != nil || strings.TrimSpace(account.HomeDir) == "" {
+		return true
+	}
+	return filepath.Clean(envHome) == filepath.Clean(account.HomeDir)
+}
+
 func undeliveredInboxDir(conversationRoot string) string {
 	return filepath.Join(conversationRoot, systemGeneratedDir, messagesDir, undeliveredDir)
 }
@@ -68,6 +83,11 @@ func ResolveActiveTranscript() string {
 		if _, err := fileutil.Stat(p); err == nil {
 			return p
 		}
+	}
+	// A test that did not point AG_TRANSCRIPT_PATH at a fixture must not
+	// select the operator's live Antigravity brain and deliver into it.
+	if zqkenv.IsInTest() && homeIsOperatorHome() {
+		return ""
 	}
 
 	home, err := fileutil.UserHomeDir()

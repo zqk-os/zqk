@@ -1123,8 +1123,11 @@ func TestElevation_Cycle92_ChatResponder_IdleNudge_And_TranscriptContext(t *test
 	assert.Empty(t, getTranscriptContext(""))
 	assert.Empty(t, getTranscriptContext(filepath.Join(tempDir, "non_existent.jsonl")))
 
-	// Write sample transcript
-	transcriptPath := filepath.Join(tempDir, "transcript.jsonl")
+	// Brain layout keeps delivery on the inbox adapter. A bare jsonl path
+	// is not an Antigravity transcript, and the host fallback pastes into Cursor.
+	transcriptDir := filepath.Join(tempDir, ".system_generated", "logs")
+	require.NoError(t, fileutil.EnsureDir(transcriptDir))
+	transcriptPath := filepath.Join(transcriptDir, "transcript.jsonl")
 	oldTime := time.Now().Add(-20 * time.Minute).Format(time.RFC3339)
 	lines := []string{
 		fmt.Sprintf(`{"step_index": 1, "type": "USER_INPUT", "content": "Hello agent", "timestamp": %q}`, oldTime),

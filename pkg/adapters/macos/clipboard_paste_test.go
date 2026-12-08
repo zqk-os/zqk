@@ -30,6 +30,16 @@ func TestClipboardPasteAdapter_FailsClosedOffDarwin(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected darwin fail-closed error")
 	}
+	if !strings.Contains(err.Error(), "refusing live paste") && !strings.Contains(err.Error(), "requires darwin") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestClipboardPasteAdapter_RefusesLivePasteDuringTest(t *testing.T) {
+	err := (&ClipboardPasteAdapter{}).Deliver(context.Background(), "[ZQK Swarm] hi", "id", nil)
+	if err == nil || !strings.Contains(err.Error(), "refusing live paste") {
+		t.Fatalf("got %v", err)
+	}
 }
 
 func TestClipboardPasteAdapter_InvokesPbcopyAndOsascript(t *testing.T) {

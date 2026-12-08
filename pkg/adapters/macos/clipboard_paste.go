@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const (
@@ -46,6 +47,9 @@ func (a *ClipboardPasteAdapter) Vendor() string { return VendorID }
 // Deliver implements adapters.MessageDelivery.
 func (a *ClipboardPasteAdapter) Deliver(ctx context.Context, message string, msgID string, renderDetails map[string]string) error {
 	_ = msgID
+	if liveHostPasteBlocked(a) {
+		return fmt.Errorf("macos clipboard-paste: refusing live paste into the host IDE while a test is running")
+	}
 	if a.NewCommand == nil && runtime.GOOS != "darwin" {
 		return fmt.Errorf("macos clipboard-paste adapter requires darwin (got %s)", runtime.GOOS)
 	}
@@ -63,6 +67,18 @@ func (a *ClipboardPasteAdapter) Deliver(ctx context.Context, message string, msg
 		return fmt.Errorf("macos osascript paste failed (target=%s): %w", target, err)
 	}
 	return nil
+}
+
+// liveHostPasteBlocked is true when Deliver would drive the operator's IDE.
+// Injected NewCommand stubs stay allowed so adapter tests can assert the script.
+func liveHostPasteBlocked(a *ClipboardPasteAdapter) bool {
+	if a != nil && a.NewCommand != nil {
+		return false
+	}
+	if zqkenv.IsInTest() {
+		return true
+	}
+	return strings.TrimSpace(zqkenv.TestRoot().Get()) != ""
 }
 
 func (a *ClipboardPasteAdapter) resolveTargetApp(renderDetails map[string]string) string {
