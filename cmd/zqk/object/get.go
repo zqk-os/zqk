@@ -17,7 +17,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -96,6 +95,9 @@ func runGet(cmd *cobra.Command, args []string) error {
 		}
 
 		id := rawIDs[0]
+		if err := objectget.ValidateLookupID(id); err != nil {
+			return cli.Guard(cmd).Err(err).Return()
+		}
 		viewName, hydration, parseErr := resolveGetViewAndHydration(cmd)
 		if parseErr != nil {
 			return cli.Guard(cmd).Err(parseErr).Return()
@@ -118,24 +120,7 @@ func runGet(cmd *cobra.Command, args []string) error {
 		obj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
 		if err != nil {
 			var fallback map[string]any
-			candidates := []string{
-				id,
-				filepath.Join(proc.ProjectRoot(), id),
-				filepath.Join(proc.ProjectRoot(), paths.ProjectDataDir, "state", id),
-			}
-			for _, cp := range candidates {
-				if fi, serr := fileutil.Stat(cp); serr == nil && !fi.IsDir() {
-					if b, rerr := fileutil.ReadFile(cp); rerr == nil {
-						if strings.HasSuffix(cp, ".json") {
-							_ = json.Unmarshal(b, &fallback)
-						} else {
-							_ = yaml.Unmarshal(b, &fallback)
-						}
-						break
-					}
-				}
-			}
-			if fallback == nil && proc.ProjectRoot() != emptyValue {
+			if proc.ProjectRoot() != emptyValue {
 				stagedPath := filepath.Join(proc.ProjectRoot(), paths.ProjectDataDir, "state", "staged_drafts.json")
 				if b, rerr := fileutil.ReadFile(stagedPath); rerr == nil {
 					var drafts map[string]any
