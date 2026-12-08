@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/kernel/steward"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -39,6 +40,18 @@ func TestSystemHygieneProvider(t *testing.T) {
 
 	err = p.CompactWAL(ctx)
 	assert.NoError(t, err)
+
+	summary, err := p.SweepFileBudgets(ctx)
+	assert.NoError(t, err)
+	assert.NotNil(t, summary)
+
+	// Corrupt .zqk/metrics (regular file instead of directory) triggers PersistStewardHealthSummary error path
+	corruptRoot := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(corruptRoot, ".zqk"), 0755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(corruptRoot, ".zqk", "metrics"), []byte("not-a-dir"), 0644))
+	pCorrupt := &systemHygieneProvider{projectRoot: corruptRoot}
+	_, persistErr := pCorrupt.SweepFileBudgets(ctx)
+	assert.Error(t, persistErr)
 }
 
 type planContext = storage.StorageContext
@@ -122,7 +135,13 @@ func TestLogSweepSummary(t *testing.T) {
 		logSweepSummary(logger, sweep)
 	})
 
-	// 3. Sweep with signals generated
+	// 3. Sweep with signals generated and disk health metrics
+	sweep.DiskHealth = &resourcehygiene.StewardHealthSummary{
+		TotalFilesReclaimed: 4,
+		TotalBytesReclaimed: 2048,
+		TotalZqkBytes:       8192,
+		OverBudgetDirs:      []string{"logs"},
+	}
 	sweep.SignalsGenerated = []steward.AmbientSignal{
 		{SignalID: "SIG-01", Priority: "P4", Message: "buffer low", Timestamp: time.Now()},
 	}
@@ -136,17 +155,25 @@ func TestStewardDaemonCmdLifecycle(t *testing.T) {
 	tmpDir := env.Root
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(tmpDir, ".zqk", "state"), 0755))
 
-	// 1. Cancelled context shuts down cleanly
+	// 1. Cancelled context with non-positive interval defaults to 30s and shuts down cleanly
 	cmd := newStewardDaemonCmd()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Pre-canceled
 
 	cli.SetContext(cmd, cli.ContextForProjectRoot(tmpDir))
-	cmd.SetArgs([]string{"--interval", "1"})
+	cmd.SetArgs([]string{"--interval", "0"})
 	err := cmd.ExecuteContext(ctx)
 	assert.NoError(t, err)
 
-	// 2. Already running lock held by singleton
+	// 2. Live daemon runs initial sweep, executes a tick, and shuts down cleanly on context cancellation
+	cmdLive := newStewardDaemonCmd()
+	liveCtx, liveCancel := context.WithTimeout(context.Background(), 1300*time.Millisecond)
+	defer liveCancel()
+	cli.SetContext(cmdLive, cli.ContextForProjectRoot(tmpDir))
+	cmdLive.SetArgs([]string{"--interval", "1"})
+	assert.NoError(t, cmdLive.ExecuteContext(liveCtx))
+
+	// 3. Already running lock held by singleton
 	release, err := singleton.Guard(tmpDir, "steward")
 	require.NoError(t, err)
 

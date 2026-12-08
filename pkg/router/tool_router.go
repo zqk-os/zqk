@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // ToolCall encapsulates an invocation request for a specific tool.
@@ -90,12 +91,15 @@ func (s *ToolScope) ValidatePath(targetPath string, isWrite bool) error {
 	if !filepath.IsAbs(cleanTarget) && s.WorkspaceRoot != "" {
 		cleanTarget = filepath.Clean(filepath.Join(s.WorkspaceRoot, cleanTarget))
 	}
+	resolvedTarget := resolvePathSymlinksBestEffort(cleanTarget)
 
-	// Check blocked patterns against path components.
-	normalizedSlash := filepath.ToSlash(cleanTarget)
-	for _, blocked := range s.BlockedPatterns {
-		if blocked != "" && (strings.Contains(normalizedSlash, blocked) || strings.HasSuffix(normalizedSlash, blocked)) {
-			return errfmt.Errorf("%w: path matches blocked pattern %q", ErrPermissionDenied, blocked)
+	// Check blocked patterns against both lexical and symlink-resolved paths.
+	for _, candidate := range []string{cleanTarget, resolvedTarget} {
+		normalizedSlash := filepath.ToSlash(candidate)
+		for _, blocked := range s.BlockedPatterns {
+			if blocked != "" && (strings.Contains(normalizedSlash, blocked) || strings.HasSuffix(normalizedSlash, blocked)) {
+				return errfmt.Errorf("%w: path matches blocked pattern %q", ErrPermissionDenied, blocked)
+			}
 		}
 	}
 
@@ -103,7 +107,7 @@ func (s *ToolScope) ValidatePath(targetPath string, isWrite bool) error {
 		return nil
 	}
 
-	// Validate path is contained within at least one permitted root.
+	// Validate both lexical and symlink-resolved target are contained within at least one permitted root.
 	isContained := false
 	candidateRoots := s.AllowedRoots
 	if len(candidateRoots) == 0 && s.WorkspaceRoot != "" {
@@ -112,8 +116,8 @@ func (s *ToolScope) ValidatePath(targetPath string, isWrite bool) error {
 
 	for _, root := range candidateRoots {
 		cleanRoot := filepath.Clean(root)
-		rel, err := filepath.Rel(cleanRoot, cleanTarget)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		resolvedRoot := resolvePathSymlinksBestEffort(cleanRoot)
+		if isWithinRoot(cleanRoot, cleanTarget) && isWithinRoot(resolvedRoot, resolvedTarget) {
 			isContained = true
 			break
 		}
@@ -124,6 +128,51 @@ func (s *ToolScope) ValidatePath(targetPath string, isWrite bool) error {
 	}
 
 	return nil
+}
+
+func isWithinRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolvePathSymlinksBestEffort resolves symlinks for p when it exists, or
+// resolves symlinks on the deepest existing ancestor (and dangling leaf symlink
+// targets) when p does not yet exist.
+func resolvePathSymlinksBestEffort(p string) string {
+	return resolvePathSymlinksDepth(p, 0)
+}
+
+func resolvePathSymlinksDepth(p string, depth int) string {
+	const maxSymlinkDepth = 16
+	clean := filepath.Clean(p)
+	if depth >= maxSymlinkDepth {
+		return clean
+	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	// If the leaf itself is a dangling symlink, resolve its link target.
+	if linkTarget, err := fileutil.Readlink(clean); err == nil {
+		if !filepath.IsAbs(linkTarget) {
+			linkTarget = filepath.Join(filepath.Dir(clean), linkTarget)
+		}
+		return resolvePathSymlinksDepth(linkTarget, depth+1)
+	}
+	// Walk up to the deepest existing ancestor and resolve symlinks there.
+	var tail []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := append([]string{resolved}, tail...)
+			return filepath.Clean(filepath.Join(parts...))
+		}
+	}
 }
 
 // ToolRouter orchestrates scope enforcement, interceptor chains, and tool execution.
