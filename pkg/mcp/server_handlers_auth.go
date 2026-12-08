@@ -210,16 +210,18 @@ func (s *Server) createAuthenticationSession(ctx context.Context, clientID, clie
 	namespaceID := registry.GetNamespaceForKind(objects.KindMcpSession)
 
 	// Create session object
+	nowRFC3339 := zqktime.NowRFC3339UTC()
 	sessionObj := map[string]any{
 		fieldKind:                        objects.KindMcpSession,
 		fieldID:                          sessionID,
+		fieldNamespaceID:                 namespaceID,
 		sessionFieldClientID:             clientID,
 		sessionFieldClientName:           clientName,
 		sessionFieldAuthenticationStatus: mcpSessionAuthPending,
-		sessionFieldLastActivity:         zqktime.NowRFC3339UTC(),
-		fieldCreatedAt:                   zqktime.NowRFC3339UTC(),
+		sessionFieldLastActivity:         nowRFC3339,
+		fieldCreatedAt:                   nowRFC3339,
 		fieldCreatedBy:                   pkgctx.SystemAccountID,
-		fieldUpdatedAt:                   zqktime.NowRFC3339UTC(),
+		fieldUpdatedAt:                   nowRFC3339,
 		fieldUpdatedBy:                   pkgctx.SystemAccountID,
 		fieldStatus:                      objects.ObjectStatusInProgress,
 		fieldOriginProject:               "zqk",
@@ -233,33 +235,13 @@ func (s *Server) createAuthenticationSession(ctx context.Context, clientID, clie
 	// Write session object directly to file (avoiding storage import cycle)
 	sessionFile := filepath.Join(sessionsDir, fmt.Sprintf("%s.yaml", sessionID))
 
-	// Write YAML file (simplified - just create the file with basic structure)
-	// In production, this should use proper YAML marshaling
-	file, err := fileutil.Create(sessionFile)
+	yamlBytes, err := yaml.Marshal(sessionObj)
 	if err != nil {
+		return "", errfmt.Newf("failed to marshal session YAML").Wrap(err)
+	}
+	if err := fileutil.WriteFile(sessionFile, yamlBytes, paths.FilePerm600); err != nil {
 		return "", errfmt.Newf("failed to create session file").Wrap(err)
 	}
-	defer file.Close()
-
-	// Write basic YAML structure
-	fmt.Fprintf(file, "%s: %s\n", fieldID, sessionID)
-	fmt.Fprintf(file, "%s: %s\n", fieldKind, objects.KindMcpSession)
-	fmt.Fprintf(file, "%s: %s\n", fieldNamespaceID, namespaceID)
-	fmt.Fprintf(file, "%s: %s\n", sessionFieldClientID, clientID)
-	fmt.Fprintf(file, "%s: %s\n", sessionFieldClientName, clientName)
-	fmt.Fprintf(file, "%s: %s\n", sessionFieldAuthenticationStatus, mcpSessionAuthPending)
-	fmt.Fprintf(file, "%s: %s\n", sessionFieldLastActivity, zqktime.NowRFC3339UTC())
-	if accountID != emptyValue {
-		fmt.Fprintf(file, "%s: %s\n", clientInfoAccountID, accountID)
-	}
-	fmt.Fprintf(file, "%s: %s\n", fieldCreatedAt, zqktime.NowRFC3339UTC())
-	fmt.Fprintf(file, "%s: %s\n", fieldCreatedBy, pkgctx.SystemAccountID)
-	fmt.Fprintf(file, "%s: %s\n", fieldUpdatedAt, zqktime.NowRFC3339UTC())
-	fmt.Fprintf(file, "%s: %s\n", fieldUpdatedBy, pkgctx.SystemAccountID)
-	fmt.Fprintf(file, "%s: in_progress\n", fieldStatus)
-	fmt.Fprintf(file, "%s: zqk\n", fieldOriginProject)
-	fmt.Fprintf(file, "%s: zqk\n", fieldOriginSystem)
-	fmt.Fprintf(file, "%s: %s\n", fieldSchemaVersion, objects.DefaultSchemaVersion)
 
 	return sessionID, nil
 }

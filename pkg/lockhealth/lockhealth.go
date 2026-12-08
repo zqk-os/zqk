@@ -18,9 +18,11 @@ package lockhealth
 
 import (
 	"errors"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -92,10 +94,15 @@ func Sweep(root string, threshold time.Duration) (Report, error) {
 // SweepAt is the deterministic variant of Sweep for tests: the caller pins
 // the reference time so age comparisons are reproducible.
 func SweepAt(root string, threshold time.Duration, referenceNow time.Time) (Report, error) {
-	if root == "" || root == string(filepath.Separator) {
+	trimmed := strings.TrimSpace(root)
+	if trimmed == "" {
 		return Report{Root: root, Err: ErrEmptyRoot}, ErrEmptyRoot
 	}
-	root = filepath.Clean(root)
+	cleaned := filepath.Clean(trimmed)
+	if cleaned == string(filepath.Separator) || cleaned == filepath.VolumeName(cleaned)+string(filepath.Separator) {
+		return Report{Root: root, Err: ErrEmptyRoot}, ErrEmptyRoot
+	}
+	root = cleaned
 	if threshold <= 0 {
 		return Report{Root: root, Err: ErrNonPositiveThreshold}, ErrNonPositiveThreshold
 	}
@@ -126,6 +133,9 @@ func SweepAt(root string, threshold time.Duration, referenceNow time.Time) (Repo
 			continue // subdirectories are out of scope for a single-dir sweep
 		}
 		stats.ScannedFiles++
+		if entry.Type()&os.ModeSymlink != 0 {
+			continue // never follow, probe, or unlink symlinks
+		}
 		name := entry.Name()
 		if !isLockFile(name) {
 			stats.PreservedActive++
@@ -133,10 +143,13 @@ func SweepAt(root string, threshold time.Duration, referenceNow time.Time) (Repo
 		}
 		fullPath := filepath.Join(root, name)
 
-		fileInfo, statErr := fileutil.Stat(fullPath)
+		fileInfo, statErr := fileutil.Lstat(fullPath)
 		if statErr != nil {
-			// Entry disappeared between ReadDir and Stat, or is unreadable:
+			// Entry disappeared between ReadDir and Lstat, or is unreadable:
 			// best effort, keep sweeping.
+			continue
+		}
+		if fileInfo.Mode()&os.ModeSymlink != 0 || !fileInfo.Mode().IsRegular() {
 			continue
 		}
 
@@ -169,7 +182,13 @@ func isFlockHeld(path string) bool {
 	if err != nil {
 		f, err = fileutil.OpenFile(path, fileutil.O_RDONLY, 0)
 		if err != nil {
-			return false
+			if fileutil.IsNotExist(err) {
+				return false
+			}
+			// Fail-closed: if the lock file exists but cannot be opened to
+			// probe its flock (e.g., EACCES), treat it as held so we never
+			// unlink a live holder's lock file.
+			return true
 		}
 	}
 	defer f.Close()

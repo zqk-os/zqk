@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/strutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // Standard error sentinels for service management operations.
@@ -83,9 +85,36 @@ type ServiceSpec struct {
 	PreExecCommands [][]string `json:"pre_exec_commands,omitempty" yaml:"pre_exec_commands,omitempty"`
 }
 
+// ValidateServiceID ensures a service identifier is a safe single filename segment
+// without path separators, parent traversal, NUL bytes, or line breaks.
+func ValidateServiceID(id string) error {
+	if err := strutil.ErrorOnBlank(id, "%w: missing required service ID", ErrInvalidSpec); err != nil {
+		return err
+	}
+	if strings.ContainsAny(id, "/\\\x00\r\n") || strings.Contains(id, "..") || strings.HasPrefix(id, ".") {
+		return fmt.Errorf("%w: unsafe service ID %q", ErrInvalidSpec, id)
+	}
+	return nil
+}
+
+func resolveExistingServiceFile(id, fileName string, getDir func() (string, error)) (string, error) {
+	if err := ValidateServiceID(id); err != nil {
+		return "", err
+	}
+	dir, err := getDir()
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, fileName)
+	if _, err := fileutil.Stat(path); os.IsNotExist(err) {
+		return "", fmt.Errorf("%w: %s", ErrServiceNotFound, id)
+	}
+	return path, nil
+}
+
 // Validate verifies that required invariants of the ServiceSpec are satisfied.
 func (s ServiceSpec) Validate() error {
-	if err := strutil.ErrorOnBlank(s.ID, "%w: missing required service ID", ErrInvalidSpec); err != nil {
+	if err := ValidateServiceID(s.ID); err != nil {
 		return err
 	}
 	return strutil.ErrorOnBlank(s.Executable, "%w: missing required executable path", ErrInvalidSpec)
@@ -135,10 +164,10 @@ type ServiceAdapter interface {
 }
 
 func readServiceDirEntries(dir string) ([]os.DirEntry, error) {
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
+	if _, err := fileutil.Stat(dir); os.IsNotExist(err) {
 		return nil, nil
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := fileutil.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read dir %s: %w", dir, err)
 	}
@@ -178,7 +207,7 @@ func checkUnitFilePresent(dir string, dirErr error, unitFileName string, isAvail
 		return st, false, dirErr
 	}
 	unitPath := filepath.Join(dir, unitFileName)
-	if _, err := os.Stat(unitPath); os.IsNotExist(err) || !isAvailable {
+	if _, err := fileutil.Stat(unitPath); os.IsNotExist(err) || !isAvailable {
 		return st, false, nil
 	}
 	return st, true, nil
