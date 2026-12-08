@@ -186,12 +186,14 @@ func CreateSyncMetricObject(
 		},
 	)
 
+	metricTimer := time.NewTimer(30 * time.Second)
+	defer metricTimer.Stop()
 	select {
 	case id := <-metricIDChan:
 		return id, nil
 	case err := <-errChan:
 		return "", err
-	case <-time.After(30 * time.Second):
+	case <-metricTimer.C:
 		return "", errfmt.Errorf("metric creation timeout after 30s")
 	}
 }

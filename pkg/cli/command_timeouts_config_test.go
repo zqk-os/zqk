@@ -228,3 +228,26 @@ func TestCommandTimeouts_evalScrutinyAndReleasePreflight(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandTimeouts_systemAlignAllowsGraphScan(t *testing.T) {
+	cfg := loadShippedCommandTimeouts(t)
+
+	for _, cmd := range []string{
+		"zqk system align --format json -o .zqk/state/ambient/align-latest.json",
+		"zqk system doctor --fix",
+		"zqk mcp doctor -f yaml",
+	} {
+		rule := findMatchingRule(cmd, &cfg)
+		if rule == nil {
+			t.Fatalf("no timeout rule found for %q", cmd)
+		}
+		to := parseRuleDuration(t, "timeout", cmd, rule.Timeout)
+		if to < 2*time.Minute {
+			t.Errorf("%q has timeout %v, want >= 2m", cmd, to)
+		}
+		idle := parseRuleDuration(t, "idle_shutdown_duration", cmd, rule.IdleShutdownDuration)
+		if idle < 2*time.Minute {
+			t.Errorf("%q has idle_shutdown_duration %v, want >= 2m", cmd, idle)
+		}
+	}
+}

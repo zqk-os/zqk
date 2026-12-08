@@ -171,13 +171,15 @@ func (f *FileObjectStorage) writeObjectFileViaQueue(ctx context.Context, filePat
 	}
 
 	// Wait for result (with timeout)
+	writeTimer := time.NewTimer(5 * time.Second)
+	defer writeTimer.Stop()
 	select {
 	case result := <-resultChan:
 		if result.Err != nil {
 			return result.Err
 		}
 		return nil
-	case <-time.After(5 * time.Second):
+	case <-writeTimer.C:
 		// Fallback to direct write on timeout
 		dsiaProvider := NewDSIAStorageProvider()
 		if writeErr := dsiaProvider.AtomicWriteFile(filePath, data, perm); writeErr != nil {
