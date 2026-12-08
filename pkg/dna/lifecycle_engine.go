@@ -3,6 +3,7 @@ package dna
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -138,6 +139,9 @@ func NewLifecycle(initialStatus string, allowedTransitions map[string][]string) 
 }
 
 func (l *Lifecycle) Phase() string {
+	if l == nil {
+		return ""
+	}
 	if l.mu != nil {
 		l.mu.RLock()
 		defer l.mu.RUnlock()
@@ -145,11 +149,7 @@ func (l *Lifecycle) Phase() string {
 	return l.Status
 }
 
-func (l *Lifecycle) CanTransition(target string) bool {
-	if l.mu != nil {
-		l.mu.RLock()
-		defer l.mu.RUnlock()
-	}
+func (l *Lifecycle) canTransitionLocked(target string) bool {
 	allowed, exists := l.AllowedTransitions[l.Status]
 	if !exists {
 		return false
@@ -162,7 +162,21 @@ func (l *Lifecycle) CanTransition(target string) bool {
 	return false
 }
 
+func (l *Lifecycle) CanTransition(target string) bool {
+	if l == nil {
+		return false
+	}
+	if l.mu != nil {
+		l.mu.RLock()
+		defer l.mu.RUnlock()
+	}
+	return l.canTransitionLocked(target)
+}
+
 func (l *Lifecycle) RegisterInvariantGate(status string, fn InvariantGateFunc) {
+	if l == nil || fn == nil {
+		return
+	}
 	if l.mu == nil {
 		l.mu = &sync.RWMutex{}
 	}
@@ -175,19 +189,28 @@ func (l *Lifecycle) RegisterInvariantGate(status string, fn InvariantGateFunc) {
 }
 
 func (l *Lifecycle) Transition(ctx context.Context, obj any, targetStatus string) error {
-	if !l.CanTransition(targetStatus) {
-		return errfmt.Errorf("illegal lifecycle transition from %q to %q", l.Status, targetStatus)
+	if l == nil {
+		return errfmt.Errorf("lifecycle cannot be nil")
 	}
 
 	if l.mu != nil {
 		l.mu.RLock()
 	}
-	gates := l.gates[targetStatus]
+	allowed := l.canTransitionLocked(targetStatus)
+	currentStatus := l.Status
+	gates := slices.Clone(l.gates[targetStatus])
 	if l.mu != nil {
 		l.mu.RUnlock()
 	}
 
+	if !allowed {
+		return errfmt.Errorf("illegal lifecycle transition from %q to %q", currentStatus, targetStatus)
+	}
+
 	for _, gate := range gates {
+		if gate == nil {
+			continue
+		}
 		if err := gate(ctx, obj); err != nil {
 			return err
 		}
@@ -197,8 +220,11 @@ func (l *Lifecycle) Transition(ctx context.Context, obj any, targetStatus string
 		l.mu = &sync.RWMutex{}
 	}
 	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.canTransitionLocked(targetStatus) {
+		return errfmt.Errorf("illegal lifecycle transition from %q to %q", l.Status, targetStatus)
+	}
 	l.Status = targetStatus
-	l.mu.Unlock()
 
 	return nil
 }

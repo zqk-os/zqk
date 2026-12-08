@@ -3,7 +3,6 @@ package vet
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -24,7 +23,7 @@ func CheckReferenceIntegrity(root string, cfg *GatesConfig) ([]Finding, error) {
 	}
 
 	for _, dir := range searchDirs {
-		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		if fi, err := fileutil.Stat(dir); err != nil || !fi.IsDir() {
 			continue
 		}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -18,20 +19,26 @@ type SimulatedNode interface {
 // GatewayDispatcher implements gateway dispatch logic that parses a shockwave_router
 // object and routes the semantic payload to multiple simulated nodes using a Neuron.
 type GatewayDispatcher struct {
-	neuron *Neuron
-	nodes  map[string]SimulatedNode
-	logger logging.Logger
+	neuron  *Neuron
+	nodesMu *sync.RWMutex
+	nodes   map[string]SimulatedNode
+	logger  logging.Logger
 }
 
 var (
-	globalDispatcher *GatewayDispatcher
+	globalDispatcherMu sync.RWMutex
+	globalDispatcher   *GatewayDispatcher
 )
 
 func SetGlobalDispatcher(g *GatewayDispatcher) {
+	globalDispatcherMu.Lock()
+	defer globalDispatcherMu.Unlock()
 	globalDispatcher = g
 }
 
 func GetGlobalDispatcher() *GatewayDispatcher {
+	globalDispatcherMu.RLock()
+	defer globalDispatcherMu.RUnlock()
 	return globalDispatcher
 }
 
@@ -52,7 +59,8 @@ type DeliveryResult struct {
 
 // deliveryHandler is an internal handler for the Neuron to process RoutingTasks
 type deliveryHandler struct {
-	nodes map[string]SimulatedNode
+	nodesMu *sync.RWMutex
+	nodes   map[string]SimulatedNode
 }
 
 func (h *deliveryHandler) Handle(ctx context.Context, payload interface{}, targetTiers TierMask) (interface{}, error) {
@@ -61,9 +69,26 @@ func (h *deliveryHandler) Handle(ctx context.Context, payload interface{}, targe
 		return nil, fmt.Errorf("invalid payload type: expected RoutingTask")
 	}
 
-	node, exists := h.nodes[task.NodeID]
-	if !exists {
-		return nil, fmt.Errorf("node %s not found in gateway registry", task.NodeID)
+	var (
+		node   SimulatedNode
+		exists bool
+	)
+	if h.nodesMu != nil {
+		h.nodesMu.RLock()
+		node, exists = h.nodes[task.NodeID]
+		h.nodesMu.RUnlock()
+	} else {
+		node, exists = h.nodes[task.NodeID]
+	}
+	if !exists || node == nil {
+		err := fmt.Errorf("node %s not found in gateway registry", task.NodeID)
+		if task.ResultChan != nil {
+			task.ResultChan <- DeliveryResult{
+				NodeID: task.NodeID,
+				Error:  err,
+			}
+		}
+		return nil, err
 	}
 
 	res, err := node.Deliver(ctx, task.Payload, task.Tiers)
@@ -92,14 +117,16 @@ func NewGatewayDispatcher(logger logging.Logger, maxWorkers int) *GatewayDispatc
 	}
 
 	neuron := NewNeuron(rules, logger)
+	nodesMu := &sync.RWMutex{}
 	nodes := make(map[string]SimulatedNode)
 
-	neuron.RegisterHandler(&deliveryHandler{nodes: nodes})
+	neuron.RegisterHandler(&deliveryHandler{nodesMu: nodesMu, nodes: nodes})
 
 	return &GatewayDispatcher{
-		neuron: neuron,
-		nodes:  nodes,
-		logger: logger,
+		neuron:  neuron,
+		nodesMu: nodesMu,
+		nodes:   nodes,
+		logger:  logger,
 	}
 }
 
@@ -113,8 +140,17 @@ func (g *GatewayDispatcher) Stop() {
 	g.neuron.Stop()
 }
 
-// RegisterNode adds a simulated node to the gateway registry
+// RegisterNode adds a simulated node to the gateway registry.
+// Passing a nil node removes the entry.
 func (g *GatewayDispatcher) RegisterNode(id string, node SimulatedNode) {
+	if g.nodesMu != nil {
+		g.nodesMu.Lock()
+		defer g.nodesMu.Unlock()
+	}
+	if node == nil {
+		delete(g.nodes, id)
+		return
+	}
 	g.nodes[id] = node
 }
 
