@@ -151,10 +151,12 @@ func (s *AuditorService) Run(ctx context.Context) error {
 			poll = lifecycle.NextWALIdlePoll(poll)
 		}
 
+		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return ctx.Err()
-		case <-time.After(poll):
+		case <-timer.C:
 		}
 	}
 }

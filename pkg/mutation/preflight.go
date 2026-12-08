@@ -136,6 +136,20 @@ func (v *DefaultPreflightValidator) WithLifecycleLoader(ll *objects.LifecycleLoa
 	return v
 }
 
+const (
+	minMutationDescriptionLength = 10
+	maxMutationStringFieldBytes  = 512 << 10 // 512 KiB per field to stay well within WAL line cap
+)
+
+// isSafeRefID checks that a reference string is a valid object ID with no path
+// traversal or directory separator characters (#1971).
+func (v *DefaultPreflightValidator) isSafeRefID(s string) bool {
+	if s == "" || strings.Contains(s, "..") || strings.ContainsAny(s, `/\`) {
+		return false
+	}
+	return v.idPattern.MatchString(s)
+}
+
 // Validate evaluates an individual mutation entirely in-memory.
 func (v *DefaultPreflightValidator) Validate(ctx context.Context, mut *Mutation) (*PreflightDiagnosticReceipt, error) {
 	if mut == nil {
@@ -464,17 +478,103 @@ func (v *DefaultPreflightValidator) Validate(ctx context.Context, mut *Mutation)
 			})
 		}
 
-		// Array Refs Check (e.g. criteria_refs, requirement_refs)
-		for _, refField := range []string{"criteria_refs", "requirement_refs", "goal_refs", "milestone_refs"} {
-			if refVal, hasRef := mut.Fields[refField]; hasRef {
-				valKind := reflect.TypeOf(refVal).Kind()
+		// Array & Scalar Reference Field Validation + Description/Size Parity (#1971)
+		for fName, fVal := range mut.Fields {
+			// Enforce string size cap in both dry-run and live runs.
+			if strVal, ok := fVal.(string); ok {
+				if len(strVal) > maxMutationStringFieldBytes {
+					receipt.Violations = append(receipt.Violations, SchemaViolation{
+						FieldPath:         "fields." + fName,
+						FailingConstraint: "max_length",
+						Expected:          fmt.Sprintf("length <= %d bytes", maxMutationStringFieldBytes),
+						Actual:            fmt.Sprintf("%d bytes", len(strVal)),
+						Remediation:       fmt.Sprintf("Reduce size of %s below %d bytes", fName, maxMutationStringFieldBytes),
+					})
+				}
+				if fName == "description" && len(strings.TrimSpace(strVal)) < minMutationDescriptionLength {
+					receipt.Violations = append(receipt.Violations, SchemaViolation{
+						FieldPath:         "fields.description",
+						FailingConstraint: "min_length",
+						Expected:          fmt.Sprintf("description length >= %d characters", minMutationDescriptionLength),
+						Actual:            fmt.Sprintf("%d characters", len(strings.TrimSpace(strVal))),
+						Remediation:       "Provide a description with at least 10 characters",
+					})
+				}
+			}
+
+			// Validate all *_refs array reference fields (every element must be a valid ID string).
+			if strings.HasSuffix(fName, "_refs") {
+				if fVal == nil {
+					receipt.Violations = append(receipt.Violations, SchemaViolation{
+						FieldPath:         "fields." + fName,
+						FailingConstraint: "type_mismatch",
+						Expected:          "array/slice of reference ID strings",
+						Actual:            "nil",
+						Remediation:       "Format reference fields as an array of valid string identifiers",
+					})
+					continue
+				}
+				valKind := reflect.TypeOf(fVal).Kind()
 				if valKind != reflect.Slice && valKind != reflect.Array {
 					receipt.Violations = append(receipt.Violations, SchemaViolation{
-						FieldPath:         "fields." + refField,
+						FieldPath:         "fields." + fName,
 						FailingConstraint: "type_mismatch",
-						Expected:          "array/slice of strings",
-						Actual:            fmt.Sprintf("%T", refVal),
-						Remediation:       "Format reference fields as an array of string identifiers",
+						Expected:          "array/slice of reference ID strings",
+						Actual:            fmt.Sprintf("%T", fVal),
+						Remediation:       "Format reference fields as an array of valid string identifiers",
+					})
+					continue
+				}
+				rv := reflect.ValueOf(fVal)
+				for idx := 0; idx < rv.Len(); idx++ {
+					elem := rv.Index(idx).Interface()
+					elemStr, ok := elem.(string)
+					if !ok {
+						receipt.Violations = append(receipt.Violations, SchemaViolation{
+							FieldPath:         fmt.Sprintf("fields.%s[%d]", fName, idx),
+							FailingConstraint: "reference_type_mismatch",
+							Expected:          "string object ID reference",
+							Actual:            fmt.Sprintf("%T (%v)", elem, elem),
+							Remediation:       fmt.Sprintf("Every element in %s must be a valid object ID string", fName),
+						})
+						continue
+					}
+					if !v.isSafeRefID(elemStr) {
+						receipt.Violations = append(receipt.Violations, SchemaViolation{
+							FieldPath:         fmt.Sprintf("fields.%s[%d]", fName, idx),
+							FailingConstraint: "invalid_reference_id",
+							Expected:          "valid object ID matching PREFIX-XXXX without path separators",
+							Actual:            elemStr,
+							Remediation:       fmt.Sprintf("Use a valid canonical object ID in %s", fName),
+						})
+					}
+				}
+				continue
+			}
+
+			// Validate all *_ref scalar reference fields (must be a valid ID string when non-empty).
+			if strings.HasSuffix(fName, "_ref") && fName != "branch_ref" && fName != "schema_ref" {
+				if fVal == nil {
+					continue
+				}
+				refStr, ok := fVal.(string)
+				if !ok {
+					receipt.Violations = append(receipt.Violations, SchemaViolation{
+						FieldPath:         "fields." + fName,
+						FailingConstraint: "reference_type_mismatch",
+						Expected:          "string object ID reference",
+						Actual:            fmt.Sprintf("%T (%v)", fVal, fVal),
+						Remediation:       fmt.Sprintf("%s must be a valid object ID string", fName),
+					})
+					continue
+				}
+				if refStr != "" && !v.isSafeRefID(refStr) {
+					receipt.Violations = append(receipt.Violations, SchemaViolation{
+						FieldPath:         "fields." + fName,
+						FailingConstraint: "invalid_reference_id",
+						Expected:          "valid object ID matching PREFIX-XXXX without path separators",
+						Actual:            refStr,
+						Remediation:       fmt.Sprintf("Use a valid canonical object ID in %s", fName),
 					})
 				}
 			}
