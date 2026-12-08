@@ -92,7 +92,8 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
+		const maxErrorResponseBytes = 1 << 20 // 1 MiB
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBytes))
 		bodyText := string(respBody)
 		if retryWithoutToolChoice && toolChoiceUnsupported(resp.StatusCode, bodyText) && strings.TrimSpace(opts.ToolChoice) != "" {
 			return c.doStructuredCompletion(ctx, messages, tools, StructuredCompletionOptions{}, false)

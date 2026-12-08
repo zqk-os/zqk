@@ -257,10 +257,12 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 			for _, g := range goroutines {
 				if !g.Critical {
 					// Wait for context to be cancelled (goroutine should exit)
+					waitTimer := time.NewTimer(100 * time.Millisecond)
 					select {
 					case <-g.Ctx.Done():
+						waitTimer.Stop()
 						// Goroutine exited
-					case <-time.After(100 * time.Millisecond):
+					case <-waitTimer.C:
 						// Timeout - goroutine didn't exit quickly
 					}
 				}
@@ -269,10 +271,12 @@ func (pgm *ProcessGroupManager) Shutdown(reason string) error {
 		})
 
 	// Wait for graceful shutdown or timeout
+	shutdownTimer := time.NewTimer(pgm.shutdownTimeout)
+	defer shutdownTimer.Stop()
 	select {
 	case <-nonCriticalDone:
 		// Non-critical goroutines exited
-	case <-time.After(pgm.shutdownTimeout):
+	case <-shutdownTimer.C:
 		// Timeout - proceed to force kill
 	}
 
