@@ -171,10 +171,9 @@ func registerCommands() {
 	learnCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(learnCmdInst)
 
-	// Graph operations group (reasoning and raw queries)
+	// Graph operations group (reasoning and raw queries; graph.NewGraphCmd already registers 'query')
 	graphCmdInst := graph.NewGraphCmd()
 	graphCmdInst.GroupID = "advanced"
-	graphCmdInst.AddCommand(querycmd.NewQueryCmd())
 	graphCmdInst.AddCommand(NewJoinCmd())
 	rootCmd.AddCommand(graphCmdInst)
 
