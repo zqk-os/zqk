@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -357,7 +356,7 @@ func EnrichStaleDaemons(amb *KernelAmbience, projectRoot string) {
 	if amb == nil || strings.TrimSpace(projectRoot) == "" {
 		return
 	}
-	exePath, err := os.Executable()
+	exePath, err := fileutil.Executable()
 	if err != nil || strings.TrimSpace(exePath) == "" {
 		return
 	}
