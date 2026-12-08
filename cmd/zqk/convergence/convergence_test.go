@@ -37,4 +37,14 @@ func TestConvergenceNestVeneer_CliParity(t *testing.T) {
 	if err == nil {
 		t.Errorf("expected error when parent-session-id is empty")
 	}
+
+	// Regression: top-level convergence must not register duplicate subcommand names
+	// when merging scheduler convergence subcommands.
+	seen := make(map[string]int, len(topCmd.Commands()))
+	for _, sub := range topCmd.Commands() {
+		seen[sub.Name()]++
+		if seen[sub.Name()] > 1 {
+			t.Errorf("duplicate subcommand %q registered on top-level convergence command", sub.Name())
+		}
+	}
 }

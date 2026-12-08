@@ -46,7 +46,13 @@ func runFeedBridgeIngest(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("feed bridge-ingest parse").Wrap(err)
 		}
 		if id := strings.TrimSpace(agentID); id != "" {
+			if err := agentfeed.ValidateCallerAgentID(id); err != nil {
+				return err
+			}
 			msg.AgentID = id
+		}
+		if err := agentfeed.ValidateExpectedFeedID(root, feedID); err != nil {
+			return err
 		}
 		if id := strings.TrimSpace(toAgentID); id != "" {
 			msg.ToAgentID = id
