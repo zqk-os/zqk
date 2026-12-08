@@ -739,12 +739,9 @@ func TestCycle246_WritePersistedIDActiveOwnerEdgeCases(t *testing.T) {
 
 // TestCycle246_WorkerSession_BoundaryAndInheritance tests worker session edge cases.
 func TestCycle246_WorkerSession_BoundaryAndInheritance(t *testing.T) {
-	t.Parallel()
-
 	ctx := pkgctx.NewSystemContext()
 
 	t.Run("CustomExecutorTypePreserved", func(t *testing.T) {
-		t.Parallel()
 		store := &mockCycle246Storage{}
 		input := WorkerSessionInput{
 			ProjectRoot:  t.TempDir(),
@@ -768,7 +765,6 @@ func TestCycle246_WorkerSession_BoundaryAndInheritance(t *testing.T) {
 	})
 
 	t.Run("ParentSessionRef_PersistableBranches", func(t *testing.T) {
-		t.Parallel()
 		store := &mockCycle246Storage{
 			readMap: map[string]map[string]any{
 				"ZQK-PARENT-READABLE": {objects.FieldKeyID: "ZQK-PARENT-READABLE"},

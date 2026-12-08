@@ -44,7 +44,7 @@ func TestPersistCacheChanges_CoalescesSaves(t *testing.T) {
 	oldDebounce, oldMax := cachePersistDebounce, cachePersistMaxDelay
 	cachePersistDebounce = time.Hour
 	cachePersistMaxDelay = 2 * time.Hour
-	prevSave, prevBuild, prevHit, prevMiss := onCacheSave, onCacheBuild, onCacheHit, onCacheMiss
+	prevSave, prevBuild, prevHit, prevMiss := getCacheLifecycleObservers()
 	t.Cleanup(func() {
 		FlushPendingObjectIDCachePersist()
 		cachePersistDebounce = oldDebounce

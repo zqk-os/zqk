@@ -205,12 +205,14 @@ func (c *UnifiedMetricsCollector) CollectMetricsByType(
 		}
 
 		// Wait for async collection to complete
+		collectTimer := time.NewTimer(30 * time.Second)
+		defer collectTimer.Stop()
 		select {
 		case <-done:
 			return resultID, resultErr
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-time.After(30 * time.Second):
+		case <-collectTimer.C:
 			return "", errfmt.Errorf(ConstMiscMetricsCollectionTimeoutAfter30s)
 		}
 	}
