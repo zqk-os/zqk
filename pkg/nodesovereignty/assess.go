@@ -136,7 +136,7 @@ func AssessForHost(seatedRoot, explicitHost string) Report {
 		Severity:   SeverityOK,
 		EnvRoot:    strings.TrimSpace(zqkenv.ProjectRoot().Get()),
 	}
-	if cwd, err := os.Getwd(); err == nil {
+	if cwd, err := fileutil.Getwd(); err == nil {
 		rep.CWD = filepath.Clean(cwd)
 	}
 

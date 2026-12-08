@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"os"
+	"io"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
@@ -104,8 +104,9 @@ func HandleChatInject(ctx context.Context, server *Server, args map[string]any, 
 			}
 
 			if stat.Size() > startSize {
-				_, _ = rf.Seek(startSize, os.SEEK_SET)
+				_, _ = rf.Seek(startSize, io.SeekStart)
 				scanner := bufio.NewScanner(rf)
+				scanner.Buffer(make([]byte, 0, agentfeed.DefaultCorrespondenceScanBufferSize), agentfeed.MaxCorrespondenceLineSize)
 				for scanner.Scan() {
 					line := scanner.Text()
 					var ev map[string]any
