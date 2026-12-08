@@ -116,8 +116,8 @@ func (p *PlumbingEngine) Snapshot(ctx context.Context, refName string, message s
 	}
 	tmpIndexPath := tmpIndex.Name()
 	_ = tmpIndex.Close()
-	_ = os.Remove(tmpIndexPath)
-	defer os.Remove(tmpIndexPath)
+	_ = fileutil.Remove(tmpIndexPath)
+	defer fileutil.Remove(tmpIndexPath)
 
 	env := append(os.Environ(), "GIT_INDEX_FILE="+tmpIndexPath)
 
@@ -193,7 +193,7 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 		fullRef = p.refPrefix + strings.TrimPrefix(refName, "/")
 	}
 
-	if err := os.MkdirAll(targetDir, paths.DirPerm755); err != nil {
+	if err := fileutil.MkdirAll(targetDir, paths.DirPerm755); err != nil {
 		return errfmt.Errorf("mkdir target dir: %w", err)
 	}
 
@@ -239,14 +239,14 @@ func (p *PlumbingEngine) Restore(ctx context.Context, refName string, targetDir 
 		}
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(destPath, paths.DirPerm755); err != nil {
+			if err := fileutil.MkdirAll(destPath, paths.DirPerm755); err != nil {
 				return errfmt.Errorf("mkdir %s: %w", destPath, err)
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(destPath), paths.DirPerm755); err != nil {
+			if err := fileutil.MkdirAll(filepath.Dir(destPath), paths.DirPerm755); err != nil {
 				return errfmt.Errorf("mkdir parent %s: %w", destPath, err)
 			}
-			outFile, err := os.OpenFile(destPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(header.Mode))
+			outFile, err := fileutil.OpenFile(destPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.FileMode(header.Mode))
 			if err != nil {
 				return errfmt.Errorf("create file %s: %w", destPath, err)
 			}
