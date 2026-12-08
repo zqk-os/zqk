@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"path/filepath"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -376,7 +376,7 @@ func WriteOutput(cmd *cobra.Command, data []byte) error {
 	outputPath := GetOutputPath(cmd)
 	// Treat "-" like common Unix tools: write to the command output writer, not a file named "-".
 	if outputPath != emptyValue && outputPath != "-" {
-		return fileutil.WriteFile(outputPath, data, cliOutputFilePerm) //nolint:gosec // Output files - 0600 is acceptable
+		return WriteSafeOutputFile(cmd, outputPath, data, cliOutputFilePerm)
 	}
 
 	ctx := CommandContextOr(cmd, nil)
@@ -595,7 +595,11 @@ func ReadRequiredFileFlag(cmd *cobra.Command, flagName string) ([]byte, error) {
 func WriteOutputStream(cmd *cobra.Command, writeFunc func(io.Writer) error) error {
 	outputPath := GetOutputPath(cmd)
 	if outputPath != emptyValue && outputPath != "-" {
-		f, err := fileutil.Create(filepath.Clean(outputPath)) //nolint:gosec // user-specified output path flag
+		safePath, err := ValidateOutputPath(outputPath, IsForce(cmd))
+		if err != nil {
+			return err
+		}
+		f, err := fileutil.OpenFile(safePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, cliOutputFilePerm) //nolint:gosec // validated by ValidateOutputPath
 		if err != nil {
 			return err
 		}
