@@ -27,16 +27,33 @@ The `zqk agent` command hierarchy spans orchestration, task lifecycle management
 | `orchestrate` | `zqk agent orchestrate --plan-id <plan_id>` | High-level swarm orchestrator dispatching parallel subagent workers against a Priority Plan. |
 | `claim` | `zqk agent claim --bli <bli_id>` | Acquires an exclusive atomic lease on a backlog item or agent task, transitioning state to `in_progress`. |
 | `prepare-context` | `zqk agent prepare-context --task <task_id>` | Synthesizes a lean, token-budgeted instruction envelope with relevant AST symbols, schema contracts, and DoD criteria. |
-| `deliver` | `zqk agent deliver --task <task_id>` | Verifies execution evidence, runs test suites, and transitions completed tasks and criteria into authoritative storage. |
-| `yield` | `zqk agent yield --task <task_id>` | Relinquishes an active lease gracefully, reverting tasks to `planned` or creating checkpointed handoff notes. |
+| `validate` | `zqk agent validate` | Validates codebase changes and optionally verifies cryptographic provenance stamps before completion. |
+| `release` | `zqk agent release <task_id>` | Relinquishes an active `agent_task` execution claim gracefully so another worker can resume. |
 | `status` | `zqk agent status` | Inspects agent seating topology, active leases, heartbeat liveness, and swarm throughput metrics. |
 | `hook` | `zqk agent hook pre-subagent` | Intercepts subagent invocations to enforce context bounds, safety policies, and lease invariants. |
 | `recover` | `zqk agent recover --plan <plan_id>` | Scans for orphaned leases, stale locks, or dead workers, reclaiming abandoned tasks for the swarm. |
 | `seat-worker` | `zqk agent seat-worker --seat-id <seat_id>` | Launches a long-running seat worker loop that listens for claimed tasks, binds worktrees, and executes steps. |
-| `evaluate` | `zqk agent evaluate` | Analyzes execution traces, evaluating token efficiency, latency, and step compliance. |
+| `evaluate-run` | `zqk agent evaluate-run` | Evaluates a completed prompt run for token efficiency, latency, and step compliance. |
 | `synthesize-skill` | `zqk agent synthesize-skill` | Extracts reusable procedural skills from successful execution traces into executable runbooks. |
 | `sync-loop` | `zqk agent sync-loop` | Reactive state synchronization loop maintaining convergence between git working trees and kernel state. |
 | `scoreboard` | `zqk agent scoreboard` | Aggregates swarm velocity, task completion rates, and agent SLA compliance. |
+
+## Additional Agent Subcommands
+
+| Command | Description |
+|---|---|
+| `zqk agent cap` | Control the kernel-owned CAP autonomous loop gate. |
+| `zqk agent claim-gate` | Fail-closed check that this seat holds a live occupiable claim. |
+| `zqk agent execute` | Execute an `agent_task`. |
+| `zqk agent feed` | Agent correspondence feed (`steer` / `status` onto `agent_feed` JSONL). |
+| `zqk agent guiding-step` | Emit the kernel pong (guiding step) for an activity event. |
+| `zqk agent install-seat-workers` | Install root-scoped LaunchAgent/systemd units for mesh seat-workers. |
+| `zqk agent learn` | Interactive curriculum mode. |
+| `zqk agent new` | Create a persona and `agent_skill` placeholder. |
+| `zqk agent next` | Push an `agent_task` to its next lifecycle state. |
+| `zqk agent roster` | Manage and export the kernel persona roster for agent hosts. |
+| `zqk agent swarm` / `swarm-init` | Multi-agent swarm observability and mesh swarm-init pipeline recipes. |
+| `zqk agent usage` | Analyze LLM token consumption, cost, and error metrics. |
 
 ---
 
@@ -60,7 +77,7 @@ flowchart TD
         Claim["Atomic Claim Gate<br/>(zqk agent claim)"]
         Context["Context Builder<br/>(zqk agent prepare-context)"]
         Exec["Step Execution & TDD"]
-        Verify["AST & Test Verification<br/>(zqk agent deliver)"]
+        Verify["AST & Test Verification<br/>(zqk agent validate / next)"]
         
         Claim --> Context
         Context --> Exec
@@ -106,7 +123,7 @@ sequenceDiagram
     
     Worker->>Worker: Execute code changes & TDD unit tests
     
-    Worker->>Kernel: zqk agent deliver --bli BLI-CORE-001
+    Worker->>Kernel: zqk agent validate && zqk agent next --task ATK-CORE-001
     Note over Worker,Kernel: Runs test verification gates
     Kernel-->>Worker: Criteria latched & BLI completed
     
@@ -133,13 +150,13 @@ sequenceDiagram
   - Explicit test execution command recipes.
 - Strict token budgeting prevents unbounded context inflation, keeping agent prompts under designated model limits.
 
-### 3. Execution Verification & Done-Gates (`deliver` & `validate.go`)
+### 3. Execution Verification & Done-Gates (`validate` & `next`)
 - In ZQK, claiming completion requires verifiable evidence.
 - Done-gates enforce the Three-Fold Proof:
   1. **Static Floor Invariant**: Code compiles and passes all static analysis rules (`zqk-vet`).
   2. **Operational Dynamic Proof**: All unit and integration tests execute cleanly with zero exit codes.
   3. **Negative Adversarial Boundary**: Boundary edge cases, error branches, and invalid inputs are tested and handled.
-- Once verified, `deliver` latches criteria to `complete`, updates git commit attributions, and releases the claim lease.
+- Once verified via `zqk agent validate`, `zqk agent next` advances the task lifecycle state and `zqk agent release` frees the claim lease.
 
 ### 4. Self-Healing & Stall Recovery (`recover.go`)
 - Dead workers or abruptly terminated processes are detected via heartbeat timeouts.
@@ -147,6 +164,17 @@ sequenceDiagram
   - Inspects active claims for expired proof-of-life leases.
   - Reverts stale `in_progress` tasks to `planned` so other agents can claim them.
   - Cleans up orphaned git worktrees and temporary storage locks.
+
+---
+
+## Usage Telemetry, CAP Gate, Roster & Claim-Gate Operators
+
+Four additional operational subcommands support cost governance, autonomous loop control, host persona export, and fail-closed write gating:
+
+- **`zqk agent usage`**: Queries the workspace LLM usage ledger (`.zqk/state/llm_usage.jsonl`) for token counts, USD spend, per-provider/model rollups, and plan burn-rate projections. Supports `--since`, `--provider`, `--model`, `--status`, `--task-id`, `--by-plan`, `--budget-warn`, `--max-cost-usd`, `--export-csv <path|->`, `--limit`, and `-f table|json|yaml`.
+- **`zqk agent cap <start|stop|status|wait>`**: Controls the persistent kernel CAP gate (`.zqk/state/cap_gate.json`) to activate autonomous progression, yield cleanly to an engaged human operator (`stop --operator-engaged`), inspect gate posture, or block reactively until the next CAP heartbeat dispatch (`wait`).
+- **`zqk agent roster export`**: Exports approved kernel personas into host-native subagent definitions (for example `.claude/agents/*.md` via `--vendor claude_code`).
+- **`zqk agent claim-gate`**: Fail-closed occupancy check enforcing that the calling seat holds a live `zqk agent claim` before mutating workspace state. Supports `--assignment`, `--auto-assign`, `--require-assignment`, `--by`, and `--wake`.
 
 ---
 

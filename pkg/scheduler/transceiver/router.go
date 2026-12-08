@@ -547,10 +547,17 @@ func (r *Router) executeWithRetry(ctx context.Context, adapter types.ProtocolAda
 				RetryDelay(delay.String()).
 				Log()
 
+			retryTimer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				return ctx.Err()
-			case <-time.After(delay):
+			case <-retryTimer.C:
 				// Continue with retry
 			}
 

@@ -3,6 +3,7 @@ package handslapper
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -45,6 +46,9 @@ func NewService(strictMode bool) *Service {
 // If the command violates ZQK constraints (e.g., bypassing the kernel with raw unix tools),
 // the HandSlapper rejects the command.
 func (s *Service) MonitorCommand(ctx context.Context, agentID string, cmd string) error {
+	if s == nil {
+		return nil
+	}
 	// 1. Check for Legitimate Entitlement
 	// If the workflow or engineer explicitly authorizes primitive usage for a specific script
 	if strings.Contains(cmd, zqkenv.BypassHandslapper().Name()+"=1") {
@@ -59,7 +63,7 @@ func (s *Service) MonitorCommand(ctx context.Context, agentID string, cmd string
 		return nil
 	}
 
-	// 3. Scan all tokens. If any token is exactly the forbidden tool, reject.
+	// 3. Scan all tokens (and shell-delimiter subtokens). If any matches a forbidden tool or namespace, reject.
 	for _, token := range cmdTokens {
 		// Clean the token of quotes for evaluation
 		cleanToken := strings.Trim(token, `"'`)
@@ -78,18 +82,29 @@ func (s *Service) MonitorCommand(ctx context.Context, agentID string, cmd string
 			}
 		}
 
-		// Check for Tool Bypass
-		for _, tool := range forbiddenTools {
-			if cleanToken == tool {
-				event := DriftEvent{
-					AgentID:  agentID,
-					Type:     DriftTypeToolBypass,
-					Command:  cmd,
-					Severity: 10,
-				}
-				s.LogDrift(event)
-				if s.strictMode {
-					return Electrocute(ctx, "TOOL_BYPASS", fmt.Sprintf("Agent %s attempted to bypass the Knowledge Kernel using forbidden primitive '%s'. Command rejected. Use the ZQK CLI", agentID, tool))
+		// Split glued shell metacharacters (e.g. "foo|grep", ";cat", "$(find", "`awk")
+		// and compare the basename so full-path invocations (/usr/bin/grep) are also caught.
+		subTokens := strings.FieldsFunc(cleanToken, func(r rune) bool {
+			return r == '|' || r == ';' || r == '&' || r == '(' || r == ')' || r == '`' || r == '$'
+		})
+		for _, sub := range subTokens {
+			candidate := strings.Trim(sub, `"'`)
+			if candidate == "" {
+				continue
+			}
+			base := filepath.Base(candidate)
+			for _, tool := range forbiddenTools {
+				if candidate == tool || base == tool {
+					event := DriftEvent{
+						AgentID:  agentID,
+						Type:     DriftTypeToolBypass,
+						Command:  cmd,
+						Severity: 10,
+					}
+					s.LogDrift(event)
+					if s.strictMode {
+						return Electrocute(ctx, "TOOL_BYPASS", fmt.Sprintf("Agent %s attempted to bypass the Knowledge Kernel using forbidden primitive '%s'. Command rejected. Use the ZQK CLI", agentID, tool))
+					}
 				}
 			}
 		}

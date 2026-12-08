@@ -33,8 +33,14 @@ func loadRulesFromStorage(
 	if err != nil {
 		return nil, errfmt.Newf("list process_hygiene_rule").Wrap(err)
 	}
+	if qr == nil {
+		return nil, nil
+	}
 	var rows []ruleConfigOrdered
 	for _, obj := range qr.Objects {
+		if obj == nil {
+			continue
+		}
 		if !asBoolField(obj, objects.FieldKeyEnabled, true) {
 			continue
 		}

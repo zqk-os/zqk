@@ -23,7 +23,13 @@ func ComputeHash(data []byte) string {
 
 // Chunker reads from an io.Reader and emits chunks to the given channel.
 func Chunker(reader io.Reader, chunkSize int, out chan<- Chunk) error {
+	if out == nil {
+		return errors.New("output channel cannot be nil")
+	}
 	defer close(out)
+	if reader == nil {
+		return errors.New("reader cannot be nil")
+	}
 	if chunkSize <= 0 {
 		return errors.New("chunk size must be greater than 0")
 	}
@@ -96,9 +102,32 @@ func NewReassembler(writer io.Writer) *Reassembler {
 
 // AddChunk adds an out-of-order chunk and writes to the underlying writer if possible.
 func (r *Reassembler) AddChunk(c Chunk) error {
+	if r == nil {
+		return errors.New("reassembler cannot be nil")
+	}
+	if r.writer == nil {
+		return errors.New("reassembler writer cannot be nil")
+	}
+	if c.SequenceID < 0 {
+		return errors.New("chunk sequence ID must be non-negative")
+	}
+	if c.SequenceID < r.nextSeq {
+		return errors.New("chunk sequence ID already written")
+	}
+	if r.isLastSeen && c.SequenceID > r.lastSeq {
+		return errors.New("chunk sequence ID exceeds last sequence ID")
+	}
+	if c.IsLast && r.isLastSeen && c.SequenceID != r.lastSeq {
+		return errors.New("conflicting last chunk sequence ID")
+	}
+
 	// Verify hash
 	if ComputeHash(c.Data) != c.Hash {
 		return errors.New("hash verification failed")
+	}
+
+	if r.chunks == nil {
+		r.chunks = make(map[int]Chunk)
 	}
 
 	if c.IsLast {
@@ -129,5 +158,8 @@ func (r *Reassembler) AddChunk(c Chunk) error {
 
 // IsComplete returns true if all chunks have been received and written.
 func (r *Reassembler) IsComplete() bool {
+	if r == nil {
+		return false
+	}
 	return r.isLastSeen && r.nextSeq > r.lastSeq
 }

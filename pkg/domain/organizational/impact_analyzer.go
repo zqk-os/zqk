@@ -33,6 +33,12 @@ func NewImpactAnalyzer(repo Repository, logger logging.Logger, secCtx *pkgctx.Se
 
 // AnalyzeChange analyzes the impact of an organizational change and creates an impact_analysis object
 func (ia *ImpactAnalyzer) AnalyzeChange(ctx context.Context, changeID string) (string, error) {
+	if ia == nil || ia.storage == nil {
+		return emptyValue, errfmt.Errorf("impact analyzer storage is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	logging.Fluent(ia.logger).Info("Analyzing impact").
 		String("change_id", changeID).
 		Log()
@@ -44,6 +50,9 @@ func (ia *ImpactAnalyzer) AnalyzeChange(ctx context.Context, changeID string) (s
 			String("change_id", changeID).
 			Log()
 		return emptyValue, errfmt.Errorf("failed to read organizational change %s: %w", changeID, err)
+	}
+	if changeObj == nil {
+		return emptyValue, errfmt.Errorf("organizational change %s returned nil object", changeID)
 	}
 
 	// Verify it's an organizational_change object
@@ -90,10 +99,15 @@ func (ia *ImpactAnalyzer) AnalyzeChange(ctx context.Context, changeID string) (s
 		return emptyValue, errfmt.Errorf("failed to generate ID for impact analysis")
 	}
 
-	// Update organizational_change with reference to impact_analysis
-	impactRefs, _ := changeObj[objects.FieldKeyImpactAnalysisRefs].([]any)
-	if impactRefs == nil {
-		impactRefs = []any{}
+	// Update organizational_change with reference to impact_analysis (preserve both []any and []string)
+	var impactRefs []any
+	switch existing := changeObj[objects.FieldKeyImpactAnalysisRefs].(type) {
+	case []any:
+		impactRefs = append(impactRefs, existing...)
+	case []string:
+		for _, s := range existing {
+			impactRefs = append(impactRefs, s)
+		}
 	}
 	impactRefs = append(impactRefs, impactAnalysisID)
 	changeObj[objects.FieldKeyImpactAnalysisRefs] = impactRefs

@@ -2,13 +2,13 @@
 package quick
 
 import (
-	"bufio"
 	"strings"
 )
 
 const (
 	markdownHeadingPrefix = "#"
 	newlineSeparator      = "\n"
+	carriageReturnSuffix  = "\r"
 	emptyContent          = ""
 )
 
@@ -21,16 +21,17 @@ type ParsedContent struct {
 // ParseMarkdownOrText extracts a title and body from markdown or plain text.
 // Title: first line that starts with # (strip # and trim), or first non-empty line.
 // Body: remaining content (trimmed).
+// Uses strings.Split rather than bufio.Scanner so lines longer than 64 KiB are never silently truncated.
 func ParseMarkdownOrText(content string) ParsedContent {
 	content = strings.TrimSpace(content)
 	if content == emptyContent {
 		return ParsedContent{}
 	}
-	scanner := bufio.NewScanner(strings.NewReader(content))
+	lines := strings.Split(content, newlineSeparator)
 	var first string
 	var rest []string
-	for scanner.Scan() {
-		line := scanner.Text()
+	for _, rawLine := range lines {
+		line := strings.TrimSuffix(rawLine, carriageReturnSuffix)
 		if first == emptyContent {
 			first = strings.TrimSpace(line)
 			if first == emptyContent {
