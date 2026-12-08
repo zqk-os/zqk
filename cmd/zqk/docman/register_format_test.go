@@ -39,7 +39,10 @@ func TestDocmanRegister_StructuredJSONAndYAMLOutput(t *testing.T) {
 		t.Fatalf("chdir failed: %v", err)
 	}
 
-	outDir := t.TempDir()
+	outDir := filepath.Join(tmpDir, "out")
+	if err := fileutil.MkdirAll(outDir, 0o750); err != nil {
+		t.Fatalf("mkdir outDir: %v", err)
+	}
 
 	// 1. Dry-run JSON output
 	dryJSONPath := filepath.Join(outDir, "dry.json")

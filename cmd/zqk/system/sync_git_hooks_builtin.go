@@ -108,7 +108,7 @@ func reconcileBuiltinPreCommitTemplate(
 			if err := fileutil.MkdirAll(templatesDir, paths.DirPerm755); err != nil {
 				return false, false, fmt.Errorf("failed to create source directory %s: %w", templatesDir, err)
 			}
-			if err := fileutil.WriteFile(templatePath, []byte(defaultPreCommitHookScript), paths.DirPerm755); err != nil {
+			if err := writeHookTemplateSafely(templatePath, []byte(defaultPreCommitHookScript)); err != nil {
 				return false, false, fmt.Errorf("failed to write built-in %s template %s: %w", preCommitHookName, templatePath, err)
 			}
 			cmd.Printf("✅ Installed built-in %s template at %s\n", preCommitHookName, displayPath)
@@ -148,7 +148,7 @@ func reconcileBuiltinPreCommitTemplate(
 		return false, true, nil
 	}
 
-	if err := fileutil.WriteFile(templatePath, []byte(defaultPreCommitHookScript), paths.DirPerm755); err != nil {
+	if err := writeHookTemplateSafely(templatePath, []byte(defaultPreCommitHookScript)); err != nil {
 		return false, false, fmt.Errorf("failed to refresh %s template %s: %w", preCommitHookName, templatePath, err)
 	}
 	if managed {

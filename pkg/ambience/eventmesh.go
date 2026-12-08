@@ -62,6 +62,9 @@ func (m *InMemoryEventMesh) EnableEventSourcing(projectRoot string, secCtx *pkgc
 
 // Publish broadcasts an event to all subscribers interested in its type.
 func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -147,10 +150,23 @@ func (m *InMemoryEventMesh) Publish(ctx context.Context, event AmbientEvent) err
 // Subscribe returns a channel that will receive events of the specified types.
 // The provided context controls the lifetime of the subscription.
 func (m *InMemoryEventMesh) Subscribe(ctx context.Context, types []EventType) (<-chan AmbientEvent, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ch := make(chan AmbientEvent, 100)
 
+	seen := make(map[EventType]struct{}, len(types))
+	uniqueTypes := make([]EventType, 0, len(types))
+	for _, t := range types {
+		if _, dup := seen[t]; dup {
+			continue
+		}
+		seen[t] = struct{}{}
+		uniqueTypes = append(uniqueTypes, t)
+	}
+
 	_ = concurrency.RunInLock(&m.mu, func() error {
-		for _, t := range types {
+		for _, t := range uniqueTypes {
 			m.subscribers[t] = append(m.subscribers[t], ch)
 		}
 		return nil
@@ -160,7 +176,7 @@ func (m *InMemoryEventMesh) Subscribe(ctx context.Context, types []EventType) (<
 	concurrency.RunWithMaxWait(func() {
 		<-ctx.Done()
 		_ = concurrency.RunInLock(&m.mu, func() error {
-			for _, t := range types {
+			for _, t := range uniqueTypes {
 				subs := m.subscribers[t]
 				for i, sub := range subs {
 					if sub == ch {

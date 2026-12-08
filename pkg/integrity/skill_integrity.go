@@ -3,8 +3,8 @@
 package integrity
 
 import (
-	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -50,10 +50,10 @@ func VerifySkillHash(id string, hash []byte) error {
 	if !ok {
 		return fmt.Errorf(errNoSkillMsg, id)
 	}
-	if bytes.Equal(storeEntry.Hash, hash) {
+	if subtle.ConstantTimeCompare(storeEntry.Hash, hash) == 1 {
 		return nil
 	}
-	if hex.EncodeToString(storeEntry.Hash) == string(hash) {
+	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(storeEntry.Hash)), hash) == 1 {
 		return nil
 	}
 	return errors.New(errHashMismatch)
