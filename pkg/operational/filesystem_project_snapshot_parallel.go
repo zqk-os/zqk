@@ -178,7 +178,8 @@ func runFilesystemProjectSnapshotParallel(ctx context.Context, rootAbs string, s
 	for _, topPath := range walkRoots {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			setErr(ctx.Err())
+			goto waitWorkers
 		default:
 		}
 
@@ -186,7 +187,12 @@ func runFilesystemProjectSnapshotParallel(ctx context.Context, rootAbs string, s
 		goroutinelabels.NewGoroutine("operational", "snapshot parallel subtree").StartSimple(func() {
 			func(dirPath string) {
 				defer wg.Done()
-				sem <- struct{}{}
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					setErr(ctx.Err())
+					return
+				}
 				defer func() { <-sem }()
 
 				seg := newFsSegAgg()
@@ -239,6 +245,7 @@ func runFilesystemProjectSnapshotParallel(ctx context.Context, rootAbs string, s
 		})
 	}
 
+waitWorkers:
 	wg.Wait()
 	return firstErr
 }

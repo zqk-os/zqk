@@ -311,8 +311,10 @@ func TestFormatOutputWithPermissionChecker(t *testing.T) {
 }
 
 func TestWriteOutputStream_ToFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
 	cmd := &cobra.Command{Use: "file-out"}
-	target := filepath.Join(t.TempDir(), "stream-out.txt")
+	target := filepath.Join(tmpDir, "stream-out.txt")
 	cmd.Flags().String("output", target, "")
 
 	err := WriteOutputStream(cmd, func(w io.Writer) error {
@@ -344,7 +346,9 @@ func TestWriteOutput_FileAndDash(t *testing.T) {
 
 	// file path
 	cmdFile := &cobra.Command{Use: "file"}
-	outPath := filepath.Join(t.TempDir(), "file.txt")
+	tmpDir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
+	outPath := filepath.Join(tmpDir, "file.txt")
 	cmdFile.Flags().String("output", outPath, "")
 	if err := WriteOutput(cmdFile, []byte("file-data")); err != nil {
 		t.Fatalf("WriteOutput to file failed: %v", err)

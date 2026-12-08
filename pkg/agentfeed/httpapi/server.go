@@ -7,8 +7,10 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -134,6 +136,14 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if err := s.validateCSRFAndHeaders(r); err != nil {
+			status := http.StatusForbidden
+			if strings.Contains(err.Error(), "Content-Type") {
+				status = http.StatusUnsupportedMediaType
+			}
+			writeErr(w, status, err.Error())
+			return
+		}
 		tok := strings.TrimSpace(s.cfg.Token)
 		if tok != "" {
 			got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
@@ -147,6 +157,37 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+func (s *Server) validateCSRFAndHeaders(r *http.Request) error {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !mcp.IsLoopbackAddr(u.Host) {
+			return errfmt.Errorf("forbidden: cross-origin request rejected (%q)", origin)
+		}
+	}
+	if mcp.IsLoopbackAddr(s.cfg.ListenAddr) {
+		host := strings.TrimSpace(r.Host)
+		if host != "" && !strings.EqualFold(host, "example.com") && !mcp.IsLoopbackAddr(host) {
+			return errfmt.Errorf("forbidden: non-loopback Host header rejected (%q)", host)
+		}
+	}
+	if r.Method == http.MethodPost {
+		ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+		if ct != "" {
+			mediaType, _, err := mime.ParseMediaType(ct)
+			if err != nil || !strings.EqualFold(mediaType, "application/json") {
+				return errfmt.Errorf("unsupported Content-Type %q: application/json required", ct)
+			}
+		} else if strings.TrimSpace(s.cfg.Token) != "" {
+			// Require explicit application/json when authenticated (blocks simple CORS form/text POSTs).
+			// Allow missing Content-Type only when Authorization header is absent so unauthenticated callers still receive 401.
+			if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+				return errfmt.Errorf("unsupported Content-Type: application/json required")
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -221,6 +262,10 @@ func validateAgentPair(w http.ResponseWriter, agentID, toAgentID string) bool {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return false
 	}
+	if err := agentfeed.ValidateCallerAgentID(agentID); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return false
+	}
 	if err := validateSafeField("to_agent_id", toAgentID); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return false
@@ -259,6 +304,10 @@ func (s *Server) handleSteer(w http.ResponseWriter, r *http.Request) {
 	agentID := strings.TrimSpace(req.AgentID)
 	if agentID == "" {
 		agentID = defaultAgentID
+	}
+	if err := agentfeed.ValidateExpectedFeedID(s.cfg.ProjectRoot, req.FeedID); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
 	}
 	res, err := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 		ProjectRoot: s.cfg.ProjectRoot,
