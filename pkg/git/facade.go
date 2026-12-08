@@ -10,7 +10,24 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+// validateGitPositionalArg rejects empty values, NUL bytes, and leading '-'
+// to prevent git option-injection (e.g. --upload-pack=..., --exec=...).
+func validateGitPositionalArg(field, value string) error {
+	if err := strutil.ErrorOnBlank(value, "git %s is required", field); err != nil {
+		return err
+	}
+	trimmed := strings.TrimSpace(value)
+	if strings.HasPrefix(trimmed, "-") {
+		return errfmt.Errorf("git %s must not start with '-': %q", field, value)
+	}
+	if strings.ContainsRune(value, '\x00') {
+		return errfmt.Errorf("git %s must not contain NUL bytes", field)
+	}
+	return nil
+}
 
 // AheadProbeTimeout bounds whats-next git ahead/behind count probes.
 // 1.5s preserves sub-second responsiveness on the happy path while avoiding
@@ -55,10 +72,16 @@ func (f *Facade) BranchExists(branch string) bool {
 }
 
 func (f *Facade) CreateBranch(branch string) ([]byte, error) {
+	if err := validateGitPositionalArg("branch", branch); err != nil {
+		return nil, err
+	}
 	return f.combinedOutput(gitCmdCheckout, "-b", branch)
 }
 
 func (f *Facade) CheckoutBranch(branch string) ([]byte, error) {
+	if err := validateGitPositionalArg("branch", branch); err != nil {
+		return nil, err
+	}
 	return f.combinedOutput(gitCmdCheckout, branch)
 }
 
@@ -188,7 +211,7 @@ func (f *Facade) combinedOutputWithVerify(verify bool, args ...string) ([]byte, 
 	cmd := execwrap.Command(gitCommandName, args...)
 	cmd.Dir = f.repoPath
 	if verify {
-		cmd.Env = append(cmd.Env, "GIT_VERIFY_SIGNATURES=true")
+		cmd.Env = append(os.Environ(), "GIT_VERIFY_SIGNATURES=true")
 	}
 	return cmd.CombinedOutput()
 }
@@ -237,6 +260,12 @@ func (f *Facade) CommitTree(ctx context.Context, treeHash string, parentHash str
 
 // UpdateRef updates a git ref to point to a target commit hash.
 func (f *Facade) UpdateRef(ctx context.Context, ref string, commitHash string) error {
+	if err := validateGitPositionalArg("ref", ref); err != nil {
+		return err
+	}
+	if err := validateGitPositionalArg("commitHash", commitHash); err != nil {
+		return err
+	}
 	cmd := execwrap.CommandContext(ctx, gitCommandName, "update-ref", ref, commitHash)
 	cmd.Dir = f.repoPath
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -247,6 +276,9 @@ func (f *Facade) UpdateRef(ctx context.Context, ref string, commitHash string) e
 
 // RevParseVerify verifies and resolves a ref to its commit hash. Returns empty string if ref not found.
 func (f *Facade) RevParseVerify(ctx context.Context, ref string) (string, error) {
+	if err := validateGitPositionalArg("ref", ref); err != nil {
+		return "", err
+	}
 	cmd := execwrap.CommandContext(ctx, gitCommandName, "rev-parse", "--verify", ref)
 	cmd.Dir = f.repoPath
 	out, err := cmd.CombinedOutput()
@@ -258,7 +290,14 @@ func (f *Facade) RevParseVerify(ctx context.Context, ref string) (string, error)
 
 // Archive pipes a git archive for a given ref and subpath into an io.Writer.
 func (f *Facade) Archive(ctx context.Context, ref string, subpath string, out io.Writer) error {
-	cmd := execwrap.CommandContext(ctx, gitCommandName, "archive", ref, subpath)
+	if err := validateGitPositionalArg("ref", ref); err != nil {
+		return err
+	}
+	args := []string{"archive", ref}
+	if strings.TrimSpace(subpath) != "" {
+		args = append(args, "--", subpath)
+	}
+	cmd := execwrap.CommandContext(ctx, gitCommandName, args...)
 	cmd.Dir = f.repoPath
 	cmd.Stdout = out
 	cmd.Stderr = os.Stderr
@@ -267,7 +306,13 @@ func (f *Facade) Archive(ctx context.Context, ref string, subpath string, out io
 
 // PushRefSpec pushes a specific refspec to a remote.
 func (f *Facade) PushRefSpec(ctx context.Context, remote string, refSpec string) error {
-	cmd := execwrap.CommandContext(ctx, gitCommandName, "push", remote, refSpec)
+	if err := validateGitPositionalArg("remote", remote); err != nil {
+		return err
+	}
+	if err := validateGitPositionalArg("refSpec", refSpec); err != nil {
+		return err
+	}
+	cmd := execwrap.CommandContext(ctx, gitCommandName, "push", "--", remote, refSpec)
 	cmd.Dir = f.repoPath
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return errfmt.Errorf("git push %s %s (%s): %w", remote, refSpec, strings.TrimSpace(string(out)), err)
@@ -277,7 +322,13 @@ func (f *Facade) PushRefSpec(ctx context.Context, remote string, refSpec string)
 
 // FetchRefSpec fetches a specific refspec from a remote.
 func (f *Facade) FetchRefSpec(ctx context.Context, remote string, refSpec string) error {
-	cmd := execwrap.CommandContext(ctx, gitCommandName, "fetch", remote, refSpec)
+	if err := validateGitPositionalArg("remote", remote); err != nil {
+		return err
+	}
+	if err := validateGitPositionalArg("refSpec", refSpec); err != nil {
+		return err
+	}
+	cmd := execwrap.CommandContext(ctx, gitCommandName, "fetch", "--", remote, refSpec)
 	cmd.Dir = f.repoPath
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return errfmt.Errorf("git fetch %s %s (%s): %w", remote, refSpec, strings.TrimSpace(string(out)), err)

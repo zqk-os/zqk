@@ -555,7 +555,11 @@ func (p *Parser) Parse() (*QueryAST, error) {
 		if err != nil {
 			return nil, err
 		}
-		lim, _ := strconv.Atoi(numTok.Value)
+		lim, convErr := strconv.Atoi(numTok.Value)
+		if convErr != nil || lim <= 0 {
+			return nil, fmt.Errorf("%s: line %d, column %d: LIMIT must be a positive integer (>= 1), found %q",
+				ErrCodeZPARQLSyntaxError, numTok.Line, numTok.Column, numTok.Value)
+		}
 		ast.Limit = lim
 
 		if p.current().Type == TokenOffset {
@@ -564,7 +568,11 @@ func (p *Parser) Parse() (*QueryAST, error) {
 			if err != nil {
 				return nil, err
 			}
-			off, _ := strconv.Atoi(offTok.Value)
+			off, convErr := strconv.Atoi(offTok.Value)
+			if convErr != nil || off < 0 {
+				return nil, fmt.Errorf("%s: line %d, column %d: OFFSET must be a non-negative integer (>= 0), found %q",
+					ErrCodeZPARQLSyntaxError, offTok.Line, offTok.Column, offTok.Value)
+			}
 			ast.Offset = off
 		}
 	}
@@ -572,6 +580,12 @@ func (p *Parser) Parse() (*QueryAST, error) {
 	// Optional trailing semicolon
 	if p.current().Type == TokenSemicolon {
 		p.advance()
+	}
+
+	// Reject any unexpected trailing tokens (e.g. GARBAGE, misplaced WHERE/ORDER BY/MATCH, SKIP)
+	if p.current().Type != TokenEOF {
+		return nil, fmt.Errorf("%s: line %d, column %d: unexpected trailing token %q",
+			ErrCodeZPARQLSyntaxError, p.current().Line, p.current().Column, p.current().Value)
 	}
 
 	// Validate projections are bound
