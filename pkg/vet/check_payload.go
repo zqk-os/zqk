@@ -1,7 +1,6 @@
 package vet
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -17,7 +16,7 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 	// 1. Verify required public files
 	for _, req := range pl.RequiredArtifacts {
 		fullPath := filepath.Join(root, req)
-		if fi, err := os.Stat(fullPath); err != nil || fi.IsDir() {
+		if fi, err := fileutil.Stat(fullPath); err != nil || fi.IsDir() {
 			findings = append(findings, Finding{
 				CheckID:  "payload/required-artifact-missing",
 				Suite:    "payload",
@@ -31,7 +30,7 @@ func CheckPayload(root string, cfg *GatesConfig) ([]Finding, error) {
 	// 2. Verify forbidden public files
 	for _, forb := range pl.ForbiddenArtifacts {
 		fullPath := filepath.Join(root, forb)
-		if _, err := os.Stat(fullPath); err == nil {
+		if _, err := fileutil.Stat(fullPath); err == nil {
 			findings = append(findings, Finding{
 				CheckID:  "payload/forbidden-artifact-present",
 				Suite:    "payload",
