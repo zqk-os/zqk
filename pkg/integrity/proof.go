@@ -1,8 +1,8 @@
 package integrity
 
 import (
-	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 )
@@ -25,17 +25,24 @@ type SealProof struct {
 
 // NewSealProof creates a new SealProof for the given skill ID and expected digest.
 func NewSealProof(skillID string, expectedSHA []byte) *SealProof {
+	var shaCopy []byte
+	if expectedSHA != nil {
+		shaCopy = append([]byte(nil), expectedSHA...)
+	}
 	return &SealProof{
 		SkillID:     skillID,
-		ExpectedSHA: expectedSHA,
+		ExpectedSHA: shaCopy,
 		Verified:    false,
 	}
 }
 
-// Verify computes the SHA256 hash of content and compares it to ExpectedSHA.
+// Verify computes the SHA256 hash of content and compares it to ExpectedSHA in constant time.
 func (sp *SealProof) Verify(content []byte) error {
+	if sp == nil {
+		return ErrContentMismatch
+	}
 	actual := sha256.Sum256(content)
-	if !bytes.Equal(actual[:], sp.ExpectedSHA) {
+	if subtle.ConstantTimeCompare(actual[:], sp.ExpectedSHA) != 1 {
 		sp.Verified = false
 		return ErrContentMismatch
 	}
@@ -66,9 +73,12 @@ type IntegrityCheck struct {
 	Violations  []string
 }
 
-// CheckSeal compares the actual SHA with the expected SHA.
+// CheckSeal compares the actual SHA with the expected SHA in constant time.
 func (ic *IntegrityCheck) CheckSeal(actualSHA string) error {
-	if actualSHA != ic.ExpectedSHA {
+	if ic == nil {
+		return ErrSealMismatch
+	}
+	if subtle.ConstantTimeCompare([]byte(actualSHA), []byte(ic.ExpectedSHA)) != 1 {
 		msg := fmt.Sprintf("seal mismatch: expected %s, got %s", ic.ExpectedSHA, actualSHA)
 		ic.Violations = append(ic.Violations, msg)
 		return ErrSealMismatch
@@ -78,6 +88,9 @@ func (ic *IntegrityCheck) CheckSeal(actualSHA string) error {
 
 // CheckCount returns an error if any violations have been recorded.
 func (ic *IntegrityCheck) CheckCount() error {
+	if ic == nil {
+		return nil
+	}
 	if len(ic.Violations) > 0 {
 		return ErrIntegrityViolations
 	}

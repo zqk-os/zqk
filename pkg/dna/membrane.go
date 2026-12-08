@@ -247,20 +247,32 @@ func (m *MetaSchema) ComputeDigest() (string, error) {
 }
 
 func (m *MetaSchema) RegisterDynamicInvariant(fn func(ctx context.Context, obj any) error) {
+	if m == nil || fn == nil {
+		return
+	}
 	m.dynamicInvariants = append(m.dynamicInvariants, fn)
 }
 
 func (m *MetaSchema) RegisterHook(hook InvariantHook) {
+	if m == nil || hook == nil {
+		return
+	}
 	m.evalHooks = append(m.evalHooks, hook)
 }
 
 func (m *MetaSchema) Validate(ctx context.Context, obj any) error {
+	if m == nil {
+		return errfmt.Errorf("schema cannot be nil")
+	}
 	if obj == nil {
 		return errfmt.Errorf("entity cannot be nil")
 	}
 
 	val := reflect.ValueOf(obj)
 	if val.Kind() == reflect.Pointer {
+		if val.IsNil() {
+			return errfmt.Errorf("entity cannot be nil")
+		}
 		val = val.Elem()
 	}
 
@@ -277,8 +289,8 @@ func (m *MetaSchema) Validate(ctx context.Context, obj any) error {
 					planeFound = true
 				}
 			}
-		} else if val.Kind() == reflect.Map {
-			if pVal := val.MapIndex(reflect.ValueOf("plane")); pVal.IsValid() {
+		} else if val.Kind() == reflect.Map && val.Type().Key().Kind() == reflect.String {
+			if pVal := val.MapIndex(reflect.ValueOf("plane").Convert(val.Type().Key())); pVal.IsValid() && pVal.CanInterface() {
 				if p, ok := pVal.Interface().(Plane); ok {
 					entityPlane = p
 					planeFound = true
@@ -304,9 +316,12 @@ func (m *MetaSchema) Validate(ctx context.Context, obj any) error {
 	reqFields := m.RequiredFields()
 	if len(reqFields) > 0 {
 		if val.Kind() == reflect.Map {
+			if val.Type().Key().Kind() != reflect.String {
+				return errfmt.Errorf("required field %q is missing or empty", reqFields[0])
+			}
 			for _, rf := range reqFields {
-				keyVal := val.MapIndex(reflect.ValueOf(rf))
-				if !keyVal.IsValid() || keyVal.IsNil() || isEmptyValue(keyVal) {
+				keyVal := val.MapIndex(reflect.ValueOf(rf).Convert(val.Type().Key()))
+				if !keyVal.IsValid() || isEmptyValue(keyVal) {
 					return errfmt.Errorf("required field %q is missing or empty", rf)
 				}
 			}
@@ -322,6 +337,9 @@ func (m *MetaSchema) Validate(ctx context.Context, obj any) error {
 
 	// 3. Dynamic invariants
 	for _, inv := range m.dynamicInvariants {
+		if inv == nil {
+			continue
+		}
 		if err := inv(ctx, obj); err != nil {
 			return err
 		}
@@ -331,12 +349,17 @@ func (m *MetaSchema) Validate(ctx context.Context, obj any) error {
 }
 
 func isEmptyValue(v reflect.Value) bool {
+	if !v.IsValid() {
+		return true
+	}
 	switch v.Kind() {
 	case reflect.String:
 		return strings.TrimSpace(v.String()) == ""
 	case reflect.Array, reflect.Slice, reflect.Map:
 		return v.Len() == 0
-	case reflect.Interface, reflect.Pointer:
+	case reflect.Interface:
+		return v.IsNil() || isEmptyValue(v.Elem())
+	case reflect.Pointer:
 		return v.IsNil()
 	default:
 		return false
