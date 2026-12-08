@@ -2,11 +2,14 @@ package ambience
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
+
+const defaultAggregatorWindow = 100 * time.Millisecond
 
 // SignalAggregator implements AnticipatoryEngine but aggregates multiple events
 // over a time window to produce a higher confidence intent.
@@ -23,6 +26,12 @@ type SignalAggregator struct {
 }
 
 func NewSignalAggregator(mesh EventMesh, window time.Duration, flushCount int) *SignalAggregator {
+	if window <= 0 {
+		window = defaultAggregatorWindow
+	}
+	if flushCount <= 0 {
+		flushCount = 1
+	}
 	return &SignalAggregator{
 		mesh:       mesh,
 		window:     window,
@@ -32,6 +41,13 @@ func NewSignalAggregator(mesh EventMesh, window time.Duration, flushCount int) *
 }
 
 func (s *SignalAggregator) Start(ctx context.Context) error {
+	if s == nil || s.mesh == nil {
+		return fmt.Errorf("ambience: signal aggregator mesh is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	s.mu.Lock()
 	if s.running {
 		s.mu.Unlock()
@@ -44,8 +60,10 @@ func (s *SignalAggregator) Start(ctx context.Context) error {
 
 	ch, err := s.mesh.Subscribe(ctx, []EventType{EventFileModified, EventFocusChanged, EventTestFailed})
 	if err != nil {
+		cancel()
 		s.mu.Lock()
 		s.running = false
+		s.cancel = nil
 		s.mu.Unlock()
 		return err
 	}
@@ -59,7 +77,11 @@ func (s *SignalAggregator) Start(ctx context.Context) error {
 }
 
 func (s *SignalAggregator) loop(ctx context.Context, ch <-chan AmbientEvent) {
-	ticker := time.NewTicker(s.window)
+	window := s.window
+	if window <= 0 {
+		window = defaultAggregatorWindow
+	}
+	ticker := time.NewTicker(window)
 	defer ticker.Stop()
 
 	for {
