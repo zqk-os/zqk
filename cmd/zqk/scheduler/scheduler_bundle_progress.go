@@ -106,6 +106,7 @@ func readBundleProgress(projectRoot string) ([]bundleProgressRow, error) {
 	defer f.Close()
 
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	eventsByJob := map[string][]map[string]any{}
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
