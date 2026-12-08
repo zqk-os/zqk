@@ -401,7 +401,7 @@ func directoryExists(dir string) bool {
 }
 
 func kernelModuleRoot() (string, bool) {
-	start, err := os.Getwd()
+	start, err := fileutil.Getwd()
 	if err != nil {
 		return "", false
 	}

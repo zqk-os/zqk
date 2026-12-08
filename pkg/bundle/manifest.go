@@ -74,7 +74,8 @@ func (m *LanguageBundleManifest) Validate() error {
 	}
 
 	// Negative adversarial security boundaries: name sanitization and traversal prevention
-	if strings.Contains(m.Name, "..") || strings.Contains(m.Name, "/") || strings.Contains(m.Name, "\\") {
+	trimmedName := strings.TrimSpace(m.Name)
+	if trimmedName == "." || trimmedName == ".." || strings.Contains(m.Name, "..") || strings.Contains(m.Name, "/") || strings.Contains(m.Name, "\\") || strings.ContainsRune(m.Name, '\x00') {
 		return fmt.Errorf("invalid bundle name %q: directory traversal disallowed", m.Name)
 	}
 
@@ -89,9 +90,16 @@ func (m *LanguageBundleManifest) Validate() error {
 
 	for i, directive := range m.AgentDirectives {
 		if directive.Path != "" {
+			if strings.ContainsRune(directive.Path, '\x00') {
+				return fmt.Errorf("agent directive %d: null byte in path disallowed", i)
+			}
 			cleanPath := filepath.Clean(directive.Path)
-			if strings.HasPrefix(cleanPath, "..") || filepath.IsAbs(cleanPath) {
+			if cleanPath == "." || strings.HasPrefix(cleanPath, "..") || filepath.IsAbs(cleanPath) {
 				return fmt.Errorf("agent directive %d: path traversal outside workspace disallowed (%q)", i, directive.Path)
+			}
+			firstSeg := strings.ToLower(strings.Split(filepath.ToSlash(cleanPath), "/")[0])
+			if firstSeg == ".git" {
+				return fmt.Errorf("agent directive %d: writing into protected .git directory disallowed (%q)", i, directive.Path)
 			}
 		}
 	}
