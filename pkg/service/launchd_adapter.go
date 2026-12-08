@@ -2,16 +2,19 @@ package service
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
-	"github.com/zqk-os/zqk/pkg/paths"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // LaunchdAdapter implements ServiceAdapter using Apple's launchd daemon/agent system.
@@ -68,6 +71,12 @@ func (a *LaunchdAdapter) runCmd(ctx context.Context, name string, args ...string
 	return cmd.CombinedOutput()
 }
 
+func escapePlistText(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
 // PlistContent generates the XML plist definition for a ServiceSpec.
 func (a *LaunchdAdapter) PlistContent(spec ServiceSpec) string {
 	var b strings.Builder
@@ -76,26 +85,31 @@ func (a *LaunchdAdapter) PlistContent(spec ServiceSpec) string {
 	b.WriteString("<plist version=\"1.0\">\n<dict>\n")
 
 	// Label
-	b.WriteString(fmt.Sprintf("  <key>Label</key>\n  <string>%s</string>\n", spec.ID))
+	b.WriteString(fmt.Sprintf("  <key>Label</key>\n  <string>%s</string>\n", escapePlistText(spec.ID)))
 
 	// ProgramArguments
 	b.WriteString("  <key>ProgramArguments</key>\n  <array>\n")
-	b.WriteString(fmt.Sprintf("    <string>%s</string>\n", spec.Executable))
+	b.WriteString(fmt.Sprintf("    <string>%s</string>\n", escapePlistText(spec.Executable)))
 	for _, arg := range spec.Arguments {
-		b.WriteString(fmt.Sprintf("    <string>%s</string>\n", arg))
+		b.WriteString(fmt.Sprintf("    <string>%s</string>\n", escapePlistText(arg)))
 	}
 	b.WriteString("  </array>\n")
 
 	// WorkingDirectory
 	if spec.WorkingDir != "" {
-		b.WriteString(fmt.Sprintf("  <key>WorkingDirectory</key>\n  <string>%s</string>\n", spec.WorkingDir))
+		b.WriteString(fmt.Sprintf("  <key>WorkingDirectory</key>\n  <string>%s</string>\n", escapePlistText(spec.WorkingDir)))
 	}
 
-	// EnvironmentVariables
+	// EnvironmentVariables (sorted keys for deterministic output)
 	if len(spec.Environment) > 0 {
 		b.WriteString("  <key>EnvironmentVariables</key>\n  <dict>\n")
-		for k, v := range spec.Environment {
-			b.WriteString(fmt.Sprintf("    <key>%s</key>\n    <string>%s</string>\n", k, v))
+		keys := make([]string, 0, len(spec.Environment))
+		for k := range spec.Environment {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteString(fmt.Sprintf("    <key>%s</key>\n    <string>%s</string>\n", escapePlistText(k), escapePlistText(spec.Environment[k])))
 		}
 		b.WriteString("  </dict>\n")
 	}
@@ -116,10 +130,10 @@ func (a *LaunchdAdapter) PlistContent(spec ServiceSpec) string {
 
 	// StandardOutPath & StandardErrorPath
 	if spec.StandardOutPath != "" {
-		b.WriteString(fmt.Sprintf("  <key>StandardOutPath</key>\n  <string>%s</string>\n", spec.StandardOutPath))
+		b.WriteString(fmt.Sprintf("  <key>StandardOutPath</key>\n  <string>%s</string>\n", escapePlistText(spec.StandardOutPath)))
 	}
 	if spec.StandardErrorPath != "" {
-		b.WriteString(fmt.Sprintf("  <key>StandardErrorPath</key>\n  <string>%s</string>\n", spec.StandardErrorPath))
+		b.WriteString(fmt.Sprintf("  <key>StandardErrorPath</key>\n  <string>%s</string>\n", escapePlistText(spec.StandardErrorPath)))
 	}
 
 	b.WriteString("</dict>\n</plist>\n")
@@ -165,18 +179,13 @@ func (a *LaunchdAdapter) Install(ctx context.Context, spec ServiceSpec) error {
 }
 
 func (a *LaunchdAdapter) servicePlistPath(id string) (string, error) {
-	dir, err := a.getDir()
-	if err != nil {
-		return "", err
-	}
-	plistPath := filepath.Join(dir, id+".plist")
-	if _, err := fileutil.Stat(plistPath); os.IsNotExist(err) {
-		return "", fmt.Errorf("%w: %s", ErrServiceNotFound, id)
-	}
-	return plistPath, nil
+	return resolveExistingServiceFile(id, id+".plist", a.getDir)
 }
 
 func (a *LaunchdAdapter) Uninstall(ctx context.Context, id string) error {
+	if err := ValidateServiceID(id); err != nil {
+		return err
+	}
 	dir, err := a.getDir()
 	if err != nil {
 		return err
