@@ -504,15 +504,25 @@ func (m *UIModel) RefreshMutations() {
 	m.LastUpdated = time.Now()
 }
 
+func (m *UIModel) inboxSeatID() string {
+	if coord := agentfeed.CoordinatorSeatID(m.ProjectRoot); coord != "" {
+		return coord
+	}
+	if len(agentfeed.DefaultPeerSeatIDs) > 0 {
+		return agentfeed.DefaultPeerSeatIDs[0]
+	}
+	return "peer-agent-1"
+}
+
 // RefreshInbox queries the agentfeed and TDE staging WAL for unacknowledged inbox items and staged interrupt envelopes.
 func (m *UIModel) RefreshInbox() {
 	if m.ProjectRoot == "" {
 		return
 	}
 	var items []InboxItemRow
-	// 1. Check correspondence for coordinator / operator
+	// 1. Check correspondence for coordinator / active seat
 	snap, err := agentfeed.LoadCorrespondence(m.ProjectRoot, agentfeed.Seat{
-		AgentID: "operator",
+		AgentID: m.inboxSeatID(),
 	}, 20)
 	if err == nil {
 		for _, u := range snap.InboxUnacked {
@@ -593,10 +603,7 @@ func (m *UIModel) AcknowledgeInboxItem(itemID string) bool {
 	}
 
 	// Otherwise treat as agentfeed correspondence
-	agentID := "operator"
-	if coord := agentfeed.CoordinatorSeatID(m.ProjectRoot); coord != "" {
-		agentID = coord
-	}
+	agentID := m.inboxSeatID()
 	personaRef := agentfeed.SeatPersonaRef(m.ProjectRoot, agentID)
 	if personaRef == "" {
 		personaRef = "PER-DEFAULT-OPERATOR"

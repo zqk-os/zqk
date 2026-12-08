@@ -440,7 +440,7 @@ func TestSkills_IgnoredEntriesAndOverwriting(t *testing.T) {
 	if err := fileutil.EnsureDir(validSkill); err != nil {
 		t.Fatalf("ensure dir failed: %v", err)
 	}
-	if err := fileutil.WriteSecureFile(filepath.Join(validSkill, "SKILL.md"), []byte("# Valid Skill")); err != nil {
+	if err := fileutil.WriteSecureFile(filepath.Join(validSkill, "SKILL.md"), mustSealTestSkill(t, "valid-skill", "# Valid Skill")); err != nil {
 		t.Fatalf("write SKILL.md failed: %v", err)
 	}
 

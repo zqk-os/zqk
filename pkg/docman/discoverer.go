@@ -96,6 +96,13 @@ func (d *Discoverer) Discover() ([]*MarkdownFile, error) {
 		}
 	}
 
+	realRoot, err := filepath.EvalSymlinks(d.rootPath)
+	if err != nil {
+		realRoot = filepath.Clean(d.rootPath)
+	} else {
+		realRoot = filepath.Clean(realRoot)
+	}
+
 	for _, dir := range scanDirs {
 		err := filepath.Walk(dir, func(path string, info fileutil.FileInfo, err error) error {
 			if err != nil {
@@ -123,8 +130,24 @@ func (d *Discoverer) Discover() ([]*MarkdownFile, error) {
 				return nil
 			}
 
-			// Check if file is markdown
-			if !strings.HasSuffix(strings.ToLower(path), ".md") {
+			// Resolve symlinks and skip any entry that escapes the project root,
+			// is not a regular file, or does not resolve to a .md file (fixes #1966).
+			resolvedPath, rerr := filepath.EvalSymlinks(path)
+			if rerr != nil {
+				return nil
+			}
+			resolvedPath = filepath.Clean(resolvedPath)
+			if !fileutil.IsPathWithinDir(resolvedPath, realRoot) {
+				return nil
+			}
+			resolvedInfo, serr := fileutil.Stat(resolvedPath)
+			if serr != nil || !resolvedInfo.Mode().IsRegular() {
+				return nil
+			}
+
+			// Check if file is markdown (both logical name and resolved target)
+			if !strings.HasSuffix(strings.ToLower(path), ".md") ||
+				!strings.HasSuffix(strings.ToLower(resolvedPath), ".md") {
 				return nil
 			}
 
