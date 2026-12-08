@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/objectget"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -191,6 +192,9 @@ func HandleObjectGet(ctx context.Context, server *Server, args map[string]any) (
 				),
 			},
 		)
+	}
+	if err := objectget.ValidateLookupID(id); err != nil {
+		return nil, err
 	}
 	cmdArgs := map[string]any{
 		"_command_path":    GetCommandPath("object get"),
