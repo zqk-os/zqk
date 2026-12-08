@@ -139,7 +139,7 @@ func ReadPersistedCurrentRoot(workspaceRoot string) string {
 	if err != nil {
 		return ""
 	}
-	if !strings.HasPrefix(resolvedAbs, workspaceAbs) {
+	if !UnderProjectRoot(workspaceAbs, resolvedAbs) {
 		return ""
 	}
 	if !IsValidProjectRoot(resolvedAbs) {
