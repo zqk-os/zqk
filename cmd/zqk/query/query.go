@@ -95,20 +95,27 @@ func runQuery(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "table":
+		// handled below
 	case "json":
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(result)
-	case "yaml":
+	case "yaml", "yml":
 		data, err := yaml.Marshal(result)
 		if err != nil {
 			return err
 		}
 		_, err = out.Write(data)
 		return err
+	case "visual":
+		fmt.Fprint(out, FormatVisualizer(result, ast))
+		return nil
+	default:
+		return fmt.Errorf("unsupported format %q: supported formats are table, json, yaml, visual", format)
 	}
 
-	if visualize || strings.EqualFold(format, "visual") {
+	if visualize {
 		fmt.Fprint(out, FormatVisualizer(result, ast))
 		return nil
 	}
