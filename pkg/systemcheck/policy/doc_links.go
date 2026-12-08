@@ -3,10 +3,11 @@ package policy
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // DocLinksGate validates documentation links and Divio quadrant structure.
@@ -28,7 +29,7 @@ func (g *DocLinksGate) Run(ctx context.Context, opts RunOptions) (*Result, error
 
 		// 1. Verify docs/INDEX.md
 		indexPath := filepath.Join(root, "docs", "INDEX.md")
-		content, err := os.ReadFile(indexPath)
+		content, err := fileutil.ReadFile(indexPath)
 		if err != nil {
 			violations = append(violations, fmt.Sprintf("docs/INDEX.md does not exist or cannot be read: %v", err))
 		} else {
@@ -45,7 +46,7 @@ func (g *DocLinksGate) Run(ctx context.Context, opts RunOptions) (*Result, error
 				linkCount++
 				cleanLink := strings.Split(link, "#")[0]
 				target := filepath.Clean(filepath.Join(root, "docs", cleanLink))
-				if _, statErr := os.Stat(target); os.IsNotExist(statErr) {
+				if _, statErr := fileutil.Stat(target); fileutil.IsNotExist(statErr) {
 					violations = append(violations, fmt.Sprintf("Broken link in docs/INDEX.md: %s -> %s", link, cleanLink))
 				}
 			}
@@ -55,13 +56,13 @@ func (g *DocLinksGate) Run(ctx context.Context, opts RunOptions) (*Result, error
 		quadrants := []string{"tutorials", "howto", "manual", "explanation"}
 		for _, q := range quadrants {
 			qDir := filepath.Join(root, "docs", q)
-			info, statErr := os.Stat(qDir)
+			info, statErr := fileutil.Stat(qDir)
 			if statErr != nil || !info.IsDir() {
 				violations = append(violations, fmt.Sprintf("Required Divio directory does not exist: docs/%s", q))
 				continue
 			}
 
-			entries, readErr := os.ReadDir(qDir)
+			entries, readErr := fileutil.ReadDir(qDir)
 			if readErr != nil {
 				violations = append(violations, fmt.Sprintf("Cannot read Divio directory docs/%s: %v", q, readErr))
 				continue
@@ -86,7 +87,7 @@ func (g *DocLinksGate) Run(ctx context.Context, opts RunOptions) (*Result, error
 		}
 		for _, cf := range communityFiles {
 			cfPath := filepath.Join(root, cf)
-			if _, statErr := os.Stat(cfPath); os.IsNotExist(statErr) {
+			if _, statErr := fileutil.Stat(cfPath); fileutil.IsNotExist(statErr) {
 				violations = append(violations, fmt.Sprintf("Required community file does not exist: %s", cf))
 			}
 		}
