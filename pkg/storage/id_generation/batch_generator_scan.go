@@ -131,8 +131,15 @@ func (g *BatchIDGenerator) scanDirectory() error {
 						resultChan <- readDirResult{entries: readEntries, err: readErr}
 					})
 
+				readDirTimer := time.NewTimer(config.ReadDirTimeout)
 				select {
 				case result := <-resultChan:
+					if !readDirTimer.Stop() {
+						select {
+						case <-readDirTimer.C:
+						default:
+						}
+					}
 					entries = result.entries
 					if result.err == nil || fileutil.IsNotExist(result.err) {
 
@@ -144,10 +151,16 @@ func (g *BatchIDGenerator) scanDirectory() error {
 					if !isRetryableReadDirError(result.err) {
 						return result.err
 					}
-				case <-time.After(config.ReadDirTimeout):
+				case <-readDirTimer.C:
 
 					lastErr = errfmt.Errorf(ConstDirectoryReadTimeoutForSAfterVDirectoryMayHaveTooManyFiles, g.kindDir, config.ReadDirTimeout)
 				case <-ctx.Done():
+					if !readDirTimer.Stop() {
+						select {
+						case <-readDirTimer.C:
+						default:
+						}
+					}
 
 					return errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
 				}
@@ -160,10 +173,17 @@ func (g *BatchIDGenerator) scanDirectory() error {
 					break
 				}
 
+				retryTimer := time.NewTimer(delay)
 				select {
 				case <-ctx.Done():
+					if !retryTimer.Stop() {
+						select {
+						case <-retryTimer.C:
+						default:
+						}
+					}
 					return errfmt.Newf(ConstDirectoryReadCancelled).Wrap(ctx.Err())
-				case <-time.After(delay):
+				case <-retryTimer.C:
 
 				}
 
