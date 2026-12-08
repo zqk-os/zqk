@@ -144,7 +144,7 @@ func TestStartDaemon_Branches(t *testing.T) {
 	// Branch 1: Already running
 	pidPath := ambientPIDFilePath(root)
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(pidPath)))
-	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(os.Getpid()))))
+	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(startFakeAmbientDaemonPID(t)))))
 
 	buf := new(bytes.Buffer)
 	err := StartDaemon(root, buf)
