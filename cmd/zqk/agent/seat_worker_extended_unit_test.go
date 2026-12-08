@@ -41,6 +41,7 @@ func TestHandleNonCommsWithAgentX_NoATK(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-NO-ATK-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, "steer without task id")
 	require.NoError(t, err)
@@ -55,6 +56,7 @@ func TestHandleNonCommsWithAgentX_OrchestrateDirective(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-ORCH-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 
 	body := "ORCHESTRATE_PLAN PRI-NONEXISTENT-999"
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, body)
@@ -90,6 +92,7 @@ func TestHandleNonCommsWithAgentX_MaxAttemptsExceeded(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: eventID,
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := "ATTN agent-1 claim " + taskID
 
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, body)
@@ -105,6 +108,7 @@ func TestHandleNonCommsWithAgentX_ClaimFails(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-CLAIM-FAIL",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := "ATTN agent-1 claim ATK-NONEXISTENT-FAIL"
 
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, body)
@@ -130,6 +134,7 @@ func TestHandleNonCommsWithAgentX_DocsEval_ContextRefusal(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-DOCS-REFUSAL",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := "ATTN agent-1 evaluate docs ATK-DOCS-EVAL-001"
 
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, body)
@@ -176,6 +181,7 @@ func TestHandleNonCommsWithAgentX_DocsEval_Flow(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-DOCS-EVAL-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := "ATTN agent-1 claim " + taskID + "\nCEF AGENT_AD docs/quality/cef-runs"
 
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, body)
@@ -243,6 +249,7 @@ func TestHandleNonCommsWithAgentX_OrchestrateDirective_Flow(t *testing.T) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 
 	// 1. Invalid directive format returns nil error because permanent parse failure is handled by peer_ack skip
+	seedFeedParentEventsForTest(t, tempDir, "EVT-1", "EVT-2", "EVT-3")
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", agentfeed.CorrespondenceItem{EventID: "EVT-1"}, "ORCHESTRATE_PLAN INVALID@!")
 	require.NoError(t, err)
 
@@ -284,6 +291,7 @@ func TestHandleNonCommsWithAgentX_ErrorAndAttemptGates(t *testing.T) {
 	secCtx := pkgctx.NewSystemSecurityContext()
 
 	// 1. Steer body with no ATK refuses cold AgentX
+	seedFeedParentEventsForTest(t, tempDir, "EVT-STEER-NO-ATK", "EVT-PARKED")
 	item := agentfeed.CorrespondenceItem{EventID: "EVT-STEER-NO-ATK"}
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, "STEER without task id")
 	require.NoError(t, err)
@@ -336,6 +344,7 @@ func TestHandleNonCommsWithAgentX_MCPFailure(t *testing.T) {
 	item := agentfeed.CorrespondenceItem{
 		EventID: "EVT-MCP-FAIL-001",
 	}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := "ATTN agent-1 claim " + taskID + "\nCEF AGENT_AD docs/quality/cef-runs"
 
 	t.Setenv("ZQK_BIN", "/nonexistent/path/to/binary")
@@ -363,6 +372,7 @@ func TestHandleNonCommsWithAgentX_PlanOrchestrationBranches(t *testing.T) {
 	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, plan))
 
 	item := agentfeed.CorrespondenceItem{EventID: "EVT-ORCH-ORIG-001"}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID, "EVT-ORCH-SKIP-002")
 	body := "ORCHESTRATE_PLAN " + planID
 
 	// Should skip because status is originated (not active or in_progress)
@@ -411,6 +421,7 @@ func TestRecentPlanOrchSubmitAndAckSkip(t *testing.T) {
 	assert.True(t, recent)
 	assert.Contains(t, msg, "already_submitted")
 
+	seedFeedParentEventsForTest(t, tempDir, "EVT-1")
 	err := ackSeatWorkerSkip(tempDir, "agent-1", "operator", "session-1", "EVT-1", "no work")
 	assert.NoError(t, err)
 }
@@ -436,6 +447,7 @@ func TestHandleNonCommsWithAgentX_OrchestrateDirective_SkippedMark(t *testing.T)
 	require.NoError(t, writePlanOrchSubmitMark(tempDir, planID, "already dispatched"))
 
 	item := agentfeed.CorrespondenceItem{EventID: "EVT-SKIP-001"}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := "ORCHESTRATE_PLAN " + planID
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, body)
 	require.NoError(t, err)
@@ -462,6 +474,7 @@ func TestHandleNonCommsWithAgentX_CodingFlowWithWorktree(t *testing.T) {
 	require.NoError(t, provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, task))
 
 	item := agentfeed.CorrespondenceItem{EventID: "EVT-CODE-001"}
+	seedFeedParentEventsForTest(t, tempDir, item.EventID)
 	body := "ATTN agent-1 implement " + taskID
 
 	err := handleNonCommsWithAgentX(ctx, nil, provider, secCtx, tempDir, "agent-1", "operator", "session-1", item, body)
