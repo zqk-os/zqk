@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/process"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -86,6 +87,16 @@ func findAmbientPIDsFromProcessTable(projectRoot string) []int {
 	return pids
 }
 
+// isTrackedAmbientPID reports whether pid refers to a live ZQK ambient daemon process,
+// preventing stale or tampered daemon.pid files from signaling unrelated processes (issue #1913).
+func isTrackedAmbientPID(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	cmdLine := process.ProcessCommandLine(pid)
+	return strings.Contains(cmdLine, "ambient daemon")
+}
+
 func isForeignAmbientLock(projectRoot string) bool {
 	if strings.TrimSpace(projectRoot) == "" {
 		return false
@@ -116,7 +127,11 @@ func findRunningAmbientPIDs(projectRoot string) []int {
 		pidPath := ambientPIDFilePath(projectRoot)
 		if data, err := fileutil.ReadFile(pidPath); err == nil {
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
-				addPID(pid)
+				if isTrackedAmbientPID(pid) {
+					addPID(pid)
+				} else {
+					_ = fileutil.Remove(pidPath)
+				}
 			}
 		}
 	}
@@ -135,12 +150,12 @@ func readAmbientPID(projectRoot string) (int, bool) {
 		if data, err := fileutil.ReadFile(pidPath); err == nil {
 			pidStr := strings.TrimSpace(string(data))
 			if pid, err := strconv.Atoi(pidStr); err == nil && pid > 0 {
-				if process, err := os.FindProcess(pid); err == nil {
-					if err := process.Signal(syscall.Signal(0)); err == nil {
+				if proc, err := os.FindProcess(pid); err == nil {
+					if err := proc.Signal(syscall.Signal(0)); err == nil && isTrackedAmbientPID(pid) {
 						return pid, true
 					}
 				}
-				// Stale PID file
+				// Stale PID file (dead process or reused by unrelated process)
 				_ = fileutil.Remove(pidPath)
 			}
 		}

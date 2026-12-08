@@ -240,15 +240,25 @@ func (r *Registry) resolveMarkdownPaths(rawPaths []string) ([]*MarkdownFile, err
 
 // resolveSingleMarkdownPath normalizes and validates a single markdown file path within absRoot.
 func resolveSingleMarkdownPath(absRoot, raw string) (*MarkdownFile, error) {
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return nil, errfmt.Newf("failed to resolve project root %q", absRoot).Wrap(err)
+	}
+	realRoot = filepath.Clean(realRoot)
+
 	var absPath string
 	var normRel string
 
 	if filepath.IsAbs(raw) {
 		absPath = filepath.Clean(raw)
-		if !fileutil.IsPathWithinDir(absPath, absRoot) {
+		if !fileutil.IsPathWithinDir(absPath, absRoot) && !fileutil.IsPathWithinDir(absPath, realRoot) {
 			return nil, errfmt.Errorf("documentation path %q escapes project root", raw)
 		}
-		rel, err := filepath.Rel(absRoot, absPath)
+		baseRoot := absRoot
+		if !fileutil.IsPathWithinDir(absPath, absRoot) {
+			baseRoot = realRoot
+		}
+		rel, err := filepath.Rel(baseRoot, absPath)
 		if err != nil {
 			return nil, errfmt.Newf("failed to compute relative path for %q", raw).Wrap(err)
 		}
@@ -261,19 +271,34 @@ func resolveSingleMarkdownPath(absRoot, raw string) (*MarkdownFile, error) {
 		}
 	}
 
-	info, err := fileutil.Stat(absPath)
+	// Resolve symlinks (both leaf symlinks and symlinked parent directories) before
+	// enforcing root containment and file type checks (fixes #1966).
+	resolvedPath, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return nil, errfmt.Newf("documentation path %q not found", raw).Wrap(err)
+	}
+	resolvedPath = filepath.Clean(resolvedPath)
+	if !fileutil.IsPathWithinDir(resolvedPath, realRoot) {
+		return nil, errfmt.Errorf("documentation path %q escapes project root via symlink", raw)
+	}
+
+	info, err := fileutil.Stat(resolvedPath)
 	if err != nil {
 		return nil, errfmt.Newf("documentation path %q not found", raw).Wrap(err)
 	}
 	if info.IsDir() {
 		return nil, errfmt.Errorf("documentation path %q is a directory, expected a markdown file", raw)
 	}
-	if !strings.HasSuffix(strings.ToLower(normRel), markdownFileExtension) {
+	if !info.Mode().IsRegular() {
+		return nil, errfmt.Errorf("documentation path %q is not a regular file", raw)
+	}
+	if !strings.HasSuffix(strings.ToLower(normRel), markdownFileExtension) ||
+		!strings.HasSuffix(strings.ToLower(resolvedPath), markdownFileExtension) {
 		return nil, errfmt.Errorf("documentation path %q is not a markdown (%s) file", raw, markdownFileExtension)
 	}
 
 	return &MarkdownFile{
-		Path:    absPath,
+		Path:    resolvedPath,
 		RelPath: normRel,
 	}, nil
 }
