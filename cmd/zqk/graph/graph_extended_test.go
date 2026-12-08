@@ -245,8 +245,8 @@ func TestGraphExportCmd_FormatsAndFileExport(t *testing.T) {
 	require.NoError(t, err2)
 	assert.NotEmpty(t, out2)
 
-	// 3. Export to a destination file
-	tmpFile := filepath.Join(t.TempDir(), "export.jsonld")
+	// 3. Export to a destination file inside project root
+	tmpFile := filepath.Join(testRoot, "export.jsonld")
 	cmd3 := NewExportCmd()
 	out3, err3 := executeGraphCmd(t, cmd3, testRoot, "--kind", "goal", "--format", "databook", "--output", tmpFile)
 	require.NoError(t, err3)
@@ -257,6 +257,13 @@ func TestGraphExportCmd_FormatsAndFileExport(t *testing.T) {
 	require.NoError(t, readErr)
 	assert.Contains(t, string(fileBytes), "@context")
 	assert.Contains(t, string(fileBytes), "DataBook")
+
+	// 3b. Reject export path escaping project root (issue #1972)
+	escapeFile := filepath.Join(t.TempDir(), "escape.jsonld")
+	cmd3b := NewExportCmd()
+	_, err3b := executeGraphCmd(t, cmd3b, testRoot, "--kind", "goal", "--format", "databook", "--output", escapeFile)
+	require.Error(t, err3b)
+	assert.Contains(t, err3b.Error(), "access denied")
 
 	// 4. Unsupported export format rejection
 	cmd4 := NewExportCmd()
