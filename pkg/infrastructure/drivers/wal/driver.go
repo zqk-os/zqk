@@ -23,6 +23,7 @@ type WALSpine struct {
 	bw      *bufio.Writer
 	path    string
 	nextSeq int64
+	closed  bool
 }
 
 // walRecord is the on-disk format for a spine event.
@@ -81,8 +82,11 @@ func (s *WALSpine) Publish(ctx context.Context, event infrastructure.Event) erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.file == nil || s.bw == nil {
+	if s.closed {
 		return errfmt.Errorf("WAL spine is closed")
+	}
+	if s.bw == nil {
+		return errfmt.Errorf("WAL spine writer is unavailable")
 	}
 
 	seq := atomic.AddInt64(&s.nextSeq, 1) - 1
@@ -164,6 +168,9 @@ func (s *WALSpine) Close() error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
 	var flushErr error
 	if s.bw != nil {
 		flushErr = s.bw.Flush()
@@ -174,6 +181,7 @@ func (s *WALSpine) Close() error {
 		closeErr = s.file.Close() //nolint:gosec
 		s.file = nil
 	}
+	s.closed = true
 	return errors.Join(flushErr, closeErr)
 }
 
