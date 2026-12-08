@@ -76,6 +76,7 @@ type capStatusPayload struct {
 	ActivePlanID           string                            `json:"active_plan_id,omitempty" yaml:"active_plan_id,omitempty"`
 	Stage                  string                            `json:"stage,omitempty" yaml:"stage,omitempty"`
 	StageDriver            string                            `json:"stage_driver" yaml:"stage_driver"`
+	StageHoldReason        string                            `json:"stage_hold_reason,omitempty" yaml:"stage_hold_reason,omitempty"`
 	Attempts               int                               `json:"attempts" yaml:"attempts"`
 	Quarantined            bool                              `json:"quarantined" yaml:"quarantined"`
 	LastAdvance            *whatsnext.CapAdvanceJournalEntry `json:"last_advance,omitempty" yaml:"last_advance,omitempty"`
@@ -331,6 +332,13 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 		healthWarn = overdueWarn
 	}
 
+	var stageHoldReason string
+	if hbMap, ok := lastHB.(map[string]any); ok {
+		if r, ok := hbMap["stage_hold_reason"].(string); ok {
+			stageHoldReason = strings.TrimSpace(r)
+		}
+	}
+
 	payload := capStatusPayload{
 		Enabled:          gate.Enabled,
 		OperatorEngaged:  gate.OperatorEngaged,
@@ -348,6 +356,7 @@ func buildCAPStatusPayload(ctx context.Context, sec *pkgctx.SecurityContext, sp 
 		ActivePlanID:     activePlanID,
 		Stage:            stage,
 		StageDriver:      stageDriver,
+		StageHoldReason:  stageHoldReason,
 		Attempts:         stageState.Attempts,
 		Quarantined:      stageState.Quarantined,
 		LastHeartbeat:    lastHB,
@@ -652,6 +661,9 @@ func renderCAPStatusText(w io.Writer, st capStatusPayload) error {
 	}
 	if st.StageDriver != "" {
 		fmt.Fprintf(&b, "  stage_driver:     %s\n", st.StageDriver)
+	}
+	if st.StageHoldReason != "" {
+		fmt.Fprintf(&b, "  stage_hold_reason: %s\n", st.StageHoldReason)
 	}
 	fmt.Fprintf(&b, "  attempts:         %d\n", st.Attempts)
 	fmt.Fprintf(&b, "  quarantined:      %t\n", st.Quarantined)

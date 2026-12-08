@@ -65,9 +65,11 @@ func NewDocServer(cfg DocServerConfig) (*DocServer, error) {
 	mux.HandleFunc("/", ds.handleIndex)
 
 	ds.server = &http.Server{
-		Handler:      mux,
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 10 * time.Second,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	return ds, nil

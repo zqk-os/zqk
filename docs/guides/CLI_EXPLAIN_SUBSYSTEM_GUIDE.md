@@ -22,7 +22,7 @@ flowchart TD
         Parser["Flag & Scheme Resolution\n(--scheme, --format, --sync)"]
         SyncEngine["Sync Engine\n(acronyms.SyncToKernel)"]
         Resolver["Resolution Cascade\n1. Store Lookup\n2. Static Fallback\n3. Fuzzy Suggestion"]
-        Formatter["Synthesis & Formatting Engine\n(Table / JSON / Key-Value)"]
+        Formatter["Synthesis & Formatting Engine\n(Table / JSON / YAML / Key-Value)"]
     end
 
     subgraph KernelStore ["Knowledge Kernel Storage"]
@@ -41,7 +41,7 @@ flowchart TD
     Resolver -->|1. Store Query| GlossTerms
     Resolver -->|2. Fallback| StaticCatalog
     Resolver --> Formatter
-    Formatter --> Output["Terminal Output / JSON Stream"]
+    Formatter --> Output["Terminal Output / JSON / YAML Stream"]
 ```
 
 ---
@@ -68,7 +68,7 @@ The `explain` subsystem is registered at root with multiple mnemonic aliases to 
 | Flag | Shorthand | Type | Default | Operational Impact |
 | :--- | :--- | :--- | :--- | :--- |
 | `--sync` | `-s` | `bool` | `false` | Synchronizes all canonical terms into the kernel storage plane under `VOC-KERNEL-ACRONYMS`. |
-| `--format` | `-f` | `string` | `table` | Target serialization output format: `table` (default) or `json`. |
+| `--format` | `-f` | `string` | `table` | Target serialization output format: `table` (default), `json`, or `yaml`. |
 | `--scheme` | (none) | `string` | `VOC-KERNEL-ACRONYMS` | Target `vocabulary_scheme` identifier within kernel storage. When passed as empty string (`""`), defaults safely back to `VOC-KERNEL-ACRONYMS`. |
 
 ---
