@@ -3,6 +3,7 @@ package translation
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -63,6 +64,7 @@ func (t *jsonSchemaTranslator) Translate(raw []byte, opts *TranslateOptions) (*T
 		result.Objects = []TranslatedObject{}
 		return result, nil
 	}
+	sort.Strings(names)
 	domains := make([]map[string]any, 0, len(names))
 	for _, name := range names {
 		entry := map[string]any{objects.FieldKeyID: name, KeyNamespace: fmt.Sprintf(NamespacePatternDomain, name)}

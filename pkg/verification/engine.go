@@ -92,13 +92,8 @@ func (s *CommandExitCodeStrategy) Verify(ctx context.Context, secCtx *storage.Se
 	}
 	vCmd.Env = env
 
-	if err := vCmd.Run(); err != nil {
-		// Run again with CombinedOutput to capture diagnostic error
-		diagCmd := execwrap.CommandContext(ctx, parts[0], parts[1:]...)
-		if root := getGitRepoRoot(); root != "" {
-			diagCmd.Dir = root
-		}
-		out, _ := diagCmd.CombinedOutput()
+	out, err := vCmd.CombinedOutput()
+	if err != nil {
 		return VerificationResult{
 			Passed:   false,
 			Feedback: fmt.Sprintf("Verification Failed: Command exit code was non-zero: %v\nOutput:\n%s", err, string(out)),
@@ -148,7 +143,16 @@ func (s *ASTSemanticMatchStrategy) Verify(ctx context.Context, secCtx *storage.S
 	forbiddenPatternsRaw, ok := config["forbidden_patterns"].([]any)
 	if ok && len(forbiddenPatternsRaw) > 0 {
 		for _, searchPath := range paths {
+			if ctx != nil && ctx.Err() != nil {
+				return VerificationResult{
+					Passed:   false,
+					Feedback: fmt.Sprintf("Verification Failed: %v", ctx.Err()),
+				}, nil
+			}
 			err := filepath.WalkDir(searchPath, func(p string, d fs.DirEntry, err error) error {
+				if ctx != nil && ctx.Err() != nil {
+					return ctx.Err()
+				}
 				if err != nil {
 					return nil // Skip files we can't access
 				}
@@ -197,6 +201,9 @@ func (s *QueryMetricStrategy) Verify(ctx context.Context, secCtx *storage.Securi
 	if query == "" {
 		return VerificationResult{Passed: false, Feedback: "Verification Failed: No query specified."}, nil
 	}
+	if sp == nil {
+		return VerificationResult{Passed: false, Feedback: "System Error executing metric query: storage provider is nil"}, nil
+	}
 
 	q := storage.Query{
 		Type:       storage.QueryTypeCypher,
@@ -209,7 +216,7 @@ func (s *QueryMetricStrategy) Verify(ctx context.Context, secCtx *storage.Securi
 	}
 
 	resultCount := 0
-	if len(res.Objects) > 0 {
+	if res != nil && len(res.Objects) > 0 {
 		if countVal, ok := res.Objects[0]["count"]; ok {
 			switch v := countVal.(type) {
 			case float64:
@@ -224,7 +231,10 @@ func (s *QueryMetricStrategy) Verify(ctx context.Context, secCtx *storage.Securi
 		}
 	}
 
-	thresholdRaw, _ := config["threshold"].(float64) // JSON unmarshals numbers as float64
+	thresholdRaw, ok := parseNumericThreshold(config["threshold"])
+	if !ok {
+		return VerificationResult{Passed: false, Feedback: "Verification Failed: Invalid or missing numeric 'threshold'."}, nil
+	}
 	operator, _ := config["operator"].(string)
 
 	passed := false
@@ -266,6 +276,9 @@ func (s *StateNegationStrategy) Verify(ctx context.Context, secCtx *storage.Secu
 	if targetKind == "" || targetStatus == "" {
 		return VerificationResult{Passed: false, Feedback: "Verification Failed: target_kind and target_status required."}, nil
 	}
+	if sp == nil {
+		return VerificationResult{Passed: false, Feedback: "System Error checking state negation: storage provider is nil"}, nil
+	}
 
 	filter := storage.ListFilter{
 		Kind: targetKind,
@@ -287,4 +300,27 @@ func (s *StateNegationStrategy) Verify(ctx context.Context, secCtx *storage.Secu
 	}
 
 	return VerificationResult{Passed: true, Feedback: "State negation condition verified (no matching objects found)."}, nil
+}
+
+func parseNumericThreshold(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	case uint:
+		return float64(n), true
+	case nil:
+		return 0, true
+	default:
+		return 0, false
+	}
 }

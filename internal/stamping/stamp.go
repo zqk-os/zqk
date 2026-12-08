@@ -19,18 +19,27 @@ var ErrInvalidMethod = errors.New("unexpected signing method")
 // ErrInvalidPublicKeySize is returned when the decoded public key has the wrong length.
 var ErrInvalidPublicKeySize = errors.New("invalid public key size")
 
+// ErrInvalidPrivateKeySize is returned when the private key has the wrong length.
+var ErrInvalidPrivateKeySize = errors.New("invalid private key size")
+
 // ErrInvalidStamp is returned when a stamp cannot be parsed or verified.
 var ErrInvalidStamp = errors.New("invalid stamp")
 
 // GenerateStamp creates a new JWT stamp signed with the given ed25519 private key
 // and claims payload.
 func GenerateStamp(privateKey ed25519.PrivateKey, claims jwt.MapClaims) (string, error) {
+	if len(privateKey) != ed25519.PrivateKeySize {
+		return "", fmt.Errorf("%w: got %d, expected %d", ErrInvalidPrivateKeySize, len(privateKey), ed25519.PrivateKeySize)
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	return token.SignedString(privateKey)
 }
 
 // VerifyStamp verifies a JWT stamp using the provided public key and returns its claims.
 func VerifyStamp(stamp string, publicKey ed25519.PublicKey) (jwt.MapClaims, error) {
+	if len(publicKey) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("%w: got %d, expected %d", ErrInvalidPublicKeySize, len(publicKey), ed25519.PublicKeySize)
+	}
 	authentic := jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()})
 
 	token, err := jwt.Parse(stamp, func(token *jwt.Token) (interface{}, error) {
