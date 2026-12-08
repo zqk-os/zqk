@@ -208,10 +208,12 @@ func (hfb *HierarchicalFixBatch) processLayerBatch(
 		})
 
 	fixTimeout := 5 * time.Minute
+	fixTimer := time.NewTimer(fixTimeout)
+	defer fixTimer.Stop()
 	select {
 	case <-waitDone:
 		// All fixes completed
-	case <-time.After(fixTimeout):
+	case <-fixTimer.C:
 		// Timeout - log warning but proceed
 		logging.Fluent(hfb.logger).Warn("Timeout waiting for hierarchical fixes to complete").
 			String("timeout", fixTimeout.String()).

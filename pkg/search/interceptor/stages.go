@@ -324,7 +324,12 @@ func stageRewriteTransformer(opts Options) pipeline.StageFunc {
 	}
 }
 
-// formatPattern quotes the pattern safely.
+// formatPattern quotes the pattern safely for POSIX shells.
+// Patterns containing shell expansion metacharacters ($, `, \, !, ") use POSIX
+// single quotes so command substitution like $(id) cannot execute if evaluated.
 func formatPattern(pattern string) string {
+	if strings.ContainsAny(pattern, "$`\\!\"") {
+		return "'" + strings.ReplaceAll(pattern, "'", "'\\''") + "'"
+	}
 	return fmt.Sprintf("%q", pattern)
 }
