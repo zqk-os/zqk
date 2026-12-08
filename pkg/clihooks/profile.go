@@ -53,9 +53,15 @@ func NewProfile(projectRoot string) *Profile {
 
 // Load reads the profile from disk; missing file uses defaults only.
 func (p *Profile) Load() error {
+	if p == nil {
+		return errfmt.Errorf("cli hook profile is nil")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if p.hooks == nil {
+		p.hooks = make(map[string]*Hook)
+	}
 	p.applyDefaultsUnlocked()
 
 	if _, err := fileutil.Stat(p.filePath); fileutil.IsNotExist(err) {
@@ -101,6 +107,9 @@ func (p *Profile) applyDefaultsUnlocked() {
 
 // Save writes the profile to disk.
 func (p *Profile) Save() error {
+	if p == nil {
+		return errfmt.Errorf("cli hook profile is nil")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.saveUnlocked()
@@ -114,6 +123,9 @@ func (p *Profile) IsEnabled(id string) bool {
 
 // Has reports whether id is a known built-in hook.
 func (p *Profile) Has(id string) bool {
+	if p == nil {
+		return false
+	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	_, ok := p.hooks[id]
@@ -122,6 +134,9 @@ func (p *Profile) Has(id string) bool {
 
 // Get returns a copy of the hook or nil.
 func (p *Profile) Get(id string) *Hook {
+	if p == nil {
+		return nil
+	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	h, ok := nildecode.DecodeNonNilPayload[*Hook](p.hooks[id])
@@ -134,6 +149,9 @@ func (p *Profile) Get(id string) *Hook {
 
 // List returns all hooks (sorted by id for stability).
 func (p *Profile) List() []*Hook {
+	if p == nil {
+		return nil
+	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	out := make([]*Hook, 0, len(p.hooks))
@@ -149,14 +167,22 @@ func (p *Profile) List() []*Hook {
 }
 
 func (p *Profile) updateHook(id string, fn func(h *Hook)) error {
+	if p == nil {
+		return errfmt.Errorf("cli hook profile is nil")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	h, ok := nildecode.DecodeNonNilPayload[*Hook](p.hooks[id])
 	if !ok {
 		return errfmt.Errorf("unknown cli hook %q", id)
 	}
+	prev := *h
 	fn(h)
-	return p.saveUnlocked()
+	if err := p.saveUnlocked(); err != nil {
+		*h = prev
+		return err
+	}
+	return nil
 }
 
 // SetEnabled sets enabled for a known hook id.
@@ -179,14 +205,18 @@ func (p *Profile) saveUnlocked() error {
 	}
 	list := make([]*Hook, 0, len(p.hooks))
 	for _, h := range p.hooks {
+		if h == nil {
+			continue
+		}
 		list = append(list, h)
 	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	doc := hookProfileFile{Version: 1, Hooks: list}
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return errfmt.Newf("marshal cli hook profile").Wrap(err)
 	}
-	if err := fileutil.WriteFile(p.filePath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(p.filePath, data, paths.FilePerm644); err != nil {
 		return errfmt.Errorf("write cli hook profile: %w", err)
 	}
 	return nil

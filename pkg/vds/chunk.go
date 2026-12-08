@@ -150,17 +150,19 @@ func ApplyIndependentVerifyYes(path string, chunkIDs []string) (int, error) {
 		return n, nil
 	}
 
-	// Fallback: full rewrite (may drop comments).
-	for i := range f.Chunks {
-		if _, ok := toSet[f.Chunks[i].ChunkID]; ok {
-			f.Chunks[i].IndependentVerify = "yes"
+	// Fallback: full rewrite (may drop comments). Clone cached chunks first so a
+	// failed write never mutates the stampmemo cache entry in place.
+	chunks := cloneChunks(f.Chunks)
+	for i := range chunks {
+		if _, ok := toSet[chunks[i].ChunkID]; ok {
+			chunks[i].IndependentVerify = "yes"
 		}
 	}
 	schema := strings.TrimSpace(f.Schema)
 	if schema == "" {
 		schema = "zqk_vds_chunks_v1"
 	}
-	out := ChunkFile{Schema: schema, Chunks: f.Chunks}
+	out := ChunkFile{Schema: schema, Chunks: chunks}
 	b, err := yaml.Marshal(&out)
 	if err != nil {
 		return 0, errfmt.Errorf("vds: marshal chunks: %w", err)
@@ -173,7 +175,12 @@ func ApplyIndependentVerifyYes(path string, chunkIDs []string) (int, error) {
 }
 
 // surgicalSetIndependentVerifyYes rewrites independent_verify lines under matching chunk_id blocks.
+// It copies chunkIDs before mutating so callers can safely reuse their map on fallback.
 func surgicalSetIndependentVerifyYes(src string, chunkIDs map[string]struct{}) (string, int, bool) {
+	remaining := make(map[string]struct{}, len(chunkIDs))
+	for id := range chunkIDs {
+		remaining[id] = struct{}{}
+	}
 	lines := strings.Split(src, "\n")
 	n := 0
 	currentID := ""
@@ -190,7 +197,7 @@ func surgicalSetIndependentVerifyYes(src string, chunkIDs map[string]struct{}) (
 		if currentID == "" {
 			continue
 		}
-		if _, want := chunkIDs[currentID]; !want {
+		if _, want := remaining[currentID]; !want {
 			continue
 		}
 		if !strings.HasPrefix(trim, "independent_verify:") {
@@ -199,10 +206,10 @@ func surgicalSetIndependentVerifyYes(src string, chunkIDs map[string]struct{}) (
 		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 		lines[i] = indent + "independent_verify: yes"
 		n++
-		delete(chunkIDs, currentID)
+		delete(remaining, currentID)
 		currentID = ""
 	}
-	if len(chunkIDs) != 0 {
+	if len(remaining) != 0 {
 		return src, n, false
 	}
 	return strings.Join(lines, "\n"), n, true

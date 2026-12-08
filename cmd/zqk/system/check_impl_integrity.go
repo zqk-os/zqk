@@ -10,6 +10,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -272,6 +273,11 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 					AutoFixable: true,
 				})
 			}
+		} else if ctx != nil {
+			// Active indexed CAS object: cross-check current status against the append-only
+			// lifecycle WAL so a consistent local rewrite (edit + rename to new hash + index patch)
+			// cannot smuggle an unjournaled status or illegal lifecycle jump past system check.
+			issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, content)...)
 		}
 
 		return issues, autoFixed
@@ -287,9 +293,51 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 			Message:     fmt.Sprintf("CAS index out of sync for object %s: index hash %s... != file content hash %s.... This is usually internal index drift or legacy (non-CAS) file state, not a definitive tampering signal.", objectID, expectedHash[:16], hashStr[:16]),
 			AutoFixable: true,
 		})
+	} else if ctx != nil {
+		issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, content)...)
 	}
 
 	return issues, autoFixed
+}
+
+// checkLifecycleWALConsistency verifies that an active CAS object's status matches the latest
+// status_transition recorded for (kind, objectID) in .zqk/wal/lifecycle_events.wal.
+func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, kind, objectID string, content []byte) []Issue {
+	if projectRoot == emptyValue || kind == emptyValue || objectID == emptyValue {
+		return nil
+	}
+	walStatus, found, err := lifecycle.LookupLatestWALStatus(projectRoot, kind, objectID)
+	if err != nil || !found || strings.TrimSpace(walStatus) == emptyValue {
+		return nil
+	}
+
+	casStatus := ""
+	if obj != nil {
+		casStatus = strings.TrimSpace(obj.Status)
+		if casStatus == emptyValue && obj.Properties != nil {
+			if s, ok := obj.Properties[objects.FieldKeyStatus].(string); ok {
+				casStatus = strings.TrimSpace(s)
+			}
+		}
+	}
+	if casStatus == emptyValue && len(content) > 0 {
+		casStatus = strings.TrimSpace(objects.ExtractProperty(content, objects.FieldKeyStatus))
+	}
+	if casStatus == emptyValue || strings.EqualFold(casStatus, walStatus) {
+		return nil
+	}
+
+	return []Issue{
+		{
+			Tier:     1,
+			Category: "integrity",
+			Message: fmt.Sprintf(
+				"Lifecycle WAL mismatch detected for object %s (kind: %s): CAS status %q does not match latest journaled WAL status %q (possible unjournaled CAS rewrite or illegal lifecycle jump)",
+				objectID, kind, casStatus, walStatus,
+			),
+			AutoFixable: false,
+		},
+	}
 }
 func casHashFileExists(kindDir, hash string) bool {
 	if kindDir == emptyValue || hash == emptyValue {
