@@ -533,9 +533,9 @@ func TestCycle146_PeerAckAuth_Matrix(t *testing.T) {
 	err = AuthorizePeerAck(root, "worker-1", "")
 	assert.Error(t, err)
 
-	// Unknown parent: returns nil (fail-open for legacy events)
+	// Unknown parent: fails closed (#1965)
 	err = AuthorizePeerAck(root, "worker-1", "EVT-UNKNOWN")
-	assert.NoError(t, err)
+	assert.ErrorIs(t, err, ErrPeerAckParentNotFound)
 
 	// Append directed parent event
 	parentRes, err := AppendEvent(AppendEventInput{
