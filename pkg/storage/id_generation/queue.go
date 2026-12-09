@@ -170,21 +170,50 @@ func (q *IDQueue) Refill(ctx context.Context) error {
 	return nil
 }
 
-// ForceRefill forces a directory scan and refill (used when queue loses sync)
+// ForceRefill forces a directory scan and refill (used when queue loses sync).
+// It only replaces queue contents after a successful generate so a cancelled or
+// failed refill cannot leave a previously healthy queue empty (CI flake under Drain).
 func (q *IDQueue) ForceRefill(ctx context.Context) error {
-	// Reset generator to force rescan
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// Reset generator to force rescan on the next allocate path.
 	q.generator.Reset()
 
-	// Clear queue and refill
+	var needed int
+	var generator *BatchIDGenerator
 	_ = concurrency.RunInLockOrLog(
 		&q.mu, locknames.LockNameIdQueueForceRefillClear, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
-			q.ids = q.ids[:0] // Clear but keep capacity
+			// Target a full buffer; ignore current contents until generate succeeds.
+			needed = q.maxSize
+			generator = q.generator
 			return nil
 		},
 	)
+	if needed <= 0 {
+		return nil
+	}
 
-	return q.Refill(ctx)
+	ids, err := generator.GenerateBatchIDs(needed)
+	if err != nil {
+		return errfmt.Newf(ConstFailedToGenerateBatchIDs).Wrap(err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	_ = concurrency.RunInLockOrLog(
+		&q.mu, locknames.LockNameIdQueueRefillAppend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+		func() error {
+			q.ids = append(q.ids[:0], ids...)
+			q.lastRefill = time.Now()
+			q.refillCount++
+			return nil
+		},
+	)
+	return nil
 }
 
 // GetStats returns queue statistics
@@ -459,6 +488,12 @@ func (qm *QueueManager) refillQueues() bool {
 					defer cancel()
 
 					if err := queueRef.Refill(ctx); err != nil {
+						// Never ForceRefill after manager cancel: ForceRefill used to
+						// clear-then-fill and could wipe a full queue when ctx is done.
+						if ctx.Err() != nil {
+							logging.LogSwallowedError(err)
+							return
+						}
 						logging.LogSwallowedError(queueRef.ForceRefill(ctx))
 					}
 				})
