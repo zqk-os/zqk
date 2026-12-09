@@ -161,6 +161,7 @@ func runSchedulerControlWithTimeoutDur(op string, timeout time.Duration, fn func
 			defer opTimer.Stop()
 			select {
 			case err := <-st.done:
+				opTimer.Stop()
 				st.err = err
 			case <-opTimer.C:
 				st.err = errfmt.Errorf("%s timed out after %s", op, timeout)

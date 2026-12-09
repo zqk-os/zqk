@@ -139,10 +139,12 @@ func waitForAgentTaskReadable(
 		} else {
 			lastErr = storage.ErrObjectNotFound
 		}
+		retryTimer := time.NewTimer(taskReadinessDelay)
 		select {
 		case <-ctx.Done():
+			retryTimer.Stop()
 			return ctx.Err()
-		case <-time.After(taskReadinessDelay):
+		case <-retryTimer.C:
 		}
 	}
 	return errfmt.Errorf("agent task %s not readable after create: %v", taskID, lastErr)
