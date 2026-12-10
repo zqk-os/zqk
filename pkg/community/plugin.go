@@ -2,14 +2,17 @@ package community
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -122,7 +125,7 @@ func VerifyPluginChecksum(path string, expectedSHA string) error {
 	sum := sha256.Sum256(data)
 	actualSHA := hex.EncodeToString(sum[:])
 
-	if actualSHA != expectedSHA {
+	if subtle.ConstantTimeCompare([]byte(actualSHA), []byte(expectedSHA)) != 1 {
 		return fmt.Errorf("checksum mismatch: expected %s, got %s", expectedSHA, actualSHA)
 	}
 
@@ -161,6 +164,9 @@ func (pm *PluginManager) ListPlugins() []PluginManifest {
 	for _, m := range pm.registry {
 		list = append(list, m)
 	}
+	sort.Slice(list, func(i, j int) bool {
+		return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
+	})
 	return list
 }
 
@@ -178,7 +184,7 @@ func (pm *PluginManager) ScanPluginsDirectory(dir string) (int, error) {
 
 	count := 0
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if entry.IsDir() || appledouble.SkipNameInReadDir(entry.Name()) || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 

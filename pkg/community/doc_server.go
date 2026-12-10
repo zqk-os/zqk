@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -176,13 +177,19 @@ func (s *DocServer) handleDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info, err := fileutil.Stat(targetPath)
+	realTarget, ok := isPathWithinRoot(s.cfg.DocRoot, targetPath)
+	if !ok {
+		http.Error(w, "Forbidden: symlink traversal rejected", http.StatusForbidden)
+		return
+	}
+
+	info, err := fileutil.Stat(realTarget)
 	if err != nil || info.IsDir() {
 		http.NotFound(w, r)
 		return
 	}
 
-	content, err := fileutil.ReadFile(targetPath)
+	content, err := fileutil.ReadFile(realTarget)
 	if err != nil {
 		http.Error(w, "Failed to read file", http.StatusInternalServerError)
 		return
@@ -249,6 +256,22 @@ func (s *DocServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func isPathWithinRoot(docRoot, targetPath string) (string, bool) {
+	realRoot, err := filepath.EvalSymlinks(docRoot)
+	if err != nil {
+		return "", false
+	}
+	realTarget, err := filepath.EvalSymlinks(targetPath)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(realRoot, realTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return realTarget, true
+}
+
 func (s *DocServer) scanDocs() ([]DocEntry, error) {
 	var docs []DocEntry
 	entries, err := fileutil.ReadDir(s.cfg.DocRoot)
@@ -261,10 +284,17 @@ func (s *DocServer) scanDocs() ([]DocEntry, error) {
 			continue
 		}
 		name := entry.Name()
+		if appledouble.SkipNameInReadDir(name) {
+			continue
+		}
 		if strings.HasSuffix(name, ".md") || strings.HasSuffix(name, ".txt") || strings.HasSuffix(name, ".html") {
 			fullPath := filepath.Join(s.cfg.DocRoot, name)
-			info, err := fileutil.Stat(fullPath)
-			if err != nil {
+			realTarget, ok := isPathWithinRoot(s.cfg.DocRoot, fullPath)
+			if !ok {
+				continue
+			}
+			info, err := fileutil.Stat(realTarget)
+			if err != nil || info.IsDir() {
 				continue
 			}
 
