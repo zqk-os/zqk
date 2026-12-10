@@ -21,9 +21,10 @@ const (
 
 // Showcase manages the terminal demonstration scenes.
 type Showcase struct {
-	opts DemoOptions
-	out  io.Writer
-	in   io.Reader
+	opts    DemoOptions
+	out     io.Writer
+	in      io.Reader
+	scanner *bufio.Scanner
 }
 
 // NewShowcase constructs a new showcase instance.
@@ -43,8 +44,28 @@ func NewShowcase(opts DemoOptions) *Showcase {
 	}
 }
 
+func (s *Showcase) inputScanner() *bufio.Scanner {
+	if s.scanner == nil {
+		in := s.in
+		if in == nil {
+			in = os.Stdin
+		}
+		s.scanner = bufio.NewScanner(in)
+	}
+	return s.scanner
+}
+
 // Run executes the configured terminal showcase.
 func (s *Showcase) Run() (*DemoReport, error) {
+	if s == nil {
+		return nil, fmt.Errorf("demo: showcase is nil")
+	}
+	if s.out == nil {
+		s.out = os.Stdout
+	}
+	if s.in == nil {
+		s.in = os.Stdin
+	}
 	step := strings.ToLower(strings.TrimSpace(s.opts.Step))
 	if step == "" {
 		step = StepAll
@@ -217,7 +238,7 @@ func (s *Showcase) runStarScene() (DemoSceneResult, bool) {
 	starred := false
 	if !s.opts.NonInteractive {
 		fmt.Fprintf(s.out, "\n%s%s", indentLeader, dim("Press [Enter] to exit (or type 'star' to open GitHub): "))
-		scanner := bufio.NewScanner(s.in)
+		scanner := s.inputScanner()
 		if scanner.Scan() {
 			text := strings.TrimSpace(strings.ToLower(scanner.Text()))
 			if text == "star" || text == "s" || text == "o" {
@@ -235,8 +256,12 @@ func (s *Showcase) runStarScene() (DemoSceneResult, bool) {
 	}, starred
 }
 
+func (s *Showcase) normalizedSpeed() string {
+	return strings.ToLower(strings.TrimSpace(s.opts.Speed))
+}
+
 func (s *Showcase) delay() {
-	switch s.opts.Speed {
+	switch s.normalizedSpeed() {
 	case SpeedInstant:
 		return
 	case SpeedFast:
@@ -247,12 +272,12 @@ func (s *Showcase) delay() {
 }
 
 func (s *Showcase) pause() {
-	if s.opts.NonInteractive || s.opts.Speed == SpeedInstant {
+	if s.opts.NonInteractive || s.normalizedSpeed() == SpeedInstant {
 		return
 	}
 	dim := color.New(color.Faint).SprintFunc()
 	fmt.Fprintf(s.out, "%s%s", indentLeader, dim("[Press Enter for next scene...] "))
-	scanner := bufio.NewScanner(s.in)
+	scanner := s.inputScanner()
 	scanner.Scan()
 	fmt.Fprintln(s.out)
 }
