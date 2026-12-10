@@ -147,6 +147,9 @@ func NewBatchRunner(cfg BatchConfig, executor ScenarioExecutor) (*BatchRunner, e
 
 // DefaultScenarioExecutor simulates an evaluation execution with synthetic token consumption.
 func DefaultScenarioExecutor(ctx context.Context, sc Scenario) (int64, int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	simTimer := time.NewTimer(10 * time.Millisecond)
 	defer simTimer.Stop()
 	select {
