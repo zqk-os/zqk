@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io"
 	"os"
 	"os/exec"
