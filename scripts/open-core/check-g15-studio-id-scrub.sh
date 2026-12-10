@@ -14,19 +14,35 @@ say() { printf '%s\n' "$*"; }
 say "# G15 studio-ID scrub (non-test product Go)"
 say "root=$ROOT"
 
-PATHS=""
+set --
 for p in pkg cmd/zqk cmd/zqk-community; do
-  [ -d "$ROOT/$p" ] && PATHS="$PATHS $ROOT/$p"
+  [ -d "$ROOT/$p" ] && set -- "$@" "$ROOT/$p"
 done
-[ -n "$PATHS" ] || { say "FAIL: no product Go trees"; exit 1; }
+[ "$#" -gt 0 ] || { say "FAIL: no product Go trees"; exit 1; }
 
 # Long-form studio CAS IDs only (not symbolic POL-WORKFLOW-VDS product names).
 ID_PAT='(BLI|REQ|DEC|PRI|ATK|CRIT|TEST|GOAL|CVS|POL)-[0-9]{13,}-[a-f0-9]{6,}'
 
+HITS=""
+STATUS=0
 if command -v rg >/dev/null 2>&1; then
-  HITS=$(rg -n --glob '*.go' --glob '!*_test.go' -e "$ID_PAT" $PATHS 2>/dev/null || true)
+  set +e
+  HITS=$(rg -n --glob '*.go' --glob '!*_test.go' -e "$ID_PAT" -- "$@")
+  STATUS=$?
+  set -e
+  if [ "$STATUS" -gt 1 ]; then
+    say "FAIL: rg execution error (exit $STATUS) during G15 scrub"
+    exit "$STATUS"
+  fi
 else
-  HITS=$(git -C "$ROOT" grep -n -E "$ID_PAT" -- 'pkg/**.go' 'cmd/zqk/**.go' 'cmd/zqk-community/**.go' ':!*_test.go' 2>/dev/null || true)
+  set +e
+  HITS=$(git -C "$ROOT" grep -n -E "$ID_PAT" -- 'pkg/**.go' 'cmd/zqk/**.go' 'cmd/zqk-community/**.go' ':!*_test.go')
+  STATUS=$?
+  set -e
+  if [ "$STATUS" -gt 1 ]; then
+    say "FAIL: git grep execution error (exit $STATUS) during G15 scrub"
+    exit "$STATUS"
+  fi
 fi
 
 if [ -n "$HITS" ]; then

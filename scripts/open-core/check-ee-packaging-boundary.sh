@@ -52,6 +52,13 @@ fi
 
 ROOT=${1:-}
 MODE=${2:-community}
+case "$MODE" in
+	community|studio-ee-allowed|packaging) ;;
+	*)
+		say "FAIL: unsupported mode '$MODE' (expected: community | studio-ee-allowed | packaging)"
+		exit 2
+		;;
+esac
 if [ -z "$ROOT" ]; then
 	ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 fi
@@ -123,7 +130,11 @@ if [ -d "$DIST" ]; then
 	FOUND=""
 	for archive in "$DIST"/*.tar.gz "$DIST"/*.tgz; do
 		[ -f "$archive" ] || continue
-		if tar -tzf "$archive" 2>/dev/null | grep -E '(^|/)(zqk-admin|zqk-neuron)(/|$)' >/dev/null 2>&1; then
+		if ! ARCHIVE_ENTRIES=$(tar -tzf "$archive" 2>/dev/null); then
+			fail_msg "failed to inspect dist archive (corrupt or unreadable): $archive"
+			continue
+		fi
+		if printf '%s\n' "$ARCHIVE_ENTRIES" | grep -E '(^|/)(zqk-admin|zqk-neuron)(/|$)' >/dev/null 2>&1; then
 			FOUND="${FOUND}${archive} "
 		fi
 	done
