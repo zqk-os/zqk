@@ -39,6 +39,8 @@ const (
 	// Error messages
 	errMsgGHClientNotConfigured     = "github client not configured"
 	errMsgLinearClientNotConfigured = "linear client not configured"
+	errMsgSyncEngineNil             = "sync engine is nil"
+	errMsgKernelStoreNotConfigured  = "kernel store not configured"
 	fmtErrListGitHubIssues          = "listing github issues: %w"
 	fmtErrQueryKernelStore          = "querying store: %w"
 	fmtErrInsertMappedItem          = "inserting mapped item: %w"
@@ -278,6 +280,9 @@ func MapLinearIssueToKernel(lin LinearIssue) *BacklogItemSyncData {
 
 // MapKernelToGitHub maps a kernel BacklogItemSyncData to an outgoing GitHubIssue.
 func MapKernelToGitHub(item *BacklogItemSyncData) GitHubIssue {
+	if item == nil {
+		return GitHubIssue{}
+	}
 	state := "open"
 	if item.Status == StatusComplete {
 		state = "closed"
@@ -312,6 +317,9 @@ func MapKernelToGitHub(item *BacklogItemSyncData) GitHubIssue {
 
 // MapKernelToLinear maps a kernel BacklogItemSyncData to an outgoing LinearIssue.
 func MapKernelToLinear(item *BacklogItemSyncData) LinearIssue {
+	if item == nil {
+		return LinearIssue{}
+	}
 	state := "Todo"
 	switch item.Status {
 	case StatusComplete:
@@ -353,8 +361,14 @@ func MapKernelToLinear(item *BacklogItemSyncData) LinearIssue {
 }
 
 func (e *SyncEngine) withSyncLock(fn func() (SyncStats, error)) (SyncStats, error) {
+	if e == nil {
+		return SyncStats{}, errors.New(errMsgSyncEngineNil)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.store == nil {
+		return SyncStats{}, errors.New(errMsgKernelStoreNotConfigured)
+	}
 	return fn()
 }
 
@@ -464,7 +478,7 @@ func (e *SyncEngine) PushKernelToGitHub(ctx context.Context) (SyncStats, error) 
 		}
 
 		for _, item := range items {
-			if item.ExternalSource != SourceGitHub {
+			if item == nil || item.ExternalSource != SourceGitHub {
 				continue
 			}
 
@@ -499,12 +513,12 @@ func (e *SyncEngine) PushKernelToLinear(ctx context.Context) (SyncStats, error) 
 		}
 
 		for _, item := range items {
-			if item.ExternalSource != SourceLinear {
+			if item == nil || item.ExternalSource != SourceLinear {
 				continue
 			}
 
-			linID := strings.TrimPrefix(item.ExternalID, "linear-")
-			if linID == "" {
+			linID, ok := strings.CutPrefix(item.ExternalID, "linear-")
+			if !ok || strings.TrimSpace(linID) == "" {
 				continue
 			}
 
