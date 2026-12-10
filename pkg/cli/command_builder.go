@@ -384,6 +384,9 @@ func (b *CommandBuilder) WithQueryFlags() *CommandBuilder {
 
 // Build creates and returns the cobra.Command
 func (b *CommandBuilder) Build() *cobra.Command {
+	if b == nil {
+		return &cobra.Command{SilenceUsage: true}
+	}
 	cmd := &cobra.Command{
 		Annotations: b.annotations,
 
@@ -436,7 +439,9 @@ func (b *CommandBuilder) Build() *cobra.Command {
 		case FlagTypeString:
 			defaultValue := ""
 			if flagConfig.Default != nil {
-				defaultValue = flagConfig.Default.(string)
+				if s, ok := flagConfig.Default.(string); ok {
+					defaultValue = s
+				}
 			}
 			if flagConfig.Shorthand != emptyValue {
 				cmd.Flags().StringP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
@@ -446,7 +451,9 @@ func (b *CommandBuilder) Build() *cobra.Command {
 		case FlagTypeBool:
 			defaultValue := false
 			if flagConfig.Default != nil {
-				defaultValue = flagConfig.Default.(bool)
+				if bv, ok := flagConfig.Default.(bool); ok {
+					defaultValue = bv
+				}
 			}
 			if flagConfig.Shorthand != emptyValue {
 				cmd.Flags().BoolP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
@@ -456,7 +463,12 @@ func (b *CommandBuilder) Build() *cobra.Command {
 		case FlagTypeInt:
 			defaultValue := 0
 			if flagConfig.Default != nil {
-				defaultValue = flagConfig.Default.(int)
+				switch v := flagConfig.Default.(type) {
+				case int:
+					defaultValue = v
+				case int64:
+					defaultValue = int(v)
+				}
 			}
 			if flagConfig.Shorthand != emptyValue {
 				cmd.Flags().IntP(flagConfig.Name, flagConfig.Shorthand, defaultValue, flagConfig.Description)
@@ -526,6 +538,9 @@ func (b *CommandBuilder) Build() *cobra.Command {
 
 	// Add subcommands
 	for _, subcmd := range b.subcommands {
+		if subcmd == nil {
+			continue
+		}
 		cmd.AddCommand(subcmd)
 	}
 
@@ -650,6 +665,12 @@ func (b *CRUDCommandBuilder) WithQueryFlags() *CRUDCommandBuilder {
 // ApplyBuilder merges overrides into a generated builder command.
 // This facilitates incremental migration of legacy cobra.Command definitions to spec-driven builders.
 func ApplyBuilder(builder *cobra.Command, overrides *cobra.Command) *cobra.Command {
+	if builder == nil {
+		return overrides
+	}
+	if overrides == nil {
+		return builder
+	}
 	if overrides.Use != "" {
 		builder.Use = overrides.Use
 	}
