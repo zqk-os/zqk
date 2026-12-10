@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,15 @@ func NewGeminiAdapter(logger logging.Logger) *GeminiAdapter {
 }
 
 func (a *GeminiAdapter) Ingest(ctx context.Context, dir string) error {
+	if a == nil {
+		return errors.New("gemini adapter is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := fileutil.Stat(dir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
@@ -45,6 +55,9 @@ func (a *GeminiAdapter) Ingest(ctx context.Context, dir string) error {
 		if err != nil {
 			return err
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if d.IsDir() {
 			return nil
 		}
@@ -62,7 +75,8 @@ func (a *GeminiAdapter) Ingest(ctx context.Context, dir string) error {
 				logging.Fluent(a.Logger).Error("Failed to translate agent file", transErr).Path(path).Log()
 				return transErr
 			}
-			logging.Fluent(a.Logger).Info("Ingested agent file").Path(path).String(objects.FieldKeyKind, obj[objects.FieldKeyKind].(string)).Log()
+			kindStr, _ := obj[objects.FieldKeyKind].(string)
+			logging.Fluent(a.Logger).Info("Ingested agent file").Path(path).String(objects.FieldKeyKind, kindStr).Log()
 		}
 		return nil
 	})
