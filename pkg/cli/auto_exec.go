@@ -64,8 +64,11 @@ func NewAutoExecPipeline(store storage.ObjectStorageProvider) *AutoExecPipeline 
 
 // Execute runs the autonomous execution loop end-to-end against a target or discovered BLI.
 func (p *AutoExecPipeline) Execute(ctx context.Context, sec *pkgctx.SecurityContext, opts AutoExecOptions) (*AutoExecResult, error) {
-	if p.Storage == nil {
+	if p == nil || p.Storage == nil {
 		return nil, errfmt.Errorf("storage provider is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if sec == nil {
 		sec = pkgctx.NewSystemSecurityContext()
@@ -338,16 +341,19 @@ func (p *AutoExecPipeline) verifyAndLatch(ctx context.Context, sec *pkgctx.Secur
 		}
 
 		pathOrID, _ := tc["path_or_id"].(string)
-		passed := true
+		passed := false
 		if p.Verifier != nil {
 			ok, _, err := p.Verifier(ctx, tcID, pathOrID)
-			if err != nil || !ok {
-				passed = false
+			if err == nil && ok {
+				passed = true
 			}
-		} else if pathOrID != "" {
-			cmd := execwrap.CommandContext(ctx, "go", "test", "-v", pathOrID)
-			if err := cmd.Run(); err != nil {
-				passed = false
+		} else {
+			trimmedTarget := strings.TrimSpace(pathOrID)
+			if isSafeGoTestTarget(trimmedTarget) {
+				cmd := execwrap.CommandContext(ctx, "go", "test", "-v", trimmedTarget)
+				if err := cmd.Run(); err == nil {
+					passed = true
+				}
 			}
 		}
 
@@ -370,6 +376,18 @@ func (p *AutoExecPipeline) verifyAndLatch(ctx context.Context, sec *pkgctx.Secur
 	}
 
 	return verifiedTests, latchedCrits, nil
+}
+
+func isSafeGoTestTarget(target string) bool {
+	if target == "" || strings.HasPrefix(target, "-") {
+		return false
+	}
+	for _, r := range target {
+		if r <= 0x1f || r == 0x7f || r == ' ' || r == '\t' {
+			return false
+		}
+	}
+	return true
 }
 
 func priorityRank(v any) int {
