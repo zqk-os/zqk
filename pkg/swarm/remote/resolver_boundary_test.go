@@ -96,7 +96,7 @@ func TestNormalizeCloneURL_BoundaryCases(t *testing.T) {
 		{
 			target:   "git@github.com:org/repo.git",
 			wantURL:  "git@github.com:org/repo.git",
-			wantSlug: "git@github.com:org/repo",
+			wantSlug: "org/repo",
 		},
 		{
 			target:   "git@single-segment.git",
