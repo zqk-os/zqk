@@ -272,11 +272,23 @@ func isProcessableMimeType(mimeType string) bool {
 	return mimeType != "application/octet-stream"
 }
 
-// normalizeResourcePath calculates the relative path from project root and normalizes it
-// Returns the normalized path and true if successful, empty string and false otherwise
+// normalizeResourcePath calculates the relative path from project root and normalizes it.
+// Returns the normalized path and true if filePath is strictly contained within projectRoot
+// (both lexically and after symlink resolution), empty string and false otherwise.
 func normalizeResourcePath(filePath, projectRoot string) (string, bool) {
-	relPath, err := filepath.Rel(projectRoot, filePath)
+	absRoot, err := filepath.Abs(projectRoot)
 	if err != nil {
+		return "", false
+	}
+	absFile, err := filepath.Abs(filePath)
+	if err != nil {
+		return "", false
+	}
+	relPath, err := filepath.Rel(absRoot, absFile)
+	if err != nil || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	if !isContainedWithinRealRoot(absRoot, absFile) {
 		return "", false
 	}
 	return filepath.ToSlash(relPath), true

@@ -616,7 +616,35 @@ func sanitizeCoreGrepPath(projectRoot, rawPath string) (string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", errfmt.Errorf("search path %q escapes project root", rawPath)
 	}
+	if !isContainedWithinRealRoot(absRoot, absTarget) {
+		return "", errfmt.Errorf("search path %q escapes project root via symlink", rawPath)
+	}
 	return rel, nil
+}
+
+// isContainedWithinRealRoot verifies that absTarget (or its nearest existing ancestor
+// when absTarget does not yet exist) resolves via symlinks to a path strictly within absRoot.
+func isContainedWithinRealRoot(absRoot, absTarget string) bool {
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return false
+	}
+	candidate := absTarget
+	for {
+		realTarget, evalErr := filepath.EvalSymlinks(candidate)
+		if evalErr == nil {
+			rel, relErr := filepath.Rel(realRoot, realTarget)
+			return relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+		}
+		if !fileutil.IsNotExist(evalErr) {
+			return false
+		}
+		parent := filepath.Dir(candidate)
+		if parent == candidate {
+			return false
+		}
+		candidate = parent
+	}
 }
 
 func coreToolIntArg(args map[string]any, key string, fallback int) int {
