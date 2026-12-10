@@ -33,16 +33,17 @@ func readRepoFile(t *testing.T, repoRoot string, parts ...string) string {
 	return string(content)
 }
 
-// TestCIAntiIdle_StaticFloorInvariant verifies that .github/workflows/ci.yml enforces
-// fail-fast: true across matrix jobs, and .agents/AGENTS.md codifies the strict
+// TestCIAntiIdle_StaticFloorInvariant verifies that .github/workflows/ci.yml keeps
+// sibling unit shards running when one fails, and .agents/AGENTS.md codifies the
 // anti-polling timer directive.
 func TestCIAntiIdle_StaticFloorInvariant(t *testing.T) {
 	repoRoot := findRepoRoot(t)
 
-	// Invariant 1: ci.yml enforces fail-fast: true in unit-tests matrix
+	// Invariant 1: one red shard must not cancel the others. fail-fast: true hid
+	// the remaining partitions and made the tip look idle while CI was still red.
 	ciStr := readRepoFile(t, repoRoot, ".github", "workflows", "ci.yml")
-	assert.Contains(t, ciStr, "fail-fast: true", "CI workflow unit-tests matrix must enforce fail-fast: true")
-	assert.NotContains(t, ciStr, "fail-fast: false", "CI workflow unit-tests matrix must NOT allow fail-fast: false")
+	assert.Contains(t, ciStr, "fail-fast: false", "CI workflow unit-tests matrix must keep sibling shards running")
+	assert.NotContains(t, ciStr, "fail-fast: true", "CI workflow unit-tests matrix must not cancel siblings on the first failure")
 
 	// Invariant 2: .agents/AGENTS.md explicitly mandates anti-polling and in-flight pipelining
 	agentsStr := readRepoFile(t, repoRoot, ".agents", "AGENTS.md")
