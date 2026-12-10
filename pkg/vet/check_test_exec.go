@@ -5,10 +5,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -30,9 +30,9 @@ func walkTestFileCallExprs(root string, cfg *GatesConfig, visitor func(fset *tok
 			continue
 		}
 
-		err := filepath.Walk(absDir, func(path string, info os.FileInfo, walkErr error) error {
-			if walkErr != nil || info.IsDir() {
-				return walkErr
+		err := filepath.Walk(absDir, func(path string, info fileutil.FileInfo, walkErr error) error {
+			if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
+				return nil
 			}
 			if !strings.HasSuffix(info.Name(), "_test.go") {
 				return nil

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/acronyms"
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -100,7 +101,7 @@ func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error)
 	var findings []Finding
 
 	err := filepath.Walk(docsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
-		if walkErr != nil || info.IsDir() {
+		if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
 			return nil
 		}
 
