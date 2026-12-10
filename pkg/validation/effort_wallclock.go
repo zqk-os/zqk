@@ -2,6 +2,7 @@ package validation
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,6 +28,10 @@ var (
 // Qualitative tokens (small/medium/large) return ok=false.
 // Ranges use the upper bound.
 func ParseEffortHours(raw string) (hours float64, ok bool) {
+	return parseEffortHoursDepth(raw, 0)
+}
+
+func parseEffortHoursDepth(raw string, depth int) (hours float64, ok bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return 0, false
@@ -36,39 +41,42 @@ func ParseEffortHours(raw string) (hours float64, ok bool) {
 	case "small", "medium", "large", "xl", "xs", "tiny", "huge":
 		return 0, false
 	}
-	if m := effortRangeRE.FindStringSubmatch(s); m != nil {
-		_, okLo := ParseEffortHours(m[1])
-		hi, okHi := ParseEffortHours(m[2])
-		if okHi {
-			return hi, true
+	if depth == 0 {
+		if m := effortRangeRE.FindStringSubmatch(s); m != nil {
+			_, okLo := parseEffortHoursDepth(m[1], depth+1)
+			hi, okHi := parseEffortHoursDepth(m[2], depth+1)
+			if okLo && okHi {
+				return hi, true
+			}
+			return 0, false
 		}
-		if okLo {
-			lo, _ := ParseEffortHours(m[1])
-			return lo, true
-		}
-		return 0, false
 	}
 	m := effortTokenRE.FindStringSubmatch(s)
 	if m == nil {
 		return 0, false
 	}
 	n, err := strconv.ParseFloat(m[1], 64)
-	if err != nil || n < 0 {
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
 		return 0, false
 	}
+	var out float64
 	unit := strings.ToLower(m[2])
 	switch unit {
 	case "", "h", "hr", "hrs", "hour", "hours":
-		return n, true
+		out = n
 	case "m", "min", "mins", "minute", "minutes":
-		return n / 60.0, true
+		out = n / 60.0
 	case "d", "day", "days":
-		return n * 24, true
+		out = n * 24
 	case "w", "wk", "week", "weeks":
-		return n * 24 * 7, true
+		out = n * 24 * 7
 	default:
 		return 0, false
 	}
+	if math.IsNaN(out) || math.IsInf(out, 0) {
+		return 0, false
+	}
+	return out, true
 }
 
 func parseObjectTime(obj map[string]any, key string) (time.Time, bool) {
@@ -112,8 +120,11 @@ func effortWallSpanHours(obj map[string]any) (wallH float64, ok bool, inverted b
 
 // FormatEffortHours formats a non-negative hour count as an effort string (e.g. "32h").
 func FormatEffortHours(hours float64) string {
-	if hours < 0 {
-		hours = 0
+	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours <= 0 {
+		return "0h"
+	}
+	if hours >= float64(math.MaxInt) {
+		return fmt.Sprintf("%.2fh", hours)
 	}
 	// Prefer whole hours when within 1 minute of an integer.
 	rounded := float64(int(hours + 1e-9))
@@ -125,8 +136,11 @@ func FormatEffortHours(hours float64) string {
 
 // formatEffortHoursFloor formats a wall-clock span conservatively (never above wall).
 func formatEffortHoursFloor(hours float64) string {
-	if hours < 0 {
-		hours = 0
+	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours <= 0 {
+		return "0h"
+	}
+	if hours >= float64(math.MaxInt) {
+		return fmt.Sprintf("%.2fh", hours)
 	}
 	whole := int(hours) // toward zero for positive spans
 	if whole == 0 && hours > 0 {
