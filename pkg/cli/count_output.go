@@ -53,6 +53,10 @@ func OutputCount(result *CountResult, format, kind, groupBy string) ([]byte, err
 
 func buildCountOutputMap(result *CountResult, groupBy string) map[string]any {
 	output := make(map[string]any)
+	if result == nil {
+		output[countOutKeyCount] = 0
+		return output
+	}
 
 	if groupBy != emptyValue && len(result.Groups) > 0 {
 		counts := make(map[string]int, len(result.Groups))
@@ -108,6 +112,9 @@ func OutputCountYAML(result *CountResult, groupBy string) ([]byte, error) {
 
 // OutputCountTable formats count results in table format
 func OutputCountTable(result *CountResult, kind, groupBy string) ([]byte, error) {
+	if result == nil {
+		result = &CountResult{}
+	}
 	var buf strings.Builder
 
 	if groupBy != emptyValue && len(result.Groups) > 0 {
