@@ -622,6 +622,12 @@ func (h *FormatHandlerWithPermissions) Stream(ctx context.Context, data any, wri
 			}
 			select {
 			case <-ctx.Done():
+				if !retryTimer.Stop() {
+					select {
+					case <-retryTimer.C:
+					default:
+					}
+				}
 				return ctx.Err()
 			case <-retryTimer.C:
 			}
