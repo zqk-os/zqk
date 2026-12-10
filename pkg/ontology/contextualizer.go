@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/when"
@@ -20,8 +21,13 @@ func NewContextualizer(manager OntologyManager) *Contextualizer {
 
 // Contextualize maps the external data representation to the active ontology layer.
 func (c *Contextualizer) Contextualize(ctx context.Context, externalData map[string]any) (map[string]any, error) {
-	kind := objects.GetString(externalData, "kind")
-	id := objects.GetString(externalData, "id")
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	kind := strings.TrimSpace(objects.GetString(externalData, "kind"))
+	id := strings.TrimSpace(objects.GetString(externalData, "id"))
 
 	// Use when.When for conditional logic
 	var result map[string]any
