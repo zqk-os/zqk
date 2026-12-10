@@ -565,6 +565,10 @@ func Execute() {
 	// CRITICAL: Flush BEFORE error handling - otherwise os.Exit(1) prevents flush and creates
 	// stale index entries (files written but index not persisted). See core-backlog.
 	if !isHelpOrVersion {
+		// Reverse-ref writes are debounced. A CLI that exits first leaves the on-disk
+		// index pointing at deleted objects, so whats-next reports silent object loss
+		// while a later system check can still look clean.
+		storage.FlushReverseReferenceIndexPersist()
 		drainCtx, drainCancel := context.WithTimeout(context.Background(), 5*time.Second) // Background: shutdown drain // Background: request-or-shutdown derived
 		if drainErr := storage.GetGlobalShutdownCoordinator().DrainAll(drainCtx); drainErr != nil {
 			logging.Fluent(logging.NewLogger(os.Stderr, logging.WarnLevel, logging.NewTextFormatter(drainCtx))).
