@@ -64,20 +64,48 @@ func (a *Adapter) GlobalConfigPath() string {
 // IsGlobalMCPConfig reports whether configPath is the Cursor host-global
 // ~/.cursor/mcp.json pin (not a project workspace .cursor/mcp.json).
 func IsGlobalMCPConfig(projectRoot, configPath string) bool {
-	clean := filepath.Clean(strings.TrimSpace(configPath))
+	trimmed := strings.TrimSpace(configPath)
+	if trimmed == "" {
+		return false
+	}
+	clean := filepath.Clean(trimmed)
 	if clean == "" || clean == "." {
 		return false
 	}
 	if filepath.Base(clean) != ConfigFile || filepath.Base(filepath.Dir(clean)) != ConfigDir {
 		return false
 	}
-	if projectRoot != "" {
-		ws := filepath.Clean(filepath.Join(projectRoot, ConfigDir, ConfigFile))
-		if clean == ws {
+	if strings.TrimSpace(projectRoot) != "" {
+		ws := filepath.Clean(filepath.Join(strings.TrimSpace(projectRoot), ConfigDir, ConfigFile))
+		if clean == ws || canonicalComparablePath(clean) == canonicalComparablePath(ws) {
 			return false
 		}
 	}
 	return true
+}
+
+// canonicalComparablePath resolves absolute paths and existing symlinked parent
+// directories (e.g. /var -> /private/var on macOS) so equivalent workspace paths
+// compare equal even when mcp.json does not yet exist on disk.
+func canonicalComparablePath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	// If the leaf file (or .cursor dir) does not exist yet, resolve the nearest existing ancestor.
+	dir := filepath.Dir(abs)
+	tail := filepath.Base(abs)
+	for dir != filepath.Dir(dir) {
+		if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(resolvedDir, tail)
+		}
+		tail = filepath.Join(filepath.Base(dir), tail)
+		dir = filepath.Dir(dir)
+	}
+	return abs
 }
 
 // ReadMCPPin extracts ZQK_PROJECT_ROOT (or cwd that looks like a kernel root)
