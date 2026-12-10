@@ -28,14 +28,24 @@ type pkgSem struct {
 	waiters []chan struct{}
 }
 
-func (sem *pkgSem) releaseAndWake() {
-	sem.inUse--
+func (sem *pkgSem) wakeWaiters() {
 	for sem.inUse < sem.limit && len(sem.waiters) > 0 {
 		ch := sem.waiters[0]
+		sem.waiters[0] = nil
 		sem.waiters = sem.waiters[1:]
 		sem.inUse++
 		close(ch)
 	}
+	if len(sem.waiters) == 0 {
+		sem.waiters = nil
+	}
+}
+
+func (sem *pkgSem) releaseAndWake() {
+	if sem.inUse > 0 {
+		sem.inUse--
+	}
+	sem.wakeWaiters()
 }
 
 // MapConcurrencyLimiter limits concurrent execution of run_wrapper jobs by package path.
@@ -79,12 +89,7 @@ func (l *MapConcurrencyLimiter) MergeLimits(next map[string]int) {
 					delete(l.limits, pp)
 					if sem, ok := l.sems[pp]; ok {
 						sem.limit = defaultMaxConcurrentPerPackage
-						for sem.inUse < sem.limit && len(sem.waiters) > 0 {
-							ch := sem.waiters[0]
-							sem.waiters = sem.waiters[1:]
-							sem.inUse++
-							close(ch)
-						}
+						sem.wakeWaiters()
 					}
 					continue
 				}
@@ -100,12 +105,7 @@ func (l *MapConcurrencyLimiter) MergeLimits(next map[string]int) {
 				}
 				if sem, ok := l.sems[pp]; ok {
 					sem.limit = v
-					for sem.inUse < sem.limit && len(sem.waiters) > 0 {
-						ch := sem.waiters[0]
-						sem.waiters = sem.waiters[1:]
-						sem.inUse++
-						close(ch)
-					}
+					sem.wakeWaiters()
 				}
 			}
 			return nil
@@ -130,6 +130,15 @@ func (l *MapConcurrencyLimiter) getOrCreateSem(packagePath string) *pkgSem {
 // Returns nil on success. Call Release(packagePath) when the job finishes.
 // Uses RunInLockWithLogger for the critical section (lock ordering: see LOCK_ORDERING.md).
 func (l *MapConcurrencyLimiter) Acquire(ctx context.Context, packagePath string) error {
+	if l == nil {
+		return errfmt.Errorf("concurrency limiter is nil")
+	}
+	if ctx == nil {
+		return errfmt.Errorf("context cannot be nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if packagePath == "" {
 		return nil
 	}
@@ -174,7 +183,12 @@ func (l *MapConcurrencyLimiter) Acquire(ctx context.Context, packagePath string)
 				}
 				for i, w := range sem.waiters {
 					if w == waitCh {
-						sem.waiters = append(sem.waiters[:i], sem.waiters[i+1:]...)
+						copy(sem.waiters[i:], sem.waiters[i+1:])
+						sem.waiters[len(sem.waiters)-1] = nil
+						sem.waiters = sem.waiters[:len(sem.waiters)-1]
+						if len(sem.waiters) == 0 {
+							sem.waiters = nil
+						}
 						return nil
 					}
 				}
@@ -196,7 +210,7 @@ func (l *MapConcurrencyLimiter) releaseSemLocked(packagePath string) {
 // Release releases the slot for the package path. Must be called once per successful Acquire.
 // Uses RunInLockWithLogger for the critical section (lock ordering: see LOCK_ORDERING.md).
 func (l *MapConcurrencyLimiter) Release(packagePath string) {
-	if packagePath == "" {
+	if l == nil || packagePath == "" {
 		return
 	}
 	_ = concurrency.RunInLockWithLogger(
@@ -261,6 +275,9 @@ func (l *MapConcurrencyLimiter) Snapshot(packagePath string) (limit int, inUse i
 
 // ShouldLimit returns true if this package path has a concurrency limit.
 func (l *MapConcurrencyLimiter) ShouldLimit(packagePath string) bool {
+	if l == nil {
+		return false
+	}
 	var result bool
 	_ = concurrency.RunInLockWithLogger(
 		&l.mu, "SchedulerPackageLimiterShouldLimit", logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
