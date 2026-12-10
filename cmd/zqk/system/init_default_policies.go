@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/bootstrap"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -163,6 +164,9 @@ func loadDefaultPolicyTemplates(projectRoot string) ([]map[string]any, error) {
 			continue
 		}
 		name := ent.Name()
+		if appledouble.SkipNameInReadDir(name) {
+			continue
+		}
 		if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
 			continue
 		}

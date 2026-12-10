@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/bootstrap"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -166,6 +167,9 @@ func loadYAMLTemplates(projectRoot, relDir string, embedded func() []map[string]
 		}
 	}
 	if dir == emptyValue {
+		if embedded == nil {
+			return nil, nil
+		}
 		return embedded(), nil
 	}
 
@@ -179,6 +183,9 @@ func loadYAMLTemplates(projectRoot, relDir string, embedded func() []map[string]
 			continue
 		}
 		name := ent.Name()
+		if appledouble.SkipNameInReadDir(name) {
+			continue
+		}
 		if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml") {
 			continue
 		}
@@ -193,6 +200,9 @@ func loadYAMLTemplates(projectRoot, relDir string, embedded func() []map[string]
 		templates = append(templates, obj)
 	}
 	if len(templates) == 0 {
+		if embedded == nil {
+			return nil, nil
+		}
 		return embedded(), nil
 	}
 	return templates, nil

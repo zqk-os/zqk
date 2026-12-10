@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -20,20 +21,27 @@ import (
 // full-dir prewarm is needed; otherwise prefer EnsureReady.
 func prewarmSpecCacheForValidation(checkCtx *AsyncCheckContext) error {
 	startTime := time.Now()
+	var logger logging.Logger
+	if checkCtx != nil {
+		logger = checkCtx.Logger
+	}
 	specLoader := objects.GetGlobalSpecLoader()
+	if specLoader == nil {
+		return nil
+	}
 
 	// Get specs directory
 	specsDir := objects.FindSpecsDir()
 	if specsDir == emptyValue {
 		// Fallback: pre-warm common specs by name
-		return prewarmCommonSpecsByName(specLoader, checkCtx.Logger)
+		return prewarmCommonSpecsByName(specLoader, logger)
 	}
 
 	// Scan directory for all YAML files and load them
 	entries, err := fileutil.ReadDir(specsDir)
 	if err != nil {
 		// Fallback to common specs
-		return prewarmCommonSpecsByName(specLoader, checkCtx.Logger)
+		return prewarmCommonSpecsByName(specLoader, logger)
 	}
 
 	loadedCount := 0
@@ -44,7 +52,7 @@ func prewarmSpecCacheForValidation(checkCtx *AsyncCheckContext) error {
 		// Check context cancellation
 		select {
 		case <-ctx.Done():
-			logging.Fluent(checkCtx.Logger).Debug("Spec cache pre-warming cancelled").
+			logging.Fluent(logger).Debug("Spec cache pre-warming cancelled").
 				Int("loaded", loadedCount).
 				WithError(ctx.Err()).
 				Log()
@@ -56,25 +64,29 @@ func prewarmSpecCacheForValidation(checkCtx *AsyncCheckContext) error {
 			continue
 		}
 
+		specFile := entry.Name()
+		if appledouble.SkipNameInReadDir(specFile) {
+			continue
+		}
+
 		// Only process YAML files
-		if !strings.HasSuffix(entry.Name(), ".yaml") && !strings.HasSuffix(entry.Name(), ".yml") {
+		if !strings.HasSuffix(specFile, ".yaml") && !strings.HasSuffix(specFile, ".yml") {
 			continue
 		}
 
 		// Skip placeholder files
-		if strings.HasSuffix(entry.Name(), "_placeholder.yaml") {
+		if strings.HasSuffix(specFile, "_placeholder.yaml") {
 			continue
 		}
 
 		// Load spec to warm cache (best-effort, errors are OK)
-		specFile := entry.Name()
 		if _, err := specLoader.LoadSpecWithInheritance(specFile); err == nil {
 			loadedCount++
 		}
 	}
 
 	duration := time.Since(startTime)
-	logging.Fluent(checkCtx.Logger).Info("Spec cache pre-warming completed").
+	logging.Fluent(logger).Info("Spec cache pre-warming completed").
 		Int("loaded", loadedCount).
 		String("duration", duration.String()).
 		Log()
@@ -84,6 +96,9 @@ func prewarmSpecCacheForValidation(checkCtx *AsyncCheckContext) error {
 
 // prewarmCommonSpecsByName pre-warms common specs by name (fallback)
 func prewarmCommonSpecsByName(specLoader *objects.SpecLoader, logger logging.Logger) error {
+	if specLoader == nil {
+		return nil
+	}
 	commonSpecs := []string{
 		objects.KindBacklogItem, objects.KindRequirement, objects.KindPolicy, objects.KindAccount,
 		objects.KindGoal, objects.KindWorkstream, objects.KindTestCase, objects.KindCriteria, objects.KindDecision,
