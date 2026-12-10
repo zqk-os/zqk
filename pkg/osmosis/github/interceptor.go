@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
@@ -15,6 +16,7 @@ import (
 var (
 	ErrRateLimitExceeded = errors.New("github api rate limit exceeded")
 	ErrExecutionBlocked  = errors.New("execution blocked by interceptor policy")
+	ErrInvalidToolName   = errors.New("interceptor tool name cannot be blank")
 )
 
 // Interceptor handles proxying Git and GitHub CLI commands, enforcing
@@ -36,6 +38,13 @@ func NewInterceptor(toolName string, limiter circuitbreaker.RateLimiter, tracker
 
 // Execute runs the intercepted command, applies rate limits, and logs telemetry.
 func (i *Interceptor) Execute(ctx context.Context, args []string) ([]byte, error) {
+	if i == nil || strings.TrimSpace(i.toolName) == "" {
+		return nil, ErrInvalidToolName
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	// 1. Rate limiting check
 	if i.limiter != nil && !i.limiter.Allow(i.toolName) {
 		if i.tracker != nil {
@@ -61,7 +70,8 @@ func (i *Interceptor) Execute(ctx context.Context, args []string) ([]byte, error
 	duration := time.Since(start)
 	exitCode := 0
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
 			exitCode = exitErr.ExitCode()
 		} else {
 			exitCode = -1
