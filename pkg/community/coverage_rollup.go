@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -274,7 +275,7 @@ func WriteVerifiedCoverageArtifact(dir string, report *CoverageRollupReport) (st
 	finalPayload = append(finalPayload, '\n')
 
 	artifactPath := filepath.Join(dir, CoverageArtifactFilename)
-	if err := fileutil.WriteFile(artifactPath, finalPayload, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(artifactPath, finalPayload, paths.FilePerm644); err != nil {
 		return "", "", fmt.Errorf("coverage rollup: write artifact: %w", err)
 	}
 
@@ -283,7 +284,7 @@ func WriteVerifiedCoverageArtifact(dir string, report *CoverageRollupReport) (st
 	onDiskDigest := hex.EncodeToString(onDiskSum[:])
 	checksumPath := artifactPath + ".sha256"
 	checksumLine := fmt.Sprintf("%s  %s\n", onDiskDigest, CoverageArtifactFilename)
-	if err := fileutil.WriteFile(checksumPath, []byte(checksumLine), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(checksumPath, []byte(checksumLine), paths.FilePerm644); err != nil {
 		return "", "", fmt.Errorf("coverage rollup: write checksum: %w", err)
 	}
 
@@ -312,7 +313,7 @@ func VerifyCoverageArtifact(artifactPath string) (*CoverageRollupReport, error) 
 	expected := strings.ToLower(fields[0])
 	actualSum := sha256.Sum256(data)
 	actual := hex.EncodeToString(actualSum[:])
-	if !strings.EqualFold(expected, actual) {
+	if subtle.ConstantTimeCompare([]byte(expected), []byte(actual)) != 1 {
 		return nil, fmt.Errorf("%w: expected %s got %s", ErrCoverageArtifactTampered, expected, actual)
 	}
 
