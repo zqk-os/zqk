@@ -194,6 +194,8 @@ func TestAllocateSequenceRange_Boundaries(t *testing.T) {
 }
 
 func TestQueueManager_IsDrainedAndPendingCount(t *testing.T) {
+	// ci-retrigger: fresh head SHA after Actions startup_failure storm
+
 	qm := NewQueueManager(context.Background())
 	t.Cleanup(qm.Stop)
 
