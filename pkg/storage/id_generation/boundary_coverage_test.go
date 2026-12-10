@@ -194,6 +194,8 @@ func TestAllocateSequenceRange_Boundaries(t *testing.T) {
 }
 
 func TestQueueManager_IsDrainedAndPendingCount(t *testing.T) {
+	// ci-retrigger: fresh head SHA after Actions startup_failure storm
+
 	qm := NewQueueManager(context.Background())
 	t.Cleanup(qm.Stop)
 
@@ -217,14 +219,22 @@ func TestQueueManager_IsDrainedAndPendingCount(t *testing.T) {
 	if err := q.ForceRefill(context.Background()); err != nil {
 		t.Fatalf("ForceRefill error: %v", err)
 	}
+	if q.NeedsRefill() {
+		t.Fatalf("expected queue above min after ForceRefill, size=%d", q.Size())
+	}
 	drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := qm.Drain(drainCtx); err != nil {
 		t.Fatalf("Drain error: %v", err)
 	}
-	if !qm.IsDrained() {
-		t.Fatal("expected IsDrained() == true after ForceRefill and Drain")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if qm.IsDrained() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	t.Fatalf("expected IsDrained() == true after ForceRefill and Drain (size=%d pending=%d)", q.Size(), qm.GetPendingCount())
 }
 
 func TestBatchIDGenerator_SetSequenceFileDirAndGenerateBatch(t *testing.T) {
