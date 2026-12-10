@@ -35,7 +35,6 @@ INNEREOF
     escaped_desc="${escaped_desc//\"/\\\"}"
     printf '  - name: %s\n' "$cmd" >> "$TMP_FILE"
     printf '    description: "%s"\n' "$escaped_desc" >> "$TMP_FILE"
-
     if [[ "$cmd" == "auth" || "$cmd" == "system" || "$cmd" == "agent" || "$cmd" == "mcp" ]]; then
         printf '    subcommands:\n' >> "$TMP_FILE"
         "$ZQK_BIN" "$cmd" --help | awk '
@@ -47,5 +46,6 @@ INNEREOF
     fi
 done
 
+chmod 0644 "$TMP_FILE"
 mv -f "$TMP_FILE" "$MANIFEST_FILE"
 echo "Generated $MANIFEST_FILE"
