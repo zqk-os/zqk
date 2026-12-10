@@ -156,8 +156,8 @@ func runSpecFields(cmd *cobra.Command, args []string) error {
 				reqStr = "yes"
 			}
 			pSummary := it.Purpose
-			if len(pSummary) > 60 {
-				pSummary = pSummary[:57] + "..."
+			if runes := []rune(pSummary); len(runes) > 60 {
+				pSummary = string(runes[:57]) + "..."
 			}
 			buf.WriteString(fmt.Sprintf(formatStr, it.Name, it.Type, reqStr, it.SemanticType, it.Permissions, pSummary))
 		}

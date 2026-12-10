@@ -102,9 +102,9 @@ func NewListCmd() *cobra.Command {
 			sessionID, _ := item[objects.FieldKeySourceSession].(string)
 			instruction, _ := item[objects.FieldKeyInstruction].(string)
 
-			// Truncate long instructions for table display
-			if len(instruction) > 40 {
-				instruction = instruction[:37] + "..."
+			// Truncate long instructions for table display on UTF-8 rune boundaries
+			if runes := []rune(instruction); len(runes) > 40 {
+				instruction = string(runes[:37]) + "..."
 			}
 
 			sb.WriteString(fmt.Sprintf("%-40s %-12s %-12s %-40s %s\n",

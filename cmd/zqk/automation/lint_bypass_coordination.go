@@ -38,10 +38,10 @@ func emitLintBypassAuditEventViaCoordinator(
 	// Build operation description
 	operation := "Lint checks bypassed with --no-verify flag"
 	if commitMessage != emptyValue {
-		// Truncate commit message if too long
+		// Truncate commit message if too long on UTF-8 rune boundaries
 		msgPreview := commitMessage
-		if len(msgPreview) > 100 {
-			msgPreview = msgPreview[:100] + "..."
+		if runes := []rune(msgPreview); len(runes) > 100 {
+			msgPreview = string(runes[:100]) + "..."
 		}
 		operation = fmt.Sprintf("Lint checks bypassed: %s", msgPreview)
 	}
