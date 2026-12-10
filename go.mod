@@ -1,6 +1,6 @@
 module github.com/zqk-os/zqk
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/briandowns/spinner v1.23.2

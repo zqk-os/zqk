@@ -33,6 +33,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/pipeline"
+	"github.com/zqk-os/zqk/pkg/process"
 	schedpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	storagepkg "github.com/zqk-os/zqk/pkg/storage"
@@ -3499,6 +3500,23 @@ func TestSchedulerActivityAndHistory_Commands(t *testing.T) {
 	assert.Equal(t, 0, busyness.Executing)
 }
 
+func startTrackedFakeSchedulerProcess(t *testing.T) (*exec.Cmd, int) {
+	t.Helper()
+	dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
+	require.NoError(t, dummyCmd.Start())
+	pid := dummyCmd.Process.Pid
+	t.Cleanup(func() {
+		if dummyCmd.Process != nil {
+			_ = dummyCmd.Process.Kill()
+		}
+		_ = dummyCmd.Wait()
+	})
+	require.Eventually(t, func() bool {
+		return strings.Contains(process.ProcessCommandLine(pid), "scheduler start")
+	}, 2*time.Second, 5*time.Millisecond, "fake scheduler daemon cmdline not observable for PID %d", pid)
+	return dummyCmd, pid
+}
+
 func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
@@ -3506,13 +3524,7 @@ func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 
 	// 1. Force kill flow
 	{
-		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
-		require.NoError(t, dummyCmd.Start())
-		pid := dummyCmd.Process.Pid
-		defer func() {
-			_ = dummyCmd.Process.Kill()
-			_ = dummyCmd.Wait()
-		}()
+		dummyCmd, pid := startTrackedFakeSchedulerProcess(t)
 
 		pidFile := paths.SchedulerPIDFilePath(proj.Root)
 		require.NoError(t, fileutil.EnsureDir(filepath.Dir(pidFile)))
@@ -3528,18 +3540,13 @@ func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 		err := stopScheduler(cliCtx, cmd)
 		assert.NoError(t, err)
 		assert.Contains(t, buf.String(), "SIGKILL sent")
+		_ = dummyCmd.Process.Kill()
 		_ = dummyCmd.Wait()
 	}
 
 	// 2. Wait for exit flow
 	{
-		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
-		require.NoError(t, dummyCmd.Start())
-		pid := dummyCmd.Process.Pid
-		defer func() {
-			_ = dummyCmd.Process.Kill()
-			_ = dummyCmd.Wait()
-		}()
+		dummyCmd, pid := startTrackedFakeSchedulerProcess(t)
 
 		pidFile := paths.SchedulerPIDFilePath(proj.Root)
 		require.NoError(t, fileutil.EnsureDir(filepath.Dir(pidFile)))
@@ -3557,18 +3564,13 @@ func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Contains(t, buf.String(), "Waiting up to 2s for exit")
 		assert.Contains(t, buf.String(), "Scheduler stop completed")
+		_ = dummyCmd.Process.Kill()
 		_ = dummyCmd.Wait()
 	}
 
 	// 3. Default async stop flow
 	{
-		dummyCmd := testkit.ManagedCommand(t, t.Context(), "sh", "-c", "trap 'kill $! 2>/dev/null; exit 0' TERM INT; sleep 30 & wait", "zqk-scheduler", "scheduler", "start")
-		require.NoError(t, dummyCmd.Start())
-		pid := dummyCmd.Process.Pid
-		defer func() {
-			_ = dummyCmd.Process.Kill()
-			_ = dummyCmd.Wait()
-		}()
+		dummyCmd, pid := startTrackedFakeSchedulerProcess(t)
 
 		pidFile := paths.SchedulerPIDFilePath(proj.Root)
 		require.NoError(t, fileutil.EnsureDir(filepath.Dir(pidFile)))
@@ -3584,6 +3586,7 @@ func TestSchedulerStop_FullSignalFlows(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Contains(t, buf.String(), "SIGTERM sent")
 		assert.Contains(t, buf.String(), "Shutdown is in progress")
+		_ = dummyCmd.Process.Kill()
 		_ = dummyCmd.Wait()
 	}
 }

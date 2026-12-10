@@ -392,8 +392,11 @@ func (fw *FSWatcher) Start(ctx context.Context) error {
 						continue
 					}
 
-					// Publish event
-					if pubErr := fw.eventHub.Publish(context.Background(), Event{
+					// Publish event using watcher lifecycle context so shutdown cancels in-flight dispatch
+					if ctx.Err() != nil {
+						return
+					}
+					if pubErr := fw.eventHub.Publish(ctx, Event{
 						Type: EventTypeFilesystem,
 						Payload: map[string]any{
 							objects.FieldKeyTargetID:  event.Name,

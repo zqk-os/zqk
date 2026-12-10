@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -663,20 +664,29 @@ func TestReactiveViewsAccumulatorConformance(t *testing.T) {
 	// Warmup read to load disk page into OS cache
 	_, _ = GetOrRecoverPayload(context.Background(), mockSp, tempDir, DefaultStalenessTolerance)
 
-	payload, elapsed, err := timedGetOrRecoverPayload(context.Background(), mockSp, tempDir, DefaultStalenessTolerance)
-
-	if err != nil {
-		t.Fatalf("get payload failed: %v", err)
+	// Sample a small burst and evaluate the median so a single OS scheduler preemption
+	// or Go GC STW pause on a busy CI runner does not cause false-positive SLA failures,
+	// while any genuine hot-path regression (e.g. accidental storage scan) still fails.
+	const samples = 5
+	durations := make([]time.Duration, 0, samples)
+	for range samples {
+		payload, elapsed, err := timedGetOrRecoverPayload(context.Background(), mockSp, tempDir, DefaultStalenessTolerance)
+		if err != nil {
+			t.Fatalf("get payload failed: %v", err)
+		}
+		if payload.Stale || payload.Recovering {
+			t.Errorf("expected fresh payload, got stale=%v recovering=%v", payload.Stale, payload.Recovering)
+		}
+		durations = append(durations, elapsed)
 	}
-	if payload.Stale || payload.Recovering {
-		t.Errorf("expected fresh payload, got stale=%v recovering=%v", payload.Stale, payload.Recovering)
-	}
+	slices.Sort(durations)
+	median := durations[len(durations)/2]
 	sla := 25 * time.Millisecond
 	if raceDetectorEnabled {
 		sla = 200 * time.Millisecond
 	}
-	if elapsed > sla {
-		t.Errorf("hot path read exceeded SLA (%v): %v", sla, elapsed)
+	if median > sla {
+		t.Errorf("hot path read median exceeded SLA (%v): median=%v samples=%v", sla, median, durations)
 	}
 }
 

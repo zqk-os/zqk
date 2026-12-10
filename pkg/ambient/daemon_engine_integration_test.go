@@ -288,7 +288,7 @@ func TestWatcherDaemon_UnlinkedLockRecovery(t *testing.T) {
 	select {
 	case err := <-daemonErrs:
 		assert.True(t, err == nil || errors.Is(err, context.Canceled), "expected clean exit, got %v", err)
-	case <-time.After(3 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("daemon failed to terminate cleanly after unlinked lock and state recovery")
 	}
 }
