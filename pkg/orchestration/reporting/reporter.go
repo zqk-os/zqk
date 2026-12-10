@@ -28,6 +28,11 @@ func NewConsoleReporter() *ConsoleReporter {
 }
 
 func (r *ConsoleReporter) Report(ctx context.Context, report ProgressReport) error {
-	logging.GetLoggerFromContext(ctx).LogInfo(fmt.Sprintf(orchestration.LogFmtAutonomousProgress, report.PlanID, report.Impact, report.Summary))
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if logger := logging.GetLoggerFromContext(ctx); logger != nil {
+		logger.LogInfo(fmt.Sprintf(orchestration.LogFmtAutonomousProgress, report.PlanID, report.Impact, report.Summary))
+	}
 	return nil
 }
