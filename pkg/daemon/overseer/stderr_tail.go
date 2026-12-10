@@ -60,8 +60,12 @@ func (b *boundedTailBuffer) TailSummary(maxChars int) string {
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		if line != "" {
-			if len(line) > maxChars {
-				return line[:maxChars-3] + "..."
+			runes := []rune(line)
+			if len(runes) > maxChars {
+				if maxChars <= 3 {
+					return string(runes[:maxChars])
+				}
+				return string(runes[:maxChars-3]) + "..."
 			}
 			return line
 		}
