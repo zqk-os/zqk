@@ -48,6 +48,9 @@ func defaultSchedulerLogsConfig() *SchedulerLogsConfig {
 
 // Load loads and returns the scheduler logs config. Missing file returns default (max_lines 500) and nil error.
 func (l *SchedulerLogsLoader) Load() (*SchedulerLogsConfig, error) {
+	if l == nil {
+		return defaultSchedulerLogsConfig(), nil
+	}
 	return schedulerLogsYAML.Load(l.configPath, stampmemo.Of(l.configPath), func() (*SchedulerLogsConfig, error) {
 		if l.configPath == emptyPath {
 			return defaultSchedulerLogsConfig(), nil
