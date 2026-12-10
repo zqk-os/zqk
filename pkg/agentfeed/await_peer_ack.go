@@ -36,6 +36,7 @@ type PeerAckAwait struct {
 	Status      string `json:"status"`
 	CreatedAt   string `json:"created_at"`
 	CompletedAt string `json:"completed_at,omitempty"`
+	ProjectRoot string `json:"project_root,omitempty"`
 }
 
 // PeerAckAwaitInput is the register request.
@@ -99,6 +100,7 @@ func RegisterPeerAckAwait(projectRoot string, in PeerAckAwaitInput) (PeerAckAwai
 		WakeMessage: msg,
 		Status:      AwaitStatusOpen,
 		CreatedAt:   time.Now().UTC().Format(time.RFC3339),
+		ProjectRoot: projectRoot,
 	}
 
 	f, unlock, err := loadLockedPeerAckAwaitFile(projectRoot)
@@ -305,11 +307,14 @@ func defaultPeerAckAwaitFire(a PeerAckAwait) error {
 	if a.Action != AwaitActionWake && a.Action != "" {
 		return nil // unknown actions: recorded only
 	}
-	root := "" // resolve from cwd when firing from CLI
-	if testRoot := zqkenv.TestRoot().Get(); testRoot != "" {
-		root = testRoot
-	} else if wd, err := fileutil.Getwd(); err == nil {
-		root = wd
+	root := strings.TrimSpace(a.ProjectRoot)
+	if root == "" {
+		// resolve from cwd when firing from CLI without a stored project
+		if testRoot := zqkenv.TestRoot().Get(); testRoot != "" {
+			root = testRoot
+		} else if wd, err := fileutil.Getwd(); err == nil {
+			root = wd
+		}
 	}
 	if near := paths.FindNearestProjectRoot(root); near != "" {
 		root = near
