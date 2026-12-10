@@ -75,6 +75,9 @@ func ValidateNestLink(coordinatorID, parentID, childID string, maxDepth int, nod
 		if n.ID == parentID || n.ID == coordinatorID {
 			return errfmt.Errorf("convergerollup: linking %s under %s would create a cycle", childID, parentID)
 		}
+		if parentDepth+1+n.Depth > maxDepth {
+			return errfmt.Errorf("convergerollup: nesting %s (subtree depth %d) under %s would exceed max depth %d", childID, n.Depth, parentID, maxDepth)
+		}
 	}
 	return nil
 }
@@ -140,6 +143,7 @@ func ChildSessionFields(req NestSpawnRequest) map[string]any {
 	if phase == "" {
 		phase = "c1_scope"
 	}
+	parentID := strings.TrimSpace(req.ParentID)
 	m := map[string]any{
 		objects.FieldKeyKind:              objects.KindConvergenceSession,
 		objects.FieldKeyTitle:             req.Title,
@@ -148,13 +152,17 @@ func ChildSessionFields(req NestSpawnRequest) map[string]any {
 		objects.FieldKeyOutcomeCharacter:  "pending",
 		objects.FieldKeyHypothesis:        req.Hypothesis,
 		objects.FieldKeyDesiredEndState:   req.DesiredEndState,
-		objects.FieldKeyRelatedObjectRefs: []string{req.ParentID},
+		objects.FieldKeyRelatedObjectRefs: []string{parentID},
 	}
 	if req.NextAction != "" {
 		m[objects.FieldKeyNextAction] = req.NextAction
 	}
 	if len(req.Predictions) > 0 {
-		m[objects.FieldKeyPredictions] = req.Predictions
+		preds := make(map[string]any, len(req.Predictions))
+		for k, v := range req.Predictions {
+			preds[k] = v
+		}
+		m[objects.FieldKeyPredictions] = preds
 	}
 	return m
 }
