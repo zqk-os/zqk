@@ -44,8 +44,19 @@ func NewAuditStream(projectRoot ...string) *AuditStream {
 }
 
 func (a *AuditStream) Subscribe(ctx context.Context) <-chan AuditRecord {
+	if a == nil {
+		ch := make(chan AuditRecord)
+		close(ch)
+		return ch
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.subscribers == nil {
+		a.subscribers = make(map[chan AuditRecord]context.CancelFunc)
+	}
 	ch := make(chan AuditRecord, 100)
 	ctx, cancel := context.WithCancel(ctx) //nolint:gosec
 	a.subscribers[ch] = cancel
@@ -67,10 +78,13 @@ func (a *AuditStream) Subscribe(ctx context.Context) <-chan AuditRecord {
 }
 
 func (a *AuditStream) Publish(ctx context.Context, record AuditRecord) {
+	if a == nil {
+		return
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	// Phase 3: Write to JSONL WAL
+	// Phase 3: Write to JSONL WAL with restrictive 0600 permissions.
 	b, err := json.Marshal(record)
 	if err != nil {
 		logging.FluentEvent(logging.GetLogger()).Error("Failed to marshal audit record", err).Log()
@@ -79,7 +93,7 @@ func (a *AuditStream) Publish(ctx context.Context, record AuditRecord) {
 		if err := fileutil.EnsureDir(walDir); err != nil {
 			logging.FluentEvent(logging.GetLogger()).Error("Failed to create audit WAL directory", err).Log()
 		} else {
-			if f, err := fileutil.OpenFile(filepath.Join(walDir, "wal.jsonl"), fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644); err == nil {
+			if f, err := fileutil.OpenFile(filepath.Join(walDir, "wal.jsonl"), fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm600); err == nil {
 				if _, err := f.Write(append(b, '\n')); err != nil {
 					logging.FluentEvent(logging.GetLogger()).Error("Failed to write to audit WAL", err).Log()
 				}

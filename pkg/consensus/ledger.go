@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -127,6 +128,9 @@ func (l *ConsensusLedger) Len() int {
 }
 
 func (l *ConsensusLedger) AppendEntry(entry *LedgerEntry) error {
+	if l == nil {
+		return errors.New("consensus ledger cannot be nil")
+	}
 	if err := entry.Validate(); err != nil {
 		return err
 	}
@@ -134,6 +138,9 @@ func (l *ConsensusLedger) AppendEntry(entry *LedgerEntry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if l.entries == nil {
+		l.entries = make(map[string]*LedgerEntry)
+	}
 	if _, exists := l.entries[entry.Hash]; exists {
 		return ErrEntryAlreadyExists
 	}
@@ -151,13 +158,13 @@ func (l *ConsensusLedger) AppendEntry(entry *LedgerEntry) error {
 		if entry.Index != head.Index+1 {
 			return ErrInvalidIndex
 		}
-		if entry.PreviousHash != head.Hash {
+		if subtle.ConstantTimeCompare([]byte(entry.PreviousHash), []byte(head.Hash)) != 1 {
 			return ErrChainLinkageBroken
 		}
 	}
 
 	calculated := CalculateEntryHash(entry.Index, entry.PreviousHash, entry.Payload, entry.ProposedBy, entry.Epoch, entry.Timestamp)
-	if calculated != entry.Hash {
+	if subtle.ConstantTimeCompare([]byte(calculated), []byte(entry.Hash)) != 1 {
 		return ErrHashMismatch
 	}
 
