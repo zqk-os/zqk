@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -14,11 +15,31 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const maxDataLoaderStdinBytes = 16 << 20 // 16 MiB bound on piped stdin payloads
+
 // Logger interface for data loading operations
 type DataLoaderLogger interface {
 	LogDebug(msg string, fields ...logging.Field)
 	LogError(msg string, err error, fields ...logging.Field)
 	LogWarning(msg string, fields ...logging.Field)
+}
+
+func logDataLoaderDebug(logger DataLoaderLogger, msg string, fields ...logging.Field) {
+	if logger != nil {
+		logger.LogDebug(msg, fields...)
+	}
+}
+
+func logDataLoaderError(logger DataLoaderLogger, msg string, err error, fields ...logging.Field) {
+	if logger != nil {
+		logger.LogError(msg, err, fields...)
+	}
+}
+
+func logDataLoaderWarning(logger DataLoaderLogger, msg string, fields ...logging.Field) {
+	if logger != nil {
+		logger.LogWarning(msg, fields...)
+	}
 }
 
 // ApplyFieldUpdates merges fieldUpdates into target, allocating target if nil.
@@ -44,7 +65,11 @@ func ParseFieldStrings(fields []string) map[string]any {
 	for _, fieldStr := range fields {
 		parts := strings.SplitN(fieldStr, "=", 2)
 		if len(parts) == 2 {
-			fieldUpdates[parts[0]] = ParseFieldValue(parts[1])
+			key := strings.TrimSpace(parts[0])
+			if key == emptyValue {
+				continue
+			}
+			fieldUpdates[key] = ParseFieldValue(parts[1])
 		}
 	}
 	return fieldUpdates
@@ -85,14 +110,14 @@ func LoadObjectDataFromFile(filePath string, logger DataLoaderLogger) (objData m
 	if r, ok := logging.TryFluentEvent(logger); ok {
 		r.Debug("Reading object data from file").File(filePath).Log()
 	} else {
-		logger.LogDebug("Reading object data from file", logging.String("file", filePath))
+		logDataLoaderDebug(logger, "Reading object data from file", logging.String("file", filePath))
 	}
 	data, err := fileutil.ReadFile(filePath)
 	if err != nil {
 		if r, ok := logging.TryFluentEvent(logger); ok {
 			r.Error("Failed to read file", err).File(filePath).Log()
 		} else {
-			logger.LogError("Failed to read file", err, logging.String("file", filePath))
+			logDataLoaderError(logger, "Failed to read file", err, logging.String("file", filePath))
 		}
 		return nil, filePath, errfmt.Newf("failed to read file").Wrap(err)
 	}
@@ -101,7 +126,7 @@ func LoadObjectDataFromFile(filePath string, logger DataLoaderLogger) (objData m
 		if r, ok := logging.TryFluentEvent(logger); ok {
 			r.Error("Failed to parse YAML from file", err).File(filePath).Log()
 		} else {
-			logger.LogError("Failed to parse YAML from file", err, logging.String("file", filePath))
+			logDataLoaderError(logger, "Failed to parse YAML from file", err, logging.String("file", filePath))
 		}
 		return nil, filePath, errfmt.Newf("failed to parse YAML").Wrap(err)
 	}
@@ -110,10 +135,10 @@ func LoadObjectDataFromFile(filePath string, logger DataLoaderLogger) (objData m
 
 // LoadObjectDataFromString loads object data from inline string
 func LoadObjectDataFromString(dataStr string, logger DataLoaderLogger) (objData map[string]any, filePath string, err error) {
-	logger.LogDebug("Parsing inline object data")
+	logDataLoaderDebug(logger, "Parsing inline object data")
 	objData = make(map[string]any)
 	if err := yaml.Unmarshal([]byte(dataStr), &objData); err != nil {
-		logger.LogError("Failed to parse inline YAML", err)
+		logDataLoaderError(logger, "Failed to parse inline YAML", err)
 		return nil, "", errfmt.Newf("failed to parse YAML").Wrap(err)
 	}
 	return objData, "", nil
@@ -121,12 +146,17 @@ func LoadObjectDataFromString(dataStr string, logger DataLoaderLogger) (objData 
 
 // LoadObjectDataFromStdin loads object data from stdin
 func LoadObjectDataFromStdin(logger DataLoaderLogger) (objData map[string]any, filePath string, err error) {
-	logger.LogDebug("Reading object data from stdin")
+	logDataLoaderDebug(logger, "Reading object data from stdin")
+
+	if os.Stdin == nil {
+		logDataLoaderWarning(logger, "No data provided for object creation (stdin is nil)")
+		return nil, "", errfmt.Errorf("no data provided (use --file, --data, or pipe from stdin)")
+	}
 
 	// Prevent hang if stdin is a terminal and no data was piped
-	stat, _ := os.Stdin.Stat()
-	if (stat.Mode() & fileutil.ModeCharDevice) != 0 {
-		logger.LogWarning("No data provided for object creation (stdin is terminal)")
+	stat, statErr := os.Stdin.Stat()
+	if statErr == nil && stat != nil && (stat.Mode()&fileutil.ModeCharDevice) != 0 {
+		logDataLoaderWarning(logger, "No data provided for object creation (stdin is terminal)")
 		return nil, "", errfmt.Errorf("no data provided (use --file, --data, or pipe from stdin)")
 	}
 
@@ -140,11 +170,11 @@ func LoadObjectDataFromStdin(logger DataLoaderLogger) (objData map[string]any, f
 	}, 1)
 
 	goroutinelabels.NewGoroutine("stdin_reader", "Read stdin data asynchronously").StartSimple(func() {
-		n, err := os.Stdin.Read(buf)
+		n, readErr := os.Stdin.Read(buf)
 		ch <- struct {
 			n   int
 			err error
-		}{n, err}
+		}{n, readErr}
 	})
 
 	stdinTimer := time.NewTimer(2 * time.Second)
@@ -155,15 +185,25 @@ func LoadObjectDataFromStdin(logger DataLoaderLogger) (objData map[string]any, f
 			stdinData.Write(buf[:res.n])
 		}
 		if res.err != nil {
-			// e.g. io.EOF
+			if res.err != io.EOF {
+				logDataLoaderError(logger, "Failed to read stdin", res.err)
+				return nil, "", errfmt.Newf("failed to read stdin").Wrap(res.err)
+			}
 		} else {
-			// Read the rest without timeout since we got the first chunk
+			// Read the rest bounded to maxDataLoaderStdinBytes since we got the first chunk
 			for {
-				n, err := os.Stdin.Read(buf)
+				n, readErr := os.Stdin.Read(buf)
 				if n > 0 {
+					if stdinData.Len()+n > maxDataLoaderStdinBytes {
+						return nil, "", errfmt.Errorf("stdin payload exceeds maximum size (%d bytes)", maxDataLoaderStdinBytes)
+					}
 					stdinData.Write(buf[:n])
 				}
-				if err != nil {
+				if readErr != nil {
+					if readErr != io.EOF {
+						logDataLoaderError(logger, "Failed to read stdin", readErr)
+						return nil, "", errfmt.Newf("failed to read stdin").Wrap(readErr)
+					}
 					break
 				}
 			}
@@ -173,12 +213,12 @@ func LoadObjectDataFromStdin(logger DataLoaderLogger) (objData map[string]any, f
 	}
 
 	if stdinData.Len() == 0 {
-		logger.LogWarning("No data provided for object creation")
+		logDataLoaderWarning(logger, "No data provided for object creation")
 		return nil, "", errfmt.Errorf("no data provided (use --file, --data, or pipe from stdin)")
 	}
 	objData = make(map[string]any)
 	if err := yaml.Unmarshal([]byte(stdinData.String()), &objData); err != nil {
-		logger.LogError("Failed to parse YAML from stdin", err)
+		logDataLoaderError(logger, "Failed to parse YAML from stdin", err)
 		return nil, "", errfmt.Newf("failed to parse YAML from stdin").Wrap(err)
 	}
 	return objData, "", nil
