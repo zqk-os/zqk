@@ -33,6 +33,9 @@ func TestPreliminaryCASIssue(t *testing.T) {
 	if !strings.Contains(issue.Message, objects.ObjectStatusConceptual) {
 		t.Fatalf("message=%q, want status", issue.Message)
 	}
+	if !strings.Contains(issue.Message, "zqk object promote") || !strings.Contains(issue.Message, "zqk object park") {
+		t.Fatalf("message=%q, want promote and park commands", issue.Message)
+	}
 
 	if _, ok := preliminaryCASIssue(CheckResult{
 		ObjectKind: objects.KindBacklogItem,
@@ -333,6 +336,20 @@ func TestDispatchViolationsToInbox(t *testing.T) {
 	// We dispatched it once to QA-Engineer in step 1, and once via auto in step 2. Total should be 3 files.
 	if len(qaFiles) != 3 {
 		t.Errorf("Expected 3 QA inbox files, got %d", len(qaFiles))
+	}
+}
+
+func TestSystemCheckMayClaimPass_hidesBannerWhenExitIsNonZero(t *testing.T) {
+	t.Parallel()
+	verdict := &SystemCheckError{ExitCodeVal: 2, Message: "layer 0"}
+	if systemCheckMayClaimPass(false, true, verdict) {
+		t.Fatal("pass banner must not print when the check exits non-zero")
+	}
+	if !systemCheckMayClaimPass(false, true, nil) {
+		t.Fatal("clean check should print the pass banner")
+	}
+	if systemCheckMayClaimPass(true, true, nil) {
+		t.Fatal("tier filter should not print the global pass banner")
 	}
 }
 
