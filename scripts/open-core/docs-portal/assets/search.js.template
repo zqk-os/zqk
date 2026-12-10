@@ -1,29 +1,68 @@
 const docsIndex = __DOCS_INDEX__;
 
+function isSafeRelativeHref(href) {
+  if (typeof href !== 'string' || href.length === 0) {
+    return false;
+  }
+  const trimmed = href.trim().toLowerCase();
+  if (trimmed.startsWith('javascript:') || trimmed.startsWith('data:') || trimmed.startsWith('vbscript:') || trimmed.startsWith('//')) {
+    return false;
+  }
+  return true;
+}
+
 function runSearch() {
-  const query = document.getElementById('search-input').value.toLowerCase();
+  const input = document.getElementById('search-input');
   const resultsDiv = document.getElementById('search-results');
+  if (!input || !resultsDiv) {
+    return;
+  }
+  const query = input.value.toLowerCase();
+  resultsDiv.replaceChildren();
   if (!query || query.length < 2) {
     resultsDiv.style.display = 'none';
-    resultsDiv.innerHTML = '';
     return;
   }
   const rootRel = document.body.getAttribute('data-root-rel') || '';
-  const matched = docsIndex.filter(d => 
-    d.title.toLowerCase().includes(query) || 
-    d.category.toLowerCase().includes(query) || 
-    d.snippet.toLowerCase().includes(query)
+  const matched = docsIndex.filter(d =>
+    String(d.title || '').toLowerCase().includes(query) ||
+    String(d.category || '').toLowerCase().includes(query) ||
+    String(d.snippet || '').toLowerCase().includes(query)
   );
   if (matched.length === 0) {
-    resultsDiv.innerHTML = '<div style="padding: 12px; color: #8b949e;">No documentation matches found</div>';
+    const empty = document.createElement('div');
+    empty.style.padding = '12px';
+    empty.style.color = '#8b949e';
+    empty.textContent = 'No documentation matches found';
+    resultsDiv.appendChild(empty);
   } else {
-    resultsDiv.innerHTML = matched.slice(0, 20).map(m => 
-      '<div class="search-result-item">' +
-      '  <a href="' + rootRel + m.path + '">' + m.title + '</a>' +
-      '  <span class="search-result-category">[' + m.category + ']</span>' +
-      '  <p>' + m.snippet + '...</p>' +
-      '</div>'
-    ).join('');
+    const frag = document.createDocumentFragment();
+    for (const m of matched.slice(0, 20)) {
+      const item = document.createElement('div');
+      item.className = 'search-result-item';
+
+      const link = document.createElement('a');
+      const targetHref = rootRel + String(m.path || '');
+      if (isSafeRelativeHref(targetHref)) {
+        link.setAttribute('href', targetHref);
+      } else {
+        link.setAttribute('href', '#');
+      }
+      link.textContent = String(m.title || '');
+      item.appendChild(link);
+
+      const cat = document.createElement('span');
+      cat.className = 'search-result-category';
+      cat.textContent = ' [' + String(m.category || '') + ']';
+      item.appendChild(cat);
+
+      const snippet = document.createElement('p');
+      snippet.textContent = String(m.snippet || '') + '...';
+      item.appendChild(snippet);
+
+      frag.appendChild(item);
+    }
+    resultsDiv.appendChild(frag);
   }
   resultsDiv.style.display = 'block';
 }
@@ -31,7 +70,7 @@ function runSearch() {
 document.addEventListener('click', function(e) {
   const searchBox = document.querySelector('.search-box');
   const resultsDiv = document.getElementById('search-results');
-  if (searchBox && !searchBox.contains(e.target)) {
+  if (searchBox && resultsDiv && !searchBox.contains(e.target)) {
     resultsDiv.style.display = 'none';
   }
 });
