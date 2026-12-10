@@ -5,6 +5,11 @@ import (
 	"strings"
 )
 
+var (
+	idPrefixPatternRe = regexp.MustCompile(`\^([A-Z]+(?:-[A-Z]+)*)-`)
+	idAltPatternRe    = regexp.MustCompile(`\(([A-Z\-\|]+)\)`)
+)
+
 // extractPrefixesFromPattern extracts possible prefixes from a regex pattern
 func extractPrefixesFromPattern(pattern string) []string {
 	// Pattern like "^PRI-\\d{3,}$" or "^AGENT-ARCH-\\d{3,}$" or "^[A-Z]+-\\d{3,}$"
@@ -12,15 +17,13 @@ func extractPrefixesFromPattern(pattern string) []string {
 
 	// Look for patterns like "^PRI-", "^AGENT-ARCH-", etc. (match until first \d or $)
 	// This handles multi-word prefixes like AGENT-ARCH-
-	prefixPattern := regexp.MustCompile(`\^([A-Z]+(?:-[A-Z]+)*)-`)
-	matches := prefixPattern.FindStringSubmatch(pattern)
+	matches := idPrefixPatternRe.FindStringSubmatch(pattern)
 	if len(matches) > 1 {
 		return []string{matches[1] + "-"}
 	}
 
 	// Look for alternation patterns like "(PRI|PRIO)-" or "(PRI-|PRIO-)"
-	altPattern := regexp.MustCompile(`\(([A-Z\-\|]+)\)`)
-	matches = altPattern.FindStringSubmatch(pattern)
+	matches = idAltPatternRe.FindStringSubmatch(pattern)
 	if len(matches) > 1 {
 		parts := strings.Split(matches[1], "|")
 		prefixes := make([]string, 0, len(parts))

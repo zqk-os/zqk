@@ -3,7 +3,6 @@ package storage
 import (
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -58,16 +57,13 @@ func (f *FileObjectStorage) ScanIDBasedFilesRecursive(kindDir, kind string) map[
 			return idToPath
 		}
 
-		// Pattern for date directories (YYYY-MM or YYYY-MM-DD)
-		datePattern := regexp.MustCompile(`^\d{4}-\d{2}(-\d{2})?$`)
-
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				continue
 			}
 
 			// Check if it's a date directory
-			if datePattern.MatchString(entry.Name()) {
+			if bucketDateDirRe.MatchString(entry.Name()) {
 				dateDir := filepath.Join(kindDir, entry.Name())
 				// Recursively scan this date directory
 				dateIDToPath := f.ScanIDBasedFilesWithPaths(dateDir, kind)

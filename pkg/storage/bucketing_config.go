@@ -8,6 +8,7 @@ package storage
 import (
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -236,18 +237,22 @@ func (bcr *BucketingConfigRegistry) GetBucketPath(kind string, obj map[string]an
 	}
 }
 
+var (
+	bucketDateDirRe      = regexp.MustCompile(`^\d{4}-\d{2}(-\d{2})?$`)
+	bucketInvalidCharsRe = regexp.MustCompile(`[<>:"/\\|?*\s.]`)
+)
+
 // sanitizeCategory sanitizes a category name for use in filesystem paths
 func sanitizeCategory(category string) string {
 	// Replace invalid filesystem characters, spaces, and dots with underscores
-	invalidChars := regexp.MustCompile(`[<>:"/\\|?*\s.]`)
-	sanitized := invalidChars.ReplaceAllString(category, "_")
+	sanitized := bucketInvalidCharsRe.ReplaceAllString(category, "_")
 
 	// Remove leading/trailing underscores
-	sanitized = regexp.MustCompile(`^_+|_+$`).ReplaceAllString(sanitized, "")
+	sanitized = strings.Trim(sanitized, "_")
 
-	// Limit length
-	if len(sanitized) > 100 {
-		sanitized = sanitized[:100]
+	// Limit length on UTF-8 rune boundaries
+	if runes := []rune(sanitized); len(runes) > 100 {
+		sanitized = string(runes[:100])
 	}
 
 	return sanitized
