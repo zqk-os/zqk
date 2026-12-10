@@ -48,6 +48,7 @@ func (a *AiderAdapter) IsForeign(ideName, configPath string) bool {
 	lowerName := strings.ToLower(strings.TrimSpace(ideName))
 	normPath := strings.ToLower(filepath.ToSlash(strings.TrimSpace(configPath)))
 	return strings.HasPrefix(lowerName, "aider") ||
+		normPath == ".aider.conf.yml" ||
 		strings.HasSuffix(normPath, "/.aider.conf.yml")
 }
 
