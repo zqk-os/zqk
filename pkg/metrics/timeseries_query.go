@@ -70,6 +70,12 @@ func findSeriesChunks(cfg TimeSeriesConfig) ([]chunkFileInfo, error) {
 
 // QueryRangePoints iterates over points in [from, to] respecting context cancellation.
 func QueryRangePoints(ctx context.Context, cfg TimeSeriesConfig, from, to time.Time, fn func(TimeSeriesPoint) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if fn == nil {
+		return errfmt.Errorf("point callback cannot be nil")
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -126,6 +132,9 @@ type RollupResult struct {
 
 // Rollup aggregates points within [from, to] into fixed-duration step buckets.
 func Rollup(ctx context.Context, cfg TimeSeriesConfig, from, to time.Time, step time.Duration) (RollupResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if step <= 0 {
 		return RollupResult{}, errfmt.Errorf("step must be > 0")
 	}
@@ -259,6 +268,9 @@ type AmbientFeed struct {
 
 // NewAmbientFeed constructs a new AmbientFeed.
 func NewAmbientFeed(ctx context.Context, cfg TimeSeriesConfig, limit int, span time.Duration) (*AmbientFeed, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if limit <= 0 {
 		return nil, errfmt.Errorf("limit must be > 0")
 	}
@@ -275,6 +287,9 @@ func NewAmbientFeed(ctx context.Context, cfg TimeSeriesConfig, limit int, span t
 
 // Next reads the most recent span up to limit points.
 func (f *AmbientFeed) Next() (*AmbientSnapshot, error) {
+	if f == nil {
+		return nil, errfmt.Errorf("ambient feed is nil")
+	}
 	var all []TimeSeriesPoint
 	err := QueryRangePoints(f.ctx, f.cfg, time.Time{}, time.Time{}, func(p TimeSeriesPoint) error {
 		all = append(all, p)
