@@ -21,6 +21,9 @@ type ResponseProcessorFunc func(result any, err error) (any, error, bool)
 
 // ProcessResponse implements ResponseProcessor
 func (f ResponseProcessorFunc) ProcessResponse(result any, err error) (any, error, bool) {
+	if f == nil {
+		return result, err, true
+	}
 	return f(result, err)
 }
 
@@ -75,8 +78,8 @@ type ErrorTranslatorProcessor struct {
 
 // ProcessResponse translates errors using the provided function
 func (p *ErrorTranslatorProcessor) ProcessResponse(result any, err error) (any, error, bool) {
-	if err == nil {
-		return result, nil, true
+	if err == nil || p == nil || p.TranslateFunc == nil {
+		return result, err, true
 	}
 
 	translatedResult, translatedErr := p.TranslateFunc(err)
@@ -90,6 +93,9 @@ type ChainedResponseProcessor struct {
 
 // ProcessResponse processes the response through all processors in sequence
 func (p *ChainedResponseProcessor) ProcessResponse(result any, err error) (any, error, bool) {
+	if p == nil {
+		return result, err, true
+	}
 	currentResult := result
 	currentErr := err
 	shouldContinue := true
@@ -97,6 +103,9 @@ func (p *ChainedResponseProcessor) ProcessResponse(result any, err error) (any, 
 	for _, processor := range p.Processors {
 		if !shouldContinue {
 			break
+		}
+		if processor == nil {
+			continue
 		}
 		currentResult, currentErr, shouldContinue = processor.ProcessResponse(currentResult, currentErr)
 	}
@@ -113,7 +122,13 @@ type ConditionalProcessor struct {
 
 // ProcessResponse applies processor based on condition
 func (p *ConditionalProcessor) ProcessResponse(result any, err error) (any, error, bool) {
+	if p == nil || p.Condition == nil {
+		return result, err, true
+	}
 	if p.Condition(result, err) {
+		if p.Processor == nil {
+			return result, err, true
+		}
 		return p.Processor.ProcessResponse(result, err)
 	}
 	if p.Otherwise != nil {
@@ -136,6 +151,9 @@ type ResponseProcessorConfig struct {
 
 // GetProcessorForStep returns the appropriate processor for a step
 func (c *ResponseProcessorConfig) GetProcessorForStep(stepName string) ResponseProcessor {
+	if c == nil {
+		return nil
+	}
 	// Check for step-specific processor
 	if processor, ok := c.StepProcessors[stepName]; ok {
 		return processor
