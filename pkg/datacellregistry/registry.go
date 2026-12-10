@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -86,6 +87,7 @@ func loadSpecIndexForDataCell(projectRoot string) (*objects.SpecIndex, error) {
 }
 
 func loadSpecIndexWithValidation(projectRoot string) (*objects.SpecIndex, error) {
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" {
 		return nil, errfmt.Errorf("project root is required")
 	}
@@ -168,6 +170,7 @@ type highVolumeKindsYAML struct {
 // StreamKindNamesFromHighVolumeConfig returns kind names that declare storage: stream in high_volume_kinds.yaml.
 // If the config file is absent, returns (nil, nil). Other read/parse errors are returned.
 func StreamKindNamesFromHighVolumeConfig(projectRoot string) ([]string, error) {
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" {
 		return nil, errfmt.Errorf("project root is required")
 	}
@@ -189,14 +192,16 @@ func StreamKindNamesFromHighVolumeConfig(projectRoot string) ([]string, error) {
 	seen := make(map[string]bool)
 	var out []string
 	for _, e := range cfg.Kinds {
-		if e.Kind == "" || e.Storage != "stream" {
+		kind := strings.TrimSpace(e.Kind)
+		storage := strings.TrimSpace(e.Storage)
+		if kind == "" || storage != "stream" {
 			continue
 		}
-		if seen[e.Kind] {
+		if seen[kind] {
 			continue
 		}
-		seen[e.Kind] = true
-		out = append(out, e.Kind)
+		seen[kind] = true
+		out = append(out, kind)
 	}
 	slices.Sort(out)
 	return out, nil
