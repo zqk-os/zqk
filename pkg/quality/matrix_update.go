@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -89,7 +90,7 @@ func copyFileForBackup(src, dst string) error {
 	if err := fileutil.EnsureDir(filepath.Dir(dst)); err != nil {
 		return err
 	}
-	return fileutil.WriteSecureFile(dst, data)
+	return fileutil.WriteFileAtomic(dst, data, paths.FilePerm600)
 }
 
 const maxRowAfterSamples = 5
