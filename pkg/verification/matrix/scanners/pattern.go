@@ -4,13 +4,18 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/safepath"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/verification/matrix"
+)
+
+const (
+	patternScannerInitBufBytes = 65536
+	patternScannerMaxBufBytes  = 4194304
 )
 
 // Standard regex definitions for universal anti-hardcoding and security patterns.
@@ -37,6 +42,9 @@ type PatternRule struct {
 
 // Compile compiles the rule's Pattern string into Regex if not already compiled.
 func (r *PatternRule) Compile() error {
+	if r == nil {
+		return fmt.Errorf("pattern rule is nil")
+	}
 	if r.Regex != nil {
 		return nil
 	}
@@ -118,6 +126,9 @@ func NewPatternScanner(checkID string, rules ...PatternRule) *PatternScanner {
 
 // AddRules appends pattern rules to the scanner, compiling any uncompiled regexes.
 func (s *PatternScanner) AddRules(rules ...PatternRule) *PatternScanner {
+	if s == nil {
+		return nil
+	}
 	for _, r := range rules {
 		_ = r.Compile()
 		s.rules = append(s.rules, r)
@@ -127,6 +138,9 @@ func (s *PatternScanner) AddRules(rules ...PatternRule) *PatternScanner {
 
 // Rules returns a copy of the active pattern rules.
 func (s *PatternScanner) Rules() []PatternRule {
+	if s == nil {
+		return nil
+	}
 	cp := make([]PatternRule, len(s.rules))
 	copy(cp, s.rules)
 	return cp
@@ -134,7 +148,32 @@ func (s *PatternScanner) Rules() []PatternRule {
 
 // Run executes all configured pattern rules line-by-line against the target file.
 func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix.FileEntry) (matrix.CheckResult, error) {
-	fullPath := filepath.Join(repoRoot, entry.Path)
+	if s == nil {
+		return matrix.CheckResult{
+			Status:      matrix.CheckStatusFailed,
+			EvaluatedAt: time.Now().UTC(),
+			Feedback:    "PatternScanner is nil",
+		}, fmt.Errorf("pattern scanner is nil")
+	}
+	if entry == nil {
+		return matrix.CheckResult{
+			CheckID:     s.checkID,
+			Status:      matrix.CheckStatusFailed,
+			Evaluator:   "scanner:" + s.checkID,
+			EvaluatedAt: time.Now().UTC(),
+			Feedback:    "FileEntry is nil",
+		}, fmt.Errorf("file entry is nil")
+	}
+	fullPath, err := safepath.JoinUnderRoot(repoRoot, entry.Path)
+	if err != nil {
+		return matrix.CheckResult{
+			CheckID:     s.checkID,
+			Status:      matrix.CheckStatusFailed,
+			Evaluator:   "scanner:" + s.checkID,
+			EvaluatedAt: time.Now().UTC(),
+			Feedback:    fmt.Sprintf("Invalid file path %q: %v", entry.Path, err),
+		}, err
+	}
 	file, err := fileutil.OpenRead(fullPath)
 	if err != nil {
 		return matrix.CheckResult{
@@ -149,9 +188,21 @@ func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix
 
 	var findings []matrix.Finding
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, patternScannerInitBufBytes), patternScannerMaxBufBytes)
 	lineNum := 0
 
 	for scanner.Scan() {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return matrix.CheckResult{
+					CheckID:     s.checkID,
+					Status:      matrix.CheckStatusFailed,
+					Evaluator:   "scanner:" + s.checkID,
+					EvaluatedAt: time.Now().UTC(),
+					Feedback:    fmt.Sprintf("Scan canceled: %v", err),
+				}, err
+			}
+		}
 		lineNum++
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
@@ -219,6 +270,17 @@ func (s *PatternScanner) Run(ctx context.Context, repoRoot string, entry *matrix
 				})
 			}
 		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return matrix.CheckResult{
+			CheckID:     s.checkID,
+			Status:      matrix.CheckStatusFailed,
+			Evaluator:   "scanner:" + s.checkID,
+			EvaluatedAt: time.Now().UTC(),
+			Feedback:    fmt.Sprintf("Failed to scan file %s: %v", entry.Path, err),
+			Findings:    findings,
+		}, err
 	}
 
 	status := matrix.CheckStatusPassed
