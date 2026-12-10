@@ -56,7 +56,7 @@ if ! [[ "$TARGET_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; the
   echo "Error: invalid --tag format: ${TARGET_TAG}" >&2
   exit 1
 fi
-if ! [[ "$REPO" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+if ! [[ "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || [[ "$REPO" == *".."* ]]; then
   echo "Error: invalid --repo format (expected owner/repo): ${REPO}" >&2
   exit 1
 fi
@@ -135,13 +135,13 @@ brew install zqk
 
 ### GitHub Release Binaries
 Pre-compiled release archives and OpenVEX attestations are available at:
-https://github.com/zqk-os/zqk/releases/latest'''
+https://github.com/zqk-os/zqk/releases/latest"""
 
 if old_disclaimer in text:
     text = text.replace(old_disclaimer, new_instructions)
     with open(doc_path, 'w', encoding='utf-8') as f:
         f.write(text)
-    print('  ✓ Replaced pre-launch disclaimer in COMMUNITY_FIRST_RUN.md')
+    print("  ✓ Replaced pre-launch disclaimer in COMMUNITY_FIRST_RUN.md")
 else:
     print('  ℹ️ Disclaimer already updated or not found in COMMUNITY_FIRST_RUN.md')
 PY
