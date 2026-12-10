@@ -379,6 +379,17 @@ func TestDocman_Elevation_Verify_InvalidIDsFlag(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to get ids flag")
 }
 
+func TestDocman_Elevation_Verify_CommaSeparatedIDs(t *testing.T) {
+	tmpDir, _ := createElevationTestWorkspace(t)
+	defer cli.UnregisterStorageForProjectRoot(tmpDir)
+
+	verifyCmd := NewVerifyCmd()
+	_, err := executeElevationCommandWithOutput(verifyCmd, []string{"--ids", "DOC-001,DOC-002"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "DOC-001,DOC-002")
+	assert.Contains(t, err.Error(), "DOC-001")
+}
+
 func TestDocman_Elevation_Verify_NonExistentIDFailure(t *testing.T) {
 	tmpDir, _ := createElevationTestWorkspace(t)
 	defer cli.UnregisterStorageForProjectRoot(tmpDir)
