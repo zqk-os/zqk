@@ -357,8 +357,8 @@ func titleFromBundledSpec(specDef map[string]any, ontology string) string {
 	if desc := objects.GetString(specDef, objects.FieldKeyDescription); desc != "" {
 		first := strings.TrimSpace(strings.Split(desc, "\n")[0])
 		if first != "" {
-			if len(first) > 80 {
-				title = first[:77] + "..."
+			if runes := []rune(first); len(runes) > 80 {
+				title = string(runes[:77]) + "..."
 			} else {
 				title = first
 			}

@@ -110,8 +110,8 @@ func ScanObjectSpecsFromFiles(projectRoot string) (*storage.QueryResult, error) 
 			lines := strings.Split(desc, "\n")
 			if len(lines) > 0 && strings.TrimSpace(lines[0]) != emptyValue {
 				trimmedTitle := strings.TrimSpace(lines[0])
-				if len(trimmedTitle) > 80 {
-					title = trimmedTitle[:77] + "..."
+				if runes := []rune(trimmedTitle); len(runes) > 80 {
+					title = string(runes[:77]) + "..."
 				} else {
 					title = trimmedTitle
 				}

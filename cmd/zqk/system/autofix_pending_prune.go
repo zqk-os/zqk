@@ -339,13 +339,40 @@ func propertyStillReferences(props map[string]any, field, refID string) bool {
 	return false
 }
 
+func indexFoldASCII(s, lowerNeedle string) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return 0
+	}
+	if n > len(s) {
+		return -1
+	}
+	for i := 0; i <= len(s)-n; i++ {
+		match := true
+		for j := 0; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 func parseMustBeOneOfValues(msg string) []string {
-	lower := strings.ToLower(msg)
-	idx := strings.Index(lower, "must be one of")
+	const needle = "must be one of"
+	idx := indexFoldASCII(msg, needle)
 	if idx < 0 {
 		return nil
 	}
-	rest := strings.TrimSpace(msg[idx+len("must be one of"):])
+	rest := strings.TrimSpace(msg[idx+len(needle):])
 	rest = strings.TrimPrefix(rest, ":")
 	rest = strings.TrimSpace(rest)
 	rest = strings.Trim(rest, "[]()")
