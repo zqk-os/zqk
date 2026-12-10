@@ -95,7 +95,7 @@ func (m *LanguageBundleManifest) Validate() error {
 			}
 			normalized := strings.ReplaceAll(directive.Path, "\\", "/")
 			cleanPath := filepath.Clean(normalized)
-			if cleanPath == "." || strings.HasPrefix(cleanPath, "..") || filepath.IsAbs(cleanPath) || strings.HasPrefix(normalized, "/") {
+			if cleanPath == "." || cleanPath == ".." || strings.HasPrefix(cleanPath, ".."+string(filepath.Separator)) || filepath.IsAbs(cleanPath) || strings.HasPrefix(normalized, "/") {
 				return fmt.Errorf("agent directive %d: path traversal outside workspace disallowed (%q)", i, directive.Path)
 			}
 			firstSeg := strings.ToLower(strings.Split(filepath.ToSlash(cleanPath), "/")[0])
