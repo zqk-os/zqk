@@ -29,6 +29,9 @@ func NewTimeoutHook() *TimeoutHook {
 
 // SetEnabled enables or disables the timeout hook
 func (h *TimeoutHook) SetEnabled(enabled bool) {
+	if h == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&h.mu, LockNameTimeoutHookSetEnabled, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -40,6 +43,9 @@ func (h *TimeoutHook) SetEnabled(enabled bool) {
 
 // SetMaxTimeout sets the maximum timeout for commands
 func (h *TimeoutHook) SetMaxTimeout(timeout time.Duration) {
+	if h == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&h.mu, LockNameTimeoutHookSetMaxTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -52,6 +58,9 @@ func (h *TimeoutHook) SetMaxTimeout(timeout time.Duration) {
 // SetCommandTimeout sets a specific timeout for a command (e.g., "mcp serve" -> 5m)
 // This overrides the default timeout calculation for that specific command
 func (h *TimeoutHook) SetCommandTimeout(command string, timeout time.Duration) {
+	if h == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&h.mu, LockNameTimeoutHookSetCommandTimeout, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -66,6 +75,9 @@ func (h *TimeoutHook) SetCommandTimeout(command string, timeout time.Duration) {
 
 // SetMetricsStore sets the metrics store
 func (h *TimeoutHook) SetMetricsStore(store MetricsStore) {
+	if h == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&h.mu, LockNameTimeoutHookSetMetricsStore, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -77,6 +89,9 @@ func (h *TimeoutHook) SetMetricsStore(store MetricsStore) {
 
 // getMetricsStore returns the configured metrics store safely under read lock.
 func (h *TimeoutHook) getMetricsStore() MetricsStore {
+	if h == nil {
+		return nil
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.metricsStore
@@ -84,14 +99,23 @@ func (h *TimeoutHook) getMetricsStore() MetricsStore {
 
 // getTimeoutConfig returns the timeout configuration (uses global config if hook config is nil)
 func (h *TimeoutHook) getTimeoutConfig() *CommandTimeoutConfig {
-	if h.timeoutConfig != nil {
-		return h.timeoutConfig
+	if h == nil {
+		return globalTimeoutConfig
+	}
+	h.mu.RLock()
+	cfg := h.timeoutConfig
+	h.mu.RUnlock()
+	if cfg != nil {
+		return cfg
 	}
 	return globalTimeoutConfig
 }
 
 // Wait blocks until all asynchronous metrics recordings and any underlying store flushes have completed.
 func (h *TimeoutHook) Wait() {
+	if h == nil {
+		return
+	}
 	h.wg.Wait()
 	if store := h.getMetricsStore(); store != nil {
 		if flusher, ok := store.(interface{ WaitForFlushes() }); ok {

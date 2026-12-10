@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/signal"
 	"runtime"
@@ -60,7 +61,10 @@ func parseTimeoutValue(raw string) (time.Duration, bool) {
 	if val == "0" {
 		return 0, true
 	}
-	if secs, err := strconv.Atoi(val); err == nil && secs >= 0 {
+	if secs, err := strconv.ParseInt(val, 10, 64); err == nil && secs >= 0 {
+		if secs > math.MaxInt64/int64(time.Second) {
+			return 0, false
+		}
 		return time.Duration(secs) * time.Second, true
 	}
 	if parsed, err := time.ParseDuration(val); err == nil && parsed >= 0 {
