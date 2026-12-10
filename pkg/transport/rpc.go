@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -22,7 +23,15 @@ func NewRPCHandler[Req any, Res any](opts RPCOptions, handle RPCHandler[Req, Res
 	return func(ctx context.Context, req Req) (Res, error) {
 		start := time.Now()
 
-		res, err := handle(ctx, req)
+		var (
+			res Res
+			err error
+		)
+		if handle == nil {
+			err = errors.New("rpc handler is nil")
+		} else {
+			res, err = handle(ctx, req)
+		}
 
 		if opts.Logger != nil {
 			fields := []logging.Field{

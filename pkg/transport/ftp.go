@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -39,7 +40,15 @@ func NewFTPHandler[Req any, Res any](opts FTPOptions, handle FTPHandler[Req, Res
 	return func(req FTPRequest[Req]) (FTPResponse[Res], error) {
 		start := time.Now()
 
-		res, err := handle(req)
+		var (
+			res FTPResponse[Res]
+			err error
+		)
+		if handle == nil {
+			err = errors.New("ftp handler is nil")
+		} else {
+			res, err = handle(req)
+		}
 
 		if opts.Logger != nil {
 			fields := []logging.Field{
