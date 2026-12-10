@@ -6,15 +6,16 @@ Returns objects directly connected via reference fields (depth=1 only).
 
 Supports filtering by direction (outgoing, incoming, or both).
 
-  Find outgoing neighbors (objects this references)
+Examples:
+  # Find outgoing neighbors (objects this references)
   zqk object neighbors BLI-626 --direction outgoing
-  Find incoming neighbors (objects that reference this)
+  # Find incoming neighbors (objects that reference this)
   zqk object neighbors BLI-626 --direction incoming
-  Find all neighbors (both directions)
+  # Find all neighbors (both directions)
   zqk object neighbors BLI-626 --direction both
-  Default is both directions
+  # Default is both directions
   zqk object neighbors BLI-626
-  Output as JSON
+  # Output as JSON
   zqk object neighbors BLI-626 --format json
 
 Usage:

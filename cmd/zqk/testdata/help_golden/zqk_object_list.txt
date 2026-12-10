@@ -16,35 +16,36 @@ when those flags are set.
 
 If no kind is specified, shows available object kinds.
 
-  List all backlog items
+Examples:
+  # List all backlog items
   zqk list backlog_item
-  List using --kind flag
+  # List using --kind flag
   zqk list --kind backlog_item
-  List with filtering
+  # List with filtering
   zqk list backlog_item --filter status=exploring
-  List by status shorthand (single or comma-separated)
+  # List by status shorthand (single or comma-separated)
   zqk list backlog_item --status originated,in_progress
-  List a specific namespace
+  # List a specific namespace
   zqk list team --namespace tenant:acme
-  List across namespaces
+  # List across namespaces
   zqk list team --federated
-  List with sorting
+  # List with sorting
   zqk list backlog_item --sort-by title --sort-asc
-  List with descending sort
+  # List with descending sort
   zqk list backlog_item --sort-by updated_at --sort-desc --limit 10
-  List id and updated_at only (projection)
+  # List id and updated_at only (projection)
   zqk list backlog_item --fields id,updated_at --sort-by updated_at
-  List with pagination
+  # List with pagination
   zqk list backlog_item --offset 0 --limit 10
-  List with grouping
+  # List with grouping
   zqk list backlog_item --group-by status
-  List with negation filter
+  # List with negation filter
   zqk list backlog_item --filter 'status!="complete|archived"'
-  List with context-specific pagination (if configured)
+  # List with context-specific pagination (if configured)
   zqk list backlog_item --context pagination
-  List with multiple filters
+  # List with multiple filters
   zqk list backlog_item --filter status=exploring --filter priority=high
-  Show available kinds
+  # Show available kinds
   zqk list
 
 Usage:

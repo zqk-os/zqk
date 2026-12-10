@@ -6,11 +6,12 @@ Optional --rules-dir / AGENT_RULES_DIR only when rules are not under .cursor/rul
 If a workflow ever needs many steps or flags, prefer adding a thin veneer command rather than typing them every time.
 Canonical manifest: .zqk/specs/configs/agent_rules_manifest.yaml.
 
-  Validate (no flags)
+Examples:
+  # Validate (no flags)
   zqk system validate-agent-rules
-  Refresh manifest after editing rules (one flag)
+  # Refresh manifest after editing rules (one flag)
   zqk system validate-agent-rules --write-manifest
-  Alternate rules directory
+  # Alternate rules directory
   zqk system validate-agent-rules --rules-dir .agent/rules
 
 Usage:

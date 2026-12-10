@@ -8,7 +8,8 @@ ref sample. Observability only — not a second mutation engine.
 
 See docs/architecture/KERNEL_MUTATION_PIPELINE.md.
 
-  JSON coverage report
+Examples:
+  # JSON coverage report
   zqk system kernel-integrity report --format json
 
 Usage:

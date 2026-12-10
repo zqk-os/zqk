@@ -4,9 +4,10 @@ intent, warms the in-process registry, and (unless --dry-run) upserts
 
 pipeline_definition objects in CAS.
 
-  Compile without writing
+Examples:
+  # Compile without writing
   zqk system kernel-integrity compose --dry-run
-  Materialize or refresh pipeline_definition rows
+  # Materialize or refresh pipeline_definition rows
   zqk system kernel-integrity compose
 
 Usage:

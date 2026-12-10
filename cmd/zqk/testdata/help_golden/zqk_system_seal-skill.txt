@@ -4,9 +4,10 @@ and timestamp. Use --verify to check an existing seal without rewriting.
 
 Skill load is fail-closed on mismatch unless BYPASS_SKILL_VERIFICATION is set.
 
-  Seal a skill pack after editing SKILL.md
+Examples:
+  # Seal a skill pack after editing SKILL.md
   zqk system seal-skill orchestration-boot
-  Verify seal without rewriting
+  # Verify seal without rewriting
   zqk system seal-skill orchestration-boot --verify
 
 Usage:

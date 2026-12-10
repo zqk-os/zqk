@@ -25,13 +25,14 @@ Flags:
       Window duration to look back across historical chunks (e.g. 24h, 72h,
       168h)
 
-  List all command metrics
+Examples:
+  # List all command metrics
   zqk system metrics
-  View metrics for a specific command
+  # View metrics for a specific command
   zqk system metrics --command "zqk system check"
-  Output as JSON
+  # Output as JSON
   zqk system metrics --format json
-  Show only commands with failures
+  # Show only commands with failures
   zqk system metrics --filter failures
 
 Usage:

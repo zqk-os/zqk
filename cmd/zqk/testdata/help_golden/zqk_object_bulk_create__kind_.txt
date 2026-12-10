@@ -23,9 +23,10 @@ to those top-level keys
 
 (same hybrid projection as object list / get).
 
-  Create multiple backlog items from file
+Examples:
+  # Create multiple backlog items from file
   zqk object bulk create backlog_item --file items.yaml
-  Dry-run to see what would be created
+  # Dry-run to see what would be created
   zqk object bulk create backlog_item --file items.yaml --dry-run
 
 Usage:

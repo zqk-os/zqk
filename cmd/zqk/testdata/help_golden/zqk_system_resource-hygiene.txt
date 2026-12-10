@@ -7,15 +7,16 @@ breakdown, sweeps stale lock files without active holders, reaps abandoned
 temporary files (*.tmp, *.tmp-*, .tmp-*), and enforces retention policies on
 logs.
 
-  Inspect and enforce all hygiene rules
+Examples:
+  # Inspect and enforce all hygiene rules
   zqk system resource-hygiene
-  Dry-run scan without deleting files
+  # Dry-run scan without deleting files
   zqk system resource-hygiene --dry-run
-  Reap only orphaned temporary files older than 1 hour
+  # Reap only orphaned temporary files older than 1 hour
   zqk system resource-hygiene --reap-locks=false --enforce-retention=false --temp-threshold 1h
-  Prune logs older than 3 days
+  # Prune logs older than 3 days
   zqk system resource-hygiene --log-max-age 3d
-  JSON output for automation and telemetry integration
+  # JSON output for automation and telemetry integration
   zqk system resource-hygiene --format json
 
 Usage:

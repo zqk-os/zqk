@@ -143,7 +143,7 @@ func TestLinkSentinel_NegativeAdversarialBoundary(t *testing.T) {
 		t.Fatalf("expected check-doc-links.sh to fail on adversarial workstation paths, but it passed: %s", string(out))
 	}
 	outStr := string(out)
-	if !strings.Contains(outStr, "Illegitimate workstation path or file:// URI found") {
-		t.Errorf("expected failure message 'Illegitimate workstation path or file:// URI found', got: %s", outStr)
+	if !strings.Contains(outStr, "Illegitimate URI scheme or workstation path found") {
+		t.Errorf("expected failure message 'Illegitimate URI scheme or workstation path found', got: %s", outStr)
 	}
 }

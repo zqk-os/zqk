@@ -1,7 +1,8 @@
 Shows the Start Here tutorial steps for Community Edition / Sovereign OS
 onboarding.
 
-  Run the Start Here tutorial
+Examples:
+  # Run the Start Here tutorial
   zqk system start-here
 
 Usage:

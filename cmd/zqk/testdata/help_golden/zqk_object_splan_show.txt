@@ -6,11 +6,12 @@ strategic_plan and show the first (e.g. STRAT-PLAN-001).
 
 Respects field-level read permissions (BLI-642). Output format via --format.
 
-  Show primary strategic plan
+Examples:
+  # Show primary strategic plan
   zqk object splan show
-  Show plan by ID
+  # Show plan by ID
   zqk object splan show STRAT-PLAN-001
-  Show in JSON format
+  # Show in JSON format
   zqk object splan show --format json
 
 Usage:

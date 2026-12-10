@@ -15,13 +15,14 @@ error.
 
 When --to is omitted, defaults to the next natural promotion status.
 
-  Inspect requirements for the next natural promotion status
+Examples:
+  # Inspect requirements for the next natural promotion status
   zqk object requirements BLI-001
-  Inspect all guards required to move a backlog item to planned (JSON)
+  # Inspect all guards required to move a backlog item to planned (JSON)
   zqk object requirements BLI-001 --to planned -f json
-  Inspect all shovel-ready guards for a backlog item
+  # Inspect all shovel-ready guards for a backlog item
   zqk object requirements BLI-001 --to shovel-ready -f json
-  Inspect guards to activate a workstream
+  # Inspect guards to activate a workstream
   zqk object requirements WS-001 --to active -f json
 
 Usage:

@@ -6,11 +6,12 @@ reasons; successful promotes materialize to CAS and remove the draft file.
 
 Default is dry-run; pass --all (or --max with filters) to apply.
 
-  Dry-run: show draft-plane promote candidates without writing
+Examples:
+  # Dry-run: show draft-plane promote candidates without writing
   zqk object draft promote --dry-run --all
-  Promote all draft agent_task objects that are ready
+  # Promote all draft agent_task objects that are ready
   zqk object draft promote --kind agent_task --all
-  Promote up to 10 drafts with id prefix ATK-
+  # Promote up to 10 drafts with id prefix ATK-
   zqk object draft promote --id-prefix ATK- --max 10
 
 Usage:

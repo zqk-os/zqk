@@ -99,12 +99,13 @@ func TestBatchIDGenerator_CachedMaxSequenceAndScanBoundaries(t *testing.T) {
 
 	// Fast-path cache hit in scanDirectory keyed by kindDir.
 	fastDir := t.TempDir()
+	fastKey := fastDir + ":FAST"
 	dirScanCacheLock.Lock()
-	dirScanCache[fastDir] = &dirScanResult{maxSequence: 42, scanTime: time.Now()}
+	dirScanCache[fastKey] = &dirScanResult{maxSequence: 42, scanTime: time.Now()}
 	dirScanCacheLock.Unlock()
 	t.Cleanup(func() {
 		dirScanCacheLock.Lock()
-		delete(dirScanCache, fastDir)
+		delete(dirScanCache, fastKey)
 		dirScanCacheLock.Unlock()
 	})
 	genFast := NewBatchIDGenerator(context.Background(), fastDir, "test_kind", "FAST", 3, 1)

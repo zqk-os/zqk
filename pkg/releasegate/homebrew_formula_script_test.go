@@ -52,6 +52,6 @@ func TestUpdateHomebrewFormulaScript_DryRunAndFailClosed(t *testing.T) {
 		cmd := testkit.ManagedCommand(t, context.Background(), "bash", scriptPath, "v0.8.0", checksumsPath, "--dry-run")
 		out, err := cmd.CombinedOutput()
 		require.Error(t, err, "expected failure when linux_amd64 checksum is missing")
-		assert.Contains(t, string(out), "missing SHA_LINUX_AMD64")
+		assert.Contains(t, string(out), "expected exactly 1 checksum entry matching")
 	})
 }

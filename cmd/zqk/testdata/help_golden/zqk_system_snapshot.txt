@@ -4,7 +4,8 @@ Capture a sanitized telemetry snapshot of the system state, explicitly redacting
 This command is explicitly designed for the Beta Curriculum's Sales & Feedback
 loop.
 
-  Capture snapshot with reason
+Examples:
+  # Capture snapshot with reason
   zqk system snapshot --reason "Partner X encountered graph timeout"
 
 Usage:

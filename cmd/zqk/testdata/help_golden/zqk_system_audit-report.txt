@@ -10,11 +10,12 @@ This command analyzes command metrics to identify:
 The report helps identify areas for improvement and clarifications to reduce
 churn.
 
-  Generate audit report
+Examples:
+  # Generate audit report
   zqk system audit-report
-  Save report to file
+  # Save report to file
   zqk system audit-report --output report.md
-  Generate report with specific focus
+  # Generate report with specific focus
   zqk system audit-report --focus failures
 
 Usage:

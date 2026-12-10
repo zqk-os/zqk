@@ -2,9 +2,10 @@ Promote one or more objects one lifecycle hop when preconditions pass.
 
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
-  Promote one object
+Examples:
+  # Promote one object
   zqk object promote ATK-001
-  Promote many (comma-separated)
+  # Promote many (comma-separated)
   zqk object promote ATK-001,ATK-002,ATK-003
 
 Usage:

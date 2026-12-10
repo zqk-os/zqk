@@ -85,7 +85,7 @@ func TestGraphExport_CaseInsensitiveFormatAtomicAndNulPath(t *testing.T) {
 	testRoot := setupGraphIsolatedProject(t)
 
 	// Case-insensitive format ("TTL", "JSON-LD") and default format label on file write
-	outFile := filepath.Join(t.TempDir(), "graph.jsonld")
+	outFile := filepath.Join(testRoot, "graph.jsonld")
 	out, err := executeGraphCmd(t, NewExportCmd(), testRoot, "--kind", "goal", "--format", " JSON-LD ", "--output", outFile)
 	require.NoError(t, err)
 	assert.Contains(t, out, "(format: json-ld)")
@@ -94,13 +94,13 @@ func TestGraphExport_CaseInsensitiveFormatAtomicAndNulPath(t *testing.T) {
 	assert.Contains(t, string(raw), "@context")
 
 	// Empty format writes default "databook" label
-	outFile2 := filepath.Join(t.TempDir(), "graph-default.jsonld")
+	outFile2 := filepath.Join(testRoot, "graph-default.jsonld")
 	out2, err := executeGraphCmd(t, NewExportCmd(), testRoot, "--kind", "goal", "--format", "", "--output", outFile2)
 	require.NoError(t, err)
 	assert.Contains(t, out2, "(format: databook)")
 
 	// NUL byte in output path rejected
-	_, err = executeGraphCmd(t, NewExportCmd(), testRoot, "--kind", "goal", "--output", filepath.Join(t.TempDir(), "bad\x00.json"))
+	_, err = executeGraphCmd(t, NewExportCmd(), testRoot, "--kind", "goal", "--output", filepath.Join(testRoot, "bad\x00.json"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "NUL byte")
 }

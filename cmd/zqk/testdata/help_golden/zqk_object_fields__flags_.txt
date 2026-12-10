@@ -4,11 +4,12 @@ Use --all-kinds for the full registered catalog (admin break-glass).
 
 Examples: zqk object backlog_item fields
 
-  List seat-scoped kinds
+Examples:
+  # List seat-scoped kinds
   zqk object fields --list-kinds
-  List kinds as JSON
+  # List kinds as JSON
   zqk object fields --list-kinds --format json
-  Full catalog
+  # Full catalog
   zqk object fields --list-kinds --all-kinds
 
 Usage:

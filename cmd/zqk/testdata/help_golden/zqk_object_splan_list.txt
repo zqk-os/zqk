@@ -2,11 +2,12 @@ List strategic_plan objects. Supports the same --filter, --sort-by, --format,
 
 and --limit flags as object list.
 
-  List all strategic plans
+Examples:
+  # List all strategic plans
   zqk object splan list
-  List with filter
+  # List with filter
   zqk object splan list --filter status=active
-  List in JSON format
+  # List in JSON format
   zqk object splan list --format json
 
 Usage:

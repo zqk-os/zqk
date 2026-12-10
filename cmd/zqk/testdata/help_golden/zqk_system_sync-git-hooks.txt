@@ -18,15 +18,16 @@ renames the hook to <hook>.disabled, which is the standard way to park a git
 
 hook, and sync leaves disabled hooks alone instead of reinstalling them.
 
-  Sync git hooks from tools/git-hooks to .git/hooks
+Examples:
+  # Sync git hooks from tools/git-hooks to .git/hooks
   zqk system sync-git-hooks
-  Run dry-run report without making modifications
+  # Run dry-run report without making modifications
   zqk system sync-git-hooks --dry-run
-  Show which hooks are installed and whether they are enabled
+  # Show which hooks are installed and whether they are enabled
   zqk system sync-git-hooks --list
-  Turn off the pre-commit hook
+  # Turn off the pre-commit hook
   zqk system sync-git-hooks --disable pre-commit
-  Turn the pre-commit hook back on
+  # Turn the pre-commit hook back on
   zqk system sync-git-hooks --enable pre-commit
 
 Usage:

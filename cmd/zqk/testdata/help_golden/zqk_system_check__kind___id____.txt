@@ -34,31 +34,32 @@ Usage patterns:
   - Avoid short timeouts (e.g., 30s, 60s) for 'check all --auto-fix' – they
     almost always time out during CAS cleanup and validation.
 
-  Check a specific object (by ID)
+Examples:
+  # Check a specific object (by ID)
   zqk system check BLI-001
-  Check all objects of a kind
+  # Check all objects of a kind
   zqk system check backlog_item
-  Check all objects in the system
+  # Check all objects in the system
   zqk system check all
-  Check with verbose output
+  # Check with verbose output
   zqk system check BLI-001 --verbose
-  Check with JSON output
+  # Check with JSON output
   zqk system check all --format json
-  Partial check (refs skipped; not authoritative)
+  # Partial check (refs skipped; not authoritative)
   zqk system check all --fast
-  Fast iteration: write failing IDs then re-check only those
+  # Fast iteration: write failing IDs then re-check only those
   zqk system check all --write-failing-ids tier1.txt --fast; zqk system check --ids-from-file tier1.txt --fast
-  Incremental check (staged/dirty objects only; sub-second)
+  # Incremental check (staged/dirty objects only; sub-second)
   zqk system check --incremental
-  Pre-commit incremental check (staged objects and invariants)
+  # Pre-commit incremental check (staged objects and invariants)
   zqk system check --tier 1 --incremental
-  Run in background (return immediately; completion via coordinator)
+  # Run in background (return immediately; completion via coordinator)
   zqk system check all --auto-fix --background
-  Full-project auto-fix with long timeout
+  # Full-project auto-fix with long timeout
   zqk system check all --auto-fix --timeout 3600s --format json -o .zqk/logs/system-check.json
-  Wake primary agent if draft/error/blocking/warning/info thresholds trip
+  # Wake primary agent if draft/error/blocking/warning/info thresholds trip
   zqk system check all --notify
-  Wake a specific seat when thresholds trip
+  # Wake a specific seat when thresholds trip
   zqk system check all --notify <seat-agent-id>
 
 Usage:

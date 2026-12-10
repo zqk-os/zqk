@@ -17,17 +17,18 @@ after creation.
 
 User source files are left untouched. Use --keep-file to preserve scratch files.
 
-  Create from file
+Examples:
+  # Create from file
   zqk create backlog_item --file item.yaml
-  Create from scratch template and keep it
+  # Create from scratch template and keep it
   zqk create backlog_item --file tmp-item.yaml --keep-file
-  Create from inline data
+  # Create from inline data
   zqk create backlog_item --data 'title: "New Item"'
-  Create from stdin
+  # Create from stdin
   cat item.yaml | zqk create backlog_item
-  Generate template, edit, and create
+  # Generate template, edit, and create
   zqk object template requirement --output tmp-req.yaml && $EDITOR tmp-req.yaml && zqk object create requirement --file tmp-req.yaml
-  See available fields
+  # See available fields
   zqk object backlog_item fields
 
 Usage:

@@ -20,17 +20,18 @@ issues (stale locks/temps, stale alignment cache, and stale/stopped daemons)
 
 and re-verify.
 
-  Run unified pre-flight diagnostics
+Examples:
+  # Run unified pre-flight diagnostics
   zqk system doctor
-  Run only specific diagnostic checks
+  # Run only specific diagnostic checks
   zqk system doctor --check daemons,disk
-  Safely auto-remediate fixable issues and re-verify
+  # Safely auto-remediate fixable issues and re-verify
   zqk system doctor --fix
-  Fail on warnings as well as failures (CI/pre-flight gate)
+  # Fail on warnings as well as failures (CI/pre-flight gate)
   zqk system doctor --strict
-  Output structured JSON diagnostics report
+  # Output structured JSON diagnostics report
   zqk system doctor -f json
-  Output structured YAML diagnostics report
+  # Output structured YAML diagnostics report
   zqk system doctor -f yaml
 
 Usage:

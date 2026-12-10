@@ -10,15 +10,16 @@ Use --cascade to delete objects and all their dependents recursively (do not com
 
 WARNING: Deleting built-in objects may break system functionality.
 
-  Delete multiple internal objects
+Examples:
+  # Delete multiple internal objects
   zqk internal bulk delete --ids KSYN-001,KSYN-002,KSYN-003
-  Unlink references then delete multiple
+  # Unlink references then delete multiple
   zqk internal bulk delete --ids KSYN-001,KSYN-002 --unlink-references
-  Delete with cascade
+  # Delete with cascade
   zqk internal bulk delete --ids KSYN-001,KSYN-002 --cascade
-  Delete from file
+  # Delete from file
   zqk internal bulk delete --file ids.yaml --cascade
-  Dry-run to see what would be deleted
+  # Dry-run to see what would be deleted
   zqk internal bulk delete --ids KSYN-001,KSYN-002 --cascade --dry-run
 
 Usage:

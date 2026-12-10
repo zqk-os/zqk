@@ -11,9 +11,10 @@ Scheduler health metrics track:
 Available Subcommands:
   test             Create a dummy scheduler health metric for inspection
 
-  Create a test health metric for inspection
+Examples:
+  # Create a test health metric for inspection
   zqk system metrics scheduler-health test
-  View existing health metrics
+  # View existing health metrics
   zqk internal list scheduler_health_metric
 
 Usage:

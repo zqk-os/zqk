@@ -3,9 +3,10 @@ With --list-kinds, output all internal object kinds (table, json, or yaml).
 
 Examples: zqk internal object_spec fields
 
-  List all kinds
+Examples:
+  # List all kinds
   zqk internal fields --list-kinds
-  List kinds as JSON
+  # List kinds as JSON
   zqk internal fields --list-kinds --format json
 
 Usage:

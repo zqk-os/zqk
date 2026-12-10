@@ -10,9 +10,10 @@ Writes promote-ready (approved) objects onto CAS (not draft plane) so
 
 feed ack/steer --persona-ref resolves.
 
-  Repair missing default seating after scrub / incomplete init
+Examples:
+  # Repair missing default seating after scrub / incomplete init
   zqk system seed-default-agent-seating
-  JSON result for agents
+  # JSON result for agents
   zqk system seed-default-agent-seating --format json
 
 Usage:

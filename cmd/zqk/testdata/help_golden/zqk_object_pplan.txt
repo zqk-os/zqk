@@ -7,7 +7,8 @@ Flags:
     --ignore-scheduler-down
       Ignore scheduler down warning/lockdown
 
-  View backlog items for current priority plan
+Examples:
+  # View backlog items for current priority plan
   zqk pplan current
 
 Usage:

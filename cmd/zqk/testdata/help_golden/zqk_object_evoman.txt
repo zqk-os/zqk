@@ -9,11 +9,12 @@ Available subcommands:
 
 - list: List evolution_management objects with optional filters
 
-  Show first evolution management
+Examples:
+  # Show first evolution management
   zqk object evoman show
-  Show by ID
+  # Show by ID
   zqk object evoman show EVOL-001
-  List all evolution management
+  # List all evolution management
   zqk object evoman list
 
 Usage:

@@ -13,15 +13,16 @@ Use --dry-run to preview all pending upgrade actions without modifying disk
 or restarting daemons. Exits non-zero when actions are pending, 0 when up to
 date.
 
-  Run full post-upgrade synchronization
+Examples:
+  # Run full post-upgrade synchronization
   zqk system upgrade
-  Preview pending upgrade actions without modifying disk
+  # Preview pending upgrade actions without modifying disk
   zqk system upgrade --dry-run
-  Upgrade in CI/headless environments without recycling daemons
+  # Upgrade in CI/headless environments without recycling daemons
   zqk system upgrade --no-recycle
-  Run upgrade followed by offline post-upgrade self-test verification
+  # Run upgrade followed by offline post-upgrade self-test verification
   zqk system upgrade --self-test
-  Output structured JSON upgrade report
+  # Output structured JSON upgrade report
   zqk system upgrade --dry-run -f json
 
 Usage:

@@ -9,11 +9,12 @@ This command shows:
 The account is the AuthMiddleware-resolved ACC (credentials / ZQK_API_KEY / session),
 not a hardcoded system account. Lane is admin | planner | doer.
 
-  Display current account
+Examples:
+  # Display current account
   zqk system whoami
-  Display in JSON format
+  # Display in JSON format
   zqk system whoami --format json
-  Display in YAML format
+  # Display in YAML format
   zqk system whoami --format yaml
 
 Usage:

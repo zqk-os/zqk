@@ -32,13 +32,14 @@ top-level keys
 
 (same hybrid projection as object get).
 
-  Update by filter
+Examples:
+  # Update by filter
   zqk object bulk update backlog_item --filter status=planned --set status=in_progress
-  Per-object updates from file
+  # Per-object updates from file
   zqk object bulk update backlog_item --file updates.yaml
-  Dry-run filter path
+  # Dry-run filter path
   zqk object bulk update backlog_item --filter status=planned --set status=in_progress --dry-run
-  Dry-run file path
+  # Dry-run file path
   zqk object bulk update backlog_item --file updates.yaml --dry-run
 
 Usage:

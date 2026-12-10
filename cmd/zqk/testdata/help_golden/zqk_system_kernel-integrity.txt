@@ -4,15 +4,16 @@ Compose materializes pipeline_definition rows from kind×intent composition.
 
 See docs/architecture/KERNEL_MUTATION_PIPELINE.md.
 
-  Coverage + composition registry size
+Examples:
+  # Coverage + composition registry size
   zqk system kernel-integrity report
-  Compile definitions without writing CAS
+  # Compile definitions without writing CAS
   zqk system kernel-integrity compose --dry-run
-  Materialize pipeline_definition rows
+  # Materialize pipeline_definition rows
   zqk system kernel-integrity compose
-  Preview dangling-ref unlinks
+  # Preview dangling-ref unlinks
   zqk system kernel-integrity heal-dangling
-  Preview missing work-envelope clocks
+  # Preview missing work-envelope clocks
   zqk system kernel-integrity backfill-work-envelope
 
 Usage:

@@ -7,9 +7,10 @@ Audit checks:
   - Use --fix to apply a default milestone
   - Use --default-milestone to specify the milestone ID for --fix
 
-  Check milestone associations
+Examples:
+  # Check milestone associations
   zqk system audit-milestones
-  Fix unlinked items
+  # Fix unlinked items
   zqk system audit-milestones --fix --default-milestone MIL-123
 
 Usage:

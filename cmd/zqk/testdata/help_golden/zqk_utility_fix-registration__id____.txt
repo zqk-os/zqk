@@ -5,13 +5,14 @@ This command helps resolve ID format mismatches by either:
   - Updating the ID prefix configuration to accept alternative formats (--fix)
   - Providing guidance on how to fix the object ID
 
-  Fix registration for a specific object
+Examples:
+  # Fix registration for a specific object
   zqk utility fix-registration ADR-001
-  Fix registration for all objects of a kind
+  # Fix registration for all objects of a kind
   zqk utility fix-registration --kind decision
-  Fix all registration issues
+  # Fix all registration issues
   zqk utility fix-registration --all
-  Update config to accept found prefixes (dry run)
+  # Update config to accept found prefixes (dry run)
   zqk utility fix-registration --all --fix --dry-run
 
 Usage:

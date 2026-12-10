@@ -1,6 +1,7 @@
 Starts the scheduler service and ensures background daemons are loaded.
 
-  Start the entire system
+Examples:
+  # Start the entire system
   zqk system start
 
 Usage:

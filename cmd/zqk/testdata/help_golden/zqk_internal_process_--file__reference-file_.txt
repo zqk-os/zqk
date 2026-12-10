@@ -6,13 +6,14 @@ Reference files support three formats:
   2. data: List of objects to create
   3. template: Template with variables to expand and create
 
-  Process operations from a reference file
+Examples:
+  # Process operations from a reference file
   zqk internal process --file operations.yaml
-  Process data from a reference file
+  # Process data from a reference file
   zqk internal process --file data.yaml
-  Process template with variables
+  # Process template with variables
   zqk internal process --file template.yaml
-  Dry-run to see what would be executed
+  # Dry-run to see what would be executed
   zqk internal process --file operations.yaml --dry-run
 
 Usage:

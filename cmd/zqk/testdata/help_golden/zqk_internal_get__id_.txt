@@ -4,13 +4,14 @@ This command allows reading built-in objects that may not be accessible
 through regular commands. It also supports lifecycle definitions and object
 specifications by their ID or ontology name.
 
-  Get a built-in component type
+Examples:
+  # Get a built-in component type
   zqk internal get COMP-TYPE-001
-  Get a lifecycle definition
+  # Get a lifecycle definition
   zqk internal get backlog_item_lifecycle
-  Get an object specification
+  # Get an object specification
   zqk internal get backlog_item
-  Get with JSON output
+  # Get with JSON output
   zqk internal get COMP-TYPE-001 --format json
 
 Usage:

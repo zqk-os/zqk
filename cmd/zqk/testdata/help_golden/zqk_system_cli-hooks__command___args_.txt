@@ -8,15 +8,16 @@ Flags:
     --ignore-scheduler-down
       Ignore scheduler down warning/lockdown
 
-  List hooks
+Examples:
+  # List hooks
   zqk system cli-hooks list
-  Disable post-commit test scheduling
+  # Disable post-commit test scheduling
   zqk system cli-hooks disable post_commit_scan_tests
-  Shell: exit 1 if hook disabled
+  # Shell: exit 1 if hook disabled
   zqk system cli-hooks is-enabled post_commit_scan_tests
-  Machine: tray name for shell capture
+  # Machine: tray name for shell capture
   zqk system cli-hooks print-tray-entry post_commit_scan_tests
-  Bind a tray entry
+  # Bind a tray entry
   zqk system cli-hooks set-tray post_commit_scan_tests scheduler-activity
 
 Usage:

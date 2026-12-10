@@ -10,7 +10,8 @@ Flags:
     --topology <string> (default: sequential)
       Execution topology mode for organizer (sequential, concurrent, hybrid_dag)
 
-  Verify a backlog item
+Examples:
+  # Verify a backlog item
   zqk system verify-completion BLI-123
 
 Usage:

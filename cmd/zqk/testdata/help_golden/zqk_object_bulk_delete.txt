@@ -30,17 +30,18 @@ Core kernel kinds refuse hard delete unless --reason-code is set; prefer archive
 Optional --fields restricts each successful delete result row to those top-level
 keys when present.
 
-  Delete refused without unlink/cascade
+Examples:
+  # Delete refused without unlink/cascade
   zqk object bulk delete --ids BLI-001,BLI-002,BLI-003
-  Unlink references from dependents then delete
+  # Unlink references from dependents then delete
   zqk object bulk delete --ids CRIT-001,CRIT-002 --unlink-references
-  Delete with cascade
+  # Delete with cascade
   zqk object bulk delete --ids BLI-001,BLI-002 --cascade
-  Delete from file
+  # Delete from file
   zqk object bulk delete --file ids.yaml --unlink-references
-  Dry-run to see what would be deleted
+  # Dry-run to see what would be deleted
   zqk object bulk delete --ids BLI-001,BLI-002 --cascade --dry-run
-  Break-glass core kind delete
+  # Break-glass core kind delete
   zqk object bulk delete --ids WS-010 --unlink-references --reason-code "duplicate fixture WS after migration audit 2026-08-03"
 
 Usage:

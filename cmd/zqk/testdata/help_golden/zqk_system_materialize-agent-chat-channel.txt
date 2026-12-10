@@ -11,9 +11,10 @@ Ensures the events JSONL parent directory exists.
 Prefer rematerializing from a live AGF after object updates instead of
 hand-editing the lite file.
 
-  Materialize lite policy from a live agent_feed
+Examples:
+  # Materialize lite policy from a live agent_feed
   zqk system materialize-agent-chat-channel --feed-id AGF-001
-  Preview without writing
+  # Preview without writing
   zqk system materialize-agent-chat-channel --feed-id AGF-001 --dry-run
 
 Usage:

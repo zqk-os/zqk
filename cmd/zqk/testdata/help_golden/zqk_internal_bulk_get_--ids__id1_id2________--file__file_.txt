@@ -4,11 +4,12 @@ You can provide IDs either:
   - Via --ids flag (comma-separated): --ids KSYN-001,KSYN-002,KSYN-003
   - Via --file flag (YAML array of IDs): --file ids.yaml
 
-  Get multiple internal objects by ID
+Examples:
+  # Get multiple internal objects by ID
   zqk internal bulk get --ids KSYN-001,KSYN-002,KSYN-003
-  Get from file
+  # Get from file
   zqk internal bulk get --file ids.yaml
-  Output as JSON
+  # Output as JSON
   zqk internal bulk get --ids KSYN-001,KSYN-002 --format json
 
 Usage:

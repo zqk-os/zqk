@@ -13,11 +13,12 @@ open.
 Unbound system context is refused — authenticate via ZQK_API_KEY / ACC
 seating.
 
-  Dry-run (default): show what would be deleted
+Examples:
+  # Dry-run (default): show what would be deleted
   zqk object draft sweep --dry-run --all
-  Apply deletes when ACC role grants delete:object_draft_plane
+  # Apply deletes when ACC role grants delete:object_draft_plane
   zqk object draft sweep --kind backlog_item --all --dry-run=false
-  Apply with optional seat correlation
+  # Apply with optional seat correlation
   zqk object draft sweep --agent-id cursor-composer --id-prefix BLI- --max 10 --dry-run=false
 
 Usage:

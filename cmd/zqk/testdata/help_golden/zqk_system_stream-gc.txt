@@ -6,7 +6,8 @@ Reclaims disk space and avoids file descriptor exhaustion in long-running
 
 agent hives without compromising historical durability.
 
-  Perform stream garbage collection across all object kinds
+Examples:
+  # Perform stream garbage collection across all object kinds
   zqk system stream-gc
 
 Usage:

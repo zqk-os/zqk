@@ -3,9 +3,10 @@ Print the ZQK version, git commit hash, and build timestamp.
 Supports plain text, JSON, and YAML output formats for scripted automation and
 release verification.
 
-  Print standard version string
+Examples:
+  # Print standard version string
   zqk version
-  Print structured JSON version information
+  # Print structured JSON version information
   zqk version --format json
 
 Usage:

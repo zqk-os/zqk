@@ -1,10 +1,11 @@
 Query code changes (commits and files) linked to a work item.
 
-  Find commits for backlog item
+Examples:
+  # Find commits for backlog item
   zqk system git query BLI-625
-  Find commits for goal
+  # Find commits for goal
   zqk system git query GOAL-6369
-  Find commits for milestone
+  # Find commits for milestone
   zqk system git query MIL-036
 
 Usage:

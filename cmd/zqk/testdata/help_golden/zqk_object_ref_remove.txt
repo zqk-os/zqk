@@ -5,11 +5,12 @@ a specific kind
 
 using --kind, or clear all references on the object using --all.
 
-  Remove specific requirement from backlog item
+Examples:
+  # Remove specific requirement from backlog item
   zqk object ref remove BLI-001 REQ-001
-  Remove all criteria references
+  # Remove all criteria references
   zqk object ref remove REQ-001 --kind criteria
-  Purge all references on an object
+  # Purge all references on an object
   zqk object ref remove BLI-001 --all
 
 Usage:

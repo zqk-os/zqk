@@ -5,9 +5,10 @@ up orphaned object files.
 This command helps transition legacy object IDs to the new stable CAS storage
 scheme.
 
-  Migrate all legacy items
+Examples:
+  # Migrate all legacy items
   zqk system migrate-cas
-  Migrate but keep old files (not recommended)
+  # Migrate but keep old files (not recommended)
   zqk system migrate-cas --remove-old-files=false
 
 Usage:

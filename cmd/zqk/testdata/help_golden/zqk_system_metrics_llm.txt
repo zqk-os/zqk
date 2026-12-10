@@ -8,11 +8,12 @@ recommendations. Requires --file or --dir; model labels come from --model or
 
 the vendor-neutral unlabeled bucket when omitted.
 
-  Evaluate a specific conversation transcript
+Examples:
+  # Evaluate a specific conversation transcript
   zqk system metrics llm --file path/to/transcript.jsonl
-  Evaluate all transcripts under a directory
+  # Evaluate all transcripts under a directory
   zqk system metrics llm --dir path/to/transcripts
-  Label ranking buckets with an explicit model id
+  # Label ranking buckets with an explicit model id
   zqk system metrics llm --file path/to/transcript.jsonl --model my-model --format json
 
 Usage:

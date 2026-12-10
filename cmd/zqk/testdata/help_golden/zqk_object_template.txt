@@ -13,13 +13,14 @@ or
 
 as a starting point for automation.
 
-  Generate template for backlog item
+Examples:
+  # Generate template for backlog item
   zqk template backlog_item
-  Generate template and save to file
+  # Generate template and save to file
   zqk template backlog_item --output item.yaml
-  Generate template without optional fields
+  # Generate template without optional fields
   zqk template backlog_item --include-optional=false
-  Generate template without comments
+  # Generate template without comments
   zqk template backlog_item --include-comments=false
 
 Usage:

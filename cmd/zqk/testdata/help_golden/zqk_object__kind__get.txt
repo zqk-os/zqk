@@ -12,15 +12,16 @@ Default get returns raw CAS/spec fields (no resolved_* embeds). Optional
 adds inline embeds; optional --fields keeps only those top-level keys (same
 hybrid projection as list).
 
-  Get a backlog item
+Examples:
+  # Get a backlog item
   zqk get BLI-626
-  Get with JSON output
+  # Get with JSON output
   zqk get BLI-626 --format json
-  Get with YAML output
+  # Get with YAML output
   zqk get BLI-626 --format yaml
-  Milestone completion report slice
+  # Milestone completion report slice
   zqk get MIL-001 --view milestone-completion-report
-  JSON with selected keys only (projection)
+  # JSON with selected keys only (projection)
   zqk get PROMPT-001 --fields prompt_body --format json
 
 Usage:

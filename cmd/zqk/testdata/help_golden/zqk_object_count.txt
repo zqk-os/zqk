@@ -14,21 +14,22 @@ Full inventory: object count --internal (entitled) and/or --include-zero-count,
 
 or object count <kind> for a named kind (including internals).
 
-  Count all backlog items
+Examples:
+  # Count all backlog items
   zqk count backlog_item
-  Count with filtering
+  # Count with filtering
   zqk count backlog_item --filter status=exploring
-  Count all kinds
+  # Count all kinds
   zqk count
-  Count all kinds including visibility:internal (entitled)
+  # Count all kinds including visibility:internal (entitled)
   zqk count --internal
-  Include zero-count kinds in the inventory
+  # Include zero-count kinds in the inventory
   zqk count --include-zero-count
-  Count with grouping
+  # Count with grouping
   zqk count backlog_item --group-by status
-  Count a specific namespace
+  # Count a specific namespace
   zqk count team --namespace tenant:acme
-  Count across namespaces
+  # Count across namespaces
   zqk count team --federated
 
 Usage:

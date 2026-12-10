@@ -6,11 +6,12 @@ hash registry.
 Optionally updates all objects that reference the old ID to use the new ID
 (--update-references).
 
-  Rename an object
+Examples:
+  # Rename an object
   zqk object rename BLI-001 BLI-XYZ
-  Rename and update references
+  # Rename and update references
   zqk object rename BLI-001 BLI-XYZ --update-references
-  Dry-run to see what would happen
+  # Dry-run to see what would happen
   zqk object rename BLI-001 BLI-XYZ --dry-run
 
 Usage:

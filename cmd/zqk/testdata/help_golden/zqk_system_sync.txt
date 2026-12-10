@@ -22,19 +22,20 @@ System Health Check (POL-CODE-004, POL-CODE-005):
   - Warns if Tier 2 (warnings) threshold is exceeded (threshold: 0)
   - Use --skip-check to bypass (not recommended)
 
-  Pull changes from remote
+Examples:
+  # Pull changes from remote
   zqk system sync --pull
-  Stage, commit, and push changes
+  # Stage, commit, and push changes
   zqk system sync --stage --commit --push
-  Auto-commit with generated message
+  # Auto-commit with generated message
   zqk system sync --auto-commit --push
-  Custom commit message
+  # Custom commit message
   zqk system sync --commit --message "Implement BLI-657 and BLI-659"
-  Dry run to see what would happen
+  # Dry run to see what would happen
   zqk system sync --stage --auto-commit --push --dry-run
-  Create PR/MR after push
+  # Create PR/MR after push
   zqk system sync --stage --auto-commit --push --create-pr
-  Create PR with custom title and body
+  # Create PR with custom title and body
   zqk system sync --push --create-pr --pr-title "Custom Title" --pr-body "Custom body"
 
 Usage:

@@ -11,15 +11,16 @@ metadata.
 Includes an interactive Policy Rule Studio for authoring, dry-running, and
 testing validation DSLs.
 
-  Launch interactive object inspector
+Examples:
+  # Launch interactive object inspector
   zqk object inspect
-  Inspect backlog items with quick filters
+  # Inspect backlog items with quick filters
   zqk object inspect backlog_item
-  Inspect specific requirement details
+  # Inspect specific requirement details
   zqk object inspect requirement REQ-012
-  Launch Policy Rule Studio
+  # Launch Policy Rule Studio
   zqk object inspect policy --policy-studio
-  Semantic agent-friendly JSON projection
+  # Semantic agent-friendly JSON projection
   zqk object inspect backlog_item --format json
 
 Usage:
