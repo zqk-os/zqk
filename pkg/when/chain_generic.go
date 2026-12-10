@@ -45,11 +45,17 @@ func (c *ChainT[T]) OrElse(fn func() T) *ChainT[T] {
 
 // Run evaluates the chain and returns the result.
 func (c *ChainT[T]) Run() T {
+	var zero T
+	if c == nil {
+		return zero
+	}
 	for _, cl := range c.clauses {
-		if cl.cond() {
+		if cl.cond != nil && cl.cond() {
+			if cl.action == nil {
+				return zero
+			}
 			return cl.action()
 		}
 	}
-	var zero T
 	return zero
 }

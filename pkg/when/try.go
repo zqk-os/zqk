@@ -25,7 +25,7 @@ type TryResult[T any] struct {
 
 // Then transforms the value when there is no error yet.
 func (r *TryResult[T]) Then(fn func(T) T) *TryResult[T] {
-	if r.err == nil {
+	if r.err == nil && fn != nil {
 		r.val = fn(r.val)
 	}
 	return r
@@ -33,7 +33,7 @@ func (r *TryResult[T]) Then(fn func(T) T) *TryResult[T] {
 
 // UnlessErr annotates or replaces the error when one is present. Does not clear it.
 func (r *TryResult[T]) UnlessErr(fn func(error) error) *TryResult[T] {
-	if r.err != nil {
+	if r.err != nil && fn != nil {
 		r.err = fn(r.err)
 	}
 	return r
@@ -41,7 +41,7 @@ func (r *TryResult[T]) UnlessErr(fn func(error) error) *TryResult[T] {
 
 // OrElse sets a fallback value when err != nil. The error remains set unless ClearErr follows.
 func (r *TryResult[T]) OrElse(fn func() T) *TryResult[T] {
-	if r.err != nil {
+	if r.err != nil && fn != nil {
 		r.val = fn()
 	}
 	return r
@@ -92,13 +92,15 @@ func (c *ErrChain) Then(fn func() error) *ErrChain {
 		return c
 	}
 	c.didThen = true
-	c.err = fn()
+	if fn != nil {
+		c.err = fn()
+	}
 	return c
 }
 
 // UnlessErr annotates the error when present.
 func (c *ErrChain) UnlessErr(fn func(error) error) *ErrChain {
-	if c.err != nil {
+	if c.err != nil && fn != nil {
 		c.err = fn(c.err)
 	}
 	return c
@@ -109,7 +111,9 @@ func (c *ErrChain) OrElse(fn func() error) *ErrChain {
 	if c.err != nil || c.didThen {
 		return c
 	}
-	c.err = fn()
+	if fn != nil {
+		c.err = fn()
+	}
 	return c
 }
 
