@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -101,9 +102,18 @@ func vendorAddendum(v Vendor) string {
 
 // WriteVendorPacks writes BootPayloadFor each vendor under .zqk/agent_packs/<id>/BOOT.md.
 func WriteVendorPacks(projectRoot string, vendors []Vendor, dryRun, force bool) (written []string, err error) {
+	packsRoot := filepath.Clean(filepath.Join(projectRoot, filepath.FromSlash(AgentPacksRelDir)))
 	for _, v := range vendors {
-		rel := filepath.ToSlash(filepath.Join(AgentPacksRelDir, string(v.ID), "BOOT.md"))
+		id := strings.TrimSpace(string(v.ID))
+		if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) || strings.ContainsRune(id, 0) {
+			return written, errfmt.Errorf("invalid vendor id %q: path traversal not allowed", v.ID)
+		}
+		rel := filepath.ToSlash(filepath.Join(AgentPacksRelDir, id, "BOOT.md"))
 		abs := filepath.Join(projectRoot, filepath.FromSlash(rel))
+		relCheck, relErr := filepath.Rel(packsRoot, abs)
+		if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(fileutil.PathSeparator)) {
+			return written, errfmt.Errorf("vendor pack path %q escapes agent packs directory", rel)
+		}
 		if pathExists(abs) && !force {
 			continue
 		}
@@ -114,7 +124,7 @@ func WriteVendorPacks(projectRoot string, vendors []Vendor, dryRun, force bool) 
 		if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
 			return written, errfmt.Newf("ensure agent pack dir for %s", v.ID).Wrap(err)
 		}
-		if err := fileutil.WriteSecureFile(abs, []byte(StampGeneratedDirective(BootPayloadFor(v)))); err != nil {
+		if err := fileutil.WriteFileAtomic(abs, []byte(StampGeneratedDirective(BootPayloadFor(v))), paths.FilePerm600); err != nil {
 			return written, errfmt.Newf("write agent pack %s", rel).Wrap(err)
 		}
 		written = append(written, rel)
@@ -124,13 +134,19 @@ func WriteVendorPacks(projectRoot string, vendors []Vendor, dryRun, force bool) 
 
 // WorkspaceFingerprint is a stable-ish lite identity for the sync report (not a CAS object id).
 func WorkspaceFingerprint(projectRoot, vector string, detected []DetectedVendor) string {
+	ids := make([]string, 0, len(detected))
+	for _, d := range detected {
+		ids = append(ids, string(d.ID))
+	}
+	sort.Strings(ids)
+
 	var b strings.Builder
 	b.WriteString(filepath.Clean(projectRoot))
 	b.WriteByte('|')
 	b.WriteString(vector)
 	b.WriteByte('|')
-	for _, d := range detected {
-		b.WriteString(string(d.ID))
+	for _, id := range ids {
+		b.WriteString(id)
 		b.WriteByte(',')
 	}
 	sum := sha256.Sum256([]byte(b.String()))
