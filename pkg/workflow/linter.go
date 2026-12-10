@@ -153,10 +153,34 @@ func LintObject(obj map[string]any) *LintResult {
 // against the Three-Fold Proof Formula (Invariant, Dynamic, Adversarial).
 func LintRequirementWithCriteria(req map[string]any, criteria []map[string]any) *LintResult {
 	res := LintObject(req)
+	if req == nil {
+		res.Passed = false
+		res.Violations = append(res.Violations, LintViolation{
+			Kind:     "requirement",
+			Field:    "requirement",
+			Rule:     "nil_requirement",
+			Message:  "requirement object cannot be nil",
+			Severity: "blocker",
+		})
+	}
 	reqID, _ := req[objects.FieldKeyID].(string)
 
-	// Check criteria text for superficial phrases
-	for _, c := range criteria {
+	// Check criteria text for superficial phrases and reject nil criteria entries.
+	nonNilCriteria := 0
+	for i, c := range criteria {
+		if c == nil {
+			res.Passed = false
+			res.Violations = append(res.Violations, LintViolation{
+				ObjectID: reqID,
+				Kind:     "criteria",
+				Field:    objects.FieldKeyCriteriaRefs,
+				Rule:     "nil_criterion",
+				Message:  fmt.Sprintf("criterion at index %d cannot be nil", i),
+				Severity: "blocker",
+			})
+			continue
+		}
+		nonNilCriteria++
 		cRes := LintObject(c)
 		if !cRes.Passed {
 			res.Passed = false
@@ -164,15 +188,15 @@ func LintRequirementWithCriteria(req map[string]any, criteria []map[string]any) 
 		}
 	}
 
-	// Shovel-Ready Gate requires at least 3 criteria matching the Three-Fold Formula
-	if len(criteria) < 3 {
+	// Shovel-Ready Gate requires at least 3 non-nil criteria matching the Three-Fold Formula
+	if nonNilCriteria < 3 {
 		res.Passed = false
 		res.Violations = append(res.Violations, LintViolation{
 			ObjectID: reqID,
 			Kind:     "requirement",
 			Field:    objects.FieldKeyCriteriaRefs,
 			Rule:     "three_fold_formula_count",
-			Message:  fmt.Sprintf("requirement %s has only %d criteria; requires at least 3 matching the Three-Fold Formula", reqID, len(criteria)),
+			Message:  fmt.Sprintf("requirement %s has only %d criteria; requires at least 3 matching the Three-Fold Formula", reqID, nonNilCriteria),
 			Severity: "blocker",
 		})
 	}
@@ -226,12 +250,27 @@ func CheckShovelReadyQuality(req map[string]any, criteria []map[string]any) erro
 	result := LintRequirementWithCriteria(req, criteria)
 	if !result.Passed {
 		var msgs []string
+		hasSuperficial := false
+		hasStructural := false
 		for _, v := range result.Violations {
 			if v.Severity == "blocker" {
 				msgs = append(msgs, fmt.Sprintf("[%s:%s] %s", v.ObjectID, v.Field, v.Message))
+				if v.Rule == "banned_vague_phrase" {
+					hasSuperficial = true
+				} else {
+					hasStructural = true
+				}
 			}
 		}
-		return fmt.Errorf("%w: %s", ErrThreeFoldFormulaUnsatisfied, strings.Join(msgs, "; "))
+		detail := strings.Join(msgs, "; ")
+		switch {
+		case hasSuperficial && hasStructural:
+			return fmt.Errorf("%w; %w: %s", ErrThreeFoldFormulaUnsatisfied, ErrSuperficialContent, detail)
+		case hasSuperficial:
+			return fmt.Errorf("%w: %s", ErrSuperficialContent, detail)
+		default:
+			return fmt.Errorf("%w: %s", ErrThreeFoldFormulaUnsatisfied, detail)
+		}
 	}
 	return nil
 }
