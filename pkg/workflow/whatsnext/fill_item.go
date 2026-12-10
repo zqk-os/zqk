@@ -143,6 +143,9 @@ func CompileFillItem(amb *KernelAmbience) *FillItem {
 }
 
 func looksLikeProductCLI(cmd string) bool {
+	if cmd == "" || strings.ContainsAny(cmd, ";|&`$<>()\n\r\x00") {
+		return false
+	}
 	for _, name := range []string{brand.ExecutableName(), brand.CanonicalExecutableToken} {
 		if name != "" && strings.HasPrefix(cmd, name+" ") {
 			return true
