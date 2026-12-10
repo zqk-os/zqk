@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -33,15 +34,24 @@ func (s *ShadowSpine) Publish(ctx context.Context, event Event) error {
 
 // Subscribe implements SpinalSpine by passing through to the inner spine.
 func (s *ShadowSpine) Subscribe(ctx context.Context, kind string, handler Handler) error {
+	if s == nil || s.inner == nil {
+		return errors.New("inner spine is nil")
+	}
 	return s.inner.Subscribe(ctx, kind, handler)
 }
 
 func (s *ShadowSpine) Replay(ctx context.Context, appliedSeq int64, handler Handler) error {
+	if s == nil || s.inner == nil {
+		return errors.New("inner spine is nil")
+	}
 	return s.inner.Replay(ctx, appliedSeq, handler)
 }
 
 // Close implements SpinalSpine by closing the inner spine.
 func (s *ShadowSpine) Close() error {
+	if s == nil || s.inner == nil {
+		return nil
+	}
 	return s.inner.Close()
 }
 

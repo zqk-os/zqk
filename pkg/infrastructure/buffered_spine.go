@@ -10,13 +10,13 @@ import (
 
 // BufferedSpine wraps a SpinalSpine with an internal ring buffer to prevent blocking.
 type BufferedSpine struct {
-	inner  SpinalSpine
-	queue  chan Event
-	wg     sync.WaitGroup
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.RWMutex
-	closed bool
+	inner     SpinalSpine
+	queue     chan Event
+	wg        sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewBufferedSpine creates a new BufferedSpine with the specified buffer size.
@@ -39,27 +39,25 @@ func (s *BufferedSpine) start() {
 	s.wg.Add(1)
 	goroutinelabels.NewGoroutine("refactored_worker", "Refactored raw goroutine").
 		StartSimple(func() {
-			func() {
-				defer s.wg.Done()
-				goroutinelabels.SetGoroutineLabel(ConstStreamInfrastructureSpine, "worker")
-				for {
-					select {
-					case <-s.ctx.Done():
+			defer s.wg.Done()
+			goroutinelabels.SetGoroutineLabel(ConstStreamInfrastructureSpine, "worker")
+			for {
+				select {
+				case <-s.ctx.Done():
+					return
+				case event, ok := <-s.queue:
+					if !ok {
 						return
-					case event, ok := <-s.queue:
-						if !ok {
-							return
-						}
-						if s.inner == nil {
-							continue
-						}
-						// Attempt to publish to the inner spine with a timeout
-						publishCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						_ = s.inner.Publish(publishCtx, event)
-						cancel()
 					}
+					if s.inner == nil {
+						continue
+					}
+					// Attempt to publish to the inner spine with a timeout
+					publishCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+					_ = s.inner.Publish(publishCtx, event)
+					cancel()
 				}
-			}()
+			}
 		})
 }
 
@@ -67,10 +65,11 @@ func (s *BufferedSpine) Publish(ctx context.Context, event Event) error {
 	if s == nil {
 		return context.Canceled
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
+	if s.ctx.Err() != nil {
 		return context.Canceled
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
 	select {
 	case <-s.ctx.Done():
@@ -102,21 +101,14 @@ func (s *BufferedSpine) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil
-	}
-	s.closed = true
-	s.cancel()
-	close(s.queue)
-	s.mu.Unlock()
-
-	s.wg.Wait()
-	if s.inner != nil {
-		return s.inner.Close()
-	}
-	return nil
+	s.closeOnce.Do(func() {
+		s.cancel()
+		s.wg.Wait()
+		if s.inner != nil {
+			s.closeErr = s.inner.Close()
+		}
+	})
+	return s.closeErr
 }
 
 // Constants for goroutine labels
