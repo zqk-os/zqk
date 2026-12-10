@@ -231,7 +231,39 @@ func ScanObjectFilesWithContext(ctx context.Context, dir, kind string, logger lo
 
 func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider storage.ObjectStorageProvider) ([]ScannedFile, bool, error) {
 	indexPath := filepath.Join(dir, fmt.Sprintf(".%s.index", kind))
-	indexExists := false
+	indexExists, err := indexFileExists(ctx, indexPath)
+	if err != nil || !indexExists {
+		return nil, false, err
+	}
+
+	cas := casForKind(dir, kind, storageProvider)
+	mappings, err := cas.GetAllMappings()
+	if err != nil || len(mappings) == 0 {
+		return nil, false, err
+	}
+
+	bucketDirs, err := readDateBucketDirs(ctx, dir)
+	if err != nil {
+		return nil, false, err
+	}
+
+	files := make([]ScannedFile, 0, len(mappings))
+	for objectID, hash := range mappings {
+		hashFile := filepath.Join(dir, hash+yamlExtShort)
+		if len(bucketDirs) > 0 {
+			mostRecentBucket := bucketDirs[len(bucketDirs)-1]
+			hashFile = filepath.Join(dir, mostRecentBucket, hash+yamlExtShort)
+		}
+		files = append(files, ScannedFile{
+			ObjectID: objectID,
+			Kind:     kind,
+			Path:     hashFile,
+		})
+	}
+	return files, true, nil
+}
+
+func indexFileExists(ctx context.Context, indexPath string) (bool, error) {
 	statDone := make(chan bool, 1)
 	indexBud := goroutinelabels.DefaultBudget()
 	indexBuilder := goroutinelabels.NewGoroutine(labelScanCheckIndex, fmt.Sprintf(descScanCheckIndexFmt, indexPath)).
@@ -253,34 +285,27 @@ func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider sto
 	statTimer := time.NewTimer(1 * time.Second)
 	defer statTimer.Stop()
 	select {
-	case indexExists = <-statDone:
+	case exists := <-statDone:
 		statTimer.Stop()
+		return exists, nil
 	case <-ctx.Done():
 		statTimer.Stop()
-		return nil, false, ctx.Err()
+		return false, ctx.Err()
 	case <-statTimer.C:
-		indexExists = false
+		return false, nil
 	}
+}
 
-	if !indexExists {
-		return nil, false, nil
-	}
-
-	var cas *storage.ContentAddressableStorage
+func casForKind(dir, kind string, storageProvider storage.ObjectStorageProvider) *storage.ContentAddressableStorage {
 	if fileStorage := storage.UnwrapToFileObjectStorage(storageProvider); fileStorage != nil {
 		if c, err := fileStorage.GetContentAddressableStorage(kind); err == nil && c != nil {
-			cas = c
+			return c
 		}
 	}
-	if cas == nil {
-		cas = storage.OpenContentAddressableStorage(dir, kind)
-	}
+	return storage.OpenContentAddressableStorage(dir, kind)
+}
 
-	mappings, err := cas.GetAllMappings()
-	if err != nil || len(mappings) == 0 {
-		return nil, false, err
-	}
-
+func readDateBucketDirs(ctx context.Context, dir string) ([]string, error) {
 	readDirDone := make(chan []fileutil.DirEntry, 1)
 	readDirBud := goroutinelabels.DefaultBudget()
 	readDirBuilder := goroutinelabels.NewGoroutine(labelScanReadDir, fmt.Sprintf(descScanReadDirFmt, dir)).
@@ -305,7 +330,7 @@ func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider sto
 		readDirTimer.Stop()
 	case <-ctx.Done():
 		readDirTimer.Stop()
-		return nil, false, ctx.Err()
+		return nil, ctx.Err()
 	case <-readDirTimer.C:
 		entries = []fileutil.DirEntry{}
 	}
@@ -316,21 +341,7 @@ func scanFromCASIndex(ctx context.Context, dir, kind string, storageProvider sto
 			bucketDirs = append(bucketDirs, e.Name())
 		}
 	}
-
-	files := make([]ScannedFile, 0, len(mappings))
-	for objectID, hash := range mappings {
-		hashFile := filepath.Join(dir, hash+yamlExtShort)
-		if len(bucketDirs) > 0 {
-			mostRecentBucket := bucketDirs[len(bucketDirs)-1]
-			hashFile = filepath.Join(dir, mostRecentBucket, hash+yamlExtShort)
-		}
-		files = append(files, ScannedFile{
-			ObjectID: objectID,
-			Kind:     kind,
-			Path:     hashFile,
-		})
-	}
-	return files, true, nil
+	return bucketDirs, nil
 }
 
 func scanFromFilesystemWalk(ctx context.Context, dir, kind string, logger logging.Logger) ([]ScannedFile, error) {

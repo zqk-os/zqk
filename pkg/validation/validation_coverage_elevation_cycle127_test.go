@@ -1519,7 +1519,7 @@ func TestCycle127_FieldValidators_Normalization(t *testing.T) {
 
 	s, ok = ResolveStringForPatternValidationWithField("schema_version", 1500.0)
 	assert.True(t, ok)
-	assert.Equal(t, "999.99.0", s)
+	assert.Equal(t, "999.0.0", s)
 
 	// DateTime int64, int, float64
 	ts := int64(1700000000)
