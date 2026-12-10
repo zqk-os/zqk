@@ -51,11 +51,19 @@ func NormalizeCloneURL(target string) (cloneURL string, repoSlug string, err err
 
 	if strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "git@") || strings.HasPrefix(target, "ssh://") {
 		cleaned := strings.TrimSuffix(target, ".git")
+		if strings.HasPrefix(cleaned, "git@") {
+			if idx := strings.Index(cleaned, ":"); idx >= 0 {
+				cleaned = cleaned[idx+1:]
+			}
+		}
 		parts := strings.Split(cleaned, "/")
 		if len(parts) >= 2 {
 			repoSlug = strings.Join(parts[len(parts)-2:], "/")
 		} else {
 			repoSlug = parts[len(parts)-1]
+		}
+		if err := validateRepoSlug(repoSlug); err != nil {
+			return "", "", err
 		}
 		return target, repoSlug, nil
 	}
@@ -66,11 +74,26 @@ func NormalizeCloneURL(target string) (cloneURL string, repoSlug string, err err
 		return "", "", errfmt.Errorf("invalid remote repository identifier %q (expected host/org/repo)", target)
 	}
 	repoSlug = fmt.Sprintf("%s/%s", parts[1], strings.TrimSuffix(parts[2], ".git"))
+	if err := validateRepoSlug(repoSlug); err != nil {
+		return "", "", err
+	}
 	cloneURL = fmt.Sprintf("https://%s", target)
 	if !strings.HasSuffix(cloneURL, ".git") {
 		cloneURL += ".git"
 	}
 	return cloneURL, repoSlug, nil
+}
+
+func validateRepoSlug(slug string) error {
+	if slug == "" || strings.ContainsAny(slug, "\\\x00:") {
+		return errfmt.Errorf("invalid remote repository slug %q", slug)
+	}
+	for _, seg := range strings.Split(slug, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return errfmt.Errorf("invalid remote repository slug %q: path traversal segment not allowed", slug)
+		}
+	}
+	return nil
 }
 
 // ResolveOptions configures remote repository resolution.
@@ -83,6 +106,9 @@ type ResolveOptions struct {
 
 // Resolve pulls or locates a remote swarm package in local cache and returns the path to its swarm.yaml.
 func Resolve(ctx context.Context, target string, opts ResolveOptions) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cloneURL, slug, err := NormalizeCloneURL(target)
 	if err != nil {
 		return "", err
@@ -98,6 +124,18 @@ func Resolve(ctx context.Context, target string, opts ResolveOptions) (string, e
 	}
 
 	destDir := filepath.Join(cacheRoot, filepath.FromSlash(slug))
+	absCacheRoot, err := filepath.Abs(cacheRoot)
+	if err != nil {
+		return "", errfmt.Newf("resolve cache root %s", cacheRoot).Wrap(err)
+	}
+	absDestDir, err := filepath.Abs(destDir)
+	if err != nil {
+		return "", errfmt.Newf("resolve cache destination %s", destDir).Wrap(err)
+	}
+	rel, err := filepath.Rel(absCacheRoot, absDestDir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errfmt.Errorf("resolved swarm cache destination %q escapes cache root", destDir)
+	}
 	manifestPath := filepath.Join(destDir, "swarm.yaml")
 
 	if fileutil.Exists(manifestPath) && !opts.Force {
