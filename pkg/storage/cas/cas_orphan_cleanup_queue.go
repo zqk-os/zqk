@@ -492,11 +492,13 @@ func (q *CASOrphanCleanupQueue) Shutdown() {
 			q.wgManager.Wait(ConstStreamCasOrphanCleanupWorker)
 		})
 
+	shutdownTimer := time.NewTimer(shutdownTimeout)
 	select {
 	case <-done:
+		shutdownTimer.Stop()
 		// Worker stopped normally
 		StorageLog(q.logger).Info(LogEventStorageCASOrphanWorkerStoppedOK).Log()
-	case <-time.After(shutdownTimeout):
+	case <-shutdownTimer.C:
 		// Timeout - log warning but proceed
 		// Worker may still be running, but we proceed with shutdown
 		StorageLog(q.logger).Warn(LogEventStorageCASOrphanShutdownWaitTimeout).
@@ -541,10 +543,13 @@ func (q *CASOrphanCleanupQueue) Drain(ctx context.Context) error {
 		}
 	}
 
+	drainTimer := time.NewTimer(drainTimeout)
+	defer drainTimer.Stop()
+
 	select {
 	case <-done:
 		return nil
-	case <-time.After(drainTimeout):
+	case <-drainTimer.C:
 		// Timeout - return error
 		return errfmt.Errorf(ConstStreamDrainTimeoutAfterVal, drainTimeout)
 	case <-ctx.Done():
