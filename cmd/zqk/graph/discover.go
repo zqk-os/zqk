@@ -88,12 +88,23 @@ func outputDiscoverTree(cmd *cobra.Command, rootNode *discoverNode) error {
 }
 
 func runDiscover(cmd *cobra.Command, id string, maxDepth int) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errfmt.Errorf("object id must not be empty")
+	}
+	if maxDepth < 0 {
+		return errfmt.Errorf("--depth must be >= 0, got %d", maxDepth)
+	}
+
 	proc, err := cli.NewProcessor(cmd)
 	if err != nil {
 		return err
 	}
 
 	storage := proc.Storage()
+	if storage == nil {
+		return errfmt.Errorf("storage provider unavailable")
+	}
 
 	// Fetch the root object
 	rootObj, err := storage.Read(proc.OperationContext(), proc.SecurityContext(), id)
@@ -165,6 +176,9 @@ func buildTree(proc *cli.Processor, node *discoverNode, currentDepth, maxDepth i
 }
 
 func renderTree(sb *strings.Builder, node *discoverNode, prefix string, isLast bool, isRoot bool) {
+	if node == nil {
+		return
+	}
 	if isRoot {
 		sb.WriteString(fmt.Sprintf("📦 [%s] %s: %s\n", node.kind, node.id, node.title))
 	} else {

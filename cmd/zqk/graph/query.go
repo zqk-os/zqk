@@ -59,26 +59,51 @@ func NewQueryCmd() *cobra.Command {
 }
 
 func runQuery(cmd *cobra.Command, queryStr string, language string, limit int) error {
+	queryStr = strings.TrimSpace(queryStr)
+	if queryStr == "" {
+		return errfmt.Errorf("query string required")
+	}
+
+	normalizedLang := strings.ToLower(strings.TrimSpace(language))
+	if normalizedLang == "" {
+		normalizedLang = "cypher"
+	}
+	if normalizedLang != "cypher" {
+		return errfmt.Errorf("unsupported query language %q; supported languages: cypher", language)
+	}
+
+	if limit < 0 {
+		return errfmt.Errorf("--limit must be >= 0, got %d", limit)
+	}
+
 	// Create processor
 	proc, err := cli.NewProcessor(cmd)
 	if err != nil {
 		return err
 	}
 
+	factory := proc.StorageFactory()
+	if factory == nil {
+		return errfmt.Errorf("storage factory unavailable")
+	}
+
 	// Ensure we have a graph storage
 	// We use the storage for a common kind to get the provider
-	storageForKind := proc.StorageFactory().GetStorageForKind(objects.KindBacklogItem)
+	storageForKind := factory.GetStorageForKind(objects.KindBacklogItem)
 
 	var graphStorage storage.ObjectStorageProvider
 	if hybrid, ok := storageForKind.(*storage.HybridObjectStorage); ok {
 		graphStorage = hybrid.GetPrimary()
 	} else {
 		// If it's not hybrid, check if it's already graph
-		if proc.StorageFactory().IsGraphBackend(objects.KindBacklogItem) {
+		if factory.IsGraphBackend(objects.KindBacklogItem) {
 			graphStorage = storageForKind
 		} else {
 			return errfmt.Errorf("graph backend is not enabled or available for kind %s", objects.KindBacklogItem)
 		}
+	}
+	if graphStorage == nil {
+		return errfmt.Errorf("graph backend is not enabled or available for kind %s", objects.KindBacklogItem)
 	}
 
 	// Prepare query
@@ -95,11 +120,27 @@ func runQuery(cmd *cobra.Command, queryStr string, language string, limit int) e
 		return errfmt.Newf("query execution failed").Wrap(err)
 	}
 
+	result = applyQueryLimit(result, limit)
+
 	// Output results
 	return outputQueryResults(cmd, proc, result)
 }
 
+func applyQueryLimit(result *storage.QueryResult, limit int) *storage.QueryResult {
+	if result == nil || limit <= 0 || len(result.Objects) <= limit {
+		return result
+	}
+	return &storage.QueryResult{
+		Objects: result.Objects[:limit],
+		Groups:  result.Groups,
+		Meta:    result.Meta,
+	}
+}
+
 func outputQueryResults(cmd *cobra.Command, proc *cli.Processor, result *storage.QueryResult) error {
+	if result == nil {
+		result = &storage.QueryResult{}
+	}
 	format := cli.GetFormat(cmd)
 
 	// For structured formats (JSON/YAML), output the whole result
