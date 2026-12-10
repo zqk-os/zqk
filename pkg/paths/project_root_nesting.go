@@ -46,7 +46,7 @@ func ValidateProjectRootNesting(candidateRoot string) error {
 		return err
 	}
 	if len(nested) > 0 {
-		return fmt.Errorf("%w: %q contains nested project root %q", ErrNestedProjectRoot, abs, nested[0])
+		return fmt.Errorf("%w: %q contains nested project root %q. If that .zqk is an empty skeleton left by a command run inside a nested git repository, remove the directory; only system init creates a project root", ErrNestedProjectRoot, abs, nested[0])
 	}
 
 	return nil

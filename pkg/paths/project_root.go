@@ -90,11 +90,10 @@ func FindWorkspaceRoot(startPath string) string {
 	var topmost string
 	for {
 		gitEntry := filepath.Join(dir, GitWorktreeMetadataEntry)
-		if st, err := fileutil.Stat(gitEntry); err == nil {
-			if !st.IsDir() {
-				if wtRoot := resolveGitWorktreeFile(dir, gitEntry); wtRoot != "" {
-					return wtRoot
-				}
+		st, gitErr := fileutil.Stat(gitEntry)
+		if gitErr == nil && !st.IsDir() {
+			if wtRoot := resolveGitWorktreeFile(dir, gitEntry); wtRoot != "" {
+				return wtRoot
 			}
 		}
 		if _, err := fileutil.Stat(filepath.Join(dir, ProjectDataDir)); err == nil {
@@ -102,7 +101,7 @@ func FindWorkspaceRoot(startPath string) string {
 				topmost = dir
 			}
 		}
-		if _, err := fileutil.Stat(gitEntry); err == nil {
+		if gitBoundaryStopsWalk(dir, gitErr == nil, gitErr == nil && st.IsDir()) {
 			break
 		}
 		parent := filepath.Dir(dir)
@@ -224,17 +223,16 @@ func FindNearestProjectRoot(startPath string) string {
 	var candidates []string
 	for {
 		gitEntry := filepath.Join(dir, GitWorktreeMetadataEntry)
-		if st, err := fileutil.Stat(gitEntry); err == nil {
-			if !st.IsDir() {
-				if wtRoot := resolveGitWorktreeFile(dir, gitEntry); wtRoot != "" {
-					return wtRoot
-				}
+		st, gitErr := fileutil.Stat(gitEntry)
+		if gitErr == nil && !st.IsDir() {
+			if wtRoot := resolveGitWorktreeFile(dir, gitEntry); wtRoot != "" {
+				return wtRoot
 			}
 		}
 		if _, err := fileutil.Stat(filepath.Join(dir, ProjectDataDir)); err == nil {
 			candidates = append(candidates, dir)
 		}
-		if _, err := fileutil.Stat(gitEntry); err == nil {
+		if gitBoundaryStopsWalk(dir, gitErr == nil, gitErr == nil && st.IsDir()) {
 			break
 		}
 		parent := filepath.Dir(dir)
@@ -256,6 +254,23 @@ func FindNearestProjectRoot(startPath string) string {
 		return wtRoot
 	}
 	return ""
+}
+
+// gitBoundaryStopsWalk reports whether dir ends project-root discovery.
+// A linked worktree (.git file) always stops. A checkout stops only when it
+// already has its own .zqk. A nested clone with no kernel does not stop the
+// walk, so the parent project stays visible.
+func gitBoundaryStopsWalk(dir string, hasGit, gitIsDir bool) bool {
+	if !hasGit {
+		return false
+	}
+	if !gitIsDir {
+		return true
+	}
+	if _, err := fileutil.Stat(filepath.Join(dir, ProjectDataDir)); err != nil {
+		return false
+	}
+	return !isIgnoredNestedProjectRoot(dir)
 }
 
 // FindWorktreeProjectRoot attempts to locate the parent repository's project root containing .zqk
