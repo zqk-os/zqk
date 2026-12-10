@@ -1,6 +1,10 @@
 package interactive
 
-import "github.com/zqk-os/zqk/pkg/errfmt"
+import (
+	"slices"
+
+	"github.com/zqk-os/zqk/pkg/errfmt"
+)
 
 const (
 	errGenerateTemplateFmt = "failed to generate template: %w"
@@ -35,6 +39,9 @@ type LoopState struct {
 // ProcessLoop processes one iteration of the validation loop
 // Returns the loop state and whether the loop should continue
 func (stl *TemplateLoop) ProcessLoop(kind string, providedValues map[string]any) (*LoopState, error) {
+	if stl == nil || stl.generator == nil {
+		return nil, errfmt.Errorf("template loop or generator is nil")
+	}
 	// Generate template if not already generated (first iteration)
 	// In a stateful implementation, we'd cache this, but for stateless we generate each time
 	templateWithTokens, err := stl.generator.GenerateTemplateWithTokens(kind)
@@ -72,6 +79,9 @@ func (stl *TemplateLoop) ProcessLoop(kind string, providedValues map[string]any)
 // This is used to generate elicitation parameters for MCP
 func (stl *TemplateLoop) GetFieldsToElicit(loopState *LoopState) []*FieldTokenInfo {
 	fieldsToElicit := []*FieldTokenInfo{}
+	if loopState == nil || loopState.Template == nil {
+		return fieldsToElicit
+	}
 
 	// Add missing required fields
 	for _, fieldName := range loopState.MissingRequired {
@@ -80,8 +90,14 @@ func (stl *TemplateLoop) GetFieldsToElicit(loopState *LoopState) []*FieldTokenIn
 		}
 	}
 
-	// Add invalid fields (so client can fix them)
+	// Add invalid fields in deterministic sorted order (so client can fix them)
+	invalidNames := make([]string, 0, len(loopState.InvalidFields))
 	for fieldName := range loopState.InvalidFields {
+		invalidNames = append(invalidNames, fieldName)
+	}
+	slices.Sort(invalidNames)
+
+	for _, fieldName := range invalidNames {
 		if tokenInfo, exists := loopState.Template.FieldInfo[fieldName]; exists {
 			// Check if not already added
 			alreadyAdded := false
