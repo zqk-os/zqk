@@ -524,31 +524,34 @@ func filterResultsByLayer(results []CheckResult, layer int) []CheckResult {
 	return filtered
 }
 
+var (
+	normSchedRe   = regexp.MustCompile(`SCH-run-bundle-\d+`)
+	normHexYamlRe = regexp.MustCompile(`[a-f0-9]{64}\.yaml`)
+	normObjIDRe   = regexp.MustCompile(`object\s+([A-Z0-9][A-Za-z0-9_-]*:[A-Za-z0-9_-]+|[A-Z0-9]{2,10}-[A-Za-z0-9_-]+)`)
+	normPathRe    = regexp.MustCompile(`/(?:Users|home)/[A-Za-z0-9_./-]+`)
+	normFileModRe = regexp.MustCompile(`file modified\s+[0-9a-zA-Z.]+\s+ago`)
+	normHexDotsRe = regexp.MustCompile(`(?i)[a-f0-9]{8,64}\.\.\.*`)
+)
+
 func normalizeErrorMessage(msg string) string {
 	// 1. Normalize scheduler job IDs (SCH-run-bundle-XX)
-	reSched := regexp.MustCompile(`SCH-run-bundle-\d+`)
-	msg = reSched.ReplaceAllString(msg, "SCH-run-bundle-*")
+	msg = normSchedRe.ReplaceAllString(msg, "SCH-run-bundle-*")
 
 	// 2. Normalize hex yaml filenames (64 hex characters + .yaml)
-	reHexYaml := regexp.MustCompile(`[a-f0-9]{64}\.yaml`)
-	msg = reHexYaml.ReplaceAllString(msg, "<hash>.yaml")
+	msg = normHexYamlRe.ReplaceAllString(msg, "<hash>.yaml")
 
 	// 3. Normalize general IDs in the message, e.g., "for object XXX" or "object XXX"
 	// Only match strings starting with uppercase letters/digits or containing dashes/colons (avoiding lowercase words like get, exists, cache)
-	reObjID := regexp.MustCompile(`object\s+([A-Z0-9][A-Za-z0-9_-]*:[A-Za-z0-9_-]+|[A-Z0-9]{2,10}-[A-Za-z0-9_-]+)`)
-	msg = reObjID.ReplaceAllString(msg, "object <id>")
+	msg = normObjIDRe.ReplaceAllString(msg, "object <id>")
 
 	// 4. Normalize file paths (anything containing .zqk/process/ or absolute paths)
-	rePath := regexp.MustCompile(`/(?:Users|home)/[A-Za-z0-9_./-]+`)
-	msg = rePath.ReplaceAllString(msg, "<path>")
+	msg = normPathRe.ReplaceAllString(msg, "<path>")
 
 	// 5. Normalize modification durations, e.g. "file modified 4m31s ago"
-	reFileMod := regexp.MustCompile(`file modified\s+[0-9a-zA-Z.]+\s+ago`)
-	msg = reFileMod.ReplaceAllString(msg, "file modified <duration> ago")
+	msg = normFileModRe.ReplaceAllString(msg, "file modified <duration> ago")
 
 	// 6. Normalize any hex hashes with dots, e.g. "fc4c134c51989081..." or "fc4c134c51989081...."
-	reHexDots := regexp.MustCompile(`(?i)[a-f0-9]{8,64}\.\.\.*`)
-	msg = reHexDots.ReplaceAllString(msg, "<hash>...")
+	msg = normHexDotsRe.ReplaceAllString(msg, "<hash>...")
 
 	return msg
 }
