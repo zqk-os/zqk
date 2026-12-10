@@ -5,11 +5,21 @@
 package wal
 
 import (
+	"path/filepath"
+	"strings"
 	"sync"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 )
+
+func canonicalWALRootKey(projectRoot string) string {
+	trimmed := strings.TrimSpace(projectRoot)
+	if trimmed == emptyValue {
+		return emptyValue
+	}
+	return filepath.Clean(trimmed)
+}
 
 type objectWALRegistryEntry struct {
 	wal  *ObjectWAL
@@ -25,26 +35,28 @@ var (
 // Callers must ReleaseObjectWAL when the storage that acquired it is shut down.
 // Prevents per-NewFileObjectStorage OpenFile(object.wal) FD leaks under CompactWAL rename.
 func AcquireObjectWAL(projectRoot string) (*ObjectWAL, error) {
-	if projectRoot == emptyValue {
+	key := canonicalWALRootKey(projectRoot)
+	if key == emptyValue {
 		return NewObjectWAL(projectRoot)
 	}
 	objectWALRegistryMu.Lock()
 	defer objectWALRegistryMu.Unlock()
-	if e, ok := objectWALRegistry[projectRoot]; ok && e != nil && e.wal != nil {
+	if e, ok := objectWALRegistry[key]; ok && e != nil && e.wal != nil {
 		e.refs++
 		return e.wal, nil
 	}
-	wal, err := NewObjectWAL(projectRoot)
+	wal, err := NewObjectWAL(key)
 	if err != nil {
 		return nil, err
 	}
-	objectWALRegistry[projectRoot] = &objectWALRegistryEntry{wal: wal, refs: 1}
+	objectWALRegistry[key] = &objectWALRegistryEntry{wal: wal, refs: 1}
 	return wal, nil
 }
 
 // ReleaseObjectWAL drops one reference. When refs hit zero, closes the WAL and removes the entry.
 func ReleaseObjectWAL(projectRoot string, wal *ObjectWAL) error {
-	if projectRoot == emptyValue || wal == nil {
+	key := canonicalWALRootKey(projectRoot)
+	if key == emptyValue || wal == nil {
 		if wal != nil {
 			return wal.Close()
 		}
@@ -52,7 +64,7 @@ func ReleaseObjectWAL(projectRoot string, wal *ObjectWAL) error {
 	}
 	objectWALRegistryMu.Lock()
 	defer objectWALRegistryMu.Unlock()
-	e, ok := objectWALRegistry[projectRoot]
+	e, ok := objectWALRegistry[key]
 	if !ok || e == nil || e.wal != wal {
 		// Not the registered instance (tests / orphan) — close locally.
 		return wal.Close()
@@ -61,7 +73,7 @@ func ReleaseObjectWAL(projectRoot string, wal *ObjectWAL) error {
 	if e.refs > 0 {
 		return nil
 	}
-	delete(objectWALRegistry, projectRoot)
+	delete(objectWALRegistry, key)
 	return e.wal.Close()
 }
 
@@ -71,9 +83,10 @@ func ObjectWALRefCountForTest(projectRoot string) int {
 }
 
 func objectWALRefCountForTest(projectRoot string) int {
+	key := canonicalWALRootKey(projectRoot)
 	objectWALRegistryMu.Lock()
 	defer objectWALRegistryMu.Unlock()
-	if e := objectWALRegistry[projectRoot]; e != nil {
+	if e := objectWALRegistry[key]; e != nil {
 		return e.refs
 	}
 	return 0
@@ -87,27 +100,29 @@ var (
 
 // TryClaimWriteBehindOwner returns true if owner becomes the sole write-behind owner for the root.
 func TryClaimWriteBehindOwner(projectRoot string, owner any) bool {
-	if projectRoot == emptyValue || owner == nil {
+	key := canonicalWALRootKey(projectRoot)
+	if key == emptyValue || owner == nil {
 		return false
 	}
 	writeBehindOwnerMu.Lock()
 	defer writeBehindOwnerMu.Unlock()
-	if existing, ok := writeBehindOwners[projectRoot]; ok && existing != nil && existing != owner {
+	if existing, ok := writeBehindOwners[key]; ok && existing != nil && existing != owner {
 		return false
 	}
-	writeBehindOwners[projectRoot] = owner
+	writeBehindOwners[key] = owner
 	return true
 }
 
 // ReleaseWriteBehindOwner releases ownership for the root.
 func ReleaseWriteBehindOwner(projectRoot string, owner any) {
-	if projectRoot == emptyValue || owner == nil {
+	key := canonicalWALRootKey(projectRoot)
+	if key == emptyValue || owner == nil {
 		return
 	}
 	writeBehindOwnerMu.Lock()
 	defer writeBehindOwnerMu.Unlock()
-	if writeBehindOwners[projectRoot] == owner {
-		delete(writeBehindOwners, projectRoot)
+	if writeBehindOwners[key] == owner {
+		delete(writeBehindOwners, key)
 	}
 }
 
