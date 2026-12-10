@@ -55,8 +55,8 @@ func loadExternalIssuesSnapshotAt(projectRoot string, now time.Time, ttl time.Du
 		ttl = ExternalIssuesCacheTTL
 	}
 	path := filepath.Join(projectRoot, paths.ProjectDataDir, ExternalIssuesLatestRelativePath)
-	st, err := fileutil.Stat(path)
-	if err != nil || st.IsDir() {
+	st, err := fileutil.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
 		return nil
 	}
 	b, err := fileutil.ReadFile(path)
