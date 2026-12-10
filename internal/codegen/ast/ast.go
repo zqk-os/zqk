@@ -33,6 +33,9 @@ func (ai *ASTInspector) fileSet() *token.FileSet {
 
 // ParseSource parses Go source code from bytes into an AST File.
 func (ai *ASTInspector) ParseSource(filename string, src []byte) (*ast.File, error) {
+	if ai == nil {
+		return nil, errfmt.Errorf("ast inspector is nil")
+	}
 	node, err := parser.ParseFile(ai.fileSet(), filename, src, parser.ParseComments)
 	if err != nil {
 		return nil, errfmt.Errorf("failed to parse Go AST source %s: %w", filename, err)
@@ -42,6 +45,9 @@ func (ai *ASTInspector) ParseSource(filename string, src []byte) (*ast.File, err
 
 // ParseFile parses a Go file from disk into an AST File.
 func (ai *ASTInspector) ParseFile(filePath string) (*ast.File, error) {
+	if ai == nil {
+		return nil, errfmt.Errorf("ast inspector is nil")
+	}
 	node, err := parser.ParseFile(ai.fileSet(), filePath, nil, parser.ParseComments)
 	if err != nil {
 		return nil, errfmt.Errorf("failed to parse Go AST file %s: %w", filePath, err)
