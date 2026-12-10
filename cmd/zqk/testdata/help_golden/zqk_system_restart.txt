@@ -1,6 +1,7 @@
 Restarts the scheduler service, ambient daemon, and background daemons.
 
-  Restart the entire system
+Examples:
+  # Restart the entire system
   zqk system restart
 
 Usage:

@@ -8,9 +8,10 @@ The file should contain a YAML array of update items:
     updates:
       title: "Updated Title"
 
-  Update multiple internal objects from file
+Examples:
+  # Update multiple internal objects from file
   zqk internal bulk update --file updates.yaml
-  Dry-run to see what would be updated
+  # Dry-run to see what would be updated
   zqk internal bulk update --file updates.yaml --dry-run
 
 Usage:

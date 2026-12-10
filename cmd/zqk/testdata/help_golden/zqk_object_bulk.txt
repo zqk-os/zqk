@@ -9,11 +9,12 @@ Available subcommands:
   - get: Get multiple objects by ID
   - delete: Delete multiple objects by ID
 
-  Create multiple objects
+Examples:
+  # Create multiple objects
   zqk object bulk create backlog_item --file items.yaml
-  Update multiple objects
+  # Update multiple objects
   zqk object bulk update --file updates.yaml
-  Get multiple objects
+  # Get multiple objects
   zqk object bulk get --ids BLI-001,BLI-002,BLI-003
 
 Usage:

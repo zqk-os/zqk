@@ -10,17 +10,18 @@ Missing or empty telemetry files degrade gracefully into non-fatal warnings.
 
 Supports table (default), json, and yaml output via -f/--format.
 
-  Emit 24-hour executive workspace health digest
+Examples:
+  # Emit 24-hour executive workspace health digest
   zqk system health-digest
-  Emit 7-day rolling health digest
+  # Emit 7-day rolling health digest
   zqk system health-digest --since 7d
-  Output structured JSON health digest
+  # Output structured JSON health digest
   zqk system health-digest --since 24h -f json
-  Output structured YAML health digest
+  # Output structured YAML health digest
   zqk system health-digest --since 24h -f yaml
-  Enforce strict CI/SLA gate requiring HEALTHY status
+  # Enforce strict CI/SLA gate requiring HEALTHY status
   zqk system health-digest --strict
-  Enforce minimum cached alignment score threshold
+  # Enforce minimum cached alignment score threshold
   zqk system health-digest --min-alignment-score 90
 
 Usage:

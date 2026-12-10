@@ -1,13 +1,14 @@
 Check repository policy compliance against governance gates (secrets, doc links,
 storage boundaries, goroutines, field keys).
 
-  Run all repository policy checks
+Examples:
+  # Run all repository policy checks
   zqk system check-policy --all
-  Run specific policy check
+  # Run specific policy check
   zqk system check-policy secrets
-  Run multiple policy checks
+  # Run multiple policy checks
   zqk system check-policy doc-links storage-boundaries
-  Check specific staged files
+  # Check specific staged files
   zqk system check-policy --files=cmd/zqk/main.go,pkg/storage/file.go
 
 Usage:

@@ -10,9 +10,10 @@ The file should contain a YAML array of objects:
     synonym: pplan
     ...
 
-  Create multiple kind synonyms from file
+Examples:
+  # Create multiple kind synonyms from file
   zqk internal bulk create kind_synonym --file synonyms.yaml
-  Dry-run to see what would be created
+  # Dry-run to see what would be created
   zqk internal bulk create kind_synonym --file synonyms.yaml --dry-run
 
 Usage:

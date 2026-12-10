@@ -3,11 +3,12 @@ List evolution_management objects. Supports the same --filter, --sort-by,
 
 and --limit flags as object list.
 
-  List all evolution management
+Examples:
+  # List all evolution management
   zqk object evoman list
-  List with filter
+  # List with filter
   zqk object evoman list --filter status=active
-  List in JSON format
+  # List in JSON format
   zqk object evoman list --format json
 
 Usage:

@@ -90,8 +90,8 @@ func TestVerifyTarGzContents_RejectsHardlinkEscapeAndBackslash(t *testing.T) {
 			{Name: "evil_link", Mode: 0644, Typeflag: tar.TypeLink, Linkname: "/etc/passwd"},
 		})
 		err := verifyTarGzContents(p, PayloadVerificationOptions{})
-		if err == nil || !strings.Contains(err.Error(), "insecure link target") {
-			t.Fatalf("expected insecure link target error for hardlink, got: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "insecure hardlink target") {
+			t.Fatalf("expected insecure hardlink target error for hardlink, got: %v", err)
 		}
 	})
 
@@ -101,8 +101,8 @@ func TestVerifyTarGzContents_RejectsHardlinkEscapeAndBackslash(t *testing.T) {
 			{Name: "evil_link", Mode: 0644, Typeflag: tar.TypeLink, Linkname: "../../secret"},
 		})
 		err := verifyTarGzContents(p, PayloadVerificationOptions{})
-		if err == nil || !strings.Contains(err.Error(), "insecure link target") {
-			t.Fatalf("expected insecure link target error for dotdot hardlink, got: %v", err)
+		if err == nil || !strings.Contains(err.Error(), "insecure hardlink target") {
+			t.Fatalf("expected insecure hardlink target error for dotdot hardlink, got: %v", err)
 		}
 	})
 

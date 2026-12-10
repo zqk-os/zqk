@@ -6,7 +6,8 @@ previous tip into an external backup directory and keeps only the newest N prior
 Backup location/keep: --backup-dir/--backup-keep, else config/zqk.yaml kernel_state.snapshot_backup_*,
 else <parent>/<repo>-csnap-backups keep=3. Refuses a large shrink unless --allow-shrink.
 
-  Commit system state
+Examples:
+  # Commit system state
   zqk system state-commit
 
 Usage:

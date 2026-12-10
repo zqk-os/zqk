@@ -2,9 +2,10 @@ Audit an open-core community target directory to ensure proprietary internal
 scripts, vendor-specific state, credentials, and forbidden patterns are not
 leaked.
 
-  Audit current repo as community export candidate
+Examples:
+  # Audit current repo as community export candidate
   zqk system export-gate
-  Audit specific distribution target directory
+  # Audit specific distribution target directory
   zqk system export-gate --target=/tmp/community-export
 
 Usage:

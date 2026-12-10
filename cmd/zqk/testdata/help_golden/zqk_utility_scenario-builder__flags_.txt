@@ -7,11 +7,12 @@ The scenario builder uses a builder pattern to generate test data:
   - Create relationships between objects
   - Distribute objects across time ranges
 
-  Generate 100 backlog items with default diversity
+Examples:
+  # Generate 100 backlog items with default diversity
   zqk utility scenario-builder --target test-scenarios/my-test --kinds backlog_item --count backlog_item=100
-  Generate diverse test data
+  # Generate diverse test data
   zqk utility scenario-builder --target test-scenarios/my-test --kinds backlog_item goal milestone --count backlog_item=500,goal=50,milestone=20 --diversity backlog_item=8,goal=5,milestone=3
-  Generate with relationships
+  # Generate with relationships
   zqk utility scenario-builder --target test-scenarios/my-test --kinds backlog_item goal --link-probability 0.5
 
 Usage:

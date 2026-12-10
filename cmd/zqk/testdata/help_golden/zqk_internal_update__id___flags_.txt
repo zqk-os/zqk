@@ -23,13 +23,14 @@ Flags:
     --file <string>
       Path to YAML file containing update data
 
-  Update a built-in component type
+Examples:
+  # Update a built-in component type
   zqk internal update COMP-TYPE-001 --field title="Updated Title"
-  Update from file
+  # Update from file
   zqk internal update COMP-TYPE-001 --file updates.yaml
-  Update multiple fields
+  # Update multiple fields
   zqk internal update COMP-TYPE-001 --field title="New Title" --field description="New Description"
-  Dry-run to see what would be updated
+  # Dry-run to see what would be updated
   zqk internal update COMP-TYPE-001 --field title="New Title" --dry-run
 
 Usage:

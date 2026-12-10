@@ -16,13 +16,14 @@ only those
 top-level keys in each successful result (same hybrid projection as object get /
 list).
 
-  Get multiple objects by ID
+Examples:
+  # Get multiple objects by ID
   zqk object bulk get --ids BLI-001,BLI-002,BLI-003
-  Get from file
+  # Get from file
   zqk object bulk get --file ids.yaml
-  Output as JSON
+  # Output as JSON
   zqk object bulk get --ids BLI-001,BLI-002 --format json
-  JSON with selected keys only
+  # JSON with selected keys only
   zqk object bulk get --ids PROMPT-001,PROMPT-002 --fields id,kind,prompt_body --format json
 
 Usage:

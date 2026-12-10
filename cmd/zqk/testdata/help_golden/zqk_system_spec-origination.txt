@@ -2,9 +2,10 @@ Run the staged spec origination pipeline for one object kind, materializing kind
 mappings, identifiers, indexes, builders, and validation evidence from canonical
 object-spec DNA.
 
-  Preview a new kind membrane
+Examples:
+  # Preview a new kind membrane
   zqk system spec-origination --ontology mcp_spec
-  Materialize the kind, indexes, field keys, and trigger steps
+  # Materialize the kind, indexes, field keys, and trigger steps
   zqk system spec-origination --ontology mcp_spec --dry-run=false --materialize-field-keys --apply-trigger
 
 Usage:

@@ -4,13 +4,14 @@ prime regenerable vendor directives (+ .zqk/agent_packs) → write
 .zqk/agent-runtime/agent_workspace_sync.json → smoke. Does not expand studio
 ontology into the community seed.
 
-  Full sync for the current workspace
+Examples:
+  # Full sync for the current workspace
   zqk system agent-onboard
-  Headless / appliance (Vector B)
+  # Headless / appliance (Vector B)
   zqk system agent-onboard --headless --format json
-  Detect only (JSON)
+  # Detect only (JSON)
   zqk system agent-onboard --detect-only --format json
-  Dry-run plan
+  # Dry-run plan
   zqk system agent-onboard --dry-run --format json
 
 Usage:

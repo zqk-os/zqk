@@ -9,13 +9,14 @@ Flags:
     --ignore-scheduler-down
       Ignore scheduler down warning/lockdown
 
-  List specs
+Examples:
+  # List specs
   zqk spec list
-  List specs as JSON
+  # List specs as JSON
   zqk spec list --format json
-  Get spec details
+  # Get spec details
   zqk spec get backlog_item
-  Inspect spec fields
+  # Inspect spec fields
   zqk spec fields backlog_item
 
 Usage:

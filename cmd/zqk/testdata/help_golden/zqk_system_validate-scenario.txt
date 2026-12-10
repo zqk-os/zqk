@@ -3,7 +3,8 @@ Execute a sequence of programmatic validation steps defined in a scenario file.
 This command uses the scenario executor to run command, regex, and file existence checks
 to natively verify that policies, architectural mandates, and tests are satisfied.
 
-  Run a specific scenario
+Examples:
+  # Run a specific scenario
   zqk system validate-scenario --file scenarios/observability_check.yaml
 
 Usage:

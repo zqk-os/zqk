@@ -17,11 +17,12 @@ Flags:
       Strip this ID from dependents' reference fields, then delete (does not
       delete dependent objects)
 
-  Delete a built-in object (dangerous!)
+Examples:
+  # Delete a built-in object (dangerous!)
   zqk internal delete COMP-TYPE-001
-  Delete with cascade (deletes object and all dependents)
+  # Delete with cascade (deletes object and all dependents)
   zqk internal delete COMP-TYPE-001 --cascade
-  Dry-run to see what would be deleted
+  # Dry-run to see what would be deleted
   zqk internal delete COMP-TYPE-001 --cascade --dry-run
 
 Usage:

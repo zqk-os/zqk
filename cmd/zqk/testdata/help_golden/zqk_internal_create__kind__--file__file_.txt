@@ -11,11 +11,12 @@ Flags:
     --file <string>
       Path to YAML file containing object data (required)
 
-  Create an object specification
+Examples:
+  # Create an object specification
   zqk internal create object_spec --file my_spec.yaml
-  Create an internal lifecycle definition
+  # Create an internal lifecycle definition
   zqk internal create lifecycle --file lifecycle.yaml
-  Create a kind synonym
+  # Create a kind synonym
   zqk internal create kind_synonym --file synonym.yaml
 
 Usage:

@@ -15,15 +15,16 @@ landfill detection over time.
 
 Output is written under .zqk/logs/reports/ unless --report-file is set.
 
-  Default (report to timestamped file)
+Examples:
+  # Default (report to timestamped file)
   zqk system object-count-report
-  Emit alerts when disparity > 50
+  # Emit alerts when disparity > 50
   zqk system object-count-report --emit-events
-  Custom output and threshold
+  # Custom output and threshold
   zqk system object-count-report --report-file ./report.txt --disparity-threshold 100
-  Include full-tree file counts (for landfill / I/O trends on a schedule)
+  # Include full-tree file counts (for landfill / I/O trends on a schedule)
   zqk system object-count-report --include-filesystem-snapshot
-  Filesystem snapshot only under .zqk (faster scheduled run)
+  # Filesystem snapshot only under .zqk (faster scheduled run)
   zqk system object-count-report --include-filesystem-snapshot --filesystem-snapshot-scope=zqk
 
 Usage:

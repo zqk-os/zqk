@@ -21,19 +21,20 @@ func NewExplainCmd() *cobra.Command {
 }
 
 func runExplain(cmd *cobra.Command, args []string) error {
+	formatFlag, _ := cmd.Flags().GetString("format")
+	formatNorm := strings.ToLower(strings.TrimSpace(formatFlag))
+	switch formatNorm {
+	case "", "table", "text", "json", "yaml", "yml":
+	default:
+		return fmt.Errorf("unsupported --format %q (want table|text|json|yaml)", formatFlag)
+	}
+
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		store := proc.GetStorageProvider()
 		ctx := proc.OperationContext()
 		secCtx := proc.SecurityContext()
 
 		syncFlag, _ := cmd.Flags().GetBool("sync")
-		formatFlag, _ := cmd.Flags().GetString("format")
-		formatNorm := strings.ToLower(strings.TrimSpace(formatFlag))
-		switch formatNorm {
-		case "", "table", "text", "json", "yaml", "yml":
-		default:
-			return fmt.Errorf("unsupported --format %q (want table|text|json|yaml)", formatFlag)
-		}
 		schemeFlag, _ := cmd.Flags().GetString("scheme")
 		schemeFlag = strings.TrimSpace(schemeFlag)
 		if schemeFlag == "" {

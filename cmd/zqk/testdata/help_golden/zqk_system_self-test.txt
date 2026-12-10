@@ -12,13 +12,14 @@ Supports human-readable text (default), json, and yaml output via -f/--format.
 
 Exits non-zero when any check fails.
 
-  Run bounded offline post-install self-test
+Examples:
+  # Run bounded offline post-install self-test
   zqk system self-test
-  Skip MCP configuration check
+  # Skip MCP configuration check
   zqk system self-test --skip-mcp
-  Output structured JSON self-test report
+  # Output structured JSON self-test report
   zqk system self-test -f json
-  Output structured YAML self-test report
+  # Output structured YAML self-test report
   zqk system self-test -f yaml
 
 Usage:

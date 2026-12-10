@@ -7,11 +7,12 @@ Available Subcommands:
   flush            Flush buffered metrics to create a metric object
   view             View current buffered file lock metrics
 
-  View current buffered metrics
+Examples:
+  # View current buffered metrics
   zqk system metrics file-lock view
-  Flush metrics to create a metric object
+  # Flush metrics to create a metric object
   zqk system metrics file-lock flush
-  Flush with custom time window
+  # Flush with custom time window
   zqk system metrics file-lock flush --window 1h
 
 Usage:

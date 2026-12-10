@@ -9,11 +9,12 @@ Available subcommands:
 
 - list: List strategic_plan objects with optional filters
 
-  Show primary strategic plan
+Examples:
+  # Show primary strategic plan
   zqk object splan show
-  Show plan by ID
+  # Show plan by ID
   zqk object splan show STRAT-PLAN-001
-  List all strategic plans
+  # List all strategic plans
   zqk object splan list
 
 Usage:

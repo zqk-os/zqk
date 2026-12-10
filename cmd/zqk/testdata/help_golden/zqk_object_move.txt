@@ -12,11 +12,12 @@ This command allows reorganizing objects while maintaining system integrity:
 
 - Optionally updates references pointing to the moved object
 
-  Move a backlog item to goal kind
+Examples:
+  # Move a backlog item to goal kind
   zqk object move BLI-001 --kind goal
-  Move and update references
+  # Move and update references
   zqk object move BLI-001 --kind goal --update-references
-  Dry-run to see what would happen
+  # Dry-run to see what would happen
   zqk object move BLI-001 --kind goal --dry-run
 
 Usage:

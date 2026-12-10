@@ -9,11 +9,12 @@ orphan
 file descriptors or corrupt state — this command refuses unless you pass
 --force.
 
-  Compact WAL file when scheduler daemon is stopped
+Examples:
+  # Compact WAL file when scheduler daemon is stopped
   zqk system compact-wal
-  JSON output for automation
+  # JSON output for automation
   zqk system compact-wal --format json
-  Force compaction even if scheduler appears running (unsafe)
+  # Force compaction even if scheduler appears running (unsafe)
   zqk system compact-wal --force
 
 Usage:

@@ -9,13 +9,14 @@ and CI get the same behavior on macOS, Linux, and Windows.
 Pair with scripts/clean-project-sprawl.sh after identifying hot spots under
 .zqk/.
 
-  Project root, depth 2, entries >= 1MiB (default)
+Examples:
+  # Project root, depth 2, entries >= 1MiB (default)
   zqk system disk-usage
-  Same shape as du -h -d 2 filtered to gigabyte-scale paths
+  # Same shape as du -h -d 2 filtered to gigabyte-scale paths
   zqk system disk-usage --depth 2 --min 1G
-  Inspect .zqk log/state sprawl
+  # Inspect .zqk log/state sprawl
   zqk system disk-usage .zqk --depth 3 --min 10M --format json
-  Top 20 hotspots anywhere under cwd
+  # Top 20 hotspots anywhere under cwd
   zqk system disk-usage --top 20 --min 0
 
 Usage:

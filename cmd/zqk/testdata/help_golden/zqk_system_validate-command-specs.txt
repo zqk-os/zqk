@@ -2,11 +2,12 @@ Compare the loaded Cobra command tree with canonical command specifications
 under .zqk/cli/specs. Fails when a static command lacks a specification or a
 specification is not wired into the live CLI.
 
-  Validate the default command-spec source of truth
+Examples:
+  # Validate the default command-spec source of truth
   zqk system validate-command-specs
-  Emit full structured coverage diagnostics
+  # Emit full structured coverage diagnostics
   zqk system validate-command-specs --format json --verbose
-  Deliberately capture the current historical-drift baseline
+  # Deliberately capture the current historical-drift baseline
   zqk system validate-command-specs --write-baseline
 
 Usage:

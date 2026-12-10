@@ -1,7 +1,8 @@
 Analyzes command metrics and pushes a digest to agent_feed so seats can
 self-direct.
 
-  Push metrics digest
+Examples:
+  # Push metrics digest
   zqk system metrics feed
 
 Usage:

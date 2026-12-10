@@ -3,13 +3,14 @@ to --to <status>.
 
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
-  Demote one step down
+Examples:
+  # Demote one step down
   zqk object demote PER-001
-  Demote to an explicit target status
+  # Demote to an explicit target status
   zqk object demote PER-001 --to approved
-  Preview demotion without mutating storage
+  # Preview demotion without mutating storage
   zqk object demote PER-001 --to approved --dry-run
-  Demote many (comma-separated)
+  # Demote many (comma-separated)
   zqk object demote ATK-001,ATK-002
 
 Usage:

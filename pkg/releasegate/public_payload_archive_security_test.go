@@ -33,7 +33,7 @@ func TestVerifyTarContents_RejectsHardlinkEscapeAndBackslashTraversal(t *testing
 
 	err = verifyTarGzContents(tarPath, PayloadVerificationOptions{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "insecure symlink target")
+	assert.Contains(t, err.Error(), "insecure hardlink target")
 }
 
 func TestVerifyZipContents_RejectsSymlinkAndBackslashTraversal(t *testing.T) {

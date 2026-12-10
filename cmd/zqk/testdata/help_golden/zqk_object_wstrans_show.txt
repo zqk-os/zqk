@@ -7,11 +7,12 @@ workstream_transition and show the first.
 
 Respects field-level read permissions (BLI-642). Output format via --format.
 
-  Show first workstream transition
+Examples:
+  # Show first workstream transition
   zqk object wstrans show
-  Show by ID
+  # Show by ID
   zqk object wstrans show WST-001
-  Show in JSON format
+  # Show in JSON format
   zqk object wstrans show --format json
 
 Usage:

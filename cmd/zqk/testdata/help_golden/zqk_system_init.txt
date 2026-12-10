@@ -63,21 +63,22 @@ Flags:
       scheduler to run it once and create the priority plan, workstream, and
       backlog items.
 
-  Greenfield: Initialize in current directory (Note: 'system init' is an alias)
+Examples:
+  # Greenfield: Initialize in current directory (Note: 'system init' is an alias)
   zqk init
-  Declarative Seed: Initialize with answer file
+  # Declarative Seed: Initialize with answer file
   zqk init --answer-file seed.yaml
-  Legacy: Initialize existing project
+  # Legacy: Initialize existing project
   zqk init --legacy
-  Snapshot: Initialize from snapshot (test scenario)
+  # Snapshot: Initialize from snapshot (test scenario)
   ZQK_TEST_ROOT=test-scenarios/my-scenario zqk init --from-snapshot snapshot.csnap --wipe
-  Snapshot: Merge with existing data
+  # Snapshot: Merge with existing data
   zqk init --from-snapshot snapshot.csnap --merge
-  Legacy + discover: Initialize and report existing objects
+  # Legacy + discover: Initialize and report existing objects
   zqk init --legacy --discover
-  Greenfield with maintenance jobs
+  # Greenfield with maintenance jobs
   zqk init --with-maintenance-jobs
-  Greenfield with onboarding curriculum
+  # Greenfield with onboarding curriculum
   zqk init --with-onboarding-roadmap
 
 Usage:

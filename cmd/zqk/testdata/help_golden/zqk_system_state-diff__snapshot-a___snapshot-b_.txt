@@ -4,9 +4,10 @@ Calculate and display the differences between two .csnap files, or between one
 This tool helps visualize administrative velocity and object mutation across
 time boundaries.
 
-  Diff two csnap files
+Examples:
+  # Diff two csnap files
   zqk system state-diff before.csnap after.csnap
-  Diff a csnap against current live system state
+  # Diff a csnap against current live system state
   zqk system state-diff .zqk-state/system-state.csnap
 
 Usage:

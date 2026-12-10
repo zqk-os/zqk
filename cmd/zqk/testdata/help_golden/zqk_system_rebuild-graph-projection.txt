@@ -4,9 +4,10 @@ graph projection and deletes projection orphans not present in file SSOT.
 
 Also ensures spec-derived id indexes. Use --dry-run to count without writes.
 
-  Rebuild projection from file durability store
+Examples:
+  # Rebuild projection from file durability store
   zqk system rebuild-graph-projection
-  Preview counts only
+  # Preview counts only
   zqk system rebuild-graph-projection --dry-run
 
 Usage:

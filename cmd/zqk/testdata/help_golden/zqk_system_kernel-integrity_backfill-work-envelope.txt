@@ -6,9 +6,10 @@ is empty. Does not mutate on object get. Defaults to dry-run; pass --apply
 
 to write.
 
-  Preview missing work clocks
+Examples:
+  # Preview missing work clocks
   zqk system kernel-integrity backfill-work-envelope
-  Stamp completed_at from historical updated_at
+  # Stamp completed_at from historical updated_at
   zqk system kernel-integrity backfill-work-envelope --apply
 
 Usage:

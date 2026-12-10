@@ -9,15 +9,16 @@ Alignment checks:
   - Use --goal to focus on a specific goal
   - Use --score to output only the alignment score (for scripting)
 
-  Check alignment
+Examples:
+  # Check alignment
   zqk system align
-  Alignment dashboard
+  # Alignment dashboard
   zqk system align --dashboard
-  Show alignment gaps only
+  # Show alignment gaps only
   zqk system align --gaps
-  Alignment for a specific goal
+  # Alignment for a specific goal
   zqk system align --goal GOAL-001
-  Score only (scripting)
+  # Score only (scripting)
   zqk system align --score
 
 Usage:

@@ -3,11 +3,12 @@ List workstream_transition objects. Supports the same --filter, --sort-by,
 
 and --limit flags as object list.
 
-  List all workstream transitions
+Examples:
+  # List all workstream transitions
   zqk object wstrans list
-  List with filter
+  # List with filter
   zqk object wstrans list --filter status=planned
-  List in JSON format
+  # List in JSON format
   zqk object wstrans list --format json
 
 Usage:

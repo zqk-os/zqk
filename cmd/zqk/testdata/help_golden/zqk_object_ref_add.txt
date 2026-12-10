@@ -14,11 +14,12 @@ prevention,
 cycle detection on related_object_refs, and scope-lock enforcement on sealed
 priority plans.
 
-  Add requirement to backlog item
+Examples:
+  # Add requirement to backlog item
   zqk object ref add BLI-001 REQ-001
-  Add multiple criteria to requirement
+  # Add multiple criteria to requirement
   zqk object ref add REQ-001 CRIT-001 CRIT-002
-  Add to specific field
+  # Add to specific field
   zqk object ref add BLI-001 PRI-001 --field priority_plan_ref
 
 Usage:

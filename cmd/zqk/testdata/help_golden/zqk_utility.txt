@@ -4,13 +4,14 @@ This command group provides utility operations:
   Common operations: version, migrate, validate-yaml, fix-hashes
   Specialized operations: (future: export, import, etc.)
 
-  Show version
+Examples:
+  # Show version
   zqk utility version
-  Migrate data
+  # Migrate data
   zqk utility migrate --from file --to graph
-  Validate YAML
+  # Validate YAML
   zqk utility validate-yaml file.yaml
-  Fix hashes
+  # Fix hashes
   zqk utility fix-hashes --recursive .zqk/process/
 
 Usage:

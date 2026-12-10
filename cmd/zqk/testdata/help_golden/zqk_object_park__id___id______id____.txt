@@ -7,13 +7,14 @@ permanent history exits. Parents (goal/milestone/mission/vision) stay as lineage
 
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
-  Defer an exploring idea
+Examples:
+  # Defer an exploring idea
   zqk object park BLI-… --to deferred
-  Horizon-park validated work
+  # Horizon-park validated work
   zqk object park BLI-… --to roadmap
-  Archive cluster (history) from any status
+  # Archive cluster (history) from any status
   zqk object park CRIT-… --to archived
-  Park many (comma-separated seeds; one unioned tree)
+  # Park many (comma-separated seeds; one unioned tree)
   zqk object park BLI-001,BLI-002 --to deferred
 
 Usage:

@@ -20,15 +20,16 @@ Objects that fail validation will be skipped with a warning.
 Use '%s object create' to create properly validated objects, or run
 '%s system check' after hash registration to validate references.
 
-  Validate a single file
+Examples:
+  # Validate a single file
   zqk utility validate-yaml .zqk/specs/objects/organization.yaml
-  Validate multiple files
+  # Validate multiple files
   zqk utility validate-yaml file1.yaml file2.yaml file3.yaml
-  Validate all YAML files in a directory (recursive)
+  # Validate all YAML files in a directory (recursive)
   zqk utility validate-yaml --recursive .zqk/specs/objects/
-  Validate and register hashes for valid object files
+  # Validate and register hashes for valid object files
   zqk utility validate-yaml --register-hashes --recursive .zqk/process/backlog_items/
-  Quiet mode (only show errors)
+  # Quiet mode (only show errors)
   zqk utility validate-yaml --quiet file.yaml
 
 Usage:

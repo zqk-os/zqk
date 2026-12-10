@@ -33,17 +33,18 @@ Flags:
     --sort-by <string>
       Field to sort by
 
-  List all built-in and internal objects (across all kinds)
+Examples:
+  # List all built-in and internal objects (across all kinds)
   zqk internal list
-  List only built-in objects (across all kinds)
+  # List only built-in objects (across all kinds)
   zqk internal list --built-in
-  List built-in and internal components only
+  # List built-in and internal components only
   zqk internal list component
-  List only built-in component types
+  # List only built-in component types
   zqk internal list component --built-in
-  List internal objects only
+  # List internal objects only
   zqk internal list lifecycle --internal
-  List all objects (including regular public ones)
+  # List all objects (including regular public ones)
   zqk internal list backlog_item --all
 
 Usage:

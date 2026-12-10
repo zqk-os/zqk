@@ -6,11 +6,12 @@ Traverses relationships following reference fields (*_ref, *_refs) to find
 
 a connection path between the two objects.
 
-  Find path from one backlog item to another
+Examples:
+  # Find path from one backlog item to another
   zqk object path BLI-626 BLI-641
-  Output as JSON
+  # Output as JSON
   zqk object path BLI-626 BLI-641 --format json
-  Output as YAML
+  # Output as YAML
   zqk object path BLI-626 BLI-641 --format yaml
 
 Usage:

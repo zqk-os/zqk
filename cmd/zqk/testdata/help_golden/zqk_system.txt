@@ -4,17 +4,18 @@ This command group provides operations for system-level management:
   Common operations: check (object health and compliance), align (strategic alignment)
   Specialized operations: init, status, validate, sync
 
-  Common operations
+Examples:
+  # Common operations
   zqk system check
-  Strategic alignment
+  # Strategic alignment
   zqk system align --gaps
-  Specialized operations
+  # Specialized operations
   zqk system init
-  Show status
+  # Show status
   zqk system status
-  Validate objects
+  # Validate objects
   zqk system validate
-  Sync system
+  # Sync system
   zqk system sync
 
 Usage:

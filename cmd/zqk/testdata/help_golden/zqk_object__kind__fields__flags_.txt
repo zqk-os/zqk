@@ -13,15 +13,16 @@ Fields are sorted alphabetically and include:
 This command is accessed via the kind command group, making it convenient to explore
 object structure: '%s object <kind> fields'
 
-  List all fields
+Examples:
+  # List all fields
   zqk object backlog_item fields
-  List only filterable fields
+  # List only filterable fields
   zqk object backlog_item fields --filterable
-  List only sortable fields
+  # List only sortable fields
   zqk object backlog_item fields --sortable
-  List only groupable fields
+  # List only groupable fields
   zqk object backlog_item fields --groupable
-  List only specialized fields
+  # List only specialized fields
   zqk object backlog_item fields --specialized-only
 
 Usage:

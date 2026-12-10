@@ -301,8 +301,8 @@ func (b *HelpBuilder) BuildForCommand(cmd *cobra.Command) string {
 			examplesHeaderEmitted = true
 		}
 		for _, ex := range b.examples {
-			if ex.Comment != emptyValue {
-				parts = append(parts, fmt.Sprintf("  %s", ex.Comment))
+			if comment := exampleCommentLine(ex.Comment); comment != emptyValue {
+				parts = append(parts, fmt.Sprintf("  %s", comment))
 			}
 			// Replace placeholder with actual command name
 			command := strings.ReplaceAll(ex.Command, "%s", paths.CLICommandName)
@@ -484,6 +484,15 @@ func (b *HelpBuilder) ApplyToCommand(cmd *cobra.Command) {
 	if b.autoDiscoverSubcommands {
 		b.setupDynamicSubcommandHelp(cmd)
 	}
+}
+
+// exampleCommentLine renders an example comment in the # comment format the help contract requires.
+func exampleCommentLine(comment string) string {
+	comment = strings.TrimSpace(comment)
+	if comment == emptyValue || strings.HasPrefix(comment, "#") {
+		return comment
+	}
+	return "# " + comment
 }
 
 // generateSpecExamples generates spec-driven examples for object commands

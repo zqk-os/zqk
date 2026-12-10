@@ -3,9 +3,10 @@ payload. Prefer system agent-onboard for detect→seat→prime. By default
 writes files for detected vendors plus AGENTS.md; skips existing files unless
 --force; --all-vendors restores write-everywhere targeting.
 
-  Prime detected vendor configs
+Examples:
+  # Prime detected vendor configs
   zqk system generate-agent-configs
-  Legacy: write all known vendor paths
+  # Legacy: write all known vendor paths
   zqk system generate-agent-configs --all-vendors
 
 Usage:

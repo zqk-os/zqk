@@ -3,28 +3,23 @@ package hts_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure/hts"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
-func TestDataCell_AssembleDuplicateIDsStillVerifies(t *testing.T) {
+func TestDataCell_AssembleRejectsDuplicateIDs(t *testing.T) {
 	t.Parallel()
 
 	items := []map[string]any{
 		{objects.FieldKeyID: "OBJ-DUP", objects.FieldKeyTitle: "first"},
 		{objects.FieldKeyID: "OBJ-DUP", objects.FieldKeyTitle: "second"},
 	}
-	cell, err := hts.Assemble(context.Background(), "CELL-DUP", items)
-	if err != nil {
-		t.Fatalf("Assemble failed: %v", err)
-	}
-	if err := cell.Verify(); err != nil {
-		t.Fatalf("Verify failed on cell assembled with duplicate IDs: %v", err)
-	}
-	if got := cell.Metadata[objects.FieldKeyObjectCount]; got != 1 {
-		t.Fatalf("expected deduplicated object_count 1, got %v", got)
+	_, err := hts.Assemble(context.Background(), "CELL-DUP", items)
+	if err == nil || !strings.Contains(err.Error(), `duplicate object ID "OBJ-DUP"`) {
+		t.Fatalf("expected duplicate object ID error, got %v", err)
 	}
 }
 

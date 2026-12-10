@@ -7,9 +7,10 @@ This command displays:
   - Recent activity
   - Storage backend information
 
-  Basic status
+Examples:
+  # Basic status
   zqk system status
-  Verbose status with detailed information
+  # Verbose status with detailed information
   zqk system status --verbose
 
 Usage:

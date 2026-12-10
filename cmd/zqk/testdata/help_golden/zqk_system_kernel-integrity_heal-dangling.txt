@@ -4,9 +4,10 @@ them via storage Update (kernel.cas_object_update). Does not mint fake
 
 historical IDs. Defaults to dry-run; pass --apply to write.
 
-  Preview unlinks
+Examples:
+  # Preview unlinks
   zqk system kernel-integrity heal-dangling
-  Apply unlinks
+  # Apply unlinks
   zqk system kernel-integrity heal-dangling --apply
 
 Usage:

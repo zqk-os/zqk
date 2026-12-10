@@ -5,9 +5,10 @@ entries.
 This command reduces storage overhead and accelerates change journal historical
 reads.
 
-  Compact last 24 hours of journal entries
+Examples:
+  # Compact last 24 hours of journal entries
   zqk system compact-journal --window-hours=24
-  Compact into custom output directory
+  # Compact into custom output directory
   zqk system compact-journal --output-dir=/tmp/journal-compact
 
 Usage:

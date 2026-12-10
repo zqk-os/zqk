@@ -2,7 +2,8 @@ Gracefully shuts down the scheduler service and forcefully kills any stray ZQK
 
 background daemons via host service management and launchctl.
 
-  Shutdown the entire system
+Examples:
+  # Shutdown the entire system
   zqk system shutdown
 
 Usage:

@@ -9,13 +9,14 @@ Available subcommands:
   - get: Get multiple internal objects by ID
   - delete: Delete multiple internal objects by ID
 
-  Create multiple internal objects
+Examples:
+  # Create multiple internal objects
   zqk internal bulk create kind_synonym --file synonyms.yaml
-  Update multiple built-in objects
+  # Update multiple built-in objects
   zqk internal bulk update --file updates.yaml
-  Get multiple internal objects
+  # Get multiple internal objects
   zqk internal bulk get --ids KSYN-001,KSYN-002
-  Delete multiple internal objects
+  # Delete multiple internal objects
   zqk internal bulk delete --ids KSYN-001,KSYN-002 --cascade
 
 Usage:

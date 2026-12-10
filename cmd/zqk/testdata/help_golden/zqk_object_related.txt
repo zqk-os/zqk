@@ -7,13 +7,14 @@ specified depth.
 
 Supports filtering by relationship type.
 
-  Find all related objects (depth 1)
+Examples:
+  # Find all related objects (depth 1)
   zqk object related BLI-626
-  Find related objects up to depth 3
+  # Find related objects up to depth 3
   zqk object related BLI-626 --depth 3
-  Find objects related via specific relationship type
+  # Find objects related via specific relationship type
   zqk object related BLI-626 --relationship priority_plan_ref
-  Output as JSON
+  # Output as JSON
   zqk object related BLI-626 --format json
 
 Usage:
