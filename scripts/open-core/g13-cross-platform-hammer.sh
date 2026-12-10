@@ -27,7 +27,7 @@ cd "$ROOT"
 PKG=./cmd/zqk
 [ -d cmd/zqk-community ] && [ ! -f cmd/zqk/main.go ] && PKG=./cmd/zqk-community
 
-LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/zqk-g13-hammer.XXXXXX")
+LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/zqk-g13-hammer.XXXXXX")"
 trap 'rm -rf "$LOGDIR"' EXIT HUP INT TERM
 
 say "== native build =="

@@ -3,12 +3,9 @@
 set -euo pipefail
 
 BROKEN_LINKS=0
-# Exclude build artifacts, vendor, and hidden dirs
-MD_FILES=$(find . -name "*.md" -not -path "*/\.*" -not -path "*/node_modules/*" -not -path "./dist-docs/*" -not -path "./dist-community/*" -not -path "./vendor/*" || true)
-
 echo "Scanning for broken internal links in documentation..."
 
-for file in $MD_FILES; do
+while IFS= read -r -d '' file; do
     dir=$(dirname "$file")
     
     LINKS=$(grep -oE '\]\([^)]+\)' "$file" | sed -e 's/^\](//' -e 's/)$//' || true)
@@ -16,8 +13,8 @@ for file in $MD_FILES; do
     while IFS= read -r link; do
         [ -z "$link" ] && continue
         
-        # Skip external links, anchors, mailto
-        if [[ "$link" == http* ]] || [[ "$link" == \#* ]] || [[ "$link" == mailto:* ]] || [[ "$link" == javascript:* ]]; then
+        # Skip external links, anchors, mailto (exact scheme match so e.g. http_guide.md is still validated)
+        if [[ "$link" == http://* ]] || [[ "$link" == https://* ]] || [[ "$link" == \#* ]] || [[ "$link" == mailto:* ]]; then
             continue
         fi
         
@@ -26,9 +23,10 @@ for file in $MD_FILES; do
             continue
         fi
 
-        # Fail-closed check: forbid file:// schemes and local workstation paths
-        if [[ "$link" == file://* ]] || [[ "$link" == /Users/* ]] || [[ "$link" == /home/* ]] || [[ "$link" == /private/var/* ]]; then
-            echo "Illegitimate workstation path or file:// URI found in $file: '$link'"
+        # Fail-closed check: forbid javascript:/data: XSS URIs, file:// schemes, and local workstation paths
+        link_lower=$(printf '%s' "$link" | tr '[:upper:]' '[:lower:]')
+        if [[ "$link_lower" == javascript:* ]] || [[ "$link_lower" == data:* ]] || [[ "$link_lower" == file://* ]] || [[ "$link" == /Users/* ]] || [[ "$link" == /home/* ]] || [[ "$link" == /private/var/* ]]; then
+            echo "Illegitimate URI scheme or workstation path found in $file: '$link'"
             BROKEN_LINKS=1
             continue
         fi
@@ -83,7 +81,7 @@ for file in $MD_FILES; do
             BROKEN_LINKS=1
         fi
     done <<< "$LINKS"
-done
+done < <(find . -name "*.md" -not -path "*/\.*" -not -path "*/node_modules/*" -not -path "./dist-docs/*" -not -path "./dist-community/*" -not -path "./vendor/*" -print0)
 
 if [ $BROKEN_LINKS -ne 0 ]; then
     echo "Validation failed: Broken internal links found."
