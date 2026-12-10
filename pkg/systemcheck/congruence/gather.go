@@ -86,7 +86,11 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 		if id == "" || fileKind == "" {
 			return nil
 		}
-		if _, ok := objCache.Get(id); !ok {
+		if objCache != nil {
+			if _, ok := objCache.Get(id); !ok {
+				unmanaged = append(unmanaged, path)
+			}
+		} else {
 			unmanaged = append(unmanaged, path)
 		}
 		return nil
@@ -94,6 +98,7 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 		// Best effort scan; return whatever was gathered
 	}
 	if len(unmanaged) > 0 {
+		sort.Strings(unmanaged)
 		out.UnmanagedFiles = unmanaged
 	}
 
@@ -111,6 +116,9 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 				out.UnknownDirs = append(out.UnknownDirs, name)
 			}
 		} else {
+			if strings.HasPrefix(name, "._") {
+				continue
+			}
 			out.FilesAtRoot = append(out.FilesAtRoot, name)
 		}
 	}
@@ -121,11 +129,14 @@ func GatherProcessIntegrity(projectRoot string, streamBackedDirs []string) Proce
 
 // GatherObjectCountByKindForReport returns a single source of truth for object counts by kind.
 func GatherObjectCountByKindForReport(ctx context.Context, projectRoot string, storageProvider storage.ObjectStorageProvider, noCache bool) map[string]int {
-	if projectRoot == "" {
+	if strings.TrimSpace(projectRoot) == "" {
 		return nil
 	}
 	if noCache {
 		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	ensureCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	if ensureErr := storage.EnsureHighVolumeEventCacheReady(ensureCtx, projectRoot, storageProvider, false); ensureErr != nil {
@@ -174,5 +185,6 @@ func StreamBackedDirsForReport() []string {
 	for d := range dirs {
 		out = append(out, d)
 	}
+	sort.Strings(out)
 	return out
 }

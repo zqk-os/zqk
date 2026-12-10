@@ -25,7 +25,10 @@ import (
 
 // RunCongruence executes operational congruence analysis, writes reports, and records metrics.
 func RunCongruence(ctx context.Context, projectRoot string, storageProvider storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext, opts Options) (*Result, error) {
-	if projectRoot == "" {
+	if ctx == nil {
+		return nil, errfmt.Errorf("context cannot be nil")
+	}
+	if strings.TrimSpace(projectRoot) == "" {
 		return nil, errfmt.Errorf("project root not found")
 	}
 	if secCtx == nil {
@@ -152,22 +155,23 @@ func prepareReportPaths(projectRoot string, opts Options) (reportDir, textPath, 
 }
 
 func scanIntegrityConcurrently(projectRoot string, streamBackedDirs []string) ProcessIntegrity {
-	var integrity ProcessIntegrity
-	integrityDone := make(chan bool, 1)
+	integrityCh := make(chan ProcessIntegrity, 1)
 	goroutinelabels.NewGoroutine("ocr_integrity_scan", "scan "+paths.ProcessDir+" for misplaced/unmanaged files").
-		WithSignalOnExit(integrityDone).
 		StartSimple(func() {
-			integrity = GatherProcessIntegrity(projectRoot, streamBackedDirs)
+			integrityCh <- GatherProcessIntegrity(projectRoot, streamBackedDirs)
 		})
+	timer := time.NewTimer(IntegrityTimeout)
+	defer timer.Stop()
 	select {
-	case <-integrityDone:
-	case <-time.After(IntegrityTimeout):
+	case integrity := <-integrityCh:
+		return integrity
+	case <-timer.C:
 		tLogger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 		logging.Fluent(tLogger).Debug("process integrity scan timed out; omitting from report (run system check for full scan)").
 			String("timeout", IntegrityTimeout.String()).
 			Log()
+		return ProcessIntegrity{}
 	}
-	return integrity
 }
 
 func captureFilesystemSnapshot(ctx context.Context, projectRoot string, opts Options) *operational.FilesystemProjectSnapshot {
@@ -242,6 +246,12 @@ func recordCongruenceMetrics(projectRoot string, report *operational.CongruenceR
 
 // EmitCongruenceAlertEvent emits operational congruence alert events to logging and audit streams.
 func EmitCongruenceAlertEvent(ctx context.Context, projectRoot string, storageProvider storage.ObjectStorageProvider, report *operational.CongruenceReport, logger logging.Logger) {
+	if report == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	auditRouter := coordination.StorageAuditRouterForProject(projectRoot, storageProvider)
 	loggingRouter := &coordination.DefaultLoggingRouter{}
 
