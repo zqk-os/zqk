@@ -34,6 +34,9 @@ func NewDefaultDAGView() *DAGViewComponent {
 
 // RenderHTML generates the HTML string for the DAG view.
 func (d *DAGViewComponent) RenderHTML() string {
+	if d == nil {
+		return ""
+	}
 	var sb strings.Builder
 
 	activeClass := ""
@@ -44,7 +47,7 @@ func (d *DAGViewComponent) RenderHTML() string {
 	fmt.Fprintf(&sb, "    <!-- View 1: Interactive DAG Graph -->\n")
 	fmt.Fprintf(&sb, "    <div class=\"content-view%s\" id=\"view-dag\">\n", activeClass)
 	sb.WriteString("      <div class=\"panel-graph\" id=\"graph-panel\">\n")
-	fmt.Fprintf(&sb, "        <div class=\"panel-header\" style=\"display:none;\" id=\"dag-panel-title\">%s</div>\n\n", d.PanelTitle)
+	fmt.Fprintf(&sb, "        <div class=\"panel-header\" style=\"display:none;\" id=\"dag-panel-title\">%s</div>\n\n", escapeHTML(d.PanelTitle))
 
 	if d.ShowZoomControls {
 		sb.WriteString("        <!-- Zoom Controls -->\n")
@@ -58,7 +61,7 @@ func (d *DAGViewComponent) RenderHTML() string {
 
 	sb.WriteString("        <!-- Focus Subgraph Banner -->\n")
 	sb.WriteString("        <div id=\"focus-banner\" class=\"focus-banner\" style=\"display:none;\">\n")
-	fmt.Fprintf(&sb, "          <span id=\"focus-banner-text\">%s</span>\n", d.FocusBannerText)
+	fmt.Fprintf(&sb, "          <span id=\"focus-banner-text\">%s</span>\n", escapeHTML(d.FocusBannerText))
 	sb.WriteString("          <button class=\"btn btn-sm btn-accent\" onclick=\"clearFocus()\">✕ Show All</button>\n")
 	sb.WriteString("        </div>\n\n")
 
@@ -70,7 +73,7 @@ func (d *DAGViewComponent) RenderHTML() string {
 			chipActive = " active"
 		}
 		fmt.Fprintf(&sb, "          <span class=\"filter-chip%s\" data-kind=\"%s\" onclick=\"filterKind('%s')\">%s</span>\n",
-			chipActive, chip.Kind, chip.Kind, chip.Label)
+			chipActive, escapeHTML(chip.Kind), escapeJSAttr(chip.Kind), escapeHTML(chip.Label))
 	}
 	sb.WriteString("        </div>\n\n")
 
