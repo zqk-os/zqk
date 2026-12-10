@@ -71,14 +71,14 @@ func TestGraphLock_ErrorAndCancellationBoundaries(t *testing.T) {
 
 	// 4. Unlock: GetConnection error when lock is held
 	glHeld := NewGraphLock(pGetErr, "res-1", "owner-1")
-	glHeld.locked = true
+	glHeld.locked.Store(true)
 	err = glHeld.Unlock(ctx)
 	require.Error(t, err)
 	assert.True(t, glHeld.IsLocked())
 
 	// 5. Unlock: ExecuteQuery error when lock is held
 	glHeld2 := NewGraphLock(pExecErr, "res-1", "owner-1")
-	glHeld2.locked = true
+	glHeld2.locked.Store(true)
 	err = glHeld2.Unlock(ctx)
 	require.Error(t, err)
 	assert.True(t, glHeld2.IsLocked())

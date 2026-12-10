@@ -27,6 +27,8 @@ func TestActivityTicker_NilZeroValueAndNonPositiveIntervalGuards(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	// Non-positive interval must not panic in time.NewTicker.
-	zero.RunHeartbeat(ctx, 0)
-	zero.RunHeartbeat(ctx, -5)
+	// Use an empty ticker so Display returns before touching the repo log tree.
+	var idle ActivityTicker
+	idle.RunHeartbeat(ctx, 0)
+	idle.RunHeartbeat(ctx, -5)
 }

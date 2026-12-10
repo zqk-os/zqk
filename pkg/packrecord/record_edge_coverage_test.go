@@ -89,16 +89,14 @@ func TestLoad_ErrorAndSkipBranches(t *testing.T) {
 func TestCopyVerifiedAndCopyFile_ErrorBranches(t *testing.T) {
 	src := t.TempDir()
 	writeValidPackFixture(t, src, "copypack2", "item2")
-	manifest := Manifest{Name: "copypack2", Kinds: []string{"item2"}}
 
-	// Missing source spec file -> copyFile fails during spec copy.
+	// Missing source spec file -> verify fails.
 	missingSpecSrc := t.TempDir()
-	dest1 := filepath.Join(t.TempDir(), "d1")
-	if err := copyVerified(missingSpecSrc, dest1, manifest); err == nil {
-		t.Fatal("expected copyVerified error for missing spec file")
+	if _, err := verify(missingSpecSrc); err == nil {
+		t.Fatal("expected verify error for missing spec file")
 	}
 
-	// Spec exists, lifecycle missing -> copyFile fails during lifecycle copy.
+	// Spec exists, lifecycle missing -> verify fails.
 	missingLifeSrc := t.TempDir()
 	if err := fileutil.MkdirAll(filepath.Join(missingLifeSrc, specSubdir), paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir specs: %v", err)
@@ -106,12 +104,11 @@ func TestCopyVerifiedAndCopyFile_ErrorBranches(t *testing.T) {
 	if err := fileutil.WriteFile(filepath.Join(missingLifeSrc, specSubdir, "item2.yaml"), []byte("ontology: item2\n"), paths.FilePerm644); err != nil {
 		t.Fatalf("write spec: %v", err)
 	}
-	dest2 := filepath.Join(t.TempDir(), "d2")
-	if err := copyVerified(missingLifeSrc, dest2, manifest); err == nil {
-		t.Fatal("expected copyVerified error for missing lifecycle file")
+	if _, err := verify(missingLifeSrc); err == nil {
+		t.Fatal("expected verify error for missing lifecycle file")
 	}
 
-	// Blocker file at lifecycleSubdir -> second MkdirAll fails.
+	// Blocker file at lifecycleSubdir -> writeVerified MkdirAll fails.
 	dest3 := filepath.Join(t.TempDir(), "d3")
 	if err := fileutil.MkdirAll(dest3, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir dest3: %v", err)
@@ -119,8 +116,12 @@ func TestCopyVerifiedAndCopyFile_ErrorBranches(t *testing.T) {
 	if err := fileutil.WriteFile(filepath.Join(dest3, lifecycleSubdir), []byte("blocker"), paths.FilePerm644); err != nil {
 		t.Fatalf("write lifecycle blocker: %v", err)
 	}
-	if err := copyVerified(src, dest3, manifest); err == nil {
-		t.Fatal("expected copyVerified error when lifecycleSubdir is a regular file")
+	vp, err := verify(src)
+	if err != nil {
+		t.Fatalf("verify src: %v", err)
+	}
+	if err := writeVerified(dest3, vp); err == nil {
+		t.Fatal("expected writeVerified error when lifecycleSubdir is a regular file")
 	}
 
 	// copyFile destination already exists -> O_EXCL fails.

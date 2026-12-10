@@ -53,17 +53,15 @@ func TestPackRecordEdgeCoverage_InstallLoadCopyAndValidName(t *testing.T) {
 		t.Fatalf("expected copyFile O_EXCL error when dest already exists")
 	}
 
-	// copyVerified error paths: blocked specSubdir, missing spec file, missing lifecycle file.
-	m := Manifest{Name: "demo-pack", Kinds: []string{"demo-kind"}}
-	if err := copyVerified(filepath.Join(tmp, "missing-src"), filepath.Join(tmp, "d1"), m); err == nil {
-		t.Fatalf("expected copyVerified error for missing source spec")
+	// verify error paths: missing pack source, and a source that has a spec but no manifest.
+	if _, err := verify(filepath.Join(tmp, "missing-src")); err == nil {
+		t.Fatalf("expected verify error for missing source spec")
 	}
-	// Source with spec but missing lifecycle file.
 	partialSrc := t.TempDir()
 	_ = fileutil.MkdirAll(filepath.Join(partialSrc, specSubdir), paths.DirPerm755)
 	_ = fileutil.WriteStandardFile(filepath.Join(partialSrc, specSubdir, "demo-kind.yaml"), []byte("ontology: demo-kind\n"))
-	if err := copyVerified(partialSrc, filepath.Join(tmp, "d2"), m); err == nil {
-		t.Fatalf("expected copyVerified error for missing source lifecycle")
+	if _, err := verify(partialSrc); err == nil {
+		t.Fatalf("expected verify error for incomplete source pack")
 	}
 
 	// validName edge cases.
