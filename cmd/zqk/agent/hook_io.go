@@ -8,8 +8,10 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 )
 
-// safeDrainInput reads all bytes from in, avoiding blocking on character devices
-// or open pipes without EOF deadlines.
+const maxHookInputBytes = 2 * 1024 * 1024 // 2 MiB cap for hook stdin
+
+// safeDrainInput reads up to maxHookInputBytes from in, avoiding blocking on
+// character devices or open pipes without EOF deadlines.
 func safeDrainInput(in io.Reader) ([]byte, error) {
 	if in == nil {
 		return nil, nil
@@ -27,12 +29,20 @@ func safeDrainInput(in io.Reader) ([]byte, error) {
 	ch := make(chan readResult, 1)
 	goroutinelabels.NewGoroutine("safe_drain_input_reader", "drain stdin pipe with timeout").
 		StartSimple(func() {
-			data, err := io.ReadAll(in)
+			data, err := io.ReadAll(io.LimitReader(in, maxHookInputBytes))
 			ch <- readResult{data: data, err: err}
 		})
 
 	readTimer := time.NewTimer(200 * time.Millisecond)
-	defer readTimer.Stop()
+	defer func() {
+		if !readTimer.Stop() {
+			select {
+			case <-readTimer.C:
+			default:
+			}
+		}
+	}()
+
 	select {
 	case res := <-ch:
 		return res.data, res.err
