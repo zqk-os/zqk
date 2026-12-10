@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -28,7 +29,7 @@ func run(root string) error {
 	if err != nil {
 		return err
 	}
-	exe := brand.LoadFromProject(root).ExecutableName
+	exe := strings.TrimSpace(brand.LoadFromProject(root).ExecutableName)
 	if exe == "" {
 		exe = brand.CanonicalExecutableToken
 	}
@@ -40,7 +41,10 @@ func run(root string) error {
 	for _, p := range productDocPaths(root) {
 		data, err := fileutil.ReadFile(p)
 		if err != nil {
-			continue
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("read %s: %w", p, err)
 		}
 		next := brand.ApplyCanonicalExecutable(string(data), exe)
 		if next == string(data) {
@@ -70,7 +74,7 @@ func productDocPaths(root string) []string {
 		out = append(out, p)
 	}
 	onb := filepath.Join(root, "docs", "onboarding")
-	if entries, err := os.ReadDir(onb); err == nil {
+	if entries, err := fileutil.ReadDir(onb); err == nil {
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 				continue
