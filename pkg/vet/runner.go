@@ -3,6 +3,7 @@ package vet
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 )
@@ -34,6 +35,12 @@ func NewRunner(root string, cfg *GatesConfig) *Runner {
 
 // Run executes the requested suites and aggregates results.
 func (r *Runner) Run(opts RunOptions) (*Report, error) {
+	if r == nil {
+		return nil, fmt.Errorf("vet runner is nil")
+	}
+	if r.Config == nil {
+		r.Config = DefaultConfig()
+	}
 	start := time.Now()
 	report := &Report{
 		Passed:       true,
@@ -229,10 +236,19 @@ func (r *Runner) normalizeSuites(suites []string) []string {
 	return res
 }
 
-// PrintReport writes a human-readable summary of the report to w.
+// PrintReport writes a human-readable summary of the report to w in deterministic suite order.
 func (r *Runner) PrintReport(w io.Writer, report *Report) {
+	if w == nil || report == nil {
+		return
+	}
 	fmt.Fprintln(w, "=== ZQK Verification Engine (zqk-vet) ===")
-	for suiteName, res := range report.SuiteResults {
+	suiteNames := make([]string, 0, len(report.SuiteResults))
+	for suiteName := range report.SuiteResults {
+		suiteNames = append(suiteNames, suiteName)
+	}
+	sort.Strings(suiteNames)
+	for _, suiteName := range suiteNames {
+		res := report.SuiteResults[suiteName]
 		status := "PASS"
 		if !res.Passed {
 			status = "FAIL"
