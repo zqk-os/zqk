@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"math"
+	"slices"
 	"time"
 )
 
@@ -67,8 +69,11 @@ func DiagnoseHealth(metrics MetricsSnapshot) HealthIndicator {
 // DiagnoseHealthWithThresholds analyzes metrics with custom thresholds
 func DiagnoseHealthWithThresholds(metrics *MetricsSnapshot, thresholds HealthThresholds) HealthIndicator {
 	indicator := HealthIndicator{
-		Timestamp: time.Now(),
+		Timestamp: time.Now().UTC(),
 		Status:    HealthStateUnknown,
+	}
+	if metrics == nil {
+		return indicator
 	}
 
 	// Use default thresholds if none provided
@@ -101,7 +106,11 @@ func DiagnoseHealthWithThresholds(metrics *MetricsSnapshot, thresholds HealthThr
 	}
 
 	// Pool utilization
-	indicator.PoolUtilization = metrics.Pool.UtilizationRate
+	poolUtil := metrics.Pool.UtilizationRate
+	if math.IsNaN(poolUtil) || math.IsInf(poolUtil, 0) {
+		poolUtil = 0
+	}
+	indicator.PoolUtilization = poolUtil
 
 	// Determine overall status using configurable thresholds
 	if indicator.ErrorRate >= thresholds.UnhealthyErrorRateThreshold ||
@@ -109,7 +118,8 @@ func DiagnoseHealthWithThresholds(metrics *MetricsSnapshot, thresholds HealthThr
 		indicator.Status = HealthStateUnhealthy
 	} else if indicator.ErrorRate >= thresholds.ErrorRateThreshold ||
 		indicator.RetryRate >= thresholds.RetryRateThreshold ||
-		metrics.Pool.UtilizationRate >= thresholds.PoolUtilizationThreshold ||
+		math.IsNaN(metrics.Pool.UtilizationRate) ||
+		poolUtil >= thresholds.PoolUtilizationThreshold ||
 		metrics.Pool.MaxWaitTime >= thresholds.MaxWaitTimeThreshold {
 		indicator.Status = HealthStateDegraded
 	} else {
@@ -158,7 +168,7 @@ func generateRecommendationsWithThresholds(metrics *MetricsSnapshot, indicator H
 	}
 
 	// Transaction issues
-	if metrics.Transactions.TransactionErrors > 0 {
+	if metrics.Transactions.TransactionErrors > 0 && metrics.Transactions.TotalStarted > 0 {
 		errorRate := float64(metrics.Transactions.TransactionErrors) / float64(metrics.Transactions.TotalStarted) * 100
 		if errorRate > 5 {
 			recommendations = append(recommendations, "High transaction error rate - check transaction timeout settings")
@@ -170,8 +180,14 @@ func generateRecommendationsWithThresholds(metrics *MetricsSnapshot, indicator H
 		recommendations = append(recommendations, "Consecutive health check failures - database may be unavailable")
 	}
 
-	// Slow queries
-	for _, query := range metrics.Queries {
+	// Slow queries (sorted for deterministic recommendation output)
+	queryKeys := make([]string, 0, len(metrics.Queries))
+	for k := range metrics.Queries {
+		queryKeys = append(queryKeys, k)
+	}
+	slices.Sort(queryKeys)
+	for _, k := range queryKeys {
+		query := metrics.Queries[k]
 		if query.AvgDuration >= thresholds.SlowQueryThreshold {
 			recommendations = append(recommendations,
 				"Slow query detected: "+query.Query+" - consider optimizing or adding indexes")
