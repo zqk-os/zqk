@@ -28,6 +28,16 @@ func NewIndexerListener(wal *lifecycle.LifecycleEventWAL, worker *IndexerWorker)
 
 // Run starts the listener in a background goroutine.
 func (l *IndexerListener) Run(ctx context.Context) error {
+	if l == nil || l.wal == nil || l.worker == nil {
+		return fmt.Errorf("indexer listener, wal, or worker is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	logger := logging.NewEventLogger(ctx)
 
 	cursor := walutil.ReplayCursor{}
@@ -36,6 +46,9 @@ func (l *IndexerListener) Run(ctx context.Context) error {
 	for {
 		var delivered int
 		next, err := l.wal.ReplayFromCursor(cursor, func(ev *lifecycle.LifecycleEvent) error {
+			if ev == nil {
+				return nil
+			}
 			delivered++
 			if ev.EventType != lifecycle.EventTypeStatusTransition {
 				return nil
@@ -45,13 +58,12 @@ func (l *IndexerListener) Run(ctx context.Context) error {
 				return nil
 			}
 
+			evID := ev.ID
 			goroutinelabels.NewGoroutine(ConstIndexerListener, ConstIndexingObjectAsynchronously).StartSimple(func() {
-				content := fmt.Sprintf(ConstObjectContentForS, ev.ID)
-
-				ctx := context.Background()
-				if err := l.worker.Index(ctx, ev.ID, content); err != nil {
+				content := fmt.Sprintf(ConstObjectContentForS, evID)
+				if err := l.worker.Index(ctx, evID, content); err != nil {
 					logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-					logging.Fluent(logger).Error(ConstErrorIndexingObjectS, err).ObjectID(ev.ID).Log()
+					logging.Fluent(logger).Error(ConstErrorIndexingObjectS, err).ObjectID(evID).Log()
 				}
 			})
 			return nil
@@ -69,10 +81,12 @@ func (l *IndexerListener) Run(ctx context.Context) error {
 			poll = lifecycle.NextWALIdlePoll(poll)
 		}
 
+		timer := time.NewTimer(poll)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return ctx.Err()
-		case <-time.After(poll):
+		case <-timer.C:
 		}
 	}
 }
