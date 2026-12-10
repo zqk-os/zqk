@@ -35,21 +35,32 @@ func (Adapter) Match(provider, baseURL string) bool {
 	if strings.EqualFold(strings.TrimSpace(provider), id) {
 		return true
 	}
-	if strings.Contains(baseURL, defaultPort) {
+	baseHost, basePort := parseHostPort(baseURL)
+	if basePort == defaultPort {
 		return true
 	}
 	if host := strings.TrimSpace(os.Getenv("OLLAMA_HOST")); host != "" {
-		clean := host
-		if strings.Contains(clean, "://") {
-			if u, err := url.Parse(clean); err == nil && u.Host != "" {
-				clean = u.Host
-			}
-		}
-		if clean != "" && strings.Contains(baseURL, clean) {
+		wantHost, wantPort := parseHostPort(host)
+		if wantHost != "" && strings.EqualFold(baseHost, wantHost) && (wantPort == "" || basePort == wantPort) {
 			return true
 		}
 	}
 	return false
+}
+
+func parseHostPort(raw string) (host, port string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", ""
+	}
+	return u.Hostname(), u.Port()
 }
 
 func (a Adapter) Detect(cfg *llm.Config) bool {
