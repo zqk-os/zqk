@@ -2,16 +2,15 @@ package config
 
 import (
 	"maps"
-	"path/filepath"
 	"strings"
-
-	"github.com/zqk-os/zqk/pkg/errfmt"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // ProfileType represents the type of profile
@@ -80,6 +79,12 @@ func NewProfileLoader(profilesDir string) *ProfileLoader {
 
 // LoadProfileWithInheritance loads a profile and resolves its inheritance chain
 func (pl *ProfileLoader) LoadProfileWithInheritance(profileName string) (*UnifiedProfile, error) {
+	if pl == nil {
+		return nil, errfmt.Errorf("profile loader is nil")
+	}
+	if !isSafeProfileName(profileName) {
+		return nil, errfmt.Errorf("invalid profile name: %q", profileName)
+	}
 	path := pl.resolveProfilePath(profileName)
 	return pl.cache.Load(profileName, stampmemo.Of(path), func() (*UnifiedProfile, error) {
 		return pl.loadProfileWithInheritanceRecursive(profileName, make(map[string]bool))
@@ -88,6 +93,9 @@ func (pl *ProfileLoader) LoadProfileWithInheritance(profileName string) (*Unifie
 
 // loadProfileWithInheritanceRecursive recursively loads profile and resolves inheritance
 func (pl *ProfileLoader) loadProfileWithInheritanceRecursive(profileName string, visited map[string]bool) (*UnifiedProfile, error) {
+	if !isSafeProfileName(profileName) {
+		return nil, errfmt.Errorf("invalid profile name: %q", profileName)
+	}
 	// Check for circular inheritance
 	if visited[profileName] {
 		return nil, errfmt.Errorf(errCircularInheritanceFmt, profileName)
@@ -135,35 +143,53 @@ func (pl *ProfileLoader) loadProfileWithInheritanceRecursive(profileName string,
 				profileName, profile.Metadata.Extends, profile.Type, parentProfile.Type)
 		}
 
-		// Merge parent's resolved spec (child overrides parent)
-		for k, v := range parentProfile.ResolvedSpec {
-			if _, exists := profile.ResolvedSpec[k]; !exists {
-				profile.ResolvedSpec[k] = v
-			} else {
-				// For maps, merge recursively
-				if childMap, ok := profile.ResolvedSpec[k].(map[string]any); ok {
-					if parentMap, ok := v.(map[string]any); ok {
-						merged := make(map[string]any)
-						// Start with parent values
-						for pk, pv := range parentMap {
-							merged[pk] = pv
-						}
-						// Override with child values
-						for ck, cv := range childMap {
-							merged[ck] = cv
-						}
-						profile.ResolvedSpec[k] = merged
-					}
-				}
-			}
-		}
+		// Merge parent's resolved spec (child overrides parent, recursively for nested maps)
+		profile.ResolvedSpec = mergeProfileMaps(parentProfile.ResolvedSpec, profile.ResolvedSpec)
 	}
 
 	return &profile, nil
 }
 
+// mergeProfileMaps recursively merges parent and child maps without aliasing nested maps.
+func mergeProfileMaps(parent, child map[string]any) map[string]any {
+	merged := make(map[string]any)
+	for k, v := range parent {
+		if pm, ok := v.(map[string]any); ok {
+			merged[k] = mergeProfileMaps(pm, nil)
+		} else {
+			merged[k] = v
+		}
+	}
+	for k, v := range child {
+		if cm, ok := v.(map[string]any); ok {
+			if pm, exists := merged[k].(map[string]any); exists {
+				merged[k] = mergeProfileMaps(pm, cm)
+				continue
+			}
+			merged[k] = mergeProfileMaps(nil, cm)
+			continue
+		}
+		merged[k] = v
+	}
+	return merged
+}
+
+func isSafeProfileName(profileName string) bool {
+	trimmed := strings.TrimSpace(profileName)
+	if trimmed == emptyPath || trimmed != profileName {
+		return false
+	}
+	if strings.ContainsAny(profileName, "/\\\x00") || strings.Contains(profileName, "..") {
+		return false
+	}
+	return true
+}
+
 // resolveProfilePath finds the profile file path
 func (pl *ProfileLoader) resolveProfilePath(profileName string) string {
+	if pl == nil || pl.profilesDir == emptyPath || !isSafeProfileName(profileName) {
+		return ""
+	}
 	// Try different file name formats
 	possibleNames := []string{
 		profileName + yamlFileExtension,
@@ -172,7 +198,10 @@ func (pl *ProfileLoader) resolveProfilePath(profileName string) string {
 	}
 
 	for _, name := range possibleNames {
-		profilePath := filepath.Join(pl.profilesDir, name)
+		profilePath, err := safepath.JoinUnderRoot(pl.profilesDir, name)
+		if err != nil {
+			continue
+		}
 		if info, err := fileutil.Stat(profilePath); err == nil && !info.IsDir() {
 			return profilePath
 		}
@@ -187,5 +216,8 @@ func findProfilesDir() string {
 }
 
 func (pl *ProfileLoader) ClearCache() {
+	if pl == nil {
+		return
+	}
 	pl.cache.Reset()
 }
