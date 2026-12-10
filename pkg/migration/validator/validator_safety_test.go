@@ -15,15 +15,15 @@ func TestValidatorSafetyAndDeterministicOrder(t *testing.T) {
 		"REF-C": false,
 		"REF-A": false,
 		"REF-B": true,
-		"REF-D": false,
+		"REF-0": false,
 	})
 	if len(errs) != 3 {
 		t.Fatalf("expected 3 unresolved errors, got %d", len(errs))
 	}
 	want := []string{
+		"unresolved reference: REF-0",
 		"unresolved reference: REF-A",
 		"unresolved reference: REF-C",
-		"unresolved reference: REF-D",
 	}
 	for i, w := range want {
 		if errs[i].Message != w {

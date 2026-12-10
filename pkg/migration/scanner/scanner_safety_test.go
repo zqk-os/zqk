@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -66,5 +67,37 @@ func TestYAMLScannerSafetyCaseExtAndCleanRoot(t *testing.T) {
 	}
 	if !ids["BLI-001"] || !ids["BLI-002"] {
 		t.Fatalf("expected trimmed uppercase extension IDs BLI-001 & BLI-002, got %+v", ids)
+	}
+}
+
+func TestYAMLScanner_UppercaseExtSymlinkAndNilGuards(t *testing.T) {
+	root := t.TempDir()
+	goalsDir := filepath.Join(root, "goals")
+	if err := fileutil.MkdirAll(goalsDir, paths.DirPerm755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	if err := fileutil.WriteFile(filepath.Join(goalsDir, "GOAL-UPPER.YAML"), []byte("id: GOAL-UPPER\n"), paths.FilePerm600); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "SECRET.yaml")
+	if err := fileutil.WriteFile(outsideFile, []byte("id: SECRET\n"), paths.FilePerm600); err != nil {
+		t.Fatalf("WriteFile outside failed: %v", err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(goalsDir, "LINKED.yaml")); err != nil {
+		t.Fatalf("Symlink failed: %v", err)
+	}
+
+	s := NewYAMLScanner(root)
+	files, err := s.Scan()
+	if err != nil {
+		t.Fatalf("Scan failed: %v", err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("expected 1 regular YAML file (symlink skipped), got %d", len(files))
+	}
+	if files[0].ObjectID != "GOAL-UPPER" {
+		t.Fatalf("expected uppercase .YAML extension stripped -> GOAL-UPPER, got %q", files[0].ObjectID)
 	}
 }

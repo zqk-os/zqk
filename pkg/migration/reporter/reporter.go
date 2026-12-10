@@ -53,7 +53,7 @@ type Reporter struct {
 func NewReporter() *Reporter {
 	return &Reporter{
 		report: &MigrationReport{
-			StartTime: time.Now(),
+			StartTime: time.Now().UTC(),
 			Errors:    make([]ReportError, 0),
 			Warnings:  make([]string, 0),
 			ValidationResults: &ValidationReport{
@@ -67,44 +67,82 @@ func NewReporter() *Reporter {
 	}
 }
 
+func (r *Reporter) ready() bool {
+	return r != nil && r.report != nil
+}
+
+func (r *Reporter) ensureValidationResults() bool {
+	if !r.ready() {
+		return false
+	}
+	if r.report.ValidationResults == nil {
+		r.report.ValidationResults = &ValidationReport{}
+	}
+	return true
+}
+
 // Start begins the migration report
 func (r *Reporter) Start() {
-	r.report.StartTime = time.Now()
+	if !r.ready() {
+		return
+	}
+	r.report.StartTime = time.Now().UTC()
 }
 
 // Finish completes the migration report
 func (r *Reporter) Finish() {
-	r.report.EndTime = time.Now()
+	if !r.ready() {
+		return
+	}
+	r.report.EndTime = time.Now().UTC()
 	r.report.Duration = r.report.EndTime.Sub(r.report.StartTime)
 }
 
 // RecordObjectScanned records a scanned object
 func (r *Reporter) RecordObjectScanned() {
+	if !r.ready() {
+		return
+	}
 	r.report.ObjectsScanned++
 }
 
 // RecordObjectMigrated records a successfully migrated object
 func (r *Reporter) RecordObjectMigrated() {
+	if !r.ready() {
+		return
+	}
 	r.report.ObjectsMigrated++
 }
 
 // RecordDocumentCreated records a created document node
 func (r *Reporter) RecordDocumentCreated() {
+	if !r.ready() {
+		return
+	}
 	r.report.DocumentsCreated++
 }
 
 // RecordEntityCreated records a created entity node
 func (r *Reporter) RecordEntityCreated() {
+	if !r.ready() {
+		return
+	}
 	r.report.EntitiesCreated++
 }
 
 // RecordEdgeCreated records a created edge
 func (r *Reporter) RecordEdgeCreated() {
+	if !r.ready() {
+		return
+	}
 	r.report.EdgesCreated++
 }
 
 // RecordError records an error
 func (r *Reporter) RecordError(errType, objectID, objectType, message, filePath string) {
+	if !r.ready() {
+		return
+	}
 	r.report.Errors = append(r.report.Errors, ReportError{
 		Type:       errType,
 		ObjectID:   objectID,
@@ -116,35 +154,53 @@ func (r *Reporter) RecordError(errType, objectID, objectType, message, filePath 
 
 // RecordWarning records a warning
 func (r *Reporter) RecordWarning(message string) {
+	if !r.ready() {
+		return
+	}
 	r.report.Warnings = append(r.report.Warnings, message)
 }
 
 // RecordUnresolvedReference records an unresolved reference
 func (r *Reporter) RecordUnresolvedReference(refID string) {
+	if !r.ensureValidationResults() {
+		return
+	}
 	r.report.ValidationResults.UnresolvedReferences = append(
 		r.report.ValidationResults.UnresolvedReferences, refID)
 }
 
 // RecordOrphanedEntity records an orphaned entity
 func (r *Reporter) RecordOrphanedEntity(entityID string) {
+	if !r.ensureValidationResults() {
+		return
+	}
 	r.report.ValidationResults.OrphanedEntities = append(
 		r.report.ValidationResults.OrphanedEntities, entityID)
 }
 
 // RecordDuplicateID records a duplicate ID
 func (r *Reporter) RecordDuplicateID(id string) {
+	if !r.ensureValidationResults() {
+		return
+	}
 	r.report.ValidationResults.DuplicateIDs = append(
 		r.report.ValidationResults.DuplicateIDs, id)
 }
 
 // RecordInvalidEdgeType records an invalid edge type
 func (r *Reporter) RecordInvalidEdgeType(edgeType string) {
+	if !r.ensureValidationResults() {
+		return
+	}
 	r.report.ValidationResults.InvalidEdgeTypes = append(
 		r.report.ValidationResults.InvalidEdgeTypes, edgeType)
 }
 
 // RecordMissingRequiredField records a missing required field
 func (r *Reporter) RecordMissingRequiredField(objectID, objectType, field, filePath string) {
+	if !r.ensureValidationResults() {
+		return
+	}
 	r.report.ValidationResults.MissingRequiredFields = append(
 		r.report.ValidationResults.MissingRequiredFields,
 		ReportError{
@@ -158,17 +214,34 @@ func (r *Reporter) RecordMissingRequiredField(objectID, objectType, field, fileP
 
 // GetReport returns the current report
 func (r *Reporter) GetReport() *MigrationReport {
+	if r == nil {
+		return nil
+	}
 	return r.report
+}
+
+func sanitizeMarkdownCell(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "|", `\|`)
+	return s
 }
 
 // GenerateJSON generates a JSON report
 func (r *Reporter) GenerateJSON(outputPath string) error {
+	if !r.ready() {
+		return errfmt.Errorf("reporter is nil or uninitialized")
+	}
+	if strings.TrimSpace(outputPath) == "" {
+		return errfmt.Errorf("output path is required")
+	}
 	data, err := json.MarshalIndent(r.report, "", "  ")
 	if err != nil {
 		return errfmt.Newf("failed to marshal report").Wrap(err)
 	}
 
-	if err := fileutil.WriteFile(outputPath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(outputPath, data, paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write report").Wrap(err)
 	}
 
@@ -177,6 +250,12 @@ func (r *Reporter) GenerateJSON(outputPath string) error {
 
 // GenerateMarkdown generates a markdown report
 func (r *Reporter) GenerateMarkdown(outputPath string) error {
+	if !r.ready() {
+		return errfmt.Errorf("reporter is nil or uninitialized")
+	}
+	if strings.TrimSpace(outputPath) == "" {
+		return errfmt.Errorf("output path is required")
+	}
 	var report strings.Builder
 
 	report.WriteString("# Migration Report\n\n")
@@ -201,7 +280,11 @@ func (r *Reporter) GenerateMarkdown(outputPath string) error {
 		report.WriteString("|------|-----------|-------------|---------|-----------|\n")
 		for _, err := range r.report.Errors {
 			fmt.Fprintf(&report, "| %s | %s | %s | %s | %s |\n",
-				err.Type, err.ObjectID, err.ObjectType, err.Message, err.FilePath)
+				sanitizeMarkdownCell(err.Type),
+				sanitizeMarkdownCell(err.ObjectID),
+				sanitizeMarkdownCell(err.ObjectType),
+				sanitizeMarkdownCell(err.Message),
+				sanitizeMarkdownCell(err.FilePath))
 		}
 		report.WriteString("\n")
 	}
@@ -258,7 +341,7 @@ func (r *Reporter) GenerateMarkdown(outputPath string) error {
 		}
 	}
 
-	if err := fileutil.WriteFile(outputPath, []byte(report.String()), paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(outputPath, []byte(report.String()), paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write report").Wrap(err)
 	}
 

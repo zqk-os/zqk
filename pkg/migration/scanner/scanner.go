@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -68,6 +69,11 @@ func (s *YAMLScanner) Scan() ([]*YAMLFile, error) {
 				return nil
 			}
 			return err
+		}
+
+		// Skip symlinks to prevent escaping rootPath
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
 		}
 
 		// Skip directories
