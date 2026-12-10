@@ -299,7 +299,9 @@ func isPermittedKernelDirInspectionSegment(segment string) bool {
 		if baseExe == "find" {
 			for _, arg := range tokens[1:] {
 				lowerArg := strings.ToLower(arg)
-				if lowerArg == "-delete" || lowerArg == "-exec" || lowerArg == "-execdir" || lowerArg == "-ok" || lowerArg == "-okdir" {
+				if lowerArg == "-delete" || lowerArg == "-exec" || lowerArg == "-execdir" ||
+					lowerArg == "-ok" || lowerArg == "-okdir" ||
+					lowerArg == "-fls" || lowerArg == "-fprint" || lowerArg == "-fprint0" || lowerArg == "-fprintf" {
 					return false
 				}
 			}
@@ -310,14 +312,20 @@ func isPermittedKernelDirInspectionSegment(segment string) bool {
 	if baseExe == "git" {
 		hasReadOnlyCmd := false
 		for _, arg := range tokens[1:] {
-			if strings.HasPrefix(arg, "--output") || arg == "-o" {
+			lowerArg := strings.ToLower(arg)
+			if strings.HasPrefix(lowerArg, "--output") || lowerArg == "-o" ||
+				lowerArg == "-c" || strings.HasPrefix(lowerArg, "-c=") ||
+				lowerArg == "--config-env" || strings.HasPrefix(lowerArg, "--config-env=") ||
+				lowerArg == "--exec-path" || strings.HasPrefix(lowerArg, "--exec-path=") ||
+				lowerArg == "--upload-pack" || strings.HasPrefix(lowerArg, "--upload-pack=") ||
+				lowerArg == "--ext-diff" {
 				return false
 			}
 			if strings.HasPrefix(arg, "-") {
 				continue
 			}
 			if !hasReadOnlyCmd {
-				subcmd := strings.ToLower(arg)
+				subcmd := lowerArg
 				if slices.Contains(readOnlyGitSubcommands, subcmd) {
 					hasReadOnlyCmd = true
 				} else {
@@ -332,9 +340,9 @@ func isPermittedKernelDirInspectionSegment(segment string) bool {
 }
 
 // isGuardedKernelDirCommandPermitted verifies that every segment of a compound command is a
-// permitted read-only inspection and contains no redirection or mutating operations.
+// permitted read-only inspection and contains no redirection, command substitution, or mutating operations.
 func isGuardedKernelDirCommandPermitted(command string) bool {
-	if strings.Contains(command, ">") {
+	if strings.Contains(command, ">") || strings.Contains(command, "$(") || strings.Contains(command, "`") {
 		return false
 	}
 
