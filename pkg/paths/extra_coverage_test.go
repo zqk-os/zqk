@@ -273,3 +273,54 @@ func TestExtraCoverage_RuntimeLayoutYAMLPaths(t *testing.T) {
 	}
 	_ = validResolver.ResolveFromCacheOrConstant("process", "fallback")
 }
+
+func TestFindProjectRoot_walksPastNestedGitClone(t *testing.T) {
+	parent := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(parent, ProjectDataDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.MkdirAll(filepath.Join(parent, GitWorktreeMetadataEntry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(parent, "ref")
+	if err := fileutil.MkdirAll(filepath.Join(clone, GitWorktreeMetadataEntry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := filepath.Join(clone, "subdir")
+	if err := fileutil.MkdirAll(start, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := FindWorkspaceRoot(start); got != parent {
+		t.Fatalf("FindWorkspaceRoot = %q, want %q", got, parent)
+	}
+	if got := FindNearestProjectRoot(start); got != parent {
+		t.Fatalf("FindNearestProjectRoot = %q, want %q", got, parent)
+	}
+	if _, err := fileutil.Stat(filepath.Join(clone, ProjectDataDir)); err == nil {
+		t.Fatal("discovery created a .zqk inside the nested clone")
+	}
+}
+
+func TestFindProjectRoot_keepsNestedProjectThatHasKernel(t *testing.T) {
+	parent := t.TempDir()
+	nested := filepath.Join(parent, "ref")
+	start := filepath.Join(nested, "subdir")
+	for _, dir := range []string{
+		filepath.Join(parent, ProjectDataDir),
+		filepath.Join(parent, GitWorktreeMetadataEntry),
+		filepath.Join(nested, ProjectDataDir),
+		filepath.Join(nested, GitWorktreeMetadataEntry),
+		start,
+	} {
+		if err := fileutil.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := FindWorkspaceRoot(start); got != nested {
+		t.Fatalf("FindWorkspaceRoot = %q, want nested project %q", got, nested)
+	}
+	if got := FindNearestProjectRoot(start); got != nested {
+		t.Fatalf("FindNearestProjectRoot = %q, want nested project %q", got, nested)
+	}
+}
