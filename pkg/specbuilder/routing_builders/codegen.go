@@ -12,6 +12,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/drifthotspots"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -20,6 +22,9 @@ const defaultVersionPackage = "bldr_routing_v1"
 
 // GenerateBuilderFromYAML reads a YAML routing rules file and generates a builder Go file
 func GenerateBuilderFromYAML(yamlPath, outputDir string) error {
+	if err := strutil.ErrorOnBlank(outputDir, "output directory"); err != nil {
+		return err
+	}
 	// Read YAML file
 	data, err := fileutil.ReadFile(yamlPath)
 	if err != nil {
@@ -71,10 +76,13 @@ func GenerateBuilderFromYAML(yamlPath, outputDir string) error {
 	}
 
 	// Output file: {file_name}_builder.go (version in directory/package name, not filename)
-	outputFile := filepath.Join(versionDir, fmt.Sprintf("%s_builder.go", fileName))
+	outputFile, err := safepath.JoinUnderRoot(versionDir, fmt.Sprintf("%s_builder.go", fileName))
+	if err != nil {
+		return errfmt.Newf("invalid output file path for %q", fileName).Wrap(err)
+	}
 
-	// Write output file
-	if err := fileutil.WriteFile(outputFile, formatted, paths.FilePerm644); err != nil {
+	// Write output file atomically
+	if err := fileutil.WriteFileAtomic(outputFile, formatted, paths.FilePerm644); err != nil {
 		return errfmt.Newf("failed to write output file").Wrap(err)
 	}
 
