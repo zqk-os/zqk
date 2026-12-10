@@ -26,6 +26,9 @@ func NewContextBuilder(mode ProcessingMode) *ContextBuilder {
 // AddContext adds a context to be processed sequentially
 // Use this for sequential processing mode
 func (cb *ContextBuilder) AddContext(ctx *Context, name string) *ContextBuilder {
+	if cb == nil {
+		return nil
+	}
 	node := NewContextNode(ctx, ModeSequential)
 	node.Name = name
 	cb.nodes = append(cb.nodes, node)
@@ -34,6 +37,9 @@ func (cb *ContextBuilder) AddContext(ctx *Context, name string) *ContextBuilder 
 
 // SetRoot sets the root context for hierarchical/hybrid processing
 func (cb *ContextBuilder) SetRoot(ctx *Context, name string) *ContextBuilder {
+	if cb == nil {
+		return nil
+	}
 	cb.root = NewContextNode(ctx, cb.mode)
 	cb.root.Name = name
 	return cb
@@ -41,6 +47,9 @@ func (cb *ContextBuilder) SetRoot(ctx *Context, name string) *ContextBuilder {
 
 // AddChild adds a child context to the root (for hierarchical/hybrid)
 func (cb *ContextBuilder) AddChild(ctx *Context, name string) *ContextBuilder {
+	if cb == nil {
+		return nil
+	}
 	if cb.root == nil {
 		// If no root, create one with empty context
 		cb.root = NewContextNode(&Context{layers: make(map[ContextLayer]map[string]any)}, cb.mode)
@@ -55,6 +64,9 @@ func (cb *ContextBuilder) AddChild(ctx *Context, name string) *ContextBuilder {
 // AddNestedChild adds a child to a specific parent node
 // This enables building complex hierarchical structures
 func (cb *ContextBuilder) AddNestedChild(parentName string, ctx *Context, name string) (*ContextBuilder, error) {
+	if cb == nil {
+		return nil, errfmt.Errorf("context builder is nil")
+	}
 	parent := cb.findNodeByName(parentName)
 	if parent == nil {
 		return nil, errfmt.Errorf("parent node '%s' not found", parentName)
@@ -68,13 +80,20 @@ func (cb *ContextBuilder) AddNestedChild(parentName string, ctx *Context, name s
 // Build processes all contexts according to the builder's mode
 // Now uses the chain-based system for all processing modes
 func (cb *ContextBuilder) Build() (*Context, error) {
+	if cb == nil {
+		return nil, errfmt.Errorf("context builder is nil")
+	}
+	processor := cb.processor
+	if processor == nil {
+		processor = NewContextProcessor(cb.mode)
+	}
 	switch cb.mode {
 	case ModeSequential:
 		// Process all nodes sequentially using chain system
 		chainBuilder := pkgctx.NewChainBuilder()
 
 		for _, node := range cb.nodes {
-			if node.Context != nil {
+			if node != nil && node.Context != nil {
 				// Convert to chainable context
 				chainable := ToChainableContext(node.Context, LayerCommand) // Sequential nodes use command layer precedence
 				chainBuilder.AddContext(chainable)
@@ -87,7 +106,7 @@ func (cb *ContextBuilder) Build() (*Context, error) {
 		}
 
 		// Extract Context from adapter
-		if adapter, ok := chainResult.(*ContextChainAdapter); ok {
+		if adapter, ok := chainResult.(*ContextChainAdapter); ok && adapter != nil {
 			return adapter.GetContext(), nil
 		}
 
@@ -97,13 +116,13 @@ func (cb *ContextBuilder) Build() (*Context, error) {
 		if cb.root == nil {
 			return nil, errfmt.Errorf("root context required for hierarchical processing")
 		}
-		return cb.processor.ProcessHierarchical(cb.root)
+		return processor.ProcessHierarchical(cb.root)
 
 	case ModeHybrid:
 		if cb.root == nil {
 			return nil, errfmt.Errorf("root context required for hybrid processing")
 		}
-		return cb.processor.ProcessHybrid(cb.root)
+		return processor.ProcessHybrid(cb.root)
 
 	default:
 		return nil, errfmt.Errorf("unknown processing mode: %d", cb.mode)
@@ -112,6 +131,9 @@ func (cb *ContextBuilder) Build() (*Context, error) {
 
 // findNodeByName finds a node by name (recursive search)
 func (cb *ContextBuilder) findNodeByName(name string) *ContextNode {
+	if cb == nil {
+		return nil
+	}
 	// Search in root and its children
 	if cb.root != nil {
 		if found := cb.findNodeInTree(cb.root, name); found != nil {
@@ -120,6 +142,9 @@ func (cb *ContextBuilder) findNodeByName(name string) *ContextNode {
 	}
 	// Search in sequential nodes
 	for _, node := range cb.nodes {
+		if node == nil {
+			continue
+		}
 		if node.Name == name {
 			return node
 		}
@@ -132,6 +157,9 @@ func (cb *ContextBuilder) findNodeByName(name string) *ContextNode {
 
 // findNodeInTree recursively searches for a node by name
 func (cb *ContextBuilder) findNodeInTree(node *ContextNode, name string) *ContextNode {
+	if node == nil {
+		return nil
+	}
 	if node.Name == name {
 		return node
 	}
@@ -145,11 +173,17 @@ func (cb *ContextBuilder) findNodeInTree(node *ContextNode, name string) *Contex
 
 // GetNode returns a node by name for further manipulation
 func (cb *ContextBuilder) GetNode(name string) *ContextNode {
+	if cb == nil {
+		return nil
+	}
 	return cb.findNodeByName(name)
 }
 
 // SetMode changes the processing mode
 func (cb *ContextBuilder) SetMode(mode ProcessingMode) *ContextBuilder {
+	if cb == nil {
+		return nil
+	}
 	cb.mode = mode
 	cb.processor = NewContextProcessor(mode)
 	return cb

@@ -23,33 +23,48 @@ func NewContextNodeAdapter(node *ContextNode, precedence, depth int) *ContextNod
 
 // GetNode returns the underlying ContextNode
 func (a *ContextNodeAdapter) GetNode() *ContextNode {
+	if a == nil {
+		return nil
+	}
 	return a.node
 }
 
 // GetPrecedence returns the precedence level for this context
 func (a *ContextNodeAdapter) GetPrecedence() int {
+	if a == nil {
+		return 0
+	}
 	return a.precedence
 }
 
 // SetPrecedence sets the precedence level for this context
 func (a *ContextNodeAdapter) SetPrecedence(precedence int) {
+	if a == nil {
+		return
+	}
 	a.precedence = precedence
 }
 
 // GetDepth returns the depth of this context in the hierarchy
 func (a *ContextNodeAdapter) GetDepth() int {
+	if a == nil {
+		return 0
+	}
 	return a.depth
 }
 
 // SetDepth sets the depth of this context in the hierarchy
 func (a *ContextNodeAdapter) SetDepth(depth int) {
+	if a == nil {
+		return
+	}
 	a.depth = depth
 }
 
 // Validate performs validation on this context node
 func (a *ContextNodeAdapter) Validate() []pkgctx.ValidationError {
 	var errors []pkgctx.ValidationError
-	if a.node == nil {
+	if a == nil || a.node == nil {
 		errors = append(errors, pkgctx.ValidationError{
 			Field:   "Node",
 			Message: "context node cannot be nil",
@@ -70,12 +85,18 @@ func (a *ContextNodeAdapter) Validate() []pkgctx.ValidationError {
 // Merge merges this context into the target context
 // For hierarchical processing, children inherit from parent
 func (a *ContextNodeAdapter) Merge(target pkgctx.ChainableContext) pkgctx.ChainableContext {
+	if a == nil {
+		return target
+	}
 	if target == nil {
 		return a
 	}
 
 	// If target is also a ContextNodeAdapter, merge the underlying contexts
 	if targetAdapter, ok := target.(*ContextNodeAdapter); ok {
+		if targetAdapter == nil {
+			return a
+		}
 		// Use the existing ContextProcessor merge logic
 		processor := NewContextProcessor(ModeSequential)
 
@@ -96,11 +117,18 @@ func (a *ContextNodeAdapter) Merge(target pkgctx.ChainableContext) pkgctx.Chaina
 
 		// Create new node with merged context
 		mergedNode := &ContextNode{
-			Context:  merged,
-			Children: a.node.Children, // Preserve children structure
-			Mode:     a.node.Mode,
-			Name:     a.node.Name,
-			Priority: a.node.Priority,
+			Context: merged,
+		}
+		if a.node != nil {
+			mergedNode.Children = a.node.Children // Preserve children structure
+			mergedNode.Mode = a.node.Mode
+			mergedNode.Name = a.node.Name
+			mergedNode.Priority = a.node.Priority
+		} else if targetAdapter.node != nil {
+			mergedNode.Children = targetAdapter.node.Children
+			mergedNode.Mode = targetAdapter.node.Mode
+			mergedNode.Name = targetAdapter.node.Name
+			mergedNode.Priority = targetAdapter.node.Priority
 		}
 
 		// Use the higher precedence value
