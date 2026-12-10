@@ -90,6 +90,9 @@ func (g CompletionGate) Verify(ctx context.Context, root string, history []swarm
 }
 
 func runGoTool(ctx context.Context, root string, args ...string) (string, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, gateTimeout)
 	defer cancel()
 
@@ -127,5 +130,9 @@ func truncateFeedback(out string) string {
 	if len(out) <= gateFeedbackLimit {
 		return out
 	}
-	return out[:gateFeedbackLimit] + "\n… (output truncated)"
+	runes := []rune(out)
+	if len(runes) <= gateFeedbackLimit {
+		return out
+	}
+	return string(runes[:gateFeedbackLimit]) + "\n… (output truncated)"
 }
