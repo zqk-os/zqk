@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -110,12 +112,14 @@ func (p *InboxEscalationProvider) Escalate(_ context.Context, notice EscalationN
 		return fmt.Errorf("failed to marshal escalation notice: %w", err)
 	}
 
-	// Always write/overwrite the single latest escalation file for easy inspection
+	// Always write/overwrite the single latest escalation file atomically for easy inspection
 	latestFile := filepath.Join(p.InboxDir, "LATEST_ESCALATION.json")
-	_ = fileutil.WriteSecureFile(latestFile, data)
+	if err := fileutil.WriteFileAtomic(latestFile, data, paths.FilePerm600); err != nil {
+		return err
+	}
 
 	filename := fmt.Sprintf("CAP-ESCALATION-%s.json", time.Now().UTC().Format("20060102-150405"))
-	if err := fileutil.WriteSecureFile(filepath.Join(p.InboxDir, filename), data); err != nil {
+	if err := fileutil.WriteFileAtomic(filepath.Join(p.InboxDir, filename), data, paths.FilePerm600); err != nil {
 		return err
 	}
 
@@ -157,6 +161,10 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	if p.WebhookURL == "" {
 		return fmt.Errorf("webhook URL is empty")
 	}
+	parsedURL, err := url.Parse(p.WebhookURL)
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+		return fmt.Errorf("webhook URL must be a valid http or https URL with host: %q", p.WebhookURL)
+	}
 
 	client := p.HTTPClient
 	if client == nil {
@@ -173,8 +181,13 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 	}
 	if len(notice.Context) > 0 {
 		sb.WriteString("*Context:*\n")
-		for k, v := range notice.Context {
-			sb.WriteString(fmt.Sprintf("• `%s`: %v\n", k, v))
+		keys := make([]string, 0, len(notice.Context))
+		for k := range notice.Context {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			sb.WriteString(fmt.Sprintf("• `%s`: %v\n", k, notice.Context[k]))
 		}
 	}
 	if len(notice.SuggestedActions) > 0 {
@@ -208,6 +221,7 @@ func (p *WebhookEscalationProvider) Escalate(ctx context.Context, notice Escalat
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("webhook rejected with status %d: %s", resp.StatusCode, string(respBody))
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return nil
 }
 
@@ -295,8 +309,8 @@ func (p *MacOSNotificationProvider) Escalate(ctx context.Context, notice Escalat
 	if len(notice.Issues) > 0 {
 		msg = notice.Issues[0]
 	}
-	if len(msg) > 120 {
-		msg = msg[:117] + "..."
+	if runes := []rune(msg); len(runes) > 120 {
+		msg = string(runes[:117]) + "..."
 	}
 
 	title := "ZQK Scheduler Alert"
@@ -353,6 +367,9 @@ type CommandEscalationProvider struct {
 }
 
 func (p *CommandEscalationProvider) Escalate(ctx context.Context, notice EscalationNotice) error {
+	if err := stringutil.ErrorOnBlank(p.Command, "escalation command is empty"); err != nil {
+		return err
+	}
 	// Build the prompt text from the notice
 	prompt := notice.buildPrompt()
 
@@ -367,7 +384,7 @@ func (p *CommandEscalationProvider) Escalate(ctx context.Context, notice Escalat
 		_ = fileutil.EnsureDir(promptDir) //nolint:errcheck
 		promptFile = filepath.Join(promptDir, "cap_escalation_prompt.txt")
 	}
-	if err := fileutil.WriteSecureFile(promptFile, []byte(prompt)); err != nil {
+	if err := fileutil.WriteFileAtomic(promptFile, []byte(prompt), paths.FilePerm600); err != nil {
 		return fmt.Errorf("failed to write prompt file: %w", err)
 	}
 
@@ -402,8 +419,13 @@ func (n *EscalationNotice) buildPrompt() string {
 
 	if len(n.Context) > 0 {
 		sb.WriteString("Context:\n")
-		for k, v := range n.Context {
-			sb.WriteString(fmt.Sprintf("  %s: %v\n", k, v))
+		keys := make([]string, 0, len(n.Context))
+		for k := range n.Context {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			sb.WriteString(fmt.Sprintf("  %s: %v\n", k, n.Context[k]))
 		}
 		sb.WriteString("\n")
 	}
