@@ -3,6 +3,7 @@ package traversal
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -84,6 +85,9 @@ func (p *StreamProducer) Stream(
 	chunkSize int,
 	bufferCapacity int,
 ) <-chan StreamFrame {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if chunkSize <= 0 {
 		chunkSize = 50
 	}
@@ -163,6 +167,12 @@ func NewStreamConsumer() *StreamConsumer {
 
 // Consume drains a StreamFrame channel, enforcing all integrity rules.
 func (c *StreamConsumer) Consume(ctx context.Context, stream <-chan StreamFrame) (*ConsumedResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if stream == nil {
+		return nil, fmt.Errorf("%w: nil stream channel", ErrStreamTruncated)
+	}
 	result := &ConsumedResult{
 		Records: make([]map[string]any, 0),
 	}
@@ -183,9 +193,15 @@ func (c *StreamConsumer) Consume(ctx context.Context, stream <-chan StreamFrame)
 				}
 				return result, nil
 			}
+			if trailerReceived {
+				return nil, fmt.Errorf("%w: unexpected frame %q received after trailer", ErrStreamTruncated, frame.Type)
+			}
 
 			switch frame.Type {
 			case FrameTypeHeader:
+				if headerReceived {
+					return nil, fmt.Errorf("%w: duplicate header frame", ErrStreamTruncated)
+				}
 				if frame.Header == nil {
 					return nil, fmt.Errorf("%w: nil header frame", ErrStreamTruncated)
 				}
@@ -206,6 +222,9 @@ func (c *StreamConsumer) Consume(ctx context.Context, stream <-chan StreamFrame)
 				result.Records = append(result.Records, frame.Chunk.Records...)
 
 			case FrameTypeTrailer:
+				if !headerReceived {
+					return nil, fmt.Errorf("%w: trailer received before header", ErrStreamTruncated)
+				}
 				if frame.Trailer == nil {
 					return nil, fmt.Errorf("%w: nil trailer frame", ErrStreamTruncated)
 				}
@@ -215,7 +234,7 @@ func (c *StreamConsumer) Consume(ctx context.Context, stream <-chan StreamFrame)
 
 				// Checksum and Count Verification
 				computedChecksum := ComputeChecksum(result.Records)
-				if frame.Trailer.TotalRecords != len(result.Records) || frame.Trailer.Checksum != computedChecksum {
+				if frame.Trailer.TotalRecords != len(result.Records) || subtle.ConstantTimeCompare([]byte(frame.Trailer.Checksum), []byte(computedChecksum)) != 1 {
 					return nil, fmt.Errorf("%w: expected count %d (got %d), expected checksum %s (got %s)",
 						ErrStreamChecksumMismatch, frame.Trailer.TotalRecords, len(result.Records), frame.Trailer.Checksum, computedChecksum)
 				}
