@@ -70,6 +70,9 @@ func Panel(title string, lines []string, width int, style BorderStyle) string {
 
 	// 1. Top border with optional embedded title
 	b.WriteString(style.TopLeft)
+	title = strings.ReplaceAll(title, "\r\n", " ")
+	title = strings.ReplaceAll(title, "\n", " ")
+	title = strings.ReplaceAll(title, "\r", " ")
 	if title != "" {
 		titleFormatted := " " + title + " "
 		tw := VisibleWidth(titleFormatted)
@@ -96,6 +99,8 @@ func Panel(title string, lines []string, width int, style BorderStyle) string {
 	// 2. Content rows (flatten any embedded newlines to preserve left and right box borders)
 	var flatLines []string
 	for _, line := range lines {
+		line = strings.ReplaceAll(line, "\r\n", "\n")
+		line = strings.ReplaceAll(line, "\r", "")
 		if strings.Contains(line, "\n") {
 			parts := strings.Split(line, "\n")
 			flatLines = append(flatLines, parts...)
