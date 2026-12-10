@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -229,21 +230,47 @@ func SortSearchMatches(matches []SearchMatch) {
 	sort.Slice(matches, func(i, j int) bool { return matches[i].Score > matches[j].Score })
 }
 
-// highlightMatch highlights matching text (shared helper)
+// HighlightMatch highlights the first case-insensitive match of term in text
+// using rune-indexed byte offsets so Unicode case folding (e.g. U+0130 'İ')
+// can never trigger a slice-bounds panic or split multi-byte UTF-8 runes.
 func HighlightMatch(text, term string) string {
-	lowerText := strings.ToLower(text)
-	lowerTerm := strings.ToLower(term)
-
-	if !strings.Contains(lowerText, lowerTerm) {
+	if text == "" || term == "" {
 		return text
 	}
 
-	idx := strings.Index(lowerText, lowerTerm)
-	if idx >= 0 {
-		before := text[:idx]
-		match := text[idx : idx+len(term)]
-		after := text[idx+len(term):]
-		return fmt.Sprintf("%s**%s**%s", before, match, after)
+	var lowerTerm []rune
+	for _, r := range term {
+		lowerTerm = append(lowerTerm, unicode.ToLower(r))
+	}
+	if len(lowerTerm) == 0 {
+		return text
+	}
+
+	var lowerText []rune
+	var byteOffsets []int
+	for bytePos, r := range text {
+		lowerText = append(lowerText, unicode.ToLower(r))
+		byteOffsets = append(byteOffsets, bytePos)
+	}
+	byteOffsets = append(byteOffsets, len(text))
+
+	if len(lowerTerm) > len(lowerText) {
+		return text
+	}
+
+	for i := 0; i <= len(lowerText)-len(lowerTerm); i++ {
+		matched := true
+		for j := 0; j < len(lowerTerm); j++ {
+			if lowerText[i+j] != lowerTerm[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			startByte := byteOffsets[i]
+			endByte := byteOffsets[i+len(lowerTerm)]
+			return fmt.Sprintf("%s**%s**%s", text[:startByte], text[startByte:endByte], text[endByte:])
+		}
 	}
 
 	return text
