@@ -39,17 +39,41 @@ func NewEmbeddedTSDBProvider(baseDir string) *EmbeddedTSDBProvider {
 	}
 }
 
+func (p *EmbeddedTSDBProvider) checkReady(ctx context.Context) error {
+	if p == nil {
+		return errfmt.Errorf("embedded tsdb provider is nil")
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return nil
+}
+
 // Initialize prepares the embedded TSDB storage directory and current active log file.
 func (p *EmbeddedTSDBProvider) Initialize(ctx context.Context) error {
+	if err := p.checkReady(ctx); err != nil {
+		return err
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if strings.TrimSpace(p.baseDir) == "" {
+		return errfmt.Errorf("embedded tsdb base directory is empty")
+	}
 
 	if err := fileutil.EnsureDir(p.baseDir); err != nil {
 		return errfmt.Errorf("failed to create tsdb directory: %w", err)
 	}
 
-	// For embedded, we append to a daily roll file for basic chunking
-	today := time.Now().Format("2006-01-02")
+	// Close any previously open log file on re-initialization to prevent FD leaks.
+	if p.logFile != nil {
+		_ = p.logFile.Close()
+		p.logFile = nil
+	}
+
+	// Use UTC date to match tsdbFileMatchesTimeRange's UTC day boundaries.
+	today := time.Now().UTC().Format("2006-01-02")
 	filePath := filepath.Join(p.baseDir, fmt.Sprintf("metrics-%s.tsdb", today))
 
 	f, err := fileutil.OpenFile(filePath, fileutil.O_APPEND|fileutil.O_CREATE|fileutil.O_WRONLY, paths.FilePerm644)
@@ -57,6 +81,7 @@ func (p *EmbeddedTSDBProvider) Initialize(ctx context.Context) error {
 		return errfmt.Errorf("failed to open tsdb file: %w", err)
 	}
 	p.logFile = f
+	p.closed.Store(false)
 
 	return nil
 }
@@ -84,6 +109,10 @@ func (p *EmbeddedTSDBProvider) WritePoint(ctx context.Context, point TSDBPoint) 
 
 // WriteBatch writes multiple data points efficiently.
 func (p *EmbeddedTSDBProvider) WriteBatch(ctx context.Context, points []TSDBPoint) error {
+	if err := p.checkReady(ctx); err != nil {
+		return err
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -154,7 +183,7 @@ func parseTSDBLine(line string, query TSDBQuery, evaluator *RPNEvaluator) (*TSDB
 	if err != nil {
 		return nil, false
 	}
-	ts := time.Unix(0, timestampNano)
+	ts := time.Unix(0, timestampNano).UTC()
 
 	if !query.StartTime.IsZero() && ts.Before(query.StartTime) {
 		return nil, false
@@ -274,6 +303,10 @@ func aggregateQueryPoints(points []TSDBPoint, query TSDBQuery) []TSDBPoint {
 // Query executes a query against the time-series data.
 // In the embedded local file provider, this scans the relevant time bucket files, decodes, and aggregates.
 func (p *EmbeddedTSDBProvider) Query(ctx context.Context, query TSDBQuery) (*TSDBQueryResult, error) {
+	if err := p.checkReady(ctx); err != nil {
+		return nil, err
+	}
+
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
@@ -288,6 +321,9 @@ func (p *EmbeddedTSDBProvider) Query(ctx context.Context, query TSDBQuery) (*TSD
 
 	evaluator := NewRPNEvaluator(query.RPNExpression)
 	for _, file := range files {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if !tsdbFileMatchesTimeRange(file, query.StartTime, query.EndTime) {
 			continue
 		}
@@ -306,11 +342,17 @@ func (p *EmbeddedTSDBProvider) Query(ctx context.Context, query TSDBQuery) (*TSD
 
 // IsClosed returns whether the provider has been closed.
 func (p *EmbeddedTSDBProvider) IsClosed() bool {
+	if p == nil {
+		return true
+	}
 	return p.closed.Load()
 }
 
 // Close gracefully shuts down the provider.
 func (p *EmbeddedTSDBProvider) Close(ctx context.Context) error {
+	if p == nil {
+		return nil
+	}
 	if p.closed.Swap(true) {
 		return nil
 	}
