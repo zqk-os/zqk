@@ -1,6 +1,8 @@
 package matrix
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -43,11 +45,20 @@ func runMatrixStamp(cmd *cobra.Command, _ []string) error {
 
 	f := cmd.Flags()
 	targetFile, _ := f.GetString("file")
+	targetFile = strings.TrimSpace(targetFile)
+	if targetFile == "" {
+		return errfmt.Errorf("--file must not be empty")
+	}
 	dimStr, _ := f.GetString("dimension")
+	dimStr = strings.TrimSpace(dimStr)
 	checkID, _ := f.GetString("check")
+	checkID = strings.TrimSpace(checkID)
 	statusStr, _ := f.GetString("status")
 	expectedHash, _ := f.GetString("hash")
 	scoreVal, _ := f.GetInt("score")
+	if scoreVal < 0 || scoreVal > 5 {
+		return errfmt.Errorf("--score must be between 0 and 5, got %d", scoreVal)
+	}
 	evaluator, _ := f.GetString("evaluator")
 	if f.Changed("agent") && !f.Changed("evaluator") {
 		evaluator, _ = f.GetString("agent")
