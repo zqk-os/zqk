@@ -136,6 +136,9 @@ jobs:
     name: Unit Tests (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     strategy:
       # Keep remaining shards alive on single-suite flakes so tip PRs do not
       # lose a full matrix restart (FIFO drain wall-clock killer).
@@ -249,14 +252,52 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Hash the code this suite verifies
+        id: suite-hash
+        run: |
+          set -euo pipefail
+          hash=$(python3 scripts/open-core/suite-source-hash.py ${{ matrix.packages }})
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "Suite ${{ matrix.suite }} source hash $hash"
+
+      - name: Restore full-run coverage for this source
+        id: suite-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: coverage-${{ matrix.suite }}.out
+          key: unit-suite-${{ matrix.suite }}-${{ steps.suite-hash.outputs.hash }}
+
       - name: Run Partitioned Unit Tests
+        id: suite-run
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
         run: |
-          # -p 2 was an artificial throttle that stretched tip CI ~2x on
-          # multi-core runners; allow normal Go scheduler parallelism.
-          go test -short -timeout 15m -coverprofile="coverage-${{ matrix.suite }}.out" ${{ matrix.packages }}
+          set -euo pipefail
+          {
+            echo "### Unit Tests (${{ matrix.suite }})"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Same source as a previous full run: compile the suite and execute
+          # tests named TestSmoke. The coverage profile restored above is the
+          # last full measurement of this exact source.
+          if [ "${{ steps.suite-cache.outputs.cache-hit }}" = "true" ] && [ -s "coverage-${{ matrix.suite }}.out" ]; then
+            echo "mode=smoke" >> "$GITHUB_OUTPUT"
+            echo "Mode: smoke. This suite's source is unchanged." >> "$GITHUB_STEP_SUMMARY"
+            go test -short -count=1 -timeout 8m -run 'TestSmoke' ${{ matrix.packages }}
+          else
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+            echo "Mode: full. Source changed, or this source has no cached full run." >> "$GITHUB_STEP_SUMMARY"
+            go test -short -timeout 15m -coverprofile="coverage-${{ matrix.suite }}.out" ${{ matrix.packages }}
+          fi
+
+      - name: Save full-run coverage for this source
+        if: success() && steps.suite-run.outputs.mode == 'full'
+        continue-on-error: true
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: coverage-${{ matrix.suite }}.out
+          key: unit-suite-${{ matrix.suite }}-${{ steps.suite-hash.outputs.hash }}
 
       - name: Generate Unit Test Coverage Summary
         if: always()
