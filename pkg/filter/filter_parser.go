@@ -205,7 +205,13 @@ func ValidateFilterFields(kind string, filters map[string]any) error {
 		}
 	}
 
+	fieldNames := make([]string, 0, len(filters))
 	for fieldName := range filters {
+		fieldNames = append(fieldNames, fieldName)
+	}
+	slices.Sort(fieldNames)
+
+	for _, fieldName := range fieldNames {
 		// Skip mongo / logical operators like $or, $and
 		if strings.HasPrefix(fieldName, "$") {
 			continue
