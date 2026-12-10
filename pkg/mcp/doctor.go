@@ -750,10 +750,14 @@ func classifyMalformedStdioLine(line []byte) error {
 
 func truncateDoctorLine(s string, maxLen int) string {
 	s = strings.ReplaceAll(s, "\n", " ")
-	if len(s) <= maxLen {
+	if maxLen <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	return string(runes[:maxLen]) + "..."
 }
 
 func runDoctorCrossRootAudit(projectRoot, homeDir string) DoctorCrossRootAudit {
