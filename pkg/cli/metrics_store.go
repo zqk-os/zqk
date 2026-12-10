@@ -39,10 +39,43 @@ func cloneCommandMetricsMap(src map[string]*CommandMetrics) map[string]*CommandM
 	}
 	out := make(map[string]*CommandMetrics, len(src))
 	for k, v := range src {
+		if v == nil {
+			continue
+		}
 		vCopy := *v
 		out[k] = &vCopy
 	}
 	return out
+}
+
+func (s *FileMetricsStore) loadMetricsMap() map[string]*CommandMetrics {
+	if s == nil {
+		return make(map[string]*CommandMetrics)
+	}
+	if loaded := s.metrics.Load(); loaded != nil {
+		if m, ok := loaded.(map[string]*CommandMetrics); ok && m != nil {
+			return m
+		}
+	}
+	return make(map[string]*CommandMetrics)
+}
+
+func parseCompactMetricsDate(dateStr string) (string, error) {
+	trimmed := strings.TrimSpace(dateStr)
+	var t time.Time
+	var err error
+	switch len(trimmed) {
+	case 10:
+		t, err = time.Parse("2006-01-02", trimmed)
+	case 8:
+		t, err = time.Parse("20060102", trimmed)
+	default:
+		return "", errfmt.Errorf("invalid metrics date %q: expected YYYY-MM-DD or YYYYMMDD", dateStr)
+	}
+	if err != nil {
+		return "", errfmt.Errorf("invalid metrics date %q: %w", dateStr, err)
+	}
+	return t.Format("20060102"), nil
 }
 
 // NewFileMetricsStore creates a new file-based metrics store using default chunks directory and retention
@@ -142,7 +175,7 @@ func (s *FileMetricsStore) Load() error {
 	if fileData.Metrics == nil {
 		s.metrics.Store(make(map[string]*CommandMetrics))
 	} else {
-		s.metrics.Store(fileData.Metrics)
+		s.metrics.Store(cloneCommandMetricsMap(fileData.Metrics))
 	}
 
 	if fileDate != "" {
@@ -156,9 +189,12 @@ func (s *FileMetricsStore) Load() error {
 
 // Save saves metrics to file
 func (s *FileMetricsStore) Save() error {
+	if s == nil {
+		return errfmt.Errorf("metrics store is nil")
+	}
 	s.mu.Lock()
 	windowDate := s.windowDate
-	metricsCopy := cloneCommandMetricsMap(s.metrics.Load().(map[string]*CommandMetrics))
+	metricsCopy := cloneCommandMetricsMap(s.loadMetricsMap())
 	s.mu.Unlock()
 	return s.saveMetrics(metricsCopy, windowDate)
 }
@@ -199,10 +235,13 @@ func (s *FileMetricsStore) saveMetrics(metrics map[string]*CommandMetrics, windo
 
 // RollDay rolls the current metrics under the given dateStr into chunks and resets for the current day.
 func (s *FileMetricsStore) RollDay(dateStr string) error {
+	if s == nil {
+		return errfmt.Errorf("metrics store is nil")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	current := s.metrics.Load().(map[string]*CommandMetrics)
+	current := s.loadMetricsMap()
 	if len(current) > 0 {
 		targetDate := dateStr
 		if targetDate == "" {
@@ -230,11 +269,14 @@ func (s *FileMetricsStore) archiveRolledMetrics(metrics map[string]*CommandMetri
 	if len(metrics) == 0 || s.chunksDir == "" {
 		return nil
 	}
+	compactDate, err := parseCompactMetricsDate(dateStr)
+	if err != nil {
+		return err
+	}
 	if err := fileutil.MkdirAll(s.chunksDir, paths.DirPerm755); err != nil {
 		return errfmt.Newf("failed to create chunks directory").Wrap(err)
 	}
 
-	compactDate := strings.ReplaceAll(dateStr, "-", "")
 	chunkFileName := fmt.Sprintf("command_metrics_%s.json", compactDate)
 	chunkFilePath := filepath.Join(s.chunksDir, chunkFileName)
 
@@ -274,6 +316,9 @@ func (s *FileMetricsStore) writeTimeseriesPoints(m map[string]*CommandMetrics, d
 
 	var totalInvocations, totalFailures, totalTimeouts int64
 	for cmdName, cmdM := range m {
+		if cmdM == nil {
+			continue
+		}
 		totalInvocations += int64(cmdM.InvocationCount)
 		totalFailures += int64(cmdM.FailureCount)
 		totalTimeouts += int64(cmdM.TimeoutCount)
@@ -389,6 +434,12 @@ func (s *FileMetricsStore) PruneOldChunks() error {
 // and persists the updated metrics atomically to disk before returning so short-lived CLI
 // processes never exit mid-write and leak .tmp files.
 func (s *FileMetricsStore) RecordCommandExecution(metric *CommandMetric) error {
+	if s == nil {
+		return errfmt.Errorf("metrics store is nil")
+	}
+	if metric == nil {
+		return errfmt.Errorf("command metric is nil")
+	}
 	metricsCopy, windowDate := s.recordInMemory(metric)
 
 	s.flusherWg.Add(1)
@@ -408,7 +459,7 @@ func (s *FileMetricsStore) recordInMemory(metric *CommandMetric) (map[string]*Co
 
 	// Check if date has rolled over since windowDate
 	if s.windowDate != "" && s.windowDate != today {
-		current := s.metrics.Load().(map[string]*CommandMetrics)
+		current := s.loadMetricsMap()
 		if len(current) > 0 {
 			_ = s.archiveRolledMetrics(current, s.windowDate)
 		}
@@ -419,7 +470,7 @@ func (s *FileMetricsStore) recordInMemory(metric *CommandMetric) (map[string]*Co
 		s.windowDate = today
 	}
 
-	current := s.metrics.Load().(map[string]*CommandMetrics)
+	current := s.loadMetricsMap()
 	newMetrics := cloneCommandMetricsMap(current)
 
 	normalizedKey := RedactSecrets(metric.NormalizedCmd)
@@ -497,9 +548,9 @@ func (s *FileMetricsStore) WaitForFlushes() {
 
 // GetCommandMetrics gets metrics for a specific command from the current active window.
 func (s *FileMetricsStore) GetCommandMetrics(command string) (*CommandMetrics, error) {
-	c := s.metrics.Load().(map[string]*CommandMetrics)
+	c := s.loadMetricsMap()
 	metrics, exists := c[command]
-	if !exists {
+	if !exists || metrics == nil {
 		return nil, nil
 	}
 
@@ -510,13 +561,19 @@ func (s *FileMetricsStore) GetCommandMetrics(command string) (*CommandMetrics, e
 
 // GetAllMetrics gets all command metrics for the current active window (today).
 func (s *FileMetricsStore) GetAllMetrics() (map[string]*CommandMetrics, error) {
-	c := s.metrics.Load().(map[string]*CommandMetrics)
+	c := s.loadMetricsMap()
 	return cloneCommandMetricsMap(c), nil
 }
 
 // GetMetricsForDate gets command metrics for a specific date (YYYY-MM-DD or YYYYMMDD).
 func (s *FileMetricsStore) GetMetricsForDate(dateStr string) (map[string]*CommandMetrics, error) {
-	normalizedDate := strings.ReplaceAll(dateStr, "-", "")
+	if s == nil {
+		return make(map[string]*CommandMetrics), nil
+	}
+	normalizedDate, err := parseCompactMetricsDate(dateStr)
+	if err != nil {
+		return nil, err
+	}
 	todayCompact := strings.ReplaceAll(s.WindowDate(), "-", "")
 
 	if normalizedDate == todayCompact {
@@ -545,14 +602,14 @@ func (s *FileMetricsStore) GetMetricsForDate(dateStr string) (map[string]*Comman
 	if fileData.Metrics == nil {
 		return make(map[string]*CommandMetrics), nil
 	}
-	return fileData.Metrics, nil
+	return cloneCommandMetricsMap(fileData.Metrics), nil
 }
 
 // GetAllTimeMetrics aggregates metrics across all historical day-rolled chunks and the current window.
 func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, error) {
-	result := cloneCommandMetricsMap(s.metrics.Load().(map[string]*CommandMetrics))
+	result := cloneCommandMetricsMap(s.loadMetricsMap())
 
-	if s.chunksDir == "" {
+	if s == nil || s.chunksDir == "" {
 		return result, nil
 	}
 
@@ -587,8 +644,8 @@ func (s *FileMetricsStore) GetAllTimeMetrics() (map[string]*CommandMetrics, erro
 
 // GetMetricsSince aggregates command metrics from the past duration d up to now.
 func (s *FileMetricsStore) GetMetricsSince(d time.Duration) (map[string]*CommandMetrics, error) {
-	result := cloneCommandMetricsMap(s.metrics.Load().(map[string]*CommandMetrics))
-	if s.chunksDir == "" {
+	result := cloneCommandMetricsMap(s.loadMetricsMap())
+	if s == nil || s.chunksDir == "" {
 		return result, nil
 	}
 
@@ -659,8 +716,11 @@ func (s *FileMetricsStore) ListRolledDates() ([]string, error) {
 // mergeCommandMetrics merges src metrics into dst map.
 func mergeCommandMetrics(dst, src map[string]*CommandMetrics) {
 	for k, v := range src {
+		if v == nil {
+			continue
+		}
 		existing, ok := dst[k]
-		if !ok {
+		if !ok || existing == nil {
 			vCopy := *v
 			dst[k] = &vCopy
 			continue
