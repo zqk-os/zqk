@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Resource Hygiene and Goroutine Lifecycle Safety
+description: Mandates strict resource cleanup, bounded concurrency, and explicit goroutine lifecycle management to prevent memory, goroutine, and FD leaks.
 status: active
 category: code_quality
 policy_type: standard

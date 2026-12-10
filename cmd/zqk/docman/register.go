@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/docman"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"gopkg.in/yaml.v3"
 )
 
@@ -151,7 +152,7 @@ func renderRegisterOutput(cmd *cobra.Command, format string, res RegisterResult,
 
 	var sb strings.Builder
 	if res.Updated > 0 || updateOnly {
-		sb.WriteString(fmt.Sprintf("Updated %d doc_entry objects with missing reference fields\n", res.Updated))
+		sb.WriteString(fmt.Sprintf("Updated %d doc_entry objects with missing reference fields (content hashes unchanged; run `%s` to re-seal edited docs)\n", res.Updated, paths.CLIUsage("docman", "verify", "--auto-seal")))
 	}
 	if !updateOnly {
 		if res.DryRun {

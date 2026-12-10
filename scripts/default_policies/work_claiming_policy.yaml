@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Atomic Work Claiming and Swarm Concurrency
+description: Requires tasks to be explicitly claimed before execution to prevent duplicate work and race conditions across concurrent multi-agent swarms.
 status: active
 category: agent_guidance
 policy_type: requirement

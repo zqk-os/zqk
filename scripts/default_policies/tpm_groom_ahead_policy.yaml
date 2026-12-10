@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-AGENT-TPM-GROOM-AHEAD-001
 title: TPM Anticipatory Groom-Ahead and Zero No-Op Grooming
+description: Directs the TPM to groom upcoming priority plans ahead of lead-plan completion while eliminating redundant no-op grooming ticks on wrapping columns.
 status: active
 category: agent_guidance
 policy_type: requirement

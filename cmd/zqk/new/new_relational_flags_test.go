@@ -486,3 +486,102 @@ func TestNewObjectTestCase_ReqFlagPersistsRequirementRefs(t *testing.T) {
 		t.Fatalf("expected requirement_refs=[%s] (no duplicates), got %v", relFlagsTestReqID, reqRefs)
 	}
 }
+
+// Regression (#2703): `zqk new <kind> --help` only advertises relational link
+// flags supported by that kind, while runtime validation errors list the
+// supported link flags and point to `object ref add`.
+func TestNewKindHelp_HidesUnsupportedRelationalFlags(t *testing.T) {
+	cases := []struct {
+		kind      string
+		wantShown []string
+		wantHid   []string
+	}{
+		{
+			kind:      objects.KindWorkstream,
+			wantShown: nil,
+			wantHid:   []string{"--plan", "--req", "--goal", "--bli", "--criteria"},
+		},
+		{
+			kind:      objects.KindGoal,
+			wantShown: nil,
+			wantHid:   []string{"--plan", "--req", "--goal", "--bli", "--criteria"},
+		},
+		{
+			kind:      objects.KindRequirement,
+			wantShown: []string{"--goal", "--criteria"},
+			wantHid:   []string{"--plan", "--req", "--bli"},
+		},
+		{
+			kind:      objects.KindBacklogItem,
+			wantShown: []string{"--plan", "--req", "--goal", "--criteria"},
+			wantHid:   []string{"--bli"},
+		},
+		{
+			kind:      objects.KindCriteria,
+			wantShown: []string{"--req", "--goal", "--bli"},
+			wantHid:   []string{"--plan", "--criteria"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.kind, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := NewNewCmd()
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs([]string{tc.kind, "--help"})
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("new %s --help failed: %v", tc.kind, err)
+			}
+			helpText := out.String()
+			for _, f := range tc.wantShown {
+				if !containsSubstring(helpText, f+" string") {
+					t.Errorf("expected %s --help to show supported flag %s\n%s", tc.kind, f, helpText)
+				}
+			}
+			for _, f := range tc.wantHid {
+				if containsSubstring(helpText, f+" string") {
+					t.Errorf("expected %s --help to hide unsupported flag %s\n%s", tc.kind, f, helpText)
+				}
+			}
+		})
+	}
+}
+
+func TestNew_UnsupportedLinkFlagErrorListsSupportedFlags(t *testing.T) {
+	_ = setupRelationalFlagsTestEnv(t)
+
+	cases := []struct {
+		name     string
+		args     []string
+		wantSubs []string
+	}{
+		{
+			name:     "requirement with --plan lists supported flags",
+			args:     []string{objects.KindRequirement, "--title", "Req", "--plan", "PRI-001"},
+			wantSubs: []string{"--plan", "not supported for kind", "--goal, --criteria", "object ref add"},
+		},
+		{
+			name:     "workstream with --goal notes no link flags supported",
+			args:     []string{objects.KindWorkstream, "--title", "WS", "--goal", "GOAL-001"},
+			wantSubs: []string{"--goal", "not supported for kind", "no relational link flags supported", "object ref add"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
+			cmd := NewNewCmd()
+			cmd.SetContext(ctx)
+			cmd.SetArgs(tc.args)
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			if !containsAll(err.Error(), tc.wantSubs...) {
+				t.Fatalf("expected error to contain %v, got: %v", tc.wantSubs, err)
+			}
+		})
+	}
+}

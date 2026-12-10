@@ -1,23 +1,22 @@
 # CLI External Sync & Observer Agent Guide
 
-Comprehensive guide to Knowledge Kernel external tracker synchronization (`zqk sync`) and Observer agent AST extraction, relationship mapping, and semantic graph projection (`zqk observer`) within the **ZQK Knowledge Kernel**.
+Comprehensive guide to Knowledge Kernel workspace & external tracker synchronization (`zqk sync`) and Observer agent AST extraction, relationship mapping, and semantic graph projection (`zqk observer`) within the **ZQK Knowledge Kernel**.
 
 ---
 
 ## 1. System Overview & Architecture
 
 The **Sync** and **Observer** CLI subsystems represent two vital sensory and convergence surfaces of the Knowledge Kernel:
-- **`zqk sync`**: Bridges external project management platforms (Jira, Linear, GitHub Issues) with the immutable Knowledge Kernel backlog item graph, ensuring bidirectional consistency and schema mapping.
+- **`zqk sync`**: Synchronizes external project trackers (**GitHub Issues** and **Linear Tickets**) with Knowledge Kernel `backlog_item` objects (`zqk sync github|linear|status`), and refreshes built-in workspace specs, hooks, scheduler jobs, policies, prompts, and skills (`zqk sync all|specs|hooks`).
 - **`zqk observer`**: Performs continuous AST parsing, semantic symbol extraction, structural graph reasoning, and codebase topology observation to feed active agent contexts.
 
 ```mermaid
 flowchart TD
-    subgraph SyncSubsystem["External Sync Subsystem (cmd/zqk/sync)"]
-        SyncRun["zqk sync (Run Bidirectional Sync)"]
-        SyncPull["zqk sync --pull-only"]
-        SyncPush["zqk sync --push-only"]
-        SyncDry["zqk sync --dry-run"]
-        SyncConfig["Sync Adapter Config (.zqk/config.yaml)"]
+    subgraph SyncSubsystem["Sync Subsystem (cmd/zqk/sync)"]
+        SyncGH["zqk sync github --repo <owner/repo>"]
+        SyncLin["zqk sync linear --team <key>"]
+        SyncStatus["zqk sync status"]
+        SyncWorkspace["zqk sync all | specs | hooks"]
     end
 
     subgraph ObserverSubsystem["Observer Agent Subsystem (cmd/zqk/observer)"]
@@ -34,8 +33,10 @@ flowchart TD
         EventsWAL["Audit & Event Log (.zqk/events/)"]
     end
 
-    SyncRun -->|Reconciles Entities| ProcessGraph
-    SyncConfig -->|Configures Adapters| SyncRun
+    SyncGH -->|Ingest / Push / Both| ProcessGraph
+    SyncLin -->|Ingest / Push / Both| ProcessGraph
+    SyncStatus -->|Reads Synced Counts| ProcessGraph
+    SyncWorkspace -->|Refreshes Built-ins| ProcessGraph
     ObsExtract -->|Emits Triples & Nodes| GraphDB
     ObsWatch -->|Subscribes to FS Events| ObsExtract
     ObsScan -->|Synchronous Repository Parse| ProcessGraph
@@ -44,34 +45,38 @@ flowchart TD
 
 ---
 
-## 2. External Tracker Synchronization (`zqk sync`)
+## 2. External Tracker & Workspace Synchronization (`zqk sync`)
 
-### 2.1 Synchronization Flow & Operational Modes
+### 2.1 Available Subcommands & Operational Modes
 
-The `zqk sync` command orchestrates reconciliation between local kernel backlog items and remote project management platforms:
+`zqk sync` exposes dedicated subcommands for each supported external tracker and workspace sync surface (`all`, `specs`, `hooks`, `github`, `linear`, `status`):
 
 ```bash
-# Execute standard bidirectional synchronization across configured remote adapters
-zqk sync
+# Synchronize GitHub Issues (direction: ingest [default], push, or both)
+zqk sync github --repo owner/repo
+zqk sync github --repo owner/repo --direction push --dry-run
+zqk sync github --repo owner/repo --direction both --token "$GITHUB_TOKEN"
 
-# Preview synchronization actions without modifying kernel state or remote trackers
-zqk sync --dry-run
+# Synchronize Linear Tickets (direction: ingest [default], push, or both)
+zqk sync linear --team ENG
+zqk sync linear --team ENG --direction ingest --dry-run
+zqk sync linear --team ENG --direction both --api-key "$LINEAR_API_KEY"
 
-# Pull remote issue changes into local backlog items only
-zqk sync --pull-only
+# Inspect synchronized GitHub/Linear counts and refresh the ambient issues snapshot
+zqk sync status
 
-# Push local backlog item mutations and status transitions to remote trackers
-zqk sync --push-only
-
-# Target a specific external tracker tracker adapter (e.g. jira, linear, github)
-zqk sync --adapter linear
+# Refresh built-in workspace specs, git hooks, scheduler jobs, policies, prompts, and skills
+zqk sync all
+zqk sync all --dry-run
 ```
 
-### 2.2 Error Handling & Schema Invariants
+> **Note on Jira and other trackers:** There is currently no built-in Jira adapter. Only `github` and `linear` external tracker subcommands are implemented.
 
-- **Idempotency**: All entity synchronizations are keyed by deterministic external references (`external_id`). Multiple executions produce no duplicate records.
-- **Fail-Closed Gate**: If an external API returns authentication failures (401/403) or rate limits (429), sync terminates cleanly and leaves local graph objects uncorrupted.
-- **Structured Output**: Supports `--format json` and `--format yaml` for automated cron triggers and headless orchestrator runs.
+### 2.2 External Issue Key Tracking & Schema Invariants
+
+- **How `zqk sync` tracks external keys:** The `backlog_item` schema does not declare a standalone `external_id` field. Instead, `KernelSyncStore` records the provider in `origin_system` (`github` or `linear`) and matches deterministic object IDs (`BLI-GH-<number>` for GitHub, `BLI-LIN-<key>` for Linear).
+- **Tracking keys from other external trackers (e.g., Jira):** Until a dedicated adapter exists, teams tracking external issue keys on `backlog_item` or other work-pack objects should record them in `tags` (e.g., `jira:PROJ-123`), `related_features`, or the object `title`/`description`.
+- **Fail-Closed Credential Gate:** `zqk sync github` requires `--token` or `GITHUB_TOKEN`, and `zqk sync linear` requires `--api-key` or `LINEAR_API_KEY` (unless `--dry-run` is passed). Missing credentials fail closed without mutating kernel storage.
 
 ---
 
@@ -123,5 +128,5 @@ zqk observer status --format json
 ## 4. Verification & Testing Discipline
 
 Both `cmd/zqk/sync` and `cmd/zqk/observer` meet strict continuous verification standards ($\ge 80\%$ statement coverage):
-1. **Sync Test Suite (`sync_extended_test.go`)**: Validates flags, dry-run simulation, invalid arguments, context timeouts, and format outputs across JSON, YAML, and table representations.
+1. **Sync Test Suite (`sync_test.go`, `sync_extended_test.go`, `unified_sync_test.go`)**: Validates `github`, `linear`, `status`, `all`, `specs`, and `hooks` subcommands, `--direction` and `--dry-run` behavior, credential fail-closed checks, and structured output.
 2. **Observer Test Suite (`observer_extended_test.go`)**: Validates root and subcommands (`status`, `scan`, `watch`, `query`), argument edge cases, mock graph activation, and missing repository safety invariants.

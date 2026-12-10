@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Transactional Plane Isolation - Draft vs Promoted
+description: Isolates speculative and in-flight agent mutations in PlaneDraft until invariant gates clear and state is promoted to PlanePromoted.
 status: active
 category: workflow
 policy_type: requirement

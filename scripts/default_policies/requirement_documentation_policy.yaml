@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Requirement Documentation Completeness and doc_entry Verification
+description: Requires every requirement deliverable to include a documentation verification criterion linked to a verified doc_entry (DOC-*) object.
 status: active
 category: documentation
 policy_type: requirement

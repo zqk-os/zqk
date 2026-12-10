@@ -328,6 +328,7 @@ func syncMissingPolicies(
 			continue
 		}
 		obj := cloneTemplateWithDefaults(tmpl, objects.KindPolicy, id, objects.ObjectStatusActive, now)
+		ensureDefaultPolicyDescription(obj)
 		if cerr := sp.Create(ctx, secCtx, obj); cerr != nil {
 			errLower := strings.ToLower(cerr.Error())
 			if strings.Contains(errLower, "already exists") || strings.Contains(errLower, "duplicate") {

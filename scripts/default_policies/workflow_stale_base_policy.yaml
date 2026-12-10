@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-WORKFLOW-003
 title: Fail-Closed Upstream Sync and Non-Stale Base Branch Gate
+description: Requires all integration and feature branches to originate from and stay synchronized with fresh origin/main, halting fail-closed when behind upstream.
 status: active
 category: workflow
 policy_type: requirement

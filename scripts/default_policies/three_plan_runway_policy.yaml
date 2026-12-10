@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-AGENT-THREE-PLAN-RUNWAY-001
 title: Three-Plan Execution Runway Discipline
+description: Requires maintaining a rolling 3-plan execution runway (active lead, shovel-ready next, and shaped horizon) so peer craftsmen never stall.
 status: active
 category: agent_guidance
 policy_type: requirement

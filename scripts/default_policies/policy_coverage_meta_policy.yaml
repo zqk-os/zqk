@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Policy Coverage Required (Meta)
+description: Meta-policy requiring the project to maintain active policies covering workflow, agent_guidance, documentation, and code_quality/testing categories.
 status: active
 category: workflow
 policy_type: requirement

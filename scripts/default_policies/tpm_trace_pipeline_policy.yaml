@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-AGENT-TPM-TRACE-PIPELINE-001
 title: TPM Traceability Pipeline Objectification (gen-trace-pipeline)
+description: Requires objectifying new feature requirements, Three-Fold Proof criteria, test cases, and backlog items via zqk workflow gen-trace-pipeline.
 status: active
 category: agent_guidance
 policy_type: requirement

@@ -1,6 +1,7 @@
 package system
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,8 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
@@ -103,4 +106,49 @@ func TestSeedCommunityCapAndTpmProcessContract(t *testing.T) {
 	againPrompts, err := SeedDefaultPromptTemplatesPack(tempDir, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 0, againPrompts)
+}
+
+// Regression (#2711): every default policy YAML template, embedded fallback
+// template, and seeded policy object must have a non-empty description.
+func TestSeedDefaultPolicyPack_AllPoliciesHaveDescriptions(t *testing.T) {
+	// 1. Embedded fallback templates
+	for _, tmpl := range embeddedDefaultPolicyTemplates() {
+		title := objects.GetString(tmpl, objects.FieldKeyTitle)
+		desc := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyDescription))
+		assert.NotEmpty(t, desc, "embedded default policy %q must have a non-empty description", title)
+	}
+
+	// 2. Seeded policies from scripts/default_policies via bootstrap
+	tempDir := t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, tempDir, nil)
+	require.NoError(t, bootstrap.ExtractTo(tempDir, nil, true))
+
+	templates, err := loadDefaultPolicyTemplates(tempDir)
+	require.NoError(t, err)
+	require.NotEmpty(t, templates)
+	for _, tmpl := range templates {
+		title := objects.GetString(tmpl, objects.FieldKeyTitle)
+		desc := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyDescription))
+		assert.NotEmpty(t, desc, "default policy template %q must have a non-empty description", title)
+	}
+
+	createdPols, err := SeedDefaultPolicyPack(tempDir, nil)
+	require.NoError(t, err)
+	require.Greater(t, createdPols, 0)
+
+	ctx := pkgctx.NewSystemContext()
+	sp, secCtx, err := initSeedingStorage(ctx, tempDir, "verify policy descriptions")
+	require.NoError(t, err)
+	defer func() { _ = sp.Shutdown(ctx) }()
+
+	listRes, err := sp.List(ctx, secCtx, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindPolicy})
+	require.NoError(t, err)
+	require.NotNil(t, listRes)
+	require.NotEmpty(t, listRes.Objects)
+	for _, obj := range listRes.Objects {
+		id := objects.GetString(obj, objects.FieldKeyID)
+		title := objects.GetString(obj, objects.FieldKeyTitle)
+		desc := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyDescription))
+		assert.NotEmpty(t, desc, "seeded default policy %s (%q) must have a non-empty description", id, title)
+	}
 }

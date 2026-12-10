@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-AGENT-CAP-PRODUCT-ALIGNMENT-001
 title: CAP Product-Delta Gut-Check and Anti-Theater Mandate
+description: Requires running the three-question Product-Delta Gut-Check before minting residual, reaffirmation, or housekeeping backlog items under CAP.
 status: active
 category: agent_guidance
 policy_type: requirement

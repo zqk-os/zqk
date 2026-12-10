@@ -1,10 +1,14 @@
 package docman
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -99,5 +103,19 @@ func TestDocmanRegister_StructuredJSONAndYAMLOutput(t *testing.T) {
 	}
 	if yamlRes.Created != 0 || yamlRes.Skipped != 1 {
 		t.Fatalf("unexpected register yaml result on second run: %+v", yamlRes)
+	}
+}
+
+func TestRenderRegisterOutput_UpdateExistingHintsAutoSeal(t *testing.T) {
+	var buf bytes.Buffer
+	cmd := NewRegisterCmd()
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf))
+
+	if err := renderRegisterOutput(cmd, "table", RegisterResult{Updated: 1}, true); err != nil {
+		t.Fatalf("renderRegisterOutput failed: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "content hashes unchanged") || !strings.Contains(out, "docman verify --auto-seal") {
+		t.Fatalf("expected --update-existing output to clarify hashes are unchanged and point to docman verify --auto-seal (#2703), got:\n%s", out)
 	}
 }
