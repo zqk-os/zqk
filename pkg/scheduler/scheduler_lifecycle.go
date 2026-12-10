@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -247,9 +248,9 @@ func (s *Scheduler) drainAndShutdownStorage(stopTime time.Time, wasRunning bool)
 		s.metrics.RecordSchedulerStop(time.Since(stopTime))
 	}
 
-	// Remove PID file on shutdown
+	// Remove PID file on shutdown only if it still belongs to this process
 	if wasRunning && s.projectRoot != emptyValue {
-		logging.LogSwallowedError(removePIDFile(s.projectRoot))
+		logging.LogSwallowedError(removePIDFileIfOwned(s.projectRoot, os.Getpid()))
 	}
 }
 

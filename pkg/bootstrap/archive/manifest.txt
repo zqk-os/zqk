@@ -1104,6 +1104,7 @@
 ./scripts/scheduler_jobs/autofix_process_pending.yaml
 ./scripts/scheduler_jobs/autofix_run_periodic.yaml
 ./scripts/scheduler_jobs/cache_prewarm.yaml
+./scripts/scheduler_jobs/cap_orchestrator.yaml
 ./scripts/scheduler_jobs/chat_responder.yaml
 ./scripts/scheduler_jobs/cleanup_on_demand.yaml
 ./scripts/scheduler_jobs/convergence_overseer_record_daily.yaml

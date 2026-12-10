@@ -288,7 +288,7 @@ func ValidateEnumField(fieldName string, fieldValue any, enumValues []any) *Vali
 	}
 }
 
-// formatEnumValues formats enum values for error messages
+// formatEnumValues formats enum values for error messages.
 func formatEnumValues(values []any) string {
 	if len(values) == 0 {
 		return ""
@@ -296,19 +296,11 @@ func formatEnumValues(values []any) string {
 	if len(values) == 1 {
 		return fmt.Sprintf("%v", values[0])
 	}
-	if len(values) <= 5 {
-		strs := make([]string, len(values))
-		for i, v := range values {
-			strs[i] = fmt.Sprintf("%v", v)
-		}
-		return strings.Join(strs, ", ")
+	strs := make([]string, len(values))
+	for i, v := range values {
+		strs[i] = fmt.Sprintf("%v", v)
 	}
-	// Too many values - show first few
-	strs := make([]string, 5)
-	for i := 0; i < 5; i++ {
-		strs[i] = fmt.Sprintf("%v", values[i])
-	}
-	return strings.Join(strs, ", ") + ", ..."
+	return strings.Join(strs, ", ")
 }
 
 // IsEmptyValue checks if a value is considered empty for validation purposes.

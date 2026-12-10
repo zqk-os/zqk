@@ -358,7 +358,28 @@ var (
 	isTrackedSchedulerPIDFunc    = isTrackedSchedulerPID
 )
 
-// IsSchedulerRunning checks if the scheduler daemon is running by checking the PID file.
+// removePIDFileIfOwned removes the PID file only when its recorded PID matches expectedPID.
+// Prevents a shutting-down daemon instance from deleting a newly-restarted instance's PID file.
+func removePIDFileIfOwned(projectRoot string, expectedPID int) error {
+	if expectedPID <= 0 {
+		return nil
+	}
+	pid, err := readPIDFile(projectRoot)
+	if err != nil {
+		if isPIDFileNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if pid != expectedPID {
+		return nil
+	}
+	return removePIDFile(projectRoot)
+}
+
+// IsSchedulerRunning checks if the scheduler daemon is running by consulting the
+// kernel-enforced singleton daemon lock (shared with overseer / `zqk daemon status`)
+// and falling back to the legacy PID file.
 // Read-only with respect to other processes: it NEVER kills processes or adopts untracked PIDs
 // into this project's PID file.
 func IsSchedulerRunning(projectRoot string) (isRunning bool, pid int, err error) {
@@ -369,6 +390,13 @@ func IsSchedulerRunning(projectRoot string) (isRunning bool, pid int, err error)
 		lockPath := singleton.LockFilePath(projectRoot, "scheduler")
 		if isForeign, _, errForeign := singleton.IsForeignLockFile(lockPath, projectRoot); errForeign == nil && isForeign {
 			return false, 0, nil
+		}
+		// Shared liveness source with `zqk daemon status` / overseer (#2716):
+		// if the OS-enforced flock on .zqk/state/daemon_locks/scheduler.lock is held
+		// for this project root, the scheduler daemon is live even if scheduler.pid
+		// is absent or ps is unavailable.
+		if lockRunning, lockPID, lockErr := singleton.IsDaemonRunning(projectRoot, "scheduler"); lockErr == nil && lockRunning && lockPID > 0 {
+			return true, lockPID, nil
 		}
 	}
 
@@ -483,7 +511,13 @@ func signalSchedulerByPIDWithReason(projectRoot string, sig syscall.Signal, reas
 	if err := RefuseSupervisorSelfStop(pid); err != nil {
 		return pid, err
 	}
-	if !isTrackedSchedulerPIDFunc(pid) {
+	lockHeldByPID := false
+	if strings.TrimSpace(projectRoot) != emptyValue {
+		if lockRunning, lockPID, lockErr := singleton.IsDaemonRunning(projectRoot, "scheduler"); lockErr == nil && lockRunning && lockPID == pid {
+			lockHeldByPID = true
+		}
+	}
+	if !lockHeldByPID && !isTrackedSchedulerPIDFunc(pid) {
 		_ = removePIDFile(projectRoot) //nolint:errcheck
 		return 0, fmt.Errorf("%w: pid %d is not a scheduler daemon", ErrSchedulerDown, pid)
 	}

@@ -16,7 +16,7 @@ func TestShouldExcludeCommunityCommandSpec(t *testing.T) {
 		{"cli_specs/agent/orchestrate_command.yaml", true},
 		{"cli_specs/system/orchestrate_batch_command.yaml", true},
 		{"scripts/scheduler_jobs/cap_night_duty.yaml", true},
-		{"scripts/scheduler_jobs/cap_orchestrator.yaml", true},
+		{"scripts/scheduler_jobs/cap_orchestrator.yaml", false},
 		{"scripts/default_agent_skills/tpm_orchestration.yaml", true},
 		{"docs/onboarding/MMORCH_PEER_SESSION_BOOTSTRAP.md", true},
 		{"cli_specs/scheduler/activity_command.yaml", false},
@@ -33,7 +33,7 @@ func TestShouldExcludeCommunityCommandSpec(t *testing.T) {
 
 func TestCommunityBootstrapDenylist_CoversCAPMMORCH(t *testing.T) {
 	t.Parallel()
-	required := []string{"cap_night_duty", "cap_orchestrator", "mmorch", "orchestrate_command", "tpm_orchestration"}
+	required := []string{"cap_night_duty", "mmorch", "orchestrate_command", "tpm_orchestration"}
 	have := map[string]bool{}
 	for _, frag := range CommunityBootstrapDenylist() {
 		have[frag] = true

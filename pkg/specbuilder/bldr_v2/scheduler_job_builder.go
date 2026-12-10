@@ -508,6 +508,15 @@ func (b *SchedulerJobBuilder) addSchedulerJobFields() {
 				"cap_heartbeat",
 				"emergency_manager",
 				"idle_cleanup",
+				"log_rotation",
+				"peer_ack_timeout_audit",
+				"mesh_lease_supervision",
+				"agent_sync",
+				"watchdog_evaluation",
+				"passive_test_sweeper",
+				"capacity_scaling",
+				"strategic_pulse",
+				"test_io",
 			}).
 			Required(true).
 			Build()).

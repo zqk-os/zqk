@@ -52,6 +52,7 @@ type EnsureRetentionJobsResult struct {
 	PreCommitIntegrityJobCreated         bool     `json:"pre_commit_integrity_job_created" yaml:"pre_commit_integrity_job_created"`
 	CreatedJobIDs                        []string `json:"created_job_ids,omitempty" yaml:"created_job_ids,omitempty"`
 	JobsSyncedFromTemplate               []string `json:"jobs_synced_from_template,omitempty" yaml:"jobs_synced_from_template,omitempty"`
+	MissingRequiredJobIDs                []string `json:"missing_required_job_ids,omitempty" yaml:"missing_required_job_ids,omitempty"`
 	AlreadySatisfied                     bool     `json:"already_satisfied" yaml:"already_satisfied"`
 	Message                              string   `json:"message" yaml:"message"`
 }
@@ -78,6 +79,7 @@ var createdJobInfo = map[string]struct {
 	"SCH-pre-commit-integrity":    {"created pre-commit integrity job (SCH-pre-commit-integrity)", func(r *EnsureRetentionJobsResult) { r.PreCommitIntegrityJobCreated = true }},
 	"SCH-cleanup":                 {"created cleanup job (SCH-cleanup)", nil},
 	"SCH-dce-tick":                {"created data_cell_envelope_tick job (SCH-dce-tick)", nil},
+	"SCH-cap-orchestrator":        {"created cap_orchestrator job (SCH-cap-orchestrator)", nil},
 	"SCH-resource-hygiene":        {"created resource_hygiene job (SCH-resource-hygiene)", nil},
 }
 
@@ -115,10 +117,18 @@ func runEnsureRetentionJobs(cmd *cobra.Command, _ []string) error {
 	}
 	switch cli.GetFormat(cmd) {
 	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
-		return cli.FormatOutput(cmd, result)
+		if fmtErr := cli.FormatOutput(cmd, result); fmtErr != nil {
+			return fmtErr
+		}
 	default:
-		return cli.WriteOutput(cmd, []byte(result.Message+"\n"))
+		if writeErr := cli.WriteOutput(cmd, []byte(result.Message+"\n")); writeErr != nil {
+			return writeErr
+		}
 	}
+	if len(result.MissingRequiredJobIDs) > 0 {
+		return errfmt.Errorf("missing required scheduler jobs (template absent or create failed): %s", strings.Join(result.MissingRequiredJobIDs, ", "))
+	}
+	return nil
 }
 
 // ensureRetentionJobsCore runs list/create/update from centralized config (scheduler_maintenance_config.yaml).
@@ -191,6 +201,9 @@ func ensureRetentionJobsCore(projectRoot string, logger logging.Logger, listCont
 			if updatedID != emptyValue {
 				setResultUpdatedByID(&result, entry.ID, updatedID)
 			}
+			if !created && updatedID == emptyValue {
+				result.MissingRequiredJobIDs = append(result.MissingRequiredJobIDs, entry.ID)
+			}
 			continue
 		}
 		// Job exists: correct job_type or SCH-maintenance-wal max_runtime if wrong.
@@ -231,7 +244,8 @@ func ensureRetentionJobsCore(projectRoot string, logger logging.Logger, listCont
 	result.AlreadySatisfied = len(result.CreatedJobIDs) == 0 &&
 		!result.MaintenanceJobUpdated &&
 		len(result.RetentionToleranceJobUpdated) == 0 && len(result.AuditAggregationJobsUpdated) == 0 &&
-		len(result.JobsSyncedFromTemplate) == 0
+		len(result.JobsSyncedFromTemplate) == 0 &&
+		len(result.MissingRequiredJobIDs) == 0
 
 	if result.AlreadySatisfied {
 		result.Message = fmt.Sprintf("Maintenance bundle already satisfied (scheduler_job list count: %d, IDs: %s). Required jobs from scheduler_maintenance_config.yaml present.", len(jobList), strings.Join(idList, ", "))
@@ -280,6 +294,9 @@ func buildEnsureResultMessage(r *EnsureRetentionJobsResult) string {
 	}
 	if len(r.JobsSyncedFromTemplate) > 0 {
 		parts = append(parts, fmt.Sprintf("synced schedule/env from templates: %s", strings.Join(r.JobsSyncedFromTemplate, ", ")))
+	}
+	if len(r.MissingRequiredJobIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("WARNING: missing required jobs (template absent or create failed): %s", strings.Join(r.MissingRequiredJobIDs, ", ")))
 	}
 	if len(parts) == 0 {
 		return "No jobs created or updated."
