@@ -67,6 +67,9 @@ func NewCommandExecutionTracker() *CommandExecutionTracker {
 
 // SetCommand sets the command information
 func (t *CommandExecutionTracker) SetCommand(command string, args []string) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerSetCommand, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -79,6 +82,9 @@ func (t *CommandExecutionTracker) SetCommand(command string, args []string) {
 
 // SetNormalizedCommand sets the normalized command
 func (t *CommandExecutionTracker) SetNormalizedCommand(normalizedCmd string) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerSetNormalized, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -90,6 +96,9 @@ func (t *CommandExecutionTracker) SetNormalizedCommand(normalizedCmd string) {
 
 // SetContext sets the execution context
 func (t *CommandExecutionTracker) SetContext(priorityPlan, workstream, milestone string) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerSetContext, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -103,6 +112,9 @@ func (t *CommandExecutionTracker) SetContext(priorityPlan, workstream, milestone
 
 // SetActor sets the actor information
 func (t *CommandExecutionTracker) SetActor(actorID string, roles []string) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerSetActor, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -115,6 +127,9 @@ func (t *CommandExecutionTracker) SetActor(actorID string, roles []string) {
 
 // SetFlags sets the command flags
 func (t *CommandExecutionTracker) SetFlags(flags map[string]any) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerSetFlags, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -126,6 +141,9 @@ func (t *CommandExecutionTracker) SetFlags(flags map[string]any) {
 
 // RecordObjectCreated records an object creation
 func (t *CommandExecutionTracker) RecordObjectCreated(objectID string) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerRecordCreated, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -137,6 +155,9 @@ func (t *CommandExecutionTracker) RecordObjectCreated(objectID string) {
 
 // RecordObjectUpdated records an object update
 func (t *CommandExecutionTracker) RecordObjectUpdated(objectID string) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerRecordUpdated, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -148,6 +169,9 @@ func (t *CommandExecutionTracker) RecordObjectUpdated(objectID string) {
 
 // RecordObjectDeleted records an object deletion
 func (t *CommandExecutionTracker) RecordObjectDeleted(objectID string) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerRecordDeleted, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -159,6 +183,9 @@ func (t *CommandExecutionTracker) RecordObjectDeleted(objectID string) {
 
 // SetOutcome sets the command execution outcome
 func (t *CommandExecutionTracker) SetOutcome(success bool, exitCode int, err error, timedOut bool) {
+	if t == nil {
+		return
+	}
 	_ = concurrency.RunInLockWithLogger(
 		&t.mu, LockNameCommandTrackerSetOutcome, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
@@ -176,6 +203,9 @@ func (t *CommandExecutionTracker) SetOutcome(success bool, exitCode int, err err
 
 // ToCommandMetric converts the tracker to a CommandMetric
 func (t *CommandExecutionTracker) ToCommandMetric() *CommandMetric {
+	if t == nil {
+		return nil
+	}
 	var objectsCreated, objectsUpdated, objectsDeleted, actorRoles []string
 	var command, normalizedCmd, priorityPlan, workstream, milestone, actorID, errorStr string
 	var success bool
@@ -241,9 +271,15 @@ func (t *CommandExecutionTracker) ToCommandMetric() *CommandMetric {
 // ExtractFlagsFromCommand extracts flags from a cobra command
 func ExtractFlagsFromCommand(cmd *cobra.Command) map[string]any {
 	flags := make(map[string]any)
+	if cmd == nil || cmd.Flags() == nil {
+		return flags
+	}
 
 	// Get all flags
 	cmd.Flags().VisitAll(func(flag *pflag.Flag) {
+		if flag == nil || flag.Value == nil {
+			return
+		}
 		if flag.Changed {
 			switch flag.Value.Type() {
 			case "string":
@@ -279,6 +315,9 @@ func ExtractFlagsFromCommand(cmd *cobra.Command) map[string]any {
 
 // GetTrackerFromContext gets the command execution tracker from context
 func GetTrackerFromContext(ctx context.Context) *CommandExecutionTracker {
+	if ctx == nil {
+		return nil
+	}
 	if tracker, ok := ctx.Value(cmdExecTrackerKey{}).(*CommandExecutionTracker); ok {
 		return tracker
 	}
@@ -287,6 +326,12 @@ func GetTrackerFromContext(ctx context.Context) *CommandExecutionTracker {
 
 // WithTracker adds a command execution tracker to context
 func WithTracker(ctx context.Context, tracker *CommandExecutionTracker) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if tracker == nil {
+		return ctx
+	}
 	ctx = context.WithValue(ctx, cmdExecTrackerKey{}, tracker)
 	return objectrecord.WithRecorder(ctx, tracker)
 }
