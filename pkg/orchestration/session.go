@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -26,6 +27,7 @@ type ConvergenceSession interface {
 
 // Session struct implements ConvergenceSession using the pipeline package.
 type Session struct {
+	mu      sync.RWMutex
 	logger  logging.Logger
 	agents  []AgentID
 	status  string
@@ -80,12 +82,39 @@ func NewSession(logger logging.Logger, store storage.ObjectStorageProvider) *Ses
 }
 
 func (s *Session) AddAgent(ctx context.Context, agentID AgentID) error {
+	if s == nil {
+		return fmt.Errorf("session is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.agents = append(s.agents, agentID)
 	return nil
 }
 
 func (s *Session) Start(ctx context.Context, topic string, options map[string]any) error {
+	if s == nil || s.pipe == nil {
+		return fmt.Errorf("session or pipeline is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		s.mu.Lock()
+		s.status = objects.ObjectStatusFailed
+		s.mu.Unlock()
+		return err
+	}
+
+	s.mu.Lock()
 	s.status = objects.ObjectStatusRunning
+	agentsCopy := make([]AgentID, len(s.agents))
+	copy(agentsCopy, s.agents)
+	s.mu.Unlock()
 
 	pctx := &pipeline.Context{
 		Ctx: ctx,
@@ -93,7 +122,7 @@ func (s *Session) Start(ctx context.Context, topic string, options map[string]an
 
 	payload := map[string]any{
 		"topic":  topic,
-		"agents": s.agents,
+		"agents": agentsCopy,
 	}
 
 	for k, v := range options {
@@ -101,15 +130,22 @@ func (s *Session) Start(ctx context.Context, topic string, options map[string]an
 	}
 
 	_, err := s.pipe.Run(pctx, payload)
+	s.mu.Lock()
 	if err != nil {
 		s.status = objects.ObjectStatusFailed
+		s.mu.Unlock()
 		return err
 	}
-
 	s.status = objects.ObjectStatusCompleted
+	s.mu.Unlock()
 	return nil
 }
 
 func (s *Session) Status() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.status
 }

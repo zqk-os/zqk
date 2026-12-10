@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -43,11 +44,26 @@ func NewWorktreePool(baseDir string, capacity int) *WorktreePool {
 
 // Acquire requests an exclusive worktree handle with a lease duration.
 func (p *WorktreePool) Acquire(ctx context.Context, agentID string, leaseDuration time.Duration) (*WorktreeHandle, error) {
+	if p == nil {
+		return nil, errors.New("worktree pool is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if err := strutil.ErrorOnBlank(p.baseDir, "worktree pool baseDir is empty"); err != nil {
+		return nil, err
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if p.closed {
 		return nil, errors.New("worktree pool is closed")
+	}
+	if p.allocations == nil {
+		p.allocations = make(map[string]*WorktreeHandle)
 	}
 
 	if len(p.allocations) >= p.capacity {
@@ -55,7 +71,8 @@ func (p *WorktreePool) Acquire(ctx context.Context, agentID string, leaseDuratio
 	}
 
 	seq := atomic.AddUint64(&p.counter, 1)
-	handleID := fmt.Sprintf("wt-%d-%d", time.Now().UnixNano(), seq)
+	now := time.Now().UTC()
+	handleID := fmt.Sprintf("wt-%d-%d", now.UnixNano(), seq)
 	wtPath := filepath.Join(p.baseDir, handleID)
 
 	if err := fileutil.MkdirAll(wtPath, paths.DirPerm750); err != nil {
@@ -66,7 +83,7 @@ func (p *WorktreePool) Acquire(ctx context.Context, agentID string, leaseDuratio
 		ID:          handleID,
 		Path:        wtPath,
 		AgentID:     agentID,
-		LeaseExpiry: time.Now().Add(leaseDuration),
+		LeaseExpiry: now.Add(leaseDuration),
 		InUse:       true,
 	}
 
@@ -76,6 +93,9 @@ func (p *WorktreePool) Acquire(ctx context.Context, agentID string, leaseDuratio
 
 // Release yields the worktree back to the pool and removes the ephemeral directory.
 func (p *WorktreePool) Release(ctx context.Context, handleID string) error {
+	if p == nil {
+		return errors.New("worktree pool is nil")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -91,6 +111,9 @@ func (p *WorktreePool) Release(ctx context.Context, handleID string) error {
 
 // ActiveCount returns the number of worktrees currently checked out.
 func (p *WorktreePool) ActiveCount() int {
+	if p == nil {
+		return 0
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.allocations)
@@ -98,6 +121,9 @@ func (p *WorktreePool) ActiveCount() int {
 
 // Close terminates the pool and cleans up all active allocations.
 func (p *WorktreePool) Close() error {
+	if p == nil {
+		return nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
