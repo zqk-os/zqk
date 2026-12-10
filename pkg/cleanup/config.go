@@ -5,6 +5,7 @@ package cleanup
 
 import (
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -40,15 +41,20 @@ type Step struct {
 
 // UnmarshalYAML implements custom unmarshaling so type and all other keys are captured.
 func (s *Step) UnmarshalYAML(n *yaml.Node) error {
+	if s == nil {
+		return errfmt.Errorf("cleanup: cannot unmarshal into nil Step")
+	}
 	var raw map[string]any
 	if err := n.Decode(&raw); err != nil {
 		return err
 	}
+	var next Step
 	if t, ok := raw[cleanupStepFieldType].(string); ok {
-		s.Type = t
+		next.Type = t
 		delete(raw, cleanupStepFieldType)
 	}
-	s.Params = raw
+	next.Params = raw
+	*s = next
 	return nil
 }
 
@@ -57,6 +63,8 @@ var cleanupConfigs stampmemo.Table[*Config] // keyed by resolved path; stamp is 
 // LoadFromPath loads cleanup config from path. Path is relative to projectRoot unless absolute.
 // Missing file or empty path returns an error.
 func LoadFromPath(projectRoot, path string) (*Config, error) {
+	projectRoot = strings.TrimSpace(projectRoot)
+	path = strings.TrimSpace(path)
 	if path == emptyValue {
 		path = DefaultConfigPath
 	}
@@ -64,6 +72,7 @@ func LoadFromPath(projectRoot, path string) (*Config, error) {
 	if !filepath.IsAbs(path) && projectRoot != emptyValue {
 		full = filepath.Join(projectRoot, path)
 	}
+	full = filepath.Clean(full)
 	return cleanupConfigs.Load(full, stampmemo.Of(full), func() (*Config, error) {
 		return readCleanupConfig(full, path)
 	})
