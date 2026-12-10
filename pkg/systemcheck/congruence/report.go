@@ -344,7 +344,7 @@ func UpdateReportsIndex(reportDir, jsonPath string, report *operational.Congruen
 		logging.Fluent(logger).Debug("Reports index marshal failed").WithError(err).Log()
 		return
 	}
-	if err := fileutil.WriteFile(indexPath, data, paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFileAtomic(indexPath, data, paths.FilePerm600); err != nil {
 		logging.Fluent(logger).Debug("Reports index write failed").Path(indexPath).WithError(err).Log()
 	}
 }
@@ -378,7 +378,7 @@ func WriteDashboardSnapshot(reportDir string, report *operational.CongruenceRepo
 		logging.Fluent(logger).Debug("Dashboard snapshot marshal failed").WithError(err).Log()
 		return
 	}
-	if err := fileutil.WriteFile(path, data, paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFileAtomic(path, data, paths.FilePerm600); err != nil {
 		logging.Fluent(logger).Debug("Dashboard snapshot write failed").Path(path).WithError(err).Log()
 	}
 }
@@ -395,5 +395,5 @@ func WriteReportJSON(path string, report *operational.CongruenceReport, cacheSta
 	if err != nil {
 		return err
 	}
-	return fileutil.WriteFile(path, data, paths.FilePerm600)
+	return fileutil.WriteFileAtomic(path, data, paths.FilePerm600)
 }

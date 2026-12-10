@@ -2,10 +2,12 @@ package congruence
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/operational"
@@ -176,10 +178,10 @@ func RecordFilesystemSnapshotMetrics(projectRoot string, snap *operational.Files
 
 // PruneObjectVolumeChunks removes chunk files in dir older than retentionDays (by ModTime).
 func PruneObjectVolumeChunks(dir string, retentionDays int, logger logging.Logger) {
-	if retentionDays <= 0 {
+	if retentionDays <= 0 || strings.TrimSpace(dir) == "" {
 		return
 	}
-	cutoff := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
+	cutoff := time.Now().UTC().AddDate(0, 0, -retentionDays)
 	entries, err := fileutil.ReadDir(dir)
 	if err != nil {
 		if fileutil.IsNotExist(err) {
@@ -189,17 +191,20 @@ func PruneObjectVolumeChunks(dir string, retentionDays int, logger logging.Logge
 		return
 	}
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() || e.Type()&fs.ModeSymlink != 0 {
+			continue
+		}
+		if appledouble.SkipNameInReadDir(e.Name()) {
 			continue
 		}
 		if filepath.Ext(e.Name()) != ".chunk" {
 			continue
 		}
-		path := filepath.Join(dir, e.Name())
-		info, err := fileutil.Stat(path)
+		info, err := e.Info()
 		if err != nil {
 			continue
 		}
+		path := filepath.Join(dir, e.Name())
 		if info.ModTime().Before(cutoff) {
 			if err := fileutil.Remove(path); err != nil {
 				logging.Fluent(logger).Debug("Object volume prune: remove failed").Path(path).WithError(err).Log()
