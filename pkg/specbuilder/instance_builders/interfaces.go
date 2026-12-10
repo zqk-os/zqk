@@ -1,6 +1,12 @@
 package instance_builders
 
 import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
@@ -47,6 +53,7 @@ type SpecBuilderInterface interface {
 
 // VersionedInstanceBuilderRegistry manages versioned instance builders
 type VersionedInstanceBuilderRegistry struct {
+	mu           sync.RWMutex
 	builders     map[string]map[string]InstanceBuilder // kind -> schema_version -> builder
 	specRegistry SpecBuilderRegistryInterface          // Reference to spec builder registry
 }
@@ -67,9 +74,17 @@ func NewVersionedInstanceBuilderRegistry(specRegistry SpecBuilderRegistryInterfa
 
 // Register registers an instance builder
 func (r *VersionedInstanceBuilderRegistry) Register(builder InstanceBuilder) {
+	if r == nil || builder == nil {
+		return
+	}
 	kind := builder.GetKind()
 	version := builder.GetSchemaVersion()
 
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.builders == nil {
+		r.builders = make(map[string]map[string]InstanceBuilder)
+	}
 	if r.builders[kind] == nil {
 		r.builders[kind] = make(map[string]InstanceBuilder)
 	}
@@ -78,6 +93,11 @@ func (r *VersionedInstanceBuilderRegistry) Register(builder InstanceBuilder) {
 
 // GetBuilder returns the builder for a specific kind and schema version
 func (r *VersionedInstanceBuilderRegistry) GetBuilder(kind, schemaVersion string) (InstanceBuilder, error) {
+	if r == nil {
+		return nil, errfmt.Errorf("instance builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if r.builders[kind] == nil {
 		return nil, errfmt.Errorf("no builders found for kind: %s", kind)
 	}
@@ -90,13 +110,18 @@ func (r *VersionedInstanceBuilderRegistry) GetBuilder(kind, schemaVersion string
 
 // GetLatestVersion returns the latest schema version for a kind
 func (r *VersionedInstanceBuilderRegistry) GetLatestVersion(kind string) (string, error) {
+	if r == nil {
+		return "", errfmt.Errorf("instance builder registry is nil")
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	if len(r.builders[kind]) == 0 {
 		return "", errfmt.Errorf("no builders found for kind: %s", kind)
 	}
 
-	// Find latest version (assuming semantic versioning)
+	// Find latest version deterministically using numeric semantic version comparison.
 	latest := ""
-	for version := range r.builders[kind] {
+	for _, version := range slices.Sorted(maps.Keys(r.builders[kind])) {
 		if latest == emptyValue || compareVersions(version, latest) > 0 {
 			latest = version
 		}
@@ -104,26 +129,57 @@ func (r *VersionedInstanceBuilderRegistry) GetLatestVersion(kind string) (string
 	return latest, nil
 }
 
-// GetAllKinds returns all kinds that have instance builders
+// GetAllKinds returns all kinds that have instance builders in deterministic sorted order
 func (r *VersionedInstanceBuilderRegistry) GetAllKinds() []string {
-	kinds := make([]string, 0, len(r.builders))
-	for kind := range r.builders {
-		kinds = append(kinds, kind)
+	if r == nil {
+		return nil
 	}
-	return kinds
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Sorted(maps.Keys(r.builders))
+}
+
+func parseSemver(v string) (major, minor, patch int, ok bool) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if n, err := fmt.Sscanf(v, "%d.%d.%d", &major, &minor, &patch); err == nil && n == 3 {
+		return major, minor, patch, true
+	}
+	if n, err := fmt.Sscanf(v, "%d_%d_%d", &major, &minor, &patch); err == nil && n == 3 {
+		return major, minor, patch, true
+	}
+	return 0, 0, 0, false
 }
 
 // compareVersions compares two semantic version strings (major.minor.patch).
 // For the canonical default object schema version, see pkg/objects.DefaultSchemaVersion.
 // Returns: >0 if v1 > v2, 0 if v1 == v2, <0 if v1 < v2
 func compareVersions(v1, v2 string) int {
-	// Simple comparison - for proper semantic versioning, use a library
-	// For now, assume format "major.minor.patch"
-	// This is a simplified comparison
 	if v1 == v2 {
 		return 0
 	}
-	// For simplicity, just compare strings (works for most cases)
+	maj1, min1, pat1, ok1 := parseSemver(v1)
+	maj2, min2, pat2, ok2 := parseSemver(v2)
+	if ok1 && ok2 {
+		if maj1 != maj2 {
+			if maj1 > maj2 {
+				return 1
+			}
+			return -1
+		}
+		if min1 != min2 {
+			if min1 > min2 {
+				return 1
+			}
+			return -1
+		}
+		if pat1 != pat2 {
+			if pat1 > pat2 {
+				return 1
+			}
+			return -1
+		}
+		return 0
+	}
 	if v1 > v2 {
 		return 1
 	}

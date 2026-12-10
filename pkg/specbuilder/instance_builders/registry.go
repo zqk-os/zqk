@@ -8,7 +8,6 @@ import (
 
 var (
 	globalInstanceBuilderRegistry   *VersionedInstanceBuilderRegistry
-	instanceBuilderRegistryOnce     sync.Once
 	globalInstanceBuilderRegistryMu sync.RWMutex
 )
 
@@ -31,14 +30,15 @@ func RegisterBuilder(builder InstanceBuilder) {
 // GetGlobalRegistry returns the global instance builder registry
 // Note: This requires setting the spec registry first via SetSpecRegistry
 func GetGlobalRegistry() *VersionedInstanceBuilderRegistry {
-	instanceBuilderRegistryOnce.Do(func() {
-		// Create registry without spec registry initially
-		// Caller must set spec registry via SetSpecRegistry
+	var reg *VersionedInstanceBuilderRegistry
+	_ = concurrency.RunInLock(&globalInstanceBuilderRegistryMu, func() error {
 		if globalInstanceBuilderRegistry == nil {
 			globalInstanceBuilderRegistry = NewVersionedInstanceBuilderRegistry(nil)
 		}
+		reg = globalInstanceBuilderRegistry
+		return nil
 	})
-	return globalInstanceBuilderRegistry
+	return reg
 }
 
 // SetSpecRegistry sets the spec builder registry for the global instance builder registry
@@ -48,7 +48,9 @@ func SetSpecRegistry(specRegistry SpecBuilderRegistryInterface) {
 		if globalInstanceBuilderRegistry == nil {
 			globalInstanceBuilderRegistry = NewVersionedInstanceBuilderRegistry(specRegistry)
 		} else {
+			globalInstanceBuilderRegistry.mu.Lock()
 			globalInstanceBuilderRegistry.specRegistry = specRegistry
+			globalInstanceBuilderRegistry.mu.Unlock()
 		}
 		return nil
 	})
