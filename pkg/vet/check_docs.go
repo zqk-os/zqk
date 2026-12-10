@@ -200,9 +200,15 @@ func checkTopicCharacterBudgets(file, content string, maxChars int, failOnOverfl
 	return findings
 }
 
+const (
+	docScannerInitBuf = 64 * 1024
+	docScannerMaxBuf  = 4 * 1024 * 1024
+)
+
 func scanDocumentLines(content string, handler func(lineNum int, line string) []Finding) []Finding {
 	var findings []Finding
 	scanner := bufio.NewScanner(strings.NewReader(content))
+	scanner.Buffer(make([]byte, 0, docScannerInitBuf), docScannerMaxBuf)
 	lineNum := 0
 	for scanner.Scan() {
 		lineNum++
