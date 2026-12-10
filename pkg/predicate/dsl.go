@@ -246,6 +246,9 @@ func SplitPredicates(expr string) ([]string, error) {
 			cur.WriteRune(r)
 		}
 	}
+	if inQuote {
+		return nil, fmt.Errorf("unterminated quote %q in predicate expression: %q", quoteChar, expr)
+	}
 	part := strings.TrimSpace(cur.String())
 	if part != "" {
 		preds = append(preds, part)
@@ -417,8 +420,9 @@ func validateAstAndNumericPredicate(name, arg string) (bool, error) {
 		return true, nil
 
 	case GateTitleBodyCohesion:
-		if _, err := strconv.Atoi(arg); err != nil {
-			return true, fmt.Errorf("title_body_cohesion requires integer minimum shared stems, got %q", arg)
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 0 {
+			return true, fmt.Errorf("title_body_cohesion requires non-negative integer minimum shared stems, got %q", arg)
 		}
 		return true, nil
 
@@ -455,6 +459,9 @@ func validatePathOrIdentifier(val, predType string) error {
 	val = strings.TrimSpace(val)
 	if val == "" {
 		return fmt.Errorf("%s argument cannot be empty", predType)
+	}
+	if strings.Contains(val, "..") {
+		return fmt.Errorf("%s argument %q cannot contain path traversal '..'", predType, val)
 	}
 	for _, r := range val {
 		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '/' || r == '.') {
