@@ -3,8 +3,10 @@ package overseer
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -154,6 +156,24 @@ func ShouldCleanLegacyPlistForRoot(label, plistWorkingDir, targetAbsRoot string)
 	return true
 }
 
+func escapePlistText(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func sanitizeSystemdLine(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+}
+
+func quoteSystemdArg(s string) string {
+	clean := sanitizeSystemdLine(s)
+	if strings.ContainsAny(clean, " \t\"'\\") {
+		return strconv.Quote(clean)
+	}
+	return clean
+}
+
 // GenerateLaunchdPlist returns the launchd plist definition for the overseer.
 func GenerateLaunchdPlist(absRoot, exePath string) string {
 	label := OverseerUnitLabel(absRoot)
@@ -195,13 +215,15 @@ func GenerateLaunchdPlist(absRoot, exePath string) string {
   <string>%s</string>
 </dict>
 </plist>
-`, label, exePath, absRoot, home, absRoot, stdout, stderr)
+`, escapePlistText(label), escapePlistText(exePath), escapePlistText(absRoot), escapePlistText(home), escapePlistText(absRoot), escapePlistText(stdout), escapePlistText(stderr))
 }
 
 // GenerateSystemdService returns the systemd unit definition for the overseer.
 func GenerateSystemdService(absRoot, exePath string) string {
-	stdout := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stdout.log")
-	stderr := filepath.Join(absRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stderr.log")
+	cleanRoot := sanitizeSystemdLine(absRoot)
+	stdout := sanitizeSystemdLine(filepath.Join(cleanRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stdout.log"))
+	stderr := sanitizeSystemdLine(filepath.Join(cleanRoot, paths.ProjectDataDir, paths.LogsDir, "overseer.stderr.log"))
+	envVal := quoteSystemdArg("ZQK_PROJECT_ROOT=" + cleanRoot)
 
 	return fmt.Sprintf(`[Unit]
 Description=ZQK Process Group Overseer (%s)
@@ -216,9 +238,9 @@ RestartSec=5s
 KillMode=process
 StandardOutput=append:%s
 StandardError=append:%s
-Environment=ZQK_PROJECT_ROOT=%s
+Environment=%s
 
 [Install]
 WantedBy=default.target
-`, absRoot, absRoot, exePath, stdout, stderr, absRoot)
+`, cleanRoot, cleanRoot, quoteSystemdArg(exePath), stdout, stderr, envVal)
 }
