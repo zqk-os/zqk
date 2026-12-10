@@ -1,15 +1,28 @@
 package bootstrap
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // RestoreState restores all specs from a bootstrap capture to the target directory
 func RestoreState(capture *BootstrapCapture, targetDir string, force bool) error {
+	if capture == nil {
+		return errfmt.Newf("bootstrap capture cannot be nil")
+	}
+	if err := strutil.ErrorOnBlank(targetDir, "target directory is required"); err != nil {
+		return err
+	}
+	targetDir = strings.TrimSpace(targetDir)
+
 	// Restore object specs
 	specsDir := filepath.Join(targetDir, "object_specs")
 	if err := restoreDirectory(capture.ObjectSpecs, specsDir, force); err != nil {
@@ -49,9 +62,13 @@ func restoreDirectory(files map[string][]byte, targetDir string, force bool) err
 		return errfmt.Errorf("failed to create directory %s: %w", targetDir, err)
 	}
 
-	for filename, content := range files {
-		// Handle subdirectory paths (e.g., "built-in/component_lifecycle.yaml")
-		filePath := filepath.Join(targetDir, filename)
+	for _, filename := range slices.Sorted(maps.Keys(files)) {
+		content := files[filename]
+		// Handle subdirectory paths (e.g., "built-in/component_lifecycle.yaml") while blocking traversal
+		filePath, err := safepath.JoinUnderRoot(targetDir, filename)
+		if err != nil {
+			return errfmt.Errorf("invalid restore path %q: %w", filename, err)
+		}
 
 		// Check if file exists
 		if _, err := fileutil.Stat(filePath); err == nil && !force {
@@ -63,8 +80,8 @@ func restoreDirectory(files map[string][]byte, targetDir string, force bool) err
 			return errfmt.Errorf("failed to create directory for %s: %w", filePath, err)
 		}
 
-		// Write file
-		if err := fileutil.WriteFile(filePath, content, paths.FilePerm644); err != nil {
+		// Write file atomically
+		if err := fileutil.WriteFileAtomic(filePath, content, paths.FilePerm644); err != nil {
 			return errfmt.Errorf("failed to write file %s: %w", filePath, err)
 		}
 	}
@@ -74,16 +91,24 @@ func restoreDirectory(files map[string][]byte, targetDir string, force bool) err
 
 // restoreConfigFiles restores config files to the target directory (top-level)
 func restoreConfigFiles(files map[string][]byte, targetDir string, force bool) error {
-	for filename, content := range files {
-		filePath := filepath.Join(targetDir, filename)
+	if err := fileutil.MkdirAll(targetDir, paths.DirPerm755); err != nil {
+		return errfmt.Errorf("failed to create directory %s: %w", targetDir, err)
+	}
+
+	for _, filename := range slices.Sorted(maps.Keys(files)) {
+		content := files[filename]
+		filePath, err := safepath.JoinUnderRoot(targetDir, filename)
+		if err != nil {
+			return errfmt.Errorf("invalid config restore path %q: %w", filename, err)
+		}
 
 		// Check if file exists
 		if _, err := fileutil.Stat(filePath); err == nil && !force {
 			return errfmt.Errorf("config file already exists (use --force to overwrite): %s", filePath)
 		}
 
-		// Write file
-		if err := fileutil.WriteFile(filePath, content, paths.FilePerm644); err != nil {
+		// Write file atomically
+		if err := fileutil.WriteFileAtomic(filePath, content, paths.FilePerm644); err != nil {
 			return errfmt.Errorf("failed to write config file %s: %w", filePath, err)
 		}
 	}
