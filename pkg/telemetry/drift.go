@@ -42,6 +42,12 @@ func NewDriftDetector(bus EventBus, logger logging.Logger) *DriftDetector {
 // CheckDrift checks if the current metric deviates from the baseline by more than 10%.
 // If it does, a DriftEvent is published to the internal event bus.
 func (d *DriftDetector) CheckDrift(ctx context.Context, jobID string, processID int, metricName string, baseline, current float64) error {
+	if d == nil {
+		return fmt.Errorf("telemetry: drift detector is nil")
+	}
+	if math.IsNaN(baseline) || math.IsInf(baseline, 0) || math.IsNaN(current) || math.IsInf(current, 0) {
+		return fmt.Errorf("telemetry: non-finite drift metric values (baseline=%v, current=%v)", baseline, current)
+	}
 	if baseline == 0 {
 		return nil // Cannot calculate percentage of 0 baseline
 	}

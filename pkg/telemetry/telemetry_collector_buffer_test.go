@@ -547,18 +547,7 @@ func TestMemoryCap_InternalExceededAlreadyAndCalculations(t *testing.T) {
 		t.Fatalf("unexpected memory cap limit: %d", cap.limit)
 	}
 
-	alreadyEmpty := cap.exceededAlready()
-	if !alreadyEmpty {
-		t.Fatal("expected exceededAlready to return true when exceeded channel is empty")
-	}
-
-	cap.exceeded <- struct{}{}
-	alreadyLoaded := cap.exceededAlready()
-	if alreadyLoaded {
-		t.Fatal("expected exceededAlready to return false when token is popped from channel")
-	}
-
-	cap.currentRSS = 50 * 1024 * 1024
+	cap.currentRSS.Store(50 * 1024 * 1024)
 	if cap.IsExceeded() {
 		t.Fatal("expected IsExceeded to be false when RSS is below limit")
 	}
@@ -568,7 +557,7 @@ func TestMemoryCap_InternalExceededAlreadyAndCalculations(t *testing.T) {
 		t.Fatal("expected IsExceeded to be true when token is in exceeded channel")
 	}
 
-	cap.currentRSS = -100
+	cap.currentRSS.Store(-100)
 	usageNegative := cap.GetUsage()
 	if usageNegative.RSS != 0 {
 		t.Fatalf("expected negative currentRSS to be normalized to 0, got %f", usageNegative.RSS)

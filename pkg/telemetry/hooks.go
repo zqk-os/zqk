@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"time"
 )
@@ -65,16 +66,22 @@ func NewInMemoryHook(capacity int) *InMemoryHook {
 
 // OnSpanStart tracks span start time and contextual tags.
 func (h *InMemoryHook) OnSpanStart(ctx context.Context, operation string, tags map[string]string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	entry := spanContextEntry{
 		operation: operation,
-		tags:      tags,
-		startTime: time.Now(),
+		tags:      maps.Clone(tags),
+		startTime: time.Now().UTC(),
 	}
 	return context.WithValue(ctx, spanKey{}, entry)
 }
 
 // OnSpanEnd records the completed span into the ring-buffer.
 func (h *InMemoryHook) OnSpanEnd(ctx context.Context, err error) {
+	if h == nil || ctx == nil {
+		return
+	}
 	val := ctx.Value(spanKey{})
 	if val == nil {
 		return
@@ -86,7 +93,7 @@ func (h *InMemoryHook) OnSpanEnd(ctx context.Context, err error) {
 	duration := time.Since(entry.startTime)
 	record := SpanRecord{
 		Operation: entry.operation,
-		Tags:      entry.tags,
+		Tags:      maps.Clone(entry.tags),
 		StartTime: entry.startTime,
 		Duration:  duration,
 	}
@@ -96,50 +103,84 @@ func (h *InMemoryHook) OnSpanEnd(ctx context.Context, err error) {
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.spans) >= h.capacity {
-		h.spans = h.spans[1:]
+	capLimit := h.capacity
+	if capLimit <= 0 {
+		capLimit = 1024
+		h.capacity = capLimit
+	}
+	if len(h.spans) >= capLimit {
+		copy(h.spans, h.spans[1:])
+		h.spans[len(h.spans)-1] = record
+		return
 	}
 	h.spans = append(h.spans, record)
 }
 
 // RecordMetric appends a metric record to the in-memory ring-buffer.
 func (h *InMemoryHook) RecordMetric(ctx context.Context, name string, value float64, tags map[string]string) {
+	if h == nil {
+		return
+	}
 	record := MetricRecord{
 		Name:      name,
 		Value:     value,
-		Tags:      tags,
-		Timestamp: time.Now(),
+		Tags:      maps.Clone(tags),
+		Timestamp: time.Now().UTC(),
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.metrics) >= h.capacity {
-		h.metrics = h.metrics[1:]
+	capLimit := h.capacity
+	if capLimit <= 0 {
+		capLimit = 1024
+		h.capacity = capLimit
+	}
+	if len(h.metrics) >= capLimit {
+		copy(h.metrics, h.metrics[1:])
+		h.metrics[len(h.metrics)-1] = record
+		return
 	}
 	h.metrics = append(h.metrics, record)
 }
 
 // GetRecentSpans returns a snapshot of recorded spans.
 func (h *InMemoryHook) GetRecentSpans() []SpanRecord {
+	if h == nil {
+		return nil
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	out := make([]SpanRecord, len(h.spans))
-	copy(out, h.spans)
+	for i, s := range h.spans {
+		s.Tags = maps.Clone(s.Tags)
+		out[i] = s
+	}
 	return out
 }
 
 // GetRecentMetrics returns a snapshot of recorded metrics.
 func (h *InMemoryHook) GetRecentMetrics() []MetricRecord {
+	if h == nil {
+		return nil
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	out := make([]MetricRecord, len(h.metrics))
-	copy(out, h.metrics)
+	for i, m := range h.metrics {
+		m.Tags = maps.Clone(m.Tags)
+		out[i] = m
+	}
 	return out
 }
 
 // Clear resets the buffered spans and metrics.
 func (h *InMemoryHook) Clear() {
+	if h == nil {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	clear(h.spans)
+	clear(h.metrics)
 	h.spans = h.spans[:0]
 	h.metrics = h.metrics[:0]
 }
@@ -168,6 +209,9 @@ func GlobalManager() *Manager {
 
 // GetHooks returns a copy of registered hooks.
 func (m *Manager) GetHooks() []Hook {
+	if m == nil {
+		return nil
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]Hook, len(m.hooks))
@@ -177,6 +221,9 @@ func (m *Manager) GetHooks() []Hook {
 
 // RegisterHook adds a new hook to the manager.
 func (m *Manager) RegisterHook(hook Hook) {
+	if m == nil || hook == nil {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hooks = append(m.hooks, hook)

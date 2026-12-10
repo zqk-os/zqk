@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/shirou/gopsutil/v3/process"
@@ -44,7 +45,7 @@ type MemoryCap struct {
 	strict     bool
 	exceeded   chan struct{}
 	pid        int
-	currentRSS int64
+	currentRSS atomic.Int64
 	cancel     context.CancelFunc // manages the background monitor goroutine
 }
 
@@ -89,8 +90,8 @@ func (c *MemoryCap) startMonitor(ctx context.Context) {
 		case <-ticker.C:
 			rss, err := c.rssForPID(c.pid)
 			if err == nil {
-				c.currentRSS = rss
-				if rss > c.limit && !c.exceededAlready() {
+				c.currentRSS.Store(rss)
+				if rss > c.limit {
 					select {
 					case c.exceeded <- struct{}{}:
 					default:
@@ -101,18 +102,12 @@ func (c *MemoryCap) startMonitor(ctx context.Context) {
 	}
 }
 
-func (c *MemoryCap) exceededAlready() bool {
-	select {
-	case <-c.exceeded:
-		return false
-	default:
-		return true
-	}
-}
-
 // IsExceeded reports whether RSS has crossed the configured limit.
 func (c *MemoryCap) IsExceeded() bool {
-	if c.currentRSS > c.limit {
+	if c == nil {
+		return false
+	}
+	if c.currentRSS.Load() > c.limit {
 		return true
 	}
 	select {
@@ -125,7 +120,10 @@ func (c *MemoryCap) IsExceeded() bool {
 
 // GetUsage returns a snapshot of RSS state. Zero values if monitor has not ticked yet.
 func (c *MemoryCap) GetUsage() RSSUsage {
-	rss := c.currentRSS
+	if c == nil {
+		return RSSUsage{Timestamp: time.Now().UTC()}
+	}
+	rss := c.currentRSS.Load()
 	if rss < 0 {
 		rss = 0
 	}
@@ -135,13 +133,16 @@ func (c *MemoryCap) GetUsage() RSSUsage {
 		LimitBytes:  c.limit,
 		Remaining:   c.limit - rss,
 		PercentUsed: c.percentUsed(rss),
-		Timestamp:   time.Now(),
+		Timestamp:   time.Now().UTC(),
 	}
 }
 
 // simulateAtCap sets currentRSS to limit+1 for testing.
 func (c *MemoryCap) simulateAtCap() {
-	c.currentRSS = c.limit + 1
+	if c == nil {
+		return
+	}
+	c.currentRSS.Store(c.limit + 1)
 }
 
 // rssForPID reads live RSS from gopsutil.
