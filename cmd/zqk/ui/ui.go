@@ -1,10 +1,12 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/brand"
@@ -32,8 +34,14 @@ func NewUICmd() *cobra.Command {
 			}
 			if web {
 				port, err := cmd.Flags().GetInt("port")
-				if err != nil || port <= 0 {
+				if err != nil {
+					return err
+				}
+				if port <= 0 {
 					port = 8080
+				}
+				if port > 65535 {
+					return fmt.Errorf("invalid --port %d: must be <= 65535", port)
 				}
 				server := studio.NewServer(projectRoot)
 
@@ -56,10 +64,12 @@ func NewUICmd() *cobra.Command {
 				if err := cli.WriteOutput(cmd, []byte(fmt.Sprintf("⚡ ZQK Knowledge Kernel Visual Studio running at http://%s (Press Ctrl+C to stop)\n", server.Addr()))); err != nil {
 					return err
 				}
-				sigCtx, sigCancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+				sigCtx, sigCancel := signal.NotifyContext(proc.OperationContext(), os.Interrupt, syscall.SIGTERM)
 				defer sigCancel()
 				<-sigCtx.Done()
-				return server.Shutdown(proc.OperationContext())
+				shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer shutdownCancel()
+				return server.Shutdown(shutdownCtx)
 			}
 
 			tab, err := cmd.Flags().GetString("tab")
