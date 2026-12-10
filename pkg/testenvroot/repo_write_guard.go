@@ -2,6 +2,8 @@ package testenvroot
 
 import (
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -22,6 +24,9 @@ type GuardStateSnapshot struct {
 
 // SnapshotRepoState records the state of .zqk/process under repoRoot.
 func SnapshotRepoState(repoRoot string) (*GuardStateSnapshot, error) {
+	if strings.TrimSpace(repoRoot) == "" {
+		return nil, errfmt.Errorf("repo root is required")
+	}
 	absRepo, err := filepath.Abs(repoRoot)
 	if err != nil {
 		return nil, errfmt.Errorf("failed to resolve repo root: %w", err)
@@ -56,7 +61,7 @@ func SnapshotRepoState(repoRoot string) (*GuardStateSnapshot, error) {
 	return snap, nil
 }
 
-// VerifyNoMutations asserts that no files in the snapshot were modified or added.
+// VerifyNoMutations asserts that no files in the snapshot were modified, added, or deleted.
 func (s *GuardStateSnapshot) VerifyNoMutations() error {
 	if s == nil || s.repoRoot == "" {
 		return nil
@@ -66,6 +71,7 @@ func (s *GuardStateSnapshot) VerifyNoMutations() error {
 		filepath.Join(s.repoRoot, paths.ProcessDir),
 	}
 
+	seen := make(map[string]bool, len(s.files))
 	for _, dir := range dirsToWatch {
 		if _, err := fileutil.Stat(dir); fileutil.IsNotExist(err) {
 			continue
@@ -76,6 +82,7 @@ func (s *GuardStateSnapshot) VerifyNoMutations() error {
 				return nil
 			}
 			if !info.IsDir() {
+				seen[p] = true
 				origMod, existed := s.files[p]
 				if !existed {
 					violated = "new file created in repo process dir: " + p
@@ -93,6 +100,19 @@ func (s *GuardStateSnapshot) VerifyNoMutations() error {
 		}
 		if violated != "" {
 			return errfmt.Errorf("test isolation gate violation: %s", violated)
+		}
+	}
+
+	if len(seen) < len(s.files) {
+		missing := make([]string, 0, len(s.files)-len(seen))
+		for p := range s.files {
+			if !seen[p] {
+				missing = append(missing, p)
+			}
+		}
+		if len(missing) > 0 {
+			slices.Sort(missing)
+			return errfmt.Errorf("test isolation gate violation: file deleted from repo process dir: %s", missing[0])
 		}
 	}
 
