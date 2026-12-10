@@ -2,13 +2,15 @@ package whatsnext
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	strutil "github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/walutil"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // CapStages is the ordered CAP loop. Selection peeks; advance is explicit after
@@ -56,8 +58,14 @@ func capAdvanceJournalPath(projectRoot string) string {
 
 // PeekCAPStage returns the current CAP stage without advancing the cycle.
 func PeekCAPStage(projectRoot string) string {
+	if strings.TrimSpace(projectRoot) == "" {
+		return CapStages[0]
+	}
 	stateFile := capCyclePath(projectRoot)
-	fileutil.EnsureDir(filepath.Dir(stateFile)) //nolint:gosec
+	info, err := fileutil.Lstat(stateFile)
+	if err != nil || !info.Mode().IsRegular() {
+		return CapStages[0]
+	}
 	b, err := fileutil.ReadFile(stateFile)
 	if err != nil {
 		return CapStages[0]
@@ -77,17 +85,28 @@ func PeekCAPStage(projectRoot string) string {
 // EnsureCAPStage writes stage as the current pointer without advancing past it.
 // Prefer AdvanceCAPStageFromOrchestrator for production advances (journaled).
 func EnsureCAPStage(projectRoot, stage string) {
-	if stage == "" {
+	if strings.TrimSpace(projectRoot) == "" || strings.TrimSpace(stage) == "" {
 		return
 	}
 	stateFile := capCyclePath(projectRoot)
 	fileutil.EnsureDir(filepath.Dir(stateFile)) //nolint:gosec
-	_ = fileutil.WriteStandardFile(stateFile, []byte(stage))
+	if info, err := fileutil.Lstat(stateFile); err == nil && !info.Mode().IsRegular() {
+		return
+	}
+	_ = fileutil.WriteFileAtomic(stateFile, []byte(strings.TrimSpace(stage)), paths.FilePerm600)
 }
 
 // LastCapAdvanceJournalEntry returns the last journal line, if any.
 func LastCapAdvanceJournalEntry(projectRoot string) (CapAdvanceJournalEntry, bool) {
-	b, err := fileutil.ReadFile(capAdvanceJournalPath(projectRoot))
+	if strings.TrimSpace(projectRoot) == "" {
+		return CapAdvanceJournalEntry{}, false
+	}
+	journalPath := capAdvanceJournalPath(projectRoot)
+	info, err := fileutil.Lstat(journalPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return CapAdvanceJournalEntry{}, false
+	}
+	b, err := fileutil.ReadFile(journalPath)
 	if err != nil || len(b) == 0 {
 		return CapAdvanceJournalEntry{}, false
 	}
@@ -126,13 +145,19 @@ func RestoreCAPStageFromJournal(projectRoot string) (string, bool) {
 
 // AppendCapAdvanceJournal writes one JSONL advance record.
 func AppendCapAdvanceJournal(projectRoot string, e CapAdvanceJournalEntry) error {
+	if err := strutil.ErrorOnBlank(projectRoot, "cap_cycle: projectRoot cannot be empty"); err != nil {
+		return err
+	}
 	if e.Timestamp == "" {
-		e.Timestamp = time.Now().UTC().Format(time.RFC3339)
+		e.Timestamp = zqktime.NowRFC3339UTC()
 	}
 	if e.Source == "" {
 		e.Source = "cap_orchestrator"
 	}
 	path := capAdvanceJournalPath(projectRoot)
+	if info, err := fileutil.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("cap_cycle: refusing to append to non-regular journal %s", path)
+	}
 	return walutil.AppendJSONLine(path, e)
 }
 
