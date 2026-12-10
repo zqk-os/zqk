@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"slices"
+
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -17,7 +19,7 @@ func resolveKindTraitMap(kind string) (map[string]bool, *objects.TraitRegistry, 
 	}
 
 	objSpec, err := specLoader.LoadSpecWithInheritance(kind + ".yaml")
-	if err != nil {
+	if err != nil || objSpec == nil {
 		return nil, nil, nil
 	}
 
@@ -145,11 +147,12 @@ func GetCommandTraitRequirements(spec *CommandSpec) []string {
 		}
 	}
 
-	// Convert to slice
+	// Convert to deterministic sorted slice
 	result := make([]string, 0, len(traits))
 	for trait := range traits {
 		result = append(result, trait)
 	}
+	slices.Sort(result)
 
 	return result
 }
