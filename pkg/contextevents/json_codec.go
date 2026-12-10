@@ -2,6 +2,7 @@ package contextevents
 
 import (
 	"encoding/json"
+	"errors"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -41,10 +42,14 @@ func (r Record) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON accepts canonical keys plus legacy backlog/convergence keys from earlier writers.
 func (r *Record) UnmarshalJSON(data []byte) error {
+	if r == nil {
+		return errors.New("contextevents: cannot unmarshal into nil Record")
+	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
+	var next Record
 	decodeStr := func(key string, dest *string) {
 		rm, ok := raw[key]
 		if !ok || len(rm) == 0 || string(rm) == "null" {
@@ -66,23 +71,23 @@ func (r *Record) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
-	decodeStr(WireTsRFC3339, &r.TsRFC3339)
-	decodeStr(objects.FieldKeySchemaVersion, &r.SchemaVersion)
-	decodeStr(objects.FieldKeyEventType, &r.EventType)
-	decodeStr(objects.FieldKeySource, &r.Source)
-	decodeStr(WireCorrelationID, &r.CorrelationID)
-	decodeStr(WireJobID, &r.JobID)
-	decodeStr(objects.FieldKeyNote, &r.Note)
-	decodeStr(objects.FieldKeyConvergenceSessionRef, &r.ConvergenceSessionRef)
-	if r.ConvergenceSessionRef == "" {
-		decodeStr(wireLegacyConvergenceSessionID, &r.ConvergenceSessionRef)
+	decodeStr(WireTsRFC3339, &next.TsRFC3339)
+	decodeStr(objects.FieldKeySchemaVersion, &next.SchemaVersion)
+	decodeStr(objects.FieldKeyEventType, &next.EventType)
+	decodeStr(objects.FieldKeySource, &next.Source)
+	decodeStr(WireCorrelationID, &next.CorrelationID)
+	decodeStr(WireJobID, &next.JobID)
+	decodeStr(objects.FieldKeyNote, &next.Note)
+	decodeStr(objects.FieldKeyConvergenceSessionRef, &next.ConvergenceSessionRef)
+	if next.ConvergenceSessionRef == "" {
+		decodeStr(wireLegacyConvergenceSessionID, &next.ConvergenceSessionRef)
 	}
 
 	if xs := decodeStrSlice(objects.FieldKeyCriteriaRefs); xs != nil {
-		r.CriteriaRefs = *xs
+		next.CriteriaRefs = *xs
 	}
 	if xs := decodeStrSlice(objects.FieldKeyBacklogItemRefs, wireLegacyBacklogItemIDs); xs != nil {
-		r.BacklogItemRefs = *xs
+		next.BacklogItemRefs = *xs
 	}
 
 	rm, ok := raw[objects.FieldKeyPayload]
@@ -91,7 +96,8 @@ func (r *Record) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(rm, &pl); err != nil {
 			return err
 		}
-		r.Payload = pl
+		next.Payload = pl
 	}
+	*r = next
 	return nil
 }
