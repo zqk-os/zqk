@@ -14,6 +14,11 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+var (
+	releaseNoteStubRe  = regexp.MustCompile(`(?i)\b(TODO|TBD|FIXME|WIP|PLACEHOLDER)\b`)
+	releaseNoteTrackRe = regexp.MustCompile(`(?i)(//\s*[T]RACK:|[T]RACK:\s*[B]LI-|[T]RACK:\s*[R]EQ-)`)
+)
+
 // ReleaseNotesOptions configures verification criteria for release note documentation.
 type ReleaseNotesOptions struct {
 	ReleasesDir               string
@@ -125,8 +130,7 @@ func (c *ReleaseNotesChecker) VerifyFile(filePath string) (*ReleaseNotesFileResu
 
 	// Disallow unexpanded stubs
 	if c.opts.DisallowUnexpandedStubs {
-		stubRegex := regexp.MustCompile(`(?i)\b(TODO|TBD|FIXME|WIP|PLACEHOLDER)\b`)
-		if matches := stubRegex.FindAllString(rawContent, -1); len(matches) > 0 {
+		if matches := releaseNoteStubRe.FindAllString(rawContent, -1); len(matches) > 0 {
 			result.Issues = append(result.Issues, fmt.Sprintf(
 				"release note contains %d unexpanded stub markers (%v)", len(matches), matches,
 			))
@@ -135,8 +139,7 @@ func (c *ReleaseNotesChecker) VerifyFile(filePath string) (*ReleaseNotesFileResu
 
 	// Disallow unscrubbed tracking tags and internal kernel ids
 	if c.opts.DisallowInternalKernelIDs {
-		trackRegex := regexp.MustCompile(`(?i)(//\s*[T]RACK:|[T]RACK:\s*[B]LI-|[T]RACK:\s*[R]EQ-)`)
-		if matches := trackRegex.FindAllString(rawContent, -1); len(matches) > 0 {
+		if matches := releaseNoteTrackRe.FindAllString(rawContent, -1); len(matches) > 0 {
 			result.Issues = append(result.Issues, fmt.Sprintf(
 				"release note contains %d studio TRACK markers (%v)", len(matches), matches,
 			))
