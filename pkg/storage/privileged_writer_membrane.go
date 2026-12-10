@@ -51,6 +51,11 @@ func DefaultPrivilegedWriterSocketPath(projectRoots ...string) string {
 	return filepath.Join(fileutil.TempDir(), name)
 }
 
+func isPathWithinDir(cleanPath, baseDir string) bool {
+	base := filepath.Clean(baseDir)
+	return cleanPath == base || strings.HasPrefix(cleanPath, base+string(filepath.Separator))
+}
+
 func isGlobalTempSocket(path string) bool {
 	clean := filepath.Clean(path)
 	// Project-scoped sockets under .zqk/run or a hashed user-private runtime dir
@@ -59,11 +64,10 @@ func isGlobalTempSocket(path string) bool {
 		paths.IsShortRuntimeSocketPath(clean) {
 		return false
 	}
-	tempDir := filepath.Clean(fileutil.TempDir())
-	return strings.HasPrefix(clean, tempDir) ||
-		strings.HasPrefix(clean, "/tmp") ||
-		strings.HasPrefix(clean, "/var/tmp") ||
-		strings.HasPrefix(clean, "/private/tmp")
+	return isPathWithinDir(clean, fileutil.TempDir()) ||
+		isPathWithinDir(clean, "/tmp") ||
+		isPathWithinDir(clean, "/var/tmp") ||
+		isPathWithinDir(clean, "/private/tmp")
 }
 
 func resolvePrivilegedWriterSocketPath(projectRoots ...string) string {

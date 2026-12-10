@@ -338,7 +338,7 @@ func ValidateSafeCommand(cmd string, projectRoot string) error {
 		}
 		if filepath.IsAbs(token) {
 			cleanToken := filepath.Clean(token)
-			if cleanRoot == "" || !strings.HasPrefix(cleanToken, cleanRoot) {
+			if cleanRoot == "" || (cleanToken != cleanRoot && !strings.HasPrefix(cleanToken, cleanRoot+string(filepath.Separator))) {
 				return fmt.Errorf("argument %q references path outside project boundary", token)
 			}
 		}
