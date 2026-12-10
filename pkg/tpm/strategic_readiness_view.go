@@ -153,6 +153,9 @@ func (v *StrategicReadinessView) ApplyEvent(ev *lifecycle.LifecycleEvent) bool {
 
 // BuildPayload satisfies accumulator.Accumulator interface.
 func (v *StrategicReadinessView) BuildPayload() *StrategicReadinessLitePayload {
+	if v == nil {
+		return nil
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	return v.buildPayloadLocked()
@@ -255,6 +258,9 @@ func DetectDomain(id, title string) string {
 
 // LoadFromLiteFile reads the materialized strategic readiness payload from disk via accumulator Engine.
 func (v *StrategicReadinessView) LoadFromLiteFile() (bool, error) {
+	if v == nil {
+		return false, fmt.Errorf("strategic readiness view is nil")
+	}
 	if v.engine != nil {
 		env, err := v.engine.LoadFromLiteFile()
 		if err != nil {
@@ -354,6 +360,9 @@ func (v *StrategicReadinessView) LoadFromLiteFile() (bool, error) {
 
 // SaveToLiteFile atomically flushes the current in-memory view to .zqk/state/strategic_readiness_lite.json via accumulator Engine.
 func (v *StrategicReadinessView) SaveToLiteFile() error {
+	if v == nil {
+		return fmt.Errorf("strategic readiness view is nil")
+	}
 	if v.engine != nil {
 		v.mu.RLock()
 		lastUpdated := v.lastUpdated
@@ -377,11 +386,36 @@ func (v *StrategicReadinessView) SaveToLiteFile() error {
 	}
 
 	litePath := StrategicReadinessLiteFilePath(v.projectRoot)
-	tmpPath := litePath + ".tmp"
-	if err := fileutil.WriteFile(tmpPath, data, paths.FilePerm644); err != nil {
-		return fmt.Errorf("write tmp strategic readiness file: %w", err)
+	return fileutil.WriteFileAtomic(litePath, data, paths.FilePerm644)
+}
+
+func cloneRequirementNode(req *RequirementReadinessNode) *RequirementReadinessNode {
+	if req == nil {
+		return nil
 	}
-	return fileutil.Rename(tmpPath, litePath)
+	cp := *req
+	if req.CriteriaRefs != nil {
+		cp.CriteriaRefs = append([]string(nil), req.CriteriaRefs...)
+	}
+	if req.MissingElements != nil {
+		cp.MissingElements = append([]string(nil), req.MissingElements...)
+	}
+	return &cp
+}
+
+func cloneSynthesisCandidates(src []*SynthesisCandidate) []*SynthesisCandidate {
+	out := make([]*SynthesisCandidate, 0, len(src))
+	for _, cand := range src {
+		if cand == nil {
+			continue
+		}
+		cp := *cand
+		if cand.RequirementIDs != nil {
+			cp.RequirementIDs = append([]string(nil), cand.RequirementIDs...)
+		}
+		out = append(out, &cp)
+	}
+	return out
 }
 
 func (v *StrategicReadinessView) buildPayloadLocked() *StrategicReadinessLitePayload {
@@ -393,9 +427,12 @@ func (v *StrategicReadinessView) buildPayloadLocked() *StrategicReadinessLitePay
 	copiedRequirements := make(map[string]*RequirementReadinessNode, len(v.requirements))
 	nodeMap := make(map[*RequirementReadinessNode]*RequirementReadinessNode, len(v.requirements))
 	for k, req := range v.requirements {
-		cp := *req
-		copiedRequirements[k] = &cp
-		nodeMap[req] = &cp
+		if req == nil {
+			continue
+		}
+		cp := cloneRequirementNode(req)
+		copiedRequirements[k] = cp
+		nodeMap[req] = cp
 		if strings.EqualFold(req.Status, objects.ObjectStatusActive) {
 			totalActive++
 			if req.IsFullyAligned {
@@ -416,15 +453,20 @@ func (v *StrategicReadinessView) buildPayloadLocked() *StrategicReadinessLitePay
 
 	copiedDomainClusters := make(map[string]*DomainCluster, len(v.domainClusters))
 	for k, cl := range v.domainClusters {
+		if cl == nil {
+			continue
+		}
 		cp := *cl
 		if cl.Requirements != nil {
-			cpReqs := make([]*RequirementReadinessNode, len(cl.Requirements))
-			for i, r := range cl.Requirements {
+			cpReqs := make([]*RequirementReadinessNode, 0, len(cl.Requirements))
+			for _, r := range cl.Requirements {
+				if r == nil {
+					continue
+				}
 				if mapped, ok := nodeMap[r]; ok {
-					cpReqs[i] = mapped
+					cpReqs = append(cpReqs, mapped)
 				} else {
-					rCopy := *r
-					cpReqs[i] = &rCopy
+					cpReqs = append(cpReqs, cloneRequirementNode(r))
 				}
 			}
 			cp.Requirements = cpReqs
@@ -432,11 +474,7 @@ func (v *StrategicReadinessView) buildPayloadLocked() *StrategicReadinessLitePay
 		copiedDomainClusters[k] = &cp
 	}
 
-	copiedSynthesis := make([]*SynthesisCandidate, len(v.synthesisCandidates))
-	for i, cand := range v.synthesisCandidates {
-		cp := *cand
-		copiedSynthesis[i] = &cp
-	}
+	copiedSynthesis := cloneSynthesisCandidates(v.synthesisCandidates)
 
 	return &StrategicReadinessLitePayload{
 		SchemaVersion:           "1.0.0",
@@ -456,6 +494,15 @@ func (v *StrategicReadinessView) buildPayloadLocked() *StrategicReadinessLitePay
 
 // ScanFromStorageWithSecurity performs a full load from the Knowledge Kernel storage and re-evaluates all predicates.
 func (v *StrategicReadinessView) ScanFromStorageWithSecurity(ctx context.Context, sp storage.ObjectStorageProvider, secCtx *storage.SecurityContext) error {
+	if v == nil {
+		return fmt.Errorf("strategic readiness view is nil")
+	}
+	if sp == nil {
+		return fmt.Errorf("storage provider is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
@@ -621,6 +668,9 @@ func (v *StrategicReadinessView) clusterAndSynthesizeLocked() {
 
 	for _, dom := range domainKeys {
 		cluster := v.domainClusters[dom]
+		sort.Slice(cluster.Requirements, func(i, j int) bool {
+			return cluster.Requirements[i].ID < cluster.Requirements[j].ID
+		})
 		var unmappedIDs []string
 		for _, r := range cluster.Requirements {
 			if !r.HasExecutionLane {
@@ -644,11 +694,14 @@ func (v *StrategicReadinessView) clusterAndSynthesizeLocked() {
 
 // ApplyLifecycleEvent performs an incremental O(degree) in-memory delta update without storage scans.
 func (v *StrategicReadinessView) ApplyLifecycleEvent(ev *lifecycle.LifecycleEvent) {
-	if ev == nil {
+	if v == nil || ev == nil {
 		return
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.planStatuses == nil {
+		v.planStatuses = make(map[string]string)
+	}
 
 	ts := ev.Timestamp()
 
@@ -719,18 +772,24 @@ func (v *StrategicReadinessView) appendRecentEventLocked(ev StrategicLifecycleEv
 
 // CheckRunwayReplenishment returns true and the synthesis candidate bundles if the runway watermark <= 1.
 func (v *StrategicReadinessView) CheckRunwayReplenishment() (bool, []*SynthesisCandidate) {
+	if v == nil {
+		return false, nil
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 
 	depth := EvaluateRunwayDepth(v.planStatuses)
 	if IsRunwayDepleted(depth) && len(v.synthesisCandidates) > 0 {
-		return true, v.synthesisCandidates
+		return true, cloneSynthesisCandidates(v.synthesisCandidates)
 	}
 	return false, nil
 }
 
 // GetSnapshot returns a copy of the materialized payload.
 func (v *StrategicReadinessView) GetSnapshot() *StrategicReadinessLitePayload {
+	if v == nil {
+		return nil
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	return v.buildPayloadLocked()
@@ -776,7 +835,10 @@ func init() {
 func EvaluateAndReplenishRunway(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot string) (*StrategicReadinessLitePayload, []*SynthesisCandidate, error) {
 	view := NewStrategicReadinessView(projectRoot)
 	loaded, err := view.LoadFromLiteFile()
-	if err != nil || !loaded || len(view.planStatuses) == 0 || time.Since(view.lastUpdated) > 5*time.Minute {
+	view.mu.RLock()
+	needsScan := err != nil || !loaded || len(view.planStatuses) == 0 || time.Since(view.lastUpdated) > 5*time.Minute
+	view.mu.RUnlock()
+	if needsScan {
 		secCtx := pkgctx.NewSystemSecurityContext()
 		if scanErr := view.ScanFromStorageWithSecurity(ctx, sp, secCtx); scanErr != nil {
 			return nil, nil, fmt.Errorf("scan strategic readiness from storage: %w", scanErr)
