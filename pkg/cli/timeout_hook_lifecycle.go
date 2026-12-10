@@ -43,7 +43,7 @@ func (h *TimeoutHook) SetEnabled(enabled bool) {
 
 // SetMaxTimeout sets the maximum timeout for commands
 func (h *TimeoutHook) SetMaxTimeout(timeout time.Duration) {
-	if h == nil {
+	if h == nil || timeout < 0 {
 		return
 	}
 	_ = concurrency.RunInLockWithLogger(
@@ -58,7 +58,7 @@ func (h *TimeoutHook) SetMaxTimeout(timeout time.Duration) {
 // SetCommandTimeout sets a specific timeout for a command (e.g., "mcp serve" -> 5m)
 // This overrides the default timeout calculation for that specific command
 func (h *TimeoutHook) SetCommandTimeout(command string, timeout time.Duration) {
-	if h == nil {
+	if h == nil || timeout < 0 {
 		return
 	}
 	_ = concurrency.RunInLockWithLogger(
