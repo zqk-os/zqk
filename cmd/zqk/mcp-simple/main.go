@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -33,10 +34,10 @@ func parseServerConfig(args []string) (ServerConfig, error) {
 	}
 
 	cfg := ServerConfig{
-		MTLSAddr: *mtlsAddr,
-		CertFile: *certFile,
-		KeyFile:  *keyFile,
-		CAFile:   *caFile,
+		MTLSAddr: strings.TrimSpace(*mtlsAddr),
+		CertFile: strings.TrimSpace(*certFile),
+		KeyFile:  strings.TrimSpace(*keyFile),
+		CAFile:   strings.TrimSpace(*caFile),
 	}
 
 	if cfg.MTLSAddr != "" {
@@ -86,6 +87,9 @@ type serverRunner interface {
 
 // runWithServer runs the server with the given configuration.
 func runWithServer(cfg ServerConfig, server serverRunner) error {
+	if server == nil {
+		return errors.New("mcp server runner is nil")
+	}
 	if cfg.MTLSAddr != "" {
 		return server.ServeMTLS(cfg.MTLSAddr, cfg.CertFile, cfg.KeyFile, cfg.CAFile)
 	}

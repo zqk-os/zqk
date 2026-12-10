@@ -101,9 +101,13 @@ func runLintBypassAudit(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// detectGitConfig runs `git config <key>` and returns the value
+// detectGitConfig runs `git config -- <key>` and returns the value
 func detectGitConfig(key string) (string, error) {
-	cmd := execwrap.Command("git", "config", key)
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return "", errfmt.Errorf("invalid git config key %q", key)
+	}
+	cmd := execwrap.Command("git", "config", "--", trimmed)
 	output, err := cmd.Output()
 	if err != nil {
 		return "", err
