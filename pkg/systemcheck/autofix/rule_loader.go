@@ -47,11 +47,17 @@ func NewAutoFixRuleLoader() *AutoFixRuleLoader {
 	}
 }
 
+func cloneRuleEntries(in []RuleEntry) []RuleEntry {
+	if len(in) == 0 {
+		return nil
+	}
+	return append([]RuleEntry(nil), in...)
+}
+
 // GetRules loads auto_fix_rule objects for projectRoot from storage (once per project root),
-// caches them, and returns the slice. Caller must hold at least rlock when using the returned slice
-// if relying on cache consistency; we return a copy so callers can sort/filter without mutating cache.
+// caches them, and returns a defensive copy so callers can sort/filter without mutating cache.
 func (l *AutoFixRuleLoader) GetRules(projectRoot string, storageProvider storage.ObjectStorageProvider) ([]RuleEntry, error) {
-	if projectRoot == "" || storageProvider == nil {
+	if l == nil || projectRoot == "" || storageProvider == nil {
 		return nil, nil
 	}
 
@@ -59,19 +65,26 @@ func (l *AutoFixRuleLoader) GetRules(projectRoot string, storageProvider storage
 	cached, ok := l.cache[projectRoot]
 	l.mu.RUnlock()
 	if ok {
-		return cached, nil
+		return cloneRuleEntries(cached), nil
 	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.cache == nil {
+		l.cache = make(map[string][]RuleEntry)
+	}
 	// Double-check after acquiring write lock
 	if cached, ok = l.cache[projectRoot]; ok {
-		return cached, nil
+		return cloneRuleEntries(cached), nil
 	}
 
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storageCtx := pkgctx.NewStorageContext()
-	result, err := storage.ListWithConfig(storageProvider, l.config, secCtx, storageCtx, storage.ListFilter{
+	cfg := l.config
+	if cfg == nil {
+		cfg = &storage.OperationConfig{Timeout: 10 * time.Second}
+	}
+	result, err := storage.ListWithConfig(storageProvider, cfg, secCtx, storageCtx, storage.ListFilter{
 		Kind: autoFixRuleKind,
 	})
 	if err != nil {
@@ -91,7 +104,7 @@ func (l *AutoFixRuleLoader) GetRules(projectRoot string, storageProvider storage
 		entries = append(entries, e)
 	}
 	l.cache[projectRoot] = entries
-	return entries, nil
+	return cloneRuleEntries(entries), nil
 }
 
 func parseAutoFixRuleEntry(obj map[string]any) RuleEntry {
@@ -180,21 +193,19 @@ func (l *AutoFixRuleLoader) GetFixCommand(
 	return cmd, cmd != ""
 }
 
-// SubstituteFixCommandPlaceholders replaces supported tokens in a fix template.
+// SubstituteFixCommandPlaceholders replaces supported tokens in a fix template in a single pass
+// so placeholder-like text inside substituted values (e.g. message) is never double-expanded.
 func SubstituteFixCommandPlaceholders(template, kind, category string, tier int, rule, message, objID, field string) string {
-	repl := map[string]string{
-		"{object_id}": objID,
-		"{kind}":      kind,
-		"{field}":     field,
-		"{message}":   message,
-		"{rule}":      rule,
-		"{tier}":      fmt.Sprintf("%d", tier),
-		"{category}":  category,
-	}
-	out := template
-	for k, v := range repl {
-		out = strings.ReplaceAll(out, k, v)
-	}
+	replacer := strings.NewReplacer(
+		"{object_id}", objID,
+		"{kind}", kind,
+		"{field}", field,
+		"{message}", message,
+		"{rule}", rule,
+		"{tier}", fmt.Sprintf("%d", tier),
+		"{category}", category,
+	)
+	out := replacer.Replace(template)
 	for _, verb := range []string{"system check", "object delete", "object update"} {
 		if strings.Contains(out, verb) {
 			if strings.Contains(out, "--ids ") {
@@ -210,7 +221,7 @@ func SubstituteFixCommandPlaceholders(template, kind, category string, tier int,
 
 // InvalidateCache clears the cached rules for the given project root.
 func (l *AutoFixRuleLoader) InvalidateCache(projectRoot string) {
-	if projectRoot == "" {
+	if l == nil || projectRoot == "" {
 		return
 	}
 	l.mu.Lock()
