@@ -82,6 +82,9 @@ func IsShortRuntimeSocketPath(sockPath string) bool {
 // permissions. When sockPath uses a short user-private runtime directory, both
 // the zqk-<uid> and <hash> directories are explicitly tightened to 0700.
 func EnsureUnixSocketDir(sockPath string) error {
+	if strings.TrimSpace(sockPath) == "" {
+		return errfmt.Errorf("unix socket path cannot be empty")
+	}
 	dir := filepath.Dir(sockPath)
 	if err := EnsureDir(dir, DirPerm700); err != nil {
 		return err
