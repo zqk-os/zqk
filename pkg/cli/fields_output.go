@@ -51,6 +51,9 @@ func fieldInfoToMaps(fields []objects.FieldInfo) []map[string]any {
 // FormatKindFieldsSegregatedTable returns table-formatted bytes: common section then
 // specialized section, with standard headers and separator length.
 func FormatKindFieldsSegregatedTable(kindFields *objects.KindFields) []byte {
+	if kindFields == nil {
+		return nil
+	}
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, FieldsTableTitleTemplate+"\n\n", kindFields.Kind)
 	sep := strings.Repeat("-", FieldsSectionWidth)
@@ -95,6 +98,9 @@ func writeFieldLines(buf *bytes.Buffer, fields []objects.FieldInfo) {
 // KindFieldsSegregatedData returns a map suitable for JSON or YAML output with
 // kind, common_fields, and specialized_fields. Caller marshals and writes.
 func KindFieldsSegregatedData(kindFields *objects.KindFields) map[string]any {
+	if kindFields == nil {
+		return map[string]any{}
+	}
 	data := map[string]any{objects.FieldKeyKind: kindFields.Kind}
 	if len(kindFields.CommonFields) > 0 {
 		data["common_fields"] = fieldInfoToMaps(kindFields.CommonFields)
@@ -118,6 +124,10 @@ func FormatKindFieldsSegregatedYAML(kindFields *objects.KindFields) ([]byte, err
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(data); err != nil {
+		_ = enc.Close()
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
