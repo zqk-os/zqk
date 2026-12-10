@@ -3,10 +3,13 @@ package inbox
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // StorageInbox implements Inbox using ObjectStorageProvider.
@@ -24,6 +27,12 @@ func NewStorageInbox(provider storage.ObjectStorageProvider, secCtx *pkgctx.Secu
 }
 
 func (s *StorageInbox) Submit(env TDEEnvelope) error {
+	if s == nil || s.provider == nil {
+		return fmt.Errorf("storage provider is required")
+	}
+	if err := strutil.ErrorOnBlank(env.ID, "envelope ID is required"); err != nil {
+		return err
+	}
 	ctx := context.Background()
 
 	// Ensure the object doesn't already exist.
@@ -55,6 +64,9 @@ func (s *StorageInbox) Submit(env TDEEnvelope) error {
 }
 
 func (s *StorageInbox) Get(id string) (TDEEnvelope, error) {
+	if s == nil || s.provider == nil {
+		return TDEEnvelope{}, ErrEnvelopeNotFound
+	}
 	ctx := context.Background()
 
 	obj, err := s.provider.Read(ctx, s.secCtx, id)
@@ -67,6 +79,9 @@ func (s *StorageInbox) Get(id string) (TDEEnvelope, error) {
 }
 
 func (s *StorageInbox) ListPending() []TDEEnvelope {
+	if s == nil || s.provider == nil {
+		return nil
+	}
 	ctx := context.Background()
 	storageCtx := pkgctx.NewStorageContext()
 
@@ -86,10 +101,16 @@ func (s *StorageInbox) ListPending() []TDEEnvelope {
 	for _, obj := range result.Objects {
 		envelopes = append(envelopes, s.mapToEnvelope(obj))
 	}
+	sort.Slice(envelopes, func(a, b int) bool {
+		return envelopes[a].ID < envelopes[b].ID
+	})
 	return envelopes
 }
 
 func (s *StorageInbox) updatePendingEnvelope(id string, updates map[string]any, action string) error {
+	if s == nil || s.provider == nil {
+		return fmt.Errorf("storage provider is required")
+	}
 	ctx := context.Background()
 
 	obj, err := s.provider.Read(ctx, s.secCtx, id)
@@ -143,7 +164,7 @@ func (s *StorageInbox) mapToEnvelope(obj map[string]any) TDEEnvelope {
 			}
 		}
 	} else if capRefsStr, ok := obj[objects.FieldKeyCapabilityRefs].([]string); ok {
-		env.CapabilityRefs = capRefsStr
+		env.CapabilityRefs = slices.Clone(capRefsStr)
 	}
 
 	if payload, ok := obj[objects.FieldKeyPayload].(string); ok {

@@ -6,12 +6,15 @@ import (
 	"errors"
 	"slices"
 	"sync"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var (
 	ErrEnvelopeNotFound = errors.New("envelope not found")
 	ErrEnvelopeExists   = errors.New("envelope already exists")
 	ErrNotPending       = errors.New("envelope is not pending")
+	ErrInboxClosed      = errors.New("inbox is closed")
 )
 
 // EnvelopeStatus represents the lifecycle state of a TDE Envelope.
@@ -62,6 +65,9 @@ func cloneEnvelope(env TDEEnvelope) TDEEnvelope {
 }
 
 func (i *memoryInbox) Submit(env TDEEnvelope) error {
+	if err := strutil.ErrorOnBlank(env.ID, "envelope ID is required"); err != nil {
+		return err
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
