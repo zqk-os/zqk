@@ -64,6 +64,9 @@ func FindImpact(opts ImpactOptions) (*ImpactResult, error) {
 // FindImpact computes a bounded, cycle-safe BFS transitive caller impact graph
 // rooted at e.projectRoot (or opts.Root when non-empty on a standalone call).
 func (e *Engine) FindImpact(opts ImpactOptions) (*ImpactResult, error) {
+	if e == nil {
+		return nil, fmt.Errorf("search engine is nil")
+	}
 	rootSym := strings.TrimSpace(opts.Symbol)
 	if rootSym == "" {
 		return nil, fmt.Errorf("symbol name required for impact analysis")
@@ -325,6 +328,14 @@ func extensionsForImpactLang(lang string) ([]string, error) {
 			addExts(".js", ".mjs", ".cjs")
 		case "vue", "vuejs", "vue.js":
 			addExts(".vue")
+		case "shell", "sh", "bash", "zsh":
+			addExts(".sh", ".bash", ".zsh")
+		case "ruby", "rb":
+			addExts(".rb")
+		case "csharp", "c#", "cs":
+			addExts(".cs")
+		case "php":
+			addExts(".php")
 		default:
 			return nil, fmt.Errorf("unsupported language filter %q", part)
 		}
