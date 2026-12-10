@@ -2,11 +2,14 @@ package validate
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -55,11 +59,14 @@ func runVerifyCompletion(cmd *cobra.Command, objectID string) error {
 	ctx := proc.OperationContext()
 	secCtx := proc.SecurityContext()
 	store := proc.Storage()
+	if store == nil {
+		return errfmt.Errorf("storage provider unavailable")
+	}
 
 	// 1. Load the object
 	obj, err := store.Read(ctx, secCtx, objectID)
 	if err != nil {
-		if err == storage.ErrObjectNotFound {
+		if errors.Is(err, storage.ErrObjectNotFound) {
 			return errfmt.Errorf("object %s not found", objectID)
 		}
 		return errfmt.Newf("failed to read object").Wrap(err)
@@ -90,16 +97,9 @@ func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any,
 		return errfmt.Errorf("test_case %s has no verification_hash", objectID)
 	}
 
-	artifactsRaw, ok := obj[objects.FieldKeyVerifiedArtifactRefs].([]any)
-	if !ok || len(artifactsRaw) == 0 {
+	artifacts := extractArtifactRefs(obj[objects.FieldKeyVerifiedArtifactRefs])
+	if len(artifacts) == 0 {
 		return errfmt.Errorf("test_case %s has no verified_artifact_refs", objectID)
-	}
-
-	artifacts := make([]string, 0, len(artifactsRaw))
-	for _, a := range artifactsRaw {
-		if str, ok := a.(string); ok {
-			artifacts = append(artifacts, str)
-		}
 	}
 
 	// Compute hash
@@ -108,7 +108,7 @@ func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any,
 		return err
 	}
 
-	if actualHash != expectedHash {
+	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
 		return errfmt.Errorf("verification failed for test_case %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
 	}
 
@@ -116,16 +116,58 @@ func verifyTestCase(cmd *cobra.Command, proc *cli.Processor, obj map[string]any,
 	return nil
 }
 
+func extractArtifactRefs(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, s := range v {
+			if strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, a := range v {
+			if str, ok := a.(string); ok && strings.TrimSpace(str) != "" {
+				out = append(out, str)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
 func computeTestCaseHash(projectRoot string, artifacts []string) (string, error) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return "", errfmt.Errorf("project root not set")
+	}
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", errfmt.Newf("failed to resolve project root").Wrap(err)
+	}
+
 	sortedArtifacts := make([]string, len(artifacts))
 	copy(sortedArtifacts, artifacts)
 	sort.Strings(sortedArtifacts)
 
 	hasher := sha256.New()
 	for _, artifact := range sortedArtifacts {
-		path := artifact
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(projectRoot, path)
+		if strings.TrimSpace(artifact) == "" || strings.ContainsRune(artifact, '\x00') {
+			return "", errfmt.Errorf("invalid artifact path %q", artifact)
+		}
+		relPath := artifact
+		if filepath.IsAbs(artifact) {
+			rel, relErr := filepath.Rel(absRoot, artifact)
+			if relErr != nil {
+				return "", errfmt.Newf("artifact %s escapes project root", artifact).Wrap(relErr)
+			}
+			relPath = rel
+		}
+		path, joinErr := safepath.JoinUnderRoot(absRoot, relPath)
+		if joinErr != nil {
+			return "", errfmt.Newf("artifact %s escapes project root", artifact).Wrap(joinErr)
 		}
 
 		f, err := fileutil.Open(path)
@@ -185,15 +227,9 @@ func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]a
 		tcID, _ := tc[objects.FieldKeyID].(string)
 		tcIDs = append(tcIDs, tcID)
 
-		artifactsRaw, ok := tc[objects.FieldKeyVerifiedArtifactRefs].([]any)
-		if !ok || len(artifactsRaw) == 0 {
+		artifacts := extractArtifactRefs(tc[objects.FieldKeyVerifiedArtifactRefs])
+		if len(artifacts) == 0 {
 			continue
-		}
-		artifacts := make([]string, 0, len(artifactsRaw))
-		for _, a := range artifactsRaw {
-			if str, ok := a.(string); ok {
-				artifacts = append(artifacts, str)
-			}
 		}
 
 		tcHash, err := computeTestCaseHash(projectRoot, artifacts)
@@ -211,7 +247,7 @@ func verifyBacklogItem(cmd *cobra.Command, proc *cli.Processor, obj map[string]a
 
 	actualHash := hex.EncodeToString(bliHasher.Sum(nil))
 
-	if actualHash != expectedHash {
+	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
 		return errfmt.Errorf("verification failed for backlog_item %s: expected hash %s, actual hash %s", objectID, expectedHash, actualHash)
 	}
 

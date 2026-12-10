@@ -77,11 +77,15 @@ func RunValidateAgent(cmd *cobra.Command, args []string, proc *cli.Processor) er
 		}
 		agentID, _ := claims["AgentID"].(string)
 		commit, _ := claims["Commit"].(string)
-		if agentID == "" && claims["agent_id"] != nil {
-			agentID = claims["agent_id"].(string)
+		if agentID == "" {
+			if v, ok := claims["agent_id"].(string); ok {
+				agentID = v
+			}
 		}
-		if commit == "" && claims["commit"] != nil {
-			commit = claims["commit"].(string)
+		if commit == "" {
+			if v, ok := claims["commit"].(string); ok {
+				commit = v
+			}
 		}
 		cmd.Printf("✅ Verified cryptographic stamp for agent %s (commit: %s)\n", agentID, commit)
 	}

@@ -38,11 +38,18 @@ func runStewardLoop(cmd *cobra.Command) error {
 	ctx := proc.OperationContext()
 	secCtx := proc.SecurityContext()
 	sp := proc.Storage()
+	if sp == nil {
+		return fmt.Errorf("storage provider unavailable")
+	}
 	log := logging.FluentEvent(logging.GetLogger())
 
 	_ = cli.WriteOutput(cmd, []byte("🛡️ Roadmap Steward agent loop started. Monitoring 'grooming' and 'planned' objects...\n"))
 
-	ticker := time.NewTicker(stewardTickerInterval)
+	interval := stewardTickerInterval
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -62,9 +69,15 @@ func runStewardLoop(cmd *cobra.Command) error {
 				log.Error("Failed to list grooming plans", err).Log()
 				continue
 			}
+			if res == nil {
+				continue
+			}
 
 			for _, obj := range res.Objects {
 				planID, _ := obj[objects.FieldKeyID].(string)
+				if planID == "" {
+					continue
+				}
 
 				// Steward Preflight Check
 				// A priority plan must have at least one valid backlog item linked to go active.
