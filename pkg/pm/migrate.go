@@ -3,6 +3,7 @@ package pm
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,7 +105,8 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 
 	// Plane determination: promoted if already completed/archived or in persistent CAS
 	plane := dna.PlanePromoted
-	if legacy.Status == "draft" || legacy.Status == "conceptual" {
+	trimmedStatus := strings.TrimSpace(legacy.Status)
+	if strings.EqualFold(trimmedStatus, "draft") || strings.EqualFold(trimmedStatus, "conceptual") {
 		plane = dna.PlaneDraft
 	}
 
@@ -160,12 +162,19 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 
 	lc := dna.NewLifecycle(status, allowedTransitions)
 
-	// Ensure slice fields are non-nil for clean serialization
-	nonNilSlice := func(s []string) []string {
-		if s == nil {
+	// Ensure slice fields are non-nil and defensively cloned from caller input.
+	cloneSlice := func(s []string) []string {
+		if len(s) == 0 {
 			return make([]string, 0)
 		}
-		return s
+		return slices.Clone(s)
+	}
+	cloneTimePtr := func(t *time.Time) *time.Time {
+		if t == nil {
+			return nil
+		}
+		cp := *t
+		return &cp
 	}
 
 	return &BacklogItem{
@@ -180,15 +189,15 @@ func ConvertLegacyBacklogItem(legacy *LegacyBacklogItem, rawPayload []byte) (*Ba
 		PriorityTier:             legacy.PriorityTier,
 		EstimatedEffort:          legacy.EstimatedEffort,
 		ActualEffort:             legacy.ActualEffort,
-		StartedAt:                legacy.StartedAt,
-		CompletedAt:              legacy.CompletedAt,
-		CommitHashes:             nonNilSlice(legacy.CommitHashes),
-		RequirementRefs:          nonNilSlice(legacy.RequirementRefs),
-		CriteriaRefs:             nonNilSlice(legacy.CriteriaRefs),
-		MilestoneRefs:            nonNilSlice(legacy.MilestoneRefs),
-		WorkstreamRefs:           nonNilSlice(legacy.WorkstreamRefs),
-		PersonaRefs:              nonNilSlice(legacy.PersonaRefs),
+		StartedAt:                cloneTimePtr(legacy.StartedAt),
+		CompletedAt:              cloneTimePtr(legacy.CompletedAt),
+		CommitHashes:             cloneSlice(legacy.CommitHashes),
+		RequirementRefs:          cloneSlice(legacy.RequirementRefs),
+		CriteriaRefs:             cloneSlice(legacy.CriteriaRefs),
+		MilestoneRefs:            cloneSlice(legacy.MilestoneRefs),
+		WorkstreamRefs:           cloneSlice(legacy.WorkstreamRefs),
+		PersonaRefs:              cloneSlice(legacy.PersonaRefs),
 		PriorityPlanRef:          legacy.PriorityPlanRef,
-		GoalRefs:                 nonNilSlice(legacy.GoalRefs),
+		GoalRefs:                 cloneSlice(legacy.GoalRefs),
 	}, nil
 }
