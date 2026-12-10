@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/git"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
@@ -210,8 +211,8 @@ func loadKernelAmbienceAt(projectRoot string, now time.Time) KernelAmbience {
 		fi   fileutil.FileInfo
 	)
 	for _, p := range preferredCheckSummaryPaths(projectRoot) {
-		st, err := fileutil.Stat(p)
-		if err != nil || st.IsDir() {
+		st, err := fileutil.Lstat(p)
+		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
 		b, err := fileutil.ReadFile(p)
@@ -338,10 +339,14 @@ func EnrichAutoRemedy(amb *KernelAmbience, projectRoot string) {
 
 // EnrichMetricsRollup loads the metrics rollup from state/ambient/metrics-rollup.json
 func EnrichMetricsRollup(amb *KernelAmbience, projectRoot string) {
-	if amb == nil {
+	if amb == nil || strings.TrimSpace(projectRoot) == "" {
 		return
 	}
 	path := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, "ambient", "metrics-rollup.json")
+	st, err := fileutil.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return
+	}
 	if b, err := fileutil.ReadFile(path); err == nil {
 		var rollup MetricsRollupSnapshot
 		if err := json.Unmarshal(b, &rollup); err == nil {
@@ -378,17 +383,17 @@ func enrichStaleDaemonsWithBinModTime(amb *KernelAmbience, projectRoot string, b
 	}
 	seen := make(map[string]struct{})
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".lock") {
+		if entry.IsDir() || appledouble.IsSidecarFileName(entry.Name()) || !strings.HasSuffix(entry.Name(), ".lock") {
 			continue
 		}
-		info, err := entry.Info()
-		if err != nil {
+		lockPath := filepath.Join(locksDir, entry.Name())
+		info, err := fileutil.Lstat(lockPath)
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		if !info.ModTime().UTC().Before(binModTime) {
 			continue
 		}
-		lockPath := filepath.Join(locksDir, entry.Name())
 		b, readErr := fileutil.ReadFile(lockPath)
 		var lockRoot, lockDaemon string
 		if readErr == nil {
@@ -476,8 +481,8 @@ func EnrichStaleSpecs(amb *KernelAmbience, projectRoot string) {
 		return
 	}
 	specPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SpecsSubdir, "objects", "kernel", "scheduler_job.yaml")
-	st, err := fileutil.Stat(specPath)
-	if err != nil || st.IsDir() {
+	st, err := fileutil.Lstat(specPath)
+	if err != nil || !st.Mode().IsRegular() {
 		return
 	}
 	b, err := fileutil.ReadFile(specPath)
@@ -491,12 +496,12 @@ func EnrichStaleSpecs(amb *KernelAmbience, projectRoot string) {
 
 // EnrichStrategicAlignment loads TPM-persisted align JSON (cheap; no live BLI walk).
 func EnrichStrategicAlignment(amb *KernelAmbience, projectRoot string) {
-	if amb == nil {
+	if amb == nil || strings.TrimSpace(projectRoot) == "" {
 		return
 	}
 	path := filepath.Join(projectRoot, paths.ProjectDataDir, AlignLatestRelativePath)
-	st, err := fileutil.Stat(path)
-	if err != nil || st.IsDir() {
+	st, err := fileutil.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
 		note := "no strategic alignment snapshot"
 		if studioPackStewardEnabled() {
 			note = paths.RewriteCanonicalCLIInvocations("no align cache — TPM: zqk system align --format json -o .zqk/state/ambient/align-latest.json")
