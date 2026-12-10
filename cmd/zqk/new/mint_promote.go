@@ -3,6 +3,7 @@ package newcmd
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -30,8 +31,13 @@ const (
 // enqueueMintPromoteJob creates a one-time run_wrapper job: zqk object promote <id>.
 // Returns job id. Fail-closed: Create/Update errors are returned (trigger enqueue warn-only).
 func enqueueMintPromoteJob(projectRoot, objectID string) (string, error) {
+	projectRoot = strings.TrimSpace(projectRoot)
+	objectID = strings.TrimSpace(objectID)
 	if projectRoot == emptyValue || objectID == emptyValue {
 		return "", errfmt.Errorf("mint promote: project root and object id required")
+	}
+	if strings.HasPrefix(objectID, "-") {
+		return "", errfmt.Errorf("mint promote: invalid object id %q (must not start with '-')", objectID)
 	}
 	exe, err := fileutil.Executable()
 	if err != nil || exe == emptyValue {
