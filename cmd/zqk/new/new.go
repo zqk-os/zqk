@@ -104,6 +104,7 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 	cli.BindAsyncProgress(cmd, func(c *cobra.Command, args []string) error {
 		return runNewObject(c, append([]string{kind}, args...))
 	})
+	cmd.Flags().StringP("output", "o", "", "Also write the minted object YAML to this path, or '-' for stdout")
 	cmd.Flags().StringP("title", "t", "", "Object title")
 	cmd.Flags().StringP("description", "d", "", "Object description")
 	cmd.Flags().StringP("content", "c", "", "Inline content/body for description")
@@ -169,6 +170,9 @@ func newObjectCmd() *cobra.Command {
 	}
 	if cmd.Flags().Lookup("effort") == nil {
 		cmd.Flags().String("effort", "", "Alias for --estimated-effort")
+	}
+	if cmd.Flags().Lookup("output") == nil {
+		cmd.Flags().StringP("output", "o", "", "Also write the minted object YAML to this path, or '-' for stdout")
 	}
 	if cmd.Flags().Lookup("narrative") == nil {
 		cmd.Flags().String("narrative", "", "Vision narrative statement (defaults to --description/--content or --title)")
@@ -278,6 +282,9 @@ func runNewObject(cmd *cobra.Command, args []string) (err error) {
 	if id == emptyValue {
 		return errfmt.Errorf("mint succeeded but object id is empty")
 	}
+	if err := writeMintedObjectOutput(cmd, objData); err != nil {
+		return err
+	}
 
 	if wantCAS || shouldAutoTracePipeline(cmd, kind) {
 		if flushErr := FlushAndRefreshCASIndex(projectRoot, kind, id); flushErr != nil {
@@ -331,6 +338,34 @@ func validateMintObjectQuality(ctx context.Context, kind string, objData map[str
 		return nil
 	}
 	return errfmt.Errorf("validation errors block mint (%s): %s", kind, strings.Join(blocking, "; "))
+}
+
+// writeMintedObjectOutput writes the minted object when --output is set.
+// "-" prints YAML to stdout. An empty flag leaves the mint as the only result.
+func writeMintedObjectOutput(cmd *cobra.Command, objData map[string]any) error {
+	if cmd == nil || cmd.Flags().Lookup("output") == nil || objData == nil {
+		return nil
+	}
+	out, err := cmd.Flags().GetString("output")
+	if err != nil {
+		return err
+	}
+	out = strings.TrimSpace(out)
+	if out == emptyValue {
+		return nil
+	}
+	raw, err := yaml.Marshal(objData)
+	if err != nil {
+		return errfmt.Newf("marshal minted object").Wrap(err)
+	}
+	if out == "-" {
+		_, err = fmt.Fprint(cmd.OutOrStdout(), string(raw))
+		return err
+	}
+	if err := paths.EnsureDir(filepath.Dir(out), paths.DirPerm755); err != nil {
+		return err
+	}
+	return fileutil.WriteFile(out, raw, commandSpecFilePerm)
 }
 
 // applyCriteriaDefaultCategory sets category on criteria drafts: an explicit

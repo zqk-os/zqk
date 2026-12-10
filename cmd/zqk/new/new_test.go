@@ -19,6 +19,24 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+func TestNewQuestion_AcceptsOutputFlag(t *testing.T) {
+	root := NewNewCmd()
+	cmd, _, err := root.Find([]string{"question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.ParseFlags([]string{"--title", "probe", "-o", "-"}); err != nil {
+		t.Fatalf("expected zqk new question to accept --output/-o, got %v", err)
+	}
+	got, err := cmd.Flags().GetString("output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "-" {
+		t.Fatalf("output flag = %q, want -", got)
+	}
+}
+
 func findModuleRoot() (string, error) {
 	dir, err := fileutil.Getwd()
 	if err != nil {

@@ -28,14 +28,16 @@ func NewVerifyCmd() *cobra.Command {
 
 func runVerify(cmd *cobra.Command, env *docmanEnv) error {
 
-	ids, err := cmd.Flags().GetStringArray("ids")
+	rawIDs, err := cmd.Flags().GetStringArray("ids")
 	if err != nil {
 		return errfmt.Newf("failed to get ids flag").Wrap(err)
 	}
-	targetPaths, err := cmd.Flags().GetStringArray(flagDocmanVerifyPath)
+	rawPaths, err := cmd.Flags().GetStringArray(flagDocmanVerifyPath)
 	if err != nil {
 		return errfmt.Newf("failed to get path flag").Wrap(err)
 	}
+	ids := clipkg.ExpandCommaSeparatedIDs(rawIDs...)
+	targetPaths := clipkg.ExpandCommaSeparatedIDs(rawPaths...)
 	autoSeal, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyAutoSeal)
 	strict, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyStrict)
 	includeArchived, _ := cmd.Flags().GetBool(bldr_cli_cmd_v1.FlagDocmanVerifyIncludeArchived)
