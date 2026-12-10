@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -44,11 +45,29 @@ func NewProfileLoader(profilesDir string) *ProfileLoader {
 	}
 }
 
+func validateProfileName(name string) (string, error) {
+	if err := strutil.ErrorOnBlank(name, "CLI profile name"); err != nil {
+		return "", err
+	}
+	trimmed := strings.TrimSpace(name)
+	if strings.Contains(trimmed, "..") || strings.ContainsAny(trimmed, "/\\") || strings.ContainsRune(trimmed, '\x00') {
+		return "", errfmt.Errorf("invalid CLI profile name %q: path separators and traversal tokens are not allowed", name)
+	}
+	return trimmed, nil
+}
+
 // LoadProfile loads a profile and resolves its inheritance chain
 func (pl *ProfileLoader) LoadProfile(name string) (*Profile, error) {
-	path := pl.resolveProfilePath(name)
-	return pl.cache.Load(name, stampmemo.Of(path), func() (*Profile, error) {
-		return pl.loadProfileRecursive(name, make(map[string]bool))
+	if pl == nil {
+		return nil, errfmt.Errorf("profile loader is nil")
+	}
+	cleanName, err := validateProfileName(name)
+	if err != nil {
+		return nil, err
+	}
+	path := pl.resolveProfilePath(cleanName)
+	return pl.cache.Load(cleanName, stampmemo.Of(path), func() (*Profile, error) {
+		return pl.loadProfileRecursive(cleanName, make(map[string]bool))
 	})
 }
 
@@ -77,12 +96,16 @@ func readEmbeddedProfileData(name string) (string, []byte, bool) {
 }
 
 func (pl *ProfileLoader) readProfileData(name string, visited map[string]bool) (string, []byte, error) {
-	if visited[name] {
-		return "", nil, errfmt.Errorf("circular inheritance detected: %s", name)
+	cleanName, err := validateProfileName(name)
+	if err != nil {
+		return "", nil, err
 	}
-	visited[name] = true
+	if visited[cleanName] {
+		return "", nil, errfmt.Errorf("circular inheritance detected: %s", cleanName)
+	}
+	visited[cleanName] = true
 
-	profilePath := pl.resolveProfilePath(name)
+	profilePath := pl.resolveProfilePath(cleanName)
 	if profilePath != emptyValue {
 		data, err := fileutil.ReadFile(profilePath)
 		if err != nil {
@@ -92,12 +115,12 @@ func (pl *ProfileLoader) readProfileData(name string, visited map[string]bool) (
 	}
 
 	if pl.allowEmbedded {
-		if embeddedPath, data, ok := readEmbeddedProfileData(name); ok {
+		if embeddedPath, data, ok := readEmbeddedProfileData(cleanName); ok {
 			return embeddedPath, data, nil
 		}
 	}
 
-	return "", nil, errfmt.Errorf("CLI profile not found: %s", name)
+	return "", nil, errfmt.Errorf("CLI profile not found: %s", cleanName)
 }
 
 // loadProfileRecursive recursively loads profile and resolves inheritance
@@ -168,7 +191,14 @@ func (pl *ProfileLoader) loadProfileRecursive(name string, visited map[string]bo
 
 // resolveProfilePath finds the profile file path
 func (pl *ProfileLoader) resolveProfilePath(name string) string {
-	return paths.ResolveYAMLVariant(pl.profilesDir, name)
+	if pl == nil {
+		return ""
+	}
+	cleanName, err := validateProfileName(name)
+	if err != nil {
+		return ""
+	}
+	return paths.ResolveYAMLVariant(pl.profilesDir, cleanName)
 }
 
 // findCLIProfilesDir attempts to find the CLI profiles directory
@@ -178,5 +208,8 @@ func findCLIProfilesDir() string {
 
 // ClearCache clears the profile cache
 func (pl *ProfileLoader) ClearCache() {
+	if pl == nil {
+		return
+	}
 	pl.cache.Reset()
 }
