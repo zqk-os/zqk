@@ -3,6 +3,7 @@ package migration
 import (
 	"path/filepath"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -46,6 +47,9 @@ func ListSpecs(projectRoot string) ([]SpecInfo, error) {
 			continue
 		}
 		name := entry.Name()
+		if appledouble.SkipNameInReadDir(name) {
+			continue
+		}
 		ext := filepath.Ext(name)
 		if ext != ".yaml" && ext != ".yml" {
 			continue
