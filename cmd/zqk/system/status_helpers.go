@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -30,6 +31,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	storageaudit "github.com/zqk-os/zqk/pkg/storage/audit"
 	"github.com/zqk-os/zqk/pkg/when"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -317,29 +319,35 @@ func getSystemHealthData(projectRoot string) map[string]any {
 
 // getRecentActivity gets recent activity for verbose mode
 func getRecentActivity(projectRoot string) []string {
-	auditDir := storageaudit.MonthlyDir(projectRoot, time.Now())
+	auditDir := storageaudit.MonthlyDir(projectRoot, time.Now().UTC())
 	entries, err := fileutil.ReadDir(auditDir)
 	if err != nil || len(entries) == 0 {
 		processDir, rErr := resolveProcessDirForProject(projectRoot)
 		if rErr != nil {
 			processDir = datacell.ProcessPrimaryDir(projectRoot)
 		}
-		auditDir = filepath.Join(processDir, "audit", time.Now().Format("2006-01"))
+		auditDir = filepath.Join(processDir, "audit", zqktime.NowLayoutUTC(zqktime.LayoutMonth))
 		entries, err = fileutil.ReadDir(auditDir)
 		if err != nil || len(entries) == 0 {
 			return nil
 		}
 	}
 
-	count := len(entries)
-	if count > 5 {
-		count = 5
+	filtered := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if appledouble.SkipNameInReadDir(entry.Name()) {
+			continue
+		}
+		filtered = append(filtered, entry.Name())
 	}
-	recent := make([]string, 0, count)
-	for i := len(entries) - count; i < len(entries); i++ {
-		recent = append(recent, entries[i].Name())
+	if len(filtered) == 0 {
+		return nil
 	}
-	return recent
+	start := 0
+	if len(filtered) > 5 {
+		start = len(filtered) - 5
+	}
+	return filtered[start:]
 }
 
 // buildStatusData builds the complete status data structure
