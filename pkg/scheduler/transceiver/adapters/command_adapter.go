@@ -3,7 +3,6 @@ package adapters
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
@@ -45,10 +44,12 @@ func (a *CommandAdapter) Validate(action types.Action) error {
 //
 //nolint:gocritic // Message passed by value to avoid mutation during routing
 func (a *CommandAdapter) Send(ctx context.Context, message types.Message, action types.Action) error {
-	// Marshal message payload to JSON for stdin
-	jsonData, err := json.Marshal(message.Payload)
+	if a == nil {
+		return errfmt.Errorf("command adapter is nil")
+	}
+	ctx, jsonData, err := prepareSendContextAndPayload(ctx, message.Payload)
 	if err != nil {
-		return errfmt.Newf("failed to marshal message").Wrap(err)
+		return err
 	}
 
 	// Router actions are authored as shell one-liners (redirection, && chains,
