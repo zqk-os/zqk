@@ -3,6 +3,7 @@ package breeding
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -36,6 +37,19 @@ func NewEngine(store storage.ObjectStorageProvider, mutator MutationProvider, fi
 
 // Breed scans for underperforming agent skills and mutates them.
 func (e *Engine) Breed(ctx context.Context) error {
+	if e == nil || e.store == nil {
+		return fmt.Errorf("breeding engine or store is nil")
+	}
+	if math.IsNaN(e.fitnessT) || math.IsInf(e.fitnessT, 0) {
+		return fmt.Errorf("invalid fitness threshold: %v", e.fitnessT)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	log := logging.GetLoggerFromContext(ctx)
 	secCtx := pkgctx.NewSystemSecurityContext()
 
@@ -44,10 +58,19 @@ func (e *Engine) Breed(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to list agent skills: %w", err)
 	}
+	if skillsResult == nil {
+		return nil
+	}
 
 	for _, skillObj := range skillsResult.Objects {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if skillObj == nil {
+			continue
+		}
 		skillID, ok := skillObj[objects.FieldKeyID].(string)
-		if !ok || skillID == "" {
+		if !ok || strings.TrimSpace(skillID) == "" {
 			continue
 		}
 
@@ -63,17 +86,22 @@ func (e *Engine) Breed(ctx context.Context) error {
 			continue
 		}
 
-		if len(reportsResult.Objects) == 0 {
+		if reportsResult == nil || len(reportsResult.Objects) == 0 {
 			continue // No performance data available
 		}
 
-		// Find the lowest fitness score among reports
-		var lowestFitness = 1.0
+		// Find the lowest finite fitness score among reports
+		var lowestFitness float64
 		var found bool
 		for _, r := range reportsResult.Objects {
-			if f, ok := r[objects.FieldKeyFitnessScore].(float64); ok && f < lowestFitness {
-				lowestFitness = f
-				found = true
+			if r == nil {
+				continue
+			}
+			if f, ok := r[objects.FieldKeyFitnessScore].(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				if !found || f < lowestFitness {
+					lowestFitness = f
+					found = true
+				}
 			}
 		}
 
@@ -90,8 +118,11 @@ func (e *Engine) Breed(ctx context.Context) error {
 					objects.FieldKeyTargetReport: skillID, // simplified
 				},
 			})
-			if err == nil {
+			if err == nil && mfbResult != nil {
 				for _, m := range mfbResult.Objects {
+					if m == nil {
+						continue
+					}
 					if analysis, ok := m[objects.FieldKeyAnalysis].(string); ok {
 						feedback = append(feedback, analysis)
 					}
@@ -108,8 +139,11 @@ func (e *Engine) Breed(ctx context.Context) error {
 }
 
 func (e *Engine) forkAndMutate(ctx context.Context, secCtx *pkgctx.SecurityContext, original map[string]any, feedback []string) error {
+	if e.mutator == nil {
+		return fmt.Errorf("mutation provider is nil")
+	}
 	originalPath, ok := original[objects.FieldKeyFilePath].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(originalPath) == "" {
 		return fmt.Errorf("original skill has no file_path")
 	}
 

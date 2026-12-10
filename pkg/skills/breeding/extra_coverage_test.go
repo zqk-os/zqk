@@ -4,6 +4,7 @@ package breeding
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 type breedStore struct {
 	storage.NoopObjectStorage
+	mu        sync.Mutex
 	lists     []*storage.QueryResult
 	listErrs  []error
 	i         int
@@ -22,6 +24,8 @@ type breedStore struct {
 }
 
 func (s *breedStore) List(context.Context, *storage.SecurityContext, *storage.StorageContext, storage.ListFilter) (*storage.QueryResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	idx := s.i
 	s.i++
 	if idx < len(s.listErrs) && s.listErrs[idx] != nil {
@@ -34,11 +38,19 @@ func (s *breedStore) List(context.Context, *storage.SecurityContext, *storage.St
 }
 
 func (s *breedStore) Create(_ context.Context, _ *storage.SecurityContext, obj map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.createErr != nil {
 		return s.createErr
 	}
 	s.created = append(s.created, obj)
 	return nil
+}
+
+func (s *breedStore) createdCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.created)
 }
 
 type stubMutator struct {
@@ -122,7 +134,7 @@ func TestExtraBreedListener(t *testing.T) {
 	router.Publish(events.Shape{Type: events.EventTypeObjectMutated, Kind: objects.MaturationReport, TargetID: "r"})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(store.created) > 0 {
+		if store.createdCount() > 0 {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
