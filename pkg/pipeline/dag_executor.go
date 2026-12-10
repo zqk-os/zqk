@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -57,6 +58,9 @@ func NewDAG() *DAG {
 
 // AddNode injects a new node into the DAG dynamically.
 func (d *DAG) AddNode(n *Node) {
+	if d == nil || n == nil {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.nodes[n.ID] = n
@@ -76,8 +80,11 @@ func (d *DAG) isReady(nodeID string) bool {
 	return true
 }
 
-// NextReady returns nodes that can be executed now.
+// NextReady returns nodes that can be executed now in deterministic ID order.
 func (d *DAG) NextReady() []*Node {
+	if d == nil {
+		return nil
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var ready []*Node
@@ -91,7 +98,19 @@ func (d *DAG) NextReady() []*Node {
 			ready = append(ready, node)
 		}
 	}
+	sort.Slice(ready, func(i, j int) bool {
+		return ready[i].ID < ready[j].ID
+	})
 	return ready
+}
+
+func (d *DAG) counts() (total, completed, inProgress int) {
+	if d == nil {
+		return 0, 0, 0
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return len(d.nodes), len(d.completed), len(d.inProgress)
 }
 
 // MarkComplete sets a node as finished with the resulting CAS hash.
@@ -146,11 +165,20 @@ func NewDAGExecutor(pool TaskExecutor) *DAGExecutor {
 
 // Execute runs the DAG until completion or context cancellation.
 func (e *DAGExecutor) Execute(ctx context.Context, dag *DAG) error {
+	if e == nil || e.pool == nil {
+		return fmt.Errorf("dag executor is not initialized")
+	}
+	if dag == nil {
+		return fmt.Errorf("dag cannot be nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 
 	errCh := make(chan error, 1) // First error stops execution
 	doneCh := make(chan struct{})
+	evalDone := make(chan struct{})
 
 	// we need a waitgroup to track running nodes
 	var wg sync.WaitGroup
@@ -161,16 +189,25 @@ func (e *DAGExecutor) Execute(ctx context.Context, dag *DAG) error {
 
 	goroutinelabels.NewGoroutine("pipeline.dag_eval", "evaluate DAG and dispatch ready nodes").
 		StartSimple(func() {
+			defer close(evalDone)
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-evalCh:
-					if dag.IsDone() {
+					total, completed, inProg := dag.counts()
+					if total == 0 || completed == total {
 						close(doneCh)
 						return
 					}
 					readyNodes := dag.NextReady()
+					if len(readyNodes) == 0 && inProg == 0 {
+						select {
+						case errCh <- fmt.Errorf("dag deadlock: %d remaining node(s) have cyclic or unsatisfied dependencies", total-completed):
+						default:
+						}
+						return
+					}
 					for _, n := range readyNodes {
 						wg.Add(1)
 						node := n
@@ -207,6 +244,7 @@ func (e *DAGExecutor) Execute(ctx context.Context, dag *DAG) error {
 
 	defer func() {
 		cancel()
+		<-evalDone // ensure no concurrent wg.Add before wg.Wait
 		wg.Wait()
 	}()
 
