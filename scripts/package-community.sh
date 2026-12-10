@@ -172,9 +172,12 @@ if command -v cosign >/dev/null 2>&1; then
   echo ""
   echo "  🔒 Signing release manifest with cosign"
   if [ -n "${COSIGN_KEY:-}" ] || [ -f "${COSIGN_KEY_FILE:-}" ]; then
-    key_arg=""
-    [ -n "${COSIGN_KEY_FILE:-}" ] && key_arg="--key ${COSIGN_KEY_FILE}"
-    (cd "$DIST_DIR" && cosign sign-blob --yes ${key_arg} --output-signature checksums.txt.sig checksums.txt)
+    cosign_args=(sign-blob --yes --output-signature checksums.txt.sig)
+    if [ -n "${COSIGN_KEY_FILE:-}" ]; then
+      cosign_args+=(--key "${COSIGN_KEY_FILE}")
+    fi
+    cosign_args+=(checksums.txt)
+    (cd "$DIST_DIR" && cosign "${cosign_args[@]}")
   elif [ "${COSIGN_REQUIRED:-0}" = "1" ] || [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
     (cd "$DIST_DIR" && cosign sign-blob --yes --output-signature checksums.txt.sig checksums.txt)
   else
@@ -185,13 +188,23 @@ elif [ "${COSIGN_REQUIRED:-0}" = "1" ] || [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; 
   exit 1
 fi
 
+extract_sha256() {
+  local target="$1"
+  local sha
+  sha="$(awk -v n="$target" '{ f=$NF; sub(/^\*/, "", f); if (f == n && $1 ~ /^[0-9a-fA-F]{64}$/) { print $1; found=1; exit } } END { if (!found) exit 1 }' "${DIST_DIR}/checksums.txt")" || {
+    echo "Error: valid SHA256 not found for ${target} in ${DIST_DIR}/checksums.txt" >&2
+    exit 1
+  }
+  printf '%s' "$sha"
+}
+
 # Generate Homebrew tap formula
 echo ""
 echo "  🍺 Generating Homebrew formula"
-DARWIN_ARM64_SHA="$(grep -F "zqk-community_${VER_NUM}_darwin_arm64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
-DARWIN_AMD64_SHA="$(grep -F "zqk-community_${VER_NUM}_darwin_amd64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
-LINUX_ARM64_SHA="$(grep -F "zqk-community_${VER_NUM}_linux_arm64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
-LINUX_AMD64_SHA="$(grep -F "zqk-community_${VER_NUM}_linux_amd64.tar.gz" "${DIST_DIR}/checksums.txt" | awk '{print $1}' | head -n 1)"
+DARWIN_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_arm64.tar.gz")"
+DARWIN_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_darwin_amd64.tar.gz")"
+LINUX_ARM64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_arm64.tar.gz")"
+LINUX_AMD64_SHA="$(extract_sha256 "zqk-community_${VER_NUM}_linux_amd64.tar.gz")"
 
 mkdir -p "${DIST_DIR}/Formula"
 cat <<EOF > "${DIST_DIR}/Formula/zqk.rb"
@@ -301,7 +314,7 @@ if [ "$DRY_RUN" = "--dry" ]; then
 fi
 
 HOLD_FILE="${REPO_ROOT}/.zqk/state/remote_hold.json"
-if [ -f "$HOLD_FILE" ] && grep -q '"hold": true' "$HOLD_FILE"; then
+if [ -f "$HOLD_FILE" ] && grep -Eq '"hold"[[:space:]]*:[[:space:]]*true' "$HOLD_FILE"; then
   echo "BLOCK: remote_hold=true; refusing GitHub publish. Artifacts are in ${DIST_DIR}." >&2
   echo "Re-run with --dry, or wait for a human-written public_push_ack.json." >&2
   exit 1

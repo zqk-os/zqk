@@ -28,11 +28,15 @@ cleanup_build_dir() {
 trap cleanup_build_dir EXIT
 
 DOCS_REPO="${DOCS_REPO:-git@github.com:zqk-os/zqk-docs.git}"
+AUTH_TOKEN=""
 if [[ -n "${DOCS_PAT:-}" ]]; then
-  DOCS_REPO="https://x-access-token:${DOCS_PAT}@github.com/zqk-os/zqk-docs.git"
+  AUTH_TOKEN="${DOCS_PAT}"
+  DOCS_REPO="https://github.com/zqk-os/zqk-docs.git"
 elif [[ -n "${GITHUB_TOKEN:-}" && "${DOCS_REPO}" == git@github.com:* ]]; then
-  DOCS_REPO="https://x-access-token:${GITHUB_TOKEN}@github.com/zqk-os/zqk-docs.git"
+  AUTH_TOKEN="${GITHUB_TOKEN}"
+  DOCS_REPO="https://github.com/zqk-os/zqk-docs.git"
 fi
+DOCS_REPO_DISPLAY="$(printf '%s' "${DOCS_REPO}" | sed -E 's#(https?://)[^/@]+@#\1***@#')"
 CUSTOM_DOMAIN="docs.zqk.dev"
 
 echo "🛡️ [0/4] Executing zqk-vet documentation scrutiny & quality gate..."
@@ -56,7 +60,7 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   exit 0
 fi
 
-echo "📦 [3/4] Preparing Git deployment to ${DOCS_REPO} (main)..."
+echo "📦 [3/4] Preparing Git deployment to ${DOCS_REPO_DISPLAY} (main)..."
 cd "${BUILD_DIR}"
 BUILD_DIR="$(pwd -P)"
 cd "${BUILD_DIR}"
@@ -70,7 +74,12 @@ git commit -m "docs: publish canonical open-core documentation portal [commit ${
 
 git remote add origin "${DOCS_REPO}"
 
-echo "📡 [4/4] Pushing to ${DOCS_REPO}..."
-git push --force origin main
+echo "📡 [4/4] Pushing to ${DOCS_REPO_DISPLAY}..."
+if [[ -n "${AUTH_TOKEN}" ]]; then
+  AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${AUTH_TOKEN}" | base64 | tr -d '\r\n')"
+  git -c "http.extraheader=${AUTH_HEADER}" push --force origin main
+else
+  git push --force origin main
+fi
 
 echo "✨ Open-Core Documentation portal successfully published to https://${CUSTOM_DOMAIN}"

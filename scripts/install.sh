@@ -173,6 +173,10 @@ resolve_latest() {
 _verify_archive_sha256() {
   local sums="$1"
   local archive_path="$2"
+  if [ ! -f "$sums" ]; then
+    echo "Checksums file not found: ${sums}" >&2
+    exit 1
+  fi
   local name
   name=$(basename "$archive_path")
   local expected
@@ -180,11 +184,11 @@ _verify_archive_sha256() {
     {
       f=$NF
       sub(/^\*/, "", f)
-      if (f == n) { print $1; found=1; exit }
+      if (f == n && $1 ~ /^[0-9a-fA-F]{64}$/) { print $1; found=1; exit }
     }
     END { if (!found) exit 1 }
   ' "$sums") || {
-    echo "No SHA256 for ${name} in checksums.txt" >&2
+    echo "No valid SHA256 for ${name} in checksums.txt" >&2
     exit 1
   }
   local actual=""
@@ -271,27 +275,38 @@ install_binary() {
   local base_url="https://github.com/${REPO}/releases/download/${ver}"
   local downloaded=0
   for arch_cand in "${archive}" "${comm_archive}"; do
-    if curl -sSLf "${base_url}/${arch_cand}" -o "${archive_path}" 2>/dev/null; then
+    local cand_path="${TMPDIR}/${arch_cand}"
+    if curl -sSLf "${base_url}/${arch_cand}" -o "${cand_path}" 2>/dev/null; then
+      archive_path="${cand_path}"
       downloaded=1
       break
     fi
+    rm -f "${cand_path}"
   done
 
   if [ "$downloaded" -eq 1 ]; then
+    local sums_downloaded=0
     for sums_cand in "checksums.txt" "zqk_${ver_num}_checksums.txt" "zqk-community_${ver_num}_checksums.txt"; do
       if curl -sSLf "${base_url}/${sums_cand}" -o "${checksums_path}" 2>/dev/null; then
         curl -sSLf "${base_url}/${sums_cand}.sig" -o "${checksums_path}.sig" 2>/dev/null || true
         curl -sSLf "${base_url}/${sums_cand}.pem" -o "${checksums_path}.pem" 2>/dev/null || true
+        sums_downloaded=1
         break
       fi
     done
+    if [ "$sums_downloaded" -eq 0 ]; then
+      echo "Checksums file not found in release ${ver}" >&2
+      exit 1
+    fi
   elif [ "$INSTALL_UNAUTH" != "1" ] && { [ -n "$GITHUB_TOKEN" ] || command -v gh >/dev/null 2>&1; }; then
     # Private / pre-release path only (token or authenticated gh).
-    if ! _download_private "$ver" "$archive" "${archive_path}"; then
-      if ! _download_private "$ver" "$comm_archive" "${archive_path}"; then
-        echo "Neither ${archive} nor ${comm_archive} found in release ${ver}" >&2
-        exit 1
-      fi
+    if _download_private "$ver" "$archive" "${TMPDIR}/${archive}"; then
+      archive_path="${TMPDIR}/${archive}"
+    elif _download_private "$ver" "$comm_archive" "${TMPDIR}/${comm_archive}"; then
+      archive_path="${TMPDIR}/${comm_archive}"
+    else
+      echo "Neither ${archive} nor ${comm_archive} found in release ${ver}" >&2
+      exit 1
     fi
     local sums_downloaded=0
     for sums_cand in "checksums.txt" "zqk_${ver_num}_checksums.txt" "zqk-community_${ver_num}_checksums.txt"; do
