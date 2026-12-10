@@ -27,6 +27,9 @@ func NewSemanticTraverser(conn provider.GraphConnection) *SemanticTraverser {
 
 // WithAliasRegistry sets a custom alias registry
 func (st *SemanticTraverser) WithAliasRegistry(registry *AliasRegistry) *SemanticTraverser {
+	if st == nil {
+		return nil
+	}
 	st.aliasRegistry = registry
 	return st
 }
@@ -37,8 +40,11 @@ func (st *SemanticTraverser) WithAliasRegistry(registry *AliasRegistry) *Semanti
 //   - FindCommands(ctx, "delete operations") - uses operation type resolution
 //   - FindCommands(ctx, "commands that work with backlog items") - natural language
 func (st *SemanticTraverser) FindCommands(ctx context.Context, query string) ([]*CommandSpecInfo, error) {
-	if st.conn == nil {
+	if st == nil || st.conn == nil {
 		return nil, errfmt.Errorf("graph connection not provided")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	// Parse query into semantic components
@@ -68,7 +74,32 @@ func (st *SemanticTraverser) FindCommands(ctx context.Context, query string) ([]
 // This is more functional and declarative than imperative queries
 // Example: TraverseCommands(ctx).For("tasks").WithOperation("delete").Execute()
 func (st *SemanticTraverser) TraverseCommands(ctx context.Context) *CommandTraversal {
+	if st == nil {
+		return NewCommandTraversal(ctx, nil, nil)
+	}
 	return NewCommandTraversal(ctx, st.conn, st.aliasRegistry)
+}
+
+var semanticOperationKeywords = []struct {
+	term   string
+	opType string
+}{
+	{"delete", "delete"},
+	{"remove", "delete"},
+	{"del", "delete"},
+	{"create", "create"},
+	{"add", "create"},
+	{"new", "create"},
+	{"update", "update"},
+	{"edit", "update"},
+	{"modify", "update"},
+	{"change", "update"},
+	{"read", "read"},
+	{"get", "read"},
+	{"show", "read"},
+	{"list", "list"},
+	{"find", "list"},
+	{"search", "list"},
 }
 
 // parseQuery parses a natural language query into semantic components
@@ -79,29 +110,10 @@ func (st *SemanticTraverser) parseQuery(query string) *SemanticQuery {
 		Terms:    strings.Fields(lower),
 	}
 
-	// Extract operation types
-	operationKeywords := map[string]string{
-		"create": "create",
-		"add":    "create",
-		"new":    "create",
-		"read":   "read",
-		"get":    "read",
-		"show":   "read",
-		"list":   "list",
-		"find":   "list",
-		"search": "list",
-		"update": "update",
-		"edit":   "update",
-		"modify": "update",
-		"change": "update",
-		"delete": "delete",
-		"remove": "delete",
-		"del":    "delete",
-	}
-
-	for term, opType := range operationKeywords {
-		if strings.Contains(lower, term) {
-			parsed.OperationType = opType
+	// Extract operation types in deterministic priority order
+	for _, kw := range semanticOperationKeywords {
+		if strings.Contains(lower, kw.term) {
+			parsed.OperationType = kw.opType
 			break
 		}
 	}
@@ -126,8 +138,10 @@ func (st *SemanticTraverser) resolveSemantics(parsed *SemanticQuery) *ResolvedQu
 	}
 
 	// Resolve target kind aliases
-	if parsed.TargetKindHint != emptyValue {
-		resolved.TargetKinds = st.aliasRegistry.Resolve(parsed.TargetKindHint)
+	if parsed != nil && parsed.TargetKindHint != emptyValue {
+		if st != nil && st.aliasRegistry != nil {
+			resolved.TargetKinds = st.aliasRegistry.Resolve(parsed.TargetKindHint)
+		}
 		if len(resolved.TargetKinds) == 0 {
 			// If no alias found, use the hint directly (might be a direct kind name)
 			resolved.TargetKinds = []string{parsed.TargetKindHint}
@@ -135,7 +149,9 @@ func (st *SemanticTraverser) resolveSemantics(parsed *SemanticQuery) *ResolvedQu
 	}
 
 	// Resolve operation type (already normalized in parseQuery)
-	resolved.OperationType = parsed.OperationType
+	if parsed != nil {
+		resolved.OperationType = parsed.OperationType
+	}
 
 	return resolved
 }
@@ -273,6 +289,9 @@ type CommandTraversal struct {
 
 // NewCommandTraversal creates a new command traversal builder
 func NewCommandTraversal(ctx context.Context, conn provider.GraphConnection, registry *AliasRegistry) *CommandTraversal {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return &CommandTraversal{
 		ctx:           ctx,
 		conn:          conn,
@@ -284,7 +303,13 @@ func NewCommandTraversal(ctx context.Context, conn provider.GraphConnection, reg
 // For sets the target kind filter (with alias resolution)
 // Example: For("tasks") resolves to ["backlog_item"] if "tasks" is an alias
 func (ct *CommandTraversal) For(targetKindOrAlias string) *CommandTraversal {
-	resolved := ct.aliasRegistry.Resolve(targetKindOrAlias)
+	if ct == nil {
+		return nil
+	}
+	var resolved []string
+	if ct.aliasRegistry != nil {
+		resolved = ct.aliasRegistry.Resolve(targetKindOrAlias)
+	}
 	if len(resolved) == 0 {
 		resolved = []string{targetKindOrAlias} // Use directly if no alias
 	}
@@ -297,6 +322,9 @@ func (ct *CommandTraversal) For(targetKindOrAlias string) *CommandTraversal {
 
 // WithOperation sets the operation type filter
 func (ct *CommandTraversal) WithOperation(opType string) *CommandTraversal {
+	if ct == nil {
+		return nil
+	}
 	ct.filters = append(ct.filters, TraversalFilter{
 		Type:          FilterTypeOperation,
 		OperationType: opType,
@@ -306,6 +334,9 @@ func (ct *CommandTraversal) WithOperation(opType string) *CommandTraversal {
 
 // WithName sets the name filter (supports partial matching)
 func (ct *CommandTraversal) WithName(namePattern string) *CommandTraversal {
+	if ct == nil {
+		return nil
+	}
 	ct.filters = append(ct.filters, TraversalFilter{
 		Type:        FilterTypeName,
 		NamePattern: namePattern,
@@ -315,15 +346,19 @@ func (ct *CommandTraversal) WithName(namePattern string) *CommandTraversal {
 
 // Execute executes the traversal and returns matching commands
 func (ct *CommandTraversal) Execute() ([]*CommandSpecInfo, error) {
-	if ct.conn == nil {
+	if ct == nil || ct.conn == nil {
 		return nil, errfmt.Errorf("graph connection not provided")
+	}
+	execCtx := ct.ctx
+	if execCtx == nil {
+		execCtx = context.Background()
 	}
 
 	// Build query from filters
 	query := ct.buildQuery()
 
 	// Execute
-	result, err := ct.conn.ExecuteQuery(ct.ctx, provider.Query{
+	result, err := ct.conn.ExecuteQuery(execCtx, provider.Query{
 		Language: provider.QueryLanguageCypher,
 		Query:    query.Query,
 		Params:   query.Params,
@@ -350,8 +385,9 @@ func (ct *CommandTraversal) buildQuery() *DeclarativeQuery {
 		case FilterTypeTargetKind:
 			if len(filter.TargetKinds) > 0 {
 				if len(filter.TargetKinds) == 1 {
-					whereClauses = append(whereClauses, "cmd.target_kind = $targetKind")
-					query.Params["targetKind"] = filter.TargetKinds[0]
+					paramName := fmt.Sprintf("targetKind%d", i)
+					whereClauses = append(whereClauses, "cmd.target_kind = $"+paramName)
+					query.Params[paramName] = filter.TargetKinds[0]
 				} else {
 					paramNames := []string{}
 					for j, kind := range filter.TargetKinds {
