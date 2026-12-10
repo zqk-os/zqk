@@ -3,6 +3,7 @@ package testrunner
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"io"
@@ -15,7 +16,15 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	streamScannerInitBuf = 64 * 1024
+	streamScannerMaxBuf  = 4 * 1024 * 1024
 )
 
 // StreamOptions controls execution parameters for test progress streaming.
@@ -43,23 +52,38 @@ var (
 
 // StreamTests runs tests with real-time progress streaming and output formatting.
 func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (StreamSummary, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return StreamSummary{}, err
+	}
+	if out == nil {
+		out = io.Discard
+	}
+	if err := strutil.ErrorOnBlank(opts.ProjectRoot, "project root"); err != nil {
+		return StreamSummary{}, err
+	}
+	opts.ProjectRoot = strings.TrimSpace(opts.ProjectRoot)
 	if opts.Parallel <= 0 {
 		opts.Parallel = runtime.NumCPU() * 2
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = time.Hour
 	}
-	if opts.Pkg == "" {
+	if strings.TrimSpace(opts.Pkg) == "" {
 		opts.Pkg = "./..."
 	}
 
-	startTime := time.Now()
+	startTime := time.Now().UTC()
 	timestamp := startTime.Format("20060102_150405")
 	logDir := filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, paths.LogsDir)
-	_ = fileutil.MkdirAll(logDir, paths.DirPerm755)
+	if err := fileutil.MkdirAll(logDir, paths.DirPerm755); err != nil {
+		return StreamSummary{}, errfmt.Newf("create test log directory %q", logDir).Wrap(err)
+	}
 	logFile := filepath.Join(logDir, fmt.Sprintf("test-output-%s.txt", timestamp))
 
-	logWriter, err := fileutil.Create(logFile)
+	logWriter, err := fileutil.OpenFile(logFile, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, paths.FilePerm600)
 	if err != nil {
 		return StreamSummary{}, errfmt.Newf("create test log file %q", logFile).Wrap(err)
 	}
@@ -82,7 +106,7 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 		"-count=1",
 	}
 
-	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd := execwrap.CommandContext(ctx, "go", args...)
 	cmd.Dir = opts.ProjectRoot
 	cmd.Env = append(os.Environ(),
 		"CGO_ENABLED=0",
@@ -101,6 +125,7 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 
 	var summary StreamSummary
 	scanner := bufio.NewScanner(io.TeeReader(stdoutPipe, logWriter))
+	scanner.Buffer(make([]byte, 0, streamScannerInitBuf), streamScannerMaxBuf)
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -123,15 +148,20 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 			fmt.Fprintf(out, "  %s\n", line)
 		}
 	}
+	scanErr := scanner.Err()
 
 	runErr := cmd.Wait()
 	summary.Duration = time.Since(startTime)
 	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) {
 			summary.ExitCode = exitErr.ExitCode()
 		} else {
 			summary.ExitCode = 1
 		}
+	} else if scanErr != nil {
+		runErr = errfmt.Newf("scan test stream output").Wrap(scanErr)
+		summary.ExitCode = 1
 	}
 
 	fmt.Fprintf(out, "\n=========================================\n")
