@@ -3,6 +3,7 @@ package swarminit
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
@@ -21,6 +22,7 @@ type Executor func(ctx context.Context, env *Env, stage Stage) (Result, error)
 
 // Registry maps executor id → implementation. Unknown ids fail closed.
 type Registry struct {
+	mu   sync.RWMutex
 	exec map[string]Executor
 }
 
@@ -38,13 +40,23 @@ func (r *Registry) Register(id string, fn Executor) {
 	if id == "" {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.exec == nil {
+		r.exec = map[string]Executor{}
+	}
 	r.exec[id] = fn
 }
 
 // Lookup returns the executor or a fail-closed error.
 func (r *Registry) Lookup(id string) (Executor, error) {
 	id = strings.TrimSpace(id)
-	if r == nil || r.exec == nil {
+	if r == nil {
+		return nil, errfmt.Errorf("unknown swarm-init executor %q", id)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.exec == nil {
 		return nil, errfmt.Errorf("unknown swarm-init executor %q", id)
 	}
 	fn, ok := r.exec[id]
