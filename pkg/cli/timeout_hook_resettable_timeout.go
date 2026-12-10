@@ -75,6 +75,16 @@ func GetServerContext() context.Context {
 // This is used for server commands where the timeout should reset on client activity
 // The timeout function is stored in a global variable that the server can access
 func (h *TimeoutHook) wrapCommandWithResettableTimeout(ctx context.Context, command, normalizedCmd string, args []string, cmdCtx *CommandContext, fn func() error, startTime time.Time, initialTimeout time.Duration) error {
+	if h == nil {
+		return errfmt.Errorf("timeout hook is nil")
+	}
+	if fn == nil {
+		return errfmt.Errorf("command function is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	// Create a channel to signal timeout reset requests
 	resetChan := make(chan struct{}, 1)
 
@@ -91,7 +101,11 @@ func (h *TimeoutHook) wrapCommandWithResettableTimeout(ctx context.Context, comm
 	} else {
 		timeoutCtx, cancel = context.WithTimeout(ctx, initialTimeout)
 	}
-	defer cancel()
+	defer func() {
+		if cancel != nil {
+			cancel()
+		}
+	}()
 
 	// Store the reset function and context in a way the server can access it
 	// We'll use package-level variables for this
@@ -146,33 +160,46 @@ func (h *TimeoutHook) wrapCommandWithResettableTimeout(ctx context.Context, comm
 			execErr = nil // No error - graceful shutdown
 			exitCode = 0  // Clean exit
 			baseline := h.getBaselineDuration(normalizedCmd)
-			timeoutErr := timeoutCtx.Err()
-			h.logger.LogInfo("Server shutting down gracefully (no client activity)",
-				logging.String("command", normalizedCmd),
-				logging.String("full_command", command),
-				logging.String("timeout", initialTimeout.String()),
-				logging.String("baseline_duration", baseline.String()),
-				logging.String("reason", "idle_timeout"),
-				logging.String("timeout_error", timeoutErr.Error()),
-				logging.String("trace", "timeout_expired_in_timeout_hook"))
+			timeoutErrStr := ""
+			if timeoutErr := timeoutCtx.Err(); timeoutErr != nil {
+				timeoutErrStr = timeoutErr.Error()
+			}
+			if h.logger != nil {
+				h.logger.LogInfo("Server shutting down gracefully (no client activity)",
+					logging.String("command", normalizedCmd),
+					logging.String("full_command", command),
+					logging.String("timeout", initialTimeout.String()),
+					logging.String("baseline_duration", baseline.String()),
+					logging.String("reason", "idle_timeout"),
+					logging.String("timeout_error", timeoutErrStr),
+					logging.String("trace", "timeout_expired_in_timeout_hook"))
+			}
 			// Signal the server to shutdown gracefully by cancelling the context
 			// The server's Serve() method should check for context cancellation
 			cancel() // Cancel the context to signal shutdown
 			// Wait briefly for the command to finish (with timeout), then exit
 			// This prevents the goroutine from overwriting our graceful shutdown
+			waitTimer := time.NewTimer(100 * time.Millisecond)
 			select {
 			case <-errChan:
-				// Command finished, but we've already set execErr = nil, so ignore it
-			case <-time.After(100 * time.Millisecond):
+				if !waitTimer.Stop() {
+					select {
+					case <-waitTimer.C:
+					default:
+					}
+				}
+			case <-waitTimer.C:
 				// Give it a moment, then proceed with graceful shutdown
 			}
 			goto done
 		case <-resetChan:
 			// Client activity detected - reset timeout
 			// Log timeout reset for debugging
-			h.logger.LogDebug("Resetting server timeout due to client activity",
-				logging.String("command", normalizedCmd),
-				logging.String("timeout", initialTimeout.String()))
+			if h.logger != nil {
+				h.logger.LogDebug("Resetting server timeout due to client activity",
+					logging.String("command", normalizedCmd),
+					logging.String("timeout", initialTimeout.String()))
+			}
 			oldCancel := cancel // Save old cancel
 			// Create new timeout context (same logic as initial creation)
 			if initialTimeout <= 0 || initialTimeout > 1000*time.Hour {
