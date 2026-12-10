@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -24,19 +26,38 @@ func NewYAMLWriter[T any]() *YAMLWriter[T] {
 	}
 }
 
-// SetIndent sets the YAML indentation (default 2)
+// SetIndent sets the YAML indentation (default 2, minimum 1)
 func (yw *YAMLWriter[T]) SetIndent(indent int) {
+	if yw == nil {
+		return
+	}
+	if indent < 1 {
+		indent = 2
+	}
 	yw.indent = indent
 }
 
 // Write implements core.Writer
 func (yw *YAMLWriter[T]) Write(artifact T, writer io.Writer) error {
+	if yw == nil {
+		return errfmt.Newf("yaml writer is nil")
+	}
+	if writer == nil {
+		return errfmt.Newf("output writer is nil")
+	}
+	indent := yw.indent
+	if indent < 1 {
+		indent = 2
+	}
 	encoder := yaml.NewEncoder(writer)
-	encoder.SetIndent(yw.indent)
-	defer encoder.Close()
+	encoder.SetIndent(indent)
 
 	if err := encoder.Encode(artifact); err != nil {
+		_ = encoder.Close()
 		return errfmt.Newf("failed to encode to YAML").Wrap(err)
+	}
+	if err := encoder.Close(); err != nil {
+		return errfmt.Newf("failed to close YAML encoder").Wrap(err)
 	}
 
 	return nil
@@ -44,21 +65,27 @@ func (yw *YAMLWriter[T]) Write(artifact T, writer io.Writer) error {
 
 // WriteToFile implements core.Writer
 func (yw *YAMLWriter[T]) WriteToFile(artifact T, filePath string) error {
+	if yw == nil {
+		return errfmt.Newf("yaml writer is nil")
+	}
+	if err := strutil.ErrorOnBlank(filePath, "file path is required"); err != nil {
+		return err
+	}
+	filePath = strings.TrimSpace(filePath)
 	// Ensure directory exists
 	dir := filepath.Dir(filePath)
 	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
 		return errfmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
-	// Open file for writing
-	file, err := fileutil.Create(filePath)
+	data, err := yw.WriteToBytes(artifact)
 	if err != nil {
-		return errfmt.Errorf("failed to create file %s: %w", filePath, err)
+		return err
 	}
-	defer file.Close()
-
-	// Write artifact
-	return yw.Write(artifact, file)
+	if err := fileutil.WriteFileAtomic(filePath, data, paths.FilePerm644); err != nil {
+		return errfmt.Errorf("failed to write file %s: %w", filePath, err)
+	}
+	return nil
 }
 
 // WriteToBytes implements core.Writer
