@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -52,7 +53,11 @@ func SetupScenarioTestEnvironment(t *testing.T, scenarioName string) *ScenarioTe
 		t.Fatalf("testing: cannot determine project root for scenario %q", scenarioName)
 	}
 
-	sourceDir := filepath.Join(projectRoot, "test-scenarios", scenarioName)
+	scenariosRoot := filepath.Join(projectRoot, "test-scenarios")
+	sourceDir, err := safepath.JoinUnderRoot(scenariosRoot, scenarioName)
+	if err != nil {
+		t.Fatalf("testing: invalid scenario name %q: %v", scenarioName, err)
+	}
 	if fi, err := fileutil.Stat(sourceDir); err != nil {
 		if fileutil.IsNotExist(err) {
 			t.Skipf("testing: scenario directory does not exist: %s", sourceDir)
@@ -63,7 +68,10 @@ func SetupScenarioTestEnvironment(t *testing.T, scenarioName string) *ScenarioTe
 	}
 
 	testRoot := t.TempDir()
-	scenarioRoot := filepath.Join(testRoot, scenarioName)
+	scenarioRoot, err := safepath.JoinUnderRoot(testRoot, scenarioName)
+	if err != nil {
+		t.Fatalf("testing: invalid scenario destination %q: %v", scenarioName, err)
+	}
 
 	if err := CopyDir(sourceDir, scenarioRoot); err != nil {
 		t.Fatalf("testing: failed to copy scenario %s to temp dir: %v", scenarioName, err)
@@ -94,7 +102,10 @@ func CopyDir(src, dst string) error {
 			return err
 		}
 
-		targetPath := filepath.Join(dst, relPath)
+		targetPath, err := safepath.JoinUnderRoot(dst, relPath)
+		if err != nil {
+			return err
+		}
 
 		if d.IsDir() {
 			if mkErr := fileutil.EnsureDir(targetPath); mkErr != nil {
@@ -119,9 +130,12 @@ func CopyDir(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		defer dstFile.Close()
 
 		if _, err := io.Copy(dstFile, srcFile); err != nil {
+			_ = dstFile.Close()
+			return err
+		}
+		if err := dstFile.Close(); err != nil {
 			return err
 		}
 
