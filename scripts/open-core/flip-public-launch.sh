@@ -135,7 +135,7 @@ brew install zqk
 
 ### GitHub Release Binaries
 Pre-compiled release archives and OpenVEX attestations are available at:
-https://github.com/zqk-os/zqk/releases/latest"""
+https://github.com/zqk-os/zqk/releases/latest'''
 
 if old_disclaimer in text:
     text = text.replace(old_disclaimer, new_instructions)
