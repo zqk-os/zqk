@@ -2,6 +2,7 @@ package mutation
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
+
+const maxZQLNestingDepth = 64
 
 // Standard error codes conforming to SPEC-ZQL-DECLARATIVE-MUTATION-GRAMMAR.
 const (
@@ -331,6 +334,7 @@ func (l *ZQLLexer) scanIdent() (ZQLToken, error) {
 type ZQLParser struct {
 	tokens []ZQLToken
 	pos    int
+	depth  int
 }
 
 // NewZQLParser initializes a ZQL parser.
@@ -379,6 +383,9 @@ func (p *ZQLParser) expect(tt ZQLTokenType, expectedDesc string) (ZQLToken, erro
 
 // Parse processes the entire ZQL program and resolves variable dependencies.
 func (p *ZQLParser) Parse() (*ZQLProgram, error) {
+	if p == nil {
+		return nil, fmt.Errorf("%s: nil ZQLParser", ErrCodeZQLSyntaxError)
+	}
 	program := &ZQLProgram{
 		Version:    "1.0.0",
 		Type:       "Program",
@@ -653,6 +660,13 @@ func (p *ZQLParser) parseDeleteStatement() (Statement, error) {
 }
 
 func (p *ZQLParser) parseExpression() (ZQLExpression, error) {
+	p.depth++
+	defer func() { p.depth-- }()
+	if p.depth > maxZQLNestingDepth {
+		cur := p.current()
+		return nil, fmt.Errorf("%s: line %d, column %d: expression nesting depth exceeds maximum (%d)",
+			ErrCodeZQLSyntaxError, cur.Line, cur.Column, maxZQLNestingDepth)
+	}
 	cur := p.current()
 	switch cur.Type {
 	case ZQLTokenVariable:
@@ -667,10 +681,18 @@ func (p *ZQLParser) parseExpression() (ZQLExpression, error) {
 	case ZQLTokenNumber:
 		p.advance()
 		if strings.Contains(cur.Value, ".") {
-			f, _ := strconv.ParseFloat(cur.Value, 64)
+			f, err := strconv.ParseFloat(cur.Value, 64)
+			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+				return nil, fmt.Errorf("%s: line %d, column %d: invalid float literal %q",
+					ErrCodeZQLSyntaxError, cur.Line, cur.Column, cur.Value)
+			}
 			return LiteralExpr{Value: f}, nil
 		}
-		n, _ := strconv.Atoi(cur.Value)
+		n, err := strconv.Atoi(cur.Value)
+		if err != nil {
+			return nil, fmt.Errorf("%s: line %d, column %d: invalid integer literal %q",
+				ErrCodeZQLSyntaxError, cur.Line, cur.Column, cur.Value)
+		}
 		return LiteralExpr{Value: n}, nil
 	case ZQLTokenBool:
 		p.advance()
