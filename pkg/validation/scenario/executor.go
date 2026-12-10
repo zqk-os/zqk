@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/execwrap"
@@ -30,12 +32,19 @@ func NewExecutor(logger logging.Logger) *Executor {
 // Run executes the steps defined in the Scenario sequentially using the standard pipeline.
 func (e *Executor) Run(ctx context.Context, s Scenario) ScenarioResult {
 	start := time.Now()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var logger logging.Logger
+	if e != nil {
+		logger = e.logger
+	}
 	res := ScenarioResult{
 		ScenarioName: s.Name,
 		Success:      true,
 	}
 
-	b := pipeline.NewInstrumentedBuilder("scenario_validation", e.logger)
+	b := pipeline.NewInstrumentedBuilder("scenario_validation", logger)
 
 	type payload struct {
 		previousOutput string
@@ -123,12 +132,30 @@ func (e *Executor) executeStep(ctx context.Context, step Step, previousOutput st
 }
 
 func (e *Executor) executeCommand(ctx context.Context, step Step) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(step.Command) == "" {
+		return "", fmt.Errorf("command cannot be empty")
+	}
 	cmd := execwrap.CommandContext(ctx, step.Command, step.Args...)
 
-	// Set environment variables
+	// Set environment variables in deterministic sorted key order
 	if len(step.Env) > 0 {
+		keys := make([]string, 0, len(step.Env))
+		for k := range step.Env {
+			if strings.TrimSpace(k) == "" || strings.ContainsAny(k, "=\x00") {
+				return "", fmt.Errorf("invalid environment variable key %q", k)
+			}
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		cmd.Env = os.Environ()
-		for k, v := range step.Env {
+		for _, k := range keys {
+			v := step.Env[k]
+			if strings.ContainsRune(v, 0) {
+				return "", fmt.Errorf("invalid environment variable value for %q: contains NUL byte", k)
+			}
 			cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%s", k, v))
 		}
 	}
@@ -170,7 +197,7 @@ func (e *Executor) executeRegex(step Step, previousOutput string) error {
 }
 
 func (e *Executor) executeExists(step Step) error {
-	if step.Target == "" {
+	if strings.TrimSpace(step.Target) == "" {
 		return fmt.Errorf("exists target cannot be empty")
 	}
 
