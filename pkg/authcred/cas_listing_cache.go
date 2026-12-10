@@ -1,14 +1,16 @@
 package authcred
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"maps"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -109,14 +111,18 @@ func casYAML(projectRoot, objectID, indexPath, kindDir string) ([]byte, bool) {
 	}
 	defer s.mu.Unlock()
 
-	yamlPath := filepath.Join(kindDir, hash+paths.YAMLExtension)
+	yamlPath, err := safepath.JoinUnderRoot(kindDir, hash+paths.YAMLExtension)
+	if err != nil {
+		delete(s.files, objectID)
+		return nil, false
+	}
 	yamlStamp := stampmemo.Of(yamlPath)
 	if yamlStamp == 0 {
 		delete(s.files, objectID)
 		return nil, false
 	}
 	if hit, ok := s.files[objectID]; ok && hit.hash == hash && hit.yamlStamp == yamlStamp {
-		return hit.raw, true
+		return bytes.Clone(hit.raw), true
 	}
 	raw, err := fileutil.ReadFile(yamlPath)
 	if err != nil {
@@ -124,7 +130,7 @@ func casYAML(projectRoot, objectID, indexPath, kindDir string) ([]byte, bool) {
 		return nil, false
 	}
 	s.files[objectID] = listingFile{hash: hash, yamlStamp: yamlStamp, raw: raw}
-	return raw, true
+	return bytes.Clone(raw), true
 }
 
 // AccountYAML returns cached CAS bytes for an ACC-* id.
@@ -136,17 +142,22 @@ func AccountYAML(projectRoot, accountID string) ([]byte, bool) {
 	return casYAML(projectRoot, accountID, paths.AccountIndexPath(projectRoot), paths.AccountsDirPath(projectRoot))
 }
 
-// WalkAccountYAML calls fn for each ACC-* mapping until fn returns false.
+// WalkAccountYAML calls fn for each ACC-* mapping in deterministic sorted order until fn returns false.
 func WalkAccountYAML(projectRoot string, fn func(accountID string, raw []byte) bool) {
 	if projectRoot == "" || fn == nil {
 		return
 	}
 	indexPath := paths.AccountIndexPath(projectRoot)
 	dir := paths.AccountsDirPath(projectRoot)
-	for id := range casMappings(projectRoot, indexPath) {
-		if !strings.HasPrefix(id, "ACC-") {
-			continue
+	mappings := casMappings(projectRoot, indexPath)
+	ids := make([]string, 0, len(mappings))
+	for id := range mappings {
+		if strings.HasPrefix(id, "ACC-") {
+			ids = append(ids, id)
 		}
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
 		raw, ok := casYAML(projectRoot, id, indexPath, dir)
 		if !ok {
 			continue
