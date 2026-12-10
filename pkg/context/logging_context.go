@@ -78,38 +78,63 @@ func NewHumanLoggingContext() *LoggingContext {
 
 // WithSuppressDebugToStdout sets whether to suppress debug logs to stdout
 func (l *LoggingContext) WithSuppressDebugToStdout(suppress bool) *LoggingContext {
+	if l == nil {
+		return nil
+	}
 	l.SuppressDebugToStdout = suppress
 	return l
 }
 
 // WithLevel sets the log level (overrides profile default)
 func (l *LoggingContext) WithLevel(level int) *LoggingContext {
+	if l == nil {
+		return nil
+	}
 	l.Level = &level
 	return l
 }
 
 // GetPrecedence returns the precedence level for this context
 func (l *LoggingContext) GetPrecedence() int {
+	if l == nil {
+		return PrecedenceDefault
+	}
 	return l.precedence
 }
 
 // SetPrecedence sets the precedence level for this context
 func (l *LoggingContext) SetPrecedence(precedence int) {
+	if l == nil {
+		return
+	}
 	l.precedence = precedence
 }
 
 // GetDepth returns the depth of this context in the hierarchy
 func (l *LoggingContext) GetDepth() int {
+	if l == nil {
+		return DepthRoot
+	}
 	return l.depth
 }
 
 // SetDepth sets the depth of this context in the hierarchy
 func (l *LoggingContext) SetDepth(depth int) {
+	if l == nil {
+		return
+	}
 	l.depth = depth
 }
 
 // Validate performs validation on this context node
 func (l *LoggingContext) Validate() []ValidationError {
+	if l == nil {
+		return []ValidationError{{
+			Field:   "LoggingContext",
+			Message: "logging context is nil",
+			Context: "LoggingContext",
+		}}
+	}
 	var errors []ValidationError
 	if l.Profile == emptyProfile {
 		errors = append(errors, ValidationError{
@@ -132,13 +157,16 @@ func (l *LoggingContext) Validate() []ValidationError {
 // Higher precedence context wins for profile and level
 // SuppressDebugToStdout is OR'd (if either suppresses, result suppresses)
 func (l *LoggingContext) Merge(target ChainableContext) ChainableContext {
+	if l == nil {
+		return target
+	}
 	if target == nil {
 		return l
 	}
 
 	targetLogging, ok := target.(*LoggingContext)
-	if !ok {
-		// Can't merge with non-LoggingContext, return self
+	if !ok || targetLogging == nil {
+		// Can't merge with non-LoggingContext or typed-nil LoggingContext, return self
 		return l
 	}
 
@@ -174,6 +202,9 @@ func (l *LoggingContext) GetWriter() io.Writer {
 
 // ShouldSuppressDebugToStdout returns true if debug logs should be suppressed from stdout
 func (l *LoggingContext) ShouldSuppressDebugToStdout() bool {
+	if l == nil {
+		return false
+	}
 	return l.SuppressDebugToStdout
 }
 
@@ -182,6 +213,9 @@ type loggingContextKey struct{}
 
 // WithLoggingContext adds LoggingContext to the Go context
 func WithLoggingContext(ctx context.Context, loggingCtx *LoggingContext) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if loggingCtx == nil {
 		return ctx
 	}

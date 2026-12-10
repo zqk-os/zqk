@@ -87,54 +87,92 @@ func NewValidationContext(projectRoot string) *ValidationContext {
 
 // WithWorkers sets the number of validation workers
 func (v *ValidationContext) WithWorkers(workers int) *ValidationContext {
+	if v == nil {
+		return nil
+	}
 	v.Workers = workers
 	return v
 }
 
 // WithMaxCacheAge sets the maximum cache age
 func (v *ValidationContext) WithMaxCacheAge(age time.Duration) *ValidationContext {
+	if v == nil {
+		return nil
+	}
 	v.MaxCacheAge = age
 	return v
 }
 
 // WithTimeout sets the validation timeout
 func (v *ValidationContext) WithTimeout(timeout time.Duration) *ValidationContext {
+	if v == nil {
+		return nil
+	}
 	v.Timeout = timeout
 	return v
 }
 
 // WithEnabledTiers sets which tiers to validate
 func (v *ValidationContext) WithEnabledTiers(tiers []int) *ValidationContext {
+	if v == nil {
+		return nil
+	}
 	v.EnabledTiers = tiers
 	return v
 }
 
 // WithEnabledKinds sets which object kinds to validate
 func (v *ValidationContext) WithEnabledKinds(kinds []string) *ValidationContext {
+	if v == nil {
+		return nil
+	}
 	v.EnabledKinds = kinds
 	return v
 }
 
 // WithCacheOnly sets cache-only mode
 func (v *ValidationContext) WithCacheOnly(cacheOnly bool) *ValidationContext {
+	if v == nil {
+		return nil
+	}
 	v.CacheOnly = cacheOnly
 	return v
 }
 
 // WithRefreshCache sets refresh cache mode
 func (v *ValidationContext) WithRefreshCache(refresh bool) *ValidationContext {
+	if v == nil {
+		return nil
+	}
 	v.RefreshCache = refresh
 	return v
 }
 
 // WithContext sets the Go context for cancellation/timeout
 func (v *ValidationContext) WithContext(ctx context.Context) *ValidationContext {
-	v.ctx = ctx
+	if v == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	_ = concurrency.WithLockCtx(
+		&v.mu,
+		NewSystemContext(),
+		"validation_context_set_context",
+		func() error {
+			v.ctx = ctx
+			return nil
+		},
+	)
 	return v
 }
 
 // GetContext returns the Go context
 func (v *ValidationContext) GetContext() context.Context {
+	if v == nil {
+		return nil
+	}
 	var ctx context.Context
 	_ = concurrency.WithRLockCtx(
 		&v.mu,
@@ -150,6 +188,9 @@ func (v *ValidationContext) GetContext() context.Context {
 
 // IsTierEnabled checks if a tier is enabled for validation
 func (v *ValidationContext) IsTierEnabled(tier int) bool {
+	if v == nil {
+		return false
+	}
 	if len(v.EnabledTiers) == 0 {
 		return true // All tiers enabled if none specified
 	}
@@ -163,6 +204,9 @@ func (v *ValidationContext) IsTierEnabled(tier int) bool {
 
 // IsKindEnabled checks if an object kind is enabled for validation
 func (v *ValidationContext) IsKindEnabled(kind string) bool {
+	if v == nil {
+		return false
+	}
 	// Check skip list first
 	for _, skip := range v.SkipKinds {
 		if skip == kind {
@@ -184,6 +228,9 @@ func (v *ValidationContext) IsKindEnabled(kind string) bool {
 
 // GetPriority returns the priority for an object
 func (v *ValidationContext) GetPriority(objectID, objectKind string) int {
+	if v == nil {
+		return 2
+	}
 	// Check custom priority first
 	if priority, ok := v.CustomPriority[objectID]; ok {
 		return priority
@@ -200,6 +247,9 @@ func (v *ValidationContext) GetPriority(objectID, objectKind string) int {
 
 // GetState returns the current state (implements ProcessableContext)
 func (v *ValidationContext) GetState() ContextState {
+	if v == nil {
+		return StatePending
+	}
 	var state ContextState
 	_ = concurrency.WithRLockCtx(
 		&v.mu,
@@ -215,6 +265,9 @@ func (v *ValidationContext) GetState() ContextState {
 
 // SetState sets the current state
 func (v *ValidationContext) SetState(state ContextState) {
+	if v == nil {
+		return
+	}
 	_ = concurrency.WithLockCtx(
 		&v.mu,
 		NewSystemContext(),
@@ -228,6 +281,13 @@ func (v *ValidationContext) SetState(state ContextState) {
 
 // Validate performs validation on this context
 func (v *ValidationContext) Validate() []ValidationError {
+	if v == nil {
+		return []ValidationError{{
+			Field:   "ValidationContext",
+			Message: "validation context is nil",
+			Context: "ValidationContext",
+		}}
+	}
 	var errors []ValidationError
 	if v.ProjectRoot == emptyContextValue {
 		errors = append(errors, ValidationError{
