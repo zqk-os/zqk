@@ -2,7 +2,10 @@ package systemcheck
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -40,6 +43,9 @@ type HandCASSystemCheckError struct {
 }
 
 func (e *HandCASSystemCheckError) Error() string {
+	if e == nil {
+		return "hand-CAS check error (nil)"
+	}
 	return errfmt.Errorf("hand-CAS check found violations in kind %q: %d duplicate IDs, %d orphan paths", e.Kind, len(e.Duplicates), len(e.OrphanPaths)).Error()
 }
 
@@ -64,7 +70,7 @@ type handCASScanPayload struct {
 // IDs → FINALIZE collect duplicates) so each phase is individually observable.
 // It does NOT modify any state — it is purely read-only diagnostic.
 func RunSystemCheckForHandCASAndDupIDs(ctx context.Context, kindDir string, kind string) (*HandCASSystemCheckResult, error) {
-	if kindDir == "" || kind == "" {
+	if strings.TrimSpace(kindDir) == "" || strings.TrimSpace(kind) == "" {
 		return nil, errfmt.Errorf("kindDir and kind must be non-empty")
 	}
 	if ctx == nil {
@@ -101,10 +107,14 @@ func handCASScanStageListCASFiles(_ *pipeline.Context, payload any) (any, error)
 		return nil, errfmt.Errorf("failed to read kind dir %q: %w", scan.kindDir, err)
 	}
 	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			continue
+		}
 		if name := entry.Name(); filecas.CasHashFilenameRe.MatchString(name) {
 			scan.casFiles = append(scan.casFiles, filepath.Join(scan.kindDir, name))
 		}
 	}
+	sort.Strings(scan.casFiles)
 	return scan, nil
 }
 
@@ -137,9 +147,14 @@ func handCASScanStageCollectViolations(_ *pipeline.Context, payload any) (any, e
 	var duplicates []DuplicateIDEntry
 	for id, dupPaths := range scan.idToPaths {
 		if len(dupPaths) > 1 {
+			sort.Strings(dupPaths)
 			duplicates = append(duplicates, DuplicateIDEntry{ObjectID: id, Paths: dupPaths})
 		}
 	}
+	sort.Slice(duplicates, func(i, j int) bool {
+		return duplicates[i].ObjectID < duplicates[j].ObjectID
+	})
+	sort.Strings(scan.orphanPaths)
 	return &HandCASSystemCheckResult{
 		Kind:        scan.kind,
 		KindsDir:    scan.kindDir,
