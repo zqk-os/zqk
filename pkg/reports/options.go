@@ -6,6 +6,7 @@ package reports
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -215,24 +216,29 @@ func parseFilterTagsOption(args map[string]any, opts *ReportOptions) {
 }
 
 func toFloat64(val any) (float64, error) {
+	var f float64
 	switch v := val.(type) {
 	case float64:
-		return v, nil
+		f = v
 	case float32:
-		return float64(v), nil
+		f = float64(v)
 	case int:
-		return float64(v), nil
+		f = float64(v)
 	case int64:
-		return float64(v), nil
+		f = float64(v)
 	case string:
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
 			return 0, err
 		}
-		return parsed, nil
+		f = parsed
 	default:
 		return 0, fmt.Errorf("cannot convert %T to float64", val)
 	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("non-finite float value %v", val)
+	}
+	return f, nil
 }
 
 func parseTimestamp(val any) (time.Time, error) {
