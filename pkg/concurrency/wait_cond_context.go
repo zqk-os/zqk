@@ -2,6 +2,7 @@ package concurrency
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -14,6 +15,12 @@ import (
 // waits in the same goroutine that holds the lock around cond.Wait, matching the transactional
 // rule in README.md (do not run the predicate in another goroutine without the lock).
 func WaitCondContext(ctx context.Context, cond *sync.Cond, mu *sync.Mutex, ready func() bool) error {
+	if cond == nil || mu == nil || ready == nil {
+		return errors.New("concurrency: WaitCondContext requires non-nil cond, mu, and ready")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
