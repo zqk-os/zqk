@@ -7,6 +7,7 @@ Also supports macOS native screencapture when running in desktop environments.
 """
 
 import argparse
+import codecs
 import html
 import os
 import pty
@@ -14,6 +15,7 @@ import re
 import select
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 # ANSI SGR color mapping (Catppuccin Mocha / Modern Dark palette)
@@ -222,75 +224,128 @@ def render_svg(lines: list, title: str = "zqk terminal", width: int = 960) -> st
     return svg_content
 
 
-def run_and_capture(cmd: list, output_svg: str, title: str, capture_native_png: bool = False, output_png: str = None):
-    master_fd, slave_fd = pty.openpty()
-
-    # Start child process in pseudo-terminal
-    proc = subprocess.Popen(
-        cmd,
-        stdin=slave_fd,
-        stdout=slave_fd,
-        stderr=slave_fd,
-        close_fds=True,
-        env=dict(os.environ, TERM="xterm-256color", COLUMNS="110", LINES="60")
-    )
-    os.close(slave_fd)
-
-    captured_chunks = []
-    while True:
-        try:
-            r, _, _ = select.select([master_fd], [], [], 0.1)
-            if master_fd in r:
-                data = os.read(master_fd, 4096)
-                if not data:
-                    break
-                # Echo live to parent stdout
-                sys.stdout.buffer.write(data)
-                sys.stdout.buffer.flush()
-                captured_chunks.append(data.decode("utf-8", errors="replace"))
-        except OSError:
-            break
-
-        if proc.poll() is not None:
-            # Drain remaining output
+def _write_file_atomic(path: str, content: str) -> None:
+    abs_path = os.path.abspath(path)
+    parent = os.path.dirname(abs_path)
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent,
+            prefix=".capture.",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            tmp_path = f.name
+            f.write(content)
+        os.replace(tmp_path, abs_path)
+        tmp_path = ""
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
             try:
-                while True:
-                    r, _, _ = select.select([master_fd], [], [], 0.05)
-                    if not r:
-                        break
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def normalize_command(command: list) -> list:
+    if command and command[0] == "--":
+        return command[1:]
+    return list(command)
+
+
+def run_and_capture(cmd: list, output_svg: str, title: str, capture_native_png: bool = False, output_png: str = None):
+    cmd = normalize_command(cmd)
+    if not cmd:
+        raise ValueError("command must not be empty")
+
+    master_fd, slave_fd = pty.openpty()
+    slave_open = True
+    master_open = True
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    captured_chunks = []
+
+    try:
+        # Start child process in pseudo-terminal
+        proc = subprocess.Popen(
+            cmd,
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            close_fds=True,
+            env=dict(os.environ, TERM="xterm-256color", COLUMNS="110", LINES="60")
+        )
+        os.close(slave_fd)
+        slave_open = False
+
+        while True:
+            try:
+                r, _, _ = select.select([master_fd], [], [], 0.1)
+                if master_fd in r:
                     data = os.read(master_fd, 4096)
                     if not data:
                         break
+                    # Echo live to parent stdout
                     sys.stdout.buffer.write(data)
                     sys.stdout.buffer.flush()
-                    captured_chunks.append(data.decode("utf-8", errors="replace"))
+                    captured_chunks.append(decoder.decode(data, final=False))
+            except OSError:
+                break
+
+            if proc.poll() is not None:
+                # Drain remaining output
+                try:
+                    while True:
+                        r, _, _ = select.select([master_fd], [], [], 0.05)
+                        if not r:
+                            break
+                        data = os.read(master_fd, 4096)
+                        if not data:
+                            break
+                        sys.stdout.buffer.write(data)
+                        sys.stdout.buffer.flush()
+                        captured_chunks.append(decoder.decode(data, final=False))
+                except OSError:
+                    pass
+                break
+
+        captured_chunks.append(decoder.decode(b"", final=True))
+        os.close(master_fd)
+        master_open = False
+        exit_code = proc.wait()
+    finally:
+        if slave_open:
+            try:
+                os.close(slave_fd)
             except OSError:
                 pass
-            break
-
-    os.close(master_fd)
-    exit_code = proc.wait()
+        if master_open:
+            try:
+                os.close(master_fd)
+            except OSError:
+                pass
 
     # Reconstruct raw output lines
     full_output = ''.join(captured_chunks)
     raw_lines = [line.rstrip() for line in full_output.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
-    
+
     # Filter out initial empty lines
     while raw_lines and not strip_ansi(raw_lines[0]).strip():
         raw_lines.pop(0)
 
-    # Render and validate SVG
-    os.makedirs(os.path.dirname(os.path.abspath(output_svg)), exist_ok=True)
+    # Render, validate, and atomically persist SVG
     svg_content = render_svg(raw_lines, title=title)
-    with open(output_svg, 'w', encoding='utf-8') as f:
-        f.write(svg_content)
+    _write_file_atomic(output_svg, svg_content)
     print(f"\n\x1b[1;32m✔ Terminal screenshot saved (XML validated):\x1b[0m {output_svg}")
 
     # If requested and on macOS, also capture native window screenshot
     if capture_native_png and output_png:
         try:
-            os.makedirs(os.path.dirname(os.path.abspath(output_png)), exist_ok=True)
-            res = subprocess.run(["screencapture", "-x", output_png], capture_output=True)
+            abs_png = os.path.abspath(output_png)
+            os.makedirs(os.path.dirname(abs_png), exist_ok=True)
+            res = subprocess.run(["screencapture", "-x", "--", abs_png], capture_output=True, timeout=30)
             if res.returncode == 0:
                 print(f"\x1b[1;32m✔ Native desktop screenshot saved:\x1b[0m {output_png}")
         except Exception as e:
@@ -324,11 +379,12 @@ def main():
         valid = validate_svg_file(args.validate_svg)
         sys.exit(0 if valid else 1)
 
-    if not args.output_svg or not args.command:
+    cmd = normalize_command(args.command)
+    if not args.output_svg or not cmd:
         parser.error("Both --output-svg and command are required when running a session capture")
 
     exit_code = run_and_capture(
-        cmd=args.command,
+        cmd=cmd,
         output_svg=args.output_svg,
         title=args.title,
         capture_native_png=args.capture_native_png,
