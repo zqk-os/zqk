@@ -59,6 +59,9 @@ func NewDashboardBuilder(projectRoot string) *DashboardBuilder {
 
 // WithCustomAssetsDir overrides the disk asset lookup directory.
 func (b *DashboardBuilder) WithCustomAssetsDir(dir string) *DashboardBuilder {
+	if b == nil {
+		return nil
+	}
 	b.customAssetsDir = dir
 	return b
 }
@@ -91,6 +94,24 @@ func (b *DashboardBuilder) Sidebar() *components.SidebarComponent {
 // RenderHTML dynamically generates the complete HTML page, reading from disk if available
 // or generating from utility components and embedded assets.
 func (b *DashboardBuilder) RenderHTML() string {
+	if b == nil {
+		return ""
+	}
+	if b.header == nil {
+		b.header = components.NewDefaultHeader()
+	}
+	if b.dagView == nil {
+		b.dagView = components.NewDefaultDAGView()
+	}
+	if b.ganttView == nil {
+		b.ganttView = components.NewDefaultGanttView()
+	}
+	if b.sidebar == nil {
+		b.sidebar = components.NewDefaultSidebar()
+	}
+	if b.document == nil {
+		b.document = components.NewDefaultDocument(b.header.Title)
+	}
 	css := b.resolveCSS()
 	js := b.resolveJS()
 
