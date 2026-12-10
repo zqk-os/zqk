@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // dumpGoroutineStacksOnStuck dumps goroutine stacks when stuck condition is detected
 // This helps identify which labeled goroutines are blocking
 func dumpGoroutineStacksOnStuck(vpc *ValidationProgressContext, stuckDuration time.Duration) {
+	if vpc == nil || vpc.Validator == nil || vpc.Logger == nil {
+		return
+	}
 	goroutineProfile := ""
 	if vpc.Cmd != nil {
 		var err error
@@ -33,8 +37,8 @@ func dumpGoroutineStacksOnStuck(vpc *ValidationProgressContext, stuckDuration ti
 
 	// Write goroutine profile to file if requested
 	if goroutineProfile != emptyValue {
-		// Append timestamp to filename for multiple dumps
-		timestamp := time.Now().Format("20060102-150405")
+		// Append UTC timestamp to filename for multiple dumps
+		timestamp := zqktime.NowLayoutUTC(zqktime.LayoutLogRotateStamp)
 		ext := filepath.Ext(goroutineProfile)
 		base := goroutineProfile[:len(goroutineProfile)-len(ext)]
 		stuckProfile := fmt.Sprintf("%s-stuck-%s%s", base, timestamp, ext)

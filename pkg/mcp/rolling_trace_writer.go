@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -14,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // RollingTraceWriter implements a rolling file appender for trace logs
@@ -172,7 +172,7 @@ func (rtw *RollingTraceWriter) getRotatedPath(rotationNum int) string {
 
 	// Format: <name>-<timestamp>-<rotation>.log
 	// Example: mcp-trace-20240101-120000-1.log
-	timestamp := time.Now().Format("20060102-150405")
+	timestamp := zqktime.NowLayoutUTC(zqktime.LayoutLogRotateStamp)
 	return filepath.Join(dir, fmt.Sprintf("%s-%s-%d%s", nameWithoutExt, timestamp, rotationNum, ext))
 }
 

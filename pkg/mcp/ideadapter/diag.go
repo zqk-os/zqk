@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // Dedicated adapter failure trail. Profile Fluent logs often never land on disk when
@@ -45,6 +45,6 @@ func diagf(format string, args ...any) {
 		return
 	}
 	defer f.Close()
-	line := fmt.Sprintf("[%s] %s\n", time.Now().Format("2006-01-02 15:04:05.000"), fmt.Sprintf(format, args...))
+	line := fmt.Sprintf("[%s] %s\n", zqktime.NowLayoutUTC(zqktime.LayoutDateTimeMillis), fmt.Sprintf(format, args...))
 	_, _ = f.WriteString(line)
 }

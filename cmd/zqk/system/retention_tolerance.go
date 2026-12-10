@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/scheduler"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // NewRetentionToleranceCmd creates a command to run retention tolerance (archive and cleanup) on demand.
@@ -120,7 +121,7 @@ func runRetentionToleranceWithKinds(cmd *cobra.Command, kinds []string, batchSiz
 
 	// Build job: KINDS and optional BATCH_SIZE, MAX_BATCHES, BULK_DELETE_WORKERS (flags override env)
 	job := &scheduler.ScheduledJob{
-		ID:                   "cli-retention-tolerance-" + time.Now().Format("20060102150405"),
+		ID:                   "cli-retention-tolerance-" + zqktime.NowLayoutUTC("20060102150405"),
 		JobType:              "retention_tolerance",
 		EnvironmentVariables: make(map[string]string),
 	}
