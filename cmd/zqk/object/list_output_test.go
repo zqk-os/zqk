@@ -1,6 +1,8 @@
 package object
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -53,6 +55,53 @@ func TestParseTableColumns_projectionMergesColumnsFlagWidths(t *testing.T) {
 	}
 	if w[1] != 10 {
 		t.Fatalf("status should use default table width when not in --columns, got %d", w[1])
+	}
+}
+
+func TestWidenImplicitIDColumn_usesLongestID(t *testing.T) {
+	t.Parallel()
+	cmd := &cobra.Command{}
+	cmd.Flags().String("columns", "", "")
+	id := "POL-WORKFLOW-EXAMPLE-A-001"
+	objs := []map[string]any{{"id": id, "title": "short", "status": "active"}}
+
+	got := widenImplicitIDColumn([]string{"id", "title", "status"}, []int{15, 120, 10}, objs, cmd, nil)
+	if got[0] != len(id) {
+		t.Fatalf("id width = %d, want %d", got[0], len(id))
+	}
+	if got[1] != 120 || got[2] != 10 {
+		t.Fatalf("non-id widths changed: %v", got)
+	}
+}
+
+func TestWidenImplicitIDColumn_respectsExplicitWidth(t *testing.T) {
+	t.Parallel()
+	cmd := &cobra.Command{}
+	cmd.Flags().String("columns", "", "")
+	_ = cmd.ParseFlags([]string{"--columns", "id:8"})
+	objs := []map[string]any{{"id": "POL-WORKFLOW-EXAMPLE-A-001"}}
+
+	got := widenImplicitIDColumn([]string{"id"}, []int{8}, objs, cmd, nil)
+	if got[0] != 8 {
+		t.Fatalf("explicit width overridden: %d", got[0])
+	}
+}
+
+func TestOutputTable_printsFullPolicyID(t *testing.T) {
+	t.Parallel()
+	cmd := &cobra.Command{}
+	cmd.Flags().String("columns", "", "")
+	id := "POL-WORKFLOW-EXAMPLE-A-001"
+	var buf bytes.Buffer
+	outputTableForObjects(&buf, cmd, []map[string]any{
+		{"id": id, "title": strings.Repeat("t", 140), "status": "active"},
+	}, nil, nil)
+	out := buf.String()
+	if !strings.Contains(out, id) {
+		t.Fatalf("full id missing from table:\n%s", out)
+	}
+	if strings.Contains(out, "POL-WORKFLOW...") {
+		t.Fatalf("id still truncated:\n%s", out)
 	}
 }
 

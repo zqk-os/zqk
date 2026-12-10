@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
@@ -231,6 +232,7 @@ func outputGroupFooter(out io.Writer, result *storage.QueryResult, groupKey stri
 // outputTableForObjects outputs a table for a list of objects
 func outputTableForObjects(out io.Writer, cmd *cobra.Command, objectList []map[string]any, spec *objects.Spec, tableFieldOrder []string) {
 	columnFields, columnWidths, columnHeaders := parseTableColumns(cmd, spec, tableFieldOrder)
+	columnWidths = widenImplicitIDColumn(columnFields, columnWidths, objectList, cmd, spec)
 
 	rowChan := make(chan []string)
 	goroutinelabels.NewGoroutine("object_table_stream", "streaming object table rows").
@@ -248,6 +250,67 @@ func outputTableForObjects(out io.Writer, cmd *cobra.Command, objectList []map[s
 
 	_ = clipkg.StreamTable(out, "", columnHeaders, columnWidths, rowChan)
 	fmt.Fprint(out, "\n")
+}
+
+// implicitIDColumnCap bounds a content-sized ID column. Real IDs fit; a
+// pathological value still truncates instead of painting a multi-kilobyte row.
+const implicitIDColumnCap = 256
+
+// widenImplicitIDColumn sizes the ID column to the longest ID in the rows when
+// the caller did not set a width. Titles keep their own width and truncate.
+func widenImplicitIDColumn(fields []string, widths []int, objectList []map[string]any, cmd *cobra.Command, spec *objects.Spec) []int {
+	if idColumnWidthExplicit(cmd, spec) {
+		return widths
+	}
+	idx := -1
+	for i, field := range fields {
+		if field == objects.FieldKeyID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || idx >= len(widths) {
+		return widths
+	}
+	longest := widths[idx]
+	for _, obj := range objectList {
+		n := utf8.RuneCountInString(clipkg.GetDisplayValue(obj, objects.FieldKeyID, false))
+		if n > longest {
+			longest = n
+		}
+	}
+	if longest > implicitIDColumnCap {
+		longest = implicitIDColumnCap
+	}
+	if longest == widths[idx] {
+		return widths
+	}
+	out := append([]int(nil), widths...)
+	out[idx] = longest
+	return out
+}
+
+func idColumnWidthExplicit(cmd *cobra.Command, spec *objects.Spec) bool {
+	if cmd != nil && cmd.Flags() != nil {
+		if columnsStr, err := cmd.Flags().GetString("columns"); err == nil && columnsStr != emptyValue {
+			if columns, parseErr := clipkg.ParseColumnsFlag(columnsStr); parseErr == nil {
+				if _, ok := columns[objects.FieldKeyID]; ok {
+					return true
+				}
+			}
+		}
+		if fieldsArr, err := cmd.Flags().GetStringArray("fields"); err == nil {
+			for _, raw := range fieldsArr {
+				for part := range strings.SplitSeq(raw, ",") {
+					field, _, ok := strings.Cut(strings.TrimSpace(part), ":")
+					if ok && strings.TrimSpace(field) == objects.FieldKeyID {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return spec != nil && objects.GetDisplayLength(spec, objects.FieldKeyID, 0) > 0
 }
 
 func parseTableColumns(cmd *cobra.Command, spec *objects.Spec, tableFieldOrder []string) (fields []string, widths []int, headers []string) {
