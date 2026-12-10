@@ -81,11 +81,14 @@ func runAutopilot(cmd *cobra.Command, args []string, proc *cli.Processor) error 
 
 // ExecuteAutopilot runs the core convergence lifecycle engine fail-closed.
 func ExecuteAutopilot(ctx context.Context, sec *pkgctx.SecurityContext, store storage.ObjectStorageProvider, opts AutopilotOptions, out any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if opts.BudgetTokens <= 0 {
 		return fmt.Errorf("autopilot fail-closed: token budget must be positive, got %d", opts.BudgetTokens)
 	}
 
-	targetPlanID := opts.PlanID
+	targetPlanID := strings.TrimSpace(opts.PlanID)
 	if targetPlanID == "" && store != nil {
 		// Discover lead priority plan from storage
 		filter := storage.ListFilter{
@@ -95,9 +98,9 @@ func ExecuteAutopilot(ctx context.Context, sec *pkgctx.SecurityContext, store st
 			},
 		}
 		res, err := store.List(ctx, sec, nil, filter)
-		if err == nil && len(res.Objects) > 0 {
+		if err == nil && res != nil && len(res.Objects) > 0 {
 			if id, ok := res.Objects[0][objects.FieldKeyID].(string); ok {
-				targetPlanID = id
+				targetPlanID = strings.TrimSpace(id)
 			}
 		}
 	}
