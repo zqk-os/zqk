@@ -88,6 +88,9 @@ type Result struct {
 
 // OK reports whether no violations were found.
 func (r *Result) OK() bool {
+	if r == nil {
+		return true
+	}
 	return len(r.Violations) == 0
 }
 
@@ -148,7 +151,15 @@ func (e *Enforcer) EnforceOrder(items []PlanItem) (Result, error) {
 		}
 	}
 
-	sort.Slice(res.Violations, func(i, j int) bool { return res.Violations[i].ItemID < res.Violations[j].ItemID })
+	sort.Slice(res.Violations, func(i, j int) bool {
+		if res.Violations[i].ItemID != res.Violations[j].ItemID {
+			return res.Violations[i].ItemID < res.Violations[j].ItemID
+		}
+		if res.Violations[i].Code != res.Violations[j].Code {
+			return res.Violations[i].Code < res.Violations[j].Code
+		}
+		return res.Violations[i].Detail < res.Violations[j].Detail
+	})
 	return res, nil
 }
 
