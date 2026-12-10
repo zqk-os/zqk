@@ -63,13 +63,42 @@ func DriveFromPolicyBody(body string) string {
 	return clipRunes(section, maxDriveRunes)
 }
 
-func extractResponseSection(body string) string {
-	lower := strings.ToLower(body)
-	idx := strings.Index(lower, "**response")
-	if idx < 0 {
-		idx = strings.Index(lower, "\n## response")
+// indexFoldASCII finds the first byte offset of pure-ASCII lowercase needle in s
+// using ASCII-only case folding so byte offsets always match s (unlike strings.ToLower,
+// which can change UTF-8 byte lengths for characters like U+0130 'İ' and cause slice panics).
+func indexFoldASCII(s, lowerNeedle string) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return 0
 	}
-	if idx < 0 && strings.HasPrefix(lower, "## response") {
+	if n > len(s) {
+		return -1
+	}
+	for i := 0; i <= len(s)-n; i++ {
+		match := true
+		for j := 0; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+func extractResponseSection(body string) string {
+	idx := indexFoldASCII(body, "**response")
+	if idx < 0 {
+		idx = indexFoldASCII(body, "\n## response")
+	}
+	if idx < 0 && indexFoldASCII(body, "## response") == 0 {
 		idx = 0
 	}
 	if idx < 0 {
@@ -85,11 +114,9 @@ func extractResponseSection(body string) string {
 		rest = rest[:cut]
 	}
 	// POL bodies use **Parent:** / **Trigger:** as the next field, not ##.
-	lowerRest := strings.ToLower(rest)
 	for _, marker := range []string{"\n**parent", "\n**trigger", "\n**persona"} {
-		if cut := strings.Index(lowerRest, marker); cut >= 0 {
+		if cut := indexFoldASCII(rest, marker); cut >= 0 {
 			rest = rest[:cut]
-			lowerRest = lowerRest[:cut]
 		}
 	}
 	return strings.TrimSpace(rest)
