@@ -46,7 +46,7 @@ type Holon struct {
 
 // BuildDataBookFromObjects converts a slice of knowledge kernel objects into a W3C Holon DataBook.
 func BuildDataBookFromObjects(objs []map[string]any, generator string) (*DataBook, error) {
-	if generator == "" {
+	if strings.TrimSpace(generator) == "" {
 		generator = "zqk-kernel"
 	}
 
@@ -70,6 +70,9 @@ func BuildDataBookFromObjects(objs []map[string]any, generator string) (*DataBoo
 	// Index whole/part relationships
 	// For each object, extract referenced parents (wholes) and child relations (parts)
 	for _, raw := range objs {
+		if raw == nil {
+			continue
+		}
 		id, _ := raw[objects.FieldKeyID].(string)
 		if id == "" {
 			continue
@@ -145,46 +148,64 @@ func BuildDataBookFromObjects(objs []map[string]any, generator string) (*DataBoo
 
 // ExportToJSONLD serializes the DataBook into formatted JSON-LD.
 func ExportToJSONLD(db *DataBook) ([]byte, error) {
+	if db == nil {
+		return nil, fmt.Errorf("databook cannot be nil")
+	}
 	return json.MarshalIndent(db, "", "  ")
 }
 
 // ExportToTurtle serializes the DataBook into W3C RDF Turtle format.
 func ExportToTurtle(db *DataBook) string {
+	if db == nil {
+		return ""
+	}
 	var buf bytes.Buffer
 	buf.WriteString("@prefix holon: <https://www.w3.org/ns/holon/v1#> .\n")
 	buf.WriteString("@prefix zqk: <https://zqk.os/ontology#> .\n")
 	buf.WriteString("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n")
 	buf.WriteString("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n")
 
+	safeDBID := sanitizeTurtleIRI(db.ID)
+
 	// Emit DataBook container
-	buf.WriteString(fmt.Sprintf("<%s> a holon:DataBook ;\n", db.ID))
-	buf.WriteString(fmt.Sprintf("    holon:generatedAt %q^^xsd:dateTime ;\n", db.GeneratedAt))
-	buf.WriteString(fmt.Sprintf("    holon:generator %q .\n\n", db.Generator))
+	buf.WriteString(fmt.Sprintf("<%s> a holon:DataBook ;\n", safeDBID))
+	buf.WriteString(fmt.Sprintf("    holon:generatedAt %s^^xsd:dateTime ;\n", formatTurtleLiteral(db.GeneratedAt)))
+	buf.WriteString(fmt.Sprintf("    holon:generator %s .\n\n", formatTurtleLiteral(db.Generator)))
 
 	// Emit each Holon
 	for _, h := range db.Holons {
-		typeStr := strings.Join(h.AtType, ", ")
-		buf.WriteString(fmt.Sprintf("<%s> a %s ;\n", h.AtID, typeStr))
-		buf.WriteString(fmt.Sprintf("    holon:id %q ;\n", h.ID))
-		buf.WriteString(fmt.Sprintf("    holon:kind %q ;\n", h.Kind))
+		types := make([]string, 0, len(h.AtType))
+		for _, t := range h.AtType {
+			if st := sanitizeTurtleType(t); st != "" {
+				types = append(types, st)
+			}
+		}
+		if len(types) == 0 {
+			types = []string{HolonType}
+		}
+		typeStr := strings.Join(types, ", ")
+		buf.WriteString(fmt.Sprintf("<%s> a %s ;\n", sanitizeTurtleIRI(h.AtID), typeStr))
+		buf.WriteString(fmt.Sprintf("    holon:id %s ;\n", formatTurtleLiteral(h.ID)))
+		buf.WriteString(fmt.Sprintf("    holon:kind %s ;\n", formatTurtleLiteral(h.Kind)))
 		if h.Title != "" {
-			buf.WriteString(fmt.Sprintf("    rdfs:label %q ;\n", escapeLiteral(h.Title)))
-			buf.WriteString(fmt.Sprintf("    holon:title %q ;\n", escapeLiteral(h.Title)))
+			lit := formatTurtleLiteral(h.Title)
+			buf.WriteString(fmt.Sprintf("    rdfs:label %s ;\n", lit))
+			buf.WriteString(fmt.Sprintf("    holon:title %s ;\n", lit))
 		}
 		if h.Status != "" {
-			buf.WriteString(fmt.Sprintf("    holon:status %q ;\n", h.Status))
+			buf.WriteString(fmt.Sprintf("    holon:status %s ;\n", formatTurtleLiteral(h.Status)))
 		}
 
 		for _, p := range h.Parts {
-			buf.WriteString(fmt.Sprintf("    holon:part <%s> ;\n", p))
+			buf.WriteString(fmt.Sprintf("    holon:part <%s> ;\n", sanitizeTurtleIRI(p)))
 		}
 		for _, w := range h.Wholes {
-			buf.WriteString(fmt.Sprintf("    holon:whole <%s> ;\n", w))
+			buf.WriteString(fmt.Sprintf("    holon:whole <%s> ;\n", sanitizeTurtleIRI(w)))
 		}
 		for _, inv := range h.Invariants {
-			buf.WriteString(fmt.Sprintf("    holon:invariant %q ;\n", escapeLiteral(inv)))
+			buf.WriteString(fmt.Sprintf("    holon:invariant %s ;\n", formatTurtleLiteral(inv)))
 		}
-		buf.WriteString("    holon:memberOf <" + db.ID + "> .\n\n")
+		buf.WriteString("    holon:memberOf <" + safeDBID + "> .\n\n")
 	}
 
 	return buf.String()
@@ -205,7 +226,13 @@ func extractStringList(v any) []string {
 	}
 	switch val := v.(type) {
 	case []string:
-		return val
+		res := make([]string, 0, len(val))
+		for _, s := range val {
+			if s != "" {
+				res = append(res, s)
+			}
+		}
+		return res
 	case []any:
 		var res []string
 		for _, item := range val {
@@ -233,8 +260,66 @@ func toCamelCase(s string) string {
 }
 
 func escapeLiteral(s string) string {
-	s = strings.ReplaceAll(s, "\\", "\\\\")
-	s = strings.ReplaceAll(s, "\"", "\\\"")
-	s = strings.ReplaceAll(s, "\n", "\\n")
-	return s
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func formatTurtleLiteral(s string) string {
+	return `"` + escapeLiteral(s) + `"`
+}
+
+// sanitizeTurtleIRI percent-encodes characters forbidden in W3C Turtle IRIREF tokens
+// (control chars, whitespace, <, >, ", {, }, |, ^, `, \) to prevent RDF triple injection.
+func sanitizeTurtleIRI(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c <= 0x20 || c == 0x7f || c == '<' || c == '>' || c == '"' || c == '{' || c == '}' || c == '|' || c == '^' || c == '`' || c == '\\' {
+			fmt.Fprintf(&b, "%%%02X", c)
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// sanitizeTurtleType validates that t is a safe Turtle prefixed name (prefix:local)
+// with no whitespace, punctuation injection, or multiple colons.
+func sanitizeTurtleType(t string) string {
+	t = strings.TrimSpace(t)
+	prefix, local, ok := strings.Cut(t, ":")
+	if !ok || prefix == "" || local == "" || strings.Contains(local, ":") {
+		return ""
+	}
+	for i := 0; i < len(prefix); i++ {
+		c := prefix[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return ""
+		}
+	}
+	for i := 0; i < len(local); i++ {
+		c := local[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+			return ""
+		}
+	}
+	return prefix + ":" + local
 }
