@@ -204,7 +204,7 @@ func ReadTSDBTelemetry(projectRoot string, since time.Duration, recentLimit int)
 
 				durSec := 0.0
 				if v, ok := fields["duration_seconds"]; ok {
-					if n, ok := v.(float64); ok {
+					if n, ok := v.(float64); ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 {
 						durSec = n
 					}
 				}

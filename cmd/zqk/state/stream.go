@@ -1,8 +1,10 @@
 package state
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,6 +112,11 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 
 	var debounceTimer *time.Timer
 	var debounceCh <-chan time.Time
+	defer func() {
+		if debounceTimer != nil {
+			debounceTimer.Stop()
+		}
+	}()
 
 	renderLatest := func() {
 		current := readRecentJournalMutations(projectRoot, limit)
@@ -132,12 +139,14 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 	heartbeat := time.NewTicker(1 * time.Second)
 	defer heartbeat.Stop()
 
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	for {
 		select {
-		case <-cmd.Context().Done():
-			if debounceTimer != nil {
-				debounceTimer.Stop()
-			}
+		case <-ctx.Done():
 			_ = cli.WriteOutput(cmd, []byte("\n[Stream closed]\n"))
 			return nil
 		case event, ok := <-eventsCh:
@@ -152,10 +161,16 @@ func StreamJournalMutations(cmd *cobra.Command, projectRoot string, follow bool,
 			if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
 				if debounceTimer == nil {
 					debounceTimer = time.NewTimer(50 * time.Millisecond)
-					debounceCh = debounceTimer.C
 				} else {
+					if !debounceTimer.Stop() {
+						select {
+						case <-debounceTimer.C:
+						default:
+						}
+					}
 					debounceTimer.Reset(50 * time.Millisecond)
 				}
+				debounceCh = debounceTimer.C
 			}
 		case <-debounceCh:
 			renderLatest()
@@ -197,24 +212,20 @@ func BuildDashboardView(projectRoot string, recent []JournalMutation) string {
 	for a, count := range actors {
 		actorStrs = append(actorStrs, fmt.Sprintf("%s (%d)", a, count))
 	}
+	slices.Sort(actorStrs)
 	actorLine := "none"
 	if len(actorStrs) > 0 {
-		actorLine = strings.Join(actorStrs, ", ")
-		if len(actorLine) > 40 {
-			actorLine = actorLine[:37] + "..."
-		}
+		actorLine = truncateRunes(strings.Join(actorStrs, ", "), 40)
 	}
 
 	kindStrs := make([]string, 0, len(kinds))
 	for k, count := range kinds {
 		kindStrs = append(kindStrs, fmt.Sprintf("%s: %d", k, count))
 	}
+	slices.Sort(kindStrs)
 	kindLine := "none"
 	if len(kindStrs) > 0 {
-		kindLine = strings.Join(kindStrs, " │ ")
-		if len(kindLine) > 40 {
-			kindLine = kindLine[:37] + "..."
-		}
+		kindLine = truncateRunes(strings.Join(kindStrs, " │ "), 40)
 	}
 
 	sparkline := generateSparkline(len(displaySlice))
@@ -290,8 +301,8 @@ func FormatEventBadge(changeType string) string {
 	case "AGENT_INSTRUCTION":
 		ct = "INSTR"
 	default:
-		if len(ct) > 8 {
-			ct = ct[:8]
+		if runes := []rune(ct); len(runes) > 8 {
+			ct = string(runes[:8])
 		}
 	}
 	return "⚡ " + ct
