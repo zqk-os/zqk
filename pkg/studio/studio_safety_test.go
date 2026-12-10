@@ -28,19 +28,19 @@ func TestStudio_SafetyBoundsUTF8AndNilGuards(t *testing.T) {
 		srv := NewServer(t.TempDir(), nil)
 		oversized := bytes.NewBufferString(`{"message":"` + strings.Repeat("a", maxStudioRequestBytes+1024) + `","to_agent_id":"peer-1"}`)
 
-		req := httptest.NewRequest(http.MethodPost, "/api/inbox/respond", oversized)
+		req := newAuthorizedStudioPost(srv, "/api/inbox/respond", oversized.Bytes())
 		rec := httptest.NewRecorder()
 		srv.handleInboxRespond(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 for oversized respond body, got %d", rec.Code)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected 413 for oversized respond body, got %d", rec.Code)
 		}
 
 		oversizedAck := bytes.NewBufferString(`{"in_reply_to":"` + strings.Repeat("b", maxStudioRequestBytes+1024) + `"}`)
-		reqAck := httptest.NewRequest(http.MethodPost, "/api/inbox/ack", oversizedAck)
+		reqAck := newAuthorizedStudioPost(srv, "/api/inbox/ack", oversizedAck.Bytes())
 		recAck := httptest.NewRecorder()
 		srv.handleInboxAck(recAck, reqAck)
-		if recAck.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 for oversized ack body, got %d", recAck.Code)
+		if recAck.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected 413 for oversized ack body, got %d", recAck.Code)
 		}
 	})
 

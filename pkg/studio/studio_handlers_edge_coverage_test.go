@@ -203,19 +203,19 @@ func TestEdgeCoverage_InboxAckAndRespondPaths(t *testing.T) {
 		t.Fatalf("expected 405, got %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	srv.handleInboxAck(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/ack", strings.NewReader("{bad")))
+	srv.handleInboxAck(rec, newAuthorizedStudioPost(srv, "/api/inbox/ack", []byte("{bad")))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid JSON, got %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	srv.handleInboxAck(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/ack", strings.NewReader(`{}`)))
+	srv.handleInboxAck(rec, newAuthorizedStudioPost(srv, "/api/inbox/ack", []byte(`{}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty ack, got %d", rec.Code)
 	}
 
 	// handleInboxAck with envelope_id -> 200.
 	rec = httptest.NewRecorder()
-	srv.handleInboxAck(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/ack", strings.NewReader(`{"envelope_id":"ENV-STUDIO-1"}`)))
+	srv.handleInboxAck(rec, newAuthorizedStudioPost(srv, "/api/inbox/ack", []byte(`{"envelope_id":"ENV-STUDIO-1"}`)))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ENV-STUDIO-1") {
 		t.Fatalf("expected 200 for envelope ack, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -227,29 +227,29 @@ func TestEdgeCoverage_InboxAckAndRespondPaths(t *testing.T) {
 		t.Fatalf("expected 405, got %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	srv.handleInboxRespond(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/respond", strings.NewReader("{bad")))
+	srv.handleInboxRespond(rec, newAuthorizedStudioPost(srv, "/api/inbox/respond", []byte("{bad")))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid JSON, got %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	srv.handleInboxRespond(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/respond", strings.NewReader(`{"to_agent_id":"peer-1"}`)))
+	srv.handleInboxRespond(rec, newAuthorizedStudioPost(srv, "/api/inbox/respond", []byte(`{"to_agent_id":"peer-1"}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for missing message, got %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	srv.handleInboxRespond(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/respond", strings.NewReader(`{"message":"hello"}`)))
+	srv.handleInboxRespond(rec, newAuthorizedStudioPost(srv, "/api/inbox/respond", []byte(`{"message":"hello"}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for missing to_agent_id, got %d", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	srv.handleInboxRespond(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/respond", strings.NewReader(`{"to_agent_id":"peer-1","message":"hello","await_peer_ack":false}`)))
+	srv.handleInboxRespond(rec, newAuthorizedStudioPost(srv, "/api/inbox/respond", []byte(`{"to_agent_id":"peer-1","message":"hello","await_peer_ack":false}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for hourglass violation, got %d", rec.Code)
 	}
 
 	// Valid respond with await_peer_ack=true -> 200, then ack that event -> 200 with awaits_completed.
 	rec = httptest.NewRecorder()
-	srv.handleInboxRespond(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/respond", strings.NewReader(`{"to_agent_id":"peer-1","message":"please verify","await_peer_ack":true}`)))
+	srv.handleInboxRespond(rec, newAuthorizedStudioPost(srv, "/api/inbox/respond", []byte(`{"to_agent_id":"peer-1","message":"please verify","await_peer_ack":true}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for respond, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -270,7 +270,7 @@ func TestEdgeCoverage_InboxAckAndRespondPaths(t *testing.T) {
 		AwaitPeerAck: true,
 	})
 	rec = httptest.NewRecorder()
-	srv.handleInboxRespond(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/respond", bytes.NewReader(replyBody)))
+	srv.handleInboxRespond(rec, newAuthorizedStudioPost(srv, "/api/inbox/respond", replyBody))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), evID) {
 		t.Fatalf("expected 200 with in_reply_to, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -284,7 +284,7 @@ func TestEdgeCoverage_InboxAckAndRespondPaths(t *testing.T) {
 	_ = fileutil.WriteStandardFile(badRootFile, []byte("x"))
 	badSrv := NewServer(badRootFile)
 	rec = httptest.NewRecorder()
-	badSrv.handleInboxAck(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/ack", strings.NewReader(`{"envelope_id":"ENV-1"}`)))
+	badSrv.handleInboxAck(rec, newAuthorizedStudioPost(badSrv, "/api/inbox/ack", []byte(`{"envelope_id":"ENV-1"}`)))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 for staging WAL error, got %d", rec.Code)
 	}
@@ -294,7 +294,7 @@ func TestEdgeCoverage_InboxAckAndRespondPaths(t *testing.T) {
 		AgentID:   "peer-1",
 	})
 	rec = httptest.NewRecorder()
-	srv.handleInboxAck(rec, httptest.NewRequest(http.MethodPost, "/api/inbox/ack", bytes.NewReader(ackBody)))
+	srv.handleInboxAck(rec, newAuthorizedStudioPost(srv, "/api/inbox/ack", ackBody))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"success"`) {
 		t.Fatalf("expected 200 success for inbox ack, got %d %s", rec.Code, rec.Body.String())
 	}
