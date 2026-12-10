@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -22,8 +21,8 @@ const (
 	specSubdir      = "specs"
 	lifecycleSubdir = "lifecycles"
 	storeDirName    = "installed-packs"
-	dirPerm         = 0o755
-	filePerm        = 0o644
+	dirPerm         = paths.DirPerm755
+	filePerm        = paths.FilePerm644
 )
 
 // Manifest is the pack's declaration of the kinds it owns.
@@ -32,33 +31,39 @@ type Manifest struct {
 	Kinds []string `yaml:"kinds"`
 }
 
+type verifiedPack struct {
+	manifest Manifest
+	specData map[string][]byte
+	lifeData map[string][]byte
+}
+
 // Install verifies src and copies the formal specs into the project store.
 // The same process can load the new kinds immediately.
 func Install(src, projectRoot string) (Manifest, error) {
-	manifest, err := verify(src)
+	vp, err := verify(src)
 	if err != nil {
 		return Manifest{}, err
 	}
-	if projectRoot == "" {
+	if strings.TrimSpace(projectRoot) == "" {
 		return Manifest{}, fmt.Errorf("pack record: project root is empty")
 	}
-	dest := recordDir(projectRoot, manifest.Name)
+	dest := recordDir(projectRoot, vp.manifest.Name)
 	if _, err := fileutil.Stat(dest); err == nil {
-		return Manifest{}, fmt.Errorf("pack record: %s is already recorded", manifest.Name)
+		return Manifest{}, fmt.Errorf("pack record: %s is already recorded", vp.manifest.Name)
 	}
-	if err := copyVerified(src, dest, manifest); err != nil {
+	if err := writeVerified(dest, vp); err != nil {
 		_ = fileutil.RemoveAll(dest)
 		return Manifest{}, err
 	}
 	if err := register(dest); err != nil {
 		return Manifest{}, err
 	}
-	return manifest, nil
+	return vp.manifest, nil
 }
 
 // Load registers every recorded pack under the project root.
 func Load(projectRoot string) error {
-	if projectRoot == "" {
+	if strings.TrimSpace(projectRoot) == "" {
 		return nil
 	}
 	store := filepath.Join(projectRoot, paths.ProjectDataDir, storeDirName)
@@ -93,78 +98,86 @@ func Load(projectRoot string) error {
 	return nil
 }
 
-func verify(src string) (Manifest, error) {
+func verify(src string) (verifiedPack, error) {
 	data, err := fileutil.ReadFile(filepath.Join(src, manifestName))
 	if err != nil {
-		return Manifest{}, fmt.Errorf("pack record: %w", err)
+		return verifiedPack{}, fmt.Errorf("pack record: %w", err)
 	}
 	var manifest Manifest
 	if err := yaml.Unmarshal(data, &manifest); err != nil {
-		return Manifest{}, fmt.Errorf("pack record: manifest: %w", err)
+		return verifiedPack{}, fmt.Errorf("pack record: manifest: %w", err)
 	}
 	if err := validName(manifest.Name); err != nil {
-		return Manifest{}, err
+		return verifiedPack{}, err
 	}
 	if len(manifest.Kinds) == 0 {
-		return Manifest{}, fmt.Errorf("pack record: %s declares no kinds", manifest.Name)
+		return verifiedPack{}, fmt.Errorf("pack record: %s declares no kinds", manifest.Name)
 	}
 	seen := make(map[string]struct{}, len(manifest.Kinds))
+	specBytes := make(map[string][]byte, len(manifest.Kinds))
+	lifeBytes := make(map[string][]byte, len(manifest.Kinds))
 	for _, kind := range manifest.Kinds {
 		if err := validName(kind); err != nil {
-			return Manifest{}, fmt.Errorf("pack record: kind %q: %w", kind, err)
+			return verifiedPack{}, fmt.Errorf("pack record: kind %q: %w", kind, err)
 		}
 		if _, ok := seen[kind]; ok {
-			return Manifest{}, fmt.Errorf("pack record: duplicate kind %s", kind)
+			return verifiedPack{}, fmt.Errorf("pack record: duplicate kind %s", kind)
 		}
 		seen[kind] = struct{}{}
 		specPath := filepath.Join(src, specSubdir, kind+".yaml")
 		specData, err := fileutil.ReadFile(specPath)
 		if err != nil {
-			return Manifest{}, fmt.Errorf("pack record: kind %s spec: %w", kind, err)
+			return verifiedPack{}, fmt.Errorf("pack record: kind %s spec: %w", kind, err)
 		}
 		var spec struct {
 			Ontology string `yaml:"ontology"`
 		}
 		if err := yaml.Unmarshal(specData, &spec); err != nil {
-			return Manifest{}, fmt.Errorf("pack record: kind %s spec: %w", kind, err)
+			return verifiedPack{}, fmt.Errorf("pack record: kind %s spec: %w", kind, err)
 		}
 		if spec.Ontology != kind {
-			return Manifest{}, fmt.Errorf("pack record: kind %s spec ontology is %q", kind, spec.Ontology)
+			return verifiedPack{}, fmt.Errorf("pack record: kind %s spec ontology is %q", kind, spec.Ontology)
 		}
 		lifePath := filepath.Join(src, lifecycleSubdir, kind+"_lifecycle.yaml")
 		lifeData, err := fileutil.ReadFile(lifePath)
 		if err != nil {
-			return Manifest{}, fmt.Errorf("pack record: kind %s lifecycle: %w", kind, err)
+			return verifiedPack{}, fmt.Errorf("pack record: kind %s lifecycle: %w", kind, err)
 		}
 		var life map[string]any
 		if err := yaml.Unmarshal(lifeData, &life); err != nil || len(life) == 0 {
-			return Manifest{}, fmt.Errorf("pack record: kind %s lifecycle is not a spec", kind)
+			return verifiedPack{}, fmt.Errorf("pack record: kind %s lifecycle is not a spec", kind)
 		}
+		specBytes[kind] = specData
+		lifeBytes[kind] = lifeData
 	}
-	return manifest, nil
+	return verifiedPack{
+		manifest: manifest,
+		specData: specBytes,
+		lifeData: lifeBytes,
+	}, nil
 }
 
-func copyVerified(src, dest string, manifest Manifest) error {
+func writeVerified(dest string, vp verifiedPack) error {
 	if err := fileutil.MkdirAll(filepath.Join(dest, specSubdir), dirPerm); err != nil {
 		return err
 	}
 	if err := fileutil.MkdirAll(filepath.Join(dest, lifecycleSubdir), dirPerm); err != nil {
 		return err
 	}
-	encoded, err := yaml.Marshal(manifest)
+	encoded, err := yaml.Marshal(vp.manifest)
 	if err != nil {
 		return err
 	}
 	if err := fileutil.WriteFile(filepath.Join(dest, manifestName), encoded, filePerm); err != nil {
 		return err
 	}
-	for _, kind := range manifest.Kinds {
+	for _, kind := range vp.manifest.Kinds {
 		specName := kind + ".yaml"
-		if err := copyFile(filepath.Join(src, specSubdir, specName), filepath.Join(dest, specSubdir, specName)); err != nil {
+		if err := fileutil.WriteFile(filepath.Join(dest, specSubdir, specName), vp.specData[kind], filePerm); err != nil {
 			return err
 		}
 		lifeName := kind + "_lifecycle.yaml"
-		if err := copyFile(filepath.Join(src, lifecycleSubdir, lifeName), filepath.Join(dest, lifecycleSubdir, lifeName)); err != nil {
+		if err := fileutil.WriteFile(filepath.Join(dest, lifecycleSubdir, lifeName), vp.lifeData[kind], filePerm); err != nil {
 			return err
 		}
 	}
@@ -199,6 +212,9 @@ func recordDir(projectRoot, name string) string {
 }
 
 func bucket(name string) string {
+	if name == "" {
+		return ""
+	}
 	return name[:1]
 }
 
@@ -213,11 +229,13 @@ func validName(name string) error {
 			}
 			continue
 		}
-		if !unicode.IsLetter(r) || !unicode.IsLower(r) {
-			if unicode.IsDigit(r) && i > 0 {
+		isASCIILower := r >= 'a' && r <= 'z'
+		isASCIIDigit := r >= '0' && r <= '9'
+		if !isASCIILower {
+			if isASCIIDigit && i > 0 {
 				continue
 			}
-			return fmt.Errorf("pack record: name %q must be lowercase letters, digits, and hyphens", name)
+			return fmt.Errorf("pack record: name %q must be ASCII lowercase letters, digits, and hyphens", name)
 		}
 	}
 	if strings.Contains(name, "..") {
