@@ -3,6 +3,7 @@ package filecas
 import (
 	"bytes"
 	"compress/zlib"
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -18,6 +20,9 @@ import (
 const (
 	// DefaultStreamSegmentChunkSize is the default chunk partition size (64KB).
 	DefaultStreamSegmentChunkSize = 64 * 1024
+
+	// maxDecompressedChunkBytes caps zlib decompression output to prevent zip-bomb OOM DoS.
+	maxDecompressedChunkBytes = 64 * 1024 * 1024
 
 	// StreamSegmentChunkDir is the subdirectory under kindDir where chunk blobs reside.
 	StreamSegmentChunkDir = "chunks"
@@ -56,9 +61,14 @@ func (c *StreamSegmentChunker) Chunk(payload []byte) ([]*StreamSegmentChunk, err
 		return nil, errfmt.Errorf("cannot chunk empty stream-segment payload")
 	}
 
+	chunkSize := c.chunkSize
+	if chunkSize <= 0 {
+		chunkSize = DefaultStreamSegmentChunkSize
+	}
+
 	var chunks []*StreamSegmentChunk
-	for offset := 0; offset < len(payload); offset += c.chunkSize {
-		end := offset + c.chunkSize
+	for offset := 0; offset < len(payload); offset += chunkSize {
+		end := offset + chunkSize
 		if end > len(payload) {
 			end = len(payload)
 		}
@@ -263,11 +273,25 @@ func (m *StreamSegmentCASMembrane) GetStreamSegmentChunk(objectID string) ([]byt
 	return m.GetStreamSegment(objectID)
 }
 
+// isValidChunkHash ensures a chunk hash is a single safe path segment without traversal.
+func isValidChunkHash(hash string) bool {
+	if strings.TrimSpace(hash) == "" || hash == "." || hash == ".." {
+		return false
+	}
+	if strings.ContainsAny(hash, `/\`) || strings.Contains(hash, "..") {
+		return false
+	}
+	return filepath.Base(hash) == hash
+}
+
 // RehydrateChunk reads and decompresses a single chunk blob by hash, validating its SHA256 integrity.
 // Miss or hash mismatch is fail-closed.
 func (m *StreamSegmentCASMembrane) RehydrateChunk(hash string) ([]byte, error) {
 	if strings.TrimSpace(hash) == "" {
 		return nil, errfmt.Errorf("empty hash for chunk rehydration")
+	}
+	if !isValidChunkHash(hash) {
+		return nil, errfmt.Errorf("invalid chunk hash %q: path traversal not permitted", hash)
 	}
 
 	blobPath := filepath.Join(m.chunksDir, hash+StreamSegmentChunkExtension)
@@ -285,7 +309,7 @@ func (m *StreamSegmentCASMembrane) RehydrateChunk(hash string) ([]byte, error) {
 	}
 
 	actualHash := CalculateSHA256Hash(decompressed)
-	if actualHash != hash {
+	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(hash)) != 1 {
 		return nil, errfmt.Errorf("stream-segment chunk integrity failure: expected %s, got %s", hash, actualHash)
 	}
 
@@ -294,6 +318,9 @@ func (m *StreamSegmentCASMembrane) RehydrateChunk(hash string) ([]byte, error) {
 
 // HasChunk reports whether a chunk blob exists in the membrane's chunks directory.
 func (m *StreamSegmentCASMembrane) HasChunk(hash string) bool {
+	if !isValidChunkHash(hash) {
+		return false
+	}
 	blobPath := filepath.Join(m.chunksDir, hash+StreamSegmentChunkExtension)
 	info, err := fileutil.Stat(blobPath)
 	return err == nil && info.Size() > 0
@@ -315,7 +342,7 @@ func (m *StreamSegmentCASMembrane) CountLiveChunkBlobs() (int, error) {
 	}
 	count := 0
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), StreamSegmentChunkExtension) {
+		if !e.IsDir() && !appledouble.SkipNameInReadDir(e.Name()) && strings.HasSuffix(e.Name(), StreamSegmentChunkExtension) {
 			count++
 		}
 	}
@@ -336,12 +363,23 @@ func compressPayload(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// decompressPayload decompresses zlib-compressed data.
+// decompressPayload decompresses zlib-compressed data with a bounded output cap.
 func decompressPayload(compressed []byte) ([]byte, error) {
+	return decompressPayloadWithLimit(compressed, maxDecompressedChunkBytes)
+}
+
+func decompressPayloadWithLimit(compressed []byte, maxBytes int64) ([]byte, error) {
 	r, err := zlib.NewReader(bytes.NewReader(compressed))
 	if err != nil {
 		return nil, err
 	}
 	defer r.Close()
-	return io.ReadAll(r)
+	out, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(out)) > maxBytes {
+		return nil, errfmt.Errorf("decompressed chunk exceeds maximum allowed size (%d bytes)", maxBytes)
+	}
+	return out, nil
 }
