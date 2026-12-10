@@ -1,11 +1,11 @@
-# Local CI & Precommit Verification Governance Guide (`zqk ci` & `zqk pre-commit`)
+# Local CI & Pre-Commit Verification Governance Guide (`zqk ci` & `zqk pre-commit`)
 
 ## 1. Overview & System Mission
 
 The ZQK Knowledge Kernel enforces fail-closed safety, invariant gate compliance, and strict code quality before commits can enter source control or integration branches. Two dedicated command groups govern pre-flight validation and local isolated test execution:
 
-1. **Local CI Engine (`zqk ci`)**: Manages isolated staging workdirs (`.zqk/local-ci/`), executes test cases against specific commit hashes or working trees (`zqk ci checkout`, `zqk ci run`), provides inspectable status (`zqk ci status`), and cleanly cleans up staging trees (`zqk ci demote`).
-2. **Precommit Gate Verification (`zqk pre-commit`)**: Enforces pre-commit invariants across categorized checks (`lint`, `policy`, `integrity`, `ast`), records incremental results (`zqk pre-commit write-result`), aggregates verdicts (`zqk pre-commit aggregate`), renders diagnostic reports, and verifies that commits only proceed when all gates pass (`zqk pre-commit status`).
+1. **Local CI Engine (`zqk ci`)**: Manages isolated staging workdirs (`.zqk/local-ci/`), executes test cases against specific commit hashes or working trees (`zqk ci checkout`, `zqk ci run`), provides inspectable status (`zqk ci status`), initializes CI workflows (`zqk ci init`), runs automated release gates (`zqk ci release-preflight`), and cleanly cleans up staging trees (`zqk ci demote`).
+2. **Pre-Commit Gate Verification (`zqk pre-commit`)**: Enforces pre-commit invariants across categorized checks (`lint`, `policy`, `integrity`, `ast`), records incremental results (`zqk pre-commit write-result`), aggregates verdicts (`zqk pre-commit aggregate`), renders diagnostic reports, and verifies that commits only proceed when all gates pass (`zqk pre-commit status`).
 
 ---
 
@@ -68,15 +68,15 @@ zqk ci demote
 
 ---
 
-## 3. Precommit Gate Governance (`zqk pre-commit`)
+## 3. Pre-Commit Gate Governance (`zqk pre-commit`)
 
 ### 3.1 Subcommand Hierarchy
 
-- `zqk pre-commit status`: Displays current precommit verdict (Allowed / Blocked), listing all blocking categories and check summaries.
-- `zqk pre-commit aggregate`: Aggregates category results into the master `.zqk/state/precommit.json` summary.
+- `zqk pre-commit status`: Displays current pre-commit verdict (Allowed / Blocked), listing all blocking categories and check summaries.
+- `zqk pre-commit aggregate`: Aggregates category results into the master `.zqk/pre-commit/results.json` summary.
 - `zqk pre-commit write-result`: Records a structured category verdict (`--category`, `--ok`, `--summary`, `--blocking`, `--details`).
 - `zqk pre-commit write-result-from-last`: Ingests staged output from category tools and aggregates verdicts.
-- `zqk pre-commit clear`: Clears recorded category verdicts to reset precommit state.
+- `zqk pre-commit clear`: Clears recorded category verdicts to reset pre-commit state.
 - Diagnostic Reports:
   - `zqk pre-commit lint-report`: Displays latest lint check diagnostics.
   - `zqk pre-commit policy-report`: Displays latest policy compliance diagnostics.
