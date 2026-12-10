@@ -11,13 +11,33 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/safepath"
 )
+
+func safeJoinCASYAMLFile(kindDir, stem string) (string, error) {
+	trimmed := strings.TrimSpace(stem)
+	if trimmed == "" || trimmed == "." || trimmed == ".." || strings.ContainsAny(trimmed, "/\\\x00") {
+		return "", errfmt.Errorf("invalid CAS filename stem %q", stem)
+	}
+	return safepath.JoinUnderRoot(kindDir, trimmed+".yaml")
+}
+
+func sortedMappingKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
 
 // CASRecoveryResult represents the result of a CAS recovery operation
 type CASRecoveryResult struct {
@@ -107,7 +127,11 @@ func RecoverCASObject(
 	}
 
 	// Check if file exists
-	hashFile := filepath.Join(kindDir, hash+".yaml")
+	hashFile, err := safeJoinCASYAMLFile(kindDir, hash)
+	if err != nil {
+		result.Error = err
+		return result, result.Error
+	}
 	if _, err := fileutil.Stat(hashFile); err == nil {
 		// File exists - nothing to recover
 		result.Message = ConstStreamFileExistsNoRecoveryNeeded
@@ -117,8 +141,12 @@ func RecoverCASObject(
 
 	// File doesn't exist - try to recover
 	if options.RecreateFromIDBased {
-		// Try to read from ID-based file
-		idBasedFile := filepath.Join(kindDir, fmt.Sprintf("%s.yaml", objectID))
+		// Try to read from ID-based file (fail closed on traversal stems)
+		idBasedFile, pathErr := safeJoinCASYAMLFile(kindDir, objectID)
+		if pathErr != nil {
+			result.Error = pathErr
+			return result, result.Error
+		}
 		if data, err := fileutil.ReadFile(idBasedFile); err == nil {
 			// ID-based file exists - recreate in CAS
 			var obj map[string]any
@@ -154,21 +182,24 @@ func RecoverCASObject(
 				return result, nil
 			}
 
-			// Hash doesn't match - content changed
-			// Update index with new hash
+			// Hash doesn't match - content changed.
+			// Persist the new content file BEFORE updating the index so a write
+			// failure never leaves the index pointing at a missing hash file.
+			newHashFile, pathErr := safeJoinCASYAMLFile(kindDir, calculatedHash)
+			if pathErr != nil {
+				result.Error = pathErr
+				return result, result.Error
+			}
+			if err := cas.WriteFileWithSync(newHashFile, normalizedData); err != nil {
+				result.Error = errfmt.Newf(ConstStreamFailedToWriteNewFile).Wrap(err)
+				return result, result.Error
+			}
 
 			if options.EnqueueIndexUpdate != nil {
 				if err := options.EnqueueIndexUpdate(kind, objectID, calculatedHash, cas); err != nil {
 					result.Error = errfmt.Newf(ConstStreamFailedToUpdateIndex).Wrap(err)
 					return result, result.Error
 				}
-			}
-
-			// Write new file
-			newHashFile := filepath.Join(kindDir, calculatedHash+".yaml")
-			if err := cas.WriteFileWithSync(newHashFile, normalizedData); err != nil {
-				result.Error = errfmt.Newf(ConstStreamFailedToWriteNewFile).Wrap(err)
-				return result, result.Error
 			}
 
 			result.Action = "recreated"
@@ -252,13 +283,24 @@ func RecoverCASKind(
 
 	var results []*CASRecoveryResult
 	const abortCheckInterval = 1000 // check ctx every N entries so long runs can abort (e.g. SCH-002)
-	n := 0
-	for objectID, hash := range allMappings {
-		if n > 0 && n%abortCheckInterval == 0 && ctx.Err() != nil {
+	objectIDs := sortedMappingKeys(allMappings)
+	for n, objectID := range objectIDs {
+		if ctx != nil && (n == 0 || n%abortCheckInterval == 0) && ctx.Err() != nil {
 			return results, ctx.Err()
 		}
-		n++
-		hashFile := filepath.Join(kindDir, hash+".yaml")
+		hash := allMappings[objectID]
+		hashFile, pathErr := safeJoinCASYAMLFile(kindDir, hash)
+		if pathErr != nil {
+			results = append(results, &CASRecoveryResult{
+				ObjectID: objectID,
+				Kind:     kind,
+				Action:   "skipped",
+				Success:  false,
+				Error:    pathErr,
+				Message:  pathErr.Error(),
+			})
+			continue
+		}
 		if _, err := fileutil.Stat(hashFile); err != nil {
 			// File missing - attempt recovery (pass shared CAS to avoid repeated index load)
 			result, err := RecoverCASObject(ctx, projectRoot, objectID, kind, options, cas)
@@ -292,9 +334,21 @@ func ValidateCASIndex(projectRoot string, kind string) ([]*CASRecoveryResult, er
 
 	var issues []*CASRecoveryResult
 
-	// Check each object
-	for objectID, hash := range allMappings {
-		hashFile := filepath.Join(kindDir, hash+".yaml")
+	// Check each object in deterministic order
+	for _, objectID := range sortedMappingKeys(allMappings) {
+		hash := allMappings[objectID]
+		hashFile, pathErr := safeJoinCASYAMLFile(kindDir, hash)
+		if pathErr != nil {
+			issues = append(issues, &CASRecoveryResult{
+				ObjectID: objectID,
+				Kind:     kind,
+				Action:   "validation",
+				Success:  false,
+				Error:    pathErr,
+				Message:  pathErr.Error(),
+			})
+			continue
+		}
 		if _, err := fileutil.Stat(hashFile); err != nil {
 			// File missing
 			issues = append(issues, &CASRecoveryResult{
