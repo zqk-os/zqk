@@ -2,6 +2,7 @@ package tdval
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -41,11 +42,17 @@ type TDEResult struct {
 
 // Valid returns true if there are no validation errors.
 func (r *TDEResult) Valid() bool {
+	if r == nil {
+		return false
+	}
 	return len(r.Errors) == 0
 }
 
 // AddError records a validation error.
 func (r *TDEResult) AddError(field, message string, code int) {
+	if r == nil {
+		return
+	}
 	r.Errors = append(r.Errors, ValidationError{
 		Field:   field,
 		Message: message,
@@ -55,6 +62,9 @@ func (r *TDEResult) AddError(field, message string, code int) {
 
 // AddWarning records a non-fatal warning.
 func (r *TDEResult) AddWarning(warning string) {
+	if r == nil {
+		return
+	}
 	r.Warnings = append(r.Warnings, warning)
 }
 
@@ -70,6 +80,9 @@ func NewTDEValidator() *TDEValidator {
 
 // WithEnforceSeal enables or disables mandatory seal validation (min length 8).
 func (v *TDEValidator) WithEnforceSeal(enforce bool) *TDEValidator {
+	if v == nil {
+		return &TDEValidator{enforceSeal: enforce}
+	}
 	v.enforceSeal = enforce
 	return v
 }
@@ -84,17 +97,17 @@ func (v *TDEValidator) Validate(env *Envelope) *TDEResult {
 		return res
 	}
 
-	if env.ID == "" {
+	if strings.TrimSpace(env.ID) == "" {
 		res.AddError("id", "ID cannot be empty", 1001)
 	}
-	if env.Kind == "" {
+	if strings.TrimSpace(env.Kind) == "" {
 		res.AddError("kind", "Kind cannot be empty", 1002)
 	}
-	if env.ParentID == "" {
+	if strings.TrimSpace(env.ParentID) == "" {
 		res.AddError("parent_id", "ParentID cannot be empty", 1003)
 	}
-	if v.enforceSeal {
-		if len(env.SkillSeal) < 8 {
+	if v != nil && v.enforceSeal {
+		if len(strings.TrimSpace(env.SkillSeal)) < 8 {
 			res.AddError("skill_seal", "SkillSeal must be at least 8 characters when seal enforcement is enabled", 1004)
 		}
 	}
