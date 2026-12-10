@@ -14,11 +14,14 @@ import (
 
 // FormatProgressSummary returns a standardized human-readable progress line.
 func FormatProgressSummary(percent float64, progress, totalTasks, queueSize int, ratePerSec float64, phase string, workers, goroutines int, elapsed time.Duration) string {
-	if totalTasks <= 0 || math.IsNaN(percent) {
+	if totalTasks <= 0 || math.IsNaN(percent) || math.IsInf(percent, -1) || percent < 0 {
 		percent = 0.0
 	}
-	if percent > 100.0 {
+	if math.IsInf(percent, 1) || percent > 100.0 {
 		percent = 100.0
+	}
+	if math.IsNaN(ratePerSec) || math.IsInf(ratePerSec, 0) || ratePerSec < 0 {
+		ratePerSec = 0.0
 	}
 
 	const barWidth = 40
@@ -49,16 +52,22 @@ func FormatProgressSummary(percent float64, progress, totalTasks, queueSize int,
 
 // CalculateRemainingTime estimates remaining duration based on current rate.
 func CalculateRemainingTime(total, completed int, ratePerSec float64) time.Duration {
-	if ratePerSec <= 0 || completed >= total {
+	if math.IsNaN(ratePerSec) || math.IsInf(ratePerSec, 0) || ratePerSec <= 0 || completed >= total {
 		return 0
 	}
 	remainingTasks := total - completed
-	remainingSeconds := float64(remainingTasks) / ratePerSec
-	return time.Duration(remainingSeconds * float64(time.Second))
+	remainingNs := (float64(remainingTasks) / ratePerSec) * float64(time.Second)
+	if math.IsNaN(remainingNs) || math.IsInf(remainingNs, 0) || remainingNs >= float64(math.MaxInt64) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(remainingNs)
 }
 
 // FormatDuration formats duration in a compact, human-readable string.
 func FormatDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
 	d = d.Round(time.Second)
 	h := d / time.Hour
 	d -= h * time.Hour
@@ -93,6 +102,9 @@ func EmitCheckProgressEventViaCoordinator(
 ) {
 	if projectRoot == "" {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 
 	coordinator := newCoordinatorForProject(projectRoot, storageProvider)
@@ -161,7 +173,7 @@ func newCoordinatorForProject(projectRoot string, storageProvider storage.Object
 }
 
 func calculatePercent(progress, totalTasks int) float64 {
-	if totalTasks <= 0 {
+	if totalTasks <= 0 || progress <= 0 {
 		return 0.0
 	}
 	percent := float64(progress) / float64(totalTasks) * 100.0
