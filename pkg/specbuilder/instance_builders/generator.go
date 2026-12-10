@@ -1,10 +1,9 @@
 package instance_builders
 
 import (
-	"path/filepath"
-
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	sbyaml "github.com/zqk-os/zqk/pkg/specbuilder/yaml"
 )
 
@@ -26,6 +25,9 @@ func NewInstanceGenerator(outputDir string) *InstanceGenerator {
 
 // GenerateInstance writes an instance file for kind, id, and schemaVersion.
 func (ig *InstanceGenerator) GenerateInstance(kind, id, schemaVersion string) error {
+	if ig == nil || ig.writer == nil {
+		return errfmt.Errorf("instance generator is not initialized")
+	}
 	builder := NewForKind(kind, schemaVersion)
 	builder.SetID(id)
 	instance, err := builder.Build()
@@ -38,9 +40,12 @@ func (ig *InstanceGenerator) GenerateInstance(kind, id, schemaVersion string) er
 		return errfmt.Errorf("instance ID mismatch: expected %s, got %s", id, instanceID)
 	}
 
-	// Generate filename from ID
+	// Generate filename from ID with strict outputDir containment
 	filename := id + instanceFileExtYAML
-	filePath := filepath.Join(ig.outputDir, filename)
+	filePath, err := safepath.JoinUnderRoot(ig.outputDir, filename)
+	if err != nil {
+		return errfmt.Newf("invalid instance output path").Wrap(err)
+	}
 
 	if err := ig.writer.WriteToFile(instance, filePath); err != nil {
 		return errfmt.Newf("failed to write instance file").Wrap(err)
