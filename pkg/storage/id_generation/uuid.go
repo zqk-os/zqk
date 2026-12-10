@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -57,9 +58,23 @@ func (s *UUIDStrategy) Description() string {
 //   - Full namespace-qualified URI provides uniqueness for external aggregation
 //   - White-label namespace seeds (from business registrations) provide uniqueness across instances
 func (s *UUIDStrategy) GenerateNextID(ctx context.Context, kind string, prefix string, existingIDs []string) (string, error) {
+	if s == nil {
+		return "", errfmt.Errorf("uuid strategy is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+	}
+	prefix = strings.TrimSpace(prefix)
 	if prefix == emptyValue {
 		return "", errfmt.Errorf(ConstPrefixIsRequiredForUUIDIDGeneration)
 	}
+	length := s.length
+	if length <= 0 {
+		length = 8
+	}
+	numBytes := (length + 1) / 2
 
 	maxRetries := 5 // Retry up to 5 times on collision (extremely unlikely to collide 5 times)
 
@@ -72,14 +87,14 @@ func (s *UUIDStrategy) GenerateNextID(ctx context.Context, kind string, prefix s
 	// Generate ID with collision detection and retry
 	var newID string
 	for attempt := 0; attempt < maxRetries; attempt++ {
-		// Generate random bytes
-		bytes := make([]byte, s.length/2) // Each hex char represents 4 bits, so length/2 bytes
+		// Generate random bytes (ceil(length/2) so odd lengths never truncate or produce 0 bytes)
+		bytes := make([]byte, numBytes)
 		if _, err := rand.Read(bytes); err != nil {
 			return "", errfmt.Newf(ConstFailedToGenerateRandomID).Wrap(err)
 		}
 
-		// Convert to hex string
-		randomHex := hex.EncodeToString(bytes)
+		// Convert to hex string and trim to exact requested length
+		randomHex := hex.EncodeToString(bytes)[:length]
 		newID = fmt.Sprintf("%s-%s", prefix, randomHex)
 
 		// Check for collision within same kind (operational context)

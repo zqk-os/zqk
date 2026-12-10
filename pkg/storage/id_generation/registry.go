@@ -2,6 +2,8 @@ package id_generation
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
@@ -21,7 +23,7 @@ func RegisterStrategy(strategy Strategy) error {
 	if strategy == nil {
 		return fmt.Errorf("%s", ConstCannotRegisterNilStrategy)
 	}
-	name := strategy.Name()
+	name := strings.TrimSpace(strategy.Name())
 	if name == emptyValue {
 		return fmt.Errorf("%s", ConstStrategyMustHaveANonEmptyName)
 	}
@@ -66,6 +68,7 @@ func ListStrategies() []string {
 		for name := range strategies {
 			names = append(names, name)
 		}
+		slices.Sort(names)
 		return nil
 	})
 	return names
