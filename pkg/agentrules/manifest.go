@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -106,7 +107,7 @@ func LoadManifest(projectRoot string) (*Manifest, error) {
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		return nil, errfmt.Newf(errMsgParseManifest).Wrap(err)
 	}
-	if m.Version == 0 {
+	if m.Version <= 0 {
 		return nil, errfmt.Errorf(errMsgMissingVersion)
 	}
 	return &m, nil
@@ -125,6 +126,9 @@ func ListRuleFiles(projectRoot string, rulesDirFlag string) ([]string, error) {
 			continue
 		}
 		name := e.Name()
+		if appledouble.IsSidecarFileName(name) {
+			continue
+		}
 		if strings.HasSuffix(name, ".mdc") {
 			out = append(out, name)
 		}
@@ -173,7 +177,7 @@ func WriteManifestFromDisk(projectRoot string, rulesDirFlag string) error {
 		return errfmt.Newf(errMsgMkdirForManifest).Wrap(err)
 	}
 	if err := fileutil.WriteSecureFile(dest, body); err != nil {
-		return errfmt.Errorf("write %s", dest)
+		return errfmt.Errorf("write %s: %w", dest, err)
 	}
 	return nil
 }
