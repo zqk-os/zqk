@@ -70,9 +70,17 @@ func EnvelopeFromAttentionMode(canonicalMode string) (Envelope, error) {
 
 // FormatHTMLCommentLine returns "<!-- zqk:agent_prompt {...} -->\n\n" for pasting ahead of markdown body.
 func FormatHTMLCommentLine(e Envelope) (string, error) {
+	for _, field := range []string{e.Schema, e.AttentionMode, e.DirectiveScope, e.QueuePolicy} {
+		if strings.Contains(field, "-->") || strings.Contains(field, "<!--") {
+			return "", errfmt.Errorf("agentprompt: envelope field must not contain HTML comment delimiters \"-->\" or \"<!--\"")
+		}
+	}
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return "", err
+	}
+	if strings.Contains(string(raw), "-->") {
+		return "", errfmt.Errorf("agentprompt: envelope JSON must not contain HTML comment terminator \"-->\"")
 	}
 	return htmlCommentPrefix + string(raw) + " -->\n\n", nil
 }
