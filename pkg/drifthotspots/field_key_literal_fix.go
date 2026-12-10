@@ -83,8 +83,21 @@ func LoadFieldKeyWireToConstFromModule(startPath string) (map[string]string, err
 // ShouldScanFieldKeyLiteralPath defines which repo-relative paths the field-key literal fixer scans;
 // scripts/check-field-key-literals-repo.sh uses the same rules via go run ./scripts/fix_field_key_literals.
 func ShouldScanFieldKeyLiteralPath(path string) bool {
-	slash := filepath.ToSlash(path)
-	if !strings.HasSuffix(path, ".go") {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" || filepath.IsAbs(trimmed) {
+		return false
+	}
+	slash := filepath.ToSlash(trimmed)
+	if strings.HasPrefix(slash, "/") {
+		return false
+	}
+	for seg := range strings.SplitSeq(slash, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	slash = filepath.ToSlash(filepath.Clean(slash))
+	if !strings.HasSuffix(slash, ".go") {
 		return false
 	}
 	if !strings.HasPrefix(slash, "cmd/") && !strings.HasPrefix(slash, "pkg/") && !strings.HasPrefix(slash, "internal/") {
@@ -234,8 +247,12 @@ type WalkFieldKeyFixResult struct {
 // WalkAndFixFieldKeyLiterals lists Go files via git, applies FixFieldKeyLiteralsInFile, optionally writes.
 func WalkAndFixFieldKeyLiterals(cfg WalkFieldKeyFixConfig) (*WalkFieldKeyFixResult, error) {
 	res := &WalkFieldKeyFixResult{}
-	if cfg.RepoRoot == "" {
+	if strings.TrimSpace(cfg.RepoRoot) == "" {
 		return nil, errfmt.Errorf("RepoRoot is empty")
+	}
+	absRoot, err := filepath.Abs(cfg.RepoRoot)
+	if err != nil {
+		return nil, errfmt.Newf("resolve RepoRoot").Wrap(err)
 	}
 	fkPath := cfg.FieldKeysPath
 	if fkPath == "" {
@@ -294,7 +311,12 @@ func WalkAndFixFieldKeyLiterals(cfg WalkFieldKeyFixConfig) (*WalkFieldKeyFixResu
 				continue
 			}
 		}
-		abs := filepath.Join(cfg.RepoRoot, rel)
+		abs := filepath.Join(absRoot, filepath.FromSlash(rel))
+		relCheck, relErr := filepath.Rel(absRoot, abs)
+		if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) || filepath.IsAbs(relCheck) {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: path escapes repo root", rel))
+			continue
+		}
 		src, err := fileutil.ReadFile(abs)
 		if err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: read: %v", rel, err))
@@ -314,7 +336,7 @@ func WalkAndFixFieldKeyLiterals(cfg WalkFieldKeyFixConfig) (*WalkFieldKeyFixResu
 		}
 		res.TotalFixes += n
 		if cfg.Write {
-			mode := fileutil.FileMode(0o600)
+			mode := fileutil.FileMode(paths.FilePerm600)
 			if fi, statErr := fileutil.Stat(abs); statErr == nil {
 				mode = fi.Mode() & 0o777
 			}
