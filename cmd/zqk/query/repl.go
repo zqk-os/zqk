@@ -2,6 +2,7 @@ package query
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,17 +24,23 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 
 	printREPLBanner(out)
 
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	// Populate graph index from storage
 	idx := traversal.NewGraphIndex()
 	fmt.Fprintln(out, "⚡ Indexing knowledge kernel graph from storage...")
 	indexStart := time.Now()
 	if proc != nil && proc.Storage() != nil {
-		_ = PopulateIndexFromStorage(cmd.Context(), proc, idx)
+		_ = PopulateIndexFromStorage(ctx, proc, idx)
 	}
 	allNodeIDs := idx.GetAllNodeIDs()
 	fmt.Fprintf(out, "✓ Indexed %d node(s) across kernel entities (%v).\n\n", len(allNodeIDs), time.Since(indexStart).Round(time.Millisecond))
 
 	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxQueryInputBytes)
 	var queryBuffer strings.Builder
 	visualizeMode := defaultVisualize
 	currentFormat := "table"
