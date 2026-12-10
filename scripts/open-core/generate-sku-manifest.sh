@@ -1,12 +1,21 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
-MANIFEST_DIR="scripts/open-core/sku-overlay/config"
+REPO_ROOT="$(cd -P "$(dirname "$0")/../.." && pwd)"
+ZQK_BIN="${ZQK_BIN:-$REPO_ROOT/bin/zqk}"
+if [ ! -x "$ZQK_BIN" ]; then
+    echo "Error: executable ZQK binary not found at $ZQK_BIN" >&2
+    exit 1
+fi
+
+MANIFEST_DIR="${REPO_ROOT}/scripts/open-core/sku-overlay/config"
 MANIFEST_FILE="${MANIFEST_DIR}/community-capabilities.yaml"
 
 mkdir -p "$MANIFEST_DIR"
+TMP_FILE="$(mktemp "${MANIFEST_DIR}/.community-capabilities.yaml.tmp.XXXXXX")"
+trap 'rm -f "$TMP_FILE"' EXIT HUP INT TERM
 
-cat <<INNEREOF > "$MANIFEST_FILE"
+cat <<INNEREOF > "$TMP_FILE"
 # Auto-generated from binary introspection. Do not edit manually.
 # Regenerate: ./scripts/open-core/generate-sku-manifest.sh
 sku: community
@@ -14,7 +23,7 @@ generated_at: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
 top_level_commands:
 INNEREOF
 
-./bin/zqk --help | awk '
+"$ZQK_BIN" --help | awk '
 /^Getting Started:/, /^Additional Commands:/ {
     if ($0 ~ /^  [a-z-]/) {
         cmd = $1
@@ -22,18 +31,21 @@ INNEREOF
         print cmd "|" $0
     }
 }' | while IFS='|' read -r cmd desc; do
-    echo "  - name: $cmd" >> "$MANIFEST_FILE"
-    echo "    description: \"$desc\"" >> "$MANIFEST_FILE"
-    
+    escaped_desc="${desc//\\/\\\\}"
+    escaped_desc="${escaped_desc//\"/\\\"}"
+    printf '  - name: %s\n' "$cmd" >> "$TMP_FILE"
+    printf '    description: "%s"\n' "$escaped_desc" >> "$TMP_FILE"
+
     if [[ "$cmd" == "auth" || "$cmd" == "system" || "$cmd" == "agent" || "$cmd" == "mcp" ]]; then
-        echo "    subcommands:" >> "$MANIFEST_FILE"
-        ./bin/zqk "$cmd" --help | awk '
+        printf '    subcommands:\n' >> "$TMP_FILE"
+        "$ZQK_BIN" "$cmd" --help | awk '
         /^Available Commands:/, /^(Global )?Flags:/ {
             if ($0 ~ /^  [a-z-]/) {
                 print "      - " $1
             }
-        }' >> "$MANIFEST_FILE"
+        }' >> "$TMP_FILE"
     fi
 done
 
+mv -f "$TMP_FILE" "$MANIFEST_FILE"
 echo "Generated $MANIFEST_FILE"

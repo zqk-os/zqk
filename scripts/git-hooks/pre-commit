@@ -99,7 +99,8 @@ if [ -n "$STAGED_CAS_FILES" ]; then
 		SHASUM_CMD="shasum -a 256"
 	fi
 
-	for f in $STAGED_CAS_FILES; do
+	while IFS= read -r f; do
+		[ -n "$f" ] || continue
 		# Verify preliminary status (conceptual) is prohibited in .zqk/process/ (draft status may be valid in CAS)
 		if git show ":$f" 2>/dev/null | grep -E '^[[:space:]]*status:[[:space:]]*["'\'']?conceptual["'\'']?[[:space:]]*$' >/dev/null 2>&1; then
 			echo "❌ [ZQK PRE-COMMIT] CAS Membrane Violation: Preliminary status (conceptual) detected in $f"
@@ -112,10 +113,11 @@ if [ -n "$STAGED_CAS_FILES" ]; then
 		base=$(basename "$f" | sed -E 's/\.ya?ml$//')
 		if echo "$base" | grep -E '^[0-9a-fA-F]{64}$' >/dev/null 2>&1; then
 			if [ -n "$SHASUM_CMD" ]; then
+				base_lower=$(printf '%s' "$base" | tr 'A-F' 'a-f')
 				actual_hash=$(git show ":$f" 2>/dev/null | $SHASUM_CMD | awk '{print $1}')
-				if [ "$base" != "$actual_hash" ]; then
+				if [ "$base_lower" != "$actual_hash" ]; then
 					echo "❌ [ZQK PRE-COMMIT] CAS Membrane Violation: Hash mismatch in $f"
-					echo "   Expected hash: $base"
+					echo "   Expected hash: $base_lower"
 					echo "   Actual hash:   $actual_hash"
 					echo "   Direct hand-editing of objects past the CAS membrane (.zqk/process/) is strictly prohibited."
 					echo "   Use '$ZQK_BIN object update' or CLI mutation commands to update objects cleanly."
@@ -123,7 +125,9 @@ if [ -n "$STAGED_CAS_FILES" ]; then
 				fi
 			fi
 		fi
-	done
+	done <<EOF
+$STAGED_CAS_FILES
+EOF
 fi
 
 # 2. Knowledge Kernel CAS & Referential Integrity Gate
@@ -215,7 +219,8 @@ if [ -f "$REPO_ROOT/cmd/zqk-vet/main.go" ]; then
 	if [ -n "$STAGED_GO_FILES" ]; then
 		RAW_GOROUTINE_VIOLATIONS=0
 		FILEUTIL_VIOLATIONS=0
-		for gf in $STAGED_GO_FILES; do
+		while IFS= read -r gf; do
+			[ -n "$gf" ] || continue
 			# Skip exemptions (vendor, testdata, goroutinelabels itself, fileutil itself)
 			case "$gf" in
 				vendor/*|*/testdata/*|testdata/*|pkg/goroutinelabels/*|pkg/utils/fileutil/*)
@@ -238,7 +243,9 @@ if [ -f "$REPO_ROOT/cmd/zqk-vet/main.go" ]; then
 				echo "   Use 'github.com/zqk-os/zqk/pkg/utils/fileutil' (e.g. fileutil.WriteFile, fileutil.ReadFile, fileutil.MkdirAll)." >&2
 				FILEUTIL_VIOLATIONS=$((FILEUTIL_VIOLATIONS + 1))
 			fi
-		done
+		done <<EOF
+$STAGED_GO_FILES
+EOF
 
 		if [ "$RAW_GOROUTINE_VIOLATIONS" -gt 0 ] || [ "$FILEUTIL_VIOLATIONS" -gt 0 ]; then
 			echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
@@ -252,7 +259,8 @@ if [ -f "$REPO_ROOT/cmd/zqk-vet/main.go" ]; then
 	# Enforces that all staged Go files are strictly formatted according to gofmt standards.
 	if [ -n "$STAGED_GO_FILES" ]; then
 		FORMAT_VIOLATIONS=0
-		for gf in $STAGED_GO_FILES; do
+		while IFS= read -r gf; do
+			[ -n "$gf" ] || continue
 			# Skip exemptions (vendor, testdata)
 			case "$gf" in
 				vendor/*|*/testdata/*|testdata/*)
@@ -260,15 +268,15 @@ if [ -f "$REPO_ROOT/cmd/zqk-vet/main.go" ]; then
 					;;
 			esac
 
-			if [ -f "$gf" ]; then
-				if [ -n "$(gofmt -l "$gf" 2>/dev/null)" ]; then
-					echo "❌ [ZQK PRE-COMMIT] Formatting violation in staged file: $gf" >&2
-					echo "   File is not formatted according to gofmt standards." >&2
-					echo "   Remediation: run 'gofmt -w $gf' and stage the changes." >&2
-					FORMAT_VIOLATIONS=$((FORMAT_VIOLATIONS + 1))
-				fi
+			if [ -n "$(git show ":$gf" 2>/dev/null | gofmt -l 2>/dev/null)" ]; then
+				echo "❌ [ZQK PRE-COMMIT] Formatting violation in staged file: $gf" >&2
+				echo "   File is not formatted according to gofmt standards." >&2
+				echo "   Remediation: run 'gofmt -w $gf' and stage the changes." >&2
+				FORMAT_VIOLATIONS=$((FORMAT_VIOLATIONS + 1))
 			fi
-		done
+		done <<EOF
+$STAGED_GO_FILES
+EOF
 
 		if [ "$FORMAT_VIOLATIONS" -gt 0 ]; then
 			exit 1
