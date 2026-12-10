@@ -60,6 +60,7 @@ type reaperTarget struct {
 }
 
 func initReaperTarget(projectRoot string, threshold, defaultThreshold time.Duration) reaperTarget {
+	projectRoot = strings.TrimSpace(projectRoot)
 	if projectRoot == "" {
 		return reaperTarget{}
 	}
