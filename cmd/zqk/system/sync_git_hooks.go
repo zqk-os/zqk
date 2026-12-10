@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -268,7 +269,7 @@ func listGitHooks(cmd *cobra.Command, installDir string) error {
 	found := false
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || strings.HasSuffix(name, gitSampleHookSuffix) {
+		if entry.IsDir() || strings.HasPrefix(name, "._") || strings.HasSuffix(name, gitSampleHookSuffix) {
 			continue
 		}
 		hook := strings.TrimSuffix(name, disabledHookSuffix)
@@ -297,8 +298,18 @@ func listGitHooks(cmd *cobra.Command, installDir string) error {
 // how git itself ships inactive hooks (*.sample), so the state is obvious from
 // a directory listing and needs no extra config file to stay in sync.
 func setGitHookEnabled(cmd *cobra.Command, installDir, hook string, enable bool) error {
-	activePath := filepath.Join(installDir, hook)
-	disabledPath := activePath + disabledHookSuffix
+	hook = strings.TrimSpace(hook)
+	if hook == "" || strings.Contains(hook, "..") || strings.ContainsAny(hook, "/\\\x00") {
+		return fmt.Errorf("invalid hook name %q: must be a plain hook filename without path separators or traversal segments", hook)
+	}
+	activePath, err := safepath.JoinUnderRoot(installDir, hook)
+	if err != nil {
+		return fmt.Errorf("invalid hook name %q: %w", hook, err)
+	}
+	disabledPath, err := safepath.JoinUnderRoot(installDir, hook+disabledHookSuffix)
+	if err != nil {
+		return fmt.Errorf("invalid hook name %q: %w", hook, err)
+	}
 
 	from, to := activePath, disabledPath
 	if enable {
