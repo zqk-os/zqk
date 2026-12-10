@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure"
@@ -17,6 +18,15 @@ type HardenedKafkaSpine struct {
 }
 
 func NewHardenedKafkaSpine(ctx context.Context, endpoint string, creds string) (infrastructure.SpinalSpine, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return nil, fmt.Errorf("kafka endpoint is required")
+	}
 	logging.LogSwallowedError(fmt.Errorf("hardening Kafka spine connection at %s", endpoint))
 	return &HardenedKafkaSpine{
 		endpoint: endpoint,
@@ -25,6 +35,14 @@ func NewHardenedKafkaSpine(ctx context.Context, endpoint string, creds string) (
 }
 
 func (s *HardenedKafkaSpine) Publish(ctx context.Context, event infrastructure.Event) error {
+	if s == nil {
+		return fmt.Errorf("hardened kafka spine is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if !s.isOpen {
@@ -37,16 +55,48 @@ func (s *HardenedKafkaSpine) Publish(ctx context.Context, event infrastructure.E
 }
 
 func (s *HardenedKafkaSpine) Subscribe(ctx context.Context, kind string, handler infrastructure.Handler) error {
+	if s == nil {
+		return fmt.Errorf("hardened kafka spine is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.isOpen {
+		return fmt.Errorf("spine closed")
+	}
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA HARDENED] Attaching listener for kind %s\n", kind)).Log()
 	return nil
 }
 
 func (s *HardenedKafkaSpine) Replay(ctx context.Context, appliedSeq int64, handler infrastructure.Handler) error {
+	if s == nil {
+		return fmt.Errorf("hardened kafka spine is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if appliedSeq < 0 {
+		return fmt.Errorf("appliedSeq cannot be negative: %d", appliedSeq)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.isOpen {
+		return fmt.Errorf("spine closed")
+	}
 	logging.FluentEvent(logging.GetLogger()).Info(fmt.Sprintf("[KAFKA HARDENED] Replaying from sequence %d\n", appliedSeq)).Log()
 	return nil
 }
 
 func (s *HardenedKafkaSpine) Close() error {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.isOpen = false
