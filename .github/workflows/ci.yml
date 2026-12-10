@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
         run: |
@@ -30,7 +30,7 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -99,7 +99,7 @@ jobs:
       #   run: ./scripts/check-cli-name-literals-repo.sh # Removed: script does not exist yet
 
       - name: Run golangci-lint (.golangci.yml)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v9.3.0
         with:
           version: v2.11.4
           verify: false
@@ -232,7 +232,7 @@ jobs:
               ./pkg/scheduler/...
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
         run: |
@@ -242,7 +242,7 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -263,7 +263,7 @@ jobs:
 
       - name: Upload Shard Coverage Artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: shard-coverage-${{ matrix.suite }}
           path: coverage-${{ matrix.suite }}.out
@@ -285,7 +285,7 @@ jobs:
     needs: [unit-tests]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
         run: |
@@ -293,13 +293,13 @@ jobs:
           df -h
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Download Shard Coverage Artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: shard-coverage-*
           path: shard-coverage
@@ -321,7 +321,7 @@ jobs:
           fi
 
       - name: Upload Verified Coverage Artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: coverage-report
           path: |
@@ -337,7 +337,7 @@ jobs:
     needs: [lint-and-format, unit-tests, consolidate-coverage]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
         run: |
@@ -347,7 +347,7 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -366,7 +366,7 @@ jobs:
           ./"bin/$BRAND_EXE" system --help
 
       - name: Upload Binary Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: zqk-binary
           path: bin/
@@ -392,7 +392,7 @@ jobs:
     needs: [build]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
         run: |
@@ -402,13 +402,13 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Download Binary Artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.2
         with:
           name: zqk-binary
           path: bin/

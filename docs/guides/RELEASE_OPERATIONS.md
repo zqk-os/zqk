@@ -7,6 +7,8 @@ Canonical operator runbook for cutting formal `v0.x.y` releases of the **ZQK Kno
 3. **Documentation Portal** (`https://docs.zqk.dev`)
 4. **Marketing Website** (`https://zqk.dev`)
 
+GitHub Actions on this repository enforces a workflow lockfile. Every file under `.github/workflows` must appear in `.github/workflows/actions.lock`. Generate or refresh that file with `gh actions-lock` (extension `github/gh-actions-lock`) in the same commit as any workflow `uses:` change. A workflow missing from the lockfile fails at startup before any job is created.
+
 ---
 
 ## 1. Pre-Flight Verification Checklist
