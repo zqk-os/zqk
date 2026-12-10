@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"maps"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -52,15 +53,32 @@ func ExtractOverlayFields(obj map[string]any) map[string]any {
 	return out
 }
 
+func validateSidecarSegment(label, val string) error {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" || trimmed != val {
+		return errfmt.Errorf("resolved sidecar: invalid %s %q", label, val)
+	}
+	if val == "." || val == ".." || strings.ContainsAny(val, "/\\\x00") || strings.Contains(val, "..") {
+		return errfmt.Errorf("resolved sidecar: unsafe %s %q", label, val)
+	}
+	return nil
+}
+
 // WriteResolvedSidecar persists overlay fields beside the project data root.
 func WriteResolvedSidecar(projectRoot string, obj map[string]any, hydration string) (path string, err error) {
-	if projectRoot == "" || obj == nil {
+	if strings.TrimSpace(projectRoot) == "" || obj == nil {
 		return "", errfmt.Errorf("resolved sidecar: project root and object required")
 	}
 	id, _ := obj[objects.FieldKeyID].(string)
 	kind, _ := obj[objects.FieldKeyKind].(string)
 	if id == "" || kind == "" {
 		return "", errfmt.Errorf("resolved sidecar: object id and kind required")
+	}
+	if err := validateSidecarSegment("kind", kind); err != nil {
+		return "", err
+	}
+	if err := validateSidecarSegment("id", id); err != nil {
+		return "", err
 	}
 	overlay := ExtractOverlayFields(obj)
 	payload := ResolvedSidecar{
@@ -79,7 +97,7 @@ func WriteResolvedSidecar(projectRoot string, obj map[string]any, hydration stri
 	if err != nil {
 		return "", errfmt.Errorf("resolved sidecar marshal: %w", err)
 	}
-	if err := fileutil.WriteSecureFile(path, append(data, '\n')); err != nil {
+	if err := fileutil.WriteFileAtomic(path, append(data, '\n'), paths.FilePerm600); err != nil {
 		return "", errfmt.Errorf("resolved sidecar write: %w", err)
 	}
 	return path, nil
@@ -87,6 +105,15 @@ func WriteResolvedSidecar(projectRoot string, obj map[string]any, hydration stri
 
 // ReadResolvedSidecar loads a previously written sidecar, if present.
 func ReadResolvedSidecar(projectRoot, kind, id string) (*ResolvedSidecar, error) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return nil, errfmt.Errorf("resolved sidecar: project root required")
+	}
+	if err := validateSidecarSegment("kind", kind); err != nil {
+		return nil, err
+	}
+	if err := validateSidecarSegment("id", id); err != nil {
+		return nil, err
+	}
 	path := ResolvedSidecarPath(projectRoot, kind, id)
 	data, err := fileutil.ReadFile(path) //nolint:gosec // project-local sidecar
 	if err != nil {
