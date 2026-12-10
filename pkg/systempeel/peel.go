@@ -44,6 +44,9 @@ type goFileInfo struct {
 }
 
 func (si *SystemInspector) scanGoFiles(pkgRelPath string) ([]goFileInfo, error) {
+	if si == nil {
+		return nil, fmt.Errorf("system inspector is nil")
+	}
 	fullPath := filepath.Join(si.RootDir, pkgRelPath)
 	entries, err := fileutil.ReadDir(fullPath)
 	if err != nil {
@@ -149,28 +152,59 @@ func GetGlobalRegistry() *PeeledComponentRegistry {
 	return globalRegistry
 }
 
-// Register registers metadata for a peeled component.
-func (r *PeeledComponentRegistry) Register(name string, meta *PeeledCommandMetadata) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.components[name] = meta
+func clonePeeledMetadata(meta *PeeledCommandMetadata) *PeeledCommandMetadata {
+	if meta == nil {
+		return nil
+	}
+	cp := *meta
+	if meta.Subcommands != nil {
+		cp.Subcommands = append([]string(nil), meta.Subcommands...)
+	}
+	if meta.LargeFiles != nil {
+		cp.LargeFiles = append([]LargeFileReport(nil), meta.LargeFiles...)
+	}
+	return &cp
 }
 
-// Get retrieves metadata for a peeled component.
+// Register registers metadata for a peeled component.
+func (r *PeeledComponentRegistry) Register(name string, meta *PeeledCommandMetadata) {
+	if r == nil || meta == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.components == nil {
+		r.components = make(map[string]*PeeledCommandMetadata)
+	}
+	r.components[name] = clonePeeledMetadata(meta)
+}
+
+// Get retrieves a defensive copy of metadata for a peeled component.
 func (r *PeeledComponentRegistry) Get(name string) (*PeeledCommandMetadata, bool) {
+	if r == nil {
+		return nil, false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	meta, ok := r.components[name]
-	return meta, ok
+	if !ok || meta == nil {
+		return nil, false
+	}
+	return clonePeeledMetadata(meta), true
 }
 
-// List returns all registered components sorted by name.
+// List returns defensive copies of all registered components sorted by name.
 func (r *PeeledComponentRegistry) List() []*PeeledCommandMetadata {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	var list []*PeeledCommandMetadata
 	for _, comp := range r.components {
-		list = append(list, comp)
+		if comp != nil {
+			list = append(list, clonePeeledMetadata(comp))
+		}
 	}
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].Name < list[j].Name
