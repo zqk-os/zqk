@@ -48,6 +48,14 @@ func NewBridge(provider GraphProvider) MemoryOntologyBridge {
 }
 
 func (b *defaultBridge) Traverse(ctx context.Context, startNodeID string, maxDepth int) ([]Node, []Edge, error) {
+	if b == nil || b.provider == nil {
+		return nil, nil, ErrNodeNotFound
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+	}
 	if maxDepth < 0 {
 		return nil, nil, ErrMaxDepthExceeded
 	}
@@ -64,6 +72,11 @@ func (b *defaultBridge) Traverse(ctx context.Context, startNodeID string, maxDep
 	queue := []queueItem{{id: startNodeID, depth: 0}}
 
 	for len(queue) > 0 {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+		}
 		current := queue[0]
 		queue = queue[1:]
 
@@ -91,7 +104,7 @@ func (b *defaultBridge) Traverse(ctx context.Context, startNodeID string, maxDep
 		}
 	}
 
-	if len(nodes) == 0 && !visited[startNodeID] {
+	if len(nodes) == 0 {
 		return nil, nil, ErrNodeNotFound
 	}
 
@@ -99,6 +112,14 @@ func (b *defaultBridge) Traverse(ctx context.Context, startNodeID string, maxDep
 }
 
 func (b *defaultBridge) GetRelated(ctx context.Context, nodeID string, relation string) ([]Node, error) {
+	if b == nil || b.provider == nil {
+		return nil, ErrNodeNotFound
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	edges, err := b.provider.GetOutboundEdges(ctx, nodeID)
 	if err != nil {
 		return nil, err
@@ -106,6 +127,11 @@ func (b *defaultBridge) GetRelated(ctx context.Context, nodeID string, relation 
 
 	var nodes []Node
 	for _, edge := range edges {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if edge.Relation == relation {
 			node, err := b.provider.GetNode(ctx, edge.TargetID)
 			if err == nil {

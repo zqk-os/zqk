@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 var (
@@ -109,6 +110,11 @@ func NewQueryPlanner() *DefaultQueryPlanner {
 
 // Plan produces an optimized physical plan with predicate pushdown and index seek selection.
 func (p *DefaultQueryPlanner) Plan(ctx context.Context, query *QueryAST) (*PhysicalPlan, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if query == nil {
 		return nil, ErrInvalidQueryPattern
 	}
@@ -126,14 +132,19 @@ func (p *DefaultQueryPlanner) Plan(ctx context.Context, query *QueryAST) (*Physi
 	pushedPredicates := make([]Predicate, 0)
 	residualPredicates := make([]Predicate, 0)
 
+	startVarPrefix := ""
+	if query.StartNode.Variable != "" {
+		startVarPrefix = query.StartNode.Variable + "."
+	}
+
 	for _, pred := range query.Where {
-		if pred.Field == "id" || pred.Field == query.StartNode.Variable+".id" {
+		if pred.Field == "id" || (startVarPrefix != "" && pred.Field == startVarPrefix+"id") {
 			if pred.Operator == "=" {
 				if strVal, ok := pred.Value.(string); ok {
 					anchorID = strVal
 				}
 			}
-		} else if strings.HasPrefix(pred.Field, query.StartNode.Variable+".") || pred.Field == "kind" {
+		} else if (startVarPrefix != "" && strings.HasPrefix(pred.Field, startVarPrefix)) || pred.Field == "kind" {
 			pushedPredicates = append(pushedPredicates, pred)
 		} else {
 			residualPredicates = append(residualPredicates, pred)
@@ -167,8 +178,12 @@ func (p *DefaultQueryPlanner) Plan(ctx context.Context, query *QueryAST) (*Physi
 	for _, step := range query.Steps {
 		stepPushed := make([]Predicate, 0)
 		remResidual := make([]Predicate, 0)
+		stepVarPrefix := ""
+		if step.Node.Variable != "" {
+			stepVarPrefix = step.Node.Variable + "."
+		}
 		for _, pred := range residualPredicates {
-			if strings.HasPrefix(pred.Field, step.Node.Variable+".") {
+			if stepVarPrefix != "" && strings.HasPrefix(pred.Field, stepVarPrefix) {
 				stepPushed = append(stepPushed, pred)
 			} else {
 				remResidual = append(remResidual, pred)
@@ -221,8 +236,8 @@ type IndexedGraphStorage struct {
 	nodes               map[string]map[string]any
 	outEdges            map[string][]Edge // sourceID -> edges
 	inEdges             map[string][]Edge // targetID -> edges
-	nodesInspectedCount int
-	edgesInspectedCount int
+	nodesInspectedCount atomic.Int64
+	edgesInspectedCount atomic.Int64
 }
 
 // NewIndexedGraphStorage creates a thread-safe indexed graph storage.
@@ -236,12 +251,15 @@ func NewIndexedGraphStorage() *IndexedGraphStorage {
 
 // AddNode adds a node to the indexed store.
 func (s *IndexedGraphStorage) AddNode(id string, kind string, properties map[string]any) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	data := make(map[string]any)
-	for k, v := range properties {
-		data[k] = v
+	data := maps.Clone(properties)
+	if data == nil {
+		data = make(map[string]any)
 	}
 	data["id"] = id
 	data["kind"] = kind
@@ -250,6 +268,9 @@ func (s *IndexedGraphStorage) AddNode(id string, kind string, properties map[str
 
 // AddEdge adds a directed edge to forward and reverse indexes.
 func (s *IndexedGraphStorage) AddEdge(sourceID, relation, targetID string) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -262,32 +283,35 @@ func (s *IndexedGraphStorage) AddEdge(sourceID, relation, targetID string) {
 	s.inEdges[targetID] = append(s.inEdges[targetID], edge)
 }
 
-func (s *IndexedGraphStorage) incrementInspected(counter *int) {
-	s.mu.Lock()
-	*counter++
-	s.mu.Unlock()
-}
-
-// GetNode retrieves a node by ID using the primary index.
+// GetNode retrieves a cloned copy of a node by ID using the primary index.
 func (s *IndexedGraphStorage) GetNode(id string) (map[string]any, bool) {
-	s.incrementInspected(&s.nodesInspectedCount)
+	if s == nil {
+		return nil, false
+	}
+	s.nodesInspectedCount.Add(1)
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	n, exists := s.nodes[id]
-	return n, exists
+	if !exists {
+		return nil, false
+	}
+	return maps.Clone(n), true
 }
 
 // GetOutboundEdges retrieves edges for a source node and relation via edge index.
 func (s *IndexedGraphStorage) GetOutboundEdges(sourceID, relation string) []Edge {
-	s.incrementInspected(&s.edgesInspectedCount)
+	if s == nil {
+		return nil
+	}
+	s.edgesInspectedCount.Add(1)
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	all := s.outEdges[sourceID]
 	if relation == "" {
-		return all
+		return slices.Clone(all)
 	}
 	var res []Edge
 	for _, e := range all {
@@ -300,6 +324,9 @@ func (s *IndexedGraphStorage) GetOutboundEdges(sourceID, relation string) []Edge
 
 // TotalNodes returns total node count in graph.
 func (s *IndexedGraphStorage) TotalNodes() int {
+	if s == nil {
+		return 0
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.nodes)
@@ -307,17 +334,19 @@ func (s *IndexedGraphStorage) TotalNodes() int {
 
 // ResetMetrics resets inspection counters.
 func (s *IndexedGraphStorage) ResetMetrics() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.nodesInspectedCount = 0
-	s.edgesInspectedCount = 0
+	if s == nil {
+		return
+	}
+	s.nodesInspectedCount.Store(0)
+	s.edgesInspectedCount.Store(0)
 }
 
 // Metrics returns nodes and edges inspected during execution.
 func (s *IndexedGraphStorage) Metrics() (nodesInspected int, edgesInspected int) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.nodesInspectedCount, s.edgesInspectedCount
+	if s == nil {
+		return 0, 0
+	}
+	return int(s.nodesInspectedCount.Load()), int(s.edgesInspectedCount.Load())
 }
 
 // TraversalOptions sets execution runtime controls.
@@ -358,8 +387,13 @@ func NewTraversalEngine(opts TraversalOptions) *TraversalEngine {
 
 // Execute runs the physical plan with cycle safety and depth bounding.
 func (e *TraversalEngine) Execute(ctx context.Context, plan *PhysicalPlan, storage *IndexedGraphStorage) (*QueryResult, error) {
-	if plan == nil || plan.Root == nil {
+	if e == nil || plan == nil || plan.Root == nil || storage == nil {
 		return nil, ErrInvalidQueryPattern
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 
 	root := plan.Root
@@ -381,11 +415,17 @@ func (e *TraversalEngine) Execute(ctx context.Context, plan *PhysicalPlan, stora
 
 	case OpFullScan:
 		storage.mu.RLock()
-		for _, n := range storage.nodes {
-			storage.nodesInspectedCount++
+		nodeIDs := make([]string, 0, len(storage.nodes))
+		for id := range storage.nodes {
+			nodeIDs = append(nodeIDs, id)
+		}
+		slices.Sort(nodeIDs)
+		for _, id := range nodeIDs {
+			n := storage.nodes[id]
+			storage.nodesInspectedCount.Add(1)
 			if root.TargetKind == "" || n["kind"] == root.TargetKind {
 				if matchPredicates(n, root.Filter) {
-					initialCandidates = append(initialCandidates, n)
+					initialCandidates = append(initialCandidates, maps.Clone(n))
 				}
 			}
 		}
@@ -398,8 +438,14 @@ func (e *TraversalEngine) Execute(ctx context.Context, plan *PhysicalPlan, stora
 	// Traverse remaining steps
 	var paths [][]map[string]any
 	for _, cand := range initialCandidates {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		initialPath := []map[string]any{cand}
-		activePathIDs := map[string]bool{cand["id"].(string): true}
+		candID, _ := cand["id"].(string)
+		activePathIDs := map[string]bool{candID: true}
 
 		subPaths, err := e.traverseStep(ctx, root.Next, initialPath, activePathIDs, 1, storage)
 		if err != nil {
@@ -422,6 +468,11 @@ func (e *TraversalEngine) traverseStep(
 	currentDepth int,
 	storage *IndexedGraphStorage,
 ) ([][]map[string]any, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if op == nil || op.Type == OpProject {
 		return [][]map[string]any{currentPath}, nil
 	}
@@ -433,7 +484,7 @@ func (e *TraversalEngine) traverseStep(
 	switch op.Type {
 	case OpTraverseEdge:
 		lastNode := currentPath[len(currentPath)-1]
-		sourceID := lastNode["id"].(string)
+		sourceID, _ := lastNode["id"].(string)
 
 		edges := storage.GetOutboundEdges(sourceID, op.Relation)
 		var resultPaths [][]map[string]any
