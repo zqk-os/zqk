@@ -1,9 +1,12 @@
 package rpcpool
 
 import (
+	"fmt"
+	"io/fs"
 	"net"
 	"net/rpc"
 	"net/rpc/jsonrpc"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -12,7 +15,16 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const defaultRPCDialTimeout = 2 * time.Second
+
 func StartServer(socketPath string, pool provider.ConnectionPool) error {
+	socketPath = strings.TrimSpace(socketPath)
+	if socketPath == "" {
+		return fmt.Errorf("rpcpool: socket path is empty")
+	}
+	if pool == nil {
+		return fmt.Errorf("rpcpool: connection pool is nil")
+	}
 	server := rpc.NewServer()
 	graphRPC := NewGraphRPC(pool)
 	if err := server.RegisterName("GraphRPC", graphRPC); err != nil {
@@ -23,7 +35,16 @@ func StartServer(socketPath string, pool provider.ConnectionPool) error {
 		return err
 	}
 
-	_ = fileutil.Remove(socketPath)
+	if fi, statErr := fileutil.Lstat(socketPath); statErr == nil {
+		if fi.Mode()&fs.ModeSocket == 0 {
+			return fmt.Errorf("rpcpool: refusing to remove non-socket path %q", socketPath)
+		}
+		if err := fileutil.Remove(socketPath); err != nil {
+			return err
+		}
+	} else if !fileutil.IsNotExist(statErr) {
+		return statErr
+	}
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil {
 		return paths.WrapUnixSocketBindError(socketPath, err)
@@ -48,7 +69,11 @@ func StartServer(socketPath string, pool provider.ConnectionPool) error {
 }
 
 func ConnectClient(socketPath string) (provider.ConnectionPool, error) {
-	conn, err := net.DialTimeout("unix", socketPath, 2*time.Second)
+	socketPath = strings.TrimSpace(socketPath)
+	if socketPath == "" {
+		return nil, fmt.Errorf("rpcpool: socket path is empty")
+	}
+	conn, err := net.DialTimeout("unix", socketPath, defaultRPCDialTimeout)
 	if err != nil {
 		return nil, err
 	}

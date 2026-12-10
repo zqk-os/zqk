@@ -345,16 +345,22 @@ type GetConnectionReply struct {
 
 // invokeRPC sends an RPC request and validates both network errors and application error strings.
 func invokeRPC(client *rpc.Client, method string, args any, reply any, errStr *string) error {
+	if client == nil {
+		return fmt.Errorf("rpcpool: rpc client is nil")
+	}
 	if err := client.Call(method, args, reply); err != nil {
 		return err
 	}
-	if *errStr != "" {
+	if errStr != nil && *errStr != "" {
 		return fmt.Errorf("%s", *errStr)
 	}
 	return nil
 }
 
 func (p *RPCConnectionPool) GetConnection(ctx context.Context) (provider.GraphConnection, error) {
+	if p == nil {
+		return nil, fmt.Errorf("rpcpool: connection pool is nil")
+	}
 	var reply GetConnectionReply
 	if err := invokeRPC(p.client, "GraphRPC.GetConnection", GetConnectionArgs{}, &reply, &reply.ErrStr); err != nil {
 		return nil, err
@@ -366,8 +372,11 @@ type ReturnConnectionArgs struct{ ConnID int64 }
 type ReturnConnectionReply struct{ ErrStr string }
 
 func (p *RPCConnectionPool) ReturnConnection(conn provider.GraphConnection) error {
+	if p == nil {
+		return fmt.Errorf("rpcpool: connection pool is nil")
+	}
 	c, ok := conn.(*RPCConnection)
-	if !ok {
+	if !ok || c == nil {
 		return nil
 	}
 	var reply ReturnConnectionReply
@@ -375,6 +384,12 @@ func (p *RPCConnectionPool) ReturnConnection(conn provider.GraphConnection) erro
 }
 
 func (p *RPCConnectionPool) Execute(ctx context.Context, fn func(conn provider.GraphConnection) error) error {
+	if p == nil {
+		return fmt.Errorf("rpcpool: connection pool is nil")
+	}
+	if fn == nil {
+		return fmt.Errorf("rpcpool: execute callback is nil")
+	}
 	conn, err := p.GetConnection(ctx)
 	if err != nil {
 		return err
@@ -391,6 +406,9 @@ type StatsArgs struct{}
 type StatsReply struct{ Stats provider.PoolStats }
 
 func (p *RPCConnectionPool) Stats() provider.PoolStats {
+	if p == nil || p.client == nil {
+		return provider.PoolStats{}
+	}
 	var reply StatsReply
 	if err := p.client.Call("GraphRPC.Stats", StatsArgs{}, &reply); err != nil {
 		return provider.PoolStats{}
@@ -399,6 +417,9 @@ func (p *RPCConnectionPool) Stats() provider.PoolStats {
 }
 
 func (p *RPCConnectionPool) Close() error {
+	if p == nil || p.client == nil {
+		return nil
+	}
 	return p.client.Close()
 }
 
@@ -502,8 +523,15 @@ func (c *RPCConnection) BeginTransaction(ctx context.Context) (provider.GraphTra
 }
 
 func (c *RPCConnection) BeginNestedTransaction(ctx context.Context, parent provider.GraphTransaction) (provider.GraphTransaction, error) {
+	if c == nil {
+		return nil, fmt.Errorf("rpcpool: rpc connection is nil")
+	}
+	parentTx, ok := parent.(*RPCTransaction)
+	if !ok || parentTx == nil {
+		return nil, fmt.Errorf("rpcpool: parent transaction must be a non-nil *RPCTransaction")
+	}
 	var reply ConnBeginNestedTransactionReply
-	if err := invokeRPC(c.client, "GraphRPC.ConnBeginNestedTransaction", ConnBeginNestedTransactionArgs{TargetID: c.connID, Parent: parent.(*RPCTransaction).txID}, &reply, &reply.ErrStr); err != nil {
+	if err := invokeRPC(c.client, "GraphRPC.ConnBeginNestedTransaction", ConnBeginNestedTransactionArgs{TargetID: c.connID, Parent: parentTx.txID}, &reply, &reply.ErrStr); err != nil {
 		return nil, err
 	}
 	return &RPCTransaction{client: c.client, txID: reply.Val}, nil
@@ -677,6 +705,10 @@ func NewGraphRPC(pool provider.ConnectionPool) *GraphRPC {
 }
 
 func (s *GraphRPC) GetConnection(args *GetConnectionArgs, reply *GetConnectionReply) error {
+	if s == nil || s.pool == nil {
+		reply.ErrStr = "rpcpool: server connection pool is nil"
+		return nil
+	}
 	conn, err := s.pool.GetConnection(context.Background())
 	if err != nil {
 		reply.ErrStr = err.Error()
@@ -687,6 +719,10 @@ func (s *GraphRPC) GetConnection(args *GetConnectionArgs, reply *GetConnectionRe
 }
 
 func (s *GraphRPC) ReturnConnection(args *ReturnConnectionArgs, reply *ReturnConnectionReply) error {
+	if s == nil || s.pool == nil {
+		reply.ErrStr = "rpcpool: server connection pool is nil"
+		return nil
+	}
 	s.mu.Lock()
 	conn := s.conns[args.ConnID]
 	delete(s.conns, args.ConnID)
@@ -700,6 +736,9 @@ func (s *GraphRPC) ReturnConnection(args *ReturnConnectionArgs, reply *ReturnCon
 }
 
 func (s *GraphRPC) Stats(args *StatsArgs, reply *StatsReply) error {
+	if s == nil || s.pool == nil {
+		return nil
+	}
 	reply.Stats = s.pool.Stats()
 	return nil
 }
