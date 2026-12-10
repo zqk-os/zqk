@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+REPO_ROOT="$(cd -P "$(dirname "$0")/../.." && pwd)"
 
 DEST="${1:-}"
 if [ -z "$DEST" ]; then
@@ -17,11 +17,21 @@ if [ ! -d "$DEST" ]; then
   exit 1
 fi
 
-DEST="$(cd "$DEST" && pwd)"
-if [ "$DEST" = "$REPO_ROOT" ]; then
-  echo "Error: destination cannot be the source studio repo root ($REPO_ROOT)." >&2
-  exit 1
+DEST="$(cd -P "$DEST" && pwd)"
+HOME_REAL=""
+if [ -n "${HOME:-}" ] && [ -d "$HOME" ]; then
+  HOME_REAL="$(cd -P "$HOME" && pwd)"
 fi
+if [ "$DEST" = "/" ] || { [ -n "$HOME_REAL" ] && [ "$DEST" = "$HOME_REAL" ]; } || [ "$DEST" = "$REPO_ROOT" ]; then
+  echo "Error: refusing to overlay into protected directory ($DEST)." >&2
+  exit 2
+fi
+case "$REPO_ROOT" in
+  "$DEST"/*)
+    echo "Error: refusing to overlay into ancestor directory of source repo ($DEST)." >&2
+    exit 2
+    ;;
+esac
 
 echo "Overlaying community source from $REPO_ROOT to $DEST"
 
@@ -93,8 +103,8 @@ for path in "${OVERLAY_PATHS[@]}"; do
     mkdir -p "$(dirname "$dst")"
     if [ -d "$src" ]; then
       mkdir -p "$dst"
-      # Copy directory contents overlaying files without wiping destination
-      cp -R "$src/"* "$dst/" 2>/dev/null || cp -R "$src" "$(dirname "$dst")"
+      # Copy directory contents (including dotfiles) overlaying files without wiping destination
+      cp -R "$src/." "$dst/"
     else
       cp -f "$src" "$dst"
     fi
