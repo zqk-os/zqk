@@ -8,6 +8,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
+// maxBridgePayloadBytes caps incoming webhook payload size (1 MiB) to prevent OOM DoS.
+const maxBridgePayloadBytes = 1 * 1024 * 1024
+
 var (
 	registryMu sync.RWMutex
 	registry   = map[Channel]Adapter{}
@@ -27,7 +30,7 @@ func MustRegister(a Adapter) {
 		// TRACK: [Bridge registry initialization violation]
 		panic("bridge: nil adapter")
 	}
-	ch := a.Channel()
+	ch := Channel(strings.ToLower(strings.TrimSpace(string(a.Channel()))))
 	if ch == "" {
 		// TRACK: [Bridge registry initialization violation]
 		panic("bridge: empty channel")
@@ -55,6 +58,9 @@ func Lookup(channel string) (Adapter, error) {
 
 // Parse looks up channel and parses payload.
 func Parse(channel string, payload []byte) (IngressMessage, error) {
+	if len(payload) > maxBridgePayloadBytes {
+		return IngressMessage{}, errfmt.Errorf("bridge payload exceeds maximum allowed size (%d bytes)", maxBridgePayloadBytes)
+	}
 	a, err := Lookup(channel)
 	if err != nil {
 		return IngressMessage{}, err
