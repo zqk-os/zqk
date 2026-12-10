@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,12 +78,18 @@ func NewDualStreamRouter(outputDir string, streamA StreamARecipient) (*DualStrea
 
 // OutputDir returns the absolute or configured path to the exhaust directory.
 func (r *DualStreamRouter) OutputDir() string {
+	if r == nil {
+		return ""
+	}
 	return r.outputDir
 }
 
 // RouteFinding emits a finding to Stream B (findings.jsonl) and optionally alerts Stream A.
 func (r *DualStreamRouter) RouteFinding(f Finding) error {
-	if f.ID == "" || f.Lens == "" || f.Severity == "" || f.Title == "" {
+	if r == nil {
+		return ErrInvalidOutputDir
+	}
+	if strings.TrimSpace(f.ID) == "" || strings.TrimSpace(f.Lens) == "" || strings.TrimSpace(f.Severity) == "" || strings.TrimSpace(f.Title) == "" {
 		return ErrFindingInvalid
 	}
 	if f.CreatedAt == "" {
@@ -127,6 +134,9 @@ func (r *DualStreamRouter) RouteFinding(f Finding) error {
 
 // RouteScorecard emits the evaluation scorecard to Stream B (scorecard.json).
 func (r *DualStreamRouter) RouteScorecard(sc Scorecard) error {
+	if r == nil {
+		return ErrInvalidOutputDir
+	}
 	if sc.Timestamp == "" {
 		sc.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -140,7 +150,7 @@ func (r *DualStreamRouter) RouteScorecard(sc Scorecard) error {
 	}
 
 	scorecardPath := filepath.Join(r.outputDir, "scorecard.json")
-	if err := fileutil.WriteFile(scorecardPath, data, paths.FilePerm644); err != nil {
+	if err := fileutil.WriteFileAtomic(scorecardPath, data, paths.FilePerm644); err != nil {
 		return fmt.Errorf("failed to write scorecard.json: %w", err)
 	}
 
@@ -162,6 +172,14 @@ func (r *DualStreamRouter) RouteScorecard(sc Scorecard) error {
 
 // RouteTrace writes raw diagnostic or seismograph trace data into outputDir/traces/<filename>.
 func (r *DualStreamRouter) RouteTrace(filename string, data []byte) error {
+	if r == nil {
+		return ErrInvalidOutputDir
+	}
+	trimmed := strings.TrimSpace(filename)
+	if trimmed == "" || strings.ContainsAny(trimmed, "/\\\x00") || trimmed == "." || trimmed == ".." {
+		return fmt.Errorf("%w: invalid trace filename %q", ErrInvalidOutputDir, filename)
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -170,16 +188,18 @@ func (r *DualStreamRouter) RouteTrace(filename string, data []byte) error {
 		return fmt.Errorf("failed to create traces directory: %w", err)
 	}
 
-	cleanFile := filepath.Base(filename)
-	dest := filepath.Join(traceDir, cleanFile)
-	return fileutil.WriteFile(dest, data, paths.FilePerm644)
+	dest := filepath.Join(traceDir, trimmed)
+	return fileutil.WriteFileAtomic(dest, data, paths.FilePerm644)
 }
 
 // EmitSummary writes an executive summary markdown document to outputDir/summary.md.
 func (r *DualStreamRouter) EmitSummary(markdownContent string) error {
+	if r == nil {
+		return ErrInvalidOutputDir
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	dest := filepath.Join(r.outputDir, "summary.md")
-	return fileutil.WriteFile(dest, []byte(markdownContent), paths.FilePerm644)
+	return fileutil.WriteFileAtomic(dest, []byte(markdownContent), paths.FilePerm644)
 }
