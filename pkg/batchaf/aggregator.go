@@ -75,6 +75,9 @@ func DefaultOptions[T any]() Options[T] {
 
 // Validate checks whether configuration values are sound.
 func (o *Options[T]) Validate() error {
+	if o == nil {
+		return fmt.Errorf("%w: options cannot be nil", ErrInvalidConfig)
+	}
 	if o.MaxBatchSize <= 0 {
 		return fmt.Errorf("%w: MaxBatchSize must be > 0", ErrInvalidConfig)
 	}
@@ -171,6 +174,9 @@ type TimerSentinel struct {
 
 // NewTimerSentinel creates a sentinel emitting regular ticks until stopped.
 func NewTimerSentinel(interval time.Duration) *TimerSentinel {
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
 	ts := &TimerSentinel{
 		interval: interval,
 		ticker:   time.NewTicker(interval),
@@ -210,6 +216,9 @@ func (ts *TimerSentinel) Interval() time.Duration {
 
 // Stop terminates the internal ticker and flusher loop.
 func (ts *TimerSentinel) Stop() {
+	if ts == nil {
+		return
+	}
 	if ts.stopped.CompareAndSwap(false, true) {
 		ts.ticker.Stop()
 		close(ts.stopCh)
@@ -234,6 +243,9 @@ func NewReclamationQueue[T any]() *ReclamationQueue[T] {
 
 // RegisterInFlight marks a batch as dispatched to workers.
 func (rq *ReclamationQueue[T]) RegisterInFlight(b *Batch[T]) {
+	if rq == nil || b == nil {
+		return
+	}
 	rq.mu.Lock()
 	defer rq.mu.Unlock()
 	b.Status = BatchStatusInFlight
@@ -317,6 +329,7 @@ func (rq *ReclamationQueue[T]) Get(batchID string) (*Batch[T], bool) {
 
 // WorkerPool coordinates parallel worker routines processing dispatched batches.
 type WorkerPool[T any] struct {
+	mu          sync.RWMutex
 	concurrency int
 	jobCh       chan *Batch[T]
 	doneCh      chan struct{}
@@ -326,6 +339,9 @@ type WorkerPool[T any] struct {
 
 // NewWorkerPool instantiates a worker pool and launches worker goroutines.
 func NewWorkerPool[T any](concurrency int, handler func(*Batch[T])) *WorkerPool[T] {
+	if concurrency <= 0 {
+		concurrency = 1
+	}
 	wp := &WorkerPool[T]{
 		concurrency: concurrency,
 		jobCh:       make(chan *Batch[T], concurrency*2),
@@ -337,7 +353,9 @@ func NewWorkerPool[T any](concurrency int, handler func(*Batch[T])) *WorkerPool[
 		goroutinelabels.NewGoroutine("batchaf_worker", fmt.Sprintf("batch worker %d", workerID)).StartSimple(func() {
 			defer wp.wg.Done()
 			for job := range wp.jobCh {
-				handler(job)
+				if handler != nil {
+					handler(job)
+				}
 			}
 		})
 	}
@@ -346,17 +364,32 @@ func NewWorkerPool[T any](concurrency int, handler func(*Batch[T])) *WorkerPool[
 
 // Dispatch submits a batch job to the worker queue.
 func (wp *WorkerPool[T]) Dispatch(job *Batch[T]) bool {
+	if wp == nil {
+		return false
+	}
+	wp.mu.RLock()
+	defer wp.mu.RUnlock()
 	if wp.stopped.Load() {
 		return false
 	}
-	wp.jobCh <- job
-	return true
+	select {
+	case wp.jobCh <- job:
+		return true
+	case <-wp.doneCh:
+		return false
+	}
 }
 
 // Stop shuts down the worker pool and awaits termination of all active worker routines.
 func (wp *WorkerPool[T]) Stop() {
+	if wp == nil {
+		return
+	}
 	if wp.stopped.CompareAndSwap(false, true) {
+		close(wp.doneCh)
+		wp.mu.Lock()
 		close(wp.jobCh)
+		wp.mu.Unlock()
 		wp.wg.Wait()
 	}
 }
@@ -410,15 +443,18 @@ func NewBatchAggregator[T any](opts Options[T]) (*BatchAggregator[T], error) {
 
 // Add blocks until the item is queued or the provided context is canceled.
 func (ba *BatchAggregator[T]) Add(ctx context.Context, item T) error {
-	if ba.stopped.Load() {
+	if ba == nil || ba.stopped.Load() {
 		return ErrAggregatorClosed
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	select {
+	case <-ba.closeCh:
+		return ErrAggregatorClosed
 	case <-ctx.Done():
 		return ctx.Err()
 	case ba.itemCh <- item:
@@ -453,12 +489,21 @@ func (ba *BatchAggregator[T]) Push(ctx context.Context, items ...T) error {
 
 // Flush instructs the aggregator to flush all currently buffered items and waits for dispatch.
 func (ba *BatchAggregator[T]) Flush() error {
-	if ba.stopped.Load() {
+	if ba == nil || ba.stopped.Load() {
 		return ErrAggregatorClosed
 	}
 	resp := make(chan error, 1)
-	ba.flushCh <- resp
-	return <-resp
+	select {
+	case ba.flushCh <- resp:
+	case <-ba.drainDoneCh:
+		return ErrAggregatorClosed
+	}
+	select {
+	case err := <-resp:
+		return err
+	case <-ba.drainDoneCh:
+		return ErrAggregatorClosed
+	}
 }
 
 // Close gracefully flushes all buffered items, drains the queues, and shuts down workers.
@@ -650,9 +695,12 @@ func (ba *BatchAggregator[T]) processBatch(batch *Batch[T]) {
 
 // calculateBackoff computes exponential backoff based on attempt index.
 func (ba *BatchAggregator[T]) calculateBackoff(attempt int) time.Duration {
-	multiplier := 1 << attempt
-	if multiplier > 32 {
-		multiplier = 32
+	if attempt <= 0 {
+		return ba.opts.BackoffBase
 	}
+	if attempt >= 5 {
+		return ba.opts.BackoffBase * 32
+	}
+	multiplier := 1 << attempt
 	return ba.opts.BackoffBase * time.Duration(multiplier)
 }
