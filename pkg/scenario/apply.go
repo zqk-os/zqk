@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -80,6 +81,9 @@ type BundleSummary struct {
 // This keeps behavior narrow but immediately useful for persistence and
 // scheduler-related bundles while we evolve the full traceability surface.
 func ApplyScenarioBundle(ctx stdcontext.Context, projectRoot string, r io.Reader, mode ApplyMode, opts ...*ApplyOptions) (*BundleSummary, error) {
+	if ctx == nil {
+		ctx = stdcontext.Background()
+	}
 	if projectRoot == emptyValue {
 		return nil, errfmt.Errorf("projectRoot is required")
 	}
@@ -281,25 +285,41 @@ func ApplyScenarioBundle(ctx stdcontext.Context, projectRoot string, r io.Reader
 	return summary, nil
 }
 
-// scenarioSummaryDir returns the directory for a bundle's scenario output: .zqk/scenarios/<sanitized-name>.
-func scenarioSummaryDir(projectRoot, bundleName string) string {
+// scenarioSummaryDir returns the directory for a bundle's scenario output: .zqk/scenarios/<sanitized-name>,
+// enforcing containment strictly under .zqk/scenarios.
+func scenarioSummaryDir(projectRoot, bundleName string) (string, error) {
+	if strings.ContainsRune(bundleName, '\x00') {
+		return "", errfmt.Errorf("invalid bundle name: contains NUL byte")
+	}
 	sanitized := strings.TrimSpace(bundleName)
 	sanitized = strings.ReplaceAll(sanitized, "/", "-")
 	sanitized = strings.ReplaceAll(sanitized, "\\", "-")
 	if sanitized == emptyValue {
 		sanitized = "default"
 	}
-	return filepath.Join(projectRoot, paths.ProjectDataDir, "scenarios", sanitized)
+	if sanitized == "." || sanitized == ".." {
+		return "", errfmt.Errorf("invalid bundle name %q: path traversal not allowed", bundleName)
+	}
+	scenariosRoot := filepath.Join(projectRoot, paths.ProjectDataDir, "scenarios")
+	dir, err := safepath.JoinUnderRoot(scenariosRoot, sanitized)
+	if err != nil {
+		return "", errfmt.Errorf("invalid scenario summary directory for %q: %w", bundleName, err)
+	}
+	return dir, nil
 }
 
 // LoadScenarioSummary reads .zqk/scenarios/<bundle-name>/scenario-summary.json for a given project root and bundle name.
 // Use the same bundle name as in the bundle metadata (e.g. "persistence-traceability-bundle"); the path is derived
 // using the same sanitization as emitScenarioSummary.
 func LoadScenarioSummary(projectRoot, bundleName string) (*BundleSummary, error) {
-	if projectRoot == emptyValue || bundleName == emptyValue {
+	if strings.TrimSpace(projectRoot) == emptyValue || strings.TrimSpace(bundleName) == emptyValue {
 		return nil, errfmt.Errorf("projectRoot and bundleName are required")
 	}
-	path := filepath.Join(scenarioSummaryDir(projectRoot, bundleName), "scenario-summary.json")
+	dir, err := scenarioSummaryDir(projectRoot, bundleName)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, "scenario-summary.json")
 	data, err := fileutil.ReadFile(path)
 	if err != nil {
 		return nil, errfmt.Errorf("read scenario summary %q: %w", path, err)
@@ -313,7 +333,16 @@ func LoadScenarioSummary(projectRoot, bundleName string) (*BundleSummary, error)
 
 // EmitScenarioSummary writes summary to .zqk/scenarios/<bundle-name>/scenario-summary.json for traceability and debugging.
 func EmitScenarioSummary(projectRoot string, summary *BundleSummary) error {
-	dir := scenarioSummaryDir(projectRoot, summary.BundleName)
+	if strings.TrimSpace(projectRoot) == emptyValue {
+		return errfmt.Errorf("projectRoot is required")
+	}
+	if summary == nil {
+		return errfmt.Errorf("scenario summary is nil")
+	}
+	dir, err := scenarioSummaryDir(projectRoot, summary.BundleName)
+	if err != nil {
+		return err
+	}
 	if err := fileutil.MkdirAll(dir, paths.DirPerm755); err != nil {
 		return errfmt.Errorf("create scenario dir %q: %w", dir, err)
 	}
@@ -322,7 +351,7 @@ func EmitScenarioSummary(projectRoot string, summary *BundleSummary) error {
 	if err != nil {
 		return errfmt.Newf("marshal scenario summary").Wrap(err)
 	}
-	if err := fileutil.WriteFile(path, data, paths.FilePerm600); err != nil {
+	if err := fileutil.WriteFileAtomic(path, data, paths.FilePerm600); err != nil {
 		return errfmt.Errorf("write %q: %w", path, err)
 	}
 	return nil

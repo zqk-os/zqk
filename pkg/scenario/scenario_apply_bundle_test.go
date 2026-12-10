@@ -321,14 +321,20 @@ func TestScenarioSummaryDir_LoadAndEmit(t *testing.T) {
 	t.Parallel()
 
 	// scenarioSummaryDir sanitization
-	dir := scenarioSummaryDir("/root", "name/with/slashes\\and\\backslashes")
+	dir, err := scenarioSummaryDir("/root", "name/with/slashes\\and\\backslashes")
+	if err != nil {
+		t.Fatalf("scenarioSummaryDir: %v", err)
+	}
 	if strings.Contains(dir, "/") && strings.Contains(filepath.Base(dir), "/") {
 		t.Errorf("scenarioSummaryDir did not sanitize slashes: %s", dir)
 	}
 	if filepath.Base(dir) != "name-with-slashes-and-backslashes" {
 		t.Errorf("expected sanitized base name, got: %s", filepath.Base(dir))
 	}
-	defaultDir := scenarioSummaryDir("/root", "   ")
+	defaultDir, err := scenarioSummaryDir("/root", "   ")
+	if err != nil {
+		t.Fatalf("scenarioSummaryDir default: %v", err)
+	}
 	if filepath.Base(defaultDir) != "default" {
 		t.Errorf("expected 'default' base name for whitespace, got: %s", filepath.Base(defaultDir))
 	}
@@ -346,7 +352,10 @@ func TestScenarioSummaryDir_LoadAndEmit(t *testing.T) {
 	}
 
 	// Invalid JSON handling in LoadScenarioSummary
-	summaryFolder := scenarioSummaryDir(tempDir, "bad-json")
+	summaryFolder, err := scenarioSummaryDir(tempDir, "bad-json")
+	if err != nil {
+		t.Fatalf("scenarioSummaryDir bad-json: %v", err)
+	}
 	if err := fileutil.MkdirAll(summaryFolder, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir summary folder: %v", err)
 	}
