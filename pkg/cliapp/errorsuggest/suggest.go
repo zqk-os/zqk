@@ -7,6 +7,7 @@ package errorsuggest
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -188,10 +189,21 @@ func truncateHint(hint string, maxLen int) string {
 	return hint[:maxLen-3] + "..."
 }
 
-var defaultSvc Service = &defaultService{}
+var (
+	defaultSvcMu sync.RWMutex
+	defaultSvc   Service = &defaultService{}
+)
 
 // Default returns the default suggestion service (never nil).
 func Default() Service {
+	defaultSvcMu.RLock()
+	svc := defaultSvc
+	defaultSvcMu.RUnlock()
+	if svc != nil {
+		return svc
+	}
+	defaultSvcMu.Lock()
+	defer defaultSvcMu.Unlock()
 	if defaultSvc == nil {
 		defaultSvc = &defaultService{}
 	}
@@ -200,6 +212,8 @@ func Default() Service {
 
 // SetDefault sets the service used by Default(). Pass nil to reset to built-in.
 func SetDefault(svc Service) {
+	defaultSvcMu.Lock()
+	defer defaultSvcMu.Unlock()
 	if svc == nil {
 		defaultSvc = &defaultService{}
 		return
