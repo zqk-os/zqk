@@ -180,10 +180,11 @@ func (s *RemediationSynthesizer) ActiveFingerprintCount() int {
 }
 
 func formatTitle(scenarioID, normMsg string) string {
-	maxLen := 50
+	const maxRunes = 50
 	summary := normMsg
-	if len(summary) > maxLen {
-		summary = summary[:maxLen] + "..."
+	runes := []rune(summary)
+	if len(runes) > maxRunes {
+		summary = string(runes[:maxRunes]) + "..."
 	}
 	return fmt.Sprintf("[EVAL-FAILURE] %s: %s", scenarioID, summary)
 }
