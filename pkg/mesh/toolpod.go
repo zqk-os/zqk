@@ -5,8 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
+)
+
+const (
+	defaultToolPodHTTPTimeout = 30 * time.Second
+	maxToolPodDrainBytes      = 64 << 10
 )
 
 // FFmpegJobRequest matches the struct in cmd/zqk-ffmpeg-worker.
@@ -29,11 +36,22 @@ type HTTPToolPodCoordinator struct {
 
 func NewHTTPToolPodCoordinator() *HTTPToolPodCoordinator {
 	return &HTTPToolPodCoordinator{
-		Client: &http.Client{Timeout: 30 * time.Second},
+		Client: &http.Client{Timeout: defaultToolPodHTTPTimeout},
 	}
 }
 
 func (c *HTTPToolPodCoordinator) DispatchFFmpegJob(ctx context.Context, endpoint string, req FFmpegJobRequest) error {
+	if c == nil {
+		return fmt.Errorf("tool pod coordinator is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
+		return fmt.Errorf("invalid tool pod endpoint %q: must use http:// or https://", endpoint)
+	}
+
 	data, err := json.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("failed to marshal job request: %w", err)
@@ -45,11 +63,18 @@ func (c *HTTPToolPodCoordinator) DispatchFFmpegJob(ctx context.Context, endpoint
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.Client.Do(httpReq)
+	client := c.Client
+	if client == nil {
+		client = &http.Client{Timeout: defaultToolPodHTTPTimeout}
+	}
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("failed to dispatch job: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxToolPodDrainBytes))
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusAccepted {
 		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
