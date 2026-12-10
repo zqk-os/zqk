@@ -98,6 +98,43 @@ func TestReverseReferenceIndex_CUDPersistsAcrossProcessRestart(t *testing.T) {
 	}
 }
 
+func TestReverseReferenceIndex_DeletePersistsAcrossProcessRestart(t *testing.T) {
+	resetReverseReferenceIndexSyncForTest(t)
+	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
+
+	tmpDir := t.TempDir()
+	cacheDir := filepath.Join(tmpDir, paths.ProjectDataDir, paths.CacheDir)
+	if err := fileutil.EnsureDir(cacheDir); err != nil {
+		t.Fatalf("mkdir cache: %v", err)
+	}
+
+	planID := "PRI-test-plan-001"
+	childID := "BLI-test-child-001"
+	BindReverseReferenceIndexProjectRoot(tmpDir)
+	updateReverseReferenceIndexOnCreate(childID, map[string]any{
+		objects.FieldKeyID:              childID,
+		objects.FieldKeyKind:            objects.KindBacklogItem,
+		objects.FieldKeyPriorityPlanRef: planID,
+		objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
+	})
+	FlushReverseReferenceIndexPersist()
+
+	GetGlobalReverseReferenceIndex().Clear()
+	revRefBoundRoot.Store(emptyValue)
+	BindReverseReferenceIndexProjectRoot(tmpDir)
+	updateReverseReferenceIndexOnDelete(childID)
+	FlushReverseReferenceIndexPersist()
+
+	GetGlobalReverseReferenceIndex().Clear()
+	revRefBoundRoot.Store(emptyValue)
+	BindReverseReferenceIndexProjectRoot(tmpDir)
+	for _, id := range GetGlobalReverseReferenceIndex().GetDependents(planID) {
+		if id == childID {
+			t.Fatalf("deleted %s still listed as a dependent of %s", childID, planID)
+		}
+	}
+}
+
 func reverseReferenceIndexUnreadableCacheRoot(t *testing.T) string {
 	t.Helper()
 	tmpDir := t.TempDir()
