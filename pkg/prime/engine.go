@@ -9,12 +9,12 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -30,6 +30,7 @@ const (
 	errSaveManifestFailed   = "failed to persist prime manifest: %w"
 	msgPrimeSuccess         = "repository successfully primed"
 	goExtension             = ".go"
+	gitStatusTimeout        = 15 * time.Second
 )
 
 // Engine orchestrates brownfield scanning, trigram indexing, and AST symbol extraction.
@@ -383,19 +384,19 @@ func extractReceiverName(recv *ast.FieldList) string {
 	return ""
 }
 
-// isGitRepository checks if a directory contains a .git directory.
+// isGitRepository checks if a directory contains a .git directory or git worktree .git file.
 func isGitRepository(dir string) bool {
 	gitDir := filepath.Join(dir, ".git")
 	stat, err := fileutil.Stat(gitDir)
-	return err == nil && stat.IsDir()
+	return err == nil && (stat.IsDir() || stat.Mode().IsRegular())
 }
 
 // runGitStatus runs `git status --porcelain --untracked-files=no` in the specified directory
 // with a bounded timeout so a stalled git lock cannot hang prime indefinitely.
 func runGitStatus(dir string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), gitStatusTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "status", "--porcelain", "--untracked-files=no")
+	cmd := execwrap.CommandContext(ctx, "git", "status", "--porcelain", "--untracked-files=no")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
@@ -409,13 +410,13 @@ func hasTrackedFileModifications(before, after string) bool {
 	parseTracked := func(status string) map[string]string {
 		res := make(map[string]string)
 		for _, line := range strings.Split(status, "\n") {
-			line = strings.TrimSpace(line)
-			if len(line) < 3 {
+			line = strings.TrimRight(line, "\r")
+			if len(line) < 4 {
 				continue
 			}
 			code := line[:2]
-			file := strings.TrimSpace(line[2:])
-			if code != "??" {
+			file := strings.TrimSpace(line[3:])
+			if code != "??" && file != "" {
 				res[file] = code
 			}
 		}

@@ -11,6 +11,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 )
 
+const goEnvLookupTimeout = 5 * time.Second
+
 // subprocessChildTestRootEnvKey is the TEST_ROOT variable name read by the default CLI binary
 // (argv basename "zqk" → brand env prefix ZQK). Child processes must use this key, not [TestRoot]
 // of the parent process: under "go test", argv is e.g. object.test so [TestRoot] would be
@@ -141,14 +143,12 @@ var (
 
 func initGoEnv() {
 	goEnvInitOnce.Do(func() {
-		ctx1, cancel1 := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel1()
-		if out, err := exec.CommandContext(ctx1, "go", "env", "GOPATH").Output(); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), goEnvLookupTimeout)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "go", "env", "GOPATH").Output(); err == nil {
 			goPathCache = strings.TrimSpace(string(out))
 		}
-		ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel2()
-		if out, err := exec.CommandContext(ctx2, "go", "env", "GOCACHE").Output(); err == nil {
+		if out, err := exec.CommandContext(ctx, "go", "env", "GOCACHE").Output(); err == nil {
 			goCacheCache = strings.TrimSpace(string(out))
 		}
 	})
