@@ -69,6 +69,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		if err := validateKeyType(flags.KeyType); err != nil {
 			return err
 		}
+		if err := validateExpiresAt(flags.ExpiresAt); err != nil {
+			return err
+		}
 
 		// Get security context
 		secCtx := proc.SecurityContext()

@@ -65,6 +65,12 @@ func validateKeyType(keyType string) error {
 
 // determineAccountID determines the account ID with permission checks
 func determineAccountID(flags *CreateFlags, secCtx *pkgctx.SecurityContext) (string, error) {
+	if flags == nil {
+		return "", errfmt.Errorf("create flags are required")
+	}
+	if secCtx == nil {
+		return "", errfmt.Errorf("missing security context")
+	}
 	if flags.AccountID == emptyValue {
 		// Use current user's account ID
 		accountID := secCtx.AccountID

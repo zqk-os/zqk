@@ -4,7 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
@@ -63,8 +65,11 @@ func runIssue(cmd *cobra.Command, args []string) error {
 		noSeating, _ := cmd.Flags().GetBool("no-seating-file")
 
 		accountID = strings.TrimSpace(accountID)
-		if !strings.HasPrefix(accountID, "ACC-") {
-			return errfmt.Errorf("account-id must be ACC-* form")
+		if err := validateIssueAccountID(accountID); err != nil {
+			return err
+		}
+		if err := validateExpiresAt(expiresAt); err != nil {
+			return err
 		}
 
 		secCtx := proc.SecurityContext()
@@ -144,6 +149,27 @@ func runIssue(cmd *cobra.Command, args []string) error {
 			return cli.WriteOutput(cmd, []byte(buf.String()))
 		}
 	})(cmd, args)
+}
+
+func validateIssueAccountID(accountID string) error {
+	if !strings.HasPrefix(accountID, "ACC-") {
+		return errfmt.Errorf("account-id must be ACC-* form")
+	}
+	if strings.ContainsAny(accountID, `/\`) || strings.Contains(accountID, "..") || filepath.Base(accountID) != accountID {
+		return errfmt.Errorf("invalid account-id %q: path traversal characters are not permitted", accountID)
+	}
+	return nil
+}
+
+func validateExpiresAt(expiresAt string) error {
+	trimmed := strings.TrimSpace(expiresAt)
+	if trimmed == "" {
+		return nil
+	}
+	if _, err := time.Parse(time.RFC3339, trimmed); err != nil {
+		return errfmt.Errorf("invalid expires-at timestamp %q: must be RFC3339 format", expiresAt)
+	}
+	return nil
 }
 
 func authorizeIssueForAccount(secCtx *pkgctx.SecurityContext, accountID string) error {
