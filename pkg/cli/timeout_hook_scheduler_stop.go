@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,11 +40,16 @@ func parseSchedulerStopWaitArgs(args []string) (maxWait time.Duration, wait bool
 	}
 	for i := stopIdx; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			break
+		}
 		switch {
 		case a == "--wait" || a == "-w":
 			wait = true
 		case strings.HasPrefix(a, "--wait="):
-			wait = true
+			if parsed, err := strconv.ParseBool(strings.TrimPrefix(a, "--wait=")); err == nil {
+				wait = parsed
+			}
 		case a == "--max-wait" && i+1 < len(args):
 			if d, err := time.ParseDuration(args[i+1]); err == nil {
 				maxWait = d
@@ -71,7 +78,13 @@ func adjustOuterTimeoutForSchedulerStopWait(normalizedCmd string, args []string,
 	if maxWait <= 0 {
 		maxWait = schedulerStopDefaultMaxWait
 	}
-	wall := maxWait + schedulerStopCoordinatorTimeout + schedulerStopTailSlack
+	extra := schedulerStopCoordinatorTimeout + schedulerStopTailSlack
+	var wall time.Duration
+	if maxWait > time.Duration(math.MaxInt64)-extra {
+		wall = time.Duration(math.MaxInt64)
+	} else {
+		wall = maxWait + extra
+	}
 	if wall < schedulerStopControlFloor {
 		wall = schedulerStopControlFloor
 	}
