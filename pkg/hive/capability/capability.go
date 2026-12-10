@@ -1,8 +1,10 @@
 package capability
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 
@@ -50,16 +52,29 @@ func NewRegistry() Registry {
 }
 
 func (r *defaultRegistry) Register(c Capability) error {
+	if r == nil {
+		return errors.New("capability registry is nil")
+	}
+	if c == nil {
+		return errors.New("capability cannot be nil")
+	}
+	name := strings.TrimSpace(c.Name())
+	if name == "" {
+		return errors.New("capability name cannot be empty")
+	}
 	return concurrency.RunInLock(&r.mu, func() error {
-		if _, exists := r.capabilities[c.Name()]; exists {
+		if _, exists := r.capabilities[name]; exists {
 			return ErrCapabilityExists
 		}
-		r.capabilities[c.Name()] = c
+		r.capabilities[name] = c
 		return nil
 	})
 }
 
 func (r *defaultRegistry) Get(name string) (Capability, error) {
+	if r == nil {
+		return nil, ErrCapabilityNotFound
+	}
 	var c Capability
 	err := concurrency.RunInRLock(&r.mu, func() error {
 		capVal, ok := r.capabilities[name]
@@ -76,6 +91,9 @@ func (r *defaultRegistry) Get(name string) (Capability, error) {
 }
 
 func (r *defaultRegistry) List() []Capability {
+	if r == nil {
+		return nil
+	}
 	var list []Capability
 	_ = concurrency.RunInRLock(&r.mu, func() error {
 		list = make([]Capability, 0, len(r.capabilities))
@@ -84,16 +102,24 @@ func (r *defaultRegistry) List() []Capability {
 		}
 		return nil
 	})
+	slices.SortFunc(list, func(a, b Capability) int {
+		return cmp.Compare(a.Name(), b.Name())
+	})
 	return list
 }
 
 // Authorize evaluates whether the named capability may proceed.
-// Deny-by-default: nil registry, empty name, unknown capability, or a false
+// Deny-by-default: nil registry, empty name, unknown capability, cancelled context, or a false
 // policy result all return ErrPolicyRejected. Policy evaluation errors fail closed
 // as ErrPolicyRejected (wrapped) so callers can recover on a typed denial.
 func Authorize(ctx context.Context, reg Registry, name string, evalCtx EvalContext) error {
 	if reg == nil {
 		return ErrPolicyRejected
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(ErrPolicyRejected, err)
+		}
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -143,6 +169,9 @@ func NewSynthesisPipeline(r Registry) *SynthesisPipeline {
 
 // Synthesize validates that capability synthesis has at least one associated test_case before registration.
 func (p *SynthesisPipeline) Synthesize(c Capability, testCaseRefs []string) error {
+	if p == nil || p.registry == nil {
+		return errors.New("synthesis pipeline registry is nil")
+	}
 	validCount := 0
 	for _, ref := range testCaseRefs {
 		if strings.TrimSpace(ref) != "" {

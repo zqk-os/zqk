@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +42,10 @@ type PersistentInbox struct {
 
 // NewPersistentInbox creates a new inbox backed by an append-only log in stateDir.
 func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
+	stateDir = strings.TrimSpace(stateDir)
+	if stateDir == "" {
+		return nil, fmt.Errorf("state directory is required")
+	}
 	if err := fileutil.EnsureDir(stateDir); err != nil {
 		return nil, fmt.Errorf("failed to create state dir: %w", err)
 	}
@@ -88,6 +93,9 @@ func NewPersistentInbox(stateDir string) (*PersistentInbox, error) {
 }
 
 func (p *PersistentInbox) writeEvent(ev TDEEvent) error {
+	if p == nil || p.logFile == nil {
+		return fmt.Errorf("persistent inbox is nil or closed")
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -106,6 +114,9 @@ func (p *PersistentInbox) writeEvent(ev TDEEvent) error {
 }
 
 func (p *PersistentInbox) Submit(env TDEEnvelope) error {
+	if p == nil || p.inner == nil {
+		return fmt.Errorf("persistent inbox is nil")
+	}
 	err := p.inner.Submit(env)
 	if err != nil {
 		return err
@@ -113,21 +124,30 @@ func (p *PersistentInbox) Submit(env TDEEnvelope) error {
 
 	ev := TDEEvent{
 		Op:        OpSubmit,
-		Timestamp: time.Now(),
+		Timestamp: time.Now().UTC(),
 		Envelope:  env,
 	}
 	return p.writeEvent(ev)
 }
 
 func (p *PersistentInbox) Get(id string) (TDEEnvelope, error) {
+	if p == nil || p.inner == nil {
+		return TDEEnvelope{}, fmt.Errorf("persistent inbox is nil")
+	}
 	return p.inner.Get(id)
 }
 
 func (p *PersistentInbox) ListPending() []TDEEnvelope {
+	if p == nil || p.inner == nil {
+		return nil
+	}
 	return p.inner.ListPending()
 }
 
 func (p *PersistentInbox) Approve(id string) error {
+	if p == nil || p.inner == nil {
+		return fmt.Errorf("persistent inbox is nil")
+	}
 	err := p.inner.Approve(id)
 	if err != nil {
 		return err
@@ -135,7 +155,7 @@ func (p *PersistentInbox) Approve(id string) error {
 
 	ev := TDEEvent{
 		Op:         OpApprove,
-		Timestamp:  time.Now(),
+		Timestamp:  time.Now().UTC(),
 		EnvelopeID: id,
 	}
 	return p.writeEvent(ev)
