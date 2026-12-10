@@ -2,9 +2,12 @@ package scheduler
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/appledouble"
 	"github.com/zqk-os/zqk/pkg/logging"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -21,12 +24,32 @@ func NewLogRotator(logDir string, logger logging.Logger) LogRotatorInterface {
 }
 
 func (r *LogRotator) Rotate(ctx context.Context, retention time.Duration) error {
+	if r == nil {
+		return fmt.Errorf("log rotator is nil")
+	}
+	logDir := strings.TrimSpace(r.logDir)
+	if logDir == "" {
+		return fmt.Errorf("log rotator directory is empty")
+	}
+	if retention <= 0 {
+		return fmt.Errorf("log retention must be positive, got %v", retention)
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	cutoff := time.Now().Add(-retention)
-	return filepath.Walk(r.logDir, func(path string, info fileutil.FileInfo, err error) error { //nolint:gosec
-		if err != nil {
+	return filepath.Walk(logDir, func(path string, info fileutil.FileInfo, err error) error { //nolint:gosec
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil || info == nil {
 			return nil
 		}
-		if !info.IsDir() && info.ModTime().Before(cutoff) {
+		if !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
+			return nil
+		}
+		if info.ModTime().Before(cutoff) {
 			return fileutil.Remove(path)
 		}
 		return nil
