@@ -50,9 +50,9 @@ func MapValues[K comparable, V any](m map[K]V) []V {
 }
 
 // FilterMap returns a new map containing all entries of m that satisfy the predicate.
-// Returns nil if m is nil.
+// Returns nil if m or predicate is nil.
 func FilterMap[K comparable, V any](m map[K]V, predicate func(K, V) bool) map[K]V {
-	if m == nil {
+	if m == nil || predicate == nil {
 		return nil
 	}
 	res := make(map[K]V)
@@ -65,9 +65,9 @@ func FilterMap[K comparable, V any](m map[K]V, predicate func(K, V) bool) map[K]
 }
 
 // TransformMap applies the mapper function fn to each value in m and returns a new map.
-// Returns nil if m is nil.
+// Returns nil if m or fn is nil.
 func TransformMap[K comparable, V, U any](m map[K]V, fn func(V) U) map[K]U {
-	if m == nil {
+	if m == nil || fn == nil {
 		return nil
 	}
 	res := make(map[K]U, len(m))
