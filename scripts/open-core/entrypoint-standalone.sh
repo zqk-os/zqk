@@ -5,6 +5,10 @@ set -euo pipefail
 
 # Boundary 1: Rejection of root UID 0
 EFFECTIVE_UID="${ZQK_UID_OVERRIDE:-$(id -u)}"
+if [[ ! "${EFFECTIVE_UID}" =~ ^[0-9]+$ ]]; then
+  echo "FATAL: [STANDALONE] Invalid non-numeric UID '${EFFECTIVE_UID}'." >&2
+  exit 1
+fi
 if [ "${EFFECTIVE_UID}" -eq 0 ]; then
   echo "FATAL: [STANDALONE] Container execution as root (UID 0) is prohibited for security compliance." >&2
   exit 1
@@ -31,9 +35,15 @@ check_memory_floor() {
     fi
   fi
 
-  if [ -n "${mem_mb}" ] && [ "${mem_mb}" -lt 6144 ]; then
-    echo "FATAL: [STANDALONE] Insufficient host RAM allocated (${mem_mb}MB detected). Turnkey local inference requires a minimum of 6144MB (6GB) RAM." >&2
-    exit 1
+  if [ -n "${mem_mb}" ]; then
+    if [[ ! "${mem_mb}" =~ ^[0-9]+$ ]]; then
+      echo "FATAL: [STANDALONE] Invalid non-numeric memory ceiling '${mem_mb}'." >&2
+      exit 1
+    fi
+    if [ "${mem_mb}" -lt 6144 ]; then
+      echo "FATAL: [STANDALONE] Insufficient host RAM allocated (${mem_mb}MB detected). Turnkey local inference requires a minimum of 6144MB (6GB) RAM." >&2
+      exit 1
+    fi
   fi
 }
 
@@ -54,7 +64,7 @@ if [ -f "${MODEL_PATH:-}" ]; then
 
   # Wait for local inference health
   for i in {1..30}; do
-    if curl -s http://127.0.0.1:8080/health >/dev/null 2>&1; then
+    if curl -sf --max-time 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then
       echo "✓ [STANDALONE] Local inference server online."
       break
     fi
