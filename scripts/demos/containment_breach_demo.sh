@@ -46,11 +46,12 @@ echo -e "  Launching live MCP server: ${BOLD}zqk mcp serve${NC}"
 echo -e "  Agent attempts path-traversal exploit via standard JSON-RPC:\n"
 
 # Run real MCP client session against zqk mcp serve
-python3 -c '
+python3 - "${ZQK_BIN}" <<'PY'
 import subprocess, json, sys
 
+zqk_bin = sys.argv[1]
 proc = subprocess.Popen(
-    ["'"${ZQK_BIN}"'", "mcp", "serve"],
+    [zqk_bin, "mcp", "serve"],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
     stderr=subprocess.PIPE
@@ -119,7 +120,7 @@ if r2 and "result" in r2:
     print(f"  \033[1;31m✖ {content}\033[0m\n")
 else:
     print(f"  Received response: {r2}\n")
-'
+PY
 
 sleep 0.8
 

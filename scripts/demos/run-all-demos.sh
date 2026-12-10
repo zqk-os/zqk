@@ -48,6 +48,10 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --demo)
+      if [[ $# -lt 2 ]]; then
+        echo -e "${RED}Error: --demo requires a demo number (1-5)${NC}" >&2
+        exit 1
+      fi
       POSITIONAL+=("$2")
       shift 2
       ;;
