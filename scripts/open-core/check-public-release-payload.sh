@@ -191,6 +191,11 @@ wait_match_fail() {
 			cat "$_out"
 		fi
 		fail "$_msg"
+	elif [ "$_rc" -gt 1 ]; then
+		if [ -s "$_out" ]; then
+			cat "$_out"
+		fi
+		fail "git grep failed with exit code ${_rc} while checking: ${_msg}"
 	fi
 }
 
@@ -203,8 +208,11 @@ wait_match_fail "$PID_G6" "$PAYLOAD_WORK/g6.out" 1 "studio TRACK comment with ke
 
 set +e
 wait "$PID_G7"
+_rc_g7=$?
 set -e
-if [ -s "$PAYLOAD_WORK/g7.out" ]; then
+if [ "$_rc_g7" -ne 0 ]; then
+	fail "git ls-files failed with exit code ${_rc_g7} while checking CEF run artifacts"
+elif [ -s "$PAYLOAD_WORK/g7.out" ]; then
 	fail "project-specific CEF run artifacts or evaluation reports are tracked in git"
 fi
 
@@ -223,8 +231,11 @@ wait_match_fail "$PID_G13" "$PAYLOAD_WORK/g13.out" 0 "public first-run text cont
 
 set +e
 wait "$PID_G14"
+_rc_g14=$?
 set -e
-if [ -s "$PAYLOAD_WORK/g14.out" ]; then
+if [ "$_rc_g14" -ne 0 ]; then
+	fail "git ls-files failed with exit code ${_rc_g14} while checking private/runtime material"
+elif [ -s "$PAYLOAD_WORK/g14.out" ]; then
 	fail "tracked private/runtime material found"
 	cat "$PAYLOAD_WORK/g14.out"
 fi
