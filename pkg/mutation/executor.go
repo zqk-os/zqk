@@ -53,6 +53,9 @@ func NewZQLExecutor(engine *TransactionEngine) *ZQLExecutor {
 
 // WithObjectResolver attaches an external storage reader for preflight status and existence checks.
 func (e *ZQLExecutor) WithObjectResolver(resolver ExistingObjectResolver) *ZQLExecutor {
+	if e == nil {
+		return nil
+	}
 	e.objectResolver = resolver
 	if defVal, ok := e.validator.(*DefaultPreflightValidator); ok {
 		defVal.WithStatusResolver(func(ctx context.Context, id string) (string, bool) {
@@ -76,11 +79,20 @@ func (e *ZQLExecutor) WithObjectResolver(resolver ExistingObjectResolver) *ZQLEx
 
 // Engine returns the underlying transaction engine.
 func (e *ZQLExecutor) Engine() *TransactionEngine {
+	if e == nil {
+		return nil
+	}
 	return e.engine
 }
 
 // Execute evaluates a ZQLProgram atomically.
 func (e *ZQLExecutor) Execute(ctx context.Context, program *ZQLProgram) (*ZQLExecutionReceipt, error) {
+	if e == nil {
+		return nil, fmt.Errorf("nil ZQLExecutor")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if program == nil {
 		return nil, fmt.Errorf("nil ZQLProgram")
 	}

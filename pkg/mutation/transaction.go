@@ -260,6 +260,12 @@ func (tx *Transaction) Commit(ctx context.Context, applier func(ctx context.Cont
 		tx.state = StateCommit
 		return nil
 	}
+	if applier == nil {
+		return fmt.Errorf("nil commit applier")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	appliedRollbacks := make([]func(context.Context) error, 0, len(tx.staged))
 
@@ -331,9 +337,42 @@ func NewTransactionEngine() *TransactionEngine {
 	}
 }
 
+func deepCopyAny(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return deepCopyMap(val)
+	case []any:
+		cp := make([]any, len(val))
+		for i, elem := range val {
+			cp[i] = deepCopyAny(elem)
+		}
+		return cp
+	case []string:
+		cp := make([]string, len(val))
+		copy(cp, val)
+		return cp
+	default:
+		return v
+	}
+}
+
+func deepCopyMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	cp := make(map[string]any, len(src))
+	for k, v := range src {
+		cp[k] = deepCopyAny(v)
+	}
+	return cp
+}
+
 // Get performs a thread-safe read from the committed store.
 // Uncommitted mutations in any in-flight transaction are never visible here.
 func (e *TransactionEngine) Get(ctx context.Context, id string) (map[string]any, bool) {
+	if e == nil {
+		return nil, false
+	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
@@ -342,15 +381,14 @@ func (e *TransactionEngine) Get(ctx context.Context, id string) (map[string]any,
 		return nil, false
 	}
 	// Return a deep copy to prevent data races
-	copyMap := make(map[string]any, len(item))
-	for k, v := range item {
-		copyMap[k] = v
-	}
-	return copyMap, true
+	return deepCopyMap(item), true
 }
 
 // Count returns the number of committed records in the store.
 func (e *TransactionEngine) Count(ctx context.Context) int {
+	if e == nil {
+		return 0
+	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return len(e.store)
@@ -358,16 +396,15 @@ func (e *TransactionEngine) Count(ctx context.Context) int {
 
 // Seed populates an initial node in the engine store (e.g. from an external resolver for updates).
 func (e *TransactionEngine) Seed(id string, data map[string]any) {
+	if e == nil {
+		return
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.store == nil {
 		e.store = make(map[string]map[string]any)
 	}
-	clone := make(map[string]any, len(data))
-	for k, v := range data {
-		clone[k] = v
-	}
-	e.store[id] = clone
+	e.store[id] = deepCopyMap(data)
 }
 
 // ExecuteTransaction executes a transaction against the engine with full ACID and isolation guarantees.
@@ -377,6 +414,15 @@ func (e *TransactionEngine) ExecuteTransaction(ctx context.Context, tx *Transact
 
 // ExecuteTransactionWithValidator executes a transaction using an optional preflight validator.
 func (e *TransactionEngine) ExecuteTransactionWithValidator(ctx context.Context, tx *Transaction, validator PreflightValidator) error {
+	if e == nil {
+		return fmt.Errorf("nil TransactionEngine")
+	}
+	if tx == nil {
+		return fmt.Errorf("nil Transaction")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if tx.State() == StateInitial {
 		if err := tx.Begin(); err != nil {
 			return err
