@@ -54,21 +54,24 @@ else
 fi
 
 # Locate the starter requirement and generate trace pipeline if not yet traced
-req_id="$(python3 -c '
-import json,sys,subprocess
-res = subprocess.run(["'"$BIN"'", "object", "list", "requirement", "--format", "json"], capture_output=True, text=True)
+req_id="$(python3 - "$BIN" <<'PY'
+import json, sys, subprocess
+bin_path = sys.argv[1]
+res = subprocess.run([bin_path, "object", "list", "requirement", "--format", "json"], capture_output=True, text=True)
 if res.returncode == 0 and res.stdout.strip():
     try:
         objs = json.loads(res.stdout).get("objects") or []
         for o in objs:
-            if "launch-ready" in o.get("title", "").lower() or "documentation vetting" in o.get("title", "").lower():
+            title = (o.get("title") or "").lower()
+            if "launch-ready" in title or "documentation vetting" in title:
                 print(o.get("id", ""))
                 sys.exit(0)
         if objs:
             print(objs[0].get("id", ""))
     except Exception:
         pass
-')"
+PY
+)"
 
 if [ -n "$req_id" ]; then
   echo "Tracing requirement $req_id..."
