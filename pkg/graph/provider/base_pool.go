@@ -47,6 +47,10 @@ func NewBasePool(config *ConnectionConfig, maxSize int) *BasePool {
 	if maxSize <= 0 {
 		maxSize = 10 // Default
 	}
+	var cfg ConnectionConfig
+	if config != nil {
+		cfg = *config
+	}
 
 	return &BasePool{
 		connections: make(chan ConnectionWrapper, maxSize),
@@ -54,13 +58,22 @@ func NewBasePool(config *ConnectionConfig, maxSize int) *BasePool {
 		stats: poolStatsInternal{
 			maxSize: maxSize,
 		},
-		config: *config,
+		config: cfg,
 	}
 }
 
 // GetConnection acquires a connection from the pool
 // Provider implementations should call this and then wrap the result
 func (p *BasePool) GetConnection(ctx context.Context, createFn func() (ConnectionWrapper, error)) (ConnectionWrapper, error) {
+	if p == nil {
+		return nil, &GraphError{
+			Code:    ErrorCodeConnectionFailed,
+			Message: "connection pool is nil",
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Apply pool timeout if configured
 	if p.config.PoolTimeout > 0 {
 		var cancel context.CancelFunc
@@ -92,6 +105,12 @@ func (p *BasePool) GetConnection(ctx context.Context, createFn func() (Connectio
 		)
 
 		if currentActive < p.maxSize {
+			if createFn == nil {
+				return nil, &GraphError{
+					Code:    ErrorCodeConnectionFailed,
+					Message: "connection factory is nil",
+				}
+			}
 			// Create new connection (I/O outside lock)
 			conn, err := createFn()
 			if err != nil {
