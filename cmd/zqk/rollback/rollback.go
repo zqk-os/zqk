@@ -53,13 +53,20 @@ func runList(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("not a ZQK project (no project root found)")
 	}
 	lastN, _ := cmd.Flags().GetInt("last")
+	if lastN < 0 {
+		return errfmt.Errorf("invalid --last value %d: must be >= 0", lastN)
+	}
 	withinStr, _ := cmd.Flags().GetString("within")
+	withinStr = strings.TrimSpace(withinStr)
 	var within time.Duration
 	if withinStr != emptyValue {
 		var err error
 		within, err = time.ParseDuration(withinStr)
 		if err != nil {
 			return errfmt.Newf("invalid --within duration").Wrap(err)
+		}
+		if within <= 0 {
+			return errfmt.Errorf("invalid --within duration %q: must be > 0", withinStr)
 		}
 	}
 	metas, err := rollback.List(projectRoot, lastN, within)
@@ -101,7 +108,13 @@ func runApply(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return errfmt.Errorf("point id is required")
 	}
-	pointID := args[0]
+	pointID := strings.TrimSpace(args[0])
+	if pointID == emptyValue {
+		return errfmt.Errorf("point id is required")
+	}
+	if strings.Contains(pointID, "..") || strings.ContainsAny(pointID, "/\\\x00") {
+		return errfmt.Errorf("invalid point id %q: must not contain path separators or traversal segments", pointID)
+	}
 	if err := rollback.Apply(ctx, projectRoot, pointID, provider); err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("%v (if pruned, use: zqk rollback reconstruct --scope-id <kind:id:toStatus> --timestamp <RFC3339>)", err)))
@@ -128,6 +141,9 @@ func runReconstruct(cmd *cobra.Command, _ []string) error {
 	scopeType, _ := cmd.Flags().GetString("scope-type")
 	scopeID, _ := cmd.Flags().GetString("scope-id")
 	timestampStr, _ := cmd.Flags().GetString("timestamp")
+	scopeType = strings.TrimSpace(scopeType)
+	scopeID = strings.TrimSpace(scopeID)
+	timestampStr = strings.TrimSpace(timestampStr)
 	if scopeID == emptyValue || timestampStr == emptyValue {
 		return errfmt.Errorf("--scope-id and --timestamp are required")
 	}
@@ -151,7 +167,7 @@ func runReconstruct(cmd *cobra.Command, _ []string) error {
 		"reconstructed":             true,
 		"scope_type":                scopeType,
 		objects.FieldKeyScopeID:     scopeID,
-		"timestamp":                 targetTimestamp.Format(time.RFC3339),
+		"timestamp":                 targetTimestamp.UTC().Format(time.RFC3339),
 		objects.FieldKeyObjectCount: len(refs),
 	}
 	return cli.FormatOutput(cmd, out)

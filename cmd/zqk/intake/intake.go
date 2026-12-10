@@ -32,7 +32,22 @@ const (
 	msgNoObjectsExtracted   = "No objects were extracted from the provided context."
 	msgIntakeCancelled      = "Intake cancelled."
 	msgMissingDescription   = "description is required on base_object: fail-closed CAS intake gate"
+	maxIntakeStdinBytes     = 2 * 1024 * 1024 // 2 MiB ceiling for piped intake context
 )
+
+func readBoundedIntakeInput(r io.Reader) (string, error) {
+	if r == nil {
+		return "", nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r, maxIntakeStdinBytes+1))
+	if err != nil {
+		return "", errfmt.Newf(errFailedToReadStdin).Wrap(err)
+	}
+	if len(data) > maxIntakeStdinBytes {
+		return "", errfmt.Errorf("intake stdin payload exceeds maximum allowed size of %d bytes", maxIntakeStdinBytes)
+	}
+	return string(data), nil
+}
 
 // IntakeObject is a single object synthesized by the semantic engine
 // during intake. Description is REQUIRED (base_object description gate):
@@ -94,11 +109,11 @@ Examples:
 			} else {
 				stat, statErr := os.Stdin.Stat()
 				if statErr == nil && stat != nil && (stat.Mode()&fileutil.ModeCharDevice) == 0 {
-					bytes, err := io.ReadAll(os.Stdin)
+					var err error
+					inputContext, err = readBoundedIntakeInput(os.Stdin)
 					if err != nil {
-						return errfmt.Newf(errFailedToReadStdin).Wrap(err)
+						return err
 					}
-					inputContext = string(bytes)
 				}
 			}
 
@@ -161,7 +176,13 @@ Valid kinds usually include: requirement, workstream, goal, technical_spec, stra
 					fmt.Fprintf(out, "\nClarification needed: %s\n> ", intakeResp.ClarificationQuestion)
 
 					scanner := bufio.NewScanner(os.Stdin)
-					scanner.Scan()
+					if !scanner.Scan() {
+						if scanErr := scanner.Err(); scanErr != nil {
+							return errfmt.Newf(errFailedToReadStdin).Wrap(scanErr)
+						}
+						fmt.Fprintln(out, msgIntakeCancelled)
+						return nil
+					}
 					userInput := strings.TrimSpace(scanner.Text())
 
 					if userInput == "" || strings.ToLower(userInput) == "cancel" {
