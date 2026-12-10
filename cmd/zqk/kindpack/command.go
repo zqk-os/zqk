@@ -3,6 +3,7 @@ package kindpack
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -21,8 +22,14 @@ func NewKindPackCmd() *cobra.Command {
 func newInstallCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewKindPackInstallCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if cmd == nil {
+			return fmt.Errorf("kindpack install: command is nil")
+		}
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return fmt.Errorf("kindpack install: pack path is required")
+		}
 		root := paths.ResolveProjectRoot(".")
-		recorded, err := packrecord.Install(args[0], root)
+		recorded, err := packrecord.Install(strings.TrimSpace(args[0]), root)
 		if err != nil {
 			return err
 		}
