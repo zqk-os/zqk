@@ -587,21 +587,12 @@ func outputTable(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, bu
 	if pendingAutofixBatches > 0 {
 		writeUnprocessedAutofixBatches(&buf, pendingAutofixBatches, terminalWidth)
 	}
-	if !tierFilterActive && allViolationsResolved {
-		autoFixedCount := 0
-		for _, result := range results {
-			autoFixedCount += len(result.AutoFixed)
-		}
-
-		if checkFastModeEnabled(cmd) {
-			buf.WriteString(checkFastPartialPassLine())
-		} else if autoFixedCount > 0 {
-			buf.WriteString(fmt.Sprintf("All violations resolved (public and internal). %d issue(s) were auto-fixed.\n\n", autoFixedCount))
-		} else {
-			green := color.New(color.FgGreen).SprintFunc()
-			bold := color.New(color.Bold).SprintFunc()
-			buf.WriteString(fmt.Sprintf("%s %s\n\n", green("✓"), bold(green("System check passed. No violations found (public and internal)."))))
-		}
+	// The pass line must match the exit code. Preliminary objects on CAS are Layer 0
+	// blockers even when they have no tier issues yet, so a green banner plus exit 2
+	// is a split verdict.
+	checkVerdict := evaluateSystemCheckPristine(results, runIssues, projectRoot)
+	if systemCheckMayClaimPass(tierFilterActive, allViolationsResolved, checkVerdict) {
+		writeSystemCheckPassBanner(&buf, cmd, results)
 	}
 
 	// Output details
@@ -753,7 +744,31 @@ func isStaticConfigKind(kind string) bool {
 	}
 }
 
-const preliminaryCASMessage = "preliminary status %q on CAS membrane (listable) — preliminary objects belong on the object draft plane; promote or park before CAS"
+const preliminaryCASMessage = "preliminary status %q on CAS membrane (listable) — run `zqk object promote` or `zqk object park` before this object stays on CAS"
+
+// systemCheckMayClaimPass is true only when the table banner and the process
+// exit code both say the check is clean.
+func systemCheckMayClaimPass(tierFilterActive, allViolationsResolved bool, verdict error) bool {
+	return !tierFilterActive && allViolationsResolved && verdict == nil
+}
+
+func writeSystemCheckPassBanner(buf *strings.Builder, cmd *cobra.Command, results []CheckResult) {
+	autoFixedCount := 0
+	for _, result := range results {
+		autoFixedCount += len(result.AutoFixed)
+	}
+	if checkFastModeEnabled(cmd) {
+		buf.WriteString(checkFastPartialPassLine())
+		return
+	}
+	if autoFixedCount > 0 {
+		fmt.Fprintf(buf, "All violations resolved (public and internal). %d issue(s) were auto-fixed.\n\n", autoFixedCount)
+		return
+	}
+	green := color.New(color.FgGreen).SprintFunc()
+	bold := color.New(color.Bold).SprintFunc()
+	fmt.Fprintf(buf, "%s %s\n\n", green("✓"), bold(green("System check passed. No violations found (public and internal).")))
+}
 
 func preliminaryCASIssue(r CheckResult) (Issue, bool) {
 	if r.Status == "" || r.ObjectKind == "" || isStaticConfigKind(r.ObjectKind) {
