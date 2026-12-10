@@ -72,6 +72,9 @@ func StartPeriodicTask(
 	if interval <= 0 {
 		return emptyValue, nil, errors.New(errIntervalPositive)
 	}
+	if fn == nil {
+		return emptyValue, nil, errors.New(errWorkerFnRequired)
+	}
 
 	// Create ticker
 	ticker := time.NewTicker(interval)
@@ -116,6 +119,10 @@ func StartPeriodicTask(
 			}
 		}
 	})
+
+	if err != nil {
+		ticker.Stop()
+	}
 
 	return id, ctx, err
 }
@@ -267,6 +274,10 @@ func ExecuteAsync(
 	fn func(ctx context.Context) error,
 ) (string, context.Context, <-chan error) {
 	errChan := make(chan error, 1)
+	if fn == nil {
+		errChan <- errors.New(errWorkerFnRequired)
+		return emptyValue, nil, errChan
+	}
 
 	if manager == nil {
 		// Fallback: direct goroutine (not tracked)
@@ -347,12 +358,15 @@ func NewBaseService(coordinator coordination.EventCoordinator) *BaseService {
 
 // GetGoroutineManager returns the goroutine manager
 func (s *BaseService) GetGoroutineManager() *GoroutineManager {
+	if s == nil {
+		return nil
+	}
 	return s.manager
 }
 
 // Stop stops the service by shutting down all goroutines
 func (s *BaseService) Stop() error {
-	if s.manager == nil {
+	if s == nil || s.manager == nil {
 		return nil
 	}
 	return s.manager.Shutdown()
