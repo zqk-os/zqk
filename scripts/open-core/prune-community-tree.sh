@@ -9,7 +9,15 @@ if [ -z "$DEST" ] || [ ! -d "$DEST" ]; then
   echo "usage: $0 <dest-root>" >&2
   exit 2
 fi
-DEST=$(CDPATH= cd -- "$DEST" && pwd)
+DEST=$(CDPATH= cd -P -- "$DEST" && pwd)
+HOME_PHYS=""
+if [ -n "${HOME:-}" ] && [ -d "${HOME}" ]; then
+  HOME_PHYS=$(CDPATH= cd -P -- "${HOME}" && pwd)
+fi
+if [ "$DEST" = "/" ] || { [ -n "$HOME_PHYS" ] && [ "$DEST" = "$HOME_PHYS" ]; }; then
+  echo "REFUSE: refusing to prune protected directory $DEST" >&2
+  exit 2
+fi
 
 # Do not ship launch / archive docs.
 rm -rf "$DEST/docs/launch"
@@ -55,5 +63,6 @@ EOF
 fi
 
 if [ -f "$DEST/.gitignore" ]; then
-  grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$DEST/.gitignore" > "$DEST/.gitignore.tmp" && mv "$DEST/.gitignore.tmp" "$DEST/.gitignore"
+  { grep -Ev '^\*-\*\.txt$|^\*test\*\.txt$|^\*_results\.txt$' "$DEST/.gitignore" || true; } > "$DEST/.gitignore.tmp"
+  mv "$DEST/.gitignore.tmp" "$DEST/.gitignore"
 fi
