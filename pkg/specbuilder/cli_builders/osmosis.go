@@ -63,9 +63,16 @@ func (ka *KnowledgeAggregator) start() {
 		})
 }
 
+var flagExtractRegex = regexp.MustCompile(`(?m)^\s*(-[a-zA-Z0-9]|--[a-zA-Z0-9\-]+)`)
+
 // Stop shuts down the aggregator gracefully.
 func (ka *KnowledgeAggregator) Stop() {
-	ka.cancel()
+	if ka == nil {
+		return
+	}
+	if ka.cancel != nil {
+		ka.cancel()
+	}
 	ka.wg.Wait()
 }
 
@@ -85,10 +92,9 @@ func (ka *KnowledgeAggregator) processEvent(event OsmosisEvent) {
 	}
 }
 
-// extractFlags uses a regex to find command line flags (e.g. -f, --flag) from text.
+// extractFlags uses a precompiled regex to find command line flags (e.g. -f, --flag) from text.
 func extractFlags(text string) []string {
-	re := regexp.MustCompile(`(?m)^\s*(-[a-zA-Z0-9]|--[a-zA-Z0-9\-]+)`)
-	matches := re.FindAllStringSubmatch(text, -1)
+	matches := flagExtractRegex.FindAllStringSubmatch(text, -1)
 
 	uniqueFlags := make(map[string]bool)
 	var flags []string
@@ -110,6 +116,12 @@ func OsmosisInterceptor() Interceptor {
 
 	return func(next RunnerFunc) RunnerFunc {
 		return func(ctx context.Context, execCtx *Execution) error {
+			if execCtx == nil {
+				return fmt.Errorf("execution context is nil")
+			}
+			if next == nil {
+				return fmt.Errorf("next runner is nil")
+			}
 			err := next(ctx, execCtx)
 
 			// We intercept AFTER the execution completes to grab the captured stdout buffer.
