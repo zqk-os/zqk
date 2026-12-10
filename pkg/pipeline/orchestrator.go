@@ -45,6 +45,12 @@ func NewOrchestrator(store ObjectStore) *Orchestrator {
 
 // RegisterPlugin adds a new plugin to the orchestrator's registry.
 func (o *Orchestrator) RegisterPlugin(p PipelinePlugin) {
+	if o == nil || p == nil {
+		return
+	}
+	if o.plugins == nil {
+		o.plugins = make(map[string]PipelinePlugin)
+	}
 	o.plugins[p.Name()] = p
 }
 
@@ -52,6 +58,14 @@ func (o *Orchestrator) RegisterPlugin(p PipelinePlugin) {
 // The execution logic follows the state machine:
 // Pending -> PreProcessing -> Orchestrating (AgentDispatch -> AgentExecution -> HandoffVerification) -> PostProcessing
 func (o *Orchestrator) Advance(ctx context.Context, secCtx *pkgctx.SecurityContext, executionID string) error {
+	if o == nil || o.store == nil {
+		return fmt.Errorf("pipeline orchestrator store is nil")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	execObj, err := o.store.Read(ctx, secCtx, executionID)
 	if err != nil {
 		return fmt.Errorf("failed to read pipeline_execution %s: %w", executionID, err)
