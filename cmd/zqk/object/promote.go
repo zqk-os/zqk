@@ -212,7 +212,7 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 			}
 			// Bare `zqk object promote` (without explicit `--to archived`) MUST NEVER auto-hop
 			// into `archived`. Only allow complete→archived when caller explicitly passes `--to archived`.
-			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, swp.value)
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(lifecycle, currentStatus), swp.value)
 			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(lifecycle, swp.value)) && !archiveHop {
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, swp.value)
 				continue
@@ -231,7 +231,7 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		// No declared edges: fall back to forward percent order (legacy).
 		for i := currentIdx + 1; i < len(statuses); i++ {
 			cand := statuses[i]
-			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, cand)
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(lifecycle, currentStatus), cand)
 			if isNonProgressLifecycleProbeCandidate(cand, lifecycleStatusByValue(lifecycle, cand)) && !archiveHop {
 				diag.SkippedNonProgress = append(diag.SkippedNonProgress, cand)
 				continue
@@ -262,7 +262,7 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 		if candidate == currentStatus {
 			continue
 		}
-		archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, candidate)
+		archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(lifecycle, currentStatus), candidate)
 		if isNonProgressLifecycleProbeCandidate(candidate, lifecycleStatusByValue(lifecycle, candidate)) && !archiveHop {
 			diag.SkippedNonProgress = append(diag.SkippedNonProgress, candidate)
 			continue

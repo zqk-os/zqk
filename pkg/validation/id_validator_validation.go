@@ -228,29 +228,39 @@ func (v *IDValidator) HasLoadedPattern(kind string) bool {
 	return has
 }
 
-// GetValidPrefixes returns valid prefixes for a given kind
-func (v *IDValidator) GetValidPrefixes(kind string) []string {
+// getPatternConfig returns the IDPatternConfig for kind under read lock, or nil if absent.
+func (v *IDValidator) getPatternConfig(kind string) *IDPatternConfig {
 	var config *IDPatternConfig
-	var exists bool
 	if err := concurrency.RunInRLockWithLogger(
 		&v.mu,
 		LockNameIdValidatorGetValidPrefixes,
 		lockLoggerSystem(),
 		func() error {
-			var ok bool
-			config, ok = v.patterns[kind]
-			exists = ok
+			config = v.patterns[kind]
 			return nil
 		},
 	); err != nil {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
+	return config
+}
 
-	if !exists {
+// GetValidPrefixes returns valid prefixes for a given kind
+func (v *IDValidator) GetValidPrefixes(kind string) []string {
+	config := v.getPatternConfig(kind)
+	if config == nil {
 		return []string{}
 	}
-
 	return config.Prefixes
+}
+
+// GetPattern returns the configured regex pattern (if any) for a given kind.
+func (v *IDValidator) GetPattern(kind string) string {
+	config := v.getPatternConfig(kind)
+	if config == nil {
+		return ""
+	}
+	return config.Pattern
 }
 
 // InferKindFromID attempts to infer the object kind from an ID

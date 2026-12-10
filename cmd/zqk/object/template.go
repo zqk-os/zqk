@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/when"
 )
 
@@ -65,7 +66,7 @@ func runTemplate(cmd *cobra.Command, args []string) error {
 		}
 
 		// Generate template
-		template := generateTemplate(kind, kindFields, proc.Logger())
+		template := generateTemplate(kind, kindFields, resolveIDValidator(proc), proc.Logger())
 
 		// Get output flag (from common flags)
 		//nolint:errcheck // Flag get - error indicates flag not set, default used
@@ -94,13 +95,28 @@ func runTemplate(cmd *cobra.Command, args []string) error {
 }
 
 // generateTemplate creates a YAML template for an object kind
-func generateTemplate(kind string, kindFields *objects.KindFields, _ *logging.EventLogger) string {
+func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *validation.IDValidator, _ *logging.EventLogger) string {
 	var builder strings.Builder
 
 	// Write header comment
 	fmt.Fprintf(&builder, "# Template for %s object\n", kind)
 	fmt.Fprintf(&builder, "# Fill in the values below and use: %s object create %s --file <this-file>\n", paths.CLICommandName, kind)
-	builder.WriteString("# (File will be automatically removed after successful creation)\n\n")
+	if idValidator != nil {
+		if err := idValidator.LoadPatterns(); err == nil {
+			prefixes := idValidator.GetValidPrefixes(kind)
+			pattern := idValidator.GetPattern(kind)
+			if len(prefixes) > 0 {
+				fmt.Fprintf(&builder, "# Accepted ID prefixes: %s\n", strings.Join(prefixes, ", "))
+			}
+			if pattern != emptyValue {
+				fmt.Fprintf(&builder, "# Accepted ID pattern: %s\n", pattern)
+			}
+			if len(prefixes) > 0 || pattern != emptyValue {
+				builder.WriteString("# (Omit 'id' to auto-generate a valid ID)\n")
+			}
+		}
+	}
+	builder.WriteString("# (Temp files named tmp-* or tmp_* are automatically removed after successful creation unless --keep-file is set)\n\n")
 
 	// Start YAML object
 	builder.WriteString("kind: ")
@@ -143,8 +159,9 @@ func generateTemplate(kind string, kindFields *objects.KindFields, _ *logging.Ev
 		}).Then(func() {
 			requiredFields = append(requiredFields, *field)
 		}).OrElse(func() {
-			// Omit empty reference fields from the YAML template when unset
-			if isOptionalRefField(field) {
+			// Omit empty reference fields from the YAML template when unset,
+			// except persona's promotion-relevant and specialized list ref fields (#2706).
+			if isOptionalRefField(field) && !shouldIncludeOptionalRefInTemplate(kind, field.Name) {
 				return
 			}
 			optionalFields = append(optionalFields, *field)
@@ -326,4 +343,20 @@ func isOptionalRefField(field *objects.FieldInfo) bool {
 		return false
 	}
 	return isReferenceField(field)
+}
+
+func shouldIncludeOptionalRefInTemplate(kind, fieldName string) bool {
+	if kind != objects.KindPersona {
+		return false
+	}
+	switch fieldName {
+	case objects.FieldKeyAgentSkillRefs,
+		objects.FieldKeyInteractionPolicyRefs,
+		objects.FieldKeyGoalRefs,
+		objects.FieldKeyMissionRefs,
+		objects.FieldKeyVocabularySchemeRefs:
+		return true
+	default:
+		return false
+	}
 }

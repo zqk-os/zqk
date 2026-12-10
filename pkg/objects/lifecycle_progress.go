@@ -158,7 +158,7 @@ func IsNonProgressLifecycleStatus(candidate string, status Status) bool {
 	if status.System || status.Archive {
 		return true
 	}
-	if status.Terminal && !IsSuccessLifecycleTerminal(candidate) {
+	if status.Terminal && !IsSuccessLifecycleTerminalStatus(candidate, status) {
 		return true
 	}
 	switch candidate {
@@ -173,6 +173,18 @@ func IsNonProgressLifecycleStatus(candidate string, status Status) bool {
 	default:
 		return false
 	}
+}
+
+// IsSuccessLifecycleTerminalStatus reports whether candidate+status represents
+// successful lifecycle completion rather than archival, cancellation, or failure.
+// Unlike IsSuccessLifecycleTerminal, this handles statuses such as "approved"
+// that are mid-lifecycle (shovel_ready) on some kinds (persona, agent_task) and
+// terminal completion on others (decision).
+func IsSuccessLifecycleTerminalStatus(candidate string, status Status) bool {
+	if IsSuccessLifecycleTerminal(candidate) {
+		return true
+	}
+	return status.Terminal && candidate == ObjectStatusApproved
 }
 
 // IsSuccessLifecycleTerminal reports whether candidate represents successful

@@ -28,7 +28,7 @@ func NewQuestionLifecycleBuilder() *QuestionLifecycleBuilder {
 				"conceptual": 0,
 				"deferred":   0,
 				"error":      0,
-				"open":       5,
+				"open":       10,
 				"originated": 5,
 				"resolved":   100,
 			},

@@ -45,6 +45,15 @@ func promoteAllowsArchiveHop(current, candidate string) bool {
 		strings.EqualFold(strings.TrimSpace(candidate), objects.ObjectStatusArchived)
 }
 
+// promoteAllowsArchiveHopForStatus is the status-metadata-aware variant of
+// promoteAllowsArchiveHop, allowing terminal success statuses such as decision's
+// "approved" to transition to archived via explicit `--to archived` while
+// keeping mid-lifecycle "approved" (e.g. persona/agent_task) non-archivable.
+func promoteAllowsArchiveHopForStatus(current string, currentMeta objects.Status, candidate string) bool {
+	return objects.IsSuccessLifecycleTerminalStatus(current, currentMeta) &&
+		strings.EqualFold(strings.TrimSpace(candidate), objects.ObjectStatusArchived)
+}
+
 func getPercentComplete(status string, config objects.PercentCompleteConfig) float64 {
 	return objects.LifecycleProgressPercent(status, config)
 }

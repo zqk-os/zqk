@@ -4,7 +4,10 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 // processDryRunResult processes the result of a dry-run invocation and formats output if handled.
@@ -88,9 +91,44 @@ func handleDryRunAndRelaxed(cmd *cobra.Command, proc *cli.Processor, runDryRun f
 	return false, nil
 }
 
-// prepareCreateAndDryRun validates kind matches and handles dry run. Returns true if handled.
+// resolveIDValidator returns the IDValidator used by the processor's storage backend
+// (matching real storage.Create), falling back to the global validator.
+func resolveIDValidator(proc *cli.Processor) *validation.IDValidator {
+	if proc != nil && proc.Storage() != nil {
+		if fs := storage.UnwrapToFileObjectStorage(proc.Storage()); fs != nil {
+			if v := fs.GetIDValidator(); v != nil {
+				return v
+			}
+		}
+		if provider, ok := proc.Storage().(interface {
+			GetIDValidator() *validation.IDValidator
+		}); ok {
+			if v := provider.GetIDValidator(); v != nil {
+				return v
+			}
+		}
+	}
+	return validation.GetIDValidator()
+}
+
+// validateObjectIDIfProvided runs the same strict ID validation as storage.Create
+// whenever the caller supplied an explicit ID, so --dry-run cannot report success
+// for IDs that real creation will reject (#2704).
+func validateObjectIDIfProvided(proc *cli.Processor, kind string, objData map[string]any) error {
+	id, ok := objData[objects.FieldKeyID].(string)
+	if !ok || id == emptyValue {
+		return nil
+	}
+	return storage.ValidateIDFormatStrict(resolveIDValidator(proc), id, kind)
+}
+
+// prepareCreateAndDryRun validates kind matches and explicit ID format, then handles dry run.
+// Returns true if dry-run handled the request.
 func prepareCreateAndDryRun(cmd *cobra.Command, proc *cli.Processor, kind string, objData map[string]any) (bool, error) {
 	if err := ensureKindMatches(objData, kind, proc); err != nil {
+		return false, cli.Guard(cmd).Err(err).Return()
+	}
+	if err := validateObjectIDIfProvided(proc, kind, objData); err != nil {
 		return false, cli.Guard(cmd).Err(err).Return()
 	}
 	return handleDryRunAndRelaxed(cmd, proc, func() (bool, error) {

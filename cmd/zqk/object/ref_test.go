@@ -639,3 +639,80 @@ func TestCleanLegacyKeys_PreservesEffortAndValidFields(t *testing.T) {
 		t.Errorf("cleanLegacyKeys failed to unset legacy cron_restarts on milestone, got %v", msUpdates["cron_restarts"])
 	}
 }
+
+// Regression tests for #2706: persona -> policy resolves to interaction_policy_refs
+// and persona -> agent_skill resolves to agent_skill_refs.
+func TestResolveRefFieldForTarget_PersonaPolicyAndSkill_GH2706(t *testing.T) {
+	personaObj := map[string]any{
+		"id":                      "PER-TEST-001",
+		"kind":                    objects.KindPersona,
+		"interaction_policy_refs": []any{},
+		"agent_skill_refs":        []any{},
+		"related_object_refs":     []any{},
+	}
+
+	field, isSlice, err := resolveRefFieldForTarget(nil, personaObj, objects.KindPolicy, "POL-AGENT-001")
+	if err != nil {
+		t.Fatalf("unexpected error resolving policy on persona: %v", err)
+	}
+	if field != objects.FieldKeyInteractionPolicyRefs || !isSlice {
+		t.Fatalf("expected (%s, true), got (%s, %v)", objects.FieldKeyInteractionPolicyRefs, field, isSlice)
+	}
+
+	field, isSlice, err = resolveRefFieldForTarget(nil, personaObj, objects.KindAgentSkill, "ASK-TEST-001")
+	if err != nil {
+		t.Fatalf("unexpected error resolving agent_skill on persona: %v", err)
+	}
+	if field != objects.FieldKeyAgentSkillRefs || !isSlice {
+		t.Fatalf("expected (%s, true), got (%s, %v)", objects.FieldKeyAgentSkillRefs, field, isSlice)
+	}
+}
+
+func TestInProcess_RefAdd_PersonaToPolicyLandsInInteractionPolicyRefs_GH2706(t *testing.T) {
+	tempDir, provider, secCtx, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	personaObj := map[string]any{
+		objects.FieldKeyID:                    "PER-REF-2706",
+		objects.FieldKeyKind:                  objects.KindPersona,
+		objects.FieldKeyTitle:                 "Ref Test Persona",
+		objects.FieldKeyDescription:           "Persona for policy ref test",
+		"role":                                "Software Engineer",
+		objects.FieldKeyStatus:                objects.ObjectStatusProposed,
+		objects.FieldKeyInteractionPolicyRefs: []string{},
+		objects.FieldKeyAgentSkillRefs:        []string{},
+		objects.FieldKeyRelatedObjectRefs:     []string{},
+		objects.FieldKeySchemaVersion:         objects.DefaultSchemaVersion,
+	}
+	storage.CreateCASVisible(t, provider, stdctx.Background(), secCtx, personaObj, objects.ObjectStatusProposed)
+
+	policyObj := map[string]any{
+		objects.FieldKeyID:            "POL-AGENT-2706",
+		objects.FieldKeyKind:          objects.KindPolicy,
+		objects.FieldKeyTitle:         "Ref Test Interaction Policy",
+		objects.FieldKeyDescription:   "Policy for persona ref test",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	storage.CreateCASVisible(t, provider, stdctx.Background(), secCtx, policyObj, objects.ObjectStatusActive)
+
+	out, err := executeObjectCommand(t, tempDir, provider, "ref", "add", "PER-REF-2706", "POL-AGENT-2706")
+	if err != nil {
+		t.Fatalf("ref add persona->policy failed: %v\noutput: %s", err, out)
+	}
+
+	updated, err := provider.Read(stdctx.Background(), secCtx, "PER-REF-2706")
+	if err != nil {
+		t.Fatalf("read updated persona: %v", err)
+	}
+	policyRefs := getRefSlice(updated, nil, objects.FieldKeyInteractionPolicyRefs)
+	if len(policyRefs) != 1 || policyRefs[0] != "POL-AGENT-2706" {
+		t.Fatalf("expected interaction_policy_refs=[POL-AGENT-2706], got %v", policyRefs)
+	}
+	relatedRefs := getRefSlice(updated, nil, objects.FieldKeyRelatedObjectRefs)
+	for _, r := range relatedRefs {
+		if r == "POL-AGENT-2706" {
+			t.Fatalf("policy ref must not land in related_object_refs, got %v", relatedRefs)
+		}
+	}
+}

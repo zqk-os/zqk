@@ -188,7 +188,7 @@ func probeNextPromoteStatusDryRun(
 			if _, ok := neighborSet[swp.value]; !ok {
 				continue
 			}
-			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, swp.value)
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(target.lifecycle, currentStatus), swp.value)
 			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				continue
 			}
@@ -202,7 +202,7 @@ func probeNextPromoteStatusDryRun(
 			if swp.percent <= currentPercent {
 				continue
 			}
-			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHop(currentStatus, swp.value)
+			archiveHop := explicitArchiveTarget && promoteAllowsArchiveHopForStatus(currentStatus, lifecycleStatusByValue(target.lifecycle, currentStatus), swp.value)
 			if isNonProgressLifecycleProbeCandidate(swp.value, lifecycleStatusByValue(target.lifecycle, swp.value)) && !archiveHop {
 				continue
 			}
