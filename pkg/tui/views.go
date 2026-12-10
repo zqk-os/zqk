@@ -442,8 +442,10 @@ func renderAuditTab(b *strings.Builder, m *UIModel) {
 	}
 	sort.Strings(actorParts)
 	actorLine := strings.Join(actorParts, ", ")
-	if len(actorLine) > w-25 && len(actorLine) > 20 {
-		actorLine = actorLine[:w-28] + "..."
+	if maxActorRunes := w - 25; maxActorRunes > 3 {
+		if runes := []rune(actorLine); len(runes) > maxActorRunes && len(runes) > 20 {
+			actorLine = string(runes[:maxActorRunes-3]) + "..."
+		}
 	}
 
 	sparkline := generateSparkline(len(auditEvents))
@@ -664,8 +666,8 @@ func renderSwarmInbox(b *strings.Builder, m *UIModel, w int) {
 			statusBadge = greenBold(item.Status)
 		}
 		summary := strings.ReplaceAll(strings.ReplaceAll(item.Summary, "\r", ""), "\n", " ")
-		if len(summary) > 40 {
-			summary = summary[:37] + "..."
+		if runes := []rune(summary); len(runes) > 40 {
+			summary = string(runes[:37]) + "..."
 		}
 		inboxTable.AddRow(
 			tds.RowCursor(isSelected, item.ID),
