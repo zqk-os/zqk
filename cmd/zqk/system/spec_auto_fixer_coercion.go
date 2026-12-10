@@ -385,12 +385,9 @@ func coerceToObject(value any, logger logging.Logger) map[string]any {
 	return nil
 }
 
-// truncateForLog returns s truncated to maxLen for logging.
+// truncateForLog returns s truncated to maxLen runes for logging.
 func truncateForLog(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
+	return truncateRunes(s, maxLen, false)
 }
 
 // parseAndFormatDateTime parses various datetime formats and returns ISO-8601 string
