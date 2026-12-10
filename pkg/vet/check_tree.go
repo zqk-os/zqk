@@ -16,6 +16,9 @@ import (
 
 // CheckTreePolice inspects the repo tree for forbidden paths, files, archive leaks, and script references.
 func CheckTreePolice(root string, cfg *GatesConfig) ([]Finding, error) {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
 	var findings []Finding
 	tp := cfg.TreePolice
 
@@ -258,8 +261,16 @@ type grepMatch struct {
 	Content string
 }
 
+const (
+	gitGrepScannerInitBuf = 64 * 1024
+	gitGrepScannerMaxBuf  = 4 * 1024 * 1024
+)
+
 func runGitGrep(root, pattern string, pathspecs []string) ([]grepMatch, error) {
-	args := []string{"-C", root, "grep", "-n", "-E", pattern, "--"}
+	if strings.TrimSpace(pattern) == "" {
+		return nil, nil
+	}
+	args := []string{"-C", root, "grep", "-n", "-E", "-e", pattern, "--"}
 	args = append(args, pathspecs...)
 	cmd := execwrap.Command("git", args...)
 	out, _ := cmd.Output()
@@ -269,6 +280,7 @@ func runGitGrep(root, pattern string, pathspecs []string) ([]grepMatch, error) {
 
 	var matches []grepMatch
 	scanner := bufio.NewScanner(bytes.NewReader(out))
+	scanner.Buffer(make([]byte, 0, gitGrepScannerInitBuf), gitGrepScannerMaxBuf)
 	for scanner.Scan() {
 		line := scanner.Text()
 		parts := strings.SplitN(line, ":", 3)
