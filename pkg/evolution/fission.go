@@ -2,6 +2,7 @@ package evolution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -37,7 +38,14 @@ func NewFissionController(store storage.ObjectStorageProvider, spine infrastruct
 
 // Monitor checks resource availability and triggers fission if saturation thresholds are met.
 func (c *FissionController) Monitor(ctx context.Context) error {
+	if c == nil || c.store == nil {
+		return errors.New("fission controller store is nil")
+	}
+
 	res := metrics.GetResourceAvailability()
+	if res.TotalGoroutines <= 0 {
+		return nil
+	}
 
 	// Autonomous Governance: Trigger fission if saturation > 85% and system integrity (PCS) > 80
 	vitality, err := c.store.Read(ctx, nil, "system_vitality")
@@ -58,6 +66,10 @@ func (c *FissionController) Monitor(ctx context.Context) error {
 
 // Trigger initiates the fission protocol.
 func (c *FissionController) Trigger(ctx context.Context) error {
+	if c == nil || c.spine == nil {
+		return errors.New("fission controller spine is nil")
+	}
+
 	c.mu.Lock()
 	if c.isDividing {
 		c.mu.Unlock()
@@ -65,6 +77,11 @@ func (c *FissionController) Trigger(ctx context.Context) error {
 	}
 	c.isDividing = true
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.isDividing = false
+		c.mu.Unlock()
+	}()
 
 	logging.FluentEvent(logging.GetLogger()).Info("[FISSION] Autonomous resource saturation detected. Initiating Cellular Fission...").Log()
 
@@ -87,7 +104,11 @@ func (c *FissionController) Trigger(ctx context.Context) error {
 	if c.signer != nil {
 		sig, sigErr := c.signer.Sign([]byte(fmt.Sprintf("fission:%s", snapshotID)))
 		if sigErr == nil {
-			sigStatus = "signed:" + sig[:8]
+			sigPrefix := sig
+			if len(sigPrefix) > 8 {
+				sigPrefix = sigPrefix[:8]
+			}
+			sigStatus = "signed:" + sigPrefix
 		}
 	}
 
@@ -101,7 +122,6 @@ func (c *FissionController) Trigger(ctx context.Context) error {
 
 	c.mu.Lock()
 	c.lastFissionTime = time.Now()
-	c.isDividing = false
 	c.mu.Unlock()
 
 	return nil
