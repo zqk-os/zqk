@@ -3,6 +3,7 @@ package ide
 import (
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -130,6 +131,7 @@ func FindConfigs(homeDir, projectRoot string) map[string]string {
 			knownFiles[filename] = label
 		}
 	}
+	sort.Strings(searchDirs)
 
 	already := make(map[string]struct{}, len(configs))
 	for _, p := range configs {
@@ -208,7 +210,7 @@ func IsForeignWorkspaceConfig(homeDir, projectRoot, configPath string) bool {
 		return false
 	}
 	cleanPath := filepath.Clean(trimmedPath)
-	if cleanPath == "." {
+	if cleanPath == "" || cleanPath == "." {
 		return false
 	}
 	if trimmedRoot := strings.TrimSpace(projectRoot); trimmedRoot != "" {
@@ -218,8 +220,8 @@ func IsForeignWorkspaceConfig(homeDir, projectRoot, configPath string) bool {
 		}
 	}
 	cleanHome := ""
-	if strings.TrimSpace(homeDir) != "" {
-		cleanHome = filepath.Clean(strings.TrimSpace(homeDir))
+	if trimmedHome := strings.TrimSpace(homeDir); trimmedHome != "" {
+		cleanHome = filepath.Clean(trimmedHome)
 		for _, a := range All() {
 			for _, gPath := range a.GlobalConfigs(cleanHome) {
 				if filepath.Clean(gPath) == cleanPath {
@@ -259,18 +261,19 @@ func IsForeignWorkspaceConfig(homeDir, projectRoot, configPath string) bool {
 // AllGlobalConfigPaths returns all known explicit host-global config paths for homeDir.
 func AllGlobalConfigPaths(homeDir string) map[string]string {
 	out := make(map[string]string)
-	if strings.TrimSpace(homeDir) == "" {
+	trimmedHome := strings.TrimSpace(homeDir)
+	if trimmedHome == "" {
 		return out
 	}
+	cleanHome := filepath.Clean(trimmedHome)
 	for _, a := range All() {
-		for label, p := range a.GlobalConfigs(homeDir) {
+		for label, p := range a.GlobalConfigs(cleanHome) {
 			if label != "" && p != "" {
 				out[label] = filepath.Clean(p)
 			}
 		}
 	}
 	// Also include standard global Claude Desktop & IDE paths if present or well-known.
-	cleanHome := filepath.Clean(homeDir)
 	if _, ok := out["Claude Code (Global)"]; !ok {
 		out["Claude Code (Global)"] = filepath.Join(cleanHome, ".claude.json")
 	}

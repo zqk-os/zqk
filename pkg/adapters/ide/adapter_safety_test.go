@@ -1,6 +1,7 @@
 package ide
 
 import (
+	"path/filepath"
 	"testing"
 )
 
@@ -35,12 +36,26 @@ func TestIsForeignWorkspaceConfigWhitespaceProjectRoot(t *testing.T) {
 	if IsForeignWorkspaceConfig("/home/user", "/", "/other/proj/.mcp.json") {
 		t.Fatalf("path under '/' projectRoot should not be treated as foreign")
 	}
+	if IsForeignWorkspaceConfig("/home/u", "/tmp/proj", "   ") {
+		t.Fatalf("expected whitespace configPath to return false")
+	}
+	if !IsForeignWorkspaceConfig(" /home/u ", "   ", "/other/proj/.mcp.json") {
+		t.Fatalf("expected foreign .mcp.json to be flagged when projectRoot is whitespace")
+	}
 }
 
 func TestFindConfigsWhitespaceInputs(t *testing.T) {
 	got := FindConfigs("   ", "   ")
 	if len(got) != 0 {
 		t.Fatalf("FindConfigs(whitespace, whitespace) = %v, want empty", got)
+	}
+}
+
+func TestAllGlobalConfigPathsTrimsHomeDir(t *testing.T) {
+	got := AllGlobalConfigPaths("  /tmp/home-trim  ")
+	want := filepath.Join("/tmp/home-trim", ".claude.json")
+	if got["Claude Code (Global)"] != want {
+		t.Fatalf("expected %q, got %q", want, got["Claude Code (Global)"])
 	}
 }
 
