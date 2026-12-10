@@ -3,11 +3,13 @@ package tsdb
 import (
 	"context"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/metrics"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -20,16 +22,28 @@ const (
 
 // FileTSDB stores metrics under root using pkg/metrics chunked timeseries encoding.
 type FileTSDB struct {
-	root string
-	mu   sync.Mutex
+	root   string
+	mu     sync.Mutex
+	closed bool
 	// writers keyed by metric name; closed on Close.
 	writers map[string]*metrics.TimeSeriesWriter
 }
 
+func validateMetricName(metric string) error {
+	if err := strutil.ErrorOnBlank(metric, "tsdb: metric name required"); err != nil {
+		return err
+	}
+	trimmed := strings.TrimSpace(metric)
+	if trimmed == "." || trimmed == ".." || strings.ContainsAny(trimmed, "/\\\x00") || strings.Contains(trimmed, "..") {
+		return errfmt.Errorf("tsdb: invalid metric name %q", metric)
+	}
+	return nil
+}
+
 // OpenFileTSDB creates a disk-backed TSDB under root (created if missing).
 func OpenFileTSDB(root string) (*FileTSDB, error) {
-	if root == "" {
-		return nil, errfmt.Errorf("tsdb: file root required")
+	if err := strutil.ErrorOnBlank(root, "tsdb: file root required"); err != nil {
+		return nil, err
 	}
 	if err := fileutil.EnsureDir(root); err != nil {
 		return nil, errfmt.Newf("tsdb: ensure root").Wrap(err)
@@ -45,13 +59,14 @@ func (db *FileTSDB) Write(ctx context.Context, metric string, point DataPoint) e
 	if db == nil {
 		return errfmt.Errorf("tsdb: file db is nil")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if metric == "" {
-		return errfmt.Errorf("tsdb: metric name required")
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := validateMetricName(metric); err != nil {
+		return err
 	}
 	if math.IsNaN(point.Value) || math.IsInf(point.Value, 0) {
 		return errfmt.Errorf("tsdb: point value must be finite")
@@ -63,6 +78,9 @@ func (db *FileTSDB) Write(ctx context.Context, metric string, point DataPoint) e
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
+	if db.closed {
+		return errfmt.Errorf("tsdb: database is closed")
+	}
 	w, err := db.writerForLocked(metric)
 	if err != nil {
 		return err
@@ -75,13 +93,14 @@ func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Tim
 	if db == nil {
 		return nil, errfmt.Errorf("tsdb: file db is nil")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if metric == "" {
-		return nil, errfmt.Errorf("tsdb: metric name required")
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := validateMetricName(metric); err != nil {
+		return nil, err
 	}
 	// Flush active writer so reads see latest appends.
 	db.mu.Lock()
@@ -126,6 +145,7 @@ func (db *FileTSDB) Close() error {
 	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
+	db.closed = true
 	var first error
 	for name, w := range db.writers {
 		if err := w.Close(); err != nil && first == nil {
