@@ -154,6 +154,12 @@ func NewPipelineNotificationDispatcher(cfg PipelineNotificationConfig, client *h
 
 // Dispatch sends a PipelineStatusPayload synchronously with retries and exponential backoff.
 func (d *PipelineNotificationDispatcher) Dispatch(ctx context.Context, payload PipelineStatusPayload) error {
+	if d == nil {
+		return fmt.Errorf("pipeline notification dispatcher is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	data, err := payload.ToJSON()
 	if err != nil {
 		return fmt.Errorf("serialize payload: %w", err)
@@ -161,6 +167,8 @@ func (d *PipelineNotificationDispatcher) Dispatch(ctx context.Context, payload P
 
 	sig := ComputePipelineHMAC(d.cfg.HMACSecret, data)
 	backoff := d.cfg.RetryBackoff
+
+	const maxNotifyResponseDrainBytes = 1 << 20
 
 	var lastErr error
 	var timer *time.Timer
@@ -184,6 +192,12 @@ func (d *PipelineNotificationDispatcher) Dispatch(ctx context.Context, payload P
 			}
 			select {
 			case <-ctx.Done():
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
 				return ctx.Err()
 			case <-timer.C:
 				backoff *= 2
@@ -209,8 +223,7 @@ func (d *PipelineNotificationDispatcher) Dispatch(ctx context.Context, payload P
 		}
 
 		// Read and discard a bounded body prefix to allow connection reuse without unbounded streaming.
-		const maxWebhookDiscardBytes = 64 * 1024
-		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxWebhookDiscardBytes)); copyErr != nil {
+		if _, copyErr := io.Copy(io.Discard, io.LimitReader(resp.Body, maxNotifyResponseDrainBytes)); copyErr != nil {
 			lastErr = copyErr
 		}
 		if closeErr := resp.Body.Close(); closeErr != nil && lastErr == nil {

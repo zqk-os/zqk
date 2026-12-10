@@ -2,6 +2,7 @@ package circuitbreaker
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -25,6 +26,18 @@ func NewTPMRateLimiter(tpm int) *TPMRateLimiter {
 
 // Wait blocks until the requested number of tokens is available or the context is canceled.
 func (rl *TPMRateLimiter) Wait(ctx context.Context, requestedTokens int) error {
+	if rl == nil {
+		return fmt.Errorf("tpm rate limiter is nil")
+	}
+	if rl.tpm <= 0 {
+		return fmt.Errorf("invalid TPM rate limit %d: must be positive", rl.tpm)
+	}
+	if requestedTokens <= 0 {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if requestedTokens > rl.tpm {
 		// Cap to prevent deadlock if a single request exceeds TPM
 		requestedTokens = rl.tpm
@@ -38,6 +51,10 @@ func (rl *TPMRateLimiter) Wait(ctx context.Context, requestedTokens int) error {
 	}()
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
 		rl.mu.Lock()
 		now := time.Now()
 		elapsed := now.Sub(rl.lastRefill)
@@ -60,6 +77,9 @@ func (rl *TPMRateLimiter) Wait(ctx context.Context, requestedTokens int) error {
 		tokensNeeded := float64(requestedTokens) - rl.tokens
 		waitSeconds := tokensNeeded / (float64(rl.tpm) / 60.0)
 		waitDuration := time.Duration(waitSeconds * float64(time.Second))
+		if waitDuration <= 0 {
+			waitDuration = time.Millisecond
+		}
 		rl.mu.Unlock()
 
 		if waitTimer == nil {
