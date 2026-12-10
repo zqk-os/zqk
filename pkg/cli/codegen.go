@@ -3,8 +3,11 @@ package cli
 import (
 	"fmt"
 	"go/format"
+	"math"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	yamlspec "github.com/zqk-os/zqk/pkg/specbuilder/yaml"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -19,7 +23,20 @@ const (
 	defaultVersionPackage = "bldr_cli_cmd_v1"
 )
 
+func validateGeneratedCommandName(name string) error {
+	if err := strutil.ErrorOnBlank(name, "command name"); err != nil {
+		return err
+	}
+	if strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, '\x00') {
+		return errfmt.Errorf("invalid command name %q: must not contain path separators or traversal", name)
+	}
+	return nil
+}
+
 func GenerateCommandBuilderFromYAML(yamlPath, outputDir string) error {
+	if err := strutil.ErrorOnBlank(outputDir, "output directory"); err != nil {
+		return err
+	}
 	data, err := fileutil.ReadFile(yamlPath)
 	if err != nil {
 		return errfmt.Newf("failed to read YAML file").Wrap(err)
@@ -41,18 +58,27 @@ func GenerateCommandBuilderFromYAML(yamlPath, outputDir string) error {
 	if commandName == "" {
 		return errfmt.Errorf("refusing to generate command builder with empty or numeric-CAS name from %s (use DNA under %s with name/use, or a non-numeric CSPEC id)", yamlPath, paths.CLICommandSpecsDir)
 	}
+	if err := validateGeneratedCommandName(commandName); err != nil {
+		return err
+	}
 
 	versionDir := filepath.Join(outputDir, defaultVersionPackage)
-	_ = fileutil.EnsureDir(versionDir)
+	if err := fileutil.EnsureDir(versionDir); err != nil {
+		return errfmt.Newf("failed to create output directory %s", versionDir).Wrap(err)
+	}
 
 	var code string
 	if isCRUD {
 		var crudSpec CRUDCommandSpec
-		_ = yaml.Unmarshal(data, &crudSpec)
+		if err := yaml.Unmarshal(data, &crudSpec); err != nil {
+			return errfmt.Newf("failed to parse CRUD command spec").Wrap(err)
+		}
 		code = generateCRUDCommandBuilderCode(&crudSpec, commandName, defaultVersionPackage)
 	} else {
 		var spec CommandSpec
-		_ = yaml.Unmarshal(data, &spec)
+		if err := yaml.Unmarshal(data, &spec); err != nil {
+			return errfmt.Newf("failed to parse command spec").Wrap(err)
+		}
 		code = generateCommandBuilderCode(&spec, commandName, defaultVersionPackage)
 	}
 
@@ -313,6 +339,9 @@ func generateCRUDCommandBuilderCode(spec *CRUDCommandSpec, commandName, packageN
 }
 
 func generateArgsCode(args *ArgsSpec) string {
+	if args == nil {
+		return "cobra.NoArgs"
+	}
 	switch args.Type {
 	case "exact", "exact_args":
 		count := 0
@@ -359,20 +388,34 @@ func generateFlagCode(flag FlagSpec) string {
 
 	switch flag.Type {
 	case "bool":
-		if def == nil {
-			def = false
-		}
-		return fmt.Sprintf("AddBoolFlag(%q, %q, %v, %q)", flag.Name, flag.Shorthand, def, flag.Description)
+		bVal, _ := def.(bool)
+		return fmt.Sprintf("AddBoolFlag(%q, %q, %t, %q)", flag.Name, flag.Shorthand, bVal, flag.Description)
 	case "int":
-		if def == nil {
-			def = 0
+		var iVal int
+		switch v := def.(type) {
+		case int:
+			iVal = v
+		case int64:
+			iVal = int(v)
+		case float64:
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				iVal = int(v)
+			}
 		}
-		return fmt.Sprintf("AddIntFlag(%q, %q, %v, %q)", flag.Name, flag.Shorthand, def, flag.Description)
+		return fmt.Sprintf("AddIntFlag(%q, %q, %d, %q)", flag.Name, flag.Shorthand, iVal, flag.Description)
 	case "float", "float64":
-		if def == nil {
-			def = 0.0
+		var fVal float64
+		switch v := def.(type) {
+		case float64:
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				fVal = v
+			}
+		case int:
+			fVal = float64(v)
+		case int64:
+			fVal = float64(v)
 		}
-		return fmt.Sprintf("AddFloatFlag(%q, %q, %v, %q)", flag.Name, flag.Shorthand, def, flag.Description)
+		return fmt.Sprintf("AddFloatFlag(%q, %q, %g, %q)", flag.Name, flag.Shorthand, fVal, flag.Description)
 	case "duration":
 		defStr := "0"
 		if def != nil {
@@ -382,10 +425,11 @@ func generateFlagCode(flag FlagSpec) string {
 	case "string_array", "stringArray", "stringSlice", "string_slice":
 		return fmt.Sprintf("AddStringArrayFlag(%q, %q, %q)", flag.Name, flag.Shorthand, flag.Description)
 	default:
-		if def == nil {
-			def = ""
+		defStr := ""
+		if def != nil {
+			defStr = fmt.Sprint(def)
 		}
-		return fmt.Sprintf("AddStringFlag(%q, %q, %q, %q)", flag.Name, flag.Shorthand, def, flag.Description)
+		return fmt.Sprintf("AddStringFlag(%q, %q, %q, %q)", flag.Name, flag.Shorthand, defStr, flag.Description)
 	}
 }
 
@@ -393,8 +437,8 @@ func toCamelCase(s string) string {
 	s = strings.ReplaceAll(s, "-", "_")
 	parts := strings.Split(s, "_")
 	for i, p := range parts {
-		if len(p) > 0 {
-			parts[i] = strings.ToUpper(p[0:1]) + p[1:]
+		if r, size := utf8.DecodeRuneInString(p); size > 0 {
+			parts[i] = string(unicode.ToUpper(r)) + p[size:]
 		}
 	}
 	return strings.Join(parts, "")
