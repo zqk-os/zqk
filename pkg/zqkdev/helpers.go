@@ -2,6 +2,7 @@ package zqkdev
 
 import (
 	"fmt"
+	"io/fs"
 
 	"os"
 	"path/filepath"
@@ -27,6 +28,9 @@ func ShouldProcessYAMLDirEntry(d os.DirEntry, walkErr error) (skipDir bool, proc
 		}
 		return false, false
 	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		return false, false
+	}
 	if appledouble.SkipNameInReadDir(d.Name()) {
 		return false, false
 	}
@@ -50,7 +54,9 @@ func cmdLogger(cmd *cobra.Command) logging.Logger {
 
 // LogSummaryAndCheckErrors logs the generation summary and returns an error if any errors occurred.
 func LogSummaryAndCheckErrors(logger logging.Logger, generated, skipped, errors int) error {
-	logging.Fluent(logger).Info(fmt.Sprintf("Summary: Generated %d, Skipped %d, Errors %d", generated, skipped, errors)).Log()
+	if logger != nil {
+		logging.Fluent(logger).Info(fmt.Sprintf("Summary: Generated %d, Skipped %d, Errors %d", generated, skipped, errors)).Log()
+	}
 	if errors > 0 {
 		return errfmt.Errorf("generation completed with %d errors", errors)
 	}
@@ -64,6 +70,9 @@ func logSummaryAndCheckErrors(logger logging.Logger, generated, skipped, errors 
 
 // AddBuilderFlags binds the standard builder generator flags (output-dir, overwrite, and a custom source dir flag) to a command.
 func AddBuilderFlags(cmd *cobra.Command, sourceDir *string, sourceFlag, sourceDefault, sourceUsage string, outputDir *string, defaultOutput string, overwrite *bool) {
+	if cmd == nil {
+		return
+	}
 	cmd.Flags().StringVar(sourceDir, sourceFlag, "", fmt.Sprintf("%s (default: %s)", sourceUsage, sourceDefault))
 	cmd.Flags().StringVar(outputDir, "output-dir", "", fmt.Sprintf("Output directory for generated builder files (default: %s)", defaultOutput))
 	cmd.Flags().BoolVar(overwrite, "overwrite", false, "Overwrite existing builder files")
@@ -77,6 +86,12 @@ func CollectGenerateItems(
 	overwrite bool,
 	resolveOutput func(baseName string, d os.DirEntry) (cleanBaseName, outputFile string),
 ) (items []GenerateItem, skipped int, err error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, 0, errfmt.Errorf("zqkdev: source directory is required")
+	}
+	if resolveOutput == nil {
+		return nil, 0, errfmt.Errorf("zqkdev: resolveOutput callback is required")
+	}
 	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
 		skipDir, process := ShouldProcessYAMLDirEntry(d, walkErr)
 		if skipDir {
