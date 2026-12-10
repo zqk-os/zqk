@@ -2,6 +2,7 @@ package integrity
 
 import (
 	"context"
+	"sort"
 	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -77,22 +78,42 @@ func RefIDsFromValue(v any) []string {
 
 // ScanDanglingRefs scans critical kinds in storage for unresolvable references.
 func ScanDanglingRefs(ctx context.Context, sec *pkgctx.SecurityContext, store storage.ObjectStorageProvider, sampleLimit int) []DanglingRefHit {
+	if store == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var hits []DanglingRefHit
 	for _, kind := range CriticalKindList() {
+		if ctx.Err() != nil {
+			return hits
+		}
 		res, err := store.List(ctx, sec, nil, storage.ListFilter{Kind: kind})
 		if err != nil || res == nil {
 			continue
 		}
 		for _, obj := range res.Objects {
+			if ctx.Err() != nil {
+				return hits
+			}
 			id, _ := obj[objects.FieldKeyID].(string)
 			if id == "" {
 				continue
 			}
-			for field, val := range obj {
-				if !IsRefFieldName(field) {
-					continue
+			fields := make([]string, 0, len(obj))
+			for field := range obj {
+				if IsRefFieldName(field) {
+					fields = append(fields, field)
 				}
+			}
+			sort.Strings(fields)
+			for _, field := range fields {
+				val := obj[field]
 				for _, refID := range RefIDsFromValue(val) {
+					if ctx.Err() != nil {
+						return hits
+					}
 					exists, err := store.Exists(ctx, sec, refID)
 					if err != nil || exists {
 						continue
