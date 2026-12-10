@@ -85,11 +85,17 @@ type RedundancyReport struct {
 
 // Clean reports whether the spec declares no redundant or duplicated fields.
 func (r *RedundancyReport) Clean() bool {
+	if r == nil {
+		return true
+	}
 	return len(r.Redundant) == 0 && len(r.Duplicates) == 0
 }
 
 // String renders a stable, deterministic summary.
 func (r *RedundancyReport) String() string {
+	if r == nil {
+		return fmt.Sprintf(msgSpecClean, "")
+	}
 	if r.Clean() {
 		return fmt.Sprintf(msgSpecClean, r.Path)
 	}
@@ -158,6 +164,8 @@ func AuditSpec(doc map[string]any) *RedundancyReport {
 			report.Redundant = unique(report.Redundant, canon)
 		}
 	}
+	sort.Strings(report.Redundant)
+	sort.Strings(report.Duplicates)
 	return report
 }
 
@@ -170,18 +178,31 @@ func AuditSpecFile(path string) (*RedundancyReport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s %s: %w", errReadSpecKey, path, err)
 	}
-	report := AuditSpec(decodeSpecDocument(data))
+	doc, err := parseSpecDocument(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse spec file %s: %w", path, err)
+	}
+	report := AuditSpec(doc)
 	report.Path = path
 	return report, nil
 }
 
-// decodeSpecDocument parses the YAML spec document into a map[string]any.
-func decodeSpecDocument(data []byte) map[string]any {
+// parseSpecDocument parses the YAML spec document into a map[string]any, returning YAML syntax errors.
+func parseSpecDocument(data []byte) (map[string]any, error) {
 	var root map[string]any
 	if err := yaml.Unmarshal(data, &root); err != nil {
-		return map[string]any{}
+		return nil, err
 	}
 	if root == nil {
+		return map[string]any{}, nil
+	}
+	return root, nil
+}
+
+// decodeSpecDocument parses the YAML spec document into a map[string]any, returning an empty map on invalid YAML.
+func decodeSpecDocument(data []byte) map[string]any {
+	root, err := parseSpecDocument(data)
+	if err != nil {
 		return map[string]any{}
 	}
 	return root
@@ -195,10 +216,14 @@ func AuditAll() (*RedundancyReport, error) {
 	}
 	combined := &RedundancyReport{Path: SpecDir}
 	paths := VerifiedPaths()
+	kinds := make([]string, 0, len(paths))
 	for kind := range paths {
-		if kind == "" {
-			continue
+		if kind != "" {
+			kinds = append(kinds, kind)
 		}
+	}
+	sort.Strings(kinds)
+	for _, kind := range kinds {
 		report, err := AuditSpecFile(paths[kind])
 		if err != nil {
 			return nil, err
@@ -226,6 +251,8 @@ func uniqueMany(in []string) []string {
 
 // VerifiedPaths returns a copy of the spec paths recorded at Enable time.
 func VerifiedPaths() map[string]string {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
 	if verifiedSpecs == nil {
 		return map[string]string{}
 	}
