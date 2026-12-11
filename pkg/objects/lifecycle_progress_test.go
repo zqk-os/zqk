@@ -38,6 +38,18 @@ func TestNextProgressLifecycleStatus(t *testing.T) {
 			current: ObjectStatusActive,
 			want:    ObjectStatusInProgress,
 		},
+		{
+			name:    "question originated advances to open (#2705)",
+			kind:    KindQuestion,
+			current: ObjectStatusOriginated,
+			want:    "open",
+		},
+		{
+			name:    "decision active advances to approved (#2705)",
+			kind:    KindDecision,
+			current: ObjectStatusActive,
+			want:    ObjectStatusApproved,
+		},
 	}
 
 	for _, tt := range tests {
@@ -57,9 +69,9 @@ func TestNextProgressLifecycleStatus(t *testing.T) {
 func TestNextProgressLifecycleStatus_RefusesNonProgressOnlyEdges(t *testing.T) {
 	t.Parallel()
 
-	got, err := NextProgressLifecycleStatus(KindDecision, ObjectStatusActive)
+	got, err := NextProgressLifecycleStatus(KindDecision, ObjectStatusApproved)
 	if err == nil {
-		t.Fatalf("NextProgressLifecycleStatus(active decision) = %q, want error", got)
+		t.Fatalf("NextProgressLifecycleStatus(approved decision) = %q, want error", got)
 	}
 	if !strings.Contains(err.Error(), "never selects archive, parking, failure, or system statuses") {
 		t.Fatalf("expected safe-action guidance, got: %v", err)

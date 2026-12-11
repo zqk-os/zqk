@@ -256,3 +256,74 @@ func TestTemplate_AgentTaskIncludesArtifacts(t *testing.T) {
 		t.Fatalf("expected artifacts not to be commented out as optional in agent_task template, got:\n%s", out)
 	}
 }
+
+// Regression tests for #2704:
+// - object create --dry-run runs the same ID validation as real create.
+// - object template <kind> documents accepted ID prefixes in the header.
+func TestInProcess_CreateDryRun_ValidatesIDFormat_GH2704(t *testing.T) {
+	tempDir, provider, _, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	badFile := filepath.Join(tempDir, "bad-question.yaml")
+	badYAML := "kind: question\nschema_version: \"2.0.0\"\nid: QST-EXAMPLE-001\ntitle: Bad Prefix Question\nquestion_text: Does dry-run validate IDs?\n"
+	if err := fileutil.WriteFile(badFile, []byte(badYAML), 0o600); err != nil {
+		t.Fatalf("write bad question yaml: %v", err)
+	}
+
+	_, err := executeObjectCommand(t, tempDir, provider, "create", "question", "--file", badFile, "--dry-run")
+	if err == nil {
+		t.Fatal("expected create --dry-run to reject invalid question ID QST-EXAMPLE-001")
+	}
+	if !strings.Contains(err.Error(), "invalid ID format") {
+		t.Fatalf("expected invalid ID format error, got: %v", err)
+	}
+
+	goodFile := filepath.Join(tempDir, "good-question.yaml")
+	goodYAML := "kind: question\nschema_version: \"2.0.0\"\nid: QUE-EXAMPLE-001\ntitle: Good Prefix Question\nquestion_text: Does dry-run accept QUE-?\n"
+	if err := fileutil.WriteFile(goodFile, []byte(goodYAML), 0o600); err != nil {
+		t.Fatalf("write good question yaml: %v", err)
+	}
+
+	out, err := executeObjectCommand(t, tempDir, provider, "create", "question", "--file", goodFile, "--dry-run")
+	if err != nil {
+		t.Fatalf("expected create --dry-run to accept valid question ID QUE-EXAMPLE-001, got: %v\noutput: %s", err, out)
+	}
+	if !strings.Contains(out, "Would create object") {
+		t.Fatalf("expected dry-run output to report Would create object, got:\n%s", out)
+	}
+}
+
+func TestInProcess_Template_DocumentsIDPrefixesAndPersonaFields_GH2704_GH2706(t *testing.T) {
+	tempDir, provider, _, cleanup := setupInProcessTestContext(t)
+	defer cleanup()
+
+	// #2704: question template header documents accepted ID prefixes (QUE-)
+	qOut, err := executeObjectCommand(t, tempDir, provider, "template", "question")
+	if err != nil {
+		t.Fatalf("template question failed: %v", err)
+	}
+	if !strings.Contains(qOut, "Accepted ID prefixes:") || !strings.Contains(qOut, "QUE-") {
+		t.Errorf("expected question template header to document QUE- prefix, got:\n%s", qOut)
+	}
+
+	// #2706: persona template includes promotion-required and specialized ref fields
+	pOut, err := executeObjectCommand(t, tempDir, provider, "template", "persona")
+	if err != nil {
+		t.Fatalf("template persona failed: %v", err)
+	}
+	for _, wantField := range []string{
+		"agent_skill_refs:",
+		"interaction_policy_refs:",
+		"goal_refs:",
+		"mission_refs:",
+		"vocabulary_scheme_refs:",
+	} {
+		if !strings.Contains(pOut, wantField) {
+			t.Errorf("expected persona template to list %s, got:\n%s", wantField, pOut)
+		}
+	}
+	// #2706: header must accurately describe temp-file cleanup (tmp-* / tmp_*)
+	if !strings.Contains(pOut, "tmp-") {
+		t.Errorf("expected template header to clarify tmp-* / tmp_* cleanup rule, got:\n%s", pOut)
+	}
+}

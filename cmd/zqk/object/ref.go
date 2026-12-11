@@ -681,6 +681,13 @@ func resolveSpecificRefField(spec *objects.Spec, sourceObj map[string]any, targe
 		},
 		"policy": {
 			{"policy_refs", true},
+			{objects.FieldKeyInteractionPolicyRefs, true},
+		},
+		"agent_skill": {
+			{objects.FieldKeyAgentSkillRefs, true},
+		},
+		"skill": {
+			{objects.FieldKeyAgentSkillRefs, true},
 		},
 		"goal": {
 			{"goal_refs", true},

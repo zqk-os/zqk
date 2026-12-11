@@ -3,7 +3,8 @@ package object
 import (
 	"testing"
 
-	"github.com/zqk-os/zqk/packs/work/bldr_lifecycle_v1"
+	"github.com/zqk-os/zqk/packs/decision/bldr_lifecycle_v1"
+	workbldr "github.com/zqk-os/zqk/packs/work/bldr_lifecycle_v1"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -123,7 +124,7 @@ func TestPromoteProbeOrderForwardOnlyFromActive(t *testing.T) {
 // inverted active ("calculated"→75) → in_progress into a false "demotion".
 func TestPriorityPlanPercentCompleteOrdersExecutionLockedAfterActive(t *testing.T) {
 	t.Parallel()
-	lc := bldr_lifecycle_v1.NewPriorityPlanLifecycleBuilder().Build()
+	lc := workbldr.NewPriorityPlanLifecycleBuilder().Build()
 	if lc == nil {
 		t.Fatal("build priority_plan lifecycle: nil")
 	}
@@ -140,5 +141,45 @@ func TestPriorityPlanPercentCompleteOrdersExecutionLockedAfterActive(t *testing.
 	}
 	if getPercentComplete("in_progress", missing) >= getPercentComplete("active", missing) {
 		t.Fatal("sanity: missing in_progress should sort at 0 below calculated active")
+	}
+}
+
+// Regression tests for #2705:
+// - question originated -> open must strictly increase by percent_complete.
+// - decision active -> approved must remain probeable (approved is terminal success on decision).
+// - persona approved (non-terminal shovel_ready) must NOT be treated as terminal for archive-hop.
+func TestQuestionAndDecisionPromoteProgression_GH2705(t *testing.T) {
+	t.Parallel()
+
+	qLC := bldr_lifecycle_v1.NewQuestionLifecycleBuilder().Build()
+	if qLC == nil {
+		t.Fatal("build question lifecycle: nil")
+	}
+	origPct := getPercentComplete("originated", qLC.PercentComplete)
+	openPct := getPercentComplete("open", qLC.PercentComplete)
+	answeredPct := getPercentComplete("answered", qLC.PercentComplete)
+	resolvedPct := getPercentComplete("resolved", qLC.PercentComplete)
+	if !(origPct < openPct && openPct < answeredPct && answeredPct < resolvedPct) {
+		t.Fatalf("question percent_complete not strictly increasing: originated=%v open=%v answered=%v resolved=%v",
+			origPct, openPct, answeredPct, resolvedPct)
+	}
+
+	dLC := bldr_lifecycle_v1.NewDecisionLifecycleBuilder().Build()
+	if dLC == nil {
+		t.Fatal("build decision lifecycle: nil")
+	}
+	approvedMeta := lifecycleStatusByValue(dLC, objects.ObjectStatusApproved)
+	if !approvedMeta.Terminal {
+		t.Fatal("expected decision approved status to be terminal")
+	}
+	if isNonProgressLifecycleProbeCandidate(objects.ObjectStatusApproved, approvedMeta) {
+		t.Fatal("expected decision terminal status 'approved' to remain probeable for promote")
+	}
+	if !promoteAllowsArchiveHopForStatus(objects.ObjectStatusApproved, approvedMeta, objects.ObjectStatusArchived) {
+		t.Fatal("expected decision terminal 'approved' to allow explicit --to archived")
+	}
+	// Non-terminal approved (e.g. persona/agent_task shovel_ready) must NOT allow archive hop.
+	if promoteAllowsArchiveHopForStatus(objects.ObjectStatusApproved, objects.Status{Value: objects.ObjectStatusApproved, Terminal: false}, objects.ObjectStatusArchived) {
+		t.Fatal("non-terminal approved must not allow promote --to archived")
 	}
 }
