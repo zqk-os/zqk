@@ -17,6 +17,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/swarm"
 )
 
 var (
@@ -420,6 +421,21 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 	})
 	if !ok {
 		return nil
+	}
+
+	// Best-effort attribution recording so `zqk agent usage ingest` can correlate subagent
+	// token spend back to target persona, context hash, and kernel object.
+	if strings.TrimSpace(projectRoot) != "" {
+		attr := swarm.ExtractKernelAttributionFromText(kernelCtx + "\n" + rawPrompt)
+		attr.Vendor = swarm.UsageVendorClaudeCode
+		attr.SessionID = strings.TrimSpace(hookIn.SessionID)
+		attr.SubagentType = strings.TrimSpace(subagentType)
+		if attr.KernelObjectID == "" {
+			attr.KernelObjectID = extractKernelTaskID(rawPrompt)
+		}
+		if attr.ContextHash != "" || attr.Persona != "" || attr.KernelObjectID != "" || attr.SubagentType != "" {
+			_ = swarm.AppendSubagentAttribution(projectRoot, attr)
+		}
 	}
 
 	// Deliver ZQK kernel context via additionalContext without emitting updatedInput so
