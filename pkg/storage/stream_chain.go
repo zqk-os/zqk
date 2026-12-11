@@ -31,6 +31,7 @@ const (
 	StreamFieldSigner = "signer"
 
 	streamChainTipSuffix          = ".tip"
+	streamChainTipsStateSubdir    = "stream_chain_tips"
 	streamChainScanInitialBufSize = 64 * 1024
 )
 
@@ -67,8 +68,18 @@ var (
 	streamChainCache   = make(map[string]streamChainTip)
 )
 
+// streamChainTipPath returns the sidecar tip file path stored outside the stream segment directory
+// (under .zqk/state/stream_chain_tips/<kind>/<file>.tip) so stream directories contain only segment files.
 func streamChainTipPath(segmentPath string) string {
-	return segmentPath + streamChainTipSuffix
+	clean := filepath.Clean(segmentPath)
+	kindDir := filepath.Dir(clean)
+	kindName := filepath.Base(kindDir)
+	streamsDir := filepath.Dir(kindDir)
+	if filepath.Base(streamsDir) == paths.StreamsDir {
+		dataDir := filepath.Dir(streamsDir)
+		return filepath.Join(dataDir, paths.StateDir, streamChainTipsStateSubdir, kindName, filepath.Base(clean)+streamChainTipSuffix)
+	}
+	return filepath.Join(filepath.Dir(kindDir), "."+streamChainTipsStateSubdir, kindName, filepath.Base(clean)+streamChainTipSuffix)
 }
 
 // ComputeStreamEntryHash computes a deterministic SHA-256 hex digest over the canonical JSON
@@ -175,7 +186,10 @@ func commitStreamChainTip(segmentPath string, tip streamChainTip) {
 	streamChainCacheMu.Unlock()
 
 	if data, err := json.Marshal(tip); err == nil {
-		_ = fileutil.WriteFile(streamChainTipPath(segmentPath), data, paths.FilePerm600)
+		tipPath := streamChainTipPath(segmentPath)
+		if mkErr := fileutil.EnsureDir(filepath.Dir(tipPath)); mkErr == nil {
+			_ = fileutil.WriteFile(tipPath, data, paths.FilePerm600)
+		}
 	}
 }
 
