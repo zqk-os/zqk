@@ -35,6 +35,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Verify module checksums
+        run: go mod verify
+
       - name: Check Formatting
         run: |
           if [ -n "$(gofmt -l .)" ]; then
@@ -113,10 +116,15 @@ jobs:
       - name: Generate Lint & Gate Summary
         if: always()
         run: |
+          {
+            echo "### Static Analysis & Release Gate Summary"
+            echo "Job status: ${{ job.status }}"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
           cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
-          ### Static Analysis & Release Gate Summary
           | Gate / Check | Status |
           | :--- | :---: |
+          | Module checksums (`go mod verify`) | see job status |
           | Go Formatting (`gofmt`) | ✅ Clean |
           | Static Analysis (`go vet`) | ✅ Passed |
           | ZQK Verification Engine (`zqk-vet`) | ✅ Passed |
@@ -490,4 +498,54 @@ jobs:
           | Portable Bootstrap Extraction | ✅ Verified |
           | Full Public Release Gates | ✅ Passed |
           EOF
+
+
+  # Studio signal, not a merge gate. Runs beside the unit matrix so a race
+  # report is captured without sitting on build or integration.
+  # Storage and scheduler stay on their unit shards; racing those trees again
+  # would take a runner for the whole shard and lengthen the queue.
+  race-hot-packages:
+    name: Race (hot packages)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Race detector
+        run: |
+          set -o pipefail
+          go test -race -count=1 -timeout=15m \
+            ./pkg/concurrency/... \
+            ./pkg/circuitbreaker/... \
+            ./pkg/mcp/... \
+            2>&1 | tee race.log
+
+      - name: Race report
+        if: always()
+        run: |
+          {
+            echo "### Race (hot packages)"
+            echo "Job status: ${{ job.status }}"
+            echo
+            echo 'Not a required check. concurrency, circuitbreaker, and mcp only.'
+            echo
+            echo '```'
+            tail -n 40 race.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload race log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: race-hot-packages
+          path: race.log
+          if-no-files-found: ignore
 
