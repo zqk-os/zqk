@@ -1,8 +1,11 @@
 package object
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objectget"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
@@ -10,8 +13,22 @@ import (
 // resolveGetViewAndHydration extracts view and link-hydration flags from the command.
 func resolveGetViewAndHydration(cmd *cobra.Command) (string, objectget.LinkHydration, error) {
 	viewName, _ := cmd.Flags().GetString("view")
+	viewName = strings.TrimSpace(viewName)
 	if viewName == emptyValue {
 		viewName = objectget.ViewDefault
+	}
+	switch viewName {
+	case objectget.ViewDefault,
+		objectget.ViewMilestoneCompletionReport,
+		objectget.ViewMilestoneProgressReport:
+	default:
+		return "", objectget.HydrationUnspecified, errfmt.Errorf(
+			"unknown --view %q (allowed: %s, %s, %s)",
+			viewName,
+			objectget.ViewDefault,
+			objectget.ViewMilestoneCompletionReport,
+			objectget.ViewMilestoneProgressReport,
+		)
 	}
 
 	linkHydrationRaw, _ := cmd.Flags().GetString("link-hydration")

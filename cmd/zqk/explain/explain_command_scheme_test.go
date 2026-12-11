@@ -53,7 +53,7 @@ func TestExplainCmd_CoverageElevation_SyncToKernelError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to synchronize acronyms to kernel")
 }
 
-// TestExplainCmd_CoverageElevation_EmptySchemeFallback tests fallback to static ListAll when scheme has no stored terms
+// TestExplainCmd_CoverageElevation_EmptySchemeFallback verifies unknown custom schemes fail closed instead of silently falling back
 func TestExplainCmd_CoverageElevation_EmptySchemeFallback(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: true})
 
@@ -69,15 +69,13 @@ func TestExplainCmd_CoverageElevation_EmptySchemeFallback(t *testing.T) {
 	cctx.ProjectRoot = proj.Root
 	cli.SetContext(cmd, cctx)
 
-	// List all under an empty scheme that does not exist in store -> fallback to ListAll
+	// Unknown scheme must return a non-zero error instead of silently listing default acronyms
 	cmd.SetArgs([]string{"--scheme", "VOC-NONEXISTENT-EMPTY"})
 
 	err = cmd.Execute()
-	require.NoError(t, err)
-	output := outBuf.String()
-	assert.Contains(t, output, "BLI")
-	assert.Contains(t, output, "Backlog Item")
-	assert.Contains(t, output, "PRI")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown vocabulary scheme")
+	assert.Contains(t, err.Error(), "VOC-NONEXISTENT-EMPTY")
 }
 
 // TestExplainCmd_CoverageElevation_EmptySchemeFlag tests scheme flag provided as explicit empty string

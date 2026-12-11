@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -36,6 +37,10 @@ const agentPromptAutonomyBlock = `Autonomy (routine convergence work):
 `
 
 func runTestFailuresConvergence(cliCtx *cli.Context, cmd *cobra.Command) error {
+	return runTestFailuresConvergenceWithArgs(cliCtx, cmd, nil)
+}
+
+func runTestFailuresConvergenceWithArgs(cliCtx *cli.Context, cmd *cobra.Command, args []string) error {
 	// Single ResolveProjectRoot(".") per invocation; all downstream I/O uses this value (health.jsonl,
 	// rollup JSONL, agent_prompt_runs.jsonl, agent-prompt pipeline). Do not use cliCtx.ProjectRoot —
 	// merged config can point at the real repo and bypass ZQK_TEST_ROOT in subprocess tests.
@@ -50,6 +55,14 @@ func runTestFailuresConvergence(cliCtx *cli.Context, cmd *cobra.Command) error {
 	}
 
 	sessionID, _ := cmd.Flags().GetString("session-id") //nolint:errcheck // optional flag
+	if strings.TrimSpace(sessionID) == emptyValue && len(args) > 0 && strings.TrimSpace(args[0]) != emptyValue {
+		sessionID = strings.TrimSpace(args[0])
+	}
+	if strings.TrimSpace(sessionID) == emptyValue && subcommandUseWord(cmd) == "promotion-readiness" {
+		if envID := strings.TrimSpace(os.Getenv("CONVERGENCE_SESSION_ID")); envID != emptyValue {
+			sessionID = envID
+		}
+	}
 	currentPhase, _ := cmd.Flags().GetString("current-phase")
 	flowVariant, _ := cmd.Flags().GetString("flow-variant")
 	persistSession, _ := cmd.Flags().GetBool("persist-session") //nolint:errcheck // optional
@@ -109,6 +122,14 @@ func runTestFailuresConvergence(cliCtx *cli.Context, cmd *cobra.Command) error {
 		effCurrentPhase, effFlowVariant, sessionRoutingMeta, beforeStateSnapshot, sessionPredictions, sessionThresholds, rerr = resolveConvergenceRoutingForCLI(cmd, sessionID, currentPhase, flowVariant, skipSessionCtx)
 		if rerr != nil {
 			return rerr
+		}
+		if !skipSessionCtx && sessionRoutingMeta != nil {
+			if readOK, ok := sessionRoutingMeta["read_ok"].(bool); ok && !readOK {
+				if readErrStr, _ := sessionRoutingMeta["read_error"].(string); readErrStr != emptyValue {
+					return errfmt.Errorf("convergence session %q not found: %s", sessionID, readErrStr)
+				}
+				return errfmt.Errorf("convergence session %q not found", sessionID)
+			}
 		}
 		surfaceID := schedpkg.EvaluationSurfaceIDFromRoutingMeta(sessionRoutingMeta)
 		if surfaceID == schedpkg.EvaluationSurfaceCEFDiamondScorecard {
@@ -446,5 +467,5 @@ func runTestFailuresConvergenceFromCmd(cmd *cobra.Command, args []string) error 
 	if ctx == nil {
 		return errfmt.Errorf("failed to get context")
 	}
-	return runTestFailuresConvergence(ctx, cmd)
+	return runTestFailuresConvergenceWithArgs(ctx, cmd, args)
 }

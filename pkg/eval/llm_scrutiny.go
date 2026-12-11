@@ -80,14 +80,22 @@ type ModelRankingMetrics struct {
 	TuningFeedback     []string `json:"tuning_feedback"`
 }
 
+// ScannedLocation records a directory or file inspected during log discovery and how many logs matched.
+type ScannedLocation struct {
+	Path      string `json:"path" yaml:"path"`
+	Scope     string `json:"scope" yaml:"scope"`
+	LogsFound int    `json:"logs_found" yaml:"logs_found"`
+}
+
 // ScrutinyReport encapsulates the complete scrutiny ranking outcome.
 type ScrutinyReport struct {
-	GeneratedAt       time.Time             `json:"generated_at"`
-	LogsParsed        int                   `json:"logs_parsed"`
-	TotalInteractions int                   `json:"total_interactions"`
-	ModelsScrutinized int                   `json:"models_scrutinized"`
-	Rankings          []ModelRankingMetrics `json:"rankings"`
-	Summary           string                `json:"summary"`
+	GeneratedAt       time.Time             `json:"generated_at" yaml:"generated_at"`
+	LogsParsed        int                   `json:"logs_parsed" yaml:"logs_parsed"`
+	ScannedLocations  []ScannedLocation     `json:"scanned_locations,omitempty" yaml:"scanned_locations,omitempty"`
+	TotalInteractions int                   `json:"total_interactions" yaml:"total_interactions"`
+	ModelsScrutinized int                   `json:"models_scrutinized" yaml:"models_scrutinized"`
+	Rankings          []ModelRankingMetrics `json:"rankings" yaml:"rankings"`
+	Summary           string                `json:"summary" yaml:"summary"`
 }
 
 // ScrutinyOptions controls log discovery, filtering, and report constraints.
@@ -189,9 +197,15 @@ func (p *LLMScrutinyParser) ParseTranscriptJSONL(r io.Reader, sourceName string)
 	return interactions, scanner.Err()
 }
 
+func sanitizeModelName(m string) string {
+	m = strings.TrimSpace(m)
+	m = strings.Trim(m, `"'`)
+	return strings.TrimSpace(m)
+}
+
 func extractSubagentModel(step transcriptStepRaw, fallback string) string {
 	if step.Type != "PLANNER_RESPONSE" || len(step.ToolCalls) == 0 {
-		return fallback
+		return sanitizeModelName(fallback)
 	}
 	var tcalls []transcriptToolCallRaw
 	if err := json.Unmarshal(step.ToolCalls, &tcalls); err == nil {
@@ -199,7 +213,7 @@ func extractSubagentModel(step transcriptStepRaw, fallback string) string {
 			if tc.Name == "invoke_subagent" {
 				var args map[string]any
 				if err := json.Unmarshal(tc.Args, &args); err == nil {
-					m := stringVal(args["Model"])
+					m := sanitizeModelName(stringVal(args["Model"]))
 					if m != "" && m != "inherit" {
 						return m
 					}
@@ -207,7 +221,7 @@ func extractSubagentModel(step transcriptStepRaw, fallback string) string {
 			}
 		}
 	}
-	return fallback
+	return sanitizeModelName(fallback)
 }
 
 func parsePlannerStep(step transcriptStepRaw, sourceName, model string) LLMInteraction {
@@ -371,47 +385,62 @@ func (p *LLMScrutinyParser) ParseLLMTraceLog(r io.Reader, sourceName string) ([]
 
 // DiscoverLogs finds all relevant transcript, trace, and telemetry log files.
 func DiscoverLogs(baseDir string, since time.Duration, includeHarness bool) ([]string, error) {
+	candidates, _, err := DiscoverLogsDetailed(baseDir, since, includeHarness)
+	return candidates, err
+}
+
+// DiscoverLogsDetailed discovers log files and records each scanned location and its match count.
+// When includeUserLogs is false, discovery is strictly scoped to baseDir.
+func DiscoverLogsDetailed(baseDir string, since time.Duration, includeUserLogs bool) ([]string, []ScannedLocation, error) {
 	var candidates []string
+	var locations []ScannedLocation
 	cutoff := time.Now().Add(-since)
 
-	walkFn := func(path string, info os.FileInfo, err error) error {
-		if err != nil {
+	scanDir := func(dir, scope string) {
+		found := 0
+		walkFn := func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return nil
+			}
+			if info.IsDir() {
+				return nil
+			}
+			if since > 0 && info.ModTime().Before(cutoff) {
+				return nil
+			}
+			name := info.Name()
+			if (strings.HasPrefix(name, "transcript") && strings.HasSuffix(name, ".jsonl")) ||
+				(strings.HasPrefix(name, "llm-trace-") && strings.HasSuffix(name, ".log")) {
+				candidates = append(candidates, path)
+				found++
+			}
 			return nil
 		}
-		if info.IsDir() {
-			return nil
-		}
-		if since > 0 && info.ModTime().Before(cutoff) {
-			return nil
-		}
-		name := info.Name()
-		if strings.HasPrefix(name, "transcript") && strings.HasSuffix(name, ".jsonl") {
-			candidates = append(candidates, path)
-		} else if strings.HasPrefix(name, "llm-trace-") && strings.HasSuffix(name, ".log") {
-			candidates = append(candidates, path)
-		}
-		return nil
-	}
-
-	if baseDir != "" {
-		if walkErr := filepath.Walk(baseDir, walkFn); walkErr != nil {
+		if walkErr := filepath.Walk(dir, walkFn); walkErr != nil {
 			logging.LogSwallowedError(walkErr)
 		}
+		locations = append(locations, ScannedLocation{
+			Path:      filepath.Clean(dir),
+			Scope:     scope,
+			LogsFound: found,
+		})
 	}
 
-	// Also discover standard Antigravity harness logs if requested
-	if includeHarness {
+	if strings.TrimSpace(baseDir) != "" {
+		scanDir(baseDir, "project")
+	}
+
+	// Only discover user-level / machine-wide harness logs when explicitly opted in.
+	if includeUserLogs {
 		if home, homeErr := fileutil.UserHomeDir(); homeErr == nil && home != "" {
 			harnessBrain := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
 			if _, err := fileutil.Stat(harnessBrain); err == nil {
-				if walkErr := filepath.Walk(harnessBrain, walkFn); walkErr != nil {
-					logging.LogSwallowedError(walkErr)
-				}
+				scanDir(harnessBrain, "user")
 			}
 		}
 	}
 
-	return candidates, nil
+	return candidates, locations, nil
 }
 
 // ScrutinyEvaluator aggregates interactions and calculates multi-model correctness rankings.
@@ -442,8 +471,8 @@ func (e *ScrutinyEvaluator) Evaluate(interactions []LLMInteraction) ScrutinyRepo
 func aggregateModelMetrics(interactions []LLMInteraction) map[string]*ModelRankingMetrics {
 	modelMap := make(map[string]*ModelRankingMetrics)
 	for _, item := range interactions {
-		m := item.Model
-		if strings.TrimSpace(m) == "" {
+		m := sanitizeModelName(item.Model)
+		if m == "" {
 			m = "unknown-model"
 		}
 		rec, exists := modelMap[m]
@@ -577,8 +606,16 @@ func FormatTable(rep ScrutinyReport) string {
 	b.WriteString("                 LLM INTERACTION SCRUTINY & MODEL CORRECTNESS RANKING\n")
 	b.WriteString("========================================================================================\n")
 	fmt.Fprintf(&b, "Generated At       : %s\n", rep.GeneratedAt.Format(time.RFC3339))
+	fmt.Fprintf(&b, "Logs Parsed        : %d\n", rep.LogsParsed)
 	fmt.Fprintf(&b, "Total Interactions : %d\n", rep.TotalInteractions)
-	fmt.Fprintf(&b, "Models Evaluated   : %d\n\n", rep.ModelsScrutinized)
+	fmt.Fprintf(&b, "Models Evaluated   : %d\n", rep.ModelsScrutinized)
+	if len(rep.ScannedLocations) > 0 {
+		b.WriteString("Scanned Locations  :\n")
+		for _, loc := range rep.ScannedLocations {
+			fmt.Fprintf(&b, "  • [%s] %s (%d log(s))\n", loc.Scope, loc.Path, loc.LogsFound)
+		}
+	}
+	b.WriteString("\n")
 
 	b.WriteString(fmt.Sprintf("%-5s %-25s %-12s %-8s %-10s %-12s %-8s\n",
 		"RANK", "MODEL", "PROVIDER", "TOTAL", "SUCCESS", "SYNTAX-OK", "SCORE"))
@@ -609,8 +646,16 @@ func FormatMarkdown(rep ScrutinyReport) string {
 	var b strings.Builder
 	b.WriteString("# LLM Interaction Scrutiny & Model Correctness Ranking\n\n")
 	fmt.Fprintf(&b, "- **Generated At**: `%s`\n", rep.GeneratedAt.Format(time.RFC3339))
+	fmt.Fprintf(&b, "- **Logs Parsed**: `%d`\n", rep.LogsParsed)
 	fmt.Fprintf(&b, "- **Total Interactions**: `%d`\n", rep.TotalInteractions)
-	fmt.Fprintf(&b, "- **Models Scrutinized**: `%d`\n\n", rep.ModelsScrutinized)
+	fmt.Fprintf(&b, "- **Models Scrutinized**: `%d`\n", rep.ModelsScrutinized)
+	if len(rep.ScannedLocations) > 0 {
+		b.WriteString("- **Scanned Locations**:\n")
+		for _, loc := range rep.ScannedLocations {
+			fmt.Fprintf(&b, "  - `[%s]` `%s` (%d log(s))\n", loc.Scope, loc.Path, loc.LogsFound)
+		}
+	}
+	b.WriteString("\n")
 
 	b.WriteString("| Rank | Model | Provider | Interactions | Success Rate | Syntax Accuracy | Composite Score |\n")
 	b.WriteString("|:----:|:------|:---------|:------------:|:------------:|:---------------:|:---------------:|\n")

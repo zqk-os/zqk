@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -134,5 +137,76 @@ func TestClaimTaskForExecute_NonAgentTask(t *testing.T) {
 	bli := map[string]any{objects.FieldKeyKind: objects.KindBacklogItem}
 	if err := claimTaskForExecute(nil, nil, "BLI-1", bli); err != nil {
 		t.Fatalf("expected nil for non-agent task, got: %v", err)
+	}
+}
+
+func TestRunAgentClaimGate_ReadOnlyDefaultNoOrphanTasks(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	sec := pkgctx.NewSystemSecurityContext()
+	countTasks := func() int {
+		t.Helper()
+		res, err := provider.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindAgentTask})
+		if err != nil {
+			t.Fatalf("list agent_task: %v", err)
+		}
+		if res == nil {
+			return 0
+		}
+		return len(res.Objects)
+	}
+
+	before := countTasks()
+	for i := 0; i < 3; i++ {
+		_, err := executeAgentCommand(t, tempDir, provider, "claim-gate", "--by", "seat-readonly-check")
+		if err == nil {
+			t.Fatalf("call %d: expected non-zero error when seat holds no claim", i+1)
+		}
+		if got := countTasks(); got != before {
+			t.Fatalf("call %d: default claim-gate must be read-only; agent_task count changed from %d to %d", i+1, before, got)
+		}
+	}
+}
+
+func TestRunAgentClaimGate_AutoAssignMintsValidReusableFallback(t *testing.T) {
+	tempDir, provider, cleanup := setupAgentInProcessProject(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	sec := pkgctx.NewSystemSecurityContext()
+	countTasks := func() int {
+		t.Helper()
+		res, err := provider.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{Kind: objects.KindAgentTask})
+		if err != nil {
+			t.Fatalf("list agent_task: %v", err)
+		}
+		if res == nil {
+			return 0
+		}
+		return len(res.Objects)
+	}
+
+	before := countTasks()
+	_, err1 := executeAgentCommand(t, tempDir, provider, "claim-gate", "--by", "seat-auto-fallback", "--auto-assign")
+	if err1 == nil {
+		t.Fatalf("expected first --auto-assign call to interrupt onto minted fallback")
+	}
+	if strings.Contains(err1.Error(), "assignee_persona_ref is required") {
+		t.Fatalf("minted fallback ATK failed Tier 2 validation: %v", err1)
+	}
+	afterFirst := countTasks()
+	if afterFirst != before+1 {
+		t.Fatalf("expected exactly 1 fallback ATK minted, before=%d after=%d", before, afterFirst)
+	}
+
+	// Second call now holds the live fallback claim and must pass without minting another ATK.
+	_, err2 := executeAgentCommand(t, tempDir, provider, "claim-gate", "--by", "seat-auto-fallback", "--auto-assign")
+	if err2 != nil {
+		t.Fatalf("expected second call to allow with live fallback claim, got: %v", err2)
+	}
+	if afterSecond := countTasks(); afterSecond != afterFirst {
+		t.Fatalf("second call must not mint another ATK, want %d got %d", afterFirst, afterSecond)
 	}
 }

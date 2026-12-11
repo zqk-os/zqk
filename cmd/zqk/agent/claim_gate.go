@@ -53,14 +53,14 @@ func runAgentClaimGate(cmd *cobra.Command, _ []string, proc *cli.Processor) erro
 	opts := agentclaim.GateOptions{
 		Assignment:        assignment,
 		RequireAssignment: requireAssignment,
-		EmptyPoolFallback: func() (string, bool, error) {
-			return agentclaim.ReclaimOrMintFallback(ctx, proc.Storage(), sec, claimant, proc.ProjectRoot())
-		},
 	}
 	if autoAssign {
 		opts.Mode = agentclaim.GateModeAutoAssign
 		opts.AutoClaim = func() (string, error) {
 			return agentclaim.ClaimNextOccupiable(ctx, proc.Storage(), sec, claimant, assignment, proc.ProjectRoot())
+		}
+		opts.EmptyPoolFallback = func() (string, bool, error) {
+			return agentclaim.ReclaimOrMintFallback(ctx, proc.Storage(), sec, claimant, proc.ProjectRoot())
 		}
 	}
 

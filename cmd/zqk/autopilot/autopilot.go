@@ -3,6 +3,7 @@ package autopilot
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -51,6 +52,48 @@ Examples:
 	return cmd
 }
 
+// AutopilotSummary describes the planned or executed autopilot convergence run.
+type AutopilotSummary struct {
+	DryRun       bool     `json:"dry_run" yaml:"dry_run"`
+	PlanID       string   `json:"plan_id,omitempty" yaml:"plan_id,omitempty"`
+	Intent       string   `json:"intent,omitempty" yaml:"intent,omitempty"`
+	Model        string   `json:"model,omitempty" yaml:"model,omitempty"`
+	BudgetTokens int      `json:"budget_tokens" yaml:"budget_tokens"`
+	Verify       bool     `json:"verify" yaml:"verify"`
+	PlannedSteps []string `json:"planned_steps" yaml:"planned_steps"`
+	Summary      string   `json:"summary" yaml:"summary"`
+}
+
+func formatAutopilotSummaryText(s *AutopilotSummary) string {
+	var b strings.Builder
+	modeLabel := "Autopilot"
+	if s.DryRun {
+		modeLabel = "Autopilot Dry-Run"
+	}
+	fmt.Fprintf(&b, "%s Summary\n", modeLabel)
+	if s.PlanID != "" {
+		fmt.Fprintf(&b, "  Target Plan   : %s\n", s.PlanID)
+	}
+	if s.Intent != "" {
+		fmt.Fprintf(&b, "  Intent        : %s\n", s.Intent)
+	}
+	modelDisplay := s.Model
+	if modelDisplay == "" {
+		modelDisplay = "(none discovered)"
+	}
+	fmt.Fprintf(&b, "  Model         : %s\n", modelDisplay)
+	fmt.Fprintf(&b, "  Token Budget  : %d\n", s.BudgetTokens)
+	fmt.Fprintf(&b, "  Verify Gates  : %v\n", s.Verify)
+	if len(s.PlannedSteps) > 0 {
+		b.WriteString("  Planned Steps :\n")
+		for _, step := range s.PlannedSteps {
+			fmt.Fprintf(&b, "    - %s\n", step)
+		}
+	}
+	fmt.Fprintf(&b, "  Status        : %s\n", s.Summary)
+	return b.String()
+}
+
 func runAutopilot(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 	ctx := proc.OperationContext()
 	sec := proc.SecurityContext()
@@ -76,16 +119,26 @@ func runAutopilot(cmd *cobra.Command, args []string, proc *cli.Processor) error 
 		Harvester:    llm.NewLocalEngineHarvester(500 * time.Millisecond),
 	}
 
-	return ExecuteAutopilot(ctx, sec, proc.Storage(), opts, cmd.OutOrStdout())
+	summary, err := PlanAutopilot(ctx, sec, proc.Storage(), opts)
+	if err != nil {
+		return err
+	}
+
+	switch cli.GetFormat(cmd) {
+	case cli.FormatJSON, cli.FormatYAML:
+		return cli.FormatOutput(cmd, summary)
+	default:
+		return cli.WriteOutput(cmd, []byte(formatAutopilotSummaryText(summary)))
+	}
 }
 
-// ExecuteAutopilot runs the core convergence lifecycle engine fail-closed.
-func ExecuteAutopilot(ctx context.Context, sec *pkgctx.SecurityContext, store storage.ObjectStorageProvider, opts AutopilotOptions, out any) error {
+// PlanAutopilot validates inputs, resolves target plan/model, and returns a structured execution plan.
+func PlanAutopilot(ctx context.Context, sec *pkgctx.SecurityContext, store storage.ObjectStorageProvider, opts AutopilotOptions) (*AutopilotSummary, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if opts.BudgetTokens <= 0 {
-		return fmt.Errorf("autopilot fail-closed: token budget must be positive, got %d", opts.BudgetTokens)
+		return nil, fmt.Errorf("autopilot fail-closed: token budget must be positive, got %d", opts.BudgetTokens)
 	}
 
 	targetPlanID := strings.TrimSpace(opts.PlanID)
@@ -105,17 +158,64 @@ func ExecuteAutopilot(ctx context.Context, sec *pkgctx.SecurityContext, store st
 		}
 	}
 
-	if targetPlanID == "" && strings.TrimSpace(opts.Intent) == "" {
-		return fmt.Errorf("autopilot fail-closed: neither priority plan nor natural language intent provided")
+	trimmedIntent := strings.TrimSpace(opts.Intent)
+	if targetPlanID == "" && trimmedIntent == "" {
+		return nil, fmt.Errorf("autopilot fail-closed: neither priority plan nor natural language intent provided")
 	}
 
 	// 2. Discover local models via Harvester if model is unspecified
-	if opts.Model == "" && opts.Harvester != nil {
+	resolvedModel := strings.TrimSpace(opts.Model)
+	if resolvedModel == "" && opts.Harvester != nil {
 		endpoints, err := opts.Harvester.Discover(ctx)
 		if err == nil && len(endpoints) > 0 {
-			opts.Model = endpoints[0].BaseURL
+			resolvedModel = endpoints[0].BaseURL
 		}
 	}
 
+	var steps []string
+	if targetPlanID != "" {
+		steps = append(steps, fmt.Sprintf("orchestrate priority plan %s within %d token budget", targetPlanID, opts.BudgetTokens))
+	} else {
+		steps = append(steps, fmt.Sprintf("objectify intent %q within %d token budget", trimmedIntent, opts.BudgetTokens))
+	}
+	if resolvedModel != "" {
+		steps = append(steps, fmt.Sprintf("bind model endpoint %s", resolvedModel))
+	} else {
+		steps = append(steps, "no local model endpoint discovered; requires explicit --model or running local engine")
+	}
+	if opts.Verify {
+		steps = append(steps, "enforce DoD criteria verification and QA certification")
+	}
+
+	summaryText := "Autopilot convergence plan prepared."
+	if opts.DryRun {
+		if targetPlanID != "" {
+			summaryText = fmt.Sprintf("Dry-run complete: would orchestrate plan %s (no storage mutations performed).", targetPlanID)
+		} else {
+			summaryText = fmt.Sprintf("Dry-run complete: would objectify and execute intent %q (no storage mutations performed).", trimmedIntent)
+		}
+	}
+
+	return &AutopilotSummary{
+		DryRun:       opts.DryRun,
+		PlanID:       targetPlanID,
+		Intent:       trimmedIntent,
+		Model:        resolvedModel,
+		BudgetTokens: opts.BudgetTokens,
+		Verify:       opts.Verify,
+		PlannedSteps: steps,
+		Summary:      summaryText,
+	}, nil
+}
+
+// ExecuteAutopilot runs the core convergence lifecycle engine fail-closed.
+func ExecuteAutopilot(ctx context.Context, sec *pkgctx.SecurityContext, store storage.ObjectStorageProvider, opts AutopilotOptions, out any) error {
+	summary, err := PlanAutopilot(ctx, sec, store, opts)
+	if err != nil {
+		return err
+	}
+	if w, ok := out.(io.Writer); ok && w != nil {
+		_, _ = io.WriteString(w, formatAutopilotSummaryText(summary))
+	}
 	return nil
 }

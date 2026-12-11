@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -258,102 +259,126 @@ func evalStatusStr(passed bool) string {
 }
 
 func newLLMScrutinyCmd() *cobra.Command {
-	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewEvalLlmScrutinyCommandBuilder(), &cobra.Command{
-		RunE: func(cmd *cobra.Command, args []string) error {
-			logsFlag, logsErr := cmd.Flags().GetString("logs")
-			modelFilter, modelErr := cmd.Flags().GetString("model")
-			sinceFlag, sinceErr := cmd.Flags().GetDuration("since")
-			topFlag, topErr := cmd.Flags().GetInt("top")
-			formatFlag, formatErr := cmd.Flags().GetString("format")
-			if logsErr != nil || modelErr != nil || sinceErr != nil || topErr != nil || formatErr != nil {
-				return errfmt.Errorf("failed to parse scrutiny flags")
-			}
-
-			root := resolveRoot(cmd)
-			var logFiles []string
-			if strings.TrimSpace(logsFlag) != "" {
-				info, err := fileutil.Stat(logsFlag)
-				if err != nil {
-					return errfmt.Errorf("failed to access logs path: %w", err)
-				}
-				if info.IsDir() {
-					discovered, discErr := eval.DiscoverLogs(logsFlag, sinceFlag, false)
-					if discErr == nil {
-						logFiles = discovered
-					}
-				} else {
-					logFiles = []string{logsFlag}
-				}
-			} else {
-				discovered, discErr := eval.DiscoverLogs(root, sinceFlag, true)
-				if discErr == nil {
-					logFiles = discovered
-				}
-			}
-
-			parser := eval.NewLLMScrutinyParser()
-			var allInteractions []eval.LLMInteraction
-
-			for _, path := range logFiles {
-				f, err := fileutil.Open(path)
-				if err != nil {
-					continue
-				}
-				var (
-					items    []eval.LLMInteraction
-					parseErr error
-				)
-				if strings.HasSuffix(path, ".jsonl") {
-					items, parseErr = parser.ParseTranscriptJSONL(f, path)
-				} else if strings.HasSuffix(path, ".log") {
-					items, parseErr = parser.ParseLLMTraceLog(f, path)
-				}
-				if closeErr := f.Close(); closeErr != nil {
-					logging.LogSwallowedError(closeErr)
-				}
-				if parseErr != nil {
-					logging.LogSwallowedError(parseErr)
-				}
-
-				for _, item := range items {
-					if modelFilter != "" && !strings.EqualFold(item.Model, modelFilter) {
-						continue
-					}
-					allInteractions = append(allInteractions, item)
-				}
-			}
-
-			evaluator := eval.NewScrutinyEvaluator()
-			report := evaluator.Evaluate(allInteractions)
-			report.LogsParsed = len(logFiles)
-			if saveErr := eval.SaveMetrics(root, report); saveErr != nil {
-				logging.LogSwallowedError(saveErr)
-			}
-
-			if topFlag > 0 && len(report.Rankings) > topFlag {
-				report.Rankings = report.Rankings[:topFlag]
-			}
-
-			switch strings.ToLower(strings.TrimSpace(formatFlag)) {
-			case "json":
-				data, err := json.MarshalIndent(report, "", "  ")
-				if err != nil {
-					return err
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), string(data))
-			case "yaml", "yml":
-				data, err := yaml.Marshal(report)
-				if err != nil {
-					return err
-				}
-				fmt.Fprint(cmd.OutOrStdout(), string(data))
-			case "md", "markdown":
-				fmt.Fprint(cmd.OutOrStdout(), eval.FormatMarkdown(report))
-			default:
-				fmt.Fprint(cmd.OutOrStdout(), eval.FormatTable(report))
-			}
-
-			return nil
-		},
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewEvalLlmScrutinyCommandBuilder(), &cobra.Command{
+		RunE: runLLMScrutiny,
 	})
+	cmd.Flags().Bool("include-user-logs", false, "Include user-level / machine-wide agent harness logs outside the project root")
+	return cmd
+}
+
+func discoverScrutinyLogs(root, logsFlag string, sinceFlag time.Duration, includeUserLogs bool) ([]string, []eval.ScannedLocation, error) {
+	if strings.TrimSpace(logsFlag) != "" {
+		info, err := fileutil.Stat(logsFlag)
+		if err != nil {
+			return nil, nil, errfmt.Errorf("failed to access logs path: %w", err)
+		}
+		if info.IsDir() {
+			discovered, locs, discErr := eval.DiscoverLogsDetailed(logsFlag, sinceFlag, false)
+			if discErr != nil {
+				logging.LogSwallowedError(discErr)
+			}
+			for i := range locs {
+				locs[i].Scope = "explicit"
+			}
+			return discovered, locs, nil
+		}
+		return []string{logsFlag}, []eval.ScannedLocation{{
+			Path:      filepath.Clean(logsFlag),
+			Scope:     "explicit",
+			LogsFound: 1,
+		}}, nil
+	}
+	discovered, locs, discErr := eval.DiscoverLogsDetailed(root, sinceFlag, includeUserLogs)
+	if discErr != nil {
+		logging.LogSwallowedError(discErr)
+	}
+	return discovered, locs, nil
+}
+
+func parseScrutinyLogs(logFiles []string, modelFilter string) []eval.LLMInteraction {
+	parser := eval.NewLLMScrutinyParser()
+	var allInteractions []eval.LLMInteraction
+	for _, path := range logFiles {
+		f, err := fileutil.Open(path)
+		if err != nil {
+			continue
+		}
+		var (
+			items    []eval.LLMInteraction
+			parseErr error
+		)
+		if strings.HasSuffix(path, ".jsonl") {
+			items, parseErr = parser.ParseTranscriptJSONL(f, path)
+		} else if strings.HasSuffix(path, ".log") {
+			items, parseErr = parser.ParseLLMTraceLog(f, path)
+		}
+		if closeErr := f.Close(); closeErr != nil {
+			logging.LogSwallowedError(closeErr)
+		}
+		if parseErr != nil {
+			logging.LogSwallowedError(parseErr)
+		}
+		for _, item := range items {
+			if modelFilter != "" && !strings.EqualFold(strings.Trim(item.Model, `"'`), strings.Trim(modelFilter, `"'`)) {
+				continue
+			}
+			allInteractions = append(allInteractions, item)
+		}
+	}
+	return allInteractions
+}
+
+func renderLLMScrutinyOutput(out io.Writer, formatFlag string, report eval.ScrutinyReport) error {
+	switch strings.ToLower(strings.TrimSpace(formatFlag)) {
+	case "json":
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, string(data))
+	case "yaml", "yml":
+		data, err := yaml.Marshal(report)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, string(data))
+	case "md", "markdown":
+		fmt.Fprint(out, eval.FormatMarkdown(report))
+	default:
+		fmt.Fprint(out, eval.FormatTable(report))
+	}
+	return nil
+}
+
+func runLLMScrutiny(cmd *cobra.Command, args []string) error {
+	logsFlag, logsErr := cmd.Flags().GetString("logs")
+	modelFilter, modelErr := cmd.Flags().GetString("model")
+	sinceFlag, sinceErr := cmd.Flags().GetDuration("since")
+	topFlag, topErr := cmd.Flags().GetInt("top")
+	formatFlag, formatErr := cmd.Flags().GetString("format")
+	includeUserLogs, userLogsErr := cmd.Flags().GetBool("include-user-logs")
+	if logsErr != nil || modelErr != nil || sinceErr != nil || topErr != nil || formatErr != nil || userLogsErr != nil {
+		return errfmt.Errorf("failed to parse scrutiny flags")
+	}
+
+	root := resolveRoot(cmd)
+	logFiles, scannedLocations, err := discoverScrutinyLogs(root, logsFlag, sinceFlag, includeUserLogs)
+	if err != nil {
+		return err
+	}
+
+	allInteractions := parseScrutinyLogs(logFiles, modelFilter)
+	evaluator := eval.NewScrutinyEvaluator()
+	report := evaluator.Evaluate(allInteractions)
+	report.LogsParsed = len(logFiles)
+	report.ScannedLocations = scannedLocations
+	if saveErr := eval.SaveMetrics(root, report); saveErr != nil {
+		logging.LogSwallowedError(saveErr)
+	}
+
+	if topFlag > 0 && len(report.Rankings) > topFlag {
+		report.Rankings = report.Rankings[:topFlag]
+	}
+
+	return renderLLMScrutinyOutput(cmd.OutOrStdout(), formatFlag, report)
 }

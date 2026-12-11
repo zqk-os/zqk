@@ -105,9 +105,10 @@ func TestElevation_Agent_Evaluate_Branches(t *testing.T) {
 	assert.ErrorContains(t, err, "requires --session-id")
 
 	// Valid evaluate-run
-	out, err := executeAgentCommand(t, tempDir, provider, "evaluate-run", "--session-id", "SES-ELEVATION-001")
+	seedEvaluateTestSession(t, provider, "CVS-ELEVATION-001")
+	out, err := executeAgentCommand(t, tempDir, provider, "evaluate-run", "--session-id", "CVS-ELEVATION-001")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Evaluated session SES-ELEVATION-001")
+	assert.Contains(t, out, "Evaluated session CVS-ELEVATION-001")
 
 	// Verify AuditEvent was created in storage
 	ctx := context.Background()

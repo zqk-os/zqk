@@ -23,12 +23,23 @@ func NewEvaluateCmd() *cobra.Command {
 			return errfmt.Errorf("project root is required")
 		}
 
+		ctx, secCtx, sp := proc.StorageTuple()
+
+		if sp == nil {
+			return errfmt.Errorf("storage provider unavailable")
+		}
+		sessionObj, readErr := sp.Read(ctx, secCtx, sessionID)
+		if readErr != nil || sessionObj == nil {
+			if readErr != nil {
+				return errfmt.Newf("session %q not found", sessionID).Wrap(readErr)
+			}
+			return errfmt.Errorf("session %q not found", sessionID)
+		}
+
 		// Simulated policy check
 		violations := []string{}
 
 		adherence := len(violations) == 0
-
-		ctx, secCtx, sp := proc.StorageTuple()
 
 		// Emit telemetry
 		evalEvent := map[string]any{
@@ -45,6 +56,17 @@ func NewEvaluateCmd() *cobra.Command {
 
 		if err := sp.Create(ctx, secCtx, evalEvent); err != nil {
 			return errfmt.Newf("failed to create evaluation audit event").Wrap(err)
+		}
+
+		switch cli.GetFormat(cmd) {
+		case cli.FormatJSON, cli.FormatYAML:
+			payload := map[string]any{
+				"session_id":      sessionID,
+				"adherence":       adherence,
+				"violations":      violations,
+				"violation_count": len(violations),
+			}
+			return cli.FormatOutput(cmd, payload)
 		}
 
 		out := fmt.Sprintf("Evaluated session %s: Adherence=%v, Violations=%d\n", sessionID, adherence, len(violations))
