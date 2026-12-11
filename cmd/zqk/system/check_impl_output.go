@@ -54,6 +54,7 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 	results = detectOrphanedFiles(cmd, ctx.ProjectRoot, results, autoFix)
 	results = appendTrackedKeystoreResults(cmd, ctx.ProjectRoot, results)
 	results = appendCredentialsIntegrityResults(cmd, ctx.ProjectRoot, results)
+	results = appendAgentIdentityCheckResults(cmd, ctx.ProjectRoot, results)
 	results = appendBuiltinSpecsFreshnessResults(cmd, ctx.ProjectRoot, results)
 
 	if layer, err := cmd.Flags().GetInt("layer"); err == nil && layer >= 0 && layer <= 3 {

@@ -21,6 +21,10 @@ func NewStateJournalCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddIntFlag("limit", "n", 20, "Maximum number of journal mutations to return")
 	builder.AddBoolFlag("verify", "", false, "Verify cryptographic hash chain integrity across stored journal entries")
+	builder.AddStringFlag("account", "", "", "Filter journal entries by account ID")
+	builder.AddStringFlag("persona", "", "", "Filter journal entries by persona ID")
+	builder.AddStringFlag("session", "", "", "Filter journal entries by kernel session ID")
+	builder.AddStringFlag("host-session", "", "", "Filter journal entries by host session ID")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd

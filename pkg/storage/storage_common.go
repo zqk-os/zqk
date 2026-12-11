@@ -17,7 +17,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/validation"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -190,6 +189,7 @@ func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgct
 			delete(obj, "cas_address")
 			delete(obj, "hash")
 		}
+		ensureUpdateProvenance(ctx, obj, secCtx, actor, now)
 	}
 
 	// Inject version_context defaulting to 'default' if missing (Ontology Layer Scoping)
@@ -297,7 +297,7 @@ func formatInvalidIDFormatError(v *validation.IDValidator, kind, id string) erro
 }
 
 // ensureCreateProvenance populates the common provenance block on newly created objects
-// with at least the creating actor, creation timestamp, and active session ID (when present).
+// with the full active identity record (account, roles, persona, agent, kernel session, host session, parent session).
 func ensureCreateProvenance(ctx context.Context, obj map[string]any, secCtx *pkgctx.SecurityContext, defaultActor, defaultTimestamp string) {
 	if obj == nil {
 		return
@@ -315,23 +315,73 @@ func ensureCreateProvenance(ctx context.Context, obj map[string]any, secCtx *pkg
 		createdAt = defaultTimestamp
 	}
 
-	sessionID := pkgctx.GetSessionID(ctx)
-	if sessionID == emptyValue {
-		sessionID = strings.TrimSpace(zqkenv.SessionID().Get())
+	rec := pkgctx.BuildIdentityRecord(ctx, secCtx)
+	if rec.AccountID == emptyValue {
+		rec.AccountID = actor
 	}
 
 	prov := map[string]any{
 		"actor":      actor,
+		"account_id": rec.AccountID,
 		"created_at": createdAt,
 	}
-	if sessionID != emptyValue {
-		prov["session_id"] = sessionID
+	if len(rec.Roles) > 0 {
+		prov["roles"] = rec.Roles
 	}
-	if secCtx != nil && strings.TrimSpace(secCtx.PersonaID) != emptyValue {
-		prov["persona_id"] = strings.TrimSpace(secCtx.PersonaID)
+	if rec.SessionID != emptyValue {
+		prov["session_id"] = rec.SessionID
 	}
-	if agentID := strings.TrimSpace(zqkenv.AgentID().Get()); agentID != emptyValue {
-		prov["agent_id"] = agentID
+	if rec.HostSessionID != emptyValue {
+		prov["host_session_id"] = rec.HostSessionID
+	}
+	if rec.ParentSessionID != emptyValue {
+		prov["parent_session_id"] = rec.ParentSessionID
+	}
+	if rec.PersonaID != emptyValue {
+		prov["persona_id"] = rec.PersonaID
+	}
+	if rec.AgentID != emptyValue {
+		prov["agent_id"] = rec.AgentID
 	}
 	obj[objects.FieldKeyProvenance] = prov
+}
+
+// ensureUpdateProvenance records the mutating identity on update while preserving creation provenance.
+func ensureUpdateProvenance(ctx context.Context, obj map[string]any, secCtx *pkgctx.SecurityContext, defaultActor, now string) {
+	if obj == nil {
+		return
+	}
+	existing, ok := obj[objects.FieldKeyProvenance].(map[string]any)
+	if !ok || len(existing) == 0 {
+		ensureCreateProvenance(ctx, obj, secCtx, defaultActor, now)
+		return
+	}
+	rec := pkgctx.BuildIdentityRecord(ctx, secCtx)
+	if rec.AccountID == emptyValue {
+		rec.AccountID = defaultActor
+	}
+	lastMod := map[string]any{
+		"actor":      defaultActor,
+		"account_id": rec.AccountID,
+		"updated_at": now,
+	}
+	if len(rec.Roles) > 0 {
+		lastMod["roles"] = rec.Roles
+	}
+	if rec.SessionID != emptyValue {
+		lastMod["session_id"] = rec.SessionID
+	}
+	if rec.HostSessionID != emptyValue {
+		lastMod["host_session_id"] = rec.HostSessionID
+	}
+	if rec.ParentSessionID != emptyValue {
+		lastMod["parent_session_id"] = rec.ParentSessionID
+	}
+	if rec.PersonaID != emptyValue {
+		lastMod["persona_id"] = rec.PersonaID
+	}
+	if rec.AgentID != emptyValue {
+		lastMod["agent_id"] = rec.AgentID
+	}
+	existing["last_modified_by"] = lastMod
 }

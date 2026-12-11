@@ -81,6 +81,31 @@ fields:
     type: string
     validation:
       required: false
+  host_session_id:
+    checklist:
+      authority: system
+      automation_hooks: set from agent host session identifier (ZQK_HOST_SESSION_ID / host env)
+      cardinality: zero_or_one
+      criticality: association
+      default: null
+      dependencies: none
+      observability: "yes"
+      origin_lifecycle: immutable
+      purpose: Agent host runtime session identifier (e.g. Claude/Cursor/Codex host session id)
+      security: non-sensitive
+      system_usage:
+        - session tracking
+        - provenance
+      validation: Non-empty host session token when set
+    field_profile_code: ZQK-012
+    permissions: r-x
+    semantic_type: identifier
+    traits:
+      - readable
+      - filterable
+    type: string
+    validation:
+      required: false
   id:
     checklist:
       authority: system

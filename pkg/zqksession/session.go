@@ -61,8 +61,8 @@ func sessionStorageSecCtx(ctx context.Context) *pkgctx.SecurityContext {
 	return pkgctx.NewSystemSecurityContext()
 }
 
-// resolveSessionAgentBinding returns active agent_id and persona_ref from context or environment.
-func resolveSessionAgentBinding(ctx context.Context) (agentID, personaRef string) {
+// resolveSessionAgentBinding returns active agent_id, persona_ref, parent_session_ref, and host_session_id.
+func resolveSessionAgentBinding(ctx context.Context) (agentID, personaRef, parentSessionRef, hostSessionID string) {
 	agentID = strings.TrimSpace(zqkenv.AgentID().Get())
 	if sec := pkgctx.GetSecurityContext(ctx); sec != nil && strings.TrimSpace(sec.PersonaID) != EmptyValue {
 		personaRef = strings.TrimSpace(sec.PersonaID)
@@ -70,24 +70,49 @@ func resolveSessionAgentBinding(ctx context.Context) (agentID, personaRef string
 	if personaRef == EmptyValue {
 		personaRef = strings.TrimSpace(zqkenv.Persona().Get())
 	}
-	return agentID, personaRef
+	parentSessionRef = pkgctx.GetParentSessionID(ctx)
+	if parentSessionRef == EmptyValue {
+		parentSessionRef = strings.TrimSpace(zqkenv.ParentSessionID().Get())
+	}
+	hostSessionID = pkgctx.GetHostSessionID(ctx)
+	if hostSessionID == EmptyValue {
+		hostSessionID = zqkenv.ResolveHostSessionID()
+	}
+	return agentID, personaRef, parentSessionRef, hostSessionID
 }
 
-// StartCLISession creates an active CLI session and returns its ID.
+// IsAgentProcess reports whether the current process is an agent host or subagent session
+// rather than a shared human CLI terminal session.
+func IsAgentProcess(ctx context.Context) bool {
+	agentID, _, parentSessionRef, hostSessionID := resolveSessionAgentBinding(ctx)
+	return agentID != EmptyValue || parentSessionRef != EmptyValue || hostSessionID != EmptyValue
+}
+
+// StartCLISession creates an active CLI or agent_worker session and returns its ID.
 func StartCLISession(
 	ctx context.Context,
 	projectRoot, title, accountID string,
 	sp storage.ObjectStorageProvider,
 ) string {
-	agentID, personaRef := resolveSessionAgentBinding(ctx)
+	agentID, personaRef, parentSessionRef, hostSessionID := resolveSessionAgentBinding(ctx)
+	sessionType := enumzqksession.SessionTypeCli
+	if agentID != EmptyValue || parentSessionRef != EmptyValue || hostSessionID != EmptyValue {
+		sessionType = enumzqksession.SessionTypeAgentWorker
+	}
 	var configure func(instance_builders.InstanceBuilder)
-	if agentID != EmptyValue || personaRef != EmptyValue {
+	if agentID != EmptyValue || personaRef != EmptyValue || parentSessionRef != EmptyValue || hostSessionID != EmptyValue {
 		configure = func(b instance_builders.InstanceBuilder) {
 			if agentID != EmptyValue {
 				b.SetField(objects.FieldKeyAgentID, agentID)
 			}
 			if personaRef != EmptyValue {
 				b.SetField(objects.FieldKeyPersonaRef, personaRef)
+			}
+			if parentSessionRef != EmptyValue {
+				b.SetField(objects.FieldKeyParentSessionRef, parentSessionRef)
+			}
+			if hostSessionID != EmptyValue {
+				b.SetField(objects.FieldKeyHostSessionID, hostSessionID)
 			}
 		}
 	}
@@ -96,7 +121,7 @@ func StartCLISession(
 		projectRoot,
 		title,
 		accountID,
-		enumzqksession.SessionTypeCli,
+		sessionType,
 		sp,
 		configure,
 	)
@@ -106,6 +131,105 @@ func StartCLISession(
 		return EmptyValue
 	}
 	return sessionID
+}
+
+// StartAgentProcessSession explicitly creates a dedicated agent_worker zqk_session for an agent process or subagent.
+func StartAgentProcessSession(
+	ctx context.Context,
+	projectRoot, title, accountID, agentID, personaRef, parentSessionRef, hostSessionID string,
+	sp storage.ObjectStorageProvider,
+) (string, error) {
+	configure := func(b instance_builders.InstanceBuilder) {
+		if strings.TrimSpace(agentID) != EmptyValue {
+			b.SetField(objects.FieldKeyAgentID, strings.TrimSpace(agentID))
+		}
+		if strings.TrimSpace(personaRef) != EmptyValue {
+			b.SetField(objects.FieldKeyPersonaRef, strings.TrimSpace(personaRef))
+		}
+		if strings.TrimSpace(parentSessionRef) != EmptyValue {
+			b.SetField(objects.FieldKeyParentSessionRef, strings.TrimSpace(parentSessionRef))
+		}
+		if strings.TrimSpace(hostSessionID) != EmptyValue {
+			b.SetField(objects.FieldKeyHostSessionID, strings.TrimSpace(hostSessionID))
+		}
+	}
+	return createSession(ctx, projectRoot, title, accountID, enumzqksession.SessionTypeAgentWorker, sp, configure)
+}
+
+// UpdatePersona updates persona_ref on an active zqk_session while leaving account_id and session ID unchanged.
+// Returns the previous persona_ref (empty if none was set) and the session object map.
+func UpdatePersona(
+	ctx context.Context,
+	projectRoot, sessionID, newPersonaID, accountID string,
+	sp storage.ObjectStorageProvider,
+) (oldPersona string, sessionObj map[string]any, err error) {
+	if projectRoot == EmptyValue || sessionID == EmptyValue || sp == nil {
+		return EmptyValue, nil, fmt.Errorf("project root, session ID, and storage provider are required")
+	}
+	existing, err := sp.Read(ctx, sessionStorageSecCtx(ctx), sessionID)
+	if err != nil {
+		return EmptyValue, nil, fmt.Errorf("read zqk_session %s: %w", sessionID, err)
+	}
+	oldPersona = objects.GetString(existing, objects.FieldKeyPersonaRef)
+	if accountID == EmptyValue {
+		accountID = objects.GetString(existing, objects.FieldKeyAccountID)
+	}
+	if accountID == EmptyValue {
+		accountID = pkgctx.SystemAccountID
+	}
+	updates := map[string]any{
+		objects.FieldKeyPersonaRef: strings.TrimSpace(newPersonaID),
+		objects.FieldKeyUpdatedAt:  zqktime.NowRFC3339UTC(),
+		objects.FieldKeyUpdatedBy:  accountID,
+	}
+	if err := sp.Update(ctx, sessionStorageSecCtx(ctx), sessionID, updates); err != nil {
+		return oldPersona, existing, fmt.Errorf("update zqk_session %s persona: %w", sessionID, err)
+	}
+	updated, readErr := sp.Read(ctx, sessionStorageSecCtx(ctx), sessionID)
+	if readErr != nil {
+		existing[objects.FieldKeyPersonaRef] = strings.TrimSpace(newPersonaID)
+		return oldPersona, existing, nil
+	}
+	return oldPersona, updated, nil
+}
+
+// HydrateIdentityFromSession enriches an IdentityRecord with fields stored on the active zqk_session object.
+func HydrateIdentityFromSession(
+	ctx context.Context,
+	sessionID string,
+	secCtx *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+) pkgctx.IdentityRecord {
+	rec := pkgctx.BuildIdentityRecord(ctx, secCtx)
+	if sessionID != EmptyValue && rec.SessionID == EmptyValue {
+		rec.SessionID = sessionID
+	}
+	if sp == nil || rec.SessionID == EmptyValue {
+		return rec
+	}
+	existing, err := sp.Read(ctx, sessionStorageSecCtx(ctx), rec.SessionID)
+	if err != nil || existing == nil {
+		return rec
+	}
+	if acc := objects.GetString(existing, objects.FieldKeyAccountID); acc != EmptyValue && (rec.AccountID == EmptyValue || rec.AccountID == pkgctx.SystemAccountID) {
+		rec.AccountID = acc
+	}
+	if per := objects.GetString(existing, objects.FieldKeyPersonaRef); per != EmptyValue {
+		rec.PersonaID = per
+	}
+	if agent := objects.GetString(existing, objects.FieldKeyAgentID); agent != EmptyValue && rec.AgentID == EmptyValue {
+		rec.AgentID = agent
+	}
+	if host := objects.GetString(existing, objects.FieldKeyHostSessionID); host != EmptyValue && rec.HostSessionID == EmptyValue {
+		rec.HostSessionID = host
+	}
+	if parent := objects.GetString(existing, objects.FieldKeyParentSessionRef); parent != EmptyValue && rec.ParentSessionID == EmptyValue {
+		rec.ParentSessionID = parent
+	}
+	if st := objects.GetString(existing, objects.FieldKeySessionType); st == SessionTypeAgentWorker {
+		rec.IsAgentSession = true
+	}
+	return rec
 }
 
 func createSession(
@@ -210,12 +334,18 @@ func Touch(
 	if title != EmptyValue {
 		updates[objects.FieldKeyTitle] = title
 	}
-	if agentID, personaRef := resolveSessionAgentBinding(ctx); agentID != EmptyValue || personaRef != EmptyValue {
+	if agentID, personaRef, parentSessionRef, hostSessionID := resolveSessionAgentBinding(ctx); agentID != EmptyValue || personaRef != EmptyValue || parentSessionRef != EmptyValue || hostSessionID != EmptyValue {
 		if agentID != EmptyValue {
 			updates[objects.FieldKeyAgentID] = agentID
 		}
 		if personaRef != EmptyValue {
 			updates[objects.FieldKeyPersonaRef] = personaRef
+		}
+		if parentSessionRef != EmptyValue {
+			updates[objects.FieldKeyParentSessionRef] = parentSessionRef
+		}
+		if hostSessionID != EmptyValue {
+			updates[objects.FieldKeyHostSessionID] = hostSessionID
 		}
 	}
 	_ = sp.Update(ctx, sessionStorageSecCtx(ctx), sessionID, updates)
@@ -444,7 +574,14 @@ func TryReuse(
 	if accountID == EmptyValue {
 		accountID = pkgctx.SystemAccountID
 	}
-	sessionID := GetCurrentID(projectRoot)
+	sessionID := strings.TrimSpace(zqkenv.SessionID().Get())
+	if sessionID == EmptyValue {
+		// Agent processes and subagents get their own zqk_session instead of sharing the human state file.
+		if IsAgentProcess(ctx) {
+			return EmptyValue, false
+		}
+		sessionID = readSessionFileUnderLock(projectRoot)
+	}
 	if sessionID == EmptyValue {
 		return EmptyValue, false
 	}

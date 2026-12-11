@@ -459,6 +459,38 @@ if [ "$CURRENT_BRANCH" != "main" ] && [ "$CURRENT_BRANCH" != "master" ]; then
 	fi
 fi
 
+# 0c. Designated Agent Git Identity Gate (#2767)
+# Refuse commits from an agent session authored under a non-agent identity.
+if [ -n "${ZQK_AGENT_ID:-}" ] || [ -n "${ZQK_HOST_SESSION_ID:-}" ] || [ -n "${ZQK_PARENT_SESSION_ID:-}" ]; then
+	WHOAMI_JSON="$("$ZQK_BIN" auth whoami -f json 2>/dev/null || true)"
+	if [ -n "$WHOAMI_JSON" ]; then
+		EXPECTED_EMAIL="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"git_author_email"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+		EXPECTED_NAME="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"git_author_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+		AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-$(git config user.email 2>/dev/null || echo "")}"
+		if [ -n "$EXPECTED_EMAIL" ]; then
+			ALLOWED_MATCH="0"
+			if [ "$AUTHOR_EMAIL" = "$EXPECTED_EMAIL" ]; then
+				ALLOWED_MATCH="1"
+			elif printf '%s' "$WHOAMI_JSON" | grep -F "\"$AUTHOR_EMAIL\"" >/dev/null 2>&1; then
+				ALLOWED_MATCH="1"
+			fi
+			if [ "$ALLOWED_MATCH" != "1" ]; then
+				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+				echo "❌ [ZQK PRE-COMMIT] AGENT GIT IDENTITY VIOLATION (#2767)" >&2
+				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+				echo "Commit from an agent session cannot be authored under non-agent identity: '$AUTHOR_EMAIL'" >&2
+				echo "Expected agent git identity: ${EXPECTED_NAME:-ZQK Agent} <$EXPECTED_EMAIL>" >&2
+				echo "" >&2
+				echo "Remediation:" >&2
+				echo "  Set GIT_AUTHOR_NAME=\"${EXPECTED_NAME:-ZQK Agent}\" GIT_AUTHOR_EMAIL=\"$EXPECTED_EMAIL\"" >&2
+				echo "  or configure agent_identity in .zqk/project.yaml." >&2
+				echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" >&2
+				exit 1
+			fi
+		fi
+	fi
+fi
+
 # 1. CAS Membrane Integrity Gate (Prevent hand-editing of files past the CAS membrane)
 # Any staged file under .zqk/process/**/*.yaml must:
 # a) Have its filename match sha256 of its staged content (CAS content-addressable hash invariant)
@@ -828,6 +860,98 @@ fi
 exit 0
 `
 
+const defaultPrepareCommitMsgHookScript = `#!/bin/sh
+#
+# Prepare-commit-msg hook for ZQK (#2767)
+# Appends agent identity trailers when agent_identity.git_carrier is "trailers" (default).
+
+COMMIT_MSG_FILE="$1"
+[ -z "$COMMIT_MSG_FILE" ] && exit 0
+
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+[ ! -d "$REPO_ROOT/.zqk" ] && exit 0
+
+if [ -z "${ZQK_AGENT_ID:-}" ] && [ -z "${ZQK_HOST_SESSION_ID:-}" ] && [ -z "${ZQK_PARENT_SESSION_ID:-}" ]; then
+	exit 0
+fi
+
+ZQK_BIN=""
+if [ -x "$REPO_ROOT/bin/zqk" ]; then
+	ZQK_BIN="$REPO_ROOT/bin/zqk"
+elif command -v zqk >/dev/null 2>&1; then
+	ZQK_BIN="$(command -v zqk)"
+fi
+[ -z "$ZQK_BIN" ] && exit 0
+
+WHOAMI_JSON="$(ZQK_PROJECT_ROOT="$REPO_ROOT" "$ZQK_BIN" auth whoami -f json 2>/dev/null || true)"
+[ -z "$WHOAMI_JSON" ] && exit 0
+
+CARRIER="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"git_carrier"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+if [ -n "$CARRIER" ] && [ "$CARRIER" != "trailers" ]; then
+	exit 0
+fi
+
+if grep -q '^ZQK-Account:' "$COMMIT_MSG_FILE" 2>/dev/null; then
+	exit 0
+fi
+
+ACC="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"account_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+PER="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"persona_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+AGT="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"agent_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+SES="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+HST="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"host_session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+PAR="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"parent_session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+
+{
+	echo ""
+	[ -n "$ACC" ] && echo "ZQK-Account: $ACC"
+	[ -n "$PER" ] && echo "ZQK-Persona: $PER"
+	[ -n "$AGT" ] && echo "ZQK-Agent: $AGT"
+	[ -n "$SES" ] && echo "ZQK-Session: $SES"
+	[ -n "$HST" ] && echo "ZQK-Host-Session: $HST"
+	[ -n "$PAR" ] && echo "ZQK-Parent-Session: $PAR"
+} >> "$COMMIT_MSG_FILE"
+exit 0
+`
+
+const defaultPostCommitHookScript = `#!/bin/sh
+#
+# Post-commit hook for ZQK (#2767)
+# Records agent identity via git notes (refs/notes/zqk-identity) or kernel state record
+# when agent_identity.git_carrier is "notes" or "kernel".
+
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+[ ! -d "$REPO_ROOT/.zqk" ] && exit 0
+
+if [ -z "${ZQK_AGENT_ID:-}" ] && [ -z "${ZQK_HOST_SESSION_ID:-}" ] && [ -z "${ZQK_PARENT_SESSION_ID:-}" ]; then
+	exit 0
+fi
+
+ZQK_BIN=""
+if [ -x "$REPO_ROOT/bin/zqk" ]; then
+	ZQK_BIN="$REPO_ROOT/bin/zqk"
+elif command -v zqk >/dev/null 2>&1; then
+	ZQK_BIN="$(command -v zqk)"
+fi
+[ -z "$ZQK_BIN" ] && exit 0
+
+WHOAMI_JSON="$(ZQK_PROJECT_ROOT="$REPO_ROOT" "$ZQK_BIN" auth whoami -f json 2>/dev/null || true)"
+[ -z "$WHOAMI_JSON" ] && exit 0
+
+CARRIER="$(printf '%s' "$WHOAMI_JSON" | sed -n 's/.*"git_carrier"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+COMMIT_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+[ -z "$COMMIT_SHA" ] && exit 0
+
+if [ "$CARRIER" = "notes" ]; then
+	git notes --ref=refs/notes/zqk-identity add -f -m "$WHOAMI_JSON" "$COMMIT_SHA" >/dev/null 2>&1 || true
+elif [ "$CARRIER" = "kernel" ]; then
+	OUT_DIR="$REPO_ROOT/.zqk/state/commit_identities"
+	mkdir -p "$OUT_DIR"
+	printf '{"commit":"%s","carrier":"kernel","identity":%s}\n' "$COMMIT_SHA" "$WHOAMI_JSON" > "$OUT_DIR/$COMMIT_SHA.json"
+fi
+exit 0
+`
+
 // EnsureGitHooks checks if a git repository is present and installs/updates
 // the ZQK pre-commit and pre-push hooks into .git/hooks and tools/git-hooks.
 func EnsureGitHooks(projectRoot string, logger logging.Logger) error {
@@ -851,6 +975,8 @@ func EnsureGitHooks(projectRoot string, logger logging.Logger) error {
 		template string
 	}{
 		{name: "pre-commit", template: defaultPreCommitHookScript},
+		{name: "prepare-commit-msg", template: defaultPrepareCommitMsgHookScript},
+		{name: "post-commit", template: defaultPostCommitHookScript},
 		{name: "pre-push", template: defaultPrePushHookScript},
 	}
 

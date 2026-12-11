@@ -299,6 +299,31 @@ func (b *ZqkSessionBuilder) addZqkSessionFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("ZQK-011"))
+	b.AddFieldBuilder(builders.NewFieldBuilder("host_session_id", "string").
+		WithChecklist(builders.NewChecklistBuilder().
+			Authority("system").
+			AutomationHooks("set from agent host session identifier (ZQK_HOST_SESSION_ID / host env)").
+			Cardinality("zero_or_one").
+			Criticality("association").
+			Default(nil).
+			Dependencies("none").
+			Lifecycle("immutable").
+			Observability("yes").
+			Purpose("Agent host runtime session identifier (e.g. Claude/Cursor/Codex host session id)").
+			Security("non-sensitive").
+			SystemUsage([]any{
+				"session tracking",
+				"provenance",
+			}).
+			Validation("Non-empty host session token when set").
+			Build()).
+		WithValidation(builders.NewValidationBuilder().
+			Required(false).
+			Build()).
+		WithTraits("readable", "filterable").
+		WithPermissions("r-x").
+		WithSemanticType("identifier").
+		WithProfileCode("ZQK-012"))
 }
 
 // Build builds the spec (inherited from BaseSpecBuilder)

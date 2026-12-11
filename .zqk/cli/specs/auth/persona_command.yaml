@@ -1,0 +1,20 @@
+$schema: ../_schemas/command_spec.schema.json
+name: persona
+short: Switch active persona on the current session and record the transition
+description: |
+  Updates the active persona on the current zqk_session object while leaving the
+  account and session unchanged, and appends an immutable persona_change entry
+  to the change journal recording both old and new persona IDs.
+args:
+  type: exact
+  exact: 1
+help:
+  examples:
+    - comment: "Switch active persona on the current session"
+      command: "%s auth persona PER-DEFAULT-DEV"
+    - comment: "Switch persona and return JSON output"
+      command: "%s auth persona PER-DEFAULT-QA -f json"
+common_flags: true
+requires_storage: true
+requires_session: true
+requires_scheduler_check: false

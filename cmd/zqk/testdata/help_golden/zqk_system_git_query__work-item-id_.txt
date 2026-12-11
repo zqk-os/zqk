@@ -13,6 +13,7 @@ Usage:
 
 Flags:
       --columns string                       Override column widths for table output (format: field:width)
+      --commit string                        Commit SHA to look up identity record and linked kernel objects
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
   -o, --output string                        Write output to file

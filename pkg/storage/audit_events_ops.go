@@ -239,6 +239,23 @@ func createCreateAuditEvent(ctx context.Context, projectRoot, id, kind, filePath
 	if ctx == nil {
 		ctx = pkgctx.NewSystemContext()
 	}
+	idRec := pkgctx.BuildIdentityRecord(ctx, secCtx)
+	metadata[objects.FieldKeyAccountID] = idRec.AccountID
+	if len(idRec.Roles) > 0 {
+		metadata[objects.FieldKeyRoles] = idRec.Roles
+	}
+	if idRec.PersonaID != emptyValue {
+		metadata[objects.FieldKeyPersonaID] = idRec.PersonaID
+	}
+	if idRec.AgentID != emptyValue {
+		metadata[objects.FieldKeyAgentID] = idRec.AgentID
+	}
+	if idRec.HostSessionID != emptyValue {
+		metadata[objects.FieldKeyHostSessionID] = idRec.HostSessionID
+	}
+	if idRec.ParentSessionID != emptyValue {
+		metadata[objects.FieldKeyParentSessionID] = idRec.ParentSessionID
+	}
 	createdBy := pkgctx.SystemAccountID
 	if secCtx != nil {
 		createdBy = secCtx.AccountID
@@ -252,7 +269,7 @@ func createCreateAuditEvent(ctx context.Context, projectRoot, id, kind, filePath
 		TargetPath: relPath,
 		Metadata:   metadata,
 		CreatedBy:  createdBy,
-		SessionID:  zqkenv.SessionID().Get(),
+		SessionID:  idRec.SessionID,
 	}
 
 	ctx = fileStorage.augmentCtxForAuditDuringWriteBehindApply(ctx)
@@ -298,6 +315,23 @@ func createUpdateAuditEvent(ctx context.Context, projectRoot, id, kind, filePath
 	}
 
 	secCtx, createdBy := resolveAuditSecurity(secCtx)
+	idRec := pkgctx.BuildIdentityRecord(ctx, secCtx)
+	metadata[objects.FieldKeyAccountID] = idRec.AccountID
+	if len(idRec.Roles) > 0 {
+		metadata[objects.FieldKeyRoles] = idRec.Roles
+	}
+	if idRec.PersonaID != emptyValue {
+		metadata[objects.FieldKeyPersonaID] = idRec.PersonaID
+	}
+	if idRec.AgentID != emptyValue {
+		metadata[objects.FieldKeyAgentID] = idRec.AgentID
+	}
+	if idRec.HostSessionID != emptyValue {
+		metadata[objects.FieldKeyHostSessionID] = idRec.HostSessionID
+	}
+	if idRec.ParentSessionID != emptyValue {
+		metadata[objects.FieldKeyParentSessionID] = idRec.ParentSessionID
+	}
 	options := &AuditEventOptions{
 		EventType:  EventTypeObjectUpdate,
 		Operation:  operation,
@@ -307,7 +341,7 @@ func createUpdateAuditEvent(ctx context.Context, projectRoot, id, kind, filePath
 		TargetPath: relPath,
 		Metadata:   metadata,
 		CreatedBy:  createdBy,
-		SessionID:  zqkenv.SessionID().Get(),
+		SessionID:  idRec.SessionID,
 	}
 
 	return dispatchAuditEvent(ctx, projectRoot, secCtx, fileStorage, options)

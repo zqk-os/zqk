@@ -18,6 +18,10 @@ func newJournalCmd() *cobra.Command {
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		limit, _ := cmd.Flags().GetInt("limit")
 		verify, _ := cmd.Flags().GetBool("verify")
+		accountFilter, _ := cmd.Flags().GetString("account")
+		personaFilter, _ := cmd.Flags().GetString("persona")
+		sessionFilter, _ := cmd.Flags().GetString("session")
+		hostSessionFilter, _ := cmd.Flags().GetString("host-session")
 		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 			projectRoot := proc.ProjectRoot()
 			if projectRoot == "" {
@@ -28,7 +32,15 @@ func newJournalCmd() *cobra.Command {
 				return runStateJournalVerify(cmd, projectRoot)
 			}
 
-			mutations := readRecentJournalMutations(projectRoot, limit)
+			hasFilter := accountFilter != "" || personaFilter != "" || sessionFilter != "" || hostSessionFilter != ""
+			readLimit := limit
+			if hasFilter {
+				readLimit = 10000
+			}
+			mutations := readRecentJournalMutations(projectRoot, readLimit)
+			if hasFilter {
+				mutations = filterJournalMutations(mutations, accountFilter, personaFilter, sessionFilter, hostSessionFilter, limit)
+			}
 
 			format, _ := cmd.Flags().GetString("format")
 			if outFmt, ok := parseStateStructuredFormat(format); ok {
@@ -69,6 +81,33 @@ func newJournalCmd() *cobra.Command {
 		})(cmd, args)
 	}
 	return cmd
+}
+
+func filterJournalMutations(mutations []JournalMutation, account, persona, session, hostSession string, limit int) []JournalMutation {
+	account = strings.TrimSpace(account)
+	persona = strings.TrimSpace(persona)
+	session = strings.TrimSpace(session)
+	hostSession = strings.TrimSpace(hostSession)
+	out := make([]JournalMutation, 0, len(mutations))
+	for _, m := range mutations {
+		if account != "" && m.AccountID != account && m.CreatedBy != account && m.Actor != account {
+			continue
+		}
+		if persona != "" && m.PersonaID != persona && m.NewPersonaID != persona && m.OldPersonaID != persona {
+			continue
+		}
+		if session != "" && m.SessionID != session {
+			continue
+		}
+		if hostSession != "" && m.HostSessionID != hostSession {
+			continue
+		}
+		out = append(out, m)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 func parseStateStructuredFormat(format string) (cli.OutputFormat, bool) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -349,8 +350,8 @@ func (h *CallbackListenerHandler) handleJobComplete(w http.ResponseWriter, _ *ht
 	if durSec, ok := payload["duration"].(float64); ok {
 		duration = time.Duration(durSec) * time.Second
 	}
-	jobType, _ := payload[objects.FieldKeyJobType].(string)
-	category, _ := payload[objects.FieldKeyCategory].(string)
+	jobType := sanitizeCallbackScalar(payload[objects.FieldKeyJobType])
+	category := sanitizeCallbackScalar(payload[objects.FieldKeyCategory])
 
 	// Display user notification
 	notif := CreateJobNotification(
@@ -361,7 +362,7 @@ func (h *CallbackListenerHandler) handleJobComplete(w http.ResponseWriter, _ *ht
 		PriorityMedium,
 		duration,
 		nil,
-		payload,
+		sanitizeCallbackEventPayload("job_complete", job.ID, payload),
 	)
 	h.notificationContext.Notify(notif)
 
@@ -392,10 +393,10 @@ func (h *CallbackListenerHandler) handleJobError(w http.ResponseWriter, _ *http.
 	// Extract error and metadata from payload
 	var err error
 	if errStr, ok := payload["error"].(string); ok && errStr != emptyValue {
-		err = errfmt.Errorf("%s", errStr) // Use constant format string
+		err = errfmt.Errorf("%s", sanitizeCallbackErrorText(errStr)) // Use constant format string
 	}
-	jobType, _ := payload[objects.FieldKeyJobType].(string)
-	category, _ := payload[objects.FieldKeyCategory].(string)
+	jobType := sanitizeCallbackScalar(payload[objects.FieldKeyJobType])
+	category := sanitizeCallbackScalar(payload[objects.FieldKeyCategory])
 
 	// Display user notification (high priority for errors)
 	notif := CreateJobNotification(
@@ -406,7 +407,7 @@ func (h *CallbackListenerHandler) handleJobError(w http.ResponseWriter, _ *http.
 		PriorityHigh,
 		0, // Duration not always available in error callbacks
 		err,
-		payload,
+		sanitizeCallbackEventPayload("job_error", job.ID, payload),
 	)
 	h.notificationContext.Notify(notif)
 
@@ -492,20 +493,51 @@ func (h *CallbackListenerHandler) handleTriggerJob(w http.ResponseWriter, r *htt
 	})
 }
 
+var (
+	// validCallbackJobIDRe enforces a strict allowlist for callback job IDs and CLI positional args:
+	// must start with an alphanumeric character (preventing flag injection like "--exec" or relative paths)
+	// and contain only [a-zA-Z0-9._-], up to 128 characters.
+	validCallbackJobIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+
+	// validCallbackEventTypeRe enforces a strict allowlist for callback event types.
+	validCallbackEventTypeRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
+)
+
 // isValidCallbackEventType enforces a strict character allowlist for callback event types.
 func isValidCallbackEventType(s string) bool {
-	if s == emptyValue || len(s) > 128 {
+	if s == emptyValue || len(s) > 128 || strings.Contains(s, "..") {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		isPunct := c == '.' || c == '_' || c == ':' || c == '-'
-		if !isAlphaNum && !isPunct {
-			return false
-		}
+	return validCallbackEventTypeRe.MatchString(s)
+}
+
+// sanitizeCallbackScalar validates a short scalar metadata field (e.g. job_type, category)
+// against the strict allowlist, returning empty string if untrusted.
+func sanitizeCallbackScalar(val any) string {
+	s, ok := val.(string)
+	if !ok {
+		return emptyValue
 	}
-	return true
+	s = strings.TrimSpace(s)
+	if !validCallbackJobIDRe.MatchString(s) || strings.Contains(s, "..") {
+		return emptyValue
+	}
+	return s
+}
+
+// sanitizeCallbackErrorText strips control characters and bounds length for error strings
+// decoded from untrusted HTTP callbacks.
+func sanitizeCallbackErrorText(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 256 {
+		s = s[:256]
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '`' || r == '$' || r == ';' || r == '|' || r == '&' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // sanitizeCallbackEventPayload constructs a strictly allowlisted event payload from an
@@ -704,15 +736,16 @@ func (h *CallbackListenerHandler) shutdownServer() {
 	}).Run()
 }
 
-// validateCallbackJobID ensures that job_id is present and does not contain path separators or traversal sequences.
+// validateCallbackJobID ensures that job_id is present and matches a strict alphanumeric/ID
+// allowlist (no shell metacharacters, no leading hyphens/flags, no path separators or traversal).
 func validateCallbackJobID(val any) (string, error) {
 	s, ok := val.(string)
 	if !ok || strings.TrimSpace(s) == "" {
 		return "", errfmt.Errorf("job_id required")
 	}
 	s = strings.TrimSpace(s)
-	if strings.Contains(s, "/") || strings.Contains(s, `\`) || strings.Contains(s, "..") {
-		return "", errfmt.Errorf("invalid job_id: path traversal prohibited")
+	if strings.Contains(s, "..") || !validCallbackJobIDRe.MatchString(s) {
+		return "", errfmt.Errorf("invalid job_id: must match ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ without traversal")
 	}
 	return s, nil
 }

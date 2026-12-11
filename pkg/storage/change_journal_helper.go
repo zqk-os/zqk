@@ -89,14 +89,23 @@ func getChangeJournalEventCallback() ChangeJournalEventCallback {
 
 // ChangeJournalEntryOptions contains options for creating a change journal entry
 type ChangeJournalEntryOptions struct {
-	ChangeType    string         // Required: change type (create, update, delete, move)
-	ObjectRef     string         // Required: object reference (format: "kind:id")
-	DiffSummary   string         // Required: human-readable summary of changes
-	ChangedPaths  []string       // Optional: flattened dotted paths (e.g. meta.tags, status) for analytics and compaction
-	Title         string         // Optional: title (defaults to "{ChangeType}: {ObjectRef}")
-	PreviousState map[string]any // Optional: previous state for rollback (required for update/delete)
-	CreatedAt     string         // Optional: custom created_at timestamp (defaults to now)
-	CreatedBy     string         // Optional: custom created_by (defaults to secCtx.AccountID or "system")
+	ChangeType      string         // Required: change type (create, update, delete, move, persona_change)
+	ObjectRef       string         // Required: object reference (format: "kind:id")
+	DiffSummary     string         // Required: human-readable summary of changes
+	ChangedPaths    []string       // Optional: flattened dotted paths (e.g. meta.tags, status) for analytics and compaction
+	Title           string         // Optional: title (defaults to "{ChangeType}: {ObjectRef}")
+	PreviousState   map[string]any // Optional: previous state for rollback (required for update/delete)
+	CreatedAt       string         // Optional: custom created_at timestamp (defaults to now)
+	CreatedBy       string         // Optional: custom created_by (defaults to secCtx.AccountID or "system")
+	AccountID       string         // Optional: active account ID
+	Roles           []string       // Optional: active roles
+	PersonaID       string         // Optional: active persona ID
+	AgentID         string         // Optional: active agent ID
+	SessionID       string         // Optional: active kernel zqk_session ID
+	HostSessionID   string         // Optional: active host session ID
+	ParentSessionID string         // Optional: parent zqk_session ID (for subagents)
+	OldPersonaID    string         // Optional: previous persona ID (for persona_change entries)
+	NewPersonaID    string         // Optional: new persona ID (for persona_change entries)
 }
 
 // CreateChangeJournalEntryWithBuilder creates a change journal entry using instance builder and storageProvider.Create()
@@ -248,6 +257,57 @@ func CreateChangeJournalEntryWithBuilder(
 			WithError(err).
 			Log()
 		return nil // Best effort
+	}
+
+	// Stamp full identity record onto change journal entry
+	rec := pkgctx.BuildIdentityRecord(ctx, secCtx)
+	if options.AccountID != emptyValue {
+		rec.AccountID = options.AccountID
+	} else if rec.AccountID == emptyValue {
+		rec.AccountID = actor
+	}
+	if len(options.Roles) > 0 {
+		rec.Roles = append([]string(nil), options.Roles...)
+	}
+	if options.PersonaID != emptyValue {
+		rec.PersonaID = options.PersonaID
+	}
+	if options.AgentID != emptyValue {
+		rec.AgentID = options.AgentID
+	}
+	if options.SessionID != emptyValue {
+		rec.SessionID = options.SessionID
+	}
+	if options.HostSessionID != emptyValue {
+		rec.HostSessionID = options.HostSessionID
+	}
+	if options.ParentSessionID != emptyValue {
+		rec.ParentSessionID = options.ParentSessionID
+	}
+	instance[objects.FieldKeyAccountID] = rec.AccountID
+	if len(rec.Roles) > 0 {
+		instance[objects.FieldKeyRoles] = rec.Roles
+	}
+	if rec.PersonaID != emptyValue {
+		instance[objects.FieldKeyPersonaID] = rec.PersonaID
+	}
+	if rec.AgentID != emptyValue {
+		instance[objects.FieldKeyAgentID] = rec.AgentID
+	}
+	if rec.SessionID != emptyValue {
+		instance[objects.FieldKeySessionID] = rec.SessionID
+	}
+	if rec.HostSessionID != emptyValue {
+		instance[objects.FieldKeyHostSessionID] = rec.HostSessionID
+	}
+	if rec.ParentSessionID != emptyValue {
+		instance[objects.FieldKeyParentSessionID] = rec.ParentSessionID
+	}
+	if options.OldPersonaID != emptyValue {
+		instance[objects.FieldKeyOldPersonaID] = options.OldPersonaID
+	}
+	if options.NewPersonaID != emptyValue {
+		instance[objects.FieldKeyNewPersonaID] = options.NewPersonaID
 	}
 
 	// Parse object ref to extract kind and ID

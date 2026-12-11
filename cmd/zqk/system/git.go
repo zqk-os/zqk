@@ -45,8 +45,8 @@ func NewGitCmd() *cobra.Command {
 
 	queryCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemQueryCommandBuilder(), &cobra.Command{
 		Use:   "query [work-item-id]",
-		Short: "Query code changes for a work item",
-		Args:  cobra.ExactArgs(1),
+		Short: "Query code changes for a work item or identity record for a commit",
+		Args:  cobra.MaximumNArgs(1),
 		RunE:  runGitQuery,
 	})
 
@@ -75,6 +75,7 @@ func NewGitCmd() *cobra.Command {
 	analyzeCmd.Flags().String("hash", "", "Analyze specific commit hash")
 	analyzeCmd.Flags().Int("recent", 0, "Analyze last N commits")
 	analyzeCmd.Flags().Bool("link", true, "Link commits to work items")
+	queryCmd.Flags().String("commit", "", "Commit SHA to look up identity record and linked kernel objects")
 
 	cli.AddCommonFlags(cmd)
 	cli.AddCommonFlags(analyzeCmd)
@@ -122,8 +123,13 @@ func runGitAnalyze(cmd *cobra.Command, args []string) error {
 
 func runGitQuery(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		var err error
-		_ = err
+		commitSHA, _ := cmd.Flags().GetString("commit")
+		if commitSHA != "" {
+			return runGitQueryCommit(cmd, proc, commitSHA)
+		}
+		if len(args) == 0 {
+			return errfmt.Errorf("work-item-id argument or --commit <sha> flag is required")
+		}
 
 		workItemID := args[0]
 

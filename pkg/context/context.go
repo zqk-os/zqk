@@ -98,6 +98,8 @@ func ActorIDForAttribution(accountID string) string {
 }
 
 type sessionIDContextKey struct{}
+type hostSessionIDContextKey struct{}
+type parentSessionIDContextKey struct{}
 
 // WithSessionID attaches an active ZQK session ID to ctx.
 func WithSessionID(ctx stdcontext.Context, sessionID string) stdcontext.Context {
@@ -114,6 +116,85 @@ func GetSessionID(ctx stdcontext.Context) string {
 	}
 	sessionID, _ := ctx.Value(sessionIDContextKey{}).(string)
 	return strings.TrimSpace(sessionID)
+}
+
+// WithHostSessionID attaches an active host session ID (from the agent host) to ctx.
+func WithHostSessionID(ctx stdcontext.Context, hostSessionID string) stdcontext.Context {
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	return stdcontext.WithValue(ctx, hostSessionIDContextKey{}, strings.TrimSpace(hostSessionID))
+}
+
+// GetHostSessionID returns the active host session ID attached to ctx, or "".
+func GetHostSessionID(ctx stdcontext.Context) string {
+	if ctx == nil {
+		return emptyContextValue
+	}
+	id, _ := ctx.Value(hostSessionIDContextKey{}).(string)
+	return strings.TrimSpace(id)
+}
+
+// WithParentSessionID attaches the parent ZQK session ID (for subagents) to ctx.
+func WithParentSessionID(ctx stdcontext.Context, parentSessionID string) stdcontext.Context {
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	return stdcontext.WithValue(ctx, parentSessionIDContextKey{}, strings.TrimSpace(parentSessionID))
+}
+
+// GetParentSessionID returns the parent ZQK session ID attached to ctx, or "".
+func GetParentSessionID(ctx stdcontext.Context) string {
+	if ctx == nil {
+		return emptyContextValue
+	}
+	id, _ := ctx.Value(parentSessionIDContextKey{}).(string)
+	return strings.TrimSpace(id)
+}
+
+// IdentityRecord captures the unified actor, role, persona, kernel session, host session,
+// and parent session identity stamped on mutations, journal entries, audit events, and git commits.
+type IdentityRecord struct {
+	AccountID       string   `json:"account_id"`
+	Roles           []string `json:"roles,omitempty"`
+	PersonaID       string   `json:"persona_id,omitempty"`
+	AgentID         string   `json:"agent_id,omitempty"`
+	SessionID       string   `json:"session_id,omitempty"`
+	HostSessionID   string   `json:"host_session_id,omitempty"`
+	ParentSessionID string   `json:"parent_session_id,omitempty"`
+	IsAgentSession  bool     `json:"is_agent_session"`
+}
+
+// BuildIdentityRecord resolves the active IdentityRecord from ctx, secCtx, and environment variables.
+func BuildIdentityRecord(ctx stdcontext.Context, secCtx *SecurityContext) IdentityRecord {
+	var rec IdentityRecord
+	if secCtx != nil {
+		rec.AccountID = ActorIDForAttribution(secCtx.AccountID)
+		if len(secCtx.Roles) > 0 {
+			rec.Roles = append([]string(nil), secCtx.Roles...)
+		}
+		rec.PersonaID = strings.TrimSpace(secCtx.PersonaID)
+	} else {
+		rec.AccountID = SystemAccountID
+	}
+	if rec.PersonaID == emptyContextValue {
+		rec.PersonaID = strings.TrimSpace(zqkenv.Persona().Get())
+	}
+	rec.AgentID = strings.TrimSpace(zqkenv.AgentID().Get())
+	rec.SessionID = GetSessionID(ctx)
+	if rec.SessionID == emptyContextValue {
+		rec.SessionID = strings.TrimSpace(zqkenv.SessionID().Get())
+	}
+	rec.HostSessionID = GetHostSessionID(ctx)
+	if rec.HostSessionID == emptyContextValue {
+		rec.HostSessionID = zqkenv.ResolveHostSessionID()
+	}
+	rec.ParentSessionID = GetParentSessionID(ctx)
+	if rec.ParentSessionID == emptyContextValue {
+		rec.ParentSessionID = strings.TrimSpace(zqkenv.ParentSessionID().Get())
+	}
+	rec.IsAgentSession = rec.AgentID != emptyContextValue || rec.HostSessionID != emptyContextValue || rec.ParentSessionID != emptyContextValue
+	return rec
 }
 
 // IsSystemAccount reports whether accountID is the system actor or a retired alias.

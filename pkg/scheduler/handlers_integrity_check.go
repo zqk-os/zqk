@@ -91,10 +91,14 @@ func (h *IntegrityCheckHandler) executeIntegrityCheckCore(ctx context.Context, j
 			if kindsInterface, ok := eventDataMap["kinds"]; ok {
 				switch v := kindsInterface.(type) {
 				case []string:
-					targetKinds = v
+					for _, kStr := range v {
+						if validCallbackJobIDRe.MatchString(kStr) && !strings.Contains(kStr, "..") {
+							targetKinds = append(targetKinds, kStr)
+						}
+					}
 				case []any:
 					for _, k := range v {
-						if kStr, ok := k.(string); ok {
+						if kStr, ok := k.(string); ok && validCallbackJobIDRe.MatchString(kStr) && !strings.Contains(kStr, "..") {
 							targetKinds = append(targetKinds, kStr)
 						}
 					}
@@ -103,10 +107,14 @@ func (h *IntegrityCheckHandler) executeIntegrityCheckCore(ctx context.Context, j
 			if idsInterface, ok := eventDataMap["object_ids"]; ok {
 				switch v := idsInterface.(type) {
 				case []string:
-					targetIDs = v
+					for _, idStr := range v {
+						if validCallbackJobIDRe.MatchString(idStr) && !strings.Contains(idStr, "..") {
+							targetIDs = append(targetIDs, idStr)
+						}
+					}
 				case []any:
 					for _, id := range v {
-						if idStr, ok := id.(string); ok {
+						if idStr, ok := id.(string); ok && validCallbackJobIDRe.MatchString(idStr) && !strings.Contains(idStr, "..") {
 							targetIDs = append(targetIDs, idStr)
 						}
 					}

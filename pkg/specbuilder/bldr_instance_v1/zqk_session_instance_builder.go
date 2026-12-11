@@ -70,6 +70,17 @@ func (b *ZqkSessionInstanceBuilder) SetAgentId(value string) *ZqkSessionInstance
 	return b.AgentId(value)
 }
 
+// HostSessionId sets the host_session_id field
+func (b *ZqkSessionInstanceBuilder) HostSessionId(value string) *ZqkSessionInstanceBuilder {
+	b.SetField(objects.FieldKeyHostSessionID, value)
+	return b
+}
+
+// SetHostSessionId is a compatibility alias for HostSessionId.
+func (b *ZqkSessionInstanceBuilder) SetHostSessionId(value string) *ZqkSessionInstanceBuilder {
+	return b.HostSessionId(value)
+}
+
 // ArchivedAt sets the archived_at field
 func (b *ZqkSessionInstanceBuilder) ArchivedAt(value any) *ZqkSessionInstanceBuilder {
 	b.SetField(objects.FieldKeyArchivedAt, value)
