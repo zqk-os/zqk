@@ -14,6 +14,7 @@ import (
 	clictx "github.com/zqk-os/zqk/pkg/cliapp/context"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/gate"
+	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
@@ -58,6 +59,22 @@ func TestNewGateCmd_Structure(t *testing.T) {
 	assert.True(t, subcommands["approve"], "missing approve subcommand")
 	assert.True(t, subcommands["reject"], "missing reject subcommand")
 	assert.True(t, subcommands["list"], "missing list subcommand")
+}
+
+func setupTestApproverKey(t *testing.T, projectRoot, accountID string, roles []string) string {
+	t.Helper()
+	keyDir := t.TempDir()
+	keyPath := filepath.Join(keyDir, "approver.priv")
+	_, pubHex, err := guard.GenerateExternalKeyPair(keyPath)
+	require.NoError(t, err)
+	require.NoError(t, guard.SaveApproversConfig(projectRoot, []guard.ApproverBinding{
+		{
+			AccountID: accountID,
+			Roles:     roles,
+			PublicKey: pubHex,
+		},
+	}))
+	return keyPath
 }
 
 func TestGate_EndToEndLifecycle(t *testing.T) {
@@ -115,11 +132,12 @@ func TestGate_EndToEndLifecycle(t *testing.T) {
 	assert.Error(t, err)
 	assert.False(t, verified)
 
-	// 3. Approve request
-	approveOut, err := executeGate(t, proj.Root, "approve", approvalID, "--reviewer", "security-lead")
+	// 3. Approve request with authenticated external approver key
+	approverKey := setupTestApproverKey(t, proj.Root, "ACC-SECURITY-LEAD", []string{"approver"})
+	approveOut, err := executeGate(t, proj.Root, "approve", approvalID, "--key", approverKey)
 	require.NoError(t, err, "approve failed: %s", approveOut)
 	assert.Contains(t, approveOut, "Approval successfully granted")
-	assert.Contains(t, approveOut, "security-lead")
+	assert.Contains(t, approveOut, "ACC-SECURITY-LEAD")
 
 	// 4. Verify gate verification passes now that it is approved
 	verified, err = gate.VerifyApproval(context.Background(), proj.FileStorage, approvalID, payloadContent)
@@ -166,7 +184,8 @@ func TestGate_RejectLifecycle(t *testing.T) {
 	assert.Contains(t, reviewOut, "Destructive operations prohibited")
 
 	// Approve must fail on already rejected request
-	approveOut, err := executeGate(t, proj.Root, "approve", staged.ID, "--reviewer", "operator-charlie")
+	approverKey := setupTestApproverKey(t, proj.Root, "ACC-CHARLIE", []string{"approver"})
+	approveOut, err := executeGate(t, proj.Root, "approve", staged.ID, "--key", approverKey)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot approve rejected request")
 	_ = approveOut
@@ -204,13 +223,14 @@ func TestGateCommands_YAMLFormatParity(t *testing.T) {
 	assert.Equal(t, gate.StatusStaged, reviewed.Status)
 
 	// 3. approve -f yaml
-	approveYAML, err := executeGate(t, proj.Root, "approve", reqA.ID, "--reviewer", "operator-alice", "-f", "yaml")
+	approverKey := setupTestApproverKey(t, proj.Root, "ACC-ALICE", []string{"approver"})
+	approveYAML, err := executeGate(t, proj.Root, "approve", reqA.ID, "--key", approverKey, "-f", "yaml")
 	require.NoError(t, err, "approve -f yaml failed: %s", approveYAML)
 	var approved gate.ApprovalRequest
 	require.NoError(t, yaml.Unmarshal([]byte(approveYAML), &approved), "invalid YAML from gate approve: %s", approveYAML)
 	assert.Equal(t, reqA.ID, approved.ID)
 	assert.Equal(t, gate.StatusApproved, approved.Status)
-	assert.Equal(t, "operator-alice", approved.Reviewer)
+	assert.Equal(t, "ACC-ALICE", approved.Reviewer)
 
 	// 4. reject -f yml (alias)
 	rejectYAML, err := executeGate(t, proj.Root, "reject", reqB.ID, "--reviewer", "operator-bob", "--reason", "Audit hold", "-f", "yml")

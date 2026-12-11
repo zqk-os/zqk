@@ -1,0 +1,28 @@
+$schema: _schemas/command_spec.schema.json
+name: attest
+short: Record and verify change attestations with signed overrides
+description: |
+  Record declared file changes bound to the current session identity, verify that
+  staged or committed changes match the attestation exactly, and request signed
+  overrides when disparities exist.
+help:
+  examples:
+    - comment: "Record an attestation for modified files"
+      command: "%s attest record --files pkg/foo.go,pkg/foo_test.go --reason \"Implement feature\""
+    - comment: "Verify staged changes match the latest attestation"
+      command: "%s attest verify --staged"
+    - comment: "Verify a commit range in CI against trusted branch keys and protected paths"
+      command: "%s attest verify --range origin/main..HEAD --pub-key-ref origin/main --protected-paths-ref origin/main"
+    - comment: "Create a disparity request for human-signed override"
+      command: "%s attest disparity --staged --reason \"Generated file added by hook\""
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false
+subcommands:
+  - name: record
+    spec_ref: attest/record_command.yaml
+  - name: verify
+    spec_ref: attest/verify_command.yaml
+  - name: disparity
+    spec_ref: attest/disparity_command.yaml

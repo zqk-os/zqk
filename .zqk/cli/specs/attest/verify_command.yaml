@@ -1,0 +1,44 @@
+$schema: ../_schemas/command_spec.schema.json
+name: verify
+short: Verify staged or committed files match the recorded attestation
+description: |
+  Fails closed when staged or range-committed files do not match the recorded
+  attestation exactly, listing differences in both directions and remediation steps.
+  Applies a valid signed override token when present to amend the attestation.
+args:
+  type: no_args
+flags:
+  - name: staged
+    type: bool
+    description: "Verify git staged files against the attestation"
+  - name: range
+    type: string
+    description: "Verify git commit range (e.g. origin/main..HEAD) against the attestation"
+  - name: attestation
+    type: string
+    description: "Attestation ID to verify (defaults to latest recorded attestation)"
+  - name: override
+    type: string
+    description: "Optional disparity ID or path to a signed override token JSON"
+  - name: pub-key-ref
+    type: string
+    description: "Git ref (e.g. origin/main) from which to read trusted approver public keys"
+  - name: protected-paths-ref
+    type: string
+    description: "Git ref (e.g. origin/main) from which to read the protected-path set"
+  - name: write-precommit
+    type: bool
+    description: "Write the attestation result to .zqk/pre-commit/attestation.json and aggregate"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Verify staged changes against latest attestation"
+      command: "%s attest verify --staged"
+    - comment: "Verify a commit range using trusted git ref keys and protected paths"
+      command: "%s attest verify --range origin/main..HEAD --pub-key-ref origin/main --protected-paths-ref origin/main"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

@@ -1,0 +1,49 @@
+$schema: ../_schemas/command_spec.schema.json
+name: issue
+short: Issue a signed write grant for protected paths
+description: |
+  Produces a cryptographically signed write grant recording the current SHA-256 base
+  hash of each protected path and binding it to a specific account, session, and
+  one-time or time-boxed expiry.
+args:
+  type: no_args
+flags:
+  - name: paths
+    type: string_slice
+    required: true
+    description: "Exact repo-relative protected path(s) to authorize"
+  - name: to-account
+    type: string
+    required: true
+    description: "Target account ID authorized to use this grant"
+  - name: to-session
+    type: string
+    required: true
+    description: "Target session ID authorized to use this grant"
+  - name: one-time
+    type: bool
+    description: "Spend the grant automatically on its first authorized write"
+  - name: expires-in
+    type: string
+    description: "Grant lifetime duration (e.g. 15m, 1h)"
+  - name: reason
+    type: string
+    required: true
+    description: "Justification for issuing the protected-path write grant"
+  - name: requires
+    type: string_slice
+    description: "Required test_case ID(s) that must pass before attesting the protected path"
+  - name: key
+    type: string
+    description: "Path to external approver ECDSA private key (or set ZQK_APPROVER_KEY)"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Issue a one-time grant"
+      command: "%s grant issue --paths .cursor/hooks.json --to-account ACC-DEV --to-session ZQK-001 --one-time --reason \"Update hook\""
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false

@@ -1,0 +1,30 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: attestation
+short: Run staged change attestation verification and record the pre-commit attestation category
+description: |
+  Verifies staged git changes against the recorded attestation, writes the blocking
+  attestation category result to .zqk/pre-commit/attestation.json, and aggregates
+  pre-commit results.
+args:
+  type: no_args
+flags:
+  - name: project-root
+    type: string
+    description: "Project root (default: resolve from cwd)"
+  - name: pub-key-ref
+    type: string
+    description: "Optional git ref from which to read trusted approver public keys"
+  - name: protected-paths-ref
+    type: string
+    description: "Optional git ref from which to read the protected-path set"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Verify staged changes and update pre-commit attestation category"
+      command: "%s pre-commit attestation"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

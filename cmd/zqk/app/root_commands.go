@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/cmd/zqk/agent"
 	"github.com/zqk-os/zqk/cmd/zqk/ambient"
+	attestcmd "github.com/zqk-os/zqk/cmd/zqk/attest"
 	"github.com/zqk-os/zqk/cmd/zqk/automation"
 	"github.com/zqk-os/zqk/cmd/zqk/autopilot"
 	bundlecmd "github.com/zqk-os/zqk/cmd/zqk/bundle"
@@ -26,6 +27,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/explain"
 	"github.com/zqk-os/zqk/cmd/zqk/feed"
 	gatecmd "github.com/zqk-os/zqk/cmd/zqk/gate"
+	grantcmd "github.com/zqk-os/zqk/cmd/zqk/grant"
 	"github.com/zqk-os/zqk/cmd/zqk/graph"
 	"github.com/zqk-os/zqk/cmd/zqk/grep"
 	"github.com/zqk-os/zqk/cmd/zqk/healthchk"
@@ -302,6 +304,16 @@ func registerCommands() {
 	gateCmdInst := gatecmd.NewGateCmd()
 	gateCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(gateCmdInst)
+
+	// Protected-path write grants (zqk grant issue|list|revoke)
+	grantCmdInst := grantcmd.NewGrantCmd()
+	grantCmdInst.GroupID = "everyday"
+	rootCmd.AddCommand(grantCmdInst)
+
+	// Change attestation and signed override verification (zqk attest record|verify|disparity)
+	attestCmdInst := attestcmd.NewAttestCmd()
+	attestCmdInst.GroupID = "everyday"
+	rootCmd.AddCommand(attestCmdInst)
 
 	// Universal External Respiration Gateway and CAS Scraping Cache (zqk io)
 	ioCmdInst := iocmd.NewIOCmd()
