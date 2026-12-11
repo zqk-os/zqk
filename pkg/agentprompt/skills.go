@@ -92,11 +92,13 @@ type SkillLoadOptions struct {
 // SkillEnforcement represents the compiled relevant skills for an agent.
 type SkillEnforcement struct {
 	RelevantSkills []map[string]any
+	LinkedSkillIDs map[string]bool
 }
 
 const (
 	orchestrationBootMarker = "[orchestration-boot]"
 	defaultMaxInstrRunes    = 6000
+	defaultLinkedSkillRunes = 4000
 )
 
 // LoadRelevantSkills fetches agent_skill objects relevant to the given task description.
@@ -136,21 +138,24 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 	}
 
 	query := strings.ToLower(strings.TrimSpace(opt.TaskDescription + " " + opt.ExtraQuery))
-	var relevant []map[string]any
+	var linkedSkills []map[string]any
+	var bootSkills []map[string]any
+	var matchedSkills []map[string]any
+	linkedIDs := map[string]bool{}
 	seen := map[string]struct{}{}
 
-	appendSkill := func(skillObj map[string]any) error {
+	verifyAndMark := func(skillObj map[string]any) (bool, error) {
 		id, _ := skillObj[objects.FieldKeyID].(string)
 		if id == "" {
-			return nil
+			return false, nil
 		}
 		if _, ok := seen[id]; ok {
-			return nil
+			return false, nil
 		}
 		st, _ := skillObj[objects.FieldKeyStatus].(string)
 		st = strings.ToLower(strings.TrimSpace(st))
 		if st == "archived" || st == "error" {
-			return nil
+			return false, nil
 		}
 
 		path, _ := skillObj[objects.FieldKeyFilePath].(string)
@@ -159,26 +164,25 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 			if err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				logger.Error("Skill path failed containment check", err, logging.String("skill", id), logging.String("path", path))
-				return fmt.Errorf("skill %s failed seal verification: %w", id, err)
+				return false, fmt.Errorf("skill %s failed seal verification: %w", id, err)
 			}
 			content, err := fileutil.ReadFile(skillMdPath)
 			if err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				logger.Error("Failed to read skill file for verification", err, logging.String("skill", id), logging.String("path", skillMdPath))
 				// TRACK: fail-closed when file_path is set.
-				return fmt.Errorf("skill %s failed seal verification: cannot read %s: %w", id, skillMdPath, err)
+				return false, fmt.Errorf("skill %s failed seal verification: cannot read %s: %w", id, skillMdPath, err)
 			}
 			verifyRes := skill.VerifySeal(string(content))
 			if !verifyRes.Valid {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				logger.Error("Skill seal verification failed", fmt.Errorf("%s", verifyRes.Error), logging.String("skill", id), logging.String("path", skillMdPath))
-				return fmt.Errorf("skill %s failed seal verification: %s", id, verifyRes.Error)
+				return false, fmt.Errorf("skill %s failed seal verification: %s", id, verifyRes.Error)
 			}
 		}
 
 		seen[id] = struct{}{}
-		relevant = append(relevant, skillObj)
-		return nil
+		return true, nil
 	}
 
 	var bootASKs []string
@@ -189,17 +193,26 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 		desc, _ := skillObj[objects.FieldKeyDescription].(string)
 
 		if _, ok := wantIDs[id]; ok {
-			if err := appendSkill(skillObj); err != nil {
+			okAdd, err := verifyAndMark(skillObj)
+			if err != nil {
 				return nil, err
+			}
+			if okAdd {
+				linkedSkills = append(linkedSkills, skillObj)
+				linkedIDs[id] = true
 			}
 			continue
 		}
 		if strings.Contains(strings.ToLower(summary), orchestrationBootMarker) {
-			if err := appendSkill(skillObj); err != nil {
+			okAdd, err := verifyAndMark(skillObj)
+			if err != nil {
 				return nil, err
 			}
-			if id != "" {
-				bootASKs = append(bootASKs, id)
+			if okAdd {
+				bootSkills = append(bootSkills, skillObj)
+				if id != "" {
+					bootASKs = append(bootASKs, id)
+				}
 			}
 			continue
 		}
@@ -207,11 +220,21 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 			continue
 		}
 		if skillMatchesQuery(query, title, desc, summary) {
-			if err := appendSkill(skillObj); err != nil {
+			okAdd, err := verifyAndMark(skillObj)
+			if err != nil {
 				return nil, err
+			}
+			if okAdd {
+				matchedSkills = append(matchedSkills, skillObj)
 			}
 		}
 	}
+
+	// Persona-linked skills ALWAYS appear first, followed by boot and task-matched skills (#2757).
+	var relevant []map[string]any
+	relevant = append(relevant, linkedSkills...)
+	relevant = append(relevant, bootSkills...)
+	relevant = append(relevant, matchedSkills...)
 
 	if pid := strings.TrimSpace(opt.PersonaID); pid != "" && len(bootASKs) > 0 {
 		persona, err := sp.Read(ctx, secCtx, pid)
@@ -245,7 +268,10 @@ func LoadRelevantSkillsOpts(ctx context.Context, sp storage.ObjectStorageProvide
 		}
 	}
 
-	return &SkillEnforcement{RelevantSkills: relevant}, nil
+	return &SkillEnforcement{
+		RelevantSkills: relevant,
+		LinkedSkillIDs: linkedIDs,
+	}, nil
 }
 
 func relatedASKRefs(persona map[string]any) []string {
@@ -337,17 +363,18 @@ func (s *SkillEnforcement) FilterForWorkClass(workClass WorkClass) *SkillEnforce
 			}
 			filtered = append(filtered, skillObj)
 		}
-		return &SkillEnforcement{RelevantSkills: filtered}
+		return &SkillEnforcement{RelevantSkills: filtered, LinkedSkillIDs: s.LinkedSkillIDs}
 	}
-	if workClass.IsProcessAdmin() {
+	if workClass.IsProcessAdmin() || workClass.IsDocsEval() || workClass.IsPlanning() {
 		filtered := make([]map[string]any, 0, len(s.RelevantSkills))
 		for _, skillObj := range s.RelevantSkills {
-			if isCodeEditingSkill(skillObj) {
+			id := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyID))
+			if !s.LinkedSkillIDs[id] && isCodeEditingSkill(skillObj) {
 				continue
 			}
 			filtered = append(filtered, skillObj)
 		}
-		return &SkillEnforcement{RelevantSkills: filtered}
+		return &SkillEnforcement{RelevantSkills: filtered, LinkedSkillIDs: s.LinkedSkillIDs}
 	}
 	return s
 }
@@ -436,10 +463,13 @@ func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
 		title, _ := skillObj[objects.FieldKeyTitle].(string)
 		id, _ := skillObj[objects.FieldKeyID].(string)
 		summary, _ := skillObj[objects.FieldKeyInstructionsSummary].(string)
-		path, _ := skillObj[objects.FieldKeyFilePath].(string)
+		packPath := resolveSkillPackDisplayPath(skillObj)
 		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
-		if path != "" {
-			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", path))
+		if packPath != "" {
+			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
+		}
+		if id != "" {
+			sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("  - fetch: `zqk object get %s --format yaml`\n", id)))
 		}
 		if summary != "" {
 			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))
@@ -447,6 +477,118 @@ func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
 	}
 	sb.WriteString("\n")
 	return sb.String()
+}
+
+// GeneratePromptSectionWithLinkedBodies delivers persona-linked skill instructions in full
+// (within maxLinkedRunes per skill) while keeping non-linked skills as concise ID + path refs
+// (Issues #2723, #2757).
+func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes int) string {
+	if s == nil || len(s.RelevantSkills) == 0 {
+		return "## Relevant Agent Skills\nNo specialized skills discovered for this task.\n"
+	}
+	if maxLinkedRunes <= 0 {
+		maxLinkedRunes = defaultLinkedSkillRunes
+	}
+
+	var sb strings.Builder
+	sb.WriteString("## Relevant Agent Skills\n")
+	sb.WriteString("Persona-linked skills include their instructions (budgeted per skill); additional task-matched skills are listed by reference:\n\n")
+
+	for _, skillObj := range s.RelevantSkills {
+		title, _ := skillObj[objects.FieldKeyTitle].(string)
+		id, _ := skillObj[objects.FieldKeyID].(string)
+		summary, _ := skillObj[objects.FieldKeyInstructionsSummary].(string)
+		instr, _ := skillObj[objects.FieldKeyInstructions].(string)
+		packPath := resolveSkillPackDisplayPath(skillObj)
+
+		if s.LinkedSkillIDs[id] {
+			sb.WriteString(fmt.Sprintf("### %s (`%s`) [Linked Skill]\n", title, id))
+			if packPath != "" {
+				sb.WriteString(fmt.Sprintf("- **Pack Path**: `%s`\n", packPath))
+			}
+			if id != "" {
+				sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("- **Fetch**: `zqk object get %s --format yaml`\n", id)))
+			}
+			if summary != "" {
+				sb.WriteString(fmt.Sprintf("- **Summary**: %s\n", summary))
+			}
+			if trimmed := strings.TrimSpace(instr); trimmed != "" {
+				sb.WriteString("\n")
+				sb.WriteString(truncateRunes(paths.RewriteCanonicalCLIInvocations(trimmed), maxLinkedRunes))
+				sb.WriteString("\n\n")
+			} else {
+				sb.WriteString("\n")
+			}
+			continue
+		}
+
+		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
+		if packPath != "" {
+			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
+		}
+		if id != "" {
+			sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("  - fetch: `zqk object get %s --format yaml`\n", id)))
+		}
+		if summary != "" {
+			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))
+		}
+	}
+	sb.WriteString("\n")
+	return sb.String()
+}
+
+func resolveSkillPackDisplayPath(skillObj map[string]any) string {
+	if skillObj == nil {
+		return ""
+	}
+	if fp := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyFilePath)); fp != "" {
+		return filepath.ToSlash(filepath.Clean(fp))
+	}
+	slug := derivePromptSkillSlug(skillObj)
+	if slug == "" {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, slug, "SKILL.md"))
+}
+
+func derivePromptSkillSlug(skillObj map[string]any) string {
+	for _, key := range []string{"slug", objects.FieldKeyName} {
+		if raw := strings.TrimSpace(objects.GetString(skillObj, key)); raw != "" {
+			if s := sanitizePromptKebab(raw); s != "" {
+				return s
+			}
+		}
+	}
+	id := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyID))
+	if id != "" {
+		raw := id
+		upper := strings.ToUpper(raw)
+		for _, prefix := range []string{"ASK-COMMUNITY-", "ASK-DEFAULT-", "ASK-SYSTEM-", "ASK-"} {
+			if strings.HasPrefix(upper, prefix) {
+				raw = raw[len(prefix):]
+				break
+			}
+		}
+		if s := sanitizePromptKebab(raw); s != "" {
+			return s
+		}
+	}
+	return sanitizePromptKebab(objects.GetString(skillObj, objects.FieldKeyTitle))
+}
+
+func sanitizePromptKebab(raw string) string {
+	var sb strings.Builder
+	prevDash := false
+	for _, r := range strings.ToLower(strings.TrimSpace(raw)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			sb.WriteRune(r)
+			prevDash = false
+		} else if !prevDash && sb.Len() > 0 && (r == '-' || r == '_' || r == ' ' || r == '/') {
+			sb.WriteByte('-')
+			prevDash = true
+		}
+	}
+	return strings.Trim(sb.String(), "-")
 }
 
 // GeneratePromptSectionOpts inlines instruction bodies. Do not persist this on agent_task.

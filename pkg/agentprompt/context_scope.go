@@ -129,8 +129,11 @@ func HasPreparedContextMarker(prompt string) bool {
 		strings.Contains(prompt, ContextHashPrefix)
 }
 
-// BuildBaseStandardsSection constructs the kernel-owned Coding Standards & Architecture Base Layer
-// scaled to the requested breadth profile and work class.
+// BuildBaseStandardsSection constructs the kernel-owned Standards & Architecture Base Layer
+// scaled to the requested breadth profile, work class, and project language/layout.
+// Code-only standards (zqk Go packages, zqk-vet, alloc_size_overflow) are omitted for
+// non-code work classes (docs_eval, read_only, planning, process_admin) and for non-Go
+// projects that do not opt in (Issues #2757, #2718).
 func BuildBaseStandardsSection(scope ContextScope, workClass WorkClass, projectRoot string) string {
 	resolvedScope := NormalizeContextScope(string(scope))
 
@@ -140,21 +143,58 @@ func BuildBaseStandardsSection(scope ContextScope, workClass WorkClass, projectR
 	promoteCmd := paths.CLIInvocation("object promote")
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("## Coding Standards & Architecture Base Layer (scope: %s)\n", resolvedScope))
 
-	if workClass.IsReadOnly() {
-		sb.WriteString("- **Read-Only Discipline:** Inspect code and kernel state without modifying source files, git state, or `.zqk/process` YAML.\n")
+	switch {
+	case workClass.IsDocsEval():
+		sb.WriteString(fmt.Sprintf("## Document & Content Standards (scope: %s)\n", resolvedScope))
+		sb.WriteString("- **Document Focus:** Author, edit, or evaluate documentation artifacts directly; code-change mandates and test-suite verification floors do not apply unless explicitly requested.\n")
+		sb.WriteString(fmt.Sprintf("- **CLI-Only CAS:** Never hand-edit `.zqk/process` YAML; query or update kernel objects strictly via `%s`, `%s`, or `%s`.\n", newCmd, updateCmd, promoteCmd))
+		return paths.RewriteCanonicalCLIInvocations(sb.String())
+
+	case workClass.IsPlanning() || workClass.IsProcessAdmin():
+		sb.WriteString(fmt.Sprintf("## Planning & Governance Standards (scope: %s)\n", resolvedScope))
+		sb.WriteString("- **Non-Code Altitude:** Produce plans, proposals, requirements, or architecture decisions; do not edit application source files.\n")
+		sb.WriteString(fmt.Sprintf("- **CLI-Only CAS:** Never hand-edit `.zqk/process` YAML; mutate kernel objects strictly via `%s`, `%s`, or `%s` (subject to any parent `no_kernel_writes` constraint).\n", newCmd, updateCmd, promoteCmd))
+		if resolvedScope == ContextScopeBroad {
+			if adrs := discoverArchitectureDocs(projectRoot, 15); len(adrs) > 0 {
+				sb.WriteString("\n### Architecture Decision Records (`docs/architecture/`)\n")
+				for _, adr := range adrs {
+					sb.WriteString(fmt.Sprintf("- `%s`\n", adr))
+				}
+			}
+		}
+		return paths.RewriteCanonicalCLIInvocations(sb.String())
+
+	case workClass.IsReadOnly():
+		sb.WriteString(fmt.Sprintf("## Read-Only Review & Inspection Standards (scope: %s)\n", resolvedScope))
+		sb.WriteString("- **Read-Only Discipline:** Inspect code, docs, and kernel state without modifying source files, git state, or `.zqk/process` YAML.\n")
 		sb.WriteString(fmt.Sprintf("- **Search & Token Discipline:** Prefer `%s` for structural code search to preserve context budget.\n", grepCmd))
-		sb.WriteString("- **Architecture & Safety Verification:** Check strict vendor-neutral core / thin adapter boundaries, overflow-safe Go idioms (zero `alloc_size_overflow`), and CLI-only CAS hygiene.\n")
-	} else {
-		sb.WriteString(fmt.Sprintf("- **Search & Token Discipline:** Prefer `%s` over raw grep/find for structural code search.\n", grepCmd))
-		sb.WriteString("- **Verification Floor:** Run the project's test suite (with `-race` where supported) and `zqk-vet ./...` before claiming completion.\n")
-		sb.WriteString("- **Architecture & Safety:** Keep core packages (`pkg/scheduler/`, `pkg/workflow/`, `pkg/storage/`, `pkg/objects/`, `pkg/community/`) strictly vendor-neutral with thin host adapters; use overflow-safe idioms (zero `alloc_size_overflow` or security antipatterns).\n")
-		sb.WriteString(fmt.Sprintf("- **CLI-Only CAS:** Never hand-edit `.zqk/process` YAML; mutate kernel objects strictly via `%s`, `%s`, or `%s`.\n", newCmd, updateCmd, promoteCmd))
+		if isZQKGoRepo(projectRoot) {
+			sb.WriteString("- **Architecture & Safety Verification:** Check strict vendor-neutral core / thin adapter boundaries, overflow-safe Go idioms (zero `alloc_size_overflow`), and CLI-only CAS hygiene.\n")
+		}
+		return paths.RewriteCanonicalCLIInvocations(sb.String())
 	}
 
+	// Coding work class: scope language/repo-specific standards to the project.
+	isGo := IsGoProject(projectRoot)
+	isZQK := isZQKGoRepo(projectRoot)
+
+	sb.WriteString(fmt.Sprintf("## Coding Standards & Architecture Base Layer (scope: %s)\n", resolvedScope))
+	sb.WriteString(fmt.Sprintf("- **Search & Token Discipline:** Prefer `%s` over raw grep/find for structural code search.\n", grepCmd))
+	if isZQK {
+		sb.WriteString("- **Verification Floor:** Run the project's test suite (with `-race` where supported) and `zqk-vet ./...` before claiming completion.\n")
+		sb.WriteString("- **Architecture & Safety:** Keep core packages (`pkg/scheduler/`, `pkg/workflow/`, `pkg/storage/`, `pkg/objects/`, `pkg/community/`) strictly vendor-neutral with thin host adapters; use overflow-safe idioms (zero `alloc_size_overflow` or security antipatterns).\n")
+	} else if isGo {
+		sb.WriteString("- **Verification Floor:** Run the project's Go test suite (`go test -race ./...` where supported) and linter before claiming completion.\n")
+		sb.WriteString("- **Architecture & Safety:** Maintain clean package layering with explicit error checks and race-free bounded concurrency.\n")
+	} else {
+		sb.WriteString("- **Verification Floor:** Run the project's test and lint suite before claiming completion.\n")
+		sb.WriteString("- **Architecture & Safety:** Keep core modules cleanly layered with explicit error handling and safe resource lifecycle management.\n")
+	}
+	sb.WriteString(fmt.Sprintf("- **CLI-Only CAS:** Never hand-edit `.zqk/process` YAML; mutate kernel objects strictly via `%s`, `%s`, or `%s`.\n", newCmd, updateCmd, promoteCmd))
+
 	if resolvedScope == ContextScopeStandard || resolvedScope == ContextScopeBroad {
-		sb.WriteString("- **Architectural Invariants:** Maintain clean package layering (core domain depends on interfaces/contracts, not host-specific formatting), check all errors explicitly, and keep concurrent goroutines bounded and race-free.\n")
+		sb.WriteString("- **Architectural Invariants:** Maintain clean module layering (core domain depends on interfaces/contracts, not host-specific formatting), check all errors explicitly, and keep concurrent work bounded and race-free.\n")
 		sb.WriteString("- **Decisions & Documentation:** Author architectural changes under `docs/architecture/` and register them in the Knowledge Kernel.\n")
 	}
 
@@ -169,6 +209,18 @@ func BuildBaseStandardsSection(scope ContextScope, workClass WorkClass, projectR
 	}
 
 	return paths.RewriteCanonicalCLIInvocations(sb.String())
+}
+
+// isZQKGoRepo reports whether projectRoot is a Go repository containing ZQK's own
+// core packages or zqk-vet analyzer (so zqk-specific Go standards are never injected
+// into external C++/Python/TypeScript/other repositories).
+func isZQKGoRepo(projectRoot string) bool {
+	root := strings.TrimSpace(projectRoot)
+	if root == "" || !IsGoProject(root) {
+		return false
+	}
+	return fileutil.Exists(filepath.Join(root, "cmd", "zqk-vet")) ||
+		fileutil.Exists(filepath.Join(root, "pkg", "scheduler"))
 }
 
 func discoverArchitectureDocs(projectRoot string, limit int) []string {

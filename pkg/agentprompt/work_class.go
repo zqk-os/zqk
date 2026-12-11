@@ -22,6 +22,7 @@ const (
 	WorkClassDocsEval     WorkClass = "docs_eval"
 	WorkClassReadOnly     WorkClass = "read_only"
 	WorkClassProcessAdmin WorkClass = "process_admin"
+	WorkClassPlanning     WorkClass = "planning"
 )
 
 // ParseWorkClass normalizes an explicit work_class value (e.g. from a BLI or ATK object).
@@ -30,12 +31,14 @@ func ParseWorkClass(raw string) WorkClass {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "coding", "code":
 		return WorkClassCoding
-	case "docs_eval", "docs-eval", "docseval":
+	case "docs_eval", "docs-eval", "docseval", "document", "docs", "writing", "writer":
 		return WorkClassDocsEval
-	case "read_only", "read-only", "readonly", "audit", "qa", "qa_audit", "verification":
+	case "read_only", "read-only", "readonly", "audit", "qa", "qa_audit", "verification", "review":
 		return WorkClassReadOnly
-	case "process_admin", "process-admin", "processadmin", "tpm", "planning", "orchestration":
+	case "process_admin", "process-admin", "processadmin", "tpm", "orchestration":
 		return WorkClassProcessAdmin
+	case "planning", "plan", "planner", "architecture", "design":
+		return WorkClassPlanning
 	default:
 		return emptyWorkClass
 	}
@@ -171,6 +174,18 @@ func (c WorkClass) IsProcessAdmin() bool {
 	return c == WorkClassProcessAdmin
 }
 
+// IsPlanning reports whether class is planning, roadmap, or architectural design work
+// (non-code-editing; produces plans, proposals, or specs rather than code changes).
+func (c WorkClass) IsPlanning() bool {
+	return c == WorkClassPlanning
+}
+
+// IsNonCode reports whether class is any non-code-change work class
+// (document/eval, read-only/review, planning, or TPM process-admin).
+func (c WorkClass) IsNonCode() bool {
+	return c.IsDocsEval() || c.IsReadOnly() || c.IsProcessAdmin() || c.IsPlanning()
+}
+
 // IsCode reports whether class is source code engineering work.
 func (c WorkClass) IsCode() bool {
 	return c == WorkClassCoding
@@ -210,7 +225,64 @@ func ClassifyPersonaWorkClass(personaRef string, personaObj map[string]any) Work
 	if IsPersonaReadOnly(personaRef, personaObj) {
 		return WorkClassReadOnly
 	}
+	if IsPersonaDocsWriter(personaRef, personaObj) {
+		return WorkClassDocsEval
+	}
+	if IsPersonaPlanner(personaRef, personaObj) {
+		return WorkClassPlanning
+	}
 	return emptyWorkClass
+}
+
+var (
+	docsWriterRoleTokens = map[string]bool{
+		"writer": true, "author": true, "editor": true, "document": true,
+		"documentation": true, "docs": true, "copywriter": true, "scribe": true,
+	}
+	plannerRoleTokens = map[string]bool{
+		"planner": true, "planning": true, "strategist": true, "architect": true,
+	}
+)
+
+func personaMatchesRoleTokens(personaRef string, personaObj map[string]any, roleTokens map[string]bool) bool {
+	if strings.TrimSpace(personaRef) == "" && len(personaObj) == 0 {
+		return false
+	}
+	candidates := []string{personaRef}
+	if personaObj != nil {
+		candidates = append(candidates,
+			objects.GetString(personaObj, objects.FieldKeyID),
+			objects.GetString(personaObj, objects.FieldKeyRole),
+			objects.GetString(personaObj, objects.FieldKeyTitle),
+		)
+	}
+	for _, cand := range candidates {
+		tokens := splitNormalizedTokens(cand)
+		for _, tok := range tokens {
+			switch tok {
+			case "engineer", "craftsman", "developer", "implementer", "coder", "builder":
+				return false
+			}
+		}
+		for _, tok := range tokens {
+			if roleTokens[tok] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsPersonaDocsWriter reports whether a persona represents a document, technical writing,
+// or editorial role whose output is documentation rather than code edits (Issue #2757).
+func IsPersonaDocsWriter(personaRef string, personaObj map[string]any) bool {
+	return personaMatchesRoleTokens(personaRef, personaObj, docsWriterRoleTokens)
+}
+
+// IsPersonaPlanner reports whether a persona represents a planning, strategy, or
+// non-coding architectural role (Issue #2757).
+func IsPersonaPlanner(personaRef string, personaObj map[string]any) bool {
+	return personaMatchesRoleTokens(personaRef, personaObj, plannerRoleTokens)
 }
 
 // IsPersonaProcessAdmin reports whether a persona reference or loaded persona object

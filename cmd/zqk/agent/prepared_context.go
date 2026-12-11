@@ -92,6 +92,7 @@ type PreparedContextInput struct {
 	CompactContext      bool
 	OmitMutationMandate bool
 	Supervision         *supervision.SupervisionEnvelope
+	Constraints         agentprompt.SeatConstraints
 }
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
@@ -111,6 +112,9 @@ type PreparedContext struct {
 	DependencyCount  int
 	WorkClass        agentprompt.WorkClass
 	ExecRoot         string
+	SizeReport       agentprompt.ContextSizeReport
+	Constraints      agentprompt.SeatConstraints
+	Attributions     []agentprompt.ContextBlockAttribution
 }
 
 func (p *PreparedContext) HasSemanticContext() bool {
@@ -248,13 +252,27 @@ func AssemblePreparedContext(
 			personaObj = loaded
 		}
 	}
+	// Resolve structured seat constraints from caller payload, task object, and parent brief (#2718).
+	constraints := in.Constraints
+	if out.Task != nil {
+		constraints = constraints.Merge(agentprompt.ParseSeatConstraints(out.Task["seat_constraints"]))
+		constraints = constraints.Merge(agentprompt.ParseSeatConstraints(out.Task["constraints"]))
+	}
+	if dp := strings.TrimSpace(in.DelegationPrompt); dp != "" {
+		constraints = constraints.Merge(agentprompt.DetectBriefConstraints(dp))
+	}
+	out.Constraints = constraints
+
 	workClass := resolvePreparedWorkClass(in, persona, personaObj, out.Task, out.Title, descForClass, desc)
+	if constraints.ReadOnly {
+		workClass = agentprompt.WorkClassReadOnly
+	}
 	out.WorkClass = workClass
 	if in.ProjectRoot != "" && workClass.IsDocsEval() {
 		out.ExecRoot = in.ProjectRoot
 	}
-	if workClass.IsDocsEval() || workClass.IsReadOnly() || workClass.IsProcessAdmin() {
-		// CEF / docs-eval / read-only audits / TPM process-admin: TDD + Go AST observer hits are counter-productive.
+	if workClass.IsNonCode() {
+		// CEF / docs-eval / read-only audits / planning / TPM process-admin: TDD + Go AST observer hits are counter-productive.
 		includeTDD = false
 		includeObserver = false
 	}
@@ -274,7 +292,7 @@ func AssemblePreparedContext(
 	}
 	var taskSteps string
 	if !(in.OmitMutationMandate && workClass.IsCode() && taskStepsRaw == nil) {
-		taskSteps = agentprompt.FormatTaskStepsPromptSectionForHost(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot)
+		taskSteps = agentprompt.FormatTaskStepsPromptSectionWithConstraints(taskStepsRaw, workClass, resolvedHost, in.ProjectRoot, constraints)
 	}
 
 	var upstreamDeliverables string
@@ -310,7 +328,7 @@ func AssemblePreparedContext(
 		}
 	}
 
-	prompt, err := agentprompt.BuildTaskPrompt(ctx, sp, sec, in.ProjectRoot, agentprompt.TaskPromptOptions{
+	prompt, sizeReport, attributions, err := agentprompt.BuildTaskPromptWithStats(ctx, sp, sec, in.ProjectRoot, agentprompt.TaskPromptOptions{
 		TaskTitle:            out.Title,
 		PlanID:               taskID,
 		TargetAgent:          target,
@@ -325,6 +343,7 @@ func AssemblePreparedContext(
 		RecommendedTier:      string(recommendedTier),
 		RecommendedModel:     recommendedModel,
 		Scope:                scope,
+		Constraints:          constraints,
 	})
 	if err != nil {
 		return PreparedContext{}, errfmt.Newf("build prompt").Wrap(err)
@@ -335,6 +354,8 @@ func AssemblePreparedContext(
 	}
 	out.Prompt = prompt
 	out.Persona = persona
+	out.SizeReport = sizeReport
+	out.Attributions = attributions
 	return out, nil
 }
 

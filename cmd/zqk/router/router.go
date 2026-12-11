@@ -128,6 +128,29 @@ func newStatsCmd() *cobra.Command {
 
 			gr := routerpkg.NewGradientRouter(nil, nil)
 			stats := gr.Stats()
+			if root := paths.ResolveProjectRoot("."); root != "" {
+				if persisted, err := routerpkg.SummarizeDecisions(root); err == nil && persisted.RouteRequestsTotal > 0 {
+					stats.ToolCallsTotal += persisted.ToolCallsTotal
+					stats.ToolCallsIntercepted += persisted.ToolCallsIntercepted
+					stats.ToolCallsPassthrough += persisted.ToolCallsPassthrough
+					stats.FallbackEventsTotal += persisted.FallbackEventsTotal
+					stats.RouteRequestsTotal += persisted.RouteRequestsTotal
+					for k, v := range persisted.RoutesChosen {
+						stats.RoutesChosen[k] += v
+					}
+					for k, v := range persisted.BypassReasons {
+						stats.BypassReasons[k] += v
+					}
+					if len(persisted.CommandWords) > 0 {
+						if stats.CommandWords == nil {
+							stats.CommandWords = make(map[string]uint64, len(persisted.CommandWords))
+						}
+						for k, v := range persisted.CommandWords {
+							stats.CommandWords[k] += v
+						}
+					}
+				}
+			}
 
 			switch strings.ToLower(strings.TrimSpace(format)) {
 			case "text":

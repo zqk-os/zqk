@@ -144,6 +144,7 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		"recommended_tier":         string(prepared.RecommendedTier),
 		"recommended_model":        prepared.RecommendedModel,
 		"dependency_count":         prepared.DependencyCount,
+		"context_size":             prepared.SizeReport,
 		"hint":                     "Paste prompt into subagent launch; do not cold-start without this context.",
 		"seated_root":              root,
 		"root_id":                  hostservice.RootID(root),

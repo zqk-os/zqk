@@ -64,6 +64,7 @@ func DefaultClaudeCodeSettingsJSONForRoot(projectRoot string) string {
 			"PreToolUse": []any{
 				defaultClaudeCodePreToolUseEntry(projectRoot),
 				defaultClaudeCodePreEditEntry(projectRoot),
+				defaultClaudeCodePreCommandEntry(projectRoot),
 			},
 			"Stop": []any{
 				defaultClaudeCodeStopEntry(projectRoot),
@@ -274,6 +275,19 @@ func defaultClaudeCodePreEditEntry(projectRoot string) map[string]any {
 	}
 }
 
+func defaultClaudeCodePreCommandEntry(projectRoot string) map[string]any {
+	return map[string]any{
+		"matcher": "Bash",
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": claudeHookCommand(projectRoot, "pre-command", false),
+				"timeout": float64(10),
+			},
+		},
+	}
+}
+
 func defaultClaudeCodeStopEntry(projectRoot string) map[string]any {
 	return map[string]any{
 		"hooks": []any{
@@ -389,6 +403,10 @@ func mergeClaudeCodeSettingsJSON(existing []byte, projectRoot string) ([]byte, b
 		}
 		preToolUse, preEditChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreEditEntry(projectRoot), "agent hook pre-edit")
 		if preEditChanged {
+			changed = true
+		}
+		preToolUse, preCommandChanged := upsertManagedClaudeHookEntry(preToolUse, defaultClaudeCodePreCommandEntry(projectRoot), "agent hook pre-command")
+		if preCommandChanged {
 			changed = true
 		}
 		hooksMap["PreToolUse"] = preToolUse

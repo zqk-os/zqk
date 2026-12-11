@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/clihooks"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const reasonSearchIntercepted = "Intercepted search: redirected to token-budgeted zqk grep trigram engine"
@@ -469,4 +472,101 @@ func TestRunPreCommandHook_CliHooksDisablement(t *testing.T) {
 	if hookOut2.Overwrite == nil || hookOut2.Overwrite["CommandLine"] != `zqk grep "foo"` {
 		t.Errorf("expected rewritten command when re-enabled, got %v", hookOut2.Overwrite)
 	}
+}
+
+func TestRunPreCommandHook_ClaudeCodePreToolUse_Issue2731(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "hook_pre_cmd_2731",
+	})
+
+	t.Run("intercepts grep in tool_input.command with exit code 2 and suggestion on stderr", func(t *testing.T) {
+		cmd := NewPreCommandHookCmd()
+		payload := `{"tool_name":"Bash","tool_input":{"command":"grep -rn foo docs/"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var outBuf, errBuf bytes.Buffer
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetOut(&outBuf)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatalf("expected exit code 2 deny error, got nil")
+		}
+		var exitCoder interface{ ExitCode() int }
+		if !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
+			t.Fatalf("expected ExitCode() == 2, got err=%v", err)
+		}
+		if !strings.Contains(errBuf.String(), `zqk grep`) || !strings.Contains(errBuf.String(), `"foo"`) {
+			t.Fatalf("expected suggested zqk grep command on stderr, got: %q", errBuf.String())
+		}
+		if outBuf.Len() != 0 {
+			t.Errorf("expected empty stdout on exit-2 deny, got: %q", outBuf.String())
+		}
+
+		// Verify command-word-only decision was logged for router stats.
+		rawLog, readErr := fileutil.ReadFile(router.DecisionLogPath(proj.Root))
+		if readErr != nil {
+			t.Fatalf("expected decision log to be written: %v", readErr)
+		}
+		if strings.Contains(string(rawLog), "docs/") || strings.Contains(string(rawLog), "foo") {
+			t.Fatalf("decision log must never record command arguments, got:\n%s", string(rawLog))
+		}
+		if !strings.Contains(string(rawLog), `"command_word":"grep"`) {
+			t.Fatalf("expected command_word grep in decision log, got:\n%s", string(rawLog))
+		}
+	})
+
+	t.Run("passthrough non-search command exits 0", func(t *testing.T) {
+		cmd := NewPreCommandHookCmd()
+		payload := `{"tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var outBuf, errBuf bytes.Buffer
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetOut(&outBuf)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("expected nil error for passthrough command, got: %v", err)
+		}
+		if errBuf.Len() != 0 {
+			t.Errorf("expected empty stderr on passthrough, got: %q", errBuf.String())
+		}
+	})
+
+	t.Run("fails open with stderr diagnostic when router errors", func(t *testing.T) {
+		payload := `{"tool_name":"Bash","tool_input":{"command":"grep -rn foo docs/"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var errBuf bytes.Buffer
+		err := runClaudeCodePreCommandHook(
+			context.Background(),
+			proj.Root,
+			0,
+			strings.NewReader(payload),
+			&errBuf,
+			func(context.Context, *router.RouteRequest) (*router.RouteDecision, error) {
+				return nil, errors.New("router offline")
+			},
+		)
+		if err != nil {
+			t.Fatalf("expected fail-open nil error when router errors, got: %v", err)
+		}
+		if !strings.Contains(errBuf.String(), "failing open") || !strings.Contains(errBuf.String(), "router offline") {
+			t.Fatalf("expected fail-open diagnostic on stderr, got: %q", errBuf.String())
+		}
+	})
+
+	t.Run("generic vendor also extracts tool_input.command from PreToolUse payload", func(t *testing.T) {
+		payload := `{"tool_name":"Bash","tool_input":{"command":"grep -rn foo docs/"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var outBuf bytes.Buffer
+		sec := pkgctx.NewSystemSecurityContext()
+		if err := runPreCommandHookWithDeps(context.Background(), sec, nil, proj.Root, "generic", strings.NewReader(payload), &outBuf); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var hookOut preCommandHookOutput
+		if err := json.Unmarshal(outBuf.Bytes(), &hookOut); err != nil {
+			t.Fatalf("failed to decode output: %v", err)
+		}
+		if hookOut.Overwrite == nil || !strings.Contains(hookOut.Overwrite["CommandLine"].(string), `zqk grep`) {
+			t.Fatalf("expected generic vendor to rewrite PreToolUse tool_input.command, got: %+v", hookOut)
+		}
+	})
 }

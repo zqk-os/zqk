@@ -1,0 +1,176 @@
+package router
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	decisionLogRelFile        = "router_decisions.jsonl"
+	decisionScannerInitBuf    = 64 * 1024
+	decisionScannerMaxBufSize = 2 * 1024 * 1024
+)
+
+var decisionLogMu sync.Mutex
+
+// DecisionLogEntry records a single router/pre-command decision using only the
+// command word (never arguments) so router stats can report redirections safely.
+type DecisionLogEntry struct {
+	Timestamp   string `json:"timestamp"`
+	CommandWord string `json:"command_word"`
+	Action      string `json:"action"`
+	TargetTool  string `json:"target_tool,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// ExtractCommandWord returns the first executable command word from commandLine,
+// stripping leading environment assignments and directory prefixes.
+// Arguments are never included.
+func ExtractCommandWord(commandLine string) string {
+	trimmed := strings.TrimSpace(commandLine)
+	if trimmed == "" {
+		return ""
+	}
+	fields := strings.Fields(trimmed)
+	for _, tok := range fields {
+		if tok == "" {
+			continue
+		}
+		// Skip leading shell wrappers / env assignments (e.g. FOO=bar, env).
+		if strings.Contains(tok, "=") && !strings.HasPrefix(tok, "=") && !strings.HasPrefix(tok, "-") {
+			continue
+		}
+		if tok == "env" || tok == "command" || tok == "exec" || tok == "nohup" {
+			continue
+		}
+		tok = strings.Trim(tok, `"'`)
+		if tok == "" {
+			continue
+		}
+		base := filepath.Base(tok)
+		if base == "." || base == "/" || base == "" {
+			return ""
+		}
+		return base
+	}
+	return ""
+}
+
+// DecisionLogPath returns the project-scoped JSONL path for router decision telemetry.
+func DecisionLogPath(projectRoot string) string {
+	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir, decisionLogRelFile)
+}
+
+// RecordDecision appends a command-word-only decision entry to `.zqk/logs/router_decisions.jsonl`.
+func RecordDecision(projectRoot string, entry DecisionLogEntry) error {
+	if strings.TrimSpace(projectRoot) == "" {
+		return nil
+	}
+	if entry.Timestamp == "" {
+		entry.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	}
+	// Enforce command-word-only invariant: never persist arguments.
+	entry.CommandWord = ExtractCommandWord(entry.CommandWord)
+	if entry.CommandWord == "" {
+		entry.CommandWord = "unknown"
+	}
+
+	logPath := DecisionLogPath(projectRoot)
+	if err := fileutil.EnsureDir(filepath.Dir(logPath)); err != nil {
+		return err
+	}
+	var lineBuf bytes.Buffer
+	if err := json.NewEncoder(&lineBuf).Encode(entry); err != nil {
+		return err
+	}
+
+	decisionLogMu.Lock()
+	defer decisionLogMu.Unlock()
+
+	f, err := fileutil.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, paths.FilePerm644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.Write(lineBuf.Bytes())
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
+}
+
+// SummarizeDecisions aggregates persisted router decisions from `.zqk/logs/router_decisions.jsonl`
+// into a RouterStats snapshot.
+func SummarizeDecisions(projectRoot string) (RouterStats, error) {
+	stats := RouterStats{
+		ModelRequestsByTier: map[ModelTier]uint64{
+			TierFast:     0,
+			TierStandard: 0,
+			TierHeavy:    0,
+			TierLocal:    0,
+		},
+		RoutesChosen:  make(map[string]uint64),
+		BypassReasons: make(map[string]uint64),
+	}
+	if strings.TrimSpace(projectRoot) == "" {
+		return stats, nil
+	}
+	logPath := DecisionLogPath(projectRoot)
+	f, err := fileutil.OpenFile(logPath, os.O_RDONLY, 0)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return stats, nil
+		}
+		return stats, err
+	}
+	defer func() { _ = f.Close() }()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, decisionScannerInitBuf), decisionScannerMaxBufSize)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var ev DecisionLogEntry
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			continue
+		}
+		stats.RouteRequestsTotal++
+		stats.ToolCallsTotal++
+		switch ev.Action {
+		case ActionIntercept:
+			stats.ToolCallsIntercepted++
+		case ActionPassthrough:
+			stats.ToolCallsPassthrough++
+		case ActionFallback:
+			stats.ToolCallsPassthrough++
+			stats.FallbackEventsTotal++
+		}
+		if ev.TargetTool != "" {
+			stats.RoutesChosen[ev.TargetTool]++
+		}
+		if ev.Action != ActionIntercept && ev.Reason != "" {
+			stats.BypassReasons[ev.Reason]++
+		}
+		if ev.CommandWord != "" {
+			if stats.CommandWords == nil {
+				stats.CommandWords = make(map[string]uint64)
+			}
+			stats.CommandWords[ev.CommandWord]++
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return stats, err
+	}
+	return stats, nil
+}
