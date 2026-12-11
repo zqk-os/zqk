@@ -12,7 +12,7 @@ func NewNewBundleCommandBuilder() *cobra.Command {
 	builder.WithShort("Write a minimal scenario bundle draft")
 	help := clipkg.DynamicHelpBuilder("Write a minimal scenario bundle draft")
 	help.WithDescriptionLines("Valid scenario_bundle document; add objects.goals, objects.requirements, etc. as needed.")
-	help.WithDescriptionLines("Next: zqk-scenario bundle apply -f <draft> -R .")
+	help.WithDescriptionLines("Next: zqk system validate-scenario --file <draft>")
 	help.AddExample("Minimal bundle draft", "%s new bundle")
 	help.AddExample("Named bundle metadata", "%s new bundle --name my-traceability-bundle --description \"Stamp REQ/criteria\"")
 	help.ExcludeFlag("format")

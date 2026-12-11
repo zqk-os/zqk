@@ -255,7 +255,7 @@ func newKindFieldsCmd() *cobra.Command {
 		"  - Description",
 		"",
 		"This command is accessed via the kind command group, making it convenient to explore",
-		"object structure: '%s object <kind> fields'",
+		"object structure: '"+paths.CLICommandName+" object <kind> fields'",
 	).
 		AddExample("List all fields", "%s object backlog_item fields").
 		AddExample("List only filterable fields", "%s object backlog_item fields --filterable").

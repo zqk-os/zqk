@@ -59,7 +59,7 @@ func NewNotifyCmd() *cobra.Command {
 		"- Custom: Specified via --log-file flag",
 		"",
 		"The command is designed to be used as a callback handler:",
-		"  %s scheduler submit \"command\" --callback-completion \"%s callback notify\"",
+		"  "+paths.CLICommandName+" scheduler submit \"command\" --callback-completion \""+paths.CLICommandName+" callback notify\"",
 		"",
 		"Output formats:",
 		"  - text (default): Human-readable formatted logs",
@@ -87,7 +87,7 @@ func NewNotifyCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(notifyCmd)
 
 	notifyCmd.Flags().StringP("log-file", "l", "", fmt.Sprintf("Log file path (default: system.log in %s/%s/)", paths.ProjectDataDir, paths.CallbackDir))
-	notifyCmd.Flags().BoolP("append", "a", true, "Append to log file (default: true)")
+	notifyCmd.Flags().BoolP("append", "a", true, "Append to log file")
 	notifyCmd.Flags().Int("queue-size", 0, "Queue size for buffering (0 = disabled, no queue)")
 	notifyCmd.Flags().String("sort", callbackSortTimestamp, "Sorting strategy: timestamp (oldest first) or priority (highest first)")
 	// Default off: log-only notify stays unchanged for existing public callers.

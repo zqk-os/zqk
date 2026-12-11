@@ -16,7 +16,7 @@ func NewNewRootCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Edit instance drafts, then persist with:")
 	help.WithDescriptionLines(paths.RewriteCanonicalCLIInvocations("  zqk object create <kind>   (after a default-path draft, --file is optional)"))
 	help.WithDescriptionLines(paths.RewriteCanonicalCLIInvocations("  zqk internal create <kind>   (privileged kinds; same last-draft pointer)"))
-	help.WithDescriptionLines("  zqk-scenario bundle apply -f <draft> -R .")
+	help.WithDescriptionLines("  zqk system validate-scenario --file <draft>")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("Kind commands mint the object. --output is optional: a path also writes the minted YAML, and --output - prints it to stdout.")
 	help.WithDescriptionLines("object-spec, bundle, and swarm still default to .zqk/drafts/ when --output is omitted.")

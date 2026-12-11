@@ -72,14 +72,27 @@ import (
 	vectorcmd "github.com/zqk-os/zqk/cmd/zqk/vector"
 	"github.com/zqk-os/zqk/cmd/zqk/vendor"
 	"github.com/zqk-os/zqk/cmd/zqk/workflow"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr_cli_cmd_v1 "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/objects"
 	internal "github.com/zqk-os/zqk/pkg/zqkcli"
 )
 
+func includeAdminCommands(args []string, isTest bool) bool {
+	if isTest {
+		return true
+	}
+	if len(args) == 0 {
+		return false
+	}
+	baseArg := filepath.Base(args[0])
+	return strings.HasPrefix(baseArg, "zqk-admin") || strings.HasSuffix(baseArg, ".test")
+}
+
 // registerCommands registers all implemented commands
 // Commands are organized into logical groups with common and specialized subcommands
 func registerCommands() {
+	includeAdmin := includeAdminCommands(os.Args, testing.Testing())
 	// getting_started must be registered before any subcommand uses GroupID
 	// "getting_started" (e.g. quickstart) — cobra panics on Execute otherwise.
 	// quickstart GroupID registration.
@@ -87,7 +100,9 @@ func registerCommands() {
 	rootCmd.AddGroup(&cobra.Group{ID: "everyday", Title: "Everyday Commands:"})
 	rootCmd.AddGroup(&cobra.Group{ID: "integrations", Title: "Integrations & Automation:"})
 	rootCmd.AddGroup(&cobra.Group{ID: "advanced", Title: "Advanced Knowledge Kernel:"})
-	rootCmd.AddGroup(&cobra.Group{ID: "admin", Title: "Administration:"})
+	if includeAdmin {
+		rootCmd.AddGroup(&cobra.Group{ID: "admin", Title: "Administration:"})
+	}
 
 	// Ensure field registry is loaded before adding object command so dynamic kind commands
 	// are available (e.g. when ZQK_TEST_ROOT was set by test before NewRootCommand()).
@@ -120,6 +135,7 @@ func registerCommands() {
 
 	// Top-level inspect command (shortcut for object inspect)
 	inspectCmdInst := object.NewInspectCmd()
+	clipkg.RewriteSubcommandHelpPath(inspectCmdInst, "object inspect", "inspect")
 	inspectCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(inspectCmdInst)
 
@@ -157,9 +173,11 @@ func registerCommands() {
 	rootCmd.AddCommand(mutateCmdInst)
 
 	// Health check registry (list, enable/disable, run monitors)
-	healthchkCmdInst := healthchk.NewHealthchkCmd()
-	healthchkCmdInst.GroupID = "admin"
-	rootCmd.AddCommand(healthchkCmdInst)
+	if includeAdmin {
+		healthchkCmdInst := healthchk.NewHealthchkCmd()
+		healthchkCmdInst.GroupID = "admin"
+		rootCmd.AddCommand(healthchkCmdInst)
+	}
 
 	// Documentation management group
 	docmanCmdInst := docman.NewDocmanCmd()
@@ -184,13 +202,17 @@ func registerCommands() {
 
 	// Internal operations group (admin-only, for managing built-in and internal objects)
 	internalCmdInst := internal.NewInternalCmd()
-	internalCmdInst.GroupID = "admin"
-	rootCmd.AddCommand(internalCmdInst)
+	if includeAdmin {
+		internalCmdInst.GroupID = "admin"
+		rootCmd.AddCommand(internalCmdInst)
+	}
 
 	// Utility operations group (version, migration, and helpers)
-	utilityCmdInst := utility.NewUtilityCmd()
-	utilityCmdInst.GroupID = "admin"
-	rootCmd.AddCommand(utilityCmdInst)
+	if includeAdmin {
+		utilityCmdInst := utility.NewUtilityCmd()
+		utilityCmdInst.GroupID = "admin"
+		rootCmd.AddCommand(utilityCmdInst)
+	}
 	// Top-level `version` — spec `.zqk/cli/specs/root/version_command.yaml` (same Run as utility version).
 	versionCmdInst := utility.NewRootVersionCmd()
 	versionCmdInst.GroupID = "everyday" // Give it a more appropriate group
@@ -381,7 +403,9 @@ func registerCommands() {
 	// Mesh: manage the federated economy
 	meshCmdInst := mesh.NewMeshCmd()
 	meshCmdInst.GroupID = "advanced"
-	meshCmdInst.AddCommand(synccmd.NewSyncCmd())
+	meshSyncCmd := synccmd.NewSyncCmd()
+	clipkg.RewriteSubcommandHelpPath(meshSyncCmd, "sync", "mesh sync")
+	meshCmdInst.AddCommand(meshSyncCmd)
 	rootCmd.AddCommand(meshCmdInst)
 
 	// Autonomy Inbox: human-in-the-loop proposal review
@@ -542,15 +566,5 @@ func registerCommands() {
 	// rootCmd.AddCommand(domain.NewWorkstreamCmd())
 	// rootCmd.AddCommand(domain.NewPriorityPlanCmd())
 
-	// Filter out admin commands if we are not running as the zqk-admin binary (or a test binary)
-	baseArg := filepath.Base(os.Args[0])
-	if !testing.Testing() && !strings.HasPrefix(baseArg, "zqk-admin") && !strings.HasSuffix(baseArg, ".test") {
-		var toRemove []*cobra.Command
-		for _, cmd := range rootCmd.Commands() {
-			if cmd.GroupID == "admin" {
-				toRemove = append(toRemove, cmd)
-			}
-		}
-		rootCmd.RemoveCommand(toRemove...)
-	}
+	// Admin group and commands are only registered when includeAdmin is true.
 }

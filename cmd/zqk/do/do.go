@@ -26,7 +26,7 @@ Examples:
   zqk do
 
   # Execute a designated backlog item
-  zqk do BLI-ERGONOMICS-AUTO-EXEC-001
+  zqk do BLI-001
 
   # Dry run without mutating storage
   zqk do --dry-run

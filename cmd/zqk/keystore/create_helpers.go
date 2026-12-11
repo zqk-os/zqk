@@ -10,6 +10,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -75,9 +76,13 @@ func determineAccountID(flags *CreateFlags, secCtx *pkgctx.SecurityContext) (str
 		// Use current user's account ID
 		accountID := secCtx.AccountID
 		if accountID == emptyValue || accountID == pkgctx.SystemAccountID {
-			return "", errfmt.Errorf("account-id is required (cannot use system account for keystore entries)")
+			return "", errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations("account-id is required (cannot use system account for keystore entries; pass --account-id <user-account-id> or authenticate with 'zqk auth login')"))
 		}
 		return accountID, nil
+	}
+
+	if flags.AccountID == pkgctx.SystemAccountID {
+		return "", errfmt.Errorf("cannot use system account for keystore entries; specify a non-system user account with --account-id")
 	}
 
 	if secCtx.AccountID != pkgctx.SystemAccountID {

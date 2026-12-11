@@ -31,6 +31,11 @@ func TestDetermineAccountID(t *testing.T) {
 	_, err := determineAccountID(flags, sysCtx)
 	assert.ErrorContains(t, err, "cannot use system account")
 
+	// 1b. Explicit system account ID -> error (consistent with omitted default)
+	flagsExplicitSys := &CreateFlags{AccountID: pkgctx.SystemAccountID}
+	_, err = determineAccountID(flagsExplicitSys, sysCtx)
+	assert.ErrorContains(t, err, "cannot use system account")
+
 	// 2. Empty account ID with user account in secCtx -> returns user account
 	userCtx := &pkgctx.SecurityContext{AccountID: "ACC-USER-123"}
 	accID, err := determineAccountID(flags, userCtx)

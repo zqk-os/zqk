@@ -23,7 +23,7 @@ func NewCallbackNotifyCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("the log write (hourglass observability without inbox_unacked wake floods).")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("The command is designed to be used as a callback handler:")
-	help.WithDescriptionLines("  %s scheduler submit \"command\" --callback-completion \"%s callback notify\"")
+	help.WithDescriptionLines("  zqk scheduler submit \"command\" --callback-completion \"zqk callback notify\"")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("Output formats:")
 	help.WithDescriptionLines("  - text (default): Human-readable formatted logs")

@@ -13,15 +13,16 @@ func NewGraphCmd() *cobra.Command {
 		"Graph-based operations and reasoning",
 		"Advanced operations leveraging the graph backend for relationship discovery and reasoning.",
 		"",
-		"The graph backend enables complex queries across object relationships, dependency chains,",
-		"and strategic alignment analysis that are difficult with traditional file-based storage.",
+		"On the default file backend, use filter queries (--language filter) or 'zqk query' (ZPARQL).",
+		"Raw Cypher queries require an external graph backend.",
 	).
-		AddExample("Run a Cypher query", "%s graph query \"MATCH (n:BacklogItem) RETURN n LIMIT 5\"").
+		AddExample("Run a filter query on the default file backend", "%s graph query --language filter \"status=planned\"").
+		AddExample("Run a Cypher query (requires external graph backend)", "%s graph query \"MATCH (n:BacklogItem) RETURN n LIMIT 5\"").
 		AddSection("Capabilities",
-			"• raw Cypher queries\n"+
+			"• filter queries (default file backend)\n"+
+				"• raw Cypher queries (external graph backend)\n"+
 				"• relationship discovery\n"+
-				"• impact analysis\n"+
-				"• strategic gap detection",
+				"• impact analysis",
 		)
 
 	graphCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewGraphCommandBuilder(), &cobra.Command{

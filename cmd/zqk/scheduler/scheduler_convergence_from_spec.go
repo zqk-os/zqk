@@ -76,7 +76,21 @@ func buildSchedulerConvergenceCmdFromSpec() (*cobra.Command, error) {
 // lives in the workspace, so fall back to FindWorkspaceRoot when the fixture has no specs.
 // fold into a shared ResolveCLISpecsRoot helper.
 func resolveConvergenceSpecsProjectRoot() (string, error) {
-	candidates := []string{cli.ResolveProjectRoot(".")}
+	var candidates []string
+	// Check ancestors of cwd first so git worktrees read their own .zqk/cli/specs
+	// rather than resolving through .git to the main checkout.
+	if cwd, err := fileutil.Getwd(); err == nil && cwd != "" {
+		dir := cwd
+		for {
+			candidates = append(candidates, dir)
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	candidates = append(candidates, cli.ResolveProjectRoot("."))
 	if ws := clictx.FindWorkspaceRoot("."); ws != "" {
 		candidates = append(candidates, ws)
 	}

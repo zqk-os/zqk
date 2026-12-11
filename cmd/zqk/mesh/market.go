@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -40,6 +41,9 @@ func runMarket(cmd *cobra.Command, args []string) error {
 		}
 
 		if len(result.Objects) == 0 {
+			if !meshKindSpecInstalled(proc.ProjectRoot(), objects.KindCapacityAdvertisement) {
+				return cli.WriteOutput(cmd, []byte(paths.RewriteCanonicalCLIInvocations("Mesh marketplace unavailable: object kind 'capacity_advertisement' spec is not installed in this project (install mesh specs via 'zqk kind-pack' or 'zqk system sync-specs').\n")))
+			}
 			return cli.WriteOutput(cmd, []byte("No resources currently advertised in the mesh market.\n"))
 		}
 

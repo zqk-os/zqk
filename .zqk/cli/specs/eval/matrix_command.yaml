@@ -4,6 +4,9 @@ short: Evaluate a convergence session matrix against an eval template
 description: |
   Connects an active or target convergence session (CVS) to an evaluation template,
   evaluating dimension scores and recording results into the convergence matrix.
+
+  Prerequisites: requires an existing convergence_session (CVS-*) and an evaluation
+  template YAML file in your project.
 flags:
   - name: session-id
     shorthand: s
@@ -25,7 +28,7 @@ flags:
 help:
   examples:
     - comment: Evaluate convergence session against an eval template
-      command: "%s eval matrix --session-id CVS-001 --template ast-hygiene"
+      command: "%s eval matrix --session-id CVS-001 --template ./eval-template.yaml"
 common_flags: false
 requires_storage: false
 requires_session: false

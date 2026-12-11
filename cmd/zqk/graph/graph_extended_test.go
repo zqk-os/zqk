@@ -83,6 +83,12 @@ func TestGraphQueryCmd_ValidationAndExecution(t *testing.T) {
 	if err2 != nil {
 		assert.Contains(t, err2.Error(), "query execution failed")
 	}
+
+	// 3. Filter query against standard file backend succeeds cleanly
+	cmd3 := NewQueryCmd()
+	out3, err3 := executeGraphCmd(t, cmd3, testRoot, "--language", "filter", "status=planned")
+	require.NoError(t, err3)
+	assert.Contains(t, out3, "No results found.")
 }
 
 func TestGraphQuery_OutputQueryResults(t *testing.T) {
