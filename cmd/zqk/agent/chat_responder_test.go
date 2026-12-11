@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,6 +99,21 @@ func TestChatResponder_WithTranscript_NewMessages(t *testing.T) {
 	_ = fileutil.WriteStandardFile(logPath, []byte(entry))
 
 	t.Setenv(zqkenv.AGTranscriptPath().Name(), logPath)
+
+	// Configure a mock LLM endpoint so the #2715 no-LLM skip guard permits generation.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]any{"content": "Kernel steward response."}},
+			},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_CHAT_MODEL", "test-model")
+	t.Setenv("LLM_API_KEY", "test-key")
 
 	out, err := executeAgentCommand(t, tempDir, provider, "chat-responder")
 	if err != nil {

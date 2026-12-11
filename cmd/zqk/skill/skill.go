@@ -285,6 +285,13 @@ func verifySingleSkill(skillsBase, name string) VerifyEntry {
 	if !res.Valid {
 		entry.Status = "failed"
 		entry.Error = res.Error
+	} else {
+		projectRoot := filepath.Dir(filepath.Dir(skillsBase))
+		if _, ksErr := pkgskill.CheckKernelSourceStatus(projectRoot, content); ksErr != nil {
+			entry.Valid = false
+			entry.Status = "failed"
+			entry.Error = ksErr.Error()
+		}
 	}
 	return entry
 }

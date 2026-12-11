@@ -670,6 +670,19 @@ func (ll *LifecycleLoader) IsPreliminaryStatusForKind(kind, status string) (bool
 	if resolved.Preliminary {
 		return true, nil
 	}
+	// If a lifecycle explicitly marks a status preliminary: false AND defines a downward
+	// demote transition into it from a post-CAS status (e.g. approved -> proposed on
+	// persona and agent_skill, #2721), it is a reversible post-CAS status and must not
+	// be forced back onto the draft plane by the legacy status-name fallback below.
+	if resolved.Value == ObjectStatusProposed {
+		if lc, lerr := ll.LoadLifecycle(kind); lerr == nil && lc != nil {
+			for _, tr := range lc.Transitions {
+				if tr.From == ObjectStatusApproved && tr.To == resolved.Value {
+					return false, nil
+				}
+			}
+		}
+	}
 	switch resolved.Value {
 	case "conceptual", "identified", "draft", "proposed":
 		return true, nil

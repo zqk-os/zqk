@@ -509,7 +509,18 @@ func evaluateWorkspaceSkill(skillsBase, name string, extraFixtures []RuleFixture
 			}},
 		}
 	}
-	return EvaluateSkillMarkdown(name, EvalSourceWorkspace, skillPath, string(raw), extraFixtures)
+	res := EvaluateSkillMarkdown(name, EvalSourceWorkspace, skillPath, string(raw), extraFixtures)
+	projectRoot := filepath.Dir(filepath.Dir(skillsBase))
+	if _, ksErr := CheckKernelSourceStatus(projectRoot, string(raw)); ksErr != nil {
+		res.RulesOK = false
+		res.Passed = false
+		res.Issues = append(res.Issues, EvalIssue{
+			Category: evalCategoryRules,
+			Code:     "kernel_source_inactive",
+			Message:  ksErr.Error(),
+		})
+	}
+	return res
 }
 
 func evaluateEmbeddedSkills(filterNames []string, extraFixtures []RuleFixture) ([]EvalSkillResult, error) {

@@ -79,6 +79,44 @@ type Config struct {
 	SecondaryChatModel string
 }
 
+// IsExplicitlyConfigured reports whether an LLM provider, base URL, chat model, or API key
+// has been explicitly configured via project config, security context, or environment variables.
+// Background automation (e.g. chat-responder) should check this before falling back to
+// auto-detected or default clients (#2715).
+func IsExplicitlyConfigured(ctx context.Context) bool {
+	secCtx := zqkctx.GetSecurityContext(ctx)
+	provider := firstNonEmpty(
+		config.LLMProvider().OrDefault(""),
+		zqkenv.Get("LLM_PROVIDER").OrDefault(""),
+		zqkenv.LLMProvider().Get(),
+	)
+	if provider != "" {
+		return true
+	}
+	if secCtx != nil && (secCtx.GetLLMBaseURL("") != "" || secCtx.GetLLMAPIKey("") != "") {
+		return true
+	}
+	baseURL := firstNonEmpty(
+		config.LLMBaseURL().OrDefault(""),
+		zqkenv.Get("LLM_BASE_URL").OrDefault(""),
+		zqkenv.LLMBaseURL().Get(),
+	)
+	if baseURL != "" {
+		return true
+	}
+	chatModel := firstNonEmpty(
+		config.LLMChatModel().OrDefault(""),
+		zqkenv.Get("LLM_CHAT_MODEL").OrDefault(""),
+		zqkenv.Get("LLM_MODEL").OrDefault(""),
+		zqkenv.LLMChatModel().Get(),
+	)
+	if chatModel != "" {
+		return true
+	}
+	apiKey := firstNonEmpty(zqkenv.Get("LLM_API_KEY").OrDefault(""), zqkenv.LLMAPIKey().Get())
+	return apiKey != ""
+}
+
 // DefaultConfig creates a config from generic environment variables, then
 // registered vendor adapters fill any remaining blanks.
 func DefaultConfig(ctx context.Context) *Config {

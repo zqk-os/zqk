@@ -59,8 +59,10 @@ type MaterializeSkillsOptions struct {
 
 // MaterializeSkillsResult summarizes kernel skill materialization into .zqk/skills/.
 type MaterializeSkillsResult struct {
-	Written []string `json:"written,omitempty"`
-	Skipped []string `json:"skipped,omitempty"`
+	Written  []string `json:"written,omitempty"`
+	Skipped  []string `json:"skipped,omitempty"`
+	Pruned   []string `json:"pruned,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 type namedKernelSkill struct {
@@ -180,6 +182,7 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 	existingIdx := scanExistingKernelSkillDirs(kernelSkillsDir)
 
 	res := &MaterializeSkillsResult{}
+	activeSlugs := make(map[string]bool, len(skills))
 	for _, item := range skills {
 		targetSlug := item.slug
 		relSlash := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, targetSlug, skillFilename))
@@ -196,6 +199,7 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 				adopted = true
 			}
 		}
+		activeSlugs[targetSlug] = true
 
 		if pathExists(absPath) && !opts.Force {
 			shouldRefreshAdopted := false
@@ -228,6 +232,40 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 			return res, errfmt.Newf("write skill file %s", relSlash).Wrap(err)
 		}
 		res.Written = append(res.Written, relSlash)
+	}
+
+	// Prune previously materialized kernel skill packs whose kernel_source is no longer active (#2721).
+	// Hand-authored packs (no kernel_source) are never removed; hand-edited kernel packs (broken seal)
+	// are left alone and reported as warnings unless Force is set.
+	existingSlugs := make([]string, 0, len(existingIdx.bySlug))
+	for slug := range existingIdx.bySlug {
+		existingSlugs = append(existingSlugs, slug)
+	}
+	sort.Strings(existingSlugs)
+	for _, slug := range existingSlugs {
+		if activeSlugs[slug] {
+			continue
+		}
+		info := existingIdx.bySlug[slug]
+		ks := strings.TrimSpace(skill.ExtractFrontmatterField(info.rawContent, skillFieldKernelSource))
+		if ks == "" {
+			continue
+		}
+		relDirSlash := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, slug))
+		if !opts.Force && !skill.VerifySeal(info.rawContent).Valid {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits (kernel_source %s is no longer active); leaving untouched — re-run with --force to prune", relDirSlash, ks))
+			continue
+		}
+		res.Pruned = append(res.Pruned, relDirSlash)
+		if !opts.DryRun {
+			dirAbs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relDirSlash))
+			if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, dirAbs); err != nil {
+				return res, err
+			}
+			if err := fileutil.RemoveAll(dirAbs); err != nil {
+				return res, errfmt.Newf("prune inactive skill dir %s", relDirSlash).Wrap(err)
+			}
+		}
 	}
 
 	return res, nil
@@ -342,9 +380,17 @@ func deriveSkillSlug(obj map[string]any) string {
 	return DeriveSkillSlug(obj)
 }
 
-func isInactiveSkill(obj map[string]any) bool {
+func isActiveExportableSkill(obj map[string]any) bool {
 	status := strings.ToLower(strings.TrimSpace(objects.GetString(obj, objects.FieldKeyStatus)))
-	return status == objects.ObjectStatusArchived || status == "deprecated"
+	switch status {
+	case objects.ObjectStatusApproved,
+		objects.ObjectStatusInProgress,
+		objects.ObjectStatusImplemented,
+		objects.ObjectStatusActive:
+		return true
+	default:
+		return false
+	}
 }
 
 func loadKernelAgentSkills(
@@ -394,7 +440,7 @@ func loadKernelAgentSkills(
 	bySlug := make(map[string]map[string]any, len(ids))
 	for _, id := range ids {
 		obj := skillsByID[id]
-		if isInactiveSkill(obj) {
+		if !isActiveExportableSkill(obj) {
 			continue
 		}
 		slug := deriveSkillSlug(obj)

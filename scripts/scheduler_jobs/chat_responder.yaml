@@ -1,15 +1,20 @@
 id: SCH-chat-responder
 title: Agent - Chat Responder
 description: |
-  Runs the native chat responder to act as the kernel's voice in the IDE.
-  Kept alive by the scheduler via a 1-minute timer tick.
+  Opt-in per-project/host native chat responder to act as the kernel's voice in Antigravity IDE.
+  Disabled by default; enable explicitly only in projects using Antigravity with a configured LLM.
+  External I/O:
+    - Reads: ~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl
+      (strictly scoped to conversations whose workspace matches this project root).
+    - Writes: <conversation>/.system_generated/messages/ only when .zqk/agent-runtime/agent_chat_channel.json
+      is enabled with a host delivery_mode (notify/paste/clipboard); delivery_mode=log never writes outside the project.
 job_type: run_wrapper
 trigger_type: timer
 schedule_expression: "*/1 * * * *"
 category: system
 execution_mode: reusable
 max_runtime_seconds: 3600
-enabled: true
+enabled: false
 status: active
 namespace_id: zqk:kernel
 schema_version: "2.0.0"

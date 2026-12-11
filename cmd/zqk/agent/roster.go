@@ -57,6 +57,7 @@ func runRosterExport(cmd *cobra.Command, _ []string, proc *cli.Processor) error 
 		"persona_count": res.PersonaCount,
 		"written":       res.Written,
 		"skipped":       res.Skipped,
+		"pruned":        res.Pruned,
 		"warnings":      res.Warnings,
 		"dry_run":       dryRun,
 		"force":         force,

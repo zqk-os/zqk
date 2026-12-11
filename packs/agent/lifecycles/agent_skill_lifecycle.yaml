@@ -84,6 +84,27 @@ transitions:
     auto: false
     postconditions:
       - role is terminal
+  - from: implemented
+    to: approved
+    description: Step back an implemented skill to approved for revision or re-binding
+    manual: true
+    auto: false
+    postconditions:
+      - role is shovel_ready
+  - from: in_progress
+    to: approved
+    description: Step back an active skill to approved
+    manual: true
+    auto: false
+    postconditions:
+      - role is shovel_ready
+  - from: approved
+    to: proposed
+    description: Demote an approved skill back to proposed to deactivate it reversibly
+    manual: true
+    auto: false
+    postconditions:
+      - role is realign
   - from: '*'
     to: archived
     description: Archive skill from any status
