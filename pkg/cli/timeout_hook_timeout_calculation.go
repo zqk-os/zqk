@@ -110,6 +110,17 @@ func findBuiltinCommandTimeoutRule(normalizedCmd string) (builtinCommandTimeoutR
 	return builtinCommandTimeoutRule{}, false
 }
 
+// BuiltinCommandTimeoutPatterns returns the compiled-in command pattern fragments
+// that have built-in timeout and idle-shutdown fallbacks when config/command_timeouts.yaml
+// is absent or does not define an override.
+func BuiltinCommandTimeoutPatterns() []string {
+	patterns := make([]string, 0, len(builtinCommandTimeoutRules))
+	for _, r := range builtinCommandTimeoutRules {
+		patterns = append(patterns, r.fragment)
+	}
+	return patterns
+}
+
 func builtinDefaultTimeout(normalizedCmd string) (time.Duration, bool) {
 	if r, ok := findBuiltinCommandTimeoutRule(normalizedCmd); ok && r.timeout > 0 {
 		return r.timeout, true

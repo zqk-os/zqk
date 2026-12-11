@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
+	"github.com/zqk-os/zqk/pkg/configsync"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/docman"
@@ -338,6 +339,27 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	// Generate the human-facing Getting Started guide
 	if err := generateGettingStartedGuide(projectRoot, logger); err != nil {
 		logging.Fluent(logger).Warn("Failed to generate ZQK_GETTING_STARTED.md").WithError(err).Log()
+	}
+
+	// Run post-init configuration sync gut check (#2755)
+	var gutRootCmd *cobra.Command
+	if cmd != nil {
+		gutRootCmd = cmd.Root()
+	}
+	gutCtx := context.Background()
+	if cmd != nil && cmd.Context() != nil {
+		gutCtx = cmd.Context()
+	}
+	if gutFindings, gutErr := RunInitGutCheck(gutCtx, projectRoot, gutRootCmd); gutErr != nil {
+		logging.Fluent(logger).Warn("Post-init configuration sync gut check failed").WithError(gutErr).Log()
+	} else {
+		for _, f := range gutFindings {
+			if f.Severity == configsync.SeverityError {
+				logging.Fluent(logger).Warn("Post-init configuration sync finding").
+					String("finding", f.String()).
+					Log()
+			}
+		}
 	}
 
 	progress.Done()

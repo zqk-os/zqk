@@ -65,6 +65,8 @@ func (r *Runner) Run(opts RunOptions) (*Report, error) {
 		case "docs", "doc_scrutiny":
 			findings, err = CheckDocumentationQuality(r.Root, r.Config)
 			suite = "docs"
+		case "config_sync":
+			findings, err = CheckConfigSync(r.Root, r.Config, r.RootCommand)
 		default:
 			return nil, fmt.Errorf("unknown vet suite: %s", suite)
 		}
@@ -223,13 +225,13 @@ func (r *Runner) runHygiene(files []string) ([]Finding, error) {
 
 func (r *Runner) normalizeSuites(suites []string) []string {
 	if len(suites) == 0 {
-		return []string{"hygiene", "tree_police", "payload"}
+		return []string{"hygiene", "tree_police", "payload", "config_sync"}
 	}
 	var res []string
 	for _, s := range suites {
 		s = strings.TrimSpace(strings.ToLower(s))
 		if s == "all" {
-			return []string{"hygiene", "tree_police", "payload"}
+			return []string{"hygiene", "tree_police", "payload", "config_sync"}
 		}
 		res = append(res, s)
 	}

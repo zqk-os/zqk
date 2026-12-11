@@ -15,6 +15,12 @@ type GatesConfig struct {
 	TreePolice  TreePoliceConfig  `yaml:"tree_police"`
 	Payload     PayloadConfig     `yaml:"payload"`
 	DocScrutiny DocScrutinyConfig `yaml:"doc_scrutiny"`
+	ConfigSync  ConfigSyncConfig  `yaml:"config_sync"`
+}
+
+// ConfigSyncConfig configures the config_sync verification suite.
+type ConfigSyncConfig struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 type DocScrutinyConfig struct {
@@ -174,6 +180,9 @@ func DefaultConfig() *GatesConfig {
 				"docs/releases/*",
 				"docs/archive/*",
 			},
+		},
+		ConfigSync: ConfigSyncConfig{
+			Enabled: true,
 		},
 	}
 }

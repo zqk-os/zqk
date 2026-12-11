@@ -112,12 +112,6 @@ rules:
   - pattern: "system generate-"
     timeout: 10m
 
-  # Sync glossary from specs (scans many specs/configs/lifecycles and creates objects)
-  - pattern: "system sync-glossary-from-specs"
-    timeout: 30m
-    child_max_timeout_exempt: true
-    idle_shutdown_duration: 10m
-
   # Automation docman-sync (universal markdown documentation registration & cryptographic hash sealing)
   - pattern: "automation docman-sync"
     timeout: 30m
@@ -129,16 +123,6 @@ rules:
   # child_max_timeout_exempt: when parent is not zqk (CI/script/IDE), apply full timeout instead of the
   # 2m cap in timeout_hook_execution (otherwise metrics show 100% timeout despite this 60m rule).
   - pattern: "system retention-tolerance"
-    timeout: 60m
-    child_max_timeout_exempt: true
-
-  # Aggregate audit: reads/aggregates many audit events; can take 10m+ under load. Avoid metrics baseline (e.g. 5s*3) killing the run.
-  - pattern: "system aggregate-audit"
-    timeout: 60m
-    child_max_timeout_exempt: true
-
-  # Aggregate change journal: similar to audit; 60m so manual run can finish massive backlogs.
-  - pattern: "system aggregate-change-journal"
     timeout: 60m
     child_max_timeout_exempt: true
 
@@ -164,24 +148,11 @@ rules:
     timeout: 10m
     idle_shutdown_duration: 10m
 
-  # Retention status: the internal count command it calls can take ~11s. Set timeout to 20s to allow for execution.
-  # idle_shutdown_duration must match to prevent early termination of the subprocess.
-  - pattern: "system retention-status"
-    timeout: 20s
-    idle_shutdown_duration: 20s
-
   # system state-restore: expands and writes 6000+ objects; needs generous timeout and idle window.
   - pattern: "system state-restore"
     timeout: 30m
     child_max_timeout_exempt: true
     idle_shutdown_duration: 10m
-
-  # system hydrate-graph: expands and writes 6000+ objects to Memgraph; needs generous timeout and idle window.
-  - pattern: "system hydrate-graph"
-    timeout: 30m
-    child_max_timeout_exempt: true
-    idle_shutdown_duration: 10m
-
 
   # system check: cold path (OID rebuild + CAS warm + 6k validations) regularly exceeds the
   # 2m childMaxTimeout when parent is Terminal/IDE (not zqk). Always exempt; keep a long idle
@@ -191,11 +162,6 @@ rules:
     timeout: 120s
     child_max_timeout_exempt: true
     idle_shutdown_duration: 5m
-
-  # Marketing swarm generate: Calls external video generation APIs that can take > 5 minutes
-  - pattern: "marketing swarm generate"
-    timeout: 15m
-    child_max_timeout_exempt: true
 
   # Observer populate: parses the entire repo and optionally calls the LLM, which can take a long time.
   - pattern: "observer populate"
