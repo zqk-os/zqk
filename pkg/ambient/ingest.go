@@ -114,6 +114,16 @@ func (s *AmbientIngestService) emitAuditAndRecordIngested(ctx context.Context, e
 
 // Ingest ingests an ambient event into the Knowledge Kernel by mapping to discrete system objects and emitting an audit_event.
 func (s *AmbientIngestService) Ingest(ctx context.Context, event Event) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	s.mu.Lock()
+	serviceCtx := s.ctx
+	s.mu.Unlock()
+	if serviceCtx != nil && serviceCtx.Err() != nil {
+		return serviceCtx.Err()
+	}
+
 	s.inFlight.Add(1)
 	defer s.inFlight.Add(-1)
 

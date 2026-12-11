@@ -374,36 +374,7 @@ func (fw *FSWatcher) Start(ctx context.Context) error {
 				if !ok {
 					return
 				}
-				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
-					// Ignore events in ignored directories
-					if fw.isIgnoredFSPath(event.Name) {
-						continue
-					}
-
-					// If it's a new directory, add it to watcher
-					info, err := fileutil.Stat(event.Name)
-					if err == nil && info.IsDir() {
-						base := filepath.Base(event.Name)
-						if !fw.isIgnoredDirName(base) && !fw.isIgnoredFSPath(event.Name) {
-							if addErr := fw.watcher.Add(event.Name); addErr != nil {
-								// non-fatal watcher add error
-							}
-						}
-						continue
-					}
-
-					// Publish event
-					if pubErr := fw.eventHub.Publish(context.Background(), Event{
-						Type: EventTypeFilesystem,
-						Payload: map[string]any{
-							objects.FieldKeyTargetID:  event.Name,
-							objects.FieldKeyOperation: event.Op.String(),
-						},
-						Timestamp: time.Now(),
-					}); pubErr != nil {
-						// non-fatal publish error
-					}
-				}
+				fw.handleFSEvent(ctx, event)
 			case <-fw.watcher.Errors:
 				// just ignore for now
 			}
@@ -411,6 +382,42 @@ func (fw *FSWatcher) Start(ctx context.Context) error {
 	})
 
 	return nil
+}
+
+func (fw *FSWatcher) handleFSEvent(ctx context.Context, event fsnotify.Event) {
+	if !event.Has(fsnotify.Write) && !event.Has(fsnotify.Create) {
+		return
+	}
+	if fw.isIgnoredFSPath(event.Name) {
+		return
+	}
+
+	// If it's a new directory, add it to watcher
+	info, err := fileutil.Stat(event.Name)
+	if err == nil && info.IsDir() {
+		base := filepath.Base(event.Name)
+		if !fw.isIgnoredDirName(base) && !fw.isIgnoredFSPath(event.Name) {
+			if addErr := fw.watcher.Add(event.Name); addErr != nil {
+				// non-fatal watcher add error
+			}
+		}
+		return
+	}
+
+	// Publish event using watcher lifecycle context so shutdown cancels in-flight dispatch
+	if ctx.Err() != nil {
+		return
+	}
+	if pubErr := fw.eventHub.Publish(ctx, Event{
+		Type: EventTypeFilesystem,
+		Payload: map[string]any{
+			objects.FieldKeyTargetID:  event.Name,
+			objects.FieldKeyOperation: event.Op.String(),
+		},
+		Timestamp: time.Now(),
+	}); pubErr != nil {
+		// non-fatal publish error
+	}
 }
 
 // Stop halts the watcher idempotently without double-close panics.

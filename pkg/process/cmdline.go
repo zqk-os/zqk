@@ -21,10 +21,18 @@ func ProcessCommandLine(pid int) string {
 		return ""
 	}
 	if runtime.GOOS == "linux" {
-		data, err := fileutil.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-		if err == nil && len(data) > 0 {
-			parts := strings.Split(string(data), "\x00")
-			return strings.TrimSpace(strings.Join(parts, " "))
+		procDir := fmt.Sprintf("/proc/%d", pid)
+		cmdlinePath := fmt.Sprintf("/proc/%d/cmdline", pid)
+		for attempt := 0; attempt < 5; attempt++ {
+			data, err := fileutil.ReadFile(cmdlinePath)
+			if err == nil && len(data) > 0 {
+				parts := strings.Split(string(data), "\x00")
+				return strings.TrimSpace(strings.Join(parts, " "))
+			}
+			if !fileutil.Exists(procDir) {
+				return ""
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
 		return ""
 	}
