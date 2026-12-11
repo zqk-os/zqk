@@ -3,7 +3,11 @@ package ops
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -210,12 +214,144 @@ func TestOps_RunLevelUp_ErrorsAndExecution(t *testing.T) {
 		t.Errorf("expected invalid instructions error, got %v", errEmpty)
 	}
 
-	// 4. Valid skill execution
+	// 4. Valid skill execution with no provider configured fails closed
+	t.Setenv("LLM_PROVIDER", "")
+	t.Setenv("LLM_BASE_URL", "")
+	t.Setenv("LLM_API_KEY", "")
+	t.Setenv("ZQK_LLM_PROVIDER", "")
+	t.Setenv("ZQK_LLM_BASE_URL", "")
+	t.Setenv("ZQK_LLM_API_KEY", "")
 	cmdValid := NewLevelUpCmd()
 	cmdValid.SetContext(ctx)
 	var outBuf bytes.Buffer
 	cmdValid.SetOut(&outBuf)
 	cmdValid.SetErr(&outBuf)
 	cmdValid.SetArgs([]string{"SKILL-VALID"})
-	_ = cmdValid.Execute()
+	errNoProvider := cmdValid.Execute()
+	if errNoProvider == nil || !strings.Contains(errNoProvider.Error(), "no LLM provider configured") {
+		t.Fatalf("expected fail-closed error when no LLM provider is configured, got err=%v output=%q", errNoProvider, outBuf.String())
+	}
+	if strings.Contains(outBuf.String(), "Convergence session completed successfully") {
+		t.Fatalf("must not print misleading convergence session success line, got: %q", outBuf.String())
+	}
+}
+
+func TestOps_RunLevelUp_SuccessWithLocalServerAndPolicies_GH2733(t *testing.T) {
+	testRoot, _ := setupOpsIsolatedWorkspace(t)
+	ctx := pkgctx.NewSystemContext()
+
+	var capturedBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		capturedBody = string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{
+					"finish_reason": "stop",
+					"message": map[string]any{
+						"content": "Clarity: 9/10. Completeness: 8/10. Policy alignment: 9/10. Suggestion: add rollback steps.",
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_CHAT_MODEL", "local-test-model")
+	t.Setenv("LLM_API_KEY", "")
+
+	mockStore := &mockStorageProviderOps{
+		readFunc: func(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
+			return map[string]any{
+				objects.FieldKeyID:           id,
+				objects.FieldKeyInstructions: "Always run targeted unit tests before committing.",
+			}, nil
+		},
+		listFunc: func(ctx context.Context, secCtx *pkgctx.SecurityContext, storageCtx *pkgctx.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error) {
+			if filter.Kind == objects.KindPolicy {
+				return &storage.QueryResult{
+					Objects: []map[string]any{
+						{
+							objects.FieldKeyID:          "POL-TDD-1",
+							objects.FieldKeyTitle:       "Mandatory TDD",
+							objects.FieldKeyDescription: "Every bug fix must include a regression test.",
+							objects.FieldKeyStatus:      objects.ObjectStatusActive,
+						},
+					},
+				}, nil
+			}
+			return &storage.QueryResult{}, nil
+		},
+	}
+	cli.RegisterStorageForProjectRoot(testRoot, mockStore)
+
+	cmd := NewLevelUpCmd()
+	cmd.SetContext(ctx)
+	var outBuf bytes.Buffer
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&outBuf)
+	cmd.SetArgs([]string{"SKILL-VALID", "--timeout", "5m"})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("expected ops level-up to succeed against local server, got error: %v", err)
+	}
+	out := outBuf.String()
+	if !strings.Contains(out, "Provider: openai") || !strings.Contains(out, srv.URL) || !strings.Contains(out, "local-test-model") {
+		t.Errorf("expected output to report provider, endpoint, and model; got:\n%s", out)
+	}
+	if !strings.Contains(out, "Clarity: 9/10") {
+		t.Errorf("expected critique report in output; got:\n%s", out)
+	}
+	if !strings.Contains(out, "Skill evaluation completed.") {
+		t.Errorf("expected accurate completion line in output; got:\n%s", out)
+	}
+	if strings.Contains(out, "Convergence session completed successfully") {
+		t.Errorf("must not mention non-existent convergence session; got:\n%s", out)
+	}
+	if !strings.Contains(capturedBody, "POL-TDD-1") {
+		t.Errorf("expected active kernel policies to be supplied in evaluator prompt; request body:\n%s", capturedBody)
+	}
+}
+
+func TestOps_RunLevelUp_FailsClosedOnTransportErrorNoMockFallback_GH2733(t *testing.T) {
+	testRoot, _ := setupOpsIsolatedWorkspace(t)
+	ctx := pkgctx.NewSystemContext()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream failure", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	t.Setenv("LLM_PROVIDER", "openai")
+	t.Setenv("LLM_BASE_URL", srv.URL)
+	t.Setenv("LLM_CHAT_MODEL", "local-test-model")
+	t.Setenv("LLM_API_KEY", "")
+
+	mockStore := &mockStorageProviderOps{
+		readFunc: func(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
+			return map[string]any{
+				objects.FieldKeyID:           id,
+				objects.FieldKeyInstructions: "Test instructions.",
+			}, nil
+		},
+	}
+	cli.RegisterStorageForProjectRoot(testRoot, mockStore)
+
+	cmd := NewLevelUpCmd()
+	cmd.SetContext(ctx)
+	var outBuf bytes.Buffer
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&outBuf)
+	cmd.SetArgs([]string{"SKILL-VALID"})
+
+	err := cmd.Execute()
+	if err == nil {
+		t.Fatalf("expected non-zero error on HTTP 502, got nil; output:\n%s", outBuf.String())
+	}
+	if strings.Contains(outBuf.String(), "[mock-fallback]") {
+		t.Fatalf("must never print [mock-fallback] as an evaluation report; output:\n%s", outBuf.String())
+	}
 }

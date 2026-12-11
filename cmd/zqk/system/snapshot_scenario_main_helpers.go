@@ -2,9 +2,13 @@ package system
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"sort"
+	"strings"
 	"time"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -19,6 +23,19 @@ func executeSnapshotWorkflow(ctx context.Context, underlyingStorage storage.Obje
 
 	if len(objectsToCapture) == 0 {
 		return errfmt.Errorf("no objects found to capture")
+	}
+
+	initialCount := len(objectsToCapture)
+	objectsToCapture, missingRefs := expandObjectIDsWithReferences(ctx, underlyingStorage, objectsToCapture, flags.IncludeRefs)
+	if flags.IncludeRefs && len(objectsToCapture) > initialCount && out != nil {
+		_, _ = fmt.Fprintf(out, "Included %d transitively referenced object(s) (total: %d)\n", len(objectsToCapture)-initialCount, len(objectsToCapture))
+	}
+	if len(missingRefs) > 0 && out != nil {
+		if flags.IncludeRefs {
+			_, _ = fmt.Fprintf(out, "⚠️  Warning: %d referenced object(s) not found in live storage: %s\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
+		} else {
+			_, _ = fmt.Fprintf(out, "⚠️  Warning: %d referenced object(s) not included in partial snapshot: %s (pass --include-refs to include reference closure)\n", len(missingRefs), formatBoundedIDList(missingRefs, 10))
+		}
 	}
 
 	if flags.Verbose {
@@ -131,4 +148,88 @@ func applyAdaptorsIfNeeded(ctx context.Context, extractedObjects []map[string]an
 
 	adaptorConfig := buildAdaptorConfig(flags)
 	return applyAdaptorsToObjects(ctx, extractedObjects, flags.Adaptors, adaptorConfig, logger, flags.Verbose, out)
+}
+
+// expandObjectIDsWithReferences walks outgoing object references from seedIDs.
+// When includeRefs is true, transitively referenced live objects are added to the
+// returned ID list (reference closure), and missingRefs lists referenced IDs that
+// could not be read from live storage.
+// When includeRefs is false, seedIDs is returned unchanged and missingRefs lists
+// referenced IDs not present in seedIDs.
+func expandObjectIDsWithReferences(
+	ctx context.Context,
+	storageProvider storage.ObjectStorageProvider,
+	seedIDs []string,
+	includeRefs bool,
+) (expandedIDs []string, missingRefs []string) {
+	if storageProvider == nil || len(seedIDs) == 0 {
+		return seedIDs, nil
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	includedSet := make(map[string]bool, len(seedIDs))
+	expandedIDs = make([]string, 0, len(seedIDs))
+	queue := make([]string, 0, len(seedIDs))
+	for _, id := range seedIDs {
+		if id == "" || includedSet[id] {
+			continue
+		}
+		includedSet[id] = true
+		expandedIDs = append(expandedIDs, id)
+		queue = append(queue, id)
+	}
+
+	missingSet := make(map[string]bool)
+	visited := make(map[string]bool, len(seedIDs))
+
+	for len(queue) > 0 {
+		currID := queue[0]
+		queue = queue[1:]
+		if visited[currID] {
+			continue
+		}
+		visited[currID] = true
+
+		obj, err := storageProvider.Read(ctx, secCtx, currID)
+		if err != nil || obj == nil {
+			continue
+		}
+
+		for _, refID := range storage.GetReferencedObjectIDs(obj) {
+			if refID == "" || includedSet[refID] {
+				continue
+			}
+			if !includeRefs {
+				missingSet[refID] = true
+				continue
+			}
+			// Attempt to resolve the referenced object in live storage.
+			refObj, readErr := storageProvider.Read(ctx, secCtx, refID)
+			if readErr != nil || refObj == nil {
+				missingSet[refID] = true
+				continue
+			}
+			includedSet[refID] = true
+			expandedIDs = append(expandedIDs, refID)
+			queue = append(queue, refID)
+		}
+	}
+
+	if len(missingSet) > 0 {
+		missingRefs = make([]string, 0, len(missingSet))
+		for id := range missingSet {
+			missingRefs = append(missingRefs, id)
+		}
+		sort.Strings(missingRefs)
+	}
+	return expandedIDs, missingRefs
+}
+
+func formatBoundedIDList(ids []string, limit int) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	if limit <= 0 || len(ids) <= limit {
+		return strings.Join(ids, ", ")
+	}
+	return fmt.Sprintf("%s ... (+%d more)", strings.Join(ids[:limit], ", "), len(ids)-limit)
 }

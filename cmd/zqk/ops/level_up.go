@@ -21,8 +21,30 @@ const skillEvaluatorFallbackPrompt = "You are an evaluator of agent skill instru
 // NewLevelUpCmd creates the level-up command
 func NewLevelUpCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewOpsLevelUpCommandBuilder()
+	cmd.Long = strings.Join([]string{
+		"Evaluate an agent skill's instructions for clarity, completeness, and kernel-policy alignment.",
+		"",
+		"Calls the configured LLM provider (set via LLM_PROVIDER, LLM_BASE_URL, LLM_CHAT_MODEL,",
+		"and LLM_API_KEY for remote endpoints, or config/zqk.yaml) and prints a critique report.",
+		"This command is read-only and does not modify the agent_skill object.",
+		"Honors --timeout, ZQK_LLM_TIMEOUT, and LLM_TIMEOUT.",
+	}, "\n")
 	cmd.RunE = runLevelUp
 	return cmd
+}
+
+func isLLMProviderConfigured(cfg *llm.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		return true
+	}
+	baseURL := strings.TrimSpace(cfg.BaseURL)
+	if baseURL == "" || llm.IsPublicCloudBaseURL(baseURL) {
+		return false
+	}
+	return true
 }
 
 func runLevelUp(cmd *cobra.Command, args []string) error {
@@ -65,26 +87,98 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("agent_skill %s does not contain valid instructions", skillID)
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "Evaluating skill: %s...\n", skillID)
-	fmt.Fprintf(cmd.OutOrStdout(), "Path: kernel://agent_skill/%s\n\n", skillID)
+	cfg := llm.DefaultConfig(ctx)
+	if flag := cmd.Flags().Lookup("timeout"); flag != nil && flag.Changed {
+		if flagTimeout, parseErr := cmd.Flags().GetDuration("timeout"); parseErr == nil && flagTimeout > 0 {
+			cfg.ApplyTimeoutOverride(flagTimeout, llm.TimeoutSourceFlag)
+		}
+	}
+	if !isLLMProviderConfigured(cfg) {
+		return fmt.Errorf("no LLM provider configured for ops level-up; configure LLM_PROVIDER, LLM_BASE_URL, LLM_CHAT_MODEL (and LLM_API_KEY for remote providers) or llm settings in config/zqk.yaml")
+	}
 
-	client := llm.NewClient(ctx, nil)
+	displayProvider := strings.TrimSpace(cfg.Provider)
+	if displayProvider == "" {
+		displayProvider = "openai-compatible"
+	}
+	displayModel := strings.TrimSpace(cfg.ChatModel)
+	if displayModel == "" {
+		displayModel = "(default)"
+	}
+
+	fmt.Fprintf(cmd.OutOrStdout(), "Evaluating skill: %s...\n", skillID)
+	fmt.Fprintf(cmd.OutOrStdout(), "Path: kernel://agent_skill/%s\n", skillID)
+	fmt.Fprintf(cmd.OutOrStdout(), "Provider: %s | Endpoint: %s | Model: %s\n\n", displayProvider, cfg.BaseURL, displayModel)
+
+	client := llm.NewClient(ctx, cfg)
 	if client == nil {
 		return fmt.Errorf("LLM client not initialized")
 	}
-	systemPrompt := loadSkillEvaluatorPrompt(ctx, st, secCtx)
-	prompt := fmt.Sprintf("Evaluate the following agent skill instructions:\n\n%s", instructions)
+	if rc, ok := client.(*llm.ResilientClient); ok {
+		rc.SetAllowMockFallback(false)
+	}
 
-	resp, err := client.GenerateCompletion(ctx, prompt, systemPrompt)
+	systemPrompt := loadSkillEvaluatorPrompt(ctx, st, secCtx)
+	policyContext := loadActiveKernelPoliciesContext(ctx, st, secCtx)
+	var promptBuilder strings.Builder
+	fmt.Fprintf(&promptBuilder, "Evaluate the following agent skill instructions:\n\n%s", instructions)
+	if policyContext != "" {
+		fmt.Fprintf(&promptBuilder, "\n\nActive Kernel Policies (for kernel-policy alignment scoring):\n%s", policyContext)
+	}
+
+	resp, err := client.GenerateCompletion(ctx, promptBuilder.String(), systemPrompt)
 	if err != nil {
 		return fmt.Errorf("LLM evaluation failed: %w", err)
 	}
 
+	trimmedResp := strings.TrimSpace(resp)
+	if trimmedResp == "" || trimmedResp == "[]" || llm.IsMockFallback(trimmedResp) {
+		return fmt.Errorf("LLM evaluation returned no usable report (%q); verify provider configuration and model availability", trimmedResp)
+	}
+
 	fmt.Fprintf(cmd.OutOrStdout(), "Optimization Report (skill evaluation):\n")
 	fmt.Fprintf(cmd.OutOrStdout(), "--------------------------------------------------\n")
-	fmt.Fprintf(cmd.OutOrStdout(), "%s\n", resp)
-	fmt.Fprintf(cmd.OutOrStdout(), "\nConvergence session completed successfully.\n")
+	fmt.Fprintf(cmd.OutOrStdout(), "%s\n", trimmedResp)
+	fmt.Fprintf(cmd.OutOrStdout(), "\nSkill evaluation completed.\n")
 	return nil
+}
+
+func loadActiveKernelPoliciesContext(ctx context.Context, st storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) string {
+	if st == nil {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	listed, err := st.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindPolicy})
+	if err != nil || listed == nil || len(listed.Objects) == 0 {
+		return ""
+	}
+	const maxPolicies = 15
+	var lines []string
+	for _, pol := range listed.Objects {
+		if len(lines) >= maxPolicies {
+			break
+		}
+		status, _ := pol[objects.FieldKeyStatus].(string)
+		if status != "" && status != objects.ObjectStatusActive && status != objects.ObjectStatusApproved {
+			continue
+		}
+		id, _ := pol[objects.FieldKeyID].(string)
+		title, _ := pol[objects.FieldKeyTitle].(string)
+		desc, _ := pol[objects.FieldKeyDescription].(string)
+		if len(desc) > 200 {
+			desc = desc[:200] + "..."
+		}
+		if id != "" || title != "" {
+			if desc != "" {
+				lines = append(lines, fmt.Sprintf("- %s (%s): %s", id, title, strings.TrimSpace(desc)))
+			} else {
+				lines = append(lines, fmt.Sprintf("- %s (%s)", id, title))
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func loadSkillEvaluatorPrompt(ctx context.Context, st storage.ObjectStorageProvider, secCtx *pkgctx.SecurityContext) string {

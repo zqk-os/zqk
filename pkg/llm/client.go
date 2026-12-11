@@ -294,8 +294,11 @@ func NewOpenAIClient(ctx context.Context, config *Config) *OpenAIClient {
 
 type openAIChatResponse struct {
 	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
+			Content          string `json:"content"`
+			Reasoning        string `json:"reasoning"`
+			ReasoningContent string `json:"reasoning_content"`
 		} `json:"message"`
 	} `json:"choices"`
 }
@@ -367,7 +370,19 @@ func (c *OpenAIClient) doChatCompletionRequest(ctx context.Context, payload map[
 		return "", errfmt.Errorf("no response choices returned")
 	}
 
-	return result.Choices[0].Message.Content, nil
+	choice := result.Choices[0]
+	if strings.TrimSpace(choice.Message.Content) == "" {
+		hasReasoning := strings.TrimSpace(choice.Message.Reasoning) != "" || strings.TrimSpace(choice.Message.ReasoningContent) != ""
+		if choice.FinishReason == "length" && hasReasoning {
+			return "", errfmt.Errorf("model returned empty content (finish_reason=length; reasoning consumed the max_tokens budget)")
+		}
+		if choice.FinishReason != "" {
+			return "", errfmt.Errorf("model returned empty content (finish_reason=%s)", choice.FinishReason)
+		}
+		return "", errfmt.Errorf("model returned empty content")
+	}
+
+	return choice.Message.Content, nil
 }
 
 func (c *OpenAIClient) doUserChatCompletion(ctx context.Context, content any, maxTokens int) (string, error) {

@@ -83,3 +83,24 @@ func TestTimeoutHook_WrapCommandWithContext_RespectsExplicitTimeout(t *testing.T
 		t.Fatalf("expected deadline ~150s from now (not clamped to 2m or 10s), got %v", remaining)
 	}
 }
+
+func TestTimeoutHook_OpsLevelUpBuiltinDefaultsWithoutConfigFile_GH2733(t *testing.T) {
+	// Run from a temp dir with no config/command_timeouts.yaml (simulating a consumer repo).
+	t.Chdir(t.TempDir())
+
+	hook := NewTimeoutHook()
+	hook.SetEnabled(true)
+	hook.SetMaxTimeout(4 * time.Hour)
+
+	normalized := hook.normalizeCommand("zqk", []string{"ops", "level-up", "ASK-SAMPLE-1"})
+
+	if got := hook.getTimeoutForCommand(normalized, nil); got != opsLevelUpDefaultTimeout {
+		t.Fatalf("getTimeoutForCommand = %v, want %v", got, opsLevelUpDefaultTimeout)
+	}
+	if !hook.isChildMaxTimeoutExempt(normalized, false) {
+		t.Fatal("expected ops level-up to be exempt from 2m childMaxTimeout even without command_timeouts.yaml")
+	}
+	if got := hook.getIdleShutdownDuration(normalized, 10*time.Second); got != opsLevelUpDefaultIdleShutdown {
+		t.Fatalf("getIdleShutdownDuration = %v, want %v (must not fall back to 10s)", got, opsLevelUpDefaultIdleShutdown)
+	}
+}

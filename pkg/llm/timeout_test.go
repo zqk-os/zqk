@@ -250,3 +250,86 @@ func TestOpenAIClient_SlowServerRespectsTimeoutAndReportsActionableError(t *test
 		}
 	})
 }
+
+func TestResilientClient_ParentContextCanceledSurfacesCauseNotGenerationDeadline_GH2733(t *testing.T) {
+	t.Parallel()
+
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	defer func() {
+		close(done)
+		srv.Close()
+	}()
+
+	cfg := &Config{
+		Provider:      "local-openai",
+		BaseURL:       srv.URL,
+		APIKey:        "test-key",
+		ChatModel:     "test-model",
+		Timeout:       15 * time.Minute,
+		TimeoutSource: TimeoutSourceDefaultLocal,
+	}
+	primary := NewOpenAIClient(context.Background(), cfg)
+	client := NewResilientClient(primary, nil, cfg.Timeout).
+		WithMetadata(cfg.Provider, cfg.ChatModel, cfg.TimeoutSource)
+	client.SetAllowMockFallback(false)
+
+	parentCtx, cancelCause := context.WithCancelCause(context.Background())
+	idleErr := errors.New("idle watchdog deadline 10s exceeded for zqk ops level-up; set --timeout or configure idle_shutdown_duration in config/command_timeouts.yaml")
+	timer := time.AfterFunc(30*time.Millisecond, func() {
+		cancelCause(idleErr)
+	})
+	defer timer.Stop()
+
+	_, err := client.GenerateCompletion(parentCtx, "evaluate", "system")
+	if err == nil {
+		t.Fatal("expected error when parent context is canceled by idle watchdog")
+	}
+	if !strings.Contains(err.Error(), "idle watchdog deadline 10s exceeded") {
+		t.Fatalf("expected idle watchdog cause to surface verbatim, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "generation deadline 15m0s") {
+		t.Fatalf("must not relabel parent context cancellation as LLM generation deadline, got: %v", err)
+	}
+}
+
+func TestOpenAIClient_EmptyContentReturnsActionableError_GH2733(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{
+				{
+					"finish_reason": "length",
+					"message": map[string]any{
+						"content":   "",
+						"reasoning": "long chain of thought...",
+					},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := &Config{
+		Provider:  "local-openai",
+		BaseURL:   srv.URL,
+		APIKey:    "test-key",
+		ChatModel: "reasoning-model",
+		Timeout:   5 * time.Second,
+	}
+	client := NewOpenAIClient(context.Background(), cfg)
+	_, err := client.GenerateCompletion(context.Background(), "hello", "sys")
+	if err == nil {
+		t.Fatal("expected error for empty content response")
+	}
+	if !strings.Contains(err.Error(), "finish_reason=length") || !strings.Contains(err.Error(), "reasoning") {
+		t.Fatalf("expected actionable empty-content error mentioning finish_reason=length and reasoning, got: %v", err)
+	}
+}

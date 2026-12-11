@@ -601,7 +601,7 @@ func (h *TimeoutHook) WrapCommandWithContext(ctx context.Context, command string
 							continue
 						}
 						if time.Since(process.GetLastMeaningfulActivity()) > idleShutdownDuration {
-							idleCancel(errfmt.Errorf("idle watchdog deadline %s exceeded for %s; set --timeout or configure idle_shutdown_duration", idleShutdownDuration, normalizedCmd))
+							idleCancel(errfmt.Errorf("idle watchdog deadline %s exceeded for %s; set --timeout or configure idle_shutdown_duration in config/command_timeouts.yaml", idleShutdownDuration, normalizedCmd))
 							return nil
 						}
 					}

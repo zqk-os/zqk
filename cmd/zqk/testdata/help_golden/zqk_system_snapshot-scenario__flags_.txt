@@ -32,6 +32,7 @@ Flags:
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --id-prefix string                     ID prefix override for adaptors (default: TEST-) (default "TEST-")
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
+      --include-refs[=true|false]            Include transitively referenced live objects (reference closure)
       --kinds strings                        Object kinds to capture (comma-separated)
       --namespace string                     Namespace override for adaptors (default "test:scenario")
       --object-ids strings                   Object IDs to capture (comma-separated)

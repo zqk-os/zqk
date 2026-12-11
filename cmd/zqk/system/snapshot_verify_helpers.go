@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"sort"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
@@ -77,8 +79,13 @@ func outputVerificationResult(out io.Writer, objID string, match bool, diff map[
 	} else {
 		_, _ = fmt.Fprintf(out, "  ❌ %s: Mismatch\n", objID)
 		if len(fields) == 0 || len(diff) > 0 {
-			for field, details := range diff {
-				_, _ = fmt.Fprintf(out, "      %s: %s\n", field, details)
+			diffKeys := make([]string, 0, len(diff))
+			for field := range diff {
+				diffKeys = append(diffKeys, field)
+			}
+			sort.Strings(diffKeys)
+			for _, field := range diffKeys {
+				_, _ = fmt.Fprintf(out, "      %s: %s\n", field, diff[field])
 			}
 		}
 	}
@@ -121,7 +128,7 @@ func compareSpecificFields(expanded, live map[string]any, fields []string) map[s
 		expVal := expanded[field]
 		liveVal := live[field]
 
-		if !reflect.DeepEqual(expVal, liveVal) {
+		if !snapshotValuesEqual(expVal, liveVal) {
 			diffs[field] = fmt.Sprintf("expanded=%v, live=%v", expVal, liveVal)
 		}
 	}
@@ -146,7 +153,7 @@ func compareAllFields(expanded, live map[string]any) map[string]string {
 			continue
 		}
 
-		if !reflect.DeepEqual(expVal, liveVal) {
+		if !snapshotValuesEqual(expVal, liveVal) {
 			diffs[key] = fmt.Sprintf("expanded=%v, live=%v", expVal, liveVal)
 		}
 	}
@@ -162,4 +169,123 @@ func compareAllFields(expanded, live map[string]any) map[string]string {
 	}
 
 	return diffs
+}
+
+// snapshotValuesEqual compares two values semantically after snapshot/YAML round-trip.
+// It treats equivalent slice types (e.g. []string vs []any), equivalent map types,
+// equivalent numeric types (e.g. int vs int64 vs float64), and equivalent RFC3339
+// timestamps (up to second precision due to csnap delta encoding) as equal.
+func snapshotValuesEqual(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+
+	// Compare timestamps (time.Time or RFC3339/RFC3339Nano strings) at second precision
+	// because csnap delta encoding stores whole-second offsets.
+	if ta, okA := parseSnapshotTimestamp(a); okA {
+		if tb, okB := parseSnapshotTimestamp(b); okB {
+			return ta.UTC().Truncate(time.Second).Equal(tb.UTC().Truncate(time.Second))
+		}
+	}
+
+	// Compare numeric values across int/uint/float types
+	if fa, okA := toFloat64(a); okA {
+		if fb, okB := toFloat64(b); okB {
+			return fa == fb
+		}
+	}
+
+	va := reflect.ValueOf(a)
+	vb := reflect.ValueOf(b)
+
+	// Compare slices element-by-element regardless of concrete slice type ([]string vs []any)
+	if va.Kind() == reflect.Slice && vb.Kind() == reflect.Slice {
+		if va.Len() != vb.Len() {
+			return false
+		}
+		for i := 0; i < va.Len(); i++ {
+			if !snapshotValuesEqual(va.Index(i).Interface(), vb.Index(i).Interface()) {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Compare maps key-by-key regardless of concrete map type (map[string]any vs map[string]string)
+	if va.Kind() == reflect.Map && vb.Kind() == reflect.Map {
+		if va.Len() != vb.Len() {
+			return false
+		}
+		bMap := make(map[string]any, vb.Len())
+		iterB := vb.MapRange()
+		for iterB.Next() {
+			bMap[fmt.Sprint(iterB.Key().Interface())] = iterB.Value().Interface()
+		}
+		iterA := va.MapRange()
+		for iterA.Next() {
+			k := fmt.Sprint(iterA.Key().Interface())
+			bVal, exists := bMap[k]
+			if !exists {
+				return false
+			}
+			if !snapshotValuesEqual(iterA.Value().Interface(), bVal) {
+				return false
+			}
+		}
+		return true
+	}
+
+	return reflect.DeepEqual(a, b)
+}
+
+func parseSnapshotTimestamp(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case time.Time:
+		return t, true
+	case string:
+		if len(t) < 20 {
+			return time.Time{}, false
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, t); err == nil {
+			return parsed, true
+		}
+		if parsed, err := time.Parse(time.RFC3339, t); err == nil {
+			return parsed, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func toFloat64(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int8:
+		return float64(n), true
+	case int16:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint:
+		return float64(n), true
+	case uint8:
+		return float64(n), true
+	case uint16:
+		return float64(n), true
+	case uint32:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	case float32:
+		return float64(n), true
+	case float64:
+		return n, true
+	default:
+		return 0, false
+	}
 }

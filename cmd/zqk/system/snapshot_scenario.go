@@ -48,6 +48,7 @@ func NewSnapshotScenarioCmd() *cobra.Command {
 	cmd.Flags().StringSlice("kinds", []string{}, "Object kinds to capture (comma-separated)")
 	cmd.Flags().String("query-preset", "", "Query preset name from snapable trait (e.g., active_only, recent)")
 	cmd.Flags().String("change-policy", "include", "Policy for changes: reject, include, reconstruct")
+	cmd.Flags().Bool("include-refs", false, "Include transitively referenced live objects (reference closure)")
 
 	// Scenario adaptor flags
 	cmd.Flags().StringSlice("adaptors", []string{}, "Scenario adaptors: id-remap,field-override,pii-filter,namespace,state-preserve")
