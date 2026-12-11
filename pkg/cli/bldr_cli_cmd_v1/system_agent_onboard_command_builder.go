@@ -30,6 +30,7 @@ func NewSystemAgentOnboardCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("headless", "", false, "Force Vector B path: prime AGENTS.md only (skip IDE rule forests unless --all-vendors)")
 	builder.AddBoolFlag("force", "", false, "Overwrite existing vendor directive files (default skips to avoid clobbering)")
 	builder.AddStringFlag("vendors", "", "", "Comma-separated vendor ids to prime (cursor,claude_code,cline,…)")
+	builder.AddStringFlag("seats", "", "", "Comma-separated agent seat names to provision as non-admin per-seat accounts")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down"})
 	cmd := builder.Build()
 	return cmd

@@ -7,12 +7,16 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
+	"github.com/zqk-os/zqk/pkg/zqksession"
 
 	"github.com/spf13/cobra"
 
@@ -42,6 +46,8 @@ func NewAuthCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(authCmd)
 	authCmd.AddCommand(NewLoginCmd())
 	authCmd.AddCommand(NewLogoutCmd())
+	authCmd.AddCommand(NewAuthPersonaCmd())
+	authCmd.AddCommand(NewAuthWhoamiCmd())
 	return authCmd
 }
 
@@ -92,7 +98,9 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 		if sessionID == EmptyValue {
 			return errfmt.Errorf("failed to create session")
 		}
-		WritePersistedSessionID(ctx, projectRoot, sessionID, accountID, sp)
+		if !zqksession.IsAgentProcess(ctx) {
+			WritePersistedSessionID(ctx, projectRoot, sessionID, accountID, sp)
+		}
 	} else if zqkenv.AgentID().Get() != EmptyValue || zqkenv.Persona().Get() != EmptyValue || (pkgctx.GetSecurityContext(ctx) != nil && pkgctx.GetSecurityContext(ctx).PersonaID != EmptyValue) {
 		TouchSession(ctx, projectRoot, sessionID, title, accountID, sp)
 	}
@@ -196,4 +204,168 @@ func runLogout(cmd *cobra.Command, _ []string) error {
 		"To clear from your shell, run: unset " + zqkenv.SessionID().Name(),
 	).Log()
 	return nil
+}
+
+// NewAuthPersonaCmd returns the `auth persona <PER-id>` command.
+func NewAuthPersonaCmd() *cobra.Command {
+	personaCmd := bldr_cli_cmd_v1.NewAuthPersonaCommandBuilder()
+	personaCmd.Use = "persona <PER-id>"
+	cli.BindAsyncProgress(personaCmd, runAuthPersona)
+	return personaCmd
+}
+
+func runAuthPersona(cmd *cobra.Command, args []string) error {
+	newPersonaID := strings.TrimSpace(args[0])
+	if newPersonaID == EmptyValue {
+		return errfmt.Errorf("persona ID is required (e.g. PER-DEFAULT-DEV)")
+	}
+	projectRoot := cli.ResolveProjectRoot(".")
+	if projectRoot == EmptyValue {
+		return errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
+	}
+	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	if err != nil || sp == nil {
+		return errfmt.Newf("storage not available").Wrap(err)
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	secCtx := pkgctx.GetSecurityContext(ctx)
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+
+	sessionID := GetZqkSessionIDFromContext(ctx)
+	if sessionID == EmptyValue {
+		sessionID = GetCurrentSessionID(projectRoot)
+	}
+	if sessionID == EmptyValue {
+		return errfmt.Errorf("no active zqk_session found; establish a session first via '%s'", paths.CLIUsage("auth login"))
+	}
+
+	oldPersona, sessionObj, err := zqksession.UpdatePersona(ctx, projectRoot, sessionID, newPersonaID, secCtx.AccountID, sp)
+	if err != nil {
+		return err
+	}
+
+	// Hydrate full identity from the updated session while preserving account and session unchanged.
+	accountID := objects.GetString(sessionObj, objects.FieldKeyAccountID)
+	if accountID == EmptyValue {
+		accountID = pkgctx.ActorIDForAttribution(secCtx.AccountID)
+	}
+	hostSessionID := objects.GetString(sessionObj, objects.FieldKeyHostSessionID)
+	if hostSessionID == EmptyValue {
+		hostSessionID = zqkenv.ResolveHostSessionID()
+	}
+	parentSessionID := objects.GetString(sessionObj, objects.FieldKeyParentSessionRef)
+	if parentSessionID == EmptyValue {
+		parentSessionID = strings.TrimSpace(zqkenv.ParentSessionID().Get())
+	}
+	agentID := objects.GetString(sessionObj, objects.FieldKeyAgentID)
+	if agentID == EmptyValue {
+		agentID = strings.TrimSpace(zqkenv.AgentID().Get())
+	}
+
+	diffSummary := fmt.Sprintf("persona changed: %s -> %s", oldPersona, newPersonaID)
+	if oldPersona == EmptyValue {
+		diffSummary = fmt.Sprintf("persona changed: (none) -> %s", newPersonaID)
+	}
+
+	// Append immutable persona change journal entry (earlier entries are never rewritten).
+	journalOpts := &storage.ChangeJournalEntryOptions{
+		ChangeType:      "update",
+		ObjectRef:       objects.KindZqkSession + ":" + sessionID,
+		DiffSummary:     diffSummary,
+		ChangedPaths:    []string{objects.FieldKeyPersonaRef},
+		Title:           fmt.Sprintf("Persona Change: %s (%s)", sessionID, newPersonaID),
+		CreatedBy:       accountID,
+		AccountID:       accountID,
+		Roles:           append([]string(nil), secCtx.Roles...),
+		PersonaID:       newPersonaID,
+		AgentID:         agentID,
+		SessionID:       sessionID,
+		HostSessionID:   hostSessionID,
+		ParentSessionID: parentSessionID,
+		OldPersonaID:    oldPersona,
+		NewPersonaID:    newPersonaID,
+	}
+	if err := storage.CreateChangeJournalEntryWithBuilder(ctx, projectRoot, secCtx, sp, journalOpts); err != nil {
+		return errfmt.Newf("record persona change journal entry").Wrap(err)
+	}
+
+	result := map[string]any{
+		"session_id":        sessionID,
+		"account_id":        accountID,
+		"old_persona_id":    oldPersona,
+		"new_persona_id":    newPersonaID,
+		"host_session_id":   hostSessionID,
+		"parent_session_id": parentSessionID,
+	}
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatJSONL || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, result)
+	}
+	return cli.WriteOutput(cmd, []byte(fmt.Sprintf("session_id: %s\naccount_id: %s\nold_persona_id: %s\nnew_persona_id: %s\n", sessionID, accountID, oldPersona, newPersonaID)))
+}
+
+// NewAuthWhoamiCmd returns the `auth whoami` command.
+func NewAuthWhoamiCmd() *cobra.Command {
+	whoamiCmd := bldr_cli_cmd_v1.NewAuthWhoamiCommandBuilder()
+	cli.BindAsyncProgress(whoamiCmd, runAuthWhoami)
+	return whoamiCmd
+}
+
+func runAuthWhoami(cmd *cobra.Command, _ []string) error {
+	projectRoot := cli.ResolveProjectRoot(".")
+	if projectRoot == EmptyValue {
+		return errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	secCtx := pkgctx.GetSecurityContext(ctx)
+	if secCtx == nil {
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+	sp, _ := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	sessionID := GetZqkSessionIDFromContext(ctx)
+	if sessionID == EmptyValue {
+		sessionID = GetCurrentSessionID(projectRoot)
+	}
+
+	record := zqksession.ResolveWhoamiRecord(ctx, projectRoot, sessionID, secCtx, sp)
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatJSONL || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, record)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "account_id: %s\n", record.AccountID)
+	if len(record.Roles) > 0 {
+		fmt.Fprintf(&b, "roles: %s\n", strings.Join(record.Roles, ", "))
+	}
+	if record.PersonaID != EmptyValue {
+		fmt.Fprintf(&b, "persona_id: %s\n", record.PersonaID)
+	}
+	if record.AgentID != EmptyValue {
+		fmt.Fprintf(&b, "agent_id: %s\n", record.AgentID)
+	}
+	if record.SessionID != EmptyValue {
+		fmt.Fprintf(&b, "session_id: %s\n", record.SessionID)
+	}
+	if record.HostSessionID != EmptyValue {
+		fmt.Fprintf(&b, "host_session_id: %s\n", record.HostSessionID)
+	}
+	if record.ParentSessionID != EmptyValue {
+		fmt.Fprintf(&b, "parent_session_id: %s\n", record.ParentSessionID)
+	}
+	fmt.Fprintf(&b, "is_agent_session: %t\n", record.IsAgentSession)
+	if record.GitAuthorName != EmptyValue || record.GitAuthorEmail != EmptyValue {
+		fmt.Fprintf(&b, "git_identity: %s <%s>\n", record.GitAuthorName, record.GitAuthorEmail)
+	}
+	if record.GitCarrier != EmptyValue {
+		fmt.Fprintf(&b, "git_carrier: %s\n", record.GitCarrier)
+	}
+	return cli.WriteOutput(cmd, []byte(b.String()))
 }

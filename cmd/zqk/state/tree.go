@@ -22,18 +22,27 @@ import (
 )
 
 type JournalMutation struct {
-	ID          string `json:"id"`
-	ChangeType  string `json:"change_type"`
-	ObjectRef   string `json:"object_ref"`
-	DiffSummary string `json:"diff_summary,omitempty"`
-	CreatedAt   int64  `json:"created_at,omitempty"`
-	CreatedBy   string `json:"created_by,omitempty"`
-	StreamKind  string `json:"stream_kind,omitempty"`
-	Actor       string `json:"actor,omitempty"`
-	Operation   string `json:"operation,omitempty"`
-	EntryHash   string `json:"entry_hash,omitempty"`
-	PrevHash    string `json:"prev_hash,omitempty"`
-	Signer      string `json:"signer,omitempty"`
+	ID              string   `json:"id"`
+	ChangeType      string   `json:"change_type"`
+	ObjectRef       string   `json:"object_ref"`
+	DiffSummary     string   `json:"diff_summary,omitempty"`
+	CreatedAt       int64    `json:"created_at,omitempty"`
+	CreatedBy       string   `json:"created_by,omitempty"`
+	StreamKind      string   `json:"stream_kind,omitempty"`
+	Actor           string   `json:"actor,omitempty"`
+	AccountID       string   `json:"account_id,omitempty"`
+	Roles           []string `json:"roles,omitempty"`
+	PersonaID       string   `json:"persona_id,omitempty"`
+	AgentID         string   `json:"agent_id,omitempty"`
+	SessionID       string   `json:"session_id,omitempty"`
+	HostSessionID   string   `json:"host_session_id,omitempty"`
+	ParentSessionID string   `json:"parent_session_id,omitempty"`
+	OldPersonaID    string   `json:"old_persona_id,omitempty"`
+	NewPersonaID    string   `json:"new_persona_id,omitempty"`
+	Operation       string   `json:"operation,omitempty"`
+	EntryHash       string   `json:"entry_hash,omitempty"`
+	PrevHash        string   `json:"prev_hash,omitempty"`
+	Signer          string   `json:"signer,omitempty"`
 }
 
 type BacklogItemNode struct {
@@ -332,21 +341,31 @@ var trackedStreamKinds = []string{
 }
 
 type rawStreamRecord struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind,omitempty"`
-	ChangeType  string `json:"change_type,omitempty"`
-	EventType   string `json:"event_type,omitempty"`
-	ObjectRef   string `json:"object_ref,omitempty"`
-	DiffSummary string `json:"diff_summary,omitempty"`
-	Operation   string `json:"operation,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Instruction string `json:"instruction,omitempty"`
-	CreatedAt   int64  `json:"created_at,omitempty"`
-	CreatedBy   string `json:"created_by,omitempty"`
-	Actor       string `json:"actor,omitempty"`
-	EntryHash   string `json:"entry_hash,omitempty"`
-	PrevHash    string `json:"prev_hash,omitempty"`
-	Signer      string `json:"signer,omitempty"`
+	ID              string         `json:"id"`
+	Kind            string         `json:"kind,omitempty"`
+	ChangeType      string         `json:"change_type,omitempty"`
+	EventType       string         `json:"event_type,omitempty"`
+	ObjectRef       string         `json:"object_ref,omitempty"`
+	DiffSummary     string         `json:"diff_summary,omitempty"`
+	Operation       string         `json:"operation,omitempty"`
+	Title           string         `json:"title,omitempty"`
+	Instruction     string         `json:"instruction,omitempty"`
+	CreatedAt       int64          `json:"created_at,omitempty"`
+	CreatedBy       string         `json:"created_by,omitempty"`
+	Actor           string         `json:"actor,omitempty"`
+	AccountID       string         `json:"account_id,omitempty"`
+	Roles           []string       `json:"roles,omitempty"`
+	PersonaID       string         `json:"persona_id,omitempty"`
+	AgentID         string         `json:"agent_id,omitempty"`
+	SessionID       string         `json:"session_id,omitempty"`
+	HostSessionID   string         `json:"host_session_id,omitempty"`
+	ParentSessionID string         `json:"parent_session_id,omitempty"`
+	OldPersonaID    string         `json:"old_persona_id,omitempty"`
+	NewPersonaID    string         `json:"new_persona_id,omitempty"`
+	Metadata        map[string]any `json:"metadata,omitempty"`
+	EntryHash       string         `json:"entry_hash,omitempty"`
+	PrevHash        string         `json:"prev_hash,omitempty"`
+	Signer          string         `json:"signer,omitempty"`
 }
 
 type streamFileRef struct {
@@ -431,19 +450,78 @@ func parseStreamMutationRecord(raw rawStreamRecord, streamKind string) JournalMu
 		signer = creator
 	}
 
+	accountID := raw.AccountID
+	if accountID == "" && raw.Metadata != nil {
+		if v, ok := raw.Metadata["account_id"].(string); ok {
+			accountID = v
+		}
+	}
+	if accountID == "" {
+		accountID = creator
+	}
+	roles := raw.Roles
+	if len(roles) == 0 && raw.Metadata != nil {
+		if rawRoles, ok := raw.Metadata["roles"].([]any); ok {
+			for _, r := range rawRoles {
+				if rs, ok := r.(string); ok && rs != "" {
+					roles = append(roles, rs)
+				}
+			}
+		}
+	}
+	personaID := raw.PersonaID
+	if personaID == "" && raw.Metadata != nil {
+		if v, ok := raw.Metadata["persona_id"].(string); ok {
+			personaID = v
+		}
+	}
+	agentID := raw.AgentID
+	if agentID == "" && raw.Metadata != nil {
+		if v, ok := raw.Metadata["agent_id"].(string); ok {
+			agentID = v
+		}
+	}
+	sessionID := raw.SessionID
+	if sessionID == "" && raw.Metadata != nil {
+		if v, ok := raw.Metadata["session_id"].(string); ok {
+			sessionID = v
+		}
+	}
+	hostSessionID := raw.HostSessionID
+	if hostSessionID == "" && raw.Metadata != nil {
+		if v, ok := raw.Metadata["host_session_id"].(string); ok {
+			hostSessionID = v
+		}
+	}
+	parentSessionID := raw.ParentSessionID
+	if parentSessionID == "" && raw.Metadata != nil {
+		if v, ok := raw.Metadata["parent_session_id"].(string); ok {
+			parentSessionID = v
+		}
+	}
+
 	return JournalMutation{
-		ID:          raw.ID,
-		ChangeType:  cType,
-		ObjectRef:   ref,
-		DiffSummary: summary,
-		CreatedAt:   raw.CreatedAt,
-		CreatedBy:   creator,
-		StreamKind:  streamKind,
-		Actor:       raw.Actor,
-		Operation:   raw.Operation,
-		EntryHash:   raw.EntryHash,
-		PrevHash:    raw.PrevHash,
-		Signer:      signer,
+		ID:              raw.ID,
+		ChangeType:      cType,
+		ObjectRef:       ref,
+		DiffSummary:     summary,
+		CreatedAt:       raw.CreatedAt,
+		CreatedBy:       creator,
+		StreamKind:      streamKind,
+		Actor:           raw.Actor,
+		AccountID:       accountID,
+		Roles:           roles,
+		PersonaID:       personaID,
+		AgentID:         agentID,
+		SessionID:       sessionID,
+		HostSessionID:   hostSessionID,
+		ParentSessionID: parentSessionID,
+		OldPersonaID:    raw.OldPersonaID,
+		NewPersonaID:    raw.NewPersonaID,
+		Operation:       raw.Operation,
+		EntryHash:       raw.EntryHash,
+		PrevHash:        raw.PrevHash,
+		Signer:          signer,
 	}
 }
 

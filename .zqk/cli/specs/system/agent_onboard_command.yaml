@@ -45,6 +45,10 @@ flags:
     type: "string"
     default: ""
     description: "Comma-separated vendor ids to prime (cursor,claude_code,cline,…)"
+  - name: "seats"
+    type: "string"
+    default: ""
+    description: "Comma-separated agent seat names to provision as non-admin per-seat accounts"
 
 help:
   examples:

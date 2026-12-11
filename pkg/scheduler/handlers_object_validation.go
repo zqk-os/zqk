@@ -117,6 +117,10 @@ func (h *ObjectValidationHandler) executeObjectValidationCore(ctx context.Contex
 		if kind == emptyValue || id == emptyValue {
 			continue
 		}
+		if !validCallbackJobIDRe.MatchString(kind) || strings.Contains(kind, "..") ||
+			!validCallbackJobIDRe.MatchString(id) || strings.Contains(id, "..") {
+			continue
+		}
 		if ShouldSkipBackgroundValidationBatchForKind(kind) {
 			SLog(h.logger).Debug(LogEventObjectValidationSkipBatchItem).
 				JobID(job.ID).

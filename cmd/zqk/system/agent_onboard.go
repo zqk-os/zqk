@@ -43,6 +43,7 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		headless, _ := cmd.Flags().GetBool("headless")
 		force, _ := cmd.Flags().GetBool("force")
 		vendorsRaw, _ := cmd.Flags().GetString("vendors")
+		seatsRaw, _ := cmd.Flags().GetString("seats")
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 		sec := proc.SecurityContext()
@@ -88,6 +89,12 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			}
 			if _, _, err := vds.EnsureSpineProfile(root); err != nil {
 				logging.Fluent(logger).Warn("Failed to seed default VDS spine profile during agent-onboard").WithError(err).Log()
+			}
+			if !skipSeat {
+				seatNames := parseOnboardSeatsFlag(seatsRaw)
+				if _, _, err := EnsurePerSeatAgentAccounts(cmd.Context(), root, proc.Storage(), seatNames, logger); err != nil {
+					logging.Fluent(logger).Warn("Failed to provision per-seat non-admin agent accounts during agent-onboard").WithError(err).Log()
+				}
 			}
 			if sp := proc.Storage(); sp != nil {
 				_ = WarmTestDashboard(context.Background(), root, sp)

@@ -1,0 +1,19 @@
+$schema: ../_schemas/command_spec.schema.json
+name: whoami
+short: Print the active session identity record and designated agent git identity
+description: |
+  Prints the active session's unified identity record (account, roles, persona,
+  agent seat, kernel session, host session, parent session) along with the
+  designated agent git identity and commit carrier for git hook integration.
+args:
+  type: no_args
+help:
+  examples:
+    - comment: "Display current session identity record"
+      command: "%s auth whoami"
+    - comment: "Emit JSON identity record for git hooks"
+      command: "%s auth whoami -f json"
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false

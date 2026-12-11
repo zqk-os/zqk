@@ -20,6 +20,7 @@ import (
 	_ "github.com/zqk-os/zqk/pkg/mcp"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
+	"github.com/zqk-os/zqk/pkg/zqksession"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -1170,7 +1171,7 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 				sessionID, reused := TryReuseSession(cmd.Context(), projectRoot, title, accountID, sp)
 				if !reused {
 					sessionID = StartZqkSession(cmd.Context(), projectRoot, title, accountID, sp)
-					if sessionID != EmptyValue {
+					if sessionID != EmptyValue && !zqksession.IsAgentProcess(cmd.Context()) {
 						WritePersistedSessionID(cmd.Context(), projectRoot, sessionID, accountID, sp)
 					}
 				}
@@ -1180,7 +1181,19 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 					return handslapper.Electrocute(cmd.Context(), "VALID ZQK SESSION REQUIRED", "Execution without a managed session is strictly forbidden")
 				}
 
-				cmd.SetContext(WithZqkSessionID(cmd.Context(), sessionID))
+				nextCtx := WithZqkSessionID(cmd.Context(), sessionID)
+				if rec := zqksession.HydrateIdentityFromSession(nextCtx, sessionID, secCtx, sp); rec.SessionID != EmptyValue {
+					if rec.HostSessionID != EmptyValue {
+						nextCtx = pkgctx.WithHostSessionID(nextCtx, rec.HostSessionID)
+					}
+					if rec.ParentSessionID != EmptyValue {
+						nextCtx = pkgctx.WithParentSessionID(nextCtx, rec.ParentSessionID)
+					}
+					if rec.PersonaID != EmptyValue && secCtx != nil && secCtx.PersonaID == EmptyValue {
+						secCtx.PersonaID = rec.PersonaID
+					}
+				}
+				cmd.SetContext(nextCtx)
 			} else {
 				return errfmt.Errorf("fatal: valid ZQK session required but storage provider is unavailable")
 			}

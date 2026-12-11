@@ -1,8 +1,9 @@
 $schema: ../../_schemas/command_spec.schema.json
 name: query [work-item-id]
-short: Query code changes for a work item
+short: Query code changes for a work item or identity record for a commit
 description: |-
-    Query code changes (commits and files) linked to a work item.
+    Query code changes (commits and files) linked to a work item, or look up
+    the agent identity record and linked kernel objects for a commit SHA.
 
       Find commits for backlog item
       zqk system git query BLI-625
@@ -10,3 +11,11 @@ description: |-
       zqk system git query GOAL-6369
       Find commits for milestone
       zqk system git query MIL-036
+      Query identity record and linked objects for a commit
+      zqk system git query --commit HEAD -f json
+flags:
+    - name: commit
+      type: string
+      default: ""
+      description: Commit SHA to look up identity record and linked kernel objects
+

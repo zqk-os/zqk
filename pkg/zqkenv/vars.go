@@ -27,6 +27,9 @@ const _sfxAgentWorktreeRoot = "AGENT_WORKTREE_ROOT"
 const _sfxAgentID = "AGENT_ID"
 const _sfxAgentGitEmail = "AGENT_GIT_EMAIL"
 const _sfxAgentGitName = "AGENT_GIT_NAME"
+const _sfxAgentGitCarrier = "AGENT_GIT_CARRIER"
+const _sfxHostSessionID = "HOST_SESSION_ID"
+const _sfxParentSessionID = "PARENT_SESSION_ID"
 const _sfxAgentPubKey = "AGENT_PUB_KEY"
 const _sfxAgentPrivateKey = "AGENT_PRIVATE_KEY"
 const _sfxAgentSyncMaxLoops = "AGENT_SYNC_MAX_LOOPS"
@@ -716,6 +719,29 @@ func SchedulerTriggeredPoolSize() EnvVar {
 
 // SessionID returns the environment variable name for SESSION_ID (brand-prefixed).
 func SessionID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxSessionID)} }
+
+// HostSessionID returns the environment variable name for HOST_SESSION_ID (brand-prefixed).
+func HostSessionID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxHostSessionID)} }
+
+// ParentSessionID returns the environment variable name for PARENT_SESSION_ID (brand-prefixed).
+func ParentSessionID() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxParentSessionID)} }
+
+// AgentGitCarrier returns the environment variable name for AGENT_GIT_CARRIER (brand-prefixed).
+func AgentGitCarrier() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxAgentGitCarrier)} }
+
+// ResolveHostSessionID returns the active host session identifier from ZQK_HOST_SESSION_ID
+// or well-known agent host environment variables.
+func ResolveHostSessionID() string {
+	if v := strings.TrimSpace(HostSessionID().Get()); v != "" {
+		return v
+	}
+	for _, key := range []string{"CLAUDE_SESSION_ID", "CURSOR_SESSION_ID", "CODEX_SESSION_ID"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
 
 // SkipDeleteAudit returns the environment variable name for SKIP_DELETE_AUDIT (brand-prefixed).
 func SkipDeleteAudit() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxSkipDeleteAudit)} }

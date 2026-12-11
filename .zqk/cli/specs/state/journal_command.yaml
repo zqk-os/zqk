@@ -17,6 +17,22 @@ flags:
       type: bool
       default: false
       description: Verify cryptographic hash chain integrity across stored journal entries
+    - name: account
+      type: string
+      default: ""
+      description: Filter journal entries by account ID
+    - name: persona
+      type: string
+      default: ""
+      description: Filter journal entries by persona ID
+    - name: session
+      type: string
+      default: ""
+      description: Filter journal entries by kernel session ID
+    - name: host-session
+      type: string
+      default: ""
+      description: Filter journal entries by host session ID
 help:
     examples:
         - comment: Run state journal

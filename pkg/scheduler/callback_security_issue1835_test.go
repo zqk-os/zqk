@@ -153,3 +153,51 @@ func TestValidateWebhookCallbackURL_RejectsUnsupportedSchemes(t *testing.T) {
 	// executeWebhookWithLogger must fail closed without panicking on invalid URLs.
 	executeWebhookWithLogger(context.Background(), logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)), "file:///etc/passwd", map[string]any{"ok": true})
 }
+
+func TestCallbackListener_RejectsCommandInjectionPayloads(t *testing.T) {
+	maliciousIDs := []string{
+		"",
+		" ",
+		"SCH-1; rm -rf /",
+		"SCH-1 | cat /etc/passwd",
+		"SCH-1 && id",
+		"$(whoami)",
+		"`id`",
+		"--exec=sh",
+		"-c",
+		"../etc/passwd",
+		"SCH-1\nid",
+		"SCH-1 'quoted'",
+		strings.Repeat("A", 129),
+	}
+	for _, bad := range maliciousIDs {
+		if _, err := validateCallbackJobID(bad); err == nil {
+			t.Errorf("expected validateCallbackJobID(%q) to reject malicious input", bad)
+		}
+	}
+	for _, good := range []string{"SCH-001", "job_alpha.v2", "A1-b2_c3.d4"} {
+		got, err := validateCallbackJobID(good)
+		if err != nil || got != good {
+			t.Errorf("validateCallbackJobID(%q) = (%q, %v), want (%q, nil)", good, got, err, good)
+		}
+	}
+
+	// Verify HTTP callback endpoints reject malicious job_id payloads with 400 Bad Request
+	// and never invoke the scheduler.
+	capSched := &captureEventScheduler{mockSchedulerForWave39: &mockSchedulerForWave39{}}
+	handler := NewCallbackListenerHandler(nil, logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)), capSched, nil, nil).(*CallbackListenerHandler)
+	defer handler.StopNotificationContext()
+	listenerJob := &ScheduledJob{ID: "SCH-listener-sec"}
+
+	for _, handlerType := range []string{"trigger_job", "job_complete", "job_error", "job_status"} {
+		for _, badID := range []string{"SCH-1;id", "$(whoami)", "--flag", "../escape"} {
+			body := `{"job_id":"` + badID + `"}`
+			req := httptest.NewRequest(http.MethodPost, "/callbacks/test", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			handler.handleCallback(rec, req, handlerType, listenerJob)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("handlerType=%s badID=%q: status = %d, want 400", handlerType, badID, rec.Code)
+			}
+		}
+	}
+}

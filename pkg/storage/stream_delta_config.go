@@ -113,6 +113,9 @@ func builtinChangeJournalDeltaFields() []string {
 		objects.FieldKeyID, objects.FieldKeySchemaVersion, objects.FieldKeyObjectRef, objects.FieldKeyChangeType, objects.FieldKeyDiffSummary, objects.FieldKeyChangedPaths,
 		objects.FieldKeyCreatedAt, objects.FieldKeyCreatedBy, objects.FieldKeyUpdatedAt, objects.FieldKeyUpdatedBy, objects.FieldKeyTitle,
 		objects.FieldKeyPreviousState,
+		objects.FieldKeyAccountID, objects.FieldKeyRoles, objects.FieldKeyPersonaID, objects.FieldKeyAgentID,
+		objects.FieldKeySessionID, objects.FieldKeyHostSessionID, objects.FieldKeyParentSessionID,
+		objects.FieldKeyOldPersonaID, objects.FieldKeyNewPersonaID,
 	}
 }
 
