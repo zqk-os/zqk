@@ -71,6 +71,12 @@ func (e *MembraneHopBlockedError) Error() string {
 	if e == nil {
 		return "membrane hop blocked"
 	}
+	if len(e.ClusterIDs) <= 1 {
+		return fmt.Sprintf(
+			"membrane hop to %s blocked by %s: %s",
+			e.ToStatus, e.BlockingID, e.Reason,
+		)
+	}
 	cluster := strings.Join(e.ClusterIDs, ", ")
 	return fmt.Sprintf(
 		"membrane hop to %s blocked by %s: %s; whole tree frozen until the impediment is resolved (%s)",

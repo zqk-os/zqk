@@ -1,0 +1,28 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-CODE-EFFPERF-001
+title: Efficiency, Complexity, and Resource Hygiene
+description: Mandates bounded algorithmic complexity, pre-sized or bounded buffer allocations, and explicit resource limits to prevent quadratic blowups and memory exhaustion (Verification Matrix dimension EFFPERF).
+status: active
+category: code_quality
+policy_type: requirement
+body: |
+  Production code must avoid unbounded algorithmic complexity, unchecked allocations,
+  and resource exhaustion vectors across hot paths, I/O loops, and storage scans.
+
+  **Scope (Matrix Dimension: EFFPERF — Performance)**
+  - Applies to all production source files evaluated under the Continuous Source Verification Matrix.
+
+  **Requirements**
+  - Avoid unbounded `O(N^2)` nested scans over growing collections; use indexed maps, sets, or bounded pagination.
+  - Enforce explicit upper bounds on buffer allocations, archive extraction sizes, and network/file reads.
+  - Pre-allocate slices and maps when cardinality is known and avoid unnecessary allocations inside tight loops.
+  - Release file descriptors, response bodies, and temporary buffers deterministically via `defer`.
+
+  **Verification**
+  - Evaluate with `zqk matrix evaluate` and record stamps with `zqk matrix stamp --dimension EFFPERF`.
+effective_date: "2026-12-10"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

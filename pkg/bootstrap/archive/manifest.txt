@@ -1055,6 +1055,12 @@
 ./scripts/default_policies/code_branch_policy.yaml
 ./scripts/default_policies/fail_closed_safety_policy.yaml
 ./scripts/default_policies/maintenance_policy.yaml
+./scripts/default_policies/matrix_concurrency_policy.yaml
+./scripts/default_policies/matrix_docsig_policy.yaml
+./scripts/default_policies/matrix_effperf_policy.yaml
+./scripts/default_policies/matrix_errhyg_policy.yaml
+./scripts/default_policies/matrix_hcode_policy.yaml
+./scripts/default_policies/matrix_secobs_policy.yaml
 ./scripts/default_policies/operational_philosophy_policy.yaml
 ./scripts/default_policies/orch_hourglass_policy.yaml
 ./scripts/default_policies/plane_isolation_policy.yaml

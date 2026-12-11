@@ -1,0 +1,28 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-CODE-ERRHYG-001
+title: Error Hygiene, Wrapping, and Fail-Closed Resilience
+description: Requires explicit error handling, structured error wrapping with context, and fail-closed behavior whenever invariants or I/O operations fail (Verification Matrix dimension ERRHYG).
+status: active
+category: code_quality
+policy_type: requirement
+body: |
+  Every error returned by state mutations, I/O boundaries, and invariant checks must be
+  handled explicitly, wrapped with diagnostic context, and enforced fail-closed.
+
+  **Scope (Matrix Dimension: ERRHYG — Reliability)**
+  - Applies to all production source files evaluated under the Continuous Source Verification Matrix.
+
+  **Requirements**
+  - Never silently swallow errors (`_ = err`) on state transitions, file writes, validation gates, or security checks.
+  - Wrap propagated errors with actionable context (`fmt.Errorf("...: %w", err)` or `errfmt.Newf(...).Wrap(err)`) preserving sentinel error chains.
+  - Fail closed on ambiguous, unreadable, or unverified preconditions rather than falling back to permissive defaults.
+  - Distinguish recoverable user-input errors from internal invariant violations with clear, deterministic diagnostics.
+
+  **Verification**
+  - Evaluate with `zqk matrix evaluate` and record stamps with `zqk matrix stamp --dimension ERRHYG`.
+effective_date: "2026-12-10"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

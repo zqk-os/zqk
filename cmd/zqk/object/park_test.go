@@ -1,12 +1,16 @@
 package object
 
 import (
+	"fmt"
+	"path/filepath"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestLifecycleAllowsTransition_WildcardAndExact(t *testing.T) {
@@ -92,5 +96,72 @@ func TestObjectParkCommand_PriorityPlanUnsetsActiveOrder(t *testing.T) {
 
 	if val, ok := got[objects.FieldKeyActiveOrder]; ok && val != nil {
 		t.Errorf("expected active_order to be unset/removed, got %v", val)
+	}
+}
+
+// Regression (#2722): question objects must progress originated -> open -> answered -> resolved
+// via object promote and support parking originated -> deferred via object park.
+func TestQuestionLifecycle_PromoteAndParkFromOriginated_GH2722(t *testing.T) {
+	testEnv := SetupTestEnvironment(t)
+	root := testEnv.GetTestRoot()
+
+	writeQuestionYAML := func(id, title string) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), id+".yaml")
+		content := fmt.Sprintf("kind: question\nschema_version: \"2.0.0\"\nid: %s\ntitle: %s\ndescription: Regression test question for lifecycle verification.\nquestion_text: Does this question advance cleanly through originated, open, answered, resolved, and deferred?\n", id, title)
+		if err := fileutil.WriteFile(p, []byte(content), paths.FilePerm600); err != nil {
+			t.Fatalf("write question yaml: %v", err)
+		}
+		return p
+	}
+
+	readStatus := func(id string) string {
+		t.Helper()
+		fs, err := storage.NewFileObjectStorage(root)
+		if err != nil {
+			t.Fatalf("open storage: %v", err)
+		}
+		defer func() { _ = fs.Shutdown(pkgctx.NewSystemContext()) }()
+		got, err := fs.Read(storage.WithCLIOperation(pkgctx.NewSystemContext()), pkgctx.NewSystemSecurityContext(), id)
+		if err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		st, _ := got[objects.FieldKeyStatus].(string)
+		return st
+	}
+
+	// 1. Forward lifecycle: originated -> open -> answered -> resolved
+	q1ID := "QUE-TMP-LC-001"
+	q1File := writeQuestionYAML(q1ID, "Lifecycle Promote Probe")
+	if out, err := testEnv.CreateCLICommand("object", "create", "question", "--file", q1File, "--promote").CombinedOutput(); err != nil {
+		t.Fatalf("create %s failed: %v, output=%s", q1ID, err, string(out))
+	}
+	if st := readStatus(q1ID); st != objects.ObjectStatusOriginated {
+		t.Fatalf("expected %s status %q after create --promote, got %q", q1ID, objects.ObjectStatusOriginated, st)
+	}
+
+	for _, want := range []string{"open", "answered", "resolved"} {
+		if out, err := testEnv.CreateCLICommand("object", "promote", q1ID).CombinedOutput(); err != nil {
+			t.Fatalf("promote %s -> %s failed: %v, output=%s", q1ID, want, err, string(out))
+		}
+		if st := readStatus(q1ID); st != want {
+			t.Fatalf("expected %s status %q after promote, got %q", q1ID, want, st)
+		}
+	}
+
+	// 2. Lateral park directly from originated -> deferred
+	q2ID := "QUE-TMP-LC-002"
+	q2File := writeQuestionYAML(q2ID, "Lifecycle Park Probe")
+	if out, err := testEnv.CreateCLICommand("object", "create", "question", "--file", q2File, "--promote").CombinedOutput(); err != nil {
+		t.Fatalf("create %s failed: %v, output=%s", q2ID, err, string(out))
+	}
+	if st := readStatus(q2ID); st != objects.ObjectStatusOriginated {
+		t.Fatalf("expected %s status %q after create --promote, got %q", q2ID, objects.ObjectStatusOriginated, st)
+	}
+	if out, err := testEnv.CreateCLICommand("object", "park", q2ID, "--to", "deferred").CombinedOutput(); err != nil {
+		t.Fatalf("park %s -> deferred failed: %v, output=%s", q2ID, err, string(out))
+	}
+	if st := readStatus(q2ID); st != objects.ObjectStatusDeferred {
+		t.Fatalf("expected %s status %q after park, got %q", q2ID, objects.ObjectStatusDeferred, st)
 	}
 }

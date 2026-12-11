@@ -1,0 +1,28 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-CODE-DOCSIG-001
+title: API Signatures, Documentation, and Contracts
+description: Requires complete documentation on exported APIs, clear function signatures, and synchronization between implementation behavior and published contracts (Verification Matrix dimension DOCSIG).
+status: active
+category: documentation
+policy_type: standard
+body: |
+  Exported types, functions, methods, CLI commands, and schema contracts must carry clear
+  documentation that stays synchronized with actual implementation behavior.
+
+  **Scope (Matrix Dimension: DOCSIG — Documentation & Contracts)**
+  - Applies to all production source files evaluated under the Continuous Source Verification Matrix.
+
+  **Requirements**
+  - Document every exported symbol with a concise doc comment stating its contract, preconditions, and error semantics.
+  - Keep CLI help text, schema specifications, and generated artifacts synchronized with code changes.
+  - Avoid ambiguous parameter lists or weakly typed signatures where named option structs or typed enums clarify intent.
+  - Update related contract tests whenever public signatures or behavioral guarantees evolve.
+
+  **Verification**
+  - Evaluate with `zqk matrix evaluate` and record stamps with `zqk matrix stamp --dimension DOCSIG`.
+effective_date: "2026-12-10"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: medium

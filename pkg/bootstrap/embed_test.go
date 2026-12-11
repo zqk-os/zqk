@@ -125,3 +125,40 @@ func TestEmbeddedBootstrapArchive_PersonaLifecycleDemoteFromImplemented(t *testi
 		t.Fatalf("DemotePath(persona, implemented, proposed) = (%v, %v), want (%v, true)", gotPath, ok, wantPath)
 	}
 }
+
+// TestEmbeddedBootstrapArchive_QuestionLifecyclePromoteAndPark_GH2722 guards against
+// issue #2722 regressing if packs/decision/lifecycles/question_lifecycle.yaml changes
+// without rebuilding pkg/bootstrap/archive/bootstrap.tar.gz.
+func TestEmbeddedBootstrapArchive_QuestionLifecyclePromoteAndPark_GH2722(t *testing.T) {
+	t.Parallel()
+
+	projectRoot := t.TempDir()
+	logger := logging.NewLogger(io.Discard, logging.InfoLevel, logging.NewJSONFormatter(pkgctx.NewSystemContext()))
+	if err := ExtractTo(projectRoot, logger, true); err != nil {
+		t.Fatalf("ExtractTo temp project: %v", err)
+	}
+
+	lifecyclesDir := filepath.Join(projectRoot, paths.ProcessInternalDir, "lifecycles")
+	loader := objects.NewLifecycleLoader(lifecyclesDir)
+	lc, err := loader.LoadLifecycle("question")
+	if err != nil {
+		t.Fatalf("LoadLifecycle(question) from extracted archive: %v", err)
+	}
+
+	origPct := objects.LifecycleProgressPercent("originated", lc.PercentComplete)
+	openPct := objects.LifecycleProgressPercent("open", lc.PercentComplete)
+	if !(origPct < openPct) {
+		t.Fatalf("expected embedded question percent_complete originated(%v) < open(%v)", origPct, openPct)
+	}
+
+	hasOrigToDeferred := false
+	for _, tr := range lc.Transitions {
+		if tr.From == "originated" && tr.To == "deferred" {
+			hasOrigToDeferred = true
+			break
+		}
+	}
+	if !hasOrigToDeferred {
+		t.Fatal("expected embedded question lifecycle to include originated -> deferred transition")
+	}
+}

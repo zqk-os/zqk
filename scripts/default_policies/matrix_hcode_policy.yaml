@@ -1,0 +1,29 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-CODE-HARDCODING-001
+title: Hardcoded Logic and Literal Eradication
+description: Prohibits hardcoded paths, versions, raw Unix permissions, ports, and duplicate string literals across production source files (Verification Matrix dimension HCODE).
+status: active
+category: code_quality
+policy_type: requirement
+body: |
+  Production source code must eradicate hardcoded paths, static release version tags,
+  raw Unix file permissions (`0777`, `0755`, `0644`), hardcoded network ports, and
+  repeated magic string literals.
+
+  **Scope (Matrix Dimension: HCODE — Maintainability)**
+  - Applies to all production source files evaluated under the Continuous Source Verification Matrix.
+
+  **Requirements**
+  - Define reusable constants or centralized path/permission helpers (e.g., `pkg/paths`) instead of scattering inline literals.
+  - Derive version metadata from build-time ldflags or canonical manifest constants rather than static tags in logic.
+  - Configure network ports, endpoints, and runtime paths via typed configuration or environment bindings with safe defaults.
+  - Eliminate repeated magic string literals by promoting them to named constants or typed enums.
+
+  **Verification**
+  - Evaluate with `zqk matrix evaluate` and record stamps with `zqk matrix stamp --dimension HCODE`.
+effective_date: "2026-12-10"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: critical

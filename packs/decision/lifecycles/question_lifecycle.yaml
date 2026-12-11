@@ -54,6 +54,13 @@ transitions:
     manual: true
     auto: true
     catalyst: System initialization
+  - from: originated
+    to: deferred
+    description: Question postponed for later consideration before opening
+    manual: true
+    auto: false
+    postconditions:
+      - role is terminal
   - from: open
     to: answered
     description: Answer provided to the question

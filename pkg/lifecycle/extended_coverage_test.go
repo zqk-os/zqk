@@ -334,8 +334,17 @@ func TestStageMembraneAndShockwave(t *testing.T) {
 		Reason:     "unmet criterion",
 		ClusterIDs: []string{"BLI-1", "CRIT-1"},
 	}
-	if !strings.Contains(hopErr.Error(), "blocked by CRIT-1") {
-		t.Errorf("unexpected error string: %s", hopErr.Error())
+	if !strings.Contains(hopErr.Error(), "blocked by CRIT-1") || !strings.Contains(hopErr.Error(), "whole tree frozen") {
+		t.Errorf("unexpected multi-object error string: %s", hopErr.Error())
+	}
+	standaloneErr := &MembraneHopBlockedError{
+		ToStatus:   "deferred",
+		BlockingID: "QUE-1",
+		Reason:     "no lifecycle edge",
+		ClusterIDs: []string{"QUE-1"},
+	}
+	if !strings.Contains(standaloneErr.Error(), "blocked by QUE-1") || strings.Contains(standaloneErr.Error(), "whole tree frozen") {
+		t.Errorf("unexpected standalone error string: %s", standaloneErr.Error())
 	}
 
 	// MembraneHopPlan ClusterIDs and AppliedMembers
