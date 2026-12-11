@@ -8,7 +8,7 @@ flags:
     shorthand: f
     type: string
     default: "json"
-    description: "Output format (json, text)"
+    description: "Output format (json, text, table, yaml)"
 help:
   examples:
     - comment: "View router runtime statistics"

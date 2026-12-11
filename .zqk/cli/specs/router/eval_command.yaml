@@ -16,17 +16,23 @@ flags:
     shorthand: f
     type: string
     default: "json"
-    description: "Output format (json, text)"
+    description: "Output format (json, text, table, yaml)"
   - name: cwd
     type: string
     default: ""
     description: "Working directory context"
+  - name: explain
+    type: bool
+    default: false
+    description: "Explain whether a zqk equivalent exists for a command or plain-language task"
 help:
   examples:
     - comment: "Evaluate a command route"
       command: "%s router eval \"grep -rn 'foo' pkg/\""
     - comment: "Evaluate route with token budget"
       command: "%s router eval \"grep 'foo' pkg/\" --token-budget 1500"
+    - comment: "Explain whether a zqk equivalent exists for a task"
+      command: "%s router eval --explain \"snapshot process state before risky change\""
 common_flags: true
 requires_storage: false
 requires_session: false

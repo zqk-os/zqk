@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -136,6 +137,8 @@ func SummarizeDecisions(projectRoot string) (RouterStats, error) {
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, decisionScannerInitBuf), decisionScannerMaxBufSize)
+	var entries []DecisionLogEntry
+	fallenThroughCounts := make(map[string]uint64)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
@@ -145,6 +148,7 @@ func SummarizeDecisions(projectRoot string) (RouterStats, error) {
 		if err := json.Unmarshal([]byte(line), &ev); err != nil {
 			continue
 		}
+		entries = append(entries, ev)
 		stats.RouteRequestsTotal++
 		stats.ToolCallsTotal++
 		switch ev.Action {
@@ -167,10 +171,42 @@ func SummarizeDecisions(projectRoot string) (RouterStats, error) {
 				stats.CommandWords = make(map[string]uint64)
 			}
 			stats.CommandWords[ev.CommandWord]++
+			if ev.Action == ActionFallback && !isNativeZQKCommand(ev.CommandWord) {
+				fallenThroughCounts[ev.CommandWord]++
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return stats, err
 	}
+
+	if len(fallenThroughCounts) > 0 {
+		cat := DefaultCatalogue()
+		fallen := make([]FallenThroughCommandStat, 0, len(fallenThroughCounts))
+		for word, count := range fallenThroughCounts {
+			item := FallenThroughCommandStat{
+				CommandWord:      word,
+				Count:            count,
+				SuggestedCommand: NoZQKEquivalent,
+			}
+			if rule, ok := cat.MatchCommandWord(word); ok {
+				item.SuggestedCommand = rule.ZQKCommand
+				item.RuleID = rule.ID
+			}
+			fallen = append(fallen, item)
+		}
+		sort.Slice(fallen, func(i, j int) bool {
+			if fallen[i].Count != fallen[j].Count {
+				return fallen[i].Count > fallen[j].Count
+			}
+			return fallen[i].CommandWord < fallen[j].CommandWord
+		})
+		stats.FallenThroughCommands = fallen
+	}
+
+	if seqs := DetectSequenceSuggestions(entries); len(seqs) > 0 {
+		stats.SequenceSuggestions = seqs
+	}
+
 	return stats, nil
 }
