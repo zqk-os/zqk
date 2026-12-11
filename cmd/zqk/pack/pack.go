@@ -3,6 +3,7 @@ package packcmd
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -236,12 +237,14 @@ func newSealCmd() *cobra.Command {
 }
 
 type packValidateResult struct {
-	Name          string `json:"name" yaml:"name"`
-	Version       string `json:"version" yaml:"version"`
-	Valid         bool   `json:"valid" yaml:"valid"`
-	Sealed        bool   `json:"sealed" yaml:"sealed"`
-	ContentDigest string `json:"content_digest,omitempty" yaml:"content_digest,omitempty"`
-	SignerID      string `json:"signer_id,omitempty" yaml:"signer_id,omitempty"`
+	Name           string `json:"name" yaml:"name"`
+	Version        string `json:"version" yaml:"version"`
+	Valid          bool   `json:"valid" yaml:"valid"`
+	Sealed         bool   `json:"sealed" yaml:"sealed"`
+	ContentDigest  string `json:"content_digest,omitempty" yaml:"content_digest,omitempty"`
+	SignerID       string `json:"signer_id,omitempty" yaml:"signer_id,omitempty"`
+	KeyTrust       string `json:"key_trust,omitempty" yaml:"key_trust,omitempty"`
+	KeyFingerprint string `json:"key_fingerprint,omitempty" yaml:"key_fingerprint,omitempty"`
 }
 
 func newValidateCmd() *cobra.Command {
@@ -297,6 +300,13 @@ func newValidateCmd() *cobra.Command {
 				res.Sealed = true
 				res.ContentDigest = pkg.Integrity.ContentDigest
 				res.SignerID = pkg.Integrity.SignerID
+				if len(pubKey) > 0 {
+					sum := sha256.Sum256(pubKey)
+					res.KeyTrust = "trusted_key"
+					res.KeyFingerprint = "sha256:" + hex.EncodeToString(sum[:8])
+				} else {
+					res.KeyTrust = "unverified_no_trusted_key"
+				}
 			} else if len(pubKey) > 0 {
 				return fmt.Errorf("integrity verification failed: --key was provided but pack %s is unsealed", pkg.Name)
 			}
@@ -323,7 +333,11 @@ func newValidateCmd() *cobra.Command {
 			}
 
 			if res.Sealed {
-				cmd.Printf("✓ Swarm package %s v%s is valid and SEALED (%s)\n", res.Name, res.Version, res.ContentDigest)
+				if res.KeyTrust == "trusted_key" {
+					cmd.Printf("✓ Swarm package %s v%s is valid and SEALED (%s) — signature verified with trusted key %s (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.KeyFingerprint, res.SignerID)
+				} else {
+					cmd.Printf("✓ Swarm package %s v%s is valid and SEALED (%s) — digest verified, no external trusted --key supplied (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.SignerID)
+				}
 			} else {
 				cmd.Printf("⚠️ Swarm package %s v%s is semantically valid but UNSEALED\n", res.Name, res.Version)
 			}

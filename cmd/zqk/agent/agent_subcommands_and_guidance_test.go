@@ -413,9 +413,10 @@ func TestCycle137_Evaluate_ExecutionAndTelemetry(t *testing.T) {
 	assert.Error(t, err)
 
 	// Valid evaluate-run
-	out, err := executeAgentCommand(t, tempDir, provider, "evaluate-run", "--session-id", "SES-CYCLE137-001")
+	seedEvaluateTestSession(t, provider, "CVS-CYCLE137-001")
+	out, err := executeAgentCommand(t, tempDir, provider, "evaluate-run", "--session-id", "CVS-CYCLE137-001")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Evaluated session SES-CYCLE137-001")
+	assert.Contains(t, out, "Evaluated session CVS-CYCLE137-001")
 
 	// Verify audit event in storage
 	ctx := context.Background()

@@ -84,6 +84,12 @@ func runSwarmPackage(cmd *cobra.Command, targetPath string, dryRun bool, entrypo
 		return errfmt.Newf("failed to load swarm package from %s", manifestPath).Wrap(err)
 	}
 
+	if pkg.Integrity != nil {
+		if _, err := pack.VerifyPackIntegrity(filepath.Dir(manifestPath), nil); err != nil {
+			return errfmt.Newf("integrity verification failed").Wrap(err)
+		}
+	}
+
 	selectedEntrypoint := pkg.Entrypoint
 	if entrypointOverride != "" {
 		selectedEntrypoint = entrypointOverride
@@ -167,6 +173,11 @@ func printSwarmSummary(out io.Writer, pkg *pack.SwarmPackage, selectedEntrypoint
 	}
 	if selectedEntrypoint != "" {
 		fmt.Fprintf(out, "Entrypoint:    %s\n", selectedEntrypoint)
+	}
+	if pkg.Integrity != nil {
+		fmt.Fprintf(out, "Seal:          digest verified (%s; signer: %s; no external trusted --key supplied)\n", pkg.Integrity.ContentDigest, pkg.Integrity.SignerID)
+	} else {
+		fmt.Fprintf(out, "Seal:          UNSEALED\n")
 	}
 
 	fmt.Fprintf(out, "\nConfigured Agents (%d):\n", len(pkg.Agents))

@@ -37,6 +37,7 @@ func runExplain(cmd *cobra.Command, args []string) error {
 		syncFlag, _ := cmd.Flags().GetBool("sync")
 		schemeFlag, _ := cmd.Flags().GetString("scheme")
 		schemeFlag = strings.TrimSpace(schemeFlag)
+		explicitCustomScheme := schemeFlag != "" && schemeFlag != acronyms.KernelAcronymsSchemeID
 		if schemeFlag == "" {
 			schemeFlag = acronyms.KernelAcronymsSchemeID
 		}
@@ -52,13 +53,27 @@ func runExplain(cmd *cobra.Command, args []string) error {
 			return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Successfully synchronized %d acronym terms into scheme %s\n", synced, acronyms.KernelAcronymsSchemeID)))
 		}
 
+		if explicitCustomScheme {
+			schemeFound := false
+			if store != nil {
+				if obj, rerr := store.Read(ctx, secCtx, schemeFlag); rerr == nil && obj != nil {
+					schemeFound = true
+				} else if storedTerms, lerr := acronyms.ListFromStore(ctx, secCtx, store, schemeFlag); lerr == nil && len(storedTerms) > 0 {
+					schemeFound = true
+				}
+			}
+			if !schemeFound {
+				return fmt.Errorf("unknown vocabulary scheme %q (not found in kernel; default is %s)", schemeFlag, acronyms.KernelAcronymsSchemeID)
+			}
+		}
+
 		if len(args) == 0 {
 			var all []acronyms.Acronym
 			var err error
 			if store != nil {
 				all, err = acronyms.ListFromStore(ctx, secCtx, store, schemeFlag)
 			}
-			if err != nil || len(all) == 0 {
+			if !explicitCustomScheme && (err != nil || len(all) == 0) {
 				all = acronyms.ListAll()
 			}
 

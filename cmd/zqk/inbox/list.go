@@ -25,6 +25,11 @@ func NewListCmd() *cobra.Command {
 		statusFilter, _ := cmd.Flags().GetString("status")
 		personaFilter, _ := cmd.Flags().GetString("persona")
 
+		statusFilter = strings.ToLower(strings.TrimSpace(statusFilter))
+		if statusFilter != "" && !isValidInboxStatus(statusFilter) {
+			return errfmt.Errorf("invalid --status %q (allowed: proposed, pending, approved, rejected, applied, archived, cancelled)", statusFilter)
+		}
+
 		ctx := cli.GetContext(cmd)
 		if ctx == nil {
 			return errfmt.Errorf("failed to get context")
@@ -120,4 +125,13 @@ func NewListCmd() *cobra.Command {
 
 	cli.AddCommonFlags(cmd)
 	return cmd
+}
+
+func isValidInboxStatus(status string) bool {
+	switch status {
+	case "proposed", "pending", "approved", "rejected", "applied", "archived", "cancelled", "draft", "active", "completed":
+		return true
+	default:
+		return false
+	}
 }

@@ -33,6 +33,10 @@ func runMatrixValidate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	if len(res.Entries) == 0 {
+		cmd.PrintErrf("Warning: %v\n", quality.ErrNoMatricesConfigured)
+		return cli.FormatOutput(cmd, res)
+	}
 	if err := cli.FormatOutput(cmd, res); err != nil {
 		return err
 	}

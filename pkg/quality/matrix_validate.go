@@ -47,7 +47,10 @@ func ValidateMatrixRegistry(projectRoot, name, registryRel string) (*MatrixValid
 	if err != nil {
 		return nil, err
 	}
-	out := &MatrixValidateResult{RegistryPath: absReg}
+	out := &MatrixValidateResult{
+		RegistryPath: absReg,
+		Entries:      make([]MatrixValidateEntry, 0, len(reg.Matrices)),
+	}
 
 	names := make([]string, 0, len(reg.Matrices))
 	if strings.TrimSpace(name) != "" {

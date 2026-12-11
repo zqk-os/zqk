@@ -185,6 +185,21 @@ func armFallbackCheckin(projectRoot, taskID, claimant string) {
 	_ = ArmCheckin(projectRoot, taskID, claimant, objects.KindAgentTask, DefaultCheckinCadence)
 }
 
+func fallbackAssigneePersonaRef(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext) string {
+	if sp != nil {
+		if res, err := sp.List(ctx, sec, pkgctx.NewStorageContext(), storage.ListFilter{
+			Kind:   objects.KindPersona,
+			Fields: []string{objects.FieldKeyID},
+			Limit:  1,
+		}); err == nil && res != nil && len(res.Objects) > 0 {
+			if id := strings.TrimSpace(objects.StringField(res.Objects[0], objects.FieldKeyID)); id != "" {
+				return id
+			}
+		}
+	}
+	return objects.ConstPersonaOrchestratorAlpha
+}
+
 func mintFallbackATK(ctx context.Context, sp storage.ObjectStorageProvider, sec *pkgctx.SecurityContext, claimant string) (string, error) {
 	if sp == nil {
 		return "", errfmt.Errorf("storage unavailable")
@@ -193,13 +208,15 @@ func mintFallbackATK(ctx context.Context, sp storage.ObjectStorageProvider, sec 
 		sec = pkgctx.NewSystemSecurityContext()
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	personaRef := fallbackAssigneePersonaRef(ctx, sp, sec)
 	obj := map[string]any{
-		objects.FieldKeyKind:            objects.KindAgentTask,
-		objects.FieldKeySchemaVersion:   objects.DefaultSchemaVersion,
-		objects.FieldKeyTitle:           FallbackOccupancyTitle,
-		objects.FieldKeyDescription:     fallbackDescription + " seat=" + claimant + " minted_at=" + now,
-		objects.FieldKeyStatus:          objects.ObjectStatusApproved,
-		objects.FieldKeyEstimatedEffort: fallbackEffort,
+		objects.FieldKeyKind:               objects.KindAgentTask,
+		objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+		objects.FieldKeyTitle:              FallbackOccupancyTitle,
+		objects.FieldKeyDescription:        fallbackDescription + " seat=" + claimant + " minted_at=" + now,
+		objects.FieldKeyStatus:             objects.ObjectStatusApproved,
+		objects.FieldKeyEstimatedEffort:    fallbackEffort,
+		objects.FieldKeyAssigneePersonaRef: personaRef,
 	}
 	if err := sp.Create(ctx, sec, obj); err != nil {
 		obj[objects.FieldKeyStatus] = objects.ObjectStatusProposed
@@ -213,8 +230,9 @@ func mintFallbackATK(ctx context.Context, sp storage.ObjectStorageProvider, sec 
 	}
 	if objects.StringField(obj, objects.FieldKeyStatus) != objects.ObjectStatusApproved {
 		_ = sp.Update(ctx, sec, id, map[string]any{
-			objects.FieldKeyStatus:          objects.ObjectStatusApproved,
-			objects.FieldKeyEstimatedEffort: fallbackEffort,
+			objects.FieldKeyStatus:             objects.ObjectStatusApproved,
+			objects.FieldKeyEstimatedEffort:    fallbackEffort,
+			objects.FieldKeyAssigneePersonaRef: personaRef,
 		})
 	}
 	return id, nil

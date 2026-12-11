@@ -67,6 +67,13 @@ func buildRollupStatusCore(
 	}
 
 	hardScan := runHardcodedGoLiteralsScan(projectRoot)
+	if skipRollupGates {
+		hardScan = map[string]any{
+			"status":             "skipped",
+			"exit_code":          nil,
+			objects.FieldKeyNote: "Skipped via --skip-rollup-gates.",
+		}
+	}
 
 	st, blockers, ready, rec := convergerollup.ComputeRollupStatus(tb, fkExit, zeExit, nil, "", children)
 	pmOutcome, pmDetail := convergerollup.ComputePrimaryMeasurementOutcome(
@@ -84,11 +91,11 @@ func buildRollupStatusCore(
 		"recommended_next_action":     rec,
 		"field_key_literals_gate": map[string]any{
 			"exit_code": gateExitForDisplay(fkExit, skipRollupGates),
-			"status":    "passed",
+			"status":    gateStatusForDisplay(fkExit, skipRollupGates),
 		},
 		"zqk_env_literals_gate": map[string]any{
 			"exit_code": gateExitForDisplay(zeExit, skipRollupGates),
-			"status":    "passed",
+			"status":    gateStatusForDisplay(zeExit, skipRollupGates),
 		},
 		"hardcoded_go_literals_scan":                    hardScan,
 		"evaluation_note":                               "Rollup status core evaluated natively.",
@@ -114,6 +121,16 @@ func gateExitForDisplay(exit int, skipped bool) any {
 		return nil
 	}
 	return exit
+}
+
+func gateStatusForDisplay(exit int, skipped bool) string {
+	if skipped {
+		return "skipped"
+	}
+	if exit == 0 {
+		return "passed"
+	}
+	return "failed"
 }
 
 // runLiteralRepoGates returns literal gate exit codes (0 = passed) for convergence rollup.

@@ -26,11 +26,12 @@ func TestInProcess_Agent_Evaluate_Execution(t *testing.T) {
 	}
 
 	// Valid evaluate-run
-	out, err := executeAgentCommand(t, tempDir, provider, "evaluate-run", "--session-id", "SES-EVAL-001")
+	seedEvaluateTestSession(t, provider, "CVS-EVAL-001")
+	out, err := executeAgentCommand(t, tempDir, provider, "evaluate-run", "--session-id", "CVS-EVAL-001")
 	if err != nil {
 		t.Fatalf("evaluate-run failed: %v, out: %s", err, out)
 	}
-	if !strings.Contains(out, "Evaluated session SES-EVAL-001") {
+	if !strings.Contains(out, "Evaluated session CVS-EVAL-001") {
 		t.Errorf("expected evaluation confirmation, got: %s", out)
 	}
 }
