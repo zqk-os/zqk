@@ -20,6 +20,7 @@ func NewAgentHookPreCommandCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("vendor", "", "antigravity", "Target agent host vendor format (antigravity, generic)")
 	builder.AddStringFlag("project-root", "", "", "Project root directory")
+	builder.AddBoolFlag("enforce-outbound-guard", "", false, "Enforce outbound content guard even if .zqk/config/outbound_denylist.yaml is absent")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd
