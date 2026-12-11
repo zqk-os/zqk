@@ -451,3 +451,54 @@ func TestInstallToIDE_NeverOverwritesForeignProjectRootPin_1339(t *testing.T) {
 		assert.Equal(t, orig, string(after), "InstallToIDE must skip rather than clobber foreign cwd pin")
 	})
 }
+
+func TestInstallToIDE_SkipsForeignNonJSONFormats_2700(t *testing.T) {
+	projectDir := t.TempDir()
+	logger := logging.GetLoggerFromProfile("")
+	fakeExec := filepath.Join(projectDir, "bin", "zqk")
+
+	// None of these foreign-schema files (YAML or Zed context_servers) should be created or written with mcpServers JSON.
+	targets := []struct {
+		ideName string
+		relPath string
+	}{
+		{ideName: "Aider (Workspace)", relPath: ".aider.conf.yml"},
+		{ideName: "Continue (Workspace)", relPath: filepath.Join(".continue", "config.yaml")},
+		{ideName: "Zed (Workspace)", relPath: filepath.Join(".zed", "settings.json")},
+	}
+	for _, tc := range targets {
+		full := filepath.Join(projectDir, tc.relPath)
+		require.NoError(t, mcp.InstallToIDE(tc.ideName, full, fakeExec, projectDir, logger))
+		assert.False(t, fileutil.Exists(full), "InstallToIDE must not create foreign config %s (#2700)", tc.relPath)
+		assert.False(t, fileutil.Exists(filepath.Dir(full)) && filepath.Dir(full) != projectDir,
+			"InstallToIDE must not create parent dir for foreign config %s (#2700)", tc.relPath)
+	}
+
+	// Even when Zed settings.json already exists with valid JSON, InstallToIDE must not clobber it with mcpServers.
+	zedPath := filepath.Join(projectDir, ".zed", "settings.json")
+	origZed := `{"theme":"One Dark","context_servers":{}}`
+	require.NoError(t, fileutil.EnsureDir(filepath.Dir(zedPath)))
+	require.NoError(t, fileutil.WriteStandardFile(zedPath, []byte(origZed)))
+
+	require.NoError(t, mcp.InstallToIDE("Zed (Workspace)", zedPath, fakeExec, projectDir, logger))
+	afterZed, err := fileutil.ReadFile(zedPath)
+	require.NoError(t, err)
+	assert.Equal(t, origZed, string(afterZed), "existing Zed settings.json must not be clobbered with mcpServers JSON (#2700)")
+}
+
+func TestInstallProjectForVendors_DryRunAndForeignSkip_2700(t *testing.T) {
+	projectDir := t.TempDir()
+	logger := logging.GetLoggerFromProfile("")
+
+	// Dry-run for cursor + windsurf + aider + zed must report only native JSON targets as would_write and create nothing on disk.
+	res, err := mcp.InstallProjectForVendors(projectDir, []string{"cursor", "windsurf", "aider", "zed"}, true, logger)
+	require.NoError(t, err)
+	written := res.WrittenTargets()
+	require.Len(t, written, 2)
+	for _, target := range written {
+		assert.Equal(t, "would_write", target.Action)
+		assert.False(t, fileutil.Exists(target.Path), "dry-run must not write %s", target.Path)
+	}
+	assert.False(t, fileutil.Exists(filepath.Join(projectDir, ".aider.conf.yml")))
+	assert.False(t, fileutil.Exists(filepath.Join(projectDir, ".zed", "settings.json")))
+}

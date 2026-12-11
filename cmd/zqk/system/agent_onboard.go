@@ -66,6 +66,9 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return errfmt.Newf("agent-onboard").Wrap(err)
 		}
+		if !detectOnly && !isKernelInitialized(root) {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("Kernel is not yet initialized in %s; run '%s' to complete setup", root, paths.CLIUsage("init")))
+		}
 		if !detectOnly && !dryRun {
 			if !skipPrime {
 				if mcpVendors := resolveOnboardMCPVendorIDs(res, vendorsRaw, allVendors, headless); len(mcpVendors) > 0 {

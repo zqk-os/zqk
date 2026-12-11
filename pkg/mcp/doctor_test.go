@@ -390,3 +390,67 @@ exec sleep 5
 	assert.False(t, rep.Probes[0].Skipped)
 	assert.Equal(t, "probe timed out after 150ms", rep.Probes[0].Error)
 }
+
+func TestRunDoctor_ClaudeCodeHostArtifacts_2701(t *testing.T) {
+	t.Run("fails_when_claude_dir_exists_without_hooks_skills_agents", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+		require.NoError(t, fileutil.EnsureDir(filepath.Join(projectRoot, ".claude")))
+		fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), "#!/bin/sh\nexit 0\n")
+		writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot: projectRoot,
+			HomeDir:     fakeHome,
+			Host:        nodesovereignty.HostClaudeCode,
+			Probes:      0,
+			ProbesSet:   true,
+		})
+		require.NoError(t, err)
+		assert.False(t, rep.OK, "doctor must fail when .claude exists without hooks/skills/agents (#2701)")
+
+		byName := make(map[string]mcp.DoctorCheck)
+		for _, c := range rep.Checks {
+			byName[c.Name] = c
+		}
+		assert.Equal(t, "fail", byName["claude_hooks"].Status)
+		assert.Equal(t, "fail", byName["claude_skills"].Status)
+		assert.Equal(t, "fail", byName["claude_agents"].Status)
+	})
+
+	t.Run("passes_when_claude_hooks_skills_agents_present", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv(zqkenv.ProjectRoot().Name(), projectRoot)
+
+		claudeDir := filepath.Join(projectRoot, ".claude")
+		require.NoError(t, fileutil.EnsureDir(filepath.Join(claudeDir, "skills", "zqk-expert")))
+		require.NoError(t, fileutil.EnsureDir(filepath.Join(claudeDir, "agents")))
+		require.NoError(t, fileutil.WriteStandardFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"hooks":{"SessionStart":[{"hooks":[]}]}}`)))
+		require.NoError(t, fileutil.WriteStandardFile(filepath.Join(claudeDir, "agents", "zqk-tpm.md"), []byte("# TPM\n")))
+		fakeBin := writeFakeMCPServerScript(t, filepath.Join(projectRoot, "bin"), brand.ExecutableName(), "#!/bin/sh\nexit 0\n")
+		writeClaudeMCPJSON(t, projectRoot, fakeBin, projectRoot, []string{"mcp", "serve"}, "stdio")
+
+		rep, err := mcp.RunDoctor(context.Background(), mcp.DoctorOptions{
+			ProjectRoot: projectRoot,
+			HomeDir:     fakeHome,
+			Host:        nodesovereignty.HostClaudeCode,
+			Probes:      0,
+			ProbesSet:   true,
+		})
+		require.NoError(t, err)
+		assert.True(t, rep.OK, "doctor should pass when Claude hooks/skills/agents are configured: %+v", rep.Checks)
+
+		byName := make(map[string]mcp.DoctorCheck)
+		for _, c := range rep.Checks {
+			byName[c.Name] = c
+		}
+		assert.Equal(t, "pass", byName["claude_hooks"].Status)
+		assert.Equal(t, "pass", byName["claude_skills"].Status)
+		assert.Equal(t, "pass", byName["claude_agents"].Status)
+	})
+}

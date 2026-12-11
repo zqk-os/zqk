@@ -22,6 +22,7 @@ type initProgress struct {
 	ctx          context.Context
 	out          io.Writer
 	interactive  bool
+	mode         InitMode
 	currentStage string
 	stageStart   time.Time
 	mu           sync.Mutex
@@ -62,7 +63,10 @@ func (p *initProgress) printInteractive(format string, a ...any) {
 }
 
 func (p *initProgress) Header(projectName string, mode InitMode) {
-	p.printInteractive("🚀 Initializing %s Kernel — Project: %s (Mode: %s)\n\n", brand.ProductName(), projectName, mode)
+	p.withInteractiveLock(func() {
+		p.mode = mode
+		fmt.Fprintf(p.out, "🚀 Initializing %s Kernel — Project: %s (Mode: %s)\n\n", brand.ProductName(), projectName, mode)
+	})
 }
 
 func (p *initProgress) Step(step, total int, stageName string) {
@@ -87,8 +91,23 @@ func (p *initProgress) Done() {
 }
 
 func (p *initProgress) Summary(projectRoot string) {
+	p.SummaryWithIssues(projectRoot, nil)
+}
+
+func (p *initProgress) SummaryWithIssues(projectRoot string, configFailures []string) {
 	p.withInteractiveLock(func() {
-		fmt.Fprintf(p.out, "\n✅ %s Knowledge Kernel initialized successfully in %s\n\n", brand.ProductName(), projectRoot)
+		if len(configFailures) > 0 {
+			fmt.Fprintf(p.out, "\n⚠️  %s Knowledge Kernel initialized with incomplete host configuration in %s\n\n", brand.ProductName(), projectRoot)
+			fmt.Fprintln(p.out, "NOT configured (action required):")
+			for _, failure := range configFailures {
+				fmt.Fprintf(p.out, "  • %s\n", failure)
+			}
+			fmt.Fprintf(p.out, "  Fix permissions/targets above, then run:\n")
+			fmt.Fprintf(p.out, "    $ %s\n", paths.CLIUsage("system", "agent-onboard"))
+			fmt.Fprintf(p.out, "    $ %s\n\n", paths.CLIUsage("mcp", "doctor"))
+		} else {
+			fmt.Fprintf(p.out, "\n✅ %s Knowledge Kernel initialized successfully in %s\n\n", brand.ProductName(), projectRoot)
+		}
 		fmt.Fprintln(p.out, "────────────────────────────────────────────────────────────────────────────────")
 		fmt.Fprintln(p.out, "Kernel State & Lineage Evidence:")
 		fmt.Fprintf(p.out, "  • Project Root     : %s\n", projectRoot)
@@ -96,15 +115,24 @@ func (p *initProgress) Summary(projectRoot string) {
 		fmt.Fprintln(p.out, "  • Schemas & Specs  : 32 core object specifications registered")
 		fmt.Fprintln(p.out, "  • Living Glossary  : VDS (Verifiable Decomposition Spine) & CAP loop active")
 		fmt.Fprintln(p.out, "  • Onboarding Spine : 5-layer cascade seeded (PRI-STARTER-COMMUNITY-001)")
-		fmt.Fprintln(p.out, "  • Verification     : Fail-closed Git hooks installed & active")
-		fmt.Fprintf(p.out, "  • System Daemons   : Overseer registry configured (start with '%s')\n", paths.CLIUsage("daemon", "run"))
+		if fileutil.Exists(filepath.Join(projectRoot, ".git")) {
+			fmt.Fprintln(p.out, "  • Verification     : Fail-closed Git hooks installed & active")
+		} else {
+			fmt.Fprintln(p.out, "  • Verification     : Git hooks skipped (no .git repository detected)")
+		}
+		fmt.Fprintf(p.out, "  • System Daemons   : Overseer registry configured (start with '%s' or install service with '%s')\n",
+			paths.CLIUsage("daemon", "run"), paths.CLIUsage("daemon", "service", "install"))
 		fmt.Fprintln(p.out, "────────────────────────────────────────────────────────────────────────────────")
 		fmt.Fprintln(p.out, "🚀 Next Step: Hand off to your AI Assistant")
 		fmt.Fprintln(p.out, "   Copy and paste this prompt into your AI coding assistant (Cursor, Claude, Windsurf, Cline, Gemini):")
 		fmt.Fprintln(p.out)
+		projectKind := "our greenfield project"
+		if p.mode == InitModeLegacy {
+			projectKind = "our existing project"
+		}
 		fmt.Fprintf(p.out, "   \"You are the primary %s coordinating agent for this project (%s).\n", brand.ProductName(), projectRoot)
-		fmt.Fprintf(p.out, "    Equip the %s expert skill and TPM persona, and help me configure\n", brand.ProductName())
-		fmt.Fprintf(p.out, "    the %s system for our greenfield project.\"\n\n", brand.ProductName())
+		fmt.Fprintf(p.out, "    Run '%s agent prepare-context --persona-ref PER-COMMUNITY-TPM' to hydrate\n", brand.ExecutableName())
+		fmt.Fprintf(p.out, "    the TPM persona, and help me configure %s for %s.\"\n\n", brand.ProductName(), projectKind)
 		fmt.Fprintln(p.out, "────────────────────────────────────────────────────────────────────────────────")
 		fmt.Fprintln(p.out, "Decommission Guarantee:")
 		fmt.Fprintln(p.out, "  Once onboarding is complete, remove starter admin objects cleanly via:")

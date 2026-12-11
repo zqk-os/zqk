@@ -102,6 +102,9 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	}
 
 	if force {
+		logging.Fluent(logger).Warn("--force specified: stopping active ambient daemon and uninstalling project host service unit before re-initializing").
+			String(initLogFieldDirectory, projectRoot).
+			Log()
 		_ = ambient.StopDaemon(projectRoot)
 		_ = hostservice.UninstallRoot(projectRoot)
 	}
@@ -258,11 +261,8 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	for _, h := range detectedHosts {
 		detectedVendorIDs = append(detectedVendorIDs, string(h.ID))
 	}
-	if err := mcp.AutoInstallProjectOnlyForVendors(projectRoot, detectedVendorIDs, logger); err != nil {
-		logging.Fluent(logger).Warn("Failed to auto-install MCP server configuration").
-			WithError(err).
-			Log()
-	}
+	mcpRes, mcpErr := mcp.InstallProjectForVendors(projectRoot, detectedVendorIDs, false, logger)
+	configFailures := collectMCPInstallFailures(projectRoot, mcpRes, mcpErr, logger)
 
 	progress.Step(6, 7, "Ensuring maintenance schedulers and agent boot protocol...")
 	// After init, ensure maintenance jobs (retention_tolerance, audit_event_aggregation) if requested.
@@ -299,14 +299,13 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	}
 
 	// Automatically run agent onboarding to detect editor/agent environment, prime directives, and sync workspace
-	if _, err := agentonboard.Run(agentonboard.Options{
+	onboardRes, onboardErr := agentonboard.Run(agentonboard.Options{
 		ProjectRoot: projectRoot,
 		Logger:      logger,
 		Seat:        SeedDefaultAgentSeatingPack,
 		SessionOK:   true,
-	}); err != nil {
-		logging.Fluent(logger).Warn("Automatic agent onboarding pass encountered non-fatal issues").WithError(err).Log()
-	}
+	})
+	configFailures = append(configFailures, collectAgentOnboardFailures(onboardRes, onboardErr, logger)...)
 
 	// Ensure Git pre-commit hooks are installed
 	if err := EnsureGitHooks(projectRoot, logger); err != nil {
@@ -342,7 +341,12 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	}
 
 	progress.Done()
-	progress.Summary(projectRoot)
+	progress.SummaryWithIssues(projectRoot, configFailures)
+
+	if len(configFailures) > 0 {
+		return errfmt.Errorf("initialization completed with %d host configuration failure(s); fix permissions and re-run '%s'",
+			len(configFailures), paths.CLIUsage("system", "agent-onboard"))
+	}
 
 	welcomeMsg := fmt.Sprintf("Welcome to %s; initialization complete", brand.ProductName())
 	tutorialNote := fmt.Sprintf("Run '%s system start-here' for the interactive onboarding tutorial", brand.ExecutableName())
@@ -400,19 +404,89 @@ func seedInitialSystemAndKernelGraph(projectRoot string, logger logging.Logger) 
 	}
 }
 
+func collectMCPInstallFailures(projectRoot string, mcpRes *mcp.InstallResult, mcpErr error, logger logging.Logger) []string {
+	var failures []string
+	if mcpErr != nil {
+		logging.Fluent(logger).Warn("Failed to auto-install MCP server configuration").
+			WithError(mcpErr).
+			Log()
+		failures = append(failures, fmt.Sprintf("MCP configuration: %v", mcpErr))
+	}
+	for _, failed := range mcpRes.FailedTargets() {
+		relPath := failed.Path
+		if rel, rErr := filepath.Rel(projectRoot, failed.Path); rErr == nil && !strings.HasPrefix(rel, "..") {
+			relPath = filepath.ToSlash(rel)
+		}
+		failures = append(failures, fmt.Sprintf("MCP config %s (%s): %s", relPath, failed.IDE, failed.Detail))
+	}
+	return failures
+}
+
+func collectAgentOnboardFailures(onboardRes *agentonboard.Result, onboardErr error, logger logging.Logger) []string {
+	var failures []string
+	if onboardErr != nil {
+		logging.Fluent(logger).Warn("Automatic agent onboarding pass encountered issues").WithError(onboardErr).Log()
+		failures = append(failures, fmt.Sprintf("agent onboarding: %v", onboardErr))
+		return failures
+	}
+	if onboardRes != nil && (onboardRes.Status == agentonboard.ResultBlocked || onboardRes.Status == agentonboard.ResultFailed) {
+		for stageName, st := range onboardRes.Stages {
+			if st.Status == agentonboard.StageFailed && strings.TrimSpace(st.Error) != "" {
+				failures = append(failures, fmt.Sprintf("agent-onboard stage %s: %s", stageName, st.Error))
+			}
+		}
+		if len(failures) == 0 {
+			failures = append(failures, fmt.Sprintf("agent-onboard finished with status %s", onboardRes.Status))
+		}
+		logging.Fluent(logger).Warn("Automatic agent onboarding pass did not complete cleanly").
+			String("status", onboardRes.Status).
+			Log()
+	}
+	return failures
+}
+
+// isKernelInitialized reports whether projectRoot already contains an initialized ZQK kernel
+// (config/zqk.yaml or .zqk/process), distinguishing a full kernel from a partial .zqk/
+// directory left by pre-init `agent-onboard` or `mcp install` (#2701).
+func isKernelInitialized(projectRoot string) bool {
+	if _, err := fileutil.Stat(filepath.Join(projectRoot, paths.ConfigDir, paths.ZqkConfigFileName)); err == nil {
+		return true
+	}
+	if _, err := fileutil.Stat(datacell.ProcessPrimaryDir(projectRoot)); err == nil {
+		return true
+	}
+	return false
+}
+
+// checkGreenfieldAlreadyInitialized guards greenfield init against overwriting an existing
+// initialized kernel while allowing clean non-destructive resume from a partial .zqk/ directory (#2701).
+func checkGreenfieldAlreadyInitialized(projectRoot string, force bool, logger logging.Logger) error {
+	if force {
+		return nil
+	}
+	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
+	processDir := datacell.ProcessPrimaryDir(projectRoot)
+	if _, err := fileutil.Stat(processDir); err == nil {
+		return errfmt.Errorf("project already initialized (found %s directory). Use --force to overwrite or --legacy for existing project", paths.ProcessDir)
+	}
+	if _, err := fileutil.Stat(filepath.Join(projectRoot, paths.ConfigDir, paths.ZqkConfigFileName)); err == nil {
+		return errfmt.Errorf("project already initialized (found %s directory). Use --force to overwrite or --legacy for existing project", paths.ProjectDataDir)
+	}
+	if _, err := fileutil.Stat(projectDataDir); err == nil {
+		logging.Fluent(logger).Info("Detected partial .zqk directory without an initialized kernel; resuming initialization non-destructively").
+			String(initLogFieldDirectory, projectRoot).
+			Log()
+	}
+	return nil
+}
+
 // runGreenfieldInit handles greenfield project initialization
 func runGreenfieldInit(projectRoot, projectName, template string, force bool, logger logging.Logger, progress *initProgress) error {
 	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
 
-	// Check if already initialized
-	if !force {
-		if _, err := fileutil.Stat(projectDataDir); err == nil {
-			return errfmt.Errorf("project already initialized (found %s directory). Use --force to overwrite or --legacy for existing project", paths.ProjectDataDir)
-		}
-		if _, err := fileutil.Stat(processDir); err == nil {
-			return errfmt.Errorf("project already initialized (found %s directory). Use --force to overwrite or --legacy for existing project", paths.ProcessDir)
-		}
+	if err := checkGreenfieldAlreadyInitialized(projectRoot, force, logger); err != nil {
+		return err
 	}
 
 	progress.Step(1, 7, "Preparing project workspace and directory layout...")
@@ -1264,19 +1338,34 @@ func isIgnoredInitEntry(projectRoot string, entry fileutil.DirEntry) bool {
 	case "docs":
 		return true
 	}
-	// If it's a "bin" directory, check if it only contains zqk binary artifacts
+	// If it's a "bin" directory, check if it only contains zqk binary artifacts (including zgrep and symlinks into zqk*) (#2701).
 	if name == "bin" && entry.IsDir() {
-		binEntries, err := fileutil.ReadDir(filepath.Join(projectRoot, "bin"))
+		binDir := filepath.Join(projectRoot, "bin")
+		binEntries, err := fileutil.ReadDir(binDir)
 		if err == nil {
 			allZQK := true
 			for _, be := range binEntries {
-				bName := be.Name()
-				if !strings.HasPrefix(bName, "zqk") {
+				if !isZQKBinEntry(binDir, be) {
 					allZQK = false
 					break
 				}
 			}
 			if allZQK {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isZQKBinEntry(binDir string, entry fileutil.DirEntry) bool {
+	bName := entry.Name()
+	if strings.HasPrefix(bName, "zqk") || bName == "zgrep" {
+		return true
+	}
+	if entry.Type()&os.ModeSymlink != 0 {
+		if target, err := fileutil.Readlink(filepath.Join(binDir, bName)); err == nil {
+			if strings.HasPrefix(filepath.Base(target), "zqk") {
 				return true
 			}
 		}
