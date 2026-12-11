@@ -131,4 +131,15 @@ func TestImportObjects_RefusesPrivilegedSecurityKinds_Issue1848(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing required field")
 	assert.Equal(t, 1, res.Failed)
+
+	// Even with AllowPrivilegedKinds opt-in, account objects missing required username must be rejected.
+	missingUsernamePayload := []byte(`[{"id":"ACC-PRIV-001","kind":"account","title":"Missing username","status":"active","schema_version":"2.0.0"}]`)
+	res, err = storage.ImportObjects(ctx, st, secCtx, missingUsernamePayload, storage.ExportFormatJSON, storage.ImportOptions{
+		Mode:                 storage.ImportModeUpsert,
+		AllowPrivilegedKinds: true,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `missing required field "username"`)
+	assert.Equal(t, 0, res.Created)
+	assert.Equal(t, 1, res.Failed)
 }

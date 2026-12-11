@@ -116,6 +116,59 @@ func TestResolveFileCredential_RejectsUnsignedRewriteWhenSigningKeyActive(t *tes
 	if !strings.Contains(err.Error(), "unsigned project credentials") {
 		t.Fatalf("unexpected error: %v", err)
 	}
+	if !strings.Contains(err.Error(), "auth login") || !strings.Contains(err.Error(), "system init --force") {
+		t.Fatalf("expected actionable remediation commands in error, got: %v", err)
+	}
+}
+
+func TestNeedsSignedCredentialUpgrade_Issue2699(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	projectA := t.TempDir()
+	projectB := t.TempDir()
+	credPath := paths.CredentialsPath(projectA)
+
+	// Missing file -> needs upgrade
+	if !NeedsSignedCredentialUpgrade(credPath, projectA) {
+		t.Fatalf("expected missing credentials file to need upgrade")
+	}
+
+	// Legacy bare ACC-SYSTEM token (v0.11.11) -> needs upgrade
+	if err := fileutil.EnsureDir(filepath.Dir(credPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(credPath, []byte("ACC-SYSTEM\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !NeedsSignedCredentialUpgrade(credPath, projectA) {
+		t.Fatalf("expected bare ACC-SYSTEM credentials file to need upgrade")
+	}
+
+	// Valid signed envelope for projectA -> does NOT need upgrade for projectA
+	if err := WriteSignedCredential(credPath, projectA, "ACC-SYSTEM", 0); err != nil {
+		t.Fatal(err)
+	}
+	if NeedsSignedCredentialUpgrade(credPath, projectA) {
+		t.Fatalf("expected valid signed credentials file not to need upgrade")
+	}
+
+	// Same envelope evaluated against projectB (cross-project mismatch) -> needs upgrade
+	if !NeedsSignedCredentialUpgrade(credPath, projectB) {
+		t.Fatalf("expected cross-project signed credentials file to need upgrade")
+	}
+
+	// Tampered envelope -> needs upgrade
+	raw := ReadCredentialToken(credPath)
+	tampered := raw[:len(raw)-2] + "XX"
+	if tampered == raw {
+		tampered = raw[:len(raw)-2] + "YY"
+	}
+	if err := fileutil.WriteSecureFile(credPath, []byte(tampered+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !NeedsSignedCredentialUpgrade(credPath, projectA) {
+		t.Fatalf("expected tampered signed credentials file to need upgrade")
+	}
 }
 
 func TestResolveFileCredential_RejectsWorldWritablePermissions(t *testing.T) {

@@ -171,6 +171,12 @@ func validateImportRecord(obj map[string]any, options ImportOptions) error {
 	if !options.AllowPrivilegedKinds && privilegedImportKinds[lowerKind] {
 		return errfmt.Errorf("import refused: kind %q is a privileged identity/security kind and cannot be imported", lowerKind)
 	}
+	if lowerKind == objects.KindAccount {
+		username, _ := obj[objects.FieldKeyUsername].(string)
+		if strings.TrimSpace(username) == emptyValue {
+			return errfmt.Errorf("invalid account object: missing required field %q", objects.FieldKeyUsername)
+		}
+	}
 	return nil
 }
 

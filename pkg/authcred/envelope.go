@@ -280,11 +280,27 @@ func ResolveFileCredential(path, projectRoot string) (string, bool, error) {
 		return "", false, errfmt.Errorf(
 			"unauthorized: unsigned project credentials file %s rejected while out-of-tree signing key is active (re-authenticate via '%s' or '%s')",
 			path,
-			paths.CLIUsage("system init"),
-			paths.CLIUsage("login"),
+			paths.CLIUsage("auth login"),
+			paths.CLIUsage("system init --force"),
 		)
 	}
 	return raw, false, nil
+}
+
+// NeedsSignedCredentialUpgrade reports whether the project-local credentials file at path
+// is missing, empty, unsigned (bare token), or fails cryptographic verification for projectRoot.
+// Valid signed envelopes return false so callers preserve existing valid credentials.
+func NeedsSignedCredentialUpgrade(path, projectRoot string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" || !fileutil.IsRegularFile(path) {
+		return true
+	}
+	raw := ReadCredentialToken(path)
+	if raw == "" || !IsSignedCredentialEnvelope(raw) {
+		return true
+	}
+	_, err := VerifyCredentialEnvelope(raw, projectRoot)
+	return err != nil
 }
 
 func isProjectLocalCredential(credPath, projectRoot string) bool {
