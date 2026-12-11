@@ -8,8 +8,11 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/testkit/managedcmd"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -80,5 +83,8 @@ func startFakeAmbientDaemonPID(t *testing.T) int {
 		}
 		_ = cmd.Wait()
 	})
+	require.Eventually(t, func() bool {
+		return strings.Contains(process.ProcessCommandLine(cmd.Process.Pid), "ambient daemon")
+	}, 2*time.Second, 5*time.Millisecond, "fake ambient daemon cmdline not observable for PID %d", cmd.Process.Pid)
 	return cmd.Process.Pid
 }
