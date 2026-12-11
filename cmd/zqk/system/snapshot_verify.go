@@ -22,7 +22,7 @@ func NewSnapshotVerifyCmd() *cobra.Command {
 		"captured the system state.",
 	).
 		AddExample("Verify snapshot against live objects", "%s system snapshot-verify test-scenarios/my-snapshot/snapshot.csnap").
-		AddExample("Verify with detailed comparison", "%s system snapshot-verify snapshot.csnap --verbose").
+		AddExample("Verify all objects strictly", "%s system snapshot-verify snapshot.csnap --max-objects 0 --strict").
 		AddExample("Verify specific fields only", "%s system snapshot-verify snapshot.csnap --fields id,kind,status").
 		ExcludeCommonFlags()
 

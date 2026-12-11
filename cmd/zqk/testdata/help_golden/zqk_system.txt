@@ -34,6 +34,12 @@ Available Commands:
   init                           Initialize a new ZQK project
   metrics                        View command execution metrics and statistics
   self-test                      Run a bounded fast offline post-install self-test of workspace, search, skills, and MCP
+  snapshot-expand                Expand a compressed snapshot file
+  snapshot-scenario              Capture system state snapshot for test scenario creation
+  snapshot-verify                Verify compressed snapshot data integrity against live objects
+  state-commit                   Commit the Knowledge Kernel state into a single compressed artifact
+  state-diff                     Compare two system state snapshots or a snapshot against live state
+  state-restore                  Restore the Knowledge Kernel state from a compressed artifact
   status                         Show system status and health summary
   sync                           Sync objects between backends or environments
   sync-git-hooks                 Sync git hook templates to a git hooks directory

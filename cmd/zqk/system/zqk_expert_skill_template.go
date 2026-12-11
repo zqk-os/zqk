@@ -39,6 +39,7 @@ type SyncBuiltinSkillsResult struct {
 var knownBuiltinZQKExpertSealHashes = map[string]bool{
 	"53d963ff3c8a861178125d60a75a428378c0b59951d265cc8877b1c65b5674d9": true, // v1.0.0 / v0.11.3
 	"3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2": true, // v1.1.1
+	"b44627ed56d316c26300df18c8ed65fffdbb3728ba0133acf8bca87c3ddfc5d0": true, // v1.2.0 pre-csnap
 }
 
 // knownBuiltinZQKExpertBodyHashes lists historical body SHA-256 digests shipped in official
@@ -49,6 +50,7 @@ var knownBuiltinZQKExpertBodyHashes = map[string]bool{
 	"1929d9abd6d1df33754bc7e4db2a3848f7049d8625edbc4658ec1473e9c7575e": true, // v0.11.3 shipped body
 	"3ea23e7c5756ab92876d5e70da62033c30ffecacf5f45f2289f2db7311a6b1a2": true, // v1.1.1 original body
 	"a40eaec1da78ab421b15196ac192043ad88525da1f4ed91ebdeafa12373a89a6": true, // v1.1.1 repo body
+	"b44627ed56d316c26300df18c8ed65fffdbb3728ba0133acf8bca87c3ddfc5d0": true, // v1.2.0 pre-csnap body
 }
 
 // isRefreshableBuiltinZQKExpert returns true when existingContent is either a legacy
@@ -347,7 +349,7 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: b44627ed56d316c26300df18c8ed65fffdbb3728ba0133acf8bca87c3ddfc5d0
+seal_hash: 49aa074bda602816bd407c1e45b75a08536f2670c4440eb9944988c3cf9ca556
 seal_version: 1.2.0
 seal_issuer: system:cli
 seal_date: 2026-12-04T17:00:00-08:00
@@ -462,6 +464,22 @@ Before claiming stage progress: name ` + "`stage` + `chunk_id`" + `, show ` + "`
 2. Agents work in isolated **git worktrees** off that branch — never ` + "`git checkout`" + ` between seats.
 3. Merge up into the plan branch after pedantic/build gates.
 4. TPM opens the **single PR** to ` + "`main`" + `.
+
+## State Snapshots (` + "`.csnap`" + `)
+
+Use native compressed state snapshots instead of ad-hoc directory copies or hand-built YAML transfers:
+
+` + "```bash\n" +
+	`zqk system state-commit                                        # capture full kernel state before risky mutations
+zqk system state-diff                                          # diff live kernel state against the last committed snapshot
+zqk system state-restore <snapshot.csnap>                      # merge-restore objects into this or another kernel
+zqk system snapshot-scenario --output <file.csnap>             # capture a targeted/partial snapshot of chosen objects
+zqk system snapshot-expand <file.csnap> --output-dir <dir>     # inspect or expand a .csnap archive
+zqk system snapshot-verify <file.csnap> --max-objects 0        # verify snapshot integrity against live objects
+` + "```\n" + `
+
+- **When to commit:** Before bulk migrations, lifecycle repairs, or cross-kernel transfers.
+- **What is excluded:** Ephemeral runtime state (locks, daemon PIDs, caches, and logs) is excluded; snapshots capture durable kernel objects only.
 
 ## Field notes (verified operating traps)
 

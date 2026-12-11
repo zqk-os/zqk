@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -272,7 +273,22 @@ func ValidateIDFormatStrict(v *validation.IDValidator, id, kind string) error {
 		return errfmt.Newf(ErrMsgValidateID).Wrap(err)
 	}
 	if !valid {
-		return errfmt.Errorf(ErrMsgInvalidIDFormat, kind, id)
+		return formatInvalidIDFormatError(v, kind, id)
 	}
 	return nil
+}
+
+// formatInvalidIDFormatError formats an invalid ID error that names the
+// accepted prefix(es) for kind when known, so callers do not have to guess.
+func formatInvalidIDFormatError(v *validation.IDValidator, kind, id string) error {
+	if v != nil {
+		prefixes := v.GetValidPrefixes(kind)
+		if len(prefixes) == 1 {
+			return errfmt.Errorf(ErrMsgInvalidIDFormatExpected, kind, id, prefixes[0]+"<suffix>")
+		}
+		if len(prefixes) > 1 {
+			return errfmt.Errorf(ErrMsgInvalidIDFormatExpected, kind, id, strings.Join(prefixes, ", "))
+		}
+	}
+	return errfmt.Errorf(ErrMsgInvalidIDFormat, kind, id)
 }

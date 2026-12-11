@@ -492,6 +492,18 @@ func Execute() {
 			Profile:       profileHuman,
 		}
 		runner := func(ctx context.Context) error {
+			if uErr := cli.ValidateUnknownSubcommand(rootCmd, commandArgs); uErr != nil {
+				if !rootCmd.SilenceErrors {
+					targetPath := rootCmd.CommandPath()
+					var useErr *cli.UnknownSubcommandError
+					if errors.As(uErr, &useErr) && useErr.Command != nil {
+						targetPath = useErr.Command.CommandPath()
+					}
+					rootCmd.PrintErrln(rootCmd.ErrPrefix(), uErr.Error())
+					rootCmd.PrintErrf("Run '%v --help' for usage.\n", targetPath)
+				}
+				return uErr
+			}
 			rootCmd.SetArgs(commandArgs)
 			rootCmd.SetContext(ctx)
 			if ctx != nil {
