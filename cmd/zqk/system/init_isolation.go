@@ -64,6 +64,9 @@ paths:
 		}
 	}
 
+	// 2b. config/command_timeouts.yaml
+	_ = EnsureCommandTimeoutsConfig(projectRoot, force, logger)
+
 	// 3. .zqk/agent-runtime/agent_chat_channel.json
 	chatChannelPath := datacell.AgentChatChannelConfigPath(projectRoot)
 	if _, err := fileutil.Stat(chatChannelPath); fileutil.IsNotExist(err) || force {

@@ -301,3 +301,6 @@ doc_scrutiny:
     - "docs/reports/*"
     - "docs/guides/README.md"
 
+config_sync:
+  enabled: true
+
