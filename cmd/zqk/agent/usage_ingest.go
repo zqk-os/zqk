@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/swarm"
 )
@@ -19,24 +20,7 @@ const (
 // NewUsageIngestCmd creates the `agent usage ingest` subcommand for idempotent ingestion
 // of host agent transcripts (e.g., Claude Code main and subagent JSONL files) into the usage ledger.
 func NewUsageIngestCmd() *cobra.Command {
-	builder := clipkg.NewCommandBuilder("ingest")
-	builder.WithShort("Ingest host agent JSONL transcripts into the workspace LLM usage ledger")
-	help := clipkg.DynamicHelpBuilder("Ingest host agent JSONL transcripts into the workspace LLM usage ledger")
-	help.WithDescriptionLines("Parses host agent session and subagent JSONL transcripts, deduplicates repeated")
-	help.WithDescriptionLines("message IDs idempotently, preserves separate cache-read and cache-creation token")
-	help.WithDescriptionLines("counts, attributes records to kernel personas/objects where available, and appends")
-	help.WithDescriptionLines("new entries into .zqk/state/llm_usage.jsonl.")
-	help.AddExample("Ingest Claude Code transcripts for the current project", "%s agent usage ingest --vendor claude_code")
-	help.AddExample("Ingest from an explicit transcript directory in JSON", "%s agent usage ingest --vendor claude_code --dir /path/to/transcripts -f json")
-	builder.WithHelpBuilder(help)
-	builder.WithArgs(cobra.NoArgs)
-	builder.AddStringFlag(usageIngestFlagVendor, "", swarm.UsageVendorClaudeCode, "Host agent vendor format (claude_code)")
-	builder.AddStringFlag(usageIngestFlagDir, "", "", "Optional transcript directory override (defaults to vendor project transcript dir)")
-	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
-	cmd := builder.Build()
-	cli.RequireStorage(cmd, false)
-	cli.RequireSession(cmd, false)
-	cli.RequireSchedulerCheck(cmd, false)
+	cmd := bldr_cli_cmd_v1.NewAgentUsageIngestCommandBuilder()
 	cmd.RunE = runAgentUsageIngest
 	return cmd
 }

@@ -1,0 +1,35 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "ingest"
+short: "Ingest host agent JSONL transcripts into the workspace LLM usage ledger"
+description: |
+  Parses host agent session and subagent JSONL transcripts, deduplicates repeated
+  message IDs idempotently, preserves separate cache-read and cache-creation token
+  counts, attributes records to kernel personas/objects where available, and appends
+  new entries into .zqk/state/llm_usage.jsonl.
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "vendor"
+    type: "string"
+    default: "claude_code"
+    description: "Host agent vendor format (claude_code)"
+  - name: "dir"
+    type: "string"
+    default: ""
+    description: "Optional transcript directory override (defaults to vendor project transcript dir)"
+
+help:
+  examples:
+    - comment: "Ingest Claude Code transcripts for the current project"
+      command: "%s agent usage ingest --vendor claude_code"
+    - comment: "Ingest from an explicit transcript directory in JSON"
+      command: "%s agent usage ingest --vendor claude_code --dir /path/to/transcripts -f json"
+
+run_e: "runAgentUsageIngest"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

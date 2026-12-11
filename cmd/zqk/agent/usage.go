@@ -55,10 +55,7 @@ func NewUsageCmd() *cobra.Command {
 
 // NewUsageReportCmd creates the `agent usage report` subcommand as an explicit rollup report entry point.
 func NewUsageReportCmd() *cobra.Command {
-	cmd := bldr_cli_cmd_v1.NewAgentUsageCommandBuilder()
-	cmd.Use = "report"
-	cmd.Short = "Render daily, monthly, and project-to-date LLM usage rollup reports"
-	addExtendedUsageFlags(cmd)
+	cmd := bldr_cli_cmd_v1.NewAgentUsageReportCommandBuilder()
 	cmd.RunE = runAgentUsage
 	return cmd
 }

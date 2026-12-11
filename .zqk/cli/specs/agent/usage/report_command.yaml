@@ -1,0 +1,86 @@
+$schema: "../../schemas/command_spec.schema.json"
+
+name: "report"
+short: "Render daily, monthly, and project-to-date LLM usage rollup reports"
+description: |
+  Queries the workspace LLM usage ledger (.zqk/state/llm_usage.jsonl) and renders
+  daily, monthly, project-to-date, scope, persona, and provider/model usage rollups
+  with optional USD and token budget threshold checks.
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "since"
+    type: "string"
+    default: ""
+    description: "Filter records within trailing duration (e.g. 15m, 24h, 7d)"
+  - name: "task-id"
+    type: "string"
+    default: ""
+    description: "Filter by task ID"
+  - name: "provider"
+    type: "string"
+    default: ""
+    description: "Filter by LLM provider"
+  - name: "model"
+    type: "string"
+    default: ""
+    description: "Filter by LLM model"
+  - name: "status"
+    type: "string"
+    default: ""
+    description: "Filter by execution status (e.g. success, failed)"
+  - name: "scope"
+    type: "string"
+    default: ""
+    description: "Filter by execution scope (main, subagent, direct)"
+  - name: "persona"
+    type: "string"
+    default: ""
+    description: "Filter by agent persona or subagent type"
+  - name: "day"
+    type: "string"
+    default: ""
+    description: "Filter by UTC calendar day (YYYY-MM-DD)"
+  - name: "limit"
+    type: "int"
+    default: 20
+    description: "Maximum recent records to include (0 omits recent rows)"
+  - name: "max-cost-usd"
+    type: "float64"
+    default: 0
+    description: "Fail with non-zero exit code when total cost in USD exceeds this threshold (0 disables)"
+  - name: "budget-warn"
+    type: "float64"
+    default: 0
+    description: "Emit a budget warning when total cost in USD meets or exceeds this threshold (0 disables)"
+  - name: "max-tokens"
+    type: "int64"
+    default: 0
+    description: "Fail with non-zero exit code when total tokens exceed this threshold (0 disables; env: ZQK_USAGE_MAX_TOKENS)"
+  - name: "token-budget-warn"
+    type: "int64"
+    default: 0
+    description: "Emit a budget warning when total tokens meet or exceed this threshold (0 disables; env: ZQK_USAGE_TOKEN_BUDGET_WARN)"
+  - name: "export-csv"
+    type: "string"
+    default: ""
+    description: "Export filtered usage records as CSV to file path (or '-' for stdout)"
+  - name: "by-plan"
+    type: "bool"
+    default: false
+    description: "Group usage by priority plan / BLI and include daily/weekly/30-day burn-rate projection"
+
+help:
+  examples:
+    - comment: "Show daily, monthly, and project-to-date LLM usage rollups"
+      command: "%s agent usage report"
+    - comment: "Render usage rollups as JSON with a token budget threshold"
+      command: "%s agent usage report --max-tokens 1000000 -f json"
+
+run_e: "runAgentUsage"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
