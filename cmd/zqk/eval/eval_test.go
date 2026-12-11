@@ -243,6 +243,22 @@ func TestEvalCmd_MatrixCommand_FormatMarkdownAndJSON(t *testing.T) {
 		require.Error(t, err, "missing session ID must fail closed instead of fabricating a passing matrix")
 		assert.Contains(t, err.Error(), "object not found")
 	})
+
+	t.Run("missing_session_without_cached_storage_is_readonly", func(t *testing.T) {
+		cleanDir := t.TempDir()
+		cmd := evalcmd.NewEvalCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(cleanDir))
+		var outBuf bytes.Buffer
+		cmd.SetOut(&outBuf)
+		cmd.SetErr(&outBuf)
+		cmd.SetArgs([]string{"matrix", "--session-id", "CVS-NOPE", "--template", templatePath})
+
+		err := cmd.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "object not found")
+		_, walErr := fileutil.Stat(filepath.Join(cleanDir, ".zqk", "wal", "object.wal"))
+		assert.Error(t, walErr, "read-only session lookup must not create .zqk/wal/object.wal")
+	})
 }
 
 func TestEvalCmd_LLMScrutiny(t *testing.T) {

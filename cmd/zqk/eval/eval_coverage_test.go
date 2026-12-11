@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/eval"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
@@ -147,6 +148,7 @@ func TestEvalCommands_ErrorPaths(t *testing.T) {
 
 	t.Run("matrix_bad_template", func(t *testing.T) {
 		cmd := NewEvalCmd()
+		cliapp.SetContext(cmd, cliapp.ContextForProjectRoot(t.TempDir()))
 		var buf bytes.Buffer
 		cmd.SetOut(&buf)
 		cmd.SetErr(&buf)

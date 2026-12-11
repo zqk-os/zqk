@@ -18,7 +18,9 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -231,26 +233,60 @@ func newMatrixCmd() *cobra.Command {
 }
 
 func validateMatrixSessionExists(cmd *cobra.Command, root, sessionID string) error {
-	st, err := cliapp.GetObjectStorageForCommand(cmd, root)
-	if err != nil || st == nil {
-		return errfmt.Errorf("session %s: object not found (storage unavailable: %v)", sessionID, err)
+	if st := existingStorageProvider(cmd, root); st != nil {
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		secCtx := pkgctx.GetSecurityContext(ctx)
+		if secCtx == nil {
+			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
+		}
+		obj, readErr := st.Read(ctx, secCtx, sessionID)
+		if readErr != nil {
+			return errfmt.Errorf("session %s: object not found: %w", sessionID, readErr)
+		}
+		if obj == nil {
+			return errfmt.Errorf("session %s: object not found", sessionID)
+		}
+		return nil
 	}
-	ctx := cmd.Context()
-	if ctx == nil {
-		ctx = context.Background()
+	if sessionExistsReadOnlyOnDisk(root, sessionID) {
+		return nil
 	}
-	secCtx := pkgctx.GetSecurityContext(ctx)
-	if secCtx == nil {
-		secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
+	return errfmt.Errorf("session %s: object not found", sessionID)
+}
+
+func existingStorageProvider(cmd *cobra.Command, root string) storage.ObjectStorageProvider {
+	for c := cmd; c != nil; c = c.Parent() {
+		if p := cliapp.GetStorageProvider(c.Context()); p != nil {
+			if st, ok := p.(storage.ObjectStorageProvider); ok && st != nil {
+				return st
+			}
+		}
 	}
-	obj, readErr := st.Read(ctx, secCtx, sessionID)
-	if readErr != nil {
-		return errfmt.Errorf("session %s: object not found: %w", sessionID, readErr)
-	}
-	if obj == nil {
-		return errfmt.Errorf("session %s: object not found", sessionID)
+	if st, ok := cliapp.GetObjectStorageForProjectRoot(root); ok && st != nil {
+		return st
 	}
 	return nil
+}
+
+// sessionExistsReadOnlyOnDisk checks for a convergence session under <root>/.zqk/process
+// without initializing FileObjectStorage or opening/writing .zqk/wal/object.wal.
+func sessionExistsReadOnlyOnDisk(root, sessionID string) bool {
+	if strings.TrimSpace(root) == "" || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	if overlay := storage.GetStreamBackedObjectFilePath(root, objects.KindConvergenceSession, sessionID); overlay != "" {
+		return true
+	}
+	kindDir := filepath.Join(root, paths.ProjectDataDir, "process", objects.GetDirectoryFromKind(objects.KindConvergenceSession))
+	for _, ext := range []string{".yaml", ".yml"} {
+		if info, err := fileutil.Stat(filepath.Join(kindDir, sessionID+ext)); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func renderEvalMatrixOutput(out io.Writer, formatNorm, sessionID, templateID string, result *eval.MatrixResult) error {
