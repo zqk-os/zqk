@@ -40,6 +40,7 @@ func NewPreCommitCmd() *cobra.Command {
 	cmd.AddCommand(NewLintReportCmd())
 	cmd.AddCommand(NewPolicyReportCmd())
 	cmd.AddCommand(NewIntegrityReportCmd())
+	cmd.AddCommand(NewAttestationCmd())
 
 	return cmd
 }

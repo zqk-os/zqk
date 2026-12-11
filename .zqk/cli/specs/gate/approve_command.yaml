@@ -1,24 +1,28 @@
 $schema: ../_schemas/command_spec.schema.json
 name: approve <id>
-short: Approve a staged mutation request
+short: Authenticate approver key and approve a staged mutation or disparity request
 description: |
-  Validates existence and payload digest, marks status approved with reviewer and
-  timestamp, and records an immutable approval entry to the audit ledger.
+  Authenticates that the approver holds an external ECDSA private key (outside the
+  project root) bound to an account with an approver role. For disparity requests
+  (DSP-*), signs the disparity into a verifiable override token. For staged mutation
+  requests (APR-*), validates payload digest, marks approved, and records to the
+  audit ledger.
 args:
   type: exact
   count: 1
 flags:
-  - name: reviewer
+  - name: key
     type: string
-    required: true
-    description: "Reviewer identity"
+    description: "Path to external approver ECDSA private key (or set ZQK_APPROVER_KEY)"
   - name: json
     type: bool
     description: "Output result in JSON format"
 help:
   examples:
-    - comment: "Approve a staged mutation request"
-      command: "%s gate approve APR-1730000000-abcd1234 --reviewer operator-alice"
+    - comment: "Approve a staged mutation request using an external approver key"
+      command: "%s gate approve APR-1730000000-abcd1234 --key ~/.zqk-keys/approver.priv"
+    - comment: "Sign a disparity override request using an external approver key"
+      command: "%s gate approve DSP-1730000000-abcd1234 --key ~/.zqk-keys/approver.priv"
 common_flags: true
 requires_storage: true
 requires_session: false

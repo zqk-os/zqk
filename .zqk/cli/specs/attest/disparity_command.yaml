@@ -1,0 +1,37 @@
+$schema: ../_schemas/command_spec.schema.json
+name: disparity
+short: Create a disparity request for a human-signed override
+description: |
+  Writes a disparity request binding the exact differing paths, before and after
+  SHA-256 hashes, attestation ID, current journal head, requester identity,
+  cryptographic nonce, and expiry for signing by an authorized approver.
+args:
+  type: no_args
+flags:
+  - name: staged
+    type: bool
+    description: "Compare attestation against currently staged git files"
+  - name: range
+    type: string
+    description: "Compare attestation against a git commit range (e.g. origin/main..HEAD)"
+  - name: attestation
+    type: string
+    description: "Attestation ID to compare against (defaults to latest)"
+  - name: reason
+    type: string
+    description: "Explanation for the disparity"
+  - name: expires-in
+    type: string
+    default: "15m"
+    description: "Override request expiry duration (e.g. 15m)"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Create a disparity request for staged files"
+      command: "%s attest disparity --staged --reason \"Formatter touched extra file\""
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

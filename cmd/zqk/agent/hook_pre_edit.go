@@ -6,14 +6,20 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
+	"github.com/zqk-os/zqk/pkg/zqksession"
 )
 
 type claudeCodePreEditDenyOutput struct {
@@ -55,16 +61,31 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: malformed hook JSON payload (fail-closed).")
 	}
 
-	if !isPreEditTool(hookIn.ToolName) {
+	isEdit := isPreEditTool(hookIn.ToolName)
+	isShell := !isEdit && isCommandTool(hookIn.ToolName)
+	if !isEdit && !isShell {
 		return nil
 	}
 	if hookIn.ToolInput == nil {
-		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing tool_input for edit tool (fail-closed).")
+		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing tool_input (fail-closed).")
 	}
 
-	targetPaths, validTargets := extractPreEditTargetPathsStrict(hookIn.ToolInput)
-	if !validTargets || len(targetPaths) == 0 {
-		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing or invalid target file_path in tool_input (fail-closed).")
+	var targetPaths []string
+	if isEdit {
+		var validTargets bool
+		targetPaths, validTargets = extractPreEditTargetPathsStrict(hookIn.ToolInput)
+		if !validTargets || len(targetPaths) == 0 {
+			return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing or invalid target file_path in tool_input (fail-closed).")
+		}
+	} else {
+		cmdLine := extractShellCommandFromInput(hookIn.ToolInput)
+		if strings.TrimSpace(cmdLine) == "" {
+			return nil
+		}
+		targetPaths = extractShellWriteTargets(cmdLine)
+		if len(targetPaths) == 0 {
+			return nil
+		}
 	}
 
 	baseDir := strings.TrimSpace(hookIn.Cwd)
@@ -92,7 +113,17 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: unable to resolve project root (fail-closed).")
 	}
 
+	canonicalRoot := canonicalizeHookPath(resolvedRoot)
 	canonicalProcessDir := canonicalizeHookPath(filepath.Join(resolvedRoot, paths.ProjectDataDir, paths.ProcessSubdir))
+
+	// Fail-closed: load protected-path set; if unreadable or malformed, deny writes.
+	protectedPatterns, protErr := guard.LoadProtectedPaths(resolvedRoot)
+	if protErr != nil {
+		return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf("Pre-edit guard denied request: protected-path config unreadable (fail-closed): %v", protErr))
+	}
+
+	accountID := resolveHookAccountID(hookIn.ToolInput)
+	sessionID := resolveHookSessionID(hookIn.SessionID, resolvedRoot)
 
 	for _, rawTarget := range targetPaths {
 		resolvedTarget := rawTarget
@@ -103,9 +134,160 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		if isWithinProtectedProcessDir(canonicalTarget, canonicalProcessDir) {
 			return emitClaudeCodePreEditDeny(out)
 		}
+
+		// Check project-level protected paths/globs.
+		relPath := computeProjectRelPath(canonicalRoot, canonicalTarget)
+		if relPath == "" {
+			continue
+		}
+		if matched, _ := guard.MatchProtectedPath(relPath, protectedPatterns); matched {
+			if _, authErr := guard.AuthorizeProtectedWrite(resolvedRoot, relPath, accountID, sessionID, time.Now().UTC()); authErr != nil {
+				return emitClaudeCodePreEditDenyWithReason(out, authErr.Error())
+			}
+		}
 	}
 
 	return nil
+}
+
+func resolveHookAccountID(toolInput map[string]any) string {
+	if acct := strings.TrimSpace(zqkenv.AccountID().Get()); acct != "" {
+		return acct
+	}
+	if toolInput != nil {
+		if acct, ok := toolInput["account_id"].(string); ok && strings.TrimSpace(acct) != "" {
+			return strings.TrimSpace(acct)
+		}
+	}
+	return pkgctx.GuestAccountID
+}
+
+func resolveHookSessionID(hookSessionID, projectRoot string) string {
+	if s := strings.TrimSpace(hookSessionID); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(zqkenv.SessionID().Get()); s != "" {
+		return s
+	}
+	if projectRoot != "" {
+		if s := strings.TrimSpace(zqksession.GetCurrentID(projectRoot)); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func computeProjectRelPath(canonicalRoot, canonicalTarget string) string {
+	if !fileutil.IsPathWithinDir(canonicalTarget, canonicalRoot) &&
+		!fileutil.IsPathWithinDir(strings.ToLower(canonicalTarget), strings.ToLower(canonicalRoot)) {
+		return ""
+	}
+	rel, err := filepath.Rel(canonicalRoot, canonicalTarget)
+	if err != nil {
+		return ""
+	}
+	norm := guard.NormalizeRelPath(rel)
+	if norm == "" || strings.HasPrefix(norm, "..") {
+		return ""
+	}
+	return norm
+}
+
+func extractShellCommandFromInput(toolInput map[string]any) string {
+	for _, key := range []string{"command", "command_line", "CommandLine", "cmd"} {
+		if s, ok := toolInput[key].(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+var (
+	shellRedirectRe = regexp.MustCompile(`(?:>>?|1>>?|2>>?|&>>?)\s*["']?([^\s"'|;&]+)`)
+	shellMutatorRe  = regexp.MustCompile(`(?i)\b(?:tee|cp|mv|rm|touch|chmod|chown|truncate|install|ln|patch|dd)\b|\bsed\s+[^\n]*-i|\bperl\s+[^\n]*-i|\b(?:python|python3|node|ruby)\b`)
+)
+
+// extractShellWriteTargets identifies candidate file paths targeted for mutation by a shell command.
+// Read-only commands (e.g., cat, ls, rg, git status) return nil.
+func extractShellWriteTargets(cmdLine string) []string {
+	var targets []string
+	seen := make(map[string]struct{})
+	addTarget := func(p string) {
+		trimmed := strings.Trim(strings.TrimSpace(p), `"'`+"`")
+		trimmed = strings.TrimRight(trimmed, ";,)")
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") || trimmed == "/dev/null" {
+			return
+		}
+		if _, ok := seen[trimmed]; !ok {
+			seen[trimmed] = struct{}{}
+			targets = append(targets, trimmed)
+		}
+	}
+
+	// 1. Capture shell output redirections (> file, >> file, etc.)
+	for _, m := range shellRedirectRe.FindAllStringSubmatch(cmdLine, -1) {
+		if len(m) > 1 {
+			addTarget(m[1])
+		}
+	}
+
+	// 2. If command invokes a file-mutating utility or scripting runtime, inspect path-like tokens.
+	if shellMutatorRe.MatchString(cmdLine) {
+		tokens := tokenizeShellArgs(cmdLine)
+		for _, tok := range tokens {
+			if strings.HasPrefix(tok, "of=") {
+				addTarget(strings.TrimPrefix(tok, "of="))
+				continue
+			}
+			if looksLikeFilePathToken(tok) {
+				addTarget(tok)
+			}
+		}
+	}
+
+	return targets
+}
+
+func tokenizeShellArgs(cmdLine string) []string {
+	var tokens []string
+	var cur strings.Builder
+	var quote rune
+	for _, r := range cmdLine {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		case r == ' ' || r == '\t' || r == '\n' || r == ';' || r == '|' || r == '&' || r == '(' || r == ')':
+			if cur.Len() > 0 {
+				tokens = append(tokens, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		tokens = append(tokens, cur.String())
+	}
+	return tokens
+}
+
+func looksLikeFilePathToken(tok string) bool {
+	if tok == "" || strings.HasPrefix(tok, "-") {
+		return false
+	}
+	return strings.Contains(tok, "/") ||
+		strings.HasPrefix(tok, ".") ||
+		strings.HasSuffix(strings.ToLower(tok), ".md") ||
+		strings.HasSuffix(strings.ToLower(tok), ".json") ||
+		strings.HasSuffix(strings.ToLower(tok), ".yaml") ||
+		strings.HasSuffix(strings.ToLower(tok), ".yml") ||
+		strings.HasSuffix(strings.ToLower(tok), ".sh")
 }
 
 // isWithinProtectedProcessDir checks containment both case-sensitively and case-insensitively

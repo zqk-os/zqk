@@ -1,0 +1,28 @@
+$schema: _schemas/command_spec.schema.json
+name: grant
+short: Manage signed write grants for protected paths
+description: |
+  Issue, list, and revoke cryptographically signed write grants that authorize a
+  specific account and session to modify protected host steering files, hook scripts,
+  or skill definitions.
+help:
+  examples:
+    - comment: "Issue a one-time write grant for a protected hook file"
+      command: "%s grant issue --paths .cursor/hooks.json --to-account ACC-DEV --to-session ZQK-001 --one-time --reason \"Update pre-edit hook\""
+    - comment: "Issue a time-boxed write grant requiring a test case"
+      command: "%s grant issue --paths CLAUDE.md --to-account ACC-DEV --to-session ZQK-001 --expires-in 15m --requires TST-001 --reason \"Refresh directives\""
+    - comment: "List active write grants"
+      command: "%s grant list"
+    - comment: "Revoke an active write grant"
+      command: "%s grant revoke GRT-1730000000-abcd1234 --reason \"No longer needed\""
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false
+subcommands:
+  - name: issue
+    spec_ref: grant/issue_command.yaml
+  - name: list
+    spec_ref: grant/list_command.yaml
+  - name: revoke
+    spec_ref: grant/revoke_command.yaml

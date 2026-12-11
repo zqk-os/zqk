@@ -139,7 +139,8 @@ func TestGate_ReviewApproveRejectList_FormatsAndEdgeBranches(t *testing.T) {
 	var req2 gate.ApprovalRequest
 	require.NoError(t, json.Unmarshal([]byte(out2), &req2))
 
-	appJSON, err := executeGate(t, proj.Root, "approve", req2.ID, "--reviewer", "lead-1", "--json")
+	approverKey := setupTestApproverKey(t, proj.Root, "ACC-LEAD-1", []string{"approver"})
+	appJSON, err := executeGate(t, proj.Root, "approve", req2.ID, "--key", approverKey, "--json")
 	require.NoError(t, err)
 	var appObj gate.ApprovalRequest
 	require.NoError(t, json.Unmarshal([]byte(appJSON), &appObj))
@@ -150,7 +151,7 @@ func TestGate_ReviewApproveRejectList_FormatsAndEdgeBranches(t *testing.T) {
 	var req3 gate.ApprovalRequest
 	require.NoError(t, json.Unmarshal([]byte(out3), &req3))
 
-	appYAML, err := executeGate(t, proj.Root, "approve", req3.ID, "--reviewer", "lead-2", "--format", "yaml")
+	appYAML, err := executeGate(t, proj.Root, "approve", req3.ID, "--key", approverKey, "--format", "yaml")
 	require.NoError(t, err)
 	var appYAMLObj gate.ApprovalRequest
 	require.NoError(t, yaml.Unmarshal([]byte(appYAML), &appYAMLObj))
@@ -172,10 +173,10 @@ func TestGate_ReviewApproveRejectList_FormatsAndEdgeBranches(t *testing.T) {
 func TestGate_CommandValidationAndHelperErrors(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, nil)
 
-	// Empty reviewer / reason / missing approval ID errors.
-	_, err := executeGate(t, proj.Root, "approve", "APR-DOES-NOT-EXIST", "--reviewer", "")
+	// Missing key / unknown reviewer flag / non-approver role / missing approval ID errors.
+	_, err := executeGate(t, proj.Root, "approve", "APR-DOES-NOT-EXIST")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--reviewer is required")
+	assert.Contains(t, err.Error(), "external approver key")
 
 	_, err = executeGate(t, proj.Root, "approve", "APR-DOES-NOT-EXIST", "--reviewer", "alice")
 	require.Error(t, err)

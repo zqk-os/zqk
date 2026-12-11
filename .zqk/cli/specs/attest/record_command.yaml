@@ -1,0 +1,29 @@
+$schema: ../_schemas/command_spec.schema.json
+name: record
+short: Record a change attestation for declared files
+description: |
+  Writes an attestation binding the declared file paths and hashes to the current
+  session identity. When any declared file is a protected path with grant-required
+  test cases, runs those test cases and stores their results and evidence hash.
+args:
+  type: no_args
+flags:
+  - name: files
+    type: string_slice
+    required: true
+    description: "Exact repo-relative file path(s) included in the change"
+  - name: reason
+    type: string
+    required: true
+    description: "Summary reason for the attested change"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Record a change attestation"
+      command: "%s attest record --files pkg/guard/grants.go --reason \"Add write grants\""
+common_flags: true
+requires_storage: true
+requires_session: false
+requires_scheduler_check: false

@@ -1,0 +1,24 @@
+$schema: ../_schemas/command_spec.schema.json
+name: revoke <id>
+short: Revoke a protected-path write grant
+description: |
+  Marks a protected-path write grant as revoked so future writes using it are denied,
+  and appends a revocation entry to the hash-chained guard journal.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: reason
+    type: string
+    description: "Optional reason for revoking the grant"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Revoke a write grant by ID"
+      command: "%s grant revoke GRT-1730000000-abcd1234 --reason \"Completed edit\""
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

@@ -916,6 +916,12 @@ const _sfxTraySigningKey = "TRAY_SIGNING_KEY"
 // TraySigningKey returns the environment variable pointing to an external tray signing private key.
 func TraySigningKey() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxTraySigningKey)} }
 
+const _sfxApproverKey = "APPROVER_KEY"
+
+// ApproverKey returns the environment variable pointing to an external approver private key
+// used for signing write grants and disparity overrides (must reside outside the project root).
+func ApproverKey() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxApproverKey)} }
+
 // LLMProvider returns the environment variable name for LLM_PROVIDER (brand-prefixed).
 func LLMProvider() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxLLMProvider)} }
 
