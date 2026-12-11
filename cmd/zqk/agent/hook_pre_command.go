@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/clihooks"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/outboundguard"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
@@ -49,6 +50,7 @@ func NewPreCommandHookCmd() *cobra.Command {
 	var projectRoot string
 	var maxTokens int
 	var format string
+	var enforceOutboundGuard bool
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookPreCommandCommandBuilder(), &cobra.Command{
 		SilenceUsage:  true,
@@ -64,6 +66,12 @@ func NewPreCommandHookCmd() *cobra.Command {
 			pr, err := cmd.Flags().GetString("project-root")
 			if err != nil || pr == "" {
 				pr = projectRoot
+			}
+			enforceOG := enforceOutboundGuard
+			if cmd.Flags().Changed("enforce-outbound-guard") {
+				if val, err := cmd.Flags().GetBool("enforce-outbound-guard"); err == nil {
+					enforceOG = val
+				}
 			}
 
 			var opts []interceptor.Option
@@ -86,10 +94,10 @@ func NewPreCommandHookCmd() *cobra.Command {
 			}
 
 			if isClaudeCodePreCommandVendor(v) {
-				return runClaudeCodePreCommandHook(cmd.Context(), pr, effectiveMaxTokens, in, errOut, defaultPreCommandRoute)
+				return runClaudeCodePreCommandHookWithOpts(cmd.Context(), pr, effectiveMaxTokens, enforceOG, in, errOut, defaultPreCommandRoute)
 			}
 
-			return runPreCommandHookWithDeps(cmd.Context(), nil, nil, pr, v, in, out, opts...)
+			return runPreCommandHookWithOptions(cmd.Context(), nil, nil, pr, v, enforceOG, in, out, opts...)
 		},
 	})
 
@@ -106,6 +114,9 @@ func NewPreCommandHookCmd() *cobra.Command {
 	}
 	if cmd.Flags().Lookup("format") == nil {
 		cmd.Flags().StringVarP(&format, "format", "f", "", "Output format for rewritten searches (lines, json, yaml)")
+	}
+	if cmd.Flags().Lookup("enforce-outbound-guard") == nil {
+		cmd.Flags().BoolVar(&enforceOutboundGuard, "enforce-outbound-guard", false, "Enforce outbound content guard even if .zqk/config/outbound_denylist.yaml is absent (fail-closed on outbound calls)")
 	}
 
 	return cmd
@@ -124,6 +135,18 @@ func runClaudeCodePreCommandHook(
 	ctx context.Context,
 	projectRoot string,
 	maxTokens int,
+	in io.Reader,
+	errOut io.Writer,
+	routeFn preCommandRouteFunc,
+) error {
+	return runClaudeCodePreCommandHookWithOpts(ctx, projectRoot, maxTokens, false, in, errOut, routeFn)
+}
+
+func runClaudeCodePreCommandHookWithOpts(
+	ctx context.Context,
+	projectRoot string,
+	maxTokens int,
+	enforceOutboundGuard bool,
 	in io.Reader,
 	errOut io.Writer,
 	routeFn preCommandRouteFunc,
@@ -150,7 +173,30 @@ func runClaudeCodePreCommandHook(
 		return nil
 	}
 
+	cwd := extractCwd(raw, projectRoot)
+	resolvedRoot := strings.TrimSpace(projectRoot)
+	if resolvedRoot == "" && cwd != "" {
+		resolvedRoot = paths.ResolveProjectRoot(cwd)
+	}
+	if resolvedRoot == "" {
+		resolvedRoot = paths.ResolveProjectRoot(".")
+	}
+
 	toolName := extractToolName(raw)
+	guardActive := enforceOutboundGuard || outboundguard.DenylistExists(resolvedRoot)
+
+	if guardActive && isWebTool(toolName) {
+		urlStr := extractStringCandidate(raw, "url", "URL", "href")
+		payloadStr := extractStringCandidate(raw, "query", "prompt", "q", "search_query")
+		res := outboundguard.EvaluateWebTool(toolName, urlStr, payloadStr, resolvedRoot, nil, true)
+		if !res.Allowed {
+			msg := outboundguard.FormatBlockMessage(res)
+			fmt.Fprintln(errOut, msg)
+			return &preCommandDenyError{message: msg}
+		}
+		return nil
+	}
+
 	if toolName != "" && !isCommandTool(toolName) {
 		return nil
 	}
@@ -160,13 +206,18 @@ func runClaudeCodePreCommandHook(
 		return nil
 	}
 
-	cwd := extractCwd(raw, projectRoot)
-	resolvedRoot := strings.TrimSpace(projectRoot)
-	if resolvedRoot == "" && cwd != "" {
-		resolvedRoot = paths.ResolveProjectRoot(cwd)
-	}
-	if resolvedRoot == "" {
-		resolvedRoot = paths.ResolveProjectRoot(".")
+	if guardActive {
+		res := outboundguard.EvaluateCommand(outboundguard.EvaluationRequest{
+			CommandLine: commandLine,
+			Cwd:         cwd,
+			ProjectRoot: resolvedRoot,
+			RecordAudit: true,
+		})
+		if !res.Allowed {
+			msg := outboundguard.FormatBlockMessage(res)
+			fmt.Fprintln(errOut, msg)
+			return &preCommandDenyError{message: msg}
+		}
 	}
 
 	if resolvedRoot != "" {
@@ -246,22 +297,13 @@ func runClaudeCodePreCommandHook(
 
 // runPreCommandHookWithDeps processes the hook input payload, invokes the interceptor, and writes the decision JSON.
 func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, in io.Reader, out io.Writer, opts ...interceptor.Option) error {
+	return runPreCommandHookWithOptions(ctx, sec, sp, projectRoot, vendor, false, in, out, opts...)
+}
+
+func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, enforceOutboundGuard bool, in io.Reader, out io.Writer, opts ...interceptor.Option) error {
 	_ = sec
 	_ = sp
 	_ = vendor
-
-	resolvedRoot := projectRoot
-	if resolvedRoot == "" {
-		resolvedRoot = paths.ResolveProjectRoot(".")
-	}
-	if resolvedRoot != "" {
-		prof := clihooks.NewProfile(resolvedRoot)
-		if err := prof.Load(); err == nil {
-			if !prof.IsEnabled(clihooks.HookAgentSearchInterceptor) {
-				return emitPreCommandDecision(out, "allow", "", nil)
-			}
-		}
-	}
 
 	inputBytes, err := safeDrainInput(in)
 	if err != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
@@ -274,7 +316,28 @@ func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext,
 		return emitPreCommandDecision(out, "allow", "", nil)
 	}
 
+	cwd := extractCwd(raw, projectRoot)
+	resolvedRoot := projectRoot
+	if resolvedRoot == "" && cwd != "" {
+		resolvedRoot = paths.ResolveProjectRoot(cwd)
+	}
+	if resolvedRoot == "" {
+		resolvedRoot = paths.ResolveProjectRoot(".")
+	}
+
 	toolName := extractToolName(raw)
+	guardActive := enforceOutboundGuard || outboundguard.DenylistExists(resolvedRoot)
+
+	if guardActive && isWebTool(toolName) {
+		urlStr := extractStringCandidate(raw, "url", "URL", "href")
+		payloadStr := extractStringCandidate(raw, "query", "prompt", "q", "search_query")
+		res := outboundguard.EvaluateWebTool(toolName, urlStr, payloadStr, resolvedRoot, nil, true)
+		if !res.Allowed {
+			return emitPreCommandDecision(out, "block", outboundguard.FormatBlockMessage(res), nil)
+		}
+		return emitPreCommandDecision(out, "allow", "", nil)
+	}
+
 	if toolName != "" && !isCommandTool(toolName) {
 		return emitPreCommandDecision(out, "allow", "", nil)
 	}
@@ -282,6 +345,27 @@ func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext,
 	commandLine := extractCommandLine(raw)
 	if strings.TrimSpace(commandLine) == "" {
 		return emitPreCommandDecision(out, "allow", "", nil)
+	}
+
+	if guardActive {
+		res := outboundguard.EvaluateCommand(outboundguard.EvaluationRequest{
+			CommandLine: commandLine,
+			Cwd:         cwd,
+			ProjectRoot: resolvedRoot,
+			RecordAudit: true,
+		})
+		if !res.Allowed {
+			return emitPreCommandDecision(out, "block", outboundguard.FormatBlockMessage(res), nil)
+		}
+	}
+
+	if resolvedRoot != "" {
+		prof := clihooks.NewProfile(resolvedRoot)
+		if err := prof.Load(); err == nil {
+			if !prof.IsEnabled(clihooks.HookAgentSearchInterceptor) {
+				return emitPreCommandDecision(out, "allow", "", nil)
+			}
+		}
 	}
 
 	if interceptor.DetectZgrepCompliant(commandLine) {
@@ -300,8 +384,6 @@ func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext,
 		})
 		return emitPreCommandDecision(out, "allow", "", nil)
 	}
-
-	cwd := extractCwd(raw, projectRoot)
 
 	// Combine explicit options with any payload-specified settings
 	effectiveOpts := make([]interceptor.Option, len(opts))
@@ -439,6 +521,20 @@ func isCommandTool(name string) bool {
 		strings.Contains(lower, "terminal") ||
 		strings.Contains(lower, "exec") ||
 		strings.Contains(lower, "run")
+}
+
+// isWebTool checks if the tool performs outbound web search or URL fetch operations.
+func isWebTool(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if lower == "" {
+		return false
+	}
+	return lower == "websearch" ||
+		lower == "webfetch" ||
+		strings.Contains(lower, "web_search") ||
+		strings.Contains(lower, "web_fetch") ||
+		strings.Contains(lower, "search_web") ||
+		strings.Contains(lower, "fetch_url")
 }
 
 // extractStringCandidate inspects top-level and nested tool arguments for the first non-empty value matching any of the candidate keys.

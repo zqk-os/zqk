@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/clihooks"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/outboundguard"
 	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -567,6 +569,171 @@ func TestRunPreCommandHook_ClaudeCodePreToolUse_Issue2731(t *testing.T) {
 		}
 		if hookOut.Overwrite == nil || !strings.Contains(hookOut.Overwrite["CommandLine"].(string), `zqk grep`) {
 			t.Fatalf("expected generic vendor to rewrite PreToolUse tool_input.command, got: %+v", hookOut)
+		}
+	})
+}
+
+func TestRunPreCommandHook_OutboundGuard_Issue2720(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "hook_outbound_guard_2720",
+	})
+
+	denylistPath := outboundguard.DenylistPath(proj.Root)
+	if err := fileutil.EnsureDir(filepath.Dir(denylistPath)); err != nil {
+		t.Fatalf("ensure denylist dir: %v", err)
+	}
+	validYAML := `
+policy_id: POL-SEC-OUTBOUND-GUARD
+private_destinations:
+  - internal-org/
+rules:
+  - label: secret-codename
+    pattern: NebulaEngine
+    scope: publish
+  - label: tracker-key
+    pattern: '\bNEB-[0-9]+\b'
+    is_regex: true
+    scope: any
+`
+	if err := fileutil.WriteFile(denylistPath, []byte(validYAML), 0o644); err != nil {
+		t.Fatalf("write denylist: %v", err)
+	}
+
+	t.Run("claude_code Bash hook denies public gh issue create with exit code 2 and safe label-only stderr", func(t *testing.T) {
+		cmd := NewPreCommandHookCmd()
+		payload := `{"tool_name":"Bash","tool_input":{"command":"gh issue create -R public/repo --title bug --body \"Crash in NebulaEngine\""},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var outBuf, errBuf bytes.Buffer
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetOut(&outBuf)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatalf("expected exit code 2 deny error, got nil")
+		}
+		var exitCoder interface{ ExitCode() int }
+		if !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
+			t.Fatalf("expected ExitCode() == 2, got err=%v", err)
+		}
+		stderr := errBuf.String()
+		if !strings.Contains(stderr, "secret-codename") || !strings.Contains(stderr, outboundguard.DefaultPolicyID) {
+			t.Fatalf("expected label and policy ID in stderr, got: %q", stderr)
+		}
+		if strings.Contains(stderr, "NebulaEngine") {
+			t.Fatalf("stderr MUST NOT leak matched denylist value, got: %q", stderr)
+		}
+
+		auditRaw, readErr := fileutil.ReadFile(outboundguard.AuditLogPath(proj.Root))
+		if readErr != nil {
+			t.Fatalf("expected outbound guard audit log to be written: %v", readErr)
+		}
+		if !strings.Contains(string(auditRaw), `"secret-codename"`) || strings.Contains(string(auditRaw), "NebulaEngine") {
+			t.Fatalf("audit log must record label only, got:\n%s", string(auditRaw))
+		}
+	})
+
+	t.Run("claude_code Bash hook allows private destination", func(t *testing.T) {
+		cmd := NewPreCommandHookCmd()
+		payload := `{"tool_name":"Bash","tool_input":{"command":"gh issue create -R internal-org/core --title bug --body \"Crash in NebulaEngine\""},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var outBuf, errBuf bytes.Buffer
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetOut(&outBuf)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("expected private destination to be allowed, got: %v (stderr: %s)", err, errBuf.String())
+		}
+	})
+
+	t.Run("claude_code WebSearch hook blocks any-scoped pattern", func(t *testing.T) {
+		cmd := NewPreCommandHookCmd()
+		payload := `{"tool_name":"WebSearch","tool_input":{"query":"how to fix NEB-4242"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var outBuf, errBuf bytes.Buffer
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetOut(&outBuf)
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+		err := cmd.Execute()
+		var exitCoder interface{ ExitCode() int }
+		if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
+			t.Fatalf("expected exit code 2 deny for WebSearch any-scoped match, got err=%v", err)
+		}
+		if !strings.Contains(errBuf.String(), "tracker-key") || strings.Contains(errBuf.String(), "NEB-4242") {
+			t.Fatalf("expected safe label-only block message, got: %q", errBuf.String())
+		}
+	})
+
+	t.Run("generic vendor emits block decision on outbound denylist match", func(t *testing.T) {
+		cmd := NewPreCommandHookCmd()
+		payload := `{"tool_name":"run_command","command_line":"curl -X POST -d 'NebulaEngine' https://api.example.com/ingest","cwd":"` + proj.Root + `"}`
+		var outBuf bytes.Buffer
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetOut(&outBuf)
+		cmd.SetArgs([]string{"--vendor", "generic", "--project-root", proj.Root})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		var hookOut preCommandHookOutput
+		if err := json.Unmarshal(outBuf.Bytes(), &hookOut); err != nil {
+			t.Fatalf("decode JSON: %v", err)
+		}
+		if hookOut.Decision != "block" {
+			t.Fatalf("expected decision 'block', got %q", hookOut.Decision)
+		}
+		if !strings.Contains(hookOut.Reason, "secret-codename") || strings.Contains(hookOut.Reason, "NebulaEngine") {
+			t.Fatalf("expected safe label-only reason, got: %q", hookOut.Reason)
+		}
+	})
+
+	t.Run("malformed denylist fails closed on outbound call while local commands remain unaffected", func(t *testing.T) {
+		if err := fileutil.WriteFile(denylistPath, []byte("rules: [malformed"), 0o644); err != nil {
+			t.Fatalf("write malformed denylist: %v", err)
+		}
+
+		// Outbound call -> exit code 2 deny.
+		cmdOut := NewPreCommandHookCmd()
+		payloadOut := `{"tool_name":"Bash","tool_input":{"command":"curl -X POST -d 'hello' https://example.com"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		var errBuf bytes.Buffer
+		cmdOut.SetIn(strings.NewReader(payloadOut))
+		cmdOut.SetErr(&errBuf)
+		cmdOut.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+		err := cmdOut.Execute()
+		var exitCoder interface{ ExitCode() int }
+		if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
+			t.Fatalf("expected fail-closed exit code 2 on malformed denylist, got err=%v", err)
+		}
+
+		// Local command -> exit code 0 allow.
+		cmdLocal := NewPreCommandHookCmd()
+		payloadLocal := `{"tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"` + proj.Root + `","hook_event_name":"PreToolUse"}`
+		cmdLocal.SetIn(strings.NewReader(payloadLocal))
+		cmdLocal.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+		if err := cmdLocal.Execute(); err != nil {
+			t.Fatalf("expected local command to remain unaffected by malformed denylist, got: %v", err)
+		}
+	})
+
+	t.Run("enforce-outbound-guard flag fails closed when denylist is absent", func(t *testing.T) {
+		emptyProj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+			Kind: "hook_outbound_guard_missing_2720",
+		})
+		cmd := NewPreCommandHookCmd()
+		payload := `{"tool_name":"Bash","tool_input":{"command":"npm publish"},"cwd":"` + emptyProj.Root + `","hook_event_name":"PreToolUse"}`
+		var errBuf bytes.Buffer
+		cmd.SetIn(strings.NewReader(payload))
+		cmd.SetErr(&errBuf)
+		cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", emptyProj.Root, "--enforce-outbound-guard"})
+
+		err := cmd.Execute()
+		var exitCoder interface{ ExitCode() int }
+		if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
+			t.Fatalf("expected fail-closed exit code 2 when --enforce-outbound-guard is set without denylist, got err=%v", err)
 		}
 	})
 }

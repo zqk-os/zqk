@@ -17,6 +17,10 @@ flags:
     type: int
     default: 0
     description: "Maximum token budget for rewritten code searches"
+  - name: enforce-outbound-guard
+    type: bool
+    default: false
+    description: "Enforce outbound content guard even if .zqk/config/outbound_denylist.yaml is absent"
 args:
   type: no_args
 help:
