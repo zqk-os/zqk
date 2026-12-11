@@ -115,7 +115,7 @@ func newInternalKindFieldsCmd() *cobra.Command {
 		"  - Description",
 		"",
 		"This command is accessed via the kind command group, making it convenient to explore",
-		"internal object structure: '%s internal <kind> fields'",
+		"internal object structure: '"+paths.CLICommandName+" internal <kind> fields'",
 	).
 		AddExample("List all fields", "%s internal object_spec fields").
 		AddExample("List only filterable fields", "%s internal object_spec fields --filterable").

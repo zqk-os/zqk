@@ -8,5 +8,5 @@ description: |-
 
       List registered domains
       zqk domain discover
-      Discover with scan
-      zqk domain discover --scan
+      List registered domains as JSON
+      zqk domain discover --format json

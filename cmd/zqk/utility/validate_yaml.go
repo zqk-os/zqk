@@ -38,13 +38,13 @@ func NewValidateYAMLCmd() *cobra.Command {
 		"",
 		"This command performs a simple \"gut check\" to verify YAML files are syntactically",
 		"valid. It does not validate against object schemas or check references - use",
-		"'%s system validate' for that.",
+		"'"+paths.CLICommandName+" system validate' for that.",
 		"",
 		"With --register-hashes, valid YAML object files (files with a 'kind' field) will",
 		"also have their integrity hashes registered in the hash registry. This is useful",
 		"for files created outside the CLI.",
 		"",
-		"IMPORTANT: Hash registration uses '%s system check --auto-fix' under",
+		"IMPORTANT: Hash registration uses '"+paths.CLICommandName+" system check --auto-fix' under",
 		"the hood to validate objects and register missing hashes. This reuses existing",
 		"validation logic instead of duplicating it.",
 		"",
@@ -53,8 +53,8 @@ func NewValidateYAMLCmd() *cobra.Command {
 		"  - Hash mismatch (tampering): Detected and reported, requires --force to fix",
 		"",
 		"Objects that fail validation will be skipped with a warning.",
-		"Use '%s object create' to create properly validated objects, or run",
-		"'%s system check' after hash registration to validate references.",
+		"Use '"+paths.CLICommandName+" object create' to create properly validated objects, or run",
+		"'"+paths.CLICommandName+" system check' after hash registration to validate references.",
 	).
 		AddExample("Validate a single file", "%s utility validate-yaml "+filepath.Join(paths.ProcessInternalObjectSpecsDir, "organization.yaml")).
 		AddExample("Validate multiple files", "%s utility validate-yaml file1.yaml file2.yaml file3.yaml").

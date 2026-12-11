@@ -4,6 +4,9 @@ short: Execute an evaluation against target sources or assets using an eval temp
 description: |
   Runs fast-path structural/lexical checks and multi-dimensional quality evaluations
   against target files or directories specified in or overridden by the evaluation template.
+
+  Prerequisites: requires an evaluation template YAML file (e.g. under
+  .zqk/eval/templates/ or an explicit file path) and a target path in your project.
 flags:
   - name: template
     shorthand: t
@@ -29,10 +32,10 @@ flags:
     description: "Output scorecard in JSON format"
 help:
   examples:
-    - comment: Evaluate a package using a template
-      command: "%s eval run --template .zqk/eval/templates/go-hygiene.yaml --target pkg/eval"
+    - comment: Evaluate a directory using a project eval template
+      command: "%s eval run --template .zqk/eval/templates/my-eval.yaml --target ./src"
     - comment: Run evaluation and output JSON scorecard without auto-minting
-      command: "%s eval run --template template.yaml --auto-mint=false --json"
+      command: "%s eval run --template ./eval-template.yaml --target . --auto-mint=false --json"
 common_flags: false
 requires_storage: false
 requires_session: false

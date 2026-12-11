@@ -19,7 +19,7 @@ description: |-
       Mint a requirement and scaffold CRIT/TST/BLI
       zqk new object requirement --title "Description required at CAS" --trace-pipeline
       Mint and enqueue background promote
-      zqk new object agent_task --title "Ready spike" --promote
+      zqk new object agent_task --title "Ready spike" -d "Investigate spike" --promote
 args:
     type: exact
     count: 1

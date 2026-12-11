@@ -10,9 +10,9 @@ import (
 // NewSystemPolicyInterruptsCommandBuilder creates a new system_policy_interrupts command
 func NewSystemPolicyInterruptsCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("policy-interrupts")
-	builder.WithShort("Generated spec for policy-interrupts")
-	help := clipkg.DynamicHelpBuilder("Generated spec for policy-interrupts")
-	help.WithDescriptionLines("Generated spec for policy-interrupts")
+	builder.WithShort("Inspect and report active policy interrupts")
+	help := clipkg.DynamicHelpBuilder("Inspect and report active policy interrupts")
+	help.WithDescriptionLines("Inspect and report active policy interrupts recorded in the workspace.")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

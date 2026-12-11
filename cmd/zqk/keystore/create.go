@@ -5,6 +5,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 const emptyValue = ""
@@ -19,12 +20,13 @@ func NewCreateCmd() *cobra.Command {
 		"  - password: bcrypt hash",
 		"  - api_key, oauth_token, personal_access_token: SHA256 hash",
 		"",
-		"The entry will be associated with your account (from security context) unless",
-		"--account-id is explicitly provided (admin only).",
+		"The entry will be associated with your authenticated account unless --account-id is provided.",
+		paths.RewriteCanonicalCLIInvocations("When running under the default system context (e.g. a fresh project before 'zqk auth login'),"),
+		"--account-id is required because the system account cannot own keystore entries.",
 	).
-		AddExample("Create an API key (credential will be SHA256 hashed)", "%s keystore create --key-type api_key --credential \"my-secret-key\" --title \"Production API Key\"").
-		AddExample("Create a password (credential will be bcrypt hashed)", "%s keystore create --key-type password --credential \"my-password\" --title \"Database Password\"").
-		AddExample("Create with expiration date", "%s keystore create --key-type api_key --credential \"key\" --title \"Temporary Key\" --expires-at \"2024-12-31T23:59:59Z\"").
+		AddExample("Create an API key (credential will be SHA256 hashed)", "%s keystore create --account-id ACC-USER-001 --key-type api_key --credential \"my-secret-key\" --title \"Production API Key\"").
+		AddExample("Create a password (credential will be bcrypt hashed)", "%s keystore create --account-id ACC-USER-001 --key-type password --credential \"my-password\" --title \"Database Password\"").
+		AddExample("Create with expiration date", "%s keystore create --account-id ACC-USER-001 --key-type api_key --credential \"key\" --title \"Temporary Key\" --expires-at \"2027-12-31T23:59:59Z\"").
 		ExcludeCommonFlags()
 
 	createCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewKeystoreCreateCommandBuilder(

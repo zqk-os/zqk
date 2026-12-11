@@ -222,8 +222,8 @@ func init() {
 		AddSection("Command surfaces",
 			// Stranger/community default omits pack ontology shortcuts (pplan / agent orchestrate);
 			// studio pack opt-in via ZQK_ENABLE_STUDIO_PACK_TOOLS. TRACK: stranger-cli-surface (open-core)
-			"Everyday (orientation): workflow whats-next, object, system, auth.\n"+paths.RewriteCanonicalCLIInvocations("Draft objects: zqk object template <kind> (canonical). quick/new are shortcuts — see their --help.\n")+paths.RewriteCanonicalCLIInvocations("Health: zqk system check (warm cache; repeat runs should be fast). Scheduler + integrations below.\n")+
-				"Privileged / developer: internal (admin), keystore; use only when documented for your role.\n"+
+			"Everyday (orientation): workflow whats-next, object, system, auth.\n"+paths.RewriteCanonicalCLIInvocations("Draft objects: zqk object template <kind> (canonical). Use 'zqk new' to mint drafts — see 'zqk new --help'.\n")+paths.RewriteCanonicalCLIInvocations("Health: zqk system check (warm cache; repeat runs should be fast). Scheduler + integrations below.\n")+
+				"Privileged / developer: keystore (and zqk-admin for admin-only commands); use only when documented for your role.\n"+
 				"The zqk-admin binary (cmd/zqk-admin) shares this same command tree and bootstrap as zqk.\n"+
 				"See docs/onboarding/COMMUNITY_FIRST_RUN.md and docs/onboarding/AI_AGENT_ONBOARDING.md (CLI command surfaces).",
 		).

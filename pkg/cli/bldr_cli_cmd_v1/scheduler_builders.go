@@ -304,8 +304,9 @@ func NewSchedulerIssuesBundleHealthCommandBuilder() *cobra.Command {
 func NewSchedulerIssuesCommandBuilder() *cobra.Command {
 	return buildSchedulerCommand(SchedulerCommandConfig{
 		Use:         "issues",
-		Short:       "issues command",
-		Description: []string{"issues command"},
+		Short:       "Show current scheduler issues from .zqk/scheduler/issues.json",
+		Description: []string{"Display active scheduler issues recorded in .zqk/scheduler/issues.json."},
+		Examples:    []string{"Show current scheduler issues", "%s scheduler issues"},
 	})
 }
 

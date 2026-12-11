@@ -1,4 +1,4 @@
-Generated spec for policy-interrupts
+Inspect and report active policy interrupts recorded in the workspace.
 
 Usage:
   zqk system policy-interrupts [command]

@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"time"
 )
@@ -58,6 +59,9 @@ func runLease(cmd *cobra.Command, args []string) error {
 		// Use synchronous creation for immediate visibility in the dashboard
 		syncCtx := storage.WithSyncCreateForKind(proc.OperationContext(), "skill_lease")
 		if err := proc.Storage().Create(syncCtx, proc.SecurityContext(), leaseObj); err != nil {
+			if !meshKindSpecInstalled(proc.ProjectRoot(), "skill_lease") {
+				return errfmt.Newf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("failed to create lease: object kind %q spec is not installed in this project (install mesh specs via 'zqk kind-pack' or 'zqk system sync-specs')", "skill_lease"))).Wrap(err)
+			}
 			return errfmt.Newf("failed to create lease").Wrap(err)
 		}
 

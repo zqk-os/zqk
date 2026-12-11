@@ -6,8 +6,7 @@ description: "Reads the rolling health timeline and computes delta_assessment, f
   \ health.jsonl — not a persisted CVS state snapshot (see object fields\nbefore_state_snapshot / after_state_snapshot for\
   \ those).\nEmpty failing_fingerprints_now is not sufficient to close a session: check trending_toward, trigger_queue_pending,\n\
   and confirm scheduler activity (Executing / PendingInQueue) before claiming victory.\n\nEntry point: `zqk scheduler convergence\
-  \ measure`.\n\nLoop: (1) stamp traceability — zqk-scenario bundle apply -f pkg/scenario/testdata/convergence-lifecycle-bundle/convergence-lifecycle-bundle.yaml\
-  \ -R .\n(2) Measure — --format json. (3) Persist — zqk object update <CVS-id> with fields from\nsuggested_convergence_session_fields\
+  \ measure`.\n\nLoop: (1) create or update your convergence_session (CVS-*) object (`zqk new object convergence_session --title \"...\"`).\n(2) Measure — --format json. (3) Persist — zqk object update <CVS-id> with fields from\nsuggested_convergence_session_fields\
   \ when using --session-id <CVS-id> (adds those keys to json/yaml output).\nphase_router uses measurement + effective current_phase\
   \ / flow_variant (flags override values read from the CVS object when --session-id is set; use --skip-session-context to\
   \ disable reads).\nPersist: suggested_convergence_session_fields.object_update_body is the field subset for `zqk object\
@@ -43,7 +42,7 @@ description: "Reads the rolling health timeline and computes delta_assessment, f
   \ prepend a machine-parseable <!-- zqk:agent_prompt {...} --> block and a visible banner so automation can treat the payload\
   \ as non-directive (test_non_directive) or interrupt/queue plumbing dry-run (interrupt_plumbing).\n\nAutomated loop (persist\
   \ CVS + write log + clipboard for chat paste):\n  zqk scheduler convergence measure --format agent-prompt --session-id CVS-001\
-  \ --persist-session \\\\\n    -o .zqk/logs/drift/cvs_agent_prompt_latest.md --copy\nOptional: use --paste-cursor instead\
+  \ --persist-session \\\n    -o .zqk/logs/drift/cvs_agent_prompt_latest.md --copy\nOptional: use --paste-cursor instead\
   \ of --copy to paste into Cursor and submit (macOS; scripts/cursor/README.md, ZQK_CURSOR_PASTE_PREFIX_STEPS; same script\
   \ as `zqk scheduler print-cursor-paste-applescript`).\n\nUse --format json for scripts; default text summarizes the same\
   \ fields.\n\nrollup_status_core: json/yaml include convergerollup.ComputeRollupStatus (bundle-health window + literal gate\

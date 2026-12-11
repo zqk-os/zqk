@@ -10,17 +10,17 @@ description: |
 help:
   examples:
     - comment: "Human steer onto the feed (notify delivery)"
-      command: "%s feed steer --message \"ATTN peer: check BLI-123\""
+      command: "%s agent feed steer --message \"ATTN peer: check BLI-123\""
     - comment: "Mesh status stamp without scripts"
-      command: "%s feed emit-status --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"Accepted CHILD-004\""
+      command: "%s agent feed emit-status --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"Accepted CHILD-004\""
     - comment: "Enterprise bridge ingest (Slack/Teams/Telegram/Signal/generic)"
-      command: "%s feed bridge-ingest --channel slack --payload-file /tmp/slack-event.json"
+      command: "%s agent feed bridge-ingest --channel slack --payload-file /tmp/slack-event.json"
     - comment: "Private HTTP API (IDE-optional)"
-      command: "%s feed serve --listen 127.0.0.1:8787"
+      command: "%s agent feed serve --listen 127.0.0.1:8787"
     - comment: "Doer-safe peer wake (notify-only)"
-      command: "%s feed wake --to-agent-id peer-agent-01 --message \"ATTN peer: wake for check\""
+      command: "%s agent feed wake --agent-id cursor-composer --to-agent-id peer-agent-01 --await-peer-ack --message \"ATTN peer: wake for check\""
     - comment: "Human-visible proof-of-life pulse"
-      command: "%s feed proof-of-life --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"working\""
+      command: "%s agent feed proof-of-life --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"working\""
   exclude_flags:
     - "format"
     - "output"

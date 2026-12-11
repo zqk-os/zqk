@@ -5,6 +5,10 @@ description: |
   Establishes a cryptographically signed lease agreement with a remote peer node
   in the sovereign mesh, acquiring access to the specified capability or agent seat
   for a bounded operational duration.
+
+  Prerequisites: requires the 'skill_lease' object kind spec to be installed in
+  .zqk/specs/ (not bundled in minimal fresh projects; install via 'zqk kind-pack'
+  or 'zqk system sync-specs').
 args:
   type: exact
   count: 1

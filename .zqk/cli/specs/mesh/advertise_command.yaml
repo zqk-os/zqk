@@ -5,6 +5,10 @@ description: |
   Publishes a capacity advertisement object into the kernel graph, broadcasting
   local agent seat capabilities, compute capacity, or specialized skills to
   federated peer nodes in the sovereign swarm mesh.
+
+  Prerequisites: requires the 'capacity_advertisement' object kind spec to be
+  installed in .zqk/specs/ (not bundled in minimal fresh projects; install via
+  'zqk kind-pack' or 'zqk system sync-specs').
 args:
   type: exact
   count: 1

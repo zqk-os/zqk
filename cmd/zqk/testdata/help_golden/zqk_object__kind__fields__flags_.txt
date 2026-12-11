@@ -11,7 +11,7 @@ Fields are sorted alphabetically and include:
   - Description
 
 This command is accessed via the kind command group, making it convenient to explore
-object structure: '%s object <kind> fields'
+object structure: 'zqk object <kind> fields'
 
 Examples:
   # List all fields

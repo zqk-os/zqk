@@ -8,6 +8,9 @@ description: |
   --force, --clear-cache, --internal) or destructive verbs (object delete, system shutdown, etc.).
   The signature covers the canonical JSON encoding of the entry name and arguments.
 
+  Prerequisites: requires a local tray manifest at .zqk/tray.yaml containing the named entry
+  (use 'zqk tray list' to inspect available entries) and an ECDSA signing key.
+
 args:
   type: "exact"
   count: 1

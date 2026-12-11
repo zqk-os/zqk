@@ -23,19 +23,19 @@ unless --reason-code is set; prefer archive + aggregate/compress with lineage.
 
 Examples:
   # Delete an object (fails if it has dependents)
-  zqk delete BLI-626
+  zqk object delete BLI-626
   # Delete many from a file
-  zqk delete --file ids.yaml
+  zqk object delete --file ids.yaml
   # Delete multiple IDs
-  zqk delete BLI-001 BLI-002 --ids BLI-003
+  zqk object delete BLI-001 BLI-002 --ids BLI-003
   # Drop references from dependents (nullify refs), then delete
-  zqk delete CRIT-002 --unlink-references
+  zqk object delete CRIT-002 --unlink-references
   # Delete with cascade (deletes object and all dependents)
-  zqk delete BLI-626 --cascade
+  zqk object delete BLI-626 --cascade
   # Dry-run to see what would be deleted
-  zqk delete BLI-626 --cascade --dry-run
+  zqk object delete BLI-626 --cascade --dry-run
   # Break-glass hard delete of a core kind (requires justification)
-  zqk delete WS-010 --reason-code "duplicate fixture WS after migration audit 2026-08-03"
+  zqk object delete WS-010 --reason-code "duplicate fixture WS after migration audit 2026-08-03"
 
 Usage:
   zqk object <kind> delete <id> [id...] [flags]

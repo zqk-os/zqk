@@ -19,7 +19,7 @@ func NewFeedCommandBuilder() *cobra.Command {
 	help.AddExample("Mesh status stamp without scripts", "%s feed emit-status --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"Accepted CHILD-004\"")
 	help.AddExample("Enterprise bridge ingest (Slack/Teams/Telegram/Signal/generic)", "%s feed bridge-ingest --channel slack --payload-file /tmp/slack-event.json")
 	help.AddExample("Private HTTP API (IDE-optional)", "%s feed serve --listen 127.0.0.1:8787")
-	help.AddExample("Doer-safe peer wake (notify-only)", "%s feed wake --to-agent-id peer-agent-01 --message \"ATTN peer: wake for check\"")
+	help.AddExample("Doer-safe peer wake (notify-only)", "%s feed wake --agent-id cursor-composer --to-agent-id peer-agent-01 --await-peer-ack --message \"ATTN peer: wake for check\"")
 	help.AddExample("Human-visible proof-of-life pulse", "%s feed proof-of-life --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"working\"")
 	help.ExcludeFlag("format")
 	help.ExcludeFlag("output")

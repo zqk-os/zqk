@@ -30,7 +30,7 @@ func NewNewObjectCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("  Mint a requirement and scaffold CRIT/TST/BLI")
 	help.WithDescriptionLines("  zqk new object requirement --title \"Description required at CAS\" --trace-pipeline")
 	help.WithDescriptionLines("  Mint and enqueue background promote")
-	help.WithDescriptionLines("  zqk new object agent_task --title \"Ready spike\" --promote")
+	help.WithDescriptionLines("  zqk new object agent_task --title \"Ready spike\" -d \"Investigate spike\" --promote")
 	help.AddExample("Mint a backlog item onto the draft plane", "%s new object backlog_item --title \"Explore draft plane\"")
 	help.AddExample("Mint a requirement with inline description", "%s new object requirement --title \"Ingestion pipeline\" -d \"Detailed spec\"")
 	builder.WithHelpBuilder(help)

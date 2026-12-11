@@ -124,13 +124,16 @@ func NewMatrixCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
 		"Traceability matrices (CSV registries, validation, reports)",
 		"Work with named matrices defined in "+filepath.Join(paths.DocsQualityDir, "matrix_registry.yaml")+": reports, row updates (gate columns),",
-		"and validation. If the registry file is missing, a default template is initialized automatically.",
+		"and validation. If the registry file is missing, an empty template is initialized automatically.",
+		"",
+		"Prerequisites: add at least one matrix entry to "+filepath.Join(paths.DocsQualityDir, "matrix_registry.yaml")+" (or pass --matrix <csv> --profile <yaml>)",
+		paths.RewriteCanonicalCLIInvocations("before running report, get, update, or validate. Start by inspecting configured matrices with 'zqk matrix list'."),
 	).
-		AddExample("Summarize default matrix report", "%s matrix report").
+		AddExample("List configured matrix names (works in a fresh project)", "%s matrix list").
+		AddExample("Summarize default matrix report (after configuring a matrix)", "%s matrix report").
 		AddExample("Report for a specific matrix", "%s matrix report --name <matrix_name>").
-		AddExample("Update row status", "%s matrix update --file-path pkg/x.go --set status=completed").
+		AddExample("Update row status", "%s matrix update --file-path src/app.go --set status=completed").
 		AddExample("List pending rows", "%s matrix get --filter status=pending").
-		AddExample("List configured matrix names", "%s matrix list").
 		AddExample("Validate matrix CSVs and profiles", "%s matrix validate")
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewMatrixCommandBuilder(), &cobra.Command{

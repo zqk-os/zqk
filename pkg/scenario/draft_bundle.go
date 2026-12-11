@@ -16,7 +16,7 @@ func DraftBundleYAML(name, description string) ([]byte, error) {
 		name = "draft-bundle"
 	}
 	if strings.TrimSpace(description) == emptyValue {
-		description = "Edit this bundle, then apply: zqk-scenario bundle apply -f <path> -R ."
+		description = paths.RewriteCanonicalCLIInvocations("Edit this bundle, then validate with: zqk system validate-scenario --file <path>")
 	}
 	b := &Bundle{
 		APIVersion: "v1",

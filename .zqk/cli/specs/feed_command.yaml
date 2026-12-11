@@ -18,7 +18,7 @@ help:
     - comment: "Private HTTP API (IDE-optional)"
       command: "%s feed serve --listen 127.0.0.1:8787"
     - comment: "Doer-safe peer wake (notify-only)"
-      command: "%s feed wake --to-agent-id peer-agent-01 --message \"ATTN peer: wake for check\""
+      command: "%s feed wake --agent-id cursor-composer --to-agent-id peer-agent-01 --await-peer-ack --message \"ATTN peer: wake for check\""
     - comment: "Human-visible proof-of-life pulse"
       command: "%s feed proof-of-life --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"working\""
   exclude_flags:

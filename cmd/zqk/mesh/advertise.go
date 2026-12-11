@@ -10,6 +10,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
 
@@ -64,6 +65,9 @@ func runAdvertise(cmd *cobra.Command, args []string) error {
 		// Use synchronous creation for immediate visibility
 		syncCtx := storage.WithSyncCreateForKind(proc.OperationContext(), objects.KindCapacityAdvertisement)
 		if err := proc.Storage().Create(syncCtx, proc.SecurityContext(), obj); err != nil {
+			if !meshKindSpecInstalled(proc.ProjectRoot(), objects.KindCapacityAdvertisement) {
+				return errfmt.Newf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("failed to create advertisement: object kind %q spec is not installed in this project (install mesh specs via 'zqk kind-pack' or 'zqk system sync-specs')", objects.KindCapacityAdvertisement))).Wrap(err)
+			}
 			return errfmt.Newf("failed to create advertisement").Wrap(err)
 		}
 
