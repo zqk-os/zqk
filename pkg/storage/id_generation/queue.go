@@ -354,6 +354,9 @@ func (qm *QueueManager) GetOrCreateQueue(kindDir, kind, prefix string, minDigits
 // wakeWorkerIfNeeded starts the worker if it's not already running
 // Called when queues are created or when consumption activity is detected
 func (qm *QueueManager) wakeWorkerIfNeeded() {
+	if qm.ctx.Err() != nil {
+		return
+	}
 	// Try to set workerRunning from 0 to 1 (atomic compare-and-swap)
 	if qm.workerRunning.CompareAndSwap(0, 1) {
 		// Successfully acquired - start worker
@@ -574,6 +577,7 @@ func (qm *QueueManager) Drain(ctx context.Context) error {
 
 	select {
 	case <-done:
+		qm.workerRunning.Store(0)
 		return nil
 	case <-time.After(drainTimeout):
 		// Timeout - return error

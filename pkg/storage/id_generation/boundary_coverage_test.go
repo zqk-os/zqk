@@ -238,6 +238,29 @@ func TestQueueManager_IsDrainedAndPendingCount(t *testing.T) {
 	t.Fatalf("expected IsDrained() == true after ForceRefill and Drain (size=%d pending=%d)", q.Size(), qm.GetPendingCount())
 }
 
+func TestQueueManager_DrainResetsWorkerRunningOnEarlyExit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	qm := NewQueueManager(ctx)
+	t.Cleanup(qm.Stop)
+
+	// Simulate workerRunning set just as context cancels so StartWithContext exits
+	// before invoking the worker body's defer.
+	qm.workerRunning.Store(1)
+	cancel()
+
+	drainCtx, drainCancel := context.WithTimeout(context.Background(), time.Second)
+	defer drainCancel()
+	if err := qm.Drain(drainCtx); err != nil {
+		t.Fatalf("Drain error: %v", err)
+	}
+	if qm.IsWorkerRunning() {
+		t.Fatal("expected IsWorkerRunning() == false after Drain")
+	}
+	if !qm.IsDrained() {
+		t.Fatal("expected IsDrained() == true after Drain")
+	}
+}
+
 func TestBatchIDGenerator_SetSequenceFileDirAndGenerateBatch(t *testing.T) {
 	dir := t.TempDir()
 	seqDir := t.TempDir()
