@@ -63,6 +63,14 @@ func ValidateTemplate(tmpl *EvalTemplate) error {
 		return errfmt.Errorf("title is required and cannot be blank")
 	}
 
+	if len(tmpl.RubricItems) > 0 {
+		for i, item := range tmpl.RubricItems {
+			if err := ValidateRubricItem(item); err != nil {
+				return errfmt.Errorf("rubric_items[%d]: %w", i, err)
+			}
+		}
+	}
+
 	if len(tmpl.Dimensions) > 0 {
 		var totalWeight float64
 		for dimName, dimSpec := range tmpl.Dimensions {

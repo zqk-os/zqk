@@ -14,6 +14,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cliapp "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -204,6 +205,10 @@ func newMatrixCmd() *cobra.Command {
 			}
 
 			root := resolveRoot(cmd)
+			if err := validateMatrixSessionExists(cmd, root, sessionID); err != nil {
+				return err
+			}
+
 			tmpl, err := eval.LoadTemplate(tmplFlag)
 			if err != nil {
 				return err
@@ -223,6 +228,29 @@ func newMatrixCmd() *cobra.Command {
 			return renderEvalMatrixOutput(cmd.OutOrStdout(), formatNorm, sessionID, tmpl.TemplateID, result)
 		},
 	})
+}
+
+func validateMatrixSessionExists(cmd *cobra.Command, root, sessionID string) error {
+	st, err := cliapp.GetObjectStorageForCommand(cmd, root)
+	if err != nil || st == nil {
+		return errfmt.Errorf("session %s: object not found (storage unavailable: %v)", sessionID, err)
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	secCtx := pkgctx.GetSecurityContext(ctx)
+	if secCtx == nil {
+		secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
+	}
+	obj, readErr := st.Read(ctx, secCtx, sessionID)
+	if readErr != nil {
+		return errfmt.Errorf("session %s: object not found: %w", sessionID, readErr)
+	}
+	if obj == nil {
+		return errfmt.Errorf("session %s: object not found", sessionID)
+	}
+	return nil
 }
 
 func renderEvalMatrixOutput(out io.Writer, formatNorm, sessionID, templateID string, result *eval.MatrixResult) error {

@@ -5,7 +5,12 @@ short: "Run an evaluation loop for an agent skill"
 description: |
   Natively evaluate and optimize agent skills against the convergence matrix and kernel health metrics.
 
-flags: []
+flags:
+  - name: scenario-set
+    type: string
+    default: ""
+    required: false
+    description: "Path to a scenario set file or directory for rubric-based skill evaluation"
 
 args:
   type: "exact"
@@ -15,6 +20,8 @@ help:
   examples:
     - comment: "Level up an agent skill by its ID"
       command: "%s ops level-up strategy-architect"
+    - comment: "Evaluate an agent skill against a scenario set and rubric"
+      command: "%s ops level-up strategy-architect --scenario-set ./eval-scenarios"
 
 run_e: "runLevelUp"
 common_flags: true

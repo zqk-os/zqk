@@ -2,6 +2,7 @@ package eval_test
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,9 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/app"
 	evalcmd "github.com/zqk-os/zqk/cmd/zqk/eval"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -149,6 +153,18 @@ func TestEvalCmd_RunCommand_FormatMarkdownAndJSON(t *testing.T) {
 	})
 }
 
+type mockEvalMatrixStorage struct {
+	storage.ObjectStorageProvider
+	sessions map[string]map[string]any
+}
+
+func (m *mockEvalMatrixStorage) Read(_ context.Context, _ *pkgctx.SecurityContext, id string) (map[string]any, error) {
+	if obj, ok := m.sessions[id]; ok {
+		return obj, nil
+	}
+	return nil, assert.AnError
+}
+
 func TestEvalCmd_MatrixCommand_FormatMarkdownAndJSON(t *testing.T) {
 	projectRoot := cli.ResolveProjectRoot(".")
 	require.NotEmpty(t, projectRoot)
@@ -162,6 +178,24 @@ func TestEvalCmd_MatrixCommand_FormatMarkdownAndJSON(t *testing.T) {
 		[]byte("package sample\n\n// Add returns a + b.\nfunc Add(a, b int) int { return a + b }\n"),
 		0644,
 	))
+
+	// Seed valid convergence sessions in storage for tempDir.
+	st := &mockEvalMatrixStorage{
+		sessions: map[string]map[string]any{
+			"sess-md-1": {
+				objects.FieldKeyID:    "sess-md-1",
+				objects.FieldKeyKind:  objects.KindConvergenceSession,
+				objects.FieldKeyTitle: "Test Session sess-md-1",
+			},
+			"sess-json-1": {
+				objects.FieldKeyID:    "sess-json-1",
+				objects.FieldKeyKind:  objects.KindConvergenceSession,
+				objects.FieldKeyTitle: "Test Session sess-json-1",
+			},
+		},
+	}
+	cli.RegisterStorageForProjectRoot(tempDir, st)
+	t.Cleanup(func() { cli.UnregisterStorageForProjectRoot(tempDir) })
 
 	for _, format := range []string{"markdown", "md"} {
 		t.Run("format_"+format, func(t *testing.T) {
@@ -195,6 +229,19 @@ func TestEvalCmd_MatrixCommand_FormatMarkdownAndJSON(t *testing.T) {
 		require.NoError(t, err, "eval matrix -f json should succeed, out: %s", outBuf.String())
 		assert.True(t, strings.HasPrefix(strings.TrimSpace(outBuf.String()), "{"))
 		assert.Contains(t, outBuf.String(), "sess-json-1")
+	})
+
+	t.Run("missing_session_returns_error", func(t *testing.T) {
+		cmd := evalcmd.NewEvalCmd()
+		cli.SetContext(cmd, cli.ContextForProjectRoot(tempDir))
+		var outBuf bytes.Buffer
+		cmd.SetOut(&outBuf)
+		cmd.SetErr(&outBuf)
+		cmd.SetArgs([]string{"matrix", "--session-id", "CVS-NOPE", "--template", templatePath})
+
+		err := cmd.Execute()
+		require.Error(t, err, "missing session ID must fail closed instead of fabricating a passing matrix")
+		assert.Contains(t, err.Error(), "object not found")
 	})
 }
 

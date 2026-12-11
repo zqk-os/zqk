@@ -13,15 +13,17 @@ type EvalTemplate struct {
 	Description   string                   `yaml:"description" json:"description"`
 	Target        TargetSpec               `yaml:"target" json:"target"`
 	FastPath      FastPathSpec             `yaml:"fast_path" json:"fast_path"`
+	RubricItems   []RubricItem             `yaml:"rubric_items,omitempty" json:"rubric_items,omitempty"`
 	Dimensions    map[string]DimensionSpec `yaml:"dimensions" json:"dimensions"`
 	Remediation   RemediationSpec          `yaml:"remediation" json:"remediation"`
 }
 
 // TargetSpec defines target file globs and exclusion boundaries.
 type TargetSpec struct {
-	Kind     string   `yaml:"kind" json:"kind"` // e.g. "file_glob", "path"
-	Patterns []string `yaml:"patterns" json:"patterns"`
-	Exclude  []string `yaml:"exclude" json:"exclude"`
+	Kind        string   `yaml:"kind" json:"kind"` // e.g. "file_glob", "path"
+	Patterns    []string `yaml:"patterns" json:"patterns"`
+	Exclude     []string `yaml:"exclude" json:"exclude"`
+	BaselineDir string   `yaml:"baseline_dir,omitempty" json:"baseline_dir,omitempty"`
 }
 
 // FastPathSpec defines pre-token structural and AST inspection rules.
