@@ -2,9 +2,10 @@ package llm
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
-	"math/rand/v2"
+	"math/big"
 	"net/http"
 	"strings"
 	"sync"
@@ -364,7 +365,11 @@ func (r *ResilientClient) computeBackoff(attempt int, err error) time.Duration {
 		delay = r.jitterFn(delay)
 	} else if delay > 1 {
 		half := delay / 2
-		delay = half + time.Duration(rand.Int64N(int64(half)+1))
+		if n, jerr := rand.Int(rand.Reader, big.NewInt(int64(half)+1)); jerr == nil {
+			delay = half + time.Duration(n.Int64())
+		} else {
+			delay = half
+		}
 	}
 	if ra := retryAfterFromError(err); ra > delay {
 		delay = ra
