@@ -26,7 +26,8 @@ func NewReportsCmd() *cobra.Command {
 		AddExample("Get Effort Distribution Discrepancy", "%s reports edd").
 		AddExample("Get Dependencies & Blockers", "%s reports blockers").
 		AddExample("Get all metrics as JSON", "%s reports pcs --format json").
-		AddExample("Quick lifecycle report (questions or milestones-overdue)", "%s reports quick --preset questions")
+		AddExample("Quick lifecycle report (questions or milestones-overdue)", "%s reports quick --preset questions").
+		AddExample("Monte Carlo delivery forecast for a priority plan", "%s reports forecast --plan PRI-001")
 
 	reportsCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsCommandBuilder(
 
@@ -41,6 +42,7 @@ func NewReportsCmd() *cobra.Command {
 	reportsCmd.AddCommand(NewEDDCmd())
 	reportsCmd.AddCommand(NewBlockersCmd())
 	reportsCmd.AddCommand(NewQuickCmd())
+	reportsCmd.AddCommand(NewForecastCmd())
 
 	return reportsCmd
 }

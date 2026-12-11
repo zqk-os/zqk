@@ -1,0 +1,21 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: forecast
+short: Throughput-based delivery forecast (Monte Carlo)
+description: |-
+    Forecast completion periods using deterministic Monte Carlo simulation over
+    historical per-period throughput of completed work items or a supplied CSV.
+
+    Specify exactly one remaining scope source:
+      --plan <PRI-ID>       Count non-terminal backlog items linked to a priority plan
+      --milestone <MIL-ID>  Count non-terminal backlog items linked to a milestone
+      --remaining <N>       Explicit remaining unit count
+
+    Throughput history defaults to completed kernel objects (backlog_item or plan)
+    bucketed by --period (day, week, sprint), or loaded via --csv <path>.
+
+      Forecast a priority plan using kernel throughput history
+      zqk reports forecast --plan PRI-001
+      Forecast a milestone with 20% scope growth
+      zqk reports forecast --milestone MIL-001 --growth 1.2
+      Forecast explicit remaining items from CSV as JSON
+      zqk reports forecast --remaining 25 --csv throughput.csv --format json

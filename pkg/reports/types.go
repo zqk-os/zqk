@@ -26,6 +26,8 @@ const (
 	ReportTypeEDD ReportType = "edd"
 	// ReportTypeBlockers represents Dependencies & Blockers analysis.
 	ReportTypeBlockers ReportType = "blockers"
+	// ReportTypeForecast represents a Monte Carlo throughput-based delivery forecast.
+	ReportTypeForecast ReportType = "forecast"
 	// ReportTypeTelemetrySummary represents an aggregated cross-system summary.
 	ReportTypeTelemetrySummary ReportType = "telemetry_summary"
 )
