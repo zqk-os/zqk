@@ -92,6 +92,22 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			}
 		}
 
+		var resolvedPlanID string
+		var resolvedMilestoneID string
+		var autoGoalID string
+
+		// Validate explicit priority plan ID first (read-only) before validating backlog items
+		// or scaffolding any resources.
+		if planID != "" {
+			plan, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), planID)
+			if err != nil {
+				return cli.Guard(cmd).Err(err).Wrapf("priority plan not found: %w").Return()
+			}
+			resolvedPlanID = planID
+			planStatus, _ := plan[objects.FieldKeyStatus].(string)
+			_ = planStatus
+		}
+
 		type validatedBacklogItem struct {
 			id      string
 			objKind string
@@ -136,20 +152,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		var resolvedPlanID string
-		var resolvedMilestoneID string
-		var autoGoalID string
-
-		if planID != "" {
-			// Resolve specific plan ID
-			plan, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), planID)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("priority plan not found: %w").Return()
-			}
-			resolvedPlanID = planID
-			planStatus, _ := plan[objects.FieldKeyStatus].(string)
-			_ = planStatus
-		} else {
+		if resolvedPlanID == "" {
 			// Search for active priority plan matching active order
 			listFilter := storage.ListFilter{
 				Kind: objects.KindPriorityPlan,
