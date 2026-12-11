@@ -1,0 +1,70 @@
+$schema: ../_schemas/command_spec.schema.json
+name: reduce
+short: Reduce a skill to behavior-changing text with baseline probe, held-out verification, and ambiguity checks
+description: |
+  Evaluates skill size and behavioral effect using a first-class baseline probe (no skill vs with_skill),
+  verifies shorter candidate skill text on held-out scenarios, checks repeated-run ambiguity/disagreement,
+  preserves recoverable snapshots of earlier text, and enforces import parity ordering for imported skills.
+flags:
+  - name: skill
+    type: string
+    default: ""
+    required: true
+    description: "Skill ID or path to skill markdown/YAML file"
+  - name: scenario-set
+    shorthand: s
+    type: string
+    default: ""
+    required: true
+    description: "Path to scenario set YAML file or directory"
+  - name: baseline-probe
+    type: bool
+    default: false
+    required: false
+    description: "Run baseline (no skill) vs with_skill probe and report items moved"
+  - name: candidate-file
+    type: string
+    default: ""
+    required: false
+    description: "Path to shorter candidate skill text file to evaluate against held-out scenarios"
+  - name: runs-dir
+    type: string
+    default: ""
+    required: false
+    description: "Optional directory containing pre-executed arm run folders"
+  - name: repeats
+    type: int
+    default: 1
+    required: false
+    description: "Number of repeated runs per scenario (>= 2 enables ambiguity disagreement check)"
+  - name: imported
+    type: bool
+    default: false
+    required: false
+    description: "Treat skill as imported (requires parity_shown gate before reduction)"
+  - name: force
+    type: bool
+    default: false
+    required: false
+    description: "Bypass reduction guardrails (permitted only for non-imported skills)"
+  - name: save-snapshot
+    type: bool
+    default: true
+    required: false
+    description: "Preserve versioned recoverable snapshot of earlier skill text when reduction is accepted"
+  - name: format
+    shorthand: f
+    type: string
+    default: table
+    required: false
+    description: "Output format (table, json, yaml)"
+help:
+  examples:
+    - comment: Run baseline probe to see which rubric items a skill moves
+      command: "%s eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --baseline-probe"
+    - comment: Evaluate a shorter candidate skill text with ambiguity checking
+      command: "%s eval reduce --skill SKILL-001 --scenario-set ./scenarios.yaml --candidate-file ./candidate.md --repeats 3 -f json"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
