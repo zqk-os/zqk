@@ -57,6 +57,15 @@ func TestSelfTestSystemDoctorMCPDoctor_ParityOnFreshClaudeCodeOnboard_Issue1617(
 	_, err = agentonboard.SyncSkills(root, []agentonboard.DetectedVendor{{ID: agentonboard.VendorClaudeCode}}, false, false, false, false)
 	require.NoError(t, err)
 
+	// Prime Claude Code hooks (.claude/settings.json) and exported agent roster (.claude/agents/)
+	// matching a full `agent-onboard --vendors claude_code` pass (#2701).
+	claudeVendors := agentonboard.FilterVendors(agentonboard.KnownVendors(), agentonboard.NormalizeVendorFilter("claude_code"))
+	_, err = agentonboard.WriteVendorConfigs(root, claudeVendors, false, false)
+	require.NoError(t, err)
+	agentsDir := filepath.Join(root, ".claude", "agents")
+	require.NoError(t, fileutil.MkdirAll(agentsDir, paths.DirPerm755))
+	require.NoError(t, fileutil.WriteStandardFile(filepath.Join(agentsDir, "zqk-tpm.md"), []byte("---\nname: zqk-tpm\n---\n")))
+
 	// Generate the exact portable `.mcp.json` produced by `agent-onboard --vendors claude_code`.
 	logger := logging.GetLoggerFromProfile("")
 	require.NoError(t, mcp.AutoInstallProjectOnlyForVendors(root, []string{"claude_code"}, logger))
