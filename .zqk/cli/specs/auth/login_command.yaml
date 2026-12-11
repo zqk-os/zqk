@@ -3,10 +3,13 @@ name: login
 short: Create or reuse a CLI session (persisted for multiple terminals)
 description: |
   Creates a new session or reuses the current one if still active.
-  The active session is written to .zqk/state/session under lock so that
-  other terminal windows and subagents can transparently reuse it without
-  re-authenticating. Optionally set ZQK_SESSION_ID in your shell environment
-  to pin the session to the current process tree.
+  The active session ID is stored in .zqk/state/session (under lock) and
+  materialized as a zqk_session object in kernel storage so other terminal
+  windows and subagents can transparently reuse it without re-authenticating.
+  List active sessions with: zqk object list zqk_session
+  Optionally set ZQK_SESSION_ID in your shell environment to pin the session
+  to the current process tree, and ZQK_AGENT_ID / ZQK_PERSONA to bind agent
+  and persona identity on the session object.
 args:
   type: no_args
 help:

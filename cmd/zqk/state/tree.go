@@ -31,6 +31,9 @@ type JournalMutation struct {
 	StreamKind  string `json:"stream_kind,omitempty"`
 	Actor       string `json:"actor,omitempty"`
 	Operation   string `json:"operation,omitempty"`
+	EntryHash   string `json:"entry_hash,omitempty"`
+	PrevHash    string `json:"prev_hash,omitempty"`
+	Signer      string `json:"signer,omitempty"`
 }
 
 type BacklogItemNode struct {
@@ -341,6 +344,9 @@ type rawStreamRecord struct {
 	CreatedAt   int64  `json:"created_at,omitempty"`
 	CreatedBy   string `json:"created_by,omitempty"`
 	Actor       string `json:"actor,omitempty"`
+	EntryHash   string `json:"entry_hash,omitempty"`
+	PrevHash    string `json:"prev_hash,omitempty"`
+	Signer      string `json:"signer,omitempty"`
 }
 
 type streamFileRef struct {
@@ -420,6 +426,10 @@ func parseStreamMutationRecord(raw rawStreamRecord, streamKind string) JournalMu
 	if creator == "" && raw.Actor != "" {
 		creator = raw.Actor
 	}
+	signer := raw.Signer
+	if signer == "" {
+		signer = creator
+	}
 
 	return JournalMutation{
 		ID:          raw.ID,
@@ -431,6 +441,9 @@ func parseStreamMutationRecord(raw rawStreamRecord, streamKind string) JournalMu
 		StreamKind:  streamKind,
 		Actor:       raw.Actor,
 		Operation:   raw.Operation,
+		EntryHash:   raw.EntryHash,
+		PrevHash:    raw.PrevHash,
+		Signer:      signer,
 	}
 }
 

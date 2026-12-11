@@ -97,6 +97,25 @@ func ActorIDForAttribution(accountID string) string {
 	return id
 }
 
+type sessionIDContextKey struct{}
+
+// WithSessionID attaches an active ZQK session ID to ctx.
+func WithSessionID(ctx stdcontext.Context, sessionID string) stdcontext.Context {
+	if ctx == nil {
+		ctx = NewSystemContext()
+	}
+	return stdcontext.WithValue(ctx, sessionIDContextKey{}, strings.TrimSpace(sessionID))
+}
+
+// GetSessionID returns the active ZQK session ID attached to ctx, or "".
+func GetSessionID(ctx stdcontext.Context) string {
+	if ctx == nil {
+		return emptyContextValue
+	}
+	sessionID, _ := ctx.Value(sessionIDContextKey{}).(string)
+	return strings.TrimSpace(sessionID)
+}
+
 // IsSystemAccount reports whether accountID is the system actor or a retired alias.
 // Empty is not the system actor (permission checks must fail closed).
 // Legacy studio system actor id until studio converges to ACC-SYSTEM.

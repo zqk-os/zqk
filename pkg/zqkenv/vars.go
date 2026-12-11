@@ -911,6 +911,11 @@ func FileFallback() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxFileFallback)} 
 const _sfxLLMProvider = "LLM_PROVIDER"
 const _sfxGeminiAPIKey = "GEMINI_API_KEY" //nolint:gosec
 
+const _sfxTraySigningKey = "TRAY_SIGNING_KEY"
+
+// TraySigningKey returns the environment variable pointing to an external tray signing private key.
+func TraySigningKey() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxTraySigningKey)} }
+
 // LLMProvider returns the environment variable name for LLM_PROVIDER (brand-prefixed).
 func LLMProvider() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxLLMProvider)} }
 

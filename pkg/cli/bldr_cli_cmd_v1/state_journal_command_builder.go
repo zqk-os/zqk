@@ -16,9 +16,11 @@ func NewStateJournalCommandBuilder() *cobra.Command {
 	help := clipkg.DynamicHelpBuilder("List recent cryptographic change journal mutations")
 	help.WithDescriptionLines("List recent cryptographic change journal mutations")
 	help.AddExample("Run state journal", "%s state journal")
+	help.AddExample("Verify journal hash chain integrity", "%s state journal --verify")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddIntFlag("limit", "n", 20, "Maximum number of journal mutations to return")
+	builder.AddBoolFlag("verify", "", false, "Verify cryptographic hash chain integrity across stored journal entries")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd

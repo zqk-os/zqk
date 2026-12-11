@@ -229,6 +229,35 @@ func (b *AuditableBuilder) addAuditableFields() {
 		WithPermissions("r-x").
 		WithSemanticType("statement").
 		WithProfileCode("AUD-005"))
+	b.AddFieldBuilder(builders.NewFieldBuilder("provenance", "object").
+		WithChecklist(builders.NewChecklistBuilder().
+			Authority("automation").
+			AutomationHooks("verified by cellular membrane invariant gates before plane transitions.").
+			Cardinality("zero_or_one").
+			Criticality("composition").
+			Default(nil).
+			Dependencies("cryptographic hash engine and agent key store.").
+			Lifecycle("append-only").
+			Observability("yes").
+			Purpose("Cryptographic causal lineage, actor attestation, and non-repudiation block.").
+			Security("non-sensitive").
+			SystemUsage([]any{
+				"provenance tracking",
+				"membrane invariant gates",
+				"plane transition vetting",
+			}).
+			Validation("object containing actor, session_id, created_at, and optional lineage metadata.").
+			Build()).
+		WithAccess(builders.NewAccessBuilder().
+			Requires("access:audit").
+			Build()).
+		WithValidation(builders.NewValidationBuilder().
+			Required(false).
+			Build()).
+		WithTraits("field_read_only_group").
+		WithPermissions("r-x").
+		WithSemanticType("expression").
+		WithProfileCode("AUD-010"))
 	b.AddFieldBuilder(builders.NewFieldBuilder("updated_at", "datetime").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("automation").

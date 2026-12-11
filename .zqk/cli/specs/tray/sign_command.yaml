@@ -10,23 +10,30 @@ description: |
 
   Prerequisites: requires a local tray manifest at .zqk/tray.yaml containing the named entry
   (use 'zqk tray list' to inspect available entries) and an ECDSA signing key.
+  For stronger isolation, store the signing private key outside the project root and pass
+  --key / --key-path or set ZQK_TRAY_SIGNING_KEY (keeping only .zqk/keystore/auditor.pub
+  inside the project directory for verification).
 
 args:
   type: "exact"
   count: 1
 
 flags:
+  - name: "key"
+    type: "string"
+    default: ""
+    description: "Path to external or custom private key (overrides --key-path and ZQK_TRAY_SIGNING_KEY)"
   - name: "key-path"
     type: "string"
     default: ""
-    description: "Path to private key (defaults to .zqk/keystore/auditor.priv)"
+    description: "Path to private key (defaults to ZQK_TRAY_SIGNING_KEY or .zqk/keystore/auditor.priv)"
 
 help:
   examples:
     - comment: "Sign a tray shortcut using the project auditor key"
       command: "%s tray sign backlog"
-    - comment: "Sign with a custom private key"
-      command: "%s tray sign custom-task --key-path ./keys/custom.priv"
+    - comment: "Sign with an external private key outside the project root"
+      command: "%s tray sign custom-task --key ~/.config/zqk/auditor.priv"
 
 run_e: "runSign"
 common_flags: true

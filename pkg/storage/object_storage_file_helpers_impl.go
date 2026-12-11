@@ -9,6 +9,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/crud"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -36,6 +37,13 @@ func (f *FileObjectStorage) checkPermission(secCtx *pkgctx.SecurityContext, oper
 // ensureObjectMetadata ensures required metadata fields are set
 // Uses shared EnsureObjectMetadata utility for consistency
 func (f *FileObjectStorage) ensureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgctx.SecurityContext, isCreate bool) {
+	if isCreate && pkgctx.GetSessionID(ctx) == emptyValue && strings.TrimSpace(zqkenv.SessionID().Get()) == emptyValue && f.projectRoot != emptyValue {
+		if data, err := fileutil.ReadFile(paths.SessionStatePath(f.projectRoot)); err == nil {
+			if sid := strings.TrimSpace(string(data)); sid != emptyValue {
+				ctx = pkgctx.WithSessionID(ctx, sid)
+			}
+		}
+	}
 	adapter := &IDValidatorAdapter{IDValidator: f.idValidator}
 	EnsureObjectMetadata(ctx, obj, secCtx, isCreate, adapter)
 }
