@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestRollbackCmd_RejectsNegativeLastNonPositiveWithinAndTraversalPointID(t *testing.T) {
-	t.Setenv("ZQK_PROJECT_ROOT", t.TempDir())
+	tmpRoot := t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, tmpRoot, nil)
+	t.Setenv("ZQK_PROJECT_ROOT", tmpRoot)
 
 	t.Run("negative_last", func(t *testing.T) {
 		cmd := NewRollbackCmd()
