@@ -170,9 +170,9 @@ func TestRunner_FullExecution(t *testing.T) {
 
 	// Normalize suites
 	normalized := runner.normalizeSuites(nil)
-	assert.Equal(t, []string{"hygiene", "tree_police", "payload"}, normalized)
+	assert.Equal(t, []string{"hygiene", "tree_police", "payload", "config_sync"}, normalized)
 	normalizedAll := runner.normalizeSuites([]string{"all"})
-	assert.Equal(t, []string{"hygiene", "tree_police", "payload"}, normalizedAll)
+	assert.Equal(t, []string{"hygiene", "tree_police", "payload", "config_sync"}, normalizedAll)
 }
 
 func TestCheckPayload_Extended(t *testing.T) {

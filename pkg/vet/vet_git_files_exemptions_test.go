@@ -89,10 +89,10 @@ func TestRunner_SuitesAndFailures_Cycle238(t *testing.T) {
 	require.NotNil(t, r)
 
 	norm := r.normalizeSuites(nil)
-	assert.Equal(t, []string{"hygiene", "tree_police", "payload"}, norm)
+	assert.Equal(t, []string{"hygiene", "tree_police", "payload", "config_sync"}, norm)
 
 	normAll := r.normalizeSuites([]string{"all"})
-	assert.Equal(t, []string{"hygiene", "tree_police", "payload"}, normAll)
+	assert.Equal(t, []string{"hygiene", "tree_police", "payload", "config_sync"}, normAll)
 
 	normCustom := r.normalizeSuites([]string{" hygiene ", "tree"})
 	assert.Equal(t, []string{"hygiene", "tree"}, normCustom)
