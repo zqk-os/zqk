@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-WORKFLOW-002
 title: Priority Plan to Pull Request Packaging (PRI ≈ PR)
+description: Maps each scope-locked priority_plan to one cohesive, reviewable Pull Request targeting main once all child backlog items are verified.
 status: active
 category: workflow
 policy_type: requirement

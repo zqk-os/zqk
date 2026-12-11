@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -183,6 +184,9 @@ func TestDocEntryIntegrity_Suite(t *testing.T) {
 			for _, v := range driftViolations {
 				if v.Code == storage.DocIntegrityCodeHashMismatch {
 					foundHashMismatch = true
+					if !strings.Contains(v.Message, "docman verify --auto-seal") {
+						t.Errorf("expected hash drift message to suggest docman verify --auto-seal (#2703), got: %s", v.Message)
+					}
 					break
 				}
 			}

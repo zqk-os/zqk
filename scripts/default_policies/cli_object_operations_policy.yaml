@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: CLI or MCP for Object Operations
+description: Requires all process object creates, updates, listings, and transitions to flow through the zqk CLI or MCP server rather than hand-editing .zqk/process YAML.
 status: active
 category: workflow
 policy_type: standard

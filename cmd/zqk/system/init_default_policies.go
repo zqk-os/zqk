@@ -68,6 +68,7 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 			obj[k] = v
 		}
 		obj[objects.FieldKeyKind] = objects.KindPolicy
+		ensureDefaultPolicyDescription(obj)
 		if objects.GetString(obj, objects.FieldKeySchemaVersion) == emptyValue {
 			obj[objects.FieldKeySchemaVersion] = objects.DefaultSchemaVersion
 		}
@@ -191,14 +192,35 @@ func stableDefaultPolicyID(title string) string {
 	return "POL-DEFAULT-" + hex.EncodeToString(sum[:8])
 }
 
+// ensureDefaultPolicyDescription guarantees every seeded default policy carries
+// a non-empty description (#2711), falling back to the first paragraph of body
+// or the title if a template omits description.
+func ensureDefaultPolicyDescription(obj map[string]any) {
+	if obj == nil || strings.TrimSpace(objects.GetString(obj, objects.FieldKeyDescription)) != emptyValue {
+		return
+	}
+	if body := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyBody)); body != emptyValue {
+		firstPara := strings.SplitN(body, "\n\n", 2)[0]
+		firstPara = strings.Join(strings.Fields(firstPara), " ")
+		if firstPara != emptyValue {
+			obj[objects.FieldKeyDescription] = firstPara
+			return
+		}
+	}
+	if title := strings.TrimSpace(objects.GetString(obj, objects.FieldKeyTitle)); title != emptyValue {
+		obj[objects.FieldKeyDescription] = title
+	}
+}
+
 // embeddedDefaultPolicyTemplates is a minimal fallback when scripts/default_policies is unavailable.
 func embeddedDefaultPolicyTemplates() []map[string]any {
 	return []map[string]any{
 		{
-			objects.FieldKeyTitle:      "Policy Coverage Required (Meta)",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Policy Coverage Required (Meta)",
+			objects.FieldKeyDescription: "Meta-policy requiring the project to maintain active policies covering workflow, agent_guidance, documentation, and code_quality/testing categories.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: paths.RewriteCanonicalCLIInvocations(`This project must maintain an active policy set covering at least these categories:
 workflow, agent_guidance, documentation, and (when code exists) code_quality / testing.
 
@@ -209,107 +231,119 @@ Check: zqk object list policy and verify category coverage before major delivery
 			objects.FieldKeyEffectiveDate: "2026-07-25",
 		},
 		{
-			objects.FieldKeyTitle:      "Operational Philosophy - Object-First, Discoverable, Auditable",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "standard",
+			objects.FieldKeyTitle:       "Operational Philosophy - Object-First, Discoverable, Auditable",
+			objects.FieldKeyDescription: "Establishes the object-first operating model where substantive work starts as indexable, discoverable, and auditable kernel objects aligned to mission and goals.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "standard",
 			objects.FieldKeyBody: `Everything substantive in this system starts from a system object so it can be indexed,
 made visible and discoverable, and routinely audited. Work is shaped toward user-defined
 mission, vision, and goals.`,
 		},
 		{
-			objects.FieldKeyTitle:      "Multi-Agent Collaboration - Shared Kernel, Shared Constraints",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "agent_guidance",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Multi-Agent Collaboration - Shared Kernel, Shared Constraints",
+			objects.FieldKeyDescription: "Requires all agents to share one knowledge kernel, orient via whats-next, read active policies, and track work as kernel objects rather than chat prose.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "agent_guidance",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: paths.RewriteCanonicalCLIInvocations(`All agents share one knowledge kernel. Orient with zqk workflow whats-next, read active
 policies, and create work as objects — not only chat prose.`),
 			objects.FieldKeyEffectiveDate: "2026-07-25",
 		},
 		{
-			objects.FieldKeyTitle:      "CLI or MCP for Object Operations",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "standard",
+			objects.FieldKeyTitle:       "CLI or MCP for Object Operations",
+			objects.FieldKeyDescription: "Requires all process object creates, updates, listings, and transitions to flow through the zqk CLI or MCP server rather than hand-editing .zqk/process YAML.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "standard",
 			objects.FieldKeyBody: `Create, update, list, and transition process objects via zqk CLI or MCP.
 Do not hand-edit hash YAML under .zqk/process/ as the primary write path.`,
 			objects.FieldKeyEffectiveDate: "2026-07-25",
 		},
 		{
-			objects.FieldKeyTitle:      "For New Agents and Users - Start Here (Tutorial)",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "documentation",
-			objects.FieldKeyPolicyType: "guideline",
+			objects.FieldKeyTitle:       "For New Agents and Users - Start Here (Tutorial)",
+			objects.FieldKeyDescription: "Step-by-step onboarding guide introducing new agents and users to the object-first model, mission/goals, policy index, priority plans, and system health.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "documentation",
+			objects.FieldKeyPolicyType:  "guideline",
 			objects.FieldKeyBody: `Tutorial: read Operational Philosophy policy, then list mission/vision/goals and policies.
 Use objects as the indexable source of truth.`,
 		},
 		{
-			objects.FieldKeyTitle:      "Traceable Work - Plans, Backlog, and Relationships",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Traceable Work - Plans, Backlog, and Relationships",
+			objects.FieldKeyDescription: "Requires substantive delivery work to be traceable across priority plans, ordered backlog items, goals, and linked requirements/criteria.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: `Substantive delivery work must be traceable: prefer an active priority plan with ordered
 backlog items; link work to goals/milestones; keep status honest via object updates.`,
 			objects.FieldKeyEffectiveDate: "2026-07-25",
 		},
 		{
-			objects.FieldKeyTitle:      "Maintenance Policy - System Behavior Toward Stated Goals",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "standard",
+			objects.FieldKeyTitle:       "Maintenance Policy - System Behavior Toward Stated Goals",
+			objects.FieldKeyDescription: "Defines maintenance goals driving system efficiency, reliability, robustness, and observability via scheduled retention jobs and health checks.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "standard",
 			objects.FieldKeyBody: paths.RewriteCanonicalCLIInvocations(`Maintenance goals drive efficiency, reliability, robustness, and observability.
 Use zqk system init --with-maintenance-jobs and zqk system ensure-retention-jobs.`),
 		},
 		{
-			objects.FieldKeyTitle:      "Fail-Closed Safety and Invariant Gate Enforcement",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Fail-Closed Safety and Invariant Gate Enforcement",
+			objects.FieldKeyDescription: "Requires all operational gates, security checks, and invariant validations to fail closed and reject state mutations on ambiguous or failed checks.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: `All operational gates, security checks, and invariant validations must fail-closed.
 If an invariant cannot be evaluated or yields an ambiguous result, execution must halt.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",
 		},
 		{
-			objects.FieldKeyTitle:      "Pull Request-Only Development and Plan-Scoped Branches",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Pull Request-Only Development and Plan-Scoped Branches",
+			objects.FieldKeyDescription: "Prohibits direct commits or unreviewed pushes to main and requires all changes to land through verified pull requests from plan-scoped branches.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: `All codebase evolution must proceed via plan-scoped integration branches and verified
 pull requests. Direct commits or unreviewed pushes to main are prohibited.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",
 		},
 		{
-			objects.FieldKeyTitle:      "Test-Driven Development and Continuous Verification",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "testing",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Test-Driven Development and Continuous Verification",
+			objects.FieldKeyDescription: "Mandates test-driven development with deterministic automated test suites executed before and after every feature or structural code change.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "testing",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: `All feature code and structural changes must follow Test-Driven Development (TDD).
 A deterministic automated test suite must run and pass before and after every modification.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",
 		},
 		{
-			objects.FieldKeyTitle:      "Atomic Work Claiming and Swarm Concurrency",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "agent_guidance",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Atomic Work Claiming and Swarm Concurrency",
+			objects.FieldKeyDescription: "Requires tasks to be explicitly claimed before execution to prevent duplicate work and race conditions across concurrent multi-agent swarms.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "agent_guidance",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: `To prevent duplicate work and race conditions across multi-agent swarms, all tasks
 must be explicitly claimed before execution.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",
 		},
 		{
-			objects.FieldKeyTitle:      "Transactional Plane Isolation - Draft vs Promoted",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "workflow",
-			objects.FieldKeyPolicyType: "requirement",
+			objects.FieldKeyTitle:       "Transactional Plane Isolation - Draft vs Promoted",
+			objects.FieldKeyDescription: "Isolates speculative and in-flight agent mutations in PlaneDraft until invariant gates clear and state is promoted to PlanePromoted.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "workflow",
+			objects.FieldKeyPolicyType:  "requirement",
 			objects.FieldKeyBody: `All speculative or in-flight agent mutations must occur within isolated scratchpad
 planes (PlaneDraft) with zero blast radius to authoritative runtime state.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",
 		},
 		{
-			objects.FieldKeyTitle:      "Resource Hygiene and Goroutine Lifecycle Safety",
-			objects.FieldKeyStatus:     objects.ObjectStatusActive,
-			objects.FieldKeyCategory:   "code_quality",
-			objects.FieldKeyPolicyType: "standard",
+			objects.FieldKeyTitle:       "Resource Hygiene and Goroutine Lifecycle Safety",
+			objects.FieldKeyDescription: "Mandates strict resource cleanup, bounded concurrency, and explicit goroutine lifecycle management to prevent memory, goroutine, and FD leaks.",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyCategory:    "code_quality",
+			objects.FieldKeyPolicyType:  "standard",
 			objects.FieldKeyBody: `Long-running kernel daemons and CLI executions must practice strict resource hygiene
 to eliminate memory leaks, goroutine leaks, and file descriptor starvation.`,
 			objects.FieldKeyEffectiveDate: "2026-09-14",

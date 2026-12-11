@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 # id omitted - system assigns on create
 title: For New Agents and Users - Start Here (Tutorial)
+description: Step-by-step onboarding guide introducing new agents and users to the object-first model, mission/goals, policy index, priority plans, and system health.
 status: active
 category: documentation
 policy_type: guideline

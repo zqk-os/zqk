@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 # id omitted - system assigns on create
 title: Maintenance Policy - System Behavior Toward Stated Goals
+description: Defines maintenance goals driving system efficiency, reliability, robustness, and observability via scheduled retention jobs and health checks.
 status: active
 category: workflow
 policy_type: standard

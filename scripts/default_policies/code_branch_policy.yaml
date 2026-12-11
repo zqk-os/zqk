@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-CODE-BRANCH-001
 title: Plan-Scoped Branching and Worktree Isolation
+description: Mandates that all source code mutations occur on dedicated branches cut from fresh origin/main inside isolated git worktrees.
 status: active
 category: workflow
 policy_type: requirement

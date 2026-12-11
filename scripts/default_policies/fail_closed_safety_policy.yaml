@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Fail-Closed Safety and Invariant Gate Enforcement
+description: Requires all operational gates, security checks, and invariant validations to fail closed and reject state mutations on ambiguous or failed checks.
 status: active
 category: workflow
 policy_type: requirement

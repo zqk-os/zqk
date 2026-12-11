@@ -140,6 +140,7 @@ func newKindConvenienceCmd(kind string, aliases ...string) *cobra.Command {
 	cmd.Flags().Bool("trace-pipeline", false, "Auto-run workflow gen-trace-pipeline after mint (opt-in)")
 	cmd.Flags().Bool("skip-trace-pipeline", false, "Deprecated: auto-run is disabled by default; trace pipeline is opt-in via --trace-pipeline")
 	ensureRelationalFlags(cmd)
+	hideUnsupportedRelationalFlags(cmd, kind)
 	return cmd
 }
 
@@ -578,6 +579,69 @@ func ensureRelationalFlags(cmd *cobra.Command) {
 	}
 }
 
+var allRelationalFlagNames = []string{"plan", "req", "goal", "bli", "criteria"}
+
+func kindSupportsRelationalFlag(kind, flagName string) bool {
+	switch flagName {
+	case "plan":
+		return kind == objects.KindPriorityPlan ||
+			kindSupportsField(kind, objects.FieldKeyPriorityPlanRef) ||
+			kindSupportsField(kind, objects.FieldKeyPriorityPlanRefs)
+	case "req":
+		return kind == objects.KindPriorityPlan ||
+			kind == objects.KindCriteria ||
+			kindSupportsField(kind, objects.FieldKeyRequirementRefs) ||
+			kindSupportsField(kind, "requirement_ref")
+	case "goal":
+		return kind == objects.KindPriorityPlan ||
+			kindSupportsField(kind, objects.FieldKeyGoalRefs) ||
+			kindSupportsField(kind, "goal_ref") ||
+			kindSupportsField(kind, objects.FieldKeyBlockingGoalRefs) ||
+			kindSupportsField(kind, objects.FieldKeyLinkedGoalRefs)
+	case "bli":
+		return kind == objects.KindCriteria ||
+			kindSupportsField(kind, objects.FieldKeyBacklogItemRefs) ||
+			kindSupportsField(kind, objects.FieldKeyBacklogItemRef) ||
+			kindSupportsField(kind, "backlog_ref")
+	case "criteria":
+		return kindSupportsField(kind, objects.FieldKeyCriteriaRefs) ||
+			kindSupportsField(kind, "criteria_ref") ||
+			kindSupportsField(kind, objects.FieldKeyValidationCriteriaRefs)
+	default:
+		return false
+	}
+}
+
+func supportedRelationalFlags(kind string) []string {
+	var supported []string
+	for _, name := range allRelationalFlagNames {
+		if kindSupportsRelationalFlag(kind, name) {
+			supported = append(supported, "--"+name)
+		}
+	}
+	return supported
+}
+
+func hideUnsupportedRelationalFlags(cmd *cobra.Command, kind string) {
+	if cmd == nil || cmd.Flags() == nil {
+		return
+	}
+	for _, name := range allRelationalFlagNames {
+		if !kindSupportsRelationalFlag(kind, name) {
+			_ = cmd.Flags().MarkHidden(name)
+		}
+	}
+}
+
+func unsupportedRelationalFlagError(kind, flagName string) error {
+	refAddCmd := paths.CLIUsage("object", "ref", "add")
+	supported := supportedRelationalFlags(kind)
+	if len(supported) == 0 {
+		return errfmt.Errorf("flag --%s is not supported for kind %q (no relational link flags supported; use '%s' for links)", flagName, kind, refAddCmd)
+	}
+	return errfmt.Errorf("flag --%s is not supported for kind %q (supported link flags: %s; use '%s' for other links)", flagName, kind, strings.Join(supported, ", "), refAddCmd)
+}
+
 func parseRelationalRefs(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -897,7 +961,7 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 			} else if kindSupportsField(kind, objects.FieldKeyPriorityPlanRefs) {
 				appendRefToObjData(objData, objects.FieldKeyPriorityPlanRefs, planRefs...)
 			} else {
-				return nil, errfmt.Errorf("flag --plan is not supported for kind %q", kind)
+				return nil, unsupportedRelationalFlagError(kind, "plan")
 			}
 			inheritFromPriorityPlan(cmd, kind, planRefs[0], objData)
 		}
@@ -917,7 +981,7 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 					targetField: objects.FieldKeyCriteriaRefs,
 				})
 			} else {
-				return nil, errfmt.Errorf("flag --req is not supported for kind %q", kind)
+				return nil, unsupportedRelationalFlagError(kind, "req")
 			}
 		}
 
@@ -933,7 +997,7 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 			} else if kindSupportsField(kind, objects.FieldKeyLinkedGoalRefs) {
 				appendRefToObjData(objData, objects.FieldKeyLinkedGoalRefs, goalRefs...)
 			} else {
-				return nil, errfmt.Errorf("flag --goal is not supported for kind %q", kind)
+				return nil, unsupportedRelationalFlagError(kind, "goal")
 			}
 		}
 	}
@@ -955,7 +1019,7 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 				targetField: objects.FieldKeyCriteriaRefs,
 			})
 		} else {
-			return nil, errfmt.Errorf("flag --bli is not supported for kind %q", kind)
+			return nil, unsupportedRelationalFlagError(kind, "bli")
 		}
 	}
 
@@ -969,7 +1033,7 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 		} else if kindSupportsField(kind, objects.FieldKeyValidationCriteriaRefs) {
 			appendRefToObjData(objData, objects.FieldKeyValidationCriteriaRefs, critRefs...)
 		} else {
-			return nil, errfmt.Errorf("flag --criteria is not supported for kind %q", kind)
+			return nil, unsupportedRelationalFlagError(kind, "criteria")
 		}
 	}
 

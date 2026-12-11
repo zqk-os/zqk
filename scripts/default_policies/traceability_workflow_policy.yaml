@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Traceable Work - Plans, Backlog, and Relationships
+description: Requires substantive delivery work to be traceable across priority plans, ordered backlog items, goals, and linked requirements/criteria.
 status: active
 category: workflow
 policy_type: requirement

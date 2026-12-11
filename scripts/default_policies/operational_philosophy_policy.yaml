@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 # id omitted - system assigns on create
 title: Operational Philosophy - Object-First, Discoverable, Auditable
+description: Establishes the object-first operating model where substantive work starts as indexable, discoverable, and auditable kernel objects aligned to mission and goals.
 status: active
 category: workflow
 policy_type: standard

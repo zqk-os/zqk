@@ -2,6 +2,7 @@ kind: policy
 schema_version: "2.0.0"
 id: POL-AGENT-ORCH-HOURGLASS-001
 title: Orchestration Hourglass and Directed Peer Acknowledgment
+description: Requires directed inter-agent steers, wakes, and delegations to track peer acknowledgments via the orchestration hourglass so dropped handoffs fail closed.
 status: active
 category: agent_guidance
 policy_type: requirement

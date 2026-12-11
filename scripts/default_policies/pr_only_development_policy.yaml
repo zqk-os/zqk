@@ -1,6 +1,7 @@
 kind: policy
 schema_version: "2.0.0"
 title: Pull Request-Only Development and Plan-Scoped Branches
+description: Prohibits direct commits or unreviewed pushes to main and requires all changes to land through verified pull requests from plan-scoped branches.
 status: active
 category: workflow
 policy_type: requirement
