@@ -85,27 +85,7 @@ func runStateDiff(cmd *cobra.Command, args []string) error {
 			}
 			storageCtx := &pkgctx.StorageContext{}
 
-			// We can't just pass an empty filter if the storage driver requires Kind.
-			// The state_commit command loops through all known kinds. We should do the same.
-			kinds := []string{
-				"domain_registry", "evolution_management", "brand", "policy", "account", "role",
-				"team", "partnership", "goal", "priority_plan", "question", "milestone",
-				"criteria", "decision",
-				"requirement", "roadmap", "test_case", "backlog_item", "doc_entry",
-				"convergence_session", "component", "workstream", "improvement_report",
-				"metrics_feedback", "vision", "mission", "strategic_plan", "synonym",
-				"namespace", "scenario", "import_tracking", "organization", "division",
-				"department", "organizational_change", "impact_analysis", "namespace_registry",
-				"metadata_package", "certificate", "keystore_entry", "glossary_term",
-				"glossary_term_relation", "library", "display", "persona", "release", "resolver",
-				"rollback_report", "rule", "agent_architecture", "agent_feed",
-				"agent_onboarding_preparation", "auth_strategy", "bucketing_strategy",
-				"context_refresh_schedule", "sampler_profile", "technical_debt",
-				"test_command_rule", "workstream_transition", "verification_matrix",
-				"corporate_initiative", "important_date", "prompt_template",
-				"stakeholder_profile", "strategic_context", "workflow", "vocabulary_scheme",
-				"agent_skill", "risk_blocker", "agent_task",
-			}
+			kinds, _ := stateCommitKindsForProject(projectRoot)
 			for _, kind := range kinds {
 				filter := storage.ListFilter{Kind: kind}
 				result, err := storageProvider.List(context.Background(), secCtx, storageCtx, filter) // Background: request-or-shutdown derived
@@ -151,7 +131,7 @@ func runStateDiff(cmd *cobra.Command, args []string) error {
 						}
 						sort.Strings(diffKeys)
 						for _, k := range diffKeys {
-							modStr += fmt.Sprintf("\n    %s", diffs[k])
+							modStr += fmt.Sprintf("\n    %s: %s", k, diffs[k])
 						}
 					}
 					modified = append(modified, modStr)

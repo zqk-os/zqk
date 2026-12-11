@@ -17,6 +17,13 @@ import (
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 )
 
+type builtinCommandTimeoutRule struct {
+	fragment              string
+	timeout               time.Duration
+	idleShutdown          time.Duration
+	childMaxTimeoutExempt bool
+}
+
 const (
 	// agentExecuteCommandFragment identifies native LLM execution invocations so they
 	// never fall back to the 10s idle watchdog, 2m child cap, or short metrics baseline
@@ -31,31 +38,82 @@ const (
 	agentCapWaitCommandFragment     = "agent cap wait"
 	agentCapWaitDefaultTimeout      = 4 * time.Hour
 	agentCapWaitDefaultIdleShutdown = 4 * time.Hour
+
+	// opsLevelUpCommandFragment identifies `zqk ops level-up` invocations so they
+	// never fall back to the 10s idle watchdog or 2m child cap in consumer repos
+	// without config/command_timeouts.yaml while waiting on an LLM critique.
+	opsLevelUpCommandFragment     = "ops level-up"
+	opsLevelUpDefaultTimeout      = 30 * time.Minute
+	opsLevelUpDefaultIdleShutdown = 30 * time.Minute
 )
 
-func builtinDefaultTimeout(normalizedCmd string) (time.Duration, bool) {
-	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
-		return agentExecuteDefaultTimeout, true
+// builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
+// and LLM-waiting commands when config/command_timeouts.yaml is absent in consumer repos.
+var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
+	{
+		fragment:              agentExecuteCommandFragment,
+		timeout:               agentExecuteDefaultTimeout,
+		idleShutdown:          agentExecuteDefaultIdleShutdown,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              agentCapWaitCommandFragment,
+		timeout:               agentCapWaitDefaultTimeout,
+		idleShutdown:          agentCapWaitDefaultIdleShutdown,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              opsLevelUpCommandFragment,
+		timeout:               opsLevelUpDefaultTimeout,
+		idleShutdown:          opsLevelUpDefaultIdleShutdown,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              "observer populate",
+		timeout:               30 * time.Minute,
+		idleShutdown:          30 * time.Minute,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              "eval llm-scrutiny",
+		timeout:               3 * time.Minute,
+		idleShutdown:          2 * time.Minute,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              "marketing swarm generate",
+		timeout:               15 * time.Minute,
+		idleShutdown:          15 * time.Minute,
+		childMaxTimeoutExempt: true,
+	},
+}
+
+func findBuiltinCommandTimeoutRule(normalizedCmd string) (builtinCommandTimeoutRule, bool) {
+	for _, r := range builtinCommandTimeoutRules {
+		if strings.Contains(normalizedCmd, r.fragment) {
+			return r, true
+		}
 	}
-	if strings.Contains(normalizedCmd, agentCapWaitCommandFragment) {
-		return agentCapWaitDefaultTimeout, true
+	return builtinCommandTimeoutRule{}, false
+}
+
+func builtinDefaultTimeout(normalizedCmd string) (time.Duration, bool) {
+	if r, ok := findBuiltinCommandTimeoutRule(normalizedCmd); ok && r.timeout > 0 {
+		return r.timeout, true
 	}
 	return 0, false
 }
 
 func builtinDefaultIdleShutdown(normalizedCmd string) (time.Duration, bool) {
-	if strings.Contains(normalizedCmd, agentExecuteCommandFragment) {
-		return agentExecuteDefaultIdleShutdown, true
-	}
-	if strings.Contains(normalizedCmd, agentCapWaitCommandFragment) {
-		return agentCapWaitDefaultIdleShutdown, true
+	if r, ok := findBuiltinCommandTimeoutRule(normalizedCmd); ok && r.idleShutdown > 0 {
+		return r.idleShutdown, true
 	}
 	return 0, false
 }
 
 func isBuiltinChildMaxTimeoutExempt(normalizedCmd string) bool {
-	return strings.Contains(normalizedCmd, agentExecuteCommandFragment) ||
-		strings.Contains(normalizedCmd, agentCapWaitCommandFragment)
+	r, ok := findBuiltinCommandTimeoutRule(normalizedCmd)
+	return ok && r.childMaxTimeoutExempt
 }
 
 // commandTimeoutsConfig is the on-disk format for command timeout overrides.

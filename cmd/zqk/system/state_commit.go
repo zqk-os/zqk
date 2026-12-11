@@ -88,11 +88,14 @@ func runStateCommit(cmd *cobra.Command, args []string) error {
 
 		storageCtx := &pkgctx.StorageContext{}
 
-		kindsToSnapshot := stateCommitKinds()
+		kindsToSnapshot, skippedKinds := stateCommitKindsForProject(projectRoot)
 
 		var allObjects []map[string]any
 
 		cmd.Printf("Extracting %d kinds for state commit...\n", len(kindsToSnapshot))
+		if len(skippedKinds) > 0 {
+			cmd.Printf("Skipping %d ephemeral/runtime kind(s): %s\n", len(skippedKinds), strings.Join(skippedKinds, ", "))
+		}
 
 		for _, kind := range kindsToSnapshot {
 			filter := storage.ListFilter{Kind: kind}
@@ -113,6 +116,7 @@ func runStateCommit(cmd *cobra.Command, args []string) error {
 				return err
 			}
 			if !skipArchive {
+				cmd.Printf("Prior-tip backup directory: %s (keep=%d)\n", backupDir, backupKeep)
 				archived, archErr := archivePriorCSnapExternal(backupDir, outputPath, prevCount, prevChecksum, backupKeep)
 				if archErr != nil {
 					return errfmt.Newf("failed to archive prior csnap before overwrite").Wrap(archErr)
@@ -209,7 +213,106 @@ func stateCommitKinds() []string {
 		objects.KindVocabularyScheme,
 		objects.KindAgentSkill,
 		objects.KindRiskBlocker,
+		objects.KindSchedulerJob,
+		"team_configuration",
+		objects.KindTechnicalSpec,
+		objects.KindObjectSpec,
+		objects.KindAgentTask,
 	}
+}
+
+// isStateCommitEphemeralKind reports whether a kind is runtime/ephemeral telemetry
+// intentionally excluded from state-commit snapshots.
+func isStateCommitEphemeralKind(kind string) bool {
+	switch kind {
+	case objects.KindAuditEvent,
+		objects.KindChangeJournalEntry,
+		objects.KindBaseMetric,
+		objects.KindAuditAggregationMetric,
+		objects.KindCommandMetric,
+		objects.KindMcpSession,
+		objects.KindZqkSession,
+		objects.KindIoCache,
+		objects.KindTdeEnvelope,
+		objects.KindWatchdogRegistration,
+		objects.KindIntegrityManifest:
+		return true
+	default:
+		return false
+	}
+}
+
+// stateCommitKindsForProject returns all kinds to include in a state commit (combining
+// the canonical list with any additional non-ephemeral kinds present on disk under
+// .zqk/process), plus any live ephemeral/runtime kinds that were intentionally skipped.
+func stateCommitKindsForProject(projectRoot string) (included []string, skipped []string) {
+	base := stateCommitKinds()
+	included = make([]string, 0, len(base))
+	seen := make(map[string]bool, len(base))
+	for _, k := range base {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			included = append(included, k)
+		}
+	}
+	if projectRoot == "" {
+		return included, nil
+	}
+	processDir := filepath.Join(projectRoot, paths.ProcessDir)
+	entries, err := fileutil.ReadDir(processDir)
+	if err != nil {
+		return included, nil
+	}
+	skippedSeen := make(map[string]bool)
+	var extraIncluded []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dirName := entry.Name()
+		if dirName == "_internal" || dirName == "command_specs" {
+			continue
+		}
+		if !dirHasYAMLFiles(filepath.Join(processDir, dirName)) {
+			continue
+		}
+		kind := objects.GetKindFromDirectory(dirName)
+		if kind == "" {
+			continue
+		}
+		if isStateCommitEphemeralKind(kind) {
+			if !skippedSeen[kind] {
+				skippedSeen[kind] = true
+				skipped = append(skipped, kind)
+			}
+			continue
+		}
+		if !seen[kind] {
+			seen[kind] = true
+			extraIncluded = append(extraIncluded, kind)
+		}
+	}
+	sort.Strings(extraIncluded)
+	sort.Strings(skipped)
+	included = append(included, extraIncluded...)
+	return included, skipped
+}
+
+func dirHasYAMLFiles(dirPath string) bool {
+	entries, err := fileutil.ReadDir(dirPath)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
+			return true
+		}
+	}
+	return false
 }
 
 func defaultExternalCSnapBackupDir(projectRoot string) string {

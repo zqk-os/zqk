@@ -156,6 +156,12 @@ func isDeadlineOrTimeoutError(parentCtx, attemptCtx context.Context, err error) 
 	if err == nil {
 		return false
 	}
+	// If the caller explicitly canceled the parent context (e.g. CLI idle watchdog or
+	// user interrupt), do NOT relabel that cancellation as the LLM's own generation
+	// deadline; let ResilientClient surface context.Cause(parentCtx) verbatim.
+	if parentCtx != nil && errors.Is(parentCtx.Err(), context.Canceled) {
+		return false
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
@@ -168,13 +174,6 @@ func isDeadlineOrTimeoutError(parentCtx, attemptCtx context.Context, err error) 
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return true
-	}
-	if parentCtx != nil && parentCtx.Err() != nil {
-		if cause := context.Cause(parentCtx); cause != nil && !errors.Is(cause, context.Canceled) {
-			if strings.Contains(strings.ToLower(cause.Error()), "deadline") || strings.Contains(strings.ToLower(cause.Error()), "timeout") {
-				return true
-			}
-		}
 	}
 	return false
 }

@@ -9,11 +9,11 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/when"
 
 	"gopkg.in/yaml.v3"
 
@@ -61,6 +61,16 @@ func compressValue(value any, fieldPath string, rev *reverseDictionary) (any, er
 	case map[string]any:
 		return compressObject(v, rev)
 	case []any:
+		compressed := make([]any, 0, len(v))
+		for _, elem := range v {
+			compressedElem, err := compressValue(elem, fieldPath, rev)
+			if err != nil {
+				return nil, err
+			}
+			compressed = append(compressed, compressedElem)
+		}
+		return compressed, nil
+	case []string:
 		compressed := make([]any, 0, len(v))
 		for _, elem := range v {
 			compressedElem, err := compressValue(elem, fieldPath, rev)
@@ -127,19 +137,14 @@ func expandObject(compObj CompressedObject, dict *SnapshotDictionary, refTime ti
 	expanded := make(map[string]any)
 
 	for key, value := range compObj {
-		var fieldName string
-		when.When(func() bool { return strings.HasPrefix(key, "f") }).Then(func() {
-			var fieldID int
-			when.When(func() bool { _, err := fmt.Sscanf(key, "f%d", &fieldID); return err != nil }).Then(func() {
-				fieldName = key
-			}).OrElseWhen(func() bool { _, ok := dict.FieldNames[fieldID]; return ok }).Then(func() {
-				fieldName = dict.FieldNames[fieldID]
-			}).OrElse(func() {
-				fieldName = key
-			}).Run()
-		}).OrElse(func() {
-			fieldName = key
-		}).Run()
+		fieldName := key
+		if strings.HasPrefix(key, "f") && len(key) > 1 {
+			if fieldID, err := strconv.Atoi(key[1:]); err == nil {
+				if resolved, ok := dict.FieldNames[fieldID]; ok {
+					fieldName = resolved
+				}
+			}
+		}
 
 		expandedValue, err := expandValue(value, fieldName, dict, refTime)
 		if err != nil {
@@ -171,30 +176,30 @@ func expandValue(value any, fieldPath string, dict *SnapshotDictionary, refTime 
 		}
 		return expanded, nil
 	case string:
-		// 1. Timestamp delta
-		if strings.HasPrefix(v, "t") && !refTime.IsZero() {
-			var delta int64
-			if _, err := fmt.Sscanf(v, "t%d", &delta); err == nil {
+		// 1. Timestamp delta (only on timestamp fields with strict full-string integer suffix)
+		if isTimestampField(fieldPath) && strings.HasPrefix(v, "t") && len(v) > 1 && !refTime.IsZero() {
+			if delta, err := strconv.ParseInt(v[1:], 10, 64); err == nil {
 				return refTime.Add(time.Duration(delta) * time.Second).Format(time.RFC3339), nil
 			}
 		}
 
-		// 2. Dictionary reference
-		if strings.HasPrefix(v, "v") {
-			var valueID int
-			if _, err := fmt.Sscanf(v, "v%d", &valueID); err == nil {
+		// 2. Dictionary reference (strict full-string integer suffix so version strings like "v0.11.49" are untouched)
+		if strings.HasPrefix(v, "v") && len(v) > 1 {
+			if valueID, err := strconv.Atoi(v[1:]); err == nil {
 				if val, ok := dict.Values[valueID]; ok {
 					return val, nil
 				}
 			}
 		}
 
-		// 3. Pattern reference
-		if strings.HasPrefix(v, "p") {
-			var patternID int
-			var patternValue string
-			if _, err := fmt.Sscanf(v, "p%d:%s", &patternID, &patternValue); err == nil {
-				return patternValue, nil
+		// 3. Pattern reference (strict "p<int>:<value>" with known pattern ID)
+		if strings.HasPrefix(v, "p") && len(v) > 2 {
+			if colonIdx := strings.IndexByte(v, ':'); colonIdx > 1 {
+				if patternID, err := strconv.Atoi(v[1:colonIdx]); err == nil {
+					if _, ok := dict.Patterns[patternID]; ok {
+						return v[colonIdx+1:], nil
+					}
+				}
 			}
 		}
 

@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/concurrency"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kernelcas"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -147,6 +149,9 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 		}
 
 		cmd.Printf("✅ Restore complete. %d objects written, %d skipped.\n", stats.Written, stats.Skipped)
+		if unresolved := findUnresolvedRestoredReferences(ctx, storageProvider, expanded); len(unresolved) > 0 {
+			cmd.Printf("⚠️  Warning: %d unresolved reference(s) in restored objects: %s (run '%s system check' for full integrity details)\n", len(unresolved), formatBoundedIDList(unresolved, 10), paths.CLICommandName)
+		}
 		// Bulk CAS rewrite: next system check must not trust stale validation /
 		// object-id caches (Layer-1 false missing-ref).
 		if stats.Written > 0 {
@@ -154,6 +159,38 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 		}
 		return nil
 	})(cmd, args)
+}
+
+func findUnresolvedRestoredReferences(ctx context.Context, storageProvider storage.ObjectStorageProvider, expanded []map[string]any) []string {
+	if storageProvider == nil || len(expanded) == 0 {
+		return nil
+	}
+	restoredIDs := make(map[string]bool, len(expanded))
+	for _, obj := range expanded {
+		if id, ok := obj[objects.FieldKeyID].(string); ok && id != "" {
+			restoredIDs[id] = true
+		}
+	}
+	externalRefs := make(map[string]bool)
+	for _, obj := range expanded {
+		for _, refID := range storage.GetReferencedObjectIDs(obj) {
+			if refID != "" && !restoredIDs[refID] {
+				externalRefs[refID] = true
+			}
+		}
+	}
+	if len(externalRefs) == 0 {
+		return nil
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	var unresolved []string
+	for refID := range externalRefs {
+		if obj, err := storageProvider.Read(ctx, secCtx, refID); err != nil || obj == nil {
+			unresolved = append(unresolved, refID)
+		}
+	}
+	sort.Strings(unresolved)
+	return unresolved
 }
 
 func pruneOrphans(ctx context.Context, projectRoot string, expectedPaths map[string]bool, cmd *cobra.Command) error {

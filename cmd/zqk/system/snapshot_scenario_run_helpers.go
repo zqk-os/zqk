@@ -34,6 +34,7 @@ type SnapshotScenarioFlags struct {
 	FieldOverrides   map[string]string
 	ExcludePII       bool
 	PreserveState    bool
+	IncludeRefs      bool
 }
 
 // parseSnapshotScenarioFlags parses flags from command
@@ -53,6 +54,7 @@ func parseSnapshotScenarioFlags(cmd *cobra.Command) *SnapshotScenarioFlags {
 	fieldOverrides, _ := cmd.Flags().GetStringToString("field-override")
 	excludePII, _ := cmd.Flags().GetBool("exclude-pii")
 	preserveState, _ := cmd.Flags().GetBool("preserve-state")
+	includeRefs, _ := cmd.Flags().GetBool("include-refs")
 
 	return &SnapshotScenarioFlags{
 		Target:           target,
@@ -70,6 +72,7 @@ func parseSnapshotScenarioFlags(cmd *cobra.Command) *SnapshotScenarioFlags {
 		FieldOverrides:   fieldOverrides,
 		ExcludePII:       excludePII,
 		PreserveState:    preserveState,
+		IncludeRefs:      includeRefs,
 	}
 }
 

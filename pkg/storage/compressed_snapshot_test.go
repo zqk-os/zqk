@@ -368,3 +368,73 @@ func getKeys(m map[string]any) []string {
 	}
 	return keys
 }
+
+func TestCompressedSnapshot_PreservesVersionStringsAndStringSlices_GH2734(t *testing.T) {
+	t.Parallel()
+	logger := logging.GetLoggerFromProfile("system")
+
+	input := []map[string]any{
+		{
+			"id":            "ROADMAP-1",
+			"kind":          "roadmap",
+			"version":       "v0.11.49",
+			"next_version":  "v1.0.0",
+			"tag":           "t1-alpha",
+			"f1_custom":     "keep-field-name",
+			"criteria_refs": []string{"CRIT-1", "CRIT-2"},
+		},
+		{
+			"id":            "TC-1",
+			"kind":          "test_case",
+			"version":       "v0.11.49",
+			"criteria_refs": []string{"CRIT-1"},
+		},
+	}
+
+	cs, err := CreateCompressedSnapshot(input, time.Now().UTC(), logger)
+	if err != nil {
+		t.Fatalf("CreateCompressedSnapshot failed: %v", err)
+	}
+
+	snapPath := filepath.Join(t.TempDir(), "roundtrip.csnap")
+	if err := WriteCompressedSnapshot(cs, snapPath); err != nil {
+		t.Fatalf("WriteCompressedSnapshot failed: %v", err)
+	}
+
+	readBack, err := ReadCompressedSnapshot(snapPath)
+	if err != nil {
+		t.Fatalf("ReadCompressedSnapshot failed: %v", err)
+	}
+
+	expanded, err := readBack.Expand()
+	if err != nil {
+		t.Fatalf("Expand failed: %v", err)
+	}
+	if len(expanded) != 2 {
+		t.Fatalf("expected 2 expanded objects, got %d", len(expanded))
+	}
+
+	byID := make(map[string]map[string]any, len(expanded))
+	for _, obj := range expanded {
+		id, _ := obj["id"].(string)
+		byID[id] = obj
+	}
+
+	rm := byID["ROADMAP-1"]
+	if rm["version"] != "v0.11.49" {
+		t.Errorf("version corrupted during expand: got %v, want v0.11.49", rm["version"])
+	}
+	if rm["next_version"] != "v1.0.0" {
+		t.Errorf("next_version corrupted during expand: got %v, want v1.0.0", rm["next_version"])
+	}
+	if rm["tag"] != "t1-alpha" {
+		t.Errorf("tag corrupted during expand: got %v, want t1-alpha", rm["tag"])
+	}
+	if rm["f1_custom"] != "keep-field-name" {
+		t.Errorf("f1_custom field name corrupted during expand: got %v", rm["f1_custom"])
+	}
+	refs, ok := rm["criteria_refs"].([]any)
+	if !ok || len(refs) != 2 || refs[0] != "CRIT-1" || refs[1] != "CRIT-2" {
+		t.Errorf("criteria_refs corrupted during expand: got %#v", rm["criteria_refs"])
+	}
+}
