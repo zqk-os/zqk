@@ -24,3 +24,7 @@ subcommands:
     spec_ref: eval/validate_command.yaml
   - name: matrix
     spec_ref: eval/matrix_command.yaml
+  - name: parity
+    spec_ref: eval/parity_command.yaml
+  - name: reduce
+    spec_ref: eval/reduce_command.yaml

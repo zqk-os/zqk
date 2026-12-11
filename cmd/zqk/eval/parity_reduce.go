@@ -1,0 +1,485 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/eval"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
+)
+
+func newParityCmd() *cobra.Command {
+	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewEvalParityCommandBuilder(), &cobra.Command{
+		RunE: runEvalParity,
+	})
+}
+
+func newReduceCmd() *cobra.Command {
+	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewEvalReduceCommandBuilder(), &cobra.Command{
+		RunE: runEvalReduce,
+	})
+}
+
+func runEvalParity(cmd *cobra.Command, args []string) error {
+	targetsFlag, err := cmd.Flags().GetString("targets")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --targets: %w", err)
+	}
+	originalDir, err := cmd.Flags().GetString("original-dir")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --original-dir: %w", err)
+	}
+	scenarioSetPath, err := cmd.Flags().GetString("scenario-set")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --scenario-set: %w", err)
+	}
+	runsDir, err := cmd.Flags().GetString("runs-dir")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --runs-dir: %w", err)
+	}
+	preparedFile, err := cmd.Flags().GetString("prepared-context-file")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --prepared-context-file: %w", err)
+	}
+	minSamples, err := cmd.Flags().GetInt("min-samples")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --min-samples: %w", err)
+	}
+	saveGate, err := cmd.Flags().GetBool("save-gate")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --save-gate: %w", err)
+	}
+	formatFlag, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --format: %w", err)
+	}
+
+	if strings.TrimSpace(targetsFlag) == "" {
+		return errfmt.Errorf("--targets is required")
+	}
+	if strings.TrimSpace(scenarioSetPath) == "" {
+		return errfmt.Errorf("--scenario-set is required")
+	}
+
+	set, err := eval.LoadScenarioSet(scenarioSetPath)
+	if err != nil {
+		return err
+	}
+
+	root := resolveRoot(cmd)
+	var preparedOverride string
+	if strings.TrimSpace(preparedFile) != "" {
+		data, readErr := fileutil.ReadFile(preparedFile)
+		if readErr != nil {
+			return errfmt.Errorf("failed to read --prepared-context-file %s: %w", preparedFile, readErr)
+		}
+		preparedOverride = string(data)
+	}
+
+	rawTargets := splitCSVTargets(targetsFlag)
+	specs := make([]eval.ParityObjectSpec, 0, len(rawTargets))
+	for _, id := range rawTargets {
+		spec := buildParityObjectSpec(cmd, root, id, originalDir, preparedOverride)
+		specs = append(specs, spec)
+	}
+
+	cfg := eval.DefaultParityEvalConfig()
+	if minSamples > 0 {
+		cfg.MinSampleSize = minSamples
+	}
+	cfg.RunsDir = strings.TrimSpace(runsDir)
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	report, err := eval.RunParityEvaluation(ctx, specs, set, cfg)
+	if err != nil {
+		return err
+	}
+
+	if saveGate {
+		for _, res := range report.Results {
+			rec := eval.NewParityGateRecord(res)
+			if _, saveErr := eval.SaveParityGateRecord(root, rec); saveErr != nil {
+				return saveErr
+			}
+		}
+	}
+
+	return renderParityReport(cmd.OutOrStdout(), formatFlag, report)
+}
+
+func runEvalReduce(cmd *cobra.Command, args []string) error {
+	skillFlag, err := cmd.Flags().GetString("skill")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --skill: %w", err)
+	}
+	scenarioSetPath, err := cmd.Flags().GetString("scenario-set")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --scenario-set: %w", err)
+	}
+	baselineProbeOnly, err := cmd.Flags().GetBool("baseline-probe")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --baseline-probe: %w", err)
+	}
+	candidateFile, err := cmd.Flags().GetString("candidate-file")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --candidate-file: %w", err)
+	}
+	runsDir, err := cmd.Flags().GetString("runs-dir")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --runs-dir: %w", err)
+	}
+	repeats, err := cmd.Flags().GetInt("repeats")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --repeats: %w", err)
+	}
+	importedFlag, err := cmd.Flags().GetBool("imported")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --imported: %w", err)
+	}
+	forceFlag, err := cmd.Flags().GetBool("force")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --force: %w", err)
+	}
+	saveSnapshot, err := cmd.Flags().GetBool("save-snapshot")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --save-snapshot: %w", err)
+	}
+	formatFlag, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return errfmt.Errorf("failed to parse --format: %w", err)
+	}
+
+	if strings.TrimSpace(skillFlag) == "" {
+		return errfmt.Errorf("--skill is required")
+	}
+	if strings.TrimSpace(scenarioSetPath) == "" {
+		return errfmt.Errorf("--scenario-set is required")
+	}
+
+	set, err := eval.LoadScenarioSet(scenarioSetPath)
+	if err != nil {
+		return err
+	}
+
+	root := resolveRoot(cmd)
+	skillID, originalText, detectedImported, err := loadSkillForReduction(cmd, root, skillFlag)
+	if err != nil {
+		return err
+	}
+	isImported := importedFlag || detectedImported
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	// Pure baseline probe mode (--baseline-probe without --candidate-file) reports baseline vs with_skill
+	// and size/effect without mutating or reducing the skill.
+	if baselineProbeOnly && strings.TrimSpace(candidateFile) == "" {
+		probe, probeErr := eval.RunBaselineProbe(ctx, skillID, originalText, set, strings.TrimSpace(runsDir), nil)
+		if probeErr != nil {
+			return probeErr
+		}
+		return renderBaselineProbeReport(cmd.OutOrStdout(), formatFlag, probe)
+	}
+
+	var candidateText string
+	if strings.TrimSpace(candidateFile) != "" {
+		data, readErr := fileutil.ReadFile(candidateFile)
+		if readErr != nil {
+			return errfmt.Errorf("failed to read --candidate-file %s: %w", candidateFile, readErr)
+		}
+		candidateText = string(data)
+	}
+
+	result, err := eval.EvaluateSkillReduction(ctx, eval.SkillReductionInput{
+		ProjectRoot:   root,
+		SkillID:       skillID,
+		OriginalText:  originalText,
+		CandidateText: candidateText,
+		Imported:      isImported,
+		Force:         forceFlag,
+		ScenarioSet:   set,
+		RunsDir:       strings.TrimSpace(runsDir),
+		Repeats:       repeats,
+		SaveSnapshot:  saveSnapshot,
+	})
+	if err != nil {
+		return err
+	}
+
+	return renderReductionReport(cmd.OutOrStdout(), formatFlag, result)
+}
+
+func splitCSVTargets(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, preparedOverride string) eval.ParityObjectSpec {
+	spec := eval.ParityObjectSpec{
+		ObjectID:            target,
+		ObjectKind:          objects.KindAgentSkill,
+		PreparedContextText: preparedOverride,
+	}
+	if strings.HasPrefix(strings.ToUpper(target), "PER-") {
+		spec.ObjectKind = objects.KindPersona
+	}
+
+	// Check if originalDir points to a single file or directory containing the target markdown file.
+	if strings.TrimSpace(originalDir) != "" {
+		spec.SearchDirs = []string{originalDir}
+		if info, err := fileutil.Stat(originalDir); err == nil {
+			if !info.IsDir() {
+				spec.OriginalEntryPath = originalDir
+			} else {
+				for _, cand := range []string{
+					filepath.Join(originalDir, target+".md"),
+					filepath.Join(originalDir, strings.ToLower(target)+".md"),
+					filepath.Join(originalDir, target, "SKILL.md"),
+					filepath.Join(originalDir, "SKILL.md"),
+				} {
+					if fi, sErr := fileutil.Stat(cand); sErr == nil && !fi.IsDir() {
+						spec.OriginalEntryPath = cand
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// If target itself is a readable file path, use it as the original entry path when none was resolved.
+	if spec.OriginalEntryPath == "" {
+		if info, err := fileutil.Stat(target); err == nil && !info.IsDir() {
+			spec.OriginalEntryPath = target
+			spec.ObjectID = strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+		}
+	}
+
+	// Attempt to hydrate Arm B kernel text from storage if not overridden by --prepared-context-file.
+	if spec.PreparedContextText == "" {
+		if st := existingStorageProvider(cmd, root); st != nil {
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			secCtx := pkgctx.GetSecurityContext(ctx)
+			if secCtx == nil {
+				secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
+			}
+			if obj, err := st.Read(ctx, secCtx, target); err == nil && obj != nil {
+				if kind, ok := obj[objects.FieldKeyKind].(string); ok && strings.TrimSpace(kind) != "" {
+					spec.ObjectKind = kind
+				}
+				if instr, ok := obj[objects.FieldKeyInstructions].(string); ok && strings.TrimSpace(instr) != "" {
+					spec.PreparedContextText = instr
+				} else if desc, ok := obj[objects.FieldKeyDescription].(string); ok && strings.TrimSpace(desc) != "" {
+					spec.PreparedContextText = desc
+				}
+			}
+		}
+	}
+	return spec
+}
+
+func loadSkillForReduction(cmd *cobra.Command, root, skillRef string) (string, string, bool, error) {
+	trimmed := strings.TrimSpace(skillRef)
+	// 1. Direct file on disk.
+	if info, err := fileutil.Stat(trimmed); err == nil && !info.IsDir() {
+		data, readErr := fileutil.ReadFile(trimmed)
+		if readErr != nil {
+			return "", "", false, errfmt.Errorf("failed to read skill file %s: %w", trimmed, readErr)
+		}
+		id := strings.TrimSuffix(filepath.Base(trimmed), filepath.Ext(trimmed))
+		if strings.EqualFold(id, "SKILL") {
+			id = filepath.Base(filepath.Dir(trimmed))
+		}
+		return id, string(data), false, nil
+	}
+
+	// 2. Kernel object from storage.
+	if st := existingStorageProvider(cmd, root); st != nil {
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		secCtx := pkgctx.GetSecurityContext(ctx)
+		if secCtx == nil {
+			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
+		}
+		obj, err := st.Read(ctx, secCtx, trimmed)
+		if err != nil {
+			return "", "", false, errfmt.Errorf("failed to load skill %s from storage: %w", trimmed, err)
+		}
+		if obj == nil {
+			return "", "", false, errfmt.Errorf("skill %s not found", trimmed)
+		}
+		instr, _ := obj[objects.FieldKeyInstructions].(string)
+		if strings.TrimSpace(instr) == "" {
+			instr, _ = obj[objects.FieldKeyDescription].(string)
+		}
+		if strings.TrimSpace(instr) == "" {
+			return "", "", false, errfmt.Errorf("skill %s does not contain instructions", trimmed)
+		}
+		imported := isObjectMarkedImported(obj)
+		return trimmed, instr, imported, nil
+	}
+
+	return "", "", false, errfmt.Errorf("skill %s not found as a file or kernel object", trimmed)
+}
+
+func isObjectMarkedImported(obj map[string]any) bool {
+	if obj == nil {
+		return false
+	}
+	if v, ok := obj["imported"].(bool); ok && v {
+		return true
+	}
+	for _, key := range []string{"source_path", "imported_from", "origin_path"} {
+		if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func renderParityReport(out io.Writer, formatFlag string, report *eval.ParityEvalReport) error {
+	switch strings.ToLower(strings.TrimSpace(formatFlag)) {
+	case "json":
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, string(data))
+		return nil
+	case "yaml", "yml":
+		data, err := yaml.Marshal(report)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, string(data))
+		return nil
+	default:
+		fmt.Fprintln(out, "================================================================================")
+		fmt.Fprintln(out, "  Import Parity Evaluation (original_prompt vs kernel_graph)")
+		fmt.Fprintln(out, "================================================================================")
+		for _, r := range report.Results {
+			fmt.Fprintf(out, "Object: %s (%s)\n", r.ObjectID, r.ObjectKind)
+			fmt.Fprintf(out, "  Verdict       : %s (parity_shown=%v)\n", r.Verdict, r.ParityShown)
+			fmt.Fprintf(out, "  Pass Rates    : original=%.2f (crit_fail=%d) | kernel=%.2f (crit_fail=%d) | samples=%d\n",
+				r.OriginalPassRate, r.OriginalCriticalFailures, r.KernelPassRate, r.KernelCriticalFailures, r.SampleSize)
+			fmt.Fprintf(out, "  Delivery Diff : %s (orig=%dw/%dtok, kernel=%dw/%dtok)\n",
+				r.DeliveryDiff.Summary, r.DeliveryDiff.OriginalWords, r.DeliveryDiff.OriginalTokens,
+				r.DeliveryDiff.KernelWords, r.DeliveryDiff.KernelTokens)
+			for _, d := range r.DifferingItems {
+				fmt.Fprintf(out, "  Item Diff     : %s/%s (critical=%v) orig=%.2f -> kernel=%.2f (delta=%+.2f)\n",
+					d.ScenarioID, d.ItemID, d.Critical, d.OriginalPassRate, d.KernelPassRate, d.Delta)
+			}
+			for _, note := range r.CauseNotes {
+				fmt.Fprintf(out, "  Cause Note    : %s\n", note)
+			}
+			fmt.Fprintln(out)
+		}
+		return nil
+	}
+}
+
+func renderBaselineProbeReport(out io.Writer, formatFlag string, report *eval.BaselineProbeReport) error {
+	switch strings.ToLower(strings.TrimSpace(formatFlag)) {
+	case "json":
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, string(data))
+		return nil
+	case "yaml", "yml":
+		data, err := yaml.Marshal(report)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, string(data))
+		return nil
+	default:
+		fmt.Fprintln(out, "================================================================================")
+		fmt.Fprintf(out, "  Skill Baseline Probe: %s\n", report.SkillID)
+		fmt.Fprintln(out, "================================================================================")
+		fmt.Fprintf(out, "Baseline Pass Rate   : %.2f\n", report.BaselinePassRate)
+		fmt.Fprintf(out, "With-Skill Pass Rate : %.2f\n", report.WithSkillPassRate)
+		fmt.Fprintf(out, "Size & Effect        : %d words (~%d tokens), %d item(s) moved\n",
+			report.SizeEffect.Words, report.SizeEffect.EstimatedTokens, report.SizeEffect.ItemsMovedCount)
+		fmt.Fprintf(out, "Recommendation       : %s\n", report.Recommendation)
+		if report.RemovalOrContractCandidate {
+			fmt.Fprintln(out, "  [!] Moves 0 rubric items over baseline — candidate for removal or reduction to a short output contract.")
+		}
+		for _, m := range report.MovedItems {
+			fmt.Fprintf(out, "  + Moved     : %s/%s (critical=%v) %.2f -> %.2f (%+.2f)\n",
+				m.ScenarioID, m.ItemID, m.Critical, m.BaselinePassRate, m.WithSkillPassRate, m.Delta)
+		}
+		for _, r := range report.RegressedItems {
+			fmt.Fprintf(out, "  - Regressed : %s/%s (critical=%v) %.2f -> %.2f (%+.2f)\n",
+				r.ScenarioID, r.ItemID, r.Critical, r.BaselinePassRate, r.WithSkillPassRate, r.Delta)
+		}
+		return nil
+	}
+}
+
+func renderReductionReport(out io.Writer, formatFlag string, res *eval.SkillReductionResult) error {
+	switch strings.ToLower(strings.TrimSpace(formatFlag)) {
+	case "json":
+		data, err := json.MarshalIndent(res, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, string(data))
+		return nil
+	case "yaml", "yml":
+		data, err := yaml.Marshal(res)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(out, string(data))
+		return nil
+	default:
+		fmt.Fprintln(out, "================================================================================")
+		fmt.Fprintf(out, "  Skill Reduction Evaluation: %s\n", res.SkillID)
+		fmt.Fprintln(out, "================================================================================")
+		fmt.Fprintf(out, "Accepted        : %v (%s)\n", res.Accepted, res.Recommendation)
+		fmt.Fprintf(out, "Size Delta      : %d -> %d words (saved %d words, ~%d tokens)\n",
+			res.OriginalWords, res.CandidateWords, res.WordsSaved, res.TokensSaved)
+		fmt.Fprintf(out, "Held-Out Rate   : original=%.2f -> candidate=%.2f (critical failures=%d, held-out scenarios=%d)\n",
+			res.OriginalHeldOutPassRate, res.CandidateHeldOutRate, res.CandidateCriticalFails, res.HeldOutScenariosCount)
+		fmt.Fprintf(out, "Size & Effect   : %d words (~%d tokens), %d item(s) moved, costly_low_effect=%v\n",
+			res.SizeEffect.Words, res.SizeEffect.EstimatedTokens, res.SizeEffect.ItemsMovedCount, res.SizeEffect.CostlyLowEffect)
+		if res.Ambiguity != nil {
+			fmt.Fprintf(out, "Ambiguity Check : flagged=%v (orig_disagree=%.3f, cand_disagree=%.3f, repeats=%d)\n",
+				res.Ambiguity.AmbiguityFlagged, res.Ambiguity.OriginalDisagreement, res.Ambiguity.CandidateDisagreement, res.Ambiguity.RepeatsEvaluated)
+		}
+		if res.PreservedSnapshot != nil {
+			fmt.Fprintf(out, "Snapshot Saved  : %s (%s)\n", res.PreservedSnapshot.SnapshotID, res.PreservedSnapshot.RecoverablePath)
+		}
+		for _, reason := range res.Reasons {
+			fmt.Fprintf(out, "  • %s\n", reason)
+		}
+		return nil
+	}
+}

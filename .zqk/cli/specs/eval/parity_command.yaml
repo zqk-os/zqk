@@ -1,0 +1,63 @@
+$schema: ../_schemas/command_spec.schema.json
+name: parity
+short: Evaluate import parity between original prompt-driven skills/personas and kernel graph delivery
+description: |
+  Compares Arm A (original prompt-driven markdown files, following linked skill names)
+  against Arm B (imported agent_skill/persona objects delivered via prepare-context)
+  on the same scenarios using blind rubric grading. Reports per-object verdicts
+  (at_least_as_good, worse, indistinguishable), differing rubric items, delivery diffs
+  (dropped/summarized linked skills or injected code steps), and persists parity gate records.
+flags:
+  - name: targets
+    shorthand: t
+    type: string
+    default: ""
+    required: true
+    description: "Comma-separated imported skill or persona IDs (or paths) to evaluate"
+  - name: original-dir
+    type: string
+    default: ""
+    required: false
+    description: "Path to original prompt-driven markdown file or directory"
+  - name: scenario-set
+    shorthand: s
+    type: string
+    default: ""
+    required: true
+    description: "Path to scenario set YAML file or directory"
+  - name: runs-dir
+    type: string
+    default: ""
+    required: false
+    description: "Optional directory containing pre-executed arm run folders"
+  - name: prepared-context-file
+    type: string
+    default: ""
+    required: false
+    description: "Optional file containing prepared context text for Arm B"
+  - name: min-samples
+    type: int
+    default: 3
+    required: false
+    description: "Minimum paired item samples required before declaring parity"
+  - name: save-gate
+    type: bool
+    default: true
+    required: false
+    description: "Persist parity gate record for downstream reduction/edit workflows"
+  - name: format
+    shorthand: f
+    type: string
+    default: table
+    required: false
+    description: "Output format (table, json, yaml)"
+help:
+  examples:
+    - comment: Run import parity evaluation for imported skills against a scenario set
+      command: "%s eval parity --targets SKILL-001 --original-dir ./skills --scenario-set ./scenarios.yaml"
+    - comment: Output parity verdicts and delivery diffs in JSON format
+      command: "%s eval parity --targets SKILL-001,PER-001 --original-dir ./skills --scenario-set ./scenarios.yaml -f json"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
