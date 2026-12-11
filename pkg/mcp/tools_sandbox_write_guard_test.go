@@ -123,6 +123,8 @@ func TestMCPWriteGuard_CodeExecAndTamperPathsBlocked(t *testing.T) {
 		".zqk/cli/specs/cmd.yaml",
 		".zqk/ides/cursor.json",
 		".zqk/config/config.yaml",
+		".zqk/credentials",
+		".zqk/keystore/cred_signing.key",
 		"gc",
 	}
 
@@ -131,7 +133,14 @@ func TestMCPWriteGuard_CodeExecAndTamperPathsBlocked(t *testing.T) {
 			objects.FieldKeyPath:    rel,
 			objects.FieldKeyContent: "[core]\n\tfsmonitor = true\n",
 		})
-		require.Errorf(t, err, "expected MCP write to protected path %q to be denied", rel)
+		require.Errorf(t, err, "expected zqk_write_file to protected path %q to be denied", rel)
+		assert.Contains(t, err.Error(), "access denied")
+
+		_, err = srv.handleAgentWriteCodeTool(context.Background(), map[string]any{
+			objects.FieldKeyPath:    rel,
+			objects.FieldKeyContent: "[core]\n\tfsmonitor = true\n",
+		})
+		require.Errorf(t, err, "expected zqk_write_code to protected path %q to be denied", rel)
 		assert.Contains(t, err.Error(), "access denied")
 	}
 

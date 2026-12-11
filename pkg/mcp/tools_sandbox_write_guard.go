@@ -34,6 +34,8 @@ var mcpDeniedWritePaths = []deniedWritePathRule{
 	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "cli", "specs")), reason: "kernel CLI command specs are protected"},
 	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "ides")), reason: "IDE integration configs are protected"},
 	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "config")), reason: "kernel configuration is protected"},
+	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.CredentialsFile)), reason: "project credentials are protected"},
+	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "keystore")), reason: "project keystore is protected"},
 }
 
 // checkMCPWritePathDenylist rejects workspace-relative paths that target guarded

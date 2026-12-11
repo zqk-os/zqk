@@ -269,20 +269,24 @@ updated_at: %s
 	}
 
 	if hash, err := cas.GetIndex().GetHash(accID); err == nil && hash != "" {
-		credPath := paths.CredentialsPath(projectRoot)
-		if !fileutil.Exists(credPath) {
-			_ = authcred.WriteSignedCredential(credPath, projectRoot, accID, 0)
-		}
+		ensureProjectSignedCredential(projectRoot, accID)
 		return nil
 	}
 	if err := cas.Create(accID, []byte(content)); err != nil {
 		return err
 	}
+	ensureProjectSignedCredential(projectRoot, accID)
+	return nil
+}
+
+// ensureProjectSignedCredential writes a signed project-local credential envelope when the
+// credentials file is absent, unsigned (e.g. legacy v0.11.11 bare ACC-* token), or fails
+// verification for projectRoot (#2699). Existing valid signed envelopes are preserved.
+func ensureProjectSignedCredential(projectRoot, accID string) {
 	credPath := paths.CredentialsPath(projectRoot)
-	if !fileutil.Exists(credPath) {
+	if authcred.NeedsSignedCredentialUpgrade(credPath, projectRoot) {
 		_ = authcred.WriteSignedCredential(credPath, projectRoot, accID, 0)
 	}
-	return nil
 }
 
 func buildProjectConfigContent(projectName, template string) string {

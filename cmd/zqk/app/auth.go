@@ -100,12 +100,32 @@ func runLogin(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Persist a signed credential envelope to ~/<brand-data-dir>/credentials
+	hadSigningKey := authcred.HasCredentialSigningKey()
 	home, err := fileutil.UserHomeDir()
 	if err == nil {
 		credDir := filepath.Join(home, paths.ProjectDataDir)
 		_ = fileutil.MkdirAll(credDir, paths.DirPerm700)
 		credPath := filepath.Join(credDir, paths.CredentialsFile)
 		_ = authcred.WriteSignedCredential(credPath, "", sessionID, 0)
+	}
+
+	// Upgrade an existing unsigned/invalid project-local credentials file (e.g. pre-v0.11.12 bare
+	// ACC-* token) so initializing the out-of-tree signing key does not brick this workspace (#2699).
+	localCredPath := paths.CredentialsPath(projectRoot)
+	if fileutil.IsRegularFile(localCredPath) && authcred.NeedsSignedCredentialUpgrade(localCredPath, projectRoot) {
+		if writeErr := authcred.WriteSignedCredential(localCredPath, projectRoot, accountID, 0); writeErr == nil {
+			logging.Fluent(logger).Info("Upgraded project credentials file to signed envelope").
+				String("path", localCredPath).
+				Log()
+		}
+	}
+	if !hadSigningKey && authcred.HasCredentialSigningKey() {
+		logging.Fluent(logger).Info(
+			fmt.Sprintf("Initialized out-of-tree credential signing key; upgrade any other pre-v0.11.12 workspaces via '%s' or '%s'",
+				paths.CLIUsage("auth login"),
+				paths.CLIUsage("system init --force"),
+			),
+		).Log()
 	}
 
 	// Hint for tying session to this shell (env is process-specific; file is shared across terminals)
