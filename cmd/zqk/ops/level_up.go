@@ -3,6 +3,7 @@ package ops
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -10,6 +11,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/llm"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -87,6 +89,14 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("agent_skill %s does not contain valid instructions", skillID)
 	}
 
+	var scenarioSetPath string
+	if flag := cmd.Flags().Lookup("scenario-set"); flag != nil {
+		scenarioSetPath = strings.TrimSpace(flag.Value.String())
+	}
+	if scenarioSetPath != "" {
+		return runLevelUpWithScenarioSet(cmd, skillID, instructions, scenarioSetPath)
+	}
+
 	cfg := llm.DefaultConfig(ctx)
 	if flag := cmd.Flags().Lookup("timeout"); flag != nil && flag.Changed {
 		if flagTimeout, parseErr := cmd.Flags().GetDuration("timeout"); parseErr == nil && flagTimeout > 0 {
@@ -94,7 +104,14 @@ func runLevelUp(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if !isLLMProviderConfigured(cfg) {
-		return fmt.Errorf("no LLM provider configured for ops level-up; configure LLM_PROVIDER, LLM_BASE_URL, LLM_CHAT_MODEL (and LLM_API_KEY for remote providers) or llm settings in config/zqk.yaml")
+		starterTypes := strings.Join(eval.ListStarterRubricTypes(), ", ")
+		exampleCmd := paths.CLIInvocation(fmt.Sprintf("ops level-up %s --scenario-set ./eval-scenarios", skillID))
+		return fmt.Errorf(
+			"no LLM provider configured for ops level-up; configure LLM_PROVIDER, LLM_BASE_URL, LLM_CHAT_MODEL (and LLM_API_KEY for remote providers) or llm settings in config/zqk.yaml.\n"+
+				"Alternatively, run rubric-based skill evaluation offline with --scenario-set <dir/file> (starter rubrics available: %s).\n"+
+				"Example: %s",
+			starterTypes, exampleCmd,
+		)
 	}
 
 	displayProvider := strings.TrimSpace(cfg.Provider)
@@ -204,4 +221,98 @@ func loadSkillEvaluatorPrompt(ctx context.Context, st storage.ObjectStorageProvi
 		}
 	}
 	return skillEvaluatorFallbackPrompt
+}
+
+func runLevelUpWithScenarioSet(cmd *cobra.Command, skillID, instructions, scenarioSetPath string) error {
+	set, err := eval.LoadScenarioSet(scenarioSetPath)
+	if err != nil {
+		return fmt.Errorf("ops level-up: failed to load scenario set %s: %w", scenarioSetPath, err)
+	}
+
+	skillHash := eval.HashSkillText(instructions)
+	devScenarios := eval.FilterScenariosForPhase(set.Scenarios, false)
+	heldOutExcluded := len(set.Scenarios) - len(devScenarios)
+
+	rubricByID := make(map[string]eval.EvalRubric, len(set.Rubrics))
+	for _, r := range set.Rubrics {
+		rubricByID[r.ID] = r
+	}
+
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Evaluating skill: %s\n", skillID)
+	fmt.Fprintf(out, "Skill Text Hash: %s\n", skillHash)
+	fmt.Fprintf(out, "Scenario Set: %s (dev scenarios: %d, held-out excluded: %d)\n\n", scenarioSetPath, len(devScenarios), heldOutExcluded)
+
+	if len(devScenarios) == 0 {
+		return fmt.Errorf("ops level-up: scenario set %s has no development scenarios (all %d scenario(s) marked held_out)", scenarioSetPath, heldOutExcluded)
+	}
+
+	var allRows []eval.EvalResultRow
+	for _, sc := range devScenarios {
+		rubric, ok := rubricByID[sc.RubricID]
+		if !ok {
+			if starter, found := eval.GetStarterRubric(sc.RubricID); found {
+				rubric = starter
+				ok = true
+			}
+		}
+		if !ok {
+			return fmt.Errorf("ops level-up: scenario %s references unknown rubric %q (available starter rubrics: %s)",
+				sc.ID, sc.RubricID, strings.Join(eval.ListStarterRubricTypes(), ", "))
+		}
+
+		runDir := set.BaseDir
+		if strings.TrimSpace(sc.FixturesDir) != "" {
+			if filepath.IsAbs(sc.FixturesDir) {
+				runDir = sc.FixturesDir
+			} else {
+				runDir = filepath.Join(set.BaseDir, sc.FixturesDir)
+			}
+		}
+
+		baselineHashes, hashErr := eval.ComputeDirectoryHashes(runDir, sc.ProtectedFiles)
+		if hashErr != nil {
+			return fmt.Errorf("ops level-up: scenario %s baseline hash error: %w", sc.ID, hashErr)
+		}
+
+		report, gradeErr := eval.GradeRunBlind(eval.BlindGradeRequest{
+			RunDir:         runDir,
+			BaselineDir:    runDir,
+			BaselineHashes: baselineHashes,
+			ScenarioID:     sc.ID,
+			Rubric:         rubric,
+		})
+		if gradeErr != nil {
+			return fmt.Errorf("ops level-up: scenario %s grading failed: %w", sc.ID, gradeErr)
+		}
+
+		rows := eval.AttachRunMetadata(report, 1, eval.EvalArmSkillText, fmt.Sprintf("run-%s-1", sc.ID), skillHash)
+		allRows = append(allRows, rows...)
+
+		status := "FAIL"
+		if report.AllPassed {
+			status = "PASS"
+		}
+		fmt.Fprintf(out, "  [%s] %s (%s) — %d/%d items passed (score: %.2f/5.0, critical failures: %d)\n",
+			status, sc.ID, sc.Title, report.PassedItems, report.TotalItems, report.Score, report.CriticalFailures)
+		for _, item := range report.Items {
+			mark := "PASS"
+			if !item.Pass {
+				mark = "FAIL"
+			}
+			fmt.Fprintf(out, "    - [%s] %s (%s): %s\n", mark, item.ItemID, item.CheckType, item.Detail)
+		}
+	}
+
+	exitEval := eval.EvaluateExitCriteria(eval.ExitEvaluationInput{
+		Scenarios:        set.Scenarios,
+		Rows:             allRows,
+		CandidateArm:     eval.EvalArmSkillText,
+		CurrentIteration: 1,
+		FinalPhase:       false,
+		Criteria:         eval.DefaultExitCriteriaConfig(),
+	})
+	fmt.Fprintf(out, "\nExit Criteria Status: %s (pass_rate=%.2f, critical_failures=%d)\n",
+		exitEval.Reason, exitEval.CandidatePassRate, exitEval.CriticalFailures)
+	return nil
 }

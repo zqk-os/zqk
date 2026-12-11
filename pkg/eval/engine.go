@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,14 +63,33 @@ func (e *Engine) Execute(ctx context.Context, tmpl *EvalTemplate, targetOverride
 		result.Violations = append(result.Violations, violations...)
 	}
 
-	// 3. Compute dimension scores
+	// 2b. Execute prose and file-state fast-path rules and rubric items
+	proseViolations := e.evaluateProseAndFileRules(tmpl, targetOverride, filesToScan)
+	result.Violations = append(result.Violations, proseViolations...)
+
+	// 3. Compute dimension scores and pass/fail thresholds
+	computeEvalScores(tmpl, result)
+	evaluateEvalThresholds(tmpl, result)
+
+	// 5. Automated remediation minting
+	if !result.Passed && tmpl.Remediation.AutoMint {
+		remediationID, err := e.mintRemediation(ctx, tmpl, result)
+		if err == nil && remediationID != "" {
+			result.Remediations = append(result.Remediations, remediationID)
+		}
+	}
+
+	return result, nil
+}
+
+func computeEvalScores(tmpl *EvalTemplate, result *EvalResult) {
 	var totalWeight float64
 	var weightedSum float64
 
 	for dimName, dimSpec := range tmpl.Dimensions {
 		score := maxDiamondScore
 		for _, v := range result.Violations {
-			if strings.EqualFold(v.Rule, dimName) || dimName == "HCODE" {
+			if violationAppliesToDimension(v, dimName, tmpl.Dimensions) {
 				if v.Severity == "blocker" {
 					score -= penaltyPerBlock
 				} else {
@@ -87,11 +107,24 @@ func (e *Engine) Execute(ctx context.Context, tmpl *EvalTemplate, targetOverride
 
 	if totalWeight > 0 {
 		result.CompositeScore = weightedSum / totalWeight
-	} else {
-		result.CompositeScore = maxDiamondScore
+		return
 	}
 
-	// 4. Determine pass/fail thresholds
+	score := maxDiamondScore
+	for _, v := range result.Violations {
+		if v.Severity == "blocker" {
+			score -= penaltyPerBlock
+		} else {
+			score -= penaltyPerWarn
+		}
+	}
+	if score < minDiamondScore {
+		score = minDiamondScore
+	}
+	result.CompositeScore = score
+}
+
+func evaluateEvalThresholds(tmpl *EvalTemplate, result *EvalResult) {
 	result.Passed = true
 	for _, v := range result.Violations {
 		if v.Severity == "blocker" {
@@ -112,16 +145,6 @@ func (e *Engine) Execute(ctx context.Context, tmpl *EvalTemplate, targetOverride
 			})
 		}
 	}
-
-	// 5. Automated remediation minting
-	if !result.Passed && tmpl.Remediation.AutoMint {
-		remediationID, err := e.mintRemediation(ctx, tmpl, result)
-		if err == nil && remediationID != "" {
-			result.Remediations = append(result.Remediations, remediationID)
-		}
-	}
-
-	return result, nil
 }
 
 func (e *Engine) resolveTargetFiles(tmpl *EvalTemplate, targetOverride string) ([]string, error) {
@@ -138,12 +161,16 @@ func (e *Engine) resolveTargetFiles(tmpl *EvalTemplate, targetOverride string) (
 			return []string{searchTarget}, nil
 		}
 		// Walk target directory
+		includeAllFiles := hasProseOrFileRules(tmpl)
 		if walkErr := filepath.WalkDir(fullPath, func(path string, d fileutil.DirEntry, err error) error {
 			if err != nil || d == nil || d.IsDir() {
 				return nil
 			}
 			rel, relErr := filepath.Rel(e.projectRoot, path)
-			if relErr == nil && strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") {
+			if relErr != nil {
+				return nil
+			}
+			if includeAllFiles || (strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go")) {
 				files = append(files, rel)
 			}
 			return nil
@@ -268,4 +295,224 @@ func (e *Engine) mintRemediation(ctx context.Context, tmpl *EvalTemplate, result
 	tdeID := fmt.Sprintf("TD-EVAL-%d", time.Now().UnixNano()%1000000)
 	// Return the receipt identifier
 	return tdeID, nil
+}
+
+func hasProseOrFileRules(tmpl *EvalTemplate) bool {
+	if tmpl == nil {
+		return false
+	}
+	if len(tmpl.RubricItems) > 0 {
+		return true
+	}
+	for _, r := range tmpl.FastPath.Rules {
+		trimmed := strings.TrimSpace(r)
+		if trimmed != "" && trimmed != "no_raw_os_calls" {
+			return true
+		}
+	}
+	return false
+}
+
+func violationAppliesToDimension(v Violation, dimName string, dims map[string]DimensionSpec) bool {
+	if strings.EqualFold(v.Rule, dimName) || dimName == "HCODE" {
+		return true
+	}
+	// If the rule matches another specific dimension, don't double-penalize this one.
+	for other := range dims {
+		if strings.EqualFold(v.Rule, other) {
+			return false
+		}
+	}
+	// General prose/rubric/fast-path rules affect all dimensions when no HCODE dimension exists.
+	return true
+}
+
+func (e *Engine) evaluateProseAndFileRules(tmpl *EvalTemplate, targetOverride string, filesToScan []string) []Violation {
+	var violations []Violation
+	if tmpl == nil {
+		return violations
+	}
+
+	runDir := e.projectRoot
+	if trimmed := strings.TrimSpace(targetOverride); trimmed != "" {
+		candidate := filepath.Join(e.projectRoot, trimmed)
+		if info, err := fileutil.Stat(candidate); err == nil {
+			if info.IsDir() {
+				runDir = candidate
+			} else {
+				runDir = filepath.Dir(candidate)
+			}
+		}
+	}
+
+	baselineDir := ""
+	if trimmed := strings.TrimSpace(tmpl.Target.BaselineDir); trimmed != "" {
+		if filepath.IsAbs(trimmed) {
+			baselineDir = trimmed
+		} else {
+			baselineDir = filepath.Join(e.projectRoot, trimmed)
+		}
+	}
+
+	// 1. Evaluate declarative RubricItems on the template.
+	for _, item := range tmpl.RubricItems {
+		pass, detail := evaluateRubricItem(runDir, baselineDir, nil, item)
+		if !pass {
+			violations = append(violations, Violation{
+				File:     item.Target,
+				Rule:     item.ID,
+				Severity: "blocker",
+				Message:  detail,
+			})
+		}
+	}
+
+	// 2. Evaluate prose/file-state FastPath.Rules expressions.
+	for _, rawRule := range tmpl.FastPath.Rules {
+		rule := strings.TrimSpace(rawRule)
+		if rule == "" || rule == "no_raw_os_calls" {
+			continue
+		}
+		if v, failed := e.evaluateFastPathRule(rule, filesToScan, baselineDir); failed {
+			violations = append(violations, v)
+		}
+	}
+
+	return violations
+}
+
+func (e *Engine) evaluateFastPathRule(rule string, filesToScan []string, baselineDir string) (Violation, bool) {
+	parts := strings.SplitN(rule, ":", 2)
+	if len(parts) != 2 {
+		return Violation{
+			Rule:     rule,
+			Severity: "blocker",
+			Message:  fmt.Sprintf("unrecognized fast_path rule %q matched nothing", rule),
+		}, true
+	}
+
+	checkType := strings.TrimSpace(parts[0])
+	arg := strings.TrimSpace(parts[1])
+
+	switch checkType {
+	case CheckTypeTextPresent:
+		return e.evalFastPathTextPresent(arg, filesToScan)
+	case CheckTypeTextAbsent:
+		return e.evalFastPathTextAbsent(arg, filesToScan)
+	case CheckTypeLineLimit:
+		maxLines, err := strconv.Atoi(arg)
+		if err != nil || maxLines <= 0 {
+			return Violation{Rule: checkType, Severity: "blocker", Message: fmt.Sprintf("invalid line_limit value %q", arg)}, true
+		}
+		return e.evalFastPathLineLimit(maxLines, filesToScan)
+	case CheckTypeWordLimit:
+		maxWords, err := strconv.Atoi(arg)
+		if err != nil || maxWords <= 0 {
+			return Violation{Rule: checkType, Severity: "blocker", Message: fmt.Sprintf("invalid word_limit value %q", arg)}, true
+		}
+		return e.evalFastPathWordLimit(maxWords, filesToScan)
+	case CheckTypeNewFileMatching:
+		for _, rel := range filesToScan {
+			if matchesFilePattern(filepath.ToSlash(rel), arg) {
+				return Violation{}, false
+			}
+		}
+		return Violation{
+			Rule:     CheckTypeNewFileMatching,
+			Severity: "blocker",
+			Message:  fmt.Sprintf("no target file matched pattern %q", arg),
+		}, true
+	case CheckTypeFileUnchanged:
+		targetAndHash := strings.SplitN(arg, ":", 2)
+		target := strings.TrimSpace(targetAndHash[0])
+		var hashes map[string]string
+		if len(targetAndHash) == 2 && strings.TrimSpace(targetAndHash[1]) != "" {
+			hashes = map[string]string{filepath.ToSlash(filepath.Clean(target)): strings.TrimSpace(targetAndHash[1])}
+		}
+		pass, detail := evalFileUnchanged(e.projectRoot, baselineDir, hashes, RubricItem{
+			ID:        CheckTypeFileUnchanged,
+			CheckType: CheckTypeFileUnchanged,
+			Target:    target,
+		})
+		if !pass {
+			return Violation{File: target, Rule: CheckTypeFileUnchanged, Severity: "blocker", Message: detail}, true
+		}
+		return Violation{}, false
+	default:
+		return Violation{
+			Rule:     rule,
+			Severity: "blocker",
+			Message:  fmt.Sprintf("unsupported fast_path rule %q matched nothing", rule),
+		}, true
+	}
+}
+
+func (e *Engine) evalFastPathTextPresent(pattern string, filesToScan []string) (Violation, bool) {
+	if pattern == "" {
+		return Violation{Rule: CheckTypeTextPresent, Severity: "blocker", Message: "text_present pattern cannot be empty"}, true
+	}
+	for _, rel := range filesToScan {
+		pass, detail := evalTextPresent(e.projectRoot, RubricItem{
+			ID:        CheckTypeTextPresent,
+			CheckType: CheckTypeTextPresent,
+			Target:    rel,
+			Pattern:   pattern,
+		})
+		if pass && detail != "" {
+			return Violation{}, false
+		}
+	}
+	return Violation{
+		Rule:     CheckTypeTextPresent,
+		Severity: "blocker",
+		Message:  fmt.Sprintf("required pattern %q not found in %d target file(s)", pattern, len(filesToScan)),
+	}, true
+}
+
+func (e *Engine) evalFastPathTextAbsent(pattern string, filesToScan []string) (Violation, bool) {
+	if pattern == "" {
+		return Violation{Rule: CheckTypeTextAbsent, Severity: "blocker", Message: "text_absent pattern cannot be empty"}, true
+	}
+	for _, rel := range filesToScan {
+		pass, detail := evalTextAbsent(e.projectRoot, RubricItem{
+			ID:        CheckTypeTextAbsent,
+			CheckType: CheckTypeTextAbsent,
+			Target:    rel,
+			Pattern:   pattern,
+		})
+		if !pass {
+			return Violation{File: rel, Rule: CheckTypeTextAbsent, Severity: "blocker", Message: detail}, true
+		}
+	}
+	return Violation{}, false
+}
+
+func (e *Engine) evalFastPathLineLimit(maxLines int, filesToScan []string) (Violation, bool) {
+	for _, rel := range filesToScan {
+		pass, detail := evalLineLimit(e.projectRoot, RubricItem{
+			ID:        CheckTypeLineLimit,
+			CheckType: CheckTypeLineLimit,
+			Target:    rel,
+			MaxLines:  maxLines,
+		})
+		if !pass {
+			return Violation{File: rel, Rule: CheckTypeLineLimit, Severity: "blocker", Message: detail}, true
+		}
+	}
+	return Violation{}, false
+}
+
+func (e *Engine) evalFastPathWordLimit(maxWords int, filesToScan []string) (Violation, bool) {
+	for _, rel := range filesToScan {
+		pass, detail := evalWordLimit(e.projectRoot, RubricItem{
+			ID:        CheckTypeWordLimit,
+			CheckType: CheckTypeWordLimit,
+			Target:    rel,
+			MaxWords:  maxWords,
+		})
+		if !pass {
+			return Violation{File: rel, Rule: CheckTypeWordLimit, Severity: "blocker", Message: detail}, true
+		}
+	}
+	return Violation{}, false
 }

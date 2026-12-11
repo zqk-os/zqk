@@ -15,8 +15,10 @@ func NewOpsLevelUpCommandBuilder() *cobra.Command {
 	help := clipkg.DynamicHelpBuilder("Run an evaluation loop for an agent skill")
 	help.WithDescriptionLines("Natively evaluate and optimize agent skills against the convergence matrix and kernel health metrics.")
 	help.AddExample("Level up an agent skill by its ID", "%s ops level-up strategy-architect")
+	help.AddExample("Evaluate an agent skill against a scenario set and rubric", "%s ops level-up strategy-architect --scenario-set ./eval-scenarios")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.ExactArgs(1))
+	builder.AddStringFlag("scenario-set", "", "", "Path to a scenario set file or directory for rubric-based skill evaluation")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd
