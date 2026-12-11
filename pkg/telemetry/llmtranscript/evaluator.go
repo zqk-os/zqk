@@ -76,6 +76,7 @@ func buildModelMetrics(model string, mTurns []Turn) ModelMetrics {
 func accumulateTurnMetrics(metrics *ModelMetrics, t Turn, patternCounts map[string]*FailurePattern) {
 	metrics.TotalInputTokens += t.InputTokens
 	metrics.TotalOutputTokens += t.OutputTokens
+	metrics.TotalCacheCreationTokens += t.CacheCreationTokens
 	metrics.TotalCacheReadTokens += t.CacheReadTokens
 
 	metrics.TotalToolCalls += len(t.Executions)
@@ -206,16 +207,19 @@ func generatePromptHoningTips(patterns []FailurePattern) []string {
 	return tips
 }
 
-// AnalyzeDirectory scans a root folder of conversation trees for transcript.jsonl
-// for all transcript.jsonl files, parses them, and returns an EvaluationReport.
+// AnalyzeDirectory scans a root folder of conversation trees for transcript JSONL files
+// (both native transcript.jsonl and Claude Code session/subagent *.jsonl files),
+// parses them, and returns an EvaluationReport.
 func AnalyzeDirectory(rootDir string, defaultModel string) (*EvaluationReport, error) {
 	rootDir = strings.TrimSpace(rootDir)
 	if rootDir == "" {
 		return nil, fmt.Errorf("transcript root directory cannot be empty")
 	}
 
-	var allSteps []TranscriptStep
+	var allTurns []Turn
+	totalSteps := 0
 	conversationsCount := 0
+	unrecognizedJSONL := 0
 
 	err := filepath.Walk(rootDir, func(path string, info fileutil.FileInfo, err error) error {
 		if err != nil || info == nil {
@@ -224,13 +228,17 @@ func AnalyzeDirectory(rootDir string, defaultModel string) (*EvaluationReport, e
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		if info.Name() == "transcript.jsonl" {
-			steps, pErr := ParseTranscriptFile(path)
-			if pErr == nil && len(steps) > 0 {
-				conversationsCount++
-				allSteps = append(allSteps, steps...)
-			}
+		if !strings.HasSuffix(strings.ToLower(info.Name()), ".jsonl") {
+			return nil
 		}
+		steps, pErr := ParseTranscriptFile(path)
+		if pErr != nil || !hasRecognizedTranscriptSteps(steps) {
+			unrecognizedJSONL++
+			return nil
+		}
+		conversationsCount++
+		totalSteps += len(steps)
+		allTurns = append(allTurns, ExtractTurns(steps, defaultModel)...)
 		return nil
 	})
 
@@ -238,14 +246,26 @@ func AnalyzeDirectory(rootDir string, defaultModel string) (*EvaluationReport, e
 		return nil, fmt.Errorf("failed to walk directory %s: %w", rootDir, err)
 	}
 
-	turns := ExtractTurns(allSteps, defaultModel)
-	rankings := EvaluateTurns(turns)
+	if conversationsCount == 0 && unrecognizedJSONL > 0 {
+		return nil, fmt.Errorf("found %d .jsonl file(s) in %s, but none matched recognized ZQK or Claude Code transcript formats (hint: pass a directory containing transcript.jsonl or Claude Code session/subagent *.jsonl files)", unrecognizedJSONL, rootDir)
+	}
+
+	rankings := EvaluateTurns(allTurns)
 
 	return &EvaluationReport{
 		GeneratedAt:           time.Now().UTC(),
 		ConversationsAnalyzed: conversationsCount,
-		TotalSteps:            len(allSteps),
-		TotalTurns:            len(turns),
+		TotalSteps:            totalSteps,
+		TotalTurns:            len(allTurns),
 		ModelRankings:         rankings,
 	}, nil
+}
+
+func hasRecognizedTranscriptSteps(steps []TranscriptStep) bool {
+	for _, s := range steps {
+		if strings.TrimSpace(s.Type) != "" || strings.TrimSpace(s.Source) != "" {
+			return true
+		}
+	}
+	return false
 }

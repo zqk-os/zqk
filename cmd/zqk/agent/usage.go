@@ -3,6 +3,8 @@ package agent
 import (
 	"bytes"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -18,16 +20,24 @@ import (
 )
 
 const (
-	usageFlagSince      = "since"
-	usageFlagTaskID     = "task-id"
-	usageFlagProvider   = "provider"
-	usageFlagModel      = "model"
-	usageFlagStatus     = "status"
-	usageFlagLimit      = "limit"
-	usageFlagMaxCostUSD = "max-cost-usd"
-	usageFlagBudgetWarn = "budget-warn"
-	usageFlagExportCSV  = "export-csv"
-	usageFlagByPlan     = "by-plan"
+	usageFlagSince           = "since"
+	usageFlagTaskID          = "task-id"
+	usageFlagProvider        = "provider"
+	usageFlagModel           = "model"
+	usageFlagStatus          = "status"
+	usageFlagScope           = "scope"
+	usageFlagPersona         = "persona"
+	usageFlagDay             = "day"
+	usageFlagLimit           = "limit"
+	usageFlagMaxCostUSD      = "max-cost-usd"
+	usageFlagBudgetWarn      = "budget-warn"
+	usageFlagMaxTokens       = "max-tokens"
+	usageFlagTokenBudgetWarn = "token-budget-warn"
+	usageFlagExportCSV       = "export-csv"
+	usageFlagByPlan          = "by-plan"
+
+	usageEnvMaxTokens       = "ZQK_USAGE_MAX_TOKENS"
+	usageEnvTokenBudgetWarn = "ZQK_USAGE_TOKEN_BUDGET_WARN"
 
 	usageExportStdoutSentinel = "-"
 	usageMaxErrorPreviewLen   = 48
@@ -36,17 +46,56 @@ const (
 // NewUsageCmd creates the `agent usage` subcommand for querying LLM token, cost, and error analytics.
 func NewUsageCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentUsageCommandBuilder()
+	addExtendedUsageFlags(cmd)
+	cmd.RunE = runAgentUsage
+	cmd.AddCommand(NewUsageIngestCmd())
+	cmd.AddCommand(NewUsageReportCmd())
+	return cmd
+}
+
+// NewUsageReportCmd creates the `agent usage report` subcommand as an explicit rollup report entry point.
+func NewUsageReportCmd() *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewAgentUsageCommandBuilder()
+	cmd.Use = "report"
+	cmd.Short = "Render daily, monthly, and project-to-date LLM usage rollup reports"
+	addExtendedUsageFlags(cmd)
 	cmd.RunE = runAgentUsage
 	return cmd
 }
 
-func runAgentUsage(cmd *cobra.Command, _ []string) error {
+func addExtendedUsageFlags(cmd *cobra.Command) {
+	if cmd.Flags().Lookup(usageFlagScope) == nil {
+		cmd.Flags().String(usageFlagScope, "", "Filter by execution scope (main, subagent, direct)")
+	}
+	if cmd.Flags().Lookup(usageFlagPersona) == nil {
+		cmd.Flags().String(usageFlagPersona, "", "Filter by agent persona or subagent type")
+	}
+	if cmd.Flags().Lookup(usageFlagDay) == nil {
+		cmd.Flags().String(usageFlagDay, "", "Filter by UTC calendar day (YYYY-MM-DD)")
+	}
+	if cmd.Flags().Lookup(usageFlagMaxTokens) == nil {
+		cmd.Flags().Int64(usageFlagMaxTokens, 0, "Fail with non-zero exit code when total tokens exceed this threshold (0 disables; env: ZQK_USAGE_MAX_TOKENS)")
+	}
+	if cmd.Flags().Lookup(usageFlagTokenBudgetWarn) == nil {
+		cmd.Flags().Int64(usageFlagTokenBudgetWarn, 0, "Emit a budget warning when total tokens meet or exceed this threshold (0 disables; env: ZQK_USAGE_TOKEN_BUDGET_WARN)")
+	}
+}
+
+func resolveUsageProjectRoot(cmd *cobra.Command) (string, error) {
 	projectRoot, err := cli.ResolveCommandProjectRoot(cmd)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if strings.TrimSpace(projectRoot) == "" {
-		return errfmt.Errorf("project root is required")
+		return "", errfmt.Errorf("project root is required")
+	}
+	return projectRoot, nil
+}
+
+func runAgentUsage(cmd *cobra.Command, _ []string) error {
+	projectRoot, err := resolveUsageProjectRoot(cmd)
+	if err != nil {
+		return err
 	}
 
 	var flags clipkg.FlagBag
@@ -55,19 +104,48 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 	provider := flags.String(cmd, usageFlagProvider)
 	model := flags.String(cmd, usageFlagModel)
 	status := flags.String(cmd, usageFlagStatus)
+	scope := flags.String(cmd, usageFlagScope)
+	persona := flags.String(cmd, usageFlagPersona)
+	day := flags.String(cmd, usageFlagDay)
 	limit := flags.Int(cmd, usageFlagLimit)
 	maxCostUSD := flags.Float64(cmd, usageFlagMaxCostUSD)
 	budgetWarn := flags.Float64(cmd, usageFlagBudgetWarn)
+	maxTokens, err := cmd.Flags().GetInt64(usageFlagMaxTokens)
+	if err != nil {
+		return err
+	}
+	tokenBudgetWarn, err := cmd.Flags().GetInt64(usageFlagTokenBudgetWarn)
+	if err != nil {
+		return err
+	}
 	exportCSV := strings.TrimSpace(flags.String(cmd, usageFlagExportCSV))
 	byPlan := flags.Bool(cmd, usageFlagByPlan)
 	if err := flags.Err(); err != nil {
 		return err
 	}
 
+	if !cmd.Flags().Changed(usageFlagMaxTokens) && maxTokens == 0 {
+		if envVal, envErr := parseOptionalPositiveEnvInt64(usageEnvMaxTokens); envErr != nil {
+			return envErr
+		} else if envVal > 0 {
+			maxTokens = envVal
+		}
+	}
+	if !cmd.Flags().Changed(usageFlagTokenBudgetWarn) && tokenBudgetWarn == 0 {
+		if envVal, envErr := parseOptionalPositiveEnvInt64(usageEnvTokenBudgetWarn); envErr != nil {
+			return envErr
+		} else if envVal > 0 {
+			tokenBudgetWarn = envVal
+		}
+	}
+
 	if limit < 0 {
 		return errfmt.Errorf("--%s must be >= 0, got %d", usageFlagLimit, limit)
 	}
 	if err := swarm.ValidateUsageBudgetThresholds(maxCostUSD, budgetWarn); err != nil {
+		return err
+	}
+	if err := swarm.ValidateUsageTokenBudgetThresholds(maxTokens, tokenBudgetWarn); err != nil {
 		return err
 	}
 
@@ -82,6 +160,9 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 		Provider: strings.TrimSpace(provider),
 		Model:    strings.TrimSpace(model),
 		Status:   strings.TrimSpace(status),
+		Scope:    strings.TrimSpace(scope),
+		Persona:  strings.TrimSpace(persona),
+		Day:      strings.TrimSpace(day),
 	}
 
 	queryRes, err := swarm.QueryUsageLedger(projectRoot, filter)
@@ -97,6 +178,12 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	summary.Budget = budgetEval
+
+	tokenBudgetEval, err := swarm.EvaluateUsageTokenBudget(summary, maxTokens, tokenBudgetWarn)
+	if err != nil {
+		return err
+	}
+	summary.TokenBudget = tokenBudgetEval
 
 	if byPlan {
 		summary.ByPlan = swarm.SummarizeUsageByPlan(queryRes.Records)
@@ -119,7 +206,23 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 		cmd.SilenceUsage = true
 		return errfmt.Errorf("LLM usage budget exceeded: %s", summary.Budget.Message)
 	}
+	if summary.TokenBudget != nil && summary.TokenBudget.Exceeded {
+		cmd.SilenceUsage = true
+		return errfmt.Errorf("LLM token budget exceeded: %s", summary.TokenBudget.Message)
+	}
 	return nil
+}
+
+func parseOptionalPositiveEnvInt64(name string) (int64, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return 0, nil
+	}
+	val, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || val < 0 {
+		return 0, errfmt.Errorf("invalid %s value %q: expected non-negative integer", name, raw)
+	}
+	return val, nil
 }
 
 func exportUsageCSVOutput(cmd *cobra.Command, target string, records []swarm.UsageRecord, summary swarm.UsageSummary) error {
@@ -159,17 +262,36 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 	b.WriteString("===================\n\n")
 	fmt.Fprintf(&b, "Runs:           %d total (%d success, %d errors)\n", summary.TotalRuns, summary.SuccessRuns, summary.ErrorRuns)
 	fmt.Fprintf(&b, "Tokens:         %d total (%d prompt, %d completion)\n", summary.TotalTokens, summary.PromptTokens, summary.CompletionTokens)
+	if summary.CacheCreationTokens > 0 || summary.CacheReadTokens > 0 {
+		fmt.Fprintf(&b, "Cache Tokens:   %d cache_read, %d cache_creation\n", summary.CacheReadTokens, summary.CacheCreationTokens)
+	}
 	fmt.Fprintf(&b, "Total Cost USD: $%.6f\n", summary.TotalCostUSD)
 	if summary.Budget != nil {
 		fmt.Fprintf(&b, "Budget Status:  %s (%s)\n", strings.ToUpper(summary.Budget.Status), summary.Budget.Message)
+	}
+	if summary.TokenBudget != nil {
+		fmt.Fprintf(&b, "Token Budget:   %s (%s)\n", strings.ToUpper(summary.TokenBudget.Status), summary.TokenBudget.Message)
 	}
 	if summary.MalformedLines > 0 {
 		fmt.Fprintf(&b, "Skipped Lines:  %d malformed JSONL line(s)\n", summary.MalformedLines)
 	}
 
 	if summary.TotalRuns == 0 {
-		fmt.Fprintf(&b, "\nNo LLM usage records found. Run `%s` to generate usage telemetry.\n", paths.CLIUsage("agent", "execute"))
+		fmt.Fprintf(&b, "\nNo LLM usage records found. Run `%s` or `%s` to record usage telemetry.\n",
+			paths.CLIUsage("agent", "execute"),
+			paths.CLIUsage("agent", "usage", "ingest", "--vendor", swarm.UsageVendorClaudeCode),
+		)
 		return b.String()
+	}
+
+	if summary.ProjectToDate != nil && summary.ProjectToDate.Days > 0 {
+		fmt.Fprintf(&b, "\nProject to Date (%s .. %s, %d day(s)): %d runs, %d tokens\n",
+			summary.ProjectToDate.FirstDay,
+			summary.ProjectToDate.LastDay,
+			summary.ProjectToDate.Days,
+			summary.ProjectToDate.Runs,
+			summary.ProjectToDate.TotalTokens,
+		)
 	}
 
 	if summary.BurnRate != nil {
@@ -196,6 +318,50 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 				plan.CostUSD,
 				plan.SharePct,
 			)
+		}
+		_ = tw.Flush()
+	}
+
+	if len(summary.ByDay) > 0 {
+		b.WriteString("\nBy Day:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "DAY\tRUNS\tINPUT\tOUTPUT\tCACHE_CREATE\tCACHE_READ\tTOTAL_TOKENS\tCOST_USD")
+		for _, d := range summary.ByDay {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t$%.6f\n",
+				d.Period, d.Runs, d.PromptTokens, d.CompletionTokens, d.CacheCreationTokens, d.CacheReadTokens, d.TotalTokens, d.CostUSD)
+		}
+		_ = tw.Flush()
+	}
+
+	if len(summary.ByMonth) > 0 {
+		b.WriteString("\nBy Month:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "MONTH\tRUNS\tINPUT\tOUTPUT\tCACHE_CREATE\tCACHE_READ\tTOTAL_TOKENS\tCOST_USD")
+		for _, m := range summary.ByMonth {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t$%.6f\n",
+				m.Period, m.Runs, m.PromptTokens, m.CompletionTokens, m.CacheCreationTokens, m.CacheReadTokens, m.TotalTokens, m.CostUSD)
+		}
+		_ = tw.Flush()
+	}
+
+	if len(summary.ByScope) > 0 {
+		b.WriteString("\nBy Scope:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "SCOPE\tRUNS\tINPUT\tOUTPUT\tCACHE_CREATE\tCACHE_READ\tTOTAL_TOKENS\tCOST_USD")
+		for _, s := range summary.ByScope {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t$%.6f\n",
+				usageCellOrDash(s.Key), s.Runs, s.PromptTokens, s.CompletionTokens, s.CacheCreationTokens, s.CacheReadTokens, s.TotalTokens, s.CostUSD)
+		}
+		_ = tw.Flush()
+	}
+
+	if len(summary.ByPersona) > 0 {
+		b.WriteString("\nBy Persona / Agent Type:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "PERSONA\tRUNS\tINPUT\tOUTPUT\tCACHE_CREATE\tCACHE_READ\tTOTAL_TOKENS\tCOST_USD")
+		for _, p := range summary.ByPersona {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\t%d\t$%.6f\n",
+				usageCellOrDash(p.Key), p.Runs, p.PromptTokens, p.CompletionTokens, p.CacheCreationTokens, p.CacheReadTokens, p.TotalTokens, p.CostUSD)
 		}
 		_ = tw.Flush()
 	}

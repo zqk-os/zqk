@@ -21,6 +21,7 @@ var (
 const maxScanTokenSize = 16 * 1024 * 1024 // 16MB buffer for large diffs
 
 // ParseTranscript streams and parses lines from an io.Reader into TranscriptStep slices.
+// Supports both native ZQK transcript JSONL and Claude Code session/subagent JSONL formats.
 func ParseTranscript(r io.Reader) ([]TranscriptStep, error) {
 	if r == nil {
 		return nil, fmt.Errorf("transcript reader cannot be nil")
@@ -29,7 +30,12 @@ func ParseTranscript(r io.Reader) ([]TranscriptStep, error) {
 	buf := make([]byte, 64*1024)
 	scanner.Buffer(buf, maxScanTokenSize)
 
-	var steps []TranscriptStep
+	type numberedLine struct {
+		num  int
+		text string
+	}
+	var rawLines []numberedLine
+	var texts []string
 	lineNum := 0
 
 	for scanner.Scan() {
@@ -38,16 +44,25 @@ func ParseTranscript(r io.Reader) ([]TranscriptStep, error) {
 		if line == "" {
 			continue
 		}
-
-		var step TranscriptStep
-		if err := json.Unmarshal([]byte(line), &step); err != nil {
-			return nil, fmt.Errorf("line %d: malformed json: %w", lineNum, err)
-		}
-		steps = append(steps, step)
+		rawLines = append(rawLines, numberedLine{num: lineNum, text: line})
+		texts = append(texts, line)
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("scanner error: %w", err)
+	}
+
+	if isClaudeCodeTranscriptLines(texts) {
+		return parseClaudeCodeTranscriptLines(texts), nil
+	}
+
+	steps := make([]TranscriptStep, 0, len(rawLines))
+	for _, nl := range rawLines {
+		var step TranscriptStep
+		if err := json.Unmarshal([]byte(nl.text), &step); err != nil {
+			return nil, fmt.Errorf("line %d: malformed json: %w", nl.num, err)
+		}
+		steps = append(steps, step)
 	}
 
 	return steps, nil
@@ -77,16 +92,20 @@ func ExtractTurns(steps []TranscriptStep, defaultModel string) []Turn {
 
 		turnModel := strings.TrimSpace(defaultModel)
 		if turnModel == "" {
+			turnModel = strings.TrimSpace(step.Model)
+		}
+		if turnModel == "" {
 			turnModel = UnlabeledModel
 		}
 
 		turn := Turn{
-			StepIndex:       step.StepIndex,
-			Model:           turnModel,
-			InputTokens:     step.InputTokens,
-			OutputTokens:    step.OutputTokens,
-			CacheReadTokens: step.CacheReadTokens,
-			ToolCalls:       step.ToolCalls,
+			StepIndex:           step.StepIndex,
+			Model:               turnModel,
+			InputTokens:         step.InputTokens,
+			OutputTokens:        step.OutputTokens,
+			CacheCreationTokens: step.CacheCreationTokens,
+			CacheReadTokens:     step.CacheReadTokens,
+			ToolCalls:           step.ToolCalls,
 		}
 
 		// Find tool execution results that follow this planner response before the next planner response or user input.

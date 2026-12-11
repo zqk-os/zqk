@@ -10,7 +10,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,21 +52,31 @@ var usageLedgerMu sync.Mutex
 
 // UsageRecord captures LLM token consumption and cost telemetry for an agent execution.
 type UsageRecord struct {
-	Timestamp        string  `json:"timestamp" yaml:"timestamp"`
-	ExecutionID      string  `json:"execution_id,omitempty" yaml:"execution_id,omitempty"`
-	SessionID        string  `json:"session_id,omitempty" yaml:"session_id,omitempty"`
-	TaskID           string  `json:"task_id,omitempty" yaml:"task_id,omitempty"`
-	PlanID           string  `json:"plan_id,omitempty" yaml:"plan_id,omitempty"`
-	BLIID            string  `json:"bli_id,omitempty" yaml:"bli_id,omitempty"`
-	Provider         string  `json:"provider" yaml:"provider"`
-	Model            string  `json:"model" yaml:"model"`
-	BaseURL          string  `json:"base_url,omitempty" yaml:"base_url,omitempty"`
-	PromptTokens     int     `json:"prompt_tokens" yaml:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens" yaml:"completion_tokens"`
-	TotalTokens      int     `json:"total_tokens" yaml:"total_tokens"`
-	CostUSD          float64 `json:"cost_usd" yaml:"cost_usd"`
-	Status           string  `json:"status" yaml:"status"`
-	Error            string  `json:"error,omitempty" yaml:"error,omitempty"`
+	Timestamp           string  `json:"timestamp" yaml:"timestamp"`
+	ExecutionID         string  `json:"execution_id,omitempty" yaml:"execution_id,omitempty"`
+	MessageID           string  `json:"message_id,omitempty" yaml:"message_id,omitempty"`
+	Day                 string  `json:"day,omitempty" yaml:"day,omitempty"`
+	SessionID           string  `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	Scope               string  `json:"scope,omitempty" yaml:"scope,omitempty"`
+	AgentType           string  `json:"agent_type,omitempty" yaml:"agent_type,omitempty"`
+	Persona             string  `json:"persona,omitempty" yaml:"persona,omitempty"`
+	ContextHash         string  `json:"context_hash,omitempty" yaml:"context_hash,omitempty"`
+	KernelObjectID      string  `json:"kernel_object_id,omitempty" yaml:"kernel_object_id,omitempty"`
+	Vendor              string  `json:"vendor,omitempty" yaml:"vendor,omitempty"`
+	TaskID              string  `json:"task_id,omitempty" yaml:"task_id,omitempty"`
+	PlanID              string  `json:"plan_id,omitempty" yaml:"plan_id,omitempty"`
+	BLIID               string  `json:"bli_id,omitempty" yaml:"bli_id,omitempty"`
+	Provider            string  `json:"provider" yaml:"provider"`
+	Model               string  `json:"model" yaml:"model"`
+	BaseURL             string  `json:"base_url,omitempty" yaml:"base_url,omitempty"`
+	PromptTokens        int     `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens    int     `json:"completion_tokens" yaml:"completion_tokens"`
+	CacheCreationTokens int     `json:"cache_creation_input_tokens,omitempty" yaml:"cache_creation_input_tokens,omitempty"`
+	CacheReadTokens     int     `json:"cache_read_input_tokens,omitempty" yaml:"cache_read_input_tokens,omitempty"`
+	TotalTokens         int     `json:"total_tokens" yaml:"total_tokens"`
+	CostUSD             float64 `json:"cost_usd" yaml:"cost_usd"`
+	Status              string  `json:"status" yaml:"status"`
+	Error               string  `json:"error,omitempty" yaml:"error,omitempty"`
 }
 
 // UsageFilter scopes queries over the LLM usage ledger.
@@ -78,6 +87,9 @@ type UsageFilter struct {
 	Provider string
 	Model    string
 	Status   string
+	Scope    string
+	Persona  string
+	Day      string
 }
 
 // UsageQueryResult contains filtered usage records and ledger parse diagnostics.
@@ -90,15 +102,17 @@ type UsageQueryResult struct {
 
 // ProviderModelUsage aggregates LLM token, cost, and run metrics for a single provider/model pair.
 type ProviderModelUsage struct {
-	Provider         string  `json:"provider" yaml:"provider"`
-	Model            string  `json:"model" yaml:"model"`
-	TotalRuns        int     `json:"total_runs" yaml:"total_runs"`
-	SuccessRuns      int     `json:"success_runs" yaml:"success_runs"`
-	ErrorRuns        int     `json:"error_runs" yaml:"error_runs"`
-	PromptTokens     int     `json:"prompt_tokens" yaml:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens" yaml:"completion_tokens"`
-	TotalTokens      int     `json:"total_tokens" yaml:"total_tokens"`
-	TotalCostUSD     float64 `json:"total_cost_usd" yaml:"total_cost_usd"`
+	Provider            string  `json:"provider" yaml:"provider"`
+	Model               string  `json:"model" yaml:"model"`
+	TotalRuns           int     `json:"total_runs" yaml:"total_runs"`
+	SuccessRuns         int     `json:"success_runs" yaml:"success_runs"`
+	ErrorRuns           int     `json:"error_runs" yaml:"error_runs"`
+	PromptTokens        int     `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens    int     `json:"completion_tokens" yaml:"completion_tokens"`
+	CacheCreationTokens int     `json:"cache_creation_input_tokens,omitempty" yaml:"cache_creation_input_tokens,omitempty"`
+	CacheReadTokens     int     `json:"cache_read_input_tokens,omitempty" yaml:"cache_read_input_tokens,omitempty"`
+	TotalTokens         int     `json:"total_tokens" yaml:"total_tokens"`
+	TotalCostUSD        float64 `json:"total_cost_usd" yaml:"total_cost_usd"`
 }
 
 // BudgetEvaluation captures threshold evaluation results against a UsageSummary's total cost.
@@ -111,6 +125,56 @@ type BudgetEvaluation struct {
 	Warning       bool    `json:"warning" yaml:"warning"`
 	PercentOfMax  float64 `json:"percent_of_max,omitempty" yaml:"percent_of_max,omitempty"`
 	Message       string  `json:"message" yaml:"message"`
+}
+
+// TokenBudgetEvaluation captures threshold evaluation results against a UsageSummary's total token count.
+type TokenBudgetEvaluation struct {
+	MaxTokens    int64   `json:"max_tokens,omitempty" yaml:"max_tokens,omitempty"`
+	WarnTokens   int64   `json:"warn_tokens,omitempty" yaml:"warn_tokens,omitempty"`
+	ActualTokens int64   `json:"actual_tokens" yaml:"actual_tokens"`
+	Status       string  `json:"status" yaml:"status"`
+	Exceeded     bool    `json:"exceeded" yaml:"exceeded"`
+	Warning      bool    `json:"warning" yaml:"warning"`
+	PercentOfMax float64 `json:"percent_of_max,omitempty" yaml:"percent_of_max,omitempty"`
+	Message      string  `json:"message" yaml:"message"`
+}
+
+// PeriodUsageRollup aggregates LLM token consumption and cost for a single calendar period (day or month).
+type PeriodUsageRollup struct {
+	Period              string  `json:"period" yaml:"period"`
+	Runs                int     `json:"runs" yaml:"runs"`
+	PromptTokens        int64   `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens    int64   `json:"completion_tokens" yaml:"completion_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_input_tokens,omitempty" yaml:"cache_creation_input_tokens,omitempty"`
+	CacheReadTokens     int64   `json:"cache_read_input_tokens,omitempty" yaml:"cache_read_input_tokens,omitempty"`
+	TotalTokens         int64   `json:"total_tokens" yaml:"total_tokens"`
+	CostUSD             float64 `json:"cost_usd" yaml:"cost_usd"`
+}
+
+// DimensionUsageRollup aggregates LLM token consumption and cost for a single categorical dimension (scope, persona/agent_type).
+type DimensionUsageRollup struct {
+	Key                 string  `json:"key" yaml:"key"`
+	Runs                int     `json:"runs" yaml:"runs"`
+	PromptTokens        int64   `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens    int64   `json:"completion_tokens" yaml:"completion_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_input_tokens,omitempty" yaml:"cache_creation_input_tokens,omitempty"`
+	CacheReadTokens     int64   `json:"cache_read_input_tokens,omitempty" yaml:"cache_read_input_tokens,omitempty"`
+	TotalTokens         int64   `json:"total_tokens" yaml:"total_tokens"`
+	CostUSD             float64 `json:"cost_usd" yaml:"cost_usd"`
+}
+
+// ProjectToDateRollup aggregates cumulative usage across all recorded days in the query window.
+type ProjectToDateRollup struct {
+	FirstDay            string  `json:"first_day,omitempty" yaml:"first_day,omitempty"`
+	LastDay             string  `json:"last_day,omitempty" yaml:"last_day,omitempty"`
+	Days                int     `json:"days" yaml:"days"`
+	Runs                int     `json:"runs" yaml:"runs"`
+	PromptTokens        int64   `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens    int64   `json:"completion_tokens" yaml:"completion_tokens"`
+	CacheCreationTokens int64   `json:"cache_creation_input_tokens,omitempty" yaml:"cache_creation_input_tokens,omitempty"`
+	CacheReadTokens     int64   `json:"cache_read_input_tokens,omitempty" yaml:"cache_read_input_tokens,omitempty"`
+	TotalTokens         int64   `json:"total_tokens" yaml:"total_tokens"`
+	CostUSD             float64 `json:"cost_usd" yaml:"cost_usd"`
 }
 
 // PlanUsageRollup aggregates LLM token consumption, cost, and error metrics for a single priority plan or BLI.
@@ -134,19 +198,27 @@ type BurnRateProjection struct {
 
 // UsageSummary captures aggregated LLM token, cost, and error analytics.
 type UsageSummary struct {
-	TotalRuns        int                  `json:"total_runs" yaml:"total_runs"`
-	SuccessRuns      int                  `json:"success_runs" yaml:"success_runs"`
-	ErrorRuns        int                  `json:"error_runs" yaml:"error_runs"`
-	PromptTokens     int                  `json:"prompt_tokens" yaml:"prompt_tokens"`
-	CompletionTokens int                  `json:"completion_tokens" yaml:"completion_tokens"`
-	TotalTokens      int                  `json:"total_tokens" yaml:"total_tokens"`
-	TotalCostUSD     float64              `json:"total_cost_usd" yaml:"total_cost_usd"`
-	MalformedLines   int                  `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
-	Budget           *BudgetEvaluation    `json:"budget,omitempty" yaml:"budget,omitempty"`
-	ByPlan           []PlanUsageRollup    `json:"by_plan,omitempty" yaml:"by_plan,omitempty"`
-	BurnRate         *BurnRateProjection  `json:"burn_rate,omitempty" yaml:"burn_rate,omitempty"`
-	ByProviderModel  []ProviderModelUsage `json:"by_provider_model" yaml:"by_provider_model"`
-	Recent           []UsageRecord        `json:"recent" yaml:"recent"`
+	TotalRuns           int                    `json:"total_runs" yaml:"total_runs"`
+	SuccessRuns         int                    `json:"success_runs" yaml:"success_runs"`
+	ErrorRuns           int                    `json:"error_runs" yaml:"error_runs"`
+	PromptTokens        int                    `json:"prompt_tokens" yaml:"prompt_tokens"`
+	CompletionTokens    int                    `json:"completion_tokens" yaml:"completion_tokens"`
+	CacheCreationTokens int                    `json:"cache_creation_input_tokens,omitempty" yaml:"cache_creation_input_tokens,omitempty"`
+	CacheReadTokens     int                    `json:"cache_read_input_tokens,omitempty" yaml:"cache_read_input_tokens,omitempty"`
+	TotalTokens         int                    `json:"total_tokens" yaml:"total_tokens"`
+	TotalCostUSD        float64                `json:"total_cost_usd" yaml:"total_cost_usd"`
+	MalformedLines      int                    `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
+	Budget              *BudgetEvaluation      `json:"budget,omitempty" yaml:"budget,omitempty"`
+	TokenBudget         *TokenBudgetEvaluation `json:"token_budget,omitempty" yaml:"token_budget,omitempty"`
+	ProjectToDate       *ProjectToDateRollup   `json:"project_to_date,omitempty" yaml:"project_to_date,omitempty"`
+	ByDay               []PeriodUsageRollup    `json:"by_day,omitempty" yaml:"by_day,omitempty"`
+	ByMonth             []PeriodUsageRollup    `json:"by_month,omitempty" yaml:"by_month,omitempty"`
+	ByScope             []DimensionUsageRollup `json:"by_scope,omitempty" yaml:"by_scope,omitempty"`
+	ByPersona           []DimensionUsageRollup `json:"by_persona,omitempty" yaml:"by_persona,omitempty"`
+	ByPlan              []PlanUsageRollup      `json:"by_plan,omitempty" yaml:"by_plan,omitempty"`
+	BurnRate            *BurnRateProjection    `json:"burn_rate,omitempty" yaml:"burn_rate,omitempty"`
+	ByProviderModel     []ProviderModelUsage   `json:"by_provider_model" yaml:"by_provider_model"`
+	Recent              []UsageRecord          `json:"recent" yaml:"recent"`
 }
 
 // AppendUsageRecord persists a single UsageRecord as a JSONL entry under
@@ -159,36 +231,15 @@ func AppendUsageRecord(projectRoot string, rec UsageRecord) error {
 	if strings.TrimSpace(rec.Timestamp) == "" {
 		rec.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	}
-	if rec.TotalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
-		rec.TotalTokens = rec.PromptTokens + rec.CompletionTokens
+	if rec.TotalTokens == 0 {
+		rec.TotalTokens = recordTotalTokens(rec)
 	}
-
-	line, err := json.Marshal(rec)
-	if err != nil {
-		return errfmt.Newf("marshal LLM usage record").Wrap(err)
-	}
-	line = append(line, '\n')
 
 	ledgerPath := paths.LLMUsageLedgerPath(root)
 	usageLedgerMu.Lock()
 	defer usageLedgerMu.Unlock()
 
-	if err := fileutil.EnsureDir(filepath.Dir(ledgerPath)); err != nil {
-		return errfmt.Newf("ensure LLM usage ledger directory").Wrap(err)
-	}
-	f, err := fileutil.OpenAppend(ledgerPath)
-	if err != nil {
-		return errfmt.Newf("open LLM usage ledger").Wrap(err)
-	}
-	_, writeErr := f.Write(line)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return errfmt.Newf("write LLM usage record").Wrap(writeErr)
-	}
-	if closeErr != nil {
-		return errfmt.Newf("close LLM usage ledger").Wrap(closeErr)
-	}
-	return nil
+	return appendUsageRecordsLocked(ledgerPath, []UsageRecord{rec})
 }
 
 // ReadUsageRecords loads all persisted UsageRecord entries from
@@ -210,7 +261,7 @@ func ReadUsageRecords(projectRoot string) ([]UsageRecord, error) {
 	const maxUsageLedgerLineBytes = 4 * 1024 * 1024
 	var records []UsageRecord
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	scanner.Buffer(make([]byte, 0, 64*1024), maxUsageLedgerLineBytes)
+	scanner.Buffer(make([]byte, 0, usageLedgerInitialScanBufBytes), maxUsageLedgerLineBytes)
 	for scanner.Scan() {
 		trimmed := strings.TrimSpace(scanner.Text())
 		if trimmed == "" {
@@ -373,7 +424,61 @@ func matchesUsageFilter(rec UsageRecord, filter UsageFilter, cutoff time.Time) b
 			return false
 		}
 	}
+	if want := strings.TrimSpace(filter.Scope); want != "" {
+		if !strings.EqualFold(resolveUsageScope(rec), want) {
+			return false
+		}
+	}
+	if want := strings.TrimSpace(filter.Persona); want != "" {
+		persona := strings.TrimSpace(rec.Persona)
+		agentType := strings.TrimSpace(rec.AgentType)
+		if !strings.EqualFold(persona, want) && !strings.EqualFold(agentType, want) {
+			return false
+		}
+	}
+	if want := strings.TrimSpace(filter.Day); want != "" {
+		if resolveUsageDay(rec) != want {
+			return false
+		}
+	}
 	return true
+}
+
+func recordTotalTokens(rec UsageRecord) int {
+	if rec.TotalTokens > 0 {
+		return rec.TotalTokens
+	}
+	return rec.PromptTokens + rec.CompletionTokens + rec.CacheCreationTokens + rec.CacheReadTokens
+}
+
+func resolveUsageDay(rec UsageRecord) string {
+	if d := strings.TrimSpace(rec.Day); d != "" {
+		return d
+	}
+	if ts, ok := parseUsageTimestamp(rec.Timestamp); ok {
+		return ts.UTC().Format("2006-01-02")
+	}
+	return ""
+}
+
+func resolveUsageScope(rec UsageRecord) string {
+	if s := strings.TrimSpace(rec.Scope); s != "" {
+		return strings.ToLower(s)
+	}
+	return UsageScopeDirect
+}
+
+func resolveUsagePersonaLabel(rec UsageRecord) string {
+	if p := strings.TrimSpace(rec.Persona); p != "" {
+		return p
+	}
+	if a := strings.TrimSpace(rec.AgentType); a != "" {
+		return a
+	}
+	if resolveUsageScope(rec) == UsageScopeMain {
+		return UsageScopeMain
+	}
+	return "(unassigned)"
 }
 
 func parseUsageTimestamp(raw string) (time.Time, bool) {
@@ -412,10 +517,7 @@ func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummar
 	grouped := make(map[pmKey]*ProviderModelUsage)
 
 	for _, rec := range records {
-		totalTokens := rec.TotalTokens
-		if totalTokens == 0 && (rec.PromptTokens > 0 || rec.CompletionTokens > 0) {
-			totalTokens = rec.PromptTokens + rec.CompletionTokens
-		}
+		totalTokens := recordTotalTokens(rec)
 
 		isSuccess := isUsageSuccess(rec)
 		isError := isUsageError(rec)
@@ -429,6 +531,8 @@ func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummar
 		}
 		summary.PromptTokens += rec.PromptTokens
 		summary.CompletionTokens += rec.CompletionTokens
+		summary.CacheCreationTokens += rec.CacheCreationTokens
+		summary.CacheReadTokens += rec.CacheReadTokens
 		summary.TotalTokens += totalTokens
 		summary.TotalCostUSD += rec.CostUSD
 
@@ -453,11 +557,14 @@ func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummar
 		}
 		bucket.PromptTokens += rec.PromptTokens
 		bucket.CompletionTokens += rec.CompletionTokens
+		bucket.CacheCreationTokens += rec.CacheCreationTokens
+		bucket.CacheReadTokens += rec.CacheReadTokens
 		bucket.TotalTokens += totalTokens
 		bucket.TotalCostUSD += rec.CostUSD
 	}
 
 	summary.TotalCostUSD = roundCostUSD(summary.TotalCostUSD)
+	populateUsageRollups(&summary, records)
 
 	byPM := make([]ProviderModelUsage, 0, len(grouped))
 	for _, bucket := range grouped {
@@ -854,4 +961,191 @@ func ComputeBurnRate(summary UsageSummary, window time.Duration) BurnRateProject
 	}
 
 	return proj
+}
+
+func populateUsageRollups(summary *UsageSummary, records []UsageRecord) {
+	if summary == nil || len(records) == 0 {
+		return
+	}
+
+	dayMap := make(map[string]*PeriodUsageRollup)
+	monthMap := make(map[string]*PeriodUsageRollup)
+	scopeMap := make(map[string]*DimensionUsageRollup)
+	personaMap := make(map[string]*DimensionUsageRollup)
+
+	ptd := &ProjectToDateRollup{}
+
+	for _, rec := range records {
+		totalTokens := int64(recordTotalTokens(rec))
+		prompt := int64(rec.PromptTokens)
+		comp := int64(rec.CompletionTokens)
+		cacheCreate := int64(rec.CacheCreationTokens)
+		cacheRead := int64(rec.CacheReadTokens)
+		cost := rec.CostUSD
+		if math.IsNaN(cost) || math.IsInf(cost, 0) {
+			cost = 0
+		}
+
+		ptd.Runs++
+		ptd.PromptTokens += prompt
+		ptd.CompletionTokens += comp
+		ptd.CacheCreationTokens += cacheCreate
+		ptd.CacheReadTokens += cacheRead
+		ptd.TotalTokens += totalTokens
+		ptd.CostUSD += cost
+
+		if day := resolveUsageDay(rec); day != "" {
+			if ptd.FirstDay == "" || day < ptd.FirstDay {
+				ptd.FirstDay = day
+			}
+			if ptd.LastDay == "" || day > ptd.LastDay {
+				ptd.LastDay = day
+			}
+			accumulatePeriodRollup(dayMap, day, prompt, comp, cacheCreate, cacheRead, totalTokens, cost)
+			if len(day) >= 7 {
+				month := day[:7]
+				accumulatePeriodRollup(monthMap, month, prompt, comp, cacheCreate, cacheRead, totalTokens, cost)
+			}
+		}
+
+		scope := resolveUsageScope(rec)
+		accumulateDimensionRollup(scopeMap, scope, prompt, comp, cacheCreate, cacheRead, totalTokens, cost)
+
+		persona := resolveUsagePersonaLabel(rec)
+		accumulateDimensionRollup(personaMap, persona, prompt, comp, cacheCreate, cacheRead, totalTokens, cost)
+	}
+
+	ptd.Days = len(dayMap)
+	ptd.CostUSD = roundCostUSD(ptd.CostUSD)
+	summary.ProjectToDate = ptd
+	summary.ByDay = finalizePeriodRollups(dayMap)
+	summary.ByMonth = finalizePeriodRollups(monthMap)
+	summary.ByScope = finalizeDimensionRollups(scopeMap)
+	summary.ByPersona = finalizeDimensionRollups(personaMap)
+}
+
+func accumulateUsageBucket(runs *int, prompt, comp, cacheCreate, cacheRead, total *int64, cost *float64, dPrompt, dComp, dCacheCreate, dCacheRead, dTotal int64, dCost float64) {
+	*runs++
+	*prompt += dPrompt
+	*comp += dComp
+	*cacheCreate += dCacheCreate
+	*cacheRead += dCacheRead
+	*total += dTotal
+	*cost += dCost
+}
+
+func accumulatePeriodRollup(m map[string]*PeriodUsageRollup, period string, prompt, comp, cacheCreate, cacheRead, total int64, cost float64) {
+	bucket, ok := m[period]
+	if !ok {
+		bucket = &PeriodUsageRollup{Period: period}
+		m[period] = bucket
+	}
+	accumulateUsageBucket(&bucket.Runs, &bucket.PromptTokens, &bucket.CompletionTokens, &bucket.CacheCreationTokens, &bucket.CacheReadTokens, &bucket.TotalTokens, &bucket.CostUSD, prompt, comp, cacheCreate, cacheRead, total, cost)
+}
+
+func accumulateDimensionRollup(m map[string]*DimensionUsageRollup, key string, prompt, comp, cacheCreate, cacheRead, total int64, cost float64) {
+	bucket, ok := m[key]
+	if !ok {
+		bucket = &DimensionUsageRollup{Key: key}
+		m[key] = bucket
+	}
+	accumulateUsageBucket(&bucket.Runs, &bucket.PromptTokens, &bucket.CompletionTokens, &bucket.CacheCreationTokens, &bucket.CacheReadTokens, &bucket.TotalTokens, &bucket.CostUSD, prompt, comp, cacheCreate, cacheRead, total, cost)
+}
+
+func finalizePeriodRollups(m map[string]*PeriodUsageRollup) []PeriodUsageRollup {
+	out := make([]PeriodUsageRollup, 0, len(m))
+	for _, b := range m {
+		b.CostUSD = roundCostUSD(b.CostUSD)
+		out = append(out, *b)
+	}
+	// Most recent period first for operator readability.
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Period > out[j].Period
+	})
+	return out
+}
+
+func finalizeDimensionRollups(m map[string]*DimensionUsageRollup) []DimensionUsageRollup {
+	out := make([]DimensionUsageRollup, 0, len(m))
+	for _, b := range m {
+		b.CostUSD = roundCostUSD(b.CostUSD)
+		out = append(out, *b)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TotalTokens != out[j].TotalTokens {
+			return out[i].TotalTokens > out[j].TotalTokens
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out
+}
+
+// ValidateUsageTokenBudgetThresholds rejects negative token budget thresholds fail-closed.
+func ValidateUsageTokenBudgetThresholds(maxTokens, warnTokens int64) error {
+	if maxTokens < 0 {
+		return errfmt.Errorf("max-tokens must be >= 0, got %d", maxTokens)
+	}
+	if warnTokens < 0 {
+		return errfmt.Errorf("token-budget-warn must be >= 0, got %d", warnTokens)
+	}
+	return nil
+}
+
+// EvaluateUsageTokenBudget evaluates summary.TotalTokens against optional max and warning token thresholds.
+// Returns nil, nil when both thresholds are 0 (disabled).
+func EvaluateUsageTokenBudget(summary UsageSummary, maxTokens, warnTokens int64) (*TokenBudgetEvaluation, error) {
+	if err := ValidateUsageTokenBudgetThresholds(maxTokens, warnTokens); err != nil {
+		return nil, err
+	}
+	if maxTokens == 0 && warnTokens == 0 {
+		return nil, nil
+	}
+
+	actual := int64(summary.TotalTokens)
+	eval := &TokenBudgetEvaluation{
+		MaxTokens:    maxTokens,
+		WarnTokens:   warnTokens,
+		ActualTokens: actual,
+		Status:       BudgetStatusOK,
+	}
+
+	if maxTokens > 0 {
+		eval.PercentOfMax = math.Round((float64(actual)/float64(maxTokens))*100*percentRoundFactor) / percentRoundFactor
+		if actual > maxTokens {
+			eval.Exceeded = true
+			eval.Status = BudgetStatusExceeded
+		}
+	}
+
+	if warnTokens > 0 && actual >= warnTokens {
+		eval.Warning = true
+		if !eval.Exceeded {
+			eval.Status = BudgetStatusWarn
+		}
+	}
+
+	eval.Message = formatTokenBudgetEvaluationMessage(eval)
+	return eval, nil
+}
+
+func formatTokenBudgetEvaluationMessage(eval *TokenBudgetEvaluation) string {
+	switch eval.Status {
+	case BudgetStatusExceeded:
+		return fmt.Sprintf("LLM tokens %d exceeded max token budget %d (%.1f%% of limit)",
+			eval.ActualTokens, eval.MaxTokens, eval.PercentOfMax)
+	case BudgetStatusWarn:
+		if eval.MaxTokens > 0 {
+			return fmt.Sprintf("LLM tokens %d reached warning threshold %d (%.1f%% of %d max)",
+				eval.ActualTokens, eval.WarnTokens, eval.PercentOfMax, eval.MaxTokens)
+		}
+		return fmt.Sprintf("LLM tokens %d reached warning threshold %d",
+			eval.ActualTokens, eval.WarnTokens)
+	default:
+		if eval.MaxTokens > 0 {
+			return fmt.Sprintf("LLM tokens %d within token budget limit %d (%.1f%% of limit)",
+				eval.ActualTokens, eval.MaxTokens, eval.PercentOfMax)
+		}
+		return fmt.Sprintf("LLM tokens %d below warning threshold %d",
+			eval.ActualTokens, eval.WarnTokens)
+	}
 }
