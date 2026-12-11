@@ -61,12 +61,36 @@ func sessionStorageSecCtx(ctx context.Context) *pkgctx.SecurityContext {
 	return pkgctx.NewSystemSecurityContext()
 }
 
+// resolveSessionAgentBinding returns active agent_id and persona_ref from context or environment.
+func resolveSessionAgentBinding(ctx context.Context) (agentID, personaRef string) {
+	agentID = strings.TrimSpace(zqkenv.AgentID().Get())
+	if sec := pkgctx.GetSecurityContext(ctx); sec != nil && strings.TrimSpace(sec.PersonaID) != EmptyValue {
+		personaRef = strings.TrimSpace(sec.PersonaID)
+	}
+	if personaRef == EmptyValue {
+		personaRef = strings.TrimSpace(zqkenv.Persona().Get())
+	}
+	return agentID, personaRef
+}
+
 // StartCLISession creates an active CLI session and returns its ID.
 func StartCLISession(
 	ctx context.Context,
 	projectRoot, title, accountID string,
 	sp storage.ObjectStorageProvider,
 ) string {
+	agentID, personaRef := resolveSessionAgentBinding(ctx)
+	var configure func(instance_builders.InstanceBuilder)
+	if agentID != EmptyValue || personaRef != EmptyValue {
+		configure = func(b instance_builders.InstanceBuilder) {
+			if agentID != EmptyValue {
+				b.SetField(objects.FieldKeyAgentID, agentID)
+			}
+			if personaRef != EmptyValue {
+				b.SetField(objects.FieldKeyPersonaRef, personaRef)
+			}
+		}
+	}
 	sessionID, err := createSession(
 		ctx,
 		projectRoot,
@@ -74,7 +98,7 @@ func StartCLISession(
 		accountID,
 		enumzqksession.SessionTypeCli,
 		sp,
-		nil,
+		configure,
 	)
 	if err != nil {
 		logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -185,6 +209,14 @@ func Touch(
 	}
 	if title != EmptyValue {
 		updates[objects.FieldKeyTitle] = title
+	}
+	if agentID, personaRef := resolveSessionAgentBinding(ctx); agentID != EmptyValue || personaRef != EmptyValue {
+		if agentID != EmptyValue {
+			updates[objects.FieldKeyAgentID] = agentID
+		}
+		if personaRef != EmptyValue {
+			updates[objects.FieldKeyPersonaRef] = personaRef
+		}
 	}
 	_ = sp.Update(ctx, sessionStorageSecCtx(ctx), sessionID, updates)
 }

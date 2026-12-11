@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/validation"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
@@ -177,6 +178,8 @@ func EnsureObjectMetadata(ctx context.Context, obj map[string]any, secCtx *pkgct
 				obj[objects.FieldKeyUpdatedBy] = pkgctx.ActorIDForAttribution(existing)
 			}
 		}
+
+		ensureCreateProvenance(ctx, obj, secCtx, actor, now)
 	} else {
 		// On update, always bump updated_at and updated_by for every mutation (including system/CLI
 		// accounts) so recency checks (e.g. CAP stage gates, optimistic locking) observe the write.
@@ -291,4 +294,44 @@ func formatInvalidIDFormatError(v *validation.IDValidator, kind, id string) erro
 		}
 	}
 	return errfmt.Errorf(ErrMsgInvalidIDFormat, kind, id)
+}
+
+// ensureCreateProvenance populates the common provenance block on newly created objects
+// with at least the creating actor, creation timestamp, and active session ID (when present).
+func ensureCreateProvenance(ctx context.Context, obj map[string]any, secCtx *pkgctx.SecurityContext, defaultActor, defaultTimestamp string) {
+	if obj == nil {
+		return
+	}
+	if existing, ok := obj[objects.FieldKeyProvenance].(map[string]any); ok && len(existing) > 0 {
+		return
+	}
+
+	actor := objects.GetString(obj, objects.FieldKeyCreatedBy)
+	if actor == emptyValue {
+		actor = defaultActor
+	}
+	createdAt := objects.GetString(obj, objects.FieldKeyCreatedAt)
+	if createdAt == emptyValue {
+		createdAt = defaultTimestamp
+	}
+
+	sessionID := pkgctx.GetSessionID(ctx)
+	if sessionID == emptyValue {
+		sessionID = strings.TrimSpace(zqkenv.SessionID().Get())
+	}
+
+	prov := map[string]any{
+		"actor":      actor,
+		"created_at": createdAt,
+	}
+	if sessionID != emptyValue {
+		prov["session_id"] = sessionID
+	}
+	if secCtx != nil && strings.TrimSpace(secCtx.PersonaID) != emptyValue {
+		prov["persona_id"] = strings.TrimSpace(secCtx.PersonaID)
+	}
+	if agentID := strings.TrimSpace(zqkenv.AgentID().Get()); agentID != emptyValue {
+		prov["agent_id"] = agentID
+	}
+	obj[objects.FieldKeyProvenance] = prov
 }

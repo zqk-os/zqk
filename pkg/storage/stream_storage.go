@@ -161,12 +161,6 @@ func AppendToStream(projectRoot, kind, id string, obj map[string]any, createdAt 
 		record = registry.TranslateFieldKeys(record)
 	}
 
-	line, err := json.Marshal(record)
-	if err != nil {
-		return "", 0, errfmt.Newf(ConstStreamStreamMarshal).Wrap(err)
-	}
-	line = append(line, '\n')
-
 	mu := streamMutexForKind(kind)
 	mu.Lock()
 	defer mu.Unlock()
@@ -175,6 +169,18 @@ func AppendToStream(projectRoot, kind, id string, obj map[string]any, createdAt 
 	if err := fileutil.EnsureDir(dir); err != nil {
 		return "", 0, errfmt.Newf("stream: mkdir").Wrap(err)
 	}
+
+	nextTip, err := attachStreamChainFields(segmentPath, record)
+	if err != nil {
+		return "", 0, err
+	}
+
+	line, err := json.Marshal(record)
+	if err != nil {
+		return "", 0, errfmt.Newf(ConstStreamStreamMarshal).Wrap(err)
+	}
+	line = append(line, '\n')
+
 	f, err := fileutil.OpenFile(segmentPath, fileutil.O_CREATE|fileutil.O_APPEND|fileutil.O_WRONLY, paths.FilePerm600)
 	if err != nil {
 		return "", 0, errfmt.Newf("stream: open").Wrap(err)
@@ -198,6 +204,7 @@ func AppendToStream(projectRoot, kind, id string, obj map[string]any, createdAt 
 	if err := f.Close(); err != nil {
 		return "", 0, errfmt.Newf("stream: close").Wrap(err)
 	}
+	commitStreamChainTip(segmentPath, nextTip)
 	return segmentPath, offset, nil
 }
 

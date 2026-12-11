@@ -19,7 +19,8 @@ func NewCapabilityCmd() *cobra.Command {
 		"Deny-by-default capability authorization surface",
 		"Evaluate whether a named capability may proceed. Unknown and forbidden actions return a typed policy rejection so agents can recover to an allowed path.",
 		"",
-		"Stranger-facing demo capabilities include demo:safe (allowed) and demo:forbidden (denied).",
+		"Built-in CLI entries (demo:safe and demo:forbidden) are demonstration examples only.",
+		"Project capability and access policies are configured via policy and role objects under .zqk/process/ (and programmatic pkg/hive/capability registries) and enforced by kernel storage/CLI permission checks.",
 	).
 		AddExample("Authorize an allowed capability", paths.CLIUsage("capability", "authorize", "--name", "demo:safe", "--agent-id", "stranger")).
 		AddExample("Observe typed denial for a forbidden action", paths.CLIUsage("capability", "authorize", "--name", "demo:forbidden", "--agent-id", "stranger")).

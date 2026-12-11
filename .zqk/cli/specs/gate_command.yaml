@@ -1,11 +1,12 @@
 $schema: _schemas/command_spec.schema.json
 name: gate
-short: Cryptographic human-in-the-loop mutation approval gate
+short: Mutation approval gate with payload digest verification
 description: |
-  Cryptographic Human-in-the-Loop Mutation Approval Gate for staging, reviewing,
-  approving, and rejecting critical mutations. Guarantees zero unverified mutations
-  enter the Knowledge Kernel CAS by validating SHA256 content digests and recording
-  immutable audit ledger entries.
+  Stage, review, approve, and reject mutation requests with SHA-256 payload digest
+  tamper verification and audit ledger attribution. Verifies that the staged payload
+  matches its recorded SHA-256 digest before approval and records --reviewer attribution
+  in the audit ledger (--reviewer records attribution only and does not perform
+  cryptographic human-identity authentication).
 help:
   examples:
     - comment: "Stage an approval request in CAS"

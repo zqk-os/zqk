@@ -4,6 +4,11 @@ short: Deny-by-default capability authorization surface
 description: |
   Evaluate whether a named capability may proceed. Unknown and forbidden
   actions return a typed policy rejection so agents can recover to an allowed path.
+
+  Built-in CLI entries (demo:safe and demo:forbidden) are demonstration examples only.
+  Project capability and access policies are configured via policy and role objects under
+  .zqk/process/ (and programmatic pkg/hive/capability registries) and enforced by kernel
+  storage/CLI permission checks.
 help:
   examples:
     - comment: "Authorize an allowed capability"

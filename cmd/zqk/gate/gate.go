@@ -16,11 +16,11 @@ import (
 // NewGateCmd creates the 'zqk gate' command group for cryptographic human-in-the-loop mutation approval gates.
 func NewGateCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
-		"Cryptographic human-in-the-loop mutation approval gate",
-		"Cryptographic Human-in-the-Loop Mutation Approval Gate for staging, reviewing, approving, and rejecting critical mutation requests with SHA256 digest verification and audit ledger attestation.",
+		"Mutation approval gate with payload digest verification",
+		"Stage, review, approve, and reject mutation requests with SHA-256 payload digest tamper verification and audit ledger attribution.",
 		"",
-		"Ensures zero unauthorized or tampered mutations occur in the Knowledge Kernel.",
-		"All approvals verify cryptographic content digests against stored CAS states and record immutable audit ledger entries.",
+		"Verifies that the staged payload matches its recorded SHA-256 digest before approval and records --reviewer attribution in the audit ledger.",
+		"Note: --reviewer records reviewer attribution only and does not perform cryptographic human-identity authentication.",
 	).
 		AddExample("Stage an approval request", paths.CLIUsage("gate", "stage", "--type", "mutation", "--target", "system", "--payload", "changes.json")).
 		AddExample("Review a staged approval request", paths.CLIUsage("gate", "review", "APR-1730000000-abcd1234")).
@@ -29,8 +29,8 @@ func NewGateCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "gate",
-		Short: "Cryptographic human-in-the-loop mutation approval gate",
-		Long:  "Cryptographic Human-in-the-Loop Mutation Approval Gate for staging, reviewing, approving, and rejecting critical mutations.",
+		Short: "Mutation approval gate with payload digest verification",
+		Long:  "Stage, review, approve, and reject mutation requests with SHA-256 payload digest tamper verification and reviewer attribution.",
 	}
 
 	helpBuilder.ApplyToCommand(cmd)

@@ -590,12 +590,22 @@ func checkDoctorHygiene(ctx context.Context, projectRoot string) DoctorCheck {
 			Remediation: paths.CLIUsage("system", "resource-hygiene", "--dry-run"),
 		}
 	}
+	var issues []string
+	var remediations []string
 	if telemetry.StaleLocksCount > 0 || telemetry.OrphanedTempCount > 0 {
+		issues = append(issues, fmt.Sprintf("%d stale lock(s), %d orphaned temp file(s)", telemetry.StaleLocksCount, telemetry.OrphanedTempCount))
+		remediations = append(remediations, paths.CLIUsage("system", "resource-hygiene"))
+	}
+	if isReadableInProjectAuditorPrivKey(projectRoot) {
+		issues = append(issues, fmt.Sprintf("signing key %s exists inside project root and is readable by the current account", filepath.Join(paths.ProjectDataDir, "keystore", "auditor.priv")))
+		remediations = append(remediations, "move auditor.priv outside the project directory (e.g. ~/.config/zqk/auditor.priv) and pass --key or ZQK_TRAY_SIGNING_KEY to tray sign; keep only auditor.pub in .zqk/keystore/")
+	}
+	if len(issues) > 0 {
 		return DoctorCheck{
 			Name:        doctorCheckHygiene,
 			Status:      DoctorStatusWarn,
-			Detail:      fmt.Sprintf("%d stale lock(s), %d orphaned temp file(s)", telemetry.StaleLocksCount, telemetry.OrphanedTempCount),
-			Remediation: paths.CLIUsage("system", "resource-hygiene"),
+			Detail:      strings.Join(issues, "; "),
+			Remediation: strings.Join(remediations, "; "),
 		}
 	}
 	return DoctorCheck{
@@ -603,6 +613,19 @@ func checkDoctorHygiene(ctx context.Context, projectRoot string) DoctorCheck {
 		Status: DoctorStatusPass,
 		Detail: "no stale locks or orphaned temp files",
 	}
+}
+
+func isReadableInProjectAuditorPrivKey(projectRoot string) bool {
+	privPath := filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.priv")
+	if !fileutil.IsRegularFile(privPath) {
+		return false
+	}
+	f, err := fileutil.Open(privPath)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 func checkDoctorDisk(_ context.Context, projectRoot string) DoctorCheck {

@@ -147,6 +147,11 @@ func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *
 	requiredFields := []objects.FieldInfo{}
 	optionalFields := []objects.FieldInfo{}
 
+	specializedSet := make(map[string]bool, len(kindFields.SpecializedFields))
+	for i := range kindFields.SpecializedFields {
+		specializedSet[kindFields.SpecializedFields[i].Name] = true
+	}
+
 	for i := range kindFields.AllFields {
 		field := &kindFields.AllFields[i]
 		// Skip kind and schema_version (already added)
@@ -160,8 +165,9 @@ func generateTemplate(kind string, kindFields *objects.KindFields, idValidator *
 			requiredFields = append(requiredFields, *field)
 		}).OrElse(func() {
 			// Omit empty reference fields from the YAML template when unset,
-			// except persona's promotion-relevant and specialized list ref fields (#2706).
-			if isOptionalRefField(field) && !shouldIncludeOptionalRefInTemplate(kind, field.Name) {
+			// except specialized typed reference fields (e.g., criteria_refs,
+			// requirement_refs, zqk_session agent/persona/parent/model fields, persona refs).
+			if isOptionalRefField(field) && !shouldIncludeOptionalRefInTemplate(kind, field.Name, specializedSet[field.Name]) {
 				return
 			}
 			optionalFields = append(optionalFields, *field)
@@ -247,19 +253,16 @@ func writeFieldTemplate(builder *strings.Builder, field *objects.FieldInfo, requ
 		builder.WriteString("\n")
 	}).Run()
 
-	// Write field name
-	builder.WriteString(field.Name)
-	builder.WriteString(": ")
-
-	// Write placeholder value based on type
+	// Write field name and placeholder value based on type
 	placeholder := getPlaceholderValue(field, originStatus)
-	when.When(func() bool { return required }).Then(func() {
-		builder.WriteString(placeholder)
-	}).OrElse(func() {
-		builder.WriteString("# ")
-		builder.WriteString(placeholder)
-	}).Run()
-	builder.WriteString("\n\n")
+	switch {
+	case required:
+		fmt.Fprintf(builder, "%s: %s\n\n", field.Name, placeholder)
+	case isOptionalRefField(field):
+		fmt.Fprintf(builder, "# %s: %s\n\n", field.Name, placeholder)
+	default:
+		fmt.Fprintf(builder, "%s: # %s\n\n", field.Name, placeholder)
+	}
 }
 
 func writeCommentBlock(builder *strings.Builder, text string) {
@@ -345,18 +348,28 @@ func isOptionalRefField(field *objects.FieldInfo) bool {
 	return isReferenceField(field)
 }
 
-func shouldIncludeOptionalRefInTemplate(kind, fieldName string) bool {
-	if kind != objects.KindPersona {
-		return false
-	}
-	switch fieldName {
-	case objects.FieldKeyAgentSkillRefs,
-		objects.FieldKeyInteractionPolicyRefs,
-		objects.FieldKeyGoalRefs,
-		objects.FieldKeyMissionRefs,
-		objects.FieldKeyVocabularySchemeRefs:
+func shouldIncludeOptionalRefInTemplate(kind, fieldName string, isSpecialized bool) bool {
+	if isSpecialized && strings.HasSuffix(fieldName, "_refs") {
 		return true
-	default:
-		return false
 	}
+	if kind == objects.KindZqkSession {
+		switch fieldName {
+		case objects.FieldKeyAgentID,
+			objects.FieldKeyPersonaRef,
+			objects.FieldKeyParentSessionRef,
+			objects.FieldKeyModelID:
+			return true
+		}
+	}
+	if kind == objects.KindPersona {
+		switch fieldName {
+		case objects.FieldKeyAgentSkillRefs,
+			objects.FieldKeyInteractionPolicyRefs,
+			objects.FieldKeyGoalRefs,
+			objects.FieldKeyMissionRefs,
+			objects.FieldKeyVocabularySchemeRefs:
+			return true
+		}
+	}
+	return false
 }

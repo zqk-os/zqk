@@ -38,9 +38,13 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 
 		// Load spec rules
 		var lifecycleMode string
+		var fieldType string
 		if spec != nil && spec.ResolvedFields != nil {
 			if fieldDefAny, ok := spec.ResolvedFields[k]; ok {
 				if fieldDef, ok := fieldDefAny.(map[string]any); ok {
+					if ft, ok := fieldDef["type"].(string); ok {
+						fieldType = strings.ToLower(strings.TrimSpace(ft))
+					}
 					if checklistAny, ok := fieldDef["checklist"]; ok {
 						if checklist, ok := checklistAny.(map[string]any); ok {
 							var lifecycleAny any
@@ -61,8 +65,8 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 		}
 
 		// Spec-Driven Read-Only/Immutable Fields.
-		// Origination fields (created_at, created_by) are ALWAYS immutable regardless of spec lifecycleMode.
-		isFieldImmutable := k == objects.FieldKeyCreatedAt || k == objects.FieldKeyCreatedBy ||
+		// Origination fields (created_at, created_by, provenance) are ALWAYS immutable regardless of spec lifecycleMode.
+		isFieldImmutable := k == objects.FieldKeyCreatedAt || k == objects.FieldKeyCreatedBy || k == objects.FieldKeyProvenance ||
 			strings.HasPrefix(lifecycleMode, "immutable") || strings.HasPrefix(lifecycleMode, "read-only") ||
 			(lifecycleMode == "" && (k == "cas_address" || k == "hash" || k == objects.FieldKeyUpdatedAt || k == objects.FieldKeyUpdatedBy)) // Fallback
 
@@ -76,13 +80,13 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 			// Allow updating created_at/created_by for built-in objects with admin role, or when break_glass is active
 			if (isBuiltIn && hasAdminRole) || pkgctx.IsLifecycleBreakGlass(ctx) {
 				existing[k] = v
-			} else {
-				continue
 			}
+			continue
 		}
 
-		// Spec-Driven Append-Only Arrays
-		if strings.HasPrefix(lifecycleMode, "append-only") || strings.HasPrefix(lifecycleMode, "append-mostly") || (k == objects.FieldKeyActivityLog && kind == objects.KindConvergenceSession) {
+		// Spec-Driven Append-Only Arrays (only for array/list fields, never object/scalar fields).
+		isArrayField := fieldType == "" || fieldType == "list" || fieldType == "array"
+		if (isArrayField && (strings.HasPrefix(lifecycleMode, "append-only") || strings.HasPrefix(lifecycleMode, "append-mostly"))) || (k == objects.FieldKeyActivityLog && kind == objects.KindConvergenceSession) {
 			// Ensure v is an array
 			var newEntries []any
 			if ne, ok := v.([]any); ok {

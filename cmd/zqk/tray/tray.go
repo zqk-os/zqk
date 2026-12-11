@@ -310,9 +310,23 @@ func runSign(cmd *cobra.Command, args []string) error {
 		return errfmt.Errorf("tray entry %q not found in %s", name, userPath)
 	}
 
-	keyPath, err := cmd.Flags().GetString("key-path")
-	if err != nil {
-		return err
+	keyPath, _ := cmd.Flags().GetString("key")
+	keyPath = strings.TrimSpace(keyPath)
+	if keyPath == "" {
+		var err error
+		keyPath, err = cmd.Flags().GetString("key-path")
+		if err != nil {
+			return err
+		}
+		keyPath = strings.TrimSpace(keyPath)
+	}
+	if keyPath == "" {
+		keyPath = strings.TrimSpace(zqkenv.TraySigningKey().Get())
+	}
+	if strings.HasPrefix(keyPath, "~/") {
+		if home, homeErr := fileutil.UserHomeDir(); homeErr == nil && home != "" {
+			keyPath = filepath.Join(home, strings.TrimPrefix(keyPath, "~/"))
+		}
 	}
 	if keyPath == "" {
 		keyPath = filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.priv")
@@ -325,11 +339,19 @@ func runSign(cmd *cobra.Command, args []string) error {
 		return errfmt.Errorf("load auditor signer: %w", err)
 	}
 
-	// Persist matching public key file alongside private key if not already present
+	// Persist matching public key file alongside private key if not already present.
 	pubPath := strings.TrimSuffix(keyPath, ".priv") + ".pub"
 	if !fileutil.Exists(pubPath) {
 		if writeErr := fileutil.WriteFile(pubPath, []byte(signer.PublicKey()+"\n"), paths.FilePerm644); writeErr != nil {
 			return errfmt.Errorf("persist public key: %w", writeErr)
+		}
+	}
+	// When using an external private key, also ensure .zqk/keystore/auditor.pub exists
+	// inside the project so verification works without keeping the private key in-repo.
+	projectPubPath := filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.pub")
+	if filepath.Clean(pubPath) != filepath.Clean(projectPubPath) && !fileutil.Exists(projectPubPath) {
+		if mkErr := fileutil.MkdirAll(filepath.Dir(projectPubPath), paths.DirPerm755); mkErr == nil {
+			_ = fileutil.WriteFile(projectPubPath, []byte(signer.PublicKey()+"\n"), paths.FilePerm644)
 		}
 	}
 

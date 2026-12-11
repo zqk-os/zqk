@@ -8,6 +8,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 func newJournalCmd() *cobra.Command {
@@ -15,10 +17,15 @@ func newJournalCmd() *cobra.Command {
 	cmd.Aliases = []string{"log", "history"}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		limit, _ := cmd.Flags().GetInt("limit")
+		verify, _ := cmd.Flags().GetBool("verify")
 		return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 			projectRoot := proc.ProjectRoot()
 			if projectRoot == "" {
 				projectRoot = cli.ResolveProjectRoot(".")
+			}
+
+			if verify {
+				return runStateJournalVerify(cmd, projectRoot)
 			}
 
 			mutations := readRecentJournalMutations(projectRoot, limit)
@@ -87,4 +94,41 @@ func truncateRunes(s string, maxRunes int) string {
 		return string(runes[:maxRunes])
 	}
 	return string(runes[:maxRunes-3]) + "..."
+}
+
+func runStateJournalVerify(cmd *cobra.Command, projectRoot string) error {
+	res, err := storage.VerifyStreamChains(projectRoot, trackedStreamKinds...)
+	if err != nil {
+		return err
+	}
+
+	format, _ := cmd.Flags().GetString("format")
+	if outFmt, ok := parseStateStructuredFormat(format); ok {
+		if fmtErr := cli.FormatOutputAs(cmd, outFmt, res); fmtErr != nil {
+			return fmtErr
+		}
+		if !res.Valid {
+			return errfmt.Errorf("journal chain verification failed (%d violation(s) across %d file(s))", len(res.Violations), res.FilesChecked)
+		}
+		return nil
+	}
+
+	var buf strings.Builder
+	if res.Valid {
+		buf.WriteString(fmt.Sprintf("Journal chain verification PASSED (%d entries across %d file(s)).\n", res.EntriesVerified, res.FilesChecked))
+		return cli.WriteOutput(cmd, []byte(buf.String()))
+	}
+
+	buf.WriteString(fmt.Sprintf("Journal chain verification FAILED (%d violation(s) across %d file(s)):\n", len(res.Violations), res.FilesChecked))
+	for _, v := range res.Violations {
+		if v.Line > 0 {
+			buf.WriteString(fmt.Sprintf("  - [%s] %s:%d (%s): %s\n", v.StreamKind, v.File, v.Line, v.EntryID, v.Reason))
+		} else {
+			buf.WriteString(fmt.Sprintf("  - [%s] %s: %s\n", v.StreamKind, v.File, v.Reason))
+		}
+	}
+	if wErr := cli.WriteOutput(cmd, []byte(buf.String())); wErr != nil {
+		return wErr
+	}
+	return errfmt.Errorf("journal chain verification failed (%d violation(s))", len(res.Violations))
 }

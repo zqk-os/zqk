@@ -1,0 +1,357 @@
+package storage
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	// StreamChainGenesisHash is the deterministic prev_hash for the first entry in a stream segment chain.
+	StreamChainGenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
+
+	// StreamFieldEntryHash is the JSON key storing the SHA-256 hash of a stream record.
+	StreamFieldEntryHash = "entry_hash"
+	// StreamFieldPrevHash is the JSON key storing the previous record's entry_hash.
+	StreamFieldPrevHash = "prev_hash"
+	// StreamFieldSigner is the JSON key storing the actor/account that produced the record.
+	StreamFieldSigner = "signer"
+
+	streamChainTipSuffix          = ".tip"
+	streamChainTipsStateSubdir    = "stream_chain_tips"
+	streamChainScanInitialBufSize = 64 * 1024
+)
+
+func newStreamSegmentScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, streamChainScanInitialBufSize), MaxStreamScanBufferSize)
+	return scanner
+}
+
+type streamChainTip struct {
+	Count    int    `json:"count"`
+	LastHash string `json:"last_hash"`
+}
+
+// StreamChainViolation describes a single integrity failure discovered during chain verification.
+type StreamChainViolation struct {
+	StreamKind string `json:"stream_kind"`
+	File       string `json:"file"`
+	Line       int    `json:"line,omitempty"`
+	EntryID    string `json:"entry_id,omitempty"`
+	Reason     string `json:"reason"`
+}
+
+// StreamChainVerificationResult summarizes cryptographic chain verification across stream segments.
+type StreamChainVerificationResult struct {
+	Valid           bool                   `json:"valid"`
+	FilesChecked    int                    `json:"files_checked"`
+	EntriesVerified int                    `json:"entries_verified"`
+	Violations      []StreamChainViolation `json:"violations,omitempty"`
+}
+
+var (
+	streamChainCacheMu sync.Mutex
+	streamChainCache   = make(map[string]streamChainTip)
+)
+
+// streamChainTipPath returns the sidecar tip file path stored outside the stream segment directory
+// (under .zqk/state/stream_chain_tips/<kind>/<file>.tip) so stream directories contain only segment files.
+func streamChainTipPath(segmentPath string) string {
+	clean := filepath.Clean(segmentPath)
+	kindDir := filepath.Dir(clean)
+	kindName := filepath.Base(kindDir)
+	streamsDir := filepath.Dir(kindDir)
+	if filepath.Base(streamsDir) == paths.StreamsDir {
+		dataDir := filepath.Dir(streamsDir)
+		return filepath.Join(dataDir, paths.StateDir, streamChainTipsStateSubdir, kindName, filepath.Base(clean)+streamChainTipSuffix)
+	}
+	return filepath.Join(filepath.Dir(kindDir), "."+streamChainTipsStateSubdir, kindName, filepath.Base(clean)+streamChainTipSuffix)
+}
+
+// ComputeStreamEntryHash computes a deterministic SHA-256 hex digest over the canonical JSON
+// encoding of record excluding entry_hash itself.
+func ComputeStreamEntryHash(record map[string]any) (string, error) {
+	canonical := make(map[string]any, len(record))
+	for k, v := range record {
+		if k == StreamFieldEntryHash {
+			continue
+		}
+		canonical[k] = v
+	}
+	payload, err := json.Marshal(canonical)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func resolveStreamSigner(record map[string]any) string {
+	if s, ok := record[StreamFieldSigner].(string); ok && strings.TrimSpace(s) != emptyValue {
+		return strings.TrimSpace(s)
+	}
+	if s, ok := record["created_by"].(string); ok && strings.TrimSpace(s) != emptyValue {
+		return strings.TrimSpace(s)
+	}
+	if s, ok := record["actor"].(string); ok && strings.TrimSpace(s) != emptyValue {
+		return strings.TrimSpace(s)
+	}
+	return pkgctx.SystemAccountID
+}
+
+func loadStreamChainTipLocked(segmentPath string) streamChainTip {
+	streamChainCacheMu.Lock()
+	cached, ok := streamChainCache[segmentPath]
+	streamChainCacheMu.Unlock()
+	if ok && cached.LastHash != emptyValue {
+		return cached
+	}
+
+	// Prefer persisted tip file if present.
+	if data, err := fileutil.ReadFile(streamChainTipPath(segmentPath)); err == nil {
+		var tip streamChainTip
+		if json.Unmarshal(data, &tip) == nil && tip.LastHash != emptyValue {
+			return tip
+		}
+	}
+
+	// Otherwise scan existing segment file if present to recover last entry_hash and count.
+	f, err := fileutil.Open(segmentPath)
+	if err != nil {
+		return streamChainTip{Count: 0, LastHash: StreamChainGenesisHash}
+	}
+	defer func() { _ = f.Close() }()
+
+	scanner := newStreamSegmentScanner(f)
+	count := 0
+	lastHash := StreamChainGenesisHash
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == emptyValue {
+			continue
+		}
+		count++
+		var raw map[string]any
+		if json.Unmarshal([]byte(line), &raw) == nil {
+			if h, ok := raw[StreamFieldEntryHash].(string); ok && strings.TrimSpace(h) != emptyValue {
+				lastHash = strings.TrimSpace(h)
+			}
+		}
+	}
+	return streamChainTip{Count: count, LastHash: lastHash}
+}
+
+// attachStreamChainFields stamps signer, prev_hash, and deterministic SHA-256 entry_hash onto record.
+// Caller must hold streamMutexForKind(kind).
+func attachStreamChainFields(segmentPath string, record map[string]any) (streamChainTip, error) {
+	prev := loadStreamChainTipLocked(segmentPath)
+	if prev.LastHash == emptyValue {
+		prev.LastHash = StreamChainGenesisHash
+	}
+
+	record[StreamFieldSigner] = resolveStreamSigner(record)
+	record[StreamFieldPrevHash] = prev.LastHash
+
+	entryHash, err := ComputeStreamEntryHash(record)
+	if err != nil {
+		return streamChainTip{}, errfmt.Newf("stream: compute entry hash").Wrap(err)
+	}
+	record[StreamFieldEntryHash] = entryHash
+
+	return streamChainTip{
+		Count:    prev.Count + 1,
+		LastHash: entryHash,
+	}, nil
+}
+
+// commitStreamChainTip updates the in-memory and on-disk tip after a record is appended.
+// Caller must hold streamMutexForKind(kind).
+func commitStreamChainTip(segmentPath string, tip streamChainTip) {
+	streamChainCacheMu.Lock()
+	streamChainCache[segmentPath] = tip
+	streamChainCacheMu.Unlock()
+
+	if data, err := json.Marshal(tip); err == nil {
+		tipPath := streamChainTipPath(segmentPath)
+		if mkErr := fileutil.EnsureDir(filepath.Dir(tipPath)); mkErr == nil {
+			_ = fileutil.WriteFile(tipPath, data, paths.FilePerm600)
+		}
+	}
+}
+
+// VerifyStreamFileChain verifies the cryptographic hash chain of a single stream segment file.
+func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violations []StreamChainViolation, err error) {
+	f, err := fileutil.Open(segmentPath)
+	if err != nil {
+		return 0, nil, errfmt.Newf("open stream segment %s", segmentPath).Wrap(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	scanner := newStreamSegmentScanner(f)
+
+	expectedPrev := StreamChainGenesisHash
+	lastHash := StreamChainGenesisHash
+	lineNum := 0
+
+	for scanner.Scan() {
+		lineNum++
+		line := strings.TrimSpace(scanner.Text())
+		if line == emptyValue {
+			continue
+		}
+		entries++
+
+		var record map[string]any
+		dec := json.NewDecoder(bytes.NewReader([]byte(line)))
+		dec.UseNumber()
+		if decErr := dec.Decode(&record); decErr != nil {
+			violations = append(violations, StreamChainViolation{
+				StreamKind: streamKind,
+				File:       segmentPath,
+				Line:       lineNum,
+				Reason:     fmt.Sprintf("malformed JSON record: %v", decErr),
+			})
+			continue
+		}
+
+		entryID, _ := record["id"].(string)
+		entryHash, _ := record[StreamFieldEntryHash].(string)
+		prevHash, _ := record[StreamFieldPrevHash].(string)
+
+		if strings.TrimSpace(entryHash) == emptyValue {
+			violations = append(violations, StreamChainViolation{
+				StreamKind: streamKind,
+				File:       segmentPath,
+				Line:       lineNum,
+				EntryID:    entryID,
+				Reason:     "missing entry_hash",
+			})
+			continue
+		}
+
+		if prevHash != expectedPrev {
+			violations = append(violations, StreamChainViolation{
+				StreamKind: streamKind,
+				File:       segmentPath,
+				Line:       lineNum,
+				EntryID:    entryID,
+				Reason:     fmt.Sprintf("prev_hash mismatch: got %q, expected %q (entry removed or reordered)", prevHash, expectedPrev),
+			})
+		}
+
+		computed, hashErr := ComputeStreamEntryHash(record)
+		if hashErr != nil {
+			violations = append(violations, StreamChainViolation{
+				StreamKind: streamKind,
+				File:       segmentPath,
+				Line:       lineNum,
+				EntryID:    entryID,
+				Reason:     fmt.Sprintf("failed to compute entry_hash: %v", hashErr),
+			})
+		} else if computed != entryHash {
+			violations = append(violations, StreamChainViolation{
+				StreamKind: streamKind,
+				File:       segmentPath,
+				Line:       lineNum,
+				EntryID:    entryID,
+				Reason:     fmt.Sprintf("entry_hash mismatch: stored %q, computed %q (entry tampered)", entryHash, computed),
+			})
+		}
+
+		expectedPrev = entryHash
+		lastHash = entryHash
+	}
+	if scanErr := scanner.Err(); scanErr != nil {
+		return entries, violations, errfmt.Newf("scan stream segment %s", segmentPath).Wrap(scanErr)
+	}
+
+	// Verify persisted tip if present to catch tail truncation or silent entry removal.
+	if tipData, tipErr := fileutil.ReadFile(streamChainTipPath(segmentPath)); tipErr == nil {
+		var tip streamChainTip
+		if unmarshalErr := json.Unmarshal(tipData, &tip); unmarshalErr != nil {
+			violations = append(violations, StreamChainViolation{
+				StreamKind: streamKind,
+				File:       segmentPath,
+				Reason:     fmt.Sprintf("corrupted chain tip metadata: %v", unmarshalErr),
+			})
+		} else {
+			if tip.Count != entries {
+				violations = append(violations, StreamChainViolation{
+					StreamKind: streamKind,
+					File:       segmentPath,
+					Reason:     fmt.Sprintf("entry count mismatch: segment has %d entries, chain tip expects %d (entry removed or truncated)", entries, tip.Count),
+				})
+			}
+			if tip.LastHash != emptyValue && tip.LastHash != lastHash {
+				violations = append(violations, StreamChainViolation{
+					StreamKind: streamKind,
+					File:       segmentPath,
+					Reason:     fmt.Sprintf("chain tip hash mismatch: segment ends at %q, tip expects %q", lastHash, tip.LastHash),
+				})
+			}
+		}
+	}
+
+	return entries, violations, nil
+}
+
+// VerifyStreamChains verifies cryptographic hash chains across all segment files for streamKinds.
+func VerifyStreamChains(projectRoot string, streamKinds ...string) (*StreamChainVerificationResult, error) {
+	result := &StreamChainVerificationResult{Valid: true}
+	if projectRoot == emptyValue {
+		return result, nil
+	}
+
+	for _, kind := range streamKinds {
+		streamDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StreamsDir, kind)
+		dirEntries, err := fileutil.ReadDir(streamDir)
+		if err != nil {
+			continue
+		}
+		var segFiles []string
+		for _, de := range dirEntries {
+			if de.IsDir() {
+				continue
+			}
+			name := de.Name()
+			if strings.HasSuffix(name, ".json") {
+				segFiles = append(segFiles, filepath.Join(streamDir, name))
+			}
+		}
+		sort.Strings(segFiles)
+		for _, segPath := range segFiles {
+			result.FilesChecked++
+			count, violations, vErr := VerifyStreamFileChain(kind, segPath)
+			if vErr != nil {
+				result.Valid = false
+				result.Violations = append(result.Violations, StreamChainViolation{
+					StreamKind: kind,
+					File:       segPath,
+					Reason:     vErr.Error(),
+				})
+				continue
+			}
+			result.EntriesVerified += count
+			if len(violations) > 0 {
+				result.Valid = false
+				result.Violations = append(result.Violations, violations...)
+			}
+		}
+	}
+
+	return result, nil
+}
