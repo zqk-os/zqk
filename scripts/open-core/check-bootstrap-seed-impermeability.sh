@@ -44,7 +44,6 @@ record_cvs_orchestrate_run
 paste_cursor
 zqk_cursor
 cap_night_duty
-cap_orchestrator
 cap_background
 mmorch
 orchestrate_command
@@ -83,7 +82,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
 	trap 'rm -f "$BAD" "$GOOD"' EXIT HUP INT TERM
 	printf '%s\n' \
 		'./cli_specs/agent/orchestrate_command.yaml' \
-		'./scripts/scheduler_jobs/cap_orchestrator.yaml' \
+		'./scripts/scheduler_jobs/cap_night_duty.yaml' \
 		'./scripts/default_agent_skills/tpm_orchestration.yaml' >"$BAD"
 	printf '%s\n' \
 		'./objects/mission.yaml' \

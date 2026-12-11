@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -124,6 +126,51 @@ func TestEmbeddedManifest_NoDenylistHits(t *testing.T) {
 	for _, p := range paths {
 		if shouldExcludeCommunityCommandSpec(p) {
 			t.Errorf("embedded bootstrap manifest contains denylisted seed path %q", p)
+		}
+	}
+}
+
+// TestEmbeddedManifest_IncludesAllRequiredMaintenanceJobTemplates ensures every
+// required_jobs[].template_file declared in .zqk/specs/configs/scheduler_maintenance_config.yaml
+// is shipped in the embedded bootstrap archive (issue #2713).
+func TestEmbeddedManifest_IncludesAllRequiredMaintenanceJobTemplates(t *testing.T) {
+	t.Parallel()
+	manifest := ManifestPaths()
+	if len(manifest) == 0 {
+		t.Skip("no embedded manifest (dev build without archive?)")
+	}
+	moduleRoot, err := findModuleRoot()
+	if err != nil || moduleRoot == emptyValue {
+		t.Skipf("could not find module root (go.mod): %v", err)
+	}
+	cfgPath := filepath.Join(moduleRoot, ".zqk", "specs", "configs", "scheduler_maintenance_config.yaml")
+	raw, err := fileutil.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read scheduler_maintenance_config.yaml: %v", err)
+	}
+	var cfg struct {
+		RequiredJobs []struct {
+			ID           string `yaml:"id"`
+			TemplateFile string `yaml:"template_file"`
+		} `yaml:"required_jobs"`
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("unmarshal scheduler_maintenance_config.yaml: %v", err)
+	}
+	if len(cfg.RequiredJobs) == 0 {
+		t.Fatal("scheduler_maintenance_config.yaml has no required_jobs")
+	}
+	present := make(map[string]bool, len(manifest))
+	for _, p := range manifest {
+		norm := strings.TrimPrefix(strings.TrimSpace(p), "./")
+		present[norm] = true
+	}
+	for _, job := range cfg.RequiredJobs {
+		if job.TemplateFile == "" {
+			continue
+		}
+		if !present[job.TemplateFile] {
+			t.Errorf("required_jobs entry %s references %q which is missing from pkg/bootstrap/archive/manifest.txt", job.ID, job.TemplateFile)
 		}
 	}
 }

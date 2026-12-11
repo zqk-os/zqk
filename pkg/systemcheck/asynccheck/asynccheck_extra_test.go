@@ -12,6 +12,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/systemcheck/asynccheck"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -179,12 +180,12 @@ func TestDiscovery_ExtractAndCASIndex(t *testing.T) {
 func TestProgress_CoordinationAndFormatting(t *testing.T) {
 	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { storage.ScrubProjectRootForTempCleanup(tmpDir, 50, 25*time.Millisecond) })
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
 	require.NoError(t, fileutil.MkdirAll(processDir, paths.DirPerm750))
 
 	sp, err := storage.NewFileObjectStorage(tmpDir)
 	require.NoError(t, err)
+	testkit.RegisterTempProjectTeardown(t, tmpDir, sp)
 
 	ctx := context.Background()
 

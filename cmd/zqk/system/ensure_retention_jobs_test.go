@@ -2,6 +2,7 @@ package system
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/bootstrap"
@@ -109,6 +110,19 @@ func TestEnsureRetentionJobs_FallbackToEmbeddedTemplates(t *testing.T) {
 	if len(result.CreatedJobIDs) == 0 {
 		t.Fatal("expected jobs to be created via embedded bootstrap archive templates")
 	}
+	if len(result.MissingRequiredJobIDs) != 0 {
+		t.Fatalf("expected all required jobs to be created from embedded templates, missing: %v", result.MissingRequiredJobIDs)
+	}
+	hasCapOrch := false
+	for _, id := range result.CreatedJobIDs {
+		if id == "SCH-cap-orchestrator" {
+			hasCapOrch = true
+			break
+		}
+	}
+	if !hasCapOrch {
+		t.Fatalf("expected SCH-cap-orchestrator to be created from embedded archive, created=%v", result.CreatedJobIDs)
+	}
 
 	// Regression: freshly seeded built-in scheduler jobs must not be reported outdated by
 	// SyncSeededSchedulerJobs due to trailing newline differences from YAML block scalars.
@@ -130,5 +144,50 @@ func TestCommandArgsEqual_IgnoresTrailingNewline(t *testing.T) {
 	different := []string{"-c", "set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix --auto-remedy\n"}
 	if commandArgsEqual(stored, different) {
 		t.Fatal("expected commandArgsEqual to detect flag differences")
+	}
+}
+
+// TestEnsureRetentionJobs_MissingRequiredTemplateNotSatisfied_Issue2713 verifies that
+// when a required_jobs entry references a missing template file, ensure-retention-jobs
+// records it in MissingRequiredJobIDs, sets AlreadySatisfied=false, and never reports
+// "already satisfied" / "present".
+func TestEnsureRetentionJobs_MissingRequiredTemplateNotSatisfied_Issue2713(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, tmp, nil)
+	logger := logging.GetLoggerFromProfile("test")
+
+	if err := bootstrap.ExtractTo(tmp, logger, true); err != nil {
+		t.Fatalf("ExtractTo failed: %v", err)
+	}
+	_ = fileutil.EnsureDir(filepath.Join(tmp, paths.ProcessDir))
+
+	// Override scheduler_maintenance_config.yaml with a required job whose template does not exist
+	// on disk or in the embedded archive.
+	cfgPath := filepath.Join(tmp, ".zqk", "specs", "configs", "scheduler_maintenance_config.yaml")
+	customCfg := `required_jobs:
+  - id: SCH-missing-template-test
+    job_type: maintenance
+    template_file: scripts/scheduler_jobs/does_not_exist_2713.yaml
+`
+	if err := fileutil.WriteFile(cfgPath, []byte(customCfg), paths.FilePerm644); err != nil {
+		t.Fatalf("write custom scheduler_maintenance_config.yaml: %v", err)
+	}
+
+	result, err := EnsureRetentionJobsInProject(tmp, logger, nil)
+	if err != nil {
+		t.Fatalf("EnsureRetentionJobsInProject returned unexpected error: %v", err)
+	}
+	if result.AlreadySatisfied {
+		t.Fatalf("expected AlreadySatisfied=false when required job template is missing; message=%q", result.Message)
+	}
+	if len(result.MissingRequiredJobIDs) != 1 || result.MissingRequiredJobIDs[0] != "SCH-missing-template-test" {
+		t.Fatalf("expected MissingRequiredJobIDs=[SCH-missing-template-test], got %v", result.MissingRequiredJobIDs)
+	}
+	if strings.Contains(strings.ToLower(result.Message), "already satisfied") {
+		t.Fatalf("message must not claim already satisfied when a required job is missing: %q", result.Message)
+	}
+	if !strings.Contains(result.Message, "SCH-missing-template-test") {
+		t.Fatalf("message should mention missing required job ID: %q", result.Message)
 	}
 }

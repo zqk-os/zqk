@@ -138,6 +138,7 @@ func TestExtractGzipTar_CommunityDenylist(t *testing.T) {
 	tarData := buildTestTarGz([]tarEntry{
 		{name: "cli_specs/paste_cursor.yaml", content: []byte("spec: denylisted")},
 		{name: "cli_specs/agent/orchestrate_command.yaml", content: []byte("spec: orchestrate")},
+		{name: "scripts/scheduler_jobs/cap_night_duty.yaml", content: []byte("job: night_duty")},
 		{name: "scripts/scheduler_jobs/cap_orchestrator.yaml", content: []byte("job: cap")},
 		{name: "scripts/default_agent_skills/tpm_orchestration.yaml", content: []byte("skill: tpm")},
 		{name: "cli_specs/allowed_cmd.yaml", content: []byte("spec: allowed")},
@@ -157,9 +158,13 @@ func TestExtractGzipTar_CommunityDenylist(t *testing.T) {
 	if fileutil.Exists(orchPath) {
 		t.Errorf("expected orchestrate_command.yaml to be skipped in community edition")
 	}
+	capNightDutyJob := filepath.Join(dst, "scripts", "scheduler_jobs", "cap_night_duty.yaml")
+	if fileutil.Exists(capNightDutyJob) {
+		t.Errorf("expected cap_night_duty.yaml to be skipped in community edition")
+	}
 	capJob := filepath.Join(dst, "scripts", "scheduler_jobs", "cap_orchestrator.yaml")
-	if fileutil.Exists(capJob) {
-		t.Errorf("expected cap_orchestrator.yaml to be skipped in community edition")
+	if !fileutil.Exists(capJob) {
+		t.Errorf("expected cap_orchestrator.yaml to be extracted in community edition")
 	}
 	tpmSkill := filepath.Join(dst, "scripts", "default_agent_skills", "tpm_orchestration.yaml")
 	if fileutil.Exists(tpmSkill) {

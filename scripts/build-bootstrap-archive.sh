@@ -121,7 +121,6 @@ record_cvs_orchestrate_run
 paste_cursor
 zqk_cursor
 cap_night_duty
-cap_orchestrator
 cap_background
 mmorch
 orchestrate_command
