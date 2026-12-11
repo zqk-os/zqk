@@ -19,6 +19,7 @@ import (
 
 func TestSeedCommunityCapAndTpmProcessContract(t *testing.T) {
 	tempDir := t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, tempDir, nil)
 
 	require.NoError(t, bootstrap.ExtractTo(tempDir, nil, true))
 
@@ -33,6 +34,7 @@ func TestSeedCommunityCapAndTpmProcessContract(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 	sp, secCtx, err := initSeedingStorage(ctx, tempDir, "verify cap/tpm contract")
 	require.NoError(t, err)
+	defer func() { _ = sp.Shutdown(ctx) }()
 
 	requiredPolicies := []string{
 		"POL-AGENT-THREE-PLAN-RUNWAY-001",

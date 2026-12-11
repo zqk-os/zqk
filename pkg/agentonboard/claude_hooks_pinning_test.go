@@ -49,6 +49,8 @@ func extractClaudeHookCommands(t *testing.T, settingsJSON []byte) map[string]str
 					out["pre-subagent"] = cmd
 				case strings.Contains(cmd, "agent hook pre-edit"):
 					out["pre-edit"] = cmd
+				case strings.Contains(cmd, "agent hook pre-command"):
+					out["pre-command"] = cmd
 				case strings.Contains(cmd, "agent hook continuation"):
 					out["continuation"] = cmd
 				}
@@ -109,7 +111,7 @@ func TestClaudeHooks_PinnedToProjectDirAndNoPathFallback(t *testing.T) {
 			}
 
 			cmds := extractClaudeHookCommands(t, raw)
-			for _, sub := range []string{"session-start", "pre-subagent", "pre-edit", "continuation"} {
+			for _, sub := range []string{"session-start", "pre-subagent", "pre-edit", "pre-command", "continuation"} {
 				cmd, ok := cmds[sub]
 				if !ok {
 					t.Fatalf("missing managed hook command for %s in:\n%s", sub, rawStr)
@@ -130,6 +132,12 @@ func TestClaudeHooks_PinnedToProjectDirAndNoPathFallback(t *testing.T) {
 
 			if !strings.Contains(cmds["pre-edit"], "exit 2") {
 				t.Fatalf("pre-edit hook must fail closed with exit 2, got: %s", cmds["pre-edit"])
+			}
+			if !strings.Contains(cmds["pre-command"], "exit 0") {
+				t.Fatalf("pre-command hook must fail open with exit 0 when binary missing, got: %s", cmds["pre-command"])
+			}
+			if !strings.Contains(rawStr, `"matcher": "Bash"`) {
+				t.Fatalf("pre-command hook must have Bash matcher in:\n%s", rawStr)
 			}
 			if !strings.Contains(cmds["continuation"], "--require-gate") {
 				t.Fatalf("continuation Stop hook must include --require-gate, got: %s", cmds["continuation"])
@@ -389,8 +397,8 @@ func TestWriteVendorConfigs_UpgradesLegacyClaudeHooksPreservingOperatorConfig(t 
 	}
 
 	cmds := extractClaudeHookCommands(t, raw)
-	if len(cmds) != 4 {
-		t.Fatalf("expected 4 managed hooks after upgrade, got %d: %+v", len(cmds), cmds)
+	if len(cmds) != 5 {
+		t.Fatalf("expected 5 managed hooks after upgrade, got %d: %+v", len(cmds), cmds)
 	}
 	if !strings.Contains(cmds["pre-edit"], "exit 2") {
 		t.Fatalf("upgraded pre-edit hook must fail closed with exit 2, got: %s", cmds["pre-edit"])

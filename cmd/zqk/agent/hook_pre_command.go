@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -25,6 +27,22 @@ type preCommandHookOutput struct {
 	Overwrite map[string]any `json:"overwrite,omitempty"`
 }
 
+// preCommandDenyError implements interface{ ExitCode() int } so Claude Code PreToolUse
+// hooks exit with code 2 to deny the shell command and surface stderr guidance.
+type preCommandDenyError struct {
+	message string
+}
+
+func (e *preCommandDenyError) Error() string { return e.message }
+func (e *preCommandDenyError) ExitCode() int { return 2 }
+
+type preCommandRouteFunc func(ctx context.Context, req *router.RouteRequest) (*router.RouteDecision, error)
+
+func defaultPreCommandRoute(ctx context.Context, req *router.RouteRequest) (*router.RouteDecision, error) {
+	gr := router.NewGradientRouter(nil, nil)
+	return gr.Route(ctx, req)
+}
+
 // NewPreCommandHookCmd creates the CLI subcommand for pre-command interception.
 func NewPreCommandHookCmd() *cobra.Command {
 	var vendor string
@@ -33,9 +51,12 @@ func NewPreCommandHookCmd() *cobra.Command {
 	var format string
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookPreCommandCommandBuilder(), &cobra.Command{
+		SilenceUsage:  true,
+		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_ = args
 			in, out := commandIO(cmd)
+			errOut := cmd.ErrOrStderr()
 			v, err := cmd.Flags().GetString("vendor")
 			if err != nil || v == "" {
 				v = vendor
@@ -46,9 +67,11 @@ func NewPreCommandHookCmd() *cobra.Command {
 			}
 
 			var opts []interceptor.Option
+			effectiveMaxTokens := maxTokens
 			if cmd.Flags().Changed("max-tokens") {
 				if mt, err := cmd.Flags().GetInt("max-tokens"); err == nil && mt > 0 {
 					opts = append(opts, interceptor.WithMaxTokens(mt))
+					effectiveMaxTokens = mt
 				}
 			} else if maxTokens > 0 {
 				opts = append(opts, interceptor.WithMaxTokens(maxTokens))
@@ -62,12 +85,18 @@ func NewPreCommandHookCmd() *cobra.Command {
 				opts = append(opts, interceptor.WithFormat(format))
 			}
 
+			if isClaudeCodePreCommandVendor(v) {
+				return runClaudeCodePreCommandHook(cmd.Context(), pr, effectiveMaxTokens, in, errOut, defaultPreCommandRoute)
+			}
+
 			return runPreCommandHookWithDeps(cmd.Context(), nil, nil, pr, v, in, out, opts...)
 		},
 	})
 
-	if cmd.Flags().Lookup("vendor") == nil {
-		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, generic)")
+	if f := cmd.Flags().Lookup("vendor"); f == nil {
+		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, claude_code, generic)")
+	} else {
+		f.Usage = "Target agent host vendor format (antigravity, claude_code, generic)"
 	}
 	if cmd.Flags().Lookup("project-root") == nil {
 		cmd.Flags().StringVar(&projectRoot, "project-root", "", "Project root directory")
@@ -80,6 +109,139 @@ func NewPreCommandHookCmd() *cobra.Command {
 	}
 
 	return cmd
+}
+
+func isClaudeCodePreCommandVendor(vendor string) bool {
+	switch strings.ToLower(strings.TrimSpace(vendor)) {
+	case "claude_code", "claude-code", "claude":
+		return true
+	default:
+		return false
+	}
+}
+
+func runClaudeCodePreCommandHook(
+	ctx context.Context,
+	projectRoot string,
+	maxTokens int,
+	in io.Reader,
+	errOut io.Writer,
+	routeFn preCommandRouteFunc,
+) error {
+	if errOut == nil {
+		errOut = io.Discard
+	}
+	if routeFn == nil {
+		routeFn = defaultPreCommandRoute
+	}
+
+	inputBytes, err := safeDrainInput(in)
+	if err != nil {
+		fmt.Fprintf(errOut, "pre-command hook failing open: failed to read stdin: %v\n", err)
+		return nil
+	}
+	if len(strings.TrimSpace(string(inputBytes))) == 0 {
+		return nil
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(inputBytes, &raw); err != nil {
+		fmt.Fprintf(errOut, "pre-command hook failing open: invalid PreToolUse JSON: %v\n", err)
+		return nil
+	}
+
+	toolName := extractToolName(raw)
+	if toolName != "" && !isCommandTool(toolName) {
+		return nil
+	}
+
+	commandLine := extractCommandLine(raw)
+	if strings.TrimSpace(commandLine) == "" {
+		return nil
+	}
+
+	cwd := extractCwd(raw, projectRoot)
+	resolvedRoot := strings.TrimSpace(projectRoot)
+	if resolvedRoot == "" && cwd != "" {
+		resolvedRoot = paths.ResolveProjectRoot(cwd)
+	}
+	if resolvedRoot == "" {
+		resolvedRoot = paths.ResolveProjectRoot(".")
+	}
+
+	if resolvedRoot != "" {
+		prof := clihooks.NewProfile(resolvedRoot)
+		if profErr := prof.Load(); profErr == nil && !prof.IsEnabled(clihooks.HookAgentSearchInterceptor) {
+			return nil
+		}
+	}
+
+	cmdWord := router.ExtractCommandWord(commandLine)
+
+	if interceptor.DetectZgrepCompliant(commandLine) {
+		_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
+			CommandWord: cmdWord,
+			Action:      router.ActionPassthrough,
+			TargetTool:  "zgrep",
+			Reason:      "zgrep_compliant",
+		})
+		_ = interceptor.RecordComplianceEvent(resolvedRoot, interceptor.ComplianceEvent{
+			Kind:                 interceptor.ComplianceKindZgrep,
+			Tool:                 "zgrep",
+			Compliant:            true,
+			CommandLine:          commandLine,
+			EstimatedTokensSaved: interceptor.DefaultEstimatedRawSearchTokens - interceptor.DefaultBudgetedSearchTokens,
+		})
+		return nil
+	}
+
+	budget := maxTokens
+	if payloadTokens := extractMaxTokens(raw); payloadTokens > 0 {
+		budget = payloadTokens
+	}
+
+	decision, routeErr := routeFn(ctx, &router.RouteRequest{
+		CommandLine: commandLine,
+		ToolName:    toolName,
+		Cwd:         cwd,
+		ProjectRoot: resolvedRoot,
+		TokenBudget: budget,
+	})
+	if routeErr != nil || decision == nil {
+		if routeErr != nil {
+			fmt.Fprintf(errOut, "pre-command hook failing open: router unavailable: %v\n", routeErr)
+		} else {
+			fmt.Fprintf(errOut, "pre-command hook failing open: router returned empty decision\n")
+		}
+		return nil
+	}
+
+	_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
+		CommandWord: cmdWord,
+		Action:      decision.Action,
+		TargetTool:  decision.TargetTool,
+		Reason:      decision.Reason,
+	})
+
+	if decision.Action == router.ActionIntercept || decision.Intercepted {
+		_ = interceptor.RecordComplianceEvent(resolvedRoot, interceptor.ComplianceEvent{
+			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
+			Tool:                 cmdWord,
+			Compliant:            false,
+			CommandLine:          commandLine,
+			RewrittenCommand:     decision.RewrittenCommand,
+			SteeringNudge:        interceptor.FormatSteeringNudge(decision.RewrittenCommand),
+			EstimatedTokensSaved: interceptor.DefaultEstimatedRawSearchTokens - interceptor.DefaultBudgetedSearchTokens,
+		})
+		msg := paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+			"Blocked raw search command (%s): use token-budgeted trigram search instead -> %s",
+			cmdWord, decision.RewrittenCommand,
+		))
+		fmt.Fprintln(errOut, msg)
+		return &preCommandDenyError{message: msg}
+	}
+
+	return nil
 }
 
 // runPreCommandHookWithDeps processes the hook input payload, invokes the interceptor, and writes the decision JSON.
@@ -123,6 +285,12 @@ func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext,
 	}
 
 	if interceptor.DetectZgrepCompliant(commandLine) {
+		_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
+			CommandWord: router.ExtractCommandWord(commandLine),
+			Action:      router.ActionPassthrough,
+			TargetTool:  "zgrep",
+			Reason:      "zgrep_compliant",
+		})
 		_ = interceptor.RecordComplianceEvent(resolvedRoot, interceptor.ComplianceEvent{
 			Kind:                 interceptor.ComplianceKindZgrep,
 			Tool:                 "zgrep",
@@ -151,7 +319,18 @@ func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext,
 		Cwd:         cwd,
 		ProjectRoot: projectRoot,
 	}, effectiveOpts...)
+	cmdWord := router.ExtractCommandWord(commandLine)
 	if err != nil || res == nil || !res.Intercepted {
+		reason := router.ReasonPassthroughFallback
+		if res != nil && res.Reason != "" {
+			reason = res.Reason
+		}
+		_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
+			CommandWord: cmdWord,
+			Action:      router.ActionFallback,
+			TargetTool:  "system",
+			Reason:      reason,
+		})
 		if isRawFind, nudge := interceptor.DetectRawFindNonCompliance(commandLine, resolvedRoot); isRawFind {
 			_ = interceptor.RecordComplianceEvent(resolvedRoot, interceptor.ComplianceEvent{
 				Kind:          interceptor.ComplianceKindRawFindNudge,
@@ -174,6 +353,12 @@ func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext,
 		reason = paths.RewriteCanonicalCLIInvocations("Intercepted search: redirected to token-budgeted zqk grep trigram engine")
 	}
 
+	_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
+		CommandWord: cmdWord,
+		Action:      router.ActionIntercept,
+		TargetTool:  paths.CLIUsage("grep"),
+		Reason:      router.ReasonSpecializedToolSelected,
+	})
 	_ = interceptor.RecordComplianceEvent(resolvedRoot, interceptor.ComplianceEvent{
 		Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
 		Tool:                 "grep",
@@ -265,6 +450,7 @@ func extractStringCandidate(raw map[string]any, keys ...string) string {
 	}
 
 	containers := []map[string]any{
+		mapSubMap(raw, "tool_input"),
 		mapSubMap(raw, "tool_args"),
 		mapSubMap(mapSubMap(raw, "toolCall"), "args"),
 		mapSubMap(raw, "args"),
@@ -305,8 +491,9 @@ func extractCwd(raw map[string]any, projectRoot string) string {
 		return s
 	}
 
-	// In tool_args and args
+	// In tool_input, tool_args and args
 	containers := []map[string]any{
+		mapSubMap(raw, "tool_input"),
 		mapSubMap(raw, "tool_args"),
 		mapSubMap(raw, "args"),
 	}
@@ -356,6 +543,7 @@ func extractMaxTokens(raw map[string]any) int {
 	}
 
 	containers := []map[string]any{
+		mapSubMap(raw, "tool_input"),
 		mapSubMap(raw, "tool_args"),
 		mapSubMap(mapSubMap(raw, "toolCall"), "args"),
 		mapSubMap(raw, "args"),

@@ -20,18 +20,41 @@ func FormatTaskStepsPromptSection(stepsRaw any, workClass WorkClass) string {
 // For read-only/audit work classes, mutation steps are never emitted; concise read-only verification
 // guidance is returned instead.
 func FormatTaskStepsPromptSectionForHost(stepsRaw any, workClass WorkClass, host, projectRoot string) string {
+	return FormatTaskStepsPromptSectionWithConstraints(stepsRaw, workClass, host, projectRoot, SeatConstraints{})
+}
+
+// FormatTaskStepsPromptSectionWithConstraints formats task steps while honoring explicit
+// parent seat constraints (read_only, no_kernel_writes, no_external_writes) (Issue #2718).
+func FormatTaskStepsPromptSectionWithConstraints(stepsRaw any, workClass WorkClass, host, projectRoot string, constraints SeatConstraints) string {
+	if constraints.ReadOnly || workClass.IsReadOnly() {
+		return strings.TrimSpace(`## Read-Only Verification Mode
+- Inspect and verify only; do not modify files, kernel objects, or repository state.
+- Report findings with concrete file paths, line references, or verification output.`)
+	}
 	if workClass.IsProcessAdmin() {
 		exe := brand.ExecutableName()
+		if constraints.NoKernelWrites {
+			return strings.TrimSpace(`## Planning Proposal Mode (No Kernel Writes)
+- Parent constraint (` + "`no_kernel_writes`" + `) is active: do NOT create, update, link, or promote Knowledge Kernel objects.
+- Inspect current kernel state read-only and return a concrete proposal to the parent session.
+- Do NOT directly edit application source files.`)
+		}
 		return strings.TrimSpace(fmt.Sprintf(`## Process-Admin Mandate (TPM Altitude)
 - Operate at the process-admin altitude (`+"`POL-AGENT-TPM-PROCESS-ADMIN-001`"+`): strategy, planning, grooming, kernel object administration, and peer orchestration.
 - You ARE authorized and expected to mint, update, link, and promote Knowledge Kernel objects via the `+"`%s`"+` CLI (e.g. `+"`%s new`"+`, `+"`%s object update`"+`, `+"`%s object promote`"+`, `+"`%s workflow whats-next`"+`, `+"`%s feed`"+`).
 - Maintain the 3-plan execution runway (`+"`POL-AGENT-THREE-PLAN-RUNWAY-001`"+`, `+"`POL-AGENT-TPM-GROOM-AHEAD-001`"+`), honor `+"`CAP_LOOP_CONTRACT`"+` (`+"`%s explain CAP_LOOP_CONTRACT`"+`), enforce plan-scoped branches/PRs (`+"`POL-CODE-BRANCH-001`"+`, `+"`POL-WORKFLOW-002`"+`), and track directed peer handoffs with hourglass ack (`+"`POL-AGENT-ORCH-HOURGLASS-001`"+`).
 - Do NOT directly edit application source files, write production code, or claim peer implementation BLIs; delegate code mutations to isolated peer craftsmen.`, exe, exe, exe, exe, exe, exe, exe))
 	}
-	if workClass.IsReadOnly() {
-		return strings.TrimSpace(`## Read-Only Verification Mode
-- Inspect and verify only; do not modify files, kernel objects, or repository state.
-- Report findings with concrete file paths, line references, or verification output.`)
+	if workClass.IsPlanning() {
+		if constraints.NoKernelWrites {
+			return strings.TrimSpace(`## Planning Proposal Mode (No Kernel Writes)
+- Produce a clear planning or architectural proposal for the parent session.
+- Parent constraint (` + "`no_kernel_writes`" + `) is active: do NOT create, update, link, or promote Knowledge Kernel objects.
+- Code-change steps and test-suite mutation gates do not apply.`)
+		}
+		return strings.TrimSpace(`## Planning & Design Execution
+- Analyze the task, requirements, and linked skills to produce the requested plan, design, or specification.
+- Code-change steps and test-suite mutation gates do not apply unless explicitly requested.`)
 	}
 
 	var steps []map[string]any

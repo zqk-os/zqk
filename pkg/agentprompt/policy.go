@@ -13,8 +13,12 @@ import (
 
 // PolicyEnforcement represents the compiled policy constraints for an agent.
 type PolicyEnforcement struct {
-	ActivePolicies []map[string]any
+	ActivePolicies  []map[string]any
+	CatalogFallback bool
+	OmittedCount    int
 }
+
+const maxFallbackPolicies = 10
 
 // LoadActivePolicies fetches all active policy objects from the Knowledge Kernel.
 // Prefer LoadBoundPolicies for task prompts — the full catalog must not be inlined.
@@ -75,30 +79,87 @@ func LoadBoundPolicies(ctx context.Context, sp storage.ObjectStorageProvider, se
 	}
 
 	// If no bound policies were found by ID, dynamically discover active policies from the kernel.
+	catalogFallback := false
 	if len(policies) == 0 {
 		if activeEnf, err := LoadActivePolicies(ctx, sp, secCtx); err == nil && activeEnf != nil {
 			policies = activeEnf.ActivePolicies
+			catalogFallback = true
 		}
 	}
 
-	return &PolicyEnforcement{ActivePolicies: policies}, nil
+	return &PolicyEnforcement{
+		ActivePolicies:  policies,
+		CatalogFallback: catalogFallback,
+	}, nil
 }
 
-// FilterForWorkClass scopes policies to the task's work class.
-// For read-only / audit tasks, coding, PR, branch-mutation, commit, and TDD policies
-// are excluded so the prompt only carries relevant governance policies.
+// FilterForWorkClass scopes policies to the task's work class (Issues #2757, #2718).
+//   - For read-only / audit, document, and planning tasks: coding, PR, branch-mutation,
+//     commit, TDD, and TPM-only orchestration policies are excluded.
+//   - For coding tasks: TPM-only orchestration policies (groom-ahead, three-plan runway,
+//     trace pipeline) are excluded.
+//   - For catalog-fallback lists (when the persona has no explicit interaction_policy_refs),
+//     output is capped to maxFallbackPolicies with OmittedCount recorded so prompts never
+//     dump dozens of unrelated project policies.
 func (p *PolicyEnforcement) FilterForWorkClass(workClass WorkClass) *PolicyEnforcement {
-	if p == nil || !workClass.IsReadOnly() {
+	if p == nil {
 		return p
 	}
 	filtered := make([]map[string]any, 0, len(p.ActivePolicies))
 	for _, pol := range p.ActivePolicies {
-		if isCodingMutationPolicy(pol) {
-			continue
+		switch {
+		case workClass.IsReadOnly() || workClass.IsDocsEval() || workClass.IsPlanning():
+			if isCodingMutationPolicy(pol) || isTPMOnlyPolicy(pol) {
+				continue
+			}
+		case workClass.IsCode():
+			if isTPMOnlyPolicy(pol) {
+				continue
+			}
 		}
 		filtered = append(filtered, pol)
 	}
-	return &PolicyEnforcement{ActivePolicies: filtered}
+	omitted := p.OmittedCount
+	if p.CatalogFallback && len(filtered) > maxFallbackPolicies {
+		omitted += len(filtered) - maxFallbackPolicies
+		filtered = filtered[:maxFallbackPolicies]
+	}
+	return &PolicyEnforcement{
+		ActivePolicies:  filtered,
+		CatalogFallback: p.CatalogFallback,
+		OmittedCount:    omitted,
+	}
+}
+
+func isTPMOnlyPolicy(policy map[string]any) bool {
+	if policy == nil {
+		return false
+	}
+	id := strings.ToUpper(strings.TrimSpace(objects.GetString(policy, objects.FieldKeyID)))
+	for _, marker := range []string{
+		"POL-AGENT-TPM-",
+		"POL-AGENT-THREE-PLAN-RUNWAY",
+		"POL-AGENT-ORCH-HOURGLASS",
+	} {
+		if strings.Contains(id, marker) {
+			return true
+		}
+	}
+	title := strings.ToLower(strings.TrimSpace(objects.GetString(policy, objects.FieldKeyTitle)))
+	for _, kw := range []string{
+		"groom-ahead",
+		"groom ahead",
+		"three-plan runway",
+		"three plan runway",
+		"trace pipeline",
+		"tpm process-admin",
+		"tpm process admin",
+	} {
+		if strings.Contains(title, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func isCodingMutationPolicy(policy map[string]any) bool {
@@ -167,6 +228,12 @@ func (p *PolicyEnforcement) GeneratePromptSectionRefs() string {
 			title = "Unnamed Policy"
 		}
 		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
+	}
+	if p.OmittedCount > 0 {
+		sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+			"- _... and %d additional active project policy/policies omitted for scope (`zqk object list policy --filter status=active`)._\n",
+			p.OmittedCount,
+		)))
 	}
 	sb.WriteString("\n")
 	return sb.String()

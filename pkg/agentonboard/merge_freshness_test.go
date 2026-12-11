@@ -107,8 +107,8 @@ func TestWriteVendorConfigs_ClaudeSettingsJSONMerge(t *testing.T) {
 			t.Fatalf("%s: managed session-start hook missing", label)
 		}
 		preList, _ := hooksMap["PreToolUse"].([]any)
-		if len(preList) != 3 {
-			t.Fatalf("%s: expected exactly 3 PreToolUse entries (custom + pre-subagent + pre-edit), got %d: %s", label, len(preList), string(raw))
+		if len(preList) != 4 {
+			t.Fatalf("%s: expected exactly 4 PreToolUse entries (custom + pre-subagent + pre-edit + pre-command), got %d: %s", label, len(preList), string(raw))
 		}
 		if !strings.Contains(string(raw), "echo custom-bash-hook") {
 			t.Fatalf("%s: custom PreToolUse hook lost", label)
@@ -118,6 +118,9 @@ func TestWriteVendorConfigs_ClaudeSettingsJSONMerge(t *testing.T) {
 		}
 		if !strings.Contains(string(raw), "agent hook pre-edit --vendor claude_code") {
 			t.Fatalf("%s: managed pre-edit hook missing", label)
+		}
+		if !strings.Contains(string(raw), "agent hook pre-command --vendor claude_code") {
+			t.Fatalf("%s: managed pre-command hook missing", label)
 		}
 		if !strings.Contains(string(raw), `"Edit|Write|MultiEdit|NotebookEdit"`) {
 			t.Fatalf("%s: pre-edit matcher missing", label)
@@ -175,16 +178,18 @@ func TestDefaultClaudeCodeSettingsJSON_FreshInitHooksAndGatedStop(t *testing.T) 
 		t.Fatalf("expected 1 SessionStart entry, got %d: %s", len(sessionStart), raw)
 	}
 	preToolUse, _ := hooksMap["PreToolUse"].([]any)
-	if len(preToolUse) != 2 {
-		t.Fatalf("expected 2 PreToolUse entries (Agent + Edit|Write|MultiEdit|NotebookEdit), got %d: %s", len(preToolUse), raw)
+	if len(preToolUse) != 3 {
+		t.Fatalf("expected 3 PreToolUse entries (Agent + Edit|Write|MultiEdit|NotebookEdit + Bash), got %d: %s", len(preToolUse), raw)
 	}
 	for _, needle := range []string{
 		"agent hook session-start --vendor claude_code",
 		"agent hook pre-subagent --vendor claude_code",
 		"agent hook pre-edit --vendor claude_code",
+		"agent hook pre-command --vendor claude_code",
 		"agent hook continuation --vendor claude_code --require-gate",
 		`"matcher": "Agent"`,
 		`"matcher": "Edit|Write|MultiEdit|NotebookEdit"`,
+		`"matcher": "Bash"`,
 	} {
 		if !strings.Contains(raw, needle) {
 			t.Fatalf("expected %q in DefaultClaudeCodeSettingsJSON:\n%s", needle, raw)

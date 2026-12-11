@@ -84,14 +84,17 @@ func TestComputeContextHashDeterminismAndMarkers(t *testing.T) {
 func TestBuildBaseStandardsSection_ScalesByScopeAndWorkClass(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
-	archDir := filepath.Join(root, "docs", "architecture")
+	// ZQK Go repository: emits Go + zqk-vet + core package invariants for coding work class.
+	zqkRoot := t.TempDir()
+	require.NoError(t, fileutil.WriteFile(filepath.Join(zqkRoot, "go.mod"), []byte("module github.com/zqk-os/zqk\n"), 0o600))
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(zqkRoot, "cmd", "zqk-vet"), 0o755))
+	archDir := filepath.Join(zqkRoot, "docs", "architecture")
 	require.NoError(t, fileutil.MkdirAll(archDir, 0o755))
 	require.NoError(t, fileutil.WriteFile(filepath.Join(archDir, "ADR_0049_SAMPLE.md"), []byte("# ADR 49\n"), 0o600))
 
-	narrowCoding := BuildBaseStandardsSection(ContextScopeNarrow, WorkClassCoding, root)
-	standardCoding := BuildBaseStandardsSection(ContextScopeStandard, WorkClassCoding, root)
-	broadCoding := BuildBaseStandardsSection(ContextScopeBroad, WorkClassCoding, root)
+	narrowCoding := BuildBaseStandardsSection(ContextScopeNarrow, WorkClassCoding, zqkRoot)
+	standardCoding := BuildBaseStandardsSection(ContextScopeStandard, WorkClassCoding, zqkRoot)
+	broadCoding := BuildBaseStandardsSection(ContextScopeBroad, WorkClassCoding, zqkRoot)
 
 	assert.Contains(t, narrowCoding, "## Coding Standards & Architecture Base Layer (scope: narrow)")
 	assert.Contains(t, narrowCoding, "grep --ast -f compact")
@@ -111,9 +114,30 @@ func TestBuildBaseStandardsSection_ScalesByScopeAndWorkClass(t *testing.T) {
 	assert.Less(t, len(narrowCoding), len(standardCoding))
 	assert.Less(t, len(standardCoding), len(broadCoding))
 
-	narrowRO := BuildBaseStandardsSection(ContextScopeNarrow, WorkClassReadOnly, root)
+	// Non-Go project (e.g. C++): omits zqk Go packages, zqk-vet, and alloc_size_overflow (#2718).
+	cppRoot := t.TempDir()
+	require.NoError(t, fileutil.WriteFile(filepath.Join(cppRoot, "CMakeLists.txt"), []byte("project(demo)\n"), 0o600))
+	cppCoding := BuildBaseStandardsSection(ContextScopeStandard, WorkClassCoding, cppRoot)
+	assert.Contains(t, cppCoding, "## Coding Standards & Architecture Base Layer (scope: standard)")
+	assert.NotContains(t, cppCoding, "pkg/scheduler/")
+	assert.NotContains(t, cppCoding, "zqk-vet")
+	assert.NotContains(t, cppCoding, "alloc_size_overflow")
+
+	// Non-code work classes omit code-change base layer (#2757).
+	narrowRO := BuildBaseStandardsSection(ContextScopeNarrow, WorkClassReadOnly, cppRoot)
 	assert.Contains(t, narrowRO, "Read-Only Discipline")
 	assert.NotContains(t, narrowRO, "Verification Floor:")
+	assert.NotContains(t, narrowRO, "zqk-vet")
+
+	docsBase := BuildBaseStandardsSection(ContextScopeStandard, WorkClassDocsEval, zqkRoot)
+	assert.Contains(t, docsBase, "Document & Content Standards")
+	assert.NotContains(t, docsBase, "zqk-vet")
+	assert.NotContains(t, docsBase, "pkg/scheduler/")
+
+	planBase := BuildBaseStandardsSection(ContextScopeStandard, WorkClassPlanning, zqkRoot)
+	assert.Contains(t, planBase, "Planning & Governance Standards")
+	assert.NotContains(t, planBase, "zqk-vet")
+	assert.NotContains(t, planBase, "pkg/scheduler/")
 }
 
 func TestIsSubagentReadOnly_PlanAndExplore(t *testing.T) {

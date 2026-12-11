@@ -85,6 +85,7 @@ type RouterStats struct {
 	RouteRequestsTotal   uint64               `json:"route_requests_total"`
 	RoutesChosen         map[string]uint64    `json:"routes_chosen"`
 	BypassReasons        map[string]uint64    `json:"bypass_reasons"`
+	CommandWords         map[string]uint64    `json:"command_words,omitempty"`
 }
 
 // GradientRouter combines model gradient dispatch with scope-aware tool routing.

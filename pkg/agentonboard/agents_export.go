@@ -198,6 +198,7 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 	skillRefs := objects.CollectPersonaASKRefs(persona)
 	if len(skillRefs) > 0 {
 		sb.WriteString("## Linked Skills\n\n")
+		sb.WriteString(fmt.Sprintf("Load each linked skill in full before starting work by reading its `SKILL.md` pack or running `%s object get <SKILL_ID> --format yaml` (read the `instructions` field):\n\n", exe))
 		for _, skillID := range skillRefs {
 			skillObj := skillsByID[skillID]
 			if skillObj != nil {
@@ -216,8 +217,13 @@ func RenderClaudeCodeAgentMarkdown(persona map[string]any, slug string, skillsBy
 				default:
 					sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
 				}
+				if packPath := resolveExportedSkillPackPath(skillObj); packPath != "" {
+					sb.WriteString(fmt.Sprintf("  - Pack: `%s`\n", packPath))
+				}
+				sb.WriteString(fmt.Sprintf("  - Fetch: `%s object get %s --format yaml`\n", exe, skillID))
 			} else {
 				sb.WriteString(fmt.Sprintf("- `%s`\n", skillID))
+				sb.WriteString(fmt.Sprintf("  - Fetch: `%s object get %s --format yaml`\n", exe, skillID))
 			}
 		}
 		sb.WriteString("\n")
@@ -357,6 +363,23 @@ func conciseSummaryLine(raw string) string {
 		return strings.TrimRight(prefix, ".,;:") + "..."
 	}
 	return strings.TrimRight(prefix[:cut], ".,;:") + "..."
+}
+
+func resolveExportedSkillPackPath(skillObj map[string]any) string {
+	if skillObj == nil {
+		return ""
+	}
+	if fp := strings.TrimSpace(objects.GetString(skillObj, objects.FieldKeyFilePath)); fp != "" {
+		clean := filepath.ToSlash(filepath.Clean(fp))
+		if strings.HasSuffix(strings.ToLower(clean), ".md") {
+			return clean
+		}
+		return filepath.ToSlash(filepath.Join(clean, skillFilename))
+	}
+	if slug := DeriveSkillSlug(skillObj); slug != "" {
+		return filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, slug, skillFilename))
+	}
+	return ""
 }
 
 func extractStringSlice(raw any) []string {
