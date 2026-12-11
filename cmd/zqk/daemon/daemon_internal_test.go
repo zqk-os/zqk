@@ -335,3 +335,67 @@ func TestDaemonCorruptRegistryHandling(t *testing.T) {
 	_, err = executeDaemonCmd(t, projectRoot, "run")
 	require.Error(t, err)
 }
+
+func TestAdoptRunningOverseer_2701(t *testing.T) {
+	t.Run("noop_when_not_running", func(t *testing.T) {
+		shutdownCalled := false
+		sigtermCalled := false
+		pid, adopted := adoptRunningOverseer(
+			context.Background(),
+			t.TempDir(),
+			func(string) (bool, int, error) { return false, 0, nil },
+			func(context.Context, string) error { shutdownCalled = true; return nil },
+			func(int) error { sigtermCalled = true; return nil },
+			200*time.Millisecond,
+			10*time.Millisecond,
+		)
+		assert.Equal(t, 0, pid)
+		assert.False(t, adopted)
+		assert.False(t, shutdownCalled)
+		assert.False(t, sigtermCalled)
+	})
+
+	t.Run("graceful_ipc_shutdown_adopts_manual_overseer", func(t *testing.T) {
+		running := true
+		shutdownCalled := false
+		sigtermCalled := false
+		pid, adopted := adoptRunningOverseer(
+			context.Background(),
+			t.TempDir(),
+			func(string) (bool, int, error) { return running, 4242, nil },
+			func(context.Context, string) error {
+				shutdownCalled = true
+				running = false
+				return nil
+			},
+			func(int) error { sigtermCalled = true; return nil },
+			200*time.Millisecond,
+			10*time.Millisecond,
+		)
+		assert.Equal(t, 4242, pid)
+		assert.True(t, adopted)
+		assert.True(t, shutdownCalled)
+		assert.False(t, sigtermCalled)
+	})
+
+	t.Run("sigterm_fallback_when_ipc_does_not_stop_overseer", func(t *testing.T) {
+		running := true
+		sigtermPID := 0
+		pid, adopted := adoptRunningOverseer(
+			context.Background(),
+			t.TempDir(),
+			func(string) (bool, int, error) { return running, 5150, nil },
+			func(context.Context, string) error { return nil },
+			func(p int) error {
+				sigtermPID = p
+				running = false
+				return nil
+			},
+			40*time.Millisecond,
+			10*time.Millisecond,
+		)
+		assert.Equal(t, 5150, pid)
+		assert.True(t, adopted)
+		assert.Equal(t, 5150, sigtermPID)
+	})
+}

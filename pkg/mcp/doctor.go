@@ -24,6 +24,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/nodesovereignty"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -249,7 +250,110 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) (*DoctorReport, error) {
 		})
 	}
 
+	// 4. Claude Code host artifacts (hooks, skills, agents) (#2701).
+	if host == nodesovereignty.HostClaudeCode {
+		claudeChecks, claudeOK := validateClaudeCodeHostArtifacts(projectRoot)
+		report.Checks = append(report.Checks, claudeChecks...)
+		if !claudeOK {
+			report.OK = false
+		}
+	}
+
 	return report, nil
+}
+
+// validateClaudeCodeHostArtifacts checks that Claude Code native hooks (.claude/settings.json),
+// skills (.claude/skills), and exported agents (.claude/agents) are present (#2701).
+// When a .claude/ directory exists (or .zqk/ + CLAUDE.md exist), missing artifacts fail doctor;
+// in minimal MCP-only workspaces without .claude/, missing artifacts are reported as warnings.
+func validateClaudeCodeHostArtifacts(projectRoot string) ([]DoctorCheck, bool) {
+	claudeDir := filepath.Join(projectRoot, ".claude")
+	strict := fileutil.Exists(claudeDir) || (fileutil.Exists(filepath.Join(projectRoot, paths.ProjectDataDir)) && fileutil.Exists(filepath.Join(projectRoot, "CLAUDE.md")))
+	missingStatus := doctorStatusWarn
+	if strict {
+		missingStatus = doctorStatusFail
+	}
+
+	var checks []DoctorCheck
+	ok := true
+
+	// 1. .claude/settings.json hooks
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	if data, err := fileutil.ReadFile(settingsPath); err != nil {
+		checks = append(checks, DoctorCheck{
+			Name:   "claude_hooks",
+			Status: missingStatus,
+			Detail: fmt.Sprintf("missing %s (run '%s system agent-onboard')", filepath.ToSlash(filepath.Join(".claude", "settings.json")), brand.ExecutableName()),
+		})
+		if strict {
+			ok = false
+		}
+	} else {
+		var parsed map[string]any
+		if jErr := json.Unmarshal(data, &parsed); jErr != nil {
+			checks = append(checks, DoctorCheck{
+				Name:   "claude_hooks",
+				Status: doctorStatusFail,
+				Detail: fmt.Sprintf("invalid JSON in .claude/settings.json: %v", jErr),
+			})
+			ok = false
+		} else if hooksObj, hasHooks := parsed["hooks"].(map[string]any); !hasHooks || len(hooksObj) == 0 {
+			checks = append(checks, DoctorCheck{
+				Name:   "claude_hooks",
+				Status: missingStatus,
+				Detail: ".claude/settings.json has no hooks configured",
+			})
+			if strict {
+				ok = false
+			}
+		} else {
+			checks = append(checks, DoctorCheck{
+				Name:   "claude_hooks",
+				Status: doctorStatusPass,
+				Detail: fmt.Sprintf(".claude/settings.json present (%d hook event(s))", len(hooksObj)),
+			})
+		}
+	}
+
+	// 2. .claude/skills
+	skillsDir := filepath.Join(claudeDir, "skills")
+	if entries, err := fileutil.ReadDir(skillsDir); err != nil || len(entries) == 0 {
+		checks = append(checks, DoctorCheck{
+			Name:   "claude_skills",
+			Status: missingStatus,
+			Detail: fmt.Sprintf("missing or empty .claude/skills (run '%s system agent-onboard')", brand.ExecutableName()),
+		})
+		if strict {
+			ok = false
+		}
+	} else {
+		checks = append(checks, DoctorCheck{
+			Name:   "claude_skills",
+			Status: doctorStatusPass,
+			Detail: fmt.Sprintf(".claude/skills present (%d entries)", len(entries)),
+		})
+	}
+
+	// 3. .claude/agents
+	agentsDir := filepath.Join(claudeDir, "agents")
+	if entries, err := fileutil.ReadDir(agentsDir); err != nil || len(entries) == 0 {
+		checks = append(checks, DoctorCheck{
+			Name:   "claude_agents",
+			Status: missingStatus,
+			Detail: fmt.Sprintf("missing or empty .claude/agents (run '%s system agent-onboard')", brand.ExecutableName()),
+		})
+		if strict {
+			ok = false
+		}
+	} else {
+		checks = append(checks, DoctorCheck{
+			Name:   "claude_agents",
+			Status: doctorStatusPass,
+			Detail: fmt.Sprintf(".claude/agents present (%d entries)", len(entries)),
+		})
+	}
+
+	return checks, ok
 }
 
 func resolveDoctorHost(projectRoot, explicitHost string) string {

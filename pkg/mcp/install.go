@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/adapters/cursor"
@@ -40,6 +41,24 @@ func isForeignMCPConfig(ideName, configPath string) bool {
 	return ide.IsForeignConfig(ideName, configPath)
 }
 
+// isNonNativeMCPServersSchema reports whether the target config uses a non-JSON or
+// non-mcpServers schema (e.g. Aider YAML, Continue YAML, Zed context_servers) that
+// must never be written with generic JSON {"mcpServers": {...}} (#2700).
+func isNonNativeMCPServersSchema(ideName, configPath string) bool {
+	lowerName := strings.ToLower(strings.TrimSpace(ideName))
+	normPath := strings.ToLower(filepath.ToSlash(strings.TrimSpace(configPath)))
+	if strings.HasSuffix(normPath, ".yml") || strings.HasSuffix(normPath, ".yaml") {
+		return true
+	}
+	if strings.HasPrefix(lowerName, "aider") || strings.HasPrefix(lowerName, "continue") || strings.HasPrefix(lowerName, "zed") {
+		return true
+	}
+	return normPath == ".zed/settings.json" ||
+		strings.HasSuffix(normPath, "/.zed/settings.json") ||
+		normPath == "zed/settings.json" ||
+		strings.HasSuffix(normPath, "/zed/settings.json")
+}
+
 func isWorkspaceConfig(ideName, projectRoot, configPath string) bool {
 	return ide.IsWorkspaceConfig(ideName, projectRoot, configPath)
 }
@@ -50,31 +69,83 @@ func isIDEStdioAdapterConfig(ideName, configPath string) bool {
 	return ide.IsIDEStdioAdapterConfig(ideName, configPath)
 }
 
+// InstallTarget describes a single host MCP config target processed by an install pass.
+type InstallTarget struct {
+	IDE    string `json:"ide"`
+	Path   string `json:"path"`
+	Action string `json:"action"` // "written" | "would_write" | "skipped" | "failed"
+	Detail string `json:"detail,omitempty"`
+}
+
+// InstallResult summarizes all targets processed during an MCP install pass.
+type InstallResult struct {
+	Targets []InstallTarget `json:"targets,omitempty"`
+}
+
+// WrittenTargets returns all targets that were written (or would be written in dry-run mode).
+func (r *InstallResult) WrittenTargets() []InstallTarget {
+	if r == nil {
+		return nil
+	}
+	var out []InstallTarget
+	for _, t := range r.Targets {
+		if t.Action == "written" || t.Action == "would_write" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// FailedTargets returns all targets that failed to install.
+func (r *InstallResult) FailedTargets() []InstallTarget {
+	if r == nil {
+		return nil
+	}
+	var out []InstallTarget
+	for _, t := range r.Targets {
+		if t.Action == "failed" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // AutoInstall registers the ZQK MCP server with supported IDEs and Agents (project and global configs).
 func AutoInstall(projectRoot string, logger logging.Logger) error {
-	return autoInstallScoped(projectRoot, true, logger)
+	_, err := AutoInstallWithOptions(projectRoot, true, false, logger)
+	return err
 }
 
 // AutoInstallProjectOnly registers the ZQK MCP server only in project-scoped workspace
 // configuration files inside projectRoot, never modifying user-global host configs.
 func AutoInstallProjectOnly(projectRoot string, logger logging.Logger) error {
-	return autoInstallScoped(projectRoot, false, logger)
+	_, err := AutoInstallWithOptions(projectRoot, false, false, logger)
+	return err
 }
 
 // AutoInstallProjectOnlyForVendors registers the ZQK MCP server only in project-scoped
 // workspace configuration files matching the detected vendor IDs (e.g. "claude_code",
 // "ide", "cline", "roo_code", "zed", "continue", "aider", "windsurf"). When vendorIDs
 // has no matching MCP adapters (e.g. zero hosts detected), it returns nil without
-// planting vendor-specific directories or config files (#1307).
+// planting vendor-specific directories or config files (#1307, #2700).
 func AutoInstallProjectOnlyForVendors(projectRoot string, vendorIDs []string, logger logging.Logger) error {
+	_, err := InstallProjectForVendors(projectRoot, vendorIDs, false, logger)
+	return err
+}
+
+// InstallProjectForVendors registers (or previews with dryRun) the ZQK MCP server only in
+// project-scoped workspace configuration files matching vendorIDs, skipping foreign non-JSON
+// config formats (#2700).
+func InstallProjectForVendors(projectRoot string, vendorIDs []string, dryRun bool, logger logging.Logger) (*InstallResult, error) {
+	res := &InstallResult{}
 	allowedAdapters := mapVendorIDsToAdapterVendors(vendorIDs)
 	if len(allowedAdapters) == 0 {
-		return nil
+		return res, nil
 	}
 
 	execPath, err := fileutil.Executable()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return res, fmt.Errorf("failed to get executable path: %w", err)
 	}
 
 	successCount := 0
@@ -86,31 +157,62 @@ func AutoInstallProjectOnlyForVendors(projectRoot string, vendorIDs []string, lo
 		if label == "" || configPath == "" {
 			continue
 		}
+		if isNonNativeMCPServersSchema(label, configPath) {
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    label,
+				Path:   configPath,
+				Action: "skipped",
+				Detail: "non-native config format",
+			})
+			continue
+		}
+		if dryRun {
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    label,
+				Path:   configPath,
+				Action: "would_write",
+			})
+			successCount++
+			continue
+		}
 		if err := InstallToIDE(label, configPath, execPath, projectRoot, logger); err != nil {
 			logging.Fluent(logger).Warn("Failed to install MCP server").IDE(label).WithError(err).Log()
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    label,
+				Path:   configPath,
+				Action: "failed",
+				Detail: err.Error(),
+			})
 		} else {
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    label,
+				Path:   configPath,
+				Action: "written",
+			})
 			successCount++
 		}
 	}
 
-	if successCount > 0 {
+	if successCount > 0 && !dryRun {
 		logging.Fluent(logger).Info("Successfully installed ZQK MCP server").Int("ides_configured", successCount).Log()
 	}
-	return nil
+	return res, nil
 }
 
 func mapVendorIDsToAdapterVendors(vendorIDs []string) map[string]struct{} {
 	allowed := make(map[string]struct{})
 	for _, raw := range vendorIDs {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
-		case "claude_code":
+		case "claude_code", "claude", "anthropic":
 			allowed["anthropic"] = struct{}{}
-		case "ide", "cursor":
+		case "ide":
 			allowed["generic"] = struct{}{}
+			allowed["cursor"] = struct{}{}
+		case "cursor":
 			allowed["cursor"] = struct{}{}
 		case "cline":
 			allowed["cline"] = struct{}{}
-		case "roo_code":
+		case "roo_code", "roo":
 			allowed["roo_code"] = struct{}{}
 		case "zed":
 			allowed["zed"] = struct{}{}
@@ -118,26 +220,29 @@ func mapVendorIDsToAdapterVendors(vendorIDs []string) map[string]struct{} {
 			allowed["continue"] = struct{}{}
 		case "aider":
 			allowed["aider"] = struct{}{}
-		case "windsurf":
+		case "windsurf", "codeium":
 			allowed["codeium"] = struct{}{}
-		case "gemini", "agent":
+		case "gemini", "agent", "antigravity":
 			allowed["google"] = struct{}{}
 		}
 	}
 	return allowed
 }
 
-func autoInstallScoped(projectRoot string, includeGlobal bool, logger logging.Logger) error {
+// AutoInstallWithOptions installs (or previews with dryRun) ZQK MCP server configs across
+// all supported native-JSON hosts, optionally including user-global configs (#2700).
+func AutoInstallWithOptions(projectRoot string, includeGlobal, dryRun bool, logger logging.Logger) (*InstallResult, error) {
+	res := &InstallResult{}
 	execPath, err := fileutil.Executable()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return res, fmt.Errorf("failed to get executable path: %w", err)
 	}
 
 	homeDir := ""
 	if includeGlobal {
 		homeDir, err = fileutil.UserHomeDir()
 		if err != nil {
-			return fmt.Errorf("failed to get user home directory: %w", err)
+			return res, fmt.Errorf("failed to get user home directory: %w", err)
 		}
 		if isMCPTestProcess() {
 			homeDir = ""
@@ -145,30 +250,72 @@ func autoInstallScoped(projectRoot string, includeGlobal bool, logger logging.Lo
 	}
 
 	configs := findMCPConfigs(homeDir, projectRoot)
+	ideNames := make([]string, 0, len(configs))
+	for ideName := range configs {
+		ideNames = append(ideNames, ideName)
+	}
+	sort.Strings(ideNames)
 
 	successCount := 0
-
-	for ideName, configPath := range configs {
+	for _, ideName := range ideNames {
+		configPath := configs[ideName]
 		if ide.IsForeignWorkspaceConfig(homeDir, projectRoot, configPath) {
 			logging.Fluent(logger).Warn("Skipped foreign project workspace MCP config").
 				IDE(ideName).
 				Path(configPath).
 				Log()
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    ideName,
+				Path:   configPath,
+				Action: "skipped",
+				Detail: "foreign project workspace",
+			})
+			continue
+		}
+		if isNonNativeMCPServersSchema(ideName, configPath) {
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    ideName,
+				Path:   configPath,
+				Action: "skipped",
+				Detail: "non-native config format",
+			})
+			continue
+		}
+		if dryRun {
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    ideName,
+				Path:   configPath,
+				Action: "would_write",
+			})
+			successCount++
 			continue
 		}
 		if err := InstallToIDE(ideName, configPath, execPath, projectRoot, logger); err != nil {
 			logging.Fluent(logger).Warn("Failed to install MCP server").IDE(ideName).WithError(err).Log()
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    ideName,
+				Path:   configPath,
+				Action: "failed",
+				Detail: err.Error(),
+			})
 		} else {
+			res.Targets = append(res.Targets, InstallTarget{
+				IDE:    ideName,
+				Path:   configPath,
+				Action: "written",
+			})
 			successCount++
 		}
 	}
 
 	if successCount == 0 {
-		return fmt.Errorf("no supported IDE configurations found or updated")
+		return res, fmt.Errorf("no supported IDE configurations found or updated")
 	}
 
-	logging.Fluent(logger).Info("Successfully installed ZQK MCP server").Int("ides_configured", successCount).Log()
-	return nil
+	if !dryRun {
+		logging.Fluent(logger).Info("Successfully installed ZQK MCP server").Int("ides_configured", successCount).Log()
+	}
+	return res, nil
 }
 
 // findMCPConfigs dynamically searches common directories for known MCP config files
@@ -184,6 +331,16 @@ func InstallToIDE(ideName, configPath, execPath, projectRoot string, logger logg
 
 	if err := GuardHostGlobalConfigWrite(projectRoot, configPath); err != nil {
 		return err
+	}
+
+	// Never write generic JSON mcpServers into non-native host formats
+	// (e.g. Aider .aider.conf.yml, Continue .continue/config.yaml, Zed settings.json) (#2700).
+	if isNonNativeMCPServersSchema(ideName, configPath) {
+		logging.Fluent(logger).Debug("Skipped non-native MCP config format").
+			IDE(ideName).
+			Path(configPath).
+			Log()
+		return nil
 	}
 
 	dir := filepath.Dir(configPath)

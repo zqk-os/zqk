@@ -608,11 +608,15 @@ func newServiceInstallCmd() *cobra.Command {
 		}
 		bin, _ := cmd.Flags().GetString("binary")
 
+		// Adopt any existing manual overseer before bootstrapping the LaunchAgent so the
+		// launchd-managed instance does not immediately exit with "already running" (#2701).
+		adoptedPID, _ := adoptRunningOverseerForRoot(cmd.Context(), root)
+
 		st, err := overseer.InstallOverseerLaunchAgent(root, bin)
 		if err != nil {
 			return err
 		}
-		return cli.FormatOutput(cmd, map[string]any{
+		out := map[string]any{
 			objects.FieldKeyStatus: objects.ObjectStatusInstalled,
 			"label":                st.Label,
 			"plist_path":           st.PlistPath,
@@ -620,9 +624,99 @@ func newServiceInstallCmd() *cobra.Command {
 			"running":              st.Running,
 			"pid":                  st.PID,
 			"note":                 "Solitary overseer LaunchAgent active. All daemons run under its process group.",
-		})
+		}
+		if adoptedPID > 0 {
+			out["adopted_previous_pid"] = adoptedPID
+		}
+		return cli.FormatOutput(cmd, out)
 	}
 	return cmd
+}
+
+func adoptRunningOverseerForRoot(ctx context.Context, projectRoot string) (int, bool) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return 0, false
+	}
+	return adoptRunningOverseer(
+		ctx,
+		projectRoot,
+		func(root string) (bool, int, error) {
+			return singleton.IsDaemonRunning(root, "overseer")
+		},
+		func(callCtx context.Context, root string) error {
+			client := overseer.NewIPCClient(overseer.SocketPath(root))
+			_, err := sendOverseerAction(callCtx, client, "shutdown", "")
+			return err
+		},
+		func(pid int) error {
+			return syscall.Kill(pid, syscall.SIGTERM)
+		},
+		3*time.Second,
+		100*time.Millisecond,
+	)
+}
+
+// adoptRunningOverseer gracefully stops an existing manual overseer instance for projectRoot
+// and waits until its singleton lock is released before handing ownership to the LaunchAgent (#2701).
+func adoptRunningOverseer(
+	ctx context.Context,
+	projectRoot string,
+	isRunningFn func(string) (bool, int, error),
+	shutdownFn func(context.Context, string) error,
+	sigtermFn func(int) error,
+	graceTimeout time.Duration,
+	pollInterval time.Duration,
+) (int, bool) {
+	running, prevPID, err := isRunningFn(projectRoot)
+	if err != nil || !running || prevPID <= 0 {
+		return 0, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if pollInterval <= 0 {
+		pollInterval = 50 * time.Millisecond
+	}
+	if graceTimeout <= 0 {
+		graceTimeout = 3 * time.Second
+	}
+
+	if shutdownFn != nil {
+		shutCtx, cancel := context.WithTimeout(ctx, graceTimeout)
+		_ = shutdownFn(shutCtx, projectRoot)
+		cancel()
+	}
+
+	waitStopped := func(budget time.Duration) bool {
+		deadline := time.Now().Add(budget)
+		ticker := time.NewTicker(pollInterval)
+		defer ticker.Stop()
+		for {
+			stillRunning, _, _ := isRunningFn(projectRoot)
+			if !stillRunning {
+				return true
+			}
+			if time.Now().After(deadline) {
+				return false
+			}
+			select {
+			case <-ctx.Done():
+				return false
+			case <-ticker.C:
+			}
+		}
+	}
+
+	if waitStopped(graceTimeout) {
+		return prevPID, true
+	}
+	if sigtermFn != nil {
+		_ = sigtermFn(prevPID)
+		if waitStopped(2 * time.Second) {
+			return prevPID, true
+		}
+	}
+	return prevPID, false
 }
 
 func newServiceUninstallCmd() *cobra.Command {
