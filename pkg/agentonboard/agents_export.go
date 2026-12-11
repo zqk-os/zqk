@@ -44,11 +44,14 @@ type ExportAgentsResult struct {
 	PersonaCount int      `json:"persona_count"`
 	Written      []string `json:"written,omitempty"`
 	Skipped      []string `json:"skipped,omitempty"`
+	Pruned       []string `json:"pruned,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
 }
 
 // ExportHostAgents renders approved kernel personas into host-native subagent definition files.
 // Currently supports VendorClaudeCode (.claude/agents/<slug>.md).
+// Previously generated files (carrying the zqk-generated marker) whose kernel persona is no
+// longer approved are pruned; hand-edited or manually authored files are preserved with a warning.
 func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAgentsResult, error) {
 	if strings.TrimSpace(opts.ProjectRoot) == "" {
 		return nil, errfmt.Errorf("project root is required")
@@ -68,10 +71,8 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		Vendor:       vendor,
 		PersonaCount: len(personas),
 	}
-	if len(personas) == 0 {
-		return res, nil
-	}
 
+	activeRelFiles := make(map[string]bool, len(personas))
 	usedSlugs := make(map[string]int, len(personas))
 	for _, persona := range personas {
 		baseSlug := derivePersonaAgentSlug(persona)
@@ -86,6 +87,7 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		desiredHash := directiveBodyHash(canonicalBody)
 
 		relSlash := filepath.ToSlash(filepath.Join(claudeAgentsRelDir, slug+".md"))
+		activeRelFiles[relSlash] = true
 		abs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relSlash))
 
 		if pathExists(abs) && !opts.Force {
@@ -128,6 +130,51 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 			return res, errfmt.Newf("write agent file %s", relSlash).Wrap(err)
 		}
 		res.Written = append(res.Written, relSlash)
+	}
+
+	// Prune stale generated agent files whose kernel persona is no longer approved (#2721).
+	agentsDirAbs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(claudeAgentsRelDir))
+	if pathExists(agentsDirAbs) {
+		entries, readErr := fileutil.ReadDir(agentsDirAbs)
+		if readErr == nil {
+			names := make([]string, 0, len(entries))
+			for _, ent := range entries {
+				if ent.IsDir() || !strings.HasSuffix(strings.ToLower(ent.Name()), ".md") {
+					continue
+				}
+				names = append(names, ent.Name())
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				relSlash := filepath.ToSlash(filepath.Join(claudeAgentsRelDir, name))
+				if activeRelFiles[relSlash] {
+					continue
+				}
+				abs := filepath.Join(agentsDirAbs, name)
+				rawBytes, rerr := fileutil.ReadFile(abs)
+				if rerr != nil {
+					continue
+				}
+				recordedHash, existingBody, hasMarker := parseGeneratedDirective(string(rawBytes))
+				if !hasMarker {
+					// Hand-authored agent file; leave untouched.
+					continue
+				}
+				if !opts.Force && directiveBodyHash(existingBody) != recordedHash {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits and its kernel persona is no longer approved; leaving untouched — re-run with --force to remove", relSlash))
+					continue
+				}
+				res.Pruned = append(res.Pruned, relSlash)
+				if !opts.DryRun {
+					if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, abs); err != nil {
+						return res, err
+					}
+					if err := fileutil.Remove(abs); err != nil {
+						return res, errfmt.Newf("prune stale agent file %s", relSlash).Wrap(err)
+					}
+				}
+			}
+		}
 	}
 
 	return res, nil

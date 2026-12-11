@@ -1,6 +1,8 @@
 package antigravity
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -64,6 +66,19 @@ func undeliveredInboxDir(conversationRoot string) string {
 	return filepath.Join(conversationRoot, systemGeneratedDir, messagesDir, undeliveredDir)
 }
 
+func globBrainTranscripts() []string {
+	home, err := fileutil.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	pattern := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "*", systemGeneratedDir, "logs", "transcript.jsonl")
+	matches, err := filepath.Glob(pattern)
+	if err != nil || len(matches) == 0 {
+		return nil
+	}
+	return matches
+}
+
 // ResolveActiveTranscript returns the path to the active Antigravity transcript.
 // It checks the AG_TRANSCRIPT_PATH environment variable first, and if unset,
 // searches the default Antigravity brain directory for the most recently modified transcript.
@@ -74,14 +89,8 @@ func ResolveActiveTranscript() string {
 		}
 	}
 
-	home, err := fileutil.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-
-	pattern := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "*", systemGeneratedDir, "logs", "transcript.jsonl")
-	matches, err := filepath.Glob(pattern)
-	if err != nil || len(matches) == 0 {
+	matches := globBrainTranscripts()
+	if len(matches) == 0 {
 		return ""
 	}
 
@@ -98,4 +107,156 @@ func ResolveActiveTranscript() string {
 		}
 	}
 	return newestPath
+}
+
+// ResolveActiveTranscriptForProject returns the most recently modified Antigravity
+// transcript whose conversation workspace matches projectRoot, or "" if none match (#2715).
+// Never falls back to conversations belonging to other projects on the machine.
+func ResolveActiveTranscriptForProject(projectRoot string) string {
+	canonRoot := canonicalizeWorkspacePath(projectRoot)
+	if canonRoot == "" {
+		return ""
+	}
+
+	if p := zqkenv.AGTranscriptPath().Get(); p != "" {
+		if _, err := fileutil.Stat(p); err == nil {
+			convRoot, _ := ConversationRootFromTranscript(p)
+			matched, hasWorkspaceMeta := conversationWorkspaceMatch(convRoot, p, canonRoot)
+			if matched || !hasWorkspaceMeta {
+				return p
+			}
+			return ""
+		}
+	}
+
+	matches := globBrainTranscripts()
+	if len(matches) == 0 {
+		return ""
+	}
+
+	var newestPath string
+	var newestTime time.Time
+	for _, m := range matches {
+		convRoot, err := ConversationRootFromTranscript(m)
+		if err != nil {
+			continue
+		}
+		matched, _ := conversationWorkspaceMatch(convRoot, m, canonRoot)
+		if !matched {
+			continue
+		}
+		info, err := fileutil.Stat(m)
+		if err != nil {
+			continue
+		}
+		if newestPath == "" || info.ModTime().After(newestTime) {
+			newestPath = m
+			newestTime = info.ModTime()
+		}
+	}
+	return newestPath
+}
+
+func canonicalizeWorkspacePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		abs = filepath.Clean(trimmed)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil && resolved != "" {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(abs)
+}
+
+var workspacePathJSONKeys = []string{
+	"workspace",
+	"workspace_path",
+	"workspaceRoot",
+	"workspace_root",
+	"project_root",
+	"projectRoot",
+	"cwd",
+	"repo_root",
+	"working_directory",
+}
+
+func conversationWorkspaceMatch(convRoot, transcriptPath, canonProjectRoot string) (matched bool, hasWorkspaceMeta bool) {
+	if convRoot != "" {
+		metaFiles := []string{
+			filepath.Join(convRoot, "metadata.json"),
+			filepath.Join(convRoot, "conversation.json"),
+			filepath.Join(convRoot, "workspace.json"),
+			filepath.Join(convRoot, systemGeneratedDir, "metadata.json"),
+		}
+		for _, mf := range metaFiles {
+			raw, err := fileutil.ReadFile(mf)
+			if err != nil {
+				continue
+			}
+			var obj map[string]any
+			if json.Unmarshal(raw, &obj) != nil || obj == nil {
+				continue
+			}
+			paths := extractWorkspacePathsFromMap(obj)
+			if len(paths) > 0 {
+				hasWorkspaceMeta = true
+				for _, p := range paths {
+					if canonicalizeWorkspacePath(p) == canonProjectRoot {
+						return true, true
+					}
+				}
+			}
+		}
+	}
+
+	if transcriptPath != "" {
+		f, err := fileutil.Open(transcriptPath)
+		if err == nil {
+			defer func() { _ = f.Close() }()
+			scanner := bufio.NewScanner(f)
+			const maxHeaderLines = 64
+			for lineCount := 0; lineCount < maxHeaderLines && scanner.Scan(); lineCount++ {
+				var entry map[string]any
+				if json.Unmarshal(scanner.Bytes(), &entry) != nil || entry == nil {
+					continue
+				}
+				paths := extractWorkspacePathsFromMap(entry)
+				if len(paths) > 0 {
+					hasWorkspaceMeta = true
+					for _, p := range paths {
+						if canonicalizeWorkspacePath(p) == canonProjectRoot {
+							return true, true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false, hasWorkspaceMeta
+}
+
+func extractWorkspacePathsFromMap(obj map[string]any) []string {
+	var out []string
+	for _, key := range workspacePathJSONKeys {
+		if v, ok := obj[key].(string); ok && strings.TrimSpace(v) != "" {
+			out = append(out, v)
+		}
+	}
+	if wsList, ok := obj["workspaces"].([]any); ok {
+		for _, item := range wsList {
+			switch v := item.(type) {
+			case string:
+				if strings.TrimSpace(v) != "" {
+					out = append(out, v)
+				}
+			case map[string]any:
+				out = append(out, extractWorkspacePathsFromMap(v)...)
+			}
+		}
+	}
+	return out
 }

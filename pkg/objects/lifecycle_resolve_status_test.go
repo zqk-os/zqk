@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func TestResolveStatusForKind_BacklogAliasesAndCanonical(t *testing.T) {
@@ -122,5 +123,49 @@ func TestNormalizeStatusForKind_UnknownFailsClosed(t *testing.T) {
 	}
 	if !errors.Is(err, ErrLifecycleStatusUnknown) {
 		t.Fatalf("NormalizeStatusForKind(technical_debt, accepted) err=%v, want ErrLifecycleStatusUnknown", err)
+	}
+}
+
+func TestIsPreliminaryStatusForKind_PersonaAndAgentSkillProposedNotPreliminary(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	// Copy base_object_lifecycle.yaml + persona/agent_skill lifecycles into a self-contained dir.
+	for _, src := range []string{
+		filepath.Join("..", "..", paths.ProcessInternalLifecyclesDir, "kernel", "base_object_lifecycle.yaml"),
+		filepath.Join("..", "..", "packs", "agent", "lifecycles", "persona_lifecycle.yaml"),
+		filepath.Join("..", "..", "packs", "agent", "lifecycles", "agent_skill_lifecycle.yaml"),
+	} {
+		data, err := fileutil.ReadFile(src)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", src, err)
+		}
+		if err := fileutil.WriteSecureFile(filepath.Join(tmpDir, filepath.Base(src)), data); err != nil {
+			t.Fatalf("WriteSecureFile: %v", err)
+		}
+	}
+	loader := NewLifecycleLoader(tmpDir)
+
+	for _, kind := range []string{"persona", "agent_skill"} {
+		isPrelimConceptual, err := loader.IsPreliminaryStatusForKind(kind, ObjectStatusConceptual)
+		if err != nil {
+			t.Fatalf("%s conceptual: %v", kind, err)
+		}
+		if !isPrelimConceptual {
+			t.Errorf("%s conceptual should be preliminary", kind)
+		}
+
+		isPrelimProposed, err := loader.IsPreliminaryStatusForKind(kind, ObjectStatusProposed)
+		if err != nil {
+			t.Fatalf("%s proposed: %v", kind, err)
+		}
+		if isPrelimProposed {
+			t.Errorf("%s proposed should NOT be preliminary (#2721)", kind)
+		}
+	}
+
+	// Verify agent_skill supports reversible downward demote approved -> proposed (#2721).
+	ok, err := loader.IsValidTransition("agent_skill", ObjectStatusApproved, ObjectStatusProposed)
+	if err != nil || !ok {
+		t.Fatalf("agent_skill approved->proposed: ok=%v err=%v, want true/nil", ok, err)
 	}
 }

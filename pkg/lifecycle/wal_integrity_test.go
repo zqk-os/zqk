@@ -80,4 +80,12 @@ func TestLookupLatestWALStatus_TracksTransitionsAndRefreshesCache(t *testing.T) 
 	if err != nil || !found || st != "complete" {
 		t.Fatalf("expected status=complete after WAL update, got status=%q found=%v err=%v", st, found, err)
 	}
+
+	fullState, found, err := LookupLatestWALState(root, "goal", "GOAL-1917-001")
+	if err != nil || !found {
+		t.Fatalf("LookupLatestWALState: found=%v err=%v", found, err)
+	}
+	if fullState.Status != "complete" || fullState.Timestamp.IsZero() {
+		t.Fatalf("expected status=complete with non-zero timestamp, got %+v", fullState)
+	}
 }

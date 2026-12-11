@@ -132,6 +132,30 @@ func (b *AgentSkillLifecycleBuilder) addAgentSkillLifecycleData() {
 	})
 
 	b.AddTransition(objects.Transition{
+		From:        "implemented",
+		To:          "approved",
+		Description: "Step back an implemented skill to approved for revision or re-binding",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
+		From:        "in_progress",
+		To:          "approved",
+		Description: "Step back an active skill to approved",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
+		From:        "approved",
+		To:          "proposed",
+		Description: "Demote an approved skill back to proposed to deactivate it reversibly",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
 		From:        "*",
 		To:          "archived",
 		Description: "Archive skill from any status",

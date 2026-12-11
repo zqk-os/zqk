@@ -277,7 +277,7 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 			// Active indexed CAS object: cross-check current status against the append-only
 			// lifecycle WAL so a consistent local rewrite (edit + rename to new hash + index patch)
 			// cannot smuggle an unjournaled status or illegal lifecycle jump past system check.
-			issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, content)...)
+			issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas)...)
 		}
 
 		return issues, autoFixed
@@ -294,7 +294,7 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 			AutoFixable: true,
 		})
 	} else if ctx != nil {
-		issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, content)...)
+		issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas)...)
 	}
 
 	return issues, autoFixed
@@ -302,15 +302,73 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 
 // checkLifecycleWALConsistency verifies that an active CAS object's status matches the latest
 // status_transition recorded for (kind, objectID) in .zqk/wal/lifecycle_events.wal.
-func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, kind, objectID string, content []byte) []Issue {
+// On an apparent mismatch, it invalidates the WAL cache and re-reads both the active CAS
+// object and the WAL once to eliminate false positives from concurrent scheduler writes or
+// WAL checkpoints (#2762). Persistent mismatches include both the WAL entry timestamp and
+// the stored CAS file modification time for diagnostics.
+func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas *storage.ContentAddressableStorage) []Issue {
 	if projectRoot == emptyValue || kind == emptyValue || objectID == emptyValue {
 		return nil
 	}
-	walStatus, found, err := lifecycle.LookupLatestWALStatus(projectRoot, kind, objectID)
-	if err != nil || !found || strings.TrimSpace(walStatus) == emptyValue {
+	walState, found, err := lifecycle.LookupLatestWALState(projectRoot, kind, objectID)
+	if err != nil || !found || strings.TrimSpace(walState.Status) == emptyValue {
 		return nil
 	}
 
+	casStatus := extractCASObjectStatus(obj, content)
+	if casStatus == emptyValue || strings.EqualFold(casStatus, walState.Status) {
+		return nil
+	}
+
+	// Re-read both the active CAS file and the WAL once before declaring a Layer 0 blocker
+	// so transient races around scheduler writes or journal checkpoints self-clear.
+	lifecycle.InvalidateWALStatusCache(projectRoot)
+	freshWALState, freshFound, freshErr := lifecycle.LookupLatestWALState(projectRoot, kind, objectID)
+	if freshErr != nil || !freshFound || strings.TrimSpace(freshWALState.Status) == emptyValue {
+		return nil
+	}
+
+	freshPath := resolveActiveCASFilePath(kindDir, filePath, objectID, cas)
+	freshCASStatus := casStatus
+	var casModTime time.Time
+	if freshPath != emptyValue {
+		if info, statErr := fileutil.Stat(freshPath); statErr == nil {
+			casModTime = info.ModTime().UTC()
+		}
+		if freshBytes, readErr := fileutil.ReadFile(freshPath); readErr == nil && len(freshBytes) > 0 {
+			if extracted := strings.TrimSpace(objects.ExtractProperty(freshBytes, objects.FieldKeyStatus)); extracted != emptyValue {
+				freshCASStatus = extracted
+			}
+		}
+	}
+
+	if freshCASStatus == emptyValue || strings.EqualFold(freshCASStatus, freshWALState.Status) {
+		return nil
+	}
+
+	walTS := "unknown"
+	if !freshWALState.Timestamp.IsZero() {
+		walTS = freshWALState.Timestamp.UTC().Format(time.RFC3339)
+	}
+	casMTime := "unknown"
+	if !casModTime.IsZero() {
+		casMTime = casModTime.UTC().Format(time.RFC3339)
+	}
+
+	return []Issue{
+		{
+			Tier:     1,
+			Category: "integrity",
+			Message: fmt.Sprintf(
+				"Lifecycle WAL mismatch detected for object %s (kind: %s): CAS status %q (cas_mtime=%s) does not match latest journaled WAL status %q (wal_ts=%s) (possible unjournaled CAS rewrite or illegal lifecycle jump)",
+				objectID, kind, freshCASStatus, casMTime, freshWALState.Status, walTS,
+			),
+			AutoFixable: false,
+		},
+	}
+}
+
+func extractCASObjectStatus(obj *parser.ParsedObject, content []byte) string {
 	casStatus := ""
 	if obj != nil {
 		casStatus = strings.TrimSpace(obj.Status)
@@ -323,21 +381,42 @@ func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, 
 	if casStatus == emptyValue && len(content) > 0 {
 		casStatus = strings.TrimSpace(objects.ExtractProperty(content, objects.FieldKeyStatus))
 	}
-	if casStatus == emptyValue || strings.EqualFold(casStatus, walStatus) {
-		return nil
-	}
+	return casStatus
+}
 
-	return []Issue{
-		{
-			Tier:     1,
-			Category: "integrity",
-			Message: fmt.Sprintf(
-				"Lifecycle WAL mismatch detected for object %s (kind: %s): CAS status %q does not match latest journaled WAL status %q (possible unjournaled CAS rewrite or illegal lifecycle jump)",
-				objectID, kind, casStatus, walStatus,
-			),
-			AutoFixable: false,
-		},
+func resolveActiveCASFilePath(kindDir, fallbackPath, objectID string, cas *storage.ContentAddressableStorage) string {
+	if cas != nil && kindDir != emptyValue && objectID != emptyValue {
+		if latestHash, err := cas.GetHashForID(objectID); err == nil && latestHash != emptyValue {
+			if p := findCASHashFilePath(kindDir, latestHash); p != emptyValue {
+				return p
+			}
+		}
 	}
+	return fallbackPath
+}
+
+func findCASHashFilePath(kindDir, hash string) string {
+	if kindDir == emptyValue || hash == emptyValue {
+		return emptyValue
+	}
+	base := filepath.Join(kindDir, hash+".yaml")
+	if _, err := fileutil.Stat(base); err == nil {
+		return base
+	}
+	entries, err := fileutil.ReadDir(kindDir)
+	if err != nil {
+		return emptyValue
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		p := filepath.Join(kindDir, entry.Name(), hash+".yaml")
+		if _, err := fileutil.Stat(p); err == nil {
+			return p
+		}
+	}
+	return emptyValue
 }
 func casHashFileExists(kindDir, hash string) bool {
 	if kindDir == emptyValue || hash == emptyValue {

@@ -670,6 +670,17 @@ func (ll *LifecycleLoader) IsPreliminaryStatusForKind(kind, status string) (bool
 	if resolved.Preliminary {
 		return true, nil
 	}
+	// When a lifecycle explicitly declares at least one preliminary status (e.g. conceptual
+	// with preliminary: true while proposed has preliminary: false), trust that declaration
+	// so reversible post-CAS statuses like proposed on persona/agent_skill are not falsely
+	// flagged as preliminary CAS violations (#2721).
+	if lc, lerr := ll.LoadLifecycle(kind); lerr == nil && lc != nil {
+		for _, st := range lc.Statuses {
+			if st.Preliminary {
+				return false, nil
+			}
+		}
+	}
 	switch resolved.Value {
 	case "conceptual", "identified", "draft", "proposed":
 		return true, nil

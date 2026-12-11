@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -14,10 +15,11 @@ import (
 // WALObjectState captures the latest journaled lifecycle state for an object
 // observed in .zqk/wal/lifecycle_events.wal.
 type WALObjectState struct {
-	Kind   string
-	ID     string
-	Status string
-	Seq    int64
+	Kind      string
+	ID        string
+	Status    string
+	Seq       int64
+	Timestamp time.Time
 }
 
 type walStatusSnapshot struct {
@@ -54,20 +56,31 @@ func InvalidateWALStatusCache(projectRoot string) {
 // record for the object. Results are cached per (projectRoot, mtime, size) so
 // full-workspace checks scan the WAL at most once per run.
 func LookupLatestWALStatus(projectRoot, kind, id string) (string, bool, error) {
+	st, found, err := LookupLatestWALState(projectRoot, kind, id)
+	if err != nil || !found {
+		return emptyValue, false, err
+	}
+	return st.Status, true, nil
+}
+
+// LookupLatestWALState returns the full latest journaled status_transition state
+// (including status, sequence, and timestamp) recorded for (kind, id) in
+// <projectRoot>/.zqk/wal/lifecycle_events.wal.
+func LookupLatestWALState(projectRoot, kind, id string) (WALObjectState, bool, error) {
 	if strings.TrimSpace(projectRoot) == emptyValue || strings.TrimSpace(kind) == emptyValue || strings.TrimSpace(id) == emptyValue {
-		return emptyValue, false, nil
+		return WALObjectState{}, false, nil
 	}
 
 	snap, ok, err := loadWALStatusSnapshot(projectRoot)
 	if err != nil || !ok || snap == nil {
-		return emptyValue, false, err
+		return WALObjectState{}, false, err
 	}
 
 	st, exists := snap.states[walObjectKey(kind, id)]
 	if !exists || strings.TrimSpace(st.Status) == emptyValue {
-		return emptyValue, false, nil
+		return WALObjectState{}, false, nil
 	}
-	return st.Status, true, nil
+	return st, true, nil
 }
 
 func loadWALStatusSnapshot(projectRoot string) (*walStatusSnapshot, bool, error) {
@@ -142,10 +155,11 @@ func scanLifecycleWALStatuses(walPath string) (map[string]WALObjectState, error)
 		key := walObjectKey(ev.Kind, ev.ID)
 		if prev, exists := states[key]; !exists || ev.Seq >= prev.Seq {
 			states[key] = WALObjectState{
-				Kind:   ev.Kind,
-				ID:     ev.ID,
-				Status: ev.ToStatus,
-				Seq:    ev.Seq,
+				Kind:      ev.Kind,
+				ID:        ev.ID,
+				Status:    ev.ToStatus,
+				Seq:       ev.Seq,
+				Timestamp: ev.Ts,
 			}
 		}
 	}
