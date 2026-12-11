@@ -1,0 +1,222 @@
+# Advanced CodeQL. The language set and path filters are computed from the
+# commit, then cached by SHA. A re-run of the same commit restores that list
+# and does not walk the tree again.
+#
+# This does not skip query analysis. Go analysis is still the long job.
+# Languages with no files are not started, and each language is pointed at the
+# directories that actually contain it so it does not scan the rest of the tree.
+#
+# GitHub default setup still runs until it is turned off. Turn it off once this
+# file is on main, or every push pays for both.
+
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: Classify file types
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      matrix: ${{ steps.emit.outputs.matrix }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Restore file-type cache
+        id: types
+        uses: actions/cache@v6.1.0
+        with:
+          path: codeql-file-types.json
+          key: codeql-file-types-${{ github.sha }}
+
+      - name: Classify paths for this commit
+        if: steps.types.outputs.cache-hit != 'true'
+        run: |
+          python3 - << 'PY'
+          import json
+          from pathlib import Path
+
+          root = Path(".")
+          skip = {".git", "node_modules"}
+          rules = {
+              "go": {".go"},
+              "python": {".py"},
+              "ruby": {".rb"},
+              "javascript-typescript": {".js", ".jsx", ".ts", ".tsx"},
+              "actions": set(),
+          }
+          found = {name: set() for name in rules}
+          for path in root.rglob("*"):
+              if not path.is_file():
+                  continue
+              if any(part in skip for part in path.parts):
+                  continue
+              rel = path.relative_to(root).as_posix()
+              suffix = path.suffix.lower()
+              for name, exts in rules.items():
+                  if name == "actions":
+                      continue
+                  if suffix in exts:
+                      found[name].add(rel)
+              if rel.startswith(".github/workflows/") and suffix in {".yml", ".yaml"}:
+                  found["actions"].add(rel)
+              if rel.startswith(".github/actions/") and suffix in {".yml", ".yaml"}:
+                  found["actions"].add(rel)
+
+          def tight_paths(files):
+              # Parent directories of the matched files, collapsed so a nested
+              # directory is not listed beside its parent. One JS file under
+              # pkg/studio/assets must not pull the whole pkg tree into that job.
+              parents = set()
+              for rel in files:
+                  parent = Path(rel).parent.as_posix()
+                  parents.add("." if parent == "" else parent)
+              kept = []
+              for path in sorted(parents):
+                  if any(
+                      path.startswith(other + "/")
+                      for other in parents
+                      if other != path and other != "."
+                  ):
+                      continue
+                  kept.append(path)
+              return kept
+
+          go_tops = set(tight_paths(found["go"]))
+          go_tops = {p.split("/", 1)[0] for p in go_tops}
+          ignore_for_go = sorted(
+              p.name
+              for p in root.iterdir()
+              if p.is_dir() and p.name not in skip and p.name not in go_tops
+          )
+          build_mode = {
+              "go": "autobuild",
+              "python": "none",
+              "ruby": "none",
+              "javascript-typescript": "none",
+              "actions": "none",
+          }
+          # Go is the product. Actions workflows are the other required check.
+          # Omit a language only when this commit has zero files of that type.
+          # Go keeps the module root and ignores trees with no Go files, so
+          # go.mod stays visible. Other languages receive only their own trees.
+          order = ["go", "actions", "python", "ruby", "javascript-typescript"]
+          matrix = []
+          for name in order:
+              files = found[name]
+              if not files:
+                  continue
+              if name == "go":
+                  item = {
+                      "language": name,
+                      "build-mode": build_mode[name],
+                      "paths": [],
+                      "paths_ignore": ignore_for_go,
+                  }
+              else:
+                  item = {
+                      "language": name,
+                      "build-mode": build_mode[name],
+                      "paths": tight_paths(files),
+                      "paths_ignore": [],
+                  }
+              matrix.append(item)
+          if not any(item["language"] == "go" for item in matrix):
+              raise SystemExit("no Go files in this commit; Analyze (go) would never be reported")
+          if not any(item["language"] == "actions" for item in matrix):
+              raise SystemExit("no workflow files in this commit; Analyze (actions) would never be reported")
+          Path("codeql-file-types.json").write_text(json.dumps(matrix, indent=2) + "\n")
+          print(json.dumps(matrix, indent=2))
+          PY
+
+      - name: Publish language matrix
+        id: emit
+        run: |
+          echo "matrix<<EOF" >> "$GITHUB_OUTPUT"
+          cat codeql-file-types.json >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+          {
+            echo "### CodeQL file types for ${{ github.sha }}"
+            if [ "${{ steps.types.outputs.cache-hit }}" = "true" ]; then
+              echo "Restored from the commit cache. The tree was not walked again."
+            else
+              echo "Classified this commit and stored the result under this SHA."
+            fi
+            echo
+            echo '```json'
+            cat codeql-file-types.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: classify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+      packages: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.classify.outputs.matrix) }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Write path filter
+        env:
+          PATHS_JSON: ${{ toJson(matrix.paths) }}
+          IGNORE_JSON: ${{ toJson(matrix.paths_ignore) }}
+        run: |
+          python3 - << 'PY'
+          import json, os
+          from pathlib import Path
+          paths = json.loads(os.environ["PATHS_JSON"])
+          ignore = json.loads(os.environ["IGNORE_JSON"])
+          lines = ["name: codeql-paths"]
+          if paths:
+              lines.append("paths:")
+              lines.extend(f"  - {path}" for path in paths)
+          if ignore:
+              lines.append("paths-ignore:")
+              lines.extend(f"  - {path}" for path in ignore)
+          Path("codeql-config.yml").write_text("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config-file: ./codeql-config.yml
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"
