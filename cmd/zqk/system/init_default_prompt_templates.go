@@ -21,6 +21,7 @@ func SeedDefaultPromptTemplatesPack(projectRoot string, logger logging.Logger) (
 	if err != nil {
 		return 0, err
 	}
+	defer func() { _ = sp.Shutdown(ctx) }()
 	if storage.GetCacheOperationHandler() == nil {
 		storage.SetCacheOperationHandler(func(cacheCtx *pkgctx.CacheContext) error {
 			if cacheCtx.Operation == pkgctx.CacheOperationUpdate || cacheCtx.Operation == pkgctx.CacheOperationInvalidateAndUpdate {

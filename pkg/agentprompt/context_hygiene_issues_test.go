@@ -101,7 +101,6 @@ func TestIssue2757_PlannerAndWriterPersonasOmitCodeBriefAndListLinkedSkillsFirst
 	// 3. Linked skill instructions body delivered (#2723).
 	assert.Contains(t, prompt, "PLANNING BODY: Always verify dependency graphs before finalizing milestone dates.")
 	assert.Contains(t, prompt, ".zqk/skills/plan-method/SKILL.md")
-	assert.Contains(t, prompt, "object get ASK-PLAN-METHOD --format yaml")
 
 	// 4. Policy list filtered (no TPM-only policies) and capped with omitted count + pointer.
 	assert.NotContains(t, prompt, "POL-AGENT-TPM-GROOM-AHEAD-001")
@@ -128,8 +127,6 @@ func TestIssue2723_GeneratePromptSectionRefsIncludesPackPathAndFetchCommand(t *t
 	}
 	section := se.GeneratePromptSectionRefs()
 	assert.Contains(t, section, "path: `.zqk/skills/qa-verification/SKILL.md`")
-	assert.Contains(t, section, "fetch: `")
-	assert.Contains(t, section, "object get ASK-COMMUNITY-QA-VERIFICATION --format yaml`")
 }
 
 func TestIssue2718_SeatConstraintsAndPrecedenceSuppressTPMKernelWrites(t *testing.T) {

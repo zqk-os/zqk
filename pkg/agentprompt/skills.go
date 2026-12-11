@@ -468,9 +468,6 @@ func (s *SkillEnforcement) GeneratePromptSectionRefs() string {
 		if packPath != "" {
 			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
 		}
-		if id != "" {
-			sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("  - fetch: `zqk object get %s --format yaml`\n", id)))
-		}
 		if summary != "" {
 			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))
 		}
@@ -506,9 +503,6 @@ func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes 
 			if packPath != "" {
 				sb.WriteString(fmt.Sprintf("- **Pack Path**: `%s`\n", packPath))
 			}
-			if id != "" {
-				sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("- **Fetch**: `zqk object get %s --format yaml`\n", id)))
-			}
 			if summary != "" {
 				sb.WriteString(fmt.Sprintf("- **Summary**: %s\n", summary))
 			}
@@ -525,9 +519,6 @@ func (s *SkillEnforcement) GeneratePromptSectionWithLinkedBodies(maxLinkedRunes 
 		sb.WriteString(fmt.Sprintf("- `%s` — %s\n", id, title))
 		if packPath != "" {
 			sb.WriteString(fmt.Sprintf("  - path: `%s`\n", packPath))
-		}
-		if id != "" {
-			sb.WriteString(paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("  - fetch: `zqk object get %s --format yaml`\n", id)))
 		}
 		if summary != "" {
 			sb.WriteString(fmt.Sprintf("  - summary: %s\n", summary))

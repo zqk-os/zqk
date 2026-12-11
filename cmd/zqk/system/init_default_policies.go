@@ -34,6 +34,7 @@ func SeedDefaultPolicyPack(projectRoot string, logger logging.Logger) (created i
 	if err != nil {
 		return 0, err
 	}
+	defer func() { _ = sp.Shutdown(ctx) }()
 
 	existingTitles, lerr := listExistingPolicyTitles(ctx, sp, secCtx)
 	if lerr != nil {
