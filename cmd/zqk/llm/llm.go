@@ -69,7 +69,7 @@ type ProviderProbeResult struct {
 
 // NewLLMCmd creates the top-level `zqk llm` command group.
 func NewLLMCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLLMCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLlmCommandBuilder(), &cobra.Command{
 		Use:   "llm",
 		Short: "Manage model provider profiles, selection, and connectivity probes",
 	})
@@ -85,19 +85,19 @@ func NewLLMCmd() *cobra.Command {
 }
 
 func newListCmd() *cobra.Command {
-	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLLMListCommandBuilder(), &cobra.Command{
+	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLlmListCommandBuilder(), &cobra.Command{
 		RunE: runLLMList,
 	})
 }
 
 func newSelectCmd() *cobra.Command {
-	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLLMSelectCommandBuilder(), &cobra.Command{
+	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLlmSelectCommandBuilder(), &cobra.Command{
 		RunE: runLLMSelect,
 	})
 }
 
 func newTestCmd() *cobra.Command {
-	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLLMTestCommandBuilder(), &cobra.Command{
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewLlmTestCommandBuilder(), &cobra.Command{
 		RunE: runLLMTest,
 	})
 	if cmd.Annotations == nil {

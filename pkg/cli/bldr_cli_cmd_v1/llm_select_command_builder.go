@@ -8,8 +8,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
-// NewLLMSelectCommandBuilder creates a new llm_select command
-func NewLLMSelectCommandBuilder() *cobra.Command {
+// NewLlmSelectCommandBuilder creates a new llm_select command
+func NewLlmSelectCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("select <provider>")
 	builder.WithShort("Select a primary (and optional secondary) model provider profile in config/zqk.yaml")
 	help := clipkg.DynamicHelpBuilder("Select a primary (and optional secondary) model provider profile in config/zqk.yaml")

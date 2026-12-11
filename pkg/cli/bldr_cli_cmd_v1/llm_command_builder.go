@@ -8,8 +8,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
-// NewLLMCommandBuilder creates a new llm command
-func NewLLMCommandBuilder() *cobra.Command {
+// NewLlmCommandBuilder creates a new llm command
+func NewLlmCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("llm")
 	builder.WithShort("Manage model provider profiles, selection, and connectivity probes")
 	help := clipkg.DynamicHelpBuilder("Manage model provider profiles, selection, and connectivity probes")

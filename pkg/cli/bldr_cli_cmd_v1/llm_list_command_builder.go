@@ -8,8 +8,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
-// NewLLMListCommandBuilder creates a new llm_list command
-func NewLLMListCommandBuilder() *cobra.Command {
+// NewLlmListCommandBuilder creates a new llm_list command
+func NewLlmListCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("list")
 	builder.WithAliases("ls", "profiles")
 	builder.WithShort("List shipped model provider profiles and required environment variables")

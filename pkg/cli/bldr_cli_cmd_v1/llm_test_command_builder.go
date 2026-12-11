@@ -8,8 +8,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
-// NewLLMTestCommandBuilder creates a new llm_test command
-func NewLLMTestCommandBuilder() *cobra.Command {
+// NewLlmTestCommandBuilder creates a new llm_test command
+func NewLlmTestCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("test [provider]")
 	builder.WithShort("Probe the active or named model provider with a lightweight one-token completion")
 	help := clipkg.DynamicHelpBuilder("Probe the active or named model provider with a lightweight one-token completion")
