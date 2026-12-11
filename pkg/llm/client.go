@@ -153,10 +153,19 @@ func DefaultConfig(ctx context.Context) *Config {
 
 	timeout, timeoutSource := ResolveEnvOrConfigTimeout()
 	// Alternate endpoint when primary local LLM fails (optional).
-	secondaryProvider := zqkenv.Get("LLM_SECONDARY_PROVIDER").OrDefault("")
-	secondaryBaseURL := zqkenv.Get("LLM_SECONDARY_BASE_URL").OrDefault("")
+	secondaryProvider := firstNonEmpty(
+		config.LLMSecondaryProvider().OrDefault(""),
+		zqkenv.Get("LLM_SECONDARY_PROVIDER").OrDefault(""),
+	)
+	secondaryBaseURL := firstNonEmpty(
+		config.LLMSecondaryBaseURL().OrDefault(""),
+		zqkenv.Get("LLM_SECONDARY_BASE_URL").OrDefault(""),
+	)
 	secondaryAPIKey := zqkenv.Get("LLM_SECONDARY_API_KEY").OrDefault("")
-	secondaryChatModel := zqkenv.Get("LLM_SECONDARY_CHAT_MODEL").OrDefault("")
+	secondaryChatModel := firstNonEmpty(
+		config.LLMSecondaryChatModel().OrDefault(""),
+		zqkenv.Get("LLM_SECONDARY_CHAT_MODEL").OrDefault(""),
+	)
 	// TRACK: timeout / secondary / mock fallback via env.
 
 	apiKey := ""
@@ -264,10 +273,13 @@ func NewClient(ctx context.Context, config *Config) Client {
 	switch strings.ToLower(config.Provider) {
 	case "gemini":
 		primary = NewGeminiClient(ctx, config)
+	case AnthropicProviderID:
+		primary = NewAnthropicClient(ctx, config)
 	default:
 		primary = NewOpenAIClient(ctx, config)
 	}
 
+	endpoint := firstNonEmpty(config.BaseURL, config.Provider)
 	if config.SecondaryProvider != "" || config.SecondaryBaseURL != "" {
 		secConfig := &Config{
 			Provider:          config.SecondaryProvider,
@@ -285,16 +297,20 @@ func NewClient(ctx context.Context, config *Config) Client {
 		switch strings.ToLower(secConfig.Provider) {
 		case "gemini":
 			secondary = NewGeminiClient(ctx, secConfig)
+		case AnthropicProviderID:
+			secondary = NewAnthropicClient(ctx, secConfig)
 		default:
 			secondary = NewOpenAIClient(ctx, secConfig)
 		}
 
 		return NewResilientClient(primary, secondary, config.Timeout).
+			WithEndpoint(endpoint).
 			WithMetadata(config.Provider, config.ChatModel, config.TimeoutSource)
 	}
 
-	// Always wrap with resiliency: per-call timeout (when set) + mock fallback after retries.
+	// Always wrap with resiliency: fail-closed by default (no mock fallback unless opted in).
 	return NewResilientClient(primary, nil, config.Timeout).
+		WithEndpoint(endpoint).
 		WithMetadata(config.Provider, config.ChatModel, config.TimeoutSource)
 }
 
@@ -365,11 +381,12 @@ func executeJSONHTTPRequest(ctx context.Context, client specbuilder.APIClient, m
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if readErr != nil {
-			return errfmt.Errorf("API error: status=%d (failed to read body: %v)", resp.StatusCode, readErr)
+			return newHTTPStatusError(resp.StatusCode, fmt.Sprintf("(failed to read body: %v)", readErr), retryAfter)
 		}
-		return errfmt.Errorf("API error: status=%d body=%s", resp.StatusCode, string(respBody))
+		return newHTTPStatusError(resp.StatusCode, string(respBody), retryAfter)
 	}
 
 	if responseTarget != nil {

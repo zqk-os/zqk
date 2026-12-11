@@ -409,5 +409,15 @@ to eliminate memory leaks, goroutine leaks, and file descriptor starvation.`,
 			objects.FieldKeyBody:          "100% exported API documentation coverage and contract synchronization.",
 			objects.FieldKeyEffectiveDate: "2026-12-10",
 		},
+		{
+			objects.FieldKeyID:            "POL-ARCH-RESILIENCE-001",
+			objects.FieldKeyTitle:         "Outbound Call Resilience - Circuit Breakers, Retries, Backoff, and Deadlines",
+			objects.FieldKeyDescription:   "Requires all outbound network and model provider calls to enforce per-endpoint circuit breakers, bounded retries with exponential backoff and jitter, Retry-After respect, concurrency limits, explicit deadlines, and fail-closed error handling.",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeyCategory:      "code_quality",
+			objects.FieldKeyPolicyType:    "requirement",
+			objects.FieldKeyBody:          "All outbound calls must enforce per-endpoint circuit breakers, exponential backoff with jitter, Retry-After respect, bounded concurrency, context deadlines, and fail-closed fallback.",
+			objects.FieldKeyEffectiveDate: "2026-12-11",
+		},
 	}
 }

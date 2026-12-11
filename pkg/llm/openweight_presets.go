@@ -13,9 +13,12 @@ const (
 	EngineGroq       ProviderEngineType = "groq"
 	EngineOpenRouter ProviderEngineType = "openrouter"
 	EngineDeepSeek   ProviderEngineType = "deepseek"
+	// First-party hosted model providers.
+	EngineOpenAI ProviderEngineType = "openai"
+	EngineGemini ProviderEngineType = "gemini"
 )
 
-// OpenWeightProviderPreset defines a canonical OpenAI-compatible open-weight inference endpoint
+// OpenWeightProviderPreset defines a canonical model provider preset
 // tuned to pair with ZQK's token-budgeted zgrep + Knowledge Kernel workflows.
 type OpenWeightProviderPreset struct {
 	EngineType       ProviderEngineType `json:"engine_type" yaml:"engine_type"`
@@ -26,6 +29,7 @@ type OpenWeightProviderPreset struct {
 	MaxContextTokens int                `json:"max_context_tokens" yaml:"max_context_tokens"`
 	SupportsTools    bool               `json:"supports_tools" yaml:"supports_tools"`
 	LocalAirGapped   bool               `json:"local_air_gapped" yaml:"local_air_gapped"`
+	Capabilities     []Capability       `json:"capabilities,omitempty" yaml:"capabilities,omitempty"`
 }
 
 // ToEndpointProfile converts a preset into a validated EndpointProfile for EngineRegistry.
@@ -39,9 +43,13 @@ func (p OpenWeightProviderPreset) ToEndpointProfile() EndpointProfile {
 	}
 }
 
-// OpenWeightPresets returns the canonical list of OpenAI-compatible open-weight inference presets
-// (Ollama local air-gapped, Together AI, Fireworks AI, Baseten, and Groq).
+// OpenWeightPresets returns the canonical list of shipped provider presets
+// covering local air-gapped servers, hosted open-weight endpoints, and first-party APIs.
 func OpenWeightPresets() []OpenWeightProviderPreset {
+	openAICaps := []Capability{CapabilityText, CapabilityTools, CapabilityEmbeddings, CapabilityStreaming, CapabilityAsync}
+	anthropicCaps := []Capability{CapabilityText, CapabilityTools, CapabilityStreaming, CapabilityAsync}
+	geminiCaps := []Capability{CapabilityText, CapabilityTools, CapabilityEmbeddings, CapabilityAsync, CapabilityVision}
+
 	return []OpenWeightProviderPreset{
 		{
 			EngineType:       EngineOllama,
@@ -51,6 +59,40 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			MaxContextTokens: 32768,
 			SupportsTools:    true,
 			LocalAirGapped:   true,
+			Capabilities:     openAICaps,
+		},
+		{
+			EngineType:       EngineOpenAI,
+			DisplayName:      "OpenAI",
+			BaseURL:          "https://api.openai.com/v1",
+			AuthEnvVar:       "OPENAI_API_KEY",
+			DefaultModel:     "gpt-4o-mini",
+			MaxContextTokens: 128000,
+			SupportsTools:    true,
+			LocalAirGapped:   false,
+			Capabilities:     append([]Capability{}, append(openAICaps, CapabilityVision)...),
+		},
+		{
+			EngineType:       EngineAnthropic,
+			DisplayName:      "Anthropic (Messages API)",
+			BaseURL:          anthropicDefaultBaseURL,
+			AuthEnvVar:       "ANTHROPIC_API_KEY",
+			DefaultModel:     anthropicDefaultModel,
+			MaxContextTokens: 200000,
+			SupportsTools:    true,
+			LocalAirGapped:   false,
+			Capabilities:     anthropicCaps,
+		},
+		{
+			EngineType:       EngineGemini,
+			DisplayName:      "Google Gemini",
+			BaseURL:          "https://generativelanguage.googleapis.com",
+			AuthEnvVar:       "GEMINI_API_KEY",
+			DefaultModel:     "gemini-2.5-flash",
+			MaxContextTokens: 1000000,
+			SupportsTools:    true,
+			LocalAirGapped:   false,
+			Capabilities:     geminiCaps,
 		},
 		{
 			EngineType:       EngineTogether,
@@ -61,6 +103,7 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			MaxContextTokens: 32768,
 			SupportsTools:    true,
 			LocalAirGapped:   false,
+			Capabilities:     openAICaps,
 		},
 		{
 			EngineType:       EngineFireworks,
@@ -71,6 +114,7 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			MaxContextTokens: 32768,
 			SupportsTools:    true,
 			LocalAirGapped:   false,
+			Capabilities:     openAICaps,
 		},
 		{
 			EngineType:       EngineBaseten,
@@ -81,6 +125,7 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			MaxContextTokens: 32768,
 			SupportsTools:    true,
 			LocalAirGapped:   false,
+			Capabilities:     openAICaps,
 		},
 		{
 			EngineType:       EngineGroq,
@@ -91,6 +136,7 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			MaxContextTokens: 32768,
 			SupportsTools:    true,
 			LocalAirGapped:   false,
+			Capabilities:     openAICaps,
 		},
 		{
 			EngineType:       EngineOpenRouter,
@@ -101,6 +147,7 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			MaxContextTokens: 32768,
 			SupportsTools:    true,
 			LocalAirGapped:   false,
+			Capabilities:     openAICaps,
 		},
 		{
 			EngineType:       EngineDeepSeek,
@@ -111,6 +158,7 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			MaxContextTokens: 65536,
 			SupportsTools:    true,
 			LocalAirGapped:   false,
+			Capabilities:     openAICaps,
 		},
 	}
 }
@@ -126,7 +174,7 @@ func LookupOpenWeightPreset(engine ProviderEngineType) (OpenWeightProviderPreset
 	return OpenWeightProviderPreset{}, false
 }
 
-// RegisterOpenWeightPresets registers all canonical open-weight provider presets into reg.
+// RegisterOpenWeightPresets registers all canonical provider presets into reg.
 func RegisterOpenWeightPresets(reg *EngineRegistry) error {
 	if reg == nil {
 		return fmt.Errorf("engine registry is required")

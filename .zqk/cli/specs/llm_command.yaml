@@ -1,0 +1,27 @@
+$schema: _schemas/command_spec.schema.json
+name: llm
+short: Manage model provider profiles, selection, and connectivity probes
+description: |
+  Manage first-class model provider profiles (local and hosted), select primary
+  and optional secondary fallback profiles in project configuration, and run
+  connectivity probes reporting latency, throughput, and circuit breaker state.
+  API keys are never written to configuration files.
+help:
+  examples:
+    - comment: "List shipped model provider profiles"
+      command: "%s llm list"
+    - comment: "Select a primary and secondary provider profile"
+      command: "%s llm select ollama --secondary anthropic"
+    - comment: "Test the active provider with a one-token probe"
+      command: "%s llm test"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
+subcommands:
+  - name: list
+    spec_ref: llm/list_command.yaml
+  - name: select
+    spec_ref: llm/select_command.yaml
+  - name: test
+    spec_ref: llm/test_command.yaml

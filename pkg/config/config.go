@@ -44,19 +44,22 @@ type ZqkConfig struct {
 		AggregationMetricCreationTimeout *string `yaml:"aggregation_metric_creation_timeout"`
 	} `yaml:"scheduler"`
 	LLM struct {
-		Provider          *string  `yaml:"provider"`
-		ChatModel         *string  `yaml:"chat_model"`
-		ContextWindowSize *int     `yaml:"context_window_size"`
-		Temperature       *float64 `yaml:"temperature"`
-		TopP              *float64 `yaml:"top_p"`
-		EmbedModel        *string  `yaml:"embed_model"`
-		BaseURL           *string  `yaml:"base_url"`
-		OpenAIBaseURL     *string  `yaml:"openai_base_url"`
-		FalBaseURL        *string  `yaml:"fal_base_url"`
-		MubertBaseURL     *string  `yaml:"mubert_base_url"`
-		QwenBaseURL       *string  `yaml:"qwen_base_url"`
-		Timeout           *string  `yaml:"timeout"`
-		Trace             *bool    `yaml:"trace"`
+		Provider           *string  `yaml:"provider"`
+		ChatModel          *string  `yaml:"chat_model"`
+		ContextWindowSize  *int     `yaml:"context_window_size"`
+		Temperature        *float64 `yaml:"temperature"`
+		TopP               *float64 `yaml:"top_p"`
+		EmbedModel         *string  `yaml:"embed_model"`
+		BaseURL            *string  `yaml:"base_url"`
+		OpenAIBaseURL      *string  `yaml:"openai_base_url"`
+		FalBaseURL         *string  `yaml:"fal_base_url"`
+		MubertBaseURL      *string  `yaml:"mubert_base_url"`
+		QwenBaseURL        *string  `yaml:"qwen_base_url"`
+		Timeout            *string  `yaml:"timeout"`
+		Trace              *bool    `yaml:"trace"`
+		SecondaryProvider  *string  `yaml:"secondary_provider"`
+		SecondaryBaseURL   *string  `yaml:"secondary_base_url"`
+		SecondaryChatModel *string  `yaml:"secondary_chat_model"`
 	} `yaml:"llm"`
 	Teleology struct {
 		Enabled           *bool    `yaml:"enabled"`

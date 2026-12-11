@@ -93,12 +93,13 @@ func (c *OpenAIClient) doStructuredCompletion(ctx context.Context, messages []Me
 
 	if resp.StatusCode != http.StatusOK {
 		const maxErrorResponseBytes = 1 << 20 // 1 MiB
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBytes))
 		bodyText := string(respBody)
 		if retryWithoutToolChoice && toolChoiceUnsupported(resp.StatusCode, bodyText) && strings.TrimSpace(opts.ToolChoice) != "" {
 			return c.doStructuredCompletion(ctx, messages, tools, StructuredCompletionOptions{}, false)
 		}
-		return StructuredCompletionResponse{}, errfmt.Errorf("API error: status=%d body=%s", resp.StatusCode, bodyText)
+		return StructuredCompletionResponse{}, newHTTPStatusError(resp.StatusCode, bodyText, retryAfter)
 	}
 
 	var result struct {

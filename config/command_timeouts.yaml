@@ -330,4 +330,10 @@ rules:
     timeout: 2m
     idle_shutdown_duration: 2m
 
+  # LLM provider connectivity probe (llm test): executes a live one-token model probe;
+  # allow 2m for cold local model loads without tripping the default CLI floor.
+  - pattern: "llm test"
+    timeout: 2m
+    idle_shutdown_duration: 2m
+
 

@@ -4,12 +4,55 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/specbuilder"
 )
+
+// HTTPStatusError represents a non-200 HTTP response from an LLM provider, preserving status code and Retry-After.
+type HTTPStatusError struct {
+	StatusCode int
+	Body       string
+	RetryAfter time.Duration
+}
+
+// Error formats the HTTP status error consistently with existing API error diagnostics.
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("API error: status=%d body=%s", e.StatusCode, e.Body)
+}
+
+func newHTTPStatusError(statusCode int, body string, retryAfter time.Duration) *HTTPStatusError {
+	return &HTTPStatusError{
+		StatusCode: statusCode,
+		Body:       body,
+		RetryAfter: retryAfter,
+	}
+}
+
+// parseRetryAfter parses an HTTP Retry-After header value (either delay-seconds or HTTP-date).
+func parseRetryAfter(raw string) time.Duration {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+		return 0
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
 
 // defaultLLMHTTPTimeout is used only when Config.Timeout is unset.
 // Local Ollama DefaultConfig is 900s; the old 3m floor caused

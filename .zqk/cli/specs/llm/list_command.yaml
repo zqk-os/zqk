@@ -1,0 +1,26 @@
+$schema: ../_schemas/command_spec.schema.json
+name: list
+aliases:
+  - ls
+  - profiles
+short: List shipped model provider profiles and required environment variables
+description: |
+  Lists all shipped local and hosted model provider presets with their base URL,
+  default model, capabilities, and required authentication environment variable.
+  Never prints or writes API keys.
+flags:
+  - name: format
+    shorthand: f
+    type: string
+    default: "table"
+    description: "Output format (table, text, json, yaml)"
+help:
+  examples:
+    - comment: "List all shipped provider profiles"
+      command: "%s llm list"
+    - comment: "Output provider profiles as JSON"
+      command: "%s llm list --format json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

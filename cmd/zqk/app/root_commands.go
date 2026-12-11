@@ -37,6 +37,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/keystore"
 	"github.com/zqk-os/zqk/cmd/zqk/kindpack"
 	"github.com/zqk-os/zqk/cmd/zqk/learn"
+	llmcmd "github.com/zqk-os/zqk/cmd/zqk/llm"
 	matrixcmd "github.com/zqk-os/zqk/cmd/zqk/matrix"
 	"github.com/zqk-os/zqk/cmd/zqk/mcp"
 	"github.com/zqk-os/zqk/cmd/zqk/mesh"
@@ -536,6 +537,11 @@ func registerCommands() {
 	routerCmdInst := routercmd.NewRouterCmd()
 	routerCmdInst.GroupID = "advanced"
 	rootCmd.AddCommand(routerCmdInst)
+
+	// First-class model provider profiles, selection, and probes (zqk llm)
+	llmCmdInst := llmcmd.NewLLMCmd()
+	llmCmdInst.GroupID = "integrations"
+	rootCmd.AddCommand(llmCmdInst)
 
 	// Only available in zqk-admin binary
 	isAdminBinary := false
