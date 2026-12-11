@@ -36,8 +36,8 @@ const (
 	usageFlagExportCSV       = "export-csv"
 	usageFlagByPlan          = "by-plan"
 
-	usageEnvMaxTokens       = "ZQK_USAGE_MAX_TOKENS"
-	usageEnvTokenBudgetWarn = "ZQK_USAGE_TOKEN_BUDGET_WARN"
+	usageEnvMaxTokens       = "ZQK_USAGE_MAX_TOKENS"        //nolint:gosec // environment variable name, not a credential
+	usageEnvTokenBudgetWarn = "ZQK_USAGE_TOKEN_BUDGET_WARN" //nolint:gosec // environment variable name, not a credential
 
 	usageExportStdoutSentinel = "-"
 	usageMaxErrorPreviewLen   = 48
