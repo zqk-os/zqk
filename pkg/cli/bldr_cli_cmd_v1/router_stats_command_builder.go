@@ -17,7 +17,7 @@ func NewRouterStatsCommandBuilder() *cobra.Command {
 	help.AddExample("View router runtime statistics", "%s router stats")
 	help.AddExample("View statistics in text format", "%s router stats -f text")
 	builder.WithHelpBuilder(help)
-	builder.AddStringFlag("format", "f", "json", "Output format (json, text)")
+	builder.AddStringFlag("format", "f", "json", "Output format (json, text, table, yaml)")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	cli.RequireStorage(cmd, false)

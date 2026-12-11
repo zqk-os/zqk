@@ -63,6 +63,9 @@ type RouteDecision struct {
 	Stage            string `json:"stage,omitempty" yaml:"stage,omitempty"`
 	TokenBudget      int    `json:"token_budget,omitempty" yaml:"token_budget,omitempty"`
 	EstimatedTokens  int    `json:"estimated_tokens,omitempty" yaml:"estimated_tokens,omitempty"`
+	MatchedRuleID    string `json:"matched_rule_id,omitempty" yaml:"matched_rule_id,omitempty"`
+	ForbiddenRaw     bool   `json:"forbidden_raw,omitempty" yaml:"forbidden_raw,omitempty"`
+	Note             string `json:"note,omitempty" yaml:"note,omitempty"`
 }
 
 // routingState tracks mutable context as a RouteRequest progresses through the routing pipeline.
@@ -71,21 +74,24 @@ type routingState struct {
 	decision        RouteDecision
 	halt            bool
 	searchIntercept *interceptor.InterceptResult
+	catalogue       *Catalogue
 	projectRoot     string
 }
 
 // RouterStats aggregates ambient operational metrics and utilization across model tiers and tools.
 type RouterStats struct {
-	ModelRequestsTotal   uint64               `json:"model_requests_total"`
-	ModelRequestsByTier  map[ModelTier]uint64 `json:"model_requests_by_tier"`
-	ToolCallsTotal       uint64               `json:"tool_calls_total"`
-	ToolCallsIntercepted uint64               `json:"tool_calls_intercepted"`
-	ToolCallsPassthrough uint64               `json:"tool_calls_passthrough"`
-	FallbackEventsTotal  uint64               `json:"fallback_events_total"`
-	RouteRequestsTotal   uint64               `json:"route_requests_total"`
-	RoutesChosen         map[string]uint64    `json:"routes_chosen"`
-	BypassReasons        map[string]uint64    `json:"bypass_reasons"`
-	CommandWords         map[string]uint64    `json:"command_words,omitempty"`
+	ModelRequestsTotal    uint64                     `json:"model_requests_total" yaml:"model_requests_total"`
+	ModelRequestsByTier   map[ModelTier]uint64       `json:"model_requests_by_tier" yaml:"model_requests_by_tier"`
+	ToolCallsTotal        uint64                     `json:"tool_calls_total" yaml:"tool_calls_total"`
+	ToolCallsIntercepted  uint64                     `json:"tool_calls_intercepted" yaml:"tool_calls_intercepted"`
+	ToolCallsPassthrough  uint64                     `json:"tool_calls_passthrough" yaml:"tool_calls_passthrough"`
+	FallbackEventsTotal   uint64                     `json:"fallback_events_total" yaml:"fallback_events_total"`
+	RouteRequestsTotal    uint64                     `json:"route_requests_total" yaml:"route_requests_total"`
+	RoutesChosen          map[string]uint64          `json:"routes_chosen" yaml:"routes_chosen"`
+	BypassReasons         map[string]uint64          `json:"bypass_reasons" yaml:"bypass_reasons"`
+	CommandWords          map[string]uint64          `json:"command_words,omitempty" yaml:"command_words,omitempty"`
+	FallenThroughCommands []FallenThroughCommandStat `json:"fallen_through_commands,omitempty" yaml:"fallen_through_commands,omitempty"`
+	SequenceSuggestions   []SequenceSuggestion       `json:"sequence_suggestions,omitempty" yaml:"sequence_suggestions,omitempty"`
 }
 
 // GradientRouter combines model gradient dispatch with scope-aware tool routing.
@@ -94,6 +100,7 @@ type GradientRouter struct {
 	toolRouter      *ToolRouter
 	envelope        *TimeoutEnvelope
 	scope           *ToolScope
+	catalogue       *Catalogue
 	routingPipeline *pipeline.Pipeline
 
 	statsMu             sync.RWMutex
@@ -120,6 +127,7 @@ func NewGradientRouter(env *TimeoutEnvelope, scope *ToolScope) *GradientRouter {
 		toolRouter:      NewToolRouter(scope),
 		envelope:        env,
 		scope:           scope,
+		catalogue:       DefaultCatalogue(),
 		routingPipeline: pipe,
 		modelRequestsByTier: map[ModelTier]*atomic.Uint64{
 			TierFast:     new(atomic.Uint64),
@@ -131,6 +139,22 @@ func NewGradientRouter(env *TimeoutEnvelope, scope *ToolScope) *GradientRouter {
 		bypassReasons: make(map[string]*atomic.Uint64),
 	}
 	return gr
+}
+
+// Catalogue returns the active capability catalogue for this router.
+func (r *GradientRouter) Catalogue() *Catalogue {
+	if r == nil {
+		return nil
+	}
+	return r.catalogue
+}
+
+// SetCatalogue replaces the router's capability catalogue.
+func (r *GradientRouter) SetCatalogue(c *Catalogue) *GradientRouter {
+	if r != nil && c != nil {
+		r.catalogue = c
+	}
+	return r
 }
 
 // RouteModel routes an LLM request across the model gradient with adaptive timeouts.
@@ -253,6 +277,7 @@ func (r *GradientRouter) Route(ctx context.Context, req *RouteRequest) (*RouteDe
 
 	state := &routingState{
 		req:         *req,
+		catalogue:   r.catalogue,
 		projectRoot: projRoot,
 	}
 
@@ -274,6 +299,94 @@ func (r *GradientRouter) Route(ctx context.Context, req *RouteRequest) (*RouteDe
 	}
 
 	return decision, nil
+}
+
+// Explain evaluates a shell command or plain-language task description and reports
+// whether a zqk equivalent exists, including matched capability rules, rewrite template, and rationale.
+func (r *GradientRouter) Explain(ctx context.Context, query, cwd, projectRoot string) *ExplainResult {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return &ExplainResult{
+			Query:         "",
+			InputKind:     "task",
+			HasEquivalent: false,
+			Rationale:     "Empty query provided.",
+		}
+	}
+
+	cat := r.catalogue
+	if cat == nil {
+		cat = DefaultCatalogue()
+	}
+
+	decision, err := r.Route(ctx, &RouteRequest{
+		CommandLine: trimmed,
+		Cwd:         cwd,
+		ProjectRoot: projectRoot,
+	})
+	if err == nil && decision != nil && decision.Intercepted {
+		res := &ExplainResult{
+			Query:            trimmed,
+			InputKind:        "command",
+			HasEquivalent:    true,
+			SuggestedCommand: decision.RewrittenCommand,
+			ForbiddenRaw:     decision.ForbiddenRaw,
+			Rationale:        decision.Note,
+			Decision:         decision,
+		}
+		if rule, ok := cat.RuleByID(decision.MatchedRuleID); ok {
+			res.MatchedRules = []CapabilityRule{rule}
+			res.RewriteTemplate = rule.RewriteTemplate
+			if res.Rationale == "" {
+				res.Rationale = rule.Rationale
+			}
+			if res.Rationale == "" {
+				res.Rationale = rule.Summary
+			}
+		}
+		if res.Rationale == "" {
+			res.Rationale = fmt.Sprintf("Command maps to %s.", decision.TargetTool)
+		}
+		return res
+	}
+
+	// If it's a native zqk command, report it clearly.
+	if err == nil && decision != nil && decision.Reason == ReasonNativeZQKCommand {
+		return &ExplainResult{
+			Query:            trimmed,
+			InputKind:        "command",
+			HasEquivalent:    true,
+			SuggestedCommand: trimmed,
+			Rationale:        "Command already uses zqk directly and passes through.",
+			Decision:         decision,
+		}
+	}
+
+	// If it was explicitly bypassed as a stream pipeline or external path, preserve command explanation.
+	if err == nil && decision != nil && (decision.Reason == ReasonStreamPipeline || decision.Reason == ReasonExternalPath) {
+		return &ExplainResult{
+			Query:         trimmed,
+			InputKind:     "command",
+			HasEquivalent: false,
+			Rationale:     fmt.Sprintf("Passed through without interception (%s).", decision.Reason),
+			Decision:      decision,
+		}
+	}
+
+	// Evaluate as plain-language task against declarative capability rules.
+	taskRes := cat.ExplainTask(trimmed)
+	if taskRes.HasEquivalent {
+		return taskRes
+	}
+
+	// No task match either: return structured negative explanation with router decision context.
+	return &ExplainResult{
+		Query:         trimmed,
+		InputKind:     "command",
+		HasEquivalent: false,
+		Rationale:     "No zqk equivalent found.",
+		Decision:      decision,
+	}
 }
 
 // Stats returns a point-in-time snapshot of router telemetry and ambient utilization.
@@ -353,6 +466,30 @@ func stageFunnelFilter(pctx *pipeline.Context, payload any) (any, error) {
 
 	if cmdLine != "" {
 		state.decision.OriginalCommand = state.req.CommandLine
+		if isNativeZQKCommand(ExtractCommandWord(cmdLine)) {
+			state.decision.Intercepted = false
+			state.decision.Bypassed = true
+			state.decision.Fallback = false
+			state.decision.Action = ActionPassthrough
+			state.decision.TargetTool = "zqk"
+			state.decision.Reason = ReasonNativeZQKCommand
+			state.decision.RewrittenCommand = state.req.CommandLine
+			state.decision.Stage = StageFunnelFilter
+			state.halt = true
+			return state, nil
+		}
+		if hasUnquotedPipe(cmdLine) {
+			state.decision.Intercepted = false
+			state.decision.Bypassed = true
+			state.decision.Fallback = true
+			state.decision.Action = ActionFallback
+			state.decision.TargetTool = "system"
+			state.decision.Reason = ReasonStreamPipeline
+			state.decision.RewrittenCommand = state.req.CommandLine
+			state.decision.Stage = StageFunnelFilter
+			state.halt = true
+			return state, nil
+		}
 		var opts []interceptor.Option
 		if state.req.TokenBudget > 0 {
 			opts = append(opts, interceptor.WithMaxTokens(state.req.TokenBudget))
@@ -471,10 +608,44 @@ func stageSpecializedToolSelector(_ *pipeline.Context, payload any) (any, error)
 		state.decision.TargetTool = paths.CLIUsage("grep")
 		state.decision.OriginalCommand = state.req.CommandLine
 		state.decision.RewrittenCommand = state.searchIntercept.RewrittenCommand
+		state.decision.MatchedRuleID = RuleIDCodeSearch
 		state.decision.Reason = ReasonSpecializedToolSelected
 		state.decision.Stage = StageSpecializedToolSelector
 		state.halt = true
 		return state, nil
+	}
+
+	if state.catalogue != nil && strings.TrimSpace(state.req.CommandLine) != "" {
+		match, reason, ok := state.catalogue.MatchCommand(state.req.CommandLine, state.req.Cwd, state.projectRoot)
+		if ok && match != nil {
+			state.decision.Intercepted = true
+			state.decision.Bypassed = false
+			state.decision.Fallback = false
+			state.decision.Action = ActionIntercept
+			state.decision.TargetTool = match.Rule.ZQKCommand
+			state.decision.OriginalCommand = state.req.CommandLine
+			state.decision.RewrittenCommand = match.RewrittenCommand
+			state.decision.MatchedRuleID = match.Rule.ID
+			state.decision.ForbiddenRaw = match.Rule.ForbiddenRaw
+			state.decision.Note = match.Note
+			state.decision.Reason = ReasonSpecializedToolSelected
+			state.decision.Stage = StageSpecializedToolSelector
+			state.halt = true
+			return state, nil
+		}
+		if reason == ReasonExternalPath {
+			state.decision.Intercepted = false
+			state.decision.Bypassed = true
+			state.decision.Fallback = true
+			state.decision.Action = ActionFallback
+			state.decision.TargetTool = "system"
+			state.decision.OriginalCommand = state.req.CommandLine
+			state.decision.RewrittenCommand = state.req.CommandLine
+			state.decision.Reason = ReasonExternalPath
+			state.decision.Stage = StageInRepoFilter
+			state.halt = true
+			return state, nil
+		}
 	}
 
 	return state, nil

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -58,62 +59,124 @@ func newEvalCmd() *cobra.Command {
 			tokenBudget, _ := cmd.Flags().GetInt("token-budget")
 			format, _ := cmd.Flags().GetString("format")
 			cwd, _ := cmd.Flags().GetString("cwd")
+			explain, _ := cmd.Flags().GetBool("explain")
 
 			cmdLine := strings.Join(args, " ")
 			gr := routerpkg.NewGradientRouter(nil, nil)
 
-			req := &routerpkg.RouteRequest{
-				CommandLine: cmdLine,
-				TokenBudget: tokenBudget,
-				Cwd:         cwd,
-			}
-
-			decision, err := gr.Route(cmd.Context(), req)
-			if err != nil {
-				return errfmt.Errorf("router eval failed: %w", err)
-			}
-
 			var rendered bytes.Buffer
-			switch strings.ToLower(strings.TrimSpace(format)) {
-			case "", "text", "table":
-				fmt.Fprintf(&rendered, "Action:     %s\n", decision.Action)
-				fmt.Fprintf(&rendered, "Target:     %s\n", decision.TargetTool)
-				fmt.Fprintf(&rendered, "Intercept:  %t\n", decision.Intercepted)
-				fmt.Fprintf(&rendered, "Bypassed:   %t\n", decision.Bypassed)
-				fmt.Fprintf(&rendered, "Fallback:   %t\n", decision.Fallback)
-				if decision.Reason != "" {
-					fmt.Fprintf(&rendered, "Reason:     %s\n", decision.Reason)
+			if explain {
+				projectRoot := ""
+				if cwd != "" {
+					projectRoot = paths.ResolveProjectRoot(cwd)
 				}
-				if decision.RewrittenCommand != "" {
-					fmt.Fprintf(&rendered, "Rewritten:  %s\n", decision.RewrittenCommand)
-				}
-				fmt.Fprintf(&rendered, "Stage:      %s\n", decision.Stage)
-				fmt.Fprintf(&rendered, "Tokens:     %d\n", decision.TokenBudget)
-			case "json":
-				enc := json.NewEncoder(&rendered)
-				enc.SetIndent("", "  ")
-				if err := enc.Encode(decision); err != nil {
+				explainRes := gr.Explain(cmd.Context(), cmdLine, cwd, projectRoot)
+				if err := renderExplainResult(&rendered, explainRes, format); err != nil {
 					return err
 				}
-			case "yaml", "yml":
-				data, err := yaml.Marshal(decision)
+			} else {
+				req := &routerpkg.RouteRequest{
+					CommandLine: cmdLine,
+					TokenBudget: tokenBudget,
+					Cwd:         cwd,
+				}
+				decision, err := gr.Route(cmd.Context(), req)
 				if err != nil {
+					return errfmt.Errorf("router eval failed: %w", err)
+				}
+				if err := renderRouteDecision(&rendered, decision, format); err != nil {
 					return err
 				}
-				rendered.Write(data)
-			default:
-				return errfmt.Errorf("unsupported format %q: supported formats are text, table, json, yaml", format)
 			}
 
-			if outPath := cliapp.GetOutputPath(cmd); outPath != "" && outPath != "-" {
-				return cliapp.WriteSafeOutputFile(cmd, outPath, rendered.Bytes(), paths.FilePerm600)
-			}
-			_, err = cmd.OutOrStdout().Write(rendered.Bytes())
-			return err
+			return writeRenderedOutput(cmd, rendered.Bytes())
 		},
 	})
 
 	return cmd
+}
+
+func renderRouteDecision(rendered *bytes.Buffer, decision *routerpkg.RouteDecision, format string) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "text", "table":
+		fmt.Fprintf(rendered, "Action:     %s\n", decision.Action)
+		fmt.Fprintf(rendered, "Target:     %s\n", decision.TargetTool)
+		fmt.Fprintf(rendered, "Intercept:  %t\n", decision.Intercepted)
+		fmt.Fprintf(rendered, "Bypassed:   %t\n", decision.Bypassed)
+		fmt.Fprintf(rendered, "Fallback:   %t\n", decision.Fallback)
+		if decision.Reason != "" {
+			fmt.Fprintf(rendered, "Reason:     %s\n", decision.Reason)
+		}
+		if decision.RewrittenCommand != "" {
+			fmt.Fprintf(rendered, "Rewritten:  %s\n", decision.RewrittenCommand)
+		}
+		if decision.MatchedRuleID != "" {
+			fmt.Fprintf(rendered, "Rule:       %s\n", decision.MatchedRuleID)
+		}
+		if decision.ForbiddenRaw {
+			fmt.Fprintf(rendered, "Forbidden:  true\n")
+		}
+		if decision.Note != "" {
+			fmt.Fprintf(rendered, "Note:       %s\n", decision.Note)
+		}
+		fmt.Fprintf(rendered, "Stage:      %s\n", decision.Stage)
+		fmt.Fprintf(rendered, "Tokens:     %d\n", decision.TokenBudget)
+		return nil
+	case "json":
+		enc := json.NewEncoder(rendered)
+		enc.SetIndent("", "  ")
+		return enc.Encode(decision)
+	case "yaml", "yml":
+		data, err := yaml.Marshal(decision)
+		if err != nil {
+			return err
+		}
+		rendered.Write(data)
+		return nil
+	default:
+		return errfmt.Errorf("unsupported format %q: supported formats are text, table, json, yaml", format)
+	}
+}
+
+func renderExplainResult(rendered *bytes.Buffer, res *routerpkg.ExplainResult, format string) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", "text", "table":
+		fmt.Fprintf(rendered, "Query:      %s\n", res.Query)
+		fmt.Fprintf(rendered, "Kind:       %s\n", res.InputKind)
+		fmt.Fprintf(rendered, "Equivalent: %t\n", res.HasEquivalent)
+		if res.SuggestedCommand != "" {
+			fmt.Fprintf(rendered, "Suggested:  %s\n", res.SuggestedCommand)
+		}
+		if res.RewriteTemplate != "" {
+			fmt.Fprintf(rendered, "Template:   %s\n", res.RewriteTemplate)
+		}
+		if res.ForbiddenRaw {
+			fmt.Fprintf(rendered, "Forbidden:  true\n")
+		}
+		if res.Rationale != "" {
+			fmt.Fprintf(rendered, "Rationale:  %s\n", res.Rationale)
+		}
+		if len(res.MatchedRules) > 0 {
+			fmt.Fprintf(rendered, "Matched Rules:\n")
+			for _, rule := range res.MatchedRules {
+				fmt.Fprintf(rendered, "  - %s (%s): %s\n", rule.ID, rule.ZQKCommand, rule.Summary)
+			}
+		}
+		return nil
+	case "json":
+		enc := json.NewEncoder(rendered)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
+	case "yaml", "yml":
+		data, err := yaml.Marshal(res)
+		if err != nil {
+			return err
+		}
+		rendered.Write(data)
+		return nil
+	default:
+		return errfmt.Errorf("unsupported format %q: supported formats are text, table, json, yaml", format)
+	}
 }
 
 func newStatsCmd() *cobra.Command {
@@ -149,33 +212,71 @@ func newStatsCmd() *cobra.Command {
 							stats.CommandWords[k] += v
 						}
 					}
+					stats.FallenThroughCommands = persisted.FallenThroughCommands
+					stats.SequenceSuggestions = persisted.SequenceSuggestions
 				}
 			}
 
+			var rendered bytes.Buffer
 			switch strings.ToLower(strings.TrimSpace(format)) {
-			case "text":
-				out := cmd.OutOrStdout()
-				fmt.Fprintf(out, "Model Requests:  %d\n", stats.ModelRequestsTotal)
-				fmt.Fprintf(out, "Tool Calls:      %d\n", stats.ToolCallsTotal)
-				fmt.Fprintf(out, "Intercepted:     %d\n", stats.ToolCallsIntercepted)
-				fmt.Fprintf(out, "Passthrough:     %d\n", stats.ToolCallsPassthrough)
-				fmt.Fprintf(out, "Fallback Events: %d\n", stats.FallbackEventsTotal)
-				fmt.Fprintf(out, "Route Requests:  %d\n", stats.RouteRequestsTotal)
-				return nil
-			case "yaml":
+			case "text", "table":
+				renderStatsTable(&rendered, stats)
+			case "yaml", "yml":
 				data, err := yaml.Marshal(stats)
 				if err != nil {
 					return err
 				}
-				_, err = cmd.OutOrStdout().Write(data)
-				return err
+				rendered.Write(data)
+			case "", "json":
+				enc := json.NewEncoder(&rendered)
+				enc.SetIndent("", "  ")
+				if err := enc.Encode(stats); err != nil {
+					return err
+				}
+			default:
+				return errfmt.Errorf("unsupported format %q: supported formats are text, table, json, yaml", format)
 			}
 
-			enc := json.NewEncoder(cmd.OutOrStdout())
-			enc.SetIndent("", "  ")
-			return enc.Encode(stats)
+			return writeRenderedOutput(cmd, rendered.Bytes())
 		},
 	})
 
 	return cmd
+}
+
+func renderStatsTable(out *bytes.Buffer, stats routerpkg.RouterStats) {
+	fmt.Fprintf(out, "Model Requests:  %d\n", stats.ModelRequestsTotal)
+	fmt.Fprintf(out, "Tool Calls:      %d\n", stats.ToolCallsTotal)
+	fmt.Fprintf(out, "Intercepted:     %d\n", stats.ToolCallsIntercepted)
+	fmt.Fprintf(out, "Passthrough:     %d\n", stats.ToolCallsPassthrough)
+	fmt.Fprintf(out, "Fallback Events: %d\n", stats.FallbackEventsTotal)
+	fmt.Fprintf(out, "Route Requests:  %d\n", stats.RouteRequestsTotal)
+
+	if len(stats.FallenThroughCommands) > 0 {
+		fmt.Fprintf(out, "\nFallen-Through Commands:\n")
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "COMMAND\tCOUNT\tSUGGESTED ZQK COMMAND")
+		for _, item := range stats.FallenThroughCommands {
+			fmt.Fprintf(tw, "%s\t%d\t%s\n", item.CommandWord, item.Count, item.SuggestedCommand)
+		}
+		_ = tw.Flush()
+	}
+
+	if len(stats.SequenceSuggestions) > 0 {
+		fmt.Fprintf(out, "\nDetected Command Sequences:\n")
+		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "SEQUENCE\tCOUNT\tSUGGESTED ZQK COMMAND\tPATTERN")
+		for _, seq := range stats.SequenceSuggestions {
+			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", strings.Join(seq.ObservedSequence, " -> "), seq.Occurrences, seq.SuggestedCommand, seq.Pattern)
+		}
+		_ = tw.Flush()
+	}
+}
+
+func writeRenderedOutput(cmd *cobra.Command, data []byte) error {
+	if outPath := cliapp.GetOutputPath(cmd); outPath != "" && outPath != "-" {
+		return cliapp.WriteSafeOutputFile(cmd, outPath, data, paths.FilePerm600)
+	}
+	_, err := cmd.OutOrStdout().Write(data)
+	return err
 }
