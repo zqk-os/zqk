@@ -57,7 +57,7 @@ func runDelete(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		delFlags, err := parseDeleteFlags(cmd, "delete refused: pass --unlink-references (strip inbound refs) or --cascade; refusing to leave GhostRefs")
+		delFlags, err := parseDeleteFlags(cmd, "")
 		if err != nil {
 			return err
 		}
@@ -69,18 +69,19 @@ func runDelete(cmd *cobra.Command, args []string) error {
 			Bool("dry_run", delFlags.DryRun).
 			Log()
 
+		// Verify object exists before evaluating delete preconditions so missing IDs
+		// always report "object not found" instead of misleading delete refusals.
+		preDeleteObj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
+		if err != nil {
+			logging.FluentEvent(proc.Logger()).Error("Failed to read object for delete", err).
+				ObjectID(id).
+				Log()
+			return cli.Guard(cmd).Err(err).Wrapf("failed to read object: %w").Return()
+		}
+
 		// Check for dry-run using shared utility
 		if delFlags.DryRun {
-			// Read object to show what would be deleted
-			obj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
-			if err != nil {
-				logging.FluentEvent(proc.Logger()).Error("Failed to read object for dry-run", err).
-					ObjectID(id).
-					Log()
-				return cli.Guard(cmd).Err(err).Wrapf("failed to read object: %w").Return()
-			}
-
-			handled, result, err := clipkg.HandleDeleteDryRun(cmd, id, obj, delFlags.Cascade, proc.Logger(), "object")
+			handled, result, err := clipkg.HandleDeleteDryRun(cmd, id, preDeleteObj, delFlags.Cascade, proc.Logger(), "object")
 			if err != nil {
 				return cli.Guard(cmd).Err(err).Return()
 			}
@@ -97,12 +98,8 @@ func runDelete(cmd *cobra.Command, args []string) error {
 
 		// Get kind from the object before deletion (for cache freshness trigger)
 		var affectedKinds []string
-		var preDeleteObj map[string]any
-		if obj, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id); err == nil {
-			preDeleteObj = obj
-			if kind, ok := obj[objects.FieldKeyKind].(string); ok {
-				affectedKinds = []string{kind}
-			}
+		if kind, ok := preDeleteObj[objects.FieldKeyKind].(string); ok {
+			affectedKinds = []string{kind}
 		}
 		// Fallback: infer kind from ID so we still flush the correct CAS index/cache
 		// even when the pre-delete read can't resolve the object (e.g., stale index).

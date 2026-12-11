@@ -28,7 +28,7 @@ func parseDeleteFlags(cmd *cobra.Command, customRefuseMsg string) (deleteFlags, 
 	if unlinkRefs && cascade {
 		return deleteFlags{}, cli.Guard(cmd).Err(errors.New("--unlink-references cannot be combined with --cascade")).Return()
 	}
-	if !unlinkRefs && !cascade {
+	if customRefuseMsg != "" && !unlinkRefs && !cascade {
 		return deleteFlags{}, cli.Guard(cmd).Err(errors.New(customRefuseMsg)).Return()
 	}
 	return deleteFlags{Cascade: cascade, UnlinkRefs: unlinkRefs, DryRun: dryRun}, nil

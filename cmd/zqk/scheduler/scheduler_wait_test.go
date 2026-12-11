@@ -233,3 +233,45 @@ func TestSchedulerWait_FailedJobStatus(t *testing.T) {
 		t.Errorf("expected output to contain status failed, got: %s", output)
 	}
 }
+
+func TestSchedulerWait_NonexistentJobFailsFast(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("ZQK_PROJECT_ROOT", tmpDir)
+	t.Cleanup(func() {
+		_ = coordination.DrainGlobalCoordinator(5 * time.Second)
+		_ = lifecycle.CloseLifecycleWAL(tmpDir)
+		storagepkg.ScrubProjectRootForTempCleanup(tmpDir, 5, 20*time.Millisecond)
+	})
+
+	// Initialize project storage (.zqk/process) to mirror a fresh `zqk init` project.
+	store, err := storagepkg.NewFileObjectStorageForTest(tmpDir)
+	if err != nil {
+		t.Fatalf("failed to init storage: %v", err)
+	}
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = store.Shutdown(shutCtx)
+	}()
+
+	cmd := NewWaitCmd()
+	var out bytes.Buffer
+	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &out)
+	cmd.SetContext(ctx)
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"SCH-nope", "--timeout", "5m"})
+
+	start := time.Now()
+	err = cmd.ExecuteContext(ctx)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected error for nonexistent job SCH-nope, got nil")
+	}
+	if !strings.Contains(err.Error(), "object not found") {
+		t.Errorf("expected 'object not found' error, got: %v", err)
+	}
+	if elapsed > 3*time.Second {
+		t.Errorf("expected fast failure for nonexistent job, took %v", elapsed)
+	}
+}

@@ -198,3 +198,22 @@ func TestTimeoutHookCalculation_ConcurrentMaxTimeoutRaceFree(t *testing.T) {
 	})
 	wg.Wait()
 }
+
+func TestTimeoutHookCalculation_SchedulerWaitBuiltinExemptions(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	tmpDir := t.TempDir()
+	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+
+	h := &TimeoutHook{maxTimeout: 30 * time.Minute}
+	gotTimeout := h.getTimeoutForCommand("scheduler wait SCH-123", nil)
+	if gotTimeout < 5*time.Minute {
+		t.Fatalf("scheduler wait builtin timeout = %v, want >= 5m", gotTimeout)
+	}
+	gotIdle := h.getIdleShutdownDuration("scheduler wait SCH-123", 10*time.Second)
+	if gotIdle < 5*time.Minute {
+		t.Fatalf("scheduler wait builtin idle shutdown = %v, want >= 5m", gotIdle)
+	}
+	if !h.isChildMaxTimeoutExempt("scheduler wait SCH-123", false) {
+		t.Fatalf("scheduler wait should be childMaxTimeoutExempt")
+	}
+}

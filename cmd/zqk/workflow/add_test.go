@@ -249,3 +249,43 @@ func TestWorkflowAddCommand(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkflowAdd_InvalidIDLeavesNoOrphansAndCleanError(t *testing.T) {
+	t.Parallel()
+	env := object.SetupTestEnvironment(t)
+	cliBinary := env.CLIBinary
+	tmpDir := env.TestRoot
+
+	cmd := testkit.ManagedCommand(t, t.Context(), cliBinary, "workflow", "add", "BLI-NOPE-1")
+	zqkenv.WireExecForIsolatedProjectWithExtras(cmd, tmpDir)
+	output, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected error for missing BLI-NOPE-1, got nil; output: %s", string(output))
+	}
+	outStr := string(output)
+	if strings.Contains(outStr, "%!(EXTRA") {
+		t.Errorf("error text must not contain malformed format directive, got: %s", outStr)
+	}
+	if !strings.Contains(outStr, "object not found") {
+		t.Errorf("expected 'object not found' in error output, got: %s", outStr)
+	}
+
+	verifyStorage, err := storage.NewFileObjectStorageForTest(tmpDir)
+	if err != nil {
+		t.Fatalf("failed to open storage: %v", err)
+	}
+	testkit.RegisterStorageTestCleanup(t, tmpDir, verifyStorage)
+	secCtx := pkgctx.NewSystemSecurityContext()
+	for _, kind := range []string{"goal", "priority_plan", "milestone"} {
+		list, listErr := verifyStorage.List(pkgctx.NewSystemContext(), secCtx, pkgctx.NewStorageContext(), storage.ListFilter{Kind: kind})
+		if listErr != nil {
+			t.Fatalf("list %s: %v", kind, listErr)
+		}
+		for _, obj := range list.Objects {
+			id, _ := obj[objects.FieldKeyID].(string)
+			if strings.Contains(id, "-AUTO-") {
+				t.Errorf("workflow add left orphan %s object behind: %s", kind, id)
+			}
+		}
+	}
+}

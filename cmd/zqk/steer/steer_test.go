@@ -160,3 +160,23 @@ func TestSteerCmd_NoArgsShowsState(t *testing.T) {
 		t.Fatalf("expected initial message for no active offsets, got:\n%s", out)
 	}
 }
+
+func TestSteerCmd_DryRunWritesToStdoutNotStderr(t *testing.T) {
+	isolateSteerTestRoot(t)
+	cmd := NewSteerCmd()
+
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"prioritize security", "--dry-run"})
+
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("steer --dry-run failed: %v", err)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("expected empty stderr, got: %q", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Parsed Steering Intent") {
+		t.Errorf("expected dry-run output on stdout, got: %q", stdout.String())
+	}
+}

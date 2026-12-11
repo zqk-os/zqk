@@ -62,6 +62,7 @@ func getRegistry() *vectorpkg.Registry {
 }
 
 func writeVectorStructured(cmd *cobra.Command, format string, payload any) (bool, error) {
+	out := cmd.OutOrStdout()
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "table", "text":
 		return false, nil
@@ -70,14 +71,14 @@ func writeVectorStructured(cmd *cobra.Command, format string, payload any) (bool
 		if err != nil {
 			return true, err
 		}
-		cmd.Println(string(data))
+		fmt.Fprintln(out, string(data))
 		return true, nil
 	case "yaml", "yml":
 		data, err := yaml.Marshal(payload)
 		if err != nil {
 			return true, err
 		}
-		cmd.Print(string(data))
+		fmt.Fprint(out, string(data))
 		return true, nil
 	default:
 		return true, fmt.Errorf("unsupported format %q: supported formats are table, json, yaml", format)
@@ -95,14 +96,15 @@ func runVectorList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cmd.Printf("%-18s %-14s %-6s %-8s %-10s %-8s %s\n", "VECTOR ID", "DIMENSION", "RANK", "WEIGHT", "THRESHOLD", "SCORE", "STATUS")
-	cmd.Println(strings.Repeat("─", 82))
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "%-18s %-14s %-6s %-8s %-10s %-8s %s\n", "VECTOR ID", "DIMENSION", "RANK", "WEIGHT", "THRESHOLD", "SCORE", "STATUS")
+	fmt.Fprintln(out, strings.Repeat("─", 82))
 	for _, v := range vectors {
 		scoreStr := "-"
 		if v.CurrentScore > 0 {
 			scoreStr = fmt.Sprintf("%.2f", v.CurrentScore)
 		}
-		cmd.Printf("%-18s %-14s %-6d %-8.2f %-10.2f %-8s %s\n",
+		fmt.Fprintf(out, "%-18s %-14s %-6d %-8.2f %-10.2f %-8s %s\n",
 			v.ID, v.Dimension, v.PriorityRank, v.Weight, v.Threshold, scoreStr, strings.ToUpper(v.Status))
 	}
 	return nil
@@ -148,22 +150,23 @@ func runVectorEvaluate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cmd.Println("📊 Vector Evaluation Results:")
-	cmd.Println(strings.Repeat("─", 65))
+	outWriter := cmd.OutOrStdout()
+	fmt.Fprintln(outWriter, "📊 Vector Evaluation Results:")
+	fmt.Fprintln(outWriter, strings.Repeat("─", 65))
 	for _, res := range results {
 		statusIndicator := "✓ PASS"
 		if res.Breached {
 			statusIndicator = "✗ BREACH"
 		}
-		cmd.Printf("  • %-16s (%-12s): %.2f / %.2f  [%s]\n",
+		fmt.Fprintf(outWriter, "  • %-16s (%-12s): %.2f / %.2f  [%s]\n",
 			res.VectorID, res.Dimension, res.Score, res.Threshold, statusIndicator)
 	}
-	cmd.Println(strings.Repeat("─", 65))
-	cmd.Printf("Overall Weighted Health Score: %.2f / 1.00 (Breached: %d/%d)\n",
+	fmt.Fprintln(outWriter, strings.Repeat("─", 65))
+	fmt.Fprintf(outWriter, "Overall Weighted Health Score: %.2f / 1.00 (Breached: %d/%d)\n",
 		overallScore, breachedCount, len(results))
-	cmd.Printf("✓ Dispatched event '%s' (%d evaluations)\n", vectorpkg.EventVectorEvaluated, len(results))
+	fmt.Fprintf(outWriter, "✓ Dispatched event '%s' (%d evaluations)\n", vectorpkg.EventVectorEvaluated, len(results))
 	if breachedCount > 0 {
-		cmd.Printf("⚠️  Dispatched event '%s' (%d breaches)\n", vectorpkg.EventVectorThresholdBreach, breachedCount)
+		fmt.Fprintf(outWriter, "⚠️  Dispatched event '%s' (%d breaches)\n", vectorpkg.EventVectorThresholdBreach, breachedCount)
 	}
 	return nil
 }
@@ -243,11 +246,12 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cmd.Printf("🎯 Vector Steered Successfully: %s\n", vec.ID)
-	cmd.Printf("  Dimension:     %s\n", vec.Dimension)
-	cmd.Printf("  New Weight:    %.2f\n", vec.Weight)
-	cmd.Printf("  Priority Rank: %d\n", vec.PriorityRank)
-	cmd.Printf("  Threshold:     %.2f\n", vec.Threshold)
-	cmd.Printf("✓ Dispatched event '%s'\n", vectorpkg.EventVectorSteered)
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "🎯 Vector Steered Successfully: %s\n", vec.ID)
+	fmt.Fprintf(out, "  Dimension:     %s\n", vec.Dimension)
+	fmt.Fprintf(out, "  New Weight:    %.2f\n", vec.Weight)
+	fmt.Fprintf(out, "  Priority Rank: %d\n", vec.PriorityRank)
+	fmt.Fprintf(out, "  Threshold:     %.2f\n", vec.Threshold)
+	fmt.Fprintf(out, "✓ Dispatched event '%s'\n", vectorpkg.EventVectorSteered)
 	return nil
 }

@@ -45,20 +45,21 @@ func newSteerMetabolizer(loadRegistry bool) *steerpkg.Metabolizer {
 }
 
 func writeSteerStructured(cmd *cobra.Command, format string, payload any) (bool, error) {
+	out := cmd.OutOrStdout()
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
 		data, err := json.MarshalIndent(payload, "", "  ")
 		if err != nil {
 			return true, err
 		}
-		cmd.Println(string(data))
+		fmt.Fprintln(out, string(data))
 		return true, nil
 	case "yaml", "yml":
 		data, err := yaml.Marshal(payload)
 		if err != nil {
 			return true, err
 		}
-		cmd.Print(string(data))
+		fmt.Fprint(out, string(data))
 		return true, nil
 	default:
 		return false, nil
@@ -67,6 +68,7 @@ func writeSteerStructured(cmd *cobra.Command, format string, payload any) (bool,
 
 func runSteer(cmd *cobra.Command, args []string) error {
 	metabolizer := newSteerMetabolizer(true)
+	out := cmd.OutOrStdout()
 
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	format, _ := cmd.Flags().GetString("format")
@@ -74,8 +76,8 @@ func runSteer(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		st, err := metabolizer.LoadState()
 		if err != nil || st == nil || len(st.ActiveOffsets) == 0 {
-			cmd.Println("No active steering offsets currently applied.")
-			cmd.Printf("Usage: %s\n", paths.CLIUsage("steer", "<natural language intent>"))
+			fmt.Fprintln(out, "No active steering offsets currently applied.")
+			fmt.Fprintf(out, "Usage: %s\n", paths.CLIUsage("steer", "<natural language intent>"))
 			return nil
 		}
 
@@ -83,18 +85,18 @@ func runSteer(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		cmd.Println("Active Steering State:")
+		fmt.Fprintln(out, "Active Steering State:")
 		if st.LastIntent != "" {
-			cmd.Printf("  Last Intent: %q (applied %s)\n", st.LastIntent, st.LastAppliedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
+			fmt.Fprintf(out, "  Last Intent: %q (applied %s)\n", st.LastIntent, st.LastAppliedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
 		}
-		cmd.Println("  Active Offsets:")
+		fmt.Fprintln(out, "  Active Offsets:")
 		offsetKeys := make([]string, 0, len(st.ActiveOffsets))
 		for k := range st.ActiveOffsets {
 			offsetKeys = append(offsetKeys, k)
 		}
 		slices.Sort(offsetKeys)
 		for _, k := range offsetKeys {
-			cmd.Printf("    • %s: %+.2f\n", k, st.ActiveOffsets[k])
+			fmt.Fprintf(out, "    • %s: %+.2f\n", k, st.ActiveOffsets[k])
 		}
 		return nil
 	}
@@ -110,11 +112,11 @@ func runSteer(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		cmd.Printf("🔍 [Dry Run] Parsed Steering Intent: %q\n", intentText)
-		cmd.Printf("  Intensity:  %.1fx\n", parsed.Intensity)
-		cmd.Printf("  Direction:  %s\n", parsed.Direction)
-		cmd.Printf("  Dimensions: %v\n", parsed.Dimensions)
-		cmd.Printf("  Targets:    %v\n", parsed.TargetVectorIDs)
+		fmt.Fprintf(out, "🔍 [Dry Run] Parsed Steering Intent: %q\n", intentText)
+		fmt.Fprintf(out, "  Intensity:  %.1fx\n", parsed.Intensity)
+		fmt.Fprintf(out, "  Direction:  %s\n", parsed.Direction)
+		fmt.Fprintf(out, "  Dimensions: %v\n", parsed.Dimensions)
+		fmt.Fprintf(out, "  Targets:    %v\n", parsed.TargetVectorIDs)
 		return nil
 	}
 
@@ -127,27 +129,27 @@ func runSteer(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cmd.Printf("🎯 Steering Applied: %q\n", intentText)
-	cmd.Printf("  Intensity: %.1fx | Direction: %s\n", outcome.Intent.Intensity, outcome.Intent.Direction)
+	fmt.Fprintf(out, "🎯 Steering Applied: %q\n", intentText)
+	fmt.Fprintf(out, "  Intensity: %.1fx | Direction: %s\n", outcome.Intent.Intensity, outcome.Intent.Direction)
 	if len(outcome.Adjustments) > 0 {
-		cmd.Println("  Adjusted Vectors:")
+		fmt.Fprintln(out, "  Adjusted Vectors:")
 		for _, adj := range outcome.Adjustments {
-			cmd.Printf("    • %s (%s): weight %.2f -> %.2f (%+.2f), rank %d -> %d\n",
+			fmt.Fprintf(out, "    • %s (%s): weight %.2f -> %.2f (%+.2f), rank %d -> %d\n",
 				adj.VectorID, adj.Dimension, adj.OldWeight, adj.NewWeight, adj.WeightDelta, adj.OldRank, adj.NewRank)
 		}
 	}
 	if len(outcome.SchedulerWeights) > 0 {
-		cmd.Println("  Scheduler Queue Weights:")
+		fmt.Fprintln(out, "  Scheduler Queue Weights:")
 		weightKeys := make([]string, 0, len(outcome.SchedulerWeights))
 		for k := range outcome.SchedulerWeights {
 			weightKeys = append(weightKeys, k)
 		}
 		slices.Sort(weightKeys)
 		for _, k := range weightKeys {
-			cmd.Printf("    • %s: %.2f\n", k, outcome.SchedulerWeights[k])
+			fmt.Fprintf(out, "    • %s: %.2f\n", k, outcome.SchedulerWeights[k])
 		}
 	}
-	cmd.Printf("✓ Dispatched event '%s'\n", steerpkg.EventSteeringApplied)
+	fmt.Fprintf(out, "✓ Dispatched event '%s'\n", steerpkg.EventSteeringApplied)
 	return nil
 }
 
@@ -165,7 +167,8 @@ func runSteerReset(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	cmd.Println("✓ Successfully reset all steering offsets and vector weights to kernel defaults.")
-	cmd.Printf("✓ Dispatched event '%s' (reset)\n", steerpkg.EventSteeringApplied)
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, "✓ Successfully reset all steering offsets and vector weights to kernel defaults.")
+	fmt.Fprintf(out, "✓ Dispatched event '%s' (reset)\n", steerpkg.EventSteeringApplied)
 	return nil
 }

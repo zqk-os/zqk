@@ -161,3 +161,37 @@ func TestInProcess_Delete_FileFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, exists)
 }
+
+func TestInProcess_Delete_NotFoundAndNoDependents(t *testing.T) {
+	tempDir, cleanup := setupTestProject(t)
+	defer cleanup()
+
+	provider, err := storage.NewFileObjectStorageForTest(tempDir)
+	require.NoError(t, err)
+	testkit.RegisterStorageTestCleanup(t, tempDir, provider)
+
+	ctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// 1. Missing ID must return "object not found", not GhostRefs refusal
+	_, err = executeObjectCommand(t, tempDir, provider, "delete", "GOAL-NOPE-1")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "object not found")
+	assert.NotContains(t, err.Error(), "GhostRefs")
+
+	// 2. Existing core object with no dependents without --reason-code must surface
+	// the reason-code requirement rather than GhostRefs refusal
+	seedDeleteTargetObject(t, provider, "BLI-DEL-NOREF-CORE")
+	_, err = executeObjectCommand(t, tempDir, provider, "delete", "BLI-DEL-NOREF-CORE")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "GhostRefs")
+
+	// 3. Existing object with no dependents and valid --reason-code deletes cleanly
+	// without requiring --cascade or --unlink-references
+	out, err := executeObjectCommand(t, tempDir, provider, "delete", "BLI-DEL-NOREF-CORE", testDeleteReasonCode)
+	assert.NoError(t, err, "delete output: %s", out)
+
+	exists, err := provider.Exists(ctx, secCtx, "BLI-DEL-NOREF-CORE")
+	require.NoError(t, err)
+	assert.False(t, exists, "object with no dependents should be deleted without --cascade/--unlink-references")
+}

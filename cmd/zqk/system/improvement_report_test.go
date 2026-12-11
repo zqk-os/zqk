@@ -292,3 +292,18 @@ func TestLoadPreviousImprovementReport(t *testing.T) {
 		t.Fatalf("expected newest report (09:00:00Z), got %s", loaded.GeneratedAt)
 	}
 }
+
+func TestNewImprovementReportCmd_DocumentedFlagsAccepted(t *testing.T) {
+	t.Parallel()
+	cmd := NewImprovementReportCmd()
+	if err := cmd.ParseFlags([]string{"--trigger-remediation=false", "--emit-events=false", "--apply-adaptive-cadence=false", "--persist-snapshot-audit=false"}); err != nil {
+		t.Fatalf("expected documented flags to parse cleanly, got: %v", err)
+	}
+	triggerRem, err := cmd.Flags().GetBool("trigger-remediation")
+	if err != nil {
+		t.Fatalf("GetBool trigger-remediation: %v", err)
+	}
+	if triggerRem {
+		t.Fatalf("expected trigger-remediation=false, got true")
+	}
+}

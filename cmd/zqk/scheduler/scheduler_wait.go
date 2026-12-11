@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -10,8 +12,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
+	"github.com/zqk-os/zqk/pkg/paths"
+	storagepkg "github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -74,6 +80,13 @@ func runWait(cmd *cobra.Command, args []string) error {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	if parentCtx.Err() == context.Canceled {
+		return errfmt.Errorf("scheduler wait canceled for job %s: %w", jobID, parentCtx.Err())
+	}
+
+	if err := verifySchedulerJobExists(parentCtx, cmd, projectRoot, jobID); err != nil {
+		return err
+	}
 
 	waitCtx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
@@ -106,6 +119,42 @@ func runWait(cmd *cobra.Command, args []string) error {
 	}
 
 	return outputWaitResult(cmd, res)
+}
+
+// verifySchedulerJobExists fails fast with ErrObjectNotFound when waiting on a
+// nonexistent scheduler job ID in an initialized ZQK project.
+func verifySchedulerJobExists(ctx context.Context, cmd *cobra.Command, projectRoot, jobID string) error {
+	if !fileutil.Exists(filepath.Join(projectRoot, paths.ProcessDir)) {
+		return nil
+	}
+
+	var sp storagepkg.ObjectStorageProvider
+	var secCtx *pkgctx.SecurityContext
+	if proc, err := cli.NewProcessor(cmd); err == nil && proc != nil && proc.Storage() != nil {
+		sp = proc.Storage()
+		secCtx = proc.SecurityContext()
+	} else {
+		store, err := storagepkg.NewFileObjectStorage(projectRoot, &storagepkg.FileObjectStorageOptions{
+			SkipGlobalWiring: true,
+		})
+		if err != nil {
+			return nil
+		}
+		sp = store
+		secCtx = pkgctx.NewSystemSecurityContext()
+	}
+
+	exists, err := sp.Exists(ctx, secCtx, jobID)
+	if err != nil {
+		if errors.Is(err, storagepkg.ErrObjectNotFound) {
+			return errfmt.Errorf("scheduler job %s: %w", jobID, storagepkg.ErrObjectNotFound)
+		}
+		return errfmt.Errorf("failed checking scheduler job %s: %w", jobID, err)
+	}
+	if !exists {
+		return errfmt.Errorf("scheduler job %s: %w", jobID, storagepkg.ErrObjectNotFound)
+	}
+	return nil
 }
 
 func outputWaitResult(cmd *cobra.Command, res *WaitResult) error {

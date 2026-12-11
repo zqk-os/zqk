@@ -2,12 +2,14 @@ package app_test
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/cmd/zqk/app"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -121,5 +123,32 @@ func TestCompletionCommandStructure(t *testing.T) {
 	valid := comp.ValidArgs
 	if len(valid) != 3 || valid[0] != "bash" || valid[1] != "zsh" || valid[2] != "fish" {
 		t.Errorf("ValidArgs: got %v", valid)
+	}
+}
+
+// TestSystemCompletionUsesRootProgramName verifies that `zqk system completion zsh`
+// generates completions for the root program (`zqk`) rather than `"system"`.
+func TestSystemCompletionUsesRootProgramName(t *testing.T) {
+	t.Parallel()
+	root := &cobra.Command{Use: "zqk"}
+	sysCmd := &cobra.Command{Use: "system"}
+	root.AddCommand(sysCmd)
+	// Even if a caller passes sysCmd instead of root, CompletionBuilder resolves Root().
+	sysCmd.AddCommand(app.NewCompletionCmd(sysCmd))
+
+	var stdout bytes.Buffer
+	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &stdout)
+	root.SetContext(ctx)
+	root.SetOut(&stdout)
+	root.SetArgs([]string{"system", "completion", "zsh"})
+	if err := root.ExecuteContext(ctx); err != nil {
+		t.Fatalf("system completion zsh failed: %v", err)
+	}
+	out := stdout.String()
+	if !strings.HasPrefix(out, "#compdef zqk") {
+		t.Fatalf("expected zsh completion to start with '#compdef zqk', got prefix: %q", out[:min(len(out), 40)])
+	}
+	if strings.HasPrefix(out, "#compdef system") {
+		t.Fatalf("zsh completion must not target 'system'")
 	}
 }

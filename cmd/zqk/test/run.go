@@ -136,7 +136,7 @@ func NewRunCmd() *cobra.Command {
 				totalRun, totalPassed, totalFailed,
 			)
 
-			if totalFailed > 0 && !opts.DryRun {
+			if totalFailed > 0 {
 				return errfmt.Errorf("%d test case(s) failed", totalFailed)
 			}
 			return nil

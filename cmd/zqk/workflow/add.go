@@ -96,16 +96,63 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		var resolvedMilestoneID string
 		var autoGoalID string
 
+		// Validate explicit priority plan ID first (read-only) before validating backlog items
+		// or scaffolding any resources.
 		if planID != "" {
-			// Resolve specific plan ID
 			plan, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), planID)
 			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("priority plan not found").Return()
+				return cli.Guard(cmd).Err(err).Wrapf("priority plan not found: %w").Return()
 			}
 			resolvedPlanID = planID
 			planStatus, _ := plan[objects.FieldKeyStatus].(string)
 			_ = planStatus
-		} else {
+		}
+
+		type validatedBacklogItem struct {
+			id      string
+			objKind string
+			current map[string]any
+		}
+
+		// Validate all target backlog items BEFORE scaffolding any goal/milestone/plan
+		// so invalid or missing IDs leave zero orphan objects behind.
+		validatedItems := make([]validatedBacklogItem, 0, len(bliIDs))
+		for _, bliArg := range bliIDs {
+			id, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", bliArg)
+			if err != nil {
+				return cli.Guard(cmd).Err(err).Wrapf("failed to resolve item: %w").Return()
+			}
+
+			current, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
+			if err != nil {
+				return cli.Guard(cmd).Err(err).Wrapf("failed to read backlog item: %w").Return()
+			}
+
+			objKind, _ := current[objects.FieldKeyKind].(string)
+			if objKind != "backlog_item" {
+				return cli.Guard(cmd).Require(false, fmt.Sprintf("object %s is of kind '%s', must be 'backlog_item'", id, objKind)).Return()
+			}
+
+			// Ensure item is not in a terminal status
+			currentStatus, _ := current[objects.FieldKeyStatus].(string)
+			if isTerminal, _ := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind("backlog_item", currentStatus); isTerminal {
+				return cli.Guard(cmd).Require(false, fmt.Sprintf("backlog item %s is already in terminal status '%s'", id, currentStatus)).Return()
+			}
+
+			validatedItems = append(validatedItems, validatedBacklogItem{
+				id:      id,
+				objKind: objKind,
+				current: current,
+			})
+		}
+
+		if milestoneID != "" {
+			if _, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), milestoneID); err != nil {
+				return cli.Guard(cmd).Err(err).Wrapf("resolved milestone not found: %w").Return()
+			}
+		}
+
+		if resolvedPlanID == "" {
 			// Search for active priority plan matching active order
 			listFilter := storage.ListFilter{
 				Kind: objects.KindPriorityPlan,
@@ -145,7 +192,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 			fmt.Fprintln(cmd.OutOrStdout(), color.CyanString(fmt.Sprintf("No active plan found for active order %d. Scaffolding new plan, milestone, and goal...", activeOrder)))
 			pID, mID, gID, err := scaffoldPlanMilestoneGoal(proc.OperationContext(), proc, activeOrder)
 			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to scaffold plan resources").Return()
+				return cli.Guard(cmd).Err(err).Wrapf("failed to scaffold plan resources: %w").Return()
 			}
 			resolvedPlanID = pID
 			resolvedMilestoneID = mID
@@ -208,33 +255,16 @@ func runAdd(cmd *cobra.Command, args []string) error {
 		if resolvedMilestoneID != "" {
 			_, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), resolvedMilestoneID)
 			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("resolved milestone not found").Return()
+				return cli.Guard(cmd).Err(err).Wrapf("resolved milestone not found: %w").Return()
 			}
 		}
 
-		// Update each backlog item
+		// Update each validated backlog item
 		var updatedKinds []string
-		for _, bliArg := range bliIDs {
-			id, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", bliArg)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to resolve item").Return()
-			}
-
-			current, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), id)
-			if err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to read backlog item").Return()
-			}
-
-			objKind, _ := current[objects.FieldKeyKind].(string)
-			if objKind != "backlog_item" {
-				return cli.Guard(cmd).Require(false, fmt.Sprintf("object %s is of kind '%s', must be 'backlog_item'", id, objKind)).Return()
-			}
-
-			// Ensure item is not in a terminal status
-			currentStatus, _ := current[objects.FieldKeyStatus].(string)
-			if isTerminal, _ := objects.GetGlobalLifecycleLoader().IsTerminalStatusForKind("backlog_item", currentStatus); isTerminal {
-				return cli.Guard(cmd).Require(false, fmt.Sprintf("backlog item %s is already in terminal status '%s'", id, currentStatus)).Return()
-			}
+		for _, item := range validatedItems {
+			id := item.id
+			objKind := item.objKind
+			current := item.current
 
 			updates := make(map[string]any)
 			updates[objects.FieldKeyPriorityPlanRef] = resolvedPlanID
@@ -310,7 +340,7 @@ func runAdd(cmd *cobra.Command, args []string) error {
 
 			// Update object
 			if err := proc.Storage().Update(opCtx, secCtx, id, updates); err != nil {
-				return cli.Guard(cmd).Err(err).Wrapf("failed to update backlog item").Return()
+				return cli.Guard(cmd).Err(err).Wrapf("failed to update backlog item: %w").Return()
 			}
 
 			fmt.Fprintln(cmd.OutOrStdout(), color.GreenString(fmt.Sprintf("✓ Backlog item %s added to plan %s (milestone: %s, priority: %s, status: planned)", id, resolvedPlanID, resolvedMilestoneID, priority)))

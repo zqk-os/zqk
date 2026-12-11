@@ -21,5 +21,12 @@ zqk system improvement-report --format json --trigger-remediation=false
 Usage:
   zqk system improvement-report [flags]
 
+Flags:
+      --apply-adaptive-cadence[=true|false]   Apply adaptive scheduler cadence recommendations
+      --emit-events[=true|false]              Emit completion event for dashboards
+      --persist-snapshot-audit[=true|false]   Persist compact improvement snapshot as an audit event
+      --report-file string                    Optional output file path (.txt or .json) for the generated report
+      --trigger-remediation[=true|false]      Trigger remediation scheduler jobs for detected work items (default true)
+
 Global Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running
