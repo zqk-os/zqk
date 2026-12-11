@@ -100,6 +100,14 @@ func (b *QuestionLifecycleBuilder) addQuestionLifecycleData() {
 	})
 
 	b.AddTransition(objects.Transition{
+		From:        "originated",
+		To:          "deferred",
+		Description: "Question postponed for later consideration before opening",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
 		From:        "open",
 		To:          "answered",
 		Description: "Answer provided to the question",

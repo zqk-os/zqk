@@ -1,0 +1,28 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-CODE-SECOBS-001
+title: Zero-PII Security and Structured Observability
+description: Prohibits hardcoded credentials and PII leakage in logs while requiring structured, auditable logging and secure input handling (Verification Matrix dimension SECOBS).
+status: active
+category: security
+policy_type: requirement
+body: |
+  Source code must uphold zero-PII logging hygiene, eliminate hardcoded secrets, validate
+  untrusted inputs at trust boundaries, and emit structured observability events.
+
+  **Scope (Matrix Dimension: SECOBS — Security & Observability)**
+  - Applies to all production source files evaluated under the Continuous Source Verification Matrix.
+
+  **Requirements**
+  - Never embed API keys, tokens, passwords, private keys, or static credentials in source files or default templates.
+  - Redact or omit personally identifiable information (PII) and sensitive secrets from all logs, errors, and telemetry payloads.
+  - Validate and sanitize paths, identifiers, and external inputs against traversal, injection, and integer overflow.
+  - Use structured logging (`pkg/logging`) with stable field names for auditability and incident diagnosis.
+
+  **Verification**
+  - Evaluate with `zqk matrix evaluate` and record stamps with `zqk matrix stamp --dimension SECOBS`.
+effective_date: "2026-12-10"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: critical
