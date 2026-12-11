@@ -1,0 +1,48 @@
+$schema: ../_schemas/command_spec.schema.json
+name: select <provider>
+short: Select a primary (and optional secondary) model provider profile in config/zqk.yaml
+description: |
+  Writes the selected provider profile (and optional secondary fallback provider)
+  into project configuration (config/zqk.yaml). Never writes API keys; instead
+  reports the environment variable name to set for hosted providers.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: secondary
+    type: string
+    default: ""
+    description: "Optional secondary fallback provider profile name"
+  - name: model
+    type: string
+    default: ""
+    description: "Optional override for primary chat model"
+  - name: base-url
+    type: string
+    default: ""
+    description: "Optional override for primary base URL"
+  - name: secondary-model
+    type: string
+    default: ""
+    description: "Optional override for secondary chat model"
+  - name: project-root
+    type: string
+    default: ""
+    description: "Target project root directory (defaults to current working directory)"
+  - name: format
+    shorthand: f
+    type: string
+    default: "text"
+    description: "Output format (text, json, yaml)"
+help:
+  examples:
+    - comment: "Select local Ollama as the primary provider"
+      command: "%s llm select ollama"
+    - comment: "Select Ollama primary with Anthropic fallback"
+      command: "%s llm select ollama --secondary anthropic"
+    - comment: "Select OpenAI with an explicit model override"
+      command: "%s llm select openai --model gpt-4o"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

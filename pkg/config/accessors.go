@@ -160,6 +160,18 @@ func LLMTrace() Property[bool] {
 	return Property[bool]{Name: "LLM.Trace", Value: Get().LLM.Trace}
 }
 
+func LLMSecondaryProvider() Property[string] {
+	return Property[string]{Name: "LLM.SecondaryProvider", Value: Get().LLM.SecondaryProvider}
+}
+
+func LLMSecondaryBaseURL() Property[string] {
+	return Property[string]{Name: "LLM.SecondaryBaseURL", Value: Get().LLM.SecondaryBaseURL}
+}
+
+func LLMSecondaryChatModel() Property[string] {
+	return Property[string]{Name: "LLM.SecondaryChatModel", Value: Get().LLM.SecondaryChatModel}
+}
+
 // --- Storage ---
 
 func StorageGraphEnabled() Property[bool] {

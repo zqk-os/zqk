@@ -173,13 +173,38 @@ func TestResilientClient_MockFallbackWhenNoSecondary(t *testing.T) {
 	client := NewResilientClient(primary, nil, 20*time.Millisecond)
 	client.retryDelay = time.Millisecond
 	client.maxRetries = 2
+	client.SetAllowMockFallback(true)
 
 	out, err := client.GenerateCompletion(context.Background(), "hi", "")
 	if err != nil {
-		t.Fatalf("expected mock fallback success, got %v", err)
+		t.Fatalf("expected mock fallback success when explicitly enabled, got %v", err)
 	}
 	if !strings.Contains(out, mockUnavailablePrefix) {
 		t.Fatalf("expected mock prefix in %q", out)
+	}
+}
+
+func TestResilientClient_DefaultFailClosedNoMockFallback(t *testing.T) {
+	t.Parallel()
+	primary := &MockLLMClient{
+		GenerateCompletionFunc: func(ctx context.Context, prompt string, system string) (string, error) {
+			return "", errors.New("connection refused")
+		},
+	}
+	client := NewResilientClient(primary, nil, 20*time.Millisecond).
+		WithMetadata("ollama", "qwen2.5-coder:32b", TimeoutSourceDefaultLocal)
+	client.retryDelay = time.Millisecond
+	client.maxRetries = 2
+
+	out, err := client.GenerateCompletion(context.Background(), "hi", "")
+	if err == nil {
+		t.Fatalf("expected fail-closed error by default (allowMockFallback=false), got out=%q", out)
+	}
+	if IsMockFallback(out) {
+		t.Fatalf("must not return mock fallback by default, got %q", out)
+	}
+	if !strings.Contains(err.Error(), "ollama") {
+		t.Fatalf("expected provider name in error, got %v", err)
 	}
 }
 

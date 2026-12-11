@@ -1,0 +1,26 @@
+kind: policy
+schema_version: "2.0.0"
+id: POL-ARCH-RESILIENCE-001
+title: Outbound Call Resilience - Circuit Breakers, Retries, Backoff, and Deadlines
+description: Requires all outbound network and model provider calls to enforce per-endpoint circuit breakers, bounded retries with exponential backoff and jitter, Retry-After respect, concurrency limits, explicit deadlines, and fail-closed error handling.
+status: active
+category: code_quality
+policy_type: requirement
+body: |
+  Every outbound network, API, and model-provider client in ZQK must implement
+  consistent transport resilience and fail-closed error handling.
+
+  **Requirements**
+  - **Circuit Breakers**: Maintain a per-endpoint circuit breaker (closed, open, half-open) with configurable failure thresholds and cool-down reset so unreachable upstreams fail fast instead of stalling callers on every invocation. Expose breaker state to diagnostics (`zqk system doctor`, `zqk llm test`) and telemetry.
+  - **Bounded Retries with Exponential Backoff & Jitter**: Cap retry attempts and total wall time. Apply exponential backoff with randomized jitter, honor upstream `Retry-After` headers on 429/503 responses, and never retry non-retryable 4xx client/validation errors (except 408 and 429).
+  - **Deadlines & Cancellation**: Propagate `context.Context` deadlines and cancellation through every synchronous, streaming, and asynchronous call; canceling a context must immediately release HTTP bodies and worker goroutines.
+  - **Bounded Concurrency**: Guard provider endpoints with a per-endpoint semaphore respecting `ctx.Done()` so slow local models or rate-limited APIs are not flooded.
+  - **Fail-Closed Fallback**: Ordered fallback chains must never silently substitute mock text as real output; mock fallbacks remain disabled by default and opt-in for isolated tests only.
+
+  **Verification**
+  - Verify resilience invariants with `-race` unit tests covering circuit breaker transitions, backoff/`Retry-After`, bounded concurrency, cancellation cleanup, and fail-closed errors.
+effective_date: "2026-12-11"
+enforcement:
+  automated: true
+  reminder_enabled: true
+  severity: high

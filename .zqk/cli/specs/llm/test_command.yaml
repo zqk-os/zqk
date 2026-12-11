@@ -1,0 +1,40 @@
+$schema: ../_schemas/command_spec.schema.json
+name: test [provider]
+short: Probe the active or named model provider with a lightweight one-token completion
+description: |
+  Executes a lightweight one-token completion probe against the active or named
+  model provider, reporting provider, model, latency, tokens/sec, and circuit
+  breaker state. Fails closed with a non-zero exit code when unreachable.
+args:
+  type: maximum
+  max: 1
+flags:
+  - name: model
+    type: string
+    default: ""
+    description: "Optional model override for the connectivity probe"
+  - name: base-url
+    type: string
+    default: ""
+    description: "Optional base URL override for the connectivity probe"
+  - name: timeout
+    type: duration
+    default: "30s"
+    description: "Probe deadline duration"
+  - name: format
+    shorthand: f
+    type: string
+    default: "text"
+    description: "Output format (text, json, yaml)"
+help:
+  examples:
+    - comment: "Probe the currently configured provider"
+      command: "%s llm test"
+    - comment: "Probe a specific provider preset"
+      command: "%s llm test ollama"
+    - comment: "Probe with JSON output"
+      command: "%s llm test anthropic --format json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

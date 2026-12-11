@@ -3,17 +3,23 @@ package llm
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/telemetry"
 )
 
 const (
-	defaultResilientRetries    = 3
-	defaultResilientRetryDelay = 1 * time.Second
+	defaultResilientRetries       = 3
+	defaultResilientRetryDelay    = 1 * time.Second
+	defaultResilientMaxRetryDelay = 30 * time.Second
+	defaultMaxConcurrentPerHost   = 8
 
 	opGenerateIntent               = "generate_intent"
 	opGenerateEmbedding            = "generate_embedding"
@@ -24,25 +30,55 @@ const (
 	opDescribeImage                = "describe_image"
 	opDescribeScene                = "describe_scene"
 	opSemanticCompare              = "semantic_compare"
+	opStreamChatCompletion         = "stream_chat_completion"
 )
 
-// ResilientClient wraps primary and secondary clients to handle request timeout and fallback.
-// When secondary is nil, StaticMockClient is used after retries (offline mock fallback).
-// TRACK: follow-up in kernel backlog
+var (
+	endpointSemMu   sync.Mutex
+	endpointSems    = map[string]chan struct{}{}
+	defaultSemLimit = defaultMaxConcurrentPerHost
+)
+
+func getEndpointSemaphore(endpoint string, limit int) chan struct{} {
+	if limit <= 0 {
+		limit = defaultSemLimit
+	}
+	key := fmt.Sprintf("%s#%d", normalizeBreakerEndpoint(endpoint), limit)
+	endpointSemMu.Lock()
+	defer endpointSemMu.Unlock()
+	if sem, ok := endpointSems[key]; ok {
+		return sem
+	}
+	sem := make(chan struct{}, limit)
+	endpointSems[key] = sem
+	return sem
+}
+
+// ResilientClient wraps primary and ordered fallback clients with circuit breaking,
+// bounded concurrency, exponential backoff with jitter, Retry-After respect, and fail-closed defaults.
+// StaticMockClient fallback is OFF by default and only used when explicitly opted in via SetAllowMockFallback(true).
 type ResilientClient struct {
 	primary           Client
 	secondary         Client
+	fallbacks         []Client
 	timeout           time.Duration
+	totalDeadline     time.Duration
 	timeoutSource     string
 	provider          string
 	model             string
+	endpoint          string
 	telemetryMgr      *telemetry.Manager
 	maxRetries        int
 	retryDelay        time.Duration
+	maxRetryDelay     time.Duration
+	maxConcurrent     int
+	breaker           *CircuitBreaker
+	sem               chan struct{}
 	allowMockFallback bool
+	jitterFn          func(time.Duration) time.Duration
 }
 
-// NewResilientClient creates a new ResilientClient with mock fallback when secondary is unset.
+// NewResilientClient creates a fail-closed ResilientClient (allowMockFallback: false by default).
 func NewResilientClient(primary Client, secondary Client, timeout time.Duration) *ResilientClient {
 	return &ResilientClient{
 		primary:           primary,
@@ -51,16 +87,76 @@ func NewResilientClient(primary Client, secondary Client, timeout time.Duration)
 		timeoutSource:     TimeoutSourceDefault,
 		maxRetries:        defaultResilientRetries,
 		retryDelay:        defaultResilientRetryDelay,
-		allowMockFallback: true,
+		maxRetryDelay:     defaultResilientMaxRetryDelay,
+		maxConcurrent:     defaultMaxConcurrentPerHost,
+		allowMockFallback: false,
 	}
 }
 
 // SetAllowMockFallback controls whether transport failures fall back to StaticMockClient.
-// Fail-closed execution paths must disable mock fallback so real transport errors surface.
+// Mock fallback is OFF by default; enable only in explicit test fixtures.
 func (r *ResilientClient) SetAllowMockFallback(allow bool) {
 	if r != nil {
 		r.allowMockFallback = allow
 	}
+}
+
+// WithEndpoint binds this client to a provider endpoint key for shared circuit breaking and concurrency bounding.
+func (r *ResilientClient) WithEndpoint(endpoint string) *ResilientClient {
+	if r == nil {
+		return nil
+	}
+	ep := strings.TrimSpace(endpoint)
+	if ep != "" {
+		r.endpoint = ep
+		if r.breaker == nil {
+			r.breaker = GetCircuitBreaker(ep)
+		}
+	}
+	return r
+}
+
+// WithCircuitBreaker injects a specific CircuitBreaker instance (e.g. for custom thresholds or tests).
+func (r *ResilientClient) WithCircuitBreaker(cb *CircuitBreaker) *ResilientClient {
+	if r == nil {
+		return nil
+	}
+	r.breaker = cb
+	return r
+}
+
+// WithFallbacks configures an ordered list of fallback clients tried after primary (and secondary, if set).
+func (r *ResilientClient) WithFallbacks(clients ...Client) *ResilientClient {
+	if r == nil {
+		return nil
+	}
+	out := make([]Client, 0, len(clients))
+	for _, c := range clients {
+		if c != nil {
+			out = append(out, c)
+		}
+	}
+	r.fallbacks = out
+	return r
+}
+
+// WithMaxConcurrent bounds concurrent in-flight requests to the primary provider endpoint.
+func (r *ResilientClient) WithMaxConcurrent(limit int) *ResilientClient {
+	if r == nil || limit <= 0 {
+		return r
+	}
+	r.maxConcurrent = limit
+	r.sem = make(chan struct{}, limit)
+	return r
+}
+
+// WithTotalDeadline caps total wall time across all retry attempts for a single call.
+func (r *ResilientClient) WithTotalDeadline(d time.Duration) *ResilientClient {
+	if r == nil {
+		return nil
+	}
+	r.totalDeadline = d
+	return r
 }
 
 // WithMetadata attaches provider, model, and timeout source metadata for telemetry and deadline errors.
@@ -87,6 +183,61 @@ func (r *ResilientClient) WithTelemetryManager(mgr *telemetry.Manager) *Resilien
 	}
 	r.telemetryMgr = mgr
 	return r
+}
+
+// ProviderName reports the primary provider label for diagnostics.
+func (r *ResilientClient) ProviderName() string {
+	if r == nil {
+		return ""
+	}
+	if r.provider != "" {
+		return r.provider
+	}
+	return providerLabel(r.primary)
+}
+
+func (r *ResilientClient) effectiveEndpoint() string {
+	if strings.TrimSpace(r.endpoint) != "" {
+		return r.endpoint
+	}
+	if strings.TrimSpace(r.provider) != "" {
+		return r.provider
+	}
+	return ""
+}
+
+func (r *ResilientClient) activeBreaker() *CircuitBreaker {
+	if r == nil {
+		return nil
+	}
+	if r.breaker != nil {
+		return r.breaker
+	}
+	if ep := r.effectiveEndpoint(); ep != "" {
+		return GetCircuitBreaker(ep)
+	}
+	return nil
+}
+
+func (r *ResilientClient) acquireSlot(ctx context.Context) (func(), error) {
+	if r == nil {
+		return func() {}, nil
+	}
+	var sem chan struct{}
+	if r.sem != nil {
+		sem = r.sem
+	} else if ep := r.effectiveEndpoint(); ep != "" && r.maxConcurrent > 0 {
+		sem = getEndpointSemaphore(ep, r.maxConcurrent)
+	}
+	if sem == nil {
+		return func() {}, nil
+	}
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (r *ResilientClient) metricsManager() *telemetry.Manager {
@@ -123,6 +274,18 @@ func (r *ResilientClient) recordAttemptMetrics(ctx context.Context, operation st
 	}
 }
 
+func (r *ResilientClient) recordBreakerRejection(ctx context.Context, operation string) {
+	provider := r.provider
+	if provider == "" {
+		provider = metricTagUnknown
+	}
+	tags := map[string]string{
+		metricTagProvider:  provider,
+		metricTagOperation: operation,
+	}
+	r.metricsManager().RecordMetric(ctx, MetricLLMCircuitBreakerOpenTotal, 1, tags)
+}
+
 func (r *ResilientClient) wrapDeadlineError(parentCtx, attemptCtx context.Context, err error) error {
 	var existing *TimeoutError
 	if errors.As(err, &existing) {
@@ -144,19 +307,69 @@ func (r *ResilientClient) wrapDeadlineError(parentCtx, attemptCtx context.Contex
 	}
 }
 
-// isNonRetryableLLMError is true for client payload faults (HTTP 400 /
-// invalid_request). Retrying the same messages cannot help, and falling
-// through to static_mock produces a no-tool-call "success" that parks the
-// seat-worker for missing mutation evidence.
-// reject omitted/nil content and mock fallback is scoped to transport only.
+// isNonRetryableLLMError is true for client payload/auth faults (HTTP 4xx except 408/429)
+// and unsupported capability errors. Retrying the same request cannot help.
 func isNonRetryableLLMError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, ErrCapabilityUnsupported) || errors.Is(err, ErrEgressViolation) {
+		return true
+	}
+	var httpErr *HTTPStatusError
+	if errors.As(err, &httpErr) {
+		if httpErr.StatusCode >= 400 && httpErr.StatusCode < 500 &&
+			httpErr.StatusCode != http.StatusRequestTimeout &&
+			httpErr.StatusCode != http.StatusTooManyRequests {
+			return true
+		}
+	}
 	s := err.Error()
 	return strings.Contains(s, "status=400") ||
+		strings.Contains(s, "status=401") ||
+		strings.Contains(s, "status=403") ||
+		strings.Contains(s, "status=404") ||
+		strings.Contains(s, "status=422") ||
 		strings.Contains(s, "invalid_request_error") ||
 		strings.Contains(s, "invalid message content type")
+}
+
+func retryAfterFromError(err error) time.Duration {
+	var httpErr *HTTPStatusError
+	if errors.As(err, &httpErr) && httpErr.RetryAfter > 0 {
+		return httpErr.RetryAfter
+	}
+	return 0
+}
+
+func (r *ResilientClient) computeBackoff(attempt int, err error) time.Duration {
+	base := r.retryDelay
+	if base <= 0 {
+		base = defaultResilientRetryDelay
+	}
+	maxDelay := r.maxRetryDelay
+	if maxDelay <= 0 {
+		maxDelay = defaultResilientMaxRetryDelay
+	}
+	// Exponential backoff: base * 2^attempt, capped at maxDelay.
+	delay := base
+	for i := 0; i < attempt && delay < maxDelay; i++ {
+		delay *= 2
+		if delay > maxDelay {
+			delay = maxDelay
+		}
+	}
+	// Apply jitter in [0.5*delay, 1.0*delay] unless overridden for tests.
+	if r.jitterFn != nil {
+		delay = r.jitterFn(delay)
+	} else if delay > 1 {
+		half := delay / 2
+		delay = half + time.Duration(rand.Int64N(int64(half)+1))
+	}
+	if ra := retryAfterFromError(err); ra > delay {
+		delay = ra
+	}
+	return delay
 }
 
 func (r *ResilientClient) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -166,134 +379,223 @@ func (r *ResilientClient) withTimeout(ctx context.Context) (context.Context, con
 	return ctx, func() {}
 }
 
-func (r *ResilientClient) fallback() Client {
+func (r *ResilientClient) fallbackChain() []Client {
+	var chain []Client
 	if r.secondary != nil {
-		return r.secondary
+		chain = append(chain, r.secondary)
 	}
-	if r.allowMockFallback {
-		return StaticMockClient{}
+	chain = append(chain, r.fallbacks...)
+	if len(chain) == 0 && r.allowMockFallback {
+		chain = append(chain, StaticMockClient{})
 	}
-	return nil
+	return chain
 }
 
-func executeWithRetry[T any](ctx context.Context, r *ResilientClient, operation string, action func(context.Context) (T, error), fallbackAction func(context.Context) (T, error)) (T, error) {
+func (r *ResilientClient) hasRealFallback() bool {
+	return r.secondary != nil || len(r.fallbacks) > 0
+}
+
+func (r *ResilientClient) wrapFailClosedError(err error, cb *CircuitBreaker) error {
+	if err == nil {
+		return nil
+	}
+	var openErr *CircuitOpenError
+	if errors.As(err, &openErr) {
+		return err
+	}
+	var timeoutErr *TimeoutError
+	if errors.As(err, &timeoutErr) {
+		return err
+	}
+	if isNonRetryableLLMError(err) {
+		return err
+	}
+	provider := firstNonEmpty(r.provider, r.endpoint)
+	if provider == "" && cb == nil {
+		return err
+	}
+	breakerState := CircuitClosed
+	if cb != nil {
+		breakerState = cb.State()
+	}
+	if provider == "" {
+		provider = "unknown"
+	}
+	return fmt.Errorf("provider %q failed (circuit_breaker=%s): %w", provider, breakerState, err)
+}
+
+func executeWithRetry[T any](
+	ctx context.Context,
+	r *ResilientClient,
+	operation string,
+	action func(context.Context) (T, error),
+	fallbackExec func(context.Context, Client) (T, error),
+) (T, error) {
 	var err error
 	var res T
 
-	retries := r.maxRetries
-	if retries == 0 {
-		retries = defaultResilientRetries
-	}
-	delay := r.retryDelay
-	if delay == 0 {
-		delay = defaultResilientRetryDelay
+	callCtx := ctx
+	var cancelTotal context.CancelFunc
+	if r.totalDeadline > 0 {
+		callCtx, cancelTotal = context.WithTimeout(ctx, r.totalDeadline)
+		defer cancelTotal()
 	}
 
+	retries := r.maxRetries
+	if retries <= 0 {
+		retries = defaultResilientRetries
+	}
+
+	cb := r.activeBreaker()
 	hitDeadline := false
+	circuitBlocked := false
+
 	for i := 0; i < retries; i++ {
-		tCtx, cancel := r.withTimeout(ctx)
+		if cb != nil {
+			if allowErr := cb.Allow(); allowErr != nil {
+				err = allowErr
+				circuitBlocked = true
+				r.recordBreakerRejection(callCtx, operation)
+				break
+			}
+		}
+
+		release, slotErr := r.acquireSlot(callCtx)
+		if slotErr != nil {
+			err = slotErr
+			if isDeadlineOrTimeoutError(ctx, callCtx, slotErr) {
+				hitDeadline = true
+				err = r.wrapDeadlineError(ctx, callCtx, slotErr)
+			}
+			break
+		}
+
+		tCtx, cancel := r.withTimeout(callCtx)
 		start := time.Now()
 		res, err = action(tCtx)
 		elapsed := time.Since(start)
 		attemptErr := tCtx.Err()
 		cancel()
+		release()
 
 		if err == nil {
-			r.recordAttemptMetrics(ctx, operation, elapsed, metricOutcomeSuccess)
+			if cb != nil {
+				cb.RecordSuccess()
+			}
+			r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeSuccess)
 			return res, nil
 		}
 
+		nonRetryable := isNonRetryableLLMError(err)
 		if isDeadlineOrTimeoutError(ctx, tCtx, err) || errors.Is(attemptErr, context.DeadlineExceeded) {
 			hitDeadline = true
-			r.recordAttemptMetrics(ctx, operation, elapsed, metricOutcomeTimeout)
+			if cb != nil {
+				cb.RecordFailure()
+			}
+			r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeTimeout)
 			err = r.wrapDeadlineError(ctx, tCtx, err)
-			// If the parent context itself expired or was cancelled, retrying cannot succeed.
 			if ctx.Err() != nil {
 				return res, err
 			}
-			// Without a secondary provider, fail closed with the actionable deadline error
-			// instead of masking a timeout with StaticMockClient.
-			if r.secondary == nil {
+			if !r.hasRealFallback() {
 				return res, err
 			}
 		} else {
-			r.recordAttemptMetrics(ctx, operation, elapsed, metricOutcomeError)
+			r.recordAttemptMetrics(callCtx, operation, elapsed, metricOutcomeError)
 			if ctx.Err() != nil {
 				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 					return res, cause
 				}
 				return res, ctx.Err()
 			}
+			if !nonRetryable && cb != nil {
+				cb.RecordFailure()
+			}
 		}
 
-		if isNonRetryableLLMError(err) {
+		if nonRetryable {
 			break
 		}
 
 		if i < retries-1 {
+			delay := r.computeBackoff(i, err)
+			if deadline, ok := callCtx.Deadline(); ok {
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					hitDeadline = true
+					err = r.wrapDeadlineError(ctx, callCtx, context.DeadlineExceeded)
+					break
+				}
+				if delay > remaining {
+					delay = remaining
+				}
+			}
 			retryTimer := time.NewTimer(delay)
 			select {
-			case <-ctx.Done():
+			case <-callCtx.Done():
 				if !retryTimer.Stop() {
 					select {
 					case <-retryTimer.C:
 					default:
 					}
 				}
-				if isDeadlineOrTimeoutError(ctx, tCtx, ctx.Err()) {
-					return res, r.wrapDeadlineError(ctx, tCtx, ctx.Err())
+				if isDeadlineOrTimeoutError(ctx, callCtx, callCtx.Err()) {
+					return res, r.wrapDeadlineError(ctx, callCtx, callCtx.Err())
 				}
 				if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 					return res, cause
 				}
-				return res, ctx.Err()
+				return res, callCtx.Err()
 			case <-retryTimer.C:
 			}
 		}
 	}
 
-	canFallback := err != nil && fallbackAction != nil && r.fallback() != nil && !isNonRetryableLLMError(err)
-	if hitDeadline && r.secondary == nil {
+	chain := r.fallbackChain()
+	canFallback := err != nil && fallbackExec != nil && len(chain) > 0 && !isNonRetryableLLMError(err)
+	if hitDeadline && !r.hasRealFallback() {
 		canFallback = false
 	}
 	if canFallback {
 		logger := logging.GetLogger()
-		kind := "secondary"
-		if r.secondary == nil {
-			kind = "static_mock"
+		var lastFallbackErr error
+		for idx, fb := range chain {
+			kind := "fallback"
+			if _, isMock := fb.(StaticMockClient); isMock {
+				kind = "static_mock"
+			} else if idx == 0 && r.secondary != nil {
+				kind = "secondary"
+			}
+			logging.FluentEvent(logger).Error("Primary LLM client failed, trying fallback", err).
+				String("fallback", kind).
+				Int("fallback_index", idx).
+				Bool("circuit_blocked", circuitBlocked).
+				Log()
+			fbRes, fbErr := fallbackExec(callCtx, fb)
+			if fbErr == nil {
+				return fbRes, nil
+			}
+			lastFallbackErr = fbErr
 		}
-		logging.FluentEvent(logger).Error("Primary LLM client failed, falling back", err).
-			String("fallback", kind).
-			Log()
-		return fallbackAction(ctx)
+		if lastFallbackErr != nil {
+			err = fmt.Errorf("all LLM providers failed (primary=%v; last_fallback=%w)", err, lastFallbackErr)
+		}
 	}
 
-	return res, err
+	return res, r.wrapFailClosedError(err, cb)
 }
 
 func (r *ResilientClient) GenerateIntent(ctx context.Context, code string) (string, error) {
 	return executeWithRetry(ctx, r, opGenerateIntent,
 		func(c context.Context) (string, error) { return r.primary.GenerateIntent(c, code) },
-		func(c context.Context) (string, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return "", errfmt.Errorf("no LLM fallback configured")
-			}
-			return fb.GenerateIntent(c, code)
-		},
+		func(c context.Context, fb Client) (string, error) { return fb.GenerateIntent(c, code) },
 	)
 }
 
 func (r *ResilientClient) GenerateEmbedding(ctx context.Context, text string) ([]float32, error) {
 	return executeWithRetry(ctx, r, opGenerateEmbedding,
 		func(c context.Context) ([]float32, error) { return r.primary.GenerateEmbedding(c, text) },
-		func(c context.Context) ([]float32, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return nil, errfmt.Errorf("no LLM fallback configured")
-			}
-			return fb.GenerateEmbedding(c, text)
-		},
+		func(c context.Context, fb Client) ([]float32, error) { return fb.GenerateEmbedding(c, text) },
 	)
 }
 
@@ -302,11 +604,7 @@ func (r *ResilientClient) AnalyzeVideoFrames(ctx context.Context, frames [][]byt
 		func(c context.Context) (AnalysisResult, error) {
 			return r.primary.AnalyzeVideoFrames(c, frames, script)
 		},
-		func(c context.Context) (AnalysisResult, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return AnalysisResult{}, errfmt.Errorf("no LLM fallback configured")
-			}
+		func(c context.Context, fb Client) (AnalysisResult, error) {
 			return fb.AnalyzeVideoFrames(c, frames, script)
 		},
 	)
@@ -315,13 +613,7 @@ func (r *ResilientClient) AnalyzeVideoFrames(ctx context.Context, frames [][]byt
 func (r *ResilientClient) GenerateCompletion(ctx context.Context, prompt string, system string) (string, error) {
 	return executeWithRetry(ctx, r, opGenerateCompletion,
 		func(c context.Context) (string, error) { return r.primary.GenerateCompletion(c, prompt, system) },
-		func(c context.Context) (string, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return "", errfmt.Errorf("no LLM fallback configured")
-			}
-			return fb.GenerateCompletion(c, prompt, system)
-		},
+		func(c context.Context, fb Client) (string, error) { return fb.GenerateCompletion(c, prompt, system) },
 	)
 }
 
@@ -334,11 +626,7 @@ func (r *ResilientClient) GenerateStructuredCompletionWithOptions(ctx context.Co
 		func(c context.Context) (StructuredCompletionResponse, error) {
 			return StructuredCompletion(c, r.primary, messages, tools, opts)
 		},
-		func(c context.Context) (StructuredCompletionResponse, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return StructuredCompletionResponse{}, errfmt.Errorf("no LLM fallback configured")
-			}
+		func(c context.Context, fb Client) (StructuredCompletionResponse, error) {
 			return StructuredCompletion(c, fb, messages, tools, opts)
 		},
 	)
@@ -349,11 +637,7 @@ func (r *ResilientClient) VerifyImage(ctx context.Context, image []byte, referen
 		func(c context.Context) (AnalysisResult, error) {
 			return r.primary.VerifyImage(c, image, referenceImage, textPrompt)
 		},
-		func(c context.Context) (AnalysisResult, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return AnalysisResult{}, errfmt.Errorf("no LLM fallback configured")
-			}
+		func(c context.Context, fb Client) (AnalysisResult, error) {
 			return fb.VerifyImage(c, image, referenceImage, textPrompt)
 		},
 	)
@@ -362,26 +646,14 @@ func (r *ResilientClient) VerifyImage(ctx context.Context, image []byte, referen
 func (r *ResilientClient) DescribeImage(ctx context.Context, image []byte) (string, error) {
 	return executeWithRetry(ctx, r, opDescribeImage,
 		func(c context.Context) (string, error) { return r.primary.DescribeImage(c, image) },
-		func(c context.Context) (string, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return "", errfmt.Errorf("no LLM fallback configured")
-			}
-			return fb.DescribeImage(c, image)
-		},
+		func(c context.Context, fb Client) (string, error) { return fb.DescribeImage(c, image) },
 	)
 }
 
 func (r *ResilientClient) DescribeScene(ctx context.Context, frames [][]byte) (string, error) {
 	return executeWithRetry(ctx, r, opDescribeScene,
 		func(c context.Context) (string, error) { return r.primary.DescribeScene(c, frames) },
-		func(c context.Context) (string, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return "", errfmt.Errorf("no LLM fallback configured")
-			}
-			return fb.DescribeScene(c, frames)
-		},
+		func(c context.Context, fb Client) (string, error) { return fb.DescribeScene(c, frames) },
 	)
 }
 
@@ -390,12 +662,62 @@ func (r *ResilientClient) SemanticCompare(ctx context.Context, observedDescripti
 		func(c context.Context) (float64, error) {
 			return r.primary.SemanticCompare(c, observedDescription, expectedNarrative)
 		},
-		func(c context.Context) (float64, error) {
-			fb := r.fallback()
-			if fb == nil {
-				return 0, errfmt.Errorf("no LLM fallback configured")
-			}
+		func(c context.Context, fb Client) (float64, error) {
 			return fb.SemanticCompare(c, observedDescription, expectedNarrative)
 		},
 	)
+}
+
+// StreamChatCompletion streams chunks from the primary (or fallback) StreamCompleter under breaker + concurrency control.
+func (r *ResilientClient) StreamChatCompletion(ctx context.Context, req ChatCompletionRequest) (<-chan StreamChunk, error) {
+	streamer, err := AsStreamCompleter(r.primary)
+	if err != nil {
+		return nil, err
+	}
+	cb := r.activeBreaker()
+	if cb != nil {
+		if allowErr := cb.Allow(); allowErr != nil {
+			r.recordBreakerRejection(ctx, opStreamChatCompletion)
+			return nil, allowErr
+		}
+	}
+	release, slotErr := r.acquireSlot(ctx)
+	if slotErr != nil {
+		return nil, slotErr
+	}
+	rawCh, err := streamer.StreamChatCompletion(ctx, req)
+	if err != nil {
+		release()
+		if cb != nil && !isNonRetryableLLMError(err) && ctx.Err() == nil {
+			cb.RecordFailure()
+		}
+		return nil, r.wrapFailClosedError(err, cb)
+	}
+	out := make(chan StreamChunk, sseStreamChannelCap)
+	goroutinelabels.NewGoroutine("llm_resilient_stream", "forward resilient stream chunks").StartSimple(func() {
+		defer close(out)
+		defer release()
+		hadErr := false
+		for chunk := range rawCh {
+			if chunk.Err != nil {
+				hadErr = true
+			}
+			if !sendStreamChunk(ctx, out, chunk) {
+				return
+			}
+		}
+		if cb != nil {
+			if hadErr {
+				cb.RecordFailure()
+			} else if ctx.Err() == nil {
+				cb.RecordSuccess()
+			}
+		}
+	})
+	return out, nil
+}
+
+// SubmitAsync starts a cancellable asynchronous completion routed through ResilientClient.
+func (r *ResilientClient) SubmitAsync(ctx context.Context, req ChatCompletionRequest) (*InvocationHandle, error) {
+	return submitAsyncWithClient(ctx, r, r.provider, r.model, req)
 }
