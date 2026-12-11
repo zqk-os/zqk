@@ -33,7 +33,7 @@ func NewSnapshotExpandCmd() *cobra.Command {
 		"This command reads a compressed snapshot file and expands it, optionally",
 		"writing the expanded objects to a directory or outputting them.",
 	).
-		AddExample("Expand and show object count", "%s system snapshot-expand test-scenarios/my-snapshot/snapshot.csnap --verbose").
+		AddExample("Expand and verify snapshot", "%s system snapshot-expand test-scenarios/my-snapshot/snapshot.csnap --verify-only").
 		AddExample("Expand and write to directory", "%s system snapshot-expand snapshot.csnap --output-dir expanded/").
 		AddExample("Expand and show first object", "%s system snapshot-expand snapshot.csnap --show-object 0").
 		ExcludeCommonFlags()

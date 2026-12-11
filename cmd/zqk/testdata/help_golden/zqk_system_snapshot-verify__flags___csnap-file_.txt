@@ -5,8 +5,8 @@ captured the system state.
 Examples:
   # Verify snapshot against live objects
   zqk system snapshot-verify test-scenarios/my-snapshot/snapshot.csnap
-  # Verify with detailed comparison
-  zqk system snapshot-verify snapshot.csnap --verbose
+  # Verify all objects strictly
+  zqk system snapshot-verify snapshot.csnap --max-objects 0 --strict
   # Verify specific fields only
   zqk system snapshot-verify snapshot.csnap --fields id,kind,status
 

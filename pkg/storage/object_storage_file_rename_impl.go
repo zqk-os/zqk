@@ -36,7 +36,7 @@ func (f *FileObjectStorage) Rename(ctx context.Context, secCtx *pkgctx.SecurityC
 		return errfmt.Newf(ErrMsgValidateNewID).Wrap(err)
 	}
 	if !valid {
-		return errfmt.Errorf(ErrMsgInvalidIDFormat, kind, newID)
+		return formatInvalidIDFormatError(f.idValidator, kind, newID)
 	}
 	exists, err := f.Exists(ctx, secCtx, newID)
 	if err != nil {

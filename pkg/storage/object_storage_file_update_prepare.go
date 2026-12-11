@@ -321,7 +321,7 @@ func (f *FileObjectStorage) prepareFileObjectUpdate(ctx context.Context, secCtx 
 			return nil, errfmt.Newf(ErrMsgValidateNewID).Wrap(err)
 		}
 		if !valid {
-			return nil, errfmt.Errorf(ErrMsgInvalidIDFormat, kind, newID)
+			return nil, formatInvalidIDFormatError(f.idValidator, kind, newID)
 		}
 
 		// Check if new ID already exists

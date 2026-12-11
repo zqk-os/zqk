@@ -4,8 +4,8 @@ This command reads a compressed snapshot file and expands it, optionally
 writing the expanded objects to a directory or outputting them.
 
 Examples:
-  # Expand and show object count
-  zqk system snapshot-expand test-scenarios/my-snapshot/snapshot.csnap --verbose
+  # Expand and verify snapshot
+  zqk system snapshot-expand test-scenarios/my-snapshot/snapshot.csnap --verify-only
   # Expand and write to directory
   zqk system snapshot-expand snapshot.csnap --output-dir expanded/
   # Expand and show first object

@@ -312,6 +312,7 @@ const (
 	ErrMsgLoadIDPatternsValidation     = "failed to load ID patterns for validation"
 	ErrMsgValidateID                   = "failed to validate ID"
 	ErrMsgInvalidIDFormat              = "invalid ID format for kind %s: %s"
+	ErrMsgInvalidIDFormatExpected      = "invalid ID format for kind %s: %s (expected %s)"
 	ErrMsgMarshalObjCreation           = "failed to marshal object for creation"
 	ErrMsgStreamUnmarshalObj           = "stream: unmarshal object"
 	ErrMsgValidateNewID                = "failed to validate new ID"

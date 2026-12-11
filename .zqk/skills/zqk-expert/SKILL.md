@@ -6,7 +6,7 @@ description: >-
   plan-scoped branch collaboration, CLI command DNA, and convergence discipline.
   Use when operating zqk CLI, claiming work done, orchestrating swarm seats, touching .zqk/process,
   or aligning agent workflows with current system standards.
-seal_hash: 241ce6ffc8f5f308fe7b5e48774eba81b48d78091fa71b1b86ec448f08194d68
+seal_hash: f02eac421090d8c68b7869619a4d59119fa041525ef8a66d81cbfb77415ac57f
 seal_version: 1.2.0
 seal_issuer: system:cli
 seal_date: 2026-12-04T17:04:23-08:00
@@ -257,6 +257,22 @@ Do not publish unpublished Open-Core trees. Push toward public orgs requires hum
 - Plan primaries ignoring workstream balance (e.g. never scheduling tech-debt lanes) until sequencing collapses into mayhem
 - **1:1 Symptom-Mirroring (Epistemic Bloat)**: Mechanically turning a defect or evaluation finding list into a 1:1 constellation of requirements, criteria, and backlog items. Always cluster findings into root-cause work packages (target ratio: ≥ 5:1 findings-to-BLI).
 - **Open-Loop Action Drift**: Executing speculative actions without formulating a target state projection hypothesis, measuring empirical delta against baseline, or feeding signals ambiently back to the kernel.
+
+## State Snapshots (`.csnap`)
+
+Use native compressed state snapshots instead of ad-hoc directory copies or hand-built YAML transfers:
+
+```bash
+zqk system state-commit                                        # capture full kernel state before risky mutations
+zqk system state-diff                                          # diff live kernel state against the last committed snapshot
+zqk system state-restore <snapshot.csnap>                      # merge-restore objects into this or another kernel
+zqk system snapshot-scenario --output <file.csnap>             # capture a targeted/partial snapshot of chosen objects
+zqk system snapshot-expand <file.csnap> --output-dir <dir>     # inspect or expand a .csnap archive
+zqk system snapshot-verify <file.csnap> --max-objects 0        # verify snapshot integrity against live objects
+```
+
+- **When to commit:** Before bulk migrations, lifecycle repairs, or cross-kernel transfers.
+- **What is excluded:** Ephemeral runtime state (locks, daemon PIDs, caches, and logs) is excluded; snapshots capture durable kernel objects only.
 
 ## Field notes (verified operating traps)
 
