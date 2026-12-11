@@ -148,3 +148,56 @@ func TestVector_Validate(t *testing.T) {
 		t.Fatalf("expected error for rank > 100")
 	}
 }
+
+func TestDefaultEvaluator_EmptyProjectZeroScoreAndHonestMetrics(t *testing.T) {
+	// 1. Fresh/empty project (even with .zqk directory) must report 0.0, not a fabricated 0.91 score.
+	emptyDir := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(emptyDir, ".zqk", "process"), 0o755); err != nil {
+		t.Fatalf("mkdir .zqk: %v", err)
+	}
+	regEmpty := NewRegistry(emptyDir, events.NewTopicBus(100))
+	emptyResults, err := regEmpty.Evaluate(context.Background(), true)
+	if err != nil {
+		t.Fatalf("Evaluate empty project failed: %v", err)
+	}
+	for _, res := range emptyResults {
+		if res.Score != 0.0 {
+			t.Errorf("empty project vector %s score = %.2f, want 0.00", res.VectorID, res.Score)
+		}
+		if noMetrics, _ := res.Details["no_metrics_available"].(bool); !noMetrics {
+			t.Errorf("empty project vector %s expected no_metrics_available=true, got %+v", res.VectorID, res.Details)
+		}
+	}
+
+	// 2. Populated project with source, test, docs, and manifests must yield non-zero honest scores.
+	popDir := t.TempDir()
+	files := map[string]string{
+		"go.mod":       "module example.com/test\n",
+		"go.sum":       "",
+		".gitignore":   "bin/\n",
+		"README.md":    "# Project\n",
+		"LICENSE":      "MIT\n",
+		"AGENTS.md":    "# Agents\n",
+		"main.go":      "package main\nfunc main() {}\n",
+		"main_test.go": "package main\nimport \"testing\"\nfunc TestX(t *testing.T) {}\n",
+	}
+	for name, content := range files {
+		if err := fileutil.WriteFile(filepath.Join(popDir, name), []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	regPop := NewRegistry(popDir, events.NewTopicBus(100))
+	popResults, err := regPop.Evaluate(context.Background(), true)
+	if err != nil {
+		t.Fatalf("Evaluate populated project failed: %v", err)
+	}
+	nonZeroCount := 0
+	for _, res := range popResults {
+		if res.Score > 0 {
+			nonZeroCount++
+		}
+	}
+	if nonZeroCount == 0 {
+		t.Fatalf("expected populated project to have non-zero vector scores, got %+v", popResults)
+	}
+}

@@ -45,6 +45,13 @@ const (
 	opsLevelUpCommandFragment     = "ops level-up"
 	opsLevelUpDefaultTimeout      = 30 * time.Minute
 	opsLevelUpDefaultIdleShutdown = 30 * time.Minute
+
+	// schedulerWaitCommandFragment identifies `zqk scheduler wait` invocations so
+	// they never fall back to the 10s idle watchdog or 2m child cap in fresh consumer
+	// repos without config/command_timeouts.yaml, allowing the 5m default wait timeout.
+	schedulerWaitCommandFragment     = "scheduler wait"
+	schedulerWaitDefaultTimeout      = 10 * time.Minute
+	schedulerWaitDefaultIdleShutdown = 10 * time.Minute
 )
 
 // builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
@@ -84,6 +91,12 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		fragment:              "marketing swarm generate",
 		timeout:               15 * time.Minute,
 		idleShutdown:          15 * time.Minute,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              schedulerWaitCommandFragment,
+		timeout:               schedulerWaitDefaultTimeout,
+		idleShutdown:          schedulerWaitDefaultIdleShutdown,
 		childMaxTimeoutExempt: true,
 	},
 }

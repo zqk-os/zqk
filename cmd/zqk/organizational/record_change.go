@@ -107,7 +107,13 @@ func runRecordChange(cmd *cobra.Command, args []string) error {
 			ObjectID(id).
 			String("change_type", changeType).
 			Log()
-		msg := paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("Organizational change recorded: %s\nRun 'zqk organizational analyze-impact --change %s' to analyze impact.\n", id, id))
+		msg := paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
+			"Organizational change recorded in draft plane (status: %s): %s\n"+
+				"Note: draft-plane objects are excluded from 'zqk object list' and 'zqk object count' until promoted.\n"+
+				"Run 'zqk object promote %s' to promote it into CAS.\n"+
+				"Run 'zqk organizational analyze-impact --change %s' to analyze impact.\n",
+			objects.ObjectStatusProposed, id, id, id,
+		))
 		return cli.WriteOutput(cmd, []byte(msg))
 	})(cmd, args)
 }

@@ -138,7 +138,7 @@ func registerCommands() {
 	systemCmdInst.GroupID = "everyday"
 	systemCmdInst.AddCommand(precommit.NewPreCommitCmd())
 	systemCmdInst.AddCommand(reports.NewReportsCmd())
-	systemCmdInst.AddCommand(NewCompletionCmd(systemCmdInst))
+	systemCmdInst.AddCommand(NewCompletionCmd(rootCmd))
 	rootCmd.AddCommand(systemCmdInst)
 
 	// In-process code search engine (grep / zgrep)

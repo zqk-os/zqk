@@ -147,7 +147,7 @@ func newInitCmd() *cobra.Command {
 				return fmt.Errorf("failed to write sample template: %w", err)
 			}
 
-			cmd.Printf("✓ Successfully scaffolded holonic swarm package %q in %s\n", name, targetDir)
+			fmt.Fprintf(cmd.OutOrStdout(), "✓ Successfully scaffolded holonic swarm package %q in %s\n", name, targetDir)
 			return nil
 		},
 	}
@@ -221,10 +221,11 @@ func newSealCmd() *cobra.Command {
 				return fmt.Errorf("failed to seal swarm package: %w", err)
 			}
 
-			cmd.Printf("✓ Cryptographically sealed pack in %s\n", packDir)
-			cmd.Printf("  Signer:  %s\n", integrity.SignerID)
-			cmd.Printf("  Digest:  %s\n", integrity.ContentDigest)
-			cmd.Printf("  Pubkey:  %s\n", hex.EncodeToString(pubKey))
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "✓ Cryptographically sealed pack in %s\n", packDir)
+			fmt.Fprintf(out, "  Signer:  %s\n", integrity.SignerID)
+			fmt.Fprintf(out, "  Digest:  %s\n", integrity.ContentDigest)
+			fmt.Fprintf(out, "  Pubkey:  %s\n", hex.EncodeToString(pubKey))
 			return nil
 		},
 	}
@@ -332,14 +333,15 @@ func newValidateCmd() *cobra.Command {
 				return fmt.Errorf("unsupported format %q (expected text, json, or yaml)", format)
 			}
 
+			out := cmd.OutOrStdout()
 			if res.Sealed {
 				if res.KeyTrust == "trusted_key" {
-					cmd.Printf("✓ Swarm package %s v%s is valid and SEALED (%s) — signature verified with trusted key %s (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.KeyFingerprint, res.SignerID)
+					fmt.Fprintf(out, "✓ Swarm package %s v%s is valid and SEALED (%s) — signature verified with trusted key %s (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.KeyFingerprint, res.SignerID)
 				} else {
-					cmd.Printf("✓ Swarm package %s v%s is valid and SEALED (%s) — digest verified, no external trusted --key supplied (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.SignerID)
+					fmt.Fprintf(out, "✓ Swarm package %s v%s is valid and SEALED (%s) — digest verified, no external trusted --key supplied (signer: %s)\n", res.Name, res.Version, res.ContentDigest, res.SignerID)
 				}
 			} else {
-				cmd.Printf("⚠️ Swarm package %s v%s is semantically valid but UNSEALED\n", res.Name, res.Version)
+				fmt.Fprintf(out, "⚠️ Swarm package %s v%s is semantically valid but UNSEALED\n", res.Name, res.Version)
 			}
 
 			return nil
@@ -386,14 +388,14 @@ func newManifestCmd() *cobra.Command {
 			}
 
 			if outPath == "" || outPath == "-" {
-				cmd.Print(string(manifestBytes))
+				fmt.Fprint(cmd.OutOrStdout(), string(manifestBytes))
 				return nil
 			}
 
 			if err := fileutil.WriteFileAtomic(outPath, manifestBytes, paths.FilePerm644); err != nil {
 				return fmt.Errorf("failed to write manifest to %s: %w", outPath, err)
 			}
-			cmd.Printf("✓ Successfully wrote swarm manifest to %s\n", outPath)
+			fmt.Fprintf(cmd.OutOrStdout(), "✓ Successfully wrote swarm manifest to %s\n", outPath)
 			return nil
 		},
 	}

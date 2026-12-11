@@ -114,6 +114,11 @@ type cadenceApplyResult struct {
 // with comparative analysis and prioritized work items. Intended for hourly runs (e.g. scheduler).
 func NewImprovementReportCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewSystemImprovementReportCommandBuilder()
+	cmd.Flags().String("report-file", "", "Optional output file path (.txt or .json) for the generated report")
+	cmd.Flags().Bool("emit-events", false, "Emit completion event for dashboards")
+	cmd.Flags().Bool("trigger-remediation", true, "Trigger remediation scheduler jobs for detected work items")
+	cmd.Flags().Bool("apply-adaptive-cadence", false, "Apply adaptive scheduler cadence recommendations")
+	cmd.Flags().Bool("persist-snapshot-audit", false, "Persist compact improvement snapshot as an audit event")
 	cli.BindAsyncProgress(cmd, runImprovementReport)
 	return cmd
 }

@@ -132,7 +132,13 @@ func (b *CompletionBuilder) Build() *cobra.Command {
 			if !ok {
 				return nil
 			}
-			err := cfg.GenCompletion(b.Root, cli.CommandOutputWriter(cmd, nil))
+			targetRoot := b.Root
+			if targetRoot != nil {
+				targetRoot = targetRoot.Root()
+			} else {
+				targetRoot = cmd.Root()
+			}
+			err := cfg.GenCompletion(targetRoot, cli.CommandOutputWriter(cmd, nil))
 			if err != nil {
 				return fmt.Errorf("GenCompletion failed: %w", err)
 			}

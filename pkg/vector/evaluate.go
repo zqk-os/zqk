@@ -2,81 +2,312 @@ package vector
 
 import (
 	"context"
+	"io/fs"
 	"math"
+	"path/filepath"
+	"strings"
 	"time"
 
-	"github.com/zqk-os/zqk/pkg/cef"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 // Evaluator is a function that evaluates a vector within the repository context.
 type Evaluator func(ctx context.Context, projectRoot string, vec *Vector) (EvaluationResult, error)
 
-// DefaultEvaluator evaluates the given vector using codebase metrics and CEF models.
-func DefaultEvaluator(ctx context.Context, projectRoot string, vec *Vector) (EvaluationResult, error) {
-	now := time.Now().UTC()
-	score := 0.90
-	details := make(map[string]any)
+const (
+	maxWalkEntries = 5000
+)
 
-	switch vec.Dimension {
-	case DimensionSecurity:
-		// Check for presence of credentials, secret patterns, and CEF evidence lift
-		tier := cef.EvidenceTier{
-			Test:         3.8,
-			Receive:      4.0,
-			Security:     3.9,
-			CurrentLevel: cef.EnvelopeTarget,
+type projectSignals struct {
+	sourceFiles     int
+	testFiles       int
+	docFiles        int
+	configFiles     int
+	governanceFiles int
+	hasGitignore    bool
+	hasSecurityDoc  bool
+	hasLockfile     bool
+	hasEnvFile      bool
+	hasCIWorkflow   bool
+	hasAgentsMD     bool
+	hasReadme       bool
+	hasLicense      bool
+	hasBuildTool    bool
+}
+
+func (s projectSignals) hasAnyProjectContent() bool {
+	return s.sourceFiles > 0 || s.testFiles > 0 || s.docFiles > 0 || s.configFiles > 0 || s.governanceFiles > 0
+}
+
+func collectProjectSignals(projectRoot string) projectSignals {
+	var sig projectSignals
+	if strings.TrimSpace(projectRoot) == "" {
+		return sig
+	}
+
+	skipDirs := map[string]bool{
+		".git":               true,
+		paths.ProjectDataDir: true,
+		"node_modules":       true,
+		"vendor":             true,
+		"bin":                true,
+		"dist":               true,
+		"build":              true,
+		"target":             true,
+		".venv":              true,
+		"__pycache__":        true,
+	}
+
+	sourceExts := map[string]bool{
+		".go": true, ".py": true, ".ts": true, ".tsx": true,
+		".js": true, ".jsx": true, ".rs": true, ".java": true,
+		".c": true, ".cc": true, ".cpp": true, ".h": true,
+		".hpp": true, ".rb": true, ".cs": true, ".swift": true,
+		".kt": true, ".sh": true,
+	}
+
+	visited := 0
+	_ = filepath.WalkDir(projectRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
 		}
-		lifted := tier.LiftEvidence()
-		score = math.Min(1.0, lifted.Security/cef.EnvelopeFloor5)
-		details["cef_security_level"] = lifted.CurrentLevel
-		details["evidence_lifted"] = true
+		if visited >= maxWalkEntries {
+			return filepath.SkipAll
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != projectRoot && skipDirs[name] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		visited++
 
-	case DimensionGovernance:
-		// Governance checks: verify docs, policies, and process hygiene
-		score = 0.88
-		if projectRoot != "" {
-			if _, err := fileutil.Stat(projectRoot + "/.agents/AGENTS.md"); err == nil {
-				score += 0.05
-				details["agents_md_present"] = true
+		rel, relErr := filepath.Rel(projectRoot, path)
+		if relErr != nil {
+			rel = name
+		}
+		relSlash := filepath.ToSlash(rel)
+		lowerName := strings.ToLower(name)
+		ext := strings.ToLower(filepath.Ext(name))
+
+		if strings.HasPrefix(relSlash, ".github/workflows/") && (ext == ".yml" || ext == ".yaml") {
+			sig.hasCIWorkflow = true
+			sig.configFiles++
+		}
+
+		switch lowerName {
+		case ".gitignore":
+			sig.hasGitignore = true
+		case "security.md":
+			sig.hasSecurityDoc = true
+			sig.governanceFiles++
+			sig.docFiles++
+		case ".env":
+			sig.hasEnvFile = true
+		case "go.sum", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "poetry.lock":
+			sig.hasLockfile = true
+			sig.configFiles++
+		case "go.mod", "package.json", "cargo.toml", "pyproject.toml", "setup.py", "pom.xml", "build.gradle":
+			sig.configFiles++
+			sig.hasBuildTool = true
+		case "makefile", "justfile", "dockerfile", "taskfile.yml":
+			sig.configFiles++
+			sig.hasBuildTool = true
+		case "agents.md", "claude.md", ".cursorrules":
+			sig.hasAgentsMD = true
+			sig.governanceFiles++
+		case "readme.md", "readme.txt", "readme":
+			sig.hasReadme = true
+			sig.docFiles++
+		case "license", "license.md", "license.txt":
+			sig.hasLicense = true
+			sig.governanceFiles++
+		}
+
+		if ext == ".md" || ext == ".rst" || ext == ".adoc" {
+			sig.docFiles++
+		}
+
+		if sourceExts[ext] {
+			if isTestFile(lowerName) {
+				sig.testFiles++
+			} else {
+				sig.sourceFiles++
 			}
 		}
-		score = math.Min(1.0, score)
+
+		return nil
+	})
+
+	return sig
+}
+
+func isTestFile(lowerName string) bool {
+	return strings.HasSuffix(lowerName, "_test.go") ||
+		strings.Contains(lowerName, ".test.") ||
+		strings.Contains(lowerName, ".spec.") ||
+		strings.HasPrefix(lowerName, "test_") ||
+		strings.HasSuffix(lowerName, "_test.py") ||
+		strings.HasSuffix(lowerName, "_test.rs")
+}
+
+// DefaultEvaluator evaluates the given vector using real repository signals.
+// When no source files or project artifacts are present (e.g. an empty or freshly
+// initialized project), it reports 0.0 with no_metrics_available=true instead of
+// fabricating a healthy score.
+func DefaultEvaluator(ctx context.Context, projectRoot string, vec *Vector) (EvaluationResult, error) {
+	now := time.Now().UTC()
+	sig := collectProjectSignals(projectRoot)
+	details := map[string]any{
+		"source_files": sig.sourceFiles,
+		"test_files":   sig.testFiles,
+		"doc_files":    sig.docFiles,
+		"config_files": sig.configFiles,
+	}
+
+	if !sig.hasAnyProjectContent() {
+		details["no_metrics_available"] = true
+		details["reason"] = "no source files or project metrics found"
+		breached := 0.0 < vec.Threshold
+		status := "passing"
+		if breached {
+			status = "breached"
+		}
+		return EvaluationResult{
+			VectorID:    vec.ID,
+			Dimension:   vec.Dimension,
+			Score:       0.0,
+			Threshold:   vec.Threshold,
+			Breached:    breached,
+			Status:      status,
+			Details:     details,
+			EvaluatedAt: now,
+		}, nil
+	}
+
+	score := 0.0
+	switch vec.Dimension {
+	case DimensionSecurity:
+		if sig.sourceFiles > 0 {
+			score += 0.25
+		}
+		if sig.hasGitignore {
+			score += 0.25
+		}
+		if sig.hasLockfile {
+			score += 0.20
+		}
+		if sig.hasSecurityDoc {
+			score += 0.20
+		}
+		if !sig.hasEnvFile {
+			score += 0.10
+		}
+		details["gitignore_present"] = sig.hasGitignore
+		details["lockfile_present"] = sig.hasLockfile
+		details["security_doc_present"] = sig.hasSecurityDoc
+		details["env_file_exposed"] = sig.hasEnvFile
+
+	case DimensionGovernance:
+		if sig.hasAgentsMD {
+			score += 0.35
+		}
+		if sig.hasReadme {
+			score += 0.25
+		}
+		if sig.hasLicense {
+			score += 0.20
+		}
+		if sig.hasSecurityDoc {
+			score += 0.20
+		}
+		details["agents_md_present"] = sig.hasAgentsMD
+		details["readme_present"] = sig.hasReadme
+		details["license_present"] = sig.hasLicense
 
 	case DimensionReliability:
-		// Check CEF test envelope and stability
-		tier := cef.EvidenceTier{
-			Test:         4.2,
-			Receive:      4.0,
-			Security:     4.1,
-			CurrentLevel: cef.EnvelopeTarget,
+		if sig.sourceFiles > 0 {
+			ratio := float64(sig.testFiles) / float64(sig.sourceFiles)
+			score += math.Min(0.75, ratio*0.75)
+			details["test_to_source_ratio"] = math.Round(ratio*100) / 100
+		} else if sig.testFiles > 0 {
+			score += 0.50
 		}
-		lifted := tier.LiftEvidence()
-		score = math.Min(1.0, lifted.Test/cef.EnvelopeFloor5)
-		details["cef_test_level"] = lifted.CurrentLevel
+		if sig.hasCIWorkflow {
+			score += 0.25
+		}
+		details["ci_workflow_present"] = sig.hasCIWorkflow
 
 	case DimensionCapability:
-		score = 0.86
-		details["capability_tier"] = "active"
+		if sig.sourceFiles > 0 {
+			score += math.Min(0.60, 0.20+0.40*(float64(sig.sourceFiles)/20.0))
+		}
+		if sig.hasBuildTool {
+			score += 0.25
+		}
+		if sig.testFiles > 0 {
+			score += 0.15
+		}
+		details["build_tool_present"] = sig.hasBuildTool
 
 	case DimensionReadability:
-		score = 0.87
-		details["docstrings_ratio"] = 0.85
+		if sig.hasReadme {
+			score += 0.40
+		}
+		if sig.docFiles > 0 {
+			score += math.Min(0.40, float64(sig.docFiles)*0.10)
+		}
+		if sig.sourceFiles > 0 && sig.testFiles > 0 {
+			score += 0.20
+		}
+		details["readme_present"] = sig.hasReadme
 
 	case DimensionEfficiency:
-		score = 0.89
-		details["token_conservation"] = "high"
+		if sig.hasBuildTool {
+			score += 0.40
+		}
+		if sig.hasCIWorkflow {
+			score += 0.30
+		}
+		if sig.hasGitignore {
+			score += 0.20
+		}
+		if sig.sourceFiles > 0 {
+			score += 0.10
+		}
+		details["build_tool_present"] = sig.hasBuildTool
+		details["ci_workflow_present"] = sig.hasCIWorkflow
 
 	case DimensionPortability:
-		score = 0.92
-		details["os_agnostic"] = true
+		if sig.hasBuildTool {
+			score += 0.45
+		}
+		if sig.hasLockfile {
+			score += 0.25
+		}
+		if sig.hasCIWorkflow {
+			score += 0.20
+		}
+		if sig.sourceFiles > 0 {
+			score += 0.10
+		}
+		details["manifest_present"] = sig.hasBuildTool
 
 	default:
-		score = 0.85
+		if sig.sourceFiles > 0 {
+			score += 0.50
+		}
+		if sig.docFiles > 0 {
+			score += 0.25
+		}
+		if sig.configFiles > 0 {
+			score += 0.25
+		}
 		details["custom"] = true
 	}
 
-	score = math.Round(score*100) / 100
+	score = math.Round(math.Min(1.0, math.Max(0.0, score))*100) / 100
 	breached := score < vec.Threshold
 	status := "passing"
 	if breached {

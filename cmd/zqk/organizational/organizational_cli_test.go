@@ -533,3 +533,25 @@ func TestOrganizationalAnalyzeImpactAndPropagate_Execution(t *testing.T) {
 		t.Errorf("expected complete message in output, got: %s", outPropApply)
 	}
 }
+
+func TestRecordChange_DisclosesDraftPlaneAndPromoteCommand(t *testing.T) {
+	testRoot, _, cleanup := setupOrgCliWorkspace(t)
+	defer cleanup()
+
+	changeID := "OCH-DRAFT-001"
+	cmd := NewRecordChangeCmd()
+	cmd.SetArgs([]string{"--id", changeID, "--change-type", "division_restructure", "--title", "Draft plane disclosure test"})
+	configureOrgCliCmd(cmd, testRoot)
+
+	var execErr error
+	out := captureStdoutCliOrg(t, func() { execErr = cmd.Execute() })
+	if execErr != nil {
+		t.Fatalf("record-change failed: %v", execErr)
+	}
+	if !strings.Contains(out, "draft plane") || !strings.Contains(out, "proposed") {
+		t.Errorf("expected output to disclose draft plane (proposed), got: %s", out)
+	}
+	if !strings.Contains(out, "object promote "+changeID) {
+		t.Errorf("expected output to include exact object promote command for %s, got: %s", changeID, out)
+	}
+}

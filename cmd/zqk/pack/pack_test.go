@@ -350,3 +350,30 @@ func TestPackCLI_BuiltinSwarmPacks(t *testing.T) {
 		}
 	}
 }
+
+func TestPackSeal_WritesToStdoutNotStderr(t *testing.T) {
+	packDir := t.TempDir()
+	initCmd := newInitCmd()
+	var initOut, initErr bytes.Buffer
+	initCmd.SetOut(&initOut)
+	initCmd.SetErr(&initErr)
+	initCmd.SetArgs([]string{packDir})
+	if err := initCmd.Execute(); err != nil {
+		t.Fatalf("pack init failed: %v", err)
+	}
+
+	sealCmd := newSealCmd()
+	var stdout, stderr bytes.Buffer
+	sealCmd.SetOut(&stdout)
+	sealCmd.SetErr(&stderr)
+	sealCmd.SetArgs([]string{packDir})
+	if err := sealCmd.Execute(); err != nil {
+		t.Fatalf("pack seal failed: %v", err)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("expected empty stderr, got: %q", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Cryptographically sealed pack") {
+		t.Errorf("expected seal summary on stdout, got: %q", stdout.String())
+	}
+}

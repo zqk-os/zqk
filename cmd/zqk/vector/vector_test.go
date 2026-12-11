@@ -173,3 +173,42 @@ func TestVectorCmd_SteerNaturalLanguage(t *testing.T) {
 		t.Fatalf("expected VEC-RELIABILITY to be steered, got:\n%s", out)
 	}
 }
+
+func TestVectorCmd_WritesToStdoutNotStderr(t *testing.T) {
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", t.TempDir())
+
+	t.Run("list json writes to stdout", func(t *testing.T) {
+		cmd := NewVectorCmd()
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"list", "-f", "json"})
+		if err := cmd.ExecuteContext(context.Background()); err != nil {
+			t.Fatalf("vector list -f json failed: %v", err)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("expected empty stderr, got: %q", stderr.String())
+		}
+		if !strings.Contains(stdout.String(), `"id": "VEC-SECURITY"`) {
+			t.Errorf("expected JSON on stdout, got: %q", stdout.String())
+		}
+	})
+
+	t.Run("evaluate json writes to stdout and reports 0 for empty project", func(t *testing.T) {
+		cmd := NewVectorCmd()
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"evaluate", "--all", "-f", "json"})
+		if err := cmd.ExecuteContext(context.Background()); err != nil {
+			t.Fatalf("vector evaluate --all -f json failed: %v", err)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("expected empty stderr, got: %q", stderr.String())
+		}
+		if !strings.Contains(stdout.String(), `"overall_health_score": 0`) {
+			t.Errorf("expected overall_health_score: 0 on stdout for empty project, got: %q", stdout.String())
+		}
+	})
+}
