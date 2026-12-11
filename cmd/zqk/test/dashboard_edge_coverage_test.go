@@ -8,6 +8,8 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
 func TestAppendUniqueRef_EdgeCases(t *testing.T) {
@@ -180,6 +182,15 @@ func TestHandleReferenceLinkedLocked_AndLineageGuards(t *testing.T) {
 
 	// Link backlog item and requirement (with valid projectRoot so refreshLineageLocked runs).
 	s.projectRoot = t.TempDir()
+	t.Cleanup(func() {
+		var fs *storage.FileObjectStorage
+		if concrete, ok := s.storage.(*storage.FileObjectStorage); ok {
+			fs = concrete
+		}
+		if err := testkit.RunStandardTeardown(testkit.TempProjectTeardown(s.projectRoot, fs)); err != nil {
+			t.Logf("storage teardown: %v", err)
+		}
+	})
 	s.handleReferenceLinkedLocked(&lifecycle.LifecycleEvent{
 		EventType:  lifecycle.EventTypeReferenceLinked,
 		Kind:       objects.KindTestCase,
