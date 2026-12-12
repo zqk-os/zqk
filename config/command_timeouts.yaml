@@ -336,4 +336,15 @@ rules:
     timeout: 2m
     idle_shutdown_duration: 2m
 
+  # LLM status/readiness & speed probe (llm status): probes /v1/models + completion tok/s;
+  # allow 5m for cold local model loads.
+  - pattern: "llm status"
+    timeout: 5m
+    idle_shutdown_duration: 5m
+
+  # LLM local serving launcher (llm serve): cold model loads can take several minutes.
+  - pattern: "llm serve"
+    timeout: 10m
+    idle_shutdown_duration: 10m
+
 

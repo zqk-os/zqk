@@ -1,0 +1,45 @@
+$schema: ../_schemas/command_spec.schema.json
+name: status [provider]
+short: Check model server health, readiness, served model, and tokens/sec speed
+description: |
+  Probes the configured or named model provider endpoint to report whether a
+  model server is listening, which model(s) it serves, its measured tokens per
+  second (tok/s), and circuit breaker state. Reports "no model server is
+  listening at <address>" when unreachable instead of falling back silently.
+args:
+  type: maximum
+  max: 1
+flags:
+  - name: model
+    type: string
+    default: ""
+    description: "Optional model override for the readiness and speed probe"
+  - name: base-url
+    type: string
+    default: ""
+    description: "Optional base URL override for the readiness and speed probe"
+  - name: timeout
+    type: duration
+    default: "2m"
+    description: "Probe deadline duration (sized for cold local model loads)"
+  - name: no-benchmark
+    type: bool
+    default: false
+    description: "Skip the lightweight completion benchmark and check endpoint readiness only"
+  - name: format
+    shorthand: f
+    type: string
+    default: "table"
+    description: "Output format (table, text, json, yaml)"
+help:
+  examples:
+    - comment: "Check readiness and tokens/sec of the configured provider"
+      command: "%s llm status"
+    - comment: "Check a specific local endpoint with JSON output"
+      command: "%s llm status huggingface-local --base-url http://127.0.0.1:8000/v1 -f json"
+    - comment: "Check readiness without running a completion benchmark"
+      command: "%s llm status --no-benchmark"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

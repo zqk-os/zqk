@@ -1,0 +1,57 @@
+$schema: ../_schemas/command_spec.schema.json
+name: serve <path-or-repo>
+short: Prepare or start a local OpenAI-compatible server for a Hugging Face checkpoint
+description: |
+  Uses the thin Hugging Face local serving adapter to pick a compatible local
+  inference runtime for the given checkpoint folder or Hub repository ID, print
+  exact install or launch instructions (or start the server with --start), and
+  register its OpenAI-compatible endpoint address as the active provider profile.
+args:
+  type: exact
+  exact: 1
+flags:
+  - name: runtime
+    type: string
+    default: ""
+    description: "Explicit local runtime to use (e.g. vllm, sglang, mlx_lm.server, llama-server, ollama)"
+  - name: host
+    type: string
+    default: "127.0.0.1"
+    description: "Bind host for the local serving endpoint"
+  - name: port
+    type: int
+    default: 0
+    description: "Bind port override (0 uses the runtime default port)"
+  - name: start
+    type: bool
+    default: false
+    description: "Launch the selected local runtime and wait for /v1/models readiness"
+  - name: register
+    type: bool
+    default: true
+    description: "Register the local endpoint in config/zqk.yaml as huggingface-local"
+  - name: project-root
+    type: string
+    default: ""
+    description: "Target project root directory containing config/zqk.yaml (defaults to current working directory)"
+  - name: timeout
+    type: duration
+    default: "10m"
+    description: "Cold model load readiness deadline when --start is enabled"
+  - name: format
+    shorthand: f
+    type: string
+    default: "text"
+    description: "Output format (text, table, json, yaml)"
+help:
+  examples:
+    - comment: "Show runtime command and register local endpoint for a checkpoint"
+      command: "%s llm serve /path/to/checkpoint"
+    - comment: "Start a local server and register it once ready"
+      command: "%s llm serve /path/to/checkpoint --start"
+    - comment: "Select a specific runtime and port"
+      command: "%s llm serve ./model.gguf --runtime llama-server --port 8080"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

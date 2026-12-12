@@ -40,7 +40,7 @@ func buildScratchInitRootCommand() *cobra.Command {
 		{"daemon", []string{"run", "top"}},
 		{"workflow", []string{"whats-next", "gen-trace-pipeline"}},
 		{"ambient", []string{"daemon"}},
-		{"llm", []string{"list", "select", "test"}},
+		{"llm", []string{"list", "select", "test", "inspect", "serve", "status"}},
 	} {
 		grp := &cobra.Command{Use: spec.group, Short: spec.group}
 		for _, sub := range spec.subs {

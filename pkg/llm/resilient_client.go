@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -400,9 +401,62 @@ func (r *ResilientClient) hasRealFallback() bool {
 	return r.secondary != nil || len(r.fallbacks) > 0
 }
 
+// ErrServerNotListening is matched via errors.Is when no model server is accepting connections at the configured endpoint.
+var ErrServerNotListening = errors.New("no model server is listening")
+
+// ServerNotListeningError reports that no model server is listening at Address.
+type ServerNotListeningError struct {
+	Address      string
+	BreakerState CircuitState
+	Cause        error
+}
+
+// Error returns a clear operator-facing error naming the unreachable address.
+func (e *ServerNotListeningError) Error() string {
+	addr := strings.TrimSpace(e.Address)
+	if addr == "" {
+		addr = "configured endpoint"
+	}
+	if e.BreakerState != "" && e.Cause != nil {
+		return fmt.Sprintf("no model server is listening at %s (circuit_breaker=%s): %v", addr, e.BreakerState, e.Cause)
+	}
+	if e.Cause != nil {
+		return fmt.Sprintf("no model server is listening at %s (%v)", addr, e.Cause)
+	}
+	return fmt.Sprintf("no model server is listening at %s", addr)
+}
+
+// Unwrap returns the underlying transport error.
+func (e *ServerNotListeningError) Unwrap() error {
+	return e.Cause
+}
+
+// Is allows errors.Is(err, ErrServerNotListening) matching.
+func (e *ServerNotListeningError) Is(target error) bool {
+	return target == ErrServerNotListening
+}
+
+// IsConnectionRefusedError reports whether err represents a TCP connection refused fault
+// (indicating no server is listening at the target address).
+func IsConnectionRefusedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "connection refused") ||
+		strings.Contains(s, "connectex: no connection could be made")
+}
+
 func (r *ResilientClient) wrapFailClosedError(err error, cb *CircuitBreaker) error {
 	if err == nil {
 		return nil
+	}
+	var notListeningErr *ServerNotListeningError
+	if errors.As(err, &notListeningErr) {
+		return err
 	}
 	var openErr *CircuitOpenError
 	if errors.As(err, &openErr) {
@@ -413,6 +467,17 @@ func (r *ResilientClient) wrapFailClosedError(err error, cb *CircuitBreaker) err
 		return err
 	}
 	if isNonRetryableLLMError(err) {
+		return err
+	}
+	if IsConnectionRefusedError(err) {
+		addr := firstNonEmpty(r.endpoint, r.provider)
+		if addr != "" {
+			breakerState := CircuitClosed
+			if cb != nil {
+				breakerState = cb.State()
+			}
+			return &ServerNotListeningError{Address: addr, BreakerState: breakerState, Cause: err}
+		}
 		return err
 	}
 	provider := firstNonEmpty(r.provider, r.endpoint)
