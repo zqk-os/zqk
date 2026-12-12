@@ -11,14 +11,14 @@ import (
 // so commands that bypass session middleware (whoami, attest, pre-edit hooks)
 // report the exact same per-seat account identity (#2813).
 func ResolveActiveAccountFromEnv(projectRoot string) (string, bool) {
-	if rawKey := strings.TrimSpace(zqkenv.APIKey().Get()); rawKey != "" {
-		if LooksLikeIssuedAPIKey(rawKey) {
-			if match, err := ResolveAPIKey(projectRoot, rawKey); err == nil && strings.TrimSpace(match.AccountID) != "" {
+	if rawCred := strings.TrimSpace(zqkenv.APIKey().Get()); rawCred != "" && projectRoot != "" {
+		if LooksLikeIssuedAPIKey(rawCred) {
+			if match, err := ResolveAPIKey(projectRoot, rawCred); err == nil && strings.TrimSpace(match.AccountID) != "" {
 				return strings.TrimSpace(match.AccountID), true
 			}
-		} else if strings.HasPrefix(rawKey, "ACC-") {
-			if projectRoot == "" || HasAccountInIndex(projectRoot, rawKey) {
-				return rawKey, true
+		} else if strings.HasPrefix(rawCred, "ACC-") {
+			if canonicalID, ok := LookupAccountIDInIndex(projectRoot, rawCred); ok {
+				return canonicalID, true
 			}
 		}
 	}
@@ -29,8 +29,8 @@ func ResolveActiveAccountFromEnv(projectRoot string) (string, bool) {
 
 	if agentID := strings.TrimSpace(zqkenv.AgentID().Get()); agentID != "" && projectRoot != "" {
 		seatAccountID := SeatAccountIDForAgent(agentID)
-		if seatAccountID != "" && HasAccountInIndex(projectRoot, seatAccountID) {
-			return seatAccountID, true
+		if canonicalID, ok := LookupAccountIDInIndex(projectRoot, seatAccountID); ok {
+			return canonicalID, true
 		}
 	}
 
