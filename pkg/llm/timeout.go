@@ -17,6 +17,9 @@ import (
 const (
 	// DefaultLocalLLMTimeout is the default per-request deadline for local/loopback LLM endpoints.
 	DefaultLocalLLMTimeout = 180 * time.Second
+	// DefaultColdLoadLLMTimeout is the deadline sized for cold local model checkpoint loads
+	// (e.g. loading multi-GB safetensors/GGUF weights into VRAM/RAM on first request).
+	DefaultColdLoadLLMTimeout = 600 * time.Second
 	// DefaultLLMTimeout is the default per-request deadline for remote LLM generation.
 	DefaultLLMTimeout = 300 * time.Second
 

@@ -25,3 +25,9 @@ subcommands:
     spec_ref: llm/select_command.yaml
   - name: test
     spec_ref: llm/test_command.yaml
+  - name: inspect
+    spec_ref: llm/inspect_command.yaml
+  - name: serve
+    spec_ref: llm/serve_command.yaml
+  - name: status
+    spec_ref: llm/status_command.yaml

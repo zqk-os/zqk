@@ -1,0 +1,30 @@
+$schema: ../_schemas/command_spec.schema.json
+name: inspect <path-or-repo>
+short: Inspect a local model checkpoint or Hugging Face Hub repository
+description: |
+  Reads checkpoint metadata (config.json, safetensors headers/index, GGUF files,
+  tokenizer_config.json, and model card frontmatter) from a local directory/file
+  or a Hugging Face Hub repository ID. Reports format, size on disk, estimated
+  RAM/VRAM requirements, mounted-bucket cache warnings, and compatible local
+  serving runtimes available on this machine.
+args:
+  type: exact
+  exact: 1
+flags:
+  - name: format
+    shorthand: f
+    type: string
+    default: "table"
+    description: "Output format (table, text, json, yaml)"
+help:
+  examples:
+    - comment: "Inspect a local checkpoint directory"
+      command: "%s llm inspect /path/to/checkpoint"
+    - comment: "Inspect a Hugging Face Hub repository ID"
+      command: "%s llm inspect Qwen/Qwen2.5-Coder-7B-Instruct"
+    - comment: "Output checkpoint metadata as JSON"
+      command: "%s llm inspect ./model.gguf -f json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

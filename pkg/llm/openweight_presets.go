@@ -16,6 +16,9 @@ const (
 	// First-party hosted model providers.
 	EngineOpenAI ProviderEngineType = "openai"
 	EngineGemini ProviderEngineType = "gemini"
+	// Hugging Face Hub hosted inference & locally served checkpoints.
+	EngineHuggingFace      ProviderEngineType = "huggingface"
+	EngineHuggingFaceLocal ProviderEngineType = "huggingface-local"
 )
 
 // OpenWeightProviderPreset defines a canonical model provider preset
@@ -160,12 +163,39 @@ func OpenWeightPresets() []OpenWeightProviderPreset {
 			LocalAirGapped:   false,
 			Capabilities:     openAICaps,
 		},
+		{
+			EngineType:       EngineHuggingFace,
+			DisplayName:      "Hugging Face Hub (Inference Router)",
+			BaseURL:          "https://router.huggingface.co/v1",
+			AuthEnvVar:       "HF_TOKEN",
+			DefaultModel:     "Qwen/Qwen2.5-Coder-32B-Instruct",
+			MaxContextTokens: 32768,
+			SupportsTools:    true,
+			LocalAirGapped:   false,
+			Capabilities:     openAICaps,
+		},
+		{
+			EngineType:       EngineHuggingFaceLocal,
+			DisplayName:      "Hugging Face (Local Checkpoint)",
+			BaseURL:          "http://127.0.0.1:8000/v1",
+			DefaultModel:     "local-checkpoint",
+			MaxContextTokens: 32768,
+			SupportsTools:    true,
+			LocalAirGapped:   true,
+			Capabilities:     openAICaps,
+		},
 	}
 }
 
 // LookupOpenWeightPreset looks up a preset by case-insensitive engine identifier.
 func LookupOpenWeightPreset(engine ProviderEngineType) (OpenWeightProviderPreset, bool) {
 	needle := ProviderEngineType(strings.ToLower(strings.TrimSpace(string(engine))))
+	switch needle {
+	case "hf":
+		needle = EngineHuggingFace
+	case "hf-local":
+		needle = EngineHuggingFaceLocal
+	}
 	for _, p := range OpenWeightPresets() {
 		if p.EngineType == needle {
 			return p, true

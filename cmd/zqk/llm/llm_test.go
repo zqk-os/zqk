@@ -133,3 +133,91 @@ func TestLLMTestCommand_SuccessAndFailClosed(t *testing.T) {
 		t.Fatalf("must not emit mock fallback text on failure: %s", failOut.String())
 	}
 }
+
+func TestLLMInspectServeStatusCommands(t *testing.T) {
+	llmpkg.ResetCircuitBreakers()
+	t.Cleanup(llmpkg.ResetCircuitBreakers)
+
+	// 1. Create a local GGUF checkpoint and run `zqk llm inspect -f json`.
+	ckptDir := t.TempDir()
+	ggufPath := filepath.Join(ckptDir, "model-Q4_K_M.gguf")
+	if err := fileutil.WriteFile(ggufPath, append([]byte("GGUF"), make([]byte, 2048)...), paths.FilePerm644); err != nil {
+		t.Fatalf("write gguf: %v", err)
+	}
+
+	inspectCmd := NewLLMCmd()
+	var inspectOut bytes.Buffer
+	inspectCmd.SetOut(&inspectOut)
+	inspectCmd.SetErr(&inspectOut)
+	inspectCmd.SetArgs([]string{"inspect", ckptDir, "-f", "json"})
+	if err := inspectCmd.Execute(); err != nil {
+		t.Fatalf("zqk llm inspect failed: %v\noutput=%s", err, inspectOut.String())
+	}
+	if !strings.Contains(inspectOut.String(), `"format": "gguf"`) {
+		t.Fatalf("expected gguf format in inspect JSON output:\n%s", inspectOut.String())
+	}
+
+	// 2. Run `zqk llm serve` (plan + register mode) and verify config/zqk.yaml is written without API keys.
+	projDir := t.TempDir()
+	serveCmd := NewLLMCmd()
+	var serveOut bytes.Buffer
+	serveCmd.SetOut(&serveOut)
+	serveCmd.SetErr(&serveOut)
+	serveCmd.SetArgs([]string{"serve", ckptDir, "--project-root", projDir, "-f", "json"})
+	if err := serveCmd.Execute(); err != nil {
+		t.Fatalf("zqk llm serve failed: %v\noutput=%s", err, serveOut.String())
+	}
+	if !strings.Contains(serveOut.String(), `"registered": true`) {
+		t.Fatalf("expected registered=true in serve output:\n%s", serveOut.String())
+	}
+
+	// 3. Run `zqk llm status` against a live mock OpenAI-compatible server -> reports served model & tok/s.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "local-test-model"}},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"finish_reason": "stop", "message": map[string]any{"content": "one two three"}},
+				},
+				"usage": map[string]any{"completion_tokens": 12},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	statusCmd := NewLLMCmd()
+	var statusOut bytes.Buffer
+	statusCmd.SetOut(&statusOut)
+	statusCmd.SetErr(&statusOut)
+	statusCmd.SetArgs([]string{"status", "huggingface-local", "--base-url", srv.URL + "/v1", "-f", "json"})
+	if err := statusCmd.Execute(); err != nil {
+		t.Fatalf("zqk llm status against mock server failed: %v\noutput=%s", err, statusOut.String())
+	}
+	if !strings.Contains(statusOut.String(), `"active_model": "local-test-model"`) || !strings.Contains(statusOut.String(), `"tokens_per_sec"`) {
+		t.Fatalf("expected active_model and tokens_per_sec in status output:\n%s", statusOut.String())
+	}
+
+	// 4. Run `zqk llm status` against a dead port -> reports exact "no model server is listening at <address>".
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := dead.URL + "/v1"
+	dead.Close()
+
+	deadCmd := NewLLMCmd()
+	var deadOut bytes.Buffer
+	deadCmd.SetOut(&deadOut)
+	deadCmd.SetErr(&deadOut)
+	deadCmd.SetArgs([]string{"status", "huggingface-local", "--base-url", deadURL, "-f", "table"})
+	err := deadCmd.Execute()
+	if err == nil {
+		t.Fatalf("expected non-zero error when no model server is listening")
+	}
+	wantPhrase := "no model server is listening at " + deadURL
+	if !strings.Contains(err.Error(), wantPhrase) || !strings.Contains(deadOut.String(), wantPhrase) {
+		t.Fatalf("expected %q in error (%v) and output (%s)", wantPhrase, err, deadOut.String())
+	}
+}

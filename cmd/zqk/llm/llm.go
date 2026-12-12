@@ -77,6 +77,9 @@ func NewLLMCmd() *cobra.Command {
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newSelectCmd())
 	cmd.AddCommand(newTestCmd())
+	cmd.AddCommand(newInspectCmd())
+	cmd.AddCommand(newServeCmd())
+	cmd.AddCommand(newStatusCmd())
 
 	cliapp.RequireSession(cmd, false)
 	cliapp.RequireStorage(cmd, false)
