@@ -467,28 +467,35 @@ func collectAgentOnboardFailures(onboardRes *agentonboard.Result, onboardErr err
 	return failures
 }
 
+// dirHasEntries reports whether dir exists and contains at least one entry.
+// An empty .zqk/process skeleton directory is treated as uninitialized (#2808).
+func dirHasEntries(dir string) bool {
+	entries, err := fileutil.ReadDir(dir)
+	return err == nil && len(entries) > 0
+}
+
 // isKernelInitialized reports whether projectRoot already contains an initialized ZQK kernel
-// (config/zqk.yaml or .zqk/process), distinguishing a full kernel from a partial .zqk/
-// directory left by pre-init `agent-onboard` or `mcp install` (#2701).
+// (config/zqk.yaml or non-empty .zqk/process), distinguishing a full kernel from a partial .zqk/
+// directory left by pre-init `agent-onboard` or `mcp install` (#2701, #2808).
 func isKernelInitialized(projectRoot string) bool {
 	if _, err := fileutil.Stat(filepath.Join(projectRoot, paths.ConfigDir, paths.ZqkConfigFileName)); err == nil {
 		return true
 	}
-	if _, err := fileutil.Stat(datacell.ProcessPrimaryDir(projectRoot)); err == nil {
+	if dirHasEntries(datacell.ProcessPrimaryDir(projectRoot)) {
 		return true
 	}
 	return false
 }
 
 // checkGreenfieldAlreadyInitialized guards greenfield init against overwriting an existing
-// initialized kernel while allowing clean non-destructive resume from a partial .zqk/ directory (#2701).
+// initialized kernel while allowing clean non-destructive resume from a partial .zqk/ directory (#2701, #2808).
 func checkGreenfieldAlreadyInitialized(projectRoot string, force bool, logger logging.Logger) error {
 	if force {
 		return nil
 	}
 	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
-	if _, err := fileutil.Stat(processDir); err == nil {
+	if dirHasEntries(processDir) {
 		return errfmt.Errorf("project already initialized (found %s directory). Use --force to overwrite or --legacy for existing project", paths.ProcessDir)
 	}
 	if _, err := fileutil.Stat(filepath.Join(projectRoot, paths.ConfigDir, paths.ZqkConfigFileName)); err == nil {

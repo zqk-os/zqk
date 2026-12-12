@@ -298,8 +298,25 @@ func Run(opts Options) (*Result, error) {
 		}
 		res.AgentsExported = agentsExported
 
+		var fileActions []map[string]string
+		for _, f := range primed {
+			action := "synced"
+			if opts.DryRun {
+				if fileutil.Exists(filepath.Join(root, f)) {
+					action = "would_overwrite"
+				} else {
+					action = "would_create"
+				}
+			}
+			fileActions = append(fileActions, map[string]string{"path": f, "action": action})
+		}
+		for _, f := range skipped {
+			fileActions = append(fileActions, map[string]string{"path": f, "action": "unchanged"})
+		}
+
 		primeDetail := map[string]any{
 			"files":                 primed,
+			"file_actions":          fileActions,
 			objects.FieldKeySkipped: skipped,
 			"pack_paths":            packPaths,
 			"skills_materialized":   skillRes.Materialized,
