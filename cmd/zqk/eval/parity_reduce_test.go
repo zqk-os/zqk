@@ -196,3 +196,54 @@ func TestEvalReduceCmd_BaselineProbeAndParityGate(t *testing.T) {
 	require.NotNil(t, redRes.PreservedSnapshot)
 	assert.FileExists(t, redRes.PreservedSnapshot.RecoverablePath)
 }
+
+func TestEvalParityCmd_RejectsMissingOriginalDirAndMissingTarget_GH2812(t *testing.T) {
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+
+	scenarioPath := filepath.Join(tmp, "scenarios.yaml")
+	require.NoError(t, fileutil.WriteStandardFile(scenarioPath, []byte(`scenarios:
+  - id: SC-1
+    task: Review the change
+    fixtures_dir: fx
+    held_out: false
+    rubric_id: review
+`)))
+	fxDir := filepath.Join(tmp, "fx")
+	require.NoError(t, fileutil.EnsureDir(fxDir))
+	require.NoError(t, fileutil.WriteStandardFile(filepath.Join(fxDir, "review.md"), []byte("# Review\n")))
+
+	// 1. Nonexistent --original-dir must fail and write no gate record.
+	cmdMissingDir := NewEvalCmd()
+	var buf bytes.Buffer
+	cmdMissingDir.SetOut(&buf)
+	cmdMissingDir.SetErr(&buf)
+	cmdMissingDir.SetArgs([]string{
+		"parity",
+		"--targets", "ASK-NOPE",
+		"--original-dir", filepath.Join(tmp, "does-not-exist"),
+		"--scenario-set", scenarioPath,
+	})
+	err := cmdMissingDir.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--original-dir")
+	assert.NoFileExists(t, filepath.Join(tmp, ".zqk", "eval", "parity", "ASK-NOPE.yaml"))
+
+	// 2. Existing --original-dir but unknown target must fail and write no gate record.
+	emptyDir := filepath.Join(tmp, "empty-originals")
+	require.NoError(t, fileutil.EnsureDir(emptyDir))
+	cmdMissingTarget := NewEvalCmd()
+	buf.Reset()
+	cmdMissingTarget.SetOut(&buf)
+	cmdMissingTarget.SetErr(&buf)
+	cmdMissingTarget.SetArgs([]string{
+		"parity",
+		"--targets", "ASK-NOPE",
+		"--original-dir", emptyDir,
+		"--scenario-set", scenarioPath,
+	})
+	err = cmdMissingTarget.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ASK-NOPE")
+	assert.NoFileExists(t, filepath.Join(tmp, ".zqk", "eval", "parity", "ASK-NOPE.yaml"))
+}
