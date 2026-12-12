@@ -1180,7 +1180,29 @@ func (gv *GoValidator) commitHashesGitMutationEvidenceErr(obj map[string]any, op
 	if root == "" {
 		return errGitEvidenceNoProjectRoot
 	}
-	return gitevidence.ValidateBacklogCommitHashesWithPlan(root, id, planRef, branchName, hashes)
+	repoRoot := resolveCommitEvidenceRepoRoot(root, obj)
+	return gitevidence.ValidateBacklogCommitHashesWithPlan(repoRoot, id, planRef, branchName, hashes)
+}
+
+// resolveCommitEvidenceRepoRoot lets a backlog_item point to a separate product git
+// repository via code_location (absolute or relative to the kernel project root) (#2804).
+func resolveCommitEvidenceRepoRoot(projectRoot string, obj map[string]any) string {
+	if obj == nil {
+		return projectRoot
+	}
+	codeLoc, _ := obj["code_location"].(string)
+	codeLoc = strings.TrimSpace(codeLoc)
+	if codeLoc == "" {
+		return projectRoot
+	}
+	candidate := codeLoc
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(projectRoot, candidate)
+	}
+	if info, err := fileutil.Stat(candidate); err == nil && info.IsDir() {
+		return filepath.Clean(candidate)
+	}
+	return projectRoot
 }
 
 func resolveValidationProjectRoot(options *ValidationOptions) string {

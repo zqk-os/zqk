@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -40,7 +41,7 @@ func resolveProjectRoot(cmd *cobra.Command) (string, error) {
 }
 
 func resolveIdentity(cmd *cobra.Command, projectRoot string) guard.IdentityRecord {
-	acct := strings.TrimSpace(zqkenv.AccountID().Get())
+	acct, _ := authcred.ResolveActiveAccountFromEnv(projectRoot)
 	if acct == emptyValue {
 		if sec := pkgctx.GetSecurityContext(cmd.Context()); sec != nil && strings.TrimSpace(sec.AccountID) != emptyValue {
 			acct = strings.TrimSpace(sec.AccountID)
