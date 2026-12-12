@@ -76,12 +76,13 @@ git tag -a vX.Y.Z -m "Release vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
-Pushing `vX.Y.Z` triggers `.github/workflows/release.yml`, which:
-- Cross-compiles all release archives via GoReleaser
+Pushing `vX.Y.Z` triggers `.github/workflows/release.yml` and `.github/workflows/publish-containers.yml`, which:
+- Cross-compiles all release archives via GoReleaser (keep `.goreleaser.yaml` deprecation-free under GoReleaser v2 — e.g. `archives.formats: [tar.gz]` rather than deprecated `archives.format`, verified via `goreleaser check` and `go test ./pkg/releasegate/...`)
 - Signs checksums with keyless Cosign (OIDC) and generates SPDX/CycloneDX SBOMs via Syft
 - Publishes the GitHub Release at `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z`
 - Updates the Homebrew formula in `zqk-os/homebrew-tap` (`Formula/zqk.rb`)
 - Runs the Docs Portal verification job
+- Builds and pushes multi-arch (`linux/amd64`, `linux/arm64`) container images to GHCR (`ghcr.io/zqk-os/zqk` and `ghcr.io/zqk-os/zqk-standalone` with `X.Y.Z`, `X.Y`, and `latest` tags for stable releases)
 
 ### Verifying & Manually Syncing Homebrew Tap (`zqk-os/homebrew-tap/Formula/zqk.rb`)
 
@@ -147,11 +148,12 @@ npm run build
 
 ## 6. Post-Release Verification & Hygiene
 
-- Verify all **4 public release surfaces** match `vX.Y.Z`:
+- Verify all **5 public release surfaces** match `vX.Y.Z`:
   1. **GitHub Releases + Cosign/Syft**: `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z` (release archives, `checksums.txt`, keyless Cosign signatures, and Syft SBOMs)
-  2. **Homebrew Tap**: `zqk-os/homebrew-tap/Formula/zqk.rb` (`version` and all 4 platform `sha256` digests match `checksums.txt`)
-  3. **Documentation Portal**: `https://docs.zqk.dev/docs/releases/vX.Y.Z.html`
-  4. **Marketing Website**: `https://zqk.dev`
+  2. **GHCR Container Images**: `ghcr.io/zqk-os/zqk:X.Y.Z` and `ghcr.io/zqk-os/zqk-standalone:X.Y.Z` (plus `latest` on non-prerelease tags, `linux/amd64` + `linux/arm64`)
+  3. **Homebrew Tap**: `zqk-os/homebrew-tap/Formula/zqk.rb` (`version` and all 4 platform `sha256` digests match `checksums.txt`)
+  4. **Documentation Portal**: `https://docs.zqk.dev/docs/releases/vX.Y.Z.html`
+  5. **Marketing Website**: `https://zqk.dev`
 - Re-run `zqk ci release-preflight` with full multi-surface parity flags to confirm zero version drift across local checkouts:
 
 ```bash
