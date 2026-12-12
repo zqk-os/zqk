@@ -28,10 +28,10 @@ func TestResolveActiveAccountFromEnv_GH2813(t *testing.T) {
 		t.Fatalf("ResolveActiveAccountFromEnv() = (%q, %v), want (ACC-AGENT-WORKER-A, true)", got, ok)
 	}
 
-	// Explicit ACC-* in ZQK_API_KEY takes precedence over ZQK_ACCOUNT_ID.
-	t.Setenv(zqkenv.APIKey().Name(), "ACC-AGENT-WORKER-B")
-	got, ok = ResolveActiveAccountFromEnv("")
-	if !ok || got != "ACC-AGENT-WORKER-B" {
-		t.Fatalf("ResolveActiveAccountFromEnv() = (%q, %v), want (ACC-AGENT-WORKER-B, true)", got, ok)
+	// Well-known ACC-SWARM-WORKER via ZQK_API_KEY resolves via index lookup without echoing raw env.
+	t.Setenv(zqkenv.APIKey().Name(), DefaultSwarmWorkerAccount)
+	got, ok = ResolveActiveAccountFromEnv(t.TempDir())
+	if !ok || got != DefaultSwarmWorkerAccount {
+		t.Fatalf("ResolveActiveAccountFromEnv() = (%q, %v), want (%s, true)", got, ok, DefaultSwarmWorkerAccount)
 	}
 }

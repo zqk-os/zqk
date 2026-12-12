@@ -89,18 +89,29 @@ func DefaultSwarmWorkerBoundAccount() BoundAccount {
 
 // HasAccountInIndex reports whether the given accountID exists in the project's account index.
 func HasAccountInIndex(projectRoot, accountID string) bool {
-	accountID = strings.TrimSpace(accountID)
-	if projectRoot == "" || accountID == "" {
-		return false
+	_, ok := LookupAccountIDInIndex(projectRoot, accountID)
+	return ok
+}
+
+// LookupAccountIDInIndex returns the canonical account ID stored in the project's
+// account index when candidate matches a registered account.
+func LookupAccountIDInIndex(projectRoot, candidate string) (string, bool) {
+	candidate = strings.TrimSpace(candidate)
+	if projectRoot == "" || candidate == "" {
+		return "", false
 	}
-	if accountID == DefaultSwarmWorkerAccount {
-		return true
+	if candidate == DefaultSwarmWorkerAccount {
+		return DefaultSwarmWorkerAccount, true
 	}
 	indexPath := paths.AccountIndexPath(projectRoot)
 	mappings := casMappings(projectRoot, indexPath)
 	if mappings == nil {
-		return false
+		return "", false
 	}
-	_, ok := mappings[accountID]
-	return ok
+	for id := range mappings {
+		if id == candidate {
+			return id, true
+		}
+	}
+	return "", false
 }
