@@ -31,7 +31,7 @@ jobs:
         uses: sigstore/cosign-installer@v3.9.1
 
       - name: Install Syft
-        uses: anchore/sbom-action/download-syft@v0.24.0
+        uses: anchore/sbom-action/download-syft@v0.24.4
 
       - name: Verify Human-Readable Release Notes Exist
         run: |
