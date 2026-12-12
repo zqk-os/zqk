@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // CheckpointFormat identifies the serialized weight format of a model checkpoint.
@@ -837,7 +839,7 @@ func parseSafetensorsIndex(path string) (int64, bool) {
 // parseSafetensorsHeader reads the 8-byte little-endian header length + JSON tensor index
 // from a .safetensors file to determine tensor dtype and total parameter count.
 func parseSafetensorsHeader(path string) (dtype string, params int64, ok bool) {
-	f, err := os.Open(path) //nolint:gosec // G304: user-selected checkpoint file inspection
+	f, err := fileutil.Open(path) //nolint:gosec // G304: user-selected checkpoint file inspection
 	if err != nil {
 		return "", 0, false
 	}
@@ -900,7 +902,7 @@ func parseSafetensorsHeader(path string) (dtype string, params int64, ok bool) {
 }
 
 func hasGGUFMagic(path string) bool {
-	f, err := os.Open(path) //nolint:gosec // G304: user-selected checkpoint file inspection
+	f, err := fileutil.Open(path) //nolint:gosec // G304: user-selected checkpoint file inspection
 	if err != nil {
 		return false
 	}
@@ -969,7 +971,7 @@ func findLocalHFCacheSnapshot(repoID string) string {
 }
 
 func readLimitedFile(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
+	f, err := fileutil.Open(path) //nolint:gosec // G304: reads checkpoint metadata files inside user-specified checkpoint folder
 	if err != nil {
 		return nil, err
 	}

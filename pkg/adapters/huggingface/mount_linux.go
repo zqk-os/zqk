@@ -4,10 +4,11 @@ package huggingface
 
 import (
 	"bufio"
-	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -52,7 +53,7 @@ func statPathMount(path string) (RawMountStats, error) {
 }
 
 func lookupProcMount(procMountsPath, targetPath string) (mountPoint, fsType, source string, ok bool) {
-	f, err := os.Open(procMountsPath) //nolint:gosec // G304: reads /proc/mounts for mount-table inspection
+	f, err := fileutil.Open(procMountsPath) //nolint:gosec // G304: reads /proc/mounts for mount-table inspection
 	if err != nil {
 		return "", "", "", false
 	}
