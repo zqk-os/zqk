@@ -25,7 +25,8 @@ builds:
       - -X github.com/zqk-os/zqk/cmd/zqk/app.buildDate={{.Date}}
 
 archives:
-  - format: tar.gz
+  - formats:
+      - tar.gz
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
 signs:
