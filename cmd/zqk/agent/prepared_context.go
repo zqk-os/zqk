@@ -199,14 +199,10 @@ func AssemblePreparedContext(
 		if err != nil {
 			return PreparedContext{}, errfmt.Newf("subgraph for %s", taskID).Wrap(err)
 		}
-		sanitized := make(map[string]any, len(task))
-		for k, v := range task {
-			sanitized[k] = v
-		}
+		sanitized := cloneWithoutGraphBloat(task)
 		if d, ok := sanitized[objects.FieldKeyDescription].(string); ok && len(d) > 1000 {
 			sanitized[objects.FieldKeyDescription] = d[:1000] + "... (truncated)"
 		}
-		stripGraphBloat(sanitized)
 		out.Task = sanitized
 		out.Deps = deps
 		out.DependencyCount = len(deps)

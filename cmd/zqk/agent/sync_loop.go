@@ -19,7 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentidle"
 	"github.com/zqk-os/zqk/pkg/audit"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -105,7 +105,7 @@ func QuerySubgraph(ctx context.Context, secCtx *storage.SecurityContext, sp stor
 		}
 
 		if currentID != taskID {
-			deps = append(deps, obj)
+			deps = append(deps, cloneWithoutGraphBloat(obj))
 		}
 
 		// Stop traversing upward if we found a concrete semantic payload, unless we're on the starting task.
@@ -131,11 +131,46 @@ func QuerySubgraph(ctx context.Context, secCtx *storage.SecurityContext, sp stor
 
 	traverse(taskID, 0)
 
-	for _, dep := range deps {
-		stripGraphBloat(dep)
-	}
-
 	return deps, nil
+}
+
+func isGraphBloatKey(k string) bool {
+	return k == objects.FieldKeyResolvedRelatedObjectRefs ||
+		k == objects.FieldKeyStatusHistory ||
+		k == objects.FieldKeyChangeLog ||
+		strings.HasPrefix(k, "resolved_")
+}
+
+// cloneWithoutGraphBloat returns a deep copy of obj with graph-bloat keys omitted,
+// without mutating obj or any nested maps/slices (safe for cached storage maps shared
+// across concurrent orchestrator workers).
+func cloneWithoutGraphBloat(obj map[string]any) map[string]any {
+	if obj == nil {
+		return nil
+	}
+	out := make(map[string]any, len(obj))
+	for k, v := range obj {
+		if isGraphBloatKey(k) {
+			continue
+		}
+		out[k] = cloneValueWithoutGraphBloat(v)
+	}
+	return out
+}
+
+func cloneValueWithoutGraphBloat(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return cloneWithoutGraphBloat(typed)
+	case []any:
+		cp := make([]any, len(typed))
+		for i, item := range typed {
+			cp[i] = cloneValueWithoutGraphBloat(item)
+		}
+		return cp
+	default:
+		return v
+	}
 }
 
 func stripGraphBloat(obj map[string]any) {
@@ -162,13 +197,13 @@ func stripGraphBloat(obj map[string]any) {
 }
 
 func buildContextBundle(task map[string]any, deps []map[string]any) ContextBundle {
-	stripGraphBloat(task)
-	for _, dep := range deps {
-		stripGraphBloat(dep)
+	clonedDeps := make([]map[string]any, len(deps))
+	for i, dep := range deps {
+		clonedDeps[i] = cloneWithoutGraphBloat(dep)
 	}
 	return ContextBundle{
-		Task:         task,
-		Dependencies: deps,
+		Task:         cloneWithoutGraphBloat(task),
+		Dependencies: clonedDeps,
 	}
 }
 

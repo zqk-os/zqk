@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentprompt"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/llm"
@@ -307,14 +307,10 @@ func NewExecuteCmd() *cobra.Command {
 				return errfmt.Newf("subgraph resolution failed for task %s", taskID).Wrap(err)
 			}
 
-			sanitizedTask := make(map[string]any)
-			for k, v := range task {
-				sanitizedTask[k] = v
-			}
+			sanitizedTask := cloneWithoutGraphBloat(task)
 			if desc, ok := sanitizedTask[objects.FieldKeyDescription].(string); ok && len(desc) > 1000 {
 				sanitizedTask[objects.FieldKeyDescription] = desc[:1000] + "... (truncated)"
 			}
-			stripGraphBloat(sanitizedTask)
 
 			bundle := ContextBundle{
 				Task:         sanitizedTask,
