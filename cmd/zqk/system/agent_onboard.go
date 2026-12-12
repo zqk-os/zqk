@@ -203,6 +203,12 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 		buf.WriteString("\n✓ Primed Workspace & Kernel Directives:\n")
 	}
 	if primeStage, ok := res.Stages[agentonboard.StagePrimeWorkspace]; ok {
+		overwrittenSet := map[string]bool{}
+		if ov, ok := primeStage.Detail["overwritten"].([]string); ok {
+			for _, f := range ov {
+				overwrittenSet[f] = true
+			}
+		}
 		if actions, ok := primeStage.Detail["file_actions"].([]map[string]string); ok && len(actions) > 0 && isDryRun {
 			for _, a := range actions {
 				switch a["action"] {
@@ -216,10 +222,21 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 			}
 		} else if files, ok := primeStage.Detail["files"].([]string); ok && len(files) > 0 {
 			for _, f := range files {
-				if isDryRun {
+				if overwrittenSet[f] {
+					buf.WriteString(fmt.Sprintf("  • Overwrote %s (backup saved to %s.bak)\n", f, f))
+				} else if isDryRun {
 					buf.WriteString(fmt.Sprintf("  • Would sync %s\n", f))
 				} else {
 					buf.WriteString(fmt.Sprintf("  • Synced %s\n", f))
+				}
+			}
+		}
+		if pruned, ok := primeStage.Detail["skills_pruned"].([]string); ok && len(pruned) > 0 {
+			for _, p := range pruned {
+				if isDryRun {
+					buf.WriteString(fmt.Sprintf("  • Would prune skill directory %s\n", p))
+				} else {
+					buf.WriteString(fmt.Sprintf("  • Pruned skill directory %s (backup saved under %s/backups/agent-onboard/%s)\n", p, paths.ProjectDataDir, p))
 				}
 			}
 		}

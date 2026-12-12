@@ -38,6 +38,29 @@ func validateGitRefToken(label, ref string) error {
 	return nil
 }
 
+// splitRepoCommitEntry parses an optional "<repo_path>:<sha>" entry for cross-repo
+// commit evidence (#2804). When no repo prefix is present (or prefix is not an
+// existing directory), it falls back to defaultRepoRoot and the raw entry.
+func splitRepoCommitEntry(defaultRepoRoot, rawEntry string) (string, string) {
+	idx := strings.LastIndex(rawEntry, ":")
+	if idx <= 0 || idx >= len(rawEntry)-1 {
+		return defaultRepoRoot, rawEntry
+	}
+	candidateRepo := strings.TrimSpace(rawEntry[:idx])
+	candidateSHA := strings.TrimSpace(rawEntry[idx+1:])
+	if candidateRepo == "" || candidateSHA == "" {
+		return defaultRepoRoot, rawEntry
+	}
+	resolvedRepo := candidateRepo
+	if !filepath.IsAbs(resolvedRepo) && defaultRepoRoot != "" {
+		resolvedRepo = filepath.Join(defaultRepoRoot, resolvedRepo)
+	}
+	if info, err := fileutil.Stat(resolvedRepo); err == nil && info.IsDir() {
+		return filepath.Clean(resolvedRepo), candidateSHA
+	}
+	return defaultRepoRoot, rawEntry
+}
+
 // ValidateBacklogCommitHashesWithPlan ensures commit_hashes are real non-merge commits that
 // change product paths and mention the backlog item id or priority plan id in the commit message.
 func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branchRef string, hashes []string) error {
@@ -65,15 +88,16 @@ func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branch
 
 	var last error
 	for _, raw := range hashes {
-		hash := strings.TrimSpace(raw)
-		if hash == "" {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
 			last = fmt.Errorf("commit_hashes contains an empty entry")
 			continue
 		}
+		entryRoot, hash := splitRepoCommitEntry(root, entry)
 		if err := validateGitRefToken("commit_hashes entry", hash); err != nil {
 			return err
 		}
-		if err := validateOne(root, bli, plan, branchRef, hash); err != nil {
+		if err := validateOne(entryRoot, bli, plan, branchRef, hash); err != nil {
 			return err
 		}
 	}
@@ -107,7 +131,7 @@ func ValidateBacklogCommitHashesWithPlan(repoRoot, backlogItemID, planID, branch
 func validateOne(repoRoot, bliID, planID, branchRef, hash string) error {
 	full, err := gitOutput(repoRoot, "rev-parse", "--verify", hash+"^{commit}")
 	if err != nil {
-		return fmt.Errorf("commit_hashes %q is not a resolvable git commit in %s: %w", hash, repoRoot, err)
+		return fmt.Errorf("commit_hashes %q is not a resolvable git commit in %s (for cross-repo work, set code_location on the backlog_item or use \"<repo_path>:<sha>\" in commit_hashes): %w", hash, repoRoot, err)
 	}
 	full = strings.TrimSpace(full)
 

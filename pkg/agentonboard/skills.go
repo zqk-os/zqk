@@ -613,6 +613,16 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 							if err := paths.MustNotDestroyProjectRoot(projectRoot, entryPath); err != nil {
 								return nil, err
 							}
+							if !isSymlink {
+								// Preserve user-authored skill directory under .zqk/backups/agent-onboard/ before removing (#2806).
+								backupAbs := filepath.Join(projectRoot, paths.ProjectDataDir, "backups", "agent-onboard", filepath.FromSlash(rel))
+								if mkErr := fileutil.EnsureDir(filepath.Dir(backupAbs)); mkErr == nil {
+									_ = fileutil.RemoveAll(backupAbs)
+									if mvErr := os.Rename(entryPath, backupAbs); mvErr == nil {
+										continue
+									}
+								}
+							}
 							_ = fileutil.RemoveAll(entryPath)
 						}
 					}

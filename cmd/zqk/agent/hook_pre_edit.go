@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/authcred"
 	"github.com/zqk-os/zqk/pkg/brand"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -135,7 +136,7 @@ func evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID string, 
 		return true, fmt.Sprintf("Pre-edit guard denied request: protected-path config unreadable (fail-closed): %v", protErr)
 	}
 
-	accountID := resolveHookAccountID(toolInput)
+	accountID := resolveHookAccountID(resolvedRoot, toolInput)
 	sessionID := resolveHookSessionID(hookSessionID, resolvedRoot)
 
 	for _, rawTarget := range targetPaths {
@@ -167,8 +168,8 @@ func evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID string, 
 	return false, ""
 }
 
-func resolveHookAccountID(toolInput map[string]any) string {
-	if acct := strings.TrimSpace(zqkenv.AccountID().Get()); acct != "" {
+func resolveHookAccountID(projectRoot string, toolInput map[string]any) string {
+	if acct, ok := authcred.ResolveActiveAccountFromEnv(projectRoot); ok {
 		return acct
 	}
 	if toolInput != nil {
