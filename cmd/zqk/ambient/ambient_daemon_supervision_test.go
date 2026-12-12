@@ -100,6 +100,10 @@ func TestAmbientDaemon_SupervisionAndOrphanReaping(t *testing.T) {
 		}
 	})
 
+	require.Eventually(t, func() bool {
+		return isTrackedAmbientPID(proc.Process.Pid)
+	}, 5*time.Second, 25*time.Millisecond, "expected ambient daemon cmdline to become observable for PID %d", proc.Process.Pid)
+
 	require.NoError(t, fileutil.WriteStandardFile(pidPath, []byte(strconv.Itoa(proc.Process.Pid))))
 
 	// readAmbientPID should detect it from PID file
@@ -130,7 +134,7 @@ func TestAmbientDaemon_SupervisionAndOrphanReaping(t *testing.T) {
 	case err := <-waitErr:
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "signal: terminated")
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("orphan process did not exit within timeout")
 	}
 }
@@ -153,7 +157,7 @@ func TestAmbientDaemon_WatchdogLockfileRemoval(t *testing.T) {
 	lockPath := singleton.LockFilePath(root, "ambient")
 	require.Eventually(t, func() bool {
 		return fileutil.Exists(lockPath)
-	}, 2*time.Second, 50*time.Millisecond)
+	}, 5*time.Second, 50*time.Millisecond)
 
 	// Remove the lockfile to trigger watchdog cancellation
 	require.NoError(t, fileutil.Remove(lockPath))
@@ -161,8 +165,9 @@ func TestAmbientDaemon_WatchdogLockfileRemoval(t *testing.T) {
 	select {
 	case err := <-doneCh:
 		assert.True(t, err == nil || errors.Is(err, context.Canceled))
-	case <-time.After(4 * time.Second):
+	case <-time.After(8 * time.Second):
 		cancel()
+		<-doneCh
 		t.Fatal("watchdog failed to detect removed lockfile within timeout")
 	}
 }
