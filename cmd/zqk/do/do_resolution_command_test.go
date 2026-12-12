@@ -228,7 +228,7 @@ func TestCycle136_OutputFormats(t *testing.T) {
 	err = yaml.Unmarshal([]byte(outYAML), &yamlMap)
 	require.NoError(t, err)
 	assert.Contains(t, outYAML, "BLI-FORMAT-TEST-001")
-	assert.Equal(t, "BLI-FORMAT-TEST-001", yamlMap["targetbliid"])
+	assert.Equal(t, "BLI-FORMAT-TEST-001", yamlMap["target_bli_id"])
 
 	// JSONL format
 	outJSONL, err := executeDoCycle136(t, p, secCtx, "BLI-FORMAT-TEST-001", "--dry-run", "-f", "jsonl")

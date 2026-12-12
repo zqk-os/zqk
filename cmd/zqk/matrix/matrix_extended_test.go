@@ -325,12 +325,12 @@ func TestMatrixReportDetailed(t *testing.T) {
 	// Direct matrix and profile flags
 	out, err := executeMatrixCmd(t, []string{"report", "--matrix", csvPath, "--profile", profPath})
 	require.NoError(t, err)
-	assert.Contains(t, out, "rowtotal")
+	assert.Contains(t, out, "row_total")
 
 	// Go only flag
 	outGo, err := executeMatrixCmd(t, []string{"report", "--matrix", csvPath, "--profile", profPath, "--go-only"})
 	require.NoError(t, err)
-	assert.Contains(t, outGo, "rowtotal")
+	assert.Contains(t, outGo, "row_total")
 }
 
 func TestMatrixValidateFailingMatrix(t *testing.T) {
