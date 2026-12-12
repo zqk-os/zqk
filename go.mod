@@ -12,7 +12,7 @@ require (
 	github.com/joho/godotenv v1.5.1
 	github.com/mattn/go-runewidth v0.0.31
 	github.com/mitchellh/go-ps v1.0.0
-	github.com/neo4j/neo4j-go-driver/v5 v5.28.6
+	github.com/neo4j/neo4j-go-driver/v5 v5.28.7
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
 	github.com/shirou/gopsutil/v3 v3.24.5
