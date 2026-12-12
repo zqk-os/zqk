@@ -21,7 +21,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/quality"
-	"gopkg.in/yaml.v3"
 )
 
 // FormatHandler handles output formatting for commands
@@ -668,32 +667,7 @@ func (h *FormatHandlerWithPermissions) SetPermissionChecker(checker PermissionCh
 	)
 }
 
-// yamlMarshal encodes structured CLI output as YAML (used for --format yaml and table’s structured view).
-// Structs are round-tripped through JSON first so YAML keys match JSON snake_case field names
-// (e.g., desired_state, from_agent_id) even when structs only declare json tags.
-func yamlMarshal(data any) ([]byte, error) {
-	if jsonBytes, err := json.Marshal(data); err == nil {
-		var node yaml.Node
-		if uerr := yaml.Unmarshal(jsonBytes, &node); uerr == nil {
-			clearYAMLNodeStyles(&node)
-			if node.Kind == yaml.DocumentNode && len(node.Content) == 1 {
-				return yaml.Marshal(node.Content[0])
-			}
-			return yaml.Marshal(&node)
-		}
-	}
-	return yaml.Marshal(data)
-}
-
-func clearYAMLNodeStyles(node *yaml.Node) {
-	if node == nil {
-		return
-	}
-	node.Style = 0
-	for _, child := range node.Content {
-		clearYAMLNodeStyles(child)
-	}
-}
+// yamlMarshal is implemented in yaml_marshal.go.
 
 // InitializeDefaultHandlers registers default format handlers
 func InitializeDefaultHandlers() {

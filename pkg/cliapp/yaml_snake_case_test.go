@@ -2,9 +2,11 @@ package cli
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestYAMLFormatHandler_UsesJSONSnakeCaseKeys(t *testing.T) {
@@ -35,4 +37,41 @@ func TestYAMLFormatHandler_UsesJSONSnakeCaseKeys(t *testing.T) {
 	assert.NotContains(t, out, "desiredstate:")
 	assert.NotContains(t, out, "fromagentid:")
 	assert.NotContains(t, out, "workitemref:")
+}
+
+func TestYAMLFormatHandler_PreservesYAMLTagPriorityDurationAndUntaggedLowercase(t *testing.T) {
+	t.Parallel()
+
+	type mixedPayload struct {
+		Window      time.Duration `json:"window" yaml:"window"`
+		Summary     string        `yaml:"summary"`
+		ProjectRoot string
+		JSONOnly    string `json:"json_only,omitempty"`
+		Omitted     string `json:"omitted,omitempty"`
+	}
+
+	in := mixedPayload{
+		Window:      7 * 24 * time.Hour,
+		Summary:     "healthy",
+		ProjectRoot: "/tmp/proj",
+		JSONOnly:    "enabled",
+	}
+
+	handler := &YAMLFormatHandler{}
+	outBytes, err := handler.Format(in)
+	require.NoError(t, err)
+	out := string(outBytes)
+
+	assert.Contains(t, out, "window: 168h0m0s")
+	assert.Contains(t, out, "summary: healthy")
+	assert.Contains(t, out, "projectroot: /tmp/proj")
+	assert.Contains(t, out, "json_only: enabled")
+	assert.NotContains(t, out, "omitted:")
+
+	// Verify round-trip unmarshaling into time.Duration succeeds.
+	var decoded mixedPayload
+	require.NoError(t, yaml.Unmarshal(outBytes, &decoded))
+	assert.Equal(t, in.Window, decoded.Window)
+	assert.Equal(t, in.Summary, decoded.Summary)
+	assert.Equal(t, in.ProjectRoot, decoded.ProjectRoot)
 }

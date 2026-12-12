@@ -86,7 +86,7 @@ func TestUICmd_ContextFormatInheritance(t *testing.T) {
 	out, err := execUIWithContext(t, cliCtx, nil, "--tab", "health")
 	require.NoError(t, err)
 	assert.NotEmpty(t, out)
-	assert.Contains(t, out, "ProjectRoot:")
+	assert.Contains(t, out, "projectroot:")
 }
 
 func TestUICmd_Web_ZeroOrNegativePortFallback(t *testing.T) {
