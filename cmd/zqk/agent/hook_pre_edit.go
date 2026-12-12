@@ -113,17 +113,30 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: unable to resolve project root (fail-closed).")
 	}
 
+	if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookIn.SessionID, hookIn.ToolInput, targetPaths); denied {
+		return emitClaudeCodePreEditDenyWithReason(out, reason)
+	}
+
+	return nil
+}
+
+// evaluateProtectedWriteTargets checks candidate targetPaths against .zqk/process/ and
+// project-level protected paths, requiring a live signed grant for protected writes.
+func evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID string, toolInput map[string]any, targetPaths []string) (bool, string) {
+	if len(targetPaths) == 0 {
+		return false, ""
+	}
 	canonicalRoot := canonicalizeHookPath(resolvedRoot)
 	canonicalProcessDir := canonicalizeHookPath(filepath.Join(resolvedRoot, paths.ProjectDataDir, paths.ProcessSubdir))
 
 	// Fail-closed: load protected-path set; if unreadable or malformed, deny writes.
 	protectedPatterns, protErr := guard.LoadProtectedPaths(resolvedRoot)
 	if protErr != nil {
-		return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf("Pre-edit guard denied request: protected-path config unreadable (fail-closed): %v", protErr))
+		return true, fmt.Sprintf("Pre-edit guard denied request: protected-path config unreadable (fail-closed): %v", protErr)
 	}
 
-	accountID := resolveHookAccountID(hookIn.ToolInput)
-	sessionID := resolveHookSessionID(hookIn.SessionID, resolvedRoot)
+	accountID := resolveHookAccountID(toolInput)
+	sessionID := resolveHookSessionID(hookSessionID, resolvedRoot)
 
 	for _, rawTarget := range targetPaths {
 		resolvedTarget := rawTarget
@@ -132,7 +145,11 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		}
 		canonicalTarget := canonicalizeHookPath(resolvedTarget)
 		if isWithinProtectedProcessDir(canonicalTarget, canonicalProcessDir) {
-			return emitClaudeCodePreEditDeny(out)
+			exe := brand.ExecutableName()
+			return true, fmt.Sprintf(
+				"Direct edits under %s/ are prohibited; use '%s object update' or '%s new <kind>' instead.",
+				paths.ProcessDir, exe, exe,
+			)
 		}
 
 		// Check project-level protected paths/globs.
@@ -142,12 +159,12 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		}
 		if matched, _ := guard.MatchProtectedPath(relPath, protectedPatterns); matched {
 			if _, authErr := guard.AuthorizeProtectedWrite(resolvedRoot, relPath, accountID, sessionID, time.Now().UTC()); authErr != nil {
-				return emitClaudeCodePreEditDenyWithReason(out, authErr.Error())
+				return true, authErr.Error()
 			}
 		}
 	}
 
-	return nil
+	return false, ""
 }
 
 func resolveHookAccountID(toolInput map[string]any) string {
