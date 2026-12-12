@@ -128,7 +128,7 @@ func (b *TestCaseBuilder) addTestCaseFields() {
 			Dependencies("test runner.").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("File path, test identifier, or command to run the test.").
+			Purpose("File path, test identifier, or command to run the test. Invoked with linked criterion ID(s) as positional arguments; in batch mode (default), shared scripts run once with ZQK_TEST_BATCH=1 and ZQK_TEST_CRITERIA (exit 0 passes all linked criteria; non-zero falls back to isolated per-criterion execution).").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"automation",

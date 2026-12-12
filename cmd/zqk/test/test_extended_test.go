@@ -261,8 +261,11 @@ func TestRunCmd_DryRunAndExecution(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("run --dry-run failed: %v", err)
 	}
-	if !strings.Contains(buf.String(), "Executing Test Case: TST-RUN-TEST-001") {
-		t.Errorf("expected Executing Test Case in output, got: %s", buf.String())
+	if !strings.Contains(buf.String(), "Execution Plan (dry-run): TST-RUN-TEST-001") {
+		t.Errorf("expected Execution Plan (dry-run) in output, got: %s", buf.String())
+	}
+	if strings.Contains(buf.String(), "[PASS]") {
+		t.Errorf("dry-run output must not contain [PASS], got: %s", buf.String())
 	}
 
 	buf.Reset()
@@ -274,8 +277,11 @@ func TestRunCmd_DryRunAndExecution(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("run --all --dry-run failed: %v", err)
 	}
-	if !strings.Contains(buf.String(), "Executing Test Case: TST-RUN-TEST-001") {
-		t.Errorf("expected Executing Test Case in --all output, got: %s", buf.String())
+	if !strings.Contains(buf.String(), "Execution Plan (dry-run): TST-RUN-TEST-001") {
+		t.Errorf("expected Execution Plan (dry-run) in --all output, got: %s", buf.String())
+	}
+	if strings.Contains(buf.String(), "[PASS]") {
+		t.Errorf("dry-run --all output must not contain [PASS], got: %s", buf.String())
 	}
 }
 

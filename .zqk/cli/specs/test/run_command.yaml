@@ -8,6 +8,18 @@ description: |
   events that decrement the criteria counter in the test case. When all criteria complete,
   the test case reaches terminal completion, rippling completion up to requirements and goals.
 
+  Script invocation contract (path_or_id):
+  - Linked criterion ID(s) are passed as positional arguments to the test script.
+  - With --batch (default: true), shared runner scripts linked to multiple criteria are
+    invoked once with all criterion IDs as arguments, ZQK_TEST_BATCH=1, and
+    ZQK_TEST_CRITERIA="<id1> <id2> ...". A single exit code 0 marks every linked criterion
+    complete; a non-zero exit code triggers a fallback that re-runs the script once per
+    criterion in isolated mode.
+  - With --batch=false, the script is invoked once per criterion with that single criterion
+    ID and without ZQK_TEST_BATCH or ZQK_TEST_CRITERIA. Scripts that ignore their positional
+    arguments should inspect them or run with --batch=false to avoid marking untested criteria
+    complete.
+
 flags:
   - name: "criteria"
     type: "stringSlice"
@@ -31,7 +43,7 @@ flags:
   - name: "batch"
     type: "bool"
     default: true
-    description: "Execute shared runner scripts in batch mode (default: true)"
+    description: "Execute shared runner scripts once with all criterion IDs (sets ZQK_TEST_BATCH=1, ZQK_TEST_CRITERIA; exit 0 passes all, non-zero falls back to per-criterion re-run)"
 
 help:
   examples:

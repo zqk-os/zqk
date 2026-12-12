@@ -472,12 +472,33 @@ func RunTestCase(
 	}
 
 	if opts.DryRun {
-		for _, inv := range invocations {
-			result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
-				CriterionID: inv.CriterionID,
-				Command:     inv.Command,
-				Passed:      true,
-			})
+		batches := groupInvocations(invocations, projectRoot)
+		for _, batch := range batches {
+			isBatchCandidate := len(batch.invocations) > 1 && batch.runner != "" && !opts.NoBatch
+			if isBatchCandidate {
+				critIDs := make([]string, len(batch.invocations))
+				for i, inv := range batch.invocations {
+					critIDs[i] = inv.CriterionID
+				}
+				batchCmd := BuildBatchCommand(batch.runner, critIDs)
+				result.BatchedExecution = true
+				for _, inv := range batch.invocations {
+					result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
+						CriterionID: inv.CriterionID,
+						Command:     batchCmd,
+						Passed:      false,
+						Batched:     true,
+					})
+				}
+				continue
+			}
+			for _, inv := range batch.invocations {
+				result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
+					CriterionID: inv.CriterionID,
+					Command:     inv.Command,
+					Passed:      false,
+				})
+			}
 		}
 		result.Status = "planned"
 		return result, nil
@@ -552,6 +573,7 @@ func RunTestCase(
 			// Batch runner failed -> graceful fallback to isolated single-criterion execution
 			result.BatchedExecution = true
 			result.FallbackTriggered = true
+			result.FallbackExitCode = batchRes.ExitCode
 			logger := logging.GetLoggerFromProfile("system")
 			logging.Fluent(logger).Warn(fmt.Sprintf(
 				"Batch criteria execution failed for runner %s (exit code %d); falling back to isolated single-criterion execution",

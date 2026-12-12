@@ -52,4 +52,5 @@ type TestRunResult struct {
 	RequirementCompleted bool                 `json:"requirement_completed"`
 	BatchedExecution     bool                 `json:"batched_execution,omitempty"`
 	FallbackTriggered    bool                 `json:"fallback_triggered,omitempty"`
+	FallbackExitCode     int                  `json:"fallback_exit_code,omitempty"`
 }

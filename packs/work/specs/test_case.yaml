@@ -109,7 +109,7 @@ fields:
       dependencies: test runner.
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: File path, test identifier, or command to run the test.
+      purpose: File path, test identifier, or command to run the test. Invoked with linked criterion ID(s) as positional arguments; in batch mode (default), shared scripts run once with ZQK_TEST_BATCH=1 and ZQK_TEST_CRITERIA (exit 0 passes all linked criteria; non-zero falls back to isolated per-criterion execution).
       security: non-sensitive
       system_usage:
         - automation

@@ -78,12 +78,17 @@ func NewRunCmd() *cobra.Command {
 			}
 
 			totalRun := 0
+			totalPlanned := 0
 			totalPassed := 0
 			totalFailed := 0
 
 			for _, tcID := range testCaseIDs {
 				out := cmd.OutOrStdout()
-				fmt.Fprintf(out, "\n▶ Executing Test Case: %s\n", tcID)
+				if opts.DryRun {
+					fmt.Fprintf(out, "\n▶ Execution Plan (dry-run): %s\n", tcID)
+				} else {
+					fmt.Fprintf(out, "\n▶ Executing Test Case: %s\n", tcID)
+				}
 
 				result, err := testrunner.RunTestCase(ctx, sp, proc.ProjectRoot(), tcID, opts)
 				if err != nil {
@@ -92,8 +97,28 @@ func NewRunCmd() *cobra.Command {
 					continue
 				}
 
+				if opts.DryRun {
+					totalPlanned++
+					seenBatchCmds := make(map[string]bool)
+					for _, cr := range result.CriteriaResults {
+						if cr.Batched {
+							if !seenBatchCmds[cr.Command] {
+								seenBatchCmds[cr.Command] = true
+								fmt.Fprintf(out, "  • [PLAN] (batch) %s\n", cr.Command)
+							}
+							fmt.Fprintf(out, "      ↳ %s\n", cr.CriterionID)
+						} else {
+							fmt.Fprintf(out, "  • [PLAN] %s: %s\n", cr.CriterionID, cr.Command)
+						}
+					}
+					fmt.Fprintf(out, "  📋 Status: PLANNED | Criteria: %d planned (dry-run; no commands executed)\n",
+						result.TotalCriteria,
+					)
+					continue
+				}
+
 				totalRun++
-				if result.Status == "passed" || opts.DryRun {
+				if result.Status == "passed" {
 					totalPassed++
 				} else {
 					totalFailed++
@@ -122,7 +147,7 @@ func NewRunCmd() *cobra.Command {
 					tcStatusBadge = "COMPLETE"
 				}
 				if result.FallbackTriggered {
-					fmt.Fprintf(out, "  ⚠️  Batch execution failed; fell back to isolated single-criterion execution.\n")
+					fmt.Fprintf(out, "  ⚠️  Batch execution failed (exit code %d); re-ran each criterion in isolated single-criterion mode.\n", result.FallbackExitCode)
 				}
 				fmt.Fprintf(out, "  ⚡ Status: %s | Criteria: %d/%d passed | Test Case: [%s]\n",
 					strings.ToUpper(result.Status), result.PassedCriteria, result.TotalCriteria, tcStatusBadge,
@@ -132,9 +157,21 @@ func NewRunCmd() *cobra.Command {
 				}
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "\nTest Execution Summary: %d test case(s) run, %d passed, %d failed\n",
-				totalRun, totalPassed, totalFailed,
-			)
+			if opts.DryRun {
+				if totalFailed > 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "\nTest Execution Plan (dry-run): %d test case(s) planned (0 executed), %d failed to resolve\n",
+						totalPlanned, totalFailed,
+					)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "\nTest Execution Plan (dry-run): %d test case(s) planned (0 executed)\n",
+						totalPlanned,
+					)
+				}
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "\nTest Execution Summary: %d test case(s) run, %d passed, %d failed\n",
+					totalRun, totalPassed, totalFailed,
+				)
+			}
 
 			if totalFailed > 0 {
 				return errfmt.Errorf("%d test case(s) failed", totalFailed)

@@ -62,7 +62,7 @@ esac
 		t.Fatalf("RunTestCase failed: %v", err)
 	}
 
-	if !res.BatchedExecution || !res.FallbackTriggered || res.PassedCriteria != 2 || res.FailedCriteria != 1 || res.Status != "partial" {
+	if !res.BatchedExecution || !res.FallbackTriggered || res.FallbackExitCode != 1 || res.PassedCriteria != 2 || res.FailedCriteria != 1 || res.Status != "partial" {
 		t.Errorf("unexpected fallback result: %+v", res)
 	}
 
@@ -90,6 +90,51 @@ func TestBatchCriteriaExecution_NoBatchOption(t *testing.T) {
 	}
 
 	assertNoBatchInvocationLog(t, logPath, 2)
+}
+
+// GH-2821: Verifies DryRun reports Status="planned", Passed=false, and accurate batch vs isolated commands without running scripts.
+func TestBatchCriteriaExecution_DryRunPlannedNotPassed(t *testing.T) {
+	scriptTmpl := "#!/usr/bin/env bash\necho \"$@\" >> '%s'\nexit 0\n"
+	critIDs := []string{"CRIT-DRY-001", "CRIT-DRY-002", "CRIT-DRY-003"}
+	proj, logPath := setupBatchTestEnv(t, "run_dry_tests.sh", scriptTmpl, "GOAL-DRY-001", "REQ-DRY-001", "TST-DRY-001", critIDs)
+
+	resBatch, err := testrunner.RunTestCase(context.Background(), proj.FileStorage, proj.Root, "TST-DRY-001", testrunner.RunOptions{DryRun: true})
+	if err != nil {
+		t.Fatalf("DryRun (batch) failed: %v", err)
+	}
+	if resBatch.Status != "planned" || !resBatch.BatchedExecution || resBatch.PassedCriteria != 0 || resBatch.FailedCriteria != 0 {
+		t.Fatalf("unexpected dry-run batch result: %+v", resBatch)
+	}
+	for _, cr := range resBatch.CriteriaResults {
+		if cr.Passed {
+			t.Errorf("dry-run criterion %s must not have Passed=true", cr.CriterionID)
+		}
+		if !cr.Batched {
+			t.Errorf("dry-run batch criterion %s expected Batched=true", cr.CriterionID)
+		}
+		for _, id := range critIDs {
+			if !strings.Contains(cr.Command, id) {
+				t.Errorf("expected dry-run batch command %q to include %s", cr.Command, id)
+			}
+		}
+	}
+
+	resNoBatch, err := testrunner.RunTestCase(context.Background(), proj.FileStorage, proj.Root, "TST-DRY-001", testrunner.RunOptions{DryRun: true, NoBatch: true})
+	if err != nil {
+		t.Fatalf("DryRun (no-batch) failed: %v", err)
+	}
+	if resNoBatch.Status != "planned" || resNoBatch.BatchedExecution {
+		t.Fatalf("unexpected dry-run no-batch result: %+v", resNoBatch)
+	}
+	for _, cr := range resNoBatch.CriteriaResults {
+		if cr.Passed || cr.Batched {
+			t.Errorf("dry-run no-batch criterion %s expected Passed=false Batched=false, got %+v", cr.CriterionID, cr)
+		}
+	}
+
+	if _, statErr := fileutil.ReadFile(logPath); statErr == nil {
+		t.Errorf("expected dry-run not to execute script or create log file %s", logPath)
+	}
 }
 
 // setupBatchTestEnv initializes an isolated test project with goals, requirements, criteria, and a runner script.
