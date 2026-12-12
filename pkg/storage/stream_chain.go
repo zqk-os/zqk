@@ -188,7 +188,7 @@ func commitStreamChainTip(segmentPath string, tip streamChainTip) {
 	if data, err := json.Marshal(tip); err == nil {
 		tipPath := streamChainTipPath(segmentPath)
 		if mkErr := fileutil.EnsureDir(filepath.Dir(tipPath)); mkErr == nil {
-			_ = fileutil.WriteFile(tipPath, data, paths.FilePerm600)
+			_ = fileutil.WriteFileAtomic(tipPath, data, paths.FilePerm600)
 		}
 	}
 }
@@ -205,6 +205,7 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 
 	expectedPrev := StreamChainGenesisHash
 	lastHash := StreamChainGenesisHash
+	var hashesByCount []string
 	lineNum := 0
 
 	for scanner.Scan() {
@@ -274,6 +275,7 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 
 		expectedPrev = entryHash
 		lastHash = entryHash
+		hashesByCount = append(hashesByCount, entryHash)
 	}
 	if scanErr := scanner.Err(); scanErr != nil {
 		return entries, violations, errfmt.Newf("scan stream segment %s", segmentPath).Wrap(scanErr)
@@ -289,19 +291,45 @@ func VerifyStreamFileChain(streamKind, segmentPath string) (entries int, violati
 				Reason:     fmt.Sprintf("corrupted chain tip metadata: %v", unmarshalErr),
 			})
 		} else {
-			if tip.Count != entries {
+			switch {
+			case entries < tip.Count:
 				violations = append(violations, StreamChainViolation{
 					StreamKind: streamKind,
 					File:       segmentPath,
 					Reason:     fmt.Sprintf("entry count mismatch: segment has %d entries, chain tip expects %d (entry removed or truncated)", entries, tip.Count),
 				})
-			}
-			if tip.LastHash != emptyValue && tip.LastHash != lastHash {
-				violations = append(violations, StreamChainViolation{
-					StreamKind: streamKind,
-					File:       segmentPath,
-					Reason:     fmt.Sprintf("chain tip hash mismatch: segment ends at %q, tip expects %q", lastHash, tip.LastHash),
-				})
+				if tip.LastHash != emptyValue && tip.LastHash != lastHash {
+					violations = append(violations, StreamChainViolation{
+						StreamKind: streamKind,
+						File:       segmentPath,
+						Reason:     fmt.Sprintf("chain tip hash mismatch: segment ends at %q, tip expects %q", lastHash, tip.LastHash),
+					})
+				}
+			case entries == tip.Count:
+				if tip.LastHash != emptyValue && tip.LastHash != lastHash {
+					violations = append(violations, StreamChainViolation{
+						StreamKind: streamKind,
+						File:       segmentPath,
+						Reason:     fmt.Sprintf("chain tip hash mismatch: segment ends at %q, tip expects %q", lastHash, tip.LastHash),
+					})
+				}
+			case entries > tip.Count:
+				// A process exiting between segment append and .tip commit can leave the sidecar
+				// lagging behind an unbroken forward chain extension. Verify the segment matches
+				// the persisted tip exactly at tip.Count so rewrites/splices still fail closed.
+				if tip.Count > 0 && tip.LastHash != emptyValue {
+					if tip.Count > len(hashesByCount) || hashesByCount[tip.Count-1] != tip.LastHash {
+						gotAtTip := emptyValue
+						if tip.Count <= len(hashesByCount) {
+							gotAtTip = hashesByCount[tip.Count-1]
+						}
+						violations = append(violations, StreamChainViolation{
+							StreamKind: streamKind,
+							File:       segmentPath,
+							Reason:     fmt.Sprintf("chain tip hash mismatch: segment at entry %d is %q, tip expects %q", tip.Count, gotAtTip, tip.LastHash),
+						})
+					}
+				}
 			}
 		}
 	}
