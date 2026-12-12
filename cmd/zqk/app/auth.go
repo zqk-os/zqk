@@ -326,6 +326,11 @@ func runAuthWhoami(cmd *cobra.Command, _ []string) error {
 		ctx = context.Background()
 	}
 	secCtx := pkgctx.GetSecurityContext(ctx)
+	if envAcct, ok := authcred.ResolveActiveAccountFromEnv(projectRoot); ok {
+		if resolved, err := resolveSecurityContext(projectRoot, envAcct); err == nil && resolved != nil {
+			secCtx = resolved
+		}
+	}
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}

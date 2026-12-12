@@ -43,6 +43,8 @@ type ExportAgentsResult struct {
 	Vendor       VendorID `json:"vendor"`
 	PersonaCount int      `json:"persona_count"`
 	Written      []string `json:"written,omitempty"`
+	Overwritten  []string `json:"overwritten,omitempty"`
+	Backups      []string `json:"backups,omitempty"`
 	Skipped      []string `json:"skipped,omitempty"`
 	Pruned       []string `json:"pruned,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
@@ -125,6 +127,15 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 		}
 		if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
 			return res, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err)
+		}
+		if opts.Force && pathExists(abs) {
+			if prevBytes, rerr := fileutil.ReadFile(abs); rerr == nil && string(prevBytes) != string(stamped) {
+				bakAbs := abs + ".bak"
+				if berr := fileutil.WriteSecureFile(bakAbs, prevBytes); berr == nil {
+					res.Overwritten = append(res.Overwritten, relSlash)
+					res.Backups = append(res.Backups, relSlash+".bak")
+				}
+			}
 		}
 		if err := fileutil.WriteSecureFile(abs, stamped); err != nil {
 			return res, errfmt.Newf("write agent file %s", relSlash).Wrap(err)

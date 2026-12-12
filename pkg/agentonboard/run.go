@@ -229,6 +229,8 @@ func Run(opts Options) (*Result, error) {
 			return res, nil
 		}
 		primed, skipped = wr.Written, wr.Skipped
+		overwritten := append([]string(nil), wr.Overwritten...)
+		backups := append([]string(nil), wr.Backups...)
 		if len(wr.Warnings) > 0 {
 			res.Warnings = append(res.Warnings, wr.Warnings...)
 		}
@@ -290,6 +292,8 @@ func Run(opts Options) (*Result, error) {
 			if agentRes != nil {
 				agentsExported = agentRes.Written
 				primed = append(primed, agentRes.Written...)
+				overwritten = append(overwritten, agentRes.Overwritten...)
+				backups = append(backups, agentRes.Backups...)
 				skipped = append(skipped, agentRes.Skipped...)
 				if len(agentRes.Warnings) > 0 {
 					res.Warnings = append(res.Warnings, agentRes.Warnings...)
@@ -300,6 +304,8 @@ func Run(opts Options) (*Result, error) {
 
 		primeDetail := map[string]any{
 			"files":                 primed,
+			"overwritten":           overwritten,
+			"backups":               backups,
 			objects.FieldKeySkipped: skipped,
 			"pack_paths":            packPaths,
 			"skills_materialized":   skillRes.Materialized,
