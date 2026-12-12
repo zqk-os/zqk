@@ -10,9 +10,9 @@ import (
 // NewDomainCommandBuilder creates a new domain command
 func NewDomainCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("domain")
-	builder.WithShort("Domain ontology discovery and registration")
-	help := clipkg.DynamicHelpBuilder("Domain ontology discovery and registration")
-	help.WithDescriptionLines("Domain operations for discovering and registering domain ontologies.")
+	builder.WithShort("[EXPERIMENTAL] Domain ontology discovery and registration")
+	help := clipkg.DynamicHelpBuilder("[EXPERIMENTAL] Domain ontology discovery and registration")
+	help.WithDescriptionLines("[EXPERIMENTAL] Domain operations for discovering and registering domain ontologies.")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("The domain command group provides tools for:")
 	help.WithDescriptionLines("- Discovering registered domain ontologies (domain_registry objects)")

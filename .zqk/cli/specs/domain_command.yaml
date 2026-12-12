@@ -1,8 +1,8 @@
 $schema: _schemas/command_spec.schema.json
 name: domain
-short: Domain ontology discovery and registration
+short: "[EXPERIMENTAL] Domain ontology discovery and registration"
 description: |-
-    Domain operations for discovering and registering domain ontologies.
+    [EXPERIMENTAL] Domain operations for discovering and registering domain ontologies.
 
     The domain command group provides tools for:
     - Discovering registered domain ontologies (domain_registry objects)

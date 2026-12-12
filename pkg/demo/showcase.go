@@ -120,7 +120,8 @@ func (s *Showcase) printBanner() {
 	dim := color.New(color.Faint).SprintFunc()
 
 	fmt.Fprintln(s.out, dim(doubleLine))
-	fmt.Fprintf(s.out, "%s  %s\n", indentLeader, cyan("ZEN QUANTUM KERNEL (ZQK) — AUTONOMOUS ENGINEERING SHOWCASE"))
+	fmt.Fprintf(s.out, "%s  %s\n", indentLeader, cyan("[DEMO / RECORDED SIMULATION] ZEN QUANTUM KERNEL (ZQK) — AUTONOMOUS ENGINEERING SHOWCASE"))
+	fmt.Fprintf(s.out, "%s  %s\n", indentLeader, dim("Note: Simulated walkthrough with recorded sample hits and metrics (not live project data)"))
 	fmt.Fprintf(s.out, "%s  %s\n", indentLeader, dim("Verifiable AST Search • Cryptographic VDS Gates • Multi-Agent Swarms"))
 	fmt.Fprintln(s.out, dim(doubleLine))
 	fmt.Fprintln(s.out)

@@ -53,7 +53,9 @@ func NewConvergenceCmd() *cobra.Command {
 	cmd.AddCommand(nestStatusCmd)
 
 	// Add record-cvs-orchestrate-run subcommand
-	cmd.AddCommand(scheduler.NewRecordCvsOrchestrateRunCmd())
+	recordRunCmd := scheduler.NewRecordCvsOrchestrateRunCmd()
+	clipkg.DeclareAliasOf(recordRunCmd, "scheduler record-cvs-orchestrate-run")
+	cmd.AddCommand(recordRunCmd)
 
 	// Add convergence measure / overseer subcommands without duplicating
 	// veneer subcommands already registered above (e.g. nest-spawn, nest-link, nest-status).

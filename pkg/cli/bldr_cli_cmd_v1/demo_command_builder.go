@@ -10,11 +10,11 @@ import (
 // NewDemoCommandBuilder creates a new demo command
 func NewDemoCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("demo")
-	builder.WithShort("Interactive terminal showcase of ZQK capabilities")
-	help := clipkg.DynamicHelpBuilder("Interactive terminal showcase of ZQK capabilities")
-	help.WithDescriptionLines("Interactive terminal demonstration showcasing fast trigram-indexed zgrep AST search,")
+	builder.WithShort("[DEMO / RECORDED SIMULATION] Interactive terminal showcase of ZQK capabilities")
+	help := clipkg.DynamicHelpBuilder("[DEMO / RECORDED SIMULATION] Interactive terminal showcase of ZQK capabilities")
+	help.WithDescriptionLines("Interactive simulated walkthrough showcasing fast trigram-indexed zgrep AST search,")
 	help.WithDescriptionLines("Verifiable Delivery Standard (VDS) verification gates, and multi-agent coordination,")
-	help.WithDescriptionLines("concluding with a community star and fork invitation.")
+	help.WithDescriptionLines("concluding with a community star and fork invitation (recorded sample data, not live project output).")
 	help.AddExample("Run interactive terminal showcase", "zqk demo")
 	help.AddExample("Run automated non-interactive demonstration", "zqk demo --non-interactive")
 	help.AddExample("Run only the AST search showcase", "zqk demo --step ast")

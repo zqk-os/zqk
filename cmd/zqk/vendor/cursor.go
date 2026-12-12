@@ -33,5 +33,6 @@ func NewCursorPasteApplescriptCmd() *cobra.Command {
 	cmd.Aliases = []string{"paste-script"}
 	cmd.Short = "Print AppleScript for Cursor chat paste automation"
 	cmd.Long = "Prints the AppleScript used for Cursor IDE prompt paste automation. Respects ZQK_CURSOR_PASTE_PREFIX_STEPS."
+	clipkg.DeclareAliasOf(cmd, "scheduler print-ide-paste-applescript")
 	return cmd
 }

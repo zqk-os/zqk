@@ -18,8 +18,7 @@ func TestStaticFloor_CanonicalDomainCommandMappings(t *testing.T) {
 	expectedMappings := map[string][]string{
 		"object":   {"inspect", "mutate", "rollback", "new"},
 		"system":   {"validate", "pre-commit", "reports", "completion"},
-		"graph":    {"query", "join"},
-		"mesh":     {"sync"},
+		"graph":    {"query"},
 		"agent":    {"learn"},
 		"workflow": {"do"},
 		"service":  {"tray"},
@@ -54,8 +53,6 @@ func TestOperationalProof_ErgonomicsShortcutsExecution(t *testing.T) {
 		{{"rollback", "--help"}, {"object", "rollback", "--help"}},
 		{{"validate", "--help"}, {"system", "validate", "--help"}},
 		{{"query", "--help"}, {"graph", "query", "--help"}},
-		{{"join", "--help"}, {"graph", "join", "--help"}},
-		{{"sync", "--help"}, {"mesh", "sync", "--help"}},
 		{{"learn", "--help"}, {"agent", "learn", "--help"}},
 		{{"do", "--help"}, {"workflow", "do", "--help"}},
 		{{"reports", "--help"}, {"system", "reports", "--help"}},

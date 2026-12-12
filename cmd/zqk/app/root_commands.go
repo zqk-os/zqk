@@ -136,9 +136,10 @@ func registerCommands() {
 	autopilotCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(autopilotCmdInst)
 
-	// Top-level inspect command (shortcut for object inspect)
+	// Top-level inspect command (declared hidden alias for canonical `object inspect`)
 	inspectCmdInst := object.NewInspectCmd()
 	clipkg.RewriteSubcommandHelpPath(inspectCmdInst, "object inspect", "inspect")
+	clipkg.MarkDeclaredAlias(inspectCmdInst, "object inspect")
 	inspectCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(inspectCmdInst)
 
@@ -195,7 +196,6 @@ func registerCommands() {
 	// Graph operations group (reasoning and raw queries; graph.NewGraphCmd already registers 'query')
 	graphCmdInst := graph.NewGraphCmd()
 	graphCmdInst.GroupID = "advanced"
-	graphCmdInst.AddCommand(NewJoinCmd())
 	rootCmd.AddCommand(graphCmdInst)
 
 	// Ambient operations group
@@ -218,6 +218,7 @@ func registerCommands() {
 	}
 	// Top-level `version` — spec `.zqk/cli/specs/root/version_command.yaml` (same Run as utility version).
 	versionCmdInst := utility.NewRootVersionCmd()
+	clipkg.DeclareAliasOf(versionCmdInst, "utility version")
 	versionCmdInst.GroupID = "everyday" // Give it a more appropriate group
 	rootCmd.AddCommand(versionCmdInst)
 
@@ -228,6 +229,7 @@ func registerCommands() {
 
 	// Pre-commit background results (hook reads single file; jobs write category files)
 	precommitCmdInst := precommit.NewPreCommitCmd()
+	clipkg.DeclareAliasOf(precommitCmdInst, "system pre-commit")
 	precommitCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(precommitCmdInst)
 
@@ -241,16 +243,19 @@ func registerCommands() {
 	onboardCmdInst.Use = "onboard"
 	onboardCmdInst.Aliases = []string{"agent-onboard"}
 	onboardCmdInst.Short = "Interactive and headless multi-host onboarding wizard for Cursor, Claude Code, Cline, and Windsurf"
+	clipkg.DeclareAliasOf(onboardCmdInst, "system agent-onboard")
 	onboardCmdInst.GroupID = "getting_started"
 	rootCmd.AddCommand(onboardCmdInst)
 
 	// Top-level init command (zero-friction Day-0 onboarding)
 	initCmdInst := system.NewInitCmd()
+	clipkg.DeclareAliasOf(initCmdInst, "system init")
 	initCmdInst.GroupID = "getting_started"
 	rootCmd.AddCommand(initCmdInst)
 
 	// Top-level run command for portable swarm packages
 	runCmdInst := swarm.NewTopLevelRunCmd()
+	clipkg.DeclareAliasOf(runCmdInst, "swarm run")
 	runCmdInst.GroupID = "getting_started"
 	rootCmd.AddCommand(runCmdInst)
 
@@ -277,16 +282,19 @@ func registerCommands() {
 
 	// Tray: named shortcuts to zqk argv (.zqk/tray.yaml over embedded defaults)
 	trayCmdInst := tray.NewTrayCmd()
+	clipkg.DeclareAliasOf(trayCmdInst, "service tray")
 	trayCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(trayCmdInst)
 
 	// Draft templates (new) — shortcut; prefer object template for community orientation
 	newcmdCmdInst := newcmd.NewNewCmd()
+	clipkg.DeclareAliasOf(newcmdCmdInst, "object new")
 	newcmdCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(newcmdCmdInst)
 
 	// Reports group (AI metrics: PCS, EDD, D&B)
 	reportsCmdInst := reports.NewReportsCmd()
+	clipkg.DeclareAliasOf(reportsCmdInst, "system reports")
 	reportsCmdInst.GroupID = "integrations"
 	rootCmd.AddCommand(reportsCmdInst)
 
@@ -367,6 +375,7 @@ func registerCommands() {
 
 	// Rollback (lifecycle/maintenance snapshots: list, apply, reconstruct)
 	rollbackcmdCmdInst := rollbackcmd.NewRollbackCmd()
+	clipkg.DeclareAliasOf(rollbackcmdCmdInst, "object rollback")
 	rollbackcmdCmdInst.GroupID = "advanced"
 	rootCmd.AddCommand(rollbackcmdCmdInst)
 
@@ -377,6 +386,7 @@ func registerCommands() {
 
 	// Spec operations group (programmatic spec management, CRIT-9036)
 	specCmdInst := spec.NewSpecCmd()
+	clipkg.DeclareAliasOf(specCmdInst, "object spec")
 	specCmdInst.GroupID = "advanced"
 	rootCmd.AddCommand(specCmdInst)
 
@@ -413,12 +423,9 @@ func registerCommands() {
 	joinCmdInst.GroupID = "advanced"
 	rootCmd.AddCommand(joinCmdInst)
 
-	// Mesh: manage the federated economy
+	// Mesh: manage the federated economy (canonical `sync` lives at top level; do not duplicate under `mesh`)
 	meshCmdInst := mesh.NewMeshCmd()
 	meshCmdInst.GroupID = "advanced"
-	meshSyncCmd := synccmd.NewSyncCmd()
-	clipkg.RewriteSubcommandHelpPath(meshSyncCmd, "sync", "mesh sync")
-	meshCmdInst.AddCommand(meshSyncCmd)
 	rootCmd.AddCommand(meshCmdInst)
 
 	// Autonomy Inbox: human-in-the-loop proposal review
@@ -477,12 +484,14 @@ func registerCommands() {
 
 	// Service management: background supervisor, host units, and daemon lifecycles
 	serviceCmdInst := scheduler.NewServiceCmd()
+	clipkg.DeclareAliasOf(serviceCmdInst, "scheduler service")
 	serviceCmdInst.GroupID = "advanced"
 	serviceCmdInst.AddCommand(tray.NewTrayCmd())
 	rootCmd.AddCommand(serviceCmdInst)
 
-	// Job management: background scheduler job triggers, queues, history, and status
+	// Job management: declared hidden alias for canonical `scheduler`
 	jobCmdInst := job.NewJobCmd()
+	clipkg.MarkDeclaredAlias(jobCmdInst, "scheduler")
 	jobCmdInst.GroupID = "advanced"
 	rootCmd.AddCommand(jobCmdInst)
 

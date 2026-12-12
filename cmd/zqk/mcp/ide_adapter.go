@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
@@ -28,6 +29,7 @@ func NewIDEAdapterCmd() *cobra.Command {
 func NewCursorAdapterCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewMcpSvcCursorAdapterCommandBuilder()
 	cmd.RunE = runIDEAdapter
+	clipkg.DeclareAliasOf(cmd, "mcp ide-adapter")
 	return cmd
 }
 

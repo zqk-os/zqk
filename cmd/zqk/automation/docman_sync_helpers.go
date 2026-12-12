@@ -26,8 +26,8 @@ type DocmanSyncFlags struct {
 func parseDocmanSyncFlags(cmd *cobra.Command) (*DocmanSyncFlags, error) {
 	flags := &DocmanSyncFlags{}
 
-	// Get profile from command flags or default
-	profile := automationProfileAIAgent
+	// Default to system profile so structured JSON logs write to stderr and do not pollute stdout summary output.
+	profile := string(pkgctx.ProfileSystem)
 	if f := cmd.Flags().Lookup("context"); f != nil {
 		if val, err := cmd.Flags().GetString("context"); err == nil && val != emptyValue {
 			profile = val

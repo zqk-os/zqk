@@ -74,8 +74,14 @@ func outputTable(result *storagepkg.QueryResult, spec *objects.Spec, cmd *cobra.
 
 	var buf strings.Builder
 
-	// Get column widths using GetColumnWidth (respects --columns flag, spec display_length, or defaults)
+	// Get column widths using GetColumnWidth (respects --columns flag, spec display_length, or defaults).
+	// Always size the ID column to fit full job IDs so every listed ID is directly usable with `trigger`.
 	colID := clipkg.GetColumnWidth("id", cmd, spec, 12)
+	for _, obj := range result.Objects {
+		if n := len(getString(obj, "id")); n > colID {
+			colID = n
+		}
+	}
 	colJobType := clipkg.GetColumnWidth("job_type", cmd, spec, 28)
 	colTrigger := clipkg.GetColumnWidth("trigger_type", cmd, spec, 12)
 	colStatus := clipkg.GetColumnWidth("status", cmd, spec, 10)
@@ -96,7 +102,7 @@ func outputTable(result *storagepkg.QueryResult, spec *objects.Spec, cmd *cobra.
 
 	// Write each job
 	for _, obj := range result.Objects {
-		id := clipkg.TruncateString(getString(obj, "id"), colID)
+		id := getString(obj, "id")
 		jobType := clipkg.TruncateString(getString(obj, "job_type"), colJobType)
 		triggerType := clipkg.TruncateString(getString(obj, "trigger_type"), colTrigger)
 		status := clipkg.TruncateString(getString(obj, "status"), colStatus)

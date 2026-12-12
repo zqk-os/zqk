@@ -27,8 +27,8 @@ func listDomainRegistries(proc *cli.Processor, limit int) (*storage.QueryResult,
 // NewDomainCmd creates the domain command group
 func NewDomainCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
-		"Domain ontology discovery and registration",
-		"Domain operations for discovering and registering domain ontologies.",
+		"[EXPERIMENTAL] Domain ontology discovery and registration",
+		"[EXPERIMENTAL] Domain operations for discovering and registering domain ontologies.",
 		"",
 		"The domain command group provides tools for:",
 		"- Discovering registered domain ontologies (domain_registry objects)",

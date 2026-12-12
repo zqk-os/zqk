@@ -3,6 +3,8 @@ package mcp
 import (
 	"encoding/json"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -57,6 +59,9 @@ func runListTools(cmd *cobra.Command, out io.Writer, withCommand bool) error {
 	}
 
 	tools := mcp.ListExposedTools(initCtx, rootCmd, config, secCtx)
+	slices.SortFunc(tools, func(a, b mcp.Tool) int {
+		return strings.Compare(a.Name, b.Name)
+	})
 	format := strings.ToLower(strings.TrimSpace(string(cli.GetFormat(cmd))))
 	switch format {
 	case listToolsFormatJSON, listToolsFormatYAML:
@@ -108,29 +113,61 @@ func writeStructuredListTools(out io.Writer, format, profile string, tools []mcp
 	return nil
 }
 
+var equivalentCLICmdPattern = regexp.MustCompile(`Equivalent to '[^'\s]+\s+([^']+)'`)
+
+var curatedToolCommandPaths = map[string]string{
+	"whats_next":           "workflow whats-next",
+	"grep":                 "grep",
+	"prepare_context":      "agent prepare-context",
+	"feed_read":            "feed list",
+	"feed_wake":            "feed wake",
+	"test_run":             "test run",
+	"query":                "query",
+	"object_list":          "object list",
+	"object_get":           "object get",
+	"object_count":         "object count",
+	"object_create":        "object create",
+	"object_update":        "object update",
+	"object_delete":        "object delete",
+	"system_status":        "system status",
+	"system_check":         "system check",
+	"session_lease":        "agent claim",
+	"session_disconnect":   "agent release",
+	"session_list":         "object list zqk_session",
+	"report_pcs":           "reports pcs",
+	"report_edd":           "reports edd",
+	"report_dandb":         "reports dandb",
+	"workflow_whats_next":  "workflow whats-next",
+	"workflow_verify_done": "workflow verify-done",
+	"workflow_next_action": "workflow next-action",
+}
+
 // commandPathFromTool extracts the CLI command path from a tool's input schema if present
-// (e.g. _command_path default "object list"). Returns empty string if not found.
+// (e.g. _command_path default "object list"), falling back to curated tool mappings or
+// description metadata. Returns empty string if not found.
 func commandPathFromTool(t *mcp.Tool) string {
-	if t.InputSchema == nil {
-		return ""
+	if t.InputSchema != nil {
+		if schema, ok := t.InputSchema.(map[string]any); ok {
+			if props, ok := schema["properties"].(map[string]any); ok {
+				if cp, ok := props["_command_path"].(map[string]any); ok {
+					if def, ok := cp["default"].(string); ok && def != emptyValue {
+						return mcp.NormalizeCommandPath(def)
+					}
+					if c, ok := cp["const"].(string); ok && c != emptyValue {
+						return mcp.NormalizeCommandPath(c)
+					}
+				}
+			}
+		}
 	}
-	schema, ok := t.InputSchema.(map[string]any)
-	if !ok {
-		return ""
+	if t.Description != emptyValue {
+		if m := equivalentCLICmdPattern.FindStringSubmatch(t.Description); len(m) == 2 && strings.TrimSpace(m[1]) != emptyValue {
+			return mcp.NormalizeCommandPath(m[1])
+		}
 	}
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	cp, ok := props["_command_path"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	if def, ok := cp["default"].(string); ok && def != emptyValue {
-		return mcp.NormalizeCommandPath(def)
-	}
-	if c, ok := cp["const"].(string); ok && c != emptyValue {
-		return mcp.NormalizeCommandPath(c)
+	suffix := strings.TrimPrefix(t.Name, "zqk_")
+	if path, ok := curatedToolCommandPaths[suffix]; ok {
+		return mcp.NormalizeCommandPath(path)
 	}
 	return ""
 }

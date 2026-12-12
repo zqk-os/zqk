@@ -21,6 +21,7 @@ func NewLearnCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.NoArgs)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
+	cmd.Hidden = true
 	cli.RequireStorage(cmd, false)
 	cli.RequireSession(cmd, false)
 	cli.RequireSchedulerCheck(cmd, false)
