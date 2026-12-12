@@ -13,10 +13,10 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /build/bin/z
 # Stage 2: Build llama.cpp Server with CPU Optimization
 FROM alpine:3.21 AS llama-builder
 
-RUN apk add --no-cache build-base cmake git
+RUN apk add --no-cache build-base cmake git linux-headers
 WORKDIR /src
 RUN git clone --depth 1 https://github.com/ggerganov/llama.cpp.git . \
-    && cmake -B build -DLLAMA_BUILD_SERVER=ON -DCMAKE_BUILD_TYPE=Release \
+    && cmake -B build -DLLAMA_BUILD_SERVER=ON -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --config Release -j $(nproc) --target llama-server
 
 # Stage 3: Turnkey Standalone Appliance
