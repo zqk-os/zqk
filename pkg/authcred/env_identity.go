@@ -6,9 +6,21 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
+// ResolveSeatAccountFromAgentEnv resolves a registered per-seat account ID from
+// ZQK_AGENT_ID (e.g. "worker-a" -> "ACC-AGENT-WORKER-A") without reading API keys (#2813).
+func ResolveSeatAccountFromAgentEnv(projectRoot string) (string, bool) {
+	if agentID := strings.TrimSpace(zqkenv.AgentID().Get()); agentID != "" && projectRoot != "" {
+		seatAccountID := SeatAccountIDForAgent(agentID)
+		if canonicalID, ok := LookupAccountIDInIndex(projectRoot, seatAccountID); ok {
+			return canonicalID, true
+		}
+	}
+	return "", false
+}
+
 // ResolveActiveAccountFromEnv resolves an explicit caller account identity from
 // environment variables (ZQK_API_KEY, ZQK_ACCOUNT_ID, or ZQK_AGENT_ID seat mapping)
-// so commands that bypass session middleware (whoami, attest, pre-edit hooks)
+// so commands that bypass session middleware (whoami, pre-edit hooks)
 // report the exact same per-seat account identity (#2813).
 func ResolveActiveAccountFromEnv(projectRoot string) (string, bool) {
 	if rawCred := strings.TrimSpace(zqkenv.APIKey().Get()); rawCred != "" && projectRoot != "" {
@@ -27,14 +39,7 @@ func ResolveActiveAccountFromEnv(projectRoot string) (string, bool) {
 		return acct, true
 	}
 
-	if agentID := strings.TrimSpace(zqkenv.AgentID().Get()); agentID != "" && projectRoot != "" {
-		seatAccountID := SeatAccountIDForAgent(agentID)
-		if canonicalID, ok := LookupAccountIDInIndex(projectRoot, seatAccountID); ok {
-			return canonicalID, true
-		}
-	}
-
-	return "", false
+	return ResolveSeatAccountFromAgentEnv(projectRoot)
 }
 
 // SeatAccountIDForAgent normalizes an agent seat name (e.g. "worker-a") to its
