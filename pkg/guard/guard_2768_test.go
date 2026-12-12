@@ -471,3 +471,36 @@ func TestVerifyAttestation_WithoutLocalTrust_GitRef(t *testing.T) {
 	assert.True(t, res.Valid)
 	assert.True(t, res.AmendedByOverride)
 }
+
+func TestLoadLocalTrustedPublicKeys_ResolvesAccountRolesFromDisk_GH2814(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	keyDir := t.TempDir()
+	keyPath := filepath.Join(keyDir, "approver.priv")
+	priv, pubHex, err := GenerateExternalKeyPair(keyPath)
+	require.NoError(t, err)
+	require.NotNil(t, priv)
+
+	// Write CAS account with roles: [approver] on disk.
+	accountsDir := filepath.Join(root, ".zqk", "process", "accounts")
+	require.NoError(t, fileutil.MkdirAll(accountsDir, 0o755))
+	require.NoError(t, fileutil.WriteStandardFile(
+		filepath.Join(accountsDir, "ACC-APPROVER-1.yaml"),
+		[]byte("id: ACC-APPROVER-1\nkind: account\nroles:\n  - approver\n"),
+	))
+
+	// Write approvers.yaml WITHOUT duplicating roles (matching #2814 repro).
+	require.NoError(t, SaveApproversConfig(root, []ApproverBinding{
+		{AccountID: "ACC-APPROVER-1", PublicKey: pubHex},
+	}))
+
+	// Create target protected file and issue a one-time grant.
+	targetPath := filepath.Join(root, ".claude", "settings.json")
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(targetPath), 0o755))
+	require.NoError(t, fileutil.WriteStandardFile(targetPath, []byte(`{"hooks":{}}`)))
+
+	// Trusted key resolution must find pubHex from approvers.yaml + CAS account roles (no auditor.pub needed).
+	keys, err := loadLocalTrustedPublicKeys(root)
+	require.NoError(t, err)
+	assert.Contains(t, keys, pubHex)
+}
