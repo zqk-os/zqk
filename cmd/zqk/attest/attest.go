@@ -41,10 +41,19 @@ func resolveProjectRoot(cmd *cobra.Command) (string, error) {
 }
 
 func resolveIdentity(cmd *cobra.Command, projectRoot string) guard.IdentityRecord {
-	acct, _ := authcred.ResolveActiveAccountFromEnv(projectRoot)
+	acct := strings.TrimSpace(zqkenv.AccountID().Get())
 	if acct == emptyValue {
 		if sec := pkgctx.GetSecurityContext(cmd.Context()); sec != nil && strings.TrimSpace(sec.AccountID) != emptyValue {
-			acct = strings.TrimSpace(sec.AccountID)
+			secAcct := strings.TrimSpace(sec.AccountID)
+			if secAcct != pkgctx.SystemAccountID {
+				acct = secAcct
+			} else if seatAcct, ok := authcred.ResolveSeatAccountFromAgentEnv(projectRoot); ok {
+				acct = seatAcct
+			} else {
+				acct = secAcct
+			}
+		} else if seatAcct, ok := authcred.ResolveSeatAccountFromAgentEnv(projectRoot); ok {
+			acct = seatAcct
 		}
 	}
 	if acct == emptyValue {
