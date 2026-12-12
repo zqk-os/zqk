@@ -368,6 +368,7 @@ func TestNewCriteria_ReqFlagDoesNotPersistForbiddenRequirementRefs(t *testing.T)
 	if err := sp.Create(context.Background(), secCtx, seedReq); err != nil {
 		t.Fatalf("seed requirement: %v", err)
 	}
+	seedDraftTarget(t, testRoot, objects.KindGoal, relFlagsTestGoalID)
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
@@ -536,6 +537,7 @@ func indexString(s, sub string) int {
 // generic `new object` path, without duplicate refs.
 func TestNewObjectTestCase_ReqFlagPersistsRequirementRefs(t *testing.T) {
 	testRoot := setupRelationalFlagsTestEnv(t)
+	seedDraftTarget(t, testRoot, objects.KindRequirement, relFlagsTestReqID)
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
