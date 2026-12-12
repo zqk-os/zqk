@@ -1,8 +1,9 @@
 name: Publish Container Images
 
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -40,7 +41,8 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and Push Multi-Arch Image
         uses: docker/build-push-action@v7.4.0
@@ -84,7 +86,8 @@ jobs:
           images: ghcr.io/${{ github.repository }}-standalone
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and Push Multi-Arch Standalone Image
         uses: docker/build-push-action@v7.4.0
