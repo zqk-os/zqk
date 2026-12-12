@@ -290,17 +290,23 @@ func ResolveFileCredential(path, projectRoot string) (string, bool, error) {
 // NeedsSignedCredentialUpgrade reports whether the project-local credentials file at path
 // is missing, empty, unsigned (bare token), or fails cryptographic verification for projectRoot.
 // Valid signed envelopes return false so callers preserve existing valid credentials.
+// Reads directly from disk to avoid stale mtime-memoized reads when a credentials file is
+// tampered in-place with an identical byte length within the same filesystem mtime tick.
 func NeedsSignedCredentialUpgrade(path, projectRoot string) bool {
 	path = strings.TrimSpace(path)
 	if path == "" || !fileutil.IsRegularFile(path) {
 		return true
 	}
-	raw := ReadCredentialToken(path)
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	raw := strings.TrimSpace(string(data))
 	if raw == "" || !IsSignedCredentialEnvelope(raw) {
 		return true
 	}
-	_, err := VerifyCredentialEnvelope(raw, projectRoot)
-	return err != nil
+	_, verifyErr := VerifyCredentialEnvelope(raw, projectRoot)
+	return verifyErr != nil
 }
 
 func isProjectLocalCredential(credPath, projectRoot string) bool {
