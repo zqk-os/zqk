@@ -47,6 +47,9 @@ func TestGH1001_ApplyPriorityPlanRelationalFlags(t *testing.T) {
 func TestGH1001_PriorityPlanCliFlagsMapsToRelatedObjectRefs(t *testing.T) {
 	testRoot := setupTestProjectRoot(t)
 	require.NotEmpty(t, testRoot)
+	seedDraftTarget(t, testRoot, objects.KindRequirement, "REQ-1793942598159999000-1f95def0")
+	seedDraftTarget(t, testRoot, objects.KindGoal, "GOAL-1793942555877398000-0e265c48")
+	seedDraftTarget(t, testRoot, objects.KindPriorityPlan, "PRI-1793942634446815000-86ddef6c")
 
 	var outBuf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &outBuf)
@@ -94,6 +97,7 @@ func TestGH1001_PriorityPlanCliFlagsMapsToRelatedObjectRefs(t *testing.T) {
 func TestGH1005_FlushAndRefreshRequirementCASIndex(t *testing.T) {
 	testRoot := setupTestProjectRoot(t)
 	require.NotEmpty(t, testRoot)
+	seedCASTarget(t, testRoot, objects.KindGoal, "GOAL-TEST-001")
 
 	// Mint a CAS requirement directly
 	var outBuf bytes.Buffer

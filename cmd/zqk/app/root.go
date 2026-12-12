@@ -1014,14 +1014,10 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	// See internal/cli/command_requirements.go and docs/architecture/COMMAND_ORCHESTRATION.md.
 	req := cli.GetCommandRequirements(cmd, args)
 
-	// Pre-warm storage in background so expensive init overlaps with context load, scheduler
-	// check, tracker setup, etc. Use the global storage provider cache so we create once per
-	// project root per process; creating a new FileObjectStorage every time (no cache) caused
-	// init to block in HashRegistry.Save and hung commands (e.g. bulk delete) before they ran.
-	// Require storage initialization unconditionally for all commands (except help and init).
-	// This ensures a valid ZQK session can ALWAYS be established, enforcing global
-	// architectural integrity and preventing snowflake execution paths.
-	if !isHelpCommand && !isInitCommand && projectRoot != EmptyValue {
+	// Pre-warm storage in background only when an initialized .zqk directory already exists.
+	// Never create a .zqk skeleton before AuthMiddleware verifies kernel initialization (#2808).
+	hasProjectDataDir := projectRoot != EmptyValue && fileutil.Exists(paths.ProjectDataDirPath(projectRoot))
+	if !isHelpCommand && !isInitCommand && hasProjectDataDir {
 		objectStorageReady = make(chan struct {
 			p   storage.ObjectStorageProvider
 			err error
@@ -1037,8 +1033,10 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	// Initialize global log router with file destination if project root is available
-	rootPreRunInitFileLogging(cmd, projectRoot, isHelpCommand)
+	// Initialize global log router with file destination only when .zqk exists (#2808).
+	if hasProjectDataDir {
+		rootPreRunInitFileLogging(cmd, projectRoot, isHelpCommand)
+	}
 
 	// For help/version commands, create a minimal no-op context with system defaults only
 	// This keeps the pattern consistent without blocking on project/storage initialization

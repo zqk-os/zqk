@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,8 +90,67 @@ func toStringSlice(val any) []string {
 	}
 }
 
+func seedDraftTarget(t *testing.T, testRoot, kind, id string) {
+	t.Helper()
+	seedTargetObject(t, testRoot, kind, id, false)
+}
+
+func seedCASTarget(t *testing.T, testRoot, kind, id string) {
+	t.Helper()
+	seedTargetObject(t, testRoot, kind, id, true)
+}
+
+func seedTargetObject(t *testing.T, testRoot, kind, id string, promote bool) {
+	t.Helper()
+	sp, err := storage.NewFileObjectStorage(testRoot)
+	if err != nil {
+		t.Fatalf("create storage for seed %s: %v", id, err)
+	}
+	data := map[string]any{
+		objects.FieldKeyKind:          kind,
+		objects.FieldKeyID:            id,
+		objects.FieldKeyTitle:         "Seeded " + id,
+		objects.FieldKeyDescription:   "Seeded target object for relational flag test",
+		objects.FieldKeyNamespaceID:   "zqk:kernel",
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	if kind == objects.KindCriteria {
+		data["category"] = "functional"
+	}
+	ctx := context.Background()
+	if promote {
+		data[objects.FieldKeyStatus] = "active"
+		ctx = pkgctx.WithPromoteOnCreate(ctx)
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	if err := sp.Create(ctx, secCtx, data); err != nil {
+		t.Fatalf("seed target %s: %v", id, err)
+	}
+}
+
+func TestNew_RelationalFlags_RejectsDanglingGoal_GH2809(t *testing.T) {
+	testRoot := setupRelationalFlagsTestEnv(t)
+	_ = testRoot
+
+	var buf bytes.Buffer
+	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
+
+	cmd := NewNewCmd()
+	cmd.SetContext(ctx)
+	cmd.SetArgs([]string{"question", "--title", "probe", "--goal", "GOL-DOES-NOT-EXIST"})
+	err := cmd.Execute()
+	if err == nil {
+		t.Fatalf("expected error for dangling --goal GOL-DOES-NOT-EXIST, got nil")
+	}
+	if !strings.Contains(err.Error(), "failed to resolve target ID GOL-DOES-NOT-EXIST") {
+		t.Fatalf("expected ref-add-parity resolution error, got: %v", err)
+	}
+}
+
 func TestNew_RelationalFlags_BacklogItemWithReq(t *testing.T) {
 	testRoot := setupRelationalFlagsTestEnv(t)
+	seedDraftTarget(t, testRoot, objects.KindRequirement, "REQ-001")
+	seedDraftTarget(t, testRoot, objects.KindRequirement, "REQ-002")
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
@@ -111,6 +171,7 @@ func TestNew_RelationalFlags_BacklogItemWithReq(t *testing.T) {
 
 func TestNew_RelationalFlags_RequirementWithGoal(t *testing.T) {
 	testRoot := setupRelationalFlagsTestEnv(t)
+	seedDraftTarget(t, testRoot, objects.KindGoal, "GOAL-ROOT-001")
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
@@ -131,6 +192,8 @@ func TestNew_RelationalFlags_RequirementWithGoal(t *testing.T) {
 
 func TestNew_RelationalFlags_TestCaseWithCriteriaAndBli(t *testing.T) {
 	testRoot := setupRelationalFlagsTestEnv(t)
+	seedDraftTarget(t, testRoot, objects.KindCriteria, "CRIT-001")
+	seedDraftTarget(t, testRoot, objects.KindBacklogItem, "BLI-001")
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
@@ -155,6 +218,10 @@ func TestNew_RelationalFlags_TestCaseWithCriteriaAndBli(t *testing.T) {
 
 func TestNew_RelationalFlags_NewObjectSubcommand(t *testing.T) {
 	testRoot := setupRelationalFlagsTestEnv(t)
+	seedDraftTarget(t, testRoot, objects.KindPriorityPlan, "PRI-001")
+	seedDraftTarget(t, testRoot, objects.KindRequirement, "REQ-100")
+	seedDraftTarget(t, testRoot, objects.KindGoal, "GOAL-100")
+	seedDraftTarget(t, testRoot, objects.KindCriteria, "CRIT-100")
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
