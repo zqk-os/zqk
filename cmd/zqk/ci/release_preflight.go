@@ -76,6 +76,11 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	version, _ := cmd.Flags().GetString(flagVersion)
 	trimmedVersion := strings.TrimSpace(version)
 	skipGit, _ := cmd.Flags().GetBool(flagSkipGit)
+	if !skipGit {
+		if err := ensureGitRepoWithCommit(repoRoot, "ci release-preflight"); err != nil {
+			return errfmt.Errorf("release pre-flight failed: %w", err)
+		}
+	}
 	allowUntrackedRuntime, _ := cmd.Flags().GetBool(flagAllowUntrackedRuntime)
 	checkAll, _ := cmd.Flags().GetBool(flagCheckAll)
 	checkDocsParity, _ := cmd.Flags().GetBool(flagCheckDocsParity)

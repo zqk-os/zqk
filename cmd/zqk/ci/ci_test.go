@@ -251,8 +251,35 @@ func TestCICmd_MissingProjectRoot_Errors(t *testing.T) {
 	assert.Contains(t, err.Error(), "project root not found")
 }
 
+func markAsZQKSourceRepo(t *testing.T, repo string) {
+	t.Helper()
+	require.NoError(t, fileutil.WriteFile(filepath.Join(repo, "go.mod"), []byte("module github.com/zqk-os/zqk\n\ngo 1.22\n"), paths.FilePerm644))
+	mainDir := filepath.Join(repo, "cmd", "zqk")
+	require.NoError(t, fileutil.MkdirAll(mainDir, paths.FilePerm755))
+	require.NoError(t, fileutil.WriteFile(filepath.Join(mainDir, "main.go"), []byte("package main\nfunc main() {}\n"), paths.FilePerm644))
+}
+
+func TestCICmd_Init_RejectedInUserProject(t *testing.T) {
+	repo, _ := setupTestGitRepo(t)
+	t.Setenv("ZQK_PROJECT_ROOT", repo)
+
+	cmd := NewCICmd()
+	cmd.SetArgs([]string{"init"})
+	out := bytes.NewBuffer(nil)
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), out))
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "restricted to the zqk-os/zqk source repository")
+	assert.False(t, fileutil.Exists(filepath.Join(repo, ".github", "workflows", "zqk-audit.yml")))
+	assert.False(t, fileutil.Exists(filepath.Join(repo, "Formula", "zqk.rb")))
+}
+
 func TestCICmd_Init_DryRun(t *testing.T) {
 	repo, _ := setupTestGitRepo(t)
+	markAsZQKSourceRepo(t, repo)
 	t.Setenv("ZQK_PROJECT_ROOT", repo)
 
 	cmd := NewCICmd()
@@ -273,6 +300,7 @@ func TestCICmd_Init_DryRun(t *testing.T) {
 
 func TestCICmd_Init_ScaffoldLifecycle(t *testing.T) {
 	repo, _ := setupTestGitRepo(t)
+	markAsZQKSourceRepo(t, repo)
 	t.Setenv("ZQK_PROJECT_ROOT", repo)
 
 	cmd := NewCICmd()

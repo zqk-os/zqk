@@ -128,6 +128,10 @@ func TestWriteStructuredListTools_WithCommand(t *testing.T) {
 			Name:        "zqk_system_check",
 			Description: "Check system health",
 		},
+		{
+			Name:        "custom_unmapped_tool",
+			Description: "Synthetic unmapped tool",
+		},
 	}
 
 	t.Run("json with command_path", func(t *testing.T) {
@@ -139,10 +143,11 @@ func TestWriteStructuredListTools_WithCommand(t *testing.T) {
 		var payload listToolsPayload
 		require.NoError(t, json.Unmarshal([]byte(raw), &payload))
 		assert.Equal(t, mcpcore.ToolProfileKernel, payload.Profile)
-		assert.Equal(t, 2, payload.Count)
-		require.Len(t, payload.Tools, 2)
+		assert.Equal(t, 3, payload.Count)
+		require.Len(t, payload.Tools, 3)
 		assert.Equal(t, "object list", payload.Tools[0].CommandPath)
-		assert.Empty(t, payload.Tools[1].CommandPath)
+		assert.Equal(t, "system check", payload.Tools[1].CommandPath)
+		assert.Empty(t, payload.Tools[2].CommandPath)
 	})
 
 	t.Run("json omits command_path when withCommand is false", func(t *testing.T) {
@@ -158,9 +163,32 @@ func TestWriteStructuredListTools_WithCommand(t *testing.T) {
 		var payload listToolsPayload
 		require.NoError(t, yaml.Unmarshal(buf.Bytes(), &payload))
 		assert.Equal(t, mcpcore.ToolProfileKernel, payload.Profile)
-		assert.Equal(t, 2, payload.Count)
-		require.Len(t, payload.Tools, 2)
+		assert.Equal(t, 3, payload.Count)
+		require.Len(t, payload.Tools, 3)
 		assert.Equal(t, "object list", payload.Tools[0].CommandPath)
-		assert.Empty(t, payload.Tools[1].CommandPath)
+		assert.Equal(t, "system check", payload.Tools[1].CommandPath)
+		assert.Empty(t, payload.Tools[2].CommandPath)
 	})
+}
+
+func TestListToolsCmd_WithCommandAndDeterministicOrder(t *testing.T) {
+	out1 := executeListToolsForTest(t, "--with-command")
+	out2 := executeListToolsForTest(t, "--with-command")
+	assert.Equal(t, out1, out2, "mcp list-tools output must be deterministically sorted between runs")
+
+	lines := strings.Split(strings.TrimSpace(out1), "\n")
+	require.NotEmpty(t, lines)
+	hasCommandComment := false
+	for i := 1; i < len(lines); i++ {
+		namePrev := strings.Fields(lines[i-1])[0]
+		nameCurr := strings.Fields(lines[i])[0]
+		assert.LessOrEqual(t, namePrev, nameCurr, "tools must be sorted alphabetically")
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "  # ") {
+			hasCommandComment = true
+			break
+		}
+	}
+	assert.True(t, hasCommandComment, "--with-command must include '# <command>' annotations")
 }

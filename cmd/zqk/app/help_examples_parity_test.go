@@ -2,10 +2,14 @@ package app
 
 import (
 	"bytes"
+	"reflect"
+	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 )
 
 // TestHelpExamplesAndCommandTreeParity walks the full Cobra command tree and enforces
@@ -114,8 +118,122 @@ func TestHelpExamplesAndCommandTreeParity(t *testing.T) {
 		assertHelp([]string{"job", "list"}, []string{"zqk job list"}, []string{"zqk scheduler list"})
 		assertHelp([]string{"agent", "swarm"}, []string{"zqk agent swarm status"}, []string{"zqk swarm status"})
 		assertHelp([]string{"agent", "feed"}, []string{"zqk agent feed steer"}, []string{"zqk feed steer"})
-		assertHelp([]string{"mesh", "sync"}, []string{"zqk mesh sync github"}, []string{"zqk sync github"})
 		assertHelp([]string{"inspect"}, []string{"zqk inspect"}, []string{"zqk object inspect"})
 		assertHelp([]string{"object", "delete"}, []string{"zqk object delete BLI-626"}, []string{"zqk delete BLI-626"})
+		assertHelp([]string{"demo"}, []string{"[DEMO / RECORDED SIMULATION]"}, nil)
+		assertHelp([]string{"domain"}, []string{"[EXPERIMENTAL]"}, nil)
+		assertHelp([]string{"join"}, []string{"<peer-url>"}, nil)
+		assertHelp([]string{"mutate"}, []string{"--file", "-f, --format"}, []string{"-f, --file"})
 	})
+
+	// (e) Parity check rule (#2755 / #2773): two visible command paths may share an
+	// implementation only when one is a declared alias (clipkg.MarkDeclaredAlias).
+	t.Run("NoDuplicateVisibleImplementationsWithoutDeclaredAlias", func(t *testing.T) {
+		assertNoDuplicateVisibleImplementations(t, rootCmd)
+	})
+}
+
+func isEffectivelyVisible(cmd *cobra.Command) bool {
+	for cur := cmd; cur != nil; cur = cur.Parent() {
+		if cur.Hidden {
+			return false
+		}
+	}
+	return true
+}
+
+func isGenericWrapperFunc(name string) bool {
+	return strings.Contains(name, "pkg/cliapp.") ||
+		strings.Contains(name, "BindAsyncProgress") ||
+		strings.Contains(name, "WithProcessor") ||
+		strings.Contains(name, "NewCommandSpecBuilder")
+}
+
+func commandImplSignature(cmd *cobra.Command) string {
+	var ptr uintptr
+	if cmd.RunE != nil {
+		ptr = reflect.ValueOf(cmd.RunE).Pointer()
+	} else if cmd.Run != nil {
+		ptr = reflect.ValueOf(cmd.Run).Pointer()
+	}
+	if ptr == 0 {
+		return ""
+	}
+	fn := runtime.FuncForPC(ptr)
+	if fn == nil {
+		return ""
+	}
+	name := fn.Name()
+	if isGenericWrapperFunc(name) {
+		return ""
+	}
+	return name
+}
+
+func visibleSubcommandSignature(cmd *cobra.Command) string {
+	var subs []string
+	for _, sub := range cmd.Commands() {
+		if !sub.Hidden && sub.Name() != "help" && sub.Name() != "completion" {
+			subs = append(subs, sub.Name()+":"+strings.TrimSpace(sub.Short))
+		}
+	}
+	if len(subs) < 2 {
+		return ""
+	}
+	sort.Strings(subs)
+	return strings.Join(subs, "|")
+}
+
+func assertNoDuplicateVisibleImplementations(t *testing.T, root *cobra.Command) {
+	t.Helper()
+
+	// Track visible leaf implementations by function symbol name.
+	leafImpls := make(map[string][]string)
+	// Track visible parent command groups by their visible subcommand signature.
+	groupSigs := make(map[string][]string)
+
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if cmd != root && !isEffectivelyVisible(cmd) {
+			return
+		}
+		if cmd != root && !clipkg.HasDeclaredAliasAncestor(cmd) {
+			path := cmd.CommandPath()
+			if sig := commandImplSignature(cmd); sig != "" {
+				// Allow a parent command's default RunE to delegate to one of its own direct subcommands
+				// (e.g. `zqk agent usage` defaulting to `zqk agent usage report`).
+				delegatesToOwnChild := false
+				for _, sub := range cmd.Commands() {
+					if commandImplSignature(sub) == sig {
+						delegatesToOwnChild = true
+						break
+					}
+				}
+				if !delegatesToOwnChild {
+					leafImpls[sig] = append(leafImpls[sig], path)
+				}
+			}
+			if gsig := visibleSubcommandSignature(cmd); gsig != "" {
+				groupSigs[gsig] = append(groupSigs[gsig], path)
+			}
+		}
+		for _, sub := range cmd.Commands() {
+			if sub.Name() == "help" || sub.Name() == "completion" {
+				continue
+			}
+			walk(sub)
+		}
+	}
+	walk(root)
+
+	for impl, paths := range leafImpls {
+		if len(paths) > 1 {
+			t.Errorf("visible commands %v share implementation %q without one being a declared alias (use clipkg.MarkDeclaredAlias or remove duplicate)", paths, impl)
+		}
+	}
+	for _, paths := range groupSigs {
+		if len(paths) > 1 {
+			t.Errorf("visible command groups %v share identical subcommand trees without one being a declared alias (use clipkg.MarkDeclaredAlias or remove duplicate)", paths)
+		}
+	}
 }

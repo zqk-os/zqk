@@ -21,7 +21,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/quality"
-	"gopkg.in/yaml.v3"
 )
 
 // FormatHandler handles output formatting for commands
@@ -668,10 +667,7 @@ func (h *FormatHandlerWithPermissions) SetPermissionChecker(checker PermissionCh
 	)
 }
 
-// yamlMarshal encodes structured CLI output as YAML (used for --format yaml and table’s structured view).
-func yamlMarshal(data any) ([]byte, error) {
-	return yaml.Marshal(data)
-}
+// yamlMarshal is implemented in yaml_marshal.go.
 
 // InitializeDefaultHandlers registers default format handlers
 func InitializeDefaultHandlers() {

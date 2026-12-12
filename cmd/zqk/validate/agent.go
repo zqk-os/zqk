@@ -175,6 +175,12 @@ func RunValidateAgent(cmd *cobra.Command, args []string, proc *cli.Processor) er
 }
 
 func findChangedGoFiles(projectRoot string) ([]string, error) {
+	gitCheck := execwrap.Command("git", "rev-parse", "--verify", "HEAD")
+	gitCheck.Dir = projectRoot
+	if err := gitCheck.Run(); err != nil {
+		return nil, errfmt.Errorf("agent validate requires a git repository with at least one commit (run 'git init && git commit' first)")
+	}
+
 	cmd := execwrap.Command("git", "diff", "--name-only", "HEAD")
 	cmd.Dir = projectRoot
 	out, err := cmd.Output()

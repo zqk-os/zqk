@@ -31,6 +31,7 @@ import (
 	clicontext "github.com/zqk-os/zqk/pkg/cliapp/context"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/coordination"
+	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/diagnostics"
 	"github.com/zqk-os/zqk/pkg/dispatch"
 	"github.com/zqk-os/zqk/pkg/entitlements"
@@ -739,6 +740,20 @@ func init() {
 	paths.CLICommandName = execName
 	paths.SetNamespacePrefix(namespacePrefix)
 	rootCmd.Use = execName
+
+	// Resolve version string consistently between `zqk version` and `daemon recycle` (overseer.BuildVersion).
+	resolvedVersion := strings.TrimSpace(version)
+	if resolvedVersion == "" || resolvedVersion == "dev" {
+		if bv := overseer.BuildVersion(); bv != "" {
+			resolvedVersion = bv
+		}
+	} else {
+		overseer.SetBuildVersion(resolvedVersion)
+	}
+	if resolvedVersion != "" {
+		version = resolvedVersion
+		rootCmd.Version = resolvedVersion
+	}
 
 	// Set CLI version for compatibility checking
 	// This allows the migration detector to verify CLI version compatibility

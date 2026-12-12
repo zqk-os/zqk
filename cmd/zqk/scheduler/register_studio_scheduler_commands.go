@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -13,7 +14,9 @@ func registerStudioSchedulerCommands(cmd *cobra.Command) {
 	}
 	cmd.AddCommand(NewSubmitCmd())
 	cmd.AddCommand(NewPrintIDEPasteApplescriptCmd())
-	cmd.AddCommand(NewSchedulerConvergenceCmd())
+	convCmd := NewSchedulerConvergenceCmd()
+	clipkg.MarkDeclaredAlias(convCmd, "convergence")
+	cmd.AddCommand(convCmd)
 	cmd.AddCommand(NewTestFailuresCmd())
 	cmd.AddCommand(NewIssuesBundleHealthCmd())
 	cmd.AddCommand(NewRecordCvsOrchestrateRunCmd())

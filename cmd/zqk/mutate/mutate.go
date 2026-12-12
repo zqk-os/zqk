@@ -81,7 +81,7 @@ func runMutate(cmd *cobra.Command, args []string) error {
 			scriptStr = args[0]
 		}
 	} else {
-		return fmt.Errorf("mutation script required as argument or via -f/--file")
+		return fmt.Errorf("mutation script required as argument or via --file")
 	}
 
 	program, err := mutation.ParseZQL(scriptStr)

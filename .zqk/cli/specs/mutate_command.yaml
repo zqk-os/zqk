@@ -12,7 +12,6 @@ args:
   max: 1
 flags:
   - name: file
-    shorthand: "f"
     type: string
     default: ""
     description: Path to file containing ZQL mutation script
@@ -21,6 +20,7 @@ flags:
     default: false
     description: Validate preflight schemas and topological order without persisting
   - name: format
+    shorthand: "f"
     type: string
     default: "table"
     description: Output format (table, json, yaml)
@@ -29,9 +29,9 @@ help:
     - comment: "Create plan and backlog item atomically"
       command: "%s mutate \"BEGIN; LET $p = UPSERT priority_plan { title: 'New Plan', priority_tier: 'P1', status: 'in_progress' }; UPSERT backlog_item { title: 'First Task', priority_plan_ref: $p.id, priority_tier: 'P1', status: 'planned' }; COMMIT;\""
     - comment: "Validate mutations with dry-run preflight"
-      command: "%s mutate -f script.zql --dry-run"
+      command: "%s mutate --file script.zql --dry-run"
     - comment: "Output diagnostic receipt as JSON"
-      command: "%s mutate -f script.zql --format json"
+      command: "%s mutate --file script.zql -f json"
 common_flags: false
 requires_storage: true
 requires_session: true

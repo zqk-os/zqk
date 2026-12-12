@@ -43,7 +43,7 @@ func TestMutateCmd_DryRunFile(t *testing.T) {
 	cmd := mutate.NewMutateCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{"-f", scriptFile, "--dry-run", "--format", "json"})
+	cmd.SetArgs([]string{"--file", scriptFile, "--dry-run", "-f", "json"})
 	err = cmd.Execute()
 	require.NoError(t, err)
 	require.Contains(t, buf.String(), `"transaction_id"`)

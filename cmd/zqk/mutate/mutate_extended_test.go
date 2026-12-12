@@ -66,7 +66,7 @@ func TestMutateCmd_StdinInput(t *testing.T) {
 	initMutateTestEnv(t)
 
 	t.Run("stdin_via_file_dash", func(t *testing.T) {
-		out, err := executeMutateScript(t, testValidScript, "-f", "-", "--dry-run", "--format", "json")
+		out, err := executeMutateScript(t, testValidScript, "--file", "-", "--dry-run", "-f", "json")
 		require.NoError(t, err)
 		assert.Contains(t, out, `"transaction_id"`)
 	})
@@ -84,11 +84,11 @@ func TestMutateCmd_MissingAndInvalidScripts(t *testing.T) {
 	t.Run("no_script_provided", func(t *testing.T) {
 		_, err := executeMutateScript(t, "")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "mutation script required as argument or via -f/--file")
+		assert.Contains(t, err.Error(), "mutation script required as argument or via --file")
 	})
 
 	t.Run("missing_file_error", func(t *testing.T) {
-		_, err := executeMutateScript(t, "", "-f", "nonexistent_file_path_12345.zql")
+		_, err := executeMutateScript(t, "", "--file", "nonexistent_file_path_12345.zql")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to read mutation script file")
 	})

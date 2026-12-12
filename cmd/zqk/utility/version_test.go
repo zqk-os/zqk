@@ -53,6 +53,50 @@ func TestVersionCommands(t *testing.T) {
 	versionInfo = nil
 }
 
+func TestVersionCommand_FormatJSONAndYAML(t *testing.T) {
+	SetVersionInfo("2.3.4", "2026-12-11T00:00:00Z", "deadbeef1234")
+	defer func() { versionInfo = nil }()
+
+	t.Run("json format", func(t *testing.T) {
+		root := &cobra.Command{Use: "zqk"}
+		root.PersistentFlags().StringP("format", "f", "", "Output format")
+		verCmd := NewRootVersionCmd()
+		root.AddCommand(verCmd)
+
+		var buf bytes.Buffer
+		ctx := pkgctx.WithCommandOutputWriter(contextWithEmptyCLI(), &buf)
+		root.SetOut(&buf)
+		root.SetErr(&buf)
+		root.SetArgs([]string{"version", "-f", "json"})
+		require.NoError(t, root.ExecuteContext(ctx))
+
+		out := buf.String()
+		assert.Contains(t, out, `"version": "2.3.4"`)
+		assert.Contains(t, out, `"build_date": "2026-12-11T00:00:00Z"`)
+		assert.Contains(t, out, `"git_commit": "deadbeef1234"`)
+		assert.Contains(t, out, `"executable":`)
+	})
+
+	t.Run("yaml format", func(t *testing.T) {
+		root := &cobra.Command{Use: "zqk"}
+		root.PersistentFlags().StringP("format", "f", "", "Output format")
+		verCmd := NewRootVersionCmd()
+		root.AddCommand(verCmd)
+
+		var buf bytes.Buffer
+		ctx := pkgctx.WithCommandOutputWriter(contextWithEmptyCLI(), &buf)
+		root.SetOut(&buf)
+		root.SetErr(&buf)
+		root.SetArgs([]string{"version", "-f", "yaml"})
+		require.NoError(t, root.ExecuteContext(ctx))
+
+		out := buf.String()
+		assert.Contains(t, out, "version: 2.3.4")
+		assert.Contains(t, out, `build_date: "2026-12-11T00:00:00Z"`)
+		assert.Contains(t, out, "git_commit: deadbeef1234")
+	})
+}
+
 func TestGetExecutableName(t *testing.T) {
 	name := getExecutableName()
 	assert.NotEmpty(t, name)

@@ -9,6 +9,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -71,7 +72,8 @@ func runDocmanSync(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	logger := logging.GetLoggerFromProfile(flags.Profile)
+	// Route structured log records to stderr (system profile) so stdout stays clean for human/JSON summary output.
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 	cliCmd := paths.CLICommandName
 	if cliCmd == emptyValue {
 		cliCmd = paths.CLICommandNameDefault

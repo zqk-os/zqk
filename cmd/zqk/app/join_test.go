@@ -68,6 +68,14 @@ func TestJoinCommand_Registration(t *testing.T) {
 	}
 }
 
+func TestJoinCommand_NoArgsReturnsError(t *testing.T) {
+	cmd := NewJoinCmd()
+	cmd.SetArgs([]string{})
+	err := cmd.Execute()
+	require.Error(t, err, "join without peer URL must return an error instead of panicking")
+	assert.Contains(t, err.Error(), "accepts 1 arg")
+}
+
 func TestJoinCommand_ExecutionAttempt(t *testing.T) {
 	cmd := NewJoinCmd()
 	cmd.SetArgs([]string{"http://127.0.0.1:65530/invalid"})

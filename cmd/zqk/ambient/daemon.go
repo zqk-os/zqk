@@ -281,7 +281,7 @@ func newEnsureCmd() *cobra.Command {
 		Short: "Ensure the ambient daemon is running (idempotent)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			projectRoot := cli.ResolveProjectRoot(".")
-			return EnsureDaemon(projectRoot, nil)
+			return EnsureDaemonWithOutput(projectRoot, nil, cmd.OutOrStdout())
 		},
 	}
 	return cmd
@@ -358,16 +358,27 @@ func StartDaemon(projectRoot string, out interface{ Write([]byte) (int, error) }
 
 // EnsureDaemon ensures the ambient daemon is running in the background without noisy output
 func EnsureDaemon(projectRoot string, logger logging.Logger) error {
+	return EnsureDaemonWithOutput(projectRoot, logger, nil)
+}
+
+// EnsureDaemonWithOutput ensures the ambient daemon is running and writes a status confirmation to out when non-nil.
+func EnsureDaemonWithOutput(projectRoot string, logger logging.Logger, out io.Writer) error {
 	if projectRoot == "" {
+		if out != nil {
+			_, _ = fmt.Fprintln(out, "Ambient daemon: no project root found")
+		}
 		return nil
 	}
 	if pid, ok := readAmbientPID(projectRoot); ok {
 		if logger != nil {
 			logging.Fluent(logger).Debug("ambient daemon already running").Int("pid", pid).Log()
 		}
+		if out != nil {
+			_, _ = fmt.Fprintf(out, "Ambient daemon is already running (PID: %d)\n", pid)
+		}
 		return nil
 	}
-	return StartDaemon(projectRoot, nil)
+	return StartDaemon(projectRoot, out)
 }
 
 // StopDaemon stops the running ambient daemon

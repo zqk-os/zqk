@@ -13,10 +13,12 @@ import (
 func NewDemoCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewDemoCommandBuilder(), &cobra.Command{
 		Use:   "demo",
-		Short: "Interactive terminal showcase of ZQK capabilities",
-		Long: `Interactive terminal demonstration showcasing fast trigram-indexed zgrep AST search,
+		Short: "[DEMO / RECORDED SIMULATION] Interactive terminal showcase of ZQK capabilities",
+		Long: `[DEMO / RECORDED SIMULATION]
+Interactive simulated walkthrough showcasing fast trigram-indexed zgrep AST search,
 Verifiable Delivery Standard (VDS) verification gates, and multi-agent coordination,
 concluding with a community star and fork invitation.
+All search hits and metrics shown are recorded illustrative examples, not live project data.
 
 Examples:
   # Run interactive terminal showcase

@@ -14,9 +14,16 @@ import (
 
 // VersionInfo holds version information
 type VersionInfo struct {
-	Version   string
-	BuildDate string
-	GitCommit string
+	Version   string `json:"version" yaml:"version"`
+	BuildDate string `json:"build_date,omitempty" yaml:"build_date,omitempty"`
+	GitCommit string `json:"git_commit,omitempty" yaml:"git_commit,omitempty"`
+}
+
+type versionOutput struct {
+	Executable string `json:"executable" yaml:"executable"`
+	Version    string `json:"version" yaml:"version"`
+	BuildDate  string `json:"build_date,omitempty" yaml:"build_date,omitempty"`
+	GitCommit  string `json:"git_commit,omitempty" yaml:"git_commit,omitempty"`
 }
 
 var versionInfo *VersionInfo
@@ -47,6 +54,23 @@ func getExecutableName() string {
 // from `.zqk/cli/specs/root/version_command.yaml` and `utility/version_command.yaml`.
 func RunVersion(cmd *cobra.Command, args []string) {
 	execName := getExecutableName()
+	payload := versionOutput{
+		Executable: execName,
+		Version:    cmd.Root().Version,
+	}
+	if versionInfo != nil {
+		payload.Version = versionInfo.Version
+		payload.BuildDate = versionInfo.BuildDate
+		payload.GitCommit = versionInfo.GitCommit
+	}
+
+	switch cli.GetFormat(cmd) {
+	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
+		//nolint:errcheck // Output errors are non-critical
+		_ = cli.FormatOutput(cmd, payload)
+		return
+	}
+
 	if versionInfo != nil {
 		msg := fmt.Sprintf("Executable: %s\nVersion: %s\nBuild datetime: %s\nCommit hash: %s\n", execName, versionInfo.Version, versionInfo.BuildDate, versionInfo.GitCommit)
 		//nolint:errcheck // Output errors are non-critical

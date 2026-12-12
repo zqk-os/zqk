@@ -15,6 +15,7 @@ import (
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -36,10 +37,40 @@ func newInitCmd() *cobra.Command {
 	return cmd
 }
 
+// isZQKSourceRepo reports whether repoRoot is the zqk-os/zqk source repository.
+func isZQKSourceRepo(repoRoot string) bool {
+	goModPath := filepath.Join(repoRoot, "go.mod")
+	data, err := fileutil.ReadFile(goModPath)
+	if err != nil {
+		return false
+	}
+	if !strings.Contains(string(data), "module github.com/zqk-os/zqk") {
+		return false
+	}
+	return fileutil.Exists(filepath.Join(repoRoot, "cmd", "zqk", "main.go"))
+}
+
+// ensureGitRepoWithCommit verifies repoRoot is a git repository with at least one commit
+// so commands return a friendly actionable message instead of raw git exit errors.
+func ensureGitRepoWithCommit(repoRoot, commandName string) error {
+	checkGit := execwrap.Command("git", "-C", repoRoot, "rev-parse", "--is-inside-work-tree")
+	if err := checkGit.Run(); err != nil {
+		return errfmt.Errorf("%s requires a git repository (run 'git init' and create an initial commit first)", commandName)
+	}
+	checkHead := execwrap.Command("git", "-C", repoRoot, "rev-parse", "--verify", "HEAD")
+	if err := checkHead.Run(); err != nil {
+		return errfmt.Errorf("%s requires a git repository with at least one commit (create an initial commit first)", commandName)
+	}
+	return nil
+}
+
 func runCIInit(cmd *cobra.Command, args []string) error {
 	studio, err := resolveStudioRoot()
 	if err != nil {
 		return err
+	}
+	if !isZQKSourceRepo(studio) {
+		return errfmt.Errorf("ci init is restricted to the zqk-os/zqk source repository (it scaffolds ZQK's Homebrew formula and release audit workflow; %q is not the zqk source repo)", studio)
 	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	force, _ := cmd.Flags().GetBool("force")
@@ -122,6 +153,9 @@ func resolveStudioRoot() (string, error) {
 func runLocalCICheckout(cmd *cobra.Command) error {
 	studio, err := resolveStudioRoot()
 	if err != nil {
+		return err
+	}
+	if err := ensureGitRepoWithCommit(studio, "ci checkout/run"); err != nil {
 		return err
 	}
 	sha, _ := cmd.Flags().GetString("sha")
