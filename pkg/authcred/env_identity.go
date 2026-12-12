@@ -1,13 +1,15 @@
 package authcred
 
 import (
+	"crypto/subtle"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // ResolveSeatAccountFromAgentEnv resolves a registered per-seat account ID from
-// ZQK_AGENT_ID (e.g. "worker-a" -> "ACC-AGENT-WORKER-A") without reading API keys (#2813).
+// ZQK_AGENT_ID (e.g. "worker-a" -> "ACC-AGENT-WORKER-A") (#2813).
 func ResolveSeatAccountFromAgentEnv(projectRoot string) (string, bool) {
 	if agentID := strings.TrimSpace(zqkenv.AgentID().Get()); agentID != "" && projectRoot != "" {
 		seatAccountID := SeatAccountIDForAgent(agentID)
@@ -18,18 +20,50 @@ func ResolveSeatAccountFromAgentEnv(projectRoot string) (string, bool) {
 	return "", false
 }
 
+// lookupAccountIDForIssuedToken returns the public account ID (ACC-*) associated
+// with an active keystore record matching digestHex, without returning any credential material.
+func lookupAccountIDForIssuedToken(projectRoot, digestHex string) (string, bool) {
+	recs, err := ListKeystoreRecords(projectRoot)
+	if err != nil {
+		return "", false
+	}
+	now := time.Now().UTC()
+	for _, rec := range recs {
+		kt := rec.KeyType()
+		if kt != keyTypeAPIKey && kt != keyTypePersonalAccessToken {
+			continue
+		}
+		if rec.Revoked() {
+			continue
+		}
+		if expiresAt := strings.TrimSpace(rec.ExpiresAt()); expiresAt != "" {
+			if t, parseErr := time.Parse(time.RFC3339Nano, expiresAt); parseErr == nil && now.After(t) {
+				continue
+			}
+		}
+		if subtle.ConstantTimeCompare([]byte(NormalizeCredentialHash(rec.CredentialHash())), []byte(digestHex)) != 1 {
+			continue
+		}
+		if accID := strings.TrimSpace(rec.AccountID()); accID != "" {
+			return accID, true
+		}
+	}
+	return "", false
+}
+
 // ResolveActiveAccountFromEnv resolves an explicit caller account identity from
 // environment variables (ZQK_API_KEY, ZQK_ACCOUNT_ID, or ZQK_AGENT_ID seat mapping)
 // so commands that bypass session middleware (whoami, pre-edit hooks)
 // report the exact same per-seat account identity (#2813).
 func ResolveActiveAccountFromEnv(projectRoot string) (string, bool) {
-	if rawCred := strings.TrimSpace(zqkenv.APIKey().Get()); rawCred != "" && projectRoot != "" {
-		if LooksLikeIssuedAPIKey(rawCred) {
-			if match, err := ResolveAPIKey(projectRoot, rawCred); err == nil && strings.TrimSpace(match.AccountID) != "" {
-				return strings.TrimSpace(match.AccountID), true
+	if input := strings.TrimSpace(zqkenv.APIKey().Get()); input != "" && projectRoot != "" {
+		if LooksLikeIssuedAPIKey(input) {
+			digest := NormalizeCredentialHash(HashIdentity(input))
+			if accID, ok := lookupAccountIDForIssuedToken(projectRoot, digest); ok {
+				return accID, true
 			}
-		} else if strings.HasPrefix(rawCred, "ACC-") {
-			if canonicalID, ok := LookupAccountIDInIndex(projectRoot, rawCred); ok {
+		} else if strings.HasPrefix(input, "ACC-") {
+			if canonicalID, ok := LookupAccountIDInIndex(projectRoot, input); ok {
 				return canonicalID, true
 			}
 		}
