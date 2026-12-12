@@ -2,6 +2,7 @@ package zqksession
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -198,5 +199,49 @@ func TestGitIdentityConfigAndCarriers(t *testing.T) {
 	loaded, ok := ReadKernelCommitIdentity(tmp, sha[:12])
 	if !ok || loaded.AccountID != rec.AccountID || loaded.HostSessionID != rec.HostSessionID {
 		t.Fatalf("ReadKernelCommitIdentity(short) = (%+v, %v)", loaded, ok)
+	}
+}
+
+type strictProvenanceUpdateStub struct {
+	*inMemorySessionStorage
+	lastUpdates map[string]any
+}
+
+func (s *strictProvenanceUpdateStub) Update(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) error {
+	s.lastUpdates = updates
+	for _, forbidden := range []string{objects.FieldKeyUpdatedAt, objects.FieldKeyUpdatedBy, objects.FieldKeyCreatedAt, objects.FieldKeyCreatedBy} {
+		if _, exists := updates[forbidden]; exists {
+			return fmt.Errorf("manual mutation of system provenance field(s) [%s] is restricted", forbidden)
+		}
+	}
+	return s.inMemorySessionStorage.Update(ctx, secCtx, id, updates)
+}
+
+func TestUpdatePersona_OmitsProvenanceFields_GH2811(t *testing.T) {
+	tmp := t.TempDir()
+	base := newInMemorySessionStorage()
+	base.byID["ZQK-001"] = map[string]any{
+		objects.FieldKeyID:         "ZQK-001",
+		objects.FieldKeyKind:       objects.KindZqkSession,
+		objects.FieldKeyAccountID:  "ACC-DEV",
+		objects.FieldKeyPersonaRef: "PER-OLD",
+	}
+	sp := &strictProvenanceUpdateStub{inMemorySessionStorage: base}
+
+	oldPersona, updated, err := UpdatePersona(context.Background(), tmp, "ZQK-001", "PER-DEFAULT-AGENT", "ACC-DEV", sp)
+	if err != nil {
+		t.Fatalf("UpdatePersona failed: %v", err)
+	}
+	if oldPersona != "PER-OLD" {
+		t.Fatalf("oldPersona = %q, want PER-OLD", oldPersona)
+	}
+	if got := objects.GetString(updated, objects.FieldKeyPersonaRef); got != "PER-DEFAULT-AGENT" {
+		t.Fatalf("updated persona_ref = %q, want PER-DEFAULT-AGENT", got)
+	}
+	if _, hasUpdatedAt := sp.lastUpdates[objects.FieldKeyUpdatedAt]; hasUpdatedAt {
+		t.Fatalf("UpdatePersona must not pass %s in updates map", objects.FieldKeyUpdatedAt)
+	}
+	if _, hasUpdatedBy := sp.lastUpdates[objects.FieldKeyUpdatedBy]; hasUpdatedBy {
+		t.Fatalf("UpdatePersona must not pass %s in updates map", objects.FieldKeyUpdatedBy)
 	}
 }
