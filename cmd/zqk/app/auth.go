@@ -21,7 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -242,6 +242,14 @@ func runAuthPersona(cmd *cobra.Command, args []string) error {
 	}
 	if sessionID == EmptyValue {
 		return errfmt.Errorf("no active zqk_session found; establish a session first via '%s'", paths.CLIUsage("auth login"))
+	}
+
+	personaObj, personaErr := sp.Read(ctx, secCtx, newPersonaID)
+	if personaErr != nil || personaObj == nil {
+		return errfmt.Errorf("persona %q not found", newPersonaID)
+	}
+	if kind := objects.GetString(personaObj, objects.FieldKeyKind); kind != objects.KindPersona {
+		return errfmt.Errorf("object %q is %q, expected %q", newPersonaID, kind, objects.KindPersona)
 	}
 
 	oldPersona, sessionObj, err := zqksession.UpdatePersona(ctx, projectRoot, sessionID, newPersonaID, secCtx.AccountID, sp)

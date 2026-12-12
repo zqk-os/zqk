@@ -179,10 +179,12 @@ func UpdatePersona(
 	}
 	updates := map[string]any{
 		objects.FieldKeyPersonaRef: strings.TrimSpace(newPersonaID),
-		objects.FieldKeyUpdatedAt:  zqktime.NowRFC3339UTC(),
-		objects.FieldKeyUpdatedBy:  accountID,
 	}
-	if err := sp.Update(ctx, sessionStorageSecCtx(ctx), sessionID, updates); err != nil {
+	updateSecCtx := sessionStorageSecCtx(ctx)
+	if accountID != EmptyValue {
+		updateSecCtx = pkgctx.NewSecurityContext(accountID, updateSecCtx.Roles, updateSecCtx.Permissions)
+	}
+	if err := sp.Update(ctx, updateSecCtx, sessionID, updates); err != nil {
 		return oldPersona, existing, fmt.Errorf("update zqk_session %s persona: %w", sessionID, err)
 	}
 	updated, readErr := sp.Read(ctx, sessionStorageSecCtx(ctx), sessionID)
