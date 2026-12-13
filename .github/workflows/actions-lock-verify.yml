@@ -1,0 +1,164 @@
+name: Verify Actions Lockfile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+concurrency:
+  group: actions-lock-verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify-actions-lock:
+    name: Verify actions.lock Parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify .github/workflows/actions.lock matches all workflow uses
+        run: |
+          python3 - << 'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          workflows_dir = Path(".github/workflows")
+          lock_path = workflows_dir / "actions.lock"
+
+          if not lock_path.is_file():
+              print(f"FAIL: missing lockfile at {lock_path}", file=sys.stderr)
+              sys.exit(1)
+
+          # Parse .github/workflows/actions.lock (machine-generated YAML) using stdlib only.
+          locked_workflows: dict[str, set[str]] = {}
+          locked_deps: dict[str, dict[str, str]] = {}
+          section = None
+          current_wf = None
+          current_dep = None
+
+          for raw_line in lock_path.read_text(encoding="utf-8").splitlines():
+              stripped = raw_line.strip()
+              if not stripped or stripped.startswith("#"):
+                  continue
+              if raw_line == "workflows:":
+                  section = "workflows"
+                  current_wf = None
+                  continue
+              if raw_line == "dependencies:":
+                  section = "dependencies"
+                  current_dep = None
+                  continue
+              if not raw_line.startswith(" "):
+                  section = None
+                  continue
+
+              if section == "workflows":
+                  m_empty = re.match(r"^    '([^']+)':\s*\[\]\s*$", raw_line)
+                  if m_empty:
+                      locked_workflows[m_empty.group(1)] = set()
+                      current_wf = None
+                      continue
+                  m_wf = re.match(r"^    '([^']+)':\s*$", raw_line)
+                  if m_wf:
+                      current_wf = m_wf.group(1)
+                      locked_workflows[current_wf] = set()
+                      continue
+                  m_item = re.match(r"^        -\s+'([^']+)'\s*$", raw_line)
+                  if m_item and current_wf is not None:
+                      locked_workflows[current_wf].add(m_item.group(1))
+                      continue
+              elif section == "dependencies":
+                  m_dep = re.match(r"^    '([^']+)':\s*$", raw_line)
+                  if m_dep:
+                      current_dep = m_dep.group(1)
+                      locked_deps[current_dep] = {}
+                      continue
+                  m_kv = re.match(r"^        ([a-z_]+):\s*(.+?)\s*$", raw_line)
+                  if m_kv and current_dep is not None:
+                      locked_deps[current_dep][m_kv.group(1)] = m_kv.group(2).strip("'\"")
+                      continue
+
+          uses_re = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?([^\s'\"#]+)['\"]?")
+
+          def normalize_action(ref: str) -> str | None:
+              if ref.startswith("./") or ref.startswith("docker://"):
+                  return None
+              if "@" not in ref:
+                  return ref
+              path_part, version = ref.split("@", 1)
+              parts = path_part.split("/")
+              if len(parts) < 2:
+                  return ref
+              return f"{parts[0]}/{parts[1]}@{version}"
+
+          workflow_files = sorted(
+              p for p in workflows_dir.iterdir()
+              if p.is_file() and p.suffix in {".yml", ".yaml"}
+          )
+
+          errors: list[str] = []
+          discovered_keys: set[str] = set()
+
+          for wf_path in workflow_files:
+              wf_key = wf_path.as_posix()
+              discovered_keys.add(wf_key)
+              actual_uses: set[str] = set()
+              for line in wf_path.read_text(encoding="utf-8").splitlines():
+                  m = uses_re.match(line)
+                  if not m:
+                      continue
+                  norm = normalize_action(m.group(1))
+                  if norm is not None:
+                      actual_uses.add(norm)
+
+              if wf_key not in locked_workflows:
+                  errors.append(f"{wf_key}: missing from {lock_path} (run `gh actions-lock`)")
+                  continue
+
+              expected_uses = locked_workflows[wf_key]
+              missing = sorted(actual_uses - expected_uses)
+              extra = sorted(expected_uses - actual_uses)
+              if missing:
+                  errors.append(f"{wf_key}: unlocked actions not in {lock_path}: {', '.join(missing)}")
+              if extra:
+                  errors.append(f"{wf_key}: stale actions in {lock_path} not used in workflow: {', '.join(extra)}")
+
+              for action in sorted(actual_uses):
+                  dep = locked_deps.get(action)
+                  if not dep:
+                      errors.append(f"{wf_key}: action '{action}' missing from dependencies section of {lock_path}")
+                      continue
+                  commit = dep.get("commit", "")
+                  if not re.match(r"^sha(?:1-[0-9a-f]{40}|256-[0-9a-f]{64})$", commit):
+                      errors.append(f"{wf_key}: action '{action}' has invalid pinned commit '{commit}'")
+
+          stale_workflows = sorted(set(locked_workflows.keys()) - discovered_keys)
+          for stale in stale_workflows:
+              errors.append(f"{stale}: listed in {lock_path} but workflow file does not exist")
+
+          if errors:
+              print("FAIL: .github/workflows/actions.lock is out of sync:", file=sys.stderr)
+              for err in errors:
+                  print(f"  - {err}", file=sys.stderr)
+              print("Run `gh actions-lock` locally and commit the updated .github/workflows/actions.lock.", file=sys.stderr)
+              sys.exit(1)
+
+          print(
+              f"OK: verified {len(workflow_files)} workflow files and "
+              f"{len(locked_deps)} pinned action dependencies in {lock_path}."
+          )
+          PY

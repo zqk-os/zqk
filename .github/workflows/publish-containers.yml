@@ -15,6 +15,11 @@ jobs:
     name: Build & Push Open-Core Image
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7.0.1
@@ -45,6 +50,7 @@ jobs:
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and Push Multi-Arch Image
+        id: push
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -55,6 +61,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Attest Build Provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   build-standalone:
     name: Build Standalone Appliance (${{ matrix.arch }})
@@ -128,6 +142,11 @@ jobs:
     needs: [build-standalone]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     steps:
       - name: Download Digests
         uses: actions/download-artifact@v8.0.2
@@ -157,6 +176,7 @@ jobs:
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Create and Push Multi-Arch Manifest
+        id: push
         env:
           IMAGE_REPO: ghcr.io/${{ github.repository }}-standalone
           IMAGE_TAGS: ${{ steps.meta-standalone.outputs.tags }}
@@ -173,4 +193,20 @@ jobs:
             DIGEST_REFS+=("${IMAGE_REPO_LOWER}@sha256:$(basename "${f}")")
           done
           docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
-          docker buildx imagetools inspect "${IMAGE_REPO_LOWER}:$(basename "$(printf '%s\n' "${IMAGE_TAGS}" | head -n 1)" | awk -F: '{print $NF}')" || true
+          FIRST_TAG="$(printf '%s\n' "${IMAGE_TAGS}" | head -n 1)"
+          DIGEST="$(docker buildx imagetools inspect "${FIRST_TAG}" --format '{{.Manifest.Digest}}')"
+          if [ -z "${DIGEST}" ] || [[ ! "${DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "FAIL: failed to resolve pushed manifest digest for ${FIRST_TAG} (got: '${DIGEST}')" >&2
+            exit 1
+          fi
+          echo "image_repo=${IMAGE_REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          docker buildx imagetools inspect "${FIRST_TAG}" || true
+
+      - name: Attest Build Provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image_repo }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
