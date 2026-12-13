@@ -117,14 +117,14 @@ func (s *Scheduler) pollAndSpawnSwarmTasks(ctx context.Context) {
 		claimRes, claimErr := agentclaim.TryClaim(ctx, s.storage, s.secCtx, taskID, claimant)
 		if claimErr != nil {
 			if claimRes.Reason == "already_claimed" {
-				s.logger.Info("SWARM WORKER LEASE CONFLICT (task already claimed): " + taskID)
+				s.logger.Info("SWARM WORKER LEASE CONFLICT (task already claimed): " + logging.SanitizeLogValue(taskID))
 				continue
 			}
-			s.logger.Error("SWARM WORKER CLAIM/LEASE FAILED", claimErr)
+			s.logger.Error("SWARM WORKER CLAIM/LEASE FAILED", logging.SanitizeLogError(claimErr))
 			continue
 		}
 
-		s.logger.Info(fmt.Sprintf("SWARM WORKER SUCCESSFULLY LEASED TASK: %s claimed_by=%s", taskID, claimant))
+		s.logger.Info(fmt.Sprintf("SWARM WORKER SUCCESSFULLY LEASED TASK: %s claimed_by=%s", logging.SanitizeLogValue(taskID), logging.SanitizeLogValue(claimant)))
 
 		// Spawn worker via bounded pool to prevent DDOS
 		err = getSwarmWorkerPool().Submit(ctx, func(workerCtx context.Context) error {
@@ -371,14 +371,14 @@ func (s *Scheduler) recoverOrphanedTasks(ctx context.Context) {
 
 	for _, task := range res.Objects {
 		taskID, _ := task[objects.FieldKeyID].(string)
-		s.logger.Info(fmt.Sprintf("RECOVER ORPHANED TASK: resetting task %s from status %s to %s", taskID, objects.ObjectStatusInProgress, objects.ObjectStatusApproved))
+		s.logger.Info(fmt.Sprintf("RECOVER ORPHANED TASK: resetting task %s from status %s to %s", logging.SanitizeLogValue(taskID), objects.ObjectStatusInProgress, objects.ObjectStatusApproved))
 		err := s.storage.Update(ctx, s.secCtx, taskID, map[string]any{
 			objects.FieldKeyStatus:    objects.ObjectStatusApproved,
 			objects.FieldKeyClaimedBy: storage.FieldUnset,
 			objects.FieldKeyClaimedAt: storage.FieldUnset,
 		})
 		if err != nil {
-			s.logger.Error(fmt.Sprintf("Failed to reset orphaned task %s", taskID), err)
+			s.logger.Error(fmt.Sprintf("Failed to reset orphaned task %s", logging.SanitizeLogValue(taskID)), logging.SanitizeLogError(err))
 		}
 	}
 }

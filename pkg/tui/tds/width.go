@@ -82,9 +82,9 @@ func TruncateVisible(s string, maxWidth int, tail string) string {
 		return PadRight(tail, maxWidth)
 	}
 
-	// Walk characters while tracking visible width and ANSI sequences.
+	// Walk characters while tracking visible width (grapheme-aware via runewidth.StringWidth) and ANSI sequences.
 	var b strings.Builder
-	currentWidth := 0
+	var plain strings.Builder
 	inEsc := false
 
 	runes := []rune(s)
@@ -103,12 +103,12 @@ func TruncateVisible(s string, maxWidth int, tail string) string {
 			continue
 		}
 
-		rw := runewidth.RuneWidth(r)
-		if currentWidth+rw > budget {
+		candidate := plain.String() + string(r)
+		if runewidth.StringWidth(candidate) > budget {
 			break
 		}
+		plain.WriteRune(r)
 		b.WriteRune(r)
-		currentWidth += rw
 	}
 
 	b.WriteString("\x1b[0m") // Reset styling

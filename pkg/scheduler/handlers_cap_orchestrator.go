@@ -542,7 +542,7 @@ func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob)
 				_ = planPool.Submit(timeoutCtx, func(workerCtx context.Context) error {
 					// Auto-recover errored tasks for this plan so the orchestrator can dispatch/resume them
 					if recErr := h.autoRecoverPlanTasks(workerCtx, pid); recErr != nil {
-						h.logger.Error("cap_orchestrator_auto_recover_failed", recErr, logging.PlanIDField(pid))
+						h.logger.Error("cap_orchestrator_auto_recover_failed", logging.SanitizeLogError(recErr), logging.PlanIDField(logging.SanitizeLogValue(pid)))
 					}
 					if err := h.executeDispatchStage(workerCtx, exe, pid, instruction, shared, isLead); err != nil {
 						// Graph/CAS ghosts in ActivePlans should not fail the whole CAP tick when
@@ -1194,7 +1194,7 @@ func (h *CapOrchestratorHandler) autoRecoverPlanTasks(ctx context.Context, planI
 
 		err = h.storage.Update(ctx, secCtx, id, obj)
 		if err != nil {
-			h.logger.Error("cap_orchestrator_auto_recovery_update_failed", err, logging.TaskIDField(id))
+			h.logger.Error("cap_orchestrator_auto_recovery_update_failed", logging.SanitizeLogError(err), logging.TaskIDField(logging.SanitizeLogValue(id)))
 			return err
 		}
 	}

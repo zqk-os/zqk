@@ -62,7 +62,7 @@ exit 2
 	require.Error(t, err)
 
 	outStr := buf.String()
-	assert.Contains(t, outStr, "Batch execution failed; fell back to isolated single-criterion execution")
+	assert.Contains(t, outStr, "Batch execution failed (exit code 1); re-ran each criterion in isolated single-criterion mode.")
 	assert.Contains(t, outStr, "[PASS] CRIT-FB-001")
 	assert.Contains(t, outStr, "[FAIL] CRIT-FB-002")
 	assert.Contains(t, outStr, "Criteria: 1/2 passed")
