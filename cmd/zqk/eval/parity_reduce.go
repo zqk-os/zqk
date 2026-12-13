@@ -87,10 +87,19 @@ func runEvalParity(cmd *cobra.Command, args []string) error {
 		preparedOverride = string(data)
 	}
 
+	if strings.TrimSpace(originalDir) != "" {
+		if _, statErr := fileutil.Stat(originalDir); statErr != nil {
+			return errfmt.Errorf("--original-dir %q does not exist: %w", originalDir, statErr)
+		}
+	}
+
 	rawTargets := splitCSVTargets(targetsFlag)
 	specs := make([]eval.ParityObjectSpec, 0, len(rawTargets))
 	for _, id := range rawTargets {
-		spec := buildParityObjectSpec(cmd, root, id, originalDir, preparedOverride)
+		spec, specErr := buildParityObjectSpec(cmd, root, id, originalDir, preparedOverride)
+		if specErr != nil {
+			return specErr
+		}
 		specs = append(specs, spec)
 	}
 
@@ -235,7 +244,7 @@ func splitCSVTargets(raw string) []string {
 	return out
 }
 
-func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, preparedOverride string) eval.ParityObjectSpec {
+func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, preparedOverride string) (eval.ParityObjectSpec, error) {
 	spec := eval.ParityObjectSpec{
 		ObjectID:            target,
 		ObjectKind:          objects.KindAgentSkill,
@@ -276,20 +285,22 @@ func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, prepar
 	}
 
 	// Attempt to hydrate Arm B kernel text from storage if not overridden by --prepared-context-file.
-	if spec.PreparedContextText == "" {
-		if st := existingStorageProvider(cmd, root); st != nil {
-			ctx := cmd.Context()
-			if ctx == nil {
-				ctx = context.Background()
+	foundInStorage := false
+	if st := existingStorageProvider(cmd, root); st != nil {
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		secCtx := pkgctx.GetSecurityContext(ctx)
+		if secCtx == nil {
+			secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
+		}
+		if obj, err := st.Read(ctx, secCtx, target); err == nil && obj != nil {
+			foundInStorage = true
+			if kind, ok := obj[objects.FieldKeyKind].(string); ok && strings.TrimSpace(kind) != "" {
+				spec.ObjectKind = kind
 			}
-			secCtx := pkgctx.GetSecurityContext(ctx)
-			if secCtx == nil {
-				secCtx = pkgctx.NewSecurityContext(pkgctx.SystemAccountID, []string{"system"}, []string{"*"})
-			}
-			if obj, err := st.Read(ctx, secCtx, target); err == nil && obj != nil {
-				if kind, ok := obj[objects.FieldKeyKind].(string); ok && strings.TrimSpace(kind) != "" {
-					spec.ObjectKind = kind
-				}
+			if spec.PreparedContextText == "" {
 				if instr, ok := obj[objects.FieldKeyInstructions].(string); ok && strings.TrimSpace(instr) != "" {
 					spec.PreparedContextText = instr
 				} else if desc, ok := obj[objects.FieldKeyDescription].(string); ok && strings.TrimSpace(desc) != "" {
@@ -298,7 +309,11 @@ func buildParityObjectSpec(cmd *cobra.Command, root, target, originalDir, prepar
 			}
 		}
 	}
-	return spec
+
+	if !foundInStorage && spec.OriginalEntryPath == "" {
+		return eval.ParityObjectSpec{}, errfmt.Errorf("parity target %q not found as a kernel object or file", target)
+	}
+	return spec, nil
 }
 
 func loadSkillForReduction(cmd *cobra.Command, root, skillRef string) (string, string, bool, error) {
