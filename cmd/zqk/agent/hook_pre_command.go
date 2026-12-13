@@ -206,6 +206,21 @@ func runClaudeCodePreCommandHookWithOpts(
 		return nil
 	}
 
+	if resolvedRoot != "" {
+		if shellTargets := extractShellWriteTargets(commandLine); len(shellTargets) > 0 {
+			hookSessionID, _ := raw["session_id"].(string)
+			toolInput, _ := raw["tool_input"].(map[string]any)
+			baseDir := cwd
+			if baseDir == "" {
+				baseDir = resolvedRoot
+			}
+			if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID, toolInput, shellTargets); denied {
+				fmt.Fprintln(errOut, reason)
+				return &preCommandDenyError{message: reason}
+			}
+		}
+	}
+
 	if guardActive {
 		res := outboundguard.EvaluateCommand(outboundguard.EvaluationRequest{
 			CommandLine: commandLine,
@@ -345,6 +360,20 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 	commandLine := extractCommandLine(raw)
 	if strings.TrimSpace(commandLine) == "" {
 		return emitPreCommandDecision(out, "allow", "", nil)
+	}
+
+	if resolvedRoot != "" {
+		if shellTargets := extractShellWriteTargets(commandLine); len(shellTargets) > 0 {
+			hookSessionID, _ := raw["session_id"].(string)
+			toolInput, _ := raw["tool_input"].(map[string]any)
+			baseDir := cwd
+			if baseDir == "" {
+				baseDir = resolvedRoot
+			}
+			if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID, toolInput, shellTargets); denied {
+				return emitPreCommandDecision(out, "block", reason, nil)
+			}
+		}
 	}
 
 	if guardActive {

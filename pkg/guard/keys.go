@@ -329,7 +329,10 @@ func AuthenticateApprover(ctx context.Context, store storage.ObjectStorageProvid
 		}
 	}
 
-	return nil, errfmt.Errorf("unregistered approver key: public key %s... is not bound to any account with an approver role", shortHex(pubHex))
+	return nil, errfmt.Errorf(
+		"unregistered approver key: public key %s... is not bound to any account with an approver role (register in %s as approvers: [{account_id: <ACC-ID>, public_key: <128-hex>}] or on a CAS account object)",
+		shortHex(pubHex), ApproversConfigRelPath(),
+	)
 }
 
 func lookupAccountRoles(ctx context.Context, store storage.ObjectStorageProvider, accountID string) []string {
@@ -342,6 +345,42 @@ func lookupAccountRoles(ctx context.Context, store storage.ObjectStorageProvider
 		return nil
 	}
 	return extractRolesFromObject(raw)
+}
+
+func lookupAccountRolesFromDisk(projectRoot, accountID string) []string {
+	id := strings.TrimSpace(accountID)
+	if strings.TrimSpace(projectRoot) == emptyValue || id == emptyValue {
+		return nil
+	}
+	accountsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.ProcessSubdir, "accounts")
+	directPath := filepath.Join(accountsDir, id+".yaml")
+	if data, err := fileutil.ReadFile(directPath); err == nil {
+		var obj map[string]any
+		if yaml.Unmarshal(data, &obj) == nil && obj != nil {
+			return extractRolesFromObject(obj)
+		}
+	}
+	entries, err := fileutil.ReadDir(accountsDir)
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
+			continue
+		}
+		data, readErr := fileutil.ReadFile(filepath.Join(accountsDir, entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		var obj map[string]any
+		if yaml.Unmarshal(data, &obj) != nil || obj == nil {
+			continue
+		}
+		if objID, _ := obj[objects.FieldKeyID].(string); strings.EqualFold(strings.TrimSpace(objID), id) {
+			return extractRolesFromObject(obj)
+		}
+	}
+	return nil
 }
 
 func extractRolesFromObject(obj map[string]any) []string {
@@ -398,7 +437,11 @@ func loadLocalTrustedPublicKeys(projectRoot string) ([]string, error) {
 		return nil, err
 	}
 	for _, b := range bindings {
-		if HasApproverRole(b.Roles) {
+		roles := b.Roles
+		if len(roles) == 0 && strings.TrimSpace(b.AccountID) != emptyValue {
+			roles = lookupAccountRolesFromDisk(projectRoot, b.AccountID)
+		}
+		if HasApproverRole(roles) {
 			addKey(b.PublicKey)
 		}
 	}
