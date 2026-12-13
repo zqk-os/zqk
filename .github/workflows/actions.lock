@@ -13,6 +13,7 @@ workflows:
     '.github/workflows/codeql.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
         - 'github/codeql-action@v4.39.6'
     '.github/workflows/publish-containers.yml':
         - 'actions/checkout@v7.0.1'

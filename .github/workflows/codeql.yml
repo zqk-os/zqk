@@ -18,10 +18,11 @@ on:
     branches: [main]
   schedule:
     - cron: "0 6 * * 1"
+  workflow_dispatch:
 
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -33,7 +34,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: write
     outputs:
       matrix: ${{ steps.emit.outputs.matrix }}
     steps:
@@ -62,7 +62,7 @@ jobs:
               "go": {".go"},
               "python": {".py"},
               "ruby": {".rb"},
-              "javascript-typescript": {".js", ".jsx", ".ts", ".tsx"},
+              "javascript-typescript": {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"},
               "actions": set(),
           }
           found = {name: set() for name in rules}
@@ -188,24 +188,34 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
       - name: Write path filter
         env:
           PATHS_JSON: ${{ toJson(matrix.paths) }}
           IGNORE_JSON: ${{ toJson(matrix.paths_ignore) }}
+          CONFIG_PATH: ${{ runner.temp }}/codeql-config.yml
         run: |
           python3 - << 'PY'
           import json, os
           from pathlib import Path
           paths = json.loads(os.environ["PATHS_JSON"])
           ignore = json.loads(os.environ["IGNORE_JSON"])
+          default_ignore = ["**/testdata/**", "**/vendor/**"]
+          merged_ignore = list(dict.fromkeys(ignore + default_ignore))
           lines = ["name: codeql-paths"]
           if paths:
               lines.append("paths:")
               lines.extend(f"  - {path}" for path in paths)
-          if ignore:
+          if merged_ignore:
               lines.append("paths-ignore:")
-              lines.extend(f"  - {path}" for path in ignore)
-          Path("codeql-config.yml").write_text("\n".join(lines) + "\n")
+              lines.extend(f"  - '{path}'" if "*" in path else f"  - {path}" for path in merged_ignore)
+          Path(os.environ["CONFIG_PATH"]).write_text("\n".join(lines) + "\n")
           print("\n".join(lines))
           PY
 
@@ -214,7 +224,8 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          config-file: ./codeql-config.yml
+          queries: security-extended
+          config-file: ${{ runner.temp }}/codeql-config.yml
 
       - name: Analyze
         uses: github/codeql-action/analyze@v4.39.6
