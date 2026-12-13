@@ -196,14 +196,13 @@ jobs:
           cache: true
 
       - name: Write path filter
+        id: path_filter
         env:
           PATHS_JSON: ${{ toJson(matrix.paths) }}
           IGNORE_JSON: ${{ toJson(matrix.paths_ignore) }}
-          CONFIG_PATH: ${{ runner.temp }}/codeql-config.yml
         run: |
           python3 - << 'PY'
           import json, os
-          from pathlib import Path
           paths = json.loads(os.environ["PATHS_JSON"])
           ignore = json.loads(os.environ["IGNORE_JSON"])
           default_ignore = ["**/testdata/**", "**/vendor/**"]
@@ -215,8 +214,12 @@ jobs:
           if merged_ignore:
               lines.append("paths-ignore:")
               lines.extend(f"  - '{path}'" if "*" in path else f"  - {path}" for path in merged_ignore)
-          Path(os.environ["CONFIG_PATH"]).write_text("\n".join(lines) + "\n")
-          print("\n".join(lines))
+          yaml_body = "\n".join(lines) + "\n"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("config<<EOF\n")
+              fh.write(yaml_body)
+              fh.write("EOF\n")
+          print(yaml_body, end="")
           PY
 
       - name: Initialize CodeQL
@@ -225,7 +228,7 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
-          config-file: ${{ runner.temp }}/codeql-config.yml
+          config: ${{ steps.path_filter.outputs.config }}
 
       - name: Analyze
         uses: github/codeql-action/analyze@v4.39.6
