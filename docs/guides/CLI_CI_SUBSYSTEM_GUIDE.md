@@ -19,6 +19,8 @@ flowchart TD
         CmdRun["zqk ci run"]
         CmdStatus["zqk ci status"]
         CmdDemote["zqk ci demote"]
+        CmdPreflight["zqk ci release-preflight"]
+        CmdInit["zqk ci init"]
     end
 
     subgraph Engine["Local CI Engine (pkg/localci)"]
@@ -66,8 +68,11 @@ flowchart TD
 ```
 cmd/zqk/ci/
 ├── ci.go                                      # Cobra CLI command builders, flag definitions, and execution dispatch
+├── release_preflight.go                       # Release pre-flight verification gates and 4-surface docs parity checks
 ├── ci_test.go                                 # Core lifecycle, hierarchy, and unset status verification tests
-└── ci_coverage_elevation_cycle113_test.go     # Full pipeline run, skipped re-checkout, context cancellation tests
+├── ci_command_checkout_test.go                # Isolated worktree checkout and dirty-tree verification tests
+├── release_preflight_test.go                  # Release pre-flight gate and parity verification tests
+└── status_format_test.go                      # Structured JSON/YAML status output parity tests
 
 pkg/localci/
 ├── localci.go                                 # Local CI directory resolution, options, and archive retention logic
@@ -82,7 +87,7 @@ pkg/localci/
 
 ## Command Taxonomy & Ergonomics
 
-The Local CI interface exposes four primary subcommands under `zqk ci`:
+The Local CI interface exposes four ephemeral-worktree subcommands under `zqk ci` (`checkout`, `run`, `status`, `demote`), plus two release/scaffolding subcommands (`release-preflight` and `init`):
 
 ### 1. `zqk ci checkout`
 
@@ -194,19 +199,30 @@ zqk ci release-preflight --version v0.11.11 --check-all -f yaml
 | Flag | Default | Purpose |
 | :--- | :--- | :--- |
 | `--version <tag>` | (required) | Target semantic release version tag (e.g. `v0.11.11`) |
-| `--check-all` | `false` | Enable `--check-docs-parity` and auto-discover sibling surfaces (`../zqkos-website`, `../homebrew-tap/Formula/zqk.rb`, local docs portal) |
-| `--check-docs-parity` | `false` | Verify release docs, docs-portal HTML, website, and Homebrew formula version/SHA256 parity |
+| `--repo-root <path>` | workspace root | Optional repository root path override |
+| `--check-all` | `false` | Enable `--check-docs-parity` and auto-discover sibling surfaces (`../zqkos-website`, `../homebrew-tap/Formula/zqk.rb`, local docs portal); explicit path flags override auto-discovery |
+| `--check-docs-parity` | `false` | Verify release docs, docs-portal HTML, website, and Homebrew formula version/SHA256 parity (auto-enabled when any surface path flag is set) |
+| `--docs-portal-root <path>` | `""` | Static docs-portal checkout root path (auto-enables `--check-docs-parity`) |
+| `--website-root <path>` | `""` | Marketing website checkout root path for version badge parity (auto-enables `--check-docs-parity`) |
+| `--homebrew-formula <path>` | `""` | Homebrew formula file path for version and SHA-256 parity (auto-enables `--check-docs-parity`) |
 | `--allow-untracked-runtime` | `false` | Ignore untracked local `.zqk` runtime and IDE onboarding files while still failing on tracked or untracked source/docs drift |
 | `--skip-git` | `false` | Skip git clean-worktree check for offline or fixture verification |
-| `-f, --format <fmt>` | `table` | Structured output format (`table`, `json`, `yaml`, `jsonl`, `csv`, `md`) |
+| `-f, --format <fmt>` | `table` | Structured output format (`table`, `json`, `yaml`) |
 
 ### 2. `zqk ci init`
 
-Initializes a zero-config GitHub Actions CI/CD workflow and Homebrew packaging scaffold for projects adopting ZQK:
+Initializes a zero-config GitHub Actions audit workflow (`.github/workflows/zqk-audit.yml`) and Homebrew formula template (`Formula/zqk.rb`). Restricted to the `zqk-os/zqk` source repository:
 
 ```bash
 zqk ci init
+zqk ci init --dry-run
 ```
+
+**Supported Flags:**
+- `--dry-run`: Preview workflow and formula generation without writing files.
+- `--force`: Overwrite existing workflow and formula files.
+- `--workflow-path <path>`: Custom relative path for the workflow file.
+- `--formula-path <path>`: Custom relative path for the Homebrew formula file.
 
 ---
 
