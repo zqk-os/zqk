@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       force_run:
-        description: "Force full CodeQL analysis, bypassing content-addressed pass-receipt caches"
+        description: "Force full CodeQL analysis, bypassing content-addressed SARIF caches"
         type: boolean
         default: false
 
@@ -194,8 +194,7 @@ jobs:
           fetch-depth: 2
 
       - name: Compute language input hash
-        id: input_hash
-        if: matrix.language != 'actions'
+        id: lang-hash
         env:
           MATRIX_LANGUAGE: ${{ matrix.language }}
           MATRIX_BUILD_MODE: ${{ matrix.build-mode }}
@@ -225,13 +224,22 @@ jobs:
           for dirpath, dirnames, filenames in os.walk(root):
               dirnames[:] = [d for d in dirnames if d not in skip_dirs]
               for fname in filenames:
-                  if fname in names or os.path.splitext(fname)[1].lower() in exts:
-                      matched.append(Path(dirpath) / fname)
+                  full = Path(dirpath) / fname
+                  suffix = os.path.splitext(fname)[1].lower()
+                  if lang == "actions":
+                      rel = full.relative_to(root).as_posix()
+                      if (
+                          rel.startswith(".github/workflows/")
+                          or rel.startswith(".github/actions/")
+                      ) and suffix in {".yml", ".yaml"}:
+                          matched.append(full)
+                  elif fname in names or suffix in exts:
+                      matched.append(full)
 
           matched.sort(key=lambda p: p.relative_to(root).as_posix())
 
           h = hashlib.sha256()
-          h.update(f"codeql-pass-v1\0lang={lang}\0build_mode={build_mode}\0queries=security-extended\0".encode("utf-8"))
+          h.update(f"codeql-sarif-v1\0lang={lang}\0build_mode={build_mode}\0queries=security-extended\0".encode("utf-8"))
           for path in matched:
               rel = path.relative_to(root).as_posix()
               h.update(rel.encode("utf-8"))
@@ -246,32 +254,40 @@ jobs:
           print(f"Computed CodeQL input hash for {lang} ({len(matched)} files): {digest}")
           PY
 
-      - name: Restore pass-receipt cache
-        id: receipt_restore
-        if: github.event_name == 'pull_request' && inputs.force_run != true && matrix.language != 'actions'
+      - name: Restore SARIF cache
+        id: codeql-cache
+        if: github.event_name == 'pull_request' && inputs.force_run != true
         uses: actions/cache/restore@v6.1.0
         with:
-          path: ${{ runner.temp }}/codeql-pass-receipt-${{ matrix.language }}.json
-          key: codeql-pass-v1-${{ matrix.language }}-${{ steps.input_hash.outputs.hash }}
+          path: ${{ runner.temp }}/codeql-sarif
+          key: codeql-sarif-v1-${{ matrix.language }}-${{ steps.lang-hash.outputs.hash }}
 
-      - name: Report pass-receipt cache hit
-        if: steps.receipt_restore.outputs.cache-hit == 'true'
+      - name: Upload cached SARIF
+        if: github.event_name == 'pull_request' && inputs.force_run != true && steps.codeql-cache.outputs.cache-hit == 'true'
+        uses: github/codeql-action/upload-sarif@v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-sarif
+          category: "/language:${{ matrix.language }}"
+          wait-for-processing: true
+
+      - name: Report SARIF cache hit
+        if: github.event_name == 'pull_request' && inputs.force_run != true && steps.codeql-cache.outputs.cache-hit == 'true'
         env:
           MATRIX_LANGUAGE: ${{ matrix.language }}
-          INPUT_HASH: ${{ steps.input_hash.outputs.hash }}
-          FILE_COUNT: ${{ steps.input_hash.outputs.file_count }}
+          INPUT_HASH: ${{ steps.lang-hash.outputs.hash }}
+          FILE_COUNT: ${{ steps.lang-hash.outputs.file_count }}
         run: |
           {
-            echo "### CodeQL Pass-Receipt Cache Hit (${MATRIX_LANGUAGE})"
+            echo "### CodeQL SARIF Cache Hit (${MATRIX_LANGUAGE})"
             echo
             echo "- **Language:** \`${MATRIX_LANGUAGE}\`"
             echo "- **Files hashed:** ${FILE_COUNT}"
             echo "- **Input SHA-256:** \`${INPUT_HASH}\`"
-            echo "- **Result:** Skipped CodeQL initialization and analysis (verified pass-receipt restored)."
+            echo "- **Result:** Skipped CodeQL initialization and analysis; uploaded cached SARIF for \`/language:${MATRIX_LANGUAGE}\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up Go
-        if: matrix.language == 'go' && steps.receipt_restore.outputs.cache-hit != 'true'
+        if: matrix.language == 'go' && steps.codeql-cache.outputs.cache-hit != 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
@@ -279,7 +295,7 @@ jobs:
 
       - name: Write path filter
         id: path_filter
-        if: steps.receipt_restore.outputs.cache-hit != 'true'
+        if: steps.codeql-cache.outputs.cache-hit != 'true'
         env:
           PATHS_JSON: ${{ toJson(matrix.paths) }}
           IGNORE_JSON: ${{ toJson(matrix.paths_ignore) }}
@@ -306,7 +322,7 @@ jobs:
           PY
 
       - name: Initialize CodeQL
-        if: steps.receipt_restore.outputs.cache-hit != 'true'
+        if: steps.codeql-cache.outputs.cache-hit != 'true'
         uses: github/codeql-action/init@v4.39.6
         with:
           languages: ${{ matrix.language }}
@@ -315,37 +331,16 @@ jobs:
           config: ${{ steps.path_filter.outputs.config }}
 
       - name: Analyze
-        if: steps.receipt_restore.outputs.cache-hit != 'true'
+        if: steps.codeql-cache.outputs.cache-hit != 'true'
         uses: github/codeql-action/analyze@v4.39.6
         with:
           category: "/language:${{ matrix.language }}"
+          output: ${{ runner.temp }}/codeql-sarif
+          upload: always
 
-      - name: Write pass-receipt
-        if: matrix.language != 'actions' && steps.receipt_restore.outputs.cache-hit != 'true'
-        env:
-          MATRIX_LANGUAGE: ${{ matrix.language }}
-          INPUT_HASH: ${{ steps.input_hash.outputs.hash }}
-          COMMIT_SHA: ${{ github.sha }}
-          RECEIPT_PATH: ${{ runner.temp }}/codeql-pass-receipt-${{ matrix.language }}.json
-        run: |
-          python3 - << 'PY'
-          import datetime
-          import json
-          import os
-          from pathlib import Path
-
-          receipt = {
-              "language": os.environ["MATRIX_LANGUAGE"],
-              "input_hash": os.environ["INPUT_HASH"],
-              "commit_sha": os.environ["COMMIT_SHA"],
-              "verified_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-          }
-          Path(os.environ["RECEIPT_PATH"]).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-          PY
-
-      - name: Save pass-receipt cache
-        if: matrix.language != 'actions' && steps.receipt_restore.outputs.cache-hit != 'true'
+      - name: Save SARIF cache
+        if: success() && steps.codeql-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
-          path: ${{ runner.temp }}/codeql-pass-receipt-${{ matrix.language }}.json
-          key: codeql-pass-v1-${{ matrix.language }}-${{ steps.input_hash.outputs.hash }}
+          path: ${{ runner.temp }}/codeql-sarif
+          key: codeql-sarif-v1-${{ matrix.language }}-${{ steps.lang-hash.outputs.hash }}
