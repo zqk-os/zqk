@@ -6,6 +6,15 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force_run:
+        description: "Force full SBOM generation, bypassing content-addressed pass-receipt cache"
+        type: boolean
+        default: false
+
+concurrency:
+  group: sbom-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -19,20 +28,80 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v7.0.1
 
+      - name: Compute SBOM input hash
+        id: input_hash
+        run: |
+          set -euo pipefail
+          HASH="$(sha256sum go.mod go.sum | sha256sum | awk '{print $1}')"
+          echo "hash=${HASH}" >> "$GITHUB_OUTPUT"
+          echo "Computed SBOM input hash (go.mod + go.sum): ${HASH}"
+
+      - name: Restore pass-receipt cache
+        id: receipt_restore
+        if: github.event_name == 'pull_request' && inputs.force_run != true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/sbom-pass-receipt.json
+          key: sbom-pass-v1-${{ steps.input_hash.outputs.hash }}
+
+      - name: Report pass-receipt cache hit
+        if: steps.receipt_restore.outputs.cache-hit == 'true'
+        env:
+          INPUT_HASH: ${{ steps.input_hash.outputs.hash }}
+        run: |
+          {
+            echo "### SBOM Pass-Receipt Cache Hit"
+            echo
+            echo "- **Inputs hashed:** \`go.mod\`, \`go.sum\`"
+            echo "- **Input SHA-256:** \`${INPUT_HASH}\`"
+            echo "- **Result:** Skipped SBOM generation (verified pass-receipt restored)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Set up Go
+        if: steps.receipt_restore.outputs.cache-hit != 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Generate SPDX SBOM
+        if: steps.receipt_restore.outputs.cache-hit != 'true'
         uses: anchore/sbom-action@v0.24.4
         with:
           format: spdx-json
           output-file: sbom.spdx.json
 
       - name: Upload SBOM Artifact
+        if: steps.receipt_restore.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: sbom-spdx
           path: sbom.spdx.json
+
+      - name: Write pass-receipt
+        if: steps.receipt_restore.outputs.cache-hit != 'true'
+        env:
+          INPUT_HASH: ${{ steps.input_hash.outputs.hash }}
+          COMMIT_SHA: ${{ github.sha }}
+          RECEIPT_PATH: ${{ runner.temp }}/sbom-pass-receipt.json
+        run: |
+          python3 - << 'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          receipt = {
+              "input_hash": os.environ["INPUT_HASH"],
+              "commit_sha": os.environ["COMMIT_SHA"],
+              "verified_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          }
+          Path(os.environ["RECEIPT_PATH"]).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Save pass-receipt cache
+        if: steps.receipt_restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ runner.temp }}/sbom-pass-receipt.json
+          key: sbom-pass-v1-${{ steps.input_hash.outputs.hash }}

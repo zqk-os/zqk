@@ -1,0 +1,37 @@
+name: PR Cache Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: cache-cleanup-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Evict PR Caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete caches for closed PR ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          REF="refs/pull/${PR_NUMBER}/merge"
+          echo "Evicting GitHub Actions caches for ${REF} in ${GH_REPO}..."
+          gh cache delete --all --ref "${REF}" --repo "${GH_REPO}" --succeed-on-no-caches
+          {
+            echo "### PR Cache Cleanup"
+            echo
+            echo "- **PR:** #${PR_NUMBER}"
+            echo "- **Ref:** \`${REF}\`"
+            echo "- **Status:** Evicted all caches scoped to this PR ref (or none present)."
+          } >> "$GITHUB_STEP_SUMMARY"
