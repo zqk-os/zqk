@@ -159,9 +159,11 @@ func hasAgentHooksVendor(vendors []Vendor) bool {
 
 // WriteResult summarizes a prime-workspace write pass.
 type WriteResult struct {
-	Written  []string
-	Skipped  []string // existing files left untouched (use Force to overwrite)
-	Warnings []string // non-fatal operator advisories (e.g. out-of-date or locally edited directives)
+	Written     []string
+	Overwritten []string // existing files replaced under --force (backups saved as *.bak)
+	Backups     []string // backup paths created before --force overwrite
+	Skipped     []string // existing files left untouched (use Force to overwrite)
+	Warnings    []string // non-fatal operator advisories (e.g. out-of-date or locally edited directives)
 }
 
 func directiveBodyHash(body string) string {
@@ -491,6 +493,15 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 			}
 			if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
 				return out, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err)
+			}
+			if force && pathExists(abs) {
+				if prevBytes, rerr := fileutil.ReadFile(abs); rerr == nil && !bytes.Equal(prevBytes, payload) {
+					bakAbs := abs + ".bak"
+					if berr := fileutil.WriteSecureFile(bakAbs, prevBytes); berr == nil {
+						out.Overwritten = append(out.Overwritten, relSlash)
+						out.Backups = append(out.Backups, relSlash+".bak")
+					}
+				}
 			}
 			if err := fileutil.WriteSecureFile(abs, payload); err != nil {
 				return out, errfmt.Newf("write agent config %s", relSlash).Wrap(err)
