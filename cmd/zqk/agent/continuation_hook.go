@@ -58,6 +58,7 @@ const (
 	budgetReasonCooldownActive  = "cooldown_active"
 	budgetReasonNoDrive         = "no_drive"
 	budgetReasonContinued       = "continued"
+	budgetReasonSubagentStop    = "subagent_stop"
 )
 
 var continuationPolicyIDPattern = regexp.MustCompile(`\bPOL-[A-Z0-9]+(?:-[A-Z0-9]+)*\b`)
@@ -66,6 +67,7 @@ type continuationHookInput struct {
 	HookEventName  string `json:"hook_event_name"`
 	StopHookActive bool   `json:"stop_hook_active"`
 	SessionID      string `json:"session_id"`
+	ParentAgentID  string `json:"parent_agent_id"`
 }
 
 type continuationHookOutput struct {
@@ -198,6 +200,10 @@ func runContinuationHookWithOptions(
 	var hookIn continuationHookInput
 	if len(bytes.TrimSpace(rawInput)) > 0 {
 		_ = json.Unmarshal(rawInput, &hookIn)
+	}
+
+	if strings.TrimSpace(hookIn.ParentAgentID) != "" {
+		return emitContinuationDecision(out, normalizedVendor, decisionAllow, budgetReasonSubagentStop)
 	}
 
 	if hookIn.StopHookActive {

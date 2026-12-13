@@ -686,3 +686,149 @@ func TestContinuationHook_RequireGateAllowsStopWhenNoActivePlanOrBacklog(t *test
 		assert.Contains(t, raw["reason"], "PRI-GATE-ACTIVE-1443")
 	}
 }
+
+func TestContinuationHook_SubagentStopGuard(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_subagent_guard",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Seed active priority plan + cap_loop_active marker so top-level turns would continue.
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-SUBAGENT-GUARD-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Subagent Continuation Guard",
+		objects.FieldKeyDescription:   "Prevent finished subagents from entering parent CAP loop",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	stateDir := filepath.Join(root, paths.ProjectDataDir, "state")
+	require.NoError(t, fileutil.MkdirAll(stateDir, paths.DirPerm755))
+	markerPath := filepath.Join(stateDir, "cap_loop_active")
+	require.NoError(t, fileutil.WriteFile(markerPath, []byte("active"), 0644))
+
+	budgetPath := continuationBudgetPath(root)
+	subagentPayload := `{"hook_event_name":"stop","session_id":"sub-123","parent_agent_id":"parent-tpm-456"}`
+
+	t.Run("cursor_subagent_stop_emits_empty_object_without_creating_budget", func(t *testing.T) {
+		_ = fileutil.Remove(budgetPath)
+
+		var out bytes.Buffer
+		err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendorCursor, markerPath, "", "", strings.NewReader(subagentPayload), &out)
+		require.NoError(t, err)
+
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(out.Bytes(), &raw))
+		assert.Empty(t, raw, "cursor subagent stop must emit empty JSON object {} with no followup_message")
+		assert.Nil(t, raw["followup_message"])
+		assert.Nil(t, raw["additional_context"])
+
+		_, statErr := fileutil.Stat(budgetPath)
+		assert.Error(t, statErr, "subagent stop must not create continuation_budget.json")
+	})
+
+	t.Run("cursor_subagent_stop_preserves_existing_parent_budget", func(t *testing.T) {
+		seed := continuationBudgetState{
+			ConsecutiveContinuations: 2,
+			LastTimestamp:            "2026-12-13T12:00:00Z",
+			LastDecision:             decisionContinue,
+			LastReason:               budgetReasonContinued,
+			MaxContinuations:         5,
+		}
+		saveContinuationBudget(root, seed)
+		beforeBytes, err := fileutil.ReadFile(budgetPath)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		err = runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendorCursor, markerPath, "", "", strings.NewReader(subagentPayload), &out)
+		require.NoError(t, err)
+
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(out.Bytes(), &raw))
+		assert.Empty(t, raw)
+
+		afterBytes, err := fileutil.ReadFile(budgetPath)
+		require.NoError(t, err)
+		assert.Equal(t, string(beforeBytes), string(afterBytes), "subagent stop must not mutate existing continuation_budget.json")
+	})
+
+	t.Run("generic_subagent_stop_emits_allow_with_reason_and_preserves_budget", func(t *testing.T) {
+		seed := continuationBudgetState{
+			ConsecutiveContinuations: 1,
+			LastTimestamp:            "2026-12-13T12:05:00Z",
+			LastDecision:             decisionContinue,
+			LastReason:               budgetReasonContinued,
+			MaxContinuations:         5,
+		}
+		saveContinuationBudget(root, seed)
+		beforeBytes, err := fileutil.ReadFile(budgetPath)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		err = runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendorGeneric, markerPath, "", "", strings.NewReader(subagentPayload), &out)
+		require.NoError(t, err)
+
+		var hookOut continuationHookOutput
+		require.NoError(t, json.Unmarshal(out.Bytes(), &hookOut))
+		assert.Equal(t, decisionAllow, hookOut.Decision)
+		assert.Equal(t, budgetReasonSubagentStop, hookOut.Reason)
+
+		afterBytes, err := fileutil.ReadFile(budgetPath)
+		require.NoError(t, err)
+		assert.Equal(t, string(beforeBytes), string(afterBytes), "generic subagent stop must leave continuation_budget.json untouched")
+	})
+
+	t.Run("claude_code_subagent_stop_allows_and_preserves_budget", func(t *testing.T) {
+		seed := continuationBudgetState{
+			ConsecutiveContinuations: 3,
+			LastTimestamp:            "2026-12-13T12:10:00Z",
+			LastDecision:             decisionContinue,
+			LastReason:               budgetReasonContinued,
+			MaxContinuations:         5,
+		}
+		saveContinuationBudget(root, seed)
+		beforeBytes, err := fileutil.ReadFile(budgetPath)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		err = runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendorClaudeCode, markerPath, "", "", strings.NewReader(subagentPayload), &out)
+		require.NoError(t, err)
+		assert.Empty(t, strings.TrimSpace(out.String()), "claude_code subagent stop must allow stop with empty stdout")
+
+		afterBytes, err := fileutil.ReadFile(budgetPath)
+		require.NoError(t, err)
+		assert.Equal(t, string(beforeBytes), string(afterBytes), "claude_code subagent stop must leave continuation_budget.json untouched")
+	})
+
+	t.Run("top_level_session_empty_parent_agent_id_continues_normally", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			payload string
+		}{
+			{name: "omitted", payload: `{"hook_event_name":"stop","session_id":"top-1"}`},
+			{name: "empty_string", payload: `{"hook_event_name":"stop","session_id":"top-2","parent_agent_id":""}`},
+			{name: "whitespace_only", payload: `{"hook_event_name":"stop","session_id":"top-3","parent_agent_id":"   "}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_ = fileutil.Remove(budgetPath)
+
+				var out bytes.Buffer
+				err := runContinuationHookWithDeps(context.Background(), secCtx, fs, root, vendorCursor, markerPath, "", "", strings.NewReader(tc.payload), &out)
+				require.NoError(t, err)
+
+				var raw map[string]any
+				require.NoError(t, json.Unmarshal(out.Bytes(), &raw))
+				assert.NotEmpty(t, raw["followup_message"], "top-level cursor session must continue normally")
+				assert.Contains(t, raw["followup_message"], "PRI-SUBAGENT-GUARD-001")
+
+				budget := loadContinuationBudget(root)
+				assert.Equal(t, 1, budget.ConsecutiveContinuations)
+				assert.Equal(t, decisionContinue, budget.LastDecision)
+			})
+		}
+	})
+}
