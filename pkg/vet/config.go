@@ -53,6 +53,7 @@ type HygieneConfig struct {
 	CheckVendorNeutralCore         bool     `yaml:"check_vendor_neutral_core"`
 	CheckFormatting                bool     `yaml:"check_formatting"`
 	CheckImperativeBlankValidation bool     `yaml:"check_imperative_blank_validation"`
+	CheckSecurityGuards            bool     `yaml:"check_security_guards"`
 	FormattingExemptions           []string `yaml:"formatting_exemptions"`
 	GoroutineExemptions            []string `yaml:"goroutine_exemptions"`
 	AllocSizeOverflowExemptions    []string `yaml:"alloc_size_overflow_exemptions"`
@@ -135,6 +136,7 @@ func DefaultConfig() *GatesConfig {
 			CheckVendorNeutralCore:         true,
 			CheckFormatting:                true,
 			CheckImperativeBlankValidation: true,
+			CheckSecurityGuards:            true,
 			FormattingExemptions:           []string{"vendor/*", "*/testdata/*"},
 			GoroutineExemptions:            []string{"*_test.go", "vendor/*", "pkg/goroutinelabels/*", "*/testdata/*"},
 			ForbiddenPathLiterals:          []string{".zqk", ".zqk/"},

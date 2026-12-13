@@ -48,6 +48,7 @@ hygiene:
   check_magic_buffers: true
   check_alloc_size_overflow: true
   check_vendor_neutral_core: true
+  check_security_guards: true
   check_formatting: true
   check_imperative_blank_validation: true
   formatting_exemptions:

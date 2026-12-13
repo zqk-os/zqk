@@ -495,7 +495,7 @@ def generate_readme_index(repo_root: str, target_sub: str = "pkg") -> str:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
-        os.chmod(tmp_path, 0o644)
+        os.chmod(tmp_path, 0o600)
         os.replace(tmp_path, readme_out)
     except Exception:
         if os.path.exists(tmp_path):

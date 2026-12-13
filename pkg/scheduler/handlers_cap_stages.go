@@ -237,7 +237,7 @@ func (h *CapOrchestratorHandler) executeMetricsStage(ctx context.Context, exe st
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
 	if err := h.storage.Create(ctx, secCtx, reportObj); err != nil {
-		h.logger.Error("cap_metrics_report_write_failed", err)
+		h.logger.Error("cap_metrics_report_write_failed", logging.SanitizeLogError(err))
 	}
 
 	// 5. Stamp agent_feed digest to TPM seat

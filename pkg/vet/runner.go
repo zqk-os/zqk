@@ -116,6 +116,14 @@ func (r *Runner) runHygiene(files []string) ([]Finding, error) {
 		findings = append(findings, pathPermFindings...)
 	}
 
+	if r.Config.Hygiene.CheckSecurityGuards {
+		secFindings, err := CheckSecurityGuards(r.Root, r.Config)
+		if err != nil {
+			return nil, err
+		}
+		findings = append(findings, secFindings...)
+	}
+
 	if r.Config.Hygiene.CheckCLINames {
 		cliFindings, err := CheckCLINames(r.Root, files, r.Config)
 		if err != nil {

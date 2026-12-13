@@ -58,17 +58,17 @@ func (b *EventBuilder) File(v string) *EventBuilder      { return b.String(logKe
 
 // Emit helpers
 func (b *EventBuilder) Info(l Logger) {
-	l.Info(b.msg, b.fields...)
+	l.Info(SanitizeLogValue(b.msg), sanitizeFields(b.fields)...)
 }
 
 func (b *EventBuilder) Debug(l Logger) {
-	l.Debug(b.msg, b.fields...)
+	l.Debug(SanitizeLogValue(b.msg), sanitizeFields(b.fields)...)
 }
 
 func (b *EventBuilder) Warn(l Logger) {
-	l.Warn(b.msg, b.fields...)
+	l.Warn(SanitizeLogValue(b.msg), sanitizeFields(b.fields)...)
 }
 
 func (b *EventBuilder) Error(l Logger, err error) {
-	l.Error(b.msg, err, b.fields...)
+	l.Error(SanitizeLogValue(b.msg), SanitizeLogError(err), sanitizeFields(b.fields)...)
 }

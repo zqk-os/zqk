@@ -1,6 +1,8 @@
 package logging
 
 import (
+	"errors"
+	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -1228,12 +1230,27 @@ func (e *fluentEntry) Int64(key string, n int64) *fluentEntry {
 	return e
 }
 
+// SanitizeLogValue strips CR/LF control characters to prevent log-injection / log forging (CWE-117).
+func SanitizeLogValue(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return s
+}
+
+// SanitizeLogError returns a sanitized error with CR/LF stripped from its message (CWE-117).
+func SanitizeLogError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(SanitizeLogValue(err.Error()))
+}
+
 func sanitizeField(f Field) Field {
 	if zqkenv.IsSensitiveKey(f.Key) {
 		return Field{Key: f.Key, Value: "******"}
 	}
 	if s, ok := f.Value.(string); ok {
-		return Field{Key: f.Key, Value: zqkenv.MaskSensitiveValue(f.Key, s)}
+		return Field{Key: f.Key, Value: SanitizeLogValue(zqkenv.MaskSensitiveValue(f.Key, s))}
 	}
 	return f
 }
@@ -1285,22 +1302,24 @@ func (e *fluentEntry) Log() {
 	}
 
 	fields := sanitizeFields(e.fields)
+	msg := SanitizeLogValue(e.msg)
+	sanitizedErr := SanitizeLogError(e.err)
 
 	// CRIT-CEF-FLUENT-LEVEL-REQUIRED-001: Enforce explicit level requirement
 	switch e.level {
 	case "error":
-		e.logger.Error(e.msg, e.err, fields...)
+		e.logger.Error(msg, sanitizedErr, fields...)
 	case "debug", "trace":
-		e.logger.Debug(e.msg, fields...)
+		e.logger.Debug(msg, fields...)
 	case "warn":
-		e.logger.Warn(e.msg, fields...)
+		e.logger.Warn(msg, fields...)
 	case "info":
-		e.logger.Info(e.msg, fields...)
+		e.logger.Info(msg, fields...)
 	default:
 		// TDE-F-CQ-005: Do not crash daemons or processes if explicit log level is omitted.
 		// Fallback gracefully to Info with structured audit field.
 		fields = append(fields, String("log_warning", "unlevelled_entry_defaulted_to_info"))
-		e.logger.Info(e.msg, fields...)
+		e.logger.Info(msg, fields...)
 	}
 }
 

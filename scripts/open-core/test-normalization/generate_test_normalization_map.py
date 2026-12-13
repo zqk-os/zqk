@@ -404,7 +404,7 @@ def generate_shell_script(mappings):
     script_path = "scripts/open-core/test-normalization/normalize_cycle_test_names.sh"
     with open(script_path, "w") as f:
         f.write("\n".join(lines) + "\n")
-    os.chmod(script_path, 0o755)
+    os.chmod(script_path, 0o700)
     print(f"Generated {script_path}")
 
 if __name__ == "__main__":

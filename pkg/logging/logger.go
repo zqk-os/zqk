@@ -259,13 +259,16 @@ func (l *logger) log(level LogLevel, msg string, err error, fields ...Field) {
 		return // Skip if below threshold
 	}
 
-	// Merge fields with sensitive credential masking
+	msg = SanitizeLogValue(msg)
+	err = SanitizeLogError(err)
+
+	// Merge fields with sensitive credential masking and CR/LF sanitization
 	entryFields := make(map[string]any, len(l.fields))
 	for k, v := range l.fields {
 		if zqkenv.IsSensitiveKey(k) {
 			entryFields[k] = "******"
 		} else if s, ok := v.(string); ok {
-			entryFields[k] = zqkenv.MaskSensitiveValue(k, s)
+			entryFields[k] = SanitizeLogValue(zqkenv.MaskSensitiveValue(k, s))
 		} else {
 			entryFields[k] = v
 		}
@@ -274,7 +277,7 @@ func (l *logger) log(level LogLevel, msg string, err error, fields ...Field) {
 		if zqkenv.IsSensitiveKey(field.Key) {
 			entryFields[field.Key] = "******"
 		} else if s, ok := field.Value.(string); ok {
-			entryFields[field.Key] = zqkenv.MaskSensitiveValue(field.Key, s)
+			entryFields[field.Key] = SanitizeLogValue(zqkenv.MaskSensitiveValue(field.Key, s))
 		} else {
 			entryFields[field.Key] = field.Value
 		}
