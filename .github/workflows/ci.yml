@@ -8,21 +8,130 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Checkout Code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Classify Changed Paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+
+          write_summary() {
+            local code_val="$1"
+            local reason="$2"
+            local files="${3:-}"
+            {
+              echo "### Changed-Files Fast-Pass Gate"
+              echo
+              echo "- **Event:** \`${EVENT_NAME}\`"
+              echo "- **Result:** \`code=${code_val}\` (${reason})"
+              if [ -n "$files" ]; then
+                echo
+                echo "<details><summary>Changed files</summary>"
+                echo
+                echo '```'
+                printf '%s\n' "$files"
+                echo '```'
+                echo "</details>"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            write_summary "true" "non-pull_request event always runs full CI"
+            exit 0
+          fi
+
+          if [ -z "$BASE_SHA" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            write_summary "true" "missing base SHA; failing safe to full CI"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BASE_SHA" 2>/dev/null || true
+          fi
+
+          if ! CHANGED_FILES="$(git -c core.quotepath=false diff --name-only "$BASE_SHA" HEAD 2>/dev/null)"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            write_summary "true" "git diff failed; failing safe to full CI"
+            exit 0
+          fi
+
+          if [ -z "$CHANGED_FILES" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            write_summary "true" "git diff returned empty; failing safe to full CI"
+            exit 0
+          fi
+
+          CODE_CHANGED="false"
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            # Always run full CI when the CI workflow itself is modified.
+            if [[ "$file" == ".github/workflows/ci.yml" ]]; then
+              CODE_CHANGED="true"
+              break
+            fi
+            if [[ "$file" =~ ^\.github/workflows/.* ]] \
+              || [[ "$file" =~ ^docs/.* ]] \
+              || [[ "$file" =~ \.md$ ]] \
+              || [[ "$file" =~ ^\.gitignore$ ]] \
+              || [[ "$file" =~ ^LICENSE$ ]] \
+              || [[ "$file" =~ ^CODEOWNERS$ ]] \
+              || [[ "$file" =~ ^\.github/ISSUE_TEMPLATE/.* ]] \
+              || [[ "$file" =~ ^\.github/PULL_REQUEST_TEMPLATE.* ]]; then
+              continue
+            fi
+            CODE_CHANGED="true"
+            break
+          done <<< "$CHANGED_FILES"
+
+          echo "code=${CODE_CHANGED}" >> "$GITHUB_OUTPUT"
+          if [ "$CODE_CHANGED" = "true" ]; then
+            write_summary "true" "code or CI workflow paths changed; running full CI" "$CHANGED_FILES"
+          else
+            write_summary "false" "only docs/non-CI-workflow/meta paths changed; fast-passing Go jobs" "$CHANGED_FILES"
+          fi
+
   lint-and-format:
     name: Lint & Format
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    needs: [changes]
     steps:
+      - name: Skip (no code changes)
+        if: needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Lint & Format." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout Code
+        if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
+        if: needs.changes.outputs.code == 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h
@@ -30,15 +139,18 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
+        if: needs.changes.outputs.code == 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Verify module checksums
+        if: needs.changes.outputs.code == 'true'
         run: go mod verify
 
       - name: Check Formatting
+        if: needs.changes.outputs.code == 'true'
         run: |
           if [ -n "$(gofmt -l .)" ]; then
             echo "The following files are not formatted properly:"
@@ -47,20 +159,25 @@ jobs:
           fi
 
       - name: Vet Code
+        if: needs.changes.outputs.code == 'true'
         run: go vet ./...
 
       - name: Compile Product Binary
+        if: needs.changes.outputs.code == 'true'
         run: make compile-bin
 
       - name: Run ZQK Verification Engine (zqk-vet)
+        if: needs.changes.outputs.code == 'true'
         run: make vet
 
       - name: Verify Public Release Payload
+        if: needs.changes.outputs.code == 'true'
         run: sh scripts/open-core/check-public-release-payload.sh
 
       # EE module exclude + package-community / stranger extract proof.
       # TRACK: BLI-1794392630487404500-8c27dcc1
       - name: EE Packaging Boundary
+        if: needs.changes.outputs.code == 'true'
         run: |
           sh scripts/open-core/check-ee-packaging-boundary.sh --self-test
           sh scripts/open-core/check-ee-packaging-boundary.sh "$GITHUB_WORKSPACE" community
@@ -68,17 +185,20 @@ jobs:
       # G11/G12 community hygiene (script budget + MUST_NOT plane). TRACK: BLI-1794357065053000000-e4eddd8d
       # Also invokes G15 studio-ID scrub fail-closed.
       - name: Police Community Tree (G11/G12/G15)
+        if: needs.changes.outputs.code == 'true'
         run: sh scripts/open-core/police-community-tree.sh "$GITHUB_WORKSPACE"
 
       # G15 explicit (also via police) — stranger/open-core product Go must not embed studio CAS IDs.
       # TRACK: BLI-1794391580157275000-0bc1e5f0
       - name: G15 Studio-ID Scrub
+        if: needs.changes.outputs.code == 'true'
         run: sh scripts/open-core/check-g15-studio-id-scrub.sh "$GITHUB_WORKSPACE"
 
       # G13: native build fail-closed; windows residual tracked until syscall portability stubs.
       # Full G13 (windows+docker) is local/release: omit NATIVE_ONLY / SKIP_DOCKER.
       # TRACK: BLI-1794391580157275000-0bc1e5f0
       - name: G13 Cross-Platform Hammer (native CI bar)
+        if: needs.changes.outputs.code == 'true'
         env:
           ZQK_G13_NATIVE_ONLY: "1"
           ZQK_G13_SKIP_DOCKER: "1"
@@ -86,14 +206,17 @@ jobs:
 
       # Seed impermeability: CAP/MMORCH/orchestrate/TPM absent from bootstrap archive/manifest.
       - name: Bootstrap Seed Impermeability
+        if: needs.changes.outputs.code == 'true'
         run: |
           sh scripts/open-core/check-bootstrap-seed-impermeability.sh --self-test
           sh scripts/open-core/check-bootstrap-seed-impermeability.sh "$GITHUB_WORKSPACE"
 
       - name: Check Hardcoded Paths and Permissions
+        if: needs.changes.outputs.code == 'true'
         run: ./scripts/check-hardcoded-paths-and-perms-repo.sh --no-dups
 
       - name: Verify Documentation Portal & Link Rot Invariant
+        if: needs.changes.outputs.code == 'true'
         run: |
           ./scripts/open-core/docs-portal/deploy-docs-portal.sh --dry-run
           bash scripts/open-core/check-doc-links.sh
@@ -102,6 +225,7 @@ jobs:
       #   run: ./scripts/check-cli-name-literals-repo.sh # Removed: script does not exist yet
 
       - name: Run golangci-lint (.golangci.yml)
+        if: needs.changes.outputs.code == 'true'
         uses: golangci/golangci-lint-action@v9.3.0
         with:
           version: v2.11.4
@@ -109,12 +233,13 @@ jobs:
           args: --config=.golangci.yml --timeout=15m
 
       - name: Run Dependency Vulnerability Check (govulncheck)
+        if: needs.changes.outputs.code == 'true'
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
       - name: Generate Lint & Gate Summary
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           {
             echo "### Static Analysis & Release Gate Summary"
@@ -144,6 +269,7 @@ jobs:
     name: Unit Tests (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: [changes]
     permissions:
       contents: read
       actions: write
@@ -244,10 +370,17 @@ jobs:
             packages: >-
               ./pkg/scheduler/...
     steps:
+      - name: Skip (no code changes)
+        if: needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Unit Tests (${{ matrix.suite }})." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout Code
+        if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
+        if: needs.changes.outputs.code == 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h
@@ -255,6 +388,7 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
+        if: needs.changes.outputs.code == 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
@@ -262,6 +396,7 @@ jobs:
 
       - name: Hash the code this suite verifies
         id: suite-hash
+        if: needs.changes.outputs.code == 'true'
         run: |
           set -euo pipefail
           hash=$(python3 scripts/open-core/suite-source-hash.py ${{ matrix.packages }})
@@ -270,6 +405,7 @@ jobs:
 
       - name: Restore full-run coverage for this source
         id: suite-cache
+        if: needs.changes.outputs.code == 'true'
         uses: actions/cache/restore@v6.1.0
         with:
           path: coverage-${{ matrix.suite }}.out
@@ -277,6 +413,7 @@ jobs:
 
       - name: Run Partitioned Unit Tests
         id: suite-run
+        if: needs.changes.outputs.code == 'true'
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
@@ -300,7 +437,7 @@ jobs:
           fi
 
       - name: Save full-run coverage for this source
-        if: success() && steps.suite-run.outputs.mode == 'full'
+        if: success() && needs.changes.outputs.code == 'true' && steps.suite-run.outputs.mode == 'full'
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
@@ -308,14 +445,14 @@ jobs:
           key: unit-suite-${{ matrix.suite }}-${{ steps.suite-hash.outputs.hash }}
 
       - name: Generate Unit Test Coverage Summary
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           if [ -f "coverage-${{ matrix.suite }}.out" ]; then
             python3 scripts/open-core/generate-coverage-summary.py "coverage-${{ matrix.suite }}.out" "Unit Test Coverage (${{ matrix.suite }})"
           fi
 
       - name: Upload Shard Coverage Artifact
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: shard-coverage-${{ matrix.suite }}
@@ -323,7 +460,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Stage Status Notification
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           echo "Stage Unit Tests (${{ matrix.suite }}) outcome: ${{ job.status }}"
           if [ "${{ job.status }}" != "success" ]; then
@@ -335,23 +472,32 @@ jobs:
     name: Consolidate Matrix Coverage & Rollup
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [unit-tests]
+    needs: [changes, unit-tests]
     steps:
+      - name: Skip (no code changes)
+        if: needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Consolidate Matrix Coverage & Rollup." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout Code
+        if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
+        if: needs.changes.outputs.code == 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h
 
       - name: Set up Go
+        if: needs.changes.outputs.code == 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Download Shard Coverage Artifacts
+        if: needs.changes.outputs.code == 'true'
         uses: actions/download-artifact@v8.0.2
         with:
           pattern: shard-coverage-*
@@ -359,6 +505,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge Shard Profiles & Generate Verified Package Rollup
+        if: needs.changes.outputs.code == 'true'
         run: |
           go run ./scripts/open-core/coverage-rollup \
             -shards "shard-coverage/coverage-*.out" \
@@ -367,13 +514,14 @@ jobs:
             -threshold 85
 
       - name: Generate Consolidated Coverage Summary
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           if [ -f "coverage.out" ]; then
             python3 scripts/open-core/generate-coverage-summary.py coverage.out "Consolidated Matrix Coverage Report"
           fi
 
       - name: Upload Verified Coverage Artifacts
+        if: needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: coverage-report
@@ -389,12 +537,19 @@ jobs:
     timeout-minutes: 15
     # Do not wait on consolidate-coverage: rollup stays a required check but
     # can run in parallel with build+integration (saves tip merge wall-clock).
-    needs: [lint-and-format, unit-tests]
+    needs: [changes, lint-and-format, unit-tests]
     steps:
+      - name: Skip (no code changes)
+        if: needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Build Binary & Assets." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout Code
+        if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
+        if: needs.changes.outputs.code == 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h
@@ -402,18 +557,22 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
+        if: needs.changes.outputs.code == 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Generate Bootstrap Archive
+        if: needs.changes.outputs.code == 'true'
         run: make bootstrap-archive
 
       - name: Build Binary
+        if: needs.changes.outputs.code == 'true'
         run: make all
 
       - name: Smoke Test CLI
+        if: needs.changes.outputs.code == 'true'
         run: |
           . scripts/open-core/brand-env-prefix.sh
           echo "BRAND_EXE=$BRAND_EXE" >> "$GITHUB_ENV"
@@ -421,6 +580,7 @@ jobs:
           ./"bin/$BRAND_EXE" system --help
 
       - name: Upload Binary Artifact
+        if: needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: zqk-binary
@@ -428,7 +588,7 @@ jobs:
           if-no-files-found: error
 
       - name: Generate Build Summary
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
           ### Build & Smoke Test Summary
@@ -444,12 +604,19 @@ jobs:
     name: Integration Tests (Built Asset)
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    needs: [build]
+    needs: [changes, build]
     steps:
+      - name: Skip (no code changes)
+        if: needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Integration Tests (Built Asset)." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout Code
+        if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@v7.0.1
 
       - name: Free Disk Space on Runner
+        if: needs.changes.outputs.code == 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h
@@ -457,18 +624,21 @@ jobs:
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
 
       - name: Set up Go
+        if: needs.changes.outputs.code == 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Download Binary Artifact
+        if: needs.changes.outputs.code == 'true'
         uses: actions/download-artifact@v8.0.2
         with:
           name: zqk-binary
           path: bin/
 
       - name: Prepare Built Binary
+        if: needs.changes.outputs.code == 'true'
         run: |
           . scripts/open-core/brand-env-prefix.sh
           chmod +x "bin/$BRAND_EXE"
@@ -477,18 +647,20 @@ jobs:
           ./"bin/$BRAND_EXE" system --help
 
       - name: Verify Bootstrap Portable Extraction
+        if: needs.changes.outputs.code == 'true'
         run: |
           . scripts/open-core/brand-env-prefix.sh
           sh scripts/open-core/verify-bootstrap-portable.sh . "bin/$BRAND_EXE"
 
       - name: Run Public Release Gates with Built Binary
+        if: needs.changes.outputs.code == 'true'
         run: |
           . scripts/open-core/brand-env-prefix.sh
           export "${BRAND_ENV_PREFIX}_SHARED_TEST_BIN=$(pwd)/bin/${BRAND_EXE}"
           sh scripts/open-core/test-public-release-gates.sh
 
       - name: Generate Integration Test Summary
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
           ### Integration Test & Release Gate Summary
@@ -508,17 +680,26 @@ jobs:
     name: Race (hot packages)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    needs: [changes]
     steps:
+      - name: Skip (no code changes)
+        if: needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Race (hot packages)." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout Code
+        if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@v7.0.1
 
       - name: Set up Go
+        if: needs.changes.outputs.code == 'true'
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: true
 
       - name: Race detector
+        if: needs.changes.outputs.code == 'true'
         run: |
           set -o pipefail
           go test -race -count=1 -timeout=15m \
@@ -528,7 +709,7 @@ jobs:
             2>&1 | tee race.log
 
       - name: Race report
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         run: |
           {
             echo "### Race (hot packages)"
@@ -542,7 +723,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload race log
-        if: always()
+        if: always() && needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: race-hot-packages
