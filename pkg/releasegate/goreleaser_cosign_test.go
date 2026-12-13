@@ -23,8 +23,15 @@ type goreleaserSignConfig struct {
 	Args        []string `yaml:"args"`
 }
 
+type goreleaserArchiveConfig struct {
+	Format       string   `yaml:"format"`
+	Formats      []string `yaml:"formats"`
+	NameTemplate string   `yaml:"name_template"`
+}
+
 type goreleaserMinimalConfig struct {
-	Signs []goreleaserSignConfig `yaml:"signs"`
+	Archives []goreleaserArchiveConfig `yaml:"archives"`
+	Signs    []goreleaserSignConfig    `yaml:"signs"`
 }
 
 func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
@@ -53,6 +60,21 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 		assert.Equal(t, "${artifact}.pem", cosignCfg.Certificate, "certificate artifact template must be declared so GoReleaser uploads .pem")
 		assert.Contains(t, cosignCfg.Args, "--output-certificate=${certificate}")
 		assert.Contains(t, cosignCfg.Args, "--output-signature=${signature}")
+	})
+
+	t.Run("goreleaser_uses_non_deprecated_archive_formats", func(t *testing.T) {
+		t.Parallel()
+		data, err := fileutil.ReadFile(filepath.Join(root, ".goreleaser.yaml"))
+		require.NoError(t, err)
+
+		var cfg goreleaserMinimalConfig
+		require.NoError(t, yaml.Unmarshal(data, &cfg))
+		require.NotEmpty(t, cfg.Archives, ".goreleaser.yaml must declare at least one archives entry")
+
+		for i, archive := range cfg.Archives {
+			assert.Empty(t, archive.Format, "archives[%d] must not use deprecated archives.format; use archives.formats", i)
+			assert.Contains(t, archive.Formats, "tar.gz", "archives[%d].formats must include tar.gz", i)
+		}
 	})
 
 	t.Run("release_workflow_enables_oidc_and_cosign", func(t *testing.T) {
