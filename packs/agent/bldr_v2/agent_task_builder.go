@@ -97,21 +97,22 @@ func (b *AgentTaskBuilder) addAgentTaskFields() {
 			AutomationHooks("Used by the CAP router to assign task difficulty levels.").
 			Cardinality("one").
 			Criticality("metadata").
-			Default("tier_2_simple").
+			Default("standard").
 			Dependencies("none").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("The model tier required to execute this task (e.g. tier_1_complex, tier_2_simple).").
+			Purpose("The model tier required to execute this task (fast, standard, heavy, local, inherit).").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"routing",
 			}).
-			Validation("Must be a string.").
+			Validation("Must be one of fast, standard, heavy, local, inherit.").
 			Build()).
 		WithAccess(builders.NewAccessBuilder().
 			Requires("access:confidential").
 			Build()).
 		WithValidation(builders.NewValidationBuilder().
+			Enum([]any{"fast", "standard", "heavy", "local", "inherit"}).
 			Required(false).
 			Build()).
 		WithTraits("filterable", "groupable", "modifiable", "readable", "searchable", "writable").
@@ -315,6 +316,34 @@ func (b *AgentTaskBuilder) addAgentTaskFields() {
 		WithPermissions("rwx").
 		WithSemanticType("expression").
 		WithProfileCode("AT-010"))
+	b.AddFieldBuilder(builders.NewFieldBuilder("resolved_model_routing", "string").
+		WithChecklist(builders.NewChecklistBuilder().
+			Authority("orchestrator/router.").
+			AutomationHooks("Populated by model routing context assembly for run auditability.").
+			Cardinality("one").
+			Criticality("metadata").
+			Default(nil).
+			Dependencies("none.").
+			Lifecycle("mutable").
+			Observability("yes").
+			Purpose("Audit record of the resolved model routing decision (tier, model, source, host).").
+			Security("non-sensitive").
+			SystemUsage([]any{
+				"routing",
+				"audit",
+			}).
+			Validation("Must be a string.").
+			Build()).
+		WithAccess(builders.NewAccessBuilder().
+			Requires("access:confidential").
+			Build()).
+		WithValidation(builders.NewValidationBuilder().
+			Required(false).
+			Build()).
+		WithTraits("field_mutable_group", "readable", "writable", "modifiable").
+		WithPermissions("rwx").
+		WithSemanticType("statement").
+		WithProfileCode("AT-011"))
 }
 
 // Build builds the spec (inherited from BaseSpecBuilder)

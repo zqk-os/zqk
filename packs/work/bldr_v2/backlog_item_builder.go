@@ -462,21 +462,22 @@ func (b *BacklogItemBuilder) addBacklogItemFields() {
 			AutomationHooks("Used by the orchestrator to route task execution difficulty.").
 			Cardinality("one").
 			Criticality("metadata").
-			Default("tier_2_simple").
+			Default("standard").
 			Dependencies("none").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("The model tier required to execute tasks generated from this backlog item (e.g. tier_1_complex, tier_2_simple).").
+			Purpose("The model tier required to execute tasks generated from this backlog item (fast, standard, heavy, local, inherit).").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"routing",
 			}).
-			Validation("Must be a string.").
+			Validation("Must be one of fast, standard, heavy, local, inherit.").
 			Build()).
 		WithAccess(builders.NewAccessBuilder().
 			Requires("access:confidential").
 			Build()).
 		WithValidation(builders.NewValidationBuilder().
+			Enum([]any{"fast", "standard", "heavy", "local", "inherit"}).
 			Required(false).
 			Build()).
 		WithTraits("filterable", "groupable", "modifiable", "readable", "searchable", "writable").

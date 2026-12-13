@@ -39,6 +39,31 @@ const (
 	TierInherit ModelTier = "inherit"
 )
 
+// ModelRoutingSource identifies which precedence layer decided the resolved model routing.
+type ModelRoutingSource string
+
+const (
+	// RoutingSourceCLIModel indicates an explicit --model CLI flag decided routing.
+	RoutingSourceCLIModel ModelRoutingSource = "cli_model"
+	// RoutingSourceCLITier indicates an explicit --tier CLI flag decided routing.
+	RoutingSourceCLITier ModelRoutingSource = "cli_tier"
+	// RoutingSourceTaskField indicates the task or linked backlog_item model_tier field decided routing.
+	RoutingSourceTaskField ModelRoutingSource = "task_field"
+	// RoutingSourceHeuristic indicates task complexity text heuristics decided routing.
+	RoutingSourceHeuristic ModelRoutingSource = "heuristic"
+	// RoutingSourcePersonaDefault indicates the persona default tier decided routing.
+	RoutingSourcePersonaDefault ModelRoutingSource = "persona_default"
+)
+
+// CanonicalModelTiers lists the canonical model_tier vocabulary in deterministic order.
+var CanonicalModelTiers = []string{
+	string(TierFast),
+	string(TierStandard),
+	string(TierHeavy),
+	string(TierLocal),
+	string(TierInherit),
+}
+
 // ScopeMode defines the enforcement strictness for tool filesystem and command scopes.
 type ScopeMode string
 

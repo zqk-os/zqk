@@ -341,10 +341,10 @@ func hasPersonaMatch(obj map[string]any, personaIDs []string) bool {
 // workers (Ollama / native swarm) instead of parking on primary/vendor claim.
 func nativeSwarmEligible(modelTier string) bool {
 	switch strings.ToLower(strings.TrimSpace(modelTier)) {
-	case "tier_1_routine", "tier_2_simple", "tier_3_light", "tier_3_simple":
+	case "fast", "standard", "local", "tier_1_routine", "tier_2_simple", "tier_3_light", "tier_3_simple":
 		return true
 	default:
-		// tier_1_complex and unknown → primary/human-grade seats
+		// heavy, inherit, tier_1_complex, and unknown → primary/human-grade seats
 		return false
 	}
 }

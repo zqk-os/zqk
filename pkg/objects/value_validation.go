@@ -30,6 +30,16 @@ var ValidPriorityTiers = []string{
 	"P5",
 }
 
+// ValidModelTiers lists the canonical model_tier enum values shared across
+// backlog_item, agent_task, provider_profile, and prepare-context --tier.
+var ValidModelTiers = []string{
+	"fast",
+	"standard",
+	"heavy",
+	"local",
+	"inherit",
+}
+
 // FieldValueRestriction describes constraints placed upon a field's value in an object spec.
 type FieldValueRestriction struct {
 	FieldName     string
@@ -127,6 +137,8 @@ func ExtractFieldRestrictions(spec *Spec, kind, fieldName string) *FieldValueRes
 			restr.EnumValues = ValidCriteriaCategories
 		} else if fieldName == FieldKeyPriorityTier {
 			restr.EnumValues = ValidPriorityTiers
+		} else if fieldName == FieldKeyModelTier {
+			restr.EnumValues = ValidModelTiers
 		}
 	}
 

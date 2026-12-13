@@ -83,7 +83,7 @@ func TestInProcess_Agent_Orchestrate_Execution(t *testing.T) {
 		objects.FieldKeyEstimatedEffort:    "2h",
 		objects.FieldKeyAssigneePersonaRef: "PER-DEFAULT-OPERATOR",
 		objects.FieldKeyPersonaRefs:        []string{"PER-DEFAULT-OPERATOR"},
-		objects.FieldKeyModelTier:          "tier_1_complex",
+		objects.FieldKeyModelTier:          "heavy",
 		objects.FieldKeyDescription:        "Full shovel-ready backlog item description",
 	}
 	if err := provider.Create(ctx, secCtx, bliObj); err != nil {

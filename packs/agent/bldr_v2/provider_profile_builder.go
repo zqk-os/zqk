@@ -311,21 +311,22 @@ func (b *ProviderProfileBuilder) addProviderProfileFields() {
 			AutomationHooks("Used by the CAP router to assign task difficulty levels.").
 			Cardinality("one").
 			Criticality("metadata").
-			Default("tier_2_simple").
+			Default("standard").
 			Dependencies("none").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("Operational tier (e.g. tier_1_complex, tier_2_simple, tier_3_light).").
+			Purpose("Operational tier (fast, standard, heavy, local, inherit).").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"provisioning",
 			}).
-			Validation("Must be a string.").
+			Validation("Must be one of fast, standard, heavy, local, inherit.").
 			Build()).
 		WithAccess(builders.NewAccessBuilder().
 			Requires("access:confidential").
 			Build()).
 		WithValidation(builders.NewValidationBuilder().
+			Enum([]any{"fast", "standard", "heavy", "local", "inherit"}).
 			Required(false).
 			Build()).
 		WithTraits("filterable", "groupable", "modifiable", "readable", "searchable", "writable").

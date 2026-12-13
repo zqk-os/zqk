@@ -23,4 +23,6 @@ const (
 	FieldValidationCriteriaRefs = "validation_criteria_refs"
 	// FieldTaskSteps is the field name for task_steps
 	FieldTaskSteps = "task_steps"
+	// FieldResolvedModelRouting is the field name for resolved_model_routing
+	FieldResolvedModelRouting = "resolved_model_routing"
 )

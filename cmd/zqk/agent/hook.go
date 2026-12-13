@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/swarm"
 )
@@ -205,6 +206,7 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 		if enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
 			vendor:       vendor,
 			subagentType: subType,
+			hostModel:    extractHostModelFromArgs(hookIn.ToolCall.Args),
 			constraints:  agentprompt.ParseSeatConstraints(hookIn.ToolCall.Args),
 		}); changed {
 			overwrite := map[string]any{
@@ -238,6 +240,7 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 		if enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, prompt, hydratePromptOpts{
 			vendor:       vendor,
 			subagentType: subType,
+			hostModel:    extractHostModelFromArgs(sub),
 			constraints:  agentprompt.ParseSeatConstraints(sub),
 		}); changed {
 			subagents[i]["Prompt"] = enriched
@@ -255,21 +258,39 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 	return emitHookDecision(out, "allow", overwrite)
 }
 
+func extractHostModelFromArgs(args map[string]any) string {
+	if args == nil {
+		return ""
+	}
+	for _, key := range []string{"model", "Model"} {
+		if m, ok := args[key].(string); ok && strings.TrimSpace(m) != "" {
+			return strings.TrimSpace(m)
+		}
+	}
+	return ""
+}
+
 type hydratePromptOpts struct {
-	vendor       string
-	subagentType string
-	constraints  agentprompt.SeatConstraints
+	vendor           string
+	subagentType     string
+	hostModel        string
+	skipAuditPersist bool
+	constraints      agentprompt.SeatConstraints
 }
 
 type preSubagentExplainOutput struct {
-	Vendor          string                                `json:"vendor"`
-	SubagentType    string                                `json:"subagent_type,omitempty"`
-	WorkClass       agentprompt.WorkClass                 `json:"work_class"`
-	Scope           agentprompt.ContextScope              `json:"scope"`
-	ContextHash     string                                `json:"context_hash"`
-	SeatConstraints agentprompt.SeatConstraints           `json:"seat_constraints"`
-	ContextSize     agentprompt.ContextSizeReport         `json:"context_size"`
-	Blocks          []agentprompt.ContextBlockAttribution `json:"blocks"`
+	Vendor           string                                `json:"vendor"`
+	SubagentType     string                                `json:"subagent_type,omitempty"`
+	WorkClass        agentprompt.WorkClass                 `json:"work_class"`
+	Scope            agentprompt.ContextScope              `json:"scope"`
+	ContextHash      string                                `json:"context_hash"`
+	RecommendedTier  router.ModelTier                      `json:"recommended_tier,omitempty"`
+	RecommendedModel string                                `json:"recommended_model,omitempty"`
+	RoutingSource    router.ModelRoutingSource             `json:"routing_source,omitempty"`
+	HostModel        string                                `json:"host_model,omitempty"`
+	SeatConstraints  agentprompt.SeatConstraints           `json:"seat_constraints"`
+	ContextSize      agentprompt.ContextSizeReport         `json:"context_size"`
+	Blocks           []agentprompt.ContextBlockAttribution `json:"blocks"`
 }
 
 func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string) (string, bool) {
@@ -293,7 +314,9 @@ func buildHookPreparedContext(ctx context.Context, sec *pkgctx.SecurityContext, 
 		ProjectRoot:      projectRoot,
 		IncludeTDD:       true,
 		Host:             agentprompt.NormalizePromptHost(opts.vendor),
+		HostModel:        strings.TrimSpace(opts.hostModel),
 		CompactContext:   true,
+		SkipAuditPersist: opts.skipAuditPersist,
 		Constraints:      opts.constraints,
 	}
 	if targetID := extractKernelTaskID(prompt); targetID != "" {
@@ -328,7 +351,7 @@ func buildHookKernelContext(ctx context.Context, sec *pkgctx.SecurityContext, sp
 }
 
 func runPreSubagentHookExplain(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, in io.Reader, out io.Writer) error {
-	var rawPrompt, subagentType string
+	var rawPrompt, subagentType, hostModel string
 	var constraints agentprompt.SeatConstraints
 
 	if strings.EqualFold(strings.TrimSpace(vendor), "claude_code") {
@@ -338,6 +361,7 @@ func runPreSubagentHookExplain(ctx context.Context, sec *pkgctx.SecurityContext,
 		}
 		rawPrompt, _ = hookIn.ToolInput["prompt"].(string)
 		subagentType, _ = hookIn.ToolInput["subagent_type"].(string)
+		hostModel = extractHostModelFromArgs(hookIn.ToolInput)
 		constraints = agentprompt.ParseSeatConstraints(hookIn.ToolInput)
 	} else {
 		inputBytes, err := safeDrainInput(in)
@@ -350,29 +374,37 @@ func runPreSubagentHookExplain(ctx context.Context, sec *pkgctx.SecurityContext,
 		}
 		rawPrompt, _ = hookIn.ToolCall.Args["Prompt"].(string)
 		subagentType, _ = hookIn.ToolCall.Args["Role"].(string)
+		hostModel = extractHostModelFromArgs(hookIn.ToolCall.Args)
 		constraints = agentprompt.ParseSeatConstraints(hookIn.ToolCall.Args)
 	}
 
 	prepared, ok := buildHookPreparedContext(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
-		vendor:       vendor,
-		subagentType: subagentType,
-		constraints:  constraints,
+		vendor:           vendor,
+		subagentType:     subagentType,
+		hostModel:        hostModel,
+		skipAuditPersist: true,
+		constraints:      constraints,
 	})
 	if !ok {
 		return encodeHookJSON(out, preSubagentExplainOutput{
 			Vendor:       vendor,
 			SubagentType: subagentType,
+			HostModel:    hostModel,
 		})
 	}
 	return encodeHookJSON(out, preSubagentExplainOutput{
-		Vendor:          vendor,
-		SubagentType:    subagentType,
-		WorkClass:       prepared.WorkClass,
-		Scope:           prepared.Scope,
-		ContextHash:     prepared.ContextHash,
-		SeatConstraints: prepared.Constraints,
-		ContextSize:     prepared.SizeReport,
-		Blocks:          prepared.Attributions,
+		Vendor:           vendor,
+		SubagentType:     subagentType,
+		WorkClass:        prepared.WorkClass,
+		Scope:            prepared.Scope,
+		ContextHash:      prepared.ContextHash,
+		RecommendedTier:  prepared.RecommendedTier,
+		RecommendedModel: prepared.RecommendedModel,
+		RoutingSource:    prepared.RoutingSource,
+		HostModel:        hostModel,
+		SeatConstraints:  prepared.Constraints,
+		ContextSize:      prepared.SizeReport,
+		Blocks:           prepared.Attributions,
 	})
 }
 
@@ -417,6 +449,7 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 	kernelCtx, ok := buildHookKernelContext(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
 		vendor:       agentprompt.HostClaudeCode,
 		subagentType: subagentType,
+		hostModel:    extractHostModelFromArgs(hookIn.ToolInput),
 		constraints:  agentprompt.ParseSeatConstraints(hookIn.ToolInput),
 	})
 	if !ok {

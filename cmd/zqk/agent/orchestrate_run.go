@@ -568,7 +568,7 @@ func runOrchestrate(cmd *cobra.Command, planArg string, opts OrchestrateOptions)
 						_ = cli.WriteOutput(state.cmd, []byte(fmt.Sprintf("ℹ️  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus)))
 					}
 
-					modelTier := "tier_2_simple"
+					modelTier := "standard"
 					if tVal := kItem.GetString(objects.FieldKeyModelTier); tVal != "" {
 						modelTier = tVal
 					}
@@ -1388,7 +1388,7 @@ func mintOrchestratedTaskEnvelope(ctx context.Context, state *orchestratorState,
 		_ = cli.WriteOutput(state.cmd, []byte(fmt.Sprintf("ℹ️  Replacing '%s': existing ATK %s is %s (not reused).\n", titleStr, existingID, existingStatus)))
 	}
 
-	modelTier := "tier_2_simple"
+	modelTier := "standard"
 	if tVal := kItem.GetString(objects.FieldKeyModelTier); tVal != "" {
 		modelTier = tVal
 	}

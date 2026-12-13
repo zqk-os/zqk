@@ -131,12 +131,43 @@ type TaskPromptOptions struct {
 	RecommendedTier string
 	// RecommendedModel is the host-resolved model alias or explicit model override.
 	RecommendedModel string
+	// RoutingSource identifies which precedence layer decided RecommendedTier/RecommendedModel
+	// (cli_model, cli_tier, task_field, heuristic, persona_default).
+	RoutingSource string
+	// HostModel is the explicit model supplied by the host subagent dispatch payload, if any.
+	// When non-empty, the printed Model Routing line is labeled advisory and names the host model.
+	HostModel string
 	// Scope selects the context breadth profile (narrow, standard, broad; default: standard).
 	Scope ContextScope
 	// ContextHash optionally overrides the deterministic context fingerprint; when empty it is computed automatically.
 	ContextHash string
 	// Constraints declares structured seat boundaries (read_only, no_kernel_writes, no_external_writes) (Issue #2718).
 	Constraints SeatConstraints
+}
+
+// FormatModelRoutingLine formats the canonical Model Routing line emitted in prompts
+// and persisted on agent_task objects for auditability.
+// When hostModel is non-empty (e.g. a host subagent dispatch payload explicitly sets a model),
+// the kernel recommendation is explicitly labeled advisory alongside the host dispatch model
+// so the printed line and the model that actually runs never silently disagree.
+func FormatModelRoutingLine(tier, model, source, host, hostModel string) string {
+	recTier := strings.TrimSpace(tier)
+	recModel := strings.TrimSpace(model)
+	if recTier == "" && recModel == "" {
+		return ""
+	}
+	recSource := strings.TrimSpace(source)
+	resolvedHost := strings.TrimSpace(host)
+	explicitHostModel := strings.TrimSpace(hostModel)
+
+	details := fmt.Sprintf("tier=%s, model=%s", recTier, recModel)
+	if recSource != "" {
+		details += fmt.Sprintf(", source=%s", recSource)
+	}
+	if explicitHostModel != "" {
+		return fmt.Sprintf("Model Routing (advisory; host dispatch model=%s): %s (host: %s)", explicitHostModel, details, resolvedHost)
+	}
+	return fmt.Sprintf("Model Routing: %s (host: %s)", details, resolvedHost)
 }
 
 // BuildTaskPrompt creates a unified markdown prompt for an agent task, incorporating
@@ -305,8 +336,8 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 			coreSb.WriteString(fmt.Sprintf("Target Agent/Pod: %s\n", opts.TargetAgent))
 		}
 	}
-	if recTier, recModel := strings.TrimSpace(opts.RecommendedTier), strings.TrimSpace(opts.RecommendedModel); recTier != "" || recModel != "" {
-		coreSb.WriteString(fmt.Sprintf("Model Routing: tier=%s, model=%s (host: %s)\n", recTier, recModel, resolvedHost))
+	if routingLine := FormatModelRoutingLine(opts.RecommendedTier, opts.RecommendedModel, opts.RoutingSource, resolvedHost, opts.HostModel); routingLine != "" {
+		coreSb.WriteString(routingLine + "\n")
 	}
 	if personaID != "" && sp != nil {
 		if personaObj, err := sp.Read(ctx, secCtx, personaID); err == nil && personaObj != nil {

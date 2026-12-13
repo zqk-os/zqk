@@ -271,3 +271,42 @@ func TestClassifyTaskComplexity(t *testing.T) {
 		})
 	}
 }
+
+func TestParseModelTierCompatAndResolveComplexityTier(t *testing.T) {
+	t.Parallel()
+
+	compatCases := []struct {
+		raw  string
+		want ModelTier
+		ok   bool
+	}{
+		{"fast", TierFast, true},
+		{"standard", TierStandard, true},
+		{"heavy", TierHeavy, true},
+		{"local", TierLocal, true},
+		{"inherit", TierInherit, true},
+		{"tier_1_complex", TierHeavy, true},
+		{"tier_2_simple", TierStandard, true},
+		{"tier_1_routine", TierStandard, true},
+		{"tier_3_light", TierFast, true},
+		{"tier_3_simple", TierFast, true},
+		{"quantum", "", false},
+		{"", "", false},
+	}
+	for _, tc := range compatCases {
+		got, ok := ParseModelTierCompat(tc.raw)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("ParseModelTierCompat(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	if tier, ok := ResolveComplexityTier(ComplexityHigh); !ok || tier != TierHeavy {
+		t.Errorf("ResolveComplexityTier(high) = (%q, %v), want (heavy, true)", tier, ok)
+	}
+	if tier, ok := ResolveComplexityTier(ComplexityLow); !ok || tier != TierFast {
+		t.Errorf("ResolveComplexityTier(low) = (%q, %v), want (fast, true)", tier, ok)
+	}
+	if _, ok := ResolveComplexityTier(""); ok {
+		t.Errorf("ResolveComplexityTier('') expected false")
+	}
+}

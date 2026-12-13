@@ -86,11 +86,13 @@ type PreparedContextInput struct {
 	Host                string
 	Tier                string
 	Model               string
+	HostModel           string
 	Complexity          string
 	Scope               agentprompt.ContextScope
 	WorkClass           agentprompt.WorkClass
 	CompactContext      bool
 	OmitMutationMandate bool
+	SkipAuditPersist    bool
 	Supervision         *supervision.SupervisionEnvelope
 	Constraints         agentprompt.SeatConstraints
 }
@@ -106,6 +108,8 @@ type PreparedContext struct {
 	ContextHash      string
 	RecommendedTier  router.ModelTier
 	RecommendedModel string
+	RoutingSource    router.ModelRoutingSource
+	RoutingLine      string
 	Task             map[string]any
 	Deps             []map[string]any
 	BundleJSON       string
@@ -181,11 +185,13 @@ func AssemblePreparedContext(
 		depth = 2
 	}
 
+	var existingResolvedRouting string
 	if taskID != "" {
 		task, err := sp.Read(ctx, sec, taskID)
 		if err != nil {
 			return PreparedContext{}, errfmt.Newf("read task %s", taskID).Wrap(err)
 		}
+		existingResolvedRouting = strings.TrimSpace(objects.GetString(task, objects.FieldKeyResolvedModelRouting))
 		if t, _ := task[objects.FieldKeyTitle].(string); strings.TrimSpace(t) != "" {
 			out.Title = strings.TrimSpace(t)
 		}
@@ -206,24 +212,6 @@ func AssemblePreparedContext(
 		out.Task = sanitized
 		out.Deps = deps
 		out.DependencyCount = len(deps)
-	}
-
-	bundle := buildContextBundle(out.Task, out.Deps)
-	bundleBytes, err := json.MarshalIndent(bundle, "", "  ")
-	if err != nil {
-		return PreparedContext{}, errfmt.Newf("marshal context bundle").Wrap(err)
-	}
-	taskContext := string(bundleBytes)
-	if out.Task == nil {
-		taskContext = desc
-	}
-	out.BundleJSON = taskContext
-	if in.CompactContext {
-		if out.Task != nil {
-			taskContext = formatCompactTaskContext(out.Task, out.Deps)
-		} else {
-			taskContext = ""
-		}
 	}
 
 	target := persona
@@ -275,12 +263,49 @@ func AssemblePreparedContext(
 	resolvedHost := agentprompt.ResolvePromptHost(in.Host, in.ProjectRoot)
 	out.Host = resolvedHost
 
-	recommendedTier, recommendedModel, err := resolvePreparedModelRouting(in, persona, personaObj, out.Task, workClass, resolvedHost)
+	recommendedTier, recommendedModel, routingSource, err := resolvePreparedModelRouting(ctx, sec, sp, in, persona, personaObj, out.Task, out.Deps, workClass, resolvedHost)
 	if err != nil {
 		return PreparedContext{}, err
 	}
 	out.RecommendedTier = recommendedTier
 	out.RecommendedModel = recommendedModel
+	out.RoutingSource = routingSource
+	routingLine := agentprompt.FormatModelRoutingLine(string(recommendedTier), recommendedModel, string(routingSource), resolvedHost, strings.TrimSpace(in.HostModel))
+	out.RoutingLine = routingLine
+
+	if !in.SkipAuditPersist && out.Task != nil && objects.GetString(out.Task, objects.FieldKeyKind) == objects.KindAgentTask && taskID != "" && routingLine != "" {
+		if existingResolvedRouting != routingLine {
+			if updateErr := sp.Update(ctx, sec, taskID, map[string]any{
+				objects.FieldKeyResolvedModelRouting: routingLine,
+			}); updateErr == nil {
+				if refreshed, readErr := sp.Read(ctx, sec, taskID); readErr == nil && refreshed != nil {
+					sanitized := cloneWithoutGraphBloat(refreshed)
+					if d, ok := sanitized[objects.FieldKeyDescription].(string); ok && len(d) > 1000 {
+						sanitized[objects.FieldKeyDescription] = d[:1000] + "... (truncated)"
+					}
+					out.Task = sanitized
+				}
+			}
+		}
+	}
+
+	bundle := buildContextBundle(out.Task, out.Deps)
+	bundleBytes, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return PreparedContext{}, errfmt.Newf("marshal context bundle").Wrap(err)
+	}
+	taskContext := string(bundleBytes)
+	if out.Task == nil {
+		taskContext = desc
+	}
+	out.BundleJSON = taskContext
+	if in.CompactContext {
+		if out.Task != nil {
+			taskContext = formatCompactTaskContext(out.Task, out.Deps)
+		} else {
+			taskContext = ""
+		}
+	}
 
 	var taskStepsRaw any
 	if out.Task != nil {
@@ -338,6 +363,8 @@ func AssemblePreparedContext(
 		WorkClass:            workClass,
 		RecommendedTier:      string(recommendedTier),
 		RecommendedModel:     recommendedModel,
+		RoutingSource:        string(routingSource),
+		HostModel:            strings.TrimSpace(in.HostModel),
 		Scope:                scope,
 		Constraints:          constraints,
 	})
@@ -385,89 +412,153 @@ func resolvePreparedWorkClass(in PreparedContextInput, persona string, personaOb
 }
 
 func resolvePreparedModelRouting(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
 	in PreparedContextInput,
 	persona string,
 	personaObj map[string]any,
 	task map[string]any,
+	deps []map[string]any,
 	workClass agentprompt.WorkClass,
 	resolvedHost string,
-) (router.ModelTier, string, error) {
+) (router.ModelTier, string, router.ModelRoutingSource, error) {
 	explicitTierRaw := strings.TrimSpace(in.Tier)
 	explicitModel := strings.TrimSpace(in.Model)
 
-	var tier router.ModelTier
-	switch {
-	case explicitTierRaw != "":
-		parsed, ok := router.ParseModelTier(explicitTierRaw)
-		if !ok {
-			return "", "", errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", explicitTierRaw)
-		}
-		tier = parsed
-	case explicitModel != "":
-		tier = router.ClassifyModelTier(explicitModel)
-	default:
-		complexity := strings.TrimSpace(in.Complexity)
-		if complexity == "" && task != nil {
-			if c := strings.TrimSpace(objects.GetString(task, "complexity")); c != "" {
-				complexity = c
-			} else if e := strings.TrimSpace(objects.GetString(task, "effort")); e != "" {
-				complexity = e
-			}
-		}
-		if complexity == "" {
-			var taskTexts []string
-			if desc := strings.TrimSpace(in.Description); desc != "" {
-				taskTexts = append(taskTexts, desc)
-			}
-			if dp := strings.TrimSpace(in.DelegationPrompt); dp != "" {
-				taskTexts = append(taskTexts, dp)
-			}
-			if task != nil {
-				if t := strings.TrimSpace(objects.GetString(task, objects.FieldKeyTitle)); t != "" {
-					taskTexts = append(taskTexts, t)
-				}
-				if d := strings.TrimSpace(objects.GetString(task, objects.FieldKeyDescription)); d != "" {
-					taskTexts = append(taskTexts, d)
-				}
-			}
-			complexity = router.ClassifyTaskComplexity(taskTexts...)
-		}
-		if complexity == "" && personaObj != nil {
-			if rawTier := strings.TrimSpace(objects.GetString(personaObj, "model_tier")); rawTier != "" {
-				if parsed, ok := router.ParseModelTier(rawTier); ok {
-					tier = parsed
-				}
-			}
-		}
-		if tier == "" {
-			var parts []string
-			if persona != "" {
-				parts = append(parts, persona)
-			}
-			if personaObj != nil {
-				if r := strings.TrimSpace(objects.GetString(personaObj, objects.FieldKeyRole)); r != "" {
-					parts = append(parts, r)
-				}
-				if t := strings.TrimSpace(objects.GetString(personaObj, objects.FieldKeyTitle)); t != "" {
-					parts = append(parts, t)
-				}
-			}
-			if st := strings.TrimSpace(in.SubagentType); st != "" {
-				parts = append(parts, st)
-			}
-			personaHint := strings.Join(parts, " ")
-			if personaHint == "" && workClass.IsReadOnly() {
-				personaHint = "read_only"
-			}
-			tier = router.ResolveTier(personaHint, complexity)
+	if explicitTierRaw != "" {
+		if _, ok := router.ParseModelTier(explicitTierRaw); !ok {
+			return "", "", "", errfmt.Errorf("unsupported --tier %q: expected one of fast, standard, heavy, local, inherit", explicitTierRaw)
 		}
 	}
 
-	model := explicitModel
-	if model == "" {
-		model = agentdelivery.ResolveHostModelAlias(resolvedHost, tier)
+	// Precedence: --model > --tier > task/backlog_item model_tier > text complexity heuristic > persona default.
+	if explicitModel != "" {
+		return router.ClassifyModelTier(explicitModel), explicitModel, router.RoutingSourceCLIModel, nil
 	}
-	return tier, model, nil
+	if explicitTierRaw != "" {
+		parsed, _ := router.ParseModelTier(explicitTierRaw)
+		return parsed, agentdelivery.ResolveHostModelAlias(resolvedHost, parsed), router.RoutingSourceCLITier, nil
+	}
+	if taskTier, ok := extractTaskModelTier(ctx, sec, sp, task, deps); ok {
+		return taskTier, agentdelivery.ResolveHostModelAlias(resolvedHost, taskTier), router.RoutingSourceTaskField, nil
+	}
+
+	complexity := strings.TrimSpace(in.Complexity)
+	if complexity == "" && task != nil {
+		if c := strings.TrimSpace(objects.GetString(task, "complexity")); c != "" {
+			complexity = c
+		} else if e := strings.TrimSpace(objects.GetString(task, "effort")); e != "" {
+			complexity = e
+		}
+	}
+	if complexity == "" {
+		var taskTexts []string
+		if desc := strings.TrimSpace(in.Description); desc != "" {
+			taskTexts = append(taskTexts, desc)
+		}
+		if dp := strings.TrimSpace(in.DelegationPrompt); dp != "" {
+			taskTexts = append(taskTexts, dp)
+		}
+		if task != nil {
+			if t := strings.TrimSpace(objects.GetString(task, objects.FieldKeyTitle)); t != "" {
+				taskTexts = append(taskTexts, t)
+			}
+			if d := strings.TrimSpace(objects.GetString(task, objects.FieldKeyDescription)); d != "" {
+				taskTexts = append(taskTexts, d)
+			}
+		}
+		complexity = router.ClassifyTaskComplexity(taskTexts...)
+	}
+	if compTier, ok := router.ResolveComplexityTier(complexity); ok {
+		return compTier, agentdelivery.ResolveHostModelAlias(resolvedHost, compTier), router.RoutingSourceHeuristic, nil
+	}
+
+	var tier router.ModelTier
+	if personaObj != nil {
+		if rawTier := strings.TrimSpace(objects.GetString(personaObj, objects.FieldKeyModelTier)); rawTier != "" {
+			if parsed, ok := router.ParseModelTierCompat(rawTier); ok {
+				tier = parsed
+			}
+		}
+	}
+	if tier == "" {
+		var parts []string
+		if persona != "" {
+			parts = append(parts, persona)
+		}
+		if personaObj != nil {
+			if r := strings.TrimSpace(objects.GetString(personaObj, objects.FieldKeyRole)); r != "" {
+				parts = append(parts, r)
+			}
+			if t := strings.TrimSpace(objects.GetString(personaObj, objects.FieldKeyTitle)); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		if st := strings.TrimSpace(in.SubagentType); st != "" {
+			parts = append(parts, st)
+		}
+		personaHint := strings.Join(parts, " ")
+		if personaHint == "" && workClass.IsReadOnly() {
+			personaHint = "read_only"
+		}
+		tier = router.ResolveTier(personaHint, "")
+	}
+
+	return tier, agentdelivery.ResolveHostModelAlias(resolvedHost, tier), router.RoutingSourcePersonaDefault, nil
+}
+
+// extractTaskModelTier resolves an explicit model_tier from the task object itself, or—for an
+// agent_task without its own model_tier—from a linked backlog_item in deps or related_object_refs.
+func extractTaskModelTier(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	task map[string]any,
+	deps []map[string]any,
+) (router.ModelTier, bool) {
+	if task == nil {
+		return "", false
+	}
+	if raw := strings.TrimSpace(objects.GetString(task, objects.FieldKeyModelTier)); raw != "" {
+		if parsed, ok := router.ParseModelTierCompat(raw); ok {
+			return parsed, true
+		}
+	}
+	if objects.GetString(task, objects.FieldKeyKind) != objects.KindAgentTask {
+		return "", false
+	}
+	// Check already-loaded subgraph deps for a linked backlog_item with model_tier.
+	for _, dep := range deps {
+		if objects.GetString(dep, objects.FieldKeyKind) != objects.KindBacklogItem {
+			continue
+		}
+		if raw := strings.TrimSpace(objects.GetString(dep, objects.FieldKeyModelTier)); raw != "" {
+			if parsed, ok := router.ParseModelTierCompat(raw); ok {
+				return parsed, true
+			}
+		}
+	}
+	// Fallback when depth == 0: inspect related_object_refs / inputs for a linked BLI-* object.
+	if sp != nil && sec != nil {
+		for _, fieldKey := range []string{objects.FieldKeyRelatedObjectRefs, "inputs"} {
+			for _, ref := range compactRefValues(task[fieldKey]) {
+				if !strings.HasPrefix(ref, "BLI-") {
+					continue
+				}
+				linked, err := sp.Read(ctx, sec, ref)
+				if err != nil || linked == nil {
+					continue
+				}
+				if raw := strings.TrimSpace(objects.GetString(linked, objects.FieldKeyModelTier)); raw != "" {
+					if parsed, ok := router.ParseModelTierCompat(raw); ok {
+						return parsed, true
+					}
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 func formatCompactTaskContext(task map[string]any, deps []map[string]any) string {

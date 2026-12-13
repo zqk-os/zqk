@@ -453,6 +453,7 @@ const (
 	FieldKeyMitigationPlan                  = "mitigation_plan"
 	FieldKeyModelID                         = "model_id"
 	FieldKeyModelTier                       = "model_tier"
+	FieldKeyResolvedModelRouting            = "resolved_model_routing"
 	FieldKeyName                            = "name"
 	FieldKeyNamespaceID                     = "namespace_id"
 	FieldKeyNamespaces                      = "namespaces"

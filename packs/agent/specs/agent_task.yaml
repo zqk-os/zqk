@@ -74,15 +74,15 @@ fields:
       automation_hooks: Used by the CAP router to assign task difficulty levels.
       cardinality: one
       criticality: metadata
-      default: tier_2_simple
+      default: standard
       dependencies: none
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: The model tier required to execute this task (e.g. tier_1_complex, tier_2_simple).
+      purpose: The model tier required to execute this task (fast, standard, heavy, local, inherit).
       security: non-sensitive
       system_usage:
         - routing
-      validation: Must be a string.
+      validation: Must be one of fast, standard, heavy, local, inherit.
     field_profile_code: AT-008
     permissions: rwx
     semantic_type: statement
@@ -95,6 +95,12 @@ fields:
       - writable
     type: string
     validation:
+      enum:
+        - fast
+        - standard
+        - heavy
+        - local
+        - inherit
       required: false
   outputs:
     access:
@@ -293,6 +299,36 @@ fields:
       - writable
       - modifiable
     type: list
+    validation:
+      required: false
+  resolved_model_routing:
+    access:
+      requires:
+        - access:confidential
+    checklist:
+      authority: orchestrator/router.
+      automation_hooks: Populated by model routing context assembly for run auditability.
+      cardinality: one
+      criticality: metadata
+      default: null
+      dependencies: none.
+      observability: "yes"
+      origin_lifecycle: mutable
+      purpose: Audit record of the resolved model routing decision (tier, model, source, host).
+      security: non-sensitive
+      system_usage:
+        - routing
+        - audit
+      validation: Must be a string.
+    field_profile_code: AT-011
+    permissions: rwx
+    semantic_type: statement
+    traits:
+      - field_mutable_group
+      - readable
+      - writable
+      - modifiable
+    type: string
     validation:
       required: false
 
