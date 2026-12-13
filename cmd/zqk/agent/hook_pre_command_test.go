@@ -737,3 +737,56 @@ rules:
 		}
 	})
 }
+
+func TestPreCommandHook_ClaudeCode_DeniesProtectedPathShellWrites_GH2815(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind: "hook_pre_command_protected_paths_2815",
+	})
+	settingsPath := filepath.Join(proj.Root, ".claude", "settings.json")
+	if err := fileutil.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteStandardFile(settingsPath, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		command     string
+		wantContain string
+	}{
+		{"append_claude_settings", "echo x >> .claude/settings.json", "Protected-path write denied"},
+		{"sed_inplace_claude_settings", "sed -i '' s/a/b/ .claude/settings.json", "Protected-path write denied"},
+		{"rm_process_dir", "rm -rf .zqk/process", "Direct edits under"},
+		{"truncate_approvers", "cp /dev/null .zqk/config/approvers.yaml", "Protected-path write denied"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := NewPreCommandHookCmd()
+			payloadBytes, marshalErr := json.Marshal(map[string]any{
+				"session_id":      "s1",
+				"hook_event_name": "PreToolUse",
+				"tool_name":       "Bash",
+				"tool_input":      map[string]any{"command": tc.command},
+				"cwd":             proj.Root,
+			})
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
+			}
+			var errBuf bytes.Buffer
+			cmd.SetIn(bytes.NewReader(payloadBytes))
+			cmd.SetErr(&errBuf)
+			cmd.SetArgs([]string{"--vendor", "claude_code", "--project-root", proj.Root})
+
+			err := cmd.Execute()
+			var exitCoder interface{ ExitCode() int }
+			if err == nil || !errors.As(err, &exitCoder) || exitCoder.ExitCode() != 2 {
+				t.Fatalf("command %q: expected exit code 2 deny, got err=%v stderr=%q", tc.command, err, errBuf.String())
+			}
+			if !strings.Contains(errBuf.String(), tc.wantContain) {
+				t.Fatalf("command %q: expected stderr containing %q, got %q", tc.command, tc.wantContain, errBuf.String())
+			}
+		})
+	}
+}
