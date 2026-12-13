@@ -26,6 +26,26 @@ func ParseModelTier(raw string) (ModelTier, bool) {
 	return "", false
 }
 
+// ParseModelTierCompat parses a canonical ModelTier, falling back to legacy tier
+// identifiers (tier_1_complex, tier_2_simple, tier_3_light, etc.) for read-time
+// compatibility with pre-existing persisted objects. Write/mutation paths must
+// validate strictly against ParseModelTier / CanonicalModelTiers.
+func ParseModelTierCompat(raw string) (ModelTier, bool) {
+	if t, ok := ParseModelTier(raw); ok {
+		return t, true
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "tier_1_complex":
+		return TierHeavy, true
+	case "tier_2_simple", "tier_1_routine":
+		return TierStandard, true
+	case "tier_3_light", "tier_3_simple":
+		return TierFast, true
+	default:
+		return "", false
+	}
+}
+
 // String returns the string representation of the model tier.
 func (t ModelTier) String() string {
 	return string(t)
@@ -177,6 +197,12 @@ func ResolveTier(personaRef, complexity string) ModelTier {
 		return TierStandard
 	}
 	return TierInherit
+}
+
+// ResolveComplexityTier maps a complexity label (e.g. "high", "low", "medium")
+// to its canonical ModelTier. Returns ("", false) when empty or unrecognized.
+func ResolveComplexityTier(complexity string) (ModelTier, bool) {
+	return resolveComplexityTier(complexity)
 }
 
 func resolveComplexityTier(complexity string) (ModelTier, bool) {

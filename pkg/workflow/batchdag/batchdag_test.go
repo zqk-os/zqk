@@ -113,7 +113,7 @@ func TestTaskInputFromObject_ExtractsDependenciesAndDomains(t *testing.T) {
 		objects.FieldKeyID:             "BLI-OBJ-001",
 		objects.FieldKeyTitle:          "Wire batch DAG",
 		objects.FieldKeyPersonaRef:     "PER-ENGINEER",
-		objects.FieldKeyModelTier:      "tier_2_simple",
+		objects.FieldKeyModelTier:      "standard",
 		objects.FieldKeyCapabilityType: "go_ast",
 		objects.FieldKeyBlockedByRefs:  []any{"BLI-OBJ-000"},
 		"depends_on":                   []any{"BLI-OBJ-000", "BLI-PRE-001"},
@@ -125,7 +125,7 @@ func TestTaskInputFromObject_ExtractsDependenciesAndDomains(t *testing.T) {
 	assert.Equal(t, "BLI-OBJ-001", in.ID)
 	assert.Equal(t, "ATK-999", in.AgentTaskID)
 	assert.Equal(t, "PER-ENGINEER", in.PersonaRef)
-	assert.Equal(t, "tier_2_simple", in.ModelTier)
+	assert.Equal(t, "standard", in.ModelTier)
 	assert.Equal(t, "go_ast", in.Capability)
 	assert.Equal(t, []string{"BLI-OBJ-000", "BLI-PRE-001"}, in.DependsOn)
 	assert.Equal(t, []string{"cmd/zqk/agent/orchestrate.go", "pkg/workflow/batchdag"}, in.ConflictDomains)

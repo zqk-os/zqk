@@ -532,15 +532,15 @@ fields:
       automation_hooks: Used by the orchestrator to route task execution difficulty.
       cardinality: one
       criticality: metadata
-      default: tier_2_simple
+      default: standard
       dependencies: none
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: The model tier required to execute tasks generated from this backlog item (e.g. tier_1_complex, tier_2_simple).
+      purpose: The model tier required to execute tasks generated from this backlog item (fast, standard, heavy, local, inherit).
       security: non-sensitive
       system_usage:
         - routing
-      validation: Must be a string.
+      validation: Must be one of fast, standard, heavy, local, inherit.
     field_profile_code: BLI-022
     permissions: rwx
     semantic_type: statement
@@ -553,6 +553,12 @@ fields:
       - writable
     type: string
     validation:
+      enum:
+        - fast
+        - standard
+        - heavy
+        - local
+        - inherit
       required: false
   notes:
     access:

@@ -309,15 +309,15 @@ fields:
       automation_hooks: Used by the CAP router to assign task difficulty levels.
       cardinality: one
       criticality: metadata
-      default: tier_2_simple
+      default: standard
       dependencies: none
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: Operational tier (e.g. tier_1_complex, tier_2_simple, tier_3_light).
+      purpose: Operational tier (fast, standard, heavy, local, inherit).
       security: non-sensitive
       system_usage:
         - provisioning
-      validation: Must be a string.
+      validation: Must be one of fast, standard, heavy, local, inherit.
     field_profile_code: PPRV-008
     permissions: rwx
     semantic_type: statement
@@ -330,4 +330,10 @@ fields:
       - writable
     type: string
     validation:
+      enum:
+        - fast
+        - standard
+        - heavy
+        - local
+        - inherit
       required: false

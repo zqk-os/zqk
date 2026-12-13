@@ -269,7 +269,7 @@ func (s *Scheduler) pollAndSpawnSwarmTasks(ctx context.Context) {
 
 func (s *Scheduler) resolveLLMClientForTask(ctx context.Context, task map[string]any) (llm.Client, string) {
 	// 1. Get required model tier from task
-	tier := "tier_2_simple"
+	tier := "standard"
 	if tVal, ok := task[objects.FieldKeyModelTier].(string); ok && tVal != "" {
 		tier = tVal
 	}

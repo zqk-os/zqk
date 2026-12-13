@@ -264,7 +264,7 @@ func TestOrchestrate_BacklogItem_ComplexTier(t *testing.T) {
 		objects.FieldKeyPersonaRef:      objects.ConstPersonaDefaultOperator,
 		objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
 		objects.FieldKeyPriorityPlanRef: "PRI-COMPLEX-TIER",
-		objects.FieldKeyModelTier:       "tier_1_complex",
+		objects.FieldKeyModelTier:       "heavy",
 		objects.FieldKeySchemaVersion:   "2.0.0",
 	}
 	storage.CreateCASVisible(t, provider, ctx, secCtx, bli, objects.ObjectStatusPlanned)
@@ -275,7 +275,7 @@ func TestOrchestrate_BacklogItem_ComplexTier(t *testing.T) {
 
 	out, err := executeAgentCommand(t, tempDir, provider, "orchestrate", "PRI-COMPLEX-TIER")
 	require.NoError(t, err)
-	assert.Contains(t, out, "skipped native swarm for tier_1_complex")
+	assert.Contains(t, out, "skipped native swarm for heavy")
 }
 
 func TestOrchestrate_ExistingATK_SkipDone(t *testing.T) {
@@ -327,7 +327,7 @@ func TestOrchestrate_ExistingATK_SkipDone(t *testing.T) {
 		objects.FieldKeyPersonaRef:      objects.ConstPersonaDefaultOperator,
 		objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
 		objects.FieldKeyPriorityPlanRef: "PRI-EXISTING-ATK",
-		objects.FieldKeyModelTier:       "tier_1_complex",
+		objects.FieldKeyModelTier:       "heavy",
 		objects.FieldKeySchemaVersion:   "2.0.0",
 	}
 	storage.CreateCASVisible(t, provider, ctx, secCtx, bli, objects.ObjectStatusPlanned)

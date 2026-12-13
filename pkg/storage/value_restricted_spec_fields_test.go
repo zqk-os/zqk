@@ -139,3 +139,68 @@ func TestValueRestrictedSpecFields_NumericRangeAndPatternBounds(t *testing.T) {
 		t.Fatalf("valid update failed: %v", err)
 	}
 }
+
+func TestValueRestrictedSpecFields_ModelTierRejectionAndAcceptance_Issue2836(t *testing.T) {
+	fos, _, secCtx := setupTestStorage(t)
+	ctx := storage.WithSyncCreateForKind(context.Background(), objects.KindAgentTask)
+
+	bliID := "BLI-VAL-TIER-001"
+	createTestBacklogItem(t, fos, secCtx, bliID)
+
+	// Invalid model_tier values (including deprecated legacy strings) must be rejected on update.
+	for _, invalid := range []string{"quantum", "tier_2_simple", "tier_1_complex", "tier_3_light", "ultra"} {
+		err := fos.Update(ctx, secCtx, bliID, map[string]any{
+			objects.FieldKeyModelTier: invalid,
+		})
+		if err == nil {
+			t.Fatalf("expected update with invalid model_tier %q to fail closed, but succeeded", invalid)
+		}
+		errMsg := err.Error()
+		if !strings.Contains(errMsg, "model_tier") || !strings.Contains(errMsg, invalid) {
+			t.Errorf("error %q should name field model_tier and invalid value %q", errMsg, invalid)
+		}
+		for _, valid := range objects.ValidModelTiers {
+			if !strings.Contains(errMsg, valid) {
+				t.Errorf("error %q should list valid tier %q", errMsg, valid)
+			}
+		}
+	}
+
+	// Canonical model_tier values must be accepted on update.
+	for _, valid := range objects.ValidModelTiers {
+		err := fos.Update(ctx, secCtx, bliID, map[string]any{
+			objects.FieldKeyModelTier: valid,
+		})
+		if err != nil {
+			t.Fatalf("expected update with valid model_tier %q to succeed, got %v", valid, err)
+		}
+	}
+
+	// Invalid model_tier must also be rejected on create for agent_task and provider_profile.
+	badATK := map[string]any{
+		objects.FieldKeyID:                 "ATK-VAL-TIER-BAD",
+		objects.FieldKeyKind:               objects.KindAgentTask,
+		objects.FieldKeyTitle:              "Invalid Tier Agent Task",
+		objects.FieldKeyDescription:        "Agent task with invalid model_tier must be rejected.",
+		objects.FieldKeyStatus:             objects.ObjectStatusOriginated,
+		objects.FieldKeyAssigneePersonaRef: "PER-COMMUNITY-SOFTWARE-ENGINEER",
+		objects.FieldKeyModelTier:          "tier_2_simple",
+		objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+	}
+	if err := fos.Create(ctx, secCtx, badATK); err == nil {
+		t.Fatalf("expected agent_task create with invalid model_tier 'tier_2_simple' to fail")
+	}
+
+	badProfile := map[string]any{
+		objects.FieldKeyID:            "PPRV-VAL-TIER-BAD",
+		objects.FieldKeyKind:          "provider_profile",
+		objects.FieldKeyTitle:         "Invalid Tier Provider Profile",
+		objects.FieldKeyDescription:   "Provider profile with invalid model_tier must be rejected.",
+		objects.FieldKeyStatus:        "active",
+		objects.FieldKeyModelTier:     "tier_3_light",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+	if err := fos.Create(ctx, secCtx, badProfile); err == nil {
+		t.Fatalf("expected provider_profile create with invalid model_tier 'tier_3_light' to fail")
+	}
+}

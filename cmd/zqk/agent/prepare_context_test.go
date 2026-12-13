@@ -472,95 +472,108 @@ func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
 	defer cleanup()
 
 	cases := []struct {
-		name          string
-		args          []string
-		expectedTier  string
-		expectedModel string
-		expectedHost  string
+		name           string
+		args           []string
+		expectedTier   string
+		expectedModel  string
+		expectedSource string
+		expectedHost   string
 	}{
 		{
-			name:          "claude_code_engineer_standard_sonnet",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Implement API", "--host", "claude_code", "--format", "json"},
-			expectedTier:  "standard",
-			expectedModel: "sonnet",
-			expectedHost:  "claude_code",
+			name:           "claude_code_engineer_standard_sonnet",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Implement API", "--host", "claude_code", "--format", "json"},
+			expectedTier:   "standard",
+			expectedModel:  "sonnet",
+			expectedSource: "persona_default",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "claude_code_qa_fast_haiku",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "Verify criteria", "--host", "claude_code", "--format", "json"},
-			expectedTier:  "fast",
-			expectedModel: "haiku",
-			expectedHost:  "claude_code",
+			name:           "claude_code_qa_fast_haiku",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "Verify criteria", "--host", "claude_code", "--format", "json"},
+			expectedTier:   "fast",
+			expectedModel:  "haiku",
+			expectedSource: "persona_default",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "antigravity_architect_heavy_pro",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "antigravity", "--format", "json"},
-			expectedTier:  "heavy",
-			expectedModel: "pro",
-			expectedHost:  "antigravity",
+			name:           "antigravity_architect_heavy_pro",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "antigravity", "--format", "json"},
+			expectedTier:   "heavy",
+			expectedModel:  "pro",
+			expectedSource: "persona_default",
+			expectedHost:   "antigravity",
 		},
 		{
-			name:          "generic_architect_heavy_inherit",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "generic", "--format", "json"},
-			expectedTier:  "heavy",
-			expectedModel: "inherit",
-			expectedHost:  "generic",
+			name:           "generic_architect_heavy_inherit",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SYSTEM-ARCHITECT", "--description", "Design ADR", "--host", "generic", "--format", "json"},
+			expectedTier:   "heavy",
+			expectedModel:  "inherit",
+			expectedSource: "persona_default",
+			expectedHost:   "generic",
 		},
 		{
-			name:          "explicit_tier_override",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Complex migration", "--host", "claude_code", "--tier", "heavy", "--format", "json"},
-			expectedTier:  "heavy",
-			expectedModel: "opus",
-			expectedHost:  "claude_code",
+			name:           "explicit_tier_override",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Complex migration", "--host", "claude_code", "--tier", "heavy", "--format", "json"},
+			expectedTier:   "heavy",
+			expectedModel:  "opus",
+			expectedSource: "cli_tier",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "explicit_model_override",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Quick check", "--host", "claude_code", "--model", "haiku", "--format", "json"},
-			expectedTier:  "fast",
-			expectedModel: "haiku",
-			expectedHost:  "claude_code",
+			name:           "explicit_model_override",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "Quick check", "--host", "claude_code", "--model", "haiku", "--format", "json"},
+			expectedTier:   "fast",
+			expectedModel:  "haiku",
+			expectedSource: "cli_model",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "complexity_trivial_downgrades_tpm_to_fast_haiku",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
-			expectedTier:  "fast",
-			expectedModel: "haiku",
-			expectedHost:  "claude_code",
+			name:           "complexity_trivial_downgrades_tpm_to_fast_haiku",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
+			expectedTier:   "fast",
+			expectedModel:  "haiku",
+			expectedSource: "heuristic",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "complexity_trivial_downgrades_engineer_to_fast_haiku",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
-			expectedTier:  "fast",
-			expectedModel: "haiku",
-			expectedHost:  "claude_code",
+			name:           "complexity_trivial_downgrades_engineer_to_fast_haiku",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--format", "json"},
+			expectedTier:   "fast",
+			expectedModel:  "haiku",
+			expectedSource: "heuristic",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "complexity_high_escalates_engineer_to_heavy_opus",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
-			expectedTier:  "heavy",
-			expectedModel: "opus",
-			expectedHost:  "claude_code",
+			name:           "complexity_high_escalates_engineer_to_heavy_opus",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
+			expectedTier:   "heavy",
+			expectedModel:  "opus",
+			expectedSource: "heuristic",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "complexity_high_escalates_qa_to_heavy_opus",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
-			expectedTier:  "heavy",
-			expectedModel: "opus",
-			expectedHost:  "claude_code",
+			name:           "complexity_high_escalates_qa_to_heavy_opus",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-QA-AUDITOR", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--format", "json"},
+			expectedTier:   "heavy",
+			expectedModel:  "opus",
+			expectedSource: "heuristic",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "explicit_tier_override_wins_over_high_complexity",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--tier", "fast", "--format", "json"},
-			expectedTier:  "fast",
-			expectedModel: "haiku",
-			expectedHost:  "claude_code",
+			name:           "explicit_tier_override_wins_over_high_complexity",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-TPM", "--description", "redesign the storage layer to support multi-writer concurrency and prove no data loss under crash injection", "--host", "claude_code", "--tier", "fast", "--format", "json"},
+			expectedTier:   "fast",
+			expectedModel:  "haiku",
+			expectedSource: "cli_tier",
+			expectedHost:   "claude_code",
 		},
 		{
-			name:          "explicit_model_override_wins_over_trivial_complexity",
-			args:          []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--model", "opus", "--format", "json"},
-			expectedTier:  "heavy",
-			expectedModel: "opus",
-			expectedHost:  "claude_code",
+			name:           "explicit_model_override_wins_over_trivial_complexity",
+			args:           []string{"prepare-context", "--persona-ref", "PER-COMMUNITY-SOFTWARE-ENGINEER", "--description", "fix a typo in a README comment", "--host", "claude_code", "--model", "opus", "--format", "json"},
+			expectedTier:   "heavy",
+			expectedModel:  "opus",
+			expectedSource: "cli_model",
+			expectedHost:   "claude_code",
 		},
 	}
 
@@ -573,10 +586,11 @@ func TestPrepareContextCmd_ModelRoutingRecommendations(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(out), &payload))
 			assert.Equal(t, tc.expectedTier, payload["recommended_tier"])
 			assert.Equal(t, tc.expectedModel, payload["recommended_model"])
+			assert.Equal(t, tc.expectedSource, payload["routing_source"])
 			assert.Equal(t, tc.expectedHost, payload["host"])
 
 			prompt, _ := payload["prompt"].(string)
-			assert.Contains(t, prompt, "Model Routing: tier="+tc.expectedTier+", model="+tc.expectedModel+" (host: "+tc.expectedHost+")")
+			assert.Contains(t, prompt, "Model Routing: tier="+tc.expectedTier+", model="+tc.expectedModel+", source="+tc.expectedSource+" (host: "+tc.expectedHost+")")
 		})
 	}
 

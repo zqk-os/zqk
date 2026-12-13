@@ -82,7 +82,7 @@ func TestOrchestrateCmd_NoExecute_MintsTaskEnvelopesWithoutExecution(t *testing.
 		objects.FieldKeyPersonaRef:      objects.ConstPersonaDefaultOperator,
 		objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
 		objects.FieldKeyPriorityPlanRef: "PRI-NOEXEC-001",
-		objects.FieldKeyModelTier:       "tier_2_simple",
+		objects.FieldKeyModelTier:       "standard",
 		objects.FieldKeySchemaVersion:   "2.0.0",
 	}
 	storage.CreateCASVisible(t, provider, ctx, secCtx, bli, objects.ObjectStatusPlanned)
