@@ -219,6 +219,11 @@ func runSystemUpgrade(cmd *cobra.Command, _ []string) error {
 	}
 	result.AgentOnboard = onboardRes
 	result.Warnings = append(result.Warnings, onboardRes.Warnings...)
+	if dryRun && onboardRes != nil && !onboardRes.Skipped && len(onboardRes.Files) > 0 {
+		result.PendingCount += len(onboardRes.Files)
+		result.PendingActions = append(result.PendingActions,
+			fmt.Sprintf("sync %d agent-onboard file(s): %s", len(onboardRes.Files), strings.Join(onboardRes.Files, ", ")))
+	}
 
 	// 6. Check binary staleness / recycle supervised daemons onto the new binary.
 	daemonRes, err := runUpgradeDaemonRecycle(ctx, projectRoot, dryRun, noRecycle)
@@ -643,6 +648,13 @@ func formatSystemUpgradeSummary(res *SystemUpgradeResult) string {
 	if res.AgentOnboard != nil {
 		if res.AgentOnboard.Skipped {
 			b.WriteString("Agent onboard:  skipped (--no-onboard)\n")
+		} else if res.DryRun {
+			if len(res.AgentOnboard.Files) > 0 {
+				fmt.Fprintf(&b, "Agent onboard:  %s (would sync %d file(s): %s)\n",
+					res.AgentOnboard.Status, len(res.AgentOnboard.Files), strings.Join(res.AgentOnboard.Files, ", "))
+			} else {
+				fmt.Fprintf(&b, "Agent onboard:  %s (up to date)\n", res.AgentOnboard.Status)
+			}
 		} else {
 			fmt.Fprintf(&b, "Agent onboard:  %s (%d file(s) synced)\n", res.AgentOnboard.Status, len(res.AgentOnboard.Files))
 		}

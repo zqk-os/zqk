@@ -191,14 +191,39 @@ func formatAgentOnboardSummary(res *agentonboard.Result) string {
 	}
 
 	// 2. Primed Directives & Workspace
-	buf.WriteString("\n✓ Primed Workspace & Kernel Directives:\n")
+	isDryRun := false
 	if primeStage, ok := res.Stages[agentonboard.StagePrimeWorkspace]; ok {
-		if files, ok := primeStage.Detail["files"].([]string); ok && len(files) > 0 {
+		if dr, ok := primeStage.Detail["dry_run"].(bool); ok {
+			isDryRun = dr
+		}
+	}
+	if isDryRun {
+		buf.WriteString("\n✓ Workspace & Kernel Directives Preview (--dry-run):\n")
+	} else {
+		buf.WriteString("\n✓ Primed Workspace & Kernel Directives:\n")
+	}
+	if primeStage, ok := res.Stages[agentonboard.StagePrimeWorkspace]; ok {
+		if actions, ok := primeStage.Detail["file_actions"].([]map[string]string); ok && len(actions) > 0 && isDryRun {
+			for _, a := range actions {
+				switch a["action"] {
+				case "would_create":
+					buf.WriteString(fmt.Sprintf("  • Would create %s\n", a["path"]))
+				case "would_overwrite":
+					buf.WriteString(fmt.Sprintf("  • Would overwrite %s\n", a["path"]))
+				case "unchanged":
+					buf.WriteString(fmt.Sprintf("  • Unchanged %s\n", a["path"]))
+				}
+			}
+		} else if files, ok := primeStage.Detail["files"].([]string); ok && len(files) > 0 {
 			for _, f := range files {
-				buf.WriteString(fmt.Sprintf("  • Synced %s\n", f))
+				if isDryRun {
+					buf.WriteString(fmt.Sprintf("  • Would sync %s\n", f))
+				} else {
+					buf.WriteString(fmt.Sprintf("  • Synced %s\n", f))
+				}
 			}
 		}
-		if skipped, ok := primeStage.Detail["skipped"].([]string); ok && len(skipped) > 0 {
+		if skipped, ok := primeStage.Detail["skipped"].([]string); ok && len(skipped) > 0 && !isDryRun {
 			buf.WriteString(fmt.Sprintf("  • Existing vendor configs preserved (%s)\n", strings.Join(skipped, ", ")))
 		}
 	} else {

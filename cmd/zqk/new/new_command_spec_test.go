@@ -115,6 +115,7 @@ func TestRunNewObject_WithPromoteFlag(t *testing.T) {
 	if testRoot == "" {
 		t.Fatalf("expected non-empty test root")
 	}
+	seedCASTarget(t, testRoot, "requirement", "REQ-PROMOTE-PARENT-001")
 
 	var buf bytes.Buffer
 	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)

@@ -929,6 +929,28 @@ type pendingInverseLink struct {
 	targetField string
 }
 
+func resolveAndValidateRelationalRefs(cmd *cobra.Command, rawRefs []string) ([]string, error) {
+	if len(rawRefs) == 0 {
+		return nil, nil
+	}
+	proc, err := cli.NewProcessor(cmd)
+	if err != nil {
+		return nil, errfmt.Errorf("failed to initialize processor for relational reference validation: %w", err)
+	}
+	resolved := make([]string, 0, len(rawRefs))
+	for _, rawTarget := range rawRefs {
+		targetID, err := proc.ResolveSemanticArgument(proc.OperationContext(), "", rawTarget)
+		if err != nil {
+			return nil, errfmt.Errorf("failed to resolve target ID %s: %w", rawTarget, err)
+		}
+		if _, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), targetID); err != nil {
+			return nil, errfmt.Errorf("target object %s not found: %w", targetID, err)
+		}
+		resolved = append(resolved, targetID)
+	}
+	return resolved, nil
+}
+
 func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]any) ([]pendingInverseLink, error) {
 	if cmd == nil || cmd.Flags() == nil {
 		return nil, nil
@@ -951,17 +973,34 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 	var inverseLinks []pendingInverseLink
 
 	if kind == objects.KindPriorityPlan {
-		applyPriorityPlanRelationalFlags(objData, parseRelationalRefs(planFlag), parseRelationalRefs(reqFlag), parseRelationalRefs(goalFlag))
+		planRefs, err := resolveAndValidateRelationalRefs(cmd, parseRelationalRefs(planFlag))
+		if err != nil {
+			return nil, err
+		}
+		reqRefs, err := resolveAndValidateRelationalRefs(cmd, parseRelationalRefs(reqFlag))
+		if err != nil {
+			return nil, err
+		}
+		goalRefs, err := resolveAndValidateRelationalRefs(cmd, parseRelationalRefs(goalFlag))
+		if err != nil {
+			return nil, err
+		}
+		applyPriorityPlanRelationalFlags(objData, planRefs, reqRefs, goalRefs)
 	} else {
 		// 1. --plan (string): Link priority plan reference
 		planRefs := parseRelationalRefs(planFlag)
 		if len(planRefs) > 0 {
+			if !kindSupportsField(kind, objects.FieldKeyPriorityPlanRef) && !kindSupportsField(kind, objects.FieldKeyPriorityPlanRefs) {
+				return nil, unsupportedRelationalFlagError(kind, "plan")
+			}
+			var err error
+			if planRefs, err = resolveAndValidateRelationalRefs(cmd, planRefs); err != nil {
+				return nil, err
+			}
 			if kindSupportsField(kind, objects.FieldKeyPriorityPlanRef) {
 				objData[objects.FieldKeyPriorityPlanRef] = planRefs[0]
-			} else if kindSupportsField(kind, objects.FieldKeyPriorityPlanRefs) {
-				appendRefToObjData(objData, objects.FieldKeyPriorityPlanRefs, planRefs...)
 			} else {
-				return nil, unsupportedRelationalFlagError(kind, "plan")
+				appendRefToObjData(objData, objects.FieldKeyPriorityPlanRefs, planRefs...)
 			}
 			inheritFromPriorityPlan(cmd, kind, planRefs[0], objData)
 		}
@@ -969,35 +1008,48 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 		// 2. --req (string): Link parent requirement
 		reqRefs := parseRelationalRefs(reqFlag)
 		if len(reqRefs) > 0 {
+			if !kindSupportsField(kind, objects.FieldKeyRequirementRefs) && !kindSupportsField(kind, "requirement_ref") && kind != objects.KindCriteria {
+				return nil, unsupportedRelationalFlagError(kind, "req")
+			}
+			var err error
+			if reqRefs, err = resolveAndValidateRelationalRefs(cmd, reqRefs); err != nil {
+				return nil, err
+			}
 			if kindSupportsField(kind, objects.FieldKeyRequirementRefs) {
 				appendRefToObjData(objData, objects.FieldKeyRequirementRefs, reqRefs...)
 			} else if kindSupportsField(kind, "requirement_ref") {
 				objData["requirement_ref"] = reqRefs[0]
-			} else if kind == objects.KindCriteria {
+			} else {
 				// Requirements own criteria_refs; link inversely after mint.
 				inverseLinks = append(inverseLinks, pendingInverseLink{
 					flagName:    "req",
 					targetIDs:   reqRefs,
 					targetField: objects.FieldKeyCriteriaRefs,
 				})
-			} else {
-				return nil, unsupportedRelationalFlagError(kind, "req")
 			}
 		}
 
 		// 3. --goal (string): Link root goal
 		goalRefs := parseRelationalRefs(goalFlag)
 		if len(goalRefs) > 0 {
+			if !kindSupportsField(kind, objects.FieldKeyGoalRefs) &&
+				!kindSupportsField(kind, "goal_ref") &&
+				!kindSupportsField(kind, objects.FieldKeyBlockingGoalRefs) &&
+				!kindSupportsField(kind, objects.FieldKeyLinkedGoalRefs) {
+				return nil, unsupportedRelationalFlagError(kind, "goal")
+			}
+			var err error
+			if goalRefs, err = resolveAndValidateRelationalRefs(cmd, goalRefs); err != nil {
+				return nil, err
+			}
 			if kindSupportsField(kind, objects.FieldKeyGoalRefs) {
 				appendRefToObjData(objData, objects.FieldKeyGoalRefs, goalRefs...)
 			} else if kindSupportsField(kind, "goal_ref") {
 				objData["goal_ref"] = goalRefs[0]
 			} else if kindSupportsField(kind, objects.FieldKeyBlockingGoalRefs) {
 				appendRefToObjData(objData, objects.FieldKeyBlockingGoalRefs, goalRefs...)
-			} else if kindSupportsField(kind, objects.FieldKeyLinkedGoalRefs) {
-				appendRefToObjData(objData, objects.FieldKeyLinkedGoalRefs, goalRefs...)
 			} else {
-				return nil, unsupportedRelationalFlagError(kind, "goal")
+				appendRefToObjData(objData, objects.FieldKeyLinkedGoalRefs, goalRefs...)
 			}
 		}
 	}
@@ -1005,35 +1057,50 @@ func applyRelationalFlags(cmd *cobra.Command, kind string, objData map[string]an
 	// 4. --bli (string): Link backlog item reference
 	bliRefs := parseRelationalRefs(bliFlag)
 	if len(bliRefs) > 0 {
+		if !kindSupportsField(kind, objects.FieldKeyBacklogItemRefs) &&
+			!kindSupportsField(kind, objects.FieldKeyBacklogItemRef) &&
+			!kindSupportsField(kind, "backlog_ref") &&
+			kind != objects.KindCriteria {
+			return nil, unsupportedRelationalFlagError(kind, "bli")
+		}
+		var err error
+		if bliRefs, err = resolveAndValidateRelationalRefs(cmd, bliRefs); err != nil {
+			return nil, err
+		}
 		if kindSupportsField(kind, objects.FieldKeyBacklogItemRefs) {
 			appendRefToObjData(objData, objects.FieldKeyBacklogItemRefs, bliRefs...)
 		} else if kindSupportsField(kind, objects.FieldKeyBacklogItemRef) {
 			objData[objects.FieldKeyBacklogItemRef] = bliRefs[0]
 		} else if kindSupportsField(kind, "backlog_ref") {
 			objData["backlog_ref"] = bliRefs[0]
-		} else if kind == objects.KindCriteria {
+		} else {
 			// Backlog items own criteria_refs; link inversely after mint (#1346).
 			inverseLinks = append(inverseLinks, pendingInverseLink{
 				flagName:    "bli",
 				targetIDs:   bliRefs,
 				targetField: objects.FieldKeyCriteriaRefs,
 			})
-		} else {
-			return nil, unsupportedRelationalFlagError(kind, "bli")
 		}
 	}
 
 	// 5. --criteria (string): Link criteria reference
 	critRefs := parseRelationalRefs(critFlag)
 	if len(critRefs) > 0 {
+		if !kindSupportsField(kind, objects.FieldKeyCriteriaRefs) &&
+			!kindSupportsField(kind, "criteria_ref") &&
+			!kindSupportsField(kind, objects.FieldKeyValidationCriteriaRefs) {
+			return nil, unsupportedRelationalFlagError(kind, "criteria")
+		}
+		var err error
+		if critRefs, err = resolveAndValidateRelationalRefs(cmd, critRefs); err != nil {
+			return nil, err
+		}
 		if kindSupportsField(kind, objects.FieldKeyCriteriaRefs) {
 			appendRefToObjData(objData, objects.FieldKeyCriteriaRefs, critRefs...)
 		} else if kindSupportsField(kind, "criteria_ref") {
 			objData["criteria_ref"] = critRefs[0]
-		} else if kindSupportsField(kind, objects.FieldKeyValidationCriteriaRefs) {
-			appendRefToObjData(objData, objects.FieldKeyValidationCriteriaRefs, critRefs...)
 		} else {
-			return nil, unsupportedRelationalFlagError(kind, "criteria")
+			appendRefToObjData(objData, objects.FieldKeyValidationCriteriaRefs, critRefs...)
 		}
 	}
 

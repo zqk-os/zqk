@@ -2,12 +2,18 @@ package system
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/fatih/color"
+	"github.com/spf13/cobra"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/migration/parser"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // objectDraftPlaneWarnTotal is an informational backlog signal (does not block "check green").
@@ -74,4 +80,109 @@ func writeObjectDraftPlaneSummary(buf *strings.Builder, projectRoot string) {
 		}
 	}
 	buf.WriteString("\n")
+}
+
+// appendDraftPlaneDanglingRefCheckResults scans pre-membrane draft objects under
+// .zqk/object_drafts/ for references to non-existent objects so `zqk system check`
+// reports dangling links written by any path (#2809).
+func appendDraftPlaneDanglingRefCheckResults(cmd *cobra.Command, projectRoot string, results []CheckResult) []CheckResult {
+	if projectRoot == "" || checkFastModeEnabled(cmd) {
+		return results
+	}
+	draftsRoot := filepath.Join(projectRoot, paths.ProjectDataDir, paths.ObjectDraftsDir)
+	kindDirs, err := fileutil.ReadDir(draftsRoot)
+	if err != nil || len(kindDirs) == 0 {
+		return results
+	}
+
+	stdctx := pkgctx.NewSystemContext()
+	storageFactory, err := storage.NewStorageFactory(stdctx, projectRoot)
+	if err != nil || storageFactory == nil {
+		return results
+	}
+	storageProvider := storageFactory.GetStorage()
+	if storageProvider == nil {
+		return results
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	yamlParser := parser.NewYAMLParser()
+
+	for _, kindEntry := range kindDirs {
+		if !kindEntry.IsDir() {
+			continue
+		}
+		kind := kindEntry.Name()
+		kindDir := filepath.Join(draftsRoot, kind)
+		files, err := fileutil.ReadDir(kindDir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".yaml") {
+				continue
+			}
+			fullPath := filepath.Join(kindDir, f.Name())
+			parsed, parseErr := yamlParser.ParseFile(fullPath)
+			if parseErr != nil || parsed == nil || len(parsed.Properties) == 0 {
+				continue
+			}
+			objID, _ := parsed.Properties[objects.FieldKeyID].(string)
+			if objID == "" {
+				objID = strings.TrimSuffix(f.Name(), ".yaml")
+			}
+			objKind, _ := parsed.Properties[objects.FieldKeyKind].(string)
+			if objKind == "" {
+				objKind = kind
+			}
+
+			refFields := yamlParser.ExtractReferenceFields(parsed.Properties)
+			var issues []Issue
+			for fieldName, refVal := range refFields {
+				if shouldSkipReferenceField(objKind, fieldName) {
+					continue
+				}
+				for _, refID := range extractReferenceIDs(refVal) {
+					if isReferencePlaceholder(refID) {
+						continue
+					}
+					refKind, actualRefID := parseReferenceID(refID)
+					if refKind == "" {
+						issues = append(issues, Issue{
+							Tier:        1,
+							Category:    "GhostRef",
+							Message:     fmt.Sprintf("GhostRef: Referenced object %s in field %s does not exist (could not infer kind from ID)", refID, fieldName),
+							AutoFixable: false,
+						})
+						continue
+					}
+					if refKind == objects.KindAccount && wellKnownAccountRefs[actualRefID] {
+						continue
+					}
+					exists, existsErr := storageProvider.Exists(stdctx, secCtx, actualRefID)
+					if existsErr != nil || !exists {
+						issues = append(issues, Issue{
+							Tier:        1,
+							Category:    "GhostRef",
+							Message:     fmt.Sprintf("GhostRef: Referenced object %s (kind: %s) in field %s does not exist", refID, refKind, fieldName),
+							AutoFixable: false,
+						})
+					}
+				}
+			}
+			if len(issues) > 0 {
+				relPath, relErr := filepath.Rel(projectRoot, fullPath)
+				if relErr != nil {
+					relPath = fullPath
+				}
+				results = append(results, CheckResult{
+					ObjectID:   objID,
+					ObjectKind: objKind,
+					FilePath:   relPath,
+					Issues:     issues,
+				})
+			}
+		}
+	}
+	return results
 }

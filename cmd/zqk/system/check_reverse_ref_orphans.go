@@ -22,6 +22,7 @@ func appendOutputCASAndReverseRefInventories(cmd *cobra.Command, projectRoot str
 	results = appendCASDuplicateIDCheckResults(results, casDupInv)
 	revOrphanInv := inventoryReverseRefOrphansForOutput(cmd, projectRoot, results)
 	results = appendReverseRefOrphanCheckResults(results, revOrphanInv)
+	results = appendDraftPlaneDanglingRefCheckResults(cmd, projectRoot, results)
 	return results, casDupInv, revOrphanInv
 }
 
