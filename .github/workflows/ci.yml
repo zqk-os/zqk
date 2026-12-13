@@ -165,10 +165,16 @@ jobs:
       - name: Free Disk Space on Runner
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
-          df -h
           echo "GOTMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
+          avail_gb=$(df -BG --output=avail / | tail -n1 | tr -dc '0-9')
+          echo "Root filesystem available: ${avail_gb:-0}G"
+          if [ "${avail_gb:-0}" -lt 25 ]; then
+            echo "Available root disk < 25G; launching async background cleanup."
+            nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost </dev/null >/dev/null 2>&1 &
+          else
+            echo "Available root disk >= 25G; skipping cleanup."
+          fi
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
@@ -428,10 +434,16 @@ jobs:
       - name: Free Disk Space on Runner
         if: needs.changes.outputs.code == 'true'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
-          df -h
           echo "GOTMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
+          avail_gb=$(df -BG --output=avail / | tail -n1 | tr -dc '0-9')
+          echo "Root filesystem available: ${avail_gb:-0}G"
+          if [ "${avail_gb:-0}" -lt 25 ]; then
+            echo "Available root disk < 25G; launching async background cleanup."
+            nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost </dev/null >/dev/null 2>&1 &
+          else
+            echo "Available root disk >= 25G; skipping cleanup."
+          fi
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true'
@@ -533,12 +545,6 @@ jobs:
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
         uses: actions/checkout@v7.0.1
-
-      - name: Free Disk Space on Runner
-        if: needs.changes.outputs.code == 'true'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
-          df -h
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true'
@@ -644,10 +650,11 @@ jobs:
       - name: Free Disk Space on Runner
         if: needs.changes.outputs.code == 'true' && steps.stage-cache-gate.outputs.hit != 'true'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
-          df -h
           echo "GOTMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
+          avail_gb=$(df -BG --output=avail / | tail -n1 | tr -dc '0-9')
+          echo "Root filesystem available: ${avail_gb:-0}G; launching async background cleanup."
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost </dev/null >/dev/null 2>&1 &
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true' && steps.stage-cache-gate.outputs.hit != 'true'
@@ -751,10 +758,11 @@ jobs:
       - name: Free Disk Space on Runner
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
-          df -h
           echo "GOTMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
           echo "TMPDIR=${RUNNER_TEMP}" >> "$GITHUB_ENV"
+          avail_gb=$(df -BG --output=avail / | tail -n1 | tr -dc '0-9')
+          echo "Root filesystem available: ${avail_gb:-0}G; launching async background cleanup."
+          nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost </dev/null >/dev/null 2>&1 &
 
       - name: Set up Go
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
