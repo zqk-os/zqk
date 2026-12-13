@@ -28,7 +28,7 @@ func NewEventLogger(ctx context.Context) *EventLogger {
 	// Pass parent context to GetLoggerFromLoggingContext for formatter context propagation
 	logger := GetLoggerFromLoggingContext(ctx, loggingCtx)
 	return &EventLogger{
-		logger: logger.WithContext(ctx),
+		logger: logger,
 		ctx:    ctx,
 	}
 }
@@ -64,10 +64,11 @@ func extractProfileFromContext(ctx context.Context) string {
 
 // LogSpecLoad logs a spec loading event with automatic context extraction
 func (el *EventLogger) LogSpecLoad(specFile string, err error) {
+	sanitizedSpecFile := SanitizeLogValue(specFile)
 	fields := []Field{
 		String("event", "spec_load"),
-		String("spec_file", specFile),
-		String("spec_name", filepath.Base(specFile)),
+		String("spec_file", sanitizedSpecFile),
+		String("spec_name", SanitizeLogValue(filepath.Base(specFile))),
 	}
 
 	// Add caller information
@@ -78,7 +79,7 @@ func (el *EventLogger) LogSpecLoad(specFile string, err error) {
 	}
 
 	when.When(func() bool { return err != nil }).Then(func() {
-		FluentEvent(el).Error("Failed to load spec", err).WithFields(fields...).Log()
+		FluentEvent(el).Error("Failed to load spec", SanitizeLogError(err)).WithFields(fields...).Log()
 	}).OrElse(func() {
 		FluentEvent(el).Info("Spec loaded").WithFields(fields...).Log()
 	}).Run()
@@ -104,7 +105,7 @@ func (el *EventLogger) LogSpecValidation(specFile string, errors any) {
 
 	fields := []Field{
 		String("event", "spec_validation"),
-		String("spec_file", specFile),
+		String("spec_file", SanitizeLogValue(specFile)),
 		Int("error_count", errorCount),
 	}
 
@@ -113,9 +114,9 @@ func (el *EventLogger) LogSpecValidation(specFile string, errors any) {
 		for _, err := range validationErrors {
 			if len(errorDetails) < 5 {
 				errorDetails = append(errorDetails, map[string]any{
-					objectFieldKeyField: err.Field,
-					"missing_item":      err.MissingItem,
-					"criteria_ref":      err.CriteriaRef,
+					objectFieldKeyField: SanitizeLogValue(err.Field),
+					"missing_item":      SanitizeLogValue(err.MissingItem),
+					"criteria_ref":      SanitizeLogValue(err.CriteriaRef),
 				})
 			}
 		}
@@ -130,7 +131,7 @@ func (el *EventLogger) LogSpecValidation(specFile string, errors any) {
 func (el *EventLogger) LogCheckResult(kind string, objectCount, issueCount int, tierCounts map[int]int) {
 	fields := []Field{
 		String("event", "check_result"),
-		String("kind", kind),
+		String("kind", SanitizeLogValue(kind)),
 		Int("object_count", objectCount),
 		Int("issue_count", issueCount),
 	}
@@ -155,17 +156,19 @@ func (el *EventLogger) LogCheckResult(kind string, objectCount, issueCount int, 
 
 // LogObjectCheck logs a single object check event
 func (el *EventLogger) LogObjectCheck(objectID, objectKind string, issues []CheckIssue) {
+	sanitizedID := SanitizeLogValue(objectID)
+	sanitizedKind := SanitizeLogValue(objectKind)
 	fields := []Field{
 		String("event", "object_check"),
-		String("object_id", objectID),
-		String("object_kind", objectKind),
+		String("object_id", sanitizedID),
+		String("object_kind", sanitizedKind),
 		Int("issue_count", len(issues)),
 	}
 
 	// Categorize issues
 	issueCategories := make(map[string]int)
 	for _, issue := range issues {
-		issueCategories[issue.Category]++
+		issueCategories[SanitizeLogValue(issue.Category)]++
 	}
 	if len(issueCategories) > 0 {
 		fields = append(fields, Field{Key: "issue_categories", Value: issueCategories})
@@ -190,7 +193,7 @@ func (el *EventLogger) LogObjectCheck(objectID, objectKind string, issues []Chec
 		level = WarnLevel
 	}
 
-	msg := fmt.Sprintf("Checked object %s (%s)", objectID, objectKind)
+	msg := fmt.Sprintf("Checked object %s (%s)", sanitizedID, sanitizedKind)
 	el.log(level, msg, nil, fields...)
 }
 
@@ -198,7 +201,7 @@ func (el *EventLogger) LogObjectCheck(objectID, objectKind string, issues []Chec
 func (el *EventLogger) LogDependencyGraph(operation string, specCount int, errors []GraphError) {
 	fields := []Field{
 		String("event", "dependency_graph"),
-		String("operation", operation),
+		String("operation", SanitizeLogValue(operation)),
 		Int("spec_count", specCount),
 		Int("error_count", len(errors)),
 	}
@@ -206,7 +209,7 @@ func (el *EventLogger) LogDependencyGraph(operation string, specCount int, error
 	when.When(func() bool { return len(errors) > 0 }).Then(func() {
 		errorTypes := make(map[string]int)
 		for _, err := range errors {
-			errorTypes[err.Type]++
+			errorTypes[SanitizeLogValue(err.Type)]++
 		}
 		fields = append(fields, Field{Key: "error_types", Value: errorTypes})
 		FluentEvent(el).Error("Dependency graph operation failed", nil).WithFields(fields...).Log()
@@ -219,10 +222,10 @@ func (el *EventLogger) LogDependencyGraph(operation string, specCount int, error
 func (el *EventLogger) LogFileOperation(operation, filePath string, err error) {
 	fields := []Field{
 		String("event", "file_operation"),
-		String("operation", operation),
-		String("file_path", filePath),
-		String("file_name", filepath.Base(filePath)),
-		String("file_dir", filepath.Dir(filePath)),
+		String("operation", SanitizeLogValue(operation)),
+		String("file_path", SanitizeLogValue(filePath)),
+		String("file_name", SanitizeLogValue(filepath.Base(filePath))),
+		String("file_dir", SanitizeLogValue(filepath.Dir(filePath))),
 	}
 
 	// Add file size if available
@@ -231,7 +234,7 @@ func (el *EventLogger) LogFileOperation(operation, filePath string, err error) {
 	}
 
 	when.When(func() bool { return err != nil }).Then(func() {
-		FluentEvent(el).Error("File operation failed", err).WithFields(fields...).Log()
+		FluentEvent(el).Error("File operation failed", SanitizeLogError(err)).WithFields(fields...).Log()
 	}).OrElse(func() {
 		FluentEvent(el).Info("File operation completed").WithFields(fields...).Log()
 	}).Run()
@@ -241,18 +244,19 @@ func (el *EventLogger) LogFileOperation(operation, filePath string, err error) {
 func (el *EventLogger) LogHashOperation(operation, kind, filename, hash string, err error) {
 	fields := []Field{
 		String("event", "hash_operation"),
-		String("operation", operation),
-		String("kind", kind),
-		String("filename", filename),
+		String("operation", SanitizeLogValue(operation)),
+		String("kind", SanitizeLogValue(kind)),
+		String("filename", SanitizeLogValue(filename)),
 	}
 
 	if hash != emptyValue {
 		// Only log first 16 chars of hash for brevity
-		fields = append(fields, String("hash", hash[:minInt(16, len(hash))]+"..."))
+		sanitizedHash := SanitizeLogValue(hash)
+		fields = append(fields, String("hash", sanitizedHash[:minInt(16, len(sanitizedHash))]+"..."))
 	}
 
 	when.When(func() bool { return err != nil }).Then(func() {
-		FluentEvent(el).Error("Hash operation failed", err).WithFields(fields...).Log()
+		FluentEvent(el).Error("Hash operation failed", SanitizeLogError(err)).WithFields(fields...).Log()
 	}).OrElse(func() {
 		FluentEvent(el).Debug("Hash operation completed").WithFields(fields...).Log()
 	}).Run()
@@ -262,13 +266,13 @@ func (el *EventLogger) LogHashOperation(operation, kind, filename, hash string, 
 func (el *EventLogger) LogValidationError(err ValidationError) {
 	fields := []Field{
 		String("event", "validation_error"),
-		String("field", err.Field),
-		String("missing_item", err.MissingItem),
-		String("message", err.Message),
+		String("field", SanitizeLogValue(err.Field)),
+		String("missing_item", SanitizeLogValue(err.MissingItem)),
+		String("message", SanitizeLogValue(err.Message)),
 	}
 
 	if err.CriteriaRef != emptyValue {
-		fields = append(fields, String("criteria_ref", err.CriteriaRef))
+		fields = append(fields, String("criteria_ref", SanitizeLogValue(err.CriteriaRef)))
 	}
 
 	FluentEvent(el).Warn("Validation error").WithFields(fields...).Log()
@@ -288,9 +292,9 @@ func (el *EventLogger) LogError(msg string, err error, additionalFields ...Field
 	}
 
 	// Add any additional fields
-	fields = append(fields, additionalFields...)
+	fields = append(fields, sanitizeFields(additionalFields)...)
 
-	FluentEvent(el).Error(msg, err).WithFields(fields...).Log()
+	FluentEvent(el).Error(SanitizeLogValue(msg), SanitizeLogError(err)).WithFields(fields...).Log()
 }
 
 // LogInfo logs an info message with automatic context.
@@ -299,8 +303,8 @@ func (el *EventLogger) LogInfo(msg string, additionalFields ...Field) {
 	fields := []Field{
 		String("event", "info"),
 	}
-	fields = append(fields, additionalFields...)
-	FluentEvent(el).Info(msg).WithFields(fields...).Log()
+	fields = append(fields, sanitizeFields(additionalFields)...)
+	FluentEvent(el).Info(SanitizeLogValue(msg)).WithFields(fields...).Log()
 }
 
 // LogDebug logs a debug message with automatic context.
@@ -309,8 +313,8 @@ func (el *EventLogger) LogDebug(msg string, additionalFields ...Field) {
 	fields := []Field{
 		String("event", "debug"),
 	}
-	fields = append(fields, additionalFields...)
-	FluentEvent(el).Debug(msg).WithFields(fields...).Log()
+	fields = append(fields, sanitizeFields(additionalFields)...)
+	FluentEvent(el).Debug(SanitizeLogValue(msg)).WithFields(fields...).Log()
 }
 
 // LogWarning logs a warning with automatic context.
@@ -319,8 +323,8 @@ func (el *EventLogger) LogWarning(msg string, additionalFields ...Field) {
 	fields := []Field{
 		String("event", "warning"),
 	}
-	fields = append(fields, additionalFields...)
-	FluentEvent(el).Warn(msg).WithFields(fields...).Log()
+	fields = append(fields, sanitizeFields(additionalFields)...)
+	FluentEvent(el).Warn(SanitizeLogValue(msg)).WithFields(fields...).Log()
 }
 
 // Logger returns the wrapped Logger for pooled fluent chaining ([Fluent]; e.g. storage StorageLog).
@@ -336,7 +340,7 @@ func (el *EventLogger) Logger() Logger {
 // WithObjectRef adds an object reference to subsequent logs
 func (el *EventLogger) WithObjectRef(kind, id string) *EventLogger {
 	return &EventLogger{
-		logger: el.logger.WithObjectRef(kind, id),
+		logger: el.logger.WithObjectRef(SanitizeLogValue(kind), SanitizeLogValue(id)),
 		ctx:    el.ctx,
 	}
 }
@@ -344,7 +348,7 @@ func (el *EventLogger) WithObjectRef(kind, id string) *EventLogger {
 // WithFields adds fields to subsequent logs
 func (el *EventLogger) WithFields(fields ...Field) *EventLogger {
 	return &EventLogger{
-		logger: el.logger.WithFields(fields...),
+		logger: el.logger.WithFields(sanitizeFields(fields)...),
 		ctx:    el.ctx,
 	}
 }
@@ -352,17 +356,21 @@ func (el *EventLogger) WithFields(fields ...Field) *EventLogger {
 // Helper methods
 
 func (el *EventLogger) log(level LogLevel, msg string, err error, fields ...Field) {
+	sanitizedMsg := SanitizeLogValue(msg)
+	sanitizedErr := SanitizeLogError(err)
+	sanitizedFields := sanitizeFields(fields)
+
 	switch level {
 	case DebugLevel:
-		FluentEvent(el).Debug(msg).WithFields(fields...).Log()
+		FluentEvent(el).Debug(sanitizedMsg).WithFields(sanitizedFields...).Log()
 	case InfoLevel:
-		FluentEvent(el).Info(msg).WithFields(fields...).Log()
+		FluentEvent(el).Info(sanitizedMsg).WithFields(sanitizedFields...).Log()
 	case WarnLevel:
-		FluentEvent(el).Warn(msg).WithFields(fields...).Log()
+		FluentEvent(el).Warn(sanitizedMsg).WithFields(sanitizedFields...).Log()
 	case ErrorLevel:
-		FluentEvent(el).Error(msg, err).WithFields(fields...).Log()
+		FluentEvent(el).Error(sanitizedMsg, sanitizedErr).WithFields(sanitizedFields...).Log()
 	case FatalLevel:
-		el.logger.Fatal(msg, err, fields...)
+		el.logger.Fatal(sanitizedMsg, sanitizedErr, sanitizedFields...)
 	}
 }
 

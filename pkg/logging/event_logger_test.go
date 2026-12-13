@@ -3,7 +3,9 @@ package logging
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -186,6 +188,102 @@ func TestNewEventLogger(t *testing.T) {
 	if eventLogger.ctx != ctx {
 		t.Error("Expected context to be set")
 	}
+}
+
+func TestEventLogger_SanitizesCRLFLogInjection(t *testing.T) {
+	t.Parallel()
+
+	injected := "legit\r\nFAKE_LEVEL forged=true\ninjected"
+
+	newTestEventLogger := func() (*EventLogger, *bytes.Buffer) {
+		var buf bytes.Buffer
+		l := NewLogger(&buf, DebugLevel, NewTextFormatter(pkgctx.NewSystemContext()))
+		return &EventLogger{logger: l, ctx: pkgctx.NewSystemContext()}, &buf
+	}
+
+	assertSingleLine := func(t *testing.T, name, out string) {
+		t.Helper()
+		trimmed := strings.TrimSuffix(out, "\n")
+		if strings.ContainsAny(trimmed, "\r\n") {
+			t.Errorf("%s: log output contains unsanitized CR/LF: %q", name, out)
+		}
+	}
+
+	t.Run("LogInfo_LogDebug_LogWarning_LogError", func(t *testing.T) {
+		t.Parallel()
+		el, buf := newTestEventLogger()
+		el.LogInfo("msg "+injected, String("user_input", injected))
+		assertSingleLine(t, "LogInfo", buf.String())
+
+		buf.Reset()
+		el.LogDebug("dbg "+injected, String("user_input", injected))
+		assertSingleLine(t, "LogDebug", buf.String())
+
+		buf.Reset()
+		el.LogWarning("warn "+injected, String("user_input", injected))
+		assertSingleLine(t, "LogWarning", buf.String())
+
+		buf.Reset()
+		el.LogError("err "+injected, errors.New("boom\r\nforged"), String("user_input", injected))
+		assertSingleLine(t, "LogError", buf.String())
+	})
+
+	t.Run("WithObjectRef_WithFields", func(t *testing.T) {
+		t.Parallel()
+		el, buf := newTestEventLogger()
+		el.WithObjectRef("kind\r\nforged", "id\nforged").
+			WithFields(String("extra", injected)).
+			LogInfo("with ref and fields")
+		assertSingleLine(t, "WithObjectRef+WithFields", buf.String())
+	})
+
+	t.Run("LogSpecLoad_LogSpecValidation", func(t *testing.T) {
+		t.Parallel()
+		el, buf := newTestEventLogger()
+		el.LogSpecLoad("specs/"+injected+".yaml", errors.New("load\r\nfail"))
+		assertSingleLine(t, "LogSpecLoad", buf.String())
+
+		buf.Reset()
+		el.LogSpecValidation("specs/"+injected+".yaml", []ValidationError{
+			{Field: "f\r\n1", MissingItem: "m\n1", CriteriaRef: "CRIT\r1"},
+		})
+		assertSingleLine(t, "LogSpecValidation", buf.String())
+	})
+
+	t.Run("LogObjectCheck_LogDependencyGraph", func(t *testing.T) {
+		t.Parallel()
+		el, buf := newTestEventLogger()
+		el.LogObjectCheck("BLI\r\n1", "kind\n1", []CheckIssue{
+			{Tier: 1, Category: "cat\r\nforged"},
+		})
+		assertSingleLine(t, "LogObjectCheck", buf.String())
+
+		buf.Reset()
+		el.LogDependencyGraph("op\r\n1", 1, []GraphError{
+			{Type: "cycle\r\nforged"},
+		})
+		assertSingleLine(t, "LogDependencyGraph", buf.String())
+	})
+
+	t.Run("LogFileOperation_LogHashOperation_LogValidationError", func(t *testing.T) {
+		t.Parallel()
+		el, buf := newTestEventLogger()
+		el.LogFileOperation("read\r\n", "/tmp/"+injected, errors.New("io\nerr"))
+		assertSingleLine(t, "LogFileOperation", buf.String())
+
+		buf.Reset()
+		el.LogHashOperation("verify\r\n", "kind\n", "file\r", "abcd\r\nefgh1234567890", errors.New("hash\nerr"))
+		assertSingleLine(t, "LogHashOperation", buf.String())
+
+		buf.Reset()
+		el.LogValidationError(ValidationError{
+			Field:       "f\r\n",
+			MissingItem: "m\n",
+			CriteriaRef: "c\r",
+			Message:     injected,
+		})
+		assertSingleLine(t, "LogValidationError", buf.String())
+	})
 }
 
 func contains(s, substr string) bool {
