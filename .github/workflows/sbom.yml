@@ -26,7 +26,7 @@ jobs:
           cache: true
 
       - name: Generate SPDX SBOM
-        uses: anchore/sbom-action@v0.24.0
+        uses: anchore/sbom-action@v0.24.4
         with:
           format: spdx-json
           output-file: sbom.spdx.json
