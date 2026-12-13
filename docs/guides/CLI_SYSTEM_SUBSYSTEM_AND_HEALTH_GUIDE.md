@@ -157,17 +157,22 @@ When `zqk system check` reports a `GhostRef` (an object referencing an ID that d
 2. **If missing**: Re-mint the required dependency or use `zqk system kernel-integrity heal-dangling --apply`.
 3. **If present but unindexed**: Run `zqk system check --refresh-cache` to force index re-indexing.
 
-### Unified Workspace Doctor & Self-Test (`zqk system doctor` & `zqk system upgrade`)
+### Unified Workspace Doctor, Telemetry & Self-Test (`zqk system doctor`, `holon-status`, `resource-hygiene`, `quickstart`)
 
-`zqk system doctor` runs a 6-check diagnostic suite across daemons, project-local `.mcp.json` configuration, workspace skills, alignment freshness, lock/temp hygiene, and cross-platform free disk space (warning below `5 GiB`, failing closed below `1 GiB`):
+`zqk system doctor` runs a 6-check diagnostic suite across daemons, project-local `.mcp.json` configuration, workspace skills, alignment freshness, lock/temp/keystore hygiene (flagging readable in-project `.zqk/keystore/auditor.priv`), and cross-platform free disk space (warning below `5 GiB`, failing closed below `1 GiB`). Pass `--check <list>` to filter checks, `--strict` to fail on warnings, or `--fix` to safely auto-remediate fixable issues and re-verify:
 
 ```bash
-# Run full diagnostics with automatic safe remediation (stale locks, alignment refresh)
+# Run full diagnostics with automatic safe remediation (hygiene, alignment cache, stale daemons)
 zqk system doctor --fix
 
-# Emit machine-readable diagnostic reports for CI pipelines
+# Run a targeted subset in strict CI mode with structured YAML or JSON output
+zqk system doctor --check daemons,skills,disk --strict -f yaml
 zqk system doctor -f json
-zqk system doctor -f yaml
+
+# Inspect holon telemetry, resource hygiene, and onboarding quickstart in structured YAML
+zqk system holon-status --engine -f yaml
+zqk system resource-hygiene --dry-run -f yaml
+zqk system quickstart -f yaml
 
 # Verify installed binary freshness and run post-upgrade self-test
 zqk system upgrade --self-test

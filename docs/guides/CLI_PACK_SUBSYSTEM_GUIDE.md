@@ -66,8 +66,11 @@ The Pack and Kindpack subsystems are partitioned cleanly across command implemen
 ```
 cmd/zqk/pack/
 ├── pack.go                                      # Cobra command tree: init, seal, validate, manifest
-├── pack_test.go                                 # Existing CLI integration tests
-└── pack_coverage_elevation_cycle101_test.go     # Comprehensive tests (>94% coverage)
+├── pack_test.go                                 # Core CLI integration tests
+├── pack_trust_test.go                           # Trusted-key verification and fingerprint tests
+├── pack_security_test.go                        # Path safety and fail-closed boundary tests
+├── pack_command_help_test.go                    # Help surface and alias verification tests
+└── validate_format_test.go                      # Structured text, JSON, and YAML output parity tests
 
 cmd/zqk/kindpack/
 ├── command.go                                   # Cobra command tree: install, joinKinds
@@ -184,11 +187,12 @@ Calculates a deterministic SHA-256 Merkle root digest across all package files (
 #### `zqk pack validate [pack_dir]`
 Validates package structure, SemVer adherence, Merkle digest consistency, and optional Ed25519 cryptographic signature. Supports both human-readable text output and structured JSON/YAML reports for CI automation.
 - Flags:
-  - `--key <path>`: Ed25519 public key file (32-byte raw or hex-encoded) for cryptographic attestation.
-  - `-f, --format <fmt>`: Output format (`text`, `json`, or `yaml`; default `text`).
+  - `--key <path>`: Ed25519 public key file (32-byte raw or hex-encoded) for cryptographic attestation. Passing `--key` against an unsealed pack fails closed.
+  - `-f, --format <fmt>`: Output format (`text`, `json`, or `yaml`/`yml`; default `text`).
 - Verification States:
-  - **SEALED & Valid**: Content digest matches Merkle calculation and signature checks pass.
-  - **UNSEALED Warning**: Package structure and syntax are valid, but no cryptographic integrity block is present.
+  - **SEALED & Trusted (`key_trust: trusted_key`)**: Content digest matches Merkle calculation and Ed25519 signature verifies against the supplied `--key` (emits `key_fingerprint`).
+  - **SEALED & Unverified Key (`key_trust: unverified_no_trusted_key`)**: Content digest matches Merkle calculation, but no external `--key` was supplied.
+  - **UNSEALED Warning**: Package structure and syntax are valid, but no cryptographic integrity block is present (fails closed if `--key` is supplied).
   - **Fail-Closed Mismatch**: Any file modification or tampered template causes immediate validation failure.
 - Examples:
   ```bash
@@ -204,6 +208,8 @@ Validates package structure, SemVer adherence, Merkle digest consistency, and op
   sealed: true
   content_digest: sha256:...
   signer_id: release@zqk.dev
+  key_trust: trusted_key
+  key_fingerprint: sha256:0123456789abcdef
   ```
 
 ---
