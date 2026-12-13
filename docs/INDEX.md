@@ -145,4 +145,5 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[Contributing Guide](../CONTRIBUTING.md)** | Developer Certificate of Origin (DCO), pull request standards, and code review rules. |
 | **[Project Governance](../GOVERNANCE.md)** | Open-core boundaries, RFC process, technical steering, and maintainer roles. |
 | **[Security Policy](../SECURITY.md)** | Vulnerability disclosure policy, response SLAs, and security advisories. |
+| **[SOC2 Control Matrix & SOC3 Readiness](./security/SOC2_CONTROL_MATRIX.md)** | Automated SDLC, supply-chain, and runtime security controls mapped to AICPA SOC2 TSC (CC6–CC9) and SOC3 readiness. |
 | **[Code of Conduct](../CODE_OF_CONDUCT.md)** | Community standards and Contributor Covenant guidelines. |
