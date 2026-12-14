@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -30,12 +31,13 @@ const (
 
 var bridgeEgressRegistryProvider = bridge.DefaultEgressRegistry
 
-// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay).
+// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay / test-webhook).
 func NewBridgeCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewFeedBridgeCommandBuilder()
 	cmd.AddCommand(NewBridgeStatusCmd())
 	cmd.AddCommand(NewBridgeDLQListCmd())
 	cmd.AddCommand(NewBridgeDLQReplayCmd())
+	cmd.AddCommand(NewBridgeTestWebhookCmd())
 	return cmd
 }
 
@@ -74,13 +76,60 @@ func withBridgeDLQ(fn func(cmd *cobra.Command, proc *cli.Processor, dlqPath stri
 	})
 }
 
+func inspectBridgeStatus(dlqPath string) (bridge.BridgeStatus, string) {
+	st := bridge.InspectBridgeStatus(dlqPath, bridgeEgressRegistryProvider())
+	state := bridgeStatusHealthy
+	if !st.Healthy {
+		state = bridgeStatusDegraded
+	}
+	return st, state
+}
+
+func mergeUniqueBridgeChannels(groups ...[]bridge.Channel) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0)
+	for _, group := range groups {
+		for _, ch := range group {
+			s := strings.ToLower(strings.TrimSpace(string(ch)))
+			if s == "" {
+				continue
+			}
+			if _, ok := seen[s]; !ok {
+				seen[s] = struct{}{}
+				out = append(out, s)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func buildBridgeHealthSummary(projectRoot string) (map[string]any, string) {
+	dlqPath := bridge.DefaultDLQPath(projectRoot)
+	st, state := inspectBridgeStatus(dlqPath)
+	summary := map[string]any{
+		objects.FieldKeyStatus: state,
+		"healthy":              st.Healthy,
+		"dlq_depth":            st.DLQCount,
+		"dlq_exists":           st.DLQExists,
+		"registered_channels":  mergeUniqueBridgeChannels(st.IngressChannels, st.EgressChannels),
+		"credentials_redacted": st.CredentialsRedacted,
+	}
+	if len(st.DLQByChannel) > 0 {
+		summary["dlq_by_channel"] = st.DLQByChannel
+	}
+	var issue string
+	if st.DLQError != "" {
+		redactedErr := bridge.RedactString(st.DLQError)
+		summary["dlq_error"] = redactedErr
+		issue = "bridge_dlq_degraded: " + redactedErr
+	}
+	return summary, issue
+}
+
 func runFeedBridgeStatus(cmd *cobra.Command, args []string) error {
 	return withBridgeDLQ(func(cmd *cobra.Command, _ *cli.Processor, dlqPath string, _ *clipkg.FlagBag) error {
-		st := bridge.InspectBridgeStatus(dlqPath, bridgeEgressRegistryProvider())
-		state := bridgeStatusHealthy
-		if !st.Healthy {
-			state = bridgeStatusDegraded
-		}
+		st, state := inspectBridgeStatus(dlqPath)
 		out := map[string]any{
 			objects.FieldKeyStatus: state,
 			"healthy":              st.Healthy,

@@ -102,6 +102,13 @@ func runFeedDoctor(cmd *cobra.Command, _ []string) error {
 		out["peer_seats_live"] = res.PeerSeatsLive
 		out["contract_paths_ok"] = res.ContractPathsOK
 		out["node_sovereignty"] = res.NodeSovereignty
+
+		bridgeHealth, bridgeIssue := buildBridgeHealthSummary(proc.ProjectRoot())
+		out["bridge_health"] = bridgeHealth
+		if bridgeIssue != "" {
+			res.Issues = append(res.Issues, bridgeIssue)
+		}
+
 		if len(res.Issues) > 0 {
 			out["issues"] = res.Issues
 		}
