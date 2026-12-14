@@ -34,6 +34,12 @@ const (
 	WALReconcileScopeKeyCASMTime       = "cas_mtime"
 	WALReconcileScopeKeyWALTimestamp   = "wal_ts"
 	WALReconcileScopeKeyPreviousWALSeq = "previous_wal_seq"
+	// WALReconcileScopeKeyCASMTimeOrder records whether CAS mtime was strictly newer
+	// than the prior WAL timestamp ("newer") or a lawful historical repair with
+	// CAS mtime not newer ("not_newer").
+	WALReconcileScopeKeyCASMTimeOrder = "cas_mtime_order"
+	WALReconcileCASMTimeOrderNewer    = "newer"
+	WALReconcileCASMTimeOrderNotNewer = "not_newer"
 )
 
 // WALReconcileEligibility captures the result of evaluating whether a CAS-vs-WAL
@@ -83,7 +89,10 @@ type WALReconcileResult struct {
 //     its filename hash and (when a CAS index is present) matches the active index hash.
 //  3. The CAS status is non-empty and a valid lifecycle status for the object's kind.
 //  4. A lifecycle WAL status_transition exists for (kind, objectID) with a different status.
-//  5. The CAS file modification time is strictly newer than the latest WAL timestamp (cas_mtime > wal_ts).
+//  5. WAL→CAS is a lawful lifecycle transition for the kind (illegal jumps are refused).
+//     CAS mtime newer than wal_ts is preferred evidence, but a verified lawful forward
+//     transition may still reconcile historical mismatches where cas_mtime <= wal_ts
+//     (clock skew or an illegally journaled reverse WAL entry after a valid CAS state).
 func CanReconcileWALMismatch(projectRoot, kind, objectID, filePath string) (WALReconcileEligibility, error) {
 	projectRoot = strings.TrimSpace(projectRoot)
 	kind = strings.TrimSpace(kind)
@@ -249,12 +258,26 @@ func CanReconcileWALMismatch(projectRoot, kind, objectID, filePath string) (WALR
 		}, nil
 	}
 
-	if !casModTime.After(walState.Timestamp.UTC()) {
+	lawful, transErr := isLawfulLifecycleTransition(projectRoot, kind, walState.Status, casStatus)
+	if transErr != nil {
 		return WALReconcileEligibility{
 			Reason: fmt.Sprintf(
-				"CAS file mtime (%s) is not newer than latest WAL timestamp (%s)",
-				casModTime.Format(time.RFC3339),
-				walState.Timestamp.UTC().Format(time.RFC3339),
+				"unable to verify lifecycle transition %s -> %s for kind %q: %v",
+				walState.Status, casStatus, kind, transErr,
+			),
+			CASStatus:        casStatus,
+			WALStatus:        walState.Status,
+			CASModTime:       casModTime,
+			WALTimestamp:     walState.Timestamp.UTC(),
+			WALSeq:           walState.Seq,
+			ResolvedFilePath: resolvedPath,
+		}, nil
+	}
+	if !lawful {
+		return WALReconcileEligibility{
+			Reason: fmt.Sprintf(
+				"CAS status %q is not a lawful lifecycle transition from WAL status %q for kind %q (illegal jump refused)",
+				casStatus, walState.Status, kind,
 			),
 			CASStatus:        casStatus,
 			WALStatus:        walState.Status,
@@ -315,6 +338,11 @@ func ReconcileWALFromCAS(projectRoot string, req WALReconcileRequest) (*WALRecon
 		return nil, errfmt.Newf("open lifecycle WAL for reconciliation").Wrap(err)
 	}
 
+	mtimeOrder := WALReconcileCASMTimeOrderNotNewer
+	if elig.CASModTime.After(elig.WALTimestamp) {
+		mtimeOrder = WALReconcileCASMTimeOrderNewer
+	}
+
 	ev := &LifecycleEvent{
 		EventType:  EventTypeStatusTransition,
 		Kind:       strings.TrimSpace(req.Kind),
@@ -328,6 +356,7 @@ func ReconcileWALFromCAS(projectRoot string, req WALReconcileRequest) (*WALRecon
 			WALReconcileScopeKeyCASMTime:       elig.CASModTime.UTC().Format(time.RFC3339),
 			WALReconcileScopeKeyWALTimestamp:   elig.WALTimestamp.UTC().Format(time.RFC3339),
 			WALReconcileScopeKeyPreviousWALSeq: strconv.FormatInt(elig.WALSeq, 10),
+			WALReconcileScopeKeyCASMTimeOrder:  mtimeOrder,
 		},
 	}
 
@@ -361,13 +390,21 @@ func ReconcileWALFromCAS(projectRoot string, req WALReconcileRequest) (*WALRecon
 }
 
 func isValidSchemaStatusForKind(projectRoot, kind, status string) (bool, error) {
+	return lifecycleLoaderForProject(projectRoot).IsValidStatus(kind, status)
+}
+
+func isLawfulLifecycleTransition(projectRoot, kind, fromStatus, toStatus string) (bool, error) {
+	return lifecycleLoaderForProject(projectRoot).IsValidTransition(kind, fromStatus, toStatus)
+}
+
+func lifecycleLoaderForProject(projectRoot string) *objects.LifecycleLoader {
 	if projectRoot != emptyValue {
 		lcDir := filepath.Join(projectRoot, paths.ProjectDataDir, "specs", "lifecycles")
 		if info, err := fileutil.Stat(lcDir); err == nil && info.IsDir() {
-			return objects.NewLifecycleLoader(lcDir).IsValidStatus(kind, status)
+			return objects.NewLifecycleLoader(lcDir)
 		}
 	}
-	return objects.GetGlobalLifecycleLoader().IsValidStatus(kind, status)
+	return objects.GetGlobalLifecycleLoader()
 }
 
 func extractHexHashFromFilename(filename string) string {

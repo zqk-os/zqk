@@ -111,6 +111,90 @@ func TestApplyAutoRemedyWALReconciliation_ClearsSystemCheckErrorOnReCheck(t *tes
 	}
 }
 
+func TestApplyAutoRemedyWALReconciliation_LawfulHistoricalOlderCAS(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	defer func() {
+		_ = lifecycle.CloseLifecycleWAL(root)
+		lifecycle.InvalidateWALStatusCache(root)
+	}()
+
+	kind := "goal"
+	goalID := "GOAL-SYSCHECK-HISTORICAL-001"
+	goalDir := filepath.Join(root, paths.ProjectDataDir, "process", "goals")
+	if err := fileutil.MkdirAll(goalDir, paths.DirPerm755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+
+	wal, err := lifecycle.GetOrCreateLifecycleWAL(root)
+	if err != nil {
+		t.Fatalf("GetOrCreateLifecycleWAL: %v", err)
+	}
+	if err := wal.Append(&lifecycle.LifecycleEvent{
+		EventType:  lifecycle.EventTypeStatusTransition,
+		Kind:       kind,
+		ID:         goalID,
+		FromStatus: "conceptual",
+		ToStatus:   "active",
+	}); err != nil {
+		t.Fatalf("Append initial WAL transition: %v", err)
+	}
+	if err := wal.Sync(); err != nil {
+		t.Fatalf("Sync WAL: %v", err)
+	}
+	lifecycle.InvalidateWALStatusCache(root)
+	walState, found, err := lifecycle.LookupLatestWALState(root, kind, goalID)
+	if err != nil || !found {
+		t.Fatalf("LookupLatestWALState: found=%v err=%v", found, err)
+	}
+
+	// Historical mismatch: CAS complete with mtime 1s older than wal_ts (live TST shape).
+	casContent := []byte("id: " + goalID + "\nkind: goal\ntitle: Historical Goal\nstatus: complete\n")
+	casHash := storage.CalculateSHA256Hash(casContent)
+	casPath := filepath.Join(goalDir, casHash+".yaml")
+	if err := fileutil.WriteFile(casPath, casContent, paths.FilePerm644); err != nil {
+		t.Fatalf("WriteFile CAS blob: %v", err)
+	}
+	olderTime := walState.Timestamp.UTC().Add(-1 * time.Second)
+	if err := os.Chtimes(casPath, olderTime, olderTime); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	cas := storage.NewContentAddressableStorage(goalDir, kind)
+	if err := cas.GetIndex().SetMapping(goalID, casHash); err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	if err := cas.GetIndex().Save(); err != nil {
+		t.Fatalf("Save index: %v", err)
+	}
+
+	ctx := cli.ContextForProjectRoot(root)
+	parsed := &parser.ParsedObject{ID: goalID, Kind: kind, Status: "complete"}
+	issues, _ := checkIntegrityWithRegistryAndContent(ctx, parsed, casPath, kind, casContent, nil, nil)
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, lifecycle.WALMismatchMessagePrefix) {
+		t.Fatalf("expected 1 Lifecycle WAL mismatch issue before reconciliation, got %+v", issues)
+	}
+
+	results := []CheckResult{{
+		ObjectID:   goalID,
+		ObjectKind: kind,
+		FilePath:   casPath,
+		Status:     "complete",
+		Issues:     issues,
+	}}
+	reconciled := applyAutoRemedyWALReconciliation(root, results)
+	if reconciled != 1 {
+		t.Fatalf("expected reconciled=1 for lawful older-CAS historical repair, got %d", reconciled)
+	}
+	if len(results[0].Issues) != 0 {
+		t.Fatalf("expected 0 remaining issues after auto-remedy, got %+v", results[0].Issues)
+	}
+
+	recheckIssues, _ := checkIntegrityWithRegistryAndContent(ctx, parsed, casPath, kind, casContent, nil, nil)
+	if len(recheckIssues) != 0 {
+		t.Fatalf("expected 0 integrity issues on re-check after historical reconciliation, got %+v", recheckIssues)
+	}
+}
+
 func TestResourceHygieneTimeoutConfiguration(t *testing.T) {
 	t.Parallel()
 	wd, err := os.Getwd()
