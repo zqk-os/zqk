@@ -7,6 +7,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/router"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
@@ -162,6 +163,35 @@ func extractEnumValue(fieldMap map[string]any) any {
 
 	// Return first enum value as default
 	return enumValues[0]
+}
+
+// normalizeLegacyModelTier maps a legacy model_tier string to its canonical
+// router.ModelTier using router.ParseModelTierCompat.
+// Returns (canonical, changed, ok):
+//   - ok == false for non-strings or unrecognized values (e.g. "quantum", "ultra");
+//     callers must NOT auto-fix or silently rewrite unknown values.
+//   - changed == false when the value is already the exact canonical string (idempotent no-op).
+func normalizeLegacyModelTier(currentVal any) (canonical string, changed bool, ok bool) {
+	raw, isStr := currentVal.(string)
+	if !isStr {
+		return "", false, false
+	}
+	parsed, valid := router.ParseModelTierCompat(raw)
+	if !valid {
+		return "", false, false
+	}
+	canonical = string(parsed)
+	return canonical, raw != canonical, true
+}
+
+// canAutoFixModelTier reports whether objMap contains a legacy model_tier value
+// that can be deterministically normalized to a canonical tier.
+func canAutoFixModelTier(objMap map[string]any) bool {
+	if objMap == nil {
+		return false
+	}
+	_, changed, ok := normalizeLegacyModelTier(objMap[objects.FieldKeyModelTier])
+	return ok && changed
 }
 
 // applySpecFix applies a spec-based fix by updating the object file.

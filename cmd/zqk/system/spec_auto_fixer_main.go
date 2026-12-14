@@ -220,6 +220,13 @@ func (saf *SpecBasedAutoFixer) attemptFixes(
 		{
 			keywords: []string{"invalid value", "not in enum", "must be one of"},
 			tryFix: func() (any, string, bool) {
+				if fieldName == objects.FieldKeyModelTier {
+					canonical, changed, ok := normalizeLegacyModelTier(objMap[fieldName])
+					if !ok || !changed {
+						return nil, "", false
+					}
+					return canonical, fmt.Sprintf("Normalized legacy model_tier %q to canonical %q on %s", objMap[fieldName], canonical, fixKind), false
+				}
 				v := extractEnumValue(fieldMap)
 				if v == nil {
 					return nil, "", false

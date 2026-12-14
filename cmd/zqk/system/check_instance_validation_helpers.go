@@ -297,6 +297,12 @@ func convertValidationResultsToIssues(result *validation.ValidationResult, err e
 					// Array/list length violations
 					issue.AutoFixable = true
 				}
+				// Model tier enum violations are only auto-fixable for known legacy tiers
+				// (via router.ParseModelTierCompat); unknown values must remain flagged
+				// and not be marked auto_fixable or batched for auto-fix.
+				if validationError.Field == objects.FieldKeyModelTier && isEnumValidationError(ruleLower, msgLower) {
+					issue.AutoFixable = canAutoFixModelTier(objMap)
+				}
 			}
 		}
 
@@ -349,6 +355,13 @@ func convertValidationResultsToIssues(result *validation.ValidationResult, err e
 	}
 
 	return issues
+}
+
+func isEnumValidationError(ruleLower, msgLower string) bool {
+	return ruleLower == "enum" || ruleLower == "in" ||
+		strings.Contains(msgLower, "enum") ||
+		strings.Contains(msgLower, "invalid value") ||
+		strings.Contains(msgLower, "must be one of")
 }
 
 // generateFixCommand generates a fix command from a validation error
