@@ -561,3 +561,157 @@ Opening `http://127.0.0.1:8787/chat` (or the equivalent Tailscale / HTTPS tunnel
 - **Content Security Policy:** `default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'`
 - **Hardening Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`.
 - **Token & DOM Hygiene:** The Bearer token is persisted only in `window.sessionStorage` (never `localStorage`, cookies, or query strings) and can be wiped at any time via **Clear**. All feed messages and DLQ entries are rendered strictly via `textContent` / DOM node creation (never `innerHTML`).
+
+---
+
+## 11. Discord & Microsoft Teams Bidirectional Bridges
+
+ZQK extends its vendor-neutral bridge layer (`pkg/agentfeed/bridge`) with bidirectional adapters for **Discord** (`pkg/agentfeed/bridge/discord.go`) and **Microsoft Teams** (`pkg/agentfeed/bridge/teams.go` and `pkg/agentfeed/bridge/adapters_extra.go`). Both adapters uphold the same fail-closed invariants as Slack and Telegram: cryptographic ingress verification before ledger append, explicit sender allowlisting, bounded HTTP I/O, UTF-8 rune-safe outbound formatting, and automatic secret redaction across logs and DLQ entries.
+
+## 11.1 Environment Variables & Tunnel Ingress
+
+Inject all Discord and Microsoft Teams credentials strictly via environment variables at runtime (never commit secrets to Git or `.zqk/process/`):
+
+| Variable | Surface | Purpose |
+|---|---|---|
+| `DISCORD_PUBLIC_KEY` | Discord Ingress | 32-byte hex-encoded Ed25519 application public key used to verify `X-Signature-Ed25519` and `X-Signature-Timestamp` |
+| `DISCORD_WEBHOOK_URL` | Discord Egress (Webhook) | Discord Webhook URL (`https://discord.com/api/webhooks/<id>/<token>`); supports automatic `?thread_id=` routing |
+| `DISCORD_BOT_TOKEN` | Discord Egress (Bot API) | Discord Bot token used for `POST /channels/{channel_id}/messages` when operating in Bot API mode |
+| `DISCORD_DEFAULT_CHANNEL_ID` | Discord Egress (Bot API) | Fallback numeric Discord snowflake channel ID when no target channel is specified |
+| `TEAMS_HMAC_SECRET` | Microsoft Teams Ingress | Base64-encoded security token issued by a Teams Outgoing Webhook to verify `Authorization: HMAC <base64>` |
+| `TEAMS_WEBHOOK_URL` | Microsoft Teams Egress | Teams Incoming Webhook or Power Automate Workflow URL receiving Adaptive Card v1.4 JSON payloads |
+| `ZQK_BRIDGE_ALLOWLIST` | All Bridges | Comma-separated allowlist of authorized external sender IDs (including Discord snowflake user IDs and Teams user / AAD Object IDs) |
+
+#### Example Runtime Configuration (`~/.config/zqk/bridges.env`, `chmod 600`)
+
+```bash
+# Discord (Ed25519 ingress + Webhook or Bot API egress)
+export DISCORD_PUBLIC_KEY="<your-discord-public-key-hex>"
+export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/<your-webhook-id>/<your-webhook-token>"
+# Optional: use Bot API egress instead of (or alongside) a Webhook URL
+export DISCORD_BOT_TOKEN="<your-discord-bot-token>"
+export DISCORD_DEFAULT_CHANNEL_ID="<your-discord-channel-id>"
+
+# Microsoft Teams (Outgoing Webhook HMAC-SHA256 ingress + Adaptive Card egress)
+export TEAMS_HMAC_SECRET="<your-teams-hmac-secret-base64>"
+export TEAMS_WEBHOOK_URL="https://example.webhook.office.com/webhookb2/<your-teams-webhook-path>"
+
+# Explicit operator sender allowlist (no wildcards)
+export ZQK_BRIDGE_ALLOWLIST="+15550101234,U01234567,12345,123456789012345678,00000000-0000-0000-0000-000000000001"
+```
+
+#### Cloudflare Tunnel Ingress Extension
+
+If you expose webhook callbacks through `cloudflared`, extend the path regex in `~/.cloudflared/config.yml` to include `discord` and `teams` while keeping `/chat` private:
+
+```yaml
+ingress:
+  - hostname: zqk-hooks.example.com
+    path: ^/v1/bridge/(sms|slack|telegram|discord|teams)$
+    service: http://127.0.0.1:8787
+  - service: http_status:404
+```
+
+---
+
+## 11.2 Discord Bidirectional Adapter (`pkg/agentfeed/bridge/discord.go`)
+
+#### Supported Inbound Payloads
+The Discord ingress adapter normalizes both Discord **Interaction Webhooks** and **Bot / Relay Message Events** into `IngressMessage`:
+
+- **Interaction Type 1 (`PING`):** Handled for Discord's mandatory Interactions Endpoint URL verification handshake. Requests are cryptographically verified first and acknowledged with `{"type": 1}` (`PONG`) without appending noise to the feed ledger.
+- **Interaction Type 2 (`APPLICATION_COMMAND` / Slash Commands):** Extracts the slash command name and option values (for example, `/zqk status` or `/zqk steer directive:<text>`) into `IngressMessage.Text`, attributes the sender from `member.user` (guild) or `user` (DM), and preserves `channel_id` / thread context.
+- **Interaction Type 3 (`MESSAGE_COMPONENT`):** Normalizes interactive button clicks and select-menu submissions (`custom_id` and selected values) into actionable steering text.
+- **Bot / Relay Message Events:** Parses standard Discord message JSON (`content`, `id`, `author`, `channel_id`, and optional thread ID) when forwarding messages from a Discord gateway bot or relay worker.
+
+#### Cryptographic Verification (Ed25519 + Replay Window)
+Discord signs every interaction webhook with **Ed25519** rather than HMAC:
+
+1. The verifier reads `X-Signature-Ed25519` (64-byte hex-encoded signature) and `X-Signature-Timestamp` (Unix seconds).
+2. `ReplayWindowValidator` checks `X-Signature-Timestamp` against `DefaultReplayWindow` (5 minutes) to reject stale or replayed deliveries fail-closed.
+3. The Ed25519 signature is verified over the exact byte concatenation `X-Signature-Timestamp + raw_request_body` using the configured 32-byte hex `DISCORD_PUBLIC_KEY`.
+4. Register the verifier on `SecurityGate` via `SecurityGate.RegisterDiscordVerifier` so both cryptographic verification and `SenderAllowlist` enforcement run fail-closed before any event reaches `agent_chat_channel.jsonl`.
+
+#### Outbound Egress (`DiscordEgressAdapter`)
+`DiscordEgressAdapter` supports two outbound delivery modes:
+
+- **Discord Webhook URL Mode:** Posts JSON message payloads to `DISCORD_WEBHOOK_URL`. When replying to a Discord thread, the adapter safely appends `?thread_id=<thread_id>` to the webhook URL.
+- **Discord Bot API Mode:** Posts JSON message payloads to `POST https://discord.com/api/v10/channels/{channel_id}/messages` authenticated with `Authorization: Bot <token>` using `DISCORD_BOT_TOKEN` and the target or `DISCORD_DEFAULT_CHANNEL_ID`.
+- **UTF-8 Rune-Safe 2000-Character Chunking:** Discord enforces a 2000-character limit per message. Long agent updates are split into sequential chunks along UTF-8 rune boundaries (preserving multi-byte characters and emoji without corruption).
+- **Automatic Secret Redaction:** Webhook URL tokens, Bot tokens, and `Authorization` headers are scrubbed to `[REDACTED]` before any transport error or DLQ entry is persisted or displayed.
+
+#### Setup Walkthrough & Local Smoke Test
+
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create or select your application.
+2. Copy the **Public Key** from **General Information** into `DISCORD_PUBLIC_KEY`.
+3. Under **Interactions Endpoint URL**, configure `https://zqk-hooks.example.com/v1/bridge/discord` (Discord immediately sends a signed `type: 1` `PING` to verify Ed25519 handling).
+4. For outbound replies, either create a channel **Webhook** (`DISCORD_WEBHOOK_URL`) or enable a **Bot** user with `Send Messages` / `Send Messages in Threads` permissions (`DISCORD_BOT_TOKEN` + `DISCORD_DEFAULT_CHANNEL_ID`).
+5. Run a local CLI ingestion smoke test:
+
+```bash
+zqk feed bridge-ingest \
+  --channel discord \
+  --payload '{"id":"1234567890123456789","type":2,"channel_id":"987654321098765432","member":{"user":{"id":"123456789012345678","username":"operator"}},"data":{"name":"zqk","options":[{"name":"command","value":"status"}]}}'
+```
+
+---
+
+## 11.3 Microsoft Teams Bidirectional Adapter (`pkg/agentfeed/bridge/teams.go` & `adapters_extra.go`)
+
+#### Supported Inbound Payloads (`TeamsAdapter`)
+`TeamsAdapter` (defined in `pkg/agentfeed/bridge/adapters_extra.go`) parses Microsoft Teams Outgoing Webhook and Bot Framework activity JSON:
+
+- Extracts `text` into `IngressMessage.Text` and `id` into `IngressMessage.ExternalID` (fails closed if `text` is empty).
+- Resolves sender identity (`FromUser`) from `from.name`, `from.id`, or `from.aadObjectId`.
+- Resolves conversation context (`ThreadID`) from `conversation.id`, falling back to `channelData.teamsChannelId` or `channelData.teamsTeamId`.
+
+#### Cryptographic Verification (HMAC-SHA256)
+Microsoft Teams Outgoing Webhooks authenticate every HTTP `POST` using a Base64-encoded shared secret:
+
+1. Teams computes `HMAC-SHA256(base64_decode(TEAMS_HMAC_SECRET), raw_request_body)` and sends `Authorization: HMAC <base64-digest>`.
+2. `VerifyTeamsHMAC` decodes the Base64 secret and provided digest, recomputes the HMAC-SHA256 over the exact raw request body, and validates equality with constant-time comparison (`ConstantTimeEqualMAC`).
+3. Register the verifier on `SecurityGate` via `SecurityGate.RegisterTeamsVerifier`. Missing secrets, malformed headers, invalid Base64, or digest mismatches fail closed before allowlist resolution or ledger append.
+
+#### Outbound Egress (`TeamsEgressAdapter`)
+`TeamsEgressAdapter` delivers structured operator updates to Microsoft Teams Incoming Webhook or Power Automate Workflow URLs:
+
+- **Adaptive Card v1.4 Payloads:** Wraps outbound replies in a standard Teams attachment envelope (`contentType: "application/vnd.microsoft.card.adaptive"`, `version: "1.4"`) compatible with both legacy Incoming Webhooks and modern Teams Workflows.
+- **UTF-8 Rune-Safe Truncation:** Caps oversized outbound message bodies on UTF-8 rune boundaries so payloads remain within Teams card size limits without splitting multi-byte characters.
+- **URL & Query Secret Redaction:** Automatically redacts sensitive webhook path tokens and signed query parameters (such as Workflow `sig` tokens) from all transport errors and DLQ records.
+
+#### Setup Walkthrough & Local Smoke Test
+
+1. **Ingress (Outgoing Webhook):** In your Microsoft Teams channel, open **Manage team → Apps → Create an outgoing webhook**, set the Callback URL to `https://zqk-hooks.example.com/v1/bridge/teams`, and save the generated Base64 security token into `TEAMS_HMAC_SECRET`.
+2. **Egress (Workflow / Incoming Webhook):** Add a **Post to a channel when a webhook request is received** Workflow (or Incoming Webhook connector) to the target channel and store the generated endpoint URL in `TEAMS_WEBHOOK_URL`.
+3. Run a local CLI ingestion smoke test:
+
+```bash
+zqk feed bridge-ingest \
+  --channel teams \
+  --payload '{"type":"message","id":"1710000000001","text":"status","from":{"id":"29:operator-id","name":"operator","aadObjectId":"00000000-0000-0000-0000-000000000001"},"conversation":{"id":"19:channel-thread@thread.tacv2"}}'
+```
+
+---
+
+## 11.4 Security Best Practices & Troubleshooting (Discord & Teams)
+
+#### Security Best Practices
+- **Immutable Sender Allowlists:** Populate `ZQK_BRIDGE_ALLOWLIST` with immutable provider identifiers (Discord numeric snowflake user IDs and Microsoft Teams user / `aadObjectId` values) rather than mutable display names. Wildcard entries (`*`) are rejected fail-closed by `SenderAllowlist.Allow`.
+- **Zero-Downtime Secret Rotation:**
+  1. Generate or regenerate the new credential in Discord Developer Portal or Microsoft Teams.
+  2. Update `~/.config/zqk/bridges.env` (or your secret manager) and restart `zqk feed serve`.
+  3. Confirm adapter health via `zqk feed bridge status -f json` and `zqk feed doctor -f json`.
+  4. Revoke the superseded webhook URL, bot token, or Teams HMAC token immediately after verification.
+- **Replay Window & Clock Discipline:** Keep NTP synchronized on the host running `zqk feed serve` so Discord `X-Signature-Timestamp` validation stays within `DefaultReplayWindow` (5 minutes). Never disable signature verification or widen replay windows in production.
+- **DLQ Hygiene:** If an upstream Discord or Teams outage causes outbound failures, inspect queued items safely with `zqk feed bridge dlq-list --channel discord` or `--channel teams` (all secrets redacted) and recover using `zqk feed bridge dlq-replay --dry-run` followed by live replay.
+
+#### Troubleshooting Matrix
+
+| Symptom | Likely Cause | Resolution |
+|---|---|---|
+| Discord Developer Portal rejects Interactions Endpoint URL (`401`) | `DISCORD_PUBLIC_KEY` mismatch, proxy altered raw request body, or missing `type: 1` `PING` handling | Verify `DISCORD_PUBLIC_KEY` is the exact 64-character hex public key, ensure your reverse proxy forwards raw bytes unmodified, and confirm `RegisterDiscordVerifier` is active. |
+| Discord requests fail with `ErrReplayWindowExpired` | Host clock drift exceeds `DefaultReplayWindow` (5 minutes) or stale test payload replayed | Synchronize host clock via NTP/chrony and retry with a live Discord interaction. |
+| Discord outbound replies fail with HTTP `400` / `404` | Invalid `thread_id` query parameter, deleted webhook, or Bot missing `Send Messages in Threads` permission | Verify `DISCORD_WEBHOOK_URL` or Bot channel permissions, inspect `zqk feed bridge dlq-list --channel discord`, and replay once fixed. |
+| Teams inbound webhook fails with `ErrInvalidSignature` | `TEAMS_HMAC_SECRET` has trailing newline/whitespace, is not valid Base64, or reverse proxy re-encoded JSON body | Re-export `TEAMS_HMAC_SECRET` cleanly without quotes/newlines and verify raw body passthrough in your tunnel/proxy. |
+| Teams outbound egress fails with HTTP `400` / `401` | Expired Workflow `sig` query parameter or connector expects Adaptive Card v1.4 attachment envelope | Regenerate the Teams Workflow / Incoming Webhook URL in `TEAMS_WEBHOOK_URL`, restart `zqk feed serve`, and run `zqk feed bridge dlq-replay --channel teams`. |
+| Valid signature still rejected with `ErrSenderNotAllowed` | Sender ID is missing from `ZQK_BRIDGE_ALLOWLIST` or uses a display name instead of the normalized user ID | Add the exact Discord snowflake user ID or Teams sender ID to `ZQK_BRIDGE_ALLOWLIST` and restart `zqk feed serve`. |
