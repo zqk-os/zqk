@@ -109,7 +109,7 @@ func TestSlackEgressSender_WebAPISuccess(t *testing.T) {
 	defer srv.Close()
 
 	sender := NewSlackEgressSender(SlackEgressConfig{
-		BotToken:       "xoxb-test-token",
+		BotToken:       "slack-stub-token",
 		DefaultChannel: "C_DEFAULT",
 		BaseURL:        srv.URL,
 		HTTPClient:     srv.Client(),
@@ -121,7 +121,7 @@ func TestSlackEgressSender_WebAPISuccess(t *testing.T) {
 	if gotPath != slackChatPostMessagePath {
 		t.Fatalf("expected path %q, got %q", slackChatPostMessagePath, gotPath)
 	}
-	if gotAuth != "Bearer xoxb-test-token" {
+	if gotAuth != "Bearer slack-stub-token" {
 		t.Fatalf("unexpected Authorization header: %q", gotAuth)
 	}
 	if gotBody.Channel != "C_DEFAULT" || gotBody.Text != "status: green" || gotBody.ThreadTS != "1710000001.000200" {
@@ -140,7 +140,7 @@ func TestSlackEgressSender_WebAPIErrorsAndValidation(t *testing.T) {
 	defer srvNotOK.Close()
 
 	sNotOK := NewSlackEgressSender(SlackEgressConfig{
-		BotToken:   "xoxb-test",
+		BotToken:   "slack-stub-token",
 		BaseURL:    srvNotOK.URL,
 		HTTPClient: srvNotOK.Client(),
 	})
@@ -155,7 +155,7 @@ func TestSlackEgressSender_WebAPIErrorsAndValidation(t *testing.T) {
 	defer srv500.Close()
 
 	s500 := NewSlackEgressSender(SlackEgressConfig{
-		BotToken:   "xoxb-test",
+		BotToken:   "slack-stub-token",
 		BaseURL:    srv500.URL,
 		HTTPClient: srv500.Client(),
 	})
@@ -172,7 +172,7 @@ func TestSlackEgressSender_WebAPIErrorsAndValidation(t *testing.T) {
 	if err := sNoAuth.Send(context.Background(), "C1", "", "hi"); err == nil {
 		t.Fatal("expected error when both WebhookURL and BotToken are missing")
 	}
-	sNoChan := NewSlackEgressSender(SlackEgressConfig{BotToken: "xoxb-test"})
+	sNoChan := NewSlackEgressSender(SlackEgressConfig{BotToken: "slack-stub-token"})
 	if err := sNoChan.Send(context.Background(), "", "", "hi"); err == nil {
 		t.Fatal("expected error when target channel is missing")
 	}

@@ -70,7 +70,7 @@ flowchart LR
 | `TWILIO_FROM_NUMBER` | Twilio SMS | E.164 sender number owned by your Twilio account (e.g. `+15550100000`) |
 | `ZQK_GENERIC_SMS_SECRET` | Generic SMS | Shared HMAC-SHA256 signing secret for generic SMS gateways |
 | `SLACK_SIGNING_SECRET` | Slack Ingress | Verifies `X-Slack-Signature` (`v0=...`) and `X-Slack-Request-Timestamp` |
-| `SLACK_BOT_TOKEN` | Slack Egress (Web API) | Bot User OAuth Token (`xoxb-...`) for `chat.postMessage` with thread support |
+| `SLACK_BOT_TOKEN` | Slack Egress (Web API) | Bot User OAuth Token (`<SLACK_BOT_TOKEN>`) for `chat.postMessage` with thread support |
 | `SLACK_WEBHOOK_URL` | Slack Egress (Webhook) | Optional Incoming Webhook URL if not using `chat.postMessage` |
 | `SLACK_DEFAULT_CHANNEL` | Slack Egress | Fallback Slack channel ID (e.g. `C0123456789`) |
 | `TELEGRAM_BOT_TOKEN` | Telegram Bidirectional | Bot token issued by `@BotFather` for `/bot<token>/sendMessage` |
@@ -196,7 +196,7 @@ Mobile operators can issue concise single-word or short commands over SMS, which
    - Copy the **Signing Secret** into `SLACK_SIGNING_SECRET`.
    - Subscribe to bot events such as `app_mention` or `message.im`.
 3. **Egress (`SlackEgressSender`):**
-   - **Recommended — Slack Web API (`chat.postMessage`):** Grant the `chat:write` Bot Token Scope, install the app, and set `SLACK_BOT_TOKEN` (`xoxb-...`) and `SLACK_DEFAULT_CHANNEL` (`C...`). This supports threaded replies via `thread_ts` and checks `{"ok": true}` fail-closed.
+   - **Recommended — Slack Web API (`chat.postMessage`):** Grant the `chat:write` Bot Token Scope, install the app, and set `SLACK_BOT_TOKEN` (`<SLACK_BOT_TOKEN>`) and `SLACK_DEFAULT_CHANNEL` (`C...`). This supports threaded replies via `thread_ts` and checks `{"ok": true}` fail-closed.
    - **Alternative — Incoming Webhook:** Enable Incoming Webhooks, select a channel, and set `SLACK_WEBHOOK_URL`.
 
 ### 2. Local CLI Ingestion Smoke Test
