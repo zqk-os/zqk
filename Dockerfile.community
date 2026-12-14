@@ -15,6 +15,14 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /build/bin/z
 # Stage 2: Minimal runtime image
 FROM alpine:3.21 AS runner
 
+LABEL org.opencontainers.image.title="ZQK Knowledge Kernel" \
+      org.opencontainers.image.description="ZQK Knowledge Kernel — local-first, schema-governed knowledge graph, CLI, and autonomous agent orchestration runtime." \
+      org.opencontainers.image.url="https://github.com/zqk-os/zqk" \
+      org.opencontainers.image.source="https://github.com/zqk-os/zqk" \
+      org.opencontainers.image.documentation="https://docs.zqk.dev" \
+      org.opencontainers.image.vendor="ZQK OS" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 RUN apk add --no-cache ca-certificates git bash curl \
     && adduser -D -u 10001 -s /bin/bash zqk \
     && mkdir -p /workspace /home/zqk/.zqk \

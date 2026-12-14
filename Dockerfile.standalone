@@ -22,6 +22,14 @@ RUN git clone --depth 1 https://github.com/ggerganov/llama.cpp.git . \
 # Stage 3: Turnkey Standalone Appliance
 FROM alpine:3.21 AS runner
 
+LABEL org.opencontainers.image.title="ZQK Knowledge Kernel (Standalone Appliance)" \
+      org.opencontainers.image.description="Turnkey ZQK Knowledge Kernel standalone container appliance bundling the zqk runtime with a local llama.cpp inference server." \
+      org.opencontainers.image.url="https://github.com/zqk-os/zqk" \
+      org.opencontainers.image.source="https://github.com/zqk-os/zqk" \
+      org.opencontainers.image.documentation="https://docs.zqk.dev" \
+      org.opencontainers.image.vendor="ZQK OS" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
 RUN apk add --no-cache ca-certificates git bash curl libstdc++ libgomp \
     && adduser -D -u 10001 -s /bin/bash zqk \
     && mkdir -p /workspace /home/zqk/.zqk /models \
