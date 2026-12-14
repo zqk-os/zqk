@@ -153,7 +153,7 @@ func TestCycle138_RunQuery_ArgumentAndFileIntake(t *testing.T) {
 
 	// Non-existent file
 	cmd = NewQueryCmd()
-	cmd.SetArgs([]string{"-f", filepath.Join(tmpDir, "non_existent.zparql")})
+	cmd.SetArgs([]string{"--file", filepath.Join(tmpDir, "non_existent.zparql")})
 	err = cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read query file")
@@ -166,7 +166,7 @@ func TestCycle138_RunQuery_ArgumentAndFileIntake(t *testing.T) {
 	cmd = NewQueryCmd()
 	outBuf.Reset()
 	cmd.SetOut(&outBuf)
-	cmd.SetArgs([]string{"-f", queryFile})
+	cmd.SetArgs([]string{"--file", queryFile})
 	err = cmd.Execute()
 	require.NoError(t, err)
 	assert.Contains(t, outBuf.String(), "GOAL-C138-001")
@@ -182,7 +182,7 @@ func TestCycle138_RunQuery_StdinIntake(t *testing.T) {
 	var outBuf bytes.Buffer
 	cmd.SetOut(&outBuf)
 	cmd.SetIn(bytes.NewBufferString("MATCH (g:goal) RETURN g.id;"))
-	cmd.SetArgs([]string{"-f", "-"})
+	cmd.SetArgs([]string{"--file", "-"})
 	err := cmd.Execute()
 	require.NoError(t, err)
 	assert.Contains(t, outBuf.String(), "GOAL-C138-001")
@@ -206,7 +206,7 @@ func TestCycle138_RunQuery_StdinReadErrors(t *testing.T) {
 	// File flag '-' with error reader
 	cmd := NewQueryCmd()
 	cmd.SetIn(&cycle138ErrorReader{})
-	cmd.SetArgs([]string{"-f", "-"})
+	cmd.SetArgs([]string{"--file", "-"})
 	err := cmd.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read query from stdin")

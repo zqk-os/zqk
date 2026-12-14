@@ -33,7 +33,7 @@ func TestQueryCmd_ExecuteFile(t *testing.T) {
 	cmd := query.NewQueryCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
-	cmd.SetArgs([]string{"-f", queryFile, "--format", "json"})
+	cmd.SetArgs([]string{"--file", queryFile, "-f", "json"})
 	err = cmd.Execute()
 	require.NoError(t, err)
 	require.Contains(t, buf.String(), `"headers"`)
@@ -155,4 +155,74 @@ func TestQueryCmd_VisualizeFlag(t *testing.T) {
 	err := cmd.Execute()
 	require.NoError(t, err)
 	require.Contains(t, buf.String(), "ZPARQL Graph Path Visualization")
+}
+
+func TestQueryCmd_ShortFormatFlagJSON(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+
+	cmd := query.NewQueryCmd()
+	formatFlag := cmd.Flag("format")
+	require.NotNil(t, formatFlag)
+	require.Equal(t, "f", formatFlag.Shorthand)
+
+	fileFlag := cmd.Flag("file")
+	require.NotNil(t, fileFlag)
+	require.Empty(t, fileFlag.Shorthand)
+
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetArgs([]string{"MATCH (b:backlog_item) RETURN b.id;", "-f", "json"})
+	err := cmd.Execute()
+	require.NoError(t, err)
+	require.Contains(t, buf.String(), `"headers"`)
+}
+
+func TestQueryCmd_UnknownKindFailsClosed(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Cleanup(func() { _ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(tmpDir, nil)) })
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv("ZQK_TEST_ROOT", tmpDir)
+
+	cases := []struct {
+		name  string
+		query string
+	}{
+		{
+			name:  "single unknown kind",
+			query: "MATCH (x:nosuchkind) RETURN x.id;",
+		},
+		{
+			name:  "wildcard with unknown kind",
+			query: "MATCH (a)-[:goal_refs]->(x:nosuchkind) RETURN x.id;",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := query.NewQueryCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs([]string{tc.query})
+			err := cmd.Execute()
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "unknown object kind: nosuchkind")
+		})
+	}
+}
+
+func TestQueryCmd_HelpMultiHopExample(t *testing.T) {
+	cmd := query.NewQueryCmd()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetArgs([]string{"--help"})
+	err := cmd.Execute()
+	require.NoError(t, err)
+	helpText := buf.String()
+	require.Contains(t, helpText, "MATCH (b:backlog_item)-[:requirement_refs]->(r:requirement)-[:criteria_refs]->(c:criteria) RETURN b.id AS bli, r.id AS req, c.title AS criterion;")
+	require.Contains(t, helpText, "--file query.zparql -f json")
+	require.NotContains(t, helpText, "-[:items]->")
 }

@@ -2,6 +2,7 @@ package graph
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -10,6 +11,8 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/graph/databook"
+	"github.com/zqk-os/zqk/pkg/kindnames"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
@@ -41,17 +44,46 @@ func runExport(cmd *cobra.Command, format, kind, outputPath string) error {
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storageCtx := pkgctx.NewStorageContext()
 
-	filter := storage.ListFilter{}
+	var allObjects []map[string]any
 	if trimmedKind := strings.TrimSpace(kind); trimmedKind != "" {
-		filter.Kind = trimmedKind
+		res, err := storageProvider.List(ctx, secCtx, storageCtx, storage.ListFilter{Kind: trimmedKind})
+		if err != nil {
+			return errfmt.Newf("failed to list objects for graph export").Wrap(err)
+		}
+		if res != nil {
+			allObjects = res.Objects
+		}
+	} else {
+		registry := objects.GetGlobalFieldRegistry()
+		_ = registry.LoadFields()
+		kinds, kindsErr := registry.GetAllKinds()
+		if kindsErr != nil || len(kinds) == 0 {
+			kinds = []string{
+				kindnames.Goal,
+				kindnames.Milestone,
+				kindnames.PriorityPlan,
+				kindnames.Workstream,
+				kindnames.BacklogItem,
+				kindnames.Requirement,
+				kindnames.Criteria,
+				kindnames.TestCase,
+				kindnames.Policy,
+				kindnames.Persona,
+				kindnames.PromptTemplate,
+				kindnames.TechnicalDebt,
+			}
+		}
+		slices.Sort(kinds)
+		for _, k := range kinds {
+			res, listErr := storageProvider.List(ctx, secCtx, storageCtx, storage.ListFilter{Kind: k})
+			if listErr != nil || res == nil {
+				continue
+			}
+			allObjects = append(allObjects, res.Objects...)
+		}
 	}
 
-	res, err := storageProvider.List(ctx, secCtx, storageCtx, filter)
-	if err != nil {
-		return errfmt.Newf("failed to list objects for graph export").Wrap(err)
-	}
-
-	db, err := databook.BuildDataBookFromObjects(res.Objects, "zqk-os")
+	db, err := databook.BuildDataBookFromObjects(allObjects, "zqk-os")
 	if err != nil {
 		return errfmt.Newf("failed to construct W3C Holon DataBook").Wrap(err)
 	}

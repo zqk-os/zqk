@@ -181,6 +181,11 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 					queryBuffer.Reset()
 					continue
 				}
+				if err := validateQueryKinds(extractExplicitKinds(ast)); err != nil {
+					fmt.Fprintf(errOut, "❌ Execution Error: %v\n\n", err)
+					queryBuffer.Reset()
+					continue
+				}
 
 				executor := traversal.NewQueryExecutor(idx)
 				result, err := executor.Execute(cmd.Context(), ast)
@@ -228,7 +233,7 @@ func printREPLHelp(w io.Writer) {
 	fmt.Fprintln(w, "\nExample ZPARQL Queries:")
 	fmt.Fprintln(w, "  MATCH (b:backlog_item) RETURN b.id, b.status LIMIT 5;")
 	fmt.Fprintln(w, "  MATCH (g:goal) WHERE g.status == 'active' RETURN g.id, g.title;")
-	fmt.Fprintln(w, "  MATCH (p:priority_plan)-[:items]->(b:backlog_item) RETURN p.title, b.id;")
+	fmt.Fprintln(w, "  MATCH (b:backlog_item)-[:requirement_refs]->(r:requirement)-[:criteria_refs]->(c:criteria) RETURN b.id AS bli, r.id AS req, c.title AS criterion;")
 	fmt.Fprintln(w, "  MATCH (b:backlog_item) RETURN count(*);")
 	fmt.Fprintln(w)
 }
@@ -271,8 +276,8 @@ func printIndexedRelations(w io.Writer, idx *traversal.GraphIndex) {
 		return
 	}
 	fmt.Fprintln(w, "\nIndexed Graph Relationships & Edges:")
-	fmt.Fprintln(w, "Common Traversal Edges: items, criteria_refs, requirement_refs, milestone_refs, depends_on, persona_refs, goal_refs")
-	fmt.Fprintln(w, "Example: MATCH (p:priority_plan)-[:items]->(b:backlog_item)-[:criteria_refs]->(c:criteria) RETURN p.title, b.id, c.id;")
+	fmt.Fprintln(w, "Common Traversal Edges: priority_plan_ref, criteria_refs, requirement_refs, milestone_refs, depends_on, persona_refs, goal_refs")
+	fmt.Fprintln(w, "Example: MATCH (b:backlog_item)-[:requirement_refs]->(r:requirement)-[:criteria_refs]->(c:criteria) RETURN b.id AS bli, r.id AS req, c.title AS criterion;")
 	fmt.Fprintln(w)
 }
 

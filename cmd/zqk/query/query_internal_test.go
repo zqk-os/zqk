@@ -198,19 +198,19 @@ func TestRunQuery_ErrorsAndOutputs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, bufOut.String(), `"headers"`)
 
-	// 4. Read query from stdin via flag "-f -"
+	// 4. Read query from stdin via flag "--file -"
 	cmdStdinFlag := NewQueryCmd()
 	bufOut.Reset()
 	cmdStdinFlag.SetOut(&bufOut)
 	cmdStdinFlag.SetIn(strings.NewReader("MATCH (n) RETURN n.id;"))
-	cmdStdinFlag.SetArgs([]string{"-f", "-", "--format", "json"})
+	cmdStdinFlag.SetArgs([]string{"--file", "-", "-f", "json"})
 	err = cmdStdinFlag.Execute()
 	require.NoError(t, err)
 	assert.Contains(t, bufOut.String(), `"headers"`)
 
 	// 5. Read query from non-existent file
 	cmdBadFile := NewQueryCmd()
-	cmdBadFile.SetArgs([]string{"-f", filepath.Join(tmpDir, "non_existent.zparql")})
+	cmdBadFile.SetArgs([]string{"--file", filepath.Join(tmpDir, "non_existent.zparql")})
 	err = cmdBadFile.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read query file")

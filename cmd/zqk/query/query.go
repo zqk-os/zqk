@@ -92,12 +92,16 @@ func runQuery(cmd *cobra.Command, args []string) error {
 			queryStr = args[0]
 		}
 	} else {
-		return fmt.Errorf("query string required as argument or via -f/--file (or pass -i / --interactive for console)")
+		return fmt.Errorf("query string required as argument or via --file (or pass -i / --interactive for console)")
 	}
 
 	ast, err := traversal.ParseZPARQL(queryStr)
 	if err != nil {
 		return fmt.Errorf("ZPARQL query syntax error: %w", err)
+	}
+
+	if err := validateQueryKinds(extractExplicitKinds(ast)); err != nil {
+		return err
 	}
 
 	ctx := cmd.Context()
@@ -189,6 +193,68 @@ func extractTargetKinds(ast *traversal.QueryAST) []string {
 	return res
 }
 
+var defaultQueryKinds = []string{
+	kindnames.Goal,
+	kindnames.Milestone,
+	kindnames.PriorityPlan,
+	kindnames.Workstream,
+	kindnames.BacklogItem,
+	kindnames.Requirement,
+	kindnames.Criteria,
+	kindnames.TestCase,
+	kindnames.Policy,
+	kindnames.Persona,
+	kindnames.PromptTemplate,
+	kindnames.AuditEvent,
+	kindnames.TechnicalDebt,
+}
+
+func extractExplicitKinds(ast *traversal.QueryAST) []string {
+	if ast == nil || len(ast.Patterns) == 0 {
+		return nil
+	}
+	kindsSet := make(map[string]struct{})
+	for _, p := range ast.Patterns {
+		for _, node := range p.Nodes {
+			if node.Kind == "" {
+				continue
+			}
+			kindsSet[node.Kind] = struct{}{}
+		}
+	}
+	if len(kindsSet) == 0 {
+		return nil
+	}
+	res := make([]string, 0, len(kindsSet))
+	for k := range kindsSet {
+		res = append(res, k)
+	}
+	slices.Sort(res)
+	return res
+}
+
+func validateQueryKinds(kinds []string) error {
+	if len(kinds) == 0 {
+		return nil
+	}
+	registry := objects.GetGlobalFieldRegistry()
+	_ = registry.LoadFields()
+	allKinds, err := registry.GetAllKinds()
+	if err != nil || len(allKinds) == 0 {
+		allKinds = defaultQueryKinds
+	}
+	known := make(map[string]struct{}, len(allKinds))
+	for _, k := range allKinds {
+		known[k] = struct{}{}
+	}
+	for _, kind := range kinds {
+		if _, ok := known[kind]; !ok {
+			return fmt.Errorf("unknown object kind: %s", kind)
+		}
+	}
+	return nil
+}
+
 // PopulateIndexFromStorage scans known object kinds and indexes nodes and relationships.
 func PopulateIndexFromStorage(ctx context.Context, proc *cli.Processor, idx *traversal.GraphIndex, targetKinds ...string) error {
 	if proc == nil || proc.Storage() == nil || idx == nil {
@@ -203,20 +269,7 @@ func PopulateIndexFromStorage(ctx context.Context, proc *cli.Processor, idx *tra
 		var err error
 		kinds, err = registry.GetAllKinds()
 		if err != nil || len(kinds) == 0 {
-			kinds = []string{
-				kindnames.Goal,
-				kindnames.Milestone,
-				kindnames.PriorityPlan,
-				kindnames.Workstream,
-				kindnames.BacklogItem,
-				kindnames.Criteria,
-				kindnames.TestCase,
-				kindnames.Policy,
-				kindnames.Persona,
-				kindnames.PromptTemplate,
-				kindnames.AuditEvent,
-				kindnames.TechnicalDebt,
-			}
+			kinds = defaultQueryKinds
 		}
 	}
 
