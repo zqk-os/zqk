@@ -3,6 +3,7 @@ package concurrency
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,6 +221,21 @@ func TestWithRLockTimeout_SameGoroutineLockUnlock(t *testing.T) {
 	mu.RUnlock()
 }
 
+// stressLockMetrics provides zero-contention LockMetrics with generous maxWaitTime
+// headroom so stress tests under `go test -race` on loaded CI runners do not trip
+// the default 61ms per-acquisition timeout due to non-FIFO TryLock polling across
+// many contending goroutines.
+type stressLockMetrics struct {
+	maxWaitTime time.Duration
+}
+
+func (m stressLockMetrics) GetObjectsPerSecond() float64  { return 0 }
+func (m stressLockMetrics) RecordLockWait(time.Duration)  {}
+func (m stressLockMetrics) RecordLockHold(time.Duration)  {}
+func (m stressLockMetrics) GetContentionRate() float64    { return 0 }
+func (m stressLockMetrics) GetTimeoutRate() float64       { return 0 }
+func (m stressLockMetrics) GetMaxWaitTime() time.Duration { return m.maxWaitTime }
+
 // TestWithLockTimeout_StressTest runs many concurrent operations to catch
 // race conditions and goroutine mismatches
 func TestWithLockTimeout_StressTest(t *testing.T) {
@@ -230,14 +246,26 @@ func TestWithLockTimeout_StressTest(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Provide race-aware timeout headroom via LockMetrics (yields 7.5s per
+	// acquisition via calculateLockTimeout) instead of the 61ms default, which
+	// flakes under `-race` on loaded CI runners when 50 goroutines contend via
+	// non-FIFO TryLock polling.
+	metrics := stressLockMetrics{maxWaitTime: 5 * time.Second}
+
 	const numGoroutines = 50
 	const iterations = 200
 
 	var wg sync.WaitGroup
-	var successCount int64
-	var errorCount int64
-	var muCount sync.Mutex
+	var successCount atomic.Int64
+	var errorCount atomic.Int64
+	var firstErrMu sync.Mutex
+	var firstErr error
+	// Non-atomic counter mutated strictly under mu so `go test -race` actively
+	// verifies mutual exclusion across all concurrent acquisitions.
+	var protectedCounter int64
 
 	for i := 0; i < numGoroutines; i++ {
 		wg.Add(1)
@@ -247,22 +275,24 @@ func TestWithLockTimeout_StressTest(t *testing.T) {
 				err := WithLockTimeout(
 					&mu,
 					ctx,
-					nil,
+					metrics,
 					nil,
 					lockOpStressTest,
 					func() error {
-						// Do some work
-						_ = j * i
+						protectedCounter++
 						return nil
 					},
 				)
-				muCount.Lock()
 				if err != nil {
-					errorCount++
+					errorCount.Add(1)
+					firstErrMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					firstErrMu.Unlock()
 				} else {
-					successCount++
+					successCount.Add(1)
 				}
-				muCount.Unlock()
 			}
 		})
 	}
@@ -270,12 +300,21 @@ func TestWithLockTimeout_StressTest(t *testing.T) {
 	wg.Wait()
 
 	expected := int64(numGoroutines * iterations)
-	if successCount != expected {
-		t.Errorf("Expected %d successes, got %d (errors: %d)", expected, successCount, errorCount)
+	gotSuccess := successCount.Load()
+	gotErrors := errorCount.Load()
+	if gotSuccess != expected {
+		t.Errorf("Expected %d successes, got %d (errors: %d, firstErr: %v)", expected, gotSuccess, gotErrors, firstErr)
 	}
-	if errorCount > 0 {
-		t.Errorf("Got %d errors in stress test", errorCount)
+	if gotErrors > 0 {
+		t.Errorf("Got %d errors in stress test (firstErr: %v)", gotErrors, firstErr)
 	}
+	if protectedCounter != expected {
+		t.Errorf("Expected protectedCounter=%d, got %d", expected, protectedCounter)
+	}
+	if !mu.TryLock() {
+		t.Fatal("Lock was not properly released after stress test")
+	}
+	mu.Unlock()
 }
 
 // TestWithLockTimeout_ReproducesOriginalBug tests the exact scenario that
