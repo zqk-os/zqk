@@ -5,10 +5,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
 func TestExecuteGroomingStage_PlannedZeroStopsAfterMaxTicks(t *testing.T) {
@@ -67,5 +69,47 @@ func TestExecuteGroomingStage_PlannedFuelClearsLatchAndDispatches(t *testing.T) 
 	}
 	if _, err := os.Stat(h.capStatePath(capGroomingPlannedZeroFile)); !os.IsNotExist(err) {
 		t.Fatalf("latch should be cleared when planned>0, stat err=%v", err)
+	}
+}
+
+// TestPlannedZeroExhaustedLatch_DoesNotBlockGroomingAdvance ensures the packaging
+// latch alone cannot wedge CAP at grooming when CVS + graph delivery evidence exist.
+// Regression: orchestrator used to return early on planned=0 exhausted before
+// maybeAdvanceCAPStage, leaving stages stuck for thousands of ticks.
+func TestPlannedZeroExhaustedLatch_DoesNotBlockGroomingAdvance(t *testing.T) {
+	root := t.TempDir()
+	whatsnext.EnsureCAPStage(root, "cap_stage_grooming")
+
+	entered := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	now := time.Now().UTC().Format(time.RFC3339)
+	mStorage := &mockCapStorage{listed: map[string][]map[string]any{
+		objects.KindPriorityPlan: {
+			{objects.FieldKeyID: "PRI-WRAP", objects.FieldKeyUpdatedAt: now},
+		},
+		objects.KindBacklogItem:   {},
+		objects.KindStrategicPlan: {},
+		objects.KindConvergenceSession: {
+			{objects.FieldKeyID: "CVS-WRAP", objects.FieldKeyStatus: objects.ObjectStatusActive},
+		},
+	}}
+	h := NewCapOrchestratorHandler(mStorage, root, logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).(*CapOrchestratorHandler)
+	h.writeStateFile(capGroomingPlannedZeroFile, map[string]any{
+		"state":        "exhausted",
+		capFieldPlanID: "PRI-WRAP",
+		"attempts":     2250,
+	})
+	h.writeStateFile(CapStagePendingFile, CapStagePending{
+		Stage:     "cap_stage_grooming",
+		EnteredAt: entered,
+		PlanID:    "PRI-WRAP",
+		CvsID:     "CVS-WRAP",
+		Attempts:  2250,
+	})
+
+	if err := h.maybeAdvanceCAPStage(context.Background(), "cap_stage_grooming"); err != nil {
+		t.Fatalf("exhausted latch must not block advance when evidence ready: %v", err)
+	}
+	if got := whatsnext.PeekCAPStage(root); got != "cap_stage_orchestrating" {
+		t.Fatalf("expected orchestrating after wrap-ready advance, got %q", got)
 	}
 }

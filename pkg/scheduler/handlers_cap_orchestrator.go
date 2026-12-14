@@ -575,12 +575,24 @@ func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob)
 			strings.Contains(stageErr.Error(), "ATTN dor-gap") {
 			// Anticipatory grooming hold: empty-column, dor-gap, or planned=0
 			// indicates the queue is waiting on TPM shaping or wrapping, not an infrastructure/daemon crash.
-			// Wake TPM and hold stage without incrementing fatal failure tracker.
+			// Wake TPM without incrementing fatal failure tracker — but still attempt stage
+			// advance. Otherwise a wrapping in_progress column with planned=0 forever
+			// short-circuits before maybeAdvanceCAPStage and wedged CAP at grooming
+			// (observed: 2000+ ticks with unbound-CVS/delivery already satisfiable).
 			h.logger.Info("cap_stage_tpm_hold",
 				logging.PlanIDField(planID),
 				logging.ErrorTextField(stageErr.Error()),
 			)
 			h.wakeAgentAndScheduleHourglass(planID, "tpm")
+			if advErr := h.maybeAdvanceCAPStage(timeoutCtx, instruction); advErr != nil {
+				h.logger.Info("cap_stage_tpm_hold_advance_pending",
+					logging.PlanIDField(planID),
+					logging.StageField(instruction),
+					logging.ErrorTextField(advErr.Error()))
+				return nil
+			}
+			h.clearCAPStageFailureAttempts(instruction)
+			h.clearFailures()
 			return nil
 		}
 		h.recordFailure(instruction, stageErr)
