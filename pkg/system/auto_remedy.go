@@ -440,14 +440,19 @@ func (e *DiagnosticsRemedyEngine) diagnoseWALReconcilePlan(cr systemcheck.CheckR
 	if err != nil || !elig.Eligible {
 		return RemedyPlan{}, false
 	}
+	mtimeRelation := ">"
+	if !elig.CASModTime.After(elig.WALTimestamp) {
+		mtimeRelation = "<="
+	}
 	return RemedyPlan{
 		ID:    "REMEDY-WAL-RECONCILE-" + cr.ObjectID,
 		Title: "Reconcile lifecycle WAL for " + cr.ObjectID,
 		Description: fmt.Sprintf(
-			"Append audited lifecycle WAL reconciliation entry (%s -> %s) matching newer valid CAS state (cas_mtime=%s > wal_ts=%s)",
+			"Append audited lifecycle WAL reconciliation entry (%s -> %s) matching lawful CAS state (cas_mtime=%s %s wal_ts=%s)",
 			elig.WALStatus,
 			elig.CASStatus,
 			elig.CASModTime.UTC().Format(time.RFC3339),
+			mtimeRelation,
 			elig.WALTimestamp.UTC().Format(time.RFC3339),
 		),
 		ActionType: ActionReconcileWAL,

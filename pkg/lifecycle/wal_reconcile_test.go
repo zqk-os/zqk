@@ -137,6 +137,9 @@ func TestReconcileWALFromCAS_ValidNewerCASAppendsAuditedEntry(t *testing.T) {
 		reconcileEv.Scope[WALReconcileScopeKeyReason] != "historical_cas_wal_drift" {
 		t.Errorf("missing expected audit metadata in scope: %+v", reconcileEv.Scope)
 	}
+	if reconcileEv.Scope[WALReconcileScopeKeyCASMTimeOrder] != WALReconcileCASMTimeOrderNewer {
+		t.Errorf("expected cas_mtime_order=%q, got %q", WALReconcileCASMTimeOrderNewer, reconcileEv.Scope[WALReconcileScopeKeyCASMTimeOrder])
+	}
 
 	// Re-running reconciliation is idempotent and does not append a duplicate entry.
 	res2, err := ReconcileWALFromCAS(root, WALReconcileRequest{
@@ -238,7 +241,7 @@ func TestReconcileWALFromCAS_RejectsInvalidAndCorruptedCases(t *testing.T) {
 		}
 	})
 
-	t.Run("cas_older_than_wal", func(t *testing.T) {
+	t.Run("illegal_lifecycle_jump", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		defer func() {
@@ -246,20 +249,99 @@ func TestReconcileWALFromCAS_RejectsInvalidAndCorruptedCases(t *testing.T) {
 			InvalidateWALStatusCache(root)
 		}()
 
-		walTS := appendTestWALEntry(t, root, "goal", "GOAL-STALE-CAS", "conceptual", "active")
-		content := []byte("id: GOAL-STALE-CAS\nkind: goal\ntitle: Stale\nstatus: complete\n")
-		// CAS mtime is strictly older than wal_ts.
-		_, filePath := setupTestCASObject(t, root, "goal", "GOAL-STALE-CAS", content, walTS.Add(-30*time.Second))
+		// WAL is at terminal "complete"; CAS illegally claims "active".
+		// Even with a newer CAS mtime, reverse jumps must be refused.
+		walTS := appendTestWALEntry(t, root, "goal", "GOAL-ILLEGAL-JUMP", "active", "complete")
+		content := []byte("id: GOAL-ILLEGAL-JUMP\nkind: goal\ntitle: Illegal Reverse\nstatus: active\n")
+		_, filePath := setupTestCASObject(t, root, "goal", "GOAL-ILLEGAL-JUMP", content, walTS.Add(5*time.Second))
 
-		elig, err := CanReconcileWALMismatch(root, "goal", "GOAL-STALE-CAS", filePath)
+		elig, err := CanReconcileWALMismatch(root, "goal", "GOAL-ILLEGAL-JUMP", filePath)
 		if err != nil {
 			t.Fatalf("CanReconcileWALMismatch: %v", err)
 		}
 		if elig.Eligible {
-			t.Fatalf("expected CAS older than WAL to be ineligible, got %+v", elig)
+			t.Fatalf("expected illegal lifecycle jump to be ineligible, got %+v", elig)
 		}
-		if !strings.Contains(elig.Reason, "is not newer than latest WAL timestamp") {
+		if !strings.Contains(elig.Reason, "not a lawful lifecycle transition") {
 			t.Errorf("unexpected reason: %q", elig.Reason)
 		}
+		if _, err := ReconcileWALFromCAS(root, WALReconcileRequest{Kind: "goal", ObjectID: "GOAL-ILLEGAL-JUMP", FilePath: filePath}); err == nil {
+			t.Fatal("expected ReconcileWALFromCAS to refuse illegal lifecycle jump")
+		}
 	})
+}
+
+func TestReconcileWALFromCAS_LawfulHistoricalOlderCAS(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	defer func() {
+		_ = CloseLifecycleWAL(root)
+		InvalidateWALStatusCache(root)
+	}()
+
+	kind := "goal"
+	goalID := "GOAL-HISTORICAL-OLDER-CAS"
+	walTS := appendTestWALEntry(t, root, kind, goalID, "conceptual", "active")
+
+	// Mirrors the live TST blocker: CAS is lawfully ahead (complete) but mtime is
+	// slightly older than the latest WAL timestamp (clock skew / illegal reverse WAL).
+	casModTime := walTS.Add(-1 * time.Second)
+	content := []byte("id: " + goalID + "\nkind: goal\ntitle: Historical Older CAS\nstatus: complete\n")
+	_, filePath := setupTestCASObject(t, root, kind, goalID, content, casModTime)
+
+	elig, err := CanReconcileWALMismatch(root, kind, goalID, filePath)
+	if err != nil {
+		t.Fatalf("CanReconcileWALMismatch: %v", err)
+	}
+	if !elig.Eligible {
+		t.Fatalf("expected lawful older-CAS forward repair to be eligible, got reason=%q", elig.Reason)
+	}
+	if elig.CASStatus != "complete" || elig.WALStatus != "active" {
+		t.Fatalf("unexpected statuses: cas=%q wal=%q", elig.CASStatus, elig.WALStatus)
+	}
+
+	res, err := ReconcileWALFromCAS(root, WALReconcileRequest{
+		Kind:     kind,
+		ObjectID: goalID,
+		FilePath: filePath,
+		Actor:    "historical-reconcile-test",
+		Reason:   "historical_cas_ahead_of_wal",
+	})
+	if err != nil {
+		t.Fatalf("ReconcileWALFromCAS: %v", err)
+	}
+	if !res.Reconciled || res.AlreadySynced {
+		t.Fatalf("expected Reconciled=true AlreadySynced=false, got %+v", res)
+	}
+	if res.FromStatus != "active" || res.ToStatus != "complete" {
+		t.Fatalf("unexpected transition: %+v", res)
+	}
+
+	st, found, err := LookupLatestWALState(root, kind, goalID)
+	if err != nil || !found {
+		t.Fatalf("LookupLatestWALState after reconcile: found=%v err=%v", found, err)
+	}
+	if st.Status != "complete" {
+		t.Fatalf("expected WAL status complete after reconcile, got %q", st.Status)
+	}
+
+	wal, err := GetOrCreateLifecycleWAL(root)
+	if err != nil {
+		t.Fatalf("GetOrCreateLifecycleWAL: %v", err)
+	}
+	var events []*LifecycleEvent
+	if err := wal.ReplayFrom(0, func(ev *LifecycleEvent) error {
+		events = append(events, ev)
+		return nil
+	}); err != nil {
+		t.Fatalf("ReplayFrom: %v", err)
+	}
+	if len(events) < 2 {
+		t.Fatalf("expected >=2 WAL events, got %d", len(events))
+	}
+	reconcileEv := events[len(events)-1]
+	if reconcileEv.Scope[WALReconcileScopeKeyCASMTimeOrder] != WALReconcileCASMTimeOrderNotNewer {
+		t.Errorf("expected cas_mtime_order=%q for historical repair, got %q",
+			WALReconcileCASMTimeOrderNotNewer, reconcileEv.Scope[WALReconcileScopeKeyCASMTimeOrder])
+	}
 }
