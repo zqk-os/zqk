@@ -714,16 +714,24 @@ jobs:
           EOF
 
 
-  integration-tests:
-    name: Integration Tests (Built Asset)
+  integration-tests-shard:
+    name: Integration Tests Shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
     needs: [changes, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - gates-and-core
+          - cli-agent-and-system
+          - cli-commands
+          - storage
     steps:
       - name: Skip (no code changes)
         if: needs.changes.outputs.code != 'true'
         run: |
-          echo "Fast-pass: no code changes detected; skipping Integration Tests (Built Asset)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Fast-pass: no code changes detected; skipping Integration Tests Shard (${{ matrix.shard }})." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout Code
         if: needs.changes.outputs.code == 'true'
@@ -750,9 +758,9 @@ jobs:
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit == 'true'
         run: |
           {
-            echo "### Integration Tests (Built Asset) (Cache Hit)"
+            echo "### Integration Tests Shard (${{ matrix.shard }}) (Cache Hit)"
             echo
-            echo "Cache hit: identical input hash verified (\`${{ steps.stage-hash.outputs.hash }}\`). Skipping integration test suite."
+            echo "Cache hit: identical input hash verified (\`${{ steps.stage-hash.outputs.hash }}\`). Skipping integration shard."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Free Disk Space on Runner
@@ -794,17 +802,85 @@ jobs:
           ./"bin/$BRAND_EXE" system --help
 
       - name: Verify Bootstrap Portable Extraction
-        if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true' && matrix.shard == 'gates-and-core'
         run: |
           . scripts/open-core/brand-env-prefix.sh
           sh scripts/open-core/verify-bootstrap-portable.sh . "bin/$BRAND_EXE"
 
-      - name: Run Public Release Gates with Built Binary
+      - name: Run Public Release Gates Shard (${{ matrix.shard }})
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: |
           . scripts/open-core/brand-env-prefix.sh
           export "${BRAND_ENV_PREFIX}_SHARED_TEST_BIN=$(pwd)/bin/${BRAND_EXE}"
-          sh scripts/open-core/test-public-release-gates.sh
+          sh scripts/open-core/test-public-release-gates.sh --shard "${{ matrix.shard }}"
+
+      - name: Generate Shard Summary
+        if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
+        run: |
+          {
+            echo "### Integration Tests Shard (\`${{ matrix.shard }}\`)"
+            echo
+            echo "- **Job status:** \`${{ job.status }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+  # Required branch-protection status check aggregator: preserves the exact
+  # "Integration Tests (Built Asset)" check name while running the underlying
+  # integration test suites in parallel shards above.
+  integration-tests:
+    name: Integration Tests (Built Asset)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [changes, build, integration-tests-shard]
+    if: always()
+    steps:
+      - name: Skip (no code changes)
+        if: needs.changes.result == 'success' && needs.changes.outputs.code != 'true'
+        run: |
+          echo "Fast-pass: no code changes detected; skipping Integration Tests (Built Asset)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify All Integration Shards Succeeded
+        if: needs.changes.result != 'success' || needs.changes.outputs.code == 'true'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          SHARDS_RESULT: ${{ needs.integration-tests-shard.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Integration Tests (Built Asset) — Aggregator"
+            echo
+            echo "| Dependency | Result |"
+            echo "| :--- | :---: |"
+            echo "| Detect Changed Paths | \`${CHANGES_RESULT}\` |"
+            echo "| Build Binary & Assets | \`${BUILD_RESULT}\` |"
+            echo "| Integration Tests Shards (4x parallel) | \`${SHARDS_RESULT}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CHANGES_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::Integration Tests (Built Asset) gate failed: changes=${CHANGES_RESULT}, build=${BUILD_RESULT}, shards=${SHARDS_RESULT}"
+            exit 1
+          fi
+
+      - name: Checkout Code
+        if: success() && needs.changes.outputs.code == 'true'
+        uses: actions/checkout@v7.0.1
+
+      - name: Hash integration-tests inputs
+        id: stage-hash
+        if: success() && needs.changes.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          hash=$(python3 scripts/open-core/ci-stage-hash.py integration-tests)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "Stage integration-tests input hash $hash"
+
+      - name: Restore stage pass-receipt cache
+        id: stage-cache
+        if: success() && needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && inputs.force_run != true
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-pass-receipts/integration-tests.ok
+          key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
 
       - name: Write stage pass-receipt
         if: success() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
@@ -819,18 +895,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/ci-pass-receipts/integration-tests.ok
           key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
-
-      - name: Generate Integration Test Summary
-        if: always() && needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
-        run: |
-          cat << 'EOF' >> "$GITHUB_STEP_SUMMARY"
-          ### Integration Test & Release Gate Summary
-          | Check | Status |
-          | :--- | :---: |
-          | Built Binary Setup & Symlinks | ✅ Ready |
-          | Portable Bootstrap Extraction | ✅ Verified |
-          | Full Public Release Gates | ✅ Passed |
-          EOF
 
 
   # Studio signal, not a merge gate. Runs beside the unit matrix so a race
