@@ -29,6 +29,8 @@ const (
 	pathFeedAck       = "/v1/feed/ack"
 	pathFeedPending   = "/v1/feed/pending"
 	pathFeedWake      = "/v1/feed/wake"
+	pathFeedStream    = "/v1/feed/stream"
+	pathBridgePrefix  = "/v1/bridge/"
 	pathOpenAPI       = "/v1/openapi.json"
 	defaultAgentID    = "http_api"
 	maxBodyBytes      = 1 << 20 // 1 MiB
@@ -50,6 +52,10 @@ type Config struct {
 	MCPTCPAddr string
 	// SkipMCPProbe disables MCP ActionRequired / subscriber probes (unit tests).
 	SkipMCPProbe bool
+	// StreamPollInterval controls SSE live tail polling cadence (default 250ms).
+	StreamPollInterval time.Duration
+	// StreamKeepaliveInterval controls SSE keepalive comment cadence (default 15s).
+	StreamKeepaliveInterval time.Duration
 	// Logger for MCP probe diagnostics; optional.
 	Logger logging.Logger
 }
@@ -85,6 +91,8 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc(pathFeedPending, s.withAuth(s.handlePending))
 	s.mux.HandleFunc(pathFeedWake, s.withAuth(s.handleWake))
 	s.mux.HandleFunc(pathWebChat, s.withAuth(s.handleWebChat))
+	s.mux.HandleFunc(pathFeedStream, s.withAuth(s.handleFeedStream))
+	s.mux.HandleFunc(pathBridgePrefix, s.withAuth(s.handleBridgeIngress))
 	s.server = &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           s.mux,
@@ -229,6 +237,23 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			},
 			"/v1/feed/wake": map[string]any{
 				"post": map[string]any{objects.FieldKeySummary: "Trigger peer wake interrupt"},
+			},
+			"/v1/feed/stream": map[string]any{
+				"get": map[string]any{
+					objects.FieldKeySummary: "Stream live agent_feed events via Server-Sent Events (SSE)",
+					"parameters": []map[string]any{
+						{"name": "since", "in": "query", "required": false, "description": "Replay events strictly after this event_id"},
+						{"name": "limit", "in": "query", "required": false, "description": "Maximum initial backlog events to replay (default 50, max 500, 0 for live only)"},
+					},
+				},
+			},
+			"/v1/bridge/{channel}": map[string]any{
+				"post": map[string]any{
+					objects.FieldKeySummary: "Ingest external messaging webhook payload onto agent_feed",
+					"parameters": []map[string]any{
+						{"name": "channel", "in": "path", "required": true, "description": "Registered bridge channel (slack, teams, telegram, signal, generic)"},
+					},
+				},
 			},
 		},
 	}
