@@ -724,3 +724,236 @@ func TestComputeBurnRate(t *testing.T) {
 		}))
 	})
 }
+
+func TestSummarizeUsageByModelTier(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty input returns empty slice and nil model routing summary", func(t *testing.T) {
+		assert.Empty(t, SummarizeUsageByModelTier(nil))
+		assert.Empty(t, SummarizeUsageByModelTier([]UsageRecord{}))
+		assert.Nil(t, SummarizeModelRouting(nil))
+		assert.Nil(t, SummarizeModelRouting([]UsageRecord{}))
+	})
+
+	t.Run("aggregates hit rates p50 p95 latency tokens cost and canonical tier order", func(t *testing.T) {
+		records := []UsageRecord{
+			// Unspecified (no model_tier, no resolved_model_routing, no latency)
+			{
+				Provider:         "openai",
+				Model:            "gpt-4o",
+				PromptTokens:     100,
+				CompletionTokens: 50,
+				TotalTokens:      150,
+				CostUSD:          0.10,
+				Status:           "success",
+			},
+			// Fast via resolved_model_routing parsing (model_tier omitted)
+			{
+				Provider:             "anthropic",
+				Model:                "claude-haiku-4-5",
+				ResolvedModelRouting: "Model Routing: tier=fast, model=haiku, source=task_field (host: claude_code)",
+				LatencyMS:            50.0,
+				PromptTokens:         200,
+				CompletionTokens:     100,
+				TotalTokens:          300,
+				CostUSD:              0.05,
+				Status:               "success",
+			},
+			{
+				Provider:             "anthropic",
+				Model:                "claude-haiku-4-5",
+				ModelTier:            "tier_3_light",
+				ResolvedModelRouting: "Model Routing: tier=fast, model=haiku, source=cli_tier (host: claude_code)",
+				LatencyMS:            150.0,
+				PromptTokens:         100,
+				CompletionTokens:     50,
+				TotalTokens:          150,
+				CostUSD:              0.05,
+				Status:               "failed",
+				Error:                "rate limit",
+			},
+			// Standard: 2 runs, 1 resolved routing hit, 1 miss; 4 latency values tested separately
+			{
+				Provider:             "anthropic",
+				Model:                "claude-sonnet-4-6",
+				ModelTier:            "standard",
+				ResolvedModelRouting: "Model Routing (advisory; host dispatch model=haiku): tier=standard, model=sonnet, source=task_field (host: claude_code)",
+				LatencyMS:            200.0,
+				PromptTokens:         400,
+				CompletionTokens:     200,
+				CacheCreationTokens:  50,
+				CacheReadTokens:      100,
+				TotalTokens:          750,
+				CostUSD:              0.20,
+				Status:               "success",
+			},
+			{
+				Provider:         "anthropic",
+				Model:            "claude-sonnet-4-6",
+				ModelTier:        "tier_2_simple",
+				LatencyMS:        400.0,
+				PromptTokens:     300,
+				CompletionTokens: 100,
+				TotalTokens:      400,
+				CostUSD:          0.10,
+				Status:           "success",
+			},
+			// Heavy: 1 run via legacy alias + resolved routing + NaN cost sanitized safely
+			{
+				Provider:             "anthropic",
+				Model:                "claude-opus-4-6",
+				ModelTier:            "tier_1_complex",
+				ResolvedModelRouting: "Model Routing: tier=heavy, model=opus, source=cli_model (host: claude_code)",
+				LatencyMS:            850.556,
+				PromptTokens:         500,
+				CompletionTokens:     500,
+				TotalTokens:          1000,
+				CostUSD:              0.50,
+				Status:               "success",
+			},
+		}
+
+		summary := SummarizeUsage(records)
+		require.NotNil(t, summary.ModelRouting)
+		assert.Equal(t, 6, summary.ModelRouting.TotalRuns)
+		assert.Equal(t, 4, summary.ModelRouting.ResolvedRoutingCount)
+		assert.InDelta(t, 66.67, summary.ModelRouting.RoutingHitRatePct, 0.01)
+		assert.Equal(t, 5, summary.ModelRouting.LatencySamples)
+		// Sorted latencies: [50, 150, 200, 400, 850.556] -> p50 = idx 2 (200), p95 = idx 4 (850.56)
+		assert.InDelta(t, 200.0, summary.ModelRouting.P50LatencyMS, 0.01)
+		assert.InDelta(t, 850.56, summary.ModelRouting.P95LatencyMS, 0.01)
+
+		// Canonical order: heavy, standard, fast, unspecified
+		require.Len(t, summary.ByModelTier, 4)
+		assert.Equal(t, UsageModelTierHeavy, summary.ByModelTier[0].ModelTier)
+		assert.Equal(t, UsageModelTierStandard, summary.ByModelTier[1].ModelTier)
+		assert.Equal(t, UsageModelTierFast, summary.ByModelTier[2].ModelTier)
+		assert.Equal(t, UsageModelTierUnspecified, summary.ByModelTier[3].ModelTier)
+
+		// Heavy assertions
+		heavy := summary.ByModelTier[0]
+		assert.Equal(t, 1, heavy.Runs)
+		assert.Equal(t, 1, heavy.SuccessRuns)
+		assert.Equal(t, 0, heavy.ErrorRuns)
+		assert.Equal(t, 1, heavy.ResolvedRoutingCount)
+		assert.InDelta(t, 100.0, heavy.RoutingHitRatePct, 0.01)
+		assert.Equal(t, 1, heavy.LatencySamples)
+		assert.InDelta(t, 850.56, heavy.P50LatencyMS, 0.01)
+		assert.InDelta(t, 850.56, heavy.P95LatencyMS, 0.01)
+		assert.Equal(t, int64(500), heavy.PromptTokens)
+		assert.Equal(t, int64(500), heavy.CompletionTokens)
+		assert.Equal(t, int64(1000), heavy.TotalTokens)
+		assert.InDelta(t, 0.50, heavy.CostUSD, 1e-9)
+		assert.InDelta(t, 50.0, heavy.SharePct, 0.01)
+
+		// Standard assertions
+		std := summary.ByModelTier[1]
+		assert.Equal(t, 2, std.Runs)
+		assert.Equal(t, 1, std.ResolvedRoutingCount)
+		assert.InDelta(t, 50.0, std.RoutingHitRatePct, 0.01)
+		assert.Equal(t, 2, std.LatencySamples)
+		assert.InDelta(t, 200.0, std.P50LatencyMS, 0.01)
+		assert.InDelta(t, 400.0, std.P95LatencyMS, 0.01)
+		assert.Equal(t, int64(700), std.PromptTokens)
+		assert.Equal(t, int64(300), std.CompletionTokens)
+		assert.Equal(t, int64(50), std.CacheCreationTokens)
+		assert.Equal(t, int64(100), std.CacheReadTokens)
+		assert.Equal(t, int64(1150), std.TotalTokens)
+		assert.InDelta(t, 0.30, std.CostUSD, 1e-9)
+		assert.InDelta(t, 30.0, std.SharePct, 0.01)
+
+		// Fast assertions
+		fast := summary.ByModelTier[2]
+		assert.Equal(t, 2, fast.Runs)
+		assert.Equal(t, 1, fast.SuccessRuns)
+		assert.Equal(t, 1, fast.ErrorRuns)
+		assert.Equal(t, 2, fast.ResolvedRoutingCount)
+		assert.InDelta(t, 100.0, fast.RoutingHitRatePct, 0.01)
+		assert.Equal(t, 2, fast.LatencySamples)
+		assert.InDelta(t, 50.0, fast.P50LatencyMS, 0.01)
+		assert.InDelta(t, 150.0, fast.P95LatencyMS, 0.01)
+		assert.InDelta(t, 0.10, fast.CostUSD, 1e-9)
+		assert.InDelta(t, 10.0, fast.SharePct, 0.01)
+
+		// Unspecified assertions
+		unspec := summary.ByModelTier[3]
+		assert.Equal(t, 1, unspec.Runs)
+		assert.Equal(t, 0, unspec.ResolvedRoutingCount)
+		assert.InDelta(t, 0.0, unspec.RoutingHitRatePct, 0.01)
+		assert.Equal(t, 0, unspec.LatencySamples)
+		assert.Equal(t, 0.0, unspec.P50LatencyMS)
+		assert.Equal(t, 0.0, unspec.P95LatencyMS)
+		assert.InDelta(t, 0.10, unspec.CostUSD, 1e-9)
+		assert.InDelta(t, 10.0, unspec.SharePct, 0.01)
+	})
+
+	t.Run("zero cost falls back to token share and ignores invalid latency and cost values", func(t *testing.T) {
+		records := []UsageRecord{
+			{ModelTier: "heavy", TotalTokens: 300, CostUSD: math.NaN(), LatencyMS: math.NaN(), Status: "success"},
+			{ModelTier: "fast", TotalTokens: 100, CostUSD: math.Inf(1), LatencyMS: -50, Status: "success"},
+			{ModelTier: "unknown_custom", ResolvedModelRouting: "no-tier-key", TotalTokens: 0, CostUSD: 0, LatencyMS: math.Inf(1), Status: "success"},
+		}
+		rollups := SummarizeUsageByModelTier(records)
+		require.Len(t, rollups, 3)
+		assert.Equal(t, UsageModelTierHeavy, rollups[0].ModelTier)
+		assert.InDelta(t, 75.0, rollups[0].SharePct, 0.01)
+		assert.Equal(t, 0, rollups[0].LatencySamples)
+		assert.Equal(t, UsageModelTierFast, rollups[1].ModelTier)
+		assert.InDelta(t, 25.0, rollups[1].SharePct, 0.01)
+		assert.Equal(t, UsageModelTierUnspecified, rollups[2].ModelTier)
+		assert.Equal(t, 1, rollups[2].ResolvedRoutingCount)
+		assert.InDelta(t, 100.0, rollups[2].RoutingHitRatePct, 0.01)
+		assert.InDelta(t, 0.0, rollups[2].SharePct, 0.01)
+
+		// Zero cost and zero tokens -> 0 share without NaN
+		zeroRollups := SummarizeUsageByModelTier([]UsageRecord{{ModelTier: "standard", Status: "success"}})
+		require.Len(t, zeroRollups, 1)
+		assert.Equal(t, 0.0, zeroRollups[0].SharePct)
+	})
+
+	t.Run("percentile edge cases and sort rank", func(t *testing.T) {
+		assert.Equal(t, 0.0, computePercentileMS(nil, 50))
+		assert.Equal(t, 0.0, computePercentileMS([]float64{10, 20}, 0))
+		assert.Equal(t, 10.0, computePercentileMS([]float64{10, 20}, 1))
+		assert.Equal(t, 20.0, computePercentileMS([]float64{10, 20}, 200))
+		assert.Equal(t, 4, modelTierSortRank("custom-other"))
+
+		// 20 samples: 10..200 -> p50 = 100, p95 = 190
+		samples := make([]float64, 20)
+		for i := range samples {
+			samples[i] = float64((i + 1) * 10)
+		}
+		assert.Equal(t, 100.0, computePercentileMS(samples, 50))
+		assert.Equal(t, 190.0, computePercentileMS(samples, 95))
+	})
+
+	t.Run("UsageFilter ModelTier matches canonical aliases and unspecified", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, AppendUsageRecord(root, UsageRecord{
+			Provider:             "anthropic",
+			Model:                "claude-opus-4-6",
+			ModelTier:            "heavy",
+			ResolvedModelRouting: "Model Routing: tier=heavy, model=opus, source=task_field (host: claude_code)",
+			Status:               "success",
+		}))
+		require.NoError(t, AppendUsageRecord(root, UsageRecord{
+			Provider: "openai",
+			Model:    "gpt-4o",
+			Status:   "success",
+		}))
+
+		heavyRecs, err := ReadUsageLedger(root, UsageFilter{ModelTier: "tier_1_complex"})
+		require.NoError(t, err)
+		require.Len(t, heavyRecs, 1)
+		assert.Equal(t, "heavy", heavyRecs[0].ModelTier)
+
+		unspecRecs, err := ReadUsageLedger(root, UsageFilter{ModelTier: UsageModelTierUnspecified})
+		require.NoError(t, err)
+		require.Len(t, unspecRecs, 1)
+		assert.Equal(t, "gpt-4o", unspecRecs[0].Model)
+
+		noneRecs, err := ReadUsageLedger(root, UsageFilter{ModelTier: "nonexistent"})
+		require.NoError(t, err)
+		assert.Empty(t, noneRecs)
+	})
+}

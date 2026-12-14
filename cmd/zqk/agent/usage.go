@@ -263,6 +263,15 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 		fmt.Fprintf(&b, "Cache Tokens:   %d cache_read, %d cache_creation\n", summary.CacheReadTokens, summary.CacheCreationTokens)
 	}
 	fmt.Fprintf(&b, "Total Cost USD: $%.6f\n", summary.TotalCostUSD)
+	if summary.ModelRouting != nil {
+		fmt.Fprintf(&b, "Model Routing:  %d/%d resolved (%.2f%%) | latency p50=%s p95=%s\n",
+			summary.ModelRouting.ResolvedRoutingCount,
+			summary.ModelRouting.TotalRuns,
+			summary.ModelRouting.RoutingHitRatePct,
+			formatLatencyMSCell(summary.ModelRouting.P50LatencyMS, summary.ModelRouting.LatencySamples),
+			formatLatencyMSCell(summary.ModelRouting.P95LatencyMS, summary.ModelRouting.LatencySamples),
+		)
+	}
 	if summary.Budget != nil {
 		fmt.Fprintf(&b, "Budget Status:  %s (%s)\n", strings.ToUpper(summary.Budget.Status), summary.Budget.Message)
 	}
@@ -363,6 +372,28 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 		_ = tw.Flush()
 	}
 
+	if len(summary.ByModelTier) > 0 {
+		b.WriteString("\nBy Model Tier:\n")
+		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "MODEL_TIER\tRUNS\tROUTED\tHIT_RATE\tP50_MS\tP95_MS\tINPUT\tOUTPUT\tTOTAL_TOKENS\tCOST_USD\tSHARE")
+		for _, mt := range summary.ByModelTier {
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%.2f%%\t%s\t%s\t%d\t%d\t%d\t$%.6f\t%.2f%%\n",
+				usageCellOrDash(mt.ModelTier),
+				mt.Runs,
+				mt.ResolvedRoutingCount,
+				mt.RoutingHitRatePct,
+				formatLatencyMSValue(mt.P50LatencyMS, mt.LatencySamples),
+				formatLatencyMSValue(mt.P95LatencyMS, mt.LatencySamples),
+				mt.PromptTokens,
+				mt.CompletionTokens,
+				mt.TotalTokens,
+				mt.CostUSD,
+				mt.SharePct,
+			)
+		}
+		_ = tw.Flush()
+	}
+
 	if len(summary.ByProviderModel) > 0 {
 		b.WriteString("\nBy Provider / Model:\n")
 		tw := tabwriter.NewWriter(&b, 0, 2, 2, ' ', 0)
@@ -415,6 +446,20 @@ func usageCellOrDash(s string) string {
 		return "-"
 	}
 	return trimmed
+}
+
+func formatLatencyMSValue(ms float64, samples int) string {
+	if samples <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.2f", ms)
+}
+
+func formatLatencyMSCell(ms float64, samples int) string {
+	if samples <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.2fms", ms)
 }
 
 func truncateUsagePreview(s string, maxLen int) string {

@@ -251,3 +251,41 @@ func TestNormalizeUsageVendor(t *testing.T) {
 	_, err = NormalizeUsageVendor("unknown_vendor")
 	require.Error(t, err)
 }
+
+func TestExtractKernelAttributionFromText_ModelRouting(t *testing.T) {
+	t.Parallel()
+
+	text := "zqk_context_hash: deadbeef1234\nTarget Agent/Pod: PER-COMMUNITY-SOFTWARE-ENGINEER\nModel Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)\nWork on BLI-42"
+	attr := ExtractKernelAttributionFromText(text)
+	assert.Equal(t, "standard", attr.ModelTier)
+	assert.Equal(t, "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)", attr.ResolvedModelRouting)
+	assert.True(t, hasAttribution(attr))
+
+	var dst SubagentAttributionRecord
+	mergeAttribution(&dst, attr)
+	assert.Equal(t, "standard", dst.ModelTier)
+	assert.Equal(t, attr.ResolvedModelRouting, dst.ResolvedModelRouting)
+
+	var rec UsageRecord
+	applyAttributionToRecord(&rec, dst)
+	assert.Equal(t, "standard", rec.ModelTier)
+	assert.Equal(t, attr.ResolvedModelRouting, rec.ResolvedModelRouting)
+
+	// Verify mergeClaudeCodeUsageRecord preserves ModelTier and ResolvedModelRouting on finalized chunk.
+	dedup := map[string]UsageRecord{
+		"msg-1": {
+			MessageID:            "msg-1",
+			CompletionTokens:     10,
+			TotalTokens:          20,
+			ModelTier:            "fast",
+			ResolvedModelRouting: "Model Routing: tier=fast, model=haiku, source=cli_tier (host: claude_code)",
+		},
+	}
+	mergeClaudeCodeUsageRecord(dedup, UsageRecord{
+		MessageID:        "msg-1",
+		CompletionTokens: 50,
+		TotalTokens:      80,
+	})
+	assert.Equal(t, "fast", dedup["msg-1"].ModelTier)
+	assert.Equal(t, "Model Routing: tier=fast, model=haiku, source=cli_tier (host: claude_code)", dedup["msg-1"].ResolvedModelRouting)
+}
