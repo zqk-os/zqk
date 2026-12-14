@@ -61,11 +61,12 @@ func TruncateGaps(items []map[string]any, max int) []map[string]any {
 }
 
 // OutputAlignDashboard writes a comprehensive alignment dashboard
-func OutputAlignDashboard(cmd *cobra.Command, result map[string]any, alignmentScore float64, total, withCount, gapCount, goalsCount int) error {
+func OutputAlignDashboard(cmd *cobra.Command, result map[string]any, alignmentScore float64, total, withCount, gapCount, parkedCount, goalsCount int, activeVision string) error {
 	format := cli.GetFormat(cmd)
+	scorable := withCount + gapCount
 	coverage := 0.0
-	if total > 0 {
-		coverage = 100 * float64(withCount) / float64(total)
+	if scorable > 0 {
+		coverage = 100 * float64(withCount) / float64(scorable)
 	}
 	dashboardData := map[string]any{
 		"dashboard":               true,
@@ -75,8 +76,11 @@ func OutputAlignDashboard(cmd *cobra.Command, result map[string]any, alignmentSc
 			"total_work_items":    total,
 			"items_with_goals":    withCount,
 			"items_without_goals": gapCount,
+			"items_parked":        parkedCount,
+			"scorable_items":      scorable,
 		},
-		"goals_count": goalsCount,
+		"goals_count":   goalsCount,
+		"active_vision": activeVision,
 	}
 
 	switch format {
@@ -87,10 +91,16 @@ func OutputAlignDashboard(cmd *cobra.Command, result map[string]any, alignmentSc
 		headers := []string{"METRIC", "VALUE", "DETAILS"}
 		var rows [][]string
 
-		rows = append(rows, []string{"Overall Alignment", fmt.Sprintf("%.1f / 100", alignmentScore), "Aggregate system score"})
-		rows = append(rows, []string{"Goal Coverage", fmt.Sprintf("%.1f%%", coverage), fmt.Sprintf("%d of %d items aligned", withCount, total)})
-		rows = append(rows, []string{"Goals Defined", fmt.Sprintf("%d", goalsCount), "Total active strategic goals"})
+		rows = append(rows, []string{"Overall Alignment", fmt.Sprintf("%.1f / 100", alignmentScore), "Aggregate system score (active set)"})
+		rows = append(rows, []string{"Goal Coverage", fmt.Sprintf("%.1f%%", coverage), fmt.Sprintf("%d of %d scorable items aligned", withCount, scorable)})
+		rows = append(rows, []string{"Goals Defined", fmt.Sprintf("%d", goalsCount), "Active strategic goals in scoring set"})
+		activeLabel := activeVision
+		if activeLabel == "" {
+			activeLabel = "(none)"
+		}
+		rows = append(rows, []string{"Active Vision", activeLabel, "Vision in force for alignment"})
 		rows = append(rows, []string{"Alignment Gaps", fmt.Sprintf("%d", gapCount), "Items missing goal alignment"})
+		rows = append(rows, []string{"Parked Items", fmt.Sprintf("%d", parkedCount), "Items tracing only to inactive goals"})
 
 		buf.WriteString(clipkg.RenderTableWithTitle("SYSTEM ALIGNMENT DASHBOARD", headers, nil, rows))
 		return cli.WriteOutput(cmd, []byte(buf.String()))
@@ -106,8 +116,10 @@ func OutputAlignTable(cmd *cobra.Command, result map[string]any, gapsOnly bool, 
 	total, _ := gw["total_work_items"].(int)
 	withCount, _ := gw["items_with_goals"].(int)
 	gapCount, _ := gw["items_without_goals"].(int)
+	parkedCount, _ := gw["items_parked"].(int)
 	coverage, _ := gw["goal_coverage_pct"].(float64)
 	score, _ := result["alignment_score"].(float64)
+	activeVision, _ := result["active_vision"].(string)
 
 	buf.WriteString("Strategic alignment (goal-work)\n")
 	buf.WriteString("--------------------------------\n")
@@ -115,9 +127,18 @@ func OutputAlignTable(cmd *cobra.Command, result map[string]any, gapsOnly bool, 
 	fmt.Fprintf(&buf, "  Total work items:     %d\n", total)
 	fmt.Fprintf(&buf, "  Items with goals:     %d\n", withCount)
 	fmt.Fprintf(&buf, "  Items without goals:  %d\n", gapCount)
+	fmt.Fprintf(&buf, "  Items parked:         %d\n", parkedCount)
 	fmt.Fprintf(&buf, "  Goal coverage:         %.1f%%\n", coverage)
+	if activeVision != "" {
+		fmt.Fprintf(&buf, "  Active vision:         %s\n", activeVision)
+	} else {
+		buf.WriteString("  Active vision:         (none)\n")
+	}
 	if goalID != "" {
 		fmt.Fprintf(&buf, "  Goal filter:           %s\n", goalID)
+	}
+	if vf, ok := result["vision_filter"].(string); ok && vf != "" {
+		fmt.Fprintf(&buf, "  Vision filter:         %s\n", vf)
 	}
 	buf.WriteString("\n")
 
@@ -146,6 +167,18 @@ func OutputAlignTable(cmd *cobra.Command, result map[string]any, gapsOnly bool, 
 				}
 				fmt.Fprintf(&buf, "  - %s %s\n", id, title)
 			}
+		}
+	}
+
+	if parked, ok := result["parked_sample"].([]map[string]any); ok && len(parked) > 0 && !gapsOnly {
+		buf.WriteString("Parked items (inactive goals only):\n")
+		for _, obj := range parked {
+			id, _ := obj[objects.FieldKeyID].(string)
+			title, _ := obj[objects.FieldKeyTitle].(string)
+			if title == "" {
+				title = "(no title)"
+			}
+			fmt.Fprintf(&buf, "  - %s %s\n", id, title)
 		}
 	}
 

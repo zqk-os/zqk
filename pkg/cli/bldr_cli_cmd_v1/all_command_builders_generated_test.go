@@ -251,6 +251,8 @@ var allCommandBuilders = []struct {
 	{"NewObjectPathCommandBuilder", NewObjectPathCommandBuilder},
 	{"NewObjectPplanCommandBuilder", NewObjectPplanCommandBuilder},
 	{"NewObjectPplanCurrentCommandBuilder", NewObjectPplanCurrentCommandBuilder},
+	{"NewObjectActivateCommandBuilder", NewObjectActivateCommandBuilder},
+	{"NewObjectDeactivateCommandBuilder", NewObjectDeactivateCommandBuilder},
 	{"NewObjectPromoteCommandBuilder", NewObjectPromoteCommandBuilder},
 	{"NewObjectRefAddCommandBuilder", NewObjectRefAddCommandBuilder},
 	{"NewObjectRefCommandBuilder", NewObjectRefCommandBuilder},

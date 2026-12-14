@@ -63,6 +63,13 @@ transitions:
     postconditions:
       - role is shovel_ready
   - from: active
+    to: draft
+    description: Deactivate vision without archiving (park direction; reversible)
+    manual: true
+    auto: false
+    postconditions:
+      - role is realign
+  - from: active
     to: archived
     description: Vision is archived (no longer active)
     manual: true

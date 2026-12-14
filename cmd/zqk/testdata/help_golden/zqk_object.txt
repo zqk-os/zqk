@@ -34,8 +34,10 @@ Aliases:
   object, objects
 
 Core Verbs:
+  activate     Mark a vision, mission, or goal active
   count        Count objects by kind
   create       Create a new object
+  deactivate   Park a vision, mission, or goal (reversible; non-destructive)
   delete       Delete one or more objects by ID
   demote       Demote one or more objects to a lower lifecycle status
   fields       List object kinds or explore fields (use object <kind> fields for a specific kind)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -44,6 +45,10 @@ func (m *mockAlignStorage) List(ctx context.Context, sec *pkgctx.SecurityContext
 						kind = objects.KindRequirement
 					case "GOA":
 						kind = objects.KindGoal
+					case "VIS":
+						kind = objects.KindVision
+					case "MIS":
+						kind = objects.KindMission
 					}
 				}
 			}
@@ -51,11 +56,37 @@ func (m *mockAlignStorage) List(ctx context.Context, sec *pkgctx.SecurityContext
 		if filter.Kind != "" && kind != filter.Kind {
 			continue
 		}
+		if !mockAlignStatusMatches(obj, filter.Filters) {
+			continue
+		}
 		result = append(result, obj)
 	}
 	return &storage.QueryResult{
 		Objects: result,
 	}, nil
+}
+
+func mockAlignStatusMatches(obj map[string]any, filters map[string]any) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	raw, ok := filters[objects.FieldKeyStatus]
+	if !ok {
+		return true
+	}
+	status, _ := obj[objects.FieldKeyStatus].(string)
+	switch v := raw.(type) {
+	case string:
+		return strings.EqualFold(status, v)
+	case map[string]any:
+		if ne, ok := v["$ne"]; ok {
+			return !strings.EqualFold(status, fmt.Sprint(ne))
+		}
+		if eq, ok := v["$eq"]; ok {
+			return strings.EqualFold(status, fmt.Sprint(eq))
+		}
+	}
+	return true
 }
 
 func initTestAlignContext(t *testing.T, cmd *cobra.Command, root string, store storage.ObjectStorageProvider, out *bytes.Buffer) {
@@ -86,6 +117,11 @@ func TestAlign_TransitiveRequirementGoalLineage(t *testing.T) {
 		objects: map[string]map[string]any{
 			"GOAL-100": {
 				objects.FieldKeyID:     "GOAL-100",
+				"_kind":                objects.KindGoal,
+				objects.FieldKeyStatus: objects.ObjectStatusActive,
+			},
+			"GOAL-200": {
+				objects.FieldKeyID:     "GOAL-200",
 				"_kind":                objects.KindGoal,
 				objects.FieldKeyStatus: objects.ObjectStatusActive,
 			},
@@ -125,7 +161,7 @@ func TestAlign_TransitiveRequirementGoalLineage(t *testing.T) {
 		initTestAlignContext(t, cmd, proj.Root, store, &outBuf)
 		_ = cmd.Flags().Set("format", "json")
 
-		err := runAlign(cmd, false, "", false, false)
+		err := runAlign(cmd, false, "", false, false, false, "")
 		require.NoError(t, err)
 
 		var res map[string]any
@@ -151,7 +187,7 @@ func TestAlign_TransitiveRequirementGoalLineage(t *testing.T) {
 		initTestAlignContext(t, cmd, proj.Root, store, &outBuf)
 		_ = cmd.Flags().Set("format", "json")
 
-		err := runAlign(cmd, false, "GOAL-100", false, false)
+		err := runAlign(cmd, false, "GOAL-100", false, false, false, "")
 		require.NoError(t, err)
 
 		var res map[string]any
@@ -173,7 +209,7 @@ func TestAlign_TransitiveRequirementGoalLineage(t *testing.T) {
 		initTestAlignContext(t, cmd, proj.Root, store, &outBuf)
 		_ = cmd.Flags().Set("format", "json")
 
-		err := runAlign(cmd, true, "", false, false)
+		err := runAlign(cmd, true, "", false, false, false, "")
 		require.NoError(t, err)
 
 		var res map[string]any

@@ -106,6 +106,17 @@ transitions:
     shockwave:
       mode: propagate
   - from: active
+    to: proposed
+    description: Deactivate goal without archiving (park direction; reversible)
+    manual: true
+    auto: false
+    postconditions:
+      - role is realign
+    catalyst: Standard progression
+    class_vs_specialty: class-agnostic
+    shockwave:
+      mode: propagate
+  - from: active
     to: complete
     description: Auto-transition when metric target met OR all workstreams 
       complete

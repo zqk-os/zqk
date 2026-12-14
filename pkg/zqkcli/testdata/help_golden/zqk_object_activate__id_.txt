@@ -1,0 +1,31 @@
+Transitions strategic objects to lifecycle status 'active'. Exactly one vision
+may be active at a time by default: activating another vision is refused unless
+--switch is given (which deactivates the previous vision and its missions/goals,
+then activates the target and inherits activation to its linked missions/goals).
+Missions and goals may also be activated explicitly. Changes are audited via
+storage update / change journal.
+
+Examples:
+  # Activate a vision
+  zqk object activate VIS-…
+  # Switch active vision
+  zqk object activate VIS-… --switch
+  # Activate a goal explicitly
+  zqk object activate GOAL-…
+
+Usage:
+  zqk object activate <id> [flags]
+
+Flags:
+      --columns string                       Override column widths for table output (format: field:width)
+  -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
+      --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
+  -o, --output string                        Write output to file
+  -q, --quiet[=true|false]                   Suppress non-essential output
+      --switch[=true|false]                  When activating a vision, deactivate the previously active vision and its missions/goals
+      --timeout duration                     Timeout for command execution (0 = auto-calculate)
+  -v, --verbose[=true|false]                 Verbose output
+
+Global Flags:
+      --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running
+      --internal[=true|false]         Elevated access mode for built-in and internal kinds (requires Enterprise license or zqk-admin)

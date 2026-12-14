@@ -20,6 +20,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
 
 const (
@@ -48,6 +49,7 @@ type sessionStartBrief struct {
 	BacklogTotal  int
 	Health        *sessionHealthSummary
 	DraftCount    int
+	ActiveVision  string
 	HasData       bool
 }
 
@@ -210,9 +212,33 @@ func collectSessionStartBrief(
 			brief.DraftCount = inv.Total
 			brief.HasData = true
 		}
+		if vision := loadCachedActiveVision(projectRoot); vision != "" {
+			brief.ActiveVision = vision
+			brief.HasData = true
+		}
 	}
 
 	return brief
+}
+
+func loadCachedActiveVision(projectRoot string) string {
+	path := filepath.Join(projectRoot, paths.ProjectDataDir, whatsnext.AlignLatestRelativePath)
+	st, err := fileutil.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	raw, err := fileutil.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return ""
+	}
+	if v, ok := payload["active_vision"].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
 }
 
 func loadCachedSessionHealth(projectRoot string) *sessionHealthSummary {
@@ -268,6 +294,10 @@ func formatSessionStartBrief(vendor string, brief sessionStartBrief) string {
 func renderPlainSessionStartBrief(brief sessionStartBrief) string {
 	var lines []string
 	lines = append(lines, fmt.Sprintf("Kernel brief (%s):", brand.ExecutableName()))
+
+	if brief.ActiveVision != "" {
+		lines = append(lines, fmt.Sprintf("- Active vision: %s", brief.ActiveVision))
+	}
 
 	// Active plans line.
 	if len(brief.ActivePlans) == 0 {

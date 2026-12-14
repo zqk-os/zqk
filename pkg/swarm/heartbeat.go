@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strategicalign"
 	"github.com/zqk-os/zqk/pkg/systemcheck/integrity"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
@@ -63,6 +64,8 @@ type AlignmentPulseReport struct {
 	GoalsCount        int     `json:"goals_count"`
 	ItemsWithGoals    int     `json:"items_with_goals"`
 	ItemsWithoutGoals int     `json:"items_without_goals"`
+	ItemsParked       int     `json:"items_parked"`
+	ActiveVision      string  `json:"active_vision,omitempty"`
 	CachePath         string  `json:"cache_path"`
 }
 
@@ -270,7 +273,27 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 		return report, errfmt.Newf("list backlog_item for alignment").Wrap(err)
 	}
 
-	// 2. List active goals
+	// 2. List visions + goals for active-set scoring (#2862)
+	visionList, _ := store.List(ctx, sec, nil, storage.ListFilter{
+		Kind: objects.KindVision,
+		Filters: map[string]any{
+			objects.FieldKeyStatus: map[string]any{
+				"$ne": objects.ObjectStatusArchived,
+			},
+		},
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus},
+		Limit:  5000,
+	})
+	var visions []strategicalign.VisionInfo
+	if visionList != nil {
+		for _, obj := range visionList.Objects {
+			id, _ := obj[objects.FieldKeyID].(string)
+			st, _ := obj[objects.FieldKeyStatus].(string)
+			visions = append(visions, strategicalign.VisionInfo{ID: id, Status: st})
+		}
+	}
+	activeVision := strategicalign.ActiveVisionID(visions)
+
 	goalList, _ := store.List(ctx, sec, nil, storage.ListFilter{
 		Kind: objects.KindGoal,
 		Filters: map[string]any{
@@ -278,13 +301,20 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 				"$ne": objects.ObjectStatusArchived,
 			},
 		},
-		Fields: []string{objects.FieldKeyID},
+		Fields: []string{objects.FieldKeyID, objects.FieldKeyStatus, objects.FieldKeyVisionRef},
 		Limit:  5000,
 	})
-	goalsCount := 0
+	var goals []strategicalign.GoalInfo
 	if goalList != nil {
-		goalsCount = len(goalList.Objects)
+		for _, obj := range goalList.Objects {
+			id, _ := obj[objects.FieldKeyID].(string)
+			st, _ := obj[objects.FieldKeyStatus].(string)
+			vref, _ := obj[objects.FieldKeyVisionRef].(string)
+			goals = append(goals, strategicalign.GoalInfo{ID: id, Status: st, VisionRef: vref})
+		}
 	}
+	scoringGoals := strategicalign.ScoringGoalIDs(goals, strategicalign.Options{})
+	goalsCount := len(scoringGoals)
 
 	// 2b. Pre-fetch requirements for transitive goal resolution (GH-981)
 	reqList, _ := store.List(ctx, sec, nil, storage.ListFilter{
@@ -311,6 +341,8 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 
 	total := len(listResult.Objects)
 	withCount := 0
+	parkedCount := 0
+	gapCount := 0
 	for _, obj := range listResult.Objects {
 		grefs := objects.ExtractGoalRefs(obj)
 		if len(grefs) == 0 {
@@ -325,15 +357,24 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 				}
 			}
 		}
-		if len(grefs) > 0 {
+		refSet := make(map[string]bool, len(grefs))
+		for _, g := range grefs {
+			refSet[g] = true
+		}
+		switch strategicalign.ClassifyRefs(refSet, scoringGoals) {
+		case strategicalign.WorkAligned:
 			withCount++
+		case strategicalign.WorkParked:
+			parkedCount++
+		default:
+			gapCount++
 		}
 	}
-	gapCount := total - withCount
 
+	scorable := withCount + gapCount
 	var coveragePct float64
-	if total > 0 {
-		coveragePct = math.Round((100.0*float64(withCount)/float64(total))*100) / 100
+	if scorable > 0 {
+		coveragePct = math.Round((100.0*float64(withCount)/float64(scorable))*100) / 100
 	} else {
 		coveragePct = 100.0
 	}
@@ -342,6 +383,8 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 	report.GoalsCount = goalsCount
 	report.ItemsWithGoals = withCount
 	report.ItemsWithoutGoals = gapCount
+	report.ItemsParked = parkedCount
+	report.ActiveVision = activeVision
 
 	// 3. Persist alignment snapshot into .zqk/state/ambient/align-latest.json
 	snapshot := map[string]any{
@@ -350,12 +393,15 @@ func RunAlignmentPulse(ctx context.Context, projectRoot string, store storage.Ob
 				"total_work_items":    total,
 				"items_with_goals":    withCount,
 				"items_without_goals": gapCount,
+				"items_parked":        parkedCount,
 				"goal_coverage_pct":   coveragePct,
+				"scorable_items":      scorable,
 			},
 			"alignment_score": coveragePct,
 		},
 		"alignment_score": coveragePct,
 		"goals_count":     goalsCount,
+		"active_vision":   activeVision,
 		"measured_at":     time.Now().UTC().Format(time.RFC3339),
 	}
 

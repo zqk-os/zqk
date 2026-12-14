@@ -157,6 +157,17 @@ func (b *GoalLifecycleBuilder) addGoalLifecycleData() {
 
 	b.AddTransition(objects.Transition{
 		From:        "active",
+		To:          "proposed",
+		Description: "Deactivate goal without archiving (park direction; reversible)",
+		Manual:      true,
+		Auto:        false,
+		Shockwave: objects.ShockwavePolicy{
+			Mode: "propagate",
+		},
+	})
+
+	b.AddTransition(objects.Transition{
+		From:        "active",
 		To:          "complete",
 		Description: "Auto-transition when metric target met OR all workstreams complete",
 		Manual:      false,

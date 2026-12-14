@@ -83,6 +83,8 @@ Examples:
 	add(NewPromoteCmd(), objectHelpGroupVerbs)
 	add(NewRequirementsCmd(), objectHelpGroupVerbs)
 	add(NewDemoteCmd(), objectHelpGroupVerbs)
+	add(NewActivateCmd(), objectHelpGroupVerbs)
+	add(NewDeactivateCmd(), objectHelpGroupVerbs)
 	add(NewParkCmd(), objectHelpGroupVerbs)
 	add(NewDeleteCmd(), objectHelpGroupVerbs)
 	add(NewMoveCmd(), objectHelpGroupVerbs)

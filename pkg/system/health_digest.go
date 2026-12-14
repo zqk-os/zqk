@@ -74,6 +74,8 @@ type AlignmentDigest struct {
 	GoalsCount        int           `json:"goals_count,omitempty" yaml:"goals_count,omitempty"`
 	ItemsWithGoals    int           `json:"items_with_goals,omitempty" yaml:"items_with_goals,omitempty"`
 	ItemsWithoutGoals int           `json:"items_without_goals,omitempty" yaml:"items_without_goals,omitempty"`
+	ItemsParked       int           `json:"items_parked,omitempty" yaml:"items_parked,omitempty"`
+	ActiveVision      string        `json:"active_vision,omitempty" yaml:"active_vision,omitempty"`
 	GapsCount         int           `json:"gaps_count,omitempty" yaml:"gaps_count,omitempty"`
 	MeasuredAt        string        `json:"measured_at,omitempty" yaml:"measured_at,omitempty"`
 	Age               time.Duration `json:"age,omitempty" yaml:"age,omitempty"`
@@ -205,14 +207,17 @@ func collectAlignmentDigest(projectRoot string, now time.Time) (AlignmentDigest,
 	out.Available = true
 	out.Score = roundPct(extractAlignmentScore(payload))
 	out.GoalsCount = digestFirstInt(payload, "goals_count")
+	out.ActiveVision = digestFirstString(payload, "active_vision")
 
 	if gw, ok := payload["goal_work"].(map[string]any); ok {
 		out.ItemsWithGoals = digestFirstInt(gw, "items_with_goals")
 		out.ItemsWithoutGoals = digestFirstInt(gw, "items_without_goals")
+		out.ItemsParked = digestFirstInt(gw, "items_parked")
 	} else if nested, ok := payload["alignment"].(map[string]any); ok {
 		if gw, ok := nested["goal_work"].(map[string]any); ok {
 			out.ItemsWithGoals = digestFirstInt(gw, "items_with_goals")
 			out.ItemsWithoutGoals = digestFirstInt(gw, "items_without_goals")
+			out.ItemsParked = digestFirstInt(gw, "items_parked")
 		}
 	}
 
@@ -686,6 +691,17 @@ func digestFirstInt(m map[string]any, keys ...string) int {
 		}
 	}
 	return 0
+}
+
+func digestFirstString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 func roundPct(v float64) float64 {

@@ -107,6 +107,14 @@ func (b *MissionLifecycleBuilder) addMissionLifecycleData() {
 
 	b.AddTransition(objects.Transition{
 		From:        "active",
+		To:          "draft",
+		Description: "Deactivate mission without archiving (park direction; reversible)",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
+		From:        "active",
 		To:          "archived",
 		Description: "Mission is archived (no longer active)",
 		Manual:      true,
