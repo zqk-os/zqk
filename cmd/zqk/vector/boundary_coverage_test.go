@@ -114,7 +114,7 @@ func TestVectorCmd_SteerBoundariesAndFormats(t *testing.T) {
 		}
 	})
 
-	t.Run("natural_language_default_fallback", func(t *testing.T) {
+	t.Run("natural_language_unparseable_rejected", func(t *testing.T) {
 		t.Setenv("ZQK_PROJECT_ROOT", "")
 		t.Setenv("ZQK_TEST_ROOT", t.TempDir())
 		cmd := NewVectorCmd()
@@ -122,11 +122,12 @@ func TestVectorCmd_SteerBoundariesAndFormats(t *testing.T) {
 		cmd.SetOut(&buf)
 		cmd.SetErr(&buf)
 		cmd.SetArgs([]string{"steer", "hello world nothing matches"})
-		if err := cmd.ExecuteContext(context.Background()); err != nil {
-			t.Fatalf("unexpected error on default fallback intent: %v", err)
+		err := cmd.ExecuteContext(context.Background())
+		if err == nil {
+			t.Fatalf("expected error on unparseable steer intent, got nil (out=%q)", buf.String())
 		}
-		if !strings.Contains(buf.String(), "Vector Steered Successfully") {
-			t.Fatalf("expected successful default fallback steer, got:\n%s", buf.String())
+		if !strings.Contains(err.Error(), "could not identify target vector") {
+			t.Fatalf("expected target vector identification error, got: %v", err)
 		}
 	})
 

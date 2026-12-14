@@ -95,6 +95,9 @@ func (e *Engine) EvaluateScorecard(ctx context.Context, sc *FileScorecard, autoM
 	if sc == nil {
 		return nil, errfmt.Errorf("nil scorecard provided")
 	}
+	if sc.Dimension != "" && !IsValidDimension(sc.Dimension) {
+		return nil, errfmt.Errorf("invalid dimension %q: valid dimensions are %s", sc.Dimension, ValidDimensionList())
+	}
 
 	// 1. Resolve Policy ID if empty
 	if sc.PolicyID == "" && sc.Dimension != "" {

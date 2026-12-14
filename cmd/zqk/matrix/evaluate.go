@@ -2,6 +2,7 @@ package matrix
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -52,6 +53,10 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 		return errfmt.Errorf("--file must not be empty")
 	}
 	dimStr, _ := flags.GetString("dimension")
+	dimStr = strings.TrimSpace(dimStr)
+	if dimStr != "" && !matrix.IsValidDimension(matrix.DimensionCode(dimStr)) {
+		return errfmt.Errorf("invalid --dimension %q: valid dimensions are %s", dimStr, matrix.ValidDimensionList())
+	}
 	autoMint, _ := flags.GetBool("auto-mint")
 	evaluator, _ := flags.GetString("evaluator")
 	outputJSON, _ := flags.GetBool("json")
@@ -87,6 +92,7 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 
 	_ = engine.SaveLedger()
 
+	out := cmd.OutOrStdout()
 	formatNorm := strings.ToLower(strings.TrimSpace(formatVal))
 	if outputJSON {
 		formatNorm = "json"
@@ -97,7 +103,7 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return errfmt.Errorf("failed to format json: %w", err)
 		}
-		cmd.Println(string(data))
+		fmt.Fprintln(out, string(data))
 		if !eval.Passed {
 			return errfmt.Errorf("scorecard failed policy check for %s", targetFile)
 		}
@@ -107,53 +113,53 @@ func runMatrixEvaluate(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return errfmt.Errorf("failed to format yaml: %w", err)
 		}
-		cmd.Print(string(data))
+		fmt.Fprint(out, string(data))
 		if !eval.Passed {
 			return errfmt.Errorf("scorecard failed policy check for %s", targetFile)
 		}
 		return nil
 	}
 
-	cmd.Println("================================================================================")
-	cmd.Printf("  File Verification Scorecard: %s\n", sc.FilePath)
-	cmd.Println("================================================================================")
-	cmd.Printf("Class        : %s\n", sc.FileClass)
-	cmd.Printf("Evidence SHA : %s\n", sc.ContentHash)
-	cmd.Printf("Evaluator    : %s\n", sc.Evaluator)
-	cmd.Printf("Dimension    : %s\n", sc.Dimension)
-	cmd.Printf("Policy ID    : %s\n", sc.PolicyID)
-	cmd.Printf("Score        : %s\n", sc.DiamondLabel)
-	cmd.Printf("Findings     : %d issue(s) reported\n", len(sc.Findings))
+	fmt.Fprintln(out, "================================================================================")
+	fmt.Fprintf(out, "  File Verification Scorecard: %s\n", sc.FilePath)
+	fmt.Fprintln(out, "================================================================================")
+	fmt.Fprintf(out, "Class        : %s\n", sc.FileClass)
+	fmt.Fprintf(out, "Evidence SHA : %s\n", sc.ContentHash)
+	fmt.Fprintf(out, "Evaluator    : %s\n", sc.Evaluator)
+	fmt.Fprintf(out, "Dimension    : %s\n", sc.Dimension)
+	fmt.Fprintf(out, "Policy ID    : %s\n", sc.PolicyID)
+	fmt.Fprintf(out, "Score        : %s\n", sc.DiamondLabel)
+	fmt.Fprintf(out, "Findings     : %d issue(s) reported\n", len(sc.Findings))
 
 	for _, f := range sc.Findings {
-		cmd.Printf("  - [%s] line %d: %s (%s)\n", f.Severity, f.Line, f.Message, f.RuleID)
+		fmt.Fprintf(out, "  - [%s] line %d: %s (%s)\n", f.Severity, f.Line, f.Message, f.RuleID)
 	}
 
-	cmd.Println("--------------------------------------------------------------------------------")
+	fmt.Fprintln(out, "--------------------------------------------------------------------------------")
 	if eval.Passed {
-		cmd.Println("Policy Evaluation: [PASSED] - File satisfies all invisible thresholds & rules.")
+		fmt.Fprintln(out, "Policy Evaluation: [PASSED] - File satisfies all invisible thresholds & rules.")
 		if eval.Remediation != nil && eval.Remediation.Status == "resolved" {
-			cmd.Printf("Remediation Status: RESOLVED (Previously %s / %s)\n",
+			fmt.Fprintf(out, "Remediation Status: RESOLVED (Previously %s / %s)\n",
 				eval.Remediation.TechnicalDebtID, eval.Remediation.BacklogItemID)
 		}
-		cmd.Println("================================================================================")
+		fmt.Fprintln(out, "================================================================================")
 		return nil
 	}
 
-	cmd.Println("Policy Evaluation: [FAILED] - File violated policy thresholds.")
+	fmt.Fprintln(out, "Policy Evaluation: [FAILED] - File violated policy thresholds.")
 	for _, fail := range eval.ThresholdFailures {
-		cmd.Printf("  ✖ %s\n", fail)
+		fmt.Fprintf(out, "  ✖ %s\n", fail)
 	}
 
 	if eval.Remediation != nil {
-		cmd.Println("--------------------------------------------------------------------------------")
-		cmd.Println("Automatic Kernel Remediation Objects:")
-		cmd.Printf("  Technical Debt : %s\n", eval.Remediation.TechnicalDebtID)
-		cmd.Printf("  Backlog Item   : %s\n", eval.Remediation.BacklogItemID)
-		cmd.Printf("  Assigned Fixer : %s\n", eval.Remediation.AssignedPersona)
-		cmd.Printf("  Remediation    : %s\n", eval.Remediation.Status)
+		fmt.Fprintln(out, "--------------------------------------------------------------------------------")
+		fmt.Fprintln(out, "Automatic Kernel Remediation Objects:")
+		fmt.Fprintf(out, "  Technical Debt : %s\n", eval.Remediation.TechnicalDebtID)
+		fmt.Fprintf(out, "  Backlog Item   : %s\n", eval.Remediation.BacklogItemID)
+		fmt.Fprintf(out, "  Assigned Fixer : %s\n", eval.Remediation.AssignedPersona)
+		fmt.Fprintf(out, "  Remediation    : %s\n", eval.Remediation.Status)
 	}
-	cmd.Println("================================================================================")
+	fmt.Fprintln(out, "================================================================================")
 
 	return errfmt.Errorf("file %s failed %s policy evaluation", targetFile, sc.Dimension)
 }

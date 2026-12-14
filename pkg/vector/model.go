@@ -68,25 +68,25 @@ func (v *Vector) Validate() error {
 
 // EvaluationResult represents the evaluation outcome for a vector.
 type EvaluationResult struct {
-	VectorID    string         `json:"vector_id"`
-	Dimension   Dimension      `json:"dimension"`
-	Score       float64        `json:"score"`
-	Threshold   float64        `json:"threshold"`
-	Breached    bool           `json:"breached"`
-	Status      string         `json:"status"`
-	Details     map[string]any `json:"details,omitempty"`
-	EvaluatedAt time.Time      `json:"evaluated_at"`
+	VectorID    string         `json:"vector_id" yaml:"vector_id"`
+	Dimension   Dimension      `json:"dimension" yaml:"dimension"`
+	Score       float64        `json:"score" yaml:"score"`
+	Threshold   float64        `json:"threshold" yaml:"threshold"`
+	Breached    bool           `json:"breached" yaml:"breached"`
+	Status      string         `json:"status" yaml:"status"`
+	Details     map[string]any `json:"details,omitempty" yaml:"details,omitempty"`
+	EvaluatedAt time.Time      `json:"evaluated_at" yaml:"evaluated_at"`
 }
 
 // VectorSteerDelta defines an adjustment to a vector's properties.
 type VectorSteerDelta struct {
-	VectorID     string   `json:"vector_id"`
-	WeightDelta  *float64 `json:"weight_delta,omitempty"`
-	RankDelta    *int     `json:"rank_delta,omitempty"`
-	NewWeight    *float64 `json:"new_weight,omitempty"`
-	NewRank      *int     `json:"new_rank,omitempty"`
-	NewThreshold *float64 `json:"new_threshold,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
+	VectorID     string   `json:"vector_id" yaml:"vector_id"`
+	WeightDelta  *float64 `json:"weight_delta,omitempty" yaml:"weight_delta,omitempty"`
+	RankDelta    *int     `json:"rank_delta,omitempty" yaml:"rank_delta,omitempty"`
+	NewWeight    *float64 `json:"new_weight,omitempty" yaml:"new_weight,omitempty"`
+	NewRank      *int     `json:"new_rank,omitempty" yaml:"new_rank,omitempty"`
+	NewThreshold *float64 `json:"new_threshold,omitempty" yaml:"new_threshold,omitempty"`
+	Reason       string   `json:"reason,omitempty" yaml:"reason,omitempty"`
 }
 
 // Event topic names

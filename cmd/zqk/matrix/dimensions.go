@@ -2,6 +2,7 @@ package matrix
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -23,6 +24,7 @@ tracked in the Continuous Source Verification Matrix, along with their bound Kno
 	builder.WithRunE(func(cmd *cobra.Command, _ []string) error {
 		dims := matrix.DefaultDimensions()
 
+		out := cmd.OutOrStdout()
 		isJSON, _ := cmd.Flags().GetBool("json")
 		formatVal, _ := cmd.Flags().GetString("format")
 		formatNorm := strings.ToLower(strings.TrimSpace(formatVal))
@@ -31,28 +33,28 @@ tracked in the Continuous Source Verification Matrix, along with their bound Kno
 		}
 		switch formatNorm {
 		case "json":
-			enc := json.NewEncoder(cmd.OutOrStdout())
+			enc := json.NewEncoder(out)
 			enc.SetIndent("", "  ")
 			return enc.Encode(dims)
-		case "yaml":
+		case "yaml", "yml":
 			data, err := yaml.Marshal(dims)
 			if err != nil {
 				return err
 			}
-			cmd.Print(string(data))
+			fmt.Fprint(out, string(data))
 			return nil
 		}
 
-		cmd.Println("================================================================================")
-		cmd.Println("  Continuous Source Verification Matrix: Canonical Evaluation Dimensions")
-		cmd.Println("================================================================================")
+		fmt.Fprintln(out, "================================================================================")
+		fmt.Fprintln(out, "  Continuous Source Verification Matrix: Canonical Evaluation Dimensions")
+		fmt.Fprintln(out, "================================================================================")
 		for _, d := range dims {
-			cmd.Printf("Code     : %s\n", d.Code)
-			cmd.Printf("Name     : %s\n", d.Name)
-			cmd.Printf("Policy   : %s\n", d.PolicyID)
-			cmd.Printf("Severity : %s\n", d.Severity)
-			cmd.Printf("Scope    : %s\n", d.Description)
-			cmd.Println("--------------------------------------------------------------------------------")
+			fmt.Fprintf(out, "Code     : %s\n", d.Code)
+			fmt.Fprintf(out, "Name     : %s\n", d.Name)
+			fmt.Fprintf(out, "Policy   : %s\n", d.PolicyID)
+			fmt.Fprintf(out, "Severity : %s\n", d.Severity)
+			fmt.Fprintf(out, "Scope    : %s\n", d.Description)
+			fmt.Fprintln(out, "--------------------------------------------------------------------------------")
 		}
 		return nil
 	})

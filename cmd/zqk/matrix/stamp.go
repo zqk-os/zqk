@@ -1,6 +1,7 @@
 package matrix
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -54,6 +55,7 @@ func runMatrixStamp(cmd *cobra.Command, _ []string) error {
 	checkID, _ := f.GetString("check")
 	checkID = strings.TrimSpace(checkID)
 	statusStr, _ := f.GetString("status")
+	statusStr = strings.TrimSpace(statusStr)
 	expectedHash, _ := f.GetString("hash")
 	scoreVal, _ := f.GetInt("score")
 	if scoreVal < 0 || scoreVal > 5 {
@@ -67,6 +69,12 @@ func runMatrixStamp(cmd *cobra.Command, _ []string) error {
 
 	if dimStr == "" && checkID == "" {
 		return errfmt.Errorf("either --dimension or --check must be specified")
+	}
+	if dimStr != "" && !matrix.IsValidDimension(matrix.DimensionCode(dimStr)) {
+		return errfmt.Errorf("invalid --dimension %q: valid dimensions are %s", dimStr, matrix.ValidDimensionList())
+	}
+	if !matrix.IsValidCheckStatus(matrix.CheckStatus(statusStr)) {
+		return errfmt.Errorf("invalid --status %q: valid statuses are %s", statusStr, matrix.ValidCheckStatusList())
 	}
 
 	req := matrix.StampRequest{
@@ -89,11 +97,12 @@ func runMatrixStamp(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	cmd.Printf("✓ Stamped %s [%s] -> %s (%s)\n", targetFile, result.CheckID, result.Status, result.DiamondScore)
-	cmd.Printf("  Evaluator : %s\n", result.Evaluator)
-	cmd.Printf("  Timestamp : %s\n", result.EvaluatedAt.Format("2006-01-02T15:04:05Z"))
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "✓ Stamped %s [%s] -> %s (%s)\n", targetFile, result.CheckID, result.Status, result.DiamondScore)
+	fmt.Fprintf(out, "  Evaluator : %s\n", result.Evaluator)
+	fmt.Fprintf(out, "  Timestamp : %s\n", result.EvaluatedAt.Format("2006-01-02T15:04:05Z"))
 	if result.Feedback != "" {
-		cmd.Printf("  Feedback  : %s\n", result.Feedback)
+		fmt.Fprintf(out, "  Feedback  : %s\n", result.Feedback)
 	}
 
 	return nil

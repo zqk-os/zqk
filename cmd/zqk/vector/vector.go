@@ -101,7 +101,7 @@ func runVectorList(cmd *cobra.Command, args []string) error {
 	fmt.Fprintln(out, strings.Repeat("─", 82))
 	for _, v := range vectors {
 		scoreStr := "-"
-		if v.CurrentScore > 0 {
+		if !v.LastEvaluated.IsZero() || v.CurrentScore > 0 {
 			scoreStr = fmt.Sprintf("%.2f", v.CurrentScore)
 		}
 		fmt.Fprintf(out, "%-18s %-14s %-6d %-8.2f %-10.2f %-8s %s\n",
@@ -115,9 +115,30 @@ func runVectorEvaluate(cmd *cobra.Command, args []string) error {
 	all, _ := cmd.Flags().GetBool("all")
 	format, _ := cmd.Flags().GetString("format")
 
-	results, err := reg.Evaluate(cmd.Context(), all)
-	if err != nil {
-		return fmt.Errorf("evaluating vectors: %w", err)
+	if len(args) > 1 {
+		return fmt.Errorf("expected at most 1 vector ID argument, got %d", len(args))
+	}
+
+	var results []vectorpkg.EvaluationResult
+	if len(args) == 1 {
+		targetID := strings.TrimSpace(args[0])
+		if targetID == "" {
+			return fmt.Errorf("vector ID must not be empty")
+		}
+		if all {
+			return fmt.Errorf("cannot specify both a vector ID (%q) and --all", targetID)
+		}
+		res, err := reg.EvaluateByID(cmd.Context(), targetID)
+		if err != nil {
+			return fmt.Errorf("evaluating vector %q: %w", targetID, err)
+		}
+		results = []vectorpkg.EvaluationResult{res}
+	} else {
+		var err error
+		results, err = reg.Evaluate(cmd.Context(), all)
+		if err != nil {
+			return fmt.Errorf("evaluating vectors: %w", err)
+		}
 	}
 
 	var totalWeight, weightedScoreSum float64
@@ -218,8 +239,8 @@ func runVectorSteer(cmd *cobra.Command, args []string) error {
 	} else {
 		// Natural language intent parsing
 		intent := steerpkg.ParseIntent(input)
-		if len(intent.TargetVectorIDs) == 0 {
-			return fmt.Errorf("could not identify target vector in: %q", input)
+		if len(intent.TargetVectorIDs) == 0 || len(intent.ExtractedKeywords) == 0 {
+			return fmt.Errorf("could not identify target vector in %q: specify a vector ID (e.g. VEC-SECURITY=+0.1) or dimension keyword", input)
 		}
 		delta.VectorID = intent.TargetVectorIDs[0]
 		delta.Reason = input

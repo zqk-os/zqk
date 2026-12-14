@@ -197,8 +197,63 @@ type ClassStats struct {
 	Pending   int `json:"pending"`
 }
 
+func isSubpath(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
+// resolveContainedPath verifies that relPath resolves within e.repoRoot (including
+// after symlink resolution) before the file is read or hashed.
+func (e *Engine) resolveContainedPath(relPath string) (string, error) {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
+		return "", fmt.Errorf("path cannot be empty")
+	}
+
+	absRoot, err := filepath.Abs(e.repoRoot)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve project root: %w", err)
+	}
+
+	var candidate string
+	if filepath.IsAbs(trimmed) {
+		candidate = filepath.Clean(trimmed)
+	} else {
+		candidate = filepath.Join(absRoot, trimmed)
+	}
+
+	if !isSubpath(absRoot, candidate) {
+		return "", fmt.Errorf("file path %q resolves outside project root", relPath)
+	}
+
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		realRoot = absRoot
+	}
+
+	realTarget, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("file not found: %w", err)
+	}
+
+	if !isSubpath(realRoot, realTarget) {
+		return "", fmt.Errorf("file path %q resolves outside project root via symlink", relPath)
+	}
+
+	return realTarget, nil
+}
+
 func (e *Engine) resolveTargetFile(relPath string) (fs.FileInfo, string, error) {
-	fullPath := filepath.Join(e.repoRoot, relPath)
+	fullPath, err := e.resolveContainedPath(relPath)
+	if err != nil {
+		return nil, "", err
+	}
 	info, err := fileutil.Stat(fullPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("file not found: %w", err)
@@ -506,12 +561,21 @@ func (e *Engine) StampFileCheck(ctx context.Context, req StampRequest) (*CheckRe
 	if req.CheckID == "" && req.Dimension == "" {
 		return nil, fmt.Errorf("either check_id or dimension must be specified")
 	}
+	if req.Dimension != "" && !IsValidDimension(req.Dimension) {
+		return nil, fmt.Errorf("invalid dimension %q: valid dimensions are %s", req.Dimension, ValidDimensionList())
+	}
+	if req.Status != "" && !IsValidCheckStatus(req.Status) {
+		return nil, fmt.Errorf("invalid status %q: valid statuses are %s", req.Status, ValidCheckStatusList())
+	}
 	checkID := req.CheckID
 	if checkID == "" {
 		checkID = string(req.Dimension)
 	}
 
-	fullPath := filepath.Join(e.repoRoot, req.Path)
+	fullPath, err := e.resolveContainedPath(req.Path)
+	if err != nil {
+		return nil, err
+	}
 	info, err := fileutil.Stat(fullPath)
 	if err != nil {
 		return nil, fmt.Errorf("file does not exist on disk: %w", err)
