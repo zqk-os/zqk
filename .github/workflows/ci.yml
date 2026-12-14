@@ -724,7 +724,8 @@ jobs:
       matrix:
         shard:
           - gates-and-core
-          - cli-agent-and-system
+          - cli-agent
+          - cli-system
           - cli-commands
           - storage
     steps:
@@ -854,7 +855,7 @@ jobs:
             echo "| :--- | :---: |"
             echo "| Detect Changed Paths | \`${CHANGES_RESULT}\` |"
             echo "| Build Binary & Assets | \`${BUILD_RESULT}\` |"
-            echo "| Integration Tests Shards (4x parallel) | \`${SHARDS_RESULT}\` |"
+            echo "| Integration Tests Shards (5x parallel) | \`${SHARDS_RESULT}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$CHANGES_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ]; then
             echo "::error::Integration Tests (Built Asset) gate failed: changes=${CHANGES_RESULT}, build=${BUILD_RESULT}, shards=${SHARDS_RESULT}"
