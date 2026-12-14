@@ -43,6 +43,8 @@ type Supervisor struct {
 	stopStandalonePID       StandaloneStopper
 	customStopStandalonePID bool
 	adoptGracePeriod        time.Duration
+	statusWriteInterval     time.Duration
+	lastStatusWrite         time.Time
 	stopCh                  chan struct{}
 	doneCh                  chan struct{}
 	lifetimeCtx             context.Context
@@ -60,10 +62,11 @@ func NewSupervisor(projectRoot string, registry *Registry, pgMgr *ProcessGroupMa
 		cmdExecutor: func(ctx context.Context, name string, args ...string) *exec.Cmd {
 			return exec.CommandContext(ctx, name, args...)
 		},
-		stopStandalonePID: terminateSinglePID,
-		adoptGracePeriod:  defaultAdoptGracePeriod,
-		stopCh:            make(chan struct{}),
-		doneCh:            make(chan struct{}),
+		stopStandalonePID:   terminateSinglePID,
+		adoptGracePeriod:    defaultAdoptGracePeriod,
+		statusWriteInterval: DefaultStatusFileWriteInterval,
+		stopCh:              make(chan struct{}),
+		doneCh:              make(chan struct{}),
 	}
 	sup.lifetimeCtx, sup.lifetimeCancel = context.WithCancel(context.Background())
 	sup.initStatuses()
@@ -141,6 +144,7 @@ func (s *Supervisor) Start(ctx context.Context, pollInterval time.Duration) erro
 	if err := s.Reconcile(loopCtx); err != nil {
 		return err
 	}
+	s.writeStatusSnapshot(true)
 
 	goroutinelabels.NewGoroutine("overseer_supervisor_loop", "overseer periodic reconciliation and process reaping").
 		StartSimple(func() {
@@ -159,6 +163,7 @@ func (s *Supervisor) Start(ctx context.Context, pollInterval time.Duration) erro
 						logging.LogSwallowedError(err)
 					}
 					s.pgMgr.ReapZombies()
+					s.writeStatusSnapshot(false)
 				}
 			}
 		})
@@ -210,7 +215,58 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 		}
 	}
 
+	if err := RemoveOverseerStatusFile(s.projectRoot); err != nil {
+		logging.LogSwallowedError(err)
+	}
+
 	return nil
+}
+
+// writeStatusSnapshot atomically updates the project-local overseer heartbeat/status file
+// so sandboxed readers can verify overseer liveness and daemon supervision without IPC or ps.
+func (s *Supervisor) writeStatusSnapshot(force bool) {
+	s.mu.Lock()
+	projectRoot := s.projectRoot
+	if strings.TrimSpace(projectRoot) == "" {
+		s.mu.Unlock()
+		return
+	}
+	interval := s.statusWriteInterval
+	if interval <= 0 {
+		interval = DefaultStatusFileWriteInterval
+	}
+	now := time.Now().UTC()
+	if !force && !s.lastStatusWrite.IsZero() && now.Sub(s.lastStatusWrite) < interval {
+		s.mu.Unlock()
+		return
+	}
+	s.lastStatusWrite = now
+
+	statuses := make([]DaemonStatus, 0, len(s.statuses))
+	for _, st := range s.statuses {
+		statuses = append(statuses, *st)
+	}
+	var pgid int
+	if s.pgMgr != nil {
+		pgid = s.pgMgr.PGID()
+	}
+	s.mu.Unlock()
+
+	sort.Slice(statuses, func(i, j int) bool {
+		return statuses[i].Name < statuses[j].Name
+	})
+
+	snap := OverseerStatusSnapshot{
+		OverseerPID:  os.Getpid(),
+		OverseerPGID: pgid,
+		ProjectRoot:  projectRoot,
+		UpdatedAt:    now,
+		Binary:       CurrentBinaryFingerprint(),
+		Daemons:      statuses,
+	}
+	if err := WriteOverseerStatusFile(projectRoot, snap); err != nil {
+		logging.LogSwallowedError(err)
+	}
 }
 
 // Reconcile evaluates all daemon specs, adopting any standalone enabled daemons,

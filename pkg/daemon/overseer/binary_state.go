@@ -161,6 +161,14 @@ func unsupervisedAdoptHint() string {
 // EnrichDaemonStatus probes project-local singleton locks for unsupervised daemons
 // and evaluates binary staleness against current.
 func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current BinaryFingerprint) {
+	EnrichDaemonStatusWithOptions(projectRoot, status, current, false)
+}
+
+// EnrichDaemonStatusWithOptions probes project-local singleton locks and evaluates
+// binary staleness against current. When overseerUnverifiable is true (e.g. inside
+// an OS sandbox where overseer inspection is denied), running daemons are never
+// misclassified as unsupervised and recycle is never recommended.
+func EnrichDaemonStatusWithOptions(projectRoot string, status *DaemonStatus, current BinaryFingerprint, overseerUnverifiable bool) {
 	if status == nil {
 		return
 	}
@@ -179,7 +187,7 @@ func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current Binary
 			status.BinarySHA256 != ""
 		if !hasSupervisedMetadata {
 			status.Supervised = false
-			if status.DesiredState == DesiredStateEnabled && status.Hint == "" {
+			if !overseerUnverifiable && status.DesiredState == DesiredStateEnabled && status.Hint == "" {
 				status.Hint = unsupervisedAdoptHint()
 			}
 			return
@@ -200,25 +208,50 @@ func EnrichDaemonStatus(projectRoot string, status *DaemonStatus, current Binary
 		return
 	}
 
-	// Not actively supervised by the overseer: check whether a standalone instance
-	// holds the project-local singleton lock so status reports reality honestly.
+	// Not actively supervised via live IPC: check project-local singleton lock.
 	running, pid, err := singleton.IsDaemonRunning(projectRoot, status.Name)
 	if err != nil || !running {
 		status.Supervised = false
+		// Check if a lock file names a PID whose liveness cannot be verified due to EPERM/sandbox.
+		lockPath := singleton.LockFilePath(projectRoot, status.Name)
+		if meta, metaErr := singleton.ReadLockMetadata(lockPath); metaErr == nil && meta != nil &&
+			meta.PID > 0 && !singleton.IsForeignLock(meta.ProjectRoot, projectRoot) {
+			if procState, _ := ProbeProcess(meta.PID); procState == ProcessStateUnverifiable {
+				status.ActualState = ActualStateUnknown
+				status.PID = meta.PID
+				status.Hint = fmt.Sprintf("pid %d recorded in the lock file; liveness not checkable here", meta.PID)
+				return
+			}
+		}
+		if overseerUnverifiable {
+			status.ActualState = ActualStateUnknown
+			if status.Hint == "" {
+				status.Hint = "Cannot inspect daemon state from this environment (overseer unreachable)."
+			}
+			return
+		}
 		if IsRunningActualState(status.ActualState) && status.DesiredState == DesiredStateEnabled && status.Hint == "" {
 			status.Hint = unsupervisedAdoptHint()
 		}
 		return
 	}
 
-	status.ActualState = FormatUnsupervisedState(pid)
-	status.PID = pid
-	status.Supervised = false
-
 	startedAt := ReadLockStartedAt(projectRoot, status.Name)
 	if !startedAt.IsZero() && status.StartedAt.IsZero() {
 		status.StartedAt = startedAt
 	}
+
+	if overseerUnverifiable {
+		status.ActualState = FormatSupervisionUnverifiableState(pid)
+		status.PID = pid
+		status.Supervised = false
+		status.Hint = "Cannot verify overseer supervision from this environment (likely OS sandbox); daemon lock is active."
+		return
+	}
+
+	status.ActualState = FormatUnsupervisedState(pid)
+	status.PID = pid
+	status.Supervised = false
 
 	recorded := BinaryFingerprint{
 		Path:    status.BinaryPath,

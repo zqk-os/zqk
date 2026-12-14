@@ -42,6 +42,8 @@ const (
 	DoctorStatusWarn = "warn"
 	// DoctorStatusFail indicates a failing diagnostic check.
 	DoctorStatusFail = "fail"
+	// DoctorStatusUnknown indicates a check that could not be inspected in the current environment (e.g. OS sandbox).
+	DoctorStatusUnknown = "unknown"
 
 	doctorCheckDaemons   = "daemons"
 	doctorCheckMCP       = "mcp"
@@ -71,6 +73,7 @@ type DoctorReport struct {
 	Passed        int           `json:"passed" yaml:"passed"`
 	Warned        int           `json:"warned" yaml:"warned"`
 	Failed        int           `json:"failed" yaml:"failed"`
+	Unknown       int           `json:"unknown,omitempty" yaml:"unknown,omitempty"`
 	Checks        []DoctorCheck `json:"checks" yaml:"checks"`
 	Remediations  []string      `json:"remediations,omitempty" yaml:"remediations,omitempty"`
 }
@@ -329,6 +332,8 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 			report.Warned++
 		case DoctorStatusFail:
 			report.Failed++
+		case DoctorStatusUnknown:
+			report.Unknown++
 		default:
 			report.Failed++
 		}
@@ -346,7 +351,18 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 }
 
 func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
-	currentBin, client, overseerRunning := probeSystemOverseer(projectRoot)
+	currentBin := overseer.CurrentBinaryFingerprint()
+	probeCtx, cancel := context.WithTimeout(ctx, doctorOverseerIPCTimeout)
+	probe := overseer.ProbeOverseerStatus(probeCtx, projectRoot, "")
+	cancel()
+
+	if probe.State == overseer.OverseerStateUnverifiable {
+		return DoctorCheck{
+			Name:   doctorCheckDaemons,
+			Status: DoctorStatusUnknown,
+			Detail: fmt.Sprintf("unknown: cannot inspect overseer from this environment (%s)", probe.InspectionReason),
+		}
+	}
 
 	staleSeen := make(map[string]struct{})
 	var staleNames []string
@@ -359,32 +375,29 @@ func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
 
 	var notRunning []string
 	runningCount := 0
+	supervisedSeen := make(map[string]struct{})
 
-	if overseerRunning {
-		reqCtx, cancel := context.WithTimeout(ctx, doctorOverseerIPCTimeout)
-		resp, err := client.Send(reqCtx, overseer.IPCRequest{Action: "status"})
-		cancel()
-		if err != nil {
+	if probe.State == overseer.OverseerStateRunning {
+		if probe.IPCError != "" {
 			return DoctorCheck{
 				Name:        doctorCheckDaemons,
 				Status:      DoctorStatusWarn,
-				Detail:      fmt.Sprintf("overseer IPC status query failed: %v", err),
+				Detail:      fmt.Sprintf("overseer IPC status query failed: %s", probe.IPCError),
 				Remediation: paths.CLIUsage("daemon", "recycle"),
 			}
 		}
-		if resp != nil && resp.Success {
-			for i := range resp.Daemons {
-				overseer.EnrichDaemonStatus(projectRoot, &resp.Daemons[i], currentBin)
-				d := resp.Daemons[i]
-				if d.StaleBinary {
-					recordStale(d.Name)
-				}
-				if d.DesiredState == overseer.DesiredStateEnabled {
-					if d.ActualState == overseer.ActualStateRunning {
-						runningCount++
-					} else {
-						notRunning = append(notRunning, d.Name)
-					}
+		for i := range probe.Daemons {
+			overseer.EnrichDaemonStatus(projectRoot, &probe.Daemons[i], currentBin)
+			d := probe.Daemons[i]
+			supervisedSeen[d.Name] = struct{}{}
+			if d.StaleBinary {
+				recordStale(d.Name)
+			}
+			if d.DesiredState == overseer.DesiredStateEnabled {
+				if d.ActualState == overseer.ActualStateRunning {
+					runningCount++
+				} else {
+					notRunning = append(notRunning, d.Name)
 				}
 			}
 		}
@@ -392,6 +405,9 @@ func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
 
 	if activePIDs, err := singleton.ActiveDaemonPIDs(projectRoot); err == nil {
 		for name := range activePIDs {
+			if _, ok := supervisedSeen[name]; ok {
+				continue
+			}
 			st := overseer.DaemonStatus{
 				Name:        name,
 				ActualState: overseer.ActualStateStopped,
@@ -414,7 +430,7 @@ func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
 			Remediation: paths.CLIUsage("daemon", "recycle"),
 		}
 	}
-	if !overseerRunning {
+	if probe.State != overseer.OverseerStateRunning {
 		return DoctorCheck{
 			Name:        doctorCheckDaemons,
 			Status:      DoctorStatusWarn,
@@ -430,10 +446,14 @@ func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
 			Remediation: paths.CLIUsage("daemon", "recycle"),
 		}
 	}
+	detail := fmt.Sprintf("overseer running; %d enabled daemon(s) healthy on current binary", runningCount)
+	if probe.Source == "heartbeat_file" {
+		detail = fmt.Sprintf("overseer running (verified via heartbeat file, pid=%d); %d enabled daemon(s) healthy on current binary", probe.OverseerPID, runningCount)
+	}
 	return DoctorCheck{
 		Name:   doctorCheckDaemons,
 		Status: DoctorStatusPass,
-		Detail: fmt.Sprintf("overseer running; %d enabled daemon(s) healthy on current binary", runningCount),
+		Detail: detail,
 	}
 }
 
@@ -817,6 +837,10 @@ func formatDoctorReportTable(report *DoctorReport) string {
 		}
 	}
 
-	fmt.Fprintf(&buf, "\nSummary: %d passed, %d warned, %d failed\n", report.Passed, report.Warned, report.Failed)
+	if report.Unknown > 0 {
+		fmt.Fprintf(&buf, "\nSummary: %d passed, %d warned, %d failed, %d unknown\n", report.Passed, report.Warned, report.Failed, report.Unknown)
+	} else {
+		fmt.Fprintf(&buf, "\nSummary: %d passed, %d warned, %d failed\n", report.Passed, report.Warned, report.Failed)
+	}
 	return buf.String()
 }

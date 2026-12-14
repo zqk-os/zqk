@@ -149,8 +149,17 @@ func filterDaemonStatuses(statuses []overseer.DaemonStatus, opts statusFilterOpt
 }
 
 func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []overseer.DaemonStatus, currentBin overseer.BinaryFingerprint, opts statusFilterOptions) map[string]any {
+	state := overseer.OverseerStateStopped
+	if overseerRunning {
+		state = overseer.OverseerStateRunning
+	}
+	return buildStatusPayloadFromProbe(projectRoot, overseer.OverseerProbeResult{State: state}, statuses, currentBin, opts)
+}
+
+func buildStatusPayloadFromProbe(projectRoot string, probe overseer.OverseerProbeResult, statuses []overseer.DaemonStatus, currentBin overseer.BinaryFingerprint, opts statusFilterOptions) map[string]any {
+	unverifiable := probe.State == overseer.OverseerStateUnverifiable
 	for i := range statuses {
-		overseer.EnrichDaemonStatus(projectRoot, &statuses[i], currentBin)
+		overseer.EnrichDaemonStatusWithOptions(projectRoot, &statuses[i], currentBin, unverifiable)
 	}
 
 	filtered := filterDaemonStatuses(statuses, opts)
@@ -158,7 +167,7 @@ func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []ove
 	unsupervisedCount := 0
 	staleCount := 0
 	for i := range filtered {
-		if !filtered[i].Supervised && (filtered[i].PID > 0 || overseer.IsRunningActualState(filtered[i].ActualState)) {
+		if !unverifiable && !filtered[i].Supervised && (filtered[i].PID > 0 || overseer.IsRunningActualState(filtered[i].ActualState)) {
 			unsupervisedCount++
 		}
 		if filtered[i].StaleBinary {
@@ -167,8 +176,29 @@ func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []ove
 	}
 
 	payload := map[string]any{
-		"overseer_running": overseerRunning,
-		"daemons":          filtered,
+		"overseer_status": string(probe.State),
+		"daemons":         filtered,
+	}
+	if unverifiable {
+		payload["inspection_denied"] = true
+		payload["inspection_note"] = fmt.Sprintf(
+			"unknown: cannot inspect overseer from this environment (likely OS sandbox): %s",
+			probe.InspectionReason,
+		)
+		if probe.OverseerPID > 0 {
+			payload["overseer_pid"] = probe.OverseerPID
+		}
+	} else {
+		payload["overseer_running"] = probe.State == overseer.OverseerStateRunning
+		if probe.Source == "heartbeat_file" {
+			payload["overseer_source"] = "heartbeat_file"
+			if probe.OverseerPID > 0 {
+				payload["overseer_pid"] = probe.OverseerPID
+			}
+			if probe.InspectionDenied {
+				payload["inspection_note"] = "Verified overseer and supervised daemons via project-local heartbeat file (direct IPC/process inspection restricted in this environment)."
+			}
+		}
 	}
 	if unsupervisedCount > 0 {
 		payload["unsupervised_daemons_detected"] = true
@@ -189,32 +219,40 @@ func buildStatusPayload(projectRoot string, overseerRunning bool, statuses []ove
 	return payload
 }
 
-func resolveDaemonStatuses(cmd *cobra.Command, args []string) (string, bool, []overseer.DaemonStatus, error) {
-	projectRoot, client := getDaemonClient(cmd)
+func resolveDaemonStatuses(cmd *cobra.Command, args []string) (string, overseer.OverseerProbeResult, []overseer.DaemonStatus, error) {
+	projectRoot := resolveProjectRoot(cmd)
 
 	var target string
 	if len(args) > 0 {
 		target = args[0]
 	}
 
-	if client.IsRunning() {
-		resp, err := sendOverseerAction(cmd.Context(), client, "status", target)
-		if err != nil {
-			return projectRoot, true, nil, err
+	probe := overseer.ProbeOverseerStatus(cmd.Context(), projectRoot, target)
+	if probe.State == overseer.OverseerStateRunning {
+		if probe.IPCError != "" {
+			return projectRoot, probe, nil, errfmt.Errorf("%s", probe.IPCError)
 		}
-		return projectRoot, true, resp.Daemons, nil
+		if target != "" && len(probe.Daemons) == 0 {
+			return projectRoot, probe, nil, errfmt.Errorf("daemon %q not found in overseer status", target)
+		}
+		return projectRoot, probe, probe.Daemons, nil
 	}
 
-	// Overseer not running; fallback to reading persistent registry and probing singleton locks
+	// Overseer stopped or unverifiable; fallback to reading persistent registry and probing singleton locks
 	reg, err := loadDaemonRegistry(projectRoot)
 	if err != nil {
-		return projectRoot, false, nil, err
+		return projectRoot, probe, nil, err
 	}
 
 	specs := reg.List()
 	sort.Slice(specs, func(i, j int) bool {
 		return specs[i].Name < specs[j].Name
 	})
+
+	defaultActual := overseer.ActualStateStopped
+	if probe.State == overseer.OverseerStateUnverifiable {
+		defaultActual = overseer.ActualStateUnknown
+	}
 
 	var statuses []overseer.DaemonStatus
 	for _, sp := range specs {
@@ -224,20 +262,31 @@ func resolveDaemonStatuses(cmd *cobra.Command, args []string) (string, bool, []o
 		statuses = append(statuses, overseer.DaemonStatus{
 			Name:         sp.Name,
 			DesiredState: sp.DesiredState,
-			ActualState:  overseer.ActualStateStopped,
+			ActualState:  defaultActual,
 		})
 	}
 
 	if target != "" && len(statuses) == 0 {
-		return projectRoot, false, nil, errfmt.Errorf("daemon %q not found in registry", target)
+		return projectRoot, probe, nil, errfmt.Errorf("daemon %q not found in registry", target)
 	}
 
-	return projectRoot, false, statuses, nil
+	return projectRoot, probe, statuses, nil
 }
 
 func evaluateStrictDaemonHealth(overseerRunning bool, statuses []overseer.DaemonStatus) error {
+	state := overseer.OverseerStateStopped
+	if overseerRunning {
+		state = overseer.OverseerStateRunning
+	}
+	return evaluateStrictDaemonHealthFromProbe(overseer.OverseerProbeResult{State: state}, statuses)
+}
+
+func evaluateStrictDaemonHealthFromProbe(probe overseer.OverseerProbeResult, statuses []overseer.DaemonStatus) error {
 	var reasons []string
-	if !overseerRunning {
+	switch probe.State {
+	case overseer.OverseerStateUnverifiable:
+		reasons = append(reasons, fmt.Sprintf("overseer status is unknown (cannot inspect from this environment: %s)", probe.InspectionReason))
+	case overseer.OverseerStateStopped:
 		reasons = append(reasons, "overseer is not running")
 	}
 	for _, st := range statuses {
@@ -260,7 +309,7 @@ func newStatusCmd() *cobra.Command {
 	cmd.Flags().Bool("stale-only", false, "Only show daemons running on a stale binary (stalebinary=true)")
 	cmd.Flags().Bool("strict", false, "Fail with a non-zero exit code if the overseer is stopped, any enabled daemon is not running, or any daemon is running on a stale binary")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		projectRoot, overseerRunning, statuses, err := resolveDaemonStatuses(cmd, args)
+		projectRoot, probe, statuses, err := resolveDaemonStatuses(cmd, args)
 		if err != nil {
 			return err
 		}
@@ -271,12 +320,12 @@ func newStatusCmd() *cobra.Command {
 			EnabledOnly: enabledOnly,
 			StaleOnly:   staleOnly,
 		}
-		payload := buildStatusPayload(projectRoot, overseerRunning, statuses, overseer.CurrentBinaryFingerprint(), opts)
+		payload := buildStatusPayloadFromProbe(projectRoot, probe, statuses, overseer.CurrentBinaryFingerprint(), opts)
 		if fmtErr := cli.FormatOutput(cmd, payload); fmtErr != nil {
 			return fmtErr
 		}
 		if strictMode {
-			return evaluateStrictDaemonHealth(overseerRunning, statuses)
+			return evaluateStrictDaemonHealthFromProbe(probe, statuses)
 		}
 		return nil
 	}

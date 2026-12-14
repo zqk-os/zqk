@@ -31,6 +31,7 @@ const (
 	ActualStateStopped             ActualState = "stopped"
 	ActualStateCrashed             ActualState = "crashed"
 	ActualStateBackoff             ActualState = "backoff"
+	ActualStateUnknown             ActualState = "unknown"
 )
 
 // FormatUnsupervisedState returns a human- and machine-readable ActualState
@@ -40,6 +41,15 @@ func FormatUnsupervisedState(pid int) ActualState {
 		return ActualState(fmt.Sprintf("running (unsupervised, pid=%d)", pid))
 	}
 	return ActualStateRunningUnsupervised
+}
+
+// FormatSupervisionUnverifiableState returns an ActualState for a daemon whose
+// singleton lock is held while overseer supervision cannot be inspected (e.g. OS sandbox).
+func FormatSupervisionUnverifiableState(pid int) ActualState {
+	if pid > 0 {
+		return ActualState(fmt.Sprintf("running (supervision unverifiable, pid=%d)", pid))
+	}
+	return ActualState("running (supervision unverifiable)")
 }
 
 // RestartPolicy governs auto-restart conditions.
