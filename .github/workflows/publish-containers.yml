@@ -42,12 +42,22 @@ jobs:
       - name: Extract Docker Metadata
         id: meta
         uses: docker/metadata-action@v6.2.0
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: manifest,index
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+          labels: |
+            org.opencontainers.image.title=ZQK Knowledge Kernel
+            org.opencontainers.image.description=ZQK Knowledge Kernel — local-first, schema-governed knowledge graph, CLI, and autonomous agent orchestration runtime.
+            org.opencontainers.image.url=https://github.com/zqk-os/zqk
+            org.opencontainers.image.source=https://github.com/zqk-os/zqk
+            org.opencontainers.image.documentation=https://docs.zqk.dev
+            org.opencontainers.image.vendor=ZQK OS
+            org.opencontainers.image.licenses=Apache-2.0
 
       - name: Build and Push Multi-Arch Image
         id: push
@@ -59,6 +69,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -109,6 +120,14 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+          labels: |
+            org.opencontainers.image.title=ZQK Knowledge Kernel (Standalone Appliance)
+            org.opencontainers.image.description=Turnkey ZQK Knowledge Kernel standalone container appliance bundling the zqk runtime with a local llama.cpp inference server.
+            org.opencontainers.image.url=https://github.com/zqk-os/zqk
+            org.opencontainers.image.source=https://github.com/zqk-os/zqk
+            org.opencontainers.image.documentation=https://docs.zqk.dev
+            org.opencontainers.image.vendor=ZQK OS
+            org.opencontainers.image.licenses=Apache-2.0
 
       - name: Build and Push Standalone Digest
         id: build
@@ -174,6 +193,14 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+          labels: |
+            org.opencontainers.image.title=ZQK Knowledge Kernel (Standalone Appliance)
+            org.opencontainers.image.description=Turnkey ZQK Knowledge Kernel standalone container appliance bundling the zqk runtime with a local llama.cpp inference server.
+            org.opencontainers.image.url=https://github.com/zqk-os/zqk
+            org.opencontainers.image.source=https://github.com/zqk-os/zqk
+            org.opencontainers.image.documentation=https://docs.zqk.dev
+            org.opencontainers.image.vendor=ZQK OS
+            org.opencontainers.image.licenses=Apache-2.0
 
       - name: Create and Push Multi-Arch Manifest
         id: push
@@ -192,7 +219,15 @@ jobs:
             [ -e "${f}" ] || continue
             DIGEST_REFS+=("${IMAGE_REPO_LOWER}@sha256:$(basename "${f}")")
           done
-          docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.title=ZQK Knowledge Kernel (Standalone Appliance)" \
+            --annotation "index:org.opencontainers.image.description=Turnkey ZQK Knowledge Kernel standalone container appliance bundling the zqk runtime with a local llama.cpp inference server." \
+            --annotation "index:org.opencontainers.image.url=https://github.com/zqk-os/zqk" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/zqk-os/zqk" \
+            --annotation "index:org.opencontainers.image.documentation=https://docs.zqk.dev" \
+            --annotation "index:org.opencontainers.image.vendor=ZQK OS" \
+            --annotation "index:org.opencontainers.image.licenses=Apache-2.0" \
+            "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
           FIRST_TAG="$(printf '%s\n' "${IMAGE_TAGS}" | head -n 1)"
           DIGEST="$(docker buildx imagetools inspect "${FIRST_TAG}" --format '{{.Manifest.Digest}}')"
           if [ -z "${DIGEST}" ] || [[ ! "${DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
