@@ -42,6 +42,18 @@ flags:
       type: string
       default: ""
       description: Optional Homebrew Tap Formula/zqk.rb path for version and sha256 parity (auto-enables --check-docs-parity)
+    - name: check-eval-parity
+      type: bool
+      default: "false"
+      description: Verify persisted eval parity and skill reduction records under .zqk/eval (auto-runs when eval records exist)
+    - name: eval-dir
+      type: string
+      default: ""
+      description: Optional eval artifact directory override containing parity/ and reductions/ records (fails closed if missing or empty)
+    - name: eval-report
+      type: string
+      default: ""
+      description: Optional standalone JSON/YAML report file from zqk eval parity or zqk eval reduce (fails closed on regression or malformed report)
 help:
     examples:
         - comment: Run release pre-flight checks for a target version

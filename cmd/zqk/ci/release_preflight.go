@@ -30,6 +30,9 @@ const (
 	flagDocsPortalRoot        = "docs-portal-root"
 	flagWebsiteRoot           = "website-root"
 	flagHomebrewFormula       = "homebrew-formula"
+	flagCheckEvalParity       = "check-eval-parity"
+	flagEvalDir               = "eval-dir"
+	flagEvalReport            = "eval-report"
 
 	docsParityCheckPrefix       = "docs_parity:"
 	docsParityWebsiteCheckName  = "website_version_parity"
@@ -87,13 +90,19 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 	docsPortalRoot, _ := cmd.Flags().GetString(flagDocsPortalRoot)
 	websiteRoot, _ := cmd.Flags().GetString(flagWebsiteRoot)
 	homebrewFormula, _ := cmd.Flags().GetString(flagHomebrewFormula)
+	checkEvalParity, _ := cmd.Flags().GetBool(flagCheckEvalParity)
+	evalDir, _ := cmd.Flags().GetString(flagEvalDir)
+	evalReport, _ := cmd.Flags().GetString(flagEvalReport)
 	docsPortalRoot = strings.TrimSpace(docsPortalRoot)
 	websiteRoot = strings.TrimSpace(websiteRoot)
 	homebrewFormula = strings.TrimSpace(homebrewFormula)
+	evalDir = strings.TrimSpace(evalDir)
+	evalReport = strings.TrimSpace(evalReport)
 
 	var discovered releasegate.DiscoveredReleaseSurfaces
 	if checkAll {
 		checkDocsParity = true
+		checkEvalParity = true
 		discovered = releasegate.DiscoverReleaseSurfaces(releasegate.ReleaseSurfaceDiscoveryOptions{
 			RepoRoot:            repoRoot,
 			DocsPortalRoot:      docsPortalRoot,
@@ -112,6 +121,9 @@ func runReleasePreflight(cmd *cobra.Command, _ []string) error {
 		Version:               trimmedVersion,
 		RequireCleanWorktree:  !skipGit,
 		AllowUntrackedRuntime: allowUntrackedRuntime,
+		EvalDir:               evalDir,
+		EvalReportPath:        evalReport,
+		CheckEvalParity:       checkEvalParity,
 	})
 
 	if runErr == nil && checkDocsParity && report != nil {
