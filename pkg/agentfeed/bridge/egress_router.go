@@ -136,6 +136,54 @@ func (r *EgressRouter) Metrics() EgressMetrics {
 	}
 }
 
+// ListChannels returns a sorted snapshot of registered outbound bridge channels.
+func (r *EgressRouter) ListChannels() []Channel {
+	if r == nil || r.registry == nil {
+		return nil
+	}
+	return r.registry.ListChannels()
+}
+
+// DLQPath returns the configured dead-letter queue JSONL path, or empty if disabled.
+func (r *EgressRouter) DLQPath() string {
+	if r == nil {
+		return ""
+	}
+	return r.dlqPath
+}
+
+// ReadDLQ reads all persisted dead-letter entries in chronological order.
+// Returns an empty slice without error when DLQPath is unconfigured or does not exist yet.
+func (r *EgressRouter) ReadDLQ() ([]DeadLetterEntry, error) {
+	if r == nil || r.dlqPath == "" {
+		return []DeadLetterEntry{}, nil
+	}
+	r.dlqMu.Lock()
+	defer r.dlqMu.Unlock()
+
+	if !fileutil.Exists(r.dlqPath) {
+		return []DeadLetterEntry{}, nil
+	}
+	raw, err := fileutil.ReadFile(r.dlqPath)
+	if err != nil {
+		return nil, errfmt.Newf("read dead-letter queue").Wrap(err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	entries := make([]DeadLetterEntry, 0, len(lines))
+	for i, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		var entry DeadLetterEntry
+		if uerr := json.Unmarshal([]byte(line), &entry); uerr != nil {
+			return nil, errfmt.Newf("decode dead-letter entry line %d", i+1).Wrap(uerr)
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
 // Dispatch delivers msg to its target channel with bounded exponential retry.
 // Unknown channels fail closed and increment DroppedUnknownChannel.
 // Context cancellation aborts immediately without dead-lettering.

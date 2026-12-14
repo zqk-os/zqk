@@ -355,6 +355,24 @@ func (g *SecurityGate) RegisterVerifier(v SignatureVerifier) error {
 	return nil
 }
 
+// ListChannels returns a sorted snapshot of all channels with registered signature verifiers.
+// It never exposes verifier implementations, signing secrets, or allowlist bindings.
+func (g *SecurityGate) ListChannels() []Channel {
+	if g == nil {
+		return nil
+	}
+	g.mu.RLock()
+	out := make([]Channel, 0, len(g.verifiers))
+	for ch := range g.verifiers {
+		out = append(out, ch)
+	}
+	g.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		return out[i] < out[j]
+	})
+	return out
+}
+
 // Authorize performs fail-closed signature verification followed by explicit sender allowlist resolution.
 func (g *SecurityGate) Authorize(input WebhookVerifyInput) (IdentityBinding, error) {
 	if g == nil {

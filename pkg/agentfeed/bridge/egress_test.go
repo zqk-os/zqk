@@ -616,3 +616,69 @@ func TestEgressRouter_ConcurrentRaceSafety(t *testing.T) {
 		}
 	}
 }
+
+func TestEgressRouter_TelemetryAccessorsAndReadDLQ(t *testing.T) {
+	t.Parallel()
+
+	var nilRouter *EgressRouter
+	if got := nilRouter.ListChannels(); got != nil {
+		t.Fatalf("nil router ListChannels: expected nil, got %v", got)
+	}
+	if got := nilRouter.DLQPath(); got != "" {
+		t.Fatalf("nil router DLQPath: expected empty, got %q", got)
+	}
+	if entries, err := nilRouter.ReadDLQ(); err != nil || len(entries) != 0 {
+		t.Fatalf("nil router ReadDLQ: expected empty/nil, got %v, %v", entries, err)
+	}
+
+	reg := NewEgressRegistry()
+	if err := reg.Register(&stubEgressAdapter{ch: ChannelTelegram, send: func(context.Context, EgressMessage) error { return nil }}); err != nil {
+		t.Fatalf("register telegram: %v", err)
+	}
+	if err := reg.Register(&stubEgressAdapter{ch: ChannelSlack, send: func(context.Context, EgressMessage) error { return nil }}); err != nil {
+		t.Fatalf("register slack: %v", err)
+	}
+
+	missingPath := filepath.Join(t.TempDir(), "missing_dlq.jsonl")
+	router := NewEgressRouter(EgressRouterConfig{
+		Registry:       reg,
+		DisableRetries: true,
+		DLQPath:        missingPath,
+	})
+	if got := router.DLQPath(); got != missingPath {
+		t.Fatalf("DLQPath=%q, want %q", got, missingPath)
+	}
+	chs := router.ListChannels()
+	if len(chs) != 2 || chs[0] != ChannelSlack || chs[1] != ChannelTelegram {
+		t.Fatalf("unexpected ListChannels: %v", chs)
+	}
+	if entries, err := router.ReadDLQ(); err != nil || len(entries) != 0 {
+		t.Fatalf("missing file ReadDLQ: expected empty/nil, got %v, %v", entries, err)
+	}
+
+	// Valid JSONL with blank lines.
+	content := "{\"channel\":\"slack\",\"attempts\":1,\"error\":\"boom\"}\n\n{\"channel\":\"telegram\",\"attempts\":2,\"error\":\"timeout\"}\n"
+	if err := fileutil.WriteStandardFile(missingPath, []byte(content)); err != nil {
+		t.Fatalf("write DLQ: %v", err)
+	}
+	entries, err := router.ReadDLQ()
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("ReadDLQ populated: got len=%d err=%v", len(entries), err)
+	}
+
+	// Corrupt JSONL fails closed.
+	corruptPath := filepath.Join(t.TempDir(), "corrupt.jsonl")
+	if err := fileutil.WriteStandardFile(corruptPath, []byte("{bad-json\n")); err != nil {
+		t.Fatalf("write corrupt DLQ: %v", err)
+	}
+	corruptRouter := NewEgressRouter(EgressRouterConfig{Registry: reg, DLQPath: corruptPath})
+	if _, err := corruptRouter.ReadDLQ(); err == nil {
+		t.Fatal("expected error reading corrupt JSONL")
+	}
+
+	// Unreadable directory path fails closed.
+	dirRouter := NewEgressRouter(EgressRouterConfig{Registry: reg, DLQPath: t.TempDir()})
+	if _, err := dirRouter.ReadDLQ(); err == nil {
+		t.Fatal("expected error reading directory as DLQ file")
+	}
+}

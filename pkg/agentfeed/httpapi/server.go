@@ -32,6 +32,8 @@ const (
 	pathFeedWake      = "/v1/feed/wake"
 	pathFeedStream    = "/v1/feed/stream"
 	pathBridgePrefix  = "/v1/bridge/"
+	pathBridgeStatus  = "/v1/bridge/status"
+	pathBridgeDLQ     = "/v1/bridge/dlq"
 	pathOpenAPI       = "/v1/openapi.json"
 	defaultAgentID    = "http_api"
 	maxBodyBytes      = 1 << 20 // 1 MiB
@@ -103,6 +105,8 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc(pathFeedWake, s.withAuth(s.handleWake))
 	s.mux.HandleFunc(pathWebChat, s.withAuth(s.handleWebChat))
 	s.mux.HandleFunc(pathFeedStream, s.withAuth(s.handleFeedStream))
+	s.mux.HandleFunc(pathBridgeStatus, s.withAuth(s.handleBridgeStatus))
+	s.mux.HandleFunc(pathBridgeDLQ, s.withAuth(s.handleBridgeDLQ))
 	if cfg.BridgeSecurity != nil {
 		s.mux.HandleFunc(pathBridgePrefix, s.handleBridgeIngress)
 	} else {
@@ -275,6 +279,20 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 					objects.FieldKeySummary: "Ingest external messaging webhook payload onto agent_feed",
 					"parameters": []map[string]any{
 						{"name": "channel", "in": "path", "required": true, "description": "Registered bridge channel (slack, teams, telegram, signal, sms, generic)"},
+					},
+				},
+			},
+			pathBridgeStatus: map[string]any{
+				"get": map[string]any{
+					objects.FieldKeySummary: "Get read-only bridge adapter configuration and DLQ depth telemetry",
+				},
+			},
+			pathBridgeDLQ: map[string]any{
+				"get": map[string]any{
+					objects.FieldKeySummary: "List redacted bridge dead-letter queue entries",
+					"parameters": []map[string]any{
+						{"name": fieldKeyChannel, "in": "query", "required": false, "description": "Optional bridge channel filter"},
+						{"name": queryParamLimit, "in": "query", "required": false, "description": "Maximum entries to return (default 50, max 200)"},
 					},
 				},
 			},
