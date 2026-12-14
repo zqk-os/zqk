@@ -159,7 +159,16 @@ When `zqk system check` reports a `GhostRef` (an object referencing an ID that d
 
 ### Unified Workspace Doctor, Telemetry & Self-Test (`zqk system doctor`, `holon-status`, `resource-hygiene`, `quickstart`)
 
-`zqk system doctor` runs a 6-check diagnostic suite across daemons, project-local `.mcp.json` configuration, workspace skills, alignment freshness, lock/temp/keystore hygiene (flagging readable in-project `.zqk/keystore/auditor.priv`), and cross-platform free disk space (warning below `5 GiB`, failing closed below `1 GiB`). Pass `--check <list>` to filter checks, `--strict` to fail on warnings, or `--fix` to safely auto-remediate fixable issues and re-verify:
+`zqk system doctor` runs a 6-check diagnostic suite across daemons, project-local `.mcp.json` configuration, workspace skills, alignment freshness, lock/temp/keystore hygiene (flagging readable in-project `.zqk/keystore/auditor.priv`), and cross-platform free disk space (warning below `5 GiB`, failing closed below `1 GiB`). Pass `--check <list>` to filter checks, `--strict` to fail on warnings, or `--fix` to safely auto-remediate fixable issues and re-verify.
+
+When keystore hygiene warns about an in-project `auditor.priv`, migrate it outside the tree without breaking attest verification (project `auditor.pub` is preserved):
+
+```bash
+# One-command helper (also available as system doctor --migrate-auditor-key)
+zqk keystore migrate-auditor
+zqk keystore migrate-auditor --dry-run
+zqk system doctor --migrate-auditor-key
+```
 
 ```bash
 # Run full diagnostics with automatic safe remediation (hygiene, alignment cache, stale daemons)

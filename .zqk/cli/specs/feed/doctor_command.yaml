@@ -9,6 +9,11 @@ description: |
   peer worker processes. Reports missing community default seating
   (PER-DEFAULT-OPERATOR / PER-DEFAULT-AGENT). Structured result via FormatOutput.
 
+  Open peer-ack awaits older than --auto-expire-ttl (default 24h) are auto-expired
+  during inspection so feed_health can recover. Use --prune-stale-awaits /
+  --auto-expire to expire awaits past --stale-threshold (default 10m) immediately
+  and append deterministic await_expired audit events to the feed JSONL.
+
 args:
   type: "no_args"
 
@@ -17,10 +22,26 @@ flags:
     type: "bool"
     default: false
     description: "Refresh peer_seats.json PIDs from live peer executables before diagnose"
+  - name: "prune-stale-awaits"
+    type: "bool"
+    default: false
+    description: "Expire open peer-ack awaits exceeding the stale threshold (default 10m) by appending deterministic await_expired events"
+  - name: "auto-expire"
+    type: "bool"
+    default: false
+    description: "Alias for --prune-stale-awaits: expire stale open peer-ack awaits and emit await_expired audit events"
+  - name: "stale-threshold"
+    type: "string"
+    default: "10m"
+    description: "Age threshold for stale open peer-ack awaits (e.g. 10m, 1h)"
+  - name: "auto-expire-ttl"
+    type: "string"
+    default: "24h"
+    description: "Safe TTL beyond which open peer-ack awaits are auto-expired during doctor inspection (set negative e.g. -1s to disable)"
   - name: "dry-run"
     type: "bool"
     default: false
-    description: "With --refresh-seats, report assignments without writing peer_seats.json"
+    description: "With --refresh-seats or --prune-stale-awaits, report changes without writing files"
 
 help:
   examples:
@@ -28,6 +49,8 @@ help:
       command: "%s feed doctor"
     - comment: "Refresh seat PIDs then diagnose"
       command: "%s feed doctor --refresh-seats --format json"
+    - comment: "Prune stale open peer-ack awaits (>10m) and emit await_expired audit events"
+      command: "%s feed doctor --prune-stale-awaits --format json"
     - comment: "If issues include missing_default_seating, repair with system seed"
       command: "%s system seed-default-agent-seating"
     - comment: "JSON for agents"

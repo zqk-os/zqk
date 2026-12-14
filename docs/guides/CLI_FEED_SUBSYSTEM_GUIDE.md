@@ -29,7 +29,7 @@ The `zqk feed` command family provides a complete CLI toolkit for agent correspo
 | `zqk feed pending` | Diagnostic Inspection | Inspects inbox and outbox message queues, unacknowledged items, and next-action hints | `--agent-id`, `--persona-ref`, `--limit` |
 | `zqk feed watch` | Event Streaming Loop | Subscribes to the live MCP daemon TCP socket, tailing events and executing auto-ack loops | `--agent-id`, `--persona-ref`, `--tcp`, `--auto-ack` |
 | `zqk feed serve` | Network Membrane | Hosts a private, authenticated HTTP/JSON server exposing feed operations to IDE sidecars | `--listen`, `--token` |
-| `zqk feed doctor` | Health & Self-Healing | Inspects feed health, validates default persona seating, and audits live process PIDs | `--refresh-seats`, `--dry-run` |
+| `zqk feed doctor` | Health & Self-Healing | Inspects feed health, validates default persona seating, audits live process PIDs, and auto-expires stale peer-ack awaits so `feed_health` recovers | `--refresh-seats`, `--prune-stale-awaits`, `--auto-expire`, `--stale-threshold`, `--auto-expire-ttl`, `--dry-run` |
 | `zqk feed bridge-ingest` | Ingress Normalization | Ingests external webhook payloads (Slack, Teams, Telegram, Signal, Generic) into feed events | `--channel`, `--payload`, `--payload-file`, `--agent-id`, `--to-agent-id`, `--feed-id`, `--no-ack`, `--no-wake` |
 
 ---
@@ -127,11 +127,20 @@ Workers periodically invoke `zqk feed proof-of-life` with their seat identifier 
 Workers broadcast milestone completions, test suite outcomes, or blocking constraints via `zqk feed emit-status`. Passing `--pulse-human` immediately routes an ambient notice to the operator visual console, keeping human pair programmers synchronized with background swarm progress without requiring manual log polling.
 
 #### Swarm Doctor & Seat Refresh (`zqk feed doctor`)
-The diagnostic doctor performs a four-point mesh health inspection:
+The diagnostic doctor performs a five-point mesh health inspection:
 1. **Default Seating Verification**: Checks that required default operator and agent personas exist in authoritative CAS storage.
 2. **PID Liveness Reconciliation**: When run with `--refresh-seats`, queries running system processes to detect terminated agent PIDs, clearing orphaned seat registrations.
 3. **MCP Subscriber Health**: Probes active TCP subscribers connected to the local MCP daemon.
 4. **Contract Path Integrity**: Verifies directory permissions and file availability across `.zqk/state/mesh/` and `.ide/hooks/`.
+5. **Stale Peer-Ack Await Expiry**: Open awaits older than `--auto-expire-ttl` (default `24h`) are auto-expired during inspection. Pass `--prune-stale-awaits` / `--auto-expire` to expire awaits past `--stale-threshold` (default `10m`) immediately, appending deterministic `await_expired` audit rows so `feed_health` recovers without losing append-only JSONL auditability.
+
+```bash
+# Diagnose and auto-expire awaits older than the safe TTL (24h)
+zqk feed doctor --format json
+
+# Immediately prune awaits stalled past 10m and emit await_expired events
+zqk feed doctor --prune-stale-awaits --format json
+```
 
 ---
 
