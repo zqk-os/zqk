@@ -1,0 +1,365 @@
+package bridge
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+type stubReplayAdapter struct {
+	ch       Channel
+	mu       sync.Mutex
+	received []EgressMessage
+	failIDs  map[string]error
+}
+
+func (s *stubReplayAdapter) Channel() Channel { return s.ch }
+
+func (s *stubReplayAdapter) Send(_ context.Context, msg EgressMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err, fail := s.failIDs[msg.EventID]; fail {
+		return err
+	}
+	s.received = append(s.received, msg)
+	return nil
+}
+
+func TestRegisteredChannelsAndDefaultEgressRegistry(t *testing.T) {
+	ingress := RegisteredChannels()
+	if len(ingress) < 5 {
+		t.Fatalf("expected >=5 built-in ingress channels, got %v", ingress)
+	}
+	for i := 1; i < len(ingress); i++ {
+		if ingress[i-1] >= ingress[i] {
+			t.Fatalf("expected sorted ingress channels, got %v", ingress)
+		}
+	}
+	if DefaultEgressRegistry() == nil {
+		t.Fatal("expected non-nil DefaultEgressRegistry")
+	}
+}
+
+func TestResolveDLQPath(t *testing.T) {
+	if got := DefaultDLQPath(""); got != DefaultDLQRelPath {
+		t.Fatalf("DefaultDLQPath empty = %q, want %q", got, DefaultDLQRelPath)
+	}
+	root := t.TempDir()
+	got, err := ResolveDLQPath(root, "")
+	if err != nil {
+		t.Fatalf("ResolveDLQPath default err = %v", err)
+	}
+	want := filepath.Join(paths.StateDirPath(root), DefaultDLQFeedSubdir, DefaultDLQFileName)
+	if got != want {
+		t.Fatalf("ResolveDLQPath default = %q, want %q", got, want)
+	}
+
+	override := filepath.Join(root, "custom", "dlq.jsonl")
+	got, err = ResolveDLQPath(root, override)
+	if err != nil {
+		t.Fatalf("ResolveDLQPath override err = %v", err)
+	}
+	if got != override {
+		t.Fatalf("ResolveDLQPath override = %q, want %q", got, override)
+	}
+
+	if _, err := ResolveDLQPath(root, "bad\x00path.jsonl"); err == nil {
+		t.Fatal("expected error for NUL byte in --dlq-path")
+	}
+}
+
+func TestReadWriteDLQAndMalformedFailClosed(t *testing.T) {
+	tmp := t.TempDir()
+	dlqPath := filepath.Join(tmp, "nested", "egress_dlq.jsonl")
+
+	// Missing file returns empty slice without error.
+	entries, err := ReadDLQ(dlqPath)
+	if err != nil {
+		t.Fatalf("ReadDLQ missing err = %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected 0 entries for missing file, got %d", len(entries))
+	}
+
+	// Empty and NUL path fail closed.
+	if _, err := ReadDLQ(""); err == nil {
+		t.Fatal("expected error for empty ReadDLQ path")
+	}
+	if _, err := ReadDLQ("bad\x00path"); err == nil {
+		t.Fatal("expected error for NUL ReadDLQ path")
+	}
+	if err := WriteDLQAtomic("", nil); err == nil {
+		t.Fatal("expected error for empty WriteDLQAtomic path")
+	}
+	if err := WriteDLQAtomic("bad\x00path", nil); err == nil {
+		t.Fatal("expected error for NUL WriteDLQAtomic path")
+	}
+
+	// Round-trip atomic write and read.
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	seed := []DeadLetterEntry{
+		{
+			DeadLetteredAt: now,
+			Channel:        ChannelSlack,
+			Attempts:       4,
+			Error:          "upstream 503",
+			Message: EgressMessage{
+				EventID: "EVT-1",
+				Channel: ChannelSlack,
+				Target:  "#ops",
+				Summary: "build complete",
+			},
+		},
+		{
+			DeadLetteredAt: now.Add(time.Minute),
+			Channel:        ChannelTeams,
+			Attempts:       4,
+			Error:          "timeout",
+			Message: EgressMessage{
+				EventID: "EVT-2",
+				Channel: ChannelTeams,
+				Target:  "general",
+				Summary: "alert",
+			},
+		},
+	}
+	if err := WriteDLQAtomic(dlqPath, seed); err != nil {
+		t.Fatalf("WriteDLQAtomic err = %v", err)
+	}
+	got, err := ReadDLQ(dlqPath)
+	if err != nil {
+		t.Fatalf("ReadDLQ err = %v", err)
+	}
+	if len(got) != 2 || got[0].Message.EventID != "EVT-1" || got[1].Message.EventID != "EVT-2" {
+		t.Fatalf("unexpected round-trip entries: %+v", got)
+	}
+
+	// Malformed JSONL line fails closed with line number.
+	corruptPath := filepath.Join(tmp, "corrupt.jsonl")
+	corruptBody := "\n{\"channel\":\"slack\",\"attempts\":1,\"error\":\"ok\",\"message\":{\"event_id\":\"EVT-OK\"}}\n{not-valid-json\n"
+	if err := fileutil.WriteDurableSecureFile(corruptPath, []byte(corruptBody)); err != nil {
+		t.Fatalf("seed corrupt file: %v", err)
+	}
+	if _, err := ReadDLQ(corruptPath); err == nil || !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("expected fail-closed line 3 error, got %v", err)
+	}
+}
+
+func TestFilterDLQEntries(t *testing.T) {
+	entries := []DeadLetterEntry{
+		{Channel: ChannelSlack, Message: EgressMessage{EventID: "1"}},
+		{Channel: ChannelTeams, Message: EgressMessage{EventID: "2"}},
+		{Channel: ChannelSlack, Message: EgressMessage{EventID: "3"}},
+	}
+
+	slackOnly := FilterDLQEntries(entries, Channel(" SLACK "), 0)
+	if len(slackOnly) != 2 {
+		t.Fatalf("expected 2 slack entries, got %d", len(slackOnly))
+	}
+	limited := FilterDLQEntries(entries, ChannelSlack, 1)
+	if len(limited) != 1 || limited[0].Message.EventID != "1" {
+		t.Fatalf("expected 1 limited entry (EVT 1), got %+v", limited)
+	}
+}
+
+func TestRedactStringAndDeadLetterEntries(t *testing.T) {
+	if RedactString("") != "" {
+		t.Fatal("expected empty string unchanged")
+	}
+
+	secretBearer := "synthetic-bearer-val-999"
+	secretQuery := "synthetic-query-tok-888"
+	secretWebhookSeg := "T00000000/B00000000/SYNTHETICSECRETSEG"
+	secretPass := "synthetic-pass-777"
+	secretMeta := "synthetic-meta-secret-666"
+
+	entry := DeadLetterEntry{
+		Channel:  ChannelSlack,
+		Attempts: 3,
+		Error:    "POST https://user:" + secretPass + "@hooks.example.com/services/" + secretWebhookSeg + "?token=" + secretQuery + " failed: Authorization: Bearer " + secretBearer,
+		Message: EgressMessage{
+			EventID:   "EVT-REDACT",
+			Channel:   ChannelSlack,
+			Target:    "https://hooks.example.com/webhooks/" + secretWebhookSeg,
+			Recipient: "ops",
+			Summary:   "api_key=" + secretMeta,
+			Body:      "delivery failed",
+			Metadata: map[string]string{
+				"bot_token": secretMeta,
+				"note":      "Bearer " + secretBearer,
+				"safe_key":  "safe_value",
+			},
+		},
+	}
+
+	redacted := RedactDeadLetterEntries([]DeadLetterEntry{entry})
+	if len(redacted) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(redacted))
+	}
+	r := redacted[0]
+
+	leaks := []string{secretBearer, secretQuery, secretWebhookSeg, secretPass, secretMeta}
+	checkFields := []string{
+		r.Error,
+		r.Message.Target,
+		r.Message.Summary,
+		r.Message.Body,
+		r.Message.Metadata["bot_token"],
+		r.Message.Metadata["note"],
+	}
+	for _, field := range checkFields {
+		for _, secret := range leaks {
+			if strings.Contains(field, secret) {
+				t.Fatalf("secret %q leaked in field %q", secret, field)
+			}
+		}
+	}
+	if r.Message.Metadata["bot_token"] != RedactedValue {
+		t.Fatalf("expected bot_token=%q, got %q", RedactedValue, r.Message.Metadata["bot_token"])
+	}
+	if r.Message.Metadata["safe_key"] != "safe_value" {
+		t.Fatalf("expected safe_key preserved, got %q", r.Message.Metadata["safe_key"])
+	}
+}
+
+func TestInspectBridgeStatus(t *testing.T) {
+	tmp := t.TempDir()
+	dlqPath := filepath.Join(tmp, "egress_dlq.jsonl")
+	reg := NewEgressRegistry()
+	if err := reg.Register(&stubReplayAdapter{ch: ChannelSlack}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+
+	// Missing DLQ is healthy.
+	st := InspectBridgeStatus(dlqPath, reg)
+	if !st.Healthy || !st.CredentialsRedacted || st.DLQExists || st.DLQCount != 0 {
+		t.Fatalf("unexpected status for missing DLQ: %+v", st)
+	}
+	if len(st.EgressChannels) != 1 || st.EgressChannels[0] != ChannelSlack {
+		t.Fatalf("unexpected egress channels: %v", st.EgressChannels)
+	}
+
+	// Populated DLQ counts per channel.
+	seed := []DeadLetterEntry{
+		{Channel: ChannelSlack, Attempts: 2, Error: "err1", Message: EgressMessage{EventID: "1"}},
+		{Channel: ChannelSlack, Attempts: 2, Error: "err2", Message: EgressMessage{EventID: "2"}},
+		{Channel: ChannelTeams, Attempts: 2, Error: "err3", Message: EgressMessage{EventID: "3"}},
+	}
+	if err := WriteDLQAtomic(dlqPath, seed); err != nil {
+		t.Fatalf("write dlq: %v", err)
+	}
+	st = InspectBridgeStatus(dlqPath, reg)
+	if !st.Healthy || !st.DLQExists || st.DLQCount != 3 || st.DLQByChannel[ChannelSlack] != 2 || st.DLQByChannel[ChannelTeams] != 1 {
+		t.Fatalf("unexpected populated status: %+v", st)
+	}
+
+	// Corrupt DLQ marks Healthy=false with redacted DLQError.
+	if err := fileutil.WriteDurableSecureFile(dlqPath, []byte("{corrupt\n")); err != nil {
+		t.Fatalf("write corrupt: %v", err)
+	}
+	st = InspectBridgeStatus(dlqPath, nil)
+	if st.Healthy || st.DLQError == "" {
+		t.Fatalf("expected unhealthy status on corrupt DLQ: %+v", st)
+	}
+}
+
+func TestReplayDLQ_DryRunAndAtomicRewrite(t *testing.T) {
+	tmp := t.TempDir()
+	dlqPath := filepath.Join(tmp, "egress_dlq.jsonl")
+	now := time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC)
+
+	seed := []DeadLetterEntry{
+		{
+			DeadLetteredAt: now,
+			Channel:        ChannelSlack,
+			Attempts:       3,
+			Error:          "503",
+			Message:        EgressMessage{EventID: "EVT-OK", Summary: "hello"},
+		},
+		{
+			DeadLetteredAt: now,
+			Channel:        ChannelSlack,
+			Attempts:       3,
+			Error:          "503",
+			Message:        EgressMessage{EventID: "EVT-FAIL", Channel: ChannelSlack, Summary: "still failing"},
+		},
+		{
+			DeadLetteredAt: now,
+			Channel:        ChannelTeams,
+			Attempts:       2,
+			Error:          "timeout",
+			Message:        EgressMessage{EventID: "EVT-TEAMS", Channel: ChannelTeams, Summary: "other channel"},
+		},
+	}
+	if err := WriteDLQAtomic(dlqPath, seed); err != nil {
+		t.Fatalf("seed dlq: %v", err)
+	}
+
+	reg := NewEgressRegistry()
+	slackAdapter := &stubReplayAdapter{
+		ch: ChannelSlack,
+		failIDs: map[string]error{
+			"EVT-FAIL": errors.New("upstream rejected Bearer synthetic-secret-123"),
+		},
+	}
+	if err := reg.Register(slackAdapter); err != nil {
+		t.Fatalf("register slack: %v", err)
+	}
+
+	// 1. Dry-run previews without invoking adapter or mutating disk.
+	dryRes, err := ReplayDLQ(context.Background(), DLQReplayOptions{
+		DLQPath:  dlqPath,
+		Channel:  ChannelSlack,
+		DryRun:   true,
+		Registry: reg,
+	})
+	if err != nil {
+		t.Fatalf("ReplayDLQ dry-run err = %v", err)
+	}
+	if !dryRes.DryRun || dryRes.Total != 2 || dryRes.Replayed != 0 || dryRes.Remaining != 3 {
+		t.Fatalf("unexpected dry-run result: %+v", dryRes)
+	}
+	if len(slackAdapter.received) != 0 {
+		t.Fatalf("dry-run must not invoke adapter, got %d calls", len(slackAdapter.received))
+	}
+
+	// 2. Live replay for slack only: EVT-OK succeeds, EVT-FAIL stays with incremented attempts & redacted error, EVT-TEAMS untouched.
+	res, err := ReplayDLQ(nil, DLQReplayOptions{
+		DLQPath:  dlqPath,
+		Channel:  ChannelSlack,
+		DryRun:   false,
+		Registry: reg,
+		Now:      func() time.Time { return now.Add(5 * time.Minute) },
+	})
+	if err != nil {
+		t.Fatalf("ReplayDLQ live err = %v", err)
+	}
+	if res.DryRun || res.Total != 2 || res.Replayed != 1 || res.Failed != 1 || res.Remaining != 2 {
+		t.Fatalf("unexpected live replay result: %+v", res)
+	}
+	if len(res.Errors) != 1 || strings.Contains(res.Errors[0], "synthetic-secret-123") {
+		t.Fatalf("expected redacted replay error, got %v", res.Errors)
+	}
+
+	// Verify atomic rewrite on disk.
+	after, err := ReadDLQ(dlqPath)
+	if err != nil {
+		t.Fatalf("ReadDLQ after replay err = %v", err)
+	}
+	if len(after) != 2 {
+		t.Fatalf("expected 2 remaining entries on disk, got %d", len(after))
+	}
+	if after[0].Message.EventID != "EVT-FAIL" || after[0].Attempts != 4 || strings.Contains(after[0].Error, "synthetic-secret-123") {
+		t.Fatalf("unexpected remaining failed entry: %+v", after[0])
+	}
+	if after[1].Message.EventID != "EVT-TEAMS" || after[1].Attempts != 2 {
+		t.Fatalf("expected untouched teams entry, got %+v", after[1])
+	}
+}

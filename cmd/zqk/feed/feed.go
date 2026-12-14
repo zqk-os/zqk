@@ -5,7 +5,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 )
 
-// NewFeedCmd creates the feed command group (steer / emit-status / proof-of-life / ack / pending / doctor / bridge-ingest / serve / watch / wake).
+// NewFeedCmd creates the feed command group (steer / emit-status / proof-of-life / ack / pending / doctor / bridge / bridge-ingest / serve / watch / wake).
 func NewFeedCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewFeedCommandBuilder()
 	cmd.AddCommand(NewSteerCmd())
@@ -14,6 +14,7 @@ func NewFeedCmd() *cobra.Command {
 	cmd.AddCommand(NewAckCmd())
 	cmd.AddCommand(NewPendingCmd())
 	cmd.AddCommand(NewDoctorCmd())
+	cmd.AddCommand(NewBridgeCmd())
 	cmd.AddCommand(NewBridgeIngestCmd())
 	cmd.AddCommand(NewServeCmd())
 	cmd.AddCommand(NewWatchCmd())

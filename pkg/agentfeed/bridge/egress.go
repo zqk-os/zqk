@@ -115,6 +115,11 @@ func (r *EgressRegistry) ListChannels() []Channel {
 
 var defaultEgressRegistry = NewEgressRegistry()
 
+// DefaultEgressRegistry returns the package-level default egress adapter registry.
+func DefaultEgressRegistry() *EgressRegistry {
+	return defaultEgressRegistry
+}
+
 // RegisterEgress registers an outbound adapter in the package-level egress registry.
 func RegisterEgress(a EgressAdapter) error {
 	return defaultEgressRegistry.Register(a)

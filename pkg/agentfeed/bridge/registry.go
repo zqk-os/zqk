@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"sync"
 
@@ -54,6 +55,20 @@ func Lookup(channel string) (Adapter, error) {
 		return nil, errfmt.Errorf("unknown messaging bridge channel %q", channel)
 	}
 	return a, nil
+}
+
+// RegisteredChannels returns a sorted snapshot of all registered ingress channels.
+func RegisteredChannels() []Channel {
+	registryMu.RLock()
+	out := make([]Channel, 0, len(registry))
+	for ch := range registry {
+		out = append(out, ch)
+	}
+	registryMu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		return out[i] < out[j]
+	})
+	return out
 }
 
 // Parse looks up channel and parses payload.

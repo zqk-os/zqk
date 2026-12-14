@@ -41,6 +41,8 @@ subcommands:
     spec_ref: feed/pending_command.yaml
   - name: doctor
     spec_ref: feed/doctor_command.yaml
+  - name: bridge
+    spec_ref: feed/bridge_command.yaml
   - name: bridge-ingest
     spec_ref: feed/bridge_ingest_command.yaml
   - name: serve
