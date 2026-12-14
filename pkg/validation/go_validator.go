@@ -1185,24 +1185,77 @@ func (gv *GoValidator) commitHashesGitMutationEvidenceErr(obj map[string]any, op
 }
 
 // resolveCommitEvidenceRepoRoot lets a backlog_item point to a separate product git
-// repository via code_location (absolute or relative to the kernel project root) (#2804).
+// repository via code_location (absolute or relative to the kernel project root)
+// (#2804, #2880). code_location is a list in the backlog_item schema; a bare string
+// is still accepted for defensive compatibility.
 func resolveCommitEvidenceRepoRoot(projectRoot string, obj map[string]any) string {
 	if obj == nil {
 		return projectRoot
 	}
-	codeLoc, _ := obj["code_location"].(string)
-	codeLoc = strings.TrimSpace(codeLoc)
-	if codeLoc == "" {
+	entries := codeLocationPathCandidates(obj[objects.FieldKeyCodeLocation])
+	if len(entries) == 0 {
 		return projectRoot
 	}
-	candidate := codeLoc
-	if !filepath.IsAbs(candidate) {
-		candidate = filepath.Join(projectRoot, candidate)
+
+	var firstDir string
+	for _, codeLoc := range entries {
+		candidate := codeLoc
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(projectRoot, candidate)
+		}
+		candidate = filepath.Clean(candidate)
+		info, err := fileutil.Stat(candidate)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		if firstDir == "" {
+			firstDir = candidate
+		}
+		// Prefer an entry that looks like a git repository when several paths are listed.
+		if looksLikeGitRepoDir(candidate) {
+			return candidate
+		}
 	}
-	if info, err := fileutil.Stat(candidate); err == nil && info.IsDir() {
-		return filepath.Clean(candidate)
+	if firstDir != "" {
+		return firstDir
 	}
 	return projectRoot
+}
+
+// codeLocationPathCandidates normalizes code_location from string / []string / []any.
+func codeLocationPathCandidates(v any) []string {
+	switch t := v.(type) {
+	case string:
+		if s := strings.TrimSpace(t); s != "" {
+			return []string{s}
+		}
+	case []string:
+		out := make([]string, 0, len(t))
+		for _, e := range t {
+			if s := strings.TrimSpace(e); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, e := range t {
+			s, ok := e.(string)
+			if !ok {
+				continue
+			}
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func looksLikeGitRepoDir(dir string) bool {
+	_, err := fileutil.Stat(filepath.Join(dir, ".git"))
+	return err == nil
 }
 
 func resolveValidationProjectRoot(options *ValidationOptions) string {
