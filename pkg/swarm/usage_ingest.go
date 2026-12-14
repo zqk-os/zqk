@@ -40,11 +40,12 @@ const (
 var (
 	subagentAttributionMu sync.Mutex
 
-	reContextHash = regexp.MustCompile(`(?i)zqk_context_hash:\s*([a-f0-9]{6,64})`)
-	reTargetPod   = regexp.MustCompile(`(?i)Target Agent/Pod:\s*([A-Za-z0-9._:/-]+)`)
-	rePlanRef     = regexp.MustCompile(`\b(PRI-[A-Za-z0-9][A-Za-z0-9_-]*)\b`)
-	reBLIRef      = regexp.MustCompile(`\b(BLI-[A-Za-z0-9][A-Za-z0-9_-]*)\b`)
-	reTaskRef     = regexp.MustCompile(`\b(ATK-[A-Za-z0-9][A-Za-z0-9_-]*)\b`)
+	reContextHash      = regexp.MustCompile(`(?i)zqk_context_hash:\s*([a-f0-9]{6,64})`)
+	reTargetPod        = regexp.MustCompile(`(?i)Target Agent/Pod:\s*([A-Za-z0-9._:/-]+)`)
+	reModelRoutingLine = regexp.MustCompile(`(?m)(Model Routing(?:\s*\([^)]*\))?:\s*[^\r\n]+)`)
+	rePlanRef          = regexp.MustCompile(`\b(PRI-[A-Za-z0-9][A-Za-z0-9_-]*)\b`)
+	reBLIRef           = regexp.MustCompile(`\b(BLI-[A-Za-z0-9][A-Za-z0-9_-]*)\b`)
+	reTaskRef          = regexp.MustCompile(`\b(ATK-[A-Za-z0-9][A-Za-z0-9_-]*)\b`)
 )
 
 // UsageIngestOptions configures host transcript ingestion into the workspace LLM usage ledger.
@@ -77,16 +78,18 @@ type UsageIngestResult struct {
 // SubagentAttributionRecord captures kernel metadata recorded by the pre-subagent hook
 // when launching a host subagent so subsequent transcript ingestion can attribute token usage.
 type SubagentAttributionRecord struct {
-	Timestamp      string `json:"timestamp" yaml:"timestamp"`
-	Vendor         string `json:"vendor,omitempty" yaml:"vendor,omitempty"`
-	SessionID      string `json:"session_id,omitempty" yaml:"session_id,omitempty"`
-	SubagentType   string `json:"subagent_type,omitempty" yaml:"subagent_type,omitempty"`
-	Persona        string `json:"persona,omitempty" yaml:"persona,omitempty"`
-	ContextHash    string `json:"context_hash,omitempty" yaml:"context_hash,omitempty"`
-	KernelObjectID string `json:"kernel_object_id,omitempty" yaml:"kernel_object_id,omitempty"`
-	PlanID         string `json:"plan_id,omitempty" yaml:"plan_id,omitempty"`
-	BLIID          string `json:"bli_id,omitempty" yaml:"bli_id,omitempty"`
-	TaskID         string `json:"task_id,omitempty" yaml:"task_id,omitempty"`
+	Timestamp            string `json:"timestamp" yaml:"timestamp"`
+	Vendor               string `json:"vendor,omitempty" yaml:"vendor,omitempty"`
+	SessionID            string `json:"session_id,omitempty" yaml:"session_id,omitempty"`
+	SubagentType         string `json:"subagent_type,omitempty" yaml:"subagent_type,omitempty"`
+	Persona              string `json:"persona,omitempty" yaml:"persona,omitempty"`
+	ContextHash          string `json:"context_hash,omitempty" yaml:"context_hash,omitempty"`
+	KernelObjectID       string `json:"kernel_object_id,omitempty" yaml:"kernel_object_id,omitempty"`
+	PlanID               string `json:"plan_id,omitempty" yaml:"plan_id,omitempty"`
+	BLIID                string `json:"bli_id,omitempty" yaml:"bli_id,omitempty"`
+	TaskID               string `json:"task_id,omitempty" yaml:"task_id,omitempty"`
+	ModelTier            string `json:"model_tier,omitempty" yaml:"model_tier,omitempty"`
+	ResolvedModelRouting string `json:"resolved_model_routing,omitempty" yaml:"resolved_model_routing,omitempty"`
 }
 
 // SubagentAttributionLogPath returns the append-only attribution log path under .zqk/state/.
@@ -177,6 +180,12 @@ func ExtractKernelAttributionFromText(text string) SubagentAttributionRecord {
 	}
 	if m := reTargetPod.FindStringSubmatch(text); len(m) > 1 {
 		attr.Persona = strings.TrimSpace(m[1])
+	}
+	if m := reModelRoutingLine.FindStringSubmatch(text); len(m) > 1 {
+		attr.ResolvedModelRouting = strings.TrimSpace(m[1])
+		if tier, ok := extractTierFromResolvedModelRouting(attr.ResolvedModelRouting); ok {
+			attr.ModelTier = tier
+		}
 	}
 	if m := rePlanRef.FindStringSubmatch(text); len(m) > 1 {
 		attr.PlanID = strings.TrimSpace(m[1])
@@ -689,6 +698,12 @@ func mergeClaudeCodeUsageRecord(dest map[string]UsageRecord, candidate UsageReco
 		if candidate.KernelObjectID == "" {
 			candidate.KernelObjectID = existing.KernelObjectID
 		}
+		if candidate.ModelTier == "" {
+			candidate.ModelTier = existing.ModelTier
+		}
+		if candidate.ResolvedModelRouting == "" {
+			candidate.ResolvedModelRouting = existing.ResolvedModelRouting
+		}
 		dest[candidate.MessageID] = candidate
 	}
 }
@@ -731,7 +746,7 @@ func extractRawTextFromContent(raw json.RawMessage) string {
 }
 
 func hasAttribution(a SubagentAttributionRecord) bool {
-	return a.ContextHash != "" || a.Persona != "" || a.KernelObjectID != "" || a.PlanID != "" || a.BLIID != "" || a.TaskID != ""
+	return a.ContextHash != "" || a.Persona != "" || a.KernelObjectID != "" || a.PlanID != "" || a.BLIID != "" || a.TaskID != "" || a.ModelTier != "" || a.ResolvedModelRouting != ""
 }
 
 func mergeAttribution(dst *SubagentAttributionRecord, src SubagentAttributionRecord) {
@@ -756,6 +771,12 @@ func mergeAttribution(dst *SubagentAttributionRecord, src SubagentAttributionRec
 	if dst.TaskID == "" {
 		dst.TaskID = src.TaskID
 	}
+	if dst.ModelTier == "" {
+		dst.ModelTier = src.ModelTier
+	}
+	if dst.ResolvedModelRouting == "" {
+		dst.ResolvedModelRouting = src.ResolvedModelRouting
+	}
 }
 
 func applyAttributionToRecord(rec *UsageRecord, attr SubagentAttributionRecord) {
@@ -779,6 +800,12 @@ func applyAttributionToRecord(rec *UsageRecord, attr SubagentAttributionRecord) 
 	}
 	if rec.TaskID == "" {
 		rec.TaskID = attr.TaskID
+	}
+	if rec.ModelTier == "" {
+		rec.ModelTier = attr.ModelTier
+	}
+	if rec.ResolvedModelRouting == "" {
+		rec.ResolvedModelRouting = attr.ResolvedModelRouting
 	}
 }
 

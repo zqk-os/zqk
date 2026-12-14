@@ -593,3 +593,155 @@ func TestAgentUsageCmd_ByPlan(t *testing.T) {
 	assert.InDelta(t, 60.00, summary.BurnRate.MonthlyCostUSD, 1e-9)
 	assert.Equal(t, int64(4000), summary.BurnRate.DailyTokens)
 }
+
+func TestAgentUsageCmd_ModelRoutingTelemetry(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	now := time.Now().UTC()
+
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:            now.Add(-3 * time.Hour).Format(time.RFC3339),
+		ExecutionID:          "exec-heavy-1",
+		TaskID:               "ATK-H1",
+		Provider:             "anthropic",
+		Model:                "claude-opus-4-6",
+		ModelTier:            "heavy",
+		ResolvedModelRouting: "Model Routing: tier=heavy, model=opus, source=task_field (host: claude_code)",
+		LatencyMS:            620.5,
+		PromptTokens:         1000,
+		CompletionTokens:     500,
+		TotalTokens:          1500,
+		CostUSD:              0.50,
+		Status:               "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:            now.Add(-2 * time.Hour).Format(time.RFC3339),
+		ExecutionID:          "exec-std-1",
+		TaskID:               "ATK-S1",
+		Provider:             "anthropic",
+		Model:                "claude-sonnet-4-6",
+		ModelTier:            "standard",
+		ResolvedModelRouting: "Model Routing: tier=standard, model=sonnet, source=task_field (host: claude_code)",
+		LatencyMS:            240.0,
+		PromptTokens:         600,
+		CompletionTokens:     400,
+		TotalTokens:          1000,
+		CostUSD:              0.25,
+		Status:               "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-90 * time.Minute).Format(time.RFC3339),
+		ExecutionID:      "exec-std-2",
+		TaskID:           "ATK-S2",
+		Provider:         "anthropic",
+		Model:            "claude-sonnet-4-6",
+		ModelTier:        "standard",
+		LatencyMS:        480.0,
+		PromptTokens:     300,
+		CompletionTokens: 200,
+		TotalTokens:      500,
+		CostUSD:          0.10,
+		Status:           "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:            now.Add(-45 * time.Minute).Format(time.RFC3339),
+		ExecutionID:          "exec-fast-1",
+		TaskID:               "ATK-F1",
+		Provider:             "anthropic",
+		Model:                "claude-haiku-4-5",
+		ResolvedModelRouting: "Model Routing: tier=fast, model=haiku, source=cli_tier (host: claude_code)",
+		LatencyMS:            85.25,
+		PromptTokens:         200,
+		CompletionTokens:     100,
+		TotalTokens:          300,
+		CostUSD:              0.05,
+		Status:               "success",
+	}))
+	require.NoError(t, swarm.AppendUsageRecord(root, swarm.UsageRecord{
+		Timestamp:        now.Add(-15 * time.Minute).Format(time.RFC3339),
+		ExecutionID:      "exec-unspec-1",
+		TaskID:           "ATK-U1",
+		Provider:         "openai",
+		Model:            "gpt-4o",
+		PromptTokens:     400,
+		CompletionTokens: 100,
+		TotalTokens:      500,
+		CostUSD:          0.10,
+		Status:           "success",
+	}))
+
+	// 1. Table output on `zqk agent usage` renders Model Routing header and By Model Tier section.
+	tableOut, err := execUsageCmd(t, root)
+	require.NoError(t, err)
+	assert.Contains(t, tableOut, "Model Routing:  3/5 resolved (60.00%) | latency p50=240.00ms p95=620.50ms")
+	assert.Contains(t, tableOut, "By Model Tier:")
+	assert.Contains(t, tableOut, "MODEL_TIER")
+	assert.Contains(t, tableOut, "HIT_RATE")
+	assert.Contains(t, tableOut, "P50_MS")
+	assert.Contains(t, tableOut, "P95_MS")
+	heavyIdx := strings.Index(tableOut, "\nheavy")
+	stdIdx := strings.Index(tableOut, "\nstandard")
+	fastIdx := strings.Index(tableOut, "\nfast")
+	unspecIdx := strings.Index(tableOut, "\nunspecified")
+	require.True(t, heavyIdx > 0 && stdIdx > heavyIdx && fastIdx > stdIdx && unspecIdx > fastIdx,
+		"expected canonical tier order heavy -> standard -> fast -> unspecified in table:\n%s", tableOut)
+
+	// 2. JSON output on `zqk agent usage -f json` includes model_routing and by_model_tier.
+	jsonOut, err := execUsageCmd(t, root, "-f", "json")
+	require.NoError(t, err)
+	var summary swarm.UsageSummary
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &summary))
+	require.NotNil(t, summary.ModelRouting)
+	assert.Equal(t, 5, summary.ModelRouting.TotalRuns)
+	assert.Equal(t, 3, summary.ModelRouting.ResolvedRoutingCount)
+	assert.InDelta(t, 60.0, summary.ModelRouting.RoutingHitRatePct, 0.01)
+	assert.Equal(t, 4, summary.ModelRouting.LatencySamples)
+	assert.InDelta(t, 240.0, summary.ModelRouting.P50LatencyMS, 0.01)
+	assert.InDelta(t, 620.5, summary.ModelRouting.P95LatencyMS, 0.01)
+
+	require.Len(t, summary.ByModelTier, 4)
+	assert.Equal(t, swarm.UsageModelTierHeavy, summary.ByModelTier[0].ModelTier)
+	assert.InDelta(t, 100.0, summary.ByModelTier[0].RoutingHitRatePct, 0.01)
+	assert.InDelta(t, 50.0, summary.ByModelTier[0].SharePct, 0.01)
+	assert.Equal(t, swarm.UsageModelTierStandard, summary.ByModelTier[1].ModelTier)
+	assert.InDelta(t, 50.0, summary.ByModelTier[1].RoutingHitRatePct, 0.01)
+	assert.InDelta(t, 240.0, summary.ByModelTier[1].P50LatencyMS, 0.01)
+	assert.InDelta(t, 480.0, summary.ByModelTier[1].P95LatencyMS, 0.01)
+	assert.Equal(t, swarm.UsageModelTierFast, summary.ByModelTier[2].ModelTier)
+	assert.InDelta(t, 100.0, summary.ByModelTier[2].RoutingHitRatePct, 0.01)
+	assert.InDelta(t, 85.25, summary.ByModelTier[2].P50LatencyMS, 0.01)
+	assert.Equal(t, swarm.UsageModelTierUnspecified, summary.ByModelTier[3].ModelTier)
+	assert.Equal(t, 0, summary.ByModelTier[3].LatencySamples)
+
+	// 3. `zqk agent usage report` renders the same telemetry in table and YAML formats.
+	reportTable, err := execUsageCmd(t, root, "report")
+	require.NoError(t, err)
+	assert.Contains(t, reportTable, "Model Routing:  3/5 resolved (60.00%)")
+	assert.Contains(t, reportTable, "By Model Tier:")
+
+	reportYAML, err := execUsageCmd(t, root, "report", "-f", "yaml")
+	require.NoError(t, err)
+	var yamlSummary swarm.UsageSummary
+	require.NoError(t, yaml.Unmarshal([]byte(reportYAML), &yamlSummary))
+	require.NotNil(t, yamlSummary.ModelRouting)
+	assert.Equal(t, 3, yamlSummary.ModelRouting.ResolvedRoutingCount)
+	require.Len(t, yamlSummary.ByModelTier, 4)
+	assert.Equal(t, swarm.UsageModelTierHeavy, yamlSummary.ByModelTier[0].ModelTier)
+	assert.Equal(t, swarm.UsageModelTierUnspecified, yamlSummary.ByModelTier[3].ModelTier)
+
+	// 4. Records with no latency samples render "-" for p50/p95 in header and tier table.
+	noLatRoot := t.TempDir()
+	require.NoError(t, swarm.AppendUsageRecord(noLatRoot, swarm.UsageRecord{
+		Timestamp:        now.Format(time.RFC3339),
+		Provider:         "openai",
+		Model:            "gpt-4o",
+		PromptTokens:     10,
+		CompletionTokens: 5,
+		TotalTokens:      15,
+		Status:           "success",
+	}))
+	noLatTable, err := execUsageCmd(t, noLatRoot)
+	require.NoError(t, err)
+	assert.Contains(t, noLatTable, "Model Routing:  0/1 resolved (0.00%) | latency p50=- p95=-")
+}

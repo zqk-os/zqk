@@ -243,7 +243,7 @@ func transitionExecuteAgentTask(ctx context.Context, cmd *cobra.Command, proc *c
 	}
 }
 
-func recordExecuteUsage(proc *cli.Processor, cfg *llm.Config, eID, sessionID, taskID string, usage llm.TokenUsage, status string, runErr error) {
+func recordExecuteUsage(proc *cli.Processor, cfg *llm.Config, eID, sessionID, taskID string, usage llm.TokenUsage, status string, runErr error, latencyMS float64) {
 	if proc == nil || strings.TrimSpace(proc.ProjectRoot()) == "" {
 		return
 	}
@@ -252,6 +252,7 @@ func recordExecuteUsage(proc *cli.Processor, cfg *llm.Config, eID, sessionID, ta
 		ExecutionID:      eID,
 		SessionID:        sessionID,
 		TaskID:           taskID,
+		LatencyMS:        latencyMS,
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
 		TotalTokens:      usage.TotalTokens,
@@ -262,6 +263,12 @@ func recordExecuteUsage(proc *cli.Processor, cfg *llm.Config, eID, sessionID, ta
 		rec.Provider = cfg.Provider
 		rec.Model = cfg.ChatModel
 		rec.BaseURL = cfg.BaseURL
+	}
+	if strings.TrimSpace(taskID) != "" && proc.Storage() != nil {
+		if task, err := proc.Storage().Read(proc.OperationContext(), proc.SecurityContext(), taskID); err == nil && task != nil {
+			rec.ModelTier = strings.TrimSpace(objects.GetString(task, objects.FieldKeyModelTier))
+			rec.ResolvedModelRouting = strings.TrimSpace(objects.GetString(task, objects.FieldKeyResolvedModelRouting))
+		}
 	}
 	if runErr != nil {
 		rec.Error = runErr.Error()
@@ -436,6 +443,7 @@ func NewExecuteCmd() *cobra.Command {
 
 		eID := fmt.Sprintf("exec-%d", time.Now().Unix())
 		sessionID := zqksession.GetIDFromContext(execCtx)
+		execStart := time.Now()
 
 		executor, err := newExecuteMCPExecutor(execCtx, mcpPath, workDir)
 		if err != nil {
@@ -444,7 +452,7 @@ func NewExecuteCmd() *cobra.Command {
 				WithError(err).
 				Log()
 			transitionExecuteAgentTask(ctx, cmd, proc, taskID, objects.ObjectStatusError)
-			recordExecuteUsage(proc, config, eID, sessionID, taskID, llm.TokenUsage{}, objects.ObjectStatusFailed, err)
+			recordExecuteUsage(proc, config, eID, sessionID, taskID, llm.TokenUsage{}, objects.ObjectStatusFailed, err, float64(time.Since(execStart).Microseconds())/1000.0)
 			if isExecuteTimeoutError(execCtx, err) {
 				timeoutErr := errfmt.Newf("agent execute timed out while initializing MCP executor after %s", config.Timeout).Wrap(err)
 				writeExecuteTimeoutStderr(cmd, timeoutErr)
@@ -477,7 +485,7 @@ func NewExecuteCmd() *cobra.Command {
 				WithError(err).
 				Log()
 			transitionExecuteAgentTask(ctx, cmd, proc, taskID, objects.ObjectStatusError)
-			recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), objects.ObjectStatusFailed, err)
+			recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), objects.ObjectStatusFailed, err, float64(time.Since(execStart).Microseconds())/1000.0)
 			if isExecuteTimeoutError(execCtx, err) {
 				timeoutErr := errfmt.Newf("agent execute timed out after %s (execution_id=%s)", config.Timeout, eID).Wrap(err)
 				writeExecuteTimeoutStderr(cmd, timeoutErr)
@@ -487,7 +495,7 @@ func NewExecuteCmd() *cobra.Command {
 			return errfmt.Newf("swarm engine execution failed").Wrap(err)
 		}
 
-		recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), "success", nil)
+		recordExecuteUsage(proc, config, eID, sessionID, taskID, engine.LastRunUsage(), "success", nil, float64(time.Since(execStart).Microseconds())/1000.0)
 		transitionExecuteAgentTask(ctx, cmd, proc, taskID, objects.ObjectStatusPendingVerification)
 
 		logDir := filepath.Join(proc.ProjectRoot(), paths.ProjectDataDir, paths.LogsDir, "agent-execute")
