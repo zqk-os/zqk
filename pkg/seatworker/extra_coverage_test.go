@@ -208,3 +208,99 @@ func TestExtraInstallWriteOnlyAndLoadDarwinCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExtra_CrossOSLoadAndLegacyRemoval(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	launchDir := filepath.Join(home, "Library", "LaunchAgents")
+	t.Setenv("HOME", home)
+	t.Setenv(zqkenv.LaunchAgentsDir().Name(), launchDir)
+
+	root := filepath.Join(base, "proj")
+	if err := fileutil.MkdirAll(root, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(base, "bin")
+	if err := fileutil.MkdirAll(binDir, paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	fakeCLI := filepath.Join(binDir, "fake-zqk")
+	if err := fileutil.WriteFile(fakeCLI, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake launchctl & systemctl that succeed.
+	fakeLaunchctl := filepath.Join(binDir, "launchctl")
+	fakeSystemctl := filepath.Join(binDir, "systemctl")
+	if err := fileutil.WriteFile(fakeLaunchctl, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(fakeSystemctl, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	// resolveWorkerBinary via LookPath with relative binary name.
+	resolved, err := resolveWorkerBinary(root, "fake-zqk")
+	if err != nil || resolved != fakeCLI {
+		t.Fatalf("resolveWorkerBinary relative: got (%q, %v), want %q", resolved, err, fakeCLI)
+	}
+
+	rootID := hostservice.RootID(root)
+
+	// removeLegacySeatUnit (wrapper for current GOOS).
+	if err := removeLegacySeatUnit(context.Background(), "legacy-seat", true); err != nil {
+		t.Fatalf("removeLegacySeatUnit: %v", err)
+	}
+
+	// Darwin installOneForGOOS with writeOnly=false (uses fake launchctl).
+	if err := installOneForGOOS(context.Background(), "darwin", root, rootID, fakeCLI, "seat-darwin", objects.ConstPersonaDefaultOperator, 15, false, false); err != nil {
+		t.Fatalf("installOneForGOOS darwin: %v", err)
+	}
+
+	// Linux installOneForGOOS with writeOnly=false (uses fake systemctl -> success).
+	if err := installOneForGOOS(context.Background(), "linux", root, rootID, fakeCLI, "seat-linux", objects.ConstPersonaDefaultOperator, 15, true, false); err != nil {
+		t.Fatalf("installOneForGOOS linux success: %v", err)
+	}
+
+	// Linux installOneForGOOS with failing systemctl -> returns error.
+	if err := fileutil.WriteFile(fakeSystemctl, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := installOneForGOOS(context.Background(), "linux", root, rootID, fakeCLI, "seat-linux-fail", objects.ConstPersonaDefaultOperator, 15, false, false); err == nil {
+		t.Fatal("expected error when systemctl enable --now fails")
+	}
+
+	// personaForSeat with explicit PersonaRef in peer_seats.json.
+	if err := fileutil.MkdirAll(filepath.Dir(paths.PeerSeatsPath(root)), paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentfeed.SavePeerSeats(root, agentfeed.PeerSeatsFile{
+		SchemaVersion: "1",
+		Seats: map[string]agentfeed.PeerSeatRecord{
+			"worker-1": {Wake: agentfeed.WakeMembraneAgentAPI, PersonaRef: "PER-CUSTOM"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := personaForSeat(root, "worker-1"); got != "PER-CUSTOM" {
+		t.Fatalf("personaForSeat: got %q, want PER-CUSTOM", got)
+	}
+	if err := persistSeatPersona(root, "worker-1", "PER-CUSTOM"); err != nil {
+		t.Fatalf("persistSeatPersona worker: %v", err)
+	}
+	loaded, err := agentfeed.LoadPeerSeats(root)
+	if err != nil || loaded.Seats["worker-1"].Duty != agentfeed.SeatKindWorker {
+		t.Fatalf("expected worker duty, got %+v err=%v", loaded.Seats["worker-1"], err)
+	}
+
+	// linuxUnitPath / darwinPlistPath error branches when HOME and LaunchAgentsDir are empty.
+	t.Setenv("HOME", "")
+	t.Setenv(zqkenv.LaunchAgentsDir().Name(), "")
+	if _, err := linuxUnitPath("com.zqk.mesh.seat-worker.x"); err == nil {
+		t.Fatal("expected linuxUnitPath error when HOME is empty")
+	}
+	if _, err := darwinPlistPath("com.zqk.mesh.seat-worker.x"); err == nil {
+		t.Fatal("expected darwinPlistPath error when HOME and LaunchAgentsDir are empty")
+	}
+}

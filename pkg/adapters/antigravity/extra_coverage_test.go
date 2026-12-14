@@ -2,7 +2,6 @@ package antigravity
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -43,11 +42,11 @@ func TestInboxAdapter_DeliverErrors(t *testing.T) {
 	convRoot := filepath.Join(tmp, "blocked-conv")
 	transcript := filepath.Join(convRoot, systemGeneratedDir, "logs", "transcript.jsonl")
 	// Make a file where systemGeneratedDir should be a directory
-	if err := os.MkdirAll(convRoot, 0o755); err != nil {
+	if err := fileutil.MkdirAll(convRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	blockedFile := filepath.Join(convRoot, systemGeneratedDir)
-	if err := os.WriteFile(blockedFile, []byte("blocker"), 0o600); err != nil {
+	if err := fileutil.WriteFile(blockedFile, []byte("blocker"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,7 +62,7 @@ func TestResolveActiveTranscript(t *testing.T) {
 
 	// Scenario 1: AG_TRANSCRIPT_PATH points to an existing file
 	validFile := filepath.Join(tmp, "custom_transcript.jsonl")
-	if err := os.WriteFile(validFile, []byte("{}"), 0o600); err != nil {
+	if err := fileutil.WriteFile(validFile, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(zqkenv.AGTranscriptPath().Key, validFile)
@@ -95,11 +94,11 @@ func TestResolveActiveTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(conv1Log, []byte("conv1"), 0o600); err != nil {
+	if err := fileutil.WriteFile(conv1Log, []byte("conv1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(10 * time.Millisecond)
-	if err := os.WriteFile(conv2Log, []byte("conv2"), 0o600); err != nil {
+	if err := fileutil.WriteFile(conv2Log, []byte("conv2"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -114,5 +113,128 @@ func TestResolveActiveTranscript(t *testing.T) {
 	t.Setenv("HOME", "")
 	if res := ResolveActiveTranscript(); res != "" {
 		t.Fatalf("expected empty transcript path when HOME is empty, got %q", res)
+	}
+}
+
+func TestResolveActiveTranscriptForProject_Comprehensive(t *testing.T) {
+	tmp := t.TempDir()
+	projA := filepath.Join(tmp, "proj-a")
+	projB := filepath.Join(tmp, "proj-b")
+	if err := fileutil.EnsureDir(projA); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.EnsureDir(projB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty project root returns "".
+	if got := ResolveActiveTranscriptForProject("   "); got != "" {
+		t.Fatalf("expected empty for blank projectRoot, got %q", got)
+	}
+
+	// canonicalizeWorkspacePath with blank and non-existent path.
+	if got := canonicalizeWorkspacePath(" "); got != "" {
+		t.Fatalf("expected empty canonical path, got %q", got)
+	}
+	missing := filepath.Join(tmp, "does-not-exist-yet")
+	if got := canonicalizeWorkspacePath(missing); got == "" {
+		t.Fatalf("expected non-empty fallback canonical path for %q", missing)
+	}
+
+	// AG_TRANSCRIPT_PATH with no workspace metadata -> returns p.
+	noMetaConv := filepath.Join(tmp, "conv-nometa")
+	noMetaTranscript := filepath.Join(noMetaConv, systemGeneratedDir, "logs", "transcript.jsonl")
+	if err := fileutil.EnsureDir(filepath.Dir(noMetaTranscript)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(noMetaTranscript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(zqkenv.AGTranscriptPath().Key, noMetaTranscript)
+	if got := ResolveActiveTranscriptForProject(projA); got != noMetaTranscript {
+		t.Fatalf("expected %q when no workspace meta, got %q", noMetaTranscript, got)
+	}
+
+	// AG_TRANSCRIPT_PATH with workspace metadata for projB -> rejected for projA, accepted for projB.
+	if err := fileutil.WriteFile(filepath.Join(noMetaConv, "metadata.json"), []byte(`{"workspaces":["", "`+projB+`", {"workspace_root":"`+projB+`"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveActiveTranscriptForProject(projA); got != "" {
+		t.Fatalf("expected empty when AG_TRANSCRIPT_PATH belongs to another project, got %q", got)
+	}
+	if got := ResolveActiveTranscriptForProject(projB); got != noMetaTranscript {
+		t.Fatalf("expected %q for matching projB, got %q", noMetaTranscript, got)
+	}
+
+	// Unset AG_TRANSCRIPT_PATH, test empty brain dir then multiple matching transcripts.
+	t.Setenv(zqkenv.AGTranscriptPath().Key, "")
+	mockHome := filepath.Join(tmp, "home")
+	t.Setenv("HOME", mockHome)
+	if got := ResolveActiveTranscriptForProject(projA); got != "" {
+		t.Fatalf("expected empty with no brain dir, got %q", got)
+	}
+
+	// Two matching conversations for projA (older and newer) + one for projB.
+	mkConv := func(name, metaJSON string) string {
+		convDir := filepath.Join(mockHome, ".gemini", "antigravity-cli", "brain", name)
+		tr := filepath.Join(convDir, systemGeneratedDir, "logs", "transcript.jsonl")
+		if err := fileutil.EnsureDir(filepath.Dir(tr)); err != nil {
+			t.Fatal(err)
+		}
+		if err := fileutil.WriteFile(tr, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := fileutil.WriteFile(filepath.Join(convDir, "workspace.json"), []byte(metaJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	_ = mkConv("c-old", `{"workspaces":["`+projA+`"]}`)
+	time.Sleep(15 * time.Millisecond)
+	newestA := mkConv("c-new", `{"workspaces":[{"projectRoot":"`+projA+`"}]}`)
+	time.Sleep(15 * time.Millisecond)
+	_ = mkConv("c-other", `{"workspace":"`+projB+`"}`)
+
+	if got := ResolveActiveTranscriptForProject(projA); got != newestA {
+		t.Fatalf("expected newest matching transcript %q, got %q", newestA, got)
+	}
+}
+
+func TestLookPathAgentAPI_Branches(t *testing.T) {
+	tmp := t.TempDir()
+
+	// 1. Found in PATH.
+	binDir := filepath.Join(tmp, "bin")
+	if err := fileutil.EnsureDir(binDir); err != nil {
+		t.Fatal(err)
+	}
+	pathBin := filepath.Join(binDir, "agentapi")
+	if err := fileutil.WriteFile(pathBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	if got := LookPathAgentAPI(); got != pathBin {
+		t.Fatalf("expected PATH agentapi %q, got %q", pathBin, got)
+	}
+
+	// 2. Not in PATH, found under HOME/.gemini/antigravity-cli/bin/agentapi.
+	t.Setenv("PATH", filepath.Join(tmp, "empty-path"))
+	mockHome := filepath.Join(tmp, "home")
+	t.Setenv("HOME", mockHome)
+	homeBin := filepath.Join(mockHome, DefaultAgentAPIBinarySubpath)
+	if err := fileutil.EnsureDir(filepath.Dir(homeBin)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteFile(homeBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := LookPathAgentAPI(); got != homeBin {
+		t.Fatalf("expected HOME agentapi %q, got %q", homeBin, got)
+	}
+
+	// 3. Not in PATH and HOME empty -> "".
+	t.Setenv("HOME", "")
+	if got := LookPathAgentAPI(); got != "" {
+		t.Fatalf("expected empty when HOME and PATH have no agentapi, got %q", got)
 	}
 }
