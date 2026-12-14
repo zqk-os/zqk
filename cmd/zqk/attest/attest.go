@@ -41,20 +41,13 @@ func resolveProjectRoot(cmd *cobra.Command) (string, error) {
 }
 
 func resolveIdentity(cmd *cobra.Command, projectRoot string) guard.IdentityRecord {
-	acct := strings.TrimSpace(zqkenv.AccountID().Get())
-	if acct == emptyValue {
-		if sec := pkgctx.GetSecurityContext(cmd.Context()); sec != nil && strings.TrimSpace(sec.AccountID) != emptyValue {
-			secAcct := strings.TrimSpace(sec.AccountID)
-			if secAcct != pkgctx.SystemAccountID {
-				acct = secAcct
-			} else if seatAcct, ok := authcred.ResolveSeatAccountFromAgentEnv(projectRoot); ok {
-				acct = seatAcct
-			} else {
-				acct = secAcct
-			}
-		} else if seatAcct, ok := authcred.ResolveSeatAccountFromAgentEnv(projectRoot); ok {
-			acct = seatAcct
-		}
+	// Same effective-account resolution as auth whoami / pre-edit hook (#2813/#2881):
+	// ZQK_API_KEY keystore match, ZQK_ACCOUNT_ID, then ZQK_AGENT_ID seat mapping.
+	acct := emptyValue
+	if envAcct, ok := authcred.ResolveActiveAccountFromEnv(projectRoot); ok {
+		acct = envAcct
+	} else if sec := pkgctx.GetSecurityContext(cmd.Context()); sec != nil && strings.TrimSpace(sec.AccountID) != emptyValue {
+		acct = strings.TrimSpace(sec.AccountID)
 	}
 	if acct == emptyValue {
 		acct = pkgctx.GuestAccountID

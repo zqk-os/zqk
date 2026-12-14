@@ -195,11 +195,13 @@ func TestResolveIdentity(t *testing.T) {
 		name           string
 		envAccountID   string
 		envAgentID     string
+		envAPIKey      string
 		envPersona     string
 		envSessionID   string
 		secAccountID   string
 		ctxSessionID   string
 		registerSeats  []string
+		seedKeystore   bool
 		wantAccountID  string
 		wantSessionID  string
 		wantAgentID    string
@@ -252,6 +254,13 @@ func TestResolveIdentity(t *testing.T) {
 			wantAgentID:   "worker_b",
 		},
 		{
+			name:          "issued seat API key resolves account via keystore (#2881)",
+			envAPIKey:     "zqk_ak_attest_seat_key_2881",
+			secAccountID:  pkgctx.SystemAccountID,
+			wantAccountID: "ACC-AGENT-WORKER-A",
+			seedKeystore:  true,
+		},
+		{
 			name:          "falls back to GuestAccountID when no env, security context, or seat account",
 			wantAccountID: pkgctx.GuestAccountID,
 		},
@@ -264,11 +273,23 @@ func TestResolveIdentity(t *testing.T) {
 			if len(tc.registerSeats) > 0 {
 				writeAccountIndex(t, root, tc.registerSeats...)
 			}
+			if tc.seedKeystore {
+				writeAccountIndex(t, root, tc.wantAccountID)
+				dir := filepath.Join(root, paths.ProcessKeystoreDir)
+				require.NoError(t, fileutil.EnsureDir(dir))
+				entry := "account_id: " + tc.wantAccountID +
+					"\ncredential_hash: " + authcred.HashAPIKey(tc.envAPIKey) +
+					"\nid: KEY-ATTEST-2881\nkey_type: api_key\nrevoked: false\nstatus: active\n"
+				require.NoError(t, fileutil.WriteSecureFile(filepath.Join(dir, "seat-key.yaml"), []byte(entry)))
+			}
 			if tc.envAccountID != "" {
 				t.Setenv(zqkenv.AccountID().Name(), tc.envAccountID)
 			}
 			if tc.envAgentID != "" {
 				t.Setenv(zqkenv.AgentID().Name(), tc.envAgentID)
+			}
+			if tc.envAPIKey != "" {
+				t.Setenv(zqkenv.APIKey().Name(), tc.envAPIKey)
 			}
 			if tc.envPersona != "" {
 				t.Setenv(zqkenv.Persona().Name(), tc.envPersona)
