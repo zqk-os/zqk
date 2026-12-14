@@ -246,7 +246,7 @@ func extractAlignmentScore(payload map[string]any) float64 {
 }
 
 func extractAlignmentMeasuredTime(payload map[string]any, fallback time.Time) time.Time {
-	for _, key := range []string{"measured_at", "generated_at", "timestamp"} {
+	for _, key := range []string{"computed_at", "measured_at", "generated_at", "timestamp"} {
 		if raw, ok := payload[key].(string); ok {
 			if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw)); err == nil {
 				return ts.UTC()

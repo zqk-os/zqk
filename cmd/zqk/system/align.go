@@ -3,6 +3,7 @@ package system
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
@@ -208,6 +209,7 @@ func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, 
 			}
 		}
 
+		computedAt := time.Now().UTC().Format(time.RFC3339)
 		result := map[string]any{
 			"alignment": map[string]any{
 				"goal_work": map[string]any{
@@ -220,6 +222,7 @@ func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, 
 			},
 			"alignment_score": alignmentScore,
 			"goals_count":     len(goalIDs),
+			"computed_at":     computedAt,
 		}
 
 		if teleologyReport != nil && taxonomy != nil && taxonomy.Enabled {
@@ -244,6 +247,15 @@ func runAlign(cmd *cobra.Command, gapsOnly bool, goalID string, scoreOnly bool, 
 			}
 		} else if goalID == emptyValue {
 			result["gaps_sample"] = TruncateGaps(withoutGoals, 20)
+		}
+
+		if goalID == emptyValue {
+			if persistErr := persistAlignCache(projectRoot, result); persistErr != nil {
+				logging.Fluent(logging.GetLoggerFromProfile(sess.Ctx.Profile)).
+					Warn("Failed to persist ambient alignment cache").
+					WithError(persistErr).
+					Log()
+			}
 		}
 
 		if scoreOnly {

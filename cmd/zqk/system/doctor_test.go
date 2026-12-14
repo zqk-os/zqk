@@ -263,6 +263,42 @@ func TestSystemDoctor_RealAlignmentCheck(t *testing.T) {
 	assert.Contains(t, chk.Detail, "stale")
 }
 
+func TestSystemDoctor_AlignmentCacheComputedAtPrecedence(t *testing.T) {
+	t.Parallel()
+	root := setupInitializedDoctorProject(t)
+	ctx := context.Background()
+
+	ambientDir := filepath.Join(root, paths.ProjectDataDir, "state", "ambient")
+	require.NoError(t, fileutil.MkdirAll(ambientDir, paths.DirPerm755))
+	cachePath := filepath.Join(ambientDir, "align-latest.json")
+
+	// Stale computed_at (2h ago) with fresh file mtime -> warn stale.
+	staleComputedAt := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	require.NoError(t, fileutil.WriteFile(cachePath, []byte(`{"alignment_score": 100.0, "computed_at": "`+staleComputedAt+`"}`), paths.FilePerm644))
+	chk := checkDoctorAlignment(ctx, root)
+	assert.Equal(t, DoctorStatusWarn, chk.Status)
+	assert.Contains(t, chk.Detail, "stale")
+
+	// Fresh computed_at (1m ago) with stale file mtime (2h ago) -> pass.
+	freshComputedAt := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
+	require.NoError(t, fileutil.WriteFile(cachePath, []byte(`{"alignment_score": 100.0, "computed_at": "`+freshComputedAt+`"}`), paths.FilePerm644))
+	oldMtime := time.Now().Add(-2 * time.Hour)
+	require.NoError(t, os.Chtimes(cachePath, oldMtime, oldMtime))
+	chk = checkDoctorAlignment(ctx, root)
+	assert.Equal(t, DoctorStatusPass, chk.Status)
+	assert.Contains(t, chk.Detail, "100.0%")
+
+	// Malformed computed_at falls back to file mtime (fresh mtime -> pass, stale mtime -> warn).
+	require.NoError(t, fileutil.WriteFile(cachePath, []byte(`{"alignment_score": 100.0, "computed_at": "not-a-timestamp"}`), paths.FilePerm644))
+	chk = checkDoctorAlignment(ctx, root)
+	assert.Equal(t, DoctorStatusPass, chk.Status)
+
+	require.NoError(t, os.Chtimes(cachePath, oldMtime, oldMtime))
+	chk = checkDoctorAlignment(ctx, root)
+	assert.Equal(t, DoctorStatusWarn, chk.Status)
+	assert.Contains(t, chk.Detail, "stale")
+}
+
 func TestSystemDoctor_RealSkillsCheck(t *testing.T) {
 	t.Parallel()
 	root := setupInitializedDoctorProject(t)
