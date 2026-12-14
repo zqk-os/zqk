@@ -15,9 +15,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
-// ChannelSMS identifies the bidirectional SMS messaging bridge surface.
-const ChannelSMS Channel = "sms"
-
 // SMSCommandKind classifies compact operator command shortcuts parsed from SMS text.
 type SMSCommandKind string
 
@@ -56,11 +53,9 @@ const (
 	twilioFormFieldBody      = "Body"
 	twilioFormFieldSID       = "MessageSid"
 
-	headerContentType   = "Content-Type"
-	headerAuthorization = "Authorization"
-	contentTypeForm     = "application/x-www-form-urlencoded"
-	contentTypeJSON     = "application/json"
-	authBearerPrefix    = "Bearer "
+	contentTypeForm  = "application/x-www-form-urlencoded"
+	contentTypeJSON  = "application/json"
+	authBearerPrefix = "Bearer "
 
 	smsTruncatedSuffix   = "..."
 	maxSMSErrorBodyBytes = 4096
