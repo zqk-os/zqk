@@ -58,6 +58,7 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 		assert.Equal(t, "checksum", cosignCfg.Artifacts)
 		assert.Equal(t, "${artifact}.sig", cosignCfg.Signature, "signature artifact template must be explicit")
 		assert.Equal(t, "${artifact}.pem", cosignCfg.Certificate, "certificate artifact template must be declared so GoReleaser uploads .pem")
+		assert.Contains(t, cosignCfg.Args, "--new-bundle-format=false")
 		assert.Contains(t, cosignCfg.Args, "--output-certificate=${certificate}")
 		assert.Contains(t, cosignCfg.Args, "--output-signature=${signature}")
 	})
