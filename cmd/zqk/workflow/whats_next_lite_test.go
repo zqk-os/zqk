@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -595,4 +596,156 @@ func TestRunWhatsNext_EmptyStorage_CorruptedCacheGraceful(t *testing.T) {
 
 	err := runWhatsNext(cmd, nil)
 	require.NoError(t, err)
+}
+
+func sortedMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func runWhatsNextJSONForTest(t *testing.T, projRoot string, store *mockWhatsNextStorage, syncSweep bool) map[string]any {
+	t.Helper()
+	cmd := NewWhatsNextCmd()
+	if cmd.Flags().Lookup("format") == nil {
+		cmd.Flags().String("format", "json", "")
+	}
+	require.NoError(t, cmd.Flags().Set("format", "json"))
+	if syncSweep {
+		require.NoError(t, cmd.Flags().Set("sync-sweep", "true"))
+	}
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), &buf))
+	initTestCmdContext(t, cmd, projRoot, store)
+
+	require.NoError(t, runWhatsNext(cmd, nil))
+
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &doc), "invalid JSON output: %s", buf.String())
+	return doc
+}
+
+func TestRunWhatsNext_JSONShapeDeterministicAcross30Runs(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
+	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
+
+	// Idle project fixture with an in_progress priority plan linked to an active workflow,
+	// 0 active agent tasks (triggering stalled-swarm stale_agent_task), and 0 convergence sessions.
+	store := &mockWhatsNextStorage{
+		data: map[string]map[string]any{
+			"PRI-IDLE-001": {
+				objects.FieldKeyKind:        objects.KindPriorityPlan,
+				objects.FieldKeyID:          "PRI-IDLE-001",
+				objects.FieldKeyTitle:       "Idle Project Plan",
+				objects.FieldKeyStatus:      objects.ObjectStatusInProgress,
+				objects.FieldKeyActiveOrder: 1,
+				objects.FieldKeyWorkflowRef: "WFL-IDLE-001",
+			},
+			"WFL-IDLE-001": {
+				objects.FieldKeyKind:        objects.KindWorkflow,
+				objects.FieldKeyID:          "WFL-IDLE-001",
+				objects.FieldKeyTitle:       "Idle Workflow Contract",
+				objects.FieldKeyStatus:      objects.ObjectStatusActive,
+				objects.FieldKeyDescription: "Active workflow contract that must always appear in employed_workflows.",
+			},
+		},
+	}
+
+	var baselineTopKeys []string
+	var baselineAmbKeys []string
+	var baselineEmployedJSON string
+	var baselineInstruction string
+
+	const iterations = 30
+	for i := 0; i < iterations; i++ {
+		// Mix cold boot (run 0), default hot-path runs, explicit --sync-sweep (run 10),
+		// and a simulated stale cache removal before run 20 to prove both paths produce
+		// the exact same canonical JSON shape.
+		if i == 20 {
+			_ = os.Remove(whatsnext.WhatsNextLiteFilePath(proj.Root))
+		}
+		doc := runWhatsNextJSONForTest(t, proj.Root, store, i == 10)
+
+		topKeys := sortedMapKeys(doc)
+		ambRaw, ok := doc["kernel_ambience"].(map[string]any)
+		require.True(t, ok, "run %d: expected kernel_ambience object", i)
+		ambKeys := sortedMapKeys(ambRaw)
+
+		// employed_workflows and stale_agent_task must NEVER vanish on any run.
+		employedRaw, hasEmployed := ambRaw["employed_workflows"]
+		require.True(t, hasEmployed, "run %d: kernel_ambience.employed_workflows missing", i)
+		employedBytes, err := json.Marshal(employedRaw)
+		require.NoError(t, err)
+		assert.Contains(t, string(employedBytes), "WFL-IDLE-001", "run %d: expected WFL-IDLE-001 in employed_workflows", i)
+
+		_, hasStaleTask := ambRaw["stale_agent_task"]
+		require.True(t, hasStaleTask, "run %d: kernel_ambience.stale_agent_task missing", i)
+
+		// On an idle project with no convergence sessions, measure_skip_reason must be canonical.
+		assert.Equal(t, "no --session-id and no active/paused convergence_session", doc["measure_skip_reason"], "run %d: measure_skip_reason drifted", i)
+
+		// strategic_replenishment_cue must not appear solely on the hot path when 0 candidates exist.
+		_, hasCue := doc["strategic_replenishment_cue"]
+		assert.False(t, hasCue, "run %d: unexpected strategic_replenishment_cue with no synthesis candidates", i)
+
+		inst, _ := doc["agent_instruction"].(string)
+
+		if i == 0 {
+			baselineTopKeys = topKeys
+			baselineAmbKeys = ambKeys
+			baselineEmployedJSON = string(employedBytes)
+			baselineInstruction = inst
+		} else {
+			assert.Equal(t, baselineTopKeys, topKeys, "run %d: top-level JSON keys drifted from baseline", i)
+			assert.Equal(t, baselineAmbKeys, ambKeys, "run %d: kernel_ambience JSON keys drifted from baseline", i)
+			assert.Equal(t, baselineEmployedJSON, string(employedBytes), "run %d: employed_workflows drifted from baseline", i)
+			assert.Equal(t, baselineInstruction, inst, "run %d: agent_instruction drifted from baseline", i)
+		}
+	}
+}
+
+func TestRunWhatsNext_LiteAndSyncSweep_IdenticalJSONShape(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
+	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
+
+	store := &mockWhatsNextStorage{
+		data: map[string]map[string]any{
+			"PRI-PARITY-001": {
+				objects.FieldKeyKind:        objects.KindPriorityPlan,
+				objects.FieldKeyID:          "PRI-PARITY-001",
+				objects.FieldKeyTitle:       "Parity Plan",
+				objects.FieldKeyStatus:      objects.ObjectStatusInProgress,
+				objects.FieldKeyActiveOrder: 1,
+				objects.FieldKeyWorkflowRef: "WFL-PARITY-001",
+			},
+			"WFL-PARITY-001": {
+				objects.FieldKeyKind:   objects.KindWorkflow,
+				objects.FieldKeyID:     "WFL-PARITY-001",
+				objects.FieldKeyTitle:  "Parity Workflow",
+				objects.FieldKeyStatus: objects.ObjectStatusActive,
+			},
+		},
+	}
+
+	// First run with --sync-sweep to populate whats_next_lite.json and capture Shape A.
+	syncDoc := runWhatsNextJSONForTest(t, proj.Root, store, true)
+	// Second run without --sync-sweep hits runWhatsNextLite directly (warm cache).
+	liteDoc := runWhatsNextJSONForTest(t, proj.Root, store, false)
+
+	assert.Equal(t, sortedMapKeys(syncDoc), sortedMapKeys(liteDoc), "top-level keys must match between --sync-sweep and hot path")
+
+	syncAmb, ok := syncDoc["kernel_ambience"].(map[string]any)
+	require.True(t, ok)
+	liteAmb, ok := liteDoc["kernel_ambience"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, sortedMapKeys(syncAmb), sortedMapKeys(liteAmb), "kernel_ambience keys must match between --sync-sweep and hot path")
+	assert.Equal(t, syncAmb["employed_workflows"], liteAmb["employed_workflows"])
+	assert.Equal(t, syncAmb["stale_agent_task"], liteAmb["stale_agent_task"])
+	assert.Equal(t, syncDoc["measure_skip_reason"], liteDoc["measure_skip_reason"])
+	assert.Equal(t, syncDoc["agent_instruction"], liteDoc["agent_instruction"])
+	assert.Equal(t, syncDoc["strategic_replenishment_cue"], liteDoc["strategic_replenishment_cue"])
 }

@@ -341,16 +341,12 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 				Status:       row.Status,
 			})
 		}
-
-		if lite.IsRunwayDepleted {
-			out.StrategicReplenishmentCue = fmt.Sprintf("Watermark delta_runway <= 1 (depth=%d).", lite.RunwayDepth)
-		}
 	}
 
 	applyWhatsNextTelemetrySignals(&out, projectRoot)
 
 	secCtx := pkgctx.GetSecurityContext(ctx)
-	personaIDs := resolveWhatsNextPersonaIDs(ctx, nil, projectRoot, personaFlag, agentIDFlag)
+	personaIDs := resolveWhatsNextPersonaIDs(ctx, sp, projectRoot, personaFlag, agentIDFlag)
 
 	var activeTask map[string]any
 	if lite != nil && len(lite.ActiveTasksByAssignee) > 0 {
@@ -375,10 +371,21 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 		}
 	}
 
+	if activeTask == nil && secCtx != nil && secCtx.AccountID == objects.DefaultSystemAccountID {
+		out.AgentInstruction = whatsnext.SelectCAPInstruction(projectRoot, out.BacklogCountsByStatus)
+	}
+
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
+	primaryPlanID := ""
+	if out.PriorityPlan != nil {
+		primaryPlanID = out.PriorityPlan.ID
+	}
+	enrichWhatsNextKernelAmbience(ctx, sp, &amb, primaryPlanID, out.ActivePlans)
 	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
+
+	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, lite)
 
 	cvsID := strings.TrimSpace(cvsFlag)
 	if skipMeasure {
@@ -393,6 +400,9 @@ func runWhatsNextLite(cmd *cobra.Command, args []string, proc *cli.Processor, pr
 		} else {
 			out.MeasureCompressed = compressWhatsNextMeasure(raw)
 		}
+	} else if len(out.ConvergenceSessionsActive) == 0 {
+		out.MeasureCompressed = nil
+		out.MeasureSkipReason = "no --session-id and no active/paused convergence_session"
 	} else {
 		out.MeasureCompressed = nil
 		out.MeasureSkipReason = "zero-cost hot path (use --session-id or --sync-sweep to measure)"
@@ -590,24 +600,11 @@ func runWhatsNextSyncSweep(cmd *cobra.Command, args []string, proc *cli.Processo
 	out.Correspondence = buildWhatsNextCorrespondence(projectRoot, strings.TrimSpace(agentIDFlag), strings.TrimSpace(personaFlag), personaIDs, activeTask)
 
 	amb := whatsnext.LoadKernelAmbience(projectRoot)
-	var ambientPlanIDs []string
-	for _, p := range activePlans {
-		if p.ID != "" {
-			ambientPlanIDs = append(ambientPlanIDs, p.ID)
-		}
-	}
-	whatsnext.EnrichKernelAmbienceWithWorkflows(ctx, sp, &amb, planID, ambientPlanIDs)
-	whatsnext.EnrichKernelAmbienceWithStaleTasks(ctx, sp, &amb, time.Now().UTC())
+	enrichWhatsNextKernelAmbience(ctx, sp, &amb, planID, activePlans)
 	finalizeWhatsNextAmbienceAndDrive(&out, &amb, ctx, sp, projectRoot, personaFlag, agentIDFlag, personaIDs)
 
 	// Evaluate Strategic Readiness and Anticipatory Runway Watermark (delta_runway <= 1)
-	if snap, candidates, err := tpm.EvaluateAndReplenishRunway(ctx, sp, projectRoot); err == nil && snap != nil {
-		out.RunwayDepth = snap.RunwayDepth
-		if snap.IsRunwayDepleted && len(candidates) > 0 {
-			top := candidates[0]
-			out.StrategicReplenishmentCue = fmt.Sprintf("Watermark delta_runway <= 1 (depth=%d). %d candidate bundle(s) ready for staging. Lead: %s [%s] (%d requirements)", snap.RunwayDepth, len(candidates), top.Title, top.Domain, len(top.RequirementIDs))
-		}
-	}
+	applyWhatsNextStrategicReplenishment(ctx, sp, projectRoot, &out, nil)
 
 	// Materialized View: Synchronously rebuild and persist zero-cost projection
 	rebuildView := whatsnext.NewWhatsNextMaterializedView(projectRoot)
@@ -635,6 +632,39 @@ func renderWhatsNextOutput(cmd *cobra.Command, projectRoot string, out whatsNext
 		return cli.FormatOutput(cmd, out)
 	default:
 		return writeWhatsNextTable(cmd, out)
+	}
+}
+
+func enrichWhatsNextKernelAmbience(ctx context.Context, sp storage.ObjectStorageProvider, amb *whatsnext.KernelAmbience, primaryPlanID string, activePlans []whatsNextPriorityPlan) {
+	if amb == nil || sp == nil {
+		return
+	}
+	var ambientPlanIDs []string
+	for _, p := range activePlans {
+		if p.ID != "" {
+			ambientPlanIDs = append(ambientPlanIDs, p.ID)
+		}
+	}
+	whatsnext.EnrichKernelAmbienceWithWorkflows(ctx, sp, amb, primaryPlanID, ambientPlanIDs)
+	whatsnext.EnrichKernelAmbienceWithStaleTasks(ctx, sp, amb, time.Now().UTC())
+}
+
+func applyWhatsNextStrategicReplenishment(ctx context.Context, sp storage.ObjectStorageProvider, projectRoot string, out *whatsNextOut, lite *whatsnext.WhatsNextLitePayload) {
+	if out == nil {
+		return
+	}
+	if sp != nil {
+		if snap, candidates, err := tpm.EvaluateAndReplenishRunway(ctx, sp, projectRoot); err == nil && snap != nil {
+			out.RunwayDepth = snap.RunwayDepth
+			if snap.IsRunwayDepleted && len(candidates) > 0 {
+				top := candidates[0]
+				out.StrategicReplenishmentCue = fmt.Sprintf("Watermark delta_runway <= 1 (depth=%d). %d candidate bundle(s) ready for staging. Lead: %s [%s] (%d requirements)", snap.RunwayDepth, len(candidates), top.Title, top.Domain, len(top.RequirementIDs))
+			}
+			return
+		}
+	}
+	if lite != nil {
+		out.RunwayDepth = lite.RunwayDepth
 	}
 }
 

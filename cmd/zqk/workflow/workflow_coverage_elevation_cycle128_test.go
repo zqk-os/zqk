@@ -954,7 +954,9 @@ func TestCycle128_WhatsNext_Lite_Branches(t *testing.T) {
 
 	err = runWhatsNext(cmd, nil)
 	require.NoError(t, err)
-	assert.Contains(t, buf.String(), "Watermark delta_runway <= 1")
+	assert.Contains(t, buf.String(), "PRI-LITE-V")
+	assert.Contains(t, buf.String(), "verifying: 2")
+	assert.NotContains(t, buf.String(), "Watermark delta_runway <= 1", "must not emit strategic_replenishment_cue without synthesis candidates (GH#2867)")
 }
 
 func TestCycle128_GenTracePipeline_ApplyEstablished(t *testing.T) {
