@@ -181,16 +181,16 @@ if command -v cosign >/dev/null 2>&1; then
   echo ""
   echo "  🔒 Signing release manifest with cosign"
   if [ -n "${COSIGN_KEY:-}" ] || [ -f "${COSIGN_KEY_FILE:-}" ]; then
-    cosign_args=(sign-blob --yes --new-bundle-format=false --output-signature checksums.txt.sig)
+    cosign_args=(sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig)
     if [ -n "${COSIGN_KEY_FILE:-}" ]; then
       cosign_args+=(--key "${COSIGN_KEY_FILE}")
     fi
     cosign_args+=(checksums.txt)
     (cd "$DIST_DIR" && cosign "${cosign_args[@]}")
   elif [ "${COSIGN_REQUIRED:-0}" = "1" ] || [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
-    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --output-signature checksums.txt.sig checksums.txt)
+    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig checksums.txt)
   else
-    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --output-signature checksums.txt.sig checksums.txt 2>/dev/null || true)
+    (cd "$DIST_DIR" && cosign sign-blob --yes --new-bundle-format=false --use-signing-config=false --output-signature checksums.txt.sig checksums.txt 2>/dev/null || true)
   fi
 elif [ "${COSIGN_REQUIRED:-0}" = "1" ] || [ "${ZQK_REQUIRE_COSIGN:-0}" = "1" ]; then
   echo "Error: cosign command required for release signing but cosign is not installed" >&2
