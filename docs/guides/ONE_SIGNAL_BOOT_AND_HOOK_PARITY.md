@@ -1,0 +1,159 @@
+# One-Signal Operator Boot & Three-Host Hook Parity Guide
+
+> **Release:** v0.14.0 (`PRI-1797235907787413000-cef11d53` / `REQ-1797235912870776000-f1b85a8e`)  
+> **Audience:** Human Operators, TPM Orchestrators (`PER-COMMUNITY-TPM`), and Autonomous Subagent Craftsmen  
+> **Primary Surface:** `zqk go`, `zqk agent boot`, `zqk agent prepare-context`, `zqk system agent-onboard`, MCP `prompts/list` & `prompts/get`
+
+---
+
+## Overview
+
+The **One-Signal Operator Boot** workflow combines live Knowledge Kernel graph hydration (`workflow whats-next`, open `backlog_item` discovery, and `feed pending` correspondence), `agent prepare-context` composition, canonical CAS `prompt_template` objects, and three-host `PreToolUse` hook parity so an operator can issue a single low-ceremony signal (`zqk go`) that boots a TPM orchestrator with optimal model-tier routing and fans out isolated worker subagents without losing context or burning tokens.
+
+---
+
+## 1. Quickstart ("go, do the things")
+
+`zqk go` is the top-level zero-flag alias for `zqk agent boot`. In a single call it:
+
+1. Resolves `PROMPT-BOOT-TPM-ORCHESTRATOR` (and `PROMPT-FANOUT-SUBAGENT-WORKER` for worker dispatch) from CAS, falling back gracefully with an explicit warning if CAS is unseeded.
+2. Hydrates live kernel state via `zqk workflow whats-next`, lists non-terminal `backlog_item` objects for the active `priority_plan` (up to 10 fan-out workers), and loads pending inbox/outbox correspondence via `zqk feed pending`.
+3. Composes prepared orchestration context (`agent prepare-context`) bound to `PER-COMMUNITY-TPM` (default) with host-aware model routing.
+4. Emits a structured `SubagentFanOutManifest` (`schema: zqk_agent_boot_v1`) with `pre_subagent_hook_required: true` and `bypass_prohibited: true`.
+
+### Core Invocations
+
+```bash
+# Zero-flag one-signal TPM boot (table/default summary)
+zqk go
+
+# Ready-to-paste composite TPM boot directive for any agent host
+zqk go --format agent-prompt
+
+# Structured JSON manifest including feed pending inbox/outbox for a specific seat
+zqk go --agent-id claude-code --format json
+
+# Explicit prompt_template override (fails closed if missing, wrong kind, or empty prompt_body)
+zqk agent boot --template PROMPT-BOOT-TPM-ORCHESTRATOR --format yaml
+```
+
+### Key Flags (`zqk go` / `zqk agent boot`)
+
+| Flag | Default | Purpose |
+| :--- | :--- | :--- |
+| `--template` | `PROMPT-BOOT-TPM-ORCHESTRATOR` | Override `prompt_template` ID. When explicitly supplied, resolution **fails closed** if missing or invalid. |
+| `--persona-ref` | `PER-COMMUNITY-TPM` | Persona ID (`PER-*`) bound into the boot directive and `prepare-context`. |
+| `--agent-id` | `$ZQK_AGENT_ID` | Swarm seat or agent ID used to query `feed pending` inbox/outbox counts. |
+| `--plan-id` | Active lead plan | Override the `priority_plan` resolved from `workflow whats-next`. |
+| `--host` | Auto-detected | Target agent host (`claude_code`, `antigravity`, `generic`). |
+| `--scope` | `standard` | Context breadth profile (`narrow`, `standard`, `broad`). |
+| `--tier` | `heavy` (TPM default) | Optional routing tier override (`fast`, `standard`, `heavy`, `local`, `inherit`). |
+| `--model` | Host alias for tier | Optional explicit model alias or identifier override. |
+| `--limit` | `20` | Maximum pending inbox/outbox items included in the feed summary. |
+
+---
+
+## 2. Canonical Prompt Templates & MCP Prompts
+
+Two canonical `prompt_template` objects anchor the hierarchical boot-and-fan-out contract:
+
+| Template ID | Canonical Seed File | Role & Contract |
+| :--- | :--- | :--- |
+| `PROMPT-BOOT-TPM-ORCHESTRATOR` | `scripts/default_prompt_templates/prompt_boot_tpm_orchestrator.yaml` | Boots the TPM at process-admin altitude (`POL-AGENT-TPM-PROCESS-ADMIN-001`), mandates `whats-next` self-discovery, enforces `pre-subagent` non-bypass, and sets token/tier discipline. |
+| `PROMPT-FANOUT-SUBAGENT-WORKER` | `scripts/default_prompt_templates/prompt_fanout_subagent_worker.yaml` | Governs isolated worker subagents: strict worktree/branch isolation (`POL-CODE-BRANCH-001`), `pre-subagent` non-bypass on nested spawns, `zqk grep --max-tokens 2000`, TDD (`go test -race`), and `zqk-vet ./...`. |
+
+### CAS Precedence & Fail-Closed Resolution
+
+- **CAS Always Wins Over Seeds:** When listing or resolving templates, active `prompt_template` objects stored in CAS overlay the canonical seed files in `scripts/default_prompt_templates/`. Objects with inactive statuses (`archived`, `deprecated`, `retired`) are excluded from MCP discovery.
+- **Unseeded Fallback vs. Explicit Fail-Closed:**
+  - `zqk go` / `zqk agent boot` without `--template` falls back to built-in contracts with an explicit warning recommending `zqk system upgrade` to seed CAS.
+  - `zqk agent boot --template <PROMPT-*>`, `zqk agent prepare-context --template <PROMPT-*>`, and `zqk agent hook pre-subagent --template <PROMPT-*>` **fail closed** (`LoadActivePromptTemplate`) if the ID is malformed, missing from CAS, not `kind: prompt_template`, not `status: active`, or has an empty `prompt_body`.
+
+### One-Click MCP Prompts (`prompts/list` & `prompts/get`)
+
+The ZQK MCP server (`pkg/mcp/prompt_templates.go`) automatically exposes `PROMPT-BOOT-TPM-ORCHESTRATOR`, `PROMPT-FANOUT-SUBAGENT-WORKER`, and any custom active CAS `prompt_template` objects over MCP:
+
+- **`prompts/list`** returns all active CAS templates merged over canonical seeds (sorted by ID).
+- **`prompts/get`** resolves the template body (CAS first, then canonical seed fallback) and supports `{{.key}}` and `{{key}}` argument substitution.
+
+This makes canonical boot and fan-out templates invocable in one click across **Antigravity**, **Cursor**, and **Claude Code** MCP clients without copy-pasting prompt text.
+
+---
+
+## 3. Three-Host `PreToolUse` Hook Parity (Never Bypass `pre-subagent`)
+
+All three supported agent hosts wire `PreToolUse` interception so subagent launches, file edits, and shell commands pass through the same Knowledge Kernel guardrails. `zqk system agent-onboard` merges these JSON hook configs non-destructively while preserving user-defined entries.
+
+### Host Hook Matrix
+
+| Capability | Antigravity | Claude Code | Cursor |
+| :--- | :--- | :--- | :--- |
+| **Config File** | `.agents/hooks.json` (and `.agent/hooks.json` when `.agent/` exists) | `.claude/settings.json` | `.cursor/hooks.json` (`version: 1`) |
+| **Provisioning Command** | `zqk system agent-onboard` | `zqk system agent-onboard --vendors claude_code` | `zqk system agent-onboard --vendors cursor` |
+| **Binary Resolution** | `./bin/zqk`, `../bin/zqk`, `~/.gemini/antigravity-cli/bin/zqk`, or `PATH` | `${CLAUDE_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback | `${CURSOR_PROJECT_DIR:-<absRoot>}/bin/zqk` + git worktree `--git-common-dir` fallback |
+| **`pre-subagent` (`PreToolUse`)** | Matcher: `invoke_subagent`<br>`agent hook pre-subagent --vendor antigravity` (45s) | Matcher: `Agent`<br>`agent hook pre-subagent --vendor claude_code` (30s) | Matcher: `Task\|Subagent\|Agent`<br>`agent hook pre-subagent --vendor cursor` (30s) |
+| **`pre-edit` (`PreToolUse`)** | — (kernel CLI-only CAS mandate) | Matcher: `Edit\|Write\|MultiEdit\|NotebookEdit`<br>`agent hook pre-edit --vendor claude_code` (**fail-closed exit 2**, 10s) | Matcher: `Write\|Edit\|MultiEdit\|StrReplace\|NotebookEdit`<br>`agent hook pre-edit --vendor cursor` (**fail-closed exit 2**, 10s) |
+| **`pre-command` (`PreToolUse`)** | — | Matcher: `Bash`<br>`agent hook pre-command --vendor claude_code` (10s) | Matcher: `Shell\|Bash`<br>`agent hook pre-command --vendor cursor` (10s) |
+| **`SessionStart` / `Stop`** | `Stop`: `agent hook stop --vendor antigravity` (15s) | `SessionStart`: `session-start` (10s)<br>`Stop`: `continuation --require-gate` (15s, inert until `zqk agent cap start`) | — |
+
+### What Each Hook Preserves
+
+- **`pre-subagent` (NEVER Bypass):**
+  - Intercepts every subagent invocation, extracts any referenced kernel object ID (`ATK-*`, `BLI-*`, `PRI-*`, `REQ-*`, `TD-*`/`TDE-*`, `TST-*`, `GOAL-*`, `EPC-*`, `MS-*`, `CRIT-*`), and hydrates lean orchestration context via `prepare-context` (supporting `--template`, `--max-tokens`, and `--explain`).
+  - Injects the composed context in each host's native response envelope (`overwrite` for Antigravity, `hookSpecificOutput.additionalContext` / `updatedInput` for Claude Code, `additional_context` / `updated_input` for Cursor).
+  - Appends a `SubagentAttributionRecord` (`pkg/swarm/usage_ingest.go`) capturing vendor, session/conversation ID, `context_hash`, persona, kernel object ID, and subagent type so token usage and cost telemetry attribute accurately to the originating kernel work item.
+  - **Non-Bypass Invariant:** `bypass_prohibited: true`. Never disable, strip, or pass bypass flags (`--no-pre-subagent`, `BYPASS_PRE_SUBAGENT`, `skip_pre_subagent`) to suppress `pre-subagent`.
+- **`pre-edit` (Fail-Closed Guard):** Exits with code `2` if the project binary is missing/unexecutable or if an edit violates protected kernel paths (such as hand-editing `.zqk/process` YAML) or worktree boundaries.
+- **`pre-command` (Search & Command Guard):** Inspects shell commands and enforces token-budgeted search discipline (e.g., rewriting unbudgeted searches to `zqk grep --max-tokens <N>`).
+- **`stop` / `continuation` (CAP Anti-Idle Preservation):** Prevents autonomous TPM loops from stalling at summary milestones (`agent hook stop` on Antigravity; gated `agent hook continuation --require-gate` on Claude Code, which stays inert until `zqk agent cap start` is active).
+
+---
+
+## 4. Model & Token Efficiency Routing
+
+`zqk go` / `zqk agent boot` emits an explicit three-tier model routing policy (`ModelRoutingPolicy`) and classifies each open BLI into the lowest sufficient tier.
+
+### Tier Routing Policy
+
+| Policy Lane | Tier | Role Scope | Default Persona | Recommended Tooling |
+| :--- | :--- | :--- | :--- | :--- |
+| `tpm_arch` | `heavy` | TPM orchestration, architecture, security, and cross-cutting design | `PER-COMMUNITY-TPM` / `PER-COMMUNITY-ARCHITECT` | `zqk go`, `zqk agent prepare-context` |
+| `implementation` | `standard` | Implementation craftsmen, TDD coding, and CLI/package feature delivery | `PER-COMMUNITY-SOFTWARE-ENGINEER` | `zqk agent prepare-context <BLI-ID> --tier standard` |
+| `search_triage` | `fast` | Codebase search, read-only scouts, QA verification, and issue triage | `PER-COMMUNITY-QA-ENGINEER` | `zqk grep --ast -f compact --max-tokens 2000` |
+
+**BLI Worker Classification Precedence:** explicit BLI `model_tier` → explicit BLI `complexity` → persona/text heuristic (`router.ResolveTier`). Each worker entry in `fan_out_manifest.workers` includes its resolved `recommended_model` (mapped per host), ready-to-run `prepare_context_cmd`, `prompt_template_ref` (`PROMPT-FANOUT-SUBAGENT-WORKER`), and `pre_subagent_hook`.
+
+### `--max-tokens` Fail-Closed Context Guard
+
+Both `zqk agent prepare-context` and `zqk agent hook pre-subagent` accept `--max-tokens <N>`. Whenever `--max-tokens > 0`, `StrictTokenBudget` is enabled and context composition **fails closed** if the assembled prompt exceeds the token ceiling:
+
+```bash
+# Fail-closed context composition capped at 4000 tokens
+zqk agent prepare-context BLI-123 --template PROMPT-FANOUT-SUBAGENT-WORKER --tier standard --max-tokens 4000
+
+# Token-budgeted structural code search for fast-tier scouts and craftsmen
+zqk grep --ast -f compact --max-tokens 2000 "AssembleBootDirective"
+```
+
+### Continuous Hygiene Verification (`EVAL-PROMPT-BOOT-HYGIENE-V1`)
+
+Run the deterministic prompt-boot hygiene evaluation template to verify that canonical templates and hook configurations remain compliant:
+
+```bash
+zqk eval run --template .zqk/eval/templates/prompt-boot-hygiene.yaml
+```
+
+`EVAL-PROMPT-BOOT-HYGIENE-V1` deterministically checks:
+- Canonical schema IDs (`PROMPT-BOOT-TPM-ORCHESTRATOR`, `PROMPT-FANOUT-SUBAGENT-WORKER`).
+- Mandatory presence of `agent hook pre-subagent`, `--max-tokens`, and `tier` routing guidance.
+- Strict absence of pre-subagent bypass tokens (`--no-pre-subagent`, `BYPASS_PRE_SUBAGENT`, `skip_pre_subagent`).
+- Concise prompt budgets (<=500 words per canonical template, <=200 lines / <=1200 words fast-path ceiling) scored across `HCODE`, `EFFPERF`, and `DOCSIG`.
+
+---
+
+## Related Guides & Source References
+
+- [Agent Prompt Engineering & Dynamic Context Assembly](./AGENT_PROMPT_SUBSYSTEM_GUIDE.md)
+- [Agent Onboarding & Environment Seeding](./AGENT_ONBOARD_SUBSYSTEM_GUIDE.md)
+- [Multi-Agent Swarm Orchestration & Mesh Collaboration](./AGENT_ORCHESTRATION_AND_SWARM_COLLABORATION_GUIDE.md)
+- Source: `cmd/zqk/agent/boot.go`, `pkg/agentprompt/boot.go`, `pkg/agentprompt/template.go`, `pkg/mcp/prompt_templates.go`, `pkg/agentonboard/prime.go`, `.zqk/eval/templates/prompt-boot-hygiene.yaml`
