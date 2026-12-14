@@ -132,3 +132,5 @@ flowchart LR
   - **Concurrency & Code Hygiene:** Every goroutine MUST be launched via `pkg/goroutinelabels` with context-driven shutdown and bounded buffers/clean drain (`go test -race` clean). All file I/O MUST use `pkg/utils/fileutil` (`POL-CODE-006`, zero raw `os.*` file calls), all errors MUST use `pkg/errfmt`, all timeouts/limits/buffer sizes MUST be named constants (no magic literals), and `zqk-vet ./...` MUST pass with 0 errors.
   - **OpenAPI Parity:** `/v1/openapi.json` MUST remain synchronized with all active gateway routes (`/v1/feed/stream`, `/v1/bridge/{channel}`, and legacy endpoints).
   - **Verification Gate:** Any new messaging channel MUST register an `IngressAdapter` in `pkg/agentfeed/bridge` with unit + adversarial tests before exposure on `/v1/bridge/{channel}`. Regression and adversarial tests (401/400/413/415/cancel) MUST pass under `go test -race ./pkg/agentfeed/...`.
+
+<!-- delivery evidence: BLI-1797268212844381000-617326d9 PRI-1797268140579323000-e8730ef9 CRIT-1797268169625691000-c1bf38c7 via PR #2907 -->
