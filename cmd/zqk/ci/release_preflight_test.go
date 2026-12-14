@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/releasegate"
 	"github.com/zqk-os/zqk/pkg/testkit"
@@ -723,4 +724,158 @@ func TestCICmd_ReleasePreflight_CheckAllMissingSiblingsSkipWithDiagnostics(t *te
 	assert.Equal(t, releasegate.DocsParityStatusSkip, brewChk.Status)
 	assert.Contains(t, brewChk.Detail, "zqk.rb")
 	assert.Contains(t, brewChk.Remediation, "--homebrew-formula")
+}
+
+func TestCICmd_ReleasePreflight_EvalParityAutoDiscoveryPassAndFail(t *testing.T) {
+	t.Parallel()
+
+	t.Run("passing_persisted_eval_records_pass", func(t *testing.T) {
+		t.Parallel()
+		repoRoot := t.TempDir()
+		writePreflightFixtureNotes(t, repoRoot, "v0.13.0", "# Release v0.13.0\n\n- Clean release notes.\n")
+
+		_, err := eval.SaveParityGateRecord(repoRoot, eval.NewParityGateRecord(eval.ObjectParityResult{
+			ObjectID:         "SKILL-CLI-PASS",
+			ObjectKind:       "agent_skill",
+			Verdict:          eval.ParityVerdictAtLeastAsGood,
+			ParityShown:      true,
+			OriginalPassRate: 0.90,
+			KernelPassRate:   0.95,
+		}))
+		require.NoError(t, err)
+
+		jsonOut, err := executeReleasePreflight(
+			t,
+			"--version", "v0.13.0",
+			"--repo-root", repoRoot,
+			"--skip-git",
+			"-f", "json",
+		)
+		require.NoError(t, err)
+
+		var report releasegate.PreflightReport
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+		assert.True(t, report.Passed)
+		evalChk := findPreflightCheck(t, &report, releasegate.EvalParityCheckName)
+		assert.Equal(t, releasegate.PreflightStatusPass, evalChk.Status)
+	})
+
+	t.Run("failing_persisted_parity_regression_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		repoRoot := t.TempDir()
+		writePreflightFixtureNotes(t, repoRoot, "v0.13.0", "# Release v0.13.0\n\n- Clean release notes.\n")
+
+		_, err := eval.SaveParityGateRecord(repoRoot, eval.NewParityGateRecord(eval.ObjectParityResult{
+			ObjectID:         "SKILL-CLI-FAIL",
+			ObjectKind:       "agent_skill",
+			Verdict:          eval.ParityVerdictWorse,
+			ParityShown:      false,
+			OriginalPassRate: 0.95,
+			KernelPassRate:   0.50,
+		}))
+		require.NoError(t, err)
+
+		jsonOut, err := executeReleasePreflight(
+			t,
+			"--version", "v0.13.0",
+			"--repo-root", repoRoot,
+			"--skip-git",
+			"-f", "json",
+		)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "release pre-flight failed")
+
+		var report releasegate.PreflightReport
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+		assert.False(t, report.Passed)
+		evalChk := findPreflightCheck(t, &report, releasegate.EvalParityCheckName)
+		assert.Equal(t, releasegate.PreflightStatusFail, evalChk.Status)
+		assert.Contains(t, evalChk.Detail, "SKILL-CLI-FAIL")
+		assert.Contains(t, evalChk.Detail, "worse")
+	})
+}
+
+func TestCICmd_ReleasePreflight_EvalReportAndCheckEvalParityFlags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("failing_standalone_reduction_report_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		repoRoot := t.TempDir()
+		writePreflightFixtureNotes(t, repoRoot, "v0.13.0", "# Release v0.13.0\n\n- Clean release notes.\n")
+
+		reduceReport := eval.SkillReductionResult{
+			SkillID:                 "SKILL-TRIM",
+			Accepted:                false,
+			Recommendation:          eval.RecommendationRejectCriticalFailure,
+			OriginalHeldOutPassRate: 0.95,
+			CandidateHeldOutRate:    0.65,
+			CandidateCriticalFails:  2,
+			Reasons:                 []string{"candidate introduced 2 critical failure(s)"},
+		}
+		raw, err := json.MarshalIndent(reduceReport, "", "  ")
+		require.NoError(t, err)
+		reportPath := writePreflightFixtureFile(t, repoRoot, "reports/reduce-report.json", string(raw))
+
+		jsonOut, err := executeReleasePreflight(
+			t,
+			"--version", "v0.13.0",
+			"--repo-root", repoRoot,
+			"--skip-git",
+			"--eval-report", reportPath,
+			"-f", "json",
+		)
+		require.Error(t, err)
+
+		var report releasegate.PreflightReport
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+		assert.False(t, report.Passed)
+		evalChk := findPreflightCheck(t, &report, releasegate.EvalParityCheckName)
+		assert.Equal(t, releasegate.PreflightStatusFail, evalChk.Status)
+		assert.Contains(t, evalChk.Detail, "SKILL-TRIM")
+		assert.Contains(t, evalChk.Detail, "reject_critical_failure")
+	})
+
+	t.Run("check_eval_parity_skips_cleanly_when_absent", func(t *testing.T) {
+		t.Parallel()
+		repoRoot := t.TempDir()
+		writePreflightFixtureNotes(t, repoRoot, "v0.13.0", "# Release v0.13.0\n\n- Clean release notes.\n")
+
+		jsonOut, err := executeReleasePreflight(
+			t,
+			"--version", "v0.13.0",
+			"--repo-root", repoRoot,
+			"--skip-git",
+			"--check-eval-parity",
+			"-f", "json",
+		)
+		require.NoError(t, err)
+
+		var report releasegate.PreflightReport
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+		assert.True(t, report.Passed)
+		evalChk := findPreflightCheck(t, &report, releasegate.EvalParityCheckName)
+		assert.Equal(t, releasegate.PreflightStatusSkip, evalChk.Status)
+	})
+
+	t.Run("missing_explicit_eval_dir_fails_closed", func(t *testing.T) {
+		t.Parallel()
+		repoRoot := t.TempDir()
+		writePreflightFixtureNotes(t, repoRoot, "v0.13.0", "# Release v0.13.0\n\n- Clean release notes.\n")
+
+		jsonOut, err := executeReleasePreflight(
+			t,
+			"--version", "v0.13.0",
+			"--repo-root", repoRoot,
+			"--skip-git",
+			"--eval-dir", filepath.Join(repoRoot, "does-not-exist"),
+			"-f", "json",
+		)
+		require.Error(t, err)
+
+		var report releasegate.PreflightReport
+		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+		assert.False(t, report.Passed)
+		evalChk := findPreflightCheck(t, &report, releasegate.EvalParityCheckName)
+		assert.Equal(t, releasegate.PreflightStatusFail, evalChk.Status)
+	})
 }

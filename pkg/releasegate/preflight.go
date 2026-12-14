@@ -28,6 +28,8 @@ const (
 	PreflightStatusWarn = "warn"
 	// PreflightStatusFail indicates a pre-flight check failed and blocks release.
 	PreflightStatusFail = "fail"
+	// PreflightStatusSkip indicates an optional pre-flight check was skipped.
+	PreflightStatusSkip = "skip"
 
 	gitStatusTimeout         = 30 * time.Second
 	untrackedPorcelainPrefix = "?? "
@@ -69,8 +71,14 @@ type PreflightOptions struct {
 	Version               string
 	RequireCleanWorktree  bool
 	AllowUntrackedRuntime bool
-	CheckGitStatus        func(root string) (clean bool, summary string, err error)
-	CheckSkills           func(root string) (ok bool, summary string, err error)
+	// EvalDir overrides auto-discovery of persisted eval records (default: <ProjectRoot>/.zqk/eval).
+	EvalDir string
+	// EvalReportPath optionally points to a standalone JSON/YAML report emitted by `zqk eval parity` or `zqk eval reduce`.
+	EvalReportPath string
+	// CheckEvalParity explicitly opts into eval parity/reduce verification (emits skip if no eval artifacts exist).
+	CheckEvalParity bool
+	CheckGitStatus  func(root string) (clean bool, summary string, err error)
+	CheckSkills     func(root string) (ok bool, summary string, err error)
 }
 
 // PreflightCheck records the outcome of a single pre-flight verification gate.
@@ -226,6 +234,16 @@ func RunPreflight(opts PreflightOptions) (*PreflightReport, error) {
 		}
 	}
 	report.Checks = append(report.Checks, runCleanWorktreeCheck(opts.ProjectRoot, opts.RequireCleanWorktree, gitChecker))
+
+	// 6. Eval Parity & Skill Reduction Gate (auto-discovered when .zqk/eval artifacts exist, or explicitly opted in)
+	if evalChk, includeEval := VerifyEvalParityAndReductions(EvalParityOptions{
+		ProjectRoot:    opts.ProjectRoot,
+		EvalDir:        opts.EvalDir,
+		EvalReportPath: opts.EvalReportPath,
+		Required:       opts.CheckEvalParity,
+	}); includeEval {
+		report.Checks = append(report.Checks, evalChk)
+	}
 
 	finalizePreflightReport(report)
 	return report, nil
@@ -407,6 +425,7 @@ func finalizePreflightReport(report *PreflightReport) {
 	passCount := 0
 	warnCount := 0
 	failCount := 0
+	skipCount := 0
 	for _, chk := range report.Checks {
 		switch chk.Status {
 		case PreflightStatusPass:
@@ -415,6 +434,8 @@ func finalizePreflightReport(report *PreflightReport) {
 			warnCount++
 		case PreflightStatusFail:
 			failCount++
+		case PreflightStatusSkip:
+			skipCount++
 		}
 	}
 
@@ -430,6 +451,9 @@ func finalizePreflightReport(report *PreflightReport) {
 	}
 	if warnCount > 0 {
 		summary += fmt.Sprintf(", %d warning(s)", warnCount)
+	}
+	if skipCount > 0 {
+		summary += fmt.Sprintf(", %d skipped", skipCount)
 	}
 	report.Summary = summary
 }

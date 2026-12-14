@@ -31,6 +31,9 @@ func NewCiReleasePreflightCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("docs-portal-root", "", "", "Optional static docs-portal checkout root path (auto-enables --check-docs-parity)")
 	builder.AddStringFlag("website-root", "", "", "Optional marketing website checkout root path for version badge parity (auto-enables --check-docs-parity)")
 	builder.AddStringFlag("homebrew-formula", "", "", "Optional Homebrew formula file path for version and sha256 parity (auto-enables --check-docs-parity)")
+	builder.AddBoolFlag("check-eval-parity", "", false, "Verify persisted eval parity and skill reduction records under .zqk/eval (auto-runs when eval records exist)")
+	builder.AddStringFlag("eval-dir", "", "", "Optional eval artifact directory override containing parity/ and reductions/ records (fails closed if missing or empty)")
+	builder.AddStringFlag("eval-report", "", "", "Optional standalone JSON/YAML report file from zqk eval parity or zqk eval reduce (fails closed on regression or malformed report)")
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd
