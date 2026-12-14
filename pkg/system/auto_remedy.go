@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
+	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/systemcheck"
@@ -21,11 +22,12 @@ import (
 type RemedyActionType string
 
 const (
-	ActionRemoveFile  RemedyActionType = "remove_file"
-	ActionRunCommand  RemedyActionType = "run_command"
-	ActionTouchFile   RemedyActionType = "touch_file"
-	ActionSeed        RemedyActionType = "seed"
-	ActionKillProcess RemedyActionType = "kill_process"
+	ActionRemoveFile   RemedyActionType = "remove_file"
+	ActionRunCommand   RemedyActionType = "run_command"
+	ActionTouchFile    RemedyActionType = "touch_file"
+	ActionSeed         RemedyActionType = "seed"
+	ActionKillProcess  RemedyActionType = "kill_process"
+	ActionReconcileWAL RemedyActionType = "reconcile_wal"
 )
 
 const (
@@ -48,6 +50,8 @@ type RemedyPlan struct {
 	Description string           `json:"description"`
 	ActionType  RemedyActionType `json:"action_type"`
 	Target      string           `json:"target"`
+	Kind        string           `json:"kind,omitempty"`
+	FilePath    string           `json:"file_path,omitempty"`
 	Command     string           `json:"command,omitempty"`
 	Confidence  float64          `json:"confidence"`
 	AutoApply   bool             `json:"auto_apply"`
@@ -397,6 +401,12 @@ func (e *DiagnosticsRemedyEngine) diagnoseCheckIssues(checkResults []systemcheck
 	var plans []RemedyPlan
 	for _, cr := range checkResults {
 		for _, issue := range cr.Issues {
+			if issue.Category == "integrity" && strings.Contains(issue.Message, lifecycle.WALMismatchMessagePrefix) {
+				if plan, ok := e.diagnoseWALReconcilePlan(cr); ok {
+					plans = append(plans, plan)
+				}
+				continue
+			}
 			if issue.FixCommand != "" {
 				plans = append(plans, RemedyPlan{
 					ID:          "REMEDY-ISSUE-" + cr.ObjectID,
@@ -423,6 +433,30 @@ func (e *DiagnosticsRemedyEngine) diagnoseCheckIssues(checkResults []systemcheck
 		}
 	}
 	return plans
+}
+
+func (e *DiagnosticsRemedyEngine) diagnoseWALReconcilePlan(cr systemcheck.CheckResult) (RemedyPlan, bool) {
+	elig, err := lifecycle.CanReconcileWALMismatch(e.ProjectRoot, cr.ObjectKind, cr.ObjectID, cr.FilePath)
+	if err != nil || !elig.Eligible {
+		return RemedyPlan{}, false
+	}
+	return RemedyPlan{
+		ID:    "REMEDY-WAL-RECONCILE-" + cr.ObjectID,
+		Title: "Reconcile lifecycle WAL for " + cr.ObjectID,
+		Description: fmt.Sprintf(
+			"Append audited lifecycle WAL reconciliation entry (%s -> %s) matching newer valid CAS state (cas_mtime=%s > wal_ts=%s)",
+			elig.WALStatus,
+			elig.CASStatus,
+			elig.CASModTime.UTC().Format(time.RFC3339),
+			elig.WALTimestamp.UTC().Format(time.RFC3339),
+		),
+		ActionType: ActionReconcileWAL,
+		Target:     cr.ObjectID,
+		Kind:       cr.ObjectKind,
+		FilePath:   elig.ResolvedFilePath,
+		Confidence: 0.98,
+		AutoApply:  true,
+	}, true
 }
 
 // Apply executes designated auto-remedy plans safely.
@@ -471,10 +505,40 @@ func (e *DiagnosticsRemedyEngine) applyPlanContext(ctx context.Context, plan Rem
 		return e.applySeed(plan)
 	case ActionKillProcess:
 		return e.applyKillProcess(plan)
+	case ActionReconcileWAL:
+		return e.applyReconcileWAL(plan)
 	case ActionRunCommand:
 		return e.applyRunCommand(ctx, plan)
 	default:
 		return RemedyOutcome{Plan: plan, Applied: false, Error: "unrecognized action type"}
+	}
+}
+
+func (e *DiagnosticsRemedyEngine) applyReconcileWAL(plan RemedyPlan) RemedyOutcome {
+	res, err := lifecycle.ReconcileWALFromCAS(e.ProjectRoot, lifecycle.WALReconcileRequest{
+		Kind:     plan.Kind,
+		ObjectID: plan.Target,
+		FilePath: plan.FilePath,
+		Actor:    lifecycle.WALReconcileActorDefault,
+		Reason:   lifecycle.WALReconcileReasonDefault,
+	})
+	if err != nil {
+		return RemedyOutcome{Plan: plan, Applied: false, Error: err.Error()}
+	}
+	if res.AlreadySynced {
+		return RemedyOutcome{
+			Plan:    plan,
+			Applied: false,
+			Detail:  fmt.Sprintf("WAL already matches CAS status %q", res.ToStatus),
+		}
+	}
+	return RemedyOutcome{
+		Plan:    plan,
+		Applied: true,
+		Detail: fmt.Sprintf(
+			"appended audited WAL reconciliation seq=%d (%s -> %s, actor=%s)",
+			res.Seq, res.FromStatus, res.ToStatus, res.Actor,
+		),
 	}
 }
 

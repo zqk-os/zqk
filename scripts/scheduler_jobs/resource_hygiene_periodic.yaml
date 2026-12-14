@@ -3,6 +3,8 @@ title: System Health - Resource Hygiene (hourly)
 description: |
   Runs `zqk system resource-hygiene` hourly on schedule to reap stale locks,
   prune orphaned temporary files, and enforce log/artifact retention bounds.
+  Uses --timeout 240s (below max_runtime_seconds 300) so ~44k-file workspace
+  sweeps do not hit the ~10-11s CLI metrics baseline clamp or 10s idle watchdog.
 job_type: run_wrapper
 trigger_type: timer
 schedule_expression: "0 * * * *"
@@ -19,4 +21,4 @@ command_args:
   - |
     set -e
     ZQK="${ZQK_BIN:-zqk}"
-    "$ZQK" system resource-hygiene
+    "$ZQK" system resource-hygiene --timeout 240s

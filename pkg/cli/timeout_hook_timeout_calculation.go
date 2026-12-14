@@ -52,6 +52,13 @@ const (
 	schedulerWaitCommandFragment     = "scheduler wait"
 	schedulerWaitDefaultTimeout      = 10 * time.Minute
 	schedulerWaitDefaultIdleShutdown = 10 * time.Minute
+
+	// systemResourceHygieneCommandFragment identifies `zqk system resource-hygiene`
+	// invocations (including hourly SCH-resource-hygiene sweeps over ~44k+ files) so they
+	// never fall back to the ~10-11s metrics baseline clamp or 10s idle watchdog.
+	systemResourceHygieneCommandFragment     = "system resource-hygiene"
+	systemResourceHygieneDefaultTimeout      = 3 * time.Minute
+	systemResourceHygieneDefaultIdleShutdown = 3 * time.Minute
 )
 
 // builtinCommandTimeoutRules provides compiled-in fallback rules for long-running
@@ -97,6 +104,12 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		fragment:              schedulerWaitCommandFragment,
 		timeout:               schedulerWaitDefaultTimeout,
 		idleShutdown:          schedulerWaitDefaultIdleShutdown,
+		childMaxTimeoutExempt: true,
+	},
+	{
+		fragment:              systemResourceHygieneCommandFragment,
+		timeout:               systemResourceHygieneDefaultTimeout,
+		idleShutdown:          systemResourceHygieneDefaultIdleShutdown,
 		childMaxTimeoutExempt: true,
 	},
 }

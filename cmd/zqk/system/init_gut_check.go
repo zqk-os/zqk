@@ -55,6 +55,10 @@ rules:
   - pattern: "system doctor"
     timeout: 2m
     idle_shutdown_duration: 2m
+  - pattern: "system resource-hygiene"
+    timeout: 3m
+    idle_shutdown_duration: 3m
+    child_max_timeout_exempt: true
   - pattern: "ci release-preflight"
     timeout: 3m
     idle_shutdown_duration: 2m

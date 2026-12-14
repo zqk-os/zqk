@@ -360,7 +360,7 @@ func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, 
 			Tier:     1,
 			Category: "integrity",
 			Message: fmt.Sprintf(
-				"Lifecycle WAL mismatch detected for object %s (kind: %s): CAS status %q (cas_mtime=%s) does not match latest journaled WAL status %q (wal_ts=%s) (possible unjournaled CAS rewrite or illegal lifecycle jump)",
+				lifecycle.WALMismatchMessagePrefix+"%s (kind: %s): CAS status %q (cas_mtime=%s) does not match latest journaled WAL status %q (wal_ts=%s) (possible unjournaled CAS rewrite or illegal lifecycle jump)",
 				objectID, kind, freshCASStatus, casMTime, freshWALState.Status, walTS,
 			),
 			AutoFixable: false,
