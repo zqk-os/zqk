@@ -268,4 +268,13 @@ func TestCoreFeedCommandBuilders(t *testing.T) {
 	if docCmd.Use != "doctor" {
 		t.Errorf("expected Use='doctor', got '%s'", docCmd.Use)
 	}
+	for _, name := range []string{"prune-stale-awaits", "auto-expire", "stale-threshold", "auto-expire-ttl", "dry-run"} {
+		if docCmd.Flags().Lookup(name) == nil {
+			t.Errorf("NewFeedDoctorCommandBuilder missing flag %q", name)
+		}
+	}
+	alias := NewDoctorCommandBuilder()
+	if alias == nil || alias.Flags().Lookup("prune-stale-awaits") == nil {
+		t.Fatal("NewDoctorCommandBuilder must expose prune-stale-awaits via FeedDoctor DNA")
+	}
 }

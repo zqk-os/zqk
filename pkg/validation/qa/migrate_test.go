@@ -146,3 +146,41 @@ func TestResolveAuditorPrivKeyPath_UsesMigratedExternalKey(t *testing.T) {
 	assert.Equal(t, origSigner.PublicKey(), loadedSigner.PublicKey())
 	assert.False(t, fileutil.Exists(srcPath), "loading resolved external key must not recreate project-root auditor.priv")
 }
+
+func TestMigrateAuditorPrivKey_PreservesAttestSignVerify(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("ZQK_TRAY_SIGNING_KEY", "")
+
+	projectRoot := t.TempDir()
+	srcPath := DefaultAuditorPrivKeyPath(projectRoot)
+	preSigner, err := NewAuditorSigner(srcPath)
+	require.NoError(t, err)
+
+	payload := []byte("attest-after-migrate-payload")
+	preSig, err := preSigner.Sign(payload)
+	require.NoError(t, err)
+	require.NoError(t, VerifySignature(preSigner.PublicKey(), payload, preSig))
+
+	res, err := MigrateAuditorPrivKey(MigrateAuditorKeyOptions{ProjectRoot: projectRoot})
+	require.NoError(t, err)
+	require.Equal(t, AuditorMigrateStatusMigrated, res.Status)
+	require.True(t, res.PublicKeyEnsured)
+
+	// Project-local auditor.pub must still verify pre-migration attestations.
+	pubPath := filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.pub")
+	pubBytes, err := fileutil.ReadFile(pubPath)
+	require.NoError(t, err)
+	pubHex := strings.TrimSpace(string(pubBytes))
+	require.Equal(t, preSigner.PublicKey(), pubHex)
+	require.NoError(t, VerifySignature(pubHex, payload, preSig), "auditor.pub must still verify signatures after priv migration")
+
+	// Resolved external private key must sign payloads that auditor.pub can verify.
+	resolved := ResolveAuditorPrivKeyPath(projectRoot)
+	postSigner, err := NewAuditorSigner(resolved)
+	require.NoError(t, err)
+	postSig, err := postSigner.Sign(payload)
+	require.NoError(t, err)
+	require.NoError(t, VerifySignature(pubHex, payload, postSig), "post-migration signatures must verify with project auditor.pub")
+	assert.False(t, fileutil.Exists(srcPath), "project-root auditor.priv must remain absent after migration")
+}
