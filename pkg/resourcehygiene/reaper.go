@@ -377,12 +377,35 @@ func ExecuteHygiene(projectRoot string, opts HygieneOptions) (*HygieneExecutionR
 	}
 
 	if opts.ReapMetrics {
-		cnt, bytes, paths, err := ReapAgedMetrics(projectRoot, opts.MetricsMaxAge, opts.DryRun)
+		cnt, bytes, reapedPaths, err := ReapAgedMetrics(projectRoot, opts.MetricsMaxAge, opts.DryRun)
 		report.MetricsReaped += cnt
 		report.BytesReclaimed += bytes
-		report.ReapedPaths = append(report.ReapedPaths, paths...)
+		report.ReapedPaths = append(report.ReapedPaths, reapedPaths...)
 		if err != nil {
 			report.Errors = append(report.Errors, err.Error())
+		}
+
+		streamsDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StreamsDir)
+		compactRes, compactErr := CompactMetricStreamsToBudget(streamsDir, defaultDirBudget32MB, defaultMetricStreamMaxFileBytes, opts.DryRun)
+		if compactErr != nil {
+			report.Errors = append(report.Errors, compactErr.Error())
+		} else if compactRes != nil {
+			report.MetricsReaped += compactRes.FilesCompacted + compactRes.FilesEvicted
+			report.BytesReclaimed += compactRes.BytesReclaimed
+			for _, p := range compactRes.CompactedPaths {
+				rel, relErr := filepath.Rel(projectRoot, p)
+				if relErr != nil {
+					rel = p
+				}
+				report.ReapedPaths = append(report.ReapedPaths, rel+" (compacted: size)")
+			}
+			for _, p := range compactRes.EvictedPaths {
+				rel, relErr := filepath.Rel(projectRoot, p)
+				if relErr != nil {
+					rel = p
+				}
+				report.ReapedPaths = append(report.ReapedPaths, rel+" (evicted: size)")
+			}
 		}
 	}
 
