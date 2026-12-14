@@ -2,8 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-14
-- **Kernel Decision:** `DEC-1797268153177605000-17048ca5`
-- **Program Traceability:** `GOAL-1795569700241716000-d52f69ff` · `PRI-1797268140579323000-e8730ef9` · `REQ-1797268147021870000-75461bd9` · `CRIT-1797268169625691000-c1bf38c7` · `BLI-1797268212844381000-617326d9`
+- **Initiative:** v0.15.0 Omnichannel Remote Communications & Bidirectional Feed Gateway
 - **Target Packages:** `pkg/agentfeed`, `pkg/agentfeed/bridge`, `pkg/agentfeed/httpapi`, `cmd/zqk/feed`
 
 ---
@@ -14,7 +13,7 @@ Autonomous ZQK agent swarms operate locally via the Knowledge Kernel CAS and the
 
 To enable remote human-in-the-loop steering, asynchronous mobile/chat oversight (Slack, Microsoft Teams, Telegram, Signal), and a zero-dependency browser console (`/chat`), ZQK requires an omnichannel remote communications gateway. Without a unified architecture, each external transport risks fragmenting conversation history, bypassing peer-ack correlation, or introducing unauthenticated HTTP ingress surfaces.
 
-The Strategic Council (`DEC-1797268153177605000-17048ca5`) mandates that **all** remote communication surfaces terminate on the single canonical `agent_feed` (`AGF-*`) bus under strict fail-closed security boundaries.
+The Strategic Council architecture decision for the v0.15.0 Bidirectional Feed Gateway mandates that **all** remote communication surfaces terminate on the single canonical `agent_feed` (`AGF-*`) bus under strict fail-closed security boundaries.
 
 ---
 
