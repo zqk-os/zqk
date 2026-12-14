@@ -1,0 +1,51 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "test-webhook"
+short: "Generate and optionally send a cryptographically signed webhook probe"
+description: |
+  Generates a signed HMAC webhook probe payload for generic, Slack, or Twilio bridge
+  endpoints using a signing secret loaded from an environment variable. Defaults to
+  dry-run preview when --url is omitted, with all secrets strictly redacted.
+
+flags:
+  - name: "channel"
+    shorthand: "c"
+    type: "string"
+    default: "generic"
+    description: "Webhook provider channel (generic, slack, twilio)"
+  - name: "url"
+    type: "string"
+    default: ""
+    description: "Target HTTP/HTTPS webhook URL (omitting defaults to --dry-run)"
+  - name: "secret-env"
+    type: "string"
+    default: ""
+    description: "Environment variable name holding the webhook signing secret"
+  - name: "from"
+    type: "string"
+    default: "operator"
+    description: "Probe sender identifier"
+  - name: "message"
+    type: "string"
+    default: "zqk bridge probe"
+    description: "Probe message text"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Print signed probe headers and body without sending HTTP traffic (default true when --url is empty)"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Preview a signed generic webhook probe without sending HTTP traffic"
+      command: "%s feed bridge test-webhook --channel generic --secret-env ZQK_BRIDGE_SECRET -f json"
+    - comment: "Send a signed Slack webhook probe to a local bridge endpoint"
+      command: "%s feed bridge test-webhook --channel slack --url http://127.0.0.1:8080/webhooks/slack --secret-env SLACK_SIGNING_SECRET -f json"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedBridgeTestWebhook"
+common_flags: true

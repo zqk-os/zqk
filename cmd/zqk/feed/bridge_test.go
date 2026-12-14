@@ -50,7 +50,7 @@ func TestNewBridgeCmd_Wiring(t *testing.T) {
 			for _, sc := range c.Commands() {
 				sub[sc.Name()] = true
 			}
-			for _, want := range []string{bridgeStatusCmdName, bridgeDLQListCmdName, bridgeDLQReplayCmdName} {
+			for _, want := range []string{bridgeStatusCmdName, bridgeDLQListCmdName, bridgeDLQReplayCmdName, bridgeTestWebhookCmdName} {
 				if !sub[want] {
 					t.Fatalf("missing bridge subcommand %q (got %v)", want, sub)
 				}
