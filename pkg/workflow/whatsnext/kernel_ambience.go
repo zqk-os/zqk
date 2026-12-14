@@ -150,6 +150,8 @@ type StrategicAlignmentSnapshot struct {
 	GoalsCount        int     `json:"goals_count,omitempty"`
 	ItemsWithGoals    int     `json:"items_with_goals,omitempty"`
 	ItemsWithoutGoals int     `json:"items_without_goals,omitempty"`
+	ItemsParked       int     `json:"items_parked,omitempty"`
+	ActiveVision      string  `json:"active_vision,omitempty"`
 	SourcePath        string  `json:"source_path,omitempty"`
 	MeasuredAt        string  `json:"measured_at,omitempty"`
 	Note              string  `json:"note,omitempty"`
@@ -543,13 +545,16 @@ func EnrichStrategicAlignment(amb *KernelAmbience, projectRoot string) {
 		}
 	}
 	snap.GoalsCount = firstInt(raw, "goals_count")
+	snap.ActiveVision = firstString(raw, "active_vision")
 	if gw, ok := raw["goal_work"].(map[string]any); ok {
 		snap.ItemsWithGoals = firstInt(gw, "items_with_goals")
 		snap.ItemsWithoutGoals = firstInt(gw, "items_without_goals")
+		snap.ItemsParked = firstInt(gw, "items_parked")
 	} else if nested, ok := raw["alignment"].(map[string]any); ok {
 		if gw, ok := nested["goal_work"].(map[string]any); ok {
 			snap.ItemsWithGoals = firstInt(gw, "items_with_goals")
 			snap.ItemsWithoutGoals = firstInt(gw, "items_without_goals")
+			snap.ItemsParked = firstInt(gw, "items_parked")
 		}
 	}
 	amb.StrategicAlignment = snap
@@ -722,6 +727,17 @@ func firstInt(m map[string]any, keys ...string) int {
 		}
 	}
 	return 0
+}
+
+func firstString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 // LoadEmployedWorkflowHints lists active workflows, preferring those linked from the

@@ -37,7 +37,7 @@ func TestNewAlignCmd(t *testing.T) {
 func TestAlignCommandFlags(t *testing.T) {
 	t.Parallel()
 	cmd := NewAlignCmd()
-	for _, name := range []string{"gaps", "goal", "score", "dashboard"} {
+	for _, name := range []string{"gaps", "goal", "score", "dashboard", "include-inactive", "vision"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Errorf("command should have --%s flag", name)
 		}
@@ -115,7 +115,7 @@ func TestRunAlign_PersistsAlignCacheAtomicallyWithComputedAt(t *testing.T) {
 	cmd.SetOut(&outBuf)
 	initTestAlignContext(t, cmd, proj.Root, store, &outBuf)
 
-	require.NoError(t, runAlign(cmd, false, "", false, false))
+	require.NoError(t, runAlign(cmd, false, "", false, false, false, ""))
 	after := time.Now().UTC().Add(time.Second)
 
 	cachePath := filepath.Join(proj.Root, paths.ProjectDataDir, pkgsystem.AlignLatestRelPath)
@@ -178,7 +178,7 @@ func TestRunAlign_GoalFilterDoesNotOverwriteGlobalCache(t *testing.T) {
 	cmd.SetOut(&outBuf)
 	initTestAlignContext(t, cmd, proj.Root, store, &outBuf)
 
-	require.NoError(t, runAlign(cmd, false, "GOAL-100", false, false))
+	require.NoError(t, runAlign(cmd, false, "GOAL-100", false, false, false, ""))
 
 	raw, err := fileutil.ReadFile(cachePath)
 	require.NoError(t, err)
@@ -227,7 +227,7 @@ func TestRunAlign_ClearsStaleDoctorAlignmentWarning(t *testing.T) {
 	var alignOut bytes.Buffer
 	alignCmd.SetOut(&alignOut)
 	initTestAlignContext(t, alignCmd, proj.Root, store, &alignOut)
-	require.NoError(t, runAlign(alignCmd, false, "", false, false))
+	require.NoError(t, runAlign(alignCmd, false, "", false, false, false, ""))
 
 	// Doctor now clears the stale warning and reports PASS.
 	chk := checkDoctorAlignment(context.Background(), proj.Root)

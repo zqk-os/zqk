@@ -82,7 +82,7 @@ func TestCycle120_AlignHelpers_CalculationsAndFormatting(t *testing.T) {
 	res := map[string]any{
 		"alignment_score": 85.0,
 	}
-	err := OutputAlignDashboard(cmd, res, 85.0, 10, 8, 2, 3)
+	err := OutputAlignDashboard(cmd, res, 85.0, 10, 8, 2, 0, 3, "VIS-1")
 	require.NoError(t, err)
 
 	// OutputAlignTable table output

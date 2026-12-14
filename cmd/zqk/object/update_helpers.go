@@ -751,7 +751,7 @@ func refuseManualStatusUnlessOverride(cmd *cobra.Command, proc *cli.Processor, i
 	}
 	if !override {
 		exe := brand.ExecutableName()
-		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status updates are restricted to preserve lifecycle integrity. --file accepts partial patches or unchanged fields, while changing 'status' must use '%s object promote|demote|park <id>' to move through the lifecycle state machine. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
+		return cli.Guard(cmd).Require(false, fmt.Sprintf("manual status updates are restricted to preserve lifecycle integrity. --file accepts partial patches or unchanged fields, while changing 'status' must use '%s object promote|demote|park|activate|deactivate <id>' to move through the lifecycle state machine. Human interactive TTY snap-remedy (--override) is blocked for non-TTY/agent shells", exe)).Return()
 	}
 	return enforceOverrideFrictionFromFlags(cmd, proc, id, objKind, "")
 }

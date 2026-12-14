@@ -607,7 +607,7 @@ func TestSystemDiagnostic_AlignHelpers(t *testing.T) {
 	cmd.SetErr(buf)
 	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), buf))
 
-	err := OutputAlignDashboard(cmd, map[string]any{}, 85.0, 10, 8, 2, 3)
+	err := OutputAlignDashboard(cmd, map[string]any{}, 85.0, 10, 8, 2, 0, 3, "VIS-1")
 	assert.NoError(t, err)
 	assert.Contains(t, buf.String(), "SYSTEM ALIGNMENT DASHBOARD")
 
@@ -618,7 +618,7 @@ func TestSystemDiagnostic_AlignHelpers(t *testing.T) {
 	if err := jsonCmd.Flags().Set("format", "json"); err != nil {
 		t.Logf("set format err: %v", err)
 	}
-	err = OutputAlignDashboard(jsonCmd, map[string]any{}, 85.0, 10, 8, 2, 3)
+	err = OutputAlignDashboard(jsonCmd, map[string]any{}, 85.0, 10, 8, 2, 0, 3, "VIS-1")
 	assert.NoError(t, err)
 	assert.Contains(t, jsonBuf.String(), "overall_alignment_score")
 

@@ -107,6 +107,14 @@ func (b *VisionLifecycleBuilder) addVisionLifecycleData() {
 
 	b.AddTransition(objects.Transition{
 		From:        "active",
+		To:          "draft",
+		Description: "Deactivate vision without archiving (park direction; reversible)",
+		Manual:      true,
+		Auto:        false,
+	})
+
+	b.AddTransition(objects.Transition{
+		From:        "active",
 		To:          "archived",
 		Description: "Vision is archived (no longer active)",
 		Manual:      true,
