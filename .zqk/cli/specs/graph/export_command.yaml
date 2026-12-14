@@ -9,7 +9,7 @@ flags:
       shorthand: f
       type: string
       default: databook
-      description: "Export format: databook (JSON-LD), turtle (RDF), or json-ld"
+      description: "Export format (databook, turtle, json-ld)"
     - name: kind
       shorthand: k
       type: string
@@ -25,4 +25,4 @@ help:
         - comment: Export objects as W3C RDF Turtle
           command: zqk graph export --format turtle
 run_e: runExport
-common_flags: true
+common_flags: false

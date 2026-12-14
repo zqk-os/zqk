@@ -156,10 +156,10 @@ func TestCycle100_RunQuery_StdinReadErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read query from stdin")
 
-	// Stdin error via flag -f "-"
+	// Stdin error via flag --file "-"
 	cmdFlagStdin := NewQueryCmd()
 	cmdFlagStdin.SetIn(&cycle100ErrReader{})
-	cmdFlagStdin.SetArgs([]string{"-f", "-"})
+	cmdFlagStdin.SetArgs([]string{"--file", "-"})
 	err = cmdFlagStdin.Execute()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read query from stdin")

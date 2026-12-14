@@ -12,11 +12,11 @@ args:
   max: 1
 flags:
   - name: file
-    shorthand: "f"
     type: string
     default: ""
     description: Path to file containing ZPARQL query
   - name: format
+    shorthand: "f"
     type: string
     default: "table"
     description: Output format (table, json, yaml)
@@ -24,10 +24,10 @@ help:
   examples:
     - comment: "Find all planned backlog items"
       command: "%s query \"MATCH (b:backlog_item) WHERE b.status == 'planned' RETURN b.id, b.title;\""
-    - comment: "Multi-hop plan and criteria traversal"
-      command: "%s query \"MATCH (p:priority_plan)-[:items]->(b:backlog_item)-[:criteria_refs]->(c:criteria) RETURN p.title AS plan, b.id AS bli, c.title AS criterion;\""
+    - comment: "Multi-hop backlog, requirement, and criteria traversal"
+      command: "%s query \"MATCH (b:backlog_item)-[:requirement_refs]->(r:requirement)-[:criteria_refs]->(c:criteria) RETURN b.id AS bli, r.id AS req, c.title AS criterion;\""
     - comment: "Query from file formatted as JSON"
-      command: "%s query -f query.zparql --format json"
+      command: "%s query --file query.zparql -f json"
 common_flags: false
 requires_storage: false
 requires_session: false

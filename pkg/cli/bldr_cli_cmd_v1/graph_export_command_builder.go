@@ -5,7 +5,6 @@ package bldr_cli_cmd_v1
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
-	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 // NewGraphExportCommandBuilder creates a new graph_export command
@@ -18,10 +17,10 @@ func NewGraphExportCommandBuilder() *cobra.Command {
 	help.AddExample("Export objects as W3C RDF Turtle", "zqk graph export --format turtle")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
-	builder.AddStringFlag("format", "f", "databook", "Export format: databook (JSON-LD), turtle (RDF), or json-ld")
+	builder.AddStringFlag("format", "f", "databook", "Export format (databook, turtle, json-ld)")
 	builder.AddStringFlag("kind", "k", "", "Filter exported objects by kind (optional)")
 	builder.AddStringFlag("output", "o", "", "Write output to file path instead of stdout")
-	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
+	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd
 }
