@@ -132,19 +132,19 @@ fields:
         - access:confidential
     checklist:
       authority: owner.
-      automation_hooks: used for linking backlog item to codebase.
+      automation_hooks: used for linking backlog item to codebase and resolving commit_hashes in nested or sibling git repositories.
       cardinality: many
       criticality: association
       default: []
       dependencies: source code.
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: List of codebase locations (files/packages) associated with this item.
+      purpose: Paths to a git repository used to resolve commit_hashes (absolute or relative to the kernel project root). May also list associated codebase locations (files/packages).
       security: non-sensitive
       system_usage:
         - traceability
         - context
-      validation: list of file paths or package names.
+      validation: list of git repository paths (preferred for commit evidence) and/or file paths or package names.
     field_profile_code: BLI-036
     permissions: rwx
     semantic_type: statement
@@ -168,14 +168,15 @@ fields:
       dependencies: Version control repository (Git, SVN, Mercurial, Perforce, etc.).
       observability: "yes"
       origin_lifecycle: mutable
-      purpose: Version control system commit identifiers that implement or relate to this backlog item.
+      purpose: Version control system commit identifiers that implement or relate to this backlog item. Cross-repo work may use "<repo_path>:<sha>" entries resolved against that repository.
       security: non-sensitive
       system_usage:
         - traceability
         - code-to-project graph
       validation: |
-        Must be valid VCS commit identifiers. Format depends on VCS system:
+        Must be valid VCS commit identifiers, optionally prefixed with a repository path for cross-repo evidence:
         - Git: SHA-1 hash (40 chars) or short hash (7+ chars)
+        - Cross-repo: <repo_path>:<sha> (repo_path absolute or relative to the kernel project root)
         - SVN: Revision number (numeric)
         - Mercurial: Hex hash (40 chars)
         - Perforce: Changelist number (numeric)
@@ -190,7 +191,7 @@ fields:
       - filterable
     type: list
     validation:
-      pattern: ^[A-Za-z0-9_-]{1,40}$
+      pattern: ^(?:/?[A-Za-z0-9_./~-]+:)?[A-Za-z0-9_-]{1,40}$
       required: false
   code_reference_refs:
     access:

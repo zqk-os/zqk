@@ -154,19 +154,19 @@ func (b *BacklogItemBuilder) addBacklogItemFields() {
 			Dependencies("Version control repository (Git, SVN, Mercurial, Perforce, etc.).").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("Version control system commit identifiers that implement or relate to this backlog item.").
+			Purpose("Version control system commit identifiers that implement or relate to this backlog item. Cross-repo work may use \"<repo_path>:<sha>\" entries resolved against that repository.").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"traceability",
 				"code-to-project graph",
 			}).
-			Validation("Must be valid VCS commit identifiers. Format depends on VCS system:\n- Git: SHA-1 hash (40 chars) or short hash (7+ chars)\n- SVN: Revision number (numeric)\n- Mercurial: Hex hash (40 chars)\n- Perforce: Changelist number (numeric)\n- Other: Alphanumeric string, 1-40 characters\n").
+			Validation("Must be valid VCS commit identifiers, optionally prefixed with a repository path for cross-repo evidence:\n- Git: SHA-1 hash (40 chars) or short hash (7+ chars)\n- Cross-repo: <repo_path>:<sha> (repo_path absolute or relative to the kernel project root)\n- SVN: Revision number (numeric)\n- Mercurial: Hex hash (40 chars)\n- Perforce: Changelist number (numeric)\n- Other: Alphanumeric string, 1-40 characters\n").
 			Build()).
 		WithAccess(builders.NewAccessBuilder().
 			Requires("access:confidential").
 			Build()).
 		WithValidation(builders.NewValidationBuilder().
-			Pattern(`^[A-Za-z0-9_-]{1,40}$`).
+			Pattern(`^(?:/?[A-Za-z0-9_./~-]+:)?[A-Za-z0-9_-]{1,40}$`).
 			Required(false).
 			Build()).
 		WithTraits("readable", "writable", "modifiable", "filterable").
@@ -778,20 +778,20 @@ func (b *BacklogItemBuilder) addBacklogItemFields() {
 	b.AddFieldBuilder(builders.NewFieldBuilder("code_location", "list").
 		WithChecklist(builders.NewChecklistBuilder().
 			Authority("owner.").
-			AutomationHooks("used for linking backlog item to codebase.").
+			AutomationHooks("used for linking backlog item to codebase and resolving commit_hashes in nested or sibling git repositories.").
 			Cardinality("many").
 			Criticality("association").
 			Default([]any{}).
 			Dependencies("source code.").
 			Lifecycle("mutable").
 			Observability("yes").
-			Purpose("List of codebase locations (files/packages) associated with this item.").
+			Purpose("Paths to a git repository used to resolve commit_hashes (absolute or relative to the kernel project root). May also list associated codebase locations (files/packages).").
 			Security("non-sensitive").
 			SystemUsage([]any{
 				"traceability",
 				"context",
 			}).
-			Validation("list of file paths or package names.").
+			Validation("list of git repository paths (preferred for commit evidence) and/or file paths or package names.").
 			Build()).
 		WithAccess(builders.NewAccessBuilder().
 			Requires("access:confidential").
