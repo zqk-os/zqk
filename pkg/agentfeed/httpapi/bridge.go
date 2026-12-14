@@ -2,15 +2,56 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
+	"mime"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
+
+const (
+	defaultBridgeEgressTimeout = 10 * time.Second
+
+	headerContentType        = "Content-Type"
+	headerXForwardedProto    = "X-Forwarded-Proto"
+	headerXForwardedHost     = "X-Forwarded-Host"
+	mediaTypeFormURLEncoded  = "application/x-www-form-urlencoded"
+	schemeHTTP               = "http"
+	schemeHTTPS              = "https"
+	fieldKeyChannel          = "channel"
+	fieldKeyExternalID       = "external_id"
+	fieldKeyFromUser         = "from_user"
+	fieldKeyThreadID         = "thread_id"
+	fieldKeyAccountID        = "account_id"
+	fieldKeyEgressDispatched = "egress_dispatched"
+	fieldKeyEgressError      = "egress_error"
+)
+
+// DispatchBridgeEgress dispatches an outbound bridge message via the configured
+// EgressRouter with a bounded timeout. Fails closed when EgressRouter is nil.
+func (s *Server) DispatchBridgeEgress(ctx context.Context, msg bridge.EgressMessage) error {
+	if s == nil || s.cfg.EgressRouter == nil {
+		return errfmt.Errorf("httpapi: bridge egress router not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout := s.cfg.BridgeEgressTimeout
+	if timeout <= 0 {
+		timeout = defaultBridgeEgressTimeout
+	}
+	dispatchCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return s.cfg.EgressRouter.Dispatch(dispatchCtx, msg)
+}
 
 func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -23,7 +64,7 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bridge channel path parameter is required")
 		return
 	}
-	if err := validateSafeField("channel", channel); err != nil {
+	if err := validateSafeField(fieldKeyChannel, channel); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -43,11 +84,46 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, err := bridge.Parse(channel, body)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	msg, parseErr := bridge.Parse(channel, body)
+
+	var binding bridge.IdentityBinding
+	if s.cfg.BridgeSecurity != nil {
+		var formParams url.Values
+		if isFormURLEncoded(r.Header.Get(headerContentType)) {
+			if parsed, qerr := url.ParseQuery(string(body)); qerr == nil {
+				formParams = parsed
+			}
+		}
+		verifyInput := bridge.WebhookVerifyInput{
+			Channel:    bridge.Channel(strings.ToLower(channel)),
+			Headers:    r.Header,
+			Body:       body,
+			RequestURL: resolveBridgeRequestURL(r),
+			FormParams: formParams,
+			SenderID:   msg.FromUser,
+		}
+		var authErr error
+		binding, authErr = s.cfg.BridgeSecurity.Authorize(verifyInput)
+		if authErr != nil {
+			status, clientMsg := classifyBridgeAuthError(authErr)
+			writeErr(w, status, clientMsg)
+			return
+		}
+	}
+
+	if parseErr != nil {
+		writeErr(w, http.StatusBadRequest, parseErr.Error())
 		return
 	}
+
+	if binding.AccountID != "" {
+		if binding.AgentID != "" {
+			msg.AgentID = binding.AgentID
+		} else if strings.TrimSpace(msg.AgentID) == "" {
+			msg.AgentID = binding.AccountID
+		}
+	}
+
 	if !validateAgentPair(w, msg.AgentID, msg.ToAgentID) {
 		return
 	}
@@ -56,6 +132,12 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if binding.AccountID != "" {
+		in.Sender = binding.AccountID
+		if binding.PersonaRef != "" {
+			in.PersonaRef = binding.PersonaRef
+		}
 	}
 	if in.AgentID == "" {
 		in.AgentID = defaultAgentID
@@ -76,21 +158,102 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 		agentfeed.JSONFieldAgentID:   in.AgentID,
 		agentfeed.JSONFieldSender:    in.Sender,
 		objects.FieldKeyEventType:    in.EventType,
-		"channel":                    string(msg.Channel),
+		fieldKeyChannel:              string(msg.Channel),
 	}
 	if msg.ExternalID != "" {
-		out["external_id"] = msg.ExternalID
+		out[fieldKeyExternalID] = msg.ExternalID
 	}
 	if msg.FromUser != "" {
-		out["from_user"] = msg.FromUser
+		out[fieldKeyFromUser] = msg.FromUser
 	}
 	if msg.ThreadID != "" {
-		out["thread_id"] = msg.ThreadID
+		out[fieldKeyThreadID] = msg.ThreadID
 	}
 	if in.InReplyTo != "" {
 		out[agentfeed.JSONFieldInReplyTo] = in.InReplyTo
 	}
+	if binding.AccountID != "" {
+		out[fieldKeyAccountID] = binding.AccountID
+		if binding.PersonaRef != "" {
+			out[objects.FieldKeyPersonaRef] = binding.PersonaRef
+		}
+	}
 
 	s.attachPeerWake(r.Context(), out, in.Message, in.AgentID, in.ToAgentID, res)
+
+	if s.cfg.EgressRouter != nil && s.cfg.BridgeReplyHook != nil {
+		if reply := s.cfg.BridgeReplyHook(r.Context(), msg, binding, res.EventID); reply != nil {
+			if derr := s.DispatchBridgeEgress(r.Context(), *reply); derr != nil {
+				out[fieldKeyEgressDispatched] = false
+				out[fieldKeyEgressError] = derr.Error()
+			} else {
+				out[fieldKeyEgressDispatched] = true
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, out)
+}
+
+func isFormURLEncoded(contentType string) bool {
+	ct := strings.TrimSpace(contentType)
+	if ct == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(mediaType, mediaTypeFormURLEncoded)
+}
+
+func resolveBridgeRequestURL(r *http.Request) string {
+	if r == nil || r.URL == nil {
+		return ""
+	}
+	if r.URL.Scheme != "" && r.URL.Host != "" {
+		return r.URL.String()
+	}
+	scheme := schemeHTTP
+	if fwdProto := strings.TrimSpace(r.Header.Get(headerXForwardedProto)); fwdProto != "" {
+		if idx := strings.Index(fwdProto, ","); idx >= 0 {
+			fwdProto = fwdProto[:idx]
+		}
+		if s := strings.TrimSpace(fwdProto); s != "" {
+			scheme = s
+		}
+	} else if r.TLS != nil {
+		scheme = schemeHTTPS
+	}
+	host := strings.TrimSpace(r.Header.Get(headerXForwardedHost))
+	if host == "" {
+		host = strings.TrimSpace(r.Host)
+	}
+	if host == "" {
+		return r.URL.String()
+	}
+	return scheme + "://" + host + r.URL.RequestURI()
+}
+
+func classifyBridgeAuthError(err error) (int, string) {
+	switch {
+	case errors.Is(err, bridge.ErrSenderNotAllowed):
+		return http.StatusForbidden, "forbidden: sender not allowlisted"
+	case errors.Is(err, bridge.ErrReplayWindowExpired):
+		return http.StatusUnauthorized, "unauthorized: webhook timestamp outside replay window"
+	case errors.Is(err, bridge.ErrMissingTimestamp):
+		return http.StatusUnauthorized, "unauthorized: missing replay timestamp"
+	case errors.Is(err, bridge.ErrInvalidTimestamp):
+		return http.StatusUnauthorized, "unauthorized: malformed replay timestamp"
+	case errors.Is(err, bridge.ErrMissingSignature):
+		return http.StatusUnauthorized, "unauthorized: missing webhook signature"
+	case errors.Is(err, bridge.ErrInvalidSignature):
+		return http.StatusUnauthorized, "unauthorized: invalid webhook signature"
+	case errors.Is(err, bridge.ErrMissingSecret):
+		return http.StatusUnauthorized, "unauthorized: webhook signing secret not configured"
+	case errors.Is(err, bridge.ErrVerifierNotConfigured):
+		return http.StatusUnauthorized, "unauthorized: bridge channel verifier not configured"
+	default:
+		return http.StatusUnauthorized, "unauthorized: bridge security verification failed"
+	}
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -58,6 +59,16 @@ type Config struct {
 	StreamKeepaliveInterval time.Duration
 	// Logger for MCP probe diagnostics; optional.
 	Logger logging.Logger
+	// BridgeSecurity when non-nil enforces fail-closed cryptographic HMAC signature
+	// verification and explicit sender allowlist resolution on /v1/bridge/{channel}.
+	BridgeSecurity *bridge.SecurityGate
+	// EgressRouter optionally enables outbound bridge reply dispatch.
+	EgressRouter *bridge.EgressRouter
+	// BridgeReplyHook optionally computes an outbound EgressMessage to dispatch via
+	// EgressRouter after a bridge ingress event is accepted onto agent_feed.
+	BridgeReplyHook func(ctx context.Context, msg bridge.IngressMessage, binding bridge.IdentityBinding, eventID string) *bridge.EgressMessage
+	// BridgeEgressTimeout bounds outbound bridge egress dispatch (default 10s).
+	BridgeEgressTimeout time.Duration
 }
 
 // Server is a long-lived HTTP listener for feed operations.
@@ -92,7 +103,11 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc(pathFeedWake, s.withAuth(s.handleWake))
 	s.mux.HandleFunc(pathWebChat, s.withAuth(s.handleWebChat))
 	s.mux.HandleFunc(pathFeedStream, s.withAuth(s.handleFeedStream))
-	s.mux.HandleFunc(pathBridgePrefix, s.withAuth(s.handleBridgeIngress))
+	if cfg.BridgeSecurity != nil {
+		s.mux.HandleFunc(pathBridgePrefix, s.handleBridgeIngress)
+	} else {
+		s.mux.HandleFunc(pathBridgePrefix, s.withAuth(s.handleBridgeIngress))
+	}
 	s.server = &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           s.mux,
@@ -109,6 +124,14 @@ func (s *Server) HTTPServer() *http.Server { return s.server }
 
 // Handler returns the HTTP handler (for tests).
 func (s *Server) Handler() http.Handler { return s.mux }
+
+// EgressRouter returns the configured outbound bridge EgressRouter, if any.
+func (s *Server) EgressRouter() *bridge.EgressRouter {
+	if s == nil {
+		return nil
+	}
+	return s.cfg.EgressRouter
+}
 
 // ListenAndServe runs until ctx is cancelled or the listener fails.
 func (s *Server) ListenAndServe(ctx context.Context) error {
@@ -251,7 +274,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 				"post": map[string]any{
 					objects.FieldKeySummary: "Ingest external messaging webhook payload onto agent_feed",
 					"parameters": []map[string]any{
-						{"name": "channel", "in": "path", "required": true, "description": "Registered bridge channel (slack, teams, telegram, signal, generic)"},
+						{"name": "channel", "in": "path", "required": true, "description": "Registered bridge channel (slack, teams, telegram, signal, sms, generic)"},
 					},
 				},
 			},
