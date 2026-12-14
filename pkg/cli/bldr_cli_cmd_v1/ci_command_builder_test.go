@@ -22,3 +22,16 @@ func TestNewCiReleasePreflightCommandBuilder(t *testing.T) {
 		}
 	}
 }
+
+func TestNewCiReleaseNotesCommandBuilder(t *testing.T) {
+	t.Parallel()
+	cmd := NewCiReleaseNotesCommandBuilder()
+	if cmd == nil || cmd.Use != "release-notes" {
+		t.Fatalf("NewCiReleaseNotesCommandBuilder Use=%v", cmd)
+	}
+	for _, flagName := range []string{"version", "from", "to", "date", "output", "dry-run", "force", "strip-internal-ids", "repo-root", "format"} {
+		if cmd.Flags().Lookup(flagName) == nil {
+			t.Fatalf("expected flag %q on release-notes command", flagName)
+		}
+	}
+}
