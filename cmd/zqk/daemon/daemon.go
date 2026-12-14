@@ -649,7 +649,7 @@ func adoptRunningOverseerForRoot(ctx context.Context, projectRoot string) (int, 
 			return err
 		},
 		func(pid int) error {
-			return syscall.Kill(pid, syscall.SIGTERM)
+			return terminatePID(pid)
 		},
 		3*time.Second,
 		100*time.Millisecond,
