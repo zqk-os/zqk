@@ -47,10 +47,10 @@ while [ $# -gt 0 ]; do
 done
 
 case "$SHARD" in
-	all|gates-and-core|cli-agent-and-system|cli-commands|storage)
+	all|gates-and-core|cli-agent|cli-system|cli-agent-and-system|cli-commands|storage)
 		;;
 	*)
-		printf '%s\n' "unknown --shard value: $SHARD (expected: all, gates-and-core, cli-agent-and-system, cli-commands, storage)" >&2
+		printf '%s\n' "unknown --shard value: $SHARD (expected: all, gates-and-core, cli-agent, cli-system, cli-agent-and-system, cli-commands, storage)" >&2
 		exit 2
 		;;
 esac
@@ -282,7 +282,8 @@ fi
 		export "${BRAND_ENV_PREFIX}_SHARED_TEST_BIN=$TMP_BIN"
 	fi
 
-	# 4. Run public CLI commands test suite (split across cli-commands and cli-agent-and-system shards)
+	# 4. Run public CLI commands test suite (split across cli-commands / cli-agent / cli-system shards).
+	# cli-agent-and-system remains as a compatibility alias that runs both heavy suites sequentially.
 	if [ "$SHARD" = "all" ] || [ "$SHARD" = "cli-commands" ]; then
 		go test -short -p 2 -timeout 20m \
 			./cmd/zqk/app ./cmd/zqk/test ./cmd/zqk/docman ./cmd/zqk/automation \
@@ -291,8 +292,11 @@ fi
 			./cmd/zqk/domain ./cmd/zqk/ambient ./cmd/zqk/swarm ./cmd/zqk/spec ./cmd/zqk/keystore
 	fi
 
-	if [ "$SHARD" = "all" ] || [ "$SHARD" = "cli-agent-and-system" ]; then
+	if [ "$SHARD" = "all" ] || [ "$SHARD" = "cli-agent" ] || [ "$SHARD" = "cli-agent-and-system" ]; then
 		go test -short -p 2 -timeout 15m ./cmd/zqk/agent
+	fi
+
+	if [ "$SHARD" = "all" ] || [ "$SHARD" = "cli-system" ] || [ "$SHARD" = "cli-agent-and-system" ]; then
 		go test ./cmd/zqk/system -run 'TestInit_Greenfield$|TestInit_Legacy$|TestInit_Greenfield_StarterKernelGraph$|TestInit_Greenfield_NoEnvVars$|TestCheckOutput|TestSystemCheck|TestCommandSpecPolicingAudit|TestCLITaxonomyGovernance|TestRollupCLITaxonomyOverhaul|TestWriteProjectConfigFiles' -timeout 10m
 	fi
 
