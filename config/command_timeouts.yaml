@@ -324,6 +324,14 @@ rules:
     timeout: 2m
     idle_shutdown_duration: 2m
 
+  # Resource hygiene sweeps (system resource-hygiene / SCH-resource-hygiene): walks .zqk (~44k+ files)
+  # to reap stale locks, orphaned temps, scorecards, logs, and aged metrics; allow 3m so sweeps never
+  # hit the ~10-11s metrics baseline clamp or 10s idle watchdog.
+  - pattern: "system resource-hygiene"
+    timeout: 3m
+    idle_shutdown_duration: 3m
+    child_max_timeout_exempt: true
+
   # MCP diagnostics (mcp doctor): runs 3 stdio server probes + cross-root/sovereignty checks;
   # under host load it can exceed the 10s default CLI timeout.
   - pattern: "mcp doctor"

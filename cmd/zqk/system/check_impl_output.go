@@ -21,6 +21,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -112,6 +113,12 @@ func outputResults(cmd *cobra.Command, ctx *cli.Context, results []CheckResult, 
 			logging.Fluent(logger).Warn("Failed to dispatch violations to inbox").
 				WithError(err).
 				Log()
+		}
+	}
+
+	if cmd != nil {
+		if autoRemedy, _ := cmd.Flags().GetBool("auto-remedy"); autoRemedy {
+			applyAutoRemedyWALReconciliation(ProjectRootOrResolve(ctx.ProjectRoot), results)
 		}
 	}
 
@@ -1042,7 +1049,7 @@ func writeRemedySummary(buf *strings.Builder, cmd *cobra.Command, projectRoot st
 	} else {
 		var actionablePlans []pkgsystem.RemedyPlan
 		for _, p := range plans {
-			if p.ActionType == pkgsystem.ActionRemoveFile || p.ActionType == pkgsystem.ActionSeed || p.Command != "" {
+			if p.ActionType == pkgsystem.ActionRemoveFile || p.ActionType == pkgsystem.ActionSeed || p.ActionType == pkgsystem.ActionReconcileWAL || p.Command != "" {
 				actionablePlans = append(actionablePlans, p)
 			}
 		}
@@ -1059,4 +1066,77 @@ func writeRemedySummary(buf *strings.Builder, cmd *cobra.Command, projectRoot st
 			buf.WriteString("\n")
 		}
 	}
+}
+
+// applyAutoRemedyWALReconciliation runs the audited WAL reconciliation remedy for any
+// eligible Lifecycle WAL mismatch issues in results when --auto-remedy is enabled.
+// For each reconciled object, it strips the resolved WAL mismatch issue in-place and
+// records the audited reconciliation detail in AutoFixed so callers (table, JSON, cache,
+// and pristine verdict) observe the post-reconciliation state immediately.
+func applyAutoRemedyWALReconciliation(projectRoot string, results []CheckResult) int {
+	if projectRoot == emptyValue || len(results) == 0 {
+		return 0
+	}
+
+	var mismatchResults []CheckResult
+	for _, cr := range results {
+		for _, iss := range cr.Issues {
+			if iss.Category == "integrity" && strings.Contains(iss.Message, lifecycle.WALMismatchMessagePrefix) {
+				mismatchResults = append(mismatchResults, cr)
+				break
+			}
+		}
+	}
+	if len(mismatchResults) == 0 {
+		return 0
+	}
+
+	engine := pkgsystem.NewDiagnosticsRemedyEngine(projectRoot)
+	plans, err := engine.Diagnose(context.Background(), mismatchResults)
+	if err != nil || len(plans) == 0 {
+		return 0
+	}
+
+	var walPlans []pkgsystem.RemedyPlan
+	for _, p := range plans {
+		if p.ActionType == pkgsystem.ActionReconcileWAL {
+			walPlans = append(walPlans, p)
+		}
+	}
+	if len(walPlans) == 0 {
+		return 0
+	}
+
+	report, err := engine.Apply(context.Background(), walPlans)
+	if err != nil || report == nil || report.TotalApplied == 0 {
+		return 0
+	}
+
+	appliedByID := make(map[string]string, report.TotalApplied)
+	for _, o := range report.Outcomes {
+		if o.Applied && o.Plan.ActionType == pkgsystem.ActionReconcileWAL {
+			appliedByID[o.Plan.Target] = o.Detail
+		}
+	}
+
+	reconciled := 0
+	for i := 0; i < len(results); i++ {
+		cr := results[i]
+		detail, ok := appliedByID[cr.ObjectID]
+		if !ok {
+			continue
+		}
+		filtered := make([]Issue, 0, len(cr.Issues))
+		for _, iss := range cr.Issues {
+			if iss.Category == "integrity" && strings.Contains(iss.Message, lifecycle.WALMismatchMessagePrefix) {
+				continue
+			}
+			filtered = append(filtered, iss)
+		}
+		cr.Issues = filtered
+		cr.AutoFixed = append(cr.AutoFixed, "Reconciled lifecycle WAL: "+detail)
+		results[i] = cr
+		reconciled++
+	}
+	return reconciled
 }
