@@ -38,6 +38,7 @@ signs:
     args:
       - "sign-blob"
       - "--new-bundle-format=false"
+      - "--use-signing-config=false"
       - "--output-certificate=${certificate}"
       - "--output-signature=${signature}"
       - "${artifact}"
