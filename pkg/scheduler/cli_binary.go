@@ -17,10 +17,14 @@ import (
 // Priority:
 //  1. ZQK_BIN environment variable (explicit operator override)
 //  2. config/zqk.yaml cli.binary_path (explicit project configuration)
-//  3. project-local ./bin/zqk or ./zqk (canonical operational binary)
-//  4. current executable path
-//  5. bare "zqk" (PATH fallback)
+//  3. current executable path (when not running under `go test`)
+//  4. project-local ./bin/zqk, ./zqk, or .zqk/bin/zqk-stable
+//  5. module root ./bin/zqk or .zqk/bin/zqk-stable, then bare "zqk" (PATH fallback)
 func resolveSchedulerCLIBinary(projectRoot string) string {
+	return resolveSchedulerCLIBinaryWith(projectRoot, zqkenv.IsInTest, fileutil.Executable)
+}
+
+func resolveSchedulerCLIBinaryWith(projectRoot string, inTest func() bool, executable func() (string, error)) string {
 	// Honor ZQK_BIN only when the path exists; stale Local CI pins must not block fallbacks.
 	// TRACK: follow-up in kernel backlog
 	if zqkBin := zqkenv.Bin().Get(); zqkBin != emptyValue {
@@ -34,6 +38,15 @@ func resolveSchedulerCLIBinary(projectRoot string) string {
 		return settingsBinary
 	}
 
+	if !inTest() {
+		if exe, err := executable(); err == nil && exe != emptyValue && !isTestBinary(exe) {
+			// Prefer the running binary (including ./bin/zqk, Homebrew, or workshop stable).
+			// Do not flip to another binary on disk: that recreates tip/stable split-brain
+			// for scheduler-spawned children.
+			return exe
+		}
+	}
+
 	if projectRoot != emptyValue {
 		var candidates []string
 		if zqkenv.IsCommunityEdition {
@@ -44,9 +57,9 @@ func resolveSchedulerCLIBinary(projectRoot string) string {
 			)
 		}
 		candidates = append(candidates,
-			filepath.Join(projectRoot, paths.ProjectDataDir, binDirName, brand.ZqkStableName),
 			filepath.Join(projectRoot, binDirName, zqkBinaryName),
 			filepath.Join(projectRoot, zqkBinaryName),
+			filepath.Join(projectRoot, paths.ProjectDataDir, binDirName, brand.ZqkStableName),
 		)
 		for _, candidate := range candidates {
 			if info, err := fileutil.Stat(candidate); err == nil && !info.IsDir() {
@@ -55,8 +68,8 @@ func resolveSchedulerCLIBinary(projectRoot string) string {
 		}
 	}
 
-	// In test mode, never fall back to the running process (which is the test runner)
-	if zqkenv.IsInTest() {
+	// In test mode, never climb to the repo module root or fall back to the test runner.
+	if inTest() {
 		if zqkenv.IsCommunityEdition {
 			return "zcom"
 		}
@@ -74,8 +87,8 @@ func resolveSchedulerCLIBinary(projectRoot string) string {
 				)
 			}
 			candidates = append(candidates,
-				filepath.Join(root, paths.ProjectDataDir, binDirName, brand.ZqkStableName),
 				filepath.Join(root, binDirName, zqkBinaryName),
+				filepath.Join(root, paths.ProjectDataDir, binDirName, brand.ZqkStableName),
 			)
 			for _, candidate := range candidates {
 				if info, err := fileutil.Stat(candidate); err == nil && !info.IsDir() {
@@ -83,13 +96,6 @@ func resolveSchedulerCLIBinary(projectRoot string) string {
 				}
 			}
 		}
-	}
-
-	if exe, err := fileutil.Executable(); err == nil && exe != emptyValue && !isTestBinary(exe) {
-		// Prefer the running binary (including workshop stable). Do not flip stable→tip:
-		// that recreates tip/stable split-brain for scheduler-spawned children.
-		// TRACK: follow-up in kernel backlog
-		return exe
 	}
 
 	if zqkenv.IsCommunityEdition {
