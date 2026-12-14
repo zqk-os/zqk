@@ -1,14 +1,42 @@
 package system
 
 import (
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	pkgsystem "github.com/zqk-os/zqk/pkg/system"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// persistAlignCache atomically writes the latest alignment result to
+// .zqk/state/ambient/align-latest.json so diagnostics (e.g. zqk system doctor)
+// and ambient consumers observe the fresh alignment score and computed_at timestamp.
+func persistAlignCache(projectRoot string, result map[string]any) error {
+	if strings.TrimSpace(projectRoot) == emptyValue {
+		return nil
+	}
+	cachePath := filepath.Join(projectRoot, paths.ProjectDataDir, pkgsystem.AlignLatestRelPath)
+	if err := fileutil.MkdirAll(filepath.Dir(cachePath), paths.DirPerm755); err != nil {
+		return errfmt.Newf("create ambient alignment directory").Wrap(err)
+	}
+	data, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return errfmt.Newf("marshal alignment cache").Wrap(err)
+	}
+	data = append(data, '\n')
+	if err := fileutil.WriteFileAtomic(cachePath, data, paths.FilePerm644); err != nil {
+		return errfmt.Newf("write alignment cache").Wrap(err)
+	}
+	return nil
+}
 
 // GoalRefsFromObject extracts goal references from an object
 func GoalRefsFromObject(obj map[string]any) map[string]bool {

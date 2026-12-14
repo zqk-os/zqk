@@ -531,13 +531,23 @@ func checkDoctorSkills(_ context.Context, projectRoot string) DoctorCheck {
 
 type doctorAlignCachePayload struct {
 	AlignmentScore *float64 `json:"alignment_score"`
+	ComputedAt     string   `json:"computed_at"`
 	Alignment      *struct {
 		AlignmentScore *float64 `json:"alignment_score"`
 	} `json:"alignment"`
 }
 
+func alignCacheMeasuredAt(computedAt string, fallback time.Time) time.Time {
+	if raw := strings.TrimSpace(computedAt); raw != emptyValue {
+		if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			return ts
+		}
+	}
+	return fallback
+}
+
 func checkDoctorAlignment(_ context.Context, projectRoot string) DoctorCheck {
-	cachePath := filepath.Join(projectRoot, paths.ProjectDataDir, "state", "ambient", "align-latest.json")
+	cachePath := filepath.Join(projectRoot, paths.ProjectDataDir, pkgsystem.AlignLatestRelPath)
 	info, err := fileutil.Stat(cachePath)
 	if err != nil {
 		return DoctorCheck{
@@ -583,7 +593,11 @@ func checkDoctorAlignment(_ context.Context, projectRoot string) DoctorCheck {
 		}
 	}
 
-	age := time.Since(info.ModTime())
+	measuredAt := alignCacheMeasuredAt(payload.ComputedAt, info.ModTime())
+	age := time.Since(measuredAt)
+	if age < 0 {
+		age = 0
+	}
 	if age > doctorAlignmentMaxAge {
 		return DoctorCheck{
 			Name:        doctorCheckAlignment,
