@@ -5,11 +5,31 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
-	"regexp"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+const (
+	goExt = ".go"
+)
+
+// GoASTExtractor is the built-in ASTExtractor adapter for Go source files using go/parser.
+type GoASTExtractor struct{}
+
+// NewGoASTExtractor constructs the built-in Go ASTExtractor adapter.
+func NewGoASTExtractor() *GoASTExtractor {
+	return &GoASTExtractor{}
+}
+
+// Language returns the canonical language identifier ("go").
+func (e *GoASTExtractor) Language() string {
+	return astLangGo
+}
+
+// Extensions returns the Go file extensions handled by this adapter.
+func (e *GoASTExtractor) Extensions() []string {
+	return []string{goExt}
+}
 
 // receiverTypeName extracts clean receiver type name from AST FieldList.
 func receiverTypeName(recv *ast.FieldList) string {
@@ -30,7 +50,7 @@ func receiverTypeName(recv *ast.FieldList) string {
 	return ""
 }
 
-// ASTSearchFile inspects a supported source file (Go, TypeScript/JS, Python, Rust)
+// ASTSearchFile inspects a supported source file via DefaultASTRegistry
 // and returns matching structural declarations.
 func ASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]Match, error) {
 	if len(data) == 0 {
@@ -40,9 +60,21 @@ func ASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]Match, e
 			return nil, err
 		}
 	}
+	if isUnsafeASTInput(data) {
+		return nil, nil
+	}
 
-	if ext := filepath.Ext(filePath); isPolyglotASTExt(ext) {
-		return polyglotASTSearchFile(filePath, data, opts)
+	extractor, ok := DefaultASTRegistry().ForPath(filePath)
+	if !ok {
+		return nil, nil
+	}
+	return extractor.Extract(filePath, data, opts)
+}
+
+// Extract parses Go source data using go/parser and returns matching structural declarations.
+func (e *GoASTExtractor) Extract(filePath string, data []byte, opts SearchOptions) ([]Match, error) {
+	if isUnsafeASTInput(data) {
+		return nil, nil
 	}
 
 	fset := token.NewFileSet()
@@ -52,13 +84,9 @@ func ASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]Match, e
 		return nil, nil
 	}
 
-	var queryRegex *regexp.Regexp
-	if opts.Regex && opts.Query != "" {
-		re, err := regexp.Compile(opts.Query)
-		if err != nil {
-			return nil, err
-		}
-		queryRegex = re
+	queryRegex, err := compileASTQueryRegex(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	lines := bytes.Split(data, []byte("\n"))
@@ -208,5 +236,6 @@ func ASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]Match, e
 		}
 	}
 
+	sortMatchesDeterministically(matches)
 	return matches, nil
 }

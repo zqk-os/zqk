@@ -1,32 +1,14 @@
 package search
 
 import (
-	"bytes"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
 
 // SupportedASTExtensions returns the canonical file extensions supported by
-// ZQK's zero-dependency in-process polyglot AST engine (GH-1219).
-// Prioritizes Go, C, C++, C#, Rust, Java, Kotlin, Swift, Python, TypeScript, Vue.js, React, Ruby, PHP, and Shell.
+// ZQK's zero-dependency in-process polyglot AST extractor registry.
 func SupportedASTExtensions() []string {
-	return []string{
-		".go",
-		".c", ".h",
-		".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
-		".cs",
-		".rs",
-		".java",
-		".kt", ".kts",
-		".swift",
-		".py",
-		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
-		".vue",
-		".rb",
-		".php",
-		".sh", ".bash", ".zsh",
-	}
+	return DefaultASTRegistry().SupportedExtensions()
 }
 
 type polyglotSymbol struct {
@@ -38,15 +20,6 @@ type polyglotSymbol struct {
 }
 
 var (
-	// TypeScript / JavaScript declarations
-	reTSClass     = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
-	reTSInterface = regexp.MustCompile(`^\s*(?:export\s+)?interface\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
-	reTSType      = regexp.MustCompile(`^\s*(?:export\s+)?type\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*=`)
-	reTSEnum      = regexp.MustCompile(`^\s*(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
-	reTSFunc      = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(`)
-	reTSArrowFn   = regexp.MustCompile(`^\s*(?:export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*[^=]+)?=>`)
-	reTSMethod    = regexp.MustCompile(`^\s+(?:(?:public|private|protected|static|readonly|override|abstract|async|get|set)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\([^)]*\)\s*(?::\s*[^{]+)?\{`)
-
 	// Python declarations
 	rePyClass = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|:)`)
 	rePyDef   = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
@@ -60,155 +33,13 @@ var (
 	reRsFn     = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]+"\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)`)
 )
 
-var tsMethodKeywords = map[string]bool{
-	"if": true, "for": true, "while": true, "switch": true, "catch": true,
-	"return": true, "else": true, "try": true, "finally": true, "do": true,
-	"function": true, "class": true, "interface": true, "type": true,
-}
-
 func isPolyglotASTExt(ext string) bool {
-	switch strings.ToLower(ext) {
-	case ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx",
-		".cs", ".rs", ".java", ".kt", ".kts", ".swift", ".py",
-		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue",
-		".rb", ".php", ".sh", ".bash", ".zsh":
-		return true
-	default:
+	norm := normalizeASTExt(ext)
+	if norm == "" || norm == goExt {
 		return false
 	}
-}
-
-func polyglotASTSearchFile(filePath string, data []byte, opts SearchOptions) ([]Match, error) {
-	ext := strings.ToLower(filepath.Ext(filePath))
-	lines := bytes.Split(data, []byte("\n"))
-
-	var syms []polyglotSymbol
-	switch ext {
-	case ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx":
-		syms = extractCCppSymbols(lines)
-	case ".cs":
-		syms = extractCSharpSymbols(lines)
-	case ".java":
-		syms = extractJavaSymbols(lines)
-	case ".kt", ".kts":
-		syms = extractKotlinSymbols(lines)
-	case ".swift":
-		syms = extractSwiftSymbols(lines)
-	case ".vue":
-		syms = extractVueSymbols(lines)
-	case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
-		syms = extractTypeScriptJSSymbols(lines)
-	case ".py":
-		syms = extractPythonSymbols(lines)
-	case ".rs":
-		syms = extractRustSymbols(lines)
-	case ".rb":
-		syms = extractRubySymbols(lines)
-	case ".php":
-		syms = extractPHPSymbols(lines)
-	case ".sh", ".bash", ".zsh":
-		syms = extractShellSymbols(lines)
-	default:
-		return nil, nil
-	}
-
-	var queryRegex *regexp.Regexp
-	if opts.Regex && opts.Query != "" {
-		re, err := regexp.Compile(opts.Query)
-		if err != nil {
-			return nil, err
-		}
-		queryRegex = re
-	}
-
-	numLines := len(lines)
-	var matches []Match
-	for _, sym := range syms {
-		if !matchASTKind(opts.ASTKind, sym.Kind) {
-			continue
-		}
-		if opts.ASTReceiver != "" && (sym.Receiver == "" || !matchASTReceiver(opts.ASTReceiver, sym.Receiver, opts.CaseInsensitive)) {
-			continue
-		}
-		if !matchASTName(opts.Query, sym.Name, queryRegex, opts.CaseInsensitive) {
-			continue
-		}
-
-		lineIdx := sym.Line - 1
-		lineContent := ""
-		if lineIdx >= 0 && lineIdx < numLines {
-			lineContent = string(lines[lineIdx])
-		}
-		before, after := collectASTContext(lines, lineIdx, opts.ContextLines)
-
-		matches = append(matches, Match{
-			File:          filePath,
-			Line:          sym.Line,
-			Column:        sym.Column,
-			EndLine:       sym.Line,
-			LineContent:   lineContent,
-			ContextBefore: before,
-			ContextAfter:  after,
-			SymbolKind:    sym.Kind,
-			SymbolName:    sym.Name,
-			Receiver:      sym.Receiver,
-		})
-	}
-	return matches, nil
-}
-
-func extractTypeScriptJSSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	var currentClass string
-	classDepth := 0
-	braceDepth := 0
-
-	for i, raw := range lines {
-		line := string(raw)
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "/*") {
-			continue
-		}
-
-		lineNo := i + 1
-		if m := reTSClass.FindStringSubmatchIndex(line); m != nil {
-			name := line[m[2]:m[3]]
-			syms = append(syms, polyglotSymbol{Kind: "class", Name: name, Line: lineNo, Column: m[2] + 1})
-			currentClass = name
-			classDepth = braceDepth + 1
-		} else if m := reTSInterface.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "interface", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSType.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "type", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSEnum.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "enum", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSFunc.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSReactWrapper.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSArrowFn.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSMultiArrowFn.FindStringSubmatchIndex(line); m != nil && !strings.Contains(line, ");") {
-			syms = append(syms, polyglotSymbol{Kind: "func", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if currentClass != "" && braceDepth == classDepth {
-			if m := reTSMethod.FindStringSubmatchIndex(line); m != nil {
-				name := line[m[2]:m[3]]
-				if !tsMethodKeywords[name] {
-					syms = append(syms, polyglotSymbol{Kind: "method", Name: name, Receiver: currentClass, Line: lineNo, Column: m[2] + 1})
-				}
-			}
-		}
-
-		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-		if braceDepth < 0 {
-			braceDepth = 0
-		}
-		if currentClass != "" && braceDepth < classDepth {
-			currentClass = ""
-			classDepth = 0
-		}
-	}
-	return syms
+	_, ok := DefaultASTRegistry().ForPath("file" + norm)
+	return ok
 }
 
 func extractPythonSymbols(lines [][]byte) []polyglotSymbol {
@@ -319,6 +150,7 @@ func matchASTName(query, name string, queryRegex *regexp.Regexp, caseInsensitive
 
 var astKindAliases = map[string]map[string]bool{
 	"func":      {"method": true},
+	"function":  {"func": true, "method": true},
 	"type":      {"struct": true, "interface": true, "class": true, "enum": true, "trait": true, "record": true, "union": true},
 	"class":     {"struct": true, "record": true},
 	"struct":    {"class": true, "record": true, "union": true},

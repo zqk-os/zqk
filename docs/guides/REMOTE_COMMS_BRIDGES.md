@@ -266,7 +266,7 @@ ZQK_BRIDGE_ALLOWLIST="+15550101234,U01234567,12345"
 
 ---
 
-## 9. Day-2 Bridge Operations, DLQ Replay & Signed Webhook Probes
+## 9. Day-2 Bridge Operations & Status
 
 Once remote bridges are running in production, operators can inspect adapter health, triage failed outbound deliveries in the dead-letter queue (DLQ), replay messages atomically, and verify webhook signature plumbing using the `zqk feed bridge` command group (also accessible under `zqk agent feed bridge`).
 
@@ -319,7 +319,7 @@ Flags:
 
 Output fields include `dlq_path`, `total`, `returned`, `credentials_redacted` (`true`), `entries` (with sensitive fields redacted), and `channel` when filtered.
 
-### 9.3 Safe DLQ Replay Workflow (`zqk feed bridge dlq-replay`)
+## 10. Safe DLQ Replay Workflow (`zqk feed bridge dlq-replay`)
 
 `zqk feed bridge dlq-replay` dispatches dead-lettered entries through the registered `EgressRegistry` and **atomically rewrites** the DLQ file via durable file replacement so successfully delivered messages are removed while entries that still fail remain safely queued.
 
@@ -355,7 +355,7 @@ Output fields: `dlq_path`, `dry_run`, `total`, `replayed`, `failed`, `remaining`
 | **Permanent (Auth / Config)** | `401 Unauthorized`, `403 Forbidden`, `invalid_auth`, `missing_scope`, or `channel_not_found` | Rotate or repair the relevant environment variable (e.g. `SLACK_BOT_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TWILIO_AUTH_TOKEN`), restart `zqk feed serve`, verify with a probe, then replay. |
 | **Permanent (Target / Payload)** | Invalid recipient `chat_id`/phone number, archived Slack channel, or malformed JSONL line | Inspect with `dlq-list`, fix target routing or quarantine/repair the malformed line in `egress_dlq.jsonl`, then re-run `zqk feed bridge status`. |
 
-### 9.4 Signed Webhook Probes (`zqk feed bridge test-webhook`)
+## 11. Signed Webhook Probes (`zqk feed bridge test-webhook`)
 
 Use `zqk feed bridge test-webhook` to generate and optionally transmit cryptographically signed HMAC webhook probes for `generic`, `slack`, or `twilio` endpoints. The signing secret is loaded strictly by **environment variable name** via `--secret-env` — never passed as a raw CLI argument — preventing credential leakage into shell history, process listings, or terminal logs.
 
@@ -400,7 +400,7 @@ Provider signature headers generated automatically:
 
 JSON output includes `channel`, `dry_run`, `secret_env`, `secret_redacted` (`true`), `credentials_redacted` (`true`), `headers`, `body`, and (for live probes) `url`, `http_status`, `latency_ms`, `ok`, and `response_body` (all scrubbed of secret material).
 
-### 9.5 `zqk feed doctor` Bridge Health Integration & Incident Triage
+## 12. `zqk feed doctor` Bridge Health & Incident Triage
 
 `zqk feed doctor` automatically incorporates live bridge diagnostics under the top-level `bridge_health` object:
 
