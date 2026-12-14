@@ -488,6 +488,7 @@ func DefaultSkillDestinations(projectRoot string, detected []DetectedVendor, all
 		pathExists(filepath.Join(projectRoot, ".agents", "skills")) ||
 		(hasVendor(detected, VendorAgentsMD) && !claudeActive)
 	cursorActive := !claudeActive && (pathExists(filepath.Join(projectRoot, ".cursor")) ||
+		hasVendor(detected, VendorCursor) ||
 		hasVendor(detected, VendorIDE))
 
 	if agentsSkillsActive {

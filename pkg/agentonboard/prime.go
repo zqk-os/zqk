@@ -425,6 +425,152 @@ func mergeClaudeCodeSettingsJSON(existing []byte, projectRoot string) ([]byte, b
 	})
 }
 
+// DefaultCursorHooksJSON returns Cursor native .cursor/hooks.json PreToolUse hooks.
+// Prefer DefaultCursorHooksJSONForRoot when the project root is known so hooks pin an absolute fallback root.
+func DefaultCursorHooksJSON() string {
+	return DefaultCursorHooksJSONForRoot("")
+}
+
+// DefaultCursorHooksJSONForRoot returns Cursor native .cursor/hooks.json PreToolUse hooks
+// pinned to "${CURSOR_PROJECT_DIR:-<absRoot>}/bin/<exe>" with git worktree fallback.
+func DefaultCursorHooksJSONForRoot(projectRoot string) string {
+	root := map[string]any{
+		"version": float64(1),
+		"hooks": map[string]any{
+			"preToolUse": []any{
+				defaultCursorPreSubagentEntry(projectRoot),
+				defaultCursorPreEditEntry(projectRoot),
+				defaultCursorPreCommandEntry(projectRoot),
+			},
+		},
+	}
+	data, err := marshalIndentedJSONLine(root)
+	if err != nil {
+		return "{}\n"
+	}
+	return string(data)
+}
+
+func cursorHookCommand(projectRoot, subcommand string, failClosed bool) string {
+	exe := brand.ExecutableName()
+	var prefix, binExpr string
+	if strings.TrimSpace(projectRoot) != "" {
+		absRoot := projectRoot
+		if resolved, err := filepath.Abs(projectRoot); err == nil {
+			absRoot = resolved
+		}
+		absRoot = filepath.Clean(absRoot)
+		if hasShellDoubleQuoteMeta(absRoot) {
+			prefix = fmt.Sprintf("ROOT=%s; ", posixSingleQuote(absRoot))
+			binExpr = fmt.Sprintf(`"${CURSOR_PROJECT_DIR:-$ROOT}/bin/%s"`, exe)
+		} else {
+			binExpr = fmt.Sprintf(`"${CURSOR_PROJECT_DIR:-%s}/bin/%s"`, absRoot, exe)
+		}
+	} else {
+		binExpr = fmt.Sprintf(`"${CURSOR_PROJECT_DIR:-.}/bin/%s"`, exe)
+	}
+
+	wtFallback := fmt.Sprintf(
+		`if [ ! -x "$BIN" ]; then _GDIR=$(git -C "${CURSOR_PROJECT_DIR:-.}" rev-parse --git-common-dir 2>/dev/null); if [ -n "$_GDIR" ]; then _MAIN=$(cd "${CURSOR_PROJECT_DIR:-.}" && cd "$_GDIR/.." 2>/dev/null && pwd); if [ -n "$_MAIN" ] && [ -x "$_MAIN/bin/%s" ]; then BIN="$_MAIN/bin/%s"; fi; fi; fi; `,
+		exe, exe,
+	)
+
+	if failClosed {
+		return fmt.Sprintf(
+			`%sBIN=%s; %sif [ -x "$BIN" ]; then exec "$BIN" agent hook %s --vendor cursor; else echo "%s %s guard blocked: project binary not executable at $BIN" >&2; exit 2; fi`,
+			prefix, binExpr, wtFallback, subcommand, exe, subcommand,
+		)
+	}
+	return fmt.Sprintf(
+		`%sBIN=%s; %sif [ -x "$BIN" ]; then exec "$BIN" agent hook %s --vendor cursor; else echo "%s %s advisory hook skipped: project binary not executable at $BIN" >&2; exit 0; fi`,
+		prefix, binExpr, wtFallback, subcommand, exe, subcommand,
+	)
+}
+
+func defaultCursorPreSubagentEntry(projectRoot string) map[string]any {
+	return map[string]any{
+		"matcher": "Task|Subagent|Agent",
+		"command": cursorHookCommand(projectRoot, "pre-subagent", false),
+		"timeout": float64(30),
+	}
+}
+
+func defaultCursorPreEditEntry(projectRoot string) map[string]any {
+	return map[string]any{
+		"matcher": "Write|Edit|MultiEdit|StrReplace|NotebookEdit",
+		"command": cursorHookCommand(projectRoot, "pre-edit", true),
+		"timeout": float64(10),
+	}
+}
+
+func defaultCursorPreCommandEntry(projectRoot string) map[string]any {
+	return map[string]any{
+		"matcher": "Shell|Bash",
+		"command": cursorHookCommand(projectRoot, "pre-command", false),
+		"timeout": float64(10),
+	}
+}
+
+func isManagedCursorHookEntry(entry any, commandNeedle string) bool {
+	entryMap, ok := entry.(map[string]any)
+	if !ok {
+		return false
+	}
+	if cmd, ok := entryMap["command"].(string); ok && strings.Contains(cmd, commandNeedle) {
+		return true
+	}
+	return false
+}
+
+func upsertManagedCursorHookEntry(entries []any, canonical map[string]any, commandNeedle string) ([]any, bool) {
+	foundIdx := -1
+	for i, entry := range entries {
+		if isManagedCursorHookEntry(entry, commandNeedle) {
+			foundIdx = i
+			break
+		}
+	}
+	if foundIdx >= 0 {
+		if !jsonDeepEqual(entries[foundIdx], canonical) {
+			entries[foundIdx] = canonical
+			return entries, true
+		}
+		return entries, false
+	}
+	return append(entries, canonical), true
+}
+
+func mergeCursorHooksJSON(existing []byte, projectRoot string) ([]byte, bool, error) {
+	return mergeJSONObjectWith(existing, DefaultCursorHooksJSONForRoot(projectRoot), func(root map[string]any) (bool, error) {
+		changed := false
+		if _, hasVersion := root["version"]; !hasVersion {
+			root["version"] = float64(1)
+			changed = true
+		}
+		hooksMap, ok := root["hooks"].(map[string]any)
+		if !ok || hooksMap == nil {
+			hooksMap = map[string]any{}
+		}
+
+		preToolUse, _ := hooksMap["preToolUse"].([]any)
+		preToolUse, preSubagentChanged := upsertManagedCursorHookEntry(preToolUse, defaultCursorPreSubagentEntry(projectRoot), "agent hook pre-subagent")
+		if preSubagentChanged {
+			changed = true
+		}
+		preToolUse, preEditChanged := upsertManagedCursorHookEntry(preToolUse, defaultCursorPreEditEntry(projectRoot), "agent hook pre-edit")
+		if preEditChanged {
+			changed = true
+		}
+		preToolUse, preCommandChanged := upsertManagedCursorHookEntry(preToolUse, defaultCursorPreCommandEntry(projectRoot), "agent hook pre-command")
+		if preCommandChanged {
+			changed = true
+		}
+		hooksMap["preToolUse"] = preToolUse
+		root["hooks"] = hooksMap
+		return changed, nil
+	})
+}
+
 func mergeAgentHooksJSON(existing []byte) ([]byte, bool, error) {
 	return mergeJSONObjectWith(existing, DefaultAgentHooksJSON(), func(root map[string]any) (bool, error) {
 		defaults, err := unmarshalJSONObject([]byte(DefaultAgentHooksJSON()))
@@ -574,6 +720,36 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 				return out, errfmt.Newf("write Claude Code hooks config %s", claudeSettingsRel).Wrap(err)
 			}
 			out.Written = append(out.Written, claudeSettingsRel)
+		}
+	}
+
+	if hasVendorID(vendors, VendorCursor) {
+		cursorHooksRel := ".cursor/hooks.json"
+		cursorHooksAbs := filepath.Join(projectRoot, filepath.FromSlash(cursorHooksRel))
+		var existing []byte
+		if pathExists(cursorHooksAbs) {
+			var readErr error
+			existing, readErr = fileutil.ReadFile(cursorHooksAbs)
+			if readErr != nil {
+				return out, errfmt.Newf("read Cursor hooks config %s", cursorHooksRel).Wrap(readErr)
+			}
+		}
+		merged, changed, mergeErr := mergeCursorHooksJSON(existing, projectRoot)
+		if mergeErr != nil {
+			return out, errfmt.Newf("merge Cursor hooks config %s", cursorHooksRel).Wrap(mergeErr)
+		}
+		if !changed && !force {
+			out.Skipped = append(out.Skipped, cursorHooksRel)
+		} else if dryRun {
+			out.Written = append(out.Written, cursorHooksRel)
+		} else {
+			if err := fileutil.EnsureDir(filepath.Dir(cursorHooksAbs)); err != nil {
+				return out, errfmt.Newf("ensure dir for %s", cursorHooksRel).Wrap(err)
+			}
+			if err := fileutil.WriteSecureFile(cursorHooksAbs, merged); err != nil {
+				return out, errfmt.Newf("write Cursor hooks config %s", cursorHooksRel).Wrap(err)
+			}
+			out.Written = append(out.Written, cursorHooksRel)
 		}
 	}
 

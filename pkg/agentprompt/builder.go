@@ -143,6 +143,11 @@ type TaskPromptOptions struct {
 	ContextHash string
 	// Constraints declares structured seat boundaries (read_only, no_kernel_writes, no_external_writes) (Issue #2718).
 	Constraints SeatConstraints
+	// PromptTemplateID optionally composes an active CAS prompt_template (PROMPT-*) into the prompt.
+	// Fails closed if the requested template is missing, non-active/archived, or empty.
+	PromptTemplateID string
+	// StrictTokenBudget fails closed when the assembled prompt's estimated tokens exceed TokenBudget (>0).
+	StrictTokenBudget bool
 }
 
 // FormatModelRoutingLine formats the canonical Model Routing line emitted in prompts
@@ -201,6 +206,17 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 	scope := NormalizeContextScope(string(opts.Scope))
 	if opts.Constraints.ReadOnly {
 		opts.WorkClass = WorkClassReadOnly
+	}
+
+	// 0. Optional explicit PROMPT-* template composition (fail-closed on missing/non-active/archived).
+	var promptTemplateSection string
+	templateID := strings.TrimSpace(opts.PromptTemplateID)
+	if templateID != "" {
+		tplTitle, tplBody, tplErr := LoadActivePromptTemplate(ctx, sp, secCtx, templateID)
+		if tplErr != nil {
+			return "", ContextSizeReport{}, nil, tplErr
+		}
+		promptTemplateSection = FormatPromptTemplateSection(templateID, tplTitle, tplBody)
 	}
 
 	// 1. Bound policies (standing + persona) — expanded with active catalog in broad scope.
@@ -400,6 +416,18 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 		addAttr("base_standards", "kernel:base_standards", PrecedenceMerge, false, "omitted for work class/project", "")
 	}
 
+	if promptTemplateSection != "" {
+		payload := promptTemplateSection + "\n"
+		candidates = append(candidates, pipeline.ContextNode{
+			ID:      "prompt_template",
+			Tokens:  len(payload) / 4,
+			Weight:  1.0,
+			IsCore:  true,
+			Payload: payload,
+		})
+		addAttr("prompt_template", "kernel:prompt_template("+templateID+")", PrecedenceMerge, true, "explicit active prompt_template composition", payload)
+	}
+
 	if policySection != "" {
 		payload := policySection + "\n"
 		candidates = append(candidates, pipeline.ContextNode{
@@ -527,6 +555,18 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 	})
 	addAttr("core_footer", "kernel:task_mandates", PrecedenceMerge, true, "standing mandates and delegated task steps", footerPayload)
 
+	if opts.StrictTokenBudget && opts.TokenBudget > 0 {
+		coreTokens := 0
+		for _, c := range candidates {
+			if c.IsCore {
+				coreTokens += c.Tokens
+			}
+		}
+		if coreTokens > opts.TokenBudget {
+			return "", ContextSizeReport{EstimatedTokens: coreTokens}, attributions, fmt.Errorf("prompt token budget overflow (fail-closed): core context requires %d tokens, exceeding ceiling %d", coreTokens, opts.TokenBudget)
+		}
+	}
+
 	selected := pipeline.NewAllocator(budget).Allocate(candidates)
 	var sb strings.Builder
 	sizeReport := ContextSizeReport{
@@ -543,6 +583,9 @@ func BuildTaskPromptWithStats(ctx context.Context, sp storage.ObjectStorageProvi
 		})
 	}
 	sizeReport.EstimatedTokens = sizeReport.TotalChars / 4
+	if opts.StrictTokenBudget && opts.TokenBudget > 0 && sizeReport.EstimatedTokens > opts.TokenBudget {
+		return "", sizeReport, attributions, fmt.Errorf("prompt token budget overflow (fail-closed): estimated %d tokens exceeds ceiling %d", sizeReport.EstimatedTokens, opts.TokenBudget)
+	}
 	return sb.String(), sizeReport, attributions, nil
 }
 

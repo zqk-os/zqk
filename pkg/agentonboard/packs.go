@@ -38,6 +38,12 @@ func vendorAddendum(v Vendor) string {
 - Prefer MCP via `+"`"+`%s mcp serve`+"`"+` over inventing parallel tool bridges.
 - Keep orchestration coordinated via the kernel (feed/scheduler/orchestrate), ensuring proper initialization context is provided.
 `, exe)
+	case VendorCursor:
+		regenCmd := paths.CLIUsage("system", "agent-onboard", "--vendors", "cursor")
+		return fmt.Sprintf(`## Vendor: Cursor
+- Treat `+"`.cursorrules`"+` as regenerable via `+"`%s`"+`; keep durable project intent, requirements, criteria, and backlog items in the Knowledge Kernel.
+- PreToolUse hooks in `+"`.cursor/hooks.json`"+` route subagent launches through `+"`%s agent hook pre-subagent --vendor cursor`"+`, protect kernel paths via `+"`pre-edit`"+`, and enforce search/outbound discipline via `+"`pre-command`"+`.
+`, regenCmd, exe)
 	case VendorClaudeCode:
 		regenCmd := paths.CLIUsage("system", "agent-onboard", "--vendors", "claude_code")
 		return fmt.Sprintf(`## Vendor: Claude Code

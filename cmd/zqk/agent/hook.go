@@ -68,19 +68,31 @@ func NewAgentHookCmd() *cobra.Command {
 func newPreSubagentHookCmd() *cobra.Command {
 	var vendor string
 	var explain bool
+	var templateID string
+	var maxTokens int
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookPreSubagentCommandBuilder(), &cobra.Command{
 		RunE: withHookProcessor(func(cmd *cobra.Command, proc *cli.Processor, in io.Reader, out io.Writer, sec *pkgctx.SecurityContext) error {
-			if explain {
-				return runPreSubagentHookExplain(proc.OperationContext(), sec, proc.Storage(), proc.ProjectRoot(), vendor, in, out)
+			opts := preSubagentHookOpts{
+				templateID: strings.TrimSpace(templateID),
+				maxTokens:  maxTokens,
 			}
-			return runPreSubagentHookWithDeps(proc.OperationContext(), sec, proc.Storage(), proc.ProjectRoot(), vendor, in, out)
+			if explain {
+				return runPreSubagentHookExplainWithOpts(proc.OperationContext(), sec, proc.Storage(), proc.ProjectRoot(), vendor, opts, in, out)
+			}
+			return runPreSubagentHookWithOpts(proc.OperationContext(), sec, proc.Storage(), proc.ProjectRoot(), vendor, opts, in, out)
 		}),
 	})
 	if cmd.Flags().Lookup("vendor") == nil {
-		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, claude_code, generic)")
+		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, claude_code, cursor, generic)")
 	}
 	if cmd.Flags().Lookup("explain") == nil {
 		cmd.Flags().BoolVar(&explain, "explain", false, "Print which kernel objects/blocks contributed to the composed context, their precedence, and why")
+	}
+	if cmd.Flags().Lookup("template") == nil {
+		cmd.Flags().StringVar(&templateID, "template", "", "Optional active CAS prompt_template ID (PROMPT-*) to compose (fails closed if missing or archived)")
+	}
+	if cmd.Flags().Lookup("max-tokens") == nil {
+		cmd.Flags().IntVar(&maxTokens, "max-tokens", 0, "Optional fail-closed token budget ceiling for composed context")
 	}
 	return cmd
 }
@@ -111,11 +123,14 @@ type antigravityHookOutput struct {
 }
 
 type claudeCodeHookInput struct {
-	SessionID     string         `json:"session_id"`
-	HookEventName string         `json:"hook_event_name"`
-	ToolName      string         `json:"tool_name"`
-	ToolInput     map[string]any `json:"tool_input"`
-	Cwd           string         `json:"cwd"`
+	SessionID      string         `json:"session_id"`
+	ConversationID string         `json:"conversation_id"`
+	GenerationID   string         `json:"generation_id"`
+	HookEventName  string         `json:"hook_event_name"`
+	ToolName       string         `json:"tool_name"`
+	ToolInput      map[string]any `json:"tool_input"`
+	Cwd            string         `json:"cwd"`
+	WorkspaceRoots []string       `json:"workspace_roots"`
 }
 
 type claudeCodePreToolUseOutput struct {
@@ -128,6 +143,54 @@ type claudeCodePreToolUseSpecific struct {
 	UpdatedInput      map[string]any `json:"updatedInput,omitempty"`
 }
 
+type cursorPreToolUseOutput struct {
+	Decision          string         `json:"decision"`
+	Reason            string         `json:"reason,omitempty"`
+	AdditionalContext string         `json:"additional_context,omitempty"`
+	UpdatedInput      map[string]any `json:"updated_input,omitempty"`
+}
+
+type preSubagentHookOpts struct {
+	templateID string
+	maxTokens  int
+}
+
+func isCursorHookVendor(vendor string) bool {
+	return strings.EqualFold(strings.TrimSpace(vendor), "cursor")
+}
+
+func isCursorSubagentTool(toolName string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "task", "subagent", "agent", "invoke_subagent":
+		return true
+	default:
+		return false
+	}
+}
+
+func extractTemplateIDFromArgs(args map[string]any, fallback string) string {
+	if trimmed := strings.TrimSpace(fallback); trimmed != "" {
+		return trimmed
+	}
+	if args == nil {
+		return ""
+	}
+	for _, key := range []string{"template", "template_id", "prompt_template", "PromptTemplate"} {
+		if val, ok := args[key].(string); ok && strings.TrimSpace(val) != "" {
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
+}
+
+func cloneMapShallow(src map[string]any) map[string]any {
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
 // commandIO resolves standard input and output streams for a command, falling back to os.Stdin/os.Stdout.
 func commandIO(cmd *cobra.Command) (io.Reader, io.Writer) {
 	if cmd != nil {
@@ -138,7 +201,7 @@ func commandIO(cmd *cobra.Command) (io.Reader, io.Writer) {
 
 func ensureHookVendorAndProjectRootFlags(cmd *cobra.Command, vendor, projectRoot *string, defaultVendor string) {
 	if cmd.Flags().Lookup("vendor") == nil {
-		cmd.Flags().StringVar(vendor, "vendor", defaultVendor, "Target agent host vendor format (claude_code, generic)")
+		cmd.Flags().StringVar(vendor, "vendor", defaultVendor, "Target agent host vendor format (claude_code, cursor, generic)")
 	}
 	if cmd.Flags().Lookup("project-root") == nil {
 		cmd.Flags().StringVar(projectRoot, "project-root", "", "Project root directory override")
@@ -176,11 +239,21 @@ func runPreSubagentHook(cmd *cobra.Command, proc *cli.Processor, vendor string) 
 }
 
 func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, in io.Reader, out io.Writer) error {
+	return runPreSubagentHookWithOpts(ctx, sec, sp, projectRoot, vendor, preSubagentHookOpts{}, in, out)
+}
+
+func runPreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, hookOpts preSubagentHookOpts, in io.Reader, out io.Writer) error {
 	if strings.EqualFold(strings.TrimSpace(vendor), "claude_code") {
-		return runClaudeCodePreSubagentHook(ctx, sec, sp, projectRoot, in, out)
+		return runClaudeCodePreSubagentHookWithOpts(ctx, sec, sp, projectRoot, hookOpts, in, out)
+	}
+	if isCursorHookVendor(vendor) {
+		return runCursorPreSubagentHook(ctx, sec, sp, projectRoot, hookOpts, in, out)
 	}
 
 	if sp == nil {
+		if strings.TrimSpace(hookOpts.templateID) != "" {
+			return emitHookDecisionWithReason(out, "deny", fmt.Sprintf("prompt template %q cannot be resolved: storage unavailable (fail-closed)", hookOpts.templateID), nil)
+		}
 		// Output allow and exit gracefully if storage is unreachable
 		return emitHookDecision(out, "allow", nil)
 	}
@@ -203,12 +276,19 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 	// Case 1: Antigravity direct Prompt string in Args
 	if rawPrompt, ok := hookIn.ToolCall.Args["Prompt"].(string); ok && strings.TrimSpace(rawPrompt) != "" {
 		subType, _ := hookIn.ToolCall.Args["Role"].(string)
-		if enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
+		hOpts := hydratePromptOpts{
 			vendor:       vendor,
 			subagentType: subType,
 			hostModel:    extractHostModelFromArgs(hookIn.ToolCall.Args),
 			constraints:  agentprompt.ParseSeatConstraints(hookIn.ToolCall.Args),
-		}); changed {
+			templateID:   extractTemplateIDFromArgs(hookIn.ToolCall.Args, hookOpts.templateID),
+			maxTokens:    hookOpts.maxTokens,
+		}
+		enriched, changed, failErr := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, rawPrompt, hOpts)
+		if failErr != nil {
+			return emitHookDecisionWithReason(out, "deny", failErr.Error(), nil)
+		}
+		if changed {
 			overwrite := map[string]any{
 				"Prompt": enriched,
 			}
@@ -237,12 +317,19 @@ func runPreSubagentHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext
 	for i, sub := range subagents {
 		prompt, _ := sub["Prompt"].(string)
 		subType, _ := sub["Role"].(string)
-		if enriched, changed := hydrateSinglePromptWithOpts(ctx, sec, sp, projectRoot, prompt, hydratePromptOpts{
+		hOpts := hydratePromptOpts{
 			vendor:       vendor,
 			subagentType: subType,
 			hostModel:    extractHostModelFromArgs(sub),
 			constraints:  agentprompt.ParseSeatConstraints(sub),
-		}); changed {
+			templateID:   extractTemplateIDFromArgs(sub, hookOpts.templateID),
+			maxTokens:    hookOpts.maxTokens,
+		}
+		enriched, changed, failErr := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, prompt, hOpts)
+		if failErr != nil {
+			return emitHookDecisionWithReason(out, "deny", failErr.Error(), nil)
+		}
+		if changed {
 			subagents[i]["Prompt"] = enriched
 			modified = true
 		}
@@ -276,6 +363,8 @@ type hydratePromptOpts struct {
 	hostModel        string
 	skipAuditPersist bool
 	constraints      agentprompt.SeatConstraints
+	templateID       string
+	maxTokens        int
 }
 
 type preSubagentExplainOutput struct {
@@ -298,26 +387,35 @@ func hydrateSinglePrompt(ctx context.Context, sec *pkgctx.SecurityContext, sp st
 }
 
 func buildHookPreparedContext(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (PreparedContext, bool) {
+	prepared, ok, _ := buildHookPreparedContextStrict(ctx, sec, sp, projectRoot, prompt, opts)
+	return prepared, ok
+}
+
+func buildHookPreparedContextStrict(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (PreparedContext, bool, error) {
+	strictFailClosed := strings.TrimSpace(opts.templateID) != "" || opts.maxTokens > 0
 	if strings.TrimSpace(prompt) == "" {
-		return PreparedContext{}, false
+		return PreparedContext{}, false, nil
 	}
 	// Pass through built-in utility subagents without file-edit tools untouched so
 	// host hooks (e.g. Claude Code auto mode) do not rewrite or reject docs/fetch lookups.
-	if agentprompt.IsReadOnlyUtilitySubagent(opts.subagentType) {
-		return PreparedContext{}, false
+	if agentprompt.IsReadOnlyUtilitySubagent(opts.subagentType) && !strictFailClosed {
+		return PreparedContext{}, false, nil
 	}
 
 	subagentType := strings.TrimSpace(opts.subagentType)
 	req := PreparedContextInput{
-		SubagentType:     subagentType,
-		DelegationPrompt: prompt,
-		ProjectRoot:      projectRoot,
-		IncludeTDD:       true,
-		Host:             agentprompt.NormalizePromptHost(opts.vendor),
-		HostModel:        strings.TrimSpace(opts.hostModel),
-		CompactContext:   true,
-		SkipAuditPersist: opts.skipAuditPersist,
-		Constraints:      opts.constraints,
+		SubagentType:      subagentType,
+		DelegationPrompt:  prompt,
+		ProjectRoot:       projectRoot,
+		IncludeTDD:        true,
+		Host:              agentprompt.NormalizePromptHost(opts.vendor),
+		HostModel:         strings.TrimSpace(opts.hostModel),
+		CompactContext:    true,
+		SkipAuditPersist:  opts.skipAuditPersist,
+		Constraints:       opts.constraints,
+		TemplateID:        strings.TrimSpace(opts.templateID),
+		MaxTokens:         opts.maxTokens,
+		StrictTokenBudget: opts.maxTokens > 0,
 	}
 	if targetID := extractKernelTaskID(prompt); targetID != "" {
 		req.TaskID = targetID
@@ -336,10 +434,16 @@ func buildHookPreparedContext(ctx context.Context, sec *pkgctx.SecurityContext, 
 	}
 
 	prepared, prepErr := AssemblePreparedContext(ctx, sec, sp, req)
-	if prepErr == nil && prepared.Prompt != "" {
-		return prepared, true
+	if prepErr != nil {
+		if strictFailClosed {
+			return PreparedContext{}, false, prepErr
+		}
+		return PreparedContext{}, false, nil
 	}
-	return PreparedContext{}, false
+	if prepared.Prompt != "" {
+		return prepared, true, nil
+	}
+	return PreparedContext{}, false, nil
 }
 
 func buildHookKernelContext(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
@@ -351,18 +455,29 @@ func buildHookKernelContext(ctx context.Context, sec *pkgctx.SecurityContext, sp
 }
 
 func runPreSubagentHookExplain(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, in io.Reader, out io.Writer) error {
-	var rawPrompt, subagentType, hostModel string
+	return runPreSubagentHookExplainWithOpts(ctx, sec, sp, projectRoot, vendor, preSubagentHookOpts{}, in, out)
+}
+
+func runPreSubagentHookExplainWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, hookOpts preSubagentHookOpts, in io.Reader, out io.Writer) error {
+	var rawPrompt, subagentType, hostModel, templateID string
 	var constraints agentprompt.SeatConstraints
 
-	if strings.EqualFold(strings.TrimSpace(vendor), "claude_code") {
+	if strings.EqualFold(strings.TrimSpace(vendor), "claude_code") || isCursorHookVendor(vendor) {
 		hookIn, ok := parseClaudeCodeHookInput(in, "pre-subagent explain")
 		if !ok || hookIn.ToolInput == nil {
 			return encodeHookJSON(out, preSubagentExplainOutput{Vendor: vendor})
 		}
 		rawPrompt, _ = hookIn.ToolInput["prompt"].(string)
+		if rawPrompt == "" {
+			rawPrompt, _ = hookIn.ToolInput["Prompt"].(string)
+		}
 		subagentType, _ = hookIn.ToolInput["subagent_type"].(string)
+		if subagentType == "" {
+			subagentType, _ = hookIn.ToolInput["Role"].(string)
+		}
 		hostModel = extractHostModelFromArgs(hookIn.ToolInput)
 		constraints = agentprompt.ParseSeatConstraints(hookIn.ToolInput)
+		templateID = extractTemplateIDFromArgs(hookIn.ToolInput, hookOpts.templateID)
 	} else {
 		inputBytes, err := safeDrainInput(in)
 		if err != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
@@ -376,15 +491,21 @@ func runPreSubagentHookExplain(ctx context.Context, sec *pkgctx.SecurityContext,
 		subagentType, _ = hookIn.ToolCall.Args["Role"].(string)
 		hostModel = extractHostModelFromArgs(hookIn.ToolCall.Args)
 		constraints = agentprompt.ParseSeatConstraints(hookIn.ToolCall.Args)
+		templateID = extractTemplateIDFromArgs(hookIn.ToolCall.Args, hookOpts.templateID)
 	}
 
-	prepared, ok := buildHookPreparedContext(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
+	prepared, ok, err := buildHookPreparedContextStrict(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
 		vendor:           vendor,
 		subagentType:     subagentType,
 		hostModel:        hostModel,
 		skipAuditPersist: true,
 		constraints:      constraints,
+		templateID:       templateID,
+		maxTokens:        hookOpts.maxTokens,
 	})
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return encodeHookJSON(out, preSubagentExplainOutput{
 			Vendor:       vendor,
@@ -409,25 +530,44 @@ func runPreSubagentHookExplain(ctx context.Context, sec *pkgctx.SecurityContext,
 }
 
 func hydrateSinglePromptWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool) {
+	enriched, changed, _ := hydrateSinglePromptStrict(ctx, sec, sp, projectRoot, prompt, opts)
+	return enriched, changed
+}
+
+func hydrateSinglePromptStrict(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, prompt string, opts hydratePromptOpts) (string, bool, error) {
 	const subagentInstructionsSep = "\n\n## Subagent Specific Instructions\n"
 	// Idempotency without spoofability (Issue #1906): only suppress re-hydration when the
 	// prompt's prefix before subagentInstructionsSep matches the exact kernel-assembled
 	// context for the trailing inner prompt (untrusted headings or fake hashes cannot match).
 	if idx := strings.Index(prompt, subagentInstructionsSep); idx > 0 {
 		inner := prompt[idx+len(subagentInstructionsSep):]
-		if expectedCtx, ok := buildHookKernelContext(ctx, sec, sp, projectRoot, inner, opts); ok && prompt[:idx] == expectedCtx {
-			return prompt, false
+		prepared, ok, err := buildHookPreparedContextStrict(ctx, sec, sp, projectRoot, inner, opts)
+		if err != nil {
+			return prompt, false, err
+		}
+		if ok && prompt[:idx] == prepared.Prompt {
+			return prompt, false, nil
 		}
 	}
-	kernelCtx, ok := buildHookKernelContext(ctx, sec, sp, projectRoot, prompt, opts)
-	if !ok {
-		return prompt, false
+	prepared, ok, err := buildHookPreparedContextStrict(ctx, sec, sp, projectRoot, prompt, opts)
+	if err != nil {
+		return prompt, false, err
 	}
-	return fmt.Sprintf("%s%s%s", kernelCtx, subagentInstructionsSep, prompt), true
+	if !ok {
+		return prompt, false, nil
+	}
+	return fmt.Sprintf("%s%s%s", prepared.Prompt, subagentInstructionsSep, prompt), true, nil
 }
 
 func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, in io.Reader, out io.Writer) error {
+	return runClaudeCodePreSubagentHookWithOpts(ctx, sec, sp, projectRoot, preSubagentHookOpts{}, in, out)
+}
+
+func runClaudeCodePreSubagentHookWithOpts(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, hookOpts preSubagentHookOpts, in io.Reader, out io.Writer) error {
 	if sp == nil {
+		if strings.TrimSpace(hookOpts.templateID) != "" {
+			return emitClaudeCodePreEditDenyWithReason(out, fmt.Sprintf("prompt template %q cannot be resolved: storage unavailable (fail-closed)", hookOpts.templateID))
+		}
 		return nil
 	}
 
@@ -446,30 +586,25 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 	}
 
 	subagentType, _ := hookIn.ToolInput["subagent_type"].(string)
-	kernelCtx, ok := buildHookKernelContext(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
+	prepared, ok, err := buildHookPreparedContextStrict(ctx, sec, sp, projectRoot, rawPrompt, hydratePromptOpts{
 		vendor:       agentprompt.HostClaudeCode,
 		subagentType: subagentType,
 		hostModel:    extractHostModelFromArgs(hookIn.ToolInput),
 		constraints:  agentprompt.ParseSeatConstraints(hookIn.ToolInput),
+		templateID:   extractTemplateIDFromArgs(hookIn.ToolInput, hookOpts.templateID),
+		maxTokens:    hookOpts.maxTokens,
 	})
+	if err != nil {
+		return emitClaudeCodePreEditDenyWithReason(out, err.Error())
+	}
 	if !ok {
 		return nil
 	}
+	kernelCtx := prepared.Prompt
 
 	// Best-effort attribution recording so `zqk agent usage ingest` can correlate subagent
 	// token spend back to target persona, context hash, and kernel object.
-	if strings.TrimSpace(projectRoot) != "" {
-		attr := swarm.ExtractKernelAttributionFromText(kernelCtx + "\n" + rawPrompt)
-		attr.Vendor = swarm.UsageVendorClaudeCode
-		attr.SessionID = strings.TrimSpace(hookIn.SessionID)
-		attr.SubagentType = strings.TrimSpace(subagentType)
-		if attr.KernelObjectID == "" {
-			attr.KernelObjectID = extractKernelTaskID(rawPrompt)
-		}
-		if attr.ContextHash != "" || attr.Persona != "" || attr.KernelObjectID != "" || attr.SubagentType != "" {
-			_ = swarm.AppendSubagentAttribution(projectRoot, attr)
-		}
-	}
+	recordHookSubagentAttribution(projectRoot, swarm.UsageVendorClaudeCode, hookIn.SessionID, subagentType, kernelCtx, rawPrompt)
 
 	// Deliver ZQK kernel context via additionalContext without emitting updatedInput so
 	// tool_input.prompt remains byte-identical (required by Claude Code auto mode).
@@ -483,12 +618,123 @@ func runClaudeCodePreSubagentHook(ctx context.Context, sec *pkgctx.SecurityConte
 	return encodeHookJSON(out, hookOut)
 }
 
+func runCursorPreSubagentHook(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot string, hookOpts preSubagentHookOpts, in io.Reader, out io.Writer) error {
+	if sp == nil {
+		if strings.TrimSpace(hookOpts.templateID) != "" {
+			return emitCursorHookDecision(out, cursorPreToolUseOutput{
+				Decision: "deny",
+				Reason:   fmt.Sprintf("prompt template %q cannot be resolved: storage unavailable (fail-closed)", hookOpts.templateID),
+			})
+		}
+		return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
+	}
+
+	hookIn, ok := parseClaudeCodeHookInput(in, "pre-subagent cursor")
+	if !ok {
+		return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
+	}
+
+	if !isCursorSubagentTool(hookIn.ToolName) || hookIn.ToolInput == nil {
+		return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
+	}
+
+	promptKey := "prompt"
+	rawPrompt, _ := hookIn.ToolInput["prompt"].(string)
+	if strings.TrimSpace(rawPrompt) == "" {
+		if alt, ok := hookIn.ToolInput["Prompt"].(string); ok && strings.TrimSpace(alt) != "" {
+			rawPrompt = alt
+			promptKey = "Prompt"
+		}
+	}
+	if strings.TrimSpace(rawPrompt) == "" {
+		return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
+	}
+
+	subagentType, _ := hookIn.ToolInput["subagent_type"].(string)
+	if strings.TrimSpace(subagentType) == "" {
+		subagentType, _ = hookIn.ToolInput["Role"].(string)
+	}
+
+	effectiveRoot := strings.TrimSpace(projectRoot)
+	if effectiveRoot == "" {
+		effectiveRoot = strings.TrimSpace(hookIn.Cwd)
+	}
+	if effectiveRoot == "" && len(hookIn.WorkspaceRoots) > 0 {
+		effectiveRoot = strings.TrimSpace(hookIn.WorkspaceRoots[0])
+	}
+
+	hOpts := hydratePromptOpts{
+		vendor:       agentprompt.HostCursor,
+		subagentType: subagentType,
+		hostModel:    extractHostModelFromArgs(hookIn.ToolInput),
+		constraints:  agentprompt.ParseSeatConstraints(hookIn.ToolInput),
+		templateID:   extractTemplateIDFromArgs(hookIn.ToolInput, hookOpts.templateID),
+		maxTokens:    hookOpts.maxTokens,
+	}
+
+	prepared, ok, err := buildHookPreparedContextStrict(ctx, sec, sp, effectiveRoot, rawPrompt, hOpts)
+	if err != nil {
+		return emitCursorHookDecision(out, cursorPreToolUseOutput{
+			Decision: "deny",
+			Reason:   err.Error(),
+		})
+	}
+	if !ok {
+		return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
+	}
+
+	sessionID := strings.TrimSpace(hookIn.SessionID)
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(hookIn.ConversationID)
+	}
+	recordHookSubagentAttribution(effectiveRoot, swarm.UsageVendorCursor, sessionID, subagentType, prepared.Prompt, rawPrompt)
+
+	const subagentInstructionsSep = "\n\n## Subagent Specific Instructions\n"
+	hydratedPrompt := rawPrompt
+	if idx := strings.Index(rawPrompt, subagentInstructionsSep); idx <= 0 || rawPrompt[:idx] != prepared.Prompt {
+		hydratedPrompt = fmt.Sprintf("%s%s%s", prepared.Prompt, subagentInstructionsSep, rawPrompt)
+	}
+	updatedInput := cloneMapShallow(hookIn.ToolInput)
+	updatedInput[promptKey] = hydratedPrompt
+
+	return emitCursorHookDecision(out, cursorPreToolUseOutput{
+		Decision:          "allow",
+		AdditionalContext: prepared.Prompt,
+		UpdatedInput:      updatedInput,
+	})
+}
+
+func recordHookSubagentAttribution(projectRoot, vendor, sessionID, subagentType, kernelCtx, rawPrompt string) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return
+	}
+	attr := swarm.ExtractKernelAttributionFromText(kernelCtx + "\n" + rawPrompt)
+	attr.Vendor = vendor
+	attr.SessionID = strings.TrimSpace(sessionID)
+	attr.SubagentType = strings.TrimSpace(subagentType)
+	if attr.KernelObjectID == "" {
+		attr.KernelObjectID = extractKernelTaskID(rawPrompt)
+	}
+	if attr.ContextHash != "" || attr.Persona != "" || attr.KernelObjectID != "" || attr.SubagentType != "" {
+		_ = swarm.AppendSubagentAttribution(projectRoot, attr)
+	}
+}
+
 func emitHookDecision(out io.Writer, decision string, overwrite map[string]any) error {
+	return emitHookDecisionWithReason(out, decision, "", overwrite)
+}
+
+func emitHookDecisionWithReason(out io.Writer, decision, reason string, overwrite map[string]any) error {
 	hookOut := antigravityHookOutput{
 		Decision:  decision,
+		Reason:    reason,
 		Overwrite: overwrite,
 	}
 	return encodeHookJSON(out, hookOut)
+}
+
+func emitCursorHookDecision(out io.Writer, payload cursorPreToolUseOutput) error {
+	return encodeHookJSON(out, payload)
 }
 
 func encodeHookJSON(out io.Writer, payload any) error {

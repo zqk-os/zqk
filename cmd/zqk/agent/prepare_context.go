@@ -19,7 +19,7 @@ import (
 func NewPrepareContextCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentPrepareContextCommandBuilder()
 	if cmd.Flags().Lookup("host") == nil {
-		cmd.Flags().String("host", "", "Target agent host (claude_code, antigravity, generic; auto-detected when omitted)")
+		cmd.Flags().String("host", "", "Target agent host (claude_code, antigravity, cursor, generic; auto-detected when omitted)")
 	}
 	if cmd.Flags().Lookup("tier") == nil {
 		cmd.Flags().String("tier", "", "Optional model routing tier override (fast, standard, heavy, local, inherit)")
@@ -32,6 +32,12 @@ func NewPrepareContextCmd() *cobra.Command {
 	}
 	if cmd.Flags().Lookup("breadth") == nil {
 		cmd.Flags().String("breadth", "", "Alias for --scope (narrow, standard, broad)")
+	}
+	if cmd.Flags().Lookup("template") == nil {
+		cmd.Flags().String("template", "", "Optional active CAS prompt_template ID (PROMPT-*) to compose (fails closed if missing or archived)")
+	}
+	if cmd.Flags().Lookup("max-tokens") == nil {
+		cmd.Flags().Int("max-tokens", 0, "Optional fail-closed token budget ceiling for composed context")
 	}
 	cmd.RunE = cli.WithProcessor(runPrepareContext)
 	return cmd
@@ -55,6 +61,8 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 	modelFlag := flags.String(cmd, "model")
 	scopeFlag := flags.String(cmd, "scope")
 	breadthFlag := flags.String(cmd, "breadth")
+	templateFlag := flags.String(cmd, "template")
+	maxTokensFlag := flags.Int(cmd, "max-tokens")
 	if err := flags.Err(); err != nil {
 		return err
 	}
@@ -123,6 +131,8 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 		Tier:        strings.TrimSpace(tierFlag),
 		Model:       strings.TrimSpace(modelFlag),
 		Scope:       resolvedScope,
+		TemplateID:  strings.TrimSpace(templateFlag),
+		MaxTokens:   maxTokensFlag,
 	})
 	if err != nil {
 		return err
@@ -153,6 +163,9 @@ func runPrepareContext(cmd *cobra.Command, args []string, proc *cli.Processor) e
 	}
 	if prepared.WorkClass != "" {
 		payload["work_class"] = string(prepared.WorkClass)
+	}
+	if prepared.TemplateID != "" {
+		payload["template_id"] = prepared.TemplateID
 	}
 	if prepared.Task != nil {
 		payload["task_kind"] = prepared.Task[objects.FieldKeyKind]
