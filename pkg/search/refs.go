@@ -74,29 +74,26 @@ func (e *Engine) searchRefs(ctx context.Context, targetRoot string, opts SearchO
 
 				if opts.FilesWithMatches || opts.Count {
 					state.matchesMu.Lock()
-					state.appendFileMatch(relPath, len(refMatches), opts)
+					state.collectFileMatch(relPath, len(refMatches), opts)
 					state.matchesMu.Unlock()
 					continue
 				}
 
-				state.matchesMu.Lock()
-				for _, m := range refMatches {
-					m.File = relPath
-					if len(m.LineContent) > 500 {
-						m.LineContent = m.LineContent[:500] + " ... [truncated]"
-					}
-					if !state.appendMatch(m, opts) {
-						break
+				for i := range refMatches {
+					refMatches[i].File = relPath
+					if len(refMatches[i].LineContent) > 500 {
+						refMatches[i].LineContent = refMatches[i].LineContent[:500] + " ... [truncated]"
 					}
 				}
+				state.matchesMu.Lock()
+				state.collectedMatches = append(state.collectedMatches, refMatches...)
 				state.matchesMu.Unlock()
 			}
 		})
 	}
 
 	dispatchFilesAndWait(ctx, files, state.fileCh, &state.wg, &state.stopped, "search_refs.wait")
-	sortRefMatches(state.result.Matches)
-	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), opts, start)
+	state.finalize(opts, start, sortRefMatches)
 	return state.result, nil
 }
 
@@ -230,8 +227,9 @@ func sortRefMatches(matches []Match) {
 		if aDef != bDef {
 			return aDef
 		}
-		if a.File != b.File {
-			return a.File < b.File
+		pa, pb := normalizeMatchPath(a.File), normalizeMatchPath(b.File)
+		if pa != pb {
+			return pa < pb
 		}
 		if a.Line != b.Line {
 			return a.Line < b.Line

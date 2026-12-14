@@ -158,7 +158,7 @@ type SearchResult struct {
 	FileCounts []FileMatchCount `json:"file_counts,omitempty" yaml:"file_counts,omitempty"`
 	// TotalMatches is the total count of matches found before truncation.
 	TotalMatches int `json:"total_matches" yaml:"total_matches"`
-	// TotalFiles is the count of unique matching files (populated for -l and -c modes).
+	// TotalFiles is the total count of unique matching files before truncation.
 	TotalFiles int `json:"total_files,omitempty" yaml:"total_files,omitempty"`
 	// FilesSearched is the total number of files scanned.
 	FilesSearched int `json:"files_searched" yaml:"files_searched"`

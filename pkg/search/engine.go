@@ -396,7 +396,7 @@ func (e *Engine) searchText(ctx context.Context, targetRoot string, opts SearchO
 						continue
 					}
 					state.matchesMu.Lock()
-					state.appendFileMatch(relPath, 1, opts)
+					state.collectFileMatch(relPath, 1, opts)
 					state.matchesMu.Unlock()
 					continue
 				}
@@ -407,7 +407,7 @@ func (e *Engine) searchText(ctx context.Context, targetRoot string, opts SearchO
 						continue
 					}
 					state.matchesMu.Lock()
-					state.appendFileMatch(relPath, matchCount, opts)
+					state.collectFileMatch(relPath, matchCount, opts)
 					state.matchesMu.Unlock()
 					continue
 				}
@@ -417,22 +417,20 @@ func (e *Engine) searchText(ctx context.Context, targetRoot string, opts SearchO
 					continue
 				}
 
-				state.matchesMu.Lock()
-				for _, m := range fileMatches {
-					if len(m.LineContent) > 500 {
-						m.LineContent = m.LineContent[:500] + " ... [truncated]"
-					}
-					if !state.appendMatch(m, opts) {
-						break
+				for i := range fileMatches {
+					if len(fileMatches[i].LineContent) > 500 {
+						fileMatches[i].LineContent = fileMatches[i].LineContent[:500] + " ... [truncated]"
 					}
 				}
+				state.matchesMu.Lock()
+				state.collectedMatches = append(state.collectedMatches, fileMatches...)
 				state.matchesMu.Unlock()
 			}
 		})
 	}
 
 	dispatchFilesAndWait(ctx, files, state.fileCh, &state.wg, &state.stopped, "search.wait")
-	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), opts, start)
+	state.finalize(opts, start, sortMatchesDeterministically)
 	return state.result, nil
 }
 
@@ -483,36 +481,35 @@ func (e *Engine) searchAST(ctx context.Context, targetRoot string, opts SearchOp
 
 				if opts.FilesWithMatches || opts.Count {
 					state.matchesMu.Lock()
-					state.appendFileMatch(relPath, len(astMatches), opts)
+					state.collectFileMatch(relPath, len(astMatches), opts)
 					state.matchesMu.Unlock()
 					continue
 				}
 
-				state.matchesMu.Lock()
-				for _, m := range astMatches {
-					m.File = relPath
-					if len(m.LineContent) > 500 {
-						m.LineContent = m.LineContent[:500] + " ... [truncated]"
-					}
-					if !state.appendMatch(m, opts) {
-						break
+				for i := range astMatches {
+					astMatches[i].File = relPath
+					if len(astMatches[i].LineContent) > 500 {
+						astMatches[i].LineContent = astMatches[i].LineContent[:500] + " ... [truncated]"
 					}
 				}
+				state.matchesMu.Lock()
+				state.collectedMatches = append(state.collectedMatches, astMatches...)
 				state.matchesMu.Unlock()
 			}
 		})
 	}
 
 	dispatchFilesAndWait(ctx, files, state.fileCh, &state.wg, &state.stopped, "search_ast.wait")
-	finalizeSearchResult(state.result, atomic.LoadInt64(&state.accumulatedBytes), opts, start)
+	state.finalize(opts, start, sortMatchesDeterministically)
 	return state.result, nil
 }
 
 type searchExecutionState struct {
 	result           *SearchResult
 	matchesMu        sync.Mutex
-	totalMatches     int32
-	accumulatedBytes int64
+	collectedMatches []Match
+	collectedFiles   []string
+	collectedCounts  []FileMatchCount
 	seenFiles        map[string]struct{}
 	stopped          int32
 	numWorkers       int
@@ -531,9 +528,52 @@ func newSearchExecutionState(fileCount, chanBuf int) *searchExecutionState {
 	}
 }
 
-func (s *searchExecutionState) reserveBudget(deltaBytes int, opts SearchOptions) (int64, bool) {
-	curBytes := atomic.LoadInt64(&s.accumulatedBytes)
-	curCount := atomic.LoadInt32(&s.totalMatches)
+func (s *searchExecutionState) collectFileMatch(file string, count int, opts SearchOptions) {
+	if _, alreadySeen := s.seenFiles[file]; alreadySeen {
+		return
+	}
+	s.seenFiles[file] = struct{}{}
+	if opts.FilesWithMatches {
+		s.collectedFiles = append(s.collectedFiles, file)
+	} else if opts.Count {
+		s.collectedCounts = append(s.collectedCounts, FileMatchCount{
+			File:  file,
+			Count: count,
+		})
+	}
+}
+
+func normalizeMatchPath(path string) string {
+	return filepath.ToSlash(filepath.Clean(path))
+}
+
+func sortMatchesDeterministically(matches []Match) {
+	sort.SliceStable(matches, func(i, j int) bool {
+		a, b := matches[i], matches[j]
+		pa, pb := normalizeMatchPath(a.File), normalizeMatchPath(b.File)
+		if pa != pb {
+			return pa < pb
+		}
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		if a.Column != b.Column {
+			return a.Column < b.Column
+		}
+		if a.EndLine != b.EndLine {
+			return a.EndLine < b.EndLine
+		}
+		if a.SymbolKind != b.SymbolKind {
+			return a.SymbolKind < b.SymbolKind
+		}
+		if a.SymbolName != b.SymbolName {
+			return a.SymbolName < b.SymbolName
+		}
+		return a.LineContent < b.LineContent
+	})
+}
+
+func reserveItemBudget(curBytes int64, curCount int, deltaBytes int, opts SearchOptions, result *SearchResult) (int64, bool) {
 	if curCount == 0 {
 		deltaBytes += EnvelopePayloadBytes(opts.OutputFormat)
 	}
@@ -541,60 +581,108 @@ func (s *searchExecutionState) reserveBudget(deltaBytes int, opts SearchOptions)
 	nextTokens := EstimateTokensFromBytes(int(nextBytes))
 
 	if opts.MaxTokens > 0 && nextTokens > opts.MaxTokens {
-		s.result.Truncated = true
-		s.result.TruncateReason = "max_tokens"
-		atomic.StoreInt32(&s.stopped, 1)
-		return 0, false
+		result.Truncated = true
+		result.TruncateReason = "max_tokens"
+		return curBytes, false
 	}
 
-	if opts.MaxMatches > 0 && int(curCount) >= opts.MaxMatches {
-		s.result.Truncated = true
-		s.result.TruncateReason = "max_matches"
-		atomic.StoreInt32(&s.stopped, 1)
-		return 0, false
+	if opts.MaxMatches > 0 && curCount >= opts.MaxMatches {
+		result.Truncated = true
+		result.TruncateReason = "max_matches"
+		return curBytes, false
 	}
 
 	return nextBytes, true
 }
 
-func (s *searchExecutionState) appendMatch(m Match, opts SearchOptions) bool {
-	_, fileSeen := s.seenFiles[m.File]
-	deltaBytes := EstimateMatchPayloadBytes(m, opts.OutputFormat, !fileSeen)
-	nextBytes, ok := s.reserveBudget(deltaBytes, opts)
-	if !ok {
-		return false
-	}
+func (s *searchExecutionState) finalize(opts SearchOptions, start time.Time, sortMatches func([]Match)) {
+	result := s.result
+	var accumulatedBytes int64
 
-	s.seenFiles[m.File] = struct{}{}
-	atomic.StoreInt64(&s.accumulatedBytes, nextBytes)
-	atomic.AddInt32(&s.totalMatches, 1)
-	s.result.Matches = append(s.result.Matches, m)
-	return true
-}
-
-func (s *searchExecutionState) appendFileMatch(file string, count int, opts SearchOptions) bool {
-	if _, alreadySeen := s.seenFiles[file]; alreadySeen {
-		return true
-	}
-
-	deltaBytes := estimateFileSummaryBytes(file, count, opts)
-	nextBytes, ok := s.reserveBudget(deltaBytes, opts)
-	if !ok {
-		return false
-	}
-
-	s.seenFiles[file] = struct{}{}
-	atomic.StoreInt64(&s.accumulatedBytes, nextBytes)
-	atomic.AddInt32(&s.totalMatches, 1)
 	if opts.FilesWithMatches {
-		s.result.Files = append(s.result.Files, file)
-	} else if opts.Count {
-		s.result.FileCounts = append(s.result.FileCounts, FileMatchCount{
-			File:  file,
-			Count: count,
+		sort.SliceStable(s.collectedFiles, func(i, j int) bool {
+			return normalizeMatchPath(s.collectedFiles[i]) < normalizeMatchPath(s.collectedFiles[j])
 		})
+		kept := make([]string, 0, len(s.collectedFiles))
+		for _, f := range s.collectedFiles {
+			deltaBytes := estimateFileSummaryBytes(f, 1, opts)
+			nextBytes, ok := reserveItemBudget(accumulatedBytes, len(kept), deltaBytes, opts, result)
+			if !ok {
+				break
+			}
+			accumulatedBytes = nextBytes
+			kept = append(kept, f)
+		}
+		result.Files = kept
+		result.TotalFiles = len(result.Files)
+		result.TotalMatches = len(result.Files)
+		if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
+			result.EstimatedTokens = EstimateTokensFromBytes(len(FormatFilesWithMatches(result)))
+		} else {
+			result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
+		}
+	} else if opts.Count {
+		sort.SliceStable(s.collectedCounts, func(i, j int) bool {
+			return normalizeMatchPath(s.collectedCounts[i].File) < normalizeMatchPath(s.collectedCounts[j].File)
+		})
+		kept := make([]FileMatchCount, 0, len(s.collectedCounts))
+		for _, fc := range s.collectedCounts {
+			deltaBytes := estimateFileSummaryBytes(fc.File, fc.Count, opts)
+			nextBytes, ok := reserveItemBudget(accumulatedBytes, len(kept), deltaBytes, opts, result)
+			if !ok {
+				break
+			}
+			accumulatedBytes = nextBytes
+			kept = append(kept, fc)
+		}
+		result.FileCounts = kept
+		result.TotalFiles = len(result.FileCounts)
+		total := 0
+		for _, fc := range result.FileCounts {
+			total += fc.Count
+		}
+		result.TotalMatches = total
+		if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
+			result.EstimatedTokens = EstimateTokensFromBytes(len(FormatFileCounts(result)))
+		} else {
+			result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
+		}
+	} else {
+		if sortMatches != nil {
+			sortMatches(s.collectedMatches)
+		}
+		result.TotalMatches = len(s.collectedMatches)
+		result.TotalFiles = countUniqueMatchFiles(s.collectedMatches)
+
+		seenFiles := make(map[string]struct{})
+		kept := make([]Match, 0, len(s.collectedMatches))
+		for _, m := range s.collectedMatches {
+			_, fileSeen := seenFiles[m.File]
+			deltaBytes := EstimateMatchPayloadBytes(m, opts.OutputFormat, !fileSeen)
+			nextBytes, ok := reserveItemBudget(accumulatedBytes, len(kept), deltaBytes, opts, result)
+			if !ok {
+				break
+			}
+			seenFiles[m.File] = struct{}{}
+			accumulatedBytes = nextBytes
+			kept = append(kept, m)
+		}
+		result.Matches = kept
+
+		if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
+			if result.Truncated && opts.MaxTokens > 0 {
+				for len(result.Matches) > 0 && EstimateTokensFromBytes(len(FormatCompact(result))) > opts.MaxTokens {
+					result.Matches = result.Matches[:len(result.Matches)-1]
+				}
+			}
+			result.EstimatedTokens = EstimateTokensFromBytes(len(FormatCompact(result)))
+		} else {
+			result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
+		}
 	}
-	return true
+
+	result.Duration = time.Since(start)
+	result.DurationMs = float64(result.Duration.Microseconds()) / 1000.0
 }
 
 func hasLineMatch(data []byte, matcher func(line []byte) (int, int, bool)) bool {
@@ -668,45 +756,4 @@ func dispatchFilesAndWait(ctx context.Context, files []string, fileCh chan strin
 		atomic.StoreInt32(stopped, 1)
 		<-waitDone
 	}
-}
-
-func finalizeSearchResult(result *SearchResult, accumulatedBytes int64, opts SearchOptions, start time.Time) {
-	if opts.FilesWithMatches {
-		sort.Strings(result.Files)
-		result.TotalFiles = len(result.Files)
-		result.TotalMatches = len(result.Files)
-		if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
-			result.EstimatedTokens = EstimateTokensFromBytes(len(FormatFilesWithMatches(result)))
-		} else {
-			result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
-		}
-	} else if opts.Count {
-		sort.Slice(result.FileCounts, func(i, j int) bool {
-			return result.FileCounts[i].File < result.FileCounts[j].File
-		})
-		result.TotalFiles = len(result.FileCounts)
-		total := 0
-		for _, fc := range result.FileCounts {
-			total += fc.Count
-		}
-		result.TotalMatches = total
-		if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
-			result.EstimatedTokens = EstimateTokensFromBytes(len(FormatFileCounts(result)))
-		} else {
-			result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
-		}
-	} else if strings.EqualFold(strings.TrimSpace(opts.OutputFormat), "compact") {
-		if result.Truncated && opts.MaxTokens > 0 {
-			for len(result.Matches) > 0 && EstimateTokensFromBytes(len(FormatCompact(result))) > opts.MaxTokens {
-				result.Matches = result.Matches[:len(result.Matches)-1]
-			}
-		}
-		result.TotalMatches = len(result.Matches)
-		result.EstimatedTokens = EstimateTokensFromBytes(len(FormatCompact(result)))
-	} else {
-		result.TotalMatches = len(result.Matches)
-		result.EstimatedTokens = EstimateTokensFromBytes(int(accumulatedBytes))
-	}
-	result.Duration = time.Since(start)
-	result.DurationMs = float64(result.Duration.Microseconds()) / 1000.0
 }

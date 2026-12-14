@@ -207,6 +207,30 @@ func TestFormatCompact_TruncationFooter(t *testing.T) {
 		}
 	})
 
+	t.Run("emits_footer_with_total_matches_and_files", func(t *testing.T) {
+		t.Parallel()
+		out := FormatCompact(&SearchResult{
+			TotalMatches:   356,
+			TotalFiles:     19,
+			Matches:        []Match{sampleMatch},
+			Truncated:      true,
+			TruncateReason: "max_tokens",
+		})
+		want := "# ... truncated (showing 1 of 356 matches in 1 of 19 files; max_tokens)\n"
+		if !strings.HasSuffix(out, want) {
+			t.Errorf("expected compact output to end with %q, got:\n%s", want, out)
+		}
+		if got := FormatTruncationFooter(&SearchResult{
+			TotalMatches:   356,
+			TotalFiles:     19,
+			Matches:        []Match{sampleMatch},
+			Truncated:      true,
+			TruncateReason: "max_tokens",
+		}); got != want {
+			t.Errorf("FormatTruncationFooter() = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("emits_footer_when_total_equals_shown", func(t *testing.T) {
 		t.Parallel()
 		out := FormatCompact(&SearchResult{

@@ -412,3 +412,79 @@ func TestGrepCmd_TrigramCacheAutoRefresh_Issue1627(t *testing.T) {
 	require.NoError(t, os.Symlink(outsideFile, filepath.Join(dir, "escape.txt")))
 	assert.NotContains(t, runGrep("external_symlink_secret"), "escape.txt")
 }
+
+// TestGrepCmd_DeterministicUnderMaxTokens_Issue2866 verifies the acceptance criteria
+// from issue #2866: running the same zqk grep query 20 times on an unchanged multi-file
+// tree with --max-tokens 300 produces byte-identical output on every run and reports
+// total matches and total files in the truncation note.
+func TestGrepCmd_DeterministicUnderMaxTokens_Issue2866(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	subdirs := []string{"a_docs", "b_docs", "c_docs", "d_docs"}
+	for _, sd := range subdirs {
+		require.NoError(t, fileutil.EnsureDir(filepath.Join(dir, sd)))
+	}
+
+	const totalFiles = 19
+	totalMatches := 0
+	for i := 0; i < totalFiles; i++ {
+		sd := subdirs[i%len(subdirs)]
+		linesInFile := 18
+		if i < 14 {
+			linesInFile = 19 // 14*19 + 5*18 = 356 matches across 19 files
+		}
+		var b bytes.Buffer
+		fmt.Fprintf(&b, "# Doc %02d\n", i)
+		for l := 1; l <= linesInFile; l++ {
+			fmt.Fprintf(&b, "SRT entry %02d in document %02d with alignment context\n", l, i)
+			totalMatches++
+		}
+		require.NoError(t, fileutil.WriteFile(filepath.Join(dir, sd, fmt.Sprintf("doc_%02d.md", i)), b.Bytes(), paths.FilePerm644))
+	}
+	require.Equal(t, 356, totalMatches)
+
+	runOnce := func(args ...string) string {
+		t.Helper()
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetArgs(args)
+		require.NoError(t, cmd.Execute())
+		return buf.String()
+	}
+
+	t.Run("compact format 20 runs byte-identical with total counts", func(t *testing.T) {
+		baseline := runOnce("SRT", dir, "-f", "compact", "--max-tokens", "300")
+		assert.Contains(t, baseline, "# ... truncated (showing ")
+		assert.Contains(t, baseline, fmt.Sprintf(" of %d matches in ", totalMatches))
+		assert.Contains(t, baseline, fmt.Sprintf(" of %d files; max_tokens)", totalFiles))
+
+		for i := 1; i < 20; i++ {
+			got := runOnce("SRT", dir, "-f", "compact", "--max-tokens", "300")
+			require.Equal(t, baseline, got, "compact run %d differed from baseline", i)
+		}
+	})
+
+	t.Run("default lines format 20 runs byte-identical with total counts", func(t *testing.T) {
+		baseline := runOnce("SRT", dir, "--max-tokens", "300")
+		assert.Contains(t, baseline, "# ... truncated (showing ")
+		assert.Contains(t, baseline, fmt.Sprintf(" of %d matches in ", totalMatches))
+		assert.Contains(t, baseline, fmt.Sprintf(" of %d files; max_tokens)", totalFiles))
+
+		for i := 1; i < 20; i++ {
+			got := runOnce("SRT", dir, "--max-tokens", "300")
+			require.Equal(t, baseline, got, "default format run %d differed from baseline", i)
+		}
+	})
+
+	t.Run("untruncated compact format 12 runs byte-identical", func(t *testing.T) {
+		baseline := runOnce("SRT", dir, "-f", "compact", "-m", "500", "--max-tokens", "20000")
+		assert.NotContains(t, baseline, "# ... truncated")
+
+		for i := 1; i < 12; i++ {
+			got := runOnce("SRT", dir, "-f", "compact", "-m", "500", "--max-tokens", "20000")
+			require.Equal(t, baseline, got, "untruncated run %d differed from baseline", i)
+		}
+	})
+}
