@@ -3,7 +3,6 @@ package agentonboard
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -594,14 +593,14 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 						if lerr != nil {
 							continue
 						}
-						isSymlink := fi.Mode()&os.ModeSymlink != 0
+						isSymlink := fi.Mode()&fileutil.ModeSymlink != 0
 						if !isSymlink && !force {
 							// Safeguard: Never delete user-created directories or files without --force
 							continue
 						}
 						if isSymlink && !force {
 							// Only prune symlinks that actually point to .zqk/skills (orphaned projections)
-							target, rerr := os.Readlink(entryPath)
+							target, rerr := fileutil.Readlink(entryPath)
 							if rerr != nil || !strings.Contains(filepath.ToSlash(target), paths.SkillsSubdir) {
 								continue
 							}
@@ -618,7 +617,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 								backupAbs := filepath.Join(projectRoot, paths.ProjectDataDir, "backups", "agent-onboard", filepath.FromSlash(rel))
 								if mkErr := fileutil.EnsureDir(filepath.Dir(backupAbs)); mkErr == nil {
 									_ = fileutil.RemoveAll(backupAbs)
-									if mvErr := os.Rename(entryPath, backupAbs); mvErr == nil {
+									if mvErr := fileutil.Rename(entryPath, backupAbs); mvErr == nil {
 										continue
 									}
 								}
@@ -654,8 +653,8 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 			// Check existing link/file state
 			fi, lerr := fileutil.Lstat(linkAbs)
 			if lerr == nil {
-				if fi.Mode()&os.ModeSymlink != 0 {
-					curTarget, err := os.Readlink(linkAbs)
+				if fi.Mode()&fileutil.ModeSymlink != 0 {
+					curTarget, err := fileutil.Readlink(linkAbs)
 					if err == nil && filepath.Clean(curTarget) == filepath.Clean(targetRel) {
 						res.Skipped = append(res.Skipped, rel)
 						continue
@@ -672,7 +671,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 						return nil, err
 					}
 					_ = fileutil.RemoveAll(linkAbs)
-					if err := os.Symlink(targetRel, linkAbs); err != nil {
+					if err := fileutil.Symlink(targetRel, linkAbs); err != nil {
 						return nil, errfmt.Newf("create skill symlink %s", rel).Wrap(err)
 					}
 				}
@@ -682,7 +681,7 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 			// New link
 			res.Linked = append(res.Linked, rel)
 			if !dryRun {
-				if err := os.Symlink(targetRel, linkAbs); err != nil {
+				if err := fileutil.Symlink(targetRel, linkAbs); err != nil {
 					return nil, errfmt.Newf("create skill symlink %s", rel).Wrap(err)
 				}
 			}

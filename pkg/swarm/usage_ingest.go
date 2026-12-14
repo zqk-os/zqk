@@ -244,7 +244,7 @@ func ResolveClaudeCodeProjectTranscriptDir(projectRoot string) (string, error) {
 	for _, cand := range candidates {
 		encoded := encodeClaudeCodeProjectPath(cand)
 		dir := filepath.Join(projectsRoot, encoded)
-		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+		if info, statErr := fileutil.Stat(dir); statErr == nil && info.IsDir() {
 			return dir, nil
 		}
 	}
@@ -289,7 +289,7 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 		}
 	}
 
-	info, err := os.Stat(transcriptDir)
+	info, err := fileutil.Stat(transcriptDir)
 	if err != nil {
 		return UsageIngestResult{}, errfmt.Newf("stat transcript directory %q", transcriptDir).Wrap(err)
 	}
