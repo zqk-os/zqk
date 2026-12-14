@@ -19,17 +19,17 @@ const (
 	envBridgeReplayWindowSeconds  = "ZQK_BRIDGE_REPLAY_WINDOW_SECONDS"
 	envBridgeAllowlist            = "ZQK_BRIDGE_ALLOWLIST"
 
-	envBridgeTwilioAccountSID      = "ZQK_BRIDGE_TWILIO_ACCOUNT_SID"
+	envBridgeTwilioAccountSID      = "ZQK_BRIDGE_TWILIO_ACCOUNT_SID" //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeTwilioFromNumber      = "ZQK_BRIDGE_TWILIO_FROM_NUMBER"
 	envBridgeTwilioBaseURL         = "ZQK_BRIDGE_TWILIO_BASE_URL"
 	envBridgeSMSEndpointURL        = "ZQK_BRIDGE_SMS_ENDPOINT_URL"
 	envBridgeSMSFromNumber         = "ZQK_BRIDGE_SMS_FROM_NUMBER"
-	envBridgeSMSBearerToken        = "ZQK_BRIDGE_SMS_BEARER_TOKEN"
-	envBridgeSlackWebhookURL       = "ZQK_BRIDGE_SLACK_WEBHOOK_URL"
-	envBridgeSlackBotToken         = "ZQK_BRIDGE_SLACK_BOT_TOKEN"
+	envBridgeSMSBearerToken        = "ZQK_BRIDGE_SMS_BEARER_TOKEN"  //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackWebhookURL       = "ZQK_BRIDGE_SLACK_WEBHOOK_URL" //nolint:gosec // env var name, not a hardcoded credential
+	envBridgeSlackBotToken         = "ZQK_BRIDGE_SLACK_BOT_TOKEN"   //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeSlackDefaultChannel   = "ZQK_BRIDGE_SLACK_DEFAULT_CHANNEL"
 	envBridgeSlackBaseURL          = "ZQK_BRIDGE_SLACK_BASE_URL"
-	envBridgeTelegramBotToken      = "ZQK_BRIDGE_TELEGRAM_BOT_TOKEN"
+	envBridgeTelegramBotToken      = "ZQK_BRIDGE_TELEGRAM_BOT_TOKEN" //nolint:gosec // env var name, not a hardcoded credential
 	envBridgeTelegramDefaultChatID = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
 	envBridgeTelegramBaseURL       = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
 	envBridgeEgressDLQPath         = "ZQK_BRIDGE_EGRESS_DLQ_PATH"
