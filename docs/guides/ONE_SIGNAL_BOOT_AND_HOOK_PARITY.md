@@ -1,6 +1,6 @@
 # One-Signal Operator Boot & Three-Host Hook Parity Guide
 
-> **Release:** v0.14.0 (`PRI-1797235907787413000-cef11d53` / `REQ-1797235912870776000-f1b85a8e`)  
+> **Release:** v0.14.0 (priority plan / requirement anchors: `PRI-001` / `REQ-001`)  
 > **Audience:** Human Operators, TPM Orchestrators (`PER-COMMUNITY-TPM`), and Autonomous Subagent Craftsmen  
 > **Primary Surface:** `zqk go`, `zqk agent boot`, `zqk agent prepare-context`, `zqk system agent-onboard`, MCP `prompts/list` & `prompts/get`
 
