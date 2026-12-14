@@ -811,6 +811,27 @@ func GetPromoteOnCreate(ctx stdcontext.Context) bool {
 	return false
 }
 
+// strictCASRequiredFieldsKey enforces schema required-field checks on direct CAS creates (`--cas`).
+type strictCASRequiredFieldsKey struct{}
+
+// WithStrictCASRequiredFields marks Create (`zqk new <kind> --cas`) to enforce schema
+// required fields identically to promotion to `originated`, failing early rather than
+// landing a Tier 1 system-check blocker in CAS.
+func WithStrictCASRequiredFields(ctx stdcontext.Context) stdcontext.Context {
+	return stdcontext.WithValue(ctx, strictCASRequiredFieldsKey{}, true)
+}
+
+// GetStrictCASRequiredFields reports whether Create must hard-block on missing schema required fields.
+func GetStrictCASRequiredFields(ctx stdcontext.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	if v, ok := ctx.Value(strictCASRequiredFieldsKey{}).(bool); ok {
+		return v
+	}
+	return false
+}
+
 // allowCoreObjectDeleteKey gates hard-delete of core kernel kinds (workstream, criteria, …).
 type allowCoreObjectDeleteKey struct{}
 

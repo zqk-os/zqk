@@ -73,6 +73,9 @@ func executeObjectStorageCreate(
 	if promote || casDirect {
 		opCtx = pkgctx.WithPromoteOnCreate(opCtx)
 	}
+	if casDirect {
+		opCtx = pkgctx.WithStrictCASRequiredFields(opCtx)
+	}
 
 	clipkg.EmitContextHUD(proc.OperationContext(), proc.SecurityContext(), objData, "creating", objID)
 

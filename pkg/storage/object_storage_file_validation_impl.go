@@ -306,8 +306,9 @@ func (f *FileObjectStorage) validateObject(ctx context.Context, obj map[string]a
 			if currentState == "" {
 				var hard []validation.ValidationError
 				var soft []validation.ValidationError
+				strictRequired := pkgctx.GetStrictCASRequiredFields(ctx)
 				for _, err := range blockingErrors {
-					if crud.IsPlanMembershipHardBlockOnCreate(err) || err.Rule == "no_draft_plane_refs_from_cas" || err.Rule == "owner_ref_no_prototype" {
+					if crud.IsPlanMembershipHardBlockOnCreate(err) || err.Rule == "no_draft_plane_refs_from_cas" || err.Rule == "owner_ref_no_prototype" || (strictRequired && (err.Rule == "required" || err.Rule == "minCount")) {
 						hard = append(hard, err)
 					} else {
 						soft = append(soft, err)

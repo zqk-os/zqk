@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/predicate"
 	"github.com/zqk-os/zqk/pkg/shovelready"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
 // DecideOutcome is the result of evaluating DECIDE rules for a mutation.
@@ -754,9 +756,19 @@ func evalRequireFieldWhenStatus(obj map[string]any, cfg map[string]any) []Valida
 	if !statusMatchesConfig(obj, cfg) {
 		return nil
 	}
+	format := koi.GetString(cfg, "format")
+	fieldSatisfied := func(f string) bool {
+		if !hasNonEmpty(obj, f) {
+			return false
+		}
+		if format == "iso8601_date" {
+			return isValidISO8601Date(obj[f])
+		}
+		return true
+	}
 	if fieldsRaw, ok := cfg["fields"]; ok {
 		for _, f := range stringRefs(fieldsRaw) {
-			if hasNonEmpty(obj, f) {
+			if fieldSatisfied(f) {
 				return nil
 			}
 		}
@@ -768,11 +780,31 @@ func evalRequireFieldWhenStatus(obj map[string]any, cfg map[string]any) []Valida
 		return []ValidationError{{Field: field, Message: msg, Rule: "composed_integrity"}}
 	}
 	field := koi.GetString(cfg, objects.FieldKeyField)
-	if hasNonEmpty(obj, field) {
+	if fieldSatisfied(field) {
 		return nil
 	}
 	msg := koi.GetString(cfg, "message")
 	return []ValidationError{{Field: field, Message: msg, Rule: "composed_integrity"}}
+}
+
+func isValidISO8601Date(v any) bool {
+	switch t := v.(type) {
+	case time.Time:
+		return !t.IsZero()
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return false
+		}
+		for _, layout := range []string{zqktime.LayoutDate, time.RFC3339, time.RFC3339Nano} {
+			if _, err := time.Parse(layout, s); err == nil {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 func evalShovelReadyWhenStatus(obj map[string]any, cfg map[string]any) []ValidationError {
