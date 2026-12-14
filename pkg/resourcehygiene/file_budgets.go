@@ -89,10 +89,11 @@ func DefaultFileBudgets() []FileBudgetPolicy {
 			Policy:    "prune_aged",
 		},
 		{
-			Directory: "streams",
-			MaxBytes:  defaultDirBudget32MB,
-			MaxAge:    14 * 24 * time.Hour,
-			Policy:    "prune_aged",
+			Directory:    paths.StreamsDir,
+			MaxBytes:     defaultDirBudget32MB,
+			MaxFileBytes: defaultMetricStreamMaxFileBytes,
+			MaxAge:       14 * 24 * time.Hour,
+			Policy:       PolicyCompactMetricStreams,
 		},
 		{
 			Directory: paths.CacheDir,
@@ -252,6 +253,9 @@ func isProtectedStewardFile(slashPath, name string) bool {
 	if strings.Contains(slashPath, "/daemon_locks/") || strings.Contains(slashPath, "/locks/") {
 		return true
 	}
+	if kind, ok := streamKindFromSlashPath(slashPath); ok && IsProtectedStreamKind(kind) {
+		return true
+	}
 	if IsLockFileName(name) || strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, ".keepalive") {
 		return true
 	}
@@ -272,6 +276,8 @@ func enforceDirectoryBudget(
 ) (reclaimedFiles int, reclaimedBytes int64, tempReaped int) {
 	var evictable []dirFileCandidate
 	var currentBytes int64
+	removedPaths := make(map[string]bool)
+	isStreamsDir := dirKey == paths.StreamsDir || pol.Policy == PolicyCompactMetricStreams
 	ageCutoff := time.Time{}
 	if pol.MaxAge > 0 {
 		ageCutoff = now.Add(-pol.MaxAge)
@@ -295,6 +301,7 @@ func enforceDirectoryBudget(
 				reclaimedFiles++
 				reclaimedBytes += size
 				tempReaped++
+				removedPaths[path] = true
 				if !dryRun {
 					_ = fileutil.Remove(path)
 				}
@@ -313,14 +320,16 @@ func enforceDirectoryBudget(
 		if !ageCutoff.IsZero() && info.ModTime().Before(ageCutoff) {
 			reclaimedFiles++
 			reclaimedBytes += size
+			removedPaths[path] = true
 			if !dryRun {
 				_ = fileutil.Remove(path)
 			}
 			return nil
 		}
 
-		// 3. Enforce single-file size cap (e.g., logs/log-events-human.log)
-		if pol.MaxFileBytes > 0 && size > pol.MaxFileBytes && isLogFile(path, name) {
+		// 3. Enforce single-file size cap (e.g., logs/log-events-human.log).
+		// Streams use atomic JSONL-aware metric compaction below instead of raw line truncation.
+		if !isStreamsDir && pol.MaxFileBytes > 0 && size > pol.MaxFileBytes && isLogFile(path, name) {
 			freed := truncateFileToTailBudget(path, pol.MaxFileBytes, dryRun)
 			if freed > 0 {
 				reclaimedFiles++
@@ -341,7 +350,17 @@ func enforceDirectoryBudget(
 		return nil
 	})
 
-	// 4. If directory still exceeds MaxBytes, evict oldest evictable files until within budget.
+	// 4. For .zqk/streams, apply size-aware rolling eviction and atomic tail compaction
+	// to compactable metric streams while strictly preserving audit/journal hash chains.
+	if isStreamsDir {
+		if compactRes, compactErr := compactMetricStreams(dirPath, pol.MaxBytes, pol.MaxFileBytes, dryRun, removedPaths); compactErr == nil && compactRes != nil {
+			reclaimedFiles += compactRes.FilesCompacted + compactRes.FilesEvicted
+			reclaimedBytes += compactRes.BytesReclaimed
+			currentBytes -= compactRes.BytesReclaimed
+		}
+	}
+
+	// 5. If directory still exceeds MaxBytes, evict oldest evictable files until within budget.
 	if pol.MaxBytes > 0 && currentBytes > pol.MaxBytes && len(evictable) > 0 {
 		sort.Slice(evictable, func(i, j int) bool {
 			return evictable[i].modTime.Before(evictable[j].modTime)

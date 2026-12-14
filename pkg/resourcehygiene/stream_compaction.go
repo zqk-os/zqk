@@ -1,0 +1,459 @@
+package resourcehygiene
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	// PolicyCompactMetricStreams is the steward file-budget policy for .zqk/streams:
+	// enforces size-aware rolling eviction and atomic tail compaction on high-frequency
+	// metric streams while strictly preserving tamper-evident audit and journal hash chains.
+	PolicyCompactMetricStreams = "compact_metric_streams"
+
+	// defaultMetricStreamMaxFileBytes is the default per-segment byte cap for compactable
+	// high-frequency metric stream files (4 MiB).
+	defaultMetricStreamMaxFileBytes int64 = 4 * 1024 * 1024
+
+	streamSegmentSuffix       = "_stream.json"
+	legacyStreamSegmentSuffix = ".jsonl"
+)
+
+// protectedStreamKinds are tamper-evident, hash-chained, or audit/journal stream kinds
+// that MUST NEVER be evicted, truncated, or mutated by steward file-budget enforcement.
+var protectedStreamKinds = map[string]bool{
+	"audit_event":          true,
+	"change_journal_entry": true,
+	"guard_journal":        true,
+	"agent_instruction":    true,
+	"process_lifecycle":    true,
+}
+
+// compactableMetricStreamKinds is the explicit allowlist of high-frequency metric stream
+// kinds eligible for size-aware rolling eviction and atomic tail compaction.
+var compactableMetricStreamKinds = map[string]bool{
+	"base_metric":              true,
+	"scheduler_health_metric":  true,
+	"command_metric":           true,
+	"file_lock_metric":         true,
+	"audit_aggregation_metric": true,
+	"code_quality_metric":      true,
+	"kind_mapping_metric":      true,
+}
+
+// StreamCompactionResult summarizes one size-aware metric stream compaction sweep.
+type StreamCompactionResult struct {
+	BytesBefore    int64    `json:"bytes_before"`
+	BytesAfter     int64    `json:"bytes_after"`
+	BytesReclaimed int64    `json:"bytes_reclaimed"`
+	FilesCompacted int      `json:"files_compacted"`
+	FilesEvicted   int      `json:"files_evicted"`
+	CompactedPaths []string `json:"compacted_paths,omitempty"`
+	EvictedPaths   []string `json:"evicted_paths,omitempty"`
+}
+
+// IsProtectedStreamKind reports whether kind is a tamper-evident audit/journal stream
+// whose segments and hash chains must never be mutated or evicted by file-budget sweeps.
+func IsProtectedStreamKind(kind string) bool {
+	return protectedStreamKinds[strings.ToLower(strings.TrimSpace(kind))]
+}
+
+// IsCompactableMetricStreamKind reports whether kind is a high-frequency metric stream
+// eligible for size-aware rolling eviction and tail compaction.
+func IsCompactableMetricStreamKind(kind string) bool {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "" || IsProtectedStreamKind(k) {
+		return false
+	}
+	if compactableMetricStreamKinds[k] {
+		return true
+	}
+	return strings.HasSuffix(k, "_metric") || strings.HasSuffix(k, "_metrics")
+}
+
+// streamKindFromSlashPath extracts the immediate stream kind directory under "/streams/<kind>/...".
+func streamKindFromSlashPath(slashPath string) (string, bool) {
+	const marker = "/" + paths.StreamsDir + "/"
+	idx := strings.LastIndex(slashPath, marker)
+	if idx < 0 {
+		return "", false
+	}
+	rest := slashPath[idx+len(marker):]
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 {
+		return "", false
+	}
+	return rest[:slash], true
+}
+
+func isStreamSegmentFile(name string) bool {
+	if IsTempFileName(name) || IsLockFileName(name) {
+		return false
+	}
+	return strings.HasSuffix(name, streamSegmentSuffix) || strings.HasSuffix(name, legacyStreamSegmentSuffix)
+}
+
+type metricStreamCandidate struct {
+	path    string
+	kind    string
+	name    string
+	size    int64
+	modTime time.Time
+	perm    fileutil.FileMode
+}
+
+// CompactMetricStreamsToBudget enforces size budgets on high-frequency metric JSONL streams
+// under streamsDir (typically .zqk/streams) via deterministic, atomic rolling eviction and
+// tail compaction, while strictly preserving audit_event, change_journal_entry, and all
+// other protected hash-chained streams.
+func CompactMetricStreamsToBudget(streamsDir string, maxBytes int64, maxFileBytes int64, dryRun bool) (*StreamCompactionResult, error) {
+	return compactMetricStreams(streamsDir, maxBytes, maxFileBytes, dryRun, nil)
+}
+
+func compactMetricStreams(
+	streamsDir string,
+	maxBytes int64,
+	maxFileBytes int64,
+	dryRun bool,
+	skipPaths map[string]bool,
+) (*StreamCompactionResult, error) {
+	res := &StreamCompactionResult{}
+	if strings.TrimSpace(streamsDir) == "" {
+		return res, nil
+	}
+	if _, err := fileutil.Stat(streamsDir); err != nil {
+		if fileutil.IsNotExist(err) {
+			return res, nil
+		}
+		return res, errfmt.Newf("stat streams directory %s", streamsDir).Wrap(err)
+	}
+
+	var totalBytes int64
+	var candidates []metricStreamCandidate
+
+	walkErr := filepath.WalkDir(streamsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if skipPaths != nil && skipPaths[path] {
+			return nil
+		}
+		info, statErr := d.Info()
+		if statErr != nil {
+			return nil
+		}
+		size := info.Size()
+		totalBytes += size
+
+		rel, relErr := filepath.Rel(streamsDir, path)
+		if relErr != nil {
+			return nil
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) < 2 {
+			return nil
+		}
+		kind := parts[0]
+		name := d.Name()
+
+		if !IsCompactableMetricStreamKind(kind) || !isStreamSegmentFile(name) {
+			return nil
+		}
+		if isProtectedStewardFile(filepath.ToSlash(path), name) {
+			return nil
+		}
+
+		perm := info.Mode().Perm()
+		if perm == 0 {
+			perm = paths.FilePerm600
+		}
+		candidates = append(candidates, metricStreamCandidate{
+			path:    path,
+			kind:    kind,
+			name:    name,
+			size:    size,
+			modTime: info.ModTime(),
+			perm:    perm,
+		})
+		return nil
+	})
+	if walkErr != nil {
+		return res, errfmt.Newf("walk streams directory %s", streamsDir).Wrap(walkErr)
+	}
+
+	res.BytesBefore = totalBytes
+	res.BytesAfter = totalBytes
+
+	if len(candidates) == 0 {
+		return res, nil
+	}
+
+	// Sort deterministically: oldest first, tie-broken by path ascending.
+	sort.Slice(candidates, func(i, j int) bool {
+		if !candidates[i].modTime.Equal(candidates[j].modTime) {
+			return candidates[i].modTime.Before(candidates[j].modTime)
+		}
+		return candidates[i].path < candidates[j].path
+	})
+
+	compactedSet := make(map[string]bool)
+	recordCompaction := func(path string, freed int64) {
+		if freed <= 0 {
+			return
+		}
+		res.BytesReclaimed += freed
+		totalBytes -= freed
+		if !compactedSet[path] {
+			compactedSet[path] = true
+			res.FilesCompacted++
+			res.CompactedPaths = append(res.CompactedPaths, path)
+		}
+	}
+
+	// Phase 1: Enforce per-segment byte cap on compactable metric streams.
+	if maxFileBytes > 0 {
+		for i := range candidates {
+			cand := &candidates[i]
+			if cand.size <= maxFileBytes {
+				continue
+			}
+			freed, _, err := compactJSONLFileToTailBudget(cand.path, maxFileBytes, cand.perm, dryRun, false)
+			if err != nil {
+				return res, err
+			}
+			if freed > 0 {
+				cand.size -= freed
+				recordCompaction(cand.path, freed)
+			}
+		}
+	}
+
+	// Phase 2: If total .zqk/streams footprint still exceeds maxBytes, evict older
+	// rotated metric segments first, then compact remaining active metric segments.
+	if maxBytes > 0 && totalBytes > maxBytes {
+		// Identify the newest segment per metric kind so we preserve active tails when possible.
+		newestByKind := make(map[string]string)
+		for _, cand := range candidates {
+			newestByKind[cand.kind] = cand.path
+		}
+
+		// Step 2a: Evict older (non-newest) metric segments oldest-first.
+		remaining := make([]metricStreamCandidate, 0, len(candidates))
+		for _, cand := range candidates {
+			if totalBytes > maxBytes && newestByKind[cand.kind] != cand.path {
+				if !dryRun {
+					if rmErr := fileutil.Remove(cand.path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+						return res, errfmt.Newf("evict metric stream segment %s", cand.path).Wrap(rmErr)
+					}
+				}
+				res.FilesEvicted++
+				res.BytesReclaimed += cand.size
+				res.EvictedPaths = append(res.EvictedPaths, cand.path)
+				totalBytes -= cand.size
+				continue
+			}
+			remaining = append(remaining, cand)
+		}
+
+		// Step 2b: If still over budget, compact remaining active metric segments proportionally
+		// to fit within available non-protected budget.
+		if totalBytes > maxBytes && len(remaining) > 0 {
+			var remainingMetricBytes int64
+			for _, cand := range remaining {
+				remainingMetricBytes += cand.size
+			}
+			protectedBytes := totalBytes - remainingMetricBytes
+			availableForMetrics := maxBytes - protectedBytes
+
+			if availableForMetrics <= 0 {
+				// Protected streams alone meet or exceed maxBytes; evict remaining metric segments
+				// while strictly leaving protected streams untouched.
+				for _, cand := range remaining {
+					if !dryRun {
+						if rmErr := fileutil.Remove(cand.path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+							return res, errfmt.Newf("evict metric stream segment %s", cand.path).Wrap(rmErr)
+						}
+					}
+					res.FilesEvicted++
+					res.BytesReclaimed += cand.size
+					res.EvictedPaths = append(res.EvictedPaths, cand.path)
+					totalBytes -= cand.size
+				}
+			} else {
+				// Allocate available budget proportionally across remaining metric segments.
+				for i := range remaining {
+					cand := &remaining[i]
+					if cand.size <= 0 {
+						continue
+					}
+					target := (cand.size * availableForMetrics) / remainingMetricBytes
+					if cand.size <= target {
+						continue
+					}
+					freed, removed, err := compactJSONLFileToTailBudget(cand.path, target, cand.perm, dryRun, true)
+					if err != nil {
+						return res, err
+					}
+					if removed {
+						res.FilesEvicted++
+						res.BytesReclaimed += cand.size
+						res.EvictedPaths = append(res.EvictedPaths, cand.path)
+						totalBytes -= cand.size
+						cand.size = 0
+					} else if freed > 0 {
+						cand.size -= freed
+						recordCompaction(cand.path, freed)
+					}
+				}
+
+				// Final deterministic pass if rounding left a small residual over maxBytes.
+				if totalBytes > maxBytes {
+					sort.Slice(remaining, func(i, j int) bool {
+						if remaining[i].size != remaining[j].size {
+							return remaining[i].size > remaining[j].size
+						}
+						if !remaining[i].modTime.Equal(remaining[j].modTime) {
+							return remaining[i].modTime.Before(remaining[j].modTime)
+						}
+						return remaining[i].path < remaining[j].path
+					})
+					for i := range remaining {
+						if totalBytes <= maxBytes {
+							break
+						}
+						cand := &remaining[i]
+						if cand.size <= 0 {
+							continue
+						}
+						excess := totalBytes - maxBytes
+						target := cand.size - excess
+						if target < 0 {
+							target = 0
+						}
+						freed, removed, err := compactJSONLFileToTailBudget(cand.path, target, cand.perm, dryRun, true)
+						if err != nil {
+							return res, err
+						}
+						if removed {
+							res.FilesEvicted++
+							res.BytesReclaimed += cand.size
+							res.EvictedPaths = append(res.EvictedPaths, cand.path)
+							totalBytes -= cand.size
+							cand.size = 0
+						} else if freed > 0 {
+							cand.size -= freed
+							recordCompaction(cand.path, freed)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if totalBytes < 0 {
+		totalBytes = 0
+	}
+	res.BytesAfter = totalBytes
+	return res, nil
+}
+
+// compactJSONLFileToTailBudget atomically rewrites path to keep the newest contiguous
+// suffix of complete, valid JSONL lines fitting within targetBytes.
+// When removeIfEmpty is true and no complete line fits within targetBytes, the file is removed.
+func compactJSONLFileToTailBudget(
+	path string,
+	targetBytes int64,
+	perm fileutil.FileMode,
+	dryRun bool,
+	removeIfEmpty bool,
+) (freed int64, removed bool, err error) {
+	data, err := fileutil.ReadFile(path)
+	if err != nil {
+		if fileutil.IsNotExist(err) {
+			return 0, false, nil
+		}
+		return 0, false, errfmt.Newf("read metric stream %s", path).Wrap(err)
+	}
+	origSize := int64(len(data))
+	if targetBytes > 0 && origSize <= targetBytes {
+		return 0, false, nil
+	}
+
+	kept := selectNewestValidJSONLLines(data, targetBytes)
+	if len(kept) == 0 && removeIfEmpty {
+		if !dryRun {
+			if rmErr := fileutil.Remove(path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
+				return 0, false, errfmt.Newf("remove empty metric stream %s", path).Wrap(rmErr)
+			}
+		}
+		return origSize, true, nil
+	}
+
+	if len(kept) == 0 {
+		// In per-file cap mode (removeIfEmpty == false), avoid emptying a file if even
+		// a single valid record exceeds targetBytes.
+		return 0, false, nil
+	}
+
+	freed = origSize - int64(len(kept))
+	if freed <= 0 {
+		return 0, false, nil
+	}
+	if !dryRun {
+		if perm == 0 {
+			perm = paths.FilePerm600
+		}
+		if writeErr := fileutil.WriteFileAtomic(path, kept, perm); writeErr != nil {
+			return 0, false, errfmt.Newf("atomic compact metric stream %s", path).Wrap(writeErr)
+		}
+	}
+	return freed, false, nil
+}
+
+// selectNewestValidJSONLLines returns the newest contiguous suffix of valid JSON lines
+// (each terminated by '\n') whose combined byte length is <= targetBytes.
+func selectNewestValidJSONLLines(data []byte, targetBytes int64) []byte {
+	if targetBytes <= 0 || len(data) == 0 {
+		return nil
+	}
+	rawLines := bytes.Split(data, []byte("\n"))
+	keptRev := make([][]byte, 0, len(rawLines))
+	var used int64
+
+	for i := len(rawLines) - 1; i >= 0; i-- {
+		line := bytes.TrimSpace(rawLines[i])
+		if len(line) == 0 {
+			continue
+		}
+		if !json.Valid(line) {
+			continue
+		}
+		lineCost := int64(len(line)) + 1 // line + trailing '\n'
+		if used+lineCost > targetBytes {
+			break
+		}
+		keptRev = append(keptRev, line)
+		used += lineCost
+	}
+
+	if len(keptRev) == 0 {
+		return nil
+	}
+
+	var out bytes.Buffer
+	out.Grow(int(used))
+	for i := len(keptRev) - 1; i >= 0; i-- {
+		out.Write(keptRev[i])
+		out.WriteByte('\n')
+	}
+	return out.Bytes()
+}
