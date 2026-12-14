@@ -35,13 +35,49 @@ type ObjectValidationHandler struct {
 
 type objectValidationCommandRunner func(ctx context.Context, exe string, args, env []string, dir string) error
 
+const maxObjectValidationStderrBytes = 512
+
+type boundedTailBuffer struct {
+	limit int
+	buf   []byte
+}
+
+func (b *boundedTailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if b.limit <= 0 {
+		return n, nil
+	}
+	if len(p) >= b.limit {
+		b.buf = append(b.buf[:0], p[len(p)-b.limit:]...)
+		return n, nil
+	}
+	if overflow := len(b.buf) + len(p) - b.limit; overflow > 0 {
+		copy(b.buf, b.buf[overflow:])
+		b.buf = b.buf[:len(b.buf)-overflow]
+	}
+	b.buf = append(b.buf, p...)
+	return n, nil
+}
+
+func (b *boundedTailBuffer) String() string {
+	return strings.TrimSpace(string(b.buf))
+}
+
 func runObjectValidationCommand(ctx context.Context, exe string, args, env []string, dir string) error {
 	cmd := execwrap.CommandContext(ctx, exe, args...)
 	cmd.Env = env
 	if dir != emptyValue {
 		cmd.Dir = dir
 	}
-	return cmd.Run()
+	stderr := &boundedTailBuffer{limit: maxObjectValidationStderrBytes}
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		if msg := stderr.String(); msg != emptyValue {
+			return errfmt.Errorf("%w: stderr: %s", err, msg)
+		}
+		return err
+	}
+	return nil
 }
 
 // NewObjectValidationHandler creates a handler that runs one targeted system check per event batch.
