@@ -517,3 +517,140 @@ func TestObjectCreate_RejectsInvalidEnumValues(t *testing.T) {
 		t.Fatalf("expected valid draft object create criteria to succeed, got: %v\noutput: %s", err, out)
 	}
 }
+
+func TestRequirementsCmd_MilestoneRequiresDateBeforeNotStarted(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+	ctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	milID := "MIL-REQ-DATE-001"
+	mil := map[string]any{
+		objects.FieldKeyID:            milID,
+		objects.FieldKeyKind:          objects.KindMilestone,
+		objects.FieldKeyTitle:         "Gate A",
+		objects.FieldKeyDescription:   "Milestone without target_date or deadline",
+		objects.FieldKeyStatus:        objects.ObjectStatusOriginated,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	if err := provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, mil); err != nil {
+		t.Fatalf("seed milestone: %v", err)
+	}
+
+	// originated -> not_started must report target_date missing
+	out, err := executeObjectCommand(t, tempDir, provider, "requirements", milID, "--to", objects.ObjectStatusNotStarted, "-f", "json")
+	if err != nil {
+		t.Fatalf("requirements failed: %v\noutput: %s", err, out)
+	}
+	var report ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("unmarshal report: %v\nraw: %s", err, out)
+	}
+	if report.Ready {
+		t.Fatalf("expected milestone without target_date/deadline to NOT be ready for not_started; report=%+v", report)
+	}
+	foundDateGuard := false
+	for _, m := range report.Missing {
+		if m.Field == objects.FieldKeyTargetDate {
+			foundDateGuard = true
+			break
+		}
+	}
+	if !foundDateGuard {
+		t.Fatalf("expected target_date in missing requirements, got: %+v", report.Missing)
+	}
+
+	// After setting target_date, originated -> not_started must be ready
+	if err := provider.Update(ctx, secCtx, milID, map[string]any{objects.FieldKeyTargetDate: "2026-06-30"}); err != nil {
+		t.Fatalf("update milestone target_date: %v", err)
+	}
+	out, err = executeObjectCommand(t, tempDir, provider, "requirements", milID, "--to", objects.ObjectStatusNotStarted, "-f", "json")
+	if err != nil {
+		t.Fatalf("requirements after target_date failed: %v\noutput: %s", err, out)
+	}
+	var reportAfter ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &reportAfter); err != nil {
+		t.Fatalf("unmarshal reportAfter: %v\nraw: %s", err, out)
+	}
+	if !reportAfter.Ready {
+		t.Fatalf("expected milestone with target_date to be ready for not_started, got missing=%+v", reportAfter.Missing)
+	}
+}
+
+func TestRequirementsCmd_ImportantDateRequiresFieldsBeforeActive(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+	ctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	dateID := "DATE-REQ-001"
+	dateObj := map[string]any{
+		objects.FieldKeyID:            dateID,
+		objects.FieldKeyKind:          objects.KindImportantDate,
+		objects.FieldKeyTitle:         "Release Cutoff",
+		objects.FieldKeyDescription:   "Important date missing date, date_type, and importance",
+		objects.FieldKeyStatus:        objects.ObjectStatusDraft,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	if err := provider.Create(pkgctx.WithPromoteOnCreate(ctx), secCtx, dateObj); err != nil {
+		t.Fatalf("seed important_date: %v", err)
+	}
+
+	// draft -> active must report date, date_type, importance
+	out, err := executeObjectCommand(t, tempDir, provider, "requirements", dateID, "--to", objects.ObjectStatusActive, "-f", "json")
+	if err != nil {
+		t.Fatalf("requirements failed: %v\noutput: %s", err, out)
+	}
+	var report ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("unmarshal report: %v\nraw: %s", err, out)
+	}
+	if report.Ready {
+		t.Fatalf("expected important_date without date/date_type/importance to NOT be ready for active")
+	}
+	missingFields := map[string]bool{}
+	for _, m := range report.Missing {
+		missingFields[m.Field] = true
+	}
+	for _, want := range []string{objects.FieldKeyDate, objects.FieldKeyDateType, objects.FieldKeyImportance} {
+		if !missingFields[want] {
+			t.Errorf("expected %q in missing requirements for important_date -> active, got: %+v", want, report.Missing)
+		}
+	}
+
+	// Non-ISO-8601 date must still fail on date
+	if err := provider.Update(ctx, secCtx, dateID, map[string]any{
+		objects.FieldKeyDate:       "sometime-soon",
+		objects.FieldKeyDateType:   "deadline",
+		objects.FieldKeyImportance: "high",
+	}); err != nil {
+		t.Fatalf("update important_date with bad date: %v", err)
+	}
+	out, err = executeObjectCommand(t, tempDir, provider, "requirements", dateID, "--to", objects.ObjectStatusActive, "-f", "json")
+	if err != nil {
+		t.Fatalf("requirements with bad date failed: %v\noutput: %s", err, out)
+	}
+	var reportBad ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &reportBad); err != nil {
+		t.Fatalf("unmarshal reportBad: %v\nraw: %s", err, out)
+	}
+	if reportBad.Ready {
+		t.Fatalf("expected important_date with non-ISO-8601 date to NOT be ready for active")
+	}
+
+	// Valid ISO-8601 date + date_type + importance must be ready
+	if err := provider.Update(ctx, secCtx, dateID, map[string]any{
+		objects.FieldKeyDate: "2026-06-30",
+	}); err != nil {
+		t.Fatalf("update important_date with valid ISO date: %v", err)
+	}
+	out, err = executeObjectCommand(t, tempDir, provider, "requirements", dateID, "--to", objects.ObjectStatusActive, "-f", "json")
+	if err != nil {
+		t.Fatalf("requirements with valid date failed: %v\noutput: %s", err, out)
+	}
+	var reportGood ObjectRequirementsReport
+	if err := json.Unmarshal([]byte(out), &reportGood); err != nil {
+		t.Fatalf("unmarshal reportGood: %v\nraw: %s", err, out)
+	}
+	if !reportGood.Ready {
+		t.Fatalf("expected valid important_date to be ready for active, got missing=%+v", reportGood.Missing)
+	}
+}

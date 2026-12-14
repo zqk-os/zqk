@@ -19,6 +19,8 @@ func kindOverlayRules(objectKind, intent string) []Rule {
 		rules = goalOverlay()
 	case objects.KindMilestone:
 		rules = milestoneOverlay()
+	case objects.KindImportantDate:
+		rules = importantDateOverlay()
 	case objects.KindTestCase:
 		rules = testCaseOverlay()
 	case objects.KindTechnicalDebt:
@@ -357,6 +359,16 @@ func milestoneOverlay() []Rule {
 			},
 		},
 		{
+			ID: "mil_date_when_scheduled",
+			Op: OpRequireFieldWhenStatus,
+			Config: map[string]any{
+				objects.FieldKeyField:    objects.FieldKeyTargetDate,
+				"fields":                 []any{objects.FieldKeyTargetDate, objects.FieldKeyDeadline},
+				objects.FieldKeyStatuses: []any{objects.ObjectStatusNotStarted, objects.ObjectStatusInProgress},
+				"message":                "target_date or deadline must be set when milestone is not_started or in_progress",
+			},
+		},
+		{
 			ID: "mil_active_criteria_refs",
 			Op: OpRequireFieldWhenStatus,
 			Config: map[string]any{
@@ -370,6 +382,39 @@ func milestoneOverlay() []Rule {
 	out = append(out, selfDAGRules(objects.FieldKeyPrerequisiteRefs)...)
 	out = append(out, selfDAGRules(objects.FieldKeyBlockedByRefs)...)
 	return out
+}
+
+func importantDateOverlay() []Rule {
+	return []Rule{
+		{
+			ID: "important_date_active_date",
+			Op: OpRequireFieldWhenStatus,
+			Config: map[string]any{
+				objects.FieldKeyField:    objects.FieldKeyDate,
+				objects.FieldKeyStatuses: []any{objects.ObjectStatusActive},
+				"format":                 "iso8601_date",
+				"message":                "date must be set to a valid ISO-8601 date (YYYY-MM-DD) when important_date is active",
+			},
+		},
+		{
+			ID: "important_date_active_date_type",
+			Op: OpRequireFieldWhenStatus,
+			Config: map[string]any{
+				objects.FieldKeyField:    objects.FieldKeyDateType,
+				objects.FieldKeyStatuses: []any{objects.ObjectStatusActive},
+				"message":                "date_type must be set when important_date is active",
+			},
+		},
+		{
+			ID: "important_date_active_importance",
+			Op: OpRequireFieldWhenStatus,
+			Config: map[string]any{
+				objects.FieldKeyField:    objects.FieldKeyImportance,
+				objects.FieldKeyStatuses: []any{objects.ObjectStatusActive},
+				"message":                "importance must be set when important_date is active",
+			},
+		},
+	}
 }
 
 func workstreamOverlay() []Rule {

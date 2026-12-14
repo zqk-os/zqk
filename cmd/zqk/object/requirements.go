@@ -982,6 +982,8 @@ func buildScalarFixCommand(exe, id, field, _ string) string {
 		return fmt.Sprintf(`%s object update %s --field artifacts='["path/to/deliverable"]'`, exe, id)
 	case objects.FieldKeyCommitHashes:
 		return fmt.Sprintf(`%s object update %s --field commit_hashes='["<commit-sha>"]'`, exe, id)
+	case objects.FieldKeyTargetDate, objects.FieldKeyDate, objects.FieldKeyDeadline:
+		return fmt.Sprintf("%s object update %s --field %s=YYYY-MM-DD", exe, id, field)
 	default:
 		return fmt.Sprintf("%s object update %s --field %s=<value>", exe, id, field)
 	}

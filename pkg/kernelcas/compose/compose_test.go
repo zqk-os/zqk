@@ -1012,3 +1012,153 @@ func TestValidateObject_TechnicalDebtOverlay(t *testing.T) {
 		t.Fatalf("expected technical_debt to refuse requirement_refs, got %#v", errs)
 	}
 }
+
+func TestValidateObject_MilestoneRequiresDateWhenScheduled(t *testing.T) {
+	ResetDefaultForTest()
+	if err := WarmDefaultRegistry(""); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. originated milestone without target_date or deadline is allowed
+	originated := map[string]any{
+		objects.FieldKeyKind:        objects.KindMilestone,
+		objects.FieldKeyID:          "MIL-date-001",
+		objects.FieldKeyTitle:       "Gate A",
+		objects.FieldKeyStatus:      objects.ObjectStatusOriginated,
+		objects.FieldKeyDescription: "Milestone before scheduling date is set.",
+	}
+	for _, e := range ValidateObjectIntent(t.Context(), Default(), objects.KindMilestone, KindTransition, IntentTransition, originated, nil) {
+		if e.Field == objects.FieldKeyTargetDate || e.Field == objects.FieldKeyDeadline {
+			t.Fatalf("originated milestone must not require date yet, got %#v", e)
+		}
+	}
+
+	// 2. not_started milestone without target_date or deadline must fail
+	notStartedNoDate := map[string]any{
+		objects.FieldKeyKind:        objects.KindMilestone,
+		objects.FieldKeyID:          "MIL-date-002",
+		objects.FieldKeyTitle:       "Gate B",
+		objects.FieldKeyStatus:      objects.ObjectStatusNotStarted,
+		objects.FieldKeyDescription: "Milestone missing both target_date and deadline.",
+	}
+	errs := ValidateObjectIntent(t.Context(), Default(), objects.KindMilestone, KindTransition, IntentTransition, notStartedNoDate, nil)
+	if !validationErrorsContainField(errs, objects.FieldKeyTargetDate) {
+		t.Fatalf("expected target_date error for not_started milestone without date, got %#v", errs)
+	}
+
+	// 3. in_progress milestone without target_date or deadline must fail
+	inProgressNoDate := map[string]any{
+		objects.FieldKeyKind:            objects.KindMilestone,
+		objects.FieldKeyID:              "MIL-date-003",
+		objects.FieldKeyTitle:           "Gate C",
+		objects.FieldKeyStatus:          objects.ObjectStatusInProgress,
+		objects.FieldKeyDescription:     "In-progress milestone missing both target_date and deadline.",
+		objects.FieldKeyCriteriaRefs:    []any{"CRIT-001"},
+		objects.FieldKeyEstimatedEffort: "1d",
+	}
+	errs = ValidateObjectIntent(t.Context(), Default(), objects.KindMilestone, KindTransition, IntentTransition, inProgressNoDate, nil)
+	if !validationErrorsContainField(errs, objects.FieldKeyTargetDate) {
+		t.Fatalf("expected target_date error for in_progress milestone without date, got %#v", errs)
+	}
+
+	// 4. not_started milestone with target_date passes
+	withTargetDate := map[string]any{
+		objects.FieldKeyKind:        objects.KindMilestone,
+		objects.FieldKeyID:          "MIL-date-004",
+		objects.FieldKeyTitle:       "Gate D",
+		objects.FieldKeyStatus:      objects.ObjectStatusNotStarted,
+		objects.FieldKeyDescription: "Milestone with target_date populated.",
+		objects.FieldKeyTargetDate:  "2026-06-30",
+	}
+	errs = ValidateObjectIntent(t.Context(), Default(), objects.KindMilestone, KindTransition, IntentTransition, withTargetDate, nil)
+	if validationErrorsContainField(errs, objects.FieldKeyTargetDate) {
+		t.Fatalf("milestone with target_date should pass date guard, got %#v", errs)
+	}
+
+	// 5. not_started milestone with deadline passes
+	withDeadline := map[string]any{
+		objects.FieldKeyKind:        objects.KindMilestone,
+		objects.FieldKeyID:          "MIL-date-005",
+		objects.FieldKeyTitle:       "Gate E",
+		objects.FieldKeyStatus:      objects.ObjectStatusNotStarted,
+		objects.FieldKeyDescription: "Milestone with deadline populated.",
+		objects.FieldKeyDeadline:    "2026-06-30T23:59:59Z",
+	}
+	errs = ValidateObjectIntent(t.Context(), Default(), objects.KindMilestone, KindTransition, IntentTransition, withDeadline, nil)
+	if validationErrorsContainField(errs, objects.FieldKeyTargetDate) {
+		t.Fatalf("milestone with deadline should pass date guard, got %#v", errs)
+	}
+}
+
+func TestValidateObject_ImportantDateActiveGuards(t *testing.T) {
+	ResetDefaultForTest()
+	if err := WarmDefaultRegistry(""); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. draft important_date without date/date_type/importance is allowed
+	draftObj := map[string]any{
+		objects.FieldKeyKind:        objects.KindImportantDate,
+		objects.FieldKeyID:          "DATE-001",
+		objects.FieldKeyTitle:       "Launch Window",
+		objects.FieldKeyStatus:      objects.ObjectStatusDraft,
+		objects.FieldKeyDescription: "Draft important date not yet active.",
+	}
+	errs := ValidateObjectIntent(t.Context(), Default(), objects.KindImportantDate, KindTransition, IntentTransition, draftObj, nil)
+	for _, f := range []string{objects.FieldKeyDate, objects.FieldKeyDateType, objects.FieldKeyImportance} {
+		if validationErrorsContainField(errs, f) {
+			t.Fatalf("draft important_date must not fail on %s, got %#v", f, errs)
+		}
+	}
+
+	// 2. active important_date missing date, date_type, importance must report all three
+	activeEmpty := map[string]any{
+		objects.FieldKeyKind:        objects.KindImportantDate,
+		objects.FieldKeyID:          "DATE-002",
+		objects.FieldKeyTitle:       "Empty Active Date",
+		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+		objects.FieldKeyDescription: "Active important date missing required fields.",
+	}
+	errs = ValidateObjectIntent(t.Context(), Default(), objects.KindImportantDate, KindTransition, IntentTransition, activeEmpty, nil)
+	for _, f := range []string{objects.FieldKeyDate, objects.FieldKeyDateType, objects.FieldKeyImportance} {
+		if !validationErrorsContainField(errs, f) {
+			t.Fatalf("expected error on %s for active important_date, got %#v", f, errs)
+		}
+	}
+
+	// 3. active important_date with non-ISO-8601 date must fail on date
+	activeBadDate := map[string]any{
+		objects.FieldKeyKind:        objects.KindImportantDate,
+		objects.FieldKeyID:          "DATE-003",
+		objects.FieldKeyTitle:       "Bad Date Format",
+		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+		objects.FieldKeyDescription: "Active important date with invalid date string.",
+		objects.FieldKeyDate:        "next-tuesday",
+		objects.FieldKeyDateType:    "deadline",
+		objects.FieldKeyImportance:  "critical",
+	}
+	errs = ValidateObjectIntent(t.Context(), Default(), objects.KindImportantDate, KindTransition, IntentTransition, activeBadDate, nil)
+	if !validationErrorsContainField(errs, objects.FieldKeyDate) {
+		t.Fatalf("expected ISO-8601 date error for %q, got %#v", "next-tuesday", errs)
+	}
+
+	// 4. active important_date with valid ISO-8601 date (YYYY-MM-DD and RFC3339), date_type, importance passes
+	for _, validDate := range []string{"2026-06-30", "2026-06-30T12:00:00Z"} {
+		activeValid := map[string]any{
+			objects.FieldKeyKind:        objects.KindImportantDate,
+			objects.FieldKeyID:          "DATE-004",
+			objects.FieldKeyTitle:       "Valid Active Date",
+			objects.FieldKeyStatus:      objects.ObjectStatusActive,
+			objects.FieldKeyDescription: "Active important date with all valid fields.",
+			objects.FieldKeyDate:        validDate,
+			objects.FieldKeyDateType:    "deadline",
+			objects.FieldKeyImportance:  "high",
+		}
+		errs = ValidateObjectIntent(t.Context(), Default(), objects.KindImportantDate, KindTransition, IntentTransition, activeValid, nil)
+		for _, f := range []string{objects.FieldKeyDate, objects.FieldKeyDateType, objects.FieldKeyImportance} {
+			if validationErrorsContainField(errs, f) {
+				t.Fatalf("valid active important_date (%s) failed on %s: %#v", validDate, f, errs)
+			}
+		}
+	}
+}
