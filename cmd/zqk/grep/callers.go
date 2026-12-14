@@ -43,37 +43,6 @@ type groupedCompactLine struct {
 	line string
 }
 
-var languageExtensions = map[string][]string{
-	"go":         {".go"},
-	"golang":     {".go"},
-	"c":          {".c", ".h"},
-	"cpp":        {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"},
-	"c++":        {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"},
-	"rust":       {".rs"},
-	"rs":         {".rs"},
-	"java":       {".java"},
-	"python":     {".py"},
-	"py":         {".py"},
-	"typescript": {".ts"},
-	"ts":         {".ts"},
-	"react":      {".tsx", ".jsx"},
-	"tsx":        {".tsx"},
-	"jsx":        {".jsx"},
-	"javascript": {".js", ".mjs", ".cjs"},
-	"js":         {".js", ".mjs", ".cjs"},
-	"vue":        {".vue"},
-	"shell":      {".sh", ".bash", ".zsh"},
-	"sh":         {".sh", ".bash", ".zsh"},
-	"bash":       {".sh", ".bash", ".zsh"},
-	"zsh":        {".sh", ".bash", ".zsh"},
-	"ruby":       {".rb"},
-	"rb":         {".rb"},
-	"kotlin":     {".kt", ".kts"},
-	"kt":         {".kt", ".kts"},
-	"kts":        {".kt", ".kts"},
-	"swift":      {".swift"},
-}
-
 func splitRawLanguages(rawLangs []string) []string {
 	var langs []string
 	seen := make(map[string]struct{})
@@ -93,25 +62,7 @@ func splitRawLanguages(rawLangs []string) []string {
 }
 
 func extensionsForLanguages(rawLangs []string) ([]string, error) {
-	langs := splitRawLanguages(rawLangs)
-	if len(langs) == 0 {
-		return nil, nil
-	}
-	seen := make(map[string]struct{})
-	var exts []string
-	for _, lang := range langs {
-		mapped, ok := languageExtensions[lang]
-		if !ok {
-			return nil, fmt.Errorf("unsupported language %q for --lang (supported: go, c, cpp, rust, java, kotlin, swift, python, typescript, react, javascript, vue, shell, ruby)", lang)
-		}
-		for _, ext := range mapped {
-			if _, exists := seen[ext]; !exists {
-				seen[ext] = struct{}{}
-				exts = append(exts, ext)
-			}
-		}
-	}
-	return exts, nil
+	return search.ExtensionsForLanguages(rawLangs)
 }
 
 func parseCallGraphOptions(cmd *cobra.Command) (callGraphOptions, error) {
