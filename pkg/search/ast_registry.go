@@ -16,10 +16,18 @@ const (
 	// in-process AST extractors so oversized or generated bundles fail closed safely.
 	DefaultMaxASTFileBytes = 4 * 1024 * 1024
 
+	// DefaultMaxASTLineBytes caps the maximum single-line length (64 KiB) scanned
+	// by line-oriented AST extractors so minified or adversarial lines cannot stall matching.
+	DefaultMaxASTLineBytes = 64 * 1024
+
 	// astLangGo is the canonical language identifier for the Go AST extractor adapter.
 	astLangGo = "go"
 	// astLangTypeScript is the canonical language identifier for the TS/JS AST extractor adapter.
 	astLangTypeScript = "typescript"
+	// astLangPython is the canonical language identifier for the Python AST extractor adapter.
+	astLangPython = "python"
+	// astLangRust is the canonical language identifier for the Rust AST extractor adapter.
+	astLangRust = "rust"
 )
 
 // ASTExtractor defines the language-agnostic adapter contract for extracting
@@ -132,6 +140,21 @@ func isUnsafeASTInput(data []byte) bool {
 		return true
 	}
 	return bytes.IndexByte(data, 0) != -1
+}
+
+// isUnsafeASTPath rejects empty paths, NUL-containing paths, or paths with parent-directory
+// traversal segments ("..") so extractors fail closed on untrusted path inputs.
+func isUnsafeASTPath(filePath string) bool {
+	if strings.TrimSpace(filePath) == "" || strings.IndexByte(filePath, 0) != -1 {
+		return true
+	}
+	normalized := strings.ReplaceAll(filePath, "\\", "/")
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // compileASTQueryRegex compiles opts.Query when opts.Regex is enabled.
@@ -249,16 +272,6 @@ func registerBuiltinPolyglotExtractors(reg *ASTExtractorRegistry) {
 			language: "vue",
 			exts:     []string{".vue"},
 			extract:  extractVueSymbols,
-		},
-		{
-			language: "python",
-			exts:     []string{".py"},
-			extract:  extractPythonSymbols,
-		},
-		{
-			language: "rust",
-			exts:     []string{".rs"},
-			extract:  extractRustSymbols,
 		},
 		{
 			language: "ruby",

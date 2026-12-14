@@ -99,7 +99,7 @@ func TestASTExtractorRegistry_RegisterLookupAndThreadSafety(t *testing.T) {
 	pyExtObj, ok := def.ForPath("script.py")
 	require.True(t, ok)
 	assert.Equal(t, "python", pyExtObj.Language())
-	assert.Equal(t, []string{".py"}, pyExtObj.Extensions())
+	assert.ElementsMatch(t, []string{".py", ".pyi"}, pyExtObj.Extensions())
 
 	assert.False(t, isPolyglotASTExt(".go"))
 	assert.False(t, isPolyglotASTExt(""))
