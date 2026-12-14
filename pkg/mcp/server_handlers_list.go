@@ -262,19 +262,13 @@ func (s *Server) handleResourcesGet(_ context.Context, _ string, params json.Raw
 }
 
 // handlePromptsList handles the prompts/list method
-func (s *Server) handlePromptsList(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+func (s *Server) handlePromptsList(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
 	// Record event using context object
 	eventCtx := s.getClientEventContext()
 	eventCtx.RecordEvent("prompts_list", map[string]any{})
 
-	// Use lock-free cache for prompts
-	prompts := s.ListPrompts()
-
-	// IDE (and other MCP clients) require prompts to be a JSON array, not null.
-	// A nil Go slice marshals to JSON null and fails client schema validation.
-	if prompts == nil {
-		prompts = make([]Prompt, 0)
-	}
+	// Use lock-free cache for static prompts and merge CAS/canonical prompt_template objects.
+	prompts := mergePrompts(s.ListPrompts(), s.listCASPromptTemplates(ctx))
 
 	return map[string]any{
 		"prompts": prompts,
@@ -308,6 +302,9 @@ func (s *Server) handlePromptsGet(ctx context.Context, _ string, params json.Raw
 		},
 	)
 	if !exists {
+		if body, ok := s.resolveCASPromptTemplate(ctx, getParams.Name); ok {
+			return singleUserPrompt(renderPromptTemplateBody(body, getParams.Arguments)), nil
+		}
 		return nil, &JSONRPCError{
 			Code:    MethodNotFound,
 			Message: fmt.Sprintf("prompt not found: %s", getParams.Name),
@@ -907,6 +904,9 @@ If you don't see create/update/delete tools in your tools/list:
 			"For more details on specific operations, use other prompts like \"query_help\" or \"create_object_template\"."
 		return singleUserPrompt(content), nil
 	default:
+		if body, ok := s.resolveCASPromptTemplate(ctx, getParams.Name); ok {
+			return singleUserPrompt(renderPromptTemplateBody(body, getParams.Arguments)), nil
+		}
 		// Generic prompt rendering (can be extended)
 		return singleUserPrompt(prompt.Description), nil
 	}
