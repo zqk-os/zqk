@@ -1,0 +1,32 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "bridge"
+short: "Inspect omnichannel bridge health and manage egress dead-letter queues"
+description: |
+  Operator diagnostics and atomic dead-letter queue (DLQ) inspection/replay for the
+  agent_feed omnichannel bridge.
+
+help:
+  examples:
+    - comment: "Inspect registered ingress/egress adapters and DLQ health"
+      command: "%s agent feed bridge status -f json"
+    - comment: "List dead-lettered bridge messages for Slack"
+      command: "%s agent feed bridge dlq-list --channel slack --limit 20 -f json"
+    - comment: "Preview DLQ replay without mutating disk"
+      command: "%s agent feed bridge dlq-replay --dry-run -f json"
+  exclude_flags:
+    - "format"
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false
+subcommands:
+  - name: status
+    spec_ref: bridge/status_command.yaml
+  - name: dlq-list
+    spec_ref: bridge/dlq_list_command.yaml
+  - name: dlq-replay
+    spec_ref: bridge/dlq_replay_command.yaml

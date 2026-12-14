@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -27,105 +28,34 @@ const (
 	bridgeStatusDegraded = "degraded"
 )
 
-type bridgeHelpExample struct {
-	comment string
-	command string
-}
-
-var (
-	bridgeExcludeFlags           = []string{"columns", "ignore-scheduler-down"}
-	bridgeParentExcludeFlags     = []string{"format", "output", "verbose", "quiet", "timeout", "columns"}
-	bridgeEgressRegistryProvider = bridge.DefaultEgressRegistry
-)
+var bridgeEgressRegistryProvider = bridge.DefaultEgressRegistry
 
 // NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay).
 func NewBridgeCmd() *cobra.Command {
-	builder := clipkg.NewCommandBuilder(bridgeCmdName)
-	builder.WithShort("Inspect omnichannel bridge health and manage egress dead-letter queues")
-	help := clipkg.DynamicHelpBuilder("Inspect omnichannel bridge health and manage egress dead-letter queues")
-	help.WithDescriptionLines("Operator diagnostics and atomic dead-letter queue (DLQ) inspection/replay for the agent_feed omnichannel bridge.")
-	help.AddExample("Inspect registered ingress/egress adapters and DLQ health", "%s feed bridge status -f json")
-	help.AddExample("List dead-lettered bridge messages for Slack", "%s feed bridge dlq-list --channel slack --limit 20 -f json")
-	help.AddExample("Preview DLQ replay without mutating disk", "%s feed bridge dlq-replay --dry-run -f json")
-	for _, f := range bridgeParentExcludeFlags {
-		help.ExcludeFlag(f)
-	}
-	builder.WithHelpBuilder(help)
-	builder.WithCommonFlags(false, nil)
-
-	cmd := builder.Build()
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeCommandBuilder()
 	cmd.AddCommand(NewBridgeStatusCmd())
 	cmd.AddCommand(NewBridgeDLQListCmd())
 	cmd.AddCommand(NewBridgeDLQReplayCmd())
 	return cmd
 }
 
-func newBridgeLeafBuilder(name, short, description string, examples []bridgeHelpExample) *clipkg.CommandBuilder {
-	builder := clipkg.NewCommandBuilder(name)
-	builder.WithShort(short)
-	help := clipkg.DynamicHelpBuilder(short)
-	help.WithDescriptionLines(description)
-	for _, ex := range examples {
-		help.AddExample(ex.comment, ex.command)
-	}
-	for _, f := range bridgeExcludeFlags {
-		help.ExcludeFlag(f)
-	}
-	builder.WithHelpBuilder(help)
-	builder.WithArgs(cobra.NoArgs)
-	builder.AddStringFlag(bridgeFlagDLQPath, "", "", "Override path to egress dead-letter queue JSONL file")
-	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, bridgeExcludeFlags)
-	return builder
-}
-
 // NewBridgeStatusCmd creates zqk feed bridge status.
 func NewBridgeStatusCmd() *cobra.Command {
-	builder := newBridgeLeafBuilder(
-		bridgeStatusCmdName,
-		"Show registered ingress/egress bridge adapters and DLQ health",
-		"Inspects registered ingress and egress bridge adapters plus dead-letter queue counts with all credentials redacted.",
-		[]bridgeHelpExample{
-			{comment: "Check bridge health as JSON", command: "%s feed bridge status -f json"},
-			{comment: "Check bridge health with custom DLQ path", command: "%s feed bridge status --dlq-path /path/to/egress_dlq.jsonl -f table"},
-		},
-	)
-	cmd := builder.Build()
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeStatusCommandBuilder()
 	cmd.RunE = runFeedBridgeStatus
 	return cmd
 }
 
 // NewBridgeDLQListCmd creates zqk feed bridge dlq-list.
 func NewBridgeDLQListCmd() *cobra.Command {
-	builder := newBridgeLeafBuilder(
-		bridgeDLQListCmdName,
-		"List dead-lettered egress bridge messages with redacted credentials",
-		"Reads egress dead-letter entries, optionally filters by channel and limit, and renders redacted JSON or table output.",
-		[]bridgeHelpExample{
-			{comment: "List up to 10 dead-letter entries as JSON", command: "%s feed bridge dlq-list --limit 10 -f json"},
-			{comment: "Filter dead-letter entries by channel", command: "%s feed bridge dlq-list --channel slack -f table"},
-		},
-	)
-	builder.AddStringFlag(bridgeFlagChannel, "c", "", "Filter dead-letter entries by channel (slack, teams, telegram, signal, generic)")
-	builder.AddIntFlag(bridgeFlagLimit, "n", 0, "Maximum number of dead-letter entries to return (0 = all)")
-	cmd := builder.Build()
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeDlqListCommandBuilder()
 	cmd.RunE = runFeedBridgeDLQList
 	return cmd
 }
 
 // NewBridgeDLQReplayCmd creates zqk feed bridge dlq-replay.
 func NewBridgeDLQReplayCmd() *cobra.Command {
-	builder := newBridgeLeafBuilder(
-		bridgeDLQReplayCmdName,
-		"Atomically replay dead-lettered egress bridge messages",
-		"Replays dead-lettered messages through the EgressRegistry and atomically rewrites remaining entries via durable file replacement.",
-		[]bridgeHelpExample{
-			{comment: "Dry-run replay preview", command: "%s feed bridge dlq-replay --dry-run -f json"},
-			{comment: "Replay Slack dead-letter messages", command: "%s feed bridge dlq-replay --channel slack -f json"},
-		},
-	)
-	builder.AddStringFlag(bridgeFlagChannel, "c", "", "Replay only dead-letter entries matching channel")
-	builder.AddBoolFlag(bridgeFlagDryRun, "", false, "Preview replay counts without dispatching or mutating the DLQ file")
-	cmd := builder.Build()
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeDlqReplayCommandBuilder()
 	cmd.RunE = runFeedBridgeDLQReplay
 	return cmd
 }

@@ -1,0 +1,29 @@
+$schema: "../../../_schemas/command_spec.schema.json"
+
+name: "status"
+short: "Show registered ingress/egress bridge adapters and DLQ health"
+description: |
+  Inspects registered ingress and egress bridge adapters plus dead-letter queue counts
+  with all credentials redacted.
+
+flags:
+  - name: "dlq-path"
+    type: "string"
+    default: ""
+    description: "Override path to egress dead-letter queue JSONL file"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Check bridge health as JSON"
+      command: "%s agent feed bridge status -f json"
+    - comment: "Check bridge health with custom DLQ path"
+      command: "%s agent feed bridge status --dlq-path /path/to/egress_dlq.jsonl -f table"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedBridgeStatus"
+common_flags: true

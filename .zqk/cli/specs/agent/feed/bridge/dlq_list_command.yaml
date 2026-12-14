@@ -1,0 +1,39 @@
+$schema: "../../../_schemas/command_spec.schema.json"
+
+name: "dlq-list"
+short: "List dead-lettered egress bridge messages with redacted credentials"
+description: |
+  Reads egress dead-letter entries, optionally filters by channel and limit, and renders
+  redacted JSON or table output.
+
+flags:
+  - name: "dlq-path"
+    type: "string"
+    default: ""
+    description: "Override path to egress dead-letter queue JSONL file"
+  - name: "channel"
+    shorthand: "c"
+    type: "string"
+    default: ""
+    description: "Filter dead-letter entries by channel (slack, teams, telegram, signal, generic)"
+  - name: "limit"
+    shorthand: "n"
+    type: "int"
+    default: 0
+    description: "Maximum number of dead-letter entries to return (0 = all)"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "List up to 10 dead-letter entries as JSON"
+      command: "%s agent feed bridge dlq-list --limit 10 -f json"
+    - comment: "Filter dead-letter entries by channel"
+      command: "%s agent feed bridge dlq-list --channel slack -f table"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedBridgeDLQList"
+common_flags: true
