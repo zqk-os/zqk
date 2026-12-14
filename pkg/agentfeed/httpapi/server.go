@@ -84,6 +84,7 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc(pathFeedAck, s.withAuth(s.handleAck))
 	s.mux.HandleFunc(pathFeedPending, s.withAuth(s.handlePending))
 	s.mux.HandleFunc(pathFeedWake, s.withAuth(s.handleWake))
+	s.mux.HandleFunc(pathWebChat, s.withAuth(s.handleWebChat))
 	s.server = &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           s.mux,

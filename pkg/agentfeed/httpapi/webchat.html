@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZQK Agent Feed — Web Chat</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #21262d;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-hover: #79c0ff;
+    --green: #3fb950;
+    --amber: #d29922;
+    --red: #f85149;
+    --purple: #a371f7;
+    --radius: 8px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, ui-sans-serif, system-ui, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    max-width: 1040px;
+    margin: 0 auto;
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    background: var(--bg);
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .status-pill.live { color: var(--green); border-color: rgba(63, 185, 80, 0.4); }
+  .status-pill.live .status-dot { background: var(--green); }
+  .status-pill.poll { color: var(--amber); border-color: rgba(210, 153, 34, 0.4); }
+  .status-pill.poll .status-dot { background: var(--amber); }
+  .status-pill.err { color: var(--red); border-color: rgba(248, 81, 73, 0.4); }
+  .status-pill.err .status-dot { background: var(--red); }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  label.inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  select, input[type="password"], input[type="text"], textarea {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 9px;
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+  }
+  select:focus, input:focus, textarea:focus {
+    border-color: var(--accent);
+  }
+  button {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  button:hover:not(:disabled) {
+    background: #2d333b;
+    border-color: #484f58;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  button.primary {
+    background: #1f6feb;
+    border-color: #388bfd;
+    color: #ffffff;
+  }
+  button.primary:hover:not(:disabled) {
+    background: #388bfd;
+  }
+  button.ack-btn {
+    padding: 3px 9px;
+    font-size: 12px;
+    background: rgba(63, 185, 80, 0.12);
+    border-color: rgba(63, 185, 80, 0.45);
+    color: var(--green);
+  }
+  button.ack-btn:hover:not(:disabled) {
+    background: rgba(63, 185, 80, 0.24);
+  }
+
+  .banner {
+    display: none;
+    padding: 8px 16px;
+    font-size: 13px;
+    background: rgba(248, 81, 73, 0.12);
+    border-bottom: 1px solid rgba(248, 81, 73, 0.35);
+    color: #ffa198;
+  }
+  .banner.visible { display: block; }
+
+  main.stream {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .empty-state {
+    margin: auto;
+    text-align: center;
+    color: var(--muted);
+    max-width: 380px;
+    padding: 24px;
+  }
+  .empty-state strong {
+    display: block;
+    color: var(--text);
+    margin-bottom: 6px;
+    font-size: 15px;
+  }
+  .msg-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .msg-card.unacked {
+    border-left: 3px solid var(--amber);
+  }
+  .msg-card.acked {
+    border-left: 3px solid var(--green);
+  }
+  .msg-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .msg-route {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .seat {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .seat.target { color: var(--purple); }
+  .badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .badge.peer_ack {
+    color: var(--green);
+    border-color: rgba(63, 185, 80, 0.4);
+  }
+  .badge.unacked-tag {
+    color: var(--amber);
+    border-color: rgba(210, 153, 34, 0.4);
+  }
+  .msg-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .msg-time {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .msg-body {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 14px;
+    color: var(--text);
+  }
+
+  footer.compose {
+    padding: 12px 16px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .compose-row {
+    display: flex;
+    gap: 8px;
+    align-items: flex-end;
+  }
+  .compose-row textarea {
+    flex: 1;
+    min-height: 40px;
+    max-height: 140px;
+    resize: vertical;
+  }
+  .compose-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .hint {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  @media (max-width: 640px) {
+    .app { border-left: none; border-right: none; }
+    header { padding: 10px 12px; }
+    main.stream { padding: 12px; }
+    footer.compose { padding: 10px 12px; }
+    .controls { width: 100%; }
+    .controls input[type="password"] { flex: 1; min-width: 120px; }
+    .compose-row { flex-direction: column; align-items: stretch; }
+    .compose-row button.primary { width: 100%; padding: 9px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <h1>ZQK Agent Feed</h1>
+      <span id="statusPill" class="status-pill">
+        <span class="status-dot"></span>
+        <span id="statusText">Connecting</span>
+      </span>
+    </div>
+    <div class="controls">
+      <label class="inline">
+        Seat
+        <select id="activeSeat" aria-label="Active seat">
+          <option value="webchat-ui">webchat-ui</option>
+          <option value="cursor-tpm">cursor-tpm</option>
+          <option value="peer-agent-2">peer-agent-2</option>
+        </select>
+      </label>
+      <label class="inline">
+        Token
+        <input id="tokenInput" type="password" placeholder="Bearer token" autocomplete="off" aria-label="Bearer token">
+      </label>
+      <button id="saveTokenBtn" type="button">Connect</button>
+      <button id="clearTokenBtn" type="button" title="Clear stored Bearer token">Clear</button>
+    </div>
+  </header>
+
+  <div id="errorBanner" class="banner" role="alert"></div>
+
+  <main id="stream" class="stream" aria-live="polite"></main>
+
+  <footer class="compose">
+    <div class="compose-meta">
+      <label class="inline">
+        Target Seat
+        <select id="targetSeat" aria-label="Target seat">
+          <option value="peer-agent-2">peer-agent-2</option>
+          <option value="cursor-tpm">cursor-tpm</option>
+          <option value="">broadcast (all seats)</option>
+        </select>
+      </label>
+      <span class="hint">Enter to steer &middot; Shift+Enter for newline</span>
+    </div>
+    <div class="compose-row">
+      <textarea id="messageInput" rows="2" placeholder="Write steering message to agent feed..." aria-label="Message"></textarea>
+      <button id="steerBtn" class="primary" type="button">Steer</button>
+    </div>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var TOKEN_KEY = 'zqk_feed_bearer_token';
+  var SEAT_KEY = 'zqk_feed_active_seat';
+  var DEFAULT_PERSONA = 'PER-WEBCHAT-OPERATOR';
+  var POLL_MS = 3000;
+
+  var statusPill = document.getElementById('statusPill');
+  var statusText = document.getElementById('statusText');
+  var activeSeatEl = document.getElementById('activeSeat');
+  var targetSeatEl = document.getElementById('targetSeat');
+  var tokenInputEl = document.getElementById('tokenInput');
+  var saveTokenBtn = document.getElementById('saveTokenBtn');
+  var clearTokenBtn = document.getElementById('clearTokenBtn');
+  var errorBanner = document.getElementById('errorBanner');
+  var streamEl = document.getElementById('stream');
+  var messageInput = document.getElementById('messageInput');
+  var steerBtn = document.getElementById('steerBtn');
+
+  var eventsById = Object.create(null);
+  var eventOrder = [];
+  var ackedIds = Object.create(null);
+  var sseAbort = null;
+  var pollTimer = null;
+
+  function getToken() {
+    try {
+      return (window.sessionStorage.getItem(TOKEN_KEY) || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setToken(val) {
+    try {
+      var trimmed = (val || '').trim();
+      if (trimmed) {
+        window.sessionStorage.setItem(TOKEN_KEY, trimmed);
+      } else {
+        window.sessionStorage.removeItem(TOKEN_KEY);
+      }
+    } catch (_) {
+      // Ignore storage errors in restricted browsing modes.
+    }
+  }
+
+  function getActiveSeat() {
+    return (activeSeatEl.value || 'webchat-ui').trim();
+  }
+
+  function authHeaders(includeJSON) {
+    var headers = {};
+    var tok = getToken();
+    if (tok) {
+      headers['Authorization'] = 'Bearer ' + tok;
+    }
+    if (includeJSON) {
+      headers['Content-Type'] = 'application/json';
+    }
+    return headers;
+  }
+
+  function setStatus(mode, label) {
+    statusPill.className = 'status-pill' + (mode ? ' ' + mode : '');
+    statusText.textContent = label;
+  }
+
+  function showError(msg) {
+    if (!msg) {
+      errorBanner.textContent = '';
+      errorBanner.className = 'banner';
+      return;
+    }
+    errorBanner.textContent = msg;
+    errorBanner.className = 'banner visible';
+  }
+
+  function formatTimestamp(ts) {
+    if (!ts) {
+      return '';
+    }
+    var d = new Date(ts);
+    if (isNaN(d.getTime())) {
+      return String(ts);
+    }
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function normalizeEvent(raw, unacked) {
+    if (!raw || typeof raw !== 'object') {
+      return null;
+    }
+    var id = raw.event_id || ('local-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+    var sender = raw.agent_id || raw.from_agent_id || raw.sender || 'unknown';
+    var target = raw.to_agent_id || '';
+    var evType = raw.event_type || 'mesh_status';
+    var body = raw.message || raw.summary || '';
+    var ts = raw.timestamp || new Date().toISOString();
+    return {
+      event_id: String(id),
+      agent_id: String(sender),
+      to_agent_id: String(target),
+      event_type: String(evType),
+      message: String(body),
+      timestamp: String(ts),
+      unacked: Boolean(unacked) && !ackedIds[id]
+    };
+  }
+
+  function upsertEvent(ev) {
+    if (!ev) {
+      return;
+    }
+    if (!eventsById[ev.event_id]) {
+      eventOrder.push(ev.event_id);
+    } else if (eventsById[ev.event_id].unacked && !ev.unacked) {
+      ev.unacked = false;
+    }
+    eventsById[ev.event_id] = ev;
+  }
+
+  function renderStream() {
+    while (streamEl.firstChild) {
+      streamEl.removeChild(streamEl.firstChild);
+    }
+    if (eventOrder.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-state';
+      var title = document.createElement('strong');
+      title.textContent = 'No feed messages yet';
+      var desc = document.createElement('span');
+      desc.textContent = 'Send a steer message below or wait for incoming agent events.';
+      empty.appendChild(title);
+      empty.appendChild(desc);
+      streamEl.appendChild(empty);
+      return;
+    }
+
+    for (var i = 0; i < eventOrder.length; i++) {
+      var ev = eventsById[eventOrder[i]];
+      if (!ev) {
+        continue;
+      }
+      var card = document.createElement('article');
+      card.className = 'msg-card' + (ev.unacked ? ' unacked' : (ackedIds[ev.event_id] ? ' acked' : ''));
+
+      var meta = document.createElement('div');
+      meta.className = 'msg-meta';
+
+      var route = document.createElement('div');
+      route.className = 'msg-route';
+
+      var fromSpan = document.createElement('span');
+      fromSpan.className = 'seat';
+      fromSpan.textContent = ev.agent_id;
+      route.appendChild(fromSpan);
+
+      var arrow = document.createElement('span');
+      arrow.textContent = '->';
+      route.appendChild(arrow);
+
+      var toSpan = document.createElement('span');
+      toSpan.className = 'seat target';
+      toSpan.textContent = ev.to_agent_id || 'broadcast';
+      route.appendChild(toSpan);
+
+      var badge = document.createElement('span');
+      badge.className = 'badge ' + ev.event_type;
+      badge.textContent = ev.event_type;
+      route.appendChild(badge);
+
+      if (ev.unacked) {
+        var unackedTag = document.createElement('span');
+        unackedTag.className = 'badge unacked-tag';
+        unackedTag.textContent = 'unacked';
+        route.appendChild(unackedTag);
+      }
+
+      var right = document.createElement('div');
+      right.className = 'msg-right';
+
+      if (ev.unacked) {
+        var ackBtn = document.createElement('button');
+        ackBtn.type = 'button';
+        ackBtn.className = 'ack-btn';
+        ackBtn.textContent = 'Ack';
+        (function (eventId, btn) {
+          btn.addEventListener('click', function () {
+            sendAck(eventId, btn);
+          });
+        })(ev.event_id, ackBtn);
+        right.appendChild(ackBtn);
+      }
+
+      var timeSpan = document.createElement('span');
+      timeSpan.className = 'msg-time';
+      timeSpan.title = ev.timestamp;
+      timeSpan.textContent = formatTimestamp(ev.timestamp);
+      right.appendChild(timeSpan);
+
+      meta.appendChild(route);
+      meta.appendChild(right);
+
+      var bodyEl = document.createElement('div');
+      bodyEl.className = 'msg-body';
+      bodyEl.textContent = ev.message;
+
+      card.appendChild(meta);
+      card.appendChild(bodyEl);
+      streamEl.appendChild(card);
+    }
+
+    streamEl.scrollTop = streamEl.scrollHeight;
+  }
+
+  function fetchPending() {
+    var url = '/v1/feed/pending?agent_id=' + encodeURIComponent(getActiveSeat()) + '&limit=50';
+    return fetch(url, {
+      method: 'GET',
+      headers: authHeaders(false)
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        setStatus('err', 'Auth Required');
+        showError('Unauthorized (401): enter a valid Bearer token and click Connect.');
+        stopPolling();
+        return;
+      }
+      if (!resp.ok) {
+        return resp.text().then(function (txt) {
+          showError('Pending fetch failed (' + resp.status + '): ' + txt);
+        });
+      }
+      return resp.json().then(function (data) {
+        showError('');
+        var inbox = Array.isArray(data.inbox_unacked) ? data.inbox_unacked : [];
+        var outbox = Array.isArray(data.outbox_awaiting_peer_ack) ? data.outbox_awaiting_peer_ack : [];
+        for (var i = 0; i < inbox.length; i++) {
+          upsertEvent(normalizeEvent(inbox[i], true));
+        }
+        for (var j = 0; j < outbox.length; j++) {
+          upsertEvent(normalizeEvent(outbox[j], false));
+        }
+        renderStream();
+      });
+    }).catch(function (err) {
+      setStatus('err', 'Offline');
+      showError('Feed request failed: ' + err.message);
+    });
+  }
+
+  function stopPolling() {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function startFallbackPolling() {
+    if (pollTimer !== null) {
+      return;
+    }
+    setStatus('poll', 'Polling /pending');
+    fetchPending();
+    pollTimer = setInterval(fetchPending, POLL_MS);
+  }
+
+  function stopSSE() {
+    if (sseAbort) {
+      sseAbort.abort();
+      sseAbort = null;
+    }
+  }
+
+  function connectSSE() {
+    stopSSE();
+    stopPolling();
+    setStatus('', 'Connecting');
+
+    if (typeof AbortController !== 'undefined') {
+      sseAbort = new AbortController();
+    }
+
+    fetchPending();
+
+    fetch('/v1/feed/stream', {
+      method: 'GET',
+      headers: authHeaders(false),
+      signal: sseAbort ? sseAbort.signal : undefined
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        setStatus('err', 'Auth Required');
+        showError('Unauthorized (401): enter a valid Bearer token and click Connect.');
+        return;
+      }
+      if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') {
+        startFallbackPolling();
+        return;
+      }
+      setStatus('live', 'SSE Live');
+      showError('');
+      var reader = resp.body.getReader();
+      var decoder = new TextDecoder('utf-8');
+      var buffer = '';
+
+      function pump() {
+        return reader.read().then(function (chunk) {
+          if (chunk.done) {
+            startFallbackPolling();
+            return;
+          }
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() || '';
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (line.indexOf('data:') === 0) {
+              var payload = line.slice(5).trim();
+              if (!payload) {
+                continue;
+              }
+              try {
+                var parsed = JSON.parse(payload);
+                var seat = getActiveSeat();
+                var isUnacked = Boolean(parsed.to_agent_id && parsed.to_agent_id === seat && parsed.agent_id !== seat && parsed.event_type !== 'peer_ack');
+                upsertEvent(normalizeEvent(parsed, isUnacked));
+                renderStream();
+              } catch (_) {
+                // Ignore keepalive or non-JSON SSE frames.
+              }
+            }
+          }
+          return pump();
+        });
+      }
+
+      return pump();
+    }).catch(function (err) {
+      if (err && err.name === 'AbortError') {
+        return;
+      }
+      startFallbackPolling();
+    });
+  }
+
+  function sendSteer() {
+    var text = (messageInput.value || '').trim();
+    if (!text) {
+      return;
+    }
+    var target = (targetSeatEl.value || '').trim();
+    var sender = getActiveSeat();
+    steerBtn.disabled = true;
+    showError('');
+
+    fetch('/v1/feed/steer', {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        message: text,
+        agent_id: sender,
+        to_agent_id: target,
+        await_peer_ack: target !== ''
+      })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) {
+          throw new Error(data.error || ('HTTP ' + resp.status));
+        }
+        messageInput.value = '';
+        upsertEvent(normalizeEvent({
+          event_id: data.event_id,
+          agent_id: data.agent_id || sender,
+          to_agent_id: target,
+          event_type: 'mesh_status',
+          message: text,
+          timestamp: new Date().toISOString()
+        }, false));
+        renderStream();
+      });
+    }).catch(function (err) {
+      showError('Steer failed: ' + err.message);
+    }).finally(function () {
+      steerBtn.disabled = false;
+      messageInput.focus();
+    });
+  }
+
+  function sendAck(eventId, btn) {
+    if (btn) {
+      btn.disabled = true;
+    }
+    showError('');
+    var seat = getActiveSeat();
+    fetch('/v1/feed/ack', {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        in_reply_to: eventId,
+        agent_id: seat,
+        persona_ref: DEFAULT_PERSONA,
+        summary: 'Acknowledged via Web Chat UI'
+      })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) {
+          throw new Error(data.error || ('HTTP ' + resp.status));
+        }
+        ackedIds[eventId] = true;
+        if (eventsById[eventId]) {
+          eventsById[eventId].unacked = false;
+        }
+        renderStream();
+      });
+    }).catch(function (err) {
+      if (btn) {
+        btn.disabled = false;
+      }
+      showError('Ack failed: ' + err.message);
+    });
+  }
+
+  saveTokenBtn.addEventListener('click', function () {
+    setToken(tokenInputEl.value);
+    connectSSE();
+  });
+
+  clearTokenBtn.addEventListener('click', function () {
+    tokenInputEl.value = '';
+    setToken('');
+    connectSSE();
+  });
+
+  activeSeatEl.addEventListener('change', function () {
+    try {
+      window.sessionStorage.setItem(SEAT_KEY, getActiveSeat());
+    } catch (_) {}
+    connectSSE();
+  });
+
+  steerBtn.addEventListener('click', sendSteer);
+
+  messageInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendSteer();
+    }
+  });
+
+  // Initialize from sessionStorage
+  tokenInputEl.value = getToken();
+  try {
+    var savedSeat = window.sessionStorage.getItem(SEAT_KEY);
+    if (savedSeat) {
+      activeSeatEl.value = savedSeat;
+    }
+  } catch (_) {}
+
+  renderStream();
+  connectSSE();
+})();
+</script>
+</body>
+</html>
