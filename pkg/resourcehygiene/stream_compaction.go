@@ -24,9 +24,50 @@ const (
 	// high-frequency metric stream files (4 MiB).
 	defaultMetricStreamMaxFileBytes int64 = 4 * 1024 * 1024
 
+	// Soft watermark ratios (integer percent) for proactive rolling eviction:
+	// when .zqk/streams exceeds softMetricStreamBudgetPercent of MaxBytes, compact/evict
+	// compactable metric streams down toward targetMetricStreamBudgetPercent so growth
+	// between steward sweeps cannot immediately re-breach the hard ceiling.
+	softMetricStreamBudgetPercent   int64 = 85
+	targetMetricStreamBudgetPercent int64 = 75
+
 	streamSegmentSuffix       = "_stream.json"
 	legacyStreamSegmentSuffix = ".jsonl"
 )
+
+// softMetricStreamBudgetBytes returns the soft trigger threshold for proactive compaction.
+func softMetricStreamBudgetBytes(maxBytes int64) int64 {
+	if maxBytes <= 0 {
+		return 0
+	}
+	return maxBytes * softMetricStreamBudgetPercent / 100
+}
+
+// targetMetricStreamBudgetBytes returns the post-compaction headroom target under MaxBytes.
+func targetMetricStreamBudgetBytes(maxBytes int64) int64 {
+	if maxBytes <= 0 {
+		return 0
+	}
+	return maxBytes * targetMetricStreamBudgetPercent / 100
+}
+
+// effectiveMetricStreamBudgetBytes chooses the directory-level compaction ceiling:
+// hard MaxBytes when already over budget, soft target when the soft watermark is breached,
+// or 0 when no directory-level metric eviction/compaction is required.
+func effectiveMetricStreamBudgetBytes(totalBytes, maxBytes int64) int64 {
+	if maxBytes <= 0 {
+		return 0
+	}
+	if totalBytes > maxBytes {
+		// Already over the hard ceiling: reclaim past MaxBytes down to the soft target
+		// so the next metric burst has headroom before another hard breach.
+		return targetMetricStreamBudgetBytes(maxBytes)
+	}
+	if totalBytes > softMetricStreamBudgetBytes(maxBytes) {
+		return targetMetricStreamBudgetBytes(maxBytes)
+	}
+	return 0
+}
 
 // protectedStreamKinds are tamper-evident, hash-chained, or audit/journal stream kinds
 // that MUST NEVER be evicted, truncated, or mutated by steward file-budget enforcement.
@@ -114,7 +155,9 @@ type metricStreamCandidate struct {
 // CompactMetricStreamsToBudget enforces size budgets on high-frequency metric JSONL streams
 // under streamsDir (typically .zqk/streams) via deterministic, atomic rolling eviction and
 // tail compaction, while strictly preserving audit_event, change_journal_entry, and all
-// other protected hash-chained streams.
+// other protected hash-chained streams. Directory-level eviction engages at a soft watermark
+// (85% of maxBytes) and reclaims toward a headroom target (75% of maxBytes) so growth between
+// steward sweeps cannot immediately re-breach the hard ceiling.
 func CompactMetricStreamsToBudget(streamsDir string, maxBytes int64, maxFileBytes int64, dryRun bool) (*StreamCompactionResult, error) {
 	return compactMetricStreams(streamsDir, maxBytes, maxFileBytes, dryRun, nil)
 }
@@ -237,9 +280,12 @@ func compactMetricStreams(
 		}
 	}
 
-	// Phase 2: If total .zqk/streams footprint still exceeds maxBytes, evict older
-	// rotated metric segments first, then compact remaining active metric segments.
-	if maxBytes > 0 && totalBytes > maxBytes {
+	// Phase 2: When total .zqk/streams footprint exceeds the soft watermark (or hard
+	// MaxBytes), evict older rotated metric segments first, then compact remaining
+	// active metric segments toward the headroom target — never mutating protected
+	// audit/journal hash-chain streams.
+	effectiveMax := effectiveMetricStreamBudgetBytes(totalBytes, maxBytes)
+	if effectiveMax > 0 && totalBytes > effectiveMax {
 		// Identify the newest segment per metric kind so we preserve active tails when possible.
 		newestByKind := make(map[string]string)
 		for _, cand := range candidates {
@@ -249,7 +295,7 @@ func compactMetricStreams(
 		// Step 2a: Evict older (non-newest) metric segments oldest-first.
 		remaining := make([]metricStreamCandidate, 0, len(candidates))
 		for _, cand := range candidates {
-			if totalBytes > maxBytes && newestByKind[cand.kind] != cand.path {
+			if totalBytes > effectiveMax && newestByKind[cand.kind] != cand.path {
 				if !dryRun {
 					if rmErr := fileutil.Remove(cand.path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
 						return res, errfmt.Newf("evict metric stream segment %s", cand.path).Wrap(rmErr)
@@ -264,19 +310,19 @@ func compactMetricStreams(
 			remaining = append(remaining, cand)
 		}
 
-		// Step 2b: If still over budget, compact remaining active metric segments proportionally
-		// to fit within available non-protected budget.
-		if totalBytes > maxBytes && len(remaining) > 0 {
+		// Step 2b: If still over the effective budget, compact remaining active metric
+		// segments proportionally to fit within available non-protected budget.
+		if totalBytes > effectiveMax && len(remaining) > 0 {
 			var remainingMetricBytes int64
 			for _, cand := range remaining {
 				remainingMetricBytes += cand.size
 			}
 			protectedBytes := totalBytes - remainingMetricBytes
-			availableForMetrics := maxBytes - protectedBytes
+			availableForMetrics := effectiveMax - protectedBytes
 
 			if availableForMetrics <= 0 {
-				// Protected streams alone meet or exceed maxBytes; evict remaining metric segments
-				// while strictly leaving protected streams untouched.
+				// Protected streams alone meet or exceed the effective budget; evict
+				// remaining metric segments while strictly leaving protected streams untouched.
 				for _, cand := range remaining {
 					if !dryRun {
 						if rmErr := fileutil.Remove(cand.path); rmErr != nil && !fileutil.IsNotExist(rmErr) {
@@ -315,8 +361,8 @@ func compactMetricStreams(
 					}
 				}
 
-				// Final deterministic pass if rounding left a small residual over maxBytes.
-				if totalBytes > maxBytes {
+				// Final deterministic pass if rounding left a small residual over effectiveMax.
+				if totalBytes > effectiveMax {
 					sort.Slice(remaining, func(i, j int) bool {
 						if remaining[i].size != remaining[j].size {
 							return remaining[i].size > remaining[j].size
@@ -327,14 +373,14 @@ func compactMetricStreams(
 						return remaining[i].path < remaining[j].path
 					})
 					for i := range remaining {
-						if totalBytes <= maxBytes {
+						if totalBytes <= effectiveMax {
 							break
 						}
 						cand := &remaining[i]
 						if cand.size <= 0 {
 							continue
 						}
-						excess := totalBytes - maxBytes
+						excess := totalBytes - effectiveMax
 						target := cand.size - excess
 						if target < 0 {
 							target = 0

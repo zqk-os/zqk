@@ -351,6 +351,130 @@ func TestSweepFileBudgets_ProtectedStreamsUntouchedEvenWhenAloneOverBudget(t *te
 	}
 }
 
+func TestCompactMetricStreamsToBudget_SoftWatermarkPreventsOverBudgetDrift(t *testing.T) {
+	t.Parallel()
+
+	streamsDir := filepath.Join(t.TempDir(), paths.StreamsDir)
+	for _, kind := range []string{"base_metric", "scheduler_health_metric", "audit_event", "change_journal_entry"} {
+		if err := fileutil.MkdirAll(filepath.Join(streamsDir, kind), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir %s: %v", kind, err)
+		}
+	}
+
+	now := time.Now().UTC()
+	oldTime := now.Add(-72 * time.Hour)
+	newTime := now.Add(-1 * time.Hour)
+
+	// Protected hash-chain streams must remain byte-identical after soft-watermark compaction.
+	auditPath := filepath.Join(streamsDir, "audit_event", "2026-12-01_pid1_stream.json")
+	auditData := []byte(`{"id":"AUD-soft-1","kind":"audit_event","prev_hash":"0000","entry_hash":"aaaa"}` + "\n" +
+		`{"id":"AUD-soft-2","kind":"audit_event","prev_hash":"aaaa","entry_hash":"bbbb"}` + "\n")
+	if err := fileutil.WriteFile(auditPath, auditData, paths.FilePerm600); err != nil {
+		t.Fatalf("write audit_event: %v", err)
+	}
+
+	journalPath := filepath.Join(streamsDir, "change_journal_entry", "2026-12-01_pid1_stream.json")
+	journalData := []byte(`{"id":"CHG-soft-1","kind":"change_journal_entry","prev_hash":"0000","entry_hash":"cccc"}` + "\n" +
+		`{"id":"CHG-soft-2","kind":"change_journal_entry","prev_hash":"cccc","entry_hash":"dddd"}` + "\n")
+	if err := fileutil.WriteFile(journalPath, journalData, paths.FilePerm600); err != nil {
+		t.Fatalf("write change_journal_entry: %v", err)
+	}
+
+	baseOld := filepath.Join(streamsDir, "base_metric", "2026-12-10_pid100_stream.json")
+	baseNew := filepath.Join(streamsDir, "base_metric", "2026-12-13_pid200_stream.json")
+	schedOld := filepath.Join(streamsDir, "scheduler_health_metric", "2026-12-10_pid100_stream.json")
+	schedNew := filepath.Join(streamsDir, "scheduler_health_metric", "2026-12-13_pid200_stream.json")
+
+	for _, tc := range []struct {
+		path string
+		kind string
+		from int
+		n    int
+		mod  time.Time
+	}{
+		{baseOld, "base_metric", 1, 40, oldTime},
+		{baseNew, "base_metric", 41, 40, newTime},
+		{schedOld, "scheduler_health_metric", 1, 40, oldTime},
+		{schedNew, "scheduler_health_metric", 41, 40, newTime},
+	} {
+		if err := fileutil.WriteFile(tc.path, buildMetricJSONL(tc.kind, tc.from, tc.n), paths.FilePerm600); err != nil {
+			t.Fatalf("write %s: %v", tc.path, err)
+		}
+		_ = fileutil.Chtimes(tc.path, tc.mod, tc.mod)
+	}
+
+	var beforeBytes int64
+	for _, p := range []string{auditPath, journalPath, baseOld, baseNew, schedOld, schedNew} {
+		info, err := fileutil.Stat(p)
+		if err != nil {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+		beforeBytes += info.Size()
+	}
+
+	// Hard budget sits above current footprint, but soft watermark (85%) is breached so
+	// rolling eviction must reclaim toward the 75% target without touching protected chains.
+	hardBudget := beforeBytes + 512
+	softTrigger := softMetricStreamBudgetBytes(hardBudget)
+	target := targetMetricStreamBudgetBytes(hardBudget)
+	if beforeBytes <= softTrigger {
+		t.Fatalf("precondition failed: beforeBytes=%d should exceed softTrigger=%d", beforeBytes, softTrigger)
+	}
+	if beforeBytes > hardBudget {
+		t.Fatalf("precondition failed: beforeBytes=%d should be under hardBudget=%d", beforeBytes, hardBudget)
+	}
+
+	res, err := CompactMetricStreamsToBudget(streamsDir, hardBudget, 0, false)
+	if err != nil {
+		t.Fatalf("CompactMetricStreamsToBudget: %v", err)
+	}
+	if res.BytesAfter > target {
+		t.Fatalf("expected soft-watermark compaction to land at/under target=%d, got bytes_after=%d (before=%d reclaimed=%d)",
+			target, res.BytesAfter, res.BytesBefore, res.BytesReclaimed)
+	}
+	if res.FilesEvicted == 0 && res.FilesCompacted == 0 {
+		t.Fatalf("expected soft-watermark to evict/compact metric segments, got %+v", res)
+	}
+	if fileutil.Exists(baseOld) || fileutil.Exists(schedOld) {
+		t.Fatalf("expected older rotated metric segments to be evicted under soft watermark")
+	}
+	if !fileutil.Exists(baseNew) || !fileutil.Exists(schedNew) {
+		t.Fatalf("expected newest metric segments to be retained")
+	}
+
+	gotAudit, err := fileutil.ReadFile(auditPath)
+	if err != nil || !bytes.Equal(gotAudit, auditData) {
+		t.Fatalf("audit_event hash chain mutated under soft watermark (err=%v)", err)
+	}
+	gotJournal, err := fileutil.ReadFile(journalPath)
+	if err != nil || !bytes.Equal(gotJournal, journalData) {
+		t.Fatalf("change_journal_entry hash chain mutated under soft watermark (err=%v)", err)
+	}
+
+	// Below soft trigger: directory-level eviction must remain a no-op.
+	quietDir := filepath.Join(t.TempDir(), paths.StreamsDir)
+	quietMetric := filepath.Join(quietDir, "base_metric")
+	if err := fileutil.MkdirAll(quietMetric, paths.DirPerm755); err != nil {
+		t.Fatalf("mkdir quiet: %v", err)
+	}
+	quietPath := filepath.Join(quietMetric, "2026-12-13_pid1_stream.json")
+	quietData := buildMetricJSONL("base_metric", 1, 5)
+	if err := fileutil.WriteFile(quietPath, quietData, paths.FilePerm600); err != nil {
+		t.Fatalf("write quiet: %v", err)
+	}
+	quietRes, err := CompactMetricStreamsToBudget(quietDir, int64(len(quietData))*10, 0, false)
+	if err != nil {
+		t.Fatalf("quiet CompactMetricStreamsToBudget: %v", err)
+	}
+	if quietRes.BytesReclaimed != 0 || quietRes.FilesEvicted != 0 || quietRes.FilesCompacted != 0 {
+		t.Fatalf("expected no-op below soft watermark, got %+v", quietRes)
+	}
+	gotQuiet, err := fileutil.ReadFile(quietPath)
+	if err != nil || !bytes.Equal(gotQuiet, quietData) {
+		t.Fatalf("quiet metric stream mutated below soft watermark")
+	}
+}
+
 func TestCompactMetricStreamsToBudget_SkipsMalformedLinesAndEdgeCases(t *testing.T) {
 	t.Parallel()
 
