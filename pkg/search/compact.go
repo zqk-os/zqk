@@ -42,22 +42,54 @@ func FormatCompact(result *SearchResult) string {
 	return b.String()
 }
 
+// FormatTruncationFooter returns the single-line truncation marker for a truncated
+// SearchResult, or an empty string when result is nil or not truncated.
+func FormatTruncationFooter(result *SearchResult) string {
+	return formatCompactTruncationFooter(result)
+}
+
 func formatCompactTruncationFooter(result *SearchResult) string {
 	if result == nil || !result.Truncated {
 		return ""
 	}
 	shown := len(result.Matches)
+	totalMatches := result.TotalMatches
+	shownFiles := countUniqueMatchFiles(result.Matches)
+	totalFiles := result.TotalFiles
 	reason := strings.TrimSpace(result.TruncateReason)
-	if result.TotalMatches > shown {
-		if reason != "" {
-			return fmt.Sprintf("# ... truncated (showing %d of %d matches; %s)\n", shown, result.TotalMatches, reason)
+
+	var summary string
+	if totalMatches > shown {
+		if totalFiles > 0 {
+			summary = fmt.Sprintf("showing %d of %d matches in %d of %d files", shown, totalMatches, shownFiles, totalFiles)
+		} else {
+			summary = fmt.Sprintf("showing %d of %d matches", shown, totalMatches)
 		}
-		return fmt.Sprintf("# ... truncated (showing %d of %d matches)\n", shown, result.TotalMatches)
+	} else {
+		if totalFiles > 0 && totalFiles > shownFiles {
+			summary = fmt.Sprintf("showing %d matches in %d of %d files", shown, shownFiles, totalFiles)
+		} else if totalFiles > 0 {
+			summary = fmt.Sprintf("showing %d matches in %d files", shown, totalFiles)
+		} else {
+			summary = fmt.Sprintf("showing %d matches", shown)
+		}
 	}
+
 	if reason != "" {
-		return fmt.Sprintf("# ... truncated (showing %d matches; %s)\n", shown, reason)
+		return fmt.Sprintf("# ... truncated (%s; %s)\n", summary, reason)
 	}
-	return fmt.Sprintf("# ... truncated (showing %d matches)\n", shown)
+	return fmt.Sprintf("# ... truncated (%s)\n", summary)
+}
+
+func countUniqueMatchFiles(matches []Match) int {
+	if len(matches) == 0 {
+		return 0
+	}
+	seen := make(map[string]struct{}, len(matches))
+	for _, m := range matches {
+		seen[m.File] = struct{}{}
+	}
+	return len(seen)
 }
 
 func formatCompactMatch(b *strings.Builder, m Match) {

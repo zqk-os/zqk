@@ -18,9 +18,9 @@ const (
 	BytesPerToken = 4
 
 	// jsonResultEnvelopeBytes accounts for the outer indented SearchResult JSON wrapper
-	// ("matches", "total_matches", "files_searched", "duration_ns", "duration_ms",
+	// ("matches", "total_matches", "total_files", "files_searched", "duration_ns", "duration_ms",
 	// "estimated_tokens", "truncated", "truncate_reason").
-	jsonResultEnvelopeBytes = 240
+	jsonResultEnvelopeBytes = 264
 
 	// jsonBaseMatchOverheadBytes accounts for the indented JSON keys, punctuation,
 	// indentation, and integer fields of a single Match object.

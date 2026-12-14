@@ -573,6 +573,11 @@ func renderTextMatches(out io.Writer, result *search.SearchResult) error {
 			fmt.Fprintf(out, "%s+ %s\n", m.File, after)
 		}
 	}
+	if result.Truncated {
+		if _, err := io.WriteString(out, search.FormatTruncationFooter(result)); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
