@@ -117,8 +117,10 @@ func (e *Engine[T]) BuildEnvelope() *Envelope[T] {
 
 // SaveToLiteFile atomically flushes the current state to the configured storage path.
 func (e *Engine[T]) SaveToLiteFile() error {
-	envelope := e.BuildEnvelope()
+	return e.writeEnvelope(e.BuildEnvelope())
+}
 
+func (e *Engine[T]) writeEnvelope(envelope *Envelope[T]) error {
 	targetPath := e.spec.StoragePath
 	if err := fileutil.MkdirAll(filepath.Dir(targetPath), paths.DirPerm755); err != nil {
 		return fmt.Errorf("create state dir: %w", err)
@@ -257,8 +259,7 @@ func (e *Engine[T]) GetOrRecoverPayload(ctx context.Context, sp storage.ObjectSt
 			envelope.Stale = false
 			envelope.Recovering = false
 			envelope.DegradedReason = ""
-			e.SetLastUpdated(envelope.MaterializedAt)
-			_ = e.SaveToLiteFile()
+			_ = e.writeEnvelope(envelope)
 			return envelope, nil
 		}
 
@@ -431,9 +432,18 @@ func (e *Engine[T]) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) 
 		} else if now.Sub(lastHeartbeat) >= heartbeatInterval {
 			// Inactivity-resilient watermark touch:
 			// If WAL has been fully replayed and no new mutating events arrived,
-			// touch the lite file watermark to prevent false staleness and redundant CAS scans.
-			e.SetLastUpdated(now)
-			_ = e.SaveToLiteFile()
+			// touch the existing lite file's watermark without clobbering a projection
+			// populated by another process (e.g., CLI --sync-sweep).
+			if existing, loadErr := e.LoadFromLiteFile(); loadErr == nil && existing != nil {
+				existing.MaterializedAt = now
+				existing.Stale = false
+				existing.Recovering = false
+				existing.DegradedReason = ""
+				_ = e.writeEnvelope(existing)
+			} else {
+				e.SetLastUpdated(now)
+				_ = e.SaveToLiteFile()
+			}
 			lastHeartbeat = now
 			saveCheckpoint(cursor)
 		}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/accumulator"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
@@ -954,5 +955,51 @@ func TestWhatsNextMaterializedView_RoundTripDeterminism(t *testing.T) {
 	}
 	if len(payload.Backlogs) != 2 || payload.Backlogs[0].ID != "BLI-001" || payload.Backlogs[1].ID != "BLI-002" {
 		t.Fatalf("expected backlogs sorted by ID: %v", payload.Backlogs)
+	}
+}
+
+func TestWhatsNextMaterializedView_SubscribeWAL_DoesNotClobberPopulatedCacheOnHeartbeat(t *testing.T) {
+	tempDir := t.TempDir()
+
+	// Populate whats_next_lite.json on disk (simulating a prior CLI --sync-sweep).
+	seeded := NewWhatsNextMaterializedView(tempDir)
+	seeded.plans["PRI-POPULATED"] = &PlanNode{
+		ID:          "PRI-POPULATED",
+		Title:       "Populated Plan",
+		Status:      objects.ObjectStatusInProgress,
+		ActiveOrder: 1,
+	}
+	if err := seeded.SaveToLiteFile(); err != nil {
+		t.Fatalf("SaveToLiteFile failed: %v", err)
+	}
+
+	// Start a fresh, unhydrated view with a short heartbeat interval (as the daemon does).
+	daemonView := NewWhatsNextMaterializedView(tempDir)
+	spec := accumulator.AccumulatorSpec{
+		Name:               "whats_next",
+		SchemaVersion:      MaterializedViewSchemaVersion,
+		ProjectRoot:        tempDir,
+		StoragePath:        WhatsNextLiteFilePath(tempDir),
+		StalenessTolerance: 40 * time.Millisecond,
+		PollInterval:       10 * time.Millisecond,
+	}
+	eng, err := accumulator.NewEngine[*WhatsNextLitePayload](spec, daemonView)
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	daemonView.engine = eng
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	daemonView.SubscribeWAL(ctx, nil)
+
+	// Verify the daemon heartbeat preserved LeadPlan instead of clobbering it with nil.
+	checkView := NewWhatsNextMaterializedView(tempDir)
+	after, err := checkView.LoadFromLiteFile()
+	if err != nil {
+		t.Fatalf("LoadFromLiteFile after heartbeat failed: %v", err)
+	}
+	if after == nil || after.LeadPlan == nil || after.LeadPlan.ID != "PRI-POPULATED" {
+		t.Fatalf("expected LeadPlan PRI-POPULATED to survive daemon WAL heartbeat, got %+v", after)
 	}
 }

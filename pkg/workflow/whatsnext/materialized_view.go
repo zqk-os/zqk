@@ -1188,6 +1188,9 @@ func WaitForReconcile(timeout time.Duration) bool {
 
 // SubscribeWAL starts an incremental background listener on lifecycle_events.wal.
 func (v *WhatsNextMaterializedView) SubscribeWAL(ctx context.Context, updateCh chan<- struct{}) {
+	// Hydrate in-memory graph from any existing projection on disk so WAL events
+	// or heartbeats never clobber a populated whats_next_lite.json with an empty view.
+	_, _ = v.LoadFromLiteFile()
 	if v.engine != nil {
 		v.engine.SubscribeWAL(ctx, updateCh)
 		return
