@@ -333,15 +333,10 @@ func runAuthWhoami(cmd *cobra.Command, _ []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	secCtx := pkgctx.GetSecurityContext(ctx)
-	if envAcct, ok := authcred.ResolveActiveAccountFromEnv(projectRoot); ok {
-		if resolved, err := resolveSecurityContext(projectRoot, envAcct); err == nil && resolved != nil {
-			secCtx = resolved
-		}
-	}
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
-	}
+	// Prefer the same effective write-path account as attest/pre-edit (#2813/#2881).
+	// Do not silently fall back to ACC-SYSTEM when a seat key resolves but the
+	// account is not yet RBAC-ready (missing persona_ref from agent-onboard).
+	secCtx := resolveWhoamiSecurityContext(projectRoot, ctx)
 	sp, _ := cli.GetObjectStorageForCommand(cmd, projectRoot)
 	sessionID := GetZqkSessionIDFromContext(ctx)
 	if sessionID == EmptyValue {
@@ -381,4 +376,47 @@ func runAuthWhoami(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(&b, "git_carrier: %s\n", record.GitCarrier)
 	}
 	return cli.WriteOutput(cmd, []byte(b.String()))
+}
+
+// resolveWhoamiSecurityContext resolves the effective write-path identity for
+// `auth whoami`, matching `attest record` and the pre-edit hook (#2881).
+func resolveWhoamiSecurityContext(projectRoot string, ctx context.Context) *pkgctx.SecurityContext {
+	if envAcct, ok := authcred.ResolveActiveAccountFromEnv(projectRoot); ok {
+		if resolved, err := resolveSecurityContext(projectRoot, envAcct); err == nil && resolved != nil {
+			return resolved
+		}
+		return securityContextForWhoamiAccount(projectRoot, envAcct)
+	}
+	if secCtx := pkgctx.GetSecurityContext(ctx); secCtx != nil {
+		return secCtx
+	}
+	// Attest/hook fall back to ACC-GUEST when no env identity is present.
+	return pkgctx.NewGuestSecurityContext()
+}
+
+// securityContextForWhoamiAccount builds a display SecurityContext from a bound
+// account even when persona_ref is missing (agent-onboard seats are roles-only).
+func securityContextForWhoamiAccount(projectRoot, accountID string) *pkgctx.SecurityContext {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == EmptyValue {
+		return pkgctx.NewGuestSecurityContext()
+	}
+	if accountID == pkgctx.SystemAccountID {
+		sec := pkgctx.NewSystemSecurityContext()
+		sec.PersonaID = strings.TrimSpace(zqkenv.Persona().Get())
+		return sec
+	}
+	acc, err := authcred.LookupBoundAccount(projectRoot, accountID)
+	if err != nil {
+		return pkgctx.NewSecurityContext(accountID, nil, nil)
+	}
+	perms := authcred.PermissionsForAssignedRoles(authcred.NewDiskSeatDirectory(projectRoot), acc.Roles)
+	persona := firstNonEmpty(acc.PersonaRef, acc.Persona, firstString(acc.PersonaRefs), zqkenv.Persona().Get())
+	return &pkgctx.SecurityContext{
+		AccountID:   accountID,
+		Roles:       acc.Roles,
+		Permissions: perms,
+		NamespaceID: "*",
+		PersonaID:   persona,
+	}
 }
