@@ -3,7 +3,6 @@ package system
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -12,7 +11,6 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/objects"
-	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
@@ -38,8 +36,8 @@ func runTruthSentinel(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf(truthSentinelErrWalInit, err)
 		}
 
-		// 2. Initialize Signer
-		privKeyPath := filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.priv")
+		// 2. Initialize Signer (prefers ZQK_TRAY_SIGNING_KEY, then existing local or external ~/.config/zqk/auditor.priv)
+		privKeyPath := qa.ResolveAuditorPrivKeyPath(projectRoot)
 		signer, err := qa.NewAuditorSigner(privKeyPath)
 		if err != nil {
 			return fmt.Errorf(truthSentinelErrSignerInit, err)

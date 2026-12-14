@@ -12,13 +12,14 @@ import (
 )
 
 type DoctorResult struct {
-	FeedHealth      string                 `json:"feed_health"`
-	MCPSubscribers  int                    `json:"mcp_subscribers"`
-	PeerWakeLive    bool                   `json:"peer_wake_live"`
-	PeerSeatsLive   int                    `json:"peer_seats_live"`
-	ContractPathsOK bool                   `json:"contract_paths_ok"`
-	Issues          []string               `json:"issues,omitempty"`
-	NodeSovereignty nodesovereignty.Report `json:"node_sovereignty"`
+	FeedHealth      string                   `json:"feed_health"`
+	MCPSubscribers  int                      `json:"mcp_subscribers"`
+	PeerWakeLive    bool                     `json:"peer_wake_live"`
+	PeerSeatsLive   int                      `json:"peer_seats_live"`
+	ContractPathsOK bool                     `json:"contract_paths_ok"`
+	ExpiredAwaits   *ExpireStaleAwaitsResult `json:"expired_awaits,omitempty"`
+	Issues          []string                 `json:"issues,omitempty"`
+	NodeSovereignty nodesovereignty.Report   `json:"node_sovereignty"`
 }
 
 type DoctorOptions struct {
@@ -27,6 +28,16 @@ type DoctorOptions struct {
 	MCPQueryErr    error
 	// VendorPolicy overrides the process-wide VendorPathPolicy when non-nil.
 	VendorPolicy *VendorPathPolicy
+	// PruneStaleAwaits expires open awaits exceeding StaleAwaitThreshold (default 10m)
+	// by appending deterministic await_expired events to the feed JSONL.
+	PruneStaleAwaits bool
+	// StaleAwaitThreshold overrides the stalled-await threshold (default 10m).
+	StaleAwaitThreshold time.Duration
+	// AutoExpireTTL automatically expires open awaits older than this TTL during
+	// InspectFeed (defaults to DefaultAutoExpireAwaitTTL = 24h when zero; set negative to disable).
+	AutoExpireTTL time.Duration
+	// DryRun previews await expiry without mutating awaits or appending feed events.
+	DryRun bool
 }
 
 // InspectFeed examines the feed health, peer wake capabilities, and path hygiene.
@@ -57,20 +68,44 @@ func InspectFeed(opts DoctorOptions) DoctorResult {
 		result.Issues = append(result.Issues, "feed_file_missing_or_empty: "+feedPath)
 	}
 
-	// 2b. Inspect unacked / stalled message backlog (TDE-F-OBS-001)
+	// 2b. Auto-expire or prune stale unacked awaits, then inspect remaining backlog (TDE-F-OBS-001)
+	staleThreshold := opts.StaleAwaitThreshold
+	if staleThreshold <= 0 {
+		staleThreshold = DefaultStaleAwaitThreshold
+	}
+	if opts.PruneStaleAwaits {
+		expRes, expErr := ExpireStalePeerAckAwaits(opts.ProjectRoot, staleThreshold, opts.DryRun)
+		if expErr != nil {
+			result.Issues = append(result.Issues, "feed_await_expire_failed: "+expErr.Error())
+		} else {
+			result.ExpiredAwaits = &expRes
+		}
+	} else if opts.AutoExpireTTL >= 0 {
+		autoTTL := opts.AutoExpireTTL
+		if autoTTL == 0 {
+			autoTTL = DefaultAutoExpireAwaitTTL
+		}
+		expRes, expErr := ExpireStalePeerAckAwaits(opts.ProjectRoot, autoTTL, opts.DryRun)
+		if expErr != nil {
+			result.Issues = append(result.Issues, "feed_await_expire_failed: "+expErr.Error())
+		} else if expRes.ExpiredCount > 0 {
+			result.ExpiredAwaits = &expRes
+		}
+	}
+
 	if f, err := loadPeerAckAwaitFile(opts.ProjectRoot); err == nil {
 		stalled := 0
 		now := time.Now().UTC()
 		for _, a := range f.Awaits {
 			if a.Status == AwaitStatusOpen {
-				if t, parseErr := time.Parse(time.RFC3339, a.CreatedAt); parseErr == nil && now.Sub(t) > 10*time.Minute {
+				if t, parseErr := time.Parse(time.RFC3339, a.CreatedAt); parseErr == nil && now.Sub(t) > staleThreshold {
 					stalled++
 				}
 			}
 		}
 		if stalled > 0 {
 			result.FeedHealth = "degraded"
-			result.Issues = append(result.Issues, fmt.Sprintf("feed_unacked_awaits_stalled: %d open awaits exceeding 10m threshold", stalled))
+			result.Issues = append(result.Issues, fmt.Sprintf("feed_unacked_awaits_stalled: %d open awaits exceeding %s threshold", stalled, formatStaleThreshold(staleThreshold)))
 		}
 	}
 
@@ -193,4 +228,11 @@ func init() {
 
 func itoa(n int) string {
 	return strconv.Itoa(n)
+}
+
+func formatStaleThreshold(d time.Duration) string {
+	if d%time.Minute == 0 && d >= time.Minute && d < time.Hour {
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	return d.String()
 }

@@ -234,27 +234,115 @@ func PeerAckAwaitRelievesOutbox(projectRoot, eventID string) bool {
 	return true
 }
 
+// ExpireStaleAwaitsResult summarizes stale peer-ack await expiry and its audit events.
+type ExpireStaleAwaitsResult struct {
+	Expired      []PeerAckAwait `json:"expired,omitempty"`
+	ExpiredCount int            `json:"expired_count"`
+	EventIDs     []string       `json:"event_ids,omitempty"`
+	Threshold    string         `json:"threshold"`
+	DryRun       bool           `json:"dry_run,omitempty"`
+}
+
+func awaitExpiredEventID(awaitID string) string {
+	id := strings.TrimSpace(awaitID)
+	if id == "" {
+		return NewEventID()
+	}
+	return "AFE-EXPIRED-" + id
+}
+
+func expireOpenPeerAckAwaitsLocked(f *peerAckAwaitFile, now time.Time, maxAge time.Duration, dryRun bool) ([]PeerAckAwait, bool) {
+	var expired []PeerAckAwait
+	changed := false
+	completedAt := now.Format(time.RFC3339)
+	for i := range f.Awaits {
+		a := &f.Awaits[i]
+		if a.Status != AwaitStatusOpen {
+			continue
+		}
+		t, parseErr := time.Parse(time.RFC3339, a.CreatedAt)
+		if parseErr != nil {
+			continue
+		}
+		if now.Sub(t) > maxAge {
+			candidate := *a
+			candidate.Status = AwaitStatusExpired
+			candidate.CompletedAt = completedAt
+			expired = append(expired, candidate)
+			if !dryRun {
+				a.Status = AwaitStatusExpired
+				a.CompletedAt = completedAt
+				changed = true
+			}
+		}
+	}
+	return expired, changed
+}
+
+// ExpireStalePeerAckAwaits marks open awaits older than maxAge as expired and appends
+// deterministic await_expired audit events to the append-only feed JSONL so feed_health
+// recovers without losing auditability. When dryRun is true, no state or feed files are mutated.
+func ExpireStalePeerAckAwaits(projectRoot string, maxAge time.Duration, dryRun bool) (ExpireStaleAwaitsResult, error) {
+	if maxAge <= 0 {
+		maxAge = DefaultStaleAwaitThreshold
+	}
+	res := ExpireStaleAwaitsResult{
+		Threshold: maxAge.String(),
+		DryRun:    dryRun,
+	}
+
+	now := time.Now().UTC()
+	var expired []PeerAckAwait
+	err := withLockedPeerAckAwaitFile(projectRoot, func(f *peerAckAwaitFile) error {
+		var changed bool
+		expired, changed = expireOpenPeerAckAwaitsLocked(f, now, maxAge, dryRun)
+		if dryRun || !changed {
+			return nil
+		}
+		return savePeerAckAwaitFile(projectRoot, *f)
+	})
+	if err != nil {
+		return res, err
+	}
+
+	res.Expired = expired
+	res.ExpiredCount = len(expired)
+	if dryRun || len(expired) == 0 {
+		return res, nil
+	}
+
+	for _, a := range expired {
+		evID := awaitExpiredEventID(a.ID)
+		msg := "AWAIT_EXPIRED — await " + a.ID + " for event " + a.EventID + " (from=" + a.FromAgentID
+		if to := strings.TrimSpace(a.ToAgentID); to != "" {
+			msg += " to=" + to
+		}
+		msg += ") auto-expired after exceeding " + maxAge.String() + " threshold"
+		appended, appendErr := AppendEvent(AppendEventInput{
+			ProjectRoot:      projectRoot,
+			EventID:          evID,
+			Message:          msg,
+			AgentID:          FeedKernelAgentID,
+			Sender:           FeedSenderCoordinator,
+			EventType:        FeedEventTypeAwaitExpired,
+			InReplyTo:        a.EventID,
+			SelfACK:          false,
+			SkipEnabledCheck: true,
+		})
+		if appendErr != nil {
+			return res, errfmt.Newf("append await_expired audit event for %s", a.ID).Wrap(appendErr)
+		}
+		res.EventIDs = append(res.EventIDs, appended.EventID)
+	}
+	return res, nil
+}
+
 func ExpirePeerAckAwaits(projectRoot string, maxAge time.Duration) ([]PeerAckAwait, error) {
 	now := time.Now().UTC()
 	var expired []PeerAckAwait
 	changed := false
 	err := withLockedPeerAckAwaitFile(projectRoot, func(f *peerAckAwaitFile) error {
-		for i := range f.Awaits {
-			a := &f.Awaits[i]
-			if a.Status != AwaitStatusOpen {
-				continue
-			}
-			t, err := time.Parse(time.RFC3339, a.CreatedAt)
-			if err != nil {
-				continue
-			}
-			if now.Sub(t) > maxAge {
-				a.Status = AwaitStatusExpired
-				a.CompletedAt = now.Format(time.RFC3339)
-				expired = append(expired, *a)
-				changed = true
-			}
-		}
+		expired, changed = expireOpenPeerAckAwaitsLocked(f, now, maxAge, false)
 		if !changed {
 			return nil
 		}

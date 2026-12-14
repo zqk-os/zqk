@@ -1,0 +1,26 @@
+$schema: ../_schemas/command_spec.schema.json
+name: migrate-auditor
+short: Safely migrate .zqk/keystore/auditor.priv outside the project root
+description: |-
+    Atomically copies .zqk/keystore/auditor.priv to ~/.config/zqk/auditor.priv (0600),
+    verifies byte-for-byte equality and permissions, ensures .zqk/keystore/auditor.pub
+    remains in place for verification, and removes the project-root private key.
+
+    This command is idempotent: if auditor.priv has already been migrated, it verifies
+    permissions and reports already_migrated without error.
+
+      Migrate auditor.priv to ~/.config/zqk/auditor.priv
+      zqk keystore migrate-auditor
+      Preview migration without modifying files
+      zqk keystore migrate-auditor --dry-run
+      Migrate to a custom external path
+      zqk keystore migrate-auditor --dest ~/.config/zqk/custom-auditor.priv
+flags:
+  - name: "dest"
+    type: "string"
+    default: ""
+    description: "Destination path outside project root (defaults to ~/.config/zqk/auditor.priv)"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Preview migration without writing or removing files"

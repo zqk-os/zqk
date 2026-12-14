@@ -43,6 +43,7 @@ Flags:
       --fix[=true|false]                     Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons) and re-check
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
+      --migrate-auditor-key[=true|false]     Safely migrate .zqk/keystore/auditor.priv to ~/.config/zqk/auditor.priv (0600) before running diagnostics
   -o, --output string                        Write output to file
   -q, --quiet[=true|false]                   Suppress non-essential output
       --strict[=true|false]                  Exit non-zero on warnings as well as failures

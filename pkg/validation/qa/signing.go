@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"math/big"
 	"path/filepath"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const (
@@ -53,6 +55,49 @@ func DefaultAuditorPrivKeyPath(projectRoot string) string {
 // AuditorPrivateKeyPath is an alias for DefaultAuditorPrivKeyPath.
 func AuditorPrivateKeyPath(projectRoot string) string {
 	return DefaultAuditorPrivKeyPath(projectRoot)
+}
+
+// DefaultExternalAuditorPrivKeyPath returns the canonical external path (~/.config/zqk/auditor.priv)
+// for storing the auditor private key outside the project root.
+func DefaultExternalAuditorPrivKeyPath() (string, error) {
+	home, err := fileutil.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		if err != nil {
+			return "", fmt.Errorf("resolve user home directory: %w", err)
+		}
+		return "", fmt.Errorf("resolve user home directory: empty home path")
+	}
+	return filepath.Join(home, ".config", "zqk", "auditor.priv"), nil
+}
+
+// ResolveAuditorPrivKeyPath resolves the auditor private key path using the following precedence:
+//  1. ZQK_TRAY_SIGNING_KEY environment variable (expanding leading ~/)
+//  2. Project-local .zqk/keystore/auditor.priv if it exists on disk
+//  3. External ~/.config/zqk/auditor.priv if it exists on disk
+//  4. Project-local .zqk/keystore/auditor.priv (default fallback)
+func ResolveAuditorPrivKeyPath(projectRoot string) string {
+	if envKey := strings.TrimSpace(zqkenv.TraySigningKey().Get()); envKey != "" {
+		if strings.HasPrefix(envKey, "~/") {
+			if home, err := fileutil.UserHomeDir(); err == nil && home != "" {
+				envKey = filepath.Join(home, strings.TrimPrefix(envKey, "~/"))
+			}
+		}
+		if !filepath.IsAbs(envKey) && projectRoot != "" {
+			envKey = filepath.Join(projectRoot, envKey)
+		}
+		return filepath.Clean(envKey)
+	}
+
+	localPath := DefaultAuditorPrivKeyPath(projectRoot)
+	if localPath != "" && fileutil.IsRegularFile(localPath) {
+		return localPath
+	}
+
+	if extPath, err := DefaultExternalAuditorPrivKeyPath(); err == nil && fileutil.IsRegularFile(extPath) {
+		return extPath
+	}
+
+	return localPath
 }
 
 // NewAuditorSigner creates a new signer. It attempts to load the private key from the provided path,

@@ -1,11 +1,15 @@
 package feed
 
 import (
+	"strings"
+	"time"
+
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -32,6 +36,26 @@ func runFeedDoctor(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
+		pruneStale, _ := cmd.Flags().GetBool("prune-stale-awaits")
+		autoExpire, _ := cmd.Flags().GetBool("auto-expire")
+		prune := pruneStale || autoExpire
+
+		var staleThreshold time.Duration
+		if raw, ferr := cmd.Flags().GetString("stale-threshold"); ferr == nil && strings.TrimSpace(raw) != "" {
+			parsed, perr := time.ParseDuration(strings.TrimSpace(raw))
+			if perr != nil || parsed <= 0 {
+				return errfmt.Errorf("invalid --stale-threshold %q: must be a positive duration (e.g. 10m, 1h)", raw)
+			}
+			staleThreshold = parsed
+		}
+		var autoExpireTTL time.Duration
+		if raw, ferr := cmd.Flags().GetString("auto-expire-ttl"); ferr == nil && strings.TrimSpace(raw) != "" {
+			parsed, perr := time.ParseDuration(strings.TrimSpace(raw))
+			if perr != nil {
+				return errfmt.Errorf("invalid --auto-expire-ttl %q: must be a valid duration (e.g. 24h, or -1s to disable)", raw)
+			}
+			autoExpireTTL = parsed
+		}
 
 		out := map[string]interface{}{}
 		if refresh {
@@ -45,10 +69,17 @@ func runFeedDoctor(cmd *cobra.Command, _ []string) error {
 		subs, err := queryMCPSubscriberCount(cmd.Context(), "", nil)
 
 		res := agentfeed.InspectFeed(agentfeed.DoctorOptions{
-			ProjectRoot:    proc.ProjectRoot(),
-			MCPSubscribers: subs,
-			MCPQueryErr:    err,
+			ProjectRoot:         proc.ProjectRoot(),
+			MCPSubscribers:      subs,
+			MCPQueryErr:         err,
+			PruneStaleAwaits:    prune,
+			StaleAwaitThreshold: staleThreshold,
+			AutoExpireTTL:       autoExpireTTL,
+			DryRun:              dryRun,
 		})
+		if res.ExpiredAwaits != nil && (res.ExpiredAwaits.ExpiredCount > 0 || prune) {
+			out["expired_awaits"] = res.ExpiredAwaits
+		}
 
 		// Community default seating (init pack). Ghost PER-DEFAULT-* breaks feed ack.
 		missingSeating := []string{}
