@@ -1,0 +1,114 @@
+schema_version: 1
+kind: eval_template
+template_id: EVAL-PROMPT-BOOT-HYGIENE-V1
+title: Prompt Boot, Fan-Out, and Token-Budget Hygiene Verification
+description: |
+  Deterministically verifies canonical TPM boot and subagent fan-out prompt templates
+  and hook configurations for PreToolUse pre-subagent non-bypass compliance,
+  token-budget discipline, model tier-routing contracts, and schema validity.
+target:
+  kind: file_glob
+  patterns:
+    - "scripts/default_prompt_templates/prompt_boot_*.yaml"
+    - "scripts/default_prompt_templates/prompt_fanout_*.yaml"
+    - ".agents/hooks.json"
+
+fast_path:
+  enabled: true
+  rules:
+    - "text_present: pre-subagent"
+    - "text_present: --max-tokens"
+    - "text_present: tier"
+    - "text_absent: --no-pre-subagent"
+    - "text_absent: BYPASS_PRE_SUBAGENT"
+    - "text_absent: skip_pre_subagent"
+    - "line_limit: 200"
+    - "word_limit: 1200"
+
+rubric_items:
+  - id: boot-tpm-schema
+    description: Canonical TPM boot prompt template declares PROMPT-BOOT-TPM-ORCHESTRATOR id
+    critical: true
+    check_type: text_present
+    target: scripts/default_prompt_templates/prompt_boot_tpm_orchestrator.yaml
+    pattern: "id: PROMPT-BOOT-TPM-ORCHESTRATOR"
+  - id: boot-tpm-pre-subagent
+    description: Canonical TPM boot prompt enforces PreToolUse agent hook pre-subagent non-bypass contract
+    critical: true
+    check_type: text_present
+    target: scripts/default_prompt_templates/prompt_boot_tpm_orchestrator.yaml
+    pattern: "agent hook pre-subagent"
+  - id: boot-tpm-token-budget
+    description: Canonical TPM boot prompt enforces token-budgeted search via --max-tokens
+    critical: true
+    check_type: text_present
+    target: scripts/default_prompt_templates/prompt_boot_tpm_orchestrator.yaml
+    pattern: "--max-tokens"
+  - id: boot-tpm-tier-routing
+    description: Canonical TPM boot prompt specifies model tier-routing discipline
+    critical: true
+    check_type: text_present
+    target: scripts/default_prompt_templates/prompt_boot_tpm_orchestrator.yaml
+    pattern: "tier"
+  - id: boot-tpm-word-budget
+    description: Canonical TPM boot prompt stays concise within 500-word token efficiency budget
+    critical: true
+    check_type: word_limit
+    target: scripts/default_prompt_templates/prompt_boot_tpm_orchestrator.yaml
+    max_words: 500
+  - id: fanout-worker-schema
+    description: Canonical fan-out worker prompt template declares PROMPT-FANOUT-SUBAGENT-WORKER id
+    critical: true
+    check_type: text_present
+    target: scripts/default_prompt_templates/prompt_fanout_subagent_worker.yaml
+    pattern: "id: PROMPT-FANOUT-SUBAGENT-WORKER"
+  - id: fanout-worker-pre-subagent
+    description: Canonical fan-out worker prompt enforces PreToolUse agent hook pre-subagent non-bypass contract
+    critical: true
+    check_type: text_present
+    target: scripts/default_prompt_templates/prompt_fanout_subagent_worker.yaml
+    pattern: "agent hook pre-subagent"
+  - id: fanout-worker-token-budget
+    description: Canonical fan-out worker prompt enforces token-budgeted search via --max-tokens
+    critical: true
+    check_type: text_present
+    target: scripts/default_prompt_templates/prompt_fanout_subagent_worker.yaml
+    pattern: "--max-tokens"
+  - id: fanout-worker-word-budget
+    description: Canonical fan-out worker prompt stays concise within 500-word token efficiency budget
+    critical: true
+    check_type: word_limit
+    target: scripts/default_prompt_templates/prompt_fanout_subagent_worker.yaml
+    max_words: 500
+  - id: hooks-pre-subagent-enforced
+    description: Antigravity hook config wires PreToolUse agent hook pre-subagent
+    critical: true
+    check_type: text_present
+    target: .agents/hooks.json
+    pattern: "agent hook pre-subagent"
+  - id: hooks-no-bypass
+    description: Antigravity hook config contains no pre-subagent bypass flag
+    critical: true
+    check_type: text_absent
+    target: .agents/hooks.json
+    pattern: "--no-pre-subagent"
+
+dimensions:
+  HCODE:
+    weight: 0.35
+    threshold: 4.0
+    rubric: docs/quality/dimensions/HCODE.md
+  EFFPERF:
+    weight: 0.35
+    threshold: 4.0
+    rubric: docs/quality/dimensions/EFFPERF.md
+  DOCSIG:
+    weight: 0.30
+    threshold: 3.5
+    rubric: docs/quality/dimensions/DOCSIG.md
+
+remediation:
+  auto_mint: true
+  persona: PER-COMMUNITY-SOFTWARE-ENGINEER
+  priority: P1
+  link_convergence_session: true
