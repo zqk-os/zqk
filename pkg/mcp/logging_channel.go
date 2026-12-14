@@ -221,8 +221,8 @@ func (s *Server) SendLogMessage(level LogLevel, message string, fields map[strin
 		},
 	)
 
-	if !transportReady {
-		// Transport not ready - fallback to trace file so logs aren't lost
+	if !transportReady || !s.canSendNotifications() {
+		// Transport not ready or MCP handshake incomplete - fallback to trace file so logs aren't lost
 		traceWriter := s.getTraceWriter()
 		if traceWriter != nil {
 			formattedMessage := fmt.Sprintf("[MCP_%s] %s", strings.ToUpper(string(level)), message)

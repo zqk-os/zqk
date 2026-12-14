@@ -422,6 +422,7 @@ func TestDeep6_ServerErrors_SendCriticalError(t *testing.T) {
 	tmpDir := t.TempDir()
 	s.initCtx = &pkgctx.CliInitializationContext{ProjectRoot: tmpDir}
 	s.initialized.Store(true)
+	s.clientInitialized.Store(true)
 	var dummyBuf bytes.Buffer
 	_ = concurrency.RunInLock(&s.transportMu, func() error {
 		s.transportWriter = bufio.NewWriter(&dummyBuf)

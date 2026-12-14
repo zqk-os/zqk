@@ -5,9 +5,11 @@
 package lifecycle
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"path/filepath"
 	"sort"
 	"time"
@@ -226,6 +228,59 @@ func (w *LifecycleEventWAL) ReplayFromCursor(cursor walutil.ReplayCursor, fn fun
 // Path returns the WAL file path (for checkpoint storage and tests).
 func (w *LifecycleEventWAL) Path() string {
 	return w.w.Path()
+}
+
+// TailCursor returns a ReplayCursor positioned at the current end of the WAL so
+// live-tail callers skip historical records written before the session started.
+// Reads at most the final maxLifecycleWALLineSize bytes to extract the last seq in O(1).
+func (w *LifecycleEventWAL) TailCursor() walutil.ReplayCursor {
+	if w == nil || w.w == nil {
+		return walutil.ReplayCursor{}
+	}
+	path := w.w.Path()
+	info, err := fileutil.Stat(path)
+	if err != nil {
+		return walutil.ReplayCursor{}
+	}
+	size := info.Size()
+	if size <= 0 {
+		return walutil.ReplayCursor{}
+	}
+
+	var lastSeq int64
+	if f, openErr := fileutil.Open(path); openErr == nil {
+		defer f.Close()
+		readSize := size
+		if readSize > int64(maxLifecycleWALLineSize) {
+			readSize = int64(maxLifecycleWALLineSize)
+		}
+		start := size - readSize
+		if _, seekErr := f.Seek(start, io.SeekStart); seekErr == nil {
+			buf := make([]byte, readSize)
+			if n, readErr := io.ReadFull(f, buf); readErr == nil || errors.Is(readErr, io.ErrUnexpectedEOF) {
+				chunk := buf[:n]
+				// If we seeked into the middle of a line, skip the partial prefix.
+				if start > 0 {
+					if idx := bytes.IndexByte(chunk, '\n'); idx >= 0 {
+						chunk = chunk[idx+1:]
+					}
+				}
+				for _, line := range bytes.Split(chunk, []byte{'\n'}) {
+					if len(line) == 0 {
+						continue
+					}
+					if seq := walutil.ExtractSeqFromJSONLine(line); seq > lastSeq {
+						lastSeq = seq
+					}
+				}
+			}
+		}
+	}
+
+	return walutil.ReplayCursor{
+		Seq:    lastSeq,
+		Offset: size,
+	}
 }
 
 // CheckpointPath returns the checkpoint file path.

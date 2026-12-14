@@ -62,6 +62,12 @@ func (s *Server) SendMessageToClientByID(clientID, message, messageType, priorit
 		s.eventEmitter.Emit(event)
 	}
 
+	// Gate server-initiated transport notifications until the MCP handshake completes
+	// (initialize answered AND notifications/initialized received).
+	if !s.canSendNotifications() {
+		return nil
+	}
+
 	// Check shutdown context FIRST (fast path, no lock needed)
 	// This prevents any lock acquisition during shutdown
 	select {
@@ -274,10 +280,11 @@ func (s *Server) SendMessageToClientByID(clientID, message, messageType, priorit
 	return nil
 }
 
-// canSendNotifications checks if notifications can be sent
-// Notifications require the server to be initialized and transport to be ready
+// canSendNotifications checks if server-initiated notifications can be sent.
+// Per MCP spec, notifications require both initialize to have succeeded AND
+// notifications/initialized to have been received, plus an active transport or client.
 func (s *Server) canSendNotifications() bool {
-	if !s.initialized.Load() {
+	if s == nil || !s.initialized.Load() || !s.clientInitialized.Load() {
 		return false
 	}
 	var ready bool
@@ -288,7 +295,15 @@ func (s *Server) canSendNotifications() bool {
 			return nil
 		},
 	)
-	return ready
+	if ready {
+		return true
+	}
+	var hasClients bool
+	s.withClientsReadLock(func() bool {
+		hasClients = len(s.clients) > 0
+		return true
+	})
+	return hasClients
 }
 
 // getQueueConfig returns the queue configuration from config or defaults
@@ -337,6 +352,12 @@ func (s *Server) BroadcastNotification(method string, params any) int {
 	case <-s.shutdownCtx.Done():
 		return 0
 	default:
+	}
+
+	// Gate all server-initiated notifications until MCP handshake completes
+	// (initialize answered AND notifications/initialized received).
+	if !s.canSendNotifications() {
+		return 0
 	}
 
 	notification := map[string]any{
