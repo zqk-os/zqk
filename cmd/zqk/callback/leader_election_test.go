@@ -281,14 +281,32 @@ func TestLeaderElector_AutomaticFailoverWithBackgroundLoop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	var clockMu sync.Mutex
+	currentTime := time.Now()
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return currentTime
+	}
+	advanceClock := func(d time.Duration) {
+		clockMu.Lock()
+		currentTime = currentTime.Add(d)
+		clockMu.Unlock()
+	}
+
+	const (
+		failoverLeaseTTL        = 1 * time.Second
+		failoverHeartbeat       = 10 * time.Millisecond
+		failoverDeadlineTimeout = 5 * time.Second
+	)
+
 	store := NewMemoryLeaderLeaseStore()
-	ttl := 120 * time.Millisecond
-	heartbeat := 30 * time.Millisecond
 
 	cfg1 := LeaderElectorConfig{
 		NodeID:            "failover-node-1",
-		LeaseTTL:          ttl,
-		HeartbeatInterval: heartbeat,
+		LeaseTTL:          failoverLeaseTTL,
+		HeartbeatInterval: failoverHeartbeat,
+		Clock:             clock,
 		Store:             store,
 	}
 	e1, err := NewLeaderElector(cfg1)
@@ -296,11 +314,21 @@ func TestLeaderElector_AutomaticFailoverWithBackgroundLoop(t *testing.T) {
 		t.Fatalf("failed to create e1: %v", err)
 	}
 
+	electedCh := make(chan string, 1)
 	cfg2 := LeaderElectorConfig{
 		NodeID:            "failover-node-2",
-		LeaseTTL:          ttl,
-		HeartbeatInterval: heartbeat,
+		LeaseTTL:          failoverLeaseTTL,
+		HeartbeatInterval: failoverHeartbeat,
+		Clock:             clock,
 		Store:             store,
+		OnLeaderChanged: func(leaderID string, _ int64) {
+			if leaderID == "failover-node-2" {
+				select {
+				case electedCh <- leaderID:
+				default:
+				}
+			}
+		},
 	}
 	e2, err := NewLeaderElector(cfg2)
 	if err != nil {
@@ -319,19 +347,17 @@ func TestLeaderElector_AutomaticFailoverWithBackgroundLoop(t *testing.T) {
 		t.Fatalf("failed to start e2 loop: %v", startErr)
 	}
 
-	// Stop e1 (simulating crash/unavailability, no heartbeat sent)
-	// Do not step down, just let lease expire!
-	time.Sleep(ttl + 60*time.Millisecond)
+	// Simulate e1 crash (no heartbeats sent) and deterministically expire its lease
+	// without depending on wall-clock scheduler jitter.
+	advanceClock(failoverLeaseTTL + time.Millisecond)
 
 	// E2 background loop should detect expiration and assume leadership
-	deadline := time.Now().Add(1 * time.Second)
 	var e2BecameLeader bool
-	for time.Now().Before(deadline) {
-		if e2.IsLeader() {
-			e2BecameLeader = true
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	select {
+	case <-electedCh:
+		e2BecameLeader = e2.IsLeader()
+	case <-time.After(failoverDeadlineTimeout):
+		e2BecameLeader = e2.IsLeader()
 	}
 
 	if stopErr := e2.Stop(); stopErr != nil {
