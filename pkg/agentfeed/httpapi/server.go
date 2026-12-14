@@ -25,19 +25,20 @@ import (
 )
 
 const (
-	pathHealth        = "/v1/health"
-	pathFeedSteer     = "/v1/feed/steer"
-	pathFeedAck       = "/v1/feed/ack"
-	pathFeedPending   = "/v1/feed/pending"
-	pathFeedWake      = "/v1/feed/wake"
-	pathFeedStream    = "/v1/feed/stream"
-	pathBridgePrefix  = "/v1/bridge/"
-	pathBridgeStatus  = "/v1/bridge/status"
-	pathBridgeDLQ     = "/v1/bridge/dlq"
-	pathOpenAPI       = "/v1/openapi.json"
-	defaultAgentID    = "http_api"
-	maxBodyBytes      = 1 << 20 // 1 MiB
-	readHeaderTimeout = 5 * time.Second
+	pathHealth              = "/v1/health"
+	pathFeedSteer           = "/v1/feed/steer"
+	pathFeedAck             = "/v1/feed/ack"
+	pathFeedPending         = "/v1/feed/pending"
+	pathFeedWake            = "/v1/feed/wake"
+	pathFeedStream          = "/v1/feed/stream"
+	pathBridgePrefix        = "/v1/bridge/"
+	pathBridgeStatus        = "/v1/bridge/status"
+	pathBridgeDLQ           = "/v1/bridge/dlq"
+	pathBridgeCommandsAudit = "/v1/bridge/commands/audit"
+	pathOpenAPI             = "/v1/openapi.json"
+	defaultAgentID          = "http_api"
+	maxBodyBytes            = 1 << 20 // 1 MiB
+	readHeaderTimeout       = 5 * time.Second
 )
 
 // Config binds a private feed API to a project root.
@@ -71,6 +72,22 @@ type Config struct {
 	BridgeReplyHook func(ctx context.Context, msg bridge.IngressMessage, binding bridge.IdentityBinding, eventID string) *bridge.EgressMessage
 	// BridgeEgressTimeout bounds outbound bridge egress dispatch (default 10s).
 	BridgeEgressTimeout time.Duration
+	// CommandDispatcher optionally enables vendor-neutral slash-command parsing,
+	// fail-closed RBAC/replay enforcement, and audit inspection on /v1/bridge/{channel}.
+	CommandDispatcher *bridge.CommandDispatcher
+}
+
+// ServerOption configures optional Server capabilities during construction.
+type ServerOption func(*Server)
+
+// WithCommandDispatcher configures the vendor-neutral bridge CommandDispatcher
+// for slash-command ingress dispatch and audit inspection.
+func WithCommandDispatcher(d *bridge.CommandDispatcher) ServerOption {
+	return func(s *Server) {
+		if s != nil {
+			s.cfg.CommandDispatcher = d
+		}
+	}
 }
 
 // Server is a long-lived HTTP listener for feed operations.
@@ -81,7 +98,7 @@ type Server struct {
 }
 
 // New builds a Server with routes registered (not listening yet).
-func New(cfg Config) (*Server, error) {
+func New(cfg Config, opts ...ServerOption) (*Server, error) {
 	cfg.ProjectRoot = strings.TrimSpace(cfg.ProjectRoot)
 	if cfg.ProjectRoot == "" {
 		return nil, errfmt.Errorf("httpapi: project root required")
@@ -97,6 +114,11 @@ func New(cfg Config) (*Server, error) {
 		return nil, errfmt.Errorf("refusing to bind unauthenticated plain HTTP feed server to non-loopback address %q; both TLS and token authentication are required for network exposure (CRIT-CEF-R2-SEC-FEED-AUTH / F-SEC-005)", cfg.ListenAddr)
 	}
 	s := &Server{cfg: cfg, mux: http.NewServeMux()}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
 	s.mux.HandleFunc(pathHealth, s.handleHealth)
 	s.mux.HandleFunc(pathOpenAPI, s.handleOpenAPI)
 	s.mux.HandleFunc(pathFeedSteer, s.withAuth(s.handleSteer))
@@ -107,7 +129,8 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc(pathFeedStream, s.withAuth(s.handleFeedStream))
 	s.mux.HandleFunc(pathBridgeStatus, s.withAuth(s.handleBridgeStatus))
 	s.mux.HandleFunc(pathBridgeDLQ, s.withAuth(s.handleBridgeDLQ))
-	if cfg.BridgeSecurity != nil {
+	s.mux.HandleFunc(pathBridgeCommandsAudit, s.withAuth(s.handleBridgeCommandsAudit))
+	if s.cfg.BridgeSecurity != nil {
 		s.mux.HandleFunc(pathBridgePrefix, s.handleBridgeIngress)
 	} else {
 		s.mux.HandleFunc(pathBridgePrefix, s.withAuth(s.handleBridgeIngress))
@@ -135,6 +158,14 @@ func (s *Server) EgressRouter() *bridge.EgressRouter {
 		return nil
 	}
 	return s.cfg.EgressRouter
+}
+
+// CommandDispatcher returns the configured bridge CommandDispatcher, if any.
+func (s *Server) CommandDispatcher() *bridge.CommandDispatcher {
+	if s == nil {
+		return nil
+	}
+	return s.cfg.CommandDispatcher
 }
 
 // ListenAndServe runs until ctx is cancelled or the listener fails.
@@ -293,6 +324,14 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 					"parameters": []map[string]any{
 						{"name": fieldKeyChannel, "in": "query", "required": false, "description": "Optional bridge channel filter"},
 						{"name": queryParamLimit, "in": "query", "required": false, "description": "Maximum entries to return (default 50, max 200)"},
+					},
+				},
+			},
+			pathBridgeCommandsAudit: map[string]any{
+				"get": map[string]any{
+					objects.FieldKeySummary: "Inspect recent redacted bridge slash-command audit entries",
+					"parameters": []map[string]any{
+						{"name": queryParamLimit, "in": "query", "required": false, "description": "Maximum audit entries to return (default 20, max 100)"},
 					},
 				},
 			},

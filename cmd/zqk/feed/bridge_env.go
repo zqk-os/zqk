@@ -1,14 +1,18 @@
 package feed
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/paths"
 )
 
 // Environment variable names configuring optional bridge SecurityGate and EgressRouter wiring.
@@ -33,13 +37,17 @@ const (
 	envBridgeTelegramDefaultChatID = "ZQK_BRIDGE_TELEGRAM_DEFAULT_CHAT_ID"
 	envBridgeTelegramBaseURL       = "ZQK_BRIDGE_TELEGRAM_BASE_URL"
 	envBridgeEgressDLQPath         = "ZQK_BRIDGE_EGRESS_DLQ_PATH"
+	envBridgeApproverAllowlist     = "ZQK_BRIDGE_APPROVER_ALLOWLIST"
+	envBridgeCommandAllowlist      = "ZQK_BRIDGE_COMMAND_ALLOWLIST"
 
 	allowlistEntrySeparator   = ","
 	allowlistKVAssigner       = "="
 	allowlistChannelSeparator = ":"
 	allowlistBindingSeparator = "|"
+	allowlistWildcardToken    = "*"
 	envIntBase                = 10
 	envIntBitSize             = 64
+	bridgeCommandAgentID      = "bridge_command"
 )
 
 // buildBridgeSecurityFromEnv constructs an optional fail-closed bridge.SecurityGate
@@ -224,4 +232,174 @@ func buildEgressRouterFromEnv(getenv func(string) string) (*bridge.EgressRouter,
 		channels = append(channels, string(ch))
 	}
 	return router, channels, nil
+}
+
+type bridgeCommandEnvSummary struct {
+	ApproverCount int
+	OperatorCount int
+}
+
+// buildCommandDispatcherFromEnv constructs an optional vendor-neutral bridge.CommandDispatcher
+// from ZQK_BRIDGE_APPROVER_ALLOWLIST and ZQK_BRIDGE_COMMAND_ALLOWLIST.
+// Returns (nil, zero, nil) when neither variable is configured.
+// When ZQK_BRIDGE_APPROVER_ALLOWLIST is empty, ApprovalGate fails closed on all privileged commands.
+func buildCommandDispatcherFromEnv(projectRoot string, getenv func(string) string) (*bridge.CommandDispatcher, bridgeCommandEnvSummary, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	rawApprovers := strings.TrimSpace(getenv(envBridgeApproverAllowlist))
+	rawOperators := strings.TrimSpace(getenv(envBridgeCommandAllowlist))
+	if rawApprovers == "" && rawOperators == "" {
+		return nil, bridgeCommandEnvSummary{}, nil
+	}
+
+	approversByCh, globalApprovers, approverCount, err := parseBridgeCommandSenderList(envBridgeApproverAllowlist, rawApprovers)
+	if err != nil {
+		return nil, bridgeCommandEnvSummary{}, err
+	}
+	operatorsByCh, globalOperators, operatorCount, err := parseBridgeCommandSenderList(envBridgeCommandAllowlist, rawOperators)
+	if err != nil {
+		return nil, bridgeCommandEnvSummary{}, err
+	}
+
+	policy := bridge.CommandAuthPolicy{
+		ApproverAllowlist: approversByCh,
+		GlobalApprovers:   globalApprovers,
+		OperatorAllowlist: operatorsByCh,
+		GlobalOperators:   globalOperators,
+	}
+	gate := bridge.NewApprovalGate(policy, bridge.DefaultMaxTrackedDecisions)
+	dispatcher := bridge.NewCommandDispatcher(bridge.CommandDispatcherConfig{
+		Gate:     gate,
+		Handlers: buildDefaultBridgeCommandHandlers(projectRoot),
+	})
+	return dispatcher, bridgeCommandEnvSummary{
+		ApproverCount: approverCount,
+		OperatorCount: operatorCount,
+	}, nil
+}
+
+func isKnownBridgeChannel(raw string) bool {
+	switch bridge.Channel(strings.ToLower(strings.TrimSpace(raw))) {
+	case bridge.ChannelSMS, bridge.ChannelSlack, bridge.ChannelTeams,
+		bridge.ChannelTelegram, bridge.ChannelSignal, bridge.ChannelGeneric:
+		return true
+	default:
+		return false
+	}
+}
+
+func parseBridgeCommandSenderList(envName, raw string) (map[bridge.Channel][]string, []string, int, error) {
+	trimmedRaw := strings.TrimSpace(raw)
+	if trimmedRaw == "" {
+		return nil, nil, 0, nil
+	}
+	byChannel := make(map[bridge.Channel][]string)
+	var global []string
+	seen := make(map[string]struct{})
+	count := 0
+
+	for _, item := range strings.Split(trimmedRaw, allowlistEntrySeparator) {
+		entry := strings.TrimSpace(item)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, allowlistWildcardToken) {
+			return nil, nil, 0, errfmt.Errorf("%s refuses wildcard sender entry", envName)
+		}
+		if colonIdx := strings.Index(entry, allowlistChannelSeparator); colonIdx > 0 {
+			prefix := strings.ToLower(strings.TrimSpace(entry[:colonIdx]))
+			if isKnownBridgeChannel(prefix) {
+				sender := strings.TrimSpace(entry[colonIdx+1:])
+				if sender == "" {
+					return nil, nil, 0, errfmt.Errorf("%s channel entry missing sender_id", envName)
+				}
+				ch := bridge.Channel(prefix)
+				dedupKey := prefix + allowlistChannelSeparator + sender
+				if _, dup := seen[dedupKey]; !dup {
+					seen[dedupKey] = struct{}{}
+					byChannel[ch] = append(byChannel[ch], sender)
+					count++
+				}
+				continue
+			}
+		}
+		if _, dup := seen[entry]; !dup {
+			seen[entry] = struct{}{}
+			global = append(global, entry)
+			count++
+		}
+	}
+	if len(byChannel) == 0 {
+		byChannel = nil
+	}
+	return byChannel, global, count, nil
+}
+
+func buildDefaultBridgeCommandHandlers(projectRoot string) bridge.CommandHandlers {
+	root := strings.TrimSpace(projectRoot)
+	recordFeedNote := func(req bridge.CommandRequest, note string) {
+		if root == "" {
+			return
+		}
+		sender := agentfeed.FeedSenderHTTPAPI
+		if req.Identity != nil && strings.TrimSpace(req.Identity.AccountID) != "" {
+			sender = strings.TrimSpace(req.Identity.AccountID)
+		}
+		_, _ = agentfeed.AppendEvent(agentfeed.AppendEventInput{
+			ProjectRoot: root,
+			Message:     note,
+			AgentID:     bridgeCommandAgentID,
+			Sender:      sender,
+			EventType:   agentfeed.FeedEventTypeMeshStatus,
+			SelfACK:     true,
+		})
+	}
+
+	return bridge.CommandHandlers{
+		OnStatus: func(_ context.Context, _ bridge.CommandRequest, _ bridge.ParsedCommand) (string, error) {
+			st := bridge.InspectBridgeStatus(bridge.DefaultDLQPath(root), bridgeEgressRegistryProvider())
+			state := bridgeStatusHealthy
+			if !st.Healthy {
+				state = bridgeStatusDegraded
+			}
+			return fmt.Sprintf("ZQK bridge status: %s (ingress=%d egress=%d dlq=%d)",
+				state, len(st.IngressChannels), len(st.EgressChannels), st.DLQCount), nil
+		},
+		OnWhatsNext: func(_ context.Context, _ bridge.CommandRequest, _ bridge.ParsedCommand) (string, error) {
+			return fmt.Sprintf("ZQK next action: run '%s' to inspect active plan and backlog items.", paths.CLIUsage("workflow whats-next")), nil
+		},
+		OnApprove: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
+			reply := fmt.Sprintf("Approved %s", cmd.TargetID)
+			if cmd.Note != "" {
+				reply = fmt.Sprintf("%s (%s)", reply, cmd.Note)
+			}
+			recordFeedNote(req, "[bridge /approve] "+reply)
+			return reply, nil
+		},
+		OnReject: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
+			reply := fmt.Sprintf("Rejected %s: %s", cmd.TargetID, cmd.Reason)
+			recordFeedNote(req, "[bridge /reject] "+reply)
+			return reply, nil
+		},
+		OnPause: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
+			reply := "Autonomous execution paused"
+			if cmd.Reason != "" {
+				reply = fmt.Sprintf("%s: %s", reply, cmd.Reason)
+			}
+			recordFeedNote(req, "[bridge /pause] "+reply)
+			return reply, nil
+		},
+		OnResume: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
+			reply := "Autonomous execution resumed"
+			if cmd.Note != "" {
+				reply = fmt.Sprintf("%s: %s", reply, cmd.Note)
+			}
+			recordFeedNote(req, "[bridge /resume] "+reply)
+			return reply, nil
+		},
+		OnHelp: func(_ context.Context, _ bridge.CommandRequest, _ bridge.ParsedCommand) (string, error) {
+			return bridge.DefaultHelpText, nil
+		},
+	}
 }
