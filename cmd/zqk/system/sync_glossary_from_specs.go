@@ -113,6 +113,8 @@ func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
+		// Snapshot pre-apply count before createGlossaryCandidate mutates titles in place for deduping.
+		existingBefore := len(titles)
 		missing := make([]glossaryCandidate, 0, len(candidates))
 		for _, c := range candidates {
 			if sk := candidateIngestSourceKey(c); sk != "" {
@@ -168,7 +170,7 @@ func runSyncGlossaryFromSpecs(cmd *cobra.Command, _ []string) error {
 			SpecsDir:           specsDir,
 			LifecyclesDir:      lifecyclesDir,
 			ConfigsDir:         configsDir,
-			ExistingGLS:        len(titles),
+			ExistingGLS:        existingBefore,
 			DetectedCandidates: len(candidates),
 			MissingCandidates:  missingCount,
 			CreatedCount:       created,
