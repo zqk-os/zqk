@@ -9,6 +9,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/swarm"
 )
 
@@ -78,5 +79,11 @@ func renderUsageIngestTable(res swarm.UsageIngestResult) string {
 		res.IngestedCacheCreationTokens,
 		res.IngestedCacheReadTokens,
 	)
+	if res.IngestedCostUSD > 0 {
+		fmt.Fprintf(&b, "Ingested Cost:      $%.6f\n", res.IngestedCostUSD)
+	}
+	if res.UnpricedRecords > 0 {
+		fmt.Fprintf(&b, "Unpriced Records:   %d (configure %s)\n", res.UnpricedRecords, paths.ModelPricingConfigRel())
+	}
 	return b.String()
 }

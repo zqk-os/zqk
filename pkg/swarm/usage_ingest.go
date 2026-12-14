@@ -59,22 +59,24 @@ type UsageIngestOptions struct {
 
 // UsageIngestResult summarizes an idempotent host transcript ingestion pass.
 type UsageIngestResult struct {
-	Vendor                      string `json:"vendor" yaml:"vendor"`
-	TranscriptDir               string `json:"transcript_dir" yaml:"transcript_dir"`
-	LedgerPath                  string `json:"ledger_path" yaml:"ledger_path"`
-	FilesScanned                int    `json:"files_scanned" yaml:"files_scanned"`
-	MainFilesScanned            int    `json:"main_files_scanned" yaml:"main_files_scanned"`
-	SubagentFilesScanned        int    `json:"subagent_files_scanned" yaml:"subagent_files_scanned"`
-	RecordsParsed               int    `json:"records_parsed" yaml:"records_parsed"`
-	RecordsIngested             int    `json:"records_ingested" yaml:"records_ingested"`
-	SkippedDuplicates           int    `json:"skipped_duplicates" yaml:"skipped_duplicates"`
-	MalformedLines              int    `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
-	AttributedRecords           int    `json:"attributed_records,omitempty" yaml:"attributed_records,omitempty"`
-	IngestedPromptTokens        int64  `json:"ingested_prompt_tokens" yaml:"ingested_prompt_tokens"`
-	IngestedCompletionTokens    int64  `json:"ingested_completion_tokens" yaml:"ingested_completion_tokens"`
-	IngestedCacheCreationTokens int64  `json:"ingested_cache_creation_input_tokens" yaml:"ingested_cache_creation_input_tokens"`
-	IngestedCacheReadTokens     int64  `json:"ingested_cache_read_input_tokens" yaml:"ingested_cache_read_input_tokens"`
-	IngestedTotalTokens         int64  `json:"ingested_total_tokens" yaml:"ingested_total_tokens"`
+	Vendor                      string  `json:"vendor" yaml:"vendor"`
+	TranscriptDir               string  `json:"transcript_dir" yaml:"transcript_dir"`
+	LedgerPath                  string  `json:"ledger_path" yaml:"ledger_path"`
+	FilesScanned                int     `json:"files_scanned" yaml:"files_scanned"`
+	MainFilesScanned            int     `json:"main_files_scanned" yaml:"main_files_scanned"`
+	SubagentFilesScanned        int     `json:"subagent_files_scanned" yaml:"subagent_files_scanned"`
+	RecordsParsed               int     `json:"records_parsed" yaml:"records_parsed"`
+	RecordsIngested             int     `json:"records_ingested" yaml:"records_ingested"`
+	SkippedDuplicates           int     `json:"skipped_duplicates" yaml:"skipped_duplicates"`
+	MalformedLines              int     `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
+	AttributedRecords           int     `json:"attributed_records,omitempty" yaml:"attributed_records,omitempty"`
+	IngestedPromptTokens        int64   `json:"ingested_prompt_tokens" yaml:"ingested_prompt_tokens"`
+	IngestedCompletionTokens    int64   `json:"ingested_completion_tokens" yaml:"ingested_completion_tokens"`
+	IngestedCacheCreationTokens int64   `json:"ingested_cache_creation_input_tokens" yaml:"ingested_cache_creation_input_tokens"`
+	IngestedCacheReadTokens     int64   `json:"ingested_cache_read_input_tokens" yaml:"ingested_cache_read_input_tokens"`
+	IngestedTotalTokens         int64   `json:"ingested_total_tokens" yaml:"ingested_total_tokens"`
+	IngestedCostUSD             float64 `json:"ingested_cost_usd,omitempty" yaml:"ingested_cost_usd,omitempty"`
+	UnpricedRecords             int     `json:"unpriced_records,omitempty" yaml:"unpriced_records,omitempty"`
 }
 
 // SubagentAttributionRecord captures kernel metadata recorded by the pre-subagent hook
@@ -301,6 +303,11 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 
 	attributions, _ := ReadSubagentAttributions(root)
 
+	pricingTable, err := LoadModelPricingTable(root)
+	if err != nil {
+		return UsageIngestResult{}, err
+	}
+
 	scanRes, err := scanClaudeCodeTranscriptDir(transcriptDir, attributions)
 	if err != nil {
 		return UsageIngestResult{}, err
@@ -336,6 +343,7 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 			}
 			seenMessageIDs[msgID] = struct{}{}
 		}
+		pricingTable.PriceRecord(&rec)
 		toAppend = append(toAppend, rec)
 	}
 
@@ -346,16 +354,22 @@ func IngestHostUsage(opts UsageIngestOptions) (UsageIngestResult, error) {
 	}
 
 	for _, rec := range toAppend {
+		totalTokens := recordTotalTokens(rec)
 		res.RecordsIngested++
 		res.IngestedPromptTokens += int64(rec.PromptTokens)
 		res.IngestedCompletionTokens += int64(rec.CompletionTokens)
 		res.IngestedCacheCreationTokens += int64(rec.CacheCreationTokens)
 		res.IngestedCacheReadTokens += int64(rec.CacheReadTokens)
-		res.IngestedTotalTokens += int64(recordTotalTokens(rec))
+		res.IngestedTotalTokens += int64(totalTokens)
+		res.IngestedCostUSD += rec.CostUSD
+		if isUsageRecordUnpriced(rec, totalTokens) {
+			res.UnpricedRecords++
+		}
 		if rec.ContextHash != "" || rec.KernelObjectID != "" || rec.Persona != "" {
 			res.AttributedRecords++
 		}
 	}
+	res.IngestedCostUSD = roundCostUSD(res.IngestedCostUSD)
 
 	return res, nil
 }

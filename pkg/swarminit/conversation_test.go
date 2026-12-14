@@ -41,7 +41,7 @@ func TestProbeConversationViaAgentAPI_emptyID(t *testing.T) {
 }
 
 func TestNewConversationProbe_csrfSoftPass(t *testing.T) {
-	t.Parallel()
+	// Non-parallel: write+exec ephemeral scripts races Linux ETXTBSY under -p (Go #22315).
 	bin := writeFakeAgentAPI(t, "#!/bin/sh\necho 'Missing CSRF token' >&2\nexit 1\n")
 	probe := NewConversationProbe(bin, "127.0.0.1:9")
 	if err := probe(context.Background(), "agy-1", agentfeed.PeerSeatRecord{
@@ -53,7 +53,7 @@ func TestNewConversationProbe_csrfSoftPass(t *testing.T) {
 }
 
 func TestNewConversationProbe_trajectoryStillHardFail(t *testing.T) {
-	t.Parallel()
+	// Non-parallel: write+exec ephemeral scripts races Linux ETXTBSY under -p (Go #22315).
 	bin := writeFakeAgentAPI(t, "#!/bin/sh\necho 'trajectory not found' >&2\nexit 1\n")
 	probe := NewConversationProbe(bin, "127.0.0.1:9")
 	err := probe(context.Background(), "agy-1", agentfeed.PeerSeatRecord{
