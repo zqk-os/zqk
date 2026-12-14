@@ -126,6 +126,12 @@ func registerCommands() {
 	doCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(doCmdInst)
 
+	// Top-level one-signal TPM boot alias (zqk go -> zqk agent boot)
+	goCmdInst := agent.NewGoCmd()
+	clipkg.DeclareAliasOf(goCmdInst, "agent boot")
+	goCmdInst.GroupID = "everyday"
+	rootCmd.AddCommand(goCmdInst)
+
 	// Priority plan git-branch lifecycle primitives (zqk plan branch <PRI-ID>)
 	planCmdInst := plancmd.NewPlanCmd()
 	planCmdInst.GroupID = "everyday"
