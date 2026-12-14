@@ -263,3 +263,166 @@ ZQK_BRIDGE_ALLOWLIST="+15550101234,U01234567,12345"
 - [ ] `ZQK_BRIDGE_ALLOWLIST` contains only authorized operator identities.
 - [ ] Cloudflare Tunnel ingress rules restrict public exposure to webhook paths only; `/chat` is accessed over Tailscale or localhost.
 - [ ] `zqk feed doctor` reports healthy feed state and valid seating.
+
+---
+
+## 9. Day-2 Bridge Operations, DLQ Replay & Signed Webhook Probes
+
+Once remote bridges are running in production, operators can inspect adapter health, triage failed outbound deliveries in the dead-letter queue (DLQ), replay messages atomically, and verify webhook signature plumbing using the `zqk feed bridge` command group (also accessible under `zqk agent feed bridge`).
+
+All commands in this group enforce **strict credential redaction** (`credentials_redacted: true`), replacing tokens, signing secrets, webhook paths, authorization headers, and sensitive query parameters with `[REDACTED]` before rendering output.
+
+### 9.1 Inspecting Bridge Status (`zqk feed bridge status`)
+
+Use `zqk feed bridge status` to inspect registered ingress/egress adapters and current DLQ depth (defaults to `.zqk/state/agent_feed/egress_dlq.jsonl`, overridable with `--dlq-path`):
+
+```bash
+# Machine-readable JSON health snapshot
+zqk feed bridge status -f json
+
+# Human-readable table output (or custom DLQ location)
+zqk feed bridge status --dlq-path /path/to/egress_dlq.jsonl -f table
+```
+
+Key JSON output fields:
+
+| Field | Description |
+|---|---|
+| `status` | Overall bridge health: `"healthy"` or `"degraded"` |
+| `healthy` | Boolean health indicator |
+| `ingress_channels` | Registered inbound bridge adapters |
+| `egress_channels` | Registered outbound egress adapters |
+| `dlq_path` | Resolved path to the egress dead-letter queue JSONL file |
+| `dlq_exists` | Whether the DLQ file currently exists on disk |
+| `dlq_count` | Total number of dead-lettered outbound entries |
+| `dlq_by_channel` | Per-channel breakdown of queued DLQ entries |
+| `credentials_redacted` | Always `true`; confirms secret scrubbing was applied |
+| `dlq_error` | Present only when the DLQ file is unreadable or malformed (redacted) |
+
+### 9.2 Inspecting Dead-Lettered Deliveries (`zqk feed bridge dlq-list`)
+
+When an outbound egress adapter fails to deliver a reply (for example, due to an upstream outage, rate limit, or revoked token), the failed message is recorded in the egress DLQ. Inspect queued entries without exposing secrets:
+
+```bash
+# List up to 10 dead-letter entries as JSON
+zqk feed bridge dlq-list --limit 10 -f json
+
+# Filter dead-letter entries for a specific channel in table format
+zqk feed bridge dlq-list --channel slack -f table
+```
+
+Flags:
+- `--channel`, `-c`: Filter entries by channel (`slack`, `teams`, `telegram`, `signal`, `generic`).
+- `--limit`, `-n`: Maximum number of entries to return (`0` = all).
+- `--dlq-path`: Override the default DLQ JSONL path.
+- `-f` / `--format`: Output format (`json` or `table`).
+
+Output fields include `dlq_path`, `total`, `returned`, `credentials_redacted` (`true`), `entries` (with sensitive fields redacted), and `channel` when filtered.
+
+### 9.3 Safe DLQ Replay Workflow (`zqk feed bridge dlq-replay`)
+
+`zqk feed bridge dlq-replay` dispatches dead-lettered entries through the registered `EgressRegistry` and **atomically rewrites** the DLQ file via durable file replacement so successfully delivered messages are removed while entries that still fail remain safely queued.
+
+Always follow a **preview → targeted replay → verify** sequence:
+
+```bash
+# 1. Dry-run preview (no outbound HTTP traffic, no DLQ file mutation)
+zqk feed bridge dlq-replay --dry-run -f json
+
+# 2. Targeted live replay for a single channel after fixing its upstream issue
+zqk feed bridge dlq-replay --channel slack -f json
+
+# 3. Full live replay across all channels (if desired)
+zqk feed bridge dlq-replay -f json
+
+# 4. Confirm DLQ depth has drained
+zqk feed bridge status -f json
+```
+
+Flags:
+- `--dry-run`: Preview replay counts (`total`, `replayed`, `failed`, `remaining`) without dispatching or mutating the DLQ file.
+- `--channel`, `-c`: Replay only entries matching the specified channel.
+- `--dlq-path`: Override the default DLQ JSONL path.
+- `-f` / `--format`: Output format (`json` or `table`).
+
+Output fields: `dlq_path`, `dry_run`, `total`, `replayed`, `failed`, `remaining`, `credentials_redacted` (`true`), plus `channel` (when filtered) and `errors` (redacted, when any replay attempt fails).
+
+#### Troubleshooting Transient vs. Permanent Delivery Failures
+
+| Failure Class | Typical Symptoms in `dlq-list` / `errors` | Operator Action |
+|---|---|---|
+| **Transient** | Upstream `429 Too Many Requests`, `502`/`503`/`504`, brief DNS/TLS timeout, or tunnel restart | Wait for provider recovery or rate-limit window reset, run `zqk feed bridge dlq-replay --dry-run`, then execute live replay. |
+| **Permanent (Auth / Config)** | `401 Unauthorized`, `403 Forbidden`, `invalid_auth`, `missing_scope`, or `channel_not_found` | Rotate or repair the relevant environment variable (e.g. `SLACK_BOT_TOKEN`, `TELEGRAM_BOT_TOKEN`, `TWILIO_AUTH_TOKEN`), restart `zqk feed serve`, verify with a probe, then replay. |
+| **Permanent (Target / Payload)** | Invalid recipient `chat_id`/phone number, archived Slack channel, or malformed JSONL line | Inspect with `dlq-list`, fix target routing or quarantine/repair the malformed line in `egress_dlq.jsonl`, then re-run `zqk feed bridge status`. |
+
+### 9.4 Signed Webhook Probes (`zqk feed bridge test-webhook`)
+
+Use `zqk feed bridge test-webhook` to generate and optionally transmit cryptographically signed HMAC webhook probes for `generic`, `slack`, or `twilio` endpoints. The signing secret is loaded strictly by **environment variable name** via `--secret-env` — never passed as a raw CLI argument — preventing credential leakage into shell history, process listings, or terminal logs.
+
+```bash
+# 1. Dry-run preview (omitting --url automatically defaults to --dry-run=true)
+zqk feed bridge test-webhook \
+  --channel generic \
+  --secret-env ZQK_GENERIC_SMS_SECRET \
+  -f json
+
+# 2. Live signed Slack webhook probe against a local or tunneled endpoint
+zqk feed bridge test-webhook \
+  --channel slack \
+  --url http://127.0.0.1:8787/v1/bridge/slack \
+  --secret-env SLACK_SIGNING_SECRET \
+  --from U01234567 \
+  --message "status" \
+  -f json
+
+# 3. Live signed Twilio SMS probe (HMAC-SHA1 form-encoded)
+zqk feed bridge test-webhook \
+  --channel twilio \
+  --url http://127.0.0.1:8787/v1/bridge/sms \
+  --secret-env TWILIO_AUTH_TOKEN \
+  --from "+15550101234" \
+  --message "status" \
+  -f json
+```
+
+Flags:
+- `--channel`, `-c`: Provider protocol (`generic` default, `slack`, `twilio`).
+- `--secret-env` *(required)*: Name of the environment variable holding the signing secret (fails closed if unset or empty).
+- `--url`: Target `http://` or `https://` webhook URL. Omitting `--url` defaults to `--dry-run=true`; passing `--dry-run=false` without `--url` fails closed.
+- `--dry-run`: Print signed headers and body without sending HTTP traffic.
+- `--from`: Probe sender identifier (default `"operator"`).
+- `--message`: Probe message text (default `"zqk bridge probe"`).
+
+Provider signature headers generated automatically:
+- **`generic`**: `Content-Type: application/json`, `X-ZQK-Timestamp`, `X-ZQK-Signature: sha256=<HMAC-SHA256>`
+- **`slack`**: `Content-Type: application/json`, `X-Slack-Request-Timestamp`, `X-Slack-Signature: v0=<HMAC-SHA256>`
+- **`twilio`**: `Content-Type: application/x-www-form-urlencoded`, `X-Twilio-Signature: <Base64 HMAC-SHA1>`
+
+JSON output includes `channel`, `dry_run`, `secret_env`, `secret_redacted` (`true`), `credentials_redacted` (`true`), `headers`, `body`, and (for live probes) `url`, `http_status`, `latency_ms`, `ok`, and `response_body` (all scrubbed of secret material).
+
+### 9.5 `zqk feed doctor` Bridge Health Integration & Incident Triage
+
+`zqk feed doctor` automatically incorporates live bridge diagnostics under the top-level `bridge_health` object:
+
+```bash
+zqk feed doctor -f json
+```
+
+`bridge_health` fields:
+- `status`: `"healthy"` or `"degraded"`
+- `healthy`: Boolean health flag
+- `dlq_depth`: Count of currently queued dead-letter entries
+- `dlq_exists`: Whether `egress_dlq.jsonl` exists
+- `registered_channels`: Deduplicated, sorted list of registered ingress/egress channels
+- `credentials_redacted`: Always `true`
+- `dlq_by_channel`: Per-channel DLQ counts (present when `dlq_depth > 0`)
+- `dlq_error`: Redacted error message (present only when the DLQ cannot be read or parsed; also appended to top-level `issues` as `bridge_dlq_degraded: ...`)
+
+#### Day-2 Incident Triage Playbook
+
+1. **Detect:** Run `zqk feed doctor -f json` and inspect `bridge_health.status`, `bridge_health.dlq_depth`, and `issues`.
+2. **Scope:** Run `zqk feed bridge status -f json` to identify which channels have backlogged deliveries (`dlq_by_channel`) or whether an adapter is missing from `ingress_channels` / `egress_channels`.
+3. **Inspect:** Run `zqk feed bridge dlq-list --channel <ch> --limit 10 -f json` to classify failures as transient (429/5xx/network) vs. permanent (auth/config/target).
+4. **Verify Ingress & Signing:** If inbound webhooks are failing with `401`/`403`, run `zqk feed bridge test-webhook --channel <ch> --url <endpoint> --secret-env <ENV_VAR> -f json` to isolate signature mismatches, tunnel routing, or `ZQK_BRIDGE_ALLOWLIST` rejections without leaking secrets.
+5. **Recover:** After fixing credentials or confirming upstream recovery, preview with `zqk feed bridge dlq-replay --channel <ch> --dry-run -f json`, then execute `zqk feed bridge dlq-replay --channel <ch> -f json`.
+6. **Confirm Green:** Re-run `zqk feed doctor -f json` and confirm `bridge_health.status == "healthy"` and `bridge_health.dlq_depth == 0`.
