@@ -15,6 +15,7 @@ const (
 	HostAuto        = ""
 	HostClaudeCode  = "claude_code"
 	HostAntigravity = "antigravity"
+	HostCursor      = "cursor"
 	HostGeneric     = "generic"
 )
 
@@ -27,6 +28,8 @@ func NormalizePromptHost(raw string) string {
 		return HostClaudeCode
 	case "antigravity", "agent":
 		return HostAntigravity
+	case "cursor":
+		return HostCursor
 	case "generic":
 		return HostGeneric
 	default:
@@ -38,10 +41,10 @@ func NormalizePromptHost(raw string) string {
 func ValidatePromptHost(explicitHost string) error {
 	norm := NormalizePromptHost(explicitHost)
 	switch norm {
-	case HostAuto, HostClaudeCode, HostAntigravity, HostGeneric:
+	case HostAuto, HostClaudeCode, HostAntigravity, HostCursor, HostGeneric:
 		return nil
 	default:
-		return errfmt.Errorf("unsupported --host %q: expected one of claude_code, antigravity, generic", explicitHost)
+		return errfmt.Errorf("unsupported --host %q: expected one of claude_code, antigravity, cursor, generic", explicitHost)
 	}
 }
 

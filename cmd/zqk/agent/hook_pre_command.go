@@ -96,15 +96,18 @@ func NewPreCommandHookCmd() *cobra.Command {
 			if isClaudeCodePreCommandVendor(v) {
 				return runClaudeCodePreCommandHookWithOpts(cmd.Context(), pr, effectiveMaxTokens, enforceOG, in, errOut, defaultPreCommandRoute)
 			}
+			if isCursorHookVendor(v) {
+				return runCursorPreCommandHookWithOpts(cmd.Context(), pr, effectiveMaxTokens, enforceOG, in, out, errOut, defaultPreCommandRoute)
+			}
 
 			return runPreCommandHookWithOptions(cmd.Context(), nil, nil, pr, v, enforceOG, in, out, opts...)
 		},
 	})
 
 	if f := cmd.Flags().Lookup("vendor"); f == nil {
-		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, claude_code, generic)")
+		cmd.Flags().StringVar(&vendor, "vendor", "antigravity", "Target agent host vendor format (antigravity, claude_code, cursor, generic)")
 	} else {
-		f.Usage = "Target agent host vendor format (antigravity, claude_code, generic)"
+		f.Usage = "Target agent host vendor format (antigravity, claude_code, cursor, generic)"
 	}
 	if cmd.Flags().Lookup("project-root") == nil {
 		cmd.Flags().StringVar(&projectRoot, "project-root", "", "Project root directory")
@@ -129,6 +132,27 @@ func isClaudeCodePreCommandVendor(vendor string) bool {
 	default:
 		return false
 	}
+}
+
+func runCursorPreCommandHookWithOpts(
+	ctx context.Context,
+	projectRoot string,
+	maxTokens int,
+	enforceOutboundGuard bool,
+	in io.Reader,
+	out io.Writer,
+	errOut io.Writer,
+	routeFn preCommandRouteFunc,
+) error {
+	err := runClaudeCodePreCommandHookWithOpts(ctx, projectRoot, maxTokens, enforceOutboundGuard, in, errOut, routeFn)
+	if err != nil {
+		_ = emitCursorHookDecision(out, cursorPreToolUseOutput{
+			Decision: "deny",
+			Reason:   err.Error(),
+		})
+		return err
+	}
+	return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
 }
 
 func runClaudeCodePreCommandHook(
@@ -611,8 +635,11 @@ func extractCwd(raw map[string]any, projectRoot string) string {
 		}
 	}
 
-	// In workspacePaths
+	// In workspacePaths / workspace_roots
 	if s := mapFirstStringSliceElement(raw, "workspacePaths"); s != "" {
+		return s
+	}
+	if s := mapFirstStringSliceElement(raw, "workspace_roots"); s != "" {
 		return s
 	}
 

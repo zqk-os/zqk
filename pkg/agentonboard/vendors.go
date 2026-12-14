@@ -18,6 +18,7 @@ type VendorID string
 const (
 	VendorAgentsMD   VendorID = "agents_md"
 	VendorIDE        VendorID = "ide"
+	VendorCursor     VendorID = "cursor"
 	VendorClaudeCode VendorID = "claude_code"
 	VendorCline      VendorID = "cline"
 	VendorRooCode    VendorID = "roo_code"
@@ -56,6 +57,12 @@ func KnownVendors() []Vendor {
 			DisplayName:    "IDE",
 			MarkerRelPaths: []string{".ide", ".iderules", ".ide/mcp.json"},
 			ConfigRelPaths: []string{".iderules"},
+		},
+		{
+			ID:             VendorCursor,
+			DisplayName:    "Cursor",
+			MarkerRelPaths: []string{".cursor", ".cursorrules", ".cursor/hooks.json"},
+			ConfigRelPaths: []string{".cursorrules"},
 		},
 		{
 			ID:             VendorClaudeCode,

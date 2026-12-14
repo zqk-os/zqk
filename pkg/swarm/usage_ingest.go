@@ -22,6 +22,8 @@ import (
 const (
 	// UsageVendorClaudeCode identifies Claude Code JSONL host transcripts.
 	UsageVendorClaudeCode = "claude_code"
+	// UsageVendorCursor identifies Cursor host hook attributions.
+	UsageVendorCursor = "cursor"
 
 	// UsageScopeMain identifies usage records originating from a host's main session transcript.
 	UsageScopeMain = "main"

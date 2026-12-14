@@ -95,6 +95,9 @@ type PreparedContextInput struct {
 	SkipAuditPersist    bool
 	Supervision         *supervision.SupervisionEnvelope
 	Constraints         agentprompt.SeatConstraints
+	TemplateID          string
+	MaxTokens           int
+	StrictTokenBudget   bool
 }
 
 // PreparedContext is the kernel bundle + prompt that must exist before AgentX runs.
@@ -102,6 +105,7 @@ type PreparedContext struct {
 	Prompt           string
 	Persona          string
 	TaskID           string
+	TemplateID       string
 	Title            string
 	Host             string
 	Scope            agentprompt.ContextScope
@@ -163,8 +167,12 @@ func AssemblePreparedContext(
 	taskID := strings.TrimSpace(in.TaskID)
 	desc := strings.TrimSpace(in.Description)
 	persona := strings.TrimSpace(in.Persona)
-	if taskID == "" && desc == "" {
+	templateID := strings.TrimSpace(in.TemplateID)
+	if taskID == "" && desc == "" && templateID == "" {
 		return PreparedContext{}, errPreparedContextRequired
+	}
+	if desc == "" && taskID == "" && templateID != "" {
+		desc = templateID
 	}
 
 	scope := agentprompt.ContextScopeStandard
@@ -367,6 +375,9 @@ func AssemblePreparedContext(
 		HostModel:            strings.TrimSpace(in.HostModel),
 		Scope:                scope,
 		Constraints:          constraints,
+		PromptTemplateID:     templateID,
+		TokenBudget:          in.MaxTokens,
+		StrictTokenBudget:    in.StrictTokenBudget || in.MaxTokens > 0,
 	})
 	if err != nil {
 		return PreparedContext{}, errfmt.Newf("build prompt").Wrap(err)
@@ -377,6 +388,7 @@ func AssemblePreparedContext(
 	}
 	out.Prompt = prompt
 	out.Persona = persona
+	out.TemplateID = templateID
 	out.SizeReport = sizeReport
 	out.Attributions = attributions
 	return out, nil

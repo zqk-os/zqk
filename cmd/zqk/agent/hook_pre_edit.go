@@ -50,25 +50,40 @@ func newPreEditHookCmd() *cobra.Command {
 }
 
 func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Writer) error {
-	_ = vendor // Reserved for future non-Claude vendor adapters; currently emits Claude Code PreToolUse schema.
+	cursorMode := isCursorHookVendor(vendor)
+	emitDeny := func(reason string) error {
+		if cursorMode {
+			return emitCursorHookDecision(out, cursorPreToolUseOutput{
+				Decision: "deny",
+				Reason:   reason,
+			})
+		}
+		return emitClaudeCodePreEditDenyWithReason(out, reason)
+	}
+	emitAllow := func() error {
+		if cursorMode {
+			return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
+		}
+		return nil
+	}
 
 	inputBytes, readErr := safeDrainInput(in)
 	if readErr != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
-		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: empty or unreadable hook payload (fail-closed).")
+		return emitDeny("Pre-edit guard denied request: empty or unreadable hook payload (fail-closed).")
 	}
 
 	var hookIn claudeCodeHookInput
 	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
-		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: malformed hook JSON payload (fail-closed).")
+		return emitDeny("Pre-edit guard denied request: malformed hook JSON payload (fail-closed).")
 	}
 
 	isEdit := isPreEditTool(hookIn.ToolName)
 	isShell := !isEdit && isCommandTool(hookIn.ToolName)
 	if !isEdit && !isShell {
-		return nil
+		return emitAllow()
 	}
 	if hookIn.ToolInput == nil {
-		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing tool_input (fail-closed).")
+		return emitDeny("Pre-edit guard denied request: missing tool_input (fail-closed).")
 	}
 
 	var targetPaths []string
@@ -76,20 +91,23 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		var validTargets bool
 		targetPaths, validTargets = extractPreEditTargetPathsStrict(hookIn.ToolInput)
 		if !validTargets || len(targetPaths) == 0 {
-			return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: missing or invalid target file_path in tool_input (fail-closed).")
+			return emitDeny("Pre-edit guard denied request: missing or invalid target file_path in tool_input (fail-closed).")
 		}
 	} else {
 		cmdLine := extractShellCommandFromInput(hookIn.ToolInput)
 		if strings.TrimSpace(cmdLine) == "" {
-			return nil
+			return emitAllow()
 		}
 		targetPaths = extractShellWriteTargets(cmdLine)
 		if len(targetPaths) == 0 {
-			return nil
+			return emitAllow()
 		}
 	}
 
 	baseDir := strings.TrimSpace(hookIn.Cwd)
+	if baseDir == "" && len(hookIn.WorkspaceRoots) > 0 {
+		baseDir = strings.TrimSpace(hookIn.WorkspaceRoots[0])
+	}
 	if baseDir == "" {
 		baseDir = strings.TrimSpace(projectRoot)
 	}
@@ -111,14 +129,18 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		resolvedRoot = paths.ResolveProjectRoot(".")
 	}
 	if resolvedRoot == "" {
-		return emitClaudeCodePreEditDenyWithReason(out, "Pre-edit guard denied request: unable to resolve project root (fail-closed).")
+		return emitDeny("Pre-edit guard denied request: unable to resolve project root (fail-closed).")
 	}
 
-	if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookIn.SessionID, hookIn.ToolInput, targetPaths); denied {
-		return emitClaudeCodePreEditDenyWithReason(out, reason)
+	sessionID := strings.TrimSpace(hookIn.SessionID)
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(hookIn.ConversationID)
+	}
+	if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, sessionID, hookIn.ToolInput, targetPaths); denied {
+		return emitDeny(reason)
 	}
 
-	return nil
+	return emitAllow()
 }
 
 // evaluateProtectedWriteTargets checks candidate targetPaths against .zqk/process/ and
@@ -319,7 +341,7 @@ func isWithinProtectedProcessDir(canonicalTarget, canonicalProcessDir string) bo
 
 func isPreEditTool(toolName string) bool {
 	switch strings.TrimSpace(toolName) {
-	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+	case "Edit", "Write", "MultiEdit", "NotebookEdit", "StrReplace":
 		return true
 	default:
 		return false
