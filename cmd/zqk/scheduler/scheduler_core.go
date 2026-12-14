@@ -549,7 +549,7 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 	// Start QA Auditor Service (Truth Sentinel)
 	if factoryProjectRoot != emptyValue && !minimal {
 		if wal, err := lifecycle.GetOrCreateLifecycleWAL(factoryProjectRoot); err == nil {
-			auditorPrivKey := filepath.Join(factoryProjectRoot, paths.ProjectDataDir, "keystore", "auditor.priv")
+			auditorPrivKey := qa.ResolveAuditorPrivKeyPath(factoryProjectRoot)
 			signer, errSigner := qa.NewAuditorSigner(auditorPrivKey)
 			if errSigner == nil {
 				emitter := qa.NewInterruptEmitter(factoryProjectRoot)

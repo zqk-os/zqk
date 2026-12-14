@@ -329,7 +329,7 @@ func runSign(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if keyPath == "" {
-		keyPath = filepath.Join(projectRoot, paths.ProjectDataDir, "keystore", "auditor.priv")
+		keyPath = qa.ResolveAuditorPrivKeyPath(projectRoot)
 	} else if !filepath.IsAbs(keyPath) {
 		keyPath = filepath.Join(projectRoot, keyPath)
 	}

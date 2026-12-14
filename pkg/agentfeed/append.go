@@ -39,7 +39,13 @@ const (
 	FeedEventTypeCheckpoint      = "checkpoint"
 	FeedEventTypePromote         = "promote"
 	FeedEventTypeWake            = "wake"
-	FeedEventTypeNodeHop         = "node_hop" // intentional seated-root switch (node sovereignty)
+	FeedEventTypeNodeHop         = "node_hop"      // intentional seated-root switch (node sovereignty)
+	FeedEventTypeAwaitExpired    = "await_expired" // deterministic expiry audit row for stale peer-ack awaits
+
+	// DefaultStaleAwaitThreshold is the open peer-ack await age beyond which feed doctor flags stalled awaits.
+	DefaultStaleAwaitThreshold = 10 * time.Minute
+	// DefaultAutoExpireAwaitTTL is the safe TTL beyond which open peer-ack awaits are auto-expired during doctor inspection.
+	DefaultAutoExpireAwaitTTL = 24 * time.Hour
 
 	FeedKernelAgentID = "kernel"
 

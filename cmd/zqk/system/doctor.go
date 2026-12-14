@@ -27,12 +27,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/swarm"
 	pkgsystem "github.com/zqk-os/zqk/pkg/system"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
 const (
-	doctorFlagCheck  = "check"
-	doctorFlagStrict = "strict"
-	doctorFlagFix    = "fix"
+	doctorFlagCheck             = "check"
+	doctorFlagStrict            = "strict"
+	doctorFlagFix               = "fix"
+	doctorFlagMigrateAuditorKey = "migrate-auditor-key"
 
 	// DoctorStatusPass indicates a healthy diagnostic check.
 	DoctorStatusPass = "pass"
@@ -86,6 +88,7 @@ type doctorDeps struct {
 	remediateHygiene   doctorRemediationFunc
 	remediateAlignment doctorRemediationFunc
 	remediateDaemons   doctorRemediationFunc
+	migrateAuditorKey  doctorRemediationFunc
 }
 
 func defaultDoctorDeps() doctorDeps {
@@ -99,6 +102,7 @@ func defaultDoctorDeps() doctorDeps {
 		remediateHygiene:   remediateDoctorHygiene,
 		remediateAlignment: remediateDoctorAlignment,
 		remediateDaemons:   remediateDoctorDaemons,
+		migrateAuditorKey:  remediateDoctorMigrateAuditorKey,
 	}
 }
 
@@ -134,21 +138,41 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 
 	strict, _ := cmd.Flags().GetBool(doctorFlagStrict)
 	fix, _ := cmd.Flags().GetBool(doctorFlagFix)
+	migrateAuditor, _ := cmd.Flags().GetBool(doctorFlagMigrateAuditorKey)
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	report := evaluateDoctorReport(ctx, projectRoot, deps, selectedChecks)
-
+	resolvedDeps := resolveDoctorDeps(deps)
+	var preRemediations []string
 	var remediationErrors []string
+	if migrateAuditor {
+		summary, merr := resolvedDeps.migrateAuditorKey(ctx, projectRoot)
+		if merr != nil {
+			errMsg := fmt.Sprintf("hygiene: auditor key migration failed: %v", merr)
+			preRemediations = append(preRemediations, errMsg)
+			remediationErrors = append(remediationErrors, errMsg)
+		} else if strings.TrimSpace(summary) != emptyValue {
+			preRemediations = append(preRemediations, strings.TrimSpace(summary))
+		}
+	}
+
+	report := evaluateDoctorReport(ctx, projectRoot, resolvedDeps, selectedChecks)
+
 	if fix {
 		var applied []string
-		applied, remediationErrors = applyDoctorRemediations(ctx, projectRoot, report, deps)
+		var fixErrs []string
+		applied, fixErrs = applyDoctorRemediations(ctx, projectRoot, report, resolvedDeps)
+		remediationErrors = append(remediationErrors, fixErrs...)
 		if len(applied) > 0 {
-			report = evaluateDoctorReport(ctx, projectRoot, deps, selectedChecks)
-			report.Remediations = applied
+			report = evaluateDoctorReport(ctx, projectRoot, resolvedDeps, selectedChecks)
+			report.Remediations = append(preRemediations, applied...)
+		} else if len(preRemediations) > 0 {
+			report.Remediations = preRemediations
 		}
+	} else if len(preRemediations) > 0 {
+		report.Remediations = preRemediations
 	}
 
 	format := cli.GetFormat(cmd)
@@ -202,6 +226,9 @@ func resolveDoctorDeps(deps doctorDeps) doctorDeps {
 	}
 	if deps.remediateDaemons == nil {
 		deps.remediateDaemons = defaults.remediateDaemons
+	}
+	if deps.migrateAuditorKey == nil {
+		deps.migrateAuditorKey = defaults.migrateAuditorKey
 	}
 	return deps
 }
@@ -598,7 +625,7 @@ func checkDoctorHygiene(ctx context.Context, projectRoot string) DoctorCheck {
 	}
 	if isReadableInProjectAuditorPrivKey(projectRoot) {
 		issues = append(issues, fmt.Sprintf("signing key %s exists inside project root and is readable by the current account", filepath.Join(paths.ProjectDataDir, "keystore", "auditor.priv")))
-		remediations = append(remediations, "move auditor.priv outside the project directory (e.g. ~/.config/zqk/auditor.priv) and pass --key or ZQK_TRAY_SIGNING_KEY to tray sign; keep only auditor.pub in .zqk/keystore/")
+		remediations = append(remediations, fmt.Sprintf("run `%s` (or `%s`) to move auditor.priv outside the project directory (~/.config/zqk/auditor.priv) and keep only auditor.pub in .zqk/keystore/", paths.CLIUsage("keystore", "migrate-auditor"), paths.CLIUsage("system", "doctor", "--migrate-auditor-key")))
 	}
 	if len(issues) > 0 {
 		return DoctorCheck{
@@ -719,6 +746,16 @@ func remediateDoctorHygiene(_ context.Context, projectRoot string) (string, erro
 		return emptyValue, errfmt.Errorf("resource hygiene errors: %s", strings.Join(res.Errors, "; "))
 	}
 	return fmt.Sprintf("hygiene: reaped %d stale lock(s) and %d orphaned temp file(s)", res.LocksReaped, res.TempReaped), nil
+}
+
+func remediateDoctorMigrateAuditorKey(_ context.Context, projectRoot string) (string, error) {
+	res, err := qa.MigrateAuditorPrivKey(qa.MigrateAuditorKeyOptions{
+		ProjectRoot: projectRoot,
+	})
+	if err != nil {
+		return emptyValue, err
+	}
+	return fmt.Sprintf("hygiene: %s (%s)", res.Status, res.Detail), nil
 }
 
 func remediateDoctorAlignment(ctx context.Context, projectRoot string) (string, error) {

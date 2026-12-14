@@ -34,6 +34,7 @@ func NewSystemDoctorCommandBuilder() *cobra.Command {
 	builder.AddStringArrayFlag("check", "", "Filter checks to run (daemons, mcp, skills, alignment, hygiene, disk; comma-separated or repeatable)")
 	builder.AddBoolFlag("strict", "", false, "Exit non-zero on warnings as well as failures")
 	builder.AddBoolFlag("fix", "", false, "Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons) and re-check")
+	builder.AddBoolFlag("migrate-auditor-key", "", false, "Safely migrate .zqk/keystore/auditor.priv to ~/.config/zqk/auditor.priv (0600) before running diagnostics")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
 	return cmd
