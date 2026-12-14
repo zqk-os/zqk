@@ -167,6 +167,12 @@ func runAgentUsage(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	pricedRecords, err := swarm.ApplyPricingToUsageRecords(projectRoot, queryRes.Records)
+	if err != nil {
+		return err
+	}
+	queryRes.Records = pricedRecords
+
 	summary := swarm.SummarizeUsageWithLimit(queryRes.Records, limit)
 	summary.MalformedLines = queryRes.MalformedLines
 
@@ -263,6 +269,10 @@ func renderUsageSummaryTable(summary swarm.UsageSummary) string {
 		fmt.Fprintf(&b, "Cache Tokens:   %d cache_read, %d cache_creation\n", summary.CacheReadTokens, summary.CacheCreationTokens)
 	}
 	fmt.Fprintf(&b, "Total Cost USD: $%.6f\n", summary.TotalCostUSD)
+	if summary.UnpricedRuns > 0 {
+		fmt.Fprintf(&b, "Unpriced Usage: %d tokens across %d run(s) (configure %s)\n",
+			summary.UnpricedTokens, summary.UnpricedRuns, paths.ModelPricingConfigRel())
+	}
 	if summary.ModelRouting != nil {
 		fmt.Fprintf(&b, "Model Routing:  %d/%d resolved (%.2f%%) | latency p50=%s p95=%s\n",
 			summary.ModelRouting.ResolvedRoutingCount,

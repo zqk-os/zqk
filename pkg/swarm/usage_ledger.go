@@ -34,6 +34,9 @@ const (
 	BudgetStatusWarn = "warn"
 	// BudgetStatusExceeded indicates LLM spend exceeded the configured maximum USD cap.
 	BudgetStatusExceeded = "exceeded"
+	// BudgetStatusUnpriced indicates token spend was recorded without known pricing rates,
+	// so USD budget compliance cannot be confirmed as OK.
+	BudgetStatusUnpriced = "unpriced"
 
 	// UnassignedPlanLabel is the rollup bucket name for usage records without a plan or BLI reference.
 	UnassignedPlanLabel = "(unassigned)"
@@ -135,14 +138,16 @@ type ProviderModelUsage struct {
 
 // BudgetEvaluation captures threshold evaluation results against a UsageSummary's total cost.
 type BudgetEvaluation struct {
-	MaxCostUSD    float64 `json:"max_cost_usd,omitempty" yaml:"max_cost_usd,omitempty"`
-	WarnCostUSD   float64 `json:"warn_cost_usd,omitempty" yaml:"warn_cost_usd,omitempty"`
-	ActualCostUSD float64 `json:"actual_cost_usd" yaml:"actual_cost_usd"`
-	Status        string  `json:"status" yaml:"status"`
-	Exceeded      bool    `json:"exceeded" yaml:"exceeded"`
-	Warning       bool    `json:"warning" yaml:"warning"`
-	PercentOfMax  float64 `json:"percent_of_max,omitempty" yaml:"percent_of_max,omitempty"`
-	Message       string  `json:"message" yaml:"message"`
+	MaxCostUSD     float64 `json:"max_cost_usd,omitempty" yaml:"max_cost_usd,omitempty"`
+	WarnCostUSD    float64 `json:"warn_cost_usd,omitempty" yaml:"warn_cost_usd,omitempty"`
+	ActualCostUSD  float64 `json:"actual_cost_usd" yaml:"actual_cost_usd"`
+	UnpricedRuns   int     `json:"unpriced_runs,omitempty" yaml:"unpriced_runs,omitempty"`
+	UnpricedTokens int64   `json:"unpriced_tokens,omitempty" yaml:"unpriced_tokens,omitempty"`
+	Status         string  `json:"status" yaml:"status"`
+	Exceeded       bool    `json:"exceeded" yaml:"exceeded"`
+	Warning        bool    `json:"warning" yaml:"warning"`
+	PercentOfMax   float64 `json:"percent_of_max,omitempty" yaml:"percent_of_max,omitempty"`
+	Message        string  `json:"message" yaml:"message"`
 }
 
 // TokenBudgetEvaluation captures threshold evaluation results against a UsageSummary's total token count.
@@ -258,6 +263,8 @@ type UsageSummary struct {
 	CacheReadTokens     int                    `json:"cache_read_input_tokens,omitempty" yaml:"cache_read_input_tokens,omitempty"`
 	TotalTokens         int                    `json:"total_tokens" yaml:"total_tokens"`
 	TotalCostUSD        float64                `json:"total_cost_usd" yaml:"total_cost_usd"`
+	UnpricedRuns        int                    `json:"unpriced_runs,omitempty" yaml:"unpriced_runs,omitempty"`
+	UnpricedTokens      int64                  `json:"unpriced_tokens,omitempty" yaml:"unpriced_tokens,omitempty"`
 	MalformedLines      int                    `json:"malformed_lines,omitempty" yaml:"malformed_lines,omitempty"`
 	Budget              *BudgetEvaluation      `json:"budget,omitempty" yaml:"budget,omitempty"`
 	TokenBudget         *TokenBudgetEvaluation `json:"token_budget,omitempty" yaml:"token_budget,omitempty"`
@@ -601,6 +608,10 @@ func SummarizeUsageWithLimit(records []UsageRecord, recentLimit int) UsageSummar
 		summary.CacheReadTokens += rec.CacheReadTokens
 		summary.TotalTokens += totalTokens
 		summary.TotalCostUSD += rec.CostUSD
+		if isUsageRecordUnpriced(rec, totalTokens) {
+			summary.UnpricedRuns++
+			summary.UnpricedTokens += int64(totalTokens)
+		}
 
 		key := pmKey{
 			provider: strings.TrimSpace(rec.Provider),
@@ -704,6 +715,13 @@ func isUsageError(rec UsageRecord) bool {
 	}
 }
 
+func isUsageRecordUnpriced(rec UsageRecord, totalTokens int) bool {
+	if totalTokens <= 0 {
+		return false
+	}
+	return math.IsNaN(rec.CostUSD) || math.IsInf(rec.CostUSD, 0) || rec.CostUSD <= 0
+}
+
 // ValidateUsageBudgetThresholds rejects negative, NaN, or infinite USD budget thresholds fail-closed.
 func ValidateUsageBudgetThresholds(maxCostUSD, warnCostUSD float64) error {
 	if math.IsNaN(maxCostUSD) || math.IsInf(maxCostUSD, 0) || maxCostUSD < 0 {
@@ -717,6 +735,8 @@ func ValidateUsageBudgetThresholds(maxCostUSD, warnCostUSD float64) error {
 
 // EvaluateUsageBudget evaluates summary.TotalCostUSD against optional max and warning USD thresholds.
 // Returns nil, nil when both thresholds are 0 (disabled). Negative, NaN, or infinite thresholds fail closed.
+// When unpriced token spend is present, status is never reported as OK; it reports BudgetStatusUnpriced
+// unless known priced spend already triggered warn or exceeded.
 func EvaluateUsageBudget(summary UsageSummary, maxCostUSD, warnCostUSD float64) (*BudgetEvaluation, error) {
 	if err := ValidateUsageBudgetThresholds(maxCostUSD, warnCostUSD); err != nil {
 		return nil, err
@@ -729,11 +749,24 @@ func EvaluateUsageBudget(summary UsageSummary, maxCostUSD, warnCostUSD float64) 
 	maxRounded := roundCostUSD(maxCostUSD)
 	warnRounded := roundCostUSD(warnCostUSD)
 
+	unpricedRuns := summary.UnpricedRuns
+	unpricedTokens := summary.UnpricedTokens
+	if unpricedTokens == 0 && summary.TotalTokens > 0 && actual <= 0 {
+		unpricedTokens = int64(summary.TotalTokens)
+		if summary.TotalRuns > 0 {
+			unpricedRuns = summary.TotalRuns
+		} else {
+			unpricedRuns = 1
+		}
+	}
+
 	eval := &BudgetEvaluation{
-		MaxCostUSD:    maxRounded,
-		WarnCostUSD:   warnRounded,
-		ActualCostUSD: actual,
-		Status:        BudgetStatusOK,
+		MaxCostUSD:     maxRounded,
+		WarnCostUSD:    warnRounded,
+		ActualCostUSD:  actual,
+		UnpricedRuns:   unpricedRuns,
+		UnpricedTokens: unpricedTokens,
+		Status:         BudgetStatusOK,
 	}
 
 	if maxRounded > 0 {
@@ -751,22 +784,37 @@ func EvaluateUsageBudget(summary UsageSummary, maxCostUSD, warnCostUSD float64) 
 		}
 	}
 
+	if eval.Status == BudgetStatusOK && unpricedTokens > 0 {
+		eval.Status = BudgetStatusUnpriced
+	}
+
 	eval.Message = formatBudgetEvaluationMessage(eval)
 	return eval, nil
 }
 
 func formatBudgetEvaluationMessage(eval *BudgetEvaluation) string {
+	unpricedSuffix := ""
+	if eval.UnpricedTokens > 0 {
+		unpricedSuffix = fmt.Sprintf(" (plus %d unpriced tokens across %d run(s))", eval.UnpricedTokens, eval.UnpricedRuns)
+	}
 	switch eval.Status {
 	case BudgetStatusExceeded:
-		return fmt.Sprintf("LLM spend $%.6f exceeded max budget $%.6f (%.1f%% of limit)",
-			eval.ActualCostUSD, eval.MaxCostUSD, eval.PercentOfMax)
+		return fmt.Sprintf("LLM spend $%.6f exceeded max budget $%.6f (%.1f%% of limit)%s",
+			eval.ActualCostUSD, eval.MaxCostUSD, eval.PercentOfMax, unpricedSuffix)
 	case BudgetStatusWarn:
 		if eval.MaxCostUSD > 0 {
-			return fmt.Sprintf("LLM spend $%.6f reached warning threshold $%.6f (%.1f%% of $%.6f max)",
-				eval.ActualCostUSD, eval.WarnCostUSD, eval.PercentOfMax, eval.MaxCostUSD)
+			return fmt.Sprintf("LLM spend $%.6f reached warning threshold $%.6f (%.1f%% of $%.6f max)%s",
+				eval.ActualCostUSD, eval.WarnCostUSD, eval.PercentOfMax, eval.MaxCostUSD, unpricedSuffix)
 		}
-		return fmt.Sprintf("LLM spend $%.6f reached warning threshold $%.6f",
-			eval.ActualCostUSD, eval.WarnCostUSD)
+		return fmt.Sprintf("LLM spend $%.6f reached warning threshold $%.6f%s",
+			eval.ActualCostUSD, eval.WarnCostUSD, unpricedSuffix)
+	case BudgetStatusUnpriced:
+		if eval.ActualCostUSD > 0 {
+			return fmt.Sprintf("unpriced: %d tokens across %d run(s) have unknown cost (priced spend $%.6f); configure %s or use --max-tokens / --token-budget-warn",
+				eval.UnpricedTokens, eval.UnpricedRuns, eval.ActualCostUSD, paths.ModelPricingConfigRel())
+		}
+		return fmt.Sprintf("unpriced: %d tokens across %d run(s), cost unknown; configure %s or use --max-tokens / --token-budget-warn",
+			eval.UnpricedTokens, eval.UnpricedRuns, paths.ModelPricingConfigRel())
 	default:
 		if eval.MaxCostUSD > 0 {
 			return fmt.Sprintf("LLM spend $%.6f within budget limit $%.6f (%.1f%% of limit)",

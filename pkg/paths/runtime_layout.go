@@ -111,6 +111,16 @@ func LLMUsageLedgerPath(projectRoot string) string {
 	return filepath.Join(StateDirPath(projectRoot), LLMUsageLedgerFile)
 }
 
+// ModelPricingConfigPath returns the optional workspace model pricing YAML path (.zqk/config/model_pricing.yaml).
+func ModelPricingConfigPath(projectRoot string) string {
+	return filepath.Join(projectRoot, ProjectDataDir, ConfigDir, ModelPricingConfigFile)
+}
+
+// ModelPricingConfigRel returns the project-relative model pricing YAML path (.zqk/config/model_pricing.yaml).
+func ModelPricingConfigRel() string {
+	return filepath.ToSlash(filepath.Join(ProjectDataDir, ConfigDir, ModelPricingConfigFile))
+}
+
 // AmbientTelemetryLatestPath returns the absolute path to the latest ambient telemetry snapshot.
 func AmbientTelemetryLatestPath(projectRoot string) string {
 	return filepath.Join(projectRoot, AmbientTelemetryLatestRelFile)
