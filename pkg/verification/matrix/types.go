@@ -2,6 +2,7 @@ package matrix
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -44,6 +45,35 @@ const (
 	CheckStatusSkipped CheckStatus = "skipped"
 )
 
+// ValidCheckStatuses returns the canonical check statuses accepted for matrix stamping.
+func ValidCheckStatuses() []CheckStatus {
+	return []CheckStatus{
+		CheckStatusPassed,
+		CheckStatusFailed,
+		CheckStatusPending,
+	}
+}
+
+// ValidCheckStatusList returns a comma-separated list of valid check statuses.
+func ValidCheckStatusList() string {
+	statuses := ValidCheckStatuses()
+	out := make([]string, len(statuses))
+	for i, s := range statuses {
+		out[i] = string(s)
+	}
+	return strings.Join(out, ", ")
+}
+
+// IsValidCheckStatus reports whether s is a canonical stampable check status.
+func IsValidCheckStatus(s CheckStatus) bool {
+	for _, valid := range ValidCheckStatuses() {
+		if s == valid {
+			return true
+		}
+	}
+	return false
+}
+
 // DimensionCode represents standard evaluation dimensions across codebases.
 type DimensionCode string
 
@@ -56,6 +86,38 @@ const (
 	DimensionDOCSIG  DimensionCode = "DOCSIG"
 	DimensionLINT    DimensionCode = "LINT"
 )
+
+// ValidDimensionCodes returns the canonical verification matrix dimension codes.
+func ValidDimensionCodes() []DimensionCode {
+	return []DimensionCode{
+		DimensionHCODE,
+		DimensionEFFPERF,
+		DimensionERRHYG,
+		DimensionCONCURR,
+		DimensionSECOBS,
+		DimensionDOCSIG,
+	}
+}
+
+// ValidDimensionList returns a comma-separated list of valid dimension codes.
+func ValidDimensionList() string {
+	dims := ValidDimensionCodes()
+	out := make([]string, len(dims))
+	for i, d := range dims {
+		out[i] = string(d)
+	}
+	return strings.Join(out, ", ")
+}
+
+// IsValidDimension reports whether d is a canonical verification matrix dimension.
+func IsValidDimension(d DimensionCode) bool {
+	for _, valid := range ValidDimensionCodes() {
+		if d == valid {
+			return true
+		}
+	}
+	return false
+}
 
 // DimensionSpec defines metadata and policy bindings for an evaluation dimension.
 type DimensionSpec struct {

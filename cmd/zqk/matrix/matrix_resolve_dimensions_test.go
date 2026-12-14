@@ -155,9 +155,14 @@ func TestCoverageElevation_ReportBranches(t *testing.T) {
 	emptyReg := "schema_version: 1\nmatrices: {}\n"
 	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(dq, "matrix_registry.yaml"), []byte(emptyReg)))
 
-	out, err := executeMatrixCmd(t, []string{"report", "--name", "missing"})
+	// Unnamed report warns on empty registry; named report errors (#2898)
+	out, err := executeMatrixCmd(t, []string{"report"})
 	require.NoError(t, err)
 	assert.Contains(t, out, "Warning:")
+
+	_, err = executeMatrixCmd(t, []string{"report", "--name", "missing"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing")
 
 	// 2. Registry with no default matrix (quality.ErrNoDefaultMatrix)
 	noDefReg := "schema_version: 1\ndefault_name: \"\"\nmatrices:\n  other:\n    csv: docs/quality/m.csv\n    profile: docs/quality/profile.yaml\n"

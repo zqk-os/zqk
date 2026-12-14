@@ -218,6 +218,50 @@ func (r *Registry) Evaluate(ctx context.Context, all bool) ([]EvaluationResult, 
 	return results, nil
 }
 
+// EvaluateByID evaluates a single registered vector by ID, persists state, and emits events.
+func (r *Registry) EvaluateByID(ctx context.Context, id string) (EvaluationResult, error) {
+	r.mu.RLock()
+	vec, ok := r.vectors[id]
+	var vecCopy Vector
+	if ok && vec != nil {
+		vecCopy = *vec
+	} else {
+		ok = false
+	}
+	evaluator := r.evaluator
+	projectRoot := r.projectRoot
+	bus := r.bus
+	r.mu.RUnlock()
+
+	if !ok {
+		return EvaluationResult{}, fmt.Errorf("vector %q not found", id)
+	}
+
+	res, err := evaluator(ctx, projectRoot, &vecCopy)
+	if err != nil {
+		return EvaluationResult{}, fmt.Errorf("evaluating vector %s: %w", vecCopy.ID, err)
+	}
+
+	r.mu.Lock()
+	if live, exists := r.vectors[vecCopy.ID]; exists && live != nil {
+		live.CurrentScore = res.Score
+		live.Status = res.Status
+		live.LastEvaluated = res.EvaluatedAt
+	}
+	r.mu.Unlock()
+
+	if bus != nil {
+		_ = bus.Publish(ctx, EventVectorEvaluated, res)
+		if res.Breached {
+			_ = bus.Publish(ctx, EventVectorThresholdBreach, res)
+		}
+	}
+
+	_ = r.Save()
+
+	return res, nil
+}
+
 // Steer applies a steering delta to a vector and emits vector.steered event.
 func (r *Registry) Steer(ctx context.Context, delta VectorSteerDelta) (*Vector, error) {
 	r.mu.Lock()

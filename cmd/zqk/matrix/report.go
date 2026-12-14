@@ -2,9 +2,11 @@ package matrix
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/quality"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -12,15 +14,19 @@ import (
 func runMatrixReport(cmd *cobra.Command, _ []string) error {
 	_, resolved, err := resolveMatrixFromCmd(cmd)
 	if err != nil {
-		if errors.Is(err, quality.ErrNoMatricesConfigured) || errors.Is(err, quality.ErrNoDefaultMatrix) {
-			name, _ := cmd.Flags().GetString("name")
+		name, _ := cmd.Flags().GetString("name")
+		trimmedName := strings.TrimSpace(name)
+		if trimmedName == "" && (errors.Is(err, quality.ErrNoMatricesConfigured) || errors.Is(err, quality.ErrNoDefaultMatrix)) {
 			cmd.PrintErrf("Warning: %v\n", err)
 			sum := &quality.MatrixReportSummary{
-				MatrixName:  name,
+				MatrixName:  "",
 				GateColumns: []string{},
 				PerGate:     map[string]quality.GateColumnCounts{},
 			}
 			return cli.FormatOutput(cmd, sum)
+		}
+		if trimmedName != "" && errors.Is(err, quality.ErrNoMatricesConfigured) {
+			return errfmt.Errorf("matrix %q not found: %w", trimmedName, err)
 		}
 		return err
 	}
