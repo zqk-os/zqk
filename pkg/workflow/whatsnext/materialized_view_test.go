@@ -587,16 +587,23 @@ func TestWhatsNextMaterializedViewQuiescentWatermarkTouch(t *testing.T) {
 	}
 
 	// Hot path call on aged file with quiescent WAL:
-	// Should refresh watermark in place without marking stale/recovering or triggering async scan
-	start := time.Now()
+	// Should refresh watermark in place without marking stale/recovering or triggering a storage List.
+	// Assert scanCount (not wall-clock vs scanDelay): CI coverage/race can push elapsed past
+	// scanDelay even when List is never called, which flakes this zero-hot-path-scan check.
+	mockSp.mu.Lock()
+	scansBefore := mockSp.scanCount
+	mockSp.mu.Unlock()
+
 	payload, err := GetOrRecoverPayload(context.Background(), mockSp, tempDir, 2*time.Minute)
-	elapsed := time.Since(start)
 
 	if err != nil {
 		t.Fatalf("quiescent read failed: %v", err)
 	}
-	if elapsed >= mockSp.scanDelay {
-		t.Fatalf("quiescent read blocked on storage scan: %v", elapsed)
+	mockSp.mu.Lock()
+	scansAfter := mockSp.scanCount
+	mockSp.mu.Unlock()
+	if scansAfter != scansBefore {
+		t.Fatalf("quiescent read blocked on storage scan: List called %d time(s)", scansAfter-scansBefore)
 	}
 	if payload.Stale || payload.Recovering {
 		t.Errorf("expected quiescent graph to touch watermark and remain fresh (got stale=%v, recovering=%v)", payload.Stale, payload.Recovering)
