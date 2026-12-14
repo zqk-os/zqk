@@ -19,20 +19,6 @@ type polyglotSymbol struct {
 	Column   int // 1-based
 }
 
-var (
-	// Python declarations
-	rePyClass = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|:)`)
-	rePyDef   = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-
-	// Rust declarations
-	reRsStruct = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)`)
-	reRsEnum   = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?enum\s+([A-Za-z_][A-Za-z0-9_]*)`)
-	reRsTrait  = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)`)
-	reRsType   = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*)`)
-	reRsImpl   = regexp.MustCompile(`^\s*(?:unsafe\s+)?impl(?:<[^>]*>)?\s+(?:[A-Za-z_][A-Za-z0-9_:<>]*\s+for\s+)?([A-Za-z_][A-Za-z0-9_]*)`)
-	reRsFn     = regexp.MustCompile(`^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]+"\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)`)
-)
-
 func isPolyglotASTExt(ext string) bool {
 	norm := normalizeASTExt(ext)
 	if norm == "" || norm == goExt {
@@ -40,99 +26,6 @@ func isPolyglotASTExt(ext string) bool {
 	}
 	_, ok := DefaultASTRegistry().ForPath("file" + norm)
 	return ok
-}
-
-func extractPythonSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	type classScope struct {
-		name   string
-		indent int
-	}
-	var stack []classScope
-
-	for i, raw := range lines {
-		line := string(raw)
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-
-		lineNo := i + 1
-		if m := rePyClass.FindStringSubmatchIndex(line); m != nil {
-			indent := len(line[m[2]:m[3]])
-			name := line[m[4]:m[5]]
-			for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
-				stack = stack[:len(stack)-1]
-			}
-			syms = append(syms, polyglotSymbol{Kind: "class", Name: name, Line: lineNo, Column: m[4] + 1})
-			stack = append(stack, classScope{name: name, indent: indent})
-			continue
-		}
-
-		if m := rePyDef.FindStringSubmatchIndex(line); m != nil {
-			indent := len(line[m[2]:m[3]])
-			name := line[m[4]:m[5]]
-			for len(stack) > 0 && stack[len(stack)-1].indent >= indent {
-				stack = stack[:len(stack)-1]
-			}
-			kind := "func"
-			recv := ""
-			if len(stack) > 0 {
-				kind = "method"
-				recv = stack[len(stack)-1].name
-			}
-			syms = append(syms, polyglotSymbol{Kind: kind, Name: name, Receiver: recv, Line: lineNo, Column: m[4] + 1})
-		}
-	}
-	return syms
-}
-
-func extractRustSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	var currentImpl string
-	implDepth := 0
-	braceDepth := 0
-
-	for i, raw := range lines {
-		line := string(raw)
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") {
-			continue
-		}
-
-		lineNo := i + 1
-		if m := reRsStruct.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "struct", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRsEnum.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "enum", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRsTrait.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "interface", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRsType.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: "type", Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRsImpl.FindStringSubmatchIndex(line); m != nil {
-			currentImpl = line[m[2]:m[3]]
-			implDepth = braceDepth + 1
-		} else if m := reRsFn.FindStringSubmatchIndex(line); m != nil {
-			name := line[m[2]:m[3]]
-			kind := "func"
-			recv := ""
-			if currentImpl != "" && braceDepth >= implDepth {
-				kind = "method"
-				recv = currentImpl
-			}
-			syms = append(syms, polyglotSymbol{Kind: kind, Name: name, Receiver: recv, Line: lineNo, Column: m[2] + 1})
-		}
-
-		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-		if braceDepth < 0 {
-			braceDepth = 0
-		}
-		if currentImpl != "" && braceDepth < implDepth {
-			currentImpl = ""
-			implDepth = 0
-		}
-	}
-	return syms
 }
 
 func matchASTName(query, name string, queryRegex *regexp.Regexp, caseInsensitive bool) bool {
