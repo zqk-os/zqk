@@ -1,0 +1,56 @@
+$schema: ../schemas/command_spec.schema.json
+name: release-notes
+short: Synthesize draft release notes from git commit history
+description: Deterministically synthesizes draft docs/releases/vX.Y.Z.md release notes from a git tag commit range (prev..head), grouping conventional commits into Features, Fixes, Performance & CI, and Docs & Maintenance with PR numbers and linked BLI evidence.
+args:
+    type: maximum
+    count: 0
+flags:
+    - name: version
+      type: string
+      default: ""
+      description: Target semantic release version tag (e.g. v0.13.0)
+    - name: from
+      type: string
+      default: ""
+      description: Starting git ref or tag for the commit range (defaults to the latest previous SemVer tag)
+    - name: to
+      type: string
+      default: HEAD
+      description: Ending git ref or tag for the commit range
+    - name: date
+      type: string
+      default: ""
+      description: Optional release target date override (defaults to current UTC date)
+    - name: output
+      type: string
+      default: ""
+      description: Output file path for synthesized Markdown (defaults to docs/releases/<version>.md)
+    - name: dry-run
+      type: bool
+      default: "false"
+      description: Print synthesized release notes to stdout without writing any files
+    - name: force
+      type: bool
+      default: "false"
+      description: Overwrite the output file if it already exists
+    - name: strip-internal-ids
+      type: bool
+      default: "false"
+      description: Scrub internal nanos-hex kernel IDs (e.g. BLI-...) from rendered Markdown for public release pre-flight hygiene
+    - name: repo-root
+      type: string
+      default: ""
+      description: Optional repository root path override (defaults to workspace root)
+help:
+    examples:
+        - comment: Preview draft release notes for a target version without writing files
+          command: "%s ci release-notes --version v0.13.0 --dry-run"
+        - comment: Synthesize draft release notes for an explicit git tag range
+          command: "%s ci release-notes --version v0.13.0 --from v0.12.1 --to HEAD"
+        - comment: Write release notes to a custom path and scrub internal nanos-hex IDs
+          command: "%s ci release-notes --version v0.13.0 --output docs/releases/v0.13.0.md --strip-internal-ids --force"
+        - comment: Output structured JSON draft with PR numbers and linked BLI evidence
+          command: "%s ci release-notes --version v0.13.0 --dry-run -f json"
+run_e: runReleaseNotes
+common_flags: true

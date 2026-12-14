@@ -66,14 +66,9 @@ func newReleasePreflightCmd() *cobra.Command {
 }
 
 func runReleasePreflight(cmd *cobra.Command, _ []string) error {
-	repoRoot, _ := cmd.Flags().GetString(flagRepoRoot)
-	repoRoot = strings.TrimSpace(repoRoot)
-	if repoRoot == "" {
-		resolved, err := resolveStudioRoot()
-		if err != nil {
-			return err
-		}
-		repoRoot = resolved
+	repoRoot, err := resolveRepoRootFlag(cmd)
+	if err != nil {
+		return err
 	}
 
 	version, _ := cmd.Flags().GetString(flagVersion)

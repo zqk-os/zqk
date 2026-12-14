@@ -28,6 +28,7 @@ func NewCICmd() *cobra.Command {
 	cmd.AddCommand(newDemoteCmd())
 	cmd.AddCommand(newInitCmd())
 	cmd.AddCommand(newReleasePreflightCmd())
+	cmd.AddCommand(newReleaseNotesCmd())
 	return cmd
 }
 
