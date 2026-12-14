@@ -223,6 +223,7 @@ func TestDefaultEntry_PrivilegedAppendedArgument_Rejected(t *testing.T) {
 }
 
 func TestAuditorPublicKey_VerificationWithoutPrivateKey(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	entries := []traypkg.Entry{
 		{
 			Name:        "purge-cmd",
@@ -262,5 +263,128 @@ func TestAuditorPublicKey_VerificationWithoutPrivateKey(t *testing.T) {
 	// Ensure private key was NOT recreated
 	if fileutil.Exists(privPath) {
 		t.Errorf("auditor.priv was recreated during verification! Verification must never create private keys.")
+	}
+}
+
+func TestSplitVerbPrivilegeEscalation_Rejected(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cases := []struct {
+		name          string
+		entryName     string
+		baseArgv      []string
+		appendedArgs  []string
+		signed        bool
+		expectedToken string
+	}{
+		{
+			name:          "unsigned system plus shutdown",
+			entryName:     "sys-base",
+			baseArgv:      []string{"system"},
+			appendedArgs:  []string{"shutdown"},
+			signed:        false,
+			expectedToken: "system shutdown",
+		},
+		{
+			name:          "signed system plus shutdown",
+			entryName:     "sys-signed",
+			baseArgv:      []string{"system"},
+			appendedArgs:  []string{"shutdown"},
+			signed:        true,
+			expectedToken: "system shutdown",
+		},
+		{
+			name:          "signed system plus purge",
+			entryName:     "sys-purge-signed",
+			baseArgv:      []string{"system"},
+			appendedArgs:  []string{"purge"},
+			signed:        true,
+			expectedToken: "system purge",
+		},
+		{
+			name:          "signed io plus reap",
+			entryName:     "io-signed",
+			baseArgv:      []string{"io"},
+			appendedArgs:  []string{"reap"},
+			signed:        true,
+			expectedToken: "io reap",
+		},
+		{
+			name:          "unsigned object plus delete",
+			entryName:     "obj-base",
+			baseArgv:      []string{"object"},
+			appendedArgs:  []string{"delete", "OBJ-1"},
+			signed:        false,
+			expectedToken: "object delete",
+		},
+		{
+			name:          "signed object plus delete",
+			entryName:     "obj-signed",
+			baseArgv:      []string{"object"},
+			appendedArgs:  []string{"delete", "OBJ-1"},
+			signed:        true,
+			expectedToken: "object delete",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []traypkg.Entry{
+				{
+					Name:        tc.entryName,
+					Description: "Split-verb base entry",
+					Argv:        tc.baseArgv,
+				},
+			}
+			projectRoot := setupTestProjectWithTrayYAML(t, entries)
+
+			if tc.signed {
+				signOut, err := executeTrayCmd(projectRoot, "sign", tc.entryName)
+				if err != nil {
+					t.Fatalf("tray sign failed: %v\nOutput: %s", err, signOut)
+				}
+			}
+
+			runArgs := append([]string{"run", tc.entryName, "--dry-run", "--"}, tc.appendedArgs...)
+			out, err := executeTrayCmd(projectRoot, runArgs...)
+			if err == nil {
+				t.Fatalf("expected split-verb escalation to be rejected, got success. Output:\n%s", out)
+			}
+			if !strings.Contains(err.Error(), "access denied: appended arguments escalate tray entry") {
+				t.Errorf("expected split-verb escalation error, got: %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.expectedToken) {
+				t.Errorf("expected error to mention %q, got: %v", tc.expectedToken, err)
+			}
+		})
+	}
+}
+
+func TestSignedPrivilegedEntry_AppendedArgsRejected(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	entries := []traypkg.Entry{
+		{
+			Name:        "signed-purge",
+			Description: "Signed privileged command",
+			Argv:        []string{"cache", "clear", "--force"},
+		},
+	}
+	projectRoot := setupTestProjectWithTrayYAML(t, entries)
+
+	if signOut, err := executeTrayCmd(projectRoot, "sign", "signed-purge"); err != nil {
+		t.Fatalf("tray sign failed: %v\nOutput: %s", err, signOut)
+	}
+
+	// Exact signed argv succeeds.
+	if out, err := executeTrayCmd(projectRoot, "run", "signed-purge", "--dry-run"); err != nil {
+		t.Fatalf("expected exact signed entry to succeed, got: %v\nOutput: %s", err, out)
+	}
+
+	// Appending unsigned runtime arguments to a signed privileged entry must fail closed.
+	out, err := executeTrayCmd(projectRoot, "run", "signed-purge", "--dry-run", "--", "--verbose")
+	if err == nil {
+		t.Fatalf("expected appended args on signed privileged entry to fail closed, got success. Output:\n%s", out)
+	}
+	if !strings.Contains(err.Error(), "access denied: appended arguments are not permitted on privileged tray entry") {
+		t.Errorf("expected appended args rejection on privileged entry, got: %v", err)
 	}
 }
