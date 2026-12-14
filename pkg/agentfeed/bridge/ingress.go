@@ -29,6 +29,8 @@ type IngressMessage struct {
 	AgentID string `json:"agent_id,omitempty"`
 	// ToAgentID optionally routes the steering event to a peer seat.
 	ToAgentID string `json:"to_agent_id,omitempty"`
+	// Metadata carries optional channel-specific normalized attributes (e.g. SMS command intent).
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // Adapter parses provider-specific payloads into IngressMessage.
