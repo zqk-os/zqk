@@ -1,0 +1,65 @@
+$schema: "schemas/command_spec.schema.json"
+
+name: "go"
+short: "One-signal TPM boot (alias for agent boot)"
+description: |
+  Top-level alias for `zqk agent boot`. Loads PROMPT-BOOT-TPM-ORCHESTRATOR from
+  CAS, hydrates live workflow whats-next state, open backlog items, and feed
+  pending inbox correspondence, composes prepared context with model-tier
+  routing, and emits a structured subagent fan-out manifest honoring the
+  PreToolUse pre-subagent hook boundary.
+
+flags:
+  - name: "template"
+    type: "string"
+    default: ""
+    description: "Optional prompt_template ID override (defaults to PROMPT-BOOT-TPM-ORCHESTRATOR; fails closed if explicitly set and missing)"
+  - name: "persona-ref"
+    type: "string"
+    default: "PER-COMMUNITY-TPM"
+    description: "Persona ID (PER-*) for TPM boot directive and prepare-context binding"
+  - name: "agent-id"
+    type: "string"
+    default: ""
+    description: "Optional swarm seat or agent ID for feed pending inbox summary"
+  - name: "plan-id"
+    type: "string"
+    default: ""
+    description: "Optional priority plan ID override (defaults to active lead plan from whats-next)"
+  - name: "host"
+    type: "string"
+    default: ""
+    description: "Target agent host (claude_code, antigravity, generic; auto-detected when omitted)"
+  - name: "scope"
+    type: "string"
+    default: ""
+    description: "Context breadth profile (narrow, standard, broad; default: standard)"
+  - name: "tier"
+    type: "string"
+    default: ""
+    description: "Optional model routing tier override for TPM boot (fast, standard, heavy, local, inherit)"
+  - name: "model"
+    type: "string"
+    default: ""
+    description: "Optional explicit model alias or identifier override for TPM boot"
+  - name: "limit"
+    type: "int"
+    default: 20
+    description: "Maximum number of pending inbox/outbox items to include in feed summary"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Zero-flag one-signal TPM boot"
+      command: "%s go"
+    - comment: "Emit ready-to-paste agent prompt directive"
+      command: "%s go --format agent-prompt"
+    - comment: "Emit structured JSON manifest with feed inbox for a seat"
+      command: "%s go --agent-id claude-code --format json"
+  exclude_flags:
+    - "columns"
+
+run_e: "runBoot"
+common_flags: true
