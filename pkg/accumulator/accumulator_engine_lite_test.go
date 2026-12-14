@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,10 +29,12 @@ type DummyPayload struct {
 
 // DummyAccumulator provides a test implementation of Accumulator[DummyPayload].
 type DummyAccumulator struct {
-	name       string
-	count      int
-	scanErr    error
-	scanCalled bool
+	name        string
+	count       int
+	scanErr     error
+	scanCalled  atomic.Bool
+	scanStarted chan struct{}
+	scanRelease chan struct{}
 }
 
 func (d *DummyAccumulator) Name() string {
@@ -54,7 +58,20 @@ func (d *DummyAccumulator) BuildPayload() DummyPayload {
 }
 
 func (d *DummyAccumulator) ScanFromStorage(ctx context.Context, sp storage.ObjectStorageProvider) error {
-	d.scanCalled = true
+	d.scanCalled.Store(true)
+	if d.scanStarted != nil {
+		select {
+		case d.scanStarted <- struct{}{}:
+		default:
+		}
+	}
+	if d.scanRelease != nil {
+		select {
+		case <-d.scanRelease:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if d.scanErr != nil {
 		return d.scanErr
 	}
@@ -300,9 +317,16 @@ func TestCycle150_GetOrRecoverPayloadQuiescentWatermarkTouch(t *testing.T) {
 }
 
 func TestCycle150_TriggerAsyncRebuildErrors(t *testing.T) {
+	scanStarted := make(chan struct{}, 1)
+	scanRelease := make(chan struct{})
+	releaseScan := sync.OnceFunc(func() { close(scanRelease) })
+	defer releaseScan()
+
 	acc := &DummyAccumulator{
-		name:    "failing-rebuild",
-		scanErr: errors.New("simulated scan failure"),
+		name:        "failing-rebuild",
+		scanErr:     errors.New("simulated scan failure"),
+		scanStarted: scanStarted,
+		scanRelease: scanRelease,
 	}
 	engine, err := NewEngine[DummyPayload](AccumulatorSpec{
 		Name:           "failing-rebuild",
@@ -316,15 +340,23 @@ func TestCycle150_TriggerAsyncRebuildErrors(t *testing.T) {
 
 	mockSP := &MockStorageProvider{}
 	started := engine.TriggerAsyncRebuild(mockSP)
-	assert.True(t, started)
+	require.True(t, started)
+
+	// Wait until the background scan is deterministically in-flight
+	select {
+	case <-scanStarted:
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for async rebuild scan to start")
+	}
 
 	// Second immediate trigger returns false due to debounce
 	assert.False(t, engine.TriggerAsyncRebuild(mockSP))
 
-	// Wait until idle
+	// Release the in-flight scan and wait until idle
+	releaseScan()
 	idle := engine.WaitUntilIdle(2 * time.Second)
 	assert.True(t, idle)
-	assert.True(t, acc.scanCalled)
+	assert.True(t, acc.scanCalled.Load())
 }
 
 func TestCycle150_WaitUntilIdleNilEngine(t *testing.T) {
