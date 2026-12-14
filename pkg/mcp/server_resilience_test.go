@@ -79,6 +79,7 @@ func TestServerLoopResilience(t *testing.T) {
 		server := NewServer()
 		server.SetProjectRoot(t.TempDir())
 		server.SetInitialized(true)
+		server.SetClientInitialized(true)
 
 		// Create a writer that fails
 		failingWriter := &failingWriter{}
@@ -467,6 +468,7 @@ func TestShutdownResilience(t *testing.T) {
 		server := NewServer()
 		server.SetProjectRoot(t.TempDir())
 		server.SetInitialized(true)
+		server.SetClientInitialized(true)
 
 		// Create client with queue
 		var buf bytes.Buffer
@@ -554,6 +556,7 @@ func TestConcurrentOperations(t *testing.T) {
 		server := NewServer()
 		server.SetProjectRoot(t.TempDir())
 		server.SetInitialized(true)
+		server.SetClientInitialized(true)
 
 		// Create client with queue
 		var buf bytes.Buffer

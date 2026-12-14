@@ -47,6 +47,7 @@ type Server struct {
 	shutdownCancel      context.CancelFunc
 	shutdownHookManager *ShutdownHookManager
 	initialized         atomic.Bool
+	clientInitialized   atomic.Bool
 	// CLI bridge support
 	rootCommand             any                // *cobra.Command (avoid import cycle)
 	inProcessCLIRunner      InProcessCLIRunner // optional: run CLI in-process via dispatch (no subprocess)
@@ -193,6 +194,25 @@ func (s *Server) IsInitialized() bool {
 func (s *Server) SetInitialized(val bool) {
 	if s != nil {
 		s.initialized.Store(val)
+		if !val {
+			s.clientInitialized.Store(false)
+		}
+	}
+}
+
+// IsClientInitialized returns true if the client has completed the MCP handshake
+// by sending notifications/initialized after receiving the initialize response.
+func (s *Server) IsClientInitialized() bool {
+	if s == nil {
+		return false
+	}
+	return s.clientInitialized.Load()
+}
+
+// SetClientInitialized sets the client-initialized handshake state (lock-free, thread-safe).
+func (s *Server) SetClientInitialized(val bool) {
+	if s != nil {
+		s.clientInitialized.Store(val)
 	}
 }
 

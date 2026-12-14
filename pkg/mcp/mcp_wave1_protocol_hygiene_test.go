@@ -77,6 +77,8 @@ func TestDefaultTransportReadMessagePipelinedRawJSON(t *testing.T) {
 // MCP logging notification params {level, logger, data}.
 func TestSendMessageToClientSpecParams(t *testing.T) {
 	server := NewServer()
+	server.SetInitialized(true)
+	server.SetClientInitialized(true)
 	var buf bytes.Buffer
 	writer := bufio.NewWriter(&buf)
 	format := &MessageFormat{IsRawJSON: true}

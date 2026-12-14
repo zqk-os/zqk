@@ -16,6 +16,7 @@ import (
 const (
 	defaultWakerPollInterval = 50 * time.Millisecond
 	defaultWakerBufferSize   = 128
+	defaultWakerDedupWindow  = 2 * time.Second
 	recentEventRetention     = 30 * time.Second
 )
 
@@ -26,6 +27,7 @@ type WakerStreamConfig struct {
 	WAL           *lifecycle.LifecycleEventWAL
 	PollInterval  time.Duration
 	BufferSize    int
+	DedupWindow   time.Duration
 }
 
 // WakerStreamOption customizes WakerStreamConfig.
@@ -66,6 +68,14 @@ func WithBufferSize(size int) WakerStreamOption {
 	}
 }
 
+// WithDedupWindow sets the coalescing window for duplicate lifecycle events
+// sharing the same (kind, id, event_type, to_status, criterion_id).
+func WithDedupWindow(d time.Duration) WakerStreamOption {
+	return func(c *WakerStreamConfig) {
+		c.DedupWindow = d
+	}
+}
+
 // WakerEventStreamer streams real-time JobWakerRegistry dispatches and
 // LifecycleEventWAL records to connected MCP clients as JSON-RPC notifications.
 type WakerEventStreamer struct {
@@ -88,6 +98,7 @@ func NewWakerEventStreamer(server *Server, opts ...WakerStreamOption) *WakerEven
 		WakerRegistry: lifecycle.GetGlobalJobWakerRegistry(),
 		PollInterval:  defaultWakerPollInterval,
 		BufferSize:    defaultWakerBufferSize,
+		DedupWindow:   defaultWakerDedupWindow,
 	}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -137,26 +148,37 @@ func (s *WakerEventStreamer) Start(parentCtx context.Context) error {
 		}
 	})
 
-	if s.cfg.WAL != nil || s.cfg.ProjectRoot != "" {
+	if wal := s.resolveWAL(); wal != nil {
+		// Snapshot WAL tail cursor synchronously before Start returns so historical
+		// lifecycle events from before this MCP session are never replayed, while
+		// any event appended after Start() is guaranteed to be tailed.
+		initialCursor := wal.TailCursor()
 		s.wg.Add(1)
 		goroutinelabels.NewGoroutine("mcp_waker_stream_wal_poll", "polls lifecycle WAL for external waker events").StartSimple(func() {
 			defer s.wg.Done()
-			s.runWALPoller()
+			s.runWALPoller(wal, initialCursor)
 		})
 	}
 
 	return nil
 }
 
-// runWALPoller tails the LifecycleEventWAL and streams events that did not arrive via in-memory fast-path.
-func (s *WakerEventStreamer) runWALPoller() {
-	wal := s.cfg.WAL
-	if wal == nil && s.cfg.ProjectRoot != "" {
+func (s *WakerEventStreamer) resolveWAL() *lifecycle.LifecycleEventWAL {
+	if s.cfg.WAL != nil {
+		return s.cfg.WAL
+	}
+	if s.cfg.ProjectRoot != "" {
 		w, err := lifecycle.GetOrCreateLifecycleWAL(s.cfg.ProjectRoot)
 		if err == nil {
-			wal = w
+			return w
 		}
 	}
+	return nil
+}
+
+// runWALPoller tails the LifecycleEventWAL from initialCursor and streams live events
+// that did not arrive via in-memory fast-path.
+func (s *WakerEventStreamer) runWALPoller(wal *lifecycle.LifecycleEventWAL, initialCursor walutil.ReplayCursor) {
 	if wal == nil {
 		return
 	}
@@ -166,7 +188,7 @@ func (s *WakerEventStreamer) runWALPoller() {
 		interval = defaultWakerPollInterval
 	}
 
-	var cursor walutil.ReplayCursor
+	cursor := initialCursor
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -188,23 +210,33 @@ func (s *WakerEventStreamer) runWALPoller() {
 	}
 }
 
-// isDuplicate checks if the event was recently dispatched to avoid double-delivery
-// across concurrent in-memory and WAL replay paths.
+// isDuplicate checks if an equivalent lifecycle event for the same object was
+// recently dispatched within the dedup window, coalescing burst duplicates and
+// preventing double-delivery across concurrent in-memory and WAL tail paths.
 func (s *WakerEventStreamer) isDuplicate(ev *lifecycle.LifecycleEvent) bool {
 	s.recentMu.Lock()
 	defer s.recentMu.Unlock()
 
+	window := s.cfg.DedupWindow
+	if window <= 0 {
+		window = defaultWakerDedupWindow
+	}
+	retention := recentEventRetention
+	if window > retention {
+		retention = window
+	}
+
 	now := time.Now()
 	if len(s.recentEvents) > 500 {
 		for k, t := range s.recentEvents {
-			if now.Sub(t) > recentEventRetention {
+			if now.Sub(t) > retention {
 				delete(s.recentEvents, k)
 			}
 		}
 	}
 
-	key := fmt.Sprintf("%d:%s:%s:%s:%s", ev.Seq, ev.ID, ev.EventType, ev.ToStatus, ev.CriterionID)
-	if _, exists := s.recentEvents[key]; exists {
+	key := fmt.Sprintf("%s:%s:%s:%s:%s", ev.Kind, ev.ID, ev.EventType, ev.ToStatus, ev.CriterionID)
+	if lastSeen, exists := s.recentEvents[key]; exists && now.Sub(lastSeen) < window {
 		return true
 	}
 	s.recentEvents[key] = now
@@ -213,7 +245,11 @@ func (s *WakerEventStreamer) isDuplicate(ev *lifecycle.LifecycleEvent) bool {
 
 // handleLifecycleEvent translates and streams a LifecycleEvent to MCP clients.
 func (s *WakerEventStreamer) handleLifecycleEvent(ev *lifecycle.LifecycleEvent) {
-	if ev == nil || s.isDuplicate(ev) {
+	if ev == nil {
+		return
+	}
+	if s.isDuplicate(ev) {
+		s.droppedTotal.Add(1)
 		return
 	}
 

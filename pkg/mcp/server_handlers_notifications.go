@@ -125,9 +125,10 @@ func (s *Server) handleNotificationInitialized(_ context.Context, _ string, para
 	// This is handled in message_processor.go sendResponse() for "initialize" method
 	// No need for delayed goroutine - callback is invoked exactly when response is written
 
-	// Client is now ready - we can route notifications to this client ID.
+	// Client is now ready - mark MCP handshake complete so server-initiated notifications are permitted.
 	// Do not emit an unsolicited chat welcome notification on notifications/initialized:
 	// MCP clients (such as Claude Code) expect clean protocol framing without unsolicited prompts.
+	s.clientInitialized.Store(true)
 	s.traceLogf("[MCP_INFO] Client initialized notification processed: client_id=%s", logClientID)
 
 	// No response needed for notifications - fire-and-forget per JSON-RPC 2.0 spec

@@ -35,6 +35,7 @@ func (s *Server) prepareReinitialization() {
 
 	s.traceLogf("[MCP_DEBUG] Re-initializing: resetting state (was initialized)")
 	s.initialized.Store(false)
+	s.clientInitialized.Store(false)
 	s.shutdownRequested.Store(false)
 	s.shutdownMu.Lock()
 	s.shutdownReason = emptyValue
