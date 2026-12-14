@@ -1078,13 +1078,11 @@ func applyAutoRemedyWALReconciliation(projectRoot string, results []CheckResult)
 		return 0
 	}
 
-	var mismatchIndices []int
 	var mismatchResults []CheckResult
-	for i := range results {
-		for _, iss := range results[i].Issues {
+	for _, cr := range results {
+		for _, iss := range cr.Issues {
 			if iss.Category == "integrity" && strings.Contains(iss.Message, lifecycle.WALMismatchMessagePrefix) {
-				mismatchIndices = append(mismatchIndices, i)
-				mismatchResults = append(mismatchResults, results[i])
+				mismatchResults = append(mismatchResults, cr)
 				break
 			}
 		}
@@ -1122,20 +1120,22 @@ func applyAutoRemedyWALReconciliation(projectRoot string, results []CheckResult)
 	}
 
 	reconciled := 0
-	for _, idx := range mismatchIndices {
-		detail, ok := appliedByID[results[idx].ObjectID]
+	for i := 0; i < len(results); i++ {
+		cr := results[i]
+		detail, ok := appliedByID[cr.ObjectID]
 		if !ok {
 			continue
 		}
-		filtered := make([]Issue, 0, len(results[idx].Issues))
-		for _, iss := range results[idx].Issues {
+		filtered := make([]Issue, 0, len(cr.Issues))
+		for _, iss := range cr.Issues {
 			if iss.Category == "integrity" && strings.Contains(iss.Message, lifecycle.WALMismatchMessagePrefix) {
 				continue
 			}
 			filtered = append(filtered, iss)
 		}
-		results[idx].Issues = filtered
-		results[idx].AutoFixed = append(results[idx].AutoFixed, "Reconciled lifecycle WAL: "+detail)
+		cr.Issues = filtered
+		cr.AutoFixed = append(cr.AutoFixed, "Reconciled lifecycle WAL: "+detail)
+		results[i] = cr
 		reconciled++
 	}
 	return reconciled
