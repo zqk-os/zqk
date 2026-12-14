@@ -13,6 +13,11 @@ const (
 	tsSymKindEnum      = "enum"
 	tsSymKindFunc      = "func"
 	tsSymKindMethod    = "method"
+
+	tsTokenOpenBrace      = "{"
+	tsTokenCloseBrace     = "}"
+	tsTokenSemicolon      = ";"
+	tsTokenCallTerminator = ");"
 )
 
 var tsJSExtensions = []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
@@ -171,9 +176,64 @@ func (s *tsJSLexerState) sanitizeLine(raw []byte) string {
 	return string(out)
 }
 
+// tsDeclMatcher pairs a declaration regex with its resulting symbol kind and an
+// optional substring guard that suppresses false positives (e.g. parenthesized calls).
+type tsDeclMatcher struct {
+	re         *regexp.Regexp
+	kind       string
+	excludeSub string
+}
+
+var tsDeclMatchers = []tsDeclMatcher{
+	{re: reTSInterface, kind: tsSymKindInterface},
+	{re: reTSType, kind: tsSymKindType},
+	{re: reTSEnum, kind: tsSymKindEnum},
+	{re: reTSFunc, kind: tsSymKindFunc},
+	{re: reTSReactWrapper, kind: tsSymKindFunc},
+	{re: reTSArrowFn, kind: tsSymKindFunc},
+	{re: reTSFuncExpr, kind: tsSymKindFunc},
+	{re: reTSMultiArrowFn, kind: tsSymKindFunc, excludeSub: tsTokenCallTerminator},
+}
+
 type tsClassScope struct {
 	name  string
 	depth int
+}
+
+// matchTSNonClassSymbol matches non-class TS/JS declarations and class methods
+// at the current scope depth while filtering control-flow keywords.
+func matchTSNonClassSymbol(line string, lineNo int, classStack []tsClassScope, braceDepth int) (polyglotSymbol, bool) {
+	for _, rule := range tsDeclMatchers {
+		if rule.excludeSub != "" && strings.Contains(line, rule.excludeSub) {
+			continue
+		}
+		if m := rule.re.FindStringSubmatchIndex(line); m != nil {
+			return polyglotSymbol{
+				Kind:   rule.kind,
+				Name:   line[m[2]:m[3]],
+				Line:   lineNo,
+				Column: m[2] + 1,
+			}, true
+		}
+	}
+	if len(classStack) == 0 || braceDepth != classStack[len(classStack)-1].depth {
+		return polyglotSymbol{}, false
+	}
+	m := reTSMethod.FindStringSubmatchIndex(line)
+	if m == nil {
+		return polyglotSymbol{}, false
+	}
+	name := line[m[2]:m[3]]
+	if tsMethodKeywords[name] {
+		return polyglotSymbol{}, false
+	}
+	return polyglotSymbol{
+		Kind:     tsSymKindMethod,
+		Name:     name,
+		Receiver: classStack[len(classStack)-1].name,
+		Line:     lineNo,
+		Column:   m[2] + 1,
+	}, true
 }
 
 func extractTypeScriptJSSymbols(lines [][]byte) []polyglotSymbol {
@@ -194,49 +254,22 @@ func extractTypeScriptJSSymbols(lines [][]byte) []polyglotSymbol {
 		if m := reTSClass.FindStringSubmatchIndex(line); m != nil {
 			name := line[m[2]:m[3]]
 			syms = append(syms, polyglotSymbol{Kind: tsSymKindClass, Name: name, Line: lineNo, Column: m[2] + 1})
-			if strings.Contains(line, "{") {
+			if strings.Contains(line, tsTokenOpenBrace) {
 				classStack = append(classStack, tsClassScope{name: name, depth: braceDepth + 1})
 				pendingClass = ""
-			} else if !strings.HasSuffix(trimmed, ";") {
+			} else if !strings.HasSuffix(trimmed, tsTokenSemicolon) {
 				pendingClass = name
 			}
-		} else if m := reTSInterface.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindInterface, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSType.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindType, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSEnum.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindEnum, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSFunc.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindFunc, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSReactWrapper.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindFunc, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSArrowFn.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindFunc, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSFuncExpr.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindFunc, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reTSMultiArrowFn.FindStringSubmatchIndex(line); m != nil && !strings.Contains(line, ");") {
-			syms = append(syms, polyglotSymbol{Kind: tsSymKindFunc, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if len(classStack) > 0 && braceDepth == classStack[len(classStack)-1].depth {
-			if m := reTSMethod.FindStringSubmatchIndex(line); m != nil {
-				name := line[m[2]:m[3]]
-				if !tsMethodKeywords[name] {
-					syms = append(syms, polyglotSymbol{
-						Kind:     tsSymKindMethod,
-						Name:     name,
-						Receiver: classStack[len(classStack)-1].name,
-						Line:     lineNo,
-						Column:   m[2] + 1,
-					})
-				}
-			}
+		} else if sym, ok := matchTSNonClassSymbol(line, lineNo, classStack, braceDepth); ok {
+			syms = append(syms, sym)
 		}
 
-		if pendingClass != "" && strings.Contains(line, "{") {
+		if pendingClass != "" && strings.Contains(line, tsTokenOpenBrace) {
 			classStack = append(classStack, tsClassScope{name: pendingClass, depth: braceDepth + 1})
 			pendingClass = ""
 		}
 
-		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+		braceDepth += strings.Count(line, tsTokenOpenBrace) - strings.Count(line, tsTokenCloseBrace)
 		if braceDepth < 0 {
 			braceDepth = 0
 		}
