@@ -110,8 +110,14 @@ func executeDoctorCmd(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	socketOverride, _ := cmd.Flags().GetString("socket")
-	jsonOut, _ := cmd.Flags().GetBool("json")
+	socketOverride, err := cmd.Flags().GetString("socket")
+	if err != nil {
+		return err
+	}
+	jsonOut, err := cmd.Flags().GetBool("json")
+	if err != nil {
+		return err
+	}
 
 	ctx := cmd.Context()
 	if ctx == nil {

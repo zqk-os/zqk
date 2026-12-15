@@ -408,6 +408,13 @@ func (b *CapabilityApprovalBridge) SubmitRequest(ctx context.Context, req GrantR
 // HandleCallback verifies cryptographic authenticity, enforces allowlisted approver RBAC
 // through bridge.ActionRouter & bridge.ApprovalGate, checks TTL expiry and single-resolution
 // replay protection, and either mints a signed CapabilityGrant or records a structured denial.
+type pendingAuditMeta struct {
+	capability string
+	principal  string
+	personaRef string
+	role       string
+}
+
 func (b *CapabilityApprovalBridge) HandleCallback(ctx context.Context, cb ApprovalCallback) (*ApprovalResolution, error) {
 	if b == nil {
 		return nil, errfmt.Newf("bridge is nil").Wrap(ErrInvalidConfig)
@@ -443,74 +450,102 @@ func (b *CapabilityApprovalBridge) HandleCallback(ctx context.Context, cb Approv
 	}
 
 	// 3. Look up pending approval and enforce TTL expiry & replay protection before routing.
+	meta, err := b.preflightPendingApproval(approvalID, actorID, now, secrets)
+	if err != nil {
+		return nil, err
+	}
+
+	// 4. Route through vendor-neutral bridge.ActionRouter & bridge.ApprovalGate
+	// for fail-closed approver allowlist authorization and atomic replay guard.
+	ch := cb.Channel
+	if ch == emptyValue {
+		ch = bridge.ChannelGeneric
+	}
+	actionRes, err := b.routeCallbackAction(ctx, approvalID, cb, decision, ch, actorID, meta, now, secrets)
+	if err != nil {
+		return nil, err
+	}
+
+	// 5. Atomically claim and resolve the pending approval under mutex so concurrent
+	// callbacks can never mint duplicate grants.
+	return b.finalizeDecision(approvalID, cb, decision, ch, actorID, actionRes, now, secrets)
+}
+
+func (b *CapabilityApprovalBridge) preflightPendingApproval(
+	approvalID, actorID string,
+	now time.Time,
+	secrets []string,
+) (pendingAuditMeta, error) {
 	b.mu.Lock()
 	pending, exists := b.pending[approvalID]
 	if !exists {
 		b.mu.Unlock()
-		return nil, errfmt.Newf("approval %q not found", approvalID).Wrap(ErrApprovalNotFound)
+		return pendingAuditMeta{}, errfmt.Newf("approval %q not found", approvalID).Wrap(ErrApprovalNotFound)
+	}
+	meta := pendingAuditMeta{
+		capability: pending.Capability,
+		principal:  effectivePrincipal(pending.Principal, pending.PersonaRef, pending.Role),
+		personaRef: pending.PersonaRef,
+		role:       pending.Role,
 	}
 	if pending.Status == StatusPending && !now.Before(pending.ExpiresAt) {
 		pending.Status = StatusExpired
 		pending.ResolvedAt = &now
-		capName := pending.Capability
-		principal := effectivePrincipal(pending.Principal, pending.PersonaRef, pending.Role)
-		personaRef := pending.PersonaRef
-		role := pending.Role
+		expiresAt := pending.ExpiresAt
 		b.mu.Unlock()
 
 		b.recordAuditBestEffort(broker.AuditEntry{
 			Timestamp:  now,
 			RequestID:  approvalID,
-			Principal:  principal,
-			PersonaRef: personaRef,
-			Role:       role,
-			Capability: capName,
+			Principal:  meta.principal,
+			PersonaRef: meta.personaRef,
+			Role:       meta.role,
+			Capability: meta.capability,
 			Operation:  "approval_callback",
 			Decision:   DecisionApprovalExpired,
-			Reason:     fmt.Sprintf("approval request %s expired at %s", approvalID, pending.ExpiresAt.Format(time.RFC3339)),
+			Reason:     fmt.Sprintf("approval request %s expired at %s", approvalID, expiresAt.Format(time.RFC3339)),
 		})
-		return nil, errfmt.Newf("approval %q expired at %s", approvalID, pending.ExpiresAt.Format(time.RFC3339)).Wrap(ErrApprovalExpired)
+		return pendingAuditMeta{}, errfmt.Newf("approval %q expired at %s", approvalID, expiresAt.Format(time.RFC3339)).Wrap(ErrApprovalExpired)
 	}
 	if pending.Status != StatusPending {
 		prevStatus := pending.Status
-		capName := pending.Capability
-		principal := effectivePrincipal(pending.Principal, pending.PersonaRef, pending.Role)
-		personaRef := pending.PersonaRef
-		role := pending.Role
 		b.mu.Unlock()
 
 		reason := fmt.Sprintf("replay rejected for approval %s (already %s) by actor %s", approvalID, prevStatus, actorID)
 		b.recordAuditBestEffort(broker.AuditEntry{
 			Timestamp:  now,
 			RequestID:  approvalID,
-			Principal:  principal,
-			PersonaRef: personaRef,
-			Role:       role,
-			Capability: capName,
+			Principal:  meta.principal,
+			PersonaRef: meta.personaRef,
+			Role:       meta.role,
+			Capability: meta.capability,
 			Operation:  "approval_callback",
 			Decision:   DecisionApprovalDeniedReplay,
 			Reason:     broker.RedactCredentials(reason, secrets),
 		})
 		if prevStatus == StatusExpired {
-			return nil, errfmt.Newf("approval %q expired", approvalID).Wrap(ErrApprovalExpired)
+			return pendingAuditMeta{}, errfmt.Newf("approval %q expired", approvalID).Wrap(ErrApprovalExpired)
 		}
-		return nil, errfmt.Newf("approval %q already resolved as %s", approvalID, prevStatus).Wrap(ErrApprovalAlreadyResolved)
+		return pendingAuditMeta{}, errfmt.Newf("approval %q already resolved as %s", approvalID, prevStatus).Wrap(ErrApprovalAlreadyResolved)
 	}
-	capName := pending.Capability
-	principal := effectivePrincipal(pending.Principal, pending.PersonaRef, pending.Role)
-	personaRef := pending.PersonaRef
-	role := pending.Role
 	b.mu.Unlock()
+	return meta, nil
+}
 
-	// 4. Route through vendor-neutral bridge.ActionRouter & bridge.ApprovalGate
-	// for fail-closed approver allowlist authorization and atomic replay guard.
+func (b *CapabilityApprovalBridge) routeCallbackAction(
+	ctx context.Context,
+	approvalID string,
+	cb ApprovalCallback,
+	decision bridge.ActionKind,
+	ch bridge.Channel,
+	actorID string,
+	meta pendingAuditMeta,
+	now time.Time,
+	secrets []string,
+) (bridge.ActionResult, error) {
 	actionID := strings.TrimSpace(cb.ActionID)
 	if actionID == emptyValue {
 		actionID = approvalID + ":" + string(decision) + ":" + actorID
-	}
-	ch := cb.Channel
-	if ch == emptyValue {
-		ch = bridge.ChannelGeneric
 	}
 
 	actionRes, routeErr := b.router.Route(ctx, bridge.InteractiveAction{
@@ -528,30 +563,30 @@ func (b *CapabilityApprovalBridge) HandleCallback(ctx context.Context, cb Approv
 				Timestamp:  now,
 				RequestID:  approvalID,
 				Principal:  actorID,
-				PersonaRef: personaRef,
-				Role:       role,
-				Capability: capName,
+				PersonaRef: meta.personaRef,
+				Role:       meta.role,
+				Capability: meta.capability,
 				Operation:  "approval_callback",
 				Decision:   DecisionApprovalDeniedUnauthorized,
 				Reason:     broker.RedactCredentials(routeErr.Error(), secrets),
 			})
-			return nil, errfmt.Newf("%s", routeErr.Error()).Wrap(ErrUnauthorizedApprover)
+			return bridge.ActionResult{}, errfmt.Newf("%s", routeErr.Error()).Wrap(ErrUnauthorizedApprover)
 		}
 		if errors.Is(routeErr, bridge.ErrActionConflict) {
 			b.recordAuditBestEffort(broker.AuditEntry{
 				Timestamp:  now,
 				RequestID:  approvalID,
-				Principal:  principal,
-				PersonaRef: personaRef,
-				Role:       role,
-				Capability: capName,
+				Principal:  meta.principal,
+				PersonaRef: meta.personaRef,
+				Role:       meta.role,
+				Capability: meta.capability,
 				Operation:  "approval_callback",
 				Decision:   DecisionApprovalDeniedReplay,
 				Reason:     broker.RedactCredentials(routeErr.Error(), secrets),
 			})
-			return nil, errfmt.Newf("%s", routeErr.Error()).Wrap(ErrApprovalAlreadyResolved)
+			return bridge.ActionResult{}, errfmt.Newf("%s", routeErr.Error()).Wrap(ErrApprovalAlreadyResolved)
 		}
-		return nil, routeErr
+		return bridge.ActionResult{}, routeErr
 	}
 
 	// Fail closed on any idempotent replay detected by ActionRouter (concurrent or sequential).
@@ -560,20 +595,17 @@ func (b *CapabilityApprovalBridge) HandleCallback(ctx context.Context, cb Approv
 		b.recordAuditBestEffort(broker.AuditEntry{
 			Timestamp:  now,
 			RequestID:  approvalID,
-			Principal:  principal,
-			PersonaRef: personaRef,
-			Role:       role,
-			Capability: capName,
+			Principal:  meta.principal,
+			PersonaRef: meta.personaRef,
+			Role:       meta.role,
+			Capability: meta.capability,
 			Operation:  "approval_callback",
 			Decision:   DecisionApprovalDeniedReplay,
 			Reason:     broker.RedactCredentials(reason, secrets),
 		})
-		return nil, errfmt.Newf("approval %q already resolved", approvalID).Wrap(ErrApprovalAlreadyResolved)
+		return bridge.ActionResult{}, errfmt.Newf("approval %q already resolved", approvalID).Wrap(ErrApprovalAlreadyResolved)
 	}
-
-	// 5. Atomically claim and resolve the pending approval under mutex so concurrent
-	// callbacks can never mint duplicate grants.
-	return b.finalizeDecision(approvalID, cb, decision, ch, actorID, actionRes, now, secrets)
+	return actionRes, nil
 }
 
 func (b *CapabilityApprovalBridge) finalizeDecision(
@@ -587,92 +619,111 @@ func (b *CapabilityApprovalBridge) finalizeDecision(
 	secrets []string,
 ) (*ApprovalResolution, error) {
 	b.mu.Lock()
+	pending, err := b.claimPendingLocked(approvalID, now)
+	if err != nil {
+		b.mu.Unlock()
+		return nil, err
+	}
+
+	if decision == bridge.ActionReject {
+		return b.finalizeRejectionLocked(pending, approvalID, cb, decision, ch, actorID, actionRes, now, secrets)
+	}
+	return b.finalizeApprovalLocked(pending, approvalID, cb, decision, ch, actorID, actionRes, now, secrets)
+}
+
+func (b *CapabilityApprovalBridge) claimPendingLocked(approvalID string, now time.Time) (*PendingApproval, error) {
 	pending, exists := b.pending[approvalID]
 	if !exists {
-		b.mu.Unlock()
 		return nil, errfmt.Newf("approval %q not found", approvalID).Wrap(ErrApprovalNotFound)
 	}
 	if pending.Status != StatusPending {
-		prevStatus := pending.Status
-		b.mu.Unlock()
-		return nil, errfmt.Newf("approval %q already resolved as %s", approvalID, prevStatus).Wrap(ErrApprovalAlreadyResolved)
+		return nil, errfmt.Newf("approval %q already resolved as %s", approvalID, pending.Status).Wrap(ErrApprovalAlreadyResolved)
 	}
 	if !now.Before(pending.ExpiresAt) {
 		pending.Status = StatusExpired
 		pending.ResolvedAt = &now
-		b.mu.Unlock()
 		return nil, errfmt.Newf("approval %q expired at %s", approvalID, pending.ExpiresAt.Format(time.RFC3339)).Wrap(ErrApprovalExpired)
 	}
+	return pending, nil
+}
 
-	if decision == bridge.ActionReject {
-		pending.Status = StatusRejected
-		pending.ResolvedBy = actorID
-		pending.ResolvedChannel = ch
-		pending.ResolvedAt = &now
-		snapshot := clonePendingApproval(pending)
-		b.mu.Unlock()
+func markPendingResolved(
+	pending *PendingApproval,
+	status ApprovalStatus,
+	actorID string,
+	ch bridge.Channel,
+	now time.Time,
+) *PendingApproval {
+	pending.Status = status
+	pending.ResolvedBy = actorID
+	pending.ResolvedChannel = ch
+	pending.ResolvedAt = &now
+	return clonePendingApproval(pending)
+}
 
-		reason := broker.RedactCredentials(strings.TrimSpace(cb.Reason), secrets)
-		if reason == emptyValue {
-			reason = fmt.Sprintf("rejected by %s via %s", actorID, ch)
-		}
-		auditEntry, auditErr := b.auditLog.Record(broker.AuditEntry{
-			Timestamp:         now,
-			RequestID:         approvalID,
-			Principal:         effectivePrincipal(snapshot.Principal, snapshot.PersonaRef, snapshot.Role),
-			PersonaRef:        snapshot.PersonaRef,
-			Role:              snapshot.Role,
-			Capability:        snapshot.Capability,
-			Operation:         "approval_reject",
-			Decision:          DecisionApprovalRejected,
-			Reason:            reason,
-			ArgumentsRedacted: snapshot.ConstraintsRedacted,
-		})
-		if auditErr != nil {
-			return nil, errfmt.Newf("audit capability rejection %s", approvalID).Wrap(auditErr)
-		}
-		return &ApprovalResolution{
-			ApprovalID:   approvalID,
-			Status:       StatusRejected,
-			Decision:     decision,
-			ActionResult: actionRes,
-			AuditEntry:   auditEntry,
-			ResolvedBy:   actorID,
-			ResolvedAt:   now,
-		}, nil
-	}
+func (b *CapabilityApprovalBridge) finalizeRejectionLocked(
+	pending *PendingApproval,
+	approvalID string,
+	cb ApprovalCallback,
+	decision bridge.ActionKind,
+	ch bridge.Channel,
+	actorID string,
+	actionRes bridge.ActionResult,
+	now time.Time,
+	secrets []string,
+) (*ApprovalResolution, error) {
+	snapshot := markPendingResolved(pending, StatusRejected, actorID, ch, now)
+	b.mu.Unlock()
 
-	// Determine effective lifetime (approver may choose once/until/standing on the card).
-	effectiveLifetime := pending.Lifetime
-	if cb.Lifetime != emptyValue {
-		if !cb.Lifetime.IsValid() {
-			b.mu.Unlock()
-			b.gate.ReleaseDecision(approvalID)
-			return nil, errfmt.Newf("invalid override lifetime %q", cb.Lifetime).Wrap(ErrInvalidRequest)
-		}
-		effectiveLifetime = cb.Lifetime
+	reason := broker.RedactCredentials(strings.TrimSpace(cb.Reason), secrets)
+	if reason == emptyValue {
+		reason = fmt.Sprintf("rejected by %s via %s", actorID, ch)
 	}
-	effectiveExpiresIn := pending.ExpiresIn
-	if cb.ExpiresIn > 0 {
-		effectiveExpiresIn = cb.ExpiresIn
+	auditEntry, auditErr := b.auditLog.Record(broker.AuditEntry{
+		Timestamp:         now,
+		RequestID:         approvalID,
+		Principal:         effectivePrincipal(snapshot.Principal, snapshot.PersonaRef, snapshot.Role),
+		PersonaRef:        snapshot.PersonaRef,
+		Role:              snapshot.Role,
+		Capability:        snapshot.Capability,
+		Operation:         "approval_reject",
+		Decision:          DecisionApprovalRejected,
+		Reason:            reason,
+		ArgumentsRedacted: snapshot.ConstraintsRedacted,
+	})
+	if auditErr != nil {
+		return nil, errfmt.Newf("audit capability rejection %s", approvalID).Wrap(auditErr)
 	}
-	if effectiveLifetime == guard.LifetimeUntil && effectiveExpiresIn <= 0 {
+	return &ApprovalResolution{
+		ApprovalID:   approvalID,
+		Status:       StatusRejected,
+		Decision:     decision,
+		ActionResult: actionRes,
+		AuditEntry:   auditEntry,
+		ResolvedBy:   actorID,
+		ResolvedAt:   now,
+	}, nil
+}
+
+func (b *CapabilityApprovalBridge) finalizeApprovalLocked(
+	pending *PendingApproval,
+	approvalID string,
+	cb ApprovalCallback,
+	decision bridge.ActionKind,
+	ch bridge.Channel,
+	actorID string,
+	actionRes bridge.ActionResult,
+	now time.Time,
+	secrets []string,
+) (*ApprovalResolution, error) {
+	effectiveLifetime, effectiveExpiresIn, err := resolveEffectiveLifetime(pending, cb)
+	if err != nil {
 		b.mu.Unlock()
 		b.gate.ReleaseDecision(approvalID)
-		return nil, errfmt.Newf("lifetime %q requires positive expires_in duration", effectiveLifetime).Wrap(ErrInvalidRequest)
+		return nil, err
 	}
 
-	// Mint and persist Ed25519-signed CapabilityGrant via CapabilityGrantStore.
-	redactedNote := broker.RedactCredentials(strings.TrimSpace(cb.Reason), secrets)
-	grantReason := pending.Reason
-	if redactedNote != emptyValue {
-		if grantReason != emptyValue {
-			grantReason += " | " + redactedNote
-		} else {
-			grantReason = redactedNote
-		}
-	}
-
+	grantReason := mergeGrantReason(pending.Reason, broker.RedactCredentials(strings.TrimSpace(cb.Reason), secrets))
 	issueReq := guard.IssueCapabilityGrantRequest{
 		Capability:  pending.Capability,
 		Principal:   pending.Principal,
@@ -692,13 +743,9 @@ func (b *CapabilityApprovalBridge) finalizeDecision(
 		return nil, errfmt.Newf("issue signed capability grant for approval %s", approvalID).Wrap(issueErr)
 	}
 
-	pending.Status = StatusApproved
 	pending.Lifetime = effectiveLifetime
-	pending.ResolvedBy = actorID
-	pending.ResolvedChannel = ch
-	pending.ResolvedAt = &now
 	pending.GrantID = grant.ID
-	snapshot := clonePendingApproval(pending)
+	snapshot := markPendingResolved(pending, StatusApproved, actorID, ch, now)
 	b.mu.Unlock()
 
 	auditEntry, auditErr := b.auditLog.Record(broker.AuditEntry{
@@ -730,6 +777,34 @@ func (b *CapabilityApprovalBridge) finalizeDecision(
 	}, nil
 }
 
+func resolveEffectiveLifetime(pending *PendingApproval, cb ApprovalCallback) (guard.CapabilityGrantLifetime, time.Duration, error) {
+	effectiveLifetime := pending.Lifetime
+	if cb.Lifetime != emptyValue {
+		if !cb.Lifetime.IsValid() {
+			return "", 0, errfmt.Newf("invalid override lifetime %q", cb.Lifetime).Wrap(ErrInvalidRequest)
+		}
+		effectiveLifetime = cb.Lifetime
+	}
+	effectiveExpiresIn := pending.ExpiresIn
+	if cb.ExpiresIn > 0 {
+		effectiveExpiresIn = cb.ExpiresIn
+	}
+	if effectiveLifetime == guard.LifetimeUntil && effectiveExpiresIn <= 0 {
+		return "", 0, errfmt.Newf("lifetime %q requires positive expires_in duration", effectiveLifetime).Wrap(ErrInvalidRequest)
+	}
+	return effectiveLifetime, effectiveExpiresIn, nil
+}
+
+func mergeGrantReason(baseReason, redactedNote string) string {
+	if redactedNote == emptyValue {
+		return baseReason
+	}
+	if baseReason == emptyValue {
+		return redactedNote
+	}
+	return baseReason + " | " + redactedNote
+}
+
 func (b *CapabilityApprovalBridge) extraSecrets() []string {
 	if b == nil || b.secretProvider == nil {
 		return nil
@@ -750,7 +825,9 @@ func (b *CapabilityApprovalBridge) recordAuditBestEffort(entry broker.AuditEntry
 	if b == nil || b.auditLog == nil {
 		return
 	}
-	_, _ = b.auditLog.Record(entry)
+	if _, err := b.auditLog.Record(entry); err != nil {
+		return
+	}
 }
 
 func buildApprovalCard(p *PendingApproval) ApprovalCard {
