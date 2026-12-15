@@ -8,9 +8,13 @@ import (
 
 // Metadata keys used by outbound EgressAdapter implementations for thread/reply correlation.
 const (
-	MetaKeyThreadTS         = "thread_ts"
-	MetaKeyThreadID         = "thread_id"
-	MetaKeyReplyToMessageID = "reply_to_message_id"
+	MetaKeyThreadTS                = "thread_ts"
+	MetaKeyThreadID                = "thread_id"
+	MetaKeyFeedThreadID            = "feed_thread_id"
+	MetaKeyReplyToMessageID        = "reply_to_message_id"
+	MetaKeyDiscordMessageReference = "message_reference"
+	MetaKeyTeamsReplyToID          = "replyToId"
+	MetaKeySMSCorrelationToken     = "sms_correlation_token"
 )
 
 // Compile-time interface conformance checks for outbound EgressAdapter wrappers.
@@ -68,7 +72,7 @@ func (a *SlackEgressAdapter) Send(ctx context.Context, msg EgressMessage) error 
 		return errfmt.Errorf("slack egress adapter: sender is nil")
 	}
 	target := firstNonEmpty(msg.Target, msg.Recipient)
-	threadTS := firstNonEmpty(msg.Metadata[MetaKeyThreadTS], msg.Metadata[MetaKeyThreadID])
+	threadTS := firstNonEmpty(msg.Metadata[MetaKeyThreadTS], msg.Metadata[MetaKeyThreadID], msg.ThreadID)
 	text := firstNonEmpty(msg.Body, msg.Summary)
 	return a.sender.Send(ctx, target, threadTS, text)
 }
@@ -92,7 +96,7 @@ func (a *TelegramEgressAdapter) Send(ctx context.Context, msg EgressMessage) err
 		return errfmt.Errorf("telegram egress adapter: sender is nil")
 	}
 	chatID := firstNonEmpty(msg.Target, msg.Recipient)
-	replyTo := firstNonEmpty(msg.Metadata[MetaKeyReplyToMessageID], msg.Metadata[MetaKeyThreadID])
+	replyTo := firstNonEmpty(msg.Metadata[MetaKeyReplyToMessageID], msg.Metadata[MetaKeyThreadID], msg.ThreadID)
 	text := firstNonEmpty(msg.Body, msg.Summary)
 	return a.sender.Send(ctx, chatID, replyTo, text)
 }

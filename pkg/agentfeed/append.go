@@ -78,6 +78,9 @@ const (
 	JSONFieldAwaitsCompleted = "awaits_completed"
 	JSONFieldNonInterrupting = "non_interrupting"
 	JSONFieldInFlightRePrime = "in_flight_reprime"
+	JSONFieldFeedThreadID    = "feed_thread_id"
+	JSONFieldThreadCreated   = "thread_created"
+	JSONFieldMetadata        = "metadata"
 )
 
 // EventEmitter interface abstracts MCP notification broadcasting.
@@ -115,6 +118,10 @@ type AppendEventInput struct {
 	NonInterrupting bool
 	// InFlightRePrime marks steering guidance to be incorporated into in-flight agent context.
 	InFlightRePrime bool
+	// FeedThreadID optionally correlates this event with a canonical bridge/feed thread.
+	FeedThreadID string
+	// Metadata optionally attaches structured vendor-neutral attributes to the event.
+	Metadata map[string]any
 }
 
 // AppendEventResult describes a successful append.
@@ -232,6 +239,16 @@ func AppendEvent(in AppendEventInput) (AppendEventResult, error) {
 	}
 	if in.InFlightRePrime {
 		event[JSONFieldInFlightRePrime] = true
+	}
+	if ft := strings.TrimSpace(in.FeedThreadID); ft != "" {
+		event[JSONFieldFeedThreadID] = ft
+	}
+	if len(in.Metadata) > 0 {
+		metaCopy := make(map[string]any, len(in.Metadata))
+		for k, v := range in.Metadata {
+			metaCopy[k] = v
+		}
+		event[JSONFieldMetadata] = metaCopy
 	}
 
 	f, err := fileutil.OpenAppend(eventPath)

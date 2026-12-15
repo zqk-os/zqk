@@ -77,6 +77,9 @@ type Config struct {
 	EgressRouter *bridge.EgressRouter
 	// AlertRouter optionally enables proactive outbound alert routing.
 	AlertRouter *notify.AlertRouter
+	// ThreadStore optionally enables bidirectional thread correlation across
+	// bridge ingress and outbound egress replies.
+	ThreadStore bridge.ThreadStore
 	// BridgeReplyHook optionally computes an outbound EgressMessage to dispatch via
 	// EgressRouter after a bridge ingress event is accepted onto agent_feed.
 	BridgeReplyHook func(ctx context.Context, msg bridge.IngressMessage, binding bridge.IdentityBinding, eventID string) *bridge.EgressMessage
@@ -202,6 +205,14 @@ func (s *Server) ActionRouter() *bridge.ActionRouter {
 		return nil
 	}
 	return s.cfg.ActionRouter
+}
+
+// ThreadStore returns the configured bridge ThreadStore, if any.
+func (s *Server) ThreadStore() bridge.ThreadStore {
+	if s == nil {
+		return nil
+	}
+	return s.cfg.ThreadStore
 }
 
 // AlertRouter returns the configured proactive bridge AlertRouter, if any.

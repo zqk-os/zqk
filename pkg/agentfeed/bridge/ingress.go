@@ -16,6 +16,7 @@ const (
 	ChannelTeams    Channel = "teams"
 	ChannelTelegram Channel = "telegram"
 	ChannelSignal   Channel = "signal"
+	ChannelWebChat  Channel = "webchat"
 	ChannelGeneric  Channel = "generic"
 )
 
