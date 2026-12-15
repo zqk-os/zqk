@@ -136,7 +136,7 @@ func TestCycle11_Evoman_Commands(t *testing.T) {
 func TestCycle11_PPlan_Commands(t *testing.T) {
 	cmd := NewPPlanCmd()
 	assert.Equal(t, "pplan", cmd.Use)
-	assert.Contains(t, cmd.Aliases, "plan")
+	assert.NotContains(t, cmd.Aliases, "plan")
 
 	tempDir, cleanup := setupTestProject(t)
 	defer cleanup()

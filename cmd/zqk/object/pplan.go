@@ -18,8 +18,7 @@ func NewPPlanCmd() *cobra.Command {
 		AddExample("View backlog items for current priority plan", "%s pplan current")
 
 	pplanCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewObjectPplanCommandBuilder(), &cobra.Command{
-		Use:     "pplan",
-		Aliases: []string{"plan"},
+		Use: "pplan",
 	})
 
 	helpBuilder.ApplyToCommand(pplanCmd)
