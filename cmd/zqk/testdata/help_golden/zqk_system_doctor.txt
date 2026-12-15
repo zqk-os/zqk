@@ -1,24 +1,26 @@
-Run a fast, read-only, non-destructive pre-flight health check across six
+Run a fast, read-only, non-destructive pre-flight health check across nine
 
 workspace dimensions: supervised daemons, project-local MCP configuration,
 
 workspace skill seal integrity, strategic alignment cache freshness,
 
-host storage hygiene (stale locks and orphaned temp files), and workspace
+host storage hygiene (stale locks and orphaned temp files), workspace
 
-disk space.
+disk space, local capability broker health, agent feed / bridge DLQ
+
+health, and shipped documentation seal integrity.
 
 
 
 Use --check to run a specific subset of checks (daemons, mcp, skills,
 
-alignment, hygiene, disk). Exits non-zero on failures. Pass --strict to
+alignment, hygiene, disk, broker, feed, docs). Exits non-zero on failures.
 
-also exit non-zero on warnings. Pass --fix to safely auto-remediate fixable
+Pass --strict to also exit non-zero on warnings. Pass --fix to safely
 
-issues (stale locks/temps, stale alignment cache, and stale/stopped daemons)
+auto-remediate fixable issues (stale locks/temps, stale alignment cache,
 
-and re-verify.
+stale/stopped daemons, and drifted shipped doc seals) and re-verify.
 
 Examples:
   # Run unified pre-flight diagnostics
@@ -38,9 +40,9 @@ Usage:
   zqk system doctor [flags]
 
 Flags:
-      --check stringArray                    Filter checks to run (daemons, mcp, skills, alignment, hygiene, disk; comma-separated or repeatable)
+      --check stringArray                    Filter checks to run (daemons, mcp, skills, alignment, hygiene, disk, broker, feed, docs; comma-separated or repeatable)
       --columns string                       Override column widths for table output (format: field:width)
-      --fix[=true|false]                     Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons) and re-check
+      --fix[=true|false]                     Safely auto-remediate fixable issues (hygiene, alignment cache, stale daemons, drifted doc seals) and re-check
   -f, --format string                        Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --ignore-scheduler-down[=true|false]   Ignore scheduler down warning/lockdown
       --migrate-auditor-key[=true|false]     Safely migrate .zqk/keystore/auditor.priv to ~/.config/zqk/auditor.priv (0600) before running diagnostics
