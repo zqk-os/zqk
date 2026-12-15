@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
@@ -397,10 +398,30 @@ func waitForCheckCompletion(operationID string, timeout time.Duration) error {
 	return subscriber.Wait(timeout)
 }
 
+// syncStderrWriter serializes concurrent writes to a Cobra command's stderr
+// writer across TerminalProgressSubscriber, OutputWriter, and background check
+// goroutines. It intentionally does not implement io.Closer so process stderr
+// is never closed.
+type syncStderrWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncStderrWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
 // runCheckAsyncWithFollow runs check in background and follows/wait for completion
 func runCheckAsyncWithFollow(cmd *cobra.Command, args []string, timeout time.Duration) error {
 	cli.TouchMeaningfulActivity() // idle watchdog: check follow started (avoids cancel during storage/coordinator setup when parent is not zqk)
 	if cmd != nil {
+		if origErr := cmd.ErrOrStderr(); origErr != nil {
+			if _, ok := origErr.(*syncStderrWriter); !ok {
+				cmd.SetErr(&syncStderrWriter{w: origErr})
+			}
+		}
 		fmt.Fprintf(cmd.ErrOrStderr(), "System check starting...\n")
 	}
 	setup, err := prepareAsyncCheckCoordination(cmd, resolveSystemCliContextWithFallback)

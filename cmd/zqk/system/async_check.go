@@ -424,7 +424,7 @@ func showValidationProgress(cmd *cobra.Command, ctx *cli.Context, validator *val
 	enqueuedObjectIDs := make(map[string]bool)
 	// Create a minimal output queue for backward compatibility
 	outputQueue := validation.NewOutputQueue(10000)
-	return showValidationProgressWithMetrics(cmd, ctx, validator, totalTasks, metrics, enqueuedObjectIDs, nil, nil, outputQueue, "")
+	return showValidationProgressWithMetrics(cmd, ctx, validator, totalTasks, metrics, enqueuedObjectIDs, nil, nil, outputQueue, nil, "")
 }
 
 // forceExitIfValidationStuck os.Exits only for a stuck queue. A finished
@@ -448,8 +448,8 @@ func forceExitIfValidationStuck(vpc *ValidationProgressContext, validator *valid
 }
 
 // showValidationProgressWithMetrics displays validation progress with metrics tracking
-func showValidationProgressWithMetrics(cmd *cobra.Command, ctx *cli.Context, validator *validation.AsyncValidator, totalTasks int, metrics *validation.ValidationMetrics, enqueuedObjectIDs map[string]bool, enqueuedObjectInfo map[string]struct{ Kind, FilePath string }, cachedCheckResults map[string]CheckResult, outputQueue *validation.OutputQueue, operationID string) error {
-	vpc, err := initializeValidationProgressContext(cmd, ctx, validator, totalTasks, metrics, enqueuedObjectIDs, enqueuedObjectInfo, cachedCheckResults, outputQueue, operationID)
+func showValidationProgressWithMetrics(cmd *cobra.Command, ctx *cli.Context, validator *validation.AsyncValidator, totalTasks int, metrics *validation.ValidationMetrics, enqueuedObjectIDs map[string]bool, enqueuedObjectInfo map[string]struct{ Kind, FilePath string }, cachedCheckResults map[string]CheckResult, outputQueue *validation.OutputQueue, outputWriter *validation.OutputWriter, operationID string) error {
+	vpc, err := initializeValidationProgressContext(cmd, ctx, validator, totalTasks, metrics, enqueuedObjectIDs, enqueuedObjectInfo, cachedCheckResults, outputQueue, outputWriter, operationID)
 	if err != nil {
 		return err
 	}

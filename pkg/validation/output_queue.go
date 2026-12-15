@@ -214,6 +214,7 @@ type OutputHandler interface {
 
 // WriterOutputHandler writes to an io.Writer
 type WriterOutputHandler struct {
+	mu     sync.Mutex
 	writer io.Writer
 	buf    *syncBuffer // Optional buffering
 }
@@ -234,27 +235,32 @@ func NewWriterOutputHandler(writer io.Writer, buffered bool) *WriterOutputHandle
 
 // Write writes data to the writer
 func (h *WriterOutputHandler) Write(data any) error {
+	if h.buf != nil {
+		switch v := data.(type) {
+		case []byte:
+			_, err := h.buf.Write(v)
+			return err
+		case string:
+			_, err := h.buf.WriteString(v)
+			return err
+		default:
+			_, err := h.buf.WriteString(stringify(v))
+			return err
+		}
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	var err error
 	switch v := data.(type) {
 	case []byte:
-		if h.buf != nil {
-			_, err = h.buf.Write(v)
-		} else {
-			_, err = h.writer.Write(v)
-		}
+		_, err = h.writer.Write(v)
 	case string:
-		if h.buf != nil {
-			_, err = h.buf.WriteString(v)
-		} else {
-			_, err = io.WriteString(h.writer, v)
-		}
+		_, err = io.WriteString(h.writer, v)
 	default:
 		// For other types, convert to string
-		if h.buf != nil {
-			_, err = h.buf.WriteString(stringify(v))
-		} else {
-			_, err = io.WriteString(h.writer, stringify(v))
-		}
+		_, err = io.WriteString(h.writer, stringify(v))
 	}
 	return err
 }
@@ -264,6 +270,8 @@ func (h *WriterOutputHandler) Flush() error {
 	if h.buf != nil {
 		return h.buf.Flush()
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if flusher, ok := h.writer.(interface{ Flush() error }); ok {
 		return flusher.Flush()
 	}
@@ -282,6 +290,8 @@ func (h *WriterOutputHandler) Close() error {
 	if h.buf != nil && (h.buf.writer == os.Stdout || h.buf.writer == os.Stderr || h.buf.writer == os.Stdin) {
 		return nil
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if closer, ok := h.writer.(io.Closer); ok {
 		return closer.Close()
 	}
@@ -291,6 +301,7 @@ func (h *WriterOutputHandler) Close() error {
 // syncBuffer is a thread-safe buffer wrapper
 type syncBuffer struct {
 	mu     sync.Mutex
+	ioMu   sync.Mutex // Serializes underlying writer I/O across concurrent flushes
 	buffer []byte
 	writer io.Writer
 }
@@ -324,6 +335,9 @@ func (sb *syncBuffer) WriteString(s string) (int, error) {
 }
 
 func (sb *syncBuffer) Flush() error {
+	sb.ioMu.Lock()
+	defer sb.ioMu.Unlock()
+
 	var bufferCopy []byte
 	var writer io.Writer
 	if err := concurrency.RunInLockWithLogger(
@@ -342,8 +356,6 @@ func (sb *syncBuffer) Flush() error {
 		},
 	); err != nil {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).
-
-			// Perform I/O outside lock
 			Error("failed to flush sync buffer: %v\n", err).Log()
 		return err
 	}
@@ -351,6 +363,7 @@ func (sb *syncBuffer) Flush() error {
 	if len(bufferCopy) == 0 {
 		return nil
 	}
+	// Perform I/O outside sb.mu while serialized by sb.ioMu
 	_, err := writer.Write(bufferCopy)
 	return err
 }
@@ -358,11 +371,18 @@ func (sb *syncBuffer) Flush() error {
 // OutputWriter handles all I/O operations
 type OutputWriter struct {
 	queue    *OutputQueue
+	mu       sync.RWMutex
 	handlers map[string]OutputHandler // channel_id -> handler
 	ctx      context.Context
 	cancel   context.CancelFunc
 	logger   logging.Logger
 	wg       sync.WaitGroup
+	stopOnce sync.Once
+}
+
+type namedOutputHandler struct {
+	channelID string
+	handler   OutputHandler
 }
 
 // NewOutputWriter creates a new output writer
@@ -379,7 +399,28 @@ func NewOutputWriter(ctx context.Context, queue *OutputQueue, logger logging.Log
 
 // RegisterHandler registers a handler for a channel
 func (ow *OutputWriter) RegisterHandler(channelID string, handler OutputHandler) {
+	ow.mu.Lock()
+	defer ow.mu.Unlock()
 	ow.handlers[channelID] = handler
+}
+
+func (ow *OutputWriter) getHandler(channelID string) OutputHandler {
+	ow.mu.RLock()
+	defer ow.mu.RUnlock()
+	return ow.handlers[channelID]
+}
+
+func (ow *OutputWriter) snapshotHandlers() []namedOutputHandler {
+	ow.mu.RLock()
+	defer ow.mu.RUnlock()
+	snapshot := make([]namedOutputHandler, 0, len(ow.handlers))
+	for channelID, handler := range ow.handlers {
+		snapshot = append(snapshot, namedOutputHandler{
+			channelID: channelID,
+			handler:   handler,
+		})
+	}
+	return snapshot
 }
 
 // Start begins the writer goroutine
@@ -399,6 +440,8 @@ func (ow *OutputWriter) Start() {
 // FIXED: Uses batch dequeue - outer lock acquired once, batch processed without locks
 func (ow *OutputWriter) run() {
 	batchSize := 100 // Process up to 100 items per batch
+	pollTimer := time.NewTimer(10 * time.Millisecond)
+	defer pollTimer.Stop()
 
 	for {
 		select {
@@ -410,15 +453,23 @@ func (ow *OutputWriter) run() {
 			// Acquire outer lock, dequeue batch, release lock
 			batch, ok := ow.queue.DequeueBatch(batchSize)
 			if !ok {
-				// Queue empty - check if we should exit
+				// Queue empty - wait for new data signal, cancellation, or poll fallback
+				if !pollTimer.Stop() {
+					select {
+					case <-pollTimer.C:
+					default:
+					}
+				}
+				pollTimer.Reset(10 * time.Millisecond)
+
 				select {
 				case <-ow.ctx.Done():
 					ow.drainQueue(batchSize)
 					ow.flushAll()
 					return
-				default:
-					// Wait a bit before checking again (avoid busy loop)
-					time.Sleep(10 * time.Millisecond)
+				case <-ow.queue.ready:
+					continue
+				case <-pollTimer.C:
 					continue
 				}
 			}
@@ -440,8 +491,8 @@ func (ow *OutputWriter) drainQueue(batchSize int) {
 
 func (ow *OutputWriter) processBatch(batch []OutputPacket) {
 	for _, packet := range batch {
-		// Route to appropriate handler (no lock held)
-		handler := ow.handlers[packet.ChannelID]
+		// Route to appropriate handler (no lock held during I/O)
+		handler := ow.getHandler(packet.ChannelID)
 		if handler != nil {
 			if err := handler.Write(packet.Data); err != nil {
 				if ow.logger != nil {
@@ -472,11 +523,11 @@ func (ow *OutputWriter) processBatch(batch []OutputPacket) {
 
 // flushAll flushes all registered handlers
 func (ow *OutputWriter) flushAll() {
-	for channelID, handler := range ow.handlers {
-		if err := handler.Flush(); err != nil {
+	for _, entry := range ow.snapshotHandlers() {
+		if err := entry.handler.Flush(); err != nil {
 			if ow.logger != nil {
 				logging.Fluent(ow.logger).Warn("Failed to flush handler on shutdown").
-					String("channel", channelID).
+					String("channel", entry.channelID).
 					WithError(err).
 					Log()
 			}
@@ -484,21 +535,25 @@ func (ow *OutputWriter) flushAll() {
 	}
 }
 
+// Stop cancels the writer loop, drains remaining queued packets, flushes, and
+// closes all registered handlers. Safe to call multiple times.
 func (ow *OutputWriter) Stop() error {
-	ow.cancel()
-	ow.wg.Wait()
+	ow.stopOnce.Do(func() {
+		ow.cancel()
+		ow.wg.Wait()
 
-	// Close all handlers
-	for channelID, handler := range ow.handlers {
-		if err := handler.Close(); err != nil {
-			if ow.logger != nil {
-				logging.Fluent(ow.logger).Warn("Failed to close handler").
-					String("channel", channelID).
-					WithError(err).
-					Log()
+		// Close all handlers
+		for _, entry := range ow.snapshotHandlers() {
+			if err := entry.handler.Close(); err != nil {
+				if ow.logger != nil {
+					logging.Fluent(ow.logger).Warn("Failed to close handler").
+						String("channel", entry.channelID).
+						WithError(err).
+						Log()
+				}
 			}
 		}
-	}
+	})
 	return nil
 }
 

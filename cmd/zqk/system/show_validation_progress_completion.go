@@ -130,6 +130,11 @@ func handleValidationCompletion(vpc *ValidationProgressContext) error {
 	}
 
 	emitValidationFinishTrailer(vpc, actualValidatedCount, finalFailed)
+	if vpc.OutputWriter != nil {
+		// Synchronously drain and stop the background writer before outputResults
+		// writes directly to cmd.ErrOrStderr() / cmd.OutOrStdout().
+		_ = vpc.OutputWriter.Stop()
+	}
 
 	// Emit completion milestone event via coordinator
 	if vpc.ProjectRoot != emptyValue && vpc.StorageProvider != nil {
@@ -610,6 +615,11 @@ func collectAndOutputFinalResults(vpc *ValidationProgressContext) (bool, error) 
 	}
 
 	emitValidationFinishTrailer(vpc, actualValidatedCount, finalCountFailed)
+	if vpc.OutputWriter != nil {
+		// Synchronously drain and stop the background writer before outputResults
+		// writes directly to cmd.ErrOrStderr() / cmd.OutOrStdout().
+		_ = vpc.OutputWriter.Stop()
+	}
 
 	// Handle auto-fix batching if enabled (before outputting results)
 	if shouldAutoFix(vpc.Cmd) {
