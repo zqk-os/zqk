@@ -1,11 +1,18 @@
 package httpapi
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
 func TestWebChat_GetServesEmbeddedHTMLWithSecurityHeaders(t *testing.T) {
@@ -138,5 +145,207 @@ func TestWebChat_AuthGatedFailClosed(t *testing.T) {
 	srv.Handler().ServeHTTP(rr, req)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin on %s: status = %d, want 403", pathWebChat, rr.Code)
+	}
+}
+
+func TestWebChat_OpsConsoleControlsAndBridgeHooks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	srv, err := New(Config{ProjectRoot: root, SkipMCPProbe: true})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	rr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET %s status = %d, want 200", pathWebChat, rr.Code)
+	}
+	if got := rr.Header().Get("Content-Security-Policy"); got != webChatCSP {
+		t.Fatalf("CSP = %q, want %q", got, webChatCSP)
+	}
+
+	body := rr.Body.String()
+	requiredSnippets := []string{
+		// Bridge health strip & DLQ drawer endpoints + badges
+		`id="bridgeHealthStrip"`,
+		`id="dlqDrawer"`,
+		`id="dlqPillBtn"`,
+		`/v1/bridge/status`,
+		`/v1/bridge/dlq?limit=20`,
+		`HMAC Armed`,
+		`Bearer Only`,
+		`DLQ: 0`,
+		// Channel filter pills
+		`id="channelFilterBar"`,
+		`data-channel="all"`,
+		`data-channel="web"`,
+		`data-channel="sms"`,
+		`data-channel="slack"`,
+		`data-channel="telegram"`,
+		`data-channel="agent"`,
+		// Prompt template quick-launch controls
+		`id="quickLaunchBar"`,
+		`data-template="tpm-kickoff"`,
+		`data-template="roadmap-status"`,
+		`data-template="pr-triage"`,
+		`data-template="system-check"`,
+		`zqk go`,
+		`workflow whats-next`,
+		// XSS-safe DOM rendering
+		`textContent`,
+	}
+	for _, snippet := range requiredSnippets {
+		if !strings.Contains(body, snippet) {
+			t.Errorf("upgraded webchat.html missing expected control/hook %q", snippet)
+		}
+	}
+}
+
+func TestWebChat_EndToEndOpsConsoleWorkflow(t *testing.T) {
+	t.Parallel()
+
+	root := setupFeedTestRoot(t, "AGF-webchat-e2e-ops")
+	const (
+		bearerToken   = "webchat-e2e-bearer-token-42"
+		slackSecret   = "webchat-e2e-slack-signing-secret"
+		genericSecret = "webchat-e2e-generic-hmac-secret"
+		egressSecret  = "webchat-e2e-outbound-secret-99"
+	)
+
+	allowlist := bridge.NewSenderAllowlist()
+	if err := allowlist.Allow(bridge.ChannelSlack, "U-WEBCHAT", bridge.IdentityBinding{AccountID: "ACC-webchat-1"}); err != nil {
+		t.Fatalf("allowlist.Allow: %v", err)
+	}
+	gate, err := bridge.NewSecurityGate(
+		allowlist,
+		bridge.NewSlackSignatureVerifier(slackSecret, bridge.ReplayWindowValidator{}),
+		bridge.NewGenericHMACVerifier(genericSecret, bridge.ReplayWindowValidator{}),
+	)
+	if err != nil {
+		t.Fatalf("NewSecurityGate: %v", err)
+	}
+
+	dlqPath := filepath.Join(t.TempDir(), "ops_dlq.jsonl")
+	reg := bridge.NewEgressRegistry()
+	if err := reg.Register(&failingEgressAdapter{
+		ch:  bridge.ChannelSlack,
+		err: errfmt.Errorf("Authorization: Bearer %s failed", egressSecret),
+	}); err != nil {
+		t.Fatalf("reg.Register: %v", err)
+	}
+	router := bridge.NewEgressRouter(bridge.EgressRouterConfig{
+		Registry:       reg,
+		DisableRetries: true,
+		DLQPath:        dlqPath,
+	})
+	_ = router.Dispatch(context.Background(), bridge.EgressMessage{
+		EventID: "EVT-OPS-1",
+		Channel: bridge.ChannelSlack,
+		Summary: "ops dispatch alert",
+		Body:    "bridge health check",
+	})
+
+	srv, err := New(Config{
+		ProjectRoot:    root,
+		Token:          bearerToken,
+		SkipMCPProbe:   true,
+		BridgeSecurity: gate,
+		EgressRouter:   router,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// 1. Unauthenticated requests fail closed across /chat, bridge telemetry, and steer.
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, pathWebChat},
+		{http.MethodGet, pathBridgeStatus},
+		{http.MethodGet, pathBridgeDLQ + "?limit=20"},
+		{http.MethodPost, pathFeedSteer},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.method == http.MethodPost {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rr := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rr, req)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated %s %s: status = %d, want 401", tc.method, tc.path, rr.Code)
+		}
+	}
+
+	// 2. Authenticated GET /chat serves ops console UI with strict CSP.
+	chatReq := httptest.NewRequest(http.MethodGet, pathWebChat, nil)
+	chatReq.Header.Set("Authorization", "Bearer "+bearerToken)
+	chatRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(chatRec, chatReq)
+	if chatRec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status = %d, want 200", pathWebChat, chatRec.Code)
+	}
+	if got := chatRec.Header().Get("Content-Security-Policy"); got != webChatCSP {
+		t.Fatalf("GET %s CSP = %q, want %q", pathWebChat, got, webChatCSP)
+	}
+
+	// 3. Authenticated GET /v1/bridge/status reflects armed security, channels, and DLQ depth with zero secret leakage.
+	statusReq := httptest.NewRequest(http.MethodGet, pathBridgeStatus, nil)
+	statusReq.Header.Set("Authorization", "Bearer "+bearerToken)
+	statusRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(statusRec, statusReq)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status = %d, want 200 (%s)", pathBridgeStatus, statusRec.Code, statusRec.Body.String())
+	}
+	for _, secret := range []string{bearerToken, slackSecret, genericSecret, egressSecret, dlqPath} {
+		if strings.Contains(statusRec.Body.String(), secret) {
+			t.Fatalf("status leaked secret %q", secret)
+		}
+	}
+	var statusResp BridgeStatusResponse
+	if err := json.Unmarshal(statusRec.Body.Bytes(), &statusResp); err != nil {
+		t.Fatalf("decode bridge status: %v", err)
+	}
+	if !statusResp.SecurityEnabled || !statusResp.EgressEnabled || statusResp.DLQDepth != 1 {
+		t.Fatalf("unexpected bridge status: %+v", statusResp)
+	}
+
+	// 4. Authenticated GET /v1/bridge/dlq?limit=20 returns strictly redacted DLQ entry.
+	dlqReq := httptest.NewRequest(http.MethodGet, pathBridgeDLQ+"?limit=20", nil)
+	dlqReq.Header.Set("Authorization", "Bearer "+bearerToken)
+	dlqRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(dlqRec, dlqReq)
+	if dlqRec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status = %d, want 200 (%s)", pathBridgeDLQ, dlqRec.Code, dlqRec.Body.String())
+	}
+	if strings.Contains(dlqRec.Body.String(), egressSecret) || strings.Contains(dlqRec.Body.String(), bearerToken) {
+		t.Fatalf("DLQ response leaked sensitive credential: %s", dlqRec.Body.String())
+	}
+	var dlqResp BridgeDLQResponse
+	if err := json.Unmarshal(dlqRec.Body.Bytes(), &dlqResp); err != nil {
+		t.Fatalf("decode bridge DLQ: %v", err)
+	}
+	if dlqResp.Returned != 1 || dlqResp.Total != 1 || dlqResp.Truncated {
+		t.Fatalf("unexpected DLQ counts: %+v", dlqResp)
+	}
+
+	// 5. Authenticated POST /v1/feed/steer dispatches quick-launch prompt template cleanly.
+	steerPayload := `{"message":"zqk go — initialize session and inspect workflow whats-next","agent_id":"webchat-ui","to_agent_id":"cursor-tpm","await_peer_ack":true}`
+	steerReq := httptest.NewRequest(http.MethodPost, pathFeedSteer, bytes.NewBufferString(steerPayload))
+	steerReq.Header.Set("Authorization", "Bearer "+bearerToken)
+	steerReq.Header.Set("Content-Type", "application/json")
+	steerRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(steerRec, steerReq)
+	if steerRec.Code != http.StatusOK {
+		t.Fatalf("POST %s: status = %d, want 200 (%s)", pathFeedSteer, steerRec.Code, steerRec.Body.String())
+	}
+	var steerResp map[string]any
+	if err := json.Unmarshal(steerRec.Body.Bytes(), &steerResp); err != nil {
+		t.Fatalf("decode steer response: %v", err)
+	}
+	if evID, _ := steerResp["event_id"].(string); strings.TrimSpace(evID) == "" {
+		t.Fatalf("expected non-empty event_id from steer, got %+v", steerResp)
 	}
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZQK Agent Feed — Web Chat</title>
+<title>ZQK Agent Feed — Web Chat Ops Console</title>
 <style>
   :root {
     --bg: #0d1117;
@@ -154,6 +154,201 @@
   button.ack-btn:hover:not(:disabled) {
     background: rgba(63, 185, 80, 0.24);
   }
+  button.compact {
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  /* Bridge Health Strip */
+  .ops-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 16px;
+    background: #12171e;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .bridge-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .strip-label {
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-right: 2px;
+  }
+  .bridge-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .bridge-badge .b-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .bridge-badge.active {
+    color: var(--green);
+    border-color: rgba(63, 185, 80, 0.4);
+    background: rgba(63, 185, 80, 0.08);
+  }
+  .bridge-badge.active .b-dot { background: var(--green); }
+  .bridge-badge.warn {
+    color: var(--amber);
+    border-color: rgba(210, 153, 34, 0.45);
+    background: rgba(210, 153, 34, 0.08);
+  }
+  .bridge-badge.warn .b-dot { background: var(--amber); }
+  .bridge-badge.armed {
+    color: var(--accent);
+    border-color: rgba(88, 166, 255, 0.45);
+    background: rgba(88, 166, 255, 0.08);
+  }
+  .bridge-badge.armed .b-dot { background: var(--accent); }
+
+  .bridge-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  button.dlq-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  button.dlq-pill.has-items {
+    color: var(--amber);
+    border-color: rgba(210, 153, 34, 0.5);
+    background: rgba(210, 153, 34, 0.12);
+  }
+  button.dlq-pill.open {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+
+  /* Inline DLQ Drawer */
+  .dlq-drawer {
+    display: none;
+    background: #11161d;
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+  .dlq-drawer.visible { display: block; }
+  .dlq-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .dlq-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .dlq-meta {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .dlq-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .dlq-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--amber);
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+  .dlq-item-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .dlq-err {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #ffa198;
+    word-break: break-word;
+  }
+  .dlq-msg {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 3px;
+    word-break: break-word;
+  }
+
+  /* Channel Filter Bar */
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .filter-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button.filter-pill {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  button.filter-pill:hover {
+    color: var(--text);
+    border-color: #484f58;
+  }
+  button.filter-pill.active {
+    background: rgba(88, 166, 255, 0.16);
+    border-color: rgba(88, 166, 255, 0.6);
+    color: var(--accent-hover);
+  }
+  .filter-count {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+  }
 
   .banner {
     display: none;
@@ -241,6 +436,11 @@
     color: var(--amber);
     border-color: rgba(210, 153, 34, 0.4);
   }
+  .badge.channel-tag {
+    color: var(--accent);
+    border-color: rgba(88, 166, 255, 0.35);
+    text-transform: uppercase;
+  }
   .msg-right {
     display: flex;
     align-items: center;
@@ -265,6 +465,33 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .quick-launch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(48, 54, 61, 0.65);
+  }
+  .quick-launch-btns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button.template-btn {
+    padding: 3px 9px;
+    font-size: 12px;
+    border-radius: 6px;
+    background: rgba(88, 166, 255, 0.08);
+    border-color: rgba(88, 166, 255, 0.35);
+    color: var(--accent-hover);
+  }
+  button.template-btn:hover:not(:disabled) {
+    background: rgba(88, 166, 255, 0.18);
+    border-color: rgba(88, 166, 255, 0.6);
   }
   .compose-row {
     display: flex;
@@ -292,6 +519,7 @@
   @media (max-width: 640px) {
     .app { border-left: none; border-right: none; }
     header { padding: 10px 12px; }
+    .ops-strip, .filter-bar, .dlq-drawer { padding: 8px 12px; }
     main.stream { padding: 12px; }
     footer.compose { padding: 10px 12px; }
     .controls { width: 100%; }
@@ -329,11 +557,63 @@
     </div>
   </header>
 
+  <section id="bridgeHealthStrip" class="ops-strip" aria-label="Bridge health telemetry">
+    <div id="bridgeBadges" class="bridge-badges">
+      <span class="strip-label">Bridges</span>
+      <span id="securityGateBadge" class="bridge-badge"><span class="b-dot"></span><span>Bearer Only</span></span>
+      <span id="channelBadges"></span>
+    </div>
+    <div class="bridge-actions">
+      <button id="dlqPillBtn" type="button" class="dlq-pill" aria-expanded="false" aria-controls="dlqDrawer">DLQ: 0</button>
+      <button id="refreshBridgeBtn" type="button" class="compact" title="Refresh bridge health">Refresh</button>
+    </div>
+  </section>
+
+  <section id="dlqDrawer" class="dlq-drawer" aria-label="Dead-letter queue entries">
+    <div class="dlq-header">
+      <div>
+        <span class="dlq-title">Bridge Dead-Letter Queue (Redacted)</span>
+        <span id="dlqMeta" class="dlq-meta"></span>
+      </div>
+      <div class="bridge-actions">
+        <button id="refreshDlqBtn" type="button" class="compact">Reload</button>
+        <button id="closeDlqBtn" type="button" class="compact">Close</button>
+      </div>
+    </div>
+    <div id="dlqList" class="dlq-list"></div>
+  </section>
+
+  <nav id="channelFilterBar" class="filter-bar" aria-label="Channel filters">
+    <div class="filter-pills" role="group" aria-label="Filter feed by channel">
+      <span class="strip-label">Channel</span>
+      <button type="button" class="filter-pill active" data-channel="all" aria-pressed="true">All</button>
+      <button type="button" class="filter-pill" data-channel="web" aria-pressed="false">Web</button>
+      <button type="button" class="filter-pill" data-channel="sms" aria-pressed="false">SMS</button>
+      <button type="button" class="filter-pill" data-channel="slack" aria-pressed="false">Slack</button>
+      <button type="button" class="filter-pill" data-channel="telegram" aria-pressed="false">Telegram</button>
+      <button type="button" class="filter-pill" data-channel="agent" aria-pressed="false">Agent</button>
+    </div>
+    <span id="filterSummary" class="filter-count">0 visible</span>
+  </nav>
+
   <div id="errorBanner" class="banner" role="alert"></div>
 
   <main id="stream" class="stream" aria-live="polite"></main>
 
   <footer class="compose">
+    <div id="quickLaunchBar" class="quick-launch" aria-label="Prompt template quick-launch">
+      <div id="quickLaunchBtns" class="quick-launch-btns">
+        <span class="strip-label">Quick-Launch</span>
+        <button type="button" class="template-btn" data-template="tpm-kickoff">TPM Kick-Off</button>
+        <button type="button" class="template-btn" data-template="roadmap-status">Roadmap Status</button>
+        <button type="button" class="template-btn" data-template="pr-triage">PR Triage</button>
+        <button type="button" class="template-btn" data-template="system-check">System Check</button>
+      </div>
+      <label class="inline" title="Send immediately when clicking a quick-launch template">
+        <input id="quickLaunchAutoSend" type="checkbox">
+        Instant send
+      </label>
+    </div>
     <div class="compose-meta">
       <label class="inline">
         Target Seat
@@ -360,6 +640,19 @@
   var SEAT_KEY = 'zqk_feed_active_seat';
   var DEFAULT_PERSONA = 'PER-WEBCHAT-OPERATOR';
   var POLL_MS = 3000;
+  var BRIDGE_POLL_MS = 15000;
+  var BRIDGE_CHANNELS = [
+    { id: 'sms', label: 'SMS' },
+    { id: 'slack', label: 'Slack' },
+    { id: 'telegram', label: 'Telegram' },
+    { id: 'generic', label: 'Generic' }
+  ];
+  var PROMPT_TEMPLATES = {
+    'tpm-kickoff': 'zqk go — initialize session, inspect workflow whats-next, and claim the highest-priority backlog item.',
+    'roadmap-status': 'Run zqk workflow whats-next and report active priority plan progress, blockers, and next milestone.',
+    'pr-triage': 'Audit open PRs, check CI and zqk-vet status, and triage any blocking review feedback or test flakes.',
+    'system-check': 'Verify agent feed bridge health, DLQ depth, MCP seat connectivity, and test suite baseline.'
+  };
 
   var statusPill = document.getElementById('statusPill');
   var statusText = document.getElementById('statusText');
@@ -368,6 +661,19 @@
   var tokenInputEl = document.getElementById('tokenInput');
   var saveTokenBtn = document.getElementById('saveTokenBtn');
   var clearTokenBtn = document.getElementById('clearTokenBtn');
+  var securityGateBadge = document.getElementById('securityGateBadge');
+  var channelBadgesEl = document.getElementById('channelBadges');
+  var dlqPillBtn = document.getElementById('dlqPillBtn');
+  var refreshBridgeBtn = document.getElementById('refreshBridgeBtn');
+  var dlqDrawer = document.getElementById('dlqDrawer');
+  var dlqMeta = document.getElementById('dlqMeta');
+  var dlqList = document.getElementById('dlqList');
+  var refreshDlqBtn = document.getElementById('refreshDlqBtn');
+  var closeDlqBtn = document.getElementById('closeDlqBtn');
+  var channelFilterBar = document.getElementById('channelFilterBar');
+  var filterSummary = document.getElementById('filterSummary');
+  var quickLaunchBar = document.getElementById('quickLaunchBar');
+  var quickLaunchAutoSend = document.getElementById('quickLaunchAutoSend');
   var errorBanner = document.getElementById('errorBanner');
   var streamEl = document.getElementById('stream');
   var messageInput = document.getElementById('messageInput');
@@ -376,8 +682,17 @@
   var eventsById = Object.create(null);
   var eventOrder = [];
   var ackedIds = Object.create(null);
+  var activeChannelFilter = 'all';
+  var dlqDrawerOpen = false;
   var sseAbort = null;
   var pollTimer = null;
+  var bridgePollTimer = null;
+
+  function clearChildren(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
 
   function getToken() {
     try {
@@ -442,6 +757,39 @@
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
+  function classifyEventChannel(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return 'agent';
+    }
+    var explicit = String(raw.channel || (raw.metadata && raw.metadata.channel) || '').trim().toLowerCase();
+    if (explicit === 'sms' || explicit === 'twilio') {
+      return 'sms';
+    }
+    if (explicit === 'slack') {
+      return 'slack';
+    }
+    if (explicit === 'telegram') {
+      return 'telegram';
+    }
+    if (explicit === 'web' || explicit === 'webchat') {
+      return 'web';
+    }
+    var combined = (String(raw.agent_id || raw.from_agent_id || raw.sender || '') + ' ' + String(raw.to_agent_id || '')).toLowerCase();
+    if (combined.indexOf('sms') !== -1 || combined.indexOf('twilio') !== -1) {
+      return 'sms';
+    }
+    if (combined.indexOf('slack') !== -1) {
+      return 'slack';
+    }
+    if (combined.indexOf('telegram') !== -1 || combined.indexOf('tg-') !== -1) {
+      return 'telegram';
+    }
+    if (combined.indexOf('webchat') !== -1) {
+      return 'web';
+    }
+    return 'agent';
+  }
+
   function normalizeEvent(raw, unacked) {
     if (!raw || typeof raw !== 'object') {
       return null;
@@ -452,11 +800,13 @@
     var evType = raw.event_type || 'mesh_status';
     var body = raw.message || raw.summary || '';
     var ts = raw.timestamp || new Date().toISOString();
+    var ch = classifyEventChannel(raw);
     return {
       event_id: String(id),
       agent_id: String(sender),
       to_agent_id: String(target),
       event_type: String(evType),
+      channel: String(ch),
       message: String(body),
       timestamp: String(ts),
       unacked: Boolean(unacked) && !ackedIds[id]
@@ -475,30 +825,260 @@
     eventsById[ev.event_id] = ev;
   }
 
-  function renderStream() {
-    while (streamEl.firstChild) {
-      streamEl.removeChild(streamEl.firstChild);
+  function renderBridgeStatus(data) {
+    var secEnabled = Boolean(data && data.security_enabled);
+    securityGateBadge.className = 'bridge-badge ' + (secEnabled ? 'armed' : 'warn');
+    clearChildren(securityGateBadge);
+    var secDot = document.createElement('span');
+    secDot.className = 'b-dot';
+    var secLabel = document.createElement('span');
+    secLabel.textContent = secEnabled ? 'HMAC Armed' : 'Bearer Only';
+    securityGateBadge.appendChild(secDot);
+    securityGateBadge.appendChild(secLabel);
+
+    var ingressSet = Object.create(null);
+    var egressSet = Object.create(null);
+    var ingressList = (data && Array.isArray(data.ingress_channels)) ? data.ingress_channels : [];
+    var egressList = (data && Array.isArray(data.egress_channels)) ? data.egress_channels : [];
+    for (var i = 0; i < ingressList.length; i++) {
+      ingressSet[String(ingressList[i]).toLowerCase()] = true;
     }
-    if (eventOrder.length === 0) {
+    for (var j = 0; j < egressList.length; j++) {
+      egressSet[String(egressList[j]).toLowerCase()] = true;
+    }
+
+    clearChildren(channelBadgesEl);
+    for (var k = 0; k < BRIDGE_CHANNELS.length; k++) {
+      var ch = BRIDGE_CHANNELS[k];
+      var hasIn = Boolean(ingressSet[ch.id]);
+      var hasOut = Boolean(egressSet[ch.id]);
+      var mode = 'OFF';
+      var cls = 'bridge-badge';
+      if (hasIn && hasOut) {
+        mode = 'IN/OUT';
+        cls += ' active';
+      } else if (hasIn) {
+        mode = 'IN';
+        cls += ' active';
+      } else if (hasOut) {
+        mode = 'OUT';
+        cls += ' active';
+      }
+      var badge = document.createElement('span');
+      badge.className = cls;
+      badge.setAttribute('data-bridge-channel', ch.id);
+      var dot = document.createElement('span');
+      dot.className = 'b-dot';
+      var txt = document.createElement('span');
+      txt.textContent = ch.label + ': ' + mode;
+      badge.appendChild(dot);
+      badge.appendChild(txt);
+      channelBadgesEl.appendChild(badge);
+    }
+
+    var depth = (data && typeof data.dlq_depth === 'number') ? data.dlq_depth : 0;
+    dlqPillBtn.textContent = 'DLQ: ' + depth;
+    dlqPillBtn.className = 'dlq-pill' + (depth > 0 ? ' has-items' : '') + (dlqDrawerOpen ? ' open' : '');
+  }
+
+  function fetchBridgeStatus() {
+    return fetch('/v1/bridge/status', {
+      method: 'GET',
+      headers: authHeaders(false)
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        stopBridgePolling();
+        renderBridgeStatus(null);
+        return;
+      }
+      if (!resp.ok) {
+        return;
+      }
+      return resp.json().then(function (data) {
+        renderBridgeStatus(data);
+      });
+    }).catch(function () {
+      // Keep last known telemetry state when offline.
+    });
+  }
+
+  function stopBridgePolling() {
+    if (bridgePollTimer !== null) {
+      clearInterval(bridgePollTimer);
+      bridgePollTimer = null;
+    }
+  }
+
+  function startBridgePolling() {
+    stopBridgePolling();
+    fetchBridgeStatus();
+    bridgePollTimer = setInterval(fetchBridgeStatus, BRIDGE_POLL_MS);
+  }
+
+  function renderDLQEntries(data) {
+    clearChildren(dlqList);
+    var entries = (data && Array.isArray(data.entries)) ? data.entries : [];
+    var total = (data && typeof data.total === 'number') ? data.total : entries.length;
+    var truncated = Boolean(data && data.truncated);
+    dlqMeta.textContent = ' (' + entries.length + ' of ' + total + (truncated ? ', truncated' : '') + ')';
+
+    if (entries.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'hint';
+      empty.textContent = 'No dead-lettered bridge deliveries.';
+      dlqList.appendChild(empty);
+      return;
+    }
+
+    for (var i = 0; i < entries.length; i++) {
+      var entry = entries[i] || {};
+      var msg = entry.message || {};
+      var item = document.createElement('div');
+      item.className = 'dlq-item';
+
+      var top = document.createElement('div');
+      top.className = 'dlq-item-top';
+
+      var left = document.createElement('div');
+      left.className = 'msg-route';
+
+      var chBadge = document.createElement('span');
+      chBadge.className = 'badge channel-tag';
+      chBadge.textContent = String(entry.channel || 'unknown');
+      left.appendChild(chBadge);
+
+      if (msg.event_id) {
+        var idSpan = document.createElement('span');
+        idSpan.className = 'seat';
+        idSpan.textContent = String(msg.event_id);
+        left.appendChild(idSpan);
+      }
+
+      var attemptsBadge = document.createElement('span');
+      attemptsBadge.className = 'badge';
+      attemptsBadge.textContent = 'attempts: ' + String(entry.attempts || 0);
+      left.appendChild(attemptsBadge);
+
+      var tsSpan = document.createElement('span');
+      tsSpan.className = 'msg-time';
+      tsSpan.textContent = formatTimestamp(entry.dead_lettered_at);
+
+      top.appendChild(left);
+      top.appendChild(tsSpan);
+      item.appendChild(top);
+
+      if (entry.error) {
+        var errEl = document.createElement('div');
+        errEl.className = 'dlq-err';
+        errEl.textContent = String(entry.error);
+        item.appendChild(errEl);
+      }
+
+      var preview = msg.summary || msg.body || '';
+      if (preview) {
+        var msgEl = document.createElement('div');
+        msgEl.className = 'dlq-msg';
+        msgEl.textContent = String(preview);
+        item.appendChild(msgEl);
+      }
+
+      dlqList.appendChild(item);
+    }
+  }
+
+  function fetchBridgeDLQ() {
+    clearChildren(dlqList);
+    var loading = document.createElement('div');
+    loading.className = 'hint';
+    loading.textContent = 'Loading redacted DLQ entries...';
+    dlqList.appendChild(loading);
+
+    return fetch('/v1/bridge/dlq?limit=20', {
+      method: 'GET',
+      headers: authHeaders(false)
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        throw new Error('Unauthorized (401)');
+      }
+      if (!resp.ok) {
+        throw new Error('HTTP ' + resp.status);
+      }
+      return resp.json().then(function (data) {
+        renderDLQEntries(data);
+      });
+    }).catch(function (err) {
+      clearChildren(dlqList);
+      var fail = document.createElement('div');
+      fail.className = 'dlq-err';
+      fail.textContent = 'Failed to load DLQ: ' + err.message;
+      dlqList.appendChild(fail);
+    });
+  }
+
+  function setDLQDrawerOpen(open) {
+    dlqDrawerOpen = Boolean(open);
+    dlqDrawer.className = 'dlq-drawer' + (dlqDrawerOpen ? ' visible' : '');
+    dlqPillBtn.setAttribute('aria-expanded', dlqDrawerOpen ? 'true' : 'false');
+    if (dlqDrawerOpen) {
+      dlqPillBtn.classList.add('open');
+      fetchBridgeDLQ();
+    } else {
+      dlqPillBtn.classList.remove('open');
+    }
+  }
+
+  function setChannelFilter(channel) {
+    activeChannelFilter = channel || 'all';
+    var buttons = channelFilterBar.querySelectorAll('button.filter-pill');
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      var isMatch = btn.getAttribute('data-channel') === activeChannelFilter;
+      btn.className = 'filter-pill' + (isMatch ? ' active' : '');
+      btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+    }
+    renderStream();
+  }
+
+  function renderStream() {
+    clearChildren(streamEl);
+
+    var visibleEvents = [];
+    for (var i = 0; i < eventOrder.length; i++) {
+      var candidate = eventsById[eventOrder[i]];
+      if (!candidate) {
+        continue;
+      }
+      if (activeChannelFilter !== 'all' && candidate.channel !== activeChannelFilter) {
+        continue;
+      }
+      visibleEvents.push(candidate);
+    }
+
+    filterSummary.textContent = visibleEvents.length + ' of ' + eventOrder.length + ' visible';
+
+    if (visibleEvents.length === 0) {
       var empty = document.createElement('div');
       empty.className = 'empty-state';
       var title = document.createElement('strong');
-      title.textContent = 'No feed messages yet';
       var desc = document.createElement('span');
-      desc.textContent = 'Send a steer message below or wait for incoming agent events.';
+      if (eventOrder.length === 0) {
+        title.textContent = 'No feed messages yet';
+        desc.textContent = 'Send a steer message below, use a Quick-Launch template, or wait for incoming agent events.';
+      } else {
+        title.textContent = 'No messages in ' + activeChannelFilter.toUpperCase() + ' filter';
+        desc.textContent = 'Buffered events remain preserved. Switch back to All to inspect the full stream.';
+      }
       empty.appendChild(title);
       empty.appendChild(desc);
       streamEl.appendChild(empty);
       return;
     }
 
-    for (var i = 0; i < eventOrder.length; i++) {
-      var ev = eventsById[eventOrder[i]];
-      if (!ev) {
-        continue;
-      }
+    for (var j = 0; j < visibleEvents.length; j++) {
+      var ev = visibleEvents[j];
       var card = document.createElement('article');
       card.className = 'msg-card' + (ev.unacked ? ' unacked' : (ackedIds[ev.event_id] ? ' acked' : ''));
+      card.setAttribute('data-channel', ev.channel);
 
       var meta = document.createElement('div');
       meta.className = 'msg-meta';
@@ -519,6 +1099,11 @@
       toSpan.className = 'seat target';
       toSpan.textContent = ev.to_agent_id || 'broadcast';
       route.appendChild(toSpan);
+
+      var chTag = document.createElement('span');
+      chTag.className = 'badge channel-tag';
+      chTag.textContent = ev.channel;
+      route.appendChild(chTag);
 
       var badge = document.createElement('span');
       badge.className = 'badge ' + ev.event_type;
@@ -579,6 +1164,7 @@
         setStatus('err', 'Auth Required');
         showError('Unauthorized (401): enter a valid Bearer token and click Connect.');
         stopPolling();
+        stopBridgePolling();
         return;
       }
       if (!resp.ok) {
@@ -637,6 +1223,7 @@
     }
 
     fetchPending();
+    startBridgePolling();
 
     fetch('/v1/feed/stream', {
       method: 'GET',
@@ -646,6 +1233,7 @@
       if (resp.status === 401) {
         setStatus('err', 'Auth Required');
         showError('Unauthorized (401): enter a valid Bearer token and click Connect.');
+        stopBridgePolling();
         return;
       }
       if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') {
@@ -728,6 +1316,7 @@
           agent_id: data.agent_id || sender,
           to_agent_id: target,
           event_type: 'mesh_status',
+          channel: 'web',
           message: text,
           timestamp: new Date().toISOString()
         }, false));
@@ -775,6 +1364,18 @@
     });
   }
 
+  function applyQuickLaunchTemplate(templateKey) {
+    var promptText = PROMPT_TEMPLATES[templateKey];
+    if (!promptText) {
+      return;
+    }
+    messageInput.value = promptText;
+    messageInput.focus();
+    if (quickLaunchAutoSend && quickLaunchAutoSend.checked) {
+      sendSteer();
+    }
+  }
+
   saveTokenBtn.addEventListener('click', function () {
     setToken(tokenInputEl.value);
     connectSSE();
@@ -791,6 +1392,32 @@
       window.sessionStorage.setItem(SEAT_KEY, getActiveSeat());
     } catch (_) {}
     connectSSE();
+  });
+
+  refreshBridgeBtn.addEventListener('click', fetchBridgeStatus);
+
+  dlqPillBtn.addEventListener('click', function () {
+    setDLQDrawerOpen(!dlqDrawerOpen);
+  });
+
+  refreshDlqBtn.addEventListener('click', fetchBridgeDLQ);
+
+  closeDlqBtn.addEventListener('click', function () {
+    setDLQDrawerOpen(false);
+  });
+
+  channelFilterBar.addEventListener('click', function (e) {
+    var target = e.target;
+    if (target && target.classList && target.classList.contains('filter-pill')) {
+      setChannelFilter(target.getAttribute('data-channel'));
+    }
+  });
+
+  quickLaunchBar.addEventListener('click', function (e) {
+    var target = e.target;
+    if (target && target.classList && target.classList.contains('template-btn')) {
+      applyQuickLaunchTemplate(target.getAttribute('data-template'));
+    }
   });
 
   steerBtn.addEventListener('click', sendSteer);
@@ -811,6 +1438,7 @@
     }
   } catch (_) {}
 
+  renderBridgeStatus(null);
   renderStream();
   connectSSE();
 })();
