@@ -25,6 +25,7 @@ const (
 	// can tell them apart from steering events with real correspondence.
 	wakeStubBodyPrefix = "[wake/notify] "
 
+	initFeedScannerBufBytes = 64 * 1024
 	maxFeedScannerLineBytes = 4 * 1024 * 1024
 )
 
@@ -114,7 +115,7 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 	}
 
 	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 0, 64*1024), maxFeedScannerLineBytes)
+	scanner.Buffer(make([]byte, 0, initFeedScannerBufBytes), maxFeedScannerLineBytes)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var resp map[string]any

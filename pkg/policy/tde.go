@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/infrastructure/crypto"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // NeurologicalGovernance defines the cognitive state requirements for an execution.
@@ -93,8 +94,8 @@ func (tde *TrustDomainEnvelope) Verify() error {
 		return fmt.Errorf("invalid TDE signature")
 	}
 
-	if strings.TrimSpace(tde.Scope) == "" {
-		return fmt.Errorf("TDE lacks scope")
+	if err := strutil.ErrorOnBlank(tde.Scope, "TDE lacks scope"); err != nil {
+		return err
 	}
 	if len(tde.AllowedNamespaces) == 0 {
 		return fmt.Errorf("TDE must specify at least one allowed namespace")
@@ -116,8 +117,8 @@ func (tde *TrustDomainEnvelope) Verify() error {
 	if conf < 0.75 {
 		return fmt.Errorf("ABORT: Neurological confidence too low (< 0.75) for TDE transport")
 	}
-	if strings.TrimSpace(tde.Neurological.DecisionBranch) == "" {
-		return fmt.Errorf("ABORT: Neurological DecisionBranch required for TDE transport")
+	if err := strutil.ErrorOnBlank(tde.Neurological.DecisionBranch, "ABORT: Neurological DecisionBranch required for TDE transport"); err != nil {
+		return err
 	}
 
 	return nil

@@ -1235,10 +1235,13 @@ func trimJobLogFileIfNeeded(logFilePath string, maxLines int) {
 	if err != nil {
 		return
 	}
-	const maxJobLogLineBytes = 4 * 1024 * 1024
+	const (
+		initJobLogScannerBufBytes = 64 * 1024
+		maxJobLogLineBytes        = 4 * 1024 * 1024
+	)
 	var lines []string
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), maxJobLogLineBytes)
+	sc.Buffer(make([]byte, 0, initJobLogScannerBufBytes), maxJobLogLineBytes)
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.TrimSpace(line) != emptyValue {

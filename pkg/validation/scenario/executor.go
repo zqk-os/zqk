@@ -14,6 +14,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/pipeline"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -135,8 +136,8 @@ func (e *Executor) executeCommand(ctx context.Context, step Step) (string, error
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if strings.TrimSpace(step.Command) == "" {
-		return "", fmt.Errorf("command cannot be empty")
+	if err := strutil.ErrorOnBlank(step.Command, "command cannot be empty"); err != nil {
+		return "", err
 	}
 	cmd := execwrap.CommandContext(ctx, step.Command, step.Args...)
 
@@ -197,8 +198,8 @@ func (e *Executor) executeRegex(step Step, previousOutput string) error {
 }
 
 func (e *Executor) executeExists(step Step) error {
-	if strings.TrimSpace(step.Target) == "" {
-		return fmt.Errorf("exists target cannot be empty")
+	if err := strutil.ErrorOnBlank(step.Target, "exists target cannot be empty"); err != nil {
+		return err
 	}
 
 	_, err := fileutil.Stat(step.Target)

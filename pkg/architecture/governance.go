@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -57,8 +58,8 @@ func ClassifyLayer(pkgPath string) Layer {
 
 // ValidateFileComplexity inspects a Go source file against line limit budgets.
 func ValidateFileComplexity(path string, maxLines int) (int, error) {
-	if strings.TrimSpace(path) == "" {
-		return 0, errors.New("file path must be non-empty")
+	if err := strutil.ErrorOnBlank(path, "file path must be non-empty"); err != nil {
+		return 0, err
 	}
 	if maxLines <= 0 {
 		return 0, fmt.Errorf("maxLines must be positive, got %d", maxLines)
@@ -79,8 +80,8 @@ func ValidateFileComplexity(path string, maxLines int) (int, error) {
 
 // ParsePackageSummary parses package info and checks AST compilability.
 func ParsePackageSummary(dir string) (*PackageMetadata, error) {
-	if strings.TrimSpace(dir) == "" {
-		return nil, errors.New("directory must be non-empty")
+	if err := strutil.ErrorOnBlank(dir, "directory must be non-empty"); err != nil {
+		return nil, err
 	}
 	fset := token.NewFileSet()
 	filter := func(fi fs.FileInfo) bool {

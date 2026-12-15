@@ -19,6 +19,11 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const (
+	initBundleProgressScannerBufBytes = 64 * 1024
+	maxBundleProgressScannerLineBytes = 4 * 1024 * 1024
+)
+
 // NewSchedulerBundleProgressCmd wires the bundle-progress command.
 func NewSchedulerBundleProgressCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewSchedulerBundleProgressCommandBuilder()
@@ -106,7 +111,7 @@ func readBundleProgress(projectRoot string) ([]bundleProgressRow, error) {
 	defer f.Close()
 
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	sc.Buffer(make([]byte, 0, initBundleProgressScannerBufBytes), maxBundleProgressScannerLineBytes)
 	eventsByJob := map[string][]map[string]any{}
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())

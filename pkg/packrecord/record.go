@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -44,8 +45,8 @@ func Install(src, projectRoot string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	if strings.TrimSpace(projectRoot) == "" {
-		return Manifest{}, fmt.Errorf("pack record: project root is empty")
+	if err := strutil.ErrorOnBlank(projectRoot, "pack record: project root is empty"); err != nil {
+		return Manifest{}, err
 	}
 	dest := recordDir(projectRoot, vp.manifest.Name)
 	if _, err := fileutil.Stat(dest); err == nil {
