@@ -12,6 +12,8 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+const initLifecycleWALScannerBufBytes = 64 * 1024
+
 // WALObjectState captures the latest journaled lifecycle state for an object
 // observed in .zqk/wal/lifecycle_events.wal.
 type WALObjectState struct {
@@ -135,7 +137,7 @@ func scanLifecycleWALStatuses(walPath string) (map[string]WALObjectState, error)
 
 	states := make(map[string]WALObjectState)
 	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), maxLifecycleWALLineSize)
+	scanner.Buffer(make([]byte, 0, initLifecycleWALScannerBufBytes), maxLifecycleWALLineSize)
 
 	for scanner.Scan() {
 		line := scanner.Bytes()

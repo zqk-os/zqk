@@ -13,6 +13,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/eval"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
@@ -470,8 +471,8 @@ func readStructuredEvalBytes(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(string(data)) == "" {
-		return nil, fmt.Errorf("file is empty")
+	if err := strutil.ErrorOnBlank(string(data), "file is empty"); err != nil {
+		return nil, err
 	}
 	return data, nil
 }

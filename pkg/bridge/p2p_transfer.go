@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/infrastructure/hts"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/policy"
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // P2PTransferProtocol manages the movement of DataCells between kernels.
@@ -39,8 +40,8 @@ func (p *P2PTransferProtocol) Transfer(ctx context.Context, sourceID string, tar
 		return fmt.Errorf("refusing to transfer nil cell")
 	}
 	cellID, _ := cell.Metadata["cell_id"].(string)
-	if strings.TrimSpace(cellID) == "" {
-		return fmt.Errorf("refusing to transfer cell without string cell_id metadata")
+	if err := strutil.ErrorOnBlank(cellID, "refusing to transfer cell without string cell_id metadata"); err != nil {
+		return err
 	}
 
 	// 1. Sign locally if a signer is available

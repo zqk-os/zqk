@@ -16,6 +16,8 @@ import (
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
+const initQueryScannerBufBytes = 64 * 1024
+
 // RunInteractiveREPL starts an interactive ZPARQL query console.
 func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualize bool) error {
 	in := cmd.InOrStdin()
@@ -40,7 +42,7 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 	fmt.Fprintf(out, "✓ Indexed %d node(s) across kernel entities (%v).\n\n", len(allNodeIDs), time.Since(indexStart).Round(time.Millisecond))
 
 	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64*1024), maxQueryInputBytes)
+	scanner.Buffer(make([]byte, 0, initQueryScannerBufBytes), maxQueryInputBytes)
 	var queryBuffer strings.Builder
 	visualizeMode := defaultVisualize
 	currentFormat := "table"
