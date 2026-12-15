@@ -112,7 +112,7 @@ func newTestHarness(t *testing.T, approvers []string) *approvalTestHarness {
 		signer:      signer,
 		auditLog:    auditLog,
 		privBroker:  pb,
-		now:         time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
+		now:         time.Now().UTC(),
 	}
 
 	apBridge, err := approval.NewCapabilityApprovalBridge(approval.Config{
