@@ -36,7 +36,7 @@ func TestWarmCASIndexesFromCache_Isolated(t *testing.T) {
 
 	// Per-project queue so flush only waits for this test's work (no global queue contention).
 	caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
-	defer caspkg.SetListingIndexWriteQueueFactory(nil)
+	defer caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 
 	criteriaDir := datacell.CellCASPrimaryDir(projectRoot, "criteria")
 	if err := fileutil.MkdirAll(criteriaDir, paths.DirPerm755); err != nil {
@@ -92,7 +92,7 @@ func TestWarmCASIndexesFromCache_Performance(t *testing.T) {
 	tempDir := proj.Root
 
 	caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
-	defer caspkg.SetListingIndexWriteQueueFactory(nil)
+	defer caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 
 	projectRoot, err := setupSystemTestEnvironmentRoot(t, tempDir)
 	if err != nil {

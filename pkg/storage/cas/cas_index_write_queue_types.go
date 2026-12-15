@@ -177,6 +177,8 @@ type indexQueue struct {
 	enqueuedTotal    atomic.Int64 // Atomic counter for lifetime enqueued items
 	processedTotal   atomic.Int64 // Atomic counter for lifetime processed items
 	mu               sync.RWMutex // Protects cas field updates
+	sendMu           sync.RWMutex // Synchronizes enqueue sends with Shutdown channel close
+	closed           bool         // Protected by sendMu
 	projectRoot      atomic.Value // Stores string (lock-free reads)
 	storage          atomic.Value // Stores CASFacade (lock-free reads)
 	secCtx           *pkgctx.SecurityContext

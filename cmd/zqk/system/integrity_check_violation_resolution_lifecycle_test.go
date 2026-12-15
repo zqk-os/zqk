@@ -67,7 +67,7 @@ func TestViolationResolution_Lifecycle_InvalidStatus(t *testing.T) {
 	testRoot := proj.Root
 	caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	t.Cleanup(func() {
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	if _, err := setupSystemTestEnvironmentRoot(t, testRoot); err != nil {
@@ -280,7 +280,7 @@ func TestViolationResolution_Lifecycle_MissingStatus(t *testing.T) {
 	secCtx := &pkgctx.SecurityContext{AccountID: pkgctx.SystemAccountID}
 	var fileStorage *storage.FileObjectStorage
 	t.Cleanup(func() {
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 	testkit.RegisterAuditResetTeardown(t, testkit.TeardownOptions{
 		ProjectRoot:           testRoot,

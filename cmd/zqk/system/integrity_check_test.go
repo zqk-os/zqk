@@ -123,7 +123,7 @@ func TestIntegrityCheck_EditFileOutsideCLI(t *testing.T) {
 	t.Cleanup(func() {
 		_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 		storage.FlushGlobalAuditBufferForProjectRoot(testRoot)
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	// Create a test object via CLI first (to establish hash)
@@ -357,7 +357,7 @@ func TestIntegrityCheck_ForceFixHashMismatch(t *testing.T) {
 	t.Cleanup(func() {
 		_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 		storage.FlushGlobalAuditBufferForProjectRoot(testRoot)
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	// Create a test object via CLI first (to establish hash)
@@ -519,7 +519,7 @@ func TestIntegrityCheck_AuditEventGeneration(t *testing.T) {
 	t.Cleanup(func() {
 		_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 		storage.FlushGlobalAuditBufferForProjectRoot(testRoot)
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	// Create audit directory

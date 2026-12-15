@@ -2,11 +2,13 @@ package cas
 
 import (
 	"context"
+	"path/filepath"
+	"sync"
 	"testing"
-
-	"github.com/zqk-os/zqk/pkg/storage/filecas"
-
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
 
 func TestCASIndexWriteQueueWorker_ShutdownPropagatesFinalBatchError(t *testing.T) {
@@ -53,4 +55,48 @@ func TestCASIndexWriteQueueWorker_ShutdownPropagatesFinalBatchError(t *testing.T
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for final batch completion")
 	}
+}
+
+func TestListingIndexWriteQueue_ConcurrentEnqueueAndShutdownNoPanic(t *testing.T) {
+	t.Parallel()
+
+	const (
+		concurrentEnqueuers = 8
+		enqueuesPerWorker   = 10
+	)
+
+	tmpRoot := t.TempDir()
+	q := NewListingIndexWriteQueueForTest()
+	q.SetProjectRoot(tmpRoot)
+	idx := &filecas.IDIndex{
+		Version:  "1",
+		Kind:     "goal",
+		Mappings: map[string]string{},
+		FilePath: filepath.Join(tmpRoot, ".zqk", "process", "goals", "goal_index.yaml"),
+	}
+	cas := filecas.NewContentAddressableStorageWithIndex(idx)
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range concurrentEnqueuers {
+		goroutinelabels.NewGoroutine("cas_test_enqueue_race", "concurrently enqueue index updates during shutdown").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				<-start
+				for range enqueuesPerWorker {
+					_, _ = q.EnqueueInternal("goal", "GOAL-RACE-1", "hash-1", "", "", cas, nil, false, false)
+				}
+			})
+	}
+
+	goroutinelabels.NewGoroutine("cas_test_shutdown_race", "shutdown listing index write queue concurrently").
+		WithWaitGroup(&wg).
+		StartSimple(func() {
+			<-start
+			_ = q.Shutdown()
+		})
+
+	close(start)
+	wg.Wait()
+	_ = q.Shutdown()
 }

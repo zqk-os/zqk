@@ -38,7 +38,7 @@ func TestIntegrityCheck_ForceFixPersistence(t *testing.T) {
 	}
 	var fileStorage *storage.FileObjectStorage
 	t.Cleanup(func() {
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 	testkit.RegisterAuditResetTeardown(t, testkit.TeardownOptions{
 		ProjectRoot:           testRoot,

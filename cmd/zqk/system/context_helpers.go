@@ -518,6 +518,12 @@ type expandedObjectProcessStats struct {
 	Skipped int
 }
 
+const (
+	defaultExpandedObjectWorkers      = 10
+	defaultExpandedObjectTimeout      = 30 * time.Minute
+	expandedObjectActivityTouchStride = 100
+)
+
 // processExpandedSnapshotParallel processes an expanded snapshot slice with bounded concurrency.
 func processExpandedSnapshotParallel(
 	ctx context.Context,
@@ -525,10 +531,23 @@ func processExpandedSnapshotParallel(
 	cfg expandedObjectProcessorConfig,
 	processFn func(kind, id string, obj map[string]any) error,
 ) (expandedObjectProcessStats, error) {
+	if len(expanded) == 0 {
+		return expandedObjectProcessStats{}, nil
+	}
+
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var stats expandedObjectProcessStats
 	var firstError error
+
+	recordError := func(err error) {
+		_ = concurrency.RunInLock(&mu, func() error {
+			if firstError == nil {
+				firstError = err
+			}
+			return nil
+		})
+	}
 
 	jobs := make(chan map[string]any, len(expanded))
 	for _, obj := range expanded {
@@ -538,50 +557,51 @@ func processExpandedSnapshotParallel(
 
 	numWorkers := cfg.NumWorkers
 	if numWorkers <= 0 {
-		numWorkers = 10
+		numWorkers = defaultExpandedObjectWorkers
+	}
+	if numWorkers > len(expanded) {
+		numWorkers = len(expanded)
 	}
 
-	for i := 0; i < numWorkers; i++ {
-		wg.Add(1)
-		goroutinelabels.NewGoroutine(cfg.RoutineLabel, "processing expanded objects").StartSimple(func() {
-			defer wg.Done()
-			for obj := range jobs {
-				if ctx.Err() != nil {
-					return
+	for range numWorkers {
+		goroutinelabels.NewGoroutine(cfg.RoutineLabel, "processing expanded objects").
+			WithWaitGroup(&wg).
+			WithPanicHandler(func(r any) {
+				recordError(errfmt.Errorf("panic while processing expanded snapshot object: %v", r))
+			}).
+			StartSimple(func() {
+				for obj := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					kind, ok := obj[objects.FieldKeyKind].(string)
+					if !ok || kind == "" {
+						_ = concurrency.RunInLock(&mu, func() error { stats.Skipped++; return nil })
+						continue
+					}
+					id, ok := obj[objects.FieldKeyID].(string)
+					if !ok || id == "" {
+						_ = concurrency.RunInLock(&mu, func() error { stats.Skipped++; return nil })
+						continue
+					}
+					if err := processFn(kind, id, obj); err != nil {
+						recordError(err)
+					} else {
+						_ = concurrency.RunInLock(&mu, func() error {
+							stats.Written++
+							if stats.Written%expandedObjectActivityTouchStride == 0 {
+								cli.TouchMeaningfulActivity()
+							}
+							return nil
+						})
+					}
 				}
-				kind, ok := obj[objects.FieldKeyKind].(string)
-				if !ok || kind == "" {
-					_ = concurrency.RunInLock(&mu, func() error { stats.Skipped++; return nil })
-					continue
-				}
-				id, ok := obj[objects.FieldKeyID].(string)
-				if !ok || id == "" {
-					_ = concurrency.RunInLock(&mu, func() error { stats.Skipped++; return nil })
-					continue
-				}
-				if err := processFn(kind, id, obj); err != nil {
-					_ = concurrency.RunInLock(&mu, func() error {
-						if firstError == nil {
-							firstError = err
-						}
-						return nil
-					})
-				} else {
-					_ = concurrency.RunInLock(&mu, func() error {
-						stats.Written++
-						if stats.Written%100 == 0 {
-							cli.TouchMeaningfulActivity()
-						}
-						return nil
-					})
-				}
-			}
-		})
+			})
 	}
 
 	timeout := cfg.Timeout
 	if timeout <= 0 {
-		timeout = 30 * time.Minute
+		timeout = defaultExpandedObjectTimeout
 	}
 	waitGroupWithTimeout(&wg, timeout, cfg.RoutineLabel)
 

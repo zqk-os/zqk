@@ -46,7 +46,7 @@ func TestViolationResolution_Integrity_MissingHash(t *testing.T) {
 			opts.AuditBufferResetRoot = resetDir
 		}
 		_ = testkit.RunStandardTeardown(opts)
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	if _, err := setupSystemTestEnvironmentRoot(t, testRoot); err != nil {
