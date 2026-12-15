@@ -16,10 +16,11 @@ func NewTeamsAdapter() *TeamsAdapter { return &TeamsAdapter{} }
 func (a *TeamsAdapter) Channel() Channel { return ChannelTeams }
 
 type teamsPayload struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
-	Text string `json:"text"`
-	From *struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ReplyToID string `json:"replyToId"`
+	Text      string `json:"text"`
+	From      *struct {
 		ID          string `json:"id"`
 		Name        string `json:"name"`
 		AadObjectID string `json:"aadObjectId"`
@@ -46,7 +47,13 @@ func (a *TeamsAdapter) Parse(payload []byte) (IngressMessage, error) {
 	if p.From != nil {
 		msg.FromUser = firstNonEmpty(p.From.Name, p.From.ID, p.From.AadObjectID)
 	}
-	if p.Conversation != nil {
+	if replyTo := strings.TrimSpace(p.ReplyToID); replyTo != "" {
+		msg.ThreadID = replyTo
+		msg.Metadata = map[string]string{
+			MetaKeyTeamsReplyToID: replyTo,
+		}
+	}
+	if msg.ThreadID == "" && p.Conversation != nil {
 		msg.ThreadID = strings.TrimSpace(p.Conversation.ID)
 	}
 	if msg.ThreadID == "" && p.ChannelData != nil {

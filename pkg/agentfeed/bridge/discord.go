@@ -114,20 +114,27 @@ type discordNestedMessage struct {
 	Content string `json:"content"`
 }
 
+type discordMessageReference struct {
+	MessageID string `json:"message_id"`
+	ChannelID string `json:"channel_id,omitempty"`
+	GuildID   string `json:"guild_id,omitempty"`
+}
+
 type discordPayload struct {
-	Type      int                     `json:"type"`
-	ID        string                  `json:"id"`
-	ChannelID string                  `json:"channel_id"`
-	ThreadID  string                  `json:"thread_id"`
-	GuildID   string                  `json:"guild_id"`
-	Content   string                  `json:"content"`
-	Text      string                  `json:"text"`
-	Author    *discordUser            `json:"author"`
-	User      *discordUser            `json:"user"`
-	Member    *discordMember          `json:"member"`
-	Thread    *discordThread          `json:"thread"`
-	Data      *discordInteractionData `json:"data"`
-	Message   *discordNestedMessage   `json:"message"`
+	Type             int                      `json:"type"`
+	ID               string                   `json:"id"`
+	ChannelID        string                   `json:"channel_id"`
+	ThreadID         string                   `json:"thread_id"`
+	GuildID          string                   `json:"guild_id"`
+	Content          string                   `json:"content"`
+	Text             string                   `json:"text"`
+	Author           *discordUser             `json:"author"`
+	User             *discordUser             `json:"user"`
+	Member           *discordMember           `json:"member"`
+	Thread           *discordThread           `json:"thread"`
+	MessageReference *discordMessageReference `json:"message_reference"`
+	Data             *discordInteractionData  `json:"data"`
+	Message          *discordNestedMessage    `json:"message"`
 }
 
 // Parse normalizes a Discord Interactions webhook or bot relay JSON payload into IngressMessage.
@@ -217,11 +224,14 @@ func extractDiscordSenderID(p *discordPayload) string {
 }
 
 func extractDiscordThreadID(p *discordPayload) string {
-	var nestedThreadID string
+	var nestedThreadID, refMsgID string
 	if p.Thread != nil {
 		nestedThreadID = p.Thread.ID
 	}
-	return firstNonEmpty(p.ThreadID, nestedThreadID, p.ChannelID)
+	if p.MessageReference != nil {
+		refMsgID = p.MessageReference.MessageID
+	}
+	return firstNonEmpty(p.ThreadID, nestedThreadID, refMsgID, p.ChannelID)
 }
 
 func buildDiscordBaseMetadata(p *discordPayload) map[string]string {
@@ -235,6 +245,11 @@ func buildDiscordBaseMetadata(p *discordPayload) map[string]string {
 	}
 	if thID := firstNonEmpty(p.ThreadID, nestedThreadID); thID != "" {
 		meta[MetaKeyDiscordThreadID] = thID
+	}
+	if p.MessageReference != nil {
+		if refID := strings.TrimSpace(p.MessageReference.MessageID); refID != "" {
+			meta[MetaKeyDiscordMessageReference] = refID
+		}
 	}
 	if gID := strings.TrimSpace(p.GuildID); gID != "" {
 		meta[MetaKeyDiscordGuildID] = gID
@@ -452,8 +467,9 @@ func NewDiscordEgressAdapter(cfg DiscordEgressConfig) (*DiscordEgressAdapter, er
 func (a *DiscordEgressAdapter) Channel() Channel { return ChannelDiscord }
 
 type discordOutboundPayload struct {
-	Content  string `json:"content"`
-	Username string `json:"username,omitempty"`
+	Content          string                   `json:"content"`
+	Username         string                   `json:"username,omitempty"`
+	MessageReference *discordMessageReference `json:"message_reference,omitempty"`
 }
 
 // Send formats and dispatches msg to Discord, safely chunking content to respect
@@ -515,6 +531,11 @@ func (a *DiscordEgressAdapter) sendBotAPIChunk(ctx context.Context, msg EgressMe
 	payload := discordOutboundPayload{
 		Content: content,
 	}
+	if msg.Metadata != nil {
+		if refID := strings.TrimSpace(msg.Metadata[MetaKeyDiscordMessageReference]); refID != "" {
+			payload.MessageReference = &discordMessageReference{MessageID: refID}
+		}
+	}
 	return a.postDiscordJSON(ctx, endpoint, discordBotAuthPrefix+a.botToken, payload, a.botToken)
 }
 
@@ -563,11 +584,11 @@ func (a *DiscordEgressAdapter) postDiscordJSON(
 
 func resolveDiscordWebhookThreadID(msg EgressMessage) string {
 	if msg.Metadata != nil {
-		if th := strings.TrimSpace(msg.Metadata[MetaKeyDiscordThreadID]); th != "" {
+		if th := firstNonEmpty(msg.Metadata[MetaKeyDiscordThreadID], msg.Metadata[MetaKeyThreadID]); th != "" {
 			return th
 		}
 	}
-	return ""
+	return strings.TrimSpace(msg.ThreadID)
 }
 
 func formatDiscordEgressContent(msg EgressMessage) string {

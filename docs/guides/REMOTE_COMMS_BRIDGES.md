@@ -1061,3 +1061,59 @@ zqk feed bridge metrics --receipts-file /path/to/delivery_receipts.jsonl -f json
 ```
 
 Key JSON fields: `status`, `receipts_file`, `receipts_exists`, `receipt_count`, `corrupt_lines`, `credentials_redacted` (`true`), `metrics` (per-channel counts and latency percentiles), and `receipts` (bounded list of recent redacted delivery receipts).
+
+---
+
+## 16. Session Threading & Bidirectional Reply-Context Propagation
+
+ZQK preserves conversation continuity across remote operator surfaces through a vendor-neutral `ThreadStore` contract in `pkg/agentfeed/bridge`. Rather than coupling core feed orchestration to provider-specific reply headers, every bridge adapter translates between its native thread identifier and a canonical `feed_thread_id` stored in the Agent Feed ledger (`agent_chat_channel.jsonl`).
+
+#### `BoundedThreadStore` Capacity & TTL Tuning
+The default in-memory implementation, `BoundedThreadStore`, is concurrency-safe (`sync.RWMutex`) and bounds resource consumption under sustained omnichannel traffic:
+
+- **Bounded LRU Capacity (default `4096`):** Active thread mappings are tracked in an LRU cache. When the table reaches capacity, the least-recently-used mapping is evicted automatically so memory usage remains strictly bounded.
+- **Configurable TTL (default `24h`):** Each binding carries an expiration timestamp. Deployments with shorter incident-response windows or longer asynchronous reviews can tune the TTL via `BoundedThreadStore` configuration; expired entries are never reused.
+
+#### Canonical `feed_thread_id` Correlation Flow
+1. **Ingress Binding:** When an inbound webhook or message arrives, the channel adapter extracts its native thread identifier and resolves (or mints) a canonical `feed_thread_id` in `ThreadStore`.
+2. **Ledger Continuity:** The canonical `feed_thread_id` is attached to the normalized feed event so agents and operators operate on a single thread identity regardless of channel.
+3. **Egress Propagation:** When an agent replies to a `feed_thread_id`, the outbound egress router resolves the originating channel's native reply handle from `ThreadStore` and injects it into the provider request.
+
+#### Strict Cross-Channel Isolation
+Every binding in `ThreadStore` is keyed strictly by `(channel, external_thread_id)` and scoped to its owning channel on reverse lookup. **Channel A can never look up, mutate, or hijack a thread belonging to Channel B** (for example, a Slack event cannot resolve or overwrite an active Discord or SMS thread even if it supplies a colliding identifier). Cross-channel lookups fail closed.
+
+---
+
+## 16.1 Channel Reply-Context Matrix
+
+Each bidirectional bridge adapter maps its provider's native reply-context mechanism to and from `feed_thread_id`:
+
+| Channel | Native Thread Identifier | Ingress Extraction | Egress Reply Propagation |
+|---|---|---|---|
+| **`slack`** | `thread_ts` | Extracts `event.thread_ts` (falling back to root message `event.ts`) | Sets `thread_ts` on Slack Web API `chat.postMessage` payloads to keep replies inside the thread |
+| **`discord`** | `message_reference` | Extracts `message_reference.message_id` (or Discord thread `channel_id`) | Propagates `message_reference` on Bot API replies (or `?thread_id=` query parameter in Webhook mode) |
+| **`teams`** | `replyToId` | Extracts `replyToId` (falling back to `conversation.id` / root activity `id`) | Attaches `replyToId` / conversation thread context to outbound Adaptive Card replies |
+| **`sms`** | `[#t:<short>]` correlation token | Parses the `[#t:<short>]` token from inbound SMS text to resolve the active thread | Prefixes outbound SMS replies with `[#t:<short>]` so mobile operators can reply in context |
+| **`webchat`** | `thread_id` | Reads `thread_id` from `POST /v1/feed/steer` JSON payloads | Emits `thread_id` on SSE `/v1/feed/stream` events so `/chat` groups replies by thread |
+
+When an inbound message arrives without an existing thread reference, the bridge starts a new canonical `feed_thread_id` and records the provider's root identifier so subsequent outbound replies thread cleanly back to the originating message.
+
+---
+
+## 16.2 SMS Correlation Tokens & Fail-Closed Security
+
+#### Human-Friendly SMS Correlation Tokens (`[#t:<short>]`)
+Standard SMS gateways do not carry native protocol-level thread headers. To preserve multi-thread operator workflows over SMS without sacrificing usability, ZQK prefixes outbound SMS replies with a compact, opaque correlation token formatted as `[#t:<short>]` (for example, `[#t:a7f3c9]`):
+
+- **Operator Reply Flow:** Mobile operators reply by including the token anywhere in their response (for example, `[#t:a7f3c9] approve` or `[#t:a7f3c9] steer run bridge tests first`). The SMS adapter extracts `[#t:<short>]`, looks up the bound `feed_thread_id` in `ThreadStore`, and strips or normalizes the directive for the feed ledger.
+- **Zero-Secret-Leakage Design:** The `<short>` suffix is a random, opaque correlation handle that exists solely as a lookup key inside `ThreadStore`. It never encodes bearer tokens, signing secrets, phone numbers, internal filesystem paths, or raw credentials.
+
+#### Fail-Closed Thread Safety Invariants
+All `ThreadStore` lookups, bindings, and egress reply resolutions enforce strict fail-closed validation before mutating state or dispatching outbound HTTP requests:
+
+| Security Boundary | Fail-Closed Behavior |
+|---|---|
+| **Expired Threads** | Entries older than the configured TTL (default `24h`) are rejected on lookup and evicted rather than silently reviving stale sessions. |
+| **Cross-Channel Mismatch** | Attempting to resolve or propagate a `feed_thread_id` or external thread ID from a different channel is rejected fail-closed, preventing cross-channel thread hijacking. |
+| **Control & NUL Characters** | Any thread identifier or correlation token containing ASCII control bytes (`0x00`–`0x1F`, `0x7F`, including NUL `\x00`, CR `\r`, and LF `\n`) is rejected fail-closed to block header and log injection. |
+| **Oversized Identifiers (`>256` bytes)** | Any external thread identifier or `feed_thread_id` exceeding `256` bytes is rejected fail-closed before reaching `ThreadStore` or provider egress payloads, preventing memory abuse and payload smuggling. |

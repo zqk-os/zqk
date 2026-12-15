@@ -168,13 +168,23 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 		in.AgentID = defaultAgentID
 	}
 
+	threadRec, hasThread, threadCreated, threadErr := resolveBridgeIngressThread(s.cfg.ThreadStore, msg)
+	if threadErr != nil {
+		writeErr(w, http.StatusBadRequest, classifyBridgeThreadError(threadErr))
+		return
+	}
+	if hasThread {
+		in.FeedThreadID = threadRec.FeedThreadID
+		in.Metadata = buildIngressFeedMetadata(threadRec, threadCreated)
+	}
+
 	res, err := agentfeed.AppendEvent(in)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	out := s.buildBridgeIngressResponse(r.Context(), msg, binding, in, res)
+	out := s.buildBridgeIngressResponse(r.Context(), msg, binding, in, res, threadRec, hasThread, threadCreated)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -215,6 +225,9 @@ func (s *Server) buildBridgeIngressResponse(
 	binding bridge.IdentityBinding,
 	in agentfeed.AppendEventInput,
 	res agentfeed.AppendEventResult,
+	threadRec bridge.ThreadRecord,
+	hasThread bool,
+	threadCreated bool,
 ) map[string]any {
 	out := map[string]any{
 		objects.FieldKeyStatus:       objects.ObjectStatusSuccess,
@@ -236,6 +249,10 @@ func (s *Server) buildBridgeIngressResponse(
 	if msg.ThreadID != "" {
 		out[fieldKeyThreadID] = msg.ThreadID
 	}
+	if hasThread {
+		out[agentfeed.JSONFieldFeedThreadID] = threadRec.FeedThreadID
+		out[agentfeed.JSONFieldThreadCreated] = threadCreated
+	}
 	if in.InReplyTo != "" {
 		out[agentfeed.JSONFieldInReplyTo] = in.InReplyTo
 	}
@@ -250,6 +267,9 @@ func (s *Server) buildBridgeIngressResponse(
 
 	if s.cfg.EgressRouter != nil && s.cfg.BridgeReplyHook != nil {
 		if reply := s.cfg.BridgeReplyHook(ctx, msg, binding, res.EventID); reply != nil {
+			if hasThread && s.cfg.ThreadStore != nil {
+				bridge.AttachReplyThreadContext(s.cfg.ThreadStore, reply, threadRec.FeedThreadID)
+			}
 			if derr := s.DispatchBridgeEgress(ctx, *reply); derr != nil {
 				out[fieldKeyEgressDispatched] = false
 				out[fieldKeyEgressError] = derr.Error()

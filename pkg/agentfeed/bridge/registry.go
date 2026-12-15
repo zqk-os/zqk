@@ -10,7 +10,11 @@ import (
 )
 
 // maxBridgePayloadBytes caps incoming webhook payload size (1 MiB) to prevent OOM DoS.
-const maxBridgePayloadBytes = 1 * 1024 * 1024
+const (
+	maxBridgePayloadBytes    = 1 * 1024 * 1024
+	errFmtWebChatPayload     = "webchat bridge payload"
+	errMsgWebChatMissingText = "webchat bridge payload missing text"
+)
 
 var (
 	registryMu sync.RWMutex
@@ -22,6 +26,7 @@ func init() {
 	MustRegister(NewTeamsAdapter())
 	MustRegister(NewTelegramAdapter())
 	MustRegister(NewSignalAdapter())
+	MustRegister(NewWebChatAdapter())
 	MustRegister(NewGenericAdapter())
 }
 
@@ -101,6 +106,29 @@ func (a *GenericAdapter) Parse(payload []byte) (IngressMessage, error) {
 	}
 	if strings.TrimSpace(msg.Text) == "" {
 		return IngressMessage{}, errfmt.Errorf("generic bridge payload missing text")
+	}
+	return msg, nil
+}
+
+// WebChatAdapter accepts normalized Web Chat IngressMessage JSON payloads with
+// explicit thread_id propagation.
+type WebChatAdapter struct{}
+
+// NewWebChatAdapter constructs a WebChatAdapter for ChannelWebChat.
+func NewWebChatAdapter() *WebChatAdapter { return &WebChatAdapter{} }
+
+// Channel returns ChannelWebChat.
+func (a *WebChatAdapter) Channel() Channel { return ChannelWebChat }
+
+// Parse unmarshals a Web Chat JSON payload into a normalized IngressMessage.
+func (a *WebChatAdapter) Parse(payload []byte) (IngressMessage, error) {
+	var msg IngressMessage
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return IngressMessage{}, errfmt.Newf(errFmtWebChatPayload).Wrap(err)
+	}
+	msg.Channel = ChannelWebChat
+	if strings.TrimSpace(msg.Text) == "" {
+		return IngressMessage{}, errfmt.Errorf(errMsgWebChatMissingText)
 	}
 	return msg, nil
 }

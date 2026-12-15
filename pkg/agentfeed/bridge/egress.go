@@ -17,6 +17,7 @@ type EgressMessage struct {
 	Channel   Channel           `json:"channel,omitempty"`
 	Target    string            `json:"target,omitempty"`
 	Recipient string            `json:"recipient,omitempty"`
+	ThreadID  string            `json:"thread_id,omitempty"`
 	AgentID   string            `json:"agent_id,omitempty"`
 	EventType string            `json:"event_type,omitempty"`
 	Summary   string            `json:"summary,omitempty"`
