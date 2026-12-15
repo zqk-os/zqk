@@ -30,7 +30,7 @@ class TestGenerateCodeReadmeIndex(unittest.TestCase):
             self.assertEqual(info["test_count"], 0)
             self.assertIn("Deterministic test behavior", info["description"])
 
-    def test_atomic_write_and_mode_0644(self):
+    def test_atomic_write_and_mode_0600(self):
         with tempfile.TemporaryDirectory() as tmp:
             pkg_dir = os.path.join(tmp, "pkg", "alpha")
             os.makedirs(pkg_dir)
@@ -41,7 +41,7 @@ class TestGenerateCodeReadmeIndex(unittest.TestCase):
             readme_path = os.path.join(tmp, "pkg", "README.md")
             self.assertTrue(os.path.isfile(readme_path))
             mode = os.stat(readme_path).st_mode & 0o777
-            self.assertEqual(mode, 0o644)
+            self.assertEqual(mode, 0o600)
 
     def test_unknown_target_exits_nonzero(self):
         script = os.path.join(SCRIPT_DIR, "generate_code_readme_index.py")
