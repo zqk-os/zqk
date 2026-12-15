@@ -90,9 +90,11 @@ type doctorDeps struct {
 	checkDisk          doctorCheckFunc
 	checkBroker        doctorCheckFunc
 	checkFeed          doctorCheckFunc
+	checkDocs          doctorCheckFunc
 	remediateHygiene   doctorRemediationFunc
 	remediateAlignment doctorRemediationFunc
 	remediateDaemons   doctorRemediationFunc
+	remediateDocs      doctorRemediationFunc
 	migrateAuditorKey  doctorRemediationFunc
 }
 
@@ -106,9 +108,11 @@ func defaultDoctorDeps() doctorDeps {
 		checkDisk:          checkDoctorDisk,
 		checkBroker:        checkDoctorBroker,
 		checkFeed:          checkDoctorFeed,
+		checkDocs:          checkDoctorDocs,
 		remediateHygiene:   remediateDoctorHygiene,
 		remediateAlignment: remediateDoctorAlignment,
 		remediateDaemons:   remediateDoctorDaemons,
+		remediateDocs:      remediateDoctorDocs,
 		migrateAuditorKey:  remediateDoctorMigrateAuditorKey,
 	}
 }
@@ -243,6 +247,9 @@ func resolveDoctorDeps(deps doctorDeps) doctorDeps {
 	if deps.checkFeed == nil {
 		deps.checkFeed = defaults.checkFeed
 	}
+	if deps.checkDocs == nil {
+		deps.checkDocs = defaults.checkDocs
+	}
 	if deps.remediateHygiene == nil {
 		deps.remediateHygiene = defaults.remediateHygiene
 	}
@@ -251,6 +258,9 @@ func resolveDoctorDeps(deps doctorDeps) doctorDeps {
 	}
 	if deps.remediateDaemons == nil {
 		deps.remediateDaemons = defaults.remediateDaemons
+	}
+	if deps.remediateDocs == nil {
+		deps.remediateDocs = defaults.remediateDocs
 	}
 	if deps.migrateAuditorKey == nil {
 		deps.migrateAuditorKey = defaults.migrateAuditorKey
@@ -268,6 +278,7 @@ func canonicalDoctorChecks() []string {
 		doctorCheckDisk,
 		doctorCheckBroker,
 		doctorCheckFeed,
+		doctorCheckDocs,
 	}
 }
 
@@ -337,6 +348,7 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 		doctorCheckDisk:      deps.checkDisk,
 		doctorCheckBroker:    deps.checkBroker,
 		doctorCheckFeed:      deps.checkFeed,
+		doctorCheckDocs:      deps.checkDocs,
 	}
 
 	checks := make([]DoctorCheck, 0, len(selectedChecks))
@@ -779,6 +791,7 @@ func applyDoctorRemediations(ctx context.Context, projectRoot string, report *Do
 		{name: doctorCheckHygiene, fn: deps.remediateHygiene},
 		{name: doctorCheckAlignment, fn: deps.remediateAlignment},
 		{name: doctorCheckDaemons, fn: deps.remediateDaemons},
+		{name: doctorCheckDocs, fn: deps.remediateDocs},
 	}
 
 	var applied []string

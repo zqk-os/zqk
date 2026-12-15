@@ -210,14 +210,9 @@ func TestSystemDoctor_BrokerAndFeedFilterFormatParityAndStrictMode(t *testing.T)
 	assert.Contains(t, strictErr.Error(), "strict mode")
 }
 
-func TestSystemDoctor_ExtendedFilesASTAuditorClean(t *testing.T) {
-	t.Parallel()
+func assertDoctorFilesASTAuditorClean(t *testing.T, targets ...string) {
+	t.Helper()
 	auditor := qa.NewASTAuditor()
-	targets := []string{
-		"doctor.go",
-		"doctor_extended.go",
-		"doctor_extended_test.go",
-	}
 	for _, target := range targets {
 		violations, err := auditor.AuditFile(target)
 		require.NoError(t, err, "AST audit failed for %s", target)
@@ -226,4 +221,9 @@ func TestSystemDoctor_ExtendedFilesASTAuditorClean(t *testing.T) {
 			assert.NotEqual(t, "medium", v.Severity, "%s medium AST violation: %s (%s)", target, v.Message, v.Pos)
 		}
 	}
+}
+
+func TestSystemDoctor_ExtendedFilesASTAuditorClean(t *testing.T) {
+	t.Parallel()
+	assertDoctorFilesASTAuditorClean(t, "doctor.go", "doctor_extended.go", "doctor_extended_test.go")
 }
