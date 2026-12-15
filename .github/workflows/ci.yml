@@ -520,6 +520,10 @@ jobs:
           FORCE_RUN: ${{ inputs.force_run == true }}
         run: |
           set -euo pipefail
+          # Record an impacted-shard marker so consolidate-coverage can distinguish
+          # "all unit shards legitimately skipped by the impact gate" from
+          # "an impacted shard ran but failed to produce a coverage profile".
+          printf 'suite=%s\n' "${{ matrix.suite }}" > "impacted-${{ matrix.suite }}.marker"
           {
             echo "### Unit Tests (${{ matrix.suite }})"
             echo
@@ -564,7 +568,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: shard-coverage-${{ matrix.suite }}
-          path: coverage-${{ matrix.suite }}.out
+          path: |
+            coverage-${{ matrix.suite }}.out
+            impacted-${{ matrix.suite }}.marker
           if-no-files-found: ignore
 
       - name: Stage Status Notification
@@ -606,8 +612,70 @@ jobs:
           path: shard-coverage
           merge-multiple: true
 
-      - name: Merge Shard Profiles & Generate Verified Package Rollup
+      - name: Check Shard Profiles & Unit Impact Gate
+        id: shards
         if: needs.changes.outputs.code == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FORCE_RUN: ${{ inputs.force_run == true }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          profiles=(shard-coverage/coverage-*.out)
+          if [ "${#profiles[@]}" -gt 0 ]; then
+            echo "run_rollup=true" >> "$GITHUB_OUTPUT"
+            echo "Found ${#profiles[@]} shard coverage profile(s); proceeding with coverage-rollup."
+            exit 0
+          fi
+
+          markers=(shard-coverage/impacted-*.marker)
+          if [ "${#markers[@]}" -gt 0 ]; then
+            echo "run_rollup=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Zero shard coverage profiles found despite ${#markers[@]} impacted shard marker(s) (${markers[*]}); failing closed in coverage-rollup."
+            exit 0
+          fi
+
+          # Zero shard profiles downloaded. Verify via the same fail-closed
+          # import-graph impact gate used by unit-tests whether all Go unit
+          # suites were legitimately skipped; if any Go package was impacted
+          # (or on push / force_run / error), fail closed by running rollup.
+          extra=()
+          if [ "$FORCE_RUN" = "true" ] || [ "$EVENT_NAME" != "pull_request" ]; then
+            extra+=(--force)
+          fi
+          out="$(mktemp)"
+          python3 scripts/open-core/ci-impacted-packages.py \
+            --suite "all-unit-suites" \
+            --base-sha "${BASE_SHA:-}" \
+            --format github-output \
+            "${extra[@]}" \
+            -- \
+            ./pkg/... ./cmd/... ./internal/... > "$out"
+          impacted="$(grep -E '^impacted=' "$out" | tail -n1 | cut -d= -f2-)"
+          reason="$(grep -E '^reason=' "$out" | tail -n1 | cut -d= -f2-)"
+          rm -f "$out"
+
+          if [ "$impacted" != "true" ]; then
+            echo "run_rollup=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=${reason}" >> "$GITHUB_OUTPUT"
+            echo "Impact skip: zero Go unit shards impacted (${reason}); skipping coverage-rollup."
+            {
+              echo "### Consolidated Matrix Coverage & Rollup"
+              echo
+              echo "Impact skip: all Go unit-test shards were skipped by the import-graph impact gate; no shard coverage profiles to roll up."
+              echo
+              echo "- **impacted:** \`false\`"
+              echo "- **reason:** \`${reason}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "run_rollup=true" >> "$GITHUB_OUTPUT"
+          echo "::error::Zero shard coverage profiles found even though unit suites were impacted (${reason}); failing closed in coverage-rollup."
+
+      - name: Merge Shard Profiles & Generate Verified Package Rollup
+        if: needs.changes.outputs.code == 'true' && steps.shards.outputs.run_rollup == 'true'
         run: |
           go run ./scripts/open-core/coverage-rollup \
             -shards "shard-coverage/coverage-*.out" \
@@ -616,14 +684,14 @@ jobs:
             -threshold 85
 
       - name: Generate Consolidated Coverage Summary
-        if: always() && needs.changes.outputs.code == 'true'
+        if: always() && needs.changes.outputs.code == 'true' && steps.shards.outputs.run_rollup == 'true'
         run: |
           if [ -f "coverage.out" ]; then
             python3 scripts/open-core/generate-coverage-summary.py coverage.out "Consolidated Matrix Coverage Report"
           fi
 
       - name: Upload Verified Coverage Artifacts
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && steps.shards.outputs.run_rollup == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: coverage-report
