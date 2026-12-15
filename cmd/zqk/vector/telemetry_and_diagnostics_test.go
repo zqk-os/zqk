@@ -34,231 +34,180 @@ func TestAuditVectorFiles(t *testing.T) {
 	}
 }
 
-func TestVectorEvaluate_NVectorTelemetryAcrossFormats(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", root)
+const (
+	envProjectRoot = "ZQK_PROJECT_ROOT"
+	envTestRoot    = "ZQK_TEST_ROOT"
+	vecSecurityID  = "VEC-SECURITY"
+	steerDelta     = "VEC-SECURITY=+0.1"
+	steerWeight    = "VEC-SECURITY:0.85"
+	flagFormat     = "-f"
+)
 
-	// Seed active steering offset via pkg/steer Metabolizer.
+// evalPayload mirrors the structured output of `zqk vector evaluate`.
+type evalPayload struct {
+	Results               []vectorpkg.EvaluationResult `json:"results" yaml:"results"`
+	OverallHealthScore    float64                      `json:"overall_health_score" yaml:"overall_health_score"`
+	TotalEvaluated        int                          `json:"total_evaluated" yaml:"total_evaluated"`
+	BreachedCount         int                          `json:"breached_count" yaml:"breached_count"`
+	BreachedVectorIDs     []string                     `json:"breached_vector_ids" yaml:"breached_vector_ids"`
+	Telemetry             []VectorTelemetryEntry       `json:"telemetry" yaml:"telemetry"`
+	ActiveSteeringOffsets map[string]float64           `json:"active_steering_offsets" yaml:"active_steering_offsets"`
+}
+
+// isolateRoot points the vector command at a fresh temp workspace.
+func isolateRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv(envProjectRoot, "")
+	t.Setenv(envTestRoot, root)
+	return root
+}
+
+// runVector executes the vector command and returns stdout, stderr and the error.
+func runVector(t *testing.T, args ...string) (string, string, error) {
+	t.Helper()
+	cmd := NewVectorCmd()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(context.Background())
+	return stdout.String(), stderr.String(), err
+}
+
+// mustRunVector executes the vector command, requires success and clean stderr.
+func mustRunVector(t *testing.T, args ...string) string {
+	t.Helper()
+	stdout, stderr, err := runVector(t, args...)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	return stdout
+}
+
+func assertEvalTelemetry(t *testing.T, got evalPayload, expectedSecOffset float64) {
+	t.Helper()
+	require.NotEmpty(t, got.Results)
+	assert.Equal(t, len(got.Results), got.TotalEvaluated)
+	assert.Equal(t, len(got.Results), len(got.Telemetry))
+	assert.Equal(t, len(got.BreachedVectorIDs), got.BreachedCount)
+	assert.True(t, sort.StringsAreSorted(got.BreachedVectorIDs), "breached_vector_ids must be sorted")
+	require.NotNil(t, got.ActiveSteeringOffsets)
+	assert.InDelta(t, expectedSecOffset, got.ActiveSteeringOffsets[vecSecurityID], 0.001)
+
+	foundSec := false
+	for _, entry := range got.Telemetry {
+		assert.InDelta(t, round2(entry.Score-entry.Threshold), entry.BreachDelta, 0.001)
+		assert.Greater(t, entry.Weight, 0.0)
+		if entry.VectorID == vecSecurityID {
+			foundSec = true
+			assert.InDelta(t, expectedSecOffset, entry.SteeringOffset, 0.001)
+		}
+	}
+	assert.True(t, foundSec, "expected VEC-SECURITY in telemetry entries")
+}
+
+// seedSecurityOffset seeds an active steering offset and returns its rounded weight delta.
+func seedSecurityOffset(t *testing.T, root string) float64 {
+	t.Helper()
 	reg := vectorpkg.NewRegistry(root, nil)
 	met := steerpkg.NewMetabolizer(root, reg, nil)
 	outcome, err := met.Metabolize(context.Background(), "prioritize security strictly")
 	require.NoError(t, err)
 	require.NotEmpty(t, outcome.Adjustments)
-	expectedSecOffset := round2(outcome.Adjustments[0].WeightDelta)
+	return round2(outcome.Adjustments[0].WeightDelta)
+}
 
-	type evalPayload struct {
-		Results               []vectorpkg.EvaluationResult `json:"results" yaml:"results"`
-		OverallHealthScore    float64                      `json:"overall_health_score" yaml:"overall_health_score"`
-		TotalEvaluated        int                          `json:"total_evaluated" yaml:"total_evaluated"`
-		BreachedCount         int                          `json:"breached_count" yaml:"breached_count"`
-		BreachedVectorIDs     []string                     `json:"breached_vector_ids" yaml:"breached_vector_ids"`
-		Telemetry             []VectorTelemetryEntry       `json:"telemetry" yaml:"telemetry"`
-		ActiveSteeringOffsets map[string]float64           `json:"active_steering_offsets" yaml:"active_steering_offsets"`
-	}
-
-	assertTelemetry := func(t *testing.T, got evalPayload) {
-		t.Helper()
-		require.NotEmpty(t, got.Results)
-		assert.Equal(t, len(got.Results), got.TotalEvaluated)
-		assert.Equal(t, len(got.Results), len(got.Telemetry))
-		assert.Equal(t, len(got.BreachedVectorIDs), got.BreachedCount)
-		assert.True(t, sort.StringsAreSorted(got.BreachedVectorIDs), "breached_vector_ids must be sorted")
-		require.NotNil(t, got.ActiveSteeringOffsets)
-		assert.InDelta(t, expectedSecOffset, got.ActiveSteeringOffsets["VEC-SECURITY"], 0.001)
-
-		foundSec := false
-		for _, entry := range got.Telemetry {
-			assert.InDelta(t, round2(entry.Score-entry.Threshold), entry.BreachDelta, 0.001)
-			assert.Greater(t, entry.Weight, 0.0)
-			if entry.VectorID == "VEC-SECURITY" {
-				foundSec = true
-				assert.InDelta(t, expectedSecOffset, entry.SteeringOffset, 0.001)
-			}
-		}
-		assert.True(t, foundSec, "expected VEC-SECURITY in telemetry entries")
-	}
+func TestVectorEvaluate_NVectorTelemetryAcrossFormats(t *testing.T) {
+	root := isolateRoot(t)
+	expectedSecOffset := seedSecurityOffset(t, root)
 
 	t.Run("json format", func(t *testing.T) {
-		cmd := NewVectorCmd()
-		var stdout, stderr bytes.Buffer
-		cmd.SetOut(&stdout)
-		cmd.SetErr(&stderr)
-		cmd.SetArgs([]string{"evaluate", "--all", "-f", "json"})
-		require.NoError(t, cmd.ExecuteContext(context.Background()))
-		assert.Empty(t, stderr.String())
-
+		out := mustRunVector(t, "evaluate", "--all", flagFormat, "json")
 		var got evalPayload
-		require.NoError(t, json.Unmarshal(stdout.Bytes(), &got))
-		assertTelemetry(t, got)
+		require.NoError(t, json.Unmarshal([]byte(out), &got))
+		assertEvalTelemetry(t, got, expectedSecOffset)
 	})
 
 	t.Run("yaml format", func(t *testing.T) {
-		cmd := NewVectorCmd()
-		var stdout, stderr bytes.Buffer
-		cmd.SetOut(&stdout)
-		cmd.SetErr(&stderr)
-		cmd.SetArgs([]string{"evaluate", "--all", "-f", "yaml"})
-		require.NoError(t, cmd.ExecuteContext(context.Background()))
-		assert.Empty(t, stderr.String())
-
+		out := mustRunVector(t, "evaluate", "--all", flagFormat, "yaml")
 		var got evalPayload
-		require.NoError(t, yaml.Unmarshal(stdout.Bytes(), &got))
-		assertTelemetry(t, got)
+		require.NoError(t, yaml.Unmarshal([]byte(out), &got))
+		assertEvalTelemetry(t, got, expectedSecOffset)
 	})
 
 	t.Run("table format exposes delta and steering offset", func(t *testing.T) {
-		cmd := NewVectorCmd()
-		var stdout, stderr bytes.Buffer
-		cmd.SetOut(&stdout)
-		cmd.SetErr(&stderr)
-		cmd.SetArgs([]string{"evaluate", "--all", "-f", "table"})
-		require.NoError(t, cmd.ExecuteContext(context.Background()))
-		assert.Empty(t, stderr.String())
-
-		out := stdout.String()
+		out := mustRunVector(t, "evaluate", "--all", flagFormat, "table")
 		assert.Contains(t, out, "delta=")
 		assert.Contains(t, out, "offset=")
 		assert.Contains(t, out, "Breached Vectors:")
 	})
 
 	t.Run("list table exposes OFFSET column while json/yaml remain vector slices", func(t *testing.T) {
-		listCmd := NewVectorCmd()
-		var tableOut bytes.Buffer
-		listCmd.SetOut(&tableOut)
-		listCmd.SetArgs([]string{"list"})
-		require.NoError(t, listCmd.ExecuteContext(context.Background()))
-		assert.Contains(t, tableOut.String(), "OFFSET")
-		assert.Contains(t, tableOut.String(), "VEC-SECURITY")
+		tableOut := mustRunVector(t, "list")
+		assert.Contains(t, tableOut, "OFFSET")
+		assert.Contains(t, tableOut, vecSecurityID)
 
-		jsonCmd := NewVectorCmd()
-		var jsonOut bytes.Buffer
-		jsonCmd.SetOut(&jsonOut)
-		jsonCmd.SetArgs([]string{"list", "-f", "json"})
-		require.NoError(t, jsonCmd.ExecuteContext(context.Background()))
 		var vecs []vectorpkg.Vector
-		require.NoError(t, json.Unmarshal(jsonOut.Bytes(), &vecs))
+		require.NoError(t, json.Unmarshal([]byte(mustRunVector(t, "list", flagFormat, "json")), &vecs))
 		assert.NotEmpty(t, vecs)
 
-		yamlCmd := NewVectorCmd()
-		var yamlOut bytes.Buffer
-		yamlCmd.SetOut(&yamlOut)
-		yamlCmd.SetArgs([]string{"list", "-f", "yaml"})
-		require.NoError(t, yamlCmd.ExecuteContext(context.Background()))
 		var yVecs []vectorpkg.Vector
-		require.NoError(t, yaml.Unmarshal(yamlOut.Bytes(), &yVecs))
+		require.NoError(t, yaml.Unmarshal([]byte(mustRunVector(t, "list", flagFormat, "yaml")), &yVecs))
 		assert.NotEmpty(t, yVecs)
 	})
 }
 
 func TestVectorEvaluate_EmptyWorkspaceActiveOffsetsNonNil(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("ZQK_PROJECT_ROOT", "")
-	t.Setenv("ZQK_TEST_ROOT", root)
+	isolateRoot(t)
+	out := mustRunVector(t, "evaluate", flagFormat, "json")
+	assert.Contains(t, out, `"active_steering_offsets": {}`)
+}
 
-	cmd := NewVectorCmd()
-	var stdout bytes.Buffer
-	cmd.SetOut(&stdout)
-	cmd.SetArgs([]string{"evaluate", "-f", "json"})
-	require.NoError(t, cmd.ExecuteContext(context.Background()))
+type failClosedCase struct {
+	name      string
+	args      []string
+	wantError string
+	wantHint  string
+}
 
-	assert.Contains(t, stdout.String(), `"active_steering_offsets": {}`)
+func failClosedCases() []failClosedCase {
+	return []failClosedCase{
+		{"list invalid format", []string{"list", flagFormat, "xml"}, `unsupported format "xml"`,
+			paths.CLIUsage("vector", "list", "--format", "json")},
+		{"evaluate invalid format", []string{"evaluate", "--all", flagFormat, "toml"}, `unsupported format "toml"`,
+			paths.CLIUsage("vector", "evaluate", "--format", "json")},
+		{"steer invalid format", []string{"steer", steerDelta, flagFormat, "csv"}, `unsupported format "csv"`,
+			paths.CLIUsage("vector", "steer", "--format", "json")},
+		{"evaluate empty vector ID", []string{"evaluate", "   "}, "vector ID must not be empty",
+			paths.CLIUsage("vector", "evaluate", "<vector-id>")},
+		{"evaluate too many args", []string{"evaluate", vecSecurityID, "VEC-RELIABILITY"},
+			"expected at most 1 vector ID argument",
+			paths.CLIUsage("vector", "evaluate", "[vector-id|--all]")},
+		{"evaluate vector ID with --all", []string{"evaluate", vecSecurityID, "--all"},
+			"cannot specify both a vector ID",
+			paths.CLIUsage("vector", "evaluate", "--all")},
+		{"evaluate unknown vector ID", []string{"evaluate", "VEC-UNKNOWN-999"},
+			`evaluating vector "VEC-UNKNOWN-999"`,
+			paths.CLIUsage("vector", "list")},
+		{"steer malformed delta", []string{"steer", "VEC-SECURITY=+bad"}, `invalid delta value "+bad"`,
+			paths.CLIUsage("vector", "steer", steerDelta)},
+		{"steer malformed weight", []string{"steer", "VEC-SECURITY:bad"}, `invalid weight value "bad"`,
+			paths.CLIUsage("vector", "steer", steerWeight)},
+		{"steer missing target", []string{"steer", "=0.5"}, "missing target vector",
+			paths.CLIUsage("vector", "steer", steerDelta)},
+		{"steer unparseable natural language", []string{"steer", "completely unrelated phrase"},
+			"could not identify target vector",
+			paths.CLIUsage("vector", "steer", steerDelta)},
+		{"steer unknown vector ID", []string{"steer", "VEC-NOPE=+0.1"}, `steering vector "VEC-NOPE"`,
+			paths.CLIUsage("vector", "list")},
+	}
 }
 
 func TestVectorCmd_FailClosedDiagnosticsAndZeroMutation(t *testing.T) {
-	cases := []struct {
-		name      string
-		args      []string
-		wantError string
-		wantHint  string
-	}{
-		{
-			name:      "list invalid format",
-			args:      []string{"list", "-f", "xml"},
-			wantError: `unsupported format "xml"`,
-			wantHint:  paths.CLIUsage("vector", "list", "--format", "json"),
-		},
-		{
-			name:      "evaluate invalid format",
-			args:      []string{"evaluate", "--all", "-f", "toml"},
-			wantError: `unsupported format "toml"`,
-			wantHint:  paths.CLIUsage("vector", "evaluate", "--format", "json"),
-		},
-		{
-			name:      "steer invalid format",
-			args:      []string{"steer", "VEC-SECURITY=+0.1", "-f", "csv"},
-			wantError: `unsupported format "csv"`,
-			wantHint:  paths.CLIUsage("vector", "steer", "--format", "json"),
-		},
-		{
-			name:      "evaluate empty vector ID",
-			args:      []string{"evaluate", "   "},
-			wantError: "vector ID must not be empty",
-			wantHint:  paths.CLIUsage("vector", "evaluate", "<vector-id>"),
-		},
-		{
-			name:      "evaluate too many args",
-			args:      []string{"evaluate", "VEC-SECURITY", "VEC-RELIABILITY"},
-			wantError: "expected at most 1 vector ID argument",
-			wantHint:  paths.CLIUsage("vector", "evaluate", "[vector-id|--all]"),
-		},
-		{
-			name:      "evaluate vector ID with --all",
-			args:      []string{"evaluate", "VEC-SECURITY", "--all"},
-			wantError: "cannot specify both a vector ID",
-			wantHint:  paths.CLIUsage("vector", "evaluate", "--all"),
-		},
-		{
-			name:      "evaluate unknown vector ID",
-			args:      []string{"evaluate", "VEC-UNKNOWN-999"},
-			wantError: `evaluating vector "VEC-UNKNOWN-999"`,
-			wantHint:  paths.CLIUsage("vector", "list"),
-		},
-		{
-			name:      "steer malformed delta",
-			args:      []string{"steer", "VEC-SECURITY=+bad"},
-			wantError: `invalid delta value "+bad"`,
-			wantHint:  paths.CLIUsage("vector", "steer", "VEC-SECURITY=+0.1"),
-		},
-		{
-			name:      "steer malformed weight",
-			args:      []string{"steer", "VEC-SECURITY:bad"},
-			wantError: `invalid weight value "bad"`,
-			wantHint:  paths.CLIUsage("vector", "steer", "VEC-SECURITY:0.85"),
-		},
-		{
-			name:      "steer missing target",
-			args:      []string{"steer", "=0.5"},
-			wantError: "missing target vector",
-			wantHint:  paths.CLIUsage("vector", "steer", "VEC-SECURITY=+0.1"),
-		},
-		{
-			name:      "steer unparseable natural language",
-			args:      []string{"steer", "completely unrelated phrase"},
-			wantError: "could not identify target vector",
-			wantHint:  paths.CLIUsage("vector", "steer", "VEC-SECURITY=+0.1"),
-		},
-		{
-			name:      "steer unknown vector ID",
-			args:      []string{"steer", "VEC-NOPE=+0.1"},
-			wantError: `steering vector "VEC-NOPE"`,
-			wantHint:  paths.CLIUsage("vector", "list"),
-		},
-	}
-
-	for _, tc := range cases {
+	for _, tc := range failClosedCases() {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			t.Setenv("ZQK_PROJECT_ROOT", "")
-			t.Setenv("ZQK_TEST_ROOT", root)
-
-			cmd := NewVectorCmd()
-			var stdout, stderr bytes.Buffer
-			cmd.SetOut(&stdout)
-			cmd.SetErr(&stderr)
-			cmd.SetArgs(tc.args)
-
-			err := cmd.ExecuteContext(context.Background())
+			root := isolateRoot(t)
+			_, _, err := runVector(t, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantError)
 			assert.Contains(t, err.Error(), tc.wantHint)
