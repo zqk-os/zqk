@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -511,4 +512,346 @@ func TestContainerRuntimeAdapter_InvalidConstructorInputs(t *testing.T) {
 
 	err = RegisterAll(nil, DefaultConfig(RuntimeDocker))
 	require.Error(t, err)
+}
+
+func TestRuntimeKind_BinaryAndExecCommandRunner(t *testing.T) {
+	t.Parallel()
+
+	bin, err := RuntimeKind("unknown").Binary()
+	require.Error(t, err)
+	assert.Empty(t, bin)
+
+	runner := ExecCommandRunner{}
+
+	// Invalid binary names refused before exec.
+	invalidBins := []string{"", "   ", "docker; id", "podman|cat", "nerdctl$IFS"}
+	for _, bad := range invalidBins {
+		res, runErr := runner.Run(context.Background(), bad, nil, "", nil)
+		require.Error(t, runErr)
+		assert.Equal(t, -1, res.ExitCode)
+	}
+
+	// Successful execution with nil context, workDir, and env.
+	dir := t.TempDir()
+	res, err := runner.Run(context.Background(), "echo", []string{"zqk-runtime-ok"}, dir, []string{"ZQK_TEST_VAR=1"})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Contains(t, res.Stdout, "zqk-runtime-ok")
+
+	// Nil context defaults to background.
+	resNilCtx, err := runner.Run(nil, "echo", []string{"nil-ctx"}, "", nil) //nolint:staticcheck // intentionally testing nil context fallback
+	require.NoError(t, err)
+	assert.Equal(t, 0, resNilCtx.ExitCode)
+	assert.Contains(t, resNilCtx.Stdout, "nil-ctx")
+
+	// Non-zero exit code captured via exec.ExitError.
+	resFail, err := runner.Run(context.Background(), "false", nil, "", nil)
+	require.Error(t, err)
+	assert.Equal(t, 1, resFail.ExitCode)
+
+	// Missing binary returns ExitCode -1.
+	resMissing, err := runner.Run(context.Background(), "/nonexistent-zqk-oci-binary-99999", nil, "", nil)
+	require.Error(t, err)
+	assert.Equal(t, -1, resMissing.ExitCode)
+}
+
+func TestContainerRuntimeAdapter_NilReceiverDefaultsAndRegisterAllErrors(t *testing.T) {
+	t.Parallel()
+
+	// Nil receiver safety checks.
+	var nilAdapter *ContainerRuntimeAdapter
+	assert.Empty(t, nilAdapter.Capability())
+	assert.Empty(t, nilAdapter.Runtime())
+	require.Error(t, nilAdapter.ValidateConstraints(broker.BrokerRequest{}, nil))
+	out, err := nilAdapter.Execute(context.Background(), broker.BrokerRequest{}, guard.CapabilityGrant{})
+	require.Error(t, err)
+	assert.Equal(t, -1, out.ExitCode)
+
+	// Empty Runtime defaults to docker; nil Runner defaults to ExecCommandRunner; custom BinaryPath preserved.
+	adapter, err := NewAdapter(CapabilityContainerRun, Config{
+		BinaryPath: "/usr/local/bin/docker",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, RuntimeDocker, adapter.Runtime())
+	assert.Equal(t, CapabilityContainerRun, adapter.Capability())
+	assert.Equal(t, "/usr/local/bin/docker", adapter.binary)
+	assert.NotNil(t, adapter.runner)
+
+	// RegisterAll fails on invalid config.
+	_, brk, _, _ := newTestContainerBroker(t, Config{Runtime: RuntimeDocker, Runner: &mockCommandRunner{}})
+	require.Error(t, RegisterAll(brk, Config{Runtime: RuntimeKind("invalid-rt")}))
+}
+
+func TestContainerRuntimeAdapter_DirectExecuteBuildArgvAndAutoCleanupBranches(t *testing.T) {
+	t.Parallel()
+
+	workRoot := t.TempDir()
+	srcDir := filepath.Join(workRoot, "ctx")
+	require.NoError(t, fileutil.MkdirAll(srcDir, 0o750))
+
+	runner := &mockCommandRunner{}
+	buildAdapter, err := NewAdapter(CapabilityContainerBuild, Config{
+		Runtime:          RuntimeDocker,
+		Runner:           runner,
+		AllowedBindRoots: []string{workRoot},
+	})
+	require.NoError(t, err)
+
+	// Direct Execute rejects policy violations fail-closed without invoking runner.
+	out, err := buildAdapter.Execute(context.Background(), broker.BrokerRequest{
+		RequestID:  "BREQ-DIRECT-BAD",
+		Capability: CapabilityContainerBuild,
+		Principal:  testPrincipalAlice,
+		Arguments:  map[string]any{}, // missing context_dir
+	}, guard.CapabilityGrant{})
+	require.Error(t, err)
+	assert.Equal(t, -1, out.ExitCode)
+	assert.Equal(t, int64(0), runner.count.Load())
+
+	// container.build with ArgContext alias and ArgTarget.
+	out, err = buildAdapter.Execute(context.Background(), broker.BrokerRequest{
+		RequestID:  "BREQ-BUILD-TARGET",
+		Capability: CapabilityContainerBuild,
+		Principal:  testPrincipalAlice,
+		Arguments: map[string]any{
+			ArgContext: srcDir,
+			ArgTarget:  "release",
+			ArgBuildArgs: map[string]any{
+				"VERSION": 2,
+				"EMPTY":   nil,
+			},
+		},
+	}, guard.CapabilityGrant{})
+	require.NoError(t, err)
+	assert.Equal(t, 0, out.ExitCode)
+	calls := runner.Calls()
+	require.Len(t, calls, 1)
+	assert.Contains(t, calls[0].Args, "--target")
+	assert.Contains(t, calls[0].Args, "release")
+	assert.Contains(t, calls[0].Args, "VERSION=2")
+
+	// buildArgv direct edge cases.
+	badCapAdapter := &ContainerRuntimeAdapter{capability: "container.unknown"}
+	_, err = badCapAdapter.buildArgv(broker.BrokerRequest{}, nil)
+	require.Error(t, err)
+
+	pullAdapter, err := NewAdapter(CapabilityContainerPull, Config{Runtime: RuntimeDocker, Runner: runner})
+	require.NoError(t, err)
+	_, err = pullAdapter.buildPullArgv(broker.BrokerRequest{Arguments: map[string]any{}})
+	require.Error(t, err)
+
+	_, err = buildAdapter.buildBuildArgv(broker.BrokerRequest{Arguments: map[string]any{}})
+	require.Error(t, err)
+
+	runAdapter, err := NewAdapter(CapabilityContainerRun, Config{
+		Runtime:          RuntimeDocker,
+		Runner:           runner,
+		AllowedBindRoots: []string{workRoot},
+	})
+	require.NoError(t, err)
+	_, err = runAdapter.buildRunArgv(broker.BrokerRequest{Arguments: map[string]any{}}, nil)
+	require.Error(t, err)
+
+	// Bind mount with source-only and :rw mode.
+	runArgv, err := runAdapter.buildRunArgv(broker.BrokerRequest{
+		RequestID: "BREQ-MOUNTS",
+		Principal: testPrincipalAlice,
+		Arguments: map[string]any{
+			ArgImage:      testValidAlpineRef,
+			ArgBindMounts: []any{srcDir, srcDir + ":/data:rw"},
+			ArgEnv:        map[string]any{"NUM": 42},
+		},
+	}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, runArgv, srcDir)
+	assert.Contains(t, runArgv, srcDir+":/data")
+	assert.Contains(t, runArgv, "NUM=42")
+
+	// shouldAutoCleanupOnCancel branches.
+	noAutoAdapter, err := NewAdapter(CapabilityContainerRun, Config{
+		Runtime:             RuntimeDocker,
+		Runner:              runner,
+		AutoCleanupOnCancel: BoolPtr(false),
+	})
+	require.NoError(t, err)
+	assert.False(t, noAutoAdapter.shouldAutoCleanupOnCancel(context.Background(), context.Canceled))
+	assert.False(t, pullAdapter.shouldAutoCleanupOnCancel(context.Background(), context.Canceled))
+	assert.False(t, runAdapter.shouldAutoCleanupOnCancel(context.Background(), errors.New("exit 1")))
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.True(t, runAdapter.shouldAutoCleanupOnCancel(canceledCtx, errors.New("killed")))
+}
+
+func TestContainerPolicy_DigestRegistryMountsBuildPathsAndHelpers(t *testing.T) {
+	t.Parallel()
+
+	// ValidateDigestImageRef edge cases.
+	digestCases := []struct {
+		name    string
+		ref     string
+		wantErr string
+	}{
+		{name: "empty", ref: "   ", wantErr: "required"},
+		{name: "whitespace", ref: "alpine @sha256:" + testDigestHex, wantErr: "whitespace"},
+		{name: "non-hex digest", ref: "alpine@sha256:" + "zzzz" + testDigestHex[4:], wantErr: "invalid sha256"},
+		{name: "valid uppercase hex", ref: "alpine@sha256:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF", wantErr: ""},
+	}
+	for _, tc := range digestCases {
+		err := ValidateDigestImageRef(tc.ref)
+		if tc.wantErr == "" {
+			require.NoError(t, err, tc.name)
+		} else {
+			require.Error(t, err, tc.name)
+			assert.Contains(t, err.Error(), tc.wantErr, tc.name)
+		}
+	}
+
+	// RegistryHost edge cases.
+	assert.Equal(t, "", RegistryHost("  "))
+	assert.Equal(t, "docker.io", RegistryHost("library/alpine@sha256:"+testDigestHex))
+	assert.Equal(t, "localhost", RegistryHost("LOCALHOST/app@sha256:"+testDigestHex))
+	assert.Equal(t, "registry:5000", RegistryHost("registry:5000/org/app@sha256:"+testDigestHex))
+
+	// validateSingleImage: requireDigest=false with whitespace vs valid tag, and grant registry rejection.
+	require.Error(t, validateSingleImage("alpine :latest", false, nil, nil))
+	require.NoError(t, validateSingleImage("alpine:latest", false, []string{"docker.io"}, nil))
+	err := validateSingleImage(testValidGHCRRef, true, []string{"docker.io", "ghcr.io"}, []string{"docker.io"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "grant allowed_registries")
+
+	// validateContainerPolicy: unsupported capability, require_digest via boolConstraint, build image/base_image/dockerfile checks.
+	require.Error(t, validateContainerPolicy("container.bad", Config{}, broker.BrokerRequest{}, nil))
+
+	workRoot := t.TempDir()
+	allowedSub := filepath.Join(workRoot, "sub")
+	require.NoError(t, fileutil.MkdirAll(allowedSub, 0o750))
+	fakeSock := filepath.Join(allowedSub, "docker.sock")
+	require.NoError(t, fileutil.WriteFile(fakeSock, []byte("sock"), 0o600))
+	symlinkToSock := filepath.Join(allowedSub, "innocent-link")
+	require.NoError(t, os.Symlink(fakeSock, symlinkToSock))
+
+	cfgNoDigest := Config{
+		Runtime:          RuntimeDocker,
+		RequireDigest:    BoolPtr(false),
+		AllowedBindRoots: []string{workRoot},
+	}
+
+	// Grant constraint require_digest="true" forces digest even when adapter RequireDigest=false.
+	err = validateContainerPolicy(CapabilityContainerPull, cfgNoDigest, broker.BrokerRequest{
+		Arguments: map[string]any{ArgImage: "alpine:latest"},
+	}, map[string]any{"require_digest": "true"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "digest")
+
+	// Missing image on pull and run.
+	err = validateContainerPolicy(CapabilityContainerPull, DefaultConfig(RuntimeDocker), broker.BrokerRequest{
+		Arguments: map[string]any{},
+	}, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "image is required")
+
+	// container.build invalid image, invalid base_image, dockerfile traversal, dockerfile socket, symlink to socket, grant bind root.
+	buildErrCases := []struct {
+		name        string
+		args        map[string]any
+		constraints map[string]any
+		wantSubstr  string
+	}{
+		{
+			name:       "build invalid image",
+			args:       map[string]any{ArgContextDir: allowedSub, ArgImage: "alpine:latest"},
+			wantSubstr: "digest",
+		},
+		{
+			name:       "build invalid base_image",
+			args:       map[string]any{ArgContextDir: allowedSub, ArgBaseImage: "alpine:latest"},
+			wantSubstr: "digest",
+		},
+		{
+			name:       "build missing context_dir",
+			args:       map[string]any{},
+			wantSubstr: "context_dir is required",
+		},
+		{
+			name:       "build context outside root",
+			args:       map[string]any{ArgContextDir: t.TempDir()},
+			wantSubstr: "outside adapter allowed_bind_roots",
+		},
+		{
+			name:        "build context outside grant root",
+			args:        map[string]any{ArgContextDir: allowedSub},
+			constraints: map[string]any{"allowed_bind_roots": []string{t.TempDir()}},
+			wantSubstr:  "outside grant allowed_bind_roots",
+		},
+		{
+			name:       "build dockerfile traversal",
+			args:       map[string]any{ArgContextDir: allowedSub, ArgDockerfile: "../Dockerfile"},
+			wantSubstr: "traversal",
+		},
+		{
+			name:       "build dockerfile socket",
+			args:       map[string]any{ArgContextDir: allowedSub, ArgDockerfile: "/var/run/docker.sock"},
+			wantSubstr: "socket",
+		},
+	}
+	cfgStrict := Config{
+		Runtime:          RuntimeDocker,
+		AllowedBindRoots: []string{workRoot},
+	}
+	for _, tc := range buildErrCases {
+		err := validateContainerPolicy(CapabilityContainerBuild, cfgStrict, broker.BrokerRequest{
+			Arguments: tc.args,
+		}, tc.constraints)
+		require.Error(t, err, tc.name)
+		assert.Contains(t, err.Error(), tc.wantSubstr, tc.name)
+	}
+
+	// Symlink resolving to forbidden socket refused via canonical path check.
+	err = validateHostPath(symlinkToSock, "bind_mount", []string{workRoot}, nil, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "socket")
+
+	// Empty host path refused.
+	err = validateHostPath("   ", "bind_mount", []string{workRoot}, nil, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must not be empty")
+
+	// isForbiddenSocketPath empty string and pathWithinAnyRoot skipping blank root.
+	assert.False(t, isForbiddenSocketPath("   "))
+	canonAllowedSub, err := canonicalizeHostPath(allowedSub)
+	require.NoError(t, err)
+	assert.True(t, pathWithinAnyRoot(canonAllowedSub, []string{"  ", workRoot}))
+
+	// parseBindMountSpec edge cases.
+	_, err = parseBindMountSpec("   ")
+	require.Error(t, err)
+	specRW, err := parseBindMountSpec("/a:/b:rw")
+	require.NoError(t, err)
+	assert.False(t, specRW.ReadOnly)
+	_, err = parseBindMountSpec("/a:/b:z")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported bind mount option")
+	_, err = parseBindMountSpec("/a:/b:ro:extra")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid bind mount syntax")
+
+	// Helper type coercion edge cases.
+	assert.Equal(t, "", stringArg(nil, "k"))
+	assert.Equal(t, "123", stringArg(map[string]any{"k": 123}, "k"))
+	assert.False(t, boolArg(nil, "k"))
+	assert.True(t, boolArg(map[string]any{"k": "true"}, "k"))
+	assert.False(t, boolArg(map[string]any{"k": 123}, "k"))
+	assert.False(t, boolConstraint(nil, "k"))
+	assert.False(t, boolConstraint(map[string]any{}, "k"))
+	assert.True(t, boolConstraint(map[string]any{"k": true}, "k"))
+	assert.True(t, boolConstraint(map[string]any{"k": "true"}, "k"))
+	assert.False(t, boolConstraint(map[string]any{"k": 123}, "k"))
+	assert.Nil(t, stringSliceArg(nil, "k"))
+	assert.Equal(t, []string{"a", "1"}, toStringSlice([]any{"a", nil, "  ", 1}))
+	assert.Equal(t, []string{"single"}, toStringSlice("single"))
+	assert.Nil(t, toStringSlice("   "))
+	assert.Nil(t, toStringSlice(42))
+	assert.Nil(t, stringMapArg(nil, "k"))
+	assert.Nil(t, stringMapArg(map[string]any{"k": 42}, "k"))
 }

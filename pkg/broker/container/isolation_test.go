@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -590,4 +591,239 @@ func TestContainerIsolation_CleanupRefusalsStaleAndCancelAutoCleanup(t *testing.
 	assert.Contains(t, calls[1].Args, "label="+LabelPrincipal+"="+testPrincipalAlice)
 	assert.Equal(t, []string{"rm", "-f", "ctr-orphan-1"}, calls[2].Args)
 	assert.Equal(t, "images", calls[3].Args[0])
+}
+
+func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
+	t.Parallel()
+
+	memCases := []struct {
+		raw     string
+		want    int64
+		wantErr string
+	}{
+		{raw: "1024", want: 1024},
+		{raw: "512b", want: 512},
+		{raw: "2k", want: 2 * bytesPerKiB},
+		{raw: "2ki", want: 2 * bytesPerKiB},
+		{raw: "2kb", want: 2 * bytesPerKiB},
+		{raw: "4m", want: 4 * bytesPerMiB},
+		{raw: "4mi", want: 4 * bytesPerMiB},
+		{raw: "4mb", want: 4 * bytesPerMiB},
+		{raw: "2g", want: 2 * bytesPerGiB},
+		{raw: "2gi", want: 2 * bytesPerGiB},
+		{raw: "2gb", want: 2 * bytesPerGiB},
+		{raw: "   ", wantErr: "must not be empty"},
+		{raw: "0m", wantErr: "invalid memory limit"},
+		{raw: "-16m", wantErr: "invalid memory limit"},
+		{raw: "9999999999999999g", wantErr: "overflows int64"},
+	}
+	for _, tc := range memCases {
+		got, err := ParseMemoryBytes(tc.raw)
+		if tc.wantErr != "" {
+			require.Error(t, err, tc.raw)
+			assert.Contains(t, err.Error(), tc.wantErr, tc.raw)
+		} else {
+			require.NoError(t, err, tc.raw)
+			assert.Equal(t, tc.want, got, tc.raw)
+		}
+	}
+
+	// ClampResourceLimits: valid downsizing, invalid ceiling memory, negative CPUs, negative PIDs.
+	clamped, err := ClampResourceLimits(
+		ResourceLimits{CPUs: 0.5, Memory: "256m", PidsLimit: 64},
+		ResourceLimits{CPUs: 2.0, Memory: "1g", PidsLimit: 256},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, 0.5, clamped.CPUs)
+	assert.Equal(t, "256m", clamped.Memory)
+	assert.Equal(t, 64, clamped.PidsLimit)
+
+	_, err = ClampResourceLimits(ResourceLimits{}, ResourceLimits{Memory: "bad-mem"})
+	require.Error(t, err)
+	_, err = ClampResourceLimits(ResourceLimits{CPUs: -1}, DefaultResourceLimits())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cpus must be positive")
+	_, err = ClampResourceLimits(ResourceLimits{PidsLimit: -5}, DefaultResourceLimits())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "pids_limit must be positive")
+
+	// ResolveNetworkProfile edge cases.
+	gotNet, err := ResolveNetworkProfile("   ", nil)
+	require.NoError(t, err)
+	assert.Empty(t, gotNet)
+
+	gotNet, err = ResolveNetworkProfile(ProfileNetworkIsolatedBuild, nil)
+	require.NoError(t, err)
+	assert.Equal(t, ProfileNetworkIsolatedBuild, gotNet)
+
+	for _, bad := range []string{"host", "ns:host", "host:eth0"} {
+		_, err = ResolveNetworkProfile(bad, nil)
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), "forbidden", bad)
+	}
+	_, err = ResolveNetworkProfile("empty-target", map[string]string{"empty-target": "  "})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "forbidden target")
+
+	// ResolveEffectiveLimits error paths (invalid grant constraints & invalid request args).
+	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), map[string]any{"max_cpus": "not-float"}, nil)
+	require.Error(t, err)
+	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), map[string]any{"max_memory": "bad"}, nil)
+	require.Error(t, err)
+	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), map[string]any{"max_pids_limit": "not-int"}, nil)
+	require.Error(t, err)
+	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), nil, map[string]any{ArgCPUs: struct{}{}})
+	require.Error(t, err)
+	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), nil, map[string]any{ArgPidsLimit: struct{}{}})
+	require.Error(t, err)
+
+	// Numeric conversion & timestamp parsing helpers.
+	floatInputs := []any{float64(1.5), float32(2.5), int(3), int64(4), "5.5"}
+	for _, in := range floatInputs {
+		v, convErr := asFloat64(in)
+		require.NoError(t, convErr)
+		assert.Greater(t, v, 0.0)
+	}
+	_, err = asFloat64(struct{}{})
+	require.Error(t, err)
+
+	intInputs := []any{int(10), int64(20), float64(30), float32(40), "50"}
+	for _, in := range intInputs {
+		v, convErr := asInt(in)
+		require.NoError(t, convErr)
+		assert.Greater(t, v, 0)
+	}
+	_, err = asInt(struct{}{})
+	require.Error(t, err)
+
+	tsCases := []string{
+		"2026-01-02T03:04:05.123456789Z",
+		"2026-01-02T03:04:05Z",
+		"2026-01-02 03:04:05 +0000 UTC",
+		"2026-01-02 03:04:05 +0000",
+		"2026-01-02 03:04:05",
+	}
+	for _, rawTS := range tsCases {
+		ts, tsErr := parseRuntimeTimestamp(rawTS)
+		require.NoError(t, tsErr, rawTS)
+		assert.False(t, ts.IsZero(), rawTS)
+	}
+	_, err = parseRuntimeTimestamp("not-a-timestamp")
+	require.Error(t, err)
+}
+
+func TestIsolation_CleanupRequestAndStaleErrorAndEdgePaths(t *testing.T) {
+	t.Parallel()
+
+	// Nil adapter checks.
+	var nilAdapter *ContainerRuntimeAdapter
+	_, err := nilAdapter.CleanupRequest(context.Background(), "BREQ-1", testPrincipalAlice)
+	require.Error(t, err)
+	_, err = nilAdapter.CleanupStale(context.Background(), time.Minute)
+	require.Error(t, err)
+
+	// Control characters in requestID or principal refused fail-closed.
+	noopRunner := &mockCommandRunner{
+		runFn: func(_ context.Context, _ string, _ []string, _ string, _ []string) (CommandResult, error) {
+			return CommandResult{ExitCode: 0, Stdout: ""}, nil
+		},
+	}
+	adapter, err := NewAdapter(CapabilityContainerRun, Config{
+		Runtime: RuntimeDocker,
+		Runner:  noopRunner,
+	})
+	require.NoError(t, err)
+
+	_, err = adapter.CleanupRequest(context.Background(), "BREQ;rm", testPrincipalAlice)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cleanup_identity")
+
+	_, err = adapter.CleanupRequest(context.Background(), "BREQ-1", "SEAT=ALICE")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cleanup_identity")
+	assert.Equal(t, int64(0), noopRunner.count.Load())
+
+	// Empty ps/images output + nil context -> succeeds with zero removals and no rm/rmi calls.
+	emptyRes, err := adapter.CleanupRequest(nil, "BREQ-EMPTY", testPrincipalAlice) //nolint:staticcheck // intentionally testing nil context fallback
+	require.NoError(t, err)
+	assert.Equal(t, 0, emptyRes.ContainersRemoved)
+	assert.Equal(t, 0, emptyRes.ImagesRemoved)
+	require.Len(t, noopRunner.Calls(), 2) // ps + images only
+
+	// CleanupRequest runner error at each stage: ps, rm, images, rmi.
+	for _, failCmd := range []string{"ps", "rm", "images", "rmi"} {
+		failCmd := failCmd
+		t.Run("cleanup_request_fail_"+failCmd, func(t *testing.T) {
+			t.Parallel()
+			r := &mockCommandRunner{
+				runFn: func(_ context.Context, _ string, args []string, _ string, _ []string) (CommandResult, error) {
+					if len(args) > 0 && args[0] == failCmd {
+						return CommandResult{ExitCode: 1}, errors.New("boom-" + failCmd)
+					}
+					switch args[0] {
+					case "ps":
+						return CommandResult{ExitCode: 0, Stdout: "ctr-1\n"}, nil
+					case "images":
+						return CommandResult{ExitCode: 0, Stdout: "img-1\n"}, nil
+					default:
+						return CommandResult{ExitCode: 0}, nil
+					}
+				},
+			}
+			a, newErr := NewAdapter(CapabilityContainerRun, Config{Runtime: RuntimeDocker, Runner: r})
+			require.NoError(t, newErr)
+			_, cleanErr := a.CleanupRequest(context.Background(), "BREQ-FAIL", testPrincipalAlice)
+			require.Error(t, cleanErr)
+			assert.Contains(t, cleanErr.Error(), "boom-"+failCmd)
+		})
+	}
+
+	// CleanupStale: nil ctx, malformed lines skipped, empty stale set -> no rm call.
+	malformedRunner := &mockCommandRunner{
+		runFn: func(_ context.Context, _ string, args []string, _ string, _ []string) (CommandResult, error) {
+			if len(args) > 0 && args[0] == "ps" {
+				return CommandResult{
+					ExitCode: 0,
+					Stdout: strings.Join([]string{
+						"malformed-no-separator",
+						"|" + time.Now().UTC().Add(-2*time.Hour).Format(time.RFC3339),
+						"ctr-bad-ts|not-a-timestamp",
+						"ctr-fresh|" + time.Now().UTC().Format(time.RFC3339),
+					}, "\n"),
+				}, nil
+			}
+			return CommandResult{ExitCode: 0}, nil
+		},
+	}
+	malformedAdapter, err := NewAdapter(CapabilityContainerRun, Config{Runtime: RuntimeDocker, Runner: malformedRunner})
+	require.NoError(t, err)
+
+	staleNone, err := malformedAdapter.CleanupStale(nil, time.Hour) //nolint:staticcheck // intentionally testing nil context fallback
+	require.NoError(t, err)
+	assert.Equal(t, 0, staleNone.ContainersRemoved)
+	require.Len(t, malformedRunner.Calls(), 1) // ps only, no rm
+
+	// CleanupStale runner errors on ps and on rm.
+	for _, failCmd := range []string{"ps", "rm"} {
+		failCmd := failCmd
+		t.Run("cleanup_stale_fail_"+failCmd, func(t *testing.T) {
+			t.Parallel()
+			r := &mockCommandRunner{
+				runFn: func(_ context.Context, _ string, args []string, _ string, _ []string) (CommandResult, error) {
+					if len(args) > 0 && args[0] == failCmd {
+						return CommandResult{ExitCode: 1}, errors.New("stale-boom-" + failCmd)
+					}
+					return CommandResult{
+						ExitCode: 0,
+						Stdout:   "ctr-old|" + time.Now().UTC().Add(-3*time.Hour).Format(time.RFC3339),
+					}, nil
+				},
+			}
+			a, newErr := NewAdapter(CapabilityContainerRun, Config{Runtime: RuntimeDocker, Runner: r})
+			require.NoError(t, newErr)
+			_, staleErr := a.CleanupStale(context.Background(), time.Hour)
+			require.Error(t, staleErr)
+			assert.Contains(t, staleErr.Error(), "stale-boom-"+failCmd)
+		})
+	}
 }
