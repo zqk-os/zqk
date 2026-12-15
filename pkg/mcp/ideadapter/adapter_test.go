@@ -7,7 +7,7 @@ import (
 	"io"
 	"net"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,14 +18,13 @@ import (
 )
 
 // fakeDaemon answers initialize, tools/list, ping, events/subscribe on newline JSON.
-func startFakeDaemon(t *testing.T) (addr string, closeFn func(), sawSubscribe *bool) {
+func startFakeDaemon(t *testing.T) (addr string, closeFn func(), sawSubscribe *atomic.Bool) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	var sub bool
-	var mu sync.Mutex
+	var sub atomic.Bool
 	done := make(chan struct{})
 	goroutinelabels.NewGoroutine("mcp_ide_adapter_test", "fake daemon accept loop").
 		StartSimple(func() {
@@ -41,14 +40,13 @@ func startFakeDaemon(t *testing.T) (addr string, closeFn func(), sawSubscribe *b
 				}
 				conn := c
 				goroutinelabels.NewGoroutine("mcp_ide_adapter_test", "fake daemon conn").
-					StartSimple(func() { serveFakeDaemonConn(conn, &sub, &mu) })
+					StartSimple(func() { serveFakeDaemonConn(conn, &sub) })
 			}
 		})
-	sawSubscribe = &sub
-	return ln.Addr().String(), func() { close(done); _ = ln.Close() }, sawSubscribe
+	return ln.Addr().String(), func() { close(done); _ = ln.Close() }, &sub
 }
 
-func serveFakeDaemonConn(c net.Conn, sawSubscribe *bool, mu *sync.Mutex) {
+func serveFakeDaemonConn(c net.Conn, sawSubscribe *atomic.Bool) {
 	defer c.Close()
 	br := bufio.NewReader(c)
 	bw := bufio.NewWriter(c)
@@ -86,9 +84,7 @@ func serveFakeDaemonConn(c net.Conn, sawSubscribe *bool, mu *sync.Mutex) {
 		case methodPing:
 			writeJSON(bw, map[string]any{rpcKeyJSONRPC: mcp.JSONRPCVersion, objects.FieldKeyID: req.ID, rpcKeyResult: map[string]any{}})
 		case methodEventsSubscribe:
-			mu.Lock()
-			*sawSubscribe = true
-			mu.Unlock()
+			sawSubscribe.Store(true)
 			writeJSON(bw, map[string]any{
 				rpcKeyJSONRPC:      mcp.JSONRPCVersion,
 				objects.FieldKeyID: req.ID,
@@ -197,7 +193,7 @@ func TestAdapter_InitializeNoElicitationAndToolsList(t *testing.T) {
 	defer waitTick.Stop()
 waitLoop:
 	for {
-		if *sawSub {
+		if sawSub.Load() {
 			break
 		}
 		select {
@@ -206,7 +202,7 @@ waitLoop:
 		case <-waitTick.C:
 		}
 	}
-	if !*sawSub {
+	if !sawSub.Load() {
 		t.Fatal("expected under-cover events/subscribe")
 	}
 
