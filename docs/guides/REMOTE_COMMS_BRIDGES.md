@@ -426,3 +426,138 @@ zqk feed doctor -f json
 4. **Verify Ingress & Signing:** If inbound webhooks are failing with `401`/`403`, run `zqk feed bridge test-webhook --channel <ch> --url <endpoint> --secret-env <ENV_VAR> -f json` to isolate signature mismatches, tunnel routing, or `ZQK_BRIDGE_ALLOWLIST` rejections without leaking secrets.
 5. **Recover:** After fixing credentials or confirming upstream recovery, preview with `zqk feed bridge dlq-replay --channel <ch> --dry-run -f json`, then execute `zqk feed bridge dlq-replay --channel <ch> -f json`.
 6. **Confirm Green:** Re-run `zqk feed doctor -f json` and confirm `bridge_health.status == "healthy"` and `bridge_health.dlq_depth == 0`.
+
+---
+
+## 10. Web Chat Ops Console v2 & Bridge Telemetry HTTP API
+
+The embedded Web Chat UI (`GET /chat`) and its backing read-only bridge telemetry endpoints (`GET /v1/bridge/status` and `GET /v1/bridge/dlq`) provide an omnichannel browser operations console on top of `zqk feed serve`. Both telemetry endpoints reuse the core `pkg/agentfeed/bridge` state with strict Bearer-token gating and zero secret leakage.
+
+## 10.1 Bridge Status Endpoint (`GET /v1/bridge/status`)
+
+Returns a read-only summary of bridge security posture, registered ingress/egress channels, and current dead-letter queue depth.
+
+- **Auth:** Requires `Authorization: Bearer <token>` when `zqk feed serve --token` is configured. Unauthenticated or invalid requests fail closed with `401 Unauthorized`.
+- **Method:** `GET` only (other HTTP methods return `405 Method Not Allowed`).
+- **Zero-Secret-Leakage Guarantee:** Never exposes signing secrets, provider bot tokens, webhook URLs, allowlist phone numbers, server tokens, or host filesystem paths (`dlq_path_configured` is a boolean indicator only).
+
+```bash
+curl -sS \
+  -H "Authorization: Bearer $ZQK_FEED_TOKEN" \
+  http://127.0.0.1:8787/v1/bridge/status | jq
+```
+
+Example response (`200 OK`):
+
+```json
+{
+  "status": "ok",
+  "security_enabled": true,
+  "egress_enabled": true,
+  "ingress_channels": ["generic", "slack", "sms", "telegram"],
+  "egress_channels": ["slack", "sms", "telegram"],
+  "dlq_depth": 2,
+  "dlq_path_configured": true
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `status` | `string` | Always `"ok"` on healthy responses. |
+| `security_enabled` | `bool` | `true` when `BridgeSecurity` (HMAC signature verification + sender allowlist gate) is active. |
+| `egress_enabled` | `bool` | `true` when `EgressRouter` is configured for outbound bridge replies. |
+| `ingress_channels` | `[]string` | Sorted list of registered inbound webhook channels. |
+| `egress_channels` | `[]string` | Sorted list of registered outbound egress channels. |
+| `dlq_depth` | `int` | Current count of dead-lettered outbound deliveries (`0` when empty or unconfigured). |
+| `dlq_path_configured` | `bool` | `true` when an outbound DLQ file path is configured on the router. |
+
+## 10.2 Redacted Bridge DLQ Endpoint (`GET /v1/bridge/dlq`)
+
+Returns redacted dead-letter queue entries with optional channel filtering and bounded pagination.
+
+- **Auth:** Requires `Authorization: Bearer <token>` (`401 Unauthorized` if missing or invalid).
+- **Method:** `GET` only (`405 Method Not Allowed` for non-GET).
+- **Query Parameters (Fail-Closed Validation):**
+  - `channel` *(optional)*: Case-insensitive channel filter (e.g., `slack`, `sms`, `telegram`, `generic`). Unsafe or malformed characters fail closed with `400 Bad Request`.
+  - `limit` *(optional)*: Maximum entries to return. Default `50`, hard cap `200`. Values that are non-integer, `<= 0`, or `> 200` fail closed with `400 Bad Request`.
+
+```bash
+curl -sS \
+  -H "Authorization: Bearer $ZQK_FEED_TOKEN" \
+  "http://127.0.0.1:8787/v1/bridge/dlq?channel=slack&limit=20" | jq
+```
+
+Example response (`200 OK`):
+
+```json
+{
+  "status": "ok",
+  "entries": [
+    {
+      "channel": "slack",
+      "attempts": 3,
+      "error": "upstream 429 Too Many Requests (Authorization: Bearer [REDACTED])",
+      "dead_lettered_at": "2026-12-14T20:15:00Z",
+      "message": {
+        "event_id": "evt-0190-example",
+        "summary": "Status update dispatched",
+        "body": "Active plan progress report",
+        "metadata": {
+          "channel_id": "C01234567",
+          "webhook_url": "[REDACTED]"
+        }
+      }
+    }
+  ],
+  "total": 1,
+  "returned": 1,
+  "truncated": false
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `status` | `string` | Always `"ok"` on success. |
+| `entries` | `[]object` | Redacted `DeadLetterEntry` records matching the query. |
+| `total` | `int` | Total number of matching DLQ entries before `limit` is applied. |
+| `returned` | `int` | Number of entries included in `entries`. |
+| `truncated` | `bool` | `true` when `total > limit`. |
+
+#### Multi-Layer Redaction
+Before serialization, every DLQ entry's `error`, `message.summary`, `message.body`, and `message.metadata` values pass through multi-layer scrubbing:
+1. **Known Provider Secret Patterns:** Matches from `pkg/security/secretpatterns` are replaced with `[REDACTED]`.
+2. **Protocol & URL Credentials:** `Bearer`/`Basic` auth headers, Telegram `/bot<token>` path segments, and `http(s)://user:pass@` URL userinfo are scrubbed.
+3. **Key-Value Secret Assignments:** Inline `token=`, `secret=`, `password=`, `api_key=`, `auth_token=`, `signing_secret=`, `access_token=`, `webhook_url=`, and `authorization=` values are replaced with `[REDACTED]`.
+4. **Active Server Token & Metadata Keys:** Exact matches of the running server's Bearer token are stripped, and any `message.metadata` key containing `secret`, `token`, `password`, `passwd`, `authorization`, `api_key`, `apikey`, `webhook`, or `credential` has its value masked to `[REDACTED]`.
+
+## 10.3 Web Chat Ops Console v2 (`GET /chat`)
+
+Opening `http://127.0.0.1:8787/chat` (or the equivalent Tailscale / HTTPS tunnel URL) loads the self-contained Web Chat Ops Console v2 with four core operational capabilities:
+
+1. **Live Bridge Health Strip (`#bridgeHealthStrip`):**
+   - Polls `GET /v1/bridge/status` every 15 seconds (and on-demand via **Refresh**; automatically halts on `401` until a valid Bearer token is saved).
+   - Displays the active security gate badge (**HMAC Armed** when `security_enabled` is `true`, **Bearer Only** otherwise).
+   - Renders per-channel status badges for **SMS**, **Slack**, **Telegram**, and **Generic** indicating live directionality (`IN/OUT`, `IN`, `OUT`, or `OFF`).
+   - Displays a `DLQ: N` pill button (`#dlqPillBtn`) that highlights in amber whenever `dlq_depth > 0`.
+
+2. **Inline Redacted DLQ Drawer (`#dlqDrawer`):**
+   - Clicking `DLQ: N` expands the inline drawer and fetches `GET /v1/bridge/dlq?limit=20` using the active Bearer token.
+   - Displays each entry's channel badge, `event_id`, attempt count, timestamp, redacted error line, and message preview, with **Reload** and **Close** controls for rapid triage before running `zqk feed bridge dlq-replay`.
+
+3. **Omnichannel Filter Pills (`#channelFilterBar`):**
+   - One-click client-side stream filters: **All**, **Web**, **SMS**, **Slack**, **Telegram**, and **Agent**, paired with a live visible counter (`X of Y visible`).
+   - Events are classified by explicit `channel` / `metadata.channel` fields or seat identifiers; switching filters preserves all buffered SSE and pending events in memory.
+
+4. **One-Click Quick-Launch Prompt Templates (`#quickLaunchBar`):**
+   - Pre-built operator commands for common swarm workflows:
+     - **TPM Kick-Off:** Initializes a session, inspects `workflow whats-next`, and claims the highest-priority backlog item.
+     - **Roadmap Status:** Runs `zqk workflow whats-next` and reports active priority plan progress, blockers, and next milestone.
+     - **PR Triage:** Audits open PRs, CI/`zqk-vet` status, and blocking review feedback or test flakes.
+     - **System Check:** Verifies agent feed bridge health, DLQ depth, MCP seat connectivity, and test suite baseline.
+   - By default, clicking a template populates and focuses the composer for review before sending. Checking **Instant send** (`#quickLaunchAutoSend`) dispatches the template immediately via `POST /v1/feed/steer`.
+
+#### Strict CSP & Zero-CDN Security Posture
+`GET /chat` is embedded directly in the `zqk` binary (`go:embed webchat.html`) with **zero external CDN scripts, stylesheets, or font requests**:
+- **Content Security Policy:** `default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'`
+- **Hardening Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, and `Referrer-Policy: no-referrer`.
+- **Token & DOM Hygiene:** The Bearer token is persisted only in `window.sessionStorage` (never `localStorage`, cookies, or query strings) and can be wiped at any time via **Clear**. All feed messages and DLQ entries are rendered strictly via `textContent` / DOM node creation (never `innerHTML`).
