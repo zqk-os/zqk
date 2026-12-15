@@ -16,6 +16,7 @@ func NewBrokerCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("Manage and diagnose the local Unix-socket privileged capability broker daemon,")
 	help.WithDescriptionLines("including socket permissions, peer reachability, active signed capability grants,")
 	help.WithDescriptionLines("and tamper-evident audit chain integrity.")
+	help.AddExample("Start the local privileged broker Unix-socket listener", "%s broker serve")
 	help.AddExample("Run sandbox socket, grant inventory, and audit chain diagnostics", "%s broker doctor")
 	help.AddExample("Output broker diagnostics in JSON format", "%s broker doctor --json")
 	help.AddExample("List privileged capability grants and their lifecycle status", "%s broker grants list")

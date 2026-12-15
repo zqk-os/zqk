@@ -1,0 +1,35 @@
+$schema: ../_schemas/command_spec.schema.json
+name: serve
+short: Start the local Unix-socket privileged capability broker listener
+description: |
+  Binds the project-scoped owner-only (0600) Unix domain socket, enforces
+  LOCAL_PEERCRED/SO_PEERCRED peer UID verification, wires container runtime
+  adapters and the tamper-evident audit chain, and drains cleanly on SIGINT/SIGTERM.
+args:
+  type: no_args
+flags:
+  - name: socket
+    type: string
+    description: "Override the local Unix domain socket path to bind"
+  - name: runtime
+    type: string
+    default: "docker"
+    description: "Container runtime driver (docker, podman, or nerdctl)"
+  - name: trusted-key
+    type: stringSlice
+    description: "Path to a trusted Ed25519 public key file (repeatable)"
+  - name: json
+    type: bool
+    description: "Output readiness announcement in JSON format"
+help:
+  examples:
+    - comment: "Start the broker listener on the default project socket"
+      command: "%s broker serve"
+    - comment: "Start the broker listener on a custom socket path with JSON readiness output"
+      command: "%s broker serve --socket /tmp/zqk-broker.sock --format json"
+    - comment: "Start the broker listener quietly for background supervision"
+      command: "%s broker serve --quiet"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

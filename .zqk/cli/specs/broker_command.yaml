@@ -7,6 +7,8 @@ description: |
   and tamper-evident audit chain integrity.
 help:
   examples:
+    - comment: "Start the local privileged broker Unix-socket listener"
+      command: "%s broker serve"
     - comment: "Run sandbox socket, grant inventory, and audit chain diagnostics"
       command: "%s broker doctor"
     - comment: "Output broker diagnostics in JSON format"
@@ -22,6 +24,8 @@ requires_storage: false
 requires_session: false
 requires_scheduler_check: false
 subcommands:
+  - name: serve
+    spec_ref: broker/serve_command.yaml
   - name: doctor
     spec_ref: broker/doctor_command.yaml
   - name: grants
