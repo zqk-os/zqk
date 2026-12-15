@@ -217,11 +217,17 @@ func runRun(cmd *cobra.Command, args []string) error {
 
 	isPriv, token := traypkg.IsPrivilegedArgv(fullArgv)
 	if isPriv {
-		// Reject privileged arguments smuggled through appended runtime arguments
+		// Reject privileged arguments smuggled or escalated through appended runtime arguments.
 		if len(args) > 1 {
-			if isAppendedPriv, appToken := traypkg.IsPrivilegedArgv(args[1:]); isAppendedPriv {
+			entryPriv, _ := traypkg.IsPrivilegedArgv(e.Argv)
+			isAppendedPriv, appToken := traypkg.IsPrivilegedArgv(args[1:])
+			if !entryPriv && (!isAppendedPriv || token != appToken) {
+				return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("access denied: appended arguments escalate tray entry %q into a privileged command (%s)", e.Name, token)))
+			}
+			if isAppendedPriv {
 				return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("access denied: appended arguments to tray entry %q contain restricted flag/command (%s)", e.Name, appToken)))
 			}
+			return errfmt.Errorf("%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("access denied: appended arguments are not permitted on privileged tray entry %q (%s)", e.Name, token)))
 		}
 
 		if e.Signature == "" {

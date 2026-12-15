@@ -24,6 +24,8 @@ import (
 const (
 	streamScannerInitBuf = 64 * 1024
 	streamScannerMaxBuf  = 4 * 1024 * 1024
+	streamWaitDelay      = 5 * time.Second
+	defaultStreamPkg     = "./..."
 )
 
 // StreamOptions controls execution parameters for test progress streaming.
@@ -71,7 +73,10 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 		opts.Timeout = time.Hour
 	}
 	if strings.TrimSpace(opts.Pkg) == "" {
-		opts.Pkg = "./..."
+		opts.Pkg = defaultStreamPkg
+	}
+	if err := validateGoTestPackagePath(opts.Pkg); err != nil {
+		return StreamSummary{}, err
 	}
 
 	startTime := time.Now().UTC()
@@ -107,6 +112,7 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 
 	cmd := execwrap.CommandContext(ctx, "go", args...)
 	cmd.Dir = opts.ProjectRoot
+	cmd.WaitDelay = streamWaitDelay
 	cmd.Env = append(os.Environ(),
 		"CGO_ENABLED=0",
 		"DEVELOPER_DIR=/Library/Developer/CommandLineTools",
@@ -122,32 +128,7 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 		return StreamSummary{}, errfmt.Newf("start go test process").Wrap(err)
 	}
 
-	var summary StreamSummary
-	scanner := bufio.NewScanner(io.TeeReader(stdoutPipe, logWriter))
-	scanner.Buffer(make([]byte, 0, streamScannerInitBuf), streamScannerMaxBuf)
-
-	for scanner.Scan() {
-		line := scanner.Text()
-		elapsedSec := int(time.Since(startTime).Seconds())
-
-		if m := reSkip.FindStringSubmatch(line); len(m) > 1 {
-			pkg := m[1]
-			fmt.Fprintf(out, "[%03ds] ⏭  SKIP: %s (no test files)\n", elapsedSec, pkg)
-			summary.Skipped++
-		} else if m := rePass.FindStringSubmatch(line); len(m) > 2 {
-			pkg := m[1]
-			dur := m[2]
-			fmt.Fprintf(out, "[%03ds] ✅ PASS: %s (%ss)\n", elapsedSec, pkg, dur)
-			summary.Passed++
-		} else if m := reFail.FindStringSubmatch(line); len(m) > 1 {
-			pkg := m[1]
-			fmt.Fprintf(out, "[%03ds] ❌ FAIL: %s\n", elapsedSec, pkg)
-			summary.Failed++
-		} else if strings.HasPrefix(line, "--- FAIL:") {
-			fmt.Fprintf(out, "  %s\n", line)
-		}
-	}
-	scanErr := scanner.Err()
+	summary, scanErr := scanTestStream(ctx, stdoutPipe, logWriter, out, startTime, streamScannerMaxBuf)
 
 	runErr := cmd.Wait()
 	summary.Duration = time.Since(startTime)
@@ -172,4 +153,47 @@ func StreamTests(ctx context.Context, opts StreamOptions, out io.Writer) (Stream
 	fmt.Fprintf(out, "Log:     %s\n", logFile)
 
 	return summary, runErr
+}
+
+// scanTestStream scans test output lines with a bounded buffer and drains remaining pipe bytes
+// on scanner error so the subprocess never deadlocks on a full pipe before cmd.Wait().
+func scanTestStream(ctx context.Context, r io.Reader, logWriter, out io.Writer, startTime time.Time, maxBuf int) (StreamSummary, error) {
+	var summary StreamSummary
+	initBuf := streamScannerInitBuf
+	if maxBuf > 0 && maxBuf < initBuf {
+		initBuf = maxBuf
+	}
+	scanner := bufio.NewScanner(io.TeeReader(r, logWriter))
+	scanner.Buffer(make([]byte, 0, initBuf), maxBuf)
+
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			break
+		}
+		line := scanner.Text()
+		elapsedSec := int(time.Since(startTime).Seconds())
+
+		if m := reSkip.FindStringSubmatch(line); len(m) > 1 {
+			pkg := m[1]
+			fmt.Fprintf(out, "[%03ds] ⏭  SKIP: %s (no test files)\n", elapsedSec, pkg)
+			summary.Skipped++
+		} else if m := rePass.FindStringSubmatch(line); len(m) > 2 {
+			pkg := m[1]
+			dur := m[2]
+			fmt.Fprintf(out, "[%03ds] ✅ PASS: %s (%ss)\n", elapsedSec, pkg, dur)
+			summary.Passed++
+		} else if m := reFail.FindStringSubmatch(line); len(m) > 1 {
+			pkg := m[1]
+			fmt.Fprintf(out, "[%03ds] ❌ FAIL: %s\n", elapsedSec, pkg)
+			summary.Failed++
+		} else if strings.HasPrefix(line, "--- FAIL:") {
+			fmt.Fprintf(out, "  %s\n", line)
+		}
+	}
+	scanErr := scanner.Err()
+	if scanErr != nil && ctx.Err() == nil {
+		// Drain remaining pipe output so the subprocess cannot deadlock on a full pipe before cmd.Wait().
+		_, _ = io.Copy(io.Discard, r)
+	}
+	return summary, scanErr
 }

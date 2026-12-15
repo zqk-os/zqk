@@ -3,12 +3,72 @@ package testrunner
 import (
 	"bytes"
 	"context"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/gotestparse"
 )
+
+const (
+	defaultRaceGateTimeout = 2 * time.Minute
+	asciiPrintableMin      = 0x20
+	asciiDEL               = 0x7f
+	goFlagPrefix           = "-"
+	goFlagAssignSep        = "="
+)
+
+var disallowedGoTestFlags = map[string]struct{}{
+	"exec":     {},
+	"toolexec": {},
+	"overlay":  {},
+	"pkgdir":   {},
+	"c":        {},
+	"o":        {},
+}
+
+func containsControlChar(s string) bool {
+	for _, r := range s {
+		if r < asciiPrintableMin || r == asciiDEL {
+			return true
+		}
+	}
+	return false
+}
+
+func validateGoTestPackagePath(pkgPath string) error {
+	if strings.TrimSpace(pkgPath) == "" {
+		return errfmt.Errorf("package_path is required for race gate")
+	}
+	if containsControlChar(pkgPath) {
+		return errfmt.Errorf("invalid package_path: contains control characters or NUL bytes")
+	}
+	if strings.HasPrefix(strings.TrimSpace(pkgPath), goFlagPrefix) {
+		return errfmt.Errorf("invalid package_path %q: must not start with flag prefix %q", pkgPath, goFlagPrefix)
+	}
+	return nil
+}
+
+// validateExtraGoTestArgs fails closed on dangerous go test flags and control characters.
+func validateExtraGoTestArgs(args []string) error {
+	for _, arg := range args {
+		if containsControlChar(arg) {
+			return errfmt.Errorf("invalid go test argument: contains control characters or NUL bytes")
+		}
+		trimmed := strings.TrimSpace(arg)
+		if !strings.HasPrefix(trimmed, goFlagPrefix) {
+			continue
+		}
+		stripped := strings.TrimLeft(trimmed, goFlagPrefix)
+		flagName, _, _ := strings.Cut(stripped, goFlagAssignSep)
+		flagName = strings.ToLower(flagName)
+		if _, blocked := disallowedGoTestFlags[flagName]; blocked {
+			return errfmt.Errorf("disallowed go test flag %q: code-execution and binary-output flags are forbidden", arg)
+		}
+	}
+	return nil
+}
 
 // RaceGateConfig configures an isolated race gate execution.
 type RaceGateConfig struct {
@@ -33,13 +93,16 @@ type RaceGateResult struct {
 
 // RunRaceGate executes package tests under go test -race with strict isolation and timeout guarantees.
 func RunRaceGate(ctx context.Context, cfg RaceGateConfig) (*RaceGateResult, error) {
-	if cfg.PackagePath == "" {
-		return nil, errfmt.Errorf("package_path is required for race gate")
+	if err := validateGoTestPackagePath(cfg.PackagePath); err != nil {
+		return nil, err
+	}
+	if err := validateExtraGoTestArgs(cfg.ExtraArgs); err != nil {
+		return nil, err
 	}
 
 	timeout := cfg.Timeout
 	if timeout <= 0 {
-		timeout = 2 * time.Minute
+		timeout = defaultRaceGateTimeout
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)

@@ -33,4 +33,14 @@ func TestStreamTests_SafetyGuards(t *testing.T) {
 	if _, err := testrunner.StreamTests(context.Background(), testrunner.StreamOptions{ProjectRoot: blocker}, nil); err == nil {
 		t.Fatalf("expected error when project root is a regular file")
 	}
+
+	// Flag-injected or control-char package paths are rejected before creating logs or invoking go test.
+	for _, badPkg := range []string{"-exec=/bin/sh", "--toolexec=/bin/sh", "./pkg\x00evil", "./pkg\n-exec=/bin/sh"} {
+		if _, err := testrunner.StreamTests(context.Background(), testrunner.StreamOptions{
+			ProjectRoot: t.TempDir(),
+			Pkg:         badPkg,
+		}, nil); err == nil {
+			t.Fatalf("expected StreamTests to reject dangerous pkg %q", badPkg)
+		}
+	}
 }
