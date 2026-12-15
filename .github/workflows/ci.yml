@@ -519,6 +519,10 @@ jobs:
           FORCE_RUN: ${{ inputs.force_run == true }}
         run: |
           set -euo pipefail
+          # Record an impacted-shard marker so consolidate-coverage can distinguish
+          # "all unit shards legitimately skipped by the impact gate" from
+          # "an impacted shard ran but failed to produce a coverage profile".
+          printf 'suite=%s\n' "${{ matrix.suite }}" > "impacted-${{ matrix.suite }}.marker"
           {
             echo "### Unit Tests (${{ matrix.suite }})"
             echo
@@ -563,7 +567,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: shard-coverage-${{ matrix.suite }}
-          path: coverage-${{ matrix.suite }}.out
+          path: |
+            coverage-${{ matrix.suite }}.out
+            impacted-${{ matrix.suite }}.marker
           if-no-files-found: ignore
 
       - name: Stage Status Notification
@@ -619,6 +625,13 @@ jobs:
           if [ "${#profiles[@]}" -gt 0 ]; then
             echo "run_rollup=true" >> "$GITHUB_OUTPUT"
             echo "Found ${#profiles[@]} shard coverage profile(s); proceeding with coverage-rollup."
+            exit 0
+          fi
+
+          markers=(shard-coverage/impacted-*.marker)
+          if [ "${#markers[@]}" -gt 0 ]; then
+            echo "run_rollup=true" >> "$GITHUB_OUTPUT"
+            echo "::error::Zero shard coverage profiles found despite ${#markers[@]} impacted shard marker(s) (${markers[*]}); failing closed in coverage-rollup."
             exit 0
           fi
 
