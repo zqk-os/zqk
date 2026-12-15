@@ -705,9 +705,10 @@ jobs:
     name: Build Binary & Assets
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Do not wait on consolidate-coverage: rollup stays a required check but
-    # can run in parallel with build+integration (saves tip merge wall-clock).
-    needs: [changes, lint-and-format, unit-tests]
+    # Run Build Binary + Integration Shards in parallel with Lint & Format,
+    # Unit Tests, and Coverage Rollup (all remain required status checks on
+    # main, cutting PR CI critical-path wall-clock nearly in half).
+    needs: [changes]
     outputs:
       cache_hit: ${{ steps.stage-cache-gate.outputs.hit }}
     steps:
