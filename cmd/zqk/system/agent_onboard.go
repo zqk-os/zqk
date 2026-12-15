@@ -87,8 +87,8 @@ func runAgentOnboard(cmd *cobra.Command, _ []string) error {
 			if err := ensureSupervisedDaemonRegistry(cmd.Context(), root, logger); err != nil {
 				logging.Fluent(logger).Warn("Failed to configure overseer daemon registry during agent-onboard").WithError(err).Log()
 			}
-			if _, _, err := vds.EnsureSpineProfile(root); err != nil {
-				logging.Fluent(logger).Warn("Failed to seed default VDS spine profile during agent-onboard").WithError(err).Log()
+			if _, err := vds.EnsureDefaultProfilePack(root); err != nil {
+				logging.Fluent(logger).Warn("Failed to seed default VDS profile pack during agent-onboard").WithError(err).Log()
 			}
 			if !skipSeat {
 				seatNames := parseOnboardSeatsFlag(seatsRaw)

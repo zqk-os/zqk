@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vds"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -33,7 +34,8 @@ var (
 	cleanupConfigSubdir = paths.ProjectDataDir + "/cleanup"
 )
 
-// ExtractTo extracts the kernel's embedded bootstrap archive into the project.
+// ExtractTo extracts the kernel's embedded bootstrap archive into the project
+// and seeds the default community VDS profile pack under docs/quality/.
 // Composition roots with their own archive call ExtractGzipTar.
 // projectRoot is the repo root. Archive entries are mapped as follows:
 //   - entries under "cli_specs/" -> projectRoot/.zqk/cli/specs/
@@ -48,7 +50,13 @@ func ExtractTo(projectRoot string, logger logging.Logger, force bool) error {
 	if err != nil {
 		return errfmt.Newf("failed to read embedded bootstrap archive").Wrap(err)
 	}
-	return ExtractGzipTar(data, projectRoot, logger, force)
+	if err := ExtractGzipTar(data, projectRoot, logger, force); err != nil {
+		return err
+	}
+	if _, err := vds.InitDefaultProfilePack(projectRoot, force); err != nil {
+		return errfmt.Newf("failed to seed default VDS profiles").Wrap(err)
+	}
+	return nil
 }
 
 // ExtractGzipTar unpacks a gzip-compressed tar bootstrap archive into projectRoot.

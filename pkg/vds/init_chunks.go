@@ -2,6 +2,7 @@ package vds
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -20,22 +21,26 @@ func exampleChunksYAML() string {
 
 schema: zqk_vds_chunks_v1
 chunks:
-  - chunk_id: vds-replace-me
-    stage: design
-    claim: "Replace with one independently verifiable claim"
-    work_object_ref: OBJ-REPLACE-ME
+  - chunk_id: vds-bootstrap-profiles
+    stage: intent_capture
+    claim: "Workspace has default VDS spine and customization profiles installed"
     rubric_ref: POL-WORKFLOW-VDS#chunk-contract
     dsl_checks:
-      - object_exists:OBJ-REPLACE-ME
+      - path_exists:` + DefaultSpineProfileRel + `
+      - path_exists:` + DefaultCustomizationProfileRel + `
     evidence_refs:
-      - OBJ-REPLACE-ME
-    gate_design: yes
+      - ` + DefaultSpineProfileRel + `
+      - ` + DefaultCustomizationProfileRel + `
+    gate_intent: yes
     independent_verify: pending
 `
 }
 
 // InitChunksFile writes the default chunks scaffold if missing (or force).
 func InitChunksFile(projectRoot string, force bool) (path string, created bool, err error) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return "", false, errfmt.Errorf("vds: project root is required")
+	}
 	path = filepath.Join(projectRoot, DefaultChunksRel)
 	if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
 		return path, false, errfmt.Errorf("vds: mkdir: %w", err)
