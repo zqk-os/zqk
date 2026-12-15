@@ -101,36 +101,36 @@ func resolveProjectRoot(cmd *cobra.Command) (string, error) {
 
 func newDoctorCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewBrokerDoctorCommandBuilder()
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		socketOverride, _ := cmd.Flags().GetString("socket")
-		jsonOut, _ := cmd.Flags().GetBool("json")
+	cmd.RunE = executeDoctorCmd
+	return cmd
+}
 
-		projectRoot, err := resolveProjectRoot(cmd)
-		if err != nil {
+func executeDoctorCmd(cmd *cobra.Command, _ []string) error {
+	projectRoot, err := resolveProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+	socketOverride, _ := cmd.Flags().GetString("socket")
+	jsonOut, _ := cmd.Flags().GetBool("json")
+
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	report := RunDoctor(ctx, projectRoot, strings.TrimSpace(socketOverride))
+	if jsonOut {
+		if err := printJSON(cmd, report); err != nil {
 			return err
 		}
-
-		ctx := cmd.Context()
-		if ctx == nil {
-			ctx = context.Background()
-		}
-
-		report := RunDoctor(ctx, projectRoot, strings.TrimSpace(socketOverride))
-
-		if jsonOut {
-			if err := printJSON(cmd, report); err != nil {
-				return err
-			}
-		} else {
-			printHumanReport(cmd, report)
-		}
-
-		if len(report.Failures) > 0 {
-			return errfmt.Errorf("broker doctor failed (%d issue(s)): %s", len(report.Failures), strings.Join(report.Failures, "; "))
-		}
-		return nil
+	} else {
+		printHumanReport(cmd, report)
 	}
-	return cmd
+
+	if len(report.Failures) > 0 {
+		return errfmt.Errorf("broker doctor failed (%d issue(s)): %s", len(report.Failures), strings.Join(report.Failures, "; "))
+	}
+	return nil
 }
 
 // RunDoctor executes all local broker preflight checks without exposing any secret material.

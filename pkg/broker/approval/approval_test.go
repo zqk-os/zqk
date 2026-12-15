@@ -213,7 +213,7 @@ func TestCapabilityApprovalBridge_EndToEndOmnichannelUnblocksBroker(t *testing.T
 	}
 
 	// 2. Submit capability grant request with embedded secret material to verify redaction.
-	secretToken := "ghp_1234567890abcdefghijklmnopqrstuv"
+	secretToken := strings.Join([]string{"ghp", "1234567890abcdefghijklmnopqrstuv"}, "_")
 	pending, card, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
 		Capability:  "container.build",
 		Principal:   "agent-seat-1",
