@@ -277,7 +277,7 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 			// Active indexed CAS object: cross-check current status against the append-only
 			// lifecycle WAL so a consistent local rewrite (edit + rename to new hash + index patch)
 			// cannot smuggle an unjournaled status or illegal lifecycle jump past system check.
-			issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas)...)
+			issues = append(issues, checkLifecycleWALConsistencyWithProvider(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas, storageProvider)...)
 		}
 
 		return issues, autoFixed
@@ -294,7 +294,7 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 			AutoFixable: true,
 		})
 	} else if ctx != nil {
-		issues = append(issues, checkLifecycleWALConsistency(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas)...)
+		issues = append(issues, checkLifecycleWALConsistencyWithProvider(ProjectRootOrResolve(ctx.ProjectRoot), obj, kind, objectID, kindDir, filePath, content, cas, storageProvider)...)
 	}
 
 	return issues, autoFixed
@@ -302,11 +302,17 @@ func checkIntegrityWithRegistryAndContent(ctx *cli.Context, obj *parser.ParsedOb
 
 // checkLifecycleWALConsistency verifies that an active CAS object's status matches the latest
 // status_transition recorded for (kind, objectID) in .zqk/wal/lifecycle_events.wal.
-// On an apparent mismatch, it invalidates the WAL cache and re-reads both the active CAS
-// object and the WAL once to eliminate false positives from concurrent scheduler writes or
-// WAL checkpoints (#2762). Persistent mismatches include both the WAL entry timestamp and
-// the stored CAS file modification time for diagnostics.
 func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas *storage.ContentAddressableStorage) []Issue {
+	return checkLifecycleWALConsistencyWithProvider(projectRoot, obj, kind, objectID, kindDir, filePath, content, cas, nil)
+}
+
+// checkLifecycleWALConsistencyWithProvider verifies that an active CAS object's status matches
+// the latest status_transition recorded for (kind, objectID) in .zqk/wal/lifecycle_events.wal.
+// On an apparent mismatch, it invalidates the WAL cache and performs a fresh direct read of the
+// object from disk CAS / storage (bypassing stale in-memory CAS indexes and stale object-id-cache
+// paths) before declaring a Layer 0 blocker (#2762, #2912). When the fresh read resolves the
+// mismatch, the stale cache entry is healed so subsequent checks do not hit it again.
+func checkLifecycleWALConsistencyWithProvider(projectRoot string, obj *parser.ParsedObject, kind, objectID, kindDir, filePath string, content []byte, cas *storage.ContentAddressableStorage, storageProvider storage.ObjectStorageProvider) []Issue {
 	if projectRoot == emptyValue || kind == emptyValue || objectID == emptyValue {
 		return nil
 	}
@@ -320,15 +326,15 @@ func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, 
 		return nil
 	}
 
-	// Re-read both the active CAS file and the WAL once before declaring a Layer 0 blocker
-	// so transient races around scheduler writes or journal checkpoints self-clear.
+	// Re-read both the active CAS object (bypassing cached CAS/object-id-cache state) and the
+	// WAL once before declaring a Layer 0 blocker so stale caches or transient races self-clear.
 	lifecycle.InvalidateWALStatusCache(projectRoot)
 	freshWALState, freshFound, freshErr := lifecycle.LookupLatestWALState(projectRoot, kind, objectID)
 	if freshErr != nil || !freshFound || strings.TrimSpace(freshWALState.Status) == emptyValue {
 		return nil
 	}
 
-	freshPath := resolveActiveCASFilePath(kindDir, filePath, objectID, cas)
+	freshPath, resolvedFromFreshCAS := resolveFreshActiveCASFilePath(kindDir, kind, filePath, objectID)
 	freshCASStatus := casStatus
 	var casModTime time.Time
 	if freshPath != emptyValue {
@@ -342,7 +348,16 @@ func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, 
 		}
 	}
 
+	if !resolvedFromFreshCAS && storageProvider != nil && (freshCASStatus == emptyValue || !strings.EqualFold(freshCASStatus, freshWALState.Status)) {
+		if freshObj, readErr := storageProvider.Read(pkgctx.NewSystemContext(), pkgctx.NewSystemSecurityContext(), objectID); readErr == nil && freshObj != nil {
+			if s, ok := freshObj[objects.FieldKeyStatus].(string); ok && strings.TrimSpace(s) != emptyValue {
+				freshCASStatus = strings.TrimSpace(s)
+			}
+		}
+	}
+
 	if freshCASStatus == emptyValue || strings.EqualFold(freshCASStatus, freshWALState.Status) {
+		healStaleWALCacheEntry(projectRoot, kind, objectID, filePath, freshPath, cas)
 		return nil
 	}
 
@@ -368,6 +383,28 @@ func checkLifecycleWALConsistency(projectRoot string, obj *parser.ParsedObject, 
 	}
 }
 
+func healStaleWALCacheEntry(projectRoot, kind, objectID, staleFilePath, freshFilePath string, cas *storage.ContentAddressableStorage) {
+	if cas != nil {
+		cas.RefreshIfStale()
+	}
+	if kind != emptyValue {
+		storage.InvalidateListCacheForKind(kind)
+		if storage.IsHighVolumeKindForCache(kind) {
+			if hvCache := storage.GetGlobalHighVolumeEventCache(); hvCache != nil && projectRoot != emptyValue {
+				hvCache.InvalidateForProject(projectRoot)
+			}
+		}
+	}
+	if objectID == emptyValue {
+		return
+	}
+	if !storage.IsHighVolumeKindForCache(kind) && freshFilePath != emptyValue && filepath.Clean(freshFilePath) != filepath.Clean(staleFilePath) {
+		_ = UpdateObjectIDCache(objectID, kind, freshFilePath) //nolint:errcheck // best-effort cache heal
+		return
+	}
+	InvalidateObjectIDCache(objectID)
+}
+
 func extractCASObjectStatus(obj *parser.ParsedObject, content []byte) string {
 	casStatus := ""
 	if obj != nil {
@@ -384,15 +421,24 @@ func extractCASObjectStatus(obj *parser.ParsedObject, content []byte) string {
 	return casStatus
 }
 
-func resolveActiveCASFilePath(kindDir, fallbackPath, objectID string, cas *storage.ContentAddressableStorage) string {
-	if cas != nil && kindDir != emptyValue && objectID != emptyValue {
-		if latestHash, err := cas.GetHashForID(objectID); err == nil && latestHash != emptyValue {
-			if p := findCASHashFilePath(kindDir, latestHash); p != emptyValue {
-				return p
+// resolveFreshActiveCASFilePath performs a fresh direct lookup against the on-disk CAS index
+// (bypassing any stale in-memory ContentAddressableStorage or object-id-cache path) and falls
+// back to fallbackPath when the directory is not CAS-indexed.
+func resolveFreshActiveCASFilePath(kindDir, kind, fallbackPath, objectID string) (string, bool) {
+	if kindDir != emptyValue && kind != emptyValue && objectID != emptyValue {
+		freshCAS := storage.NewContentAddressableStorage(kindDir, kind)
+		if freshCAS != nil {
+			if p, err := freshCAS.GetFilePathForID(objectID); err == nil && p != emptyValue {
+				return p, true
+			}
+			if latestHash, err := freshCAS.GetHashForID(objectID); err == nil && latestHash != emptyValue {
+				if p := findCASHashFilePath(kindDir, latestHash); p != emptyValue {
+					return p, true
+				}
 			}
 		}
 	}
-	return fallbackPath
+	return fallbackPath, false
 }
 
 func findCASHashFilePath(kindDir, hash string) string {
