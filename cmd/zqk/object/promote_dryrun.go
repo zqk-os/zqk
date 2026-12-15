@@ -418,9 +418,9 @@ func buildFixHintForValidationError(id string, ve validation.ValidationError) st
 	case strings.Contains(lowerMsg, "cross-plane") || strings.Contains(lowerMsg, "draft") || strings.Contains(lowerRule, "membrane"):
 		return fmt.Sprintf("promote referenced draft objects first or re-run '%s'", paths.CLIUsage("object", "promote", id, "--family"))
 	case ve.Field != "" && (strings.Contains(lowerMsg, "required") || strings.Contains(lowerMsg, "missing") || strings.Contains(lowerMsg, "must be") || strings.Contains(lowerRule, "required")):
-		return fmt.Sprintf("populate required field '%s' via '%s'", ve.Field, paths.CLIUsage("object", "update", id, "--set", ve.Field+"=<value>"))
+		return fmt.Sprintf("populate required field %q via %q", ve.Field, paths.CLIUsage("object", "update", id, "--set", ve.Field+"=<value>"))
 	case ve.Field != "":
-		return fmt.Sprintf("update field '%s' via '%s' to satisfy '%s'", ve.Field, paths.CLIUsage("object", "update", id), ve.Message)
+		return fmt.Sprintf("update field %q via %q to satisfy %q", ve.Field, paths.CLIUsage("object", "update", id), ve.Message)
 	default:
 		return ""
 	}

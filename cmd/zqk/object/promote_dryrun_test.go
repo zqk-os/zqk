@@ -324,8 +324,8 @@ func TestBuildPromoteFixHints_AllBranches(t *testing.T) {
 		},
 	)
 	joined := strings.Join(hints, "\n")
-	assert.Contains(t, joined, "populate required field 'criteria_refs'")
-	assert.Contains(t, joined, "update field 'description'")
+	assert.Contains(t, joined, `populate required field "criteria_refs"`)
+	assert.Contains(t, joined, `update field "description"`)
 	assert.Contains(t, joined, "--family")
 	assert.Contains(t, joined, "qa verify REQ-100")
 	assert.Contains(t, joined, "object list")
