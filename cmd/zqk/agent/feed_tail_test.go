@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -65,10 +66,16 @@ func agentTailIDs(t *testing.T, payload map[string]any) []string {
 	return ids
 }
 
-func TestAgentFeedTail_BoundedFilteredParityAcrossFormats(t *testing.T) {
+func setupSeededAgentTail(t *testing.T) (string, storage.ObjectStorageProvider, func()) {
+	t.Helper()
 	root, provider, cleanup := setupAgentInProcessProject(t)
-	defer cleanup()
 	seedAgentTailFeed(t, root)
+	return root, provider, cleanup
+}
+
+func TestAgentFeedTail_BoundedFilteredParityAcrossFormats(t *testing.T) {
+	root, provider, cleanup := setupSeededAgentTail(t)
+	defer cleanup()
 
 	args := []string{"feed", "tail", "--limit", "2", "--event-type", "steering,chat,mesh_status"}
 
@@ -104,9 +111,8 @@ func TestAgentFeedTail_BoundedFilteredParityAcrossFormats(t *testing.T) {
 }
 
 func TestAgentFeedTail_SenderRecipientFiltersAndLookback(t *testing.T) {
-	root, provider, cleanup := setupAgentInProcessProject(t)
+	root, provider, cleanup := setupSeededAgentTail(t)
 	defer cleanup()
-	seedAgentTailFeed(t, root)
 
 	run := func(args ...string) []string {
 		t.Helper()
@@ -123,9 +129,8 @@ func TestAgentFeedTail_SenderRecipientFiltersAndLookback(t *testing.T) {
 }
 
 func TestAgentFeedTail_FailClosedWithUsageHint(t *testing.T) {
-	root, provider, cleanup := setupAgentInProcessProject(t)
+	root, provider, cleanup := setupSeededAgentTail(t)
 	defer cleanup()
-	seedAgentTailFeed(t, root)
 
 	for name, args := range map[string][]string{
 		"limit too large":    {"--limit", "501"},

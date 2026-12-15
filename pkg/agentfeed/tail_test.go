@@ -198,16 +198,21 @@ func TestTailEvents_ConcurrentAppendersAreRaceClean(t *testing.T) {
 		appended = append(appended, tailEventLine(t, fmt.Sprintf("W%d", i), FeedEventTypeChat, "a", "", 0, "w")+"\n")
 	}
 	var wg sync.WaitGroup
+	var writeErr error
 	goroutinelabels.NewGoroutine("agentfeed_tail_test_appender", "concurrent JSONL append during TailEvents").
 		WithWaitGroup(&wg).
 		StartSimple(func() {
 			f, err := fileutil.OpenFile(p, fileutil.O_APPEND|fileutil.O_WRONLY, 0o644)
 			if err != nil {
+				writeErr = err
 				return
 			}
 			defer f.Close()
 			for _, line := range appended {
-				_, _ = f.WriteString(line)
+				if _, err := f.WriteString(line); err != nil {
+					writeErr = err
+					return
+				}
 			}
 		})
 	for i := 0; i < 20; i++ {
@@ -215,6 +220,7 @@ func TestTailEvents_ConcurrentAppendersAreRaceClean(t *testing.T) {
 		require.NoError(t, err)
 	}
 	wg.Wait()
+	require.NoError(t, writeErr)
 }
 
 func TestKnownFeedEventTypes_SortedAndCoversWriters(t *testing.T) {

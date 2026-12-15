@@ -54,7 +54,8 @@ func tailRow(id, typ, from, to, msg string) map[string]any {
 
 func setupTailProject(t *testing.T) (string, storage.ObjectStorageProvider) {
 	t.Helper()
-	root, provider, _ := setupFeedTestProjectWithStorage(t)
+	root, provider, cleanup := setupFeedTestProjectWithStorage(t)
+	t.Cleanup(cleanup)
 	return root, provider
 }
 
@@ -67,6 +68,15 @@ func tailEventIDs(t *testing.T, payload map[string]any) []string {
 		out = append(out, e.(map[string]any)["event_id"].(string))
 	}
 	return out
+}
+
+func runTailJSON(t *testing.T, root string, provider storage.ObjectStorageProvider, args ...string) map[string]any {
+	t.Helper()
+	out, err := executeFeedCommand(t, root, provider, append([]string{"tail", "--format", "json"}, args...)...)
+	require.NoError(t, err)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	return payload
 }
 
 func seedStandardTail(t *testing.T, root string) {
@@ -82,8 +92,9 @@ func seedStandardTail(t *testing.T, root string) {
 
 func TestFeedTail_WiredIntoFeedGroup(t *testing.T) {
 	cmd := NewFeedCmd()
-	tail, _, err := cmd.Find([]string{"tail"})
+	tail, remaining, err := cmd.Find([]string{"tail"})
 	require.NoError(t, err)
+	require.Empty(t, remaining)
 	require.Equal(t, "tail", tail.Name())
 	require.NotNil(t, tail.RunE)
 	for _, flag := range []string{"limit", "since", "event-type", "agent-id", "to-agent-id", "format"} {
@@ -95,31 +106,22 @@ func TestFeedTail_BoundedDefaultsAndLimit(t *testing.T) {
 	root, provider := setupTailProject(t)
 	seedStandardTail(t, root)
 
-	out, err := executeFeedCommand(t, root, provider, "tail", "--format", "json")
-	require.NoError(t, err)
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	payload := runTailJSON(t, root, provider)
 	assert.Equal(t, []string{"S-1", "C-1", "M-1", "S-2"}, tailEventIDs(t, payload), "default 24h window drops OLD-1")
 	assert.EqualValues(t, 20, payload["limit"])
 	assert.Equal(t, false, payload["truncated"])
 	assert.Equal(t, "success", payload["status"])
 
-	out, err = executeFeedCommand(t, root, provider, "tail", "--format", "json", "--limit", "2")
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	payload = runTailJSON(t, root, provider, "--limit", "2")
 	assert.Equal(t, []string{"M-1", "S-2"}, tailEventIDs(t, payload))
 	assert.Equal(t, true, payload["truncated"])
 	assert.EqualValues(t, 4, payload["matched"])
 	assert.EqualValues(t, 2, payload["returned"])
 
-	out, err = executeFeedCommand(t, root, provider, "tail", "--format", "json", "--since", "35m")
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	payload = runTailJSON(t, root, provider, "--since", "35m")
 	assert.Equal(t, []string{"M-1", "S-2"}, tailEventIDs(t, payload))
 
-	out, err = executeFeedCommand(t, root, provider, "tail", "--format", "json", "--since", "96h")
-	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	payload = runTailJSON(t, root, provider, "--since", "96h")
 	assert.Equal(t, []string{"OLD-1", "S-1", "C-1", "M-1", "S-2"}, tailEventIDs(t, payload))
 }
 
@@ -142,12 +144,7 @@ func TestFeedTail_Filters(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := append([]string{"tail", "--format", "json"}, tc.args...)
-			out, err := executeFeedCommand(t, root, provider, args...)
-			require.NoError(t, err)
-			var payload map[string]any
-			require.NoError(t, json.Unmarshal([]byte(out), &payload))
-			assert.Equal(t, tc.want, tailEventIDs(t, payload))
+			assert.Equal(t, tc.want, tailEventIDs(t, runTailJSON(t, root, provider, tc.args...)))
 		})
 	}
 }
@@ -194,10 +191,7 @@ func TestFeedTail_TableJSONYAMLParity(t *testing.T) {
 
 func TestFeedTail_MissingFeedIsEmpty(t *testing.T) {
 	root, provider := setupTailProject(t)
-	out, err := executeFeedCommand(t, root, provider, "tail", "--format", "json")
-	require.NoError(t, err)
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	payload := runTailJSON(t, root, provider)
 	assert.Equal(t, false, payload["feed_exists"])
 	assert.Empty(t, payload["events"])
 	assert.EqualValues(t, 0, payload["returned"])
