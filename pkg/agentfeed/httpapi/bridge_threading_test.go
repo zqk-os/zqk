@@ -20,22 +20,22 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
-type captureEgressAdapter struct {
+type captureThreadEgressAdapter struct {
 	ch   bridge.Channel
 	mu   sync.Mutex
 	msgs []bridge.EgressMessage
 }
 
-func (c *captureEgressAdapter) Channel() bridge.Channel { return c.ch }
+func (c *captureThreadEgressAdapter) Channel() bridge.Channel { return c.ch }
 
-func (c *captureEgressAdapter) Send(_ context.Context, msg bridge.EgressMessage) error {
+func (c *captureThreadEgressAdapter) Send(_ context.Context, msg bridge.EgressMessage) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.msgs = append(c.msgs, msg)
 	return nil
 }
 
-func (c *captureEgressAdapter) last() (bridge.EgressMessage, bool) {
+func (c *captureThreadEgressAdapter) last() (bridge.EgressMessage, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.msgs) == 0 {
@@ -114,7 +114,7 @@ func TestBridgeThreading_OmnichannelIngressAndEgressCorrelation(t *testing.T) {
 	}
 
 	reg := bridge.NewEgressRegistry()
-	captures := map[bridge.Channel]*captureEgressAdapter{
+	captures := map[bridge.Channel]*captureThreadEgressAdapter{
 		bridge.ChannelSlack:   {ch: bridge.ChannelSlack},
 		bridge.ChannelDiscord: {ch: bridge.ChannelDiscord},
 		bridge.ChannelTeams:   {ch: bridge.ChannelTeams},
