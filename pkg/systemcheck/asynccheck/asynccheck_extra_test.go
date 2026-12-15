@@ -162,6 +162,7 @@ func TestDiscovery_ExtractAndCASIndex(t *testing.T) {
 
 	sp, err := storage.NewFileObjectStorage(tmpDir)
 	require.NoError(t, err)
+	testkit.RegisterTempProjectTeardown(t, tmpDir, sp)
 
 	files, err := asynccheck.ScanObjectFilesWithContext(context.Background(), criteriaDir, "criteria", logger, sp)
 	require.NoError(t, err)
@@ -266,12 +267,12 @@ func TestProgress_CoordinationAndFormatting(t *testing.T) {
 func TestRouterCoordination_Full(t *testing.T) {
 	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	t.Cleanup(func() { storage.ScrubProjectRootForTempCleanup(tmpDir, 50, 25*time.Millisecond) })
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
 	require.NoError(t, fileutil.MkdirAll(processDir, paths.DirPerm750))
 
 	sp, err := storage.NewFileObjectStorage(tmpDir)
 	require.NoError(t, err)
+	testkit.RegisterTempProjectTeardown(t, tmpDir, sp)
 
 	ctx := context.Background()
 
@@ -408,4 +409,6 @@ func TestRouterCoordination_Full(t *testing.T) {
 		"",
 		"system",
 	)
+
+	require.NoError(t, asynccheck.DrainCoordinatorsForProject(tmpDir, 0))
 }
