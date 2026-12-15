@@ -1,0 +1,31 @@
+$schema: "../../../_schemas/command_spec.schema.json"
+
+name: "rules"
+short: "Load, validate, and display a redacted summary of bridge alert rules"
+description: |
+  Loads and validates a JSON or YAML alert rules configuration file (via --rules-file
+  or ZQK_BRIDGE_ALERT_RULES_FILE) and prints a redacted summary of all configured alert
+  rules, channels, cooldowns, rate limits, and quiet hours without leaking credentials
+  or webhook URLs.
+
+flags:
+  - name: "rules-file"
+    type: "string"
+    default: ""
+    description: "Path to alert rules JSON or YAML file (defaults to ZQK_BRIDGE_ALERT_RULES_FILE)"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Inspect and validate alert rules as JSON"
+      command: "%s agent feed bridge rules --rules-file ./alert-rules.yaml -f json"
+    - comment: "Inspect alert rules in table format"
+      command: "%s agent feed bridge rules --rules-file ./alert-rules.json -f table"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedBridgeRules"
+common_flags: true

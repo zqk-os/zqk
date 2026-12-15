@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
+	"github.com/zqk-os/zqk/pkg/agentfeed/bridge/notify"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 )
@@ -39,6 +40,7 @@ const (
 	envBridgeEgressDLQPath         = "ZQK_BRIDGE_EGRESS_DLQ_PATH"
 	envBridgeApproverAllowlist     = "ZQK_BRIDGE_APPROVER_ALLOWLIST"
 	envBridgeCommandAllowlist      = "ZQK_BRIDGE_COMMAND_ALLOWLIST"
+	envBridgeAlertRulesFile        = "ZQK_BRIDGE_ALERT_RULES_FILE"
 
 	allowlistEntrySeparator   = ","
 	allowlistKVAssigner       = "="
@@ -413,4 +415,44 @@ func buildDefaultBridgeCommandHandlers(projectRoot string) bridge.CommandHandler
 			return bridge.DefaultHelpText, nil
 		},
 	}
+}
+
+func resolveAlertRulesPath(override string, getenv func(string) string) (string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	p := strings.TrimSpace(override)
+	if p == "" {
+		p = strings.TrimSpace(getenv(envBridgeAlertRulesFile))
+	}
+	if strings.ContainsRune(p, '\x00') {
+		return "", errfmt.Errorf("invalid alert rules file path: contains NUL byte")
+	}
+	return p, nil
+}
+
+// buildAlertRouterFromEnv constructs an optional notify.AlertRouter from an explicit
+// --alert-rules-file override or ZQK_BRIDGE_ALERT_RULES_FILE environment variable.
+// Returns (nil, 0, nil) when no alert rules file is configured, and fails closed on
+// missing, unreadable, or invalid alert rule files.
+func buildAlertRouterFromEnv(rulesFileOverride string, egressRouter *bridge.EgressRouter, getenv func(string) string) (*notify.AlertRouter, int, error) {
+	rulesPath, err := resolveAlertRulesPath(rulesFileOverride, getenv)
+	if err != nil {
+		return nil, 0, err
+	}
+	if rulesPath == "" {
+		return nil, 0, nil
+	}
+	rs, err := notify.LoadRuleSet(rulesPath)
+	if err != nil {
+		return nil, 0, errfmt.Errorf("bridge alert rules: %s", bridge.RedactString(err.Error()))
+	}
+	router, err := notify.NewAlertRouter(notify.AlertRouterConfig{
+		Rules:      rs,
+		Dispatcher: notify.NewEgressRouterDispatcher(egressRouter),
+	})
+	if err != nil {
+		return nil, 0, errfmt.Errorf("bridge alert router: %s", bridge.RedactString(err.Error()))
+	}
+	return router, len(rs.Rules), nil
 }

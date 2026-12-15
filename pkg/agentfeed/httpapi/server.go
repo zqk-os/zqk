@@ -17,6 +17,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
+	"github.com/zqk-os/zqk/pkg/agentfeed/bridge/notify"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -74,6 +75,8 @@ type Config struct {
 	BridgeSecurity *bridge.SecurityGate
 	// EgressRouter optionally enables outbound bridge reply dispatch.
 	EgressRouter *bridge.EgressRouter
+	// AlertRouter optionally enables proactive outbound alert routing.
+	AlertRouter *notify.AlertRouter
 	// BridgeReplyHook optionally computes an outbound EgressMessage to dispatch via
 	// EgressRouter after a bridge ingress event is accepted onto agent_feed.
 	BridgeReplyHook func(ctx context.Context, msg bridge.IngressMessage, binding bridge.IdentityBinding, eventID string) *bridge.EgressMessage
@@ -199,6 +202,14 @@ func (s *Server) ActionRouter() *bridge.ActionRouter {
 		return nil
 	}
 	return s.cfg.ActionRouter
+}
+
+// AlertRouter returns the configured proactive bridge AlertRouter, if any.
+func (s *Server) AlertRouter() *notify.AlertRouter {
+	if s == nil {
+		return nil
+	}
+	return s.cfg.AlertRouter
 }
 
 // ListenAndServe runs until ctx is cancelled or the listener fails.

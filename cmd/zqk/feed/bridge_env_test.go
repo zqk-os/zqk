@@ -4,11 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
+	"github.com/zqk-os/zqk/pkg/agentfeed/bridge/notify"
+	"github.com/zqk-os/zqk/pkg/agentfeed/httpapi"
 )
 
 func mapEnv(vals map[string]string) func(string) string {
@@ -149,5 +152,100 @@ func TestBuildEgressRouterFromEnv(t *testing.T) {
 		// Missing ZQK_BRIDGE_TWILIO_FROM_NUMBER
 	})); err == nil || strings.Contains(err.Error(), twilioToken) {
 		t.Fatalf("incomplete twilio config: err=%v", err)
+	}
+}
+
+func TestBuildAlertRouterFromEnv(t *testing.T) {
+	t.Parallel()
+
+	// 1. Empty env and override -> disabled (nil, 0, nil).
+	ar, count, err := buildAlertRouterFromEnv("", nil, mapEnv(map[string]string{}))
+	if err != nil || ar != nil || count != 0 {
+		t.Fatalf("empty env: ar=%v count=%d err=%v", ar, count, err)
+	}
+
+	// 2. Valid rules file via env var + mock egress router.
+	dir := t.TempDir()
+	rulesPath := filepath.Join(dir, "alert-rules.yaml")
+	rs := &notify.RuleSet{
+		Version:       1,
+		DigestEnabled: true,
+		Rules: []notify.AlertRule{
+			{
+				ID:          "RULE-1",
+				Name:        "Gate Blocked",
+				Enabled:     true,
+				EventKinds:  []notify.EventKind{notify.EventKindGateBlocked},
+				MinSeverity: notify.SeverityWarning,
+				Channels:    []bridge.Channel{bridge.ChannelSlack},
+			},
+		},
+	}
+	if err := notify.SaveRuleSet(rulesPath, rs); err != nil {
+		t.Fatalf("save ruleset: %v", err)
+	}
+
+	mockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer mockSrv.Close()
+
+	egress, _, err := buildEgressRouterFromEnv(mapEnv(map[string]string{
+		envBridgeSlackWebhookURL: mockSrv.URL,
+	}))
+	if err != nil || egress == nil {
+		t.Fatalf("build egress: egress=%v err=%v", egress, err)
+	}
+
+	ar, count, err = buildAlertRouterFromEnv("", egress, mapEnv(map[string]string{
+		envBridgeAlertRulesFile: rulesPath,
+	}))
+	if err != nil || ar == nil || count != 1 {
+		t.Fatalf("env alert router: ar=%v count=%d err=%v", ar, count, err)
+	}
+
+	rep := ar.Evaluate(context.Background(), notify.AlertEvent{
+		ID:       "EVT-ENV-1",
+		Kind:     notify.EventKindGateBlocked,
+		Severity: notify.SeverityCritical,
+		Title:    "Gate blocked",
+	})
+	if rep.MatchedRules != 1 || rep.Sent != 1 || rep.Failed != 0 {
+		t.Fatalf("unexpected dispatch report: %+v", rep)
+	}
+
+	// Verify httpapi.Server wires AlertRouter cleanly.
+	srv, err := httpapi.New(httpapi.Config{
+		ProjectRoot:  dir,
+		ListenAddr:   "127.0.0.1:0",
+		Token:        "test-token",
+		SkipMCPProbe: true,
+		EgressRouter: egress,
+		AlertRouter:  ar,
+	})
+	if err != nil {
+		t.Fatalf("httpapi.New: %v", err)
+	}
+	if srv.AlertRouter() != ar {
+		t.Fatalf("expected srv.AlertRouter() == ar")
+	}
+
+	// 3. Flag override takes precedence over env var.
+	ar2, count2, err := buildAlertRouterFromEnv(rulesPath, egress, mapEnv(map[string]string{
+		envBridgeAlertRulesFile: filepath.Join(dir, "nonexistent.yaml"),
+	}))
+	if err != nil || ar2 == nil || count2 != 1 {
+		t.Fatalf("override alert router: ar=%v count=%d err=%v", ar2, count2, err)
+	}
+
+	// 4. Missing file fails closed.
+	if _, _, err := buildAlertRouterFromEnv(filepath.Join(dir, "missing.yaml"), egress, mapEnv(map[string]string{})); err == nil {
+		t.Fatal("expected error for missing alert rules file")
+	}
+
+	// 5. NUL byte path fails closed.
+	if _, _, err := buildAlertRouterFromEnv("bad\x00path.yaml", egress, mapEnv(map[string]string{})); err == nil {
+		t.Fatal("expected error for NUL byte path")
 	}
 }

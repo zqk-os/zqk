@@ -26,6 +26,7 @@ func NewAgentFeedServeCommandBuilder() *cobra.Command {
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddStringFlag("listen", "", "127.0.0.1:8787", "host:port to bind (prefer loopback for private API)")
 	builder.AddStringFlag("token", "", "", "Optional bearer token required on feed routes (health stays open)")
+	builder.AddStringFlag("alert-rules-file", "", "", "Optional path to alert rules JSON/YAML file (overrides ZQK_BRIDGE_ALERT_RULES_FILE)")
 	builder.WithCommonFlagsExcluding(cli.AddCommonFlagsExcluding, []string{"columns", "ignore-scheduler-down", "format", "output"})
 	cmd := builder.Build()
 	return cmd

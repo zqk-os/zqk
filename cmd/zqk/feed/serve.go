@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	feedServeAutoTokenBytes = 32
+	feedServeAutoTokenBytes     = 32
+	feedServeFlagAlertRulesFile = "alert-rules-file"
 
 	errCtxFeedServeBridgeCommands      = "feed serve bridge commands"
 	logFieldBridgeCommandsEnabled      = "bridge_commands_enabled"
@@ -43,6 +44,7 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 	return withFeedRoot(func(cmd *cobra.Command, proc *cli.Processor, root string, flags *clipkg.FlagBag) error {
 		listen := flags.String(cmd, "listen")
 		token := strings.TrimSpace(flags.String(cmd, "token"))
+		alertRulesFile := strings.TrimSpace(flags.String(cmd, feedServeFlagAlertRulesFile))
 		if err := flags.Err(); err != nil {
 			return err
 		}
@@ -68,6 +70,10 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return errfmt.Newf(errCtxFeedServeBridgeCommands).Wrap(err)
 		}
+		alertRouter, alertRuleCount, err := buildAlertRouterFromEnv(alertRulesFile, egressRouter, os.Getenv)
+		if err != nil {
+			return errfmt.Newf("feed serve bridge alert router").Wrap(err)
+		}
 
 		var srvOpts []httpapi.ServerOption
 		if cmdDispatcher != nil {
@@ -82,6 +88,7 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 			Logger:         logger,
 			BridgeSecurity: bridgeSecurity,
 			EgressRouter:   egressRouter,
+			AlertRouter:    alertRouter,
 		}, srvOpts...)
 		if err != nil {
 			return errfmt.Newf("feed serve").Wrap(err)
@@ -99,6 +106,8 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 			Bool(logFieldBridgeCommandsEnabled, cmdDispatcher != nil).
 			Int(logFieldBridgeCommandApproverCount, cmdSummary.ApproverCount).
 			Int(logFieldBridgeCommandOperatorCount, cmdSummary.OperatorCount).
+			Bool("bridge_alert_router_enabled", alertRouter != nil).
+			Int("bridge_alert_rule_count", alertRuleCount).
 			Log()
 
 		ctx, stop := cli.CommandSignalContext(cmd)

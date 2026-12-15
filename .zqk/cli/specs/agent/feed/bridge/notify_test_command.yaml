@@ -1,0 +1,47 @@
+$schema: "../../../_schemas/command_spec.schema.json"
+
+name: "notify-test"
+short: "Evaluate and optionally dispatch a synthetic alert event against alert rules"
+description: |
+  Constructs a synthetic alert event and evaluates it against the configured alert rules
+  file using the AlertRouter. In --dry-run mode, uses an in-memory recording dispatcher
+  so no external HTTP calls are made. In live mode, dispatches via the configured bridge
+  egress router.
+
+flags:
+  - name: "rules-file"
+    type: "string"
+    default: ""
+    description: "Path to alert rules JSON or YAML file (defaults to ZQK_BRIDGE_ALERT_RULES_FILE)"
+  - name: "event"
+    type: "string"
+    default: "gate_blocked"
+    description: "Alert event kind (pr_merged, release_complete, gate_blocked, approval_required, daemon_unhealthy, digest_summary)"
+  - name: "severity"
+    type: "string"
+    default: "warning"
+    description: "Alert severity level (info, warning, critical)"
+  - name: "title"
+    type: "string"
+    default: "Bridge alert test"
+    description: "Synthetic alert event title"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Evaluate rules with a recording stub dispatcher without sending external HTTP traffic"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Dry-run a critical gate_blocked alert without sending HTTP traffic"
+      command: "%s agent feed bridge notify-test --rules-file ./alert-rules.yaml --event gate_blocked --severity critical --title \"Gate blocked\" --dry-run -f json"
+    - comment: "Send a live test alert through configured bridge egress channels"
+      command: "%s agent feed bridge notify-test --rules-file ./alert-rules.yaml --event pr_merged --severity info --title \"PR merged\" -f table"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedBridgeNotifyTest"
+common_flags: true

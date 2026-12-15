@@ -18,12 +18,14 @@ import (
 )
 
 const (
-	bridgeCmdName          = "bridge"
-	bridgeStatusCmdName    = "status"
-	bridgeDLQListCmdName   = "dlq-list"
-	bridgeDLQReplayCmdName = "dlq-replay"
-	bridgeCommandsCmdName  = "commands"
-	bridgeMetricsCmdName   = "metrics"
+	bridgeCmdName           = "bridge"
+	bridgeStatusCmdName     = "status"
+	bridgeDLQListCmdName    = "dlq-list"
+	bridgeDLQReplayCmdName  = "dlq-replay"
+	bridgeCommandsCmdName   = "commands"
+	bridgeMetricsCmdName    = "metrics"
+	bridgeRulesCmdName      = "rules"
+	bridgeNotifyTestCmdName = "notify-test"
 
 	bridgeFlagDLQPath       = "dlq-path"
 	bridgeFlagChannel       = "channel"
@@ -69,7 +71,7 @@ var (
 	bridgeEnvProvider            = os.Getenv
 )
 
-// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay / test-webhook / commands / metrics).
+// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay / test-webhook / commands / metrics / rules / notify-test).
 func NewBridgeCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewFeedBridgeCommandBuilder()
 	cmd.AddCommand(NewBridgeStatusCmd())
@@ -78,6 +80,8 @@ func NewBridgeCmd() *cobra.Command {
 	cmd.AddCommand(NewBridgeTestWebhookCmd())
 	cmd.AddCommand(NewBridgeCommandsCmd())
 	cmd.AddCommand(NewBridgeMetricsCmd())
+	cmd.AddCommand(NewBridgeRulesCmd())
+	cmd.AddCommand(NewBridgeNotifyTestCmd())
 	return cmd
 }
 
