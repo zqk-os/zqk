@@ -90,7 +90,7 @@ func docsGuideLine(projectRoot string) string {
 // onboarding and bootstrap walkthrough for new projects and contributors.
 func NewQuickstartCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewSystemQuickstartCommandBuilder()
-	cmd.Aliases = []string{"quick-start", "start-here"}
+	cmd.Aliases = []string{"quick-start"}
 	if cmd.Flags().Lookup("format") == nil {
 		cmd.Flags().StringP("format", "f", "text", "Output format (text|json|yaml)")
 	}
@@ -99,9 +99,15 @@ func NewQuickstartCmd() *cobra.Command {
 }
 
 func runQuickstart(cmd *cobra.Command, args []string) error {
-	projectRoot, _ := resolveCommandProjectRoot(cmd)
+	projectRoot, err := resolveCommandProjectRoot(cmd)
+	if err != nil {
+		projectRoot = ""
+	}
 
-	format, _ := cmd.Flags().GetString("format")
+	format, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return err
+	}
 	if outFmt, ok := parseStructuredOutputFormat(format); ok {
 		exe := brand.ExecutableName()
 		isInit := projectRoot != "" && paths.IsValidProjectRoot(projectRoot)

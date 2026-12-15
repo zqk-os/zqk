@@ -10,6 +10,24 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func TestQuickstartCmd_AliasIsQuickStartOnly(t *testing.T) {
+	t.Parallel()
+
+	cmd := NewQuickstartCmd()
+	foundQuickStart := false
+	for _, alias := range cmd.Aliases {
+		if alias == "start-here" {
+			t.Fatalf("quickstart aliases = %v; start-here is the tutorial command", cmd.Aliases)
+		}
+		if alias == "quick-start" {
+			foundQuickStart = true
+		}
+	}
+	if !foundQuickStart {
+		t.Fatalf("quickstart aliases = %v, want quick-start", cmd.Aliases)
+	}
+}
+
 func TestQuickstartCommand(t *testing.T) {
 	cmd := NewQuickstartCmd()
 	var buf bytes.Buffer

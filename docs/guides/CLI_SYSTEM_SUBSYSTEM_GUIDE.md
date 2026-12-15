@@ -24,7 +24,7 @@ The `zqk system` parent command (with persistent flag `--allow-degraded` to allo
 | `zqk system health-digest` | Executive Summary | Workspace health summary of alignment, search ROI, and LLM spend | `-f json\|yaml` |
 | `zqk system metrics` | Command Performance | Aggregates execution timing, frequency, error rates, and timeouts | `--command`, `--filter`, `--summary`, `--all-time` |
 | `zqk system whoami` | Identity & Seating | Inspects authenticated account (ACC), lane, roles, and permissions | `--format json\|yaml` |
-| `zqk system quickstart` | Onboarding | Guided first-run environment and kernel onboarding check (aliases: `quick-start`, `start-here`) | `-f, --format text\|json\|yaml` |
+| `zqk system quickstart` | Onboarding | Guided first-run environment and kernel onboarding check (alias: `quick-start`) | `-f, --format text\|json\|yaml` |
 | `zqk system start-here` | Onboarding | Interactive walkthrough of object-first operational philosophy | None |
 | `zqk system resource-hygiene` | Storage & OS Hygiene | Reaps stale locks, orphaned temps/processes, scorecards, aged logs, and metric chunks | `--dry-run`, `--reap-locks`, `--reap-temp`, `--reap-processes`, `--reap-scorecards`, `--reap-metrics`, `--enforce-retention`, `-f text\|json\|yaml` |
 | `zqk system vet-config` | Configuration Vetting | Asserts project configuration, brand settings, and storage roots | None |

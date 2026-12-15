@@ -520,7 +520,7 @@ func registerCommands() {
 	// stranger/community default excludes — same opt-in as MCP IsStudioPackToolsEnabled.
 	// TRACK: stranger-cli-surface (open-core)
 	if shouldRegisterStudioPackCLI() {
-		pplanCmdInst := object.NewPPlanCmd()
+		pplanCmdInst := object.NewRootPPlanCmd()
 		pplanCmdInst.GroupID = "everyday"
 		rootCmd.AddCommand(pplanCmdInst)
 	}

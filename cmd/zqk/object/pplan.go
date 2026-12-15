@@ -28,3 +28,29 @@ func NewPPlanCmd() *cobra.Command {
 
 	return pplanCmd
 }
+
+// NewRootPPlanCmd is the top-level `zqk pplan` shortcut.
+// The object-scoped command keeps the "plan" alias (`zqk object plan`).
+// The root shortcut must not: `zqk plan` is the branch lifecycle command, and
+// cobra would shadow this alias.
+func NewRootPPlanCmd() *cobra.Command {
+	cmd := NewPPlanCmd()
+	cmd.Aliases = withoutAlias(cmd.Aliases, "plan")
+	return cmd
+}
+
+func withoutAlias(aliases []string, drop string) []string {
+	if len(aliases) == 0 {
+		return nil
+	}
+	kept := make([]string, 0, len(aliases))
+	for _, alias := range aliases {
+		if alias != drop {
+			kept = append(kept, alias)
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}

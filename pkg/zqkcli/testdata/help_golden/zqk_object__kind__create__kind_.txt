@@ -34,7 +34,7 @@ Usage:
   zqk object <kind> create <kind> [flags]
 
 Aliases:
-  create, add, new
+  create, add
 
 Flags:
       --columns string          Override column widths for table output (format: field:width)
