@@ -1,6 +1,6 @@
 # CLI Steer Subsystem Architectural Guide
 
-Comprehensive operational and architectural reference for the **ZQK Natural Language Steering subsystem** (`zqk steer`), covering intent parsing, intensity multipliers, persistent vector weight metabolism, dry-run previews, structured `-f json` / `-f yaml` output, and baseline resets.
+Comprehensive operational and architectural reference for the **ZQK Natural Language Steering subsystem** (`zqk steer`), covering intent parsing, intensity multipliers, persistent vector weight metabolism, dry-run previews, active offset and audit history inspection (`zqk steer status` / `zqk steer history`), structured `-f json` / `-f yaml` output, and baseline resets.
 
 ---
 
@@ -33,11 +33,13 @@ flowchart TD
 
 ```
 cmd/zqk/steer/
-├── steer.go                     # 'zqk steer' and 'zqk steer reset' Cobra commands
+├── steer.go                     # 'zqk steer', 'status', 'history', and 'reset' Cobra commands
 ├── steer_route.go               # Agent feed routing, peer wake dispatch, and dry-run preview
+├── steer_observability.go       # Active offset inspection ('status') and bounded receipt history ('history')
 ├── steer_test.go                # End-to-end CLI command and format tests
 ├── steer_ergonomics_test.go     # Single-command NL ergonomics and flag parity tests
 ├── steer_feed_audit_test.go     # Feed routing, chat-plane immutability, and AST audit tests
+├── steer_observability_test.go  # Status/history filtering, format parity, boundary, and AST audit tests
 └── steer_reset_coverage_test.go # Reset edge cases and structured output coverage
 
 pkg/steer/
@@ -102,7 +104,56 @@ zqk steer reset -f yaml
 
 ---
 
-## 4. Related Guides & Subsystems
+## 4. Steering Observability (`zqk steer status` & `zqk steer history`)
+
+### 4.1 `zqk steer status`
+
+Inspects active N-Vector steering offsets, the `.zqk/steer/audit.jsonl` path, total persisted audit receipt count, and the latest `STR-*` receipt. Missing or empty audit logs succeed cleanly with `total_receipts: 0` and `latest_receipt: null`.
+
+```bash
+zqk steer status
+zqk steer status -f json
+zqk steer status -f yaml
+```
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `-f, --format` | `text` | Output format: `text`, `json`, or `yaml` (`yml` accepted). |
+
+**Structured Schema (`json`/`yaml`)**: `has_active_offsets` (`bool`), `active_offsets` (`map[string]float64`), `scheduler_weights` (`map[string]float64`, omitted when empty), `last_intent` (`string`), `last_applied_at` (RFC3339), `audit_log_path` (`string`), `total_receipts` (`int`), and `latest_receipt` (`SteeringReceipt` or `null`).
+
+### 4.2 `zqk steer history`
+
+Queries persisted `STR-*` audit receipts newest-first (`order: "newest_first"`) with bounded pagination and deterministic filtering.
+
+```bash
+zqk steer history
+zqk steer history --to-agent-id seat-worker-1 --since 24h --limit 10
+zqk steer history --agent-id seat-tpm --limit 50 -f json
+```
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--limit` | `20` | Max matching receipts to return (`1..500`). |
+| `--agent-id` | `""` | Exact filter on caller `agent_id`. |
+| `--to-agent-id` | `""` | Exact filter on target peer `to_agent_id`. |
+| `--since` | `0` | Lookback duration from now (e.g. `30m`, `24h`); `0` disables window filtering. |
+| `-f, --format` | `text` | Output format: `text`, `json`, or `yaml` (`yml` accepted). |
+
+**Structured Schema (`json`/`yaml`)**: `audit_log_path` (`string`), `order` (`"newest_first"`), `total` (`int`), `matched` (`int`), `returned` (`int`), `truncated` (`bool`), `filters` (`{limit, agent_id, to_agent_id, since}`), and `receipts` (`[]SteeringReceipt`, `[]` when empty).
+
+### 4.3 Fail-Closed Boundary Errors
+
+| Condition | Result |
+| :--- | :--- |
+| Unsupported `-f, --format` (not `text`/`json`/`yaml`/`yml`) | Fails closed with `unsupported --format` and CLI usage hint. |
+| `--limit <= 0` or `--limit > 500` | Fails closed with `invalid --limit` and `1..500` bounds hint. |
+| Negative `--since` (e.g. `-5m`) | Fails closed with `invalid --since` non-negative duration error. |
+| Unexpected positional arguments on `status` or `history` | Rejected by `cobra.NoArgs`. |
+
+---
+
+## 5. Related Guides & Subsystems
 
 - **Vector Subsystem (`zqk vector`)**: See [CLI_VECTOR_SUBSYSTEM_GUIDE.md](CLI_VECTOR_SUBSYSTEM_GUIDE.md) for direct delta-based vector steering (`VEC-SECURITY=+0.1`), ranked vector inspection, and Codebase Evaluation Framework (CEF) evaluation.
 - **CLI Command Taxonomy**: See [CLI_COMMAND_TAXONOMY_AND_OPERATIONS_GUIDE.md](CLI_COMMAND_TAXONOMY_AND_OPERATIONS_GUIDE.md) for global context profiles and structured output conventions.

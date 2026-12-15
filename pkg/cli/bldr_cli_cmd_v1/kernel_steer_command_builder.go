@@ -19,6 +19,8 @@ func NewKernelSteerCommandBuilder() *cobra.Command {
 	help.AddExample("Steer via --message flag with target peer seat", "%s steer --to-agent-id peer-agent-01 --message \"focus on race-free tests\"")
 	help.AddExample("Dry-run preview without mutating feed or kernel state", "%s steer \"boost speed and tokens\" --dry-run")
 	help.AddExample("Emit structured JSON steering receipt", "%s steer \"strictly harden reliability and tests\" -f json")
+	help.AddExample("Inspect active steering offsets and latest receipt", "%s steer status")
+	help.AddExample("List recent audited steering receipts", "%s steer history --limit 20")
 	help.AddExample("Reset steering offsets to defaults", "%s steer reset")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.ArbitraryArgs)

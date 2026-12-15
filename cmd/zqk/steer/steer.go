@@ -25,6 +25,8 @@ func NewSteerCmd() *cobra.Command {
 		RunE: runSteer,
 	})
 
+	cmd.AddCommand(NewStatusCmd())
+	cmd.AddCommand(NewHistoryCmd())
 	cmd.AddCommand(NewResetCmd())
 	return cmd
 }
