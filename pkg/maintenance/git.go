@@ -23,6 +23,53 @@ func isSafeGitArg(arg string) bool {
 	return arg != "" && !strings.HasPrefix(arg, "-") && !strings.ContainsAny(arg, "\x00\r\n")
 }
 
+// PruneOptions configures stale branch pruning behavior.
+type PruneOptions struct {
+	InactiveDuration time.Duration
+	TargetBranches   []string
+	DryRun           bool
+}
+
+// PruneCandidate describes a branch selected for pruning.
+type PruneCandidate struct {
+	Branch    string
+	Reason    string
+	HasLocal  bool
+	HasOrigin bool
+}
+
+// PruneSkippedWorktree describes a branch skipped because it is checked out in a worktree.
+type PruneSkippedWorktree struct {
+	Branch       string
+	WorktreePath string
+}
+
+// PruneResult summarizes the outcome of a branch pruning sweep.
+type PruneResult struct {
+	Deleted         []PruneCandidate
+	WouldDelete     []PruneCandidate
+	SkippedWorktree []PruneSkippedWorktree
+	RemoteWarnings  []string
+	DryRun          bool
+}
+
+type prState int
+
+const (
+	prStateNone prState = iota
+	prStateOpen
+	prStateMerged
+	prStateClosedUnmerged
+)
+
+type branchEntry struct {
+	name         string
+	hasLocal     bool
+	hasOrigin    bool
+	upstreamGone bool
+	refForCommit string
+}
+
 // GitMaintenanceService provides native Git repository cleanup operations.
 type GitMaintenanceService struct {
 	dir string
@@ -35,45 +82,89 @@ func NewGitMaintenanceService(dir string) *GitMaintenanceService {
 	}
 }
 
-// PruneStaleBranches deletes stale branches based on a two-tier policy:
-// 1. Merged/Closed PR branches inactive for > inactiveDuration (e.g., 24h)
-// 2. ANY branch (local or remote) inactive for > 7 days (abandonment threshold)
+// PruneStaleBranches deletes stale merged branches safely without closing PRs,
+// without deleting branches with open or closed-unmerged PRs, and without
+// aborting when unrelated secondary git remotes are unreachable.
 func (s *GitMaintenanceService) PruneStaleBranches(ctx context.Context, inactiveDuration time.Duration, targetBranches []string) (int, error) {
+	res, err := s.PruneStaleBranchesWithOptions(ctx, PruneOptions{
+		InactiveDuration: inactiveDuration,
+		TargetBranches:   targetBranches,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(res.Deleted), nil
+}
+
+// PruneStaleBranchesWithOptions evaluates and optionally prunes stale merged branches.
+//
+// Safety invariants:
+//   - Fetches origin --prune as required; secondary remotes are fetched best-effort with warnings.
+//   - Never closes PRs (no gh pr close).
+//   - Never deletes branches with OPEN or CLOSED (unmerged) PRs regardless of age.
+//   - Fails closed when remotes exist and gh CLI is unavailable or PR lookup fails.
+//   - Skips current branch, protected branches (main, master, integration/*, release/*),
+//     and branches checked out in any git worktree.
+//   - Handles squash-merged local branches whose upstream is [gone] and whose PR is MERGED.
+//   - Supports DryRun mode to report candidates without mutating git state.
+func (s *GitMaintenanceService) PruneStaleBranchesWithOptions(ctx context.Context, opts PruneOptions) (*PruneResult, error) {
 	if s == nil {
-		return 0, fmt.Errorf("git maintenance service is nil")
+		return nil, fmt.Errorf("git maintenance service is nil")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	logger := logging.GetLoggerFromContext(ctx)
-	logging.FluentEvent(logger).Info("Starting comprehensive Git branch pruning sweep").Log()
+	logging.FluentEvent(logger).Info("Starting safe Git branch pruning sweep").Log()
 
-	// 1. Prune and sync remote state
-	if err := s.runGit(ctx, "fetch", "--all", "--prune"); err != nil {
-		return 0, fmt.Errorf("failed to fetch from remote: %w", err)
+	result := &PruneResult{
+		DryRun: opts.DryRun,
 	}
 
-	mergedCutoff := time.Now().Add(-inactiveDuration)
-	abandonedCutoff := time.Now().Add(-7 * 24 * time.Hour) // 1 week hard limit
-	deletedCount := 0
+	// 1. Fetch origin (required) and secondary remotes (best-effort).
+	remotes, remoteWarnings, err := s.fetchRemotes(ctx, logger)
+	if err != nil {
+		return nil, err
+	}
+	result.RemoteWarnings = remoteWarnings
 
-	// Step A: Collect all branches (local and remote)
-	allBranches := s.getAllBranches(ctx)
+	hasRemotes := len(remotes) > 0
+	if hasRemotes {
+		if _, err := exec.LookPath("gh"); err != nil {
+			return nil, fmt.Errorf("gh CLI is unavailable; refusing to prune branches without PR state verification: %w", err)
+		}
+	}
 
-	// Step B: Identify known merged branches
-	mergedBranches := s.getMergedBranches(ctx, targetBranches, logger, mergedCutoff)
+	mergedCutoff := time.Now().Add(-opts.InactiveDuration)
 
-	// Step C: Evaluate every branch against the two-tier policy
-	for _, branch := range allBranches {
-		localBranch := strings.TrimPrefix(branch, "origin/")
-		localBranch = strings.TrimPrefix(localBranch, "refs/heads/")
-		localBranch = strings.TrimPrefix(localBranch, "refs/remotes/origin/")
+	// 2. Collect local + origin branches, current branch, worktrees, and git-merged sets.
+	branches := s.collectBranches(ctx)
+	currentBranch := s.getCurrentBranch(ctx)
+	worktreeBranches := s.getWorktreeBranches(ctx)
+	gitMergedLocal, gitMergedOrigin := s.getGitMergedBranches(ctx, opts.TargetBranches)
 
-		if !isSafeGitArg(branch) || !isSafeGitArg(localBranch) || s.isProtected(localBranch) {
+	// Phase 1: Evaluate all candidates before performing any mutations (atomic fail-closed).
+	var candidates []PruneCandidate
+	for _, entry := range branches {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !isSafeGitArg(entry.name) || s.isProtected(entry.name) {
+			continue
+		}
+		if entry.name == currentBranch {
+			continue
+		}
+		if wtPath, inWT := worktreeBranches[entry.name]; inWT {
+			logging.FluentEvent(logger).Info(fmt.Sprintf("Skipping branch %s: checked out in worktree %s", entry.name, wtPath)).Log()
+			result.SkippedWorktree = append(result.SkippedWorktree, PruneSkippedWorktree{
+				Branch:       entry.name,
+				WorktreePath: wtPath,
+			})
 			continue
 		}
 
-		commitTimeUnix, err := s.getBranchCommitTime(ctx, branch)
+		commitTimeUnix, err := s.getBranchCommitTime(ctx, entry.refForCommit)
 		if err != nil {
 			continue
 		}
@@ -82,55 +173,310 @@ func (s *GitMaintenanceService) PruneStaleBranches(ctx context.Context, inactive
 		shouldDelete := false
 		reason := ""
 
-		// Policy 1: Merged and inactive for 24 hours
-		if mergedBranches[localBranch] || mergedBranches["origin/"+localBranch] {
-			if commitTime.Before(mergedCutoff) {
-				shouldDelete = true
-				reason = "merged and inactive for >24h"
+		if hasRemotes {
+			state, err := s.lookupBranchPRState(ctx, entry.name)
+			if err != nil {
+				return nil, fmt.Errorf("cannot verify PR state for branch %q (failing closed): %w", entry.name, err)
 			}
-		}
-
-		// Policy 2: Absolute abandonment (> 1 week of no commits)
-		if commitTime.Before(abandonedCutoff) {
-			shouldDelete = true
-			reason = "abandoned for >1 week"
-		}
-
-		// Policy 3: Fully merged/no unique diffs
-		if !shouldDelete {
-			if !s.hasUniqueDiffs(ctx, branch) {
+			switch state {
+			case prStateOpen:
+				logging.FluentEvent(logger).Debug(fmt.Sprintf("Skipping branch %s: has OPEN PR", entry.name)).Log()
+				continue
+			case prStateClosedUnmerged:
+				logging.FluentEvent(logger).Debug(fmt.Sprintf("Skipping branch %s: has CLOSED (unmerged) PR", entry.name)).Log()
+				continue
+			case prStateMerged:
+				if entry.hasLocal && entry.upstreamGone {
+					shouldDelete = true
+					reason = "merged PR with gone upstream"
+				} else if commitTime.Before(mergedCutoff) {
+					shouldDelete = true
+					reason = fmt.Sprintf("merged PR and inactive for >%s", opts.InactiveDuration)
+				}
+			case prStateNone:
+				localMerged := !entry.hasLocal || (gitMergedLocal[entry.name] && !s.hasUniqueDiffsAgainst(ctx, entry.name, opts.TargetBranches))
+				originMerged := !entry.hasOrigin || (gitMergedOrigin[entry.name] && !s.hasUniqueDiffsAgainst(ctx, "origin/"+entry.name, opts.TargetBranches))
+				if localMerged && originMerged && commitTime.Before(mergedCutoff) {
+					shouldDelete = true
+					reason = "strictly merged with no unique diffs"
+				}
+			}
+		} else {
+			// Offline local-only repo (no remotes configured): only prune strictly ancestor-merged local branches.
+			if entry.hasLocal && gitMergedLocal[entry.name] && !s.hasUniqueDiffsAgainst(ctx, entry.name, opts.TargetBranches) && commitTime.Before(mergedCutoff) {
 				shouldDelete = true
-				reason = "fully merged (no unique diffs)"
+				reason = "strictly merged with no unique diffs"
 			}
 		}
 
 		if shouldDelete {
-			logging.FluentEvent(logger).Info(fmt.Sprintf("Deleting branch %s (%s)", localBranch, reason)).Log()
-
-			// Sandbox Enhancement: Physical Worktree Cleanup and GH PR Closure
-			s.cleanupWorktree(ctx, localBranch, logger)
-			s.closePullRequest(ctx, localBranch, logger)
-
-			// Attempt remote delete
-			if strings.HasPrefix(branch, "origin/") || strings.HasPrefix(branch, "refs/remotes/") {
-				if err := s.runGit(ctx, "push", "origin", "--delete", "--", localBranch); err != nil {
-					logging.FluentEvent(logger).Debug(fmt.Sprintf("Remote delete failed for %s: %v", localBranch, err)).Log()
-				}
-			} else {
-				// The Quarantine Protocol: Soft-delete local branches to refs/archive/
-				// This preserves unmerged code in case of errant system object transitions
-				archiveRef := "refs/archive/" + localBranch
-				_ = s.runGit(ctx, "update-ref", archiveRef, localBranch)
-			}
-
-			// Delete the local branch
-			_ = s.runGit(ctx, "branch", "-D", "--", localBranch)
-			deletedCount++
+			candidates = append(candidates, PruneCandidate{
+				Branch:    entry.name,
+				Reason:    reason,
+				HasLocal:  entry.hasLocal,
+				HasOrigin: entry.hasOrigin,
+			})
 		}
 	}
 
-	logging.FluentEvent(logger).Info(fmt.Sprintf("Git branch pruning complete. Deleted count: %d", deletedCount)).Log()
-	return deletedCount, nil
+	// Phase 2: Dry-run reporting or execution.
+	if opts.DryRun {
+		result.WouldDelete = candidates
+		for _, cand := range candidates {
+			logging.FluentEvent(logger).Info(fmt.Sprintf("[dry-run] Would delete branch %s (%s)", cand.Branch, cand.Reason)).Log()
+		}
+		logging.FluentEvent(logger).Info(fmt.Sprintf("Git branch pruning dry-run complete. Candidates: %d", len(candidates))).Log()
+		return result, nil
+	}
+
+	for _, cand := range candidates {
+		logging.FluentEvent(logger).Info(fmt.Sprintf("Deleting branch %s (%s)", cand.Branch, cand.Reason)).Log()
+		deletedAny := false
+
+		if cand.HasOrigin {
+			if err := s.runGit(ctx, "push", "origin", "--delete", "--", cand.Branch); err != nil {
+				logging.FluentEvent(logger).Warn(fmt.Sprintf("Remote delete failed for %s: %v", cand.Branch, err)).Log()
+			} else {
+				deletedAny = true
+			}
+		}
+
+		if cand.HasLocal {
+			// The Quarantine Protocol: Soft-delete local branches to refs/archive/
+			// before removing the branch ref.
+			archiveRef := "refs/archive/" + cand.Branch
+			_ = s.runGit(ctx, "update-ref", archiveRef, cand.Branch)
+
+			if err := s.runGit(ctx, "branch", "-D", "--", cand.Branch); err != nil {
+				logging.FluentEvent(logger).Warn(fmt.Sprintf("Local delete failed for %s: %v", cand.Branch, err)).Log()
+			} else {
+				deletedAny = true
+			}
+		}
+
+		if deletedAny {
+			result.Deleted = append(result.Deleted, cand)
+		}
+	}
+
+	logging.FluentEvent(logger).Info(fmt.Sprintf("Git branch pruning complete. Deleted count: %d", len(result.Deleted))).Log()
+	return result, nil
+}
+
+func (s *GitMaintenanceService) fetchRemotes(ctx context.Context, logger *logging.EventLogger) ([]string, []string, error) {
+	out, err := s.runGitOutput(ctx, "remote")
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list git remotes: %w", err)
+	}
+
+	var remotes []string
+	hasOrigin := false
+	for _, line := range strings.Split(out, "\n") {
+		r := strings.TrimSpace(line)
+		if r == "" {
+			continue
+		}
+		remotes = append(remotes, r)
+		if r == "origin" {
+			hasOrigin = true
+		}
+	}
+
+	if hasOrigin {
+		if err := s.runGit(ctx, "fetch", "origin", "--prune"); err != nil {
+			return nil, nil, fmt.Errorf("failed to fetch from origin: %w", err)
+		}
+	}
+
+	var warnings []string
+	for _, r := range remotes {
+		if r == "origin" || !isSafeGitArg(r) {
+			continue
+		}
+		if err := s.runGit(ctx, "fetch", r, "--prune"); err != nil {
+			msg := fmt.Sprintf("secondary remote %q unreachable during fetch --prune (continuing): %v", r, err)
+			warnings = append(warnings, msg)
+			logging.FluentEvent(logger).Warn(msg).Log()
+		}
+	}
+
+	return remotes, warnings, nil
+}
+
+func (s *GitMaintenanceService) collectBranches(ctx context.Context) []*branchEntry {
+	byName := make(map[string]*branchEntry)
+	var order []string
+
+	getOrCreate := func(name string) *branchEntry {
+		if e, ok := byName[name]; ok {
+			return e
+		}
+		e := &branchEntry{name: name}
+		byName[name] = e
+		order = append(order, name)
+		return e
+	}
+
+	// Local branches with upstream tracking state.
+	if out, err := s.runGitOutput(ctx, "for-each-ref", "--format=%(refname:short)\t%(upstream:track)", "refs/heads"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			parts := strings.SplitN(line, "\t", 2)
+			name := strings.TrimSpace(parts[0])
+			if name == "" {
+				continue
+			}
+			e := getOrCreate(name)
+			e.hasLocal = true
+			e.refForCommit = name
+			if len(parts) == 2 && strings.TrimSpace(parts[1]) == "[gone]" {
+				e.upstreamGone = true
+			}
+		}
+	}
+
+	// Origin remote-tracking branches only (never delete branches on non-origin remotes).
+	if out, err := s.runGitOutput(ctx, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			ref := strings.TrimSpace(line)
+			if ref == "" || ref == "origin" || ref == "origin/HEAD" {
+				continue
+			}
+			if !strings.HasPrefix(ref, "origin/") {
+				continue
+			}
+			name := strings.TrimPrefix(ref, "origin/")
+			if name == "" || name == "HEAD" {
+				continue
+			}
+			e := getOrCreate(name)
+			e.hasOrigin = true
+			if e.refForCommit == "" {
+				e.refForCommit = ref
+			}
+		}
+	}
+
+	entries := make([]*branchEntry, 0, len(order))
+	for _, name := range order {
+		entries = append(entries, byName[name])
+	}
+	return entries
+}
+
+func (s *GitMaintenanceService) getCurrentBranch(ctx context.Context) string {
+	out, err := s.runGitOutput(ctx, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ""
+	}
+	b := strings.TrimSpace(out)
+	if b == "HEAD" {
+		return ""
+	}
+	return b
+}
+
+func (s *GitMaintenanceService) getWorktreeBranches(ctx context.Context) map[string]string {
+	result := make(map[string]string)
+	out, err := s.runGitOutput(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return result
+	}
+	var currentWT string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "" {
+			currentWT = ""
+			continue
+		}
+		if strings.HasPrefix(line, "worktree ") {
+			currentWT = strings.TrimPrefix(line, "worktree ")
+		} else if strings.HasPrefix(line, "branch refs/heads/") {
+			b := strings.TrimPrefix(line, "branch refs/heads/")
+			if b != "" && currentWT != "" {
+				result[b] = currentWT
+			}
+		}
+	}
+	return result
+}
+
+func (s *GitMaintenanceService) getGitMergedBranches(ctx context.Context, targetBranches []string) (map[string]bool, map[string]bool) {
+	localMerged := make(map[string]bool)
+	originMerged := make(map[string]bool)
+
+	for _, target := range targetBranches {
+		if !isSafeGitArg(target) {
+			continue
+		}
+		if out, err := s.runGitOutput(ctx, "branch", "--merged", target, "--format=%(refname:short)"); err == nil {
+			for _, line := range strings.Split(out, "\n") {
+				b := strings.TrimSpace(line)
+				if b != "" {
+					localMerged[b] = true
+				}
+			}
+		}
+		if out, err := s.runGitOutput(ctx, "branch", "-r", "--merged", target, "--format=%(refname:short)"); err == nil {
+			for _, line := range strings.Split(out, "\n") {
+				b := strings.TrimSpace(line)
+				if strings.HasPrefix(b, "origin/") && b != "origin/HEAD" {
+					originMerged[strings.TrimPrefix(b, "origin/")] = true
+				}
+			}
+		}
+	}
+
+	return localMerged, originMerged
+}
+
+func (s *GitMaintenanceService) lookupBranchPRState(ctx context.Context, branch string) (prState, error) {
+	if !isSafeGitArg(branch) {
+		return prStateNone, fmt.Errorf("unsafe branch name: %q", branch)
+	}
+	cmd := execwrap.CommandContext(ctx, "gh", "pr", "list", "--head", branch, "--state", "all", "--json", "state,headRefName", "--limit", "100")
+	cmd.Dir = s.dir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return prStateNone, fmt.Errorf("gh pr list --head %s failed: %w (%s)", branch, err, strings.TrimSpace(stderr.String()))
+	}
+
+	var prs []struct {
+		HeadRefName string `json:"headRefName"`
+		State       string `json:"state"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &prs); err != nil {
+		return prStateNone, fmt.Errorf("invalid gh pr list JSON for %s: %w", branch, err)
+	}
+
+	var hasOpen, hasMerged, hasClosed bool
+	for _, pr := range prs {
+		if pr.HeadRefName != "" && pr.HeadRefName != branch {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(pr.State)) {
+		case "OPEN":
+			hasOpen = true
+		case "MERGED":
+			hasMerged = true
+		case "CLOSED":
+			hasClosed = true
+		}
+	}
+
+	if hasOpen {
+		return prStateOpen, nil
+	}
+	if hasMerged {
+		return prStateMerged, nil
+	}
+	if hasClosed {
+		return prStateClosedUnmerged, nil
+	}
+	return prStateNone, nil
 }
 
 func (s *GitMaintenanceService) isProtected(branch string) bool {
@@ -169,17 +515,30 @@ func (s *GitMaintenanceService) getAllBranches(ctx context.Context) []string {
 }
 
 func (s *GitMaintenanceService) hasUniqueDiffs(ctx context.Context, branch string) bool {
+	return s.hasUniqueDiffsAgainst(ctx, branch, nil)
+}
+
+func (s *GitMaintenanceService) hasUniqueDiffsAgainst(ctx context.Context, branch string, extraTargets []string) bool {
 	if !isSafeGitArg(branch) {
 		return true
 	}
-	targets := []string{"main"}
+	seen := make(map[string]bool)
+	var targets []string
+	addTarget := func(t string) {
+		if t != "" && isSafeGitArg(t) && !seen[t] {
+			seen[t] = true
+			targets = append(targets, t)
+		}
+	}
+	addTarget("main")
+	for _, t := range extraTargets {
+		addTarget(t)
+	}
 	// Also check integration branches just in case
 	out, _ := s.runGitOutput(ctx, "branch", "--list", "integration/*")
 	for _, b := range strings.Split(out, "\n") {
 		b = strings.TrimSpace(strings.TrimPrefix(b, "* "))
-		if b != "" && isSafeGitArg(b) {
-			targets = append(targets, b)
-		}
+		addTarget(b)
 	}
 
 	for _, target := range targets {
@@ -225,7 +584,7 @@ func (s *GitMaintenanceService) getBranchCommitTime(ctx context.Context, branch 
 func (s *GitMaintenanceService) getMergedBranches(ctx context.Context, targetBranches []string, logger *logging.EventLogger, cutoff time.Time) map[string]bool {
 	merged := make(map[string]bool)
 
-	// 1. Strict git history
+	// Strict git history only; PR merge state is verified per-branch in lookupBranchPRState.
 	for _, target := range targetBranches {
 		if !isSafeGitArg(target) {
 			continue
@@ -236,26 +595,6 @@ func (s *GitMaintenanceService) getMergedBranches(ctx context.Context, targetBra
 				b := strings.TrimSpace(strings.TrimPrefix(line, "*"))
 				if b != "" && !strings.Contains(b, "->") {
 					merged[b] = true
-				}
-			}
-		}
-	}
-
-	// 2. GitHub PR status
-	if _, err := exec.LookPath("gh"); err == nil {
-		cmd := execwrap.CommandContext(ctx, "gh", "pr", "list", "--state", "all", "--json", "headRefName,state", "--limit", "1000")
-		cmd.Dir = s.dir
-		if out, err := cmd.Output(); err == nil {
-			var prs []struct {
-				HeadRefName string `json:"headRefName"`
-				State       string `json:"state"`
-			}
-			if err := json.Unmarshal(out, &prs); err == nil {
-				for _, pr := range prs {
-					if pr.State == "MERGED" || pr.State == "CLOSED" {
-						merged[pr.HeadRefName] = true
-						merged["origin/"+pr.HeadRefName] = true
-					}
 				}
 			}
 		}
@@ -429,19 +768,6 @@ func (s *GitMaintenanceService) CleanupWorktreeAndBranchForID(ctx context.Contex
 	}
 
 	return nil
-}
-
-func (s *GitMaintenanceService) closePullRequest(ctx context.Context, branch string, logger *logging.EventLogger) {
-	if !isSafeGitArg(branch) {
-		return
-	}
-	if _, err := exec.LookPath("gh"); err == nil {
-		cmd := execwrap.CommandContext(ctx, "gh", "pr", "close", "--", branch)
-		cmd.Dir = s.dir
-		if err := cmd.Run(); err == nil {
-			logging.FluentEvent(logger).Info(fmt.Sprintf("Closed PR for quarantined branch %s", branch)).Log()
-		}
-	}
 }
 
 // PruneQuarantinedRefs lists all refs/archive/*, checks their last commit times,

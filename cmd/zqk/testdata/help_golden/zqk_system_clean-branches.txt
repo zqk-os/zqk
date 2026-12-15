@@ -4,9 +4,10 @@ Usage:
   zqk system clean-branches [flags]
 
 Flags:
-      --inactive-hours int    Minimum hours of inactivity required before deletion (default 24)
-      --quarantine-days int   Retention limit in days for soft-deleted quarantine refs/archive/ branches (default 90)
-      --targets strings       Target branches to check against (default [origin/main])
+      --dry-run[=true|false]   Preview stale branches that would be pruned without deleting them
+      --inactive-hours int     Minimum hours of inactivity required before deletion (default 24)
+      --quarantine-days int    Retention limit in days for soft-deleted quarantine refs/archive/ branches (default 90)
+      --targets strings        Target branches to check against (default [origin/main])
 
 Global Flags:
       --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running
