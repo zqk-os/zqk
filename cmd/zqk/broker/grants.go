@@ -92,42 +92,29 @@ func normalizeGrantStatusFilter(raw string) (guard.CapabilityGrantStatus, error)
 }
 
 func executeGrantsListCmd(cmd *cobra.Command, _ []string) error {
-	projectRoot, err := resolveProjectRoot(cmd)
-	if err != nil {
-		return err
-	}
-	statusRaw, err := cmd.Flags().GetString("status")
-	if err != nil {
-		return err
-	}
-	capFilter, err := cmd.Flags().GetString("capability")
-	if err != nil {
-		return err
-	}
-	principal, err := cmd.Flags().GetString("principal")
-	if err != nil {
-		return err
-	}
-	jsonOut, err := cmd.Flags().GetBool("json")
-	if err != nil {
-		return err
-	}
-
-	statusFilter, err := normalizeGrantStatusFilter(statusRaw)
-	if err != nil {
-		return err
-	}
-
-	report, err := BuildGrantsListReport(projectRoot, statusFilter, strings.TrimSpace(capFilter), strings.TrimSpace(principal), time.Now().UTC())
-	if err != nil {
-		return err
-	}
-
-	if jsonOut {
-		return printJSON(cmd, report)
-	}
-	printGrantsListHuman(cmd, report)
-	return nil
+	return withBrokerProjectRoot(cmd, func(projectRoot string) error {
+		statusRaw, err := cmd.Flags().GetString("status")
+		if err != nil {
+			return err
+		}
+		capFilter, err := cmd.Flags().GetString("capability")
+		if err != nil {
+			return err
+		}
+		principal, err := cmd.Flags().GetString("principal")
+		if err != nil {
+			return err
+		}
+		statusFilter, err := normalizeGrantStatusFilter(statusRaw)
+		if err != nil {
+			return err
+		}
+		report, err := BuildGrantsListReport(projectRoot, statusFilter, strings.TrimSpace(capFilter), strings.TrimSpace(principal), time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		return emitBrokerReport(cmd, report, func() { printGrantsListHuman(cmd, report) })
+	})
 }
 
 // BuildGrantsListReport loads the capability grant inventory and computes lifecycle status.
@@ -213,27 +200,38 @@ func formatGrantTarget(g GrantListItem) string {
 }
 
 func executeGrantsRevokeCmd(cmd *cobra.Command, args []string) error {
+	return withBrokerProjectRoot(cmd, func(projectRoot string) error {
+		reason, err := cmd.Flags().GetString("reason")
+		if err != nil {
+			return err
+		}
+		report, err := RevokeCapabilityGrant(projectRoot, args[0], resolveRevokeActor(), reason, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		return emitBrokerReport(cmd, report, func() {
+			cmd.Printf("Capability grant revoked: %s (capability=%s revoked_by=%s)\n", report.GrantID, report.Capability, report.RevokedBy)
+		})
+	})
+}
+
+func withBrokerProjectRoot(cmd *cobra.Command, run func(projectRoot string) error) error {
 	projectRoot, err := resolveProjectRoot(cmd)
 	if err != nil {
 		return err
 	}
-	reason, err := cmd.Flags().GetString("reason")
-	if err != nil {
-		return err
-	}
-	jsonOut, err := cmd.Flags().GetBool("json")
-	if err != nil {
-		return err
-	}
+	return run(projectRoot)
+}
 
-	report, err := RevokeCapabilityGrant(projectRoot, args[0], resolveRevokeActor(), reason, time.Now().UTC())
+func emitBrokerReport(cmd *cobra.Command, report any, human func()) error {
+	jsonOut, err := cmd.Flags().GetBool("json")
 	if err != nil {
 		return err
 	}
 	if jsonOut {
 		return printJSON(cmd, report)
 	}
-	cmd.Printf("Capability grant revoked: %s (capability=%s revoked_by=%s)\n", report.GrantID, report.Capability, report.RevokedBy)
+	human()
 	return nil
 }
 
