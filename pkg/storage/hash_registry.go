@@ -113,7 +113,8 @@ type HashRegistry struct {
 
 	// Save queue for serialized saves
 	saveQueue     chan *saveRequest
-	workerRunning atomic.Int32 // Atomic flag to track if worker is currently running (on-demand pattern)
+	batchTimeout  time.Duration // Defaults to saveBatchTimeout; overridable in package tests for deterministic cancellation timing
+	workerRunning atomic.Int32  // Atomic flag to track if worker is currently running (on-demand pattern)
 	ctx           context.Context
 	cancel        context.CancelFunc
 	wgManager     *WaitGroupManager // Centralized WaitGroup management
@@ -173,11 +174,12 @@ func NewHashRegistry(ctx context.Context, kind, dir string) *HashRegistry {
 	hashFileName := fmt.Sprintf(".%s.hashes", kind)
 	ctx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: cancel stored on HashRegistry; invoked from Close/shutdown
 	hr := &HashRegistry{
-		kind:      kind,
-		dir:       dir,
-		hashes:    make(map[string]string),
-		filePath:  filepath.Join(dir, hashFileName),
-		saveQueue: make(chan *saveRequest, saveQueueCapacity),
+		kind:         kind,
+		dir:          dir,
+		hashes:       make(map[string]string),
+		filePath:     filepath.Join(dir, hashFileName),
+		saveQueue:    make(chan *saveRequest, saveQueueCapacity),
+		batchTimeout: saveBatchTimeout,
 		// workerRunning starts at 0 (default for atomic.Int32) - Worker starts stopped (on-demand)
 		ctx:       ctx,
 		cancel:    cancel,
