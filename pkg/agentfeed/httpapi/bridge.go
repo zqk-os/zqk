@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,20 +20,35 @@ import (
 
 const (
 	defaultBridgeEgressTimeout = 10 * time.Second
+	defaultBridgeAuditLimit    = 20
+	maxBridgeAuditLimit        = 100
+	bridgeAuditIDPrefix        = "CMDAUD-"
+	bridgeStatusDenied         = "denied"
 
-	headerContentType        = "Content-Type"
-	headerXForwardedProto    = "X-Forwarded-Proto"
-	headerXForwardedHost     = "X-Forwarded-Host"
-	mediaTypeFormURLEncoded  = "application/x-www-form-urlencoded"
-	schemeHTTP               = "http"
-	schemeHTTPS              = "https"
-	fieldKeyChannel          = "channel"
-	fieldKeyExternalID       = "external_id"
-	fieldKeyFromUser         = "from_user"
-	fieldKeyThreadID         = "thread_id"
-	fieldKeyAccountID        = "account_id"
-	fieldKeyEgressDispatched = "egress_dispatched"
-	fieldKeyEgressError      = "egress_error"
+	headerContentType           = "Content-Type"
+	headerXForwardedProto       = "X-Forwarded-Proto"
+	headerXForwardedHost        = "X-Forwarded-Host"
+	mediaTypeFormURLEncoded     = "application/x-www-form-urlencoded"
+	schemeHTTP                  = "http"
+	schemeHTTPS                 = "https"
+	fieldKeyChannel             = "channel"
+	fieldKeyExternalID          = "external_id"
+	fieldKeyFromUser            = "from_user"
+	fieldKeyThreadID            = "thread_id"
+	fieldKeyAccountID           = "account_id"
+	fieldKeyEgressDispatched    = "egress_dispatched"
+	fieldKeyEgressError         = "egress_error"
+	fieldKeyCommandDispatched   = "command_dispatched"
+	fieldKeyCommand             = "command"
+	fieldKeyDenied              = "denied"
+	fieldKeyDenialCode          = "denial_code"
+	fieldKeyReplyText           = "reply_text"
+	fieldKeyAuditID             = "audit_id"
+	fieldKeyConfigured          = "configured"
+	fieldKeyCount               = "count"
+	fieldKeyEntries             = "entries"
+	fieldKeyCredentialsRedacted = "credentials_redacted"
+	errMsgLimitPositiveInt      = "limit must be a positive integer"
 )
 
 // DispatchBridgeEgress dispatches an outbound bridge message via the configured
@@ -86,29 +102,10 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 
 	msg, parseErr := bridge.Parse(channel, body)
 
-	var binding bridge.IdentityBinding
-	if s.cfg.BridgeSecurity != nil {
-		var formParams url.Values
-		if isFormURLEncoded(r.Header.Get(headerContentType)) {
-			if parsed, qerr := url.ParseQuery(string(body)); qerr == nil {
-				formParams = parsed
-			}
-		}
-		verifyInput := bridge.WebhookVerifyInput{
-			Channel:    bridge.Channel(strings.ToLower(channel)),
-			Headers:    r.Header,
-			Body:       body,
-			RequestURL: resolveBridgeRequestURL(r),
-			FormParams: formParams,
-			SenderID:   msg.FromUser,
-		}
-		var authErr error
-		binding, authErr = s.cfg.BridgeSecurity.Authorize(verifyInput)
-		if authErr != nil {
-			status, clientMsg := classifyBridgeAuthError(authErr)
-			writeErr(w, status, clientMsg)
-			return
-		}
+	binding, authStatus, authMsg, authFailed := s.authorizeBridgeIngress(r, channel, body, msg.FromUser)
+	if authFailed {
+		writeErr(w, authStatus, authMsg)
+		return
 	}
 
 	if parseErr != nil {
@@ -121,6 +118,13 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 			msg.AgentID = binding.AgentID
 		} else if strings.TrimSpace(msg.AgentID) == "" {
 			msg.AgentID = binding.AccountID
+		}
+	}
+
+	if s.cfg.CommandDispatcher != nil {
+		if _, isCmd, parseCmdErr := bridge.ParseCommand(msg.Text); isCmd || parseCmdErr != nil {
+			s.handleBridgeSlashCommand(w, r, msg, binding)
+			return
 		}
 	}
 
@@ -149,6 +153,48 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	out := s.buildBridgeIngressResponse(r.Context(), msg, binding, in, res)
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) authorizeBridgeIngress(
+	r *http.Request,
+	channel string,
+	body []byte,
+	senderID string,
+) (bridge.IdentityBinding, int, string, bool) {
+	if s.cfg.BridgeSecurity == nil {
+		return bridge.IdentityBinding{}, 0, "", false
+	}
+	var formParams url.Values
+	if isFormURLEncoded(r.Header.Get(headerContentType)) {
+		if parsed, qerr := url.ParseQuery(string(body)); qerr == nil {
+			formParams = parsed
+		}
+	}
+	verifyInput := bridge.WebhookVerifyInput{
+		Channel:    bridge.Channel(strings.ToLower(channel)),
+		Headers:    r.Header,
+		Body:       body,
+		RequestURL: resolveBridgeRequestURL(r),
+		FormParams: formParams,
+		SenderID:   senderID,
+	}
+	binding, authErr := s.cfg.BridgeSecurity.Authorize(verifyInput)
+	if authErr != nil {
+		status, clientMsg := classifyBridgeAuthError(authErr)
+		return bridge.IdentityBinding{}, status, clientMsg, true
+	}
+	return binding, 0, "", false
+}
+
+func (s *Server) buildBridgeIngressResponse(
+	ctx context.Context,
+	msg bridge.IngressMessage,
+	binding bridge.IdentityBinding,
+	in agentfeed.AppendEventInput,
+	res agentfeed.AppendEventResult,
+) map[string]any {
 	out := map[string]any{
 		objects.FieldKeyStatus:       objects.ObjectStatusSuccess,
 		agentfeed.JSONFieldEventID:   res.EventID,
@@ -179,11 +225,11 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.attachPeerWake(r.Context(), out, in.Message, in.AgentID, in.ToAgentID, res)
+	s.attachPeerWake(ctx, out, in.Message, in.AgentID, in.ToAgentID, res)
 
 	if s.cfg.EgressRouter != nil && s.cfg.BridgeReplyHook != nil {
-		if reply := s.cfg.BridgeReplyHook(r.Context(), msg, binding, res.EventID); reply != nil {
-			if derr := s.DispatchBridgeEgress(r.Context(), *reply); derr != nil {
+		if reply := s.cfg.BridgeReplyHook(ctx, msg, binding, res.EventID); reply != nil {
+			if derr := s.DispatchBridgeEgress(ctx, *reply); derr != nil {
 				out[fieldKeyEgressDispatched] = false
 				out[fieldKeyEgressError] = derr.Error()
 			} else {
@@ -191,8 +237,122 @@ func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	return out
+}
+
+func (s *Server) handleBridgeSlashCommand(w http.ResponseWriter, r *http.Request, msg bridge.IngressMessage, binding bridge.IdentityBinding) {
+	var identityPtr *bridge.IdentityBinding
+	if binding.AccountID != "" {
+		bCopy := binding
+		identityPtr = &bCopy
+	}
+	cmdReq := bridge.NewCommandRequestFromIngress(msg, true, identityPtr)
+	cmdRes, dispatchErr := s.cfg.CommandDispatcher.Dispatch(r.Context(), cmdReq)
+	if dispatchErr != nil && strings.TrimSpace(cmdRes.ReplyText) == "" {
+		cmdRes.ReplyText = dispatchErr.Error()
+	}
+
+	auditID := buildBridgeCommandAuditID(cmdRes.AuditEntry)
+	replyText := bridge.RedactString(cmdRes.ReplyText)
+	status := objects.ObjectStatusSuccess
+	if cmdRes.Denied {
+		status = bridgeStatusDenied
+	}
+
+	out := map[string]any{
+		objects.FieldKeyStatus:    status,
+		fieldKeyCommandDispatched: true,
+		fieldKeyCommand:           string(cmdRes.Command.Name),
+		fieldKeyDenied:            cmdRes.Denied,
+		fieldKeyDenialCode:        string(cmdRes.DenialCode),
+		fieldKeyReplyText:         replyText,
+		fieldKeyAuditID:           auditID,
+		fieldKeyChannel:           string(cmdRes.Channel),
+	}
+	if cmdRes.ThreadID != "" {
+		out[fieldKeyThreadID] = cmdRes.ThreadID
+	}
+	if binding.AccountID != "" {
+		out[fieldKeyAccountID] = binding.AccountID
+		if binding.PersonaRef != "" {
+			out[objects.FieldKeyPersonaRef] = binding.PersonaRef
+		}
+	}
+
+	if s.cfg.EgressRouter != nil && strings.TrimSpace(replyText) != "" {
+		reply := cmdRes.Reply
+		reply.Text = replyText
+		egressMsg := reply.ToEgressMessage(auditID)
+		if derr := s.DispatchBridgeEgress(r.Context(), egressMsg); derr != nil {
+			out[fieldKeyEgressDispatched] = false
+			out[fieldKeyEgressError] = bridge.RedactString(derr.Error())
+		} else {
+			out[fieldKeyEgressDispatched] = true
+		}
+	}
 
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleBridgeCommandsAudit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET required")
+		return
+	}
+	limit := defaultBridgeAuditLimit
+	if raw := strings.TrimSpace(r.URL.Query().Get(queryParamLimit)); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			writeErr(w, http.StatusBadRequest, errMsgLimitPositiveInt)
+			return
+		}
+		if n > maxBridgeAuditLimit {
+			n = maxBridgeAuditLimit
+		}
+		limit = n
+	}
+
+	if s.cfg.CommandDispatcher == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			objects.FieldKeyStatus:      objects.ObjectStatusSuccess,
+			fieldKeyConfigured:          false,
+			fieldKeyCount:               0,
+			fieldKeyCredentialsRedacted: true,
+			fieldKeyEntries:             []bridge.CommandAuditEntry{},
+		})
+		return
+	}
+
+	redacted := redactCommandAuditEntries(s.cfg.CommandDispatcher.RecentAudit(limit))
+	writeJSON(w, http.StatusOK, map[string]any{
+		objects.FieldKeyStatus:      objects.ObjectStatusSuccess,
+		fieldKeyConfigured:          true,
+		fieldKeyCount:               len(redacted),
+		fieldKeyCredentialsRedacted: true,
+		fieldKeyEntries:             redacted,
+	})
+}
+
+func buildBridgeCommandAuditID(entry bridge.CommandAuditEntry) string {
+	ts := entry.Timestamp
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	return bridgeAuditIDPrefix + strconv.FormatInt(ts.UnixNano(), 10)
+}
+
+func redactCommandAuditEntries(entries []bridge.CommandAuditEntry) []bridge.CommandAuditEntry {
+	out := make([]bridge.CommandAuditEntry, len(entries))
+	for i, e := range entries {
+		e.ThreadID = bridge.RedactString(e.ThreadID)
+		e.ExternalID = bridge.RedactString(e.ExternalID)
+		e.SenderID = bridge.RedactString(e.SenderID)
+		e.AccountID = bridge.RedactString(e.AccountID)
+		e.TargetID = bridge.RedactString(e.TargetID)
+		e.Error = bridge.RedactString(e.Error)
+		out[i] = e
+	}
+	return out
 }
 
 func isFormURLEncoded(contentType string) bool {
