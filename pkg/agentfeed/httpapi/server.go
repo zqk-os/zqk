@@ -36,6 +36,7 @@ const (
 	pathBridgeStatus                  = "/v1/bridge/status"
 	pathBridgeDLQ                     = "/v1/bridge/dlq"
 	pathBridgeCommandsAudit           = "/v1/bridge/commands/audit"
+	pathBridgeMetrics                 = "/v1/bridge/metrics"
 	pathOpenAPI                       = "/v1/openapi.json"
 	defaultAgentID                    = "http_api"
 	maxBodyBytes                      = 1 << 20 // 1 MiB
@@ -153,6 +154,7 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 	s.mux.HandleFunc(pathBridgeDLQ, s.withAuth(s.handleBridgeDLQ))
 	s.mux.HandleFunc(pathBridgeCommandsAudit, s.withAuth(s.handleBridgeCommandsAudit))
 	s.mux.HandleFunc(pathBridgeActionsPrefix, s.handleBridgeAction)
+	s.mux.HandleFunc(pathBridgeMetrics, s.withAuth(s.handleBridgeMetrics))
 	if s.cfg.BridgeSecurity != nil {
 		s.mux.HandleFunc(pathBridgePrefix, s.handleBridgeIngress)
 	} else {
@@ -371,6 +373,14 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 					objects.FieldKeySummary: openAPISummaryBridgeActions,
 					"parameters": []map[string]any{
 						{"name": fieldKeyChannel, "in": "path", "required": true, "description": openAPIDescBridgeActionsChannel},
+					},
+				},
+			},
+			pathBridgeMetrics: map[string]any{
+				"get": map[string]any{
+					objects.FieldKeySummary: "Get credential-redacted per-channel bridge delivery metrics and optional recent delivery receipts",
+					"parameters": []map[string]any{
+						{"name": queryParamReceiptsLimit, "in": "query", "required": false, "description": "Optional maximum number of recent redacted delivery receipts to include (1..200)"},
 					},
 				},
 			},

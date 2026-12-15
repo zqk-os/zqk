@@ -4,6 +4,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
@@ -21,11 +23,26 @@ const (
 	bridgeDLQListCmdName   = "dlq-list"
 	bridgeDLQReplayCmdName = "dlq-replay"
 	bridgeCommandsCmdName  = "commands"
+	bridgeMetricsCmdName   = "metrics"
 
-	bridgeFlagDLQPath = "dlq-path"
-	bridgeFlagChannel = "channel"
-	bridgeFlagLimit   = "limit"
-	bridgeFlagDryRun  = "dry-run"
+	bridgeFlagDLQPath       = "dlq-path"
+	bridgeFlagChannel       = "channel"
+	bridgeFlagLimit         = "limit"
+	bridgeFlagDryRun        = "dry-run"
+	bridgeFlagReceiptsFile  = "receipts-file"
+	bridgeFlagReceiptsLimit = "receipts-limit"
+
+	bridgeMaxReceiptsLimit    = 200
+	bridgeMetricsErrPrefix    = "feed bridge metrics"
+	errFmtBridgeReceiptsLimit = "invalid --%s %d: must be between 0 and %d"
+
+	bridgeFieldReceiptsFile        = "receipts_file"
+	bridgeFieldReceiptsExists      = "receipts_exists"
+	bridgeFieldReceiptCount        = "receipt_count"
+	bridgeFieldCorruptLines        = "corrupt_lines"
+	bridgeFieldCredentialsRedacted = "credentials_redacted"
+	bridgeFieldMetrics             = "metrics"
+	bridgeFieldReceipts            = "receipts"
 
 	bridgeStatusHealthy  = "healthy"
 	bridgeStatusDegraded = "degraded"
@@ -43,7 +60,6 @@ const (
 	bridgeFieldConfiguredApproverCount = "configured_approver_count"
 	bridgeFieldConfiguredOperatorCount = "configured_operator_count"
 	bridgeFieldApproverGateFailClosed  = "approver_gate_fail_closed"
-	bridgeFieldCredentialsRedacted     = "credentials_redacted"
 	bridgeFieldApproverConfigError     = "approver_config_error"
 	bridgeFieldOperatorConfigError     = "operator_config_error"
 )
@@ -53,7 +69,7 @@ var (
 	bridgeEnvProvider            = os.Getenv
 )
 
-// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay / test-webhook / commands).
+// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay / test-webhook / commands / metrics).
 func NewBridgeCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewFeedBridgeCommandBuilder()
 	cmd.AddCommand(NewBridgeStatusCmd())
@@ -61,6 +77,14 @@ func NewBridgeCmd() *cobra.Command {
 	cmd.AddCommand(NewBridgeDLQReplayCmd())
 	cmd.AddCommand(NewBridgeTestWebhookCmd())
 	cmd.AddCommand(NewBridgeCommandsCmd())
+	cmd.AddCommand(NewBridgeMetricsCmd())
+	return cmd
+}
+
+// NewBridgeMetricsCmd creates zqk feed bridge metrics.
+func NewBridgeMetricsCmd() *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeMetricsCommandBuilder()
+	cmd.RunE = runFeedBridgeMetrics
 	return cmd
 }
 
@@ -331,6 +355,60 @@ func runFeedBridgeDLQReplay(cmd *cobra.Command, args []string) error {
 		}
 		if len(res.Errors) > 0 {
 			out["errors"] = res.Errors
+		}
+		return cli.FormatOutput(cmd, out)
+	})(cmd, args)
+}
+
+func runFeedBridgeMetrics(cmd *cobra.Command, args []string) error {
+	return withFeedRoot(func(cmd *cobra.Command, _ *cli.Processor, root string, flags *clipkg.FlagBag) error {
+		receiptsOverride := flags.String(cmd, bridgeFlagReceiptsFile)
+		receiptsLimit := flags.Int(cmd, bridgeFlagReceiptsLimit)
+		if err := flags.Err(); err != nil {
+			return err
+		}
+		if receiptsLimit < 0 || receiptsLimit > bridgeMaxReceiptsLimit {
+			return errfmt.Errorf(errFmtBridgeReceiptsLimit, bridgeFlagReceiptsLimit, receiptsLimit, bridgeMaxReceiptsLimit)
+		}
+
+		receiptsPath, err := bridge.ResolveReceiptsPath(root, receiptsOverride)
+		if err != nil {
+			return errfmt.Newf(bridgeMetricsErrPrefix).Wrap(err)
+		}
+
+		exists := fileutil.Exists(receiptsPath)
+		store, err := bridge.NewDeliveryReceiptStore(bridge.DeliveryReceiptStoreConfig{
+			Path: receiptsPath,
+		})
+		if err != nil {
+			return errfmt.Newf(bridgeMetricsErrPrefix).Wrap(err)
+		}
+
+		metrics := bridge.NewBridgeMetrics()
+		for _, rec := range store.Recent(0) {
+			metrics.RecordOutcomeWithError(
+				rec.Channel,
+				rec.Status,
+				time.Duration(rec.LatencyMs)*time.Millisecond,
+				rec.ErrorSummary,
+			)
+		}
+		snap := metrics.Snapshot()
+
+		recentReceipts := []bridge.DeliveryReceipt{}
+		if receiptsLimit > 0 {
+			recentReceipts = store.Recent(receiptsLimit)
+		}
+
+		out := map[string]any{
+			objects.FieldKeyStatus:         objects.ObjectStatusSuccess,
+			bridgeFieldReceiptsFile:        receiptsPath,
+			bridgeFieldReceiptsExists:      exists,
+			bridgeFieldReceiptCount:        store.Count(),
+			bridgeFieldCorruptLines:        store.CorruptLines(),
+			bridgeFieldCredentialsRedacted: true,
+			bridgeFieldMetrics:             snap,
+			bridgeFieldReceipts:            recentReceipts,
 		}
 		return cli.FormatOutput(cmd, out)
 	})(cmd, args)

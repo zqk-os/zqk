@@ -13,6 +13,7 @@ import (
 // EgressMessage is the normalized outbound agent_feed payload dispatched to remote channels.
 type EgressMessage struct {
 	EventID   string            `json:"event_id,omitempty"`
+	InReplyTo string            `json:"in_reply_to,omitempty"`
 	Channel   Channel           `json:"channel,omitempty"`
 	Target    string            `json:"target,omitempty"`
 	Recipient string            `json:"recipient,omitempty"`

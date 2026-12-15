@@ -1,0 +1,35 @@
+$schema: "../../_schemas/command_spec.schema.json"
+
+name: "metrics"
+short: "Show credential-redacted per-channel bridge delivery metrics and recent receipts"
+description: |
+  Inspects persisted outbound bridge delivery receipts, aggregates per-channel delivery
+  counts and latency metrics, and renders credential-redacted JSON or table output.
+
+flags:
+  - name: "receipts-file"
+    type: "string"
+    default: ""
+    description: "Override path to delivery receipts JSONL file (defaults to .zqk/state/agent_feed/delivery_receipts.jsonl)"
+  - name: "receipts-limit"
+    type: "int"
+    default: 10
+    description: "Maximum number of recent redacted delivery receipts to include (0..200)"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Inspect bridge delivery metrics as JSON"
+      command: "%s feed bridge metrics -f json"
+    - comment: "Inspect bridge delivery metrics as a table with up to 5 recent receipts"
+      command: "%s feed bridge metrics --receipts-limit 5 -f table"
+    - comment: "Inspect a custom delivery receipts JSONL file"
+      command: "%s feed bridge metrics --receipts-file /path/to/delivery_receipts.jsonl -f json"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedBridgeMetrics"
+common_flags: true
