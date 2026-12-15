@@ -140,6 +140,54 @@ func endsWithLineContinuation(raw []byte) bool {
 	return len(trimmed) > 0 && trimmed[len(trimmed)-1] == '\\'
 }
 
+func (s *cppLexerState) scanBlockComment(raw, out []byte, i int) int {
+	if raw[i] == '*' && i+1 < len(raw) && raw[i+1] == '/' {
+		out[i] = ' '
+		out[i+1] = ' '
+		s.inBlockComment = false
+		return i + 2
+	}
+	out[i] = ' '
+	return i + 1
+}
+
+func (s *cppLexerState) scanRawString(raw, out []byte, i int) int {
+	if len(s.rawStringEnd) > 0 && bytes.HasPrefix(raw[i:], s.rawStringEnd) {
+		endLen := len(s.rawStringEnd)
+		for j := 0; j < endLen-1; j++ {
+			out[i+j] = ' '
+		}
+		out[i+endLen-1] = '"'
+		s.inRawString = false
+		s.rawStringEnd = nil
+		return i + endLen
+	}
+	out[i] = ' '
+	return i + 1
+}
+
+func consumeCppQuotedLiteral(raw, out []byte, i int) int {
+	n := len(raw)
+	quote := raw[i]
+	out[i] = quote
+	i++
+	for i < n {
+		if raw[i] == '\\' && i+1 < n {
+			out[i] = ' '
+			out[i+1] = ' '
+			i += 2
+			continue
+		}
+		if raw[i] == quote {
+			out[i] = quote
+			return i + 1
+		}
+		out[i] = ' '
+		i++
+	}
+	return i
+}
+
 // sanitizeLine strips single-line comments, multi-line block comments, string
 // literals, raw string literals, char literals, and preprocessor directives
 // while preserving exact byte offsets.
@@ -164,32 +212,11 @@ func (s *cppLexerState) sanitizeLine(raw []byte) string {
 	out := make([]byte, n)
 	for i := 0; i < n; {
 		if s.inBlockComment {
-			if raw[i] == '*' && i+1 < n && raw[i+1] == '/' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = false
-				i += 2
-				continue
-			}
-			out[i] = ' '
-			i++
+			i = s.scanBlockComment(raw, out, i)
 			continue
 		}
-
 		if s.inRawString {
-			if len(s.rawStringEnd) > 0 && bytes.HasPrefix(raw[i:], s.rawStringEnd) {
-				endLen := len(s.rawStringEnd)
-				for j := 0; j < endLen-1; j++ {
-					out[i+j] = ' '
-				}
-				out[i+endLen-1] = '"'
-				s.inRawString = false
-				s.rawStringEnd = nil
-				i += endLen
-				continue
-			}
-			out[i] = ' '
-			i++
+			i = s.scanRawString(raw, out, i)
 			continue
 		}
 
@@ -226,24 +253,7 @@ func (s *cppLexerState) sanitizeLine(raw []byte) string {
 		}
 
 		if ch == '"' || ch == '\'' {
-			quote := ch
-			out[i] = quote
-			i++
-			for i < n {
-				if raw[i] == '\\' && i+1 < n {
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				if raw[i] == quote {
-					out[i] = quote
-					i++
-					break
-				}
-				out[i] = ' '
-				i++
-			}
+			i = consumeCppQuotedLiteral(raw, out, i)
 			continue
 		}
 
@@ -258,194 +268,226 @@ type cppScopeFrame struct {
 	depth int
 }
 
-func extractCCppSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	var lexer cppLexerState
-	var classStack []cppScopeFrame
-	var nsDepths []int
-	braceDepth := 0
-	pendingClass := ""
-	pendingNamespace := false
-	pendingTypedefKind := ""
+type cppTypedefPrefixRule struct {
+	prefix string
+	kind   string
+}
 
+var cppTypedefPrefixRules = []cppTypedefPrefixRule{
+	{prefix: "typedef struct", kind: cppSymKindStruct},
+	{prefix: "typedef union", kind: cppSymKindUnion},
+	{prefix: "typedef enum", kind: cppSymKindEnum},
+}
+
+func matchCppAggregateTypedefPrefix(trimmed string) (string, bool) {
+	for _, rule := range cppTypedefPrefixRules {
+		if strings.HasPrefix(trimmed, rule.prefix) {
+			return rule.kind, true
+		}
+	}
+	return "", false
+}
+
+type cppSymbolParser struct {
+	syms               []polyglotSymbol
+	lexer              cppLexerState
+	classStack         []cppScopeFrame
+	nsDepths           []int
+	braceDepth         int
+	pendingClass       string
+	pendingNamespace   bool
+	pendingTypedefKind string
+}
+
+func (p *cppSymbolParser) matchNonAggregateTypedef(line string, lineNo int) bool {
+	for _, re := range []*regexp.Regexp{reCppTypedefFnPtr, reCppTypedefSimple} {
+		if m := re.FindStringSubmatchIndex(line); m != nil {
+			p.syms = append(p.syms, polyglotSymbol{
+				Kind:   cppSymKindTypedef,
+				Name:   line[m[2]:m[3]],
+				Line:   lineNo,
+				Column: m[2] + 1,
+			})
+			return true
+		}
+	}
+	return false
+}
+
+func (p *cppSymbolParser) matchPrimaryDecl(line, trimmed string, lineNo int) bool {
+	if m := reCppNamespace.FindStringSubmatchIndex(line); m != nil && !strings.Contains(line, "=") {
+		p.syms = append(p.syms, polyglotSymbol{
+			Kind:   cppSymKindNamespace,
+			Name:   line[m[2]:m[3]],
+			Line:   lineNo,
+			Column: m[2] + 1,
+		})
+		if strings.Contains(line, "{") {
+			if strings.Count(line, "{") > strings.Count(line, "}") {
+				p.nsDepths = append(p.nsDepths, p.braceDepth+1)
+			}
+			p.pendingNamespace = false
+		} else if !strings.HasSuffix(trimmed, ";") {
+			p.pendingNamespace = true
+		}
+		return true
+	}
+
+	if strings.HasPrefix(trimmed, "namespace") && strings.Contains(trimmed, "{") && !strings.Contains(trimmed, "}") {
+		p.nsDepths = append(p.nsDepths, p.braceDepth+1)
+		return true
+	}
+
+	if m := reCppEnum.FindStringSubmatchIndex(line); m != nil && (!strings.HasSuffix(trimmed, ";") || strings.Contains(line, "{")) {
+		p.syms = append(p.syms, polyglotSymbol{
+			Kind:   cppSymKindEnum,
+			Name:   line[m[2]:m[3]],
+			Line:   lineNo,
+			Column: m[2] + 1,
+		})
+		return true
+	}
+
+	if m := reCppClassStruct.FindStringSubmatchIndex(line); m != nil && (!strings.HasSuffix(trimmed, ";") || strings.Contains(line, "{")) {
+		kind := line[m[2]:m[3]]
+		name := line[m[4]:m[5]]
+		p.syms = append(p.syms, polyglotSymbol{
+			Kind:   kind,
+			Name:   name,
+			Line:   lineNo,
+			Column: m[4] + 1,
+		})
+		if strings.Contains(line, "{") {
+			if strings.Count(line, "{") > strings.Count(line, "}") {
+				p.classStack = append(p.classStack, cppScopeFrame{name: name, depth: p.braceDepth + 1})
+			}
+			p.pendingClass = ""
+		} else {
+			p.pendingClass = name
+		}
+		return true
+	}
+
+	if strings.HasPrefix(trimmed, "typedef ") {
+		if _, isAggregate := matchCppAggregateTypedefPrefix(trimmed); !isAggregate {
+			return p.matchNonAggregateTypedef(line, lineNo)
+		}
+	}
+
+	if m := reCppOutOfLine.FindStringSubmatchIndex(line); m != nil && !strings.HasSuffix(trimmed, ";") {
+		recv := line[m[2]:m[3]]
+		name := line[m[4]:m[5]]
+		if !cCppControlKeywords[name] && recv != "std" {
+			p.syms = append(p.syms, polyglotSymbol{
+				Kind:     cppSymKindMethod,
+				Name:     name,
+				Receiver: recv,
+				Line:     lineNo,
+				Column:   m[4] + 1,
+			})
+			return true
+		}
+	}
+
+	return false
+}
+
+func (p *cppSymbolParser) matchMemberOrFunc(line, trimmed string, lineNo int) {
+	if len(p.classStack) > 0 {
+		if p.braceDepth == p.classStack[len(p.classStack)-1].depth &&
+			!strings.HasSuffix(trimmed, ":") &&
+			!strings.HasPrefix(trimmed, "using ") &&
+			!strings.HasPrefix(trimmed, "typedef ") {
+			if m := reCppMethodInCls.FindStringSubmatchIndex(line); m != nil {
+				name := line[m[2]:m[3]]
+				if !cCppControlKeywords[name] {
+					p.syms = append(p.syms, polyglotSymbol{
+						Kind:     cppSymKindMethod,
+						Name:     name,
+						Receiver: p.classStack[len(p.classStack)-1].name,
+						Line:     lineNo,
+						Column:   m[2] + 1,
+					})
+				}
+			}
+		}
+		return
+	}
+
+	topLevelDepth := 0
+	if len(p.nsDepths) > 0 {
+		topLevelDepth = p.nsDepths[len(p.nsDepths)-1]
+	}
+	if p.braceDepth == topLevelDepth && (strings.Contains(line, "{") || !strings.HasSuffix(trimmed, ";")) {
+		if m := reCppFunc.FindStringSubmatchIndex(line); m != nil {
+			name := line[m[2]:m[3]]
+			if !cCppControlKeywords[name] {
+				p.syms = append(p.syms, polyglotSymbol{
+					Kind:   cppSymKindFunc,
+					Name:   name,
+					Line:   lineNo,
+					Column: m[2] + 1,
+				})
+			}
+		}
+	}
+}
+
+func (p *cppSymbolParser) advanceBraces(line string) {
+	if p.pendingClass != "" && strings.Contains(line, "{") {
+		if strings.Count(line, "{") > strings.Count(line, "}") {
+			p.classStack = append(p.classStack, cppScopeFrame{name: p.pendingClass, depth: p.braceDepth + 1})
+		}
+		p.pendingClass = ""
+	}
+	if p.pendingNamespace && strings.Contains(line, "{") {
+		if strings.Count(line, "{") > strings.Count(line, "}") {
+			p.nsDepths = append(p.nsDepths, p.braceDepth+1)
+		}
+		p.pendingNamespace = false
+	}
+
+	p.braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+	if p.braceDepth < 0 {
+		p.braceDepth = 0
+	}
+	for len(p.classStack) > 0 && p.braceDepth < p.classStack[len(p.classStack)-1].depth {
+		p.classStack = p.classStack[:len(p.classStack)-1]
+	}
+	for len(p.nsDepths) > 0 && p.braceDepth < p.nsDepths[len(p.nsDepths)-1] {
+		p.nsDepths = p.nsDepths[:len(p.nsDepths)-1]
+	}
+}
+
+func extractCCppSymbols(lines [][]byte) []polyglotSymbol {
+	var p cppSymbolParser
 	for i, raw := range lines {
-		line := lexer.sanitizeLine(raw)
+		line := p.lexer.sanitizeLine(raw)
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
 
 		lineNo := i + 1
-		if strings.HasPrefix(trimmed, "typedef struct") {
-			if !strings.HasSuffix(trimmed, ";") {
-				pendingTypedefKind = cppSymKindStruct
-			}
-		} else if strings.HasPrefix(trimmed, "typedef union") {
-			if !strings.HasSuffix(trimmed, ";") {
-				pendingTypedefKind = cppSymKindUnion
-			}
-		} else if strings.HasPrefix(trimmed, "typedef enum") {
-			if !strings.HasSuffix(trimmed, ";") {
-				pendingTypedefKind = cppSymKindEnum
-			}
+		if kind, ok := matchCppAggregateTypedefPrefix(trimmed); ok && !strings.HasSuffix(trimmed, ";") {
+			p.pendingTypedefKind = kind
 		}
-
-		if pendingTypedefKind != "" {
+		if p.pendingTypedefKind != "" {
 			if m := reCppTypedefAlias.FindStringSubmatchIndex(line); m != nil {
-				syms = append(syms, polyglotSymbol{
-					Kind:   pendingTypedefKind,
+				p.syms = append(p.syms, polyglotSymbol{
+					Kind:   p.pendingTypedefKind,
 					Name:   line[m[2]:m[3]],
 					Line:   lineNo,
 					Column: m[2] + 1,
 				})
-				pendingTypedefKind = ""
+				p.pendingTypedefKind = ""
 			}
 		}
 
-		matchedDecl := false
-		if m := reCppNamespace.FindStringSubmatchIndex(line); m != nil && !strings.Contains(line, "=") {
-			name := line[m[2]:m[3]]
-			syms = append(syms, polyglotSymbol{
-				Kind:   cppSymKindNamespace,
-				Name:   name,
-				Line:   lineNo,
-				Column: m[2] + 1,
-			})
-			if strings.Contains(line, "{") {
-				if strings.Count(line, "{") > strings.Count(line, "}") {
-					nsDepths = append(nsDepths, braceDepth+1)
-				}
-				pendingNamespace = false
-			} else if !strings.HasSuffix(trimmed, ";") {
-				pendingNamespace = true
-			}
-			matchedDecl = true
-		} else if strings.HasPrefix(trimmed, "namespace") && strings.Contains(trimmed, "{") && !strings.Contains(trimmed, "}") {
-			nsDepths = append(nsDepths, braceDepth+1)
-			matchedDecl = true
-		} else if m := reCppEnum.FindStringSubmatchIndex(line); m != nil && (!strings.HasSuffix(trimmed, ";") || strings.Contains(line, "{")) {
-			syms = append(syms, polyglotSymbol{
-				Kind:   cppSymKindEnum,
-				Name:   line[m[2]:m[3]],
-				Line:   lineNo,
-				Column: m[2] + 1,
-			})
-			matchedDecl = true
-		} else if m := reCppClassStruct.FindStringSubmatchIndex(line); m != nil && (!strings.HasSuffix(trimmed, ";") || strings.Contains(line, "{")) {
-			kind := line[m[2]:m[3]]
-			name := line[m[4]:m[5]]
-			syms = append(syms, polyglotSymbol{
-				Kind:   kind,
-				Name:   name,
-				Line:   lineNo,
-				Column: m[4] + 1,
-			})
-			if strings.Contains(line, "{") {
-				if strings.Count(line, "{") > strings.Count(line, "}") {
-					classStack = append(classStack, cppScopeFrame{name: name, depth: braceDepth + 1})
-				}
-				pendingClass = ""
-			} else {
-				pendingClass = name
-			}
-			matchedDecl = true
-		} else if strings.HasPrefix(trimmed, "typedef ") &&
-			!strings.HasPrefix(trimmed, "typedef struct") &&
-			!strings.HasPrefix(trimmed, "typedef union") &&
-			!strings.HasPrefix(trimmed, "typedef enum") {
-			if m := reCppTypedefFnPtr.FindStringSubmatchIndex(line); m != nil {
-				syms = append(syms, polyglotSymbol{
-					Kind:   cppSymKindTypedef,
-					Name:   line[m[2]:m[3]],
-					Line:   lineNo,
-					Column: m[2] + 1,
-				})
-				matchedDecl = true
-			} else if m := reCppTypedefSimple.FindStringSubmatchIndex(line); m != nil {
-				syms = append(syms, polyglotSymbol{
-					Kind:   cppSymKindTypedef,
-					Name:   line[m[2]:m[3]],
-					Line:   lineNo,
-					Column: m[2] + 1,
-				})
-				matchedDecl = true
-			}
-		} else if m := reCppOutOfLine.FindStringSubmatchIndex(line); m != nil && !strings.HasSuffix(trimmed, ";") {
-			recv := line[m[2]:m[3]]
-			name := line[m[4]:m[5]]
-			if !cCppControlKeywords[name] && recv != "std" {
-				syms = append(syms, polyglotSymbol{
-					Kind:     cppSymKindMethod,
-					Name:     name,
-					Receiver: recv,
-					Line:     lineNo,
-					Column:   m[4] + 1,
-				})
-				matchedDecl = true
-			}
+		if !p.matchPrimaryDecl(line, trimmed, lineNo) {
+			p.matchMemberOrFunc(line, trimmed, lineNo)
 		}
-
-		if !matchedDecl && len(classStack) > 0 && braceDepth == classStack[len(classStack)-1].depth {
-			if !strings.HasSuffix(trimmed, ":") && !strings.HasPrefix(trimmed, "using ") && !strings.HasPrefix(trimmed, "typedef ") {
-				if m := reCppMethodInCls.FindStringSubmatchIndex(line); m != nil {
-					name := line[m[2]:m[3]]
-					if !cCppControlKeywords[name] {
-						syms = append(syms, polyglotSymbol{
-							Kind:     cppSymKindMethod,
-							Name:     name,
-							Receiver: classStack[len(classStack)-1].name,
-							Line:     lineNo,
-							Column:   m[2] + 1,
-						})
-						matchedDecl = true
-					}
-				}
-			}
-		}
-
-		topLevelDepth := 0
-		if len(nsDepths) > 0 {
-			topLevelDepth = nsDepths[len(nsDepths)-1]
-		}
-		if !matchedDecl && len(classStack) == 0 && braceDepth == topLevelDepth {
-			if strings.Contains(line, "{") || !strings.HasSuffix(trimmed, ";") {
-				if m := reCppFunc.FindStringSubmatchIndex(line); m != nil {
-					name := line[m[2]:m[3]]
-					if !cCppControlKeywords[name] {
-						syms = append(syms, polyglotSymbol{
-							Kind:   cppSymKindFunc,
-							Name:   name,
-							Line:   lineNo,
-							Column: m[2] + 1,
-						})
-					}
-				}
-			}
-		}
-
-		if pendingClass != "" && strings.Contains(line, "{") {
-			if strings.Count(line, "{") > strings.Count(line, "}") {
-				classStack = append(classStack, cppScopeFrame{name: pendingClass, depth: braceDepth + 1})
-			}
-			pendingClass = ""
-		}
-		if pendingNamespace && strings.Contains(line, "{") {
-			if strings.Count(line, "{") > strings.Count(line, "}") {
-				nsDepths = append(nsDepths, braceDepth+1)
-			}
-			pendingNamespace = false
-		}
-
-		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-		if braceDepth < 0 {
-			braceDepth = 0
-		}
-		for len(classStack) > 0 && braceDepth < classStack[len(classStack)-1].depth {
-			classStack = classStack[:len(classStack)-1]
-		}
-		for len(nsDepths) > 0 && braceDepth < nsDepths[len(nsDepths)-1] {
-			nsDepths = nsDepths[:len(nsDepths)-1]
-		}
+		p.advanceBraces(line)
 	}
-	return syms
+	return p.syms
 }
