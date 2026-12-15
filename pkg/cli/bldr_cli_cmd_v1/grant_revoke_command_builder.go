@@ -11,11 +11,13 @@ import (
 // NewGrantRevokeCommandBuilder creates a new grant_revoke command
 func NewGrantRevokeCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("revoke <id>")
-	builder.WithShort("Revoke a protected-path write grant")
-	help := clipkg.DynamicHelpBuilder("Revoke a protected-path write grant")
-	help.WithDescriptionLines("Marks a protected-path write grant as revoked so future writes using it are denied,")
-	help.WithDescriptionLines("and appends a revocation entry to the hash-chained guard journal.")
+	builder.WithShort("Revoke a write grant (GRT-...) or capability grant (CGR-...)")
+	help := clipkg.DynamicHelpBuilder("Revoke a write grant (GRT-...) or capability grant (CGR-...)")
+	help.WithDescriptionLines("Marks a protected-path write grant (GRT-...) or signed broker capability grant")
+	help.WithDescriptionLines("(CGR-...) as revoked so future operations using it are denied immediately, and")
+	help.WithDescriptionLines("appends a revocation entry to the hash-chained guard journal.")
 	help.AddExample("Revoke a write grant by ID", "%s grant revoke GRT-1730000000-abcd1234 --reason \"Completed edit\"")
+	help.AddExample("Revoke a capability grant by ID", "%s grant revoke CGR-1730000000-abcd1234 --reason \"No longer needed\"")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.ExactArgs(1))
 	builder.AddStringFlag("reason", "", "", "Optional reason for revoking the grant")

@@ -1,0 +1,50 @@
+$schema: ../_schemas/command_spec.schema.json
+name: request
+short: Record a structured capability grant request for operator approval
+description: |
+  Creates and records a structured capability grant request targeting a principal
+  account, persona, or role with typed constraints and lifetime, emitting the
+  corresponding approval command for an authorized operator.
+args:
+  type: no_args
+flags:
+  - name: capability
+    type: string
+    required: true
+    description: "Canonical broker capability name to request (e.g. docker.build, secret.sync)"
+  - name: account
+    type: string
+    description: "Target principal account ID (defaults to active account if account, role, and persona are omitted)"
+  - name: role
+    type: string
+    description: "Target role name for role-scoped capability inheritance"
+  - name: persona
+    type: string
+    description: "Target persona reference for persona-scoped capability inheritance"
+  - name: lifetime
+    type: string
+    default: "once"
+    description: "Requested grant lifetime (once, until, or standing)"
+  - name: expires-in
+    type: string
+    description: "Requested expiry duration (required for --lifetime until, e.g. 15m, 1h)"
+  - name: constraint
+    type: string_slice
+    description: "Typed constraint in key=value form (repeatable)"
+  - name: reason
+    type: string
+    required: true
+    description: "Justification for requesting this capability grant"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Request a one-time docker.build capability grant"
+      command: "%s grant request --capability docker.build --account ACC-DEV --lifetime once --constraint repo=zqk --reason \"Build release container\""
+    - comment: "Request a time-boxed role-scoped capability grant"
+      command: "%s grant request --capability package.publish --role builder --lifetime until --expires-in 30m --reason \"Cut v0.14.0 release\""
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

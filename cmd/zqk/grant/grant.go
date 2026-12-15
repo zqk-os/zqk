@@ -9,10 +9,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	cli "github.com/zqk-os/zqk/pkg/cliapp"
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const emptyValue = ""
@@ -21,6 +19,8 @@ const emptyValue = ""
 func NewGrantCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGrantCommandBuilder()
 	cmd.AddCommand(newIssueCmd())
+	cmd.AddCommand(newRequestCmd())
+	cmd.AddCommand(newApproveCmd())
 	cmd.AddCommand(newListCmd())
 	cmd.AddCommand(newRevokeCmd())
 	return cmd
@@ -109,11 +109,16 @@ func newListCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewGrantListCommandBuilder()
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		statusFilter, _ := cmd.Flags().GetString("status")
+		listCap, _ := cmd.Flags().GetBool("capability")
+		capFilter, _ := cmd.Flags().GetString("capability-filter")
 		jsonOut, _ := cmd.Flags().GetBool("json")
 
 		projectRoot, err := resolveProjectRoot(cmd)
 		if err != nil {
 			return err
+		}
+		if listCap || strings.TrimSpace(capFilter) != emptyValue {
+			return runListCapabilityGrants(cmd, projectRoot, capFilter, statusFilter, jsonOut)
 		}
 		grants, err := guard.ListGrants(projectRoot)
 		if err != nil {
@@ -153,9 +158,9 @@ func newRevokeCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		actor := strings.TrimSpace(zqkenv.AccountID().Get())
-		if actor == emptyValue {
-			actor = pkgctx.SystemAccountID
+		actor := resolveGrantActor()
+		if strings.HasPrefix(strings.TrimSpace(args[0]), capabilityGrantIDPrefix) {
+			return runRevokeCapabilityGrant(cmd, projectRoot, args[0], actor, reason, jsonOut)
 		}
 		g, err := guard.RevokeGrant(projectRoot, args[0], actor, reason)
 		if err != nil {

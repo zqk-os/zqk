@@ -356,6 +356,61 @@ func TestSocketServer_ConcurrentMultiClient(t *testing.T) {
 	require.NoError(t, brk.AuditLog().VerifyChain())
 }
 
+func TestSocketServer_RedactsCredentialsFromResultAndAudit(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	// Split so source never contains a contiguous access-key id or PEM header.
+	accessKey := "AK" + "IA" + "IOSFODNN7EXAMPLE"
+	pemBlock := "-----" + "BEGIN " + "PRIVATE " + "KEY-----" + "\nMIIBVwIB\n" + "-----" + "END " + "PRIVATE " + "KEY-----"
+
+	projectRoot, brk, store, signer, adapter := setupSocketTestBroker(t)
+	adapter.execFn = func(_ context.Context, req BrokerRequest, _ guard.CapabilityGrant) (AdapterOutput, error) {
+		note, _ := req.Arguments["note"].(string)
+		return AdapterOutput{ExitCode: 0, Stdout: "built " + note}, nil
+	}
+
+	_, err := store.IssueCapabilityGrant(guard.IssueCapabilityGrantRequest{
+		Capability: "docker.build",
+		Principal:  "ACC-DEV",
+		Lifetime:   guard.LifetimeStanding,
+		Reason:     "redaction socket test",
+	}, signer)
+	require.NoError(t, err)
+
+	srv, err := NewSocketServer(brk, SocketServerConfig{ProjectRoot: projectRoot})
+	require.NoError(t, err)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, srv.Close(ctx))
+	}()
+
+	client := NewSocketClient(srv.SocketPath())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	note := accessKey + "\n" + pemBlock
+	res, err := client.Execute(ctx, BrokerRequest{
+		RequestID:  "BREQ-SOCK-REDACT-1",
+		Capability: "docker.build",
+		Operation:  "build-image",
+		Principal:  "ACC-DEV",
+		Arguments:  map[string]any{"note": note},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.NotContains(t, res.Stdout, accessKey)
+	assert.NotContains(t, res.Stdout, "PRIVATE KEY")
+	assert.Contains(t, res.Stdout, RedactedPlaceholder)
+
+	auditBytes, err := fileutil.ReadFile(brk.AuditLog().Path())
+	require.NoError(t, err)
+	auditText := string(auditBytes)
+	assert.NotContains(t, auditText, accessKey)
+	assert.NotContains(t, auditText, "PRIVATE KEY")
+	assert.Contains(t, auditText, RedactedPlaceholder)
+}
+
 func TestSocketServer_CloseRemovesSocketFile(t *testing.T) {
 	defer goleak.VerifyNone(t)
 

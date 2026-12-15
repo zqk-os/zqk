@@ -1,9 +1,10 @@
 $schema: ../_schemas/command_spec.schema.json
 name: revoke <id>
-short: Revoke a protected-path write grant
+short: Revoke a write grant (GRT-...) or capability grant (CGR-...)
 description: |
-  Marks a protected-path write grant as revoked so future writes using it are denied,
-  and appends a revocation entry to the hash-chained guard journal.
+  Marks a protected-path write grant (GRT-...) or signed broker capability grant
+  (CGR-...) as revoked so future operations using it are denied immediately, and
+  appends a revocation entry to the hash-chained guard journal.
 args:
   type: exact
   count: 1
@@ -18,6 +19,8 @@ help:
   examples:
     - comment: "Revoke a write grant by ID"
       command: "%s grant revoke GRT-1730000000-abcd1234 --reason \"Completed edit\""
+    - comment: "Revoke a capability grant by ID"
+      command: "%s grant revoke CGR-1730000000-abcd1234 --reason \"No longer needed\""
 common_flags: true
 requires_storage: false
 requires_session: false

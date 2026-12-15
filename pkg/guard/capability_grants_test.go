@@ -667,3 +667,41 @@ func TestCapabilityGrant_VerifySignatureGuardsKeyLengths(t *testing.T) {
 	// Unused filepath import check avoided; verify dir path helper.
 	assert.Equal(t, filepath.Join("/tmp/proj", paths.ProjectDataDir, GuardDirName, capabilityGrantsDirName), CapabilityGrantsDir("/tmp/proj"))
 }
+
+func TestCapabilityGrant_RevocationVisibleAcrossStoreInstances(t *testing.T) {
+	t.Parallel()
+	root, store, signer, pub := newTestCapabilityStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+	grant, err := store.IssueCapabilityGrant(IssueCapabilityGrantRequest{
+		Capability: "container.run",
+		Principal:  "SEAT-RUN",
+		Lifetime:   LifetimeStanding,
+		Now:        now,
+	}, signer)
+	require.NoError(t, err)
+
+	other, err := NewCapabilityGrantStore(root, map[string]ed25519.PublicKey{
+		signer.KeyID: pub,
+	})
+	require.NoError(t, err)
+
+	_, err = other.VerifyAndAuthorize(ctx, CapabilityAuthRequest{
+		Capability: "container.run",
+		Principal:  "SEAT-RUN",
+		Now:        now.Add(time.Minute),
+	})
+	require.NoError(t, err)
+
+	_, err = store.RevokeCapabilityGrant(grant.ID, "ACC-APPROVER-01", "rotate")
+	require.NoError(t, err)
+
+	_, err = other.VerifyAndAuthorize(ctx, CapabilityAuthRequest{
+		Capability: "container.run",
+		Principal:  "SEAT-RUN",
+		Now:        now.Add(2 * time.Minute),
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "revoked")
+}

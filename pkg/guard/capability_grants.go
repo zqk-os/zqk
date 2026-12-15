@@ -607,6 +607,14 @@ func (s *CapabilityGrantStore) VerifyAndAuthorize(ctx context.Context, authReq C
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	// Reload revocation and consumption ledgers so a long-lived broker process
+	// observes grants revoked or consumed by the operator CLI (separate store).
+	if reloadErr := s.reloadAuthorizationLedgersLocked(); reloadErr != nil {
+		reason := fmt.Sprintf("capability grant ledgers unreadable (fail-closed): %v", reloadErr)
+		s.journalDenialBestEffort(capability, principal, personaRef, roles, authReq.RequestID, reason)
+		return nil, newCapabilityDeniedError(capability, principal, personaRef, roles, reason)
+	}
+
 	grants, err := loadAllCapabilityGrants(s.projectRoot)
 	if err != nil {
 		return nil, newCapabilityDeniedError(capability, principal, personaRef, roles, fmt.Sprintf("capability grant store unreadable (fail-closed): %v", err))
@@ -859,6 +867,23 @@ func (s *CapabilityGrantStore) IsConsumed(grantID string) bool {
 	defer s.mu.RUnlock()
 	_, ok := s.consumptions[strings.TrimSpace(grantID)]
 	return ok
+}
+
+// reloadAuthorizationLedgersLocked refreshes in-memory revocation and consumption
+// maps from disk. Caller must hold s.mu. Fail closed: a corrupt ledger is returned
+// to the caller and the previous in-memory maps are left unchanged.
+func (s *CapabilityGrantStore) reloadAuthorizationLedgersLocked() error {
+	revs, err := loadCapabilityRevocations(s.projectRoot)
+	if err != nil {
+		return err
+	}
+	cons, err := loadCapabilityConsumptions(s.projectRoot)
+	if err != nil {
+		return err
+	}
+	s.revocations = revs
+	s.consumptions = cons
+	return nil
 }
 
 func (s *CapabilityGrantStore) journalDenialBestEffort(capability, principal, personaRef string, roles []string, requestID, reason string) {
