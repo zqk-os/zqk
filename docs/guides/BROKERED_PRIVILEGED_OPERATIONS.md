@@ -190,3 +190,75 @@ A refusal with no grant still names the capability and tells the agent to ask wi
 | Peer uid | A different uid is `denied_peer_identity` and is not executed | A different uid reaches `Execute` |
 
 Two agents at once must not share request ids. Cleanup of runtime objects may delete only objects labeled with the caller's `request_id`.
+
+---
+
+## 9. Vendor-Neutral Container Runtime Adapter (Docker, Podman, nerdctl)
+
+`pkg/broker/container` implements `broker.CapabilityAdapter` for `container.pull`, `container.build`, and `container.run` without hardcoding any container runtime binary inside `pkg/broker` core.
+
+### Runtime selection and registration
+
+Select the host engine via `container.Config{Runtime: container.RuntimeDocker | container.RuntimePodman | container.RuntimeNerdctl}` and register all three capabilities on a `PrivilegedBroker` via `container.RegisterAll(broker, cfg)`. Every invocation executes explicit `argv` via `exec.CommandContext` (never via `sh -c`).
+
+### Fail-closed guardrails (always enforced)
+
+Even if an operator grant omits optional constraints, `pkg/broker/container` enforces these hard refusals before invoking the runtime binary:
+
+| Control | Enforcement |
+| :--- | :--- |
+| Digest-only image refs | Rejects tag-only references (`alpine:latest`); requires valid `@sha256:<64 hex>` when `require_digest` is enabled (default `true`). |
+| Registry allowlist | Rejects images from hosts outside `allowed_registries` (unqualified names normalize to `docker.io`). |
+| Privileged & host namespaces | Always refuses `--privileged`, host `network`/`pid`/`ipc`/`uts`/`userns` namespaces, and dangerous Linux capabilities (`CAP_SYS_ADMIN`, `CAP_SYS_PTRACE`, `ALL`). |
+| Socket mounts | Always refuses bind mounts targeting `/var/run/docker.sock`, `docker.sock`, `podman.sock`, `containerd.sock`, `crio.sock`, `zqk-privileged-writer.sock`, or `zqk-privileged-broker.sock`. |
+| Root-confined bind mounts | Canonicalizes mount paths, rejects `..` traversal, and refuses mounts outside `allowed_bind_roots` (fail-closed when empty). |
+| Resource & network ceilings | Clamps `--cpus`, `--memory`, and `--pids-limit` to adapter/grant ceilings; restricts `--network` to explicit named `NetworkProfiles` (e.g. `none`, `isolated-build`). |
+
+### Concurrent multi-agent isolation and labelled-only cleanup
+
+Every `container.build` and `container.run` invocation stamps `--label zqk.request_id=<id>`, `--label zqk.principal=<principal>`, and `--label zqk.capability=<cap>`. `CleanupRequest(ctx, requestID, principal)` filters exclusively on BOTH `zqk.request_id` and `zqk.principal` labels (refusing blank identities fail-closed) so concurrent agents never touch or prune peer-agent containers or images.
+
+---
+
+## 10. Sandbox Host Socket-Allowlist Examples (Claude Code, Cursor, Antigravity)
+
+Expose ONLY the resolved broker socket (`$BROKER_SOCK` from section 4) to sandboxed agent sessions. Never allowlist `/var/run/docker.sock`, Podman sockets, `zqk-privileged-writer.sock`, or the overseer socket.
+
+### Claude Code
+
+Configure a session-scoped Unix-socket allowlist pointing strictly to the resolved `$BROKER_SOCK` path (never disable the sandbox and never add `docker`, `podman`, or `nerdctl` to unsandboxed command allowlists):
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "allowUnixSockets": [
+      "/path/to/resolved/zqk-privileged-broker.sock"
+    ]
+  }
+}
+```
+
+### Cursor
+
+Keep Cursor's terminal sandbox active and grant connect-only access to the single resolved `$BROKER_SOCK` file path rather than widening filesystem or runtime-socket access:
+
+```json
+{
+  "cursor.sandbox.enabled": true,
+  "cursor.sandbox.allowedUnixSockets": [
+    "/path/to/resolved/zqk-privileged-broker.sock"
+  ]
+}
+```
+
+### Antigravity
+
+Keep workspace isolation enabled and pass the resolved broker socket path via environment variable (`ZQK_BROKER_SOCKET`) to builder/tester subagents while leaving container runtime sockets denied by the host sandbox:
+
+```bash
+export ZQK_BROKER_SOCKET="$BROKER_SOCK"
+# Verify fail-closed isolation inside the sandbox:
+# 1) PROBE_SOCK="$ZQK_BROKER_SOCKET" -> ok
+# 2) PROBE_SOCK="/var/run/docker.sock" -> denied
+```
