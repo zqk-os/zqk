@@ -41,14 +41,36 @@ func TestMaintenanceGitEdgePaths(t *testing.T) {
 	repoDir := initTempGitRepoForMaintenance(t)
 	svc := NewGitMaintenanceService(repoDir)
 
-	// 1. Fake gh CLI on PATH exercises getMergedBranches (MERGED/CLOSED JSON) and closePullRequest.
+	// 1. Fake gh CLI on PATH exercises lookupBranchPRState (MERGED vs CLOSED vs OPEN)
+	// and asserts gh pr close is NEVER invoked.
 	fakeBinDir := t.TempDir()
 	ghScript := `#!/bin/sh
-if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
-  echo '[{"headRefName":"feat/merged-pr","state":"MERGED"},{"headRefName":"feat/closed-pr","state":"CLOSED"}]'
-  exit 0
-fi
 if [ "$1" = "pr" ] && [ "$2" = "close" ]; then
+  echo "FORBIDDEN: gh pr close must never be called" >&2
+  exit 99
+fi
+if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
+  head=""
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--head" ]; then
+      head="$2"
+      shift 2
+      continue
+    fi
+    shift
+  done
+  case "$head" in
+    feat/merged-pr)
+      echo '[{"headRefName":"feat/merged-pr","state":"MERGED"}]'
+      ;;
+    feat/closed-pr)
+      echo '[{"headRefName":"feat/closed-pr","state":"CLOSED"}]'
+      ;;
+    *)
+      echo '[]'
+      ;;
+  esac
   exit 0
 fi
 exit 1
@@ -58,11 +80,12 @@ exit 1
 	}
 	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	merged := svc.getMergedBranches(ctx, []string{"main"}, logger, time.Now())
-	if !merged["feat/merged-pr"] || !merged["origin/feat/merged-pr"] || !merged["feat/closed-pr"] {
-		t.Fatalf("expected merged/closed PR branches from gh, got %+v", merged)
+	if st, err := svc.lookupBranchPRState(ctx, "feat/merged-pr"); err != nil || st != prStateMerged {
+		t.Fatalf("expected prStateMerged for feat/merged-pr, got %v (err=%v)", st, err)
 	}
-	svc.closePullRequest(ctx, "feat/closed-pr", logger)
+	if st, err := svc.lookupBranchPRState(ctx, "feat/closed-pr"); err != nil || st != prStateClosedUnmerged {
+		t.Fatalf("expected prStateClosedUnmerged for feat/closed-pr, got %v (err=%v)", st, err)
+	}
 
 	// 2. hasUniqueDiffs with an integration/* branch present.
 	if err := svc.runGit(ctx, "branch", "integration/test-cycle"); err != nil {
@@ -118,7 +141,8 @@ exit 1
 		t.Fatalf("expected PruneStaleBranches fetch error on non-git dir")
 	}
 
-	// 7. PruneStaleBranches with a bare origin remote deletes an abandoned branch (>1 week old) and a remote tracking branch.
+	// 7. PruneStaleBranches with a bare origin remote deletes an inactive MERGED PR branch
+	// while preserving unmerged branches regardless of age.
 	bareDir := filepath.Join(t.TempDir(), "origin.git")
 	initBare := execwrap.Command("git", "init", "--bare", bareDir)
 	if out, err := initBare.CombinedOutput(); err != nil {
@@ -130,23 +154,23 @@ exit 1
 	if err := svc.runGit(ctx, "push", "-u", "origin", "main"); err != nil {
 		t.Fatalf("git push main: %v", err)
 	}
-	if err := svc.runGit(ctx, "checkout", "-b", "feat/abandoned"); err != nil {
-		t.Fatalf("checkout feat/abandoned: %v", err)
+	if err := svc.runGit(ctx, "checkout", "-b", "feat/merged-pr"); err != nil {
+		t.Fatalf("checkout feat/merged-pr: %v", err)
 	}
-	if err := fileutil.WriteFile(filepath.Join(repoDir, "abandoned.txt"), []byte("old\n"), paths.FilePerm644); err != nil {
-		t.Fatalf("WriteFile abandoned.txt: %v", err)
+	if err := fileutil.WriteFile(filepath.Join(repoDir, "merged.txt"), []byte("merged\n"), paths.FilePerm644); err != nil {
+		t.Fatalf("WriteFile merged.txt: %v", err)
 	}
-	if err := svc.runGit(ctx, "add", "abandoned.txt"); err != nil {
-		t.Fatalf("git add abandoned.txt: %v", err)
+	if err := svc.runGit(ctx, "add", "merged.txt"); err != nil {
+		t.Fatalf("git add merged.txt: %v", err)
 	}
-	oldCommit := execwrap.Command("git", "commit", "-m", "abandoned commit")
+	oldCommit := execwrap.Command("git", "commit", "-m", "merged commit")
 	oldCommit.Dir = repoDir
 	oldCommit.Env = append(os.Environ(), "GIT_AUTHOR_DATE=2020-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2020-01-01T00:00:00Z")
 	if out, err := oldCommit.CombinedOutput(); err != nil {
 		t.Fatalf("old commit: %v\n%s", err, string(out))
 	}
-	if err := svc.runGit(ctx, "push", "-u", "origin", "feat/abandoned"); err != nil {
-		t.Fatalf("push feat/abandoned: %v", err)
+	if err := svc.runGit(ctx, "push", "-u", "origin", "feat/merged-pr"); err != nil {
+		t.Fatalf("push feat/merged-pr: %v", err)
 	}
 	if err := svc.runGit(ctx, "checkout", "main"); err != nil {
 		t.Fatalf("checkout main: %v", err)
@@ -155,7 +179,7 @@ exit 1
 	if err != nil {
 		t.Fatalf("PruneStaleBranches: %v", err)
 	}
-	if deleted < 1 {
-		t.Fatalf("expected at least 1 abandoned branch pruned, got %d", deleted)
+	if deleted != 1 {
+		t.Fatalf("expected 1 merged PR branch pruned, got %d", deleted)
 	}
 }
