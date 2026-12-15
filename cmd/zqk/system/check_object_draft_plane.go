@@ -100,6 +100,9 @@ func appendDraftPlaneDanglingRefCheckResults(cmd *cobra.Command, projectRoot str
 	if err != nil || storageFactory == nil {
 		return results
 	}
+	defer func() {
+		_ = storageFactory.Shutdown(stdctx)
+	}()
 	storageProvider := storageFactory.GetStorage()
 	if storageProvider == nil {
 		return results

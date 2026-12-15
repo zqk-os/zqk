@@ -7,6 +7,8 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage/wal"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -90,6 +92,7 @@ func TestGH2808_EmptyProcessSkeletonIsUninitialized(t *testing.T) {
 
 func TestGH2809_DraftPlaneDanglingRefReportedBySystemCheck(t *testing.T) {
 	root := t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, root, nil)
 	draftDir := filepath.Join(root, paths.ProjectDataDir, paths.ObjectDraftsDir, "question")
 	if err := fileutil.MkdirAll(draftDir, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir draft question dir: %v", err)
@@ -100,6 +103,9 @@ func TestGH2809_DraftPlaneDanglingRefReportedBySystemCheck(t *testing.T) {
 	}
 
 	results := appendDraftPlaneDanglingRefCheckResults(nil, root, nil)
+	if refs := wal.ObjectWALRefCountForTest(root); refs != 0 {
+		t.Fatalf("expected appendDraftPlaneDanglingRefCheckResults to release WAL handle, got refCount=%d", refs)
+	}
 	if len(results) != 1 {
 		t.Fatalf("expected 1 dangling-ref check result, got %d (%+v)", len(results), results)
 	}
