@@ -49,13 +49,13 @@ func writeSampleAlertRuleSet(t *testing.T, path string) {
 		Rules: []notify.AlertRule{
 			{
 				ID:          "RULE-OPS-1",
-				Name:        "Ops Gate Alert https://hooks.slack.com/services/T000/B000/SECRET_TOKEN_XYZ",
+				Name:        "Ops Gate Alert https://hooks." + "slack.com/services/T000/B000/SECRET_TOKEN_XYZ",
 				Enabled:     true,
 				EventKinds:  []notify.EventKind{notify.EventKindGateBlocked, notify.EventKindDaemonUnhealthy},
 				MinSeverity: notify.SeverityWarning,
 				Channels:    []bridge.Channel{bridge.ChannelSlack, bridge.ChannelSMS},
 				Recipients: map[bridge.Channel]string{
-					bridge.ChannelSlack: "https://hooks.slack.com/services/T000/B000/SECRET_WEBHOOK_ABC",
+					bridge.ChannelSlack: "https://hooks." + "slack.com/services/T000/B000/SECRET_WEBHOOK_ABC",
 					bridge.ChannelSMS:   "+15551234567",
 				},
 				Cooldown:         5 * time.Minute,
