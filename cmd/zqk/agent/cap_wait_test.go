@@ -56,6 +56,20 @@ func newCAPWaitTestEnv(t *testing.T) (string, *cli.Processor) {
 	return root, proc
 }
 
+const (
+	capWaitTestReadyTimeout = 5 * time.Second
+	capWaitTestWakeTimeout  = 10 * time.Second
+)
+
+func awaitCAPWaitReady(t *testing.T, readyCh <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-readyCh:
+	case <-time.After(capWaitTestReadyTimeout):
+		t.Fatal("timed out waiting for cap wait to capture initial cursors")
+	}
+}
+
 func appendJSONLineForWaitTest(t *testing.T, path string, payload any) {
 	t.Helper()
 	require.NoError(t, fileutil.EnsureDir(filepath.Dir(path)))
@@ -93,6 +107,8 @@ func TestCAPWait_WakesOnChatChannelDispatch(t *testing.T) {
 	cmd := NewCAPWaitCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
+	readyCh := make(chan struct{})
+	cmd.SetContext(withCAPWaitReadyHook(context.Background(), func() { close(readyCh) }))
 	require.NoError(t, cmd.Flags().Set(capFlagTimeout, "5s"))
 	require.NoError(t, cmd.Flags().Set(capFlagPollInterval, "20ms"))
 	require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
@@ -102,8 +118,8 @@ func TestCAPWait_WakesOnChatChannelDispatch(t *testing.T) {
 		errCh <- runCAPWait(cmd, nil, proc)
 	})
 
-	// Allow initial cursor snapshot and first tick to pass, then append a new dispatch event.
-	time.Sleep(50 * time.Millisecond)
+	// Wait until waitForCAPEvent has captured initial cursors before appending the new dispatch event.
+	awaitCAPWaitReady(t, readyCh)
 	appendJSONLineForWaitTest(t, chatPath, map[string]any{
 		"timestamp":               "2026-12-03T10:05:00Z",
 		"sender":                  capWakeSenderOrchestrator,
@@ -115,7 +131,7 @@ func TestCAPWait_WakesOnChatChannelDispatch(t *testing.T) {
 	select {
 	case err := <-errCh:
 		require.NoError(t, err)
-	case <-time.After(3 * time.Second):
+	case <-time.After(capWaitTestWakeTimeout):
 		t.Fatal("timed out waiting for cap wait to wake on chat channel dispatch")
 	}
 
@@ -176,6 +192,8 @@ func TestCAPWait_WakesOnStageAdvanceJournal(t *testing.T) {
 	cmd := NewCAPWaitCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
+	readyCh := make(chan struct{})
+	cmd.SetContext(withCAPWaitReadyHook(context.Background(), func() { close(readyCh) }))
 	require.NoError(t, cmd.Flags().Set(capFlagTimeout, "10s"))
 	require.NoError(t, cmd.Flags().Set(capFlagPollInterval, "20ms"))
 	require.NoError(t, cmd.Flags().Set(capFlagSinceSeq, "1"))
@@ -186,7 +204,7 @@ func TestCAPWait_WakesOnStageAdvanceJournal(t *testing.T) {
 		errCh <- runCAPWait(cmd, nil, proc)
 	})
 
-	time.Sleep(50 * time.Millisecond)
+	awaitCAPWaitReady(t, readyCh)
 	require.NoError(t, whatsnext.AppendCapAdvanceJournal(root, whatsnext.CapAdvanceJournalEntry{
 		Timestamp:      "2026-12-03T10:10:00Z",
 		CompletedStage: "cap_stage_grooming",
@@ -197,7 +215,7 @@ func TestCAPWait_WakesOnStageAdvanceJournal(t *testing.T) {
 	select {
 	case err := <-errCh:
 		require.NoError(t, err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(capWaitTestWakeTimeout):
 		t.Fatal("timed out waiting for cap wait to wake on stage advance journal")
 	}
 
@@ -276,7 +294,8 @@ func TestCAPWait_ExitsCleanlyOnGateDisable(t *testing.T) {
 		cmd := NewCAPWaitCmd()
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		cmd.SetContext(context.Background())
+		readyCh := make(chan struct{})
+		cmd.SetContext(withCAPWaitReadyHook(context.Background(), func() { close(readyCh) }))
 		require.NoError(t, cmd.Flags().Set(capFlagTimeout, "5s"))
 		require.NoError(t, cmd.Flags().Set(capFlagPollInterval, "20ms"))
 		require.NoError(t, cmd.Flags().Set(capFlagFormat, capFormatJSON))
@@ -286,7 +305,7 @@ func TestCAPWait_ExitsCleanlyOnGateDisable(t *testing.T) {
 			errCh <- runCAPWait(cmd, nil, proc)
 		})
 
-		time.Sleep(50 * time.Millisecond)
+		awaitCAPWaitReady(t, readyCh)
 		_, err = gov.StopGate(community.CAPGateStopOptions{
 			StoppedBy:       "operator",
 			Reason:          "operator took over",
@@ -297,7 +316,7 @@ func TestCAPWait_ExitsCleanlyOnGateDisable(t *testing.T) {
 		select {
 		case err := <-errCh:
 			require.NoError(t, err)
-		case <-time.After(3 * time.Second):
+		case <-time.After(capWaitTestWakeTimeout):
 			t.Fatal("timed out waiting for cap wait to exit on gate disable")
 		}
 
