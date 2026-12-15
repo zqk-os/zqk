@@ -14,9 +14,9 @@ Operators let a sandboxed agent reach exactly one unix socket, the broker, and n
 
 A container that can mount the host or run privileged is root-equivalent. Allowing every sandboxed command to open the runtime socket gives every agent that privilege. This runbook is the opposite move: the sandbox may connect to the broker socket, and the broker decides each call.
 
-Do this only after the preflight in section 4 passes. If the broker socket is not listening, stop. Do not add the runtime socket as a temporary exception.
+Do this only after the preflight in section 4 passes. If the broker socket is not listening, start it with `zqk broker serve` and re-run `zqk broker doctor`. Do not add the runtime socket as a temporary exception.
 
-Phase 1 enforces grants, constraints, redaction, and the audit chain in `pkg/guard` and `pkg/broker`. `broker.SocketServer` is the listener. No `zqk` daemon verb starts it yet. If nothing is listening on `zqk-privileged-broker.sock`, the preflight fails and the sandbox allowlist stays unchanged.
+Start the turnkey Unix-socket broker listener with `zqk broker serve` (which binds the project-scoped `0600` socket, enforces `LOCAL_PEERCRED`/`SO_PEERCRED` peer UID verification, wires the vendor-neutral container runtime adapters, verifies the tamper-evident audit hash chain, and drains cleanly on `SIGINT`/`SIGTERM`). Issue signed `CGR-*` capability grants with `zqk broker grants issue`. If nothing is listening on `zqk-privileged-broker.sock`, the preflight fails and the sandbox allowlist stays unchanged.
 
 ---
 
@@ -54,7 +54,29 @@ Push targets, Linux capability lists, resource limits, network profiles, and rem
 
 ---
 
-## 4. Preflight the broker socket
+## 4. Start and preflight the broker socket
+
+Start the host-side broker daemon from the project root before launching any sandboxed agent:
+
+```bash
+# Start the local Unix-socket broker listener (0600 permissions, peer UID enforcement)
+zqk broker serve
+
+# Optional: override socket path, select runtime (docker|podman|nerdctl), or emit JSON readiness
+zqk broker serve --socket /tmp/zqk-broker.sock --runtime podman --format json
+
+# Optional: suppress stdout readiness output under a supervisor (systemd/launchd)
+zqk broker serve --quiet
+```
+
+`zqk broker serve` binds the resolved Unix socket with mode `0600`, enforces same-UID peer credentials (`LOCAL_PEERCRED` on macOS, `SO_PEERCRED` on Linux), loads trusted Ed25519 public keys from `.zqk/guard/trusted_keys/*.pub` (and any `--trusted-key` paths), verifies the existing audit hash chain fail-closed, wires `container.pull`, `container.build`, and `container.run` adapters confined to the project root, and removes the socket file upon graceful `SIGINT`/`SIGTERM` shutdown.
+
+Run the built-in preflight check to verify the live listener, socket permissions, owner UID, grant store, and audit chain:
+
+```bash
+zqk broker doctor
+zqk broker doctor --json
+```
 
 Canonical path, before shortening:
 
@@ -172,14 +194,16 @@ Grant files, when you need to see what was signed rather than what ran:
 | `.zqk/guard/capability_grants/revocations.json` | Revoked grant ids |
 | `.zqk/guard/capability_grants/consumptions.json` | Consumed `once` grants, with request id |
 
-### Inventory, revoke, and verify from the CLI
+### Issue, inventory, revoke, and verify from the CLI
 
 ```bash
+zqk broker grants issue --subject <principal> --capability <name> [--lifetime once|until|standing] [--expires <RFC3339|duration>] [--image-prefix <prefix>] [--network-mode <mode>] [--reason "<why>"] --key <ed25519-key> [--format table|json|yaml]
 zqk broker grants list [--status active|consumed|expired|revoked] [--capability <name>] [--principal <id>] [--json]
 zqk broker grants revoke CGR-<id> --reason "<why>" [--json]
 zqk broker audit --verify [--json]
 ```
 
+- `grants issue` signs and persists a new Ed25519 `CGR-*` capability grant (supporting `--subject`, `--persona`, or `--role`, lifetimes `once`/`until`/`standing`, `--expires` as RFC3339 or Go duration, `--image-prefix`, and `--network-mode`). It fails closed on blank subject, invalid capability, invalid lifetime, `until` without a future `--expires`, forbidden `host` network mode, or a missing/in-project signing key. Never prints private keys or raw signatures.
 - `grants list` reports each signed grant with a computed lifecycle status (`active`, `consumed`, `expired`, `revoked`). It never prints signatures. A corrupt grant store fails the command and points at `zqk broker doctor`.
 - `grants revoke` takes effect on the broker's next authorization. It requires a non-blank `--reason`, refuses unknown ids and `GRT-` write grants, and refuses an already revoked grant so the original revocation record is never overwritten. The revocation is journaled in the guard journal.
 - `audit --verify` recomputes every `entry_hash` and `prev_hash` link, then cross-checks the log against the `broker_audit` summaries mirrored in the guard journal. The cross-check catches tail truncation or a deleted log, which a self-contained chain cannot see. Any `error` finding exits non-zero with the entry index, line, request id, and a remediation. Entries with no journal mirror are `warning` findings (an interrupted write) and do not fail the command.

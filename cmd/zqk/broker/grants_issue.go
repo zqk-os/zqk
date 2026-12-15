@@ -349,7 +349,7 @@ func loadEd25519PrivateKeyForBroker(keyPath string) (ed25519.PrivateKey, error) 
 		return nil, errfmt.Newf("read ed25519 private key %s (pass --key <path> or set %s)", keyPath, zqkenv.ApproverKey().Name()).Wrap(err)
 	}
 
-	if block, _ := pem.Decode(data); block != nil {
+	if block, rest := pem.Decode(data); block != nil && len(rest) >= 0 {
 		parsed, parseErr := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if parseErr != nil {
 			return nil, errfmt.Newf("parse PKCS8 ed25519 private key %s", keyPath).Wrap(parseErr)

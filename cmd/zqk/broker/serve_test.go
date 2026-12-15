@@ -43,31 +43,95 @@ func makeShortTempSocketPath(t *testing.T, name string) string {
 	return filepath.Join(sockDir, name)
 }
 
-func TestBrokerServe_LiveListenerPermissionsDoctorAndGracefulShutdown(t *testing.T) {
-	projectRoot := initBrokerTestWorkspace(t)
-
+func startServeForTest(t *testing.T, opts ServeOptions) (ServeReadyReport, context.CancelFunc, <-chan error) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	readyCh := make(chan ServeReadyReport, 1)
 	errCh := make(chan error, 1)
 
 	goroutinelabels.NewGoroutine("test_broker_serve", "run broker serve listener in test").
 		StartSimple(func() {
-			errCh <- RunServe(ctx, ServeOptions{
-				ProjectRoot: projectRoot,
-			}, func(ready ServeReadyReport) {
+			errCh <- RunServe(ctx, opts, func(ready ServeReadyReport) {
 				readyCh <- ready
 			})
 		})
 
-	var ready ServeReadyReport
 	select {
-	case ready = <-readyCh:
+	case ready := <-readyCh:
+		return ready, cancel, errCh
 	case err := <-errCh:
+		cancel()
 		t.Fatalf("RunServe exited before ready: %v", err)
 	case <-time.After(5 * time.Second):
 		cancel()
 		t.Fatal("timed out waiting for broker serve readiness")
 	}
+	return ServeReadyReport{}, cancel, errCh
+}
+
+func assertServeJSONReady(t *testing.T, out, sockPath string) {
+	t.Helper()
+	var ready ServeReadyReport
+	require.NoError(t, json.Unmarshal([]byte(out), &ready))
+	assert.Equal(t, serveStatusListening, ready.Status)
+	assert.Equal(t, sockPath, ready.SocketPath)
+	assert.Equal(t, serveSocketModeLabel, ready.Permissions)
+}
+
+func runBrokerServeCLICycle(t *testing.T, extraArgs ...string) (string, string) {
+	t.Helper()
+	projectRoot := initBrokerTestWorkspace(t)
+	sockPath := makeShortTempSocketPath(t, "custom.sock")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	root := NewBrokerCmd()
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	cli.SetContext(root, cli.ContextForProjectRoot(projectRoot))
+	root.SetArgs(append([]string{"serve", "--socket", sockPath, "--runtime", "podman"}, extraArgs...))
+
+	errCh := make(chan error, 1)
+	goroutinelabels.NewGoroutine("test_broker_serve_cli", "execute broker serve cobra command").
+		StartSimple(func() {
+			errCh <- root.ExecuteContext(ctx)
+		})
+
+	client := pkgbroker.NewSocketClient(sockPath)
+	client.DialTimeout = 200 * time.Millisecond
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("timed out waiting for CLI broker serve on %s (stderr=%s)", sockPath, stderr.String())
+		}
+		pingCtx, pingCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		pingErr := client.Ping(pingCtx)
+		pingCancel()
+		if pingErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case execErr := <-errCh:
+		require.NoError(t, execErr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for CLI broker serve shutdown")
+	}
+
+	_, statErr := fileutil.Lstat(sockPath)
+	assert.True(t, fileutil.IsNotExist(statErr))
+	return stdout.String(), sockPath
+}
+
+func TestBrokerServe_LiveListenerPermissionsDoctorAndGracefulShutdown(t *testing.T) {
+	projectRoot := initBrokerTestWorkspace(t)
+	ready, cancel, errCh := startServeForTest(t, ServeOptions{ProjectRoot: projectRoot})
 
 	assert.Equal(t, serveStatusListening, ready.Status)
 	assert.Equal(t, projectRoot, ready.ProjectRoot)
@@ -77,13 +141,11 @@ func TestBrokerServe_LiveListenerPermissionsDoctorAndGracefulShutdown(t *testing
 	assert.Equal(t, "docker", ready.Runtime)
 	assert.ElementsMatch(t, []string{"container.build", "container.pull", "container.run"}, ready.Capabilities)
 
-	// Verify 0600 permissions directly on the Unix socket file.
 	info, err := fileutil.Lstat(ready.SocketPath)
 	require.NoError(t, err)
 	assert.NotZero(t, info.Mode()&os.ModeSocket)
 	assert.Equal(t, paths.FilePerm600, info.Mode().Perm())
 
-	// Verify live RunDoctor reports healthy/pass against the running listener.
 	report := RunDoctor(context.Background(), projectRoot, "")
 	assert.Equal(t, statusHealthy, report.Status)
 	assert.Equal(t, checkPass, report.Socket.Status)
@@ -97,13 +159,11 @@ func TestBrokerServe_LiveListenerPermissionsDoctorAndGracefulShutdown(t *testing
 	assert.Empty(t, report.Failures)
 	assert.Empty(t, report.Warnings)
 
-	// Verify live SocketClient.Ping succeeds with peer UID verification.
 	client := pkgbroker.NewSocketClient(ready.SocketPath)
 	pingCtx, pingCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer pingCancel()
 	require.NoError(t, client.Ping(pingCtx))
 
-	// Cancel context and verify graceful drain + socket file removal.
 	cancel()
 	select {
 	case serveErr := <-errCh:
@@ -117,114 +177,32 @@ func TestBrokerServe_LiveListenerPermissionsDoctorAndGracefulShutdown(t *testing
 }
 
 func TestBrokerServe_CLISocketOverrideAndOutputFormats(t *testing.T) {
-	tests := []struct {
-		name   string
-		args   []string
-		verify func(t *testing.T, out string, sockPath string)
-	}{
-		{
-			name: "json format via --format json",
-			args: []string{"--format", "json"},
-			verify: func(t *testing.T, out string, sockPath string) {
-				var ready ServeReadyReport
-				require.NoError(t, json.Unmarshal([]byte(out), &ready))
-				assert.Equal(t, serveStatusListening, ready.Status)
-				assert.Equal(t, sockPath, ready.SocketPath)
-				assert.Equal(t, serveSocketModeLabel, ready.Permissions)
-			},
-		},
-		{
-			name: "json format via --json",
-			args: []string{"--json"},
-			verify: func(t *testing.T, out string, sockPath string) {
-				var ready ServeReadyReport
-				require.NoError(t, json.Unmarshal([]byte(out), &ready))
-				assert.Equal(t, serveStatusListening, ready.Status)
-				assert.Equal(t, sockPath, ready.SocketPath)
-			},
-		},
-		{
-			name: "yaml format via --format yaml",
-			args: []string{"--format", "yaml"},
-			verify: func(t *testing.T, out string, sockPath string) {
-				var ready ServeReadyReport
-				require.NoError(t, yaml.Unmarshal([]byte(out), &ready))
-				assert.Equal(t, serveStatusListening, ready.Status)
-				assert.Equal(t, sockPath, ready.SocketPath)
-			},
-		},
-		{
-			name: "human text output by default",
-			args: nil,
-			verify: func(t *testing.T, out string, sockPath string) {
-				assert.Contains(t, out, "Privileged broker listening on "+sockPath)
-				assert.Contains(t, out, "Permissions:   0600")
-				assert.Contains(t, out, "container.build")
-			},
-		},
-		{
-			name: "quiet suppresses readiness announcement",
-			args: []string{"--quiet"},
-			verify: func(t *testing.T, out string, _ string) {
-				assert.Empty(t, out)
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			projectRoot := initBrokerTestWorkspace(t)
-			sockPath := makeShortTempSocketPath(t, "custom.sock")
-
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-
-			root := NewBrokerCmd()
-			var stdout, stderr bytes.Buffer
-			root.SetOut(&stdout)
-			root.SetErr(&stderr)
-			cli.SetContext(root, cli.ContextForProjectRoot(projectRoot))
-
-			cmdArgs := append([]string{"serve", "--socket", sockPath, "--runtime", "podman"}, tc.args...)
-			root.SetArgs(cmdArgs)
-
-			errCh := make(chan error, 1)
-			goroutinelabels.NewGoroutine("test_broker_serve_cli", "execute broker serve cobra command").
-				StartSimple(func() {
-					errCh <- root.ExecuteContext(ctx)
-				})
-
-			// Poll socket Ping until listener is active (bounded).
-			client := pkgbroker.NewSocketClient(sockPath)
-			client.DialTimeout = 200 * time.Millisecond
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				if time.Now().After(deadline) {
-					cancel()
-					t.Fatalf("timed out waiting for CLI broker serve on %s (stderr=%s)", sockPath, stderr.String())
-				}
-				pingCtx, pingCancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-				pingErr := client.Ping(pingCtx)
-				pingCancel()
-				if pingErr == nil {
-					break
-				}
-				time.Sleep(15 * time.Millisecond)
-			}
-
-			cancel()
-			select {
-			case execErr := <-errCh:
-				require.NoError(t, execErr)
-			case <-time.After(5 * time.Second):
-				t.Fatal("timed out waiting for CLI broker serve shutdown")
-			}
-
-			tc.verify(t, stdout.String(), sockPath)
-			_, statErr := fileutil.Lstat(sockPath)
-			assert.True(t, fileutil.IsNotExist(statErr))
-		})
-	}
+	t.Run("json format via --format json", func(t *testing.T) {
+		out, sockPath := runBrokerServeCLICycle(t, "--format", "json")
+		assertServeJSONReady(t, out, sockPath)
+	})
+	t.Run("json format via --json", func(t *testing.T) {
+		out, sockPath := runBrokerServeCLICycle(t, "--json")
+		assertServeJSONReady(t, out, sockPath)
+	})
+	t.Run("yaml format via --format yaml", func(t *testing.T) {
+		out, sockPath := runBrokerServeCLICycle(t, "--format", "yaml")
+		var ready ServeReadyReport
+		require.NoError(t, yaml.Unmarshal([]byte(out), &ready))
+		assert.Equal(t, serveStatusListening, ready.Status)
+		assert.Equal(t, sockPath, ready.SocketPath)
+	})
+	t.Run("human text output by default", func(t *testing.T) {
+		out, sockPath := runBrokerServeCLICycle(t)
+		assert.Contains(t, out, "Privileged broker listening on "+sockPath)
+		assert.Contains(t, out, "Permissions:   0600")
+		assert.Contains(t, out, "container.build")
+	})
+	t.Run("quiet suppresses readiness announcement", func(t *testing.T) {
+		out, sockPath := runBrokerServeCLICycle(t, "--quiet")
+		assert.NotEmpty(t, sockPath)
+		assert.Empty(t, out)
+	})
 }
 
 func TestBrokerServe_LoadsTrustedEd25519PublicKeys(t *testing.T) {
@@ -232,7 +210,6 @@ func TestBrokerServe_LoadsTrustedEd25519PublicKeys(t *testing.T) {
 	keysDir := filepath.Join(guard.GuardDir(projectRoot), serveTrustedKeysDirName)
 	require.NoError(t, fileutil.MkdirAll(keysDir, paths.DirPerm755))
 
-	// 1. PKIX PEM key in .zqk/guard/trusted_keys/
 	pub1, _, err := guard.GenerateEd25519KeyPair()
 	require.NoError(t, err)
 	der1, err := x509.MarshalPKIXPublicKey(pub1)
@@ -240,52 +217,29 @@ func TestBrokerServe_LoadsTrustedEd25519PublicKeys(t *testing.T) {
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der1})
 	require.NoError(t, fileutil.WriteFile(filepath.Join(keysDir, "approver1.pub"), pemBytes, paths.FilePerm600))
 
-	// 2. Hex key passed via --trusted-key
 	pub2, _, err := guard.GenerateEd25519KeyPair()
 	require.NoError(t, err)
 	hexKeyPath := filepath.Join(t.TempDir(), "approver2.pub")
 	require.NoError(t, fileutil.WriteFile(hexKeyPath, []byte(hex.EncodeToString(pub2)), paths.FilePerm600))
 
-	// 3. Raw 32-byte key passed via --trusted-key
 	pub3, _, err := guard.GenerateEd25519KeyPair()
 	require.NoError(t, err)
 	rawKeyPath := filepath.Join(t.TempDir(), "approver3.pub")
 	require.NoError(t, fileutil.WriteFile(rawKeyPath, pub3, paths.FilePerm600))
 
-	ctx, cancel := context.WithCancel(context.Background())
-	readyCh := make(chan ServeReadyReport, 1)
-	errCh := make(chan error, 1)
-
-	goroutinelabels.NewGoroutine("test_broker_serve_keys", "run broker serve with trusted keys").
-		StartSimple(func() {
-			errCh <- RunServe(ctx, ServeOptions{
-				ProjectRoot:     projectRoot,
-				SocketPath:      makeShortTempSocketPath(t, "keys.sock"),
-				TrustedKeyPaths: []string{hexKeyPath, rawKeyPath},
-			}, func(ready ServeReadyReport) {
-				readyCh <- ready
-			})
-		})
-
-	select {
-	case ready := <-readyCh:
-		assert.Equal(t, 3, ready.TrustedKeys)
-	case serveErr := <-errCh:
-		t.Fatalf("RunServe failed unexpectedly: %v", serveErr)
-	case <-time.After(5 * time.Second):
-		cancel()
-		t.Fatal("timed out waiting for broker serve")
-	}
-
+	ready, cancel, errCh := startServeForTest(t, ServeOptions{
+		ProjectRoot:     projectRoot,
+		SocketPath:      makeShortTempSocketPath(t, "keys.sock"),
+		TrustedKeyPaths: []string{hexKeyPath, rawKeyPath},
+	})
+	assert.Equal(t, 3, ready.TrustedKeys)
 	cancel()
 	require.NoError(t, <-errCh)
 }
 
-func TestBrokerServe_FailClosedErrors(t *testing.T) {
+func TestBrokerServe_WorkspaceAndSocketFailClosed(t *testing.T) {
 	t.Run("uninitialized workspace missing .zqk fails closed", func(t *testing.T) {
-		err := RunServe(context.Background(), ServeOptions{
-			ProjectRoot: t.TempDir(),
-		}, nil)
+		err := RunServe(context.Background(), ServeOptions{ProjectRoot: t.TempDir()}, nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not initialized")
 	})
@@ -306,10 +260,7 @@ func TestBrokerServe_FailClosedErrors(t *testing.T) {
 
 	t.Run("invalid socket path pointing to directory fails closed", func(t *testing.T) {
 		root := initBrokerTestWorkspace(t)
-		err := RunServe(context.Background(), ServeOptions{
-			ProjectRoot: root,
-			SocketPath:  t.TempDir(),
-		}, nil)
+		err := RunServe(context.Background(), ServeOptions{ProjectRoot: root, SocketPath: t.TempDir()}, nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "is a directory")
 	})
@@ -328,14 +279,13 @@ func TestBrokerServe_FailClosedErrors(t *testing.T) {
 
 	t.Run("invalid runtime fails closed", func(t *testing.T) {
 		root := initBrokerTestWorkspace(t)
-		err := RunServe(context.Background(), ServeOptions{
-			ProjectRoot: root,
-			Runtime:     "not-a-runtime",
-		}, nil)
+		err := RunServe(context.Background(), ServeOptions{ProjectRoot: root, Runtime: "not-a-runtime"}, nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "invalid --runtime")
 	})
+}
 
+func TestBrokerServe_AuditKeyAndFormatFailClosed(t *testing.T) {
 	t.Run("tampered audit chain fails closed before listening", func(t *testing.T) {
 		root := initBrokerTestWorkspace(t)
 		auditLog, err := pkgbroker.NewAuditLog(root)
@@ -361,12 +311,18 @@ func TestBrokerServe_FailClosedErrors(t *testing.T) {
 		root := initBrokerTestWorkspace(t)
 		badKey := filepath.Join(t.TempDir(), "bad.pub")
 		require.NoError(t, fileutil.WriteFile(badKey, []byte("not-a-valid-key"), paths.FilePerm600))
-		err := RunServe(context.Background(), ServeOptions{
-			ProjectRoot:     root,
-			TrustedKeyPaths: []string{badKey},
-		}, nil)
+		err := RunServe(context.Background(), ServeOptions{ProjectRoot: root, TrustedKeyPaths: []string{badKey}}, nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unsupported ed25519 public key format")
+	})
+
+	t.Run("non-ed25519 PEM public key fails closed", func(t *testing.T) {
+		badPEM := filepath.Join(t.TempDir(), "bad-pem.pub")
+		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("corrupt-der")})
+		require.NoError(t, fileutil.WriteFile(badPEM, pemBytes, paths.FilePerm600))
+		_, err := loadEd25519PublicKey(badPEM)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "parse PKIX")
 	})
 
 	t.Run("unsupported output format fails closed", func(t *testing.T) {
@@ -388,7 +344,6 @@ func TestBrokerServe_FailClosedErrors(t *testing.T) {
 				errCh <- cmd.ExecuteContext(ctx)
 			})
 
-		// Wait until socket appears then cancel so serve returns emitErr.
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
 			if _, err := fileutil.Lstat(sockPath); err == nil {
@@ -400,15 +355,6 @@ func TestBrokerServe_FailClosedErrors(t *testing.T) {
 		err := <-errCh
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unsupported output format")
-	})
-
-	t.Run("non-ed25519 PEM public key fails closed", func(t *testing.T) {
-		badPEM := filepath.Join(t.TempDir(), "bad-pem.pub")
-		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("corrupt-der")})
-		require.NoError(t, fileutil.WriteFile(badPEM, pemBytes, paths.FilePerm600))
-		_, err := loadEd25519PublicKey(badPEM)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "parse PKIX")
 	})
 
 	t.Run("NewBrokerCmd registers serve subcommand", func(t *testing.T) {
