@@ -118,58 +118,46 @@ func (s *nestedBlockStringLexer) scanTripleQuoted(raw, out []byte, i int) int {
 // triple-quoted multiline/raw strings, and single-line quoted literals while
 // preserving exact byte offsets.
 func (s *nestedBlockStringLexer) sanitizeLine(raw []byte) string {
+	return sanitizeASTLine(raw, s.stepLine)
+}
+
+func (s *nestedBlockStringLexer) stepLine(raw, out []byte, i int) (int, bool) {
+	if s.blockCommentDepth > 0 {
+		return s.scanNestedBlockComment(raw, out, i), false
+	}
+	if s.inTripleQuote {
+		return s.scanTripleQuoted(raw, out, i), false
+	}
+
 	n := len(raw)
-	if n == 0 {
-		return ""
+	ch := raw[i]
+	if ch == '/' && i+1 < n {
+		switch raw[i+1] {
+		case '/':
+			maskASTLineTail(out, i)
+			return n, true
+		case '*':
+			out[i], out[i+1] = ' ', ' '
+			s.blockCommentDepth++
+			return i + 2, false
+		}
 	}
-	out := make([]byte, n)
-	for i := 0; i < n; {
-		if s.blockCommentDepth > 0 {
-			i = s.scanNestedBlockComment(raw, out, i)
-			continue
-		}
-		if s.inTripleQuote {
-			i = s.scanTripleQuoted(raw, out, i)
-			continue
-		}
 
-		ch := raw[i]
-		if ch == '/' && i+1 < n {
-			next := raw[i+1]
-			if next == '/' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-			if next == '*' {
-				out[i], out[i+1] = ' ', ' '
-				s.blockCommentDepth++
-				i += 2
-				continue
-			}
+	if ch == '"' {
+		if isTripleQuoteAt(raw, i) {
+			out[i], out[i+1], out[i+2] = ' ', ' ', ' '
+			s.inTripleQuote = true
+			return i + tripleQuoteLen, false
 		}
-
-		if ch == '"' {
-			if isTripleQuoteAt(raw, i) {
-				out[i], out[i+1], out[i+2] = ' ', ' ', ' '
-				s.inTripleQuote = true
-				i += tripleQuoteLen
-				continue
-			}
-			i = consumeCppQuotedLiteral(raw, out, i)
-			continue
-		}
-
-		if s.singleQuoteLiterals && ch == '\'' {
-			i = consumeCppQuotedLiteral(raw, out, i)
-			continue
-		}
-
-		out[i] = ch
-		i++
+		return consumeCppQuotedLiteral(raw, out, i), false
 	}
-	return string(out)
+
+	if s.singleQuoteLiterals && ch == '\'' {
+		return consumeCppQuotedLiteral(raw, out, i), false
+	}
+
+	out[i] = ch
+	return i + 1, false
 }
 
 type declScopeFrame struct {

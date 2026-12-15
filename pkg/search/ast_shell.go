@@ -152,10 +152,8 @@ func consumeShellSingleQuote(raw, out []byte, i int) int {
 // sanitizeLine strips # comments, single/double quoted string interiors, and
 // heredoc bodies while preserving exact byte offsets.
 func (s *shellLexerState) sanitizeLine(raw []byte) string {
-	lineNoCR := bytes.TrimSuffix(raw, []byte("\r"))
-
 	if s.inHeredoc {
-		candidate := string(lineNoCR)
+		candidate := string(bytes.TrimSuffix(raw, []byte("\r")))
 		if s.heredocStripTabs {
 			candidate = strings.TrimLeft(candidate, "\t ")
 		}
@@ -167,64 +165,51 @@ func (s *shellLexerState) sanitizeLine(raw []byte) string {
 		return ""
 	}
 
-	n := len(raw)
-	if n == 0 {
-		return ""
-	}
-
-	out := make([]byte, n)
 	var pendingDelim string
 	var pendingStripTabs bool
-
-	for i := 0; i < n; {
-		ch := raw[i]
-		if ch == '\\' && i+1 < n {
-			out[i] = ' '
-			out[i+1] = ' '
-			i += 2
-			continue
-		}
-
-		if ch == '#' && (i == 0 || isShellCommentBoundary(raw[i-1])) {
-			for j := i; j < n; j++ {
-				out[j] = ' '
-			}
-			break
-		}
-
-		if ch == '\'' {
-			i = consumeShellSingleQuote(raw, out, i)
-			continue
-		}
-
-		if ch == '"' {
-			i = consumeCppQuotedLiteral(raw, out, i)
-			continue
-		}
-
-		if ch == '<' && i+1 < n && raw[i+1] == '<' && pendingDelim == "" {
-			if delim, stripTabs, nextPos, ok := matchShellHeredocStart(raw, i); ok {
-				pendingDelim = delim
-				pendingStripTabs = stripTabs
-				for j := i; j < nextPos; j++ {
-					out[j] = raw[j]
-				}
-				i = nextPos
-				continue
-			}
-		}
-
-		out[i] = ch
-		i++
-	}
-
+	sanitized := sanitizeASTLine(raw, func(raw, out []byte, i int) (int, bool) {
+		return s.stepLine(raw, out, i, &pendingDelim, &pendingStripTabs)
+	})
 	if pendingDelim != "" {
 		s.inHeredoc = true
 		s.heredocDelim = pendingDelim
 		s.heredocStripTabs = pendingStripTabs
 	}
+	return sanitized
+}
 
-	return string(out)
+func (s *shellLexerState) stepLine(raw, out []byte, i int, pendingDelim *string, pendingStripTabs *bool) (int, bool) {
+	n := len(raw)
+	ch := raw[i]
+	if ch == '\\' && i+1 < n {
+		out[i], out[i+1] = ' ', ' '
+		return i + 2, false
+	}
+
+	if ch == '#' && (i == 0 || isShellCommentBoundary(raw[i-1])) {
+		maskASTLineTail(out, i)
+		return n, true
+	}
+
+	if ch == '\'' {
+		return consumeShellSingleQuote(raw, out, i), false
+	}
+
+	if ch == '"' {
+		return consumeCppQuotedLiteral(raw, out, i), false
+	}
+
+	if ch == '<' && i+1 < n && raw[i+1] == '<' && *pendingDelim == "" {
+		if delim, stripTabs, nextPos, ok := matchShellHeredocStart(raw, i); ok {
+			*pendingDelim = delim
+			*pendingStripTabs = stripTabs
+			copy(out[i:nextPos], raw[i:nextPos])
+			return nextPos, false
+		}
+	}
+
+	out[i] = ch
+	return i + 1, false
 }
 
 func extractShellSymbols(lines [][]byte) []polyglotSymbol {

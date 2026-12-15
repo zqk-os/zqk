@@ -140,10 +140,8 @@ func (s *phpLexerState) scanBlockComment(raw, out []byte, i int) int {
 // multi-line /* ... */ block comments, single/double quoted string interiors, and
 // heredoc/nowdoc bodies while preserving exact byte offsets.
 func (s *phpLexerState) sanitizeLine(raw []byte) string {
-	lineNoCR := bytes.TrimSuffix(raw, []byte("\r"))
-	trimmed := strings.TrimSpace(string(lineNoCR))
-
 	if s.inHeredoc {
+		trimmed := strings.TrimSpace(string(bytes.TrimSuffix(raw, []byte("\r"))))
 		if matchPHPHeredocEnd(trimmed, s.heredocDelim) {
 			s.inHeredoc = false
 			s.heredocDelim = ""
@@ -151,73 +149,55 @@ func (s *phpLexerState) sanitizeLine(raw []byte) string {
 		return ""
 	}
 
-	n := len(raw)
-	if n == 0 {
-		return ""
-	}
-
-	out := make([]byte, n)
 	var pendingDelim string
-
-	for i := 0; i < n; {
-		if s.inBlockComment {
-			i = s.scanBlockComment(raw, out, i)
-			continue
-		}
-
-		ch := raw[i]
-		if ch == '/' && i+1 < n {
-			next := raw[i+1]
-			if next == '/' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-			if next == '*' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = true
-				i += 2
-				continue
-			}
-		}
-
-		if ch == '#' {
-			if i+1 >= n || raw[i+1] != '[' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-		}
-
-		if ch == '"' || ch == '\'' {
-			i = consumeCppQuotedLiteral(raw, out, i)
-			continue
-		}
-
-		if ch == '<' && i+2 < n && raw[i+1] == '<' && raw[i+2] == '<' && pendingDelim == "" {
-			if delim, nextPos, ok := matchPHPHeredocStart(raw, i); ok {
-				pendingDelim = delim
-				for j := i; j < nextPos; j++ {
-					out[j] = raw[j]
-				}
-				i = nextPos
-				continue
-			}
-		}
-
-		out[i] = ch
-		i++
-	}
-
+	sanitized := sanitizeASTLine(raw, func(raw, out []byte, i int) (int, bool) {
+		return s.stepLine(raw, out, i, &pendingDelim)
+	})
 	if pendingDelim != "" {
 		s.inHeredoc = true
 		s.heredocDelim = pendingDelim
 	}
+	return sanitized
+}
 
-	return string(out)
+func (s *phpLexerState) stepLine(raw, out []byte, i int, pendingDelim *string) (int, bool) {
+	if s.inBlockComment {
+		return s.scanBlockComment(raw, out, i), false
+	}
+
+	n := len(raw)
+	ch := raw[i]
+	if ch == '/' && i+1 < n {
+		switch raw[i+1] {
+		case '/':
+			maskASTLineTail(out, i)
+			return n, true
+		case '*':
+			out[i], out[i+1] = ' ', ' '
+			s.inBlockComment = true
+			return i + 2, false
+		}
+	}
+
+	if ch == '#' && (i+1 >= n || raw[i+1] != '[') {
+		maskASTLineTail(out, i)
+		return n, true
+	}
+
+	if ch == '"' || ch == '\'' {
+		return consumeCppQuotedLiteral(raw, out, i), false
+	}
+
+	if ch == '<' && i+2 < n && raw[i+1] == '<' && raw[i+2] == '<' && *pendingDelim == "" {
+		if delim, nextPos, ok := matchPHPHeredocStart(raw, i); ok {
+			*pendingDelim = delim
+			copy(out[i:nextPos], raw[i:nextPos])
+			return nextPos, false
+		}
+	}
+
+	out[i] = ch
+	return i + 1, false
 }
 
 type phpScopeFrame struct {

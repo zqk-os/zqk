@@ -71,15 +71,6 @@ Passing `--kind <kind>` or `--recv <Type>` automatically activates AST structura
 
 `--lang` accepts comma-separated values and aliases (e.g. `ts,js`, `rb`→`ruby`, `cs`→`csharp`). Unsupported values fail closed with the supported list in the error.
 
-### Supported Dedicated Adapters: Kotlin, Swift, PHP & Shell
-
-| Language | Extensions & `--lang` | Extracted Symbol Kinds | `--recv <Type>` |
-|---|---|---|---|
-| **Kotlin** | `.kt`, `.kts` (`kotlin`, `kt`, `kts`) | `class` (`data`/`sealed`/`inner`/`value`/`enum class`/`object`), `interface`, `type` (`typealias`), `func`, `method` | Enclosing class/object or extension receiver (`fun Receiver.name`) |
-| **Swift** | `.swift` (`swift`) | `class` (including `actor`), `struct`, `enum`, `interface` (`protocol`), `type` (`typealias`), `func`, `method` | Enclosing `class`/`struct`/`enum`/`actor`/`extension` type |
-| **PHP** | `.php` (`php`) | `class` (`abstract`/`final`/`readonly`), `interface`, `trait`, `enum`, `func`, `method` | Enclosing `class`/`trait`/`enum` name |
-| **Shell** | `.sh`, `.bash`, `.zsh` (`shell`, `sh`, `bash`, `zsh`) | `func` (`function name`, `function name()`, POSIX `name()`) | — |
-
 ### Cross-Language Kind Aliases
 
 To make polyglot repository queries effortless, `--kind` supports ergonomic cross-language equivalence aliases:
@@ -99,6 +90,13 @@ Receiver matching (`--recv`) strips any leading `*` from both the filter and the
 ## 3. Kotlin, Swift, PHP & Shell Dedicated Adapters
 
 Each dedicated adapter runs 100% in-process in pure Go with offset-preserving comment and string masking, deterministic output ordering, and fail-closed file/line size bounds.
+
+| Language | Extensions & `--lang` | Extracted Symbol Kinds | `--recv <Type>` |
+|---|---|---|---|
+| **Kotlin** | `.kt`, `.kts` (`kotlin`, `kt`, `kts`) | `class` (`data`/`sealed`/`inner`/`value`/`enum class`/`object`), `interface`, `type` (`typealias`), `func`, `method` | Enclosing class/object or extension receiver (`fun Receiver.name`) |
+| **Swift** | `.swift` (`swift`) | `class` (including `actor`), `struct`, `enum`, `interface` (`protocol`), `type` (`typealias`), `func`, `method` | Enclosing `class`/`struct`/`enum`/`actor`/`extension` type |
+| **PHP** | `.php` (`php`) | `class` (`abstract`/`final`/`readonly`), `interface`, `trait`, `enum`, `func`, `method` | Enclosing `class`/`trait`/`enum` name |
+| **Shell** | `.sh`, `.bash`, `.zsh` (`shell`, `sh`, `bash`, `zsh`) | `func` (`function name`, `function name()`, POSIX `name()`) | — |
 
 | Adapter | Lexing & Isolation | Scoping & Declaration Semantics |
 |---|---|---|

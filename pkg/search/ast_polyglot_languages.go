@@ -1,9 +1,6 @@
 package search
 
-import (
-	"regexp"
-	"strings"
-)
+import "regexp"
 
 var (
 	// React wrapped component & multi-line arrow declarations
@@ -67,4 +64,34 @@ func extractVueSymbols(lines [][]byte) []polyglotSymbol {
 		flushScript()
 	}
 	return syms
+}
+
+// maskASTLineTail replaces out[from:] with spaces to strip trailing single-line
+// comments while preserving exact byte/column offsets.
+func maskASTLineTail(out []byte, from int) {
+	for j := from; j < len(out); j++ {
+		out[j] = ' '
+	}
+}
+
+// sanitizeASTLine allocates an offset-preserving output buffer for raw and
+// invokes step(raw, out, i) across the line until all bytes are consumed or
+// step signals stop (e.g., after masking a trailing single-line comment).
+func sanitizeASTLine(raw []byte, step func(raw, out []byte, i int) (next int, stop bool)) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	out := make([]byte, len(raw))
+	for i := 0; i < len(raw); {
+		next, stop := step(raw, out, i)
+		if stop {
+			break
+		}
+		if next <= i {
+			i++
+		} else {
+			i = next
+		}
+	}
+	return string(out)
 }
