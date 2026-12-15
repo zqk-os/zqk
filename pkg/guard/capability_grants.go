@@ -132,6 +132,10 @@ type CapabilityAuthRequest struct {
 	Roles      []string
 	RequestID  string
 	Now        time.Time
+	// ConstraintCheck optionally validates request constraints against a verified candidate
+	// grant before any LifetimeOnce grant is consumed. Returning a non-nil error rejects
+	// the candidate without consuming it.
+	ConstraintCheck func(grant *CapabilityGrant) error
 }
 
 // CapabilityAuthDecision records the grant that authorized a capability request.
@@ -205,6 +209,39 @@ func (e *CapabilityDeniedError) Error() string {
 		"capability denied: capability=%s principal=%s (%s). Request a signed grant with: %s",
 		capName, principal, reason, reqCmd,
 	)
+}
+
+// CapabilityConstraintError is returned when a verified capability grant exists for
+// the caller, but the request violates the grant's constraints.
+type CapabilityConstraintError struct {
+	GrantID    string
+	Capability string
+	Principal  string
+	Reason     string
+	Cause      error
+}
+
+// Error formats the structured capability constraint violation.
+func (e *CapabilityConstraintError) Error() string {
+	if e == nil {
+		return "capability constraint violated"
+	}
+	reason := strings.TrimSpace(e.Reason)
+	if reason == emptyValue && e.Cause != nil {
+		reason = e.Cause.Error()
+	}
+	return fmt.Sprintf(
+		"capability constraint violated: capability=%s principal=%s grant=%s (%s)",
+		strings.TrimSpace(e.Capability), strings.TrimSpace(e.Principal), strings.TrimSpace(e.GrantID), reason,
+	)
+}
+
+// Unwrap returns the underlying constraint validation error.
+func (e *CapabilityConstraintError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
 }
 
 // CapabilityGrantStore persists, verifies, revokes, and consumes signed capability grants
@@ -613,6 +650,7 @@ func (s *CapabilityGrantStore) VerifyAndAuthorize(ctx context.Context, authReq C
 	})
 
 	bestReason := "no matching capability grant found"
+	var lastConstraintErr *CapabilityConstraintError
 	for _, c := range candidates {
 		g := c.grant
 		if sigErr := VerifyCapabilityGrantSignature(g, s.trustedKeys); sigErr != nil {
@@ -638,6 +676,19 @@ func (s *CapabilityGrantStore) VerifyAndAuthorize(ctx context.Context, authReq C
 		if g.Lifetime == LifetimeOnce {
 			if _, consumed := s.consumptions[g.ID]; consumed {
 				bestReason = fmt.Sprintf("one-time grant %s has already been consumed", g.ID)
+				continue
+			}
+		}
+		if authReq.ConstraintCheck != nil {
+			if constraintErr := authReq.ConstraintCheck(cloneCapabilityGrant(g)); constraintErr != nil {
+				lastConstraintErr = &CapabilityConstraintError{
+					GrantID:    g.ID,
+					Capability: capability,
+					Principal:  principal,
+					Reason:     constraintErr.Error(),
+					Cause:      constraintErr,
+				}
+				bestReason = fmt.Sprintf("grant %s constraint violation: %v", g.ID, constraintErr)
 				continue
 			}
 		}
@@ -681,6 +732,9 @@ func (s *CapabilityGrantStore) VerifyAndAuthorize(ctx context.Context, authReq C
 	}
 
 	s.journalDenialBestEffort(capability, principal, personaRef, roles, authReq.RequestID, bestReason)
+	if lastConstraintErr != nil {
+		return nil, lastConstraintErr
+	}
 	return nil, newCapabilityDeniedError(capability, principal, personaRef, roles, bestReason)
 }
 
