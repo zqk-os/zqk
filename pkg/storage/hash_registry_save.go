@@ -17,6 +17,13 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
+func (hr *HashRegistry) getBatchTimeout() time.Duration {
+	if hr.batchTimeout > 0 {
+		return hr.batchTimeout
+	}
+	return saveBatchTimeout
+}
+
 // startSaveWorker starts the background worker that processes save operations in batches
 // Implements on-demand pattern: processes batches until idle timeout, then shuts down
 // This ensures all saves are serialized and prevents race conditions
@@ -40,8 +47,9 @@ func (hr *HashRegistry) startSaveWorker() {
 
 	hr.emitBatchEvent("start", 0, 0, 0, nil)
 
+	batchTimeout := hr.getBatchTimeout()
 	batch := make([]*saveRequest, 0, saveBatchSize)
-	batchTimer := time.NewTimer(saveBatchTimeout)
+	batchTimer := time.NewTimer(batchTimeout)
 	defer batchTimer.Stop()
 
 	idleTimer := time.NewTimer(hashRegistryIdleTimeout)
@@ -87,7 +95,7 @@ func (hr *HashRegistry) startSaveWorker() {
 				default:
 				}
 			}
-			batchTimer.Reset(saveBatchTimeout)
+			batchTimer.Reset(batchTimeout)
 			if !idleTimer.Stop() {
 				select {
 				case <-idleTimer.C:
@@ -107,7 +115,7 @@ func (hr *HashRegistry) startSaveWorker() {
 					default:
 					}
 				}
-				batchTimer.Reset(saveBatchTimeout)
+				batchTimer.Reset(batchTimeout)
 			}
 
 		case <-batchTimer.C:
