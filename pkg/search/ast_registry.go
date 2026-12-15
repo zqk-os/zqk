@@ -121,12 +121,14 @@ var (
 )
 
 // DefaultASTRegistry returns the process-wide default ASTExtractorRegistry
-// populated with the built-in Go, TypeScript/JavaScript, and polyglot adapters.
+// populated with the built-in Go, TypeScript/JavaScript, C/C++, Ruby, and polyglot adapters.
 func DefaultASTRegistry() *ASTExtractorRegistry {
 	defaultASTRegistryOnce.Do(func() {
 		reg := NewASTExtractorRegistry()
 		reg.Register(NewGoASTExtractor())
 		reg.Register(NewTypeScriptJSExtractor())
+		reg.Register(NewCCppASTExtractor())
+		reg.Register(NewRubyASTExtractor())
 		registerBuiltinPolyglotExtractors(reg)
 		defaultASTRegistry = reg
 	})
@@ -244,11 +246,6 @@ func (p *polyglotFuncExtractor) Extract(filePath string, data []byte, opts Searc
 func registerBuiltinPolyglotExtractors(reg *ASTExtractorRegistry) {
 	builtins := []*polyglotFuncExtractor{
 		{
-			language: "c_cpp",
-			exts:     []string{".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"},
-			extract:  extractCCppSymbols,
-		},
-		{
 			language: "csharp",
 			exts:     []string{".cs"},
 			extract:  extractCSharpSymbols,
@@ -274,11 +271,6 @@ func registerBuiltinPolyglotExtractors(reg *ASTExtractorRegistry) {
 			extract:  extractVueSymbols,
 		},
 		{
-			language: "ruby",
-			exts:     []string{".rb"},
-			extract:  extractRubySymbols,
-		},
-		{
 			language: "php",
 			exts:     []string{".php"},
 			extract:  extractPHPSymbols,
@@ -292,4 +284,78 @@ func registerBuiltinPolyglotExtractors(reg *ASTExtractorRegistry) {
 	for _, ext := range builtins {
 		reg.Register(ext)
 	}
+}
+
+var searchLanguageExtensions = map[string][]string{
+	"go":         {".go"},
+	"golang":     {".go"},
+	"c":          {".c", ".h"},
+	"cpp":        {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"},
+	"c++":        {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"},
+	"c_cpp":      {".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"},
+	"rust":       {".rs"},
+	"rs":         {".rs"},
+	"java":       {".java"},
+	"csharp":     {".cs"},
+	"cs":         {".cs"},
+	"c#":         {".cs"},
+	"python":     {".py"},
+	"py":         {".py"},
+	"typescript": {".ts"},
+	"ts":         {".ts"},
+	"react":      {".tsx", ".jsx"},
+	"tsx":        {".tsx"},
+	"jsx":        {".jsx"},
+	"javascript": {".js", ".mjs", ".cjs"},
+	"js":         {".js", ".mjs", ".cjs"},
+	"vue":        {".vue"},
+	"shell":      {".sh", ".bash", ".zsh"},
+	"sh":         {".sh", ".bash", ".zsh"},
+	"bash":       {".sh", ".bash", ".zsh"},
+	"zsh":        {".sh", ".bash", ".zsh"},
+	"ruby":       {".rb"},
+	"rb":         {".rb"},
+	"kotlin":     {".kt", ".kts"},
+	"kt":         {".kt", ".kts"},
+	"kts":        {".kt", ".kts"},
+	"swift":      {".swift"},
+	"php":        {".php"},
+}
+
+// ExtensionsForLanguages resolves one or more language names (each optionally
+// comma-separated, e.g. "ts,js", "cpp", "ruby", "csharp") into a deduplicated
+// slice of canonical file extensions. Unknown languages fail closed with an error.
+func ExtensionsForLanguages(rawLangs []string) ([]string, error) {
+	var langs []string
+	seenLang := make(map[string]struct{})
+	for _, entry := range rawLangs {
+		for _, part := range strings.Split(entry, ",") {
+			lang := strings.ToLower(strings.TrimSpace(part))
+			if lang == "" {
+				continue
+			}
+			if _, exists := seenLang[lang]; !exists {
+				seenLang[lang] = struct{}{}
+				langs = append(langs, lang)
+			}
+		}
+	}
+	if len(langs) == 0 {
+		return nil, nil
+	}
+	seenExt := make(map[string]struct{})
+	var exts []string
+	for _, lang := range langs {
+		mapped, ok := searchLanguageExtensions[lang]
+		if !ok {
+			return nil, errfmt.Errorf("unsupported language %q for --lang (supported: go, c, cpp, rust, java, csharp, kotlin, swift, python, typescript, react, javascript, vue, shell, ruby, php)", lang)
+		}
+		for _, ext := range mapped {
+			if _, exists := seenExt[ext]; !exists {
+				seenExt[ext] = struct{}{}
+				exts = append(exts, ext)
+			}
+		}
+	}
+	return exts, nil
 }
