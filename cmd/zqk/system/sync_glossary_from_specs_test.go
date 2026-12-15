@@ -1,12 +1,16 @@
 package system
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -131,5 +135,171 @@ func TestEnsureParentVocabularySchemes(t *testing.T) {
 	// Idempotency: second run should succeed without error
 	if err := ensureParentVocabularySchemes(ctx, sp); err != nil {
 		t.Fatalf("idempotent second run failed: %v", err)
+	}
+}
+
+func executeSyncGlossaryCmd(t *testing.T, projectRoot string, args ...string) (syncGlossaryFromSpecsReport, error) {
+	t.Helper()
+	cmd := NewSyncGlossaryFromSpecsCmd()
+	if cmd.Flags().Lookup("format") == nil {
+		cmd.Flags().String("format", "json", "output format")
+	}
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	ctx := pkgctx.WithCommandOutputWriter(context.Background(), &buf)
+	cmd.SetContext(ctx)
+	cli.SetContext(cmd, cli.ContextForProjectRoot(projectRoot))
+	cmd.SetArgs(append([]string{"--format", "json"}, args...))
+	err := cmd.Execute()
+	if err != nil {
+		return syncGlossaryFromSpecsReport{}, err
+	}
+	var rep syncGlossaryFromSpecsReport
+	if decErr := json.Unmarshal(buf.Bytes(), &rep); decErr != nil {
+		t.Fatalf("decode sync-glossary-from-specs json output %q: %v", buf.String(), decErr)
+	}
+	return rep, nil
+}
+
+func setupSyncGlossaryFixtureDirs(t *testing.T, projRoot, subdir string) (specsDir, lifsDir, cfgsDir string) {
+	t.Helper()
+	base := filepath.Join(projRoot, subdir)
+	specsDir = filepath.Join(base, "specs")
+	lifsDir = filepath.Join(base, "lifs")
+	cfgsDir = filepath.Join(base, "cfgs")
+	cmdSpecsDir := filepath.Join(projRoot, paths.CLICommandSpecsDir)
+	if err := fileutil.RemoveAll(cmdSpecsDir); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{specsDir, lifsDir, cfgsDir, cmdSpecsDir} {
+		if err := fileutil.EnsureDir(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return specsDir, lifsDir, cfgsDir
+}
+
+func TestSyncGlossaryFromSpecs_ApplyCleanStoreReportsZeroExistingGLS(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+	specsDir, lifsDir, cfgsDir := setupSyncGlossaryFixtureDirs(t, proj.Root, "fixture_clean")
+
+	if err := fileutil.WriteSecureFile(filepath.Join(specsDir, "widget.yaml"), []byte("ontology: widget\ndescription: Widget kind\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(filepath.Join(specsDir, "gadget.yaml"), []byte("ontology: gadget\ndescription: Gadget kind\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(filepath.Join(cfgsDir, "sample_cfg.yaml"), []byte("enabled: true\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := executeSyncGlossaryCmd(t, proj.Root,
+		"--specs-dir", specsDir,
+		"--lifecycles-dir", lifsDir,
+		"--configs-dir", cfgsDir,
+		"--apply",
+		"--dry-run=false",
+	)
+	if err != nil {
+		t.Fatalf("executeSyncGlossaryCmd failed: %v", err)
+	}
+
+	if rep.DryRun {
+		t.Fatalf("DryRun = true, want false")
+	}
+	if rep.ExistingGLS != 0 {
+		t.Fatalf("ExistingGLS = %d, want 0 (pre-apply count on clean store)", rep.ExistingGLS)
+	}
+	if rep.DetectedCandidates != 3 {
+		t.Fatalf("DetectedCandidates = %d, want 3", rep.DetectedCandidates)
+	}
+	if rep.MissingCandidates != 0 {
+		t.Fatalf("MissingCandidates = %d, want 0 after apply", rep.MissingCandidates)
+	}
+	if rep.CreatedCount != 3 {
+		t.Fatalf("CreatedCount = %d, want 3", rep.CreatedCount)
+	}
+	if len(rep.Created) != 3 {
+		t.Fatalf("len(Created) = %d, want 3", len(rep.Created))
+	}
+	if rep.SkippedDupIngest != 0 {
+		t.Fatalf("SkippedDupIngest = %d, want 0", rep.SkippedDupIngest)
+	}
+}
+
+func TestSyncGlossaryFromSpecs_ApplyPrePopulatedStoreReportsPriorExistingGLS(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, nil)
+	specsDir, lifsDir, cfgsDir := setupSyncGlossaryFixtureDirs(t, proj.Root, "fixture_prepop")
+
+	if err := fileutil.WriteSecureFile(filepath.Join(specsDir, "alpha.yaml"), []byte("ontology: alpha\ndescription: Alpha kind\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(filepath.Join(specsDir, "beta.yaml"), []byte("ontology: beta\ndescription: Beta kind\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	baseArgs := []string{
+		"--specs-dir", specsDir,
+		"--lifecycles-dir", lifsDir,
+		"--configs-dir", cfgsDir,
+	}
+
+	// First apply on clean store: 0 existing, 2 created.
+	firstRep, err := executeSyncGlossaryCmd(t, proj.Root, append(baseArgs, "--apply", "--dry-run=false")...)
+	if err != nil {
+		t.Fatalf("first apply failed: %v", err)
+	}
+	if firstRep.ExistingGLS != 0 || firstRep.CreatedCount != 2 || len(firstRep.Created) != 2 {
+		t.Fatalf("first apply report = {ExistingGLS:%d CreatedCount:%d len(Created):%d}, want {0, 2, 2}",
+			firstRep.ExistingGLS, firstRep.CreatedCount, len(firstRep.Created))
+	}
+
+	// Add a 3rd spec and verify dry-run reports 2 existing, 1 missing, 0 created.
+	if err := fileutil.WriteSecureFile(filepath.Join(specsDir, "gamma.yaml"), []byte("ontology: gamma\ndescription: Gamma kind\n")); err != nil {
+		t.Fatal(err)
+	}
+	dryRep, err := executeSyncGlossaryCmd(t, proj.Root, append(baseArgs, "--dry-run=true")...)
+	if err != nil {
+		t.Fatalf("dry-run failed: %v", err)
+	}
+	if !dryRep.DryRun || dryRep.ExistingGLS != 2 || dryRep.DetectedCandidates != 3 || dryRep.MissingCandidates != 1 || dryRep.CreatedCount != 0 {
+		t.Fatalf("dry-run report = %+v, want DryRun=true ExistingGLS=2 Detected=3 Missing=1 Created=0", dryRep)
+	}
+
+	// Second apply on pre-populated store: must report 2 pre-apply existing (not 3), and 1 newly created.
+	secondRep, err := executeSyncGlossaryCmd(t, proj.Root, append(baseArgs, "--apply", "--dry-run=false")...)
+	if err != nil {
+		t.Fatalf("second apply failed: %v", err)
+	}
+	if secondRep.DryRun {
+		t.Fatalf("second apply DryRun = true, want false")
+	}
+	if secondRep.ExistingGLS != 2 {
+		t.Fatalf("second apply ExistingGLS = %d, want 2 (pre-apply count)", secondRep.ExistingGLS)
+	}
+	if secondRep.DetectedCandidates != 3 {
+		t.Fatalf("second apply DetectedCandidates = %d, want 3", secondRep.DetectedCandidates)
+	}
+	if secondRep.MissingCandidates != 0 {
+		t.Fatalf("second apply MissingCandidates = %d, want 0", secondRep.MissingCandidates)
+	}
+	if secondRep.CreatedCount != 1 || len(secondRep.Created) != 1 {
+		t.Fatalf("second apply CreatedCount=%d len(Created)=%d, want 1", secondRep.CreatedCount, len(secondRep.Created))
+	}
+	if secondRep.Created[0].Title != "Object kind: gamma" {
+		t.Fatalf("second apply Created[0].Title = %q, want %q", secondRep.Created[0].Title, "Object kind: gamma")
+	}
+
+	// Third apply (idempotent): 3 existing, 0 created.
+	thirdRep, err := executeSyncGlossaryCmd(t, proj.Root, append(baseArgs, "--apply", "--dry-run=false")...)
+	if err != nil {
+		t.Fatalf("third apply failed: %v", err)
+	}
+	if thirdRep.ExistingGLS != 3 || thirdRep.CreatedCount != 0 || len(thirdRep.Created) != 0 {
+		t.Fatalf("third apply report = {ExistingGLS:%d CreatedCount:%d len(Created):%d}, want {3, 0, 0}",
+			thirdRep.ExistingGLS, thirdRep.CreatedCount, len(thirdRep.Created))
 	}
 }
