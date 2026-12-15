@@ -31,9 +31,20 @@ func (a *stubCapabilityAdapter) Capability() string {
 	return a.capability
 }
 
+func stringFromMap(m map[string]any, key string) string {
+	switch v := m[key].(type) {
+	case string:
+		return v
+	default:
+		return ""
+	}
+}
+
 func (a *stubCapabilityAdapter) ValidateConstraints(req broker.BrokerRequest, constraints map[string]any) error {
-	if allowedRepo, ok := constraints["repo"].(string); ok && allowedRepo != "" {
-		if reqRepo, _ := req.Arguments["repo"].(string); reqRepo != allowedRepo {
+	allowedRepo := stringFromMap(constraints, "repo")
+	if allowedRepo != "" {
+		reqRepo := stringFromMap(req.Arguments, "repo")
+		if reqRepo != allowedRepo {
 			return fmt.Errorf("repo %q does not match allowed %q", reqRepo, allowedRepo)
 		}
 	}
@@ -49,8 +60,15 @@ func (a *stubCapabilityAdapter) Execute(_ context.Context, req broker.BrokerRequ
 
 func signTestCallback(cb approval.ApprovalCallback) string {
 	mac := hmac.New(sha256.New, []byte(testHMACSecret))
-	_, _ = mac.Write([]byte(cb.ApprovalID + "|" + cb.ActorID + "|" + string(cb.Decision) + "|" + string(cb.Channel)))
+	if _, err := mac.Write([]byte(cb.ApprovalID + "|" + cb.ActorID + "|" + string(cb.Decision) + "|" + string(cb.Channel))); err != nil {
+		panic(fmt.Sprintf("hmac write: %v", err))
+	}
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func signedCallback(cb approval.ApprovalCallback) approval.ApprovalCallback {
+	cb.Signature = signTestCallback(cb)
+	return cb
 }
 
 func verifyTestCallback(_ context.Context, cb approval.ApprovalCallback) error {
@@ -78,26 +96,8 @@ type approvalTestHarness struct {
 
 func newTestHarness(t *testing.T, approvers []string) *approvalTestHarness {
 	t.Helper()
-	root := t.TempDir()
-
-	pub, priv, err := guard.GenerateEd25519KeyPair()
-	if err != nil {
-		t.Fatalf("generate ed25519 keypair: %v", err)
-	}
-	keyID := guard.Ed25519KeyID(pub)
-	signer, err := guard.NewCapabilityGrantSigner(keyID, "operator-approver", priv)
-	if err != nil {
-		t.Fatalf("new signer: %v", err)
-	}
-	store, err := guard.NewCapabilityGrantStore(root, map[string]ed25519.PublicKey{keyID: pub})
-	if err != nil {
-		t.Fatalf("new grant store: %v", err)
-	}
-	auditLog, err := broker.NewAuditLog(root)
-	if err != nil {
-		t.Fatalf("new audit log: %v", err)
-	}
-	pb, err := broker.NewPrivilegedBroker(store, auditLog)
+	fx := newConfigFixtures(t)
+	pb, err := broker.NewPrivilegedBroker(fx.store, fx.auditLog)
 	if err != nil {
 		t.Fatalf("new privileged broker: %v", err)
 	}
@@ -107,18 +107,18 @@ func newTestHarness(t *testing.T, approvers []string) *approvalTestHarness {
 
 	h := &approvalTestHarness{
 		t:           t,
-		projectRoot: root,
-		grantStore:  store,
-		signer:      signer,
-		auditLog:    auditLog,
+		projectRoot: fx.root,
+		grantStore:  fx.store,
+		signer:      fx.signer,
+		auditLog:    fx.auditLog,
 		privBroker:  pb,
 		now:         time.Now().UTC(),
 	}
 
 	apBridge, err := approval.NewCapabilityApprovalBridge(approval.Config{
-		GrantStore:       store,
-		Signer:           signer,
-		AuditLog:         auditLog,
+		GrantStore:       fx.store,
+		Signer:           fx.signer,
+		AuditLog:         fx.auditLog,
 		AllowedApprovers: approvers,
 		CallbackVerifier: verifyTestCallback,
 		DefaultTTL:       10 * time.Minute,
@@ -143,16 +143,79 @@ func (h *approvalTestHarness) advanceTime(d time.Duration) {
 	h.now = h.now.Add(d)
 }
 
-func TestCapabilityApprovalBridge_FailClosedConfig(t *testing.T) {
+func (h *approvalTestHarness) submitBuildRequest(ctx context.Context, ttl time.Duration) *approval.PendingApproval {
+	h.t.Helper()
+	pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
+		Capability: "container.build",
+		Principal:  "agent-1",
+		Reason:     "build",
+		TTL:        ttl,
+	})
+	if err != nil {
+		h.t.Fatalf("submit: %v", err)
+	}
+	return pending
+}
+
+func (h *approvalTestHarness) assertGrantCount(want int) {
+	h.t.Helper()
+	grants, err := h.grantStore.ListCapabilityGrants(guard.CapabilityGrantFilter{})
+	if err != nil {
+		h.t.Fatalf("list capability grants: %v", err)
+	}
+	if len(grants) != want {
+		h.t.Fatalf("expected %d grants, got %d", want, len(grants))
+	}
+}
+
+func (h *approvalTestHarness) assertAuditDecisionCount(decision string, want int) {
+	h.t.Helper()
+	entries, err := h.auditLog.Query(broker.AuditQueryFilter{Decision: decision})
+	if err != nil {
+		h.t.Fatalf("query audit log for %s: %v", decision, err)
+	}
+	if len(entries) != want {
+		h.t.Fatalf("expected %d %s audit entries, got %d", want, decision, len(entries))
+	}
+}
+
+type configFixtures struct {
+	root     string
+	store    *guard.CapabilityGrantStore
+	signer   *guard.CapabilityGrantSigner
+	auditLog *broker.AuditLog
+}
+
+func newConfigFixtures(t *testing.T) configFixtures {
+	t.Helper()
 	root := t.TempDir()
 	pub, priv, err := guard.GenerateEd25519KeyPair()
 	if err != nil {
 		t.Fatalf("generate keypair: %v", err)
 	}
 	keyID := guard.Ed25519KeyID(pub)
-	signer, _ := guard.NewCapabilityGrantSigner(keyID, "op", priv)
-	store, _ := guard.NewCapabilityGrantStore(root, map[string]ed25519.PublicKey{keyID: pub})
-	auditLog, _ := broker.NewAuditLog(root)
+	signer, err := guard.NewCapabilityGrantSigner(keyID, "operator-approver", priv)
+	if err != nil {
+		t.Fatalf("new signer: %v", err)
+	}
+	store, err := guard.NewCapabilityGrantStore(root, map[string]ed25519.PublicKey{keyID: pub})
+	if err != nil {
+		t.Fatalf("new grant store: %v", err)
+	}
+	auditLog, err := broker.NewAuditLog(root)
+	if err != nil {
+		t.Fatalf("new audit log: %v", err)
+	}
+	return configFixtures{
+		root:     root,
+		store:    store,
+		signer:   signer,
+		auditLog: auditLog,
+	}
+}
+
+func TestCapabilityApprovalBridge_FailClosedConfig(t *testing.T) {
+	fx := newConfigFixtures(t)
 
 	cases := []struct {
 		name string
@@ -160,70 +223,37 @@ func TestCapabilityApprovalBridge_FailClosedConfig(t *testing.T) {
 	}{
 		{
 			name: "nil grant store fails closed",
-			cfg: approval.Config{
-				Signer:           signer,
-				AuditLog:         auditLog,
-				AllowedApprovers: []string{"U_APPROVER_1"},
-				CallbackVerifier: verifyTestCallback,
-			},
+			cfg:  approval.Config{Signer: fx.signer, AuditLog: fx.auditLog, AllowedApprovers: []string{"U_APPROVER_1"}, CallbackVerifier: verifyTestCallback},
 		},
 		{
 			name: "nil signer fails closed",
-			cfg: approval.Config{
-				GrantStore:       store,
-				AuditLog:         auditLog,
-				AllowedApprovers: []string{"U_APPROVER_1"},
-				CallbackVerifier: verifyTestCallback,
-			},
+			cfg:  approval.Config{GrantStore: fx.store, AuditLog: fx.auditLog, AllowedApprovers: []string{"U_APPROVER_1"}, CallbackVerifier: verifyTestCallback},
 		},
 		{
 			name: "nil audit log fails closed",
-			cfg: approval.Config{
-				GrantStore:       store,
-				Signer:           signer,
-				AllowedApprovers: []string{"U_APPROVER_1"},
-				CallbackVerifier: verifyTestCallback,
-			},
+			cfg:  approval.Config{GrantStore: fx.store, Signer: fx.signer, AllowedApprovers: []string{"U_APPROVER_1"}, CallbackVerifier: verifyTestCallback},
 		},
 		{
 			name: "empty allowlist fails closed",
-			cfg: approval.Config{
-				GrantStore:       store,
-				Signer:           signer,
-				AuditLog:         auditLog,
-				CallbackVerifier: verifyTestCallback,
-			},
+			cfg:  approval.Config{GrantStore: fx.store, Signer: fx.signer, AuditLog: fx.auditLog, CallbackVerifier: verifyTestCallback},
 		},
 		{
 			name: "wildcard-only allowlist fails closed",
-			cfg: approval.Config{
-				GrantStore:       store,
-				Signer:           signer,
-				AuditLog:         auditLog,
-				AllowedApprovers: []string{"*", "  "},
-				CallbackVerifier: verifyTestCallback,
-			},
+			cfg:  approval.Config{GrantStore: fx.store, Signer: fx.signer, AuditLog: fx.auditLog, AllowedApprovers: []string{"*", "  "}, CallbackVerifier: verifyTestCallback},
 		},
 		{
 			name: "wildcard-only channel allowlist fails closed",
 			cfg: approval.Config{
-				GrantStore: store,
-				Signer:     signer,
-				AuditLog:   auditLog,
-				AllowedApproversByChannel: map[bridge.Channel][]string{
-					bridge.ChannelSlack: {"*", " "},
-				},
-				CallbackVerifier: verifyTestCallback,
+				GrantStore:                fx.store,
+				Signer:                    fx.signer,
+				AuditLog:                  fx.auditLog,
+				AllowedApproversByChannel: map[bridge.Channel][]string{bridge.ChannelSlack: {"*", " "}},
+				CallbackVerifier:          verifyTestCallback,
 			},
 		},
 		{
 			name: "nil callback verifier fails closed",
-			cfg: approval.Config{
-				GrantStore:       store,
-				Signer:           signer,
-				AuditLog:         auditLog,
-				AllowedApprovers: []string{"U_APPROVER_1"},
-			},
+			cfg:  approval.Config{GrantStore: fx.store, Signer: fx.signer, AuditLog: fx.auditLog, AllowedApprovers: []string{"U_APPROVER_1"}},
 		},
 	}
 
@@ -234,25 +264,26 @@ func TestCapabilityApprovalBridge_FailClosedConfig(t *testing.T) {
 			}
 		})
 	}
+}
 
-	t.Run("defaults applied with channel-only allowlist", func(t *testing.T) {
-		b, err := approval.NewCapabilityApprovalBridge(approval.Config{
-			GrantStore: store,
-			Signer:     signer,
-			AuditLog:   auditLog,
-			AllowedApproversByChannel: map[bridge.Channel][]string{
-				bridge.ChannelSlack:   {" U_SLACK_OPS ", "*"},
-				bridge.ChannelDiscord: {" ", "*"},
-			},
-			CallbackVerifier: verifyTestCallback,
-		})
-		if err != nil {
-			t.Fatalf("expected valid channel-only bridge, got %v", err)
-		}
-		if b.ApprovalGate() == nil || b.ActionRouter() == nil {
-			t.Fatalf("expected non-nil ApprovalGate and ActionRouter")
-		}
+func TestCapabilityApprovalBridge_ChannelOnlyAllowlistDefaults(t *testing.T) {
+	fx := newConfigFixtures(t)
+	b, err := approval.NewCapabilityApprovalBridge(approval.Config{
+		GrantStore: fx.store,
+		Signer:     fx.signer,
+		AuditLog:   fx.auditLog,
+		AllowedApproversByChannel: map[bridge.Channel][]string{
+			bridge.ChannelSlack:   {" U_SLACK_OPS ", "*"},
+			bridge.ChannelDiscord: {" ", "*"},
+		},
+		CallbackVerifier: verifyTestCallback,
 	})
+	if err != nil {
+		t.Fatalf("expected valid channel-only bridge, got %v", err)
+	}
+	if b.ApprovalGate() == nil || b.ActionRouter() == nil {
+		t.Fatalf("expected non-nil ApprovalGate and ActionRouter")
+	}
 }
 
 func TestCapabilityApprovalBridge_EndToEndOmnichannelUnblocksBroker(t *testing.T) {
@@ -356,21 +387,14 @@ func TestCapabilityApprovalBridge_EndToEndOmnichannelUnblocksBroker(t *testing.T
 	}
 }
 
-func TestCapabilityApprovalBridge_AdversarialBoundaries(t *testing.T) {
+func TestCapabilityApprovalBridge_ForgedAndUnauthorizedCallbacks(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("forged callback signature rejected and audited", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-			Reason:     "build",
-		})
-		if err != nil {
-			t.Fatalf("submit: %v", err)
-		}
+		pending := h.submitBuildRequest(ctx, 0)
 
-		_, err = h.bridge.HandleCallback(ctx, approval.ApprovalCallback{
+		_, err := h.bridge.HandleCallback(ctx, approval.ApprovalCallback{
 			ActionID:   "act-forged",
 			ApprovalID: pending.ID,
 			Channel:    bridge.ChannelDiscord,
@@ -381,71 +405,43 @@ func TestCapabilityApprovalBridge_AdversarialBoundaries(t *testing.T) {
 		if !errors.Is(err, approval.ErrCallbackVerificationFailed) {
 			t.Fatalf("expected ErrCallbackVerificationFailed, got %v", err)
 		}
-
-		grants, _ := h.grantStore.ListCapabilityGrants(guard.CapabilityGrantFilter{})
-		if len(grants) != 0 {
-			t.Fatalf("expected 0 grants minted on forged callback, got %d", len(grants))
-		}
-		entries, _ := h.auditLog.Query(broker.AuditQueryFilter{Decision: approval.DecisionApprovalDeniedForged})
-		if len(entries) != 1 {
-			t.Fatalf("expected 1 forged-denial audit entry, got %d", len(entries))
-		}
+		h.assertGrantCount(0)
+		h.assertAuditDecisionCount(approval.DecisionApprovalDeniedForged, 1)
 	})
 
 	t.Run("unauthorized sender rejected and audited", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-			Reason:     "build",
-		})
-		if err != nil {
-			t.Fatalf("submit: %v", err)
-		}
+		pending := h.submitBuildRequest(ctx, 0)
 
-		cb := approval.ApprovalCallback{
+		cb := signedCallback(approval.ApprovalCallback{
 			ActionID:   "act-unauth",
 			ApprovalID: pending.ID,
 			Channel:    bridge.ChannelTeams,
 			ActorID:    "U_ATTACKER",
 			Decision:   bridge.ActionApprove,
-		}
-		cb.Signature = signTestCallback(cb)
-
-		_, err = h.bridge.HandleCallback(ctx, cb)
-		if !errors.Is(err, approval.ErrUnauthorizedApprover) {
+		})
+		if _, err := h.bridge.HandleCallback(ctx, cb); !errors.Is(err, approval.ErrUnauthorizedApprover) {
 			t.Fatalf("expected ErrUnauthorizedApprover, got %v", err)
 		}
-		grants, _ := h.grantStore.ListCapabilityGrants(guard.CapabilityGrantFilter{})
-		if len(grants) != 0 {
-			t.Fatalf("expected 0 grants minted for unauthorized actor, got %d", len(grants))
-		}
-		entries, _ := h.auditLog.Query(broker.AuditQueryFilter{Decision: approval.DecisionApprovalDeniedUnauthorized})
-		if len(entries) != 1 {
-			t.Fatalf("expected 1 unauthorized audit entry, got %d", len(entries))
-		}
+		h.assertGrantCount(0)
+		h.assertAuditDecisionCount(approval.DecisionApprovalDeniedUnauthorized, 1)
 	})
+}
+
+func TestCapabilityApprovalBridge_ReplayExpiryAndRejection(t *testing.T) {
+	ctx := context.Background()
 
 	t.Run("replayed approval rejected with zero duplicate grant", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-			Reason:     "build",
-		})
-		if err != nil {
-			t.Fatalf("submit: %v", err)
-		}
+		pending := h.submitBuildRequest(ctx, 0)
 
-		cb := approval.ApprovalCallback{
+		cb := signedCallback(approval.ApprovalCallback{
 			ActionID:   "act-once-1",
 			ApprovalID: pending.ID,
 			Channel:    bridge.ChannelSlack,
 			ActorID:    "U_APPROVER",
 			Decision:   bridge.ActionApprove,
-		}
-		cb.Signature = signTestCallback(cb)
-
+		})
 		if _, err := h.bridge.HandleCallback(ctx, cb); err != nil {
 			t.Fatalf("first approval failed: %v", err)
 		}
@@ -458,73 +454,41 @@ func TestCapabilityApprovalBridge_AdversarialBoundaries(t *testing.T) {
 		if _, err := h.bridge.HandleCallback(ctx, cb); !errors.Is(err, approval.ErrApprovalAlreadyResolved) {
 			t.Fatalf("expected ErrApprovalAlreadyResolved on second replay, got %v", err)
 		}
-
-		grants, _ := h.grantStore.ListCapabilityGrants(guard.CapabilityGrantFilter{})
-		if len(grants) != 1 {
-			t.Fatalf("expected exactly 1 grant, got %d", len(grants))
-		}
-		entries, _ := h.auditLog.Query(broker.AuditQueryFilter{Decision: approval.DecisionApprovalDeniedReplay})
-		if len(entries) != 2 {
-			t.Fatalf("expected 2 replay denial audit entries, got %d", len(entries))
-		}
+		h.assertGrantCount(1)
+		h.assertAuditDecisionCount(approval.DecisionApprovalDeniedReplay, 2)
 	})
 
 	t.Run("expired approval request rejected and audited", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-			Reason:     "build",
-			TTL:        5 * time.Minute,
-		})
-		if err != nil {
-			t.Fatalf("submit: %v", err)
-		}
+		pending := h.submitBuildRequest(ctx, 5*time.Minute)
 
 		h.advanceTime(6 * time.Minute)
-		cb := approval.ApprovalCallback{
+		cb := signedCallback(approval.ApprovalCallback{
 			ActionID:   "act-expired",
 			ApprovalID: pending.ID,
 			Channel:    bridge.ChannelSMS,
 			ActorID:    "U_APPROVER",
 			Decision:   bridge.ActionApprove,
-		}
-		cb.Signature = signTestCallback(cb)
-
+		})
 		if _, err := h.bridge.HandleCallback(ctx, cb); !errors.Is(err, approval.ErrApprovalExpired) {
 			t.Fatalf("expected ErrApprovalExpired, got %v", err)
 		}
-		grants, _ := h.grantStore.ListCapabilityGrants(guard.CapabilityGrantFilter{})
-		if len(grants) != 0 {
-			t.Fatalf("expected 0 grants on expired approval, got %d", len(grants))
-		}
-		entries, _ := h.auditLog.Query(broker.AuditQueryFilter{Decision: approval.DecisionApprovalExpired})
-		if len(entries) != 1 {
-			t.Fatalf("expected 1 expiry audit entry, got %d", len(entries))
-		}
+		h.assertGrantCount(0)
+		h.assertAuditDecisionCount(approval.DecisionApprovalExpired, 1)
 	})
 
 	t.Run("human rejection records structured denial with zero grant", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-			Reason:     "build",
-		})
-		if err != nil {
-			t.Fatalf("submit: %v", err)
-		}
+		pending := h.submitBuildRequest(ctx, 0)
 
-		cb := approval.ApprovalCallback{
+		cb := signedCallback(approval.ApprovalCallback{
 			ActionID:   "act-reject",
 			ApprovalID: pending.ID,
 			Channel:    bridge.ChannelGeneric,
 			ActorID:    "U_APPROVER",
 			Decision:   bridge.ActionReject,
 			Reason:     "not during freeze window",
-		}
-		cb.Signature = signTestCallback(cb)
-
+		})
 		res, err := h.bridge.HandleCallback(ctx, cb)
 		if err != nil {
 			t.Fatalf("reject failed: %v", err)
@@ -532,10 +496,7 @@ func TestCapabilityApprovalBridge_AdversarialBoundaries(t *testing.T) {
 		if res.Status != approval.StatusRejected || res.Grant != nil {
 			t.Fatalf("expected rejected with nil grant, got %+v", res)
 		}
-		grants, _ := h.grantStore.ListCapabilityGrants(guard.CapabilityGrantFilter{})
-		if len(grants) != 0 {
-			t.Fatalf("expected 0 grants on rejection, got %d", len(grants))
-		}
+		h.assertGrantCount(0)
 		if err := h.auditLog.VerifyChain(); err != nil {
 			t.Fatalf("audit chain verification failed: %v", err)
 		}
@@ -682,7 +643,7 @@ func TestCapabilityApprovalBridge_AccessorsAndNilSafety(t *testing.T) {
 	}
 }
 
-func TestCapabilityApprovalBridge_SubmitRequestValidationAndCloning(t *testing.T) {
+func TestCapabilityApprovalBridge_SubmitRequestValidation(t *testing.T) {
 	h := newTestHarness(t, []string{"U_APPROVER"})
 	ctx := context.Background()
 
@@ -699,34 +660,16 @@ func TestCapabilityApprovalBridge_SubmitRequestValidationAndCloning(t *testing.T
 		name string
 		req  approval.GrantRequest
 	}{
-		{
-			name: "blank capability",
-			req:  approval.GrantRequest{Capability: "  ", Principal: "agent-1"},
-		},
-		{
-			name: "capability with whitespace",
-			req:  approval.GrantRequest{Capability: "container build", Principal: "agent-1"},
-		},
-		{
-			name: "missing principal persona and role",
-			req:  approval.GrantRequest{Capability: "container.build"},
-		},
+		{name: "blank capability", req: approval.GrantRequest{Capability: "  ", Principal: "agent-1"}},
+		{name: "capability with whitespace", req: approval.GrantRequest{Capability: "container build", Principal: "agent-1"}},
+		{name: "missing principal persona and role", req: approval.GrantRequest{Capability: "container.build"}},
 		{
 			name: "invalid lifetime",
-			req: approval.GrantRequest{
-				Capability: "container.build",
-				Principal:  "agent-1",
-				Lifetime:   guard.CapabilityGrantLifetime("forever"),
-			},
+			req:  approval.GrantRequest{Capability: "container.build", Principal: "agent-1", Lifetime: guard.CapabilityGrantLifetime("forever")},
 		},
 		{
 			name: "until lifetime without positive expires_in",
-			req: approval.GrantRequest{
-				Capability: "container.build",
-				Principal:  "agent-1",
-				Lifetime:   guard.LifetimeUntil,
-				ExpiresIn:  0,
-			},
+			req:  approval.GrantRequest{Capability: "container.build", Principal: "agent-1", Lifetime: guard.LifetimeUntil, ExpiresIn: 0},
 		},
 	}
 
@@ -737,6 +680,11 @@ func TestCapabilityApprovalBridge_SubmitRequestValidationAndCloning(t *testing.T
 			}
 		})
 	}
+}
+
+func TestCapabilityApprovalBridge_SubmitRequestIDAndCloning(t *testing.T) {
+	h := newTestHarness(t, []string{"U_APPROVER"})
+	ctx := context.Background()
 
 	t.Run("explicit and duplicate request ID", func(t *testing.T) {
 		req := approval.GrantRequest{
@@ -777,13 +725,10 @@ func TestCapabilityApprovalBridge_SubmitRequestValidationAndCloning(t *testing.T
 		tags := []string{"v1", "release"}
 		nested := map[string]any{"env": "staging", "note": "uses " + extraSecret}
 		pending, card, err := b.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Role:       "release-engineer",
-			Reason:     "deploy with " + extraSecret,
-			Constraints: map[string]any{
-				"tags":   tags,
-				"nested": nested,
-			},
+			Capability:  "container.build",
+			Role:        "release-engineer",
+			Reason:      "deploy with " + extraSecret,
+			Constraints: map[string]any{"tags": tags, "nested": nested},
 		})
 		if err != nil {
 			t.Fatalf("submit: %v", err)
@@ -810,7 +755,7 @@ func TestCapabilityApprovalBridge_SubmitRequestValidationAndCloning(t *testing.T
 	})
 }
 
-func TestCapabilityApprovalBridge_CallbackEdgeCasesAndOverrides(t *testing.T) {
+func TestCapabilityApprovalBridge_CallbackValidationAndExpiry(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("canceled context rejected", func(t *testing.T) {
@@ -824,9 +769,7 @@ func TestCapabilityApprovalBridge_CallbackEdgeCasesAndOverrides(t *testing.T) {
 
 	t.Run("forged callback with empty IDs uses fallback audit fields", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		_, err := h.bridge.HandleCallback(ctx, approval.ApprovalCallback{
-			Signature: "bad-sig",
-		})
+		_, err := h.bridge.HandleCallback(ctx, approval.ApprovalCallback{Signature: "bad-sig"})
 		if !errors.Is(err, approval.ErrCallbackVerificationFailed) {
 			t.Fatalf("expected ErrCallbackVerificationFailed, got %v", err)
 		}
@@ -842,22 +785,20 @@ func TestCapabilityApprovalBridge_CallbackEdgeCasesAndOverrides(t *testing.T) {
 	t.Run("unsupported decision and unknown approval ID", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
 
-		badDecision := approval.ApprovalCallback{
+		badDecision := signedCallback(approval.ApprovalCallback{
 			ApprovalID: "CAPREQ-missing",
 			ActorID:    "U_APPROVER",
 			Decision:   bridge.ActionKind("defer"),
-		}
-		badDecision.Signature = signTestCallback(badDecision)
+		})
 		if _, err := h.bridge.HandleCallback(ctx, badDecision); !errors.Is(err, approval.ErrInvalidRequest) {
 			t.Fatalf("expected ErrInvalidRequest for unsupported decision, got %v", err)
 		}
 
-		notFound := approval.ApprovalCallback{
+		notFound := signedCallback(approval.ApprovalCallback{
 			ApprovalID: "CAPREQ-missing",
 			ActorID:    "U_APPROVER",
 			Decision:   bridge.ActionApprove,
-		}
-		notFound.Signature = signTestCallback(notFound)
+		})
 		if _, err := h.bridge.HandleCallback(ctx, notFound); !errors.Is(err, approval.ErrApprovalNotFound) {
 			t.Fatalf("expected ErrApprovalNotFound, got %v", err)
 		}
@@ -865,78 +806,61 @@ func TestCapabilityApprovalBridge_CallbackEdgeCasesAndOverrides(t *testing.T) {
 
 	t.Run("second callback after expiry records replay denial and returns ErrApprovalExpired", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-			TTL:        2 * time.Minute,
-		})
-		if err != nil {
-			t.Fatalf("submit: %v", err)
-		}
+		pending := h.submitBuildRequest(ctx, 2*time.Minute)
 		h.advanceTime(3 * time.Minute)
 
-		cb := approval.ApprovalCallback{
+		cb := signedCallback(approval.ApprovalCallback{
 			ApprovalID: pending.ID,
 			ActorID:    "U_APPROVER",
 			Decision:   bridge.ActionApprove,
-		}
-		cb.Signature = signTestCallback(cb)
-
+		})
 		if _, err := h.bridge.HandleCallback(ctx, cb); !errors.Is(err, approval.ErrApprovalExpired) {
 			t.Fatalf("expected ErrApprovalExpired on first expired callback, got %v", err)
 		}
 		if _, err := h.bridge.HandleCallback(ctx, cb); !errors.Is(err, approval.ErrApprovalExpired) {
 			t.Fatalf("expected ErrApprovalExpired on replay after expiry, got %v", err)
 		}
-		entries, _ := h.auditLog.Query(broker.AuditQueryFilter{Decision: approval.DecisionApprovalDeniedReplay})
-		if len(entries) != 1 {
-			t.Fatalf("expected 1 replay denial audit entry after expiry, got %d", len(entries))
-		}
+		h.assertAuditDecisionCount(approval.DecisionApprovalDeniedReplay, 1)
 	})
+}
+
+func TestCapabilityApprovalBridge_ChannelScopedAllowlistAndConflict(t *testing.T) {
+	ctx := context.Background()
 
 	t.Run("channel-scoped allowlist and default channel/actionID with empty reject reason", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_GLOBAL"})
 		b, err := approval.NewCapabilityApprovalBridge(approval.Config{
-			GrantStore: h.grantStore,
-			Signer:     h.signer,
-			AuditLog:   h.auditLog,
-			AllowedApproversByChannel: map[bridge.Channel][]string{
-				bridge.ChannelGeneric: {"U_GENERIC_OPS"},
-			},
-			CallbackVerifier: verifyTestCallback,
-			Now:              h.currentTime,
+			GrantStore:                h.grantStore,
+			Signer:                    h.signer,
+			AuditLog:                  h.auditLog,
+			AllowedApproversByChannel: map[bridge.Channel][]string{bridge.ChannelGeneric: {"U_GENERIC_OPS"}},
+			CallbackVerifier:          verifyTestCallback,
+			Now:                       h.currentTime,
 		})
 		if err != nil {
 			t.Fatalf("new channel-scoped bridge: %v", err)
 		}
 
-		pending, _, err := b.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-		})
+		pending, _, err := b.SubmitRequest(ctx, approval.GrantRequest{Capability: "container.build", Principal: "agent-1"})
 		if err != nil {
 			t.Fatalf("submit: %v", err)
 		}
 
-		// Wrong channel must be rejected.
-		wrongCh := approval.ApprovalCallback{
+		wrongCh := signedCallback(approval.ApprovalCallback{
 			ApprovalID: pending.ID,
 			Channel:    bridge.ChannelDiscord,
 			ActorID:    "U_GENERIC_OPS",
 			Decision:   bridge.ActionReject,
-		}
-		wrongCh.Signature = signTestCallback(wrongCh)
+		})
 		if _, err := b.HandleCallback(ctx, wrongCh); !errors.Is(err, approval.ErrUnauthorizedApprover) {
 			t.Fatalf("expected ErrUnauthorizedApprover on wrong channel, got %v", err)
 		}
 
-		// Empty Channel defaults to ChannelGeneric, empty ActionID auto-generates, empty Reason gets default text.
-		okReject := approval.ApprovalCallback{
+		okReject := signedCallback(approval.ApprovalCallback{
 			ApprovalID: pending.ID,
 			ActorID:    "U_GENERIC_OPS",
 			Decision:   bridge.ActionReject,
-		}
-		okReject.Signature = signTestCallback(okReject)
+		})
 		res, err := b.HandleCallback(ctx, okReject)
 		if err != nil {
 			t.Fatalf("expected default-channel reject to succeed, got %v", err)
@@ -946,91 +870,12 @@ func TestCapabilityApprovalBridge_CallbackEdgeCasesAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid lifetime overrides rejected and valid standing override succeeds", func(t *testing.T) {
-		h := newTestHarness(t, []string{"U_APPROVER"})
-
-		// 1. Invalid override lifetime -> ErrInvalidRequest.
-		p1, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-		})
-		if err != nil {
-			t.Fatalf("submit p1: %v", err)
-		}
-		badLifetime := approval.ApprovalCallback{
-			ActionID:   "act-bad-lifetime",
-			ApprovalID: p1.ID,
-			Channel:    bridge.ChannelSlack,
-			ActorID:    "U_APPROVER",
-			Decision:   bridge.ActionApprove,
-			Lifetime:   guard.CapabilityGrantLifetime("bogus"),
-		}
-		badLifetime.Signature = signTestCallback(badLifetime)
-		if _, err := h.bridge.HandleCallback(ctx, badLifetime); !errors.Is(err, approval.ErrInvalidRequest) {
-			t.Fatalf("expected ErrInvalidRequest for invalid override lifetime, got %v", err)
-		}
-
-		// 2. LifetimeUntil without positive ExpiresIn -> ErrInvalidRequest.
-		p2, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-		})
-		if err != nil {
-			t.Fatalf("submit p2: %v", err)
-		}
-		badUntil := approval.ApprovalCallback{
-			ActionID:   "act-bad-until",
-			ApprovalID: p2.ID,
-			Channel:    bridge.ChannelSlack,
-			ActorID:    "U_APPROVER",
-			Decision:   bridge.ActionApprove,
-			Lifetime:   guard.LifetimeUntil,
-			ExpiresIn:  0,
-		}
-		badUntil.Signature = signTestCallback(badUntil)
-		if _, err := h.bridge.HandleCallback(ctx, badUntil); !errors.Is(err, approval.ErrInvalidRequest) {
-			t.Fatalf("expected ErrInvalidRequest for until without expires_in, got %v", err)
-		}
-
-		// 3. Valid standing override with empty pending reason and non-empty callback reason.
-		p3, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-		})
-		if err != nil {
-			t.Fatalf("submit p3: %v", err)
-		}
-		validStanding := approval.ApprovalCallback{
-			ActionID:   "act-valid-standing",
-			ApprovalID: p3.ID,
-			Channel:    bridge.ChannelSlack,
-			ActorID:    "U_APPROVER",
-			Decision:   bridge.ActionApprove,
-			Lifetime:   guard.LifetimeStanding,
-			Reason:     "approved standing via slack",
-		}
-		validStanding.Signature = signTestCallback(validStanding)
-		res, err := h.bridge.HandleCallback(ctx, validStanding)
-		if err != nil {
-			t.Fatalf("expected valid standing approval to succeed, got %v", err)
-		}
-		if res.Grant == nil || res.Grant.Lifetime != guard.LifetimeStanding || res.Grant.Reason != "approved standing via slack" {
-			t.Fatalf("unexpected standing grant: %+v", res.Grant)
-		}
-	})
-
 	t.Run("action router conflict maps to ErrApprovalAlreadyResolved", func(t *testing.T) {
 		h := newTestHarness(t, []string{"U_APPROVER"})
-		pending, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{
-			Capability: "container.build",
-			Principal:  "agent-1",
-		})
-		if err != nil {
-			t.Fatalf("submit: %v", err)
-		}
+		pending := h.submitBuildRequest(ctx, 0)
 
 		// Pre-record an action with the same ActionID for a different approval ID to force ErrActionConflict.
-		_, err = h.bridge.ActionRouter().Route(ctx, bridge.InteractiveAction{
+		_, err := h.bridge.ActionRouter().Route(ctx, bridge.InteractiveAction{
 			Channel:    bridge.ChannelSlack,
 			ActionID:   "act-conflict-shared",
 			ApprovalID: "CAPREQ-other",
@@ -1042,20 +887,72 @@ func TestCapabilityApprovalBridge_CallbackEdgeCasesAndOverrides(t *testing.T) {
 			t.Fatalf("pre-route action: %v", err)
 		}
 
-		cb := approval.ApprovalCallback{
+		cb := signedCallback(approval.ApprovalCallback{
 			ActionID:   "act-conflict-shared",
 			ApprovalID: pending.ID,
 			Channel:    bridge.ChannelSlack,
 			ActorID:    "U_APPROVER",
 			Decision:   bridge.ActionApprove,
-		}
-		cb.Signature = signTestCallback(cb)
+		})
 		if _, err := h.bridge.HandleCallback(ctx, cb); !errors.Is(err, approval.ErrApprovalAlreadyResolved) {
 			t.Fatalf("expected ErrApprovalAlreadyResolved on action conflict, got %v", err)
 		}
-		entries, _ := h.auditLog.Query(broker.AuditQueryFilter{Decision: approval.DecisionApprovalDeniedReplay})
-		if len(entries) != 1 {
-			t.Fatalf("expected 1 replay denial audit entry on conflict, got %d", len(entries))
-		}
+		h.assertAuditDecisionCount(approval.DecisionApprovalDeniedReplay, 1)
 	})
+}
+
+func TestCapabilityApprovalBridge_LifetimeOverrides(t *testing.T) {
+	ctx := context.Background()
+	h := newTestHarness(t, []string{"U_APPROVER"})
+
+	// 1. Invalid override lifetime -> ErrInvalidRequest.
+	p1 := h.submitBuildRequest(ctx, 0)
+	badLifetime := signedCallback(approval.ApprovalCallback{
+		ActionID:   "act-bad-lifetime",
+		ApprovalID: p1.ID,
+		Channel:    bridge.ChannelSlack,
+		ActorID:    "U_APPROVER",
+		Decision:   bridge.ActionApprove,
+		Lifetime:   guard.CapabilityGrantLifetime("bogus"),
+	})
+	if _, err := h.bridge.HandleCallback(ctx, badLifetime); !errors.Is(err, approval.ErrInvalidRequest) {
+		t.Fatalf("expected ErrInvalidRequest for invalid override lifetime, got %v", err)
+	}
+
+	// 2. LifetimeUntil without positive ExpiresIn -> ErrInvalidRequest.
+	p2 := h.submitBuildRequest(ctx, 0)
+	badUntil := signedCallback(approval.ApprovalCallback{
+		ActionID:   "act-bad-until",
+		ApprovalID: p2.ID,
+		Channel:    bridge.ChannelSlack,
+		ActorID:    "U_APPROVER",
+		Decision:   bridge.ActionApprove,
+		Lifetime:   guard.LifetimeUntil,
+		ExpiresIn:  0,
+	})
+	if _, err := h.bridge.HandleCallback(ctx, badUntil); !errors.Is(err, approval.ErrInvalidRequest) {
+		t.Fatalf("expected ErrInvalidRequest for until without expires_in, got %v", err)
+	}
+
+	// 3. Valid standing override with empty pending reason and non-empty callback reason.
+	p3, _, err := h.bridge.SubmitRequest(ctx, approval.GrantRequest{Capability: "container.build", Principal: "agent-1"})
+	if err != nil {
+		t.Fatalf("submit p3: %v", err)
+	}
+	validStanding := signedCallback(approval.ApprovalCallback{
+		ActionID:   "act-valid-standing",
+		ApprovalID: p3.ID,
+		Channel:    bridge.ChannelSlack,
+		ActorID:    "U_APPROVER",
+		Decision:   bridge.ActionApprove,
+		Lifetime:   guard.LifetimeStanding,
+		Reason:     "approved standing via slack",
+	})
+	res, err := h.bridge.HandleCallback(ctx, validStanding)
+	if err != nil {
+		t.Fatalf("expected valid standing approval to succeed, got %v", err)
+	}
+	if res.Grant == nil || res.Grant.Lifetime != guard.LifetimeStanding || res.Grant.Reason != "approved standing via slack" {
+		t.Fatalf("unexpected standing grant: %+v", res.Grant)
+	}
 }

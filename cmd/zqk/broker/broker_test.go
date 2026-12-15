@@ -34,9 +34,25 @@ func runBrokerCmd(t *testing.T, projectRoot string, args ...string) (string, err
 	return stdout.String(), err
 }
 
-func setupHealthyBrokerProject(t *testing.T) (projectRoot string, srv *pkgbroker.SocketServer, auditLog *pkgbroker.AuditLog, store *guard.CapabilityGrantStore) {
+type brokerTestEnv struct {
+	projectRoot string
+	srv         *pkgbroker.SocketServer
+	auditLog    *pkgbroker.AuditLog
+	store       *guard.CapabilityGrantStore
+}
+
+func runDoctorJSON(t *testing.T, projectRoot string, extraArgs ...string) (DoctorReport, string, error) {
 	t.Helper()
-	projectRoot = t.TempDir()
+	args := append([]string{"doctor", "--json"}, extraArgs...)
+	jsonOut, runErr := runBrokerCmd(t, projectRoot, args...)
+	var report DoctorReport
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
+	return report, jsonOut, runErr
+}
+
+func setupHealthyBrokerProject(t *testing.T) brokerTestEnv {
+	t.Helper()
+	projectRoot := t.TempDir()
 
 	pub, priv, err := guard.GenerateEd25519KeyPair()
 	require.NoError(t, err)
@@ -44,7 +60,7 @@ func setupHealthyBrokerProject(t *testing.T) (projectRoot string, srv *pkgbroker
 	signer, err := guard.NewCapabilityGrantSigner(keyID, "ops-approver", priv)
 	require.NoError(t, err)
 
-	store, err = guard.NewCapabilityGrantStore(projectRoot, map[string]ed25519.PublicKey{keyID: pub})
+	store, err := guard.NewCapabilityGrantStore(projectRoot, map[string]ed25519.PublicKey{keyID: pub})
 	require.NoError(t, err)
 
 	_, err = store.IssueCapabilityGrant(guard.IssueCapabilityGrantRequest{
@@ -55,7 +71,7 @@ func setupHealthyBrokerProject(t *testing.T) (projectRoot string, srv *pkgbroker
 	}, signer)
 	require.NoError(t, err)
 
-	auditLog, err = pkgbroker.NewAuditLog(projectRoot)
+	auditLog, err := pkgbroker.NewAuditLog(projectRoot)
 	require.NoError(t, err)
 	_, err = auditLog.Record(pkgbroker.AuditEntry{
 		RequestID:  "BREQ-test-001",
@@ -69,16 +85,23 @@ func setupHealthyBrokerProject(t *testing.T) (projectRoot string, srv *pkgbroker
 	pb, err := pkgbroker.NewPrivilegedBroker(store, auditLog)
 	require.NoError(t, err)
 
-	srv, err = pkgbroker.NewSocketServer(pb, pkgbroker.SocketServerConfig{
+	srv, err := pkgbroker.NewSocketServer(pb, pkgbroker.SocketServerConfig{
 		ProjectRoot: projectRoot,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = srv.Close(ctx)
+		if closeErr := srv.Close(ctx); closeErr != nil {
+			t.Logf("cleanup close broker socket server: %v", closeErr)
+		}
 	})
-	return projectRoot, srv, auditLog, store
+	return brokerTestEnv{
+		projectRoot: projectRoot,
+		srv:         srv,
+		auditLog:    auditLog,
+		store:       store,
+	}
 }
 
 func TestNewBrokerCmd_Subcommands(t *testing.T) {
@@ -91,30 +114,33 @@ func TestNewBrokerCmd_Subcommands(t *testing.T) {
 	assert.True(t, names["doctor"])
 }
 
+func assertHealthySocketReport(t *testing.T, report DoctorReport, expectedPath string) {
+	t.Helper()
+	assert.Equal(t, statusHealthy, report.Status)
+	assert.Equal(t, expectedPath, report.Socket.Path)
+	assert.Equal(t, reachabilityHealthy, report.Socket.Reachability)
+}
+
 func TestBrokerDoctor_HealthySocketAndValidAuditChain(t *testing.T) {
-	projectRoot, srv, _, _ := setupHealthyBrokerProject(t)
+	env := setupHealthyBrokerProject(t)
 
 	// Human output check.
-	humanOut, err := runBrokerCmd(t, projectRoot, "doctor")
+	humanOut, err := runBrokerCmd(t, env.projectRoot, "doctor")
 	require.NoError(t, err)
 	assert.Contains(t, humanOut, "Broker Doctor: HEALTHY")
-	assert.Contains(t, humanOut, srv.SocketPath())
+	assert.Contains(t, humanOut, env.srv.SocketPath())
 	assert.Contains(t, humanOut, "1 active capability grant(s)")
 	assert.Contains(t, humanOut, "hash chain verified")
 
 	// JSON output parity check.
-	jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--json")
+	report, jsonOut, err := runDoctorJSON(t, env.projectRoot)
 	require.NoError(t, err)
-	var report DoctorReport
-	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
-	assert.Equal(t, statusHealthy, report.Status)
-	assert.Equal(t, srv.SocketPath(), report.Socket.Path)
+	assertHealthySocketReport(t, report, env.srv.SocketPath())
 	assert.True(t, report.Socket.Exists)
 	assert.True(t, report.Socket.IsSocket)
 	assert.Equal(t, "0600", report.Socket.Mode)
 	assert.True(t, report.Socket.PermissionsOK)
 	assert.True(t, report.Socket.OwnerMatches)
-	assert.Equal(t, reachabilityHealthy, report.Socket.Reachability)
 	assert.Equal(t, 1, report.CapabilityGrants.ActiveCount)
 	assert.Equal(t, 1, report.CapabilityGrants.TotalCount)
 	assert.True(t, report.AuditChain.IntegrityOK)
@@ -124,17 +150,14 @@ func TestBrokerDoctor_HealthySocketAndValidAuditChain(t *testing.T) {
 }
 
 func TestBrokerDoctor_InsecureSocketPermissionsFailClosed(t *testing.T) {
-	projectRoot, srv, _, _ := setupHealthyBrokerProject(t)
+	env := setupHealthyBrokerProject(t)
 
 	// Weaken socket permissions to 0644 (group/world readable -> must fail closed).
-	require.NoError(t, fileutil.Chmod(srv.SocketPath(), 0o644))
+	require.NoError(t, fileutil.Chmod(env.srv.SocketPath(), 0o644))
 
-	jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--json")
+	report, _, err := runDoctorJSON(t, env.projectRoot)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "insecure socket permissions")
-
-	var report DoctorReport
-	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
 	assert.Equal(t, statusUnhealthy, report.Status)
 	assert.Equal(t, "0644", report.Socket.Mode)
 	assert.False(t, report.Socket.PermissionsOK)
@@ -144,20 +167,17 @@ func TestBrokerDoctor_InsecureSocketPermissionsFailClosed(t *testing.T) {
 }
 
 func TestBrokerDoctor_TamperedAuditChainFailsClosed(t *testing.T) {
-	projectRoot, _, auditLog, _ := setupHealthyBrokerProject(t)
+	env := setupHealthyBrokerProject(t)
 
-	raw, err := fileutil.ReadFile(auditLog.Path())
+	raw, err := fileutil.ReadFile(env.auditLog.Path())
 	require.NoError(t, err)
 	tampered := strings.Replace(string(raw), `"decision":"allowed"`, `"decision":"tampered"`, 1)
 	require.NotEqual(t, string(raw), tampered)
-	require.NoError(t, fileutil.WriteFile(auditLog.Path(), []byte(tampered), 0o600))
+	require.NoError(t, fileutil.WriteFile(env.auditLog.Path(), []byte(tampered), 0o600))
 
-	jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--json")
+	report, _, err := runDoctorJSON(t, env.projectRoot)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "audit chain verification failed")
-
-	var report DoctorReport
-	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
 	assert.Equal(t, statusUnhealthy, report.Status)
 	assert.False(t, report.AuditChain.IntegrityOK)
 	assert.Equal(t, checkFail, report.AuditChain.Status)
@@ -165,13 +185,8 @@ func TestBrokerDoctor_TamperedAuditChainFailsClosed(t *testing.T) {
 }
 
 func TestBrokerDoctor_MissingSocketDegradedNotListening(t *testing.T) {
-	projectRoot := t.TempDir()
-
-	jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--json")
+	report, _, err := runDoctorJSON(t, t.TempDir())
 	require.NoError(t, err)
-
-	var report DoctorReport
-	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
 	assert.Equal(t, statusDegraded, report.Status)
 	assert.False(t, report.Socket.Exists)
 	assert.Equal(t, reachabilityNotListening, report.Socket.Reachability)
@@ -184,16 +199,11 @@ func TestBrokerDoctor_MissingSocketDegradedNotListening(t *testing.T) {
 
 func TestBrokerDoctor_SocketOverrideAndEdgeCases(t *testing.T) {
 	t.Run("explicit --socket flag override points to healthy custom socket", func(t *testing.T) {
-		projectRoot, srv, _, _ := setupHealthyBrokerProject(t)
+		env := setupHealthyBrokerProject(t)
 
-		jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--socket", srv.SocketPath(), "--json")
+		report, _, err := runDoctorJSON(t, env.projectRoot, "--socket", env.srv.SocketPath())
 		require.NoError(t, err)
-
-		var report DoctorReport
-		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
-		assert.Equal(t, statusHealthy, report.Status)
-		assert.Equal(t, srv.SocketPath(), report.Socket.Path)
-		assert.Equal(t, reachabilityHealthy, report.Socket.Reachability)
+		assertHealthySocketReport(t, report, env.srv.SocketPath())
 	})
 
 	t.Run("non-socket regular file fails closed", func(t *testing.T) {
@@ -214,12 +224,9 @@ func TestBrokerDoctor_SocketOverrideAndEdgeCases(t *testing.T) {
 		require.NoError(t, fileutil.WriteFile(blocker, []byte("x"), 0o600))
 		badPath := filepath.Join(blocker, "broker.sock")
 
-		jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--socket", badPath, "--json")
+		report, _, err := runDoctorJSON(t, projectRoot, "--socket", badPath)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unable to stat socket")
-
-		var report DoctorReport
-		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
 		assert.Equal(t, statusUnhealthy, report.Status)
 		assert.Equal(t, reachabilityUnreachable, report.Socket.Reachability)
 		assert.Equal(t, checkFail, report.Socket.Status)
@@ -230,7 +237,11 @@ func TestBrokerDoctor_SocketOverrideAndEdgeCases(t *testing.T) {
 		// Use a short /tmp dir to stay under the macOS 104-byte Unix socket sun_path limit.
 		sockDir, err := fileutil.MkdirTemp("/tmp", "zqkbrk-")
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = fileutil.RemoveAll(sockDir) })
+		t.Cleanup(func() {
+			if rmErr := fileutil.RemoveAll(sockDir); rmErr != nil {
+				t.Logf("cleanup remove temp socket dir %s: %v", sockDir, rmErr)
+			}
+		})
 		staleSock := filepath.Join(sockDir, "stale.sock")
 
 		ln, err := net.Listen("unix", staleSock)
@@ -241,11 +252,8 @@ func TestBrokerDoctor_SocketOverrideAndEdgeCases(t *testing.T) {
 		require.NoError(t, fileutil.Chmod(staleSock, 0o600))
 		require.NoError(t, unixLn.Close())
 
-		jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--socket", staleSock, "--json")
+		report, _, err := runDoctorJSON(t, projectRoot, "--socket", staleSock)
 		require.NoError(t, err)
-
-		var report DoctorReport
-		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
 		assert.Equal(t, statusDegraded, report.Status)
 		assert.True(t, report.Socket.Exists)
 		assert.True(t, report.Socket.IsSocket)
@@ -256,8 +264,7 @@ func TestBrokerDoctor_SocketOverrideAndEdgeCases(t *testing.T) {
 	})
 
 	t.Run("human output renders warnings and n/a mode when socket missing", func(t *testing.T) {
-		projectRoot := t.TempDir()
-		humanOut, err := runBrokerCmd(t, projectRoot, "doctor")
+		humanOut, err := runBrokerCmd(t, t.TempDir(), "doctor")
 		require.NoError(t, err)
 		assert.Contains(t, humanOut, "Broker Doctor: DEGRADED")
 		assert.Contains(t, humanOut, "mode=n/a")
@@ -265,38 +272,37 @@ func TestBrokerDoctor_SocketOverrideAndEdgeCases(t *testing.T) {
 	})
 }
 
+func assertStoreAndAuditFailed(t *testing.T, report DoctorReport) {
+	t.Helper()
+	assert.Equal(t, statusUnhealthy, report.Status)
+	assert.Equal(t, checkFail, report.CapabilityGrants.Status)
+	assert.Equal(t, checkFail, report.AuditChain.Status)
+}
+
 func TestBrokerDoctor_StoreAndAuditInitFailures(t *testing.T) {
 	t.Run("non-directory .zqk fails grant store and audit verification", func(t *testing.T) {
 		projectRoot := t.TempDir()
 		require.NoError(t, fileutil.WriteFile(filepath.Join(projectRoot, ".zqk"), []byte("not-a-dir"), 0o600))
 
-		jsonOut, err := runBrokerCmd(t, projectRoot, "doctor", "--json")
+		report, _, err := runDoctorJSON(t, projectRoot)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "capability grant store error")
 		assert.Contains(t, err.Error(), "audit chain verification failed")
-
-		var report DoctorReport
-		require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
-		assert.Equal(t, statusUnhealthy, report.Status)
-		assert.Equal(t, checkFail, report.CapabilityGrants.Status)
-		assert.Equal(t, checkFail, report.AuditChain.Status)
+		assertStoreAndAuditFailed(t, report)
 		assert.False(t, report.AuditChain.IntegrityOK)
 		assert.GreaterOrEqual(t, len(report.Failures), 2)
 	})
 
 	t.Run("empty project root fails audit log and grant store initialization", func(t *testing.T) {
 		report := RunDoctor(context.Background(), "", filepath.Join(t.TempDir(), "missing.sock"))
-		assert.Equal(t, statusUnhealthy, report.Status)
-		assert.Equal(t, checkFail, report.CapabilityGrants.Status)
-		assert.Equal(t, checkFail, report.AuditChain.Status)
+		assertStoreAndAuditFailed(t, report)
 		assert.Contains(t, report.AuditChain.Detail, "audit log initialization failed")
 	})
 }
 
 func TestBrokerDoctor_CLIRootResolutionAndHelperBoundaries(t *testing.T) {
 	t.Run("unknown flag fails parsing", func(t *testing.T) {
-		projectRoot := t.TempDir()
-		_, err := runBrokerCmd(t, projectRoot, "doctor", "--no-such-flag")
+		_, err := runBrokerCmd(t, t.TempDir(), "doctor", "--no-such-flag")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unknown flag")
 	})
@@ -306,10 +312,8 @@ func TestBrokerDoctor_CLIRootResolutionAndHelperBoundaries(t *testing.T) {
 		require.NoError(t, fileutil.MkdirAll(filepath.Join(bareDir, ".zqk"), 0o755))
 		t.Chdir(bareDir)
 
-		out, err := runBrokerCmd(t, "", "doctor", "--json")
+		report, _, err := runDoctorJSON(t, "")
 		require.NoError(t, err)
-		var report DoctorReport
-		require.NoError(t, json.Unmarshal([]byte(out), &report))
 		assert.Equal(t, statusDegraded, report.Status)
 	})
 
