@@ -14,7 +14,7 @@ func TestObjectCommandAliases(t *testing.T) {
 	expectAliases := map[string][]string{
 		"get":    {"show", "view"},
 		"list":   {"ls", "find"},
-		"create": {"add", "new"},
+		"create": {"add"},
 		"update": {"edit"},
 		"delete": {"rm", "remove"},
 	}

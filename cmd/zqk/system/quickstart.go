@@ -90,7 +90,9 @@ func docsGuideLine(projectRoot string) string {
 // onboarding and bootstrap walkthrough for new projects and contributors.
 func NewQuickstartCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewSystemQuickstartCommandBuilder()
-	cmd.Aliases = []string{"quick-start", "start-here"}
+	// "start-here" is the tutorial command (`zqk system start-here`), not this guide.
+	// Aliasing it here is shadowed by that command under `zqk system`.
+	cmd.Aliases = []string{"quick-start"}
 	if cmd.Flags().Lookup("format") == nil {
 		cmd.Flags().StringP("format", "f", "text", "Output format (text|json|yaml)")
 	}

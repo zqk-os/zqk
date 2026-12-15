@@ -114,12 +114,15 @@ func TestDocCoherency_CRIT_CLI_CommandsValid(t *testing.T) {
 	}
 	text := string(content)
 
-	// Ensure alias relationship is explicitly noted
+	// Ensure alias relationship is explicitly noted, and start-here stays a distinct tutorial.
 	if !strings.Contains(text, "alias for zqk system init") {
 		t.Errorf("COMMUNITY_FIRST_RUN.md does not document zqk init as alias for zqk system init")
 	}
-	if !strings.Contains(text, "alias: zqk system start-here") {
-		t.Errorf("COMMUNITY_FIRST_RUN.md does not document quickstart/start-here alias relationship")
+	if !strings.Contains(text, "alias: zqk quick-start") {
+		t.Errorf("COMMUNITY_FIRST_RUN.md does not document zqk quickstart alias zqk quick-start")
+	}
+	if !strings.Contains(text, "zqk system start-here") {
+		t.Errorf("COMMUNITY_FIRST_RUN.md does not document zqk system start-here as its own command")
 	}
 }
 

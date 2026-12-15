@@ -29,7 +29,9 @@ func NewCreateCmd() *cobra.Command {
 	// Use generated builder from spec
 	cmd := bldr_cli_cmd_v1.NewObjectCreateCommandBuilder()
 	cli.BindAsyncProgress(cmd, runCreate)
-	cmd.Aliases = []string{"add", "new"}
+	// "new" is the mint command (`zqk object new` / `zqk new`), not a create alias.
+	// Keeping it here is shadowed by that command and advertises a path that does not run create.
+	cmd.Aliases = []string{"add"}
 	configureKindPositionalValidation(cmd, true)
 
 	return cmd

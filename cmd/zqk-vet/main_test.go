@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,23 @@ import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vet"
 )
+
+func TestRunMain_ConfigSyncNoShadowedAliases(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err)
+	if !fileutil.Exists(filepath.Join(root, "go.mod")) {
+		t.Fatalf("expected module root at %s", root)
+	}
+
+	var stdout, stderr bytes.Buffer
+	_ = runMain([]string{"--root", root, "--suite", "config_sync"}, &stdout, &stderr)
+	// go test registers the admin surface (testing.Testing()), so command_specs
+	// may report missing admin specs. Those errors are outside this gate.
+	// Shadowed alias warnings are the acceptance criterion for the shipping tree.
+	if strings.Contains(stdout.String(), "shadowed") || strings.Contains(stderr.String(), "shadowed") {
+		t.Fatalf("config_sync still reports shadowed aliases:\nstdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String())
+	}
+}
 
 func TestRunMain_Help(t *testing.T) {
 	var stdout, stderr bytes.Buffer

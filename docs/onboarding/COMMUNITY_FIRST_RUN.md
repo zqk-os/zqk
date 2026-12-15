@@ -114,7 +114,8 @@ See [Sovereign Air-Gapped AI Engineering Specification](../architecture/SOVEREIG
 zqk test-drive                                    # Guided interactive tour of the Knowledge Kernel & swarm execution
 zqk init                                          # Greenfield setup (skip if .zqk/ exists)
 zqk system agent-onboard                          # Detect IDE/Ollama, prime rules, & seat agent
-zqk quickstart                                    # Walkthrough (alias: zqk system start-here)
+zqk quickstart                                    # Bootstrap walkthrough (alias: zqk quick-start)
+zqk system start-here                             # Object-first onboarding tutorial
 zqk workflow whats-next                           # Discover active plan and shovel-ready tasks
 zqk do                                            # Autonomously claim and execute work
 zqk ui -w                                         # Launch visual Web Studio (timeline & DAG)
@@ -225,7 +226,7 @@ zqk grep "error" -f compact --max-tokens 2000  # Compact token-budgeted output f
 
 ## After green
 
-1. `zqk quickstart` — same text as `zqk system start-here`. See [`QUICKSTART.md`](./QUICKSTART.md).
+1. `zqk quickstart` — bootstrap walkthrough (`zqk quick-start`). `zqk system start-here` is the separate object-first tutorial. See [`QUICKSTART.md`](./QUICKSTART.md).
 2. `zqk new <kind>` — mint goals, priority plans, requirements, or atomic backlog items (`zqk new goal`, `zqk new plan`, `zqk new req`, `zqk new bli`).
 3. `zqk ci init` — scaffold zero-config GitHub Actions CI/CD and Homebrew formula.
 4. `zqk swarm dispatch` — one-click autonomous worker swarm dispatch with token budgeting and AST verification.
