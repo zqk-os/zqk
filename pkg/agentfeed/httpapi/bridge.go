@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -28,7 +27,6 @@ const (
 	headerContentType           = "Content-Type"
 	headerXForwardedProto       = "X-Forwarded-Proto"
 	headerXForwardedHost        = "X-Forwarded-Host"
-	mediaTypeFormURLEncoded     = "application/x-www-form-urlencoded"
 	schemeHTTP                  = "http"
 	schemeHTTPS                 = "https"
 	fieldKeyChannel             = "channel"
@@ -69,34 +67,57 @@ func (s *Server) DispatchBridgeEgress(ctx context.Context, msg bridge.EgressMess
 	return s.cfg.EgressRouter.Dispatch(dispatchCtx, msg)
 }
 
-func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
+type bridgePostSpec struct {
+	pathPrefix      string
+	channelRequired string
+	readBodyErr     string
+	bodyTooLarge    string
+	bodyRequired    string
+}
+
+var bridgeIngressPostSpec = bridgePostSpec{
+	pathPrefix:      pathBridgePrefix,
+	channelRequired: "bridge channel path parameter is required",
+	readBodyErr:     "read bridge payload",
+	bodyTooLarge:    "bridge payload exceeds maximum allowed size (1 MiB)",
+	bodyRequired:    "bridge payload is required",
+}
+
+func parseBridgeChannelPost(w http.ResponseWriter, r *http.Request, spec bridgePostSpec) (string, []byte, bool) {
 	if r.Method != http.MethodPost {
-		writeErr(w, http.StatusMethodNotAllowed, "POST required")
-		return
+		writeErr(w, http.StatusMethodNotAllowed, errMsgBridgeActionMethodNotAllowed)
+		return "", nil, false
 	}
-	rawChannel := strings.TrimPrefix(r.URL.Path, pathBridgePrefix)
-	channel := strings.TrimSpace(rawChannel)
+	channel := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, spec.pathPrefix))
 	if channel == "" || strings.Contains(channel, "/") {
-		writeErr(w, http.StatusBadRequest, "bridge channel path parameter is required")
-		return
+		writeErr(w, http.StatusBadRequest, spec.channelRequired)
+		return "", nil, false
 	}
 	if err := validateSafeField(fieldKeyChannel, channel); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
-		return
+		return "", nil, false
 	}
 
 	defer r.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, errfmt.Newf("read bridge payload").Wrap(err).Error())
-		return
+		writeErr(w, http.StatusBadRequest, errfmt.Newf("%s", spec.readBodyErr).Wrap(err).Error())
+		return "", nil, false
 	}
 	if len(body) > maxBodyBytes {
-		writeErr(w, http.StatusRequestEntityTooLarge, "bridge payload exceeds maximum allowed size (1 MiB)")
-		return
+		writeErr(w, http.StatusRequestEntityTooLarge, spec.bodyTooLarge)
+		return "", nil, false
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
-		writeErr(w, http.StatusBadRequest, "bridge payload is required")
+		writeErr(w, http.StatusBadRequest, spec.bodyRequired)
+		return "", nil, false
+	}
+	return channel, body, true
+}
+
+func (s *Server) handleBridgeIngress(w http.ResponseWriter, r *http.Request) {
+	channel, body, ok := parseBridgeChannelPost(w, r, bridgeIngressPostSpec)
+	if !ok {
 		return
 	}
 
@@ -356,15 +377,7 @@ func redactCommandAuditEntries(entries []bridge.CommandAuditEntry) []bridge.Comm
 }
 
 func isFormURLEncoded(contentType string) bool {
-	ct := strings.TrimSpace(contentType)
-	if ct == "" {
-		return false
-	}
-	mediaType, _, err := mime.ParseMediaType(ct)
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(mediaType, mediaTypeFormURLEncoded)
+	return bridge.IsFormURLEncoded(contentType)
 }
 
 func resolveBridgeRequestURL(r *http.Request) string {

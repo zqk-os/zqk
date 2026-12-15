@@ -383,6 +383,23 @@ func (g *SecurityGate) RegisterDiscordVerifier(publicKeyHex string, replay Repla
 	return g.RegisterVerifier(NewDiscordSignatureVerifier(publicKeyHex, replay))
 }
 
+// VerifySignature performs fail-closed cryptographic signature verification for input.Channel
+// without consulting the sender allowlist. Interactive callback routes use this to reject forged
+// or unsigned requests before parsing or routing through ActionRouter.
+func (g *SecurityGate) VerifySignature(input WebhookVerifyInput) error {
+	if g == nil {
+		return ErrVerifierNotConfigured
+	}
+	ch := normalizeChannel(input.Channel)
+	g.mu.RLock()
+	verifier, ok := g.verifiers[ch]
+	g.mu.RUnlock()
+	if !ok || verifier == nil {
+		return errfmt.Newf("channel=%q", ch).Wrap(ErrVerifierNotConfigured)
+	}
+	return verifier.Verify(input)
+}
+
 // Authorize performs fail-closed signature verification followed by explicit sender allowlist resolution.
 func (g *SecurityGate) Authorize(input WebhookVerifyInput) (IdentityBinding, error) {
 	if g == nil {
