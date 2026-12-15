@@ -27,6 +27,20 @@ const (
 	notifyTestDefaultTitle = "Bridge alert test"
 	notifyTestEventPrefix  = "notify-test-"
 	notifyTestAgentID      = "bridge_notify_test"
+
+	errFmtMissingRulesFile = "missing required --%s (or %s environment variable)"
+	errFmtLoadAlertRules   = "load alert rules: %s"
+	errFmtInvalidEventKind = "invalid --%s %q: must be a concrete event kind"
+	errFmtNotifyTestEgress = "bridge notify-test egress: %s"
+	errFmtNoEgressChannels = "no outbound bridge egress channels configured; set ZQK_BRIDGE_* egress credentials or pass --%s"
+	errFmtInvalidSeverity  = "invalid --%s %q: must be info, warning, or critical"
+	errFmtInitAlertRouter  = "initialize alert router: %s"
+
+	bridgeOutKeyDigestEnabled        = "digest_enabled"
+	bridgeOutKeyCredentialsRedacted  = "credentials_redacted"
+	bridgeOutKeySuppressedQuietHours = "suppressed_quiet_hours"
+	bridgeOutKeySuppressedDedup      = "suppressed_dedup"
+	bridgeOutKeySuppressedRateLimit  = "suppressed_rate_limit"
 )
 
 var (
@@ -81,13 +95,22 @@ func loadValidatedAlertRuleSet(rawPath string) (string, *notify.RuleSet, error) 
 		return "", nil, err
 	}
 	if rulesPath == "" {
-		return "", nil, errfmt.Errorf("missing required --%s (or %s environment variable)", bridgeFlagRulesFile, envBridgeAlertRulesFile)
+		return "", nil, errfmt.Errorf(errFmtMissingRulesFile, bridgeFlagRulesFile, envBridgeAlertRulesFile)
 	}
 	rs, err := notify.LoadRuleSet(rulesPath)
 	if err != nil {
-		return "", nil, errfmt.Errorf("load alert rules: %s", bridge.RedactString(err.Error()))
+		return "", nil, errfmt.Errorf(errFmtLoadAlertRules, bridge.RedactString(err.Error()))
 	}
 	return rulesPath, rs, nil
+}
+
+func loadAlertRuleSetFromCmd(cmd *cobra.Command) (string, *notify.RuleSet, error) {
+	var flags clipkg.FlagBag
+	rawRulesFile := flags.String(cmd, bridgeFlagRulesFile)
+	if err := flags.Err(); err != nil {
+		return "", nil, err
+	}
+	return loadValidatedAlertRuleSet(rawRulesFile)
 }
 
 func summarizeAlertRules(rs *notify.RuleSet) ([]redactedAlertRuleSummary, int) {
@@ -128,26 +151,20 @@ func summarizeAlertRules(rs *notify.RuleSet) ([]redactedAlertRuleSummary, int) {
 
 func runFeedBridgeRules(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, _ *cli.Processor) error {
-		var flags clipkg.FlagBag
-		rawRulesFile := flags.String(cmd, bridgeFlagRulesFile)
-		if err := flags.Err(); err != nil {
-			return err
-		}
-
-		rulesPath, rs, err := loadValidatedAlertRuleSet(rawRulesFile)
+		rulesPath, rs, err := loadAlertRuleSetFromCmd(cmd)
 		if err != nil {
 			return err
 		}
 
 		summaries, enabledCount := summarizeAlertRules(rs)
 		out := map[string]any{
-			"rules_file":           bridge.RedactString(rulesPath),
-			"version":              rs.Version,
-			"digest_enabled":       rs.DigestEnabled,
-			"total_rules":          len(summaries),
-			"enabled_rules":        enabledCount,
-			"credentials_redacted": true,
-			"rules":                summaries,
+			"rules_file":                    bridge.RedactString(rulesPath),
+			"version":                       rs.Version,
+			bridgeOutKeyDigestEnabled:       rs.DigestEnabled,
+			"total_rules":                   len(summaries),
+			"enabled_rules":                 enabledCount,
+			bridgeOutKeyCredentialsRedacted: true,
+			"rules":                         summaries,
 		}
 		return cli.FormatOutput(cmd, out)
 	})(cmd, args)
@@ -156,7 +173,7 @@ func runFeedBridgeRules(cmd *cobra.Command, args []string) error {
 func validateNotifyTestEventKind(raw string) (notify.EventKind, error) {
 	kind := notify.NormalizeEventKind(raw)
 	if !kind.Valid() || kind == notify.EventKindWildcard {
-		return "", errfmt.Errorf("invalid --%s %q: must be a concrete event kind", bridgeFlagEvent, raw)
+		return "", errfmt.Errorf(errFmtInvalidEventKind, bridgeFlagEvent, raw)
 	}
 	return kind, nil
 }
@@ -182,44 +199,63 @@ func resolveNotifyTestDispatcher(dryRun bool) (notify.Dispatcher, error) {
 	}
 	egressRouter, _, err := bridgeNotifyEgressFn()
 	if err != nil {
-		return nil, errfmt.Errorf("bridge notify-test egress: %s", bridge.RedactString(err.Error()))
+		return nil, errfmt.Errorf(errFmtNotifyTestEgress, bridge.RedactString(err.Error()))
 	}
 	if egressRouter == nil {
-		return nil, errfmt.Errorf("no outbound bridge egress channels configured; set ZQK_BRIDGE_* egress credentials or pass --%s", bridgeFlagDryRun)
+		return nil, errfmt.Errorf(errFmtNoEgressChannels, bridgeFlagDryRun)
 	}
 	return notify.NewEgressRouterDispatcher(egressRouter), nil
 }
 
+type notifyTestFlags struct {
+	eventKind notify.EventKind
+	severity  notify.Severity
+	title     string
+	dryRun    bool
+}
+
+func parseNotifyTestFlags(cmd *cobra.Command) (notifyTestFlags, error) {
+	var flags clipkg.FlagBag
+	rawEvent := flags.String(cmd, bridgeFlagEvent)
+	rawSeverity := flags.String(cmd, bridgeFlagSeverity)
+	rawTitle := flags.String(cmd, bridgeFlagTitle)
+	dryRun := flags.Bool(cmd, bridgeFlagDryRun)
+	if err := flags.Err(); err != nil {
+		return notifyTestFlags{}, err
+	}
+
+	evKind, err := validateNotifyTestEventKind(rawEvent)
+	if err != nil {
+		return notifyTestFlags{}, err
+	}
+	sev, err := notify.ParseSeverity(rawSeverity)
+	if err != nil {
+		return notifyTestFlags{}, errfmt.Errorf(errFmtInvalidSeverity, bridgeFlagSeverity, rawSeverity)
+	}
+	title := strings.TrimSpace(rawTitle)
+	if title == "" {
+		title = notifyTestDefaultTitle
+	}
+	return notifyTestFlags{
+		eventKind: evKind,
+		severity:  sev,
+		title:     title,
+		dryRun:    dryRun,
+	}, nil
+}
+
 func runFeedBridgeNotifyTest(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
-		var flags clipkg.FlagBag
-		rawRulesFile := flags.String(cmd, bridgeFlagRulesFile)
-		rawEvent := flags.String(cmd, bridgeFlagEvent)
-		rawSeverity := flags.String(cmd, bridgeFlagSeverity)
-		rawTitle := flags.String(cmd, bridgeFlagTitle)
-		dryRun := flags.Bool(cmd, bridgeFlagDryRun)
-		if err := flags.Err(); err != nil {
+		rulesPath, rs, err := loadAlertRuleSetFromCmd(cmd)
+		if err != nil {
+			return err
+		}
+		opts, err := parseNotifyTestFlags(cmd)
+		if err != nil {
 			return err
 		}
 
-		rulesPath, rs, err := loadValidatedAlertRuleSet(rawRulesFile)
-		if err != nil {
-			return err
-		}
-		evKind, err := validateNotifyTestEventKind(rawEvent)
-		if err != nil {
-			return err
-		}
-		sev, err := notify.ParseSeverity(rawSeverity)
-		if err != nil {
-			return errfmt.Errorf("invalid --%s %q: must be info, warning, or critical", bridgeFlagSeverity, rawSeverity)
-		}
-		title := strings.TrimSpace(rawTitle)
-		if title == "" {
-			title = notifyTestDefaultTitle
-		}
-
-		dispatcher, err := resolveNotifyTestDispatcher(dryRun)
+		dispatcher, err := resolveNotifyTestDispatcher(opts.dryRun)
 		if err != nil {
 			return err
 		}
@@ -229,16 +265,16 @@ func runFeedBridgeNotifyTest(cmd *cobra.Command, args []string) error {
 			Clock:      bridgeNotifyNow,
 		})
 		if err != nil {
-			return errfmt.Errorf("initialize alert router: %s", bridge.RedactString(err.Error()))
+			return errfmt.Errorf(errFmtInitAlertRouter, bridge.RedactString(err.Error()))
 		}
 
 		now := bridgeNotifyNow().UTC()
 		ev := notify.AlertEvent{
 			ID:        notifyTestEventPrefix + strconv.FormatInt(now.UnixNano(), 10),
-			Kind:      evKind,
-			Severity:  sev,
-			Title:     title,
-			Body:      title,
+			Kind:      opts.eventKind,
+			Severity:  opts.severity,
+			Title:     opts.title,
+			Body:      opts.title,
 			AgentID:   notifyTestAgentID,
 			Timestamp: now,
 		}
@@ -246,19 +282,19 @@ func runFeedBridgeNotifyTest(cmd *cobra.Command, args []string) error {
 		redactedOutcomes := redactDispatchOutcomes(report.Outcomes)
 
 		out := map[string]any{
-			"rules_file":             bridge.RedactString(rulesPath),
-			"dry_run":                dryRun,
-			"event_id":               report.EventID,
-			"event_kind":             string(evKind),
-			"severity":               string(sev),
-			"title":                  bridge.RedactString(title),
-			"matched_rules":          report.MatchedRules,
-			"sent":                   report.Sent,
-			"suppressed_quiet_hours": report.SuppressedQuietHours,
-			"suppressed_dedup":       report.SuppressedDedup,
-			"suppressed_rate_limit":  report.SuppressedRateLimit,
-			"failed":                 report.Failed,
-			"credentials_redacted":   true,
+			"rules_file":                     bridge.RedactString(rulesPath),
+			"dry_run":                        opts.dryRun,
+			"event_id":                       report.EventID,
+			"event_kind":                     string(opts.eventKind),
+			"severity":                       string(opts.severity),
+			"title":                          bridge.RedactString(opts.title),
+			"matched_rules":                  report.MatchedRules,
+			"sent":                           report.Sent,
+			bridgeOutKeySuppressedQuietHours: report.SuppressedQuietHours,
+			bridgeOutKeySuppressedDedup:      report.SuppressedDedup,
+			bridgeOutKeySuppressedRateLimit:  report.SuppressedRateLimit,
+			"failed":                         report.Failed,
+			bridgeOutKeyCredentialsRedacted:  true,
 		}
 		if len(redactedOutcomes) > 0 {
 			out["outcomes"] = redactedOutcomes
