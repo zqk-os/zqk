@@ -92,99 +92,43 @@ type javaLexerState struct {
 	inTextBlock    bool
 }
 
-func (s *javaLexerState) sanitizeLine(raw []byte) string {
+func (s *javaLexerState) scanTextBlock(raw, out []byte, i int) int {
 	n := len(raw)
-	if n == 0 {
-		return ""
+	if raw[i] == '\\' && i+1 < n {
+		out[i], out[i+1] = ' ', ' '
+		return i + 2
 	}
-	out := make([]byte, n)
-	for i := 0; i < n; {
-		if s.inBlockComment {
-			if raw[i] == '*' && i+1 < n && raw[i+1] == '/' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = false
-				i += 2
-				continue
-			}
-			out[i] = ' '
-			i++
-			continue
-		}
-
-		if s.inTextBlock {
-			if raw[i] == '\\' && i+1 < n {
-				out[i] = ' '
-				out[i+1] = ' '
-				i += 2
-				continue
-			}
-			if raw[i] == '"' && i+2 < n && raw[i+1] == '"' && raw[i+2] == '"' {
-				out[i] = '"'
-				out[i+1] = '"'
-				out[i+2] = '"'
-				s.inTextBlock = false
-				i += 3
-				continue
-			}
-			out[i] = ' '
-			i++
-			continue
-		}
-
-		ch := raw[i]
-		if ch == '/' && i+1 < n {
-			next := raw[i+1]
-			if next == '/' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-			if next == '*' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = true
-				i += 2
-				continue
-			}
-		}
-
-		if ch == '"' && i+2 < n && raw[i+1] == '"' && raw[i+2] == '"' {
-			out[i] = '"'
-			out[i+1] = '"'
-			out[i+2] = '"'
-			s.inTextBlock = true
-			i += 3
-			continue
-		}
-
-		if ch == '"' || ch == '\'' {
-			quote := ch
-			out[i] = quote
-			i++
-			for i < n {
-				if raw[i] == '\\' && i+1 < n {
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				if raw[i] == quote {
-					out[i] = quote
-					i++
-					break
-				}
-				out[i] = ' '
-				i++
-			}
-			continue
-		}
-
-		out[i] = ch
-		i++
+	if isTripleQuoteAt(raw, i) {
+		out[i], out[i+1], out[i+2] = '"', '"', '"'
+		s.inTextBlock = false
+		return i + 3
 	}
-	return string(out)
+	out[i] = ' '
+	return i + 1
+}
+
+func (s *javaLexerState) sanitizeLine(raw []byte) string {
+	return sanitizeASTLine(raw, s.stepLine)
+}
+
+func (s *javaLexerState) stepLine(raw, out []byte, i int) (int, bool) {
+	if s.inBlockComment {
+		return scanCStyleBlockComment(raw, out, i, &s.inBlockComment), false
+	}
+	if s.inTextBlock {
+		return s.scanTextBlock(raw, out, i), false
+	}
+	if next, stop, ok := tryConsumeCStyleComment(raw, out, i, &s.inBlockComment); ok {
+		return next, stop
+	}
+
+	if isTripleQuoteAt(raw, i) {
+		out[i], out[i+1], out[i+2] = '"', '"', '"'
+		s.inTextBlock = true
+		return i + 3, false
+	}
+
+	return stepQuotedOrCopy(raw, out, i)
 }
 
 type javaTypeScope struct {

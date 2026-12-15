@@ -196,7 +196,7 @@ func (s *shellLexerState) stepLine(raw, out []byte, i int, pendingDelim *string,
 	}
 
 	if ch == '"' {
-		return consumeCppQuotedLiteral(raw, out, i), false
+		return consumeCStyleQuotedLiteral(raw, out, i), false
 	}
 
 	if ch == '<' && i+1 < n && raw[i+1] == '<' && *pendingDelim == "" {

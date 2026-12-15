@@ -140,17 +140,6 @@ func endsWithLineContinuation(raw []byte) bool {
 	return len(trimmed) > 0 && trimmed[len(trimmed)-1] == '\\'
 }
 
-func (s *cppLexerState) scanBlockComment(raw, out []byte, i int) int {
-	if raw[i] == '*' && i+1 < len(raw) && raw[i+1] == '/' {
-		out[i] = ' '
-		out[i+1] = ' '
-		s.inBlockComment = false
-		return i + 2
-	}
-	out[i] = ' '
-	return i + 1
-}
-
 func (s *cppLexerState) scanRawString(raw, out []byte, i int) int {
 	if len(s.rawStringEnd) > 0 && bytes.HasPrefix(raw[i:], s.rawStringEnd) {
 		endLen := len(s.rawStringEnd)
@@ -166,34 +155,11 @@ func (s *cppLexerState) scanRawString(raw, out []byte, i int) int {
 	return i + 1
 }
 
-func consumeCppQuotedLiteral(raw, out []byte, i int) int {
-	n := len(raw)
-	quote := raw[i]
-	out[i] = quote
-	i++
-	for i < n {
-		if raw[i] == '\\' && i+1 < n {
-			out[i] = ' '
-			out[i+1] = ' '
-			i += 2
-			continue
-		}
-		if raw[i] == quote {
-			out[i] = quote
-			return i + 1
-		}
-		out[i] = ' '
-		i++
-	}
-	return i
-}
-
 // sanitizeLine strips single-line comments, multi-line block comments, string
 // literals, raw string literals, char literals, and preprocessor directives
 // while preserving exact byte offsets.
 func (s *cppLexerState) sanitizeLine(raw []byte) string {
-	n := len(raw)
-	if n == 0 {
+	if len(raw) == 0 {
 		s.inPreprocessor = false
 		return ""
 	}
@@ -209,58 +175,35 @@ func (s *cppLexerState) sanitizeLine(raw []byte) string {
 		}
 	}
 
-	out := make([]byte, n)
-	for i := 0; i < n; {
-		if s.inBlockComment {
-			i = s.scanBlockComment(raw, out, i)
-			continue
-		}
-		if s.inRawString {
-			i = s.scanRawString(raw, out, i)
-			continue
-		}
+	return sanitizeASTLine(raw, s.stepLine)
+}
 
-		ch := raw[i]
-		if ch == '/' && i+1 < n {
-			next := raw[i+1]
-			if next == '/' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-			if next == '*' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = true
-				i += 2
-				continue
-			}
-		}
-
-		if ch == 'R' {
-			if afterParen, endMarker, ok := matchCppRawStringStart(raw, i); ok {
-				out[i] = ' '
-				out[i+1] = '"'
-				for j := i + 2; j < afterParen; j++ {
-					out[j] = ' '
-				}
-				s.inRawString = true
-				s.rawStringEnd = endMarker
-				i = afterParen
-				continue
-			}
-		}
-
-		if ch == '"' || ch == '\'' {
-			i = consumeCppQuotedLiteral(raw, out, i)
-			continue
-		}
-
-		out[i] = ch
-		i++
+func (s *cppLexerState) stepLine(raw, out []byte, i int) (int, bool) {
+	if s.inBlockComment {
+		return scanCStyleBlockComment(raw, out, i, &s.inBlockComment), false
 	}
-	return string(out)
+	if s.inRawString {
+		return s.scanRawString(raw, out, i), false
+	}
+	if next, stop, ok := tryConsumeCStyleComment(raw, out, i, &s.inBlockComment); ok {
+		return next, stop
+	}
+
+	ch := raw[i]
+	if ch == 'R' {
+		if afterParen, endMarker, ok := matchCppRawStringStart(raw, i); ok {
+			out[i] = ' '
+			out[i+1] = '"'
+			for j := i + 2; j < afterParen; j++ {
+				out[j] = ' '
+			}
+			s.inRawString = true
+			s.rawStringEnd = endMarker
+			return afterParen, false
+		}
+	}
+
+	return stepQuotedOrCopy(raw, out, i)
 }
 
 type cppScopeFrame struct {
