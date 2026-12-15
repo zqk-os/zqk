@@ -10,10 +10,6 @@ var (
 	reTSReactWrapper = regexp.MustCompile(`^\s*(?:export\s+(?:default\s+)?)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:React\.)?(?:memo|forwardRef|lazy)\s*(?:<[^>]*>)?\s*\(`)
 	reTSMultiArrowFn = regexp.MustCompile(`^\s*(?:export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:async\s+)?\(`)
 
-	// Java declarations
-	reJavaType   = regexp.MustCompile(`^\s*(?:(?:public|protected|private|abstract|final|static|sealed|non-sealed|strictfp)\s+)*(?:(@interface|interface|class|record|enum))\s+([A-Za-z_][A-Za-z0-9_]*)`)
-	reJavaMethod = regexp.MustCompile(`^\s*(?:(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp)\s+)*(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_<>\[\].,?\s]*\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
-
 	// Vue.js SFC script block tags & Options API component name
 	reVueScriptOpen  = regexp.MustCompile(`(?i)^\s*<script\b[^>]*>`)
 	reVueScriptClose = regexp.MustCompile(`(?i)</script\s*>`)
@@ -33,83 +29,6 @@ var (
 	reSwiftAlias = regexp.MustCompile(`^\s*(?:(?:public|private|fileprivate|internal|open)\s+)*typealias\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reSwiftFunc  = regexp.MustCompile(`^\s*(?:(?:public|private|fileprivate|internal|open|static|class|override|mutating|nonmutating|final|nonisolated|async)\s+)*func\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*\(`)
 )
-
-var javaControlKeywords = map[string]bool{
-	"if": true, "for": true, "while": true, "switch": true, "catch": true,
-	"return": true, "else": true, "try": true, "finally": true, "do": true,
-	"synchronized": true, "throw": true, "new": true, "super": true, "this": true,
-	"assert": true, "class": true, "interface": true, "enum": true, "record": true,
-}
-
-func extractJavaSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	type typeFrame struct {
-		name  string
-		depth int
-	}
-	var stack []typeFrame
-	braceDepth := 0
-	inBlockComment := false
-
-	for i, raw := range lines {
-		line := string(raw)
-		trimmed := strings.TrimSpace(line)
-		if inBlockComment {
-			if strings.Contains(trimmed, "*/") {
-				inBlockComment = false
-			}
-			continue
-		}
-		if trimmed == "" || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "*") || strings.HasPrefix(trimmed, "package ") || strings.HasPrefix(trimmed, "import ") {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "/*") {
-			if !strings.Contains(trimmed, "*/") {
-				inBlockComment = true
-			}
-			continue
-		}
-		if strings.HasPrefix(trimmed, "@") && !strings.HasPrefix(trimmed, "@interface ") {
-			continue
-		}
-
-		lineNo := i + 1
-		if m := reJavaType.FindStringSubmatchIndex(line); m != nil {
-			rawKind := line[m[2]:m[3]]
-			name := line[m[4]:m[5]]
-			kind := rawKind
-			if rawKind == "@interface" {
-				kind = "interface"
-			}
-			syms = append(syms, polyglotSymbol{Kind: kind, Name: name, Line: lineNo, Column: m[4] + 1})
-			stack = append(stack, typeFrame{name: name, depth: braceDepth + 1})
-		} else if len(stack) > 0 && braceDepth == stack[len(stack)-1].depth {
-			if strings.Contains(line, "(") && !strings.Contains(trimmed, "=") {
-				if m := reJavaMethod.FindStringSubmatchIndex(line); m != nil {
-					name := line[m[2]:m[3]]
-					if !javaControlKeywords[name] {
-						syms = append(syms, polyglotSymbol{
-							Kind:     "method",
-							Name:     name,
-							Receiver: stack[len(stack)-1].name,
-							Line:     lineNo,
-							Column:   m[2] + 1,
-						})
-					}
-				}
-			}
-		}
-
-		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-		if braceDepth < 0 {
-			braceDepth = 0
-		}
-		for len(stack) > 0 && braceDepth < stack[len(stack)-1].depth {
-			stack = stack[:len(stack)-1]
-		}
-	}
-	return syms
-}
 
 func extractVueSymbols(lines [][]byte) []polyglotSymbol {
 	var syms []polyglotSymbol

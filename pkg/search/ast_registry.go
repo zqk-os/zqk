@@ -121,7 +121,7 @@ var (
 )
 
 // DefaultASTRegistry returns the process-wide default ASTExtractorRegistry
-// populated with the built-in Go, TypeScript/JavaScript, C/C++, Ruby, and polyglot adapters.
+// populated with the built-in Go, TypeScript/JavaScript, C/C++, Ruby, Java, C#, and polyglot adapters.
 func DefaultASTRegistry() *ASTExtractorRegistry {
 	defaultASTRegistryOnce.Do(func() {
 		reg := NewASTExtractorRegistry()
@@ -129,6 +129,8 @@ func DefaultASTRegistry() *ASTExtractorRegistry {
 		reg.Register(NewTypeScriptJSExtractor())
 		reg.Register(NewCCppASTExtractor())
 		reg.Register(NewRubyASTExtractor())
+		reg.Register(NewJavaASTExtractor())
+		reg.Register(NewCSharpASTExtractor())
 		registerBuiltinPolyglotExtractors(reg)
 		defaultASTRegistry = reg
 	})
@@ -245,16 +247,6 @@ func (p *polyglotFuncExtractor) Extract(filePath string, data []byte, opts Searc
 
 func registerBuiltinPolyglotExtractors(reg *ASTExtractorRegistry) {
 	builtins := []*polyglotFuncExtractor{
-		{
-			language: "csharp",
-			exts:     []string{".cs"},
-			extract:  extractCSharpSymbols,
-		},
-		{
-			language: "java",
-			exts:     []string{".java"},
-			extract:  extractJavaSymbols,
-		},
 		{
 			language: "kotlin",
 			exts:     []string{".kt", ".kts"},

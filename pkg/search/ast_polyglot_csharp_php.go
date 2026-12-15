@@ -6,21 +6,10 @@ import (
 )
 
 var (
-	// C# declarations
-	reCSharpType   = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|abstract|sealed|static|partial|readonly|ref|file|unsafe|new)\s+)*(record\s+struct|record\s+class|class|struct|interface|record|enum)\s+([A-Za-z_][A-Za-z0-9_]*)`)
-	reCSharpMethod = regexp.MustCompile(`^\s*(?:(?:public|private|protected|internal|static|virtual|override|abstract|sealed|async|extern|unsafe|new|partial)\s+)+(?:[A-Za-z_][A-Za-z0-9_<>,?\[\].\s]*\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*\(`)
-
 	// PHP declarations
 	rePHPType = regexp.MustCompile(`^\s*(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	rePHPFunc = regexp.MustCompile(`^\s*(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(`)
 )
-
-var csharpControlKeywords = map[string]bool{
-	"if": true, "for": true, "foreach": true, "while": true, "switch": true,
-	"catch": true, "lock": true, "using": true, "fixed": true, "return": true,
-	"throw": true, "new": true, "nameof": true, "typeof": true, "sizeof": true,
-	"when": true, "else": true, "try": true, "finally": true, "do": true,
-}
 
 type braceScopeFrame struct {
 	name  string
@@ -90,62 +79,6 @@ func (t *braceScopeTracker) advanceBraces(line string) {
 	for len(t.stack) > 0 && t.depth < t.stack[len(t.stack)-1].depth {
 		t.stack = t.stack[:len(t.stack)-1]
 	}
-}
-
-func normalizeCSharpKind(rawKind string) string {
-	fields := strings.Fields(rawKind)
-	if len(fields) == 2 && fields[0] == "record" {
-		if fields[1] == "struct" {
-			return "struct"
-		}
-		return "class"
-	}
-	if rawKind == "record" {
-		return "class"
-	}
-	return rawKind
-}
-
-func extractCSharpSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	var tracker braceScopeTracker
-
-	for i, raw := range lines {
-		line := string(raw)
-		trimmed := strings.TrimSpace(line)
-		if tracker.skipCommentOrBlank(trimmed, false) || strings.HasPrefix(trimmed, "[") {
-			continue
-		}
-
-		lineNo := i + 1
-		if m := reCSharpType.FindStringSubmatchIndex(line); m != nil {
-			rawKind := line[m[2]:m[3]]
-			name := line[m[4]:m[5]]
-			syms = append(syms, polyglotSymbol{
-				Kind:   normalizeCSharpKind(rawKind),
-				Name:   name,
-				Line:   lineNo,
-				Column: m[4] + 1,
-			})
-			tracker.pushTypeScope(name, line)
-		} else if recv := tracker.currentReceiver(); recv != "" {
-			if m := reCSharpMethod.FindStringSubmatchIndex(line); m != nil {
-				name := line[m[2]:m[3]]
-				if !csharpControlKeywords[name] {
-					syms = append(syms, polyglotSymbol{
-						Kind:     "method",
-						Name:     name,
-						Receiver: recv,
-						Line:     lineNo,
-						Column:   m[2] + 1,
-					})
-				}
-			}
-		}
-
-		tracker.advanceBraces(line)
-	}
-	return syms
 }
 
 func extractPHPSymbols(lines [][]byte) []polyglotSymbol {
