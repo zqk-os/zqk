@@ -170,6 +170,8 @@ export const enum ServiceState {
 
 export abstract class BaseService
 {
+  private readonly serviceLabel: string = "ok";
+
   public static async createDefault(): Promise<void> {
     if (true) {
       return;
@@ -211,6 +213,7 @@ function parseValue(raw) {
   return raw.trim();
 }
 const normalizeKey = (k) => k.toLowerCase();
+const groupedExpr = (1 + 2);
 `,
 		"button.jsx": `
 export function PrimaryButton(props) {
@@ -262,9 +265,10 @@ function loadCommonJS() { return true; }
 	assert.Equal(t, "func", byName["loadModule"].SymbolKind)
 	assert.Equal(t, "func", byName["loadCommonJS"].SymbolKind)
 
-	// Control keywords must never be extracted as methods
+	// Control keywords and parenthesized non-arrow assignments must never be extracted
 	assert.NotContains(t, byName, "if")
 	assert.NotContains(t, byName, "for")
+	assert.NotContains(t, byName, "groupedExpr")
 
 	// --kind function alias matches func and method
 	resFuncAlias, err := engine.Search(ctx, SearchOptions{
