@@ -550,3 +550,32 @@ func TestSecurityGate_ConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSecurityGate_ListChannels(t *testing.T) {
+	t.Parallel()
+
+	var nilGate *SecurityGate
+	if got := nilGate.ListChannels(); got != nil {
+		t.Fatalf("nil gate ListChannels: expected nil, got %v", got)
+	}
+
+	gate, err := NewSecurityGate(
+		NewSenderAllowlist(),
+		NewTwilioSignatureVerifier("twilio-secret"),
+		NewGenericHMACVerifier("generic-secret", ReplayWindowValidator{}),
+		NewSlackSignatureVerifier("slack-secret", ReplayWindowValidator{}),
+	)
+	if err != nil {
+		t.Fatalf("NewSecurityGate: %v", err)
+	}
+	got := gate.ListChannels()
+	want := []Channel{ChannelGeneric, ChannelSlack, ChannelSMS}
+	if len(got) != len(want) {
+		t.Fatalf("ListChannels len=%d, want %d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ListChannels[%d]=%q, want %q", i, got[i], want[i])
+		}
+	}
+}
