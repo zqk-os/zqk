@@ -83,9 +83,6 @@ func (cas *ContentAddressableStorage) Create(objectID string, data []byte, bucke
 		return err
 	}
 
-	// Calculate hash from content BEFORE writing (Git's approach)
-	hash := CalculateSHA256Hash(data)
-
 	// Determine storage directory: use bucketDir if provided (from bucket strategy), otherwise use cas.kindDir
 	storageDir := cas.kindDir
 	bucketKey := ""
@@ -94,16 +91,32 @@ func (cas *ContentAddressableStorage) Create(objectID string, data []byte, bucke
 		bucketKey = filepath.Base(storageDir) // strategy stores under kindDir/bucketKey
 	}
 
-	// Ensure directory exists
-	if err := fileutil.MkdirAll(storageDir, paths.DirPerm755); err != nil {
-		metrics.RecordCreate(time.Since(start), err == nil)
+	// Ensure kindDir and storageDir exist before acquiring the kind-level sweep lock.
+	if err := fileutil.MkdirAll(cas.kindDir, paths.DirPerm755); err != nil {
+		metrics.RecordCreate(time.Since(start), false)
 		return errfmt.Newf(ErrMsgCreateDir).Wrap(err)
 	}
+	if storageDir != cas.kindDir {
+		if err := fileutil.MkdirAll(storageDir, paths.DirPerm755); err != nil {
+			metrics.RecordCreate(time.Since(start), false)
+			return errfmt.Newf(ErrMsgCreateDir).Wrap(err)
+		}
+	}
+
+	err := cas.WithSweepLock(func() error {
+		return cas.createLocked(objectID, data, storageDir, bucketKey)
+	})
+	metrics.RecordCreate(time.Since(start), err == nil)
+	return err
+}
+
+func (cas *ContentAddressableStorage) createLocked(objectID string, data []byte, storageDir, bucketKey string) error {
+	// Calculate hash from content BEFORE writing (Git's approach)
+	hash := CalculateSHA256Hash(data)
 
 	// Write file with hash as filename
 	hashFile := filepath.Join(storageDir, hash+".yaml")
 	if err := cas.WriteFileWithSync(hashFile, data); err != nil {
-		metrics.RecordCreate(time.Since(start), err == nil)
 		return errfmt.Newf(ConstMiscFailedToWriteHashFile).Wrap(err)
 	}
 
@@ -126,7 +139,6 @@ func (cas *ContentAddressableStorage) Create(objectID string, data []byte, bucke
 			setArgs = append(setArgs, bucketKey)
 		}
 		if setErr := cas.index.SetMapping(objectID, hash, setArgs...); setErr != nil {
-			metrics.RecordCreate(time.Since(start), setErr == nil)
 			return errfmt.Newf("publish pending failed (or disabled) and sync index fallback failed").Wrap(setErr)
 		}
 		cas.SetIndexMappingInMemory(objectID, hash, bucketKey)
@@ -188,17 +200,10 @@ func (cas *ContentAddressableStorage) Create(objectID string, data []byte, bucke
 	}
 
 	if err := cas.EnsureCASIndexMatchesContentHash(objectID, data, bucketKey); err != nil {
-		metrics.RecordCreate(time.Since(start), err == nil)
 		return err
 	}
 
-	if err := cas.commitLiveIdentity(objectID, hash, hashFile); err != nil {
-		metrics.RecordCreate(time.Since(start), false)
-		return err
-	}
-
-	metrics.RecordCreate(time.Since(start), true)
-	return nil
+	return cas.commitLiveIdentity(objectID, hash, hashFile)
 }
 
 // Read reads an object by ID

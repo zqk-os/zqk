@@ -4,13 +4,35 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/coordination"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/metrics"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 )
+
+const defaultCoordinatorDrainTimeout = 45 * time.Second
+
+type projectCoordinatorSlot struct {
+	withStorage    *coordination.Coordinator
+	withoutStorage *coordination.Coordinator
+}
+
+var (
+	projectCoordinatorsMu sync.Mutex
+	projectCoordinators   = make(map[string]*projectCoordinatorSlot)
+)
+
+func init() {
+	storage.RegisterProjectTestTeardownHook(func(projectRoot string) {
+		logging.LogSwallowedError(DrainCoordinatorsForProject(projectRoot, defaultCoordinatorDrainTimeout))
+	})
+}
 
 // FormatProgressSummary returns a standardized human-readable progress line.
 func FormatProgressSummary(percent float64, progress, totalTasks, queueSize int, ratePerSec float64, phase string, workers, goroutines int, elapsed time.Duration) string {
@@ -157,6 +179,47 @@ func EmitCheckProgressEventViaCoordinator(
 }
 
 func newCoordinatorForProject(projectRoot string, storageProvider storage.ObjectStorageProvider) *coordination.Coordinator {
+	key := filepath.Clean(projectRoot)
+
+	projectCoordinatorsMu.Lock()
+	if slot := projectCoordinators[key]; slot != nil {
+		if storageProvider != nil && slot.withStorage != nil {
+			coord := slot.withStorage
+			projectCoordinatorsMu.Unlock()
+			return coord
+		}
+		if storageProvider == nil && slot.withoutStorage != nil {
+			coord := slot.withoutStorage
+			projectCoordinatorsMu.Unlock()
+			return coord
+		}
+	}
+	projectCoordinatorsMu.Unlock()
+
+	coord := buildCoordinatorForProject(projectRoot, storageProvider)
+
+	projectCoordinatorsMu.Lock()
+	defer projectCoordinatorsMu.Unlock()
+	slot := projectCoordinators[key]
+	if slot == nil {
+		slot = &projectCoordinatorSlot{}
+		projectCoordinators[key] = slot
+	}
+	if storageProvider != nil {
+		if slot.withStorage != nil {
+			return slot.withStorage
+		}
+		slot.withStorage = coord
+		return coord
+	}
+	if slot.withoutStorage != nil {
+		return slot.withoutStorage
+	}
+	slot.withoutStorage = coord
+	return coord
+}
+
+func buildCoordinatorForProject(projectRoot string, storageProvider storage.ObjectStorageProvider) *coordination.Coordinator {
 	auditRouter := coordination.StorageAuditRouterForProject(projectRoot, storageProvider)
 	var metricsRouter coordination.MetricsRouter
 	if storageProvider != nil {
@@ -170,6 +233,52 @@ func newCoordinatorForProject(projectRoot string, storageProvider storage.Object
 		MetricsRouter:     metricsRouter,
 		OperationalRouter: &coordination.DefaultOperationalRouter{},
 	})
+}
+
+// DrainCoordinatorsForProject detaches and drains tracked async coordinators for projectRoot,
+// waiting up to timeout for in-flight router goroutines to finish before teardown or TempDir cleanup.
+// If projectRoot is empty, all tracked coordinators across all roots are drained.
+func DrainCoordinatorsForProject(projectRoot string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = defaultCoordinatorDrainTimeout
+	}
+
+	var toDrain []*coordination.Coordinator
+
+	projectCoordinatorsMu.Lock()
+	if strings.TrimSpace(projectRoot) == "" {
+		for key, slot := range projectCoordinators {
+			if slot != nil {
+				if slot.withStorage != nil {
+					toDrain = append(toDrain, slot.withStorage)
+				}
+				if slot.withoutStorage != nil {
+					toDrain = append(toDrain, slot.withoutStorage)
+				}
+			}
+			delete(projectCoordinators, key)
+		}
+	} else {
+		key := filepath.Clean(projectRoot)
+		if slot := projectCoordinators[key]; slot != nil {
+			if slot.withStorage != nil {
+				toDrain = append(toDrain, slot.withStorage)
+			}
+			if slot.withoutStorage != nil {
+				toDrain = append(toDrain, slot.withoutStorage)
+			}
+			delete(projectCoordinators, key)
+		}
+	}
+	projectCoordinatorsMu.Unlock()
+
+	var firstErr error
+	for _, coord := range toDrain {
+		if err := coord.Drain(timeout); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func calculatePercent(progress, totalTasks int) float64 {
