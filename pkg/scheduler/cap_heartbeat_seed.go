@@ -106,6 +106,72 @@ func EnsureCapHeartbeatJob(
 	}, nil
 }
 
+// EnableCapOrchestratorJobIfPresent re-enables SCH-cap-orchestrator when it exists in
+// kernel storage. Missing jobs are treated as a graceful no-op so projects that only
+// seed SCH-cap-heartbeat are unaffected.
+func EnableCapOrchestratorJobIfPresent(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+	projectRoot string,
+) (CAPHeartbeatJobInfo, error) {
+	return setCapSchedulerJobEnabledIfPresent(ctx, sec, sp, projectRoot, CapOrchestratorJobID, true)
+}
+
+// DisableCapSchedulerJobs disables both SCH-cap-heartbeat and SCH-cap-orchestrator
+// when present in kernel storage so `zqk agent cap stop` keeps scheduler state in sync
+// with the CAP gate. Missing or already-disabled jobs are treated as graceful no-ops.
+func DisableCapSchedulerJobs(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+	projectRoot string,
+) error {
+	if sp == nil {
+		return nil
+	}
+	for _, jobID := range []string{CapHeartbeatJobID, CapOrchestratorJobID} {
+		if _, err := setCapSchedulerJobEnabledIfPresent(ctx, sec, sp, projectRoot, jobID, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func setCapSchedulerJobEnabledIfPresent(
+	ctx context.Context,
+	sec *pkgctx.SecurityContext,
+	sp storagepkg.ObjectStorageProvider,
+	projectRoot string,
+	jobID string,
+	enabled bool,
+) (CAPHeartbeatJobInfo, error) {
+	if sp == nil {
+		return CAPHeartbeatJobInfo{}, nil
+	}
+	if sec == nil {
+		sec = pkgctx.NewSystemSecurityContext()
+	}
+
+	existing, err := sp.Read(ctx, sec, jobID)
+	if err != nil || existing == nil {
+		return CAPHeartbeatJobInfo{}, nil
+	}
+
+	info := extractCAPSchedulerJobInfo(existing, jobID)
+	if info.Enabled == enabled {
+		return info, nil
+	}
+	if err := sp.Update(ctx, sec, jobID, map[string]any{
+		capHeartbeatFieldEnabled: enabled,
+	}); err != nil {
+		return CAPHeartbeatJobInfo{}, err
+	}
+	_ = storagepkg.EnsureCLIObjectMutationVisibleForProvider(ctx, sp, projectRoot, []string{objects.KindSchedulerJob})
+	info.Enabled = enabled
+	return info, nil
+}
+
 // CAP stage driver identifiers reported by status telemetry and heartbeat evaluation.
 const (
 	CAPStageDriverOrchestrator = "cap_orchestrator"

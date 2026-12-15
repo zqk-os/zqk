@@ -161,8 +161,9 @@ func runCAPStart(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 		return err
 	}
 
-	// Ensure SCH-cap-heartbeat exists and validates cleanly BEFORE arming the CAP gate
-	// so cap start is atomic and never leaves cap_gate.json / cap_loop_active armed on failure.
+	// Ensure SCH-cap-heartbeat exists and validates cleanly, and re-enable SCH-cap-orchestrator
+	// if present, BEFORE arming the CAP gate so cap start is atomic and never leaves
+	// cap_gate.json / cap_loop_active armed on failure.
 	ctx, sec, sp := procStorageTuple(proc)
 	if sp != nil {
 		if _, err := scheduler.EnsureCapHeartbeatJob(ctx, sec, sp, proc.ProjectRoot()); err != nil {
@@ -171,6 +172,9 @@ func runCAPStart(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 				return errfmt.Newf("%v; %s", wrapped, capStaleSpecRemediationHint())
 			}
 			return wrapped
+		}
+		if _, err := scheduler.EnableCapOrchestratorJobIfPresent(ctx, sec, sp, proc.ProjectRoot()); err != nil {
+			return errfmt.Newf("failed to enable %s scheduler job", scheduler.CapOrchestratorJobID).Wrap(err)
 		}
 	}
 
@@ -240,6 +244,13 @@ func runCAPStop(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
 	})
 	if err != nil {
 		return err
+	}
+
+	ctx, sec, sp := procStorageTuple(proc)
+	if sp != nil {
+		if err := scheduler.DisableCapSchedulerJobs(ctx, sec, sp, proc.ProjectRoot()); err != nil {
+			return errfmt.Newf("failed to disable CAP scheduler jobs").Wrap(err)
+		}
 	}
 
 	return renderCAPGateOutput(cmd, format, state, func(w io.Writer) error {
