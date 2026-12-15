@@ -41,6 +41,11 @@ const (
 	// HeaderTwilioSignature carries the Twilio webhook HMAC-SHA1 signature (base64).
 	HeaderTwilioSignature = "X-Twilio-Signature"
 
+	// HeaderDiscordSignature carries the Discord Interactions Ed25519 signature (hex-encoded 64 bytes).
+	HeaderDiscordSignature = "X-Signature-Ed25519"
+	// HeaderDiscordTimestamp carries the Discord Interactions Unix-seconds timestamp.
+	HeaderDiscordTimestamp = "X-Signature-Timestamp"
+
 	genericSignaturePrefix = "sha256="
 	slackSignaturePrefix   = "v0="
 	slackSignatureVersion  = "v0"
@@ -371,6 +376,11 @@ func (g *SecurityGate) ListChannels() []Channel {
 		return out[i] < out[j]
 	})
 	return out
+}
+
+// RegisterDiscordVerifier registers an Ed25519 DiscordSignatureVerifier on the SecurityGate.
+func (g *SecurityGate) RegisterDiscordVerifier(publicKeyHex string, replay ReplayWindowValidator) error {
+	return g.RegisterVerifier(NewDiscordSignatureVerifier(publicKeyHex, replay))
 }
 
 // Authorize performs fail-closed signature verification followed by explicit sender allowlist resolution.

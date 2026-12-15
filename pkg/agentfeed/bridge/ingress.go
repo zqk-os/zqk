@@ -12,6 +12,7 @@ type Channel string
 
 const (
 	ChannelSlack    Channel = "slack"
+	ChannelDiscord  Channel = "discord"
 	ChannelTeams    Channel = "teams"
 	ChannelTelegram Channel = "telegram"
 	ChannelSignal   Channel = "signal"
