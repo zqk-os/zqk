@@ -1,0 +1,25 @@
+$schema: ../_schemas/command_spec.schema.json
+name: grants
+short: List and revoke signed privileged capability grants
+description: |
+  Inventory and revoke Ed25519-signed privileged capability grants (CGR-...) that
+  authorize brokered operations. Listing computes each grant's lifecycle status
+  (active, consumed, expired, revoked); revocation is immediate, recorded in the
+  hash-chained guard journal, and fails closed on unknown or already revoked grants.
+help:
+  examples:
+    - comment: "List every capability grant with lifecycle status"
+      command: "%s broker grants list"
+    - comment: "List active grants for one capability as JSON"
+      command: "%s broker grants list --status active --capability docker.build --json"
+    - comment: "Revoke a capability grant"
+      command: "%s broker grants revoke CGR-1730000000-abcd1234 --reason \"No longer needed\""
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
+subcommands:
+  - name: list
+    spec_ref: grants/list_command.yaml
+  - name: revoke
+    spec_ref: grants/revoke_command.yaml

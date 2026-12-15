@@ -1,0 +1,29 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: revoke <id>
+short: Revoke a signed privileged capability grant (CGR-...)
+description: |
+  Immediately revokes a signed broker capability grant so the broker denies all
+  future requests that rely on it, and appends a revocation entry to the
+  hash-chained guard journal. A non-blank --reason is required for the audit
+  trail. Fails closed when the ID is not a capability grant, does not exist, or
+  is already revoked (the original revocation record is never overwritten).
+args:
+  type: exact
+  count: 1
+flags:
+  - name: reason
+    type: string
+    description: "Reason for revoking the grant (required, recorded in the journal)"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "Revoke a capability grant"
+      command: "%s broker grants revoke CGR-1730000000-abcd1234 --reason \"No longer needed\""
+    - comment: "Revoke and emit the revocation record as JSON"
+      command: "%s broker grants revoke CGR-1730000000-abcd1234 --reason \"Key rotation\" --json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

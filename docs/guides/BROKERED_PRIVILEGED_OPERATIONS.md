@@ -172,6 +172,18 @@ Grant files, when you need to see what was signed rather than what ran:
 | `.zqk/guard/capability_grants/revocations.json` | Revoked grant ids |
 | `.zqk/guard/capability_grants/consumptions.json` | Consumed `once` grants, with request id |
 
+### Inventory, revoke, and verify from the CLI
+
+```bash
+zqk broker grants list [--status active|consumed|expired|revoked] [--capability <name>] [--principal <id>] [--json]
+zqk broker grants revoke CGR-<id> --reason "<why>" [--json]
+zqk broker audit --verify [--json]
+```
+
+- `grants list` reports each signed grant with a computed lifecycle status (`active`, `consumed`, `expired`, `revoked`). It never prints signatures. A corrupt grant store fails the command and points at `zqk broker doctor`.
+- `grants revoke` takes effect on the broker's next authorization. It requires a non-blank `--reason`, refuses unknown ids and `GRT-` write grants, and refuses an already revoked grant so the original revocation record is never overwritten. The revocation is journaled in the guard journal.
+- `audit --verify` recomputes every `entry_hash` and `prev_hash` link, then cross-checks the log against the `broker_audit` summaries mirrored in the guard journal. The cross-check catches tail truncation or a deleted log, which a self-contained chain cannot see. Any `error` finding exits non-zero with the entry index, line, request id, and a remediation. Entries with no journal mirror are `warning` findings (an interrupted write) and do not fail the command.
+
 A refusal with no grant still names the capability and tells the agent to ask with `zqk grant request --capability <name>`. That line is the ask from issue #2916. Approval is an operator signature with a trusted key. An agent prompt is not an approval.
 
 ---

@@ -1,6 +1,6 @@
 $schema: _schemas/command_spec.schema.json
 name: broker
-short: Inspect and diagnose the local privileged capability broker
+short: Inspect, diagnose, and administer the local privileged capability broker
 description: |
   Manage and diagnose the local Unix-socket privileged capability broker daemon,
   including socket permissions, peer reachability, active signed capability grants,
@@ -11,6 +11,12 @@ help:
       command: "%s broker doctor"
     - comment: "Output broker diagnostics in JSON format"
       command: "%s broker doctor --json"
+    - comment: "List privileged capability grants and their lifecycle status"
+      command: "%s broker grants list"
+    - comment: "Revoke a privileged capability grant"
+      command: "%s broker grants revoke CGR-1730000000-abcd1234 --reason \"No longer needed\""
+    - comment: "Verify the tamper-evident broker audit hash chain"
+      command: "%s broker audit --verify"
 common_flags: true
 requires_storage: false
 requires_session: false
@@ -18,3 +24,7 @@ requires_scheduler_check: false
 subcommands:
   - name: doctor
     spec_ref: broker/doctor_command.yaml
+  - name: grants
+    spec_ref: broker/grants_command.yaml
+  - name: audit
+    spec_ref: broker/audit_command.yaml
