@@ -144,6 +144,7 @@ func TestHeartbeatLoopDefaultIntervalPendingAndFailureThreshold(t *testing.T) {
 
 	// 2. HeartbeatLoop skips when pendingCount > 0, then counts consecutive ping failures until closeConn.
 	cfg := DefaultConfig()
+	cfg.DaemonTCP = "127.0.0.1:1"
 	cfg.HeartbeatInterval = 15 * time.Millisecond
 	cfg.RequestTimeout = 30 * time.Millisecond
 	s := newDaemonSession(cfg, logger)

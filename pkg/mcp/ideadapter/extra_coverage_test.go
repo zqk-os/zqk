@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -176,6 +177,7 @@ func TestExtraFakeDaemonInitializeForwardAndHeartbeat(t *testing.T) {
 		cancel()
 		t.Fatal("Run did not exit after stdin EOF")
 	}
+	cancel()
 
 	sess := newDaemonSession(cfg, logger)
 	if err := sess.EnsureConnected(context.Background()); err != nil {
@@ -193,11 +195,14 @@ func TestExtraFakeDaemonInitializeForwardAndHeartbeat(t *testing.T) {
 	sess.mu.Unlock()
 	_, _ = sess.Call(context.Background(), methodPing, map[string]any{})
 	hbCtx, hbCancel := context.WithCancel(context.Background())
+	hbDone := make(chan struct{})
 	goroutinelabels.NewGoroutine("test.ideadapter.session_heartbeat", "heartbeat loop in test").StartSimple(func() {
+		defer close(hbDone)
 		sess.HeartbeatLoop(hbCtx)
 	})
 	time.Sleep(20 * time.Millisecond)
 	hbCancel()
+	<-hbDone
 	ch := make(chan json.RawMessage, 1)
 	sess.pendingMu.Lock()
 	sess.pending[99] = ch
@@ -221,12 +226,15 @@ func TestExtraFakeDaemonInitializeForwardAndHeartbeat(t *testing.T) {
 
 	dead := newDaemonSession(Config{DaemonTCP: "127.0.0.1:1", HeartbeatInterval: time.Millisecond, RequestTimeout: 50 * time.Millisecond}, logger)
 	deadCtx, deadCancel := context.WithCancel(context.Background())
+	deadDone := make(chan struct{})
 	goroutinelabels.NewGoroutine("test.ideadapter.dead_heartbeat", "dead heartbeat loop in test").StartSimple(func() {
+		defer close(deadDone)
 		dead.HeartbeatLoop(deadCtx)
 	})
 	time.Sleep(30 * time.Millisecond)
 	deadCancel()
 	dead.Close()
+	<-deadDone
 }
 
 func itoa(n int) string {
@@ -292,15 +300,14 @@ func TestExtraForwardRPCAndWriteStdout(t *testing.T) {
 	_ = a.writeError(w, format, json.RawMessage(`2`), mcp.InvalidParams, "bad params")
 	_ = a.writeError(w, nil, nil, mcp.InternalError, "internal")
 
-	// 2. Queue full path in writeStdout
+	// 2. Queue drop path in writeStdout (deterministic via MarkInactive)
 	cfgQ := mcp.DefaultQueueConfig()
 	cfgQ.MaxQueueSize = 1
 	var qBuf bytes.Buffer
 	queue := mcp.NewMessageQueue(bufio.NewWriter(&qBuf), format, cfgQ)
 	defer queue.Stop()
 
-	// Fill queue
-	queue.Enqueue([]byte("dummy"), format, "high", nil)
+	queue.MarkInactive()
 	a.queue = queue
 
 	err := a.writeStdout(w, []byte("will be dropped"), format)
@@ -433,4 +440,44 @@ func TestExtraDaemonSessionReadLoopAndHeartbeat(t *testing.T) {
 	case <-hbDone2:
 	case <-time.After(2 * time.Second):
 	}
+}
+
+func TestDaemonSessionConcurrentReconnectAndReadLoopRace(t *testing.T) {
+	addr, closeFn, _ := startFakeDaemon(t)
+	defer closeFn()
+
+	logger := logging.GetLoggerFromProfile("system")
+	cfg := DefaultConfig()
+	cfg.DaemonTCP = addr
+	cfg.HeartbeatInterval = 2 * time.Millisecond
+	cfg.RequestTimeout = time.Second
+
+	sess := newDaemonSession(cfg, logger)
+	defer sess.Close()
+
+	hbCtx, hbCancel := context.WithCancel(context.Background())
+	hbDone := make(chan struct{})
+	goroutinelabels.NewGoroutine("test.ideadapter.race_hb", "heartbeat in concurrent reconnect race test").StartSimple(func() {
+		defer close(hbDone)
+		sess.HeartbeatLoop(hbCtx)
+	})
+
+	const workers = 4
+	const iterations = 6
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		goroutinelabels.NewGoroutine("test.ideadapter.race_worker", "concurrent reconnect and call worker").StartSimple(func() {
+			defer wg.Done()
+			for range iterations {
+				_ = sess.EnsureConnected(context.Background())
+				_, _ = sess.Call(context.Background(), methodPing, map[string]any{})
+				_ = sess.reconnect()
+			}
+		})
+	}
+	wg.Wait()
+	hbCancel()
+	sess.Close()
+	<-hbDone
 }
