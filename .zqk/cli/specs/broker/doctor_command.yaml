@@ -1,0 +1,28 @@
+$schema: ../_schemas/command_spec.schema.json
+name: doctor
+short: Diagnose local broker Unix socket, permissions, grants, and audit integrity
+description: |
+  Verifies the resolved local Unix domain socket path, socket file type, 0600
+  owner-only permissions, owner UID, live SocketClient.Ping reachability, active
+  capability grant inventory, and tamper-evident audit chain integrity.
+  Fails closed if socket permissions are group/world accessible or if the audit
+  hash chain is tampered.
+args:
+  type: no_args
+flags:
+  - name: socket
+    type: string
+    description: "Override the local Unix domain socket path to inspect"
+  - name: json
+    type: bool
+    description: "Output diagnostic report in JSON format"
+help:
+  examples:
+    - comment: "Check local broker socket health and audit integrity"
+      command: "%s broker doctor"
+    - comment: "Inspect a specific broker socket path in JSON format"
+      command: "%s broker doctor --socket /tmp/zqk-broker.sock --json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
