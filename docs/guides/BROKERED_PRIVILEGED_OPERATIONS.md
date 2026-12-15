@@ -1,106 +1,192 @@
-# Brokered Privileged Operations
+# Brokered Privileged Operations — Operator Sandbox-Socket Runbook
 
-Operator runbook for GitHub issue #2916. Sandboxed agents ask `PrivilegedBroker` (`pkg/broker`) to run a privileged host operation. A signed capability grant (`pkg/guard`) is the only authorization. The agent never holds the container runtime socket or a credential.
+## Overview
 
-The requirement is "Signed Capability Grants, Role Resolution & Deny-by-Default Broker Policy Core".
+Operators let a sandboxed agent reach exactly one unix socket, the broker, and nothing else. The broker checks an Ed25519 capability grant, runs the privileged operation, and returns a redacted result. The agent never receives the container runtime socket or a credential.
 
-## Issue and revoke grants
+**Architecture:** [ADR_BROKERED_PRIVILEGED_OPERATIONS.md](../architecture/ADR_BROKERED_PRIVILEGED_OPERATIONS.md)
+**Issue:** GitHub #2916 (Brokered Privileged Operations)
 
-Capability grants are not protected-path write grants. `zqk grant issue`, `zqk grant list`, and `zqk grant revoke` read and write the write-grant ledger only. They do not authorize `container.build` or any other capability.
+---
 
-Issue and revoke through `CapabilityGrantStore` so the Ed25519 signature, the mode `0600` file, and the guard journal are written together. Hand-editing JSON breaks the signature and fails closed.
+## 1. What you are deciding
 
-Issue with `IssueCapabilityGrant` and a `CapabilityGrantSigner` whose public key is in the store's trusted set. Supply:
+A container that can mount the host or run privileged is root-equivalent. Allowing every sandboxed command to open the runtime socket gives every agent that privilege. This runbook is the opposite move: the sandbox may connect to the broker socket, and the broker decides each call.
 
-- `capability` — non-blank, no whitespace (for example `container.build`).
-- At least one of `principal`, `persona_ref`, or `role`.
-- `lifetime` — `once`, `until`, or `standing`.
-- `until` requires `expires_at` or `expires_in` in the future.
-- Optional `constraints` and `reason`.
+Do this only after the preflight in section 4 passes. If the broker socket is not listening, stop. Do not add the runtime socket as a temporary exception.
 
-The store writes `<project>/.zqk/guard/capability_grants/CGR-*.json` and journal event `capability_grant_issue`. `key_id` is the first 16 hex characters of SHA-256 over the signer public key.
+Phase 1 enforces grants, constraints, redaction, and the audit chain in `pkg/guard` and `pkg/broker`. `broker.SocketServer` is the listener. No `zqk` daemon verb starts it yet. If nothing is listening on `zqk-privileged-broker.sock`, the preflight fails and the sandbox allowlist stays unchanged.
 
-Match order at use time is principal, then persona, then role. A newer `issued_at` beats an older grant of the same rank.
+---
 
-Revoke with `RevokeCapabilityGrant(grantID, revokedBy, reason)`. The id is appended to `<project>/.zqk/guard/capability_grants/revocations.json` and journal event `capability_grant_revoke`. The next request is denied even if the grant file is still on disk. `once` grants that already succeeded stay consumed; revocation stops any grant that has not yet been consumed.
+## 2. Identity, in the order the broker trusts it
 
-List with `ListCapabilityGrants`. Active listings omit revoked, consumed `once`, and expired grants unless the filter asks for them. `IsRevoked` and `IsConsumed` answer a single id.
+1. **Peer uid** on the accepted connection. Darwin reads `LOCAL_PEERCRED`. Linux reads `SO_PEERCRED`. The uid must equal the broker process uid. Any other uid, or a platform that cannot report a uid, is `denied_peer_identity` and the frame is not read.
+2. **Signed capability grant** for the principal, persona, or role in the request. Precedence is principal, then persona, then role. The uid check does not rewrite those fields and does not look up a seat for the peer pid.
+3. **Constraints** on the grant, checked before a one-time grant is consumed.
+4. **Audit record** for the decision, including refusals.
 
-`once` is consumed only after constraints pass, in `consumptions.json`, with the request id. A second use returns "already been consumed".
+Socket mode `0600` and the uid check stop other users. They do not stop another process of the same user. That process still needs a grant for the subject it names.
 
-## One broker socket
+`zqk grant issue` authorizes protected-path writes (`GRT-*`). It does not authorize `container.build`, `container.run`, or `container.pull`. Capability grants are `CGR-*` files under `.zqk/guard/capability_grants/`, signed by a key the grant store trusts. Do not hand-edit them. A changed signed field fails verification and the call is denied.
 
-A sandboxed agent may open exactly one broker socket. It may not open a container runtime socket. Allowing the runtime socket gives the agent root on the host.
+---
 
-Canonical rendezvous, from `ResolveBrokerSocketPath`:
+## 3. Lifetimes you can issue
 
-`<projectRoot>/.zqk/run/zqk-broker.sock`
+| Lifetime | Issue when | What the agent gets |
+| :--- | :--- | :--- |
+| `once` | One build, one pull, or one run you are willing to approve individually | A single authorized execution. The second call is refused. A constraint refusal does not consume it. |
+| `until` | A bounded working session | Calls until `expires_at`. That timestamp is required and must be in the future at issue time. |
+| `standing` | A role that should keep the capability until you revoke it | Calls until you revoke the grant id, or until an optional `expires_at`. |
 
-If that path is longer than 96 bytes, the same helper shortens it with `paths.ResolveUnixSocketPath`. The short path is `$XDG_RUNTIME_DIR/zqk-<uid>/<16 hex>/zqk-broker.sock`, or `/tmp/zqk-<uid>/<16 hex>/zqk-broker.sock` when `XDG_RUNTIME_DIR` is unset or too long. Put that resolved path on the allowlist. Do not guess a second `/tmp` name.
+Revocation takes effect on the next call. There is no drain period.
 
-```bash
-# After SocketServer is listening. Basename must be zqk-broker.sock.
-ls -ld "$(dirname "$BROKER_SOCK")" "$BROKER_SOCK"
-# directory: drwx------   socket: srw-------
-```
+Container grants should carry constraints rather than a blank map. The enforcement core already refuses, when the grant sets the matching constraint:
 
-Parent directory mode is `0700`. Socket mode is `0600`. The connecting process UID must equal the server UID. A mismatch is refused before the frame is parsed and audited as `denied_peer_identity`. Clients send one JSON line per call: `{"action":"ping"}` or `{"action":"execute","request":{...}}`. Do not follow a symlink from this path onto a runtime socket.
+- an image that is not a digest (`require_digest`, the reference must contain `@sha256:`)
+- a registry host outside `allowed_registries`
+- `privileged: true` when `forbid_privileged` is set
+- a bind mount outside `allowed_bind_roots`
 
-Leave these off the sandbox allowlist:
+Push targets, Linux capability lists, resource limits, network profiles, and remote-host profiles are part of the same grant contract for container adapters. A grant you would not give to a root shell on the host is a grant you do not sign.
 
-- `/var/run/docker.sock` and `~/.docker/run/docker.sock`
-- `/run/podman/podman.sock` and `$XDG_RUNTIME_DIR/podman/podman.sock`
-- containerd and nerdctl sockets
+---
 
-`zqk-privileged-writer.sock` is the kernel-write daemon. It is not this broker. If Mode B membrane writes are also required, that socket is a second, separate allowlist entry. It never substitutes for the broker socket, and it never carries container access.
+## 4. Preflight the broker socket
 
-If `BROKER_SOCK` is missing, do not widen the sandbox. Absence stays fail-closed: the agent still cannot dial the runtime.
-
-## Deny-by-default requests
-
-With no valid grant, `PrivilegedBroker.Execute` does not call the adapter. The error text is the request path:
+Canonical path, before shortening:
 
 ```text
-capability denied: capability=container.build principal=SEAT-ALICE (no matching capability grant found). Request a signed grant with: zqk grant request --capability container.build
+<projectRoot>/.zqk/run/zqk-privileged-broker.sock
 ```
 
-`zqk grant request --capability <name>` is the ask an agent prints. It does not run the capability and it does not sign a grant. An operator reads that line and issues a signed grant for that capability, principal, persona, or role. Until `VerifyAndAuthorize` accepts a grant, every retry is denied and audited as `denied_no_grant`.
+Listeners and clients both shorten that path with `paths.ResolveUnixSocketPath` when it is longer than 96 bytes. The short directory is `$XDG_RUNTIME_DIR/zqk-<uid>/<hash>/` or `/tmp/zqk-<uid>/<hash>/`. `<hash>` is the first 16 hex characters of SHA-256 over the cleaned project root. The socket file is mode `0600`. The directory is mode `0700`.
 
-The same refusal covers a blank principal (`denied_no_grant`), an unknown capability name (`denied_unknown_capability`), a revoked or expired or consumed grant, a bad signature, and an untrusted `key_id`. Constraint failures use `denied_constraint` and name the grant id. They do not consume a `once` grant, so a corrected request can still use it.
-
-Each denial carries its own `BREQ-` request id. The adapter execution counter stays at zero.
-
-## Audit inspection
-
-Broker decisions are appended to:
-
-`<project>/.zqk/streams/broker_audit/audit.jsonl`
-
-A summary row is also appended to `<project>/.zqk/streams/guard_journal/journal.json` with event `broker_audit` and field `audit_hash`. Grant lifecycle rows in that journal use `capability_grant_issue`, `capability_grant_use`, `capability_grant_revoke`, and `capability_grant_deny`.
-
-Each audit line has `request_id`, `principal`, `persona_ref`, `role`, `capability`, `operation`, `grant_id`, `decision`, `reason`, `exit_code`, `duration_ms`, redacted `arguments_redacted`, `prev_hash`, and `entry_hash`. Decisions are `allowed`, `denied_no_grant`, `denied_constraint`, `denied_unknown_capability`, and `execution_error`.
-
-`AuditLog.Query` filters on those identity fields plus `since`, `until`, and `limit`. `AuditLog.VerifyChain` walks from the genesis `prev_hash` (64 zeroes) and fails closed if a link, order, or body hash does not match.
+Resolve and check it from the project root:
 
 ```bash
-# Confirm the log exists and contains no raw token assignment you just rotated.
-test -f .zqk/streams/broker_audit/audit.jsonl
-# Inspect one request. Prefer Query in process; jq is a read-only view.
-jq -c 'select(.request_id=="'"$BREQ"'")' .zqk/streams/broker_audit/audit.jsonl
+python3 - <<'PY'
+import hashlib, os, stat, sys
+root = os.path.realpath(os.getcwd())
+canonical = os.path.join(root, ".zqk", "run", "zqk-privileged-broker.sock")
+if len(canonical.encode()) <= 96:
+    sock = canonical
+else:
+    digest = hashlib.sha256(root.encode()).hexdigest()[:16]
+    base = os.path.basename(canonical)
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    user = f"zqk-{os.getuid()}"
+    short_dir = os.path.join(xdg, user, digest) if xdg else ""
+    if not short_dir or len(short_dir.encode()) + 1 + len(base.encode()) > 96:
+        short_dir = os.path.join("/tmp", user, digest)
+    sock = os.path.join(short_dir, base)
+print(sock)
+st = os.lstat(sock)
+if not stat.S_ISSOCK(st.st_mode):
+    sys.exit("not a socket")
+mode = stat.S_IMODE(st.st_mode)
+if mode != 0o600:
+    sys.exit(f"mode is {mode:o}, want 600")
+if st.st_uid != os.getuid():
+    sys.exit(f"owner uid {st.st_uid} is not {os.getuid()}")
+print("preflight ok")
+PY
 ```
 
-Do not truncate or rewrite the JSONL. A partial line fails the next read closed, and a rewritten body fails `VerifyChain`.
+Any exit other than `preflight ok` means you do not change the sandbox. A missing socket, a regular file, a symlink, mode other than `600`, or a different owner is a failed preflight.
 
-## Constraints and redaction
+These paths are never the broker socket, and they stay out of the allowlist:
 
-Container-shaped grants should set the constraints the adapter will enforce:
+- `/var/run/docker.sock` and `~/.docker/run/docker.sock`
+- `/run/podman/podman.sock` and the containerd socket
+- the privileged-writer socket (CAS writes)
+- the overseer socket (daemon control)
 
-- `require_digest: true` refuses tags. The image reference must include `@sha256:`.
-- `allowed_registries` is a host list. A name with no registry host is treated as `docker.io`.
-- `forbid_privileged: true` refuses argument `privileged`.
-- `allowed_bind_roots` refuses `bind_mount` and `bind_mounts` outside those roots.
-- `max_output_bytes` may only tighten the default 64 KiB cap.
+---
 
-Stdout and stderr are redacted, then cut to that cap. Truncation sets `truncated` and keeps a UTF-8 prefix plus `\n...[truncated]`. The default timeout is 60 seconds and the hard ceiling is 10 minutes.
+## 5. Allow the sandbox to reach that one socket
 
-`RedactCredentials` replaces PEM private keys, bearer tokens, GitHub token shapes, AWS access-key ids, Docker auth payloads, password and token env assignments, and URL userinfo with `[REDACTED]`. Argument keys that contain password, secret, token, api key, private key, docker auth, authorization, or credential are replaced entirely. `SecretProvider` on the broker adds extra exact secrets, longest first. The same scrub runs on audit reasons and on returned errors. After a run, the JSONL and the agent-visible stdout must not contain the secret material.
+The host agent product cannot grant a single subagent a wider sandbox than the session, and a hook cannot move one command out of the sandbox. The only host-independent exception is a unix-socket connect allowlist.
+
+1. Copy the absolute path printed by the preflight. Use the path itself, not its directory.
+2. Add that path as the only unix-socket connect exception for the session that runs builder and tester agents.
+3. Leave the runtime sockets, the privileged-writer socket, and the overseer socket off the list.
+4. Apply the exception in the host's own sandbox control. Do not start the agent with the sandbox disabled, and do not mark a container CLI as globally unsandboxed. Those two switches are the failure this broker exists to avoid.
+5. Start a sandboxed shell and check both sides:
+   - a connect to the broker socket succeeds
+   - a connect to the runtime socket fails
+
+A Python probe that only attempts `connect` and prints `ok` or `denied`. Set `PROBE_SOCK` to the path under test:
+
+```bash
+PROBE_SOCK="$BROKER_SOCK" python3 - <<'PY'
+import os, socket, sys
+path = os.environ["PROBE_SOCK"]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    s.connect(path)
+except OSError as exc:
+    print(f"denied {path}: {exc.strerror}")
+    sys.exit(1)
+print(f"ok {path}")
+PY
+```
+
+Run it once with `PROBE_SOCK` set to the preflight path (expect `ok`) and once with the runtime socket path (expect `denied`). If the runtime socket connects, remove the allowlist entry and stop.
+
+---
+
+## 6. Confirm peer identity on a real call
+
+After a sandboxed agent sends one request:
+
+1. From a different uid, a connect must be audited as `denied_peer_identity` with principal `unix-peer`, capability `broker.socket`, and operation `connect`. No adapter runs.
+2. From the broker's uid, a request with no grant must be `denied_no_grant` and must name the capability. The principal on that line is the principal in the request, because the uid check does not replace it.
+3. Confirm the agent transcript contains no token, key, password, or `DOCKER_AUTH_CONFIG` value. Those strings are replaced with `[REDACTED]` before the result is returned and before the audit line is written.
+
+---
+
+## 7. Read the audit trail
+
+The hash-chained log is:
+
+```text
+<projectRoot>/.zqk/streams/broker_audit/audit.jsonl
+```
+
+Each line is one JSON object with `request_id`, `principal`, `persona_ref`, `role`, `capability`, `operation`, `grant_id`, `decision`, `reason`, `exit_code`, `duration_ms`, `arguments_redacted`, `prev_hash`, and `entry_hash`. Decisions are `allowed`, `denied_no_grant`, `denied_constraint`, `denied_unknown_capability`, `denied_peer_identity`, and `execution_error`.
+
+```bash
+tail -n 20 .zqk/streams/broker_audit/audit.jsonl
+```
+
+Do not rewrite a line, truncate the file, or recompute hashes by hand. `AuditLog.VerifyChain` walks `prev_hash` from the first line. A gap or a rewritten line is an incident. A parallel summary is appended to the guard journal as `broker_audit`.
+
+Grant files, when you need to see what was signed rather than what ran:
+
+| Path | Contents |
+| :--- | :--- |
+| `.zqk/guard/capability_grants/CGR-*.json` | Signed grants, mode `0600` |
+| `.zqk/guard/capability_grants/revocations.json` | Revoked grant ids |
+| `.zqk/guard/capability_grants/consumptions.json` | Consumed `once` grants, with request id |
+
+A refusal with no grant still names the capability and tells the agent to ask with `zqk grant request --capability <name>`. That line is the ask from issue #2916. Approval is an operator signature with a trusted key. An agent prompt is not an approval.
+
+---
+
+## 8. Checks that must pass before you call the sandbox open
+
+| Check | Pass | Fail closed |
+| :--- | :--- | :--- |
+| Broker socket preflight | Prints `preflight ok` | Socket missing, wrong mode, wrong owner, or not a socket |
+| Allowlist contents | Only the broker socket path | Any runtime socket, directory allow, or sandbox disabled |
+| Sandboxed connect | Broker connects; runtime socket does not | Runtime socket connects |
+| No grant | Audit `denied_no_grant`, capability named, nothing executed | Any exit 0 or artifact produced |
+| `once` grant | First call `allowed` with exit code and artifact; second call refused | Second call runs |
+| Constraint miss | `denied_constraint`, audited, `once` grant still unconsumed | Privileged mode, tag image, or foreign registry runs |
+| Revoke | Next call refused | Call succeeds after the id is in `revocations.json` |
+| Transcript | No credential material | Token, key, or registry password visible |
+| Peer uid | A different uid is `denied_peer_identity` and is not executed | A different uid reaches `Execute` |
+
+Two agents at once must not share request ids. Cleanup of runtime objects may delete only objects labeled with the caller's `request_id`.
