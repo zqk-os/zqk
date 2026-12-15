@@ -25,12 +25,13 @@ type daemonSession struct {
 	cfg    Config
 	logger logging.Logger
 
-	mu      sync.Mutex
-	conn    net.Conn
-	writer  *bufio.Writer
-	reader  *bufio.Reader
-	xport   mcp.Transport
-	writeMu sync.Mutex
+	reconnectMu sync.Mutex
+	mu          sync.Mutex
+	conn        net.Conn
+	writer      *bufio.Writer
+	reader      *bufio.Reader
+	xport       mcp.Transport
+	writeMu     sync.Mutex
 
 	nextID    atomic.Int64
 	pending   map[int64]chan json.RawMessage
@@ -97,10 +98,36 @@ func (s *daemonSession) EnsureConnected(_ context.Context) error {
 		return nil
 	}
 	s.mu.Unlock()
-	return s.reconnect()
+	return s.ensureReconnect()
+}
+
+func (s *daemonSession) ensureReconnect() error {
+	s.reconnectMu.Lock()
+	defer s.reconnectMu.Unlock()
+
+	if err := s.lifeCtx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.conn != nil && s.alive.Load() && s.initialized.Load() {
+		s.mu.Unlock()
+		s.ensureSubscribe()
+		return nil
+	}
+	s.mu.Unlock()
+	return s.reconnectLocked()
 }
 
 func (s *daemonSession) reconnect() error {
+	s.reconnectMu.Lock()
+	defer s.reconnectMu.Unlock()
+	if err := s.lifeCtx.Err(); err != nil {
+		return err
+	}
+	return s.reconnectLocked()
+}
+
+func (s *daemonSession) reconnectLocked() error {
 	s.closeConn()
 
 	ctx, cancel := s.rpcCtx()
@@ -114,21 +141,30 @@ func (s *daemonSession) reconnect() error {
 		return errfmt.Newf("ide-adapter dial daemon %s", s.cfg.DaemonTCP).Wrap(err)
 	}
 
+	reader := bufio.NewReader(conn)
+	writer := bufio.NewWriter(conn)
+	xport := mcp.NewDefaultTransport()
+
 	s.mu.Lock()
+	if err := s.lifeCtx.Err(); err != nil {
+		s.mu.Unlock()
+		_ = conn.Close()
+		return err
+	}
 	s.conn = conn
-	s.reader = bufio.NewReader(conn)
-	s.writer = bufio.NewWriter(conn)
-	s.xport = mcp.NewDefaultTransport()
+	s.reader = reader
+	s.writer = writer
+	s.xport = xport
 	s.closing.Store(false)
 	s.resetSessionFlags(true)
 	s.mu.Unlock()
 
 	goroutinelabels.NewGoroutine("mcp_ide_adapter", "daemon session read loop").
-		StartSimple(func() { s.readLoop() })
+		StartSimple(func() { s.readLoopConn(conn, reader, xport) })
 
 	if err := s.initialize(ctx); err != nil {
 		diagf("daemon initialize FAIL err=%v", err)
-		s.closeConn()
+		s.closeConnIf(conn)
 		return err
 	}
 	diagf("daemon initialize ok")
@@ -143,8 +179,17 @@ func (s *daemonSession) resetSessionFlags(alive bool) {
 }
 
 func (s *daemonSession) closeConn() {
-	s.closing.Store(true)
+	s.closeConnIf(nil)
+}
+
+func (s *daemonSession) closeConnIf(target net.Conn) {
 	s.mu.Lock()
+	if target != nil && s.conn != target {
+		s.mu.Unlock()
+		_ = target.Close()
+		return
+	}
+	s.closing.Store(true)
 	conn := s.conn
 	had := conn != nil
 	s.conn = nil
@@ -331,13 +376,17 @@ func (s *daemonSession) writeDaemon(body []byte) error {
 }
 
 func (s *daemonSession) readLoop() {
+	s.mu.Lock()
+	r, xport, conn := s.reader, s.xport, s.conn
+	s.mu.Unlock()
+	s.readLoopConn(conn, r, xport)
+}
+
+func (s *daemonSession) readLoopConn(conn net.Conn, r *bufio.Reader, xport mcp.Transport) {
+	if r == nil || conn == nil || xport == nil {
+		return
+	}
 	for {
-		s.mu.Lock()
-		r, xport, conn := s.reader, s.xport, s.conn
-		s.mu.Unlock()
-		if r == nil || conn == nil {
-			return
-		}
 		msg, _, err := xport.ReadMessage(r)
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !s.closing.Load() && !isExpectedDaemonDisconnect(err) {
@@ -346,7 +395,7 @@ func (s *daemonSession) readLoop() {
 			} else {
 				diagf("daemon readLoop EOF")
 			}
-			s.closeConn()
+			s.closeConnIf(conn)
 			return
 		}
 
