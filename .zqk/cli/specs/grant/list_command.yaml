@@ -1,15 +1,22 @@
 $schema: ../_schemas/command_spec.schema.json
 name: list
-short: List protected-path write grants
+short: List protected-path write grants or broker capability grants
 description: |
-  Lists all protected-path write grants recorded in the project grant store, optionally
-  filtered by status.
+  Lists protected-path write grants recorded in the project grant store, or
+  signed broker capability grants (CGR-...) when --capability is specified,
+  optionally filtered by status or capability name.
 args:
   type: no_args
 flags:
   - name: status
     type: string
-    description: "Filter grants by status (active, spent, revoked, expired)"
+    description: "Filter grants by status (active, spent/consumed, revoked, expired)"
+  - name: capability
+    type: bool
+    description: "List signed broker capability grants (CGR-...) instead of write grants"
+  - name: capability-filter
+    type: string
+    description: "Filter capability grants by exact capability name (implies --capability)"
   - name: json
     type: bool
     description: "Output result in JSON format"
@@ -19,6 +26,10 @@ help:
       command: "%s grant list"
     - comment: "List only active write grants"
       command: "%s grant list --status active"
+    - comment: "List signed capability grants"
+      command: "%s grant list --capability"
+    - comment: "List active capability grants for docker.build"
+      command: "%s grant list --capability --capability-filter docker.build --status active"
 common_flags: true
 requires_storage: false
 requires_session: false
