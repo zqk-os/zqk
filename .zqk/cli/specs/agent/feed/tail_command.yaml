@@ -1,0 +1,48 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "tail"
+short: "Show recent agent_feed events with bounded lookback, limit, and filters"
+description: |
+  Bounded, read-only tail over the agent chat channel JSONL (agent_feed events).
+  Returns the most recent matching events (oldest first) within a lookback window,
+  capped by --limit. Filter by event type and sender / recipient seat. Output is
+  identical in structure across table, json, and yaml (--format).
+
+flags:
+  - name: "limit"
+    type: "int"
+    default: 20
+    description: "Max events to return (1..500); the most recent matches are kept"
+  - name: "since"
+    type: "duration"
+    default: 24h
+    description: "Lookback window measured from now (e.g. 15m, 24h; max 720h); events older than this are skipped"
+  - name: "event-type"
+    type: "stringSlice"
+    description: "Only include these event types (comma-separated or repeated), e.g. steering,chat,mesh_status"
+  - name: "agent-id"
+    type: "string"
+    default: ""
+    description: "Only include events sent by this agent seat id"
+  - name: "to-agent-id"
+    type: "string"
+    default: ""
+    description: "Only include events addressed to this agent seat id"
+
+args:
+  type: "no_args"
+
+help:
+  examples:
+    - comment: "Show the last 20 feed events from the past 24 hours"
+      command: "%s agent feed tail"
+    - comment: "Last 5 steering events in the past 15 minutes as JSON"
+      command: "%s agent feed tail --since 15m --limit 5 --event-type steering -f json"
+    - comment: "Events a seat sent to a peer, as YAML"
+      command: "%s agent feed tail --agent-id cursor-composer --to-agent-id peer-agent-01 -f yaml"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runFeedTail"
+common_flags: true

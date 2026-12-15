@@ -21,6 +21,8 @@ help:
       command: "%s agent feed wake --agent-id cursor-composer --to-agent-id peer-agent-01 --await-peer-ack --message \"ATTN peer: wake for check\""
     - comment: "Human-visible proof-of-life pulse"
       command: "%s agent feed proof-of-life --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"working\""
+    - comment: "Tail recent agent_feed events (bounded lookback/limit)"
+      command: "%s agent feed tail --since 15m --limit 5 -f json"
   exclude_flags:
     - "format"
     - "output"
@@ -39,6 +41,8 @@ subcommands:
     spec_ref: feed/ack_command.yaml
   - name: pending
     spec_ref: feed/pending_command.yaml
+  - name: tail
+    spec_ref: feed/tail_command.yaml
   - name: doctor
     spec_ref: feed/doctor_command.yaml
   - name: bridge
