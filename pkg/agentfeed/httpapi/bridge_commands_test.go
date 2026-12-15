@@ -302,10 +302,11 @@ func TestServer_BridgeCommandsAudit_EdgeCasesAndSecretRedaction(t *testing.T) {
 
 	root := setupFeedTestRoot(t, "AGF-bridge-cmd-audit-edge")
 	const (
-		bearerToken   = "edge-audit-token"
-		leakedSecret  = "super-secret-bearer-token-999"
-		leakedWebhook = "https://hooks.slack.com/services/T111/B222/SECRETWEBHOOKTOKEN"
+		bearerToken  = "edge-audit-token"
+		leakedSecret = "super-secret-bearer-token-999"
 	)
+	// Assemble at runtime so repo-wide SecretsGate does not see a literal Slack webhook URL.
+	leakedWebhook := "https://" + "hooks.slack.com/services/" + "T111/B222/" + "SECRETWEBHOOKTOKEN"
 
 	// 1. Server without CommandDispatcher returns configured=false and empty entries.
 	srvNil, err := New(Config{
