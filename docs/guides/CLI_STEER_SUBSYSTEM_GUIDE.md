@@ -34,13 +34,18 @@ flowchart TD
 ```
 cmd/zqk/steer/
 ├── steer.go                     # 'zqk steer' and 'zqk steer reset' Cobra commands
+├── steer_route.go               # Agent feed routing, peer wake dispatch, and dry-run preview
 ├── steer_test.go                # End-to-end CLI command and format tests
+├── steer_ergonomics_test.go     # Single-command NL ergonomics and flag parity tests
+├── steer_feed_audit_test.go     # Feed routing, chat-plane immutability, and AST audit tests
 └── steer_reset_coverage_test.go # Reset edge cases and structured output coverage
 
 pkg/steer/
 ├── model.go                     # SteeringState, Directive, and Offset data models
 ├── parser.go                    # Natural language intent and intensity parser
 ├── metabolizer.go               # Offset computation, state persistence, and reset logic
+├── audit.go                     # Durable STR-* audit receipt generation and JSONL persistence
+├── audit_test.go                # Audit receipt and dry-run immutability tests
 └── steer_test.go                # Unit and boundary tests for parser and metabolizer
 ```
 
@@ -50,26 +55,30 @@ pkg/steer/
 
 ### 3.1 `zqk steer "<directive>"`
 
-Parses a natural language steering directive, extracts intensity multipliers, updates vector and scheduler weight offsets, and emits the `steering.applied` event.
+Parses a natural language steering directive, extracts intensity multipliers, updates vector and scheduler weight offsets, routes the directive onto the agent chat feed with optional peer wake, emits the `steering.applied` event, and persists a durable `STR-*` audit receipt.
 
 ```bash
 # Prioritize security with urgent intensity
 zqk steer "prioritize security urgently"
 
-# Harden reliability and test rigor with strict intensity
-zqk steer "strictly harden reliability and tests"
+# Direct steering to a specific peer seat via --message and --to-agent-id
+zqk steer --to-agent-id peer-agent-01 --message "focus on race-free tests"
 
-# Preview parsed intent and deltas without persisting state
+# Preview parsed intent, routed feed payload/target, and audit receipt without mutating state or the chat plane
 zqk steer "boost speed and tokens" --dry-run
 
-# Emit structured JSON or YAML output for automation
+# Emit structured JSON or YAML steering receipt for automation
 zqk steer "prioritize readability" --dry-run -f json
 zqk steer "prioritize readability" --dry-run -f yaml
 ```
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--dry-run` | `false` | Parse and metabolize intent without mutating persistent state. |
+| `--dry-run` | `false` | Preview parsed intent, routed feed payload/target, and audit receipt without mutating persistent state or the chat feed. |
+| `-m, --message` | `""` | Natural language steering message (alternative to positional arguments). |
+| `--to-agent-id` | `""` | Target peer agent seat ID for directed feed steering and wake routing. |
+| `--agent-id` | `human` | Caller agent ID stamp for feed steering and `STR-*` audit receipts. |
+| `--no-wake` | `false` | Suppress waking the target peer after appending to the agent chat feed. |
 | `-f, --format` | `text` | Output format: `text`, `json`, or `yaml`. |
 | `--context` | *(global)* | Context profile (`ai-agent`, `human`, `debug`). |
 | `--timeout` | `0` | Command execution timeout override (`0` = auto-calculated). |
