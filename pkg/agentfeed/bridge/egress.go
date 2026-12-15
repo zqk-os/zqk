@@ -101,12 +101,16 @@ func (r *EgressRegistry) Lookup(channel Channel) (EgressAdapter, error) {
 
 // ListChannels returns a sorted snapshot of all registered egress channels.
 func (r *EgressRegistry) ListChannels() []Channel {
-	r.mu.RLock()
-	out := make([]Channel, 0, len(r.adapters))
-	for ch := range r.adapters {
+	return sortedChannelKeys(&r.mu, r.adapters)
+}
+
+func sortedChannelKeys[V any](mu *sync.RWMutex, m map[Channel]V) []Channel {
+	mu.RLock()
+	out := make([]Channel, 0, len(m))
+	for ch := range m {
 		out = append(out, ch)
 	}
-	r.mu.RUnlock()
+	mu.RUnlock()
 	sort.Slice(out, func(i, j int) bool {
 		return out[i] < out[j]
 	})

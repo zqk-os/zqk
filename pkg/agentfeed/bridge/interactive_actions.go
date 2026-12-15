@@ -276,17 +276,7 @@ func (r *ActionRouter) RegisterParser(channel Channel, parser ActionParser) erro
 	if r == nil {
 		return errfmt.Newf(errMsgActionRouterNil).Wrap(ErrInvalidAction)
 	}
-	ch := normalizeChannel(channel)
-	if ch == "" {
-		return errfmt.Newf(errMsgParserChannelEmpty).Wrap(ErrInvalidAction)
-	}
-	if parser == nil {
-		return errfmt.Newf(errMsgParserNil).Wrap(ErrInvalidAction)
-	}
-	r.mu.Lock()
-	r.parsers[ch] = parser
-	r.mu.Unlock()
-	return nil
+	return registerActionParser(&r.mu, &r.parsers, channel, parser)
 }
 
 // IdempotencyCacheLen returns the number of keys currently retained in the bounded idempotency cache.

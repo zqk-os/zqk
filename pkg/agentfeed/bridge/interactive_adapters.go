@@ -7,7 +7,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 
@@ -161,7 +160,7 @@ func extractSlackPayloadJSON(headers map[string]string, body []byte) ([]byte, er
 	if len(trimmed) == 0 {
 		return nil, errfmt.Newf(errMsgActionBodyEmpty).Wrap(ErrInvalidAction)
 	}
-	isForm := isFormContentType(lookupHeaderFold(headers, headerContentType)) ||
+	isForm := IsFormURLEncoded(lookupHeaderFold(headers, headerContentType)) ||
 		(trimmed[0] != '{' && strings.HasPrefix(string(trimmed), slackFormPayloadPrefix))
 	if !isForm {
 		return trimmed, nil
@@ -420,6 +419,10 @@ func (r *ActionParserRegistry) Register(channel Channel, parser ActionParser) er
 	if r == nil {
 		return errfmt.Newf(errMsgRegistryNil).Wrap(ErrInvalidAction)
 	}
+	return registerActionParser(&r.mu, &r.parsers, channel, parser)
+}
+
+func registerActionParser(mu *sync.RWMutex, target *map[Channel]ActionParser, channel Channel, parser ActionParser) error {
 	ch := normalizeChannel(channel)
 	if ch == "" {
 		return errfmt.Newf(errMsgParserChannelEmpty).Wrap(ErrInvalidAction)
@@ -427,12 +430,12 @@ func (r *ActionParserRegistry) Register(channel Channel, parser ActionParser) er
 	if parser == nil {
 		return errfmt.Newf(errMsgParserNil).Wrap(ErrInvalidAction)
 	}
-	r.mu.Lock()
-	if r.parsers == nil {
-		r.parsers = make(map[Channel]ActionParser)
+	mu.Lock()
+	if *target == nil {
+		*target = make(map[Channel]ActionParser)
 	}
-	r.parsers[ch] = parser
-	r.mu.Unlock()
+	(*target)[ch] = parser
+	mu.Unlock()
 	return nil
 }
 
@@ -459,16 +462,7 @@ func (r *ActionParserRegistry) Channels() []Channel {
 	if r == nil {
 		return nil
 	}
-	r.mu.RLock()
-	out := make([]Channel, 0, len(r.parsers))
-	for ch := range r.parsers {
-		out = append(out, ch)
-	}
-	r.mu.RUnlock()
-	sort.Slice(out, func(i, j int) bool {
-		return out[i] < out[j]
-	})
-	return out
+	return sortedChannelKeys(&r.mu, r.parsers)
 }
 
 // Map returns a shallow copy of the registered parsers suitable for ActionRouterConfig.Parsers.
@@ -592,7 +586,8 @@ func lookupHeaderFold(headers map[string]string, key string) string {
 	return ""
 }
 
-func isFormContentType(contentType string) bool {
+// IsFormURLEncoded reports whether contentType parses to application/x-www-form-urlencoded.
+func IsFormURLEncoded(contentType string) bool {
 	ct := strings.TrimSpace(contentType)
 	if ct == "" {
 		return false

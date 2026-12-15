@@ -1,14 +1,11 @@
 package httpapi
 
 import (
-	"bytes"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
-	"github.com/zqk-os/zqk/pkg/errfmt"
 )
 
 const (
@@ -25,35 +22,17 @@ const (
 	errMsgBridgeActionInternal         = "internal error routing interactive action"
 )
 
+var bridgeActionPostSpec = bridgePostSpec{
+	pathPrefix:      pathBridgeActionsPrefix,
+	channelRequired: errMsgBridgeActionChannelRequired,
+	readBodyErr:     errMsgBridgeActionReadBody,
+	bodyTooLarge:    errMsgBridgeActionBodyTooLarge,
+	bodyRequired:    errMsgBridgeActionBodyRequired,
+}
+
 func (s *Server) handleBridgeAction(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, http.StatusMethodNotAllowed, errMsgBridgeActionMethodNotAllowed)
-		return
-	}
-
-	rawChannel := strings.TrimPrefix(r.URL.Path, pathBridgeActionsPrefix)
-	channel := strings.TrimSpace(rawChannel)
-	if channel == "" || strings.Contains(channel, "/") {
-		writeErr(w, http.StatusBadRequest, errMsgBridgeActionChannelRequired)
-		return
-	}
-	if err := validateSafeField(fieldKeyChannel, channel); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	defer r.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, errfmt.Newf(errMsgBridgeActionReadBody).Wrap(err).Error())
-		return
-	}
-	if len(body) > maxBodyBytes {
-		writeErr(w, http.StatusRequestEntityTooLarge, errMsgBridgeActionBodyTooLarge)
-		return
-	}
-	if len(bytes.TrimSpace(body)) == 0 {
-		writeErr(w, http.StatusBadRequest, errMsgBridgeActionBodyRequired)
+	channel, body, ok := parseBridgeChannelPost(w, r, bridgeActionPostSpec)
+	if !ok {
 		return
 	}
 
