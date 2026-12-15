@@ -1,6 +1,6 @@
 # Polyglot `zqk grep --ast` Structural Code Search Guide
 
-> **Audience:** Engineers and autonomous coding agents navigating polyglot repositories (Go, TypeScript/JavaScript, Python, Rust, and more) who need fast, deterministic, token-budgeted structural symbol search without external parsers or CGO.
+> **Audience:** Engineers and autonomous coding agents navigating polyglot repositories (Go, TypeScript/JavaScript, Python, Rust, plus Phase 2 zero-CGO adapters for Java, C#, C/C++, Ruby, and `--lang` filtering) who need fast, deterministic, token-budgeted structural symbol search without external parsers or CGO.
 
 ---
 
@@ -59,6 +59,17 @@ Passing `--kind <kind>` or `--recv <Type>` automatically activates AST structura
 | `type` | `type T ...` (and `struct`, `interface` via alias) | `type T = ...` (and `class`, `interface`, `enum` via alias) | Matches `class` (via alias) | `type T = ...` (and `struct`, `enum`, `trait` via alias) |
 | `var` / `const` | Package-level `var` / `const` | — | — | — |
 | `--recv <Type>` | Matches receiver type (leading `*` stripped) | Matches enclosing `class` name | Matches enclosing `class` name | Matches target type of `impl` / `impl Trait for Type` |
+
+### Phase 2 Polyglot Adapters (zero-CGO)
+
+| `--lang` | Extensions | Typical `--kind` hits |
+|---|---|---|
+| `java` | `.java` | `class`, `interface`, `enum`, `method`, `func` |
+| `csharp` | `.cs` | `class`, `struct`, `interface`, `enum`, `method`, `func` |
+| `c` / `cpp` | `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | `func`, `struct`, `enum`, `type` / union aliases |
+| `ruby` | `.rb` | `class`, `module`→`class` alias, `method`, `func` |
+
+`--lang` accepts comma-separated values and aliases (e.g. `ts,js`, `rb`→`ruby`, `cs`→`csharp`). Unsupported values fail closed with the supported list in the error.
 
 ### Cross-Language Kind Aliases
 
@@ -137,14 +148,34 @@ zqk grep --ast --recv Router --lang rust
 zqk grep --ast --kind enum --lang rust src/ -f json
 ```
 
+### Java, C#, C/C++ & Ruby (`--lang`)
+
+```bash
+# Java classes and methods on a service type
+zqk grep --ast --kind class --lang java -f compact --max-tokens 2000
+zqk grep --ast --recv OrderService --lang java -f compact
+
+# C# interfaces / records and methods
+zqk grep --ast --kind interface --lang csharp -f compact --max-tokens 2000
+zqk grep --ast --recv PaymentClient --lang csharp -f compact
+
+# C/C++ functions and structs (cpp covers C++ headers/sources; c for C)
+zqk grep --ast --kind func --lang cpp -f compact --max-tokens 2000
+zqk grep --ast --kind struct --lang c,cpp "Config" -f compact
+
+# Ruby classes/modules and methods
+zqk grep --ast --kind class --lang ruby -f compact --max-tokens 2000
+zqk grep --ast --recv UserMailer --lang ruby -f compact
+```
+
 ### Polyglot Cross-Language Queries
 
 ```bash
-# Find every struct or class named *Config across Go, TS/JS, Python, and Rust in one call
+# Find every struct or class named *Config across primary + Phase 2 adapters
 zqk grep --ast --kind struct "Config" -f compact --max-tokens 2000
 
-# Find every interface or trait defining a Store contract across Go, TypeScript, and Rust
-zqk grep --ast --kind interface "Store" -f compact --max-tokens 2000
+# Narrow to Java + C# only via --lang
+zqk grep --ast --kind interface "Store" --lang java,csharp -f compact --max-tokens 2000
 ```
 
 ### Structured JSON Output (`-f json`)
