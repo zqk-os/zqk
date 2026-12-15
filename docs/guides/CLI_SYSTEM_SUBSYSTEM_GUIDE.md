@@ -15,7 +15,7 @@ The `zqk system` parent command (with persistent flag `--allow-degraded` to allo
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
 | `zqk system check` | Verification & Remediation | Multi-layer kernel validation and automated graph healing | `--incremental`, `--auto-remedy`, `--auto-fix`, `--dry-run`, `-f json\|yaml` |
-| `zqk system doctor` | Unified Pre-Flight | Six-dimension diagnostics (daemons, project-local `.mcp.json`, skills, alignment, hygiene, disk) | `--check <list>`, `--fix`, `--strict`, `-f json\|yaml\|jsonl` |
+| `zqk system doctor` | Unified Pre-Flight | Nine-dimension diagnostics (daemons, MCP, skills, alignment, hygiene, disk, broker, feed, docs) | `--check <list>`, `--fix`, `--strict`, `-f json\|yaml\|jsonl` |
 | `zqk system align` | Strategic Alignment | Quantifies goal-to-work coverage and identifies alignment gaps | `--dashboard`, `--gaps`, `--goal <ID>`, `--score` |
 | `zqk system status` | Observability | Displays project status, health state, active priority plan, and storage stats | `--verbose`, `-f json\|yaml` |
 | `zqk system holon-status` | Ambient Telemetry | Reports active middle-brain holons, convergence scores, and ambient engine telemetry (also `zqk system holon status`) | `--engine`, `--json`, `-f table\|json\|yaml` |
@@ -186,14 +186,32 @@ zqk system metrics --filter slow
 
 ---
 
+## Unified Pre-Flight Diagnostics (`zqk system doctor`)
+
+`zqk system doctor` runs a fast, read-only pre-flight health check across nine workspace dimensions. Use `--check <list>` (comma-separated or repeatable) to scope checks, `--strict` to exit non-zero on warnings for CI gating, and `--fix` to apply safe project-local remediations and re-verify.
+
+| Dimension | Scope | `--fix` Auto-Remediation | Manual Remediation |
+|---|---|---|---|
+| `daemons` | Overseer status, enabled daemons, stale binary detection | Yes (`daemon recycle`) | `zqk daemon recycle` |
+| `mcp` | Project-local `.mcp.json` configuration and launcher health | No (never mutates IDE configs) | `zqk mcp doctor` |
+| `skills` | Workspace skill pack cryptographic seal verification | No (preserves seal integrity) | `zqk skill verify --all` |
+| `alignment` | Strategic alignment cache freshness (<= 30m) and score (>= 90%) | Yes (refreshes alignment cache) | `zqk system align` |
+| `hygiene` | Stale locks, orphaned temps, and in-project `auditor.priv` exposure | Yes (reaps locks/temps; `--migrate-auditor-key` for key) | `zqk system resource-hygiene` |
+| `disk` | Workspace filesystem capacity warn/fail thresholds | No | Free disk space / clean caches |
+| `broker` | Local capability broker socket permissions, grant store, and audit hash chain | No | `zqk broker doctor` |
+| `feed` | Agent feed JSONL integrity and bridge DLQ depth (`dlq_depth == 0`) | No | `zqk feed doctor` / `zqk feed bridge dlq-list` |
+| `docs` | Shipped `doc_entry` cryptographic seal integrity and target existence | Yes (`docman verify --auto-seal`) | `zqk docman verify --auto-seal` |
+
+---
+
 ## System Diagnostics & Structured Output Parity
 
 Core health, ambient telemetry, and hygiene subcommands emit machine-readable JSON and YAML reports for CI pipelines and autonomous agent loops:
 
 ```bash
-# Run the 6-point diagnostic suite (daemons, project-local .mcp.json, skills, alignment, hygiene, disk)
+# Run the 9-point diagnostic suite (daemons, mcp, skills, alignment, hygiene, disk, broker, feed, docs)
 zqk system doctor
-zqk system doctor --check daemons,hygiene,disk --strict -f yaml
+zqk system doctor --check broker,feed,docs --strict -f yaml
 zqk system doctor --fix -f json
 
 # Fast sub-second incremental CAS membrane check in YAML
