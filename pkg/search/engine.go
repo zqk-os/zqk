@@ -202,6 +202,13 @@ func (e *Engine) Search(ctx context.Context, opts SearchOptions) (*SearchResult,
 	if err := validateIncludePatterns(opts.IncludePatterns); err != nil {
 		return nil, err
 	}
+	if len(opts.Languages) > 0 {
+		langExts, langErr := ExtensionsForLanguages(opts.Languages)
+		if langErr != nil {
+			return nil, langErr
+		}
+		opts.FileExtensions = append(append([]string(nil), opts.FileExtensions...), langExts...)
+	}
 
 	// Default fallbacks
 	if opts.MaxMatches <= 0 {

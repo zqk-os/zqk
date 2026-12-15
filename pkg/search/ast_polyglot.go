@@ -44,7 +44,7 @@ func matchASTName(query, name string, queryRegex *regexp.Regexp, caseInsensitive
 var astKindAliases = map[string]map[string]bool{
 	"func":      {"method": true},
 	"function":  {"func": true, "method": true},
-	"type":      {"struct": true, "interface": true, "class": true, "enum": true, "trait": true, "record": true, "union": true},
+	"type":      {"struct": true, "interface": true, "class": true, "enum": true, "trait": true, "record": true, "union": true, "typedef": true},
 	"class":     {"struct": true, "record": true},
 	"struct":    {"class": true, "record": true, "union": true},
 	"trait":     {"interface": true},

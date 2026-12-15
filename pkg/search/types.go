@@ -45,6 +45,8 @@ type SearchOptions struct {
 
 	// FileExtensions restricts search to files with matching extensions (e.g. []string{".go"}).
 	FileExtensions []string `json:"file_extensions,omitempty" yaml:"file_extensions,omitempty"`
+	// Languages restricts search to files matching one or more language names (e.g. []string{"cpp", "ruby"}).
+	Languages []string `json:"languages,omitempty" yaml:"languages,omitempty"`
 	// IncludePatterns restricts search to files matching at least one glob pattern (e.g. "*_test.go", "docs/*.md").
 	// When combined with ExcludePatterns, ExcludePatterns takes precedence.
 	IncludePatterns []string `json:"include_patterns,omitempty" yaml:"include_patterns,omitempty"`
