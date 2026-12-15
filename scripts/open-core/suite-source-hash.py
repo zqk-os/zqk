@@ -2,8 +2,10 @@
 """Hash the source a unit-test suite verifies.
 
 The hash covers the suite's packages, their in-module dependencies, go.mod,
-go.sum, the CI workflow, and .zqk. A matching hash means a later run can
-compile-smoke the suite and reuse the coverage profile from the last full run.
+go.sum, and the CI workflow. Kernel process data under ``.zqk`` is excluded so
+local agent/runtime churn cannot invalidate suite pass-receipt caches.
+A matching hash means a later run can compile-smoke the suite and reuse the
+coverage profile from the last full run.
 """
 
 import hashlib
@@ -11,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SKIP_DIRS = {".git", "bin", "node_modules"}
+SKIP_DIRS = {".git", "bin", "node_modules", ".zqk"}
 
 
 def module_dirs(root, packages):
@@ -66,9 +68,6 @@ def source_hash(root, packages):
     files = []
     for directory in kept_roots(module_dirs(root, packages)):
         files.extend(files_under(root, directory))
-    zqk = root / ".zqk"
-    if zqk.is_dir():
-        files.extend(files_under(root, zqk))
     for name in ("go.mod", "go.sum", ".github/workflows/ci.yml"):
         path = root / name
         if path.is_file():

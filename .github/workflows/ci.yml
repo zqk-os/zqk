@@ -452,9 +452,50 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Unit-only import-graph impact gate: replace "code=true ⇒ every suite
+      # full" with go list -deps -test selection. Non-impacted matrix cells
+      # exit success without running tests (required check names stay stable).
+      - name: Resolve suite impact
+        id: impact
+        if: needs.changes.outputs.code == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FORCE_RUN: ${{ inputs.force_run == true }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$FORCE_RUN" = "true" ] || [ "$EVENT_NAME" != "pull_request" ]; then
+            extra+=(--force)
+          fi
+          out="$(mktemp)"
+          python3 scripts/open-core/ci-impacted-packages.py \
+            --suite "${{ matrix.suite }}" \
+            --base-sha "${BASE_SHA:-}" \
+            --format github-output \
+            "${extra[@]}" \
+            -- \
+            ${{ matrix.packages }} > "$out"
+          cat "$out" >> "$GITHUB_OUTPUT"
+          impacted="$(grep -E '^impacted=' "$out" | tail -n1 | cut -d= -f2-)"
+          reason="$(grep -E '^reason=' "$out" | tail -n1 | cut -d= -f2-)"
+          echo "Suite ${{ matrix.suite }} impacted=${impacted} (${reason})"
+
+      - name: Skip (suite not impacted by import graph)
+        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted != 'true'
+        run: |
+          {
+            echo "### Unit Tests (${{ matrix.suite }})"
+            echo
+            echo "Impact skip: suite import graph does not intersect this PR diff."
+            echo
+            echo "- **impacted:** \`false\`"
+            echo "- **reason:** \`${{ steps.impact.outputs.reason }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Hash the code this suite verifies
         id: suite-hash
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
         run: |
           set -euo pipefail
           hash=$(python3 scripts/open-core/suite-source-hash.py ${{ matrix.packages }})
@@ -463,7 +504,7 @@ jobs:
 
       - name: Restore full-run coverage for this source
         id: suite-cache
-        if: needs.changes.outputs.code == 'true' && inputs.force_run != true
+        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true' && inputs.force_run != true
         uses: actions/cache/restore@v6.1.0
         with:
           path: coverage-${{ matrix.suite }}.out
@@ -471,7 +512,7 @@ jobs:
 
       - name: Run Partitioned Unit Tests
         id: suite-run
-        if: needs.changes.outputs.code == 'true'
+        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
@@ -480,6 +521,9 @@ jobs:
           set -euo pipefail
           {
             echo "### Unit Tests (${{ matrix.suite }})"
+            echo
+            echo "- **impacted:** \`true\`"
+            echo "- **reason:** \`${{ steps.impact.outputs.reason }}\`"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
           # Same source as a previous full run: compile the suite and execute
@@ -500,7 +544,7 @@ jobs:
           fi
 
       - name: Save full-run coverage for this source
-        if: success() && needs.changes.outputs.code == 'true' && steps.suite-run.outputs.mode == 'full'
+        if: success() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true' && steps.suite-run.outputs.mode == 'full'
         continue-on-error: true
         uses: actions/cache/save@v6.1.0
         with:
@@ -508,14 +552,14 @@ jobs:
           key: unit-suite-${{ matrix.suite }}-${{ steps.suite-hash.outputs.hash }}
 
       - name: Generate Unit Test Coverage Summary
-        if: always() && needs.changes.outputs.code == 'true'
+        if: always() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
         run: |
           if [ -f "coverage-${{ matrix.suite }}.out" ]; then
             python3 scripts/open-core/generate-coverage-summary.py "coverage-${{ matrix.suite }}.out" "Unit Test Coverage (${{ matrix.suite }})"
           fi
 
       - name: Upload Shard Coverage Artifact
-        if: always() && needs.changes.outputs.code == 'true'
+        if: always() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: shard-coverage-${{ matrix.suite }}
@@ -525,7 +569,7 @@ jobs:
       - name: Stage Status Notification
         if: always() && needs.changes.outputs.code == 'true'
         run: |
-          echo "Stage Unit Tests (${{ matrix.suite }}) outcome: ${{ job.status }}"
+          echo "Stage Unit Tests (${{ matrix.suite }}) outcome: ${{ job.status }} impacted=${{ steps.impact.outputs.impacted }}"
           if [ "${{ job.status }}" != "success" ]; then
             echo "::error::Unit Test partition ${{ matrix.suite }} failed. Other matrix partitions continue (fail-fast disabled for tip-drain resilience)."
           fi
