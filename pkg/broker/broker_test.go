@@ -339,10 +339,14 @@ func TestPrivilegedBroker_CredentialRedactionAndOutputBounding(t *testing.T) {
 	fakeDockerAuth := "dXNlcjpzdXBl" + "cnNlY3JldHBhc3M="
 	fakeCustomSec := "zqk-custom-vault-" + "secret-99887766"
 	fakeURLPass := "s3cr3t" + "P@ssword"
+	pemHdrLeft := "-----" + "BEGIN " + "RSA "
+	pemHdrRight := "PRIVATE " + "KEY-----"
+	pemFtrLeft := "-----" + "END " + "RSA "
+	pemFtrRight := "PRIVATE " + "KEY-----"
 	fakePEM := strings.Join([]string{
-		"-----BEGIN " + "RSA " + "PRIVATE KEY-----",
+		pemHdrLeft + pemHdrRight,
 		"MIIEowIBAAKCAQEAtestkeydata",
-		"-----END " + "RSA " + "PRIVATE KEY-----",
+		pemFtrLeft + pemFtrRight,
 	}, "\n")
 
 	brk.SecretProvider = func() []string {
