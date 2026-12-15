@@ -18,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/vds"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -53,6 +54,7 @@ func NewInitCmd() *cobra.Command {
 		"for a new ZQK project. It sets up:",
 		"  - .zqk/ directory for configuration and state",
 		"  - "+paths.ProcessDir+"/ directory structure for object storage",
+		"  - "+paths.DocsQualityDir+"/ default VDS profiles for `"+paths.CLIUsage("workflow", "vds", "evaluate")+"`",
 		"  - Initial configuration files",
 	).
 		AddExample("Greenfield: Initialize in current directory (Note: 'system init' is an alias)", "%s init").
@@ -72,11 +74,17 @@ func NewInitCmd() *cobra.Command {
 	initCmd.Flags().Bool("lite", false, "Zero-bloat zgrep-first setup (trigram index, compliance telemetry, IDE rules) without seeding .zqk/process CAS")
 	initCmd.Flags().Bool("with-mcp", false, "With --lite, also wire ZQK MCP server configuration for detected IDEs (Cursor, Claude Code, Windsurf, Cline)")
 	initCmd.Flags().Bool("with-hooks", false, "With --lite, install non-destructive PreToolUse zgrep compliance hook (.agents/hooks.json) for Day-1 Pilot ROI telemetry")
+	if initCmd.Flags().Lookup(cli.FlagDryRun) == nil {
+		initCmd.Flags().Bool(cli.FlagDryRun, false, "Preview initialization actions without creating or modifying files")
+	}
 	cli.RequireSession(initCmd, false)
 	cli.RequireStorage(initCmd, false)
 	cli.RequireSchedulerCheck(initCmd, false)
 
 	initCmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if cli.IsDryRun(cmd) {
+			return renderInitDryRun(cmd)
+		}
 		var earlyFlags clipkg.FlagBag
 		liteMode := earlyFlags.Bool(cmd, "lite")
 		rulesOnly := earlyFlags.Bool(cmd, "rules-only")
@@ -147,6 +155,27 @@ func NewInitCmd() *cobra.Command {
 }
 
 // Helper functions are defined here and shared with init_impl.go
+
+func renderInitDryRun(cmd *cobra.Command) error {
+	root := determineProjectRoot()
+	if root == emptyValue {
+		cwd, err := fileutil.Getwd()
+		if err != nil {
+			return errfmt.Newf("failed to get current directory").Wrap(err)
+		}
+		root = cwd
+	}
+	if err := paths.ValidateProjectRootNesting(root); err != nil {
+		return errfmt.Errorf("cannot initialize project: %w", err)
+	}
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "[dry-run] Would initialize ZQK workspace in %s (no files created)\n", root)
+	fmt.Fprintf(out, "  • %s/ (configuration, state, and process CAS)\n", paths.ProjectDataDir)
+	fmt.Fprintf(out, "  • %s (default VDS spine profile)\n", vds.DefaultSpineProfileRel)
+	fmt.Fprintf(out, "  • %s (default VDS customization profile)\n", vds.DefaultCustomizationProfileRel)
+	fmt.Fprintf(out, "  • %s (starter VDS chunks for %s)\n", vds.DefaultChunksRel, paths.CLIUsage("workflow", "vds", "evaluate"))
+	return nil
+}
 
 func createProjectDataDir(projectDataDir string, force bool) error {
 	// Create project data directory (typically .zqk)

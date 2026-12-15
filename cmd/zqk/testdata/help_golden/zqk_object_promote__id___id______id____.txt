@@ -2,11 +2,19 @@ Promote one or more objects one lifecycle hop when preconditions pass.
 
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
+Multi-ID and --family/--cascade promotions are ordered topologically; use
+--dry-run (with optional -f json) to preview hops, blast radius, and fix hints
+without mutating storage.
+
 Examples:
   # Promote one object
   zqk object promote ATK-001
   # Promote many (comma-separated)
   zqk object promote ATK-001,ATK-002,ATK-003
+  # Preview family blast radius without mutating
+  zqk object promote REQ-001 --family --dry-run
+  # Structured JSON dry-run preview
+  zqk object promote BLI-001,REQ-001,CRI-001 --dry-run -f json
 
 Usage:
   zqk object promote <id>[,id...] [id...] [flags]

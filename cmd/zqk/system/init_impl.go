@@ -204,9 +204,9 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 			Log()
 	}
 
-	// Seed default VDS spine profile if missing
-	if _, _, err := vds.EnsureSpineProfile(projectRoot); err != nil {
-		logging.Fluent(logger).Warn("Failed to seed default VDS spine profile").WithError(err).Log()
+	// Seed default VDS profile pack (spine, customization, and starter chunks) if missing
+	if _, err := vds.EnsureDefaultProfilePack(projectRoot); err != nil {
+		logging.Fluent(logger).Warn("Failed to seed default VDS profile pack").WithError(err).Log()
 	}
 
 	// Seed curated default policy pack
@@ -1410,8 +1410,8 @@ func seedBundledSpecsAndDocs(projectRoot string, logger logging.Logger, progress
 			Log()
 	}
 
-	if _, _, err := vds.EnsureSpineProfile(projectRoot); err != nil {
-		logging.Fluent(logger).Warn("Failed to seed default VDS spine profile").WithError(err).Log()
+	if _, err := vds.EnsureDefaultProfilePack(projectRoot); err != nil {
+		logging.Fluent(logger).Warn("Failed to seed default VDS profile pack").WithError(err).Log()
 	}
 
 	if err := registerShippedDocsHelper(projectRoot, logger); err != nil {

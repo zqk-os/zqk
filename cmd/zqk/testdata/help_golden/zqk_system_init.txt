@@ -9,6 +9,7 @@ This command creates the necessary directory structure and configuration files
 for a new ZQK project. It sets up:
   - .zqk/ directory for configuration and state
   - .zqk/process/ directory structure for object storage
+  - docs/quality/ default VDS profiles for `zqk workflow vds evaluate`
   - Initial configuration files
 
 Flags:
@@ -22,6 +23,8 @@ Flags:
       Run the interactive Project Discovery Wizard to capture strategic context,
       stakeholders, and important dates. If --legacy is provided, it will
       instead scan and report existing objects.
+    --dry-run
+      Preview initialization actions without creating or modifying files
     --force
       Overwrite existing files
     --from-snapshot <string>
@@ -89,6 +92,7 @@ Flags:
       --answer-file string                     Declarative kernel seed answer file (.yaml or .json) for non-interactive swarm spawn
       --columns string                         Override column widths for table output (format: field:width)
       --discover[=true|false]                  Run the interactive Project Discovery Wizard to capture strategic context, stakeholders, and important dates. If --legacy is provided, it will instead scan and report existing objects.
+      --dry-run[=true|false]                   Preview initialization actions without creating or modifying files
       --force[=true|false]                     Overwrite existing files
   -f, --format string                          Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --from-snapshot string                   Initialize from snapshot file (.csnap or .json)

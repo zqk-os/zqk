@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -14,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/events"
 	"github.com/zqk-os/zqk/pkg/paths"
 	steerpkg "github.com/zqk-os/zqk/pkg/steer"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vector"
 )
 
@@ -34,12 +36,13 @@ func NewResetCmd() *cobra.Command {
 	})
 }
 
-func newSteerMetabolizer(loadRegistry bool) *steerpkg.Metabolizer {
-	projectRoot := paths.ResolveProjectRoot(".")
+func newSteerMetabolizer(projectRoot string, loadRegistry bool) *steerpkg.Metabolizer {
 	bus := events.GetDefaultBus()
 	reg := vector.NewRegistry(projectRoot, bus)
 	if loadRegistry {
-		_ = reg.Load()
+		if err := reg.Load(); err != nil && !fileutil.IsNotExist(err) {
+			reg = vector.NewRegistry(projectRoot, bus)
+		}
 	}
 	return steerpkg.NewMetabolizer(projectRoot, reg, bus)
 }
@@ -52,111 +55,158 @@ func writeSteerStructured(cmd *cobra.Command, format string, payload any) (bool,
 		if err != nil {
 			return true, err
 		}
-		fmt.Fprintln(out, string(data))
-		return true, nil
+		_, err = fmt.Fprintln(out, string(data))
+		return true, err
 	case "yaml", "yml":
 		data, err := yaml.Marshal(payload)
 		if err != nil {
 			return true, err
 		}
-		fmt.Fprint(out, string(data))
-		return true, nil
+		_, err = fmt.Fprint(out, string(data))
+		return true, err
 	default:
 		return false, nil
 	}
 }
 
 func runSteer(cmd *cobra.Command, args []string) error {
-	metabolizer := newSteerMetabolizer(true)
+	opts, err := parseSteerOptions(cmd, args)
+	if err != nil {
+		return err
+	}
+
+	projectRoot := paths.ResolveProjectRoot(".")
+	if !opts.hasIntent {
+		metabolizer := newSteerMetabolizer(projectRoot, true)
+		return renderActiveSteeringState(cmd, metabolizer, opts.format)
+	}
+
+	if opts.dryRun {
+		return runSteerDryRun(cmd, projectRoot, opts)
+	}
+
+	metabolizer := newSteerMetabolizer(projectRoot, true)
+	return runSteerLive(cmd, projectRoot, metabolizer, opts)
+}
+
+func renderActiveSteeringState(cmd *cobra.Command, metabolizer *steerpkg.Metabolizer, format string) error {
 	out := cmd.OutOrStdout()
-
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	format, _ := cmd.Flags().GetString("format")
-
-	if len(args) == 0 {
-		st, err := metabolizer.LoadState()
-		if err != nil || st == nil || len(st.ActiveOffsets) == 0 {
-			fmt.Fprintln(out, "No active steering offsets currently applied.")
-			fmt.Fprintf(out, "Usage: %s\n", paths.CLIUsage("steer", "<natural language intent>"))
-			return nil
-		}
-
-		if handled, err := writeSteerStructured(cmd, format, st); handled {
-			return err
-		}
-
-		fmt.Fprintln(out, "Active Steering State:")
-		if st.LastIntent != "" {
-			fmt.Fprintf(out, "  Last Intent: %q (applied %s)\n", st.LastIntent, st.LastAppliedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
-		}
-		fmt.Fprintln(out, "  Active Offsets:")
-		offsetKeys := make([]string, 0, len(st.ActiveOffsets))
-		for k := range st.ActiveOffsets {
-			offsetKeys = append(offsetKeys, k)
-		}
-		slices.Sort(offsetKeys)
-		for _, k := range offsetKeys {
-			fmt.Fprintf(out, "    • %s: %+.2f\n", k, st.ActiveOffsets[k])
-		}
+	st, err := metabolizer.LoadState()
+	if err != nil || st == nil || len(st.ActiveOffsets) == 0 {
+		fmt.Fprintln(out, "No active steering offsets currently applied.")
+		fmt.Fprintf(out, "Usage: %s\n", paths.CLIUsage("steer", "<natural language intent>"))
 		return nil
 	}
 
-	intentText := strings.TrimSpace(args[0])
-	if intentText == "" {
-		return fmt.Errorf("steering intent cannot be blank. Usage: %s", paths.CLIUsage("steer", "<natural language intent>"))
+	if handled, err := writeSteerStructured(cmd, format, st); handled {
+		return err
 	}
 
-	if dryRun {
-		parsed := steerpkg.ParseIntent(intentText)
-		if handled, err := writeSteerStructured(cmd, format, parsed); handled {
-			return err
-		}
+	fmt.Fprintln(out, "Active Steering State:")
+	if st.LastIntent != "" {
+		fmt.Fprintf(out, "  Last Intent: %q (applied %s)\n", st.LastIntent, st.LastAppliedAt.UTC().Format("2006-01-02 15:04:05 UTC"))
+	}
+	fmt.Fprintln(out, "  Active Offsets:")
+	offsetKeys := make([]string, 0, len(st.ActiveOffsets))
+	for k := range st.ActiveOffsets {
+		offsetKeys = append(offsetKeys, k)
+	}
+	slices.Sort(offsetKeys)
+	for _, k := range offsetKeys {
+		fmt.Fprintf(out, "    • %s: %+.2f\n", k, st.ActiveOffsets[k])
+	}
+	return nil
+}
 
-		fmt.Fprintf(out, "🔍 [Dry Run] Parsed Steering Intent: %q\n", intentText)
-		fmt.Fprintf(out, "  Intensity:  %.1fx\n", parsed.Intensity)
-		fmt.Fprintf(out, "  Direction:  %s\n", parsed.Direction)
-		fmt.Fprintf(out, "  Dimensions: %v\n", parsed.Dimensions)
-		fmt.Fprintf(out, "  Targets:    %v\n", parsed.TargetVectorIDs)
-		return nil
+func runSteerDryRun(cmd *cobra.Command, projectRoot string, opts steerOptions) error {
+	parsed := steerpkg.ParseIntent(opts.intentText)
+	route, err := buildFeedRoutePreview(projectRoot, opts)
+	if err != nil {
+		return err
 	}
 
-	outcome, err := metabolizer.Metabolize(cmd.Context(), intentText)
+	res := SteerExecutionResult{
+		DryRun:    true,
+		Intent:    parsed,
+		FeedRoute: route,
+		Receipt: SteerAuditReceipt{
+			RecordedAt: time.Now().UTC().Format(time.RFC3339),
+			AuditMode:  "dry_run_preview",
+			Mutated:    false,
+		},
+	}
+
+	if handled, err := writeSteerStructured(cmd, opts.format, res); handled {
+		return err
+	}
+	renderSteerDryRunText(cmd, res)
+	return nil
+}
+
+func runSteerLive(cmd *cobra.Command, projectRoot string, metabolizer *steerpkg.Metabolizer, opts steerOptions) error {
+	routePreview, err := buildFeedRoutePreview(projectRoot, opts)
+	if err != nil {
+		return err
+	}
+	if !routePreview.FeedEnabled && opts.toAgentID != "" {
+		return fmt.Errorf("cannot route directed steering to %q: agent chat feed is disabled (delivery_mode=%s)", opts.toAgentID, routePreview.DeliveryMode)
+	}
+
+	outcome, err := metabolizer.Metabolize(cmd.Context(), opts.intentText)
 	if err != nil {
 		return fmt.Errorf("applying steering: %w", err)
 	}
 
-	if handled, err := writeSteerStructured(cmd, format, outcome); handled {
+	route, persisted, err := executeFeedSteerAndWake(cmd.Context(), projectRoot, opts, outcome.Intent, routePreview)
+	if err != nil {
 		return err
 	}
 
-	fmt.Fprintf(out, "🎯 Steering Applied: %q\n", intentText)
-	fmt.Fprintf(out, "  Intensity: %.1fx | Direction: %s\n", outcome.Intent.Intensity, outcome.Intent.Direction)
-	if len(outcome.Adjustments) > 0 {
-		fmt.Fprintln(out, "  Adjusted Vectors:")
-		for _, adj := range outcome.Adjustments {
-			fmt.Fprintf(out, "    • %s (%s): weight %.2f -> %.2f (%+.2f), rank %d -> %d\n",
-				adj.VectorID, adj.Dimension, adj.OldWeight, adj.NewWeight, adj.WeightDelta, adj.OldRank, adj.NewRank)
-		}
+	appliedAt := outcome.AppliedAt
+	receipt := SteerAuditReceipt{
+		ReceiptID:  persisted.ReceiptID,
+		RecordedAt: appliedAt.UTC().Format(time.RFC3339),
+		AuditMode:  "vector_only",
+		Mutated:    true,
 	}
-	if len(outcome.SchedulerWeights) > 0 {
-		fmt.Fprintln(out, "  Scheduler Queue Weights:")
-		weightKeys := make([]string, 0, len(outcome.SchedulerWeights))
-		for k := range outcome.SchedulerWeights {
-			weightKeys = append(weightKeys, k)
-		}
-		slices.Sort(weightKeys)
-		for _, k := range weightKeys {
-			fmt.Fprintf(out, "    • %s: %.2f\n", k, outcome.SchedulerWeights[k])
-		}
+	if receipt.ReceiptID == "" {
+		receipt.ReceiptID = fmt.Sprintf("STEER-%d", appliedAt.UTC().UnixNano())
 	}
-	fmt.Fprintf(out, "✓ Dispatched event '%s'\n", steerpkg.EventSteeringApplied)
+	if route.EventID != "" {
+		receipt.AuditMode = "feed_and_vector"
+		receipt.EventID = route.EventID
+		receipt.EventPath = route.EventPath
+	}
+	if !persisted.Timestamp.IsZero() {
+		receipt.RecordedAt = persisted.Timestamp.UTC().Format(time.RFC3339)
+	}
+
+	res := SteerExecutionResult{
+		DryRun:           false,
+		Intent:           outcome.Intent,
+		Adjustments:      outcome.Adjustments,
+		SchedulerWeights: outcome.SchedulerWeights,
+		AppliedAt:        &appliedAt,
+		IsReset:          outcome.IsReset,
+		FeedRoute:        route,
+		Receipt:          receipt,
+	}
+
+	if handled, err := writeSteerStructured(cmd, opts.format, res); handled {
+		return err
+	}
+	renderSteerLiveText(cmd, res)
 	return nil
 }
 
-func runSteerReset(cmd *cobra.Command, args []string) error {
-	metabolizer := newSteerMetabolizer(false)
+func runSteerReset(cmd *cobra.Command, _ []string) error {
+	projectRoot := paths.ResolveProjectRoot(".")
+	metabolizer := newSteerMetabolizer(projectRoot, false)
 
-	format, _ := cmd.Flags().GetString("format")
+	format, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return fmt.Errorf("reading --format flag: %w", err)
+	}
 
 	outcome, err := metabolizer.Reset(cmd.Context())
 	if err != nil {

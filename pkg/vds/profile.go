@@ -81,6 +81,39 @@ chunk_contract:
     - independent_verify
 `
 
+// DefaultEmbeddedCustomizationProfileYAML contains the portable community VDS customization template.
+// It keeps rigid spine stages intact and carries zero studio or pack-ontology leakage.
+const DefaultEmbeddedCustomizationProfileYAML = `# Default community VDS customization profile. Project prefs live here; rigid spine stages stay intact.
+schema_version: 1
+profile_id: verifiable_decomposition_customization_v1
+project_id: default
+glossary: {}
+vendor_providers:
+  default: cursor
+  providers: []
+code_style:
+  lint_commands: []
+  formatter: gofmt
+test_execution:
+  mode: foreground
+  foreground_probe_max_timeout_seconds: 60
+  foreground_probe_allowed: true
+process_data:
+  mutation: cli_only
+  instance_data_roots:
+    - .zqk/process/
+security:
+  required_for_stages: []
+  scan_commands: []
+performance:
+  required_for_stages: []
+  budget_doc: ""
+ci_cd:
+  required_checks: []
+  publish_requires_ack: true
+stage_dsl_templates: {}
+`
+
 // StageIDs is the rigid ordered spine.
 var StageIDs = []string{
 	"intent_capture",
@@ -241,6 +274,16 @@ func QualityDir(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.DocsQualityDir)
 }
 
+// DefaultProfilePackResult reports which default VDS profile files were created or preserved.
+type DefaultProfilePackResult struct {
+	SpinePath            string `json:"spine_path"`
+	SpineCreated         bool   `json:"spine_created"`
+	CustomizationPath    string `json:"customization_path"`
+	CustomizationCreated bool   `json:"customization_created"`
+	ChunksPath           string `json:"chunks_path"`
+	ChunksCreated        bool   `json:"chunks_created"`
+}
+
 // EnsureSpineProfile writes the default spine profile if missing.
 func EnsureSpineProfile(projectRoot string) (string, bool, error) {
 	return InitSpineProfileFile(projectRoot, false)
@@ -248,17 +291,68 @@ func EnsureSpineProfile(projectRoot string) (string, bool, error) {
 
 // InitSpineProfileFile writes the default spine profile if missing (or force).
 func InitSpineProfileFile(projectRoot string, force bool) (path string, created bool, err error) {
-	path = filepath.Join(projectRoot, DefaultSpineProfileRel)
+	return initEmbeddedProfileFile(projectRoot, DefaultSpineProfileRel, DefaultEmbeddedSpineProfileYAML, "spine profile", force)
+}
+
+// EnsureCustomizationProfile writes the default community customization profile if missing.
+func EnsureCustomizationProfile(projectRoot string) (string, bool, error) {
+	return InitCustomizationProfileFile(projectRoot, false)
+}
+
+// InitCustomizationProfileFile writes the default community customization profile if missing (or force).
+func InitCustomizationProfileFile(projectRoot string, force bool) (path string, created bool, err error) {
+	return initEmbeddedProfileFile(projectRoot, DefaultCustomizationProfileRel, DefaultEmbeddedCustomizationProfileYAML, "customization profile", force)
+}
+
+// EnsureDefaultProfilePack seeds the default spine profile, customization profile,
+// and starter chunks file under docs/quality/ if any are missing.
+func EnsureDefaultProfilePack(projectRoot string) (*DefaultProfilePackResult, error) {
+	return InitDefaultProfilePack(projectRoot, false)
+}
+
+// InitDefaultProfilePack writes the default VDS profile pack (spine, customization, and starter chunks).
+// Existing files are preserved unless force is true.
+func InitDefaultProfilePack(projectRoot string, force bool) (*DefaultProfilePackResult, error) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return nil, errfmt.Errorf("vds: project root is required")
+	}
+	spinePath, spineCreated, err := InitSpineProfileFile(projectRoot, force)
+	if err != nil {
+		return nil, err
+	}
+	custPath, custCreated, err := InitCustomizationProfileFile(projectRoot, force)
+	if err != nil {
+		return nil, err
+	}
+	chunksPath, chunksCreated, err := InitChunksFile(projectRoot, force)
+	if err != nil {
+		return nil, err
+	}
+	return &DefaultProfilePackResult{
+		SpinePath:            spinePath,
+		SpineCreated:         spineCreated,
+		CustomizationPath:    custPath,
+		CustomizationCreated: custCreated,
+		ChunksPath:           chunksPath,
+		ChunksCreated:        chunksCreated,
+	}, nil
+}
+
+func initEmbeddedProfileFile(projectRoot, relPath, content, label string, force bool) (path string, created bool, err error) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return "", false, errfmt.Errorf("vds: project root is required")
+	}
+	path = filepath.Join(projectRoot, relPath)
 	if !force {
-		if _, err := fileutil.Stat(path); err == nil {
+		if _, statErr := fileutil.Stat(path); statErr == nil {
 			return path, false, nil
 		}
 	}
-	if err := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); err != nil {
-		return path, false, errfmt.Errorf("vds: mkdir: %w", err)
+	if mkErr := fileutil.MkdirAll(filepath.Dir(path), paths.DirPerm755); mkErr != nil {
+		return path, false, errfmt.Errorf("vds: mkdir: %w", mkErr)
 	}
-	if err := fileutil.WriteFile(path, []byte(DefaultEmbeddedSpineProfileYAML), paths.FilePerm644); err != nil {
-		return path, false, errfmt.Errorf("vds: write spine profile: %w", err)
+	if wrErr := fileutil.WriteFile(path, []byte(content), paths.FilePerm644); wrErr != nil {
+		return path, false, errfmt.Errorf("vds: write %s: %w", label, wrErr)
 	}
 	return path, true, nil
 }
