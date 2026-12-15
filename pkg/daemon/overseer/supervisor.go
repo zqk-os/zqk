@@ -483,7 +483,7 @@ func (s *Supervisor) launchDaemonLocked(ctx context.Context, spec *DaemonSpec, s
 		if fileutil.Exists(binCandidate) {
 			exe = binCandidate
 		} else if _, err := exec.LookPath(exe); err != nil {
-			// Subcommand of zqk (e.g. "scheduler", "ambient", "object", "kernel")
+			// Subcommand of zqk (e.g. "scheduler", "ambient", "object", "kernel", "broker")
 			args = spec.Command
 			exe = selfExe
 		}
@@ -566,6 +566,8 @@ func resolveDaemonRoleBinary(projectRoot string, spec *DaemonSpec, fallbackExe s
 		daemonRole = "amb"
 	case "privileged-writer":
 		daemonRole = "pw"
+	case "privileged-broker":
+		daemonRole = "broker"
 	default:
 		if len(spec.Command) > 0 {
 			switch spec.Command[0] {
@@ -573,6 +575,8 @@ func resolveDaemonRoleBinary(projectRoot string, spec *DaemonSpec, fallbackExe s
 				daemonRole = "sched"
 			case "ambient":
 				daemonRole = "amb"
+			case "broker":
+				daemonRole = "broker"
 			}
 		}
 	}
