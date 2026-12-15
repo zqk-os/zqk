@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -90,6 +91,7 @@ func TestGH2808_EmptyProcessSkeletonIsUninitialized(t *testing.T) {
 
 func TestGH2809_DraftPlaneDanglingRefReportedBySystemCheck(t *testing.T) {
 	root := t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, root, nil)
 	draftDir := filepath.Join(root, paths.ProjectDataDir, paths.ObjectDraftsDir, "question")
 	if err := fileutil.MkdirAll(draftDir, paths.DirPerm755); err != nil {
 		t.Fatalf("mkdir draft question dir: %v", err)
