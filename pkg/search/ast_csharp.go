@@ -99,17 +99,6 @@ type csharpLexerState struct {
 	inVerbatimString bool
 }
 
-func (s *csharpLexerState) scanBlockComment(raw, out []byte, i int) int {
-	if raw[i] == '*' && i+1 < len(raw) && raw[i+1] == '/' {
-		out[i] = ' '
-		out[i+1] = ' '
-		s.inBlockComment = false
-		return i + 2
-	}
-	out[i] = ' '
-	return i + 1
-}
-
 func (s *csharpLexerState) scanVerbatimString(raw, out []byte, i int) int {
 	if raw[i] == '"' {
 		if i+1 < len(raw) && raw[i+1] == '"' {
@@ -126,89 +115,41 @@ func (s *csharpLexerState) scanVerbatimString(raw, out []byte, i int) int {
 	return i + 1
 }
 
-func consumeCSharpQuotedLiteral(raw, out []byte, i int) int {
-	n := len(raw)
-	quote := raw[i]
-	out[i] = quote
-	i++
-	for i < n {
-		if raw[i] == '\\' && i+1 < n {
-			out[i] = ' '
-			out[i+1] = ' '
-			i += 2
-			continue
-		}
-		if raw[i] == quote {
-			out[i] = quote
-			return i + 1
-		}
-		out[i] = ' '
-		i++
-	}
-	return i
+func (s *csharpLexerState) sanitizeLine(raw []byte) string {
+	return sanitizeASTLine(raw, s.stepLine)
 }
 
-func (s *csharpLexerState) sanitizeLine(raw []byte) string {
+func (s *csharpLexerState) stepLine(raw, out []byte, i int) (int, bool) {
+	if s.inBlockComment {
+		return scanCStyleBlockComment(raw, out, i, &s.inBlockComment), false
+	}
+	if s.inVerbatimString {
+		return s.scanVerbatimString(raw, out, i), false
+	}
+	if next, stop, ok := tryConsumeCStyleComment(raw, out, i, &s.inBlockComment); ok {
+		return next, stop
+	}
+
 	n := len(raw)
-	if n == 0 {
-		return ""
+	ch := raw[i]
+
+	// Verbatim strings: @"...", $@"...", @$"..."
+	if ch == '@' && i+1 < n && raw[i+1] == '"' {
+		out[i] = '@'
+		out[i+1] = '"'
+		s.inVerbatimString = true
+		return i + 2, false
 	}
-	out := make([]byte, n)
-	for i := 0; i < n; {
-		if s.inBlockComment {
-			i = s.scanBlockComment(raw, out, i)
-			continue
-		}
-		if s.inVerbatimString {
-			i = s.scanVerbatimString(raw, out, i)
-			continue
-		}
-
-		ch := raw[i]
-		if ch == '/' && i+1 < n {
-			next := raw[i+1]
-			if next == '/' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-			if next == '*' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = true
-				i += 2
-				continue
-			}
-		}
-
-		// Verbatim strings: @"...", $@"...", @$"..."
-		if ch == '@' && i+1 < n && raw[i+1] == '"' {
-			out[i] = '@'
-			out[i+1] = '"'
-			s.inVerbatimString = true
-			i += 2
-			continue
-		}
-		if (ch == '$' && i+2 < n && raw[i+1] == '@' && raw[i+2] == '"') ||
-			(ch == '@' && i+2 < n && raw[i+1] == '$' && raw[i+2] == '"') {
-			out[i] = ch
-			out[i+1] = raw[i+1]
-			out[i+2] = '"'
-			s.inVerbatimString = true
-			i += 3
-			continue
-		}
-
-		if ch == '"' || ch == '\'' {
-			i = consumeCSharpQuotedLiteral(raw, out, i)
-			continue
-		}
-
+	if (ch == '$' && i+2 < n && raw[i+1] == '@' && raw[i+2] == '"') ||
+		(ch == '@' && i+2 < n && raw[i+1] == '$' && raw[i+2] == '"') {
 		out[i] = ch
-		i++
+		out[i+1] = raw[i+1]
+		out[i+2] = '"'
+		s.inVerbatimString = true
+		return i + 3, false
 	}
-	return string(out)
+
+	return stepQuotedOrCopy(raw, out, i)
 }
 
 type csharpTypeScope struct {

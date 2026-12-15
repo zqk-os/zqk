@@ -73,89 +73,57 @@ type rustLexerState struct {
 // sanitizeLine strips single-line comments, nested multi-line block comments,
 // quoted string bodies, and character literals while preserving byte offsets.
 func (s *rustLexerState) sanitizeLine(raw []byte) string {
+	return sanitizeASTLine(raw, s.stepLine)
+}
+
+func (s *rustLexerState) stepLine(raw, out []byte, i int) (int, bool) {
 	n := len(raw)
-	if n == 0 {
-		return ""
+	if s.blockCommentDepth > 0 {
+		if raw[i] == '/' && i+1 < n && raw[i+1] == '*' {
+			out[i], out[i+1] = ' ', ' '
+			s.blockCommentDepth++
+			return i + 2, false
+		}
+		if raw[i] == '*' && i+1 < n && raw[i+1] == '/' {
+			out[i], out[i+1] = ' ', ' '
+			s.blockCommentDepth--
+			return i + 2, false
+		}
+		out[i] = ' '
+		return i + 1, false
 	}
-	out := make([]byte, n)
-	for i := 0; i < n; {
-		if s.blockCommentDepth > 0 {
-			if raw[i] == '/' && i+1 < n && raw[i+1] == '*' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.blockCommentDepth++
-				i += 2
-				continue
-			}
-			if raw[i] == '*' && i+1 < n && raw[i+1] == '/' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.blockCommentDepth--
-				i += 2
-				continue
-			}
-			out[i] = ' '
-			i++
-			continue
-		}
 
-		ch := raw[i]
-		if ch == '/' && i+1 < n {
-			next := raw[i+1]
-			if next == '/' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-			if next == '*' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.blockCommentDepth++
-				i += 2
-				continue
-			}
+	ch := raw[i]
+	if ch == '/' && i+1 < n {
+		switch raw[i+1] {
+		case '/':
+			maskASTLineTail(out, i)
+			return n, true
+		case '*':
+			out[i], out[i+1] = ' ', ' '
+			s.blockCommentDepth++
+			return i + 2, false
 		}
-
-		if ch == '"' {
-			out[i] = '"'
-			i++
-			for i < n {
-				if raw[i] == '\\' && i+1 < n {
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				if raw[i] == '"' {
-					out[i] = '"'
-					i++
-					break
-				}
-				out[i] = ' '
-				i++
-			}
-			continue
-		}
-
-		// Mask character literals ('x', '\'') while leaving Rust lifetimes ('a, 'static) intact.
-		if ch == '\'' {
-			if i+3 < n && raw[i+1] == '\\' && raw[i+3] == '\'' {
-				out[i], out[i+1], out[i+2], out[i+3] = ' ', ' ', ' ', ' '
-				i += 4
-				continue
-			}
-			if i+2 < n && raw[i+1] != '\'' && raw[i+2] == '\'' {
-				out[i], out[i+1], out[i+2] = ' ', ' ', ' '
-				i += 3
-				continue
-			}
-		}
-
-		out[i] = ch
-		i++
 	}
-	return string(out)
+
+	if ch == '"' {
+		return consumeCStyleQuotedLiteral(raw, out, i), false
+	}
+
+	// Mask character literals ('x', '\'') while leaving Rust lifetimes ('a, 'static) intact.
+	if ch == '\'' {
+		if i+3 < n && raw[i+1] == '\\' && raw[i+3] == '\'' {
+			out[i], out[i+1], out[i+2], out[i+3] = ' ', ' ', ' ', ' '
+			return i + 4, false
+		}
+		if i+2 < n && raw[i+1] != '\'' && raw[i+2] == '\'' {
+			out[i], out[i+1], out[i+2] = ' ', ' ', ' '
+			return i + 3, false
+		}
+	}
+
+	out[i] = ch
+	return i + 1, false
 }
 
 type rustImplScope struct {

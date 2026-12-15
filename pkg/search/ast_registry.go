@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -158,12 +159,7 @@ func isUnsafeASTPath(filePath string) bool {
 		return true
 	}
 	normalized := strings.ReplaceAll(filePath, "\\", "/")
-	for _, seg := range strings.Split(normalized, "/") {
-		if seg == ".." {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Split(normalized, "/"), "..")
 }
 
 // compileASTQueryRegex compiles opts.Query when opts.Regex is enabled.

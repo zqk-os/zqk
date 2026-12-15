@@ -149,11 +149,11 @@ func (s *nestedBlockStringLexer) stepLine(raw, out []byte, i int) (int, bool) {
 			s.inTripleQuote = true
 			return i + tripleQuoteLen, false
 		}
-		return consumeCppQuotedLiteral(raw, out, i), false
+		return consumeCStyleQuotedLiteral(raw, out, i), false
 	}
 
 	if s.singleQuoteLiterals && ch == '\'' {
-		return consumeCppQuotedLiteral(raw, out, i), false
+		return consumeCStyleQuotedLiteral(raw, out, i), false
 	}
 
 	out[i] = ch

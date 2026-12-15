@@ -165,69 +165,34 @@ func (s *rubyLexerState) sanitizeLine(raw []byte) string {
 		return ""
 	}
 
-	n := len(raw)
-	if n == 0 {
-		return ""
-	}
-
-	out := make([]byte, n)
 	var pendingDelim string
 	var pendingAllowIndent bool
-
-	for i := 0; i < n; {
-		ch := raw[i]
-		if ch == '#' {
-			for j := i; j < n; j++ {
-				out[j] = ' '
-			}
-			break
-		}
-
-		if ch == '"' || ch == '\'' {
-			quote := ch
-			out[i] = quote
-			i++
-			for i < n {
-				if raw[i] == '\\' && i+1 < n {
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				if raw[i] == quote {
-					out[i] = quote
-					i++
-					break
-				}
-				out[i] = ' '
-				i++
-			}
-			continue
-		}
-
-		if ch == '<' && i+1 < n && raw[i+1] == '<' && pendingDelim == "" {
-			if delim, allowIndent, nextPos, ok := matchRubyHeredocStart(raw, i); ok {
-				pendingDelim = delim
-				pendingAllowIndent = allowIndent
-				for j := i; j < nextPos; j++ {
-					out[j] = raw[j]
-				}
-				i = nextPos
-				continue
-			}
-		}
-
-		out[i] = ch
-		i++
-	}
-
+	sanitized := sanitizeASTLine(raw, func(raw, out []byte, i int) (int, bool) {
+		return s.stepLine(raw, out, i, &pendingDelim, &pendingAllowIndent)
+	})
 	if pendingDelim != "" {
 		s.inHeredoc = true
 		s.heredocDelim = pendingDelim
 		s.heredocAllowIndent = pendingAllowIndent
 	}
+	return sanitized
+}
 
-	return string(out)
+func (s *rubyLexerState) stepLine(raw, out []byte, i int, pendingDelim *string, pendingAllowIndent *bool) (int, bool) {
+	if next, stop, ok := tryConsumeHashComment(raw, out, i); ok {
+		return next, stop
+	}
+
+	if raw[i] == '<' && i+1 < len(raw) && raw[i+1] == '<' && *pendingDelim == "" {
+		if delim, allowIndent, nextPos, ok := matchRubyHeredocStart(raw, i); ok {
+			*pendingDelim = delim
+			*pendingAllowIndent = allowIndent
+			copy(out[i:nextPos], raw[i:nextPos])
+			return nextPos, false
+		}
+	}
+
+	return stepQuotedOrCopy(raw, out, i)
 }
 
 type rubyScope struct {

@@ -64,78 +64,44 @@ type pythonLexerState struct {
 	tripleQuote byte
 }
 
+func (s *pythonLexerState) scanTripleQuote(raw, out []byte, i int) int {
+	n := len(raw)
+	if raw[i] == '\\' && i+1 < n {
+		out[i], out[i+1] = ' ', ' '
+		return i + 2
+	}
+	if raw[i] == s.tripleQuote && i+2 < n && raw[i+1] == s.tripleQuote && raw[i+2] == s.tripleQuote {
+		out[i], out[i+1], out[i+2] = ' ', ' ', ' '
+		s.tripleQuote = 0
+		return i + 3
+	}
+	out[i] = ' '
+	return i + 1
+}
+
 // sanitizeLine strips `#` comments, quoted string interiors, and triple-quoted
 // string bodies while preserving exact byte offsets so regex match indices map
 // 1:1 to source columns.
 func (s *pythonLexerState) sanitizeLine(raw []byte) string {
-	n := len(raw)
-	if n == 0 {
-		return ""
+	return sanitizeASTLine(raw, s.stepLine)
+}
+
+func (s *pythonLexerState) stepLine(raw, out []byte, i int) (int, bool) {
+	if s.tripleQuote != 0 {
+		return s.scanTripleQuote(raw, out, i), false
 	}
-	out := make([]byte, n)
-	for i := 0; i < n; {
-		if s.tripleQuote != 0 {
-			if raw[i] == '\\' && i+1 < n {
-				out[i] = ' '
-				out[i+1] = ' '
-				i += 2
-				continue
-			}
-			if raw[i] == s.tripleQuote && i+2 < n && raw[i+1] == s.tripleQuote && raw[i+2] == s.tripleQuote {
-				out[i] = ' '
-				out[i+1] = ' '
-				out[i+2] = ' '
-				s.tripleQuote = 0
-				i += 3
-				continue
-			}
-			out[i] = ' '
-			i++
-			continue
-		}
-
-		ch := raw[i]
-		if ch == '#' {
-			for j := i; j < n; j++ {
-				out[j] = ' '
-			}
-			break
-		}
-
-		if ch == '"' || ch == '\'' {
-			if i+2 < n && raw[i+1] == ch && raw[i+2] == ch {
-				out[i] = ' '
-				out[i+1] = ' '
-				out[i+2] = ' '
-				s.tripleQuote = ch
-				i += 3
-				continue
-			}
-			quote := ch
-			out[i] = quote
-			i++
-			for i < n {
-				if raw[i] == '\\' && i+1 < n {
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				if raw[i] == quote {
-					out[i] = quote
-					i++
-					break
-				}
-				out[i] = ' '
-				i++
-			}
-			continue
-		}
-
-		out[i] = ch
-		i++
+	if next, stop, ok := tryConsumeHashComment(raw, out, i); ok {
+		return next, stop
 	}
-	return string(out)
+
+	ch := raw[i]
+	if (ch == '"' || ch == '\'') && i+2 < len(raw) && raw[i+1] == ch && raw[i+2] == ch {
+		out[i], out[i+1], out[i+2] = ' ', ' ', ' '
+		s.tripleQuote = ch
+		return i + 3, false
+	}
+
+	return stepQuotedOrCopy(raw, out, i)
 }
 
 type pyClassScope struct {

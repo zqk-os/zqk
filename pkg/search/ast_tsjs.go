@@ -81,99 +81,51 @@ type tsJSLexerState struct {
 	inTemplateLiteral bool
 }
 
+func (s *tsJSLexerState) scanTemplateLiteral(raw, out []byte, i int) int {
+	if raw[i] == '\\' && i+1 < len(raw) {
+		out[i], out[i+1] = ' ', ' '
+		return i + 2
+	}
+	if raw[i] == '`' {
+		out[i] = '`'
+		s.inTemplateLiteral = false
+		return i + 1
+	}
+	out[i] = ' '
+	return i + 1
+}
+
 // sanitizeLine strips single-line comments, multi-line block comments, quoted
 // strings, and template literal bodies while preserving exact byte offsets so
 // regex match indices map 1:1 to source columns and braces inside strings or
 // comments never corrupt scope tracking.
 func (s *tsJSLexerState) sanitizeLine(raw []byte) string {
-	n := len(raw)
-	if n == 0 {
-		return ""
+	return sanitizeASTLine(raw, s.stepLine)
+}
+
+func (s *tsJSLexerState) stepLine(raw, out []byte, i int) (int, bool) {
+	if s.inBlockComment {
+		return scanCStyleBlockComment(raw, out, i, &s.inBlockComment), false
 	}
-	out := make([]byte, n)
-	for i := 0; i < n; {
-		if s.inBlockComment {
-			if raw[i] == '*' && i+1 < n && raw[i+1] == '/' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = false
-				i += 2
-				continue
-			}
-			out[i] = ' '
-			i++
-			continue
-		}
-
-		if s.inTemplateLiteral {
-			if raw[i] == '\\' && i+1 < n {
-				out[i] = ' '
-				out[i+1] = ' '
-				i += 2
-				continue
-			}
-			if raw[i] == '`' {
-				out[i] = '`'
-				s.inTemplateLiteral = false
-				i++
-				continue
-			}
-			out[i] = ' '
-			i++
-			continue
-		}
-
-		ch := raw[i]
-		if ch == '/' && i+1 < n {
-			next := raw[i+1]
-			if next == '/' {
-				for j := i; j < n; j++ {
-					out[j] = ' '
-				}
-				break
-			}
-			if next == '*' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = true
-				i += 2
-				continue
-			}
-		}
-
-		if ch == '"' || ch == '\'' {
-			quote := ch
-			out[i] = quote
-			i++
-			for i < n {
-				if raw[i] == '\\' && i+1 < n {
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				if raw[i] == quote {
-					out[i] = quote
-					i++
-					break
-				}
-				out[i] = ' '
-				i++
-			}
-			continue
-		}
-
-		if ch == '`' {
-			out[i] = '`'
-			s.inTemplateLiteral = true
-			i++
-			continue
-		}
-
-		out[i] = ch
-		i++
+	if s.inTemplateLiteral {
+		return s.scanTemplateLiteral(raw, out, i), false
 	}
-	return string(out)
+	if next, stop, ok := tryConsumeCStyleComment(raw, out, i, &s.inBlockComment); ok {
+		return next, stop
+	}
+
+	ch := raw[i]
+	if ch == '"' || ch == '\'' {
+		return consumeCStyleQuotedLiteral(raw, out, i), false
+	}
+	if ch == '`' {
+		out[i] = '`'
+		s.inTemplateLiteral = true
+		return i + 1, false
+	}
+
+	out[i] = ch
+	return i + 1, false
 }
 
 // tsDeclMatcher pairs a declaration regex with its resulting symbol kind and an
