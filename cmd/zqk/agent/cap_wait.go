@@ -85,6 +85,26 @@ type capWaitOptions struct {
 	SinceSeq     int
 }
 
+type capWaitReadyHookKey struct{}
+
+// withCAPWaitReadyHook attaches an optional callback invoked by waitForCAPEvent
+// immediately after initial chat/journal cursors and gate state are captured.
+func withCAPWaitReadyHook(ctx context.Context, onReady func()) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, capWaitReadyHookKey{}, onReady)
+}
+
+func notifyCAPWaitReady(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if fn, ok := ctx.Value(capWaitReadyHookKey{}).(func()); ok && fn != nil {
+		fn()
+	}
+}
+
 // NewCAPWaitCmd creates the `zqk agent cap wait` subcommand.
 func NewCAPWaitCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewAgentCapWaitCommandBuilder()
@@ -197,6 +217,8 @@ func waitForCAPEvent(ctx context.Context, opts capWaitOptions) (capWaitPayload, 
 
 	ticker := time.NewTicker(opts.PollInterval)
 	defer ticker.Stop()
+
+	notifyCAPWaitReady(ctx)
 
 	for {
 		select {
