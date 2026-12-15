@@ -136,7 +136,7 @@ func setupModelTierAutoFixTestEnv(t *testing.T) (string, *storage.FileObjectStor
 	t.Cleanup(func() {
 		_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 		storage.FlushGlobalAuditBufferForProjectRoot(testRoot)
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	fileStorage, err := storage.NewFileObjectStorageForTest(testRoot)

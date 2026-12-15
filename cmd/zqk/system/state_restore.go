@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
@@ -55,20 +56,31 @@ func NewStateRestoreCmd() *cobra.Command {
 	return cmd
 }
 
+var activeStateRestoreSkipWaitCount atomic.Int32
+
+func acquireSkipIndexUpdateWait() func() {
+	if activeStateRestoreSkipWaitCount.Add(1) == 1 {
+		storage.SetSkipIndexUpdateWait(true)
+	}
+	return func() {
+		if activeStateRestoreSkipWaitCount.Add(-1) == 0 {
+			storage.SetSkipIndexUpdateWait(false)
+		}
+	}
+}
+
 func runStateRestore(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		var err error
-		_ = err
-
-		storage.SetSkipIndexUpdateWait(true)
-		defer storage.SetSkipIndexUpdateWait(false)
-
 		// Detach from the default 30s CLI timeout since restoring state can take longer
 		ctx := context.WithoutCancel(proc.OperationContext())
 		expanded, err := loadSnapshotFromProcessor(cmd, proc)
 		if err != nil {
 			return err
 		}
+
+		releaseSkipWait := acquireSkipIndexUpdateWait()
+		defer releaseSkipWait()
+
 		projectRoot := proc.ProjectRoot()
 
 		// Restore writes into the process tree; file modification updates CAS via discovery.

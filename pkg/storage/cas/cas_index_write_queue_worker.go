@@ -16,9 +16,20 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 )
 
-// wakeWorkerIfNeeded starts the worker if it's not already running
-// Thread-safe (uses atomic operations)
+// wakeWorkerIfNeeded starts the worker if it's not already running and the queue has not shut down.
+// Synchronizes with Shutdown() via sendMu so wg.Add(1) always happens-before wg.Wait().
 func (iq *indexQueue) wakeWorkerIfNeeded() {
+	iq.sendMu.RLock()
+	defer iq.sendMu.RUnlock()
+	if iq.closed {
+		return
+	}
+	iq.wakeWorkerLocked()
+}
+
+// wakeWorkerLocked starts the worker if it's not already running.
+// Caller must hold iq.sendMu.RLock() and have verified !iq.closed.
+func (iq *indexQueue) wakeWorkerLocked() {
 	// Try to set workerRunning from 0 to 1 (atomic compare-and-swap)
 	if iq.workerRunning.CompareAndSwap(0, 1) {
 		// Successfully acquired lock - start worker
@@ -73,7 +84,9 @@ func (iq *indexQueue) startWorker() {
 			for !doneDraining {
 				select {
 				case req, ok := <-iq.queue:
-					if ok {
+					if !ok {
+						doneDraining = true
+					} else {
 						batch = append(batch, req)
 					}
 				default:

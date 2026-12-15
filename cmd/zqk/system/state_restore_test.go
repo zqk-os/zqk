@@ -2,6 +2,7 @@ package system
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -137,4 +138,29 @@ func TestStateRestore_OperationalDynamicProof_PruneWithConfirmPrune(t *testing.T
 
 	assert.Contains(t, output, "Restore complete")
 	assert.False(t, fileutil.Exists(orphanFile))
+}
+
+func TestStateRestore_ProcessExpandedSnapshotParallel_WorkerPanicReturnsError(t *testing.T) {
+	t.Parallel()
+
+	expanded := []map[string]any{
+		{"id": "GOAL-PANIC-1", "kind": "goal", "title": "Panic Object"},
+	}
+
+	stats, err := processExpandedSnapshotParallel(
+		context.Background(),
+		expanded,
+		expandedObjectProcessorConfig{
+			NumWorkers:   4,
+			RoutineLabel: "state_restore_panic_test",
+			Timeout:      5 * time.Second,
+		},
+		func(_, _ string, _ map[string]any) error {
+			panic("simulated worker panic")
+		},
+	)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "simulated worker panic")
+	assert.Equal(t, 0, stats.Written)
 }

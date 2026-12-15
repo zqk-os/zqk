@@ -31,10 +31,15 @@ func (q *ListingIndexWriteQueue) Shutdown() error {
 		return err
 	}
 
-	// Close all queues (outside lock)
+	// Close all queues (outside q.mu, synchronized with enqueue via queue.sendMu)
 	var wg sync.WaitGroup
 	for _, queue := range queuesCopy {
-		close(queue.queue)
+		queue.sendMu.Lock()
+		if !queue.closed {
+			queue.closed = true
+			close(queue.queue)
+		}
+		queue.sendMu.Unlock()
 
 		// Wait for workers to finish
 		queueCopy := queue
@@ -43,6 +48,9 @@ func (q *ListingIndexWriteQueue) Shutdown() error {
 			StartSimple(func() {
 				wgID := fmt.Sprintf("%s_worker", queueCopy.queueID)
 				queueCopy.wgManager.Wait(wgID)
+				if queueCopy.cancel != nil {
+					queueCopy.cancel()
+				}
 			})
 	}
 	wg.Wait()

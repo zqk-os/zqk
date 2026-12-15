@@ -229,7 +229,7 @@ func TestDuplicateID_AutoFix(t *testing.T) {
 		_ = fileutil.RemoveAll(filepath.Join(testRoot, paths.ProjectDataDir))
 		// Strip anything left under test root (async CAS/WAL can leave .zqk non-empty; helps t.TempDir cleanup).
 		storage.ScrubProjectRootForTempCleanup(testRoot, 40, 25*time.Millisecond)
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	if _, err := setupSystemTestEnvironmentRoot(t, testRoot); err != nil {

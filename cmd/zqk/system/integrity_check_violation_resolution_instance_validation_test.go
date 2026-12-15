@@ -36,7 +36,7 @@ func TestViolationResolution_InstanceValidation_RequiredField(t *testing.T) {
 	t.Cleanup(func() {
 		_ = storage.FlushAllListingIndexesForProjectRoot(testRoot)
 		storage.FlushGlobalAuditBufferForProjectRoot(testRoot)
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	backlogDir := filepath.Join(testRoot, paths.ProcessBacklogDir)

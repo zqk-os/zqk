@@ -29,7 +29,7 @@ func TestHashMismatchFixEventViaCoordinator(t *testing.T) {
 	// then skips SetProjectRoot — audit CAS writes may not flush or list correctly (bundle flake).
 	caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	t.Cleanup(func() {
-		caspkg.SetListingIndexWriteQueueFactory(nil)
+		caspkg.SetListingIndexWriteQueueFactoryToPerProjectRoot()
 	})
 
 	// Disable global audit event buffer for tests (before isolated storage init).
