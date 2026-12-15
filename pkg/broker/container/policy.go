@@ -637,22 +637,7 @@ func boolArg(args map[string]any, key string) bool {
 }
 
 func boolConstraint(constraints map[string]any, key string) bool {
-	if constraints == nil {
-		return false
-	}
-	v, ok := constraints[key]
-	if !ok || v == nil {
-		return false
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, err := strconv.ParseBool(strings.TrimSpace(t))
-		return err == nil && b
-	default:
-		return false
-	}
+	return boolArg(constraints, key)
 }
 
 func stringSliceArg(args map[string]any, key string) []string {

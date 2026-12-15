@@ -186,7 +186,9 @@ func (a *ContainerRuntimeAdapter) Execute(ctx context.Context, req broker.Broker
 			baseCtx = context.WithoutCancel(ctx)
 		}
 		cleanupCtx, cancel := context.WithTimeout(baseCtx, defaultCleanupTimeout)
-		_, _ = a.CleanupRequest(cleanupCtx, req.RequestID, req.Principal)
+		if _, cleanupErr := a.CleanupRequest(cleanupCtx, req.RequestID, req.Principal); cleanupErr != nil {
+			runErr = errors.Join(runErr, errfmt.Newf("auto-cleanup failed").Wrap(cleanupErr))
+		}
 		cancel()
 	}
 

@@ -208,6 +208,47 @@ func containsArg(args []string, want string) bool {
 	return false
 }
 
+func runConcurrentAgentBuildAndRun(
+	brk *broker.PrivilegedBroker,
+	reqID, principal, ctxDir, imageRef, netProfile string,
+	errCount, truncatedCount *atomic.Int64,
+) {
+	buildRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
+		RequestID:  reqID,
+		Capability: CapabilityContainerBuild,
+		Principal:  principal,
+		Arguments: map[string]any{
+			ArgContextDir: ctxDir,
+			ArgBaseImage:  imageRef,
+		},
+	})
+	if err != nil || buildRes.ExitCode != 0 {
+		errCount.Add(1)
+		return
+	}
+	if buildRes.Truncated {
+		truncatedCount.Add(1)
+	}
+
+	runRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
+		RequestID:  reqID,
+		Capability: CapabilityContainerRun,
+		Principal:  principal,
+		Arguments: map[string]any{
+			ArgImage:          imageRef,
+			ArgNetworkProfile: netProfile,
+			ArgBindMount:      ctxDir + ":/work:ro",
+		},
+	})
+	if err != nil || runRes.ExitCode != 0 {
+		errCount.Add(1)
+		return
+	}
+	if runRes.Truncated {
+		truncatedCount.Add(1)
+	}
+}
+
 func TestContainerIsolation_ConcurrentMultiAgentAndLabelledCleanup(t *testing.T) {
 	t.Parallel()
 
@@ -254,95 +295,26 @@ func TestContainerIsolation_ConcurrentMultiAgentAndLabelledCleanup(t *testing.T)
 	var wg sync.WaitGroup
 	var errCount atomic.Int64
 	var truncatedCount atomic.Int64
-
 	agentAReqIDs := make([]string, workers)
-	agentBReqIDs := make([]string, workers)
 
 	for i := 0; i < workers; i++ {
 		idx := i
 		reqA := fmt.Sprintf("BREQ-AGENT-A-%d", idx)
 		reqB := fmt.Sprintf("BREQ-AGENT-B-%d", idx)
 		agentAReqIDs[idx] = reqA
-		agentBReqIDs[idx] = reqB
 
 		goroutinelabels.NewGoroutine(
 			fmt.Sprintf("container_agent_a_%d", idx),
 			"concurrent agent A container build and run",
 		).WithWaitGroup(&wg).StartSimple(func() {
-			buildRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
-				RequestID:  reqA,
-				Capability: CapabilityContainerBuild,
-				Principal:  principalA,
-				Arguments: map[string]any{
-					ArgContextDir: ctxA,
-					ArgBaseImage:  testValidAlpineRef,
-				},
-			})
-			if err != nil || buildRes.ExitCode != 0 {
-				errCount.Add(1)
-				return
-			}
-			if buildRes.Truncated {
-				truncatedCount.Add(1)
-			}
-
-			runRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
-				RequestID:  reqA,
-				Capability: CapabilityContainerRun,
-				Principal:  principalA,
-				Arguments: map[string]any{
-					ArgImage:          testValidAlpineRef,
-					ArgNetworkProfile: ProfileNetworkIsolatedBuild,
-					ArgBindMount:      ctxA + ":/work:ro",
-				},
-			})
-			if err != nil || runRes.ExitCode != 0 {
-				errCount.Add(1)
-				return
-			}
-			if runRes.Truncated {
-				truncatedCount.Add(1)
-			}
+			runConcurrentAgentBuildAndRun(brk, reqA, principalA, ctxA, testValidAlpineRef, ProfileNetworkIsolatedBuild, &errCount, &truncatedCount)
 		})
 
 		goroutinelabels.NewGoroutine(
 			fmt.Sprintf("container_agent_b_%d", idx),
 			"concurrent agent B container build and run",
 		).WithWaitGroup(&wg).StartSimple(func() {
-			buildRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
-				RequestID:  reqB,
-				Capability: CapabilityContainerBuild,
-				Principal:  principalB,
-				Arguments: map[string]any{
-					ArgContextDir: ctxB,
-					ArgBaseImage:  testValidGHCRRef,
-				},
-			})
-			if err != nil || buildRes.ExitCode != 0 {
-				errCount.Add(1)
-				return
-			}
-			if buildRes.Truncated {
-				truncatedCount.Add(1)
-			}
-
-			runRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
-				RequestID:  reqB,
-				Capability: CapabilityContainerRun,
-				Principal:  principalB,
-				Arguments: map[string]any{
-					ArgImage:          testValidGHCRRef,
-					ArgNetworkProfile: ProfileNetworkEgressRestricted,
-					ArgBindMount:      ctxB + ":/work:ro",
-				},
-			})
-			if err != nil || runRes.ExitCode != 0 {
-				errCount.Add(1)
-				return
-			}
-			if runRes.Truncated {
-				truncatedCount.Add(1)
-			}
+			runConcurrentAgentBuildAndRun(brk, reqB, principalB, ctxB, testValidGHCRRef, ProfileNetworkEgressRestricted, &errCount, &truncatedCount)
 		})
 	}
 	wg.Wait()
@@ -357,10 +329,8 @@ func TestContainerIsolation_ConcurrentMultiAgentAndLabelledCleanup(t *testing.T)
 	assert.Equal(t, workers, ctrB)
 	assert.Equal(t, workers, imgB)
 
-	// Clean up ONLY Agent A's requests using labelled-only CleanupRequest.
 	cleanupAdapter, err := NewAdapter(CapabilityContainerRun, cfg)
 	require.NoError(t, err)
-
 	for _, reqA := range agentAReqIDs {
 		cleanRes, cleanErr := cleanupAdapter.CleanupRequest(context.Background(), reqA, principalA)
 		require.NoError(t, cleanErr)
@@ -368,7 +338,6 @@ func TestContainerIsolation_ConcurrentMultiAgentAndLabelledCleanup(t *testing.T)
 		assert.Equal(t, 1, cleanRes.ImagesRemoved)
 	}
 
-	// Verify Agent A's objects are completely gone while Agent B's objects are 100% untouched.
 	ctrA, imgA = daemon.SnapshotCountsForPrincipal(principalA)
 	ctrB, imgB = daemon.SnapshotCountsForPrincipal(principalB)
 	assert.Equal(t, 0, ctrA, "Agent A containers must be removed")
@@ -395,12 +364,11 @@ func TestContainerIsolation_ResourceLimitClampingAndNetworkProfiles(t *testing.T
 			ProfileNetworkNone:             ProfileNetworkNone,
 			ProfileNetworkIsolatedBuild:    "zqk_isolated_build",
 			ProfileNetworkEgressRestricted: "zqk_egress_restricted",
-			"broken-host":                  "host", // must still be refused fail-closed!
+			"broken-host":                  "host",
 		},
 	}
 
 	_, brk, store, signer := newTestContainerBroker(t, cfg)
-	// Grant tightens ceiling further than adapter ceiling.
 	issueTestGrant(t, store, signer, testPrincipalAlice, CapabilityContainerRun, map[string]any{
 		"max_cpus":         1.0,
 		"max_memory":       "512m",
@@ -408,7 +376,6 @@ func TestContainerIsolation_ResourceLimitClampingAndNetworkProfiles(t *testing.T
 		"read_only_rootfs": true,
 	})
 
-	// 1. Agent asks for oversized resources and read_only_rootfs=false -> clamped to grant ceiling + read-only forced!
 	res, err := brk.Execute(context.Background(), broker.BrokerRequest{
 		RequestID:  "BREQ-CLAMP-01",
 		Capability: CapabilityContainerRun,
@@ -440,55 +407,26 @@ func TestContainerIsolation_ResourceLimitClampingAndNetworkProfiles(t *testing.T
 		testValidAlpineRef,
 	}, calls[0].Args)
 
-	// 2. Unknown network profile refused fail-closed.
-	_, err = brk.Execute(context.Background(), broker.BrokerRequest{
-		Capability: CapabilityContainerRun,
-		Principal:  testPrincipalAlice,
-		Arguments: map[string]any{
-			ArgImage:          testValidAlpineRef,
-			ArgNetworkProfile: "untrusted-public-net",
-		},
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown network profile")
+	refusalCases := []struct {
+		name       string
+		args       map[string]any
+		wantSubstr string
+	}{
+		{name: "unknown profile", args: map[string]any{ArgImage: testValidAlpineRef, ArgNetworkProfile: "untrusted-public-net"}, wantSubstr: "unknown network profile"},
+		{name: "host profile target", args: map[string]any{ArgImage: testValidAlpineRef, ArgNetworkProfile: "broken-host"}, wantSubstr: "forbidden target"},
+		{name: "direct host network", args: map[string]any{ArgImage: testValidAlpineRef, ArgNetwork: "host"}, wantSubstr: "namespace"},
+		{name: "malformed memory", args: map[string]any{ArgImage: testValidAlpineRef, ArgMemory: "not-a-size"}, wantSubstr: "invalid memory limit"},
+	}
+	for _, tc := range refusalCases {
+		_, err = brk.Execute(context.Background(), broker.BrokerRequest{
+			Capability: CapabilityContainerRun,
+			Principal:  testPrincipalAlice,
+			Arguments:  tc.args,
+		})
+		require.Error(t, err, tc.name)
+		assert.Contains(t, err.Error(), tc.wantSubstr, tc.name)
+	}
 
-	// 3. Profile resolving to "host" refused fail-closed.
-	_, err = brk.Execute(context.Background(), broker.BrokerRequest{
-		Capability: CapabilityContainerRun,
-		Principal:  testPrincipalAlice,
-		Arguments: map[string]any{
-			ArgImage:          testValidAlpineRef,
-			ArgNetworkProfile: "broken-host",
-		},
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "forbidden target")
-
-	// 4. Direct "host" network refused fail-closed.
-	_, err = brk.Execute(context.Background(), broker.BrokerRequest{
-		Capability: CapabilityContainerRun,
-		Principal:  testPrincipalAlice,
-		Arguments: map[string]any{
-			ArgImage:   testValidAlpineRef,
-			ArgNetwork: "host",
-		},
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "namespace")
-
-	// 5. Malformed memory limit refused fail-closed.
-	_, err = brk.Execute(context.Background(), broker.BrokerRequest{
-		Capability: CapabilityContainerRun,
-		Principal:  testPrincipalAlice,
-		Arguments: map[string]any{
-			ArgImage:  testValidAlpineRef,
-			ArgMemory: "not-a-size",
-		},
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid memory limit")
-
-	// Still only 1 runner invocation (the valid clamped call).
 	assert.Equal(t, int64(1), runner.count.Load())
 }
 
@@ -593,7 +531,7 @@ func TestContainerIsolation_CleanupRefusalsStaleAndCancelAutoCleanup(t *testing.
 	assert.Equal(t, "images", calls[3].Args[0])
 }
 
-func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
+func TestIsolation_ParseMemoryAndClampResourceLimits(t *testing.T) {
 	t.Parallel()
 
 	memCases := []struct {
@@ -628,7 +566,6 @@ func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
 		}
 	}
 
-	// ClampResourceLimits: valid downsizing, invalid ceiling memory, negative CPUs, negative PIDs.
 	clamped, err := ClampResourceLimits(
 		ResourceLimits{CPUs: 0.5, Memory: "256m", PidsLimit: 64},
 		ResourceLimits{CPUs: 2.0, Memory: "1g", PidsLimit: 256},
@@ -646,8 +583,11 @@ func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
 	_, err = ClampResourceLimits(ResourceLimits{PidsLimit: -5}, DefaultResourceLimits())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pids_limit must be positive")
+}
 
-	// ResolveNetworkProfile edge cases.
+func TestIsolation_NetworkProfilesAndConversionHelpers(t *testing.T) {
+	t.Parallel()
+
 	gotNet, err := ResolveNetworkProfile("   ", nil)
 	require.NoError(t, err)
 	assert.Empty(t, gotNet)
@@ -665,7 +605,6 @@ func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "forbidden target")
 
-	// ResolveEffectiveLimits error paths (invalid grant constraints & invalid request args).
 	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), map[string]any{"max_cpus": "not-float"}, nil)
 	require.Error(t, err)
 	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), map[string]any{"max_memory": "bad"}, nil)
@@ -677,9 +616,7 @@ func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
 	_, err = ResolveEffectiveLimits(DefaultResourceLimits(), nil, map[string]any{ArgPidsLimit: struct{}{}})
 	require.Error(t, err)
 
-	// Numeric conversion & timestamp parsing helpers.
-	floatInputs := []any{float64(1.5), float32(2.5), int(3), int64(4), "5.5"}
-	for _, in := range floatInputs {
+	for _, in := range []any{float64(1.5), float32(2.5), int(3), int64(4), "5.5"} {
 		v, convErr := asFloat64(in)
 		require.NoError(t, convErr)
 		assert.Greater(t, v, 0.0)
@@ -687,8 +624,7 @@ func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
 	_, err = asFloat64(struct{}{})
 	require.Error(t, err)
 
-	intInputs := []any{int(10), int64(20), float64(30), float32(40), "50"}
-	for _, in := range intInputs {
+	for _, in := range []any{int(10), int64(20), float64(30), float32(40), "50"} {
 		v, convErr := asInt(in)
 		require.NoError(t, convErr)
 		assert.Greater(t, v, 0)
@@ -712,26 +648,19 @@ func TestIsolation_ParseMemoryClampLimitsAndNetworkProfiles(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestIsolation_CleanupRequestAndStaleErrorAndEdgePaths(t *testing.T) {
+func TestIsolation_CleanupRequestEdgeAndErrorPaths(t *testing.T) {
 	t.Parallel()
 
-	// Nil adapter checks.
 	var nilAdapter *ContainerRuntimeAdapter
 	_, err := nilAdapter.CleanupRequest(context.Background(), "BREQ-1", testPrincipalAlice)
 	require.Error(t, err)
-	_, err = nilAdapter.CleanupStale(context.Background(), time.Minute)
-	require.Error(t, err)
 
-	// Control characters in requestID or principal refused fail-closed.
 	noopRunner := &mockCommandRunner{
 		runFn: func(_ context.Context, _ string, _ []string, _ string, _ []string) (CommandResult, error) {
 			return CommandResult{ExitCode: 0, Stdout: ""}, nil
 		},
 	}
-	adapter, err := NewAdapter(CapabilityContainerRun, Config{
-		Runtime: RuntimeDocker,
-		Runner:  noopRunner,
-	})
+	adapter, err := NewAdapter(CapabilityContainerRun, Config{Runtime: RuntimeDocker, Runner: noopRunner})
 	require.NoError(t, err)
 
 	_, err = adapter.CleanupRequest(context.Background(), "BREQ;rm", testPrincipalAlice)
@@ -743,14 +672,12 @@ func TestIsolation_CleanupRequestAndStaleErrorAndEdgePaths(t *testing.T) {
 	assert.Contains(t, err.Error(), "cleanup_identity")
 	assert.Equal(t, int64(0), noopRunner.count.Load())
 
-	// Empty ps/images output + nil context -> succeeds with zero removals and no rm/rmi calls.
 	emptyRes, err := adapter.CleanupRequest(nil, "BREQ-EMPTY", testPrincipalAlice) //nolint:staticcheck // intentionally testing nil context fallback
 	require.NoError(t, err)
 	assert.Equal(t, 0, emptyRes.ContainersRemoved)
 	assert.Equal(t, 0, emptyRes.ImagesRemoved)
-	require.Len(t, noopRunner.Calls(), 2) // ps + images only
+	require.Len(t, noopRunner.Calls(), 2)
 
-	// CleanupRequest runner error at each stage: ps, rm, images, rmi.
 	for _, failCmd := range []string{"ps", "rm", "images", "rmi"} {
 		failCmd := failCmd
 		t.Run("cleanup_request_fail_"+failCmd, func(t *testing.T) {
@@ -777,8 +704,15 @@ func TestIsolation_CleanupRequestAndStaleErrorAndEdgePaths(t *testing.T) {
 			assert.Contains(t, cleanErr.Error(), "boom-"+failCmd)
 		})
 	}
+}
 
-	// CleanupStale: nil ctx, malformed lines skipped, empty stale set -> no rm call.
+func TestIsolation_CleanupStaleEdgeAndErrorPaths(t *testing.T) {
+	t.Parallel()
+
+	var nilAdapter *ContainerRuntimeAdapter
+	_, err := nilAdapter.CleanupStale(context.Background(), time.Minute)
+	require.Error(t, err)
+
 	malformedRunner := &mockCommandRunner{
 		runFn: func(_ context.Context, _ string, args []string, _ string, _ []string) (CommandResult, error) {
 			if len(args) > 0 && args[0] == "ps" {
@@ -801,9 +735,8 @@ func TestIsolation_CleanupRequestAndStaleErrorAndEdgePaths(t *testing.T) {
 	staleNone, err := malformedAdapter.CleanupStale(nil, time.Hour) //nolint:staticcheck // intentionally testing nil context fallback
 	require.NoError(t, err)
 	assert.Equal(t, 0, staleNone.ContainersRemoved)
-	require.Len(t, malformedRunner.Calls(), 1) // ps only, no rm
+	require.Len(t, malformedRunner.Calls(), 1)
 
-	// CleanupStale runner errors on ps and on rm.
 	for _, failCmd := range []string{"ps", "rm"} {
 		failCmd := failCmd
 		t.Run("cleanup_stale_fail_"+failCmd, func(t *testing.T) {

@@ -146,95 +146,132 @@ func TestContainerRuntimeAdapter_VendorNeutralArgvAcrossRuntimes(t *testing.T) {
 				})
 			}
 
-			// 1. container.pull
-			pullRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
-				RequestID:  "BREQ-PULL-01",
-				Capability: CapabilityContainerPull,
-				Principal:  testPrincipalAlice,
-				Arguments: map[string]any{
-					ArgImage: testValidGHCRRef,
-				},
-			})
-			require.NoError(t, err)
-			assert.Equal(t, 0, pullRes.ExitCode)
-
-			// 2. container.build
-			buildRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
-				RequestID:  "BREQ-BUILD-01",
-				Capability: CapabilityContainerBuild,
-				Principal:  testPrincipalAlice,
-				Arguments: map[string]any{
-					ArgContextDir: srcDir,
-					ArgBaseImage:  testValidAlpineRef,
-					ArgDockerfile: "Dockerfile",
-					ArgTag:        "zqk-local-test:dev",
-					ArgBuildArgs: map[string]string{
-						"GO_VERSION": "1.24",
-						"CGO":        "0",
-					},
-				},
-			})
-			require.NoError(t, err)
-			assert.Equal(t, 0, buildRes.ExitCode)
-
-			// 3. container.run
-			runRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
-				RequestID:  "BREQ-RUN-01",
-				Capability: CapabilityContainerRun,
-				Principal:  testPrincipalAlice,
-				Arguments: map[string]any{
-					ArgImage:     testValidAlpineRef,
-					ArgNetwork:   "none",
-					ArgWorkDir:   "/workspace",
-					ArgBindMount: srcDir + ":/workspace:ro",
-					ArgEnv: map[string]string{
-						"MODE": "ci",
-					},
-					ArgCommand: []string{"echo", "hello"},
-				},
-			})
-			require.NoError(t, err)
-			assert.Equal(t, 0, runRes.ExitCode)
-
-			calls := runner.Calls()
-			require.Len(t, calls, 3)
-
-			// Pull argv
-			assert.Equal(t, string(rt), calls[0].Binary)
-			assert.Equal(t, []string{"pull", testValidGHCRRef}, calls[0].Args)
-
-			// Build argv with request-ID labels and sorted build-args
-			assert.Equal(t, string(rt), calls[1].Binary)
-			assert.Equal(t, []string{
-				"build",
-				"--label", LabelRequestID + "=BREQ-BUILD-01",
-				"--label", LabelPrincipal + "=" + testPrincipalAlice,
-				"--label", LabelCapability + "=" + CapabilityContainerBuild,
-				"-f", "Dockerfile",
-				"-t", "zqk-local-test:dev",
-				"--build-arg", "CGO=0",
-				"--build-arg", "GO_VERSION=1.24",
-				srcDir,
-			}, calls[1].Args)
-
-			// Run argv with request-ID labels, clamped resource limits, root-confined mount, and explicit command argv
-			assert.Equal(t, string(rt), calls[2].Binary)
-			assert.Equal(t, []string{
-				"run", "--rm",
-				"--label", LabelRequestID + "=BREQ-RUN-01",
-				"--label", LabelPrincipal + "=" + testPrincipalAlice,
-				"--label", LabelCapability + "=" + CapabilityContainerRun,
-				"--cpus", "2",
-				"--memory", "1g",
-				"--pids-limit", "256",
-				"--network", "none",
-				"--workdir", "/workspace",
-				"-v", srcDir + ":/workspace:ro",
-				"-e", "MODE=ci",
-				testValidAlpineRef,
-				"echo", "hello",
-			}, calls[2].Args)
+			executeVendorNeutralPullBuildRun(t, brk, srcDir)
+			assertVendorNeutralPullBuildRunArgv(t, rt, srcDir, runner.Calls())
 		})
+	}
+}
+
+func executeVendorNeutralPullBuildRun(t *testing.T, brk *broker.PrivilegedBroker, srcDir string) {
+	t.Helper()
+
+	pullRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
+		RequestID:  "BREQ-PULL-01",
+		Capability: CapabilityContainerPull,
+		Principal:  testPrincipalAlice,
+		Arguments:  map[string]any{ArgImage: testValidGHCRRef},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, pullRes.ExitCode)
+
+	buildRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
+		RequestID:  "BREQ-BUILD-01",
+		Capability: CapabilityContainerBuild,
+		Principal:  testPrincipalAlice,
+		Arguments: map[string]any{
+			ArgContextDir: srcDir,
+			ArgBaseImage:  testValidAlpineRef,
+			ArgDockerfile: "Dockerfile",
+			ArgTag:        "zqk-local-test:dev",
+			ArgBuildArgs: map[string]string{
+				"GO_VERSION": "1.24",
+				"CGO":        "0",
+			},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, buildRes.ExitCode)
+
+	runRes, err := brk.Execute(context.Background(), broker.BrokerRequest{
+		RequestID:  "BREQ-RUN-01",
+		Capability: CapabilityContainerRun,
+		Principal:  testPrincipalAlice,
+		Arguments: map[string]any{
+			ArgImage:     testValidAlpineRef,
+			ArgNetwork:   "none",
+			ArgWorkDir:   "/workspace",
+			ArgBindMount: srcDir + ":/workspace:ro",
+			ArgEnv:       map[string]string{"MODE": "ci"},
+			ArgCommand:   []string{"echo", "hello"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, runRes.ExitCode)
+}
+
+func assertVendorNeutralPullBuildRunArgv(t *testing.T, rt RuntimeKind, srcDir string, calls []recordedCommand) {
+	t.Helper()
+	require.Len(t, calls, 3)
+
+	assert.Equal(t, string(rt), calls[0].Binary)
+	assert.Equal(t, []string{"pull", testValidGHCRRef}, calls[0].Args)
+
+	assert.Equal(t, string(rt), calls[1].Binary)
+	assert.Equal(t, []string{
+		"build",
+		"--label", LabelRequestID + "=BREQ-BUILD-01",
+		"--label", LabelPrincipal + "=" + testPrincipalAlice,
+		"--label", LabelCapability + "=" + CapabilityContainerBuild,
+		"-f", "Dockerfile",
+		"-t", "zqk-local-test:dev",
+		"--build-arg", "CGO=0",
+		"--build-arg", "GO_VERSION=1.24",
+		srcDir,
+	}, calls[1].Args)
+
+	assert.Equal(t, string(rt), calls[2].Binary)
+	assert.Equal(t, []string{
+		"run", "--rm",
+		"--label", LabelRequestID + "=BREQ-RUN-01",
+		"--label", LabelPrincipal + "=" + testPrincipalAlice,
+		"--label", LabelCapability + "=" + CapabilityContainerRun,
+		"--cpus", "2",
+		"--memory", "1g",
+		"--pids-limit", "256",
+		"--network", "none",
+		"--workdir", "/workspace",
+		"-v", srcDir + ":/workspace:ro",
+		"-e", "MODE=ci",
+		testValidAlpineRef,
+		"echo", "hello",
+	}, calls[2].Args)
+}
+
+type adversarialContainerCase struct {
+	name       string
+	capability string
+	args       map[string]any
+	wantSubstr string
+}
+
+func adversarialPrivilegeAndNamespaceCases() []adversarialContainerCase {
+	return []adversarialContainerCase{
+		{name: "privileged mode refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgPrivileged: true}, wantSubstr: "privileged"},
+		{name: "host network namespace refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgNetwork: "host"}, wantSubstr: "namespace"},
+		{name: "host pid namespace refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgPID: "host"}, wantSubstr: "namespace"},
+		{name: "host ipc namespace refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgIPC: "host"}, wantSubstr: "namespace"},
+		{name: "host uts namespace refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgUTS: "host"}, wantSubstr: "namespace"},
+		{name: "host userns namespace refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgUserNS: "host"}, wantSubstr: "namespace"},
+		{name: "CAP_SYS_ADMIN refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgCapAdd: []string{"CAP_SYS_ADMIN"}}, wantSubstr: "cap_add"},
+		{name: "CAP_SYS_PTRACE refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgCapAdd: []string{"SYS_PTRACE"}}, wantSubstr: "cap_add"},
+		{name: "CAP ALL refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgCapAdd: []string{"ALL"}}, wantSubstr: "cap_add"},
+	}
+}
+
+func adversarialMountAndImageCases(workRoot, allowedSubdir, symlinkEscape string) []adversarialContainerCase {
+	return []adversarialContainerCase{
+		{name: "docker.sock mount refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgBindMount: "/var/run/docker.sock:/var/run/docker.sock"}, wantSubstr: "socket_mount"},
+		{name: "podman.sock mount refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgBindMount: "/run/user/1000/podman/podman.sock:/run/podman.sock"}, wantSubstr: "socket_mount"},
+		{name: "containerd.sock mount refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgBindMount: "/run/containerd/containerd.sock:/run/containerd.sock"}, wantSubstr: "socket_mount"},
+		{name: "zqk broker socket mount refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgBindMount: filepath.Join(workRoot, "zqk-privileged-broker.sock") + ":/tmp/broker.sock"}, wantSubstr: "socket_mount"},
+		{name: "path traversal outside allowed_bind_roots refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgBindMount: allowedSubdir + "/../../etc/passwd:/etc/passwd:ro"}, wantSubstr: "traversal"},
+		{name: "symlink escape outside allowed_bind_roots refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgBindMount: symlinkEscape + ":/workspace:ro"}, wantSubstr: "outside"},
+		{name: "tag-only image ref refused on pull", capability: CapabilityContainerPull, args: map[string]any{ArgImage: "alpine:latest"}, wantSubstr: "digest"},
+		{name: "tag-only image ref refused on run", capability: CapabilityContainerRun, args: map[string]any{ArgImage: "ubuntu:22.04"}, wantSubstr: "digest"},
+		{name: "malformed sha256 digest refused", capability: CapabilityContainerPull, args: map[string]any{ArgImage: "alpine@sha256:deadbeef"}, wantSubstr: "digest"},
+		{name: "unapproved registry refused", capability: CapabilityContainerPull, args: map[string]any{ArgImage: "evil.registry.example/tool@sha256:" + testDigestHex}, wantSubstr: "registry"},
+		{name: "extra_args flag smuggling refused", capability: CapabilityContainerRun, args: map[string]any{ArgImage: testValidAlpineRef, ArgExtraArgs: []string{"--privileged"}}, wantSubstr: "extra_args"},
+		{name: "unknown capability refused", capability: "container.exec", args: map[string]any{ArgImage: testValidAlpineRef}, wantSubstr: "unknown capability"},
 	}
 }
 
@@ -264,198 +301,7 @@ func TestContainerRuntimeAdapter_AdversarialBoundaryRefusals(t *testing.T) {
 		issueTestGrant(t, store, signer, testPrincipalAlice, capName, map[string]any{})
 	}
 
-	cases := []struct {
-		name       string
-		capability string
-		args       map[string]any
-		wantSubstr string
-	}{
-		{
-			name:       "privileged mode refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:      testValidAlpineRef,
-				ArgPrivileged: true,
-			},
-			wantSubstr: "privileged",
-		},
-		{
-			name:       "host network namespace refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:   testValidAlpineRef,
-				ArgNetwork: "host",
-			},
-			wantSubstr: "namespace",
-		},
-		{
-			name:       "host pid namespace refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage: testValidAlpineRef,
-				ArgPID:   "host",
-			},
-			wantSubstr: "namespace",
-		},
-		{
-			name:       "host ipc namespace refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage: testValidAlpineRef,
-				ArgIPC:   "host",
-			},
-			wantSubstr: "namespace",
-		},
-		{
-			name:       "host uts namespace refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage: testValidAlpineRef,
-				ArgUTS:   "host",
-			},
-			wantSubstr: "namespace",
-		},
-		{
-			name:       "host userns namespace refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:  testValidAlpineRef,
-				ArgUserNS: "host",
-			},
-			wantSubstr: "namespace",
-		},
-		{
-			name:       "CAP_SYS_ADMIN refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:  testValidAlpineRef,
-				ArgCapAdd: []string{"CAP_SYS_ADMIN"},
-			},
-			wantSubstr: "cap_add",
-		},
-		{
-			name:       "CAP_SYS_PTRACE refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:  testValidAlpineRef,
-				ArgCapAdd: []string{"SYS_PTRACE"},
-			},
-			wantSubstr: "cap_add",
-		},
-		{
-			name:       "CAP ALL refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:  testValidAlpineRef,
-				ArgCapAdd: []string{"ALL"},
-			},
-			wantSubstr: "cap_add",
-		},
-		{
-			name:       "docker.sock mount refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:     testValidAlpineRef,
-				ArgBindMount: "/var/run/docker.sock:/var/run/docker.sock",
-			},
-			wantSubstr: "socket_mount",
-		},
-		{
-			name:       "podman.sock mount refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:     testValidAlpineRef,
-				ArgBindMount: "/run/user/1000/podman/podman.sock:/run/podman.sock",
-			},
-			wantSubstr: "socket_mount",
-		},
-		{
-			name:       "containerd.sock mount refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:     testValidAlpineRef,
-				ArgBindMount: "/run/containerd/containerd.sock:/run/containerd.sock",
-			},
-			wantSubstr: "socket_mount",
-		},
-		{
-			name:       "zqk broker socket mount refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:     testValidAlpineRef,
-				ArgBindMount: filepath.Join(workRoot, "zqk-privileged-broker.sock") + ":/tmp/broker.sock",
-			},
-			wantSubstr: "socket_mount",
-		},
-		{
-			name:       "path traversal outside allowed_bind_roots refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:     testValidAlpineRef,
-				ArgBindMount: allowedSubdir + "/../../etc/passwd:/etc/passwd:ro",
-			},
-			wantSubstr: "traversal",
-		},
-		{
-			name:       "symlink escape outside allowed_bind_roots refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:     testValidAlpineRef,
-				ArgBindMount: symlinkEscape + ":/workspace:ro",
-			},
-			wantSubstr: "outside",
-		},
-		{
-			name:       "tag-only image ref refused on pull",
-			capability: CapabilityContainerPull,
-			args: map[string]any{
-				ArgImage: "alpine:latest",
-			},
-			wantSubstr: "digest",
-		},
-		{
-			name:       "tag-only image ref refused on run",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage: "ubuntu:22.04",
-			},
-			wantSubstr: "digest",
-		},
-		{
-			name:       "malformed sha256 digest refused",
-			capability: CapabilityContainerPull,
-			args: map[string]any{
-				ArgImage: "alpine@sha256:deadbeef",
-			},
-			wantSubstr: "digest",
-		},
-		{
-			name:       "unapproved registry refused",
-			capability: CapabilityContainerPull,
-			args: map[string]any{
-				ArgImage: "evil.registry.example/tool@sha256:" + testDigestHex,
-			},
-			wantSubstr: "registry",
-		},
-		{
-			name:       "extra_args flag smuggling refused",
-			capability: CapabilityContainerRun,
-			args: map[string]any{
-				ArgImage:     testValidAlpineRef,
-				ArgExtraArgs: []string{"--privileged"},
-			},
-			wantSubstr: "extra_args",
-		},
-		{
-			name:       "unknown capability refused",
-			capability: "container.exec",
-			args: map[string]any{
-				ArgImage: testValidAlpineRef,
-			},
-			wantSubstr: "unknown capability",
-		},
-	}
-
+	cases := append(adversarialPrivilegeAndNamespaceCases(), adversarialMountAndImageCases(workRoot, allowedSubdir, symlinkEscape)...)
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -578,7 +424,9 @@ func TestContainerRuntimeAdapter_NilReceiverDefaultsAndRegisterAllErrors(t *test
 	assert.NotNil(t, adapter.runner)
 
 	// RegisterAll fails on invalid config.
-	_, brk, _, _ := newTestContainerBroker(t, Config{Runtime: RuntimeDocker, Runner: &mockCommandRunner{}})
+	_, brk, store, signer := newTestContainerBroker(t, Config{Runtime: RuntimeDocker, Runner: &mockCommandRunner{}})
+	require.NotNil(t, store)
+	require.NotNil(t, signer)
 	require.Error(t, RegisterAll(brk, Config{Runtime: RuntimeKind("invalid-rt")}))
 }
 
@@ -683,10 +531,9 @@ func TestContainerRuntimeAdapter_DirectExecuteBuildArgvAndAutoCleanupBranches(t 
 	assert.True(t, runAdapter.shouldAutoCleanupOnCancel(canceledCtx, errors.New("killed")))
 }
 
-func TestContainerPolicy_DigestRegistryMountsBuildPathsAndHelpers(t *testing.T) {
+func TestContainerPolicy_DigestRegistryAndBuildValidation(t *testing.T) {
 	t.Parallel()
 
-	// ValidateDigestImageRef edge cases.
 	digestCases := []struct {
 		name    string
 		ref     string
@@ -707,123 +554,86 @@ func TestContainerPolicy_DigestRegistryMountsBuildPathsAndHelpers(t *testing.T) 
 		}
 	}
 
-	// RegistryHost edge cases.
 	assert.Equal(t, "", RegistryHost("  "))
 	assert.Equal(t, "docker.io", RegistryHost("library/alpine@sha256:"+testDigestHex))
 	assert.Equal(t, "localhost", RegistryHost("LOCALHOST/app@sha256:"+testDigestHex))
 	assert.Equal(t, "registry:5000", RegistryHost("registry:5000/org/app@sha256:"+testDigestHex))
 
-	// validateSingleImage: requireDigest=false with whitespace vs valid tag, and grant registry rejection.
 	require.Error(t, validateSingleImage("alpine :latest", false, nil, nil))
 	require.NoError(t, validateSingleImage("alpine:latest", false, []string{"docker.io"}, nil))
 	err := validateSingleImage(testValidGHCRRef, true, []string{"docker.io", "ghcr.io"}, []string{"docker.io"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "grant allowed_registries")
 
-	// validateContainerPolicy: unsupported capability, require_digest via boolConstraint, build image/base_image/dockerfile checks.
 	require.Error(t, validateContainerPolicy("container.bad", Config{}, broker.BrokerRequest{}, nil))
 
-	workRoot := t.TempDir()
-	allowedSub := filepath.Join(workRoot, "sub")
-	require.NoError(t, fileutil.MkdirAll(allowedSub, 0o750))
-	fakeSock := filepath.Join(allowedSub, "docker.sock")
-	require.NoError(t, fileutil.WriteFile(fakeSock, []byte("sock"), 0o600))
-	symlinkToSock := filepath.Join(allowedSub, "innocent-link")
-	require.NoError(t, os.Symlink(fakeSock, symlinkToSock))
+	workRoot, allowedSub := newPolicyTestWorkRoot(t)
 
-	cfgNoDigest := Config{
-		Runtime:          RuntimeDocker,
-		RequireDigest:    BoolPtr(false),
-		AllowedBindRoots: []string{workRoot},
-	}
-
-	// Grant constraint require_digest="true" forces digest even when adapter RequireDigest=false.
+	cfgNoDigest := Config{Runtime: RuntimeDocker, RequireDigest: BoolPtr(false), AllowedBindRoots: []string{workRoot}}
 	err = validateContainerPolicy(CapabilityContainerPull, cfgNoDigest, broker.BrokerRequest{
 		Arguments: map[string]any{ArgImage: "alpine:latest"},
 	}, map[string]any{"require_digest": "true"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "digest")
 
-	// Missing image on pull and run.
 	err = validateContainerPolicy(CapabilityContainerPull, DefaultConfig(RuntimeDocker), broker.BrokerRequest{
 		Arguments: map[string]any{},
 	}, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "image is required")
 
-	// container.build invalid image, invalid base_image, dockerfile traversal, dockerfile socket, symlink to socket, grant bind root.
 	buildErrCases := []struct {
 		name        string
 		args        map[string]any
 		constraints map[string]any
 		wantSubstr  string
 	}{
-		{
-			name:       "build invalid image",
-			args:       map[string]any{ArgContextDir: allowedSub, ArgImage: "alpine:latest"},
-			wantSubstr: "digest",
-		},
-		{
-			name:       "build invalid base_image",
-			args:       map[string]any{ArgContextDir: allowedSub, ArgBaseImage: "alpine:latest"},
-			wantSubstr: "digest",
-		},
-		{
-			name:       "build missing context_dir",
-			args:       map[string]any{},
-			wantSubstr: "context_dir is required",
-		},
-		{
-			name:       "build context outside root",
-			args:       map[string]any{ArgContextDir: t.TempDir()},
-			wantSubstr: "outside adapter allowed_bind_roots",
-		},
-		{
-			name:        "build context outside grant root",
-			args:        map[string]any{ArgContextDir: allowedSub},
-			constraints: map[string]any{"allowed_bind_roots": []string{t.TempDir()}},
-			wantSubstr:  "outside grant allowed_bind_roots",
-		},
-		{
-			name:       "build dockerfile traversal",
-			args:       map[string]any{ArgContextDir: allowedSub, ArgDockerfile: "../Dockerfile"},
-			wantSubstr: "traversal",
-		},
-		{
-			name:       "build dockerfile socket",
-			args:       map[string]any{ArgContextDir: allowedSub, ArgDockerfile: "/var/run/docker.sock"},
-			wantSubstr: "socket",
-		},
+		{name: "build invalid image", args: map[string]any{ArgContextDir: allowedSub, ArgImage: "alpine:latest"}, wantSubstr: "digest"},
+		{name: "build invalid base_image", args: map[string]any{ArgContextDir: allowedSub, ArgBaseImage: "alpine:latest"}, wantSubstr: "digest"},
+		{name: "build missing context_dir", args: map[string]any{}, wantSubstr: "context_dir is required"},
+		{name: "build context outside root", args: map[string]any{ArgContextDir: t.TempDir()}, wantSubstr: "outside adapter allowed_bind_roots"},
+		{name: "build context outside grant root", args: map[string]any{ArgContextDir: allowedSub}, constraints: map[string]any{"allowed_bind_roots": []string{t.TempDir()}}, wantSubstr: "outside grant allowed_bind_roots"},
+		{name: "build dockerfile traversal", args: map[string]any{ArgContextDir: allowedSub, ArgDockerfile: "../Dockerfile"}, wantSubstr: "traversal"},
+		{name: "build dockerfile socket", args: map[string]any{ArgContextDir: allowedSub, ArgDockerfile: "/var/run/docker.sock"}, wantSubstr: "socket"},
 	}
-	cfgStrict := Config{
-		Runtime:          RuntimeDocker,
-		AllowedBindRoots: []string{workRoot},
-	}
+	cfgStrict := Config{Runtime: RuntimeDocker, AllowedBindRoots: []string{workRoot}}
 	for _, tc := range buildErrCases {
-		err := validateContainerPolicy(CapabilityContainerBuild, cfgStrict, broker.BrokerRequest{
-			Arguments: tc.args,
-		}, tc.constraints)
+		err := validateContainerPolicy(CapabilityContainerBuild, cfgStrict, broker.BrokerRequest{Arguments: tc.args}, tc.constraints)
 		require.Error(t, err, tc.name)
 		assert.Contains(t, err.Error(), tc.wantSubstr, tc.name)
 	}
+}
 
-	// Symlink resolving to forbidden socket refused via canonical path check.
-	err = validateHostPath(symlinkToSock, "bind_mount", []string{workRoot}, nil, true)
+func newPolicyTestWorkRoot(t *testing.T) (string, string) {
+	t.Helper()
+	workRoot := t.TempDir()
+	allowedSub := filepath.Join(workRoot, "sub")
+	require.NoError(t, fileutil.MkdirAll(allowedSub, 0o750))
+	return workRoot, allowedSub
+}
+
+func TestContainerPolicy_MountsParsingAndCoercionHelpers(t *testing.T) {
+	t.Parallel()
+
+	workRoot, allowedSub := newPolicyTestWorkRoot(t)
+	fakeSock := filepath.Join(allowedSub, "docker.sock")
+	require.NoError(t, fileutil.WriteFile(fakeSock, []byte("sock"), 0o600))
+	symlinkToSock := filepath.Join(allowedSub, "innocent-link")
+	require.NoError(t, os.Symlink(fakeSock, symlinkToSock))
+
+	err := validateHostPath(symlinkToSock, "bind_mount", []string{workRoot}, nil, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "socket")
 
-	// Empty host path refused.
 	err = validateHostPath("   ", "bind_mount", []string{workRoot}, nil, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must not be empty")
 
-	// isForbiddenSocketPath empty string and pathWithinAnyRoot skipping blank root.
 	assert.False(t, isForbiddenSocketPath("   "))
 	canonAllowedSub, err := canonicalizeHostPath(allowedSub)
 	require.NoError(t, err)
 	assert.True(t, pathWithinAnyRoot(canonAllowedSub, []string{"  ", workRoot}))
 
-	// parseBindMountSpec edge cases.
 	_, err = parseBindMountSpec("   ")
 	require.Error(t, err)
 	specRW, err := parseBindMountSpec("/a:/b:rw")
@@ -836,7 +646,6 @@ func TestContainerPolicy_DigestRegistryMountsBuildPathsAndHelpers(t *testing.T) 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid bind mount syntax")
 
-	// Helper type coercion edge cases.
 	assert.Equal(t, "", stringArg(nil, "k"))
 	assert.Equal(t, "123", stringArg(map[string]any{"k": 123}, "k"))
 	assert.False(t, boolArg(nil, "k"))
