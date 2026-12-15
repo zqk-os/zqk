@@ -37,7 +37,7 @@ flowchart LR
 | **Python** (`PythonASTExtractor`) | `.py`, `.pyi` | Offset-preserving lexer masking `#` comments, single/double quotes, and multi-line triple-quoted strings/docstrings | Indentation-width stack (tabs expanded to 4 spaces) distinguishing top-level `def`/`async def` (`func`) from class-scoped methods (`method` with `Receiver`) |
 | **Rust** (`RustASTExtractor`) | `.rs` | Offset-preserving lexer masking `//`, nested `/* ... */` block comments, strings, and char literals while preserving lifetimes (`'a`, `'static`) | Brace-depth `impl` stack (`impl Foo` and `impl Trait for Foo`) attributing `fn` declarations inside `impl` blocks as `method` with `Receiver` |
 
-> **Note:** In addition to the four primary adapters above, `DefaultASTRegistry()` also registers built-in pure-Go polyglot extractors for C/C++, C#, Java, Kotlin, Swift, Vue.js (`.vue`), Ruby, PHP, and Shell.
+> **Note:** In addition to the four primary adapters above, `DefaultASTRegistry()` registers dedicated zero-CGO `ASTExtractor` adapters for **Kotlin**, **Swift**, **PHP**, and **Shell**, as well as built-in pure-Go extractors for C/C++, C#, Java, Vue.js (`.vue`), and Ruby.
 
 ---
 
@@ -87,7 +87,48 @@ Receiver matching (`--recv`) strips any leading `*` from both the filter and the
 
 ---
 
-## 3. Practical CLI Examples
+## 3. Kotlin, Swift, PHP & Shell Dedicated Adapters
+
+Each dedicated adapter runs 100% in-process in pure Go with offset-preserving comment and string masking, deterministic output ordering, and fail-closed file/line size bounds.
+
+| Language | Extensions & `--lang` | Extracted Symbol Kinds | `--recv <Type>` |
+|---|---|---|---|
+| **Kotlin** | `.kt`, `.kts` (`kotlin`, `kt`, `kts`) | `class` (`data`/`sealed`/`inner`/`value`/`enum class`/`object`), `interface`, `type` (`typealias`), `func`, `method` | Enclosing class/object or extension receiver (`fun Receiver.name`) |
+| **Swift** | `.swift` (`swift`) | `class` (including `actor`), `struct`, `enum`, `interface` (`protocol`), `type` (`typealias`), `func`, `method` | Enclosing `class`/`struct`/`enum`/`actor`/`extension` type |
+| **PHP** | `.php` (`php`) | `class` (`abstract`/`final`/`readonly`), `interface`, `trait`, `enum`, `func`, `method` | Enclosing `class`/`trait`/`enum` name |
+| **Shell** | `.sh`, `.bash`, `.zsh` (`shell`, `sh`, `bash`, `zsh`) | `func` (`function name`, `function name()`, POSIX `name()`) | — |
+
+| Adapter | Lexing & Isolation | Scoping & Declaration Semantics |
+|---|---|---|
+| **Kotlin** (`.kt`, `.kts`) | Masks `//` line comments, nested `/* ... */` block comments, quoted strings, and raw triple-quoted strings (`"""..."""`). | Extracts `class` (`data`, `sealed`, `inner`, `value`, `enum class`, `object`), `interface`, `typealias`, top-level `fun`, member methods, and extension functions (`fun Receiver.name` attributed to `Receiver`). |
+| **Swift** (`.swift`) | Masks `//` line comments, nested `/* ... */` block comments, strings, and multiline strings (`"""..."""`). | Extracts `class`, `struct`, `enum`, `protocol` (mapped to `interface`), `actor` (mapped to `class`), `typealias`, top-level `func`, member methods, and `extension Type` method scoping. |
+| **PHP** (`.php`) | Masks `//`, `#`, and `/* ... */` comments, single/double-quoted strings, and heredoc/nowdoc blocks (`<<<EOT` / `<<<'EOT'`). | Extracts `class` (`abstract`, `final`, `readonly`), `interface`, `trait`, `enum`, top-level `function`, and class/trait/enum methods with enclosing receiver attribution. |
+| **Shell** (`.sh`, `.bash`, `.zsh`) | Masks `#` comments, single/double-quoted strings, and heredoc bodies (`<<EOF`, `<<'EOF'`, `<<-EOF`). | Extracts `function name`, `function name()`, and POSIX `name()` function declarations without false positives inside heredocs or strings. |
+
+### Dedicated Adapter CLI Examples
+
+```bash
+# Kotlin: list member methods and extension functions on OrderRepository
+zqk grep --ast --recv OrderRepository --lang kotlin -f compact
+
+# Kotlin: find data/sealed classes and interfaces across .kt and .kts files
+zqk grep --ast --kind type --lang kt -f compact --max-tokens 2000
+
+# Swift: find all protocols (interfaces) and actor/class declarations
+zqk grep --ast --kind interface --lang swift -f compact
+zqk grep --ast --recv SessionActor --lang swift -f compact
+
+# PHP: inspect traits, enums, and methods on a service class
+zqk grep --ast --kind trait --lang php -f compact
+zqk grep --ast --recv BillingService --lang php -f compact
+
+# Shell: list all shell functions across bash/zsh/POSIX scripts
+zqk grep --ast --kind func --lang shell scripts/ -f compact --max-tokens 2000
+```
+
+---
+
+## 4. Practical CLI Examples
 
 ### Go
 
@@ -212,7 +253,7 @@ zqk grep --ast --recv Engine pkg/search -f json --max-tokens 2000
 
 ---
 
-## 4. Token-Budgeting & LLM Context Conservation Best Practices
+## 5. Token-Budgeting & LLM Context Conservation Best Practices
 
 Raw shell `grep`, `rg`, and `find` dump unbudgeted raw text—comments, string literals, test fixtures, import lines, and repeated file paths—straight into an LLM context window. `zqk grep --ast` eliminates that waste by design:
 
@@ -236,7 +277,7 @@ Raw shell `grep`, `rg`, and `find` dump unbudgeted raw text—comments, string l
 
 ---
 
-## 5. Fail-Closed Boundary & Safety Guarantees
+## 6. Fail-Closed Boundary & Safety Guarantees
 
 Every AST extractor in `pkg/search` enforces strict fail-closed invariants so untrusted repositories, minified bundles, binary blobs, or adversarial inputs can never crash or stall `zqk grep`:
 
@@ -252,7 +293,7 @@ Every AST extractor in `pkg/search` enforces strict fail-closed invariants so un
 
 ---
 
-## 6. Related Documentation
+## 7. Related Documentation
 
 - [ADR: Zero-CGO Polyglot AST Call-Graph & Transitive Impact Engine](../architecture/ADR_POLYGLOT_AST_CALLGRAPH_AND_IMPACT_ENGINE.md)
 - [Polyglot `zgrep` AST Search, Agent Compliance & Pilot ROI Guide](./ZGREP_POLYGLOT_AND_PILOT_ROI_GUIDE.md)

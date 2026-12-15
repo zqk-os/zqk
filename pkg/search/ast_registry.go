@@ -121,7 +121,8 @@ var (
 )
 
 // DefaultASTRegistry returns the process-wide default ASTExtractorRegistry
-// populated with the built-in Go, TypeScript/JavaScript, C/C++, Ruby, Java, C#, and polyglot adapters.
+// populated with the built-in Go, TypeScript/JavaScript, C/C++, Ruby, Java, C#,
+// Kotlin, Swift, PHP, Shell, and polyglot adapters.
 func DefaultASTRegistry() *ASTExtractorRegistry {
 	defaultASTRegistryOnce.Do(func() {
 		reg := NewASTExtractorRegistry()
@@ -131,6 +132,10 @@ func DefaultASTRegistry() *ASTExtractorRegistry {
 		reg.Register(NewRubyASTExtractor())
 		reg.Register(NewJavaASTExtractor())
 		reg.Register(NewCSharpASTExtractor())
+		reg.Register(NewKotlinASTExtractor())
+		reg.Register(NewSwiftASTExtractor())
+		reg.Register(NewPHPASTExtractor())
+		reg.Register(NewShellASTExtractor())
 		registerBuiltinPolyglotExtractors(reg)
 		defaultASTRegistry = reg
 	})
@@ -248,29 +253,9 @@ func (p *polyglotFuncExtractor) Extract(filePath string, data []byte, opts Searc
 func registerBuiltinPolyglotExtractors(reg *ASTExtractorRegistry) {
 	builtins := []*polyglotFuncExtractor{
 		{
-			language: "kotlin",
-			exts:     []string{".kt", ".kts"},
-			extract:  extractKotlinSymbols,
-		},
-		{
-			language: "swift",
-			exts:     []string{".swift"},
-			extract:  extractSwiftSymbols,
-		},
-		{
 			language: "vue",
 			exts:     []string{".vue"},
 			extract:  extractVueSymbols,
-		},
-		{
-			language: "php",
-			exts:     []string{".php"},
-			extract:  extractPHPSymbols,
-		},
-		{
-			language: "shell",
-			exts:     []string{".sh", ".bash", ".zsh"},
-			extract:  extractShellSymbols,
 		},
 	}
 	for _, ext := range builtins {
