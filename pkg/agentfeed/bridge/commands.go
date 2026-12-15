@@ -64,6 +64,20 @@ const (
 	replyMetaThreadID   = "thread_id"
 	replyMetaDenialCode = "denial_code"
 	replyEventType      = "bridge_command_reply"
+
+	errFmtCommandTooLong            = "command length %d exceeds limit %d"
+	errMsgCommandControlChar        = "command contains forbidden control character"
+	errMsgEmptyCommandName          = "empty command name"
+	errFmtInvalidTargetID           = "invalid target_id %q"
+	errMsgApprovalGateNotConfigured = "approval gate not configured"
+	errMsgDecisionRequiresTargetID  = "decision requires non-empty target_id"
+	errFmtTargetAlreadyDecided      = "target %q already decided"
+	errMsgDispatcherNil             = "command dispatcher is nil"
+
+	fallbackAckForPrefix       = " acknowledged for "
+	fallbackNoHandlerSuffix    = " (no handler configured)."
+	fallbackAckNoHandlerSuffix = " acknowledged (no handler configured)."
+	replyDeniedPrefix          = "Command denied ("
 )
 
 var (
@@ -111,16 +125,16 @@ func ParseCommand(body string) (ParsedCommand, bool, error) {
 		return ParsedCommand{}, false, nil
 	}
 	if len(body) > MaxCommandLength || len(trimmed) > MaxCommandLength {
-		return ParsedCommand{}, true, errfmt.Newf("command length %d exceeds limit %d", len(body), MaxCommandLength).Wrap(ErrCommandTooLong)
+		return ParsedCommand{}, true, errfmt.Newf(errFmtCommandTooLong, len(body), MaxCommandLength).Wrap(ErrCommandTooLong)
 	}
 	if containsControlChar(trimmed) {
-		return ParsedCommand{}, true, errfmt.Newf("command contains forbidden control character").Wrap(ErrCommandMalformed)
+		return ParsedCommand{}, true, errfmt.Newf(errMsgCommandControlChar).Wrap(ErrCommandMalformed)
 	}
 
 	token, rest := splitCommandToken(trimmed)
 	cmdToken := strings.ToLower(strings.TrimPrefix(token, CommandPrefix))
 	if cmdToken == "" {
-		return ParsedCommand{}, true, errfmt.Newf("empty command name").Wrap(ErrCommandMalformed)
+		return ParsedCommand{}, true, errfmt.Newf(errMsgEmptyCommandName).Wrap(ErrCommandMalformed)
 	}
 
 	name := CommandName(cmdToken)
@@ -143,7 +157,7 @@ func ParseCommand(body string) (ParsedCommand, bool, error) {
 			return ParsedCommand{}, true, errfmt.Newf("/approve requires <target_id>").Wrap(ErrCommandMalformed)
 		}
 		if strings.HasPrefix(targetID, CommandPrefix) {
-			return ParsedCommand{}, true, errfmt.Newf("invalid target_id %q", targetID).Wrap(ErrCommandMalformed)
+			return ParsedCommand{}, true, errfmt.Newf(errFmtInvalidTargetID, targetID).Wrap(ErrCommandMalformed)
 		}
 		cmd.TargetID = targetID
 		cmd.Note = note
@@ -156,7 +170,7 @@ func ParseCommand(body string) (ParsedCommand, bool, error) {
 			return ParsedCommand{}, true, errfmt.Newf("/reject requires <target_id> and <reason>").Wrap(ErrCommandMalformed)
 		}
 		if strings.HasPrefix(targetID, CommandPrefix) {
-			return ParsedCommand{}, true, errfmt.Newf("invalid target_id %q", targetID).Wrap(ErrCommandMalformed)
+			return ParsedCommand{}, true, errfmt.Newf(errFmtInvalidTargetID, targetID).Wrap(ErrCommandMalformed)
 		}
 		if reason == "" {
 			return ParsedCommand{}, true, errfmt.Newf("/reject requires a non-empty <reason>").Wrap(ErrCommandMalformed)
@@ -337,7 +351,7 @@ func matchSender(ch Channel, normSender string, byChannel map[Channel]map[string
 // Authorize validates SecurityGate verification and fail-closed RBAC for the request and command.
 func (g *ApprovalGate) Authorize(req CommandRequest, cmd ParsedCommand) error {
 	if g == nil {
-		return errfmt.Newf("approval gate not configured").Wrap(ErrCommandUnauthorized)
+		return errfmt.Newf(errMsgApprovalGateNotConfigured).Wrap(ErrCommandUnauthorized)
 	}
 	if !req.Verified {
 		return ErrCommandUnverified
@@ -387,11 +401,11 @@ func (g *ApprovalGate) CheckReplay(targetID string) bool {
 // When the tracked decision map reaches maxTrackedDecisions, the oldest entry is evicted.
 func (g *ApprovalGate) RecordDecision(cmd ParsedCommand, req CommandRequest) error {
 	if g == nil {
-		return errfmt.Newf("approval gate not configured").Wrap(ErrCommandUnauthorized)
+		return errfmt.Newf(errMsgApprovalGateNotConfigured).Wrap(ErrCommandUnauthorized)
 	}
 	key := strings.TrimSpace(cmd.TargetID)
 	if key == "" {
-		return errfmt.Newf("decision requires non-empty target_id").Wrap(ErrCommandMalformed)
+		return errfmt.Newf(errMsgDecisionRequiresTargetID).Wrap(ErrCommandMalformed)
 	}
 
 	ch := normalizeChannel(req.Channel)
@@ -403,7 +417,7 @@ func (g *ApprovalGate) RecordDecision(cmd ParsedCommand, req CommandRequest) err
 	defer g.mu.Unlock()
 
 	if _, exists := g.decisions[key]; exists {
-		return errfmt.Newf("target %q already decided", key).Wrap(ErrCommandReplay)
+		return errfmt.Newf(errFmtTargetAlreadyDecided, key).Wrap(ErrCommandReplay)
 	}
 
 	if len(g.order) >= g.maxTrackedDecisions {
@@ -631,7 +645,7 @@ func (d *CommandDispatcher) Dispatch(ctx context.Context, req CommandRequest) (C
 	}
 
 	if d == nil {
-		err := errfmt.Newf("command dispatcher is nil").Wrap(ErrCommandMalformed)
+		err := errfmt.Newf(errMsgDispatcherNil).Wrap(ErrCommandMalformed)
 		return CommandResult{
 			IsCommand:  true,
 			Channel:    ch,
@@ -749,9 +763,9 @@ func (d *CommandDispatcher) executeHandler(ctx context.Context, req CommandReque
 
 func fallbackReplyText(cmd ParsedCommand) string {
 	if cmd.TargetID != "" {
-		return "Command /" + string(cmd.Name) + " acknowledged for " + cmd.TargetID + " (no handler configured)."
+		return "Command /" + string(cmd.Name) + fallbackAckForPrefix + cmd.TargetID + fallbackNoHandlerSuffix
 	}
-	return "Command /" + string(cmd.Name) + " acknowledged (no handler configured)."
+	return "Command /" + string(cmd.Name) + fallbackAckNoHandlerSuffix
 }
 
 func (d *CommandDispatcher) deny(
@@ -766,7 +780,7 @@ func (d *CommandDispatcher) deny(
 	entry := d.buildAuditEntry(req, ch, threadID, cmd, true, code, cause)
 	d.recordAudit(entry)
 
-	replyText := "Command denied (" + string(code) + "): " + cause.Error()
+	replyText := replyDeniedPrefix + string(code) + "): " + cause.Error()
 	reply := OutboundReply{
 		Channel:   ch,
 		ThreadID:  threadID,
