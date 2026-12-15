@@ -29,18 +29,20 @@ const (
 	FeedSenderHTTPAPI         = "http_api"         // Phase D private/public HTTP surface
 	FeedSenderCoordinator     = "coordinator"
 
-	FeedEventTypeSteering        = "steering"
-	FeedEventTypeChat            = "chat"
-	FeedEventTypeMeshStatus      = "mesh_status"
-	FeedEventTypeKernelAck       = "kernel_ack" // not peer receipt — feed write confirmation only
-	FeedEventTypePeerAck         = "peer_ack"
-	FeedEventTypeDeliveryReceipt = "delivery_receipt"
-	FeedEventTypeScanTests       = "scan-tests"
-	FeedEventTypeCheckpoint      = "checkpoint"
-	FeedEventTypePromote         = "promote"
-	FeedEventTypeWake            = "wake"
-	FeedEventTypeNodeHop         = "node_hop"      // intentional seated-root switch (node sovereignty)
-	FeedEventTypeAwaitExpired    = "await_expired" // deterministic expiry audit row for stale peer-ack awaits
+	FeedEventTypeSteering         = "steering"
+	FeedEventTypeChat             = "chat"
+	FeedEventTypeMeshStatus       = "mesh_status"
+	FeedEventTypeKernelAck        = "kernel_ack" // not peer receipt — feed write confirmation only
+	FeedEventTypePeerAck          = "peer_ack"
+	FeedEventTypeDeliveryReceipt  = "delivery_receipt"
+	FeedEventTypeScanTests        = "scan-tests"
+	FeedEventTypeCheckpoint       = "checkpoint"
+	FeedEventTypePromote          = "promote"
+	FeedEventTypeWake             = "wake"
+	FeedEventTypeNodeHop          = "node_hop"          // intentional seated-root switch (node sovereignty)
+	FeedEventTypeAwaitExpired     = "await_expired"     // deterministic expiry audit row for stale peer-ack awaits
+	FeedEventTypeCommandAudit     = "command_audit"     // omnichannel bridge slash-command audit trail
+	FeedEventTypeApprovalDecision = "approval_decision" // verified omnichannel approval/rejection decision
 
 	// DefaultStaleAwaitThreshold is the open peer-ack await age beyond which feed doctor flags stalled awaits.
 	DefaultStaleAwaitThreshold = 10 * time.Minute

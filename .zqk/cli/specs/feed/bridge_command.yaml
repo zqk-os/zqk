@@ -32,3 +32,5 @@ subcommands:
     spec_ref: bridge/dlq_replay_command.yaml
   - name: test-webhook
     spec_ref: bridge/test_webhook_command.yaml
+  - name: commands
+    spec_ref: bridge/commands_command.yaml

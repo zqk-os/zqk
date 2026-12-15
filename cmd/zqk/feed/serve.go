@@ -15,7 +15,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 )
 
-const feedServeAutoTokenBytes = 32
+const (
+	feedServeAutoTokenBytes = 32
+
+	errCtxFeedServeBridgeCommands      = "feed serve bridge commands"
+	logFieldBridgeCommandsEnabled      = "bridge_commands_enabled"
+	logFieldBridgeCommandApproverCount = "bridge_command_approver_count"
+	logFieldBridgeCommandOperatorCount = "bridge_command_operator_count"
+)
 
 func generateFeedServeToken() (string, error) {
 	buf := make([]byte, feedServeAutoTokenBytes)
@@ -57,6 +64,15 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return errfmt.Newf("feed serve bridge egress").Wrap(err)
 		}
+		cmdDispatcher, cmdSummary, err := buildCommandDispatcherFromEnv(root, os.Getenv)
+		if err != nil {
+			return errfmt.Newf(errCtxFeedServeBridgeCommands).Wrap(err)
+		}
+
+		var srvOpts []httpapi.ServerOption
+		if cmdDispatcher != nil {
+			srvOpts = append(srvOpts, httpapi.WithCommandDispatcher(cmdDispatcher))
+		}
 
 		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
 		srv, err := httpapi.New(httpapi.Config{
@@ -66,7 +82,7 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 			Logger:         logger,
 			BridgeSecurity: bridgeSecurity,
 			EgressRouter:   egressRouter,
-		})
+		}, srvOpts...)
 		if err != nil {
 			return errfmt.Newf("feed serve").Wrap(err)
 		}
@@ -80,6 +96,9 @@ func runFeedServe(cmd *cobra.Command, _ []string) error {
 			String("bridge_security_channels", strings.Join(secChannels, ",")).
 			Bool("bridge_egress_enabled", egressRouter != nil).
 			String("bridge_egress_channels", strings.Join(egressChannels, ",")).
+			Bool(logFieldBridgeCommandsEnabled, cmdDispatcher != nil).
+			Int(logFieldBridgeCommandApproverCount, cmdSummary.ApproverCount).
+			Int(logFieldBridgeCommandOperatorCount, cmdSummary.OperatorCount).
 			Log()
 
 		ctx, stop := cli.CommandSignalContext(cmd)
