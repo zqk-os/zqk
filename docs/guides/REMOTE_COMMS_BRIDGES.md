@@ -894,6 +894,136 @@ The normalized actor ID (`U...` for Slack, `aadObjectId` / user ID for Teams, nu
 | `409 Conflict` when clicking **Reject** after **Approve** (or vice versa) | Another operator (or earlier click) already finalized the `approval_id` with the opposite decision | Expected fail-closed guard: inspect the authoritative decision in `GET /v1/bridge/commands/audit` or `zqk feed status`. |
 | `400 Bad Request` or `404 Not Found` | Button payload does not match `approve:<approval_id>` / `reject:<approval_id>`, or the `approval_id` is unknown/expired | Verify the card/button template emits the exact `<decision>:<approval_id>` value and confirm the target approval is pending. |
 
+---
+
+## 14. Proactive Alert Rules, Quiet Hours & Operator Digests
+
+## 14.1 Proactive Alert Rules & Severity Routing
+
+The vendor-neutral `AlertRouter` (`pkg/agentfeed/bridge/notify`) evaluates operational lifecycle events against declarative `AlertRule` definitions and dispatches outbound notifications through `bridge.EgressRouter` across all connected channels (`sms`, `slack`, `telegram`, `discord`, `teams`, `generic`). Failed deliveries inherit the existing egress retry and dead-letter queue (`egress_dlq.jsonl`) guarantees, with zero provider credentials stored inside rule definitions.
+
+### Supported Event Kinds & Severity Levels
+
+Every alert event carries a typed `EventKind` and minimum-threshold `Severity` (`info` < `warning` < `critical`):
+
+| `EventKind` | Typical `Severity` | Trigger Condition |
+|---|---|---|
+| `pr_merged` | `info` | A pull request merges into the target integration or release branch. |
+| `release_complete` | `info` | A release cut finishes verification and publication. |
+| `gate_blocked` | `warning` | A verification gate, policy check, or merge precondition blocks execution. |
+| `approval_required` | `warning` | Human-in-the-loop sign-off is required before advancing a gated transition. |
+| `daemon_unhealthy` | `critical` | A background daemon, tunnel, or bridge adapter fails health checks. |
+| `digest_summary` | `info` | A scheduled or operator-triggered rollup of buffered events is emitted. |
+| `*` | *(wildcard)* | Matches any `EventKind` meeting or exceeding the rule's `min_severity`. |
+
+### `AlertRule` Schema Example
+
+Rules specify matching criteria, target channels/recipients, throttle limits, and quiet-hours policies. Store channel tokens exclusively in environment variables; rules reference only non-secret destination identifiers (such as Slack channel IDs or E.164 phone numbers):
+
+```yaml
+rules:
+  - id: "critical-ops-page"
+    enabled: true
+    event_kinds: ["daemon_unhealthy", "approval_required"]
+    min_severity: "critical"
+    channels: ["sms", "slack"]
+    recipients:
+      sms: "+15550101234"
+      slack: "C01234567"
+    rate_limit_per_hour: 12
+    cooldown: "5m"
+    quiet_hours:
+      timezone: "America/Los_Angeles"
+      start: "22:00"
+      end: "07:00"
+      bypass_critical: true
+
+  - id: "release-and-pr-updates"
+    enabled: true
+    event_kinds: ["pr_merged", "release_complete", "gate_blocked"]
+    min_severity: "info"
+    channels: ["slack", "telegram", "discord", "teams", "generic"]
+    recipients:
+      slack: "C01234567"
+    rate_limit_per_hour: 30
+    cooldown: "10m"
+    digest_when_suppressed: true
+    quiet_hours:
+      timezone: "UTC"
+      start: "23:00"
+      end: "06:00"
+      bypass_critical: false
+```
+
+## 14.2 Rate Limiting, Deduplication & Quiet Hours
+
+To prevent alert storms during cascading CI or infrastructure incidents, `AlertRouter` enforces three deterministic policy gates before handing a message to `bridge.EgressRouter`:
+
+1. **Per-`(rule, channel)` Sliding-Window Rate Limit (`rate_limit_per_hour`):**
+   - Tracks recent dispatch timestamps independently for each `(ruleID, channel)` pair over a rolling 60-minute window.
+   - Once the configured hourly ceiling is reached for a channel, additional dispatches on that channel are suppressed (and optionally queued into `DigestBuffer`) without blocking other channels or rules.
+   - Setting `rate_limit_per_hour: 0` disables the hourly cap for that rule.
+
+2. **Deduplication Cooldown (`cooldown`):**
+   - Computes a composite suppression key of `ruleID + channel + dedupKey` (where `dedupKey` identifies the recurring incident, such as a specific gate or daemon check).
+   - Repeated identical events arriving within the `cooldown` duration (e.g. `"5m"`, `"15m"`) are suppressed so noisy flapping checks cannot flood operator channels.
+   - Distinct `dedupKey` values under the same rule remain unaffected and dispatch normally.
+
+3. **IANA Timezone Quiet Hours (`quiet_hours`):**
+   - Evaluates the event timestamp in the configured IANA timezone (e.g. `"America/Los_Angeles"`, `"Europe/London"`, `"UTC"`), handling daylight saving transitions automatically.
+   - Supports both daytime windows (`09:00`–`17:00`) and **overnight wrap-around windows** (`22:00`–`07:00`, where `start > end` spans midnight into the next morning).
+   - **`bypass_critical: true`:** Allows `critical` severity alerts (such as `daemon_unhealthy`) to break through quiet hours immediately while holding `info` and `warning` alerts until the window closes or rolling them into a digest.
+
+### Fail-Closed Configuration Validation
+
+All rules are validated fail-closed at load time before `AlertRouter` accepts traffic. Invalid configurations are rejected immediately with explicit errors rather than silently degrading:
+- **Invalid Timezone:** Any `quiet_hours.timezone` not recognized by the IANA tzdata database fails validation.
+- **Malformed Window Bounds:** `start` or `end` values outside strict `HH:MM` 24-hour format (or missing one bound when the other is set) are rejected.
+- **Negative Durations or Limits:** Negative `cooldown` durations or negative `rate_limit_per_hour` values fail closed.
+- **Empty Routing Targets:** A rule with empty `channels`, empty `event_kinds`, an unknown `min_severity`, or a missing `id` is rejected before activation.
+
+## 14.3 Operator Digests & CLI Operations
+
+### Digest Aggregation (`DigestBuffer`)
+
+When non-critical alerts are suppressed by `quiet_hours`, throttled by `rate_limit_per_hour`, or explicitly routed for batch delivery, `DigestBuffer` aggregates them in memory (bounded and concurrency-safe) rather than dropping operational signal:
+- Events are grouped by `EventKind` and `Severity`, preserving counts, first/last timestamps, and concise summaries while stripping any sensitive tokens via the bridge redaction pipeline.
+- Flushing the buffer emits a single `digest_summary` event through `bridge.EgressRouter` once quiet hours end or on a scheduled interval, giving operators a scannable catch-up briefing instead of dozens of overnight pings.
+
+### CLI Operations (`zqk feed bridge`)
+
+Inspect active alert rules and validate end-to-end routing safely from the CLI:
+
+```bash
+# List loaded alert rules, channels, rate limits, cooldowns, and quiet-hours windows
+zqk feed bridge rules -f table
+zqk feed bridge rules -f json
+
+# Dry-run a synthetic notification through AlertRouter (evaluates rules, quiet hours,
+# cooldowns, and rate limits without sending outbound network traffic)
+zqk feed bridge notify-test \
+  --event gate_blocked \
+  --severity warning \
+  --summary "Verification gate blocked on release branch" \
+  --dry-run \
+  -f json
+
+# Dispatch a live test alert to matching rules/channels (requires configured egress env vars)
+zqk feed bridge notify-test \
+  --event daemon_unhealthy \
+  --severity critical \
+  --summary "Synthetic operator alert probe" \
+  --dedup-key "probe-smoke-1" \
+  -f json
+```
+
+### Verification & Redaction Guarantees
+- Both `zqk feed bridge rules` and `zqk feed bridge notify-test` emit `credentials_redacted: true` in JSON output and never print provider tokens, webhook URLs, or signing secrets.
+- Use `--dry-run` first after editing alert rules or quiet-hours timezones to verify matched rule IDs, target channels, and suppression decisions before enabling live dispatches.
+- If a live dispatch fails at the provider boundary, inspect and recover the message using the standard DLQ workflow (`zqk feed bridge dlq-list` and `zqk feed bridge dlq-replay`).
+
+---
+
 ## 15.1 Outbound Delivery Receipts & Idempotent Correlation
 
 Every outbound notification dispatched through `EgressRouter` records a structured, vendor-neutral `DeliveryReceipt` in `.zqk/state/agent_feed/delivery_receipts.jsonl` using atomic `fileutil` append hygiene (`0600` permissions, lock-safe rotation, and fail-closed corruption accounting).
@@ -931,4 +1061,3 @@ zqk feed bridge metrics --receipts-file /path/to/delivery_receipts.jsonl -f json
 ```
 
 Key JSON fields: `status`, `receipts_file`, `receipts_exists`, `receipt_count`, `corrupt_lines`, `credentials_redacted` (`true`), `metrics` (per-channel counts and latency percentiles), and `receipts` (bounded list of recent redacted delivery receipts).
-
