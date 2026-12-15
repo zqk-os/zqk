@@ -715,3 +715,92 @@ zqk feed bridge-ingest \
 | Teams inbound webhook fails with `ErrInvalidSignature` | `TEAMS_HMAC_SECRET` has trailing newline/whitespace, is not valid Base64, or reverse proxy re-encoded JSON body | Re-export `TEAMS_HMAC_SECRET` cleanly without quotes/newlines and verify raw body passthrough in your tunnel/proxy. |
 | Teams outbound egress fails with HTTP `400` / `401` | Expired Workflow `sig` query parameter or connector expects Adaptive Card v1.4 attachment envelope | Regenerate the Teams Workflow / Incoming Webhook URL in `TEAMS_WEBHOOK_URL`, restart `zqk feed serve`, and run `zqk feed bridge dlq-replay --channel teams`. |
 | Valid signature still rejected with `ErrSenderNotAllowed` | Sender ID is missing from `ZQK_BRIDGE_ALLOWLIST` or uses a display name instead of the normalized user ID | Add the exact Discord snowflake user ID or Teams sender ID to `ZQK_BRIDGE_ALLOWLIST` and restart `zqk feed serve`. |
+
+---
+
+## 12.1 Interactive Omnichannel Slash Commands
+
+`CommandDispatcher` (`pkg/agentfeed/bridge/commands.go`) gives human operators a uniform, vendor-neutral slash-command surface across all connected bridge channels (`sms`, `slack`, `teams`, `telegram`, `signal`, and `generic`).
+
+| Command | Arguments | Auth Level | Purpose |
+|---|---|---|---|
+| `/status` | *(none)* | `read-only` | Return current bridge health, registered ingress/egress counts, and DLQ depth |
+| `/whats-next` | *(none)* | `read-only` | Return the next recommended workflow action (`zqk workflow whats-next`) |
+| `/approve` | `<id> [note]` | `approver` | Approve a pending gated target (optional approval note recorded to feed) |
+| `/reject` | `<id> <reason>` | `approver` | Reject a gated target with a mandatory non-empty reason |
+| `/pause` | `[reason]` | `approver` | Pause autonomous execution with an optional operator reason |
+| `/resume` | `[note]` | `approver` | Resume autonomous execution with an optional operator note |
+| `/help` | *(none)* | `read-only` | Print the vendor-neutral slash-command reference |
+
+### Plain-Text Steering Passthrough & Thread-Bound Replies
+- **Plain-Text Passthrough:** `ParseCommand` only intercepts messages whose trimmed body begins with `/`. Normal prose steering directives (and legacy non-slash SMS shortcuts) pass through untouched to the standard `agent_feed` ingress path.
+- **Input Hygiene Bounds:** Slash commands are capped at `MaxCommandLength` (`2048` bytes), must not contain Unicode control characters, and validate required arguments before dispatch (`malformed` / `too_long` / `unknown_command`).
+- **Thread-Bound Egress:** Every command outcome constructs an `OutboundReply` preserving the originating `channel`, `thread_id`, and `recipient`, then routes it back through `EgressRouter` so replies land in the exact Slack thread, Telegram reply chain, or chat conversation where the operator issued the command.
+
+## 12.2 Fail-Closed Approval Gate & Sender Allowlists
+
+Privileged state-mutating commands (`/approve`, `/reject`, `/pause`, `/resume`) are guarded by `ApprovalGate` with strict defense-in-depth before any handler executes or feed event is recorded:
+
+```bash
+# Example ~/.config/zqk/bridges.env (chmod 600, git-ignored; zero wildcards)
+export ZQK_BRIDGE_APPROVER_ALLOWLIST="slack:U01234567,sms:+15550101234"
+export ZQK_BRIDGE_COMMAND_ALLOWLIST="slack:U01234567,telegram:12345"
+```
+
+- **Sender Allowlist Variables:**
+  - `ZQK_BRIDGE_APPROVER_ALLOWLIST`: Comma-separated list of global sender IDs or channel-prefixed `<channel>:<sender_id>` entries authorized for privileged commands. If unset or empty, `ApprovalGate` fails closed on all privileged commands (`approver_gate_fail_closed: true`).
+  - `ZQK_BRIDGE_COMMAND_ALLOWLIST`: Optional comma-separated allowlist restricting read-only commands (`/status`, `/whats-next`, `/help`). When unset, any `SecurityGate`-verified sender may run read-only commands. Approvers remain authorized for read-only commands when operator restriction is active.
+  - **No Wildcards:** Any `*` entry in either variable is rejected fail-closed at startup.
+- **`SecurityGate` Prerequisite:** `ApprovalGate.Authorize` requires `CommandRequest.Verified == true` (cryptographic webhook signature and replay-window check passed). Unverified requests fail closed immediately with `denial_code: "unverified"`.
+- **Anti-Replay Idempotency Guard:** `ApprovalGate` tracks decided `target_id` values in a bounded FIFO ring (`DefaultMaxTrackedDecisions = 1024`). Duplicate `/approve` or `/reject` attempts against an already-decided target fail closed with `denial_code: "replay"`. If handler execution itself errors, the decision lock is released so operators can retry safely.
+- **Zero State Mutation on Denial:** Denied commands never invoke mutating handlers, never record an approval decision, and never append `approval_decision` or steering events to the feed—only an immutable `CommandAuditEntry` (`denied: true`) and redacted reply.
+
+## 12.3 Command Audit API & Operator CLI
+
+Operators and dashboards can inspect slash-command posture and audit history without exposing credentials or raw sender secrets.
+
+### Command Audit HTTP Endpoint (`GET /v1/bridge/commands/audit`)
+- **Auth & Method:** Requires `Authorization: Bearer <token>` when `zqk feed serve --token` is active (`401 Unauthorized` if invalid) and accepts `GET` only (`405 Method Not Allowed` otherwise).
+- **Pagination:** Optional `?limit=N` query parameter (default `20`, capped at `100`; non-positive or non-integer values fail closed with `400 Bad Request`).
+- **Secret Redaction:** `credentials_redacted` is always `true`; `thread_id`, `external_id`, `sender_id`, `account_id`, `target_id`, and `error` fields pass through `bridge.RedactString`.
+
+```bash
+curl -sS \
+  -H "Authorization: Bearer $ZQK_FEED_TOKEN" \
+  "http://127.0.0.1:8787/v1/bridge/commands/audit?limit=20" | jq
+```
+
+Example JSON response (`200 OK`):
+```json
+{
+  "status": "success",
+  "configured": true,
+  "count": 1,
+  "credentials_redacted": true,
+  "entries": [
+    {
+      "timestamp": "2026-12-14T23:00:00Z",
+      "channel": "slack",
+      "thread_id": "1710000000.000100",
+      "sender_id": "U01234567",
+      "command": "approve",
+      "target_id": "PR-2930",
+      "verified": true,
+      "denied": false
+    }
+  ]
+}
+```
+
+### Operator CLI (`zqk feed bridge commands`)
+Inspect supported slash commands, required authorization levels, and redacted approver/operator counts directly from the terminal:
+
+```bash
+# Human-readable table of supported commands and auth levels
+zqk feed bridge commands --format table
+
+# Machine-readable JSON with redacted allowlist counts and fail-closed status
+zqk feed bridge commands --format json
+```
+
+Key JSON fields: `status`, `command_count`, `configured_approver_count`, `configured_operator_count`, `approver_gate_fail_closed`, `credentials_redacted` (`true`), and `commands` (`command`, `usage`, `auth_level`, `privileged`, `description`).
