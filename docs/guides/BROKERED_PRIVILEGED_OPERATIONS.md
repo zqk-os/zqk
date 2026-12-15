@@ -5,6 +5,7 @@
 Operators let a sandboxed agent reach exactly one unix socket, the broker, and nothing else. The broker checks an Ed25519 capability grant, runs the privileged operation, and returns a redacted result. The agent never receives the container runtime socket or a credential.
 
 **Architecture:** [ADR_BROKERED_PRIVILEGED_OPERATIONS.md](../architecture/ADR_BROKERED_PRIVILEGED_OPERATIONS.md)
+**Host Sandbox Profiles:** [BROKER_SANDBOX_HOST_GUIDES.md](BROKER_SANDBOX_HOST_GUIDES.md)
 **Issue:** GitHub #2916 (Brokered Privileged Operations)
 
 ---
