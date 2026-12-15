@@ -14,10 +14,6 @@ var (
 	reVueScriptOpen  = regexp.MustCompile(`(?i)^\s*<script\b[^>]*>`)
 	reVueScriptClose = regexp.MustCompile(`(?i)</script\s*>`)
 	reVueCompName    = regexp.MustCompile(`^\s*name\s*:\s*['"]([A-Za-z_][A-Za-z0-9_-]*)['"]`)
-
-	// Shell (bash / sh / zsh) function declarations
-	reShellFuncKeyword = regexp.MustCompile(`^\s*function\s+([A-Za-z_][A-Za-z0-9_:-]*)(?:\s*\(\s*\))?\s*(?:\{|$)`)
-	reShellFuncPOSIX   = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_:-]*)\s*\(\s*\)\s*(?:\{|$)`)
 )
 
 func extractVueSymbols(lines [][]byte) []polyglotSymbol {
@@ -69,46 +65,6 @@ func extractVueSymbols(lines [][]byte) []polyglotSymbol {
 	}
 	if inScript {
 		flushScript()
-	}
-	return syms
-}
-
-var shellControlKeywords = map[string]bool{
-	"if": true, "then": true, "else": true, "elif": true, "fi": true,
-	"for": true, "while": true, "until": true, "do": true, "done": true,
-	"case": true, "esac": true, "select": true, "in": true, "time": true,
-}
-
-func extractShellSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	for i, raw := range lines {
-		line := string(raw)
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		lineNo := i + 1
-		if m := reShellFuncKeyword.FindStringSubmatchIndex(line); m != nil {
-			name := line[m[2]:m[3]]
-			if !shellControlKeywords[name] {
-				syms = append(syms, polyglotSymbol{
-					Kind:   "func",
-					Name:   name,
-					Line:   lineNo,
-					Column: m[2] + 1,
-				})
-			}
-		} else if m := reShellFuncPOSIX.FindStringSubmatchIndex(line); m != nil {
-			name := line[m[2]:m[3]]
-			if !shellControlKeywords[name] {
-				syms = append(syms, polyglotSymbol{
-					Kind:   "func",
-					Name:   name,
-					Line:   lineNo,
-					Column: m[2] + 1,
-				})
-			}
-		}
 	}
 	return syms
 }

@@ -122,7 +122,7 @@ var (
 
 // DefaultASTRegistry returns the process-wide default ASTExtractorRegistry
 // populated with the built-in Go, TypeScript/JavaScript, C/C++, Ruby, Java, C#,
-// Kotlin, Swift, and polyglot adapters.
+// Kotlin, Swift, PHP, Shell, and polyglot adapters.
 func DefaultASTRegistry() *ASTExtractorRegistry {
 	defaultASTRegistryOnce.Do(func() {
 		reg := NewASTExtractorRegistry()
@@ -134,6 +134,8 @@ func DefaultASTRegistry() *ASTExtractorRegistry {
 		reg.Register(NewCSharpASTExtractor())
 		reg.Register(NewKotlinASTExtractor())
 		reg.Register(NewSwiftASTExtractor())
+		reg.Register(NewPHPASTExtractor())
+		reg.Register(NewShellASTExtractor())
 		registerBuiltinPolyglotExtractors(reg)
 		defaultASTRegistry = reg
 	})
@@ -254,16 +256,6 @@ func registerBuiltinPolyglotExtractors(reg *ASTExtractorRegistry) {
 			language: "vue",
 			exts:     []string{".vue"},
 			extract:  extractVueSymbols,
-		},
-		{
-			language: "php",
-			exts:     []string{".php"},
-			extract:  extractPHPSymbols,
-		},
-		{
-			language: "shell",
-			exts:     []string{".sh", ".bash", ".zsh"},
-			extract:  extractShellSymbols,
 		},
 	}
 	for _, ext := range builtins {
