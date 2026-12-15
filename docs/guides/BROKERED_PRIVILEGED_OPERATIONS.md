@@ -299,3 +299,32 @@ export ZQK_BROKER_SOCKET="$BROKER_SOCK"
 # 1) PROBE_SOCK="$ZQK_BROKER_SOCKET" -> ok
 # 2) PROBE_SOCK="/var/run/docker.sock" -> denied
 ```
+
+---
+
+## 11. Overseer-Supervised Privileged Broker Daemon Lifecycle
+
+For persistent workspaces, run `privileged-broker` under the ZQK daemon overseer instead of keeping a manual foreground `zqk broker serve` shell open. The `privileged-broker` spec is registered **opt-in (`disabled` by default)** so existing workspaces never spawn a privileged broker socket until an operator explicitly enables it.
+
+### Enable, inspect, restart, and disable
+
+```bash
+# 1. Opt in and start supervised `zqk broker serve --quiet` under the overseer
+zqk daemon enable privileged-broker
+
+# 2. Verify supervision state and live broker socket health
+zqk daemon status privileged-broker
+zqk broker doctor
+
+# 3. Restart after binary upgrades or configuration changes
+zqk daemon restart privileged-broker
+
+# 4. Gracefully stop the broker and remove its socket without leaving stale locks
+zqk daemon disable privileged-broker
+```
+
+### Supervision guarantees
+
+- **Fail-closed opt-in:** While `privileged-broker` is `disabled`, the overseer never launches `zqk broker serve` and no `zqk-privileged-broker.sock` file is created.
+- **Crash recovery:** Configured with `on-failure` restart policy (`max_restarts: 10`, exponential backoff `500ms`–`30s`) so transient failures recover automatically without tight-loop CPU thrashing.
+- **Clean shutdown:** `zqk daemon disable privileged-broker` sends `SIGTERM` to the broker process group so `zqk broker serve` drains in-flight calls and unlinks the Unix socket cleanly.
