@@ -32,6 +32,7 @@ const (
 	pathFeedWake                      = "/v1/feed/wake"
 	pathFeedStream                    = "/v1/feed/stream"
 	pathBridgePrefix                  = "/v1/bridge/"
+	pathBridgeActionsPrefix           = "/v1/bridge/actions/"
 	pathBridgeStatus                  = "/v1/bridge/status"
 	pathBridgeDLQ                     = "/v1/bridge/dlq"
 	pathBridgeCommandsAudit           = "/v1/bridge/commands/audit"
@@ -41,6 +42,9 @@ const (
 	readHeaderTimeout                 = 5 * time.Second
 	openAPISummaryBridgeCommandsAudit = "Inspect recent redacted bridge slash-command audit entries"
 	openAPIDescBridgeAuditLimit       = "Maximum audit entries to return (default 20, max 100)"
+	openAPIPathBridgeActions          = "/v1/bridge/actions/{channel}"
+	openAPISummaryBridgeActions       = "Handle signed interactive approval callbacks from messaging bridges"
+	openAPIDescBridgeActionsChannel   = "Interactive bridge channel (slack, teams, discord)"
 )
 
 // Config binds a private feed API to a project root.
@@ -77,6 +81,12 @@ type Config struct {
 	// CommandDispatcher optionally enables vendor-neutral slash-command parsing,
 	// fail-closed RBAC/replay enforcement, and audit inspection on /v1/bridge/{channel}.
 	CommandDispatcher *bridge.CommandDispatcher
+	// ActionRouter optionally enables vendor-neutral interactive approval callbacks
+	// on POST /v1/bridge/actions/{channel}.
+	ActionRouter *bridge.ActionRouter
+	// ActionParsers optionally overrides the default Slack/Teams/Discord interactive
+	// action parser registry used by POST /v1/bridge/actions/{channel}.
+	ActionParsers *bridge.ActionParserRegistry
 }
 
 // ServerOption configures optional Server capabilities during construction.
@@ -88,6 +98,16 @@ func WithCommandDispatcher(d *bridge.CommandDispatcher) ServerOption {
 	return func(s *Server) {
 		if s != nil {
 			s.cfg.CommandDispatcher = d
+		}
+	}
+}
+
+// WithActionRouter configures the vendor-neutral bridge ActionRouter
+// for interactive approval callback routing on /v1/bridge/actions/{channel}.
+func WithActionRouter(r *bridge.ActionRouter) ServerOption {
+	return func(s *Server) {
+		if s != nil {
+			s.cfg.ActionRouter = r
 		}
 	}
 }
@@ -132,6 +152,7 @@ func New(cfg Config, opts ...ServerOption) (*Server, error) {
 	s.mux.HandleFunc(pathBridgeStatus, s.withAuth(s.handleBridgeStatus))
 	s.mux.HandleFunc(pathBridgeDLQ, s.withAuth(s.handleBridgeDLQ))
 	s.mux.HandleFunc(pathBridgeCommandsAudit, s.withAuth(s.handleBridgeCommandsAudit))
+	s.mux.HandleFunc(pathBridgeActionsPrefix, s.handleBridgeAction)
 	if s.cfg.BridgeSecurity != nil {
 		s.mux.HandleFunc(pathBridgePrefix, s.handleBridgeIngress)
 	} else {
@@ -168,6 +189,14 @@ func (s *Server) CommandDispatcher() *bridge.CommandDispatcher {
 		return nil
 	}
 	return s.cfg.CommandDispatcher
+}
+
+// ActionRouter returns the configured bridge ActionRouter, if any.
+func (s *Server) ActionRouter() *bridge.ActionRouter {
+	if s == nil {
+		return nil
+	}
+	return s.cfg.ActionRouter
 }
 
 // ListenAndServe runs until ctx is cancelled or the listener fails.
@@ -334,6 +363,14 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 					objects.FieldKeySummary: openAPISummaryBridgeCommandsAudit,
 					"parameters": []map[string]any{
 						{"name": queryParamLimit, "in": "query", "required": false, "description": openAPIDescBridgeAuditLimit},
+					},
+				},
+			},
+			openAPIPathBridgeActions: map[string]any{
+				"post": map[string]any{
+					objects.FieldKeySummary: openAPISummaryBridgeActions,
+					"parameters": []map[string]any{
+						{"name": fieldKeyChannel, "in": "path", "required": true, "description": openAPIDescBridgeActionsChannel},
 					},
 				},
 			},

@@ -804,3 +804,93 @@ zqk feed bridge commands --format json
 ```
 
 Key JSON fields: `status`, `command_count`, `configured_approver_count`, `configured_operator_count`, `approver_gate_fail_closed`, `credentials_redacted` (`true`), and `commands` (`command`, `usage`, `auth_level`, `privileged`, `description`).
+
+---
+
+## 13. Interactive Approval Callbacks (Slack Block Kit, Teams Adaptive Cards & Discord Components)
+
+In addition to text slash commands, ZQK supports one-click **Interactive Approval Callbacks** from **Slack Block Kit**, **Microsoft Teams Adaptive Cards**, and **Discord Message Components** (`pkg/agentfeed/bridge`). Operators click **Approve** or **Reject** directly inside their chat client while preserving the same fail-closed cryptographic verification, allowlist enforcement, and idempotency guarantees as `/approve` and `/reject`.
+
+### Architecture Overview
+
+Vendor-specific interaction payloads are normalized at the edge before touching core approval state:
+
+```mermaid
+flowchart LR
+    Chat["Chat Client Button Click\n(Slack Block Kit / Teams Adaptive Card / Discord Component)"]
+    Endpoint["POST /v1/bridge/actions/{channel}"]
+    Sig["Cryptographic Signature &\nReplay-Window Verifier"]
+    Parser["Thin Vendor ActionParser\n(Slack / Teams / Discord)"]
+    Model["Vendor-Neutral\nInteractiveAction"]
+    Router["ActionRouter +\nIdempotent Replay Cache"]
+    Gate["ApprovalGate &\nApprover Allowlist"]
+    Ledger["Agent Feed Ledger\n(approval_decision)"]
+
+    Chat --> Endpoint --> Sig --> Parser --> Model --> Router --> Gate --> Ledger
+```
+
+- **Thin Vendor `ActionParser` Adapters:** Parse each platform's interactive callback envelope (Slack Block Kit `block_actions` JSON or form `payload=`, Teams Adaptive Card `Action.Submit` / Bot Framework invoke payload, Discord `MESSAGE_COMPONENT` `type: 3` interaction) and extract the actor ID, channel context, and action value without leaking provider types into core packages.
+- **Vendor-Neutral `InteractiveAction`:** Canonical internal struct carrying normalized `channel`, `actor_id`, `decision` (`approve` or `reject`), `approval_id`, `thread_id`, and `external_id`.
+- **`ActionRouter` & Idempotent Replay Cache:** Routes verified `InteractiveAction` events to `ApprovalGate` while tracking already-resolved `approval_id` decisions. Identical duplicate deliveries from the same decision return `200 OK` (`idempotent_replay: true`) without mutating state twice; conflicting decisions against an already-resolved approval fail closed with `409 Conflict`.
+- **`ApprovalGate`:** Enforces `ZQK_BRIDGE_APPROVER_ALLOWLIST` (zero wildcards, fail-closed when unset) before recording any `approval_decision` to the feed ledger.
+
+## 13.1 Callback Endpoint, Request Signing & Payload Contract
+
+Configure your chat app's interactive callback URL to target `POST /v1/bridge/actions/{channel}` where `{channel}` is `slack`, `teams`, or `discord` (for example, `https://webhook.example.test/v1/bridge/actions/slack`).
+
+If forwarding through Cloudflare Tunnel (`~/.cloudflared/config.yml`), allow the interactive actions path alongside standard webhook routes while keeping `/chat` private:
+
+```yaml
+ingress:
+  - hostname: webhook.example.test
+    path: ^/v1/bridge/(sms|slack|telegram|discord|teams|actions/(slack|teams|discord))$
+    service: http://127.0.0.1:8787
+  - service: http_status:404
+```
+
+### Per-Channel Request Signing Headers
+
+Every callback request is cryptographically verified over the raw request body before parsing or routing:
+
+| Channel | Endpoint | Required Signing Headers | Secret Env Var |
+|---|---|---|---|
+| **Slack (Block Kit)** | `POST /v1/bridge/actions/slack` | `X-Slack-Signature` (`v0=<hex>`) + `X-Slack-Request-Timestamp` | `SLACK_SIGNING_SECRET` |
+| **Teams (Adaptive Cards)** | `POST /v1/bridge/actions/teams` | `Authorization: HMAC <base64>` | `TEAMS_HMAC_SECRET` |
+| **Discord (Components)** | `POST /v1/bridge/actions/discord` | `X-Signature-Ed25519` + `X-Signature-Timestamp` | `DISCORD_PUBLIC_KEY` |
+
+### Action Payload Format & Actor Allowlist
+
+Interactive buttons encode the target decision and identifier using the canonical `<decision>:<approval_id>` format:
+
+- **Approve action value:** `approve:<approval_id>` (for example, `approve:apr-2026-0042`)
+- **Reject action value:** `reject:<approval_id>` (for example, `reject:apr-2026-0042`)
+
+Provider button mappings:
+- **Slack Block Kit:** `actions[0].value` (or `actions[0].action_id`) set to `approve:<approval_id>` or `reject:<approval_id>`.
+- **Teams Adaptive Cards:** `Action.Submit` data payload carrying `action: "approve:<approval_id>"` or `"reject:<approval_id>"`.
+- **Discord Components:** Button `data.custom_id` set to `approve:<approval_id>` or `reject:<approval_id>`.
+
+The normalized actor ID (`U...` for Slack, `aadObjectId` / user ID for Teams, numeric snowflake ID for Discord) must match an explicit entry in `ZQK_BRIDGE_APPROVER_ALLOWLIST` (global or `<channel>:<actor_id>`). Wildcard entries (`*`) are rejected fail-closed.
+
+### HTTP Status Code Contract
+
+| Status Code | Meaning | State Effect |
+|---|---|---|
+| `200 OK` | Decision recorded, or **idempotent replay** of an identical prior decision for the same `approval_id` | Mutates once on first valid decision; no-op on identical replay |
+| `400 Bad Request` | Malformed JSON/form envelope, unknown `{channel}`, missing fields, or invalid `<decision>:<approval_id>` format | Zero state mutation |
+| `401 Unauthorized` | Missing, malformed, forged, or stale/expired cryptographic signature (`X-Slack-Signature`, `Authorization: HMAC`, `X-Signature-Ed25519`) | Zero state mutation |
+| `403 Forbidden` | Cryptographically valid request from an actor not listed in `ZQK_BRIDGE_APPROVER_ALLOWLIST` (or allowlist unset) | Zero state mutation; denied audit entry recorded |
+| `404 Not Found` | Unknown or unqueued `approval_id` | Zero state mutation |
+| `409 Conflict` | Conflicting decision received for an `approval_id` already resolved with the opposite outcome (e.g., `reject` after `approve`) | Zero state mutation; original decision preserved |
+
+## 13.2 Interactive Callback Troubleshooting Checklist
+
+| Symptom | Likely Cause | Operator Resolution |
+|---|---|---|
+| `401 Unauthorized` on Slack or Discord button click | Forged/mismatched signing secret (`SLACK_SIGNING_SECRET` / `DISCORD_PUBLIC_KEY`), reverse proxy re-encoded raw body, or host clock drift exceeds the 5-minute replay window | Confirm raw request body passthrough in your tunnel/proxy, synchronize host time via NTP/chrony, and verify the exact signing secret or 64-char hex public key. |
+| `401 Unauthorized` on Teams Adaptive Card submit | `TEAMS_HMAC_SECRET` contains trailing whitespace/newlines, invalid Base64, or `Authorization: HMAC <base64>` header was stripped by a proxy | Re-export `TEAMS_HMAC_SECRET` cleanly and ensure your ingress proxy forwards the `Authorization` header unmodified. |
+| `403 Forbidden` despite valid signature | Clicking user's immutable provider ID is missing from `ZQK_BRIDGE_APPROVER_ALLOWLIST`, or `ZQK_BRIDGE_APPROVER_ALLOWLIST` is empty/unset | Add `<channel>:<actor_id>` (e.g., `slack:U01234567`, `discord:123456789012345678`) to `ZQK_BRIDGE_APPROVER_ALLOWLIST`, restart `zqk feed serve`, and verify via `zqk feed bridge commands -f json`. |
+| Duplicate webhook deliveries (Slack 3s retry / Discord retry) | Provider retried the callback after a brief network delay | Expected behavior: `ActionRouter`'s idempotent replay cache returns `200 OK` without duplicating ledger entries when the decision matches; confirm via `GET /v1/bridge/commands/audit`. |
+| `409 Conflict` when clicking **Reject** after **Approve** (or vice versa) | Another operator (or earlier click) already finalized the `approval_id` with the opposite decision | Expected fail-closed guard: inspect the authoritative decision in `GET /v1/bridge/commands/audit` or `zqk feed status`. |
+| `400 Bad Request` or `404 Not Found` | Button payload does not match `approve:<approval_id>` / `reject:<approval_id>`, or the `approval_id` is unknown/expired | Verify the card/button template emits the exact `<decision>:<approval_id>` value and confirm the target approval is pending. |
+
