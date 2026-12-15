@@ -202,7 +202,8 @@ func TestBrokerAuditVerify_ForgedGenesisFailsLinkCheck(t *testing.T) {
 }
 
 func TestBrokerAuditVerify_UnmirroredEntryIsWarningOnly(t *testing.T) {
-	root, _ := newAuditFixture(t, 2)
+	root, log := newAuditFixture(t, 2)
+	require.NotEmpty(t, log.Path())
 	// Drop the journal so entries have no mirror; the chain itself is intact.
 	require.NoError(t, fileutil.Remove(guard.GuardJournalPath(root)))
 
@@ -219,7 +220,8 @@ func TestBrokerAuditVerify_UnmirroredEntryIsWarningOnly(t *testing.T) {
 }
 
 func TestBrokerAuditVerify_CorruptJournalFailsClosed(t *testing.T) {
-	root, _ := newAuditFixture(t, 1)
+	root, log := newAuditFixture(t, 1)
+	require.NotEmpty(t, log.Path())
 	require.NoError(t, fileutil.WriteFile(guard.GuardJournalPath(root), []byte("{garbage\n"), 0o600))
 
 	report, _, err := runAuditVerifyJSON(t, root)
@@ -228,7 +230,8 @@ func TestBrokerAuditVerify_CorruptJournalFailsClosed(t *testing.T) {
 }
 
 func TestBrokerAuditVerify_FindingsAreBounded(t *testing.T) {
-	root, _ := newAuditFixture(t, 1)
+	root, log := newAuditFixture(t, 1)
+	require.NotEmpty(t, log.Path())
 	// Journal references far more hashes than the log holds.
 	for i := 0; i < pkgbroker.MaxAuditVerifyFindings+10; i++ {
 		_, err := guard.AppendJournalEntry(root, "broker_audit", "x", map[string]any{
@@ -298,7 +301,7 @@ func TestAuditLogVerifyReport_ConcurrentRecordAndVerifyRaceClean(t *testing.T) {
 			for i := 0; i < 5; i++ {
 				_, err := log.Record(pkgbroker.AuditEntry{RequestID: "BREQ-conc", Principal: "p", Capability: "c", Decision: pkgbroker.DecisionAllowed})
 				assert.NoError(t, err)
-				_ = log.VerifyReport()
+				assert.NotNil(t, log.VerifyReport())
 			}
 		})
 	}

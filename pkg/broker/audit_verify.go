@@ -125,7 +125,6 @@ func (l *AuditLog) verifyChainLocked(report *AuditVerifyReport) []string {
 		})
 		return nil
 	}
-	defer func() { _ = f.Close() }()
 	report.Exists = true
 
 	scanner := bufio.NewScanner(f)
@@ -161,6 +160,15 @@ func (l *AuditLog) verifyChainLocked(report *AuditVerifyReport) []string {
 			hashes = append(hashes, h)
 			report.HeadHash = h
 		}
+	}
+	if closeErr := f.Close(); closeErr != nil {
+		report.add(AuditVerifyFinding{
+			Severity:    AuditSeverityError,
+			Kind:        AuditFindingReadError,
+			Index:       auditNoIndex,
+			Detail:      fmt.Sprintf("cannot close audit log %s: %v", l.logPath, closeErr),
+			Remediation: "check file permissions and ownership of the broker audit log",
+		})
 	}
 	if err := scanner.Err(); err != nil {
 		report.add(AuditVerifyFinding{
@@ -244,20 +252,24 @@ func (l *AuditLog) crossCheckJournalLocked(report *AuditVerifyReport, logHashes 
 	}
 	mirrored := make(map[string]struct{})
 	for _, rec := range entries {
-		if evt, _ := rec[journalFieldEventType].(string); evt != journalEventBrokerAudit {
+		evt, ok := rec[journalFieldEventType].(string)
+		if !ok || evt != journalEventBrokerAudit {
 			continue
 		}
-		hash, _ := rec[journalFieldAuditHash].(string)
+		hash, ok := rec[journalFieldAuditHash].(string)
+		if !ok {
+			continue
+		}
 		hash = strings.TrimSpace(hash)
 		if hash == emptyValue {
 			continue
 		}
 		mirrored[hash] = struct{}{}
-		if _, ok := inLog[hash]; ok {
+		if _, found := inLog[hash]; found {
 			report.JournalMirrored++
 			continue
 		}
-		reqID, _ := rec["request_id"].(string)
+		reqID := stringField(rec, "request_id")
 		report.add(AuditVerifyFinding{
 			Severity:    AuditSeverityError,
 			Kind:        AuditFindingMissingFromLog,
@@ -279,4 +291,12 @@ func (l *AuditLog) crossCheckJournalLocked(report *AuditVerifyReport, logHashes 
 			Remediation: "likely an interrupted write; confirm the entry against broker activity",
 		})
 	}
+}
+
+func stringField(rec map[string]any, key string) string {
+	v, ok := rec[key].(string)
+	if !ok {
+		return emptyValue
+	}
+	return v
 }
