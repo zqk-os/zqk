@@ -29,8 +29,6 @@ func NewCreateCmd() *cobra.Command {
 	// Use generated builder from spec
 	cmd := bldr_cli_cmd_v1.NewObjectCreateCommandBuilder()
 	cli.BindAsyncProgress(cmd, runCreate)
-	// "new" is the mint command (`zqk object new` / `zqk new`), not a create alias.
-	// Keeping it here is shadowed by that command and advertises a path that does not run create.
 	cmd.Aliases = []string{"add"}
 	configureKindPositionalValidation(cmd, true)
 
@@ -73,7 +71,10 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		}
 
 		// Handle interactive wizard flow
-		interactiveFlag, _ := cmd.Flags().GetBool("interactive")
+		interactiveFlag, err := cmd.Flags().GetBool("interactive")
+		if err != nil {
+			return cli.Guard(cmd).Err(err).Return()
+		}
 		if interactiveFlag {
 			if err := runInteractiveWizard(cmd, kind, objData, proc); err != nil {
 				return cli.Guard(cmd).Err(err).Return()
@@ -85,7 +86,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		normalizeObjectData(objData, kind, proc)
 
 		// Drop get-time hydration keys so CAS stays sealed (hash = truth).
-		_ = objectget.StripReferenceResolverOverlayFields(objData)
+		objectget.StripReferenceResolverOverlayFields(objData)
 
 		return finalizeObjectCreation(cmd, proc, kind, objData, filePath)
 	})(cmd, args)
@@ -96,37 +97,14 @@ func runInteractiveWizard(cmd *cobra.Command, kind string, objData map[string]an
 
 	reader := bufio.NewReader(cmd.InOrStdin())
 	fmt.Fprintf(cmd.OutOrStdout(), "Scenario bundle to use for defaults (optional, press Enter to skip): ")
-	scenarioID, _ := reader.ReadString('\n')
+	scenarioID, readErr := reader.ReadString('\n')
+	if readErr != nil && strings.TrimSpace(scenarioID) == "" {
+		scenarioID = ""
+	}
 	scenarioID = strings.TrimSpace(scenarioID)
 
 	if scenarioID != "" {
-		ctx := pkgctx.NewSystemContext()
-		secCtx := pkgctx.NewSystemSecurityContext()
-		scenarioObj, err := proc.Storage().Read(ctx, secCtx, scenarioID)
-		if err != nil {
-			fmt.Fprintf(cmd.OutOrStderr(), "Warning: failed to load scenario %s: %v\n", scenarioID, err)
-		} else {
-			// Extract defaults from scenario bundle
-			if objectsMap, ok := scenarioObj["objects"].(map[string]any); ok {
-				pluralKind := kind + "s"
-				if kind == "scenario" {
-					pluralKind = "scenarios"
-				} else if strings.HasSuffix(kind, "y") {
-					pluralKind = strings.TrimSuffix(kind, "y") + "ies"
-				}
-
-				if items, exists := objectsMap[pluralKind].([]any); exists && len(items) > 0 {
-					if firstItem, ok := items[0].(map[string]any); ok {
-						for k, v := range firstItem {
-							if _, alreadySet := objData[k]; !alreadySet {
-								objData[k] = v
-							}
-						}
-						fmt.Fprintf(cmd.OutOrStdout(), "Loaded defaults from scenario %s.\n", scenarioID)
-					}
-				}
-			}
-		}
+		loadInteractiveScenarioDefaults(cmd, kind, scenarioID, objData, proc)
 	}
 
 	generator := interactive.NewTemplateGenerator(objects.GetGlobalFieldRegistry())
@@ -149,7 +127,9 @@ func runInteractiveWizard(cmd *cobra.Command, kind string, objData map[string]an
 	if _, err := tmpFile.WriteString(templateContent); err != nil {
 		return fmt.Errorf("failed to write to temp file: %w", err)
 	}
-	_ = tmpFile.Close()
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("failed to close temp file: %w", err)
+	}
 
 	editor := strings.TrimSpace(zqkenv.OSEditor().Get())
 	if editor == "" {
@@ -188,6 +168,43 @@ func runInteractiveWizard(cmd *cobra.Command, kind string, objData map[string]an
 
 	fmt.Fprintf(cmd.OutOrStdout(), "-------------------------------------------\n\n")
 	return nil
+}
+
+func loadInteractiveScenarioDefaults(cmd *cobra.Command, kind, scenarioID string, objData map[string]any, proc *cli.Processor) {
+	ctx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+	scenarioObj, err := proc.Storage().Read(ctx, secCtx, scenarioID)
+	if err != nil {
+		fmt.Fprintf(cmd.OutOrStderr(), "Warning: failed to load scenario %s: %v\n", scenarioID, err)
+		return
+	}
+
+	objectsMap, ok := scenarioObj["objects"].(map[string]any)
+	if !ok {
+		return
+	}
+
+	pluralKind := kind + "s"
+	if kind == "scenario" {
+		pluralKind = "scenarios"
+	} else if strings.HasSuffix(kind, "y") {
+		pluralKind = strings.TrimSuffix(kind, "y") + "ies"
+	}
+
+	items, exists := objectsMap[pluralKind].([]any)
+	if !exists || len(items) == 0 {
+		return
+	}
+	firstItem, ok := items[0].(map[string]any)
+	if !ok {
+		return
+	}
+	for k, v := range firstItem {
+		if _, alreadySet := objData[k]; !alreadySet {
+			objData[k] = v
+		}
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Loaded defaults from scenario %s.\n", scenarioID)
 }
 
 func buildInteractiveEditorShellArgs(editor, filePath string) []string {

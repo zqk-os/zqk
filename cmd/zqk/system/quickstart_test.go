@@ -8,6 +8,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
 func TestQuickstartCmd_AliasIsQuickStartOnly(t *testing.T) {
@@ -198,5 +199,52 @@ func TestContributorGuide_BoundaryErrors(t *testing.T) {
 	_, err := fileutil.ReadFile(nonExistent)
 	if err == nil {
 		t.Errorf("expected error reading non-existent template path, got nil")
+	}
+}
+
+func TestQuickstart_NoShadowedAliasesAndASTAudit(t *testing.T) {
+	t.Parallel()
+
+	quickstartCmd := NewQuickstartCmd()
+	for _, alias := range quickstartCmd.Aliases {
+		if alias == "start-here" {
+			t.Errorf("quickstart command must not declare shadowed alias %q (collides with 'system start-here')", alias)
+		}
+	}
+
+	sysCmd := NewSystemCmd()
+	names := make(map[string]string)
+	for _, sub := range sysCmd.Commands() {
+		name := sub.Name()
+		if prev, exists := names[name]; exists {
+			t.Errorf("duplicate command name %q under system (collides with %q)", name, prev)
+		}
+		names[name] = name
+	}
+
+	aliasOwners := make(map[string]string)
+	for _, sub := range sysCmd.Commands() {
+		for _, alias := range sub.Aliases {
+			if owner, exists := names[alias]; exists {
+				t.Errorf("alias %q on %q collides with sibling command %q under system", alias, sub.Name(), owner)
+			}
+			if prev, exists := aliasOwners[alias]; exists {
+				t.Errorf("alias %q on %q collides with alias on %q under system", alias, sub.Name(), prev)
+			}
+			aliasOwners[alias] = sub.Name()
+		}
+	}
+
+	auditor := qa.NewASTAuditor()
+	for _, file := range []string{"quickstart.go"} {
+		violations, err := auditor.AuditFile(file)
+		if err != nil {
+			t.Fatalf("failed to audit %s: %v", file, err)
+		}
+		for _, v := range violations {
+			if v.Severity == "high" || v.Severity == "medium" {
+				t.Errorf("AST violation [%s] in %s at %s: %s", v.Severity, file, v.Pos, v.Message)
+			}
+		}
 	}
 }
