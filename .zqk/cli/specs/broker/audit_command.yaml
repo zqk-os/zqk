@@ -1,0 +1,28 @@
+$schema: ../_schemas/command_spec.schema.json
+name: audit
+short: Verify the tamper-evident broker audit hash chain
+description: |
+  With --verify, walks the hash-chained broker audit log from genesis, recomputing
+  every entry hash and prev_hash link, and cross-checks the log against the
+  mirrored guard journal to detect truncated or removed entries. Prints actionable
+  per-entry diagnostics and exits non-zero when the chain is broken, tampered, or
+  incomplete (fail closed).
+args:
+  type: no_args
+flags:
+  - name: verify
+    type: bool
+    description: "Verify the audit hash chain and journal cross-check (required)"
+  - name: json
+    type: bool
+    description: "Output verification report in JSON format"
+help:
+  examples:
+    - comment: "Verify the broker audit hash chain"
+      command: "%s broker audit --verify"
+    - comment: "Emit the verification report as JSON"
+      command: "%s broker audit --verify --json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

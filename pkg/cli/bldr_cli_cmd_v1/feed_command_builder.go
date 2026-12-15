@@ -21,6 +21,7 @@ func NewFeedCommandBuilder() *cobra.Command {
 	help.AddExample("Private HTTP API (IDE-optional)", "%s feed serve --listen 127.0.0.1:8787")
 	help.AddExample("Doer-safe peer wake (notify-only)", "%s feed wake --agent-id cursor-composer --to-agent-id peer-agent-01 --await-peer-ack --message \"ATTN peer: wake for check\"")
 	help.AddExample("Human-visible proof-of-life pulse", "%s feed proof-of-life --persona-ref PER-DEFAULT-OPERATOR --agent-id cursor-composer --summary \"working\"")
+	help.AddExample("Tail recent agent_feed events (bounded lookback/limit)", "%s feed tail --since 15m --limit 5 -f json")
 	help.ExcludeFlag("format")
 	help.ExcludeFlag("output")
 	help.ExcludeFlag("verbose")

@@ -1,6 +1,10 @@
 package bldr_cli_cmd_v1
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/spf13/cobra"
+)
 
 func TestBrokerCommandBuilders(t *testing.T) {
 	t.Parallel()
@@ -24,5 +28,38 @@ func TestBrokerCommandBuilders(t *testing.T) {
 		if doctorCmd.Flags().Lookup(flagName) == nil {
 			t.Fatalf("expected broker doctor flag %q to be registered", flagName)
 		}
+	}
+}
+
+func TestBrokerGrantsAndAuditCommandBuilders(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		build func() *cobra.Command
+		use   string
+		flags []string
+	}{
+		{"grants", NewBrokerGrantsCommandBuilder, "grants", nil},
+		{"grants list", NewBrokerGrantsListCommandBuilder, "list", []string{"status", "capability", "principal", "json"}},
+		{"grants revoke", NewBrokerGrantsRevokeCommandBuilder, "revoke <id>", []string{"reason", "json"}},
+		{"audit", NewBrokerAuditCommandBuilder, "audit", []string{"verify", "json"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := tc.build()
+			if cmd == nil {
+				t.Fatal("builder returned nil")
+			}
+			if cmd.Use != tc.use {
+				t.Fatalf("expected Use=%q, got %q", tc.use, cmd.Use)
+			}
+			for _, flagName := range tc.flags {
+				if cmd.Flags().Lookup(flagName) == nil {
+					t.Fatalf("expected flag %q to be registered", flagName)
+				}
+			}
+		})
 	}
 }

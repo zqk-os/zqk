@@ -1,0 +1,35 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: list
+short: List privileged capability grants with lifecycle status
+description: |
+  Lists signed broker capability grants (CGR-...) from the project grant store with
+  a computed lifecycle status (active, consumed, expired, revoked). Optionally
+  filter by status, exact capability name, or principal. Fails closed if the grant
+  store or any grant file is unreadable or corrupt.
+args:
+  type: no_args
+flags:
+  - name: status
+    type: string
+    description: "Filter by status (active, consumed/spent, expired, revoked)"
+  - name: capability
+    type: string
+    description: "Filter by exact capability name (for example docker.build)"
+  - name: principal
+    type: string
+    description: "Filter by exact principal (account) the grant targets"
+  - name: json
+    type: bool
+    description: "Output result in JSON format"
+help:
+  examples:
+    - comment: "List all capability grants"
+      command: "%s broker grants list"
+    - comment: "List only active grants in JSON format"
+      command: "%s broker grants list --status active --json"
+    - comment: "List grants for a capability and principal"
+      command: "%s broker grants list --capability docker.build --principal ACC-DEV"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

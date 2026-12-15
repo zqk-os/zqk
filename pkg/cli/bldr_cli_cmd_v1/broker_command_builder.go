@@ -11,13 +11,16 @@ import (
 // NewBrokerCommandBuilder creates a new broker command
 func NewBrokerCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("broker")
-	builder.WithShort("Inspect and diagnose the local privileged capability broker")
-	help := clipkg.DynamicHelpBuilder("Inspect and diagnose the local privileged capability broker")
+	builder.WithShort("Inspect, diagnose, and administer the local privileged capability broker")
+	help := clipkg.DynamicHelpBuilder("Inspect, diagnose, and administer the local privileged capability broker")
 	help.WithDescriptionLines("Manage and diagnose the local Unix-socket privileged capability broker daemon,")
 	help.WithDescriptionLines("including socket permissions, peer reachability, active signed capability grants,")
 	help.WithDescriptionLines("and tamper-evident audit chain integrity.")
 	help.AddExample("Run sandbox socket, grant inventory, and audit chain diagnostics", "%s broker doctor")
 	help.AddExample("Output broker diagnostics in JSON format", "%s broker doctor --json")
+	help.AddExample("List privileged capability grants and their lifecycle status", "%s broker grants list")
+	help.AddExample("Revoke a privileged capability grant", "%s broker grants revoke CGR-1730000000-abcd1234 --reason \"No longer needed\"")
+	help.AddExample("Verify the tamper-evident broker audit hash chain", "%s broker audit --verify")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
