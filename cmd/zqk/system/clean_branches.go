@@ -16,6 +16,7 @@ func NewCleanBranchesCmd() *cobra.Command {
 	var inactiveHours int
 	var quarantineDays int
 	var targets []string
+	var dryRun bool
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSystemCleanBranchesCommandBuilder(), &cobra.Command{
 		Use:   "clean-branches",
@@ -26,15 +27,34 @@ func NewCleanBranchesCmd() *cobra.Command {
 
 			dur := time.Duration(inactiveHours) * time.Hour
 			logger := logging.GetLoggerFromContext(ctx)
-			logging.FluentEvent(logger).Info(fmt.Sprintf("Running git cleanup sweep. Targets: %v, Inactive: %vh, Quarantine Retention: %vd", targets, inactiveHours, quarantineDays)).Log()
+			logging.FluentEvent(logger).Info(fmt.Sprintf("Running git cleanup sweep. Targets: %v, Inactive: %vh, Quarantine Retention: %vd, DryRun: %v", targets, inactiveHours, quarantineDays, dryRun)).Log()
 
-			count, err := svc.PruneStaleBranches(ctx, dur, targets)
+			res, err := svc.PruneStaleBranchesWithOptions(ctx, maintenance.PruneOptions{
+				InactiveDuration: dur,
+				TargetBranches:   targets,
+				DryRun:           dryRun,
+			})
 			if err != nil {
 				cmd.PrintErrln("Error in PruneStaleBranches:", err)
 				return err
 			}
 
-			cmd.Printf("Successfully pruned %d stale branches.\n", count)
+			for _, warn := range res.RemoteWarnings {
+				cmd.PrintErrln("Warning:", warn)
+			}
+			for _, sw := range res.SkippedWorktree {
+				cmd.Printf("Skipped branch %s (checked out in worktree %s).\n", sw.Branch, sw.WorktreePath)
+			}
+
+			if dryRun {
+				for _, cand := range res.WouldDelete {
+					cmd.Printf("[dry-run] Would prune branch %s (%s)\n", cand.Branch, cand.Reason)
+				}
+				cmd.Printf("[dry-run] %d stale branches would be pruned.\n", len(res.WouldDelete))
+				return nil
+			}
+
+			cmd.Printf("Successfully pruned %d stale branches.\n", len(res.Deleted))
 
 			// Purge ancient quarantined refs. Detach from the command deadline so a
 			// slow PruneStaleBranches that nearly exhausted ctx does not surface
@@ -52,6 +72,7 @@ func NewCleanBranchesCmd() *cobra.Command {
 		},
 	})
 
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Preview stale branches that would be pruned without deleting them")
 	cmd.Flags().IntVar(&inactiveHours, "inactive-hours", 24, "Minimum hours of inactivity required before deletion")
 	cmd.Flags().IntVar(&quarantineDays, "quarantine-days", 90, "Retention limit in days for soft-deleted quarantine refs/archive/ branches")
 	cmd.Flags().StringSliceVar(&targets, "targets", []string{"origin/main"}, "Target branches to check against")
