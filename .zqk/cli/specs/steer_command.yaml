@@ -46,11 +46,15 @@ help:
       command: "%s steer \"strictly harden reliability and tests\" -f json"
     - comment: "Inspect active steering offsets and latest receipt"
       command: "%s steer status"
+    - comment: "List recent audited steering receipts"
+      command: "%s steer history --limit 20"
     - comment: "Reset steering offsets to defaults"
       command: "%s steer reset"
 common_flags: false
 subcommands:
   - name: status
     spec_ref: steer/status_command.yaml
+  - name: history
+    spec_ref: steer/history_command.yaml
   - name: reset
     spec_ref: steer/reset_command.yaml

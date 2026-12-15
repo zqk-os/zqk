@@ -26,6 +26,7 @@ func NewSteerCmd() *cobra.Command {
 	})
 
 	cmd.AddCommand(NewStatusCmd())
+	cmd.AddCommand(NewHistoryCmd())
 	cmd.AddCommand(NewResetCmd())
 	return cmd
 }

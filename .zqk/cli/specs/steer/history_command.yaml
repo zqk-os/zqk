@@ -1,0 +1,40 @@
+$schema: "../schemas/command_spec.schema.json"
+name: "history"
+short: "List audited operator steering receipts with bounded filtering"
+description: |-
+  Reads persisted operator steering audit receipts from the project audit log
+  and supports bounded pagination and deterministic filtering by caller agent,
+  target agent, and lookback window.
+args:
+  type: no_args
+flags:
+  - name: limit
+    type: int
+    default: 20
+    description: "Maximum number of matching receipts to return (1..500)"
+  - name: agent-id
+    type: string
+    default: ""
+    description: "Filter receipts by caller agent ID"
+  - name: to-agent-id
+    type: string
+    default: ""
+    description: "Filter receipts by target peer agent ID"
+  - name: since
+    type: duration
+    default: "0"
+    description: "Only include receipts recorded within this lookback duration (e.g. 30m, 24h)"
+  - name: format
+    shorthand: f
+    type: string
+    default: text
+    description: "Output format: text, json, yaml"
+help:
+  examples:
+    - comment: "Show the 20 most recent steering receipts"
+      command: "%s steer history"
+    - comment: "Filter recent steering receipts by target peer and lookback window"
+      command: "%s steer history --to-agent-id seat-worker-1 --since 24h --limit 10"
+    - comment: "Emit steering audit history as structured JSON"
+      command: "%s steer history --limit 50 -f json"
+common_flags: false
