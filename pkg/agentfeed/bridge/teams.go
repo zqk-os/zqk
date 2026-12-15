@@ -55,6 +55,24 @@ const (
 	teamsFactTitleEventID   = "Event ID"
 	teamsFactTitleTarget    = "Target"
 	teamsFactTitleRecipient = "Recipient"
+
+	errMsgTeamsInvalidSigningMaterial = "teams hmac: invalid base64 signing secret"
+	errMsgTeamsEmptyBody              = "teams hmac: empty request body"
+	errFmtTeamsExpectedPrefix         = "teams hmac: expected %q prefix"
+	errMsgTeamsEmptyDigest            = "teams hmac: empty signature digest"
+	errMsgTeamsDecodeSignature        = "teams hmac: decode base64 signature"
+	errMsgTeamsNotConfigured          = "teams egress: adapter is not configured"
+	errMsgTeamsMarshalCard            = "teams egress: marshal adaptive card"
+	errMsgTeamsBuildRequest           = "teams egress: build request"
+	errMsgTeamsHTTPPost               = "teams egress: http post"
+	errMsgTeamsReadResponse           = "teams egress: read response"
+	errMsgTeamsCloseResponse          = "teams egress: close response"
+	errFmtTeamsHTTPStatus             = "teams egress: webhook returned HTTP %d"
+	errFmtTeamsHTTPStatusWithSnippet  = "teams egress: webhook returned HTTP %d: %s"
+	errMsgTeamsWebhookURLRequired     = "teams egress: webhook URL is required"
+	errMsgTeamsInvalidWebhookURL      = "teams egress: invalid webhook URL"
+	errMsgTeamsWebhookURLSchemeHost   = "teams egress: webhook URL must use http or https with a valid host"
+	errMsgTeamsContentRequired        = "teams egress: message summary or body is required"
 )
 
 // Compile-time interface conformance checks.
@@ -76,25 +94,25 @@ func VerifyTeamsHMAC(secretBase64, authHeader string, body []byte) error {
 	}
 	secretBytes, err := base64.StdEncoding.DecodeString(trimmedSecret)
 	if err != nil || len(secretBytes) == 0 {
-		return errfmt.Newf("teams hmac: invalid base64 signing secret").Wrap(ErrMissingSecret)
+		return errfmt.Newf(errMsgTeamsInvalidSigningMaterial).Wrap(ErrMissingSecret)
 	}
 	if len(body) == 0 {
-		return errfmt.Newf("teams hmac: empty request body").Wrap(ErrInvalidSignature)
+		return errfmt.Newf(errMsgTeamsEmptyBody).Wrap(ErrInvalidSignature)
 	}
 	trimmedHeader := strings.TrimSpace(authHeader)
 	if trimmedHeader == "" {
 		return ErrMissingSignature
 	}
 	if !strings.HasPrefix(trimmedHeader, teamsHMACPrefix) {
-		return errfmt.Newf("teams hmac: expected %q prefix", teamsHMACPrefix).Wrap(ErrInvalidSignature)
+		return errfmt.Newf(errFmtTeamsExpectedPrefix, teamsHMACPrefix).Wrap(ErrInvalidSignature)
 	}
 	encodedDigest := strings.TrimSpace(strings.TrimPrefix(trimmedHeader, teamsHMACPrefix))
 	if encodedDigest == "" {
-		return errfmt.Newf("teams hmac: empty signature digest").Wrap(ErrInvalidSignature)
+		return errfmt.Newf(errMsgTeamsEmptyDigest).Wrap(ErrInvalidSignature)
 	}
 	provided, err := base64.StdEncoding.DecodeString(encodedDigest)
 	if err != nil || len(provided) == 0 {
-		return errfmt.Newf("teams hmac: decode base64 signature").Wrap(ErrInvalidSignature)
+		return errfmt.Newf(errMsgTeamsDecodeSignature).Wrap(ErrInvalidSignature)
 	}
 	expected := computeHMAC(sha256.New, secretBytes, body)
 	if !hmac.Equal(expected, provided) {
@@ -226,9 +244,9 @@ type teamsCardFact struct {
 
 // Send formats msg as a Microsoft Teams Adaptive Card (schema 1.4) and posts it to the
 // configured webhook URL with bounded response reading and strict URL/token redaction.
-func (a *TeamsEgressAdapter) Send(ctx context.Context, msg EgressMessage) error {
+func (a *TeamsEgressAdapter) Send(ctx context.Context, msg EgressMessage) (retErr error) {
 	if a == nil || strings.TrimSpace(a.webhookURL) == "" {
-		return errfmt.Errorf("teams egress: adapter is not configured")
+		return errfmt.Errorf(errMsgTeamsNotConfigured)
 	}
 	envelope, err := buildTeamsAdaptiveCard(msg, a.title, a.maxBodyRunes)
 	if err != nil {
@@ -236,33 +254,35 @@ func (a *TeamsEgressAdapter) Send(ctx context.Context, msg EgressMessage) error 
 	}
 	payloadBytes, err := json.Marshal(envelope)
 	if err != nil {
-		return errfmt.Newf("teams egress: marshal adaptive card").Wrap(err)
+		return errfmt.Newf(errMsgTeamsMarshalCard).Wrap(err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.webhookURL, bytes.NewReader(payloadBytes))
 	if err != nil {
-		return redactTeamsError("teams egress: build request", err, a.webhookURL)
+		return redactTeamsError(errMsgTeamsBuildRequest, err, a.webhookURL)
 	}
 	req.Header.Set(headerContentType, contentTypeJSONUTF8)
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return redactTeamsError("teams egress: http post", err, a.webhookURL)
+		return redactTeamsError(errMsgTeamsHTTPPost, err, a.webhookURL)
 	}
 	defer func() {
-		_ = resp.Body.Close()
+		if closeErr := resp.Body.Close(); closeErr != nil && retErr == nil {
+			retErr = redactTeamsError(errMsgTeamsCloseResponse, closeErr, a.webhookURL)
+		}
 	}()
 
 	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxTeamsErrorBodyBytes))
 	if readErr != nil {
-		return redactTeamsError("teams egress: read response", readErr, a.webhookURL)
+		return redactTeamsError(errMsgTeamsReadResponse, readErr, a.webhookURL)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		snippet := sanitizeTeamsText(strings.TrimSpace(string(respBody)), a.webhookURL)
 		snippet = truncateRunes(snippet, maxTeamsErrorSnippetLen, teamsTruncatedSuffix)
 		if snippet == "" {
-			return errfmt.Errorf("teams egress: webhook returned HTTP %d", resp.StatusCode)
+			return errfmt.Errorf(errFmtTeamsHTTPStatus, resp.StatusCode)
 		}
-		return errfmt.Errorf("teams egress: webhook returned HTTP %d: %s", resp.StatusCode, snippet)
+		return errfmt.Errorf(errFmtTeamsHTTPStatusWithSnippet, resp.StatusCode, snippet)
 	}
 	return nil
 }
@@ -270,15 +290,15 @@ func (a *TeamsEgressAdapter) Send(ctx context.Context, msg EgressMessage) error 
 func validateTeamsWebhookURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", errfmt.Errorf("teams egress: webhook URL is required")
+		return "", errfmt.Errorf(errMsgTeamsWebhookURLRequired)
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
-		return "", errfmt.Errorf("teams egress: invalid webhook URL")
+		return "", errfmt.Errorf(errMsgTeamsInvalidWebhookURL)
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if (scheme != teamsSchemeHTTPS && scheme != teamsSchemeHTTP) || strings.TrimSpace(parsed.Host) == "" {
-		return "", errfmt.Errorf("teams egress: webhook URL must use http or https with a valid host")
+		return "", errfmt.Errorf(errMsgTeamsWebhookURLSchemeHost)
 	}
 	return trimmed, nil
 }
@@ -287,7 +307,7 @@ func buildTeamsAdaptiveCard(msg EgressMessage, defaultTitle string, maxBodyRunes
 	summary := strings.TrimSpace(msg.Summary)
 	body := strings.TrimSpace(msg.Body)
 	if summary == "" && body == "" {
-		return teamsWebhookEnvelope{}, errfmt.Errorf("teams egress: message summary or body is required")
+		return teamsWebhookEnvelope{}, errfmt.Errorf(errMsgTeamsContentRequired)
 	}
 
 	headerText := firstNonEmpty(summary, defaultTitle, defaultTeamsCardTitle)
