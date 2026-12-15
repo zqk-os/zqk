@@ -210,6 +210,20 @@ func validateContainerPolicy(capability string, cfg Config, req broker.BrokerReq
 		return err
 	}
 
+	// Named network profile enforcement (fail-closed on unknown profile or host).
+	if netReq := requestedNetworkArg(args); netReq != emptyStr {
+		if _, err := ResolveNetworkProfile(netReq, cfg.effectiveNetworkProfiles()); err != nil {
+			return err
+		}
+	}
+
+	// Resource limit validation & ceiling clamping check.
+	if capability == CapabilityContainerRun {
+		if _, err := ResolveEffectiveLimits(cfg.ResourceLimits, constraints, args); err != nil {
+			return err
+		}
+	}
+
 	// Hard invariant: dangerous Linux capabilities are ALWAYS refused.
 	if err := validateLinuxCapabilities(args); err != nil {
 		return err

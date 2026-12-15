@@ -216,13 +216,16 @@ func TestContainerRuntimeAdapter_VendorNeutralArgvAcrossRuntimes(t *testing.T) {
 				srcDir,
 			}, calls[1].Args)
 
-			// Run argv with request-ID labels, root-confined mount, and explicit command argv
+			// Run argv with request-ID labels, clamped resource limits, root-confined mount, and explicit command argv
 			assert.Equal(t, string(rt), calls[2].Binary)
 			assert.Equal(t, []string{
 				"run", "--rm",
 				"--label", LabelRequestID + "=BREQ-RUN-01",
 				"--label", LabelPrincipal + "=" + testPrincipalAlice,
 				"--label", LabelCapability + "=" + CapabilityContainerRun,
+				"--cpus", "2",
+				"--memory", "1g",
+				"--pids-limit", "256",
 				"--network", "none",
 				"--workdir", "/workspace",
 				"-v", srcDir + ":/workspace:ro",

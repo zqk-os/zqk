@@ -2,8 +2,10 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/broker"
@@ -26,6 +28,13 @@ type Config struct {
 	AllowedRegistries []string
 	// AllowedBindRoots restricts all bind mounts (and build contexts when set) to these root directories.
 	AllowedBindRoots []string
+	// ResourceLimits defines default & ceiling resource caps enforced on container.run.
+	ResourceLimits ResourceLimits
+	// NetworkProfiles maps allowlisted profile names to runtime network names (defaults to DefaultNetworkProfiles).
+	NetworkProfiles map[string]string
+	// AutoCleanupOnCancel triggers CleanupRequest automatically when a run/build context cancels or times out.
+	// Defaults to true when nil.
+	AutoCleanupOnCancel *bool
 }
 
 // BoolPtr returns a pointer to v for Config.RequireDigest.
@@ -165,12 +174,22 @@ func (a *ContainerRuntimeAdapter) Execute(ctx context.Context, req broker.Broker
 		return broker.AdapterOutput{ExitCode: -1}, err
 	}
 
-	argv, err := a.buildArgv(req)
+	argv, err := a.buildArgv(req, grant.Constraints)
 	if err != nil {
 		return broker.AdapterOutput{ExitCode: -1}, err
 	}
 
 	res, runErr := a.runner.Run(ctx, a.binary, argv, emptyStr, nil)
+	if runErr != nil && a.shouldAutoCleanupOnCancel(ctx, runErr) {
+		baseCtx := context.Background()
+		if ctx != nil {
+			baseCtx = context.WithoutCancel(ctx)
+		}
+		cleanupCtx, cancel := context.WithTimeout(baseCtx, defaultCleanupTimeout)
+		_, _ = a.CleanupRequest(cleanupCtx, req.RequestID, req.Principal)
+		cancel()
+	}
+
 	return broker.AdapterOutput{
 		ExitCode: res.ExitCode,
 		Stdout:   res.Stdout,
@@ -178,14 +197,30 @@ func (a *ContainerRuntimeAdapter) Execute(ctx context.Context, req broker.Broker
 	}, runErr
 }
 
-func (a *ContainerRuntimeAdapter) buildArgv(req broker.BrokerRequest) ([]string, error) {
+func (a *ContainerRuntimeAdapter) shouldAutoCleanupOnCancel(ctx context.Context, runErr error) bool {
+	if !a.cfg.autoCleanupOnCancelEnabled() {
+		return false
+	}
+	if a.capability != CapabilityContainerRun && a.capability != CapabilityContainerBuild {
+		return false
+	}
+	if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+		return true
+	}
+	if ctx != nil && (errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return true
+	}
+	return false
+}
+
+func (a *ContainerRuntimeAdapter) buildArgv(req broker.BrokerRequest, constraints map[string]any) ([]string, error) {
 	switch a.capability {
 	case CapabilityContainerPull:
 		return a.buildPullArgv(req)
 	case CapabilityContainerBuild:
 		return a.buildBuildArgv(req)
 	case CapabilityContainerRun:
-		return a.buildRunArgv(req)
+		return a.buildRunArgv(req, constraints)
 	default:
 		return nil, errfmt.Errorf("unsupported container capability %q", a.capability)
 	}
@@ -240,7 +275,7 @@ func (a *ContainerRuntimeAdapter) buildBuildArgv(req broker.BrokerRequest) ([]st
 	return argv, nil
 }
 
-func (a *ContainerRuntimeAdapter) buildRunArgv(req broker.BrokerRequest) ([]string, error) {
+func (a *ContainerRuntimeAdapter) buildRunArgv(req broker.BrokerRequest, constraints map[string]any) ([]string, error) {
 	image := stringArg(req.Arguments, ArgImage)
 	if image == emptyStr {
 		return nil, &broker.ConstraintViolationError{
@@ -249,11 +284,28 @@ func (a *ContainerRuntimeAdapter) buildRunArgv(req broker.BrokerRequest) ([]stri
 		}
 	}
 
+	limits, err := ResolveEffectiveLimits(a.cfg.ResourceLimits, constraints, req.Arguments)
+	if err != nil {
+		return nil, err
+	}
+
 	argv := []string{"run", "--rm"}
 	argv = append(argv, requestLabels(req, a.capability)...)
+	argv = append(argv,
+		"--cpus", formatCPUs(limits.CPUs),
+		"--memory", limits.Memory,
+		"--pids-limit", strconv.Itoa(limits.PidsLimit),
+	)
+	if limits.ReadOnlyRootfs {
+		argv = append(argv, "--read-only")
+	}
 
-	if netMode := stringArg(req.Arguments, ArgNetwork); netMode != emptyStr {
-		argv = append(argv, "--network", netMode)
+	if netReq := requestedNetworkArg(req.Arguments); netReq != emptyStr {
+		resolvedNet, netErr := ResolveNetworkProfile(netReq, a.cfg.effectiveNetworkProfiles())
+		if netErr != nil {
+			return nil, netErr
+		}
+		argv = append(argv, "--network", resolvedNet)
 	}
 	if workDir := stringArg(req.Arguments, ArgWorkDir); workDir != emptyStr {
 		argv = append(argv, "--workdir", workDir)
