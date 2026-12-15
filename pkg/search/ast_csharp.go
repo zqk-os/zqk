@@ -99,6 +99,55 @@ type csharpLexerState struct {
 	inVerbatimString bool
 }
 
+func (s *csharpLexerState) scanBlockComment(raw, out []byte, i int) int {
+	if raw[i] == '*' && i+1 < len(raw) && raw[i+1] == '/' {
+		out[i] = ' '
+		out[i+1] = ' '
+		s.inBlockComment = false
+		return i + 2
+	}
+	out[i] = ' '
+	return i + 1
+}
+
+func (s *csharpLexerState) scanVerbatimString(raw, out []byte, i int) int {
+	if raw[i] == '"' {
+		if i+1 < len(raw) && raw[i+1] == '"' {
+			// Escaped quote inside verbatim string ("").
+			out[i] = ' '
+			out[i+1] = ' '
+			return i + 2
+		}
+		out[i] = '"'
+		s.inVerbatimString = false
+		return i + 1
+	}
+	out[i] = ' '
+	return i + 1
+}
+
+func consumeCSharpQuotedLiteral(raw, out []byte, i int) int {
+	n := len(raw)
+	quote := raw[i]
+	out[i] = quote
+	i++
+	for i < n {
+		if raw[i] == '\\' && i+1 < n {
+			out[i] = ' '
+			out[i+1] = ' '
+			i += 2
+			continue
+		}
+		if raw[i] == quote {
+			out[i] = quote
+			return i + 1
+		}
+		out[i] = ' '
+		i++
+	}
+	return i
+}
+
 func (s *csharpLexerState) sanitizeLine(raw []byte) string {
 	n := len(raw)
 	if n == 0 {
@@ -107,34 +156,11 @@ func (s *csharpLexerState) sanitizeLine(raw []byte) string {
 	out := make([]byte, n)
 	for i := 0; i < n; {
 		if s.inBlockComment {
-			if raw[i] == '*' && i+1 < n && raw[i+1] == '/' {
-				out[i] = ' '
-				out[i+1] = ' '
-				s.inBlockComment = false
-				i += 2
-				continue
-			}
-			out[i] = ' '
-			i++
+			i = s.scanBlockComment(raw, out, i)
 			continue
 		}
-
 		if s.inVerbatimString {
-			if raw[i] == '"' {
-				if i+1 < n && raw[i+1] == '"' {
-					// Escaped quote inside verbatim string ("").
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				out[i] = '"'
-				s.inVerbatimString = false
-				i++
-				continue
-			}
-			out[i] = ' '
-			i++
+			i = s.scanVerbatimString(raw, out, i)
 			continue
 		}
 
@@ -175,24 +201,7 @@ func (s *csharpLexerState) sanitizeLine(raw []byte) string {
 		}
 
 		if ch == '"' || ch == '\'' {
-			quote := ch
-			out[i] = quote
-			i++
-			for i < n {
-				if raw[i] == '\\' && i+1 < n {
-					out[i] = ' '
-					out[i+1] = ' '
-					i += 2
-					continue
-				}
-				if raw[i] == quote {
-					out[i] = quote
-					i++
-					break
-				}
-				out[i] = ' '
-				i++
-			}
+			i = consumeCSharpQuotedLiteral(raw, out, i)
 			continue
 		}
 
@@ -222,129 +231,133 @@ func normalizeCSharpKind(rawKind string) string {
 	return rawKind
 }
 
-func extractCSharpSymbols(lines [][]byte) []polyglotSymbol {
-	var syms []polyglotSymbol
-	var lexer csharpLexerState
-	var stack []csharpTypeScope
-	pendingName := ""
-	pendingKind := ""
-	braceDepth := 0
+type csharpSymbolParser struct {
+	syms        []polyglotSymbol
+	lexer       csharpLexerState
+	stack       []csharpTypeScope
+	pendingName string
+	pendingKind string
+	braceDepth  int
+}
 
+func isCSharpDirectiveLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "#") ||
+		strings.HasPrefix(trimmed, "using ") || strings.HasPrefix(trimmed, "namespace ")
+}
+
+func (p *csharpSymbolParser) advanceBraceDepth(line string) {
+	p.braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
+	if p.braceDepth < 0 {
+		p.braceDepth = 0
+	}
+}
+
+func (p *csharpSymbolParser) enclosingScope() (name, kind string, atMemberDepth bool) {
+	if len(p.stack) == 0 {
+		return "", "", false
+	}
+	top := p.stack[len(p.stack)-1]
+	if p.braceDepth != top.depth {
+		return "", "", false
+	}
+	return top.name, top.kind, true
+}
+
+func (p *csharpSymbolParser) emitIfNotKeyword(kind, name, receiver string, lineNo, col int) {
+	if csharpControlKeywords[name] {
+		return
+	}
+	p.syms = append(p.syms, polyglotSymbol{
+		Kind:     kind,
+		Name:     name,
+		Receiver: receiver,
+		Line:     lineNo,
+		Column:   col,
+	})
+}
+
+func (p *csharpSymbolParser) matchMember(line, enclosing, enclosingKind string, lineNo int) {
+	if enclosingKind == csharpSymKindEnum {
+		return
+	}
+	if hasParenBeforeAssign(line) {
+		if m := reCSharpMethod.FindStringSubmatchIndex(line); m != nil {
+			p.emitIfNotKeyword(csharpSymKindMethod, line[m[2]:m[3]], enclosing, lineNo, m[2]+1)
+			return
+		}
+		if enclosingKind == csharpSymKindInterface {
+			if m := reCSharpInterfaceMethod.FindStringSubmatchIndex(line); m != nil {
+				p.emitIfNotKeyword(csharpSymKindMethod, line[m[2]:m[3]], enclosing, lineNo, m[2]+1)
+			}
+		}
+		return
+	}
+	if !strings.Contains(line, "(") {
+		if m := reCSharpProperty.FindStringSubmatchIndex(line); m != nil {
+			p.emitIfNotKeyword(csharpSymKindProperty, line[m[2]:m[3]], enclosing, lineNo, m[2]+1)
+		}
+	}
+}
+
+func (p *csharpSymbolParser) matchLine(line, trimmed, enclosing, enclosingKind string, atMemberDepth bool, lineNo int) {
+	if m := reCSharpDelegate.FindStringSubmatchIndex(line); m != nil {
+		p.emitIfNotKeyword(csharpSymKindDelegate, line[m[2]:m[3]], enclosing, lineNo, m[2]+1)
+		return
+	}
+	if m := reCSharpType.FindStringSubmatchIndex(line); m != nil {
+		kind := normalizeCSharpKind(line[m[2]:m[3]])
+		name := line[m[4]:m[5]]
+		p.syms = append(p.syms, polyglotSymbol{
+			Kind:   kind,
+			Name:   name,
+			Line:   lineNo,
+			Column: m[4] + 1,
+		})
+		if strings.Contains(line, "{") {
+			p.stack = append(p.stack, csharpTypeScope{name: name, kind: kind, depth: p.braceDepth + 1})
+			p.pendingName = ""
+			p.pendingKind = ""
+		} else if !strings.HasSuffix(trimmed, ";") {
+			p.pendingName = name
+			p.pendingKind = kind
+		}
+		return
+	}
+	if atMemberDepth {
+		p.matchMember(line, enclosing, enclosingKind, lineNo)
+	}
+}
+
+func extractCSharpSymbols(lines [][]byte) []polyglotSymbol {
+	var p csharpSymbolParser
 	for i, raw := range lines {
 		if len(raw) > csharpMaxLineBytes {
 			continue
 		}
-		line := lexer.sanitizeLine(raw)
+		line := p.lexer.sanitizeLine(raw)
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "#") ||
-			strings.HasPrefix(trimmed, "using ") || strings.HasPrefix(trimmed, "namespace ") {
+		if isCSharpDirectiveLine(trimmed) {
 			// Advance braces in case a namespace or preprocessor line contains braces.
-			braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-			if braceDepth < 0 {
-				braceDepth = 0
-			}
+			p.advanceBraceDepth(line)
 			continue
 		}
 
-		lineNo := i + 1
-		enclosing := ""
-		enclosingKind := ""
-		atMemberDepth := false
-		if len(stack) > 0 {
-			top := stack[len(stack)-1]
-			if braceDepth == top.depth {
-				enclosing = top.name
-				enclosingKind = top.kind
-				atMemberDepth = true
-			}
+		enclosing, enclosingKind, atMemberDepth := p.enclosingScope()
+		p.matchLine(line, trimmed, enclosing, enclosingKind, atMemberDepth, i+1)
+
+		if p.pendingName != "" && strings.Contains(line, "{") {
+			p.stack = append(p.stack, csharpTypeScope{name: p.pendingName, kind: p.pendingKind, depth: p.braceDepth + 1})
+			p.pendingName = ""
+			p.pendingKind = ""
 		}
 
-		if m := reCSharpDelegate.FindStringSubmatchIndex(line); m != nil {
-			name := line[m[2]:m[3]]
-			if !csharpControlKeywords[name] {
-				syms = append(syms, polyglotSymbol{
-					Kind:     csharpSymKindDelegate,
-					Name:     name,
-					Receiver: enclosing,
-					Line:     lineNo,
-					Column:   m[2] + 1,
-				})
-			}
-		} else if m := reCSharpType.FindStringSubmatchIndex(line); m != nil {
-			rawKind := line[m[2]:m[3]]
-			name := line[m[4]:m[5]]
-			kind := normalizeCSharpKind(rawKind)
-			syms = append(syms, polyglotSymbol{
-				Kind:   kind,
-				Name:   name,
-				Line:   lineNo,
-				Column: m[4] + 1,
-			})
-			if strings.Contains(line, "{") {
-				stack = append(stack, csharpTypeScope{name: name, kind: kind, depth: braceDepth + 1})
-				pendingName = ""
-				pendingKind = ""
-			} else if !strings.HasSuffix(trimmed, ";") {
-				pendingName = name
-				pendingKind = kind
-			}
-		} else if atMemberDepth && enclosingKind != csharpSymKindEnum {
-			if m := reCSharpMethod.FindStringSubmatchIndex(line); m != nil && hasParenBeforeAssign(line) {
-				name := line[m[2]:m[3]]
-				if !csharpControlKeywords[name] {
-					syms = append(syms, polyglotSymbol{
-						Kind:     csharpSymKindMethod,
-						Name:     name,
-						Receiver: enclosing,
-						Line:     lineNo,
-						Column:   m[2] + 1,
-					})
-				}
-			} else if enclosingKind == csharpSymKindInterface && hasParenBeforeAssign(line) {
-				if m := reCSharpInterfaceMethod.FindStringSubmatchIndex(line); m != nil {
-					name := line[m[2]:m[3]]
-					if !csharpControlKeywords[name] {
-						syms = append(syms, polyglotSymbol{
-							Kind:     csharpSymKindMethod,
-							Name:     name,
-							Receiver: enclosing,
-							Line:     lineNo,
-							Column:   m[2] + 1,
-						})
-					}
-				}
-			} else if !strings.Contains(line, "(") {
-				if m := reCSharpProperty.FindStringSubmatchIndex(line); m != nil {
-					name := line[m[2]:m[3]]
-					if !csharpControlKeywords[name] {
-						syms = append(syms, polyglotSymbol{
-							Kind:     csharpSymKindProperty,
-							Name:     name,
-							Receiver: enclosing,
-							Line:     lineNo,
-							Column:   m[2] + 1,
-						})
-					}
-				}
-			}
-		}
-
-		if pendingName != "" && strings.Contains(line, "{") {
-			stack = append(stack, csharpTypeScope{name: pendingName, kind: pendingKind, depth: braceDepth + 1})
-			pendingName = ""
-			pendingKind = ""
-		}
-
-		braceDepth += strings.Count(line, "{") - strings.Count(line, "}")
-		if braceDepth < 0 {
-			braceDepth = 0
-		}
-		for len(stack) > 0 && braceDepth < stack[len(stack)-1].depth {
-			stack = stack[:len(stack)-1]
+		p.advanceBraceDepth(line)
+		for len(p.stack) > 0 && p.braceDepth < p.stack[len(p.stack)-1].depth {
+			p.stack = p.stack[:len(p.stack)-1]
 		}
 	}
-	return syms
+	return p.syms
 }
