@@ -247,6 +247,126 @@ func TestSynthesizeReleaseNotes_StripInternalIDsPassesPublicHygiene(t *testing.T
 	assert.Equal(t, PreflightStatusPass, hygiene.Status, hygiene.Detail)
 }
 
+func TestScrubInternalIDs_AllKernelPrefixesAndPreservesPublicRefs(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "parenthesized TDE nanos-hex",
+			in:   "fix release notes generator (TDE-1796628962463654000-39b1cf28)",
+			want: "fix release notes generator",
+		},
+		{
+			name: "parenthesized comma-separated TDE and BLI",
+			in:   "harden preflight gate (TDE-1796628962463654000-39b1cf28, BLI-1797207355113662000-79a83850)",
+			want: "harden preflight gate",
+		},
+		{
+			name: "bracketed comma-separated REQ and CRIT",
+			in:   "validate contract [REQ-1796628962463654000-11223344, CRIT-1796628962463654000-55667788] cleanly",
+			want: "validate contract cleanly",
+		},
+		{
+			name: "inline MIL EPC TST ADR DEC POL and CHA",
+			in:   "track MIL-1796628962463654000-aabbccdd EPC-1796628962463654000-11223344 TST-1796628962463654000-deadbeef ADR-1796628962463654000-cafebabe DEC-1796628962463654000-01234567 POL-1796628962463654000-89abcdef CHA-123456 done",
+			want: "track done",
+		},
+		{
+			name: "parenthesized GOAL and PRI",
+			in:   "ship milestone (GOAL-1795573458004896000-ab764af3; PRI-1796442381641841000-e161da43)",
+			want: "ship milestone",
+		},
+		{
+			name: "mixed parenthesized public policy and internal TDE",
+			in:   "enforce gate (POL-WORKFLOW-002, TDE-1796628962463654000-39b1cf28)",
+			want: "enforce gate (POL-WORKFLOW-002)",
+		},
+		{
+			name: "mixed parenthesized internal TDE and public ADR",
+			in:   "document design (TDE-1796628962463654000-39b1cf28, ADR-001)",
+			want: "document design (ADR-001)",
+		},
+		{
+			name: "preserves non-nanos identifiers and function call parens",
+			in:   "enforce POL-WORKFLOW-002 and ADR-001 via Close() on shutdown (TDE-1796628962463654000-39b1cf28)",
+			want: "enforce POL-WORKFLOW-002 and ADR-001 via Close() on shutdown",
+		},
+		{
+			name: "preserves clean text without internal IDs",
+			in:   "implement POL-WORKFLOW-002, ADR-001, REQ-001, and BLI-42 with Close()",
+			want: "implement POL-WORKFLOW-002, ADR-001, REQ-001, and BLI-42 with Close()",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := scrubInternalIDs(tc.in)
+			assert.Equal(t, tc.want, got)
+			assert.NotContains(t, got, "  ")
+		})
+	}
+}
+
+func TestSynthesizeReleaseNotes_StripAllKernelIDPrefixesEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	draft, err := SynthesizeReleaseNotes(ReleaseNotesSynthOptions{
+		Version:          "v0.13.0",
+		FromRef:          "v0.12.2",
+		ToRef:            "HEAD",
+		Date:             "December 15, 2026",
+		StripInternalIDs: true,
+		Commits: []ReleaseNotesCommit{
+			{
+				Hash:    "111111111111",
+				Subject: "fix(releasegate): scrub technical debt ref (TDE-1796628962463654000-39b1cf28) (#2901)",
+			},
+			{
+				Hash:    "222222222222",
+				Subject: "feat(kernel): enforce POL-WORKFLOW-002 and ADR-001 (REQ-1796628962463654000-11223344, CRIT-1796628962463654000-55667788) (#2902)",
+			},
+			{
+				Hash:    "333333333333",
+				Subject: "perf(ci): link MIL-1796628962463654000-aabbccdd EPC-1796628962463654000-11223344 TST-1796628962463654000-deadbeef (#2903)",
+			},
+			{
+				Hash:    "444444444444",
+				Subject: "docs(arch): finalize ADR-1796628962463654000-cafebabe DEC-1796628962463654000-01234567 POL-1796628962463654000-89abcdef (#2904)",
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	leakedTokens := []string{
+		"TDE-1796628962463654000-39b1cf28",
+		"REQ-1796628962463654000-11223344",
+		"CRIT-1796628962463654000-55667788",
+		"MIL-1796628962463654000-aabbccdd",
+		"EPC-1796628962463654000-11223344",
+		"TST-1796628962463654000-deadbeef",
+		"ADR-1796628962463654000-cafebabe",
+		"DEC-1796628962463654000-01234567",
+		"POL-1796628962463654000-89abcdef",
+		"()",
+		"[]",
+	}
+	for _, tok := range leakedTokens {
+		assert.NotContains(t, draft.Markdown, tok)
+	}
+
+	// Non-nanos public references must remain intact.
+	assert.Contains(t, draft.Markdown, "POL-WORKFLOW-002")
+	assert.Contains(t, draft.Markdown, "ADR-001")
+
+	hygiene := checkPublicDocsHygiene(draft.Markdown, true, "docs/releases/v0.13.0.md")
+	assert.Equal(t, PreflightStatusPass, hygiene.Status, hygiene.Detail)
+}
+
 func TestSynthesizeReleaseNotes_EmptyCommitsAndValidation(t *testing.T) {
 	t.Parallel()
 

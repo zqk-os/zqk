@@ -148,6 +148,9 @@ func TestRunPreflight_LeakedNanosHexIDTriggersFailWithLineAndTokenDetail(t *test
 		"- Internal tracking ref: BLI-1796442391147904000-b411acbf",
 		"- Plan ref: PRI-1796442381641841000-e161da43",
 		"- Goal ref: GOAL-1795573458004896000-ab764af3 and CHA-123456",
+		"- Debt & req refs: (TDE-1796628962463654000-39b1cf28), REQ-1796628962463654000-11223344, CRIT-1796628962463654000-55667788",
+		"- Roadmap & test refs: MIL-1796628962463654000-aabbccdd, EPC-1796628962463654000-11223344, TST-1796628962463654000-deadbeef",
+		"- Governance refs: ADR-1796628962463654000-cafebabe, DEC-1796628962463654000-01234567, POL-1796628962463654000-89abcdef",
 	}, "\n")
 	writeTestReleaseNotes(t, root, "v0.11.11", content)
 
@@ -178,6 +181,15 @@ func TestRunPreflight_LeakedNanosHexIDTriggersFailWithLineAndTokenDetail(t *test
 		"line 6: PRI-1796442381641841000-e161da43",
 		"line 7: GOAL-1795573458004896000-ab764af3",
 		"line 7: CHA-123456",
+		"line 8: TDE-1796628962463654000-39b1cf28",
+		"line 8: REQ-1796628962463654000-11223344",
+		"line 8: CRIT-1796628962463654000-55667788",
+		"line 9: MIL-1796628962463654000-aabbccdd",
+		"line 9: EPC-1796628962463654000-11223344",
+		"line 9: TST-1796628962463654000-deadbeef",
+		"line 10: ADR-1796628962463654000-cafebabe",
+		"line 10: DEC-1796628962463654000-01234567",
+		"line 10: POL-1796628962463654000-89abcdef",
 	}
 	for _, want := range expectedTokens {
 		if !strings.Contains(hygiene.Detail, want) {
@@ -186,6 +198,43 @@ func TestRunPreflight_LeakedNanosHexIDTriggersFailWithLineAndTokenDetail(t *test
 	}
 	if strings.TrimSpace(hygiene.Remediation) == "" {
 		t.Fatalf("expected non-empty remediation for leaked kernel IDs")
+	}
+}
+
+func TestRunPreflight_PublicNonNanosIdentifiersPassHygiene(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	content := strings.Join([]string{
+		"# Release v0.13.0",
+		"",
+		"## Highlights & Strategic Capabilities",
+		"- Enforced POL-WORKFLOW-002 and documented ADR-001.",
+		"- Referenced public examples REQ-001, MIL-01, EPC-02, TST-10, DEC-03, and BLI-42.",
+	}, "\n")
+	writeTestReleaseNotes(t, root, "v0.13.0", content)
+
+	report, err := RunPreflight(PreflightOptions{
+		ProjectRoot:          root,
+		Version:              "v0.13.0",
+		RequireCleanWorktree: true,
+		CheckSkills: func(string) (bool, string, error) {
+			return true, "all skills valid", nil
+		},
+		CheckGitStatus: func(string) (bool, string, error) {
+			return true, "clean", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !report.Passed {
+		t.Fatalf("expected Passed=true for public non-nanos identifiers, got %+v", report)
+	}
+
+	hygiene := findPreflightCheck(t, report, "public_docs_hygiene")
+	if hygiene.Status != PreflightStatusPass {
+		t.Fatalf("expected public_docs_hygiene pass, got %q (%s)", hygiene.Status, hygiene.Detail)
 	}
 }
 

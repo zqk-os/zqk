@@ -63,13 +63,21 @@ var (
 		CategoryDocsMaint: titleDocsMaint,
 	}
 
-	leadingBracketTagRe  = regexp.MustCompile(`^(?:\[[^\]]+\]\s*)+`)
-	conventionalCommitRe = regexp.MustCompile(`^([a-zA-Z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$`)
-	prNumberRe           = regexp.MustCompile(`(?:^|[\s(\[,/;])#(\d+)\b`)
-	bliIDRe              = regexp.MustCompile(`\bBLI-[A-Za-z0-9][A-Za-z0-9_-]*\b`)
-	trailingPRParensRe   = regexp.MustCompile(`\s*\((?:PR\s*)?#\d+(?:\s*,\s*(?:PR\s*)?#\d+)*\)\s*$`)
-	bracketedBLIRe       = regexp.MustCompile(`\s*[\[(]BLI-[A-Za-z0-9][A-Za-z0-9_-]*[\])]\s*`)
-	multiSpaceRe         = regexp.MustCompile(`\s{2,}`)
+	leadingBracketTagRe        = regexp.MustCompile(`^(?:\[[^\]]+\]\s*)+`)
+	conventionalCommitRe       = regexp.MustCompile(`^([a-zA-Z]+)(?:\(([^)]+)\))?(!)?:\s*(.+)$`)
+	prNumberRe                 = regexp.MustCompile(`(?:^|[\s(\[,/;])#(\d+)\b`)
+	bliIDRe                    = regexp.MustCompile(`\bBLI-[A-Za-z0-9][A-Za-z0-9_-]*\b`)
+	trailingPRParensRe         = regexp.MustCompile(`\s*\((?:PR\s*)?#\d+(?:\s*,\s*(?:PR\s*)?#\d+)*\)\s*$`)
+	bracketedBLIRe             = regexp.MustCompile(`\s*[\[(]BLI-[A-Za-z0-9][A-Za-z0-9_-]*[\])]\s*`)
+	parenthesizedInternalIDsRe = regexp.MustCompile(`\s*\(\s*` + internalKernelIDPatternRaw + `(?:\s*[,;/]\s*` + internalKernelIDPatternRaw + `)*\s*\)`)
+	bracketedInternalIDsRe     = regexp.MustCompile(`\s*\[\s*` + internalKernelIDPatternRaw + `(?:\s*[,;/]\s*` + internalKernelIDPatternRaw + `)*\s*\]`)
+	leadingGroupSepRe          = regexp.MustCompile(`([(\[])\s*[,;/]+\s*`)
+	trailingGroupSepRe         = regexp.MustCompile(`\s*[,;/]+\s*([)\]])`)
+	emptyParensRe              = regexp.MustCompile(`\s*\(\s*\)`)
+	emptyBracketsRe            = regexp.MustCompile(`\s*\[\s*\]`)
+	spaceBeforeCloseGroupRe    = regexp.MustCompile(`\s+([)\]])`)
+	spaceAfterOpenGroupRe      = regexp.MustCompile(`([(\[])\s+`)
+	multiSpaceRe               = regexp.MustCompile(`\s{2,}`)
 )
 
 // ReleaseNotesCommit represents a raw git commit record supplied to the synthesizer.
@@ -260,9 +268,20 @@ func cleanCommitDescription(desc string) string {
 }
 
 func scrubInternalIDs(text string) string {
-	scrubbed := internalKernelIDPattern.ReplaceAllString(text, "")
-	scrubbed = strings.ReplaceAll(scrubbed, "()", "")
-	scrubbed = strings.ReplaceAll(scrubbed, "[]", "")
+	if !internalKernelIDPattern.MatchString(text) {
+		return strings.TrimSpace(multiSpaceRe.ReplaceAllString(text, " "))
+	}
+	scrubbed := parenthesizedInternalIDsRe.ReplaceAllString(text, "")
+	scrubbed = bracketedInternalIDsRe.ReplaceAllString(scrubbed, "")
+	if internalKernelIDPattern.MatchString(scrubbed) {
+		scrubbed = internalKernelIDPattern.ReplaceAllString(scrubbed, "")
+		scrubbed = leadingGroupSepRe.ReplaceAllString(scrubbed, "$1")
+		scrubbed = trailingGroupSepRe.ReplaceAllString(scrubbed, "$1")
+		scrubbed = spaceAfterOpenGroupRe.ReplaceAllString(scrubbed, "$1")
+		scrubbed = spaceBeforeCloseGroupRe.ReplaceAllString(scrubbed, "$1")
+		scrubbed = emptyParensRe.ReplaceAllString(scrubbed, "")
+		scrubbed = emptyBracketsRe.ReplaceAllString(scrubbed, "")
+	}
 	scrubbed = multiSpaceRe.ReplaceAllString(scrubbed, " ")
 	return strings.TrimSpace(scrubbed)
 }

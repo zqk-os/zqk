@@ -41,11 +41,12 @@ const (
 	defaultHomebrewFormulaFile   = "zqk.rb"
 	defaultDocsDirName           = "docs"
 	defaultDocsIndexFile         = "index.html"
+	internalKernelIDPatternRaw   = `\b(?:(?:BLI|PRI|GOAL|TDE|REQ|CRIT|MIL|EPC|TST|ADR|DEC|POL)-\d{15,}-[a-f0-9]{8}|CHA-\d{6,})\b`
 )
 
 var (
 	preflightVersionPattern = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
-	internalKernelIDPattern = regexp.MustCompile(`\b(?:BLI-\d{15,}-[a-f0-9]{8}|PRI-\d{15,}-[a-f0-9]{8}|GOAL-\d{15,}-[a-f0-9]{8}|CHA-\d{6,})\b`)
+	internalKernelIDPattern = regexp.MustCompile(internalKernelIDPatternRaw)
 
 	allowedUntrackedRuntimeDirs = []string{
 		paths.ProjectDataDir,
