@@ -88,6 +88,8 @@ type doctorDeps struct {
 	checkAlignment     doctorCheckFunc
 	checkHygiene       doctorCheckFunc
 	checkDisk          doctorCheckFunc
+	checkBroker        doctorCheckFunc
+	checkFeed          doctorCheckFunc
 	remediateHygiene   doctorRemediationFunc
 	remediateAlignment doctorRemediationFunc
 	remediateDaemons   doctorRemediationFunc
@@ -102,6 +104,8 @@ func defaultDoctorDeps() doctorDeps {
 		checkAlignment:     checkDoctorAlignment,
 		checkHygiene:       checkDoctorHygiene,
 		checkDisk:          checkDoctorDisk,
+		checkBroker:        checkDoctorBroker,
+		checkFeed:          checkDoctorFeed,
 		remediateHygiene:   remediateDoctorHygiene,
 		remediateAlignment: remediateDoctorAlignment,
 		remediateDaemons:   remediateDoctorDaemons,
@@ -128,7 +132,10 @@ func runSystemDoctor(cmd *cobra.Command, args []string) error {
 }
 
 func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) error {
-	rawChecks, _ := cmd.Flags().GetStringArray(doctorFlagCheck)
+	rawChecks, err := cmd.Flags().GetStringArray(doctorFlagCheck)
+	if err != nil {
+		return err
+	}
 	selectedChecks, err := parseDoctorChecks(rawChecks)
 	if err != nil {
 		return err
@@ -139,9 +146,18 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 		return err
 	}
 
-	strict, _ := cmd.Flags().GetBool(doctorFlagStrict)
-	fix, _ := cmd.Flags().GetBool(doctorFlagFix)
-	migrateAuditor, _ := cmd.Flags().GetBool(doctorFlagMigrateAuditorKey)
+	strict, err := cmd.Flags().GetBool(doctorFlagStrict)
+	if err != nil {
+		return err
+	}
+	fix, err := cmd.Flags().GetBool(doctorFlagFix)
+	if err != nil {
+		return err
+	}
+	migrateAuditor, err := cmd.Flags().GetBool(doctorFlagMigrateAuditorKey)
+	if err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -221,6 +237,12 @@ func resolveDoctorDeps(deps doctorDeps) doctorDeps {
 	if deps.checkDisk == nil {
 		deps.checkDisk = defaults.checkDisk
 	}
+	if deps.checkBroker == nil {
+		deps.checkBroker = defaults.checkBroker
+	}
+	if deps.checkFeed == nil {
+		deps.checkFeed = defaults.checkFeed
+	}
 	if deps.remediateHygiene == nil {
 		deps.remediateHygiene = defaults.remediateHygiene
 	}
@@ -244,6 +266,8 @@ func canonicalDoctorChecks() []string {
 		doctorCheckAlignment,
 		doctorCheckHygiene,
 		doctorCheckDisk,
+		doctorCheckBroker,
+		doctorCheckFeed,
 	}
 }
 
@@ -311,6 +335,8 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 		doctorCheckAlignment: deps.checkAlignment,
 		doctorCheckHygiene:   deps.checkHygiene,
 		doctorCheckDisk:      deps.checkDisk,
+		doctorCheckBroker:    deps.checkBroker,
+		doctorCheckFeed:      deps.checkFeed,
 	}
 
 	checks := make([]DoctorCheck, 0, len(selectedChecks))
@@ -404,24 +430,37 @@ func checkDoctorDaemons(ctx context.Context, projectRoot string) DoctorCheck {
 	}
 
 	if activePIDs, err := singleton.ActiveDaemonPIDs(projectRoot); err == nil {
-		for name := range activePIDs {
-			if _, ok := supervisedSeen[name]; ok {
-				continue
-			}
-			st := overseer.DaemonStatus{
-				Name:        name,
-				ActualState: overseer.ActualStateStopped,
-			}
-			overseer.EnrichDaemonStatus(projectRoot, &st, currentBin)
-			if st.StaleBinary {
-				recordStale(name)
-			}
-		}
+		collectUnsupervisedStaleDaemons(projectRoot, activePIDs, supervisedSeen, currentBin, recordStale)
 	}
 
 	sort.Strings(staleNames)
 	sort.Strings(notRunning)
+	return buildDaemonDoctorVerdict(probe, staleNames, notRunning, runningCount)
+}
 
+func collectUnsupervisedStaleDaemons(
+	projectRoot string,
+	activePIDs map[string]int,
+	supervisedSeen map[string]struct{},
+	currentBin overseer.BinaryFingerprint,
+	recordStale func(string),
+) {
+	for name := range activePIDs {
+		if _, ok := supervisedSeen[name]; ok {
+			continue
+		}
+		st := overseer.DaemonStatus{
+			Name:        name,
+			ActualState: overseer.ActualStateStopped,
+		}
+		overseer.EnrichDaemonStatus(projectRoot, &st, currentBin)
+		if st.StaleBinary {
+			recordStale(name)
+		}
+	}
+}
+
+func buildDaemonDoctorVerdict(probe overseer.OverseerProbeResult, staleNames, notRunning []string, runningCount int) DoctorCheck {
 	if len(staleNames) > 0 {
 		return DoctorCheck{
 			Name:        doctorCheckDaemons,
@@ -685,7 +724,9 @@ func isReadableInProjectAuditorPrivKey(projectRoot string) bool {
 	if err != nil {
 		return false
 	}
-	_ = f.Close()
+	if cerr := f.Close(); cerr != nil {
+		return false
+	}
 	return true
 }
 
@@ -793,11 +834,11 @@ func remediateDoctorMigrateAuditorKey(_ context.Context, projectRoot string) (st
 }
 
 func remediateDoctorAlignment(ctx context.Context, projectRoot string) (string, error) {
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	store, err := storage.GetFileObjectStorage(projectRoot)
 	if err != nil {
 		return emptyValue, errfmt.Newf("open storage for alignment refresh").Wrap(err)
 	}
-	pulse, err := swarm.RunAlignmentPulse(ctx, projectRoot, factory.GetStorage(), pkgctx.NewSystemSecurityContext(), false)
+	pulse, err := swarm.RunAlignmentPulse(ctx, projectRoot, store, pkgctx.NewSystemSecurityContext(), false)
 	if err != nil {
 		return emptyValue, err
 	}
@@ -820,15 +861,21 @@ func formatDoctorReportTable(report *DoctorReport) string {
 	buf.WriteString("=================================\n")
 
 	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL\tREMEDIATION")
+	if _, err := fmt.Fprintln(tw, "CHECK\tSTATUS\tDETAIL\tREMEDIATION"); err != nil {
+		return buf.String()
+	}
 	for _, chk := range report.Checks {
 		remediation := chk.Remediation
 		if remediation == emptyValue {
 			remediation = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", chk.Name, strings.ToUpper(chk.Status), chk.Detail, remediation)
+		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", chk.Name, strings.ToUpper(chk.Status), chk.Detail, remediation); err != nil {
+			return buf.String()
+		}
 	}
-	_ = tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return buf.String()
+	}
 
 	if len(report.Remediations) > 0 {
 		buf.WriteString("\nRemediations Applied:\n")

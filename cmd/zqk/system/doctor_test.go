@@ -77,6 +77,12 @@ func allPassDoctorDeps() doctorDeps {
 		checkDisk: func(_ context.Context, _ string) DoctorCheck {
 			return DoctorCheck{Name: doctorCheckDisk, Status: DoctorStatusPass, Detail: "available disk space 42.00 GiB of 100.00 GiB (58.0% used)"}
 		},
+		checkBroker: func(_ context.Context, _ string) DoctorCheck {
+			return DoctorCheck{Name: doctorCheckBroker, Status: DoctorStatusPass, Detail: "broker not configured (socket absent; 0 active capability grant(s) (0 total); audit chain verified)"}
+		},
+		checkFeed: func(_ context.Context, _ string) DoctorCheck {
+			return DoctorCheck{Name: doctorCheckFeed, Status: DoctorStatusPass, Detail: "agent feed healthy (4 event(s) scanned); bridge healthy (dlq_depth=0)"}
+		},
 	}
 }
 
@@ -94,7 +100,9 @@ func TestSystemDoctor_AllChecksPass(t *testing.T) {
 	assert.Contains(t, tableOut, "alignment")
 	assert.Contains(t, tableOut, "hygiene")
 	assert.Contains(t, tableOut, "disk")
-	assert.Contains(t, tableOut, "Summary: 6 passed, 0 warned, 0 failed")
+	assert.Contains(t, tableOut, "broker")
+	assert.Contains(t, tableOut, "feed")
+	assert.Contains(t, tableOut, "Summary: 8 passed, 0 warned, 0 failed")
 
 	// JSON format
 	jsonOut, err := runDoctorCmdForTest(t, root, allPassDoctorDeps(), map[string]string{"format": "json"})
@@ -103,10 +111,10 @@ func TestSystemDoctor_AllChecksPass(t *testing.T) {
 	var report DoctorReport
 	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
 	assert.Equal(t, DoctorStatusPass, report.OverallStatus)
-	assert.Equal(t, 6, report.Passed)
+	assert.Equal(t, 8, report.Passed)
 	assert.Equal(t, 0, report.Warned)
 	assert.Equal(t, 0, report.Failed)
-	require.Len(t, report.Checks, 6)
+	require.Len(t, report.Checks, 8)
 	for _, chk := range report.Checks {
 		assert.Equal(t, DoctorStatusPass, chk.Status)
 		assert.NotEmpty(t, chk.Name)
@@ -120,7 +128,7 @@ func TestSystemDoctor_AllChecksPass(t *testing.T) {
 	var yamlReport DoctorReport
 	require.NoError(t, yaml.Unmarshal([]byte(yamlOut), &yamlReport))
 	assert.Equal(t, DoctorStatusPass, yamlReport.OverallStatus)
-	assert.Equal(t, 6, yamlReport.Passed)
+	assert.Equal(t, 8, yamlReport.Passed)
 }
 
 func TestSystemDoctor_WarningDefaultAndStrict(t *testing.T) {
@@ -144,7 +152,7 @@ func TestSystemDoctor_WarningDefaultAndStrict(t *testing.T) {
 	var report DoctorReport
 	require.NoError(t, json.Unmarshal([]byte(rawOut), &report))
 	assert.Equal(t, DoctorStatusWarn, report.OverallStatus)
-	assert.Equal(t, 5, report.Passed)
+	assert.Equal(t, 7, report.Passed)
 	assert.Equal(t, 1, report.Warned)
 	assert.Equal(t, 0, report.Failed)
 
@@ -190,7 +198,7 @@ func TestSystemDoctor_FailureExitsNonZeroWithRemediation(t *testing.T) {
 	var report DoctorReport
 	require.NoError(t, json.Unmarshal([]byte(rawOut), &report))
 	assert.Equal(t, DoctorStatusFail, report.OverallStatus)
-	assert.Equal(t, 4, report.Passed)
+	assert.Equal(t, 6, report.Passed)
 	assert.Equal(t, 0, report.Warned)
 	assert.Equal(t, 2, report.Failed)
 
@@ -220,7 +228,7 @@ func TestSystemDoctor_JSONOutputSchema(t *testing.T) {
 	assert.Contains(t, rawMap, "failed")
 	checksRaw, ok := rawMap["checks"].([]any)
 	require.True(t, ok, "checks must be a JSON array")
-	require.Len(t, checksRaw, 6)
+	require.Len(t, checksRaw, 8)
 	firstCheck, ok := checksRaw[0].(map[string]any)
 	require.True(t, ok)
 	assert.Contains(t, firstCheck, "name")
@@ -355,7 +363,9 @@ func TestSystemDoctor_RegisteredAndVisibleOnSystemCmd(t *testing.T) {
 			require.NotNil(t, checkFlag, "system doctor must expose --check flag")
 			assert.Equal(t, "stringArray", checkFlag.Value.Type())
 			assert.Contains(t, sub.Short, "disk")
-			assert.Contains(t, sub.Long, "six")
+			assert.Contains(t, sub.Short, "broker")
+			assert.Contains(t, sub.Short, "feed")
+			assert.Contains(t, sub.Long, "eight")
 			assert.Contains(t, sub.Long, "disk space")
 			assert.Contains(t, sub.Long, "--check")
 			break
@@ -494,7 +504,7 @@ func TestSystemDoctor_FixRemediatesAndReverifiesToPass(t *testing.T) {
 	var report DoctorReport
 	require.NoError(t, json.Unmarshal([]byte(jsonOut), &report))
 	assert.Equal(t, DoctorStatusPass, report.OverallStatus)
-	assert.Equal(t, 6, report.Passed)
+	assert.Equal(t, 8, report.Passed)
 	assert.Equal(t, 0, report.Warned)
 	assert.Equal(t, 0, report.Failed)
 	require.Len(t, report.Remediations, 3)
@@ -601,7 +611,7 @@ func TestSystemDoctor_DiskVerdictsAndStrictMode(t *testing.T) {
 	var passReport DoctorReport
 	require.NoError(t, json.Unmarshal([]byte(passOut), &passReport))
 	assert.Equal(t, DoctorStatusPass, passReport.OverallStatus)
-	assert.Equal(t, 6, passReport.Passed)
+	assert.Equal(t, 8, passReport.Passed)
 	assert.Equal(t, 0, passReport.Warned)
 	assert.Equal(t, 0, passReport.Failed)
 
@@ -621,7 +631,7 @@ func TestSystemDoctor_DiskVerdictsAndStrictMode(t *testing.T) {
 	var warnReport DoctorReport
 	require.NoError(t, json.Unmarshal([]byte(warnOut), &warnReport))
 	assert.Equal(t, DoctorStatusWarn, warnReport.OverallStatus)
-	assert.Equal(t, 5, warnReport.Passed)
+	assert.Equal(t, 7, warnReport.Passed)
 	assert.Equal(t, 1, warnReport.Warned)
 	assert.Equal(t, 0, warnReport.Failed)
 
@@ -652,7 +662,7 @@ func TestSystemDoctor_DiskVerdictsAndStrictMode(t *testing.T) {
 	var failReport DoctorReport
 	require.NoError(t, json.Unmarshal([]byte(failOut), &failReport))
 	assert.Equal(t, DoctorStatusFail, failReport.OverallStatus)
-	assert.Equal(t, 5, failReport.Passed)
+	assert.Equal(t, 7, failReport.Passed)
 	assert.Equal(t, 0, failReport.Warned)
 	assert.Equal(t, 1, failReport.Failed)
 
@@ -690,6 +700,14 @@ func countingPassDoctorDeps(counts map[string]int) doctorDeps {
 		checkDisk: func(_ context.Context, _ string) DoctorCheck {
 			counts[doctorCheckDisk]++
 			return DoctorCheck{Name: doctorCheckDisk, Status: DoctorStatusPass, Detail: "available disk space 42.00 GiB"}
+		},
+		checkBroker: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckBroker]++
+			return DoctorCheck{Name: doctorCheckBroker, Status: DoctorStatusPass, Detail: "broker not configured"}
+		},
+		checkFeed: func(_ context.Context, _ string) DoctorCheck {
+			counts[doctorCheckFeed]++
+			return DoctorCheck{Name: doctorCheckFeed, Status: DoctorStatusPass, Detail: "feed healthy"}
 		},
 	}
 }
@@ -865,7 +883,7 @@ func TestSystemDoctor_CheckFilterUnknownFailsClosed(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bogus")
-	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk")
+	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk, broker, feed")
 	assert.Empty(t, counts, "invalid --check must fail closed before running any diagnostic checks")
 
 	_, err = runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(counts), [][2]string{
@@ -874,13 +892,13 @@ func TestSystemDoctor_CheckFilterUnknownFailsClosed(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bogus")
 	assert.Contains(t, err.Error(), "nope")
-	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk")
+	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk, broker, feed")
 	assert.Empty(t, counts)
 
 	_, err = runDoctorCmdForTestWithFlagPairs(t, root, countingPassDoctorDeps(counts), [][2]string{
 		{doctorFlagCheck, " , "},
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk")
+	assert.Contains(t, err.Error(), "daemons, mcp, skills, alignment, hygiene, disk, broker, feed")
 	assert.Empty(t, counts)
 }
