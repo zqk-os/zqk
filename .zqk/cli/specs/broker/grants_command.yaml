@@ -1,13 +1,16 @@
 $schema: ../_schemas/command_spec.schema.json
 name: grants
-short: List and revoke signed privileged capability grants
+short: Issue, list, and revoke signed privileged capability grants
 description: |
-  Inventory and revoke Ed25519-signed privileged capability grants (CGR-...) that
-  authorize brokered operations. Listing computes each grant's lifecycle status
-  (active, consumed, expired, revoked); revocation is immediate, recorded in the
-  hash-chained guard journal, and fails closed on unknown or already revoked grants.
+  Issue, inventory, and revoke Ed25519-signed privileged capability grants (CGR-...)
+  that authorize brokered operations. Issuance signs grants with an external Ed25519
+  key; listing computes each grant's lifecycle status (active, consumed, expired,
+  revoked); revocation is immediate, recorded in the hash-chained guard journal, and
+  fails closed on unknown or already revoked grants.
 help:
   examples:
+    - comment: "Issue a signed one-time container.build capability grant"
+      command: "%s broker grants issue --subject agent-seat-1 --capability container.build --lifetime once --key ~/.zqk-keys/approver.pem"
     - comment: "List every capability grant with lifecycle status"
       command: "%s broker grants list"
     - comment: "List active grants for one capability as JSON"
@@ -19,6 +22,8 @@ requires_storage: false
 requires_session: false
 requires_scheduler_check: false
 subcommands:
+  - name: issue
+    spec_ref: grants/issue_command.yaml
   - name: list
     spec_ref: grants/list_command.yaml
   - name: revoke

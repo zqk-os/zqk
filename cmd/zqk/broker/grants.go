@@ -58,7 +58,7 @@ type GrantRevokeReport struct {
 
 func newGrantsCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewBrokerGrantsCommandBuilder()
-	cmd.AddCommand(newGrantsListCmd(), newGrantsRevokeCmd())
+	cmd.AddCommand(newGrantsIssueCmd(), newGrantsListCmd(), newGrantsRevokeCmd())
 	return cmd
 }
 

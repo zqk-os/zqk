@@ -84,7 +84,7 @@ type DoctorReport struct {
 // NewBrokerCmd creates the top-level `zqk broker` command group.
 func NewBrokerCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewBrokerCommandBuilder()
-	cmd.AddCommand(newDoctorCmd(), newGrantsCmd(), newAuditCmd())
+	cmd.AddCommand(newDoctorCmd(), newServeCmd(), newGrantsCmd(), newAuditCmd())
 	return cmd
 }
 

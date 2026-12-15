@@ -1,0 +1,59 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: issue
+short: Issue an Ed25519-signed privileged capability grant (CGR-...)
+description: |
+  Signs and persists a new Ed25519 capability grant (CGR-...) authorizing a
+  subject (principal, persona, or role) to invoke a brokered capability such as
+  container.build, container.run, or container.pull under typed constraints and
+  a bounded lifetime (once, until, or standing). Fails closed on blank subject,
+  invalid capability, invalid lifetime, until without a future --expires value,
+  forbidden host network mode, or missing/in-project signing key.
+args:
+  type: no_args
+flags:
+  - name: subject
+    type: string
+    description: "Target principal/account identifier authorized by this grant"
+  - name: persona
+    type: string
+    description: "Target persona reference authorized by this grant"
+  - name: role
+    type: string
+    description: "Target role authorized by this grant"
+  - name: capability
+    type: string
+    description: "Capability name to authorize (for example container.build, container.run, container.pull)"
+  - name: lifetime
+    type: string
+    default: "once"
+    description: "Grant lifetime (once, until, or standing)"
+  - name: expires
+    type: string
+    description: "Expiration as RFC3339 timestamp or positive Go duration (required for --lifetime until)"
+  - name: image-prefix
+    type: string
+    description: "Optional OCI image prefix constraint (for example ghcr.io/org/)"
+  - name: network-mode
+    type: string
+    description: "Optional container network mode/profile constraint (host is forbidden)"
+  - name: reason
+    type: string
+    description: "Audit reason recorded on the grant and guard journal"
+  - name: key
+    type: string
+    description: "Path to external Ed25519 private signing key (defaults to ZQK_APPROVER_KEY)"
+  - name: json
+    type: bool
+    description: "Output issued grant record in JSON format"
+help:
+  examples:
+    - comment: "Issue a one-time container.build grant for an agent seat"
+      command: "%s broker grants issue --subject agent-seat-1 --capability container.build --lifetime once --key ~/.zqk-keys/approver.pem --reason \"Release build\""
+    - comment: "Issue a time-bounded container.run grant with constraints as JSON"
+      command: "%s broker grants issue --subject agent-seat-1 --capability container.run --lifetime until --expires 2h --image-prefix ghcr.io/zqk/ --network-mode none --key ~/.zqk-keys/approver.pem --format json"
+    - comment: "Issue a standing container.pull grant in YAML format"
+      command: "%s broker grants issue --role builder --capability container.pull --lifetime standing --key ~/.zqk-keys/approver.pem --format yaml"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

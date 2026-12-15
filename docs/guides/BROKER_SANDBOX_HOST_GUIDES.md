@@ -11,7 +11,26 @@ Every privileged call traverses the broker socket, where the host verifies the p
 
 ---
 
-## Preflight Verification with `zqk broker doctor`
+## Start the Broker, Issue Grants, and Run Preflight (`zqk broker serve` / `grants issue` / `doctor`)
+
+Start the host-side privileged broker listener from your project root (outside the agent sandbox):
+
+```bash
+# 1. Start the local 0600 Unix-socket broker listener (Ctrl+C / SIGTERM drains and cleans up the socket)
+zqk broker serve --format json
+
+# 2. Issue an Ed25519-signed CGR-* capability grant for a sandboxed agent seat
+zqk broker grants issue \
+  --subject agent-seat-1 \
+  --capability container.build \
+  --lifetime until \
+  --expires 2h \
+  --image-prefix ghcr.io/zqk/ \
+  --network-mode none \
+  --reason "Scoped release build window" \
+  --key ~/.zqk-keys/approver.pem \
+  --format json
+```
 
 Before adding any socket path to a host sandbox allowlist, run `zqk broker doctor` from your project root. It resolves the active Unix socket path (accounting for the 96-byte Unix socket path length fallback), verifies socket file type, enforces owner-only `0600` permissions, checks owner UID parity, pings the live listener, counts active signed capability grants, and validates the tamper-evident audit hash chain.
 
@@ -33,7 +52,7 @@ echo "Resolved broker socket: ${BROKER_SOCK}"
 **Fail-closed rules:**
 
 - If `zqk broker doctor` exits non-zero (for example, socket mode is `0644` instead of `0600`, owner UID mismatches, or the audit hash chain is tampered), **stop immediately** and remediate before starting any sandboxed agent.
-- If `socket.reachability` is `not_listening`, start the host broker daemon first; never fall back to exposing `/var/run/docker.sock`.
+- If `socket.reachability` is `not_listening`, start the host broker daemon with `zqk broker serve` first; never fall back to exposing `/var/run/docker.sock`.
 
 ---
 
