@@ -48,12 +48,13 @@ var (
 		"signing",
 	}
 
-	reURLUserInfo  = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)([^/\s@]+)@`)
-	reWebhookPath  = regexp.MustCompile(`(?i)(https?://[^/\s]+(?:/api)?/(?:webhooks|services|incomingwebhooks|bot[^/\s]*))/[^\s"'` + "`" + `<>]+`)
-	reQuerySecret  = regexp.MustCompile(`(?i)([?&](?:token|secret|key|api[_-]?key|access[_-]?token|auth|password|passwd|sig|signature|credential|webhook[_-]?secret)=)[^&\s"'` + "`" + `<>]+`)
-	reAuthScheme   = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
-	reAuthHeader   = regexp.MustCompile(`(?i)\b(Authorization\s*:\s*)[^\r\n,;]+`)
-	reInlineSecret = regexp.MustCompile(`(?i)\b(token|secret|password|passwd|api[_-]?key|access[_-]?token|webhook[_-]?url|webhook[_-]?secret|signing[_-]?secret|private[_-]?key|credential)(\s*[:=]\s*)[^\s"',;]+`)
+	reURLUserInfo     = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)([^/\s@]+)@`)
+	reWebhookPath     = regexp.MustCompile(`(?i)(https?://[^/\s]+(?:/api)?/(?:webhooks|services|incomingwebhooks|bot[^/\s]*))/[^\s"'` + "`" + `<>]+`)
+	reTelegramBotPath = regexp.MustCompile(`(?i)(/bot)\d+:[A-Za-z0-9_-]+`)
+	reQuerySecret     = regexp.MustCompile(`(?i)([?&](?:token|secret|key|api[_-]?key|access[_-]?token|auth|password|passwd|sig|signature|credential|webhook[_-]?secret)=)[^&\s"'` + "`" + `<>]+`)
+	reAuthScheme      = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
+	reAuthHeader      = regexp.MustCompile(`(?i)\b(Authorization\s*:\s*)[^\r\n,;]+`)
+	reInlineSecret    = regexp.MustCompile(`(?i)\b(token|secret|password|passwd|api[_-]?key|access[_-]?token|webhook[_-]?url|webhook[_-]?secret|signing[_-]?secret|private[_-]?key|credential)(\s*[:=]\s*)[^\s"',;]+`)
 )
 
 // DefaultDLQPath returns the canonical egress DLQ path under projectRoot.
@@ -180,6 +181,7 @@ func RedactString(s string) string {
 	}
 	out := reURLUserInfo.ReplaceAllString(s, "${1}"+RedactedValue+"@")
 	out = reWebhookPath.ReplaceAllString(out, "${1}/"+RedactedValue)
+	out = reTelegramBotPath.ReplaceAllString(out, "${1}"+RedactedValue)
 	out = reQuerySecret.ReplaceAllString(out, "${1}"+RedactedValue)
 	out = reAuthScheme.ReplaceAllString(out, "${1} "+RedactedValue)
 	out = reAuthHeader.ReplaceAllString(out, "${1}"+RedactedValue)

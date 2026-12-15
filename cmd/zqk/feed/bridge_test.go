@@ -50,7 +50,7 @@ func TestNewBridgeCmd_Wiring(t *testing.T) {
 			for _, sc := range c.Commands() {
 				sub[sc.Name()] = true
 			}
-			for _, want := range []string{bridgeStatusCmdName, bridgeDLQListCmdName, bridgeDLQReplayCmdName, bridgeTestWebhookCmdName} {
+			for _, want := range []string{bridgeStatusCmdName, bridgeDLQListCmdName, bridgeDLQReplayCmdName, bridgeTestWebhookCmdName, bridgeMetricsCmdName} {
 				if !sub[want] {
 					t.Fatalf("missing bridge subcommand %q (got %v)", want, sub)
 				}
@@ -344,5 +344,125 @@ func TestFeedBridgeDLQReplay_DryRunAndAtomicLiveReplay(t *testing.T) {
 	}
 	if _, err := executeFeedCommand(t, root, provider, "bridge", "dlq-replay", "--dlq-path", corruptPath, "-f", "json"); err == nil {
 		t.Fatal("expected error for corrupt DLQ on replay")
+	}
+}
+
+func TestFeedBridgeMetrics_JSONTableAndValidation(t *testing.T) {
+	root, provider, cleanup := setupFeedTestProjectWithStorage(t)
+	defer cleanup()
+
+	// 1. Missing default receipts file -> succeeds with 0 receipts and credentials_redacted=true.
+	out, err := executeFeedCommand(t, root, provider, "bridge", "metrics", "-f", "json")
+	if err != nil {
+		t.Fatalf("bridge metrics missing file err = %v (out=%s)", err, out)
+	}
+	var res map[string]any
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("unmarshal metrics JSON: %v (out=%s)", err, out)
+	}
+	if res["status"] != "success" || res["receipts_exists"] != false || res["receipt_count"] != float64(0) || res["credentials_redacted"] != true {
+		t.Fatalf("unexpected empty metrics response: %+v", res)
+	}
+
+	// 2. Populated custom receipts file with a secret in error_summary + corrupt line.
+	receiptsPath := filepath.Join(root, "delivery_receipts.jsonl")
+	store, err := bridge.NewDeliveryReceiptStore(bridge.DeliveryReceiptStoreConfig{
+		Path:    receiptsPath,
+		BaseDir: root,
+	})
+	if err != nil {
+		t.Fatalf("NewDeliveryReceiptStore: %v", err)
+	}
+	for _, rec := range []bridge.DeliveryReceipt{
+		{
+			InReplyTo: "ext:slack:cli-1",
+			Channel:   bridge.ChannelSlack,
+			Recipient: "C100",
+			Status:    bridge.DeliveryStatusSent,
+			LatencyMs: 25,
+		},
+		{
+			InReplyTo:    "ext:telegram:cli-2",
+			Channel:      bridge.ChannelTelegram,
+			Recipient:    "chat-7",
+			Status:       bridge.DeliveryStatusDLQ,
+			LatencyMs:    80,
+			ErrorSummary: "upstream 502 Bearer tok_cli_secret_999 /bot777888:AAFakeBotSecret/sendMessage",
+		},
+	} {
+		if _, err := store.Record(rec); err != nil {
+			t.Fatalf("store.Record(%s): %v", rec.InReplyTo, err)
+		}
+	}
+	// Append a malformed JSONL line to verify corrupt_lines reporting.
+	existingBytes, err := fileutil.ReadFile(receiptsPath)
+	if err != nil {
+		t.Fatalf("read receipts file: %v", err)
+	}
+	if err := fileutil.WriteDurableSecureFile(receiptsPath, append(existingBytes, []byte("{corrupt-line\n")...)); err != nil {
+		t.Fatalf("append corrupt line: %v", err)
+	}
+
+	out, err = executeFeedCommand(t, root, provider, "bridge", "metrics", "--receipts-file", receiptsPath, "--receipts-limit", "1", "-f", "json")
+	if err != nil {
+		t.Fatalf("bridge metrics populated err = %v (out=%s)", err, out)
+	}
+	for _, secret := range []string{"tok_cli_secret_999", "777888:AAFakeBotSecret"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("secret %q leaked in bridge metrics output: %s", secret, out)
+		}
+	}
+	var parsed struct {
+		Status              string                       `json:"status"`
+		ReceiptsExists      bool                         `json:"receipts_exists"`
+		ReceiptCount        int                          `json:"receipt_count"`
+		CorruptLines        int64                        `json:"corrupt_lines"`
+		CredentialsRedacted bool                         `json:"credentials_redacted"`
+		Metrics             bridge.BridgeMetricsSnapshot `json:"metrics"`
+		Receipts            []bridge.DeliveryReceipt     `json:"receipts"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("unmarshal populated metrics JSON: %v", err)
+	}
+	if parsed.Status != "success" || !parsed.ReceiptsExists || parsed.ReceiptCount != 2 || parsed.CorruptLines != 1 || !parsed.CredentialsRedacted {
+		t.Fatalf("unexpected populated metrics summary: %+v", parsed)
+	}
+	if parsed.Metrics.Totals.Sent != 1 || parsed.Metrics.Totals.DLQ != 1 {
+		t.Fatalf("unexpected metrics totals: %+v", parsed.Metrics.Totals)
+	}
+	if len(parsed.Receipts) != 1 || parsed.Receipts[0].InReplyTo != "ext:telegram:cli-2" {
+		t.Fatalf("expected 1 most recent receipt, got %+v", parsed.Receipts)
+	}
+
+	// 3. --receipts-limit 0 returns empty receipts list; -f table renders non-empty output.
+	zeroOut, err := executeFeedCommand(t, root, provider, "bridge", "metrics", "--receipts-file", receiptsPath, "--receipts-limit", "0", "-f", "json")
+	if err != nil {
+		t.Fatalf("bridge metrics limit=0 err = %v", err)
+	}
+	if err := json.Unmarshal([]byte(zeroOut), &parsed); err != nil {
+		t.Fatalf("unmarshal limit=0 JSON: %v", err)
+	}
+	if len(parsed.Receipts) != 0 {
+		t.Fatalf("expected 0 receipts with --receipts-limit 0, got %d", len(parsed.Receipts))
+	}
+
+	tableOut, err := executeFeedCommand(t, root, provider, "bridge", "metrics", "--receipts-file", receiptsPath, "-f", "table")
+	if err != nil {
+		t.Fatalf("bridge metrics table err = %v", err)
+	}
+	if strings.TrimSpace(tableOut) == "" {
+		t.Fatal("expected non-empty table output")
+	}
+
+	// 4. Negative/oversized --receipts-limit and traversal/NUL --receipts-file fail closed.
+	for _, badArgs := range [][]string{
+		{"bridge", "metrics", "--receipts-limit", "-1", "-f", "json"},
+		{"bridge", "metrics", "--receipts-limit", "201", "-f", "json"},
+		{"bridge", "metrics", "--receipts-file", "../escape.jsonl", "-f", "json"},
+		{"bridge", "metrics", "--receipts-file", "bad\x00path", "-f", "json"},
+	} {
+		if _, err := executeFeedCommand(t, root, provider, badArgs...); err == nil {
+			t.Fatalf("expected fail-closed error for args %v", badArgs)
+		}
 	}
 }

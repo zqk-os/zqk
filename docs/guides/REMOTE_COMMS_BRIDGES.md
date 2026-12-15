@@ -894,3 +894,41 @@ The normalized actor ID (`U...` for Slack, `aadObjectId` / user ID for Teams, nu
 | `409 Conflict` when clicking **Reject** after **Approve** (or vice versa) | Another operator (or earlier click) already finalized the `approval_id` with the opposite decision | Expected fail-closed guard: inspect the authoritative decision in `GET /v1/bridge/commands/audit` or `zqk feed status`. |
 | `400 Bad Request` or `404 Not Found` | Button payload does not match `approve:<approval_id>` / `reject:<approval_id>`, or the `approval_id` is unknown/expired | Verify the card/button template emits the exact `<decision>:<approval_id>` value and confirm the target approval is pending. |
 
+## 15.1 Outbound Delivery Receipts & Idempotent Correlation
+
+Every outbound notification dispatched through `EgressRouter` records a structured, vendor-neutral `DeliveryReceipt` in `.zqk/state/agent_feed/delivery_receipts.jsonl` using atomic `fileutil` append hygiene (`0600` permissions, lock-safe rotation, and fail-closed corruption accounting).
+
+- **Idempotent Correlation Key:** Each receipt is keyed by `(channel, event_id)` (or deterministic correlation hash) so duplicate replays or retry loops are detected before re-delivering an already-acknowledged event to Slack, Discord, Teams, Telegram, Signal, or SMS.
+- **Bounded In-Memory Ring & JSONL Persistence:** `DeliveryReceiptStore` bounds in-memory correlation history while persisting append-only receipts on disk, preserving `status` (`delivered`, `failed`, `duplicate_skipped`, `dlq`), `latency_ms`, `attempts`, and `provider_message_id`.
+- **Fail-Closed Credential Redaction:** Webhook URLs, bearer tokens, bot secrets, and query parameters are stripped before any receipt is persisted or returned by HTTP/CLI surfaces (`credentials_redacted: true`).
+
+## 15.2 Bridge Telemetry Metrics API (`GET /v1/bridge/metrics`)
+
+`zqk feed serve` exposes an authenticated, localhost-first telemetry endpoint for dashboards and automated SLO monitors:
+
+```bash
+curl -sS -H "Authorization: Bearer $ZQK_FEED_HTTP_TOKEN" \
+  "http://127.0.0.1:8787/v1/bridge/metrics?receipts_limit=5" | jq .
+```
+
+- **Per-Channel Counters:** `BridgeMetrics` tracks bounded, concurrency-safe per-channel totals (`delivered`, `failed`, `dlq`, `duplicate_skipped`) plus latency percentiles (`p50_ms`, `p95_ms`, `max_ms`) with zero unbounded slice growth.
+- **Query Parameters:** `receipts_limit` (optional integer `1..200`) attaches the most recent redacted `DeliveryReceipt` entries alongside aggregate channel metrics.
+- **Security Posture:** Requires the same bearer token authentication as `/v1/bridge/status` and `/v1/bridge/dlq`, and always returns `credentials_redacted: true`.
+
+## 15.3 Operator CLI (`zqk feed bridge metrics`)
+
+Inspect persisted delivery receipts, per-channel delivery success/failure counts, and latency telemetry directly from the terminal without running an HTTP server:
+
+```bash
+# Machine-readable JSON telemetry summary
+zqk feed bridge metrics -f json
+
+# Human-readable table with up to 5 recent redacted receipts
+zqk feed bridge metrics --receipts-limit 5 -f table
+
+# Inspect a custom receipts JSONL path (for incident forensics or backups)
+zqk feed bridge metrics --receipts-file /path/to/delivery_receipts.jsonl -f json
+```
+
+Key JSON fields: `status`, `receipts_file`, `receipts_exists`, `receipt_count`, `corrupt_lines`, `credentials_redacted` (`true`), `metrics` (per-channel counts and latency percentiles), and `receipts` (bounded list of recent redacted delivery receipts).
+

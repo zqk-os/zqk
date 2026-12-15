@@ -9,18 +9,22 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/agentfeed/bridge"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/security/secretpatterns"
 )
 
 const (
-	bridgeStatusOK        = "ok"
-	defaultBridgeDLQLimit = 50
-	maxBridgeDLQLimit     = 200
-	queryParamLimit       = "limit"
-	redactedTokenValue    = "[REDACTED]"
+	bridgeStatusOK          = "ok"
+	defaultBridgeDLQLimit   = 50
+	maxBridgeDLQLimit       = 200
+	maxBridgeReceiptsLimit  = 200
+	queryParamLimit         = "limit"
+	queryParamReceiptsLimit = "receipts_limit"
+	redactedTokenValue      = "[REDACTED]"
 
-	errMsgGETRequired   = "GET required"
-	errMsgDLQReadFailed = "failed to read bridge dead-letter queue"
+	errMsgGETRequired     = "GET required"
+	errMsgDLQReadFailed   = "failed to read bridge dead-letter queue"
+	errFmtBoundedIntParam = "%s must be an integer between 1 and %d"
 )
 
 var (
@@ -60,6 +64,16 @@ type BridgeDLQResponse struct {
 	Total     int                      `json:"total"`
 	Returned  int                      `json:"returned"`
 	Truncated bool                     `json:"truncated"`
+}
+
+// BridgeMetricsResponse returns credential-redacted per-channel bridge delivery telemetry
+// and optional recent delivery receipts.
+type BridgeMetricsResponse struct {
+	Status              string                       `json:"status"`
+	Configured          bool                         `json:"configured"`
+	CredentialsRedacted bool                         `json:"credentials_redacted"`
+	Metrics             bridge.BridgeMetricsSnapshot `json:"metrics"`
+	Receipts            []bridge.DeliveryReceipt     `json:"receipts,omitempty"`
 }
 
 func (s *Server) handleBridgeStatus(w http.ResponseWriter, r *http.Request) {
@@ -148,6 +162,95 @@ func (s *Server) handleBridgeDLQ(w http.ResponseWriter, r *http.Request) {
 		Returned:  len(redacted),
 		Truncated: truncated,
 	})
+}
+
+func (s *Server) handleBridgeMetrics(w http.ResponseWriter, r *http.Request) {
+	if !requireGET(w, r) {
+		return
+	}
+
+	receiptsLimit, hasReceiptsLimit, err := parseOptionalPositiveIntParam(r, queryParamReceiptsLimit, maxBridgeReceiptsLimit)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var (
+		metrics      *bridge.BridgeMetrics
+		receiptStore *bridge.DeliveryReceiptStore
+	)
+	if s.cfg.EgressRouter != nil {
+		metrics = s.cfg.EgressRouter.BridgeMetrics()
+		receiptStore = s.cfg.EgressRouter.Receipts()
+		if metrics == nil && receiptStore != nil {
+			metrics = receiptStore.Metrics()
+		}
+	}
+
+	configured := metrics != nil || receiptStore != nil
+	snap := redactMetricsSnapshot(metrics.Snapshot(), s.cfg.Token)
+
+	var receipts []bridge.DeliveryReceipt
+	if hasReceiptsLimit && receiptStore != nil {
+		raw := receiptStore.Recent(receiptsLimit)
+		receipts = make([]bridge.DeliveryReceipt, 0, len(raw))
+		for _, rec := range raw {
+			receipts = append(receipts, redactDeliveryReceipt(rec, s.cfg.Token))
+		}
+	}
+
+	writeJSON(w, http.StatusOK, BridgeMetricsResponse{
+		Status:              objects.ObjectStatusSuccess,
+		Configured:          configured,
+		CredentialsRedacted: true,
+		Metrics:             snap,
+		Receipts:            receipts,
+	})
+}
+
+func redactMetricsSnapshot(snap bridge.BridgeMetricsSnapshot, serverToken string) bridge.BridgeMetricsSnapshot {
+	snap.CredentialsRedacted = true
+	snap.Totals.LastErrorSummary = redactSensitiveText(snap.Totals.LastErrorSummary, serverToken)
+	if len(snap.Channels) == 0 {
+		snap.Channels = []bridge.ChannelMetrics{}
+		return snap
+	}
+	clean := make([]bridge.ChannelMetrics, len(snap.Channels))
+	for i, ch := range snap.Channels {
+		ch.LastErrorSummary = redactSensitiveText(ch.LastErrorSummary, serverToken)
+		clean[i] = ch
+	}
+	snap.Channels = clean
+	return snap
+}
+
+func redactDeliveryReceipt(rec bridge.DeliveryReceipt, serverToken string) bridge.DeliveryReceipt {
+	clean := bridge.RedactDeliveryReceipt(rec)
+	clean.Recipient = redactSensitiveText(clean.Recipient, serverToken)
+	clean.ExternalMessageID = redactSensitiveText(clean.ExternalMessageID, serverToken)
+	clean.ErrorSummary = redactSensitiveText(clean.ErrorSummary, serverToken)
+	return clean
+}
+
+func requireGET(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, errMsgGETRequired)
+		return false
+	}
+	return true
+}
+
+func parseOptionalPositiveIntParam(r *http.Request, name string, maxVal int) (int, bool, error) {
+	q := r.URL.Query()
+	if !q.Has(name) {
+		return 0, false, nil
+	}
+	raw := strings.TrimSpace(q.Get(name))
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 || n > maxVal {
+		return 0, false, errfmt.Errorf(errFmtBoundedIntParam, name, maxVal)
+	}
+	return n, true, nil
 }
 
 func channelsToStrings(channels []bridge.Channel) []string {

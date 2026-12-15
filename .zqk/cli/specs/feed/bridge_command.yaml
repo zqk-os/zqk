@@ -34,3 +34,5 @@ subcommands:
     spec_ref: bridge/test_webhook_command.yaml
   - name: commands
     spec_ref: bridge/commands_command.yaml
+  - name: metrics
+    spec_ref: bridge/metrics_command.yaml

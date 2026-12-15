@@ -45,6 +45,11 @@ type EgressRouterConfig struct {
 	DLQPath string
 	// Registry overrides the default package-level egress registry when non-nil.
 	Registry *EgressRegistry
+	// Receipts optionally binds a DeliveryReceiptStore for idempotent outbound correlation and deduplication.
+	Receipts *DeliveryReceiptStore
+	// Metrics optionally binds a BridgeMetrics collector for per-channel delivery telemetry.
+	// When nil and Receipts is non-nil, defaults to Receipts.Metrics().
+	Metrics *BridgeMetrics
 	// Now overrides the wall clock for deterministic timestamps when non-nil.
 	Now func() time.Time
 }
@@ -70,6 +75,8 @@ type DeadLetterEntry struct {
 // with bounded exponential backoff retry and atomic JSONL dead-letter persistence.
 type EgressRouter struct {
 	registry       *EgressRegistry
+	receipts       *DeliveryReceiptStore
+	bridgeMetrics  *BridgeMetrics
 	maxRetries     int
 	initialBackoff time.Duration
 	maxBackoff     time.Duration
@@ -116,8 +123,15 @@ func NewEgressRouter(cfg EgressRouterConfig) *EgressRouter {
 		nowFn = func() time.Time { return time.Now().UTC() }
 	}
 
+	bridgeMetrics := cfg.Metrics
+	if bridgeMetrics == nil && cfg.Receipts != nil {
+		bridgeMetrics = cfg.Receipts.Metrics()
+	}
+
 	return &EgressRouter{
 		registry:       reg,
+		receipts:       cfg.Receipts,
+		bridgeMetrics:  bridgeMetrics,
 		maxRetries:     maxRetries,
 		initialBackoff: initialBackoff,
 		maxBackoff:     maxBackoff,
@@ -128,12 +142,31 @@ func NewEgressRouter(cfg EgressRouterConfig) *EgressRouter {
 
 // Metrics returns a consistent snapshot of router delivery telemetry counters.
 func (r *EgressRouter) Metrics() EgressMetrics {
+	if r == nil {
+		return EgressMetrics{}
+	}
 	return EgressMetrics{
 		Sent:                  r.sent.Load(),
 		Retried:               r.retried.Load(),
 		DeadLettered:          r.deadLettered.Load(),
 		DroppedUnknownChannel: r.droppedUnknownChannel.Load(),
 	}
+}
+
+// Receipts returns the configured DeliveryReceiptStore, or nil when unconfigured or receiver is nil.
+func (r *EgressRouter) Receipts() *DeliveryReceiptStore {
+	if r == nil {
+		return nil
+	}
+	return r.receipts
+}
+
+// BridgeMetrics returns the configured per-channel BridgeMetrics collector, or nil when unconfigured or receiver is nil.
+func (r *EgressRouter) BridgeMetrics() *BridgeMetrics {
+	if r == nil {
+		return nil
+	}
+	return r.bridgeMetrics
 }
 
 // ListChannels returns a sorted snapshot of registered outbound bridge channels.
@@ -186,6 +219,8 @@ func (r *EgressRouter) ReadDLQ() ([]DeadLetterEntry, error) {
 
 // Dispatch delivers msg to its target channel with bounded exponential retry.
 // Unknown channels fail closed and increment DroppedUnknownChannel.
+// When Receipts is configured and msg.InReplyTo is non-empty, previously sent
+// (Channel, InReplyTo) deliveries are idempotently suppressed without re-invoking the adapter.
 // Context cancellation aborts immediately without dead-lettering.
 // Exhausting the retry budget persists the failed delivery to DLQPath (when configured)
 // and increments DeadLettered.
@@ -194,44 +229,62 @@ func (r *EgressRouter) Dispatch(ctx context.Context, msg EgressMessage) error {
 		ctx = context.Background()
 	}
 
+	start := r.now().UTC()
+	inReplyTo := strings.TrimSpace(msg.InReplyTo)
+	msg.InReplyTo = inReplyTo
+
 	ch := normalizeChannel(msg.Channel)
 	if ch == "" {
 		r.droppedUnknownChannel.Add(1)
-		return errfmt.Errorf("egress dispatch: missing channel")
+		err := errfmt.Errorf("egress dispatch: missing channel")
+		r.recordDeliveryOutcome(msg, DeliveryStatusFailed, 0, r.elapsedSince(start), err.Error())
+		return err
 	}
 	msg.Channel = ch
 	if msg.Timestamp.IsZero() {
-		msg.Timestamp = r.now().UTC()
+		msg.Timestamp = start
 	}
 
 	adapter, err := r.registry.Lookup(ch)
 	if err != nil {
 		r.droppedUnknownChannel.Add(1)
+		r.recordDeliveryOutcome(msg, DeliveryStatusFailed, 0, r.elapsedSince(start), err.Error())
 		return err
+	}
+
+	if r.receipts != nil && inReplyTo != "" {
+		if existing, ok := r.receipts.Lookup(ch, inReplyTo); ok && existing.Status == DeliveryStatusSent {
+			r.recordDeduplicated(ch)
+			return nil
+		}
 	}
 
 	var lastErr error
 	totalAttempts := r.maxRetries + 1
 	for attempt := 0; attempt < totalAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
+			r.recordDeliveryOutcome(msg, DeliveryStatusFailed, attempt, r.elapsedSince(start), err.Error())
 			return err
 		}
 
 		if err := adapter.Send(ctx, msg); err == nil {
 			r.sent.Add(1)
+			r.recordDeliveryOutcome(msg, DeliveryStatusSent, attempt+1, r.elapsedSince(start), "")
 			return nil
 		} else {
 			lastErr = err
 		}
 
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			r.recordDeliveryOutcome(msg, DeliveryStatusFailed, attempt+1, r.elapsedSince(start), err.Error())
+			return err
 		}
 
 		if attempt < r.maxRetries {
 			r.retried.Add(1)
 			delay := r.backoffForAttempt(attempt)
 			if err := sleepWithContext(ctx, delay); err != nil {
+				r.recordDeliveryOutcome(msg, DeliveryStatusFailed, attempt+1, r.elapsedSince(start), err.Error())
 				return err
 			}
 		}
@@ -245,10 +298,63 @@ func (r *EgressRouter) Dispatch(ctx context.Context, msg EgressMessage) error {
 		Message:        msg,
 	})
 	r.deadLettered.Add(1)
+
+	outcomeStatus := DeliveryStatusFailed
+	if r.dlqPath != "" {
+		outcomeStatus = DeliveryStatusDLQ
+	}
+	r.recordDeliveryOutcome(msg, outcomeStatus, totalAttempts, r.elapsedSince(start), lastErr.Error())
+
 	if dlqErr != nil {
 		return errfmt.Newf("egress dispatch failed after %d attempts (dlq persist error: %v)", totalAttempts, dlqErr).Wrap(lastErr)
 	}
 	return errfmt.Newf("egress dispatch to channel %q failed after %d attempts", ch, totalAttempts).Wrap(lastErr)
+}
+
+func (r *EgressRouter) elapsedSince(start time.Time) time.Duration {
+	elapsed := r.now().UTC().Sub(start)
+	if elapsed < 0 {
+		return 0
+	}
+	return elapsed
+}
+
+func (r *EgressRouter) recordDeduplicated(ch Channel) {
+	if r.bridgeMetrics != nil {
+		r.bridgeMetrics.RecordDeduplicated(ch)
+	}
+	if r.receipts != nil {
+		if storeMetrics := r.receipts.Metrics(); storeMetrics != nil && storeMetrics != r.bridgeMetrics {
+			storeMetrics.RecordDeduplicated(ch)
+		}
+	}
+}
+
+func (r *EgressRouter) recordDeliveryOutcome(msg EgressMessage, status DeliveryStatus, attempts int, latency time.Duration, errSummary string) {
+	inReplyTo := strings.TrimSpace(msg.InReplyTo)
+	recordedToStoreMetrics := false
+	if r.receipts != nil && inReplyTo != "" {
+		recipient := strings.TrimSpace(msg.Recipient)
+		if recipient == "" {
+			recipient = strings.TrimSpace(msg.Target)
+		}
+		recorded, recErr := r.receipts.Record(DeliveryReceipt{
+			InReplyTo:    inReplyTo,
+			Channel:      msg.Channel,
+			Recipient:    recipient,
+			Status:       status,
+			AttemptCount: attempts,
+			LatencyMs:    latency.Milliseconds(),
+			ErrorSummary: errSummary,
+			RecordedAt:   r.now().UTC(),
+		})
+		if recErr == nil && recorded && r.receipts.Metrics() != nil && r.receipts.Metrics() == r.bridgeMetrics {
+			recordedToStoreMetrics = true
+		}
+	}
+	if r.bridgeMetrics != nil && !recordedToStoreMetrics {
+		r.bridgeMetrics.RecordOutcomeWithError(msg.Channel, status, latency, errSummary)
+	}
 }
 
 // FanOut dispatches msg concurrently across all unique target channels and returns
