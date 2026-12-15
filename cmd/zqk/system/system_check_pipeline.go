@@ -500,7 +500,7 @@ func runSystemCheckPipelineWithOutcome(
 			err := showValidationProgressWithMetrics(
 				plLoad.cmd, plLoad.ctx, plLoad.checkCtx.AsyncValidator, plLoad.checkCtx.TotalTasks,
 				plLoad.checkCtx.Metrics, plLoad.checkCtx.EnqueuedObjectIDs, plLoad.checkCtx.EnqueuedObjectInfo,
-				plLoad.checkCtx.CachedCheckResults, plLoad.outputQueue, plLoad.checkCtx.OperationID,
+				plLoad.checkCtx.CachedCheckResults, plLoad.outputQueue, plLoad.outputWriter, plLoad.checkCtx.OperationID,
 			)
 
 			if err != nil {

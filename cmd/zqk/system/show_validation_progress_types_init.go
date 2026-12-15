@@ -30,6 +30,7 @@ type ValidationProgressContext struct {
 	EnqueuedObjectInfo         map[string]struct{ Kind, FilePath string } // optional; used when building final results for objects with no cached state (e.g. SHM)
 	CachedCheckResults         map[string]CheckResult                     // cache-hit snapshots for accurate summary
 	OutputQueue                *validation.OutputQueue
+	OutputWriter               *validation.OutputWriter
 	SuppressProgress           bool
 	Timeout                    time.Duration
 	ProgressChan               <-chan validation.ValidationProgress
@@ -59,7 +60,7 @@ type ValidationProgressContext struct {
 }
 
 // initializeValidationProgressContext sets up the validation progress context
-func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, validator *validation.AsyncValidator, totalTasks int, metrics *validation.ValidationMetrics, enqueuedObjectIDs map[string]bool, enqueuedObjectInfo map[string]struct{ Kind, FilePath string }, cachedCheckResults map[string]CheckResult, outputQueue *validation.OutputQueue, operationID string) (*ValidationProgressContext, error) {
+func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, validator *validation.AsyncValidator, totalTasks int, metrics *validation.ValidationMetrics, enqueuedObjectIDs map[string]bool, enqueuedObjectInfo map[string]struct{ Kind, FilePath string }, cachedCheckResults map[string]CheckResult, outputQueue *validation.OutputQueue, outputWriter *validation.OutputWriter, operationID string) (*ValidationProgressContext, error) {
 	format := cli.GetFormat(cmd)
 	outputPath := cli.GetOutputPath(cmd)
 	suppressProgress := (format == cli.FormatJSON || format == cli.FormatJSONL) && outputPath != emptyValue
@@ -204,6 +205,7 @@ func initializeValidationProgressContext(cmd *cobra.Command, ctx *cli.Context, v
 		EnqueuedObjectInfo:         enqueuedObjectInfo,
 		CachedCheckResults:         cachedCheckResults,
 		OutputQueue:                outputQueue,
+		OutputWriter:               outputWriter,
 		SuppressProgress:           suppressProgress,
 		Timeout:                    timeout,
 		ProgressChan:               progressChan,
