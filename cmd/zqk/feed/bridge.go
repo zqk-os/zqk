@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"os"
 	"sort"
 	"strings"
 
@@ -19,6 +20,7 @@ const (
 	bridgeStatusCmdName    = "status"
 	bridgeDLQListCmdName   = "dlq-list"
 	bridgeDLQReplayCmdName = "dlq-replay"
+	bridgeCommandsCmdName  = "commands"
 
 	bridgeFlagDLQPath = "dlq-path"
 	bridgeFlagChannel = "channel"
@@ -27,17 +29,38 @@ const (
 
 	bridgeStatusHealthy  = "healthy"
 	bridgeStatusDegraded = "degraded"
+	bridgeAuthReadOnly   = "read-only"
+	bridgeAuthApprover   = "approver"
+
+	bridgeCmdDescStatus    = "Show current swarm and bridge health status"
+	bridgeCmdDescWhatsNext = "Show next recommended workflow action"
+	bridgeCmdDescApprove   = "Approve a gated target (approvers only)"
+	bridgeCmdDescReject    = "Reject a gated target with reason (approvers only)"
+	bridgeCmdDescPause     = "Pause autonomous execution (approvers only)"
+	bridgeCmdDescResume    = "Resume autonomous execution (approvers only)"
+	bridgeCmdDescHelp      = "Show supported bridge slash commands"
+
+	bridgeFieldConfiguredApproverCount = "configured_approver_count"
+	bridgeFieldConfiguredOperatorCount = "configured_operator_count"
+	bridgeFieldApproverGateFailClosed  = "approver_gate_fail_closed"
+	bridgeFieldCredentialsRedacted     = "credentials_redacted"
+	bridgeFieldApproverConfigError     = "approver_config_error"
+	bridgeFieldOperatorConfigError     = "operator_config_error"
 )
 
-var bridgeEgressRegistryProvider = bridge.DefaultEgressRegistry
+var (
+	bridgeEgressRegistryProvider = bridge.DefaultEgressRegistry
+	bridgeEnvProvider            = os.Getenv
+)
 
-// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay / test-webhook).
+// NewBridgeCmd creates the zqk feed bridge operator command group (status / dlq-list / dlq-replay / test-webhook / commands).
 func NewBridgeCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewFeedBridgeCommandBuilder()
 	cmd.AddCommand(NewBridgeStatusCmd())
 	cmd.AddCommand(NewBridgeDLQListCmd())
 	cmd.AddCommand(NewBridgeDLQReplayCmd())
 	cmd.AddCommand(NewBridgeTestWebhookCmd())
+	cmd.AddCommand(NewBridgeCommandsCmd())
 	return cmd
 }
 
@@ -60,6 +83,102 @@ func NewBridgeDLQReplayCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewFeedBridgeDlqReplayCommandBuilder()
 	cmd.RunE = runFeedBridgeDLQReplay
 	return cmd
+}
+
+// NewBridgeCommandsCmd creates zqk feed bridge commands.
+func NewBridgeCommandsCmd() *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewFeedBridgeCommandsCommandBuilder()
+	cmd.RunE = runFeedBridgeCommands
+	return cmd
+}
+
+type bridgeCommandDescriptor struct {
+	Command     string `json:"command"`
+	Usage       string `json:"usage"`
+	AuthLevel   string `json:"auth_level"`
+	Privileged  bool   `json:"privileged"`
+	Description string `json:"description"`
+}
+
+func supportedBridgeCommandDescriptors() []bridgeCommandDescriptor {
+	return []bridgeCommandDescriptor{
+		{
+			Command:     bridge.CommandPrefix + string(bridge.CommandStatus),
+			Usage:       "/status",
+			AuthLevel:   bridgeAuthReadOnly,
+			Privileged:  bridge.CommandStatus.IsPrivileged(),
+			Description: bridgeCmdDescStatus,
+		},
+		{
+			Command:     bridge.CommandPrefix + string(bridge.CommandWhatsNext),
+			Usage:       "/whats-next",
+			AuthLevel:   bridgeAuthReadOnly,
+			Privileged:  bridge.CommandWhatsNext.IsPrivileged(),
+			Description: bridgeCmdDescWhatsNext,
+		},
+		{
+			Command:     bridge.CommandPrefix + string(bridge.CommandApprove),
+			Usage:       "/approve <id> [note...]",
+			AuthLevel:   bridgeAuthApprover,
+			Privileged:  bridge.CommandApprove.IsPrivileged(),
+			Description: bridgeCmdDescApprove,
+		},
+		{
+			Command:     bridge.CommandPrefix + string(bridge.CommandReject),
+			Usage:       "/reject <id> <reason...>",
+			AuthLevel:   bridgeAuthApprover,
+			Privileged:  bridge.CommandReject.IsPrivileged(),
+			Description: bridgeCmdDescReject,
+		},
+		{
+			Command:     bridge.CommandPrefix + string(bridge.CommandPause),
+			Usage:       "/pause [reason...]",
+			AuthLevel:   bridgeAuthApprover,
+			Privileged:  bridge.CommandPause.IsPrivileged(),
+			Description: bridgeCmdDescPause,
+		},
+		{
+			Command:     bridge.CommandPrefix + string(bridge.CommandResume),
+			Usage:       "/resume [note...]",
+			AuthLevel:   bridgeAuthApprover,
+			Privileged:  bridge.CommandResume.IsPrivileged(),
+			Description: bridgeCmdDescResume,
+		},
+		{
+			Command:     bridge.CommandPrefix + string(bridge.CommandHelp),
+			Usage:       "/help",
+			AuthLevel:   bridgeAuthReadOnly,
+			Privileged:  bridge.CommandHelp.IsPrivileged(),
+			Description: bridgeCmdDescHelp,
+		},
+	}
+}
+
+func runFeedBridgeCommands(cmd *cobra.Command, _ []string) error {
+	getenv := bridgeEnvProvider
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	_, _, approverCount, approverErr := parseBridgeCommandSenderList(envBridgeApproverAllowlist, getenv(envBridgeApproverAllowlist))
+	_, _, operatorCount, operatorErr := parseBridgeCommandSenderList(envBridgeCommandAllowlist, getenv(envBridgeCommandAllowlist))
+
+	cmds := supportedBridgeCommandDescriptors()
+	out := map[string]any{
+		objects.FieldKeyStatus:             objects.ObjectStatusSuccess,
+		"command_count":                    len(cmds),
+		bridgeFieldConfiguredApproverCount: approverCount,
+		bridgeFieldConfiguredOperatorCount: operatorCount,
+		bridgeFieldApproverGateFailClosed:  approverCount == 0,
+		bridgeFieldCredentialsRedacted:     true,
+		"commands":                         cmds,
+	}
+	if approverErr != nil {
+		out[bridgeFieldApproverConfigError] = bridge.RedactString(approverErr.Error())
+	}
+	if operatorErr != nil {
+		out[bridgeFieldOperatorConfigError] = bridge.RedactString(operatorErr.Error())
+	}
+	return cli.FormatOutput(cmd, out)
 }
 
 func withBridgeDLQ(fn func(cmd *cobra.Command, proc *cli.Processor, dlqPath string, flags *clipkg.FlagBag) error) func(*cobra.Command, []string) error {
