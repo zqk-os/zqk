@@ -31,6 +31,21 @@ const (
 	bridgeStatusDegraded = "degraded"
 	bridgeAuthReadOnly   = "read-only"
 	bridgeAuthApprover   = "approver"
+
+	bridgeCmdDescStatus    = "Show current swarm and bridge health status"
+	bridgeCmdDescWhatsNext = "Show next recommended workflow action"
+	bridgeCmdDescApprove   = "Approve a gated target (approvers only)"
+	bridgeCmdDescReject    = "Reject a gated target with reason (approvers only)"
+	bridgeCmdDescPause     = "Pause autonomous execution (approvers only)"
+	bridgeCmdDescResume    = "Resume autonomous execution (approvers only)"
+	bridgeCmdDescHelp      = "Show supported bridge slash commands"
+
+	bridgeFieldConfiguredApproverCount = "configured_approver_count"
+	bridgeFieldConfiguredOperatorCount = "configured_operator_count"
+	bridgeFieldApproverGateFailClosed  = "approver_gate_fail_closed"
+	bridgeFieldCredentialsRedacted     = "credentials_redacted"
+	bridgeFieldApproverConfigError     = "approver_config_error"
+	bridgeFieldOperatorConfigError     = "operator_config_error"
 )
 
 var (
@@ -92,49 +107,49 @@ func supportedBridgeCommandDescriptors() []bridgeCommandDescriptor {
 			Usage:       "/status",
 			AuthLevel:   bridgeAuthReadOnly,
 			Privileged:  bridge.CommandStatus.IsPrivileged(),
-			Description: "Show current swarm and bridge health status",
+			Description: bridgeCmdDescStatus,
 		},
 		{
 			Command:     bridge.CommandPrefix + string(bridge.CommandWhatsNext),
 			Usage:       "/whats-next",
 			AuthLevel:   bridgeAuthReadOnly,
 			Privileged:  bridge.CommandWhatsNext.IsPrivileged(),
-			Description: "Show next recommended workflow action",
+			Description: bridgeCmdDescWhatsNext,
 		},
 		{
 			Command:     bridge.CommandPrefix + string(bridge.CommandApprove),
 			Usage:       "/approve <id> [note...]",
 			AuthLevel:   bridgeAuthApprover,
 			Privileged:  bridge.CommandApprove.IsPrivileged(),
-			Description: "Approve a gated target (approvers only)",
+			Description: bridgeCmdDescApprove,
 		},
 		{
 			Command:     bridge.CommandPrefix + string(bridge.CommandReject),
 			Usage:       "/reject <id> <reason...>",
 			AuthLevel:   bridgeAuthApprover,
 			Privileged:  bridge.CommandReject.IsPrivileged(),
-			Description: "Reject a gated target with reason (approvers only)",
+			Description: bridgeCmdDescReject,
 		},
 		{
 			Command:     bridge.CommandPrefix + string(bridge.CommandPause),
 			Usage:       "/pause [reason...]",
 			AuthLevel:   bridgeAuthApprover,
 			Privileged:  bridge.CommandPause.IsPrivileged(),
-			Description: "Pause autonomous execution (approvers only)",
+			Description: bridgeCmdDescPause,
 		},
 		{
 			Command:     bridge.CommandPrefix + string(bridge.CommandResume),
 			Usage:       "/resume [note...]",
 			AuthLevel:   bridgeAuthApprover,
 			Privileged:  bridge.CommandResume.IsPrivileged(),
-			Description: "Resume autonomous execution (approvers only)",
+			Description: bridgeCmdDescResume,
 		},
 		{
 			Command:     bridge.CommandPrefix + string(bridge.CommandHelp),
 			Usage:       "/help",
 			AuthLevel:   bridgeAuthReadOnly,
 			Privileged:  bridge.CommandHelp.IsPrivileged(),
-			Description: "Show supported bridge slash commands",
+			Description: bridgeCmdDescHelp,
 		},
 	}
 }
@@ -149,19 +164,19 @@ func runFeedBridgeCommands(cmd *cobra.Command, _ []string) error {
 
 	cmds := supportedBridgeCommandDescriptors()
 	out := map[string]any{
-		objects.FieldKeyStatus:      objects.ObjectStatusSuccess,
-		"command_count":             len(cmds),
-		"configured_approver_count": approverCount,
-		"configured_operator_count": operatorCount,
-		"approver_gate_fail_closed": approverCount == 0,
-		"credentials_redacted":      true,
-		"commands":                  cmds,
+		objects.FieldKeyStatus:             objects.ObjectStatusSuccess,
+		"command_count":                    len(cmds),
+		bridgeFieldConfiguredApproverCount: approverCount,
+		bridgeFieldConfiguredOperatorCount: operatorCount,
+		bridgeFieldApproverGateFailClosed:  approverCount == 0,
+		bridgeFieldCredentialsRedacted:     true,
+		"commands":                         cmds,
 	}
 	if approverErr != nil {
-		out["approver_config_error"] = bridge.RedactString(approverErr.Error())
+		out[bridgeFieldApproverConfigError] = bridge.RedactString(approverErr.Error())
 	}
 	if operatorErr != nil {
-		out["operator_config_error"] = bridge.RedactString(operatorErr.Error())
+		out[bridgeFieldOperatorConfigError] = bridge.RedactString(operatorErr.Error())
 	}
 	return cli.FormatOutput(cmd, out)
 }

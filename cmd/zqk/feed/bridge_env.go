@@ -48,6 +48,15 @@ const (
 	envIntBase                = 10
 	envIntBitSize             = 64
 	bridgeCommandAgentID      = "bridge_command"
+
+	errFmtAllowlistWildcardRefused = "%s refuses wildcard sender entry"
+	errFmtAllowlistMissingSender   = "%s channel entry missing sender_id"
+	bridgeReplyFmtStatus           = "ZQK bridge status: %s (ingress=%d egress=%d dlq=%d)"
+	bridgeReplyFmtWhatsNext        = "ZQK next action: run '%s' to inspect active plan and backlog items."
+	bridgeCLIWhatsNextSubcmd       = "workflow whats-next"
+	bridgeReplyFmtRejected         = "Rejected %s: %s"
+	bridgeReplyMsgPaused           = "Autonomous execution paused"
+	bridgeReplyMsgResumed          = "Autonomous execution resumed"
 )
 
 // buildBridgeSecurityFromEnv constructs an optional fail-closed bridge.SecurityGate
@@ -305,14 +314,14 @@ func parseBridgeCommandSenderList(envName, raw string) (map[bridge.Channel][]str
 			continue
 		}
 		if strings.Contains(entry, allowlistWildcardToken) {
-			return nil, nil, 0, errfmt.Errorf("%s refuses wildcard sender entry", envName)
+			return nil, nil, 0, errfmt.Errorf(errFmtAllowlistWildcardRefused, envName)
 		}
 		if colonIdx := strings.Index(entry, allowlistChannelSeparator); colonIdx > 0 {
 			prefix := strings.ToLower(strings.TrimSpace(entry[:colonIdx]))
 			if isKnownBridgeChannel(prefix) {
 				sender := strings.TrimSpace(entry[colonIdx+1:])
 				if sender == "" {
-					return nil, nil, 0, errfmt.Errorf("%s channel entry missing sender_id", envName)
+					return nil, nil, 0, errfmt.Errorf(errFmtAllowlistMissingSender, envName)
 				}
 				ch := bridge.Channel(prefix)
 				dedupKey := prefix + allowlistChannelSeparator + sender
@@ -346,14 +355,16 @@ func buildDefaultBridgeCommandHandlers(projectRoot string) bridge.CommandHandler
 		if req.Identity != nil && strings.TrimSpace(req.Identity.AccountID) != "" {
 			sender = strings.TrimSpace(req.Identity.AccountID)
 		}
-		_, _ = agentfeed.AppendEvent(agentfeed.AppendEventInput{
+		if _, appendErr := agentfeed.AppendEvent(agentfeed.AppendEventInput{
 			ProjectRoot: root,
 			Message:     note,
 			AgentID:     bridgeCommandAgentID,
 			Sender:      sender,
 			EventType:   agentfeed.FeedEventTypeMeshStatus,
 			SelfACK:     true,
-		})
+		}); appendErr != nil {
+			return
+		}
 	}
 
 	return bridge.CommandHandlers{
@@ -363,11 +374,11 @@ func buildDefaultBridgeCommandHandlers(projectRoot string) bridge.CommandHandler
 			if !st.Healthy {
 				state = bridgeStatusDegraded
 			}
-			return fmt.Sprintf("ZQK bridge status: %s (ingress=%d egress=%d dlq=%d)",
+			return fmt.Sprintf(bridgeReplyFmtStatus,
 				state, len(st.IngressChannels), len(st.EgressChannels), st.DLQCount), nil
 		},
 		OnWhatsNext: func(_ context.Context, _ bridge.CommandRequest, _ bridge.ParsedCommand) (string, error) {
-			return fmt.Sprintf("ZQK next action: run '%s' to inspect active plan and backlog items.", paths.CLIUsage("workflow whats-next")), nil
+			return fmt.Sprintf(bridgeReplyFmtWhatsNext, paths.CLIUsage(bridgeCLIWhatsNextSubcmd)), nil
 		},
 		OnApprove: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
 			reply := fmt.Sprintf("Approved %s", cmd.TargetID)
@@ -378,12 +389,12 @@ func buildDefaultBridgeCommandHandlers(projectRoot string) bridge.CommandHandler
 			return reply, nil
 		},
 		OnReject: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
-			reply := fmt.Sprintf("Rejected %s: %s", cmd.TargetID, cmd.Reason)
+			reply := fmt.Sprintf(bridgeReplyFmtRejected, cmd.TargetID, cmd.Reason)
 			recordFeedNote(req, "[bridge /reject] "+reply)
 			return reply, nil
 		},
 		OnPause: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
-			reply := "Autonomous execution paused"
+			reply := bridgeReplyMsgPaused
 			if cmd.Reason != "" {
 				reply = fmt.Sprintf("%s: %s", reply, cmd.Reason)
 			}
@@ -391,7 +402,7 @@ func buildDefaultBridgeCommandHandlers(projectRoot string) bridge.CommandHandler
 			return reply, nil
 		},
 		OnResume: func(_ context.Context, req bridge.CommandRequest, cmd bridge.ParsedCommand) (string, error) {
-			reply := "Autonomous execution resumed"
+			reply := bridgeReplyMsgResumed
 			if cmd.Note != "" {
 				reply = fmt.Sprintf("%s: %s", reply, cmd.Note)
 			}

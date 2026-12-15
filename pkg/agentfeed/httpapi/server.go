@@ -25,20 +25,22 @@ import (
 )
 
 const (
-	pathHealth              = "/v1/health"
-	pathFeedSteer           = "/v1/feed/steer"
-	pathFeedAck             = "/v1/feed/ack"
-	pathFeedPending         = "/v1/feed/pending"
-	pathFeedWake            = "/v1/feed/wake"
-	pathFeedStream          = "/v1/feed/stream"
-	pathBridgePrefix        = "/v1/bridge/"
-	pathBridgeStatus        = "/v1/bridge/status"
-	pathBridgeDLQ           = "/v1/bridge/dlq"
-	pathBridgeCommandsAudit = "/v1/bridge/commands/audit"
-	pathOpenAPI             = "/v1/openapi.json"
-	defaultAgentID          = "http_api"
-	maxBodyBytes            = 1 << 20 // 1 MiB
-	readHeaderTimeout       = 5 * time.Second
+	pathHealth                        = "/v1/health"
+	pathFeedSteer                     = "/v1/feed/steer"
+	pathFeedAck                       = "/v1/feed/ack"
+	pathFeedPending                   = "/v1/feed/pending"
+	pathFeedWake                      = "/v1/feed/wake"
+	pathFeedStream                    = "/v1/feed/stream"
+	pathBridgePrefix                  = "/v1/bridge/"
+	pathBridgeStatus                  = "/v1/bridge/status"
+	pathBridgeDLQ                     = "/v1/bridge/dlq"
+	pathBridgeCommandsAudit           = "/v1/bridge/commands/audit"
+	pathOpenAPI                       = "/v1/openapi.json"
+	defaultAgentID                    = "http_api"
+	maxBodyBytes                      = 1 << 20 // 1 MiB
+	readHeaderTimeout                 = 5 * time.Second
+	openAPISummaryBridgeCommandsAudit = "Inspect recent redacted bridge slash-command audit entries"
+	openAPIDescBridgeAuditLimit       = "Maximum audit entries to return (default 20, max 100)"
 )
 
 // Config binds a private feed API to a project root.
@@ -329,9 +331,9 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			},
 			pathBridgeCommandsAudit: map[string]any{
 				"get": map[string]any{
-					objects.FieldKeySummary: "Inspect recent redacted bridge slash-command audit entries",
+					objects.FieldKeySummary: openAPISummaryBridgeCommandsAudit,
 					"parameters": []map[string]any{
-						{"name": queryParamLimit, "in": "query", "required": false, "description": "Maximum audit entries to return (default 20, max 100)"},
+						{"name": queryParamLimit, "in": "query", "required": false, "description": openAPIDescBridgeAuditLimit},
 					},
 				},
 			},
