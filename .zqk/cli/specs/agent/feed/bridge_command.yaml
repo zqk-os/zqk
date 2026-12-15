@@ -36,3 +36,7 @@ subcommands:
     spec_ref: bridge/commands_command.yaml
   - name: metrics
     spec_ref: bridge/metrics_command.yaml
+  - name: rules
+    spec_ref: bridge/rules_command.yaml
+  - name: notify-test
+    spec_ref: bridge/notify_test_command.yaml

@@ -16,6 +16,10 @@ flags:
     type: "string"
     default: ""
     description: "Optional bearer token required on feed routes (health stays open)"
+  - name: "alert-rules-file"
+    type: "string"
+    default: ""
+    description: "Optional path to alert rules JSON/YAML file (overrides ZQK_BRIDGE_ALERT_RULES_FILE)"
 
 args:
   type: "no_args"
