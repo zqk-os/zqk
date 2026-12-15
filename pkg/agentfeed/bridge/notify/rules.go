@@ -20,6 +20,25 @@ const (
 	severityRankInfo     = 1
 	severityRankWarning  = 2
 	severityRankCritical = 3
+
+	errFmtInvalidSeverity           = "notify: invalid severity %q"
+	errFmtQuietHoursStartOutOfRange = "notify: quiet_hours start_hour %d out of range [%d..%d]"
+	errFmtQuietHoursEndOutOfRange   = "notify: quiet_hours end_hour %d out of range [%d..%d]"
+	errFmtQuietHoursSameHour        = "notify: quiet_hours start_hour and end_hour must differ when enabled (%d)"
+	errFmtQuietHoursInvalidTZ       = "notify: invalid quiet_hours timezone %q: %w"
+	errFmtQuietHoursLoadTZ          = "notify: load quiet_hours timezone %q: %w"
+	errMsgRuleMissingID             = "notify: alert rule missing id"
+	errFmtRuleMissingEventKind      = "notify: rule %q must specify at least one event kind"
+	errFmtRuleInvalidEventKind      = "notify: rule %q has invalid event kind %q"
+	errFmtRuleInvalidMinSeverity    = "notify: rule %q has invalid min_severity %q"
+	errFmtRuleMissingChannel        = "notify: rule %q must specify at least one channel"
+	errFmtRuleNegativeCooldown      = "notify: rule %q has negative cooldown %s"
+	errFmtRuleNegativeRateLimit     = "notify: rule %q has negative rate_limit_per_hour %d"
+	errFmtRuleWrap                  = "notify: rule %q: %w"
+	errFmtRuleEmptyChannel          = "notify: rule %q contains empty channel"
+	errFmtRuleDuplicateChannel      = "notify: rule %q contains duplicate channel %q"
+	errMsgNilRuleSet                = "notify: nil ruleset"
+	errFmtDuplicateRuleID           = "notify: duplicate rule id %q"
 )
 
 var severityRanks = map[Severity]int{
@@ -37,7 +56,7 @@ func NormalizeSeverity(raw string) Severity {
 func ParseSeverity(raw string) (Severity, error) {
 	sev := NormalizeSeverity(raw)
 	if !sev.Valid() {
-		return "", errfmt.Errorf("notify: invalid severity %q", raw)
+		return "", errfmt.Errorf(errFmtInvalidSeverity, raw)
 	}
 	return sev, nil
 }
@@ -129,18 +148,18 @@ func (q *QuietHours) Validate() error {
 		return nil
 	}
 	if q.StartHour < minHourOfDay || q.StartHour > maxHourOfDay {
-		return errfmt.Errorf("notify: quiet_hours start_hour %d out of range [%d..%d]", q.StartHour, minHourOfDay, maxHourOfDay)
+		return errfmt.Errorf(errFmtQuietHoursStartOutOfRange, q.StartHour, minHourOfDay, maxHourOfDay)
 	}
 	if q.EndHour < minHourOfDay || q.EndHour > maxHourOfDay {
-		return errfmt.Errorf("notify: quiet_hours end_hour %d out of range [%d..%d]", q.EndHour, minHourOfDay, maxHourOfDay)
+		return errfmt.Errorf(errFmtQuietHoursEndOutOfRange, q.EndHour, minHourOfDay, maxHourOfDay)
 	}
 	if q.Enabled && q.StartHour == q.EndHour {
-		return errfmt.Errorf("notify: quiet_hours start_hour and end_hour must differ when enabled (%d)", q.StartHour)
+		return errfmt.Errorf(errFmtQuietHoursSameHour, q.StartHour)
 	}
 	tz := strings.TrimSpace(q.Timezone)
 	if tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {
-			return errfmt.Errorf("notify: invalid quiet_hours timezone %q: %w", tz, err)
+			return errfmt.Errorf(errFmtQuietHoursInvalidTZ, tz, err)
 		}
 	}
 	return nil
@@ -160,7 +179,7 @@ func (q *QuietHours) IsQuiet(now time.Time) (bool, error) {
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
-		return false, errfmt.Errorf("notify: load quiet_hours timezone %q: %w", tz, err)
+		return false, errfmt.Errorf(errFmtQuietHoursLoadTZ, tz, err)
 	}
 	hour := now.In(loc).Hour()
 	if q.StartHour < q.EndHour {
@@ -187,33 +206,33 @@ type AlertRule struct {
 // Validate verifies rule invariants and fails closed on any malformed configuration.
 func (r AlertRule) Validate() error {
 	if strings.TrimSpace(r.ID) == "" {
-		return errfmt.Errorf("notify: alert rule missing id")
+		return errfmt.Errorf(errMsgRuleMissingID)
 	}
 	if len(r.EventKinds) == 0 {
-		return errfmt.Errorf("notify: rule %q must specify at least one event kind", r.ID)
+		return errfmt.Errorf(errFmtRuleMissingEventKind, r.ID)
 	}
 	for _, kind := range r.EventKinds {
 		if !NormalizeEventKind(string(kind)).Valid() {
-			return errfmt.Errorf("notify: rule %q has invalid event kind %q", r.ID, kind)
+			return errfmt.Errorf(errFmtRuleInvalidEventKind, r.ID, kind)
 		}
 	}
 	if !NormalizeSeverity(string(r.MinSeverity)).Valid() {
-		return errfmt.Errorf("notify: rule %q has invalid min_severity %q", r.ID, r.MinSeverity)
+		return errfmt.Errorf(errFmtRuleInvalidMinSeverity, r.ID, r.MinSeverity)
 	}
 	if len(r.Channels) == 0 {
-		return errfmt.Errorf("notify: rule %q must specify at least one channel", r.ID)
+		return errfmt.Errorf(errFmtRuleMissingChannel, r.ID)
 	}
 	if err := validateRuleChannels(r.ID, r.Channels); err != nil {
 		return err
 	}
 	if r.Cooldown < 0 {
-		return errfmt.Errorf("notify: rule %q has negative cooldown %s", r.ID, r.Cooldown)
+		return errfmt.Errorf(errFmtRuleNegativeCooldown, r.ID, r.Cooldown)
 	}
 	if r.RateLimitPerHour < 0 {
-		return errfmt.Errorf("notify: rule %q has negative rate_limit_per_hour %d", r.ID, r.RateLimitPerHour)
+		return errfmt.Errorf(errFmtRuleNegativeRateLimit, r.ID, r.RateLimitPerHour)
 	}
 	if err := r.QuietHours.Validate(); err != nil {
-		return errfmt.Errorf("notify: rule %q: %w", r.ID, err)
+		return errfmt.Errorf(errFmtRuleWrap, r.ID, err)
 	}
 	return nil
 }
@@ -223,10 +242,10 @@ func validateRuleChannels(ruleID string, channels []bridge.Channel) error {
 	for _, raw := range channels {
 		ch := normalizeChannel(raw)
 		if ch == "" {
-			return errfmt.Errorf("notify: rule %q contains empty channel", ruleID)
+			return errfmt.Errorf(errFmtRuleEmptyChannel, ruleID)
 		}
 		if _, dup := seen[ch]; dup {
-			return errfmt.Errorf("notify: rule %q contains duplicate channel %q", ruleID, ch)
+			return errfmt.Errorf(errFmtRuleDuplicateChannel, ruleID, ch)
 		}
 		seen[ch] = struct{}{}
 	}
@@ -283,7 +302,7 @@ type RuleSet struct {
 // Validate checks every rule in the set and rejects duplicate rule IDs.
 func (rs *RuleSet) Validate() error {
 	if rs == nil {
-		return errfmt.Errorf("notify: nil ruleset")
+		return errfmt.Errorf(errMsgNilRuleSet)
 	}
 	seenIDs := make(map[string]struct{}, len(rs.Rules))
 	for _, rule := range rs.Rules {
@@ -292,7 +311,7 @@ func (rs *RuleSet) Validate() error {
 		}
 		id := strings.TrimSpace(rule.ID)
 		if _, exists := seenIDs[id]; exists {
-			return errfmt.Errorf("notify: duplicate rule id %q", id)
+			return errfmt.Errorf(errFmtDuplicateRuleID, id)
 		}
 		seenIDs[id] = struct{}{}
 	}

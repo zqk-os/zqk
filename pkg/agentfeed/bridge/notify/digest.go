@@ -17,6 +17,8 @@ const (
 	maxDigestBodySnippetLen = 120
 	digestTruncateSuffix    = "..."
 	digestEventIDPrefix     = "digest-"
+	digestSummaryFmt        = "Alert Digest: %d event(s) (critical=%d, warning=%d, info=%d)"
+	digestDroppedSuffixFmt  = " [+%d dropped]"
 )
 
 // DigestBuffer is a thread-safe bounded ring buffer collecting suppressed or digestable
@@ -56,24 +58,28 @@ func (d *DigestBuffer) Add(ev AlertEvent) {
 	d.events = append(d.events, cloned)
 }
 
-// Len returns the number of buffered events awaiting flush.
-func (d *DigestBuffer) Len() int {
+type digestStats struct {
+	buffered int
+	dropped  int
+}
+
+func (d *DigestBuffer) stats() digestStats {
 	if d == nil {
-		return 0
+		return digestStats{}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return len(d.events)
+	return digestStats{buffered: len(d.events), dropped: d.dropped}
+}
+
+// Len returns the number of buffered events awaiting flush.
+func (d *DigestBuffer) Len() int {
+	return d.stats().buffered
 }
 
 // Dropped returns the number of oldest events evicted due to ring capacity since last clear.
 func (d *DigestBuffer) Dropped() int {
-	if d == nil {
-		return 0
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.dropped
+	return d.stats().dropped
 }
 
 // Snapshot returns a copy of buffered events and the dropped count without clearing the buffer.
@@ -107,10 +113,10 @@ func FormatDigestMessage(ch bridge.Channel, recipient string, now time.Time, eve
 	ts := now.UTC()
 	counts := countBySeverity(events)
 
-	summary := fmt.Sprintf("Alert Digest: %d event(s) (critical=%d, warning=%d, info=%d)",
+	summary := fmt.Sprintf(digestSummaryFmt,
 		len(events), counts[SeverityCritical], counts[SeverityWarning], counts[SeverityInfo])
 	if dropped > 0 {
-		summary += fmt.Sprintf(" [+%d dropped]", dropped)
+		summary += fmt.Sprintf(digestDroppedSuffixFmt, dropped)
 	}
 
 	var b strings.Builder

@@ -17,6 +17,17 @@ const (
 
 	jsonIndentPrefix = ""
 	jsonIndentSpaces = "  "
+
+	errMsgLoadRuleSetEmptyPath = "notify: load ruleset: empty path"
+	errFmtLoadRuleSetRead      = "notify: load ruleset %q: %w"
+	errFmtDecodeYAMLRuleSet    = "notify: decode yaml ruleset %q: %w"
+	errFmtDecodeJSONRuleSet    = "notify: decode json ruleset %q: %w"
+	errFmtInvalidRuleSet       = "notify: invalid ruleset %q: %w"
+	errMsgSaveRuleSetEmptyPath = "notify: save ruleset: empty path"
+	errFmtSaveRuleSetValidate  = "notify: save ruleset: %w"
+	errFmtEncodeYAMLRuleSet    = "notify: encode yaml ruleset: %w"
+	errFmtEncodeJSONRuleSet    = "notify: encode json ruleset: %w"
+	errFmtWriteRuleSet         = "notify: write ruleset %q: %w"
 )
 
 // LoadRuleSet reads, parses, and validates a RuleSet from path (JSON or YAML).
@@ -24,24 +35,24 @@ const (
 func LoadRuleSet(path string) (*RuleSet, error) {
 	cleaned := strings.TrimSpace(path)
 	if cleaned == "" {
-		return nil, errfmt.Errorf("notify: load ruleset: empty path")
+		return nil, errfmt.Errorf(errMsgLoadRuleSetEmptyPath)
 	}
 	raw, err := fileutil.ReadFile(cleaned)
 	if err != nil {
-		return nil, errfmt.Errorf("notify: load ruleset %q: %w", cleaned, err)
+		return nil, errfmt.Errorf(errFmtLoadRuleSetRead, cleaned, err)
 	}
 	var rs RuleSet
 	if isYAMLPath(cleaned) {
 		if err := yaml.Unmarshal(raw, &rs); err != nil {
-			return nil, errfmt.Errorf("notify: decode yaml ruleset %q: %w", cleaned, err)
+			return nil, errfmt.Errorf(errFmtDecodeYAMLRuleSet, cleaned, err)
 		}
 	} else {
 		if err := json.Unmarshal(raw, &rs); err != nil {
-			return nil, errfmt.Errorf("notify: decode json ruleset %q: %w", cleaned, err)
+			return nil, errfmt.Errorf(errFmtDecodeJSONRuleSet, cleaned, err)
 		}
 	}
 	if err := rs.Validate(); err != nil {
-		return nil, errfmt.Errorf("notify: invalid ruleset %q: %w", cleaned, err)
+		return nil, errfmt.Errorf(errFmtInvalidRuleSet, cleaned, err)
 	}
 	return &rs, nil
 }
@@ -51,10 +62,10 @@ func LoadRuleSet(path string) (*RuleSet, error) {
 func SaveRuleSet(path string, rs *RuleSet) error {
 	cleaned := strings.TrimSpace(path)
 	if cleaned == "" {
-		return errfmt.Errorf("notify: save ruleset: empty path")
+		return errfmt.Errorf(errMsgSaveRuleSetEmptyPath)
 	}
 	if err := rs.Validate(); err != nil {
-		return errfmt.Errorf("notify: save ruleset: %w", err)
+		return errfmt.Errorf(errFmtSaveRuleSetValidate, err)
 	}
 	var (
 		data []byte
@@ -63,17 +74,17 @@ func SaveRuleSet(path string, rs *RuleSet) error {
 	if isYAMLPath(cleaned) {
 		data, err = yaml.Marshal(rs)
 		if err != nil {
-			return errfmt.Errorf("notify: encode yaml ruleset: %w", err)
+			return errfmt.Errorf(errFmtEncodeYAMLRuleSet, err)
 		}
 	} else {
 		data, err = json.MarshalIndent(rs, jsonIndentPrefix, jsonIndentSpaces)
 		if err != nil {
-			return errfmt.Errorf("notify: encode json ruleset: %w", err)
+			return errfmt.Errorf(errFmtEncodeJSONRuleSet, err)
 		}
 		data = append(data, '\n')
 	}
 	if err := fileutil.WriteDurableSecureFile(cleaned, data); err != nil {
-		return errfmt.Errorf("notify: write ruleset %q: %w", cleaned, err)
+		return errfmt.Errorf(errFmtWriteRuleSet, cleaned, err)
 	}
 	return nil
 }

@@ -17,6 +17,13 @@ const (
 
 	rateLimitWindow = time.Hour
 	keySeparator    = "|"
+
+	errMsgNilEgressRouter         = "notify dispatcher: nil egress router"
+	errMsgNilDispatcher           = "notify: alert router requires non-nil dispatcher"
+	errFmtRouterInvalidRules      = "notify: alert router invalid rules: %w"
+	errFmtUpdateRules             = "notify: update rules: %w"
+	errMsgFlushDigestEmptyChannel = "notify: flush digest: empty channel"
+	errFmtFlushDigestDispatch     = "notify: flush digest to %q: %w"
 )
 
 // Dispatcher is the vendor-neutral outbound delivery contract used by AlertRouter.
@@ -35,7 +42,7 @@ func NewEgressRouterDispatcher(r *bridge.EgressRouter) Dispatcher {
 
 func (d *egressRouterDispatcher) Dispatch(ctx context.Context, msg bridge.EgressMessage) error {
 	if d == nil || d.router == nil {
-		return errfmt.Errorf("notify dispatcher: nil egress router")
+		return errfmt.Errorf(errMsgNilEgressRouter)
 	}
 	return d.router.Dispatch(ctx, msg)
 }
@@ -109,14 +116,14 @@ type AlertRouter struct {
 // NewAlertRouter constructs an AlertRouter, failing closed on nil dispatcher or invalid rules.
 func NewAlertRouter(cfg AlertRouterConfig) (*AlertRouter, error) {
 	if cfg.Dispatcher == nil {
-		return nil, errfmt.Errorf("notify: alert router requires non-nil dispatcher")
+		return nil, errfmt.Errorf(errMsgNilDispatcher)
 	}
 	rs := cfg.Rules
 	if rs == nil {
 		rs = &RuleSet{}
 	}
 	if err := rs.Validate(); err != nil {
-		return nil, errfmt.Errorf("notify: alert router invalid rules: %w", err)
+		return nil, errfmt.Errorf(errFmtRouterInvalidRules, err)
 	}
 
 	clockFn := cfg.Clock
@@ -146,7 +153,7 @@ func NewAlertRouter(cfg AlertRouterConfig) (*AlertRouter, error) {
 // UpdateRules validates and atomically swaps the active RuleSet.
 func (r *AlertRouter) UpdateRules(rs *RuleSet) error {
 	if err := rs.Validate(); err != nil {
-		return errfmt.Errorf("notify: update rules: %w", err)
+		return errfmt.Errorf(errFmtUpdateRules, err)
 	}
 	cloned := cloneRuleSet(rs)
 	r.mu.Lock()
@@ -216,7 +223,7 @@ func (r *AlertRouter) FlushDigest(ctx context.Context, ch bridge.Channel, recipi
 	}
 	normCh := normalizeChannel(ch)
 	if normCh == "" {
-		return 0, errfmt.Errorf("notify: flush digest: empty channel")
+		return 0, errfmt.Errorf(errMsgFlushDigestEmptyChannel)
 	}
 
 	r.mu.RLock()
@@ -235,7 +242,7 @@ func (r *AlertRouter) FlushDigest(ctx context.Context, ch bridge.Channel, recipi
 
 	msg := FormatDigestMessage(normCh, recipient, now, events, dropped)
 	if err := dispatcher.Dispatch(ctx, msg); err != nil {
-		return 0, errfmt.Errorf("notify: flush digest to %q: %w", normCh, err)
+		return 0, errfmt.Errorf(errFmtFlushDigestDispatch, normCh, err)
 	}
 	digestBuf.Clear()
 	return len(events), nil
