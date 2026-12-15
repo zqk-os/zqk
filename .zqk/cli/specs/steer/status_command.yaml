@@ -1,0 +1,23 @@
+$schema: "../schemas/command_spec.schema.json"
+name: "status"
+short: "Show active steering offsets and latest audit receipt"
+description: |-
+  Displays current active N-Vector steering offsets, the steering audit log path,
+  total persisted audit receipt count, and the latest steering receipt summary.
+args:
+  type: no_args
+flags:
+  - name: format
+    shorthand: f
+    type: string
+    default: text
+    description: "Output format: text, json, yaml"
+help:
+  examples:
+    - comment: "Inspect active steering offsets and latest receipt"
+      command: "%s steer status"
+    - comment: "Emit steering status as structured JSON"
+      command: "%s steer status -f json"
+    - comment: "Emit steering status as YAML"
+      command: "%s steer status -f yaml"
+common_flags: false

@@ -44,9 +44,13 @@ help:
       command: "%s steer \"boost speed and tokens\" --dry-run"
     - comment: "Emit structured JSON steering receipt"
       command: "%s steer \"strictly harden reliability and tests\" -f json"
+    - comment: "Inspect active steering offsets and latest receipt"
+      command: "%s steer status"
     - comment: "Reset steering offsets to defaults"
       command: "%s steer reset"
 common_flags: false
 subcommands:
+  - name: status
+    spec_ref: steer/status_command.yaml
   - name: reset
     spec_ref: steer/reset_command.yaml
