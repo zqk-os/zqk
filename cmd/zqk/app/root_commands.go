@@ -12,6 +12,7 @@ import (
 	attestcmd "github.com/zqk-os/zqk/cmd/zqk/attest"
 	"github.com/zqk-os/zqk/cmd/zqk/automation"
 	"github.com/zqk-os/zqk/cmd/zqk/autopilot"
+	brokercmd "github.com/zqk-os/zqk/cmd/zqk/broker"
 	bundlecmd "github.com/zqk-os/zqk/cmd/zqk/bundle"
 	"github.com/zqk-os/zqk/cmd/zqk/callback"
 	capabilitycmd "github.com/zqk-os/zqk/cmd/zqk/capability"
@@ -323,6 +324,11 @@ func registerCommands() {
 	grantCmdInst := grantcmd.NewGrantCmd()
 	grantCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(grantCmdInst)
+
+	// Privileged capability broker diagnostics (zqk broker doctor)
+	brokerCmdInst := brokercmd.NewBrokerCmd()
+	brokerCmdInst.GroupID = "everyday"
+	rootCmd.AddCommand(brokerCmdInst)
 
 	// Change attestation and signed override verification (zqk attest record|verify|disparity)
 	attestCmdInst := attestcmd.NewAttestCmd()

@@ -1,0 +1,20 @@
+$schema: _schemas/command_spec.schema.json
+name: broker
+short: Inspect and diagnose the local privileged capability broker
+description: |
+  Manage and diagnose the local Unix-socket privileged capability broker daemon,
+  including socket permissions, peer reachability, active signed capability grants,
+  and tamper-evident audit chain integrity.
+help:
+  examples:
+    - comment: "Run sandbox socket, grant inventory, and audit chain diagnostics"
+      command: "%s broker doctor"
+    - comment: "Output broker diagnostics in JSON format"
+      command: "%s broker doctor --json"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
+subcommands:
+  - name: doctor
+    spec_ref: broker/doctor_command.yaml
