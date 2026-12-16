@@ -10,8 +10,8 @@ import (
 // NewKeystoreCommandBuilder creates a new keystore command
 func NewKeystoreCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("keystore")
-	builder.WithShort("Keystore operations (create, issue, list, rotate, audit keys)")
-	help := clipkg.DynamicHelpBuilder("Keystore operations (create, issue, list, rotate, audit keys)")
+	builder.WithShort("Keystore operations (create, issue, list, rotate, audit, verify keys)")
+	help := clipkg.DynamicHelpBuilder("Keystore operations (create, issue, list, rotate, audit, verify keys)")
 	help.WithDescriptionLines("Keystore operations for managing authentication keys in the local vault.")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("The keystore stores secure credential entries (passwords, tokens, API keys) with")
@@ -29,6 +29,8 @@ func NewKeystoreCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("  zqk keystore rotate KEY-001 --new-credential \"new-secret-key\"")
 	help.WithDescriptionLines("  Audit keystore security posture and rotation age")
 	help.WithDescriptionLines("  zqk keystore audit --max-age 90d --strict")
+	help.WithDescriptionLines("  Verify an external Ed25519 approver/auditor keypair")
+	help.WithDescriptionLines("  zqk keystore verify --key ~/.config/zqk/approver.key --pub ~/.config/zqk/approver.pub")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

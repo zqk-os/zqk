@@ -9,7 +9,7 @@ import (
 // NewKeystoreCmd creates a new keystore command group
 func NewKeystoreCmd() *cobra.Command {
 	helpBuilder := clipkg.DynamicHelpBuilder(
-		"Keystore operations (create, issue, list, rotate, audit keys)",
+		"Keystore operations (create, issue, list, rotate, audit, verify keys)",
 		"Keystore operations for managing authentication keys in the local vault.",
 		"",
 		"The keystore stores secure credential entries (passwords, tokens, API keys) with",
@@ -21,7 +21,8 @@ func NewKeystoreCmd() *cobra.Command {
 		AddExample("Create a new API key for your account", "%s keystore create --account-id ACC-… --key-type api_key --credential \"my-secret-key\"").
 		AddExample("List your keystore entries", "%s keystore list").
 		AddExample("Rotate an existing key", "%s keystore rotate KEY-001 --new-credential \"new-secret-key\"").
-		AddExample("Audit keystore security posture and rotation age", "%s keystore audit --max-age 90d --strict")
+		AddExample("Audit keystore security posture and rotation age", "%s keystore audit --max-age 90d --strict").
+		AddExample("Verify an external Ed25519 approver/auditor keypair", "%s keystore verify --key ~/.config/zqk/approver.key --pub ~/.config/zqk/approver.pub")
 
 	keystoreCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewKeystoreCommandBuilder(
 
