@@ -54,6 +54,8 @@ const (
 	capHeartbeatBudgetWindow                = time.Hour
 	capHeartbeatStateDirName                = "state"
 	capHeartbeatContinuationBudgetFile      = "continuation_budget.json"
+	capHeartbeatContinuationBudgetPrefix    = "continuation_budget_"
+	capHeartbeatContinuationBudgetSuffix    = ".json"
 	capHeartbeatOperatorActivityFile        = "operator_activity.json"
 	capHeartbeatBudgetFileName              = "cap_heartbeat_budget.json"
 	capHeartbeatActiveTurnLockFile          = "active_turn.lock"
@@ -90,6 +92,7 @@ type CAPHeartbeatEvidence struct {
 
 type capHeartbeatContinuationBudget struct {
 	LastTimestamp string `json:"last_timestamp"`
+	AgentID       string `json:"agent_id,omitempty"`
 }
 
 type capHeartbeatOperatorActivity struct {
@@ -246,9 +249,9 @@ func (h *CapHeartbeatHandler) Execute(ctx context.Context, job *ScheduledJob) er
 	// host-session delivery still advances cap_cycle and appends cap_advance_journal.jsonl.
 	currentStage, advancedTo, stageHoldReason := h.evaluateHostDrivenCAPStage(ctx, now, gov)
 
-	// 4. Seat idleness check via active_turn.lock, operator_activity.json, and continuation_budget.json.
+	// 4. Seat idleness check via active_turn.lock, operator_activity.json, and seat-scoped continuation_budget.
 	threshold := resolveCAPHeartbeatIdleThreshold(h.idleThreshold, job)
-	if busy, busyReason := h.isSeatRecentlyActive(now, threshold); busy {
+	if busy, busyReason := h.isSeatRecentlyActive(now, threshold, binding.AgentID); busy {
 		ev := CAPHeartbeatEvidence{
 			Timestamp:       now.Format(time.RFC3339),
 			JobID:           jobID,
@@ -503,7 +506,7 @@ func defaultCapHeartbeatWake(ctx context.Context, projectRoot string, b primaryo
 	return ad.Wake(ctx, projectRoot, b, req)
 }
 
-func (h *CapHeartbeatHandler) isSeatRecentlyActive(now time.Time, threshold time.Duration) (bool, string) {
+func (h *CapHeartbeatHandler) isSeatRecentlyActive(now time.Time, threshold time.Duration, agentID string) (bool, string) {
 	// 1. Active turn lock (.zqk/agent-runtime/active_turn.lock) indicates an in-flight turn.
 	lockPath := paths.AgentRuntimeFile(h.projectRoot, capHeartbeatActiveTurnLockFile)
 	if fileutil.IsRegularFile(lockPath) {
@@ -528,14 +531,10 @@ func (h *CapHeartbeatHandler) isSeatRecentlyActive(now time.Time, threshold time
 		}
 	}
 
-	// 3. Recent continuation hook activity (.zqk/state/continuation_budget.json).
-	budgetPath := filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName, capHeartbeatContinuationBudgetFile)
-	data, err := fileutil.ReadFile(budgetPath)
-	if err != nil {
-		return false, emptyValue
-	}
-	var budget capHeartbeatContinuationBudget
-	if err := json.Unmarshal(data, &budget); err != nil {
+	// 3. Recent continuation hook activity — prefer seat-scoped continuation_budget_<seat>.json
+	// so peer host hooks never mask an idle orchestrator seat with false skipped_busy (GH-3025).
+	budget, ok := h.loadSeatContinuationBudget(agentID)
+	if !ok {
 		return false, emptyValue
 	}
 	lastTS, ok := parseFirstRFC3339(budget.LastTimestamp)
@@ -547,6 +546,54 @@ func (h *CapHeartbeatHandler) isSeatRecentlyActive(now time.Time, threshold time
 		return true, fmt.Sprintf("recent continuation %s ago (< idle threshold %s)", elapsed.Round(time.Second), threshold)
 	}
 	return false, emptyValue
+}
+
+func sanitizeCAPHeartbeatSeatToken(seatID string) string {
+	trimmed := strings.TrimSpace(seatID)
+	if trimmed == emptyValue {
+		return emptyValue
+	}
+	var b strings.Builder
+	for _, r := range trimmed {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	return strings.Trim(b.String(), "_")
+}
+
+func (h *CapHeartbeatHandler) loadSeatContinuationBudget(agentID string) (capHeartbeatContinuationBudget, bool) {
+	stateDir := filepath.Join(h.projectRoot, paths.ProjectDataDir, capHeartbeatStateDirName)
+	trimmedSeat := strings.TrimSpace(agentID)
+	if token := sanitizeCAPHeartbeatSeatToken(trimmedSeat); token != emptyValue {
+		seatPath := filepath.Join(stateDir, capHeartbeatContinuationBudgetPrefix+token+capHeartbeatContinuationBudgetSuffix)
+		if data, err := fileutil.ReadFile(seatPath); err == nil {
+			var budget capHeartbeatContinuationBudget
+			if err := json.Unmarshal(data, &budget); err == nil {
+				return budget, true
+			}
+			return capHeartbeatContinuationBudget{}, false
+		}
+	}
+
+	// Backward-compatible fallback to global continuation_budget.json only when unscoped
+	// or explicitly owned by the target seat (ignore foreign seats' writes).
+	legacyPath := filepath.Join(stateDir, capHeartbeatContinuationBudgetFile)
+	data, err := fileutil.ReadFile(legacyPath)
+	if err != nil {
+		return capHeartbeatContinuationBudget{}, false
+	}
+	var budget capHeartbeatContinuationBudget
+	if err := json.Unmarshal(data, &budget); err != nil {
+		return capHeartbeatContinuationBudget{}, false
+	}
+	if trimmedSeat != emptyValue && strings.TrimSpace(budget.AgentID) != emptyValue && !strings.EqualFold(strings.TrimSpace(budget.AgentID), trimmedSeat) {
+		return capHeartbeatContinuationBudget{}, false
+	}
+	return budget, true
 }
 
 func parseFirstRFC3339(candidates ...string) (time.Time, bool) {
