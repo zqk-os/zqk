@@ -18,15 +18,53 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
+var provideProcessGroupManager = overseer.NewProcessGroupManager
+
+func newLoadedRegistry(t *testing.T) (string, string, *overseer.Registry) {
+	t.Helper()
+	tempDir := t.TempDir()
+	regPath := filepath.Join(tempDir, "registry.json")
+	reg := overseer.NewRegistry(regPath)
+	require.NoError(t, reg.Load())
+	return tempDir, regPath, reg
+}
+
+func newTestSupervisor(t *testing.T, tempDir string, reg *overseer.Registry) *overseer.Supervisor {
+	t.Helper()
+	pgMgr, err := provideProcessGroupManager(false)
+	require.NoError(t, err)
+	return overseer.NewSupervisor(tempDir, reg, pgMgr)
+}
+
+func startTestSupervisor(t *testing.T, tempDir string, reg *overseer.Registry, interval time.Duration) (context.Context, *overseer.Supervisor) {
+	t.Helper()
+	sup := newTestSupervisor(t, tempDir, reg)
+	ctx, cancel := context.WithCancel(context.Background())
+	require.NoError(t, sup.Start(ctx, interval))
+	t.Cleanup(func() {
+		cancel()
+		if stopErr := sup.Stop(context.Background()); stopErr != nil {
+			t.Logf("supervisor stop returned: %v", stopErr)
+		}
+	})
+	return ctx, sup
+}
+
+func assertPrivilegedBrokerDefaultSpec(t *testing.T, spec *overseer.DaemonSpec) {
+	t.Helper()
+	assert.Equal(t, "ZQK Privileged Capability Broker Unix-Socket Daemon", spec.Description)
+	assert.Equal(t, []string{"broker", "serve", "--quiet"}, spec.Command)
+	assert.Equal(t, overseer.DesiredStateDisabled, spec.DesiredState, "privileged-broker must default to disabled (fail-closed opt-in)")
+	assert.Equal(t, overseer.RestartPolicyOnFailure, spec.RestartPolicy)
+	assert.Equal(t, 10, spec.MaxRestarts)
+	assert.Equal(t, 500*time.Millisecond, spec.BackoffMin)
+	assert.Equal(t, 30*time.Second, spec.BackoffMax)
+}
+
 // CRIT-OVERSEER-REGISTRY-SPEC: Static Floor: Manifest schema validates desired state,
 // restart policies, and health check thresholds.
 func TestRegistrySpecPersistenceAndDefaults(t *testing.T) {
-	tempDir := t.TempDir()
-	regPath := filepath.Join(tempDir, "registry.json")
-
-	reg := overseer.NewRegistry(regPath)
-	err := reg.Load()
-	require.NoError(t, err)
+	_, regPath, reg := newLoadedRegistry(t)
 
 	// Verify default daemons are present
 	spec, ok := reg.Get("scheduler")
@@ -49,12 +87,7 @@ func TestRegistrySpecPersistenceAndDefaults(t *testing.T) {
 
 	spec, ok = reg.Get("privileged-broker")
 	require.True(t, ok)
-	assert.Equal(t, overseer.DesiredStateDisabled, spec.DesiredState)
-	assert.Equal(t, overseer.RestartPolicyOnFailure, spec.RestartPolicy)
-	assert.Equal(t, []string{"broker", "serve", "--quiet"}, spec.Command)
-	assert.Equal(t, 10, spec.MaxRestarts)
-	assert.Equal(t, 500*time.Millisecond, spec.BackoffMin)
-	assert.Equal(t, 30*time.Second, spec.BackoffMax)
+	assertPrivilegedBrokerDefaultSpec(t, spec)
 
 	spec, ok = reg.Get("steward")
 	require.True(t, ok)
@@ -69,12 +102,10 @@ func TestRegistrySpecPersistenceAndDefaults(t *testing.T) {
 	assert.Equal(t, overseer.DesiredStateDisabled, spec.DesiredState)
 
 	// Mutate desired state and verify reload
-	err = reg.SetDesiredState("fswatcher", overseer.DesiredStateEnabled)
-	require.NoError(t, err)
+	require.NoError(t, reg.SetDesiredState("fswatcher", overseer.DesiredStateEnabled))
 
 	reg2 := overseer.NewRegistry(regPath)
-	err = reg2.Load()
-	require.NoError(t, err)
+	require.NoError(t, reg2.Load())
 
 	spec2, ok := reg2.Get("fswatcher")
 	require.True(t, ok)
@@ -84,10 +115,7 @@ func TestRegistrySpecPersistenceAndDefaults(t *testing.T) {
 // CRIT-OVERSEER-CRASH-RESTART-SUPERVISION: Operational Proof: Crashing enabled daemons
 // are detected and restarted; disabled daemons remain stopped.
 func TestCrashRestartSupervision(t *testing.T) {
-	tempDir := t.TempDir()
-	regPath := filepath.Join(tempDir, "registry.json")
-	reg := overseer.NewRegistry(regPath)
-	require.NoError(t, reg.Load())
+	tempDir, _, reg := newLoadedRegistry(t)
 
 	// Set up custom test daemon spec
 	testSpec := &overseer.DaemonSpec{
@@ -113,16 +141,7 @@ func TestCrashRestartSupervision(t *testing.T) {
 	}
 	require.NoError(t, reg.Set(disabledSpec))
 
-	pgMgr, err := overseer.NewProcessGroupManager(false)
-	require.NoError(t, err)
-
-	sup := overseer.NewSupervisor(tempDir, reg, pgMgr)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	require.NoError(t, sup.Start(ctx, 50*time.Millisecond))
-	defer func() { _ = sup.Stop(context.Background()) }()
+	ctx, sup := startTestSupervisor(t, tempDir, reg, 50*time.Millisecond)
 
 	// Wait for worker to start
 	require.Eventually(t, func() bool {
@@ -150,10 +169,7 @@ func TestCrashRestartSupervision(t *testing.T) {
 // CRIT-OVERSEER-RAPID-CRASH-BACKOFF-BOUND: Negative Invariant: Rapid daemon crashes
 // trigger exponential backoff ceiling to prevent CPU thrashing.
 func TestRapidCrashExponentialBackoffBound(t *testing.T) {
-	tempDir := t.TempDir()
-	regPath := filepath.Join(tempDir, "registry.json")
-	reg := overseer.NewRegistry(regPath)
-	require.NoError(t, reg.Load())
+	tempDir, _, reg := newLoadedRegistry(t)
 
 	crashSpec := &overseer.DaemonSpec{
 		Name:          "test-crasher",
@@ -168,16 +184,7 @@ func TestRapidCrashExponentialBackoffBound(t *testing.T) {
 	}
 	require.NoError(t, reg.Set(crashSpec))
 
-	pgMgr, err := overseer.NewProcessGroupManager(false)
-	require.NoError(t, err)
-
-	sup := overseer.NewSupervisor(tempDir, reg, pgMgr)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	require.NoError(t, sup.Start(ctx, 20*time.Millisecond))
-	defer func() { _ = sup.Stop(context.Background()) }()
+	_, sup := startTestSupervisor(t, tempDir, reg, 20*time.Millisecond)
 
 	// Wait until at least 3 restarts have occurred
 	require.Eventually(t, func() bool {
@@ -200,11 +207,7 @@ func TestRapidCrashExponentialBackoffBound(t *testing.T) {
 }
 
 func TestRegistryAddDelete(t *testing.T) {
-	tempDir := t.TempDir()
-	regPath := filepath.Join(tempDir, "registry.json")
-
-	reg := overseer.NewRegistry(regPath)
-	require.NoError(t, reg.Load())
+	_, _, reg := newLoadedRegistry(t)
 
 	// Add custom daemon spec
 	spec := &overseer.DaemonSpec{
@@ -264,23 +267,18 @@ func TestRegistryPeerSeatsAutoSeeding(t *testing.T) {
 }
 
 func TestSupervisorAddRemoveDaemonViaIPC(t *testing.T) {
-	tempDir := t.TempDir()
+	tempDir, _, reg := newLoadedRegistry(t)
 	sockPath := shortTempSocket(t)
-	regPath := filepath.Join(tempDir, "registry.json")
 
-	pgMgr, err := overseer.NewProcessGroupManager(false)
-	require.NoError(t, err)
-
-	reg := overseer.NewRegistry(regPath)
-	require.NoError(t, reg.Load())
-
-	sup := overseer.NewSupervisor(tempDir, reg, pgMgr)
-	require.NoError(t, sup.Start(context.Background(), 20*time.Millisecond))
-	defer func() { _ = sup.Stop(context.Background()) }()
+	_, sup := startTestSupervisor(t, tempDir, reg, 20*time.Millisecond)
 
 	ipcServer := overseer.NewIPCServer(sockPath, sup)
 	require.NoError(t, ipcServer.Start())
-	defer func() { _ = ipcServer.Stop() }()
+	t.Cleanup(func() {
+		if stopErr := ipcServer.Stop(); stopErr != nil {
+			t.Logf("ipc server stop returned: %v", stopErr)
+		}
+	})
 
 	client := overseer.NewIPCClient(sockPath)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -331,13 +329,7 @@ func TestPrivilegedBrokerDefaultOptInAndPersistence(t *testing.T) {
 
 	spec, ok := reg.Get("privileged-broker")
 	require.True(t, ok, "privileged-broker must be auto-seeded into existing registries")
-	assert.Equal(t, "ZQK Privileged Capability Broker Unix-Socket Daemon", spec.Description)
-	assert.Equal(t, []string{"broker", "serve", "--quiet"}, spec.Command)
-	assert.Equal(t, overseer.DesiredStateDisabled, spec.DesiredState, "privileged-broker must default to disabled (fail-closed opt-in)")
-	assert.Equal(t, overseer.RestartPolicyOnFailure, spec.RestartPolicy)
-	assert.Equal(t, 10, spec.MaxRestarts)
-	assert.Equal(t, 500*time.Millisecond, spec.BackoffMin)
-	assert.Equal(t, 30*time.Second, spec.BackoffMax)
+	assertPrivilegedBrokerDefaultSpec(t, spec)
 
 	// Enable -> persist -> reload -> disable -> persist -> reload.
 	require.NoError(t, reg.SetDesiredState("privileged-broker", overseer.DesiredStateEnabled))
@@ -358,10 +350,7 @@ func TestPrivilegedBrokerDefaultOptInAndPersistence(t *testing.T) {
 // CRIT-1797378286591035000-0549ca0a: Negative Adversarial Boundary: disabled privileged-broker
 // never spawns or creates a socket; enabling launches `broker serve --quiet` and disabling stops cleanly.
 func TestPrivilegedBrokerSupervisorLaunchAndDisabledBoundary(t *testing.T) {
-	tempDir := t.TempDir()
-	regPath := filepath.Join(tempDir, "registry.json")
-	reg := overseer.NewRegistry(regPath)
-	require.NoError(t, reg.Load())
+	tempDir, _, reg := newLoadedRegistry(t)
 
 	// Disable all other default daemons so only privileged-broker is exercised.
 	for _, spec := range reg.List() {
@@ -370,10 +359,7 @@ func TestPrivilegedBrokerSupervisorLaunchAndDisabledBoundary(t *testing.T) {
 		}
 	}
 
-	pgMgr, err := overseer.NewProcessGroupManager(false)
-	require.NoError(t, err)
-
-	sup := overseer.NewSupervisor(tempDir, reg, pgMgr)
+	sup := newTestSupervisor(t, tempDir, reg)
 
 	var launchMu sync.Mutex
 	var launched []struct {
@@ -439,7 +425,7 @@ func TestPrivilegedBrokerSupervisorLaunchAndDisabledBoundary(t *testing.T) {
 func TestPrivilegedBrokerOverseer_ASTAudit(t *testing.T) {
 	t.Parallel()
 	auditor := qa.NewASTAuditor()
-	for _, file := range []string{"registry.go", "supervisor.go"} {
+	for _, file := range []string{"registry.go", "supervisor.go", "registry_test.go"} {
 		violations, err := auditor.AuditFile(file)
 		require.NoError(t, err, "AST audit failed for %s", file)
 		for _, v := range violations {
