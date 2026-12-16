@@ -38,13 +38,34 @@ func seedRollbackPointsForCLI(t *testing.T, projectRoot string, points []*rollba
 	}
 }
 
-func TestRollbackInspect_FormatsJSONYAMLTable(t *testing.T) {
+func prepareIsolatedRollbackProject(t *testing.T) string {
+	t.Helper()
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: false})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
 	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
+	return proj.Root
+}
+
+func enterEmptyDirWithoutProjectRoot(t *testing.T) {
+	t.Helper()
+	origDir, err := fileutil.Getwd()
+	require.NoError(t, err)
+	emptyDir := t.TempDir()
+	require.NoError(t, fileutil.Chdir(emptyDir))
+	t.Cleanup(func() {
+		if chdirErr := fileutil.Chdir(origDir); chdirErr != nil {
+			t.Errorf("restore working directory %s: %v", origDir, chdirErr)
+		}
+	})
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+}
+
+func TestRollbackInspect_FormatsJSONYAMLTable(t *testing.T) {
+	projectRoot := prepareIsolatedRollbackProject(t)
 
 	ts := time.Date(2026, 12, 16, 3, 4, 5, 0, time.UTC)
-	seedRollbackPointsForCLI(t, proj.Root, []*rollback.RollbackPoint{
+	seedRollbackPointsForCLI(t, projectRoot, []*rollback.RollbackPoint{
 		{
 			ID:        "rb-cli-inspect-001",
 			Timestamp: ts,
@@ -86,9 +107,7 @@ func TestRollbackInspect_FormatsJSONYAMLTable(t *testing.T) {
 }
 
 func TestRollbackInspect_FailClosedBoundaries(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: false})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
+	projectRoot := prepareIsolatedRollbackProject(t)
 
 	// Missing argument
 	_, err := executeElevationCmd(NewRollbackCmd(), "inspect")
@@ -106,35 +125,25 @@ func TestRollbackInspect_FailClosedBoundaries(t *testing.T) {
 	assert.Contains(t, err.Error(), "not found")
 
 	// Unreadable store (directory in place of WAL file)
-	walPath := filepath.Join(proj.Root, paths.ProjectDataDir, paths.WalDir, "rollback_points")
+	walPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.WalDir, "rollback_points")
 	require.NoError(t, fileutil.MkdirAll(walPath, paths.DirPerm755))
 	_, err = executeElevationCmd(NewRollbackCmd(), "inspect", "rb-any")
 	require.Error(t, err)
 }
 
 func TestRollbackInspect_NoProjectRoot(t *testing.T) {
-	origDir, err := fileutil.Getwd()
-	require.NoError(t, err)
-	emptyDir := t.TempDir()
-	require.NoError(t, fileutil.Chdir(emptyDir))
-	t.Cleanup(func() {
-		_ = fileutil.Chdir(origDir)
-	})
-	t.Setenv(zqkenv.ProjectRoot().Name(), "")
-	t.Setenv(zqkenv.TestRoot().Name(), "")
+	enterEmptyDirWithoutProjectRoot(t)
 
-	_, err = executeElevationCmd(NewRollbackCmd(), "inspect", "rb-001")
+	_, err := executeElevationCmd(NewRollbackCmd(), "inspect", "rb-001")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a ZQK project")
 }
 
 func TestRollbackVerify_FormatsAndSingleAndAll(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: false})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
+	projectRoot := prepareIsolatedRollbackProject(t)
 
 	ts := time.Date(2026, 12, 16, 4, 15, 0, 0, time.UTC)
-	seedRollbackPointsForCLI(t, proj.Root, []*rollback.RollbackPoint{
+	seedRollbackPointsForCLI(t, projectRoot, []*rollback.RollbackPoint{
 		{
 			ID:        "rb-cli-verify-001",
 			Timestamp: ts,
@@ -182,9 +191,7 @@ func TestRollbackVerify_FormatsAndSingleAndAll(t *testing.T) {
 }
 
 func TestRollbackVerify_FailClosedCorruptionAndBoundaries(t *testing.T) {
-	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SeedSchemaPlane: false})
-	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
-	t.Setenv(zqkenv.TestRoot().Name(), proj.Root)
+	projectRoot := prepareIsolatedRollbackProject(t)
 
 	// Traversal ID fails closed
 	_, err := executeElevationCmd(NewRollbackCmd(), "verify", "../etc/passwd")
@@ -202,7 +209,7 @@ func TestRollbackVerify_FailClosedCorruptionAndBoundaries(t *testing.T) {
 	assert.Contains(t, err.Error(), "not found")
 
 	// Corrupt JSON line in WAL -> emits structured JSON report AND returns non-zero error
-	walDir := filepath.Join(proj.Root, paths.ProjectDataDir, paths.WalDir)
+	walDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.WalDir)
 	require.NoError(t, fileutil.MkdirAll(walDir, paths.DirPerm755))
 	walPath := filepath.Join(walDir, "rollback_points")
 	require.NoError(t, fileutil.WriteFile(walPath, []byte("{\"id\":\"rb-corrupt\", truncated\n"), paths.FilePerm600))
@@ -224,17 +231,9 @@ func TestRollbackVerify_FailClosedCorruptionAndBoundaries(t *testing.T) {
 }
 
 func TestRollbackVerify_NoProjectRoot(t *testing.T) {
-	origDir, err := fileutil.Getwd()
-	require.NoError(t, err)
-	emptyDir := t.TempDir()
-	require.NoError(t, fileutil.Chdir(emptyDir))
-	t.Cleanup(func() {
-		_ = fileutil.Chdir(origDir)
-	})
-	t.Setenv(zqkenv.ProjectRoot().Name(), "")
-	t.Setenv(zqkenv.TestRoot().Name(), "")
+	enterEmptyDirWithoutProjectRoot(t)
 
-	_, err = executeElevationCmd(NewRollbackCmd(), "verify")
+	_, err := executeElevationCmd(NewRollbackCmd(), "verify")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a ZQK project")
 }

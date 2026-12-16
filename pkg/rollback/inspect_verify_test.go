@@ -123,12 +123,18 @@ func TestStoreInspect_SuccessAndFailClosed(t *testing.T) {
 	assert.Contains(t, err.Error(), "sha256 digest mismatch")
 }
 
-func TestStoreInspect_UnreadableStoreFailsClosed(t *testing.T) {
-	t.Parallel()
-
+func newUnreadableRollbackStoreDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	walDir := filepath.Join(dir, paths.ProjectDataDir, paths.WalDir)
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(walDir, rollbackWALFileName), paths.DirPerm755))
+	return dir
+}
+
+func TestStoreInspect_UnreadableStoreFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	dir := newUnreadableRollbackStoreDir(t)
 
 	_, err := Inspect(dir, "rb-any")
 	require.Error(t, err)
@@ -227,9 +233,7 @@ func TestStoreVerify_AllAndSingleAndCorruptionAuditing(t *testing.T) {
 func TestStoreVerify_UnreadableStoreFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	walDir := filepath.Join(dir, paths.ProjectDataDir, paths.WalDir)
-	require.NoError(t, fileutil.MkdirAll(filepath.Join(walDir, rollbackWALFileName), paths.DirPerm755))
+	dir := newUnreadableRollbackStoreDir(t)
 
 	_, err := Verify(dir, "")
 	require.Error(t, err)
