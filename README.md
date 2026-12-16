@@ -13,35 +13,33 @@ Portal: [Community First-Run](docs/onboarding/COMMUNITY_FIRST_RUN.md) · Docs: [
 
 ---
 
-## Quickstart (< 2 min)
+## Quickstart (< 60s Brownfield or Greenfield)
 
-Coherent with [Community First-Run](docs/onboarding/COMMUNITY_FIRST_RUN.md) (install → `zqk init` → `whats-next`; optional `zqk test-drive` for the interactive 60s tour).
-
-No `GITHUB_TOKEN` required. Three steps from install to smoke:
+Drop ZQK into an **existing repository** in under 60 seconds with **zero edits to tracked source files**—keep your existing repo layout and issue tracker (GitHub Issues or Linear), or start fresh with `zqk init`. Coherent with [Community First-Run](docs/onboarding/COMMUNITY_FIRST_RUN.md) (no `GITHUB_TOKEN` required).
 
 ```sh
-# 1) Install (canonical URL; public binary → go install → source; never needs a token)
+# 1) Install (public binary → go install → source; no token required)
 curl -sSL https://zqk.dev/install.sh | sh
-# Direct GitHub mirror:
-# curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
 # Project-local install into ./bin/zqk: curl -sSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
-# Fail-closed Cosign signature check: ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
-# From a clone with Go: ZQK_INSTALL_METHOD=source ./scripts/install.sh
+# Fail-closed Cosign check: ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
+# Homebrew: brew tap zqk-os/tap && brew install zqk
 
-# 2) Init a greenfield kernel
+# 2a) Existing repo (brownfield, <60s — zero tracked file edits)
+cd your-existing-repo
+zqk prime                                  # Seed AST & trigram search caches in <5s (zero git diff)
+zqk sync github --repo owner/repo          # Optional: import GitHub Issues (or: zqk sync linear --team ENG --dry-run)
+zqk system agent-onboard                   # Detect IDE/agent host, prime rules, & seat agent
+zqk workflow whats-next                    # Discover active work and shovel-ready context
+
+# 2b) New repo (greenfield)
 mkdir my-project && cd my-project && zqk init
-
-# 3) Smoke — discover mission / next work
 zqk workflow whats-next
 ```
 
+> **Why start brownfield?** `zqk prime` builds local AST and trigram search caches under `.zqk/` without touching a single tracked file, and `zqk sync github` / `zqk sync linear` (`zqk sync status`) maps your existing tracker issues into verifiable local tasks—no repo rewrite or tracker migration required.
+
 Timed stranger-path probe (unsets tokens, measures init+smoke ≤120s):
 `./scripts/open-core/ttfa-unauth-smoke.sh`
-
-Or install via Homebrew:
-```sh
-brew tap zqk-os/tap && brew install zqk
-```
 
 Verify GitHub Release artifacts (SHA256 + keyless Cosign signature):
 ```sh
@@ -117,7 +115,7 @@ zqk ui -w
 
 ---
 
-### Choose Your Path: Go Fast vs. Walk Through
+## Choose Your Path: Go Fast vs. Walk Through
 
 ZQK offers two paths for Polyglot projects (Go, Python, TypeScript, Rust):
 

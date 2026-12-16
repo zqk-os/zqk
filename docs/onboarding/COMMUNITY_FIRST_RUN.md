@@ -8,6 +8,44 @@
 
 Buyer/procurement smoke with concrete commands: [../demos/SIXTY_SECOND_CAPABILITY.md](../demos/SIXTY_SECOND_CAPABILITY.md).
 
+## Quickstart (< 60s Brownfield or Greenfield)
+
+You do **not** need a greenfield repo or a tracker migration to adopt ZQK. Drop it into any existing codebase in under 60 seconds with zero edits to tracked files—keep using GitHub Issues or Linear while giving your AI coding agents persistent task memory and bounded code search.
+
+**Existing Project (Brownfield Drop-In — <60s, Zero Tracked File Edits):**
+```bash
+# Install once (no GITHUB_TOKEN required; see full install options below)
+curl -sSL https://zqk.dev/install.sh | sh
+
+cd your-existing-repo
+zqk prime                                  # Seed local AST & trigram caches in <5s (zero git diff)
+zqk sync github --repo owner/repo          # Optional: sync GitHub Issues into backlog_item objects
+# Or Linear: zqk sync linear --team ENG --dry-run
+zqk sync status                            # Check external tracker sync health & stats
+zqk system agent-onboard                   # Detect IDE/agent host, prime rules, & seat agent
+zqk workflow whats-next                    # Discover active work & shovel-ready tasks
+```
+
+**New Project (Greenfield):**
+```bash
+mkdir my-project && cd my-project
+zqk init                                   # Top-level alias for zqk system init (seeds starter roadmap)
+zqk workflow whats-next                    # Discover mission & next work
+zqk test-drive                             # Optional: interactive 60-second tour
+zqk ui -w                                  # Launch Visual Web Studio
+zqk do                                     # Autonomously claim and execute work
+```
+
+**Air-Gapped / Sovereign Offline Execution (Ollama):**
+Run completely offline with zero WAN connectivity on Apple Silicon (M1–M4) or local GPU:
+```bash
+# Ensure local Ollama is running (127.0.0.1:11434) with e.g. qwen2.5-coder:32b
+zqk system init --with-onboarding-roadmap
+zqk system agent-onboard      # Detects Ollama, primes offline directives & seats personas
+zqk do                        # Executes autonomous loop locally with deterministic AST gating
+```
+See [Sovereign Air-Gapped AI Engineering Specification](../architecture/SOVEREIGN_AIRGAPPED_AI_ENGINEERING.md).
+
 ## Install
 
 **No `GITHUB_TOKEN` required** for the public stranger path. `scripts/install.sh` tries public release binaries, then `go install`, then source. Private/pre-release assets still accept `GITHUB_TOKEN` when you need them.
@@ -75,38 +113,6 @@ Launch a zero-touch development environment in under 60 seconds with zero local 
    ./bin/zqk ui -w     # Launch Web Studio
    ./bin/zqk do        # Run autonomous swarm loop
    ```
-
-## Quickstart (2–3 Commands)
-
-```bash
-# After install (no GITHUB_TOKEN):
-zqk init
-zqk workflow whats-next
-```
-
-**New Project (Greenfield — extended):**
-```bash
-zqk test-drive                           # Interactive 60-second tour: intent → kernel graph → verified swarm
-zqk system init --with-onboarding-roadmap # zqk init is a top-level alias for zqk system init
-zqk ui -w
-zqk do
-```
-
-**Existing Project:**
-```bash
-zqk ui -w
-zqk do
-```
-
-**Air-Gapped / Sovereign Offline Execution (Ollama):**
-Run completely offline with zero WAN connectivity on Apple Silicon (M1–M4) or local GPU:
-```bash
-# Ensure local Ollama is running (127.0.0.1:11434) with e.g. qwen2.5-coder:32b
-zqk system init --with-onboarding-roadmap
-zqk system agent-onboard      # Detects Ollama, primes offline directives & seats personas
-zqk do                        # Executes autonomous loop locally with deterministic AST gating
-```
-See [Sovereign Air-Gapped AI Engineering Specification](../architecture/SOVEREIGN_AIRGAPPED_AI_ENGINEERING.md).
 
 ## Fail-closed sequence
 
