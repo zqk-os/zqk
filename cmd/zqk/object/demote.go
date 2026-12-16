@@ -15,6 +15,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/strutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
@@ -153,16 +154,19 @@ func validateAuditedTerminalDemote(target *loadedLifecycleTarget, toStatus, reas
 	if len(validTargets) == 0 {
 		return "", formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, nil)
 	}
-	if strings.TrimSpace(reason) == "" {
-		return "", fmt.Errorf("%s (%s): demoting out of terminal status '%s' requires --reason \"<why>\" (audited terminal recovery); valid non-terminal targets: %s",
-			target.id, target.kind, target.currentStatus, strings.Join(validTargets, ", "))
-	}
 	if toStatus == "" {
 		return "", fmt.Errorf("%s (%s): demoting out of terminal status '%s' requires explicit --to <status> and --reason \"<why>\"; valid non-terminal targets: %s",
 			target.id, target.kind, target.currentStatus, strings.Join(validTargets, ", "))
 	}
 	if !slices.Contains(validTargets, toStatus) {
 		return "", formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
+	}
+	if err := strutil.ErrorOnBlank(
+		reason,
+		"%s (%s): demoting out of terminal status '%s' requires --reason \"<why>\" (audited terminal recovery); valid non-terminal targets: %s",
+		target.id, target.kind, target.currentStatus, strings.Join(validTargets, ", "),
+	); err != nil {
+		return "", err
 	}
 	return toStatus, nil
 }
@@ -201,10 +205,10 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 		}
 		path, ok := objects.DemotePath(target.lifecycle, target.currentStatus, toStatus)
 		if !ok || len(path) == 0 {
-			if isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+			validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
+			if len(validTargets) == 0 && isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
 				return demoteFromTerminalStatus(cmd, proc, tc, target, toStatus, reason)
 			}
-			validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
 			return formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
 		}
 
