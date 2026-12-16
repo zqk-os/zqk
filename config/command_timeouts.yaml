@@ -22,15 +22,17 @@ rules:
     timeout: 60s
     idle_shutdown_duration: 60s
 
-  # Object create: single create should be sub-second; allow 15s under load (cold cache, contention) so tests don't hit 10s floor.
+  # Object create: single create should be sub-second; allow 60s under load (cold cache, contention) so tests don't hit 10s floor.
   - pattern: "object create"
-    timeout: 15s
+    timeout: 60s
+    idle_shutdown_duration: 60s
 
   # Object update: --override TTY confirmation can take >10s; default idle watchdog would
   # cancel OperationContext mid-phrase (context canceled after "Confirmation accepted").
   # TRACK: PRI-STABILIZE-FAILCLOSED-READS-001
   - pattern: "object update"
     timeout: 2m
+    child_max_timeout_exempt_if_explicit: true
     idle_shutdown_duration: 5m
 
   # Object park: walks and writes large clusters (100+ objects); needs generous timeout and idle window

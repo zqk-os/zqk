@@ -70,6 +70,32 @@ rules:
     timeout: 30m
     idle_shutdown_duration: 5m
     child_max_timeout_exempt: true
+  - pattern: "test dashboard"
+    timeout: 4h
+    idle_shutdown_duration: 1h
+    child_max_timeout_exempt: true
+  - pattern: "object create"
+    timeout: 60s
+    idle_shutdown_duration: 60s
+  - pattern: "object update"
+    timeout: 2m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt_if_explicit: true
+  - pattern: "object draft promote"
+    timeout: 15m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt: true
+    child_max_timeout_exempt_if_explicit: true
+  - pattern: "object promote"
+    timeout: 5m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt: true
+    child_max_timeout_exempt_if_explicit: true
+  - pattern: "object ref"
+    timeout: 5m
+    idle_shutdown_duration: 5m
+    child_max_timeout_exempt: true
+    child_max_timeout_exempt_if_explicit: true
   - pattern: "mcp doctor"
     timeout: 2m
     idle_shutdown_duration: 2m

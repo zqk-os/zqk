@@ -2,10 +2,12 @@ package qa
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -44,8 +46,8 @@ func (g *AuditorGate) WithStrictFallback(strict bool) *AuditorGate {
 }
 
 const (
-	errFmtLatch1MissingArtifacts = "latch 1 failed (data existence): missing required deliverable artifacts for %s"
-	errFmtLatch1ArtifactNotFound = "latch 1 failed (data existence): artifact file does not exist or cannot be read: %s"
+	errFmtLatch1MissingArtifacts = "latch 1 failed (data existence): %w — populate the 'artifacts' field (e.g. %s)"
+	errFmtLatch1ArtifactNotFound = "latch 1 failed (data existence): %w (verify file paths in 'artifacts')"
 )
 
 // VerifyComplete verifies that required deliverable artifacts exist on disk
@@ -61,7 +63,14 @@ func (g *AuditorGate) VerifyComplete(ctx context.Context, itemID string) error {
 	// 1. LATCH 1 (Data Existence): If item exists in storage, verify required artifacts exist on disk.
 	if obj, readErr := g.storage.Read(ctx, secCtx, itemID); readErr == nil && obj != nil {
 		if _, err := ValidateDeliverableArtifacts(obj, g.projectRoot); err != nil {
-			return fmt.Errorf("latch 1 failed (data existence): %w", err)
+			if errors.Is(err, ErrMissingDeliverables) {
+				return fmt.Errorf(
+					errFmtLatch1MissingArtifacts,
+					err,
+					paths.CLIUsage("object", "update", itemID, "--field", `artifacts='["path/to/deliverable"]'`),
+				)
+			}
+			return fmt.Errorf(errFmtLatch1ArtifactNotFound, err)
 		}
 	}
 
@@ -90,7 +99,11 @@ func (g *AuditorGate) VerifyQASuccess(ctx context.Context, itemID string) error 
 	}
 
 	if len(res.Objects) == 0 {
-		return fmt.Errorf("QA Auditor has not issued a verified QASuccess for %s", itemID)
+		return fmt.Errorf(
+			"QA Auditor has not issued a verified QASuccess for %s (run '%s' or ensure the scheduler daemon is running qa.AuditorService)",
+			itemID,
+			paths.CLIUsage("system", "truth-sentinel", "--once", "--ids", itemID),
+		)
 	}
 
 	// 3. Verify Cryptographic Signature against the TRUSTED key

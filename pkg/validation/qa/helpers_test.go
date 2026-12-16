@@ -65,3 +65,32 @@ func TestQAHelpers_HasStringEvidence(t *testing.T) {
 	// Backward compatibility alias test
 	require.True(t, hasStringEvidence("alias-test"))
 }
+
+func TestQAHelpers_IsTestCaseProvenNumericTypes(t *testing.T) {
+	t.Parallel()
+
+	require.True(t, IsTestCaseProven(map[string]any{
+		objects.FieldKeyStatus:             objects.ObjectStatusComplete,
+		objects.FieldKeyRemainingOpenCount: 0,
+	}))
+	require.True(t, IsTestCaseProven(map[string]any{
+		objects.FieldKeyStatus:             objects.ObjectStatusComplete,
+		objects.FieldKeyRemainingOpenCount: int64(0),
+	}))
+	require.True(t, IsTestCaseProven(map[string]any{
+		objects.FieldKeyStatus:             objects.ObjectStatusComplete,
+		objects.FieldKeyRemainingOpenCount: float64(0),
+	}))
+	require.False(t, IsTestCaseProven(map[string]any{
+		objects.FieldKeyStatus:             objects.ObjectStatusComplete,
+		objects.FieldKeyRemainingOpenCount: int64(1),
+	}))
+	require.False(t, IsTestCaseProven(map[string]any{
+		objects.FieldKeyStatus:             objects.ObjectStatusComplete,
+		objects.FieldKeyRemainingOpenCount: float64(2),
+	}))
+	require.False(t, IsTestCaseProven(map[string]any{
+		objects.FieldKeyStatus:             objects.ObjectStatusComplete,
+		objects.FieldKeyRemainingOpenCount: "bad",
+	}))
+}

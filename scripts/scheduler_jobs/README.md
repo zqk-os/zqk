@@ -118,6 +118,7 @@ zqk object create scheduler_job --file scripts/scheduler_jobs/audit_event_aggreg
 > **Anti-Orphan Discipline**: Running continuous daemons (`max_runtime_seconds: 0`) under timer scheduler loops without supervisor process management causes them to detach under PID 1 when parent tasks terminate, causing hidden resource leaks.
 >
 > **Recommended Lifecycle**:
-> - **Supervised Daemons**: Manage via hostservice / OS supervision (`zqk system start`, LaunchAgent on macOS, systemd user service on Linux).
-> - **One-Shot Evaluation**: For QA audits without long-running daemons, run `zqk system truth-sentinel --once --id <ID>`.
-> - Both templates ship **disabled by default** (`enabled: false`) to prevent accidental orphaned detachments.
+> - **Default Scheduler Daemon**: `zqk scheduler start` / `zqk daemon recycle` already runs the QA Truth Sentinel (`qa.AuditorService`) in-process unless `--minimal` is passed.
+> - **Supervised Daemons**: Manage standalone daemons via hostservice / OS supervision (`zqk system start`, LaunchAgent on macOS, systemd user service on Linux).
+> - **One-Shot Evaluation**: For QA audits and `QASuccess` issuance without long-running daemons, run `zqk system truth-sentinel --once --ids <ID>`.
+> - Both standalone `daemon_exec` templates ship **disabled by default** (`enabled: false`) to prevent accidental orphaned detachments.

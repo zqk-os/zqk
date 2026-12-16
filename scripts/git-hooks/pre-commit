@@ -130,6 +130,25 @@ $STAGED_CAS_FILES
 EOF
 fi
 
+is_hook_timeout_failure() {
+	rc="$1"
+	out_file="$2"
+	out_text="$3"
+	if [ "$rc" -eq 124 ]; then
+		return 0
+	fi
+	if [ -n "$out_file" ] && [ -f "$out_file" ]; then
+		if grep -qiE 'context deadline exceeded|command timed out|idle watchdog deadline' "$out_file"; then
+			return 0
+		fi
+	elif [ -n "$out_text" ]; then
+		if printf '%s' "$out_text" | grep -qiE 'context deadline exceeded|command timed out|idle watchdog deadline'; then
+			return 0
+		fi
+	fi
+	return 1
+}
+
 # 2. Knowledge Kernel CAS & Referential Integrity Gate
 if [ -d "$REPO_ROOT/.zqk/process" ]; then
 	echo "🔍 [ZQK PRE-COMMIT] Verifying Knowledge Kernel integrity..."
@@ -140,22 +159,78 @@ if [ -d "$REPO_ROOT/.zqk/process" ]; then
 			DEFAULT_TIMEOUT="180s"
 		fi
 	fi
-	PRECOMMIT_TIMEOUT="${ZQK_PRECOMMIT_TIMEOUT:-$DEFAULT_TIMEOUT}"
-	if ! "$ZQK_BIN" system check --tier 1 --timeout "$PRECOMMIT_TIMEOUT"; then
+	PRECOMMIT_TIMEOUT="${ZQK_SYSTEM_CHECK_TIMEOUT:-${ZQK_PRECOMMIT_TIMEOUT:-$DEFAULT_TIMEOUT}}"
+	SYSCHECK_LOG="$(mktemp "${TMPDIR:-/tmp}/zqk-precommit-syscheck.XXXXXX" 2>/dev/null || echo "")"
+	SYSCHECK_OUT=""
+	SYSCHECK_RC=0
+	set +e
+	if [ -n "$SYSCHECK_LOG" ]; then
+		"$ZQK_BIN" system check --tier 1 --timeout "$PRECOMMIT_TIMEOUT" >"$SYSCHECK_LOG" 2>&1
+		SYSCHECK_RC=$?
+		cat "$SYSCHECK_LOG"
+	else
+		SYSCHECK_OUT="$("$ZQK_BIN" system check --tier 1 --timeout "$PRECOMMIT_TIMEOUT" 2>&1)"
+		SYSCHECK_RC=$?
+		[ -n "$SYSCHECK_OUT" ] && printf '%s\n' "$SYSCHECK_OUT"
+	fi
+	set -e
+	if [ "$SYSCHECK_RC" -ne 0 ]; then
+		if is_hook_timeout_failure "$SYSCHECK_RC" "$SYSCHECK_LOG" "$SYSCHECK_OUT"; then
+			rm -f "$SYSCHECK_LOG"
+			echo "⏱️  [ZQK PRE-COMMIT] Check timed out! System check exceeded $PRECOMMIT_TIMEOUT (exit $SYSCHECK_RC; not a graph integrity failure)." >&2
+			echo "   Raise the timeout with ZQK_SYSTEM_CHECK_TIMEOUT=5m (or ZQK_PRECOMMIT_TIMEOUT=5m) or update 'system check' in config/command_timeouts.yaml." >&2
+			exit 1
+		fi
+		rm -f "$SYSCHECK_LOG"
 		echo "❌ [ZQK PRE-COMMIT] System check failed! Blocking violations found in kernel graph."
 		echo "   Run '$ZQK_BIN system check --details' to inspect and resolve."
 		exit 1
 	fi
+	rm -f "$SYSCHECK_LOG"
 fi
 
 # 3. Test-Driven Development (TDD) Definition of Done Verification
 if [ -d "$REPO_ROOT/.zqk/process/test_cases" ] || [ -f "$REPO_ROOT/.zqk/state/test_dashboard_lite.json" ]; then
 	echo "⚡ [ZQK PRE-COMMIT] Verifying Test Matrix Definition of Done..."
-	if ! "$ZQK_BIN" test dashboard --check-dod; then
+	DOD_LOG="$(mktemp "${TMPDIR:-/tmp}/zqk-precommit-dod.XXXXXX" 2>/dev/null || echo "")"
+	DOD_OUT=""
+	DOD_RC=0
+	set +e
+	if [ -n "$DOD_LOG" ]; then
+		"$ZQK_BIN" test dashboard --check-dod >"$DOD_LOG" 2>&1
+		DOD_RC=$?
+		cat "$DOD_LOG"
+	else
+		DOD_OUT="$("$ZQK_BIN" test dashboard --check-dod 2>&1)"
+		DOD_RC=$?
+		[ -n "$DOD_OUT" ] && printf '%s\n' "$DOD_OUT"
+	fi
+	set -e
+	if [ "$DOD_RC" -ne 0 ]; then
+		if is_hook_timeout_failure "$DOD_RC" "$DOD_LOG" "$DOD_OUT"; then
+			SATISFIED_BEFORE_TIMEOUT=0
+			if [ -n "$DOD_LOG" ] && [ -f "$DOD_LOG" ]; then
+				if grep -q "Definition of Done SATISFIED" "$DOD_LOG" 2>/dev/null; then
+					SATISFIED_BEFORE_TIMEOUT=1
+				fi
+			elif printf '%s' "$DOD_OUT" | grep -q "Definition of Done SATISFIED" 2>/dev/null; then
+				SATISFIED_BEFORE_TIMEOUT=1
+			fi
+			rm -f "$DOD_LOG"
+			if [ "$SATISFIED_BEFORE_TIMEOUT" -eq 1 ]; then
+				echo "⏱️  [ZQK PRE-COMMIT] Check timed out! Definition of Done check timed out after reporting 'Definition of Done SATISFIED' (exit $DOD_RC; not broken lineage)." >&2
+			else
+				echo "⏱️  [ZQK PRE-COMMIT] Check timed out! Definition of Done check timed out before completing (exit $DOD_RC; not a broken-lineage failure)." >&2
+			fi
+			echo "   Raise the timeout with '$ZQK_BIN test dashboard --check-dod --timeout 5m', update 'test dashboard' in config/command_timeouts.yaml, or check ZQK_PRECOMMIT_TIMEOUT." >&2
+			exit 1
+		fi
+		rm -f "$DOD_LOG"
 		echo "❌ [ZQK PRE-COMMIT] Definition of Done validation failed! Broken lineage detected."
 		echo "   Run '$ZQK_BIN test dashboard' to inspect broken bindings."
 		exit 1
 	fi
+	rm -f "$DOD_LOG"
 fi
 
 # 4. Secret & Credential Leak Scanning Gate

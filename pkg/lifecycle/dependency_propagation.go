@@ -211,7 +211,142 @@ func applyDependencyRefEvent(ctx context.Context, logger *logging.EventLogger, p
 	if !ok || len(updates) == 0 {
 		return
 	}
+	if !statusReactiveCompletionPreconditionsMet(ctx, logger, provider, target, kind, ev, updates) {
+		return
+	}
 	commitStatusReactive(ctx, logger, provider, secCtx, ev, kind, currentStatus, updates)
+}
+
+func statusReactiveCompletionPreconditionsMet(
+	ctx context.Context,
+	logger *logging.EventLogger,
+	provider storage.ObjectStorageProvider,
+	target map[string]any,
+	kind string,
+	ev DependencyRefEvent,
+	updates map[string]any,
+) bool {
+	newStatus, _ := updates[objects.FieldKeyStatus].(string)
+	if newStatus != statusComplete && newStatus != objects.ObjectStatusCompleted {
+		return true
+	}
+	switch kind {
+	case objects.KindRequirement:
+		overrideID := emptyValue
+		if ev.TriggerKind == objects.KindTestCase || (ev.TriggerKind == emptyValue && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(ev.TriggerID)), "TST-")) {
+			overrideID = ev.TriggerID
+		}
+		if !EvaluateRequirementCompletionReady(ctx, provider, target, overrideID, ev.ToState) {
+			logging.FluentEvent(logger).Info("dependency propagation: skip requirement completion — linked criteria or test_cases not complete").
+				String("target_id", ev.TargetID).
+				String("trigger_id", ev.TriggerID).
+				Log()
+			return false
+		}
+	case objects.KindGoal:
+		if !goalLinkedRequirementsComplete(ctx, provider, target, ev) {
+			logging.FluentEvent(logger).Info("dependency propagation: skip goal completion — linked requirements not all complete").
+				String("target_id", ev.TargetID).
+				String("trigger_id", ev.TriggerID).
+				Log()
+			return false
+		}
+	}
+	return true
+}
+
+func goalLinkedRequirementsComplete(
+	ctx context.Context,
+	provider storage.ObjectStorageProvider,
+	goalObj map[string]any,
+	ev DependencyRefEvent,
+) bool {
+	if provider == nil || goalObj == nil {
+		return false
+	}
+	goalID, _ := goalObj[objects.FieldKeyID].(string)
+	goalID = strings.TrimSpace(goalID)
+	if goalID == emptyValue {
+		goalID = strings.TrimSpace(ev.TargetID)
+	}
+	if goalID == emptyValue {
+		return false
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	seen := make(map[string]struct{})
+	var reqIDs []string
+	addReq := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == emptyValue {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		reqIDs = append(reqIDs, id)
+	}
+
+	for _, id := range StringRefsFromAny(goalObj[objects.FieldKeyRequirementRefs]) {
+		addReq(id)
+	}
+
+	reqList, listErr := provider.List(ctx, secCtx, nil, storage.ListFilter{
+		Kind: objects.KindRequirement,
+		Filters: map[string]any{
+			objects.FieldKeyGoalRefs: map[string]any{"$has": goalID},
+		},
+	})
+	if listErr != nil {
+		return false
+	}
+	if reqList != nil {
+		for _, obj := range reqList.Objects {
+			if id, _ := obj[objects.FieldKeyID].(string); id != emptyValue {
+				addReq(id)
+			}
+		}
+	}
+
+	if ev.TriggerKind == objects.KindRequirement || (ev.TriggerKind == emptyValue && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(ev.TriggerID)), "REQ-")) {
+		addReq(ev.TriggerID)
+	}
+
+	if len(reqIDs) == 0 {
+		return false
+	}
+
+	completedCount, archivedCount := 0, 0
+	for _, reqID := range reqIDs {
+		var st string
+		if reqID == ev.TriggerID && isTerminalStatus(ev.ToState) {
+			st = ev.ToState
+		} else {
+			reqObj, err := provider.Read(ctx, secCtx, reqID)
+			if err != nil || reqObj == nil {
+				return false
+			}
+			st, _ = reqObj[objects.FieldKeyStatus].(string)
+		}
+		st = strings.ToLower(strings.TrimSpace(st))
+		switch st {
+		case statusComplete, objects.ObjectStatusCompleted:
+			completedCount++
+		case objects.ObjectStatusArchived:
+			archivedCount++
+		default:
+			return false
+		}
+	}
+	if completedCount == 0 && archivedCount < len(reqIDs) {
+		return false
+	}
+
+	if critIDs := StringRefsFromAny(goalObj[objects.FieldKeyCriteriaRefs]); len(critIDs) > 0 {
+		return areAllLinkedCriteriaSatisfied(ctx, provider, critIDs)
+	}
+	return true
 }
 
 func kindIsStatusReactive(kind string) bool {

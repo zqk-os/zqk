@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"strings"
@@ -18,10 +20,11 @@ import (
 )
 
 type builtinCommandTimeoutRule struct {
-	fragment              string
-	timeout               time.Duration
-	idleShutdown          time.Duration
-	childMaxTimeoutExempt bool
+	fragment                        string
+	timeout                         time.Duration
+	idleShutdown                    time.Duration
+	childMaxTimeoutExempt           bool
+	childMaxTimeoutExemptIfExplicit bool
 }
 
 const (
@@ -112,6 +115,38 @@ var builtinCommandTimeoutRules = []builtinCommandTimeoutRule{
 		idleShutdown:          systemResourceHygieneDefaultIdleShutdown,
 		childMaxTimeoutExempt: true,
 	},
+	{
+		fragment:              "object create",
+		timeout:               60 * time.Second,
+		idleShutdown:          60 * time.Second,
+		childMaxTimeoutExempt: false,
+	},
+	{
+		fragment:                        "object update",
+		timeout:                         2 * time.Minute,
+		idleShutdown:                    5 * time.Minute,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        "object promote",
+		timeout:                         5 * time.Minute,
+		idleShutdown:                    5 * time.Minute,
+		childMaxTimeoutExempt:           true,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:                        "object ref",
+		timeout:                         5 * time.Minute,
+		idleShutdown:                    5 * time.Minute,
+		childMaxTimeoutExempt:           true,
+		childMaxTimeoutExemptIfExplicit: true,
+	},
+	{
+		fragment:              "test dashboard",
+		timeout:               4 * time.Hour,
+		idleShutdown:          1 * time.Hour,
+		childMaxTimeoutExempt: true,
+	},
 }
 
 func findBuiltinCommandTimeoutRule(normalizedCmd string) (builtinCommandTimeoutRule, bool) {
@@ -153,10 +188,230 @@ func isBuiltinChildMaxTimeoutExempt(normalizedCmd string) bool {
 	return ok && r.childMaxTimeoutExempt
 }
 
+func isBuiltinChildMaxTimeoutExemptWithExplicit(normalizedCmd string, timeoutExplicitlySet bool) bool {
+	r, ok := findBuiltinCommandTimeoutRule(normalizedCmd)
+	if !ok {
+		return false
+	}
+	return r.childMaxTimeoutExempt || (r.childMaxTimeoutExemptIfExplicit && timeoutExplicitlySet)
+}
+
+type timeoutSourceKind string
+
+const (
+	timeoutSourceExplicitFlag           timeoutSourceKind = "explicit_flag"
+	timeoutSourceExplicitEnv            timeoutSourceKind = "explicit_env"
+	timeoutSourceExplicitAutoFixMinimum timeoutSourceKind = "auto_fix_minimum"
+	timeoutSourceCommandOverride        timeoutSourceKind = "command_override"
+	timeoutSourceConfigRule             timeoutSourceKind = "config_rule"
+	timeoutSourceBuiltinRule            timeoutSourceKind = "builtin_rule"
+	timeoutSourceMCPConfig              timeoutSourceKind = "mcp_config"
+	timeoutSourceMetricsBaseline        timeoutSourceKind = "metrics_baseline"
+	timeoutSourceSystemCheckDynamic     timeoutSourceKind = "system_check_dynamic"
+	timeoutSourceFallbackDefault        timeoutSourceKind = "fallback_default"
+	timeoutSourceAggressiveRetention    timeoutSourceKind = "aggressive_retention"
+	timeoutSourceSchedulerStopWait      timeoutSourceKind = "scheduler_stop_wait"
+	timeoutSourceChildMaxCap            timeoutSourceKind = "child_max_cap"
+)
+
+type timeoutResolution struct {
+	duration    time.Duration
+	source      timeoutSourceKind
+	rulePattern string
+	configFile  string
+	detail      string
+}
+
+func defaultCommandTimeoutsDisplayPath() string {
+	return filepath.ToSlash(filepath.Join(paths.ConfigDir, paths.CommandTimeoutsConfigFile))
+}
+
+func projectDataCommandTimeoutsDisplayPath() string {
+	return filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.CommandTimeoutsConfigFile))
+}
+
+// CommandTimeoutError describes a command deadline expiration with effective duration,
+// timeout resolution source, optional partial batch state, and actionable remediation guidance.
+type CommandTimeoutError struct {
+	Command      string
+	Duration     time.Duration
+	Resolution   timeoutResolution
+	Message      string
+	PartialState string
+}
+
+// Error returns the formatted timeout error message including partial state if captured.
+func (e *CommandTimeoutError) Error() string {
+	if e == nil {
+		return "command timed out"
+	}
+	if e.PartialState != "" {
+		return e.Message + "\n" + e.PartialState
+	}
+	return e.Message
+}
+
+// ExitCode returns 124 (the standard timeout exit code).
+func (e *CommandTimeoutError) ExitCode() int {
+	return 124
+}
+
+// Unwrap returns context.DeadlineExceeded so errors.Is matches standard deadline checks.
+func (e *CommandTimeoutError) Unwrap() error {
+	return context.DeadlineExceeded
+}
+
+// sourceDescription returns a human-readable attribution for how the effective timeout was chosen.
+func (r timeoutResolution) sourceDescription() string {
+	cfgFile := r.configFile
+	if cfgFile == "" {
+		cfgFile = defaultCommandTimeoutsDisplayPath()
+	}
+	switch r.source {
+	case timeoutSourceExplicitFlag:
+		return "--timeout flag"
+	case timeoutSourceExplicitEnv:
+		return "ZQK_PRECOMMIT_TIMEOUT env var"
+	case timeoutSourceExplicitAutoFixMinimum:
+		if r.detail != "" {
+			return fmt.Sprintf("system check --auto-fix minimum (%s)", r.detail)
+		}
+		return "system check --auto-fix minimum"
+	case timeoutSourceCommandOverride:
+		return "per-command override"
+	case timeoutSourceConfigRule:
+		return fmt.Sprintf("%s rule (pattern %q)", cfgFile, r.rulePattern)
+	case timeoutSourceBuiltinRule:
+		return fmt.Sprintf("built-in default rule (pattern %q)", r.rulePattern)
+	case timeoutSourceMCPConfig:
+		mcpPath := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.MCPDir, paths.MCPConfigFile))
+		if r.detail != "" {
+			return fmt.Sprintf("%s (%s)", mcpPath, r.detail)
+		}
+		return fmt.Sprintf("%s (mcp_server.idle_timeout)", mcpPath)
+	case timeoutSourceMetricsBaseline:
+		if r.detail != "" {
+			return fmt.Sprintf("automatic metrics baseline fallback (no matching rule in %s; %s)", cfgFile, r.detail)
+		}
+		return fmt.Sprintf("automatic metrics baseline fallback (no matching rule in %s)", cfgFile)
+	case timeoutSourceSystemCheckDynamic:
+		if r.detail != "" {
+			return fmt.Sprintf("system check dynamic calculation (%s)", r.detail)
+		}
+		return "system check dynamic calculation"
+	case timeoutSourceAggressiveRetention:
+		return "aggressive retention-tolerance default"
+	case timeoutSourceSchedulerStopWait:
+		return "scheduler stop --wait adjustment"
+	case timeoutSourceChildMaxCap:
+		if r.detail != "" {
+			return fmt.Sprintf("non-parent child-max cap (%s)", r.detail)
+		}
+		return "non-parent child-max cap"
+	default:
+		if r.detail != "" {
+			return fmt.Sprintf("automatic default fallback (no matching rule in %s; %s)", cfgFile, r.detail)
+		}
+		return fmt.Sprintf("automatic default fallback (no matching rule in %s)", cfgFile)
+	}
+}
+
+// suggestTimeoutRulePattern derives a clean config/command_timeouts.yaml pattern from normalizedCmd.
+func suggestTimeoutRulePattern(normalizedCmd string) string {
+	tokens := strings.Fields(normalizedCmd)
+	if len(tokens) == 0 {
+		return ""
+	}
+	start := 0
+	firstBase := strings.ToLower(filepath.Base(tokens[0]))
+	if firstBase == paths.CLICommandNameDefault || firstBase == "zcom" {
+		start = 1
+	}
+	var patternTokens []string
+	for i := start; i < len(tokens) && len(patternTokens) < 3; i++ {
+		tok := tokens[i]
+		if tok == "<arg>" || strings.HasPrefix(tok, "-") {
+			break
+		}
+		patternTokens = append(patternTokens, tok)
+	}
+	if len(patternTokens) == 0 && len(tokens) > start {
+		return tokens[start]
+	}
+	return strings.Join(patternTokens, " ")
+}
+
+// suggestedRaiseDuration computes a concrete, larger timeout duration for remediation hints.
+func suggestedRaiseDuration(current time.Duration) time.Duration {
+	if current < 45*time.Second {
+		return 90 * time.Second
+	}
+	doubled := current * 2
+	if doubled%time.Second != 0 {
+		doubled = doubled.Round(time.Second)
+	}
+	if doubled <= current {
+		return current + 30*time.Second
+	}
+	return doubled
+}
+
+// formatTimeoutError formats a command timeout error with effective duration, source attribution, and fix hint.
+func formatTimeoutError(timeout time.Duration, res timeoutResolution, normalizedCmd string) error {
+	pat := res.rulePattern
+	if pat == "" {
+		pat = suggestTimeoutRulePattern(normalizedCmd)
+	}
+	cfgFile := res.configFile
+	if cfgFile == "" {
+		cfgFile = defaultCommandTimeoutsDisplayPath()
+	}
+	altCfgFile := projectDataCommandTimeoutsDisplayPath()
+	nextTimeout := suggestedRaiseDuration(timeout)
+	var fixHint string
+	switch res.source {
+	case timeoutSourceChildMaxCap:
+		if pat != "" {
+			fixHint = fmt.Sprintf("raise it with --timeout %s and set child_max_timeout_exempt: true (or child_max_timeout_exempt_if_explicit: true) on pattern %q in %s",
+				nextTimeout, pat, cfgFile)
+		} else {
+			fixHint = fmt.Sprintf("raise it with --timeout %s and set child_max_timeout_exempt: true in %s",
+				nextTimeout, cfgFile)
+		}
+	case timeoutSourceConfigRule:
+		fixHint = fmt.Sprintf("raise it with --timeout %s or increase timeout on rule matching %q in %s",
+			nextTimeout, pat, cfgFile)
+	case timeoutSourceExplicitFlag, timeoutSourceExplicitEnv:
+		if pat != "" {
+			fixHint = fmt.Sprintf("raise --timeout %s or configure a rule matching %q in %s (or %s)",
+				nextTimeout, pat, cfgFile, altCfgFile)
+		} else {
+			fixHint = fmt.Sprintf("raise --timeout %s or configure %s (or %s)", nextTimeout, cfgFile, altCfgFile)
+		}
+	default:
+		if pat != "" {
+			fixHint = fmt.Sprintf("raise it with --timeout %s or add a rule matching %q in %s (or %s)",
+				nextTimeout, pat, cfgFile, altCfgFile)
+		} else {
+			fixHint = fmt.Sprintf("raise it with --timeout %s or add a rule to %s (or %s)",
+				nextTimeout, cfgFile, altCfgFile)
+		}
+	}
+	msg := fmt.Sprintf("command timed out after %v: %s (source: %s; fix: %s)",
+		timeout, normalizedCmd, res.sourceDescription(), fixHint)
+	return &CommandTimeoutError{
+		Command:    normalizedCmd,
+		Duration:   timeout,
+		Resolution: res,
+		Message:    msg,
+	}
+}
+
 // commandTimeoutsConfig is the on-disk format for command timeout overrides.
 type commandTimeoutsConfig struct {
 	DefaultMax string               `yaml:"default_max"`
 	Rules      []commandTimeoutRule `yaml:"rules"`
+	sourceFile string               `yaml:"-"`
 }
 
 type commandTimeoutRule struct {
@@ -178,16 +433,21 @@ type commandTimeoutRule struct {
 	IdleShutdownDuration string `yaml:"idle_shutdown_duration,omitempty"`
 }
 
-// getTimeoutForCommand gets the timeout for a command based on metrics
-// args are passed for dynamic calculation (e.g., system check needs object count estimation)
+// getTimeoutForCommand gets the timeout for a command based on rules and metrics.
+// args are passed for dynamic calculation (e.g., system check needs object count estimation).
 func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) time.Duration {
+	return h.resolveTimeoutForCommand(normalizedCmd, args).duration
+}
+
+// resolveTimeoutForCommand resolves the effective timeout and its exact source for a command.
+func (h *TimeoutHook) resolveTimeoutForCommand(normalizedCmd string, args []string) timeoutResolution {
 	if h == nil {
-		return 0
+		return timeoutResolution{duration: 0, source: timeoutSourceFallbackDefault}
 	}
 	var commandTimeoutsCopy map[string]time.Duration
 	var maxTimeout time.Duration
 	var metricsStore MetricsStore
-	_ = concurrency.RunInRLockWithLogger(
+	if lockErr := concurrency.RunInRLockWithLogger(
 		&h.mu, LockNameTimeoutHookGetTimeoutCopy, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			commandTimeoutsCopy = make(map[string]time.Duration, len(h.commandTimeouts))
@@ -198,199 +458,175 @@ func (h *TimeoutHook) getTimeoutForCommand(normalizedCmd string, args []string) 
 			metricsStore = h.metricsStore
 			return nil
 		},
-	)
+	); lockErr != nil && h.logger != nil {
+		h.logger.LogWarning("Failed to lock timeout hook for command resolution", logging.Error(lockErr))
+	}
 
-	// Check for command-specific timeout first (highest priority) using snapshot from lock.
 	if timeout, exists := commandTimeoutsCopy[normalizedCmd]; exists {
-		return timeout
+		return timeoutResolution{duration: timeout, source: timeoutSourceCommandOverride}
 	}
-
-	// Pattern-based timeouts from config/command_timeouts.yaml
-	if timeout := h.getTimeoutFromCommandTimeoutsConfig(normalizedCmd, maxTimeout); timeout > 0 {
-		return timeout
-	}
-
-	// Built-in fallbacks for long-running agent commands when config/command_timeouts.yaml is absent
-	// (e.g. consumer repos): prevents short metrics baselines from clamping to the 10s floor.
-	if fallbackTimeout, ok := builtinDefaultTimeout(normalizedCmd); ok {
-		if maxTimeout > 0 && fallbackTimeout > maxTimeout {
-			return maxTimeout
+	if match := h.matchCommandTimeoutsConfig(normalizedCmd, maxTimeout); match.ok {
+		return timeoutResolution{
+			duration:    match.duration,
+			source:      timeoutSourceConfigRule,
+			rulePattern: match.pattern,
+			configFile:  match.configFile,
 		}
-		return fallbackTimeout
 	}
-
-	// MCP long-lived processes: timeout from .zqk/mcp/config.yaml (mcp_server.idle_timeout),
-	// not command_timeouts.yaml. Includes mcp daemon/proxy (TCP ship path), not only mcp serve.
-	if strings.Contains(normalizedCmd, "mcp serve") ||
-		strings.Contains(normalizedCmd, "mcp daemon") ||
-		strings.Contains(normalizedCmd, "mcp proxy") ||
-		strings.Contains(normalizedCmd, "mcp supervise") ||
-		strings.Contains(normalizedCmd, "mcp ide-adapter") ||
-		strings.Contains(normalizedCmd, "mcp cursor-adapter") {
-		mcpTimeout, isDisabled := h.getMCPIdleTimeout()
-		if isDisabled {
-			// Timeout is disabled (idle_timeout: "0") - return a very large duration
-			// that will be treated as infinite by wrapCommandWithResettableTimeout
-			if h.logger != nil {
-				h.logger.LogDebug("MCP idle timeout is disabled (idle_timeout: \"0\")",
-					logging.String("command", normalizedCmd))
-			}
-			config := h.getTimeoutConfig()
-			return config.InfiniteTimeout
+	if rule, ok := findBuiltinCommandTimeoutRule(normalizedCmd); ok && rule.timeout > 0 {
+		timeout := rule.timeout
+		if maxTimeout > 0 && timeout > maxTimeout {
+			timeout = maxTimeout
 		}
-		if mcpTimeout > 0 {
-			// Log that we're using MCP config timeout (for debugging)
-			if h.logger != nil {
-				h.logger.LogDebug("Using MCP config idle timeout",
-					logging.String("command", normalizedCmd),
-					logging.String("timeout", mcpTimeout.String()))
-			}
-			return mcpTimeout
+		return timeoutResolution{
+			duration:    timeout,
+			source:      timeoutSourceBuiltinRule,
+			rulePattern: rule.fragment,
 		}
-		// If MCP config read failed or not set, continue to fallback
 	}
-
+	if res, handled := h.resolveMCPCommandTimeout(normalizedCmd); handled {
+		return res
+	}
 	if metricsStore == nil {
-		return maxTimeout
+		return timeoutResolution{duration: maxTimeout, source: timeoutSourceFallbackDefault}
 	}
 
 	metrics, err := metricsStore.GetCommandMetrics(normalizedCmd)
 	if err != nil || metrics == nil {
-		return maxTimeout
+		return timeoutResolution{duration: maxTimeout, source: timeoutSourceFallbackDefault}
 	}
+	return h.resolveTimeoutFromMetrics(normalizedCmd, args, maxTimeout, metrics)
+}
 
-	// Calculate timeout based on baseline + margin
-	// Use baseline * 3 as timeout (allows for variance, but prevents runaway timeouts)
-	// CRITICAL: Only use baseline from successful runs (timed-out runs don't affect baseline)
-	// Cap timeout growth to prevent runaway scenarios
-	if metrics.BaselineDuration > 0 {
-		// Use baseline * 3 for more generous timeout (was * 2)
-		// This prevents premature timeouts while still having a reasonable limit
-		timeout := metrics.BaselineDuration * 3
-		if timeout > maxTimeout {
-			return maxTimeout
+func (h *TimeoutHook) resolveMCPCommandTimeout(normalizedCmd string) (timeoutResolution, bool) {
+	if !isMCPLongLivedCommand(normalizedCmd) {
+		return timeoutResolution{}, false
+	}
+	mcpTimeout, isDisabled := h.getMCPIdleTimeout()
+	if isDisabled {
+		if h.logger != nil {
+			h.logger.LogDebug("MCP idle timeout is disabled (idle_timeout: \"0\")",
+				logging.String("command", normalizedCmd))
 		}
-		// For "system check" commands, calculate timeout dynamically based on estimated object count
-		// This matches the calculation in async_check.go for consistency
+		return timeoutResolution{
+			duration: h.getTimeoutConfig().InfiniteTimeout,
+			source:   timeoutSourceMCPConfig,
+			detail:   "idle_timeout=0",
+		}, true
+	}
+	if mcpTimeout > 0 {
+		if h.logger != nil {
+			h.logger.LogDebug("Using MCP config idle timeout",
+				logging.String("command", normalizedCmd),
+				logging.String("timeout", mcpTimeout.String()))
+		}
+		return timeoutResolution{
+			duration: mcpTimeout,
+			source:   timeoutSourceMCPConfig,
+		}, true
+	}
+	return timeoutResolution{}, false
+}
+
+func (h *TimeoutHook) resolveTimeoutFromMetrics(normalizedCmd string, args []string, maxTimeout time.Duration, metrics *CommandMetrics) timeoutResolution {
+	if metrics.BaselineDuration <= 0 {
 		if strings.Contains(normalizedCmd, "system check") {
-			// Estimate object count from command args
-			estimatedObjectCount := h.estimateObjectCountForSystemCheck(args)
-
-			// Scale default timeout proportionally to discovered object volume: max(30s, object_count * 10ms) (GH-1018)
-			volumeScaledTimeout := time.Duration(estimatedObjectCount) * 10 * time.Millisecond
-			if volumeScaledTimeout < 30*time.Second {
-				volumeScaledTimeout = 30 * time.Second
-			}
-
-			// Use same calculation as async_check.go with config values
-			config := h.getTimeoutConfig()
-			workerCount := config.SystemCheckTimeoutConfig.WorkerCount
-			if workerCount <= 0 {
-				workerCount = 1
-			}
-			estimatedTime := time.Duration(estimatedObjectCount) * config.SystemCheckTimeoutConfig.BaseTimePerObject / time.Duration(workerCount)
-			// Add safety margin + overhead for enqueueing and result collection
-			dynamicTimeout := time.Duration(float64(estimatedTime)*config.SystemCheckTimeoutConfig.SafetyMargin) + config.SystemCheckTimeoutConfig.Overhead
-			if volumeScaledTimeout > dynamicTimeout {
-				dynamicTimeout = volumeScaledTimeout
-			}
-
-			// Use the larger of: baseline-based timeout or dynamic calculation
-			// This ensures we don't timeout prematurely for bulk operations
-			if dynamicTimeout > timeout {
-				timeout = dynamicTimeout
-			}
-
-			// CRITICAL: If --auto-fix is used, enforce minimum 2-minute timeout
-			// Metrics show 100% error rate for --auto-fix with short timeouts (30s, 60s)
-			// Auto-fix operations require time to apply fixes, so short timeouts always fail
-			if strings.Contains(normalizedCmd, "--auto-fix") {
-				minAutoFixTimeout := 2 * time.Minute
-				if timeout < minAutoFixTimeout {
-					timeout = minAutoFixTimeout
-				}
-			}
-
-			// Apply reasonable bounds from config
-			if timeout < config.SystemCheckTimeoutConfig.MinTimeout {
-				timeout = config.SystemCheckTimeoutConfig.MinTimeout
-			}
-			// Floor so a low baseline (e.g. 93s → 3x = 4m40s) doesn't kill long-running checks
-			if minReasonable := time.Duration(config.SystemCheckTimeoutConfig.MinReasonableMinutes) * time.Minute; minReasonable > 0 && timeout < minReasonable {
-				timeout = minReasonable
-			}
-			if timeout > config.SystemCheckTimeoutConfig.MaxTimeout {
-				timeout = config.SystemCheckTimeoutConfig.MaxTimeout
-			}
-			if timeout > maxTimeout {
-				timeout = maxTimeout
-			}
-			return timeout
+			return h.resolveSystemCheckTimeout(normalizedCmd, args, maxTimeout, 0)
 		}
-
-		// For non-system-check commands, use standard timeout calculation
-		// Cap maximum timeout growth to prevent runaway scenarios
-		// CRITICAL: For "mcp serve" commands, skip the 5-minute cap if MCP config read failed
-		// This ensures server commands can use longer timeouts when needed
-		// Only apply cap to non-server commands
-		if !strings.Contains(normalizedCmd, "mcp serve") {
-			// Even with baseline * 3, don't let it grow beyond reasonable limit unless maxTimeout is higher
-			config := h.getTimeoutConfig()
-			maxReasonableTimeout := config.DefaultTimeoutBounds.MaxReasonableTimeout
-			if maxTimeout < maxReasonableTimeout {
-				maxReasonableTimeout = maxTimeout
-			}
-			if timeout > maxReasonableTimeout {
-				return maxReasonableTimeout
-			}
-		}
-
-		// Minimum timeout for all commands (safety net)
-		config := h.getTimeoutConfig()
-		minTimeout := config.DefaultTimeoutBounds.MinTimeout
-		if timeout < minTimeout {
-			return minTimeout
-		}
-		return timeout
+		return timeoutResolution{duration: maxTimeout, source: timeoutSourceFallbackDefault}
 	}
 
-	// No baseline available - for "system check", use dynamic calculation
+	timeout := metrics.BaselineDuration * 3
+	if timeout > maxTimeout {
+		return timeoutResolution{
+			duration: maxTimeout,
+			source:   timeoutSourceMetricsBaseline,
+			detail:   fmt.Sprintf("capped to max %v", maxTimeout),
+		}
+	}
 	if strings.Contains(normalizedCmd, "system check") {
-		config := h.getTimeoutConfig()
-		estimatedObjectCount := h.estimateObjectCountForSystemCheck(args)
-
-		// Scale default timeout proportionally to discovered object volume: max(30s, object_count * 10ms) (GH-1018)
-		volumeScaledTimeout := time.Duration(estimatedObjectCount) * 10 * time.Millisecond
-		if volumeScaledTimeout < 30*time.Second {
-			volumeScaledTimeout = 30 * time.Second
-		}
-
-		workerCount := config.SystemCheckTimeoutConfig.WorkerCount
-		if workerCount <= 0 {
-			workerCount = 1
-		}
-		estimatedTime := time.Duration(estimatedObjectCount) * config.SystemCheckTimeoutConfig.BaseTimePerObject / time.Duration(workerCount)
-		timeout := time.Duration(float64(estimatedTime)*config.SystemCheckTimeoutConfig.SafetyMargin) + config.SystemCheckTimeoutConfig.Overhead
-		if volumeScaledTimeout > timeout {
-			timeout = volumeScaledTimeout
-		}
-
-		if timeout < config.SystemCheckTimeoutConfig.MinTimeout {
-			timeout = config.SystemCheckTimeoutConfig.MinTimeout
-		}
-		if minReasonable := time.Duration(config.SystemCheckTimeoutConfig.MinReasonableMinutes) * time.Minute; minReasonable > 0 && timeout < minReasonable {
-			timeout = minReasonable
-		}
-		if timeout > config.SystemCheckTimeoutConfig.MaxTimeout {
-			timeout = config.SystemCheckTimeoutConfig.MaxTimeout
-		}
-		if timeout > maxTimeout {
-			timeout = maxTimeout
-		}
-		return timeout
+		return h.resolveSystemCheckTimeout(normalizedCmd, args, maxTimeout, metrics.BaselineDuration)
 	}
 
-	return maxTimeout
+	config := h.getTimeoutConfig()
+	if !strings.Contains(normalizedCmd, "mcp serve") {
+		maxReasonableTimeout := config.DefaultTimeoutBounds.MaxReasonableTimeout
+		if maxTimeout < maxReasonableTimeout {
+			maxReasonableTimeout = maxTimeout
+		}
+		if timeout > maxReasonableTimeout {
+			return timeoutResolution{
+				duration: maxReasonableTimeout,
+				source:   timeoutSourceMetricsBaseline,
+				detail:   fmt.Sprintf("3x baseline %v clamped to %v", metrics.BaselineDuration, maxReasonableTimeout),
+			}
+		}
+	}
+	minTimeout := config.DefaultTimeoutBounds.MinTimeout
+	if timeout < minTimeout {
+		return timeoutResolution{
+			duration: minTimeout,
+			source:   timeoutSourceMetricsBaseline,
+			detail:   fmt.Sprintf("3x baseline %v floored at %v", metrics.BaselineDuration, minTimeout),
+		}
+	}
+	return timeoutResolution{
+		duration: timeout,
+		source:   timeoutSourceMetricsBaseline,
+		detail:   fmt.Sprintf("3x baseline %v", metrics.BaselineDuration),
+	}
+}
+
+func (h *TimeoutHook) resolveSystemCheckTimeout(normalizedCmd string, args []string, maxTimeout, baseline time.Duration) timeoutResolution {
+	config := h.getTimeoutConfig()
+	estimatedObjectCount := h.estimateObjectCountForSystemCheck(args)
+
+	volumeScaledTimeout := time.Duration(estimatedObjectCount) * 10 * time.Millisecond
+	if volumeScaledTimeout < 30*time.Second {
+		volumeScaledTimeout = 30 * time.Second
+	}
+
+	workerCount := config.SystemCheckTimeoutConfig.WorkerCount
+	if workerCount <= 0 {
+		workerCount = 1
+	}
+	estimatedTime := time.Duration(estimatedObjectCount) * config.SystemCheckTimeoutConfig.BaseTimePerObject / time.Duration(workerCount)
+	timeout := time.Duration(float64(estimatedTime)*config.SystemCheckTimeoutConfig.SafetyMargin) + config.SystemCheckTimeoutConfig.Overhead
+	if volumeScaledTimeout > timeout {
+		timeout = volumeScaledTimeout
+	}
+
+	detail := "volume-scaled default"
+	if baseline > 0 {
+		detail = fmt.Sprintf("baseline=%v", baseline)
+		if baselineTimeout := baseline * 3; baselineTimeout > timeout {
+			timeout = baselineTimeout
+		}
+		if strings.Contains(normalizedCmd, "--auto-fix") {
+			minAutoFixTimeout := 2 * time.Minute
+			if timeout < minAutoFixTimeout {
+				timeout = minAutoFixTimeout
+			}
+		}
+	}
+
+	if timeout < config.SystemCheckTimeoutConfig.MinTimeout {
+		timeout = config.SystemCheckTimeoutConfig.MinTimeout
+	}
+	if minReasonable := time.Duration(config.SystemCheckTimeoutConfig.MinReasonableMinutes) * time.Minute; minReasonable > 0 && timeout < minReasonable {
+		timeout = minReasonable
+	}
+	if timeout > config.SystemCheckTimeoutConfig.MaxTimeout {
+		timeout = config.SystemCheckTimeoutConfig.MaxTimeout
+	}
+	if timeout > maxTimeout {
+		timeout = maxTimeout
+	}
+	return timeoutResolution{
+		duration: timeout,
+		source:   timeoutSourceSystemCheckDynamic,
+		detail:   detail,
+	}
 }
 
 // loadCommandTimeoutsConfig reads config/command_timeouts.yaml. Returns nil if missing.
@@ -405,12 +641,23 @@ func (h *TimeoutHook) loadCommandTimeoutsConfig() *commandTimeoutsConfig {
 	if projectRoot == emptyValue {
 		return nil
 	}
-	files := []string{
-		filepath.Join(projectRoot, paths.ConfigDir, paths.CommandTimeoutsConfigFile),
+	candidates := []struct {
+		abs     string
+		display string
+	}{
+		{
+			abs:     filepath.Join(projectRoot, paths.ConfigDir, paths.CommandTimeoutsConfigFile),
+			display: defaultCommandTimeoutsDisplayPath(),
+		},
+		{
+			abs:     filepath.Join(projectRoot, paths.ProjectDataDir, paths.CommandTimeoutsConfigFile),
+			display: projectDataCommandTimeoutsDisplayPath(),
+		},
 	}
-	cfg, _ := commandTimeouts.Load(projectRoot, stampmemo.OfAll(files...), func() (*commandTimeoutsConfig, error) {
-		for _, base := range files {
-			data, err := fileutil.ReadFile(base)
+	files := []string{candidates[0].abs, candidates[1].abs}
+	cfg, loadErr := commandTimeouts.Load(projectRoot, stampmemo.OfAll(files...), func() (*commandTimeoutsConfig, error) {
+		for _, cand := range candidates {
+			data, err := fileutil.ReadFile(cand.abs)
 			if err != nil {
 				continue
 			}
@@ -418,10 +665,14 @@ func (h *TimeoutHook) loadCommandTimeoutsConfig() *commandTimeoutsConfig {
 			if yaml.Unmarshal(data, &parsed) != nil {
 				continue
 			}
+			parsed.sourceFile = cand.display
 			return &parsed, nil
 		}
 		return nil, nil
 	})
+	if loadErr != nil {
+		return nil
+	}
 	return cfg
 }
 
@@ -440,15 +691,27 @@ func findMatchingRule(normalizedCmd string, cfg *commandTimeoutsConfig) *command
 	return nil
 }
 
+type timeoutRuleMatch struct {
+	duration   time.Duration
+	pattern    string
+	configFile string
+	ok         bool
+}
+
 // getTimeoutFromCommandTimeoutsConfig returns a timeout if the normalized command matches any rule
 // in config/command_timeouts.yaml. First match wins. Returns 0 if no match.
 func (h *TimeoutHook) getTimeoutFromCommandTimeoutsConfig(normalizedCmd string, maxTimeout time.Duration) time.Duration {
+	return h.matchCommandTimeoutsConfig(normalizedCmd, maxTimeout).duration
+}
+
+// matchCommandTimeoutsConfig returns the matched timeout duration, rule pattern, and source file.
+func (h *TimeoutHook) matchCommandTimeoutsConfig(normalizedCmd string, maxTimeout time.Duration) timeoutRuleMatch {
 	if h == nil {
-		return 0
+		return timeoutRuleMatch{}
 	}
 	cfg := h.loadCommandTimeoutsConfig()
 	if cfg == nil {
-		return 0
+		return timeoutRuleMatch{}
 	}
 	for i := range cfg.Rules {
 		rule := &cfg.Rules[i]
@@ -465,9 +728,14 @@ func (h *TimeoutHook) getTimeoutFromCommandTimeoutsConfig(normalizedCmd string, 
 		if maxTimeout > 0 && d > maxTimeout {
 			d = maxTimeout
 		}
-		return d
+		return timeoutRuleMatch{
+			duration:   d,
+			pattern:    rule.Pattern,
+			configFile: cfg.sourceFile,
+			ok:         true,
+		}
 	}
-	return 0
+	return timeoutRuleMatch{}
 }
 
 // isChildMaxTimeoutExempt reports whether the command should bypass the childMaxTimeout cap
@@ -475,7 +743,7 @@ func (h *TimeoutHook) getTimeoutFromCommandTimeoutsConfig(normalizedCmd string, 
 //   - ChildMaxTimeoutExempt: always exempt (e.g. test run --all)
 //   - ChildMaxTimeoutExemptIfExplicit: exempt only when the caller passed --timeout explicitly
 func (h *TimeoutHook) isChildMaxTimeoutExempt(normalizedCmd string, timeoutExplicitlySet bool) bool {
-	if isBuiltinChildMaxTimeoutExempt(normalizedCmd) {
+	if isBuiltinChildMaxTimeoutExemptWithExplicit(normalizedCmd, timeoutExplicitlySet) {
 		return true
 	}
 	if h == nil {
@@ -492,28 +760,43 @@ func (h *TimeoutHook) isChildMaxTimeoutExempt(normalizedCmd string, timeoutExpli
 // getIdleShutdownDuration returns the idle watchdog window for the command, falling back to
 // defaultDuration when no rule matches or no IdleShutdownDuration is configured.
 func (h *TimeoutHook) getIdleShutdownDuration(normalizedCmd string, defaultDuration time.Duration) time.Duration {
-	if h == nil {
-		if fallbackIdle, ok := builtinDefaultIdleShutdown(normalizedCmd); ok {
-			return fallbackIdle
+	res := h.resolveIdleShutdownDuration(normalizedCmd, defaultDuration)
+	return res.duration
+}
+
+// resolveIdleShutdownDuration returns the idle watchdog duration and its exact configuration source.
+func (h *TimeoutHook) resolveIdleShutdownDuration(normalizedCmd string, defaultDuration time.Duration) timeoutResolution {
+	fallback := func() timeoutResolution {
+		if rule, ok := findBuiltinCommandTimeoutRule(normalizedCmd); ok && rule.idleShutdown > 0 {
+			return timeoutResolution{
+				duration:    rule.idleShutdown,
+				source:      timeoutSourceBuiltinRule,
+				rulePattern: rule.fragment,
+			}
 		}
-		return defaultDuration
+		return timeoutResolution{
+			duration: defaultDuration,
+			source:   timeoutSourceFallbackDefault,
+		}
+	}
+	if h == nil {
+		return fallback()
 	}
 	cfg := h.loadCommandTimeoutsConfig()
 	rule := findMatchingRule(normalizedCmd, cfg)
 	if rule == nil || rule.IdleShutdownDuration == emptyValue {
-		if fallbackIdle, ok := builtinDefaultIdleShutdown(normalizedCmd); ok {
-			return fallbackIdle
-		}
-		return defaultDuration
+		return fallback()
 	}
 	d, err := time.ParseDuration(rule.IdleShutdownDuration)
 	if err != nil || d <= 0 {
-		if fallbackIdle, ok := builtinDefaultIdleShutdown(normalizedCmd); ok {
-			return fallbackIdle
-		}
-		return defaultDuration
+		return fallback()
 	}
-	return d
+	return timeoutResolution{
+		duration:    d,
+		source:      timeoutSourceConfigRule,
+		rulePattern: rule.Pattern,
+		configFile:  cfg.sourceFile,
+	}
 }
 
 // findProjectRoot walks up from cwd until it finds a directory containing .zqk; returns "" if not found.
@@ -543,7 +826,7 @@ func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
 		return 0, false
 	}
 	configPath := paths.MCPConfigPath(projectRoot)
-	memo, _ := mcpIdleTimeouts.Load(projectRoot, stampmemo.Of(configPath), func() (mcpIdleMemo, error) {
+	memo, loadErr := mcpIdleTimeouts.Load(projectRoot, stampmemo.Of(configPath), func() (mcpIdleMemo, error) {
 		data, err := fileutil.ReadFile(configPath)
 		if err != nil {
 			return mcpIdleMemo{}, nil
@@ -568,6 +851,9 @@ func (h *TimeoutHook) getMCPIdleTimeout() (time.Duration, bool) {
 		}
 		return mcpIdleMemo{timeout: d}, nil
 	})
+	if loadErr != nil {
+		return 0, false
+	}
 	return memo.timeout, memo.disabled
 }
 
@@ -631,7 +917,7 @@ func (h *TimeoutHook) getBaselineDuration(normalizedCmd string) time.Duration {
 		return 0
 	}
 	var d time.Duration
-	_ = concurrency.RunInRLockWithLogger(
+	if lockErr := concurrency.RunInRLockWithLogger(
 		&h.mu, LockNameTimeoutHookBaselineDuration, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			if h.metricsStore == nil {
@@ -644,6 +930,8 @@ func (h *TimeoutHook) getBaselineDuration(normalizedCmd string) time.Duration {
 			d = metrics.BaselineDuration
 			return nil
 		},
-	)
+	); lockErr != nil && h.logger != nil {
+		h.logger.LogWarning("Failed to lock timeout hook for baseline lookup", logging.Error(lockErr))
+	}
 	return d
 }

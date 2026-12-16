@@ -3,6 +3,7 @@ package object
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -27,6 +28,11 @@ const (
 	promoteFormatFlag                  = "format"
 	promoteFormatJSON                  = "json"
 	promoteFormatYAML                  = "yaml"
+	promoteArtifactsExampleFlagValue   = `'artifacts=["path/to/deliverable"]'`
+	promoteArtifactsBlockerMsgFmt      = "%s: deliverable artifacts check failed (populate 'artifacts' via '%s'): %v"
+	promoteQASuccessBlockerMsgFmt      = "%s: qa_success verification failed (run '%s' or ensure scheduler daemon runs qa.AuditorService / SCH-truth-sentinel): %v"
+	promoteArtifactsHintFmt            = "populate the 'artifacts' field via '%s' before promoting to complete"
+	promoteQASuccessHintFmt            = "issue QASuccess via '%s' (or ensure scheduler daemon runs qa.AuditorService / SCH-truth-sentinel) before promoting to complete"
 )
 
 // PromoteDryRunStep captures the non-mutating topological preview for a single object.
@@ -355,7 +361,7 @@ func evaluateDryRunCandidate(
 				objects.GetGlobalStatusChecker().IsWorkDone(target.kind, candidate) {
 				gate := qa.NewAuditorGateForProject(proc.Storage(), proc.ProjectRoot())
 				if err := gate.VerifyComplete(ctx, target.id); err != nil {
-					return false, fmt.Sprintf("%s: qa_success verification failed: %v", candidate, err), nil
+					return false, formatCompleteGateFailure(target.id, candidate, err), nil
 				}
 			}
 			return true, "", nil
@@ -426,11 +432,46 @@ func buildFixHintForValidationError(id string, ve validation.ValidationError) st
 	}
 }
 
+func isDeliverableArtifactsLatchError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, qa.ErrMissingDeliverables) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "latch 1") ||
+		strings.Contains(lower, strings.ToLower(qa.ReasonMissingArtifacts)) ||
+		strings.Contains(lower, "artifact file")
+}
+
+func formatCompleteGateFailure(id, contextLabel string, err error) string {
+	if isDeliverableArtifactsLatchError(err) {
+		return fmt.Sprintf(promoteArtifactsBlockerMsgFmt,
+			contextLabel,
+			paths.CLIUsage("object", "update", id, "--field", promoteArtifactsExampleFlagValue),
+			err,
+		)
+	}
+	return fmt.Sprintf(promoteQASuccessBlockerMsgFmt,
+		contextLabel,
+		paths.CLIUsage("system", "truth-sentinel", "--once", "--ids", id),
+		err,
+	)
+}
+
 func buildFixHintFromBlockerText(id, blocker string) string {
 	lower := strings.ToLower(blocker)
 	switch {
-	case strings.Contains(lower, "qa_success"):
-		return fmt.Sprintf("complete QA verification via '%s' before promoting to complete", paths.CLIUsage("qa", "verify", id))
+	case strings.Contains(lower, strings.ToLower(qa.ReasonMissingArtifacts)) ||
+		strings.Contains(lower, "latch 1") ||
+		strings.Contains(lower, "deliverable artifacts") ||
+		strings.Contains(lower, "artifact file"):
+		return fmt.Sprintf(promoteArtifactsHintFmt,
+			paths.CLIUsage("object", "update", id, "--field", promoteArtifactsExampleFlagValue))
+	case strings.Contains(lower, "qa_success") || strings.Contains(lower, "qasuccess"):
+		return fmt.Sprintf(promoteQASuccessHintFmt,
+			paths.CLIUsage("system", "truth-sentinel", "--once", "--ids", id))
 	case strings.Contains(lower, "cross-plane") || strings.Contains(lower, "draft plane"):
 		return fmt.Sprintf("promote referenced draft objects first or re-run '%s'", paths.CLIUsage("object", "promote", id, "--family"))
 	case strings.Contains(lower, "not found"):

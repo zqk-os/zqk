@@ -48,6 +48,9 @@ func TestAdoptionSprint3_CIAuditWorkflow(t *testing.T) {
 	if parsed["name"] == nil || !strings.Contains(parsed["name"].(string), "Guardrail") {
 		t.Fatalf("workflow name unexpected: %v", parsed["name"])
 	}
+	if strings.Contains(string(workflowBytes), "truth-sentinel --once\n") {
+		t.Fatalf("workflow template must not invoke truth-sentinel --once without --ids")
+	}
 
 	// Verify formula contents
 	formulaBytes, err := fileutil.ReadFile(res.FormulaPath)

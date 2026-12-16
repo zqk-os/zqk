@@ -60,7 +60,7 @@ In the ZQK open-core architecture, domain capabilities are decomposed into modul
 
 1. **Diff-Scoped Baseline Subtraction (`pkg/validation/qa`):**
    When auditing deliverable-bearing objects (such as backlog items) that declare `commit_hashes`, `ASTAuditor` baselines violations introduced before those commits and scopes failure blocking to newly introduced or unsubtracted AST disparities, failing closed to a whole-file audit when git baseline diffs are unavailable.
-2. **Per-ID Verdict Reporting (`zqk system truth-sentinel --once`):**
-   Running `zqk system truth-sentinel --once --ids <id>` emits a structured verdict per audited ID: either `QASuccess issued` when structural and verification preconditions pass, or `QASuccess withheld: <reason>` surfacing the exact AST disparity or missing test proof.
+2. **Per-ID Verdict Reporting & `QASuccess` Issuance (`zqk system truth-sentinel --once`):**
+   Ensure deliverable-bearing items declare existing files in `artifacts` (`zqk object update <id> --field 'artifacts=["path/to/deliverable"]'`). Running `zqk system truth-sentinel --once --ids <id>` emits a structured verdict per audited ID: either `QASuccess issued` when structural and verification preconditions pass, or `QASuccess withheld: <reason>` surfacing the exact AST disparity, missing `artifacts`, or missing test proof. The scheduler daemon (`zqk scheduler start` / `zqk daemon recycle`) also runs the Truth Sentinel (`qa.AuditorService`) in-process unless `--minimal` is passed.
 3. **Commit Evidence Hygiene:**
    Delivered backlog items must cite non-merge commits reachable from the target integration branch that modify artifacts outside the process store so automated QA attestation and closure remain deterministic.

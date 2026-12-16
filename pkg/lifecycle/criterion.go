@@ -4,6 +4,7 @@ package lifecycle
 
 import (
 	"context"
+	"strings"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
@@ -297,8 +298,98 @@ func TryEmitAllBacklogItemsCompleteForMilestone(ctx context.Context, projectRoot
 	completeObjectAndEmitShockwaves(ctx, provider, projectRoot, objects.KindMilestone, milestoneID, st, "milestone all backlog complete")
 }
 
-// TryEmitForTestCasesContainingCriterion lists test cases whose criteria_refs include criterionID,
-// decrements their remaining_open_count, and auto-transitions the test_case to complete when 0.
+// EvaluateTestCaseCriteriaProgress inspects every criterion in a test_case's criteria_refs
+// and returns (openCount, totalCount, allTerminal). Fail-closes (allTerminal=false) when
+// criteria_refs is empty or any linked criterion cannot be read or is non-terminal.
+func EvaluateTestCaseCriteriaProgress(ctx context.Context, provider storage.ObjectStorageProvider, tc map[string]any) (openCount int, totalCount int, allTerminal bool) {
+	if provider == nil || tc == nil {
+		return 0, 0, false
+	}
+	critIDs := StringRefsFromAny(tc[objects.FieldKeyCriteriaRefs])
+	if len(critIDs) == 0 {
+		return 0, 0, false
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	seen := make(map[string]struct{}, len(critIDs))
+	for _, cid := range critIDs {
+		cid = strings.TrimSpace(cid)
+		if cid == emptyValue {
+			continue
+		}
+		if _, dup := seen[cid]; dup {
+			continue
+		}
+		seen[cid] = struct{}{}
+		totalCount++
+		co, err := provider.Read(ctx, secCtx, cid)
+		if err != nil || co == nil {
+			openCount++
+			continue
+		}
+		st, _ := co[objects.FieldKeyStatus].(string)
+		if st != objects.ObjectStatusComplete && st != objects.ObjectStatusArchived {
+			openCount++
+		}
+	}
+	return openCount, totalCount, totalCount > 0 && openCount == 0
+}
+
+func collectTestCasesForCriterion(ctx context.Context, provider storage.ObjectStorageProvider, criterionID string) ([]map[string]any, bool) {
+	secCtx := pkgctx.NewSystemSecurityContext()
+	filter := storage.ListFilter{
+		Kind: objects.KindTestCase,
+		Filters: map[string]any{
+			objects.FieldKeyCriteriaRefs: map[string]any{"$has": criterionID},
+		},
+	}
+	seen := make(map[string]struct{})
+	var testCases []map[string]any
+
+	result, listErr := provider.List(ctx, secCtx, nil, filter)
+	if listErr == nil && result != nil {
+		for _, tc := range result.Objects {
+			tcID, _ := tc[objects.FieldKeyID].(string)
+			tcID = strings.TrimSpace(tcID)
+			if tcID == emptyValue {
+				continue
+			}
+			if _, ok := seen[tcID]; ok {
+				continue
+			}
+			seen[tcID] = struct{}{}
+			testCases = append(testCases, tc)
+		}
+	}
+
+	critObj, readErr := provider.Read(ctx, secCtx, criterionID)
+	if readErr == nil && critObj != nil {
+		for _, tcID := range StringRefsFromAny(critObj[objects.FieldKeyTestCaseRefs]) {
+			tcID = strings.TrimSpace(tcID)
+			if tcID == emptyValue {
+				continue
+			}
+			if _, ok := seen[tcID]; ok {
+				continue
+			}
+			tcObj, tcReadErr := provider.Read(ctx, secCtx, tcID)
+			if tcReadErr != nil || tcObj == nil {
+				continue
+			}
+			seen[tcID] = struct{}{}
+			testCases = append(testCases, tcObj)
+		}
+	}
+
+	if listErr != nil && len(testCases) == 0 {
+		return nil, false
+	}
+	return testCases, len(testCases) > 0
+}
+
+// TryEmitForTestCasesContainingCriterion lists test cases whose criteria_refs include criterionID
+// (as well as forward test_case_refs on the criterion), reconciles remaining_open_count against the
+// true count of non-terminal criteria, and auto-transitions the test_case to complete only when
+// every criterion in criteria_refs is terminal (complete or archived).
 func TryEmitForTestCasesContainingCriterion(ctx context.Context, projectRoot, criterionID string, getStorage StorageProviderForCriterion) {
 	if criterionID == emptyValue {
 		return
@@ -308,37 +399,47 @@ func TryEmitForTestCasesContainingCriterion(ctx context.Context, projectRoot, cr
 		return
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-	filter := storage.ListFilter{
-		Kind: objects.KindTestCase,
-		Filters: map[string]any{
-			objects.FieldKeyCriteriaRefs: map[string]any{"$has": criterionID},
-		},
+	if critObj, err := provider.Read(ctx, secCtx, criterionID); err == nil && critObj != nil {
+		st, _ := critObj[objects.FieldKeyStatus].(string)
+		if st != objects.ObjectStatusComplete && st != objects.ObjectStatusArchived {
+			return
+		}
 	}
-	result, err := provider.List(ctx, secCtx, storageCtx, filter)
-	if err != nil || len(result.Objects) == 0 {
+
+	testCases, found := collectTestCasesForCriterion(ctx, provider, criterionID)
+	if !found {
 		return
 	}
-	for _, tc := range result.Objects {
+	for _, tc := range testCases {
 		tcID, _ := tc[objects.FieldKeyID].(string)
-		tcStatus, _ := tc[objects.FieldKeyStatus].(string)
-		if tcID == emptyValue || isTerminalStatus(tcStatus) {
+		tcID = strings.TrimSpace(tcID)
+		if tcID == emptyValue {
 			continue
 		}
-		if _, ok := remainingOpenCountFrom(tc); !ok {
-			_ = SeedRemainingOpenCountFromMembers(ctx, provider, tcID, false)
-		}
-		rem, err := casDecrementRemainingOpenCount(ctx, provider, secCtx, tcID)
-		if err != nil {
+		latestTC, readErr := provider.Read(ctx, secCtx, tcID)
+		if readErr != nil || latestTC == nil {
 			continue
 		}
-		if rem <= 0 {
-			if updatedTc, ok := completeObjectWithUpdatesAndEmitShockwaves(ctx, provider, projectRoot, objects.KindTestCase, tcID, tcStatus, "test_case criteria drained", map[string]any{
-				objects.FieldKeyRemainingOpenCount: 0,
-			}); ok {
-				for _, reqID := range StringRefsFromAny(updatedTc[objects.FieldKeyRequirementRefs]) {
-					TryEmitAllCriteriaCompleteForRequirement(ctx, projectRoot, reqID, getStorage)
-				}
+		tcStatus, _ := latestTC[objects.FieldKeyStatus].(string)
+		if isTerminalStatus(tcStatus) {
+			continue
+		}
+		openCount, totalCount, allTerminal := EvaluateTestCaseCriteriaProgress(ctx, provider, latestTC)
+		if totalCount == 0 {
+			continue
+		}
+		if err := ensureRemainingOpenCount(ctx, provider, tcID, openCount); err != nil {
+			logging.LogSwallowedError(err)
+			continue
+		}
+		if !allTerminal {
+			continue
+		}
+		if updatedTc, completed := completeObjectWithUpdatesAndEmitShockwaves(ctx, provider, projectRoot, objects.KindTestCase, tcID, tcStatus, "test_case criteria drained", map[string]any{
+			objects.FieldKeyRemainingOpenCount: 0,
+		}); completed {
+			for _, reqID := range StringRefsFromAny(updatedTc[objects.FieldKeyRequirementRefs]) {
+				TryEmitAllCriteriaCompleteForRequirement(ctx, projectRoot, reqID, getStorage)
 			}
 		}
 	}
@@ -353,10 +454,174 @@ func TryEmitForRequirementsContainingCriterion(ctx context.Context, projectRoot,
 	})
 }
 
+func hasCompleteLinkedMilestoneForRequirement(ctx context.Context, provider storage.ObjectStorageProvider, reqObj map[string]any) bool {
+	if provider == nil || reqObj == nil {
+		return false
+	}
+	secCtx := pkgctx.NewSystemSecurityContext()
+	milIDs := StringRefsFromAny(reqObj[objects.FieldKeyMilestoneRefs])
+	milIDs = append(milIDs, StringRefsFromAny(reqObj[objects.FieldKeyMilestoneRef])...)
+	for _, milID := range milIDs {
+		milID = strings.TrimSpace(milID)
+		if milID == emptyValue {
+			continue
+		}
+		milObj, err := provider.Read(ctx, secCtx, milID)
+		if err != nil || milObj == nil {
+			continue
+		}
+		st, _ := milObj[objects.FieldKeyStatus].(string)
+		if strings.EqualFold(strings.TrimSpace(st), objects.ObjectStatusComplete) || strings.EqualFold(strings.TrimSpace(st), objects.ObjectStatusCompleted) {
+			return true
+		}
+	}
+	return false
+}
+
+func collectTestCaseIDsForRequirement(ctx context.Context, provider storage.ObjectStorageProvider, reqObj map[string]any, critIDs []string, overrideTriggerID string) ([]string, bool) {
+	reqID, _ := reqObj[objects.FieldKeyID].(string)
+	reqID = strings.TrimSpace(reqID)
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	seen := make(map[string]struct{})
+	var ids []string
+	addID := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == emptyValue {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+
+	for _, tcID := range StringRefsFromAny(reqObj[objects.FieldKeyTestCaseRefs]) {
+		addID(tcID)
+	}
+
+	if reqID != emptyValue {
+		tcFilter := storage.ListFilter{
+			Kind: objects.KindTestCase,
+			Filters: map[string]any{
+				objects.FieldKeyRequirementRefs: map[string]any{"$has": reqID},
+			},
+		}
+		tcResult, tcErr := provider.List(ctx, secCtx, nil, tcFilter)
+		if tcErr != nil {
+			return nil, false
+		}
+		if tcResult != nil {
+			for _, tcObj := range tcResult.Objects {
+				if id, _ := tcObj[objects.FieldKeyID].(string); id != emptyValue {
+					addID(id)
+				}
+			}
+		}
+	}
+
+	for _, cid := range critIDs {
+		cid = strings.TrimSpace(cid)
+		if cid == emptyValue {
+			continue
+		}
+		critTCFilter := storage.ListFilter{
+			Kind: objects.KindTestCase,
+			Filters: map[string]any{
+				objects.FieldKeyCriteriaRefs: map[string]any{"$has": cid},
+			},
+		}
+		critTCResult, critTCErr := provider.List(ctx, secCtx, nil, critTCFilter)
+		if critTCErr != nil {
+			return nil, false
+		}
+		if critTCResult != nil {
+			for _, tcObj := range critTCResult.Objects {
+				if id, _ := tcObj[objects.FieldKeyID].(string); id != emptyValue {
+					addID(id)
+				}
+			}
+		}
+		if critObj, readErr := provider.Read(ctx, secCtx, cid); readErr == nil && critObj != nil {
+			for _, tcID := range StringRefsFromAny(critObj[objects.FieldKeyTestCaseRefs]) {
+				addID(tcID)
+			}
+		}
+	}
+
+	if overrideTriggerID != emptyValue {
+		addID(overrideTriggerID)
+	}
+	return ids, true
+}
+
+const statusPassing = "passing"
+
+func isTestCaseStatusCompleteOrArchived(status string) (completeOrPassing, archived bool) {
+	st := strings.ToLower(strings.TrimSpace(status))
+	if st == objects.ObjectStatusArchived {
+		return false, true
+	}
+	if st == objects.ObjectStatusComplete || st == objects.ObjectStatusCompleted || st == statusPassing {
+		return true, false
+	}
+	return false, false
+}
+
+// EvaluateRequirementCompletionReady checks fail-closed completion readiness for a requirement:
+// either a linked milestone is complete, OR all linked criteria_refs are satisfied (validated/complete)
+// AND at least one linked test_case exists AND every linked test_case (reverse requirement_refs,
+// reverse criteria_refs, forward test_case_refs) is complete/archived.
+// When overrideTriggerID is non-empty, overrideStatus is treated as authoritative for that test_case ID
+// to tolerate in-flight CAS index lag during synchronous shockwave dispatch.
+func EvaluateRequirementCompletionReady(ctx context.Context, provider storage.ObjectStorageProvider, reqObj map[string]any, overrideTriggerID, overrideStatus string) bool {
+	if provider == nil || reqObj == nil {
+		return false
+	}
+	if overrideTriggerID == emptyValue && hasCompleteLinkedMilestoneForRequirement(ctx, provider, reqObj) {
+		return true
+	}
+	critIDs, ok := criteriaRefsFromObject(reqObj)
+	if !ok || !areAllLinkedCriteriaSatisfied(ctx, provider, critIDs) {
+		return false
+	}
+
+	testCaseIDs, listed := collectTestCaseIDsForRequirement(ctx, provider, reqObj, critIDs, overrideTriggerID)
+	if !listed || len(testCaseIDs) == 0 {
+		return false
+	}
+
+	secCtx := pkgctx.NewSystemSecurityContext()
+	satisfied, archived := 0, 0
+	for _, tcID := range testCaseIDs {
+		var tcStatus string
+		if overrideTriggerID != emptyValue && tcID == overrideTriggerID && isTerminalStatus(overrideStatus) {
+			tcStatus = overrideStatus
+		} else {
+			tcObj, readErr := provider.Read(ctx, secCtx, tcID)
+			if readErr != nil || tcObj == nil {
+				return false
+			}
+			tcStatus, _ = tcObj[objects.FieldKeyStatus].(string)
+		}
+		okComplete, okArchived := isTestCaseStatusCompleteOrArchived(tcStatus)
+		if okArchived {
+			archived++
+			continue
+		}
+		if !okComplete {
+			return false
+		}
+		satisfied++
+	}
+	return satisfied > 0 || archived == len(testCaseIDs)
+}
+
 // TryEmitAllCriteriaCompleteForRequirement checks whether every criterion in the requirement's criteria_refs
-// is satisfied (validated or complete) AND all linked test cases are complete. If so, appends
-// CriterionSatisfied(all_criteria_complete_for_requirement, requirement_id=requirementID) to the lifecycle WAL,
-// transitions the requirement to complete, and propagates shockwaves.
+// is satisfied (validated or complete) AND all linked test cases are complete (or a linked milestone is complete).
+// If so, appends CriterionSatisfied(all_criteria_complete_for_requirement, requirement_id=requirementID) to the
+// lifecycle WAL, transitions the requirement to complete, and propagates shockwaves.
 func TryEmitAllCriteriaCompleteForRequirement(ctx context.Context, projectRoot, requirementID string, getStorage StorageProviderForCriterion) {
 	provider, reqObj, ok := readObjectForCriterion(ctx, projectRoot, requirementID, getStorage)
 	if !ok {
@@ -370,27 +635,8 @@ func TryEmitAllCriteriaCompleteForRequirement(ctx context.Context, projectRoot, 
 	if isTerminalStatus(st) {
 		return
 	}
-	critIDs, ok := criteriaRefsFromObject(reqObj)
-	if !ok || !areAllLinkedCriteriaSatisfied(ctx, provider, critIDs) {
+	if !EvaluateRequirementCompletionReady(ctx, provider, reqObj, emptyValue, emptyValue) {
 		return
-	}
-
-	// Verify all test cases pointing to this requirement are complete
-	secCtx := pkgctx.NewSystemSecurityContext()
-	storageCtx := pkgctx.NewStorageContext()
-	tcFilter := storage.ListFilter{
-		Kind: objects.KindTestCase,
-		Filters: map[string]any{
-			objects.FieldKeyRequirementRefs: map[string]any{"$has": requirementID},
-		},
-	}
-	if tcResult, tcErr := provider.List(ctx, secCtx, storageCtx, tcFilter); tcErr == nil && tcResult != nil {
-		for _, tcObj := range tcResult.Objects {
-			tcStatus, _ := tcObj[objects.FieldKeyStatus].(string)
-			if tcStatus != objects.ObjectStatusComplete && tcStatus != objects.ObjectStatusArchived {
-				return
-			}
-		}
 	}
 
 	scope := map[string]string{scopeRequirementID: requirementID}

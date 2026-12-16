@@ -22,7 +22,7 @@ description: |
 
 flags:
   - name: "criteria"
-    type: "stringSlice"
+    type: "string_array"
     description: "Filter execution to specific criteria IDs"
   - name: "all"
     type: "bool"

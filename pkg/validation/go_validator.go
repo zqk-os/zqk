@@ -888,9 +888,9 @@ func (gv *GoValidator) validateLifecycleState(ctx context.Context, kind, status,
 			errors = gv.appendUnmetLifecyclePreconditions(errors, kind, currentState, status, obj, options, false)
 			errors = gv.appendUnmetLifecyclePostconditions(errors, kind, currentState, status, obj, options)
 		} else if strings.EqualFold(status, objects.ObjectStatusComplete) &&
-			(kind == objects.KindPriorityPlan || kind == objects.KindBacklogItem) {
+			(kind == objects.KindPriorityPlan || kind == objects.KindBacklogItem || kind == objects.KindRequirement) {
 			// Override may skip the auto-only edge check; still enforce complete preconditions
-			// (linked CRITs validated/complete; plan children terminal).
+			// (linked CRITs validated/complete; plan children terminal; requirement criteria+test_cases verified).
 			errors = gv.appendUnmetLifecyclePreconditions(errors, kind, currentState, status, obj, options, false)
 			errors = gv.appendUnmetLifecyclePostconditions(errors, kind, currentState, status, obj, options)
 		}
@@ -901,7 +901,7 @@ func (gv *GoValidator) validateLifecycleState(ctx context.Context, kind, status,
 		skipStatusPre = true
 	}
 	if skipStatusPre && strings.EqualFold(status, objects.ObjectStatusComplete) &&
-		(kind == objects.KindPriorityPlan || kind == objects.KindBacklogItem) {
+		(kind == objects.KindPriorityPlan || kind == objects.KindBacklogItem || kind == objects.KindRequirement) {
 		skipStatusPre = false
 	}
 	if !skipStatusPre {

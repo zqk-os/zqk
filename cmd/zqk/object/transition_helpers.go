@@ -2,6 +2,7 @@ package object
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -389,33 +390,209 @@ func executeLifecycleTransitions(
 	errLabel string,
 	handler lifecycleTargetHandler,
 ) error {
+	return executeLifecycleTransitionsWithTarget(cmd, proc, rawArgs, op, errLabel, "", handler)
+}
+
+func isTransitionTimeoutOrCancel(ctx context.Context, err error) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+func formatStatusWithTarget(currentStatus, targetStatus string) string {
+	if targetStatus == "" {
+		return currentStatus
+	}
+	if strings.EqualFold(currentStatus, targetStatus) {
+		return fmt.Sprintf("%s, reached target", currentStatus)
+	}
+	return fmt.Sprintf("%s, target: %s", currentStatus, targetStatus)
+}
+
+func formatSkippedTimeoutMessage(id, currentStatus, targetStatus string, ctxErr error) string {
+	return fmt.Sprintf("%s: skipped due to context timeout (current status: %s): %v",
+		id, formatStatusWithTarget(currentStatus, targetStatus), ctxErr)
+}
+
+func readBackTransitionFinalStatus(baseCtx context.Context, secCtx *pkgctx.SecurityContext, proc *cli.Processor, idArg string) (string, string) {
+	if proc == nil || proc.Storage() == nil {
+		return idArg, "unknown (storage unavailable)"
+	}
+	parentCtx := pkgctx.NewSystemContext()
+	if baseCtx != nil {
+		parentCtx = context.WithoutCancel(baseCtx)
+	}
+	readCtx, cancel := context.WithTimeout(parentCtx, 2*time.Second)
+	defer cancel()
+
+	id := idArg
+	if resolved, err := proc.ResolveSemanticArgument(readCtx, "", idArg); err == nil && resolved != "" {
+		id = resolved
+	}
+	obj, err := proc.Storage().Read(readCtx, secCtx, id)
+	if err != nil {
+		return id, fmt.Sprintf("unknown (readback failed: %v)", err)
+	}
+	st := strings.TrimSpace(koi.Status(obj))
+	if st == "" {
+		return id, "unknown (empty status)"
+	}
+	return id, st
+}
+
+func formatFinalTransitionStates(baseCtx context.Context, secCtx *pkgctx.SecurityContext, proc *cli.Processor, ids []string, targetStatus string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	parentCtx := pkgctx.NewSystemContext()
+	if baseCtx != nil {
+		parentCtx = context.WithoutCancel(baseCtx)
+	}
+	readCtx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
+	defer cancel()
+
+	var b strings.Builder
+	b.WriteString("final object states:")
+	for _, idArg := range ids {
+		if readCtx.Err() != nil {
+			fmt.Fprintf(&b, "\n  - %s: unknown (readback budget exceeded)", idArg)
+			continue
+		}
+		id, st := readBackTransitionFinalStatus(readCtx, secCtx, proc, idArg)
+		if targetStatus != "" {
+			if strings.EqualFold(st, targetStatus) {
+				fmt.Fprintf(&b, "\n  - %s: %s (reached target)", id, st)
+			} else {
+				fmt.Fprintf(&b, "\n  - %s: %s (target: %s)", id, st, targetStatus)
+			}
+		} else {
+			fmt.Fprintf(&b, "\n  - %s: %s", id, st)
+		}
+	}
+	return b.String()
+}
+
+func appendTimeoutAndRemainingMessages(
+	tc *transitionContext,
+	proc *cli.Processor,
+	currentIdx int,
+	currentIDArg string,
+	targetStatus string,
+	triggerErr error,
+	errMsgs []string,
+) []string {
+	resolvedID, currentStatus := readBackTransitionFinalStatus(tc.ctx, tc.secCtx, proc, currentIDArg)
+	errMsgs = append(errMsgs, fmt.Sprintf("%s (current status: %s): %v",
+		resolvedID, formatStatusWithTarget(currentStatus, targetStatus), triggerErr))
+	for _, skippedArg := range tc.args[currentIdx+1:] {
+		sID, sStatus := readBackTransitionFinalStatus(tc.ctx, tc.secCtx, proc, skippedArg)
+		errMsgs = append(errMsgs, formatSkippedTimeoutMessage(sID, sStatus, targetStatus, triggerErr))
+	}
+	return errMsgs
+}
+
+func formatAbortedTransitionTimeoutError(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	rawArgs []string,
+	errLabel string,
+	targetStatus string,
+	cause error,
+) error {
+	var opCtx context.Context
+	var secCtx *pkgctx.SecurityContext
+	var projectRoot string
+	if proc != nil {
+		opCtx = proc.OperationContext()
+		secCtx = proc.SecurityContext()
+		projectRoot = proc.ProjectRoot()
+	}
+	if opCtx == nil && cmd != nil {
+		opCtx = cmd.Context()
+	}
+	if !isTransitionTimeoutOrCancel(opCtx, cause) {
+		return cause
+	}
+	parsedIDs, parseErr := parseTargetObjectIDsForProject(cmd, projectRoot, rawArgs)
+	if parseErr != nil || len(parsedIDs) == 0 {
+		return cause
+	}
+	errMsgs := make([]string, 0, len(parsedIDs))
+	for _, idArg := range parsedIDs {
+		resolvedID, currentStatus := readBackTransitionFinalStatus(opCtx, secCtx, proc, idArg)
+		errMsgs = append(errMsgs, formatSkippedTimeoutMessage(resolvedID, currentStatus, targetStatus, cause))
+	}
+	if summary := formatFinalTransitionStates(opCtx, secCtx, proc, parsedIDs, targetStatus); summary != "" {
+		if cmd != nil {
+			fmt.Fprintln(promoteProgressWriter(cmd), summary)
+		}
+		errMsgs = append(errMsgs, summary)
+	}
+	return fmt.Errorf("%s aborted due to context timeout:\n%s", errLabel, strings.Join(errMsgs, "\n"))
+}
+
+func executeLifecycleTransitionsWithTarget(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	rawArgs []string,
+	op string,
+	errLabel string,
+	targetStatus string,
+	handler lifecycleTargetHandler,
+) error {
 	tc, err := setupTransitionContext(cmd, proc, rawArgs)
 	if err != nil {
-		return err
+		return formatAbortedTransitionTimeoutError(cmd, proc, rawArgs, errLabel, targetStatus, err)
 	}
 
-	var errors []string
-	for _, idArg := range tc.args {
+	var errMsgs []string
+	var timeoutEncountered bool
+	for idx, idArg := range tc.args {
 		process.TouchMeaningfulActivity()
 		if tc.ctx.Err() != nil {
-			errors = append(errors, fmt.Sprintf("%s: skipped due to context timeout: %v", idArg, tc.ctx.Err()))
+			timeoutEncountered = true
+			ctxErr := tc.ctx.Err()
+			for _, skippedArg := range tc.args[idx:] {
+				resolvedID, currentStatus := readBackTransitionFinalStatus(tc.ctx, tc.secCtx, proc, skippedArg)
+				errMsgs = append(errMsgs, formatSkippedTimeoutMessage(resolvedID, currentStatus, targetStatus, ctxErr))
+			}
 			break
 		}
 		target, err := resolveAndLoadLifecycleTarget(tc.ctx, tc.secCtx, proc, tc.env.lifecycleLoader, idArg)
 		if err != nil {
-			errors = append(errors, fmt.Sprintf("%s: %v", idArg, err))
+			if isTransitionTimeoutOrCancel(tc.ctx, err) {
+				timeoutEncountered = true
+				errMsgs = appendTimeoutAndRemainingMessages(tc, proc, idx, idArg, targetStatus, err, errMsgs)
+				break
+			}
+			errMsgs = append(errMsgs, fmt.Sprintf("%s: %v", idArg, err))
 			continue
 		}
 
 		if err := handler(cmd, proc, tc, target); err != nil {
-			errors = append(errors, err.Error())
+			if isTransitionTimeoutOrCancel(tc.ctx, err) {
+				timeoutEncountered = true
+				errMsgs = appendTimeoutAndRemainingMessages(tc, proc, idx, target.id, targetStatus, err, errMsgs)
+				break
+			}
+			errMsgs = append(errMsgs, err.Error())
 		}
 	}
 
 	flushObjectMutationVisibility(proc, op, tc.flushTracker.kinds())
 
-	if len(errors) > 0 {
-		return fmt.Errorf("%s completed with errors:\n%s", errLabel, strings.Join(errors, "\n"))
+	if timeoutEncountered {
+		if summary := formatFinalTransitionStates(tc.ctx, tc.secCtx, proc, tc.args, targetStatus); summary != "" {
+			if cmd != nil {
+				fmt.Fprintln(promoteProgressWriter(cmd), summary)
+			}
+			errMsgs = append(errMsgs, summary)
+		}
+	}
+
+	if len(errMsgs) > 0 {
+		return fmt.Errorf("%s completed with errors:\n%s", errLabel, strings.Join(errMsgs, "\n"))
 	}
 
 	return nil

@@ -63,8 +63,13 @@ graph TD
 8. **Backlog Items satisfy 1–3 Criteria (Never Monolithic 1:1 REQ):**
    A Backlog Item is an atomic slice of implementation effort. Never build an entire feature contract in a single monolithic BLI. Each plan must have 2 to 5 BLIs.
 
-### Operational Lifecycle & Promote Guards
+---
+
+## Operational Lifecycle & Promote Guards
 - **Positional Safety on `zqk object promote`:** Pass only object IDs as positional arguments (or `--ids`). Always specify the target lifecycle status via the `--to <status>` flag (for example, `zqk object promote BLI-xxx --to complete`), never as a positional argument (`zqk object promote BLI-xxx complete`)—status keywords passed positionally are rejected fail-closed so target statuses are never misparsed as object IDs.
+- **Work-Unit Completion Latches (`artifacts` & `QASuccess`):** Promoting a `backlog_item` or `agent_task` to `complete` enforces two latches:
+  1. **Latch 1 (Deliverable Artifacts):** Populate the `artifacts` field with existing, readable repo file path(s) via `zqk object update <id> --field 'artifacts=["path/to/deliverable"]'`.
+  2. **Latches 2–3 (`QASuccess` Attestation):** A signed `qa_success` object (`QAS-*`) must exist in CAS. Issue it one-shot via `zqk system truth-sentinel --once --ids <id>`, or automatically via the Truth Sentinel (`qa.AuditorService` / `SCH-truth-sentinel`) running inside the scheduler daemon (`zqk scheduler start` / `zqk daemon recycle`).
 - **Non-Empty `priority_plan` Completion Gate:** A `priority_plan` requires at least one linked `backlog_item` (via `priority_plan_ref`) and all linked `backlog_item` children in terminal status (`complete`, `archived`, or `rejected`) before transitioning to `complete`. Empty priority plans with zero linked backlog items fail closed on completion.
 
 ---

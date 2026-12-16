@@ -33,7 +33,7 @@ func NewVerifyCompletionCmd() *cobra.Command {
 		"This command verifies that the verification_hash of a test_case or backlog_item matches",
 		"the actual cryptographic hash of its referenced artifacts on disk.",
 	).
-		AddExample("Verify a backlog item", "%s system verify-completion BLI-123")
+		AddExample("Verify a backlog item", "%s validate completion BLI-123")
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewCompletionCommandBuilder(), &cobra.Command{
 		Use:   "completion <object-id>",
