@@ -9,6 +9,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 const skillManifestFilename = "SKILL.md"
@@ -18,8 +20,8 @@ const skillManifestFilename = "SKILL.md"
 // drive-letter prefixes, backslashes, NUL bytes, empty/dot/parent segments, and any attempt
 // to overwrite SKILL.md.
 func ValidateCompanionFilePath(relPath string) (string, error) {
-	if strings.TrimSpace(relPath) == "" {
-		return "", fmt.Errorf("companion file path must not be empty")
+	if err := strutil.ErrorOnBlank(relPath, "companion file path must not be empty"); err != nil {
+		return "", err
 	}
 	if strings.ContainsRune(relPath, '\x00') {
 		return "", fmt.Errorf("companion file path %q contains NUL byte", relPath)
