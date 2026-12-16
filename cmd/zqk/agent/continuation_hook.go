@@ -32,6 +32,9 @@ import (
 const (
 	defaultMarkerFilename             = "cap_loop_active"
 	defaultContinuationBudgetFilename = "continuation_budget.json"
+	continuationBudgetPrefix          = "continuation_budget_"
+	continuationBudgetSuffix          = ".json"
+	maxCursorCooldownSleep            = 30 * time.Second
 	defaultMaxContinuations           = 5
 	envMaxContinuations               = "ZQK_CAP_MAX_CONTINUATIONS"
 	steeringSummaryFmt                = "- [%s from %s]: %s"
@@ -81,6 +84,8 @@ type continuationBudgetState struct {
 	LastDecision             string `json:"last_decision"`
 	LastReason               string `json:"last_reason"`
 	MaxContinuations         int    `json:"max_continuations"`
+	AgentID                  string `json:"agent_id,omitempty"`
+	Vendor                   string `json:"vendor,omitempty"`
 }
 
 type continuationHookOptions struct {
@@ -93,6 +98,7 @@ type continuationHookOptions struct {
 	CooldownSeconds  int
 	RequireGate      bool
 	Now              func() time.Time
+	Sleep            func(ctx context.Context, d time.Duration) error
 }
 
 func newContinuationHookCmd() *cobra.Command {
@@ -206,13 +212,16 @@ func runContinuationHookWithOptions(
 		return emitContinuationDecision(out, normalizedVendor, decisionAllow, budgetReasonSubagentStop)
 	}
 
+	budgetSeat := strings.TrimSpace(opts.AgentID)
 	if hookIn.StopHookActive {
-		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
 			ConsecutiveContinuations: 0,
 			LastTimestamp:            nowStr,
 			LastDecision:             decisionAllow,
 			LastReason:               budgetReasonStopHookActive,
 			MaxContinuations:         maxCont,
+			AgentID:                  budgetSeat,
+			Vendor:                   normalizedVendor,
 		})
 		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
 	}
@@ -235,23 +244,27 @@ func runContinuationHookWithOptions(
 	}
 
 	if gatePresent && gate.OperatorEngaged {
-		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
 			ConsecutiveContinuations: 0,
 			LastTimestamp:            nowStr,
 			LastDecision:             decisionAllow,
 			LastReason:               budgetReasonOperatorEngaged,
 			MaxContinuations:         maxCont,
+			AgentID:                  budgetSeat,
+			Vendor:                   normalizedVendor,
 		})
 		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
 	}
 
 	if opts.RequireGate && (!gatePresent || !gate.Enabled) {
-		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
 			ConsecutiveContinuations: 0,
 			LastTimestamp:            nowStr,
 			LastDecision:             decisionAllow,
 			LastReason:               budgetReasonGateDisabled,
 			MaxContinuations:         maxCont,
+			AgentID:                  budgetSeat,
+			Vendor:                   normalizedVendor,
 		})
 		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
 	}
@@ -370,37 +383,64 @@ func runContinuationHookWithOptions(
 		GutCheck:              gut,
 	})
 	if !drive.Continue {
-		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
 			ConsecutiveContinuations: 0,
 			LastTimestamp:            nowStr,
 			LastDecision:             decisionAllow,
 			LastReason:               budgetReasonNoDrive,
 			MaxContinuations:         maxCont,
+			AgentID:                  budgetSeat,
+			Vendor:                   normalizedVendor,
 		})
 		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
 	}
 
-	budget := loadContinuationBudget(opts.ProjectRoot)
+	budget := loadContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat)
 	if opts.CooldownSeconds > 0 && budget.LastDecision == decisionContinue && budget.LastTimestamp != "" {
 		if lastTS, parseErr := time.Parse(time.RFC3339, budget.LastTimestamp); parseErr == nil {
-			if now.Sub(lastTS) < time.Duration(opts.CooldownSeconds)*time.Second {
-				budget.LastTimestamp = nowStr
-				budget.LastDecision = decisionAllow
-				budget.LastReason = budgetReasonCooldownActive
-				budget.MaxContinuations = maxCont
-				saveContinuationBudget(opts.ProjectRoot, budget)
-				return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+			cooldownDur := time.Duration(opts.CooldownSeconds) * time.Second
+			elapsed := now.Sub(lastTS)
+			if elapsed >= 0 && elapsed < cooldownDur {
+				// On Cursor stop hooks with an armed CAP gate, returning {} once permanently
+				// terminates the autonomous loop until a human sends a message (GH-3025).
+				// Sleep out the bounded remaining cooldown and continue instead of halting.
+				if normalizedVendor == vendorCursor && opts.RequireGate && gatePresent && gate.Enabled && !gate.OperatorEngaged {
+					remaining := cooldownDur - elapsed
+					if remaining > maxCursorCooldownSleep {
+						remaining = maxCursorCooldownSleep
+					}
+					sleepFn := opts.Sleep
+					if sleepFn == nil {
+						sleepFn = sleepWithContext
+					}
+					if sleepErr := sleepFn(ctx, remaining); sleepErr != nil {
+						return sleepErr
+					}
+					now = nowFn().UTC()
+					nowStr = now.Format(time.RFC3339)
+				} else {
+					budget.LastTimestamp = nowStr
+					budget.LastDecision = decisionAllow
+					budget.LastReason = budgetReasonCooldownActive
+					budget.MaxContinuations = maxCont
+					budget.AgentID = budgetSeat
+					budget.Vendor = normalizedVendor
+					saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, budget)
+					return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+				}
 			}
 		}
 	}
 
 	if budget.ConsecutiveContinuations >= maxCont {
-		saveContinuationBudget(opts.ProjectRoot, continuationBudgetState{
+		saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, continuationBudgetState{
 			ConsecutiveContinuations: 0,
 			LastTimestamp:            nowStr,
 			LastDecision:             decisionAllow,
 			LastReason:               budgetReasonBudgetExhausted,
 			MaxContinuations:         maxCont,
+			AgentID:                  budgetSeat,
+			Vendor:                   normalizedVendor,
 		})
 		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
 	}
@@ -410,10 +450,50 @@ func runContinuationHookWithOptions(
 	budget.LastDecision = decisionContinue
 	budget.LastReason = budgetReasonContinued
 	budget.MaxContinuations = maxCont
-	saveContinuationBudget(opts.ProjectRoot, budget)
+	budget.AgentID = budgetSeat
+	budget.Vendor = normalizedVendor
+	saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, budget)
 
 	reason := sanitizeContinuationReason(ctx, sec, sp, drive.Message, planInfo, steeringNudge, capActive, exe)
 	return emitContinuationDecision(out, normalizedVendor, decisionContinue, reason)
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func sanitizeContinuationSeatToken(seatID string) string {
+	trimmed := strings.TrimSpace(seatID)
+	if trimmed == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range trimmed {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	sanitized := strings.Trim(b.String(), "_")
+	if sanitized == "" {
+		return ""
+	}
+	return sanitized
 }
 
 func resolveMaxContinuations(flagVal int) int {
@@ -429,14 +509,25 @@ func resolveMaxContinuations(flagVal int) int {
 }
 
 func continuationBudgetPath(projectRoot string) string {
+	return continuationBudgetPathForSeat(projectRoot, "")
+}
+
+func continuationBudgetPathForSeat(projectRoot, seatID string) string {
+	if token := sanitizeContinuationSeatToken(seatID); token != "" {
+		return filepath.Join(projectRoot, paths.ProjectDataDir, "state", continuationBudgetPrefix+token+continuationBudgetSuffix)
+	}
 	return filepath.Join(projectRoot, paths.ProjectDataDir, "state", defaultContinuationBudgetFilename)
 }
 
 func loadContinuationBudget(projectRoot string) continuationBudgetState {
+	return loadContinuationBudgetForSeat(projectRoot, "")
+}
+
+func loadContinuationBudgetForSeat(projectRoot, seatID string) continuationBudgetState {
 	if strings.TrimSpace(projectRoot) == "" {
 		return continuationBudgetState{}
 	}
-	data, err := fileutil.ReadFile(continuationBudgetPath(projectRoot))
+	data, err := fileutil.ReadFile(continuationBudgetPathForSeat(projectRoot, seatID))
 	if err != nil {
 		return continuationBudgetState{}
 	}
@@ -448,10 +539,14 @@ func loadContinuationBudget(projectRoot string) continuationBudgetState {
 }
 
 func saveContinuationBudget(projectRoot string, st continuationBudgetState) {
+	saveContinuationBudgetForSeat(projectRoot, "", st)
+}
+
+func saveContinuationBudgetForSeat(projectRoot, seatID string, st continuationBudgetState) {
 	if strings.TrimSpace(projectRoot) == "" {
 		return
 	}
-	budgetPath := continuationBudgetPath(projectRoot)
+	budgetPath := continuationBudgetPathForSeat(projectRoot, seatID)
 	if err := fileutil.MkdirAll(filepath.Dir(budgetPath), paths.DirPerm755); err != nil {
 		return
 	}
