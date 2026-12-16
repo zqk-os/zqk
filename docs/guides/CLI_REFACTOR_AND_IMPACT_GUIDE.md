@@ -79,10 +79,22 @@ Common codes: `RENAME_NO_MATCH`, `RENAME_AMBIGUOUS`, `MOVE_SYMBOL_NOT_FOUND`,
 
 ## MCP tools
 
-The same commands are exposed to MCP clients as `zqk_refactor_rename`,
-`zqk_refactor_move`, `zqk_refactor_edit` and `zqk_impact`. Arguments mirror the
-CLI flags, and `apply` defaults to false, so an agent previews first and passes
-`apply: true` only after reviewing the plan.
+MCP clients get native, in-process tools for the same engine:
+
+| Tool | Required arguments | Optional arguments |
+|------|--------------------|--------------------|
+| `zqk_refactor_rename` | `symbol`, `new_name` | `decl_file`, `symbol_kind`, `dir`, `lang`, `apply` |
+| `zqk_refactor_move` | `symbol`, `from_file`, `to_file` | `dir`, `lang`, `apply` |
+| `zqk_impact` | `symbol` | `decl_path`, `dir`, `lang` |
+
+`apply` defaults to `false`. Only a boolean `true` writes files, so an agent
+previews first and passes `apply: true` after reviewing the plan. `dir` is
+relative to the MCP server's project root and cannot escape it. Structured edits
+are available as `zqk_refactor_edit`, which is derived from the CLI command.
+
+The native tools are included in the `kernel` and `full` MCP profiles. Start the
+server with `zqk mcp serve --profile kernel` (or set `ZQK_MCP_PROFILE=kernel`) to
+expose them; the default `minimal` profile keeps its small fixed tool set.
 
 ## Related
 
