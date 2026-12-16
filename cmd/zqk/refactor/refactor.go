@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	bldr "github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/refactor"
 	"github.com/zqk-os/zqk/pkg/strutil"
@@ -98,7 +99,16 @@ type commonOpts struct {
 
 func readCommon(cmd *cobra.Command) (commonOpts, error) {
 	var o commonOpts
-	dir, _ := cmd.Flags().GetString(flagDir)
+	var fb clipkg.FlagBag
+	dir := fb.String(cmd, flagDir)
+	o.lang = fb.String(cmd, flagLang)
+	o.format = fb.String(cmd, flagFormat)
+	if f := cmd.Flags().Lookup(flagApply); f != nil {
+		o.apply = fb.Bool(cmd, flagApply)
+	}
+	if err := fb.Err(); err != nil {
+		return o, err
+	}
 	if err := strutil.ErrorOnBlank(dir, errDirRequired); err != nil {
 		return o, err
 	}
@@ -107,8 +117,6 @@ func readCommon(cmd *cobra.Command) (commonOpts, error) {
 		return o, err
 	}
 	o.root = abs
-	o.lang, _ = cmd.Flags().GetString(flagLang)
-	o.format, _ = cmd.Flags().GetString(flagFormat)
 	o.format = strings.ToLower(strings.TrimSpace(o.format))
 	if o.format == "" {
 		o.format = formatJSON
@@ -118,28 +126,39 @@ func readCommon(cmd *cobra.Command) (commonOpts, error) {
 	default:
 		return o, fmt.Errorf(errFormatUnsupported, o.format)
 	}
-	if f := cmd.Flags().Lookup(flagApply); f != nil {
-		o.apply, _ = cmd.Flags().GetBool(flagApply)
-	}
 	return o, nil
 }
 
-func runRename(cmd *cobra.Command, args []string) error {
+func readCommonAndStringFlags(cmd *cobra.Command, keys ...string) (commonOpts, []string, error) {
 	o, err := readCommon(cmd)
+	if err != nil {
+		return o, nil, err
+	}
+	var fb clipkg.FlagBag
+	vals := make([]string, len(keys))
+	for i, key := range keys {
+		vals[i] = fb.String(cmd, key)
+	}
+	if err := fb.Err(); err != nil {
+		return o, nil, err
+	}
+	return o, vals, nil
+}
+
+func runRename(cmd *cobra.Command, args []string) error {
+	o, vals, err := readCommonAndStringFlags(cmd, "decl-file", "kind")
 	if err != nil {
 		return err
 	}
-	declFile, _ := cmd.Flags().GetString("decl-file")
-	kind, _ := cmd.Flags().GetString("kind")
 	plan, err := refactor.DefaultRegistry().ExecuteRename(cmd.Context(), refactor.RenameRequest{
-		Root: o.root, Symbol: args[0], NewName: args[1], DeclFile: declFile,
-		SymbolKind: kind, Language: o.lang, Apply: o.apply,
+		Root: o.root, Symbol: args[0], NewName: args[1], DeclFile: vals[0],
+		SymbolKind: vals[1], Language: o.lang, Apply: o.apply,
 	})
 	return finishPlan(cmd, o, plan, err)
 }
 
 func runMove(cmd *cobra.Command, args []string) error {
-	o, err := readCommon(cmd)
+	o, _, err := readCommonAndStringFlags(cmd)
 	if err != nil {
 		return err
 	}
@@ -151,37 +170,33 @@ func runMove(cmd *cobra.Command, args []string) error {
 }
 
 func runEdit(cmd *cobra.Command, args []string) error {
-	o, err := readCommon(cmd)
+	o, vals, err := readCommonAndStringFlags(cmd, "action", "target", "template")
 	if err != nil {
 		return err
 	}
-	action, _ := cmd.Flags().GetString("action")
-	action = strings.ToLower(strings.TrimSpace(action))
+	action := strings.ToLower(strings.TrimSpace(vals[0]))
 	switch refactor.EditAction(action) {
 	case refactor.EditActionReplace, refactor.EditActionAppend:
 	default:
 		return fmt.Errorf(errActionUnsupported, action)
 	}
-	target, _ := cmd.Flags().GetString("target")
-	template, _ := cmd.Flags().GetString("template")
 	plan, err := refactor.DefaultRegistry().ExecuteEdit(cmd.Context(), refactor.EditRequest{
 		Root: o.root, Language: o.lang, Apply: o.apply,
 		Edits: []refactor.EditInstruction{{
-			File: args[0], Action: refactor.EditAction(action), Target: target,
-			Template: template,
+			File: args[0], Action: refactor.EditAction(action), Target: vals[1],
+			Template: vals[2],
 		}},
 	})
 	return finishPlan(cmd, o, plan, err)
 }
 
 func runImpact(cmd *cobra.Command, args []string) error {
-	o, err := readCommon(cmd)
+	o, vals, err := readCommonAndStringFlags(cmd, "decl-path")
 	if err != nil {
 		return err
 	}
-	declPath, _ := cmd.Flags().GetString("decl-path")
 	res, err := refactor.DefaultRegistry().AnalyzeImpact(cmd.Context(), refactor.ImpactRequest{
-		Root: o.root, Symbol: args[0], DeclPath: declPath, Language: o.lang,
+		Root: o.root, Symbol: args[0], DeclPath: vals[0], Language: o.lang,
 	})
 	if err != nil {
 		return failWithDiagnostic(cmd, o, err)
@@ -234,7 +249,10 @@ func finishPlan(cmd *cobra.Command, o commonOpts, plan *refactor.Plan, err error
 func failWithDiagnostic(cmd *cobra.Command, o commonOpts, err error) error {
 	diag := refactor.ToDiagnostic(err)
 	if o.format != formatTable {
-		_ = renderStructured(cmd.OutOrStdout(), o.format, ErrorEnvelope{Error: diag})
+		if renderErr := renderStructured(cmd.OutOrStdout(), o.format, ErrorEnvelope{Error: diag}); renderErr != nil {
+			cmd.SilenceUsage = true
+			return fmt.Errorf("%w (render diagnostic: %v)", err, renderErr)
+		}
 	}
 	cmd.SilenceUsage = true
 	return err
