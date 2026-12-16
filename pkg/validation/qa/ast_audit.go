@@ -41,36 +41,28 @@ func (a *ASTAuditor) AuditSource(path string, src any) ([]Violation, error) {
 		return nil, err
 	}
 
+	violations, callables := a.collectNodeViolations(node)
+
+	// Rule: Structural statement-sequence and function-body duplication checking across functions and closures.
+	violations = append(violations, a.auditStructuralDuplication(callables)...)
+
+	// Rule: Duplication and drift risk from repeated individual checks against package-level map keys.
+	violations = append(violations, a.auditMapKeyReferenceDrift(node)...)
+
+	return violations, nil
+}
+
+func (a *ASTAuditor) collectNodeViolations(node *ast.File) ([]Violation, []CallableBlock) {
 	var violations []Violation
-	var funcs []*ast.FuncDecl
 	var callables []CallableBlock
 	var currentFunc string
 
 	ast.Inspect(node, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.GenDecl:
-			if x.Tok == token.CONST {
-				for _, spec := range x.Specs {
-					if vs, ok := spec.(*ast.ValueSpec); ok {
-						for _, name := range vs.Names {
-							if strings.HasPrefix(name.Name, "ConstMagic") {
-								violations = append(violations, Violation{
-									Pos:      a.fset.Position(name.Pos()),
-									Type:     "code_quality_debt",
-									Message:  fmt.Sprintf("Synthetic pseudo-constant %q violates readability governance (TDE-F-CQ-002)", name.Name),
-									Severity: "error",
-								})
-							}
-						}
-					}
-				}
-				return false
-			}
-			// Rule: Ignore declarations (var, type, import). We only audit usage in functions.
-			if x.Tok == token.VAR || x.Tok == token.TYPE || x.Tok == token.IMPORT {
-				return false
-			}
-
+			vs, descend := a.auditGenDecl(x)
+			violations = append(violations, vs...)
+			return descend
 		case *ast.Ident:
 			if strings.HasPrefix(x.Name, "ConstMagic") {
 				violations = append(violations, Violation{
@@ -80,33 +72,18 @@ func (a *ASTAuditor) AuditSource(path string, src any) ([]Violation, error) {
 					Severity: "error",
 				})
 			}
-
 		case *ast.GoStmt:
-			// Rule: Background goroutines must be managed or take context.
 			violations = append(violations, a.auditGoroutine(x)...)
-
 		case *ast.CallExpr:
-			// Rule: Avoid direct instantiation of core services outside of registry.
 			violations = append(violations, a.auditServiceInstantiation(x)...)
-
-			// Rule: No direct fmt.Print* logging (POL-CODE-007).
 			violations = append(violations, a.auditFmtPrintAntiPattern(x)...)
-
-			// Rule: New object on every call anti-pattern (e.g. ID generators causing DDOS)
 			violations = append(violations, a.auditNewObjectInLoopAntiPattern(x)...)
-
 		case *ast.AssignStmt:
-			// Rule: No swallowed errors in critical paths.
 			violations = append(violations, a.auditSwallowedErrors(x)...)
-
 		case *ast.BasicLit:
-			// Rule: No hardcoded magic values (strings/ints) used more than once.
-			// Heuristic: Flag any string literal longer than 5 chars that isn't in a constant.
 			violations = append(violations, a.auditHardcodedValues(x)...)
-
 		case *ast.FuncDecl:
 			currentFunc = x.Name.Name
-			funcs = append(funcs, x)
 			if x.Body != nil {
 				callables = append(callables, CallableBlock{
 					Name: x.Name.Name,
@@ -116,7 +93,6 @@ func (a *ASTAuditor) AuditSource(path string, src any) ([]Violation, error) {
 			}
 			violations = append(violations, a.auditInterfaceUsage(x)...)
 			violations = append(violations, a.auditFunctionComplexity(x)...)
-
 		case *ast.FuncLit:
 			if x.Body != nil {
 				closureName := fmt.Sprintf("closure at L%d", a.fset.Position(x.Pos()).Line)
@@ -129,24 +105,42 @@ func (a *ASTAuditor) AuditSource(path string, src any) ([]Violation, error) {
 					Body: x.Body,
 				})
 			}
-
 		case *ast.IfStmt:
-			// Rule: Map extraction boilerplate.
 			violations = append(violations, a.auditMapExtractionAntiPattern(x)...)
-
-			// Rule: Avoid long if/else if/else chains. Abstract into fluent/declarative utilities (pkg/when).
 			violations = append(violations, a.auditConditionalChain(x)...)
 		}
 		return true
 	})
 
-	// Rule: Structural statement-sequence and function-body duplication checking across functions and closures.
-	violations = append(violations, a.auditStructuralDuplication(callables)...)
+	return violations, callables
+}
 
-	// Rule: Duplication and drift risk from repeated individual checks against package-level map keys.
-	violations = append(violations, a.auditMapKeyReferenceDrift(node)...)
-
-	return violations, nil
+func (a *ASTAuditor) auditGenDecl(x *ast.GenDecl) ([]Violation, bool) {
+	if x.Tok == token.CONST {
+		var out []Violation
+		for _, spec := range x.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, name := range vs.Names {
+				if strings.HasPrefix(name.Name, "ConstMagic") {
+					out = append(out, Violation{
+						Pos:      a.fset.Position(name.Pos()),
+						Type:     "code_quality_debt",
+						Message:  fmt.Sprintf("Synthetic pseudo-constant %q violates readability governance (TDE-F-CQ-002)", name.Name),
+						Severity: "error",
+					})
+				}
+			}
+		}
+		return out, false
+	}
+	// Rule: Ignore declarations (var, type, import). We only audit usage in functions.
+	if x.Tok == token.VAR || x.Tok == token.TYPE || x.Tok == token.IMPORT {
+		return nil, false
+	}
+	return nil, true
 }
 
 // auditNewObjectInLoopAntiPattern flags repeated instantiation of heavy objects (like generators).
