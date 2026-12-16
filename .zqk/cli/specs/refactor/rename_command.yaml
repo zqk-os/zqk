@@ -1,0 +1,48 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "rename <symbol> <new-name>"
+short: "Type-aware symbol rename (dry-run by default)"
+description: |
+  Renames a declaration and every reference to it using the AST engine.
+  Prints the planned changes; pass --apply to write them to disk.
+args:
+  type: exact
+  count: 2
+flags:
+  - name: "apply"
+    type: "bool"
+    default: false
+    description: "Write changes to disk (default is dry-run)"
+  - name: "decl-file"
+    type: "string"
+    description: "Declaration file used to disambiguate the symbol"
+  - name: "kind"
+    type: "string"
+    description: "Symbol kind used to disambiguate (function, method, type, var, const, field)"
+  - name: "dir"
+    type: "string"
+    default: "."
+    description: "Project root directory to operate in"
+  - name: "lang"
+    type: "string"
+    description: "Language provider (default: inferred from files, e.g. go)"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "json"
+    description: "Output format: json, yaml, table"
+
+help:
+  examples:
+    - comment: "Preview a rename"
+      command: "%s refactor rename OldName NewName --dir ."
+    - comment: "Apply a rename"
+      command: "%s refactor rename OldName NewName --apply"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false

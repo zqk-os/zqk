@@ -97,6 +97,7 @@ const (
 	LockNameMcpServerListPromptsFallback                   = "mcp_server_list_prompts_fallback"
 	LockNameMcpServerListResourcesFallback                 = "mcp_server_list_resources_fallback"
 	LockNameMcpServerListTools                             = "mcp_server_list_tools"
+	LockNameMcpServerHasNativeToolHandler                  = "mcp_server_has_native_tool_handler"
 	LockNameMcpServerListToolsDebug                        = "mcp_server_list_tools_debug"
 	LockNameMcpServerListToolsFallback                     = "mcp_server_list_tools_fallback"
 	LockNameMcpServerNotificationInitialized               = "mcp_server_notification_initialized"

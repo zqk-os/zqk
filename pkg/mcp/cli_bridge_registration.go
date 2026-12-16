@@ -28,12 +28,17 @@ func RegisterCLIToolsWithRootCommandAndConfig(server *Server, rootCmd *cobra.Com
 	return nil
 }
 
-// registerExecutableCommands registers only executable (leaf) commands as MCP tools
+// registerExecutableCommands registers only executable (leaf) commands as MCP tools.
+// A CLI-derived tool never overwrites a native built-in tool of the same name that
+// already carries an in-process handler (e.g. zqk_refactor_rename, zqk_impact).
 func registerExecutableCommands(server *Server, commands []*DiscoveredCommand) int {
 	registeredCount := 0
 	for _, cmd := range commands {
 		if isExecutableCommand(cmd) {
 			tool := ConvertCommandToMCPTool(cmd)
+			if server.hasNativeToolHandler(tool.Name) {
+				continue
+			}
 			server.RegisterTool(tool.Name, tool.Description, tool.InputSchema, nil)
 			registeredCount++
 		}

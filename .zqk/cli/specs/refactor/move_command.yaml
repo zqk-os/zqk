@@ -1,0 +1,42 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "move <symbol> <from-file> <to-file>"
+short: "Move a declaration between files (dry-run by default)"
+description: |
+  Moves a top-level declaration from one file to another in the same package.
+  Prints the planned changes; pass --apply to write them to disk.
+args:
+  type: exact
+  count: 3
+flags:
+  - name: "apply"
+    type: "bool"
+    default: false
+    description: "Write changes to disk (default is dry-run)"
+  - name: "dir"
+    type: "string"
+    default: "."
+    description: "Project root directory to operate in"
+  - name: "lang"
+    type: "string"
+    description: "Language provider (default: inferred from files, e.g. go)"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "json"
+    description: "Output format: json, yaml, table"
+
+help:
+  examples:
+    - comment: "Preview moving a symbol to another file"
+      command: "%s refactor move Helper a.go b.go"
+    - comment: "Apply the move"
+      command: "%s refactor move Helper a.go b.go --apply"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false
