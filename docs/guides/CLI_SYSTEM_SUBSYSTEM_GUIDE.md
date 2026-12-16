@@ -37,7 +37,9 @@ The `zqk system` parent command (with persistent flag `--allow-degraded` to allo
 
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
-| `zqk system init` | Bootstrap | Initializes a new ZQK project workspace | `--force` |
+| `zqk system init` | Bootstrap | Initializes a new ZQK project workspace (supports `--seed <csnap>`) | `--force`, `--seed`, `--on-conflict` |
+| `zqk system snapshot-scenario` | Selective Export | Captures targeted objects and transitive ref closure into `.csnap` archives | `--kinds`, `--object-ids`, `--include-refs`, `--compress`, `--compressed-output` |
+| `zqk system state-restore` | Selective Import | Restores full or partial `.csnap` archives with dry-run & conflict policy | `--input`, `--dry-run`, `--on-conflict skip\|overwrite\|error`, `--prune` |
 | `zqk system agent-onboard` | Onboarding | Detects agent hosts, seeds default seating, and syncs directives | `--host`, `--dry-run` |
 | `zqk system upgrade` | Post-Upgrade Sync | Refreshes specs, jobs, policies, hooks, recycles daemons, verifies MCP | `--dry-run`, `--no-recycle`, `--no-onboard`, `--self-test` |
 | `zqk system sync` | Backend Sync | Syncs objects between backends or environments | `--dry-run` |
@@ -228,6 +230,40 @@ zqk system resource-hygiene --dry-run -f yaml
 # Onboarding quickstart in structured YAML or JSON
 zqk system quickstart -f yaml
 ```
+
+---
+
+## Selective Object Transfer & Kernel Seeding
+
+ZQK supports portable selective export and import of reusable kernel objects (such as house-standard `policy`, `agent_skill`, and `persona` objects) across projects without copying project-specific plans or backlog items:
+
+```bash
+# 1. Export selected kinds with transitive reference closure into a portable .csnap archive
+zqk system snapshot-scenario \
+  --kinds policy,agent_skill,persona \
+  --include-refs \
+  --compress \
+  --compressed-output house-standards.csnap
+
+# 2. Preview import impact against a target kernel without modifying storage
+zqk system state-restore \
+  --input house-standards.csnap \
+  --dry-run \
+  --on-conflict skip \
+  --format json
+
+# 3. Apply selective import with explicit conflict policy (skip | overwrite | error)
+zqk system state-restore --input house-standards.csnap --on-conflict skip
+
+# 4. Or seed a brand-new project in one step (applies archive + runs agent-onboard host projection)
+zqk init --seed house-standards.csnap --on-conflict skip
+```
+
+### Conflict Policies & Target-Aware Reference Diagnostics
+- **`skip`**: Preserves existing target objects and creates only missing IDs.
+- **`overwrite`** (default): Updates existing target objects and creates missing IDs.
+- **`error`**: Fails fast before mutating any object if any incoming ID already exists in the target kernel.
+- **Target-Aware Reference Closure**: External references outside the partial snapshot are checked against the target kernel, separating `resolved_in_target_refs` from truly unresolved `missing_refs` (with per-source `missing_ref_diagnostics`).
 
 ---
 
