@@ -2,9 +2,6 @@ package broker
 
 import (
 	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/hex"
-	"encoding/pem"
 	"strings"
 	"time"
 
@@ -14,7 +11,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/guard"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -22,9 +18,6 @@ const (
 	constraintKeyImagePrefix = "image_prefix"
 	constraintKeyNetworkMode = "network_mode"
 	forbiddenNetworkModeHost = "host"
-
-	ed25519PrivateKeyHexLen = ed25519.PrivateKeySize * 2
-	ed25519SeedHexLen       = ed25519.SeedSize * 2
 )
 
 // GrantIssueInput holds the validated inputs for issuing a signed CGR-* capability grant.
@@ -332,55 +325,15 @@ func resolveAndLoadGrantSigningKey(projectRoot, keyFlag string) (ed25519.Private
 	if err := guard.EnsureExternalKeyPath(projectRoot, resolvedKey); err != nil {
 		return nil, nil, err
 	}
-	privKey, err := loadEd25519PrivateKeyForBroker(resolvedKey)
+	privKey, err := guard.LoadEd25519PrivateKeyFile(resolvedKey)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errfmt.Newf("load ed25519 signing key %s (pass --key <path> or set %s)", resolvedKey, zqkenv.ApproverKey().Name()).Wrap(err)
 	}
 	pubKey, ok := privKey.Public().(ed25519.PublicKey)
 	if !ok || len(pubKey) != ed25519.PublicKeySize {
 		return nil, nil, errfmt.Errorf("failed to derive ed25519 public key from signing key %s", resolvedKey)
 	}
 	return privKey, pubKey, nil
-}
-
-func loadEd25519PrivateKeyForBroker(keyPath string) (ed25519.PrivateKey, error) {
-	data, err := fileutil.ReadFile(keyPath)
-	if err != nil {
-		return nil, errfmt.Newf("read ed25519 private key %s (pass --key <path> or set %s)", keyPath, zqkenv.ApproverKey().Name()).Wrap(err)
-	}
-
-	if block, rest := pem.Decode(data); block != nil && len(rest) >= 0 {
-		parsed, parseErr := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if parseErr != nil {
-			return nil, errfmt.Newf("parse PKCS8 ed25519 private key %s", keyPath).Wrap(parseErr)
-		}
-		priv, ok := parsed.(ed25519.PrivateKey)
-		if !ok || len(priv) != ed25519.PrivateKeySize {
-			return nil, errfmt.Errorf("key %s is not an Ed25519 private key", keyPath)
-		}
-		return priv, nil
-	}
-
-	trimmed := strings.TrimSpace(string(data))
-	if len(trimmed) == ed25519PrivateKeyHexLen {
-		raw, decErr := hex.DecodeString(trimmed)
-		if decErr == nil && len(raw) == ed25519.PrivateKeySize {
-			return ed25519.PrivateKey(raw), nil
-		}
-	}
-	if len(trimmed) == ed25519SeedHexLen {
-		seed, decErr := hex.DecodeString(trimmed)
-		if decErr == nil && len(seed) == ed25519.SeedSize {
-			return ed25519.NewKeyFromSeed(seed), nil
-		}
-	}
-	if len(data) == ed25519.PrivateKeySize {
-		keyCopy := make(ed25519.PrivateKey, ed25519.PrivateKeySize)
-		copy(keyCopy, data)
-		return keyCopy, nil
-	}
-
-	return nil, errfmt.Errorf("unsupported ed25519 private key format in %s (expected PKCS8 PEM, 128-char hex key, 64-char hex seed, or raw 64-byte key)", keyPath)
 }
 
 func printGrantIssueHuman(cmd *cobra.Command, r GrantIssueReport) {

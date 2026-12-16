@@ -25,6 +25,8 @@ cmd/zqk/keystore/
 ├── migrate_auditor.go                       # 'keystore migrate-auditor' externalization of auditor.priv (0600)
 ├── audit.go                                 # 'keystore audit' read-only posture evaluator & CLI subcommand
 ├── audit_test.go                            # Posture evaluator, permission, expiry & table/json/yaml CLI parity tests
+├── verify.go                                # 'keystore verify' fail-closed Ed25519 keypair & containment verifier
+├── verify_test.go                           # -race format, containment, permission & zero-leak verification tests
 ├── keystore_test.go                         # Baseline functional and layout integration tests
 ├── keystore_security_isolation_test.go      # Process isolation, permission boundary & tampering verification
 └── keystore_coverage_elevation_cycle104_test.go # Comprehensive branch coverage elevation & edge-case proofs
@@ -319,3 +321,51 @@ When integrating or testing the Keystore Subsystem, ensure compliance with these
 - [x] **POL-KEYSTORE-REVOKE-FAILSAFE**: Revoked keys reject any subsequent authentication attempts.
 - [x] **POL-KEYSTORE-AUDIT-POSTURE**: `zqk keystore audit` verifies `auditor.priv` placement, `0600` permissions, and active entry expiry/rotation age without exposing secret material.
 - [x] **POL-KEYSTORE-AUDITOR-ISOLATION**: `auditor.priv` is migrated outside the project root via `zqk keystore migrate-auditor` with `0600` permissions.
+- [x] **POL-KEYSTORE-ED25519-CONTAINMENT**: External Ed25519 signing keys enforce `0600` mode, reside outside the project root, and never leak private key material in output or errors.
+
+---
+
+## 7. Ed25519 Keypair Verification (`zqk keystore verify`)
+
+`zqk keystore verify` performs fail-closed cryptographic, permission, and containment checks on external Ed25519 private keys used for ZQK capability grants, broker issuance, and approver signing. It delegates private key parsing to the shared `pkg/guard.LoadEd25519PrivateKeyFile` loader and never emits raw private key bytes, seeds, or PEM blocks in stdout, stderr, or error messages.
+
+### 7.1 Usage & Flags
+
+```bash
+# Verify key from ZQK_APPROVER_KEY (or ZQK_TRAY_SIGNING_KEY) in table format
+zqk keystore verify
+
+# Verify an explicit private key against an Ed25519 public key in JSON format
+zqk keystore verify \
+  --key ~/.config/zqk/approver.key \
+  --pub ~/.config/zqk/approver.pub \
+  --format json
+
+# Verify in YAML format with an explicit project root containment boundary
+zqk keystore verify \
+  --key ~/.config/zqk/approver.key \
+  --project-root /path/to/repo \
+  --format yaml
+```
+
+#### Flags:
+- `--key <path>`: Path to the Ed25519 private key file. Defaults to `ZQK_APPROVER_KEY`, falling back to `ZQK_TRAY_SIGNING_KEY`.
+- `--pub <path>`: Optional path to an Ed25519 public key file for constant-time public/private keypair match verification.
+- `--project-root <path>`: Optional project root override used for out-of-project containment checks (defaults to the active ZQK project root).
+- `--format <fmt>`: Output format: `table` (default), `json`, `jsonl`, or `yaml`.
+
+### 7.2 Supported Key Formats
+
+- **Private Key (`--key`)**: PKCS#8 PEM (`PRIVATE KEY`), 128-character hex (64-byte key), 64-character hex (32-byte seed), or raw 64-byte Ed25519 key.
+- **Public Key (`--pub`)**: PKIX PEM (`PUBLIC KEY`), 64-character hex (32-byte key), or raw 32-byte Ed25519 public key.
+
+### 7.3 Fail-Closed Checks & Security Remediation
+
+Every check must pass for `zqk keystore verify` to exit `0` (`verified: true`):
+
+| Check | Failure Condition | Remediation |
+|:---|:---|:---|
+| `private_key_integrity` | Corrupt bytes, non-Ed25519 key (e.g. ECDSA/RSA), or sign/verify self-test failure | Supply a valid Ed25519 key or regenerate the keypair. |
+| `file_permissions` | POSIX mode exceeds `0600` (group/other/exec bits set, e.g. `0644`) | Restrict mode immediately: `chmod 0600 <key-path>`. |
+| `out_of_project_containment` | Private key resides inside the project root (agent-readable tree) | Move the key outside the project root (e.g. `~/.config/zqk/approver.key`) or run `zqk keystore migrate-auditor`. |
+| `public_key_match` | Supplied `--pub` is invalid or does not match the private key's derived public key | Verify `--key` and `--pub` belong to the same Ed25519 keypair or re-export the public key. |

@@ -24,6 +24,7 @@ func TestNewKeystoreCmd_Structure(t *testing.T) {
 	assert.True(t, subcommands["rotate"])
 	assert.True(t, subcommands["migrate-auditor"])
 	assert.True(t, subcommands["audit"])
+	assert.True(t, subcommands["verify"])
 }
 
 func TestNewCreateCmd_Flags(t *testing.T) {
@@ -86,4 +87,15 @@ func TestNewAuditCmd_Flags(t *testing.T) {
 	assert.NotNil(t, flags.Lookup("max-age"))
 	assert.NotNil(t, flags.Lookup("strict"))
 	assert.NotNil(t, flags.Lookup("format"))
+}
+
+func TestNewVerifyCmd_Flags(t *testing.T) {
+	cmd := NewVerifyCmd()
+	require.NotNil(t, cmd)
+	assert.Equal(t, "verify [flags]", cmd.Use)
+
+	flags := cmd.Flags()
+	assert.NotNil(t, flags.Lookup("key"))
+	assert.NotNil(t, flags.Lookup("pub"))
+	assert.NotNil(t, flags.Lookup("project-root"))
 }
