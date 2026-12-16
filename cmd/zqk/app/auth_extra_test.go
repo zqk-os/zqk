@@ -18,6 +18,7 @@ import (
 )
 
 func TestAuthCommands_RunLogin_MissingProjectRoot(t *testing.T) {
+	isolateAppTestHostEnv(t)
 	// Clean up any stray .zqk in os.TempDir() from prior tests
 	tempZqk := filepath.Join(os.TempDir(), paths.ProjectDataDir)
 	_ = fileutil.RemoveAll(tempZqk)
@@ -42,13 +43,14 @@ func TestAuthCommands_RunLogin_MissingProjectRoot(t *testing.T) {
 }
 
 func TestAuthCommands_RunLogout_MissingProjectRoot(t *testing.T) {
-	t.Setenv("ZQK_PROJECT_ROOT", "")
+	isolateAppTestHostEnv(t)
 	logoutCmd := app.NewLogoutCmd()
 	err := logoutCmd.Execute()
 	assert.NoError(t, err)
 }
 
 func TestAuthCommands_RunLogin_WithCustomSecurityAccount(t *testing.T) {
+	isolateAppTestHostEnv(t)
 	testRoot, _ := setupIntegrationTestWithSpecsApp(t, "auth-sec-account")
 	sp, err := storage.NewFileObjectStorageForTest(testRoot)
 	require.NoError(t, err)

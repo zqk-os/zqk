@@ -330,3 +330,31 @@ func TestApplyPlanChildMembershipRemoved_WithParkTransitionsToPaused(t *testing.
 		t.Fatalf("active_order must be unset on transition to paused, got %v", plan[objects.FieldKeyActiveOrder])
 	}
 }
+
+func TestSeedRemainingOpenCountFromMembers_EmptyPriorityPlanDoesNotSeedZero(t *testing.T) {
+	projectRoot := t.TempDir()
+	ctx := context.Background()
+	pool := testkit.PrepareGraphConnectionForTest(t)
+	realStorage := storage.NewPoolAwareGraphStorage(pool, projectRoot)
+	sysCtx := pkgctx.NewSystemContext()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	planID := fixtureID(t, "PRI-empty-seed")
+	mustCreateCASVisible(t, realStorage, sysCtx, secCtx, map[string]any{
+		objects.FieldKeyID:     planID,
+		objects.FieldKeyKind:   objects.KindPriorityPlan,
+		objects.FieldKeyStatus: statusGrooming,
+		objects.FieldKeyTitle:  "empty plan must not seed zero",
+	})
+
+	if err := SeedRemainingOpenCountFromMembers(ctx, realStorage, planID, true); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := realStorage.Read(ctx, secCtx, planID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := remainingOpenCountFrom(plan); ok {
+		t.Fatalf("empty priority_plan must not seed remaining_open_count (got %d)", n)
+	}
+}

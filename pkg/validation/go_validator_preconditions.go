@@ -88,6 +88,10 @@ func (gv *GoValidator) formatUnmetPreconditionDetailForOptions(precondition stri
 	if gv != nil && isGitMutationEvidencePrecondition(precondition) {
 		reason = gv.commitHashesGitMutationEvidenceErr(obj, options)
 	}
+	if gv != nil && strings.EqualFold(strings.TrimSpace(precondition), PrecondLinkedBacklogAllTerminal) &&
+		hasZeroVerifiedLinkedBacklogItems(objectID(obj), options, gv.kindFromID()) {
+		return fmt.Sprintf("%s (%s)", precondition, ExplanationLinkedBacklogEmptyPlan)
+	}
 	return formatUnmetPreconditionDetailWithReason(precondition, obj, reason)
 }
 

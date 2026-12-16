@@ -92,15 +92,21 @@ func backlogDependentStillReferencesPlan(planID, depID string, options *Validati
 	return strings.TrimSpace(ref) == planID
 }
 
-// iterateLinkedBacklogItems walks all validated backlog items referencing planID and calls checkStatus.
-// Returns false immediately if planID is invalid, lookups are unavailable, or checkStatus returns false.
-func iterateLinkedBacklogItems(planID string, options *ValidationOptions, inferKind func(string) string, skipLookupErr bool, checkStatus func(status string) bool) bool {
+type linkedBacklogScan struct {
+	ok    bool
+	count int
+}
+
+// scanLinkedBacklogItems walks all validated backlog items referencing planID and calls checkStatus.
+// Returns ok=false immediately if planID is invalid, lookups are unavailable, or checkStatus returns false.
+// Otherwise returns ok=true with the count of verified linked backlog items evaluated.
+func scanLinkedBacklogItems(planID string, options *ValidationOptions, inferKind func(string) string, skipLookupErr bool, checkStatus func(status string) bool) linkedBacklogScan {
 	planID = strings.TrimSpace(planID)
 	if planID == emptyValue {
-		return false
+		return linkedBacklogScan{}
 	}
 	if options == nil || options.DependentsLookup == nil || options.ObjectStatusLookup == nil {
-		return false
+		return linkedBacklogScan{}
 	}
 	if inferKind == nil {
 		inferKind = GetIDValidator().InferKindFromID
@@ -108,8 +114,9 @@ func iterateLinkedBacklogItems(planID string, options *ValidationOptions, inferK
 	deps := options.DependentsLookup(planID)
 	if deps == nil {
 		// nil slice indicates unready or unverified reverse index (fail-closed).
-		return false
+		return linkedBacklogScan{}
 	}
+	count := 0
 	for _, depID := range deps {
 		if depID == emptyValue {
 			continue
@@ -127,22 +134,39 @@ func iterateLinkedBacklogItems(planID string, options *ValidationOptions, inferK
 				// Ghost reverse-index entries (deleted BLIs) must not block plan-complete/plan-promote.
 				continue
 			}
-			return false
+			return linkedBacklogScan{}
 		}
 		if !checkStatus(st) {
-			return false
+			return linkedBacklogScan{}
 		}
+		count++
 	}
-	return true
+	return linkedBacklogScan{ok: true, count: count}
+}
+
+// iterateLinkedBacklogItems walks all validated backlog items referencing planID and calls checkStatus.
+// Returns false immediately if planID is invalid, lookups are unavailable, or checkStatus returns false.
+func iterateLinkedBacklogItems(planID string, options *ValidationOptions, inferKind func(string) string, skipLookupErr bool, checkStatus func(status string) bool) bool {
+	return scanLinkedBacklogItems(planID, options, inferKind, skipLookupErr, checkStatus).ok
+}
+
+// hasZeroVerifiedLinkedBacklogItems reports whether lookups succeeded and verified zero
+// linked backlog_item dependents reference planID.
+func hasZeroVerifiedLinkedBacklogItems(planID string, options *ValidationOptions, inferKind func(string) string) bool {
+	scan := scanLinkedBacklogItems(planID, options, inferKind, true, func(string) bool {
+		return true
+	})
+	return scan.ok && scan.count == 0
 }
 
 // LinkedBacklogItemsAllTerminal evaluates PrecondLinkedBacklogAllTerminal.
-// Fail-closed when DependentsLookup/ObjectStatusLookup are unavailable.
-// Vacuous true when no backlog_item dependents are found.
+// Fail-closed when DependentsLookup/ObjectStatusLookup are unavailable or when zero
+// verified linked backlog_item dependents reference this plan (no vacuous completion).
 func LinkedBacklogItemsAllTerminal(planID string, options *ValidationOptions, inferKind func(string) string) bool {
-	return iterateLinkedBacklogItems(planID, options, inferKind, true, func(st string) bool {
+	scan := scanLinkedBacklogItems(planID, options, inferKind, true, func(st string) bool {
 		return BacklogItemStatusTerminalForPlanCompletion(st)
 	})
+	return scan.ok && scan.count > 0
 }
 
 // LinkedBacklogItemsAllReadyOrLater evaluates PrecondAllLinkedBacklogReadyOrLater.

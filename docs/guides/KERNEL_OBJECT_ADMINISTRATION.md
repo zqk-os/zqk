@@ -63,6 +63,10 @@ graph TD
 8. **Backlog Items satisfy 1–3 Criteria (Never Monolithic 1:1 REQ):**
    A Backlog Item is an atomic slice of implementation effort. Never build an entire feature contract in a single monolithic BLI. Each plan must have 2 to 5 BLIs.
 
+### Operational Lifecycle & Promote Guards
+- **Positional Safety on `zqk object promote`:** Pass only object IDs as positional arguments (or `--ids`). Always specify the target lifecycle status via the `--to <status>` flag (for example, `zqk object promote BLI-xxx --to complete`), never as a positional argument (`zqk object promote BLI-xxx complete`)—status keywords passed positionally are rejected fail-closed so target statuses are never misparsed as object IDs.
+- **Non-Empty `priority_plan` Completion Gate:** A `priority_plan` requires at least one linked `backlog_item` (via `priority_plan_ref`) and all linked `backlog_item` children in terminal status (`complete`, `archived`, or `rejected`) before transitioning to `complete`. Empty priority plans with zero linked backlog items fail closed on completion.
+
 ---
 
 ## 4. The Gantt Matrix Topology

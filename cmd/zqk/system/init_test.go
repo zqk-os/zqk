@@ -18,7 +18,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	"github.com/zqk-os/zqk/pkg/testkit"
-	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -152,7 +151,7 @@ func TestInit_Greenfield(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
-	testutil.IsolateHome(t)
+	isolateSystemTestHostEnv(t)
 	// Do not use t.Parallel(): same *testing.T uses t.Setenv(ZQK_TEST_ROOT); parallel subtests could overwrite process env.
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
@@ -215,7 +214,7 @@ func TestInit_Greenfield_NoEnvVars(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
-	testutil.IsolateHome(t)
+	isolateSystemTestHostEnv(t)
 	// Simulates a user running `zqk system init` in an empty directory without ZQK_PROJECT_ROOT/ZQK_TEST_ROOT
 	tmpDir := t.TempDir()
 	if eval, err := filepath.EvalSymlinks(tmpDir); err == nil {
@@ -260,6 +259,7 @@ func TestInit_Legacy(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	// Do not run in parallel: same *testing.T uses t.Setenv(ZQK_TEST_ROOT).
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
@@ -324,6 +324,7 @@ func TestInit_Snapshot_Wipe(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
 
@@ -381,6 +382,7 @@ func TestInit_RespectsZQK_TEST_ROOT(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
 	registerInitTestCleanup(t, tmpDir)
@@ -419,6 +421,7 @@ func TestInit_ForceOverwrite(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	// Do not run in parallel: same *testing.T uses t.Setenv(ZQK_TEST_ROOT).
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
@@ -460,6 +463,7 @@ func TestInit_SecondRunActionableGuidance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	// Do not run in parallel: same *testing.T uses t.Setenv(ZQK_TEST_ROOT).
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
@@ -501,6 +505,7 @@ func TestInit_SimpleMode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
 	registerInitTestCleanup(t, tmpDir)
@@ -543,6 +548,7 @@ func TestInit_AdvancedMode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
 	registerInitTestCleanup(t, tmpDir)
@@ -582,7 +588,7 @@ func TestInit_GreenfieldAnchorsToCWD(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
-	testutil.IsolateHome(t)
+	isolateSystemTestHostEnv(t)
 	liveRoot := moduleRootFromGoEnvSystem(t)
 	liveObjectSpecDraftsBefore := storage.InventoryObjectDraftPlane(liveRoot).ByKind[objects.KindObjectSpec]
 	parentDir := t.TempDir()
@@ -729,6 +735,7 @@ func TestInit_RegistersShippedDocs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
 
@@ -826,6 +833,7 @@ func TestInit_RegistersShippedDocs_Legacy(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy init test in short mode")
 	}
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{SkipSetupTestEnvironment: true, SkipFileStorage: true})
 	tmpDir := proj.Root
 

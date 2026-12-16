@@ -46,6 +46,7 @@ func TestRootGetAlias_Registration(t *testing.T) {
 }
 
 func TestRootGetAlias_ResolvesObjectIdenticallyToObjectGet(t *testing.T) {
+	isolateAppTestHostEnv(t)
 	tmpDir, err := fileutil.MkdirTemp("", "zqk-root-get-test-*")
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -63,15 +64,8 @@ func TestRootGetAlias_ResolvesObjectIdenticallyToObjectGet(t *testing.T) {
 	err = fileutil.MkdirAll(backlogDir, paths.DirPerm755)
 	require.NoError(t, err)
 
-	originalTestRoot := zqkenv.TestRoot().Get()
-	_ = zqkenv.TestRoot().Set(projectRoot)
-	t.Cleanup(func() {
-		if originalTestRoot != app.EmptyValue {
-			_ = zqkenv.TestRoot().Set(originalTestRoot)
-		} else {
-			_ = zqkenv.TestRoot().Unset()
-		}
-	})
+	t.Setenv(zqkenv.TestRoot().Name(), projectRoot)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 
 	objectID := fmt.Sprintf("BLI-%d", time.Now().UnixNano()%1000000)
 	obj := map[string]any{

@@ -57,11 +57,24 @@ func TestPriorityPlanSecurityGate_CompleteRefusesNonTerminalChildren(t *testing.
 		t.Fatalf("Unset child priority_plan_ref: %v", err)
 	}
 
-	// 5. Update plan to complete -> MUST SUCCEED now that non-terminal child is unlinked
+	// 4b. Link a terminal child backlog item (a plan requires at least one linked BLI to complete)
+	doneChild := map[string]any{
+		objects.FieldKeyID:              "BLI-TEST-CHILD-001-DONE",
+		objects.FieldKeyKind:            objects.KindBacklogItem,
+		objects.FieldKeyTitle:           "Test Complete Child",
+		objects.FieldKeyDescription:     "Test Complete Child Description",
+		objects.FieldKeyStatus:          objects.ObjectStatusComplete,
+		objects.FieldKeyPriorityPlanRef: planID,
+	}
+	if err := fos.Create(ctx, secCtx, doneChild); err != nil {
+		t.Fatalf("Create done child: %v", err)
+	}
+
+	// 5. Update plan to complete -> MUST SUCCEED now that non-terminal child is unlinked and a terminal child is present
 	if err := fos.Update(ctx, secCtx, planID, map[string]any{
 		objects.FieldKeyStatus: objects.ObjectStatusComplete,
 	}); err != nil {
-		t.Fatalf("expected update to complete to succeed when child is unlinked, got: %v", err)
+		t.Fatalf("expected update to complete to succeed when non-terminal child is unlinked and a terminal child is present, got: %v", err)
 	}
 }
 

@@ -42,6 +42,7 @@ func executeCycle12Command(t *testing.T, cmd *cobra.Command, args ...string) (st
 
 func setupCycle12ProjectEnv(t *testing.T) string {
 	t.Helper()
+	isolateSystemTestHostEnv(t)
 	tempRoot := t.TempDir()
 	dotZqk := filepath.Join(tempRoot, paths.ProjectDataDir)
 	err := fileutil.MkdirAll(dotZqk, paths.DirPerm755)

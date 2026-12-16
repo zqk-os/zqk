@@ -43,11 +43,14 @@ func TestMetricsFlushHelperProcess(t *testing.T) {
 }
 
 func TestCLI_ObjectCount_FlushesCommandMetricsWithNoTempArtifacts(t *testing.T) {
+	home := isolateAppTestHostEnv(t)
 	tmpDir := t.TempDir()
 	projectRoot, err := setupAppTestEnvironmentRoot(tmpDir)
 	if err != nil {
 		t.Fatalf("setupAppTestEnvironmentRoot: %v", err)
 	}
+	t.Setenv(zqkenv.TestRoot().Name(), projectRoot)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 	if err := copySpecsToTestRootApp(projectRoot); err != nil {
 		t.Fatalf("copySpecsToTestRootApp: %v", err)
 	}
@@ -64,9 +67,16 @@ func TestCLI_ObjectCount_FlushesCommandMetricsWithNoTempArtifacts(t *testing.T) 
 	for i := 1; i <= 3; i++ {
 		cmd := testkit.ManagedCommand(t, context.Background(), os.Args[0], "-test.run=^TestMetricsFlushHelperProcess$", "--", "object", "count", "backlog_item")
 		cmd.Dir = projectRoot
-		cmd.Env = append(os.Environ(),
+		cmd.Env = zqkenv.SubprocessEnvironWithTestRootAndExtras(
+			projectRoot,
 			metricsFlushHelperEnv+"=1",
-			zqkenv.TestRoot().Name()+"="+projectRoot,
+			"HOME="+home,
+			"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+			"ZQK_CONFIG_DIR=",
+			"ZQK_PROJECT_ROOT=",
+			"ZQK_SESSION_ID=",
+			"ZQK_STORAGE_TYPE=",
+			"ZQK_API_KEY=",
 		)
 		out, err := cmd.CombinedOutput()
 		if err != nil {

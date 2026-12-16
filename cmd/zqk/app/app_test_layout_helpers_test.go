@@ -20,6 +20,7 @@ import (
 	clctx "github.com/zqk-os/zqk/pkg/cliapp/context"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testutil"
 )
 
 type testSettingsYAMLShapeApp struct {
@@ -190,9 +191,26 @@ func copyDirApp(src, dst string) error {
 	})
 }
 
+// isolateAppTestHostEnv isolates HOME, XDG_CONFIG_HOME, and clears host ZQK_* overrides
+// so external package tests never touch real ~/.zqk/credentials or $ZQK_PROJECT_ROOT.
+func isolateAppTestHostEnv(t testing.TB) string {
+	t.Helper()
+	home := testutil.IsolateHome(t)
+	t.Setenv("ZQK_CONFIG_DIR", "")
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv(zqkenv.SessionID().Name(), "")
+	t.Setenv("ZQK_SESSION_ID", "")
+	t.Setenv("ZQK_STORAGE_TYPE", "")
+	t.Setenv(zqkenv.APIKey().Name(), "")
+	t.Setenv("ZQK_API_KEY", "")
+	return home
+}
+
 // setupIntegrationTestWithSpecsApp mirrors pkg/testing.SetupIntegrationTestWithSpecs.
 func setupIntegrationTestWithSpecsApp(t *testing.T, scenarioName string) (testRoot, projectRoot string) {
 	t.Helper()
+	isolateAppTestHostEnv(t)
 	projectRoot = getProjectRootForIntegrationApp(t)
 	tmpDir := t.TempDir()
 	scenarioRoot := filepath.Join(tmpDir, "test-scenarios", scenarioName)
@@ -216,20 +234,11 @@ func setupIntegrationTestWithSpecsApp(t *testing.T, scenarioName string) (testRo
 	if info, err := fileutil.Stat(srcPacks); err == nil && info.IsDir() {
 		_ = copyDirApp(srcPacks, dstPacks)
 	}
-	orig := zqkenv.TestRoot().Get()
-	if err := zqkenv.TestRoot().Set(testRoot); err != nil {
-		t.Fatalf("setenv %s: %v", zqkenv.TestRoot(), err)
-	}
-	// Avoid ApplyIsolatedStorageEnv(t.Setenv): callers may use t.Parallel().
-	// TestRoot enables membrane local write (privilegedWriterLocalWriteAllowed).
+	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 	t.Cleanup(func() {
 		_ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(testRoot, nil))
 		_ = fileutil.RemoveAll(filepath.Join(testRoot, paths.ProjectDataDir))
-		if orig != app.EmptyValue {
-			_ = zqkenv.TestRoot().Set(orig)
-		} else {
-			_ = zqkenv.TestRoot().Unset()
-		}
 	})
 	return testRoot, projectRoot
 }
