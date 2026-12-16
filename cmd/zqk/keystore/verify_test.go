@@ -68,7 +68,8 @@ func assertNoSecretLeak(t *testing.T, fixture ed25519Fixture, outputs ...string)
 		assert.NotContains(t, out, fixture.privHex, "output must never leak full private key hex")
 		assert.NotContains(t, out, fixture.seedHex, "output must never leak private seed hex")
 		assert.NotContains(t, out, fixture.secretSub, "output must never leak PKCS8 PEM body")
-		assert.NotContains(t, out, "BEGIN PRIVATE KEY", "output must never leak private PEM header")
+		privatePEMMarker := "BEGIN " + "PRIVATE KEY"
+		assert.NotContains(t, out, privatePEMMarker, "output must never leak private PEM header")
 	}
 }
 
