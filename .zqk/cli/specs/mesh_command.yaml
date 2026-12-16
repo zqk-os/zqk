@@ -12,6 +12,10 @@ help:
       command: "%s mesh advertise compute --amount 4.0 --units cores"
     - comment: "Lease a capability or agent seat from a remote provider"
       command: "%s mesh lease res-agent-qa --from kernel-peer-alpha --duration 1h"
+    - comment: "Inspect multi-cluster partition causality and detect forks or equivocation"
+      command: "%s mesh quorum --input partitions.json --format json"
+    - comment: "Arbitrate split-brain fork proposals and commit with transactional rollback"
+      command: "%s mesh reconcile --input proposals.json --total-nodes 5 --apply-state-file cluster_state.json"
 common_flags: true
 requires_storage: true
 requires_session: false

@@ -25,9 +25,11 @@ cmd/zqk/mesh/
 ├── market.go                                   # 'zqk mesh market': marketplace querying & formatted display
 ├── advertise.go                                # 'zqk mesh advertise': capability announcement & CAS sync commit
 ├── lease.go                                    # 'zqk mesh lease': authorization token generation & lease creation
+├── quorum.go                                   # 'zqk mesh quorum': partition causality & ForkDetector inspection
+├── reconcile.go                                # 'zqk mesh reconcile': quorum arbitration, dry-run & rollback apply
 ├── mesh_test.go                                # Smoke and subcommand topology tests
 ├── mesh_extended_test.go                       # In-process project fixture & CLI execution tests
-└── mesh_coverage_elevation_cycle95_test.go     # Statement coverage elevation & error boundary test suite
+└── quorum_reconcile_test.go                    # Quorum inspection, split-brain arbitration & rollback test suite
 
 pkg/federation/
 ├── identity.go                                 # Kernel ID derivation, public keys & IdentityManager
@@ -114,6 +116,8 @@ Subcommands registered:
 - `market`: Browse available capacity advertisements across the network.
 - `advertise`: Broadcast local capabilities and capacity offers to the mesh.
 - `lease`: Secure a time-bounded lease for a specific remote resource.
+- `quorum`: Inspect multi-cluster partition states and detect causal forks or same-clock equivocation.
+- `reconcile`: Arbitrate split-brain fork proposals via strict majority quorum with dry-run preview and transactional checkpoint/rollback apply.
 
 ---
 
@@ -225,6 +229,89 @@ zqk mesh lease comp-node-alpha --from KER-COMMUNITY-001 --duration 4h
 # ✅ Lease established for comp-node-alpha.
 # Authorization Token: TOK-8C49E1F033BA21D9
 ```
+
+---
+
+## Partition Quorum Inspection: `zqk mesh quorum`
+
+The `quorum` command inspects multi-cluster partition snapshots using `pkg/consensus.ForkDetector` to classify causal health (`healthy`, `fork_detected`, or `equivocation`).
+
+#### Command Syntax
+```bash
+zqk mesh quorum --input <path|-> [--format table|json|yaml]
+```
+
+#### Supported Flags
+- `--input`, `-i` (`string`, required): Path to a JSON or YAML partition snapshot file, or `-` to read from `stdin`. Accepts either `{"partitions": [...]}` or a top-level JSON array `[...]`.
+- `--format`, `-f` (`string`, default `table`): Output format (`table`, `json`, or `yaml`).
+
+#### Example Output (`--format json`)
+```json
+{
+  "status": "fork_detected",
+  "partition_count": 2,
+  "fork_count": 1,
+  "partitions": [
+    {
+      "cluster_id": "cluster-east",
+      "partition_id": "p1",
+      "state_hash": "sha256:east-111",
+      "epoch": 4,
+      "clock": {"east-1": 3, "west-1": 1}
+    },
+    {
+      "cluster_id": "cluster-west",
+      "partition_id": "p2",
+      "state_hash": "sha256:west-222",
+      "epoch": 4,
+      "clock": {"east-1": 1, "west-1": 3}
+    }
+  ],
+  "forks": [
+    {
+      "left_cluster_id": "cluster-east",
+      "left_partition_id": "p1",
+      "left_state_hash": "sha256:east-111",
+      "left_epoch": 4,
+      "right_cluster_id": "cluster-west",
+      "right_partition_id": "p2",
+      "right_state_hash": "sha256:west-222",
+      "right_epoch": 4,
+      "relation": "concurrent",
+      "equivocation": false,
+      "reason": "conflicting concurrent fork detected at index: concurrent causal histories between \"p1\" and \"p2\""
+    }
+  ]
+}
+```
+
+#### Exit Codes
+- `0`: Snapshot successfully parsed and evaluated (`status` reports `healthy`, `fork_detected`, or `equivocation`).
+- Non-zero: Fail-closed error on missing/unreadable `--input`, empty partitions, malformed JSON/YAML, missing or blank vector clock node IDs, negative epoch, or unsupported `--format`.
+
+---
+
+## Split-Brain Reconciliation: `zqk mesh reconcile`
+
+The `reconcile` command arbitrates divergent `ForkProposal` candidates via `pkg/consensus.SplitBrainReconciler` (strict majority quorum `(total-nodes/2)+1`, deterministic tie-breaking by votes -> epoch -> clock sum -> lexicographic state hash) and optionally commits the winning state atomically via `pkg/consensus.TransactionalReconciler.ReconcileWithRollback`.
+
+#### Command Syntax
+```bash
+zqk mesh reconcile --input <path|-> --total-nodes <N> [--dry-run] [--apply-state-file <path>] [--format table|json|yaml]
+```
+
+#### Supported Flags
+- `--input`, `-i` (`string`, required): Path to a JSON or YAML proposal batch file (`{"proposals": [...]}` or top-level array), or `-` for `stdin`.
+- `--total-nodes`, `-n` (`int`, required, `>= 1`): Total cluster nodes for strict majority quorum threshold `(N/2)+1`.
+- `--dry-run` (`bool`, default `false`): Preview the arbitration decision without touching `--apply-state-file`.
+- `--apply-state-file` (`string`, optional): Target JSON state file updated atomically (`0600` durable write via `pkg/utils/fileutil.WriteDurableSecureFile`) inside a checkpoint/restore `StateStore` boundary.
+- `--format`, `-f` (`string`, default `table`): Output format (`table`, `json`, or `yaml`).
+
+#### Rollback Guarantees & Exit Codes
+- **Dry-Run Non-Mutation**: `--dry-run` emits `dry_run: true`, `applied: false`, and leaves `--apply-state-file` untouched.
+- **Zero-Mutation Rejection**: Sub-quorum shortfall (`ErrQuorumShortfall`) and voter equivocation (`ErrVoterEquivocation`) fail closed with non-zero exit code before any state file mutation occurs.
+- **Byte-for-Byte Rollback**: If atomic state persistence fails mid-apply, `TransactionalReconciler` restores the pre-reconciliation checkpoint byte-for-byte (or removes a newly created file) and returns `ErrRollbackRequired`.
+- **Architecture Reference**: See [MULTI_CLUSTER_SPLIT_BRAIN_RECONCILIATION.md](../architecture/MULTI_CLUSTER_SPLIT_BRAIN_RECONCILIATION.md).
 
 ---
 
@@ -344,6 +431,6 @@ Upon verification, the receiving kernel responds with an accepted `HandshakeResp
 
 ## Summary of Verification & Standards
 
-- **Command Syntax**: Strictly adhere to `zqk mesh [market|advertise|lease]`.
-- **Statement Test Coverage**: Maintained at **>= 98.0%** across `cmd/zqk/mesh/` via `mesh_test.go`, `mesh_extended_test.go`, and `mesh_coverage_elevation_cycle95_test.go`.
+- **Command Syntax**: Strictly adhere to `zqk mesh [market|advertise|lease|quorum|reconcile]`.
+- **Statement Test Coverage**: Maintained at **>= 85.0%** across `cmd/zqk/mesh/` via `mesh_test.go`, `mesh_extended_test.go`, `mesh_command_advertise_test.go`, and `quorum_reconcile_test.go`.
 - **Identifier Standards**: Prohibits ephemeral or raw studio nanos-hex values; employs canonical prefixes (`KER-`, `TOK-`, `ADV-`, `MESH-DEMO-001`).
