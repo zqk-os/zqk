@@ -85,13 +85,17 @@ func (p *PolyglotProvider) PlanRename(ctx context.Context, req RenameRequest) (*
 			},
 		}
 	}
-	root := defaultRoot(req.Root)
-	files, err := p.collectFiles(ctx, root)
+	root, files, decl, err := p.prepareTarget(ctx, req.Root, req.Symbol, req.DeclFile, req.SymbolKind, true)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.selectSingleDecl(root, files, req.Symbol, req.DeclFile, req.SymbolKind, true); err != nil {
-		return nil, err
+	if decl.Line <= 0 {
+		return nil, &RefactorError{
+			Kind:    KindInternalInvariant,
+			Code:    CodeRenameNoChanges,
+			Message: "target declaration resolved without valid line location",
+			Symbol:  req.Symbol,
+		}
 	}
 
 	changes := make([]Change, 0)
@@ -133,8 +137,16 @@ func (p *PolyglotProvider) PlanRename(ctx context.Context, req RenameRequest) (*
 
 // PlanMove plans moving a top-level or member declaration from req.FromFile to req.ToFile.
 func (p *PolyglotProvider) PlanMove(ctx context.Context, req MoveRequest) (*Plan, error) {
+	root, srcAbs, srcRel, dstAbs, dstRel, err := resolveMoveTargets(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return p.buildMovePlan(root, srcAbs, srcRel, dstAbs, dstRel, req.Symbol)
+}
+
+func resolveMoveTargets(ctx context.Context, req MoveRequest) (root, srcAbs, srcRel, dstAbs, dstRel string, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, &RefactorError{
+		return "", "", "", "", "", &RefactorError{
 			Kind:    KindTimeoutError,
 			Code:    CodeUnclassified,
 			Message: "move planning cancelled",
@@ -142,7 +154,7 @@ func (p *PolyglotProvider) PlanMove(ctx context.Context, req MoveRequest) (*Plan
 		}
 	}
 	if strutil.IsBlank(req.Symbol) || strutil.IsBlank(req.FromFile) || strutil.IsBlank(req.ToFile) {
-		return nil, &RefactorError{
+		return "", "", "", "", "", &RefactorError{
 			Kind:    KindConflictError,
 			Code:    CodeMoveFilesRequired,
 			Message: "move operation requires symbol, from_file, and to_file",
@@ -151,16 +163,16 @@ func (p *PolyglotProvider) PlanMove(ctx context.Context, req MoveRequest) (*Plan
 			},
 		}
 	}
-	root := defaultRoot(req.Root)
-	srcAbs, srcRel, err := resolveContainedPath(root, req.FromFile)
+	root = defaultRoot(req.Root)
+	srcAbs, srcRel, err = resolveContainedPath(root, req.FromFile)
 	if err != nil {
-		return nil, err
+		return "", "", "", "", "", err
 	}
-	dstAbs, dstRel, err := resolveContainedPath(root, req.ToFile)
+	dstAbs, dstRel, err = resolveContainedPath(root, req.ToFile)
 	if err != nil {
-		return nil, err
+		return "", "", "", "", "", err
 	}
-	return p.buildMovePlan(root, srcAbs, srcRel, dstAbs, dstRel, req.Symbol)
+	return root, srcAbs, srcRel, dstAbs, dstRel, nil
 }
 
 func (p *PolyglotProvider) buildMovePlan(root, srcAbs, srcRel, dstAbs, dstRel, symbol string) (*Plan, error) {
@@ -244,12 +256,7 @@ func (p *PolyglotProvider) AnalyzeImpact(ctx context.Context, req ImpactRequest)
 			},
 		}
 	}
-	root := defaultRoot(req.Root)
-	files, err := p.collectFiles(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	decl, err := p.selectSingleDecl(root, files, req.Symbol, req.DeclPath, "", false)
+	root, files, decl, err := p.prepareTarget(ctx, req.Root, req.Symbol, req.DeclPath, "", false)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +313,19 @@ func shouldSkipPolyglotDir(name string) bool {
 	default:
 		return strings.HasPrefix(name, ".") && len(name) > 1
 	}
+}
+
+func (p *PolyglotProvider) prepareTarget(ctx context.Context, rawRoot, symbol, fileHint, symKind string, isRename bool) (string, []string, Match, error) {
+	root := defaultRoot(rawRoot)
+	files, err := p.collectFiles(ctx, root)
+	if err != nil {
+		return "", nil, Match{}, err
+	}
+	decl, err := p.selectSingleDecl(root, files, symbol, fileHint, symKind, isRename)
+	if err != nil {
+		return "", nil, Match{}, err
+	}
+	return root, files, decl, nil
 }
 
 func (p *PolyglotProvider) selectSingleDecl(root string, files []string, symbol, fileHint, symKind string, isRename bool) (Match, error) {

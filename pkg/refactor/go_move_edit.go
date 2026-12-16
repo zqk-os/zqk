@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/strutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -19,31 +18,7 @@ const (
 
 // PlanMove plans moving a top-level Go declaration from req.FromFile to req.ToFile within the same package.
 func (p *GoProvider) PlanMove(ctx context.Context, req MoveRequest) (*Plan, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, &RefactorError{
-			Kind:    KindTimeoutError,
-			Code:    CodeUnclassified,
-			Message: "move planning cancelled",
-			Cause:   err,
-		}
-	}
-	if strutil.IsBlank(req.Symbol) || strutil.IsBlank(req.FromFile) || strutil.IsBlank(req.ToFile) {
-		return nil, &RefactorError{
-			Kind:    KindConflictError,
-			Code:    CodeMoveFilesRequired,
-			Message: "move operation requires symbol, from_file, and to_file",
-			Remediation: []string{
-				"Provide symbol, from_file, and to_file parameters.",
-			},
-		}
-	}
-
-	root := defaultRoot(req.Root)
-	srcPath, srcRel, err := resolveContainedPath(root, req.FromFile)
-	if err != nil {
-		return nil, err
-	}
-	dstPath, dstRel, err := resolveContainedPath(root, req.ToFile)
+	root, srcPath, srcRel, dstPath, dstRel, err := resolveMoveTargets(ctx, req)
 	if err != nil {
 		return nil, err
 	}
