@@ -264,3 +264,32 @@ When a sandboxed agent calls a brokered capability without an active grant, the 
 3. **Fail-closed verification:** Inbound callbacks must pass cryptographic signature verification (`CallbackVerifier`), explicit approver allowlist checks (`ApprovalGate`), TTL expiry checks, and single-resolution replay protection. Forged, unauthorized, expired, or replayed callbacks are rejected and recorded in `.zqk/streams/broker_audit/audit.jsonl`.
 4. **Signed grant minted & broker unblocked:** On verified human approval, an Ed25519-signed `CGR-*` grant is persisted to `.zqk/guard/capability_grants/` and the next broker call succeeds immediately.
 5. **Post-approval verification:** Run `zqk broker doctor` to confirm active grant counts and verify the tamper-evident audit hash chain.
+
+---
+
+## Overseer-Supervised Broker Daemon Lifecycle
+
+Instead of running `zqk broker serve` manually in a terminal, you can supervise the broker through the ZQK daemon overseer. The `privileged-broker` daemon ships **disabled by default** (fail-closed opt-in) and launches `zqk broker serve --quiet` once enabled.
+
+### Manage `privileged-broker` with `zqk daemon`
+
+```bash
+# Opt in and launch privileged-broker under the overseer
+zqk daemon enable privileged-broker
+
+# Confirm overseer supervision and broker socket preflight
+zqk daemon status privileged-broker
+zqk broker doctor --json
+
+# Restart the supervised broker (for example, after upgrading the zqk binary)
+zqk daemon restart privileged-broker
+
+# Stop and disable the broker (drains connections and cleans up the socket)
+zqk daemon disable privileged-broker
+```
+
+### Operational defaults
+
+- **Default state:** `disabled` — never spawns a listener or creates `zqk-privileged-broker.sock` until explicitly enabled.
+- **Restart policy:** `on-failure` with exponential backoff (`500ms` min, `30s` max, `10` max restarts).
+- **Preflight pairing:** Always run `zqk broker doctor` after `zqk daemon enable privileged-broker` or `zqk daemon restart privileged-broker` before launching sandboxed agent sessions.

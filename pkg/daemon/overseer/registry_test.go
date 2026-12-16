@@ -3,7 +3,9 @@ package overseer_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/paths"
-	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/testkit"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
 // CRIT-OVERSEER-REGISTRY-SPEC: Static Floor: Manifest schema validates desired state,
@@ -42,6 +46,15 @@ func TestRegistrySpecPersistenceAndDefaults(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, overseer.DesiredStateEnabled, spec.DesiredState)
 	assert.Equal(t, overseer.RestartPolicyAlways, spec.RestartPolicy)
+
+	spec, ok = reg.Get("privileged-broker")
+	require.True(t, ok)
+	assert.Equal(t, overseer.DesiredStateDisabled, spec.DesiredState)
+	assert.Equal(t, overseer.RestartPolicyOnFailure, spec.RestartPolicy)
+	assert.Equal(t, []string{"broker", "serve", "--quiet"}, spec.Command)
+	assert.Equal(t, 10, spec.MaxRestarts)
+	assert.Equal(t, 500*time.Millisecond, spec.BackoffMin)
+	assert.Equal(t, 30*time.Second, spec.BackoffMax)
 
 	spec, ok = reg.Get("steward")
 	require.True(t, ok)
@@ -301,4 +314,138 @@ func TestSupervisorAddRemoveDaemonViaIPC(t *testing.T) {
 
 	_, err = sup.GetStatus("seat-worker-dynamic")
 	assert.Error(t, err)
+}
+
+// CRIT-1797378277879681000-fc29cbcf: Static Floor Invariant: privileged-broker is registered
+// opt-in (disabled by default) in overseer registry and persists enable/disable transitions.
+func TestPrivilegedBrokerDefaultOptInAndPersistence(t *testing.T) {
+	tempDir := t.TempDir()
+	regPath := filepath.Join(tempDir, "registry.json")
+
+	// Seed a legacy registry without privileged-broker to verify upgrade-safe opt-in seeding.
+	legacyJSON := []byte(`{"daemons":{"scheduler":{"name":"scheduler","command":["scheduler","start","--foreground"],"desired_state":"enabled","restart_policy":"always","max_restarts":10}}}`)
+	require.NoError(t, fileutil.WriteFile(regPath, legacyJSON, paths.FilePerm644))
+
+	reg := overseer.NewRegistry(regPath)
+	require.NoError(t, reg.Load())
+
+	spec, ok := reg.Get("privileged-broker")
+	require.True(t, ok, "privileged-broker must be auto-seeded into existing registries")
+	assert.Equal(t, "ZQK Privileged Capability Broker Unix-Socket Daemon", spec.Description)
+	assert.Equal(t, []string{"broker", "serve", "--quiet"}, spec.Command)
+	assert.Equal(t, overseer.DesiredStateDisabled, spec.DesiredState, "privileged-broker must default to disabled (fail-closed opt-in)")
+	assert.Equal(t, overseer.RestartPolicyOnFailure, spec.RestartPolicy)
+	assert.Equal(t, 10, spec.MaxRestarts)
+	assert.Equal(t, 500*time.Millisecond, spec.BackoffMin)
+	assert.Equal(t, 30*time.Second, spec.BackoffMax)
+
+	// Enable -> persist -> reload -> disable -> persist -> reload.
+	require.NoError(t, reg.SetDesiredState("privileged-broker", overseer.DesiredStateEnabled))
+	reloaded := overseer.NewRegistry(regPath)
+	require.NoError(t, reloaded.Load())
+	enabledSpec, ok := reloaded.Get("privileged-broker")
+	require.True(t, ok)
+	assert.Equal(t, overseer.DesiredStateEnabled, enabledSpec.DesiredState)
+
+	require.NoError(t, reloaded.SetDesiredState("privileged-broker", overseer.DesiredStateDisabled))
+	reloaded2 := overseer.NewRegistry(regPath)
+	require.NoError(t, reloaded2.Load())
+	disabledSpec, ok := reloaded2.Get("privileged-broker")
+	require.True(t, ok)
+	assert.Equal(t, overseer.DesiredStateDisabled, disabledSpec.DesiredState)
+}
+
+// CRIT-1797378286591035000-0549ca0a: Negative Adversarial Boundary: disabled privileged-broker
+// never spawns or creates a socket; enabling launches `broker serve --quiet` and disabling stops cleanly.
+func TestPrivilegedBrokerSupervisorLaunchAndDisabledBoundary(t *testing.T) {
+	tempDir := t.TempDir()
+	regPath := filepath.Join(tempDir, "registry.json")
+	reg := overseer.NewRegistry(regPath)
+	require.NoError(t, reg.Load())
+
+	// Disable all other default daemons so only privileged-broker is exercised.
+	for _, spec := range reg.List() {
+		if spec.Name != "privileged-broker" {
+			require.NoError(t, reg.SetDesiredState(spec.Name, overseer.DesiredStateDisabled))
+		}
+	}
+
+	pgMgr, err := overseer.NewProcessGroupManager(false)
+	require.NoError(t, err)
+
+	sup := overseer.NewSupervisor(tempDir, reg, pgMgr)
+
+	var launchMu sync.Mutex
+	var launched []struct {
+		exe  string
+		args []string
+	}
+	sup.SetCommandExecutor(func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		launchMu.Lock()
+		launched = append(launched, struct {
+			exe  string
+			args []string
+		}{exe: name, args: append([]string(nil), args...)})
+		launchMu.Unlock()
+
+		// Spawn the test helper worker so the supervisor tracks a real supervised process.
+		cmd := testkit.ManagedCommand(t, ctx, os.Args[0])
+		cmd.Env = append(os.Environ(), "TEST_OVERSEER_HELPER=1", "TEST_OVERSEER_HELPER_MODE=worker")
+		return cmd
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// 1. Reconcile while disabled: must NEVER spawn privileged-broker or create a socket.
+	require.NoError(t, sup.Reconcile(ctx))
+	launchMu.Lock()
+	assert.Empty(t, launched, "disabled privileged-broker must never be spawned")
+	launchMu.Unlock()
+
+	st, err := sup.GetStatus("privileged-broker")
+	require.NoError(t, err)
+	assert.Equal(t, overseer.DesiredStateDisabled, st.DesiredState)
+	assert.Equal(t, overseer.ActualStateStopped, st.ActualState)
+	assert.Equal(t, 0, st.PID)
+
+	brokerSock := filepath.Join(tempDir, ".zqk", "run", "zqk-privileged-broker.sock")
+	assert.False(t, fileutil.Exists(brokerSock), "disabled privileged-broker must never create socket file")
+
+	// 2. Enable privileged-broker: supervisor launches with ["broker", "serve", "--quiet"].
+	require.NoError(t, sup.Enable(ctx, "privileged-broker"))
+
+	launchMu.Lock()
+	require.Len(t, launched, 1, "enabling privileged-broker must spawn exactly one process")
+	assert.Equal(t, []string{"broker", "serve", "--quiet"}, launched[0].args)
+	launchMu.Unlock()
+
+	st, err = sup.GetStatus("privileged-broker")
+	require.NoError(t, err)
+	assert.Equal(t, overseer.DesiredStateEnabled, st.DesiredState)
+	assert.Equal(t, overseer.ActualStateRunning, st.ActualState)
+	assert.True(t, st.Supervised)
+	assert.Greater(t, st.PID, 0)
+
+	// 3. Disable privileged-broker: graceful stop transitions to stopped with PID 0.
+	require.NoError(t, sup.Disable(ctx, "privileged-broker"))
+
+	require.Eventually(t, func() bool {
+		cur, getErr := sup.GetStatus("privileged-broker")
+		return getErr == nil && cur.ActualState == overseer.ActualStateStopped && cur.PID == 0 && !cur.Supervised
+	}, 2*time.Second, 25*time.Millisecond)
+}
+
+func TestPrivilegedBrokerOverseer_ASTAudit(t *testing.T) {
+	t.Parallel()
+	auditor := qa.NewASTAuditor()
+	for _, file := range []string{"registry.go", "supervisor.go"} {
+		violations, err := auditor.AuditFile(file)
+		require.NoError(t, err, "AST audit failed for %s", file)
+		for _, v := range violations {
+			if v.Severity == "high" || v.Severity == "medium" || v.Severity == "error" {
+				t.Errorf("Prohibited AST violation in %s [%s] %s at line %d: %s", file, v.Severity, v.Type, v.Pos.Line, v.Message)
+			}
+		}
+	}
 }
