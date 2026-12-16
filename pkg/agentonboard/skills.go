@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/safepath"
 	"github.com/zqk-os/zqk/pkg/skill"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -218,17 +219,29 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 			}
 		}
 
+		companions, compErr := objects.ExtractCompanionFiles(item.obj)
+		if compErr != nil {
+			return res, errfmt.Newf("invalid companion_files for %s", targetSlug).Wrap(compErr)
+		}
+
 		if opts.DryRun {
 			res.Written = append(res.Written, relSlash)
 			continue
 		}
 
-		content := RenderKernelSkillMarkdown(targetSlug, item.obj)
-		if err := fileutil.EnsureDir(filepath.Dir(absPath)); err != nil {
+		content, renderErr := renderKernelSkillMarkdownWithCompanions(targetSlug, item.obj, companions)
+		if renderErr != nil {
+			return res, errfmt.Newf("render skill pack %s", targetSlug).Wrap(renderErr)
+		}
+		skillDirAbs := filepath.Dir(absPath)
+		if err := fileutil.EnsureDir(skillDirAbs); err != nil {
 			return res, errfmt.Newf("ensure skill dir for %s", targetSlug).Wrap(err)
 		}
 		if err := fileutil.WriteSecureFile(absPath, []byte(content)); err != nil {
 			return res, errfmt.Newf("write skill file %s", relSlash).Wrap(err)
+		}
+		if err := materializeSkillCompanionFiles(skillDirAbs, companions); err != nil {
+			return res, errfmt.Newf("materialize companion files for %s", targetSlug).Wrap(err)
 		}
 		res.Written = append(res.Written, relSlash)
 	}
@@ -251,13 +264,13 @@ func MaterializeKernelSkills(ctx context.Context, opts MaterializeSkillsOptions)
 			continue
 		}
 		relDirSlash := filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.SkillsSubdir, slug))
-		if !opts.Force && !skill.VerifySeal(info.rawContent).Valid {
+		dirAbs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relDirSlash))
+		if !opts.Force && !skill.VerifySkillDir(dirAbs).Valid {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%s has local edits (kernel_source %s is no longer active); leaving untouched — re-run with --force to prune", relDirSlash, ks))
 			continue
 		}
 		res.Pruned = append(res.Pruned, relDirSlash)
 		if !opts.DryRun {
-			dirAbs := filepath.Join(opts.ProjectRoot, filepath.FromSlash(relDirSlash))
 			if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, dirAbs); err != nil {
 				return res, err
 			}
@@ -298,8 +311,22 @@ func renderKernelSkillBody(slug string, skillObj map[string]any) string {
 }
 
 // RenderKernelSkillMarkdown renders a canonical, sealed SKILL.md document from a kernel
-// agent_skill object. The rendered document always passes skill.VerifySeal.
+// agent_skill object. When companion_files are declared on skillObj, their deterministic
+// manifest hash is bound into the frontmatter seal. The rendered document always passes
+// skill.VerifySeal (and skill.VerifySkillDir once companions are materialized).
 func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
+	companions, err := objects.ExtractCompanionFiles(skillObj)
+	if err != nil {
+		companions = nil
+	}
+	rendered, renderErr := renderKernelSkillMarkdownWithCompanions(slug, skillObj, companions)
+	if renderErr != nil {
+		rendered, _ = renderKernelSkillMarkdownWithCompanions(slug, skillObj, nil)
+	}
+	return rendered
+}
+
+func renderKernelSkillMarkdownWithCompanions(slug string, skillObj map[string]any, companions map[string]string) (string, error) {
 	_, desc := resolveKernelSkillMeta(slug, skillObj)
 	body := renderKernelSkillBody(slug, skillObj)
 
@@ -318,7 +345,16 @@ func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
 		}
 	}
 
-	sealData := skill.GenerateSealData(body, version, defaultSkillSealIssuer, sealDate)
+	sealData, _, err := skill.GenerateSealDataWithCompanions(
+		body,
+		skill.CompanionBytesFromStrings(companions),
+		version,
+		defaultSkillSealIssuer,
+		sealDate,
+	)
+	if err != nil {
+		return "", err
+	}
 	var header strings.Builder
 	header.WriteString("---\n")
 	header.WriteString("name: " + slug + "\n")
@@ -329,7 +365,36 @@ func RenderKernelSkillMarkdown(slug string, skillObj map[string]any) string {
 	header.WriteString(sealData + "\n")
 	header.WriteString("---")
 	header.WriteString(body)
-	return header.String()
+	return header.String(), nil
+}
+
+func materializeSkillCompanionFiles(skillDir string, companions map[string]string) error {
+	if len(companions) == 0 {
+		return nil
+	}
+	relPaths := make([]string, 0, len(companions))
+	for relPath := range companions {
+		relPaths = append(relPaths, relPath)
+	}
+	sort.Strings(relPaths)
+
+	for _, relPath := range relPaths {
+		cleanRel, err := objects.ValidateCompanionFilePath(relPath)
+		if err != nil {
+			return err
+		}
+		destAbs, err := safepath.JoinUnderRoot(skillDir, filepath.FromSlash(cleanRel))
+		if err != nil {
+			return err
+		}
+		if err := fileutil.EnsureDir(filepath.Dir(destAbs)); err != nil {
+			return errfmt.Newf("ensure companion dir for %s", cleanRel).Wrap(err)
+		}
+		if err := fileutil.WriteSecureFile(destAbs, []byte(companions[relPath])); err != nil {
+			return errfmt.Newf("write companion file %s", cleanRel).Wrap(err)
+		}
+	}
+	return nil
 }
 
 // DeriveSkillSlug derives a clean kebab-case skill directory and frontmatter slug
@@ -542,17 +607,12 @@ func SyncSkills(projectRoot string, detected []DetectedVendor, allVendors, headl
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		skillMD := filepath.Join(kernelSkillsDir, name, "SKILL.md")
+		skillDir := filepath.Join(kernelSkillsDir, name)
+		skillMD := filepath.Join(skillDir, "SKILL.md")
 		if !pathExists(skillMD) {
 			continue
 		}
-		rawBytes, readErr := fileutil.ReadFile(skillMD)
-		if readErr != nil {
-			res.Rejected = append(res.Rejected, name)
-			sealFailures = append(sealFailures, fmt.Sprintf("%s (read error: %v)", name, readErr))
-			continue
-		}
-		verifyRes := skill.VerifySeal(string(rawBytes))
+		verifyRes := skill.VerifySkillDir(skillDir)
 		if !verifyRes.Valid {
 			res.Rejected = append(res.Rejected, name)
 			sealFailures = append(sealFailures, fmt.Sprintf("%s (%s)", name, verifyRes.Error))

@@ -74,12 +74,26 @@ func NewSkillCmd() *cobra.Command {
 	return cmd
 }
 
+func readCommonSkillFlags(cmd *cobra.Command) (bool, string, error) {
+	allFlag, err := cmd.Flags().GetBool("all")
+	if err != nil {
+		return false, "", err
+	}
+	formatFlag, err := cmd.Flags().GetString("format")
+	if err != nil {
+		return false, "", err
+	}
+	return allFlag, formatFlag, nil
+}
+
 func newVerifyCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSkillVerifyCommandBuilder(), &cobra.Command{
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			allFlag, _ := cmd.Flags().GetBool("all")
-			formatFlag, _ := cmd.Flags().GetString("format")
+			allFlag, formatFlag, err := readCommonSkillFlags(cmd)
+			if err != nil {
+				return err
+			}
 
 			skillsBase := filepath.Join(resolveProjectRoot(cmd), paths.ProjectDataDir, paths.SkillsSubdir)
 			targets, err := resolveSkillTargets(skillsBase, args, allFlag, true)
@@ -119,10 +133,18 @@ func newSealCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSkillSealCommandBuilder(), &cobra.Command{
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			allFlag, _ := cmd.Flags().GetBool("all")
-			version, _ := cmd.Flags().GetString("version")
-			issuer, _ := cmd.Flags().GetString("issuer")
-			formatFlag, _ := cmd.Flags().GetString("format")
+			allFlag, formatFlag, err := readCommonSkillFlags(cmd)
+			if err != nil {
+				return err
+			}
+			version, err := cmd.Flags().GetString("version")
+			if err != nil {
+				return err
+			}
+			issuer, err := cmd.Flags().GetString("issuer")
+			if err != nil {
+				return err
+			}
 
 			skillsBase := filepath.Join(resolveProjectRoot(cmd), paths.ProjectDataDir, paths.SkillsSubdir)
 			targets, err := resolveSkillTargets(skillsBase, args, allFlag, false)
@@ -155,11 +177,22 @@ func newEvalCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSkillEvalCommandBuilder(), &cobra.Command{
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			allFlag, _ := cmd.Flags().GetBool("all")
-			embeddedFlag, _ := cmd.Flags().GetBool("embedded")
-			fixturesDir, _ := cmd.Flags().GetString("fixtures")
-			strictFlag, _ := cmd.Flags().GetBool("strict")
-			formatFlag, _ := cmd.Flags().GetString("format")
+			allFlag, formatFlag, err := readCommonSkillFlags(cmd)
+			if err != nil {
+				return err
+			}
+			embeddedFlag, err := cmd.Flags().GetBool("embedded")
+			if err != nil {
+				return err
+			}
+			fixturesDir, err := cmd.Flags().GetString("fixtures")
+			if err != nil {
+				return err
+			}
+			strictFlag, err := cmd.Flags().GetBool("strict")
+			if err != nil {
+				return err
+			}
 
 			opts := pkgskill.EvalOptions{
 				ProjectRoot: resolveProjectRoot(cmd),
@@ -247,7 +280,16 @@ func discoverSkillNames(skillsBase string) ([]string, error) {
 }
 
 func verifySingleSkill(skillsBase, name string) VerifyEntry {
-	skillPath, err := safepath.JoinUnderRoot(skillsBase, name, "SKILL.md")
+	skillDir, err := safepath.JoinUnderRoot(skillsBase, name)
+	if err != nil {
+		return VerifyEntry{
+			Skill:  name,
+			Valid:  false,
+			Status: "failed",
+			Error:  fmt.Sprintf("invalid skill path: %v", err),
+		}
+	}
+	skillPath, err := safepath.JoinUnderRoot(skillDir, "SKILL.md")
 	if err != nil {
 		return VerifyEntry{
 			Skill:  name,
@@ -269,7 +311,7 @@ func verifySingleSkill(skillsBase, name string) VerifyEntry {
 	}
 
 	content := string(contentBytes)
-	res := pkgskill.VerifySeal(content)
+	res := pkgskill.VerifySkillDir(skillDir)
 	entry := VerifyEntry{
 		Skill:    name,
 		Path:     skillPath,
@@ -297,7 +339,11 @@ func verifySingleSkill(skillsBase, name string) VerifyEntry {
 }
 
 func sealSingleSkill(skillsBase, name, version, issuer string, now time.Time) (SealEntry, error) {
-	skillPath, err := safepath.JoinUnderRoot(skillsBase, name, "SKILL.md")
+	skillDir, err := safepath.JoinUnderRoot(skillsBase, name)
+	if err != nil {
+		return SealEntry{}, errfmt.Newf("invalid skill path for %s", name).Wrap(err)
+	}
+	skillPath, err := safepath.JoinUnderRoot(skillDir, "SKILL.md")
 	if err != nil {
 		return SealEntry{}, errfmt.Newf("invalid skill path for %s", name).Wrap(err)
 	}
@@ -320,9 +366,9 @@ func sealSingleSkill(skillsBase, name, version, issuer string, now time.Time) (S
 		effectiveIssuer = "system:cli"
 	}
 
-	sealedContent, hash := pkgskill.SealContent(content, effectiveVersion, effectiveIssuer, now)
-	if res := pkgskill.VerifySeal(sealedContent); !res.Valid {
-		return SealEntry{}, errfmt.Errorf("internal error: generated seal failed verification for %s: %s", name, res.Error)
+	sealedContent, hash, _, err := pkgskill.SealSkillDir(skillDir, effectiveVersion, effectiveIssuer, now)
+	if err != nil {
+		return SealEntry{}, errfmt.Newf("seal skill pack %s", name).Wrap(err)
 	}
 
 	if err := fileutil.WriteSecureFile(skillPath, []byte(sealedContent)); err != nil {
@@ -356,7 +402,9 @@ func writeVerifyReport(cmd *cobra.Command, format string, report VerifyReport) e
 		return err
 	default:
 		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "SKILL\tSTATUS\tVERSION\tISSUER\tDETAIL")
+		if _, err := fmt.Fprintln(tw, "SKILL\tSTATUS\tVERSION\tISSUER\tDETAIL"); err != nil {
+			return err
+		}
 		for _, s := range report.Skills {
 			detail := s.SealHash
 			if len(detail) > 12 {
@@ -365,7 +413,9 @@ func writeVerifyReport(cmd *cobra.Command, format string, report VerifyReport) e
 			if !s.Valid {
 				detail = s.Error
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Skill, s.Status, s.Version, s.Issuer, detail)
+			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Skill, s.Status, s.Version, s.Issuer, detail); err != nil {
+				return err
+			}
 		}
 		return tw.Flush()
 	}
@@ -387,13 +437,17 @@ func writeSealReport(cmd *cobra.Command, format string, report SealReport) error
 		return err
 	default:
 		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "SKILL\tSTATUS\tVERSION\tISSUER\tSEAL_HASH")
+		if _, err := fmt.Fprintln(tw, "SKILL\tSTATUS\tVERSION\tISSUER\tSEAL_HASH"); err != nil {
+			return err
+		}
 		for _, s := range report.Skills {
 			shortHash := s.SealHash
 			if len(shortHash) > 12 {
 				shortHash = shortHash[:12]
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Skill, s.Status, s.Version, s.Issuer, shortHash)
+			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Skill, s.Status, s.Version, s.Issuer, shortHash); err != nil {
+				return err
+			}
 		}
 		return tw.Flush()
 	}
@@ -415,7 +469,9 @@ func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalRep
 		return err
 	default:
 		tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "SKILL\tSOURCE\tSEAL\tSCHEMA\tRULES\tSTATUS\tISSUES")
+		if _, err := fmt.Fprintln(tw, "SKILL\tSOURCE\tSEAL\tSCHEMA\tRULES\tSTATUS\tISSUES"); err != nil {
+			return err
+		}
 		for _, s := range report.Skills {
 			status := "pass"
 			if !s.Passed {
@@ -429,7 +485,7 @@ func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalRep
 				}
 				issueSummary = strings.Join(codes, ",")
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				s.Skill,
 				s.Source,
 				boolPassLabel(s.SealOK),
@@ -437,12 +493,14 @@ func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalRep
 				boolPassLabel(s.RulesOK),
 				status,
 				issueSummary,
-			)
+			); err != nil {
+				return err
+			}
 		}
 		if err := tw.Flush(); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "\nSummary: %d/%d passed (%d failed: seal=%d schema=%d rules=%d)\n",
+		_, err := fmt.Fprintf(out, "\nSummary: %d/%d passed (%d failed: seal=%d schema=%d rules=%d)\n",
 			report.Summary.Passed,
 			report.Summary.Total,
 			report.Summary.Failed,
@@ -450,7 +508,7 @@ func writeEvalReport(cmd *cobra.Command, format string, report *pkgskill.EvalRep
 			report.Summary.SchemaFailed,
 			report.Summary.RulesFailed,
 		)
-		return nil
+		return err
 	}
 }
 
