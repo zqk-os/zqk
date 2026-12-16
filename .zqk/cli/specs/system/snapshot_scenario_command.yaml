@@ -17,5 +17,7 @@ description: |-
       zqk system snapshot-scenario --target test-scenarios/scheduler-test --kinds scheduler_job --adaptors id-remap,field-override --id-prefix TEST- --field-override status=active
       Dry run to preview what would be captured
       zqk system snapshot-scenario --object-ids SCH-001,SCH-002 --dry-run
+      Capture portable selective seed archive with transitive reference closure
+      zqk system snapshot-scenario --kinds policy,agent_skill,persona --include-refs --compress --compressed-output house-standards.csnap
       Capture with change journal reconstruction
       zqk system snapshot-scenario --target test-scenarios/exact-state --object-ids SCH-001,SCH-002 --change-policy reconstruct
