@@ -47,11 +47,23 @@ func NewStateRestoreCmd() *cobra.Command {
 
 	helpBuilder.ApplyToCommand(cmd)
 	cli.AddCommonFlags(cmd)
-	cmd.Flags().String("input", filepath.Join(paths.DefaultProjectStateDir, "system-state.csnap"), "Path to read the compressed snapshot")
+	if cmd.Flags().Lookup("input") == nil {
+		cmd.Flags().String("input", filepath.Join(paths.DefaultProjectStateDir, "system-state.csnap"), "Path to read the compressed snapshot")
+	}
+	if cmd.Flags().Lookup(cli.FlagDryRun) == nil {
+		cmd.Flags().Bool(cli.FlagDryRun, false, "Preview created, updated, skipped, and conflicting objects without modifying storage")
+	}
+	if cmd.Flags().Lookup("on-conflict") == nil {
+		cmd.Flags().String("on-conflict", string(storage.ConflictPolicyOverwrite), "Conflict policy for existing objects: skip, overwrite, or error")
+	}
 	// Default false: prune=true wiped core process YAML (workstreams/criteria/…) when the
 	// snapshot lagged the live tree. Prefer restore-merge; opt into prune explicitly.
-	cmd.Flags().Bool("prune", false, "Prune YAML under "+paths.ProcessDir+" not present in the snapshot (skips core kernel kinds; default off)")
-	cmd.Flags().Bool("confirm-prune", false, "Required with --prune to actually delete non-core orphans (Kernel Mutation Pipeline)")
+	if cmd.Flags().Lookup("prune") == nil {
+		cmd.Flags().Bool("prune", false, "Prune YAML under "+paths.ProcessDir+" not present in the snapshot (skips core kernel kinds; default off)")
+	}
+	if cmd.Flags().Lookup("confirm-prune") == nil {
+		cmd.Flags().Bool("confirm-prune", false, "Required with --prune to actually delete non-core orphans (Kernel Mutation Pipeline)")
+	}
 
 	return cmd
 }
@@ -73,18 +85,27 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
 		// Detach from the default 30s CLI timeout since restoring state can take longer
 		ctx := context.WithoutCancel(proc.OperationContext())
+
+		rawConflictPolicy, _ := cmd.Flags().GetString("on-conflict")
+		conflictPolicy, err := storage.ParseConflictPolicy(rawConflictPolicy)
+		if err != nil {
+			return err
+		}
+		dryRun := cli.IsDryRun(cmd)
+		prune, _ := cmd.Flags().GetBool("prune")
+		if prune && !dryRun {
+			confirmPrune, _ := cmd.Flags().GetBool("confirm-prune")
+			if !confirmPrune {
+				return errfmt.Errorf("--prune requires --confirm-prune (refuses silent process YAML deletion; see KERNEL_MUTATION_PIPELINE.md)")
+			}
+		}
+
 		expanded, err := loadSnapshotFromProcessor(cmd, proc)
 		if err != nil {
 			return err
 		}
 
-		releaseSkipWait := acquireSkipIndexUpdateWait()
-		defer releaseSkipWait()
-
 		projectRoot := proc.ProjectRoot()
-
-		// Restore writes into the process tree; file modification updates CAS via discovery.
-		prune, _ := cmd.Flags().GetBool("prune")
 
 		// StorageFactory-backed provider; unwrap for WriteObjectRaw + CAS.
 		// Processor wraps storage in SemanticStorageDecorator — Unwrap must pierce it
@@ -99,78 +120,179 @@ func runStateRestore(cmd *cobra.Command, args []string) error {
 			return errfmt.Errorf("failed to obtain FileObjectStorage from StorageFactory (proc.Storage returned nil or non-file provider)")
 		}
 
-		var expectedPathsMutex sync.Mutex
-		expectedPaths := make(map[string]bool)
-
-		stats, err := processExpandedSnapshotParallel(
-			ctx,
-			expanded,
-			expandedObjectProcessorConfig{
-				NumWorkers:   16,
-				RoutineLabel: "state_restore",
-				Timeout:      30 * time.Minute,
-			},
-			func(kind, id string, obj map[string]any) error {
-				data, err := yaml.Marshal(obj)
-				if err != nil {
-					return err
-				}
-
-				if err := kernelcas.RunRestoreMerge(ctx, nil, &kernelcas.Mutation{
-					Kind:   kind,
-					ID:     id,
-					Intent: kernelcas.IntentRestoreMerge,
-					Reason: "system state-restore merge",
-					CommitFn: func(c context.Context) error {
-						return storageProvider.WriteObjectRaw(c, kind, id, data)
-					},
-				}); err != nil {
-					return err
-				}
-
-				cas, casErr := storageProvider.GetContentAddressableStorage(kind)
-				if casErr == nil && cas != nil {
-					if filePath, fpErr := cas.GetFilePathForID(id); fpErr == nil && filePath != "" {
-						_ = concurrency.RunInLock(&expectedPathsMutex, func() error {
-							expectedPaths[filePath] = true
-							return nil
-						})
-					}
-				}
-				return nil
-			},
-		)
-		if err != nil {
-			cmd.Printf("STATE RESTORE ERROR: %+v\n", err)
-			return errfmt.Newf("failed to write some objects").Wrap(err)
+		if dryRun {
+			plan, planErr := storage.PlanSelectiveImport(ctx, storageProvider, expanded, conflictPolicy)
+			if planErr != nil {
+				return planErr
+			}
+			return renderStateRestoreDryRun(cmd, plan)
 		}
 
-		cmd.Println("Flushing index write queues...")
-		if err := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, 1800*time.Second); err != nil {
-			return errfmt.Newf("failed to flush index write queues").Wrap(err)
+		releaseSkipWait := acquireSkipIndexUpdateWait()
+		defer releaseSkipWait()
+
+		plan, stats, expectedPaths, err := applySelectiveSnapshotToStorage(ctx, projectRoot, storageProvider, expanded, conflictPolicy, cmd)
+		if err != nil {
+			return err
 		}
 
 		if prune {
-			confirmPrune, _ := cmd.Flags().GetBool("confirm-prune")
-			if !confirmPrune {
-				return errfmt.Errorf("--prune requires --confirm-prune (refuses silent process YAML deletion; see KERNEL_MUTATION_PIPELINE.md)")
-			}
 			if err := pruneOrphans(ctx, projectRoot, expectedPaths, cmd); err != nil {
 				return errfmt.Newf("failed to prune orphaned files").Wrap(err)
 			}
 		}
 
-		cmd.Printf("✅ Restore complete. %d objects written, %d skipped.\n", stats.Written, stats.Skipped)
-		if unresolved := findUnresolvedRestoredReferences(ctx, storageProvider, expanded); len(unresolved) > 0 {
-			cmd.Printf("⚠️  Warning: %d unresolved reference(s) in restored objects: %s (run '%s system check' for full integrity details)\n", len(unresolved), formatBoundedIDList(unresolved, 10), paths.CLICommandName)
+		totalSkipped := len(plan.Skipped) + plan.InvalidCount + stats.Skipped
+		cmd.Printf("✅ Restore complete. %d objects written (%d created, %d updated), %d skipped.\n",
+			stats.Written, len(plan.Created), len(plan.Updated), totalSkipped)
+		if len(plan.ResolvedInTargetRefs) > 0 {
+			cmd.Printf("ℹ️  Resolved %d external reference(s) already present in target kernel.\n", len(plan.ResolvedInTargetRefs))
 		}
-		// Bulk CAS rewrite: next system check must not trust stale validation /
-		// object-id caches (Layer-1 false missing-ref).
-		if stats.Written > 0 {
-			storage.NoteSignificantCacheChangeDetail(projectRoot, "system_state_restore", 0, stats.Written)
+		if len(plan.MissingRefs) > 0 {
+			cmd.Printf("⚠️  Warning: %d unresolved reference(s) in restored objects: %s (run '%s' for full integrity details)\n",
+				len(plan.MissingRefs), formatBoundedIDList(plan.MissingRefs, 10), paths.CLIUsage("system", "check"))
 		}
 		return nil
 	})(cmd, args)
+}
+
+func renderStateRestoreDryRun(cmd *cobra.Command, plan *storage.SelectiveImportPlan) error {
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML {
+		return cli.FormatOutput(cmd, plan)
+	}
+
+	cmd.Printf("[dry-run] Selective import preview (policy=%s, input=%d objects, no files modified)\n", plan.Policy, plan.TotalInput)
+	if len(plan.Created) > 0 {
+		cmd.Printf("  Created (%d): %s\n", len(plan.Created), formatBoundedIDList(plan.Created, 20))
+	} else {
+		cmd.Println("  Created (0)")
+	}
+	if len(plan.Updated) > 0 {
+		cmd.Printf("  Updated (%d): %s\n", len(plan.Updated), formatBoundedIDList(plan.Updated, 20))
+	} else {
+		cmd.Println("  Updated (0)")
+	}
+	if len(plan.Skipped) > 0 {
+		cmd.Printf("  Skipped (%d): %s\n", len(plan.Skipped), formatBoundedIDList(plan.Skipped, 20))
+	} else {
+		cmd.Println("  Skipped (0)")
+	}
+	if len(plan.Conflicts) > 0 {
+		cmd.Printf("  Conflicts (%d, would abort under policy=error): %s\n", len(plan.Conflicts), formatBoundedIDList(plan.Conflicts, 20))
+	}
+	if plan.InvalidCount > 0 {
+		cmd.Printf("  Invalid (%d): missing id or kind\n", plan.InvalidCount)
+	}
+	if len(plan.ResolvedInTargetRefs) > 0 {
+		cmd.Printf("  External refs resolved in target (%d): %s\n", len(plan.ResolvedInTargetRefs), formatBoundedIDList(plan.ResolvedInTargetRefs, 10))
+	}
+	if len(plan.MissingRefDiagnostics) > 0 {
+		cmd.Printf("  ⚠️  Missing external refs (%d):\n", len(plan.MissingRefDiagnostics))
+		limit := len(plan.MissingRefDiagnostics)
+		if limit > 20 {
+			limit = 20
+		}
+		for _, diag := range plan.MissingRefDiagnostics[:limit] {
+			cmd.Printf("    - %s (referenced by: %s)\n", diag.RefID, formatBoundedIDList(diag.ReferencedBy, 5))
+		}
+		if len(plan.MissingRefDiagnostics) > limit {
+			cmd.Printf("    ... (+%d more)\n", len(plan.MissingRefDiagnostics)-limit)
+		}
+	}
+	return nil
+}
+
+func applySelectiveSnapshotToStorage(
+	ctx context.Context,
+	projectRoot string,
+	storageProvider *storage.FileObjectStorage,
+	expanded []map[string]any,
+	conflictPolicy storage.ConflictPolicy,
+	cmd *cobra.Command,
+) (*storage.SelectiveImportPlan, expandedObjectProcessStats, map[string]bool, error) {
+	plan, err := storage.PlanSelectiveImport(ctx, storageProvider, expanded, conflictPolicy)
+	if err != nil {
+		return nil, expandedObjectProcessStats{}, nil, err
+	}
+	if err := plan.ConflictError(); err != nil {
+		return plan, expandedObjectProcessStats{}, nil, err
+	}
+
+	var expectedPathsMutex sync.Mutex
+	expectedPaths := make(map[string]bool)
+
+	stats, err := processExpandedSnapshotParallel(
+		ctx,
+		plan.ObjectsToApply,
+		expandedObjectProcessorConfig{
+			NumWorkers:   16,
+			RoutineLabel: "state_restore",
+			Timeout:      30 * time.Minute,
+		},
+		func(kind, id string, obj map[string]any) error {
+			data, marshalErr := yaml.Marshal(obj)
+			if marshalErr != nil {
+				return marshalErr
+			}
+
+			if mutErr := kernelcas.RunRestoreMerge(ctx, nil, &kernelcas.Mutation{
+				Kind:   kind,
+				ID:     id,
+				Intent: kernelcas.IntentRestoreMerge,
+				Reason: "system state-restore merge",
+				CommitFn: func(c context.Context) error {
+					return storageProvider.WriteObjectRaw(c, kind, id, data)
+				},
+			}); mutErr != nil {
+				return mutErr
+			}
+
+			cas, casErr := storageProvider.GetContentAddressableStorage(kind)
+			if casErr == nil && cas != nil {
+				if filePath, fpErr := cas.GetFilePathForID(id); fpErr == nil && filePath != "" {
+					_ = concurrency.RunInLock(&expectedPathsMutex, func() error {
+						expectedPaths[filePath] = true
+						return nil
+					})
+				}
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		if cmd != nil {
+			cmd.Printf("STATE RESTORE ERROR: %+v\n", err)
+		}
+		return plan, stats, expectedPaths, errfmt.Newf("failed to write some objects").Wrap(err)
+	}
+
+	// Preserve existing CAS paths for skipped objects so --prune --confirm-prune does not erase them.
+	for _, item := range plan.Items {
+		if item.Action != storage.ImportActionSkip {
+			continue
+		}
+		cas, casErr := storageProvider.GetContentAddressableStorage(item.Kind)
+		if casErr == nil && cas != nil {
+			if filePath, fpErr := cas.GetFilePathForID(item.ID); fpErr == nil && filePath != "" {
+				expectedPaths[filePath] = true
+			}
+		}
+	}
+
+	if cmd != nil {
+		cmd.Println("Flushing index write queues...")
+	}
+	if err := caspkg.FlushAllListingIndexesForProjectRootWithTimeout(projectRoot, 1800*time.Second); err != nil {
+		return plan, stats, expectedPaths, errfmt.Newf("failed to flush index write queues").Wrap(err)
+	}
+
+	// Bulk CAS rewrite: next system check must not trust stale validation /
+	// object-id caches (Layer-1 false missing-ref).
+	if stats.Written > 0 {
+		storage.NoteSignificantCacheChangeDetail(projectRoot, "system_state_restore", 0, stats.Written)
+	}
+	return plan, stats, expectedPaths, nil
 }
 
 func findUnresolvedRestoredReferences(ctx context.Context, storageProvider storage.ObjectStorageProvider, expanded []map[string]any) []string {

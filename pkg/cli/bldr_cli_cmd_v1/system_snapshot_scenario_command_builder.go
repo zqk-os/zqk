@@ -27,6 +27,8 @@ func NewSystemSnapshotScenarioCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("  zqk system snapshot-scenario --target test-scenarios/scheduler-test --kinds scheduler_job --adaptors id-remap,field-override --id-prefix TEST- --field-override status=active")
 	help.WithDescriptionLines("  Dry run to preview what would be captured")
 	help.WithDescriptionLines("  zqk system snapshot-scenario --object-ids SCH-001,SCH-002 --dry-run")
+	help.WithDescriptionLines("  Capture portable selective seed archive with transitive reference closure")
+	help.WithDescriptionLines("  zqk system snapshot-scenario --kinds policy,agent_skill,persona --include-refs --compress --compressed-output house-standards.csnap")
 	help.WithDescriptionLines("  Capture with change journal reconstruction")
 	help.WithDescriptionLines("  zqk system snapshot-scenario --target test-scenarios/exact-state --object-ids SCH-001,SCH-002 --change-policy reconstruct")
 	builder.WithHelpBuilder(help)
