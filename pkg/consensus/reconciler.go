@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 var (
@@ -31,8 +33,8 @@ func (p *ForkProposal) Validate() error {
 	if p == nil {
 		return errors.New("fork proposal cannot be nil")
 	}
-	if strings.TrimSpace(p.ClusterID) == "" {
-		return errors.New("fork proposal cluster_id cannot be empty")
+	if err := strutil.ErrorOnBlank(p.ClusterID, "fork proposal cluster_id cannot be empty"); err != nil {
+		return err
 	}
 	if strings.TrimSpace(p.StateHash) == "" {
 		return ErrEmptyHash
@@ -47,8 +49,8 @@ func (p *ForkProposal) Validate() error {
 		return errors.New("fork proposal must include at least one voter")
 	}
 	for _, voter := range p.Voters {
-		if strings.TrimSpace(voter) == "" {
-			return errors.New("fork proposal voter ID cannot be empty")
+		if err := strutil.ErrorOnBlank(voter, "fork proposal voter ID cannot be empty"); err != nil {
+			return err
 		}
 	}
 	return nil

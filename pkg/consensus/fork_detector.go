@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zqk-os/zqk/pkg/strutil"
 )
 
 // PartitionState captures the observed consensus state and vector clock of a cluster partition.
@@ -25,11 +27,11 @@ func (p *PartitionState) Validate() error {
 	if p == nil {
 		return errors.New("partition state cannot be nil")
 	}
-	if strings.TrimSpace(p.ClusterID) == "" {
-		return errors.New("cluster_id cannot be empty")
+	if err := strutil.ErrorOnBlank(p.ClusterID, "cluster_id cannot be empty"); err != nil {
+		return err
 	}
-	if strings.TrimSpace(p.PartitionID) == "" {
-		return errors.New("partition_id cannot be empty")
+	if err := strutil.ErrorOnBlank(p.PartitionID, "partition_id cannot be empty"); err != nil {
+		return err
 	}
 	if strings.TrimSpace(p.StateHash) == "" {
 		return ErrEmptyHash
