@@ -33,7 +33,7 @@ func TestREADMEAdoption_FunctionalAcceptance(t *testing.T) {
 	assert.Contains(t, content, "Apache_2.0", "must include open-source license badge")
 
 	// 3. Quickstart & Installation Options
-	assert.Contains(t, content, "curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh", "must include 1-line curl installer")
+	assert.Contains(t, content, "curl -sSL https://zqk.dev/install.sh | sh", "must include 1-line curl installer")
 	assert.Contains(t, content, "brew tap zqk-os/tap && brew install zqk", "must include Homebrew install")
 	assert.Contains(t, content, "1-Click Instant Cloud Sandbox (GitHub Codespaces)", "must have dedicated Codespaces section")
 
@@ -112,7 +112,7 @@ func TestREADMEAdoption_DocumentationAndKnowledgeBase(t *testing.T) {
 	// Verify key onboarding sections
 	assert.Contains(t, content, "# Community First-Run Guide (Agent + Human)", "must have canonical guide title")
 	assert.Contains(t, content, "1-Click Cloud Sandbox (GitHub Codespaces)", "must have Codespaces section")
-	assert.Contains(t, content, "Quickstart (2–3 Commands)", "must have quickstart section")
+	assert.Contains(t, content, "Quickstart (< 60s Brownfield or Greenfield)", "must have quickstart section")
 	assert.Contains(t, content, "Fail-closed sequence", "must have fail-closed sequence table")
 	assert.Contains(t, content, "zqk system agent-onboard", "must reference zqk system agent-onboard")
 	assert.Contains(t, content, "zqk workflow whats-next", "must reference whats-next")
