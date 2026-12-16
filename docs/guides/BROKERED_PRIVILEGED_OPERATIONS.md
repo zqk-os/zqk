@@ -194,18 +194,22 @@ Grant files, when you need to see what was signed rather than what ran:
 | `.zqk/guard/capability_grants/revocations.json` | Revoked grant ids |
 | `.zqk/guard/capability_grants/consumptions.json` | Consumed `once` grants, with request id |
 
-### Issue, inventory, revoke, and verify from the CLI
+## 7b. Issue, inspect, revoke, tail, and verify from the CLI
 
 ```bash
 zqk broker grants issue --subject <principal> --capability <name> [--lifetime once|until|standing] [--expires <RFC3339|duration>] [--image-prefix <prefix>] [--network-mode <mode>] [--reason "<why>"] --key <ed25519-key> [--format table|json|yaml]
 zqk broker grants list [--status active|consumed|expired|revoked] [--capability <name>] [--principal <id>] [--json]
+zqk broker grants show CGR-<id> [--trusted-key <pub>] [--format table|json|yaml]
 zqk broker grants revoke CGR-<id> --reason "<why>" [--json]
+zqk broker audit tail [--limit 1..1000] [--subject <principal>] [--capability <name>] [--since <duration|RFC3339>] [--format table|json|yaml]
 zqk broker audit --verify [--json]
 ```
 
 - `grants issue` signs and persists a new Ed25519 `CGR-*` capability grant (supporting `--subject`, `--persona`, or `--role`, lifetimes `once`/`until`/`standing`, `--expires` as RFC3339 or Go duration, `--image-prefix`, and `--network-mode`). It fails closed on blank subject, invalid capability, invalid lifetime, `until` without a future `--expires`, forbidden `host` network mode, or a missing/in-project signing key. Never prints private keys or raw signatures.
 - `grants list` reports each signed grant with a computed lifecycle status (`active`, `consumed`, `expired`, `revoked`). It never prints signatures. A corrupt grant store fails the command and points at `zqk broker doctor`.
+- `grants show` inspects a single `CGR-*` capability grant, displaying its subject, capability, lifetime, timestamps, constraints, reason, computed lifecycle status (`active`, `consumed`, `expired`, `revoked`), and Ed25519 cryptographic signature verification status against `.zqk/guard/trusted_keys/*.pub` (or `--trusted-key`). It fails closed on blank, non-`CGR-`, or unknown IDs, corrupt grant files, or tampered Ed25519 signatures, and never exposes private key material.
 - `grants revoke` takes effect on the broker's next authorization. It requires a non-blank `--reason`, refuses unknown ids and `GRT-` write grants, and refuses an already revoked grant so the original revocation record is never overwritten. The revocation is journaled in the guard journal.
+- `audit tail` queries `.zqk/streams/broker_audit/audit.jsonl` in deterministic newest-first order with a bounded `--limit` (default `20`, max `1000`) and optional `--subject`, `--capability`, and `--since` (Go duration such as `1h`/`24h` or RFC3339 timestamp) filters in `table`, `json`, or `yaml` format. It handles an empty or missing log cleanly and fails closed on invalid `--limit`, malformed `--since`, or corrupt JSONL lines.
 - `audit --verify` recomputes every `entry_hash` and `prev_hash` link, then cross-checks the log against the `broker_audit` summaries mirrored in the guard journal. The cross-check catches tail truncation or a deleted log, which a self-contained chain cannot see. Any `error` finding exits non-zero with the entry index, line, request id, and a remediation. Entries with no journal mirror are `warning` findings (an interrupted write) and do not fail the command.
 
 A refusal with no grant still names the capability and tells the agent to ask with `zqk grant request --capability <name>`. That line is the ask from issue #2916. Approval is an operator signature with a trusted key. An agent prompt is not an approval.

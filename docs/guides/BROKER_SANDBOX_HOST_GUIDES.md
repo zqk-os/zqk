@@ -263,7 +263,14 @@ When a sandboxed agent calls a brokered capability without an active grant, the 
 2. **Interactive approval card delivered:** The bridge scrubs any secret patterns from the reason and constraints, then renders a vendor-neutral approval card with lifetime choices (`once`, `until`, `standing`) and `reject`.
 3. **Fail-closed verification:** Inbound callbacks must pass cryptographic signature verification (`CallbackVerifier`), explicit approver allowlist checks (`ApprovalGate`), TTL expiry checks, and single-resolution replay protection. Forged, unauthorized, expired, or replayed callbacks are rejected and recorded in `.zqk/streams/broker_audit/audit.jsonl`.
 4. **Signed grant minted & broker unblocked:** On verified human approval, an Ed25519-signed `CGR-*` grant is persisted to `.zqk/guard/capability_grants/` and the next broker call succeeds immediately.
-5. **Post-approval verification:** Run `zqk broker doctor` to confirm active grant counts and verify the tamper-evident audit hash chain.
+5. **Post-approval verification & live observability:** Run `zqk broker doctor` to confirm active grant counts and hash-chain health, inspect a specific signed grant with `zqk broker grants show`, and tail recent invocations with `zqk broker audit tail`:
+   ```bash
+   # Inspect a single grant's constraints, lifecycle status, and Ed25519 signature validity
+   zqk broker grants show CGR-<id> --trusted-key ~/.zqk-keys/approver.pub --json
+
+   # Tail recent broker invocations in newest-first order with subject/capability/time filters
+   zqk broker audit tail --limit 20 --subject agent-seat-1 --capability container.build --since 1h
+   ```
 
 ---
 
