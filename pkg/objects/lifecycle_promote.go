@@ -87,6 +87,20 @@ func lifecycleStatusMetaByValue(lifecycle *Lifecycle, value string) Status {
 	return Status{}
 }
 
+func sortDemoteCandidates(candidates []demoteCandidate) []string {
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].percent != candidates[j].percent {
+			return candidates[i].percent > candidates[j].percent
+		}
+		return candidates[i].value < candidates[j].value
+	})
+	out := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		out = append(out, c.value)
+	}
+	return out
+}
+
 // DemoteTransitionTargets returns one-hop downward progress statuses reachable from
 // current, ordered nearest-predecessor first (highest percent_complete strictly below
 // current). When the lifecycle declares transitions, only manual-reachable edges are
@@ -130,18 +144,7 @@ func DemoteTransitionTargets(lifecycle *Lifecycle, current string) []string {
 		}
 	}
 
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].percent != candidates[j].percent {
-			return candidates[i].percent > candidates[j].percent
-		}
-		return candidates[i].value < candidates[j].value
-	})
-
-	out := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		out = append(out, c.value)
-	}
-	return out
+	return sortDemoteCandidates(candidates)
 }
 
 // ReachableDemoteTargets returns all distinct downward progress statuses reachable
@@ -215,4 +218,30 @@ func DemotePath(lifecycle *Lifecycle, current, target string) ([]string, bool) {
 		}
 	}
 	return nil, false
+}
+
+// ValidTerminalDemoteTargets returns non-terminal, non-preliminary progress statuses
+// in lifecycle that are valid recovery targets for an audited demote out of a terminal
+// status (such as complete), ordered nearest-predecessor first (highest percent_complete first).
+func ValidTerminalDemoteTargets(lifecycle *Lifecycle, current string) []string {
+	if lifecycle == nil || current == "" {
+		return nil
+	}
+	var candidates []demoteCandidate
+	for _, st := range lifecycle.Statuses {
+		if st.Value == "" || strings.EqualFold(st.Value, current) {
+			continue
+		}
+		if st.Terminal || st.Archive || st.System || st.Origin || st.Preliminary {
+			continue
+		}
+		if IsNonProgressLifecycleStatus(st.Value, st) {
+			continue
+		}
+		candidates = append(candidates, demoteCandidate{
+			value:   st.Value,
+			percent: LifecycleProgressPercent(st.Value, lifecycle.PercentComplete),
+		})
+	}
+	return sortDemoteCandidates(candidates)
 }

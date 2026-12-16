@@ -3,7 +3,9 @@ package object
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
@@ -19,6 +21,9 @@ import (
 const (
 	demoteFlagTo     = "to"
 	demoteFlagDryRun = "dry-run"
+	demoteFlagReason = "reason"
+
+	auditedTerminalDemoteWindow = 15 * time.Minute
 )
 
 // NewDemoteCmd creates a new demote command
@@ -26,19 +31,32 @@ func NewDemoteCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewObjectDemoteCommandBuilder()
 	cmd.Flags().String(demoteFlagTo, "", "Target lifecycle status to demote to (walks valid downward hops)")
 	cmd.Flags().Bool(demoteFlagDryRun, false, "Preview demotion plan and preconditions without mutating storage")
+	cmd.Flags().String(demoteFlagReason, "", "Audited reason required when demoting out of a terminal status (e.g. complete)")
 	cli.BindAsyncProgress(cmd, runDemote)
 	return cmd
 }
 
 func runDemote(cmd *cobra.Command, args []string) error {
 	return cli.WithProcessor(func(cmd *cobra.Command, args []string, proc *cli.Processor) error {
-		toStatus, _ := cmd.Flags().GetString(demoteFlagTo)
+		toStatus, err := cmd.Flags().GetString(demoteFlagTo)
+		if err != nil {
+			return fmt.Errorf("read --%s flag: %w", demoteFlagTo, err)
+		}
 		toStatus = strings.TrimSpace(strings.ToLower(toStatus))
-		if dryRun, _ := cmd.Flags().GetBool(demoteFlagDryRun); dryRun {
-			return runDemoteDryRun(cmd, proc, args, toStatus)
+		reason, err := cmd.Flags().GetString(demoteFlagReason)
+		if err != nil {
+			return fmt.Errorf("read --%s flag: %w", demoteFlagReason, err)
+		}
+		reason = strings.TrimSpace(reason)
+		dryRun, err := cmd.Flags().GetBool(demoteFlagDryRun)
+		if err != nil {
+			return fmt.Errorf("read --%s flag: %w", demoteFlagDryRun, err)
+		}
+		if dryRun {
+			return runDemoteDryRun(cmd, proc, args, toStatus, reason)
 		}
 		return executeLifecycleTransitions(cmd, proc, args, "demote", "demotion", func(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget) error {
-			return demoteTarget(cmd, proc, tc, target, toStatus)
+			return demoteTarget(cmd, proc, tc, target, toStatus, reason)
 		})
 	})(cmd, args)
 }
@@ -88,12 +106,13 @@ func validateDemoteCandidate(
 	return false, formatCandidateValidationFailure(valErr, valResult)
 }
 
-func applyDemoteHop(
+func applyDemoteUpdate(
 	tc *transitionContext,
 	proc *cli.Processor,
 	target *loadedLifecycleTarget,
 	fromStatus string,
 	toStatus string,
+	auditReason string,
 ) error {
 	updateMap := map[string]any{
 		objects.FieldKeyStatus: toStatus,
@@ -102,6 +121,9 @@ func applyDemoteHop(
 		updateMap[field] = storage.FieldUnset
 	}
 	demoteCtx := pkgctx.WithCacheUpdate(tc.ctx, target.id, target.kind, "")
+	if auditReason != "" {
+		demoteCtx = pkgctx.WithLifecycleBreakGlassWindow(demoteCtx, auditReason, auditedTerminalDemoteWindow)
+	}
 	demoteCtx = storage.WithCLIOperation(storage.WithSkipWriteBehind(demoteCtx))
 	if err := proc.Storage().Update(demoteCtx, tc.secCtx, target.id, updateMap); err != nil {
 		return fmt.Errorf("%s: failed to apply demotion to '%s': %v", target.id, toStatus, err)
@@ -109,7 +131,65 @@ func applyDemoteHop(
 	return nil
 }
 
-func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget, toStatus string) error {
+func applyDemoteHop(
+	tc *transitionContext,
+	proc *cli.Processor,
+	target *loadedLifecycleTarget,
+	fromStatus string,
+	toStatus string,
+) error {
+	return applyDemoteUpdate(tc, proc, target, fromStatus, toStatus, "")
+}
+
+func isTerminalDemoteSource(lifecycle *objects.Lifecycle, kind, status string) bool {
+	if st := lifecycleStatusByValue(lifecycle, status); st.Value != "" {
+		return st.Terminal
+	}
+	return objects.GetGlobalStatusChecker().IsTerminal(kind, status)
+}
+
+func validateAuditedTerminalDemote(target *loadedLifecycleTarget, toStatus, reason string) (string, error) {
+	validTargets := objects.ValidTerminalDemoteTargets(target.lifecycle, target.currentStatus)
+	if len(validTargets) == 0 {
+		return "", formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, nil)
+	}
+	if strings.TrimSpace(reason) == "" {
+		return "", fmt.Errorf("%s (%s): demoting out of terminal status '%s' requires --reason \"<why>\" (audited terminal recovery); valid non-terminal targets: %s",
+			target.id, target.kind, target.currentStatus, strings.Join(validTargets, ", "))
+	}
+	if toStatus == "" {
+		return "", fmt.Errorf("%s (%s): demoting out of terminal status '%s' requires explicit --to <status> and --reason \"<why>\"; valid non-terminal targets: %s",
+			target.id, target.kind, target.currentStatus, strings.Join(validTargets, ", "))
+	}
+	if !slices.Contains(validTargets, toStatus) {
+		return "", formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
+	}
+	return toStatus, nil
+}
+
+func demoteFromTerminalStatus(
+	cmd *cobra.Command,
+	proc *cli.Processor,
+	tc *transitionContext,
+	target *loadedLifecycleTarget,
+	toStatus string,
+	reason string,
+) error {
+	resolvedTarget, err := validateAuditedTerminalDemote(target, toStatus, reason)
+	if err != nil {
+		return err
+	}
+	auditReason := fmt.Sprintf("audited terminal demote (%s -> %s): %s", target.currentStatus, resolvedTarget, reason)
+	if err := applyDemoteUpdate(tc, proc, target, target.currentStatus, resolvedTarget, auditReason); err != nil {
+		return err
+	}
+	fmt.Fprintf(promoteProgressWriter(cmd), "✓ Demoted %s from terminal '%s' to '%s' (reason: %s)\n",
+		color.CyanString(target.id), color.YellowString(target.currentStatus), color.GreenString(resolvedTarget), reason)
+	tc.flushTracker.addWithBacklogCascade(target.kind)
+	return nil
+}
+
+func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget, toStatus, reason string) error {
 	if target.currentIdx == -1 {
 		return fmt.Errorf("%s (%s): current status '%s' is not defined in the lifecycle", target.id, target.kind, target.currentStatus)
 	}
@@ -121,6 +201,9 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 		}
 		path, ok := objects.DemotePath(target.lifecycle, target.currentStatus, toStatus)
 		if !ok || len(path) == 0 {
+			if isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+				return demoteFromTerminalStatus(cmd, proc, tc, target, toStatus, reason)
+			}
 			validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
 			return formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets)
 		}
@@ -131,9 +214,9 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 		}
 		workingStatus := target.currentStatus
 		for _, hopStatus := range path {
-			valid, reason := validateDemoteCandidate(tc, proc, target, workingObj, workingStatus, hopStatus)
+			valid, rejectReason := validateDemoteCandidate(tc, proc, target, workingObj, workingStatus, hopStatus)
 			if !valid {
-				return fmt.Errorf("%s: cannot demote from '%s' to '%s': %s", target.id, workingStatus, hopStatus, reason)
+				return fmt.Errorf("%s: cannot demote from '%s' to '%s': %s", target.id, workingStatus, hopStatus, rejectReason)
 			}
 			if err := applyDemoteHop(tc, proc, target, workingStatus, hopStatus); err != nil {
 				return err
@@ -151,14 +234,17 @@ func demoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext
 	}
 
 	probeOrder := objects.DemoteTransitionTargets(target.lifecycle, target.currentStatus)
+	if len(probeOrder) == 0 && isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+		return demoteFromTerminalStatus(cmd, proc, tc, target, "", reason)
+	}
 	probe := newCandidateProbeState(target.currentStatus)
 	for _, candidate := range probeOrder {
-		valid, reason := validateDemoteCandidate(tc, proc, target, target.current, target.currentStatus, candidate)
+		valid, rejectReason := validateDemoteCandidate(tc, proc, target, target.current, target.currentStatus, candidate)
 		if valid {
 			probe.bestStatus = candidate
 			break
 		}
-		probe.recordRejection(candidate, reason)
+		probe.recordRejection(candidate, rejectReason)
 	}
 	if probe.bestStatus == target.currentStatus {
 		msg := formatStuckLifecycleTransition(target.id, target.currentStatus, "lowest", "demote", probe.rejectedOrder, probe.rejectionByStatus, true)
