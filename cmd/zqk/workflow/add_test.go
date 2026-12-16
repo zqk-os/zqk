@@ -11,6 +11,7 @@ import (
 
 	"github.com/zqk-os/zqk/cmd/zqk/object"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
@@ -74,10 +75,11 @@ func TestWorkflowAddCommand(t *testing.T) {
 		t.Fatalf("failed to create backlog item: %v", err)
 	}
 
-	// Flush indexes to make sure they are visible
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("goal", 2*time.Second)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind(objects.KindCriteria, 2*time.Second)
-	_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("backlog_item", 2*time.Second)
+	// Flush per-project CAS listing indexes to make sure they are visible to the CLI subprocess
+	indexQueue := caspkg.GetListingIndexWriteQueueForProjectRoot(tmpDir)
+	_ = indexQueue.FlushKind("goal", 2*time.Second)
+	_ = indexQueue.FlushKind(objects.KindCriteria, 2*time.Second)
+	_ = indexQueue.FlushKind("backlog_item", 2*time.Second)
 
 	// Shutdown the in-process storage before spawning the CLI command to avoid file locks
 	shutCtx, cancelShut := context.WithTimeout(context.Background(), 10*time.Second)
@@ -104,14 +106,20 @@ func TestWorkflowAddCommand(t *testing.T) {
 			t.Errorf("expected output to contain 'added to plan', got: %s", outStr)
 		}
 
+		// Invalidate process-local caches before reopening storage so cross-process
+		// mutations performed by the CLI subprocess are never masked by stale entries.
+		objectidcache.GetGlobalObjectIDCache().Invalidate(bliID)
+		storage.InvalidateListCacheForKind("backlog_item")
+
 		// Recreate storage to verify updates
-		verifyStorage, err := storage.NewFileObjectStorage(tmpDir)
+		verifyStorage, err := storage.NewFileObjectStorageForTest(tmpDir)
 		if err != nil {
 			t.Fatalf("failed to recreate storage: %v", err)
 		}
 		defer func() {
 			_ = verifyStorage.Shutdown(context.Background())
 		}()
+		verifyStorage.InvalidateCachesForKind("backlog_item")
 
 		updatedBli, err := verifyStorage.Read(pkgctx.NewSystemContext(), secCtx, bliID)
 		if err != nil {
@@ -153,7 +161,7 @@ func TestWorkflowAddCommand(t *testing.T) {
 
 	t.Run("Workflow add links to existing priority plan", func(t *testing.T) {
 		// 1. Re-open/recreate storage to set up a new plan and backlog item
-		storageProvider, err := storage.NewFileObjectStorage(tmpDir)
+		storageProvider, err := storage.NewFileObjectStorageForTest(tmpDir)
 		if err != nil {
 			t.Fatalf("failed to recreate storage: %v", err)
 		}
@@ -201,9 +209,10 @@ func TestWorkflowAddCommand(t *testing.T) {
 			t.Fatalf("failed to create backlog item: %v", err)
 		}
 
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("priority_plan", 2*time.Second)
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("milestone", 2*time.Second)
-		_ = caspkg.GetGlobalListingIndexWriteQueue().FlushKind("backlog_item", 2*time.Second)
+		indexQueue2 := caspkg.GetListingIndexWriteQueueForProjectRoot(tmpDir)
+		_ = indexQueue2.FlushKind("priority_plan", 2*time.Second)
+		_ = indexQueue2.FlushKind("milestone", 2*time.Second)
+		_ = indexQueue2.FlushKind("backlog_item", 2*time.Second)
 
 		shutCtx, cancelShut := context.WithTimeout(context.Background(), 10*time.Second)
 		if err := storageProvider.Shutdown(shutCtx); err != nil {
@@ -221,13 +230,19 @@ func TestWorkflowAddCommand(t *testing.T) {
 			t.Fatalf("workflow add command failed: %v\nOutput: %s", err, string(output))
 		}
 
-		verifyStorage, err := storage.NewFileObjectStorage(tmpDir)
+		// Invalidate process-local caches before reopening storage so cross-process
+		// mutations performed by the CLI subprocess are never masked by stale entries.
+		objectidcache.GetGlobalObjectIDCache().Invalidate(bliID2)
+		storage.InvalidateListCacheForKind("backlog_item")
+
+		verifyStorage, err := storage.NewFileObjectStorageForTest(tmpDir)
 		if err != nil {
 			t.Fatalf("failed to recreate storage: %v", err)
 		}
 		defer func() {
 			_ = verifyStorage.Shutdown(context.Background())
 		}()
+		verifyStorage.InvalidateCachesForKind("backlog_item")
 
 		updatedBli, err := verifyStorage.Read(pkgctx.NewSystemContext(), secCtx, bliID2)
 		if err != nil {
