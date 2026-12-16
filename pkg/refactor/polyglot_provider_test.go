@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -69,6 +71,66 @@ def run_report(n: int) -> str:
 	return root
 }
 
+func createSampleRustRepo(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFixtureFile(t, root, "src/math.rs", `// compute_total calculates weighted sum; compute_total appears in comment too.
+pub mod helpers {
+    pub fn helper_factor() -> i32 {
+        1
+    }
+}
+
+pub struct EngineConfig<'a> {
+    pub label: &'a str,
+}
+
+impl<'a> EngineConfig<'a> {
+    pub fn run(&self) -> i32 {
+        compute_total(10, 20)
+    }
+}
+
+pub fn compute_total<'a>(label: &'a str, val: i32) -> i32 {
+    /* compute_total inside /* nested */ block comment */
+    let _lit = "compute_total in string";
+    let _raw = r#"compute_total in raw { } string"#;
+    let _ch = '{';
+    let _byte = b'\'';
+    let _static_ref: &'static str = "compute_total static";
+    let _ = (label, _lit, _raw, _ch, _byte, _static_ref);
+    val + helpers::helper_factor()
+}
+
+pub fn keep_helper() -> i32 {
+    7
+}
+`)
+	writeFixtureFile(t, root, "src/app.rs", `use crate::math::{compute_total, EngineConfig};
+
+pub struct item {
+    pub id: i32,
+}
+
+pub fn inspect_item<'item>(v: &'item item) -> &'item item {
+    let _a: &'static str = "item";
+    v
+}
+
+pub fn main_entry<'a>(name: &'a str) -> i32 {
+    let cfg = EngineConfig { label: name };
+    cfg.run() + compute_total(name, 5)
+}
+`)
+	writeFixtureFile(t, root, "src/extra.rs", `pub fn existing_fn() -> i32 {
+    1
+}
+`)
+	writeFixtureFile(t, root, "target/debug/generated.rs", `pub fn compute_total() {}
+`)
+	return root
+}
+
 func assertRefactorErrorCode(t *testing.T, err error, wantCode string) {
 	t.Helper()
 	if err == nil {
@@ -80,10 +142,10 @@ func assertRefactorErrorCode(t *testing.T, err error, wantCode string) {
 	}
 }
 
-func TestDefaultRegistry_RegistersGoPythonTypeScriptAndAliases(t *testing.T) {
+func TestDefaultRegistry_RegistersGoPythonTypeScriptRustAndAliases(t *testing.T) {
 	reg := DefaultRegistry()
 	langs := reg.Languages()
-	for _, want := range []string{LanguageGo, LanguagePython, LanguageTypeScript} {
+	for _, want := range []string{LanguageGo, LanguagePython, LanguageTypeScript, LanguageRust} {
 		if !slices.Contains(langs, want) {
 			t.Fatalf("expected DefaultRegistry to contain %q, got %v", want, langs)
 		}
@@ -100,7 +162,13 @@ func TestDefaultRegistry_RegistersGoPythonTypeScriptAndAliases(t *testing.T) {
 			t.Fatalf("alias %q resolved to (%v, %v), want python", alias, p, ok)
 		}
 	}
-	for _, extPath := range []string{"a.ts", "b.tsx", "c.js", "d.py", "e.pyi"} {
+	for _, alias := range []string{"rs", "rust"} {
+		p, ok := reg.Provider(alias)
+		if !ok || p.Language() != LanguageRust {
+			t.Fatalf("alias %q resolved to (%v, %v), want rust", alias, p, ok)
+		}
+	}
+	for _, extPath := range []string{"a.ts", "b.tsx", "c.js", "d.py", "e.pyi", "f.rs"} {
 		if _, ok := reg.ProviderForPath(extPath); !ok {
 			t.Fatalf("expected provider for %s", extPath)
 		}
@@ -211,9 +279,112 @@ func TestPythonProvider_RenameMoveEditAndImpact(t *testing.T) {
 	}
 }
 
+func TestRustProvider_RenameMoveEditAndImpact(t *testing.T) {
+	root := createSampleRustRepo(t)
+	reg := DefaultRegistry()
+	ctx := context.Background()
+
+	// Root auto-detection resolves Rust without --lang or --decl-path and ignores target/.
+	impact, err := reg.AnalyzeImpact(ctx, ImpactRequest{Root: root, Symbol: "compute_total"})
+	if err != nil {
+		t.Fatalf("AnalyzeImpact Rust failed: %v", err)
+	}
+	if impact.Language != LanguageRust || len(impact.Declarations) != 1 || len(impact.CallSites) != 2 {
+		t.Fatalf("unexpected Rust impact: %+v", impact)
+	}
+
+	// Dry-run rename leaves files untouched, then --apply preserves lifetimes, comments, and raw strings.
+	planDry, err := reg.ExecuteRename(ctx, RenameRequest{Root: root, Symbol: "compute_total", NewName: "sum_values"})
+	if err != nil {
+		t.Fatalf("ExecuteRename Rust dry-run: %v", err)
+	}
+	if !planDry.DryRun || planDry.Applied || planDry.Language != LanguageRust || len(planDry.Changes) != 2 {
+		t.Fatalf("unexpected Rust dry-run plan: %+v", planDry)
+	}
+	if _, err := reg.ExecuteRename(ctx, RenameRequest{Root: root, Symbol: "compute_total", NewName: "sum_values", Apply: true}); err != nil {
+		t.Fatalf("ExecuteRename Rust apply: %v", err)
+	}
+
+	mathBytes, err := fileutil.ReadFile(filepath.Join(root, "src/math.rs"))
+	if err != nil {
+		t.Fatalf("read src/math.rs: %v", err)
+	}
+	mathText := string(mathBytes)
+	if !strings.Contains(mathText, "pub fn sum_values<'a>(label: &'a str, val: i32) -> i32 {") ||
+		!strings.Contains(mathText, "// compute_total calculates weighted sum; compute_total appears in comment too.") ||
+		!strings.Contains(mathText, "/* compute_total inside /* nested */ block comment */") ||
+		!strings.Contains(mathText, `"compute_total in string"`) ||
+		!strings.Contains(mathText, `r#"compute_total in raw { } string"#`) ||
+		!strings.Contains(mathText, `&'static str = "compute_total static"`) {
+		t.Fatalf("Rust rename violated comment/lifetime/string safety:\n%s", mathText)
+	}
+
+	// Renaming a type whose name matches a lifetime ('item) must preserve the lifetime intact.
+	if _, err := reg.ExecuteRename(ctx, RenameRequest{Root: root, Symbol: "item", NewName: "NodeItem", Apply: true}); err != nil {
+		t.Fatalf("ExecuteRename Rust lifetime-collision apply: %v", err)
+	}
+	appBytes, err := fileutil.ReadFile(filepath.Join(root, "src/app.rs"))
+	if err != nil {
+		t.Fatalf("read src/app.rs: %v", err)
+	}
+	appText := string(appBytes)
+	if !strings.Contains(appText, "pub struct NodeItem {") ||
+		!strings.Contains(appText, "pub fn inspect_item<'item>(v: &'item NodeItem) -> &'item NodeItem {") ||
+		!strings.Contains(appText, `let _a: &'static str = "item";`) ||
+		!strings.Contains(appText, "sum_values(name, 5)") {
+		t.Fatalf("Rust rename corrupted lifetime or string:\n%s", appText)
+	}
+
+	// Move EngineConfig struct from src/math.rs to src/extra.rs, and move a module block too.
+	if _, err := reg.ExecuteMove(ctx, MoveRequest{
+		Root: root, Symbol: "EngineConfig", FromFile: "src/math.rs", ToFile: "src/extra.rs", Apply: true,
+	}); err != nil {
+		t.Fatalf("ExecuteMove Rust struct apply: %v", err)
+	}
+	if _, err := reg.ExecuteMove(ctx, MoveRequest{
+		Root: root, Symbol: "helpers", FromFile: "src/math.rs", ToFile: "src/extra.rs", Apply: true,
+	}); err != nil {
+		t.Fatalf("ExecuteMove Rust mod apply: %v", err)
+	}
+	extraBytes, err := fileutil.ReadFile(filepath.Join(root, "src/extra.rs"))
+	if err != nil {
+		t.Fatalf("read src/extra.rs: %v", err)
+	}
+	if !strings.Contains(string(extraBytes), "pub struct EngineConfig<'a>") ||
+		!strings.Contains(string(extraBytes), "pub mod helpers") {
+		t.Fatalf("expected EngineConfig and helpers moved into src/extra.rs:\n%s", string(extraBytes))
+	}
+
+	// Edit sets language to rust.
+	editPlan, err := reg.ExecuteEdit(ctx, EditRequest{
+		Root:  root,
+		Edits: []EditInstruction{{File: "src/extra.rs", Action: EditActionAppend, Template: "pub const VERSION: u32 = 1;"}},
+	})
+	if err != nil || editPlan.Language != LanguageRust {
+		t.Fatalf("ExecuteEdit Rust failed: plan=%+v err=%v", editPlan, err)
+	}
+
+	// Concurrent -race dry-run impact & rename planning across goroutines.
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("rust_refactor_race", "concurrent Rust refactor & impact").StartSimple(func() {
+			defer wg.Done()
+			if res, rErr := reg.AnalyzeImpact(ctx, ImpactRequest{Root: root, Symbol: "sum_values"}); rErr != nil || res.Language != LanguageRust {
+				t.Errorf("concurrent Rust impact failed: res=%+v err=%v", res, rErr)
+			}
+			if pl, pErr := reg.ExecuteRename(ctx, RenameRequest{Root: root, Symbol: "keep_helper", NewName: "keep_helper_v2"}); pErr != nil || !pl.DryRun {
+				t.Errorf("concurrent Rust rename plan failed: plan=%+v err=%v", pl, pErr)
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestPolyglotProviders_NegativeAdversarialBoundaries(t *testing.T) {
 	tsRoot := createSampleTypeScriptRepo(t)
 	pyRoot := createSamplePythonRepo(t)
+	rsRoot := createSampleRustRepo(t)
 	reg := DefaultRegistry()
 	ctx := context.Background()
 
@@ -222,8 +393,23 @@ func TestPolyglotProviders_NegativeAdversarialBoundaries(t *testing.T) {
 	})
 	assertRefactorErrorCode(t, err, CodePathOutsideRoot)
 
+	_, err = reg.ExecuteMove(ctx, MoveRequest{
+		Root: rsRoot, Symbol: "EngineConfig", FromFile: "../escape.rs", ToFile: "src/extra.rs", Language: LanguageRust,
+	})
+	assertRefactorErrorCode(t, err, CodePathOutsideRoot)
+
 	_, err = reg.ExecuteRename(ctx, RenameRequest{
 		Root: pyRoot, Symbol: "missing_fn", NewName: "x", Language: LanguagePython,
+	})
+	assertRefactorErrorCode(t, err, CodeRenameNoMatch)
+
+	_, err = reg.ExecuteRename(ctx, RenameRequest{
+		Root: rsRoot, Symbol: "missing_rust_fn", NewName: "x", Language: LanguageRust,
+	})
+	assertRefactorErrorCode(t, err, CodeRenameNoMatch)
+
+	_, err = reg.ExecuteRename(ctx, RenameRequest{
+		Root: rsRoot, Symbol: "static", NewName: "global", Language: LanguageRust,
 	})
 	assertRefactorErrorCode(t, err, CodeRenameNoMatch)
 
@@ -232,9 +418,20 @@ func TestPolyglotProviders_NegativeAdversarialBoundaries(t *testing.T) {
 	})
 	assertRefactorErrorCode(t, err, CodeMoveDestConflict)
 
+	_, err = reg.ExecuteMove(ctx, MoveRequest{
+		Root: rsRoot, Symbol: "existing_fn", FromFile: "src/extra.rs", ToFile: "src/extra.rs", Language: LanguageRust,
+	})
+	assertRefactorErrorCode(t, err, CodeMoveDestConflict)
+
 	writeFixtureFile(t, pyRoot, "pkg/dup.py", "def keep_helper() -> int:\n    return 2\n")
 	_, err = reg.ExecuteRename(ctx, RenameRequest{
 		Root: pyRoot, Symbol: "keep_helper", NewName: "renamed_helper", Language: LanguagePython,
+	})
+	assertRefactorErrorCode(t, err, CodeRenameAmbiguous)
+
+	writeFixtureFile(t, rsRoot, "src/dup.rs", "pub fn keep_helper() -> i32 { 2 }\n")
+	_, err = reg.ExecuteRename(ctx, RenameRequest{
+		Root: rsRoot, Symbol: "keep_helper", NewName: "renamed_helper", Language: LanguageRust,
 	})
 	assertRefactorErrorCode(t, err, CodeRenameAmbiguous)
 }

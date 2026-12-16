@@ -22,11 +22,12 @@ const (
 )
 
 type polyglotSpec struct {
-	language     string
-	extensions   []string
-	isBraceBlock bool
-	newSanitizer func() search.LineSanitizer
-	extractor    search.ASTExtractor
+	language                string
+	extensions              []string
+	isBraceBlock            bool
+	ignoreSingleQuotePrefix bool
+	newSanitizer            func() search.LineSanitizer
+	extractor               search.ASTExtractor
 }
 
 // PolyglotProvider implements LanguageProvider for non-Go languages backed by
@@ -57,6 +58,20 @@ func NewPythonProvider() *PolyglotProvider {
 			isBraceBlock: false,
 			newSanitizer: search.NewPythonLineSanitizer,
 			extractor:    search.NewPythonASTExtractor(),
+		},
+	}
+}
+
+// NewRustProvider constructs the built-in Rust LanguageProvider.
+func NewRustProvider() *PolyglotProvider {
+	return &PolyglotProvider{
+		spec: polyglotSpec{
+			language:                LanguageRust,
+			extensions:              []string{".rs"},
+			isBraceBlock:            true,
+			ignoreSingleQuotePrefix: true,
+			newSanitizer:            search.NewRustLineSanitizer,
+			extractor:               search.NewRustASTExtractor(),
 		},
 	}
 }
@@ -308,7 +323,7 @@ func (p *PolyglotProvider) collectFiles(ctx context.Context, root string) ([]str
 
 func shouldSkipPolyglotDir(name string) bool {
 	switch name {
-	case gitDirPrefix, paths.ProjectDataDir, "node_modules", "dist", "build", "__pycache__", ".venv", "venv", "vendor":
+	case gitDirPrefix, paths.ProjectDataDir, "node_modules", "dist", "build", "target", "__pycache__", ".venv", "venv", "vendor":
 		return true
 	default:
 		return strings.HasPrefix(name, ".") && len(name) > 1
@@ -412,7 +427,7 @@ func (p *PolyglotProvider) rewriteFileSymbol(absPath, symbol, newName string) ([
 	total := 0
 	for i, lineBytes := range lines {
 		sanitized := sanitizer.SanitizeLine(lineBytes)
-		cols := findIdentifierColumns(sanitized, symbol)
+		cols := findIdentifierColumns(sanitized, symbol, p.spec.ignoreSingleQuotePrefix)
 		if len(cols) == 0 {
 			continue
 		}
@@ -439,7 +454,7 @@ func (p *PolyglotProvider) scanSymbolImpact(root string, files []string, symbol 
 		for i, lineBytes := range lines {
 			lineNo := i + 1
 			sanitized := sanitizer.SanitizeLine(lineBytes)
-			cols := findIdentifierColumns(sanitized, symbol)
+			cols := findIdentifierColumns(sanitized, symbol, p.spec.ignoreSingleQuotePrefix)
 			for _, col := range cols {
 				col1 := col + 1
 				if rel == decl.File && lineNo == decl.Line && col1 == decl.Column {
@@ -543,7 +558,7 @@ func appendMovedBlock(dstRaw []byte, block string) []byte {
 	return []byte(dstStr)
 }
 
-func findIdentifierColumns(line, ident string) []int {
+func findIdentifierColumns(line, ident string, ignoreSingleQuotePrefix bool) []int {
 	if ident == "" || len(line) < len(ident) {
 		return nil
 	}
@@ -556,7 +571,7 @@ func findIdentifierColumns(line, ident string) []int {
 		}
 		start := offset + idx
 		end := start + len(ident)
-		if isIdentBoundary(line, start, end) {
+		if isIdentBoundary(line, start, end, ignoreSingleQuotePrefix) {
 			cols = append(cols, start)
 		}
 		offset = end
@@ -564,9 +579,12 @@ func findIdentifierColumns(line, ident string) []int {
 	return cols
 }
 
-func isIdentBoundary(line string, start, end int) bool {
-	if start > 0 && isIdentChar(rune(line[start-1])) {
-		return false
+func isIdentBoundary(line string, start, end int, ignoreSingleQuotePrefix bool) bool {
+	if start > 0 {
+		prev := rune(line[start-1])
+		if isIdentChar(prev) || (ignoreSingleQuotePrefix && prev == '\'') {
+			return false
+		}
 	}
 	if end < len(line) && isIdentChar(rune(line[end])) {
 		return false

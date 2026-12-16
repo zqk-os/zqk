@@ -302,3 +302,99 @@ func TestRustASTExtractor_NegativeBoundariesAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRustLineSanitizer_LifetimesRawStringsAndByteLiterals(t *testing.T) {
+	t.Parallel()
+
+	s := NewRustLineSanitizer()
+	lines := []string{
+		`pub fn parse<'a, 'static_ref>(input: &'a str, raw_id: usize) -> &'a str {`,
+		`    let c1 = 'x'; let c2 = '\''; let c3 = '\x7b'; let c4 = '\u{1F600}'; let c5 = '🦀';`,
+		`    let b1 = b'a'; let b2 = b'\''; let b3 = b'\x7f'; let bs = b"pub fn fake() {}"; let cs = c"fn nope()";`,
+		`    let r1 = r#"fn fake_raw() { /* not a comment */ 'a "nested" "#;`,
+		`    let r2 = br##"multi-line raw "# start`,
+		`pub fn hidden_in_multiline_raw() {}`,
+		`/* unclosed inside raw "##;`,
+		`    'outer: loop { break 'outer; }`,
+		`    let r#type = 1;`,
+		`    input`,
+		`}`,
+	}
+
+	got := make([]string, len(lines))
+	for i, line := range lines {
+		got[i] = s.SanitizeLine([]byte(line))
+		assert.Equal(t, len(line), len(got[i]), "byte length must be preserved on line %d", i+1)
+	}
+
+	assert.Contains(t, got[0], "<'a, 'static_ref>(input: &'a str")
+	assert.NotContains(t, got[1], "'x'")
+	assert.NotContains(t, got[1], "'\\''")
+	assert.NotContains(t, got[1], "{")
+	assert.NotContains(t, got[1], "🦀")
+	assert.NotContains(t, got[2], "b'a'")
+	assert.NotContains(t, got[2], "b'\\''")
+	assert.NotContains(t, got[2], "b'\\x7f'")
+	assert.NotContains(t, got[2], "fake")
+	assert.NotContains(t, got[2], "nope")
+	assert.NotContains(t, got[3], "fake_raw")
+	assert.NotContains(t, got[4], "start")
+	assert.Empty(t, strings.TrimSpace(got[5]))
+	assert.NotContains(t, got[6], "/*")
+	assert.Contains(t, got[6], ";")
+	assert.Contains(t, got[7], "'outer: loop { break 'outer; }")
+	assert.Contains(t, got[8], "r#type")
+
+	// Extractor handles modules, lifetime-parameterized trait impls, and ignores raw-string decoys.
+	modSrc := `
+pub mod network {
+    pub fn connect<'a>(host: &'a str) -> &'a str {
+        let _decoy = r#"
+pub fn fake_inside_raw() {}
+"#;
+        host
+    }
+}
+
+pub trait Codec<'a> {
+    fn decode(&self, buf: &'a [u8]) -> &'a str;
+}
+
+pub struct Frame<'a> {
+    pub data: &'a str,
+}
+
+impl<'a> Codec<'a> for Frame<'a> {
+    fn decode(&self, _buf: &'a [u8]) -> &'a str {
+        self.data
+    }
+}
+`
+	matches, err := NewRustASTExtractor().Extract("net.rs", []byte(modSrc), SearchOptions{Mode: ModeAST})
+	require.NoError(t, err)
+	keys := make(map[string]Match, len(matches))
+	for _, m := range matches {
+		keys[m.SymbolKind+":"+m.SymbolName] = m
+	}
+	assert.Contains(t, keys, "module:network")
+	assert.Contains(t, keys, "func:connect")
+	assert.Contains(t, keys, "trait:Codec")
+	assert.Contains(t, keys, "struct:Frame")
+	assert.Contains(t, keys, "method:decode")
+	assert.Equal(t, "Frame", keys["method:decode"].Receiver)
+	assert.NotContains(t, keys, "func:fake_inside_raw")
+
+	// Concurrent sanitizer instances are race-free.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("rust_sanitizer_race_test", "verify NewRustLineSanitizer race safety").StartSimple(func() {
+			defer wg.Done()
+			local := NewRustLineSanitizer()
+			for _, l := range lines {
+				_ = local.SanitizeLine([]byte(l))
+			}
+		})
+	}
+	wg.Wait()
+}
