@@ -238,6 +238,7 @@ zqk grep "error" -f compact --max-tokens 2000  # Compact token-budgeted output f
 10. `zqk object inspect` — interactive object inspector, lineage radar, and live Policy Studio.
 11. `zqk system dashboard` (or `zqk ui`) — Mission Control Console with dedicated Audit Tab (`--tab audit`).
 12. `zqk test dashboard --check-dod` — test_case ↔ criteria lineage and 100% Definition of Done verification.
-13. `zqk workflow whats-next --format json`.
+13. `zqk workflow whats-next --format json --agent-id <seat>` — inbox-aware orientation (passing `--agent-id` surfaces directed wakes).
+14. `zqk explain CAP_LOOP_CONTRACT` (and `zqk explain COUNCIL_OF_PERSONAS`) — inspect the canonical 8-stage autonomous loop contract ([CAP_LOOP_CONTRACT.md](../architecture/CAP_LOOP_CONTRACT.md)) and Glossary definitions.
 
 ZQK Core provides the complete system kernel: object lifecycle, spec origination, command codegen, unified daemon overseer (`zqk daemon status|recycle|restart|service`), scheduler jobs (`zqk scheduler list|submit|trigger`), and Model Context Protocol (MCP) integration are fully native and offline-capable out of the box.

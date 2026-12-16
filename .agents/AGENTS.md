@@ -14,7 +14,8 @@
 - Do not store state, scripts, or loops in local vendor-specific brain directories (like .gemini/ or memory caches). If it's not an object in the kernel graph or an artifact managed by the CLI, it does not exist.
 
 ## Session Initialization & Self-Discovery
-- **Proactive Kicking-Off:** When starting a new session, or when given ambiguous direction, do NOT ask the user for what to do. Independently run zqk workflow whats-next (or ./bin/zqk workflow whats-next) to self-discover mission, priority plan, and constraints from the knowledge kernel.
+- **Proactive Kicking-Off:** When starting a new session, or when given ambiguous direction, do NOT ask the user for what to do. Independently run `zqk workflow whats-next --format json --agent-id <seat>` (or `./bin/zqk workflow whats-next --format json --agent-id <seat>`) to self-discover mission, priority plan, constraints, and directed inbox wakes (`--agent-id` is required to surface inbox wakes).
+- **Glossary Introspection:** Resolve canonical kernel terms and contracts on demand via `zqk explain <TERM>` (e.g. `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`).
 - **Mission Initialization (Inquiry Probe):** If the kernel reveals that mission, vision, or goals are undefined, run an inquiry probe with the human. Keep agentic knowledge rooted in the kernel.
 
 ## First contact
@@ -33,6 +34,8 @@
 - **Fast Path to Autonomous Swarm Value:** Guide the user to immediately experience multi-agent execution via `zqk do` (or `zqk agent orchestrate`), demonstrating concurrent, token-budgeted, AST-verified delivery.
 
 ## Continuous Autonomous Loop Discipline (Anti-Idleness Protocol)
+- **CAP Loop Contract & 8 Stages:** Honor `docs/architecture/CAP_LOOP_CONTRACT.md` (`zqk explain CAP_LOOP_CONTRACT`) across all 8 ordered CAP stages: `planning -> design -> grooming -> orchestrating -> review -> metrics -> self_improvement -> sentinel`.
+- **Stage 1 Council of Personas Strategic Planning Meeting:** In Stage 1 (`cap_stage_planning`), before minting or prioritizing the 3-plan runway (or when runway depth `<= 1`), the TPM convenes the Council of Personas (`PER-COMMUNITY-TPM`, `PER-COMMUNITY-SYSTEM-ARCHITECT`, `PER-COMMUNITY-SOFTWARE-ENGINEER`, `PER-COMMUNITY-QA-AUDITOR`, `PER-DEFAULT-OPERATOR`; `zqk explain COUNCIL_OF_PERSONAS`) to assess current state, surface marketplace viability & user-adoption gaps, and align on target state.
 - **Summary-as-Terminal Failure Mode Prohibition:** In the autonomous CAP loop, merging a PR, promoting binaries, or rendering an artifact summary is a MILESTONE TRANSITION, NOT a stopping condition.
 - **NEVER yield control or go idle at summary milestones.** In this agent platform, stopping tool calls immediately transitions the agent into `waiting_for_input` (idle), halting autonomous loop flow.
 - **Strict Anti-Polling Mandate (Zero Polling Timers):**
@@ -46,7 +49,7 @@
 - **Strict Post-Merge Self-Continuation Protocol:**
   1. Fetch and fast-forward local main to origin/main (`git fetch origin && git checkout main && git merge --ff-only origin/main`). Never branch off stale local main (enforced fail-closed by Gate 0b POL-WORKFLOW-003).
   2. Rebuild product binary & promote (`go build -o bin/zqk ./cmd/zqk && ./bin/zqk mcp ensure`).
-  3. Query `./bin/zqk workflow whats-next`.
+  3. Query `./bin/zqk workflow whats-next --format json --agent-id <seat>`.
   4. Immediately create/checkout the next integration branch from origin/main (`git checkout -b integration/<pri-id> origin/main`).
   5. Claim or shape the first BLI (`zqk agent claim ...` or kernel object creation).
   6. Continue the execution chain without yielding control to an idle wait state.

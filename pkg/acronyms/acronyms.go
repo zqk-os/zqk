@@ -12,6 +12,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/mutation"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/strutil"
 )
@@ -303,9 +304,27 @@ func CanonicalSeedTerms() []Acronym {
 			FullName:    "Continuous Autonomous Protocol Loop Contract",
 			SchemeRef:   KernelAcronymsSchemeID,
 			Category:    "governance",
-			Definition:  "Canonical 8-stage CAP execution contract (planning -> design -> grooming -> orchestrating -> review -> metrics -> self_improvement -> sentinel), stage entry/exit artifacts, 3-plan runway discipline (POL-AGENT-THREE-PLAN-RUNWAY-001, POL-AGENT-TPM-GROOM-AHEAD-001), TPM process-admin vs. peer execution altitude (POL-AGENT-TPM-PROCESS-ADMIN-001), hourglass ack discipline (POL-AGENT-ORCH-HOURGLASS-001), and zero-trust verification gates. See docs/architecture/CAP_LOOP_CONTRACT.md.",
+			Definition:  "Canonical 8-stage CAP execution contract (planning -> design -> grooming -> orchestrating -> review -> metrics -> self_improvement -> sentinel), stage entry/exit artifacts, Stage 1 Council of Personas strategic planning meeting, 3-plan runway discipline (POL-AGENT-THREE-PLAN-RUNWAY-001, POL-AGENT-TPM-GROOM-AHEAD-001), TPM process-admin vs. peer execution altitude (POL-AGENT-TPM-PROCESS-ADMIN-001), hourglass ack discipline (POL-AGENT-ORCH-HOURGLASS-001), and zero-trust verification gates. See docs/architecture/CAP_LOOP_CONTRACT.md.",
 			Context:     "operational",
-			RelatedRefs: []string{"CAP", "CVS", "PRI", "BLI", "VDS"},
+			RelatedRefs: []string{"CAP", "COUNCIL_OF_PERSONAS", "STRATEGIC_PLANNING", "CVS", "PRI", "BLI", "VDS"},
+		},
+		{
+			Code:        "COUNCIL_OF_PERSONAS",
+			FullName:    "Council of Personas Strategic Planning Meeting",
+			SchemeRef:   KernelAcronymsSchemeID,
+			Category:    "governance",
+			Definition:  "Stage 1 (cap_stage_planning) strategic alignment forum convened by the TPM across PER-COMMUNITY-TPM, PER-COMMUNITY-SYSTEM-ARCHITECT, PER-COMMUNITY-SOFTWARE-ENGINEER, PER-COMMUNITY-QA-AUDITOR, and PER-DEFAULT-OPERATOR before minting or prioritizing the 3-plan runway (or when runway depth <= 1) to evaluate current state, surface marketplace viability and user-adoption gaps, and align on target state. See docs/architecture/CAP_LOOP_CONTRACT.md.",
+			Context:     "operational",
+			RelatedRefs: []string{"CAP_LOOP_CONTRACT", "STRATEGIC_PLANNING", "CAP", "PRI"},
+		},
+		{
+			Code:        "STRATEGIC_PLANNING",
+			FullName:    "CAP Stage 1 Strategic Planning",
+			SchemeRef:   KernelAcronymsSchemeID,
+			Category:    "governance",
+			Definition:  "CAP Stage 1 (cap_stage_planning / PROMPT-CAP-STAGE-PLANNING) process combining inbox-aware orientation (`" + paths.CLIInvocation("workflow whats-next --format json --agent-id <seat>") + "`), the Council of Personas Strategic Planning Meeting, and 3-plan runway synthesis (`POL-AGENT-THREE-PLAN-RUNWAY-001`, `POL-AGENT-TPM-GROOM-AHEAD-001`) to keep upcoming priority plans aligned with mission, goals, and marketplace adoption needs.",
+			Context:     "operational",
+			RelatedRefs: []string{"CAP_LOOP_CONTRACT", "COUNCIL_OF_PERSONAS", "CAP", "PRI"},
 		},
 		{
 			Code:        "CEF",

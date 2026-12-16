@@ -23,7 +23,7 @@ Stages execute in strict canonical order (`pkg/workflow/whatsnext.CapStages`). S
 
 | # | Stage Label | Template ID | Entry Condition | Required Exit Artifacts / Delivery Evidence |
 |---|---|---|---|---|
-| 1 | `cap_stage_planning` (`planning`) | `PROMPT-CAP-STAGE-PLANNING` | New lap or runway depth < 3 plans | Mission/Goal/Milestone alignment verified; runway depth >= 3 plans (`POL-AGENT-THREE-PLAN-RUNWAY-001`); upcoming `priority_plan` objects created or prioritized via `zqk new plan`. |
+| 1 | `cap_stage_planning` (`planning`) | `PROMPT-CAP-STAGE-PLANNING` | New lap or runway depth < 3 plans | Orient via `zqk workflow whats-next --format json --agent-id <seat>`; convene the **Council of Personas Strategic Planning Meeting** before minting/prioritizing the 3-plan runway (or when runway depth <= 1); runway depth >= 3 plans (`POL-AGENT-THREE-PLAN-RUNWAY-001`) persisted via `zqk new plan`. |
 | 2 | `cap_stage_design` (`design`) | `PROMPT-CAP-STAGE-DESIGN` | Active or upcoming plan has unshaped features | Architecture/spec docs authored under `docs/architecture/` (or `docs/specs/`), registered as kernel `decision` / `requirement` objects with Three-Fold Proof `criteria` (Static Floor, Operational Proof, Negative Boundary) and 1:1 `test_case` bindings. |
 | 3 | `cap_stage_grooming` (`grooming`) | `PROMPT-CAP-STAGE-GROOMING` | Requirements exist without atomic shovel-ready BLIs | 2–5 atomic `backlog_item` objects per `priority_plan` (each satisfying 1–3 criteria), dependencies ordered, statuses promoted to `planned` (shovel-ready), draft-plane items triaged. Stop grooming no-ops when `planned=0` on a wrapping column (`POL-AGENT-TPM-GROOM-AHEAD-001`). |
 | 4 | `cap_stage_orchestrating` (`orchestrating`) | `PROMPT-CAP-STAGE-ORCHESTRATING` | Lead `priority_plan` has shovel-ready `planned` BLIs | Lead plan `in_progress` on a plan-scoped branch (`POL-CODE-BRANCH-001`); peer craftsmen assigned/claimed atomically (`agent_task` / `backlog_item`); directed peer notifications carry hourglass ack tracking (`POL-AGENT-ORCH-HOURGLASS-001`). |
@@ -34,12 +34,29 @@ Stages execute in strict canonical order (`pkg/workflow/whatsnext.CapStages`). S
 
 ### Stage Advance Invariants
 - **No Forged `cap_cycle`:** Agents must never hand-edit `.zqk/state/cap_cycle` or advance a stage without persisting the stage's required kernel artifacts or verification evidence.
-- **No Empty Pings:** Every CAP wake carries an actionable `ATTN` cue grounded in `zqk workflow whats-next` and the active `PROMPT-CAP-STAGE-*` contract.
+- **No Empty Pings:** Every CAP wake carries an actionable `ATTN` cue grounded in `zqk workflow whats-next --format json --agent-id <seat>` and the active `PROMPT-CAP-STAGE-*` contract.
 - **Fail-Closed Tamper Recovery:** If `cap_cycle` diverges from `cap_advance_journal.jsonl`, the orchestrator restores the last verified journaled stage before proceeding.
 
 ---
 
-## 3. Three-Plan Runway Discipline
+## 3. Council of Personas Strategic Planning Meeting (Stage 1)
+
+Before minting or prioritizing the 3-plan runway in `cap_stage_planning` (and whenever unlocked runway depth drops to `<= 1`), the TPM convenes the **Council of Personas Strategic Planning Meeting** across five canonical perspectives:
+- `PER-COMMUNITY-TPM`: runway depth, milestone sequencing, and program prioritization.
+- `PER-COMMUNITY-SYSTEM-ARCHITECT`: architectural coherence, package boundaries, and technical debt clustering.
+- `PER-COMMUNITY-SOFTWARE-ENGINEER`: implementation feasibility, delivery slicing, and developer ergonomics.
+- `PER-COMMUNITY-QA-AUDITOR`: Three-Fold Proof testability, verification gates, and regression risk.
+- `PER-DEFAULT-OPERATOR`: marketplace viability, user-adoption gaps, onboarding friction, and operator experience.
+
+The Council evaluates current state, surfaces marketplace viability and user-adoption gaps, and aligns on target state before minting `priority_plan` objects.
+
+### Operational Introspection
+- **Inbox-Aware Orientation:** Always pass `--agent-id <seat>` when running `zqk workflow whats-next --format json --agent-id <seat>`; `--agent-id` is required to surface directed inbox wakes and pending steers.
+- **Glossary Introspection:** Resolve canonical kernel terminology on demand with `zqk explain <TERM>` (for example, `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`).
+
+---
+
+## 4. Three-Plan Runway Discipline
 
 Governed by `POL-AGENT-THREE-PLAN-RUNWAY-001` and `POL-AGENT-TPM-GROOM-AHEAD-001`:
 
@@ -51,7 +68,7 @@ When runway depth drops to `<= 1` unlocked plans, the TPM must proactively synth
 
 ---
 
-## 4. TPM Process-Admin Altitude vs. Peer Execution Altitude
+## 5. TPM Process-Admin Altitude vs. Peer Execution Altitude
 
 Governed by `POL-AGENT-TPM-PROCESS-ADMIN-001`:
 
@@ -66,7 +83,7 @@ TPM delegations operate in **Process-Admin Mode** (`work_class: process_admin`),
 
 ---
 
-## 5. Zero-Trust Verification Gates & Branch Hygiene
+## 6. Zero-Trust Verification Gates & Branch Hygiene
 
 1. **Zero-Trust Completions:** A BLI, criterion, or CAP stage is never marked complete on self-assertion alone. Completion requires verifiable artifacts (passing test output, `zqk-vet` clean pass, `zqk system check` zero blockers, or merged PR reference).
 2. **Hourglass Notification Discipline (`POL-AGENT-ORCH-HOURGLASS-001`):** Directed peer steers and wakes must register `await_peer_ack` so the orchestrator tracks responsiveness and detects stalled seats fail-closed.
@@ -78,8 +95,8 @@ TPM delegations operate in **Process-Admin Mode** (`work_class: process_admin`),
 
 ---
 
-## 6. Related Kernel Policies & Templates
+## 7. Related Kernel Policies & Templates
 
 - **Policies:** `POL-AGENT-THREE-PLAN-RUNWAY-001`, `POL-AGENT-TPM-GROOM-AHEAD-001`, `POL-AGENT-TPM-PROCESS-ADMIN-001`, `POL-AGENT-ORCH-HOURGLASS-001`, `POL-CODE-BRANCH-001`, `POL-WORKFLOW-002`
 - **Prompt Templates:** `PROMPT-CAP-STAGE-PREAMBLE`, `PROMPT-CAP-STAGE-PLANNING`, `PROMPT-CAP-STAGE-DESIGN`, `PROMPT-CAP-STAGE-GROOMING`, `PROMPT-CAP-STAGE-ORCHESTRATING`, `PROMPT-CAP-STAGE-REVIEW`, `PROMPT-CAP-STAGE-METRICS`, `PROMPT-CAP-STAGE-SELF-IMPROVEMENT`, `PROMPT-CAP-STAGE-SENTINEL`
-- **CLI Introspection:** `zqk explain CAP_LOOP_CONTRACT`, `zqk explain CAP`, `zqk workflow whats-next`
+- **CLI Introspection:** `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`, `zqk explain CAP`, `zqk workflow whats-next --format json --agent-id <seat>`

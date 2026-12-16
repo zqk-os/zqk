@@ -119,8 +119,8 @@ func fallbackCapPreamble() string {
 
 var fallbackCapStageContracts = map[string]string{
 	"cap_stage_planning": "STAGE: cap_stage_planning (Stage 1 of 8)\n" +
-		"OBJECTIVE: Align mission, milestones, and the 3-plan execution runway (POL-AGENT-THREE-PLAN-RUNWAY-001).\n" +
-		"EXIT ARTIFACTS: Runway depth >= 3 priority plans (1 active lead + 2 upcoming groomed/shaped columns) verified via `" + paths.CLIInvocation("workflow whats-next") + "` and persisted `priority_plan` objects; do not advance without persisted plan alignment.",
+		"OBJECTIVE: Orient with `" + paths.CLIInvocation("workflow whats-next --format json --agent-id <seat>") + "` and Glossary (`" + paths.CLIInvocation("explain COUNCIL_OF_PERSONAS") + "`), convene the Council of Personas Strategic Planning Meeting (`PER-COMMUNITY-TPM`, `PER-COMMUNITY-SYSTEM-ARCHITECT`, `PER-COMMUNITY-SOFTWARE-ENGINEER`, `PER-COMMUNITY-QA-AUDITOR`, `PER-DEFAULT-OPERATOR`) before minting/prioritizing the 3-plan runway (or when runway depth <= 1) to assess current state, marketplace viability & user-adoption gaps, and target roadmap, and align mission, milestones, and the 3-plan execution runway (POL-AGENT-THREE-PLAN-RUNWAY-001).\n" +
+		"EXIT ARTIFACTS: Council of Personas alignment reflected in persisted `priority_plan` objects with runway depth >= 3 priority plans (1 active lead + 2 upcoming groomed/shaped columns) verified via `" + paths.CLIInvocation("workflow whats-next --format json --agent-id <seat>") + "`; do not advance without persisted plan alignment.",
 	"cap_stage_design": "STAGE: cap_stage_design (Stage 2 of 8)\n" +
 		"OBJECTIVE: Author verifiable architecture/spec docs under docs/architecture/ or docs/specs/, register `decision` and timeless `requirement` objects with Three-Fold Proof `criteria` (Static Floor, Operational Proof, Negative Boundary) and 1:1 `test_case` bindings.\n" +
 		"EXIT ARTIFACTS: Registered `decision`, `requirement`, `criteria`, and `test_case` IDs in the kernel graph; do not advance without verifiable specification contracts.",

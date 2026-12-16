@@ -65,5 +65,12 @@ func TestBuildCapStageWakePrompt_substantiveContractsAll8Stages(t *testing.T) {
 				t.Errorf("stage %s wake prompt missing %q:\n%s", stage, want, got)
 			}
 		}
+		if stage == "cap_stage_planning" {
+			for _, want := range []string{"Council of Personas", "--agent-id", "COUNCIL_OF_PERSONAS"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("cap_stage_planning wake prompt missing %q:\n%s", want, got)
+				}
+			}
+		}
 	}
 }
