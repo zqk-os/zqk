@@ -75,6 +75,16 @@ func parseTimeoutValue(raw string) (time.Duration, bool) {
 
 // parseTimeoutFlag extracts timeout value from command context and args
 func (h *TimeoutHook) parseTimeoutFlag(cmdCtx *CommandContext, args []string) (timeout time.Duration, explicitlySet bool) {
+	timeout, explicitlySet, fromEnv := h.parseTimeoutFlagWithSource(cmdCtx, args)
+	if fromEnv {
+		return timeout, explicitlySet
+	}
+	return timeout, explicitlySet
+}
+
+// parseTimeoutFlagWithSource extracts timeout value from command context, args, or env,
+// returning whether the value originated from ZQK_PRECOMMIT_TIMEOUT.
+func (h *TimeoutHook) parseTimeoutFlagWithSource(cmdCtx *CommandContext, args []string) (timeout time.Duration, explicitlySet bool, fromEnv bool) {
 	// Check cmdCtx.Flags first (highest priority)
 	if cmdCtx != nil && cmdCtx.Flags != nil {
 		if timeoutVal, ok := cmdCtx.Flags["timeout"]; ok {
@@ -131,10 +141,11 @@ func (h *TimeoutHook) parseTimeoutFlag(cmdCtx *CommandContext, args []string) (t
 		if precommitTimeout, ok := zqkenv.ParsePrecommitTimeout(); ok {
 			timeout = precommitTimeout
 			explicitlySet = true
+			fromEnv = true
 		}
 	}
 
-	return timeout, explicitlySet
+	return timeout, explicitlySet, fromEnv
 }
 
 func (h *TimeoutHook) isEnabled() bool {
@@ -158,10 +169,21 @@ func (h *TimeoutHook) logWarning(msg string, fields ...logging.Field) {
 	}
 }
 
-// applyUserTimeoutOverride applies user-specified timeout override if provided
+// applyUserTimeoutOverride applies user-specified timeout override if provided.
 func (h *TimeoutHook) applyUserTimeoutOverride(timeout time.Duration, userTimeout time.Duration, timeoutExplicitlySet bool, normalizedCmd string) time.Duration {
+	res := timeoutResolution{duration: timeout, source: timeoutSourceFallbackDefault}
+	return h.applyUserTimeoutOverrideWithResolution(res, userTimeout, timeoutExplicitlySet, false, normalizedCmd).duration
+}
+
+// applyUserTimeoutOverrideWithResolution applies user-specified timeout override and preserves source attribution.
+func (h *TimeoutHook) applyUserTimeoutOverrideWithResolution(base timeoutResolution, userTimeout time.Duration, timeoutExplicitlySet bool, fromEnv bool, normalizedCmd string) timeoutResolution {
 	if !timeoutExplicitlySet {
-		return timeout
+		return base
+	}
+
+	src := timeoutSourceExplicitFlag
+	if fromEnv {
+		src = timeoutSourceExplicitEnv
 	}
 
 	if userTimeout > 0 {
@@ -175,19 +197,30 @@ func (h *TimeoutHook) applyUserTimeoutOverride(timeout time.Duration, userTimeou
 					logging.String("command", normalizedCmd),
 					logging.String("user_timeout", userTimeout.String()),
 					logging.String("enforced_timeout", minAutoFixTimeout.String()))
-				return minAutoFixTimeout
+				return timeoutResolution{
+					duration: minAutoFixTimeout,
+					source:   timeoutSourceExplicitAutoFixMinimum,
+					detail:   fmt.Sprintf("raised from %v", userTimeout),
+				}
 			}
 		}
 		h.logDebug("Using user-specified timeout",
 			logging.String("command", normalizedCmd),
 			logging.String("timeout", userTimeout.String()))
-		return userTimeout
+		return timeoutResolution{
+			duration: userTimeout,
+			source:   src,
+		}
 	}
 
 	// User explicitly set timeout to 0 (disable timeout)
 	h.logDebug("Timeout disabled by user (--timeout 0)",
 		logging.String("command", normalizedCmd))
-	return 0
+	return timeoutResolution{
+		duration: 0,
+		source:   src,
+		detail:   "disabled (0)",
+	}
 }
 
 // mcpLongLivedCommands are MCP commands that must outlive the child timeout: ensure/supervise
@@ -270,26 +303,30 @@ func setupInterruptSignal() (<-chan os.Signal, func()) {
 	return sigChan, func() { signal.Stop(sigChan) }
 }
 
-// executeCommandWithTimeout executes a command with timeout and signal handling
+// executeCommandWithTimeout executes a command with timeout and signal handling.
 func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, timeout time.Duration, normalizedCmd, command string, fn func() error) (timedOut bool, exitCode int, execErr error) {
+	return h.executeCommandWithTimeoutResolution(timeoutCtx, timeoutResolution{
+		duration: timeout,
+		source:   timeoutSourceFallbackDefault,
+	}, normalizedCmd, command, fn)
+}
+
+// executeCommandWithTimeoutResolution executes a command with timeout, signal handling, and source-aware diagnostics.
+func (h *TimeoutHook) executeCommandWithTimeoutResolution(timeoutCtx context.Context, res timeoutResolution, normalizedCmd, command string, fn func() error) (timedOut bool, exitCode int, execErr error) {
+	timeout := res.duration
 	// Reset per-command committed marker so prior invocations in the same process
 	// (e.g. unit tests) never bleed into this command's timeout handling.
 	process.ResetCommandCommitted()
 
-	// Set up signal handling for graceful shutdown
 	sigChan, stopSig := setupInterruptSignal()
 	defer stopSig()
 
-	// Channel to track execution result
 	errChan := make(chan error, 1)
-
-	// Log context state before starting goroutine
 	h.logDebug("Starting command executor goroutine",
 		logging.String("command", normalizedCmd),
 		logging.String("timeout", timeout.String()),
 		logging.Bool("timeout_ctx_done", timeoutCtx.Err() != nil))
 
-	// Check if context is already cancelled before starting goroutine
 	if timeoutCtx.Err() != nil {
 		if timeoutCtx.Err() == context.Canceled {
 			return false, 1, errfmt.Errorf("command context cancelled before execution: %s", timeoutCtx.Err())
@@ -297,7 +334,38 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 		return false, 124, errfmt.Errorf("command context cancelled before execution: %s", timeoutCtx.Err())
 	}
 
-	// Execute command in goroutine
+	h.startCommandExecutorGoroutine(normalizedCmd, fn, errChan)
+
+	select {
+	case execErr = <-errChan:
+		h.logDebug("Command execution completed",
+			logging.String("command", normalizedCmd),
+			logging.Bool("has_error", execErr != nil))
+		exitCode = extractExitCode(execErr)
+	case <-timeoutCtx.Done():
+		return h.handleTimeoutContextDone(timeoutCtx, res, normalizedCmd, command, errChan, sigChan)
+	case <-sigChan:
+		execErr = errfmt.Errorf("command interrupted")
+		exitCode = 130
+		h.logDebug("Command interrupted",
+			logging.String("command", normalizedCmd))
+	}
+
+	return timedOut, exitCode, execErr
+}
+
+func extractExitCode(execErr error) int {
+	if execErr == nil {
+		return 0
+	}
+	var exitCoder interface{ ExitCode() int }
+	if errors.As(execErr, &exitCoder) {
+		return exitCoder.ExitCode()
+	}
+	return 1
+}
+
+func (h *TimeoutHook) startCommandExecutorGoroutine(normalizedCmd string, fn func() error, errChan chan<- error) {
 	// NOTE: We don't pass WithContext here because we want the goroutine to run even if timeoutCtx
 	// is cancelled (the select will handle timeout). Passing WithContext would cause the goroutine
 	// to exit early without sending to errChan, causing a hang.
@@ -307,20 +375,16 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 				logging.String("command", normalizedCmd))
 			defer func() {
 				if r := recover(); r != nil {
-					// Capture stack trace for debugging
 					buf := make([]byte, 4096)
 					n := runtime.Stack(buf, false)
 					stackTrace := string(buf[:n])
-
 					h.logWarning("Panic in command executor",
 						logging.String("command", normalizedCmd),
 						logging.String("panic", fmt.Sprintf("%v", r)),
 						logging.String("stack_trace", stackTrace))
-					// Ensure we send to errChan even on panic
 					select {
 					case errChan <- errfmt.Errorf("panic in command executor: %v\n\nStack trace:\n%s", r, stackTrace):
 					default:
-						// Channel already has a value (shouldn't happen with buffered channel of size 1)
 					}
 				}
 			}()
@@ -328,99 +392,73 @@ func (h *TimeoutHook) executeCommandWithTimeout(timeoutCtx context.Context, time
 			h.logDebug("Command executor completed",
 				logging.String("command", normalizedCmd),
 				logging.Bool("has_error", result != nil))
-			// Ensure we send to errChan
 			select {
 			case errChan <- result:
 			default:
-				// Channel already has a value (shouldn't happen with buffered channel of size 1)
 			}
 		})
+}
 
-	// Wait for completion or timeout
-	select {
-	case execErr = <-errChan:
-		// Command completed
-		h.logDebug("Command execution completed",
+func (h *TimeoutHook) handleTimeoutContextDone(timeoutCtx context.Context, res timeoutResolution, normalizedCmd, command string, errChan <-chan error, sigChan <-chan os.Signal) (bool, int, error) {
+	if process.IsTimeoutMonitorDisconnected() {
+		select {
+		case execErr := <-errChan:
+			return false, extractExitCode(execErr), execErr
+		case <-sigChan:
+			return false, 130, errfmt.Errorf("command interrupted")
+		}
+	}
+	if process.HasActiveAtomicCommit() || process.IsCommandCommitted() {
+		// Wait up to a bounded grace window for durable commit cleanup to finish cleanly (GH-1370).
+		const commitFinishGrace = 30 * time.Second
+		graceTimer := time.NewTimer(commitFinishGrace)
+		defer graceTimer.Stop()
+		select {
+		case execErr := <-errChan:
+			return false, extractExitCode(execErr), execErr
+		case <-sigChan:
+			return false, 130, errfmt.Errorf("command interrupted")
+		case <-graceTimer.C:
+		}
+	}
+	if timeoutCtx.Err() == context.Canceled {
+		h.logDebug("Command context cancelled",
 			logging.String("command", normalizedCmd),
-			logging.Bool("has_error", execErr != nil))
-		if execErr != nil {
-			exitCode = 1
-			var exitCoder interface{ ExitCode() int }
-			if errors.As(execErr, &exitCoder) {
-				exitCode = exitCoder.ExitCode()
-			}
+			logging.String("full_command", command))
+		return false, 1, errfmt.Errorf("command context cancelled: %s", normalizedCmd)
+	}
+	return h.handleTimeoutDeadline(res, normalizedCmd, command, errChan)
+}
+
+func (h *TimeoutHook) handleTimeoutDeadline(res timeoutResolution, normalizedCmd, command string, errChan <-chan error) (bool, int, error) {
+	// Give cooperative commands (e.g. batch promote) a brief window to flush durability
+	// and return any partial-state summary before exiting.
+	var partialState string
+	const partialTimeoutDrainGrace = 75 * time.Millisecond
+	drainTimer := time.NewTimer(partialTimeoutDrainGrace)
+	defer drainTimer.Stop()
+	select {
+	case partialErr := <-errChan:
+		if partialErr != nil && strings.Contains(partialErr.Error(), "final object states:") {
+			partialState = partialErr.Error()
 		}
-	case <-timeoutCtx.Done():
-		if process.IsTimeoutMonitorDisconnected() {
-			// Timeout monitor was disconnected for an interactive session (e.g. pager).
-			// Wait for the command to finish or receive an interrupt signal instead of killing it.
-			select {
-			case execErr = <-errChan:
-				if execErr != nil {
-					exitCode = 1
-					var exitCoder interface{ ExitCode() int }
-					if errors.As(execErr, &exitCoder) {
-						exitCode = exitCoder.ExitCode()
-					}
-				}
-			case <-sigChan:
-				execErr = errfmt.Errorf("command interrupted")
-				exitCode = 130
-			}
-			return timedOut, exitCode, execErr
-		}
-		if process.HasActiveAtomicCommit() || process.IsCommandCommitted() {
-			// A durable mutation is currently committing or has already committed and
-			// printed success. Wait up to a bounded grace window for it to finish cleanly
-			// so exit code matches persisted state and printed output, and so root.go does
-			// not initiate storage shutdown while an index update is still in flight (GH-1370).
-			const commitFinishGrace = 30 * time.Second
-			graceTimer := time.NewTimer(commitFinishGrace)
-			defer graceTimer.Stop()
-			select {
-			case execErr = <-errChan:
-				if execErr != nil {
-					exitCode = 1
-					var exitCoder interface{ ExitCode() int }
-					if errors.As(execErr, &exitCoder) {
-						exitCode = exitCoder.ExitCode()
-					}
-				}
-				return false, exitCode, execErr
-			case <-sigChan:
-				return false, 130, errfmt.Errorf("command interrupted")
-			case <-graceTimer.C:
-				// Grace window exhausted; fall through to standard timeout reporting.
-			}
-		}
-		if timeoutCtx.Err() == context.Canceled {
-			timedOut = false
-			execErr = errfmt.Errorf("command context cancelled: %s", normalizedCmd)
-			exitCode = 1
-			h.logDebug("Command context cancelled",
-				logging.String("command", normalizedCmd),
-				logging.String("full_command", command))
-		} else {
-			// Timeout occurred
-			timedOut = true
-			execErr = errfmt.Errorf("command timed out after %v: %s", timeout, normalizedCmd)
-			exitCode = 124 // Standard timeout exit code
-			baseline := h.getBaselineDuration(normalizedCmd)
-			h.logWarning("Command timed out",
-				logging.String("command", normalizedCmd),
-				logging.String("full_command", command),
-				logging.String("timeout", timeout.String()),
-				logging.String("baseline_duration", baseline.String()))
-		}
-	case <-sigChan:
-		// Interrupted
-		execErr = errfmt.Errorf("command interrupted")
-		exitCode = 130 // Standard interrupt exit code
-		h.logDebug("Command interrupted",
-			logging.String("command", normalizedCmd))
+	case <-drainTimer.C:
 	}
 
-	return timedOut, exitCode, execErr
+	timeout := res.duration
+	timeoutErr := formatTimeoutError(timeout, res, normalizedCmd)
+	if cte, ok := timeoutErr.(*CommandTimeoutError); ok && partialState != "" {
+		cte.PartialState = partialState
+	}
+	baseline := h.getBaselineDuration(normalizedCmd)
+	h.logWarning("Command timed out",
+		logging.String("command", normalizedCmd),
+		logging.String("full_command", command),
+		logging.String("timeout", timeout.String()),
+		logging.String("timeout_source", res.sourceDescription()),
+		logging.String("timeout_rule_pattern", res.rulePattern),
+		logging.String("baseline_duration", baseline.String()))
+	return true, 124, timeoutErr
 }
 
 func (h *TimeoutHook) buildCommandMetric(command, normalizedCmd string, args []string, cmdCtx *CommandContext, startTime, endTime time.Time, execErr error, timedOut bool, exitCode int) *CommandMetric {
@@ -519,102 +557,118 @@ func (h *TimeoutHook) WrapCommandWithContext(ctx context.Context, command string
 
 	startTime := time.Now()
 	normalizedCmd := h.normalizeCommand(command, args)
+	res, timeoutExplicitlySet := h.resolveWrapCommandTimeout(normalizedCmd, args, cmdCtx)
 
-	// Parse user timeout flag
-	userTimeout, timeoutExplicitlySet := h.parseTimeoutFlag(cmdCtx, args)
-
-	// Get baseline timeout from metrics if available
-	timeout := h.getTimeoutForCommand(normalizedCmd, args)
-
-	// Override with user-specified timeout if provided
-	timeout = h.applyUserTimeoutOverride(timeout, userTimeout, timeoutExplicitlySet, normalizedCmd)
-
-	// Aggressive one-off retention: use 2h so the run is not killed (even when baseline timeout is 0)
-	if isAggressiveRetentionTolerance(normalizedCmd, args) {
-		if timeout <= 0 || timeout < 2*time.Hour {
-			timeout = 2 * time.Hour
-		}
-	}
-
-	// scheduler stop --wait/--max-wait can exceed the default "scheduler stop" rule (often 30s in
-	// command_timeouts.yaml); align outer hook with stopScheduler inner wall — see timeout_hook_scheduler_stop.go.
-	timeout = adjustOuterTimeoutForSchedulerStopWait(normalizedCmd, args, timeout)
-
-	// Handle daemon commands (may return early)
-	if handled, err := h.handleDaemonCommandTimeout(ctx, command, normalizedCmd, args, cmdCtx, fn, startTime, timeout, timeoutExplicitlySet); handled {
+	if handled, err := h.handleDaemonCommandTimeout(ctx, command, normalizedCmd, args, cmdCtx, fn, startTime, res.duration, timeoutExplicitlySet); handled {
 		return err
 	}
 
-	// When parent is not the main zqk process (e.g. script or IDE), cap timeout so we don't burn 10m on a stuck command.
-	// Exemptions are declared per-command in config/command_timeouts.yaml via child_max_timeout_exempt
-	// and child_max_timeout_exempt_if_explicit rather than hardcoded here.
-	const childMaxTimeout = 2 * time.Minute
-	if !process.IsParentZqk() && timeout > 0 && timeout > childMaxTimeout {
-		exempt := h.isChildMaxTimeoutExempt(normalizedCmd, timeoutExplicitlySet) ||
-			schedulerStopWaitExemptFromChildCap(normalizedCmd, args)
-		if !exempt {
-			timeout = childMaxTimeout
-		}
-	}
+	res = h.applyChildMaxTimeoutCap(normalizedCmd, args, res, timeoutExplicitlySet)
+	timeout := res.duration
 
-	// Create context with timeout (skip if timeout is 0 - disabled)
-	var execCtx context.Context
+	execCtx := ctx
 	var cancel context.CancelFunc
 	if timeout > 0 {
 		execCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
-	} else {
-		execCtx = ctx
 	}
 
-	// When parent is not zqk, run an idle watchdog: cancel context if no meaningful activity for idleShutdownDuration.
-	// Per-command overrides are declared in config/command_timeouts.yaml via idle_shutdown_duration.
-	// An explicit --timeout always extends the idle window (and --timeout 0 disables the idle watchdog)
-	// so the 10s default idle watchdog never cancels a command ahead of the caller's requested deadline.
-	const defaultIdleShutdownDuration = 10 * time.Second
-	idleShutdownDuration := h.getIdleShutdownDuration(normalizedCmd, defaultIdleShutdownDuration)
-	runIdleWatchdog := !process.IsParentZqk()
-	if timeoutExplicitlySet {
-		if timeout == 0 {
-			runIdleWatchdog = false
-		} else if timeout > idleShutdownDuration {
-			idleShutdownDuration = timeout
-		}
-	}
-	runCtx := execCtx
-	if runIdleWatchdog {
-		process.TouchMeaningfulActivity()
-		idleCtx, idleCancel := context.WithCancelCause(execCtx)
-		defer idleCancel(nil)
-		runCtx = idleCtx
-		goroutinelabels.NewGoroutine("cli_child_idle_watchdog", "cancel command when idle and parent is not zqk").
-			StartWithContext(execCtx, func(ctx context.Context) error {
-				ticker := time.NewTicker(time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					case <-ticker.C:
-						if process.IsTimeoutMonitorDisconnected() || process.HasActiveAtomicCommit() || process.IsCommandCommitted() {
-							process.TouchMeaningfulActivity()
-							continue
-						}
-						if time.Since(process.GetLastMeaningfulActivity()) > idleShutdownDuration {
-							idleCancel(errfmt.Errorf("idle watchdog deadline %s exceeded for %s; set --timeout or configure idle_shutdown_duration in config/command_timeouts.yaml", idleShutdownDuration, normalizedCmd))
-							return nil
-						}
-					}
-				}
-			})
+	runCtx, stopIdle := h.startChildIdleWatchdog(execCtx, normalizedCmd, res, timeoutExplicitlySet)
+	if stopIdle != nil {
+		defer stopIdle(nil)
 	}
 
-	// Run the command with runCtx so it can be cancelled when timeout or idle fires
 	runWithExecCtx := func() error { return fn(runCtx) }
-	timedOut, exitCode, execErr := h.executeCommandWithTimeout(execCtx, timeout, normalizedCmd, command, runWithExecCtx)
+	timedOut, exitCode, execErr := h.executeCommandWithTimeoutResolution(execCtx, res, normalizedCmd, command, runWithExecCtx)
 
 	h.recordExecutionMetric(command, normalizedCmd, args, cmdCtx, startTime, execErr, timedOut, exitCode)
 	return execErr
+}
+
+func (h *TimeoutHook) resolveWrapCommandTimeout(normalizedCmd string, args []string, cmdCtx *CommandContext) (timeoutResolution, bool) {
+	userTimeout, timeoutExplicitlySet, fromEnv := h.parseTimeoutFlagWithSource(cmdCtx, args)
+	res := h.resolveTimeoutForCommand(normalizedCmd, args)
+	res = h.applyUserTimeoutOverrideWithResolution(res, userTimeout, timeoutExplicitlySet, fromEnv, normalizedCmd)
+
+	if isAggressiveRetentionTolerance(normalizedCmd, args) && (res.duration <= 0 || res.duration < 2*time.Hour) {
+		res = timeoutResolution{
+			duration: 2 * time.Hour,
+			source:   timeoutSourceAggressiveRetention,
+		}
+	}
+	if adjusted := adjustOuterTimeoutForSchedulerStopWait(normalizedCmd, args, res.duration); adjusted != res.duration {
+		res = timeoutResolution{
+			duration: adjusted,
+			source:   timeoutSourceSchedulerStopWait,
+		}
+	}
+	return res, timeoutExplicitlySet
+}
+
+func (h *TimeoutHook) applyChildMaxTimeoutCap(normalizedCmd string, args []string, res timeoutResolution, timeoutExplicitlySet bool) timeoutResolution {
+	const childMaxTimeout = 2 * time.Minute
+	if process.IsParentZqk() || res.duration <= 0 || res.duration <= childMaxTimeout {
+		return res
+	}
+	exempt := h.isChildMaxTimeoutExempt(normalizedCmd, timeoutExplicitlySet) ||
+		schedulerStopWaitExemptFromChildCap(normalizedCmd, args)
+	if exempt {
+		return res
+	}
+	return timeoutResolution{
+		duration:    childMaxTimeout,
+		source:      timeoutSourceChildMaxCap,
+		rulePattern: res.rulePattern,
+		configFile:  res.configFile,
+		detail:      fmt.Sprintf("capped from %v via %s", res.duration, res.sourceDescription()),
+	}
+}
+
+func (h *TimeoutHook) startChildIdleWatchdog(execCtx context.Context, normalizedCmd string, res timeoutResolution, timeoutExplicitlySet bool) (context.Context, context.CancelCauseFunc) {
+	const defaultIdleShutdownDuration = 10 * time.Second
+	idleRes := h.resolveIdleShutdownDuration(normalizedCmd, defaultIdleShutdownDuration)
+	runIdleWatchdog := !process.IsParentZqk()
+	if timeoutExplicitlySet {
+		if res.duration == 0 {
+			runIdleWatchdog = false
+		} else if res.duration > idleRes.duration {
+			idleRes = res
+		}
+	}
+	if !runIdleWatchdog {
+		return execCtx, nil
+	}
+
+	idleShutdownDuration := idleRes.duration
+	process.TouchMeaningfulActivity()
+	idleCtx, idleCancel := context.WithCancelCause(execCtx)
+	idleSource := idleRes.sourceDescription()
+	suggestedPat := idleRes.rulePattern
+	if suggestedPat == "" {
+		suggestedPat = suggestTimeoutRulePattern(normalizedCmd)
+	}
+	goroutinelabels.NewGoroutine("cli_child_idle_watchdog", "cancel command when idle and parent is not zqk").
+		StartWithContext(execCtx, func(ctx context.Context) error {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-ticker.C:
+					if process.IsTimeoutMonitorDisconnected() || process.HasActiveAtomicCommit() || process.IsCommandCommitted() {
+						process.TouchMeaningfulActivity()
+						continue
+					}
+					if time.Since(process.GetLastMeaningfulActivity()) > idleShutdownDuration {
+						idleCancel(errfmt.Errorf("idle watchdog deadline %s exceeded for %s (source: %s; fix: raise --timeout %s or set idle_shutdown_duration on pattern %q in command_timeouts.yaml)",
+							idleShutdownDuration, normalizedCmd, idleSource, suggestedRaiseDuration(idleShutdownDuration), suggestedPat))
+						return nil
+					}
+				}
+			}
+		})
+	return idleCtx, idleCancel
 }
 
 func (h *TimeoutHook) recordExecutionMetric(command, normalizedCmd string, args []string, cmdCtx *CommandContext, startTime time.Time, execErr error, timedOut bool, exitCode int) {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
@@ -44,25 +45,25 @@ func runPromote(cmd *cobra.Command, args []string) error {
 // When --to <status> is specified, it advances across valid intermediate hops until reaching target status.
 // Shared by `object promote` and `object draft promote`.
 func promoteObjectIDs(cmd *cobra.Command, proc *cli.Processor, args []string) error {
-	sortedArgs, err := preparePromoteTargetObjectIDs(cmd, proc, args)
-	if err != nil {
-		return err
-	}
-	args = sortedArgs
-
 	toStatus, _ := cmd.Flags().GetString("to")
 	toStatus = strings.TrimSpace(strings.ToLower(toStatus))
+
+	sortedArgs, err := preparePromoteTargetObjectIDs(cmd, proc, args)
+	if err != nil {
+		return formatAbortedTransitionTimeoutError(cmd, proc, args, "promotion", toStatus, err)
+	}
+	args = sortedArgs
 	if dryRun, _ := cmd.Flags().GetBool("dry-run"); dryRun {
 		return runPromoteDryRun(cmd, proc, args, toStatus)
 	}
 	if toStatus == "" {
-		return executeLifecycleTransitions(cmd, proc, args, "promote", "promotion", promoteTarget)
+		return executeLifecycleTransitionsWithTarget(cmd, proc, args, "promote", "promotion", "", promoteTarget)
 	}
 
 	const maxHops = 8
 	for hop := 0; hop < maxHops; hop++ {
 		allReached := true
-		err := executeLifecycleTransitions(cmd, proc, args, "promote", "promotion", func(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget) error {
+		err := executeLifecycleTransitionsWithTarget(cmd, proc, args, "promote", "promotion", toStatus, func(cmd *cobra.Command, proc *cli.Processor, tc *transitionContext, target *loadedLifecycleTarget) error {
 			if strings.EqualFold(target.currentStatus, toStatus) {
 				return nil
 			}
@@ -371,7 +372,14 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 			return fmt.Errorf("%s: failed to plan archive promote: %v", id, hopErr)
 		}
 		if err := zqklifecycle.ApplyStageMembraneHop(promoteCtx, secCtx, proc.Storage(), dependents, hop); err != nil {
-			return fmt.Errorf("%s: failed to apply archive promote burrito: %v", id, err)
+			for _, m := range hop.Members {
+				flushTracker.add(m.Kind)
+			}
+			if isTransitionTimeoutOrCancel(promoteCtx, err) || len(hop.ClusterIDs()) > 1 {
+				states := formatFinalTransitionStates(promoteCtx, secCtx, proc, hop.ClusterIDs(), bestStatus)
+				return fmt.Errorf("%s: failed to apply archive promote burrito: %w\n%s", id, err, states)
+			}
+			return fmt.Errorf("%s: failed to apply archive promote burrito: %w", id, err)
 		}
 		for _, m := range hop.Members {
 			flushTracker.add(m.Kind)
@@ -408,14 +416,28 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 	// Persist the promotion
 	err := proc.Storage().Update(promoteCtx, secCtx, id, updateMap)
 	if err != nil {
+		if isTransitionTimeoutOrCancel(promoteCtx, err) {
+			_, persistedStatus := readBackTransitionFinalStatus(promoteCtx, secCtx, proc, id)
+			return fmt.Errorf("%s: failed to apply promotion to '%s' (final persisted status: '%s'): %w",
+				id, bestStatus, persistedStatus, err)
+		}
 		return fmt.Errorf("%s: failed to apply promotion to '%s': %v", id, bestStatus, err)
 	}
 
 	// Read back final object status in case lifecycle hooks (e.g. execution lock) advanced it.
-	if updatedObj, err := proc.Storage().Read(promoteCtx, secCtx, id); err == nil && updatedObj != nil {
+	// Use a cancel-immune readback context if promoteCtx expired immediately after Update committed.
+	readBackCtx := promoteCtx
+	var cancelReadBack context.CancelFunc
+	if readBackCtx.Err() != nil {
+		readBackCtx, cancelReadBack = context.WithTimeout(context.WithoutCancel(promoteCtx), 2*time.Second)
+	}
+	if updatedObj, readErr := proc.Storage().Read(readBackCtx, secCtx, id); readErr == nil && updatedObj != nil {
 		if st := koi.Status(updatedObj); st != "" {
 			finalStatus = st
 		}
+	}
+	if cancelReadBack != nil {
+		cancelReadBack()
 	}
 	if err := validatePromoteReadbackStatus(id, currentStatus, bestStatus, finalStatus); err != nil {
 		return err
