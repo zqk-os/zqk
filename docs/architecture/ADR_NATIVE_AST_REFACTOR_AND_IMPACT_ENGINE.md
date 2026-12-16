@@ -20,9 +20,12 @@ external dependency or shelling out to a third-party refactoring tool.
 Introduce `pkg/refactor`, an in-process engine built on the Go standard library
 (`go/ast`, `go/parser`, `go/types`) behind a language-provider registry.
 
-- **Registry.** `refactor.Registry` maps a language (or a file extension) to a
-  `LanguageProvider`. `refactor.DefaultRegistry()` ships with the Go provider.
-  Other languages register additional providers without touching callers.
+- **Registry.** `refactor.Registry` maps canonical languages (`go`, `typescript`,
+  `python`, plus aliases `ts`, `tsx`, `js`, `jsx`, `javascript`, `py`, `python3`)
+  and file extensions to a `LanguageProvider`. `refactor.DefaultRegistry()` ships
+  with `GoProvider`, `TypeScriptJSProvider`, and `PythonProvider` registered.
+  When both `--lang` and hint file path are omitted, `ResolveForRoot` inspects
+  workspace files to auto-detect the target language.
 - **Provider contract.** A provider implements `PlanRename`, `PlanMove`,
   `PlanEdit` and `AnalyzeImpact`. Planning is pure: it returns a `Plan` holding
   the changes, a diff preview and diagnostics, and never writes to disk.
@@ -37,6 +40,13 @@ Introduce `pkg/refactor`, an in-process engine built on the Go standard library
   `RENAME_TYPECHECK_FAILED` instead of producing a partial rename. Moves and
   edits re-parse source files and reject unparseable input with
   `GO_PARSE_FAILED`, and rewritten files are re-printed with `go/format`.
+- **Polyglot lexical & AST extraction.** `TypeScriptJSProvider` (`.ts`, `.tsx`,
+  `.js`, `.jsx`, `.mjs`, `.cjs`) and `PythonProvider` (`.py`, `.pyi`) reuse
+  `pkg/search` zero-dependency AST extractors and stateful comment/string
+  sanitizers (`//`, `/* */`, `` `...` ``, `#`, `"""..."""`, `'''...'''`) so
+  renames and impact scans never mutate comments or string literals, and `move`
+  extracts brace-delimited (TS/JS) or indent-delimited (Python) declaration blocks.
+
 - **Root confinement.** Every file a plan touches is resolved inside the
   requested root; anything outside fails with `PATH_OUTSIDE_ROOT`.
 

@@ -2,9 +2,11 @@
 
 ## Overview
 
-`zqk refactor` makes type-aware code changes and `zqk impact` reports the blast
-radius of a symbol. Both run in-process on the Go AST, need no network access and
-no external tools. The design is recorded in the
+`zqk refactor` makes AST-aware code changes and `zqk impact` reports the blast
+radius of a symbol. Built-in providers cover **Go** (`go/ast` + `go/types`),
+**TypeScript / JavaScript** (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`),
+and **Python** (`.py`, `.pyi`) in-process with zero network access or external tools.
+The design is recorded in the
 [native AST refactor and impact engine ADR](../architecture/ADR_NATIVE_AST_REFACTOR_AND_IMPACT_ENGINE.md).
 
 **Refactors are dry-run by default.** Nothing is written until you pass `--apply`.
@@ -14,7 +16,7 @@ no external tools. The design is recorded in the
 | Flag | Meaning |
 |------|---------|
 | `--dir` | Project root to operate in (default `.`) |
-| `--lang` | Language provider; inferred from files when omitted (built in: `go`) |
+| `--lang` | Language provider (`go`, `typescript`/`ts`/`js`, `python`/`py`); auto-detected when omitted |
 | `--format`, `-f` | `json` (default), `yaml` or `table` |
 | `--apply` | Write changes (refactor commands only) |
 
@@ -24,6 +26,8 @@ no external tools. The design is recorded in the
 zqk refactor rename ComputeValue Doubled              # preview
 zqk refactor rename ComputeValue Doubled --apply      # write
 zqk refactor rename Run Execute --decl-file pkg/a/a.go --kind function
+zqk refactor rename computeTotal sumValues --dir ./ts-app --lang typescript --apply
+zqk refactor rename format_score render_score --dir ./py-app --lang python --apply
 ```
 
 Every reference is updated, including selector uses in other packages. If the
@@ -57,6 +61,8 @@ the end of the file.
 ```bash
 zqk impact ComputeValue
 zqk impact ComputeValue --format table
+zqk impact computeTotal --dir ./ts-app --lang typescript
+zqk impact format_score --dir ./py-app --lang python
 ```
 
 The report lists declarations, references and call sites with file, line and
