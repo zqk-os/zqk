@@ -215,13 +215,15 @@ func (s *Server) getPromptCount() int {
 // handler (native built-in tool), so CLI-derived registrations must not overwrite it.
 func (s *Server) hasNativeToolHandler(name string) bool {
 	var native bool
-	_ = concurrency.RunInRLockWithLogger(
+	if err := concurrency.RunInRLockWithLogger(
 		&s.toolsMu, LockNameMcpServerHasNativeToolHandler, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
 		func() error {
 			tool, exists := s.tools[name]
 			native = exists && tool.Handler != nil
 			return nil
 		},
-	)
+	); err != nil {
+		return false
+	}
 	return native
 }
