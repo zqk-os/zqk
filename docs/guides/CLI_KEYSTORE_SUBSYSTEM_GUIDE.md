@@ -209,7 +209,9 @@ zqk keystore rotate KEY-DEMO-001 --new-credential "new-key-val" --revoke-old
 
 ---
 
-### 3.5 `zqk keystore audit`
+## 4. Posture Auditing & Auditor Key Isolation
+
+### 4.1 `zqk keystore audit`
 Performs a deterministic, read-only security posture and rotation age audit across the local keystore, auditor signing key placement/permissions, and seating credential files.
 
 ```bash
@@ -242,7 +244,7 @@ zqk keystore audit --strict --format yaml
 
 ---
 
-### 3.6 `zqk keystore migrate-auditor`
+### 4.2 `zqk keystore migrate-auditor`
 Atomically relocates `.zqk/keystore/auditor.priv` outside the project root (defaulting to `~/.config/zqk/auditor.priv` with mode `0600`) while keeping `.zqk/keystore/auditor.pub` in place for verification.
 
 ```bash
@@ -255,7 +257,7 @@ zqk keystore migrate-auditor
 
 ---
 
-## 4. Key Store Layout under the Knowledge Kernel
+## 5. Key Store Layout under the Knowledge Kernel
 
 All keystore objects are stored as versioned YAML entities in Content Addressable Storage under `.zqk/process/keystore/`:
 
@@ -272,7 +274,7 @@ All keystore objects are stored as versioned YAML entities in Content Addressabl
         └── ACC-COMMUNITY-001               # 0600 plaintext seat credential
 ```
 
-### 4.1 Schema Blueprint: `keystore_entry`
+### 5.1 Schema Blueprint: `keystore_entry`
 ```yaml
 schema_version: 2.0.0
 ontology: keystore_entry
@@ -291,7 +293,7 @@ origin_project: community
 origin_system: kernel
 ```
 
-### 4.2 Account Token Binding
+### 5.2 Account Token Binding
 When a key is minted via `zqk keystore issue`, the account's `tokens` array in `.zqk/process/accounts/ACC-COMMUNITY-001.yaml` is updated:
 
 ```yaml
@@ -304,7 +306,7 @@ tokens:
 
 ---
 
-## 5. Security & Verification Invariants Checklist
+## 6. Security & Verification Invariants Checklist
 
 When integrating or testing the Keystore Subsystem, ensure compliance with these verification invariants:
 
