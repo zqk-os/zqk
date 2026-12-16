@@ -22,6 +22,7 @@ func TestNewRollbackCmd_Hierarchy(t *testing.T) {
 
 	assert.True(t, subNames["list"], "rollback must have list subcommand")
 	assert.True(t, subNames["inspect"], "rollback must have inspect subcommand")
+	assert.True(t, subNames["verify"], "rollback must have verify subcommand")
 	assert.True(t, subNames["apply"], "rollback must have apply subcommand")
 	assert.True(t, subNames["reconstruct"], "rollback must have reconstruct subcommand")
 	assert.True(t, subNames["retain"], "rollback must have retain subcommand")

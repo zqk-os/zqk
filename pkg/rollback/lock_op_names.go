@@ -8,4 +8,5 @@ const (
 	LockNameRollbackStoreInspect = "rollback_store_inspect"
 	LockNameRollbackStoreList    = "rollback_store_list"
 	LockNameRollbackStoreRetain  = "rollback_store_retain"
+	LockNameRollbackStoreVerify  = "rollback_store_verify"
 )

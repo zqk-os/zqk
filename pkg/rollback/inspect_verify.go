@@ -189,6 +189,38 @@ func validateRollbackPoint(p *RollbackPoint) (string, []string) {
 	return digest, errs
 }
 
+// scanRollbackWAL streams trimmed non-empty JSONL lines from path, invoking fn(lineNum, line)
+// until EOF or fn returns false. Returns fileMissing=true when the WAL file does not exist yet.
+func scanRollbackWAL(path string, fn func(lineNum int, line []byte) bool) (bool, error) {
+	f, openErr := fileutil.Open(path)
+	if openErr != nil {
+		if fileutil.IsNotExist(openErr) {
+			return true, nil
+		}
+		return false, openErr
+	}
+	defer f.Close() //nolint:gosec
+
+	sc := bufio.NewScanner(f)
+	buf := make([]byte, 0, scannerInitialBufSize)
+	sc.Buffer(buf, maxRollbackLineSize)
+	lineNum := 0
+	for sc.Scan() {
+		lineNum++
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		if !fn(lineNum, line) {
+			break
+		}
+	}
+	if scanErr := sc.Err(); scanErr != nil {
+		return false, errfmt.Errorf(errScanRollbackStoreFmt, scanErr)
+	}
+	return false, nil
+}
+
 // Inspect returns a detailed inspection report for a single rollback point in the store.
 // Fails closed on invalid/traversal IDs, unreadable store, missing point, or corrupt/invalid snapshot payload.
 func (s *Store) Inspect(pointID string) (*InspectReport, error) {
@@ -200,38 +232,20 @@ func (s *Store) Inspect(pointID string) (*InspectReport, error) {
 	var found *RollbackPoint
 	var corruptLines int
 	err := concurrency.RunInRLockWithLogger(&s.mu, LockNameRollbackStoreInspect, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		f, openErr := fileutil.Open(s.path)
-		if openErr != nil {
-			if fileutil.IsNotExist(openErr) {
-				return nil
-			}
-			return openErr
-		}
-		defer f.Close() //nolint:gosec
-
-		sc := bufio.NewScanner(f)
-		buf := make([]byte, 0, scannerInitialBufSize)
-		sc.Buffer(buf, maxRollbackLineSize)
-		for sc.Scan() {
-			line := bytes.TrimSpace(sc.Bytes())
-			if len(line) == 0 {
-				continue
-			}
+		_, scanErr := scanRollbackWAL(s.path, func(_ int, line []byte) bool {
 			var p RollbackPoint
 			if unmarshalErr := json.Unmarshal(line, &p); unmarshalErr != nil {
 				corruptLines++
-				continue
+				return true
 			}
 			if p.ID == targetID {
 				pCopy := p
 				found = &pCopy
-				return nil
+				return false
 			}
-		}
-		if scanErr := sc.Err(); scanErr != nil {
-			return errfmt.Errorf(errScanRollbackStoreFmt, scanErr)
-		}
-		return nil
+			return true
+		})
+		return scanErr
 	})
 	if err != nil {
 		return nil, err
@@ -282,4 +296,127 @@ func Inspect(projectRoot, pointID string) (*InspectReport, error) {
 		return nil, err
 	}
 	return store.Inspect(pointID)
+}
+
+// PointVerificationResult is the per-point audit outcome returned by Verify.
+type PointVerificationResult struct {
+	ID          string   `json:"id,omitempty" yaml:"id,omitempty"`
+	Line        int      `json:"line" yaml:"line"`
+	Timestamp   string   `json:"timestamp,omitempty" yaml:"timestamp,omitempty"`
+	ScopeType   string   `json:"scope_type,omitempty" yaml:"scope_type,omitempty"`
+	ScopeID     string   `json:"scope_id,omitempty" yaml:"scope_id,omitempty"`
+	ObjectCount int      `json:"object_count" yaml:"object_count"`
+	SHA256      string   `json:"sha256,omitempty" yaml:"sha256,omitempty"`
+	Valid       bool     `json:"valid" yaml:"valid"`
+	Errors      []string `json:"errors,omitempty" yaml:"errors,omitempty"`
+}
+
+// VerifyReport is the structured integrity audit report returned by Verify.
+type VerifyReport struct {
+	Valid         bool                      `json:"valid" yaml:"valid"`
+	TargetPointID string                    `json:"target_point_id,omitempty" yaml:"target_point_id,omitempty"`
+	TotalPoints   int                       `json:"total_points" yaml:"total_points"`
+	ValidPoints   int                       `json:"valid_points" yaml:"valid_points"`
+	InvalidPoints int                       `json:"invalid_points" yaml:"invalid_points"`
+	CorruptLines  int                       `json:"corrupt_lines" yaml:"corrupt_lines"`
+	Results       []PointVerificationResult `json:"results" yaml:"results"`
+}
+
+// Verify audits a single rollback point (when pointID is non-empty) or all stored rollback points
+// for readability, JSON validity, required schema fields, and SHA-256 digest integrity.
+func (s *Store) Verify(pointID string) (*VerifyReport, error) {
+	targetID := strings.TrimSpace(pointID)
+	if targetID != emptyValue {
+		if err := ValidatePointID(targetID); err != nil {
+			return nil, err
+		}
+	}
+
+	results := make([]PointVerificationResult, 0)
+	var totalPoints, validPoints, invalidPoints, corruptLines int
+	fileMissing := false
+
+	err := concurrency.RunInRLockWithLogger(&s.mu, LockNameRollbackStoreVerify, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		missing, scanErr := scanRollbackWAL(s.path, func(lineNum int, line []byte) bool {
+			var p RollbackPoint
+			if unmarshalErr := json.Unmarshal(line, &p); unmarshalErr != nil {
+				corruptLines++
+				if targetID == emptyValue {
+					totalPoints++
+					invalidPoints++
+					results = append(results, PointVerificationResult{
+						Line:   lineNum,
+						Valid:  false,
+						Errors: []string{fmt.Sprintf(errCorruptSnapshotJSON, unmarshalErr)},
+					})
+				}
+				return true
+			}
+			if targetID != emptyValue && p.ID != targetID {
+				return true
+			}
+
+			digest, valErrs := validateRollbackPoint(&p)
+			tsStr := emptyValue
+			if !p.Timestamp.IsZero() {
+				tsStr = p.Timestamp.UTC().Format(time.RFC3339Nano)
+			}
+			isValid := len(valErrs) == 0
+			totalPoints++
+			if isValid {
+				validPoints++
+			} else {
+				invalidPoints++
+			}
+			results = append(results, PointVerificationResult{
+				ID:          p.ID,
+				Line:        lineNum,
+				Timestamp:   tsStr,
+				ScopeType:   p.ScopeType,
+				ScopeID:     p.ScopeID,
+				ObjectCount: len(p.ObjectStates),
+				SHA256:      digest,
+				Valid:       isValid,
+				Errors:      valErrs,
+			})
+			return true
+		})
+		fileMissing = missing
+		return scanErr
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if targetID != emptyValue && (fileMissing || totalPoints == 0) {
+		if corruptLines > 0 {
+			return nil, errfmt.Errorf(errPointNotFoundCorrupt, targetID, corruptLines)
+		}
+		return nil, errfmt.Errorf(errPointNotFoundFmt, targetID)
+	}
+
+	overallValid := invalidPoints == 0 && (targetID != emptyValue || corruptLines == 0)
+	return &VerifyReport{
+		Valid:         overallValid,
+		TargetPointID: targetID,
+		TotalPoints:   totalPoints,
+		ValidPoints:   validPoints,
+		InvalidPoints: invalidPoints,
+		CorruptLines:  corruptLines,
+		Results:       results,
+	}, nil
+}
+
+// Verify audits a single rollback point (when pointID is non-empty) or all stored rollback points in projectRoot.
+func Verify(projectRoot, pointID string) (*VerifyReport, error) {
+	if strings.TrimSpace(pointID) != emptyValue {
+		if err := ValidatePointID(pointID); err != nil {
+			return nil, err
+		}
+	}
+	store, err := NewStore(projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	return store.Verify(pointID)
 }
