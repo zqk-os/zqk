@@ -10,9 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
@@ -43,7 +48,90 @@ const (
 	auditMaxAgeDaysMax  int64       = 36500
 	auditHoursPerDay                = 24
 	auditWindowsGOOS                = "windows"
+
+	flagAuditMaxAge = "max-age"
+	flagAuditStrict = "strict"
 )
+
+// NewAuditCmd creates the `zqk keystore audit` subcommand for read-only security posture inspection.
+func NewAuditCmd() *cobra.Command {
+	helpBuilder := clipkg.DynamicHelpBuilder(
+		"Audit keystore security posture, file permissions, and key rotation age",
+		"Performs a deterministic, read-only security posture audit across:",
+		"  - auditor.priv placement (warns if stored inside the project root)",
+		"  - Unix 0600 permissions on auditor.priv and .zqk/seating/credentials/* files",
+		"  - Active keystore entry expiry and rotation age against --max-age",
+		"",
+		"Findings never expose raw credential values, hashes, salts, or private key bytes.",
+		"Exits non-zero on any failure finding (or any warning finding when --strict is set).",
+	).
+		AddExample("Run a standard keystore posture audit", "%s keystore audit").
+		AddExample("Audit in JSON format with a 30-day rotation threshold", "%s keystore audit --max-age 30d --format json").
+		AddExample("Enforce strict mode (fail on warnings) for CI gates", "%s keystore audit --strict --format yaml")
+
+	auditCmd := &cobra.Command{
+		Use:  "audit",
+		Args: cobra.NoArgs,
+		RunE: runAudit,
+	}
+
+	helpBuilder.ApplyToCommand(auditCmd)
+	cli.AddCommonFlags(auditCmd)
+	auditCmd.Flags().String(flagAuditMaxAge, DefaultAuditMaxAgeRaw, "Maximum rotation age for active keystore entries before warning (e.g. 90d, 2160h)")
+	auditCmd.Flags().Bool(flagAuditStrict, false, "Fail (exit non-zero) on warning findings in addition to failures")
+
+	return auditCmd
+}
+
+func runAudit(cmd *cobra.Command, args []string) error {
+	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
+		var flags clipkg.FlagBag
+		maxAgeRaw := flags.String(cmd, flagAuditMaxAge)
+		strict := flags.Bool(cmd, flagAuditStrict)
+		if err := flags.Err(); err != nil {
+			return err
+		}
+
+		var entries []map[string]any
+		if sp := proc.Storage(); sp != nil {
+			result, err := sp.List(proc.OperationContext(), proc.SecurityContext(), proc.StorageContext(), storage.ListFilter{
+				Kind: objects.KindKeystoreEntry,
+			})
+			if err != nil {
+				proc.Logger().LogError("Failed to list keystore entries for audit", err)
+				return errfmt.Newf("failed to list keystore entries").Wrap(err)
+			}
+			entries = result.Objects
+		}
+
+		report, err := EvaluateKeystorePosture(AuditOptions{
+			ProjectRoot: proc.ProjectRoot(),
+			MaxAgeRaw:   maxAgeRaw,
+			Strict:      strict,
+			Entries:     entries,
+		})
+		if err != nil {
+			return err
+		}
+
+		var writeErr error
+		switch proc.Format() {
+		case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
+			writeErr = cli.FormatOutput(cmd, report)
+		default:
+			writeErr = cli.WriteOutput(cmd, formatAuditTable(report))
+		}
+		if writeErr != nil {
+			return writeErr
+		}
+
+		if report.ShouldFail() {
+			return errfmt.Newf("keystore security posture audit failed (%d fail, %d warn, strict=%t)",
+				report.Summary.Fail, report.Summary.Warn, report.Strict)
+		}
+		return nil
+	})(cmd, args)
+}
 
 // AuditFinding describes the outcome of a single keystore security posture check.
 // Findings never include raw credential values, hashes, or private key bytes.
