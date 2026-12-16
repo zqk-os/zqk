@@ -1,0 +1,50 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "edit <file>"
+short: "Structured source edit (dry-run by default)"
+description: |
+  Applies a structured replace or append edit to a source file. Prints the
+  planned changes; pass --apply to write them to disk.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: "apply"
+    type: "bool"
+    default: false
+    description: "Write changes to disk (default is dry-run)"
+  - name: "action"
+    type: "string"
+    default: "replace"
+    description: "Edit action: replace or append"
+  - name: "target"
+    type: "string"
+    description: "Exact text to replace (required for --action replace)"
+  - name: "template"
+    type: "string"
+    description: "Replacement or appended source text"
+  - name: "dir"
+    type: "string"
+    default: "."
+    description: "Project root directory to operate in"
+  - name: "lang"
+    type: "string"
+    description: "Language provider (default: inferred from files, e.g. go)"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "json"
+    description: "Output format: json, yaml, table"
+
+help:
+  examples:
+    - comment: "Preview appending a declaration"
+      command: "%s refactor edit pkg/a/a.go --action append --template 'func Extra() {}'"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false

@@ -56,6 +56,7 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/precommit"
 	"github.com/zqk-os/zqk/cmd/zqk/prime"
 	querycmd "github.com/zqk-os/zqk/cmd/zqk/query"
+	refactorcmd "github.com/zqk-os/zqk/cmd/zqk/refactor"
 	"github.com/zqk-os/zqk/cmd/zqk/reports"
 	rollbackcmd "github.com/zqk-os/zqk/cmd/zqk/rollback"
 	routercmd "github.com/zqk-os/zqk/cmd/zqk/router"
@@ -172,6 +173,14 @@ func registerCommands() {
 	grepCmdInst := grep.NewGrepCmd()
 	grepCmdInst.GroupID = "everyday"
 	rootCmd.AddCommand(grepCmdInst)
+
+	// Native AST refactor and impact engine
+	refactorCmdInst := refactorcmd.NewRefactorCmd()
+	refactorCmdInst.GroupID = "everyday"
+	rootCmd.AddCommand(refactorCmdInst)
+	impactCmdInst := refactorcmd.NewImpactCmd()
+	impactCmdInst.GroupID = "everyday"
+	rootCmd.AddCommand(impactCmdInst)
 
 	// Declarative ZPARQL graph query engine
 	queryCmdInst := querycmd.NewQueryCmd()

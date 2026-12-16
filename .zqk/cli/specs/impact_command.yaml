@@ -1,0 +1,41 @@
+$schema: "./schemas/command_spec.schema.json"
+
+name: "impact <symbol>"
+short: "Symbol blast radius: declarations, references, call sites"
+description: |
+  Read-only AST analysis reporting where a symbol is declared, referenced and
+  called, with a blast-radius summary.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: "decl-path"
+    type: "string"
+    description: "Declaration file or directory used to disambiguate the symbol"
+  - name: "dir"
+    type: "string"
+    default: "."
+    description: "Project root directory to operate in"
+  - name: "lang"
+    type: "string"
+    description: "Language provider (default: inferred from files, e.g. go)"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "json"
+    description: "Output format: json, yaml, table"
+
+help:
+  examples:
+    - comment: "Blast radius of a symbol"
+      command: "%s impact Registry"
+    - comment: "Structured output"
+      command: "%s impact Registry --format json"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false

@@ -1,0 +1,29 @@
+$schema: "./schemas/command_spec.schema.json"
+
+name: "refactor"
+short: "Type-aware refactors: rename, move, edit (dry-run by default)"
+description: |
+  Native AST refactor engine. Every operation plans changes and prints a
+  structured diff; nothing is written unless --apply is passed.
+
+help:
+  examples:
+    - comment: "Preview a rename (dry-run)"
+      command: "%s refactor rename OldName NewName"
+    - comment: "Apply a rename"
+      command: "%s refactor rename OldName NewName --apply"
+  exclude_flags:
+    - "output"
+    - "verbose"
+    - "quiet"
+    - "timeout"
+    - "columns"
+
+common_flags: false
+subcommands:
+  - name: rename
+    spec_ref: refactor/rename_command.yaml
+  - name: move
+    spec_ref: refactor/move_command.yaml
+  - name: edit
+    spec_ref: refactor/edit_command.yaml
