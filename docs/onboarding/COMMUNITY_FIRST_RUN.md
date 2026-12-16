@@ -220,14 +220,17 @@ See [First-Run Object Tutorial](./FIRST_RUN_OBJECT_TUTORIAL.md) for full relatio
 
 ## In-Process Code Search (`zqk grep`)
 
-Use `zqk grep` (alias `zgrep`) instead of external `grep` or `find`. It runs in-process searches using persistent trigram indexing, compact grouped output (`-f compact`), and Go AST parsing to prevent token blowup in AI agent context windows:
+Use `zqk grep` (alias `zgrep`) instead of external `grep` or `find`. It runs in-process searches using persistent trigram indexing, compact grouped output (`-f compact`), and **13-language polyglot zero-CGO AST parsing** (Go, TypeScript/JavaScript, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, and Shell) to prevent token blowup in AI agent context windows:
 
 ```bash
-zqk grep "MyStruct" pkg/                       # Trigram indexed search
-zqk grep --ast --kind struct .                 # AST structural query (find all structs)
-zqk grep --ast --recv Engine .                 # AST method query (find methods on receiver)
-zqk grep "error" -f compact --max-tokens 2000  # Compact token-budgeted output for AI agents (use -f json for structured parsing)
+zqk grep "MyStruct" pkg/                                       # Trigram indexed search
+zqk grep --ast --kind struct .                                 # Polyglot AST query (structs/classes across 13+ languages)
+zqk grep --ast --lang python,typescript,rust --kind func .     # Language-filtered polyglot AST query
+zqk grep --ast --recv Engine .                                 # AST method query (Go receiver, class, or Rust impl target)
+zqk grep "error" -f compact --max-tokens 2000                  # Compact token-budgeted output for AI agents (-f json for JSON)
 ```
+
+See [Polyglot AST Grep Guide](../guides/POLYGLOT_AST_GREP_GUIDE.md) and [CLI Grep Subsystem Guide](../guides/CLI_GREP_SUBSYSTEM_GUIDE.md).
 
 
 ## After green

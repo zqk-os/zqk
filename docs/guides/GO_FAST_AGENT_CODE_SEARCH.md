@@ -1,7 +1,7 @@
 # Go Fast: Token-Budgeted Agent Code Search with zqk grep
 
 > **Drop-in code search for Cursor, Claude Code, Cline, and Aider.**  
-> Built into the single ZQK binary with in-tree trigram indexing, Go AST structural parsing, compact grouped output, and strict token limits.
+> Built into the single ZQK binary with in-tree trigram indexing, 13-language polyglot zero-CGO AST structural parsing, compact grouped output, and strict token limits.
 
 ---
 
@@ -30,7 +30,7 @@ When autonomous coding agents search a repository, they routinely fall back on s
 Rather than relying on unparsed text dumps, `zqk grep` treats your codebase as structured data:
 
 * **Token-Bounded Compact Output (`--max-tokens 2000 -f compact`):** Groups matches by file (`path\n  line:text`) with no per-match JSON envelope overhead, staying within the configured token budget (use `-f json` when machine-parsed JSON is needed).
-* **Go AST Structural Queries (`--ast`):** Finds exact definitions (structs, interfaces, function declarations, and method receivers) directly via AST parsing, eliminating string false positives.
+* **13-Language Polyglot Zero-CGO AST Queries (`--ast`):** Finds exact definitions (structs, classes, interfaces, traits, functions, and receiver/class methods) across Go, TypeScript/JavaScript, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, and Shell—eliminating string and comment false positives with zero CGO or external parser dependencies.
 * **In-Tree Trigram Indexing:** Pre-builds an in-tree trigram cache for fast multi-file candidate filtering.
 * **Single Zero-Dependency Binary:** Everything is compiled directly into the single `zqk` binary (which happens to be under 70MB), requiring no external databases, Python runtimes, or background vector servers.
 
@@ -77,10 +77,10 @@ Add the relevant snippet below to your project's agent configuration file. Your 
 ## Code Search Discipline (Token Conservation)
 - Prefer `zqk grep` with token limits and compact grouped output:
     zqk grep "<pattern>" --max-tokens 2000 -f compact
-- For Go code, query structural AST symbols instead of strings:
-    zqk grep --ast --kind struct "<StructName>"
-    zqk grep --ast --kind func "<FunctionName>"
-    zqk grep --ast --recv "<ReceiverType>"
+- Query polyglot AST structural symbols across 13+ languages instead of raw strings:
+    zqk grep --ast --kind struct "<StructOrClassName>"
+    zqk grep --ast --lang go,python,typescript --kind func "<FunctionName>"
+    zqk grep --ast --recv "<ReceiverOrClassType>"
 - Pre-index the repository on first run:
     zqk grep --reindex
 ```
@@ -132,7 +132,7 @@ Returns file-grouped matches (`path\n  line:text`) capped at 2000 estimated toke
 ```bash
 zgrep --ast --kind struct MemoryStore
 ```
-Finds struct definitions named `MemoryStore` across Go packages without false-positive string hits.
+Finds struct/class definitions named `MemoryStore` across polyglot source files (13+ languages) without false-positive string or comment hits.
 
 ### 3. AST Method on Receiver
 ```bash

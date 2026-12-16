@@ -72,18 +72,23 @@ ZQK is built to interface seamlessly with any AI agent via the Model Context Pro
 ## 🔍 Token-Budgeted Code Search (`zqk grep` / `zgrep`)
 
 Autonomous coding agents must conserve context tokens. **Never execute raw recursive shell `grep` or `find`.**
-Use `zqk grep` (alias `zgrep`) for in-tree trigram indexing, compact grouped output (`-f compact`), and Go AST structural parsing:
+Use `zqk grep` (alias `zgrep`) for in-tree trigram indexing, compact grouped output (`-f compact`), and **13-language polyglot zero-CGO AST structural parsing** (Go, TypeScript/JavaScript, React, Vue.js, Python, Rust, Java, C#, C, C++, Kotlin, Swift, Ruby, PHP, and Shell):
 
 ```bash
-# Token-budgeted search (stops context blowup; JSON output for agents)
-zgrep "HandleRequest" --max-tokens 1500 -f json
+# Token-budgeted search (stops context blowup; JSON or compact output for agents)
+zqk grep "HandleRequest" --max-tokens 1500 -f compact
 
-# Go AST structural search: find struct definitions
-zgrep --ast --kind struct MemoryStore
+# Polyglot AST structural search: find struct/class definitions across 13+ languages
+zqk grep --ast --kind struct MemoryStore
 
-# Go AST structural search: find methods on a receiver
-zgrep --ast --recv Server .
+# Language-filtered polyglot AST search (e.g. Python, TypeScript, Rust)
+zqk grep --ast --lang python,typescript,rust --kind func Validate
+
+# Polyglot AST method query: find methods on a Go receiver, class, or Rust impl target
+zqk grep --ast --recv Server .
 ```
+
+See [Polyglot AST Grep Guide](../guides/POLYGLOT_AST_GREP_GUIDE.md) and [CLI Grep Subsystem Guide](../guides/CLI_GREP_SUBSYSTEM_GUIDE.md) for `--refs`, `--callers`, `--callees`, and `--impact` graph queries.
 
 ---
 

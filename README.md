@@ -117,28 +117,29 @@ zqk ui -w
 
 ## Choose Your Path: Go Fast vs. Walk Through
 
-ZQK offers two paths for Polyglot projects (Go, Python, TypeScript, Rust):
+ZQK offers two paths for 13-language polyglot projects (Go, TypeScript/JavaScript, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, and Shell):
 
 #### Option 1: Go Fast (Immediate Token Savings)
 *For developers who want immediate token savings with zero learning curve.*
 
-Installs `zqk` and links `zgrep` (`zqk grep`) into your PATH. Drop it directly into Cursor, Claude Code, Cline, or Aider to stop context-window blowouts:
+Installs `zqk` and links `zgrep` (`zqk grep`) into your PATH. Drop it directly into Cursor, Claude Code, Cline, or Aider to stop context-window blowouts with zero-CGO polyglot AST search across 13+ languages:
 
 ```sh
 # Token-budgeted search via zqk grep (compact grouped output, default token budget)
 zqk grep "HandleRequest" --max-tokens 2000 -f compact
 
-# Go AST structural search
+# 13-language polyglot zero-CGO AST structural search (Go, TS/JS, Python, Rust, Java, C#, C/C++, etc.)
 zqk grep --ast --kind struct MemoryStore
+zqk grep --ast --lang python,typescript,rust --kind func Validate
 ```
 
 Add this to `.cursorrules`, `CLAUDE.md`, or `.clinerules`:
 ```markdown
 - Prefer `zqk grep <query> --max-tokens 2000 -f compact` for multi-file codebase search.
-- For Go syntax: `zqk grep --ast --kind struct|func <name>`.
+- For 13-language polyglot AST symbols: `zqk grep --ast --kind struct|class|func <name>` (filter with `--lang`).
 ```
 
-Full agent configuration reference: [Go Fast Agent Code Search Guide](docs/guides/GO_FAST_AGENT_CODE_SEARCH.md).
+Full references: [Go Fast Agent Code Search Guide](docs/guides/GO_FAST_AGENT_CODE_SEARCH.md) · [Polyglot AST Grep Guide](docs/guides/POLYGLOT_AST_GREP_GUIDE.md).
 
 #### Option 2: Walk Through (Full Knowledge Kernel)
 *For developers who want persistent task truth and autonomous swarm orchestration.*
@@ -180,7 +181,7 @@ ZQK provides the missing infrastructure layer between your LLMs and your code:
 - **Git-Like Task Truth:** Goals, requirements, acceptance criteria, and backlog items are versioned, verifiable graph objects—not transient LLM prompts.
 - **Fail-Closed AST Verification Gates:** Code changes must satisfy structural AST checks and automated test suites before work units can transition to done.
 - **1-Command Universal MCP Discovery:** Wire up local kernel context to Cursor or Claude Code instantly via Model Context Protocol (`zqk mcp ensure` / `zqk mcp proxy`).
-- **Token-Budgeted Search (`zgrep`):** Fast trigram-indexed and polyglot AST search with strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing) to prevent context blowouts.
+- **Token-Budgeted Polyglot Search (`zqk grep` / `zgrep`):** Fast trigram-indexed and 13-language polyglot zero-CGO AST search (Go, TypeScript/JS, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, Shell) with strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing) to prevent context blowouts.
 - **Real-Time Visual Web Studio:** Interactive Gantt timelines, DAG dependency trees, and live task tracking with zero cloud dependencies (`zqk ui -w`).
 
 ---
