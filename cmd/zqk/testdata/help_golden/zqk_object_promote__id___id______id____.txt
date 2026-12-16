@@ -1,5 +1,8 @@
 Promote one or more objects one lifecycle hop when preconditions pass.
 
+Use --to <status> to stop explicitly at a target status (recommended to avoid
+overshooting intermediate lifecycle states).
+
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
 Multi-ID and --family/--cascade promotions are ordered topologically; use
@@ -9,6 +12,8 @@ without mutating storage.
 Examples:
   # Promote one object
   zqk object promote ATK-001
+  # Promote to an explicit target status (recommended)
+  zqk object promote REQ-001 --to active
   # Promote many (comma-separated)
   zqk object promote ATK-001,ATK-002,ATK-003
   # Preview family blast radius without mutating

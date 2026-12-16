@@ -611,7 +611,7 @@ func (gv *GoValidator) checkRequirementCompletionVerified(obj map[string]any, op
 			archived++
 			continue
 		}
-		if status != objects.ObjectStatusComplete && status != objects.ObjectStatusCompleted {
+		if status != objects.ObjectStatusComplete && status != objects.ObjectStatusCompleted && status != "passing" {
 			return false
 		}
 		satisfied++

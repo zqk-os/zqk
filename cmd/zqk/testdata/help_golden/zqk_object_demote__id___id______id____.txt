@@ -1,6 +1,9 @@
 Steps one valid downward lifecycle hop by default, or walks valid downward hops
 to --to <status>.
 
+To recover an object from a terminal status (such as complete), pass both --to
+<status> and --reason "<why>" to record an audited terminal demotion.
+
 IDs may be positional args, comma-separated (ID1,ID2), and/or --ids.
 
 Examples:
@@ -8,6 +11,8 @@ Examples:
   zqk object demote PER-001
   # Demote to an explicit target status
   zqk object demote PER-001 --to approved
+  # Audited demote out of terminal complete status
+  zqk object demote REQ-001 --to active --reason "Reopening requirement: test cases unverified"
   # Preview demotion without mutating storage
   zqk object demote PER-001 --to approved --dry-run
   # Demote many (comma-separated)
@@ -19,6 +24,7 @@ Usage:
 Flags:
       --dry-run[=true|false]   Preview demotion plan and preconditions without mutating storage
       --ids string             Comma-separated list of object IDs (same as positional multi-ID / comma lists)
+      --reason string          Audited reason required when demoting out of a terminal status (e.g. complete)
       --to string              Target lifecycle status to demote to (walks valid downward hops)
 
 Global Flags:

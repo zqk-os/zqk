@@ -141,3 +141,82 @@ func TestObjectPromoteRequirement_GH2996_StopsAtActiveUntilVerified(t *testing.T
 		t.Fatalf("expected final status 'complete', got %q", got)
 	}
 }
+
+// TestObjectPromoteRequirement_GH2996_SucceedsWhenLinkedMilestoneComplete verifies the
+// spec OR-branch: an active requirement with unverified criteria/test_case cannot complete
+// while its linked milestone is in_progress, and succeeds once that linked milestone is complete.
+func TestObjectPromoteRequirement_GH2996_SucceedsWhenLinkedMilestoneComplete(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	goalID := "GOAL-2996-MS1"
+	msID := "MIL-2996-MS1"
+	critID := "CRIT-2996-MS1"
+	reqID := "REQ-2996-MS1"
+
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            goalID,
+		objects.FieldKeyKind:          objects.KindGoal,
+		objects.FieldKeyTitle:         "GH-2996 Milestone Goal",
+		objects.FieldKeyDescription:   "Goal anchoring milestone OR-branch test.",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyTarget:        "100",
+		objects.FieldKeyMetric:        "percent",
+	}, objects.ObjectStatusActive)
+
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            msID,
+		objects.FieldKeyKind:          objects.KindMilestone,
+		objects.FieldKeyTitle:         "GH-2996 Linked Milestone",
+		objects.FieldKeyDescription:   "Milestone whose completion satisfies the requirement OR-branch.",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyGoalRefs:      []any{goalID},
+	}, objects.ObjectStatusInProgress)
+
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            critID,
+		objects.FieldKeyKind:          objects.KindCriteria,
+		objects.FieldKeyTitle:         "GH-2996 Milestone Criterion",
+		objects.FieldKeyDescription:   "Unverified criterion under milestone OR-branch.",
+		objects.FieldKeyCategory:      "functional",
+		objects.FieldKeyStatus:        objects.ObjectStatusOriginated,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}, objects.ObjectStatusOriginated)
+
+	seedRequirementsObject(t, provider, map[string]any{
+		objects.FieldKeyID:            reqID,
+		objects.FieldKeyKind:          objects.KindRequirement,
+		objects.FieldKeyTitle:         "GH-2996 Milestone Requirement",
+		objects.FieldKeyDescription:   "Requirement linked to MIL-2996-MS1.",
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyGoalRefs:      []any{goalID},
+		objects.FieldKeyMilestoneRefs: []any{msID},
+		objects.FieldKeyCriteriaRefs:  []any{critID},
+	}, objects.ObjectStatusActive)
+
+	// While linked milestone is in_progress and criteria is originated, promote must fail closed.
+	if out, err := executeObjectCommand(t, tempDir, provider, "promote", reqID); err == nil {
+		t.Fatalf("expected promote active -> complete to fail while linked milestone is in_progress; output: %s", out)
+	}
+
+	// Mark linked milestone complete -> requirement promote must now succeed.
+	ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	breakGlassCtx := pkgctx.WithLifecycleBreakGlass(ctx, "gh-2996 test setup milestone complete")
+	if err := provider.Update(breakGlassCtx, secCtx, msID, map[string]any{objects.FieldKeyStatus: objects.ObjectStatusComplete}); err != nil {
+		t.Fatalf("update milestone to complete: %v", err)
+	}
+
+	if out, err := executeObjectCommand(t, tempDir, provider, "promote", reqID); err != nil {
+		t.Fatalf("expected promote active -> complete to succeed once linked milestone is complete: %v\noutput: %s", err, out)
+	}
+	obj, err := provider.Read(ctx, secCtx, reqID)
+	if err != nil {
+		t.Fatalf("read %s: %v", reqID, err)
+	}
+	if got := objects.GetString(obj, objects.FieldKeyStatus); got != objects.ObjectStatusComplete {
+		t.Fatalf("expected final status 'complete', got %q", got)
+	}
+}

@@ -57,6 +57,12 @@ func TestRequirementCompletionVerified_BlocksUnverifiedCriteriaAndTestCase(t *te
 	if !gv.checkRequirementCompletionVerified(req, opts) {
 		t.Fatal("expected requirement completion to pass when criteria is validated and test_case is complete")
 	}
+
+	// Test case in "passing" status also satisfies the verification gate.
+	statuses["TST-2996-001"] = "passing"
+	if !gv.checkRequirementCompletionVerified(req, opts) {
+		t.Fatal("expected requirement completion to pass when criteria is validated and test_case is passing")
+	}
 }
 
 func TestRequirementCompletionVerified_NoLinkedTestCaseFailsClosedUnlessMilestoneComplete(t *testing.T) {

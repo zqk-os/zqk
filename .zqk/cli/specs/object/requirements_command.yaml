@@ -31,6 +31,8 @@ help:
       command: "%s object requirements BLI-001 --to shovel-ready -f json"
     - comment: "Inspect guards to activate a workstream"
       command: "%s object requirements WS-001 --to active -f json"
+    - comment: "Inspect completion verification guards for a requirement"
+      command: "%s object requirements REQ-001 --to complete"
 
 run_e: "runRequirements"
 common_flags: true

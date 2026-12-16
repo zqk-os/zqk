@@ -81,6 +81,40 @@ func TestObjectDemoteTerminal_RequiresReasonAndRecoversWithAudit(t *testing.T) {
 	require.Equal(t, objects.ObjectStatusActive, objects.GetString(obj, objects.FieldKeyStatus))
 }
 
+func TestObjectDemoteTerminal_RejectsInvalidTargetsAndPromoteToSuggestsAuditedDemote(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+	reqID := "REQ-2996-TERM-002"
+	seedCompleteRequirementForDemoteTest(t, provider, reqID)
+
+	// 1. Invalid target (e.g. archived or bogus status) from terminal complete must fail closed.
+	outBadTarget, errBadTarget := executeObjectCommand(t, tempDir, provider, "demote", reqID, "--to", objects.ObjectStatusArchived, "--reason", "invalid target test")
+	if errBadTarget == nil {
+		t.Fatalf("expected terminal demote to archived to fail, got success: %s", outBadTarget)
+	}
+	badMsg := errBadTarget.Error() + "\n" + outBadTarget
+	require.Contains(t, badMsg, "invalid demote target")
+	require.Contains(t, badMsg, "active")
+
+	// 2. Missing --to when demoting out of terminal complete with --reason must fail closed.
+	outNoTo, errNoTo := executeObjectCommand(t, tempDir, provider, "demote", reqID, "--reason", "missing target test")
+	if errNoTo == nil {
+		t.Fatalf("expected terminal demote without --to to fail, got success: %s", outNoTo)
+	}
+	noToMsg := errNoTo.Error() + "\n" + outNoTo
+	require.Contains(t, noToMsg, "--to")
+	require.Contains(t, noToMsg, "active")
+
+	// 3. `promote --to active` on terminal complete must fail closed and suggest audited `demote --to active --reason`.
+	outProm, errProm := executeObjectCommand(t, tempDir, provider, "promote", reqID, "--to", objects.ObjectStatusActive)
+	if errProm == nil {
+		t.Fatalf("expected promote --to active from terminal complete to fail, got success: %s", outProm)
+	}
+	promMsg := errProm.Error() + "\n" + outProm
+	require.Contains(t, promMsg, "demote")
+	require.Contains(t, promMsg, "--to active")
+	require.Contains(t, promMsg, "--reason")
+}
+
 func TestObjectDemoteTerminal_ASTAuditorZeroHighMediumViolations(t *testing.T) {
 	t.Parallel()
 

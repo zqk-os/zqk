@@ -21,8 +21,8 @@ The `zqk object` command hierarchy is partitioned into distinct functional group
 | `zqk object list <kind>` | Core Verbs | Lists objects of a specific kind or all kinds | `--filter <expr>`, `--sort-by <field>`, `--sort-asc`, `--sort-desc`, `--fields <keys>`, `--group-by <field>`, `--count` |
 | `zqk object update <id>` | Core Verbs | Applies granular mutations and optimistic locking | `--field <k=v>`, `--add-ref`, `--remove-ref`, `--expected-updated-at` |
 | `zqk object delete <id>` | Core Verbs | Deletes objects with referential integrity check-valves | `--unlink-references`, `--cascade`, `--dry-run`, `--reason-code` |
-| `zqk object promote <id>` | Core Verbs | Advances object status forward along lifecycle edges | `--dry-run`, `--skip-hooks`, `--relaxed` |
-| `zqk object demote <id>` | Core Verbs | Retreats object status backward to earlier stages | None |
+| `zqk object promote <id>` | Core Verbs | Advances object status forward along lifecycle edges | `--to <status>`, `--dry-run`, `--family`, `--cascade` |
+| `zqk object demote <id>` | Core Verbs | Retreats object status backward (supports audited terminal recovery) | `--to <status>`, `--reason "<why>"`, `--dry-run` |
 | `zqk object park <id>` | Core Verbs | Lateral sequencing exit along authorized transitions | `--to deferred\|roadmap\|archived` |
 | `zqk object move <id>` | Core Verbs | Reorganizes object across kind or namespace boundary | `--kind <target>`, `--update-references`, `--relaxed` |
 | `zqk object rename <old> <new>` | Core Verbs | Updates object ID and propagates reference rewrites | `--update-references`, `--dry-run` |
@@ -134,14 +134,20 @@ zqk object list backlog_item --fields id,title,status --sort-by updated_at --sor
 ### 2. Lifecycle State Progression (Promote, Demote, Park)
 
 ```bash
-# Advance object status forward through the lifecycle state machine
-zqk object promote BLI-001
+# Advance object status to an explicit target status (recommended to prevent overshooting)
+zqk object promote REQ-001 --to active
+
+# Inspect all unmet completion guards before promoting to complete
+zqk object requirements REQ-001 --to complete
 
 # Move object to deferred or roadmap status along valid lateral transitions
 zqk object park BLI-001 --to deferred
 
-# Retreat object status backward if prerequisites were prematurely declared
+# Retreat object status backward one valid hop
 zqk object demote BLI-001
+
+# Recover an object from terminal complete status with a required audited reason
+zqk object demote REQ-001 --to active --reason "Reopening requirement: linked test cases unverified"
 ```
 
 ### 3. Relationship Traversal & Graph Inspection
@@ -175,6 +181,17 @@ zqk object import --file /tmp/planned_blis.yaml --dry-run
 # Execute atomic bulk delete with automatic reference unlinking
 zqk object bulk delete --ids BLI-001,BLI-002 --unlink-references
 ```
+
+---
+
+## Lifecycle Completion Guards & Audited Terminal Demote
+
+Terminal transitions on requirements and recovery from terminal states are enforced fail-closed at the lifecycle validation layer:
+
+- **Requirement Completion Preconditions**: Transitioning a `requirement` from `proposed` or `active` to terminal `complete` requires all linked `test_case` objects (forward `test_case_refs` or reverse dependents on the requirement and its criteria) to be `complete`/`passing` **and** all linked `criteria_refs` to be `validated` or `complete` (unless a linked milestone is already `complete`).
+- **Pre-Flight Guard Inspection**: Run `zqk object requirements <REQ-ID> --to complete` to list every unmet verification guard before promoting.
+- **Explicit Promote Targets**: Prefer `zqk object promote <ID> --to <status>` (for example, `--to active`) so promotion stops cleanly at the intended lifecycle stage rather than advancing unintentionally.
+- **Audited Terminal Demote**: Demoting an object out of a terminal status (such as `complete`) when no normal downward edge exists requires both `--to <non-terminal-status>` and a non-empty `--reason "<why>"`. Omitting `--reason` fails closed; providing it records the justification in the kernel mutation audit trail.
 
 ---
 
