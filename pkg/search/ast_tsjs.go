@@ -95,6 +95,22 @@ func (s *tsJSLexerState) scanTemplateLiteral(raw, out []byte, i int) int {
 	return i + 1
 }
 
+// LineSanitizer strips comments and string/template bodies line-by-line while
+// preserving exact byte and column offsets.
+type LineSanitizer interface {
+	SanitizeLine(raw []byte) string
+}
+
+// NewTypeScriptJSLineSanitizer returns a stateful LineSanitizer for TypeScript and JavaScript sources.
+func NewTypeScriptJSLineSanitizer() LineSanitizer {
+	return &tsJSLexerState{}
+}
+
+// SanitizeLine strips comments and string/template bodies from raw while preserving exact byte offsets.
+func (s *tsJSLexerState) SanitizeLine(raw []byte) string {
+	return s.sanitizeLine(raw)
+}
+
 // sanitizeLine strips single-line comments, multi-line block comments, quoted
 // strings, and template literal bodies while preserving exact byte offsets so
 // regex match indices map 1:1 to source columns and braces inside strings or

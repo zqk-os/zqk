@@ -165,6 +165,10 @@ func extractDeclaration(decls []ast.Decl, symbol string) (ast.Decl, []ast.Decl) 
 
 // PlanEdit plans structured replace/append edits across one or more contained files.
 func (p *GoProvider) PlanEdit(ctx context.Context, req EditRequest) (*Plan, error) {
+	return planStructuredEdits(LanguageGo, ctx, req)
+}
+
+func planStructuredEdits(language string, ctx context.Context, req EditRequest) (*Plan, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, &RefactorError{
 			Kind:    KindTimeoutError,
@@ -252,7 +256,7 @@ func (p *GoProvider) PlanEdit(ctx context.Context, req EditRequest) (*Plan, erro
 	}
 
 	return &Plan{
-		Language:  LanguageGo,
+		Language:  language,
 		Operation: OperationEdit,
 		Root:      root,
 		DryRun:    true,
