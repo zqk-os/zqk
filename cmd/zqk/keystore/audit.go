@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/authcred"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -55,31 +56,9 @@ const (
 
 // NewAuditCmd creates the `zqk keystore audit` subcommand for read-only security posture inspection.
 func NewAuditCmd() *cobra.Command {
-	helpBuilder := clipkg.DynamicHelpBuilder(
-		"Audit keystore security posture, file permissions, and key rotation age",
-		"Performs a deterministic, read-only security posture audit across:",
-		"  - auditor.priv placement (warns if stored inside the project root)",
-		"  - Unix 0600 permissions on auditor.priv and .zqk/seating/credentials/* files",
-		"  - Active keystore entry expiry and rotation age against --max-age",
-		"",
-		"Findings never expose raw credential values, hashes, salts, or private key bytes.",
-		"Exits non-zero on any failure finding (or any warning finding when --strict is set).",
-	).
-		AddExample("Run a standard keystore posture audit", "%s keystore audit").
-		AddExample("Audit in JSON format with a 30-day rotation threshold", "%s keystore audit --max-age 30d --format json").
-		AddExample("Enforce strict mode (fail on warnings) for CI gates", "%s keystore audit --strict --format yaml")
-
-	auditCmd := &cobra.Command{
-		Use:  "audit",
-		Args: cobra.NoArgs,
-		RunE: runAudit,
-	}
-
-	helpBuilder.ApplyToCommand(auditCmd)
+	auditCmd := bldr_cli_cmd_v1.NewKeystoreAuditCommandBuilder()
 	cli.AddCommonFlags(auditCmd)
-	auditCmd.Flags().String(flagAuditMaxAge, DefaultAuditMaxAgeRaw, "Maximum rotation age for active keystore entries before warning (e.g. 90d, 2160h)")
-	auditCmd.Flags().Bool(flagAuditStrict, false, "Fail (exit non-zero) on warning findings in addition to failures")
-
+	auditCmd.RunE = runAudit
 	return auditCmd
 }
 

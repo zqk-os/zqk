@@ -22,6 +22,9 @@ cmd/zqk/keystore/
 ├── list.go                                  # 'keystore list' query, filtering, sorting, and field redaction
 ├── rotate.go                                # 'keystore rotate' credential rotation & revocation dispatch
 ├── rotate_helpers.go                        # Rotation updates, permission checks, and status transformations
+├── migrate_auditor.go                       # 'keystore migrate-auditor' externalization of auditor.priv (0600)
+├── audit.go                                 # 'keystore audit' read-only posture evaluator & CLI subcommand
+├── audit_test.go                            # Posture evaluator, permission, expiry & table/json/yaml CLI parity tests
 ├── keystore_test.go                         # Baseline functional and layout integration tests
 ├── keystore_security_isolation_test.go      # Process isolation, permission boundary & tampering verification
 └── keystore_coverage_elevation_cycle104_test.go # Comprehensive branch coverage elevation & edge-case proofs
@@ -206,6 +209,52 @@ zqk keystore rotate KEY-DEMO-001 --new-credential "new-key-val" --revoke-old
 
 ---
 
+### 3.5 `zqk keystore audit`
+Performs a deterministic, read-only security posture and rotation age audit across the local keystore, auditor signing key placement/permissions, and seating credential files.
+
+```bash
+# Run a standard human-readable posture audit (default 90-day rotation threshold)
+zqk keystore audit
+
+# Audit with a 30-day rotation threshold in structured JSON format
+zqk keystore audit --max-age 30d --format json
+
+# Enforce strict mode (exit non-zero on warnings as well as failures) for CI gates
+zqk keystore audit --strict --format yaml
+```
+
+#### Flags:
+- `--max-age <duration>`: Maximum rotation age for active keystore entries before emitting a warning. Supports day suffix (e.g. `90d`, `30d`) or standard Go duration syntax (e.g. `2160h`, `720h`). Defaults to `90d`.
+- `--strict`: Exit non-zero on `warn` findings in addition to `fail` findings.
+- `--format <fmt>`: Output format: `table` (default), `json`, `jsonl`, or `yaml`.
+- `--output <path>`: Optional output file path for structured reports.
+
+#### Evaluated Posture Checks:
+| Check ID | Severity on Violation | Description & Remediation |
+|:---|:---:|:---|
+| `auditor_key_placement` | `warn` | Warns if `auditor.priv` resides inside the project root (`.zqk/keystore/auditor.priv`). Remediation: `zqk keystore migrate-auditor`. |
+| `auditor_key_permissions` | `fail` | Fails if any present `auditor.priv` has group/other Unix mode bits set (must be `0600`). Remediation: `chmod 0600 <path>`. |
+| `seating_credential_permissions` | `fail` | Fails if any file under `.zqk/seating/credentials/` has group/other Unix mode bits set (must be `0600`). Remediation: `chmod 0600 <path>`. |
+| `keystore_entry_expiry` | `fail` / `warn` | Fails on expired active keystore entries (remediation: `zqk keystore rotate <id> --revoke`); warns on active entries older than `--max-age` or with unparseable `expires_at` timestamps (remediation: `zqk keystore rotate <id> --new-credential <new-secret>`). Revoked entries are skipped. |
+
+> [!NOTE]
+> Even when `zqk keystore audit` exits non-zero (due to a `fail` finding or a `warn` finding under `--strict`), the complete structured report is written to stdout (or `--output`) first so CI pipelines and automation can parse findings reliably. Findings never expose raw credentials, hashes, salts, or private key bytes.
+
+---
+
+### 3.6 `zqk keystore migrate-auditor`
+Atomically relocates `.zqk/keystore/auditor.priv` outside the project root (defaulting to `~/.config/zqk/auditor.priv` with mode `0600`) while keeping `.zqk/keystore/auditor.pub` in place for verification.
+
+```bash
+# Preview migration without modifying files
+zqk keystore migrate-auditor --dry-run
+
+# Migrate auditor.priv outside the project root
+zqk keystore migrate-auditor
+```
+
+---
+
 ## 4. Key Store Layout under the Knowledge Kernel
 
 All keystore objects are stored as versioned YAML entities in Content Addressable Storage under `.zqk/process/keystore/`:
@@ -266,3 +315,5 @@ When integrating or testing the Keystore Subsystem, ensure compliance with these
 - [x] **POL-KEYSTORE-PREFIX**: Issued agent seat keys start with `zqk_ak_`.
 - [x] **POL-KEYSTORE-CANONICAL-ID**: Accounts adhere to `^ACC-[A-Za-z0-9][A-Za-z0-9_-]*$`.
 - [x] **POL-KEYSTORE-REVOKE-FAILSAFE**: Revoked keys reject any subsequent authentication attempts.
+- [x] **POL-KEYSTORE-AUDIT-POSTURE**: `zqk keystore audit` verifies `auditor.priv` placement, `0600` permissions, and active entry expiry/rotation age without exposing secret material.
+- [x] **POL-KEYSTORE-AUDITOR-ISOLATION**: `auditor.priv` is migrated outside the project root via `zqk keystore migrate-auditor` with `0600` permissions.
