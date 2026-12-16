@@ -36,7 +36,7 @@ const (
 	// AuditCheckAuditorKeyPermissions checks Unix permissions (0600) on auditor.priv files.
 	AuditCheckAuditorKeyPermissions = "auditor_key_permissions"
 	// AuditCheckSeatingCredentialPermissions checks Unix permissions (0600) on seating credential files.
-	AuditCheckSeatingCredentialPermissions = "seating_credential_permissions"
+	AuditCheckSeatingCredentialPermissions = "seating_credential_permissions" //nolint:gosec // G101: posture check identifier, not a credential
 	// AuditCheckKeystoreEntryExpiry checks active keystore entries for expiry and rotation age.
 	AuditCheckKeystoreEntryExpiry = "keystore_entry_expiry"
 
