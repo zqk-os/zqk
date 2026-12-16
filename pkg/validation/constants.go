@@ -165,6 +165,10 @@ const (
 	PrecondMachineCheckableClosureEvidence = "machine-checkable evidence with green scheduler fingerprint is verified"
 	// PrecondAllLinkedCriteriaValidatedOrComplete gates backlog complete transitions/holds.
 	PrecondAllLinkedCriteriaValidatedOrComplete = "all linked criteria_refs are validated or complete"
+	// PrecondRequirementCompletionVerified gates requirement active/proposed -> complete transitions
+	// so a requirement cannot promote to terminal complete while linked test cases or criteria are
+	// unverified (unless a linked milestone is complete).
+	PrecondRequirementCompletionVerified = "all linked test_cases are complete and criteria_refs are validated or complete (or linked milestone is complete)"
 	// PrecondPriorityPlanRefExecutionFacing gates planned→in_progress: work may only start
 	// under a plan that is itself executing. Bound to a row in refStatusRules, and matched as a
 	// substring so the lifecycle's "(execution-facing)" suffix still resolves to it.

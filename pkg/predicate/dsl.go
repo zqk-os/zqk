@@ -39,6 +39,7 @@ const (
 	GateLinkedCriteriaValidatedOrComplete   = "linked_criteria_validated_or_complete"
 	GatePriorityPlanArchivedWhenSet         = "priority_plan_archived_when_set"
 	GatePriorityPlanExecutionFacing         = "priority_plan_execution_facing"
+	GateRequirementCompletionVerified       = "requirement_completion_verified"
 	GateWorkDone                            = "work_done"
 )
 
@@ -74,6 +75,7 @@ var StandaloneGatePredicates = map[string]struct{}{
 	GateLinkedCriteriaValidatedOrComplete:   {},
 	GatePriorityPlanArchivedWhenSet:         {},
 	GatePriorityPlanExecutionFacing:         {},
+	GateRequirementCompletionVerified:       {},
 	GateWorkDone:                            {},
 }
 
@@ -153,6 +155,10 @@ var prosePrefixToGate = []struct {
 	{
 		prefixes: []string{"priority_plan_ref target must be in active or in_progress status"},
 		gate:     GatePriorityPlanExecutionFacing,
+	},
+	{
+		prefixes: []string{"all linked test_cases are complete and criteria_refs are validated or complete"},
+		gate:     GateRequirementCompletionVerified,
 	},
 }
 

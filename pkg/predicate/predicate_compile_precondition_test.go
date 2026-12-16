@@ -298,6 +298,7 @@ func TestCompilePrecondition_StatusAndEvidencePrefixes(t *testing.T) {
 		{"all linked criteria_refs are validated or complete", GateLinkedCriteriaValidatedOrComplete},
 		{"linked priority_plan is archived when priority_plan_ref is set", GatePriorityPlanArchivedWhenSet},
 		{"priority_plan_ref target must be in active or in_progress status", GatePriorityPlanExecutionFacing},
+		{"all linked test_cases are complete and criteria_refs are validated or complete (or linked milestone is complete)", GateRequirementCompletionVerified},
 	}
 
 	for _, tt := range tests {

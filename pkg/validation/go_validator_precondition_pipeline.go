@@ -134,6 +134,7 @@ type precondDecideRule struct {
 // from a PIP-* loader (or compose DECIDE) instead.
 var precondDecideRules = []precondDecideRule{
 	{name: "ref_status_matrix", eval: evalRefStatusStage},
+	matchOverlayContains("requirement_completion_verified", PrecondRequirementCompletionVerified),
 	matchOverlayContains("tdd_test_red_phase", PrecondTDDTestRedPhase),
 	matchOverlayContains("criteria_active_test_case", PrecondCriteriaLinkedToActiveTestCase),
 	matchContains("criteria_active_test_case_formal", strings.ToLower(PrecondActiveTestCaseRefLinked), func(gv *GoValidator, _ string, obj map[string]any, options *ValidationOptions) bool {
@@ -568,4 +569,115 @@ func (gv *GoValidator) checkCriteriaLinkedToActiveTestCase(obj map[string]any, o
 func isTestCaseReadyStatus(status string) bool {
 	s := strings.ToLower(strings.TrimSpace(status))
 	return s == "active" || s == "draft" || s == "metrics_captured" || s == "complete" || s == "error"
+}
+
+// checkRequirementCompletionVerified enforces fail-closed completion verification for requirements:
+// either a linked milestone (milestone_refs or legacy milestone_ref) is complete, OR
+// all linked criteria_refs are validated/complete (archived-only lineage satisfies) AND
+// all linked test_cases (forward test_case_refs, reverse dependents on the requirement, or
+// reverse dependents on its criteria_refs) are complete (archived-only lineage satisfies).
+func (gv *GoValidator) checkRequirementCompletionVerified(obj map[string]any, options *ValidationOptions) bool {
+	if options == nil || options.ObjectStatusLookup == nil {
+		return false
+	}
+
+	// OR-branch: if any linked milestone is complete, requirement completion is satisfied.
+	if gv.hasCompleteLinkedMilestone(obj, options) {
+		return true
+	}
+
+	// Criteria branch: linked criteria_refs must exist and all non-rejected criteria must be validated/complete.
+	critRule, ok := lookupRefStatusRule(strings.ToLower(PrecondAllLinkedCriteriaValidatedOrComplete))
+	if !ok || !gv.evalRefStatus(critRule, obj, options) {
+		return false
+	}
+
+	// Test case branch: collect linked test_cases from forward refs, requirement reverse refs,
+	// and criteria reverse refs. Fail closed if no test_case is linked or any is not complete.
+	testCaseIDs := gv.collectLinkedTestCaseIDs(obj, options)
+	if len(testCaseIDs) == 0 {
+		return false
+	}
+
+	statusChecker := objects.GetGlobalStatusChecker()
+	satisfied, archived := 0, 0
+	for _, tcID := range testCaseIDs {
+		status, err := options.ObjectStatusLookup(tcID)
+		if err != nil {
+			return false
+		}
+		status = strings.ToLower(strings.TrimSpace(status))
+		if isArchivedStatus(statusChecker, objects.KindTestCase, status) {
+			archived++
+			continue
+		}
+		if status != objects.ObjectStatusComplete && status != objects.ObjectStatusCompleted {
+			return false
+		}
+		satisfied++
+	}
+	return satisfied > 0 || archived == len(testCaseIDs)
+}
+
+func (gv *GoValidator) hasCompleteLinkedMilestone(obj map[string]any, options *ValidationOptions) bool {
+	milestoneIDs := gv.extractIDsFromField(obj, objects.FieldKeyMilestoneRefs)
+	milestoneIDs = append(milestoneIDs, gv.extractIDsFromField(obj, objects.FieldKeyMilestoneRef)...)
+	for _, msID := range milestoneIDs {
+		status, err := options.ObjectStatusLookup(msID)
+		if err != nil {
+			continue
+		}
+		status = strings.ToLower(strings.TrimSpace(status))
+		if status == objects.ObjectStatusComplete || status == objects.ObjectStatusCompleted {
+			return true
+		}
+	}
+	return false
+}
+
+func (gv *GoValidator) collectLinkedTestCaseIDs(obj map[string]any, options *ValidationOptions) []string {
+	seen := make(map[string]struct{})
+	var ids []string
+	add := func(id string) {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			return
+		}
+		if _, exists := seen[trimmed]; exists {
+			return
+		}
+		seen[trimmed] = struct{}{}
+		ids = append(ids, trimmed)
+	}
+
+	for _, tcID := range gv.extractIDsFromField(obj, objects.FieldKeyTestCaseRefs) {
+		add(tcID)
+	}
+	if options.DependentsLookup == nil {
+		return ids
+	}
+
+	kindFn := gv.kindFromID()
+	isTestCase := func(depID string) bool {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(depID)), "TST-") {
+			return true
+		}
+		return kindFn != nil && strings.EqualFold(kindFn(depID), objects.KindTestCase)
+	}
+
+	if reqID := objectID(obj); reqID != "" {
+		for _, depID := range options.DependentsLookup(reqID) {
+			if isTestCase(depID) {
+				add(depID)
+			}
+		}
+	}
+	for _, critID := range gv.extractIDsFromField(obj, objects.FieldKeyCriteriaRefs) {
+		for _, depID := range options.DependentsLookup(critID) {
+			if isTestCase(depID) {
+				add(depID)
+			}
+		}
+	}
+	return ids
 }

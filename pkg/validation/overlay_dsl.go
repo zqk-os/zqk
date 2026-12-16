@@ -234,6 +234,11 @@ func evalOverlayWorkflowStage(gv *GoValidator, obj map[string]any, options *Vali
 			return true, false
 		}
 		return true, true
+	case predicate.GateRequirementCompletionVerified:
+		if gv != nil && !gv.checkRequirementCompletionVerified(obj, options) {
+			return true, false
+		}
+		return true, true
 	case "ready_backlog_references_plan":
 		if gv != nil && !gv.checkReadyBacklogReferencesPlan(obj, options) {
 			return true, false
