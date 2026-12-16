@@ -30,6 +30,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/scheduler/hostservice"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/migration"
+	"github.com/zqk-os/zqk/pkg/systemcheck/snapshot"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -53,8 +54,8 @@ const (
 	initLogFieldPath                        = "path"
 )
 
-// runInit handles all three init scenarios plus optional discovery wizard, optional maintenance jobs, and optional onboarding roadmap job.
-func runInit(cmd *cobra.Command, projectName, template string, force bool, snapshotPath, answerFilePath string, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced bool, importOntology string) error {
+// runInit handles all three init scenarios plus optional discovery wizard, optional maintenance jobs, optional onboarding roadmap job, and optional --seed snapshot seeding.
+func runInit(cmd *cobra.Command, projectName, template string, force bool, snapshotPath, answerFilePath string, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced bool, importOntology, seedPath, seedConflictPolicy string) error {
 	logger := logging.GetLoggerFromProfile(systemProfileHuman)
 
 	// Determine project root (respect ZQK_TEST_ROOT or ZQK_PROJECT_ROOT)
@@ -75,6 +76,25 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	// Project roots must never be nested
 	if err := paths.ValidateProjectRootNesting(projectRoot); err != nil {
 		return errfmt.Errorf("cannot initialize project: %w", err)
+	}
+
+	// Validate --seed and --on-conflict upfront before mutating workspace files.
+	var resolvedSeedPath string
+	var parsedSeedPolicy storage.ConflictPolicy
+	if strings.TrimSpace(seedPath) != emptyValue {
+		if strings.TrimSpace(snapshotPath) != emptyValue {
+			return errfmt.Errorf("cannot combine --seed with --from-snapshot")
+		}
+		var policyErr error
+		parsedSeedPolicy, policyErr = storage.ParseConflictPolicy(seedConflictPolicy)
+		if policyErr != nil {
+			return policyErr
+		}
+		var seedErr error
+		resolvedSeedPath, seedErr = resolveInitSeedPath(projectRoot, seedPath)
+		if seedErr != nil {
+			return seedErr
+		}
 	}
 
 	// Auto-detect legacy mode for existing codebases (Painless Drop-In) or explicit --merge workspace expansion
@@ -238,6 +258,18 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 				WithError(err).
 				String("answer_file", answerFilePath).
 				Log()
+		}
+	}
+
+	// Apply portable selective snapshot seed archive (--seed) before agent-onboard host projection.
+	if resolvedSeedPath != emptyValue {
+		seedPlan, seedErr := applyInitSeedArchive(cmdCtx, projectRoot, resolvedSeedPath, parsedSeedPolicy, logger, out)
+		if seedErr != nil {
+			return errfmt.Newf("failed to apply seed archive %s", resolvedSeedPath).Wrap(seedErr)
+		}
+		if seedPlan != nil && len(seedPlan.MissingRefs) > 0 {
+			fmt.Fprintf(out, "⚠️  Seed archive has %d unresolved reference(s): %s (run '%s' for details)\n",
+				len(seedPlan.MissingRefs), formatBoundedIDList(seedPlan.MissingRefs, 10), paths.CLIUsage("system", "check"))
 		}
 	}
 
@@ -1480,4 +1512,76 @@ func seedBundledSpecsAndDocs(projectRoot string, logger logging.Logger, progress
 	progress.Step(3, 7, "Seeding starter kernel graph (goals, plans, milestones)...")
 	seedInitialSystemAndKernelGraph(projectRoot, logger)
 	return nil
+}
+
+// resolveInitSeedPath resolves a --seed snapshot path against CWD or projectRoot and verifies it exists.
+func resolveInitSeedPath(projectRoot, rawPath string) (string, error) {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == emptyValue {
+		return "", errfmt.Errorf("seed archive path cannot be empty")
+	}
+	if filepath.IsAbs(trimmed) {
+		if _, err := fileutil.Stat(trimmed); err != nil {
+			return "", errfmt.Errorf("seed archive %s does not exist: %w", trimmed, err)
+		}
+		return trimmed, nil
+	}
+	if abs, err := filepath.Abs(trimmed); err == nil {
+		if _, statErr := fileutil.Stat(abs); statErr == nil {
+			return abs, nil
+		}
+	}
+	candidate := filepath.Join(projectRoot, trimmed)
+	if _, err := fileutil.Stat(candidate); err != nil {
+		return "", errfmt.Errorf("seed archive %s does not exist: %w", trimmed, err)
+	}
+	return candidate, nil
+}
+
+// applyInitSeedArchive expands a portable .csnap archive and merges its objects into projectRoot's CAS.
+func applyInitSeedArchive(
+	ctx context.Context,
+	projectRoot string,
+	seedPath string,
+	conflictPolicy storage.ConflictPolicy,
+	logger logging.Logger,
+	out io.Writer,
+) (*storage.SelectiveImportPlan, error) {
+	_, expanded, err := snapshot.ReadAndExpandSnapshotWithHeader(seedPath)
+	if err != nil {
+		return nil, errfmt.Newf("read seed snapshot %s", seedPath).Wrap(err)
+	}
+
+	sysCtx := pkgctx.NewSystemContext()
+	factory, err := storage.NewStorageFactory(sysCtx, projectRoot)
+	if err != nil {
+		return nil, errfmt.Newf("create storage factory for seed import").Wrap(err)
+	}
+	fileStorage := storage.UnwrapToFileObjectStorage(factory.GetStorage())
+	if fileStorage == nil {
+		return nil, errfmt.Errorf("failed to obtain FileObjectStorage for seed import")
+	}
+
+	releaseSkipWait := acquireSkipIndexUpdateWait()
+	defer releaseSkipWait()
+
+	plan, stats, _, err := applySelectiveSnapshotToStorage(ctx, projectRoot, fileStorage, expanded, conflictPolicy, nil)
+	if err != nil {
+		return plan, err
+	}
+
+	if logger != nil {
+		logging.Fluent(logger).Info("Applied seed archive to initialized kernel").
+			String(initLogFieldPath, seedPath).
+			Int("written", stats.Written).
+			Int("created", len(plan.Created)).
+			Int("updated", len(plan.Updated)).
+			Int("skipped", len(plan.Skipped)).
+			Log()
+	}
+	if out != nil {
+		fmt.Fprintf(out, "✓ Seeded %d object(s) from %s (%d created, %d updated, %d skipped)\n",
+			stats.Written, filepath.Base(seedPath), len(plan.Created), len(plan.Updated), len(plan.Skipped))
+	}
+	return plan, nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/vds"
@@ -39,6 +40,8 @@ func NewInitCmd() *cobra.Command {
 		simple                bool
 		advanced              bool
 		importOntology        string
+		seedPath              string
+		seedConflictPolicy    string
 	)
 
 	helpBuilder := clipkg.DynamicHelpBuilder(
@@ -58,6 +61,7 @@ func NewInitCmd() *cobra.Command {
 		"  - Initial configuration files",
 	).
 		AddExample("Greenfield: Initialize in current directory (Note: 'system init' is an alias)", "%s init").
+		AddExample("Seed from portable snapshot archive", "%s init --seed house-standards.csnap").
 		AddExample("Declarative Seed: Initialize with answer file", "%s init --answer-file seed.yaml").
 		AddExample("Legacy: Initialize existing project", "%s init --legacy").
 		AddExample("Snapshot: Initialize from snapshot (test scenario)", zqkenv.TestRoot().Name()+"=test-scenarios/my-scenario %s init --from-snapshot snapshot.csnap --wipe").
@@ -76,6 +80,12 @@ func NewInitCmd() *cobra.Command {
 	initCmd.Flags().Bool("with-hooks", false, "With --lite, install non-destructive PreToolUse zgrep compliance hook (.agents/hooks.json) for Day-1 Pilot ROI telemetry")
 	if initCmd.Flags().Lookup(cli.FlagDryRun) == nil {
 		initCmd.Flags().Bool(cli.FlagDryRun, false, "Preview initialization actions without creating or modifying files")
+	}
+	if initCmd.Flags().Lookup("seed") == nil {
+		initCmd.Flags().String("seed", "", "Seed the initialized kernel from a portable compressed snapshot (.csnap) and run agent-onboard host projection")
+	}
+	if initCmd.Flags().Lookup("on-conflict") == nil {
+		initCmd.Flags().String("on-conflict", string(storage.ConflictPolicyOverwrite), "Conflict policy when applying --seed objects: skip, overwrite, or error")
 	}
 	cli.RequireSession(initCmd, false)
 	cli.RequireStorage(initCmd, false)
@@ -145,7 +155,9 @@ func NewInitCmd() *cobra.Command {
 		simple, _ = cmd.Flags().GetBool("simple")
 		advanced, _ = cmd.Flags().GetBool("advanced")
 		importOntology, _ = cmd.Flags().GetString("import-ontology")
-		return runInit(cmd, projectName, template, force, snapshotPath, answerFilePath, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced, importOntology)
+		seedPath, _ = cmd.Flags().GetString("seed")
+		seedConflictPolicy, _ = cmd.Flags().GetString("on-conflict")
+		return runInit(cmd, projectName, template, force, snapshotPath, answerFilePath, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced, importOntology, seedPath, seedConflictPolicy)
 	}
 
 	// Apply help builder to command
@@ -174,6 +186,20 @@ func renderInitDryRun(cmd *cobra.Command) error {
 	fmt.Fprintf(out, "  • %s (default VDS spine profile)\n", vds.DefaultSpineProfileRel)
 	fmt.Fprintf(out, "  • %s (default VDS customization profile)\n", vds.DefaultCustomizationProfileRel)
 	fmt.Fprintf(out, "  • %s (starter VDS chunks for %s)\n", vds.DefaultChunksRel, paths.CLIUsage("workflow", "vds", "evaluate"))
+	seedPath, _ := cmd.Flags().GetString("seed")
+	if strings.TrimSpace(seedPath) != emptyValue {
+		rawPolicy, _ := cmd.Flags().GetString("on-conflict")
+		policy, err := storage.ParseConflictPolicy(rawPolicy)
+		if err != nil {
+			return err
+		}
+		resolvedSeed, err := resolveInitSeedPath(root, seedPath)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "  • Seed archive: %s (policy=%s, followed by %s host projection)\n",
+			resolvedSeed, policy, paths.CLIUsage("system", "agent-onboard"))
+	}
 	return nil
 }
 
