@@ -3,8 +3,9 @@
 package rollback
 
 const (
-	LockNameRollbackStoreAppend = "rollback_store_append"
-	LockNameRollbackStoreGet    = "rollback_store_get"
-	LockNameRollbackStoreList   = "rollback_store_list"
-	LockNameRollbackStoreRetain = "rollback_store_retain"
+	LockNameRollbackStoreAppend  = "rollback_store_append"
+	LockNameRollbackStoreGet     = "rollback_store_get"
+	LockNameRollbackStoreInspect = "rollback_store_inspect"
+	LockNameRollbackStoreList    = "rollback_store_list"
+	LockNameRollbackStoreRetain  = "rollback_store_retain"
 )

@@ -32,6 +32,7 @@ func NewRollbackCmd() *cobra.Command {
 	})
 	cmd.PersistentFlags().StringP("format", "f", "", "Output format (json, yaml, table)")
 	cmd.AddCommand(newListCmd())
+	cmd.AddCommand(newInspectCmd())
 	cmd.AddCommand(newApplyCmd())
 	cmd.AddCommand(newReconstructCmd())
 	cmd.AddCommand(newRetainCmd())
