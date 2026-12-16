@@ -241,11 +241,15 @@ func emitMigrationEventViaCoordinator(
 		eventCtx = eventCtx.WithDuration(duration)
 	}
 
-	// Emit via coordinator (async, non-blocking, tracked for clean teardown)
+	// Emit via coordinator (async, non-blocking, tracked for clean teardown).
+	// Wait for the ephemeral coordinator's async router goroutines (audit, metrics,
+	// logging, operational) to finish before marking this migration event done so
+	// DrainMigrationEvents guarantees no background writers outlive teardown.
 	migrationEvents.add(projectRoot)
 	goroutinelabels.NewGoroutine("migration_event_emitter", "emitting migration event").
 		StartSimple(func() {
 			defer migrationEvents.done(projectRoot)
 			_ = coordinator.Emit(ctx, eventCtx) //nolint:errcheck // Async, best-effort
+			coordinator.Wait()
 		})
 }
