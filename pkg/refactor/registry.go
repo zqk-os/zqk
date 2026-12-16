@@ -2,6 +2,7 @@ package refactor
 
 import (
 	"context"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -138,7 +139,7 @@ func (r *Registry) Resolve(language, hintPath string) (LanguageProvider, error) 
 			Message:  "no refactor provider registered for requested language",
 			Evidence: normalizeLanguage(language),
 			Remediation: []string{
-				"Specify a supported language (e.g. go) or register a provider for this language.",
+				"Specify a supported language (e.g. go, typescript, python) or register a provider for this language.",
 			},
 		}
 	}
@@ -191,8 +192,8 @@ func sortedProviderKeys(m map[string]LanguageProvider) []string {
 	return out
 }
 
-func (r *Registry) executePlan(language, hintPath string, apply bool, planFn func(LanguageProvider) (*Plan, error)) (*Plan, error) {
-	provider, err := r.Resolve(language, hintPath)
+func (r *Registry) executeWithProvider(resolveFn func() (LanguageProvider, error), apply bool, planFn func(LanguageProvider) (*Plan, error)) (*Plan, error) {
+	provider, err := resolveFn()
 	if err != nil {
 		return nil, err
 	}
@@ -210,14 +211,18 @@ func (r *Registry) executePlan(language, hintPath string, apply bool, planFn fun
 
 // ExecuteRename plans a rename via the resolved provider and applies it only when req.Apply is true.
 func (r *Registry) ExecuteRename(ctx context.Context, req RenameRequest) (*Plan, error) {
-	return r.executePlan(req.Language, req.DeclFile, req.Apply, func(p LanguageProvider) (*Plan, error) {
+	return r.executeWithProvider(func() (LanguageProvider, error) {
+		return r.ResolveForRoot(req.Root, req.Language, req.DeclFile)
+	}, req.Apply, func(p LanguageProvider) (*Plan, error) {
 		return p.PlanRename(ctx, req)
 	})
 }
 
 // ExecuteMove plans a symbol move via the resolved provider and applies it only when req.Apply is true.
 func (r *Registry) ExecuteMove(ctx context.Context, req MoveRequest) (*Plan, error) {
-	return r.executePlan(req.Language, req.FromFile, req.Apply, func(p LanguageProvider) (*Plan, error) {
+	return r.executeWithProvider(func() (LanguageProvider, error) {
+		return r.Resolve(req.Language, req.FromFile)
+	}, req.Apply, func(p LanguageProvider) (*Plan, error) {
 		return p.PlanMove(ctx, req)
 	})
 }
@@ -228,18 +233,73 @@ func (r *Registry) ExecuteEdit(ctx context.Context, req EditRequest) (*Plan, err
 	if len(req.Edits) > 0 {
 		hint = req.Edits[0].File
 	}
-	return r.executePlan(req.Language, hint, req.Apply, func(p LanguageProvider) (*Plan, error) {
+	return r.executeWithProvider(func() (LanguageProvider, error) {
+		return r.Resolve(req.Language, hint)
+	}, req.Apply, func(p LanguageProvider) (*Plan, error) {
 		return p.PlanEdit(ctx, req)
 	})
 }
 
 // AnalyzeImpact resolves the appropriate provider and computes symbol blast radius.
 func (r *Registry) AnalyzeImpact(ctx context.Context, req ImpactRequest) (*ImpactResult, error) {
-	provider, err := r.Resolve(req.Language, req.DeclPath)
+	provider, err := r.ResolveForRoot(req.Root, req.Language, req.DeclPath)
 	if err != nil {
 		return nil, err
 	}
 	return provider.AnalyzeImpact(ctx, req)
+}
+
+// ResolveForRoot resolves explicit language or hintPath first, then inspects root files
+// to auto-detect a single registered non-Go language when no Go files exist in root.
+func (r *Registry) ResolveForRoot(root, language, hintPath string) (LanguageProvider, error) {
+	if strutil.IsNonBlank(language) || strutil.IsNonBlank(hintPath) {
+		return r.Resolve(language, hintPath)
+	}
+	if detected := r.detectLanguageInRoot(defaultRoot(root)); detected != "" {
+		if p, ok := r.Provider(detected); ok {
+			return p, nil
+		}
+	}
+	return r.Resolve(language, hintPath)
+}
+
+func (r *Registry) detectLanguageInRoot(root string) string {
+	counts := make(map[string]int)
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if shouldSkipPolyglotDir(d.Name()) && path != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if p, ok := r.ProviderForPath(path); ok {
+			counts[normalizeLanguage(p.Language())]++
+		}
+		return nil
+	}); err != nil {
+		return ""
+	}
+	if counts[LanguageGo] > 0 {
+		return LanguageGo
+	}
+	return singleDetectedLanguage(counts)
+}
+
+func singleDetectedLanguage(counts map[string]int) string {
+	var best string
+	for lang, n := range counts {
+		if n == 0 || lang == LanguageGo {
+			continue
+		}
+		if best != "" {
+			return ""
+		}
+		best = lang
+	}
+	return best
 }
 
 var (
@@ -248,19 +308,39 @@ var (
 )
 
 // DefaultRegistry returns the process-wide default refactor registry with the built-in
-// Go provider pre-registered.
+// Go, TypeScript/JavaScript, and Python providers pre-registered.
 func DefaultRegistry() *Registry {
 	defaultRegistryOnce.Do(func() {
 		defaultRegistry = NewRegistry()
-		if err := defaultRegistry.Register(NewGoProvider()); err != nil {
-			panic(err)
+		for _, p := range []LanguageProvider{
+			NewGoProvider(),
+			NewTypeScriptJSProvider(),
+			NewPythonProvider(),
+		} {
+			if err := defaultRegistry.Register(p); err != nil {
+				panic(err)
+			}
 		}
 	})
 	return defaultRegistry
 }
 
+var languageAliases = map[string]string{
+	"ts":         LanguageTypeScript,
+	"tsx":        LanguageTypeScript,
+	"js":         LanguageTypeScript,
+	"jsx":        LanguageTypeScript,
+	"javascript": LanguageTypeScript,
+	"py":         LanguagePython,
+	"python3":    LanguagePython,
+}
+
 func normalizeLanguage(lang string) string {
-	return strings.ToLower(strings.TrimSpace(lang))
+	cleaned := strings.ToLower(strings.TrimSpace(lang))
+	if canonical, ok := languageAliases[cleaned]; ok {
+		return canonical
+	}
+	return cleaned
 }
 
 func normalizeExt(ext string) string {
