@@ -95,7 +95,16 @@ TPM delegations operate in **Process-Admin Mode** (`work_class: process_admin`),
 
 ---
 
-## 7. Related Kernel Policies & Templates
+## 7. Multi-Seat Continuity & Wake Delivery Invariants (GH-3025)
+
+1. **Per-Seat Continuation Budget Isolation:** When `--agent-id <seat>` is supplied to `zqk agent hook continuation`, continuation budget state is persisted to `.zqk/state/continuation_budget_<seat>.json` (with `agent_id` and `vendor` metadata) rather than a single global `.zqk/state/continuation_budget.json`. Concurrent hosts (`cursor`, `claude_code`, `antigravity`) cannot clobber one another's `max_continuations`, turn counter, or cooldown timestamp.
+2. **Non-Fatal Bounded Cooldown on Armed Cursor Stop Hooks:** On `vendor=cursor` with `--require-gate` and an armed CAP gate (`enabled=true`, `operator_engaged=false`), hitting `--cooldown` sleeps the bounded remaining cooldown interval (capped at `30s`, context-cancellable) and continues instead of emitting `{}` and permanently terminating Cursor's `stop`-hook loop.
+3. **Seat-Scoped Heartbeat Idleness (`CapHeartbeatHandler`):** `SCH-cap-heartbeat` evaluates `isSeatRecentlyActive` against the bound `binding.AgentID`'s own continuation budget file (ignoring foreign seats' global budget timestamps) so peer hook activity never masks an idle orchestrator seat with false `skipped_busy`.
+4. **Fast Multi-Client MCP `initialize` Probes:** In multi-client TCP/TLS daemon mode (`zqk mcp daemon`), `handleInitialize` preserves the already-initialized tool/resource registry across repeat client connections instead of re-scanning CAS resources on every probe, and `DefaultFeedSteerMCPProbeTimeout` is sized at `3s` for cold-start resilience.
+
+---
+
+## 8. Related Kernel Policies & Templates
 
 - **Policies:** `POL-AGENT-THREE-PLAN-RUNWAY-001`, `POL-AGENT-TPM-GROOM-AHEAD-001`, `POL-AGENT-TPM-PROCESS-ADMIN-001`, `POL-AGENT-ORCH-HOURGLASS-001`, `POL-CODE-BRANCH-001`, `POL-WORKFLOW-002`
 - **Prompt Templates:** `PROMPT-CAP-STAGE-PREAMBLE`, `PROMPT-CAP-STAGE-PLANNING`, `PROMPT-CAP-STAGE-DESIGN`, `PROMPT-CAP-STAGE-GROOMING`, `PROMPT-CAP-STAGE-ORCHESTRATING`, `PROMPT-CAP-STAGE-REVIEW`, `PROMPT-CAP-STAGE-METRICS`, `PROMPT-CAP-STAGE-SELF-IMPROVEMENT`, `PROMPT-CAP-STAGE-SENTINEL`

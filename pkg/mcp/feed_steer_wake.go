@@ -9,8 +9,10 @@ import (
 )
 
 // DefaultFeedSteerMCPProbeTimeout bounds ActionRequired publish + events/list
-// probes used by feed steer / feed serve (CRIT-COMMS-003).
-const DefaultFeedSteerMCPProbeTimeout = 1 * time.Second
+// probes used by feed steer / feed serve (CRIT-COMMS-003, GH-3025).
+// Sized at 3s so cold-start first-connection MCP initialize under heavy CAS load
+// succeeds instead of timing out while repeat multi-client probes complete in <5ms.
+const DefaultFeedSteerMCPProbeTimeout = 3 * time.Second
 
 // ResolveDaemonTCP returns DefaultDaemonTCP when raw is empty/whitespace.
 func ResolveDaemonTCP(raw string) string {

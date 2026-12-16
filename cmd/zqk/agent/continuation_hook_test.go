@@ -832,3 +832,149 @@ func TestContinuationHook_SubagentStopGuard(t *testing.T) {
 		}
 	})
 }
+
+func TestContinuationHook_PerSeatBudgetIsolation(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-SEAT-ISO-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Seat Isolated CAP Loop",
+		objects.FieldKeyDescription:   "Verify peer seats cannot clobber cursor-tpm budget or cooldown",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	markerPath := filepath.Join(root, paths.ProjectDataDir, "state", "cap_loop_active")
+	now := time.Date(2026, 12, 16, 21, 0, 0, 0, time.UTC)
+
+	// Exhaust peer seat (claude-peer) with max_continuations=2.
+	peerOpts := continuationHookOptions{
+		ProjectRoot:      root,
+		Vendor:           vendorClaudeCode,
+		MarkerPath:       markerPath,
+		AgentID:          "claude-peer",
+		MaxContinuations: 2,
+		CooldownSeconds:  0,
+		Now:              func() time.Time { return now },
+	}
+	for i := 0; i < 3; i++ {
+		var out bytes.Buffer
+		require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, peerOpts, strings.NewReader(`{}`), &out))
+		now = now.Add(time.Second)
+	}
+	peerBudget := loadContinuationBudgetForSeat(root, "claude-peer")
+	assert.Equal(t, budgetReasonBudgetExhausted, peerBudget.LastReason)
+	assert.Equal(t, "claude-peer", peerBudget.AgentID)
+
+	// Immediately run cursor-tpm 1s later with cooldown=5 and max_continuations=500:
+	// peer exhaustion and peer timestamp must NOT stop or clobber cursor-tpm.
+	cursorOpts := continuationHookOptions{
+		ProjectRoot:      root,
+		Vendor:           vendorCursor,
+		MarkerPath:       markerPath,
+		AgentID:          "cursor-tpm",
+		MaxContinuations: 500,
+		CooldownSeconds:  5,
+		Now:              func() time.Time { return now },
+	}
+	var cursorOut bytes.Buffer
+	require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, cursorOpts, strings.NewReader(`{}`), &cursorOut))
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(cursorOut.Bytes(), &raw))
+	assert.NotEmpty(t, raw["followup_message"], "cursor-tpm must continue independently of peer seat exhaustion")
+
+	cursorBudget := loadContinuationBudgetForSeat(root, "cursor-tpm")
+	assert.Equal(t, 1, cursorBudget.ConsecutiveContinuations)
+	assert.Equal(t, 500, cursorBudget.MaxContinuations)
+	assert.Equal(t, "cursor-tpm", cursorBudget.AgentID)
+	assert.Equal(t, vendorCursor, cursorBudget.Vendor)
+	assert.NotEqual(t, continuationBudgetPathForSeat(root, "cursor-tpm"), continuationBudgetPathForSeat(root, "claude-peer"))
+}
+
+func TestContinuationHook_CursorArmedCooldownSleepsInsteadOfStopping(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "hook_test",
+		SeedSchemaPlane: true,
+	})
+	root, fs := proj.Root, proj.FileStorage
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	pri := map[string]any{
+		objects.FieldKeyID:            "PRI-CURSOR-CD-001",
+		objects.FieldKeyKind:          objects.KindPriorityPlan,
+		objects.FieldKeyTitle:         "Cursor Armed Cooldown Continuity",
+		objects.FieldKeyDescription:   "Cooldown must sleep rather than emitting {} and halting Cursor CAP loop",
+		objects.FieldKeyStatus:        objects.ObjectStatusInProgress,
+		objects.FieldKeySchemaVersion: "2.0.0",
+	}
+	require.NoError(t, fs.Create(context.Background(), secCtx, pri))
+
+	gov, err := community.NewCAPGovernor(community.CAPGovernorOptions{ProjectRoot: root})
+	require.NoError(t, err)
+	_, err = gov.StartGate(community.CAPGateStartOptions{
+		Vendor:  vendorCursor,
+		AgentID: "cursor-tpm",
+	})
+	require.NoError(t, err)
+
+	now := time.Date(2026, 12, 16, 21, 17, 0, 0, time.UTC)
+	var slept []time.Duration
+	opts := continuationHookOptions{
+		ProjectRoot:      root,
+		Vendor:           vendorCursor,
+		AgentID:          "cursor-tpm",
+		MaxContinuations: 500,
+		CooldownSeconds:  5,
+		RequireGate:      true,
+		Now:              func() time.Time { return now },
+		Sleep: func(_ context.Context, d time.Duration) error {
+			slept = append(slept, d)
+			now = now.Add(d)
+			return nil
+		},
+	}
+
+	// Turn 1 continues immediately without sleeping.
+	var out1 bytes.Buffer
+	require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, opts, strings.NewReader(`{}`), &out1))
+	assert.Empty(t, slept)
+
+	// Turn 2 finishes 2s later (e.g., short system_notification turn): must sleep 3s and STILL emit followup_message.
+	now = now.Add(2 * time.Second)
+	var out2 bytes.Buffer
+	require.NoError(t, runContinuationHookWithOptions(context.Background(), secCtx, fs, opts, strings.NewReader(`{}`), &out2))
+	require.Len(t, slept, 1)
+	assert.Equal(t, 3*time.Second, slept[0])
+
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(out2.Bytes(), &raw))
+	assert.NotEmpty(t, raw["followup_message"], "armed cursor stop hook must sleep cooldown instead of emitting {}")
+
+	budget := loadContinuationBudgetForSeat(root, "cursor-tpm")
+	assert.Equal(t, 2, budget.ConsecutiveContinuations)
+	assert.Equal(t, decisionContinue, budget.LastDecision)
+
+	// Context cancellation during cooldown sleep propagates cleanly.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.ErrorIs(t, sleepWithContext(cancelCtx, 5*time.Second), context.Canceled)
+
+	// Cancelling while inside the cooldown sleep propagates out of runContinuationHookWithOptions.
+	liveCtx, liveCancel := context.WithCancel(context.Background())
+	opts.Sleep = func(sCtx context.Context, d time.Duration) error {
+		liveCancel()
+		return sleepWithContext(sCtx, d)
+	}
+	now = now.Add(1 * time.Second)
+	var out3 bytes.Buffer
+	err = runContinuationHookWithOptions(liveCtx, secCtx, fs, opts, strings.NewReader(`{}`), &out3)
+	assert.ErrorIs(t, err, context.Canceled)
+}

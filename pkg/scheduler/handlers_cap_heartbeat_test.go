@@ -1068,3 +1068,130 @@ func TestCapHeartbeat_NextStepPrioritizesShovelReadyPlanBLIs(t *testing.T) {
 		}
 	})
 }
+
+func TestCapHeartbeat_PerSeatBudgetPreventsPeerFalseSkippedBusy(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 16, 21, 40, 0, 0, time.UTC)
+
+	t.Run("peer_global_and_peer_seat_activity_do_not_mask_idle_cursor_tpm", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:  primaryorch.AdapterClaudeCode,
+			AgentID: "cursor-tpm",
+		})
+
+		stateDir := filepath.Join(root, paths.ProjectDataDir, capHeartbeatStateDirName)
+		// cursor-tpm's own seat budget is stale (10 minutes ago -> idle).
+		seatRaw, err := json.Marshal(capHeartbeatContinuationBudget{
+			LastTimestamp: fixedNow.Add(-10 * time.Minute).Format(time.RFC3339),
+			AgentID:       "cursor-tpm",
+		})
+		if err != nil {
+			t.Fatalf("marshal seat budget: %v", err)
+		}
+		if err := fileutil.WriteDurableStandardFile(filepath.Join(stateDir, capHeartbeatContinuationBudgetPrefix+"cursor-tpm"+capHeartbeatContinuationBudgetSuffix), seatRaw); err != nil {
+			t.Fatalf("write cursor-tpm seat budget: %v", err)
+		}
+
+		// Peer wrote both global continuation_budget.json and its own seat file 14s ago.
+		writeContinuationBudgetForTest(t, root, fixedNow.Add(-14*time.Second))
+		peerRaw, err := json.Marshal(capHeartbeatContinuationBudget{
+			LastTimestamp: fixedNow.Add(-14 * time.Second).Format(time.RFC3339),
+			AgentID:       "claude-peer",
+		})
+		if err != nil {
+			t.Fatalf("marshal peer budget: %v", err)
+		}
+		if err := fileutil.WriteDurableStandardFile(filepath.Join(stateDir, capHeartbeatContinuationBudgetPrefix+"claude-peer"+capHeartbeatContinuationBudgetSuffix), peerRaw); err != nil {
+			t.Fatalf("write peer budget: %v", err)
+		}
+
+		dispatched := false
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.now = func() time.Time { return fixedNow }
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			dispatched = true
+			return primaryorch.WakeResult{Adapter: b.Adapter, DeliveredTo: "agent_feed"}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if !dispatched {
+			t.Fatalf("expected cursor-tpm wake to dispatch despite recent peer continuation activity")
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeDispatched {
+			t.Fatalf("outcome: got %q, want %q (reason=%q)", ev.Outcome, CAPHeartbeatOutcomeDispatched, ev.Reason)
+		}
+	})
+
+	t.Run("foreign_agent_tagged_global_budget_ignored_when_seat_file_absent", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:  primaryorch.AdapterClaudeCode,
+			AgentID: "cursor-tpm",
+		})
+
+		stateDir := filepath.Join(root, paths.ProjectDataDir, capHeartbeatStateDirName)
+		foreignRaw, err := json.Marshal(capHeartbeatContinuationBudget{
+			LastTimestamp: fixedNow.Add(-10 * time.Second).Format(time.RFC3339),
+			AgentID:       "antigravity-peer",
+		})
+		if err != nil {
+			t.Fatalf("marshal foreign global budget: %v", err)
+		}
+		if err := fileutil.WriteDurableStandardFile(filepath.Join(stateDir, capHeartbeatContinuationBudgetFile), foreignRaw); err != nil {
+			t.Fatalf("write foreign global budget: %v", err)
+		}
+
+		dispatched := false
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.now = func() time.Time { return fixedNow }
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			dispatched = true
+			return primaryorch.WakeResult{Adapter: b.Adapter, DeliveredTo: "agent_feed"}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if !dispatched {
+			t.Fatalf("expected foreign-seat global budget to be ignored for cursor-tpm")
+		}
+	})
+
+	t.Run("target_seat_recent_budget_still_skips_busy", func(t *testing.T) {
+		root := t.TempDir()
+		startCapGateForTest(t, root, community.CAPGateStartOptions{
+			Vendor:  primaryorch.AdapterClaudeCode,
+			AgentID: "cursor-tpm",
+		})
+
+		stateDir := filepath.Join(root, paths.ProjectDataDir, capHeartbeatStateDirName)
+		seatRaw, err := json.Marshal(capHeartbeatContinuationBudget{
+			LastTimestamp: fixedNow.Add(-20 * time.Second).Format(time.RFC3339),
+			AgentID:       "cursor-tpm",
+		})
+		if err != nil {
+			t.Fatalf("marshal seat budget: %v", err)
+		}
+		if err := fileutil.WriteDurableStandardFile(filepath.Join(stateDir, capHeartbeatContinuationBudgetPrefix+"cursor-tpm"+capHeartbeatContinuationBudgetSuffix), seatRaw); err != nil {
+			t.Fatalf("write cursor-tpm seat budget: %v", err)
+		}
+
+		h := NewCapHeartbeatHandler(nil, root, nil)
+		h.now = func() time.Time { return fixedNow }
+		h.wakeFn = func(ctx context.Context, projectRoot string, b primaryorch.Binding, req primaryorch.WakeRequest) (primaryorch.WakeResult, error) {
+			t.Fatalf("wakeFn should not be called when target seat is actively continuing")
+			return primaryorch.WakeResult{}, nil
+		}
+
+		if err := h.Execute(context.Background(), &ScheduledJob{ID: CapHeartbeatJobID}); err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		ev := readCapHeartbeatEvidenceForTest(t, root)
+		if ev.Outcome != CAPHeartbeatOutcomeSkippedBusy {
+			t.Fatalf("outcome: got %q, want %q", ev.Outcome, CAPHeartbeatOutcomeSkippedBusy)
+		}
+	})
+}

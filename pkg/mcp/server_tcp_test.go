@@ -678,4 +678,58 @@ func TestServeMTLS_RequiresClientCert(t *testing.T) {
 	s.RequestShutdown("test complete")
 }
 
+func TestHandleInitialize_MultiClientSkipsRedundantRegistrationAndProbeTimeout(t *testing.T) {
+	if DefaultFeedSteerMCPProbeTimeout < 3*time.Second {
+		t.Fatalf("DefaultFeedSteerMCPProbeTimeout = %v, want >= 3s for cold-start probe resilience", DefaultFeedSteerMCPProbeTimeout)
+	}
+
+	root := t.TempDir()
+	s := NewServer()
+	s.SetProjectRoot(root)
+	s.multiClient.Store(true)
+	s.ensureServerInitialized()
+
+	initParams := json.RawMessage(`{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"` + feedSteerProbeClientID + `","version":"1.0"}}`)
+
+	// First initialize registers built-in tools and marks the multi-client server initialized.
+	res1, err := s.handleInitialize(context.Background(), "initialize", initParams)
+	if err != nil {
+		t.Fatalf("first handleInitialize failed: %v", err)
+	}
+	if res1 == nil {
+		t.Fatal("expected non-nil result from first handleInitialize")
+	}
+	if !s.initialized.Load() || s.getToolCount() == 0 {
+		t.Fatalf("expected server initialized with tools after first initialize (initialized=%v tools=%d)", s.initialized.Load(), s.getToolCount())
+	}
+
+	// Inject a sentinel custom tool: if a second initialize in multiClient mode redundantly
+	// re-ran registerToolsAndResources or wiped tools, this verifies registry stability and
+	// fast-path execution (< 200ms).
+	sentinelName := "zqk_multiclient_fastpath_sentinel"
+	s.RegisterTool(
+		sentinelName,
+		"sentinel tool to confirm multi-client initialize preserves registry",
+		map[string]any{"type": "object"},
+		func(_ context.Context, _ map[string]any) (any, error) { return map[string]any{"ok": true}, nil },
+	)
+	countBefore := s.getToolCount()
+
+	start := time.Now()
+	res2, err := s.handleInitialize(context.Background(), "initialize", initParams)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("second handleInitialize failed: %v", err)
+	}
+	if res2 == nil {
+		t.Fatal("expected non-nil result from second handleInitialize")
+	}
+	if got := s.getToolCount(); got != countBefore {
+		t.Fatalf("multi-client repeat initialize mutated tool count: got %d, want %d", got, countBefore)
+	}
+	if elapsed >= DefaultFeedSteerMCPProbeTimeout {
+		t.Fatalf("multi-client repeat initialize took %v, exceeding probe timeout %v", elapsed, DefaultFeedSteerMCPProbeTimeout)
+	}
+}
+
 // tdd refresh

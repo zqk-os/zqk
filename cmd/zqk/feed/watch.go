@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/idebridge"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -106,7 +107,7 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 		"params": map[string]any{
 			"protocolVersion":            "2024-11-05",
 			objects.FieldKeyCapabilities: map[string]any{},
-			"clientInfo":                 map[string]any{objects.FieldKeyName: "local-subscriber-stub", objects.FieldKeyVersion: "1.0"},
+			"clientInfo":                 map[string]any{objects.FieldKeyName: mcp.IDEProxySubscriberClientID, objects.FieldKeyVersion: "1.0"},
 		},
 	}
 	initBytes, _ := json.Marshal(initMsg)

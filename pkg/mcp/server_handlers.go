@@ -185,8 +185,13 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 		}
 	}
 
-	// Register tools and resources (built-in + optional CLI; CLI set is filtered by secCtx above)
-	s.registerToolsAndResources(secCtx)
+	// Register tools and resources (built-in + optional CLI; CLI set is filtered by secCtx above).
+	// In multiClient TCP/TLS daemon mode, prepareReinitialization() preserves the shared tool/resource
+	// registry across connections; skipping redundant full-CAS re-scans once initialized keeps repeat
+	// feed steer/wake/doctor probes sub-millisecond instead of blowing probe timeouts (GH-3025).
+	if !s.multiClient.Load() || !s.initialized.Load() || s.getToolCount() == 0 {
+		s.registerToolsAndResources(secCtx)
+	}
 
 	// Finalize initialization and return response
 	return s.finalizeInitialization(clientID, sequenceID, initParams)
