@@ -55,3 +55,12 @@ In the ZQK open-core architecture, domain capabilities are decomposed into modul
 - **Coverage Floor:** Statement coverage must be strictly maintained at 100.0%.
 - **Constant Immutability:** Constant paths and naming conventions must be asserted against the physical repository topology.
 - **Kind Exhaustiveness:** All registered kind strings must validate against the global kind taxonomy registry.
+
+## Change-Scoped AST Auditing & Truth Sentinel Verdicts
+
+1. **Diff-Scoped Baseline Subtraction (`pkg/validation/qa`):**
+   When auditing deliverable-bearing objects (such as backlog items) that declare `commit_hashes`, `ASTAuditor` baselines violations introduced before those commits and scopes failure blocking to newly introduced or unsubtracted AST disparities, failing closed to a whole-file audit when git baseline diffs are unavailable.
+2. **Per-ID Verdict Reporting (`zqk system truth-sentinel --once`):**
+   Running `zqk system truth-sentinel --once --ids <id>` emits a structured verdict per audited ID: either `QASuccess issued` when structural and verification preconditions pass, or `QASuccess withheld: <reason>` surfacing the exact AST disparity or missing test proof.
+3. **Commit Evidence Hygiene:**
+   Delivered backlog items must cite non-merge commits reachable from the target integration branch that modify artifacts outside the process store so automated QA attestation and closure remain deterministic.
