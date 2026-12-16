@@ -14,6 +14,7 @@ import (
 func newAuditCmd() *cobra.Command {
 	cmd := bldr_cli_cmd_v1.NewBrokerAuditCommandBuilder()
 	cmd.RunE = executeAuditCmd
+	cmd.AddCommand(newAuditTailCmd())
 	return cmd
 }
 

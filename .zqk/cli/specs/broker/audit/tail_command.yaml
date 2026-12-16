@@ -1,0 +1,41 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: tail
+short: Tail recent tamper-evident broker audit invocations
+description: |
+  Queries the hash-chained broker audit log and displays the most recent
+  invocations in newest-first order. Supports bounded --limit (1..1000, default
+  20) and filtering by --subject, --capability, and --since (Go duration such
+  as 1h or RFC3339 timestamp). Outputs human-readable table, JSON, or YAML
+  format. Fails closed on invalid --limit, malformed --since, or corrupt audit
+  JSONL lines.
+args:
+  type: no_args
+flags:
+  - name: limit
+    type: int
+    default: 20
+    description: "Maximum number of recent audit entries to return (1..1000)"
+  - name: subject
+    type: string
+    description: "Filter by exact principal/subject identifier"
+  - name: capability
+    type: string
+    description: "Filter by exact capability name (for example container.build)"
+  - name: since
+    type: string
+    description: "Include entries at or after a positive Go duration ago (for example 1h, 24h) or RFC3339 timestamp"
+  - name: json
+    type: bool
+    description: "Output audit tail report in JSON format"
+help:
+  examples:
+    - comment: "Tail the 20 most recent broker audit entries"
+      command: "%s broker audit tail"
+    - comment: "Tail the last 50 container.build invocations for one subject as JSON"
+      command: "%s broker audit tail --limit 50 --subject agent-seat-1 --capability container.build --json"
+    - comment: "Tail invocations from the last hour in YAML format"
+      command: "%s broker audit tail --since 1h --format yaml"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
