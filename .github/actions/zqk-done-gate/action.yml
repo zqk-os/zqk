@@ -1,0 +1,192 @@
+name: "ZQK PR Done-Gate"
+description: "Drop-in fail-closed Pull Request Done-Gate enforcing VDS evaluation, Definition of Done lineage, zqk-vet static verification, and executive ROI summary publishing."
+author: "ZQK Authors"
+
+inputs:
+  zqk-version:
+    description: "ZQK CLI version tag to install (e.g. latest, v0.15.0) or 'source' to build from the checked-out workspace."
+    required: false
+    default: "latest"
+  run-vds:
+    description: "Run Verifiable Decomposition Spine (VDS) done-gate via zqk workflow vds evaluate."
+    required: false
+    default: "true"
+  run-dod:
+    description: "Run Definition of Done (DoD) lineage check via zqk test dashboard --check-dod."
+    required: false
+    default: "true"
+  run-vet:
+    description: "Run static verification gate via zqk-vet."
+    required: false
+    default: "true"
+  working-directory:
+    description: "Repository working directory where ZQK gates execute."
+    required: false
+    default: "."
+  post-summary:
+    description: "Append structured Done-Gate and ROI Markdown report to GITHUB_STEP_SUMMARY."
+    required: false
+    default: "true"
+
+outputs:
+  vds-status:
+    description: "Result of the VDS done-gate: pass, fail, or skipped."
+    value: ${{ steps.run-gates.outputs.vds-status }}
+  dod-status:
+    description: "Result of the DoD lineage check: pass, fail, or skipped."
+    value: ${{ steps.run-gates.outputs.dod-status }}
+  vet-status:
+    description: "Result of the zqk-vet static verification gate: pass, fail, or skipped."
+    value: ${{ steps.run-gates.outputs.vet-status }}
+  roi-summary-path:
+    description: "Filesystem path to the generated Markdown ROI telemetry summary."
+    value: ${{ steps.run-gates.outputs.roi-summary-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve ZQK CLI and zqk-vet binaries
+      id: resolve-tools
+      shell: bash
+      env:
+        ZQK_VERSION: ${{ inputs.zqk-version }}
+        RUN_VET: ${{ inputs.run-vet }}
+        WORK_DIR: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        cd "${WORK_DIR}"
+
+        BIN_DIR="${RUNNER_TEMP:-/tmp}/zqk-done-gate-bin"
+        mkdir -p "${BIN_DIR}"
+
+        resolve_or_install() {
+          local bin_name="$1"
+          local cmd_pkg="$2"
+
+          if [ -x "./bin/${bin_name}" ]; then
+            echo "$(cd ./bin && pwd)/${bin_name}"
+            return 0
+          fi
+          if command -v "${bin_name}" >/dev/null 2>&1; then
+            command -v "${bin_name}"
+            return 0
+          fi
+          if [ "${ZQK_VERSION}" = "source" ] && [ -d "./cmd/${bin_name}" ]; then
+            go build -o "${BIN_DIR}/${bin_name}" "./cmd/${bin_name}"
+            echo "${BIN_DIR}/${bin_name}"
+            return 0
+          fi
+          if command -v go >/dev/null 2>&1; then
+            GOBIN="${BIN_DIR}" go install "github.com/zqk-os/zqk/${cmd_pkg}@${ZQK_VERSION}"
+            if [ -x "${BIN_DIR}/${bin_name}" ]; then
+              echo "${BIN_DIR}/${bin_name}"
+              return 0
+            fi
+          fi
+          echo "ERROR: unable to resolve or install required binary '${bin_name}' (zqk-version=${ZQK_VERSION})" >&2
+          return 1
+        }
+
+        ZQK_BIN="$(resolve_or_install "zqk" "cmd/zqk")"
+        echo "zqk-bin=${ZQK_BIN}" >> "${GITHUB_OUTPUT}"
+
+        VET_BIN=""
+        if [ "${RUN_VET}" = "true" ]; then
+          VET_BIN="$(resolve_or_install "zqk-vet" "cmd/zqk-vet")"
+        fi
+        echo "vet-bin=${VET_BIN}" >> "${GITHUB_OUTPUT}"
+
+    - name: Execute ZQK PR Done-Gate checks
+      id: run-gates
+      shell: bash
+      env:
+        ZQK_BIN: ${{ steps.resolve-tools.outputs.zqk-bin }}
+        VET_BIN: ${{ steps.resolve-tools.outputs.vet-bin }}
+        RUN_VDS: ${{ inputs.run-vds }}
+        RUN_DOD: ${{ inputs.run-dod }}
+        RUN_VET: ${{ inputs.run-vet }}
+        WORK_DIR: ${{ inputs.working-directory }}
+        POST_SUMMARY: ${{ inputs.post-summary }}
+      run: |
+        set -uo pipefail
+        cd "${WORK_DIR}"
+
+        VDS_STATUS="skipped"
+        DOD_STATUS="skipped"
+        VET_STATUS="skipped"
+        FAILURES=0
+
+        if [ "${RUN_VDS}" = "true" ]; then
+          echo "::group::ZQK Gate: VDS Evaluate"
+          if "${ZQK_BIN}" workflow vds evaluate --format json; then
+            VDS_STATUS="pass"
+          else
+            VDS_STATUS="fail"
+            FAILURES=$((FAILURES + 1))
+          fi
+          echo "::endgroup::"
+        fi
+
+        if [ "${RUN_DOD}" = "true" ]; then
+          echo "::group::ZQK Gate: Test Dashboard DoD Lineage"
+          if "${ZQK_BIN}" test dashboard --check-dod; then
+            DOD_STATUS="pass"
+          else
+            DOD_STATUS="fail"
+            FAILURES=$((FAILURES + 1))
+          fi
+          echo "::endgroup::"
+        fi
+
+        if [ "${RUN_VET}" = "true" ]; then
+          echo "::group::ZQK Gate: zqk-vet Static Verification"
+          if [ -z "${VET_BIN}" ] || [ ! -x "${VET_BIN}" ]; then
+            echo "ERROR: zqk-vet binary not found" >&2
+            VET_STATUS="fail"
+            FAILURES=$((FAILURES + 1))
+          elif "${VET_BIN}" --suite hygiene,tree_police; then
+            VET_STATUS="pass"
+          else
+            VET_STATUS="fail"
+            FAILURES=$((FAILURES + 1))
+          fi
+          echo "::endgroup::"
+        fi
+
+        ROI_SUMMARY_PATH="${RUNNER_TEMP:-/tmp}/zqk-roi-summary.md"
+        if ! "${ZQK_BIN}" reports roi --format markdown > "${ROI_SUMMARY_PATH}" 2>/dev/null; then
+          cat <<'EOF' > "${ROI_SUMMARY_PATH}"
+        ## Executive ROI Telemetry Summary
+
+        - **Telemetry Status:** `unavailable`
+        EOF
+        fi
+
+        {
+          echo "vds-status=${VDS_STATUS}"
+          echo "dod-status=${DOD_STATUS}"
+          echo "vet-status=${VET_STATUS}"
+          echo "roi-summary-path=${ROI_SUMMARY_PATH}"
+        } >> "${GITHUB_OUTPUT}"
+
+        if [ "${POST_SUMMARY}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "## ZQK PR Done-Gate Summary"
+            echo ""
+            echo "| Gate | Command | Status |"
+            echo "|---|---|---|"
+            echo "| VDS Done-Gate | \`zqk workflow vds evaluate --format json\` | \`${VDS_STATUS}\` |"
+            echo "| DoD Lineage | \`zqk test dashboard --check-dod\` | \`${DOD_STATUS}\` |"
+            echo "| Static Verification | \`zqk-vet --suite hygiene,tree_police\` | \`${VET_STATUS}\` |"
+            echo ""
+            if [ -s "${ROI_SUMMARY_PATH}" ]; then
+              cat "${ROI_SUMMARY_PATH}"
+              echo ""
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+        fi
+
+        if [ "${FAILURES}" -gt 0 ]; then
+          echo "::error::ZQK PR Done-Gate failed closed with ${FAILURES} failing gate(s) (vds=${VDS_STATUS}, dod=${DOD_STATUS}, vet=${VET_STATUS})."
+          exit 1
+        fi
