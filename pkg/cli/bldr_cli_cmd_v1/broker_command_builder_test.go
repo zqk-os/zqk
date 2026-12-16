@@ -44,6 +44,7 @@ func TestBrokerGrantsAndAuditCommandBuilders(t *testing.T) {
 		{"grants", NewBrokerGrantsCommandBuilder, "grants", nil},
 		{"grants issue", NewBrokerGrantsIssueCommandBuilder, "issue", []string{"subject", "persona", "role", "capability", "lifetime", "expires", "image-prefix", "network-mode", "reason", "key", "json"}},
 		{"grants list", NewBrokerGrantsListCommandBuilder, "list", []string{"status", "capability", "principal", "json"}},
+		{"grants show", NewBrokerGrantsShowCommandBuilder, "show <id>", []string{"trusted-key", "json"}},
 		{"grants revoke", NewBrokerGrantsRevokeCommandBuilder, "revoke <id>", []string{"reason", "json"}},
 		{"audit", NewBrokerAuditCommandBuilder, "audit", []string{"verify", "json"}},
 		{"audit tail", NewBrokerAuditTailCommandBuilder, "tail", []string{"limit", "subject", "capability", "since", "json"}},
