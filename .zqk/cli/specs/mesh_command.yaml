@@ -25,3 +25,5 @@ subcommands:
     spec_ref: mesh/lease_command.yaml
   - name: quorum
     spec_ref: mesh/quorum_command.yaml
+  - name: reconcile
+    spec_ref: mesh/reconcile_command.yaml
