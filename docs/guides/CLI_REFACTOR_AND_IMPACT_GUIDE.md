@@ -1,0 +1,90 @@
+# CLI Refactor and Impact Guide
+
+## Overview
+
+`zqk refactor` makes type-aware code changes and `zqk impact` reports the blast
+radius of a symbol. Both run in-process on the Go AST, need no network access and
+no external tools. The design is recorded in the
+[native AST refactor and impact engine ADR](../architecture/ADR_NATIVE_AST_REFACTOR_AND_IMPACT_ENGINE.md).
+
+**Refactors are dry-run by default.** Nothing is written until you pass `--apply`.
+
+## Shared flags
+
+| Flag | Meaning |
+|------|---------|
+| `--dir` | Project root to operate in (default `.`) |
+| `--lang` | Language provider; inferred from files when omitted (built in: `go`) |
+| `--format`, `-f` | `json` (default), `yaml` or `table` |
+| `--apply` | Write changes (refactor commands only) |
+
+## Rename
+
+```bash
+zqk refactor rename ComputeValue Doubled              # preview
+zqk refactor rename ComputeValue Doubled --apply      # write
+zqk refactor rename Run Execute --decl-file pkg/a/a.go --kind function
+```
+
+Every reference is updated, including selector uses in other packages. If the
+name is declared in several places the command fails with `RENAME_AMBIGUOUS`;
+narrow it with `--decl-file` and `--kind`.
+
+## Move
+
+```bash
+zqk refactor move Helper pkg/calc/calc.go pkg/calc/extra.go --apply
+```
+
+Moves a top-level declaration between files of the same package. Paths are
+relative to `--dir` and must stay inside it.
+
+## Edit
+
+```bash
+zqk refactor edit pkg/calc/extra.go --action append \
+  --template 'func Added() int { return 2 }'
+zqk refactor edit pkg/calc/calc.go --action replace --target 'return 2' \
+  --template 'return 4'
+```
+
+Actions are `replace` and `append`. For `replace`, `--target` is the exact text
+to substitute (the first occurrence is replaced); `append` adds `--template` at
+the end of the file.
+
+## Impact
+
+```bash
+zqk impact ComputeValue
+zqk impact ComputeValue --format table
+```
+
+The report lists declarations, references and call sites with file, line and
+column, plus a `blast_radius` summary: counts for each category and the sorted
+list of affected files. `impact` never modifies files.
+
+## Reading results
+
+A refactor result is a plan: `dry_run`, `applied`, a list of `changes` (file,
+description, diff preview) and optional `diagnostics`. Failures exit non-zero.
+With `json` or `yaml` the diagnostic is printed first as an `error` object:
+
+```json
+{"error": {"code": "RENAME_NO_MATCH", "kind": "AmbiguousMatch", "message": "..."}}
+```
+
+Common codes: `RENAME_NO_MATCH`, `RENAME_AMBIGUOUS`, `MOVE_SYMBOL_NOT_FOUND`,
+`MOVE_DEST_CONFLICT`, `EDIT_TARGET_NOT_FOUND`, `IMPACT_NO_DECL`,
+`UNSUPPORTED_LANGUAGE`, `PATH_OUTSIDE_ROOT`.
+
+## MCP tools
+
+The same commands are exposed to MCP clients as `zqk_refactor_rename`,
+`zqk_refactor_move`, `zqk_refactor_edit` and `zqk_impact`. Arguments mirror the
+CLI flags, and `apply` defaults to false, so an agent previews first and passes
+`apply: true` only after reviewing the plan.
+
+## Related
+
+- [Polyglot AST search roadmap](../architecture/POLYGLOT_AST_SEARCH_ROADMAP.md)
+  for read-only `zqk grep --refs`, `--callers` and `--impact`.
