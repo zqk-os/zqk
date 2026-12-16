@@ -5,6 +5,7 @@ package bldr_cli_cmd_v1
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 // NewPrimeCommandBuilder creates a new prime command
@@ -27,5 +28,8 @@ func NewPrimeCommandBuilder() *cobra.Command {
 	builder.AddBoolFlag("verify", "", true, "Verify zero git modifications to tracked files")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
+	cli.RequireStorage(cmd, false)
+	cli.RequireSession(cmd, false)
+	cli.RequireSchedulerCheck(cmd, false)
 	return cmd
 }

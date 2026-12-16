@@ -1014,10 +1014,13 @@ func rootPersistentPreRunE(cmd *cobra.Command, args []string) error {
 	// See internal/cli/command_requirements.go and docs/architecture/COMMAND_ORCHESTRATION.md.
 	req := cli.GetCommandRequirements(cmd, args)
 
-	// Pre-warm storage in background only when an initialized .zqk directory already exists.
-	// Never create a .zqk skeleton before AuthMiddleware verifies kernel initialization (#2808).
+	// Pre-warm storage in background only when an initialized kernel process directory exists
+	// AND the command requires storage or a session.
+	// Never create a .zqk skeleton before AuthMiddleware verifies kernel initialization (#2808),
+	// and never initialize .zqk/process storage for storage-optional commands (e.g. prime, grep, refactor, impact).
 	hasProjectDataDir := projectRoot != EmptyValue && fileutil.Exists(paths.ProjectDataDirPath(projectRoot))
-	if !isHelpCommand && !isInitCommand && hasProjectDataDir {
+	hasKernelStorageDir := hasProjectDataDir && (fileutil.Exists(paths.ResolvePathFromCacheOrConstant(projectRoot, "process", paths.ProcessDir)) || zqkenv.TestRoot().Get() != EmptyValue)
+	if !isHelpCommand && !isInitCommand && hasKernelStorageDir && (req.RequiresStorage || req.RequiresSession) {
 		objectStorageReady = make(chan struct {
 			p   storage.ObjectStorageProvider
 			err error

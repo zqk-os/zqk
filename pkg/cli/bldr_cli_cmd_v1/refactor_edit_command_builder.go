@@ -5,6 +5,7 @@ package bldr_cli_cmd_v1
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 // NewRefactorEditCommandBuilder creates a new refactor_edit command
@@ -31,5 +32,8 @@ func NewRefactorEditCommandBuilder() *cobra.Command {
 	builder.AddStringFlag("format", "f", "json", "Output format: json, yaml, table")
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()
+	cli.RequireStorage(cmd, false)
+	cli.RequireSession(cmd, false)
+	cli.RequireSchedulerCheck(cmd, false)
 	return cmd
 }
