@@ -15,15 +15,11 @@ import (
 // must advance originated -> proposed -> active and FAIL CLOSED at active (never reaching
 // terminal complete), while `object requirements <REQ> --to complete` reports the unmet guard.
 // Once both the linked criteria and test_case are verified/complete, promotion to complete succeeds.
-func TestObjectPromoteRequirement_GH2996_StopsAtActiveUntilVerified(t *testing.T) {
-	tempDir, provider := setupRequirementsTestStorage(t)
-
-	goalID := "GOAL-2996-001"
-	critID := "CRIT-2996-001"
-	reqID := "REQ-2996-001"
-	tstID := "TST-2996-001"
-
-	seedRequirementsObject(t, provider, map[string]any{
+func seedGH2996RequirementFixture(t *testing.T, provider storage.ObjectStorageProvider, goalID, critID, reqID, tstID string) {
+	t.Helper()
+	ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
+	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
 		objects.FieldKeyID:            goalID,
 		objects.FieldKeyKind:          objects.KindGoal,
 		objects.FieldKeyTitle:         "GH-2996 Verification Goal",
@@ -34,7 +30,7 @@ func TestObjectPromoteRequirement_GH2996_StopsAtActiveUntilVerified(t *testing.T
 		objects.FieldKeyMetric:        "percent",
 	}, objects.ObjectStatusActive)
 
-	seedRequirementsObject(t, provider, map[string]any{
+	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
 		objects.FieldKeyID:            critID,
 		objects.FieldKeyKind:          objects.KindCriteria,
 		objects.FieldKeyTitle:         "GH-2996 Acceptance Criterion",
@@ -44,7 +40,7 @@ func TestObjectPromoteRequirement_GH2996_StopsAtActiveUntilVerified(t *testing.T
 		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
 	}, objects.ObjectStatusOriginated)
 
-	seedRequirementsObject(t, provider, map[string]any{
+	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
 		objects.FieldKeyID:            reqID,
 		objects.FieldKeyKind:          objects.KindRequirement,
 		objects.FieldKeyTitle:         "GH-2996 Guarded Requirement",
@@ -55,7 +51,7 @@ func TestObjectPromoteRequirement_GH2996_StopsAtActiveUntilVerified(t *testing.T
 		objects.FieldKeyCriteriaRefs:  []any{critID},
 	}, objects.ObjectStatusOriginated)
 
-	seedRequirementsObject(t, provider, map[string]any{
+	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
 		objects.FieldKeyID:              tstID,
 		objects.FieldKeyKind:            objects.KindTestCase,
 		objects.FieldKeyTitle:           "GH-2996 Linked Test Case",
@@ -65,6 +61,16 @@ func TestObjectPromoteRequirement_GH2996_StopsAtActiveUntilVerified(t *testing.T
 		objects.FieldKeyRequirementRefs: []any{reqID},
 		objects.FieldKeyCriteriaRefs:    []any{critID},
 	}, objects.ObjectStatusOriginated)
+}
+
+func TestObjectPromoteRequirement_GH2996_StopsAtActiveUntilVerified(t *testing.T) {
+	tempDir, provider := setupRequirementsTestStorage(t)
+
+	goalID := "GOAL-2996-001"
+	critID := "CRIT-2996-001"
+	reqID := "REQ-2996-001"
+	tstID := "TST-2996-001"
+	seedGH2996RequirementFixture(t, provider, goalID, critID, reqID, tstID)
 
 	// 1st promote: originated -> proposed
 	if out, err := executeObjectCommand(t, tempDir, provider, "promote", reqID); err != nil {

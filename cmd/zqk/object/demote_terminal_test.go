@@ -13,10 +13,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
-func seedCompleteRequirementForDemoteTest(t *testing.T, provider *storage.FileObjectStorage, reqID string) {
+func seedCompleteRequirementForDemoteTest(t *testing.T, provider storage.ObjectStorageProvider, reqID string) {
 	t.Helper()
+	ctx := storage.WithCLIOperation(pkgctx.NewSystemContext())
+	secCtx := pkgctx.NewSystemSecurityContext()
 	goalID := "GOAL-TERM-" + reqID
-	seedRequirementsObject(t, provider, map[string]any{
+	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
 		objects.FieldKeyID:            goalID,
 		objects.FieldKeyKind:          objects.KindGoal,
 		objects.FieldKeyTitle:         "Terminal Demote Test Goal",
@@ -27,7 +29,7 @@ func seedCompleteRequirementForDemoteTest(t *testing.T, provider *storage.FileOb
 		objects.FieldKeyMetric:        "percent",
 	}, objects.ObjectStatusActive)
 
-	seedRequirementsObject(t, provider, map[string]any{
+	storage.CreateCASVisible(t, provider, ctx, secCtx, map[string]any{
 		objects.FieldKeyID:            reqID,
 		objects.FieldKeyKind:          objects.KindRequirement,
 		objects.FieldKeyTitle:         "Terminal Demote Test Requirement",

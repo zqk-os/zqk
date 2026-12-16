@@ -359,12 +359,9 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	}
 
 	// Warm the test dashboard lite projection from storage
-	sysCtx := pkgctx.NewSystemContext()
-	if factory, ferr := storage.NewStorageFactory(sysCtx, projectRoot); ferr == nil && factory != nil {
-		if sp := factory.GetStorage(); sp != nil {
-			if err := WarmTestDashboard(context.Background(), projectRoot, sp); err != nil {
-				logging.Fluent(logger).Warn("Failed to warm test dashboard lite projection on init").WithError(err).Log()
-			}
+	if sp, ferr := openInitStorage(pkgctx.NewSystemContext(), projectRoot); ferr == nil {
+		if err := WarmTestDashboard(context.Background(), projectRoot, sp); err != nil {
+			logging.Fluent(logger).Warn("Failed to warm test dashboard lite projection on init").WithError(err).Log()
 		}
 	}
 
@@ -926,14 +923,13 @@ func createAllKindDirectories(processDir string) error {
 
 // restoreObjectsFromSnapshot restores objects from snapshot to disk
 func restoreObjectsFromSnapshot(projectRoot string, snapshotObjects []map[string]any, merge bool, logger logging.Logger) error {
-	// Create storage factory
+	// Create storage provider
 	ctx := pkgctx.NewSystemContext()
-	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	storageProvider, err := openInitStorage(ctx, projectRoot)
 	if err != nil {
-		return errfmt.Newf("failed to create storage factory").Wrap(err)
+		return err
 	}
 
-	storageProvider := factory.GetStorage()
 	secCtx := pkgctx.NewSystemSecurityContext()
 
 	restored := 0
@@ -1552,12 +1548,11 @@ func applyInitSeedArchive(
 		return nil, errfmt.Newf("read seed snapshot %s", seedPath).Wrap(err)
 	}
 
-	sysCtx := pkgctx.NewSystemContext()
-	factory, err := storage.NewStorageFactory(sysCtx, projectRoot)
+	provider, err := openInitStorage(pkgctx.NewSystemContext(), projectRoot)
 	if err != nil {
-		return nil, errfmt.Newf("create storage factory for seed import").Wrap(err)
+		return nil, errfmt.Newf("open storage for seed import").Wrap(err)
 	}
-	fileStorage := storage.UnwrapToFileObjectStorage(factory.GetStorage())
+	fileStorage := storage.UnwrapToFileObjectStorage(provider)
 	if fileStorage == nil {
 		return nil, errfmt.Errorf("failed to obtain FileObjectStorage for seed import")
 	}
@@ -1584,4 +1579,18 @@ func applyInitSeedArchive(
 			stats.Written, filepath.Base(seedPath), len(plan.Created), len(plan.Updated), len(plan.Skipped))
 	}
 	return plan, nil
+}
+
+// openInitStorage is the single storage-provider seam for init flows (dashboard
+// warm-up, snapshot restore, seed import), so they share one construction path.
+func openInitStorage(ctx context.Context, projectRoot string) (storage.ObjectStorageProvider, error) {
+	factory, err := storage.NewStorageFactory(ctx, projectRoot)
+	if err != nil {
+		return nil, errfmt.Newf("failed to create storage factory").Wrap(err)
+	}
+	provider := factory.GetStorage()
+	if provider == nil {
+		return nil, errfmt.Errorf("storage factory returned no provider for %s", projectRoot)
+	}
+	return provider, nil
 }
