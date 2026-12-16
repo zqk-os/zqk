@@ -11,11 +11,12 @@ import (
 
 // VerificationResult contains the result of checking a skill file's seal.
 type VerificationResult struct {
-	Valid   bool
-	Error   string
-	Version string
-	Date    time.Time
-	Issuer  string
+	Valid          bool
+	Error          string
+	Version        string
+	Date           time.Time
+	Issuer         string
+	CompanionsHash string
 }
 
 // VerifySeal takes the raw content of a skill file (e.g., SKILL.md)
@@ -36,18 +37,25 @@ func VerifySeal(content string) VerificationResult {
 	frontmatter := parts[1]
 	body := parts[2]
 
-	var hashStr, versionStr, issuerStr, dateStr string
+	var hashStr, companionsHashStr, versionStr, issuerStr, dateStr string
 	lines := strings.Split(frontmatter, "\n")
 	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "seal_hash:") {
-			hashStr = strings.TrimSpace(strings.TrimPrefix(line, "seal_hash:"))
-		} else if strings.HasPrefix(line, "seal_version:") {
-			versionStr = strings.TrimSpace(strings.TrimPrefix(line, "seal_version:"))
-		} else if strings.HasPrefix(line, "seal_issuer:") {
-			issuerStr = strings.TrimSpace(strings.TrimPrefix(line, "seal_issuer:"))
-		} else if strings.HasPrefix(line, "seal_date:") {
-			dateStr = strings.TrimSpace(strings.TrimPrefix(line, "seal_date:"))
+		key, val, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok {
+			continue
+		}
+		trimmedVal := strings.TrimSpace(val)
+		switch strings.TrimSpace(key) {
+		case "seal_hash":
+			hashStr = trimmedVal
+		case "seal_companions_hash":
+			companionsHashStr = trimmedVal
+		case "seal_version":
+			versionStr = trimmedVal
+		case "seal_issuer":
+			issuerStr = trimmedVal
+		case "seal_date":
+			dateStr = trimmedVal
 		}
 	}
 
@@ -57,6 +65,7 @@ func VerifySeal(content string) VerificationResult {
 
 	// Strip possible quotes
 	hashStr = strings.Trim(hashStr, `"'`)
+	companionsHashStr = strings.ToLower(strings.Trim(companionsHashStr, `"'`))
 	versionStr = strings.Trim(versionStr, `"'`)
 	issuerStr = strings.Trim(issuerStr, `"'`)
 	dateStr = strings.Trim(dateStr, `"'`)
@@ -76,8 +85,8 @@ func VerifySeal(content string) VerificationResult {
 		return VerificationResult{Valid: false, Error: fmt.Sprintf("seal_date invalid RFC3339: %v", err)}
 	}
 
-	// Compute actual hash of the body part (everything after the second ---)
-	actualHashStr := ComputeBodyHash(body)
+	// Compute actual hash of the body (and companion manifest hash if declared)
+	actualHashStr := ComputePackHash(body, companionsHashStr)
 
 	normalizedExpected := strings.ToLower(hashStr)
 	if len(normalizedExpected) != len(actualHashStr) || subtle.ConstantTimeCompare([]byte(normalizedExpected), []byte(actualHashStr)) != 1 {
@@ -88,10 +97,11 @@ func VerifySeal(content string) VerificationResult {
 	}
 
 	return VerificationResult{
-		Valid:   true,
-		Version: versionStr,
-		Issuer:  issuerStr,
-		Date:    parsedDate,
+		Valid:          true,
+		Version:        versionStr,
+		Issuer:         issuerStr,
+		Date:           parsedDate,
+		CompanionsHash: companionsHashStr,
 	}
 }
 

@@ -6,6 +6,12 @@ description: Represents a distributable, codified agent skill or extension (e.g.
 traits:
   - base_object_traits
 fields:
+  companion_files:
+    semantic_type: statement
+    traits:
+      - readable
+      - writable
+    type: object
   instructions:
     semantic_type: description
     traits:

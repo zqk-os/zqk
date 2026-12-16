@@ -85,6 +85,7 @@ var supplementalFieldKeyNames = []string{
 	"target_audience",
 	"tone",
 	"usage_guidelines",
+	"companion_files",
 	"instructions",
 	"marketing_vision",
 	"project_context",

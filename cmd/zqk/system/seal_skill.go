@@ -2,7 +2,6 @@ package system
 
 import (
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -50,21 +49,22 @@ func runSealSkill(cmd *cobra.Command, args []string) error {
 
 		skillName := args[0]
 		skillsBase := filepath.Join(projectRoot, paths.ProjectDataDir, paths.SkillsSubdir)
-		skillPath, err := safepath.JoinUnderRoot(skillsBase, skillName, "SKILL.md")
+		skillDir, err := safepath.JoinUnderRoot(skillsBase, skillName)
+		if err != nil {
+			return errfmt.Newf("invalid skill path for %s", skillName).Wrap(err)
+		}
+		skillPath, err := safepath.JoinUnderRoot(skillDir, "SKILL.md")
 		if err != nil {
 			return errfmt.Newf("invalid skill path for %s", skillName).Wrap(err)
 		}
 
-		contentBytes, err := fileutil.ReadFile(skillPath)
-
-		if err != nil {
+		if _, err := fileutil.ReadFile(skillPath); err != nil {
 			return errfmt.Newf("read skill file %s", skillPath).Wrap(err)
 		}
-		content := string(contentBytes)
 
 		logger := logging.GetLoggerFromProfile("system")
 		if verifyOnly {
-			res := skill.VerifySeal(content)
+			res := skill.VerifySkillDir(skillDir)
 			payload := map[string]any{
 				"skill":                 skillName,
 				objects.FieldKeyPath:    skillPath,
@@ -79,33 +79,13 @@ func runSealSkill(cmd *cobra.Command, args []string) error {
 			if !res.Valid {
 				payload[objects.FieldKeyStatus] = "failed"
 				payload["error"] = res.Error
-				_ = cli.FormatOutput(cmd, payload)
+				if fmtErr := cli.FormatOutput(cmd, payload); fmtErr != nil {
+					logger.Warn("Failed to format seal verification error payload", logging.String("error", fmtErr.Error()))
+				}
 				return errfmt.Errorf("seal verification failed: %s", res.Error)
 			}
 			logger.Info("Skill seal verified", logging.String("skill", skillName), logging.String("path", skillPath))
 			return cli.FormatOutput(cmd, payload)
-		}
-
-		parts := strings.SplitN(content, "---", 3)
-		var bodyContent string
-		var newLines []string
-		if len(parts) >= 3 {
-			bodyContent = parts[2]
-			for _, line := range strings.Split(parts[1], "\n") {
-				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "seal_") {
-					continue
-				}
-				if trimmed != "" {
-					newLines = append(newLines, line)
-				}
-			}
-		} else {
-			// No YAML frontmatter yet — seal the whole file as the body.
-			bodyContent = content
-			if !strings.HasPrefix(bodyContent, "\n") {
-				bodyContent = "\n" + bodyContent
-			}
 		}
 
 		if version == "" {
@@ -114,11 +94,10 @@ func runSealSkill(cmd *cobra.Command, args []string) error {
 		if issuer == "" {
 			issuer = "system:cli"
 		}
-		sealHeader := skill.GenerateSealData(bodyContent, version, issuer, time.Now())
-		if len(newLines) > 0 {
-			sealHeader = strings.Join(newLines, "\n") + "\n" + sealHeader
+		skillContent, _, _, err := skill.SealSkillDir(skillDir, version, issuer, time.Now())
+		if err != nil {
+			return errfmt.Newf("seal skill pack %s", skillName).Wrap(err)
 		}
-		skillContent := "---\n" + sealHeader + "\n---" + bodyContent
 
 		if err := fileutil.WriteSecureFile(skillPath, []byte(skillContent)); err != nil {
 			return errfmt.Newf("save sealed skill").Wrap(err)
