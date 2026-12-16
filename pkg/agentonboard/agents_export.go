@@ -48,6 +48,9 @@ type ExportAgentsResult struct {
 	Skipped      []string `json:"skipped,omitempty"`
 	Pruned       []string `json:"pruned,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`
+	// Failed lists every blocked write/ensure target encountered during the pass (GH-2989).
+	// Export keeps going past the first denial so operators see the full blast radius.
+	Failed []string `json:"failed,omitempty"`
 }
 
 // ExportHostAgents renders approved kernel personas into host-native subagent definition files.
@@ -126,7 +129,8 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 			continue
 		}
 		if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
-			return res, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err)
+			res.Failed = append(res.Failed, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err).Error())
+			continue
 		}
 		if opts.Force && pathExists(abs) {
 			if prevBytes, rerr := fileutil.ReadFile(abs); rerr == nil && string(prevBytes) != string(stamped) {
@@ -138,7 +142,10 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 			}
 		}
 		if err := fileutil.WriteSecureFile(abs, stamped); err != nil {
-			return res, errfmt.Newf("write agent file %s", relSlash).Wrap(err)
+			// Keep exporting remaining personas so init/onboard reports every blocked
+			// host-agent target instead of stopping at the first EPERM (GH-2989).
+			res.Failed = append(res.Failed, errfmt.Newf("write agent file %s", relSlash).Wrap(err).Error())
+			continue
 		}
 		res.Written = append(res.Written, relSlash)
 	}
@@ -178,16 +185,21 @@ func ExportHostAgents(ctx context.Context, opts ExportAgentsOptions) (*ExportAge
 				res.Pruned = append(res.Pruned, relSlash)
 				if !opts.DryRun {
 					if err := paths.MustNotDestroyProjectRoot(opts.ProjectRoot, abs); err != nil {
-						return res, err
+						res.Failed = append(res.Failed, err.Error())
+						continue
 					}
 					if err := fileutil.Remove(abs); err != nil {
-						return res, errfmt.Newf("prune stale agent file %s", relSlash).Wrap(err)
+						res.Failed = append(res.Failed, errfmt.Newf("prune stale agent file %s", relSlash).Wrap(err).Error())
+						continue
 					}
 				}
 			}
 		}
 	}
 
+	if len(res.Failed) > 0 {
+		return res, errfmt.Errorf("%s", strings.Join(res.Failed, "; "))
+	}
 	return res, nil
 }
 

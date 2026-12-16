@@ -72,9 +72,31 @@ func TestInitProgress_SummaryGitHooksAndConfigFailures_2701(t *testing.T) {
 		out := buf.String()
 		assert.NotContains(t, out, "initialized successfully")
 		assert.Contains(t, out, "NOT configured")
+		assert.Contains(t, out, "Kernel state: ready. Host integration: incomplete.")
 		assert.Contains(t, out, "permission denied (.claude/settings.json)")
+		assert.Contains(t, out, "Fix the blocked paths above")
+		assert.NotContains(t, out, "Fix permissions/targets above")
 		assert.Contains(t, out, "system agent-onboard")
 		assert.Contains(t, out, "mcp doctor")
+	})
+
+	t.Run("eperm_failures_use_sandbox_hint_2989", func(t *testing.T) {
+		projectRoot := t.TempDir()
+		var buf bytes.Buffer
+		p := newInitProgress(context.Background(), &buf, true)
+		p.Header("sandbox-proj", InitModeGreenfield)
+		p.SummaryWithIssues(projectRoot, []string{
+			"MCP config .mcp.json (Claude Code (Workspace)): failed to write config: open .mcp.json: operation not permitted",
+			"agent-onboard stage prime_workspace: write agent file .claude/agents/zqk-qa.md: open .claude/agents/zqk-qa.md: operation not permitted",
+			"agent-onboard stage prime_workspace: write agent file .claude/agents/zqk-engineer.md: open .claude/agents/zqk-engineer.md: operation not permitted",
+		})
+
+		out := buf.String()
+		assert.Contains(t, out, "Kernel state: ready. Host integration: incomplete.")
+		assert.Contains(t, out, "Host environment blocked writes (sandbox/EPERM)")
+		assert.NotContains(t, out, "Fix permissions/targets above")
+		assert.Contains(t, out, "zqk-qa.md")
+		assert.Contains(t, out, "zqk-engineer.md")
 	})
 }
 

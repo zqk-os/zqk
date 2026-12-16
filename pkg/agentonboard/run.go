@@ -3,6 +3,7 @@ package agentonboard
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/bootstrap"
@@ -223,9 +224,17 @@ func Run(opts Options) (*Result, error) {
 		}
 		wr, err := WriteVendorConfigs(root, vendors, opts.DryRun, opts.Force)
 		if err != nil {
-			res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: err.Error()}
+			stageErr := err.Error()
+			if len(wr.Failed) > 0 {
+				stageErr = strings.Join(wr.Failed, "; ")
+			}
+			res.Stages[StagePrimeWorkspace] = StageResult{
+				Status: StageFailed,
+				Error:  stageErr,
+				Detail: map[string]any{"write_failures": wr.Failed},
+			}
 			res.Status = ResultBlocked
-			res.NextSteps = []string{"Fix workspace write errors, then re-run agent-onboard"}
+			res.NextSteps = []string{hostIntegrationRecoveryStep(stageErr)}
 			return res, nil
 		}
 		primed, skipped = wr.Written, wr.Skipped
@@ -284,9 +293,19 @@ func Run(opts Options) (*Result, error) {
 				Force:       opts.Force,
 			})
 			if exportErr != nil {
-				res.Stages[StagePrimeWorkspace] = StageResult{Status: StageFailed, Error: exportErr.Error()}
+				stageErr := exportErr.Error()
+				var writeFailures []string
+				if agentRes != nil && len(agentRes.Failed) > 0 {
+					writeFailures = agentRes.Failed
+					stageErr = strings.Join(agentRes.Failed, "; ")
+				}
+				res.Stages[StagePrimeWorkspace] = StageResult{
+					Status: StageFailed,
+					Error:  stageErr,
+					Detail: map[string]any{"write_failures": writeFailures},
+				}
 				res.Status = ResultBlocked
-				res.NextSteps = []string{"Fix .claude/agents export errors, then re-run agent-onboard"}
+				res.NextSteps = []string{hostIntegrationRecoveryStep(stageErr)}
 				return res, nil
 			}
 			if agentRes != nil {

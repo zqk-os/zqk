@@ -164,6 +164,8 @@ type WriteResult struct {
 	Backups     []string // backup paths created before --force overwrite
 	Skipped     []string // existing files left untouched (use Force to overwrite)
 	Warnings    []string // non-fatal operator advisories (e.g. out-of-date or locally edited directives)
+	// Failed lists every blocked write/ensure target from this pass (GH-2989).
+	Failed []string
 }
 
 func directiveBodyHash(body string) string {
@@ -638,7 +640,8 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 				continue
 			}
 			if err := fileutil.EnsureDir(filepath.Dir(abs)); err != nil {
-				return out, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err)
+				out.Failed = append(out.Failed, errfmt.Newf("ensure dir for %s", relSlash).Wrap(err).Error())
+				continue
 			}
 			if force && pathExists(abs) {
 				if prevBytes, rerr := fileutil.ReadFile(abs); rerr == nil && !bytes.Equal(prevBytes, payload) {
@@ -650,7 +653,9 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 				}
 			}
 			if err := fileutil.WriteSecureFile(abs, payload); err != nil {
-				return out, errfmt.Newf("write agent config %s", relSlash).Wrap(err)
+				// Continue so every blocked host-config path is reported together (GH-2989).
+				out.Failed = append(out.Failed, errfmt.Newf("write agent config %s", relSlash).Wrap(err).Error())
+				continue
 			}
 			out.Written = append(out.Written, relSlash)
 		}
@@ -684,10 +689,12 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 				continue
 			}
 			if err := fileutil.EnsureDir(filepath.Dir(hooksAbs)); err != nil {
-				return out, errfmt.Newf("ensure dir for %s", hooksRel).Wrap(err)
+				out.Failed = append(out.Failed, errfmt.Newf("ensure dir for %s", hooksRel).Wrap(err).Error())
+				continue
 			}
 			if err := fileutil.WriteSecureFile(hooksAbs, merged); err != nil {
-				return out, errfmt.Newf("write hooks config %s", hooksRel).Wrap(err)
+				out.Failed = append(out.Failed, errfmt.Newf("write hooks config %s", hooksRel).Wrap(err).Error())
+				continue
 			}
 			out.Written = append(out.Written, hooksRel)
 		}
@@ -714,12 +721,12 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 			out.Written = append(out.Written, claudeSettingsRel)
 		} else {
 			if err := fileutil.EnsureDir(filepath.Dir(claudeSettingsAbs)); err != nil {
-				return out, errfmt.Newf("ensure dir for %s", claudeSettingsRel).Wrap(err)
+				out.Failed = append(out.Failed, errfmt.Newf("ensure dir for %s", claudeSettingsRel).Wrap(err).Error())
+			} else if err := fileutil.WriteSecureFile(claudeSettingsAbs, merged); err != nil {
+				out.Failed = append(out.Failed, errfmt.Newf("write Claude Code hooks config %s", claudeSettingsRel).Wrap(err).Error())
+			} else {
+				out.Written = append(out.Written, claudeSettingsRel)
 			}
-			if err := fileutil.WriteSecureFile(claudeSettingsAbs, merged); err != nil {
-				return out, errfmt.Newf("write Claude Code hooks config %s", claudeSettingsRel).Wrap(err)
-			}
-			out.Written = append(out.Written, claudeSettingsRel)
 		}
 	}
 
@@ -744,15 +751,18 @@ func WriteVendorConfigs(projectRoot string, vendors []Vendor, dryRun, force bool
 			out.Written = append(out.Written, cursorHooksRel)
 		} else {
 			if err := fileutil.EnsureDir(filepath.Dir(cursorHooksAbs)); err != nil {
-				return out, errfmt.Newf("ensure dir for %s", cursorHooksRel).Wrap(err)
+				out.Failed = append(out.Failed, errfmt.Newf("ensure dir for %s", cursorHooksRel).Wrap(err).Error())
+			} else if err := fileutil.WriteSecureFile(cursorHooksAbs, merged); err != nil {
+				out.Failed = append(out.Failed, errfmt.Newf("write Cursor hooks config %s", cursorHooksRel).Wrap(err).Error())
+			} else {
+				out.Written = append(out.Written, cursorHooksRel)
 			}
-			if err := fileutil.WriteSecureFile(cursorHooksAbs, merged); err != nil {
-				return out, errfmt.Newf("write Cursor hooks config %s", cursorHooksRel).Wrap(err)
-			}
-			out.Written = append(out.Written, cursorHooksRel)
 		}
 	}
 
+	if len(out.Failed) > 0 {
+		return out, errfmt.Errorf("%s", strings.Join(out.Failed, "; "))
+	}
 	return out, nil
 }
 
