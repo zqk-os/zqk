@@ -28,7 +28,13 @@ func runAuditTailJSON(t *testing.T, root string, extra ...string) (AuditTailRepo
 	return report, out, err
 }
 
-func seedRichAuditFixture(t *testing.T) (string, *pkgbroker.AuditLog, time.Time) {
+type richAuditFixture struct {
+	root string
+	log  *pkgbroker.AuditLog
+	base time.Time
+}
+
+func seedRichAuditFixture(t *testing.T) richAuditFixture {
 	t.Helper()
 	root := t.TempDir()
 	log, err := pkgbroker.NewAuditLog(root)
@@ -96,7 +102,7 @@ func seedRichAuditFixture(t *testing.T) (string, *pkgbroker.AuditLog, time.Time)
 		_, err = log.Record(e)
 		require.NoError(t, err)
 	}
-	return root, log, base
+	return richAuditFixture{root: root, log: log, base: base}
 }
 
 func TestBrokerAuditTail_EmptyLog(t *testing.T) {
@@ -123,9 +129,9 @@ func TestBrokerAuditTail_EmptyLog(t *testing.T) {
 }
 
 func TestBrokerAuditTail_NewestFirstAndBoundedLimit(t *testing.T) {
-	root, _, _ := seedRichAuditFixture(t)
+	fx := seedRichAuditFixture(t)
 
-	report, _, err := runAuditTailJSON(t, root, "--limit", "3")
+	report, _, err := runAuditTailJSON(t, fx.root, "--limit", "3")
 	require.NoError(t, err)
 	assert.Equal(t, 3, report.Count)
 	assert.Equal(t, 5, report.TotalMatched)
@@ -135,7 +141,7 @@ func TestBrokerAuditTail_NewestFirstAndBoundedLimit(t *testing.T) {
 	assert.Equal(t, "BREQ-4", report.Entries[1].RequestID)
 	assert.Equal(t, "BREQ-3", report.Entries[2].RequestID)
 
-	human, err := runBrokerCmd(t, root, "audit", "tail", "--limit", "2")
+	human, err := runBrokerCmd(t, fx.root, "audit", "tail", "--limit", "2")
 	require.NoError(t, err)
 	assert.Contains(t, human, "BREQ-5")
 	assert.Contains(t, human, "BREQ-4")
@@ -144,30 +150,30 @@ func TestBrokerAuditTail_NewestFirstAndBoundedLimit(t *testing.T) {
 }
 
 func TestBrokerAuditTail_FiltersAndFormatParity(t *testing.T) {
-	root, _, base := seedRichAuditFixture(t)
+	fx := seedRichAuditFixture(t)
 
-	bySubject, _, err := runAuditTailJSON(t, root, "--subject", "agent-seat-1")
+	bySubject, _, err := runAuditTailJSON(t, fx.root, "--subject", "agent-seat-1")
 	require.NoError(t, err)
 	require.Len(t, bySubject.Entries, 3)
 	assert.Equal(t, "BREQ-4", bySubject.Entries[0].RequestID)
 	assert.Equal(t, "BREQ-3", bySubject.Entries[1].RequestID)
 	assert.Equal(t, "BREQ-1", bySubject.Entries[2].RequestID)
 
-	byCap, _, err := runAuditTailJSON(t, root, "--capability", "container.build")
+	byCap, _, err := runAuditTailJSON(t, fx.root, "--capability", "container.build")
 	require.NoError(t, err)
 	require.Len(t, byCap.Entries, 3)
 	assert.Equal(t, "BREQ-5", byCap.Entries[0].RequestID)
 	assert.Equal(t, "BREQ-3", byCap.Entries[1].RequestID)
 	assert.Equal(t, "BREQ-1", byCap.Entries[2].RequestID)
 
-	byBoth, _, err := runAuditTailJSON(t, root, "--subject", "agent-seat-1", "--capability", "container.build")
+	byBoth, _, err := runAuditTailJSON(t, fx.root, "--subject", "agent-seat-1", "--capability", "container.build")
 	require.NoError(t, err)
 	require.Len(t, byBoth.Entries, 2)
 	assert.Equal(t, "BREQ-3", byBoth.Entries[0].RequestID)
 	assert.Equal(t, "BREQ-1", byBoth.Entries[1].RequestID)
 
 	// --since as Go duration (last 1h should include BREQ-5, BREQ-4, BREQ-3)
-	sinceDur, _, err := runAuditTailJSON(t, root, "--since", "1h")
+	sinceDur, _, err := runAuditTailJSON(t, fx.root, "--since", "1h")
 	require.NoError(t, err)
 	require.Len(t, sinceDur.Entries, 3)
 	assert.Equal(t, "BREQ-5", sinceDur.Entries[0].RequestID)
@@ -175,22 +181,22 @@ func TestBrokerAuditTail_FiltersAndFormatParity(t *testing.T) {
 	assert.Equal(t, "BREQ-3", sinceDur.Entries[2].RequestID)
 
 	// --since as RFC3339 timestamp (at or after base - 15m => BREQ-5, BREQ-4)
-	cutoff := base.Add(-15 * time.Minute).UTC().Format(time.RFC3339)
-	sinceRFC, _, err := runAuditTailJSON(t, root, "--since", cutoff)
+	cutoff := fx.base.Add(-15 * time.Minute).UTC().Format(time.RFC3339)
+	sinceRFC, _, err := runAuditTailJSON(t, fx.root, "--since", cutoff)
 	require.NoError(t, err)
 	require.Len(t, sinceRFC.Entries, 2)
 	assert.Equal(t, "BREQ-5", sinceRFC.Entries[0].RequestID)
 	assert.Equal(t, "BREQ-4", sinceRFC.Entries[1].RequestID)
 
 	// Format parity: -f json and -f yaml match --json
-	fJSONOut, err := runBrokerCmd(t, root, "audit", "tail", "-f", "json", "--limit", "2")
+	fJSONOut, err := runBrokerCmd(t, fx.root, "audit", "tail", "-f", "json", "--limit", "2")
 	require.NoError(t, err)
 	var fJSONReport AuditTailReport
 	require.NoError(t, json.Unmarshal([]byte(fJSONOut), &fJSONReport), fJSONOut)
 	assert.Equal(t, 2, fJSONReport.Count)
 	assert.Equal(t, "BREQ-5", fJSONReport.Entries[0].RequestID)
 
-	fYAMLOut, err := runBrokerCmd(t, root, "audit", "tail", "-f", "yaml", "--limit", "2")
+	fYAMLOut, err := runBrokerCmd(t, fx.root, "audit", "tail", "-f", "yaml", "--limit", "2")
 	require.NoError(t, err)
 	var fYAMLReport AuditTailReport
 	require.NoError(t, yaml.Unmarshal([]byte(fYAMLOut), &fYAMLReport), fYAMLOut)
@@ -199,7 +205,7 @@ func TestBrokerAuditTail_FiltersAndFormatParity(t *testing.T) {
 }
 
 func TestBrokerAuditTail_NegativeBoundariesFailClosed(t *testing.T) {
-	root, log, _ := seedRichAuditFixture(t)
+	fx := seedRichAuditFixture(t)
 
 	cases := []struct {
 		name      string
@@ -216,23 +222,23 @@ func TestBrokerAuditTail_NegativeBoundariesFailClosed(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := runBrokerCmd(t, root, tc.args...)
+			_, err := runBrokerCmd(t, fx.root, tc.args...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantError)
 		})
 	}
 
 	// Corrupt JSONL line must fail closed.
-	rewriteAuditLog(t, log.Path(), func(lines []string) []string {
+	rewriteAuditLog(t, fx.log.Path(), func(lines []string) []string {
 		return append(lines, "{corrupt json line")
 	})
-	_, err := runBrokerCmd(t, root, "audit", "tail")
+	_, err := runBrokerCmd(t, fx.root, "audit", "tail")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "query broker audit log")
 }
 
 func TestBrokerAuditTail_ConcurrentRaceSafe(t *testing.T) {
-	root, _, _ := seedRichAuditFixture(t)
+	fx := seedRichAuditFixture(t)
 
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
@@ -240,7 +246,7 @@ func TestBrokerAuditTail_ConcurrentRaceSafe(t *testing.T) {
 		wg.Add(1)
 		goroutinelabels.NewGoroutine("broker_audit_tail_test", "concurrent_tail").StartSimple(func() {
 			defer wg.Done()
-			rep, err := BuildAuditTailReport(root, AuditTailInput{Limit: 3, Subject: "agent-seat-1"}, time.Now().UTC())
+			rep, err := BuildAuditTailReport(fx.root, AuditTailInput{Limit: 3, Subject: "agent-seat-1"}, time.Now().UTC())
 			if err != nil {
 				errs <- err
 				return
@@ -259,7 +265,7 @@ func TestBrokerAuditTail_ConcurrentRaceSafe(t *testing.T) {
 
 func TestBrokerAuditTail_ASTAuditClean(t *testing.T) {
 	auditor := qa.NewASTAuditor()
-	for _, filename := range []string{"audit.go", "audit_tail.go"} {
+	for _, filename := range []string{"audit.go", "audit_tail.go", "audit_tail_test.go"} {
 		violations, err := auditor.AuditFile(filename)
 		require.NoError(t, err)
 		for _, v := range violations {
@@ -268,9 +274,11 @@ func TestBrokerAuditTail_ASTAuditClean(t *testing.T) {
 					filename, v.Severity, v.Type, v.Pos.Line, v.Message)
 			}
 		}
-		raw, readErr := fileutil.ReadFile(filename)
-		require.NoError(t, readErr)
-		assert.NotContains(t, strings.ToLower(string(raw)), "'zqk broker'",
-			"%s must use paths.CLIUsage instead of hardcoded CLI executable literals", filename)
+		if !strings.HasSuffix(filename, "_test.go") {
+			raw, readErr := fileutil.ReadFile(filename)
+			require.NoError(t, readErr)
+			assert.NotContains(t, strings.ToLower(string(raw)), "'zqk broker'",
+				"%s must use paths.CLIUsage instead of hardcoded CLI executable literals", filename)
+		}
 	}
 }
