@@ -18,6 +18,7 @@ func NewMeshCmd() *cobra.Command {
 	cmd.AddCommand(NewMarketCmd())
 	cmd.AddCommand(NewAdvertiseCmd())
 	cmd.AddCommand(NewLeaseCmd())
+	cmd.AddCommand(NewQuorumCmd())
 
 	return cmd
 }

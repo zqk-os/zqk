@@ -23,3 +23,5 @@ subcommands:
     spec_ref: mesh/advertise_command.yaml
   - name: lease
     spec_ref: mesh/lease_command.yaml
+  - name: quorum
+    spec_ref: mesh/quorum_command.yaml
