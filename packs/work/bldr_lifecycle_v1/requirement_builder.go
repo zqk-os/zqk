@@ -139,6 +139,9 @@ func (b *RequirementLifecycleBuilder) addRequirementLifecycleData() {
 		Description: "Complete when all test cases passing OR linked milestone complete (dual manual+auto). Promote may hop; auto shockwave may still fire.",
 		Manual:      true,
 		Auto:        true,
+		Preconditions: []string{
+			"all linked test_cases are complete and criteria_refs are validated or complete (or linked milestone is complete)",
+		},
 		OnDependentStatus: &objects.DependentStatusTrigger{
 			Kind: "test_case",
 			To: objects.StringOrSlice{
@@ -156,6 +159,9 @@ func (b *RequirementLifecycleBuilder) addRequirementLifecycleData() {
 		Description: "Complete when all test cases passing OR linked milestone complete (dual manual+auto). Promote may hop; auto shockwave may still fire.",
 		Manual:      true,
 		Auto:        true,
+		Preconditions: []string{
+			"all linked test_cases are complete and criteria_refs are validated or complete (or linked milestone is complete)",
+		},
 		OnDependentStatus: &objects.DependentStatusTrigger{
 			Kind: "test_case",
 			To: objects.StringOrSlice{

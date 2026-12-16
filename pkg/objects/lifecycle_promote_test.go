@@ -165,3 +165,40 @@ func TestDemoteTransitionTargetsAndPath(t *testing.T) {
 		t.Fatalf("DemotePath(approved, implemented) = (%v, %v), want (nil, false)", path, ok)
 	}
 }
+
+func TestValidTerminalDemoteTargets(t *testing.T) {
+	reqLC := &Lifecycle{
+		ObjectType: KindRequirement,
+		Statuses: []Status{
+			{Value: "conceptual", Origin: true, Preliminary: true},
+			{Value: "originated"},
+			{Value: "proposed"},
+			{Value: "active"},
+			{Value: "complete", Terminal: true, WorkDone: true},
+			{Value: "deferred", Terminal: true},
+			{Value: "rejected", Terminal: true},
+			{Value: "archived", Terminal: true, Archive: true},
+		},
+		PercentComplete: PercentCompleteConfig{
+			DefaultByStatus: map[string]any{
+				"conceptual": 0,
+				"originated": 5,
+				"proposed":   15,
+				"active":     50,
+				"complete":   100,
+				"deferred":   0,
+				"rejected":   0,
+				"archived":   100,
+			},
+		},
+	}
+
+	got := ValidTerminalDemoteTargets(reqLC, "complete")
+	want := []string{"active", "proposed", "originated"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ValidTerminalDemoteTargets(complete) = %v, want %v", got, want)
+	}
+	if empty := ValidTerminalDemoteTargets(nil, "complete"); len(empty) != 0 {
+		t.Fatalf("expected nil/empty for nil lifecycle, got %v", empty)
+	}
+}

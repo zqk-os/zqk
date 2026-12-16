@@ -24,6 +24,8 @@ Examples:
   zqk object requirements BLI-001 --to shovel-ready -f json
   # Inspect guards to activate a workstream
   zqk object requirements WS-001 --to active -f json
+  # Inspect completion verification guards for a requirement
+  zqk object requirements REQ-001 --to complete
 
 Usage:
   zqk object requirements <id> [flags]

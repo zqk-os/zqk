@@ -45,16 +45,16 @@ type DemoteDryRunReport struct {
 	Steps                   []DemoteDryRunStep `json:"steps" yaml:"steps"`
 }
 
-func runDemoteDryRun(cmd *cobra.Command, proc *cli.Processor, rawArgs []string, toStatus string) error {
+func runDemoteDryRun(cmd *cobra.Command, proc *cli.Processor, rawArgs []string, toStatus, reason string) error {
 	tc, err := setupTransitionContext(cmd, proc, rawArgs)
 	if err != nil {
 		return err
 	}
-	report := buildDemoteDryRunReport(tc, proc, toStatus)
+	report := buildDemoteDryRunReport(tc, proc, toStatus, reason)
 	return writeDemoteDryRunReport(cmd, report)
 }
 
-func buildDemoteDryRunReport(tc *transitionContext, proc *cli.Processor, toStatus string) DemoteDryRunReport {
+func buildDemoteDryRunReport(tc *transitionContext, proc *cli.Processor, toStatus, reason string) DemoteDryRunReport {
 	report := DemoteDryRunReport{
 		DryRun:       true,
 		TargetStatus: toStatus,
@@ -63,7 +63,7 @@ func buildDemoteDryRunReport(tc *transitionContext, proc *cli.Processor, toStatu
 	affectedDependents := make(map[string]struct{})
 
 	for idx, rawID := range tc.args {
-		step := evaluateDemoteDryRunStep(tc, proc, rawID, idx+1, toStatus)
+		step := evaluateDemoteDryRunStep(tc, proc, rawID, idx+1, toStatus, reason)
 		for _, dep := range step.Dependents {
 			affectedDependents[dep] = struct{}{}
 		}
@@ -87,6 +87,7 @@ func evaluateDemoteDryRunStep(
 	rawID string,
 	order int,
 	toStatus string,
+	reason string,
 ) DemoteDryRunStep {
 	target, err := resolveAndLoadLifecycleTarget(tc.ctx, tc.secCtx, proc, tc.env.lifecycleLoader, rawID)
 	if err != nil {
@@ -115,64 +116,93 @@ func evaluateDemoteDryRunStep(
 	}
 
 	if toStatus != "" {
-		if strings.EqualFold(target.currentStatus, toStatus) {
-			step.Action = demoteDryRunActionAlreadyAtTarget
-			step.NextStatus = target.currentStatus
-			return step
-		}
-		path, ok := objects.DemotePath(target.lifecycle, target.currentStatus, toStatus)
-		if !ok || len(path) == 0 {
-			validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
-			step.Action = demoteDryRunActionBlocked
-			step.Blockers = []string{formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets).Error()}
-			return step
-		}
-
-		workingObj := make(map[string]any, len(target.current))
-		for k, v := range target.current {
-			workingObj[k] = v
-		}
-		workingStatus := target.currentStatus
-		for _, hopStatus := range path {
-			valid, reason := validateDemoteCandidate(tc, proc, target, workingObj, workingStatus, hopStatus)
-			if !valid {
-				step.Action = demoteDryRunActionBlocked
-				step.Blockers = []string{fmt.Sprintf("%s: %s", hopStatus, reason)}
-				return step
-			}
-			step.PlannedHops = append(step.PlannedHops, hopStatus)
-			koi.SetStatus(workingObj, hopStatus)
-			for _, field := range objects.TransitionClearFields(target.lifecycle, workingStatus, hopStatus) {
-				delete(workingObj, field)
-			}
-			workingStatus = hopStatus
-		}
-		step.Action = demoteDryRunActionDemote
-		step.NextStatus = workingStatus
-		return step
+		return evaluateDemoteDryRunExplicitTarget(tc, proc, target, step, toStatus, reason)
 	}
 
 	probeOrder := objects.DemoteTransitionTargets(target.lifecycle, target.currentStatus)
 	if len(probeOrder) == 0 {
 		step.Action = demoteDryRunActionBlocked
+		if isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+			if _, termErr := validateAuditedTerminalDemote(target, "", reason); termErr != nil {
+				step.Blockers = []string{termErr.Error()}
+				return step
+			}
+		}
 		step.Blockers = []string{fmt.Sprintf("no downward lifecycle transition available from '%s'", target.currentStatus)}
 		return step
 	}
 
 	var blockers []string
 	for _, candidate := range probeOrder {
-		valid, reason := validateDemoteCandidate(tc, proc, target, target.current, target.currentStatus, candidate)
+		valid, rejectReason := validateDemoteCandidate(tc, proc, target, target.current, target.currentStatus, candidate)
 		if valid {
 			step.Action = demoteDryRunActionDemote
 			step.NextStatus = candidate
 			step.PlannedHops = []string{candidate}
 			return step
 		}
-		blockers = append(blockers, fmt.Sprintf("%s: %s", candidate, reason))
+		blockers = append(blockers, fmt.Sprintf("%s: %s", candidate, rejectReason))
 	}
 
 	step.Action = demoteDryRunActionBlocked
 	step.Blockers = blockers
+	return step
+}
+
+func evaluateDemoteDryRunExplicitTarget(
+	tc *transitionContext,
+	proc *cli.Processor,
+	target *loadedLifecycleTarget,
+	step DemoteDryRunStep,
+	toStatus string,
+	reason string,
+) DemoteDryRunStep {
+	if strings.EqualFold(target.currentStatus, toStatus) {
+		step.Action = demoteDryRunActionAlreadyAtTarget
+		step.NextStatus = target.currentStatus
+		return step
+	}
+	path, ok := objects.DemotePath(target.lifecycle, target.currentStatus, toStatus)
+	if !ok || len(path) == 0 {
+		validTargets := objects.ReachableDemoteTargets(target.lifecycle, target.currentStatus)
+		if len(validTargets) == 0 && isTerminalDemoteSource(target.lifecycle, target.kind, target.currentStatus) {
+			resolvedTarget, termErr := validateAuditedTerminalDemote(target, toStatus, reason)
+			if termErr != nil {
+				step.Action = demoteDryRunActionBlocked
+				step.Blockers = []string{termErr.Error()}
+				return step
+			}
+			step.Action = demoteDryRunActionDemote
+			step.NextStatus = resolvedTarget
+			step.PlannedHops = []string{resolvedTarget}
+			return step
+		}
+		step.Action = demoteDryRunActionBlocked
+		step.Blockers = []string{formatInvalidDemoteTargetError(target.id, target.kind, target.currentStatus, toStatus, validTargets).Error()}
+		return step
+	}
+
+	workingObj := make(map[string]any, len(target.current))
+	for k, v := range target.current {
+		workingObj[k] = v
+	}
+	workingStatus := target.currentStatus
+	for _, hopStatus := range path {
+		valid, rejectReason := validateDemoteCandidate(tc, proc, target, workingObj, workingStatus, hopStatus)
+		if !valid {
+			step.Action = demoteDryRunActionBlocked
+			step.Blockers = []string{fmt.Sprintf("%s: %s", hopStatus, rejectReason)}
+			return step
+		}
+		step.PlannedHops = append(step.PlannedHops, hopStatus)
+		koi.SetStatus(workingObj, hopStatus)
+		for _, field := range objects.TransitionClearFields(target.lifecycle, workingStatus, hopStatus) {
+			delete(workingObj, field)
+		}
+		workingStatus = hopStatus
+	}
+	step.Action = demoteDryRunActionDemote
+	step.NextStatus = workingStatus
 	return step
 }
 

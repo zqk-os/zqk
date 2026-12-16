@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/fatih/color"
@@ -243,6 +244,9 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 	// because the nearer hop failed validation.
 	probeOrder = promoteForwardProbeOrder(currentStatus, probeOrder)
 	if toStatus != "" {
+		if err := checkPromoteExplicitTargetDirection(id, kind, lifecycle, currentStatus, currentPercent, toStatus); err != nil {
+			return err
+		}
 		targetPercent := objects.LifecycleProgressPercent(toStatus, lifecycle.PercentComplete)
 		var filtered []string
 		for _, cand := range probeOrder {
@@ -440,6 +444,34 @@ func validatePromoteReadbackStatus(id, currentStatus, targetStatus, finalStatus 
 	return nil
 }
 
+// checkPromoteExplicitTargetDirection fails fast with actionable recovery guidance when
+// `promote --to <status>` targets a backward status (especially out of a terminal state).
+func checkPromoteExplicitTargetDirection(id, kind string, lifecycle *objects.Lifecycle, currentStatus string, currentPercent float64, toStatus string) error {
+	if toStatus == "" || strings.EqualFold(currentStatus, toStatus) || toStatus == objects.ObjectStatusArchived {
+		return nil
+	}
+	targetMeta := lifecycleStatusByValue(lifecycle, toStatus)
+	if targetMeta.Value == "" {
+		return nil
+	}
+	if isTerminalDemoteSource(lifecycle, kind, currentStatus) {
+		validTargets := objects.ValidTerminalDemoteTargets(lifecycle, currentStatus)
+		if slices.Contains(validTargets, toStatus) {
+			return fmt.Errorf("%s (%s): cannot promote backwards from terminal status '%s' to '%s'; %s",
+				id, kind, currentStatus, toStatus,
+				paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("use audited terminal demote instead: zqk object demote %s --to %s --reason \"<why>\"", id, toStatus)))
+		}
+		return nil
+	}
+	targetPercent := objects.LifecycleProgressPercent(toStatus, lifecycle.PercentComplete)
+	if targetPercent < currentPercent {
+		return fmt.Errorf("%s (%s): cannot promote backwards from '%s' to '%s'; %s",
+			id, kind, currentStatus, toStatus,
+			paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("use demote instead: zqk object demote %s --to %s", id, toStatus)))
+	}
+	return nil
+}
+
 // promoteProgressWriter routes human-readable promote progress lines to stderr when a
 // structured output format (json/yaml/json-rpc/stream) is active so stdout stays pure (#1348).
 func promoteProgressWriter(cmd *cobra.Command) io.Writer {
@@ -518,8 +550,11 @@ func formatStuckPromote(id string, diag promoteStuckDiag, rejectedOrder []string
 			break
 		}
 	}
-	if (diag.CurrentPercent >= 100 || isSuccessLifecycleTerminal(diag.CurrentStatus)) && hasArchiveNeighbor {
-		fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n  Note: '%s' is terminal completion. Bare 'zqk object promote' never auto-archives. To archive explicitly, run: zqk object promote %s --to archived (children ride the prune shockwave)", diag.CurrentStatus, id)))
+	if diag.CurrentPercent >= 100 || isSuccessLifecycleTerminal(diag.CurrentStatus) {
+		if hasArchiveNeighbor {
+			fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n  Note: '%s' is terminal completion. Bare 'zqk object promote' never auto-archives. To archive explicitly, run: zqk object promote %s --to archived (children ride the prune shockwave)", diag.CurrentStatus, id)))
+		}
+		fmt.Fprintf(&b, "%s", paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("\n  Recovery: to move backwards out of terminal '%s', run: zqk object demote %s --to <status> --reason \"<why>\"", diag.CurrentStatus, id)))
 	}
 
 	if len(rejectedOrder) == 0 {

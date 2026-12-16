@@ -91,6 +91,8 @@ transitions:
       Promote may hop; auto shockwave may still fire."
     manual: true
     auto: true
+    preconditions:
+      - all linked test_cases are complete and criteria_refs are validated or complete (or linked milestone is complete)
     on_dependent_status:
       kind: test_case
       to: complete
@@ -106,6 +108,8 @@ transitions:
       Promote may hop; auto shockwave may still fire."
     manual: true
     auto: true
+    preconditions:
+      - all linked test_cases are complete and criteria_refs are validated or complete (or linked milestone is complete)
     on_dependent_status:
       kind: test_case
       to: complete

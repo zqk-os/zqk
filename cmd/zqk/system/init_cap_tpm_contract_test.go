@@ -28,9 +28,23 @@ func TestSeedCommunityCapAndTpmProcessContract(t *testing.T) {
 	require.NoError(t, err)
 	assert.Greater(t, createdPols, 0)
 
+	requiredPrompts := []string{
+		agentprompt.CapStagePreambleTemplateID,
+		agentprompt.CapStagePlanningTemplateID,
+		agentprompt.CapStageDesignTemplateID,
+		agentprompt.CapStageGroomingTemplateID,
+		agentprompt.CapStageOrchestratingTemplateID,
+		agentprompt.CapStageReviewTemplateID,
+		agentprompt.CapStageMetricsTemplateID,
+		agentprompt.CapStageSelfImprovementTemplateID,
+		agentprompt.CapStageSentinelStageTemplateID,
+		agentprompt.BootTPMOrchestratorTemplateID,
+		agentprompt.FanoutSubagentWorkerTemplateID,
+	}
+
 	createdPrompts, err := SeedDefaultPromptTemplatesPack(tempDir, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 9, createdPrompts)
+	assert.Equal(t, len(requiredPrompts), createdPrompts)
 
 	ctx := pkgctx.NewSystemContext()
 	sp, secCtx, err := initSeedingStorage(ctx, tempDir, "verify cap/tpm contract")
@@ -84,17 +98,6 @@ func TestSeedCommunityCapAndTpmProcessContract(t *testing.T) {
 		assert.Empty(t, vres.Errors, "expected 0 validation errors for policy %s", polID)
 	}
 
-	requiredPrompts := []string{
-		agentprompt.CapStagePreambleTemplateID,
-		agentprompt.CapStagePlanningTemplateID,
-		agentprompt.CapStageDesignTemplateID,
-		agentprompt.CapStageGroomingTemplateID,
-		agentprompt.CapStageOrchestratingTemplateID,
-		agentprompt.CapStageReviewTemplateID,
-		agentprompt.CapStageMetricsTemplateID,
-		agentprompt.CapStageSelfImprovementTemplateID,
-		agentprompt.CapStageSentinelStageTemplateID,
-	}
 	for _, tmplID := range requiredPrompts {
 		obj, rerr := sp.Read(ctx, secCtx, tmplID)
 		require.NoError(t, rerr, "prompt_template %s", tmplID)

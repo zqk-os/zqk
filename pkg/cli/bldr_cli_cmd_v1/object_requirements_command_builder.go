@@ -24,6 +24,7 @@ func NewObjectRequirementsCommandBuilder() *cobra.Command {
 	help.AddExample("Inspect all guards required to move a backlog item to planned (JSON)", "%s object requirements BLI-001 --to planned -f json")
 	help.AddExample("Inspect all shovel-ready guards for a backlog item", "%s object requirements BLI-001 --to shovel-ready -f json")
 	help.AddExample("Inspect guards to activate a workstream", "%s object requirements WS-001 --to active -f json")
+	help.AddExample("Inspect completion verification guards for a requirement", "%s object requirements REQ-001 --to complete")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.ExactArgs(1))
 	builder.AddStringFlag("to", "", "", "Target lifecycle status (e.g. planned, active, in_progress, validated, complete) or pseudo-status shovel-ready")
