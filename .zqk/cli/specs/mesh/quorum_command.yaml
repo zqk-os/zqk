@@ -1,0 +1,32 @@
+$schema: ../_schemas/command_spec.schema.json
+name: quorum
+short: Inspect multi-cluster partition states and detect causal forks or equivocation
+description: |
+  Reads a JSON or YAML partition state snapshot (from a file or '-' for stdin),
+  evaluates vector-clock causality via pkg/consensus.ForkDetector, and reports
+  causal status (healthy, fork_detected, equivocation), active partitions,
+  vector clocks, and detected fork pairs.
+args:
+  type: no_args
+flags:
+  - name: input
+    shorthand: i
+    type: string
+    description: "Path to JSON or YAML partition snapshot file ('-' for stdin)"
+  - name: format
+    shorthand: f
+    type: string
+    default: table
+    description: "Output format: table, json, yaml"
+help:
+  examples:
+    - comment: "Inspect partition causality from a JSON snapshot file"
+      command: "%s mesh quorum --input partitions.json"
+    - comment: "Emit structured JSON fork detection report from stdin"
+      command: "%s mesh quorum --input - --format json"
+    - comment: "Emit YAML partition quorum report"
+      command: "%s mesh quorum -i partitions.yaml -f yaml"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

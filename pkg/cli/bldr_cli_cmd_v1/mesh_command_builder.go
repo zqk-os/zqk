@@ -18,6 +18,8 @@ func NewMeshCommandBuilder() *cobra.Command {
 	help.AddExample("Inspect available capacity and resources in the mesh marketplace", "%s mesh market")
 	help.AddExample("Advertise local agent seat or compute capacity to peer nodes", "%s mesh advertise compute --amount 4.0 --units cores")
 	help.AddExample("Lease a capability or agent seat from a remote provider", "%s mesh lease res-agent-qa --from kernel-peer-alpha --duration 1h")
+	help.AddExample("Inspect multi-cluster partition causality and detect forks or equivocation", "%s mesh quorum --input partitions.json --format json")
+	help.AddExample("Arbitrate split-brain fork proposals and commit with transactional rollback", "%s mesh reconcile --input proposals.json --total-nodes 5 --apply-state-file cluster_state.json")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()

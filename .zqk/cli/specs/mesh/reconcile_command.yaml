@@ -1,0 +1,45 @@
+$schema: ../_schemas/command_spec.schema.json
+name: reconcile
+short: Arbitrate split-brain fork proposals via majority quorum with transactional rollback
+description: |
+  Reads a JSON or YAML batch of fork proposals (from a file or '-' for stdin),
+  arbitrates a deterministic winner via pkg/consensus.SplitBrainReconciler using
+  strict majority quorum ((total-nodes/2)+1), and optionally commits the winning
+  state and healed vector clock atomically to a state file under a transactional
+  checkpoint/rollback boundary.
+args:
+  type: no_args
+flags:
+  - name: input
+    shorthand: i
+    type: string
+    description: "Path to JSON or YAML fork proposals file ('-' for stdin)"
+  - name: total-nodes
+    shorthand: n
+    type: int
+    default: 0
+    description: "Total cluster nodes used to compute strict majority quorum (>= 1)"
+  - name: dry-run
+    type: bool
+    default: false
+    description: "Preview arbitration decision without mutating --apply-state-file"
+  - name: apply-state-file
+    type: string
+    description: "Optional JSON state file to update atomically with checkpoint/rollback protection"
+  - name: format
+    shorthand: f
+    type: string
+    default: table
+    description: "Output format: table, json, yaml"
+help:
+  examples:
+    - comment: "Preview split-brain arbitration without mutating state"
+      command: "%s mesh reconcile --input proposals.json --total-nodes 5 --dry-run"
+    - comment: "Arbitrate and atomically commit winning state with rollback protection"
+      command: "%s mesh reconcile --input proposals.json --total-nodes 5 --apply-state-file cluster_state.json --format json"
+    - comment: "Arbitrate proposals from stdin and output YAML"
+      command: "%s mesh reconcile -i - -n 3 -f yaml"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

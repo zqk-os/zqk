@@ -134,6 +134,16 @@ func DefaultDaemonSpecs() []*DaemonSpec {
 			},
 		},
 		{
+			Name:          "privileged-broker",
+			Description:   "ZQK Privileged Capability Broker Unix-Socket Daemon",
+			Command:       []string{"broker", "serve", "--quiet"},
+			DesiredState:  DesiredStateDisabled,
+			RestartPolicy: RestartPolicyOnFailure,
+			MaxRestarts:   10,
+			BackoffMin:    500 * time.Millisecond,
+			BackoffMax:    30 * time.Second,
+		},
+		{
 			Name:          "fswatcher",
 			Description:   "ZQK Filesystem Object Watcher Daemon",
 			Command:       []string{"ambient", "daemon"},
