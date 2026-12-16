@@ -24,6 +24,27 @@ func IsTestCaseProven(tc map[string]any) bool {
 		return false
 	}
 	tStatus, _ := tc[objects.FieldKeyStatus].(string)
-	remOpen, _ := tc["remaining_open_count"].(int)
-	return IsCompleteStatus(tStatus) && remOpen == 0
+	remVal, hasRem := tc[objects.FieldKeyRemainingOpenCount]
+	if !hasRem {
+		return IsCompleteStatus(tStatus)
+	}
+	remOpen, ok := coerceNonNegInt(remVal)
+	return IsCompleteStatus(tStatus) && ok && remOpen == 0
+}
+
+func coerceNonNegInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, n >= 0
+	case int32:
+		return int(n), n >= 0
+	case int64:
+		return int(n), n >= 0
+	case float64:
+		return int(n), n >= 0 && n == float64(int(n))
+	case float32:
+		return int(n), n >= 0 && n == float32(int(n))
+	default:
+		return 0, false
+	}
 }

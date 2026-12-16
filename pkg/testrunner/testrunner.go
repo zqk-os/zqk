@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/process"
+	"github.com/zqk-os/zqk/pkg/rollback"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -294,7 +295,7 @@ func groupInvocations(invocations []CriterionInvocation, projectRoot string) []i
 	return batches
 }
 
-func transitionCriterionSuccess(
+func markCriterionComplete(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
 	sp storage.ObjectStorageProvider,
@@ -316,18 +317,107 @@ func transitionCriterionSuccess(
 		return updateErr
 	}
 	if wal, walErr := lifecycle.GetOrCreateLifecycleWAL(projectRoot); walErr == nil && wal != nil {
-		_ = lifecycle.AppendCriterionSatisfied(wal, critID, map[string]string{
+		if appErr := lifecycle.AppendCriterionSatisfied(wal, critID, map[string]string{
 			"test_case_id": testCaseID,
-		})
-		_ = wal.Sync()
+		}); appErr != nil {
+			logging.LogSwallowedError(appErr)
+		}
+		if syncErr := wal.Sync(); syncErr != nil {
+			logging.LogSwallowedError(syncErr)
+		}
 	}
-	getStorage := func(p string) (storage.ObjectStorageProvider, bool) {
+	return nil
+}
+
+func emitCriterionCompletionShockwaves(
+	ctx context.Context,
+	sp storage.ObjectStorageProvider,
+	projectRoot string,
+	passedCritIDs []string,
+) {
+	if len(passedCritIDs) == 0 {
+		return
+	}
+	getStorage := func(string) (storage.ObjectStorageProvider, bool) {
 		return sp, true
 	}
-	lifecycle.TryEmitForTestCasesContainingCriterion(ctx, projectRoot, critID, getStorage)
-	lifecycle.TryEmitForMilestonesContainingCriterion(ctx, projectRoot, critID, getStorage)
-	lifecycle.TryEmitForBacklogItemsContainingCriterion(ctx, projectRoot, critID, getStorage)
-	return nil
+	seen := make(map[string]struct{}, len(passedCritIDs))
+	for _, critID := range passedCritIDs {
+		if critID == "" {
+			continue
+		}
+		if _, ok := seen[critID]; ok {
+			continue
+		}
+		seen[critID] = struct{}{}
+		lifecycle.TryEmitForTestCasesContainingCriterion(ctx, projectRoot, critID, getStorage)
+		lifecycle.TryEmitForMilestonesContainingCriterion(ctx, projectRoot, critID, getStorage)
+		lifecycle.TryEmitForBacklogItemsContainingCriterion(ctx, projectRoot, critID, getStorage)
+	}
+}
+
+func captureTestRunRollbackSnapshot(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot, testCaseID string,
+	testCase map[string]any,
+) {
+	if projectRoot == "" || sp == nil || testCase == nil {
+		return
+	}
+	seen := make(map[string]struct{})
+	var refs []rollback.ObjectRef
+	addRef := func(kind, id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		refs = append(refs, rollback.ObjectRef{Kind: kind, ID: id})
+	}
+
+	addRef(objects.KindTestCase, testCaseID)
+	for _, cid := range lifecycle.StringRefsFromAny(testCase[objects.FieldKeyCriteriaRefs]) {
+		addRef(objects.KindCriteria, cid)
+	}
+	for _, rid := range lifecycle.StringRefsFromAny(testCase[objects.FieldKeyRequirementRefs]) {
+		addRef(objects.KindRequirement, rid)
+		if reqObj, err := sp.Read(ctx, secCtx, rid); err == nil && reqObj != nil {
+			for _, gid := range lifecycle.StringRefsFromAny(reqObj[objects.FieldKeyGoalRefs]) {
+				addRef(objects.KindGoal, gid)
+			}
+		}
+	}
+
+	states := make([]rollback.ObjectState, 0, len(refs))
+	for _, ref := range refs {
+		obj, err := sp.Read(ctx, secCtx, ref.ID)
+		if err != nil || obj == nil {
+			continue
+		}
+		states = append(states, rollback.ObjectState{
+			Kind:  ref.Kind,
+			ID:    ref.ID,
+			State: obj,
+		})
+	}
+	if len(states) == 0 {
+		return
+	}
+	scopeID := objects.KindTestCase + ":" + testCaseID + ":run"
+	if _, err := rollback.Capture(projectRoot, rollback.ScopeTypeLifecycle, scopeID, func() ([]rollback.ObjectState, error) {
+		return states, nil
+	}); err != nil {
+		logging.LogSwallowedError(err)
+		return
+	}
+	if retErr := rollback.Retain(projectRoot); retErr != nil {
+		logging.LogSwallowedError(retErr)
+	}
 }
 
 // ExecuteSubprocess executes a test invocation in an isolated subprocess with PGID and TMPDIR sandboxing.
@@ -450,19 +540,7 @@ func RunTestCase(
 	}
 
 	// Filter criteria if requested
-	if len(opts.CriteriaFilter) > 0 {
-		filterMap := make(map[string]bool)
-		for _, f := range opts.CriteriaFilter {
-			filterMap[strings.ToUpper(strings.TrimSpace(f))] = true
-		}
-		var filtered []CriterionInvocation
-		for _, inv := range invocations {
-			if filterMap[strings.ToUpper(inv.CriterionID)] {
-				filtered = append(filtered, inv)
-			}
-		}
-		invocations = filtered
-	}
+	invocations = filterInvocationsByCriteria(invocations, opts.CriteriaFilter)
 
 	result := &TestRunResult{
 		TestCaseID:    testCaseID,
@@ -472,47 +550,28 @@ func RunTestCase(
 	}
 
 	if opts.DryRun {
-		batches := groupInvocations(invocations, projectRoot)
-		for _, batch := range batches {
-			isBatchCandidate := len(batch.invocations) > 1 && batch.runner != "" && !opts.NoBatch
-			if isBatchCandidate {
-				critIDs := make([]string, len(batch.invocations))
-				for i, inv := range batch.invocations {
-					critIDs[i] = inv.CriterionID
-				}
-				batchCmd := BuildBatchCommand(batch.runner, critIDs)
-				result.BatchedExecution = true
-				for _, inv := range batch.invocations {
-					result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
-						CriterionID: inv.CriterionID,
-						Command:     batchCmd,
-						Passed:      false,
-						Batched:     true,
-					})
-				}
-				continue
-			}
-			for _, inv := range batch.invocations {
-				result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
-					CriterionID: inv.CriterionID,
-					Command:     inv.Command,
-					Passed:      false,
-				})
-			}
-		}
-		result.Status = "planned"
-		return result, nil
+		return buildDryRunResult(result, invocations, projectRoot, opts), nil
 	}
 
 	// Ensure test_case is in active or metrics_captured state
 	tcStatus, _ := testCase[objects.FieldKeyStatus].(string)
-	if tcStatus == "originated" || tcStatus == "draft" {
+	if tcStatus == objects.ObjectStatusOriginated || tcStatus == objects.ObjectStatusDraft {
 		testCase[objects.FieldKeyStatus] = objects.ObjectStatusActive
-		_ = sp.Update(pkgctx.WithLifecycleBreakGlass(ctx, "test runner active activation"), secCtx, testCaseID, testCase)
+		if err := sp.Update(pkgctx.WithLifecycleBreakGlass(ctx, "test runner active activation"), secCtx, testCaseID, testCase); err != nil {
+			logging.LogSwallowedError(err)
+		} else {
+			tcStatus = objects.ObjectStatusActive
+		}
 	}
 
-	// Seed remaining_open_count if unset
-	_ = lifecycle.SeedRemainingOpenCountFromMembers(ctx, sp, testCaseID, false)
+	// Capture rollback snapshot before mutating criteria / test_case / requirement / goal state.
+	captureTestRunRollbackSnapshot(ctx, secCtx, sp, projectRoot, testCaseID, testCase)
+
+	// Reconcile remaining_open_count against actual non-terminal criteria before execution so
+	// demoted or newly added criteria never leave a stale 0 count.
+	if seedErr := lifecycle.SeedRemainingOpenCountFromMembers(ctx, sp, testCaseID, true); seedErr != nil {
+		logging.LogSwallowedError(seedErr)
+	}
 
 	batches := groupInvocations(invocations, projectRoot)
 	perTestTimeout := opts.Timeout
@@ -520,65 +579,99 @@ func RunTestCase(
 		perTestTimeout = 5 * time.Minute
 	}
 
+	passedCritIDs := executeTestBatches(ctx, secCtx, sp, projectRoot, testCaseID, batches, perTestTimeout, opts, result)
+
+	// Emit shockwaves only after all criteria in this run have finished evaluating.
+	emitCriterionCompletionShockwaves(ctx, sp, projectRoot, passedCritIDs)
+
+	switch {
+	case result.PassedCriteria == result.TotalCriteria && result.TotalCriteria > 0:
+		result.Status = "passed"
+	case result.PassedCriteria > 0:
+		result.Status = "partial"
+	default:
+		result.Status = "failed"
+	}
+
+	finalizeTestCaseCompletion(ctx, secCtx, sp, projectRoot, testCaseID, tcStatus, testCase, result)
+
+	logger := logging.GetLoggerFromProfile("system")
+	logging.Fluent(logger).Info(fmt.Sprintf(
+		"Test runner finished for %s: %d/%d criteria passed (test_case complete=%v, req complete=%v)",
+		testCaseID, result.PassedCriteria, result.TotalCriteria, result.TestCaseCompleted, result.RequirementCompleted,
+	)).Log()
+
+	return result, nil
+}
+
+func filterInvocationsByCriteria(invocations []CriterionInvocation, criteriaFilter []string) []CriterionInvocation {
+	if len(criteriaFilter) == 0 {
+		return invocations
+	}
+	filterMap := make(map[string]bool, len(criteriaFilter))
+	for _, f := range criteriaFilter {
+		filterMap[strings.ToUpper(strings.TrimSpace(f))] = true
+	}
+	var filtered []CriterionInvocation
+	for _, inv := range invocations {
+		if filterMap[strings.ToUpper(inv.CriterionID)] {
+			filtered = append(filtered, inv)
+		}
+	}
+	return filtered
+}
+
+func buildDryRunResult(result *TestRunResult, invocations []CriterionInvocation, projectRoot string, opts RunOptions) *TestRunResult {
+	batches := groupInvocations(invocations, projectRoot)
 	for _, batch := range batches {
 		isBatchCandidate := len(batch.invocations) > 1 && batch.runner != "" && !opts.NoBatch
-
 		if isBatchCandidate {
 			critIDs := make([]string, len(batch.invocations))
 			for i, inv := range batch.invocations {
 				critIDs[i] = inv.CriterionID
 			}
 			batchCmd := BuildBatchCommand(batch.runner, critIDs)
-			batchInv := CriterionInvocation{
-				CriterionID:      strings.Join(critIDs, ","),
-				Command:          batchCmd,
-				RunnerExecutable: batch.runner,
-				Dir:              batch.invocations[0].Dir,
-				Env: append(batch.invocations[0].Env,
-					"ZQK_TEST_BATCH=1",
-					fmt.Sprintf("ZQK_TEST_CRITERIA=%s", strings.Join(critIDs, " ")),
-				),
+			result.BatchedExecution = true
+			for _, inv := range batch.invocations {
+				result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
+					CriterionID: inv.CriterionID,
+					Command:     batchCmd,
+					Passed:      false,
+					Batched:     true,
+				})
 			}
+			continue
+		}
+		for _, inv := range batch.invocations {
+			result.CriteriaResults = append(result.CriteriaResults, CriterionRunResult{
+				CriterionID: inv.CriterionID,
+				Command:     inv.Command,
+				Passed:      false,
+			})
+		}
+	}
+	result.Status = "planned"
+	return result
+}
 
-			subCtx, cancel := context.WithTimeout(ctx, perTestTimeout)
-			batchRes := ExecuteSubprocess(subCtx, batchInv)
-			cancel()
-
-			if batchRes.Passed {
-				result.BatchedExecution = true
-				for _, inv := range batch.invocations {
-					cr := CriterionRunResult{
-						CriterionID: inv.CriterionID,
-						Command:     batchCmd,
-						Passed:      true,
-						ExitCode:    batchRes.ExitCode,
-						Stdout:      batchRes.Stdout,
-						Stderr:      batchRes.Stderr,
-						Duration:    batchRes.Duration,
-						Batched:     true,
-					}
-					result.CriteriaResults = append(result.CriteriaResults, cr)
-					result.PassedCriteria++
-					if err := transitionCriterionSuccess(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID); err != nil {
-						cr.Passed = false
-						cr.Error = fmt.Sprintf("failed to update criterion status: %v", err)
-						result.CriteriaResults[len(result.CriteriaResults)-1] = cr
-						result.PassedCriteria--
-						result.FailedCriteria++
-					}
-				}
+func executeTestBatches(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot, testCaseID string,
+	batches []invocationBatch,
+	perTestTimeout time.Duration,
+	opts RunOptions,
+	result *TestRunResult,
+) []string {
+	var passedCritIDs []string
+	for _, batch := range batches {
+		isBatchCandidate := len(batch.invocations) > 1 && batch.runner != "" && !opts.NoBatch
+		if isBatchCandidate {
+			if batchPassed, batchPassedIDs := runBatchInvocation(ctx, secCtx, sp, projectRoot, testCaseID, batch, perTestTimeout, result); batchPassed {
+				passedCritIDs = append(passedCritIDs, batchPassedIDs...)
 				continue
 			}
-
-			// Batch runner failed -> graceful fallback to isolated single-criterion execution
-			result.BatchedExecution = true
-			result.FallbackTriggered = true
-			result.FallbackExitCode = batchRes.ExitCode
-			logger := logging.GetLoggerFromProfile("system")
-			logging.Fluent(logger).Warn(fmt.Sprintf(
-				"Batch criteria execution failed for runner %s (exit code %d); falling back to isolated single-criterion execution",
-				batch.runner, batchRes.ExitCode,
-			)).Log()
 		}
 
 		// Isolated single-criterion execution (standalone invocations or fallback)
@@ -590,54 +683,141 @@ func RunTestCase(
 
 			if runRes.Passed {
 				result.PassedCriteria++
-				if err := transitionCriterionSuccess(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID); err != nil {
+				if err := markCriterionComplete(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID); err != nil {
 					runRes.Passed = false
 					runRes.Error = fmt.Sprintf("failed to update criterion status: %v", err)
 					result.CriteriaResults[len(result.CriteriaResults)-1] = runRes
 					result.PassedCriteria--
 					result.FailedCriteria++
+				} else {
+					passedCritIDs = append(passedCritIDs, inv.CriterionID)
 				}
 			} else {
 				result.FailedCriteria++
 			}
 		}
 	}
+	return passedCritIDs
+}
 
-	if result.PassedCriteria == result.TotalCriteria && result.TotalCriteria > 0 {
-		result.Status = "passed"
-	} else if result.PassedCriteria > 0 {
-		result.Status = "partial"
-	} else {
-		result.Status = "failed"
+func runBatchInvocation(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot, testCaseID string,
+	batch invocationBatch,
+	perTestTimeout time.Duration,
+	result *TestRunResult,
+) (bool, []string) {
+	critIDs := make([]string, len(batch.invocations))
+	for i, inv := range batch.invocations {
+		critIDs[i] = inv.CriterionID
+	}
+	batchCmd := BuildBatchCommand(batch.runner, critIDs)
+	batchInv := CriterionInvocation{
+		CriterionID:      strings.Join(critIDs, ","),
+		Command:          batchCmd,
+		RunnerExecutable: batch.runner,
+		Dir:              batch.invocations[0].Dir,
+		Env: append(batch.invocations[0].Env,
+			"ZQK_TEST_BATCH=1",
+			fmt.Sprintf("ZQK_TEST_CRITERIA=%s", strings.Join(critIDs, " ")),
+		),
 	}
 
-	// Re-read test_case to check terminal completion and remaining counter
+	subCtx, cancel := context.WithTimeout(ctx, perTestTimeout)
+	batchRes := ExecuteSubprocess(subCtx, batchInv)
+	cancel()
+
+	if batchRes.Passed {
+		result.BatchedExecution = true
+		var passedCritIDs []string
+		for _, inv := range batch.invocations {
+			cr := CriterionRunResult{
+				CriterionID: inv.CriterionID,
+				Command:     batchCmd,
+				Passed:      true,
+				ExitCode:    batchRes.ExitCode,
+				Stdout:      batchRes.Stdout,
+				Stderr:      batchRes.Stderr,
+				Duration:    batchRes.Duration,
+				Batched:     true,
+			}
+			result.CriteriaResults = append(result.CriteriaResults, cr)
+			result.PassedCriteria++
+			if err := markCriterionComplete(ctx, secCtx, sp, projectRoot, testCaseID, inv.CriterionID); err != nil {
+				cr.Passed = false
+				cr.Error = fmt.Sprintf("failed to update criterion status: %v", err)
+				result.CriteriaResults[len(result.CriteriaResults)-1] = cr
+				result.PassedCriteria--
+				result.FailedCriteria++
+			} else {
+				passedCritIDs = append(passedCritIDs, inv.CriterionID)
+			}
+		}
+		return true, passedCritIDs
+	}
+
+	// Batch runner failed -> graceful fallback to isolated single-criterion execution
+	result.BatchedExecution = true
+	result.FallbackTriggered = true
+	result.FallbackExitCode = batchRes.ExitCode
+	logger := logging.GetLoggerFromProfile("system")
+	logging.Fluent(logger).Warn(fmt.Sprintf(
+		"Batch criteria execution failed for runner %s (exit code %d); falling back to isolated single-criterion execution",
+		batch.runner, batchRes.ExitCode,
+	)).Log()
+	return false, nil
+}
+
+func finalizeTestCaseCompletion(
+	ctx context.Context,
+	secCtx *pkgctx.SecurityContext,
+	sp storage.ObjectStorageProvider,
+	projectRoot, testCaseID, tcStatus string,
+	testCase map[string]any,
+	result *TestRunResult,
+) {
 	afterTC, readErr := sp.Read(ctx, secCtx, testCaseID)
 	if readErr == nil && afterTC != nil {
 		afterStatus, _ := afterTC[objects.FieldKeyStatus].(string)
+		openCount, totalCrit, allCriteriaTerminal := lifecycle.EvaluateTestCaseCriteriaProgress(ctx, sp, afterTC)
 		if remVal, ok := afterTC[objects.FieldKeyRemainingOpenCount]; ok {
-			if remInt, okInt := remVal.(int); okInt {
+			if remInt, okInt := lifecycle.CoerceNonNegInt(remVal); okInt {
 				result.RemainingOpenCount = remInt
+			} else {
+				result.RemainingOpenCount = openCount
 			}
+		} else {
+			result.RemainingOpenCount = openCount
 		}
-		if afterStatus != objects.ObjectStatusComplete && afterStatus != objects.ObjectStatusArchived && result.PassedCriteria == result.TotalCriteria && result.TotalCriteria > 0 && result.RemainingOpenCount == 0 {
+		if !allCriteriaTerminal && result.RemainingOpenCount == 0 && openCount > 0 {
+			result.RemainingOpenCount = openCount
+		}
+		if afterStatus != objects.ObjectStatusComplete &&
+			afterStatus != objects.ObjectStatusArchived &&
+			result.FailedCriteria == 0 &&
+			result.PassedCriteria > 0 &&
+			allCriteriaTerminal &&
+			totalCrit > 0 &&
+			result.RemainingOpenCount == 0 {
 			trustedCtx := pkgctx.WithLifecycleBreakGlass(pkgctx.WithAllowCoreObjectDelete(ctx), "test_runner all criteria passed and remaining count drained")
 			updates := map[string]any{
-				objects.FieldKeyStatus: objects.ObjectStatusComplete,
+				objects.FieldKeyStatus:             objects.ObjectStatusComplete,
+				objects.FieldKeyRemainingOpenCount: 0,
 			}
 			if uErr := sp.Update(trustedCtx, secCtx, testCaseID, updates); uErr == nil {
 				afterStatus = objects.ObjectStatusComplete
 				afterTC[objects.FieldKeyStatus] = objects.ObjectStatusComplete
 			}
 		}
-		result.TestCaseCompleted = (afterStatus == objects.ObjectStatusComplete)
+		result.TestCaseCompleted = (afterStatus == objects.ObjectStatusComplete && allCriteriaTerminal && result.FailedCriteria == 0)
 	}
 
-	// Check linked requirement and trigger shockwave if completed
 	reqRefs := lifecycle.StringRefsFromAny(testCase[objects.FieldKeyRequirementRefs])
 	if len(reqRefs) > 0 {
-		if result.TestCaseCompleted {
-			lifecycle.ApplyDependencyRefEvents(ctx, logging.NewEventLogger(ctx), sp, projectRoot, objects.KindTestCase, testCaseID, objects.ObjectStatusActive, objects.ObjectStatusComplete, afterTC)
+		if result.TestCaseCompleted && afterTC != nil {
+			lifecycle.ApplyDependencyRefEvents(ctx, logging.NewEventLogger(ctx), sp, projectRoot, objects.KindTestCase, testCaseID, tcStatus, objects.ObjectStatusComplete, afterTC)
 		}
 		reqObj, rErr := sp.Read(ctx, secCtx, reqRefs[0])
 		if rErr == nil && reqObj != nil {
@@ -645,14 +825,6 @@ func RunTestCase(
 			result.RequirementCompleted = (reqStatus == objects.ObjectStatusComplete)
 		}
 	}
-
-	logger := logging.GetLoggerFromProfile("system")
-	logging.Fluent(logger).Info(fmt.Sprintf(
-		"Test runner finished for %s: %d/%d criteria passed (test_case complete=%v, req complete=%v)",
-		testCaseID, result.PassedCriteria, result.TotalCriteria, result.TestCaseCompleted, result.RequirementCompleted,
-	)).Log()
-
-	return result, nil
 }
 
 // createEphemeralTmpDir creates a temporary directory with the given prefix and returns its path and a cleanup function.

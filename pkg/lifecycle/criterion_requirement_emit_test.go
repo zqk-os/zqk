@@ -34,6 +34,13 @@ func TestTryEmitAllCriteriaCompleteForRequirement_AppendsCriterionSatisfied(t *t
 		objects.FieldKeyKind:   objects.KindCriteria,
 		objects.FieldKeyStatus: statusComplete,
 	})
+	mustCreateCASVisible(t, realStorage, sysCtx, secCtx, map[string]any{
+		objects.FieldKeyID:              "TST-REQ-1",
+		objects.FieldKeyKind:            objects.KindTestCase,
+		objects.FieldKeyStatus:          statusComplete,
+		objects.FieldKeyRequirementRefs: []any{"REQ-TEST-001"},
+		objects.FieldKeyCriteriaRefs:    []any{"CRIT-REQ-1", "CRIT-REQ-2"},
+	})
 
 	getStorage := func(string) (storage.ObjectStorageProvider, bool) { return realStorage, true }
 
@@ -87,6 +94,13 @@ func TestTryEmitForRequirementsContainingCriterion_LoadsViaCriteriaRefsIndex(t *
 		objects.FieldKeyID:     "CRIT-REQ-LINK",
 		objects.FieldKeyKind:   objects.KindCriteria,
 		objects.FieldKeyStatus: statusComplete,
+	})
+	mustCreateCASVisible(t, realStorage, sysCtx, secCtx, map[string]any{
+		objects.FieldKeyID:              "TST-REQ-2",
+		objects.FieldKeyKind:            objects.KindTestCase,
+		objects.FieldKeyStatus:          statusComplete,
+		objects.FieldKeyRequirementRefs: []any{"REQ-TEST-002"},
+		objects.FieldKeyCriteriaRefs:    []any{"CRIT-REQ-LINK"},
 	})
 
 	getStorage := func(string) (storage.ObjectStorageProvider, bool) { return realStorage, true }

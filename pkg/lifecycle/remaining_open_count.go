@@ -32,11 +32,17 @@ func remainingOpenCountFrom(obj map[string]any) (int, bool) {
 	if !ok || v == nil {
 		return 0, false
 	}
-	n, ok := coerceNonNegInt(v)
+	n, ok := CoerceNonNegInt(v)
 	return n, ok
 }
 
 func coerceNonNegInt(v any) (int, bool) {
+	return CoerceNonNegInt(v)
+}
+
+// CoerceNonNegInt converts integer or whole-number float representations (e.g. int, int64, float64)
+// into a non-negative int. Returns (0, false) for negative, fractional, or non-numeric values.
+func CoerceNonNegInt(v any) (int, bool) {
 	switch n := v.(type) {
 	case int:
 		if n < 0 {
