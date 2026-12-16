@@ -144,6 +144,7 @@ const (
 	FieldKeyCommitHash                      = "commit_hash"
 	FieldKeyCommitHashes                    = "commit_hashes"
 	FieldKeyCommunicationPreferences        = "communication_preferences"
+	FieldKeyCompanionFiles                  = "companion_files"
 	FieldKeyCompanyName                     = "company_name"
 	FieldKeyCompletedAt                     = "completed_at"
 	FieldKeyCompletenessValidation          = "completeness_validation"

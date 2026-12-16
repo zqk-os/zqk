@@ -110,17 +110,8 @@ func VerifyWorkspaceSkillSeals(projectRoot string) (*WorkspaceSkillSealSummary, 
 			summary.FailedNames = append(summary.FailedNames, name)
 			continue
 		}
-		skillPath := filepath.Join(skillsDir, name, skillMarkdownFilename)
-		raw, readErr := fileutil.ReadFile(skillPath)
-		if readErr != nil {
-			summary.Failed = append(summary.Failed, WorkspaceSkillSealFailure{
-				Skill: name,
-				Error: readErr.Error(),
-			})
-			summary.FailedNames = append(summary.FailedNames, name)
-			continue
-		}
-		res := VerifySeal(string(raw))
+		skillDir := filepath.Join(skillsDir, name)
+		res := VerifySkillDir(skillDir)
 		if !res.Valid {
 			summary.Failed = append(summary.Failed, WorkspaceSkillSealFailure{
 				Skill: name,
