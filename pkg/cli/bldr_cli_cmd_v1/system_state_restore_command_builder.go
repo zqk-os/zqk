@@ -5,6 +5,7 @@ package bldr_cli_cmd_v1
 import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 )
 
 // NewSystemStateRestoreCommandBuilder creates a new system_state_restore command
@@ -14,13 +15,19 @@ func NewSystemStateRestoreCommandBuilder() *cobra.Command {
 	help := clipkg.DynamicHelpBuilder("Restore the Knowledge Kernel state from a compressed artifact")
 	help.WithDescriptionLines("Expands a state snapshot (.csnap) and writes it back to the process directory.")
 	help.WithDescriptionLines("")
-	help.WithDescriptionLines("This enforces the policy of treating the compressed snapshot as the")
-	help.WithDescriptionLines("only committable artifact, allowing full system restoration from it.")
-	help.WithDescriptionLines("")
-	help.WithDescriptionLines("  Restore system state")
-	help.WithDescriptionLines("  zqk system state-restore")
+	help.WithDescriptionLines("Supports both full kernel restoration and selective object imports with")
+	help.WithDescriptionLines("deterministic dry-run previews, explicit conflict policies (skip, overwrite,")
+	help.WithDescriptionLines("or error), and target-aware missing-reference diagnostics.")
+	help.AddExample("Restore system state", "%s system state-restore")
+	help.AddExample("Preview selective import without modifying storage", "%s system state-restore --input house-standards.csnap --dry-run --on-conflict skip")
+	help.AddExample("Abort if any imported object ID already exists in target kernel", "%s system state-restore --input house-standards.csnap --on-conflict error")
 	builder.WithHelpBuilder(help)
-	builder.WithCommonFlags(false, nil)
+	builder.AddStringFlag("input", "", ".zqk-state/system-state.csnap", "Path to read the compressed snapshot")
+	builder.AddBoolFlag("dry-run", "", false, "Preview created, updated, skipped, and conflicting objects without modifying storage")
+	builder.AddStringFlag("on-conflict", "", "overwrite", "Conflict policy for existing objects: skip, overwrite, or error")
+	builder.AddBoolFlag("prune", "", false, "Prune YAML under .zqk/process not present in the snapshot (skips core kernel kinds; default off)")
+	builder.AddBoolFlag("confirm-prune", "", false, "Required with --prune to actually delete non-core orphans (Kernel Mutation Pipeline)")
+	builder.WithCommonFlagsDefault(cli.AddCommonFlags)
 	cmd := builder.Build()
 	return cmd
 }

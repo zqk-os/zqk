@@ -147,6 +147,16 @@ Security-sensitive values stored under `.zqk/keystore/` are governed by explicit
 
 ---
 
+## Selective Object Transfer & Dry-Run Planner
+
+`pkg/storage/selective_transfer.go` provides deterministic, read-only planning for partial snapshot imports via `PlanSelectiveImport(ctx, target, incoming, policy)`:
+
+- **Conflict Policies (`ConflictPolicy`)**: `skip` preserves existing target IDs, `overwrite` replaces them, and `error` records collisions in `SelectiveImportPlan.Conflicts` so callers can abort atomically via `plan.ConflictError()` before mutating CAS.
+- **Deterministic Classification**: Incoming objects are deduplicated and sorted by ID into `Created`, `Updated`, `Skipped`, `Conflicts`, and `ObjectsToApply`, enabling reproducible `--dry-run` JSON/YAML/text previews.
+- **Target-Aware Missing-Reference Diagnostics**: Outgoing references extracted with `GetReferencedObjectIDs` are resolved first against the incoming snapshot, then memoized against target storage. References satisfied by the target kernel are reported in `ResolvedInTargetRefs`, while truly missing references are reported in `MissingRefs` and `MissingRefDiagnostics` (with sorted `ReferencedBy` lists).
+
+---
+
 ## Verification & Statement Coverage Invariant
 
 To guarantee absolute reliability across headless CI and distributed agent swarms, `pkg/storage` is governed by strict test verification rules:

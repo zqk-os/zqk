@@ -1,0 +1,18 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: roi
+short: Executive ROI telemetry summary (token savings, AST-verified closures, defect prevention)
+description: |-
+    Aggregate deterministic ROI telemetry from the Knowledge Kernel CAS and local
+    operational telemetry stores into a buyer-legible executive report.
+
+    Metrics included:
+      - Verified Closures: completed backlog items, priority plans, validated criteria, and AST/criteria-verified closure ratio
+      - Defect & Gate Prevention: resolved technical debt, active policies & validation rules, command metrics, and ambient rollup health
+      - Token-Budget Savings: zgrep compliance ratio and estimated tokens saved over the lookback window
+
+      Generate an ROI summary for the last 30 days (default)
+      zqk reports roi
+      Generate a Markdown ROI report for executive or PR summaries
+      zqk reports roi --format markdown --since 30d
+      Generate a machine-readable JSON ROI report since an RFC3339 timestamp
+      zqk reports roi --format json --since 2026-01-01T00:00:00Z

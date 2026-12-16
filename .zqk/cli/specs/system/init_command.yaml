@@ -46,9 +46,16 @@ flags:
     type: bool
     default: false
     description: Merge snapshot data with existing (snapshot mode only)
+  - name: on-conflict
+    type: string
+    default: overwrite
+    description: "Conflict policy when applying --seed objects: skip, overwrite, or error"
   - name: project-name
     type: string
     description: Project name (defaults to directory name)
+  - name: seed
+    type: string
+    description: Seed the initialized kernel from a portable compressed snapshot (.csnap) and run agent-onboard host projection
   - name: simple
     type: bool
     default: false
@@ -73,6 +80,10 @@ help:
   examples:
     - comment: Greenfield initialize in current directory
       command: '%s system init'
+    - comment: Seed new project from portable snapshot archive
+      command: '%s system init --seed house-standards.csnap'
+    - comment: Seed with skip conflict policy
+      command: '%s system init --seed house-standards.csnap --on-conflict skip'
     - comment: Declarative seed with answer file
       command: '%s system init --answer-file seed.yaml'
     - comment: Legacy existing project initialization
