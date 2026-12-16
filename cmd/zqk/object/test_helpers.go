@@ -28,10 +28,21 @@ var testEnvMu sync.Mutex
 
 var (
 	sharedCLIBinary   string
+	sharedCLIBinDir   string
 	sharedCLIBuildErr error
 	sharedCLIOnce     sync.Once
 	prewarmOnce       sync.Once
 )
+
+// CleanupSharedCLIBinary removes the temporary directory created by getSharedCLIBinary
+// when ZQK_SHARED_TEST_BIN was not supplied externally. Call from TestMain in packages
+// that invoke SetupTestEnvironment so shared ~75 MB test binaries are not leaked in TMPDIR.
+func CleanupSharedCLIBinary() {
+	if sharedCLIBinDir != "" {
+		_ = fileutil.RemoveAll(sharedCLIBinDir)
+		sharedCLIBinDir = ""
+	}
+}
 
 func prewarmGlobalsOnce(projectRoot string) {
 	prewarmOnce.Do(func() {
@@ -58,14 +69,34 @@ func getSharedCLIBinary(t *testing.T, projectRoot string) string {
 		buildCmd.Env = os.Environ()
 		output, err := buildCmd.CombinedOutput()
 		if err != nil {
+			_ = fileutil.RemoveAll(tmpBinDir)
+			sharedCLIBinary = ""
 			sharedCLIBuildErr = fmt.Errorf("failed to build CLI: %v\n%s", err, string(output))
 			return
 		}
+		sharedCLIBinDir = tmpBinDir
 	})
 	if sharedCLIBuildErr != nil {
 		t.Fatalf("global build failure: %v", sharedCLIBuildErr)
 	}
 	return sharedCLIBinary
+}
+
+// linkOrCopySharedCLIBinary places the shared CLI binary at targetPath without duplicating
+// ~75 MB per temp test project: hard-links on the same filesystem (0 extra bytes, preserves
+// executable basename for zqk-admin checks), falling back to copying across filesystems.
+func linkOrCopySharedCLIBinary(t *testing.T, sharedBin, targetPath string) {
+	t.Helper()
+	if err := fileutil.Link(sharedBin, targetPath); err == nil {
+		return
+	}
+	data, err := fileutil.ReadFile(sharedBin)
+	if err != nil {
+		t.Fatalf("failed to read shared CLI binary: %v", err)
+	}
+	if err := fileutil.WriteExecutableFile(targetPath, data); err != nil { //nolint:gosec // test binary needs execution permissions
+		t.Fatalf("failed to write CLI binary to temp dir: %v", err)
+	}
 }
 
 // TestEnvironment holds the test environment configuration
@@ -244,18 +275,12 @@ func SetupTestEnvironment(t *testing.T) *TestEnvironment {
 		}
 	}
 
-	// Always build/copy CLI from projectRoot. Scheduler-injected ZQK_TEST_CLI_BINARY can point at a
+	// Always build/link CLI from projectRoot. Scheduler-injected ZQK_TEST_CLI_BINARY can point at a
 	// daemon binary that predates the Local CI workdir checkout (e.g. template --output - semantics).
 	// draft-plane / Local CI binary-SHA parity.
 	sharedBin := getSharedCLIBinary(t, projectRoot)
 	cliBinary := filepath.Join(tmpDir, "zqk-admin")
-	data, err := fileutil.ReadFile(sharedBin)
-	if err != nil {
-		t.Fatalf("failed to read shared CLI binary: %v", err)
-	}
-	if err := fileutil.WriteExecutableFile(cliBinary, data); err != nil { //nolint:gosec // test binary needs execution permissions
-		t.Fatalf("failed to write CLI binary to temp dir: %v", err)
-	}
+	linkOrCopySharedCLIBinary(t, sharedBin, cliBinary)
 
 	// Stream-backed kinds and segment resolution use path alias cache (prefix:streams/<kind>).
 	storage.BuildPathAliasCacheForProject(tmpDir)

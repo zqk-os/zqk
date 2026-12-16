@@ -32,13 +32,12 @@ func cleanupStorageTestRoot(t *testing.T, tmpDir string, storageProvider storage
 	t.Cleanup(func() {
 		cli.UnregisterStorageForProjectRoot(tmpDir)
 		storagepkg.ShutdownHashRegistriesForProjectTesting(tmpDir)
-		fs, ok := nildecode.DecodeNonNilPayload[*storagepkg.FileObjectStorage](storageProvider)
-		if !ok {
-			return
+		if fs, ok := nildecode.DecodeNonNilPayload[*storagepkg.FileObjectStorage](storageProvider); ok {
+			if err := storagepkg.RunProjectTestTeardown(storagepkg.TempProjectTeardown(tmpDir, fs)); err != nil {
+				t.Logf("project test teardown: %v", err)
+			}
 		}
-		if err := storagepkg.RunProjectTestTeardown(storagepkg.TempProjectTeardown(tmpDir, fs)); err != nil {
-			t.Logf("project test teardown: %v", err)
-		}
+		_ = fileutil.RemoveAll(tmpDir)
 	})
 }
 

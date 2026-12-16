@@ -242,16 +242,10 @@ func setupCLITestEnvironmentForComprehensive(t *testing.T) (tmpDir, cliBinary st
 		}
 	}
 
-	// Copy the pre-built shared CLI binary
+	// Link (or copy across FS) the pre-built shared CLI binary
 	sharedBin := getSharedCLIBinary(t, projectRoot)
 	cliBinary = filepath.Join(tmpDir, "zqk-admin")
-	data, err := fileutil.ReadFile(sharedBin)
-	if err != nil {
-		t.Fatalf("failed to read shared CLI binary: %v", err)
-	}
-	if err := fileutil.WriteFile(cliBinary, data, paths.DirPerm755); err != nil { //nolint:gosec // test binary needs execution permissions
-		t.Fatalf("failed to write CLI binary to temp dir: %v", err)
-	}
+	linkOrCopySharedCLIBinary(t, sharedBin, cliBinary)
 
 	return tmpDir, cliBinary
 }

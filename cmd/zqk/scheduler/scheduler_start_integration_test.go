@@ -82,6 +82,9 @@ func TestSchedulerStart_EndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create workspace: %v", err)
 	}
+	t.Cleanup(func() {
+		_ = fileutil.RemoveAll(workspace)
+	})
 
 	if err := fileutil.EnsureDir(filepath.Join(workspace, paths.ProjectDataDir)); err != nil {
 		t.Fatalf("create workspace .zqk: %v", err)
@@ -169,6 +172,11 @@ cli:
 		"ZQK_API_KEY=" + pkgctx.TestHarnessAccountID,
 	}
 
+	var daemonPID int
+	t.Cleanup(func() {
+		schedulerE2ETeardown(t, binaryPath, workspace, scenarioRoot, env, daemonPID)
+	})
+
 	startCmd := execwrap.Command(binaryPath, "scheduler", "start", "--test-id="+t.Name())
 	zqkenv.WireExecForIsolatedProjectWithExtras(startCmd, scenarioRoot, extras...)
 
@@ -187,9 +195,7 @@ cli:
 	if !strings.Contains(statusStr, "running") && !strings.Contains(statusStr, "PID") {
 		t.Logf("scheduler status output (check manually): %s", statusOut)
 	}
-	daemonPID := parseSchedulerStatusDaemonPID(statusStr)
-
-	defer schedulerE2ETeardown(t, binaryPath, workspace, scenarioRoot, env, daemonPID)
+	daemonPID = parseSchedulerStatusDaemonPID(statusStr)
 
 	t.Log("Scheduler started and verified running")
 }
