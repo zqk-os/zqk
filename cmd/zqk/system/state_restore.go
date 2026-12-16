@@ -25,6 +25,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/kernelcas"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/storage/filecas"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -203,10 +204,19 @@ func renderStateRestoreDryRun(cmd *cobra.Command, plan *storage.SelectiveImportP
 	return nil
 }
 
+// selectiveRestoreTarget is the storage surface selective restore needs: provider
+// reads for import planning, raw CAS writes, and CAS path resolution for prune
+// bookkeeping. *storage.FileObjectStorage satisfies it.
+type selectiveRestoreTarget interface {
+	storage.ObjectStorageProvider
+	WriteObjectRaw(ctx context.Context, kind, id string, data []byte) error
+	GetContentAddressableStorage(kind string) (*filecas.ContentAddressableStorage, error)
+}
+
 func applySelectiveSnapshotToStorage(
 	ctx context.Context,
 	projectRoot string,
-	storageProvider *storage.FileObjectStorage,
+	storageProvider selectiveRestoreTarget,
 	expanded []map[string]any,
 	conflictPolicy storage.ConflictPolicy,
 	cmd *cobra.Command,
@@ -251,7 +261,7 @@ func applySelectiveSnapshotToStorage(
 			cas, casErr := storageProvider.GetContentAddressableStorage(kind)
 			if casErr == nil && cas != nil {
 				if filePath, fpErr := cas.GetFilePathForID(id); fpErr == nil && filePath != "" {
-					_ = concurrency.RunInLock(&expectedPathsMutex, func() error {
+					return concurrency.RunInLock(&expectedPathsMutex, func() error {
 						expectedPaths[filePath] = true
 						return nil
 					})

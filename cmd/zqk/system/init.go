@@ -212,7 +212,9 @@ func createProjectDataDir(projectDataDir string, force bool) error {
 	if force {
 		// Clean stale runtime socket and PID files on forced init
 		runDir := filepath.Join(projectDataDir, paths.RunSubdir)
-		_ = fileutil.RemoveAll(runDir)
+		if err := fileutil.RemoveAll(runDir); err != nil {
+			return errfmt.Newf("clean stale runtime dir %s", runDir).Wrap(err)
+		}
 	}
 
 	// Create subdirectories: canonical .zqk layout (logs, metrics, cache, scheduler, wal) with clear separation.
@@ -318,30 +320,37 @@ updated_at: %s
 	for _, legName := range legacyNames {
 		legPath := filepath.Join(accountsDir, legName)
 		if data, err := fileutil.ReadFile(legPath); err == nil {
-			_ = cas.Create(accID, data)
-			_ = fileutil.Remove(legPath)
+			// Keep the legacy file when migration into CAS fails so no account data is lost.
+			if createErr := cas.Create(accID, data); createErr != nil {
+				continue
+			}
+			if rmErr := fileutil.Remove(legPath); rmErr != nil {
+				return errfmt.Newf("remove migrated legacy account file %s", legPath).Wrap(rmErr)
+			}
 		}
 	}
 
 	if hash, err := cas.GetIndex().GetHash(accID); err == nil && hash != "" {
-		ensureProjectSignedCredential(projectRoot, accID)
-		return nil
+		return ensureProjectSignedCredential(projectRoot, accID)
 	}
 	if err := cas.Create(accID, []byte(content)); err != nil {
 		return err
 	}
-	ensureProjectSignedCredential(projectRoot, accID)
-	return nil
+	return ensureProjectSignedCredential(projectRoot, accID)
 }
 
 // ensureProjectSignedCredential writes a signed project-local credential envelope when the
 // credentials file is absent, unsigned (e.g. legacy v0.11.11 bare ACC-* token), or fails
 // verification for projectRoot (#2699). Existing valid signed envelopes are preserved.
-func ensureProjectSignedCredential(projectRoot, accID string) {
+func ensureProjectSignedCredential(projectRoot, accID string) error {
 	credPath := paths.CredentialsPath(projectRoot)
-	if authcred.NeedsSignedCredentialUpgrade(credPath, projectRoot) {
-		_ = authcred.WriteSignedCredential(credPath, projectRoot, accID, 0)
+	if !authcred.NeedsSignedCredentialUpgrade(credPath, projectRoot) {
+		return nil
 	}
+	if err := authcred.WriteSignedCredential(credPath, projectRoot, accID, 0); err != nil {
+		return errfmt.Newf("write signed project credential %s", credPath).Wrap(err)
+	}
+	return nil
 }
 
 func buildProjectConfigContent(projectName, template string) string {
