@@ -86,8 +86,8 @@ zqk ci init
 # Launch the visual web studio
 zqk ui -w
 
-# Wire up MCP for Cursor / Claude Code
-zqk mcp ensure
+# Detect IDE/agent host, prime rules, & seat agent (add `zqk mcp install` for MCP JSON or `zqk mcp ensure` for TCP daemon)
+zqk system agent-onboard
 
 # Autonomously claim and execute work
 zqk do
@@ -180,7 +180,7 @@ ZQK provides the missing infrastructure layer between your LLMs and your code:
 
 - **Git-Like Task Truth:** Goals, requirements, acceptance criteria, and backlog items are versioned, verifiable graph objects—not transient LLM prompts.
 - **Fail-Closed AST Verification Gates:** Code changes must satisfy structural AST checks and automated test suites before work units can transition to done.
-- **1-Command Universal MCP Discovery:** Wire up local kernel context to Cursor or Claude Code instantly via Model Context Protocol (`zqk mcp ensure` / `zqk mcp proxy`).
+- **1-Command Host & MCP Setup:** Auto-detect Cursor, Claude Code, Cline, Windsurf, Gemini, or Ollama via `zqk system agent-onboard`, with optional `zqk mcp install` (IDE MCP JSON) and `zqk mcp ensure` (persistent TCP daemon).
 - **Token-Budgeted Polyglot Search (`zqk grep` / `zgrep`):** Fast trigram-indexed and 13-language polyglot zero-CGO AST search (Go, TypeScript/JS, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, Shell) with strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing) to prevent context blowouts.
 - **Real-Time Visual Web Studio:** Interactive Gantt timelines, DAG dependency trees, and live task tracking with zero cloud dependencies (`zqk ui -w`).
 

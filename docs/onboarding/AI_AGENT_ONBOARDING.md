@@ -4,9 +4,33 @@ Welcome. This document outlines the operational directives, seating configuratio
 
 ---
 
+## ⚡ Unified One-Command Host Setup (`zqk system agent-onboard`)
+
+Start with **`zqk system agent-onboard`** as the primary one-command setup path for any IDE or agent host:
+
+```bash
+# Primary: detect IDE/agent host, seed agent seating, prime directives, & run smoke check
+zqk system agent-onboard
+
+# Preview or restrict host setup:
+zqk system agent-onboard --detect-only --format json   # Inspect detected hosts without writing
+zqk system agent-onboard --dry-run --format json       # Preview planned writes
+zqk system agent-onboard --headless --format json      # Headless / CI (Vector B: AGENTS.md only)
+```
+
+**When to use `zqk mcp install` vs. `zqk mcp ensure`:**
+
+| Command | Role | When You Need It |
+| :--- | :--- | :--- |
+| **`zqk system agent-onboard`** | **Primary host setup** | Always run first. Auto-detects Cursor, Claude Code, Cline, Windsurf, Gemini/Antigravity, and Ollama; seeds default seating; writes missing vendor directives (`.agents/AGENTS.md`, `.cursorrules`, `CLAUDE.md`); and writes `.zqk/agent-runtime/agent_workspace_sync.json`. |
+| **`zqk mcp install`** | **Native IDE MCP JSON writer** | Run when you need to generate or refresh native IDE MCP config files (`.cursor/mcp.json`, `.mcp.json`, Claude Desktop, Windsurf, Cline/Roo Code). Supports `--dry-run`, `--host <ids>`, `--global`, and `--all`. Restart your IDE afterward. |
+| **`zqk mcp ensure`** | **Persistent TCP MCP daemon** | Run when you want a background TCP MCP daemon (`--tcp 127.0.0.1:8443`) for studio hot-reload or persistent adapters (`zqk mcp cursor-adapter` / `zqk mcp ide-adapter`) that survive `bin/zqk` rebuilds. Run `zqk mcp doctor` to verify handshakes. |
+
+---
+
 ## 🔌 Agent Seating & Connection Matrix
 
-ZQK is built to interface seamlessly with any AI agent via the Model Context Protocol (MCP) or direct CLI execution. See the [Per-Vendor Onboarding Asset Location Matrix](./VENDOR_LOCATION_MATRIX.md) for the complete map of `.claude/`, `.agent/`, `.cursor/`, `.ide/`, `.mcp.json`, root `AGENTS.md` / `CLAUDE.md`, and kernel-canonical `.zqk/skills/` paths. Choose your host below:
+After running `zqk system agent-onboard`, see the [Per-Vendor Onboarding Asset Location Matrix](./VENDOR_LOCATION_MATRIX.md) for the complete map of `.claude/`, `.agent/`, `.cursor/`, `.ide/`, `.mcp.json`, root `AGENTS.md` / `CLAUDE.md`, and `.zqk/skills/` paths. Host-specific MCP details:
 
 ### 1. Cursor
 - **Directives:** Cursor automatically reads `.agents/AGENTS.md` and `.cursorrules` in your project root.
@@ -62,10 +86,7 @@ ZQK is built to interface seamlessly with any AI agent via the Model Context Pro
   zqk workflow whats-next --format json
   zqk do <bli-id>
   ```
-- **TCP Loopback Proxy:** If your swarm runner connects via TCP instead of stdio:
-  ```bash
-  zqk mcp proxy --tcp 127.0.0.1:8443
-  ```
+- **TCP Loopback Daemon & Adapter:** If your host or swarm runner connects via TCP instead of stdio, start the persistent daemon with `zqk mcp ensure --tcp 127.0.0.1:8443` and attach with `zqk mcp ide-adapter --tcp 127.0.0.1:8443` (or `zqk mcp cursor-adapter` for Cursor).
 
 ---
 

@@ -239,7 +239,7 @@ See [Polyglot AST Grep Guide](../guides/POLYGLOT_AST_GREP_GUIDE.md) and [CLI Gre
 2. `zqk new <kind>` — mint goals, priority plans, requirements, or atomic backlog items (`zqk new goal`, `zqk new plan`, `zqk new req`, `zqk new bli`).
 3. `zqk ci init` — scaffold zero-config GitHub Actions CI/CD and Homebrew formula.
 4. `zqk swarm dispatch` — one-click autonomous worker swarm dispatch with token budgeting and AST verification.
-5. `zqk mcp install` then optionally `zqk mcp ensure --tcp 127.0.0.1:8443`.
+5. `zqk system agent-onboard` (primary 1-command host setup); use `zqk mcp install` if writing/updating IDE MCP JSON configs, and `zqk mcp ensure --tcp 127.0.0.1:8443` only when you want the persistent background TCP MCP daemon.
 6. `zqk run <url|file>` — run a portable agent swarm package.
 7. `zqk state stream --dashboard` — stream live change journal mutations and CPCP status with the visual seismograph.
 8. `zqk state tree` — inspect the live knowledge graph hierarchy.
