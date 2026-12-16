@@ -516,12 +516,13 @@ func findIndentBlockEnd(sanitized []string, startIdx int) int {
 func measureIndentWidth(line string) int {
 	width := 0
 	for i := 0; i < len(line); i++ {
-		if line[i] == ' ' {
+		switch line[i] {
+		case ' ':
 			width++
-		} else if line[i] == '\t' {
+		case '\t':
 			width += polyglotPyTabWidth
-		} else {
-			break
+		default:
+			return width
 		}
 	}
 	return width

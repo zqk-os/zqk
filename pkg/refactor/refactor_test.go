@@ -390,6 +390,8 @@ func TestASTCompliance(t *testing.T) {
 		"go_impact.go",
 		"go_move_edit.go",
 		"go_provider.go",
+		"polyglot_provider.go",
+		"polyglot_provider_test.go",
 		"registry.go",
 		"types.go",
 	}
