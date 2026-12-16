@@ -276,14 +276,23 @@ func SeedRemainingOpenCountFromMembers(ctx context.Context, provider storage.Obj
 	if err != nil {
 		return err
 	}
+	totalMembers := 0
 	n := 0
 	for _, obj := range result.Objects {
 		id, _ := obj[objects.FieldKeyID].(string)
+		if id == emptyValue {
+			continue
+		}
+		totalMembers++
 		st, _ := obj[objects.FieldKeyStatus].(string)
-		if id == emptyValue || isBacklogItemTerminalStatus(st) {
+		if isBacklogItemTerminalStatus(st) {
 			continue
 		}
 		n++
+	}
+	if totalMembers == 0 {
+		// Do not seed remaining_open_count=0 on an empty priority_plan (prevents vacuous completion).
+		return nil
 	}
 	return ensureRemainingOpenCount(ctx, provider, containerID, n)
 }

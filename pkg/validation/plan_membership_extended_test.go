@@ -126,7 +126,8 @@ func TestLinkedBacklogItemsEvaluation(t *testing.T) {
 		t.Errorf("expected false when DependentsLookup returns nil")
 	}
 
-	// Valid empty dependents
+	// Valid empty dependents: ready-or-later and none-in-progress remain vacuous true,
+	// whereas all-terminal fails closed because an empty plan cannot claim completion.
 	optsEmpty := &ValidationOptions{
 		DependentsLookup: func(id string) []string {
 			return []string{}
@@ -135,8 +136,8 @@ func TestLinkedBacklogItemsEvaluation(t *testing.T) {
 			return objects.ObjectStatusComplete, nil
 		},
 	}
-	if !LinkedBacklogItemsAllTerminal("PLAN-1", optsEmpty, nil) {
-		t.Errorf("expected true when empty dependents")
+	if LinkedBacklogItemsAllTerminal("PLAN-1", optsEmpty, nil) {
+		t.Errorf("expected false for LinkedBacklogItemsAllTerminal when empty dependents")
 	}
 	if !LinkedBacklogItemsAllReadyOrLater("PLAN-1", optsEmpty, nil) {
 		t.Errorf("expected true when empty dependents")

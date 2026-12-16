@@ -197,10 +197,11 @@ const (
 	// PrecondNoLinkedBacklogInProgressOrComplete enforces active (shovel-ready) constraints:
 	PrecondNoLinkedBacklogInProgressOrComplete = "no linked backlog_items referencing this plan are in progress or complete"
 	// PrecondLinkedBacklogAllTerminal gates priority_plan status=complete (hold + →complete):
-	// planned/in_progress/exploring children must not coexist with a complete plan.
-	// Vacuous true when no BLI dependents. Fail-closed without lookups.
-	// TRACK: was complete with 9 planned L1–L10 BLIs.
+	// at least one linked backlog_item must reference this plan and all linked backlog_items
+	// must be terminal. Fail-closed without lookups or when zero linked BLIs exist.
 	PrecondLinkedBacklogAllTerminal = "all linked backlog_items referencing this plan are terminal"
+	// ExplanationLinkedBacklogEmptyPlan explains why PrecondLinkedBacklogAllTerminal fails on an empty plan.
+	ExplanationLinkedBacklogEmptyPlan = "no linked backlog_items reference this plan via priority_plan_ref; add and complete at least one backlog_item or cancel the plan"
 	// PrecondWorkflowConstraintsIfSet gates priority_plan seal when workflow_ref is present:
 	// the referenced workflow must exist, be kind workflow, and enabled. Vacuous true when unset.
 	// Must match the lifecycle YAML token (case-insensitive). TRACK
