@@ -1,0 +1,33 @@
+$schema: ../../_schemas/command_spec.schema.json
+name: show <id>
+short: Inspect a signed privileged capability grant (CGR-...)
+description: |
+  Displays full metadata, constraints, computed lifecycle status (active,
+  consumed, expired, revoked), and Ed25519 cryptographic signature verification
+  status for a single signed capability grant (CGR-...). Loads trusted Ed25519
+  public keys from .zqk/guard/trusted_keys/*.pub and any --trusted-key paths to
+  verify the grant signature. Fails closed on blank, non-CGR, or unknown grant
+  IDs, corrupt grant files, or tampered Ed25519 signatures. Never prints private
+  key material.
+args:
+  type: exact
+  count: 1
+flags:
+  - name: trusted-key
+    type: stringSlice
+    description: "Path to a trusted Ed25519 public key file (repeatable)"
+  - name: json
+    type: bool
+    description: "Output grant inspection report in JSON format"
+help:
+  examples:
+    - comment: "Inspect a signed capability grant"
+      command: "%s broker grants show CGR-1730000000-abcd1234"
+    - comment: "Inspect and verify a grant against an explicit public key as JSON"
+      command: "%s broker grants show CGR-1730000000-abcd1234 --trusted-key ~/.zqk-keys/approver.pub --json"
+    - comment: "Inspect a grant in YAML format"
+      command: "%s broker grants show CGR-1730000000-abcd1234 --format yaml"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

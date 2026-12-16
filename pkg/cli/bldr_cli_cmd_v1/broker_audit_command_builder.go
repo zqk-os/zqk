@@ -20,6 +20,7 @@ func NewBrokerAuditCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("incomplete (fail closed).")
 	help.AddExample("Verify the broker audit hash chain", "%s broker audit --verify")
 	help.AddExample("Emit the verification report as JSON", "%s broker audit --verify --json")
+	help.AddExample("Tail the most recent broker audit invocations", "%s broker audit tail --limit 20")
 	builder.WithHelpBuilder(help)
 	builder.WithArgs(cobra.NoArgs)
 	builder.AddBoolFlag("verify", "", false, "Verify the audit hash chain and journal cross-check (required)")

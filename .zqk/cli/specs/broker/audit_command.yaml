@@ -22,7 +22,12 @@ help:
       command: "%s broker audit --verify"
     - comment: "Emit the verification report as JSON"
       command: "%s broker audit --verify --json"
+    - comment: "Tail the most recent broker audit invocations"
+      command: "%s broker audit tail --limit 20"
 common_flags: true
 requires_storage: false
 requires_session: false
 requires_scheduler_check: false
+subcommands:
+  - name: tail
+    spec_ref: audit/tail_command.yaml
