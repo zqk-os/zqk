@@ -124,6 +124,7 @@ func TestHelpExamplesAndCommandTreeParity(t *testing.T) {
 		assertHelp([]string{"domain"}, []string{"[EXPERIMENTAL]"}, nil)
 		assertHelp([]string{"join"}, []string{"<peer-url>"}, nil)
 		assertHelp([]string{"mutate"}, []string{"--file", "-f, --format"}, []string{"-f, --file"})
+		assertHelp([]string{"validate", "completion"}, []string{"zqk validate completion BLI-123"}, []string{"zqk system verify-completion"})
 	})
 
 	// (e) Parity check rule (#2755 / #2773): two visible command paths may share an

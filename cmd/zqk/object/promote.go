@@ -351,7 +351,7 @@ func promoteTarget(cmd *cobra.Command, proc *cli.Processor, tc *transitionContex
 	if (kind == objects.KindBacklogItem || kind == objects.KindAgentTask) && objects.GetGlobalStatusChecker().IsWorkDone(kind, bestStatus) {
 		gate := qa.NewAuditorGateForProject(proc.Storage(), proc.ProjectRoot())
 		if err := gate.VerifyComplete(ctx, id); err != nil {
-			return fmt.Errorf("%s: qa_success verification failed for complete hop: %v", id, err)
+			return fmt.Errorf("%s", formatCompleteGateFailure(id, id+" complete hop", err))
 		}
 	}
 

@@ -563,6 +563,9 @@ func startScheduler(ctx *cli.Context, cmd *cobra.Command) error {
 					auditorBuilder = auditorBuilder.WithBudget(auditorBud)
 				}
 				auditorBuilder.StartWithContext(startCtx, func(ctx context.Context) error {
+					schedulerpkg.SLog(logger).Info("QA Auditor Service (Truth Sentinel) started").
+						ProjectRoot(factoryProjectRoot).
+						Log()
 					if err := svc.Run(ctx); err != nil {
 						schedulerpkg.SLog(logger).Error("AuditorService exited with error", err).Log()
 						return err

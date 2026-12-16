@@ -9,4 +9,4 @@ description: |-
     the actual cryptographic hash of its referenced artifacts on disk.
 
       Verify a backlog item
-      zqk system verify-completion BLI-123
+      zqk validate completion BLI-123

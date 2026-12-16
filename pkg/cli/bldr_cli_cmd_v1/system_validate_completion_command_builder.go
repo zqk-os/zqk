@@ -19,7 +19,7 @@ func NewSystemValidateCompletionCommandBuilder() *cobra.Command {
 	help.WithDescriptionLines("the actual cryptographic hash of its referenced artifacts on disk.")
 	help.WithDescriptionLines("")
 	help.WithDescriptionLines("  Verify a backlog item")
-	help.WithDescriptionLines("  zqk system verify-completion BLI-123")
+	help.WithDescriptionLines("  zqk validate completion BLI-123")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

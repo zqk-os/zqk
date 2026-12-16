@@ -4,10 +4,12 @@
 # and PID 1 orphan leakage upon scheduler restart.
 #
 # Recommended Operations:
-# 1. One-Shot Audit: Run `zqk system truth-sentinel --once --id <id>` to audit without a daemon.
-# 2. Host Service / System Supervisor: Manage via `zqk system start` or OS service units
+# 1. Default Scheduler Daemon: `zqk scheduler start` / `zqk daemon recycle` already runs
+#    the QA Auditor Service (Truth Sentinel) in-process to monitor WAL transitions and issue QASuccess.
+# 2. One-Shot Audit: Run `zqk system truth-sentinel --once --ids <id>` to audit and issue QASuccess without a daemon.
+# 3. Host Service / System Supervisor: Manage via `zqk system start` or OS service units
 #    (Darwin LaunchAgent / Linux systemd --user) with supervisor PID tracking.
-# 3. Foreground Verification: Run directly with `zqk system truth-sentinel`.
+# 4. Foreground Verification: Run directly with `zqk system truth-sentinel`.
 id: SCH-truth-sentinel
 kind: scheduler_job
 title: QA Truth Sentinel Daemon

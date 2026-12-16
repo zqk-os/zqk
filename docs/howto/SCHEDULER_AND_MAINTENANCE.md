@@ -36,6 +36,8 @@ Ensure the kernel survival jobs exist (idempotent):
 
 `init --with-maintenance-jobs` is the same ensure step at first-run.
 
+The scheduler daemon (`zqk scheduler start` or `zqk daemon recycle`) also starts the in-process QA Truth Sentinel (`qa.AuditorService`, disabled only under `--minimal`) to monitor lifecycle transitions and issue `qa_success` attestations. For one-shot verification without the daemon, run `./bin/zqk system truth-sentinel --once --ids <ID>`.
+
 ## Two layers (do not mix them)
 
 | Layer | Purpose | Who needs it |

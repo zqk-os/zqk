@@ -108,7 +108,16 @@ jobs:
 
       - name: Verify AST Conformance & Done Gates
         run: |
-          ./bin/zqk-vet || ./bin/zqk system truth-sentinel --once
+          if [ -x ./bin/zqk-vet ]; then
+            ./bin/zqk-vet
+          elif command -v zqk-vet >/dev/null 2>&1; then
+            zqk-vet
+          else
+            ./bin/zqk workflow vds evaluate --format json
+            ./bin/zqk system check-policy
+          fi
+          # For per-BLI QASuccess issuance in CI, pass explicit IDs:
+          # ./bin/zqk system truth-sentinel --once --ids <BLI-ID>
 `
 
 // DefaultFormulaTemplate is the canonical Homebrew formula template.
