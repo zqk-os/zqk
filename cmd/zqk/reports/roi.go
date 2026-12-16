@@ -1,0 +1,560 @@
+package reports
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
+	cli "github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/search/interceptor"
+	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+)
+
+const (
+	flagROISince          = "since"
+	defaultROISinceWindow = "30d"
+
+	roiFormatMarkdownFull = "markdown"
+	roiStatusActive       = "active"
+	roiStatusNoTelemetry  = "no_telemetry"
+	roiAmbientDir         = "ambient"
+	roiRollupFileName     = "metrics-rollup.json"
+	roiFieldQASuccess     = "qa_success"
+	roiFieldCompletedAt   = "completed_at"
+	roiFieldUpdatedAt     = "updated_at"
+	roiStatusResolved     = "resolved"
+	roiStatusClosed       = "closed"
+	roiStatusMitigated    = "mitigated"
+	roiStatusArchived     = "archived"
+	roiStatusDeprecated   = "deprecated"
+)
+
+// ROIVerifiedClosures captures kernel delivery closure and AST/criteria verification counts.
+type ROIVerifiedClosures struct {
+	BacklogItemsTotal           int     `json:"backlog_items_total" yaml:"backlog_items_total"`
+	BacklogItemsComplete        int     `json:"backlog_items_complete" yaml:"backlog_items_complete"`
+	BacklogItemsCompleteInRange int     `json:"backlog_items_complete_in_window" yaml:"backlog_items_complete_in_window"`
+	PriorityPlansTotal          int     `json:"priority_plans_total" yaml:"priority_plans_total"`
+	PriorityPlansComplete       int     `json:"priority_plans_complete" yaml:"priority_plans_complete"`
+	CriteriaTotal               int     `json:"criteria_total" yaml:"criteria_total"`
+	CriteriaValidated           int     `json:"criteria_validated" yaml:"criteria_validated"`
+	ASTVerifiedClosures         int     `json:"ast_verified_closures" yaml:"ast_verified_closures"`
+	ClosureVerificationRatePct  float64 `json:"closure_verification_rate_pct" yaml:"closure_verification_rate_pct"`
+}
+
+// ROIDefectPrevention captures defect remediation, active governance gates, and rollup telemetry.
+type ROIDefectPrevention struct {
+	TechnicalDebtTotal      int  `json:"technical_debt_total" yaml:"technical_debt_total"`
+	TechnicalDebtResolved   int  `json:"technical_debt_resolved" yaml:"technical_debt_resolved"`
+	ActivePolicies          int  `json:"active_policies" yaml:"active_policies"`
+	ActiveValidationRules   int  `json:"active_validation_rules" yaml:"active_validation_rules"`
+	CommandInvocationsTotal int  `json:"command_invocations_total" yaml:"command_invocations_total"`
+	CommandFailuresCaught   int  `json:"command_failures_caught" yaml:"command_failures_caught"`
+	RollupAvailable         bool `json:"rollup_available" yaml:"rollup_available"`
+	RollupSystemCheckIssues int  `json:"rollup_system_check_issues" yaml:"rollup_system_check_issues"`
+	RollupGhostRefs         int  `json:"rollup_ghost_refs" yaml:"rollup_ghost_refs"`
+	RollupAuditEvents       int  `json:"rollup_audit_events" yaml:"rollup_audit_events"`
+}
+
+// ROITokenSavings captures zgrep compliance and estimated token budget savings.
+type ROITokenSavings struct {
+	TelemetryAvailable         bool    `json:"telemetry_available" yaml:"telemetry_available"`
+	TotalSearchInvocations     int     `json:"total_search_invocations" yaml:"total_search_invocations"`
+	ZgrepCompliantCount        int     `json:"zgrep_compliant_count" yaml:"zgrep_compliant_count"`
+	RawSearchNonCompliantCount int     `json:"raw_search_non_compliant_count" yaml:"raw_search_non_compliant_count"`
+	ComplianceRatioPct         float64 `json:"compliance_ratio_pct" yaml:"compliance_ratio_pct"`
+	EstimatedTokensSaved       int     `json:"estimated_tokens_saved" yaml:"estimated_tokens_saved"`
+}
+
+// ROISummaryReport is the deterministic executive ROI telemetry payload.
+type ROISummaryReport struct {
+	ReportType       string              `json:"report_type" yaml:"report_type"`
+	TelemetryStatus  string              `json:"telemetry_status" yaml:"telemetry_status"`
+	SinceWindow      string              `json:"since_window" yaml:"since_window"`
+	SinceUTC         string              `json:"since_utc" yaml:"since_utc"`
+	GeneratedAt      string              `json:"generated_at" yaml:"generated_at"`
+	VerifiedClosures ROIVerifiedClosures `json:"verified_closures" yaml:"verified_closures"`
+	DefectPrevention ROIDefectPrevention `json:"defect_prevention" yaml:"defect_prevention"`
+	TokenSavings     ROITokenSavings     `json:"token_savings" yaml:"token_savings"`
+}
+
+type roiAmbientRollup struct {
+	AuditEventsCount  int `json:"audit_events_count"`
+	GhostRefCount     int `json:"ghost_ref_count"`
+	SystemCheckIssues int `json:"system_check_issues"`
+}
+
+// NewROICmd creates the "reports roi" executive ROI telemetry summary command.
+func NewROICmd() *cobra.Command {
+	helpBuilder := clipkg.DynamicHelpBuilder(
+		"Executive ROI telemetry summary (token savings, AST-verified closures, defect prevention)",
+		"Aggregate deterministic ROI telemetry from the Knowledge Kernel CAS and local",
+		"operational telemetry stores into a buyer-legible executive report.",
+		"",
+		"Metrics included:",
+		"  - Verified Closures: completed backlog items, priority plans, validated criteria, and AST/criteria-verified closure ratio",
+		"  - Defect & Gate Prevention: resolved technical debt, active policies & validation rules, command metrics, and ambient rollup health",
+		"  - Token-Budget Savings: zgrep compliance ratio and estimated tokens saved over the lookback window",
+	).
+		AddExample("Generate an ROI summary for the last 30 days (default)", "%s reports roi").
+		AddExample("Generate a Markdown ROI report for executive or PR summaries", "%s reports roi --format markdown --since 30d").
+		AddExample("Generate a machine-readable JSON ROI report since an RFC3339 timestamp", "%s reports roi --format json --since 2026-01-01T00:00:00Z")
+
+	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewReportsRoiCommandBuilder(), &cobra.Command{
+		Use:  "roi",
+		Args: cobra.NoArgs,
+		Annotations: map[string]string{
+			"mcp.permissions": "read:metrics",
+		},
+	})
+	helpBuilder.ApplyToCommand(cmd)
+	cli.BindAsyncProgress(cmd, runROI)
+
+	cmd.Flags().String(flagROISince, defaultROISinceWindow, "Lookback window duration (e.g. 30d, 7d, 24h) or RFC3339 UTC timestamp")
+	cli.AddCommonFlags(cmd)
+
+	return cmd
+}
+
+type roiObjectLister interface {
+	ListKind(ctx context.Context, kind string) ([]map[string]any, error)
+}
+
+type processorROILister struct {
+	proc *cli.Processor
+}
+
+func (l processorROILister) ListKind(ctx context.Context, kind string) ([]map[string]any, error) {
+	if l.proc == nil || l.proc.Storage() == nil {
+		return nil, nil
+	}
+	res, err := l.proc.Storage().List(ctx, l.proc.SecurityContext(), l.proc.StorageContext(), storage.ListFilter{
+		Kind:  kind,
+		Limit: 0,
+	})
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unknown object kind") {
+			return nil, nil
+		}
+		return nil, errfmt.Newf("failed to list %s objects", kind).Wrap(err)
+	}
+	return res.Objects, nil
+}
+
+func runROI(cmd *cobra.Command, args []string) error {
+	sinceRaw, err := cmd.Flags().GetString(flagROISince)
+	if err != nil {
+		return errfmt.Newf("failed to read --%s flag", flagROISince).Wrap(err)
+	}
+	now := time.Now().UTC()
+	sinceTime, err := interceptor.ParseSinceWindow(sinceRaw, now)
+	if err != nil {
+		return errfmt.Newf("invalid --since flag: %v", err)
+	}
+
+	return cli.WithProcessor(func(cmd *cobra.Command, _ []string, proc *cli.Processor) error {
+		projectRoot := proc.ProjectRoot()
+		if projectRoot == "" {
+			projectRoot = cli.ResolveProjectRoot(".")
+		}
+		report, collectErr := collectROISummary(proc.OperationContext(), projectRoot, processorROILister{proc: proc}, sinceRaw, sinceTime, now)
+		if collectErr != nil {
+			return collectErr
+		}
+		return renderROISummary(cmd, report)
+	})(cmd, args)
+}
+
+func collectROISummary(
+	ctx context.Context,
+	projectRoot string,
+	lister roiObjectLister,
+	sinceRaw string,
+	sinceTime time.Time,
+	now time.Time,
+) (ROISummaryReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	closures, err := collectROIVerifiedClosures(ctx, lister, sinceTime)
+	if err != nil {
+		return ROISummaryReport{}, err
+	}
+
+	defectPrev, err := collectROIDefectPrevention(ctx, projectRoot, lister)
+	if err != nil {
+		return ROISummaryReport{}, err
+	}
+
+	tokenSavings := collectROITokenSavings(projectRoot, sinceTime)
+
+	status := roiStatusNoTelemetry
+	if closures.BacklogItemsTotal > 0 ||
+		closures.PriorityPlansTotal > 0 ||
+		closures.CriteriaTotal > 0 ||
+		defectPrev.TechnicalDebtTotal > 0 ||
+		defectPrev.ActivePolicies > 0 ||
+		defectPrev.ActiveValidationRules > 0 ||
+		defectPrev.CommandInvocationsTotal > 0 ||
+		defectPrev.RollupAvailable ||
+		tokenSavings.TelemetryAvailable {
+		status = roiStatusActive
+	}
+
+	sinceUTC := ""
+	if !sinceTime.IsZero() {
+		sinceUTC = sinceTime.UTC().Format(time.RFC3339)
+	}
+	trimmedWindow := strings.TrimSpace(sinceRaw)
+	if trimmedWindow == "" {
+		trimmedWindow = "all"
+	}
+
+	return ROISummaryReport{
+		ReportType:       "roi",
+		TelemetryStatus:  status,
+		SinceWindow:      trimmedWindow,
+		SinceUTC:         sinceUTC,
+		GeneratedAt:      now.UTC().Format(time.RFC3339),
+		VerifiedClosures: closures,
+		DefectPrevention: defectPrev,
+		TokenSavings:     tokenSavings,
+	}, nil
+}
+
+func collectROIVerifiedClosures(
+	ctx context.Context,
+	lister roiObjectLister,
+	sinceTime time.Time,
+) (ROIVerifiedClosures, error) {
+	var out ROIVerifiedClosures
+
+	blis, err := lister.ListKind(ctx, objects.KindBacklogItem)
+	if err != nil {
+		return out, err
+	}
+	out.BacklogItemsTotal = len(blis)
+	for _, obj := range blis {
+		st := strings.ToLower(strings.TrimSpace(stringField(obj, objects.FieldKeyStatus)))
+		if st != quickStatusComplete {
+			continue
+		}
+		out.BacklogItemsComplete++
+		if isObjectInSinceWindow(obj, sinceTime) {
+			out.BacklogItemsCompleteInRange++
+		}
+		if hasVerifiedClosureProof(obj) {
+			out.ASTVerifiedClosures++
+		}
+	}
+	if out.BacklogItemsComplete > 0 {
+		out.ClosureVerificationRatePct = float64(out.ASTVerifiedClosures) * 100.0 / float64(out.BacklogItemsComplete)
+	}
+
+	plans, err := lister.ListKind(ctx, objects.KindPriorityPlan)
+	if err != nil {
+		return out, err
+	}
+	out.PriorityPlansTotal = len(plans)
+	for _, obj := range plans {
+		if strings.EqualFold(strings.TrimSpace(stringField(obj, objects.FieldKeyStatus)), quickStatusComplete) {
+			out.PriorityPlansComplete++
+		}
+	}
+
+	criteria, err := lister.ListKind(ctx, objects.KindCriteria)
+	if err != nil {
+		return out, err
+	}
+	out.CriteriaTotal = len(criteria)
+	for _, obj := range criteria {
+		if strings.EqualFold(strings.TrimSpace(stringField(obj, objects.FieldKeyStatus)), quickStatusValidated) {
+			out.CriteriaValidated++
+		}
+	}
+
+	return out, nil
+}
+
+func collectROIDefectPrevention(
+	ctx context.Context,
+	projectRoot string,
+	lister roiObjectLister,
+) (ROIDefectPrevention, error) {
+	var out ROIDefectPrevention
+
+	debts, err := lister.ListKind(ctx, objects.KindTechnicalDebt)
+	if err != nil {
+		return out, err
+	}
+	out.TechnicalDebtTotal = len(debts)
+	for _, obj := range debts {
+		if isResolvedDebtStatus(stringField(obj, objects.FieldKeyStatus)) {
+			out.TechnicalDebtResolved++
+		}
+	}
+
+	policies, err := lister.ListKind(ctx, objects.KindPolicy)
+	if err != nil {
+		return out, err
+	}
+	for _, obj := range policies {
+		if isActiveGovernanceStatus(stringField(obj, objects.FieldKeyStatus)) {
+			out.ActivePolicies++
+		}
+	}
+
+	rules, err := lister.ListKind(ctx, objects.KindValidationRule)
+	if err != nil {
+		return out, err
+	}
+	for _, obj := range rules {
+		if isActiveGovernanceStatus(stringField(obj, objects.FieldKeyStatus)) {
+			out.ActiveValidationRules++
+		}
+	}
+
+	invocations, failures := readCommandMetricsSummary(projectRoot)
+	out.CommandInvocationsTotal = invocations
+	out.CommandFailuresCaught = failures
+
+	if rollup, ok := readAmbientRollupSafe(projectRoot); ok {
+		out.RollupAvailable = true
+		out.RollupSystemCheckIssues = rollup.SystemCheckIssues
+		out.RollupGhostRefs = rollup.GhostRefCount
+		out.RollupAuditEvents = rollup.AuditEventsCount
+	}
+
+	return out, nil
+}
+
+func collectROITokenSavings(projectRoot string, sinceTime time.Time) ROITokenSavings {
+	summary, err := interceptor.SummarizeComplianceSince(projectRoot, sinceTime)
+	if err != nil {
+		return ROITokenSavings{}
+	}
+	return ROITokenSavings{
+		TelemetryAvailable:         summary.TotalSearchInvocations > 0,
+		TotalSearchInvocations:     summary.TotalSearchInvocations,
+		ZgrepCompliantCount:        summary.ZgrepCompliantCount,
+		RawSearchNonCompliantCount: summary.RawSearchNonCompliantCount,
+		ComplianceRatioPct:         summary.ComplianceRatioPct,
+		EstimatedTokensSaved:       summary.EstimatedTokensSaved,
+	}
+}
+
+func readCommandMetricsSummary(projectRoot string) (int, int) {
+	if strings.TrimSpace(projectRoot) == "" {
+		return 0, 0
+	}
+	metricsPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
+	if _, err := fileutil.Lstat(metricsPath); err != nil {
+		return 0, 0
+	}
+	store, err := clipkg.NewFileMetricsStore(metricsPath)
+	if err != nil {
+		return 0, 0
+	}
+	allMetrics, err := store.GetAllTimeMetrics()
+	if err != nil {
+		return 0, 0
+	}
+	totalInvocations := 0
+	totalFailures := 0
+	for _, m := range allMetrics {
+		if m == nil {
+			continue
+		}
+		totalInvocations += m.InvocationCount
+		totalFailures += m.FailureCount
+	}
+	return totalInvocations, totalFailures
+}
+
+func readAmbientRollupSafe(projectRoot string) (roiAmbientRollup, bool) {
+	var rollup roiAmbientRollup
+	if strings.TrimSpace(projectRoot) == "" {
+		return rollup, false
+	}
+	rollupPath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, roiAmbientDir, roiRollupFileName)
+	info, err := fileutil.Lstat(rollupPath)
+	if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return rollup, false
+	}
+	data, err := fileutil.ReadFile(rollupPath)
+	if err != nil {
+		return rollup, false
+	}
+	if err := json.Unmarshal(data, &rollup); err != nil {
+		return rollup, false
+	}
+	return rollup, true
+}
+
+func stringField(obj map[string]any, key string) string {
+	if obj == nil {
+		return ""
+	}
+	v, _ := obj[key].(string)
+	return v
+}
+
+func hasVerifiedClosureProof(obj map[string]any) bool {
+	if obj == nil {
+		return false
+	}
+	if qa, ok := obj[roiFieldQASuccess].(bool); ok && qa {
+		return true
+	}
+	switch refs := obj[objects.FieldKeyCriteriaRefs].(type) {
+	case []string:
+		return len(refs) > 0
+	case []any:
+		return len(refs) > 0
+	}
+	return false
+}
+
+func isObjectInSinceWindow(obj map[string]any, sinceTime time.Time) bool {
+	if sinceTime.IsZero() {
+		return true
+	}
+	for _, key := range []string{roiFieldCompletedAt, roiFieldUpdatedAt} {
+		raw := strings.TrimSpace(stringField(obj, key))
+		if raw == "" {
+			continue
+		}
+		if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+			return !ts.UTC().Before(sinceTime.UTC())
+		}
+	}
+	return true
+}
+
+func isResolvedDebtStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case quickStatusComplete, roiStatusResolved, roiStatusClosed, roiStatusMitigated:
+		return true
+	default:
+		return false
+	}
+}
+
+func isActiveGovernanceStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case roiStatusArchived, roiStatusDeprecated:
+		return false
+	default:
+		return true
+	}
+}
+
+func renderROISummary(cmd *cobra.Command, report ROISummaryReport) error {
+	formatRaw := strings.ToLower(strings.TrimSpace(string(cli.GetFormat(cmd))))
+	switch formatRaw {
+	case string(cli.FormatJSON):
+		return cli.FormatOutputAs(cmd, cli.FormatJSON, report)
+	case string(cli.FormatYAML):
+		return cli.FormatOutputAs(cmd, cli.FormatYAML, report)
+	case string(cli.FormatMarkdown), roiFormatMarkdownFull:
+		return cli.WriteOutput(cmd, []byte(formatROIMarkdown(report)))
+	default:
+		return cli.WriteOutput(cmd, []byte(formatROITable(report)))
+	}
+}
+
+func formatROITable(r ROISummaryReport) string {
+	var b strings.Builder
+	b.WriteString("\nExecutive ROI Telemetry Summary\n")
+	b.WriteString("===============================\n\n")
+	fmt.Fprintf(&b, "Telemetry Status:             %s\n", r.TelemetryStatus)
+	fmt.Fprintf(&b, "Lookback Window:              %s\n", r.SinceWindow)
+	if r.SinceUTC != "" {
+		fmt.Fprintf(&b, "Window Start (UTC):           %s\n", r.SinceUTC)
+	}
+	fmt.Fprintf(&b, "Generated At (UTC):           %s\n\n", r.GeneratedAt)
+
+	b.WriteString("Verified Closures\n")
+	b.WriteString("-----------------\n")
+	fmt.Fprintf(&b, "Completed Backlog Items:      %d / %d (in window: %d)\n",
+		r.VerifiedClosures.BacklogItemsComplete, r.VerifiedClosures.BacklogItemsTotal, r.VerifiedClosures.BacklogItemsCompleteInRange)
+	fmt.Fprintf(&b, "AST/Criteria-Verified:        %d (%.1f%%)\n",
+		r.VerifiedClosures.ASTVerifiedClosures, r.VerifiedClosures.ClosureVerificationRatePct)
+	fmt.Fprintf(&b, "Completed Priority Plans:     %d / %d\n",
+		r.VerifiedClosures.PriorityPlansComplete, r.VerifiedClosures.PriorityPlansTotal)
+	fmt.Fprintf(&b, "Validated Criteria:           %d / %d\n\n",
+		r.VerifiedClosures.CriteriaValidated, r.VerifiedClosures.CriteriaTotal)
+
+	b.WriteString("Defect & Gate Prevention\n")
+	b.WriteString("------------------------\n")
+	fmt.Fprintf(&b, "Technical Debt Resolved:      %d / %d\n",
+		r.DefectPrevention.TechnicalDebtResolved, r.DefectPrevention.TechnicalDebtTotal)
+	fmt.Fprintf(&b, "Active Governance Policies:   %d\n", r.DefectPrevention.ActivePolicies)
+	fmt.Fprintf(&b, "Active Validation Rules:      %d\n", r.DefectPrevention.ActiveValidationRules)
+	fmt.Fprintf(&b, "CLI Invocations Tracked:      %d (failures caught: %d)\n",
+		r.DefectPrevention.CommandInvocationsTotal, r.DefectPrevention.CommandFailuresCaught)
+	if r.DefectPrevention.RollupAvailable {
+		fmt.Fprintf(&b, "Ambient Rollup:               issues=%d ghost_refs=%d audit_events=%d\n\n",
+			r.DefectPrevention.RollupSystemCheckIssues, r.DefectPrevention.RollupGhostRefs, r.DefectPrevention.RollupAuditEvents)
+	} else {
+		b.WriteString("Ambient Rollup:               no_telemetry\n\n")
+	}
+
+	b.WriteString("Token-Budget Savings (zgrep)\n")
+	b.WriteString("----------------------------\n")
+	if r.TokenSavings.TelemetryAvailable {
+		fmt.Fprintf(&b, "Search Invocations:           %d (compliant: %d, raw: %d)\n",
+			r.TokenSavings.TotalSearchInvocations, r.TokenSavings.ZgrepCompliantCount, r.TokenSavings.RawSearchNonCompliantCount)
+		fmt.Fprintf(&b, "zgrep Compliance Ratio:       %.1f%%\n", r.TokenSavings.ComplianceRatioPct)
+		fmt.Fprintf(&b, "Estimated Tokens Saved:       %d\n", r.TokenSavings.EstimatedTokensSaved)
+	} else {
+		b.WriteString("Search Invocations:           0 (no_telemetry)\n")
+		b.WriteString("Estimated Tokens Saved:       0\n")
+	}
+	return b.String()
+}
+
+func formatROIMarkdown(r ROISummaryReport) string {
+	var b strings.Builder
+	b.WriteString("## Executive ROI Telemetry Summary\n\n")
+	fmt.Fprintf(&b, "- **Telemetry Status:** `%s`\n", r.TelemetryStatus)
+	fmt.Fprintf(&b, "- **Lookback Window:** `%s`\n", r.SinceWindow)
+	if r.SinceUTC != "" {
+		fmt.Fprintf(&b, "- **Window Start (UTC):** `%s`\n", r.SinceUTC)
+	}
+	fmt.Fprintf(&b, "- **Generated At (UTC):** `%s`\n\n", r.GeneratedAt)
+
+	b.WriteString("| Category | Metric | Value |\n")
+	b.WriteString("|---|---|---|\n")
+	fmt.Fprintf(&b, "| Verified Closures | Completed Backlog Items | %d / %d (in window: %d) |\n",
+		r.VerifiedClosures.BacklogItemsComplete, r.VerifiedClosures.BacklogItemsTotal, r.VerifiedClosures.BacklogItemsCompleteInRange)
+	fmt.Fprintf(&b, "| Verified Closures | AST/Criteria-Verified Closures | %d (%.1f%%) |\n",
+		r.VerifiedClosures.ASTVerifiedClosures, r.VerifiedClosures.ClosureVerificationRatePct)
+	fmt.Fprintf(&b, "| Verified Closures | Completed Priority Plans | %d / %d |\n",
+		r.VerifiedClosures.PriorityPlansComplete, r.VerifiedClosures.PriorityPlansTotal)
+	fmt.Fprintf(&b, "| Verified Closures | Validated Criteria | %d / %d |\n",
+		r.VerifiedClosures.CriteriaValidated, r.VerifiedClosures.CriteriaTotal)
+	fmt.Fprintf(&b, "| Defect Prevention | Technical Debt Resolved | %d / %d |\n",
+		r.DefectPrevention.TechnicalDebtResolved, r.DefectPrevention.TechnicalDebtTotal)
+	fmt.Fprintf(&b, "| Defect Prevention | Active Policies / Rules | %d / %d |\n",
+		r.DefectPrevention.ActivePolicies, r.DefectPrevention.ActiveValidationRules)
+	fmt.Fprintf(&b, "| Defect Prevention | CLI Invocations / Failures Caught | %d / %d |\n",
+		r.DefectPrevention.CommandInvocationsTotal, r.DefectPrevention.CommandFailuresCaught)
+	fmt.Fprintf(&b, "| Token Savings | zgrep Compliance Ratio | %.1f%% (%d/%d) |\n",
+		r.TokenSavings.ComplianceRatioPct, r.TokenSavings.ZgrepCompliantCount, r.TokenSavings.TotalSearchInvocations)
+	fmt.Fprintf(&b, "| Token Savings | Estimated Tokens Saved | %d |\n",
+		r.TokenSavings.EstimatedTokensSaved)
+	return b.String()
+}
