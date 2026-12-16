@@ -37,14 +37,33 @@ func executeROICmd(t *testing.T, root string, args ...string) (string, error) {
 	return buf.String(), err
 }
 
-func TestReportsROI_EmptyProject(t *testing.T) {
-	root, _ := setupTestProject(t)
+func newROIRoot(t *testing.T) string {
+	t.Helper()
+	root, sp := setupTestProject(t)
+	require.NotNil(t, sp)
+	return root
+}
 
-	out, err := executeROICmd(t, root, "--format", "json")
+func roiJSONReport(t *testing.T, root string, args ...string) ROISummaryReport {
+	t.Helper()
+	out, err := executeROICmd(t, root, append([]string{"--format", "json"}, args...)...)
 	require.NoError(t, err)
-
 	var report ROISummaryReport
 	require.NoError(t, json.Unmarshal([]byte(out), &report), "raw output:\n%s", out)
+	return report
+}
+
+func roiRollupPath(t *testing.T, root string) string {
+	t.Helper()
+	rollupPath := filepath.Join(root, paths.ProjectDataDir, paths.StateDir, roiAmbientDir, roiRollupFileName)
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(rollupPath), paths.DirPerm755))
+	return rollupPath
+}
+
+func TestReportsROI_EmptyProject(t *testing.T) {
+	root := newROIRoot(t)
+
+	report := roiJSONReport(t, root)
 	assert.Equal(t, "roi", report.ReportType)
 	assert.Equal(t, roiStatusNoTelemetry, report.TelemetryStatus)
 	assert.Equal(t, defaultROISinceWindow, report.SinceWindow)
@@ -57,75 +76,64 @@ func TestReportsROI_EmptyProject(t *testing.T) {
 	assert.False(t, report.DefectPrevention.RollupAvailable)
 }
 
-func TestReportsROI_AggregatesKernelAndLocalTelemetry(t *testing.T) {
-	root, sp := setupTestProject(t)
-	createTestData(t, sp)
-
-	ctx := pkgctx.NewSystemContext()
-	secCtx := pkgctx.NewSystemSecurityContext()
-	suffix := testUniqueSuffix(t)
-
-	// Seed a resolved technical_debt object.
-	storage.CreateCASVisible(t, sp, ctx, secCtx, map[string]any{
-		objects.FieldKeyID:            "TDE-ROI-1" + suffix,
+func seedROIResolvedDebt(t *testing.T, sp storage.ObjectStorageProvider) {
+	t.Helper()
+	storage.CreateCASVisible(t, sp, pkgctx.NewSystemContext(), pkgctx.NewSystemSecurityContext(), map[string]any{
+		objects.FieldKeyID:            "TDE-ROI-1" + testUniqueSuffix(t),
 		objects.FieldKeyKind:          objects.KindTechnicalDebt,
 		objects.FieldKeyTitle:         "Resolved ROI debt",
 		objects.FieldKeyStatus:        roiStatusResolved,
 		objects.FieldKeySchemaVersion: quickSchemaV2,
 	}, roiStatusResolved)
+}
 
-	// Seed zgrep compliance events for token savings.
-	require.NoError(t, interceptor.RecordComplianceEvent(root, interceptor.ComplianceEvent{
-		Timestamp:            time.Now().UTC().Format(time.RFC3339),
-		Kind:                 interceptor.ComplianceKindZgrep,
-		Tool:                 "zgrep",
-		Compliant:            true,
-		CommandLine:          "zgrep --ast --kind struct ROISummaryReport",
-		EstimatedTokensSaved: 6000,
-	}))
-	require.NoError(t, interceptor.RecordComplianceEvent(root, interceptor.ComplianceEvent{
-		Timestamp:            time.Now().UTC().Format(time.RFC3339),
-		Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
-		Tool:                 "grep",
-		Compliant:            false,
-		CommandLine:          "grep -rn TODO .",
-		EstimatedTokensSaved: 4000,
-	}))
+func seedROISearchCompliance(t *testing.T, root string) {
+	t.Helper()
+	events := []interceptor.ComplianceEvent{
+		{Kind: interceptor.ComplianceKindZgrep, Tool: "zgrep", Compliant: true,
+			CommandLine: "zgrep --ast --kind struct ROISummaryReport", EstimatedTokensSaved: 6000},
+		{Kind: interceptor.ComplianceKindRawSearchIntercepted, Tool: "grep", Compliant: false,
+			CommandLine: "grep -rn TODO .", EstimatedTokensSaved: 4000},
+	}
+	for _, ev := range events {
+		ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
+		require.NoError(t, interceptor.RecordComplianceEvent(root, ev))
+	}
+}
 
-	// Seed command_metrics.json.
+func seedROICommandMetrics(t *testing.T, root string) {
+	t.Helper()
 	metricsPath := filepath.Join(root, paths.ProjectDataDir, paths.MetricsDir, paths.CommandMetricsFile)
 	require.NoError(t, fileutil.MkdirAll(filepath.Dir(metricsPath), paths.DirPerm755))
 	store, err := clipkg.NewFileMetricsStore(metricsPath)
 	require.NoError(t, err)
-	require.NoError(t, store.RecordCommandExecution(&clipkg.CommandMetric{
-		Command:  "workflow vds evaluate",
-		Success:  true,
-		Duration: 25 * time.Millisecond,
-	}))
-	require.NoError(t, store.RecordCommandExecution(&clipkg.CommandMetric{
-		Command:  "test dashboard",
-		Success:  false,
-		Duration: 40 * time.Millisecond,
-	}))
+	for _, m := range []clipkg.CommandMetric{
+		{Command: "workflow vds evaluate", Success: true, Duration: 25 * time.Millisecond},
+		{Command: "test dashboard", Success: false, Duration: 40 * time.Millisecond},
+	} {
+		metric := m
+		require.NoError(t, store.RecordCommandExecution(&metric))
+	}
 	store.WaitForFlushes()
+}
 
-	// Seed ambient metrics-rollup.json.
-	rollupPath := filepath.Join(root, paths.ProjectDataDir, paths.StateDir, roiAmbientDir, roiRollupFileName)
-	require.NoError(t, fileutil.MkdirAll(filepath.Dir(rollupPath), paths.DirPerm755))
-	rollupBytes, err := json.Marshal(roiAmbientRollup{
-		AuditEventsCount:  12,
-		GhostRefCount:     1,
-		SystemCheckIssues: 2,
-	})
+func seedROIAmbientRollup(t *testing.T, root string) {
+	t.Helper()
+	rollupBytes, err := json.Marshal(roiAmbientRollup{AuditEventsCount: 12, GhostRefCount: 1, SystemCheckIssues: 2})
 	require.NoError(t, err)
-	require.NoError(t, fileutil.WriteFile(rollupPath, rollupBytes, paths.FilePerm644))
+	require.NoError(t, fileutil.WriteFile(roiRollupPath(t, root), rollupBytes, paths.FilePerm644))
+}
+
+func TestReportsROI_AggregatesKernelAndLocalTelemetry(t *testing.T) {
+	root, sp := setupTestProject(t)
+	createTestData(t, sp)
+	seedROIResolvedDebt(t, sp)
+	seedROISearchCompliance(t, root)
+	seedROICommandMetrics(t, root)
+	seedROIAmbientRollup(t, root)
 
 	t.Run("json", func(t *testing.T) {
-		out, execErr := executeROICmd(t, root, "--format", "json", "--since", "7d")
-		require.NoError(t, execErr)
-
-		var report ROISummaryReport
-		require.NoError(t, json.Unmarshal([]byte(out), &report), "raw:\n%s", out)
+		report := roiJSONReport(t, root, "--since", "7d")
 		assert.Equal(t, roiStatusActive, report.TelemetryStatus)
 		assert.Equal(t, "7d", report.SinceWindow)
 		assert.Equal(t, 2, report.VerifiedClosures.BacklogItemsComplete)
@@ -145,27 +153,26 @@ func TestReportsROI_AggregatesKernelAndLocalTelemetry(t *testing.T) {
 		assert.InDelta(t, 50.0, report.TokenSavings.ComplianceRatioPct, 0.01)
 	})
 
-	t.Run("markdown", func(t *testing.T) {
-		out, execErr := executeROICmd(t, root, "--format", "markdown")
-		require.NoError(t, execErr)
-		assert.Contains(t, out, "## Executive ROI Telemetry Summary")
-		assert.Contains(t, out, "| Verified Closures | AST/Criteria-Verified Closures | 2 (100.0%) |")
-		assert.Contains(t, out, "| Token Savings | Estimated Tokens Saved | 10000 |")
-	})
-
-	t.Run("md_alias", func(t *testing.T) {
-		out, execErr := executeROICmd(t, root, "--format", "md")
-		require.NoError(t, execErr)
-		assert.Contains(t, out, "## Executive ROI Telemetry Summary")
-	})
-
-	t.Run("table", func(t *testing.T) {
-		out, execErr := executeROICmd(t, root, "--format", "table")
-		require.NoError(t, execErr)
-		assert.Contains(t, out, "Executive ROI Telemetry Summary")
-		assert.Contains(t, out, "AST/Criteria-Verified:")
-		assert.Contains(t, out, "Estimated Tokens Saved:       10000")
-	})
+	textCases := map[string]struct {
+		format string
+		want   []string
+	}{
+		"markdown": {"markdown", []string{"## Executive ROI Telemetry Summary",
+			"| Verified Closures | AST/Criteria-Verified Closures | 2 (100.0%) |",
+			"| Token Savings | Estimated Tokens Saved | 10000 |"}},
+		"md_alias": {"md", []string{"## Executive ROI Telemetry Summary"}},
+		"table": {"table", []string{"Executive ROI Telemetry Summary", "AST/Criteria-Verified:",
+			"Estimated Tokens Saved:       10000"}},
+	}
+	for name, tc := range textCases {
+		t.Run(name, func(t *testing.T) {
+			out, execErr := executeROICmd(t, root, "--format", tc.format)
+			require.NoError(t, execErr)
+			for _, want := range tc.want {
+				assert.Contains(t, out, want)
+			}
+		})
+	}
 
 	t.Run("yaml", func(t *testing.T) {
 		out, execErr := executeROICmd(t, root, "--format", "yaml")
@@ -177,7 +184,7 @@ func TestReportsROI_AggregatesKernelAndLocalTelemetry(t *testing.T) {
 }
 
 func TestReportsROI_NegativeBoundaries(t *testing.T) {
-	root, _ := setupTestProject(t)
+	root := newROIRoot(t)
 
 	for _, badSince := range []string{"not-a-duration", "-7d", "0h"} {
 		t.Run("invalid_since_"+badSince, func(t *testing.T) {
@@ -190,28 +197,19 @@ func TestReportsROI_NegativeBoundaries(t *testing.T) {
 	t.Run("symlink_rollup_ignored", func(t *testing.T) {
 		outside := filepath.Join(t.TempDir(), "outside.json")
 		require.NoError(t, fileutil.WriteFile(outside, []byte(`{"audit_events_count":999}`), paths.FilePerm644))
-		rollupPath := filepath.Join(root, paths.ProjectDataDir, paths.StateDir, roiAmbientDir, roiRollupFileName)
-		require.NoError(t, fileutil.MkdirAll(filepath.Dir(rollupPath), paths.DirPerm755))
-		require.NoError(t, fileutil.Symlink(outside, rollupPath))
+		require.NoError(t, fileutil.Symlink(outside, roiRollupPath(t, root)))
 
-		out, err := executeROICmd(t, root, "--format", "json")
-		require.NoError(t, err)
-		var report ROISummaryReport
-		require.NoError(t, json.Unmarshal([]byte(out), &report))
+		report := roiJSONReport(t, root)
 		assert.False(t, report.DefectPrevention.RollupAvailable)
 		assert.Equal(t, 0, report.DefectPrevention.RollupAuditEvents)
 	})
 
 	t.Run("corrupt_rollup_graceful", func(t *testing.T) {
-		rollupPath := filepath.Join(root, paths.ProjectDataDir, paths.StateDir, roiAmbientDir, roiRollupFileName)
-		_ = fileutil.Remove(rollupPath)
+		rollupPath := roiRollupPath(t, root)
+		require.NoError(t, fileutil.RemoveAll(rollupPath))
 		require.NoError(t, fileutil.WriteFile(rollupPath, []byte(`{not-json`), paths.FilePerm644))
 
-		out, err := executeROICmd(t, root, "--format", "json")
-		require.NoError(t, err)
-		var report ROISummaryReport
-		require.NoError(t, json.Unmarshal([]byte(out), &report))
-		assert.False(t, report.DefectPrevention.RollupAvailable)
+		assert.False(t, roiJSONReport(t, root).DefectPrevention.RollupAvailable)
 	})
 }
 
