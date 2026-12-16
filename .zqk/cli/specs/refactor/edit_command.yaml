@@ -48,3 +48,6 @@ help:
     - "columns"
 
 common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

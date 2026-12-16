@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -138,4 +139,12 @@ func TestPrimeCmd_ErrorOnInvalidDir(t *testing.T) {
 
 	err := cmd.Execute()
 	assert.Error(t, err)
+}
+
+func TestPrimeCmd_SessionAndStorageOptional(t *testing.T) {
+	cmd := NewPrimeCmd()
+	assert.True(t, cli.SessionOptional(cmd), "prime must opt out of session auth for brownfield repos")
+	assert.Equal(t, "false", cmd.Annotations[cli.AnnRequiresStorage])
+	assert.Equal(t, "false", cmd.Annotations[cli.AnnRequiresSession])
+	assert.Equal(t, "false", cmd.Annotations[cli.AnnRequiresSchedulerCheck])
 }

@@ -42,3 +42,6 @@ help:
           command: zqk prime -f json
 run_e: runPrimeExecution
 common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

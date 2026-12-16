@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/refactor"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -296,6 +297,26 @@ func mustWriteFile(t *testing.T, p, content string) {
 	}
 	if err := fileutil.WriteStandardFile(p, []byte(content)); err != nil {
 		t.Fatalf("write %s: %v", p, err)
+	}
+}
+
+func TestRefactorAndImpact_SessionAndStorageOptional(t *testing.T) {
+	refactorCmd := NewRefactorCmd()
+	impactCmd := NewImpactCmd()
+	cmds := append([]*cobra.Command{refactorCmd, impactCmd}, refactorCmd.Commands()...)
+	for _, cmd := range cmds {
+		if !cli.SessionOptional(cmd) {
+			t.Fatalf("%s must declare SessionOptional=true", cmd.CommandPath())
+		}
+		if cmd.Annotations[cli.AnnRequiresStorage] != "false" {
+			t.Fatalf("%s must set %s=false, got %q", cmd.CommandPath(), cli.AnnRequiresStorage, cmd.Annotations[cli.AnnRequiresStorage])
+		}
+		if cmd.Annotations[cli.AnnRequiresSession] != "false" {
+			t.Fatalf("%s must set %s=false, got %q", cmd.CommandPath(), cli.AnnRequiresSession, cmd.Annotations[cli.AnnRequiresSession])
+		}
+		if cmd.Annotations[cli.AnnRequiresSchedulerCheck] != "false" {
+			t.Fatalf("%s must set %s=false, got %q", cmd.CommandPath(), cli.AnnRequiresSchedulerCheck, cmd.Annotations[cli.AnnRequiresSchedulerCheck])
+		}
 	}
 }
 
