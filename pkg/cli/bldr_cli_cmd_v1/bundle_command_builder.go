@@ -20,6 +20,8 @@ func NewBundleCommandBuilder() *cobra.Command {
 	help.AddExample("Inspect an installed language bundle", "%s bundle info <bundle-name>")
 	help.AddExample("Install a language bundle from manifest", "%s bundle add --file <manifest.yaml>")
 	help.AddExample("Uninstall a language bundle", "%s bundle remove <bundle-name>")
+	help.AddExample("Validate a language bundle manifest before installation", "%s bundle validate --file <manifest.yaml>")
+	help.AddExample("Verify integrity and SHA-256 digests of installed bundles", "%s bundle verify")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

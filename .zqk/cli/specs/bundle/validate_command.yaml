@@ -1,0 +1,32 @@
+$schema: ../_schemas/command_spec.schema.json
+name: validate
+short: Validate a language bundle manifest file before installation
+description: |
+  Validate a language bundle manifest (YAML or JSON) against schema invariants,
+  path traversal boundaries, and compute its canonical SHA-256 digest before installation.
+args:
+  type: no_args
+flags:
+  - name: file
+    shorthand: b
+    type: string
+    default: ""
+    required: true
+    description: "Path to language bundle manifest (YAML/JSON)"
+  - name: format
+    shorthand: f
+    type: string
+    default: table
+    description: "Output format (table, json, yaml)"
+help:
+  examples:
+    - comment: Validate a bundle manifest in table format
+      command: "%s bundle validate --file ./bundle.yaml"
+    - comment: Validate a bundle manifest as structured JSON
+      command: "%s bundle validate --file ./bundle.yaml -f json"
+    - comment: Validate a bundle manifest as YAML
+      command: "%s bundle validate --file ./bundle.yaml -f yaml"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

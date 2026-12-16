@@ -21,6 +21,8 @@ func NewBundleCmd() *cobra.Command {
 	cmd.AddCommand(newInfoCmd())
 	cmd.AddCommand(newInstallCmd())
 	cmd.AddCommand(newRemoveCmd())
+	cmd.AddCommand(newValidateCmd())
+	cmd.AddCommand(newVerifyCmd())
 
 	return cmd
 }
