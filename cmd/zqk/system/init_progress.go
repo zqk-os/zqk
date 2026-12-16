@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/agentonboard"
 	"github.com/zqk-os/zqk/pkg/brand"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -98,11 +100,18 @@ func (p *initProgress) SummaryWithIssues(projectRoot string, configFailures []st
 	p.withInteractiveLock(func() {
 		if len(configFailures) > 0 {
 			fmt.Fprintf(p.out, "\n⚠️  %s Knowledge Kernel initialized with incomplete host configuration in %s\n\n", brand.ProductName(), projectRoot)
+			fmt.Fprintln(p.out, "Kernel state: ready. Host integration: incomplete.")
 			fmt.Fprintln(p.out, "NOT configured (action required):")
 			for _, failure := range configFailures {
 				fmt.Fprintf(p.out, "  • %s\n", failure)
 			}
-			fmt.Fprintf(p.out, "  Fix permissions/targets above, then run:\n")
+			joined := strings.Join(configFailures, "\n")
+			if agentonboard.LooksLikeSandboxOrEPERM(joined) {
+				fmt.Fprintln(p.out, "  Host environment blocked writes (sandbox/EPERM), not a simple directory mode problem.")
+				fmt.Fprintln(p.out, "  Once those paths are writable in this host, complete integration with:")
+			} else {
+				fmt.Fprintln(p.out, "  Fix the blocked paths above, then complete integration with:")
+			}
 			fmt.Fprintf(p.out, "    $ %s\n", paths.CLIUsage("system", "agent-onboard"))
 			fmt.Fprintf(p.out, "    $ %s\n\n", paths.CLIUsage("mcp", "doctor"))
 		} else {

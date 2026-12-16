@@ -366,7 +366,12 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 	progress.SummaryWithIssues(projectRoot, configFailures)
 
 	if len(configFailures) > 0 {
-		return errfmt.Errorf("initialization completed with %d host configuration failure(s); fix permissions and re-run '%s'",
+		joined := strings.Join(configFailures, "\n")
+		if agentonboard.LooksLikeSandboxOrEPERM(joined) {
+			return errfmt.Errorf("initialization completed with %d host configuration failure(s); kernel is ready — re-run '%s' once the host allows writes to the blocked paths",
+				len(configFailures), paths.CLIUsage("system", "agent-onboard"))
+		}
+		return errfmt.Errorf("initialization completed with %d host configuration failure(s); fix blocked paths and re-run '%s'",
 			len(configFailures), paths.CLIUsage("system", "agent-onboard"))
 	}
 
@@ -453,8 +458,23 @@ func collectAgentOnboardFailures(onboardRes *agentonboard.Result, onboardErr err
 	}
 	if onboardRes != nil && (onboardRes.Status == agentonboard.ResultBlocked || onboardRes.Status == agentonboard.ResultFailed) {
 		for stageName, st := range onboardRes.Stages {
-			if st.Status == agentonboard.StageFailed && strings.TrimSpace(st.Error) != "" {
-				failures = append(failures, fmt.Sprintf("agent-onboard stage %s: %s", stageName, st.Error))
+			if st.Status != agentonboard.StageFailed {
+				continue
+			}
+			// Prefer explicit multi-target write_failures detail when present (GH-2989).
+			if detailFailures := writeFailureStrings(st.Detail["write_failures"]); len(detailFailures) > 0 {
+				for _, f := range detailFailures {
+					failures = append(failures, fmt.Sprintf("agent-onboard stage %s: %s", stageName, f))
+				}
+				continue
+			}
+			if strings.TrimSpace(st.Error) == "" {
+				continue
+			}
+			// Split joined multi-target errors so the init summary lists every blocked path.
+			parts := splitJoinedWriteFailures(st.Error)
+			for _, part := range parts {
+				failures = append(failures, fmt.Sprintf("agent-onboard stage %s: %s", stageName, part))
 			}
 		}
 		if len(failures) == 0 {
@@ -465,6 +485,45 @@ func collectAgentOnboardFailures(onboardRes *agentonboard.Result, onboardErr err
 			Log()
 	}
 	return failures
+}
+
+func writeFailureStrings(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func splitJoinedWriteFailures(errText string) []string {
+	trimmed := strings.TrimSpace(errText)
+	if trimmed == "" {
+		return nil
+	}
+	parts := strings.Split(trimmed, "; ")
+	if len(parts) <= 1 {
+		return []string{trimmed}
+	}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return []string{trimmed}
+	}
+	return out
 }
 
 // dirHasEntries reports whether dir exists and contains at least one entry.
