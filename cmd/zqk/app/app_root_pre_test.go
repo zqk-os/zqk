@@ -734,6 +734,7 @@ func TestAuditCoordination_EmitCommandExecutionEvent(t *testing.T) {
 }
 
 func TestAuth_RunLoginAndLogout_Direct(t *testing.T) {
+	isolateAppInternalTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		ForceRemoveRootOnCleanup: true,
 	})

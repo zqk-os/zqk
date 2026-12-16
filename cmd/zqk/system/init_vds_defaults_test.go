@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/testkit"
-	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"github.com/zqk-os/zqk/pkg/vds"
@@ -41,6 +40,7 @@ func TestInitCmd_HelpMentionsDefaultVDSProfiles(t *testing.T) {
 }
 
 func TestInitCmd_DryRunMutatesNothing(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	tmpDir := t.TempDir()
 	t.Setenv(zqkenv.TestRoot().Name(), tmpDir)
 	t.Setenv(zqkenv.ProjectRoot().Name(), "")
@@ -70,7 +70,7 @@ func TestInitCmd_GreenfieldSeedsDefaultVDSPackUsableByEvaluate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping heavy greenfield init test in short mode")
 	}
-	testutil.IsolateHome(t)
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SkipSetupTestEnvironment: true,
 		SkipFileStorage:          true,

@@ -16,6 +16,7 @@ import (
 )
 
 func TestInitHostScoping_ClaudeCodeOnlyDoesNotPlantOtherHosts(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	t.Setenv("ZQK_TEST_ALLOW_HOST_ENV", "1")
 	t.Setenv("CLAUDECODE", "1")
 
@@ -90,6 +91,7 @@ func TestClaudeCodeMCPHints_NoStaleClaudeMCPAdd(t *testing.T) {
 }
 
 func TestAgentOnboard_RefreshesPortableMCPJSON_1509(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SkipSetupTestEnvironment: true,
 		SkipFileStorage:          true,

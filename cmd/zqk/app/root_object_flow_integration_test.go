@@ -42,6 +42,7 @@ const (
 // validation cache flusher may still hold files under projectRoot when the test
 // ends; t.TempDir() would then fail with "directory not empty".
 func TestObjectCreateDeleteFlow_UpdatesValidationCache(t *testing.T) {
+	isolateAppTestHostEnv(t)
 	// Set up isolated test project root (manual temp so cleanup is best-effort; see doc above)
 	tmpDir, err := fileutil.MkdirTemp("", "zqk-object-flow-*")
 	if err != nil {
@@ -70,15 +71,8 @@ func TestObjectCreateDeleteFlow_UpdatesValidationCache(t *testing.T) {
 	}
 
 	// Ensure CLI resolves project root to this test root
-	originalTestRoot := zqkenv.TestRoot().Get()
-	_ = zqkenv.TestRoot().Set(projectRoot)
-	t.Cleanup(func() {
-		if originalTestRoot != app.EmptyValue {
-			_ = zqkenv.TestRoot().Set(originalTestRoot)
-		} else {
-			_ = zqkenv.TestRoot().Unset()
-		}
-	})
+	t.Setenv(zqkenv.TestRoot().Name(), projectRoot)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 
 	// Create a minimal backlog_item YAML for input (outside .zqk/process so storage
 	// can create its own managed file without collision).
@@ -172,6 +166,7 @@ func TestSystemCheckAutoFix_E2E(t *testing.T) {
 	if testing.Short() {
 		t.Skip("TestSystemCheckAutoFix_E2E skipped in short mode (system check can be slow)")
 	}
+	isolateAppTestHostEnv(t)
 
 	// Isolate from other tests: reset global coordinator so no subscriber/context leaks.
 	oldCoord := coordination.GetCoordinator()
@@ -198,15 +193,8 @@ func TestSystemCheckAutoFix_E2E(t *testing.T) {
 		t.Fatalf("copySpecsToTestRootApp: %v", err)
 	}
 
-	originalTestRoot := zqkenv.TestRoot().Get()
-	_ = zqkenv.TestRoot().Set(projectRoot)
-	t.Cleanup(func() {
-		if originalTestRoot != app.EmptyValue {
-			_ = zqkenv.TestRoot().Set(originalTestRoot)
-		} else {
-			_ = zqkenv.TestRoot().Unset()
-		}
-	})
+	t.Setenv(zqkenv.TestRoot().Name(), projectRoot)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 
 	// Seed one backlog_item on disk (no hash in registry) so check reports missing hash
 	processBase := paths.ResolvePathFromCacheOrConstant(projectRoot, "process", paths.ProcessDir)

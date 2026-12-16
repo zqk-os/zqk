@@ -34,7 +34,7 @@ func TestSessionTouch_TryReuseSessionDoesNotTouch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
-	t.Parallel()
+	// Not t.Parallel: setupIntegrationTestWithSpecsApp binds process-wide ZQK_TEST_ROOT/HOME.
 
 	testRoot, _ := setupIntegrationTestWithSpecsApp(t, "session-touch")
 	if err := storage.EnsurePathAliasCacheReady(testRoot); err != nil {

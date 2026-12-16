@@ -18,6 +18,7 @@ import (
 )
 
 func TestInit_Greenfield_StarterKernelGraph(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SkipSetupTestEnvironment: true,
 		SkipFileStorage:          true,

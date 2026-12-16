@@ -522,6 +522,11 @@ func TestCRUD_FileHelpers(t *testing.T) {
 	if !crud.IsTestOrTempProjectRoot(tmpRoot) {
 		t.Errorf("path under TempDir should be true")
 	}
+	if evalTemp, err := filepath.EvalSymlinks(t.TempDir()); err == nil {
+		if !crud.IsTestOrTempProjectRoot(evalTemp) {
+			t.Errorf("symlink-resolved TempDir (%s) should be true", evalTemp)
+		}
+	}
 	if crud.IsTestOrTempProjectRoot("/var/production/zqk") {
 		t.Errorf("regular path should be false")
 	}

@@ -45,4 +45,14 @@ func TestFailClosedGate_TestsMayNotWriteRepoProcessState(t *testing.T) {
 	if guardErr := spTemp.CheckTestRepoWriteGuard(); guardErr != nil {
 		t.Fatalf("CheckTestRepoWriteGuard should pass for temp directory, got: %v", guardErr)
 	}
+
+	if evalTemp, err := filepath.EvalSymlinks(tempRoot); err == nil {
+		spEval, err := storage.NewFileObjectStorageForTest(evalTemp)
+		if err != nil {
+			t.Fatalf("NewFileObjectStorageForTest eval: %v", err)
+		}
+		if guardErr := spEval.CheckTestRepoWriteGuard(); guardErr != nil {
+			t.Fatalf("CheckTestRepoWriteGuard should pass for symlink-resolved temp directory (%s), got: %v", evalTemp, guardErr)
+		}
+	}
 }

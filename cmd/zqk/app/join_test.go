@@ -77,6 +77,15 @@ func TestJoinCommand_NoArgsReturnsError(t *testing.T) {
 }
 
 func TestJoinCommand_ExecutionAttempt(t *testing.T) {
+	isolateAppInternalTestHostEnv(t)
+	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		ForceRemoveRootOnCleanup: true,
+		SeedSchemaPlane:          true,
+	})
+	origDir, _ := os.Getwd()
+	require.NoError(t, os.Chdir(env.Root))
+	defer func() { _ = os.Chdir(origDir) }()
+
 	cmd := NewJoinCmd()
 	cmd.SetArgs([]string{"http://127.0.0.1:65530/invalid"})
 	err := cmd.Execute()
@@ -86,6 +95,7 @@ func TestJoinCommand_ExecutionAttempt(t *testing.T) {
 }
 
 func TestJoinCommand_WithMockTransport_Declined(t *testing.T) {
+	isolateAppInternalTestHostEnv(t)
 	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		ForceRemoveRootOnCleanup: true,
 		SeedSchemaPlane:          true,
@@ -111,6 +121,7 @@ func TestJoinCommand_WithMockTransport_Declined(t *testing.T) {
 }
 
 func TestJoinCommand_WithMockTransport_Accepted(t *testing.T) {
+	isolateAppInternalTestHostEnv(t)
 	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		ForceRemoveRootOnCleanup: true,
 		SeedSchemaPlane:          true,

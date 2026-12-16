@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgentOnboard_SeedsVDSProfile(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SkipSetupTestEnvironment: true,
 		SkipFileStorage:          true,

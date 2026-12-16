@@ -38,11 +38,27 @@ func IsTestOrTempProjectRoot(projectRoot string) bool {
 	if strings.Contains(clean, "-test-") {
 		return true
 	}
+	evalClean := clean
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		evalClean = filepath.Clean(resolved)
+	}
 	tmpDir := filepath.Clean(fileutil.TempDir())
-	if tmpDir != emptyValue && (clean == tmpDir || strings.HasPrefix(clean+string(filepath.Separator), tmpDir+string(filepath.Separator))) {
-		return true
+	if tmpDir != emptyValue {
+		if pathWithinDir(clean, tmpDir) || pathWithinDir(evalClean, tmpDir) {
+			return true
+		}
+		if evalTmp, err := filepath.EvalSymlinks(tmpDir); err == nil {
+			evalTmp = filepath.Clean(evalTmp)
+			if pathWithinDir(clean, evalTmp) || pathWithinDir(evalClean, evalTmp) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+func pathWithinDir(path, dir string) bool {
+	return path == dir || strings.HasPrefix(path+string(filepath.Separator), dir+string(filepath.Separator))
 }
 
 // ============================================================================

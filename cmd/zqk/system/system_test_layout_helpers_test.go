@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/testkit"
+	"github.com/zqk-os/zqk/pkg/testutil"
 
 	"gopkg.in/yaml.v3"
 
@@ -42,6 +43,22 @@ func writeMinimalTestSettingsYAMLSystem(testRoot string) error {
 		return err
 	}
 	return fileutil.WriteSecureFile(p, data) //nolint:gosec // test file
+}
+
+// isolateSystemTestHostEnv isolates HOME, XDG_CONFIG_HOME, and clears host ZQK_* overrides
+// so system tests never touch real ~/.zqk/credentials or $ZQK_PROJECT_ROOT.
+func isolateSystemTestHostEnv(t testing.TB) string {
+	t.Helper()
+	home := testutil.IsolateHome(t)
+	t.Setenv("ZQK_CONFIG_DIR", "")
+	t.Setenv(zqkenv.ProjectRoot().Name(), "")
+	t.Setenv("ZQK_PROJECT_ROOT", "")
+	t.Setenv(zqkenv.SessionID().Name(), "")
+	t.Setenv("ZQK_SESSION_ID", "")
+	t.Setenv("ZQK_STORAGE_TYPE", "")
+	t.Setenv(zqkenv.APIKey().Name(), "")
+	t.Setenv("ZQK_API_KEY", "")
+	return home
 }
 
 // setupSystemTestEnvironmentRoot mirrors pkg/testing.SetupTestEnvironment: project layout + config/zqk-test.yaml only.

@@ -9,11 +9,12 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
-	"github.com/zqk-os/zqk/pkg/testutil"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func TestInitLite_ZeroBloatFootprintAndQuickstart(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	root := t.TempDir()
 	// Seed a tiny source file so trigram index build exercises indexing.
 	srcFile := filepath.Join(root, "app.ts")
@@ -21,7 +22,8 @@ func TestInitLite_ZeroBloatFootprintAndQuickstart(t *testing.T) {
 		t.Fatalf("failed writing sample source file: %v", err)
 	}
 
-	t.Setenv("ZQK_TEST_ROOT", root)
+	t.Setenv(zqkenv.TestRoot().Name(), root)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 	cmd := NewInitCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
@@ -65,13 +67,15 @@ func TestInitLite_ZeroBloatFootprintAndQuickstart(t *testing.T) {
 }
 
 func TestInitLite_WithMCPFlag(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	root := t.TempDir()
 	srcFile := filepath.Join(root, "service.py")
 	if err := fileutil.WriteFile(srcFile, []byte("class BillingService:\n    def charge(self): pass\n"), paths.FilePerm644); err != nil {
 		t.Fatalf("failed writing sample python file: %v", err)
 	}
 
-	t.Setenv("ZQK_TEST_ROOT", root)
+	t.Setenv(zqkenv.TestRoot().Name(), root)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 	cmd := NewInitCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
@@ -90,13 +94,15 @@ func TestInitLite_WithMCPFlag(t *testing.T) {
 }
 
 func TestInitLite_WithHooksFlag(t *testing.T) {
+	isolateSystemTestHostEnv(t)
 	root := t.TempDir()
 	srcFile := filepath.Join(root, "worker.rs")
 	if err := fileutil.WriteFile(srcFile, []byte("pub struct Worker;\n"), paths.FilePerm644); err != nil {
 		t.Fatalf("failed writing sample rust file: %v", err)
 	}
 
-	t.Setenv("ZQK_TEST_ROOT", root)
+	t.Setenv(zqkenv.TestRoot().Name(), root)
+	zqkenv.ApplyIsolatedStorageEnv(t.Setenv)
 	cmd := NewInitCmd()
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
@@ -167,7 +173,7 @@ func TestInitLite_ExpandWithMergeNonDestructive(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping full kernel expansion test in short mode")
 	}
-	testutil.IsolateHome(t)
+	isolateSystemTestHostEnv(t)
 
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SkipSetupTestEnvironment: true,
