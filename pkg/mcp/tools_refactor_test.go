@@ -45,7 +45,8 @@ func readRepoFile(t *testing.T, root, rel string) string {
 }
 
 func TestRefactorTools_RegisteredInKernelProfileNotMinimal(t *testing.T) {
-	s, _ := newInitializedProfileTestServer(t, ToolProfileKernel, nil)
+	s, dir := newInitializedProfileTestServer(t, ToolProfileKernel, nil)
+	require.NotEmpty(t, dir)
 	for _, suffix := range []string{refactorToolRename, refactorToolMove, refactorToolImpact} {
 		name := GetToolName(suffix)
 		tool, ok := s.tools[name]

@@ -118,7 +118,10 @@ func TestRenameApplyWritesFiles(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &plan); err != nil || !plan.Applied {
 		t.Fatalf("expected applied plan, err=%v plan=%+v", err, plan)
 	}
-	b, _ := fileutil.ReadFile(filepath.Join(dir, "app", "main.go"))
+	b, err := fileutil.ReadFile(filepath.Join(dir, "app", "main.go"))
+	if err != nil {
+		t.Fatalf("read app/main.go: %v", err)
+	}
 	if !strings.Contains(string(b), "calc.Doubled(21)") {
 		t.Fatalf("main.go not updated: %s", b)
 	}
@@ -152,7 +155,10 @@ func TestMoveDryRunAndApply(t *testing.T) {
 	if _, err := execCmd(t, newRoot(), "refactor", "move", "Helper", "calc/calc.go", "calc/extra.go", "--dir", dir, "--apply"); err != nil {
 		t.Fatalf("move apply: %v", err)
 	}
-	b, _ := fileutil.ReadFile(filepath.Join(dir, "calc", "extra.go"))
+	b, err := fileutil.ReadFile(filepath.Join(dir, "calc", "extra.go"))
+	if err != nil {
+		t.Fatalf("read calc/extra.go: %v", err)
+	}
 	if !strings.Contains(string(b), "func Helper()") {
 		t.Fatalf("Helper not moved: %s", b)
 	}
@@ -187,7 +193,10 @@ func TestEditReplaceApply(t *testing.T) {
 		"--template", "return 7", "--dir", dir, "--apply"); err != nil {
 		t.Fatalf("edit replace apply: %v", err)
 	}
-	b, _ := fileutil.ReadFile(filepath.Join(dir, "calc", "extra.go"))
+	b, err := fileutil.ReadFile(filepath.Join(dir, "calc", "extra.go"))
+	if err != nil {
+		t.Fatalf("read replaced calc/extra.go: %v", err)
+	}
 	if !strings.Contains(string(b), "return 7") {
 		t.Fatalf("replace not applied: %s", b)
 	}
