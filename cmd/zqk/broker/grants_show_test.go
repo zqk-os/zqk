@@ -45,16 +45,59 @@ func runGrantsShowJSON(t *testing.T, projectRoot, grantID string, extra ...strin
 	return report, out, err
 }
 
-func TestBrokerGrantsShow_ActiveRevokedExpiredConsumedAndVerified(t *testing.T) {
-	f := newGrantFixture(t)
-
-	// Install trusted public key in .zqk/guard/trusted_keys/
+func installFixtureTrustedKey(t *testing.T, f grantFixture) {
+	t.Helper()
 	var pub ed25519.PublicKey
 	for _, k := range f.trusted {
 		pub = k
 	}
 	trustedDir := filepath.Join(guard.GuardDir(f.projectRoot), serveTrustedKeysDirName)
 	writeTrustedPubKeyPEM(t, trustedDir, "approver.pub", pub)
+}
+
+func assertActiveGrantShowFormats(t *testing.T, f grantFixture, active *guard.CapabilityGrant) {
+	t.Helper()
+	// Active grant with full metadata + Ed25519 verified
+	rep, rawJSON, err := runGrantsShowJSON(t, f.projectRoot, active.ID)
+	require.NoError(t, err)
+	assert.Equal(t, active.ID, rep.ID)
+	assert.Equal(t, "active", rep.Status)
+	assert.Equal(t, "container.build", rep.Capability)
+	assert.Equal(t, "agent-seat-1", rep.Subject)
+	assert.Equal(t, "PER-BUILDER", rep.PersonaRef)
+	assert.Equal(t, "builder", rep.Role)
+	assert.Equal(t, "standing", rep.Lifetime)
+	assert.Equal(t, "Release build authorization", rep.Reason)
+	assert.Equal(t, "ghcr.io/zqk/", rep.Constraints["image_prefix"])
+	assert.Equal(t, "none", rep.Constraints["network_mode"])
+	assert.True(t, rep.SignatureVerified)
+	assert.Equal(t, sigStatusVerified, rep.SignatureStatus)
+	assert.Equal(t, sigAlgorithmEd25519, rep.SignatureAlgorithm)
+	// Must never leak private key material
+	assert.NotContains(t, rawJSON, "PRIVATE KEY")
+	assert.NotContains(t, rawJSON, hex.EncodeToString(f.signer.PrivateKey))
+
+	// Human table output
+	human, err := runBrokerCmd(t, f.projectRoot, "grants", "show", active.ID)
+	require.NoError(t, err)
+	assert.Contains(t, human, "Capability Grant: "+active.ID)
+	assert.Contains(t, human, "Status:       active")
+	assert.Contains(t, human, "Constraints:  image_prefix=ghcr.io/zqk/, network_mode=none")
+	assert.Contains(t, human, "Signature:    verified (ed25519, verified=true)")
+
+	// YAML format parity
+	yamlOut, err := runBrokerCmd(t, f.projectRoot, "grants", "show", active.ID, "--format", "yaml")
+	require.NoError(t, err)
+	var yamlRep GrantShowReport
+	require.NoError(t, yaml.Unmarshal([]byte(yamlOut), &yamlRep), yamlOut)
+	assert.Equal(t, active.ID, yamlRep.ID)
+	assert.True(t, yamlRep.SignatureVerified)
+	assert.Equal(t, sigStatusVerified, yamlRep.SignatureStatus)
+}
+
+func TestBrokerGrantsShow_ActiveRevokedExpiredConsumedAndVerified(t *testing.T) {
+	f := newGrantFixture(t)
+	installFixtureTrustedKey(t, f)
 
 	active := f.issue(t, guard.IssueCapabilityGrantRequest{
 		Capability:  "container.build",
@@ -94,42 +137,7 @@ func TestBrokerGrantsShow_ActiveRevokedExpiredConsumedAndVerified(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	// Active grant with full metadata + Ed25519 verified
-	rep, rawJSON, err := runGrantsShowJSON(t, f.projectRoot, active.ID)
-	require.NoError(t, err)
-	assert.Equal(t, active.ID, rep.ID)
-	assert.Equal(t, "active", rep.Status)
-	assert.Equal(t, "container.build", rep.Capability)
-	assert.Equal(t, "agent-seat-1", rep.Subject)
-	assert.Equal(t, "PER-BUILDER", rep.PersonaRef)
-	assert.Equal(t, "builder", rep.Role)
-	assert.Equal(t, "standing", rep.Lifetime)
-	assert.Equal(t, "Release build authorization", rep.Reason)
-	assert.Equal(t, "ghcr.io/zqk/", rep.Constraints["image_prefix"])
-	assert.Equal(t, "none", rep.Constraints["network_mode"])
-	assert.True(t, rep.SignatureVerified)
-	assert.Equal(t, sigStatusVerified, rep.SignatureStatus)
-	assert.Equal(t, sigAlgorithmEd25519, rep.SignatureAlgorithm)
-	// Must never leak private key material
-	assert.NotContains(t, rawJSON, "PRIVATE KEY")
-	assert.NotContains(t, rawJSON, hex.EncodeToString(f.signer.PrivateKey))
-
-	// Human table output
-	human, err := runBrokerCmd(t, f.projectRoot, "grants", "show", active.ID)
-	require.NoError(t, err)
-	assert.Contains(t, human, "Capability Grant: "+active.ID)
-	assert.Contains(t, human, "Status:       active")
-	assert.Contains(t, human, "Constraints:  image_prefix=ghcr.io/zqk/, network_mode=none")
-	assert.Contains(t, human, "Signature:    verified (ed25519, verified=true)")
-
-	// YAML format parity
-	yamlOut, err := runBrokerCmd(t, f.projectRoot, "grants", "show", active.ID, "--format", "yaml")
-	require.NoError(t, err)
-	var yamlRep GrantShowReport
-	require.NoError(t, yaml.Unmarshal([]byte(yamlOut), &yamlRep), yamlOut)
-	assert.Equal(t, active.ID, yamlRep.ID)
-	assert.True(t, yamlRep.SignatureVerified)
-	assert.Equal(t, sigStatusVerified, yamlRep.SignatureStatus)
+	assertActiveGrantShowFormats(t, f, active)
 
 	// Revoked, expired, consumed lifecycle statuses
 	revRep, _, err := runGrantsShowJSON(t, f.projectRoot, revoked.ID)
@@ -184,12 +192,7 @@ func TestBrokerGrantsShow_FailClosedBoundaries(t *testing.T) {
 		Reason:     "original reason",
 	})
 
-	var pub ed25519.PublicKey
-	for _, k := range f.trusted {
-		pub = k
-	}
-	trustedDir := filepath.Join(guard.GuardDir(f.projectRoot), serveTrustedKeysDirName)
-	writeTrustedPubKeyPEM(t, trustedDir, "approver.pub", pub)
+	installFixtureTrustedKey(t, f)
 
 	cases := []struct {
 		name      string
@@ -260,12 +263,7 @@ func TestBrokerGrantsShow_FailClosedBoundaries(t *testing.T) {
 
 func TestBrokerGrantsShow_ConcurrentRaceSafe(t *testing.T) {
 	f := newGrantFixture(t)
-	var pub ed25519.PublicKey
-	for _, k := range f.trusted {
-		pub = k
-	}
-	trustedDir := filepath.Join(guard.GuardDir(f.projectRoot), serveTrustedKeysDirName)
-	writeTrustedPubKeyPEM(t, trustedDir, "approver.pub", pub)
+	installFixtureTrustedKey(t, f)
 
 	g := f.issue(t, guard.IssueCapabilityGrantRequest{
 		Capability: "container.build",
@@ -298,7 +296,7 @@ func TestBrokerGrantsShow_ConcurrentRaceSafe(t *testing.T) {
 
 func TestBrokerGrantsShow_ASTAuditClean(t *testing.T) {
 	auditor := qa.NewASTAuditor()
-	for _, filename := range []string{"grants.go", "grants_show.go"} {
+	for _, filename := range []string{"grants.go", "grants_show.go", "grants_show_test.go"} {
 		violations, err := auditor.AuditFile(filename)
 		require.NoError(t, err)
 		for _, v := range violations {
@@ -307,9 +305,11 @@ func TestBrokerGrantsShow_ASTAuditClean(t *testing.T) {
 					filename, v.Severity, v.Type, v.Pos.Line, v.Message)
 			}
 		}
-		raw, readErr := fileutil.ReadFile(filename)
-		require.NoError(t, readErr)
-		assert.NotContains(t, strings.ToLower(string(raw)), "'zqk broker'",
-			"%s must use paths.CLIUsage instead of hardcoded CLI executable literals", filename)
+		if !strings.HasSuffix(filename, "_test.go") {
+			raw, readErr := fileutil.ReadFile(filename)
+			require.NoError(t, readErr)
+			assert.NotContains(t, strings.ToLower(string(raw)), "'zqk broker'",
+				"%s must use paths.CLIUsage instead of hardcoded CLI executable literals", filename)
+		}
 	}
 }
