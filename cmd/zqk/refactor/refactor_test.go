@@ -254,6 +254,42 @@ func TestMCPToolExposure(t *testing.T) {
 	}
 }
 
+func TestPolyglotCLIRenameAndImpact(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "app.ts"), "// calcTotal comment\nexport function calcTotal(n: number): number { return n * 2; }\nexport const res = calcTotal(3);\n")
+	mustWriteFile(t, filepath.Join(dir, "worker.py"), "# py_score comment\ndef py_score(v: int) -> int:\n    return v + 1\n\nval = py_score(5)\n")
+
+	tsImpact, err := execCmd(t, newRoot(), "impact", "calcTotal", "--dir", dir, "--lang", "ts")
+	if err != nil || !strings.Contains(tsImpact, `"language": "typescript"`) {
+		t.Fatalf("ts impact failed: err=%v out=%s", err, tsImpact)
+	}
+	if _, err := execCmd(t, newRoot(), "refactor", "rename", "calcTotal", "computeTotal", "--dir", dir, "--lang", "typescript", "--apply"); err != nil {
+		t.Fatalf("ts rename apply failed: %v", err)
+	}
+	tsData, err := fileutil.ReadFile(filepath.Join(dir, "app.ts"))
+	if err != nil || !strings.Contains(string(tsData), "export function computeTotal") || !strings.Contains(string(tsData), "// calcTotal comment") {
+		t.Fatalf("unexpected ts file after rename: err=%v\n%s", err, string(tsData))
+	}
+
+	if _, err := execCmd(t, newRoot(), "refactor", "rename", "py_score", "score_value", "--dir", dir, "--lang", "py", "--apply"); err != nil {
+		t.Fatalf("py rename apply failed: %v", err)
+	}
+	pyData, err := fileutil.ReadFile(filepath.Join(dir, "worker.py"))
+	if err != nil || !strings.Contains(string(pyData), "def score_value") || !strings.Contains(string(pyData), "# py_score comment") {
+		t.Fatalf("unexpected py file after rename: err=%v\n%s", err, string(pyData))
+	}
+}
+
+func mustWriteFile(t *testing.T, p, content string) {
+	t.Helper()
+	if err := fileutil.MkdirAll(filepath.Dir(p), fileutil.StandardDirPerm); err != nil {
+		t.Fatalf("mkdir %s: %v", p, err)
+	}
+	if err := fileutil.WriteStandardFile(p, []byte(content)); err != nil {
+		t.Fatalf("write %s: %v", p, err)
+	}
+}
+
 func keys(m map[string]mcp.Tool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

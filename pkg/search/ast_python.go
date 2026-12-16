@@ -79,6 +79,16 @@ func (s *pythonLexerState) scanTripleQuote(raw, out []byte, i int) int {
 	return i + 1
 }
 
+// NewPythonLineSanitizer returns a stateful LineSanitizer for Python source and stub files.
+func NewPythonLineSanitizer() LineSanitizer {
+	return &pythonLexerState{}
+}
+
+// SanitizeLine strips `#` comments and quoted/triple-quoted string bodies from raw while preserving byte offsets.
+func (s *pythonLexerState) SanitizeLine(raw []byte) string {
+	return s.sanitizeLine(raw)
+}
+
 // sanitizeLine strips `#` comments, quoted string interiors, and triple-quoted
 // string bodies while preserving exact byte offsets so regex match indices map
 // 1:1 to source columns.
