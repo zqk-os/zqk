@@ -22,13 +22,13 @@ import (
 
 const emptyValue = ""
 
-// NewRollbackCmd returns the rollback root command (list, apply, reconstruct, retain).
+// NewRollbackCmd returns the rollback root command (list, inspect, verify, apply, reconstruct, retain).
 // Subcommands are built from command specs via generated builders; RunE is bound here.
 func NewRollbackCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewRollbackCommandBuilder(), &cobra.Command{
 		Use:   "rollback",
-		Short: "List and apply rollback points (lifecycle/maintenance snapshots)",
-		Long:  "List rollback points, apply a stored point (quick path), reconstruct state at a timestamp (beyond-threshold path), or trim the store (retain).",
+		Short: "List, inspect, verify, and apply rollback points (lifecycle/maintenance snapshots)",
+		Long:  "List rollback points, inspect snapshot inventory/digests, verify snapshot integrity, apply a stored point (quick path), reconstruct state at a timestamp (beyond-threshold path), or trim the store (retain).",
 	})
 	cmd.PersistentFlags().StringP("format", "f", "", "Output format (json, yaml, table)")
 	cmd.AddCommand(newListCmd())
