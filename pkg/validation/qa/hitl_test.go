@@ -63,3 +63,24 @@ func TestInterruptEmitter_AckDisparityOnPass(t *testing.T) {
 		t.Fatalf("expected interrupt cleared after ack-on-pass, got %+v", latest)
 	}
 }
+
+func TestInterruptEmitter_LastDisparityTracksMostRecentReasonPerItem(t *testing.T) {
+	e := NewInterruptEmitter(t.TempDir())
+	_, ok := e.LastDisparity("BLI-NONE")
+	if ok {
+		t.Fatal("expected no disparity before emission")
+	}
+	if err := e.EmitDisparityInterrupt(context.Background(), "BLI-A", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.EmitDisparityInterrupt(context.Background(), "BLI-A", "second"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := e.LastDisparity("BLI-A"); !ok || got != "second" {
+		t.Fatalf("LastDisparity = %q,%v want second,true", got, ok)
+	}
+	var nilEmitter *InterruptEmitter
+	if _, ok := nilEmitter.LastDisparity("BLI-A"); ok {
+		t.Fatal("nil emitter must report no disparity")
+	}
+}
