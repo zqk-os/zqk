@@ -1,6 +1,7 @@
 package grep
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/search"
+	"github.com/zqk-os/zqk/pkg/search/interceptor"
 	"gopkg.in/yaml.v3"
 )
 
@@ -130,36 +132,40 @@ func resolveScopedPaths(engineRoot, targetPath string) []string {
 	return []string{trimmed}
 }
 
-func runGrepCallGraph(out io.Writer, engine *search.Engine, engineRoot string, opts search.SearchOptions, cgOpts callGraphOptions, format string) error {
+func runGrepCallGraph(ctx context.Context, out io.Writer, engine *search.Engine, engineRoot string, opts search.SearchOptions, cgOpts callGraphOptions, format string) error {
 	switch cgOpts.Mode {
 	case callGraphModeCallers:
-		return runGrepCallers(out, engine, opts, opts.Query, format, cgOpts.GraphFormat)
+		return runGrepCallers(ctx, out, engine, engineRoot, opts, opts.Query, format, cgOpts.GraphFormat)
 	case callGraphModeCallees:
-		return runGrepCallees(out, engineRoot, opts, cgOpts, format)
+		return runGrepCallees(ctx, out, engineRoot, opts, cgOpts, format)
 	case callGraphModeImpact:
-		return runGrepImpact(out, engine, engineRoot, opts, cgOpts, format)
+		return runGrepImpact(ctx, out, engine, engineRoot, opts, cgOpts, format)
 	default:
 		return nil
 	}
 }
 
-func runGrepCallers(out io.Writer, engine *search.Engine, opts search.SearchOptions, symbol, format string, graphFormat search.GraphFormat) error {
+func runGrepCallers(ctx context.Context, out io.Writer, engine *search.Engine, engineRoot string, opts search.SearchOptions, symbol, format string, graphFormat search.GraphFormat) error {
 	result, err := engine.FindCallers(opts, symbol)
 	if err != nil {
 		return err
 	}
+	count := len(result.Callers)
+	recordGrepCompliance(ctx, engineRoot, opts, callGraphModeCallers, count, count, interceptor.DefaultBudgetedSearchTokens)
 	if graphFormat != "" {
 		return writeCallGraph(out, result.Symbol, search.EdgesFromCallers(result), graphFormat)
 	}
 	return renderCallerResult(out, format, opts.MaxTokens, result)
 }
 
-func runGrepCallees(out io.Writer, engineRoot string, opts search.SearchOptions, cgOpts callGraphOptions, format string) error {
+func runGrepCallees(ctx context.Context, out io.Writer, engineRoot string, opts search.SearchOptions, cgOpts callGraphOptions, format string) error {
 	scopedPaths := resolveScopedPaths(engineRoot, opts.Path)
 	result, err := findCalleesForLanguages(engineRoot, scopedPaths, opts.Query, cgOpts.RawLangs, opts.MaxMatches)
 	if err != nil {
 		return err
 	}
+	count := len(result.Callees)
+	recordGrepCompliance(ctx, engineRoot, opts, callGraphModeCallees, count, count, interceptor.DefaultBudgetedSearchTokens)
 	if cgOpts.GraphFormat != "" {
 		return writeCallGraph(out, result.Symbol, search.EdgesFromCallees(result), cgOpts.GraphFormat)
 	}
@@ -226,7 +232,7 @@ func findCalleesForLanguages(root string, scopedPaths []string, symbol string, r
 	return merged, nil
 }
 
-func runGrepImpact(out io.Writer, engine *search.Engine, engineRoot string, opts search.SearchOptions, cgOpts callGraphOptions, format string) error {
+func runGrepImpact(ctx context.Context, out io.Writer, engine *search.Engine, engineRoot string, opts search.SearchOptions, cgOpts callGraphOptions, format string) error {
 	impactOpts := search.ImpactOptions{
 		Root:     engineRoot,
 		Symbol:   opts.Query,
@@ -239,6 +245,8 @@ func runGrepImpact(out io.Writer, engine *search.Engine, engineRoot string, opts
 	if err != nil {
 		return err
 	}
+	count := len(result.Nodes)
+	recordGrepCompliance(ctx, engineRoot, opts, callGraphModeImpact, count, count, interceptor.DefaultBudgetedSearchTokens)
 	if cgOpts.GraphFormat != "" {
 		return writeCallGraph(out, result.RootSymbol, edgesFromImpact(result), cgOpts.GraphFormat)
 	}

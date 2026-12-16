@@ -211,6 +211,68 @@ func TestReportsROI_NegativeBoundaries(t *testing.T) {
 
 		assert.False(t, roiJSONReport(t, root).DefectPrevention.RollupAvailable)
 	})
+
+	t.Run("rollup_token_savings_fallback_and_since_window", func(t *testing.T) {
+		freshRoot := newROIRoot(t)
+		recentTS := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+		payload, err := json.Marshal(roiAmbientRollup{
+			AuditEventsCount:     3,
+			GhostRefCount:        0,
+			SystemCheckIssues:    1,
+			MeasuredAt:           recentTS,
+			SearchInvocations:    5,
+			ZgrepCompliantCount:  4,
+			ComplianceRatioPct:   80.0,
+			EstimatedTokensSaved: 28000,
+		})
+		require.NoError(t, err)
+		require.NoError(t, fileutil.WriteFile(roiRollupPath(t, freshRoot), payload, paths.FilePerm644))
+
+		report := roiJSONReport(t, freshRoot, "--since", "24h")
+		assert.Equal(t, roiStatusActive, report.TelemetryStatus)
+		assert.True(t, report.DefectPrevention.RollupAvailable)
+		assert.True(t, report.TokenSavings.TelemetryAvailable)
+		assert.Equal(t, 5, report.TokenSavings.TotalSearchInvocations)
+		assert.Equal(t, 4, report.TokenSavings.ZgrepCompliantCount)
+		assert.Equal(t, 28000, report.TokenSavings.EstimatedTokensSaved)
+
+		// Expired measured_at outside --since window must not surface stale token savings.
+		oldPayload, err := json.Marshal(roiAmbientRollup{
+			MeasuredAt:           time.Now().UTC().Add(-14 * 24 * time.Hour).Format(time.RFC3339),
+			SearchInvocations:    5,
+			ZgrepCompliantCount:  4,
+			ComplianceRatioPct:   80.0,
+			EstimatedTokensSaved: 28000,
+		})
+		require.NoError(t, err)
+		require.NoError(t, fileutil.WriteFile(roiRollupPath(t, freshRoot), oldPayload, paths.FilePerm644))
+		expired := roiJSONReport(t, freshRoot, "--since", "24h")
+		assert.False(t, expired.TokenSavings.TelemetryAvailable)
+		assert.Equal(t, 0, expired.TokenSavings.EstimatedTokensSaved)
+	})
+
+	t.Run("live_compliance_and_rollup_preserve_ambient_metrics", func(t *testing.T) {
+		liveRoot := newROIRoot(t)
+		seedROIAmbientRollup(t, liveRoot)
+		require.NoError(t, interceptor.RecordComplianceAndRefreshRollup(liveRoot, interceptor.ComplianceEvent{
+			Kind:                 interceptor.ComplianceKindZgrep,
+			Tool:                 interceptor.ComplianceToolZqkGrep,
+			Compliant:            true,
+			CommandLine:          "zqk grep --ast --kind struct Engine",
+			EstimatedTokensSaved: 7850,
+		}))
+
+		report := roiJSONReport(t, liveRoot, "--since", "24h")
+		assert.Equal(t, roiStatusActive, report.TelemetryStatus)
+		assert.True(t, report.DefectPrevention.RollupAvailable)
+		assert.Equal(t, 12, report.DefectPrevention.RollupAuditEvents)
+		assert.Equal(t, 1, report.DefectPrevention.RollupGhostRefs)
+		assert.Equal(t, 2, report.DefectPrevention.RollupSystemCheckIssues)
+		assert.True(t, report.TokenSavings.TelemetryAvailable)
+		assert.Equal(t, 1, report.TokenSavings.TotalSearchInvocations)
+		assert.Equal(t, 1, report.TokenSavings.ZgrepCompliantCount)
+		assert.Equal(t, 7850, report.TokenSavings.EstimatedTokensSaved)
+	})
 }
 
 func TestReportsROI_ASTAuditorZeroHighMediumViolations(t *testing.T) {
