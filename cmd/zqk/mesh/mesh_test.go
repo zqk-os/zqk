@@ -22,7 +22,7 @@ func TestMesh(t *testing.T) {
 		subcmdNames[sc.Name()] = true
 	}
 
-	expectedSubcmds := []string{"market", "advertise", "lease"}
+	expectedSubcmds := []string{"market", "advertise", "lease", "quorum", "reconcile"}
 	for _, expected := range expectedSubcmds {
 		assert.True(t, subcmdNames[expected], "mesh command must register subcommand %q", expected)
 	}
