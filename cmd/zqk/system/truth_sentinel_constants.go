@@ -9,4 +9,6 @@ const (
 	truthSentinelErrProjectRoot  = "project root not found"
 	truthSentinelErrWalInit      = "failed to initialize lifecycle WAL: %v"
 	truthSentinelErrSignerInit   = "failed to initialize auditor signer (ensure auditor key exists in keystore): %v"
+	truthSentinelVerdictIssued   = "truth-sentinel: %s: QASuccess issued\n"
+	truthSentinelVerdictWithheld = "truth-sentinel: %s: QASuccess withheld: %s\n"
 )

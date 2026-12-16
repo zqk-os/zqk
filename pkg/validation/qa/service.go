@@ -331,6 +331,11 @@ func (s *AuditorService) performAuditWithMode(ctx context.Context, id string, ki
 		logging.FluentEvent(logger).Info(fmt.Sprintf("Skipping QASuccess issuance: no verifiable artifacts or ontological criteria defined for %s (%s)", id, kind)).Log()
 		return
 	}
+	var scoper *changeScoper
+	if IsDeliverableBearingKind(kind) {
+		root := s.projectRoot()
+		scoper = newChangeScoper(ctx, s.astAuditor, gitChangeBaselineReader{root: root}, root, ExtractArtifactList(obj[objects.FieldKeyCommitHashes]))
+	}
 	var astViolations []Violation
 	for _, path := range artifactPaths {
 		if !strings.HasSuffix(path, ".go") {
@@ -350,11 +355,13 @@ func (s *AuditorService) performAuditWithMode(ctx context.Context, id string, ki
 			}
 			return
 		}
+		var blocking []Violation
 		for _, v := range violations {
 			if v.Severity == "high" || v.Severity == "medium" {
-				astViolations = append(astViolations, v)
+				blocking = append(blocking, v)
 			}
 		}
+		astViolations = append(astViolations, scoper.Scope(ctx, path, blocking)...)
 	}
 
 	if len(astViolations) > 0 {

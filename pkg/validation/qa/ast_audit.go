@@ -29,7 +29,14 @@ func NewASTAuditor() *ASTAuditor {
 
 // AuditFile scans a single file for non-compliant patterns.
 func (a *ASTAuditor) AuditFile(path string) ([]Violation, error) {
-	node, err := parser.ParseFile(a.fset, path, nil, parser.ParseComments)
+	return a.AuditSource(path, nil)
+}
+
+// AuditSource scans Go source for non-compliant patterns. When src is nil the
+// file at path is read; otherwise src ([]byte or string) is parsed and path is
+// used only for position reporting.
+func (a *ASTAuditor) AuditSource(path string, src any) ([]Violation, error) {
+	node, err := parser.ParseFile(a.fset, path, src, parser.ParseComments)
 	if err != nil {
 		return nil, err
 	}

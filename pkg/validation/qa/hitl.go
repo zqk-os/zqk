@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -13,6 +14,9 @@ import (
 // InterruptEmitter handles the emission of policy interrupts for QA disparities.
 type InterruptEmitter struct {
 	projectRoot string
+
+	mu            sync.Mutex
+	lastDisparity map[string]string
 }
 
 func NewInterruptEmitter(projectRoot string) *InterruptEmitter {
@@ -29,6 +33,7 @@ func (e *InterruptEmitter) ProjectRoot() string {
 
 // EmitDisparityInterrupt triggers a high-severity policy interrupt for a structural disparity.
 func (e *InterruptEmitter) EmitDisparityInterrupt(ctx context.Context, itemID string, reason string) error {
+	e.recordDisparity(itemID, reason)
 	record := policyinterrupt.InterruptRecord{
 		Ts:          time.Now(),
 		Profile:     "policy",
@@ -43,6 +48,30 @@ func (e *InterruptEmitter) EmitDisparityInterrupt(ctx context.Context, itemID st
 // DisparityDedupeKey is the policy-interrupt dedupe key for a QA disparity on itemID.
 func DisparityDedupeKey(itemID string) string {
 	return fmt.Sprintf("qa-disparity-%s", itemID)
+}
+
+func (e *InterruptEmitter) recordDisparity(itemID, reason string) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.lastDisparity == nil {
+		e.lastDisparity = make(map[string]string)
+	}
+	e.lastDisparity[itemID] = reason
+}
+
+// LastDisparity returns the most recent disparity reason emitted for itemID by
+// this emitter instance, so one-shot callers can explain a withheld QASuccess.
+func (e *InterruptEmitter) LastDisparity(itemID string) (string, bool) {
+	if e == nil {
+		return "", false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	reason, ok := e.lastDisparity[itemID]
+	return reason, ok
 }
 
 // AckDisparityOnPass acknowledges any pending qa-disparity interrupt for itemID after a clean audit.

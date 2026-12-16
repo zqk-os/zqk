@@ -3,6 +3,7 @@ package system
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -77,11 +78,33 @@ func runTruthSentinel(cmd *cobra.Command, args []string) error {
 			if flushErr := storage.EnsureCLIObjectMutationVisibleForProvider(flushCtx, proc.Storage(), projectRoot, []string{qa.KindQASuccess}); flushErr != nil {
 				// Log visibility error but don't fail once audit
 			}
-			return cli.WriteOutput(cmd, []byte(fmt.Sprintf(truthSentinelOnceDoneFmt, len(ids))))
+			verify := func(id string) error { return gate.VerifyQASuccess(ctx, id) }
+			report := formatOnceVerdicts(ids, verify, emitter.LastDisparity)
+			return cli.WriteOutput(cmd, []byte(report+fmt.Sprintf(truthSentinelOnceDoneFmt, len(ids))))
 		}
 
 		_ = cli.WriteOutput(cmd, []byte(fmt.Sprintf(truthSentinelStatusMsgFmt, projectRoot)))
 
 		return svc.Run(proc.OperationContext())
 	})(cmd, args)
+}
+
+// formatOnceVerdicts renders one line per audited id: whether a verified QASuccess
+// now exists and, when withheld, the auditor's disparity reason (falling back to
+// the gate error when the auditor recorded none, e.g. skipped for missing artifacts).
+func formatOnceVerdicts(ids []string, verify func(string) error, lastReason func(string) (string, bool)) string {
+	var b strings.Builder
+	for _, id := range ids {
+		err := verify(id)
+		if err == nil {
+			fmt.Fprintf(&b, truthSentinelVerdictIssued, id)
+			continue
+		}
+		reason := err.Error()
+		if r, ok := lastReason(id); ok && strings.TrimSpace(r) != "" {
+			reason = r
+		}
+		fmt.Fprintf(&b, truthSentinelVerdictWithheld, id, reason)
+	}
+	return b.String()
 }
