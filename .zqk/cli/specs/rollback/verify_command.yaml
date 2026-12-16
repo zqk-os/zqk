@@ -1,0 +1,19 @@
+$schema: ../_schemas/command_spec.schema.json
+name: verify
+short: Verify rollback snapshot integrity and audit for corruption
+description: |-
+    Verify a single rollback point (when <point-id> is provided) or audit all
+    stored rollback points in the project's rollback store for readability,
+    schema validity, valid JSON payloads, and SHA-256 digest integrity.
+
+    Fails closed with a non-zero exit code and structured diagnostic output
+    when any point is missing, invalid, truncated, or corrupted.
+
+      Verify all stored rollback points
+      zqk rollback verify
+      Verify a single rollback point
+      zqk rollback verify rb-20260102-120000.000000000
+      Verify all points with JSON output
+      zqk rollback verify --format json
+      Verify a single point with YAML output
+      zqk rollback verify rb-20260102-120000.000000000 --format yaml

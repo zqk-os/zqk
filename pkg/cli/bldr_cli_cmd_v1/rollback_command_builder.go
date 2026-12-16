@@ -10,9 +10,9 @@ import (
 // NewRollbackCommandBuilder creates a new rollback command
 func NewRollbackCommandBuilder() *cobra.Command {
 	builder := clipkg.NewCommandBuilder("rollback")
-	builder.WithShort("List and apply rollback points (lifecycle/maintenance snapshots)")
-	help := clipkg.DynamicHelpBuilder("List and apply rollback points (lifecycle/maintenance snapshots)")
-	help.WithDescriptionLines("List rollback points, apply a stored point (quick path), reconstruct state at a timestamp (beyond-threshold path), or trim the store (retain).")
+	builder.WithShort("List, inspect, verify, and apply rollback points (lifecycle/maintenance snapshots)")
+	help := clipkg.DynamicHelpBuilder("List, inspect, verify, and apply rollback points (lifecycle/maintenance snapshots)")
+	help.WithDescriptionLines("List rollback points, inspect snapshot inventory/digests, verify snapshot integrity, apply a stored point (quick path), reconstruct state at a timestamp (beyond-threshold path), or trim the store (retain).")
 	builder.WithHelpBuilder(help)
 	builder.WithCommonFlags(false, nil)
 	cmd := builder.Build()

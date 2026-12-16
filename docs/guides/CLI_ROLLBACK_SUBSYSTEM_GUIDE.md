@@ -23,6 +23,8 @@ flowchart TD
 
     subgraph RollbackCLI["CLI Rollback Subsystem (cmd/zqk/rollback)"]
         CmdList["zqk rollback list\n(Filter by --last, --within)"]
+        CmdInspect["zqk rollback inspect <point-id>\n(Inventory, Metadata & SHA-256)"]
+        CmdVerify["zqk rollback verify [point-id]\n(Integrity & Corruption Audit)"]
         CmdApply["zqk rollback apply <point-id>\n(Quick-Path Restoration)"]
         CmdReconstruct["zqk rollback reconstruct\n(Deep-Path Reconstruction)"]
         CmdRetain["zqk rollback retain\n(WAL Pruning & Compaction)"]
@@ -34,6 +36,8 @@ flowchart TD
     ObjectStore -->|records delta entry| ChangeJournal
 
     CmdList -->|reads point metadata| RollbackWAL
+    CmdInspect -->|reads inventory & computes SHA-256| RollbackWAL
+    CmdVerify -->|audits JSON, schema & digests| RollbackWAL
     CmdApply -->|1. reads point states| RollbackWAL
     CmdApply -->|2. writes original state| ObjectStore
 
@@ -61,35 +65,42 @@ The CLI rollback subsystem resides in `cmd/zqk/rollback` and conforms to standar
 
 ```
 cmd/zqk/rollback/
-├── rollback.go                                     # Command definitions, flags, and runner bindings
-├── rollback_test.go                                # Base command hierarchy verification
-├── rollback_extended_test.go                       # Project initialization and baseline integration tests
-└── rollback_coverage_elevation_cycle103_test.go   # Comprehensive 100% statement verification suite
+├── rollback.go                      # Root & list/apply/reconstruct/retain command wiring
+├── inspect_verify.go                # Snapshot inspection (inspect) & integrity auditing (verify) CLI
+├── inspect_verify_test.go           # Unit & adversarial tests for inspect/verify (table|json|yaml)
+├── rollback_test.go                 # Base command hierarchy verification
+├── rollback_extended_test.go        # Project initialization and baseline integration tests
+├── rollback_safety_test.go          # Input validation and traversal guard tests
+└── rollback_command_paths_test.go   # Comprehensive command path verification suite
 ```
 
 ### 2.1 Subcommand Matrix
 
 | Command | Arguments | Flags | Description |
 | :--- | :--- | :--- | :--- |
-| `zqk rollback` | None | `--format <json\|yaml\|table>` | Root command group and help dispatcher. |
-| `zqk rollback list` | None | `--last <int>`, `--within <duration>`, `--format <fmt>` | Lists stored snapshot points with timestamp and scope metadata. |
-| `zqk rollback apply` | `<point-id>` | `--format <fmt>` | Reapplies captured object states from a stored snapshot point (quick path). |
-| `zqk rollback reconstruct` | None | `--scope-id <kind:id:toStatus>`, `--timestamp <RFC3339>`, `[--scope-type <type>]`, `--format <fmt>` | Reconstructs state at target timestamp using change journal inverse deltas (deep path). |
-| `zqk rollback retain` | None | `--format <fmt>` | Trims the rollback WAL based on configured retention count and duration limits. |
+| `zqk rollback` | None | `-f, --format <json\|yaml\|table>` | Root command group and help dispatcher. |
+| `zqk rollback list` | None | `--last <int>`, `--within <duration>`, `-f, --format <fmt>` | Lists stored snapshot points with timestamp and scope metadata. |
+| `zqk rollback inspect` | `<point-id>` | `-f, --format <fmt>` | Inspects a stored snapshot point and reports timestamp, scope, reason, object inventory (IDs/kinds), metadata, and deterministic SHA-256 digest. |
+| `zqk rollback verify` | `[point-id]` | `-f, --format <fmt>` | Audits a single rollback point or all stored snapshots for readability, valid JSON, required schema fields, and SHA-256 digest integrity. |
+| `zqk rollback apply` | `<point-id>` | `-f, --format <fmt>` | Reapplies captured object states from a stored snapshot point (quick path). |
+| `zqk rollback reconstruct` | None | `--scope-id <kind:id:toStatus>`, `--timestamp <RFC3339>`, `[--scope-type <type>]`, `-f, --format <fmt>` | Reconstructs state at target timestamp using change journal inverse deltas (deep path). |
+| `zqk rollback retain` | None | `-f, --format <fmt>` | Trims the rollback WAL based on configured retention count and duration limits. |
 
 ### 2.2 Command Construction & Context Binding
 
-Each command is constructed using builder primitives from `pkg/cli/bldr_cli_cmd_v1` with explicit flag validation:
+Each command is constructed using builder primitives from `pkg/cli/bldr_cli_cmd_v1` (generated from `.zqk/cli/specs/rollback_command.yaml` and `.zqk/cli/specs/rollback/*_command.yaml`) with explicit flag validation:
 
 ```go
 func NewRollbackCmd() *cobra.Command {
     cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewRollbackCommandBuilder(), &cobra.Command{
         Use:   "rollback",
-        Short: "List and apply rollback points (lifecycle/maintenance snapshots)",
-        Long:  "List rollback points, apply a stored point (quick path), reconstruct state at a timestamp (beyond-threshold path), or trim the store (retain).",
+        Short: "List, inspect, verify, and apply rollback points (lifecycle/maintenance snapshots)",
+        Long:  "List rollback points, inspect snapshot inventory/digests, verify snapshot integrity, apply a stored point (quick path), reconstruct state at a timestamp (beyond-threshold path), or trim the store (retain).",
     })
-    cmd.PersistentFlags().String("format", "", "Output format (json, yaml, table)")
+    cmd.PersistentFlags().StringP("format", "f", "", "Output format (json, yaml, table)")
     cmd.AddCommand(newListCmd())
+    cmd.AddCommand(newInspectCmd())
+    cmd.AddCommand(newVerifyCmd())
     cmd.AddCommand(newApplyCmd())
     cmd.AddCommand(newReconstructCmd())
     cmd.AddCommand(newRetainCmd())
@@ -265,7 +276,86 @@ flowchart LR
 
 ---
 
-## 7. Safety Invariants & Boundary Guards
+## 7. Snapshot Inspection (`inspect`) & Integrity Verification (`verify`)
+
+Before applying a rollback snapshot to production or shared repository state, operators and automated agents should inspect the target snapshot's object inventory and audit the rollback WAL for corruption.
+
+### 7.1 Deterministic Canonical SHA-256 Digest
+
+`pkg/rollback.ComputePointDigest` computes a deterministic 64-character hex SHA-256 digest over the canonical JSON encoding of a `RollbackPoint` (`id`, UTC `ts`, `scope_type`, `scope_id`, `object_states`, and `metadata` excluding any self-referential `metadata.sha256` key).
+
+- If a snapshot includes `metadata.sha256`, both `inspect` and `verify` validate that the computed canonical digest matches the recorded digest (normalizing optional `sha256:` prefixes).
+- Any payload tampering or digest mismatch fails closed immediately.
+
+### 7.2 Output JSON Schemas
+
+#### `zqk rollback inspect <point-id> --format json`
+
+```json
+{
+  "id": "rb-20261216-030405.000000000",
+  "timestamp": "2026-12-16T03:04:05Z",
+  "scope_type": "lifecycle",
+  "scope_id": "priority_plan:PRI-CLI-001:complete",
+  "reason": "pre-release snapshot",
+  "object_count": 2,
+  "affected_ids": ["PRI-CLI-001", "BLI-CLI-001"],
+  "objects": [
+    {"id": "PRI-CLI-001", "kind": "priority_plan"},
+    {"id": "BLI-CLI-001", "kind": "backlog_item"}
+  ],
+  "sha256": "a3f1...64-hex-chars...",
+  "metadata": {
+    "reason": "pre-release snapshot"
+  }
+}
+```
+
+#### `zqk rollback verify [point-id] --format json`
+
+```json
+{
+  "valid": true,
+  "target_point_id": "rb-20261216-030405.000000000",
+  "total_points": 1,
+  "valid_points": 1,
+  "invalid_points": 0,
+  "corrupt_lines": 0,
+  "results": [
+    {
+      "id": "rb-20261216-030405.000000000",
+      "line": 1,
+      "timestamp": "2026-12-16T03:04:05Z",
+      "scope_type": "lifecycle",
+      "scope_id": "priority_plan:PRI-CLI-001:complete",
+      "object_count": 2,
+      "sha256": "a3f1...64-hex-chars...",
+      "valid": true
+    }
+  ]
+}
+```
+
+### 7.3 Exit Codes & Fail-Closed Diagnostics
+
+| Condition | Exit Code | Behavior |
+| :--- | :--- | :--- |
+| Valid inspection or all verified points pass | `0` | Emits structured `InspectReport` or `VerifyReport` in `table`, `json`, or `yaml`. |
+| Corrupt JSON line, schema defect, or SHA-256 mismatch (`verify`) | `1` (non-zero) | Emits the full structured `VerifyReport` with `valid: false` and per-line `errors` to stdout, then returns a non-zero diagnostic error. |
+| Unknown `<point-id>` | `1` (non-zero) | Fails closed with `rollback point not found: <point-id>` (appending corrupt-line count if the WAL contains unreadable lines). |
+| Missing or traversal `<point-id>` (`..`, `/`, `\`, `\x00`) | `1` (non-zero) | Fails closed immediately before touching the WAL. |
+| Unreadable store (e.g., permission denied or directory conflict) | `1` (non-zero) | Fails closed with the underlying storage I/O error. |
+
+### 7.4 Recommended Pre-Apply Recovery Workflow
+
+1. **Discover**: Run `zqk rollback list --last 10` to locate candidate rollback point IDs.
+2. **Inspect**: Run `zqk rollback inspect <point-id> --format json` to confirm affected object IDs, kinds, reason, and SHA-256 digest.
+3. **Verify**: Run `zqk rollback verify <point-id>` (or `zqk rollback verify` for a full WAL audit) to confirm zero corruption before mutating storage.
+4. **Restore**: Execute `zqk rollback apply <point-id>` (quick path) or fall back to `zqk rollback reconstruct --scope-id <kind:id:toStatus> --timestamp <RFC3339>` if the point was pruned or corrupted.
+
+---
+
+## 8. Safety Invariants & Boundary Guards
 
 ### The Three-Fold Proof Model
 
@@ -273,11 +363,14 @@ flowchart LR
    - The WAL path is strictly bounded under `.zqk/wal/rollback_points`.
    - Line length cannot exceed 2 MiB (`maxRollbackLineSize`).
    - Objects cannot be reconstructed backwards beyond their inception (`created_at` timestamp).
+   - CLI specs (`.zqk/cli/specs/rollback/{list,inspect,verify,apply,reconstruct,retain}_command.yaml`) and generated builders (`pkg/cli/bldr_cli_cmd_v1/rollback_*`) maintain 100% `config_sync` parity.
 2. **Operational Dynamic Proof**:
    - `apply` operations must be completely idempotent: applying the same point $N$ times leaves the object storage in the exact captured state.
    - `fsync` must succeed before a rollback point ID is returned to the lifecycle caller.
+   - `inspect` and `verify` produce deterministic canonical SHA-256 digests across `table`, `json`, and `yaml` output formats.
 3. **Negative Adversarial Boundary**:
-   - Missing arguments or malformed durations (e.g. `--within invalid`) fail-closed immediately without side-effects.
+   - Missing arguments, path traversal IDs (`../`, `/`, `\`), or malformed durations (e.g. `--within invalid`) fail-closed immediately without side-effects.
+   - Truncated/corrupted JSON lines, schema violations (zero timestamp, nil object state), or `metadata.sha256` mismatches fail closed with non-zero exit codes and structured diagnostic findings.
    - Non-existent or pruned point lookups return a helpful canonical recommendation:
      ```
      rollback point not found: RBK-DEMO-001 (if pruned, use: zqk rollback reconstruct --scope-id <kind:id:toStatus> --timestamp <RFC3339>)
@@ -286,9 +379,9 @@ flowchart LR
 
 ---
 
-## 8. Operational Walkthrough & Concrete Invocations
+## 9. Operational Walkthrough & Concrete Invocations
 
-### 8.1 Listing Available Rollback Points
+### 9.1 Listing Available Rollback Points
 
 ```bash
 # List all rollback points in tabular view
@@ -301,7 +394,28 @@ zqk rollback list --format json
 zqk rollback list --last 5 --within 24h
 ```
 
-### 8.2 Applying a Point (Quick Path)
+### 9.2 Inspecting a Rollback Point
+
+```bash
+# Inspect object inventory, metadata, and SHA-256 digest in table format
+zqk rollback inspect rb-20261020-051103.123456789
+
+# Inspect in JSON or YAML format
+zqk rollback inspect rb-20261020-051103.123456789 --format json
+zqk rollback inspect rb-20261020-051103.123456789 -f yaml
+```
+
+### 9.3 Verifying Snapshot Integrity
+
+```bash
+# Audit all stored rollback points in the WAL
+zqk rollback verify --format json
+
+# Verify a single rollback point before applying
+zqk rollback verify rb-20261020-051103.123456789 --format yaml
+```
+
+### 9.4 Applying a Point (Quick Path)
 
 ```bash
 # Apply a specific snapshot point
@@ -311,7 +425,7 @@ zqk rollback apply rb-20261020-051103.123456789
 # {"applied": "rb-20261020-051103.123456789"}
 ```
 
-### 8.3 Reconstructing State from Change Journal (Deep Path)
+### 9.5 Reconstructing State from Change Journal (Deep Path)
 
 ```bash
 # Reconstruct a backlog item's state before a bad transition
@@ -331,7 +445,7 @@ zqk rollback reconstruct \
 # }
 ```
 
-### 8.4 Pruning Old Points
+### 9.6 Pruning Old Points
 
 ```bash
 # Run store retention compaction
