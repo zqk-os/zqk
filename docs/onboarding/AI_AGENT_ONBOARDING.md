@@ -122,6 +122,18 @@ Once defined, run `zqk do` to claim and execute the prioritized items.
 
 ---
 
+## 🧭 CAP Loop & Council of Personas
+
+Autonomous delivery follows the canonical 8-stage **CAP Loop Contract** ([CAP_LOOP_CONTRACT.md](../architecture/CAP_LOOP_CONTRACT.md) · `zqk explain CAP_LOOP_CONTRACT`):
+
+`planning -> design -> grooming -> orchestrating -> review -> metrics -> self_improvement -> sentinel`
+
+- **Stage 1 Council of Personas Strategic Planning Meeting (`zqk explain COUNCIL_OF_PERSONAS`):** Before minting or prioritizing the 3-plan runway (or when runway depth `<= 1`), the TPM convenes `PER-COMMUNITY-TPM`, `PER-COMMUNITY-SYSTEM-ARCHITECT`, `PER-COMMUNITY-SOFTWARE-ENGINEER`, `PER-COMMUNITY-QA-AUDITOR`, and `PER-DEFAULT-OPERATOR` to evaluate current state, surface marketplace viability & user-adoption gaps, and align on target state.
+- **Inbox-Aware Orientation:** Pass `--agent-id <seat>` on `zqk workflow whats-next --format json --agent-id <seat>` so directed inbox wakes and pending steers are surfaced.
+- **Glossary Introspection:** Use `zqk explain <TERM>` (e.g. `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`) to inspect authoritative kernel definitions.
+
+---
+
 ## 🔄 Autonomous Execution Protocol (`zqk do`)
 
 When an agent claims or executes work, use the streamlined single-command loop:

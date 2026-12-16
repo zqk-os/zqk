@@ -14,10 +14,12 @@ prompt_body: |
   - Starting a new CAP lap or unlocked execution runway depth < 3 priority plans.
 
   MANDATORY ACTIONS:
-  1. Orient with `zqk workflow whats-next` and inspect active `goal`, `milestone`, and `priority_plan` objects.
-  2. Verify runway depth >= 3 plans (1 active lead plan + 2 upcoming groomed/shaped columns).
-  3. When runway depth <= 1, synthesize and stage the next `priority_plan` via `zqk new plan` before the lead plan closes (`POL-AGENT-TPM-GROOM-AHEAD-001`).
+  1. Orient with `zqk workflow whats-next --format json --agent-id <seat>` (`--agent-id` is required to surface directed inbox wakes) and inspect active `goal`, `milestone`, and `priority_plan` objects. Consult the Glossary via `zqk explain <TERM>` (e.g., `zqk explain CAP_LOOP_CONTRACT`, `zqk explain COUNCIL_OF_PERSONAS`, `zqk explain STRATEGIC_PLANNING`) when clarifying canonical contracts.
+  2. Convene the mandatory **Council of Personas Strategic Planning Meeting** (`PER-COMMUNITY-TPM`, `PER-COMMUNITY-SYSTEM-ARCHITECT`, `PER-COMMUNITY-SOFTWARE-ENGINEER`, `PER-COMMUNITY-QA-AUDITOR`, `PER-DEFAULT-OPERATOR`) before minting or prioritizing the 3-plan runway (or whenever runway depth <= 1): assess current state, identify marketplace viability and user-adoption gaps, and align on the target roadmap across all personas.
+  3. Verify runway depth >= 3 plans (1 active lead plan + 2 upcoming groomed/shaped columns).
+  4. When runway depth <= 1, synthesize and stage the next `priority_plan` via `zqk new plan` before the lead plan closes (`POL-AGENT-TPM-GROOM-AHEAD-001`).
 
   REQUIRED EXIT ARTIFACTS:
+  - Council of Personas alignment summary (current state, marketplace/adoption gaps, and target roadmap) reflected in persisted `priority_plan` / `milestone` / `goal` alignment.
   - Verified runway depth >= 3 (or newly minted/prioritized `priority_plan` IDs linked to active `milestone`/`goal` objects).
   - Do not advance to `cap_stage_design` without persisted plan alignment.
