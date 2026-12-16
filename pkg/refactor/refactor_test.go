@@ -129,10 +129,15 @@ func TestRegistry_RegisterResolveAndConcurrency(t *testing.T) {
 		wg.Add(1)
 		goroutinelabels.NewGoroutine("refactor.test", "concurrent registry reads").StartSimple(func() {
 			defer wg.Done()
-			_, _ = reg.Provider(LanguageGo)
-			_, _ = reg.ProviderForPath("foo.ts")
-			_ = reg.Languages()
-			_ = reg.Extensions()
+			if _, ok := reg.Provider(LanguageGo); !ok {
+				t.Errorf("expected registered go provider")
+			}
+			if _, ok := reg.ProviderForPath("foo.ts"); !ok {
+				t.Errorf("expected registered ts provider for foo.ts")
+			}
+			if len(reg.Languages()) == 0 || len(reg.Extensions()) == 0 {
+				t.Errorf("expected registered languages and extensions")
+			}
 		})
 	}
 	wg.Wait()
