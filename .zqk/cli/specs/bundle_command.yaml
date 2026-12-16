@@ -15,6 +15,10 @@ help:
       command: "%s bundle add --file <manifest.yaml>"
     - comment: Uninstall a language bundle
       command: "%s bundle remove <bundle-name>"
+    - comment: Validate a language bundle manifest before installation
+      command: "%s bundle validate --file <manifest.yaml>"
+    - comment: Verify integrity and SHA-256 digests of installed bundles
+      command: "%s bundle verify"
 common_flags: false
 requires_storage: false
 requires_session: false
@@ -28,3 +32,7 @@ subcommands:
     spec_ref: bundle/add_command.yaml
   - name: remove
     spec_ref: bundle/remove_command.yaml
+  - name: validate
+    spec_ref: bundle/validate_command.yaml
+  - name: verify
+    spec_ref: bundle/verify_command.yaml

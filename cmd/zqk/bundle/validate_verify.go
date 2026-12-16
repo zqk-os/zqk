@@ -9,6 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zqk-os/zqk/pkg/bundle"
+	clipkg "github.com/zqk-os/zqk/pkg/cli"
+	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/strutil"
 	"gopkg.in/yaml.v3"
 )
@@ -27,26 +29,17 @@ const (
 )
 
 func newValidateCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:          "validate",
-		Short:        "Validate a language bundle manifest file before installation",
+	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewBundleValidateCommandBuilder(), &cobra.Command{
 		SilenceUsage: true,
 		RunE:         runBundleValidate,
-	}
-	cmd.Flags().StringP(bundleFlagFile, "b", "", "Path to language bundle manifest (YAML/JSON)")
-	cmd.Flags().StringP(bundleFlagFormat, "f", bundleFormatTable, "Output format (table, json, yaml)")
-	return cmd
+	})
 }
 
 func newVerifyCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:          "verify",
-		Short:        "Verify integrity and SHA-256 digests of all installed language bundles",
+	return clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewBundleVerifyCommandBuilder(), &cobra.Command{
 		SilenceUsage: true,
 		RunE:         runBundleVerify,
-	}
-	cmd.Flags().StringP(bundleFlagFormat, "f", bundleFormatTable, "Output format (table, json, yaml)")
-	return cmd
+	})
 }
 
 func normalizeBundleFormat(raw string) (string, error) {
@@ -63,6 +56,14 @@ func normalizeBundleFormat(raw string) (string, error) {
 	}
 }
 
+func parseBundleFormatFlag(cmd *cobra.Command) (string, error) {
+	rawFormat, err := cmd.Flags().GetString(bundleFlagFormat)
+	if err != nil {
+		return "", fmt.Errorf("read --%s flag: %w", bundleFlagFormat, err)
+	}
+	return normalizeBundleFormat(rawFormat)
+}
+
 func runBundleValidate(cmd *cobra.Command, _ []string) error {
 	filePath, err := cmd.Flags().GetString(bundleFlagFile)
 	if err != nil {
@@ -72,11 +73,7 @@ func runBundleValidate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	rawFormat, err := cmd.Flags().GetString(bundleFlagFormat)
-	if err != nil {
-		return fmt.Errorf("read --%s flag: %w", bundleFlagFormat, err)
-	}
-	format, err := normalizeBundleFormat(rawFormat)
+	format, err := parseBundleFormatFlag(cmd)
 	if err != nil {
 		return err
 	}
@@ -92,11 +89,7 @@ func runBundleValidate(cmd *cobra.Command, _ []string) error {
 }
 
 func runBundleVerify(cmd *cobra.Command, _ []string) error {
-	rawFormat, err := cmd.Flags().GetString(bundleFlagFormat)
-	if err != nil {
-		return fmt.Errorf("read --%s flag: %w", bundleFlagFormat, err)
-	}
-	format, err := normalizeBundleFormat(rawFormat)
+	format, err := parseBundleFormatFlag(cmd)
 	if err != nil {
 		return err
 	}

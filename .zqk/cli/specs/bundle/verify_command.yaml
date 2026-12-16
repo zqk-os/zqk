@@ -1,0 +1,26 @@
+$schema: ../_schemas/command_spec.schema.json
+name: verify
+short: Verify integrity and SHA-256 digests of installed language bundles
+description: |
+  Audit every installed language bundle under .zqk/bundles/ in deterministic order,
+  verifying manifest validity, directory-name parity, path containment, and SHA-256 digests.
+args:
+  type: no_args
+flags:
+  - name: format
+    shorthand: f
+    type: string
+    default: table
+    description: "Output format (table, json, yaml)"
+help:
+  examples:
+    - comment: Verify all installed language bundles
+      command: "%s bundle verify"
+    - comment: Emit bundle verification audit as structured JSON
+      command: "%s bundle verify -f json"
+    - comment: Emit bundle verification audit as YAML
+      command: "%s bundle verify -f yaml"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
