@@ -38,6 +38,7 @@ func NewKeystoreCmd() *cobra.Command {
 	keystoreCmd.AddCommand(NewRotateCmd())
 	keystoreCmd.AddCommand(NewMigrateAuditorCmd())
 	keystoreCmd.AddCommand(NewAuditCmd())
+	keystoreCmd.AddCommand(NewVerifyCmd())
 
 	return keystoreCmd
 }

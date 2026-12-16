@@ -1,0 +1,43 @@
+$schema: ../_schemas/command_spec.schema.json
+name: verify [flags]
+short: Verify an Ed25519 private keypair, 0600 permissions, and out-of-project containment
+description: |-
+  Fail-closed verification of an external Ed25519 private key used for ZQK
+  capability grants, broker issuance, or approver signing.
+
+  Checks performed:
+    - Private key format & cryptographic integrity (PKCS#8 PEM, 128-char hex,
+      64-char hex seed, or raw 64-byte Ed25519 key via pkg/guard)
+    - Live Ed25519 sign/verify self-test
+    - Strict POSIX 0600 file permissions (rejects group/world-readable keys)
+    - Out-of-project containment (rejects private keys stored inside project root)
+    - Optional public/private keypair match when --pub is supplied
+
+  Zero private key material is ever emitted in output or error messages.
+args:
+  type: no_args
+flags:
+  - name: key
+    type: string
+    default: ""
+    description: "Path to Ed25519 private key file (defaults to ZQK_APPROVER_KEY or ZQK_TRAY_SIGNING_KEY)"
+  - name: pub
+    type: string
+    default: ""
+    description: "Optional path to Ed25519 public key file (PKIX PEM, 64-char hex, or raw 32-byte) for keypair match verification"
+  - name: project-root
+    type: string
+    default: ""
+    description: "Optional project root path override for out-of-project containment verification"
+help:
+  examples:
+    - comment: "Verify key from ZQK_APPROVER_KEY or explicit --key"
+      command: "%s keystore verify --key ~/.config/zqk/approver.key"
+    - comment: "Verify keypair match against an Ed25519 public key file in JSON format"
+      command: "%s keystore verify --key ~/.config/zqk/approver.key --pub ~/.config/zqk/approver.pub --format json"
+    - comment: "Verify keypair in YAML format"
+      command: "%s keystore verify --key ~/.config/zqk/approver.key --format yaml"
+common_flags: false
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
