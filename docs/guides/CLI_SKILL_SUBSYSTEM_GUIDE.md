@@ -93,6 +93,25 @@ zqk skill eval --all --fixtures ./skill-fixtures --strict=false
 | `--strict` | | `true` | Exit non-zero if any evaluated skill fails seal, schema, or rule checks. |
 | `--format <fmt>` | `-f` | `"table"` | Output format: `table`, `json`, or `yaml`. |
 
+## Multi-File Skill Packs & Companion File Sealing
+
+A canonical skill pack under `.zqk/skills/<name>/` may be either a legacy single-file pack (`SKILL.md` only) or a multi-file skill pack carrying companion assets alongside `SKILL.md` (for example `references/*.md`, `scripts/*.sh`, or templates).
+
+```text
+.zqk/skills/<name>/
+├── SKILL.md
+├── references/
+│   └── api.md
+└── scripts/
+    └── check.sh
+```
+
+### Deterministic Companion Sealing
+
+- **Legacy Single-File Compatibility:** When no companion files exist in `.zqk/skills/<name>/`, `seal_hash` remains the SHA-256 digest of the `SKILL.md` body and no `seal_companions_hash` header is emitted.
+- **Multi-File Manifest Binding:** When one or more companion files are present, `zqk skill seal <name>` sorts all canonical POSIX relative paths lexicographically, hashes each path together with its SHA-256 file digest into `seal_companions_hash`, and binds the `SKILL.md` body digest and `seal_companions_hash` into `seal_hash`.
+- **Fail-Closed Verification:** `zqk skill verify <name>` (and `zqk system seal-skill --verify <name>`) validates the entire skill pack directory. Verification fails closed if any companion file is modified, deleted, added without re-sealing, uses a path-traversal or absolute path, or introduces an intra-pack symlink.
+
 ## See Also
 
 - [CLI Docman Subsystem Guide](./CLI_DOCMAN_SUBSYSTEM_GUIDE.md)

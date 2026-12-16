@@ -226,6 +226,16 @@ stateDiagram-v2
 
 ---
 
+## Multi-File Skill Pack Materialization & Vendor Projection
+
+Kernel `agent_skill` objects support an optional `companion_files` map of canonical relative paths (such as `references/checklist.md` or `scripts/verify.sh`) to UTF-8 file contents. Because `companion_files` is stored directly on the `agent_skill` object, multi-file skill packs survive YAML/JSON serialization across snapshots and state restores.
+
+- **Safe Materialization:** `MaterializeKernelSkills` validates every companion path (rejecting `..` traversal, absolute paths, backslashes, NUL bytes, and `SKILL.md` overwrites), writes all companion files under `.zqk/skills/<slug>/<relpath>` via `safepath.JoinUnderRoot`, and seals `SKILL.md` with both `seal_companions_hash` and the combined `seal_hash`.
+- **Full-Pack Seal Gate Before Projection:** `SyncSkills` runs `skill.VerifySkillDir` on every `.zqk/skills/<slug>/` directory before creating relative symlinks into vendor host directories (`.agents/skills/`, `.agent/skills/`, `.claude/skills/`, `.cursor/skills/`). If any companion file is tampered with, missing, or unsealed, `SyncSkills` refuses to link the skill and prunes any stale vendor symlink.
+- **Automatic Vendor Reachability:** Because vendor directories symlink the entire `.zqk/skills/<slug>` directory, all materialized `references/` and `scripts/` companion files are immediately accessible to every detected host harness.
+
+---
+
 ## 6. Verification & Test Coverage Invariant
 
 To maintain the architectural integrity of the onboarding membrane, all changes to `pkg/agentonboard` are governed by continuous verification gates.
