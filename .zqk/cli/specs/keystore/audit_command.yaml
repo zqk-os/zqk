@@ -1,0 +1,31 @@
+$schema: ../_schemas/command_spec.schema.json
+name: audit
+short: Audit keystore security posture, file permissions, and key rotation age
+description: |-
+  Performs a deterministic, read-only security posture audit across:
+    - auditor.priv placement (warns if stored inside the project root)
+    - Unix 0600 permissions on auditor.priv and .zqk/seating/credentials/* files
+    - Active keystore entry expiry and rotation age against --max-age
+
+  Findings never expose raw credential values, hashes, salts, or private key bytes.
+  Exits non-zero on any failure finding (or any warning finding when --strict is set).
+args:
+  type: no_args
+flags:
+  - name: "max-age"
+    type: "string"
+    default: "90d"
+    description: "Maximum rotation age for active keystore entries before warning (e.g. 90d, 2160h)"
+  - name: "strict"
+    type: "bool"
+    default: false
+    description: "Fail (exit non-zero) on warning findings in addition to failures"
+help:
+  examples:
+    - comment: "Run a standard keystore posture audit"
+      command: "%s keystore audit"
+    - comment: "Audit in JSON format with a 30-day rotation threshold"
+      command: "%s keystore audit --max-age 30d --format json"
+    - comment: "Enforce strict mode (fail on warnings) for CI gates"
+      command: "%s keystore audit --strict --format yaml"
+common_flags: false
