@@ -117,7 +117,7 @@ See the ACK table above. No MIT community SKU remains on this trust surface.
 - [Architecture](../architecture/README.md) — host FSM · capability flow · paging
 - [Guides & Recipes](../guides/README.md) — caged worker · MCP DB agent · long-running research
 - [60-second capability demo](./SIXTY_SECOND_CAPABILITY.md)
-- [Quickstart](../../README.md#quickstart--2-min)
+- [Quickstart](../../README.md#quickstart--60s-brownfield-or-greenfield)
 - [Community First-Run](../onboarding/COMMUNITY_FIRST_RUN.md)
 - [Security Primitives & Sanitation](../guides/SECURITY_PRIMITIVES_AND_SANITATION_GUIDE.md)
 

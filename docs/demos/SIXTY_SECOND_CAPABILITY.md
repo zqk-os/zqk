@@ -75,18 +75,20 @@ That script unsets GitHub tokens, installs from local source when needed, times 
 ## Next 2 minutes (optional)
 
 ```sh
+zqk system agent-onboard  # Primary 1-command host setup: detect IDE/agent host, prime rules, & seat agent
 zqk ui -w                 # Visual Web Studio
-zqk mcp ensure            # Wire Cursor / Claude Code
-zqk system agent-onboard  # Detect IDE / seat agent
-# zqk do   # Studio CAP loop — not required for stranger 60s proof
+# Optional MCP setup when needed:
+# zqk mcp install         # Write/update IDE MCP JSON configs (.cursor/mcp.json, .mcp.json, Claude Desktop)
+# zqk mcp ensure          # Start/verify persistent TCP MCP daemon (hot-reload & multi-session adapters)
+# zqk do                  # Studio CAP loop — not required for stranger 60s proof
 ```
 
-Aligns with Community First-Run Quickstart (2–3 commands).
+Start with `zqk system agent-onboard` for automatic host detection, directive priming, and seating. Use `zqk mcp install` only when generating or updating IDE MCP JSON configs, and `zqk mcp ensure` when you want a persistent background TCP MCP daemon (e.g., studio hot-reload or TCP adapters). Aligns with [Community First-Run](../onboarding/COMMUNITY_FIRST_RUN.md) and [AI Agent Onboarding](../onboarding/AI_AGENT_ONBOARDING.md).
 
 ---
 
 ## Related
 
-- [README Quick Start (< 2 min)](../../README.md#quick-start--2-min)
+- [README Quickstart (< 60s Brownfield or Greenfield)](../../README.md#quickstart--60s-brownfield-or-greenfield)
 - [Show HN / launch narrative](./SHOW_HN.md)
 - [Interactive demo suite](./README.md)

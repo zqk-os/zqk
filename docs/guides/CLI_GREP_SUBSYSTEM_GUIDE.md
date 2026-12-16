@@ -9,7 +9,7 @@ In conventional AI coding harnesses, code search routinely relies on external bi
 The ZQK Code Search Subsystem eliminates these failure modes through four foundational pillars:
 1. **Zero External Binaries**: 100% pure-Go native in-process search with persistent trigram indexing across multi-thousand file repositories.
 2. **Trigram Inverted Indexing**: Persistent on-disk index cache (`.zqk/cache/search_trigram.idx`) enabling candidate pruning and instant query response.
-3. **Go AST Structural Semantics**: Native syntax-tree inspection targeting Go declarations—structs, interfaces, functions, and receiver methods—avoiding false positives from strings, comments, or documentation.
+3. **13-Language Polyglot Zero-CGO AST Semantics**: Pure-Go syntax-tree and structural extractors across 13+ languages (Go, TypeScript/JavaScript, React, Vue.js, Python, Rust, Java, C#, C, C++, Kotlin, Swift, Ruby, PHP, and Shell)—targeting structs, classes, interfaces, traits, functions, and receiver methods without false positives from strings, comments, or documentation.
 4. **Token-Budgeted AI Agent Output**: Built-in context budgeting via `--max-tokens`, returning structured JSON or YAML payloads with truncation metadata to protect autonomous agent token limits.
 
 ---
@@ -76,14 +76,14 @@ flowchart TD
         Parser["parseGrepOptions<br/>Flag parsing, token cap defaults, path resolution"]
         Engine["Search Engine Core (search.Engine)"]
         TrigramIndex["Trigram Inverted Index Cache<br/>(.zqk/cache/search_trigram.idx)"]
-        ASTScanner["Go AST Structural Parser<br/>(go/parser, go/token, go/ast)"]
+        ASTScanner["Polyglot Zero-CGO AST Registry<br/>(13+ languages: Go, TS/JS, React, Vue, Python,<br/>Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, Shell)"]
         LineScanner["Pure-Go Regex & Literal Scanner"]
         TokenBudgeter["Token Budgeting & Truncation Engine"]
         Renderer["Result Serializer<br/>(Text Lines, Indented JSON, YAML)"]
     end
 
     subgraph RepositoryFilesystem["Local Repository Workspace"]
-        Files[".go Source Files, Specs, Documentation"]
+        Files["Polyglot Source Files, Specs, Documentation"]
         CacheStore[".zqk/cache/"]
     end
 
@@ -119,15 +119,15 @@ To keep warm search lookups fast on repeated invocations:
 - Developers and agents can force a cache refresh at any time via `zqk grep --reindex`.
 - Use `zqk grep --bench <query>` (and `-f json`) for an instant side-by-side raw vs budgeted search proof on the local tree; `zqk grep --reindex -f json` emits cold-index build telemetry.
 
-## 3. Go AST Structural Parsing
+## 3. Polyglot Zero-CGO AST Structural Parsing (13+ Languages)
 
-AI agents and software engineers frequently require exact architectural symbol lookups rather than fuzzy string matches. Searching for `func Start(` with regular expressions can produce hundreds of false matches across comments, test fixtures, string constants, and markdown documentation.
+AI agents and software engineers frequently require exact architectural symbol lookups rather than fuzzy string matches. Searching for `func Start(` or `class Engine` with regular expressions can produce hundreds of false matches across comments, test fixtures, string constants, and markdown documentation.
 
-The AST engine operates directly on the Go syntax tree:
-- **Struct Declarations**: `--ast --kind struct` parses type declarations and matches only `type <Name> struct { ... }`.
-- **Method Receiver Binding**: `--ast --recv <Receiver>` filters methods that belong specifically to the declared receiver type (e.g. `func (e *Engine) Start()`).
-- **Function Declarations**: `--ast --kind func` isolates top-level package functions from struct methods.
-- **Zero Comment / String False Positives**: Code enclosed in comments (`// ...`, `/* ... */`) or string literals (`"..."`, `` `...` ``) is ignored by structural AST queries.
+The zero-CGO `ASTExtractorRegistry` in `pkg/search` delivers pure-Go structural symbol extraction across **13+ languages** (Go, TypeScript/JavaScript, React, Vue.js, Python, Rust, Java, C#, C, C++, Kotlin, Swift, Ruby, PHP, and Shell) with no external parser or CGO dependencies:
+- **Type & Class Declarations**: `--ast --kind struct` (or `class`, `interface`, `trait`, `enum`, `type`) matches declarations across languages using ergonomic cross-language kind aliases.
+- **Method Receiver / Class Binding**: `--ast --recv <Type>` filters methods belonging specifically to a Go receiver, Python/TypeScript/Java/C#/Ruby class, or Rust `impl` target.
+- **Function Declarations**: `--ast --kind func` (or `--kind method`) isolates callable declarations across any supported language; filter with `--lang go,python,typescript,rust`.
+- **Zero Comment / String False Positives**: Code enclosed in comments or string/docstring literals is masked before structural extraction. See [Polyglot AST Grep Guide](./POLYGLOT_AST_GREP_GUIDE.md) for the full language and symbol matrix.
 
 ## 4. Token-Budgeted AI Agent Output
 
@@ -162,17 +162,17 @@ zqk grep -e 'func.*Start\('
 zqk grep -w 'Run' cmd/zqk
 ```
 
-### Recipe 3: Go AST Structural Symbol Queries
+### Recipe 3: Polyglot AST Structural Symbol Queries (13+ Languages)
 
 ```bash
-# Discover all struct definitions across the repository
+# Discover struct/class definitions across all supported languages
 zqk grep --ast --kind struct
 
-# Find all methods declared on the 'Engine' receiver struct
+# Find methods declared on a Go receiver, class, or Rust impl target
 zqk grep --ast --recv Engine
 
-# Search for top-level package functions matching 'Validate'
-zqk grep --ast --kind func 'Validate'
+# Filter polyglot AST queries to specific languages
+zqk grep --ast --lang python,typescript,rust --kind func 'Validate'
 ```
 
 ### Recipe 4: AI Agent Token-Budgeted JSON Ingestion
@@ -255,4 +255,4 @@ The ZQK Knowledge Kernel enforces strict test-driven development (TDD) and verif
 ## Autonomous Agent Integration (`AGENTS.md`)
 
 When autonomous AI agent swarms operate inside a ZQK repository, they are bound by the Universal Agent Directives:
-> **Token Conservation Rule**: Agents should prefer `zqk grep` over raw shell `grep` or `find` for multi-file codebase searches. `zqk grep` provides persistent trigram indexing, Go AST structural queries (`--ast --kind`, `--ast --recv`), compact grouped output, and strict token budgeting (`--max-tokens 2000 -f compact`). Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.
+> **Token Conservation Rule**: Agents should prefer `zqk grep` over raw shell `grep` or `find` for multi-file codebase searches. `zqk grep` provides persistent trigram indexing, 13-language polyglot zero-CGO AST structural queries (`--ast --kind`, `--ast --recv`, `--lang`), compact grouped output, and strict token budgeting (`--max-tokens 2000 -f compact`). Using external grep dumps unbudgeted files into LLM contexts and increases token consumption.

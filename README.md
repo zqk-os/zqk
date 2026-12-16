@@ -13,35 +13,33 @@ Portal: [Community First-Run](docs/onboarding/COMMUNITY_FIRST_RUN.md) · Docs: [
 
 ---
 
-## Quickstart (< 2 min)
+## Quickstart (< 60s Brownfield or Greenfield)
 
-Coherent with [Community First-Run](docs/onboarding/COMMUNITY_FIRST_RUN.md) (install → `zqk init` → `whats-next`; optional `zqk test-drive` for the interactive 60s tour).
-
-No `GITHUB_TOKEN` required. Three steps from install to smoke:
+Drop ZQK into an **existing repository** in under 60 seconds with **zero edits to tracked source files**—keep your existing repo layout and issue tracker (GitHub Issues or Linear), or start fresh with `zqk init`. Coherent with [Community First-Run](docs/onboarding/COMMUNITY_FIRST_RUN.md) (no `GITHUB_TOKEN` required).
 
 ```sh
-# 1) Install (canonical URL; public binary → go install → source; never needs a token)
+# 1) Install (public binary → go install → source; no token required)
 curl -sSL https://zqk.dev/install.sh | sh
-# Direct GitHub mirror:
-# curl -sSL https://raw.githubusercontent.com/zqk-os/zqk/main/scripts/install.sh | sh
 # Project-local install into ./bin/zqk: curl -sSL https://zqk.dev/install.sh | ZQK_INSTALL_DIR=./bin sh
-# Fail-closed Cosign signature check: ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
-# From a clone with Go: ZQK_INSTALL_METHOD=source ./scripts/install.sh
+# Fail-closed Cosign check: ZQK_REQUIRE_COSIGN=1 curl -sSL https://zqk.dev/install.sh | sh
+# Homebrew: brew tap zqk-os/tap && brew install zqk
 
-# 2) Init a greenfield kernel
+# 2a) Existing repo (brownfield, <60s — zero tracked file edits)
+cd your-existing-repo
+zqk prime                                  # Seed AST & trigram search caches in <5s (zero git diff)
+zqk sync github --repo owner/repo          # Optional: import GitHub Issues (or: zqk sync linear --team ENG --dry-run)
+zqk system agent-onboard                   # Detect IDE/agent host, prime rules, & seat agent
+zqk workflow whats-next                    # Discover active work and shovel-ready context
+
+# 2b) New repo (greenfield)
 mkdir my-project && cd my-project && zqk init
-
-# 3) Smoke — discover mission / next work
 zqk workflow whats-next
 ```
 
+> **Why start brownfield?** `zqk prime` builds local AST and trigram search caches under `.zqk/` without touching a single tracked file, and `zqk sync github` / `zqk sync linear` (`zqk sync status`) maps your existing tracker issues into verifiable local tasks—no repo rewrite or tracker migration required.
+
 Timed stranger-path probe (unsets tokens, measures init+smoke ≤120s):
 `./scripts/open-core/ttfa-unauth-smoke.sh`
-
-Or install via Homebrew:
-```sh
-brew tap zqk-os/tap && brew install zqk
-```
 
 Verify GitHub Release artifacts (SHA256 + keyless Cosign signature):
 ```sh
@@ -88,8 +86,8 @@ zqk ci init
 # Launch the visual web studio
 zqk ui -w
 
-# Wire up MCP for Cursor / Claude Code
-zqk mcp ensure
+# Detect IDE/agent host, prime rules, & seat agent (add `zqk mcp install` for MCP JSON or `zqk mcp ensure` for TCP daemon)
+zqk system agent-onboard
 
 # Autonomously claim and execute work
 zqk do
@@ -117,30 +115,31 @@ zqk ui -w
 
 ---
 
-### Choose Your Path: Go Fast vs. Walk Through
+## Choose Your Path: Go Fast vs. Walk Through
 
-ZQK offers two paths for Polyglot projects (Go, Python, TypeScript, Rust):
+ZQK offers two paths for 13-language polyglot projects (Go, TypeScript/JavaScript, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, and Shell):
 
 #### Option 1: Go Fast (Immediate Token Savings)
 *For developers who want immediate token savings with zero learning curve.*
 
-Installs `zqk` and links `zgrep` (`zqk grep`) into your PATH. Drop it directly into Cursor, Claude Code, Cline, or Aider to stop context-window blowouts:
+Installs `zqk` and links `zgrep` (`zqk grep`) into your PATH. Drop it directly into Cursor, Claude Code, Cline, or Aider to stop context-window blowouts with zero-CGO polyglot AST search across 13+ languages:
 
 ```sh
 # Token-budgeted search via zqk grep (compact grouped output, default token budget)
 zqk grep "HandleRequest" --max-tokens 2000 -f compact
 
-# Go AST structural search
+# 13-language polyglot zero-CGO AST structural search (Go, TS/JS, Python, Rust, Java, C#, C/C++, etc.)
 zqk grep --ast --kind struct MemoryStore
+zqk grep --ast --lang python,typescript,rust --kind func Validate
 ```
 
 Add this to `.cursorrules`, `CLAUDE.md`, or `.clinerules`:
 ```markdown
 - Prefer `zqk grep <query> --max-tokens 2000 -f compact` for multi-file codebase search.
-- For Go syntax: `zqk grep --ast --kind struct|func <name>`.
+- For 13-language polyglot AST symbols: `zqk grep --ast --kind struct|class|func <name>` (filter with `--lang`).
 ```
 
-Full agent configuration reference: [Go Fast Agent Code Search Guide](docs/guides/GO_FAST_AGENT_CODE_SEARCH.md).
+Full references: [Go Fast Agent Code Search Guide](docs/guides/GO_FAST_AGENT_CODE_SEARCH.md) · [Polyglot AST Grep Guide](docs/guides/POLYGLOT_AST_GREP_GUIDE.md).
 
 #### Option 2: Walk Through (Full Knowledge Kernel)
 *For developers who want persistent task truth and autonomous swarm orchestration.*
@@ -181,8 +180,8 @@ ZQK provides the missing infrastructure layer between your LLMs and your code:
 
 - **Git-Like Task Truth:** Goals, requirements, acceptance criteria, and backlog items are versioned, verifiable graph objects—not transient LLM prompts.
 - **Fail-Closed AST Verification Gates:** Code changes must satisfy structural AST checks and automated test suites before work units can transition to done.
-- **1-Command Universal MCP Discovery:** Wire up local kernel context to Cursor or Claude Code instantly via Model Context Protocol (`zqk mcp ensure` / `zqk mcp proxy`).
-- **Token-Budgeted Search (`zgrep`):** Fast trigram-indexed and polyglot AST search with strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing) to prevent context blowouts.
+- **1-Command Host & MCP Setup:** Auto-detect Cursor, Claude Code, Cline, Windsurf, Gemini, or Ollama via `zqk system agent-onboard`, with optional `zqk mcp install` (IDE MCP JSON) and `zqk mcp ensure` (persistent TCP daemon).
+- **Token-Budgeted Polyglot Search (`zqk grep` / `zgrep`):** Fast trigram-indexed and 13-language polyglot zero-CGO AST search (Go, TypeScript/JS, React, Vue.js, Python, Rust, Java, C#, C/C++, Kotlin, Swift, Ruby, PHP, Shell) with strict token budgeting (`-f compact --max-tokens 2000`, or `-f json` for structured parsing) to prevent context blowouts.
 - **Real-Time Visual Web Studio:** Interactive Gantt timelines, DAG dependency trees, and live task tracking with zero cloud dependencies (`zqk ui -w`).
 
 ---
