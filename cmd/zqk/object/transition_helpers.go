@@ -23,6 +23,10 @@ import (
 )
 
 func parseTargetObjectIDs(cmd *cobra.Command, args []string) ([]string, error) {
+	return parseTargetObjectIDsForProject(cmd, "", args)
+}
+
+func parseTargetObjectIDsForProject(cmd *cobra.Command, projectRoot string, args []string) ([]string, error) {
 	args = expandObjectIDArgs(cmd, args)
 	if len(args) == 0 {
 		return nil, fmt.Errorf("at least one object ID is required (positional, comma-separated, and/or --ids)")
@@ -35,7 +39,139 @@ func parseTargetObjectIDs(cmd *cobra.Command, args []string) ([]string, error) {
 			deduped = append(deduped, id)
 		}
 	}
+	if err := validateLifecycleTargetArgs(cmd, projectRoot, deduped); err != nil {
+		return nil, err
+	}
 	return deduped, nil
+}
+
+func isKernelObjectID(token string) bool {
+	trimmed := strings.TrimSpace(token)
+	if trimmed == "" {
+		return false
+	}
+	return validation.GetIDValidator().InferKindFromID(trimmed) != ""
+}
+
+func lifecycleCommandVerb(cmd *cobra.Command) string {
+	if cmd != nil && strings.EqualFold(cmd.Name(), "demote") {
+		return "demote"
+	}
+	return "promote"
+}
+
+func firstKernelObjectID(args []string) string {
+	for _, token := range args {
+		if isKernelObjectID(token) {
+			return token
+		}
+	}
+	return ""
+}
+
+func knownLifecycleStatusWords(projectRoot string) map[string]bool {
+	base := []string{
+		objects.ObjectStatusActive,
+		objects.ObjectStatusConceptual,
+		objects.ObjectStatusOriginated,
+		objects.ObjectStatusApproved,
+		objects.ObjectStatusAnswered,
+		objects.ObjectStatusOpen,
+		objects.ObjectStatusBlocked,
+		objects.ObjectStatusCompleted,
+		objects.ObjectStatusComplete,
+		objects.ObjectStatusResolved,
+		objects.ObjectStatusDeprecated,
+		objects.ObjectStatusError,
+		objects.ObjectStatusFailed,
+		objects.ObjectStatusInProgress,
+		objects.ObjectStatusNotStarted,
+		objects.ObjectStatusPending,
+		objects.ObjectStatusPendingVerification,
+		objects.ObjectStatusAwaitingVerification,
+		objects.ObjectStatusPendingImplementation,
+		objects.ObjectStatusPlanned,
+		objects.ObjectStatusPlanning,
+		objects.ObjectStatusProcessing,
+		objects.ObjectStatusSuperseded,
+		objects.ObjectStatusAggregated,
+		objects.ObjectStatusApplied,
+		objects.ObjectStatusValidated,
+		objects.ObjectStatusVerified,
+		objects.ObjectStatusUnread,
+		objects.ObjectStatusRead,
+		objects.ObjectStatusDeferred,
+		objects.ObjectStatusExploring,
+		objects.ObjectStatusRoadmap,
+		objects.ObjectStatusRejected,
+		objects.ObjectStatusCancelled,
+		objects.ObjectStatusGrooming,
+		objects.ObjectStatusPrioritizing,
+		objects.ObjectStatusPaused,
+		objects.ObjectStatusDraft,
+		objects.ObjectStatusEscalated,
+		objects.ObjectStatusIdentified,
+		objects.ObjectStatusArchived,
+		objects.ObjectStatusProposed,
+		"archive", "canceled", "implemented", "testing", "ready",
+		"under_review", "review", "design", "verifying", "passed",
+		"abandoned", "reverted", "inactive", "disabled", "suspended",
+		"revoked", "released", "published", "deleted", "configured",
+		"created", "collected", "analyzed", "aggregating", "metrics_captured",
+		"placed", "rendered", "reported", "translated", "success",
+		"failure", "disconnected", "implementation",
+	}
+	words := make(map[string]bool, len(base))
+	for _, st := range base {
+		if norm := strings.ToLower(strings.TrimSpace(st)); norm != "" {
+			words[norm] = true
+		}
+	}
+	if projectRoot == "" {
+		return words
+	}
+	lifecyclesDir := filepath.Join(projectRoot, paths.ProcessInternalLifecyclesDir)
+	for _, lcPath := range paths.IndexYAMLNames(lifecyclesDir) {
+		lc, err := objects.LoadLifecycleFile(lcPath)
+		if err != nil || lc == nil {
+			continue
+		}
+		for _, st := range lc.Statuses {
+			if norm := strings.ToLower(strings.TrimSpace(st.Value)); norm != "" {
+				words[norm] = true
+			}
+		}
+	}
+	return words
+}
+
+func validateLifecycleTargetArgs(cmd *cobra.Command, projectRoot string, args []string) error {
+	firstID := firstKernelObjectID(args)
+	hintID := firstID
+	if hintID == "" {
+		hintID = "<id>"
+	}
+	verb := lifecycleCommandVerb(cmd)
+
+	var statusWords map[string]bool
+	for _, token := range args {
+		if isKernelObjectID(token) {
+			continue
+		}
+		if statusWords == nil {
+			statusWords = knownLifecycleStatusWords(projectRoot)
+		}
+		lower := strings.ToLower(strings.TrimSpace(token))
+		if statusWords[lower] {
+			hint := paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("zqk object %s %s --to %s", verb, hintID, lower))
+			return fmt.Errorf("unexpected status keyword %q as positional argument; use '--to %s' instead (e.g., %s)", token, lower, hint)
+		}
+		if firstID != "" {
+			hint := paths.RewriteCanonicalCLIInvocations(fmt.Sprintf("zqk object %s %s --to %s", verb, firstID, token))
+			return fmt.Errorf("unexpected non-ID positional argument %q alongside object ID %s; pass additional object IDs or use '--to <status>' (e.g., %s)", token, firstID, hint)
+		}
+	}
+	return nil
 }
 
 type transitionContext struct {
@@ -47,7 +183,11 @@ type transitionContext struct {
 }
 
 func parseTargetObjectIDsWithContexts(cmd *cobra.Command, proc *cli.Processor, rawArgs []string) ([]string, context.Context, *pkgctx.SecurityContext, error) {
-	args, err := parseTargetObjectIDs(cmd, rawArgs)
+	projectRoot := ""
+	if proc != nil {
+		projectRoot = proc.ProjectRoot()
+	}
+	args, err := parseTargetObjectIDsForProject(cmd, projectRoot, rawArgs)
 	if err != nil {
 		return nil, nil, nil, err
 	}
