@@ -23,16 +23,47 @@ type decisionContextLogger struct {
 	decisionCtx *pkgctx.LoggingDecisionContext
 	loggingCtx  *pkgctx.LoggingContext
 	projectRoot string
+	fields      map[string]any
+	ctx         context.Context
+	destOwner   *decisionContextLogger
 
 	// Cache of dynamically created destinations
 	destCache map[string]*destination
 	destMu    sync.RWMutex
 }
 
-func (dcl *decisionContextLogger) log(level LogLevel, msg string, err error, fields ...Field) {
-	// Extract component and operation from fields
-	component := ""
-	operation := ""
+func (dcl *decisionContextLogger) rootLogger() *decisionContextLogger {
+	if dcl == nil {
+		return nil
+	}
+	if dcl.destOwner != nil {
+		return dcl.destOwner
+	}
+	return dcl
+}
+
+func (dcl *decisionContextLogger) destStore() (*sync.RWMutex, *map[string]*destination) {
+	root := dcl.rootLogger()
+	return &root.destMu, &root.destCache
+}
+
+func (dcl *decisionContextLogger) effectiveContext() context.Context {
+	if dcl.ctx != nil {
+		return dcl.ctx
+	}
+	if dcl.decisionCtx != nil && dcl.decisionCtx.OperationCtx != nil {
+		return dcl.decisionCtx.OperationCtx
+	}
+	return pkgctx.NewSystemContext()
+}
+
+func extractDecisionRoutingKeys(bound map[string]any, fields []Field, decisionCtx *pkgctx.LoggingDecisionContext) (component, operation string) {
+	if str, ok := bound[DecisionLogFieldKeyComponent].(string); ok {
+		component = str
+	}
+	if str, ok := bound[DecisionLogFieldKeyOperation].(string); ok {
+		operation = str
+	}
 	for _, field := range fields {
 		if field.Key == DecisionLogFieldKeyComponent {
 			if str, ok := field.Value.(string); ok {
@@ -45,14 +76,20 @@ func (dcl *decisionContextLogger) log(level LogLevel, msg string, err error, fie
 			}
 		}
 	}
+	if component == emptyValue && decisionCtx != nil {
+		component = decisionCtx.Component
+	}
+	if operation == emptyValue && decisionCtx != nil {
+		operation = decisionCtx.Operation
+	}
+	return component, operation
+}
 
-	// Use component from decision context if not in fields
-	if component == emptyValue && dcl.decisionCtx != nil {
-		component = dcl.decisionCtx.Component
+func (dcl *decisionContextLogger) log(level LogLevel, msg string, err error, fields ...Field) {
+	if dcl == nil {
+		return
 	}
-	if operation == emptyValue && dcl.decisionCtx != nil {
-		operation = dcl.decisionCtx.Operation
-	}
+	component, operation := extractDecisionRoutingKeys(dcl.fields, fields, dcl.decisionCtx)
 
 	// Check if we should log this entry
 	if dcl.decisionCtx != nil {
@@ -69,35 +106,32 @@ func (dcl *decisionContextLogger) log(level LogLevel, msg string, err error, fie
 
 	// Get existing router destinations
 	var routerDests []*destination
-	_ = concurrency.WithRLockCtx(
-		&dcl.router.mu,
-		pkgctx.NewSystemContext(),
-		"decision_context_logger_get_router_destinations",
-		func() error {
-			routerDests = make([]*destination, 0, len(dcl.router.destinations))
-			for _, dest := range dcl.router.destinations {
-				routerDests = append(routerDests, dest)
-			}
-			return nil
-		},
-	)
+	if dcl.router != nil {
+		_ = concurrency.WithRLockCtx(
+			&dcl.router.mu,
+			pkgctx.NewSystemContext(),
+			"decision_context_logger_get_router_destinations",
+			func() error {
+				routerDests = make([]*destination, 0, len(dcl.router.destinations))
+				for _, dest := range dcl.router.destinations {
+					routerDests = append(routerDests, dest)
+				}
+				return nil
+			},
+		)
+	}
 
-	// Create entry
-	entryFields := make(map[string]any)
-	for _, field := range fields {
-		entryFields[field.Key] = field.Value
-	}
-	if err != nil {
-		entryFields["error"] = err.Error()
-	}
+	sanitizedMsg := SanitizeLogValue(msg)
+	sanitizedErr := SanitizeLogError(err)
+	entryFields := buildSanitizedEntryFields(dcl.fields, fields, sanitizedErr)
 
 	entry := &LogEntry{
 		Timestamp: getCurrentTime(),
 		Level:     level,
-		Message:   msg,
+		Message:   sanitizedMsg,
 		Fields:    entryFields,
-		Error:     err,
-		Context:   pkgctx.NewSystemContext(),
+		Error:     sanitizedErr,
+		Context:   dcl.effectiveContext(),
 	}
 
 	// Route to decision context destinations
@@ -156,17 +190,18 @@ func destinationCacheKey(name string, destConfig *pkgctx.LogDestination) string 
 }
 
 func (dcl *decisionContextLogger) getOrCreateDestination(name string, destConfig *pkgctx.LogDestination) *destination {
+	destMu, destCache := dcl.destStore()
 	cacheKey := destinationCacheKey(name, destConfig)
 	// Check cache first
 	var cached *destination
 	var exists bool
 	_ = concurrency.WithRLockCtx(
-		&dcl.destMu,
+		destMu,
 		pkgctx.NewSystemContext(),
 		"decision_logger_get_dest_check",
 		func() error {
 			var ok bool
-			cached, ok = dcl.destCache[cacheKey]
+			cached, ok = (*destCache)[cacheKey]
 			exists = ok
 			return nil
 		},
@@ -217,11 +252,7 @@ func (dcl *decisionContextLogger) getOrCreateDestination(name string, destConfig
 
 		// Determine formatter based on config
 		var formatter Formatter
-		// Get context from decision context for formatter (use operation context if available)
-		ctx := pkgctx.NewSystemContext()
-		if dcl.decisionCtx != nil && dcl.decisionCtx.OperationCtx != nil {
-			ctx = dcl.decisionCtx.OperationCtx
-		}
+		ctx := dcl.effectiveContext()
 		switch destConfig.Formatter {
 		case "json":
 			formatter = NewJSONFormatter(ctx)
@@ -256,11 +287,7 @@ func (dcl *decisionContextLogger) getOrCreateDestination(name string, destConfig
 		}
 
 		// Determine formatter
-		// Get context from decision context for formatter (use operation context if available)
-		ctx := pkgctx.NewSystemContext()
-		if dcl.decisionCtx != nil && dcl.decisionCtx.OperationCtx != nil {
-			ctx = dcl.decisionCtx.OperationCtx
-		}
+		ctx := dcl.effectiveContext()
 		var formatter Formatter
 		switch destConfig.Formatter {
 		case "json":
@@ -288,21 +315,21 @@ func (dcl *decisionContextLogger) getOrCreateDestination(name string, destConfig
 	var cachedAfterCreate *destination
 	var existsAfterCreate bool
 	_ = concurrency.WithLockCtx(
-		&dcl.destMu,
+		destMu,
 		pkgctx.NewSystemContext(),
 		"decision_logger_get_dest_cache",
 		func() error {
 			// Double-check cache after acquiring write lock
 			var ok bool
-			cachedAfterCreate, ok = dcl.destCache[cacheKey]
+			cachedAfterCreate, ok = (*destCache)[cacheKey]
 			existsAfterCreate = ok
 			if !existsAfterCreate {
 				// Initialize cache if needed
-				if dcl.destCache == nil {
-					dcl.destCache = make(map[string]*destination)
+				if *destCache == nil {
+					*destCache = make(map[string]*destination)
 				}
 				// Cache the destination
-				dcl.destCache[cacheKey] = dest
+				(*destCache)[cacheKey] = dest
 			}
 			return nil
 		},
@@ -325,16 +352,7 @@ func (dcl *decisionContextLogger) writeToDestination(dest *destination, entry *L
 	if formatErr != nil {
 		// Fallback to simple text format
 		timestamp := zqktime.FormatRFC3339UTC(entry.Timestamp)
-		formatted = []byte(fmt.Sprintf("[%s] %s: %s\n", timestamp, entry.Level.String(), entry.Message))
-	}
-
-	// For file destinations, add newline for JSONL format (one JSON object per line)
-	// This matches the behavior in router.go for consistent JSONL output
-	if !isStdout(dest.writer) && !isStderr(dest.writer) {
-		if len(formatted) > 0 && formatted[len(formatted)-1] != '\n' {
-			// Formatter doesn't include newline (e.g., JSONFormatter) - add one for JSONL
-			formatted = append(formatted, '\n')
-		}
+		formatted = []byte(fmt.Sprintf("[%s] %s: %s\n", timestamp, entry.Level.String(), SanitizeLogValue(entry.Message)))
 	}
 
 	// For file destinations, add newline for JSONL format (one JSON object per line)
@@ -390,33 +408,62 @@ func (dcl *decisionContextLogger) Fatal(msg string, err error, fields ...Field) 
 }
 
 func (dcl *decisionContextLogger) WithFields(fields ...Field) Logger {
-	// For decision context logger, fields are passed per-call
-	return dcl
+	if dcl == nil {
+		return nil
+	}
+	return &decisionContextLogger{
+		router:      dcl.router,
+		decisionCtx: dcl.decisionCtx,
+		loggingCtx:  dcl.loggingCtx,
+		projectRoot: dcl.projectRoot,
+		fields:      cloneFieldsWithAdditions(dcl.fields, fields...),
+		ctx:         dcl.ctx,
+		destOwner:   dcl.rootLogger(),
+	}
 }
 
 func (dcl *decisionContextLogger) WithContext(ctx context.Context) Logger {
-	// Update operation context
-	if dcl.decisionCtx != nil {
-		dcl.decisionCtx = dcl.decisionCtx.WithOperationContext(ctx)
+	if dcl == nil {
+		return nil
 	}
-	return dcl
+	var clonedDecisionCtx *pkgctx.LoggingDecisionContext
+	if dcl.decisionCtx != nil {
+		dcCopy := *dcl.decisionCtx
+		dcCopy.OperationCtx = ctx
+		clonedDecisionCtx = &dcCopy
+	}
+	return &decisionContextLogger{
+		router:      dcl.router,
+		decisionCtx: clonedDecisionCtx,
+		loggingCtx:  dcl.loggingCtx,
+		projectRoot: dcl.projectRoot,
+		fields:      maps.Clone(dcl.fields),
+		ctx:         ctx,
+		destOwner:   dcl.rootLogger(),
+	}
 }
 
 func (dcl *decisionContextLogger) WithObjectRef(kind, id string) Logger {
-	// Object refs are passed as fields per-call
-	return dcl
+	if dcl == nil {
+		return nil
+	}
+	return dcl.WithFields(ObjectRef(SanitizeLogValue(kind), SanitizeLogValue(id)))
 }
 
 // Close closes all dynamically created destinations
 func (dcl *decisionContextLogger) Close() error {
+	if dcl == nil {
+		return nil
+	}
+	destMu, destCache := dcl.destStore()
 	var destinationsCopy map[string]*destination
 	_ = concurrency.WithLockCtx(
-		&dcl.destMu,
+		destMu,
 		pkgctx.NewSystemContext(),
 		"decision_logger_close_copy",
 		func() error {
-			destinationsCopy = make(map[string]*destination, len(dcl.destCache))
-			maps.Copy(destinationsCopy, dcl.destCache)
+			destinationsCopy = make(map[string]*destination, len(*destCache))
+			maps.Copy(destinationsCopy, *destCache)
 			return nil
 		},
 	)

@@ -1,10 +1,10 @@
 package rollback
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 	"github.com/zqk-os/zqk/pkg/walutil"
 )
 
@@ -24,17 +25,84 @@ const (
 	errCreateStoreDirFmt     = "create rollback store dir: %w"
 	errMarshalPointFmt       = "marshal rollback point: %w"
 	errPointTooLargeFmt      = "rollback point too large: %d bytes"
+	errOpenStoreLockFmt      = "open rollback store lock %q: %w"
+	errFlockStoreLockFmt     = "lock rollback store %q: %w"
+	errFlockStoreUnlockFmt   = "unlock rollback store %q: %w"
+	errCloseStoreLockFmt     = "close rollback store lock %q: %w"
+	errCloseStoreFileFmt     = "close rollback store %q: %w"
+	errCreateTempStoreFmt    = "create temp rollback store in %q: %w"
 	storeDirPerm             = paths.DirPerm755
 	storeFilePerm            = paths.FilePerm600
 	scannerInitialBufSize    = 65536
-	tmpFileSuffix            = ".tmp"
+	storeLockFileSuffix      = ".lock"
+	tmpFilePattern           = ".tmp-*"
+	windowsGOOS              = "windows"
 )
 
-// Store is an append-only store for rollback points (JSONL file). Thread-safe; Append/Retain use exclusive lock, List/Get use RLock.
+var storePathLocks sync.Map // map[string]*sync.RWMutex
+
+func storeLockKey(path string) string {
+	cleanPath := filepath.Clean(path)
+	if abs, err := filepath.Abs(cleanPath); err == nil {
+		return abs
+	}
+	return cleanPath
+}
+
+func getStorePathMutex(path string) *sync.RWMutex {
+	key := storeLockKey(path)
+	if existing, ok := storePathLocks.Load(key); ok {
+		return existing.(*sync.RWMutex)
+	}
+	actual, _ := storePathLocks.LoadOrStore(key, &sync.RWMutex{})
+	return actual.(*sync.RWMutex)
+}
+
+// Store is an append-only store for rollback points (JSONL file). Thread-safe; Append/Retain use exclusive per-path lock + FileFlock, List/Get use RLock.
 type Store struct {
 	mu          sync.RWMutex
+	pathMu      *sync.RWMutex
 	path        string
 	projectRoot string
+}
+
+func (s *Store) lockMutex() *sync.RWMutex {
+	if s.pathMu != nil {
+		return s.pathMu
+	}
+	if s.path != emptyValue {
+		return getStorePathMutex(s.path)
+	}
+	return &s.mu
+}
+
+func withStoreFileFlock(storePath string, fn func() error) (retErr error) {
+	lockPath := storePath + storeLockFileSuffix
+	if err := fileutil.EnsureDir(filepath.Dir(lockPath)); err != nil {
+		return errfmt.Errorf(errCreateStoreDirFmt, err)
+	}
+	lockFile, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, storeFilePerm)
+	if err != nil {
+		return errfmt.Errorf(errOpenStoreLockFmt, lockPath, err)
+	}
+	defer func() {
+		if closeErr := lockFile.Close(); closeErr != nil && retErr == nil {
+			retErr = errfmt.Errorf(errCloseStoreLockFmt, lockPath, closeErr)
+		}
+	}()
+
+	if runtime.GOOS != windowsGOOS {
+		if flockErr := syscallutil.FileFlock(lockFile, syscallutil.LockEx); flockErr != nil {
+			return errfmt.Errorf(errFlockStoreLockFmt, lockPath, flockErr)
+		}
+		defer func() {
+			if unlockErr := syscallutil.FileFlock(lockFile, syscallutil.LockUn); unlockErr != nil && retErr == nil {
+				retErr = errfmt.Errorf(errFlockStoreUnlockFmt, lockPath, unlockErr)
+			}
+		}()
+	}
+
+	return fn()
 }
 
 // NewStore creates or opens the rollback store under projectRoot/.zqk/wal/rollback_points.
@@ -47,38 +115,48 @@ func NewStore(projectRoot string) (*Store, error) {
 		return nil, errfmt.Errorf(errCreateStoreDirFmt, err)
 	}
 	path := filepath.Join(dir, rollbackWALFileName)
-	return &Store{path: path, projectRoot: projectRoot}, nil
+	return &Store{
+		pathMu:      getStorePathMutex(path),
+		path:        path,
+		projectRoot: projectRoot,
+	}, nil
 }
 
 // Append appends a rollback point and syncs to disk.
 func (s *Store) Append(p *RollbackPoint) error {
-	return concurrency.RunInLockWithLogger(&s.mu, LockNameRollbackStoreAppend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		f, err := fileutil.OpenFile(s.path, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, storeFilePerm)
-		if err != nil {
-			return err
-		}
-		defer f.Close() //nolint:gosec
-		line, err := json.Marshal(p)
-		if err != nil {
-			return errfmt.Errorf(errMarshalPointFmt, err)
-		}
-		if len(line) > maxRollbackLineSize {
-			return errfmt.Errorf(errPointTooLargeFmt, len(line))
-		}
-		if _, err := f.Write(line); err != nil {
-			return err
-		}
-		if _, err := f.Write([]byte{'\n'}); err != nil {
-			return err
-		}
-		return f.Sync()
+	return concurrency.RunInLockWithLogger(s.lockMutex(), LockNameRollbackStoreAppend, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		return withStoreFileFlock(s.path, func() (retErr error) {
+			f, err := fileutil.OpenFile(s.path, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_APPEND, storeFilePerm)
+			if err != nil {
+				return err
+			}
+			defer func() {
+				if closeErr := f.Close(); closeErr != nil && retErr == nil {
+					retErr = errfmt.Errorf(errCloseStoreFileFmt, s.path, closeErr)
+				}
+			}()
+			line, err := json.Marshal(p)
+			if err != nil {
+				return errfmt.Errorf(errMarshalPointFmt, err)
+			}
+			if len(line) > maxRollbackLineSize {
+				return errfmt.Errorf(errPointTooLargeFmt, len(line))
+			}
+			if _, err := f.Write(line); err != nil {
+				return err
+			}
+			if _, err := f.Write([]byte{'\n'}); err != nil {
+				return err
+			}
+			return f.Sync()
+		})
 	})
 }
 
 // List reads all points and returns meta for each, most recent last. Caller can filter by time/count.
 func (s *Store) List() ([]Meta, error) {
 	var metas []Meta
-	err := concurrency.RunInRLockWithLogger(&s.mu, LockNameRollbackStoreList, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	err := concurrency.RunInRLockWithLogger(s.lockMutex(), LockNameRollbackStoreList, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		return walutil.ScanFileLines(s.path, maxRollbackLineSize, func(line []byte) {
 			var p RollbackPoint
 			if err := json.Unmarshal(line, &p); err != nil {
@@ -102,7 +180,7 @@ func (s *Store) List() ([]Meta, error) {
 // Get finds a rollback point by ID by scanning the file.
 func (s *Store) Get(id string) (*RollbackPoint, error) {
 	var out *RollbackPoint
-	err := concurrency.RunInRLockWithLogger(&s.mu, LockNameRollbackStoreGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	err := concurrency.RunInRLockWithLogger(s.lockMutex(), LockNameRollbackStoreGet, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		return walutil.ScanFileLines(s.path, maxRollbackLineSize, func(line []byte) {
 			if out != nil {
 				return
@@ -122,79 +200,99 @@ func (s *Store) Get(id string) (*RollbackPoint, error) {
 	return out, nil
 }
 
+func readAllRollbackPoints(path string) ([]RollbackPoint, bool, error) {
+	var all []RollbackPoint
+	missing, err := scanRollbackWAL(path, func(_ int, line []byte) bool {
+		var p RollbackPoint
+		if unmarshalErr := json.Unmarshal(line, &p); unmarshalErr != nil {
+			return true
+		}
+		all = append(all, p)
+		return true
+	})
+	if err != nil || missing {
+		return nil, missing, err
+	}
+	return all, false, nil
+}
+
+func writeRetainedPointsAtomic(storePath string, keep []RollbackPoint) (retErr error) {
+	dir := filepath.Dir(storePath)
+	wt, err := fileutil.CreateTemp(dir, rollbackWALFileName+tmpFilePattern)
+	if err != nil {
+		return errfmt.Errorf(errCreateTempStoreFmt, dir, err)
+	}
+	tmpPath := wt.Name()
+	closed := false
+	committed := false
+	defer func() {
+		if !closed {
+			if closeErr := wt.Close(); closeErr != nil && retErr == nil {
+				retErr = closeErr
+			}
+		}
+		if !committed {
+			if remErr := fileutil.Remove(tmpPath); remErr != nil && !fileutil.IsNotExist(remErr) && retErr == nil {
+				retErr = remErr
+			}
+		}
+	}()
+
+	for _, p := range keep {
+		line, err := json.Marshal(p)
+		if err != nil {
+			return errfmt.Errorf(errMarshalPointFmt, err)
+		}
+		line = append(line, '\n')
+		if _, err := wt.Write(line); err != nil {
+			return err
+		}
+	}
+	if err := wt.Chmod(storeFilePerm); err != nil {
+		return err
+	}
+	if err := wt.Sync(); err != nil {
+		return err
+	}
+	closed = true
+	if err := wt.Close(); err != nil {
+		return err
+	}
+	if err := fileutil.Rename(tmpPath, storePath); err != nil {
+		return err
+	}
+	committed = true
+	return fileutil.SyncDir(dir)
+}
+
 // Retain rewrites the store to keep only the last keepCount points that are also within keepDuration of now.
 func (s *Store) Retain(keepCount int, keepDuration time.Duration) error {
-	return concurrency.RunInLockWithLogger(&s.mu, LockNameRollbackStoreRetain, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-		f, err := fileutil.Open(s.path)
-		if err != nil {
-			if fileutil.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		var all []RollbackPoint
-		sc := bufio.NewScanner(f)
-		buf := make([]byte, 0, scannerInitialBufSize)
-		sc.Buffer(buf, maxRollbackLineSize)
-		for sc.Scan() {
-			var p RollbackPoint
-			if err := json.Unmarshal(sc.Bytes(), &p); err != nil {
-				continue
-			}
-			all = append(all, p)
-		}
-		f.Close() //nolint:gosec
-		if err := sc.Err(); err != nil {
-			return err
-		}
-		now := time.Now().UTC()
-		cutoff := now.Add(-keepDuration)
-		var filtered []RollbackPoint
-		for _, p := range all {
-			if !p.Timestamp.Before(cutoff) {
-				filtered = append(filtered, p)
-			}
-		}
-		if keepCount < 0 {
-			keepCount = 0
-		}
-		start := 0
-		if len(filtered) > keepCount {
-			start = len(filtered) - keepCount
-		}
-		keep := filtered[start:]
-		if len(keep) >= len(all) {
-			return nil
-		}
-		// Rewrite file preserving owner-only storeFilePerm (0600)
-		tmpPath := s.path + tmpFileSuffix
-		wt, err := fileutil.OpenFile(tmpPath, fileutil.O_CREATE|fileutil.O_WRONLY|fileutil.O_TRUNC, storeFilePerm)
-		if err != nil {
-			return err
-		}
-		for _, p := range keep {
-			line, err := json.Marshal(p)
-			if err != nil {
-				wt.Close() //nolint:gosec
-				_ = fileutil.Remove(tmpPath)
-				return errfmt.Errorf(errMarshalPointFmt, err)
-			}
-			line = append(line, '\n')
-			if _, err := wt.Write(line); err != nil {
-				wt.Close() //nolint:gosec
-				_ = fileutil.Remove(tmpPath)
+	return concurrency.RunInLockWithLogger(s.lockMutex(), LockNameRollbackStoreRetain, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		return withStoreFileFlock(s.path, func() error {
+			all, missing, err := readAllRollbackPoints(s.path)
+			if err != nil || missing {
 				return err
 			}
-		}
-		if err := wt.Sync(); err != nil {
-			wt.Close() //nolint:gosec
-			_ = fileutil.Remove(tmpPath)
-			return err
-		}
-		if err := wt.Close(); err != nil { //nolint:gosec
-			_ = fileutil.Remove(tmpPath)
-			return err
-		}
-		return fileutil.Rename(tmpPath, s.path)
+			now := time.Now().UTC()
+			cutoff := now.Add(-keepDuration)
+			var filtered []RollbackPoint
+			for _, p := range all {
+				if !p.Timestamp.Before(cutoff) {
+					filtered = append(filtered, p)
+				}
+			}
+			if keepCount < 0 {
+				keepCount = 0
+			}
+			start := 0
+			if len(filtered) > keepCount {
+				start = len(filtered) - keepCount
+			}
+			keep := filtered[start:]
+			if len(keep) >= len(all) {
+				return nil
+			}
+			return writeRetainedPointsAtomic(s.path, keep)
+		})
 	})
 }

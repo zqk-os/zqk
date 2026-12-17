@@ -8,12 +8,16 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 const (
@@ -27,7 +31,23 @@ const (
 	maxDLQFileBytes     = 16 * 1024 * 1024
 	dlqScannerInitBytes = 64 * 1024
 	dlqScannerMaxBytes  = 4 * 1024 * 1024
+
+	dlqLockFileSuffix  = ".lock"
+	windowsGOOS        = "windows"
+	errDLQPathRequired = "dlq path is required"
+	errDLQPathNulByte  = "invalid dlq path: contains NUL byte"
+	errDLQPathIsDirFmt = "dead-letter queue path %q is a directory"
+	errDLQEnsureDir    = "ensure dead-letter directory"
+	errDLQOpenLockFmt  = "open dead-letter lock file %q"
+	errDLQFlockLockFmt = "lock dead-letter queue %q"
+	errDLQFlockUnFmt   = "unlock dead-letter queue %q"
+	errDLQCloseLockFmt = "close dead-letter lock file %q"
+	errDLQAtomicWrite  = "atomic write dead-letter queue"
+	errDLQMarshalEntry = "marshal dead-letter entry"
+	errDLQReadExisting = "read existing dead-letter queue"
 )
+
+var dlqPathLocks sync.Map // map[string]*sync.Mutex
 
 // DefaultDLQRelPath returns the canonical project-relative path for the egress DLQ.
 var DefaultDLQRelPath = filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.StateDir, DefaultDLQFeedSubdir, DefaultDLQFileName))
@@ -78,36 +98,99 @@ func ResolveDLQPath(projectRoot, override string) (string, error) {
 	return DefaultDLQPath(projectRoot), nil
 }
 
-// ReadDLQ reads all DeadLetterEntry records from path.
-// If path does not exist, it returns an empty slice and nil error.
-// Malformed JSONL lines fail closed with an explicit line-numbered error.
-func ReadDLQ(path string) ([]DeadLetterEntry, error) {
+func normalizeDLQPath(path string) (string, error) {
 	cleanPath := strings.TrimSpace(path)
 	if cleanPath == "" {
-		return nil, errfmt.Errorf("dlq path is required")
+		return "", errfmt.Errorf(errDLQPathRequired)
 	}
 	if strings.ContainsRune(cleanPath, '\x00') {
-		return nil, errfmt.Errorf("invalid dlq path: contains NUL byte")
+		return "", errfmt.Errorf(errDLQPathNulByte)
 	}
+	return filepath.Clean(cleanPath), nil
+}
+
+func dlqLockKey(cleanPath string) string {
+	abs, err := filepath.Abs(cleanPath)
+	if err == nil {
+		return abs
+	}
+	return cleanPath
+}
+
+func getDLQPathMutex(cleanPath string) *sync.Mutex {
+	key := dlqLockKey(cleanPath)
+	if existing, ok := dlqPathLocks.Load(key); ok {
+		return existing.(*sync.Mutex)
+	}
+	actual, _ := dlqPathLocks.LoadOrStore(key, &sync.Mutex{})
+	return actual.(*sync.Mutex)
+}
+
+func withDLQFileLock(cleanPath string, createLock bool, fn func() error) (retErr error) {
+	mu := getDLQPathMutex(cleanPath)
+	mu.Lock()
+	defer mu.Unlock()
+
+	if info, statErr := fileutil.Stat(cleanPath); statErr == nil && info.IsDir() {
+		return errfmt.Errorf(errDLQPathIsDirFmt, cleanPath)
+	}
+	if !createLock && !fileutil.Exists(cleanPath) {
+		return fn()
+	}
+	if err := fileutil.EnsureDir(filepath.Dir(cleanPath)); err != nil {
+		return errfmt.Newf(errDLQEnsureDir).Wrap(err)
+	}
+
+	lockPath := cleanPath + dlqLockFileSuffix
+	lockFile, err := fileutil.OpenFile(lockPath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm600)
+	if err != nil {
+		return errfmt.Newf(errDLQOpenLockFmt, lockPath).Wrap(err)
+	}
+	defer func() {
+		if closeErr := lockFile.Close(); closeErr != nil && retErr == nil {
+			retErr = errfmt.Newf(errDLQCloseLockFmt, lockPath).Wrap(closeErr)
+		}
+	}()
+
+	if runtime.GOOS != windowsGOOS {
+		if flockErr := syscallutil.FileFlock(lockFile, syscallutil.LockEx); flockErr != nil {
+			return errfmt.Newf(errDLQFlockLockFmt, lockPath).Wrap(flockErr)
+		}
+		defer func() {
+			if unlockErr := syscallutil.FileFlock(lockFile, syscallutil.LockUn); unlockErr != nil && retErr == nil {
+				retErr = errfmt.Newf(errDLQFlockUnFmt, lockPath).Wrap(unlockErr)
+			}
+		}()
+	}
+
+	return fn()
+}
+
+func readDLQEntriesWithRawLocked(cleanPath string) (entries []DeadLetterEntry, rawLines []string, retErr error) {
 	if !fileutil.Exists(cleanPath) {
-		return []DeadLetterEntry{}, nil
+		return []DeadLetterEntry{}, []string{}, nil
 	}
 
 	f, err := fileutil.Open(cleanPath)
 	if err != nil {
-		return nil, errfmt.Newf("open dead-letter queue %q", cleanPath).Wrap(err)
+		return nil, nil, errfmt.Newf("open dead-letter queue %q", cleanPath).Wrap(err)
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil && retErr == nil {
+			retErr = errfmt.Newf("close dead-letter queue %q", cleanPath).Wrap(closeErr)
+		}
+	}()
 
 	raw, err := io.ReadAll(io.LimitReader(f, maxDLQFileBytes+1))
 	if err != nil {
-		return nil, errfmt.Newf("read dead-letter queue %q", cleanPath).Wrap(err)
+		return nil, nil, errfmt.Newf("read dead-letter queue %q", cleanPath).Wrap(err)
 	}
 	if len(raw) > maxDLQFileBytes {
-		return nil, errfmt.Errorf("dead-letter queue %q exceeds maximum size of %d bytes", cleanPath, maxDLQFileBytes)
+		return nil, nil, errfmt.Errorf("dead-letter queue %q exceeds maximum size of %d bytes", cleanPath, maxDLQFileBytes)
 	}
 
-	entries := make([]DeadLetterEntry, 0)
+	entries = make([]DeadLetterEntry, 0)
+	rawLines = make([]string, 0)
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 0, dlqScannerInitBytes), dlqScannerMaxBytes)
 	lineNum := 0
@@ -119,43 +202,104 @@ func ReadDLQ(path string) ([]DeadLetterEntry, error) {
 		}
 		var entry DeadLetterEntry
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			return nil, errfmt.Newf("malformed dead-letter entry at line %d", lineNum).Wrap(err)
+			return nil, nil, errfmt.Newf("malformed dead-letter entry at line %d", lineNum).Wrap(err)
 		}
 		entries = append(entries, entry)
+		rawLines = append(rawLines, line)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, errfmt.Newf("scan dead-letter queue %q", cleanPath).Wrap(err)
+		return nil, nil, errfmt.Newf("scan dead-letter queue %q", cleanPath).Wrap(err)
 	}
-	return entries, nil
+	return entries, rawLines, nil
 }
 
-// WriteDLQAtomic atomically writes entries to path as JSONL using fileutil.WriteDurableSecureFile.
-func WriteDLQAtomic(path string, entries []DeadLetterEntry) error {
-	cleanPath := strings.TrimSpace(path)
-	if cleanPath == "" {
-		return errfmt.Errorf("dlq path is required")
-	}
-	if strings.ContainsRune(cleanPath, '\x00') {
-		return errfmt.Errorf("invalid dlq path: contains NUL byte")
-	}
+func writeDLQAtomicLocked(cleanPath string, entries []DeadLetterEntry) error {
 	if err := fileutil.EnsureDir(filepath.Dir(cleanPath)); err != nil {
-		return errfmt.Newf("ensure dead-letter directory").Wrap(err)
+		return errfmt.Newf(errDLQEnsureDir).Wrap(err)
 	}
 
 	var buf bytes.Buffer
 	for _, entry := range entries {
 		line, err := json.Marshal(entry)
 		if err != nil {
-			return errfmt.Newf("marshal dead-letter entry").Wrap(err)
+			return errfmt.Newf(errDLQMarshalEntry).Wrap(err)
 		}
-		_, _ = buf.Write(line)
-		_ = buf.WriteByte('\n')
+		if _, werr := buf.Write(line); werr != nil {
+			return werr
+		}
+		if werr := buf.WriteByte('\n'); werr != nil {
+			return werr
+		}
 	}
 
 	if err := fileutil.WriteDurableSecureFile(cleanPath, buf.Bytes()); err != nil {
-		return errfmt.Newf("atomic write dead-letter queue").Wrap(err)
+		return errfmt.Newf(errDLQAtomicWrite).Wrap(err)
 	}
 	return nil
+}
+
+func appendDLQEntryLocked(cleanPath string, line []byte) error {
+	if err := fileutil.EnsureDir(filepath.Dir(cleanPath)); err != nil {
+		return errfmt.Newf(errDLQEnsureDir).Wrap(err)
+	}
+
+	var existing []byte
+	if fileutil.Exists(cleanPath) {
+		data, readErr := fileutil.ReadFile(cleanPath)
+		if readErr != nil {
+			return errfmt.Newf(errDLQReadExisting).Wrap(readErr)
+		}
+		existing = data
+		if len(existing) > 0 && existing[len(existing)-1] != '\n' {
+			existing = append(existing, '\n')
+		}
+	}
+
+	var buf bytes.Buffer
+	if len(existing) > 0 {
+		if _, werr := buf.Write(existing); werr != nil {
+			return werr
+		}
+	}
+	if _, werr := buf.Write(line); werr != nil {
+		return werr
+	}
+
+	if err := fileutil.WriteDurableSecureFile(cleanPath, buf.Bytes()); err != nil {
+		return errfmt.Newf(errDLQAtomicWrite).Wrap(err)
+	}
+	return nil
+}
+
+// ReadDLQ reads all DeadLetterEntry records from path.
+// If path does not exist, it returns an empty slice and nil error.
+// Malformed JSONL lines fail closed with an explicit line-numbered error.
+func ReadDLQ(path string) ([]DeadLetterEntry, error) {
+	cleanPath, err := normalizeDLQPath(path)
+	if err != nil {
+		return nil, err
+	}
+	var entries []DeadLetterEntry
+	lockErr := withDLQFileLock(cleanPath, false, func() error {
+		var readErr error
+		entries, _, readErr = readDLQEntriesWithRawLocked(cleanPath)
+		return readErr
+	})
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	return entries, nil
+}
+
+// WriteDLQAtomic atomically writes entries to path as JSONL using fileutil.WriteDurableSecureFile.
+func WriteDLQAtomic(path string, entries []DeadLetterEntry) error {
+	cleanPath, err := normalizeDLQPath(path)
+	if err != nil {
+		return err
+	}
+	return withDLQFileLock(cleanPath, true, func() error {
+		return writeDLQAtomicLocked(cleanPath, entries)
+	})
 }
 
 // FilterDLQEntries filters entries by optional channel and applies optional positive limit.
@@ -296,14 +440,27 @@ type DLQReplayResult struct {
 
 // ReplayDLQ replays dead-lettered messages against the configured EgressRegistry.
 // In dry-run mode it reports counts without mutating disk or invoking adapters.
-// In live mode it atomically rewrites the remaining un-replayed/failed entries via WriteDLQAtomic.
+// In live mode it serializes snapshot + merge + atomic rewrite with concurrent EgressRouter writes
+// so newly appended dead-letter entries are never lost or corrupted.
 func ReplayDLQ(ctx context.Context, opts DLQReplayOptions) (DLQReplayResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	entries, err := ReadDLQ(opts.DLQPath)
+	cleanPath, err := normalizeDLQPath(opts.DLQPath)
 	if err != nil {
 		return DLQReplayResult{}, err
+	}
+
+	var (
+		snapshotEntries  []DeadLetterEntry
+		snapshotRawLines []string
+	)
+	if lockErr := withDLQFileLock(cleanPath, false, func() error {
+		var readErr error
+		snapshotEntries, snapshotRawLines, readErr = readDLQEntriesWithRawLocked(cleanPath)
+		return readErr
+	}); lockErr != nil {
+		return DLQReplayResult{}, lockErr
 	}
 
 	filterCh := normalizeChannel(opts.Channel)
@@ -314,9 +471,12 @@ func ReplayDLQ(ctx context.Context, opts DLQReplayOptions) (DLQReplayResult, err
 	}
 
 	if opts.DryRun {
-		matched := FilterDLQEntries(entries, filterCh, 0)
+		matched := FilterDLQEntries(snapshotEntries, filterCh, 0)
 		res.Total = len(matched)
-		res.Remaining = len(entries)
+		res.Remaining = len(snapshotEntries)
+		return res, nil
+	}
+	if len(snapshotEntries) == 0 {
 		return res, nil
 	}
 
@@ -335,8 +495,36 @@ func ReplayDLQ(ctx context.Context, opts DLQReplayOptions) (DLQReplayResult, err
 		Now:            nowFn,
 	})
 
-	remaining := make([]DeadLetterEntry, 0, len(entries))
-	for _, entry := range entries {
+	remaining, replayedSuccessCounts, updatedByRawLine := dispatchSnapshotEntries(ctx, router, snapshotEntries, snapshotRawLines, filterCh, nowFn, &res)
+
+	if lockErr := withDLQFileLock(cleanPath, true, func() error {
+		currentEntries, currentRawLines, readErr := readDLQEntriesWithRawLocked(cleanPath)
+		if readErr != nil {
+			return readErr
+		}
+		merged := mergeReplayedDLQ(snapshotRawLines, remaining, replayedSuccessCounts, updatedByRawLine, currentEntries, currentRawLines)
+		res.Remaining = len(merged)
+		return writeDLQAtomicLocked(cleanPath, merged)
+	}); lockErr != nil {
+		return DLQReplayResult{}, lockErr
+	}
+	return res, nil
+}
+
+func dispatchSnapshotEntries(
+	ctx context.Context,
+	router *EgressRouter,
+	snapshotEntries []DeadLetterEntry,
+	snapshotRawLines []string,
+	filterCh Channel,
+	nowFn func() time.Time,
+	res *DLQReplayResult,
+) ([]DeadLetterEntry, map[string]int, map[string][]DeadLetterEntry) {
+	remaining := make([]DeadLetterEntry, 0, len(snapshotEntries))
+	replayedSuccessCounts := make(map[string]int)
+	updatedByRawLine := make(map[string][]DeadLetterEntry)
+
+	for idx, entry := range snapshotEntries {
 		entryCh := normalizeChannel(entry.Channel)
 		if filterCh != "" && entryCh != filterCh {
 			remaining = append(remaining, entry)
@@ -358,16 +546,57 @@ func ReplayDLQ(ctx context.Context, opts DLQReplayOptions) (DLQReplayResult, err
 			updated.Error = redactedErr
 			updated.DeadLetteredAt = nowFn().UTC()
 			remaining = append(remaining, updated)
+			rawLine := snapshotRawLines[idx]
+			updatedByRawLine[rawLine] = append(updatedByRawLine[rawLine], updated)
 			continue
 		}
 		res.Replayed++
+		replayedSuccessCounts[snapshotRawLines[idx]]++
+	}
+	return remaining, replayedSuccessCounts, updatedByRawLine
+}
+
+func mergeReplayedDLQ(
+	snapshotRawLines []string,
+	remaining []DeadLetterEntry,
+	replayedSuccessCounts map[string]int,
+	updatedByRawLine map[string][]DeadLetterEntry,
+	currentEntries []DeadLetterEntry,
+	currentRawLines []string,
+) []DeadLetterEntry {
+	if hasExactPrefix(currentRawLines, snapshotRawLines) {
+		merged := slices.Clone(remaining)
+		if len(currentEntries) > len(snapshotRawLines) {
+			merged = append(merged, currentEntries[len(snapshotRawLines):]...)
+		}
+		return merged
 	}
 
-	res.Remaining = len(remaining)
-	if fileutil.Exists(opts.DLQPath) || len(remaining) > 0 {
-		if err := WriteDLQAtomic(opts.DLQPath, remaining); err != nil {
-			return DLQReplayResult{}, err
+	merged := make([]DeadLetterEntry, 0, len(currentEntries))
+	for idx, curEntry := range currentEntries {
+		rawLine := currentRawLines[idx]
+		if replayedSuccessCounts[rawLine] > 0 {
+			replayedSuccessCounts[rawLine]--
+			continue
+		}
+		if queue := updatedByRawLine[rawLine]; len(queue) > 0 {
+			merged = append(merged, queue[0])
+			updatedByRawLine[rawLine] = queue[1:]
+			continue
+		}
+		merged = append(merged, curEntry)
+	}
+	return merged
+}
+
+func hasExactPrefix(currentRawLines, snapshotRawLines []string) bool {
+	if len(currentRawLines) < len(snapshotRawLines) {
+		return false
+	}
+	for i := range snapshotRawLines {
+		if currentRawLines[i] != snapshotRawLines[i] {
+			return false
 		}
 	}
-	return res, nil
+	return true
 }

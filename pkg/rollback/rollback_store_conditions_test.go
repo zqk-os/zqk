@@ -488,16 +488,24 @@ func testRetainTmpCreateFailure(t *testing.T) {
 		t.Fatalf("Append p2 failed: %v", err)
 	}
 
-	// Create tmpPath as a directory so fileutil.Create(tmpPath) fails
-	tmpPath := st.path + tmpFileSuffix
-	err = fileutil.MkdirAll(tmpPath, storeDirPerm)
-	if err != nil {
-		t.Fatalf("MkdirAll for tmpPath failed: %v", err)
+	// Temp-file creation fails when the target directory does not exist or is read-only.
+	if missingErr := writeRetainedPointsAtomic(filepath.Join(dir, "missing-wal-dir", rollbackWALFileName), []RollbackPoint{*p2}); missingErr == nil {
+		t.Fatal("expected error when temp file directory does not exist")
 	}
+
+	walDir := filepath.Dir(st.path)
+	if chmodErr := fileutil.Chmod(walDir, 0o500); chmodErr != nil {
+		t.Fatalf("Chmod walDir failed: %v", chmodErr)
+	}
+	defer func() {
+		if restoreErr := fileutil.Chmod(walDir, storeDirPerm); restoreErr != nil {
+			t.Errorf("restore walDir permissions: %v", restoreErr)
+		}
+	}()
 
 	err = st.Retain(1, time.Hour)
 	if err == nil {
-		t.Fatal("expected error when tmpPath creation fails, got nil")
+		t.Fatal("expected error when tmpPath creation fails in read-only dir, got nil")
 	}
 }
 

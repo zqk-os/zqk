@@ -298,9 +298,14 @@ func (lr *LogRouter) Close() error {
 type routerLogger struct {
 	router     *LogRouter
 	loggingCtx *pkgctx.LoggingContext // LoggingContext for determining routing behavior
+	fields     map[string]any
+	ctx        context.Context
 }
 
 func (rl *routerLogger) log(level LogLevel, msg string, err error, fields ...Field) {
+	if rl == nil || rl.router == nil {
+		return
+	}
 	var destinations []*destination
 	_ = concurrency.WithRLockCtx(
 		&rl.router.mu,
@@ -314,6 +319,17 @@ func (rl *routerLogger) log(level LogLevel, msg string, err error, fields ...Fie
 			return nil
 		},
 	)
+	if len(destinations) == 0 {
+		return
+	}
+
+	sanitizedMsg := SanitizeLogValue(msg)
+	sanitizedErr := SanitizeLogError(err)
+	entryFields := buildSanitizedEntryFields(rl.fields, fields, sanitizedErr)
+	entryCtx := rl.ctx
+	if entryCtx == nil {
+		entryCtx = pkgctx.NewSystemContext()
+	}
 
 	// Route to each destination that accepts this level
 	for _, dest := range destinations {
@@ -370,21 +386,13 @@ func (rl *routerLogger) log(level LogLevel, msg string, err error, fields ...Fie
 		}
 
 		// Create entry
-		entryFields := make(map[string]any)
-		for _, field := range fields {
-			entryFields[field.Key] = field.Value
-		}
-		if err != nil {
-			entryFields["error"] = err.Error()
-		}
-
 		entry := &LogEntry{
 			Timestamp: getCurrentTime(),
 			Level:     level,
-			Message:   msg,
-			Fields:    entryFields,
-			Error:     err,
-			Context:   pkgctx.NewSystemContext(), // Context can be enhanced later
+			Message:   sanitizedMsg,
+			Fields:    maps.Clone(entryFields),
+			Error:     sanitizedErr,
+			Context:   entryCtx,
 		}
 
 		// Format and write
@@ -424,7 +432,7 @@ func (rl *routerLogger) log(level LogLevel, msg string, err error, fields ...Fie
 			// Include the formatting error in the fallback message for debugging
 			// Note: Using fmt.Sprintf + Write instead of fmt.Fprintf to comply with POL-CODE-007
 			// This is an emergency fallback when the logging framework itself fails
-			fallbackMsg := fmt.Sprintf("[%s] %s: %s (formatting error: %v)\n", level.String(), getCurrentTime().Format("2006-01-02T15:04:05Z07:00"), msg, formatErr)
+			fallbackMsg := fmt.Sprintf("[%s] %s: %s (formatting error: %v)\n", level.String(), getCurrentTime().Format("2006-01-02T15:04:05Z07:00"), sanitizedMsg, SanitizeLogError(formatErr))
 			_, _ = fallbackWriter.Write([]byte(fallbackMsg))
 			continue
 		}
@@ -517,21 +525,34 @@ func (rl *routerLogger) Fatal(msg string, err error, fields ...Field) {
 }
 
 func (rl *routerLogger) WithFields(fields ...Field) Logger {
-	// For router logger, fields are passed per-call
-	// We could create a wrapper, but for simplicity, just return self
-	// Callers should pass fields to each log call
-	return rl
+	if rl == nil {
+		return nil
+	}
+	return &routerLogger{
+		router:     rl.router,
+		loggingCtx: rl.loggingCtx,
+		fields:     cloneFieldsWithAdditions(rl.fields, fields...),
+		ctx:        rl.ctx,
+	}
 }
 
 func (rl *routerLogger) WithContext(ctx context.Context) Logger {
-	// Context is not stored in router logger
-	// Could be enhanced to store context and include in entries
-	return rl
+	if rl == nil {
+		return nil
+	}
+	return &routerLogger{
+		router:     rl.router,
+		loggingCtx: rl.loggingCtx,
+		fields:     maps.Clone(rl.fields),
+		ctx:        ctx,
+	}
 }
 
 func (rl *routerLogger) WithObjectRef(kind, id string) Logger {
-	// Object refs are passed as fields per-call
-	return rl
+	if rl == nil {
+		return nil
+	}
+	return rl.WithFields(ObjectRef(SanitizeLogValue(kind), SanitizeLogValue(id)))
 }
 
 // getCurrentTime returns current time (extracted for testability)

@@ -126,7 +126,10 @@ func Bool(key string, value bool) Field {
 }
 
 func Error(err error) Field {
-	return Field{Key: "error", Value: err.Error()}
+	if err == nil {
+		return Field{Key: logFieldKeyError, Value: emptyValue}
+	}
+	return Field{Key: logFieldKeyError, Value: err.Error()}
 }
 
 // ErrField returns a slice of one error field for structured logs. Returns nil if err is nil.
@@ -263,30 +266,7 @@ func (l *logger) log(level LogLevel, msg string, err error, fields ...Field) {
 	err = SanitizeLogError(err)
 
 	// Merge fields with sensitive credential masking and CR/LF sanitization
-	entryFields := make(map[string]any, len(l.fields))
-	for k, v := range l.fields {
-		if zqkenv.IsSensitiveKey(k) {
-			entryFields[k] = "******"
-		} else if s, ok := v.(string); ok {
-			entryFields[k] = SanitizeLogValue(zqkenv.MaskSensitiveValue(k, s))
-		} else {
-			entryFields[k] = v
-		}
-	}
-	for _, field := range fields {
-		if zqkenv.IsSensitiveKey(field.Key) {
-			entryFields[field.Key] = "******"
-		} else if s, ok := field.Value.(string); ok {
-			entryFields[field.Key] = SanitizeLogValue(zqkenv.MaskSensitiveValue(field.Key, s))
-		} else {
-			entryFields[field.Key] = field.Value
-		}
-	}
-
-	// Add error if present
-	if err != nil {
-		entryFields["error"] = err.Error()
-	}
+	entryFields := buildSanitizedEntryFields(l.fields, fields, err)
 
 	entry := &LogEntry{
 		Timestamp: time.Now().UTC(),
@@ -436,16 +416,11 @@ func (l *logger) Fatal(msg string, err error, fields ...Field) {
 }
 
 func (l *logger) WithFields(fields ...Field) Logger {
-	newFields := make(map[string]any, len(l.fields))
-	maps.Copy(newFields, l.fields)
-	for _, field := range fields {
-		newFields[field.Key] = field.Value
-	}
 	return &logger{
 		writer:    l.writer,
 		level:     l.level,
 		formatter: l.formatter,
-		fields:    newFields,
+		fields:    cloneFieldsWithAdditions(l.fields, fields...),
 		ctx:       l.ctx,
 	}
 }
@@ -455,11 +430,11 @@ func (l *logger) WithContext(ctx context.Context) Logger {
 		writer:    l.writer,
 		level:     l.level,
 		formatter: l.formatter,
-		fields:    l.fields,
+		fields:    maps.Clone(l.fields),
 		ctx:       ctx,
 	}
 }
 
 func (l *logger) WithObjectRef(kind, id string) Logger {
-	return l.WithFields(ObjectRef(kind, id))
+	return l.WithFields(ObjectRef(SanitizeLogValue(kind), SanitizeLogValue(id)))
 }

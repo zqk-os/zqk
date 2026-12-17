@@ -231,7 +231,7 @@ func (s *Store) Inspect(pointID string) (*InspectReport, error) {
 
 	var found *RollbackPoint
 	var corruptLines int
-	err := concurrency.RunInRLockWithLogger(&s.mu, LockNameRollbackStoreInspect, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	err := concurrency.RunInRLockWithLogger(s.lockMutex(), LockNameRollbackStoreInspect, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		_, scanErr := scanRollbackWAL(s.path, func(_ int, line []byte) bool {
 			var p RollbackPoint
 			if unmarshalErr := json.Unmarshal(line, &p); unmarshalErr != nil {
@@ -336,7 +336,7 @@ func (s *Store) Verify(pointID string) (*VerifyReport, error) {
 	var totalPoints, validPoints, invalidPoints, corruptLines int
 	fileMissing := false
 
-	err := concurrency.RunInRLockWithLogger(&s.mu, LockNameRollbackStoreVerify, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+	err := concurrency.RunInRLockWithLogger(s.lockMutex(), LockNameRollbackStoreVerify, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		missing, scanErr := scanRollbackWAL(s.path, func(lineNum int, line []byte) bool {
 			var p RollbackPoint
 			if unmarshalErr := json.Unmarshal(line, &p); unmarshalErr != nil {

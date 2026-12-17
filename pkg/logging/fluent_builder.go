@@ -2,10 +2,26 @@ package logging
 
 import (
 	"errors"
+	"maps"
+	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/zqk-os/zqk/pkg/zqkenv"
+)
+
+const (
+	maskedSecretValue = "******"
+	crReplacement     = " "
+	lfReplacement     = " "
+)
+
+var (
+	reLogURLUserInfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^/\s@:]+:)([^/\s@]+)@`)
+	reLogQuerySecret = regexp.MustCompile(`(?i)([?&](?:token|secret|key|api[_-]?key|access[_-]?token|auth|password|passwd|sig|signature|credential|webhook[_-]?secret)=)[^&\s"'` + "`" + `<>]+`)
+	reLogAuthHeader  = regexp.MustCompile(`(?i)\b(Authorization\s*:\s*)[^\r\n,;]+`)
+	reLogAuthScheme  = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
+	reLogInlineKV    = regexp.MustCompile(`(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|secret[_-]?key|password|passwd|webhook[_-]?secret|signing[_-]?secret|secret|token|credential)(\s*[:=]\s*)([^\s"',;]+)`)
 )
 
 // Wire keys aligned with pkg/objects FieldKey* for scheduler log fields — kept as literals here to
@@ -1230,14 +1246,27 @@ func (e *fluentEntry) Int64(key string, n int64) *fluentEntry {
 	return e
 }
 
-// SanitizeLogValue strips CR/LF control characters to prevent log-injection / log forging (CWE-117).
+func maskInlineSecrets(s string) string {
+	out := reLogURLUserInfo.ReplaceAllString(s, "${1}"+maskedSecretValue+"@")
+	out = reLogQuerySecret.ReplaceAllString(out, "${1}"+maskedSecretValue)
+	out = reLogAuthHeader.ReplaceAllString(out, "${1}"+maskedSecretValue)
+	out = reLogAuthScheme.ReplaceAllString(out, "${1} "+maskedSecretValue)
+	out = reLogInlineKV.ReplaceAllString(out, "${1}${2}"+maskedSecretValue)
+	return out
+}
+
+// SanitizeLogValue redacts inline secrets and strips CR/LF control characters to prevent log-injection / log forging (CWE-117).
 func SanitizeLogValue(s string) string {
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
+	if s == emptyValue {
+		return emptyValue
+	}
+	s = maskInlineSecrets(s)
+	s = strings.ReplaceAll(s, "\r", crReplacement)
+	s = strings.ReplaceAll(s, "\n", lfReplacement)
 	return s
 }
 
-// SanitizeLogError returns a sanitized error with CR/LF stripped from its message (CWE-117).
+// SanitizeLogError returns a sanitized error with inline secrets masked and CR/LF stripped from its message (CWE-117).
 func SanitizeLogError(err error) error {
 	if err == nil {
 		return nil
@@ -1245,14 +1274,68 @@ func SanitizeLogError(err error) error {
 	return errors.New(SanitizeLogValue(err.Error()))
 }
 
+func sanitizeLogFieldValue(key string, val any) any {
+	if zqkenv.IsSensitiveKey(key) {
+		return maskedSecretValue
+	}
+	switch v := val.(type) {
+	case nil:
+		return nil
+	case string:
+		return SanitizeLogValue(zqkenv.MaskSensitiveValue(key, v))
+	case error:
+		return SanitizeLogValue(zqkenv.MaskSensitiveValue(key, v.Error()))
+	case map[string]string:
+		if len(v) == 0 {
+			return map[string]string{}
+		}
+		out := make(map[string]string, len(v))
+		for mk, mv := range v {
+			cleanKey := SanitizeLogValue(mk)
+			if zqkenv.IsSensitiveKey(mk) {
+				out[cleanKey] = maskedSecretValue
+			} else {
+				out[cleanKey] = SanitizeLogValue(zqkenv.MaskSensitiveValue(mk, mv))
+			}
+		}
+		return out
+	case map[string]any:
+		if len(v) == 0 {
+			return map[string]any{}
+		}
+		out := make(map[string]any, len(v))
+		for mk, mv := range v {
+			out[SanitizeLogValue(mk)] = sanitizeLogFieldValue(mk, mv)
+		}
+		return out
+	case []string:
+		if len(v) == 0 {
+			return []string{}
+		}
+		out := make([]string, len(v))
+		for i, item := range v {
+			out[i] = SanitizeLogValue(zqkenv.MaskSensitiveValue(key, item))
+		}
+		return out
+	case []any:
+		if len(v) == 0 {
+			return []any{}
+		}
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = sanitizeLogFieldValue(key, item)
+		}
+		return out
+	default:
+		return val
+	}
+}
+
 func sanitizeField(f Field) Field {
-	if zqkenv.IsSensitiveKey(f.Key) {
-		return Field{Key: f.Key, Value: "******"}
+	return Field{
+		Key:   SanitizeLogValue(f.Key),
+		Value: sanitizeLogFieldValue(f.Key, f.Value),
 	}
-	if s, ok := f.Value.(string); ok {
-		return Field{Key: f.Key, Value: SanitizeLogValue(zqkenv.MaskSensitiveValue(f.Key, s))}
-	}
-	return f
 }
 
 func sanitizeFields(fields []Field) []Field {
@@ -1266,11 +1349,36 @@ func sanitizeFields(fields []Field) []Field {
 	return sanitized
 }
 
+func cloneFieldsWithAdditions(base map[string]any, additions ...Field) map[string]any {
+	cloned := maps.Clone(base)
+	if cloned == nil {
+		cloned = make(map[string]any, len(additions))
+	}
+	for _, field := range additions {
+		cloned[field.Key] = field.Value
+	}
+	return cloned
+}
+
+func buildSanitizedEntryFields(bound map[string]any, perCall []Field, err error) map[string]any {
+	entryFields := make(map[string]any, len(bound))
+	for k, v := range bound {
+		entryFields[SanitizeLogValue(k)] = sanitizeLogFieldValue(k, v)
+	}
+	for _, field := range perCall {
+		entryFields[SanitizeLogValue(field.Key)] = sanitizeLogFieldValue(field.Key, field.Value)
+	}
+	if err != nil {
+		entryFields[logFieldKeyError] = SanitizeLogValue(err.Error())
+	}
+	return entryFields
+}
+
 func (e *fluentEntry) String(key, value string) *fluentEntry {
 	if zqkenv.IsSensitiveKey(key) {
-		value = "******"
+		value = maskedSecretValue
 	} else {
-		value = zqkenv.MaskSensitiveValue(key, value)
+		value = SanitizeLogValue(zqkenv.MaskSensitiveValue(key, value))
 	}
 	e.fields = append(e.fields, String(key, value))
 	return e
