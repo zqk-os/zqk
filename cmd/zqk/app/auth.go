@@ -38,7 +38,8 @@ func NewAuthCmd() *cobra.Command {
 		"Use 'auth login' to create or reuse a session; use 'auth logout' to end it.",
 	).
 		AddExample("Create or reuse session", "%s auth login").
-		AddExample("End session", "%s auth logout")
+		AddExample("End session", "%s auth logout").
+		AddExample("Rebind credentials after directory move or keystore recovery", "%s auth rebind --dry-run")
 
 	authCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAppAuthCommandBuilder(), &cobra.Command{
 		Use: "auth",
@@ -48,6 +49,7 @@ func NewAuthCmd() *cobra.Command {
 	authCmd.AddCommand(NewLogoutCmd())
 	authCmd.AddCommand(NewAuthPersonaCmd())
 	authCmd.AddCommand(NewAuthWhoamiCmd())
+	authCmd.AddCommand(NewAuthRebindCmd())
 	return authCmd
 }
 

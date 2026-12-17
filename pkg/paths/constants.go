@@ -92,7 +92,11 @@ const (
 	// LivenessSocketFile is the connectionless datagram pulse bus socket under StateDir.
 	LivenessSocketFile = "liveness.sock"
 	// CredentialsFile is the home-dir session token filename under ProjectDataDir.
-	CredentialsFile       = "credentials"
+	CredentialsFile = "credentials"
+	// ProjectIDFile stores the stable init-generated kernel project identifier under ProjectDataDir.
+	ProjectIDFile = "project_id"
+	// AuthRebindAuditFile stores append-only credential rebind audit records under LogsDir.
+	AuthRebindAuditFile   = "auth_rebind_audit.jsonl"
 	StreamCurrentSubdir   = "stream_current" // Runtime deltas for stream-backed kinds (no CAS hash); see HIGH_VOLUME_STORAGE_DEPRECATION.md
 	CallbackDir           = "callback-logs"
 	MigrationSnapshotsDir = "migration-snapshots"

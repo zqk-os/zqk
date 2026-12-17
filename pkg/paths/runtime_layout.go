@@ -233,6 +233,22 @@ func CredentialsPath(projectRoot string) string {
 	return filepath.Join(projectRoot, credentialsRel())
 }
 
+// ProjectIDPath returns the stable project identifier file under projectRoot/.zqk/.
+func ProjectIDPath(projectRoot string) string {
+	if projectRoot == "" {
+		return ""
+	}
+	return filepath.Join(projectRoot, ProjectDataDir, ProjectIDFile)
+}
+
+// AuthRebindAuditLogPath returns the append-only credential rebind audit log under projectRoot/.zqk/logs/.
+func AuthRebindAuditLogPath(projectRoot string) string {
+	if projectRoot == "" {
+		return ""
+	}
+	return filepath.Join(projectRoot, ProjectDataDir, LogsDir, AuthRebindAuditFile)
+}
+
 // ProjectDataDirPath returns the brand data directory under projectRoot.
 func ProjectDataDirPath(projectRoot string) string {
 	if projectRoot == "" {

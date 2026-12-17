@@ -146,3 +146,33 @@ func TestWriteSystemAccount_UpgradesLegacyUnsignedCredentials_Issue2699(t *testi
 		t.Fatalf("expected valid signed credential to be preserved, got (%q, %v, %v)", tok, verified, err)
 	}
 }
+
+func TestCheckCredentialsIntegrity_MismatchSurfacesAuthRebindHint(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	projectA := t.TempDir()
+	projectB := t.TempDir()
+
+	if err := authcred.WriteSignedCredential(paths.CredentialsPath(projectA), projectA, "ACC-SYSTEM", 0); err != nil {
+		t.Fatalf("WriteSignedCredential projectA: %v", err)
+	}
+	if _, err := authcred.EnsureProjectID(projectB); err != nil {
+		t.Fatalf("EnsureProjectID projectB: %v", err)
+	}
+	rawA, err := fileutil.ReadFile(paths.CredentialsPath(projectA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(paths.CredentialsPath(projectB), rawA); err != nil {
+		t.Fatal(err)
+	}
+
+	res := checkCredentialsIntegrity(projectB)
+	if len(res) != 1 || len(res[0].Issues) != 1 {
+		t.Fatalf("expected 1 credentials integrity violation for cross-project replay, got %+v", res)
+	}
+	issue := res[0].Issues[0]
+	if issue.FixCommand == "" || issue.FixCommand != paths.CLIUsage("auth", "rebind", "--confirm") {
+		t.Fatalf("expected FixCommand %q, got %q", paths.CLIUsage("auth", "rebind", "--confirm"), issue.FixCommand)
+	}
+}

@@ -55,6 +55,12 @@ func checkCredentialsIntegrity(projectRoot string) []CheckResult {
 
 	if authcred.IsSignedCredentialEnvelope(raw) {
 		if _, err := authcred.VerifyCredentialEnvelope(raw, projectRoot); err != nil {
+			remedyCmd := fixCmd
+			msg := fmt.Sprintf("SECURITY VIOLATION: Project credentials file %s failed cryptographic verification (%v). Re-authenticate via `%s`.", credPath, err, fixCmd)
+			if hint := authcred.RecoveryHintForCredentialError(err); hint != emptyValue {
+				remedyCmd = paths.CLIUsage("auth", "rebind", "--confirm")
+				msg = fmt.Sprintf("SECURITY VIOLATION: Project credentials file %s failed cryptographic verification (%v). Recovery: %s.", credPath, err, hint)
+			}
 			return []CheckResult{
 				{
 					ObjectID:   credentialsSignatureTamperedID,
@@ -64,9 +70,9 @@ func checkCredentialsIntegrity(projectRoot string) []CheckResult {
 						{
 							Tier:        1,
 							Category:    categoryIntegrity,
-							Message:     fmt.Sprintf("SECURITY VIOLATION: Project credentials file %s failed cryptographic verification (%v). Re-authenticate via `%s`.", credPath, err, fixCmd),
+							Message:     msg,
 							AutoFixable: false,
-							FixCommand:  fixCmd,
+							FixCommand:  remedyCmd,
 						},
 					},
 				},

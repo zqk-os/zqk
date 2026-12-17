@@ -73,6 +73,9 @@ func AuthMiddleware(cmd *cobra.Command, projectRoot string) error {
 	if rawAuthInput == "" {
 		resolvedToken, _, credErr := authcred.ResolveFileCredential(credPath, projectRoot)
 		if credErr != nil {
+			if hint := authcred.RecoveryHintForCredentialError(credErr); hint != "" && !strings.Contains(credErr.Error(), "auth rebind") {
+				return errfmt.Newf("%v (%s)", credErr, hint)
+			}
 			return credErr
 		}
 		fileToken = resolvedToken

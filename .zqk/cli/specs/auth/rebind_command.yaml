@@ -1,0 +1,49 @@
+$schema: ../_schemas/command_spec.schema.json
+name: rebind
+short: Rebind project credentials to this workspace's stable kernel project ID
+description: |
+  Safely upgrades legacy path-bound credentials or reissues credentials after a repository
+  rename, clone-to-new-path, or lost-keystore disaster recovery.
+
+  Preserves kernel object history, requires explicit operator confirmation (interactive
+  prompt or --confirm / -y), records an audit event, and never prints key material.
+args:
+  type: no_args
+flags:
+  - name: dry-run
+    type: bool
+    default: false
+    description: Show what would change without writing credentials or audit records
+  - name: confirm
+    type: bool
+    default: false
+    description: Confirm credential rebind non-interactively (required for non-TTY/automation)
+  - name: yes
+    shorthand: y
+    type: bool
+    default: false
+    description: Alias for --confirm
+  - name: account
+    type: string
+    default: ""
+    description: Account ID to bind into the credential envelope (defaults to existing envelope account or ACC-SYSTEM)
+  - name: reissue-keystore
+    type: bool
+    default: false
+    description: Regenerate the out-of-tree HMAC signing key (~/.zqk/keystore/cred_signing.key) for disaster recovery
+  - name: reason
+    type: string
+    default: ""
+    description: Optional operator reason recorded in the credential rebind audit trail
+help:
+  examples:
+    - comment: "Preview what would change without modifying files"
+      command: "%s auth rebind --dry-run"
+    - comment: "Rebind credentials non-interactively (automation/agents)"
+      command: "%s auth rebind --confirm"
+    - comment: "Reissue out-of-tree signing key after lost keystore"
+      command: "%s auth rebind --reissue-keystore --confirm"
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false
