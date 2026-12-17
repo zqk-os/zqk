@@ -209,8 +209,19 @@ func (iq *indexQueue) beginClosing() {
 	})
 }
 
+// isClosedOrClosing reports whether Shutdown has begun or finished closing the
+// send channel. Used by Enqueue to reject sends that would race with close(queue).
+func (iq *indexQueue) isClosedOrClosing() bool {
+	return iq.closed || iq.closing.Load()
+}
+
+// isShuttingDown reports whether this per-kind queue should be treated as drained
+// for reuse decisions (ctx cancelled via InitiateShutdown, or channel closing).
+// Enqueue must NOT use this alone to reject: under ZQK_TEST_ROOT the coordinator
+// suppresses IsShutdownInitiated while still cancelling registered queues, and
+// getOrCreateQueue replaces non-reusable drained queues with fresh ones.
 func (iq *indexQueue) isShuttingDown() bool {
-	return iq.closed || iq.closing.Load() || (iq.ctx != nil && iq.ctx.Err() != nil)
+	return iq.isClosedOrClosing() || (iq.ctx != nil && iq.ctx.Err() != nil)
 }
 
 // ListingIndexWriteQueue manages batched writes to CAS indexes for all kinds

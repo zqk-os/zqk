@@ -298,3 +298,104 @@ func TestListingIndexWriteQueue_FullChannelDuringDrain_NoDeadlock(t *testing.T) 
 		t.Fatalf("expected pendingItems rolled back to 1 buffered item, got %d", got)
 	}
 }
+
+// TestListingIndexWriteQueue_SharedQueueReplacesCancelledPerKindQueueAfterDrain verifies that
+// draining a shared ListingIndexWriteQueue (SkipShutdownCoordinatorCheck == false) without global
+// shutdown allows subsequent operations to re-establish a live per-kind queue.
+func TestListingIndexWriteQueue_SharedQueueReplacesCancelledPerKindQueueAfterDrain(t *testing.T) {
+	t.Parallel()
+
+	tmpRoot := t.TempDir()
+	q := NewListingIndexWriteQueue()
+	q.SetProjectRoot(tmpRoot)
+	defer func() { _ = q.Shutdown() }()
+
+	idx := &filecas.IDIndex{
+		Version:  "1",
+		Kind:     "policy",
+		Mappings: map[string]string{},
+		FilePath: filepath.Join(tmpRoot, ".zqk", "process", "policies", "policy_index.yaml"),
+	}
+	cas := filecas.NewContentAddressableStorageWithIndex(idx)
+
+	done1, err := q.EnqueueUpdateWithCallback("policy", "POL-1", "h1", cas)
+	if err != nil {
+		t.Fatalf("first EnqueueUpdateWithCallback failed: %v", err)
+	}
+	select {
+	case err := <-done1:
+		if err != nil {
+			t.Fatalf("first update failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for first update")
+	}
+
+	drainCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := q.Drain(drainCtx); err != nil {
+		t.Fatalf("Drain failed: %v", err)
+	}
+
+	done2, err := q.EnqueueUpdateWithCallback("policy", "POL-2", "h2", cas)
+	if err != nil {
+		t.Fatalf("second EnqueueUpdateWithCallback after Drain failed: %v", err)
+	}
+	select {
+	case err := <-done2:
+		if err != nil {
+			t.Fatalf("second update failed: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second update")
+	}
+}
+
+// TestListingIndexWriteQueue_EnqueueAfterInitiateShutdown_AllowsNonBlockingSend verifies that
+// queue.ctx cancellation alone (InitiateShutdown) must not reject non-blocking enqueues.
+// Coordinator.IsShutdownInitiated is the refuse gate; ZQK_TEST_ROOT suppresses it, and CLI
+// demote/promote multi-hop updates must still succeed after registered queues are cancelled.
+func TestListingIndexWriteQueue_EnqueueAfterInitiateShutdown_AllowsNonBlockingSend(t *testing.T) {
+	t.Parallel()
+
+	tmpRoot := t.TempDir()
+	q := NewListingIndexWriteQueueForTest()
+	q.SetProjectRoot(tmpRoot)
+
+	idx := &filecas.IDIndex{
+		Version:  "1",
+		Kind:     "goal",
+		Mappings: map[string]string{},
+		FilePath: filepath.Join(tmpRoot, ".zqk", "process", "goals", "goal_index.yaml"),
+	}
+	cas := filecas.NewContentAddressableStorageWithIndex(idx)
+
+	if _, err := q.EnqueueInternal("goal", "GOAL-BEFORE", "h", "", "", cas, nil, false, false); err != nil {
+		t.Fatalf("initial enqueue failed: %v", err)
+	}
+	var cancelledQueue *indexQueue
+	if err := concurrency.RunInRLockWithLogger(&q.mu, locknames.LockNameListingIndexGetQueue, nil, func() error {
+		cancelledQueue = q.queues["goal"]
+		return nil
+	}); err != nil {
+		t.Fatalf("lookup queue: %v", err)
+	}
+	if cancelledQueue == nil {
+		t.Fatal("expected goal queue after initial enqueue")
+	}
+	if err := q.InitiateShutdown(); err != nil {
+		t.Fatalf("InitiateShutdown failed: %v", err)
+	}
+	if cancelledQueue.ctx.Err() == nil {
+		t.Fatal("expected queue ctx cancelled after InitiateShutdown")
+	}
+	if _, err := q.EnqueueInternal("goal", "GOAL-AFTER-CANCEL", "h", "", "", cas, nil, false, false); err != nil {
+		t.Fatalf("non-blocking enqueue after InitiateShutdown must succeed when channel is open, got: %v", err)
+	}
+	if err := q.Shutdown(); err != nil {
+		t.Fatalf("Shutdown failed: %v", err)
+	}
+	if !cancelledQueue.isClosedOrClosing() {
+		t.Fatal("expected prior kind queue closed after Shutdown")
+	}
+}

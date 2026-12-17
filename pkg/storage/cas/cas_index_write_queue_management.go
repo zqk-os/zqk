@@ -15,6 +15,44 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage/locknames"
 )
 
+// canReuseQueue reports whether an existing per-kind queue should be reused.
+// If a shared queue (SkipShutdownCoordinatorCheck == false) has a drained/cancelled
+// per-kind queue while global process shutdown has NOT been initiated (e.g., an earlier
+// FileObjectStorage.Shutdown() drained temp-dir state in the same test binary),
+// getOrCreateQueue replaces it with a fresh live queue instead of failing subsequent callers.
+func (q *ListingIndexWriteQueue) canReuseQueue(queue *indexQueue) bool {
+	if queue == nil {
+		return false
+	}
+	if !queue.isClosedOrClosing() && (queue.ctx == nil || queue.ctx.Err() == nil) {
+		return true
+	}
+	if q.SkipShutdownCoordinatorCheck.Load() {
+		return !queue.isClosedOrClosing()
+	}
+	coordinator := GlobalShutdownCoordinator
+	return coordinator != nil && coordinator.IsShutdownInitiated()
+}
+
+func (q *ListingIndexWriteQueue) updateQueueDependencies(queue *indexQueue, cas *filecas.ContentAddressableStorage) {
+	if err := concurrency.RunInLockWithLogger(&queue.mu, locknames.LockNameListingIndexUpdateQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
+		queue.cas = cas
+		if q.secCtx != nil {
+			queue.secCtx = q.secCtx
+		}
+		return nil
+	}); err != nil {
+		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToUpdateCasIndexQueueForKindStrValN, queue.kind, err), nil).Log()
+	}
+	// Lock-free updates using atomic.Value
+	if projectRoot := q.GetProjectRoot(); projectRoot != emptyValue {
+		queue.projectRoot.Store(projectRoot)
+	}
+	if storage := q.GetStorage(); storage != nil {
+		queue.storage.Store(storage)
+	}
+}
+
 // getOrCreateQueue gets or creates a queue for a specific kind
 // Thread-safe
 func (q *ListingIndexWriteQueue) getOrCreateQueue(kind string, cas *filecas.ContentAddressableStorage) *indexQueue {
@@ -29,33 +67,20 @@ func (q *ListingIndexWriteQueue) getOrCreateQueue(kind string, cas *filecas.Cont
 		logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToGetCasIndexQueueForKindStrValN, kind, err), nil).Log()
 	}
 
-	if exists {
+	if exists && q.canReuseQueue(queue) {
 		// Update queue dependencies in case project root / CAS instance changed (common in tests).
-		if err := concurrency.RunInLockWithLogger(&queue.mu, locknames.LockNameListingIndexUpdateQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
-			queue.cas = cas
-			if q.secCtx != nil {
-				queue.secCtx = q.secCtx
-			}
-			return nil
-		}); err != nil {
-			logging.FluentEvent(logging.GetLogger()).Error(fmt.Sprintf(ConstStreamFailedToUpdateCasIndexQueueForKindStrValN, kind, err), nil).Log()
-		}
-		// Lock-free updates using atomic.Value
-		if projectRoot := q.GetProjectRoot(); projectRoot != emptyValue {
-			queue.projectRoot.Store(projectRoot)
-		}
-		if storage := q.GetStorage(); storage != nil {
-			queue.storage.Store(storage)
-		}
+		q.updateQueueDependencies(queue, cas)
 		return queue
 	}
 
-	// Need to create queue - acquire write lock
+	// Need to create (or replace drained/cancelled) queue - acquire write lock
 	var createdQueue *indexQueue
+	var replacedExisting bool
 	err := concurrency.RunInLockWithLogger(&q.mu, locknames.LockNameListingIndexCreateQueue, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)), func() error {
 		// Double-check after acquiring write lock (another goroutine might have created it)
-		if existingQueue, ok := q.queues[kind]; ok {
+		if existingQueue, ok := q.queues[kind]; ok && q.canReuseQueue(existingQueue) {
 			createdQueue = existingQueue
+			replacedExisting = true
 			return nil
 		}
 
@@ -98,6 +123,9 @@ func (q *ListingIndexWriteQueue) getOrCreateQueue(kind string, cas *filecas.Cont
 		return nil
 	}
 	if createdQueue != nil {
+		if replacedExisting {
+			q.updateQueueDependencies(createdQueue, cas)
+		}
 		// Wake worker if needed (on-demand pattern) - outside lock
 		createdQueue.wakeWorkerIfNeeded()
 		return createdQueue
@@ -229,8 +257,10 @@ func (q *ListingIndexWriteQueue) EnqueueInternalWithContext(ctx context.Context,
 	closingCh := queue.ensureClosingCh()
 
 	// Synchronize send with Shutdown() so closing queue.queue never panics a concurrent enqueue.
+	// Only closed/closing reject here — queue.ctx cancellation (InitiateShutdown) stops workers
+	// but must not fail enqueues when the coordinator check above was suppressed (ZQK_TEST_ROOT).
 	queue.sendMu.RLock()
-	if queue.isShuttingDown() {
+	if queue.isClosedOrClosing() {
 		queue.sendMu.RUnlock()
 		return nil, errfmt.Errorf(ConstStreamShutdownInProgressCannotEnqueueIndexUpdate)
 	}
