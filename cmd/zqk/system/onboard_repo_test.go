@@ -12,12 +12,18 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestOnboardRepoGuards_RefuseCredentialClobber(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
+func seedOnboardRepoCredentials(t *testing.T, root string) string {
+	t.Helper()
 	credPath := paths.CredentialsPath(root)
 	require.NoError(t, fileutil.MkdirAll(filepath.Dir(credPath), paths.DirPerm755))
 	require.NoError(t, fileutil.WriteSecureFile(credPath, []byte("ACC-USER-EXISTING\n")))
+	return credPath
+}
+
+func TestOnboardRepoGuards_RefuseCredentialClobber(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	credPath := seedOnboardRepoCredentials(t, root)
 
 	err := validateOnboardRepoWriteTargets(root, []string{credPath, filepath.Join(root, "README.md")})
 	require.Error(t, err)
@@ -66,9 +72,7 @@ func TestOnboardRepo_DryRunNeverMutatesTrackedFiles(t *testing.T) {
 	before, err := fileutil.ReadFile(tracked)
 	require.NoError(t, err)
 
-	credPath := paths.CredentialsPath(root)
-	require.NoError(t, fileutil.MkdirAll(filepath.Dir(credPath), paths.DirPerm755))
-	require.NoError(t, fileutil.WriteSecureFile(credPath, []byte("ACC-USER-EXISTING\n")))
+	credPath := seedOnboardRepoCredentials(t, root)
 	credBefore, err := fileutil.ReadFile(credPath)
 	require.NoError(t, err)
 
@@ -106,7 +110,8 @@ func TestOnboardRepo_IdempotentASTPrimeAndNoStarterSpine(t *testing.T) {
 
 	// No starter-spine objects should appear under process drafts/CAS from this command.
 	starterGlob := filepath.Join(root, paths.ProjectDataDir, "process", "**", "*STARTER*")
-	matches, _ := filepath.Glob(starterGlob)
+	matches, err := filepath.Glob(starterGlob)
+	require.NoError(t, err)
 	assert.Empty(t, matches, "onboard-repo must not seed starter spine objects")
 }
 
@@ -135,7 +140,11 @@ func setupOnboardRepoTestRepo(t *testing.T) string {
 
 	originalDir, err := fileutil.Getwd()
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = fileutil.Chdir(originalDir) })
+	t.Cleanup(func() {
+		if chdirErr := fileutil.Chdir(originalDir); chdirErr != nil {
+			t.Errorf("restore cwd: %v", chdirErr)
+		}
+	})
 	require.NoError(t, fileutil.Chdir(root))
 	return root
 }
