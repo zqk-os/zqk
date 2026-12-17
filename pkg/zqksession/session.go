@@ -3,6 +3,7 @@ package zqksession
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,8 @@ const (
 	StatusError            = "error"
 	ExecutorTypeAgentX     = "agentx"
 
+	agentSeatsStateFile  = "agent_seats.json"
+	maxSeatSlugLen       = 24
 	sessionLockFile      = "session.lock"
 	lastSessionTouchFile = "last_session_touch"
 	zqkSessionPrefix     = "ZQK"
@@ -116,6 +119,9 @@ func StartCLISession(
 			}
 		}
 	}
+	if sessionType == enumzqksession.SessionTypeAgentWorker {
+		accountID = resolveAgentWorkerAccountID(projectRoot, accountID, agentID)
+	}
 	sessionID, err := createSession(
 		ctx,
 		projectRoot,
@@ -153,7 +159,74 @@ func StartAgentProcessSession(
 			b.SetField(objects.FieldKeyHostSessionID, strings.TrimSpace(hostSessionID))
 		}
 	}
+	accountID = resolveAgentWorkerAccountID(projectRoot, accountID, agentID)
 	return createSession(ctx, projectRoot, title, accountID, enumzqksession.SessionTypeAgentWorker, sp, configure)
+}
+
+type persistedAgentSeatsState struct {
+	Seats []struct {
+		SeatName  string `json:"seat_name"`
+		AccountID string `json:"account_id"`
+	} `json:"seats"`
+}
+
+// NormalizeSeatSlug normalizes an agent seat name into a bounded lowercase slug.
+func NormalizeSeatSlug(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			b.WriteByte(c)
+		} else if c == ' ' || c == '.' || c == '/' {
+			b.WriteByte('-')
+		}
+	}
+	slug := strings.Trim(b.String(), "-_")
+	if len(slug) > maxSeatSlugLen {
+		slug = slug[:maxSeatSlugLen]
+	}
+	return slug
+}
+
+// resolveAgentWorkerAccountID resolves a provisioned non-system per-seat account from
+// .zqk/state/agent_seats.json whenever an agent_worker session would otherwise default
+// to ACC-SYSTEM (or blank). Explicit non-system accounts are preserved verbatim.
+func resolveAgentWorkerAccountID(projectRoot, accountID, agentID string) string {
+	trimmedAcc := strings.TrimSpace(accountID)
+	if trimmedAcc != EmptyValue && trimmedAcc != pkgctx.SystemAccountID {
+		return trimmedAcc
+	}
+	if strings.TrimSpace(projectRoot) == EmptyValue {
+		return trimmedAcc
+	}
+	statePath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, agentSeatsStateFile)
+	data, err := fileutil.ReadFile(statePath)
+	if err != nil {
+		return trimmedAcc
+	}
+	var state persistedAgentSeatsState
+	if err := json.Unmarshal(data, &state); err != nil || len(state.Seats) == 0 {
+		return trimmedAcc
+	}
+	wantedSlug := NormalizeSeatSlug(agentID)
+	if wantedSlug != EmptyValue {
+		for _, seat := range state.Seats {
+			acc := strings.TrimSpace(seat.AccountID)
+			if acc == EmptyValue || acc == pkgctx.SystemAccountID {
+				continue
+			}
+			if NormalizeSeatSlug(seat.SeatName) == wantedSlug {
+				return acc
+			}
+		}
+	}
+	for _, seat := range state.Seats {
+		if acc := strings.TrimSpace(seat.AccountID); acc != EmptyValue && acc != pkgctx.SystemAccountID {
+			return acc
+		}
+	}
+	return trimmedAcc
 }
 
 // UpdatePersona updates persona_ref on an active zqk_session while leaving account_id and session ID unchanged.

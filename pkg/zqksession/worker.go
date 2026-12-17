@@ -40,12 +40,13 @@ func StartWorkerSession(
 	}
 
 	parent := persistableParentSessionRef(ctx, sp, in.ParentSessionID)
+	resolvedAccountID := resolveAgentWorkerAccountID(in.ProjectRoot, in.AccountID, in.AgentID)
 
 	return createSession(
 		ctx,
 		in.ProjectRoot,
 		in.Title,
-		in.AccountID,
+		resolvedAccountID,
 		enumzqksession.SessionTypeAgentWorker,
 		sp,
 		func(builder instance_builders.InstanceBuilder) {
