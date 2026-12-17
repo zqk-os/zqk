@@ -265,7 +265,10 @@ func sandboxedBashEnv(baseEnv []string) []string {
 	}
 	out := make([]string, 0, len(baseEnv)+3)
 	for _, entry := range baseEnv {
-		name, _, _ := strings.Cut(entry, "=")
+		name, _, hasValue := strings.Cut(entry, "=")
+		if !hasValue {
+			name = entry
+		}
 		upper := strings.ToUpper(name)
 		if strings.HasPrefix(upper, gitEnvPrefix) ||
 			strings.HasPrefix(upper, ldEnvPrefix) ||
@@ -344,7 +347,10 @@ func isShellDelimiterRune(r rune) bool {
 // variable overrides in sandbox commands.
 func checkSandboxEnvAssignments(envVars []string) error {
 	for _, assignment := range envVars {
-		name, _, _ := strings.Cut(assignment, "=")
+		name, _, hasValue := strings.Cut(assignment, "=")
+		if !hasValue {
+			name = assignment
+		}
 		upper := strings.ToUpper(name)
 		if !slices.Contains(sandboxAllowedEnvVars, upper) {
 			return fmt.Errorf("%s: environment override %q is not permitted in the agent sandbox", sandboxDenyPrefix, name)
@@ -629,156 +635,208 @@ func validateSandboxPathArg(rawArg, absRoot, evalRoot, workDir string) (string, 
 	return finalTarget, nil
 }
 
-// parseSandboxCommand lexes a command into validated segments and control operators,
-// matching POSIX quoting/escaping rules for single quotes, double quotes, and backslashes.
-// When strict is true, it fails closed on unterminated quotes, trailing escapes, variable
-// expansion ($), subshells/brace expansion (()/{}), backgrounding (&), and empty pipe operands.
-func parseSandboxCommand(command string, strict bool) ([]sandboxCommandSegment, error) {
-	var (
-		segments []sandboxCommandSegment
-		segToks  []string
-		current  strings.Builder
-		quote    rune
-		hasToken bool
-		pending  sandboxSegmentOp
-	)
+type sandboxCommandLexer struct {
+	strict   bool
+	runes    []rune
+	segments []sandboxCommandSegment
+	segToks  []string
+	current  strings.Builder
+	quote    rune
+	hasToken bool
+	pending  sandboxSegmentOp
+}
 
-	flushToken := func() {
-		if hasToken {
-			segToks = append(segToks, current.String())
-			current.Reset()
-			hasToken = false
-		}
+func (l *sandboxCommandLexer) flushToken() {
+	if !l.hasToken {
+		return
 	}
+	l.segToks = append(l.segToks, l.current.String())
+	l.current.Reset()
+	l.hasToken = false
+}
 
-	finishSegment := func(op sandboxSegmentOp) error {
-		flushToken()
-		if strict && len(segToks) == 0 && (op == opPipe || op == opAnd || op == opOr || pending != opNone) {
-			return fmt.Errorf("%s: invalid empty command around operator %q", sandboxDenyPrefix, op)
-		}
-		envVars, filtered := splitLeadingEnvAssignments(segToks)
-		segments = append(segments, sandboxCommandSegment{
-			envVars: envVars,
-			tokens:  filtered,
-			nextOp:  op,
-		})
-		segToks = nil
-		pending = op
-		return nil
+func (l *sandboxCommandLexer) finishSegment(op sandboxSegmentOp) error {
+	l.flushToken()
+	if l.strict && len(l.segToks) == 0 && (op == opPipe || op == opAnd || op == opOr || l.pending != opNone) {
+		return fmt.Errorf("%s: invalid empty command around operator %q", sandboxDenyPrefix, op)
 	}
+	envVars, filtered := splitLeadingEnvAssignments(l.segToks)
+	l.segments = append(l.segments, sandboxCommandSegment{
+		envVars: envVars,
+		tokens:  filtered,
+		nextOp:  op,
+	})
+	l.segToks = nil
+	l.pending = op
+	return nil
+}
 
-	runes := []rune(command)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		switch {
-		case quote == '\'':
-			if r == '\'' {
-				quote = 0
-			} else {
-				current.WriteRune(r)
-			}
-		case quote == '"':
-			if r == '"' {
-				quote = 0
-				continue
-			}
-			if r == '$' && strict {
-				return nil, fmt.Errorf("%s: variable expansion \"$\" inside double quotes is not permitted in the agent sandbox", sandboxDenyPrefix)
-			}
-			if r == '\\' {
-				if i+1 >= len(runes) {
-					if strict {
-						return nil, fmt.Errorf("%s: trailing backslash inside double quotes is not permitted", sandboxDenyPrefix)
-					}
-					current.WriteRune(r)
-					continue
-				}
-				next := runes[i+1]
-				if next == '\n' && strict {
-					return nil, fmt.Errorf("%s: line continuation inside double quotes is not permitted", sandboxDenyPrefix)
-				}
-				if next == '"' || next == '\\' || next == '$' || next == '`' {
-					current.WriteRune(next)
-				} else {
-					current.WriteRune('\\')
-					current.WriteRune(next)
-				}
-				i++
-				continue
-			}
-			current.WriteRune(r)
-		case r == '\'' || r == '"':
-			quote = r
-			hasToken = true
-		case r == '\\':
-			if i+1 >= len(runes) {
-				if strict {
-					return nil, fmt.Errorf("%s: trailing backslash is not permitted in the agent sandbox", sandboxDenyPrefix)
-				}
-				current.WriteRune(r)
-				hasToken = true
-				continue
-			}
-			next := runes[i+1]
-			if next == '\n' && strict {
-				return nil, fmt.Errorf("%s: line continuation is not permitted in the agent sandbox", sandboxDenyPrefix)
-			}
-			current.WriteRune(next)
-			hasToken = true
+func (l *sandboxCommandLexer) lexDoubleQuoted(i int, r rune) (nextIdx int, err error) {
+	if r == '"' {
+		l.quote = 0
+		return i, nil
+	}
+	if r == '$' && l.strict {
+		return i, fmt.Errorf("%s: variable expansion \"$\" inside double quotes is not permitted in the agent sandbox", sandboxDenyPrefix)
+	}
+	if r != '\\' {
+		l.current.WriteRune(r)
+		return i, nil
+	}
+	if i+1 >= len(l.runes) {
+		if l.strict {
+			return i, fmt.Errorf("%s: trailing backslash inside double quotes is not permitted", sandboxDenyPrefix)
+		}
+		l.current.WriteRune(r)
+		return i, nil
+	}
+	next := l.runes[i+1]
+	if next == '\n' && l.strict {
+		return i, fmt.Errorf("%s: line continuation inside double quotes is not permitted", sandboxDenyPrefix)
+	}
+	if next == '"' || next == '\\' || next == '$' || next == '`' {
+		l.current.WriteRune(next)
+	} else {
+		l.current.WriteRune('\\')
+		l.current.WriteRune(next)
+	}
+	return i + 1, nil
+}
+
+func (l *sandboxCommandLexer) lexUnquotedEscape(i int) (nextIdx int, err error) {
+	if i+1 >= len(l.runes) {
+		if l.strict {
+			return i, fmt.Errorf("%s: trailing backslash is not permitted in the agent sandbox", sandboxDenyPrefix)
+		}
+		l.current.WriteRune('\\')
+		l.hasToken = true
+		return i, nil
+	}
+	next := l.runes[i+1]
+	if next == '\n' && l.strict {
+		return i, fmt.Errorf("%s: line continuation is not permitted in the agent sandbox", sandboxDenyPrefix)
+	}
+	l.current.WriteRune(next)
+	l.hasToken = true
+	return i + 1, nil
+}
+
+func (l *sandboxCommandLexer) lexGroupingOrComment(i int, r rune) (nextIdx int, handled bool, err error) {
+	if l.strict && r == '$' {
+		return i, true, fmt.Errorf("%s: unquoted \"$\" expansion is not permitted in the agent sandbox", sandboxDenyPrefix)
+	}
+	if l.strict && (r == '(' || r == ')' || r == '{' || r == '}') {
+		if r == '{' && i+1 < len(l.runes) && l.runes[i+1] == '}' && !l.hasToken {
+			l.current.WriteString("{}")
+			l.hasToken = true
+			return i + 1, true, nil
+		}
+		return i, true, fmt.Errorf("%s: shell grouping/expansion %q is not permitted in the agent sandbox", sandboxDenyPrefix, string(r))
+	}
+	if r == '#' && !l.hasToken {
+		for i+1 < len(l.runes) && l.runes[i+1] != '\n' {
 			i++
-		case strict && r == '$':
-			return nil, fmt.Errorf("%s: unquoted \"$\" expansion is not permitted in the agent sandbox", sandboxDenyPrefix)
-		case strict && (r == '(' || r == ')' || r == '{' || r == '}'):
-			if r == '{' && i+1 < len(runes) && runes[i+1] == '}' && !hasToken {
-				current.WriteString("{}")
-				hasToken = true
-				i++
-				continue
-			}
-			return nil, fmt.Errorf("%s: shell grouping/expansion %q is not permitted in the agent sandbox", sandboxDenyPrefix, string(r))
-		case r == '#' && !hasToken:
-			for i+1 < len(runes) && runes[i+1] != '\n' {
-				i++
-			}
-		case r == ' ' || r == '\t' || r == '\r':
-			flushToken()
-		case r == '|' || r == '&' || r == ';' || r == '\n':
-			op, advance, err := parseSegmentOperator(runes, i, strict)
-			if err != nil {
-				return nil, err
-			}
-			i += advance
-			if op == opNone {
-				// Redirection token such as 2>&1 when strict == false.
-				current.WriteRune(r)
-				hasToken = true
-				continue
-			}
-			if err := finishSegment(op); err != nil {
-				return nil, err
-			}
-		default:
-			current.WriteRune(r)
-			hasToken = true
 		}
+		return i, true, nil
 	}
+	return i, false, nil
+}
 
-	if quote != 0 && strict {
-		return nil, fmt.Errorf("%s: unterminated %c quote in command", sandboxDenyPrefix, quote)
+func (l *sandboxCommandLexer) lexOperator(i int, r rune) (nextIdx int, err error) {
+	op, advance, err := parseSegmentOperator(l.runes, i, l.strict)
+	if err != nil {
+		return i, err
 	}
-	flushToken()
-	if strict && len(segToks) == 0 && (pending == opPipe || pending == opAnd || pending == opOr) {
-		return nil, fmt.Errorf("%s: trailing operator %q with no command", sandboxDenyPrefix, pending)
+	i += advance
+	if op == opNone {
+		// Redirection token such as 2>&1 when strict == false.
+		l.current.WriteRune(r)
+		l.hasToken = true
+		return i, nil
 	}
-	if len(segToks) > 0 || len(segments) == 0 {
-		envVars, filtered := splitLeadingEnvAssignments(segToks)
-		segments = append(segments, sandboxCommandSegment{
+	if err := l.finishSegment(op); err != nil {
+		return i, err
+	}
+	return i, nil
+}
+
+func (l *sandboxCommandLexer) finalize() error {
+	if l.quote != 0 && l.strict {
+		return fmt.Errorf("%s: unterminated %c quote in command", sandboxDenyPrefix, l.quote)
+	}
+	l.flushToken()
+	if l.strict && len(l.segToks) == 0 && (l.pending == opPipe || l.pending == opAnd || l.pending == opOr) {
+		return fmt.Errorf("%s: trailing operator %q with no command", sandboxDenyPrefix, l.pending)
+	}
+	if len(l.segToks) > 0 || len(l.segments) == 0 {
+		envVars, filtered := splitLeadingEnvAssignments(l.segToks)
+		l.segments = append(l.segments, sandboxCommandSegment{
 			envVars: envVars,
 			tokens:  filtered,
 			nextOp:  opNone,
 		})
 	}
-	return segments, nil
+	return nil
+}
+
+// parseSandboxCommand lexes a command into validated segments and control operators,
+// matching POSIX quoting/escaping rules for single quotes, double quotes, and backslashes.
+// When strict is true, it fails closed on unterminated quotes, trailing escapes, variable
+// expansion ($), subshells/brace expansion (()/{}), backgrounding (&), and empty pipe operands.
+func parseSandboxCommand(command string, strict bool) ([]sandboxCommandSegment, error) {
+	lex := &sandboxCommandLexer{strict: strict, runes: []rune(command)}
+	for i := 0; i < len(lex.runes); i++ {
+		r := lex.runes[i]
+		switch {
+		case lex.quote == '\'':
+			if r == '\'' {
+				lex.quote = 0
+			} else {
+				lex.current.WriteRune(r)
+			}
+		case lex.quote == '"':
+			nextIdx, err := lex.lexDoubleQuoted(i, r)
+			if err != nil {
+				return nil, err
+			}
+			i = nextIdx
+		case r == '\'' || r == '"':
+			lex.quote = r
+			lex.hasToken = true
+		case r == '\\':
+			nextIdx, err := lex.lexUnquotedEscape(i)
+			if err != nil {
+				return nil, err
+			}
+			i = nextIdx
+		default:
+			if nextIdx, handled, err := lex.lexGroupingOrComment(i, r); handled {
+				if err != nil {
+					return nil, err
+				}
+				i = nextIdx
+				continue
+			}
+			if r == ' ' || r == '\t' || r == '\r' {
+				lex.flushToken()
+				continue
+			}
+			if r == '|' || r == '&' || r == ';' || r == '\n' {
+				nextIdx, err := lex.lexOperator(i, r)
+				if err != nil {
+					return nil, err
+				}
+				i = nextIdx
+				continue
+			}
+			lex.current.WriteRune(r)
+			lex.hasToken = true
+		}
+	}
+	if err := lex.finalize(); err != nil {
+		return nil, err
+	}
+	return lex.segments, nil
 }
 
 func parseSegmentOperator(runes []rune, idx int, strict bool) (sandboxSegmentOp, int, error) {
