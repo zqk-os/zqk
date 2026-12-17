@@ -4,6 +4,9 @@
 
 package packagereadme
 
+// Package short blurbs for README catalog generation — not live credentials.
+//
+//nolint:gosec // G101: descriptive catalog text mentioning words like token/credential, not secrets
 var packageFallbackDescriptions = map[string]string{
 	"accumulator":            "Aggregation and time-windowed rollups for execution metrics, status events, and telemetry.",
 	"agent":                  "Cryptographic utilities, key management, and security identity primitives for agents.",

@@ -13,14 +13,16 @@ Examples:
   zqk system sync-package-readme-index --target pkg
 
 Usage:
-  sync-package-readme-index [flags]
+  zqk system sync-package-readme-index [flags]
 
 Flags:
       --dry-run[=true|false]   Report stale catalogs without rewriting README.md files
   -f, --format string          Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
-  -h, --help[=true|false]      help for sync-package-readme-index
   -o, --output string          Write output to file
   -q, --quiet[=true|false]     Suppress non-essential output
       --target string          Catalog target: pkg, internal, or all (default "all")
       --timeout duration       Timeout for command execution (0 = auto-calculate)
   -v, --verbose[=true|false]   Verbose output
+
+Global Flags:
+      --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running
