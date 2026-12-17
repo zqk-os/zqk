@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/systemcheck/congruence"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -136,6 +137,7 @@ func TestGatherObjectCountByKindForReport(t *testing.T) {
 
 	sp, err := storage.NewFileObjectStorage(tmpDir)
 	require.NoError(t, err)
+	testkit.RegisterTempProjectTeardown(t, tmpDir, sp)
 
 	goalFile := filepath.Join(goalsDir, "GOAL-1.yaml")
 	reqFile := filepath.Join(reqsDir, "REQ-1.yaml")
@@ -397,6 +399,7 @@ func TestResolveZQKBin(t *testing.T) {
 
 func TestEmitCongruenceAlertEvent(t *testing.T) {
 	tmpDir := t.TempDir()
+	testkit.RegisterStorageTestCleanup(t, tmpDir, nil)
 	logger := logging.GetLoggerFromProfile("system")
 	report := &operational.CongruenceReport{
 		GeneratedAt:        time.Now().UTC(),
@@ -411,12 +414,7 @@ func TestEmitCongruenceAlertEvent(t *testing.T) {
 }
 
 func TestRunCongruence_FullPipeline(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "congruence-pipeline-*")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		time.Sleep(100 * time.Millisecond)
-		_ = fileutil.RemoveAll(tmpDir)
-	})
+	tmpDir := t.TempDir()
 	processDir := datacell.ProcessPrimaryDir(tmpDir)
 	goalsDir := filepath.Join(processDir, "goals")
 	require.NoError(t, fileutil.MkdirAll(goalsDir, paths.DirPerm750))
@@ -425,6 +423,7 @@ func TestRunCongruence_FullPipeline(t *testing.T) {
 
 	sp, err := storage.NewFileObjectStorage(tmpDir)
 	require.NoError(t, err)
+	testkit.RegisterTempProjectTeardown(t, tmpDir, sp)
 
 	// Pre-populate cache so TotalObject > TotalDisk, exercising stale cache cleanup branch
 	objCache := objectidcache.GetGlobalObjectIDCache()

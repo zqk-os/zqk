@@ -60,7 +60,7 @@ func TestSystemDoctorDaemons_SandboxEPERMWithLockfile_ReportsUnknownWithoutRecyc
 	}
 
 	report := evaluateDoctorReport(context.Background(), root, deps, nil)
-	assert.Equal(t, DoctorStatusPass, report.OverallStatus)
+	assert.Equal(t, DoctorStatusUnknown, report.OverallStatus)
 	assert.Equal(t, 1, report.Unknown)
 	assert.Equal(t, 0, report.Warned)
 	assert.Equal(t, 0, report.Failed)
@@ -69,6 +69,49 @@ func TestSystemDoctorDaemons_SandboxEPERMWithLockfile_ReportsUnknownWithoutRecyc
 	assert.False(t, remediateCalled, "unknown daemon check must never trigger automatic recycle")
 	assert.Empty(t, applied)
 	assert.Empty(t, errs)
+
+	// Default mode reports unknown overall_status cleanly without error, while --strict fails closed.
+	defaultOut, defaultErr := runDoctorCmdForTest(t, root, deps, map[string]string{"format": "json"})
+	require.NoError(t, defaultErr)
+	assert.Contains(t, defaultOut, `"overall_status": "unknown"`)
+
+	strictOut, strictErr := runDoctorCmdForTest(t, root, deps, map[string]string{
+		doctorFlagStrict: "true",
+		"format":         "json",
+	})
+	require.Error(t, strictErr)
+	assert.Contains(t, strictErr.Error(), "strict mode")
+	assert.Contains(t, strictErr.Error(), "unknown")
+	assert.Contains(t, strictOut, `"overall_status": "unknown"`)
+
+	// Mixed warn + unknown (with zero failed) still reports overall_status=unknown (not pass/warn).
+	mixedDeps := deps
+	mixedDeps.checkAlignment = func(_ context.Context, _ string) DoctorCheck {
+		return DoctorCheck{Name: doctorCheckAlignment, Status: DoctorStatusWarn, Detail: "stale"}
+	}
+	mixedReport := evaluateDoctorReport(context.Background(), root, mixedDeps, nil)
+	assert.Equal(t, DoctorStatusUnknown, mixedReport.OverallStatus)
+	assert.Equal(t, 1, mixedReport.Unknown)
+	assert.Equal(t, 1, mixedReport.Warned)
+	assert.Equal(t, 0, mixedReport.Failed)
+}
+
+func TestSystemDoctorMCP_QualifiesStaticConfigOnlyWhenProbesZero(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := setupInitializedDoctorProject(t)
+
+	exePath := filepath.Join(root, paths.RepoBinDir, "zqk")
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(exePath), paths.DirPerm755))
+	require.NoError(t, fileutil.WriteFile(exePath, []byte("#!/bin/sh\nexit 0\n"), paths.FilePerm755))
+
+	mcpJSON := fmt.Sprintf("{\n  \"mcpServers\": {\n    \"zqk\": {\n      \"type\": \"stdio\",\n      \"command\": %q,\n      \"args\": [\"mcp\", \"serve\"],\n      \"env\": {\n        \"ZQK_PROJECT_ROOT\": %q\n      }\n    }\n  }\n}\n", exePath, root)
+	require.NoError(t, fileutil.WriteFile(filepath.Join(root, ".mcp.json"), []byte(mcpJSON), paths.FilePerm644))
+
+	chk := checkDoctorMCP(context.Background(), root)
+	assert.Equal(t, DoctorStatusPass, chk.Status)
+	assert.Contains(t, strings.ToLower(chk.Detail), "static config")
+	assert.Contains(t, chk.Detail, "probes=0")
+	assert.NotContains(t, chk.Detail, "MCP config healthy")
 }
 
 func TestSystemDoctorDaemons_FreshHeartbeatFileUnderSandboxEPERM_ReportsPass(t *testing.T) {

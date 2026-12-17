@@ -14,9 +14,21 @@ import (
 	"github.com/zqk-os/zqk/pkg/testkit"
 )
 
+// globalMetricsResetMu serializes Reset* of process-global CAS/file-lock metrics
+// so parallel unified-collector tests do not race on the singleton pointers.
+var globalMetricsResetMu sync.Mutex
+
+func resetGlobalStorageMetricsForTest() {
+	globalMetricsResetMu.Lock()
+	defer globalMetricsResetMu.Unlock()
+	caspkg.ResetObjectStorageMetrics()
+	storage.ResetFileLockMetrics()
+}
+
 // TestUnifiedMetricsCollector_Integration tests the unified metrics collector with real components
 func TestUnifiedMetricsCollector_Integration(t *testing.T) {
-	t.Parallel()
+	// Not parallel: ResetObjectStorageMetrics / ResetFileLockMetrics replace process-global
+	// singletons and race with sibling unified-collector tests under -race.
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode - requires background goroutine shutdown")
 	}
@@ -73,8 +85,7 @@ func TestUnifiedMetricsCollector_Integration(t *testing.T) {
 	windowEnd := time.Now()
 
 	// Reset metrics first to avoid conflicts from previous test runs
-	caspkg.ResetObjectStorageMetrics()
-	storage.ResetFileLockMetrics()
+	resetGlobalStorageMetricsForTest()
 
 	// Create a new audit metrics collector with storage (global one may not have storage)
 	auditMetrics := storage.NewAuditMetricsCollector(storageProvider)
@@ -126,7 +137,7 @@ func TestUnifiedMetricsCollector_Integration(t *testing.T) {
 
 // TestUnifiedMetricsCollector_EventEmission tests that events are emitted via coordinator
 func TestUnifiedMetricsCollector_EventEmission(t *testing.T) {
-	t.Parallel()
+	// Not parallel: shares process-global metrics Reset* with Integration (see resetGlobalStorageMetricsForTest).
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode - requires full system shutdown")
 	}
@@ -177,8 +188,7 @@ func TestUnifiedMetricsCollector_EventEmission(t *testing.T) {
 	windowEnd := time.Now()
 
 	// Reset metrics first to avoid conflicts
-	caspkg.ResetObjectStorageMetrics()
-	storage.ResetFileLockMetrics()
+	resetGlobalStorageMetricsForTest()
 	auditMetrics := storage.GetGlobalAuditMetricsCollector()
 	_, _ = auditMetrics.CollectAndReset(ctx, secCtx, windowStart.Add(-2*time.Hour), windowStart)
 

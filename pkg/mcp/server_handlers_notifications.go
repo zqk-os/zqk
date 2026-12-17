@@ -18,7 +18,13 @@ import (
 // handleNotificationInitialized handles the notifications/initialized notification
 // This is the trigger to establish a unique client ID for notification routing
 // Notifications are fire-and-forget, so we return nil and handle internally
-func (s *Server) handleNotificationInitialized(_ context.Context, _ string, params json.RawMessage) (any, error) {
+func (s *Server) handleNotificationInitialized(ctx context.Context, _ string, params json.RawMessage) (any, error) {
+	if s.multiClient.Load() {
+		s.clientInitialized.Store(true)
+		s.traceLogf("[MCP_INFO] Client initialized notification processed: client_id=%s", s.effectiveClientID(ctx))
+		return nil, &NotificationSentinel{}
+	}
+
 	// Log client initialization - this is a critical state change
 	// Extract any params if provided (some clients send initialization data)
 	var initParams map[string]any
@@ -54,12 +60,10 @@ func (s *Server) handleNotificationInitialized(_ context.Context, _ string, para
 			// This preserves client-provided IDs from initialize capabilities
 			if currentClientID != emptyValue && strings.HasPrefix(currentClientID, "client_") && !strings.Contains(currentClientID, "_client_") {
 				var rolePrefix string
-				if s.secCtx != nil {
-					if secCtx, ok := s.secCtx.(interface{ GetRoles() []string }); ok {
-						roles := secCtx.GetRoles()
-						if len(roles) > 0 {
-							rolePrefix = strings.Join(roles, "_") + "_"
-						}
+				if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
+					roles := secCtx.GetRoles()
+					if len(roles) > 0 {
+						rolePrefix = strings.Join(roles, "_") + "_"
 					}
 				}
 				if rolePrefix != emptyValue {
@@ -69,12 +73,10 @@ func (s *Server) handleNotificationInitialized(_ context.Context, _ string, para
 			} else if currentClientID == emptyValue {
 				// Fallback: generate if somehow not set (shouldn't happen after initialize fix)
 				var rolePrefix string
-				if s.secCtx != nil {
-					if secCtx, ok := s.secCtx.(interface{ GetRoles() []string }); ok {
-						roles := secCtx.GetRoles()
-						if len(roles) > 0 {
-							rolePrefix = strings.Join(roles, "_") + "_"
-						}
+				if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
+					roles := secCtx.GetRoles()
+					if len(roles) > 0 {
+						rolePrefix = strings.Join(roles, "_") + "_"
 					}
 				}
 				if rolePrefix == emptyValue {

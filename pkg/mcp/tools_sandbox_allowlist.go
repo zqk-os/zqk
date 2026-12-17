@@ -20,19 +20,24 @@ const (
 	sandboxExeFind = "find"
 	sandboxExeGo   = "go"
 	sandboxExeGit  = "git"
+	sandboxExeRg   = "rg"
+	sandboxExeSort = "sort"
 
 	gitSubcmdConfig   = "config"
 	gitFlagConfig     = "-c"
 	gitFlagConfigEnv  = "--config-env"
 	gitFlagExecPath   = "--exec-path"
+	gitFlagUploadPack = "--upload-pack"
+	gitFlagRecvPack   = "--receive-pack"
+	gitFlagExtDiff    = "--ext-diff"
 	gitFlagChangeDir  = "-C"
 	gitFlagGitDir     = "--git-dir"
 	gitFlagWorkTree   = "--work-tree"
 	gitFlagNamespace  = "--namespace"
 	gitFlagSuperPfx   = "--super-prefix"
 	gitEnvPrefix      = "GIT_"
-	ldPreloadEnv      = "LD_PRELOAD"
-	dyldInsertEnv     = "DYLD_INSERT_LIBRARIES"
+	ldEnvPrefix       = "LD_"
+	dyldEnvPrefix     = "DYLD_"
 	sandboxEnvNoSys   = "GIT_CONFIG_NOSYSTEM=1"
 	sandboxEnvGlobal  = "GIT_CONFIG_GLOBAL="
 	sandboxEnvSystem  = "GIT_CONFIG_SYSTEM="
@@ -46,7 +51,7 @@ const (
 // AST gates do not treat executable names like "date" as ontology field keys.
 // CEF evidence showed that high-risk token matching alone is bypassable through interpreters,
 // encoders, and shell re-entry, so anything absent from this set is refused. Shells,
-// interpreters, and network fetchers are intentionally missing.
+// interpreters, build runners like make, and network fetchers are intentionally missing.
 var sandboxAllowedExecutableList = []string{
 	// Read-only inspection of the workspace.
 	"cat", "head", "tail", "less", "wc", "grep", "rg",
@@ -57,76 +62,218 @@ var sandboxAllowedExecutableList = []string{
 	"basename", "dirname", "realpath",
 	// Build, test, and version-control tooling. Destructive git verbs stay gated by the
 	// high-risk staging path in isHighRiskBashCommand.
-	"go", "gofmt", "make", "git", "golangci-lint",
+	"go", "gofmt", "git", "golangci-lint",
+}
+
+// sandboxAllowedEnvVars is the fail-closed allowlist of benign environment variable
+// overrides permitted in inline command prefixes. Anything outside this set
+// (e.g. BASH_ENV, ENV, PATH, CDPATH, IFS, CC, CXX, MAKEFLAGS, GOFLAGS, GOROOT,
+// GOPATH, HOME, SHELL, RIPGREP_CONFIG_PATH, GIT_*, LD_*, DYLD_*, ZQK_*) is denied.
+var sandboxAllowedEnvVars = []string{
+	"GOOS",
+	"GOARCH",
+	"CGO_ENABLED",
+	"NO_COLOR",
+	"TZ",
+	"LANG",
+	"LC_ALL",
+	"GO111MODULE",
 }
 
 // shellSubstitutionPatterns hide a second command inside an otherwise allowed one, which would
 // let the allowlist inspect only the wrapper. They are refused wherever they appear.
 var shellSubstitutionPatterns = []string{"$(", "`", "<(", ">("}
 
-// shellSegmentOperators separate the individual commands a shell would run from one string.
-const shellSegmentOperators = "|&;\n"
-
 var envAssignmentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+type sandboxSegmentOp string
+
+const (
+	opNone sandboxSegmentOp = ""
+	opPipe sandboxSegmentOp = "|"
+	opAnd  sandboxSegmentOp = "&&"
+	opOr   sandboxSegmentOp = "||"
+	opSeq  sandboxSegmentOp = ";"
+)
+
+type sandboxCommandSegment struct {
+	envVars []string
+	tokens  []string
+	nextOp  sandboxSegmentOp
+}
 
 // checkSandboxAllowlist reports whether every command in a bash string is permitted. Compound
 // commands are decomposed so that a permitted head (echo, cat) cannot smuggle a denied tail.
 func checkSandboxAllowlist(command string) error {
+	_, err := parseAndValidateSandboxAllowlist(command)
+	return err
+}
+
+func parseAndValidateSandboxAllowlist(command string) ([]sandboxCommandSegment, error) {
+	if strings.ContainsRune(command, '\x00') {
+		return nil, fmt.Errorf("%s: null byte is not permitted in the agent sandbox", sandboxDenyPrefix)
+	}
+
 	for _, pattern := range shellSubstitutionPatterns {
 		if strings.Contains(command, pattern) {
-			return fmt.Errorf("%s: command substitution %q is not permitted in the agent sandbox", sandboxDenyPrefix, pattern)
+			return nil, fmt.Errorf("%s: command substitution %q is not permitted in the agent sandbox", sandboxDenyPrefix, pattern)
 		}
 	}
 
 	if redirOp, found := findUnquotedRedirection(command); found {
-		return fmt.Errorf("%s: shell redirection %q is not permitted in the agent sandbox", sandboxDenyPrefix, redirOp)
+		return nil, fmt.Errorf("%s: shell redirection %q is not permitted in the agent sandbox", sandboxDenyPrefix, redirOp)
 	}
 
-	for _, segment := range splitShellSegments(command) {
-		envVars, tokens := parseCommandSegment(segment)
-		if err := checkSandboxEnvAssignments(envVars); err != nil {
-			return err
+	segments, err := parseSandboxCommand(command, true)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, seg := range segments {
+		if err := checkSandboxEnvAssignments(seg.envVars); err != nil {
+			return nil, err
 		}
-		if len(tokens) == 0 {
+		if len(seg.tokens) == 0 {
 			continue
 		}
-		executable := tokens[0]
-		baseExe := filepath.Base(executable)
-		if !slices.Contains(sandboxAllowedExecutableList, baseExe) {
-			return fmt.Errorf("%s: %q is not in the agent sandbox allowlist; use a dedicated %s MCP tool instead",
-				sandboxDenyPrefix, executable, brand.ExecutableName())
+		if err := checkSandboxSegmentExecutableAndArgs(seg.tokens); err != nil {
+			return nil, err
 		}
+	}
 
-		// Prevent sandbox escapes via allowlisted tools that can spawn arbitrary processes
-		switch baseExe {
-		case sandboxExeFind:
-			for _, tok := range tokens[1:] {
-				if tok == "-exec" || tok == "-execdir" || tok == "-ok" || tok == "-okdir" {
-					return fmt.Errorf("%s: find with %q execution flag is not permitted in the agent sandbox", sandboxDenyPrefix, tok)
-				}
+	return segments, nil
+}
+
+func checkSandboxSegmentExecutableAndArgs(tokens []string) error {
+	executable := tokens[0]
+	if strings.ContainsAny(executable, "/\\") {
+		return fmt.Errorf("%s: path-qualified executable %q is not permitted in the agent sandbox; use a bare allowlisted command name",
+			sandboxDenyPrefix, executable)
+	}
+	if !slices.Contains(sandboxAllowedExecutableList, executable) {
+		return fmt.Errorf("%s: %q is not in the agent sandbox allowlist; use a dedicated %s MCP tool instead",
+			sandboxDenyPrefix, executable, brand.ExecutableName())
+	}
+
+	// Prevent sandbox escapes via allowlisted tools that can spawn arbitrary processes.
+	switch executable {
+	case sandboxExeFind:
+		return checkFindSandboxArgs(tokens)
+	case sandboxExeGo:
+		return checkGoSandboxArgs(tokens)
+	case sandboxExeRg:
+		return checkRgSandboxArgs(tokens)
+	case sandboxExeGit:
+		return checkGitSandboxArgs(tokens)
+	case sandboxExeSort:
+		return checkSortSandboxArgs(tokens)
+	}
+	return nil
+}
+
+func checkFindSandboxArgs(tokens []string) error {
+	for _, tok := range tokens[1:] {
+		lower := strings.ToLower(tok)
+		if strings.HasPrefix(lower, "-exec") || strings.HasPrefix(lower, "-ok") ||
+			lower == "-delete" || lower == "-fls" ||
+			lower == "-fprint" || lower == "-fprint0" || lower == "-fprintf" {
+			return fmt.Errorf("%s: find with %q execution flag is not permitted in the agent sandbox", sandboxDenyPrefix, tok)
+		}
+	}
+	return nil
+}
+
+func checkGoSandboxArgs(tokens []string) error {
+	subcmd := ""
+	skipNext := false
+	for _, tok := range tokens[1:] {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if tok == "--" {
+			break
+		}
+		if tok == "-exec" || tok == "--exec" || strings.HasPrefix(tok, "-exec=") || strings.HasPrefix(tok, "--exec=") ||
+			tok == "-toolexec" || tok == "--toolexec" || strings.HasPrefix(tok, "-toolexec=") || strings.HasPrefix(tok, "--toolexec=") {
+			return fmt.Errorf("%s: go with %q execution flag is not permitted in the agent sandbox", sandboxDenyPrefix, tok)
+		}
+		if subcmd == "" {
+			if tok == "-C" {
+				skipNext = true
+				continue
 			}
-		case sandboxExeGo:
-			if len(tokens) > 1 && tokens[1] == "run" {
-				return fmt.Errorf("%s: 'go run' is not permitted in the agent sandbox; use 'go test' or 'go build' instead", sandboxDenyPrefix)
-			}
-		case sandboxExeGit:
-			if err := checkGitSandboxArgs(tokens); err != nil {
-				return err
+			if !strings.HasPrefix(tok, "-") {
+				subcmd = tok
 			}
 		}
 	}
 
+	if subcmd == "run" || subcmd == "generate" {
+		return fmt.Errorf("%s: 'go %s' is not permitted in the agent sandbox; use 'go test' or 'go build' instead", sandboxDenyPrefix, subcmd)
+	}
+	return nil
+}
+
+func checkRgSandboxArgs(tokens []string) error {
+	for _, tok := range tokens[1:] {
+		if tok == "--" {
+			break
+		}
+		if tok == "--pre" || strings.HasPrefix(tok, "--pre=") ||
+			tok == "--pre-glob" || strings.HasPrefix(tok, "--pre-glob=") {
+			return fmt.Errorf("%s: rg with %q preprocessor flag is not permitted in the agent sandbox", sandboxDenyPrefix, tok)
+		}
+	}
+	return nil
+}
+
+func checkSortSandboxArgs(tokens []string) error {
+	for _, tok := range tokens[1:] {
+		if tok == "--" {
+			break
+		}
+		if tok == "--compress-program" || strings.HasPrefix(tok, "--compress-program=") {
+			return fmt.Errorf("%s: sort with %q execution flag is not permitted in the agent sandbox", sandboxDenyPrefix, tok)
+		}
+	}
 	return nil
 }
 
 // sandboxedBashEnv returns a copy of baseEnv with git global/system configuration disabled
-// as defense-in-depth against user-global aliases, hooks, or sshCommand execution.
+// and dynamic linker / shell startup / toolchain hijack vars stripped as defense-in-depth.
 func sandboxedBashEnv(baseEnv []string) []string {
+	strippedExact := []string{
+		"BASH_ENV",
+		"ENV",
+		"IFS",
+		"CDPATH",
+		"GOFLAGS",
+		"MAKEFLAGS",
+		"RIPGREP_CONFIG_PATH",
+		"LESSOPEN",
+		"LESSCLOSE",
+		"PROMPT_COMMAND",
+		"ZQK_API_KEY",
+		"ZQK_TEST_BYPASS_AUTH",
+		"ZQK_LICENSE_KEY",
+		"ZQK_MCP_STDIO_TOKEN",
+		strings.ToUpper(brand.EnvVar("API_KEY")),
+		strings.ToUpper(brand.EnvVar("TEST_BYPASS_AUTH")),
+		strings.ToUpper(brand.EnvVar("LICENSE_KEY")),
+		strings.ToUpper(brand.EnvVar("MCP_STDIO_TOKEN")),
+	}
 	out := make([]string, 0, len(baseEnv)+3)
 	for _, entry := range baseEnv {
-		if strings.HasPrefix(entry, sandboxEnvGlobal) ||
-			strings.HasPrefix(entry, sandboxEnvSystem) ||
-			strings.HasPrefix(entry, "GIT_CONFIG_NOSYSTEM=") {
+		name, _, hasValue := strings.Cut(entry, "=")
+		if !hasValue {
+			name = entry
+		}
+		upper := strings.ToUpper(name)
+		if strings.HasPrefix(upper, gitEnvPrefix) ||
+			strings.HasPrefix(upper, ldEnvPrefix) ||
+			strings.HasPrefix(upper, dyldEnvPrefix) ||
+			slices.Contains(strippedExact, upper) {
 			continue
 		}
 		out = append(out, entry)
@@ -196,13 +343,16 @@ func isShellDelimiterRune(r rune) bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == ';' || r == '|' || r == '&'
 }
 
-// checkSandboxEnvAssignments rejects leading environment variable overrides that could
-// re-enable git config/aliases/hooks or inject dynamic libraries.
+// checkSandboxEnvAssignments enforces a fail-closed allowlist for inline environment
+// variable overrides in sandbox commands.
 func checkSandboxEnvAssignments(envVars []string) error {
 	for _, assignment := range envVars {
-		name, _, _ := strings.Cut(assignment, "=")
+		name, _, hasValue := strings.Cut(assignment, "=")
+		if !hasValue {
+			name = assignment
+		}
 		upper := strings.ToUpper(name)
-		if strings.HasPrefix(upper, gitEnvPrefix) || upper == ldPreloadEnv || upper == dyldInsertEnv {
+		if !slices.Contains(sandboxAllowedEnvVars, upper) {
 			return fmt.Errorf("%s: environment override %q is not permitted in the agent sandbox", sandboxDenyPrefix, name)
 		}
 	}
@@ -210,7 +360,7 @@ func checkSandboxEnvAssignments(envVars []string) error {
 }
 
 // checkGitSandboxArgs rejects git invocations that inject config overrides, spawn external
-// helpers via --exec-path, or mutate/read git configuration via 'git config'.
+// helpers via --exec-path / --upload-pack / --ext-diff, or mutate/read git configuration.
 func checkGitSandboxArgs(tokens []string) error {
 	for i := 1; i < len(tokens); i++ {
 		tok := tokens[i]
@@ -230,6 +380,12 @@ func checkGitSandboxArgs(tokens []string) error {
 			return fmt.Errorf("%s: 'git --config-env' is not permitted in the agent sandbox", sandboxDenyPrefix)
 		case tok == gitFlagExecPath || strings.HasPrefix(tok, gitFlagExecPath+"="):
 			return fmt.Errorf("%s: 'git --exec-path' is not permitted in the agent sandbox", sandboxDenyPrefix)
+		case tok == gitFlagUploadPack || strings.HasPrefix(tok, gitFlagUploadPack+"="):
+			return fmt.Errorf("%s: 'git --upload-pack' is not permitted in the agent sandbox", sandboxDenyPrefix)
+		case tok == gitFlagRecvPack || strings.HasPrefix(tok, gitFlagRecvPack+"="):
+			return fmt.Errorf("%s: 'git --receive-pack' is not permitted in the agent sandbox", sandboxDenyPrefix)
+		case tok == gitFlagExtDiff:
+			return fmt.Errorf("%s: 'git --ext-diff' is not permitted in the agent sandbox", sandboxDenyPrefix)
 		case tok == gitFlagChangeDir || tok == gitFlagGitDir || tok == gitFlagWorkTree || tok == gitFlagNamespace || tok == gitFlagSuperPfx:
 			i++
 		}
@@ -238,7 +394,7 @@ func checkGitSandboxArgs(tokens []string) error {
 }
 
 // checkSandboxCommandPaths verifies that every path-like argument across all segments of a
-// bash command resolves inside projectRoot (matching zqk_grep's project boundary).
+// bash command resolves inside projectRoot and does not read sensitive credential paths.
 func checkSandboxCommandPaths(command, projectRoot, workDir string) error {
 	absRoot, evalRoot, err := resolveSandboxRoots(projectRoot)
 	if err != nil {
@@ -246,21 +402,34 @@ func checkSandboxCommandPaths(command, projectRoot, workDir string) error {
 	}
 	effectiveWorkDir := absRoot
 	if workDir != "" {
+		if err := checkMCPSensitiveCredentialReadDenylist(workDir); err != nil {
+			return err
+		}
 		resolvedDir, err := validateSandboxPathArg(workDir, absRoot, evalRoot, absRoot)
 		if err != nil {
+			return err
+		}
+		if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, resolvedDir); err != nil {
 			return err
 		}
 		effectiveWorkDir = resolvedDir
 	}
 
-	for _, segment := range splitShellSegments(command) {
-		tokens := parseCommandTokens(segment)
-		if len(tokens) <= 1 {
+	segments, err := parseSandboxCommand(command, true)
+	if err != nil {
+		return err
+	}
+
+	for _, seg := range segments {
+		if len(seg.tokens) == 0 {
 			continue
 		}
-		baseExe := filepath.Base(tokens[0])
-		for _, tok := range tokens[1:] {
-			if err := checkSandboxTokenPath(baseExe, tok, absRoot, evalRoot, effectiveWorkDir); err != nil {
+		executable := seg.tokens[0]
+		if strings.ContainsAny(executable, "/\\") {
+			return fmt.Errorf("%s: path-qualified executable %q is not permitted in the agent sandbox", sandboxDenyPrefix, executable)
+		}
+		for _, tok := range seg.tokens[1:] {
+			if err := checkSandboxTokenPath(executable, tok, absRoot, evalRoot, effectiveWorkDir); err != nil {
 				return err
 			}
 		}
@@ -279,7 +448,9 @@ func resolveSandboxRoots(projectRoot string) (absRoot string, evalRoot string, e
 	absRoot = filepath.Clean(absRoot)
 	evalRoot = absRoot
 	if ev, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
-		evalRoot = ev
+		evalRoot = filepath.Clean(ev)
+	} else if resolved, resErr := resolveTargetPathWithSymlinks(absRoot); resErr == nil {
+		evalRoot = filepath.Clean(resolved)
 	}
 	return absRoot, evalRoot, nil
 }
@@ -289,50 +460,116 @@ func checkSandboxTokenPath(baseExe, tok, absRoot, evalRoot, workDir string) erro
 		return nil
 	}
 	if strings.HasPrefix(tok, "-") {
-		// Handle flag=value forms (e.g. --file=/etc/passwd, --git-dir=../../repo).
+		// Handle flag=value forms (e.g. --file=/etc/passwd, --file=.zqk/keystore/auditor.priv).
 		if idx := strings.IndexByte(tok, '='); idx > 0 && idx+1 < len(tok) {
 			val := tok[idx+1:]
-			return checkCandidatePathArg(val, tok, absRoot, evalRoot, workDir, false)
+			return checkCandidatePathArg(baseExe, val, tok, absRoot, evalRoot, workDir, true)
 		}
 		// Handle attached git -C<path>.
 		if baseExe == sandboxExeGit && strings.HasPrefix(tok, gitFlagChangeDir) && len(tok) > len(gitFlagChangeDir) {
 			val := tok[len(gitFlagChangeDir):]
-			_, err := validateSandboxPathArg(val, absRoot, evalRoot, workDir)
-			return err
+			if err := checkMCPSensitiveCredentialReadDenylist(val); err != nil {
+				return err
+			}
+			resolved, err := validateSandboxPathArg(val, absRoot, evalRoot, workDir)
+			if err != nil {
+				return err
+			}
+			return checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, resolved)
 		}
-		// Handle attached short-flag path forms like -f/etc/passwd or -o../out.
+		// Handle attached short-flag path forms like -f/etc/passwd, -o../out, or -f.zqk/keystore/auditor.priv.
 		if len(tok) > 2 && !strings.HasPrefix(tok, "--") {
 			rest := tok[2:]
-			if isExplicitPathLike(rest) {
-				_, err := validateSandboxPathArg(rest, absRoot, evalRoot, workDir)
+			return checkCandidatePathArg(baseExe, rest, tok, absRoot, evalRoot, workDir, true)
+		}
+		return nil
+	}
+	if err := checkCandidatePathArg(baseExe, tok, tok, absRoot, evalRoot, workDir, true); err != nil {
+		return err
+	}
+	// Handle git rev:path forms (e.g. HEAD:.zqk/keystore/auditor.priv).
+	if baseExe == sandboxExeGit {
+		if colonIdx := strings.IndexByte(tok, ':'); colonIdx >= 0 && colonIdx+1 < len(tok) {
+			pathPart := tok[colonIdx+1:]
+			if err := checkCandidatePathArg(baseExe, pathPart, tok, absRoot, evalRoot, workDir, true); err != nil {
 				return err
 			}
 		}
-		return nil
 	}
-	return checkCandidatePathArg(tok, tok, absRoot, evalRoot, workDir, true)
+	return nil
 }
 
-func checkCandidatePathArg(candidate, rawDisplay, absRoot, evalRoot, workDir string, checkExistingSymlink bool) error {
+func checkCandidatePathArg(baseExe, candidate, rawDisplay, absRoot, evalRoot, workDir string, checkExistingSymlink bool) error {
+	if err := checkMCPSensitiveCredentialReadDenylist(candidate); err != nil {
+		return err
+	}
+	if isContentSearchExe(baseExe) && isExactProjectDataDir(candidate) {
+		return fmt.Errorf("access denied: workspace tools cannot scan sensitive project data root %q", rawDisplay)
+	}
+
 	if isExplicitPathLike(candidate) {
-		if _, err := validateSandboxPathArg(candidate, absRoot, evalRoot, workDir); err != nil {
+		resolved, err := validateSandboxPathArg(candidate, absRoot, evalRoot, workDir)
+		if err != nil {
 			return err
 		}
-		return nil
+		return checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, resolved)
 	}
+
+	joined := filepath.Clean(filepath.Join(workDir, candidate))
+	if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, joined); err != nil {
+		return err
+	}
+	if isContentSearchExe(baseExe) && isExactProjectDataDirPath(absRoot, evalRoot, joined) {
+		return fmt.Errorf("access denied: workspace tools cannot scan sensitive project data root %q", rawDisplay)
+	}
+
 	if !checkExistingSymlink {
 		return nil
 	}
-	// Even without leading '/' or '..' segments, reject existing symlinks that escape projectRoot.
-	joined := filepath.Clean(filepath.Join(workDir, candidate))
-	if ev, err := filepath.EvalSymlinks(joined); err == nil {
-		if !paths.UnderProjectRoot(evalRoot, ev) {
-			return fmt.Errorf("access denied: path %q escapes project root", rawDisplay)
+
+	// Resolve symlinks (including dangling symlinks) so aliases to outside-root or credential paths cannot bypass.
+	resolvedTarget, err := resolveTargetPathWithSymlinks(joined)
+	if err != nil {
+		return err
+	}
+	if !paths.UnderProjectRoot(evalRoot, resolvedTarget) && !paths.UnderProjectRoot(absRoot, resolvedTarget) {
+		return fmt.Errorf("access denied: path %q escapes project root", rawDisplay)
+	}
+	if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, resolvedTarget); err != nil {
+		return err
+	}
+	if isContentSearchExe(baseExe) && isExactProjectDataDirPath(absRoot, evalRoot, resolvedTarget) {
+		return fmt.Errorf("access denied: workspace tools cannot scan sensitive project data root %q", rawDisplay)
+	}
+	return nil
+}
+
+func isContentSearchExe(baseExe string) bool {
+	return baseExe == "grep" || baseExe == "rg"
+}
+
+func isExactProjectDataDir(candidate string) bool {
+	normalized := strings.ReplaceAll(strings.TrimSpace(candidate), "\\", "/")
+	clean := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(normalized)), "./")
+	return strings.EqualFold(clean, paths.ProjectDataDir)
+}
+
+func isExactProjectDataDirPath(absRoot, evalRoot, target string) bool {
+	for _, root := range []string{absRoot, evalRoot} {
+		if rel, err := filepath.Rel(root, target); err == nil {
+			if strings.EqualFold(filepath.ToSlash(filepath.Clean(rel)), paths.ProjectDataDir) {
+				return true
+			}
 		}
-	} else if strings.Contains(candidate, "/") {
-		if evDir, dirErr := filepath.EvalSymlinks(filepath.Dir(joined)); dirErr == nil {
-			if !paths.UnderProjectRoot(evalRoot, evDir) {
-				return fmt.Errorf("access denied: path %q escapes project root", rawDisplay)
+	}
+	return false
+}
+
+func checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, target string) error {
+	for _, root := range []string{absRoot, evalRoot} {
+		if rel, err := filepath.Rel(root, target); err == nil {
+			if err := checkMCPSensitiveCredentialReadDenylist(rel); err != nil {
+				return err
 			}
 		}
 	}
@@ -388,97 +625,248 @@ func validateSandboxPathArg(rawArg, absRoot, evalRoot, workDir string) (string, 
 		return "", fmt.Errorf("access denied: path %q escapes project root", rawArg)
 	}
 
-	if ev, err := filepath.EvalSymlinks(resolved); err == nil {
-		if !paths.UnderProjectRoot(evalRoot, ev) {
-			return "", fmt.Errorf("access denied: path %q escapes project root", rawArg)
-		}
-		return ev, nil
+	finalTarget, err := resolveTargetPathWithSymlinks(resolved)
+	if err != nil {
+		return "", err
 	}
-	if evDir, err := filepath.EvalSymlinks(filepath.Dir(resolved)); err == nil {
-		if !paths.UnderProjectRoot(evalRoot, evDir) {
-			return "", fmt.Errorf("access denied: path %q escapes project root", rawArg)
-		}
+	if !paths.UnderProjectRoot(evalRoot, finalTarget) && !paths.UnderProjectRoot(absRoot, finalTarget) {
+		return "", fmt.Errorf("access denied: path %q escapes project root", rawArg)
 	}
-	return resolved, nil
+	return finalTarget, nil
 }
 
-// splitShellSegments splits a command on shell control operators, honoring quotes so that an
-// operator inside a string literal (grep 'a|b') does not produce a phantom segment.
-func splitShellSegments(command string) []string {
-	var (
-		segments []string
-		current  strings.Builder
-		quote    rune
-	)
+type sandboxCommandLexer struct {
+	strict   bool
+	runes    []rune
+	segments []sandboxCommandSegment
+	segToks  []string
+	current  strings.Builder
+	quote    rune
+	hasToken bool
+	pending  sandboxSegmentOp
+}
 
-	runes := []rune(command)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
+func (l *sandboxCommandLexer) flushToken() {
+	if !l.hasToken {
+		return
+	}
+	l.segToks = append(l.segToks, l.current.String())
+	l.current.Reset()
+	l.hasToken = false
+}
+
+func (l *sandboxCommandLexer) finishSegment(op sandboxSegmentOp) error {
+	l.flushToken()
+	if l.strict && len(l.segToks) == 0 && (op == opPipe || op == opAnd || op == opOr || l.pending != opNone) {
+		return fmt.Errorf("%s: invalid empty command around operator %q", sandboxDenyPrefix, op)
+	}
+	envVars, filtered := splitLeadingEnvAssignments(l.segToks)
+	l.segments = append(l.segments, sandboxCommandSegment{
+		envVars: envVars,
+		tokens:  filtered,
+		nextOp:  op,
+	})
+	l.segToks = nil
+	l.pending = op
+	return nil
+}
+
+func (l *sandboxCommandLexer) lexDoubleQuoted(i int, r rune) (nextIdx int, err error) {
+	if r == '"' {
+		l.quote = 0
+		return i, nil
+	}
+	if r == '$' && l.strict {
+		return i, fmt.Errorf("%s: variable expansion \"$\" inside double quotes is not permitted in the agent sandbox", sandboxDenyPrefix)
+	}
+	if r != '\\' {
+		l.current.WriteRune(r)
+		return i, nil
+	}
+	if i+1 >= len(l.runes) {
+		if l.strict {
+			return i, fmt.Errorf("%s: trailing backslash inside double quotes is not permitted", sandboxDenyPrefix)
+		}
+		l.current.WriteRune(r)
+		return i, nil
+	}
+	next := l.runes[i+1]
+	if next == '\n' && l.strict {
+		return i, fmt.Errorf("%s: line continuation inside double quotes is not permitted", sandboxDenyPrefix)
+	}
+	if next == '"' || next == '\\' || next == '$' || next == '`' {
+		l.current.WriteRune(next)
+	} else {
+		l.current.WriteRune('\\')
+		l.current.WriteRune(next)
+	}
+	return i + 1, nil
+}
+
+func (l *sandboxCommandLexer) lexUnquotedEscape(i int) (nextIdx int, err error) {
+	if i+1 >= len(l.runes) {
+		if l.strict {
+			return i, fmt.Errorf("%s: trailing backslash is not permitted in the agent sandbox", sandboxDenyPrefix)
+		}
+		l.current.WriteRune('\\')
+		l.hasToken = true
+		return i, nil
+	}
+	next := l.runes[i+1]
+	if next == '\n' && l.strict {
+		return i, fmt.Errorf("%s: line continuation is not permitted in the agent sandbox", sandboxDenyPrefix)
+	}
+	l.current.WriteRune(next)
+	l.hasToken = true
+	return i + 1, nil
+}
+
+func (l *sandboxCommandLexer) lexGroupingOrComment(i int, r rune) (nextIdx int, handled bool, err error) {
+	if l.strict && r == '$' {
+		return i, true, fmt.Errorf("%s: unquoted \"$\" expansion is not permitted in the agent sandbox", sandboxDenyPrefix)
+	}
+	if l.strict && (r == '(' || r == ')' || r == '{' || r == '}') {
+		if r == '{' && i+1 < len(l.runes) && l.runes[i+1] == '}' && !l.hasToken {
+			l.current.WriteString("{}")
+			l.hasToken = true
+			return i + 1, true, nil
+		}
+		return i, true, fmt.Errorf("%s: shell grouping/expansion %q is not permitted in the agent sandbox", sandboxDenyPrefix, string(r))
+	}
+	if r == '#' && !l.hasToken {
+		for i+1 < len(l.runes) && l.runes[i+1] != '\n' {
+			i++
+		}
+		return i, true, nil
+	}
+	return i, false, nil
+}
+
+func (l *sandboxCommandLexer) lexOperator(i int, r rune) (nextIdx int, err error) {
+	op, advance, err := parseSegmentOperator(l.runes, i, l.strict)
+	if err != nil {
+		return i, err
+	}
+	i += advance
+	if op == opNone {
+		// Redirection token such as 2>&1 when strict == false.
+		l.current.WriteRune(r)
+		l.hasToken = true
+		return i, nil
+	}
+	if err := l.finishSegment(op); err != nil {
+		return i, err
+	}
+	return i, nil
+}
+
+func (l *sandboxCommandLexer) finalize() error {
+	if l.quote != 0 && l.strict {
+		return fmt.Errorf("%s: unterminated %c quote in command", sandboxDenyPrefix, l.quote)
+	}
+	l.flushToken()
+	if l.strict && len(l.segToks) == 0 && (l.pending == opPipe || l.pending == opAnd || l.pending == opOr) {
+		return fmt.Errorf("%s: trailing operator %q with no command", sandboxDenyPrefix, l.pending)
+	}
+	if len(l.segToks) > 0 || len(l.segments) == 0 {
+		envVars, filtered := splitLeadingEnvAssignments(l.segToks)
+		l.segments = append(l.segments, sandboxCommandSegment{
+			envVars: envVars,
+			tokens:  filtered,
+			nextOp:  opNone,
+		})
+	}
+	return nil
+}
+
+// parseSandboxCommand lexes a command into validated segments and control operators,
+// matching POSIX quoting/escaping rules for single quotes, double quotes, and backslashes.
+// When strict is true, it fails closed on unterminated quotes, trailing escapes, variable
+// expansion ($), subshells/brace expansion (()/{}), backgrounding (&), and empty pipe operands.
+func parseSandboxCommand(command string, strict bool) ([]sandboxCommandSegment, error) {
+	lex := &sandboxCommandLexer{strict: strict, runes: []rune(command)}
+	for i := 0; i < len(lex.runes); i++ {
+		r := lex.runes[i]
 		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			}
-			current.WriteRune(r)
-		case r == '\'' || r == '"':
-			quote = r
-			current.WriteRune(r)
-		case r == '&':
-			// Redirection tokens like 2>&1, >&, &>, &>> are file descriptor redirection, not command segment operators.
-			if (i > 0 && runes[i-1] == '>') || (i+1 < len(runes) && runes[i+1] == '>') {
-				current.WriteRune(r)
+		case lex.quote == '\'':
+			if r == '\'' {
+				lex.quote = 0
 			} else {
-				segments = append(segments, current.String())
-				current.Reset()
+				lex.current.WriteRune(r)
 			}
-		case strings.ContainsRune(shellSegmentOperators, r):
-			segments = append(segments, current.String())
-			current.Reset()
+		case lex.quote == '"':
+			nextIdx, err := lex.lexDoubleQuoted(i, r)
+			if err != nil {
+				return nil, err
+			}
+			i = nextIdx
+		case r == '\'' || r == '"':
+			lex.quote = r
+			lex.hasToken = true
+		case r == '\\':
+			nextIdx, err := lex.lexUnquotedEscape(i)
+			if err != nil {
+				return nil, err
+			}
+			i = nextIdx
 		default:
-			current.WriteRune(r)
+			if nextIdx, handled, err := lex.lexGroupingOrComment(i, r); handled {
+				if err != nil {
+					return nil, err
+				}
+				i = nextIdx
+				continue
+			}
+			if r == ' ' || r == '\t' || r == '\r' {
+				lex.flushToken()
+				continue
+			}
+			if r == '|' || r == '&' || r == ';' || r == '\n' {
+				nextIdx, err := lex.lexOperator(i, r)
+				if err != nil {
+					return nil, err
+				}
+				i = nextIdx
+				continue
+			}
+			lex.current.WriteRune(r)
+			lex.hasToken = true
 		}
 	}
-
-	return append(segments, current.String())
+	if err := lex.finalize(); err != nil {
+		return nil, err
+	}
+	return lex.segments, nil
 }
 
-// parseCommandTokens splits a command segment into tokens, honoring quotes and whitespace.
-func parseCommandTokens(segment string) []string {
-	_, tokens := parseCommandSegment(segment)
-	return tokens
-}
-
-// parseCommandSegment splits a command segment into leading env assignments and command tokens,
-// honoring quotes and whitespace.
-func parseCommandSegment(segment string) (envVars []string, filtered []string) {
-	var tokens []string
-	var current strings.Builder
-	var quote rune
-
-	for _, r := range segment {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				current.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote = r
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			if current.Len() > 0 {
-				tokens = append(tokens, current.String())
-				current.Reset()
-			}
-		default:
-			current.WriteRune(r)
+func parseSegmentOperator(runes []rune, idx int, strict bool) (sandboxSegmentOp, int, error) {
+	r := runes[idx]
+	switch r {
+	case '|':
+		if idx+1 < len(runes) && runes[idx+1] == '|' {
+			return opOr, 1, nil
 		}
+		return opPipe, 0, nil
+	case '&':
+		if idx+1 < len(runes) && runes[idx+1] == '&' {
+			return opAnd, 1, nil
+		}
+		// Redirection tokens like 2>&1, >&, &>, &>> are file descriptor redirections, not backgrounding.
+		if !strict && ((idx > 0 && runes[idx-1] == '>') || (idx+1 < len(runes) && runes[idx+1] == '>')) {
+			return opNone, 0, nil
+		}
+		if strict {
+			return opNone, 0, fmt.Errorf("%s: background operator \"&\" is not permitted in the agent sandbox", sandboxDenyPrefix)
+		}
+		return opSeq, 0, nil
+	case ';', '\n':
+		return opSeq, 0, nil
+	default:
+		return opNone, 0, nil
 	}
-	if current.Len() > 0 {
-		tokens = append(tokens, current.String())
-	}
+}
 
-	// Separate leading env assignments (e.g. GOFLAGS=-mod=mod) from command tokens.
+func splitLeadingEnvAssignments(tokens []string) (envVars []string, filtered []string) {
 	skippingEnv := true
 	for _, tok := range tokens {
 		if skippingEnv && envAssignmentPattern.MatchString(tok) {
@@ -488,16 +876,46 @@ func parseCommandSegment(segment string) (envVars []string, filtered []string) {
 		skippingEnv = false
 		filtered = append(filtered, tok)
 	}
-
 	return envVars, filtered
+}
+
+// splitShellSegments splits a command on shell control operators, honoring quotes and escapes.
+func splitShellSegments(command string) []string {
+	parsed, err := parseSandboxCommand(command, false)
+	if err != nil {
+		return []string{command}
+	}
+	out := make([]string, 0, len(parsed))
+	for _, seg := range parsed {
+		combined := make([]string, 0, len(seg.envVars)+len(seg.tokens))
+		combined = append(combined, seg.envVars...)
+		combined = append(combined, seg.tokens...)
+		out = append(out, strings.Join(combined, " "))
+	}
+	return out
+}
+
+// parseCommandTokens splits a command segment into tokens, honoring quotes, escapes, and whitespace.
+func parseCommandTokens(segment string) []string {
+	_, tokens := parseCommandSegment(segment)
+	return tokens
+}
+
+// parseCommandSegment splits a command segment into leading env assignments and command tokens.
+func parseCommandSegment(segment string) (envVars []string, filtered []string) {
+	parsed, err := parseSandboxCommand(segment, false)
+	if err != nil || len(parsed) == 0 {
+		return nil, nil
+	}
+	return parsed[0].envVars, parsed[0].tokens
 }
 
 // extractBaseExecutable returns the executable a shell would run for one command segment,
 // skipping leading environment assignments so "GOFLAGS=-mod=mod go test" resolves to "go".
 func extractBaseExecutable(command string) string {
-	tokens := parseCommandTokens(command)
-	if len(tokens) > 0 {
-		return tokens[0]
+	parsed, err := parseSandboxCommand(command, false)
+	if err != nil || len(parsed) == 0 || len(parsed[0].tokens) == 0 {
+		return ""
 	}
-	return ""
+	return parsed[0].tokens[0]
 }

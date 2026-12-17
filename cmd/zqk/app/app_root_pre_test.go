@@ -423,8 +423,9 @@ func TestReadSessionAccountID_FallbackAndInvalid(t *testing.T) {
 	WritePersistedSessionID(context.Background(), proj.Root, validSID, "acc-fb-001", proj.FileStorage)
 
 	accID, err := readSessionAccountID(context.Background(), cmd, proj.Root, "ZS-MISSING")
-	require.NoError(t, err)
-	assert.Equal(t, "acc-fb-001", accID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unauthorized")
+	assert.Empty(t, accID)
 
 	emptyAccObj := map[string]any{
 		objects.FieldKeyID:     "ZS-NOACC",

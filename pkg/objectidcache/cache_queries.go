@@ -10,12 +10,13 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func withReadReady[T any](c *ObjectIDCache, fn func() T) T {
@@ -475,13 +476,16 @@ var (
 // already mutated memory; disk write waits for a quiet window so bulk delete
 // does not json.Marshal the full map once per object.
 func persistCacheChanges(cache *ObjectIDCache, explicitProjectRoot, contextMsg string) {
+	if cache == nil {
+		return
+	}
 	root := explicitProjectRoot
 	if root == emptyValue {
 		if meta := cache.GetMetadata(); meta != nil {
 			root = meta.ProjectRoot
 		}
 	}
-	if root == emptyValue {
+	if root == emptyValue || isProtectedCacheRootInTest(cache, root) {
 		return
 	}
 	persistDirty.Store(true)
@@ -542,6 +546,9 @@ func flushPendingObjectIDCachePersist() {
 			continue
 		}
 		cache := GetGlobalObjectIDCache()
+		if isProtectedCacheRootInTest(cache, root) {
+			return
+		}
 		if err := cache.SaveCache(root); err != nil {
 			persistDirty.Store(true)
 			l := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
@@ -566,7 +573,7 @@ func skipObjectIDCachePersistForTestIsolation(projectRoot string) bool {
 		return false
 	}
 	canonical := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, paths.ObjectIDCacheFile)
-	cachePath := GetGlobalObjectIDCache().getCacheFilePath(projectRoot)
+	cachePath := GetGlobalObjectIDCache().readCacheFilePath(projectRoot)
 	errCanonical := fileutil.RepoWriteGuardError(canonical)
 	errResolved := fileutil.RepoWriteGuardError(cachePath)
 	if errCanonical == nil && errResolved == nil {
@@ -583,6 +590,19 @@ func skipObjectIDCachePersistForTestIsolation(projectRoot string) bool {
 		WithError(err).
 		Log()
 	return true
+}
+
+func isProtectedCacheRootInTest(cache *ObjectIDCache, root string) bool {
+	if root == emptyValue {
+		return false
+	}
+	if fileutil.IsUnderProtectedRepoRoot(datacell.ProcessPrimaryDir(root)) {
+		return true
+	}
+	if cache != nil && fileutil.IsUnderProtectedRepoRoot(cache.readCacheFilePath(root)) {
+		return true
+	}
+	return false
 }
 
 // StopObjectIDCachePersistForTest cancels any pending debounce timer and unbinds root for tests.

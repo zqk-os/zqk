@@ -7,7 +7,6 @@ import (
 	"time"
 
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"github.com/zqk-os/zqk/cmd/zqk/object"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
@@ -91,7 +90,8 @@ func TestWorkflowAddCommand(t *testing.T) {
 	t.Run("Workflow add automatically scaffolds priority plan and milestone", func(t *testing.T) {
 		// AllowCIOverrides removed (PRI-ENV-SIGNED-LOGIN-001): no --override in automated tests.
 		cmd := testkit.ManagedCommand(t, t.Context(), cliBinary, "workflow", "add", bliID, "3")
-		zqkenv.WireExecForIsolatedProjectWithExtras(cmd, tmpDir)
+		cmd.Dir = tmpDir
+		cmd.Env = object.EnvWithTestRoot(tmpDir)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("workflow add command failed: %v\nOutput: %s", err, string(output))
@@ -224,7 +224,8 @@ func TestWorkflowAddCommand(t *testing.T) {
 		// freshly created milestones depending on listing-index timing under the CLI subprocess.
 		cmd := testkit.ManagedCommand(t, t.Context(), cliBinary, "workflow", "add", bliID2, planID,
 			"--milestone", milestoneID)
-		zqkenv.WireExecForIsolatedProjectWithExtras(cmd, tmpDir)
+		cmd.Dir = tmpDir
+		cmd.Env = object.EnvWithTestRoot(tmpDir)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("workflow add command failed: %v\nOutput: %s", err, string(output))
@@ -272,7 +273,8 @@ func TestWorkflowAdd_InvalidIDLeavesNoOrphansAndCleanError(t *testing.T) {
 	tmpDir := env.TestRoot
 
 	cmd := testkit.ManagedCommand(t, t.Context(), cliBinary, "workflow", "add", "BLI-NOPE-1")
-	zqkenv.WireExecForIsolatedProjectWithExtras(cmd, tmpDir)
+	cmd.Dir = tmpDir
+	cmd.Env = object.EnvWithTestRoot(tmpDir)
 	output, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected error for missing BLI-NOPE-1, got nil; output: %s", string(output))

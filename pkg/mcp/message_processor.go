@@ -27,6 +27,7 @@ type MessageProcessor struct {
 	handler                Handler
 	transport              Transport
 	authenticated          atomic.Bool
+	connState              *mcpConnectionState
 	messagesProcessedTotal atomic.Int64
 	processErrorsTotal     atomic.Int64
 }
@@ -45,6 +46,7 @@ func NewMessageProcessor(server *Server, handler Handler, transport Transport) *
 		server:    server,
 		handler:   handler,
 		transport: transport,
+		connState: newMCPConnectionState(),
 	}
 }
 
@@ -140,13 +142,18 @@ func (mp *MessageProcessor) updateClientConnection(writer *bufio.Writer, format 
 	}
 
 	var currentClientID string
-	_ = concurrency.RunInRLockWithLogger(
-		&mp.server.clientIDMu, LockNameMcpMessageProcessorUpdateClientConnection, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			currentClientID = mp.server.clientID
-			return nil
-		},
-	)
+	if mp.server.multiClient.Load() && mp.connState != nil {
+		currentClientID = mp.connState.getClientID()
+	}
+	if currentClientID == emptyValue {
+		_ = concurrency.RunInRLockWithLogger(
+			&mp.server.clientIDMu, LockNameMcpMessageProcessorUpdateClientConnection, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+			func() error {
+				currentClientID = mp.server.clientID
+				return nil
+			},
+		)
+	}
 
 	if currentClientID == emptyValue {
 		return
@@ -179,6 +186,11 @@ func (mp *MessageProcessor) updateClientConnection(writer *bufio.Writer, format 
 				client.Writer = writer
 				client.Format = format
 				client.LastSeen = time.Now()
+				if mp.connState != nil {
+					if connSec := mp.connState.getSecurityContext(); connSec != nil {
+						client.SecCtx = connSec
+					}
+				}
 				mp.ensureClientQueue(client, writer, format)
 			} else {
 				// Register new client connection
@@ -220,12 +232,17 @@ func (mp *MessageProcessor) registerNewClient(clientID string, writer *bufio.Wri
 		return
 	}
 	queue := mp.server.queueForWriter(writer, format)
+	var connSec *pkgctx.SecurityContext
+	if mp.connState != nil {
+		connSec = mp.connState.getSecurityContext()
+	}
 	mp.server.clients[clientID] = &ClientConnection{
 		ID:       clientID,
 		Writer:   writer,
 		Format:   format,
 		LastSeen: time.Now(),
 		Queue:    queue,
+		SecCtx:   connSec,
 	}
 }
 
@@ -292,7 +309,7 @@ func (mp *MessageProcessor) handleNotification(ctx context.Context, req *JSONRPC
 				err = panicErr
 			}
 		}()
-		_, err = mp.handler.Handle(ctx, req.Method, req.Params)
+		_, err = mp.handler.Handle(mp.attachConnectionContext(ctx), req.Method, req.Params)
 	}()
 
 	var sentinel *NotificationSentinel
@@ -326,6 +343,11 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 			perAccount = cfg.MCPServer.RateLimit.PerAccount
 		}
 		key := mp.server.getRateLimitKey(perAccount)
+		if perAccount && mp.connState != nil {
+			if connSec := mp.connState.getSecurityContext(); connSec != nil && connSec.AccountID != emptyValue {
+				key = connSec.AccountID
+			}
+		}
 		if !rl.Allow(key) {
 			resp := NewErrorResponse(req.ID, RateLimitExceeded, "rate limit exceeded", map[string]any{"retry_after_seconds": 60})
 			return mp.sendResponse(resp, format, writer, nil)
@@ -341,8 +363,12 @@ func (mp *MessageProcessor) handleRequest(ctx context.Context, req *JSONRPCReque
 		}
 	}
 
-	// Extract actor context from _meta in params
-	ctx = ExtractActorContext(ctx, req.Params)
+	// Extract actor context from _meta only in single-client/unauthenticated stdio mode.
+	// In multiClient mode, authenticated connections must never escalate via request _meta.
+	if mp.server == nil || !mp.server.multiClient.Load() {
+		ctx = ExtractActorContext(ctx, req.Params)
+	}
+	ctx = mp.attachConnectionContext(ctx)
 
 	// Execute handler with panic recovery
 	var result any
@@ -484,6 +510,22 @@ func (mp *MessageProcessor) handleElicitationError(req *JSONRPCRequest, elicitat
 		mp.server.traceLogf("[MCP_TRACE] ← Elicitation sent: method=%s%s", req.Method, clientTag)
 	}
 	return nil
+}
+
+// attachConnectionContext binds per-connection identity/security context to ctx.
+func (mp *MessageProcessor) attachConnectionContext(ctx context.Context) context.Context {
+	if mp == nil || mp.connState == nil {
+		return ctx
+	}
+	ctx = withMCPConnectionState(ctx, mp.connState)
+	if connSec := mp.connState.getSecurityContext(); connSec != nil {
+		if mp.server != nil && mp.server.multiClient.Load() {
+			ctx = pkgctx.WithSecurityContext(ctx, connSec)
+		} else if pkgctx.GetSecurityContext(ctx) == nil {
+			ctx = pkgctx.WithSecurityContext(ctx, connSec)
+		}
+	}
+	return ctx
 }
 
 // buildResponse builds a response from result or error

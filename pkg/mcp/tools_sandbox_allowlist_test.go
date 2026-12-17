@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,7 +26,6 @@ func TestAllowlistExecuteBash(t *testing.T) {
 			"wc -l file.txt",         // count lines
 			"grep 'test' myfile.txt", // search
 			"ls file.txt",            // list
-			"make verify",            // build check (required by persona)
 			"true",                   // boolean true (already in ATK as no-op test)
 			"false",                  // boolean false
 		}
@@ -335,4 +336,215 @@ func TestCheckSandboxAllowlist_EscapeDenials(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCheckSandboxAllowlist_FSEC004_ExecEnvPathAndQuoteDifferentials(t *testing.T) {
+	t.Run("arbitrary_exec_flags_and_make_denied", func(t *testing.T) {
+		denied := []string{
+			"go test -exec sh ./...",
+			"go test -exec=/bin/sh ./...",
+			"go test --exec=id ./...",
+			"go build -toolexec=/bin/sh ./cmd/zqk",
+			"go build -toolexec /bin/sh ./cmd/zqk",
+			"go install -toolexec=sh ./...",
+			"go vet -toolexec=sh ./...",
+			"go generate ./...",
+			"rg --pre sh pattern",
+			"rg --pre=sh pattern",
+			"rg pattern --pre=sh",
+			"find . -execdir id ;",
+			"find . -okdir id ;",
+			"find . -delete",
+			"find . -fprint out.txt",
+			"make verify",
+			"make -f evil.mk",
+		}
+		for _, cmd := range denied {
+			t.Run(cmd, func(t *testing.T) {
+				err := checkSandboxAllowlist(cmd)
+				if err == nil {
+					t.Fatalf("checkSandboxAllowlist(%q) = nil, expected ALLOWLIST DENY", cmd)
+				}
+				if !strings.Contains(err.Error(), sandboxDenyPrefix) {
+					t.Fatalf("checkSandboxAllowlist(%q) error = %v, want %q", cmd, err, sandboxDenyPrefix)
+				}
+			})
+		}
+	})
+
+	t.Run("legitimate_rg_and_go_flags_allowed", func(t *testing.T) {
+		allowed := []string{
+			"rg --line-number pattern pkg/",
+			"rg -n -- --pre pkg/",
+			"go test -v -race ./pkg/mcp/...",
+			"go vet ./pkg/mcp/...",
+			"go build ./cmd/zqk",
+		}
+		for _, cmd := range allowed {
+			t.Run(cmd, func(t *testing.T) {
+				if err := checkSandboxAllowlist(cmd); err != nil {
+					t.Fatalf("checkSandboxAllowlist(%q) unexpected error: %v", cmd, err)
+				}
+			})
+		}
+	})
+
+	t.Run("path_qualified_executable_denied", func(t *testing.T) {
+		projRoot := t.TempDir()
+		denied := []string{
+			"./go version",
+			"bin/cat README.md",
+			"/bin/echo hi",
+			"/usr/bin/cat README.md",
+			"sub/git status",
+			"echo hi && ./go version",
+		}
+		for _, cmd := range denied {
+			t.Run(cmd, func(t *testing.T) {
+				err := checkSandboxAllowlist(cmd)
+				if err == nil {
+					t.Fatalf("checkSandboxAllowlist(%q) = nil, expected error for path-qualified executable", cmd)
+				}
+				if !strings.Contains(err.Error(), sandboxDenyPrefix) {
+					t.Fatalf("checkSandboxAllowlist(%q) error = %v, want %q", cmd, err, sandboxDenyPrefix)
+				}
+				if pathErr := checkSandboxCommandPaths(cmd, projRoot, ""); pathErr == nil {
+					t.Fatalf("checkSandboxCommandPaths(%q) = nil, expected error for path-qualified executable", cmd)
+				}
+			})
+		}
+	})
+
+	t.Run("strict_env_allowlist", func(t *testing.T) {
+		allowed := []string{
+			"GOOS=linux go version",
+			"GOARCH=amd64 GOOS=linux CGO_ENABLED=0 go build ./cmd/zqk",
+			"NO_COLOR=1 TZ=UTC LANG=C LC_ALL=C GO111MODULE=on go test ./...",
+		}
+		for _, cmd := range allowed {
+			t.Run("allow_"+cmd, func(t *testing.T) {
+				if err := checkSandboxAllowlist(cmd); err != nil {
+					t.Fatalf("checkSandboxAllowlist(%q) unexpected error: %v", cmd, err)
+				}
+			})
+		}
+
+		denied := []string{
+			"BASH_ENV=/tmp/evil.sh echo hi",
+			"ENV=/tmp/evil.sh echo hi",
+			"PATH=/tmp/evil go version",
+			"CC=/tmp/evil.sh go build ./...",
+			"CXX=/tmp/evil.sh go build ./...",
+			"MAKEFLAGS=--eval=x echo hi",
+			"GOFLAGS=-exec=sh go test ./...",
+			"LD_PRELOAD=/tmp/lib.so echo hi",
+			"LD_LIBRARY_PATH=/tmp/lib echo hi",
+			"DYLD_INSERT_LIBRARIES=/tmp/lib.dylib echo hi",
+			"DYLD_LIBRARY_PATH=/tmp/lib echo hi",
+			"GIT_SSH_COMMAND=evil git status",
+			"ZQK_TEST_BYPASS_AUTH=1 go test ./...",
+			"RIPGREP_CONFIG_PATH=/tmp/rg.conf rg foo",
+			"HOME=/tmp/evil git status",
+		}
+		for _, cmd := range denied {
+			t.Run("deny_"+cmd, func(t *testing.T) {
+				err := checkSandboxAllowlist(cmd)
+				if err == nil {
+					t.Fatalf("checkSandboxAllowlist(%q) = nil, expected env denial", cmd)
+				}
+				if !strings.Contains(err.Error(), sandboxDenyPrefix) {
+					t.Fatalf("checkSandboxAllowlist(%q) error = %v, want %q", cmd, err, sandboxDenyPrefix)
+				}
+			})
+		}
+	})
+
+	t.Run("escaped_quote_and_shell_parser_differentials_denied", func(t *testing.T) {
+		denied := []string{
+			`echo \" ; python3 -c id`,
+			`echo \' ; python3 -c id`,
+			`echo \" > /tmp/pwned`,
+			`echo "foo\\"; python3 -c id`,
+			`echo "unclosed`,
+			`echo 'unclosed`,
+			`echo $'foo\'' ; python3 -c id`,
+			`echo $"foo\"" ; python3 -c id`,
+			"echo hi # '\npython3 -c id '",
+		}
+		for _, cmd := range denied {
+			t.Run(cmd, func(t *testing.T) {
+				err := checkSandboxAllowlist(cmd)
+				if err == nil {
+					t.Fatalf("checkSandboxAllowlist(%q) = nil, expected denial for parser differential", cmd)
+				}
+				if !strings.Contains(err.Error(), sandboxDenyPrefix) {
+					t.Fatalf("checkSandboxAllowlist(%q) error = %v, want %q", cmd, err, sandboxDenyPrefix)
+				}
+			})
+		}
+
+		// Legitimate escaped quotes inside or outside strings must still work cleanly.
+		allowed := []string{
+			`echo "foo\"; still inside"`,
+			`echo \"hello\"`,
+		}
+		for _, cmd := range allowed {
+			t.Run("allow_"+cmd, func(t *testing.T) {
+				if err := checkSandboxAllowlist(cmd); err != nil {
+					t.Fatalf("checkSandboxAllowlist(%q) unexpected error: %v", cmd, err)
+				}
+			})
+		}
+	})
+
+	t.Run("sandboxedBashEnv_strips_dangerous_vars", func(t *testing.T) {
+		base := []string{
+			"PATH=/usr/bin",
+			"HOME=/Users/tester",
+			"BASH_ENV=/tmp/evil.sh",
+			"ENV=/tmp/shinit",
+			"GOFLAGS=-exec=/tmp/evil",
+			"LD_PRELOAD=/tmp/evil.so",
+			"DYLD_INSERT_LIBRARIES=/tmp/evil.dylib",
+			"GIT_SSH_COMMAND=evil",
+			"GIT_CONFIG_PARAMETERS='alias.x=!id'",
+			"ZQK_TEST_BYPASS_AUTH=1",
+			"ZQK_API_KEY=secret",
+			"ZQK_MCP_STDIO_TOKEN=secret",
+			"RIPGREP_CONFIG_PATH=/tmp/rg",
+			"LESSOPEN=|/tmp/evil",
+			"PROMPT_COMMAND=id",
+		}
+		got := sandboxedBashEnv(base)
+		joined := strings.Join(got, "\n")
+		forbiddenPrefixes := []string{
+			"BASH_ENV=",
+			"ENV=",
+			"GOFLAGS=",
+			"LD_PRELOAD=",
+			"DYLD_INSERT_LIBRARIES=",
+			"GIT_SSH_COMMAND=",
+			"GIT_CONFIG_PARAMETERS=",
+			"ZQK_TEST_BYPASS_AUTH=",
+			"ZQK_API_KEY=",
+			"ZQK_MCP_STDIO_TOKEN=",
+			"RIPGREP_CONFIG_PATH=",
+			"LESSOPEN=",
+			"PROMPT_COMMAND=",
+		}
+		for _, entry := range got {
+			for _, pfx := range forbiddenPrefixes {
+				if strings.HasPrefix(entry, pfx) {
+					t.Errorf("sandboxedBashEnv failed to strip %q (got %q)", pfx, entry)
+				}
+			}
+		}
+		if !strings.Contains(joined, "PATH=/usr/bin") || !strings.Contains(joined, "HOME=/Users/tester") {
+			t.Errorf("sandboxedBashEnv stripped safe vars: %v", got)
+		}
+		if !strings.Contains(joined, "GIT_CONFIG_GLOBAL="+os.DevNull) {
+			t.Errorf("sandboxedBashEnv missing GIT_CONFIG_GLOBAL=%s", os.DevNull)
+		}
+		_ = filepath.Base
+	})
 }

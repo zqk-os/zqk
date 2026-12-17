@@ -495,7 +495,12 @@ func collectActiveRefFields(precondition string) []string {
 // checkTDDTestRedPhase verifies that a backlog_item links to criteria
 // and that all of those criteria are linked to at least one test_case in ready/active status.
 func (gv *GoValidator) checkTDDTestRedPhase(obj map[string]any, options *ValidationOptions) bool {
-	if options == nil || options.ObjectStatusLookup == nil || options.DependentsLookup == nil {
+	if options == nil || options.ObjectStatusLookup == nil {
+		return false
+	}
+	// DependentsLookup preferred; ObjectLookup enables forward test_case_refs on criteria
+	// when reverse-index timing is flaky across parallel scenario e2e harnesses.
+	if options.DependentsLookup == nil && options.ObjectLookup == nil {
 		return false
 	}
 
@@ -505,25 +510,49 @@ func (gv *GoValidator) checkTDDTestRedPhase(obj map[string]any, options *Validat
 	}
 
 	for _, critID := range critIDs {
-		deps := options.DependentsLookup(critID)
-		hasTest := false
-		for _, depID := range deps {
-			if strings.HasPrefix(depID, "TST-") {
-				status, err := options.ObjectStatusLookup(depID)
-				if err == nil {
-					status = strings.ToLower(strings.TrimSpace(status))
-					if isTestCaseReadyStatus(status) {
-						hasTest = true
-						break
-					}
-				}
-			}
-		}
-		if !hasTest {
+		if !gv.criteriaHasReadyTestCase(critID, options) {
 			return false
 		}
 	}
 	return true
+}
+
+// criteriaHasReadyTestCase reports whether critID is bound to a ready/active test_case
+// via forward test_case_refs (ObjectLookup) or reverse dependents (DependentsLookup).
+func (gv *GoValidator) criteriaHasReadyTestCase(critID string, options *ValidationOptions) bool {
+	if options == nil || options.ObjectStatusLookup == nil || strings.TrimSpace(critID) == "" {
+		return false
+	}
+
+	ready := func(tcID string) bool {
+		if !strings.HasPrefix(tcID, "TST-") {
+			return false
+		}
+		status, err := options.ObjectStatusLookup(tcID)
+		if err != nil {
+			return false
+		}
+		return isTestCaseReadyStatus(status)
+	}
+
+	if options.ObjectLookup != nil {
+		if critObj, err := options.ObjectLookup(critID); err == nil && critObj != nil {
+			for _, tcID := range gv.extractIDsFromField(critObj, "test_case_refs") {
+				if ready(tcID) {
+					return true
+				}
+			}
+		}
+	}
+
+	if options.DependentsLookup != nil {
+		for _, depID := range options.DependentsLookup(critID) {
+			if ready(depID) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // checkCriteriaLinkedToActiveTestCase verifies that a criterion is linked to at least one test_case in an active/ready state.

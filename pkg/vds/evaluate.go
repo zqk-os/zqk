@@ -7,6 +7,17 @@ import (
 	"github.com/zqk-os/zqk/pkg/paths"
 )
 
+const (
+	// VerdictPass indicates all structural and predicate checks passed (with commands executed if applicable).
+	VerdictPass = "PASS"
+	// VerdictFail indicates one or more structural checks or predicates failed.
+	VerdictFail = "FAIL"
+	// VerdictWaived indicates a human-authored waiver covers this evaluation.
+	VerdictWaived = "WAIVED"
+	// VerdictPassEvidenceOnly indicates command-based predicates matched evidence references only while run_commands=false.
+	VerdictPassEvidenceOnly = "PASS_EVIDENCE_ONLY"
+)
+
 // CheckItem is one fluent checklist row agents can scan quickly.
 type CheckItem struct {
 	ID     string `json:"id"`
@@ -19,7 +30,7 @@ type ChunkResult struct {
 	ChunkID      string            `json:"chunk_id"`
 	Stage        string            `json:"stage"`
 	Claim        string            `json:"claim"`
-	Verdict      string            `json:"verdict"` // PASS | FAIL | WAIVED
+	Verdict      string            `json:"verdict"` // PASS | PASS_EVIDENCE_ONLY | FAIL | WAIVED
 	Checklist    []CheckItem       `json:"checklist"`
 	Predicates   []PredicateResult `json:"predicates"`
 	NextActions  []string          `json:"next_actions,omitempty"`
@@ -36,9 +47,10 @@ type Report struct {
 	GlossaryTermRef        string        `json:"glossary_term_ref,omitempty"`
 	GlossaryAcronymRef     string        `json:"glossary_acronym_ref,omitempty"`
 	GlossaryResolvedBy     string        `json:"glossary_resolved_by,omitempty"`
-	Verdict                string        `json:"verdict"` // PASS | FAIL | WAIVED
+	Verdict                string        `json:"verdict"` // PASS | PASS_EVIDENCE_ONLY | FAIL | WAIVED
 	Tone                   string        `json:"tone"`
 	Culture                []string      `json:"culture"`
+	Warnings               []string      `json:"warnings,omitempty"`
 	SpineProfileID         string        `json:"spine_profile_id,omitempty"`
 	CustomizationID        string        `json:"customization_profile_id,omitempty"`
 	TestMode               string        `json:"test_execution_mode,omitempty"`
@@ -87,15 +99,19 @@ func Evaluate(ctx context.Context, chunks []Chunk, spine *SpineProfile, cust *Cu
 
 	allPass := true
 	anyWaived := false
+	anyEvidenceOnly := false
 	var globalNext []string
 
 	for _, ch := range chunks {
 		cr := evaluateChunk(ctx, ch, spine, doneVals, opt)
 		rep.Chunks = append(rep.Chunks, cr)
 		switch cr.Verdict {
-		case "PASS":
+		case VerdictPass:
 			// ok
-		case "WAIVED":
+		case VerdictPassEvidenceOnly:
+			anyEvidenceOnly = true
+			globalNext = append(globalNext, cr.NextActions...)
+		case VerdictWaived:
 			anyWaived = true
 		default:
 			allPass = false
@@ -105,12 +121,15 @@ func Evaluate(ctx context.Context, chunks []Chunk, spine *SpineProfile, cust *Cu
 	}
 
 	switch {
-	case allPass && anyWaived:
-		rep.Verdict = "WAIVED"
-	case allPass:
-		rep.Verdict = "PASS"
+	case !allPass:
+		rep.Verdict = VerdictFail
+	case anyWaived:
+		rep.Verdict = VerdictWaived
+	case anyEvidenceOnly:
+		rep.Verdict = VerdictPassEvidenceOnly
+		rep.Warnings = append(rep.Warnings, "run_commands=false: command-based predicates matched evidence references only and were not executed; re-run with --run-commands for an unqualified PASS")
 	default:
-		rep.Verdict = "FAIL"
+		rep.Verdict = VerdictPass
 	}
 	rep.NextActions = uniqStrings(globalNext)
 	rep.AgentBrief = RenderAgentBrief(rep)
@@ -182,22 +201,36 @@ func evaluateChunk(ctx context.Context, ch Chunk, spine *SpineProfile, doneVals 
 
 	// Predicates — this command is the independent verifier (fluent re-run).
 	predPass := true
+	evidenceOnly := false
 	for _, p := range ch.DSLChecks {
 		pr := EvalPredicate(ctx, p, ch, opt)
-		cr.Predicates = append(cr.Predicates, pr)
-		if pr.Skipped && !pr.OK {
+		if pr.Skipped && pr.OK && !opt.RunCommands {
+			if isDeferredCommandPredicate(pr.Predicate) {
+				pr.OK = false
+				pr.Detail = pr.Detail + " (cannot pass vds evaluate while run_commands=false)"
+				if !waiver {
+					predPass = false
+				}
+			} else if isEvidenceOnlyCommandPredicate(pr.Predicate) {
+				evidenceOnly = true
+			}
+		} else if pr.Skipped && !pr.OK {
 			if !waiver {
 				predPass = false
 			}
 		} else if !pr.OK {
 			predPass = false
 		}
+		cr.Predicates = append(cr.Predicates, pr)
 	}
 	if len(ch.DSLChecks) > 0 {
-		if predPass || waiver {
-			ok("predicates", "all dsl_checks passed (or waived)")
-		} else {
+		switch {
+		case !predPass && !waiver:
 			fail("predicates", "one or more dsl_checks failed — see predicates[]")
+		case evidenceOnly && !waiver:
+			ok("predicates", "command-based dsl_checks matched evidence only (run_commands=false)")
+		default:
+			ok("predicates", "all dsl_checks passed (or waived)")
 		}
 	}
 
@@ -216,12 +249,15 @@ func evaluateChunk(ctx context.Context, ch Chunk, spine *SpineProfile, doneVals 
 	}
 
 	if !pass || (!predPass && !waiver) {
-		cr.Verdict = "FAIL"
+		cr.Verdict = VerdictFail
 		cr.NextActions = suggestNext(ch, cr.Predicates, opt)
 	} else if waiver {
-		cr.Verdict = "WAIVED"
+		cr.Verdict = VerdictWaived
+	} else if evidenceOnly {
+		cr.Verdict = VerdictPassEvidenceOnly
+		cr.NextActions = append(cr.NextActions, "Re-run with --run-commands to execute command-based predicates for chunk "+ch.ChunkID)
 	} else {
-		cr.Verdict = "PASS"
+		cr.Verdict = VerdictPass
 		if iv != "yes" {
 			cr.NextActions = append(cr.NextActions, "Persist independent_verify=yes for chunk "+ch.ChunkID)
 		}
@@ -229,6 +265,21 @@ func evaluateChunk(ctx context.Context, ch Chunk, spine *SpineProfile, doneVals 
 	_ = spine // reserved for future contract validation
 	cr.Checklist = checks
 	return cr
+}
+
+func isDeferredCommandPredicate(pred string) bool {
+	name, _, _ := strings.Cut(strings.TrimSpace(pred), ":")
+	return strings.TrimSpace(name) == "command_exit_code"
+}
+
+func isEvidenceOnlyCommandPredicate(pred string) bool {
+	name, _, _ := strings.Cut(strings.TrimSpace(pred), ":")
+	switch strings.TrimSpace(name) {
+	case "tests_ok_per_customization", "security_gate_ok_or_na", "performance_gate_ok_or_na":
+		return true
+	default:
+		return false
+	}
 }
 
 func stageGateOK(ch Chunk, doneVals []string) (bool, string) {
@@ -307,7 +358,7 @@ func uniqStrings(in []string) []string {
 
 // Passed reports whether the report is an acceptable done signal.
 func (r *Report) Passed() bool {
-	return r != nil && (r.Verdict == "PASS" || r.Verdict == "WAIVED")
+	return r != nil && (r.Verdict == VerdictPass || r.Verdict == VerdictWaived || r.Verdict == VerdictPassEvidenceOnly)
 }
 
 // PassedChunkIDs returns chunk ids with verdict PASS or WAIVED (for --apply-verify).
@@ -317,7 +368,7 @@ func (r *Report) PassedChunkIDs() []string {
 	}
 	var out []string
 	for _, c := range r.Chunks {
-		if c.Verdict == "PASS" || c.Verdict == "WAIVED" {
+		if c.Verdict == VerdictPass || c.Verdict == VerdictWaived {
 			out = append(out, c.ChunkID)
 		}
 	}

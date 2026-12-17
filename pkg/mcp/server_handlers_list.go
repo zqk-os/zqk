@@ -316,10 +316,8 @@ func (s *Server) handlePromptsGet(ctx context.Context, _ string, params json.Raw
 
 	// Get agent roles from security context for role-aware prompts
 	var agentRoles []string
-	if s.secCtx != nil {
-		if secCtx, ok := s.secCtx.(interface{ GetRoles() []string }); ok {
-			agentRoles = secCtx.GetRoles()
-		}
+	if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
+		agentRoles = secCtx.GetRoles()
 	}
 	if len(agentRoles) == 0 {
 		agentRoles = []string{defaultViewerRole} // default
@@ -356,7 +354,7 @@ func (s *Server) handlePromptsGet(ctx context.Context, _ string, params json.Raw
 						},
 						"limit": 1,
 					}
-					secCtx, _ := s.secCtx.(*pkgctx.SecurityContext)
+					secCtx := s.effectiveSecurityContext(ctx)
 					if secCtx == nil {
 						secCtx = pkgctx.NewSystemSecurityContext()
 					}
@@ -376,8 +374,8 @@ func (s *Server) handlePromptsGet(ctx context.Context, _ string, params json.Raw
 
 	// Create role prompt renderer for loading prompts from role objects
 	var promptRenderer *RolePromptRenderer
-	if generator != nil && s.secCtx != nil {
-		if secCtx, ok := s.secCtx.(interface{ GetRoles() []string }); ok {
+	if generator != nil {
+		if secCtx := s.effectiveSecurityContext(ctx); secCtx != nil {
 			roles := secCtx.GetRoles()
 			if len(roles) == 0 {
 				roles = []string{defaultViewerRole}

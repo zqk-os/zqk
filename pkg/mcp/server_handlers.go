@@ -118,12 +118,12 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 	}
 
 	// Setup client ID and sequence tracking
-	clientID := s.setupClientID(initParams)
+	clientID := s.setupClientIDWithContext(ctx, initParams)
 	sequenceID := s.getOrCreateSequenceID()
 	s.recordConnectionEvent(sequenceID, clientID, initParams)
 
 	// Extract client information from initialization parameters
-	clientInfo := extractClientInfoFromInitParams(initParams)
+	clientInfo := s.extractClientInfo(initParams)
 
 	// Handle authentication flow (account resolution, credential validation, elicitation)
 	clientInfo, accountID, err := s.handleAuthenticationFlow(ctx, clientID, clientInfo, initParams)
@@ -171,11 +171,14 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 	_ = getExpectedProfile(agentConfig, rolesForProfile, defaultContext)                                                 // Store for future use
 
 	// Configure client capabilities (allowed formats, etc.)
-	s.configureClientCapabilities(initParams)
+	s.configureClientCapabilitiesWithContext(ctx, initParams)
 
-	// Use this client's security context for tool registration so CLI discovery is filtered by role/permissions.
-	// Without this, BootstrapCLITools would use the server's default secCtx and all clients would see the same tools.
-	s.SetSecurityContext(secCtx)
+	// In single-client stdio mode, store secCtx on the Server for CLI discovery and handlers.
+	// In multiClient mode, secCtx stays isolated per connection on mcpConnectionState and
+	// must never clobber shared Server.secCtx across concurrent connections.
+	if !s.multiClient.Load() {
+		s.SetSecurityContext(secCtx)
+	}
 
 	// Fail closed on invalid MCP tool profile (e.g. invalid ZQK_MCP_PROFILE or config profile)
 	if _, err := s.ValidateToolProfile(); err != nil {
@@ -189,7 +192,13 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 	// In multiClient TCP/TLS daemon mode, prepareReinitialization() preserves the shared tool/resource
 	// registry across connections; skipping redundant full-CAS re-scans once initialized keeps repeat
 	// feed steer/wake/doctor probes sub-millisecond instead of blowing probe timeouts (GH-3025).
-	if !s.multiClient.Load() || !s.initialized.Load() || s.getToolCount() == 0 {
+	if s.multiClient.Load() {
+		s.registerToolsMu.Lock()
+		if !s.initialized.Load() || s.getToolCount() == 0 {
+			s.registerToolsAndResources(secCtx)
+		}
+		s.registerToolsMu.Unlock()
+	} else {
 		s.registerToolsAndResources(secCtx)
 	}
 

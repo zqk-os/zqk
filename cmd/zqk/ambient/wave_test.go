@@ -41,12 +41,7 @@ func getWaveCLIBinary(t *testing.T) string {
 }
 
 func envWithTestRoot(testRoot string) []string {
-	env := zqkenv.SubprocessEnvironWithTestRoot(testRoot)
-	env = append(env, zqkenv.TestBypassAuth().Name()+"=1")
-	env = append(env, zqkenv.APIKey().Name()+"="+pkgctx.TestHarnessAccountID)
-	env = append(env, zqkenv.AdminAssignment("TEST_BYPASS_AUTH", "1"))
-	env = append(env, zqkenv.AdminBrandKey("API_KEY")+"="+pkgctx.TestHarnessAccountID)
-	return env
+	return testkit.SubprocessEnvWithHarnessKey(testRoot)
 }
 
 func TestNewWaveCmd(t *testing.T) {

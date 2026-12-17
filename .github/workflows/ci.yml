@@ -201,6 +201,29 @@ jobs:
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: go vet ./...
 
+      - name: Verify Unit Test Matrix Completeness
+        if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 - << 'PY'
+          import re, subprocess, sys
+          text = open(".github/workflows/ci.yml", encoding="utf-8").read()
+          m = re.search(r"(?m)^  unit-tests:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)", text, re.S)
+          if not m:
+              print("unit-tests job not found in .github/workflows/ci.yml", file=sys.stderr)
+              sys.exit(1)
+          covered = set(re.findall(r"\./pkg/([a-zA-Z0-9_.-]+)", m.group(1)))
+          pkgs = subprocess.check_output(["go", "list", "./pkg/..."], text=True).splitlines()
+          missing = sorted({
+              p.removeprefix("github.com/zqk-os/zqk/pkg/").split("/", 1)[0]
+              for p in pkgs
+              if p.startswith("github.com/zqk-os/zqk/pkg/")
+          } - covered)
+          if missing:
+              print("unit-tests matrix omits top-level pkg/* packages:", ", ".join(missing), file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified all {len(covered)} top-level pkg/* trees are covered by unit-tests matrix.")
+          PY
+
       - name: Compile Product Binary
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: make compile-bin
@@ -383,6 +406,10 @@ jobs:
               ./pkg/router/... ./pkg/scaffold/... ./pkg/service/... ./pkg/steer/...
               ./pkg/studio/... ./pkg/supervision/... ./pkg/system/... ./pkg/traversal/...
               ./pkg/tui/... ./pkg/vector/... ./pkg/packaging/...
+              ./pkg/antigaming/... ./pkg/broker/... ./pkg/configsync/...
+              ./pkg/guard/... ./pkg/outboundguard/... ./pkg/refactor/...
+              ./pkg/sessionpaging/... ./pkg/strategicalign/... ./pkg/stringutil/...
+              ./pkg/teleology/... ./pkg/testutil/...
           - suite: storage
             packages: >-
               ./pkg/storage/...
@@ -391,7 +418,10 @@ jobs:
               $(go list ./cmd/... | grep -vE '/cmd/zqk/(system|object|workflow|agent)(/|$)')
           - suite: cli-commands-core
             packages: >-
-              ./cmd/zqk/system/... ./cmd/zqk/object/... ./cmd/zqk/workflow/... ./cmd/zqk/agent/...
+              ./cmd/zqk/object/... ./cmd/zqk/workflow/... ./cmd/zqk/agent/...
+          - suite: cli-commands-system
+            packages: >-
+              ./cmd/zqk/system/...
           - suite: objects-and-specs
             packages: >-
               ./pkg/objects/... ./pkg/objectcreate/... ./pkg/objectget/...
@@ -494,30 +524,12 @@ jobs:
             echo "- **reason:** \`${{ steps.impact.outputs.reason }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Hash the code this suite verifies
-        id: suite-hash
-        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
-        run: |
-          set -euo pipefail
-          hash=$(python3 scripts/open-core/suite-source-hash.py ${{ matrix.packages }})
-          echo "hash=$hash" >> "$GITHUB_OUTPUT"
-          echo "Suite ${{ matrix.suite }} source hash $hash"
-
-      - name: Restore full-run coverage for this source
-        id: suite-cache
-        if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true' && inputs.force_run != true
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: coverage-${{ matrix.suite }}.out
-          key: unit-suite-${{ matrix.suite }}-${{ steps.suite-hash.outputs.hash }}
-
       - name: Run Partitioned Unit Tests
         id: suite-run
         if: needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
         env:
           GOTMPDIR: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
-          FORCE_RUN: ${{ inputs.force_run == true }}
         run: |
           set -euo pipefail
           # Record an impacted-shard marker so consolidate-coverage can distinguish
@@ -529,32 +541,10 @@ jobs:
             echo
             echo "- **impacted:** \`true\`"
             echo "- **reason:** \`${{ steps.impact.outputs.reason }}\`"
+            echo "- **mode:** \`full\`"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          # Same source as a previous full run: compile the suite and execute
-          # tests named TestSmoke. The coverage profile restored above is the
-          # last full measurement of this exact source.
-          if [ "$FORCE_RUN" != "true" ] && [ "${{ steps.suite-cache.outputs.cache-hit }}" = "true" ] && [ -s "coverage-${{ matrix.suite }}.out" ]; then
-            echo "mode=smoke" >> "$GITHUB_OUTPUT"
-            echo "Mode: smoke. This suite's source is unchanged." >> "$GITHUB_STEP_SUMMARY"
-            go test -short -count=1 -timeout 8m -run 'TestSmoke' ${{ matrix.packages }}
-          else
-            echo "mode=full" >> "$GITHUB_OUTPUT"
-            if [ "$FORCE_RUN" = "true" ]; then
-              echo "Mode: full (force_run=true bypassed suite cache)." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "Mode: full. Source changed, or this source has no cached full run." >> "$GITHUB_STEP_SUMMARY"
-            fi
-            go test -short -timeout 15m -coverprofile="coverage-${{ matrix.suite }}.out" ${{ matrix.packages }}
-          fi
-
-      - name: Save full-run coverage for this source
-        if: success() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true' && steps.suite-run.outputs.mode == 'full'
-        continue-on-error: true
-        uses: actions/cache/save@v6.1.0
-        with:
-          path: coverage-${{ matrix.suite }}.out
-          key: unit-suite-${{ matrix.suite }}-${{ steps.suite-hash.outputs.hash }}
+          go test -short -count=1 -timeout 25m -coverprofile="coverage-${{ matrix.suite }}.out" ${{ matrix.packages }}
 
       - name: Generate Unit Test Coverage Summary
         if: always() && needs.changes.outputs.code == 'true' && steps.impact.outputs.impacted == 'true'
@@ -1012,14 +1002,11 @@ jobs:
           key: ci-stage-integration-tests-${{ steps.stage-hash.outputs.hash }}
 
 
-  # Studio signal, not a merge gate. Runs beside the unit matrix so a race
-  # report is captured without sitting on build or integration.
-  # Storage and scheduler stay on their unit shards; racing those trees again
-  # would take a runner for the whole shard and lengthen the queue.
+  # Gating race-detector sweep across concurrency-sensitive and hot kernel packages.
   race-hot-packages:
     name: Race (hot packages)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     needs: [changes]
     steps:
       - name: Skip (no code changes)
@@ -1068,10 +1055,20 @@ jobs:
         if: needs.changes.outputs.code == 'true' && steps.stage-cache.outputs.cache-hit != 'true'
         run: |
           set -o pipefail
-          go test -race -count=1 -timeout=15m \
+          # Scoped to Cycle 1 race-clean hot packages; pkg/storage and pkg/scheduler
+          # carry pre-existing Cycle 2 concurrency hardening debt
+          # (pkg/storage IOQueueManager/ChangeNotification race;
+          # pkg/scheduler TriggerQueue race & deadlock).
+          go test -race -count=1 -timeout=25m \
+            ./pkg/observer/... \
+            ./pkg/daemon/... \
+            ./pkg/agentfeed/... \
+            ./pkg/broker/... \
+            ./pkg/coordination/... \
+            ./pkg/mcp/... \
             ./pkg/concurrency/... \
             ./pkg/circuitbreaker/... \
-            ./pkg/mcp/... \
+            ./pkg/validation/... \
             2>&1 | tee race.log
 
       - name: Write stage pass-receipt
@@ -1095,7 +1092,7 @@ jobs:
             echo "### Race (hot packages)"
             echo "Job status: ${{ job.status }}"
             echo
-            echo 'Not a required check. concurrency, circuitbreaker, and mcp only.'
+            echo 'Covered packages: observer, daemon, agentfeed, broker, coordination, mcp, concurrency, circuitbreaker, validation.'
             echo
             echo '```'
             tail -n 40 race.log 2>/dev/null || true

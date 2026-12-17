@@ -100,13 +100,19 @@ func runSubscriberLoop(ctx context.Context, logger logging.Logger, tcpAddr, root
 
 	logging.Fluent(logger).Info("Connected to MCP daemon. Initializing...").Log()
 
+	caps := map[string]any{}
+	if root := cli.ResolveProjectRoot("."); root != "" {
+		if tok := mcp.ReadLoopbackDaemonToken(root); tok != "" {
+			caps["daemon_token"] = tok
+		}
+	}
 	initMsg := map[string]any{
 		"jsonrpc":              "2.0",
 		objects.FieldKeyID:     1,
 		objects.FieldKeyMethod: "initialize",
 		"params": map[string]any{
 			"protocolVersion":            "2024-11-05",
-			objects.FieldKeyCapabilities: map[string]any{},
+			objects.FieldKeyCapabilities: caps,
 			"clientInfo":                 map[string]any{objects.FieldKeyName: mcp.IDEProxySubscriberClientID, objects.FieldKeyVersion: "1.0"},
 		},
 	}

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -181,6 +182,11 @@ func runVDSEvaluate(cmd *cobra.Command, args []string) error {
 					Int("chunks_updated", n).
 					String("path", chunksPath).
 					Log()
+			} else if rep.Verdict == vds.VerdictPassEvidenceOnly {
+				logging.Fluent(logging.GetLoggerFromProfile(proc.Context().Profile)).
+					Warn("vds: --apply-verify skipped PASS_EVIDENCE_ONLY chunks; re-run with --run-commands").
+					String("path", chunksPath).
+					Log()
 			}
 		}
 
@@ -188,8 +194,12 @@ func runVDSEvaluate(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if !rep.Passed() {
-			return errfmt.Errorf("vds evaluate: %s — %d chunk(s) failed (%s)",
+			msg := fmt.Sprintf("vds evaluate: %s — %d chunk(s) failed (%s)",
 				rep.Verdict, len(rep.FailedChunkIDs), strings.Join(rep.FailedChunkIDs, ", "))
+			if !runCmds && reportHasSkippedFailure(rep) {
+				msg += "; re-run with --run-commands to execute deferred command checks"
+			}
+			return errfmt.Errorf("%s", msg)
 		}
 		return nil
 	})(cmd, args)
@@ -327,4 +337,18 @@ func persistVDSReport(projectRoot string, rep *vds.Report) error {
 		return err
 	}
 	return fileutil.WriteFile(path, append(b, '\n'), paths.FilePerm644)
+}
+
+func reportHasSkippedFailure(rep *vds.Report) bool {
+	if rep == nil {
+		return false
+	}
+	for _, ch := range rep.Chunks {
+		for _, pr := range ch.Predicates {
+			if pr.Skipped && !pr.OK {
+				return true
+			}
+		}
+	}
+	return false
 }

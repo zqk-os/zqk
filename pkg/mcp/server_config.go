@@ -222,6 +222,9 @@ func expandEnvVars(s string) string {
 // SaveMCPConfig saves the MCP server configuration back to .zqk/mcp/config.yaml
 func SaveMCPConfig(projectRoot string, config *ServerConfig) error {
 	configPath := paths.MCPConfigPath(projectRoot)
+	if err := fileutil.EnsureDir(filepath.Dir(configPath)); err != nil {
+		return err
+	}
 	data, err := yaml.Marshal(config)
 	if err != nil {
 		return err

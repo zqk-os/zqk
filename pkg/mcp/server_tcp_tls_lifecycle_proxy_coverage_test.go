@@ -222,21 +222,27 @@ func TestDeep7_ServerInitHelpers_AuthenticationFlows(t *testing.T) {
 		t.Error("expected unauthenticated error in multiClient mode")
 	}
 
-	// 2. multiClient mode with trusted loopback adapter (feedSteerProbeClientID)
+	// 2. multiClient mode with trusted loopback adapter name (feedSteerProbeClientID) WITHOUT token -> rejected fail-closed
 	var trustedParams InitializeParams
 	trustedParams.ClientInfo.Name = feedSteerProbeClientID
 	trustedParams.ClientInfo.Version = "1.0"
 	trustedInfo := map[string]any{"name": feedSteerProbeClientID}
-	_, accID, err := s.handleAuthenticationFlow(ctx, "", trustedInfo, trustedParams)
-	if err != nil || accID != SystemAccountID {
-		t.Errorf("trusted adapter failed: %v, %s", err, accID)
+	if _, _, err := s.handleAuthenticationFlow(ctx, "", trustedInfo, trustedParams); err == nil {
+		t.Error("expected unauthenticated error for loopback adapter name without token")
 	}
 
-	// 3. multiClient mode with accountID already supplied and trusted adapter
+	// 2b. multiClient mode with trusted loopback adapter AND verified loopback token -> SystemAccountID
+	s.SetLoopbackToken("deep7-loopback-secret")
+	trustedParams.Capabilities = map[string]any{clientInfoDaemonTok: "deep7-loopback-secret"}
+	_, accID, err := s.handleAuthenticationFlow(ctx, "", trustedInfo, trustedParams)
+	if err != nil || accID != SystemAccountID {
+		t.Errorf("trusted adapter with token failed: %v, %s", err, accID)
+	}
+
+	// 3. multiClient mode with arbitrary accountID supplied and loopback adapter token -> rejected
 	trustedInfoWithAcc := map[string]any{"name": feedSteerProbeClientID, clientInfoAccountID: "ACC-CUSTOM"}
-	_, accID2, err := s.handleAuthenticationFlow(ctx, "ACC-CUSTOM", trustedInfoWithAcc, trustedParams)
-	if err != nil || accID2 != "ACC-CUSTOM" {
-		t.Errorf("trusted adapter with account failed: %v, %s", err, accID2)
+	if _, _, err := s.handleAuthenticationFlow(ctx, "ACC-CUSTOM", trustedInfoWithAcc, trustedParams); err == nil {
+		t.Error("expected error when loopback adapter token attempts to assume arbitrary account_id")
 	}
 
 	// 4. multiClient mode with accountID already supplied but UNTRUSTED adapter without credentials

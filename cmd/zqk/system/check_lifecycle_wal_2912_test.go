@@ -21,6 +21,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/lifecycle"
 	"github.com/zqk-os/zqk/pkg/migration/parser"
+	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -39,6 +40,13 @@ import (
 func TestCheckLifecycleWALConsistency_StaleCacheSelfHealsAndGenuineMismatchStillFails_Issue2912(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("ZQK_TEST_ROOT", root)
+	objectidcache.StopObjectIDCachePersistForTest("")
+	if meta := GetGlobalObjectIDCache().GetMetadata(); meta != nil {
+		GetGlobalObjectIDCache().ClearInMemoryCache(meta.ProjectRoot)
+	}
+	t.Cleanup(func() {
+		objectidcache.TeardownObjectIDCacheTestRoot(root)
+	})
 	defer lifecycle.InvalidateWALStatusCache(root)
 
 	kind := objects.KindSchedulerJob

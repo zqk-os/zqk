@@ -109,6 +109,7 @@ func TestSupplyChain_PayloadLeakGuard_NegativeBoundary(t *testing.T) {
 	// 1. Verify that current repository tree passes cleanly
 	passCmd := testkit.ManagedCommand(t, t.Context(), "bash", gateScript)
 	passCmd.Dir = repoRoot
+	passCmd.Env = testkit.SubprocessEnvWithZqkBinary(t, repoRoot, nil)
 	passOut, passErr := passCmd.CombinedOutput()
 	assert.NoError(t, passErr, "repository root must pass public release payload check: %s", string(passOut))
 	assert.Contains(t, string(passOut), "RESULT=PASS", "payload check output must report RESULT=PASS")

@@ -15,13 +15,18 @@ import (
 	"math/big"
 	"net"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"gopkg.in/yaml.v3"
 )
 
 func TestIsLoopbackAddr(t *testing.T) {
@@ -259,8 +264,10 @@ func TestServeTCP_LoopbackRefusesInitializeWithoutCredentialsThenToolsList(t *te
 	s.RequestShutdown("test complete")
 }
 
-func TestServeTCP_LoopbackAllowsNamedIDEAdapterWithoutCredentials(t *testing.T) {
+func TestServeTCP_LoopbackAllowsNamedIDEAdapterWithVerifiedToken(t *testing.T) {
 	s := NewServer()
+	const tok = "test-loopback-adapter-secret-token"
+	s.SetLoopbackToken(tok)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -284,6 +291,9 @@ func TestServeTCP_LoopbackAllowsNamedIDEAdapterWithoutCredentials(t *testing.T) 
 		objects.FieldKeyMethod: "initialize",
 		"params": InitializeParams{
 			ProtocolVersion: "2024-11-05",
+			Capabilities: map[string]any{
+				clientInfoDaemonTok: tok,
+			},
 			ClientInfo: struct {
 				Name    string `json:"name"`
 				Version string `json:"version"`
@@ -307,7 +317,7 @@ func TestServeTCP_LoopbackAllowsNamedIDEAdapterWithoutCredentials(t *testing.T) 
 		t.Fatalf("failed to parse initialize response: %v, raw=%s", err, string(initRespLine))
 	}
 	if _, hasErr := initResp["error"]; hasErr {
-		t.Fatalf("named ide-adapter initialize should succeed on loopback TCP: %s", string(initRespLine))
+		t.Fatalf("named ide-adapter initialize with verified daemon token should succeed on loopback TCP: %s", string(initRespLine))
 	}
 	if _, hasResult := initResp["result"]; !hasResult {
 		t.Fatalf("expected initialize result for %s: %s", IDEProxySubscriberClientID, string(initRespLine))
@@ -686,10 +696,11 @@ func TestHandleInitialize_MultiClientSkipsRedundantRegistrationAndProbeTimeout(t
 	root := t.TempDir()
 	s := NewServer()
 	s.SetProjectRoot(root)
+	s.SetLoopbackToken("test-probe-token")
 	s.multiClient.Store(true)
 	s.ensureServerInitialized()
 
-	initParams := json.RawMessage(`{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"` + feedSteerProbeClientID + `","version":"1.0"}}`)
+	initParams := json.RawMessage(`{"protocolVersion":"2024-11-05","capabilities":{"daemon_token":"test-probe-token"},"clientInfo":{"name":"` + feedSteerProbeClientID + `","version":"1.0"}}`)
 
 	// First initialize registers built-in tools and marks the multi-client server initialized.
 	res1, err := s.handleInitialize(context.Background(), "initialize", initParams)
@@ -733,3 +744,291 @@ func TestHandleInitialize_MultiClientSkipsRedundantRegistrationAndProbeTimeout(t
 }
 
 // tdd refresh
+
+func TestServeTCP_RefusesSpoofedLoopbackAdapterWithoutToken(t *testing.T) {
+	for _, spoofedName := range []string{IDEProxySubscriberClientID, "cursor-ide-proxy", feedSteerProbeClientID} {
+		t.Run(spoofedName, func(t *testing.T) {
+			s := NewServer()
+			s.RegisterTool("privileged_probe_tool", "Privileged tool", nil, func(_ context.Context, _ map[string]any) (any, error) {
+				return "secret", nil
+			})
+
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			addr := ln.Addr().String()
+			_ = ln.Close()
+
+			goroutinelabels.NewGoroutine("test_mcp_tcp_spoof_loopback", "run test MCP TCP server").
+				StartSimple(func() {
+					_ = s.ServeTCP(addr)
+				})
+			defer s.RequestProcessShutdown("test complete")
+
+			conn := dialLoopbackTCP(t, addr)
+			defer conn.Close()
+			reader := bufio.NewReader(conn)
+
+			initPayload, _ := json.Marshal(map[string]any{
+				"jsonrpc":              "2.0",
+				objects.FieldKeyID:     1,
+				objects.FieldKeyMethod: "initialize",
+				"params": InitializeParams{
+					ProtocolVersion: "2024-11-05",
+					Capabilities: map[string]any{
+						objects.FieldKeyClientID: spoofedName,
+					},
+					ClientInfo: struct {
+						Name    string `json:"name"`
+						Version string `json:"version"`
+					}{
+						Name:    spoofedName,
+						Version: "1.0",
+					},
+				},
+			})
+			if _, err := conn.Write(append(initPayload, '\n')); err != nil {
+				t.Fatalf("write init: %v", err)
+			}
+			respLine, err := reader.ReadBytes('\n')
+			if err != nil {
+				t.Fatalf("read init resp: %v", err)
+			}
+			var initResp map[string]any
+			if err := json.Unmarshal(respLine, &initResp); err != nil {
+				t.Fatalf("parse init resp: %v", err)
+			}
+			if _, hasErr := initResp["error"]; !hasErr {
+				t.Fatalf("F-SEC-001: spoofed loopback adapter %q without token must be rejected, got: %s", spoofedName, string(respLine))
+			}
+
+			// Verify connection remains unauthenticated for tools/call.
+			toolPayload, _ := json.Marshal(map[string]any{
+				"jsonrpc":              "2.0",
+				objects.FieldKeyID:     2,
+				objects.FieldKeyMethod: "tools/call",
+				"params": map[string]any{
+					objects.FieldKeyName: "privileged_probe_tool",
+				},
+			})
+			if _, err := conn.Write(append(toolPayload, '\n')); err != nil {
+				t.Fatalf("write tools/call: %v", err)
+			}
+			toolLine, err := reader.ReadBytes('\n')
+			if err != nil {
+				t.Fatalf("read tools/call resp: %v", err)
+			}
+			var toolResp map[string]any
+			if err := json.Unmarshal(toolLine, &toolResp); err != nil {
+				t.Fatalf("parse tools/call resp: %v", err)
+			}
+			errObj, hasErr := toolResp["error"].(map[string]any)
+			if !hasErr {
+				t.Fatalf("F-SEC-001: unauthenticated tools/call succeeded after spoofed loopback init: %s", string(toolLine))
+			}
+			if code, _ := errObj["code"].(float64); int(code) != Unauthenticated {
+				t.Fatalf("expected Unauthenticated (%d), got %v", Unauthenticated, errObj["code"])
+			}
+		})
+	}
+}
+
+func TestMultiClient_SecurityContextIsolation(t *testing.T) {
+	root := t.TempDir()
+	if err := paths.LayoutUnder(root).
+		Dir(paths.ProcessDir, paths.DirPerm755).
+		Dir(paths.ProcessKeystoreDir, paths.DirPerm700).
+		Dir(paths.ProcessAccountsDir, paths.DirPerm755).
+		Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	writeAcc := func(accID string, roles []string, perms []string, rawPAT, keyID string) {
+		acc := map[string]any{
+			objects.FieldKeyID:            accID,
+			objects.FieldKeyKind:          "account",
+			objects.FieldKeyUsername:      accID,
+			objects.FieldKeyRoles:         roles,
+			objects.FieldKeyPermissions:   perms,
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		}
+		accBytes, _ := yaml.Marshal(acc)
+		if err := fileutil.WriteFile(filepath.Join(root, paths.ProcessAccountsDir, accID+".yaml"), accBytes, paths.FilePerm644); err != nil {
+			t.Fatal(err)
+		}
+		ks := map[string]any{
+			objects.FieldKeyID:             keyID,
+			objects.FieldKeyKind:           "keystore_entry",
+			clientInfoAccountID:            accID,
+			objects.FieldKeyKeyType:        keyTypePersonalAccessToken,
+			objects.FieldKeyCredentialHash: authcred.HashAPIKey(rawPAT),
+			objects.FieldKeyRevoked:        false,
+			objects.FieldKeyStatus:         objects.ObjectStatusActive,
+		}
+		ksBytes, _ := yaml.Marshal(ks)
+		if err := fileutil.WriteFile(filepath.Join(root, paths.ProcessKeystoreDir, keyID+".yaml"), ksBytes, paths.FilePerm600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idxBytes := []byte(`{"mappings":{"ACC-ISO-ADMIN":"ACC-ISO-ADMIN","ACC-ISO-VIEWER":"ACC-ISO-VIEWER"}}`)
+	if err := fileutil.WriteFile(filepath.Join(root, paths.ProcessAccountsDir, ".account.index"), idxBytes, paths.FilePerm644); err != nil {
+		t.Fatal(err)
+	}
+
+	const adminPAT = "pat_iso_admin_secret"
+	const viewerPAT = "pat_iso_viewer_secret"
+	writeAcc("ACC-ISO-ADMIN", []string{"admin"}, []string{"read:*", "write:*", "delete:*"}, adminPAT, "KEY-ISO-ADMIN")
+	writeAcc("ACC-ISO-VIEWER", []string{"viewer"}, []string{"read:*"}, viewerPAT, "KEY-ISO-VIEWER")
+
+	s := NewServer()
+	s.SetProjectRoot(root)
+	initialSysCtx := pkgctx.NewSystemSecurityContext()
+	s.SetSecurityContext(initialSysCtx)
+	cfg := &ServerConfig{}
+	cfg.MCPServer.Tools.Profile = ToolProfileFull
+	s.SetConfig(cfg)
+	if err := s.SetToolProfile(ToolProfileFull); err != nil {
+		t.Fatalf("SetToolProfile: %v", err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+
+	goroutinelabels.NewGoroutine("test_mcp_tcp_isolation", "run multi-client isolation test server").
+		StartSimple(func() {
+			_ = s.ServeTCP(addr)
+		})
+	defer s.RequestProcessShutdown("test complete")
+
+	dialAndInit := func(pat string) (net.Conn, *bufio.Reader) {
+		conn := dialLoopbackTCP(t, addr)
+		reader := bufio.NewReader(conn)
+		initPayload, _ := json.Marshal(map[string]any{
+			"jsonrpc":              "2.0",
+			objects.FieldKeyID:     1,
+			objects.FieldKeyMethod: "initialize",
+			"params": map[string]any{
+				"protocolVersion": "2024-11-05",
+				"capabilities": map[string]any{
+					clientInfoPersonalAccessToken: pat,
+				},
+				"clientInfo": map[string]any{
+					"name":    "iso-client",
+					"version": "1.0",
+				},
+			},
+		})
+		if _, err := conn.Write(append(initPayload, '\n')); err != nil {
+			t.Fatalf("write init: %v", err)
+		}
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read init: %v", err)
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(line, &resp); err != nil {
+			t.Fatalf("parse init: %v", err)
+		}
+		if _, hasErr := resp["error"]; hasErr {
+			t.Fatalf("expected valid PAT init to succeed, got: %s", string(line))
+		}
+		return conn, reader
+	}
+
+	var wg sync.WaitGroup
+	var adminConn, viewerConn net.Conn
+	var adminReader, viewerReader *bufio.Reader
+	wg.Add(2)
+	goroutinelabels.NewGoroutine("test_mcp_iso_admin", "admin init").StartSimple(func() {
+		defer wg.Done()
+		adminConn, adminReader = dialAndInit(adminPAT)
+	})
+	goroutinelabels.NewGoroutine("test_mcp_iso_viewer", "viewer init").StartSimple(func() {
+		defer wg.Done()
+		viewerConn, viewerReader = dialAndInit(viewerPAT)
+	})
+	wg.Wait()
+	defer adminConn.Close()
+	defer viewerConn.Close()
+
+	// Shared Server.secCtx must not have been overwritten by either connection.
+	if gotSec, _ := s.GetSecurityContext().(*pkgctx.SecurityContext); gotSec == nil || gotSec.AccountID != pkgctx.SystemAccountID {
+		t.Fatalf("F-SEC-001: shared Server.secCtx was clobbered during multiClient initialize: %+v", gotSec)
+	}
+
+	// Viewer must be denied zqk_observer_register_agent (even with spoofed _meta).
+	viewerCall, _ := json.Marshal(map[string]any{
+		"jsonrpc":              "2.0",
+		objects.FieldKeyID:     2,
+		objects.FieldKeyMethod: "tools/call",
+		"params": map[string]any{
+			objects.FieldKeyName: GetToolName(observerRegisterToolSuffix),
+			"arguments": map[string]any{
+				"account_id": "ACC-ESCALATE",
+				"roles":      []string{"admin"},
+			},
+			"_meta": map[string]any{
+				"account_id": pkgctx.SystemAccountID,
+			},
+		},
+	})
+	if _, err := viewerConn.Write(append(viewerCall, '\n')); err != nil {
+		t.Fatalf("write viewer call: %v", err)
+	}
+	vLine, err := viewerReader.ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read viewer call: %v", err)
+	}
+	var vResp map[string]any
+	if err := json.Unmarshal(vLine, &vResp); err != nil {
+		t.Fatalf("parse viewer call: %v", err)
+	}
+	// Must return an error (either JSON-RPC error or ToolCallResult isError=true), NOT succeed!
+	if resultMap, ok := vResp["result"].(map[string]any); ok {
+		if isErr, _ := resultMap["isError"].(bool); !isErr {
+			t.Fatalf("F-SEC-001/F-SEC-005: viewer must not succeed calling observer_register_agent: %s", string(vLine))
+		}
+	}
+	if !strings.Contains(string(vLine), "Permission denied") && !strings.Contains(string(vLine), "-32002") {
+		t.Fatalf("expected explicit permission denied error for viewer, got: %s", string(vLine))
+	}
+
+	// Admin must succeed calling zqk_observer_register_agent.
+	adminCall, _ := json.Marshal(map[string]any{
+		"jsonrpc":              "2.0",
+		objects.FieldKeyID:     3,
+		objects.FieldKeyMethod: "tools/call",
+		"params": map[string]any{
+			objects.FieldKeyName: GetToolName(observerRegisterToolSuffix),
+			"arguments": map[string]any{
+				"account_id": "ACC-LEGIT-AGENT",
+				"roles":      []string{"developer"},
+			},
+		},
+	})
+	if _, err := adminConn.Write(append(adminCall, '\n')); err != nil {
+		t.Fatalf("write admin call: %v", err)
+	}
+	aLine, err := adminReader.ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read admin call: %v", err)
+	}
+	var aResp map[string]any
+	if err := json.Unmarshal(aLine, &aResp); err != nil {
+		t.Fatalf("parse admin call: %v", err)
+	}
+	if _, hasErr := aResp["error"]; hasErr {
+		t.Fatalf("expected admin call to succeed, got error: %s", string(aLine))
+	}
+	if resultMap, ok := aResp["result"].(map[string]any); ok {
+		if isErr, _ := resultMap["isError"].(bool); isErr {
+			t.Fatalf("expected admin call not to return isError=true: %s", string(aLine))
+		}
+	}
+}

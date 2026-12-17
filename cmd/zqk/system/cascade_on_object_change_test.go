@@ -8,6 +8,7 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
+	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -27,6 +28,13 @@ func TestCascadeOnObjectChange_DeleteUpdatesCaches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetupTestEnvironment: %v", err)
 	}
+	objectidcache.StopObjectIDCachePersistForTest("")
+	if meta := GetGlobalObjectIDCache().GetMetadata(); meta != nil {
+		GetGlobalObjectIDCache().ClearInMemoryCache(meta.ProjectRoot)
+	}
+	t.Cleanup(func() {
+		objectidcache.TeardownObjectIDCacheTestRoot(projectRoot)
+	})
 
 	fileStorage, err := storage.NewFileObjectStorageForTest(projectRoot)
 	if err != nil {
@@ -123,6 +131,13 @@ func TestCascadeOnObjectChange_CreateUpdateInvalidatesListAndValidation(t *testi
 	if err != nil {
 		t.Fatalf("SetupTestEnvironment: %v", err)
 	}
+	objectidcache.StopObjectIDCachePersistForTest("")
+	if meta := GetGlobalObjectIDCache().GetMetadata(); meta != nil {
+		GetGlobalObjectIDCache().ClearInMemoryCache(meta.ProjectRoot)
+	}
+	t.Cleanup(func() {
+		objectidcache.TeardownObjectIDCacheTestRoot(projectRoot)
+	})
 
 	fileStorage, err := storage.NewFileObjectStorageForTest(projectRoot)
 	if err != nil {
@@ -204,6 +219,13 @@ func TestCascadeOnObjectChange_DependentInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetupTestEnvironment: %v", err)
 	}
+	objectidcache.StopObjectIDCachePersistForTest("")
+	if meta := GetGlobalObjectIDCache().GetMetadata(); meta != nil {
+		GetGlobalObjectIDCache().ClearInMemoryCache(meta.ProjectRoot)
+	}
+	t.Cleanup(func() {
+		objectidcache.TeardownObjectIDCacheTestRoot(projectRoot)
+	})
 
 	_, err = storage.NewFileObjectStorageForTest(projectRoot)
 	if err != nil {

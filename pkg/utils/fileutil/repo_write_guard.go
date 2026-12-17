@@ -93,6 +93,19 @@ func RepoWriteGuardError(path string) error {
 	return ValidateNoRepoStateMutation(path, repo, zqkenv.TestRoot().Get())
 }
 
+// IsUnderProtectedRepoRoot reports whether targetPath falls inside protected
+// repository state when running under a test context (regardless of ZQK_TEST_ROOT).
+func IsUnderProtectedRepoRoot(targetPath string) bool {
+	if targetPath == "" {
+		return false
+	}
+	repo, inTest := fileutilEnv()
+	if !inTest {
+		return false
+	}
+	return ValidateNoRepoStateMutation(targetPath, repo, "") != nil
+}
+
 // ValidateNoRepoStateMutation ensures that targetPath does not write into protected
 // repo process state (.zqk/process, .zqk, .zqk-state) when running in a test root context.
 func ValidateNoRepoStateMutation(targetPath, repoRoot, testRoot string) error {
