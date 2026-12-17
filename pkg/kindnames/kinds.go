@@ -150,4 +150,5 @@ const (
 	ValidationRule     = "validation_rule"
 	PipelineDefinition = "pipeline_definition"
 	PipelineExecution  = "pipeline_execution"
+	PipelineStage      = "pipeline_stage"
 )

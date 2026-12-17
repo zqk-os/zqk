@@ -631,7 +631,9 @@ func TestInProcess_Agent_Orchestrate_SemanticRoutingAndPlans(t *testing.T) {
 	}
 	outPipe, err := executeAgentCommand(t, tempDir, provider, "orchestrate", pipeID)
 	if err != nil {
-		t.Logf("orchestrate pipeline returned: %v, out: %s", err, outPipe)
+		// PIP-* must resolve to pipeline, not pipeline_stage (PLS-). A missing
+		// id_prefixes / kind mapping made brownfield reads fail intermittently.
+		t.Fatalf("orchestrate pipeline returned: %v, out: %s", err, outPipe)
 	}
 
 	// 4. Auto-discovery via whats-next when no planArg provided
