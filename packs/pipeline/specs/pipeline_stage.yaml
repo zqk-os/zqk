@@ -1,6 +1,11 @@
 schema_version: 2.0.0
 ontology: pipeline_stage
-prefix: PLS-
+# id_prefixes (not legacy top-level "prefix") is what IDValidator LoadPatterns reads.
+# Without this, ontology "pipeline_stage" inferred PIP- from the first underscore
+# segment and collided with pipeline, so PIP-* IDs intermittently resolved to
+# pipeline_stage → "unknown object kind: pipeline_stage" on brownfield reads.
+id_prefixes:
+  - PLS-
 extends: base_object
 visibility: internal
 storage_profile: cas_entity
