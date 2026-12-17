@@ -122,6 +122,7 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 			}
 			f.InvalidateCachesForKind(kind)
 			f.InvalidateCASCacheForKind(kind)
+			updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, previousStateForJournal, existing)
 			filePath, _ := f.getObjectFilePath(id, kind)
 			changedFields := make([]string, 0, len(effectiveUpdates))
 			for k := range effectiveUpdates {
@@ -226,6 +227,7 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 				}
 				f.InvalidateCachesForKind(kind)
 				f.InvalidateCASCacheForKind(kind)
+				updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, previousStateForJournal, existing)
 				if worker := f.loadWriteBehindWorker(); worker != nil {
 					worker.Notify()
 				}
@@ -327,6 +329,11 @@ func (f *FileObjectStorage) persistFileObjectUpdate(p *fileObjectUpdatePrep) err
 
 			// List cache must be invalidated whenever storage is modified (README, list_cache.go).
 			f.InvalidateCachesForKind(kind)
+			if idUpdated {
+				updateReverseReferenceIndexOnIDChangeForProject(f.projectRoot, id, newID, existing)
+			} else {
+				updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, previousStateForJournal, existing)
+			}
 
 			// Update hash registry only when CAS object content changed.
 			if !runtimeDeltaOnly && !StreamStorageEnabledForKind(kind) {

@@ -197,6 +197,7 @@ func projectTeardownStageDrainAsyncStorageComponents(opts ProjectTestTeardownOpt
 
 func drainAndStopDebounceForProjectTesting(projectRoot string) {
 	StopReverseReferenceIndexPersistForTest(projectRoot)
+	EvictReverseReferenceIndexForProject(projectRoot)
 	StopHighVolumeEventCachePersistForTest(projectRoot)
 	drainStorageAsyncComponents(projectRoot)
 }

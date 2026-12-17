@@ -103,22 +103,74 @@ func InferKindFromID(id string) string {
 	return ""
 }
 
+func resolveReverseReferenceIndexForDependents(sp ObjectStorageProvider) (*FileObjectStorage, *ReverseReferenceIndex, bool) {
+	f := UnwrapToFileObjectStorage(sp)
+	if f != nil && f.projectRoot != emptyValue {
+		if reverseReferenceBoundProjectRoot() == emptyValue {
+			BindReverseReferenceIndexProjectRoot(f.projectRoot)
+		}
+		revIndex := GetReverseReferenceIndexForProject(f.projectRoot)
+		ensureReverseReferenceIndexLoadedForIndex(revIndex, f.projectRoot)
+		// Project-scoped index holds live in-memory CUD references for this root even
+		// before the 250ms persist debounce has written reverse-reference-index.json.
+		return f, revIndex, true
+	}
+	if root := reverseReferenceBoundProjectRoot(); root != emptyValue {
+		ensureReverseReferenceIndexLoaded(root)
+	}
+	return f, GetGlobalReverseReferenceIndex(), false
+}
+
+func appendDraftPlaneDependentsForKind(f *FileObjectStorage, id, candKind string, seen map[string]struct{}, out []string, revIndex *ReverseReferenceIndex) []string {
+	if f == nil || f.projectRoot == emptyValue {
+		return out
+	}
+	draftIDs, err := ListObjectDraftPlaneIDs(f.projectRoot, candKind)
+	if err != nil || len(draftIDs) == 0 {
+		return out
+	}
+	for _, oid := range draftIDs {
+		if oid == emptyValue {
+			continue
+		}
+		if _, ok := seen[oid]; ok {
+			continue
+		}
+		if casBackedObjectID(f.projectRoot, candKind, oid) {
+			continue
+		}
+		obj, readErr := f.readObjectDraftPlane(candKind, oid)
+		if readErr != nil || obj == nil {
+			continue
+		}
+		if strings.EqualFold(objects.GetString(obj, objects.FieldKeyStatus), objects.ObjectStatusArchived) {
+			continue
+		}
+		for _, refID := range GetReferencedObjectIDs(obj) {
+			if refID == id {
+				seen[oid] = struct{}{}
+				out = append(out, oid)
+				if revIndex != nil {
+					revIndex.AddReference(oid, id)
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
 // DependentsForID returns one-level reverse dependents for id.
-// Prefer the in-memory reverse-reference index (loaded/persisted with CUD),
-// then queries candidate referencing kinds from storage to ensure stale/partial
-// indexes do not hide ready children.
+// Prefer the project-scoped in-memory reverse-reference index (loaded/persisted with CUD),
+// then queries candidate referencing kinds from CAS and draft-plane storage so unpersisted
+// or draft-plane children (such as draft test_cases) are never hidden.
 func DependentsForID(ctx context.Context, sp ObjectStorageProvider, id string) []string {
 	if id == "" {
 		return nil
 	}
-	if root := reverseReferenceBoundProjectRoot(); root != emptyValue {
-		ensureReverseReferenceIndexLoaded(root)
-	} else if f := UnwrapToFileObjectStorage(sp); f != nil && f.projectRoot != emptyValue {
-		BindReverseReferenceIndexProjectRoot(f.projectRoot)
-	}
-	revIndex := GetGlobalReverseReferenceIndex()
+	f, revIndex, allowUnreadyInMemory := resolveReverseReferenceIndexForDependents(sp)
 	var deps []string
-	if revIndex.IsReady() {
+	if revIndex != nil && (revIndex.IsReady() || (sp != nil && allowUnreadyInMemory)) {
 		deps = revIndex.GetDependents(id)
 	}
 	seen := make(map[string]struct{}, len(deps))
@@ -134,7 +186,7 @@ func DependentsForID(ctx context.Context, sp ObjectStorageProvider, id string) [
 		out = append(out, oid)
 	}
 	if sp == nil {
-		if !revIndex.IsReady() {
+		if revIndex == nil || !revIndex.IsReady() {
 			return nil
 		}
 		return out
@@ -161,32 +213,34 @@ func DependentsForID(ctx context.Context, sp ObjectStorageProvider, id string) [
 			},
 			Fields: fields,
 		})
-		if err != nil || res == nil || len(res.Objects) == 0 {
-			continue
-		}
-		for _, obj := range res.Objects {
-			oid, _ := obj[objects.FieldKeyID].(string)
-			if oid == "" {
-				continue
-			}
-			if _, ok := seen[oid]; ok {
-				continue
-			}
-			// Generic reference check across all reference fields on obj
-			for _, refID := range GetReferencedObjectIDs(obj) {
-				if refID == id {
-					seen[oid] = struct{}{}
-					out = append(out, oid)
-					if revIndex != nil {
-						revIndex.AddReference(oid, id)
+		if err == nil && res != nil && len(res.Objects) > 0 {
+			for _, obj := range res.Objects {
+				oid, _ := obj[objects.FieldKeyID].(string)
+				if oid == "" {
+					continue
+				}
+				if _, ok := seen[oid]; ok {
+					continue
+				}
+				// Generic reference check across all reference fields on obj
+				for _, refID := range GetReferencedObjectIDs(obj) {
+					if refID == id {
+						seen[oid] = struct{}{}
+						out = append(out, oid)
+						if revIndex != nil {
+							revIndex.AddReference(oid, id)
+						}
+						break
 					}
-					break
 				}
 			}
 		}
+		if f != nil {
+			out = appendDraftPlaneDependentsForKind(f, id, candKind, seen, out, revIndex)
+		}
 	}
 
-	if !revIndex.IsReady() && len(out) == 0 && len(deps) == 0 {
+	if (revIndex == nil || !revIndex.IsReady()) && len(out) == 0 && len(deps) == 0 {
 		return nil
 	}
 	return out

@@ -88,8 +88,17 @@ func BindReverseReferenceIndexProjectRoot(projectRoot string) {
 		return
 	}
 	unmarkTestProjectRootUnbound(projectRoot)
+	prevBound := reverseReferenceBoundProjectRoot()
 	revRefBoundRoot.Store(projectRoot)
-	ensureReverseReferenceIndexLoaded(projectRoot)
+	globalIndex := GetGlobalReverseReferenceIndex()
+	if prevGlobal := globalIndex.ProjectRoot(); prevGlobal != emptyValue && !isProjectRootEquivalent(prevGlobal, projectRoot) {
+		globalIndex.Clear()
+	} else if prevBound != emptyValue && !isProjectRootEquivalent(prevBound, projectRoot) {
+		globalIndex.Clear()
+	}
+	globalIndex.setProjectRoot(projectRoot)
+	ensureReverseReferenceIndexLoadedForIndex(globalIndex, projectRoot)
+	ensureReverseReferenceIndexLoadedForIndex(GetReverseReferenceIndexForProject(projectRoot), projectRoot)
 }
 
 func getUnreadyReverseReferenceIndex(projectRoot string) *ReverseReferenceIndex {
@@ -124,8 +133,11 @@ func reverseReferenceBoundProjectRoot() string {
 }
 
 func ensureReverseReferenceIndexLoaded(projectRoot string) {
-	index := getUnreadyReverseReferenceIndex(projectRoot)
-	if index == nil {
+	ensureReverseReferenceIndexLoadedForIndex(getUnreadyReverseReferenceIndex(projectRoot), projectRoot)
+}
+
+func ensureReverseReferenceIndexLoadedForIndex(index *ReverseReferenceIndex, projectRoot string) {
+	if index == nil || projectRoot == emptyValue || index.IsReady() {
 		return
 	}
 	ok, err := index.LoadCache(projectRoot)

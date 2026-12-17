@@ -219,7 +219,7 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 					}
 				}
 			}
-			updateReverseReferenceIndexOnDelete(id)
+			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 			executeChangeNotificationWithPath(ctx, OpDelete, kind, id, draftPath, existing)
 			RecordObjectStateChange(ctx, OpDelete, id)
 			return nil
@@ -237,7 +237,7 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 					logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 				}
 				updateHighVolumeEventCacheOnDelete(id)
-				updateReverseReferenceIndexOnDelete(id)
+				updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 				if err := executeCacheOperation(ctx, ""); err != nil {
 					logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 					StorageLog(logger).Warn(LogEventStorageObjectDeleteCacheAfterStreamFailed).
@@ -318,7 +318,7 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 					Error(ErrMsgSwallowedError, err).Log()
 			}
 
-			updateReverseReferenceIndexOnDelete(id)
+			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 			// BLI-643: Notify subscribers of object delete (best-effort; existing is pre-delete state)
 			executeChangeNotificationWithPath(ctx, OpDelete, kind, id, filePath, existing)
 
@@ -362,7 +362,7 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 			}
 			updateHighVolumeEventCacheOnDelete(id)
-			updateReverseReferenceIndexOnDelete(id)
+			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 			if err := executeCacheOperation(ctx, ""); err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				StorageLog(logger).Warn(LogEventStorageObjectDeleteCacheAfterStreamFailed).
@@ -389,7 +389,7 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 			}
 			updateHighVolumeEventCacheOnDelete(id)
-			updateReverseReferenceIndexOnDelete(id)
+			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 			if err := executeCacheOperation(ctx, ""); err != nil {
 				logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
 				StorageLog(logger).Warn(LogEventStorageObjectDeleteCacheAfterStreamFailed).
@@ -441,7 +441,7 @@ func (f *FileObjectStorage) deleteImpl(ctx context.Context, secCtx *pkgctx.Secur
 
 		// Update reverse reference index (best effort - don't fail delete if this fails)
 		// Remove this object from all dependent lists
-		updateReverseReferenceIndexOnDelete(id)
+		updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 
 		// Update high-volume event cache for audit_event and metrics
 		if kind == objects.KindAuditEvent || (len(kind) > 7 && kind[len(kind)-7:] == "_metric") {

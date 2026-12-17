@@ -2,10 +2,14 @@ package storage
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 type mockStorageForDependents struct {
@@ -75,5 +79,154 @@ func TestDependentsForID_WrappedStorageUnwrap(t *testing.T) {
 	bound := reverseReferenceBoundProjectRoot()
 	if bound != tempDir {
 		t.Errorf("expected bound project root %q, got %q", tempDir, bound)
+	}
+}
+
+func newDependentsTestStorage(t *testing.T, dir string) *FileObjectStorage {
+	t.Helper()
+	fs, err := NewFileObjectStorageForTest(dir)
+	if err != nil {
+		t.Fatalf("NewFileObjectStorageForTest: %v", err)
+	}
+	if fn := fs.GetTestCleanup(); fn != nil {
+		t.Cleanup(fn)
+	}
+	return fs
+}
+
+func makeShockwaveTestCriteria(id string) map[string]any {
+	return map[string]any{
+		objects.FieldKeyID:            id,
+		objects.FieldKeyKind:          objects.KindCriteria,
+		objects.FieldKeyTitle:         "Criteria for dependents lookup test",
+		objects.FieldKeyDescription:   "Substantive criteria description for dependents lookup regression test.",
+		objects.FieldKeyStatus:        objects.ObjectStatusAwaitingVerification,
+		objects.FieldKeyCategory:      "acceptance",
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+}
+
+func makeShockwaveDraftTestCase(id, critID string) map[string]any {
+	return map[string]any{
+		objects.FieldKeyID:            id,
+		objects.FieldKeyKind:          objects.KindTestCase,
+		objects.FieldKeyTitle:         "Draft test case for dependents lookup",
+		objects.FieldKeyDescription:   "Substantive test case description for dependents lookup regression test.",
+		objects.FieldKeyStatus:        objects.ObjectStatusDraft,
+		objects.FieldKeyCriteriaRefs:  []string{critID},
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+	}
+}
+
+// TestDependentsForID_FindsDraftPlaneTestCaseBeforeIndexPersisted reproduces the CI race
+// where a fast test/process creates a draft-plane test_case and immediately queries
+// DependentsForID before the 250ms reverse-reference persist debounce fires.
+func TestDependentsForID_FindsDraftPlaneTestCaseBeforeIndexPersisted(t *testing.T) {
+	resetReverseReferenceIndexSyncForTest(t)
+	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
+
+	tempDir := t.TempDir()
+	fs := newDependentsTestStorage(t, tempDir)
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	const critID = "CRIT-FAST-001"
+	const tcID = "TST-FAST-001"
+	if err := fs.Create(ctx, secCtx, makeShockwaveTestCriteria(critID)); err != nil {
+		t.Fatalf("Create criteria: %v", err)
+	}
+	if err := fs.Create(ctx, secCtx, makeShockwaveDraftTestCase(tcID, critID)); err != nil {
+		t.Fatalf("Create draft test_case: %v", err)
+	}
+
+	// Simulate fast execution where the 250ms debounce timer has not fired yet and index is not ready.
+	if old := revRefPersistTimer.Swap(nil); old != nil {
+		_ = old.Stop()
+	}
+
+	deps := DependentsForID(ctx, fs, critID)
+	if !slices.Contains(deps, tcID) {
+		t.Fatalf("DependentsForID(%s) = %v, want %s included even before reverse-ref cache persists", critID, deps, tcID)
+	}
+}
+
+// TestDependentsForID_FindsDraftPlaneTestCaseAcrossFreshStorageWithoutCache verifies
+// that a fresh storage instance (new process) finds draft-plane dependents even when
+// .zqk/cache/reverse-reference-index.json is absent.
+func TestDependentsForID_FindsDraftPlaneTestCaseAcrossFreshStorageWithoutCache(t *testing.T) {
+	resetReverseReferenceIndexSyncForTest(t)
+	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
+
+	tempDir := t.TempDir()
+	fs1, err := NewFileObjectStorageForTest(tempDir)
+	if err != nil {
+		t.Fatalf("NewFileObjectStorageForTest(1): %v", err)
+	}
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	const critID = "CRIT-NOCACHE-001"
+	const tcID = "TST-NOCACHE-001"
+	if err := fs1.Create(ctx, secCtx, makeShockwaveTestCriteria(critID)); err != nil {
+		t.Fatalf("Create criteria: %v", err)
+	}
+	if err := fs1.Create(ctx, secCtx, makeShockwaveDraftTestCase(tcID, critID)); err != nil {
+		t.Fatalf("Create draft test_case: %v", err)
+	}
+	if err := fs1.Close(); err != nil {
+		t.Fatalf("Close fs1: %v", err)
+	}
+
+	// Simulate a brand-new process with no reverse-reference cache on disk.
+	resetReverseReferenceIndexSyncForTest(t)
+	cachePath := filepath.Join(tempDir, paths.ProjectDataDir, paths.CacheDir, reverseReferenceIndexFile)
+	_ = fileutil.Remove(cachePath)
+
+	fs2 := newDependentsTestStorage(t, tempDir)
+
+	deps := DependentsForID(ctx, fs2, critID)
+	if !slices.Contains(deps, tcID) {
+		t.Fatalf("DependentsForID(%s) on fresh storage without cache = %v, want %s", critID, deps, tcID)
+	}
+}
+
+// TestDependentsForID_ProjectRootIsolationPreventsCrossRootPollution ensures a prior
+// project root's reverse-reference index cannot pollute or hide dependents for a new root.
+func TestDependentsForID_ProjectRootIsolationPreventsCrossRootPollution(t *testing.T) {
+	resetReverseReferenceIndexSyncForTest(t)
+	t.Cleanup(func() { resetReverseReferenceIndexSyncForTest(t) })
+
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	fsA := newDependentsTestStorage(t, rootA)
+	if err := fsA.Create(ctx, secCtx, makeShockwaveTestCriteria("CRIT-ISO-A")); err != nil {
+		t.Fatalf("Create CRIT-ISO-A: %v", err)
+	}
+	if err := fsA.Create(ctx, secCtx, makeShockwaveDraftTestCase("TST-ISO-A", "CRIT-ISO-A")); err != nil {
+		t.Fatalf("Create TST-ISO-A: %v", err)
+	}
+	FlushReverseReferenceIndexPersist()
+	// Ensure global index is marked ready from rootA's cache.
+	GetGlobalReverseReferenceIndex().Clear()
+	ensureReverseReferenceIndexLoaded(rootA)
+
+	fsB := newDependentsTestStorage(t, rootB)
+	if err := fsB.Create(ctx, secCtx, makeShockwaveTestCriteria("CRIT-ISO-B")); err != nil {
+		t.Fatalf("Create CRIT-ISO-B: %v", err)
+	}
+	if err := fsB.Create(ctx, secCtx, makeShockwaveDraftTestCase("TST-ISO-B", "CRIT-ISO-B")); err != nil {
+		t.Fatalf("Create TST-ISO-B: %v", err)
+	}
+
+	depsB := DependentsForID(ctx, fsB, "CRIT-ISO-B")
+	if !slices.Contains(depsB, "TST-ISO-B") {
+		t.Fatalf("DependentsForID(fsB, CRIT-ISO-B) = %v, want TST-ISO-B", depsB)
+	}
+	depsAOnB := DependentsForID(ctx, fsB, "CRIT-ISO-A")
+	if slices.Contains(depsAOnB, "TST-ISO-A") {
+		t.Fatalf("DependentsForID(fsB, CRIT-ISO-A) leaked rootA dependent TST-ISO-A: %v", depsAOnB)
 	}
 }

@@ -95,7 +95,7 @@ func (f *FileObjectStorage) updateNonCASPathIDChange(ctx context.Context, secCtx
 
 	// Update reverse reference index for ID change (best effort - don't fail update if this fails)
 	// Remove old ID from index, add new ID with same references
-	updateReverseReferenceIndexOnIDChange(id, newID, existing)
+	updateReverseReferenceIndexOnIDChangeForProject(f.projectRoot, id, newID, existing)
 
 	// BLI-643: Notify subscribers of object update (ID change path; object id is now newID)
 	executeChangeNotification(ctx, OpUpdate, kind, newID, existing)
