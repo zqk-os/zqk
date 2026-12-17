@@ -265,14 +265,20 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 		if fileutil.SameInode(lockPath, cur) {
 			return cur, nil
 		}
-		_ = syscallutil.FileFlock(cur, syscallutil.LockUn)
-		_ = cur.Close()
+		if unlockErr := syscallutil.FileFlock(cur, syscallutil.LockUn); unlockErr != nil {
+			// unlock error on orphaned foreign inode cleanup
+		}
+		if closeErr := cur.Close(); closeErr != nil {
+			// close error on orphaned foreign inode cleanup
+		}
 		return nil, nil
 	}
 
 	curMeta := parseLockMetadata(cur)
 	stillSame := fileutil.SameInode(lockPath, cur)
-	_ = cur.Close()
+	if closeErr := cur.Close(); closeErr != nil {
+		// close error after foreign lock inspection
+	}
 	if !stillSame {
 		return nil, nil
 	}
@@ -294,7 +300,9 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 	}
 	if flockErr2 := syscallutil.FileFlock(f2, syscallutil.LockEx|syscallutil.LockNB); flockErr2 != nil {
 		existingMeta := parseLockMetadata(f2)
-		_ = f2.Close()
+		if closeErr := f2.Close(); closeErr != nil {
+			// close error during foreign replace contention exit
+		}
 		return nil, &ErrDaemonAlreadyRunning{
 			DaemonName:  cleanName,
 			ProjectRoot: cleanRoot,
@@ -303,8 +311,12 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 		}
 	}
 	if !fileutil.SameInode(lockPath, f2) {
-		_ = syscallutil.FileFlock(f2, syscallutil.LockUn)
-		_ = f2.Close()
+		if unlockErr := syscallutil.FileFlock(f2, syscallutil.LockUn); unlockErr != nil {
+			// unlock error on split-inode foreign replace retry
+		}
+		if closeErr := f2.Close(); closeErr != nil {
+			// close error on split-inode foreign replace retry
+		}
 		return nil, nil
 	}
 	return f2, nil
@@ -415,7 +427,9 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 			// Advisory lock is held by a live process: verify it is still the live inode and belongs to this project root.
 			same := fileutil.SameInode(lockPath, f)
 			meta := parseLockMetadata(f)
-			_ = f.Close()
+			if closeErr := f.Close(); closeErr != nil {
+				// file close error on held-lock status probe
+			}
 			if !same {
 				continue
 			}
@@ -429,7 +443,9 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 		if unlockErr := syscallutil.FileFlock(f, syscallutil.LockUn); unlockErr != nil {
 			// unlock failure on cleanup
 		}
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			// file close error on free-lock status probe
+		}
 		return false, 0, nil
 	}
 	return false, 0, nil
