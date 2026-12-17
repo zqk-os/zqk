@@ -99,6 +99,8 @@ type WakeResult struct {
 	Adapter           string
 	DeliveredTo       string
 	PermissionPosture string `json:"permission_posture,omitempty"`
+	Skipped           bool   `json:"skipped,omitempty"`
+	SkipReason        string `json:"skip_reason,omitempty"`
 }
 
 // Adapter wakes the seated orchestrator through one transport.
@@ -514,7 +516,16 @@ func (a AntigravityAdapter) Wake(ctx context.Context, projectRoot string, b Bind
 		cmd.Env = append(cmd.Env, fmt.Sprintf("ANTIGRAVITY_PID=%d", pid))
 	}
 
-	out, err := cmd.CombinedOutput()
+	out, skipped, activePID, err := runLeasedWakeCommand(ctx, projectRoot, convID, b.AgentID, AdapterAntigravity, cmd)
+	if skipped {
+		return WakeResult{
+			AgentID:     b.AgentID,
+			Adapter:     AdapterAntigravity,
+			DeliveredTo: fmt.Sprintf("antigravity:%s:deduped(pid=%d)", convID, activePID),
+			Skipped:     true,
+			SkipReason:  wakeSkipReasonActiveLease,
+		}, nil
+	}
 	if err != nil {
 		return WakeResult{}, errfmt.Newf("primaryorch: antigravity agentapi send-message failed: %s", strings.TrimSpace(string(out))).Wrap(err)
 	}
