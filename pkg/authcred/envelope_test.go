@@ -281,11 +281,19 @@ func TestSignedCredentialEnvelope_SurvivesDirectoryRename(t *testing.T) {
 	}
 }
 
+func setupIsolatedCredTestRoots(t *testing.T, count int) []string {
+	t.Helper()
+	t.Setenv(zqkenv.OSHome().Name(), t.TempDir())
+	roots := make([]string, count)
+	for i := range roots {
+		roots[i] = t.TempDir()
+	}
+	return roots
+}
+
 func TestSignedCredentialEnvelope_CrossProjectReplayRejectedWithDistinctProjectIDs(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectA := t.TempDir()
-	projectB := t.TempDir()
+	roots := setupIsolatedCredTestRoots(t, 3)
+	projectA, projectB, emptyProj := roots[0], roots[1], roots[2]
 
 	if err := WriteSignedCredential(paths.CredentialsPath(projectA), projectA, "ACC-SYSTEM", 0); err != nil {
 		t.Fatalf("write projectA creds: %v", err)
@@ -306,7 +314,6 @@ func TestSignedCredentialEnvelope_CrossProjectReplayRejectedWithDistinctProjectI
 	}
 
 	// Copying .zqk/credentials to a workspace with NO .zqk/project_id must also fail closed.
-	emptyProj := t.TempDir()
 	if _, err := VerifyCredentialEnvelope(rawA, emptyProj); err == nil {
 		t.Fatalf("expected credential replay into workspace missing project_id to fail closed")
 	} else if !errors.Is(err, ErrProjectIdentityMismatch) {
@@ -315,10 +322,8 @@ func TestSignedCredentialEnvelope_CrossProjectReplayRejectedWithDistinctProjectI
 }
 
 func TestSignedCredentialEnvelope_LegacyPathBoundMismatchReportsRebindHint(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	oldDir := t.TempDir()
-	newDir := t.TempDir()
+	roots := setupIsolatedCredTestRoots(t, 2)
+	oldDir, newDir := roots[0], roots[1]
 
 	key, err := EnsureCredentialSigningKey()
 	if err != nil {
@@ -368,9 +373,7 @@ func TestSignedCredentialEnvelope_LegacyPathBoundMismatchReportsRebindHint(t *te
 }
 
 func TestRotateCredentialSigningKey_InvalidatesPriorSignature(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(zqkenv.OSHome().Name(), home)
-	projectRoot := t.TempDir()
+	projectRoot := setupIsolatedCredTestRoots(t, 1)[0]
 
 	token, err := SignCredentialEnvelope(projectRoot, "ACC-SYSTEM", 0)
 	if err != nil {

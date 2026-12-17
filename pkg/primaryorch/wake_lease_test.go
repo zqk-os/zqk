@@ -18,19 +18,14 @@ import (
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
-func TestAntigravityAdapter_RecordsWakeLeaseAndDeduplicatesConcurrentConversation(t *testing.T) {
-	root := t.TempDir()
-	invocationsPath := filepath.Join(root, "invocations.log")
-	startedMarker := filepath.Join(root, "started.marker")
-	releaseMarker := filepath.Join(root, "release.marker")
-
+func setupMockAntigravityScript(t *testing.T, root, invocationsPath, startedMarker, releaseMarker string) string {
+	t.Helper()
 	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "")
 	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "")
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	t.Setenv("AGY_CONVERSATION_ID", "")
 	t.Setenv("ANTIGRAVITY_PID", "")
 
-	// Mock agy binary that signals start, waits for release marker, and logs each invocation.
 	mockAgy := filepath.Join(root, "agy")
 	script := "#!/bin/sh\n" +
 		"echo \"$$:$*\" >> \"" + invocationsPath + "\"\n" +
@@ -44,6 +39,37 @@ func TestAntigravityAdapter_RecordsWakeLeaseAndDeduplicatesConcurrentConversatio
 	if err := fileutil.WriteFile(mockAgy, []byte(script), paths.DirPerm755); err != nil {
 		t.Fatal(err)
 	}
+	return mockAgy
+}
+
+func waitForSingleWakeLease(root, startedMarker string, timeout time.Duration) []process.WakeLease {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(startedMarker); statErr == nil {
+			leases, listErr := process.ListWakeLeases(root)
+			if listErr == nil && len(leases) == 1 {
+				return leases
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return nil
+}
+
+func releaseAndWaitWake(t *testing.T, releaseMarker string, wg *sync.WaitGroup) {
+	t.Helper()
+	if err := fileutil.WriteFile(releaseMarker, []byte("go\n"), paths.FilePerm600); err != nil {
+		t.Errorf("write release marker: %v", err)
+	}
+	wg.Wait()
+}
+
+func TestAntigravityAdapter_RecordsWakeLeaseAndDeduplicatesConcurrentConversation(t *testing.T) {
+	root := t.TempDir()
+	invocationsPath := filepath.Join(root, "invocations.log")
+	startedMarker := filepath.Join(root, "started.marker")
+	releaseMarker := filepath.Join(root, "release.marker")
+	mockAgy := setupMockAntigravityScript(t, root, invocationsPath, startedMarker, releaseMarker)
 
 	b := Binding{
 		AgentID:        "peer-agent-1",
@@ -56,30 +82,21 @@ func TestAntigravityAdapter_RecordsWakeLeaseAndDeduplicatesConcurrentConversatio
 	adapter := AntigravityAdapter{AgentAPIBin: mockAgy}
 	req := WakeRequest{TaskID: "ATK-SF-1", Persona: "coder", Message: "continue work"}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
 	var firstRes WakeResult
 	var firstErr error
 	var wg sync.WaitGroup
 	wg.Add(1)
-	go func() {
+	go func(wakeCtx context.Context) {
 		defer wg.Done()
-		firstRes, firstErr = adapter.Wake(context.Background(), root, b, req)
-	}()
+		firstRes, firstErr = adapter.Wake(wakeCtx, root, b, req)
+	}(ctx)
 
-	// Wait until the first wake child is running and its wake lease file is on disk.
-	deadline := time.Now().Add(5 * time.Second)
-	var leases []process.WakeLease
-	for time.Now().Before(deadline) {
-		if _, statErr := os.Stat(startedMarker); statErr == nil {
-			leases, _ = process.ListWakeLeases(root)
-			if len(leases) == 1 {
-				break
-			}
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	leases := waitForSingleWakeLease(root, startedMarker, 5*time.Second)
 	if len(leases) != 1 {
-		_ = fileutil.WriteFile(releaseMarker, []byte("go\n"), paths.FilePerm600)
-		wg.Wait()
+		releaseAndWaitWake(t, releaseMarker, &wg)
 		t.Fatalf("expected 1 active wake lease on disk while wake is running, got %d", len(leases))
 	}
 	if leases[0].ConversationID != "conv-single-flight-1" {
@@ -93,10 +110,9 @@ func TestAntigravityAdapter_RecordsWakeLeaseAndDeduplicatesConcurrentConversatio
 	}
 
 	// Second concurrent wake for the exact same conversation MUST be suppressed (single-flight).
-	dupRes, dupErr := adapter.Wake(context.Background(), root, b, req)
+	dupRes, dupErr := adapter.Wake(ctx, root, b, req)
 	if dupErr != nil {
-		_ = fileutil.WriteFile(releaseMarker, []byte("go\n"), paths.FilePerm600)
-		wg.Wait()
+		releaseAndWaitWake(t, releaseMarker, &wg)
 		t.Fatalf("duplicate wake returned unexpected error: %v", dupErr)
 	}
 	if !dupRes.Skipped || dupRes.SkipReason != wakeSkipReasonActiveLease {
@@ -104,10 +120,7 @@ func TestAntigravityAdapter_RecordsWakeLeaseAndDeduplicatesConcurrentConversatio
 	}
 
 	// Release the first wake and confirm it finishes cleanly and removes its lease.
-	if err := fileutil.WriteFile(releaseMarker, []byte("go\n"), paths.FilePerm600); err != nil {
-		t.Fatal(err)
-	}
-	wg.Wait()
+	releaseAndWaitWake(t, releaseMarker, &wg)
 	if firstErr != nil {
 		t.Fatalf("first wake returned error: %v", firstErr)
 	}

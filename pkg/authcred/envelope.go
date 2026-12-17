@@ -500,6 +500,8 @@ func isProjectLocalCredential(credPath, projectRoot string) bool {
 
 func computeEnvelopeMAC(key []byte, payloadB64 string) []byte {
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(CredentialEnvelopePrefix + payloadB64))
+	if _, err := mac.Write([]byte(CredentialEnvelopePrefix + payloadB64)); err != nil {
+		return nil
+	}
 	return mac.Sum(nil)
 }

@@ -97,7 +97,10 @@ func runLeasedWakeCommand(
 
 	waitErr := cmd.Wait()
 	if leaseWritten {
-		_ = process.RemoveWakeLease(cleanRoot, childPID)
+		if rmErr := process.RemoveWakeLease(cleanRoot, childPID); rmErr != nil && waitErr == nil {
+			// Best-effort cleanup; expired leases are pruned on next read/reap.
+			return buf.Bytes(), false, childPID, nil
+		}
 	}
 	return buf.Bytes(), false, childPID, waitErr
 }

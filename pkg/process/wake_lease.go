@@ -211,13 +211,17 @@ func ActiveConversationLease(
 		}
 		alive := isAlive != nil && isAlive(lease.PID)
 		if !alive {
-			_ = RemoveWakeLease(projectRoot, lease.PID)
+			if rmErr := RemoveWakeLease(projectRoot, lease.PID); rmErr != nil {
+				continue
+			}
 			continue
 		}
 		if lease.StartTime != "" && startTimeFn != nil {
 			liveStart := startTimeFn(lease.PID)
 			if !SameProcessStartTime(lease.StartTime, liveStart) {
-				_ = RemoveWakeLease(projectRoot, lease.PID)
+				if rmErr := RemoveWakeLease(projectRoot, lease.PID); rmErr != nil {
+					continue
+				}
 				continue
 			}
 		}

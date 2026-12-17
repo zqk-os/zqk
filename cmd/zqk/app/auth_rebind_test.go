@@ -53,9 +53,36 @@ func makeLegacyPathBoundEnvelope(t *testing.T, oldRoot, accountID string) string
 	require.NoError(t, err)
 	payloadB64 := base64.RawURLEncoding.EncodeToString(payloadBytes)
 	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(authcred.CredentialEnvelopePrefix + payloadB64))
+	_, err = mac.Write([]byte(authcred.CredentialEnvelopePrefix + payloadB64))
+	require.NoError(t, err)
 	sigB64 := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return authcred.CredentialEnvelopePrefix + payloadB64 + "." + sigB64
+}
+
+func runRebindCommandJSON(t *testing.T, projectRoot, outFileName string, args ...string) (authRebindReport, string) {
+	t.Helper()
+	outFile := filepath.Join(projectRoot, outFileName)
+	cmd := NewAuthRebindCmd()
+	outBuf := new(bytes.Buffer)
+	errBuf := new(bytes.Buffer)
+	cmd.SetOut(outBuf)
+	cmd.SetErr(errBuf)
+	cmd.SetArgs(append(append([]string{}, args...), "-f", "json", "-o", outFile))
+	require.NoError(t, cmd.Execute())
+
+	raw, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	var report authRebindReport
+	require.NoError(t, json.Unmarshal(raw, &report))
+	return report, string(raw) + outBuf.String() + errBuf.String()
+}
+
+func assertVerifiedCredentialAccount(t *testing.T, credPath, projectRoot, expectedAccount string) {
+	t.Helper()
+	accID, verified, err := authcred.ResolveFileCredential(credPath, projectRoot)
+	require.NoError(t, err)
+	assert.True(t, verified)
+	assert.Equal(t, expectedAccount, accID)
 }
 
 func TestAuthRebind_DryRunRequiresConfirmAndRecoversIdempotently(t *testing.T) {
@@ -70,19 +97,7 @@ func TestAuthRebind_DryRunRequiresConfirmAndRecoversIdempotently(t *testing.T) {
 	keyHex := hex.EncodeToString(keyBytes)
 
 	// 1. Dry-run previews changes without mutating credentials or writing audit records.
-	dryOutFile := filepath.Join(projectRoot, "dry.json")
-	dryCmd := NewAuthRebindCmd()
-	dryOut := new(bytes.Buffer)
-	dryErr := new(bytes.Buffer)
-	dryCmd.SetOut(dryOut)
-	dryCmd.SetErr(dryErr)
-	dryCmd.SetArgs([]string{"--dry-run", "-f", "json", "-o", dryOutFile})
-	require.NoError(t, dryCmd.Execute())
-
-	dryBytes, err := os.ReadFile(dryOutFile)
-	require.NoError(t, err)
-	var dryReport authRebindReport
-	require.NoError(t, json.Unmarshal(dryBytes, &dryReport))
+	dryReport, dryCombined := runRebindCommandJSON(t, projectRoot, "dry.json", "--dry-run")
 	assert.Equal(t, rebindActionWouldRebind, dryReport.Action)
 	assert.Equal(t, rebindStatusDryRun, dryReport.Status)
 	assert.Equal(t, rebindStateLegacyMismatch, dryReport.CurrentState)
@@ -90,8 +105,8 @@ func TestAuthRebind_DryRunRequiresConfirmAndRecoversIdempotently(t *testing.T) {
 	assert.True(t, dryReport.DryRun)
 	assert.Equal(t, legacyToken, authcred.ReadCredentialToken(credPath))
 	assert.False(t, fileutil.IsRegularFile(paths.AuthRebindAuditLogPath(projectRoot)))
-	assert.NotContains(t, string(dryBytes)+dryOut.String(), authcred.CredentialEnvelopePrefix)
-	assert.NotContains(t, string(dryBytes)+dryOut.String(), keyHex)
+	assert.NotContains(t, dryCombined, authcred.CredentialEnvelopePrefix)
+	assert.NotContains(t, dryCombined, keyHex)
 
 	// 2. Non-interactive invocation without --confirm / -y fails closed.
 	noConfirmCmd := NewAuthRebindCmd()
@@ -103,35 +118,18 @@ func TestAuthRebind_DryRunRequiresConfirmAndRecoversIdempotently(t *testing.T) {
 	assert.Contains(t, err.Error(), "--confirm")
 
 	// 3. Explicit --confirm rebinds credentials, records audit trail, and leaks zero secrets.
-	rebindOutFile := filepath.Join(projectRoot, "rebind.json")
-	rebindCmd := NewAuthRebindCmd()
-	rebindOut := new(bytes.Buffer)
-	rebindErr := new(bytes.Buffer)
-	rebindCmd.SetOut(rebindOut)
-	rebindCmd.SetErr(rebindErr)
-	rebindCmd.SetArgs([]string{"--confirm", "--reason", "renamed repo directory", "-f", "json", "-o", rebindOutFile})
-	require.NoError(t, rebindCmd.Execute())
-
-	rebindBytes, err := os.ReadFile(rebindOutFile)
-	require.NoError(t, err)
-	var report authRebindReport
-	require.NoError(t, json.Unmarshal(rebindBytes, &report))
+	report, rebindCombined := runRebindCommandJSON(t, projectRoot, "rebind.json", "--confirm", "--reason", "renamed repo directory")
 	assert.Equal(t, rebindActionRebound, report.Action)
 	assert.Equal(t, rebindStatusSuccess, report.Status)
 	assert.True(t, report.Changed)
 	assert.True(t, report.AuditRecorded)
 	assert.True(t, authcred.IsValidProjectID(report.NewProjectID))
 	assert.Equal(t, authcred.ReadProjectID(projectRoot), report.NewProjectID)
-	assert.NotContains(t, string(rebindBytes)+rebindOut.String()+rebindErr.String(), authcred.CredentialEnvelopePrefix)
-	assert.NotContains(t, string(rebindBytes)+rebindOut.String()+rebindErr.String(), keyHex)
+	assert.NotContains(t, rebindCombined, authcred.CredentialEnvelopePrefix)
+	assert.NotContains(t, rebindCombined, keyHex)
 
-	// Verify rebound credential authenticates cleanly.
-	accID, verified, err := authcred.ResolveFileCredential(credPath, projectRoot)
-	require.NoError(t, err)
-	assert.True(t, verified)
-	assert.Equal(t, "ACC-SYSTEM", accID)
+	assertVerifiedCredentialAccount(t, credPath, projectRoot, "ACC-SYSTEM")
 
-	// Verify durable audit log exists, has old/new metadata, and contains zero secrets.
 	auditBytes, err := fileutil.ReadFile(paths.AuthRebindAuditLogPath(projectRoot))
 	require.NoError(t, err)
 	assert.NotContains(t, string(auditBytes), authcred.CredentialEnvelopePrefix)
@@ -144,18 +142,8 @@ func TestAuthRebind_DryRunRequiresConfirmAndRecoversIdempotently(t *testing.T) {
 	assert.Equal(t, "renamed repo directory", auditRec.Reason)
 
 	// 4. Running `auth rebind --confirm` again is an idempotent no-op.
-	noopOutFile := filepath.Join(projectRoot, "noop.json")
-	noopCmd := NewAuthRebindCmd()
-	noopOut := new(bytes.Buffer)
-	noopCmd.SetOut(noopOut)
-	noopCmd.SetErr(new(bytes.Buffer))
-	noopCmd.SetArgs([]string{"--confirm", "-f", "json", "-o", noopOutFile})
-	require.NoError(t, noopCmd.Execute())
-
-	noopBytes, err := os.ReadFile(noopOutFile)
-	require.NoError(t, err)
-	var noopReport authRebindReport
-	require.NoError(t, json.Unmarshal(noopBytes, &noopReport))
+	noopReport, noopCombined := runRebindCommandJSON(t, projectRoot, "noop.json", "--confirm")
+	assert.NotContains(t, noopCombined, authcred.CredentialEnvelopePrefix)
 	assert.Equal(t, rebindActionNoop, noopReport.Action)
 	assert.Equal(t, rebindStatusAlreadyBound, noopReport.Status)
 	assert.False(t, noopReport.Changed)
@@ -174,26 +162,13 @@ func TestAuthRebind_LostKeystoreDisasterRecoveryAndInteractivePrompt(t *testing.
 	require.Error(t, verifyErr)
 
 	// Reissue keystore + rebind restores access cleanly.
-	outFile := filepath.Join(projectRoot, "reissue.json")
-	cmd := NewAuthRebindCmd()
-	out := new(bytes.Buffer)
-	cmd.SetOut(out)
-	cmd.SetErr(new(bytes.Buffer))
-	cmd.SetArgs([]string{"--reissue-keystore", "--yes", "-f", "json", "-o", outFile})
-	require.NoError(t, cmd.Execute())
-
-	outBytes, err := os.ReadFile(outFile)
-	require.NoError(t, err)
-	var report authRebindReport
-	require.NoError(t, json.Unmarshal(outBytes, &report))
+	report, reissueCombined := runRebindCommandJSON(t, projectRoot, "reissue.json", "--reissue-keystore", "--yes")
+	assert.NotContains(t, reissueCombined, authcred.CredentialEnvelopePrefix)
 	assert.Equal(t, rebindKeystoreReissue, report.KeystoreAction)
 	assert.Equal(t, rebindStateSigningKeyMissing, report.CurrentState)
 	assert.True(t, report.Changed)
 
-	accID, verified, err := authcred.ResolveFileCredential(credPath, projectRoot)
-	require.NoError(t, err)
-	assert.True(t, verified)
-	assert.Equal(t, "ACC-SYSTEM", accID)
+	assertVerifiedCredentialAccount(t, credPath, projectRoot, "ACC-SYSTEM")
 
 	// Interactive prompt accepts exact "rebind" word and rejects anything else.
 	require.NoError(t, promptRebindConfirmation(strings.NewReader("rebind\n"), new(bytes.Buffer), projectRoot))
@@ -201,7 +176,8 @@ func TestAuthRebind_LostKeystoreDisasterRecoveryAndInteractivePrompt(t *testing.
 }
 
 func TestAuthRebind_RejectsInvalidAndPrototypeAccounts(t *testing.T) {
-	_, _ = setupMinimalInitializedAuthWorkspace(t)
+	_, projectRoot := setupMinimalInitializedAuthWorkspace(t)
+	require.NotEmpty(t, projectRoot)
 	for _, bad := range []string{"not-an-account", "ACC-DEV-MOCK", "ACC-NONEXISTENT-USER"} {
 		cmd := NewAuthRebindCmd()
 		cmd.SetOut(new(bytes.Buffer))
