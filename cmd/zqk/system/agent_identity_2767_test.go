@@ -40,9 +40,29 @@ func (m *memIdentityStorage) Create(_ context.Context, _ *pkgctx.SecurityContext
 	return nil
 }
 
-func (m *memIdentityStorage) Update(_ context.Context, _ *pkgctx.SecurityContext, id string, obj map[string]any) error {
-	cp := make(map[string]any, len(obj))
-	for k, v := range obj {
+func (m *memIdentityStorage) Update(_ context.Context, _ *pkgctx.SecurityContext, id string, updates map[string]any) error {
+	existing, ok := m.objs[id]
+	if !ok {
+		existing = make(map[string]any, len(updates)+1)
+	}
+	if objects.GetString(existing, objects.FieldKeyKind) == objects.KindZqkSession {
+		if acc, hasAcc := updates[objects.FieldKeyAccountID]; hasAcc && acc != existing[objects.FieldKeyAccountID] {
+			return os.ErrPermission
+		}
+		if _, hasRoles := updates[objects.FieldKeyRoles]; hasRoles {
+			return os.ErrInvalid
+		}
+		for _, forbidden := range []string{objects.FieldKeyUpdatedAt, objects.FieldKeyUpdatedBy, objects.FieldKeyCreatedAt, objects.FieldKeyCreatedBy} {
+			if _, exists := updates[forbidden]; exists {
+				return os.ErrPermission
+			}
+		}
+	}
+	cp := make(map[string]any, len(existing)+len(updates))
+	for k, v := range existing {
+		cp[k] = v
+	}
+	for k, v := range updates {
 		cp[k] = v
 	}
 	cp[objects.FieldKeyID] = id
@@ -183,9 +203,21 @@ func TestEnsurePerSeatAgentAccounts_IdempotentConvergenceAndClearsWarning(t *tes
 		t.Fatalf("expected idempotent re-run with 0 new objects, got accs=%v roles=%v", accs2, roles2)
 	}
 
-	// After onboarding, AGENT-SEAT-WRITE-STAR-WARNING is completely cleared for the seated agent.
+	// After onboarding, AGENT-SEAT-WRITE-STAR-WARNING is completely cleared for the seated agent,
+	// and legacy ACC-SYSTEM agent_worker sessions are cleanly retired to status=completed
+	// without mutating schema-immutable account_id.
 	if after := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(after) != 0 {
 		t.Fatalf("expected 0 warnings after idempotent onboarding convergence, got %+v", after)
+	}
+	retiredSess, err := sp.Read(ctx, secCtx, "ZQK-SESS-AGENT-1")
+	if err != nil {
+		t.Fatalf("read retired session ZQK-SESS-AGENT-1: %v", err)
+	}
+	if got := objects.GetString(retiredSess, objects.FieldKeyStatus); got != zqksession.StatusCompleted {
+		t.Fatalf("expected ZQK-SESS-AGENT-1 status=%q after onboard reconciliation, got %q", zqksession.StatusCompleted, got)
+	}
+	if got := objects.GetString(retiredSess, objects.FieldKeyAccountID); got != pkgctx.SystemAccountID {
+		t.Fatalf("expected immutable account_id on ZQK-SESS-AGENT-1 to remain %q, got %q", pkgctx.SystemAccountID, got)
 	}
 
 	// Explicit ZQK_ACCOUNT_ID=ACC-SYSTEM override MUST still raise AGENT-SEAT-WRITE-STAR-WARNING.

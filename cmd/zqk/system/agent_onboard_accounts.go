@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -19,6 +18,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
+	"github.com/zqk-os/zqk/pkg/zqksession"
 )
 
 const (
@@ -79,24 +79,15 @@ func parseOnboardSeatsFlag(raw string) []string {
 }
 
 func sanitizeSeatSlug(raw string) string {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	var b strings.Builder
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
-			b.WriteByte(c)
-		} else if c == ' ' || c == '.' || c == '/' {
-			b.WriteByte('-')
-		}
-	}
-	slug := strings.Trim(b.String(), "-_")
-	if len(slug) > 24 {
-		slug = slug[:24]
-	}
-	return slug
+	return zqksession.NormalizeSeatSlug(raw)
 }
 
-func resolveOnboardSeatNames(projectRoot string, explicit []string) []string {
+func resolveOnboardSeatNames(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	explicit []string,
+) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	add := func(raw string) {
@@ -124,7 +115,7 @@ func resolveOnboardSeatNames(projectRoot string, explicit []string) []string {
 			add(seat.SeatName)
 		}
 	}
-	// Include any live swarm peer seats registered in .zqk/state/peer_seats.json.
+	// Include any live swarm peer seats registered in .zqk/state/mesh/peer_seats.json.
 	if peerSeats, err := agentfeed.LoadPeerSeats(projectRoot); err == nil {
 		peerIDs := make([]string, 0, len(peerSeats.Seats))
 		for id := range peerSeats.Seats {
@@ -133,6 +124,29 @@ func resolveOnboardSeatNames(projectRoot string, explicit []string) []string {
 		sort.Strings(peerIDs)
 		for _, id := range peerIDs {
 			add(id)
+		}
+	}
+	// Include seat IDs observed on active agent_worker sessions in storage.
+	if sp != nil {
+		secCtx := pkgctx.NewSystemSecurityContext()
+		filter := storage.ListFilter{
+			Kind:    objects.KindZqkSession,
+			Filters: map[string]any{objects.FieldKeyStatus: zqksession.StatusActive},
+		}
+		if res, err := sp.List(ctx, secCtx, nil, filter); err == nil && res != nil {
+			sessionAgents := make([]string, 0)
+			for _, sess := range res.Objects {
+				if !isActiveAgentSession(sess) {
+					continue
+				}
+				if aid := strings.TrimSpace(objects.GetString(sess, objects.FieldKeyAgentID)); aid != emptyValue {
+					sessionAgents = append(sessionAgents, aid)
+				}
+			}
+			sort.Strings(sessionAgents)
+			for _, aid := range sessionAgents {
+				add(aid)
+			}
 		}
 	}
 	// Include active agent seat from environment when present.
@@ -192,11 +206,10 @@ func ensureScopedAgentSeatRole(
 
 	perms := extractStringSlice(existingRole[objects.FieldKeyPermissions])
 	if slices.Contains(perms, "write:*") || slices.Contains(perms, "*") || len(perms) == 0 {
-		updated := cloneStringAnyMap(existingRole)
-		updated[objects.FieldKeyPermissions] = append([]string(nil), defaultAgentSeatPermissions...)
-		updated[objects.FieldKeyUpdatedAt] = now
-		updated[objects.FieldKeyUpdatedBy] = pkgctx.SystemAccountID
-		if uerr := sp.Update(createCtx, secCtx, defaultAgentSeatRoleID, updated); uerr != nil {
+		updates := map[string]any{
+			objects.FieldKeyPermissions: append([]string(nil), defaultAgentSeatPermissions...),
+		}
+		if uerr := sp.Update(createCtx, secCtx, defaultAgentSeatRoleID, updates); uerr != nil {
 			return false, fmt.Errorf("converge agent seat role %s: %w", defaultAgentSeatRoleID, uerr)
 		}
 	}
@@ -250,11 +263,10 @@ func ensureScopedAgentSeatAccount(
 
 	roles := extractStringSlice(existingAcc[objects.FieldKeyRoles])
 	if slices.Contains(roles, "admin") || !slices.Contains(roles, defaultAgentSeatRoleID) {
-		updated := cloneStringAnyMap(existingAcc)
-		updated[objects.FieldKeyRoles] = []string{defaultAgentSeatRoleID}
-		updated[objects.FieldKeyUpdatedAt] = now
-		updated[objects.FieldKeyUpdatedBy] = pkgctx.SystemAccountID
-		if uerr := sp.Update(createCtx, secCtx, accountID, updated); uerr != nil {
+		updates := map[string]any{
+			objects.FieldKeyRoles: []string{defaultAgentSeatRoleID},
+		}
+		if uerr := sp.Update(createCtx, secCtx, accountID, updates); uerr != nil {
 			return binding, false, fmt.Errorf("converge agent seat account %s: %w", accountID, uerr)
 		}
 	}
@@ -265,22 +277,23 @@ func reconcileActiveAgentSessions(
 	ctx context.Context,
 	secCtx *pkgctx.SecurityContext,
 	sp storage.ObjectStorageProvider,
-	bindings []AgentSeatBinding,
-	now string,
 ) {
-	if sp == nil || len(bindings) == 0 {
+	if sp == nil {
 		return
 	}
-	res, err := sp.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindZqkSession})
+	filter := storage.ListFilter{
+		Kind:    objects.KindZqkSession,
+		Filters: map[string]any{objects.FieldKeyStatus: zqksession.StatusActive},
+	}
+	res, err := sp.List(ctx, secCtx, nil, filter)
 	if err != nil || res == nil {
 		return
 	}
-	bySlug := make(map[string]AgentSeatBinding, len(bindings))
-	for _, b := range bindings {
-		bySlug[sanitizeSeatSlug(b.SeatName)] = b
-	}
-	fallback := bindings[0]
 
+	// zqk_session.account_id is schema-immutable (permissions: r-x), so active agent_worker
+	// sessions minted on a write:* account (e.g. ACC-SYSTEM) must be retired to completed
+	// rather than mutating account_id in place. Subsequent sessions bind to provisioned
+	// ACC-AGENT-* accounts via .zqk/state/agent_seats.json.
 	for _, sess := range res.Objects {
 		if !isActiveAgentSession(sess) {
 			continue
@@ -289,32 +302,17 @@ func reconcileActiveAgentSessions(
 		if accountHasWriteStar(ctx, accID, sp) == emptyValue {
 			continue
 		}
-		target := fallback
-		if agentSlug := sanitizeSeatSlug(objects.GetString(sess, objects.FieldKeyAgentID)); agentSlug != emptyValue {
-			if matched, ok := bySlug[agentSlug]; ok {
-				target = matched
-			}
-		}
-		updated := cloneStringAnyMap(sess)
-		updated[objects.FieldKeyAccountID] = target.AccountID
-		updated[objects.FieldKeyRoles] = []string{target.RoleID}
-		updated[objects.FieldKeyUpdatedAt] = now
-		updated[objects.FieldKeyUpdatedBy] = pkgctx.SystemAccountID
 		sessID := objects.GetString(sess, objects.FieldKeyID)
 		if sessID == emptyValue {
 			continue
 		}
-		if uerr := sp.Update(ctx, secCtx, sessID, updated); uerr != nil {
+		updates := map[string]any{
+			objects.FieldKeyStatus: zqksession.StatusCompleted,
+		}
+		if uerr := sp.Update(ctx, secCtx, sessID, updates); uerr != nil {
 			continue
 		}
 	}
-}
-
-func cloneStringAnyMap(src map[string]any) map[string]any {
-	if src == nil {
-		return make(map[string]any)
-	}
-	return maps.Clone(src)
 }
 
 func writeAgentSeatsState(projectRoot, now string, bindings []AgentSeatBinding) error {
@@ -356,7 +354,7 @@ func EnsurePerSeatAgentAccounts(
 			return nil, nil, initErr
 		}
 	}
-	resolvedSeats := resolveOnboardSeatNames(projectRoot, seatNames)
+	resolvedSeats := resolveOnboardSeatNames(ctx, projectRoot, sp, seatNames)
 
 	secCtx := pkgctx.NewSystemSecurityContext()
 	createCtx := pkgctx.WithPromoteOnCreate(ctx)
@@ -389,8 +387,8 @@ func EnsurePerSeatAgentAccounts(
 		return createdAccounts, createdRoles, err
 	}
 
-	// 4. Reconcile any active agent_worker zqk_session seated on a write:* account.
-	reconcileActiveAgentSessions(createCtx, secCtx, sp, bindings, now)
+	// 4. Retire any active agent_worker zqk_session seated on a write:* account.
+	reconcileActiveAgentSessions(createCtx, secCtx, sp)
 
 	if logger != nil && (len(createdAccounts) > 0 || len(createdRoles) > 0) {
 		logging.Fluent(logger).Info("Provisioned per-seat non-admin agent accounts").

@@ -245,3 +245,79 @@ func TestUpdatePersona_OmitsProvenanceFields_GH2811(t *testing.T) {
 		t.Fatalf("UpdatePersona must not pass %s in updates map", objects.FieldKeyUpdatedBy)
 	}
 }
+
+func TestAgentWorkerSessions_ResolveProvisionedSeatAccount(t *testing.T) {
+	tmp := t.TempDir()
+	statePath := filepath.Join(tmp, paths.ProjectDataDir, paths.StateDir, agentSeatsStateFile)
+	if err := fileutil.MkdirAll(filepath.Dir(statePath), paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+	seatsJSON := `{"seats":[{"seat_name":"cursor-tpm","account_id":"ACC-AGENT-CURSOR-TPM"},{"seat_name":"peer-agent-1","account_id":"ACC-AGENT-PEER-AGENT-1"}]}`
+	if err := fileutil.WriteSecureFile(statePath, []byte(seatsJSON)); err != nil {
+		t.Fatal(err)
+	}
+
+	sp := newInMemorySessionStorage()
+	ctx := context.Background()
+
+	// 1. StartCLISession for an agent_worker with ACC-SYSTEM resolves matching seat account.
+	t.Setenv(zqkenv.SessionID().Name(), "")
+	t.Setenv(zqkenv.AgentID().Name(), "cursor-tpm")
+	t.Setenv(zqkenv.HostSessionID().Name(), "")
+	t.Setenv(zqkenv.ParentSessionID().Name(), "")
+	t.Setenv(zqkenv.Persona().Name(), "PER-COMMUNITY-TPM")
+
+	cliSID := StartCLISession(ctx, tmp, "tpm-cli", pkgctx.SystemAccountID, sp)
+	cliObj, err := sp.Read(ctx, pkgctx.NewSystemSecurityContext(), cliSID)
+	if err != nil {
+		t.Fatalf("read CLI agent session %s: %v", cliSID, err)
+	}
+	if got := objects.GetString(cliObj, objects.FieldKeyAccountID); got != "ACC-AGENT-CURSOR-TPM" {
+		t.Fatalf("StartCLISession account_id = %q, want ACC-AGENT-CURSOR-TPM", got)
+	}
+
+	// 2. StartAgentProcessSession with empty account falls back to matching seat account.
+	procSID, err := StartAgentProcessSession(ctx, tmp, "peer-proc", "", "peer-agent-1", "PER-DEFAULT-AGENT", "", "", sp)
+	if err != nil {
+		t.Fatalf("StartAgentProcessSession: %v", err)
+	}
+	procObj, err := sp.Read(ctx, pkgctx.NewSystemSecurityContext(), procSID)
+	if err != nil {
+		t.Fatalf("read agent process session %s: %v", procSID, err)
+	}
+	if got := objects.GetString(procObj, objects.FieldKeyAccountID); got != "ACC-AGENT-PEER-AGENT-1" {
+		t.Fatalf("StartAgentProcessSession account_id = %q, want ACC-AGENT-PEER-AGENT-1", got)
+	}
+
+	// 3. StartWorkerSession with ACC-SYSTEM and unknown agent falls back to first provisioned seat.
+	workerSID, err := StartWorkerSession(ctx, WorkerSessionInput{
+		ProjectRoot: tmp,
+		Title:       "worker",
+		AccountID:   pkgctx.SystemAccountID,
+		AgentID:     "unregistered-worker",
+		PersonaRef:  "PER-DEFAULT-AGENT",
+	}, sp)
+	if err != nil {
+		t.Fatalf("StartWorkerSession: %v", err)
+	}
+	workerObj, err := sp.Read(ctx, pkgctx.NewSystemSecurityContext(), workerSID)
+	if err != nil {
+		t.Fatalf("read worker session %s: %v", workerSID, err)
+	}
+	if got := objects.GetString(workerObj, objects.FieldKeyAccountID); got != "ACC-AGENT-CURSOR-TPM" {
+		t.Fatalf("StartWorkerSession account_id = %q, want ACC-AGENT-CURSOR-TPM", got)
+	}
+
+	// 4. Explicit non-system account is preserved verbatim.
+	explicitSID, err := StartAgentProcessSession(ctx, tmp, "explicit", "ACC-AGENT-CUSTOM", "cursor-tpm", "PER-COMMUNITY-TPM", "", "", sp)
+	if err != nil {
+		t.Fatalf("StartAgentProcessSession(explicit): %v", err)
+	}
+	explicitObj, err := sp.Read(ctx, pkgctx.NewSystemSecurityContext(), explicitSID)
+	if err != nil {
+		t.Fatalf("read explicit session %s: %v", explicitSID, err)
+	}
+	if got := objects.GetString(explicitObj, objects.FieldKeyAccountID); got != "ACC-AGENT-CUSTOM" {
+		t.Fatalf("explicit account_id = %q, want ACC-AGENT-CUSTOM", got)
+	}
+}
