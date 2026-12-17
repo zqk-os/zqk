@@ -121,6 +121,7 @@
 ./cli_specs/auth/login_command.yaml
 ./cli_specs/auth/logout_command.yaml
 ./cli_specs/auth/persona_command.yaml
+./cli_specs/auth/rebind_command.yaml
 ./cli_specs/auth/whoami_command.yaml
 ./cli_specs/auth_command.yaml
 ./cli_specs/automation/
