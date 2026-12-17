@@ -1,169 +1,79 @@
-# Release Operations & Multi-Surface Synchronization Runbook
+# Release Operations & Automated Pipeline Runbook
 
-Canonical operator runbook for cutting formal `v0.x.y` releases of the **ZQK Knowledge Kernel** and keeping all **4 public release surfaces** strictly synchronized with zero version drift:
+Canonical operator runbook for cutting formal `vX.Y.Z` releases of the **ZQK Knowledge Kernel**.
 
-1. **GitHub Releases + Cosign/Syft** (`https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z`)
-2. **Homebrew Tap** (`zqk-os/homebrew-tap/Formula/zqk.rb`)
-3. **Documentation Portal** (`https://docs.zqk.dev`)
-4. **Marketing Website** (`https://zqk.dev`)
+**Zero-manual-intervention policy:** The GitHub Actions release pipeline (`.github/workflows/release.yml`) owns releases end-to-end. Operators do **not** author manual pre-release notes PRs, tag `main` locally, or run manual publication scripts. The sole human action is specifying that a release is being cut off `main`.
 
-GitHub Actions on this repository enforces a workflow lockfile. Every file under `.github/workflows` must appear in `.github/workflows/actions.lock`. Generate or refresh that file with `gh actions-lock` (extension `github/gh-actions-lock`) in the same commit as any workflow `uses:` change. A workflow missing from the lockfile fails at startup before any job is created.
+> **Workflow Lockfile Invariant:** GitHub Actions on this repository enforces `.github/workflows/actions.lock`. Whenever any `.github/workflows/*.yml` file changes `uses:` references, run `gh actions-lock` in the same commit.
 
 ---
 
-## 1. Pre-Flight Verification Checklist
+## 1. Cut a Release Off `main` (Canonical Automated Flow)
 
-Before tagging a release on `main`, confirm the local trunk and workspace are clean and verified:
-
-```bash
-# 1. Fast-forward local main to origin/main
-git fetch origin && git checkout main && git merge --ff-only origin/main
-
-# 2. Rebuild both CLI and static verification binaries
-go build -o bin/zqk ./cmd/zqk
-go build -o bin/zqk-vet ./cmd/zqk-vet
-
-# 3. Recycle supervised daemons and confirm all 5 doctor checks pass
-./bin/zqk daemon recycle --timeout 30s
-./bin/zqk system doctor
-
-# 4. Run automated release pre-flight verification across all 4 public release surfaces
-./bin/zqk ci release-preflight \
-  --version vX.Y.Z \
-  --allow-untracked-runtime \
-  --check-docs-parity \
-  --website-root <path-to-website-checkout> \
-  --homebrew-formula <path-to-homebrew-tap>/Formula/zqk.rb
-```
-
-Key `zqk ci release-preflight` flags:
-
-- `--version vX.Y.Z`: Target semantic version tag; verifies SemVer format, release notes presence (`docs/releases/vX.Y.Z.md`), public docs hygiene, and zero leaked internal IDs.
-- `--allow-untracked-runtime` (PR #1634): Permits live untracked `.zqk/` runtime state and IDE onboarding files during clean-worktree verification while still **failing closed** on any tracked modifications or non-runtime untracked source/docs files.
-- `--check-docs-parity`: Verifies release docs, Documentation Portal HTML, Marketing Website version badge, and Homebrew Tap formula version/checksum parity (auto-enabled whenever `--docs-portal-root`, `--website-root`, or `--homebrew-formula` is provided).
-- `--docs-portal-root <path>`: Optional static docs-portal checkout root path for HTML release-page parity.
-- `--website-root <path>`: Optional Marketing Website checkout root path for displayed version badge parity.
-- `--homebrew-formula <path>`: Optional `Formula/zqk.rb` path for Homebrew Tap version and `sha256` parity.
-
-> **Important:** Always rebuild `bin/zqk-vet` alongside `bin/zqk` whenever CLI commands or `.zqk/cli/specs/` files have changed on `main`. The pre-push hook validates CLI specs against the compiled `bin/zqk-vet` binary.
-
----
-
-## 2. Author & Verify Release Notes (`docs/releases/vX.Y.Z.md`)
-
-1. Create `docs/releases/vX.Y.Z.md` summarizing:
-   - Highlights and strategic capabilities (grouped by theme with PR numbers)
-   - Community issue burndown and bug fixes
-   - Upgrade guide (Homebrew, `install.sh`, SHA-256 + keyless Cosign verification commands)
-2. Ensure **zero internal nanos-hex object IDs** appear in public release notes.
-3. Validate with the repository release-notes test suite:
+Trigger the **Release** workflow directly off `main` via CLI or the GitHub Actions UI (**Actions -> Release -> Run workflow -> Branch: `main`**):
 
 ```bash
-go test -count=1 ./pkg/releasegate/... -run TestReleaseNotesChecker_RepoReleases
+# Auto-compute next minor release off main (e.g. v0.14.0 -> v0.15.0)
+gh workflow run release.yml --ref main -f bump=minor
+
+# Auto-compute next patch release off main (e.g. v0.14.0 -> v0.14.1)
+gh workflow run release.yml --ref main -f bump=patch
+
+# Optional: dry-run to preview computed SemVer tag and synthesized release notes
+gh workflow run release.yml --ref main -f bump=minor -f dry_run=true
+
+# Optional: explicit SemVer tag override
+gh workflow run release.yml --ref main -f version=v0.15.0
 ```
 
-4. Merge the release-notes PR onto `main` via squash merge before tagging.
-
----
-
-## 3. Cut Annotated Tag & Publish GitHub Release + Homebrew Tap
-
-Once the release-notes PR is merged on `origin/main`:
-
-```bash
-git fetch origin && git checkout main && git merge --ff-only origin/main
-git tag -a vX.Y.Z -m "Release vX.Y.Z"
-git push origin vX.Y.Z
-```
-
-Pushing `vX.Y.Z` triggers `.github/workflows/release.yml` and `.github/workflows/publish-containers.yml`, which:
-- Cross-compiles all release archives via GoReleaser (keep `.goreleaser.yaml` deprecation-free under GoReleaser v2 — e.g. `archives.formats: [tar.gz]` rather than deprecated `archives.format`, verified via `goreleaser check` and `go test ./pkg/releasegate/...`)
-- Signs checksums with keyless Cosign (OIDC) and generates SPDX/CycloneDX SBOMs via Syft
-- Publishes the GitHub Release at `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z`
-- Updates the Homebrew formula in `zqk-os/homebrew-tap` (`Formula/zqk.rb`)
-- Runs the Docs Portal verification job
-- Builds and pushes multi-arch (`linux/amd64`, `linux/arm64`) container images to GHCR (`ghcr.io/zqk-os/zqk` and `ghcr.io/zqk-os/zqk-standalone` with `X.Y.Z`, `X.Y`, and `latest` tags for stable releases)
-
-### Verifying & Manually Syncing Homebrew Tap (`zqk-os/homebrew-tap/Formula/zqk.rb`)
-
-If `HOMEBREW_TAP_GITHUB_TOKEN` is not configured in GitHub Actions secrets, `release.yml` logs a warning and skips updating `Formula/zqk.rb`. Always verify the tap formula version and synchronize directly from the official GoReleaser checksums using `scripts/open-core/update-homebrew-formula.sh vX.Y.Z <checksums.txt>`:
-
-```bash
-# Verify current Homebrew formula version and checksums
-gh api repos/zqk-os/homebrew-tap/contents/Formula/zqk.rb --jq '.content' | base64 -d | grep -E "version|sha256"
-
-# Download the official GitHub Release checksums file
-gh release download vX.Y.Z --pattern '*checksums.txt' --dir /tmp
-
-# Optional: preview rendered Formula/zqk.rb without pushing to GitHub
-scripts/open-core/update-homebrew-formula.sh vX.Y.Z /tmp/zqk_X.Y.Z_checksums.txt --dry-run
-
-# Sync Formula/zqk.rb atomically across macOS/Linux (arm64/amd64) via GitHub API
-scripts/open-core/update-homebrew-formula.sh vX.Y.Z /tmp/zqk_X.Y.Z_checksums.txt
-```
-
-> **Note:** `scripts/open-core/update-homebrew-formula.sh` extracts `darwin_arm64`, `darwin_amd64`, `linux_arm64`, and `linux_amd64` SHA-256 digests from `<checksums.txt>` and commits the updated `Formula/zqk.rb` to `zqk-os/homebrew-tap` (override target repo with `HOMEBREW_TAP`; requires `GH_TOKEN` / authenticated `gh` with `contents:write` unless `--dry-run` is passed).
-
-Monitor completion:
+Monitor the single pipeline run end-to-end:
 
 ```bash
 gh run list --workflow=release.yml --limit 3
 ```
 
----
+### What `.github/workflows/release.yml` Automates End-to-End
 
-## 4. Synchronize Documentation Portal (`https://docs.zqk.dev`)
-
-After the release tag is pushed, regenerate and deploy the static documentation portal (`zqk-os/zqk-docs`) so the new `docs/releases/vX.Y.Z.html` page and all newly merged guides/ADRs are live immediately:
-
-```bash
-scripts/open-core/docs-portal/deploy-docs-portal.sh
-
-# Restore any generated package README diffs in the primary checkout
-git checkout -- pkg/README.md internal/README.md
-
-# Verify HTTP 200 on the published release notes page
-curl -sI "https://docs.zqk.dev/docs/releases/vX.Y.Z.html" | head -n 5
-```
-
----
-
-## 5. Synchronize Marketing Website (`https://zqk.dev`)
-
-In the `zqk-os/zqkos-website` checkout:
-
-1. Bump the displayed release version badge and test assertions (`src/App.tsx`, `src/App.test.tsx`) to `vX.Y.Z`.
-2. Run lint, unit tests, and production build:
-
-```bash
-npm run lint
-npm test -- --run
-npm run build
-```
-
-3. Commit (`chore(site): bump displayed release version to vX.Y.Z`) and push to `main`.
-4. Confirm the GitHub Pages deployment workflow succeeds and verify `https://zqk.dev` returns `HTTP/2 200`.
+1. **Enforces `refs/heads/main` & computes next SemVer tag (`prepare`)**:
+   - Rejects any dispatch off a non-`main` branch.
+   - Computes the next `vMAJOR.MINOR.PATCH` tag from the latest stable tag on `main` (or validates the explicit `version` override) and refuses duplicate tags or zero-commit ranges.
+2. **Synthesizes sanitized release notes automatically (`prepare`)**:
+   - Uses `docs/releases/vX.Y.Z.md` if already committed, otherwise builds `zqk` from `main` and runs `zqk ci release-notes --version vX.Y.Z --to <sha> --strip-internal-ids` (zero manual release-notes PR required).
+3. **Cuts the annotated Git tag on `main` (`prepare`)**:
+   - Creates the annotated tag object and pushes `refs/tags/vX.Y.Z` via the GitHub Git Data API on `main`'s exact commit SHA.
+4. **Builds, signs, attests & publishes GitHub Release + Homebrew Tap (`goreleaser`)**:
+   - Cross-compiles all release archives via GoReleaser v2 (`archives.formats: [tar.gz]`).
+   - Signs checksums with keyless Cosign (OIDC), generates SPDX SBOMs via Syft, and attaches GitHub build provenance attestations.
+   - Publishes the GitHub Release with human-readable synthesized release notes.
+   - Updates `zqk-os/homebrew-tap/Formula/zqk.rb` across `darwin_arm64`, `darwin_amd64`, `linux_arm64`, and `linux_amd64`.
+5. **Publishes multi-arch container images (`publish-containers`)**:
+   - Invokes `.github/workflows/publish-containers.yml` via `workflow_call` with `release_tag: vX.Y.Z`, building and pushing `linux/amd64` + `linux/arm64` images for `ghcr.io/zqk-os/zqk` and `ghcr.io/zqk-os/zqk-standalone` (`X.Y.Z`, `X.Y`, and `latest` for stable tags) with provenance attestations.
+6. **Builds, verifies & deploys the Documentation Portal (`docs-portal`)**:
+   - Stages the synthesized release notes into `docs/releases/vX.Y.Z.md`, generates and verifies the static portal archive (`dist-docs.tar.gz`), uploads it to the GitHub Release, and deploys to `https://docs.zqk.dev`.
 
 ---
 
-## 6. Post-Release Verification & Hygiene
+## 2. One-Time Cross-Repository Secret Configuration
 
-- Verify all **5 public release surfaces** match `vX.Y.Z`:
-  1. **GitHub Releases + Cosign/Syft**: `https://github.com/zqk-os/zqk/releases/tag/vX.Y.Z` (release archives, `checksums.txt`, keyless Cosign signatures, and Syft SBOMs)
-  2. **GHCR Container Images**: `ghcr.io/zqk-os/zqk:X.Y.Z` and `ghcr.io/zqk-os/zqk-standalone:X.Y.Z` (plus `latest` on non-prerelease tags, `linux/amd64` + `linux/arm64`)
-  3. **Homebrew Tap**: `zqk-os/homebrew-tap/Formula/zqk.rb` (`version` and all 4 platform `sha256` digests match `checksums.txt`)
-  4. **Documentation Portal**: `https://docs.zqk.dev/docs/releases/vX.Y.Z.html`
-  5. **Marketing Website**: `https://zqk.dev`
-- Re-run `zqk ci release-preflight` with full multi-surface parity flags to confirm zero version drift across local checkouts:
+GitHub's default `GITHUB_TOKEN` covers tagging `zqk-os/zqk`, publishing GitHub Releases, Cosign/OIDC attestations, and pushing GHCR container packages. To allow the same release pipeline to push to external org repositories (`zqk-os/homebrew-tap` and `zqk-os/zqk-docs`) with zero manual follow-up, configure a single fine-grained PAT or GitHub App token secret on `zqk-os/zqk`:
+
+- **`RELEASE_PUBLISH_TOKEN`** (recommended single secret; falls back to legacy `HOMEBREW_TAP_GITHUB_TOKEN` / `DOCS_DEPLOY_TOKEN`):
+  - Repository access: `zqk-os/homebrew-tap` (`contents: write`), `zqk-os/zqk-docs` (`contents: write`).
+
+---
+
+## 3. Optional Pre-Flight & Local Verification Commands
+
+Before dispatching a release off `main`, operators or CI can optionally run local diagnostics:
 
 ```bash
-./bin/zqk ci release-preflight \
-  --version vX.Y.Z \
-  --allow-untracked-runtime \
-  --check-docs-parity \
-  --website-root <path-to-website-checkout> \
-  --homebrew-formula <path-to-homebrew-tap>/Formula/zqk.rb
-```
+# Verify daemon health and kernel integrity
+./bin/zqk system doctor
+./bin/zqk system check
 
-- Run `./bin/zqk docman register` so `docs/releases/vX.Y.Z.md` is indexed in the Knowledge Kernel CAS.
-- Archive completed priority plans via `./bin/zqk object park <PRI-ID> --to archived` while maintaining the 3-plan runway.
+# Preview synthesized release notes locally without writing files
+./bin/zqk ci release-notes --version vX.Y.Z --strip-internal-ids --dry-run
+
+# Verify workflow invariants and release-gate suites
+go test -count=1 ./pkg/releasegate/... ./pkg/supply/... ./pkg/community -run 'TestGoreleaser|TestSupplyChain|TestContainerPackaging'
+```

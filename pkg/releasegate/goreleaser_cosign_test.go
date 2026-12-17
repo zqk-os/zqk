@@ -88,6 +88,25 @@ func TestGoreleaserCosignCertificateAndInstallerVerification(t *testing.T) {
 		assert.Contains(t, content, "sigstore/cosign-installer")
 	})
 
+	t.Run("release_workflow_automates_main_dispatch_end_to_end", func(t *testing.T) {
+		t.Parallel()
+		releaseData, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "release.yml"))
+		require.NoError(t, err)
+		releaseContent := string(releaseData)
+
+		assert.Contains(t, releaseContent, "workflow_dispatch:")
+		assert.Contains(t, releaseContent, `refs/heads/main`, "workflow_dispatch releases must fail closed off non-main branches")
+		assert.Contains(t, releaseContent, "ci release-notes", "release pipeline must synthesize release notes automatically without manual pre-release PRs")
+		assert.Contains(t, releaseContent, "/git/tags", "release pipeline must cut annotated tags automatically on main")
+		assert.Contains(t, releaseContent, "./.github/workflows/publish-containers.yml", "release pipeline must trigger container publishing automatically on workflow_dispatch")
+
+		containerData, err := fileutil.ReadFile(filepath.Join(root, ".github", "workflows", "publish-containers.yml"))
+		require.NoError(t, err)
+		containerContent := string(containerData)
+		assert.Contains(t, containerContent, "workflow_call:", "publish-containers.yml must support reusable workflow_call from release.yml")
+		assert.Contains(t, containerContent, "release_tag:", "publish-containers.yml must accept release_tag input for workflow_call releases")
+	})
+
 	t.Run("install_scripts_match_and_pass_oidc_certificate_flags", func(t *testing.T) {
 		t.Parallel()
 		scriptsInstall, err := fileutil.ReadFile(filepath.Join(root, "scripts", "install.sh"))

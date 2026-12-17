@@ -1,16 +1,198 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "SemVer bump off main (ignored if explicit version is provided)"
+        required: true
+        default: "minor"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: "Optional explicit SemVer tag (e.g. v0.15.0); leave blank to auto-compute from latest tag"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Preview computed version and synthesized release notes without tagging or publishing"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "v*"
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
+  prepare:
+    name: Prepare Release & Synthesize Notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enforce Main Branch & Resolve Target SemVer Tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          DRY_RUN="false"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_DRY_RUN}" = "true" ]; then
+            DRY_RUN="true"
+          fi
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ "${REF}" != "refs/heads/main" ]; then
+              echo "FAIL: releases may only be cut off refs/heads/main (got ${REF})" >&2
+              exit 1
+            fi
+
+            if [ -n "${INPUT_VERSION}" ]; then
+              TAG="${INPUT_VERSION}"
+              if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+                echo "FAIL: explicit version '${TAG}' must match SemVer vMAJOR.MINOR.PATCH[-prerelease]" >&2
+                exit 1
+              fi
+            else
+              LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+              if [ -z "${LATEST_TAG}" ]; then
+                MAJOR=0; MINOR=1; PATCH=0
+                TAG="v0.1.0"
+              else
+                STRIPPED="${LATEST_TAG#v}"
+                IFS='.' read -r MAJOR MINOR PATCH <<< "${STRIPPED}"
+                case "${INPUT_BUMP:-minor}" in
+                  patch)
+                    TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+                    ;;
+                  minor)
+                    TAG="v${MAJOR}.$((MINOR + 1)).0"
+                    ;;
+                  major)
+                    TAG="v$((MAJOR + 1)).0.0"
+                    ;;
+                  *)
+                    echo "FAIL: unsupported bump level '${INPUT_BUMP}'" >&2
+                    exit 1
+                    ;;
+                esac
+
+                COMMITS_SINCE="$(git rev-list --count "${LATEST_TAG}..HEAD")"
+                if [ "${COMMITS_SINCE}" -eq 0 ]; then
+                  echo "FAIL: main has 0 commits since latest release tag ${LATEST_TAG}" >&2
+                  exit 1
+                fi
+              fi
+            fi
+
+            if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+              echo "FAIL: tag ${TAG} already exists" >&2
+              exit 1
+            fi
+          else
+            TAG="${REF_NAME}"
+            if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "FAIL: pushed tag '${TAG}' must match SemVer vMAJOR.MINOR.PATCH[-prerelease]" >&2
+              exit 1
+            fi
+          fi
+
+          echo "Resolved release tag: ${TAG} (dry_run=${DRY_RUN})"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "dry_run=${DRY_RUN}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: "go.mod"
+
+      - name: Resolve or Synthesize Release Notes
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          NOTES_OUT="${RUNNER_TEMP}/release-notes.md"
+          COMMITTED_NOTES="docs/releases/${RELEASE_TAG}.md"
+
+          if [ -s "${COMMITTED_NOTES}" ]; then
+            cp "${COMMITTED_NOTES}" "${NOTES_OUT}"
+            echo "Using committed release notes: ${COMMITTED_NOTES} ($(wc -c < "${NOTES_OUT}") bytes)"
+          else
+            echo "Synthesizing release notes for ${RELEASE_TAG} directly from main history..."
+            go build -o "${RUNNER_TEMP}/zqk" ./cmd/zqk
+            "${RUNNER_TEMP}/zqk" ci release-notes \
+              --version "${RELEASE_TAG}" \
+              --to "${COMMIT_SHA}" \
+              --strip-internal-ids \
+              --output "${NOTES_OUT}" \
+              --force
+            echo "Synthesized release notes: ${NOTES_OUT} ($(wc -c < "${NOTES_OUT}") bytes)"
+          fi
+
+          if [ ! -s "${NOTES_OUT}" ]; then
+            echo "FAIL: release notes output at ${NOTES_OUT} is empty" >&2
+            exit 1
+          fi
+
+      - name: Upload Release Notes Artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Cut Annotated Release Tag on Main
+        if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.dry_run != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG_OBJ_SHA="$(gh api -X POST "repos/${REPO}/git/tags" \
+            -f tag="${RELEASE_TAG}" \
+            -f message="Release ${RELEASE_TAG}" \
+            -f object="${COMMIT_SHA}" \
+            -f type="commit" \
+            --jq '.sha')"
+          gh api -X POST "repos/${REPO}/git/refs" \
+            -f ref="refs/tags/${RELEASE_TAG}" \
+            -f sha="${TAG_OBJ_SHA}" >/dev/null
+          echo "Created annotated tag ${RELEASE_TAG} at ${COMMIT_SHA} (tag object ${TAG_OBJ_SHA})"
+
   goreleaser:
+    name: Build, Sign & Publish Release
+    needs: prepare
+    if: ${{ needs.prepare.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -18,11 +200,12 @@ jobs:
       id-token: write
       attestations: write
     env:
-      HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+      HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
     steps:
-      - name: Checkout Code
+      - name: Checkout Release Tag
         uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -37,21 +220,29 @@ jobs:
       - name: Install Syft
         uses: anchore/sbom-action/download-syft@v0.24.4
 
-      - name: Verify Human-Readable Release Notes Exist
+      - name: Download Release Notes Artifact
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+
+      - name: Verify Release Notes Artifact
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          NOTES_FILE="docs/releases/${GITHUB_REF_NAME}.md"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes/release-notes.md"
           if [ ! -s "${NOTES_FILE}" ]; then
-            echo "FAIL: missing or empty human-readable release notes at ${NOTES_FILE}" >&2
+            echo "FAIL: missing or empty release notes for ${RELEASE_TAG} at ${NOTES_FILE}" >&2
             exit 1
           fi
-          echo "Using release notes: ${NOTES_FILE} ($(wc -c < "${NOTES_FILE}") bytes)"
+          echo "Using release notes for ${RELEASE_TAG}: ${NOTES_FILE} ($(wc -c < "${NOTES_FILE}") bytes)"
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean --release-notes "docs/releases/${{ github.ref_name }}.md"
+          args: release --clean --release-notes "${{ runner.temp }}/release-notes/release-notes.md"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -65,31 +256,51 @@ jobs:
       - name: Ensure GitHub Release Contains Human-Readable Notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          NOTES_FILE="docs/releases/${GITHUB_REF_NAME}.md"
-          gh release edit "${GITHUB_REF_NAME}" --notes-file "${NOTES_FILE}"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes/release-notes.md"
+          gh release edit "${RELEASE_TAG}" --notes-file "${NOTES_FILE}"
 
       - name: Update Homebrew Tap Formula Directly
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN || secrets.DOCS_DEPLOY_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          TAP_TOKEN: ${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.HOMEBREW_TAP_GITHUB_TOKEN || secrets.DOCS_DEPLOY_TOKEN }}
         run: |
           if [ -z "${TAP_TOKEN}" ]; then
-            echo "WARN: neither HOMEBREW_TAP_GITHUB_TOKEN nor DOCS_DEPLOY_TOKEN is set; skipping Homebrew tap update" >&2
+            echo "WARN: neither RELEASE_PUBLISH_TOKEN, HOMEBREW_TAP_GITHUB_TOKEN, nor DOCS_DEPLOY_TOKEN is set; skipping Homebrew tap update" >&2
             exit 0
           fi
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${RELEASE_TAG#v}"
           CHECKSUMS_FILE="dist/zqk_${VERSION}_checksums.txt"
-          GH_TOKEN="${TAP_TOKEN}" bash scripts/open-core/update-homebrew-formula.sh "${GITHUB_REF_NAME}" "${CHECKSUMS_FILE}"
+          GH_TOKEN="${TAP_TOKEN}" bash scripts/open-core/update-homebrew-formula.sh "${RELEASE_TAG}" "${CHECKSUMS_FILE}"
+
+  publish-containers:
+    name: Publish Container Images
+    needs: [prepare, goreleaser]
+    if: ${{ github.event_name == 'workflow_dispatch' && needs.prepare.outputs.dry_run != 'true' }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    uses: ./.github/workflows/publish-containers.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.tag }}
 
   docs-portal:
     name: Build & Verify Docs Portal
-    needs: goreleaser
+    needs: [prepare, goreleaser]
+    if: ${{ needs.prepare.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
-      - name: Checkout Code
+      - name: Checkout Release Tag
         uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -97,6 +308,23 @@ jobs:
         uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
+
+      - name: Download Release Notes Artifact
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes
+
+      - name: Stage Synthesized Release Notes for Docs Portal
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          TARGET="docs/releases/${RELEASE_TAG}.md"
+          if [ ! -s "${TARGET}" ]; then
+            mkdir -p docs/releases
+            cp "${RUNNER_TEMP}/release-notes/release-notes.md" "${TARGET}"
+          fi
 
       - name: Generate and Verify Documentation Portal
         run: |
@@ -108,11 +336,12 @@ jobs:
       - name: Upload Docs Portal Release Asset
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          gh release upload "${GITHUB_REF_NAME}" dist-docs.tar.gz --clobber || echo "Release asset upload will proceed after release creation"
+          gh release upload "${RELEASE_TAG}" dist-docs.tar.gz --clobber || echo "Release asset upload will proceed after release creation"
 
       - name: Deploy Canonical Documentation Portal to docs.zqk.dev
         env:
-          DOCS_PAT: ${{ secrets.DOCS_DEPLOY_TOKEN || secrets.GITHUB_TOKEN }}
+          DOCS_PAT: ${{ secrets.RELEASE_PUBLISH_TOKEN || secrets.DOCS_DEPLOY_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
-          ./scripts/open-core/docs-portal/deploy-docs-portal.sh || echo "Docs portal push will proceed when DOCS_PAT is available"
+          ./scripts/open-core/docs-portal/deploy-docs-portal.sh || echo "Docs portal push will proceed when RELEASE_PUBLISH_TOKEN or DOCS_DEPLOY_TOKEN is available"
