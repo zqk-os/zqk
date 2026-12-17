@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
@@ -299,5 +303,177 @@ func TestForeignDaemonLock_NotRunningAndReplacedOnAcquire(t *testing.T) {
 				t.Fatalf("expected replaced lock PID %d, got %d", os.Getpid(), meta.PID)
 			}
 		})
+	}
+}
+
+func TestDaemonLock_ConcurrentAcquireRelease_NoSplitInodeTwoOwners(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(tmpDir, paths.ProjectDataDir), paths.DirPerm755); err != nil {
+		t.Fatalf("failed to create data dir: %v", err)
+	}
+
+	const workers = 8
+	const iters = 30
+	var activeHolders atomic.Int32
+	var successfulAcquires atomic.Int32
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*iters)
+	start := make(chan struct{})
+
+	for w := range workers {
+		workerID := w
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("singleton_lock_race_test", "concurrent DaemonLock acquire and release").StartSimple(func() {
+			defer wg.Done()
+			<-start
+			for i := range iters {
+				lock, err := AcquireDaemonLock(tmpDir, "stress-daemon")
+				if err != nil {
+					var already *ErrDaemonAlreadyRunning
+					if errors.As(err, &already) {
+						time.Sleep(50 * time.Microsecond)
+						continue
+					}
+					errCh <- fmt.Errorf("worker %d iter %d unexpected error: %w", workerID, i, err)
+					return
+				}
+
+				if cur := activeHolders.Add(1); cur != 1 {
+					activeHolders.Add(-1)
+					_ = lock.Release()
+					errCh <- fmt.Errorf("worker %d iter %d split-inode two-owners violation: activeHolders=%d", workerID, i, cur)
+					return
+				}
+				successfulAcquires.Add(1)
+
+				if !fileutil.SameInode(lock.LockPath, lock.file) {
+					activeHolders.Add(-1)
+					_ = lock.Release()
+					errCh <- fmt.Errorf("worker %d iter %d held lock inode mismatch at %s", workerID, i, lock.LockPath)
+					return
+				}
+
+				time.Sleep(150 * time.Microsecond)
+
+				if cur := activeHolders.Add(-1); cur != 0 {
+					_ = lock.Release()
+					errCh <- fmt.Errorf("worker %d iter %d activeHolders=%d before release", workerID, i, cur)
+					return
+				}
+				if relErr := lock.Release(); relErr != nil {
+					errCh <- fmt.Errorf("worker %d iter %d release error: %w", workerID, i, relErr)
+					return
+				}
+			}
+		})
+	}
+
+	close(start)
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatal(err)
+	}
+	if successfulAcquires.Load() == 0 {
+		t.Fatal("expected at least one successful lock acquisition")
+	}
+
+	running, _, err := IsDaemonRunning(tmpDir, "stress-daemon")
+	if err != nil || running {
+		t.Fatalf("expected daemon lock released after workers finished, running=%v err=%v", running, err)
+	}
+}
+
+func TestDaemonLock_ConcurrentForeignReplace_NoSplitInode(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	if err := fileutil.MkdirAll(filepath.Join(tmpDir, paths.ProjectDataDir), paths.DirPerm755); err != nil {
+		t.Fatalf("failed to create data dir: %v", err)
+	}
+
+	lockPath := LockFilePath(tmpDir, "foreign-race")
+	if err := fileutil.EnsureDir(filepath.Dir(lockPath)); err != nil {
+		t.Fatalf("ensure dir: %v", err)
+	}
+	foreignContent := fmt.Sprintf("pid: %d\ndaemon: foreign-race\nproject_root: /some/other/project\n", os.Getpid())
+	if err := fileutil.WriteFile(lockPath, []byte(foreignContent), paths.FilePerm644); err != nil {
+		t.Fatalf("write foreign lock: %v", err)
+	}
+	heldFile, err := fileutil.OpenFile(lockPath, fileutil.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("open foreign lock: %v", err)
+	}
+	if err := syscallutil.FileFlock(heldFile, syscallutil.LockEx|syscallutil.LockNB); err != nil {
+		_ = heldFile.Close()
+		t.Fatalf("flock foreign lock: %v", err)
+	}
+	defer func() {
+		_ = syscallutil.FileFlock(heldFile, syscallutil.LockUn)
+		_ = heldFile.Close()
+	}()
+
+	const contenders = 8
+	var winners atomic.Int32
+	var activeHolders atomic.Int32
+	var maxActive atomic.Int32
+	var rejections atomic.Int32
+	var wg sync.WaitGroup
+	errCh := make(chan error, contenders)
+	start := make(chan struct{})
+	releaseWinners := make(chan struct{})
+
+	for range contenders {
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("singleton_foreign_race_test", "concurrent foreign lock replacement").StartSimple(func() {
+			defer wg.Done()
+			<-start
+			lock, acqErr := AcquireDaemonLock(tmpDir, "foreign-race")
+			if acqErr != nil {
+				var already *ErrDaemonAlreadyRunning
+				if !errors.As(acqErr, &already) {
+					errCh <- acqErr
+				} else {
+					rejections.Add(1)
+				}
+				return
+			}
+			cur := activeHolders.Add(1)
+			for {
+				prev := maxActive.Load()
+				if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			winners.Add(1)
+			<-releaseWinners
+			activeHolders.Add(-1)
+			if relErr := lock.Release(); relErr != nil {
+				errCh <- relErr
+			}
+		})
+	}
+
+	close(start)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(releaseWinners)
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatalf("unexpected error during concurrent foreign replace: %v", err)
+	}
+	if got := maxActive.Load(); got != 1 {
+		t.Fatalf("split-inode two-owners violation replacing foreign lock: maxActive=%d, want 1", got)
+	}
+	if got := winners.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 winner replacing foreign lock, got %d", got)
 	}
 }
