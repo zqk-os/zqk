@@ -13,6 +13,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | **[AI Agent Onboarding](./onboarding/AI_AGENT_ONBOARDING.md)** | Mandatory directives, workspace seating, and continuous autonomous loop discipline for AI agents. |
 | **[First-Run Object Tutorial](./onboarding/FIRST_RUN_OBJECT_TUTORIAL.md)** | Step-by-step tutorial: creating, querying, and updating kernel objects (`question`, `task`, `plan`). |
 | **[Edge & Headless Mode](./onboarding/EDGE_HEADLESS_FIRST_RUN.md)** | Headless daemon startup, edge node runtime, and CLI-only autonomous operation. |
+| **[Brownfield Repo Onboard](./onboarding/BROWNFIELD_REPO_ONBOARD.md)** | Turnkey `onboard-repo` for existing repos: seats, AST prime, fail-closed credential safety. |
 | **[Getting Started Pointer](./getting-started.md)** | High-level index and roadmap pointer for new contributors. |
 
 ---

@@ -7,7 +7,8 @@
 1. **[Community first-run](./COMMUNITY_FIRST_RUN.md)** — build, init, agent-onboard, MCP, `object list`, `whats-next`.
 2. **[Quickstart / MCP](./QUICKSTART.md)** — printed by `./bin/zqk quickstart`. The object-first tutorial is `./bin/zqk system start-here`.
 3. **[First-run object tutorial](./FIRST_RUN_OBJECT_TUTORIAL.md)** — create / get / update a small `question`.
-4. **[Edge / headless](./EDGE_HEADLESS_FIRST_RUN.md)** — appliances and `--headless` (optional).
+4. **[Brownfield repo onboard](./BROWNFIELD_REPO_ONBOARD.md)** — existing repos: `onboard-repo` seats + AST prime with fail-closed credential safety.
+5. **[Edge / headless](./EDGE_HEADLESS_FIRST_RUN.md)** — appliances and `--headless` (optional).
 
 ## Architecture & Advanced Protocols
 

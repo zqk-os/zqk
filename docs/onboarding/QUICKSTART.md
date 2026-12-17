@@ -41,6 +41,13 @@ zqk system agent-onboard
 ```
 See [`COMMUNITY_FIRST_RUN.md`](./COMMUNITY_FIRST_RUN.md) for full agent host detection details.
 
+For an **existing (brownfield) repository** that needs scoped seats and AST search caches without starter-spine noise — with fail-closed credential protection — use:
+```sh
+zqk system onboard-repo --dry-run --format json   # plan only
+zqk system onboard-repo                          # apply
+```
+See [`BROWNFIELD_REPO_ONBOARD.md`](./BROWNFIELD_REPO_ONBOARD.md).
+
 For greenfield initialization in a fresh directory:
 ```sh
 mkdir my-project && cd my-project
