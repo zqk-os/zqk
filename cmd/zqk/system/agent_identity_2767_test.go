@@ -40,6 +40,16 @@ func (m *memIdentityStorage) Create(_ context.Context, _ *pkgctx.SecurityContext
 	return nil
 }
 
+func (m *memIdentityStorage) Update(_ context.Context, _ *pkgctx.SecurityContext, id string, obj map[string]any) error {
+	cp := make(map[string]any, len(obj))
+	for k, v := range obj {
+		cp[k] = v
+	}
+	cp[objects.FieldKeyID] = id
+	m.objs[id] = cp
+	return nil
+}
+
 func (m *memIdentityStorage) Read(_ context.Context, _ *pkgctx.SecurityContext, id string) (map[string]any, error) {
 	if obj, ok := m.objs[id]; ok {
 		return obj, nil
@@ -55,6 +65,14 @@ func (m *memIdentityStorage) List(_ context.Context, _ *pkgctx.SecurityContext, 
 		}
 	}
 	return &storage.QueryResult{Objects: out}, nil
+}
+
+func setAgentIdentityTestEnv(t *testing.T, agentID, accountID string) {
+	t.Helper()
+	t.Setenv(zqkenv.AgentID().Name(), agentID)
+	t.Setenv(zqkenv.AccountID().Name(), accountID)
+	t.Setenv(zqkenv.HostSessionID().Name(), "")
+	t.Setenv(zqkenv.ParentSessionID().Name(), "")
 }
 
 func TestEnsurePerSeatAgentAccountsAndWriteStarCheck_2767(t *testing.T) {
@@ -96,22 +114,84 @@ func TestEnsurePerSeatAgentAccountsAndWriteStarCheck_2767(t *testing.T) {
 	}
 
 	// Clean non-admin seats should produce zero write:* warnings.
-	t.Setenv(zqkenv.AgentID().Name(), "")
-	t.Setenv(zqkenv.HostSessionID().Name(), "")
-	t.Setenv(zqkenv.ParentSessionID().Name(), "")
+	setAgentIdentityTestEnv(t, "", "")
 	if warnings := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(warnings) != 0 {
 		t.Fatalf("expected 0 warnings for scoped non-admin seats, got %+v", warnings)
 	}
 
 	// Seating an agent host on ACC-SYSTEM (write:*) must trigger a system check warning.
-	t.Setenv(zqkenv.AgentID().Name(), "seat-unsafe")
-	t.Setenv(zqkenv.AccountID().Name(), pkgctx.SystemAccountID)
+	setAgentIdentityTestEnv(t, "seat-unsafe", pkgctx.SystemAccountID)
 	warnings := checkAgentHostWriteStarAccounts(ctx, tmp, sp)
 	if len(warnings) == 0 {
 		t.Fatal("expected system check warning when agent host is seated on ACC-SYSTEM with write:*")
 	}
 	if warnings[0].ObjectID != agentSeatWriteStarWarningObjID {
 		t.Errorf("warning ObjectID = %q, want %q", warnings[0].ObjectID, agentSeatWriteStarWarningObjID)
+	}
+}
+
+func TestEnsurePerSeatAgentAccounts_IdempotentConvergenceAndClearsWarning(t *testing.T) {
+	tmp := t.TempDir()
+	sp := newMemIdentityStorage()
+	ctx := context.Background()
+	secCtx := pkgctx.NewSystemSecurityContext()
+
+	// Seed an overprivileged ROL-AGENT-SEAT, an admin-drifted agent account, and an active
+	// agent_worker session seated on ACC-SYSTEM.
+	if err := sp.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:          defaultAgentSeatRoleID,
+		objects.FieldKeyKind:        objects.KindRole,
+		objects.FieldKeyPermissions: []string{"read:*", "write:*"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sp.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:    "ACC-AGENT-CURSOR-TPM",
+		objects.FieldKeyKind:  objects.KindAccount,
+		objects.FieldKeyRoles: []string{"admin"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sp.Create(ctx, secCtx, map[string]any{
+		objects.FieldKeyID:          "ZQK-SESS-AGENT-1",
+		objects.FieldKeyKind:        objects.KindZqkSession,
+		objects.FieldKeyStatus:      "active",
+		objects.FieldKeySessionType: "agent_worker",
+		objects.FieldKeyAgentID:     "cursor-tpm",
+		objects.FieldKeyAccountID:   pkgctx.SystemAccountID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	setAgentIdentityTestEnv(t, "cursor-tpm", "")
+
+	// Before onboarding, active ACC-SYSTEM agent session triggers AGENT-SEAT-WRITE-STAR-WARNING.
+	if before := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(before) == 0 {
+		t.Fatal("expected AGENT-SEAT-WRITE-STAR-WARNING before onboarding convergence")
+	}
+
+	// First run converges overprivileged role, account, active session, and discovers ZQK_AGENT_ID.
+	if _, _, err := EnsurePerSeatAgentAccounts(ctx, tmp, sp, nil, nil); err != nil {
+		t.Fatalf("first EnsurePerSeatAgentAccounts failed: %v", err)
+	}
+	// Second run is strictly idempotent (0 newly created accounts/roles) and preserves seats.
+	accs2, roles2, err := EnsurePerSeatAgentAccounts(ctx, tmp, sp, nil, nil)
+	if err != nil {
+		t.Fatalf("second EnsurePerSeatAgentAccounts failed: %v", err)
+	}
+	if len(accs2) != 0 || len(roles2) != 0 {
+		t.Fatalf("expected idempotent re-run with 0 new objects, got accs=%v roles=%v", accs2, roles2)
+	}
+
+	// After onboarding, AGENT-SEAT-WRITE-STAR-WARNING is completely cleared for the seated agent.
+	if after := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(after) != 0 {
+		t.Fatalf("expected 0 warnings after idempotent onboarding convergence, got %+v", after)
+	}
+
+	// Explicit ZQK_ACCOUNT_ID=ACC-SYSTEM override MUST still raise AGENT-SEAT-WRITE-STAR-WARNING.
+	t.Setenv(zqkenv.AccountID().Name(), pkgctx.SystemAccountID)
+	if explicit := checkAgentHostWriteStarAccounts(ctx, tmp, sp); len(explicit) == 0 {
+		t.Fatal("expected explicit ACC-SYSTEM override to still trigger AGENT-SEAT-WRITE-STAR-WARNING")
 	}
 }
 

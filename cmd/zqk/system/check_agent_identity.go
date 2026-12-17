@@ -2,7 +2,6 @@ package system
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,11 +14,72 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
-	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 const agentSeatWriteStarWarningObjID = "AGENT-SEAT-WRITE-STAR-WARNING"
+
+func isActiveAgentSession(sess map[string]any) bool {
+	if objects.GetString(sess, objects.FieldKeyStatus) != "active" {
+		return false
+	}
+	return objects.GetString(sess, objects.FieldKeySessionType) == "agent_worker" ||
+		objects.GetString(sess, objects.FieldKeyAgentID) != emptyValue ||
+		objects.GetString(sess, objects.FieldKeyHostSessionID) != emptyValue
+}
+
+func resolveProvisionedAgentSeatAccount(ctx context.Context, projectRoot, agentID string, sp storage.ObjectStorageProvider) string {
+	state, err := loadAgentSeatsState(projectRoot)
+	if err != nil || len(state.Seats) == 0 {
+		return emptyValue
+	}
+	wantedSlug := sanitizeSeatSlug(agentID)
+	if wantedSlug != emptyValue {
+		for _, seat := range state.Seats {
+			if sanitizeSeatSlug(seat.SeatName) == wantedSlug && strings.TrimSpace(seat.AccountID) != emptyValue {
+				return strings.TrimSpace(seat.AccountID)
+			}
+		}
+		return emptyValue
+	}
+	// Host-session agent without explicit ZQK_AGENT_ID: honor provisioned non-admin seat state
+	// only when all persisted seats are verified non-admin.
+	for _, seat := range state.Seats {
+		if strings.TrimSpace(seat.AccountID) == emptyValue {
+			continue
+		}
+		if accountHasWriteStar(ctx, seat.AccountID, sp) == emptyValue {
+			return strings.TrimSpace(seat.AccountID)
+		}
+	}
+	return emptyValue
+}
+
+func resolveActiveAgentAccountID(ctx context.Context, projectRoot string, sp storage.ObjectStorageProvider) string {
+	// 1. Explicit ZQK_ACCOUNT_ID override always takes precedence.
+	if accID := strings.TrimSpace(zqkenv.AccountID().Get()); accID != emptyValue {
+		return accID
+	}
+	// 2. Provisioned per-seat binding in .zqk/state/agent_seats.json.
+	if seatAcc := resolveProvisionedAgentSeatAccount(ctx, projectRoot, zqkenv.AgentID().Get(), sp); seatAcc != emptyValue {
+		return seatAcc
+	}
+	// 3. Process security context or workspace credentials fallback.
+	if sec := pkgctx.GetSecurityContext(ctx); sec != nil && sec.AccountID != emptyValue {
+		return sec.AccountID
+	}
+	credPath := paths.CredentialsPath(projectRoot)
+	if raw := authcred.ReadCredentialToken(credPath); raw != emptyValue {
+		if authcred.IsSignedCredentialEnvelope(raw) {
+			if verified, err := authcred.VerifyCredentialEnvelope(raw, projectRoot); err == nil && verified.AccountID != emptyValue {
+				return verified.AccountID
+			}
+		} else if authcred.IsBareAccountToken(raw) {
+			return raw
+		}
+	}
+	return pkgctx.SystemAccountID
+}
 
 // checkAgentHostWriteStarAccounts emits a Tier 2 warning when an agent host or agent seat
 // is seated on an account with write:* (such as ACC-SYSTEM or an admin-privileged account).
@@ -33,45 +93,22 @@ func checkAgentHostWriteStarAccounts(ctx context.Context, projectRoot string, sp
 
 	flaggedAccounts := make(map[string]string) // accountID -> reason
 
-	// 1. Check active agent process environment + credentials / security context.
+	// 1. Check active agent process environment + provisioned seat binding / credentials.
 	isAgentEnv := strings.TrimSpace(zqkenv.AgentID().Get()) != emptyValue ||
 		zqkenv.ResolveHostSessionID() != emptyValue ||
 		strings.TrimSpace(zqkenv.ParentSessionID().Get()) != emptyValue
 	if isAgentEnv {
-		accID := strings.TrimSpace(zqkenv.AccountID().Get())
-		if accID == emptyValue {
-			if sec := pkgctx.GetSecurityContext(ctx); sec != nil && sec.AccountID != emptyValue {
-				accID = sec.AccountID
-			}
-		}
-		if accID == emptyValue {
-			credPath := paths.CredentialsPath(projectRoot)
-			if raw := authcred.ReadCredentialToken(credPath); raw != emptyValue {
-				if authcred.IsSignedCredentialEnvelope(raw) {
-					if verified, err := authcred.VerifyCredentialEnvelope(raw, projectRoot); err == nil && verified.AccountID != emptyValue {
-						accID = verified.AccountID
-					}
-				} else if authcred.IsBareAccountToken(raw) {
-					accID = raw
-				}
-			}
-		}
-		if accID == emptyValue {
-			accID = pkgctx.SystemAccountID
-		}
+		accID := resolveActiveAgentAccountID(ctx, projectRoot, sp)
 		if reason := accountHasWriteStar(ctx, accID, sp); reason != emptyValue {
 			flaggedAccounts[accID] = reason
 		}
 	}
 
 	// 2. Check persisted agent seat bindings (.zqk/state/agent_seats.json).
-	if data, err := fileutil.ReadFile(agentSeatsStatePath(projectRoot)); err == nil {
-		var state AgentSeatsState
-		if json.Unmarshal(data, &state) == nil {
-			for _, seat := range state.Seats {
-				if reason := accountHasWriteStar(ctx, seat.AccountID, sp); reason != emptyValue {
-					flaggedAccounts[seat.AccountID] = reason
-				}
+	if state, err := loadAgentSeatsState(projectRoot); err == nil {
+		for _, seat := range state.Seats {
+			if reason := accountHasWriteStar(ctx, seat.AccountID, sp); reason != emptyValue {
+				flaggedAccounts[seat.AccountID] = reason
 			}
 		}
 	}
@@ -81,13 +118,7 @@ func checkAgentHostWriteStarAccounts(ctx context.Context, projectRoot string, sp
 		secCtx := pkgctx.NewSystemSecurityContext()
 		if res, err := sp.List(ctx, secCtx, nil, storage.ListFilter{Kind: objects.KindZqkSession}); err == nil && res != nil {
 			for _, sess := range res.Objects {
-				if objects.GetString(sess, objects.FieldKeyStatus) != "active" {
-					continue
-				}
-				isAgentSess := objects.GetString(sess, objects.FieldKeySessionType) == "agent_worker" ||
-					objects.GetString(sess, objects.FieldKeyAgentID) != emptyValue ||
-					objects.GetString(sess, objects.FieldKeyHostSessionID) != emptyValue
-				if !isAgentSess {
+				if !isActiveAgentSession(sess) {
 					continue
 				}
 				accID := objects.GetString(sess, objects.FieldKeyAccountID)
