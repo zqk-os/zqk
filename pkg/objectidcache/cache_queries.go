@@ -3,6 +3,7 @@ package objectidcache
 import (
 	stdcontext "context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,8 +12,10 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 func withReadReady[T any](c *ObjectIDCache, fn func() T) T {
@@ -532,6 +535,12 @@ func flushPendingObjectIDCachePersist() {
 		if root == emptyValue {
 			return
 		}
+		// Deferred timer can outlive a temp project and still hold a checkout root.
+		// Never write object-id-cache into protected repo .zqk during tests (panic guard).
+		if skipObjectIDCachePersistForTestIsolation(root) {
+			persistRoot.Store(emptyValue)
+			continue
+		}
 		cache := GetGlobalObjectIDCache()
 		if err := cache.SaveCache(root); err != nil {
 			persistDirty.Store(true)
@@ -548,7 +557,28 @@ func flushPendingObjectIDCachePersist() {
 	}
 }
 
+// skipObjectIDCachePersistForTestIsolation drops deferred persists that would panic
+// guardRepoMutation (live checkout .zqk) while tests own an isolated temp tree.
+// Path resolution matches SaveCache (including any cacheDir override on the global cache).
+func skipObjectIDCachePersistForTestIsolation(projectRoot string) bool {
+	if projectRoot == emptyValue {
+		return false
+	}
+	cachePath := GetGlobalObjectIDCache().getCacheFilePath(projectRoot)
+	if err := fileutil.RepoWriteGuardError(cachePath); err != nil {
+		l := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+		logging.Fluent(l).Warn("Skipping object-id-cache persist that would violate test isolation").
+			String("project_root", projectRoot).
+			String("cache_path", cachePath).
+			WithError(err).
+			Log()
+		return true
+	}
+	return false
+}
+
 // StopObjectIDCachePersistForTest cancels any pending debounce timer and unbinds root for tests.
+// An empty projectRoot cancels all pending persist state (timer + dirty + root).
 func StopObjectIDCachePersistForTest(projectRoot string) {
 	persistMu.Lock()
 	if persistTimer != nil {
@@ -558,10 +588,12 @@ func StopObjectIDCachePersistForTest(projectRoot string) {
 	persistFirstAt.Store(0)
 	persistDirty.Store(false)
 	persistMu.Unlock()
-	if projectRoot != emptyValue {
-		if cur, ok := persistRoot.Load().(string); ok && cur == projectRoot {
-			persistRoot.Store(emptyValue)
-		}
+	if projectRoot == emptyValue {
+		persistRoot.Store(emptyValue)
+		return
+	}
+	if cur, ok := persistRoot.Load().(string); ok && cur == projectRoot {
+		persistRoot.Store(emptyValue)
 	}
 }
 

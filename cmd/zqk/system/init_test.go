@@ -13,6 +13,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
@@ -137,6 +138,10 @@ func registerInitTestCleanup(t *testing.T, dir string) {
 	})
 	t.Cleanup(func() {
 		_ = ambient.StopDaemon(dir)
+		// Cancel deferred object-id-cache persists before joining background work so a
+		// timer cannot flush into the live checkout .zqk after TEST_ROOT is unbound.
+		objectidcache.StopObjectIDCachePersistForTest("")
+		objectidcache.TeardownObjectIDCacheTestRoot(dir)
 		_ = WaitProjectCacheBackgroundWork(context.Background(), dir)
 		validation.StopSharedValidationCacheForTest(dir)
 		_ = storage.RunProjectTestTeardown(storage.TempProjectTeardown(dir, nil))
