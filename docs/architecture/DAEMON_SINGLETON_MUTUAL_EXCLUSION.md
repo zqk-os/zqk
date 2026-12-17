@@ -30,3 +30,21 @@ Allowing nested `.zqk` project directories causes ambiguous context resolution, 
 ### 3. Resource Hygiene & Telemetry Isolation
 - **Telemetry Protection**: Daemon locks under `.zqk/state/daemon_locks/` are permanent singleton mutual exclusion targets and are exempt from ephemeral stale lock cleanup.
 - **Active Holder Verification**: `pkg/resourcehygiene.InspectIOResources` tests active lock status via non-blocking flocks to prevent flagging actively running processes as stale.
+
+---
+
+## Project-Authority Wake Leases & Single-Flight CAP Wake Isolation
+
+To prevent hung headless wakes (such as `agy --conversation <id> --print` or `agentapi send-message`) from piling up or colliding across concurrent heartbeats while strictly preserving sibling projects and interactive sessions, ZQK enforces project-scoped wake leases:
+
+### 1. Project-Scoped Wake Lease Registry (`pkg/process/wake_lease.go`)
+- **Lease Path**: `.zqk/agent-runtime/wake_leases/<pid>.json` (mode `0600`, written atomically).
+- **Recorded Authority Metadata**: Each lease records the child `pid`, canonical `project_root`, `conversation_id`, `agent_id`, `adapter`, `command`, OS creation fingerprint (`start_time`), `started_at`, and `expires_at` (default 10-minute TTL).
+- **Single-Flight Conversation Guard (`pkg/primaryorch/wake_lease.go`)**: Before spawning a headless wake targeting `(project_root, conversation_id)`, `primaryorch` checks for an active, unexpired lease whose PID is still alive and matches its recorded OS start time. If one is already running, the duplicate wake is suppressed (`skipped: true`, `skip_reason: active_wake_lease`). Dead or PID-recycled lease files are automatically pruned so they cannot wedge future wakes.
+
+### 2. Authority-Safe Stale PID Reaping (`pkg/resourcehygiene/reaper.go`)
+`ReapOrphanedProcesses` inspects both reparented (`PPID == 1`) `zqk` orphans and expired project wake leases under `.zqk/agent-runtime/wake_leases/`, enforcing fail-closed isolation boundaries before signaling any process:
+- **Exact Canonical Project Root Match**: Leases whose canonical `project_root` does not exactly match the target workspace (including sibling prefixes, parents, or child subprojects) are never touched.
+- **OS Start-Time Verification (PID-Reuse Immunity)**: Before terminating an expired lease, the reaper verifies the live process start time (`/proc/<pid>/stat` field 22 on Linux, `ps -o lstart=` on Unix) matches the recorded lease `start_time`. Missing or mismatched start times fail closed and prune the stale lease file without signaling the PID.
+- **Active Daemon & Ancestor Session Protection**: Processes holding active singleton locks under `.zqk/state/daemon_locks/` and any PID in the caller's ancestor chain (such as an interactive shell or IDE session) are strictly exempt from termination.
+

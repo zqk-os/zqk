@@ -291,3 +291,13 @@ zqk daemon top --max-rss-mb 512 --max-test-procs 16 --count 3 --interval 2s
 - **Check socket connectivity**: `ls -la .zqk/state/daemon/overseer.sock`
 - **Check lock status**: If the overseer refuses to start, check `.zqk/state/locks/overseer.lock` for stale PID flock holders.
 - **View overseer output**: Tail `<projectRoot>/.zqk/logs/overseer.launchd.err` for host-level launch exceptions.
+
+---
+
+## 8. Project-Scoped Wake Leases & Stale PID Reaping
+
+Headless orchestrator wakes record project-scoped leases at `<projectRoot>/.zqk/agent-runtime/wake_leases/<pid>.json` (`0600`) containing the canonical `project_root`, `conversation_id`, `command`, OS `start_time` fingerprint, and expiry TTL:
+
+- **Single-flight deduplication**: Concurrent wakes targeting an active `(project_root, conversation_id)` lease are suppressed without spawning duplicate subprocesses.
+- **Authority-safe reaping**: `pkg/resourcehygiene.ReapOrphanedProcesses` terminates expired project-leased PIDs only after verifying canonical project-root equality and matching OS `start_time`, while protecting active singleton daemon locks under `.zqk/state/daemon_locks/` and ancestor interactive sessions.
+
