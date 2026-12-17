@@ -59,20 +59,43 @@ var kernelObjectIDTokenRegex = regexp.MustCompile(`\b(?:BLI|REQ|PRI|TST|CRIT|GOA
 
 // StreamEventRecord represents one JSONL event emitted by the opt-in stream observer tee.
 type StreamEventRecord struct {
-	Seq       int64          `json:"seq"`
-	Timestamp string         `json:"timestamp,omitempty"`
-	Vendor    string         `json:"vendor,omitempty"`
-	HookPhase string         `json:"hook_phase,omitempty"`
-	Command   string         `json:"command,omitempty"`
-	ToolName  string         `json:"tool_name,omitempty"`
-	Args      string         `json:"args,omitempty"`
-	Error     string         `json:"error,omitempty"`
-	Decision  string         `json:"decision,omitempty"`
-	Status    string         `json:"status,omitempty"`
-	ExitCode  int            `json:"exit_code,omitempty"`
-	ObjectID  string         `json:"object_id,omitempty"`
-	TargetID  string         `json:"target_id,omitempty"`
-	Metadata  map[string]any `json:"metadata,omitempty"`
+	Seq         int64          `json:"seq"`
+	Timestamp   string         `json:"timestamp,omitempty"`
+	Vendor      string         `json:"vendor,omitempty"`
+	HookPhase   string         `json:"hook_phase,omitempty"`
+	Hook        string         `json:"hook,omitempty"`
+	Command     string         `json:"command,omitempty"`
+	CommandLine string         `json:"command_line,omitempty"`
+	ToolName    string         `json:"tool_name,omitempty"`
+	Args        string         `json:"args,omitempty"`
+	TargetPath  string         `json:"target_path,omitempty"`
+	Error       string         `json:"error,omitempty"`
+	Reason      string         `json:"reason,omitempty"`
+	Decision    string         `json:"decision,omitempty"`
+	Status      string         `json:"status,omitempty"`
+	ExitCode    int            `json:"exit_code,omitempty"`
+	ObjectID    string         `json:"object_id,omitempty"`
+	TargetID    string         `json:"target_id,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}
+
+func normalizeStreamEventRecord(ev StreamEventRecord) StreamEventRecord {
+	if strings.TrimSpace(ev.HookPhase) == "" && strings.TrimSpace(ev.Hook) != "" {
+		ev.HookPhase = ev.Hook
+	}
+	if strings.TrimSpace(ev.Command) == "" && strings.TrimSpace(ev.CommandLine) != "" {
+		ev.Command = ev.CommandLine
+	}
+	if strings.TrimSpace(ev.Args) == "" && strings.TrimSpace(ev.TargetPath) != "" {
+		ev.Args = ev.TargetPath
+	}
+	if strings.TrimSpace(ev.Error) == "" && strings.TrimSpace(ev.Reason) != "" {
+		dec := strings.ToLower(strings.TrimSpace(ev.Decision))
+		if dec != "" && dec != "allow" && dec != "ok" && dec != "success" {
+			ev.Error = ev.Reason
+		}
+	}
+	return ev
 }
 
 // StreamRecommendation is a single advisory-only recommendation produced by a struggle detector.
@@ -774,7 +797,7 @@ func readIncrementalStreamEvents(
 				}
 				continue
 			}
-			res.Events = append(res.Events, ev)
+			res.Events = append(res.Events, normalizeStreamEventRecord(ev))
 		}
 
 		if readErr != nil {

@@ -345,3 +345,53 @@ func TestStreamInterpreter_MalformedAndTrailingPartialLinesAndSecretSafety(t *te
 	assert.Equal(t, 1, res2.EventsScanned)
 	assert.Equal(t, int64(3), res2.Cursor.LastSeq)
 }
+
+func TestStreamTee_To_StreamInterpreter_EndToEnd(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	tee := NewStreamTee(StreamTeeConfig{
+		ProjectRoot: root,
+		Enabled:     true,
+		BufferSize:  16,
+	})
+	require.True(t, tee.Tee(StreamEvent{
+		Hook:        StreamHookPreCommand,
+		Vendor:      "antigravity",
+		ToolName:    "run_command",
+		Decision:    "allow",
+		CommandLine: "zqk object promote BLI-77",
+	}))
+	require.True(t, tee.Tee(StreamEvent{
+		Hook:        StreamHookPreCommand,
+		Vendor:      "antigravity",
+		ToolName:    "run_command",
+		Decision:    "allow",
+		CommandLine: "zqk object promote BLI-77",
+	}))
+	require.True(t, tee.Tee(StreamEvent{
+		Hook:        StreamHookPreCommand,
+		Vendor:      "antigravity",
+		ToolName:    "run_command",
+		Decision:    "deny",
+		Reason:      "lifecycle precondition guard blocked BLI-77",
+		CommandLine: "zqk object get BLI-77",
+	}))
+	require.True(t, tee.Tee(StreamEvent{
+		Hook:        StreamHookPreCommand,
+		Vendor:      "antigravity",
+		ToolName:    "run_command",
+		Decision:    "deny",
+		Reason:      "lifecycle precondition guard blocked BLI-77",
+		CommandLine: "zqk object get BLI-77",
+	}))
+	flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, tee.Flush(flushCtx))
+	require.NoError(t, tee.Close())
+
+	res, err := InterpretStream(context.Background(), root, StreamInterpreterOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 4, res.EventsScanned)
+	assert.Len(t, res.ActiveRecommendations, 2)
+}
