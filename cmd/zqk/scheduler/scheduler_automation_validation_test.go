@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,25 +23,15 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
-type exitPanic int
-
-func withExitPanic(fn func()) (exitCode int, err error) {
-	origExit := healthCheckExit
-	defer func() { healthCheckExit = origExit }()
-	defer func() {
-		if r := recover(); r != nil {
-			if code, ok := r.(exitPanic); ok {
-				exitCode = int(code)
-			} else {
-				panic(r)
-			}
-		}
-	}()
-	healthCheckExit = func(code int) {
-		panic(exitPanic(code))
+func healthCheckExitCode(err error) int {
+	if err == nil {
+		return 0
 	}
-	fn()
-	return 0, nil
+	var exitCoder interface{ ExitCode() int }
+	if errors.As(err, &exitCoder) {
+		return exitCoder.ExitCode()
+	}
+	return 1
 }
 
 func runCycle139Cmd(t *testing.T, cmd *cobra.Command, args []string, projRoot string) (string, error) {
@@ -64,11 +55,9 @@ func TestCycle139_HealthCheck_Lifecycle(t *testing.T) {
 	cmd := NewHealthCheckCmd()
 
 	// 1. Not alive, no jobs -> exit code 0
-	code1, err1 := withExitPanic(func() {
-		_ = runHealthCheck(cmd, []string{})
-	})
+	err1 := runHealthCheck(cmd, []string{})
 	require.NoError(t, err1)
-	assert.Equal(t, 0, code1)
+	assert.Equal(t, 0, healthCheckExitCode(err1))
 
 	// 2. Add timer job -> Not alive, with jobs -> exit code 1
 	secCtx := pkgctx.NewSystemSecurityContext()
@@ -84,32 +73,26 @@ func TestCycle139_HealthCheck_Lifecycle(t *testing.T) {
 	require.NoError(t, proj.FileStorage.Create(context.Background(), secCtx, jobObj))
 	require.NoError(t, fileutil.WriteSecureFile(pidPath, []byte("999999\n")))
 
-	code2, err2 := withExitPanic(func() {
-		_ = runHealthCheck(cmd, []string{})
-	})
-	require.NoError(t, err2)
-	assert.Equal(t, 1, code2)
+	err2 := runHealthCheck(cmd, []string{})
+	require.Error(t, err2)
+	assert.Equal(t, 1, healthCheckExitCode(err2))
 
 	// 3. Alive fresh -> exit code 0
 	require.NoError(t, fileutil.WriteSecureFile(pidPath, []byte(fmt.Sprintf("%d", os.Getpid()))))
 	require.NoError(t, fileutil.WriteSecureFile(keepAlivePath, []byte(time.Now().UTC().Format(time.RFC3339))))
 
-	code3, err3 := withExitPanic(func() {
-		_ = runHealthCheck(cmd, []string{})
-	})
+	err3 := runHealthCheck(cmd, []string{})
 	require.NoError(t, err3)
-	assert.Equal(t, 0, code3)
+	assert.Equal(t, 0, healthCheckExitCode(err3))
 
 	// 4. Alive stale -> exit code 1
 	staleTime := time.Now().UTC().Add(-10 * time.Minute)
 	require.NoError(t, fileutil.WriteSecureFile(pidPath, []byte(fmt.Sprintf("%d", os.Getpid()))))
 	require.NoError(t, fileutil.WriteSecureFile(keepAlivePath, []byte(staleTime.Format(time.RFC3339))))
 
-	code4, err4 := withExitPanic(func() {
-		_ = runHealthCheck(cmd, []string{})
-	})
-	require.NoError(t, err4)
-	assert.Equal(t, 1, code4)
+	err4 := runHealthCheck(cmd, []string{})
+	require.Error(t, err4)
+	assert.Equal(t, 1, healthCheckExitCode(err4))
 
 	// 5. Unhealthy file cleaned when healthy
 	writeDaemonUnhealthyFile(proj.Root, "test_reason", 0, "test message")
@@ -118,11 +101,9 @@ func TestCycle139_HealthCheck_Lifecycle(t *testing.T) {
 
 	require.NoError(t, fileutil.WriteSecureFile(pidPath, []byte(fmt.Sprintf("%d", os.Getpid()))))
 	require.NoError(t, fileutil.WriteSecureFile(keepAlivePath, []byte(time.Now().UTC().Format(time.RFC3339))))
-	code5, err5 := withExitPanic(func() {
-		_ = runHealthCheck(cmd, []string{})
-	})
+	err5 := runHealthCheck(cmd, []string{})
 	require.NoError(t, err5)
-	assert.Equal(t, 0, code5)
+	assert.Equal(t, 0, healthCheckExitCode(err5))
 	assert.False(t, fileutil.Exists(unhealthyPath))
 }
 

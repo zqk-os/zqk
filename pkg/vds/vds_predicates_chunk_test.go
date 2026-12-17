@@ -686,15 +686,23 @@ func TestCycle236_Predicates_TestsExecutionModes(t *testing.T) {
 		t.Fatalf("expected CI test evidence missing to fail: %+v", r)
 	}
 
+	dir := t.TempDir()
+	if err := fileutil.WriteFile(filepath.Join(dir, "run_test.sh"), []byte("#!/bin/sh\nexit 0\n"), paths.FilePerm755); err != nil {
+		t.Fatal(err)
+	}
 	custHybrid := &Customization{TestExecution: TestExecutionPrefs{Mode: "hybrid"}}
-	optHybrid := EvalOptions{Customization: custHybrid}
+	optHybrid := EvalOptions{ProjectRoot: dir, Customization: custHybrid}
+	optHybridRun := EvalOptions{ProjectRoot: dir, Customization: custHybrid, RunCommands: true}
 	chunkGoTest := Chunk{EvidenceRefs: []string{"go test -v ./pkg/..."}}
 	chunkShellTest := Chunk{EvidenceRefs: []string{"sh ./run_test.sh"}}
-	if r := EvalPredicate(ctx, "tests_ok_per_customization", chunkGoTest, optHybrid); !r.OK {
-		t.Fatalf("expected hybrid go test to pass: %+v", r)
+	if r := EvalPredicate(ctx, "tests_ok_per_customization", chunkGoTest, optHybrid); r.OK || !r.Skipped {
+		t.Fatalf("expected hybrid unexecuted go test to fail closed with Skipped=true: %+v", r)
 	}
-	if r := EvalPredicate(ctx, "tests_ok_per_customization", chunkShellTest, optHybrid); !r.OK {
-		t.Fatalf("expected hybrid shell test to pass: %+v", r)
+	if r := EvalPredicate(ctx, "tests_ok_per_customization", chunkShellTest, optHybrid); r.OK || !r.Skipped {
+		t.Fatalf("expected hybrid unexecuted shell test to fail closed with Skipped=true: %+v", r)
+	}
+	if r := EvalPredicate(ctx, "tests_ok_per_customization", chunkShellTest, optHybridRun); !r.OK || r.Skipped {
+		t.Fatalf("expected hybrid shell test with RunCommands=true to pass without skip: %+v", r)
 	}
 	if r := EvalPredicate(ctx, "tests_ok_per_customization", chunkSchedulerMissing, optHybrid); r.OK {
 		t.Fatalf("expected hybrid missing to fail: %+v", r)
@@ -775,8 +783,8 @@ func TestCycle236_PredicatesExtended_ExitCodeAndContent(t *testing.T) {
 	}
 
 	rDeferCmd := EvalPredicate(ctx, "command_exit_code:echo hello", Chunk{}, EvalOptions{RunCommands: false})
-	if !rDeferCmd.OK || !rDeferCmd.Skipped {
-		t.Fatalf("expected command deferred when RunCommands=false: %+v", rDeferCmd)
+	if rDeferCmd.OK || !rDeferCmd.Skipped {
+		t.Fatalf("expected command fail-closed with Skipped=true when RunCommands=false: %+v", rDeferCmd)
 	}
 
 	optRun := EvalOptions{ProjectRoot: dir, RunCommands: true, CommandTimeout: 5 * time.Second}
@@ -907,8 +915,8 @@ func TestCycle236_Evaluate_StageGatesAllBranches(t *testing.T) {
 			Stage:             s.stage,
 			Claim:             "Valid claim for " + s.stage,
 			RubricRef:         "RUB-1",
-			DSLChecks:         []string{"standard_checks_pass"},
-			EvidenceRefs:      []string{"ref-1"},
+			DSLChecks:         []string{"smoke_or_integration_evidence_present"},
+			EvidenceRefs:      []string{"smoke-log"},
 			IndependentVerify: "yes",
 		}
 		s.setChunk(&chPass, "yes")
@@ -941,8 +949,8 @@ func TestCycle236_Evaluate_StageGatesAllBranches(t *testing.T) {
 		Stage:             "design",
 		Claim:             "claim",
 		RubricRef:         "rub",
-		DSLChecks:         []string{"standard_checks_pass"},
-		EvidenceRefs:      []string{"ref"},
+		DSLChecks:         []string{"smoke_or_integration_evidence_present"},
+		EvidenceRefs:      []string{"smoke-log"},
 		IndependentVerify: "yes",
 	}
 
@@ -1013,8 +1021,8 @@ func TestCycle236_Evaluate_VerdictsAndNilReceivers(t *testing.T) {
 		Stage:             "design",
 		Claim:             "claim pass",
 		RubricRef:         "RUB-1",
-		DSLChecks:         []string{"standard_checks_pass"},
-		EvidenceRefs:      []string{"ref-1"},
+		DSLChecks:         []string{"smoke_or_integration_evidence_present"},
+		EvidenceRefs:      []string{"smoke-log"},
 		IndependentVerify: "yes",
 	}
 	chWaived := Chunk{
@@ -1022,8 +1030,8 @@ func TestCycle236_Evaluate_VerdictsAndNilReceivers(t *testing.T) {
 		Stage:             "design",
 		Claim:             "claim waived",
 		RubricRef:         "RUB-1",
-		DSLChecks:         []string{"standard_checks_pass"},
-		EvidenceRefs:      []string{"ref-1"},
+		DSLChecks:         []string{"smoke_or_integration_evidence_present"},
+		EvidenceRefs:      []string{"smoke-log"},
 		WaiverRef:         "WAI-123",
 		IndependentVerify: "no",
 	}
@@ -1181,8 +1189,8 @@ func TestCycle236_Concurrent_EvaluationAndPredicates(t *testing.T) {
 					Stage:             "design",
 					Claim:             fmt.Sprintf("Concurrent claim %d-%d", workerID, j),
 					RubricRef:         "RUB-CONCURRENT",
-					DSLChecks:         []string{"standard_checks_pass"},
-					EvidenceRefs:      []string{fmt.Sprintf("evidence-%d-%d", workerID, j)},
+					DSLChecks:         []string{"smoke_or_integration_evidence_present"},
+					EvidenceRefs:      []string{"smoke-log", fmt.Sprintf("evidence-%d-%d", workerID, j)},
 					IndependentVerify: "yes",
 				}
 				cr := evaluateChunk(ctx, ch, nil, []string{"yes", "na"}, EvalOptions{})

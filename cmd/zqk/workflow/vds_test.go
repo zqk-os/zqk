@@ -348,6 +348,139 @@ func TestRunVDSEvaluate(t *testing.T) {
 	assert.Contains(t, errFail.Error(), "vds evaluate: FAIL")
 }
 
+func TestRunVDSEvaluate_CommandlessAndStubbedFailClosedOrQualified(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
+	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
+	setupVDSTestProject(t, proj.Root)
+
+	chunksPath := filepath.Join(proj.Root, "docs", "quality", "vds_chunks.yaml")
+
+	// 1. Stubbed standard_checks_pass with --run-commands=false must FAIL closed.
+	stubYaml := `chunks:
+  - chunk_id: "CHK-STUB"
+    stage: "intent_capture"
+    claim: "Stubbed check"
+    rubric_ref: "docs/rubric.md"
+    dsl_checks:
+      - "standard_checks_pass"
+    evidence_refs:
+      - "go test ./..."
+    independent_verify: "yes"
+`
+	require.NoError(t, fileutil.WriteFile(chunksPath, []byte(stubYaml), paths.FilePerm644))
+	cmdFail := NewVDSEvaluateCmd()
+	initTestCmdContext(t, cmdFail, proj.Root, nil)
+	outFailPath := filepath.Join(proj.Root, "vds-stub.json")
+	require.NoError(t, cmdFail.Flags().Set("format", "json"))
+	require.NoError(t, cmdFail.Flags().Set("output", outFailPath))
+
+	errStub := runVDSEvaluate(cmdFail, nil)
+	require.Error(t, errStub)
+	assert.Contains(t, errStub.Error(), "vds evaluate: FAIL")
+
+	// 2. Commandless CI evidence on tests_ok_per_customization with --run-commands=false emits PASS_EVIDENCE_ONLY (never unqualified PASS)
+	// and --apply-verify must not mark independent_verify=yes.
+	custPath := filepath.Join(proj.Root, "docs", "quality", "verifiable_decomposition_customization.yaml")
+	custCIYaml := `schema_version: 1
+profile_id: verifiable_decomposition_customization_v1
+project_id: test
+test_execution:
+  mode: ci
+`
+	require.NoError(t, fileutil.WriteFile(custPath, []byte(custCIYaml), paths.FilePerm644))
+	evOnlyYaml := `chunks:
+  - chunk_id: "CHK-EV-ONLY"
+    stage: "intent_capture"
+    claim: "Evidence-only test check"
+    rubric_ref: "docs/rubric.md"
+    dsl_checks:
+      - "tests_ok_per_customization"
+    evidence_refs:
+      - "ci://build/1"
+    independent_verify: "pending"
+`
+	require.NoError(t, fileutil.WriteFile(chunksPath, []byte(evOnlyYaml), paths.FilePerm644))
+	cmdEv := NewVDSEvaluateCmd()
+	initTestCmdContext(t, cmdEv, proj.Root, nil)
+	outEvPath := filepath.Join(proj.Root, "vds-ev.json")
+	require.NoError(t, cmdEv.Flags().Set("format", "json"))
+	require.NoError(t, cmdEv.Flags().Set("output", outEvPath))
+	require.NoError(t, cmdEv.Flags().Set("apply-verify", "true"))
+
+	require.NoError(t, runVDSEvaluate(cmdEv, nil))
+	rawReport, err := fileutil.ReadFile(outEvPath)
+	require.NoError(t, err)
+	var rep vds.Report
+	require.NoError(t, json.Unmarshal(rawReport, &rep))
+	assert.Equal(t, vds.VerdictPassEvidenceOnly, rep.Verdict)
+	assert.NotEmpty(t, rep.Warnings)
+
+	reloaded, err := vds.LoadChunks(chunksPath)
+	require.NoError(t, err)
+	require.Len(t, reloaded, 1)
+	assert.Equal(t, "pending", reloaded[0].IndependentVerify)
+}
+
+func TestRunVDSEvaluate_UnexecutedCommandsFailClosedWithoutRunCommands(t *testing.T) {
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
+	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
+	setupVDSTestProject(t, proj.Root)
+
+	// Override customization with foreground mode for tests_ok_per_customization.
+	custPath := filepath.Join(proj.Root, "docs", "quality", "verifiable_decomposition_customization.yaml")
+	custYaml := `schema_version: 1
+profile_id: verifiable_decomposition_customization_v1
+project_id: test
+test_execution:
+  mode: foreground
+  foreground_probe_allowed: true
+`
+	require.NoError(t, fileutil.WriteFile(custPath, []byte(custYaml), paths.FilePerm644))
+
+	scriptPath := filepath.Join(proj.Root, "sample_test.sh")
+	require.NoError(t, fileutil.WriteFile(scriptPath, []byte("#!/bin/sh\nexit 0\n"), paths.FilePerm755))
+
+	chunksPath := filepath.Join(proj.Root, "docs", "quality", "vds_chunks.yaml")
+	chunksYaml := `chunks:
+  - chunk_id: "CHK-CMD"
+    stage: "design"
+    claim: "Command-backed test claim"
+    rubric_ref: "CRIT-1"
+    dsl_checks:
+      - "tests_ok_per_customization"
+      - "command_exit_code:sh ./sample_test.sh"
+    evidence_refs:
+      - "sh ./sample_test.sh"
+    independent_verify: "pending"
+`
+	require.NoError(t, fileutil.WriteFile(chunksPath, []byte(chunksYaml), paths.FilePerm644))
+
+	// Without --run-commands: must fail closed and NOT apply independent_verify=yes.
+	cmdNoRun := NewVDSEvaluateCmd()
+	initTestCmdContext(t, cmdNoRun, proj.Root, nil)
+	require.NoError(t, cmdNoRun.Flags().Set("apply-verify", "true"))
+	errNoRun := runVDSEvaluate(cmdNoRun, nil)
+	require.Error(t, errNoRun)
+	assert.Contains(t, errNoRun.Error(), "vds evaluate: FAIL")
+	assert.Contains(t, errNoRun.Error(), "--run-commands")
+
+	loadedAfterFail, err := vds.LoadChunks(chunksPath)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", loadedAfterFail[0].IndependentVerify)
+
+	// With --run-commands: executes cleanly and passes.
+	cmdRun := NewVDSEvaluateCmd()
+	initTestCmdContext(t, cmdRun, proj.Root, nil)
+	require.NoError(t, cmdRun.Flags().Set("run-commands", "true"))
+	require.NoError(t, cmdRun.Flags().Set("apply-verify", "true"))
+	errRun := runVDSEvaluate(cmdRun, nil)
+	require.NoError(t, errRun)
+
+	loadedAfterPass, err := vds.LoadChunks(chunksPath)
+	require.NoError(t, err)
+	assert.Equal(t, "yes", loadedAfterPass[0].IndependentVerify)
+}
+
 func TestRunVDSEvaluate_MarkdownOutput(t *testing.T) {
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
 	t.Setenv(zqkenv.ProjectRoot().Name(), proj.Root)
