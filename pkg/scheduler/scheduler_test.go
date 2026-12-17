@@ -1316,7 +1316,7 @@ func TestScheduleJob_ArchivedJobSkipped(t *testing.T) {
 	result := map[string]any{objects.FieldKeyID: job.ID}
 
 	sched.jobsMu.Lock()
-	scheduledJob, err := sched.tryScheduleJob(result, h, false)
+	scheduledJob, err := sched.tryScheduleJob(result, h, false, nil)
 	sched.jobsMu.Unlock()
 
 	if err != nil {

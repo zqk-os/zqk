@@ -528,6 +528,7 @@ func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob)
 		if len(activePlans) == 0 {
 			h.logger.Info("cap_orchestrator_no_active_plans", logging.StageField(instruction))
 		} else {
+			var errsMu sync.Mutex
 			var errs []string
 			shared := &capDispatchShared{
 				openAGI: h.buildOpenAgentInstructionIndex(timeoutCtx),
@@ -555,7 +556,10 @@ func (h *CapOrchestratorHandler) Execute(ctx context.Context, job *ScheduledJob)
 								logging.ErrorTextField(msg))
 							return nil
 						}
+						// F-CONC-010: planPool workers append concurrently — guard errs.
+						errsMu.Lock()
 						errs = append(errs, fmt.Sprintf("plan %s: %v", pid, err))
+						errsMu.Unlock()
 						return err
 					}
 					return nil

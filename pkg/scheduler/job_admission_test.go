@@ -259,7 +259,7 @@ func TestTryScheduleJob_TestBundleStaysRegisterOnlyOnBoot(t *testing.T) {
 	// On boot (reload=false), test bundle should be registered in s.jobs via registerTriggeredJob
 	// and NOT submitted to the triggered pool (which would fail if triggeredPool is nil).
 	sched.jobsMu.Lock()
-	scheduledJob, err := sched.tryScheduleJob(result, h, false)
+	scheduledJob, err := sched.tryScheduleJob(result, h, false, nil)
 	sched.jobsMu.Unlock()
 
 	if err != nil {
@@ -517,7 +517,7 @@ func TestTryScheduleJob_OneTimeImmediateAlreadyRunDoesNotReRunOnBoot(t *testing.
 	// On boot (reload=false), one-time job that already ran should be register-only
 	// and NOT submitted to the triggered pool.
 	sched.jobsMu.Lock()
-	scheduledJob, err := sched.tryScheduleJob(result, h, false)
+	scheduledJob, err := sched.tryScheduleJob(result, h, false, nil)
 	sched.jobsMu.Unlock()
 
 	if err != nil {
