@@ -3,6 +3,7 @@ package objectidcache
 import (
 	stdcontext "context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	caspkg "github.com/zqk-os/zqk/pkg/storage/cas"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -463,12 +465,20 @@ var (
 
 var (
 	persistMu      sync.Mutex
+	persistFlushMu sync.Mutex
 	persistTimer   *time.Timer
 	persistDirty   atomic.Bool
 	persistRoot    atomic.Value // string
 	persistFirstAt atomic.Int64 // unix nano of first dirty in this burst
 	persistWarnMsg atomic.Value // string
 )
+
+func init() {
+	storage.RegisterProjectTestTeardownHook(func(projectRoot string) {
+		StopObjectIDCachePersistForTest(projectRoot)
+		GetGlobalObjectIDCache().ClearInMemoryCache(projectRoot)
+	})
+}
 
 // persistCacheChanges marks the on-disk object-id cache dirty. Invalidate/Update
 // already mutated memory; disk write waits for a quiet window so bulk delete
@@ -522,6 +532,8 @@ func FlushPendingObjectIDCachePersist() {
 }
 
 func flushPendingObjectIDCachePersist() {
+	persistFlushMu.Lock()
+	defer persistFlushMu.Unlock()
 	for {
 		persistMu.Lock()
 		if persistTimer != nil {
@@ -537,9 +549,16 @@ func flushPendingObjectIDCachePersist() {
 		if root == emptyValue {
 			return
 		}
+		// Deferred timer can outlive a temp project and still hold a checkout root.
+		// Never write object-id-cache into protected repo .zqk during tests (panic guard).
+		if skipObjectIDCachePersistForTestIsolation(root) {
+			persistRoot.Store(emptyValue)
+			continue
+		}
 		cache := GetGlobalObjectIDCache()
 		if isProtectedCacheRootInTest(cache, root) {
-			return
+			persistRoot.Store(emptyValue)
+			continue
 		}
 		if err := cache.SaveCache(root); err != nil {
 			persistDirty.Store(true)
@@ -556,6 +575,34 @@ func flushPendingObjectIDCachePersist() {
 	}
 }
 
+// skipObjectIDCachePersistForTestIsolation drops deferred persists that would panic
+// guardRepoMutation (live checkout .zqk) while tests own an isolated temp tree.
+// Checks both the project root's canonical .zqk tree and the SaveCache destination
+// (which may follow a cacheDir override on the global cache).
+func skipObjectIDCachePersistForTestIsolation(projectRoot string) bool {
+	if projectRoot == emptyValue {
+		return false
+	}
+	canonical := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, paths.ObjectIDCacheFile)
+	cachePath := GetGlobalObjectIDCache().readCacheFilePath(projectRoot)
+	errCanonical := fileutil.RepoWriteGuardError(canonical)
+	errResolved := fileutil.RepoWriteGuardError(cachePath)
+	if errCanonical == nil && errResolved == nil {
+		return false
+	}
+	err := errCanonical
+	if err == nil {
+		err = errResolved
+	}
+	l := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	logging.Fluent(l).Warn("Skipping object-id-cache persist that would violate test isolation").
+		String("project_root", projectRoot).
+		String("cache_path", cachePath).
+		WithError(err).
+		Log()
+	return true
+}
+
 func isProtectedCacheRootInTest(cache *ObjectIDCache, root string) bool {
 	if root == emptyValue {
 		return false
@@ -570,6 +617,8 @@ func isProtectedCacheRootInTest(cache *ObjectIDCache, root string) bool {
 }
 
 // StopObjectIDCachePersistForTest cancels any pending debounce timer and unbinds root for tests.
+// An empty projectRoot cancels all pending persist state (timer + dirty + root), and waits for
+// any in-flight flush to finish before returning.
 func StopObjectIDCachePersistForTest(projectRoot string) {
 	persistMu.Lock()
 	if persistTimer != nil {
@@ -578,12 +627,46 @@ func StopObjectIDCachePersistForTest(projectRoot string) {
 	}
 	persistFirstAt.Store(0)
 	persistDirty.Store(false)
-	persistMu.Unlock()
-	if projectRoot != emptyValue {
-		if cur, ok := persistRoot.Load().(string); ok && cur == projectRoot {
-			persistRoot.Store(emptyValue)
-		}
+	if projectRoot == emptyValue {
+		persistRoot.Store(emptyValue)
+	} else if cur, ok := persistRoot.Load().(string); ok && isEquivalentProjectRoot(cur, projectRoot) {
+		persistRoot.Store(emptyValue)
 	}
+	persistMu.Unlock()
+
+	// Drain any in-flight flushPendingObjectIDCachePersist so callers (e.g. t.TempDir RemoveAll)
+	// cannot race with an active SaveCache write.
+	persistFlushMu.Lock()
+	persistFlushMu.Unlock() //nolint:staticcheck // barrier wait for active flush
+}
+
+func isEquivalentProjectRoot(a, b string) bool {
+	if a == emptyValue || b == emptyValue {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if ca == cb {
+		return true
+	}
+	if aa, err := filepath.Abs(ca); err == nil {
+		ca = aa
+	}
+	if ab, err := filepath.Abs(cb); err == nil {
+		cb = ab
+	}
+	if ca == cb {
+		return true
+	}
+	if ea, err := filepath.EvalSymlinks(ca); err == nil {
+		ca = ea
+	}
+	if eb, err := filepath.EvalSymlinks(cb); err == nil {
+		cb = eb
+	}
+	return ca == cb
 }
 
 // TeardownObjectIDCacheTestRoot cancels background timers, flushes/shuts down CAS queues,

@@ -1,0 +1,37 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "sync-package-readme-index"
+short: "Regenerate pkg/README.md and internal/README.md package catalogs"
+description: >
+  Deterministically regenerates the auto-generated package catalog READMEs under
+  pkg/ and internal/ from the live filesystem. Used to clear zqk-vet docs suite
+  package README catalog drift. Fail-closed: never clobbers .zqk/credentials,
+  refuses symlinked README write targets, and --dry-run never mutates tracked files.
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Report stale catalogs without rewriting README.md files"
+  - name: "target"
+    type: "string"
+    default: "all"
+    description: "Catalog target: pkg, internal, or all"
+
+help:
+  examples:
+    - comment: "Rewrite both package catalog READMEs"
+      command: "%s system sync-package-readme-index"
+    - comment: "Dry-run drift report without mutations"
+      command: "%s system sync-package-readme-index --dry-run --format json"
+    - comment: "Sync only pkg/README.md"
+      command: "%s system sync-package-readme-index --target pkg"
+  exclude_flags:
+    - "columns"
+    - "ignore-scheduler-down"
+
+run_e: "runSyncPackageReadmeIndex"
+common_flags: true

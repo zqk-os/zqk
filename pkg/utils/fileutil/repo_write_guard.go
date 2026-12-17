@@ -61,21 +61,36 @@ func fileutilEnv() (repoRoot string, inTest bool) {
 	return cachedRepoRoot, cachedIsInTest
 }
 
+// WorkspaceRootForTestIsolation returns the cached checkout root used by the
+// repo write guard (empty when not discovered). Safe for test-only skip checks.
+func WorkspaceRootForTestIsolation() string {
+	root, _ := fileutilEnv()
+	return root
+}
+
 // guardRepoMutation panics in tests when path would mutate live repo process state.
 // Production (non-test) writes are not gated here.
 func guardRepoMutation(path string) {
 	if path == "" {
 		return
 	}
-	repo, inTest := fileutilEnv()
-	if !inTest {
-		return
-	}
-	testRoot := zqkenv.TestRoot().Get()
-	if err := ValidateNoRepoStateMutation(path, repo, testRoot); err != nil {
+	if err := RepoWriteGuardError(path); err != nil {
 		// TRACK: [Fatal safety violation]
 		panic(err)
 	}
+}
+
+// RepoWriteGuardError returns a non-nil error when a test write to path would mutate
+// protected live checkout state (.zqk). Production (non-test) always returns nil.
+func RepoWriteGuardError(path string) error {
+	if path == "" {
+		return nil
+	}
+	repo, inTest := fileutilEnv()
+	if !inTest {
+		return nil
+	}
+	return ValidateNoRepoStateMutation(path, repo, zqkenv.TestRoot().Get())
 }
 
 // IsUnderProtectedRepoRoot reports whether targetPath falls inside protected

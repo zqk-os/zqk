@@ -77,6 +77,9 @@ func (r *ReverseReferenceIndex) LoadCache(projectRoot string) (bool, error) {
 				}
 			}
 			r.metadata = cacheData.Metadata
+			if r.projectRoot == emptyValue && projectRoot != emptyValue {
+				r.projectRoot = filepath.Clean(projectRoot)
+			}
 			r.cacheDir = filepath.Dir(cachePath)
 			r.isReady.Store(true)
 			entryCount = len(r.index)

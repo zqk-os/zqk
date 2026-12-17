@@ -155,7 +155,7 @@ func (f *FileObjectStorage) updateNonCASPathNormal(ctx context.Context, secCtx *
 
 			// Update reverse reference index (best effort - don't fail update if this fails)
 			// previousStateForJournal contains old state, existing contains new state
-			updateReverseReferenceIndexOnUpdate(id, previousStateForJournal, existing)
+			updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, previousStateForJournal, existing)
 
 			// Record state change in command execution tracker
 			RecordObjectStateChange(ctx, OpUpdate, id)
@@ -381,7 +381,7 @@ func (f *FileObjectStorage) updateNonCASPathNormal(ctx context.Context, secCtx *
 
 	// Update reverse reference index (best effort - don't fail update if this fails)
 	// existing contains the old object state, and after applying updates it contains the new state
-	updateReverseReferenceIndexOnUpdate(id, previousStateForJournal, existing)
+	updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, previousStateForJournal, existing)
 
 	// Touch process directory to ensure cache staleness detection works
 	// When files are written to subdirectories, only the subdirectory mtime is updated,

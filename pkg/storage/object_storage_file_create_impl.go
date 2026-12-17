@@ -264,7 +264,7 @@ func (f *FileObjectStorage) Create(ctx context.Context, secCtx *pkgctx.SecurityC
 				Error(ErrMsgSwallowedError, err).Log()
 		}
 
-		updateReverseReferenceIndexOnCreate(id, obj)
+		updateReverseReferenceIndexOnCreateForProject(f.projectRoot, id, obj)
 
 		actualPath := f.resolveActualObjectFilePath(id, kind, filePath)
 		if useDraftPlane {

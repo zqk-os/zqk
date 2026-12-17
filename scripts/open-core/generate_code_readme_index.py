@@ -6,6 +6,10 @@ for Go package directories (pkg/ and internal/).
 Ensures documentation never goes stale by inspecting the live filesystem, extracting
 Go doc comments, counting implementation and test files, discovering subpackages,
 and providing accurate descriptions for every component.
+
+Preferred operator path (same deterministic output, fail-closed guards):
+  zqk system sync-package-readme-index
+  zqk-vet -suite docs   # fails closed on catalog drift via pkg/packagereadme
 """
 
 import os

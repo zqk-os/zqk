@@ -168,7 +168,7 @@ func syncSeededAgentSkills(projectRoot string, dryRun bool, res *SyncBuiltinSkil
 		ctx := pkgctx.NewSystemContext()
 		sp, secCtx, serr := initSeedingStorage(ctx, projectRoot, "sync seeded agent skills")
 		if serr == nil {
-			defer func() { _ = sp.Shutdown(context.Background()) }()
+			defer shutdownSeedingStorage(sp, !dryRun)
 			for _, tmpl := range templates {
 				id := strings.TrimSpace(objects.GetString(tmpl, objects.FieldKeyID))
 				if id == emptyValue {

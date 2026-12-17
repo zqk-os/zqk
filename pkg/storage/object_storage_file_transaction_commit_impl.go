@@ -138,7 +138,7 @@ func (tx *FileObjectTransaction) commitStageApplyAllDeletesBatch(ctx context.Con
 			}
 			for _, op := range ops {
 				updateHighVolumeEventCacheOnDelete(op.id)
-				updateReverseReferenceIndexOnDelete(op.id)
+				updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, op.id)
 				RecordObjectStateChange(ctx, OpDelete, op.id)
 				executeChangeNotification(ctx, OpDelete, kind, op.id, nil)
 			}
@@ -171,7 +171,7 @@ func (tx *FileObjectTransaction) commitStageApplyAllDeletesBatch(ctx context.Con
 							logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, _err_83886061).Log()
 						}
 						updateHighVolumeEventCacheOnDelete(op.id)
-						updateReverseReferenceIndexOnDelete(op.id)
+						updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, op.id)
 						RecordObjectStateChange(ctx, OpDelete, op.id)
 						executeChangeNotification(ctx, OpDelete, kind, op.id, nil)
 					}

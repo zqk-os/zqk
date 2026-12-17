@@ -18,12 +18,16 @@ import (
 )
 
 func TestInit_Greenfield_StarterKernelGraph(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping heavy init test in short mode")
+	}
 	isolateSystemTestHostEnv(t)
 	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
 		SkipSetupTestEnvironment: true,
 		SkipFileStorage:          true,
 	})
 	tmpDir := proj.Root
+	registerInitTestCleanup(t, tmpDir)
 
 	originalDir, err := fileutil.Getwd()
 	if err != nil {

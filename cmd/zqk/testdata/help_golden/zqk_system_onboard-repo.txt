@@ -1,0 +1,36 @@
+One-command brownfield repository onboarding without starter-spine noise.
+Combines scoped per-seat non-admin account provisioning, AST/trigram cache
+priming (zqk prime), and optional external tracker sync (GitHub Issues /
+Linear). Fail-closed: never clobbers .zqk/credentials, refuses symlinked README
+write targets, and --dry-run never mutates tracked files.
+
+Examples:
+  # Brownfield onboard current repo (seats + AST prime)
+  zqk system onboard-repo
+  # Dry-run plan (zero tracked-file mutations)
+  zqk system onboard-repo --dry-run --format json
+  # Provision explicit seats and prime AST
+  zqk system onboard-repo --seats cursor-tpm,peer-agent-1
+  # Include GitHub Issues tracker sync
+  zqk system onboard-repo --github-repo owner/repo
+
+Usage:
+  zqk system onboard-repo [flags]
+
+Flags:
+      --dry-run[=true|false]             Plan stages without seating, priming, or tracker mutations
+      --force[=true|false]               Force rebuild of AST caches (never overwrites .zqk/credentials)
+  -f, --format string                    Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
+      --github-repo string               Optional GitHub repository (owner/repo) to ingest issues from
+      --linear-team string               Optional Linear team key/id to ingest tickets from
+  -o, --output string                    Write output to file
+  -q, --quiet[=true|false]               Suppress non-essential output
+      --seats string                     Comma-separated agent seat names to provision as non-admin per-seat accounts
+      --skip-ast-prime[=true|false]      Skip AST/trigram cache priming
+      --skip-seat[=true|false]           Skip scoped per-seat non-admin account provisioning
+      --skip-tracker-sync[=true|false]   Skip optional GitHub/Linear tracker synchronization
+      --timeout duration                 Timeout for command execution (0 = auto-calculate)
+  -v, --verbose[=true|false]             Verbose output
+
+Global Flags:
+      --allow-degraded[=true|false]   Allow scheduler-dependent commands to run when scheduler daemon is not running

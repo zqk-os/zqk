@@ -559,14 +559,26 @@ func (c *SocketClient) roundTrip(ctx context.Context, req SocketRequest) (*Socke
 		return nil, errfmt.Newf("broker socket client: marshal request").Wrap(err)
 	}
 	payload = append(payload, '\n')
-	if _, err := conn.Write(payload); err != nil {
-		return nil, errfmt.Newf("broker socket client: write request").Wrap(err)
-	}
 
 	maxResp := c.MaxResponseBytes
 	if maxResp <= 0 {
 		maxResp = DefaultMaxSocketResponseBytes
 	}
+
+	if _, writeErr := conn.Write(payload); writeErr != nil {
+		// Fail-closed peer rejection writes a denial then closes. On busy runners the
+		// client write can race that close (EPIPE/broken pipe) while the denial is
+		// already buffered; prefer surfacing the structured response when readable.
+		if resp, readErr := readSocketResponse(conn, maxResp); readErr == nil {
+			return resp, nil
+		}
+		return nil, errfmt.Newf("broker socket client: write request").Wrap(writeErr)
+	}
+
+	return readSocketResponse(conn, maxResp)
+}
+
+func readSocketResponse(conn net.Conn, maxResp int64) (*SocketResponse, error) {
 	raw, tooLarge, readErr := readBoundedLine(conn, maxResp)
 	if tooLarge {
 		return nil, errfmt.Errorf("broker socket client: response exceeds %d bytes", maxResp)

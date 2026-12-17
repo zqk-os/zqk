@@ -100,7 +100,7 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 				_ = cas.Delete(id)
 			}
 		}
-		updateReverseReferenceIndexOnDelete(id)
+		updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 		executeChangeNotification(ctx, OpDelete, kind, id, nil)
 		return nil
 	}
@@ -121,7 +121,7 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 				logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 			}
 			updateHighVolumeEventCacheOnDelete(id)
-			updateReverseReferenceIndexOnDelete(id)
+			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 			executeChangeNotification(ctx, OpDelete, kind, id, nil)
 			return nil
 		}
@@ -139,7 +139,7 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 			}
 		}
 
-		updateReverseReferenceIndexOnDelete(id)
+		updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 		executeChangeNotification(ctx, OpDelete, kind, id, nil)
 		return nil
 	}
@@ -150,7 +150,7 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 		}
 		updateHighVolumeEventCacheOnDelete(id)
-		updateReverseReferenceIndexOnDelete(id)
+		updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 		executeChangeNotification(ctx, OpDelete, kind, id, nil)
 		return nil
 	}
@@ -170,7 +170,7 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 	}); err != nil {
 		// Idempotent delete: missing ID (daemon or local) is success so write-behind does not spam.
 		if strings.Contains(err.Error(), "not found") {
-			updateReverseReferenceIndexOnDelete(id)
+			updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 			return nil
 		}
 		return errfmt.Newf(ErrMsgDeleteCASFail).Wrap(err)
@@ -202,7 +202,7 @@ func (f *FileObjectStorage) applyDeleteFromBuffer(ctx context.Context, id, kind 
 			ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
 
-	updateReverseReferenceIndexOnDelete(id)
+	updateReverseReferenceIndexOnDeleteForProject(f.projectRoot, id)
 	executeChangeNotification(ctx, OpDelete, kind, id, nil)
 	return nil
 }

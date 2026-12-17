@@ -9,15 +9,17 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/acronyms"
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/packagereadme"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
-	checkIDTopicBudget    = "doc/topic_character_budget"
-	checkIDKernelIDLeak   = "doc/kernel_id_leak"
-	checkIDCycleNarrative = "doc/cycle_narrative_leak"
-	checkIDBadAcronym     = "doc/contradictory_acronym"
-	suiteDocs             = "docs"
+	checkIDTopicBudget          = "doc/topic_character_budget"
+	checkIDKernelIDLeak         = "doc/kernel_id_leak"
+	checkIDCycleNarrative       = "doc/cycle_narrative_leak"
+	checkIDBadAcronym           = "doc/contradictory_acronym"
+	checkIDPackageREADMECatalog = "doc/package_readme_catalog_drift"
+	suiteDocs                   = "docs"
 )
 
 var (
@@ -53,29 +55,34 @@ var knownAcronymContradictions = map[string][]string{
 	},
 }
 
-// CheckDocumentationQuality inspects markdown documentation for verbosity,
-// contradictory acronyms, cycle sprint leakage, and leaked project-specific kernel IDs.
-func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error) {
-	if cfg != nil && !cfg.DocScrutiny.Enabled {
-		return nil, nil
-	}
+type docScrutinyBudgets struct {
+	maxConceptChars     int
+	maxArchChars        int
+	failOnTopicOverflow bool
+}
 
-	maxConceptChars := 4000
-	maxArchChars := 8000
-	if cfg != nil && cfg.DocScrutiny.MaxTopicCharsConcept > 0 {
-		maxConceptChars = cfg.DocScrutiny.MaxTopicCharsConcept
+func resolveDocScrutinyBudgets(cfg *GatesConfig) docScrutinyBudgets {
+	budgets := docScrutinyBudgets{maxConceptChars: 4000, maxArchChars: 8000}
+	if cfg == nil {
+		return budgets
 	}
-	if cfg != nil && cfg.DocScrutiny.MaxTopicCharsArchitecture > 0 {
-		maxArchChars = cfg.DocScrutiny.MaxTopicCharsArchitecture
+	if cfg.DocScrutiny.MaxTopicCharsConcept > 0 {
+		budgets.maxConceptChars = cfg.DocScrutiny.MaxTopicCharsConcept
 	}
+	if cfg.DocScrutiny.MaxTopicCharsArchitecture > 0 {
+		budgets.maxArchChars = cfg.DocScrutiny.MaxTopicCharsArchitecture
+	}
+	budgets.failOnTopicOverflow = cfg.DocScrutiny.FailOnTopicOverflow
+	return budgets
+}
 
+func defaultDocScrutinyExemptions(cfg *GatesConfig) []string {
 	var exemptions []string
 	if cfg != nil {
-		exemptions = cfg.DocScrutiny.Exemptions
+		exemptions = append(exemptions, cfg.DocScrutiny.Exemptions...)
 	}
-
 	// Always exempt releases, archive, internal reports, root catalog, and internal code packages from public doc scrutiny
-	defaultExemptions := []string{
+	return append(exemptions,
 		"docs/releases/*",
 		"docs/archive/*",
 		"docs/reports/*",
@@ -85,12 +92,70 @@ func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error)
 		"cmd/*",
 		"internal/*",
 		"*_test.go",
+	)
+}
+
+func scrutinizeDocMarkdown(relPathSlash, content string, budgets docScrutinyBudgets, canonicalAcronyms map[string]string) []Finding {
+	isArchitecture := strings.Contains(relPathSlash, "docs/architecture/") || strings.Contains(relPathSlash, "docs/specs/")
+	maxTopicChars := budgets.maxConceptChars
+	if isArchitecture {
+		maxTopicChars = budgets.maxArchChars
 	}
-	exemptions = append(exemptions, defaultExemptions...)
+	var findings []Finding
+	findings = append(findings, checkTopicCharacterBudgets(relPathSlash, content, maxTopicChars, budgets.failOnTopicOverflow)...)
+	findings = append(findings, checkKernelIDLeaks(relPathSlash, content)...)
+	findings = append(findings, checkCycleNarratives(relPathSlash, content)...)
+	findings = append(findings, checkAcronymConsistency(relPathSlash, content, canonicalAcronyms)...)
+	return findings
+}
+
+func walkDocsForScrutiny(root, docsDir string, budgets docScrutinyBudgets, exemptions []string, canonicalAcronyms map[string]string) ([]Finding, error) {
+	var findings []Finding
+	err := filepath.Walk(docsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
+		if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(info.Name()), ".md") {
+			return nil
+		}
+		relPath, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return nil
+		}
+		relPathSlash := filepath.ToSlash(relPath)
+		if isPathExempt(relPathSlash, exemptions) {
+			return nil
+		}
+		contentBytes, readErr := fileutil.ReadFile(path)
+		if readErr != nil {
+			return nil
+		}
+		findings = append(findings, scrutinizeDocMarkdown(relPathSlash, string(contentBytes), budgets, canonicalAcronyms)...)
+		return nil
+	})
+	return findings, err
+}
+
+// CheckDocumentationQuality inspects markdown documentation for verbosity,
+// contradictory acronyms, cycle sprint leakage, and leaked project-specific kernel IDs.
+func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error) {
+	if cfg != nil && !cfg.DocScrutiny.Enabled {
+		return nil, nil
+	}
+
+	var findings []Finding
+	checkCatalog := cfg == nil || cfg.DocScrutiny.CheckPackageREADMECatalog
+	if checkCatalog {
+		catalogFindings, catalogErr := checkPackageREADMECatalogDrift(root)
+		if catalogErr != nil {
+			return nil, catalogErr
+		}
+		findings = append(findings, catalogFindings...)
+	}
 
 	docsDir := filepath.Join(root, "docs")
 	if _, err := fileutil.Stat(docsDir); fileutil.IsNotExist(err) {
-		return nil, nil
+		return findings, nil
 	}
 
 	canonicalAcronyms := make(map[string]string)
@@ -98,60 +163,30 @@ func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error)
 		canonicalAcronyms[a.Code] = a.FullName
 	}
 
-	var findings []Finding
+	docFindings, err := walkDocsForScrutiny(root, docsDir, resolveDocScrutinyBudgets(cfg), defaultDocScrutinyExemptions(cfg), canonicalAcronyms)
+	if err != nil {
+		return findings, err
+	}
+	return append(findings, docFindings...), nil
+}
 
-	err := filepath.Walk(docsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
-		if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
-			return nil
-		}
-
-		if !strings.HasSuffix(strings.ToLower(info.Name()), ".md") {
-			return nil
-		}
-
-		relPath, relErr := filepath.Rel(root, path)
-		if relErr != nil {
-			return nil
-		}
-		relPathSlash := filepath.ToSlash(relPath)
-
-		if isPathExempt(relPathSlash, exemptions) {
-			return nil
-		}
-
-		contentBytes, err := fileutil.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		content := string(contentBytes)
-
-		// 1. Topic Character Budget Check
-		isArchitecture := strings.Contains(relPathSlash, "docs/architecture/") || strings.Contains(relPathSlash, "docs/specs/")
-		maxTopicChars := maxConceptChars
-		if isArchitecture {
-			maxTopicChars = maxArchChars
-		}
-
-		failOnTopicOverflow := cfg != nil && cfg.DocScrutiny.FailOnTopicOverflow
-		topicFindings := checkTopicCharacterBudgets(relPathSlash, content, maxTopicChars, failOnTopicOverflow)
-		findings = append(findings, topicFindings...)
-
-		// 2. Leaked Kernel ID Sanitization Check (across all public docs)
-		idFindings := checkKernelIDLeaks(relPathSlash, content)
-		findings = append(findings, idFindings...)
-
-		// 3. Cycle Implementation Narrative Purging Check (across all public docs)
-		cycleFindings := checkCycleNarratives(relPathSlash, content)
-		findings = append(findings, cycleFindings...)
-
-		// 4. Canonical Acronym Consistency Check
-		acronymFindings := checkAcronymConsistency(relPathSlash, content, canonicalAcronyms)
-		findings = append(findings, acronymFindings...)
-
-		return nil
-	})
-
-	return findings, err
+func checkPackageREADMECatalogDrift(root string) ([]Finding, error) {
+	drift, err := packagereadme.DetectDrift(root, nil)
+	if err != nil {
+		return nil, err
+	}
+	findings := make([]Finding, 0, len(drift))
+	for _, d := range drift {
+		findings = append(findings, Finding{
+			CheckID:  checkIDPackageREADMECatalog,
+			Suite:    suiteDocs,
+			File:     d.Path,
+			Line:     1,
+			Message:  d.Message,
+			Severity: SeverityError,
+		})
+	}
+	return findings, nil
 }
 
 func checkTopicCharacterBudgets(file, content string, maxChars int, failOnOverflow bool) []Finding {

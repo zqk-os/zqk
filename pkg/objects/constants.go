@@ -210,6 +210,7 @@ const (
 	KindPipeline               = kindnames.Pipeline
 	KindPipelineDefinition     = kindnames.PipelineDefinition
 	KindPipelineExecution      = kindnames.PipelineExecution
+	KindPipelineStage          = kindnames.PipelineStage
 	KindProviderProfile        = kindnames.ProviderProfile
 	KindTechnicalSpec          = kindnames.TechnicalSpec
 	KindCodeFile               = kindnames.CodeFile

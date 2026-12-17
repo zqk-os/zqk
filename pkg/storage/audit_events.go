@@ -64,7 +64,11 @@ func WriteSystemObjectAndRegisterHash(filePath string, data []byte, kind, kindDi
 		// Update reverse reference index (best effort - system objects may reference other objects)
 		var obj map[string]any
 		if err := yaml.Unmarshal(data, &obj); err == nil {
-			updateReverseReferenceIndexOnCreate(objectID, obj)
+			projectRoot := emptyValue
+			if fileStorage != nil {
+				projectRoot = fileStorage.projectRoot
+			}
+			updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID, obj)
 		}
 		return nil
 	}
@@ -122,7 +126,11 @@ func WriteSystemObjectAndRegisterHash(filePath string, data []byte, kind, kindDi
 	// Update reverse reference index (best effort - system objects may reference other objects)
 	var obj map[string]any
 	if err := yaml.Unmarshal(data, &obj); err == nil {
-		updateReverseReferenceIndexOnCreate(objectID, obj)
+		projectRoot := emptyValue
+		if fileStorage != nil {
+			projectRoot = fileStorage.projectRoot
+		}
+		updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID, obj)
 	}
 
 	return nil

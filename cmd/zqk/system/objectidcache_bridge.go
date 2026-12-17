@@ -38,6 +38,10 @@ func UpdateObjectIDCache(id, kind, filePath string) error {
 	return objectidcache.UpdateObjectIDCache(id, kind, filePath)
 }
 
+func FlushPendingObjectIDCachePersist() {
+	objectidcache.FlushPendingObjectIDCachePersist()
+}
+
 func InvalidateObjectIDCacheKind(kind string) {
 	objectidcache.InvalidateObjectIDCacheKind(kind)
 }

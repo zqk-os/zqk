@@ -141,7 +141,7 @@ func (f *FileObjectStorage) applyUpdateFromBuffer(ctx context.Context, id, kind 
 		}
 
 		if newObj != nil {
-			updateReverseReferenceIndexOnUpdate(id, oldObj, newObj)
+			updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, oldObj, newObj)
 		}
 		if err := RemoveRuntimeDeltaCurrentState(f.projectRoot, kind, id); err != nil && !IsExpectedMissingErr(err) {
 			logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
@@ -177,7 +177,7 @@ func (f *FileObjectStorage) applyUpdateFromBuffer(ctx context.Context, id, kind 
 	// Update reverse reference index (best effort - unmarshal new object data)
 	var newObj map[string]any
 	if err := yaml.Unmarshal(data, &newObj); err == nil {
-		updateReverseReferenceIndexOnUpdate(id, oldObj, newObj)
+		updateReverseReferenceIndexOnUpdateForProject(f.projectRoot, id, oldObj, newObj)
 	}
 	if err := createUpdateAuditEvent(ctx, f.projectRoot, id, kind, filePath, secCtx, nil, f); err != nil && !IsExpectedMissingErr(err) {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()

@@ -114,27 +114,53 @@ func shouldIndexInReverseReferenceIndex(objectID string, obj map[string]any) boo
 	return true
 }
 
+func reverseReferenceIndicesForMutation(projectRoot string) ([]*ReverseReferenceIndex, bool) {
+	var indices []*ReverseReferenceIndex
+	if projectRoot != emptyValue {
+		indices = append(indices, GetReverseReferenceIndexForProject(projectRoot))
+	}
+	boundRoot := reverseReferenceBoundProjectRoot()
+	shouldUpdateGlobal := projectRoot == emptyValue || boundRoot == emptyValue || isProjectRootEquivalent(boundRoot, projectRoot)
+	if shouldUpdateGlobal {
+		indices = append(indices, GetGlobalReverseReferenceIndex())
+	}
+	shouldPersist := projectRoot == emptyValue || (boundRoot != emptyValue && isProjectRootEquivalent(boundRoot, projectRoot))
+	return indices, shouldPersist
+}
+
 // updateReverseReferenceIndexOnCreate updates the reverse reference index when an object is created
 func updateReverseReferenceIndexOnCreate(objectID string, obj map[string]any) {
+	updateReverseReferenceIndexOnCreateForProject(emptyValue, objectID, obj)
+}
+
+func updateReverseReferenceIndexOnCreateForProject(projectRoot, objectID string, obj map[string]any) {
 	if !shouldIndexInReverseReferenceIndex(objectID, obj) || obj == nil {
 		return
 	}
-	index := GetGlobalReverseReferenceIndex()
+	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
 	refIDs := extractReferenceIDsFromObject(obj)
-	for _, refID := range refIDs {
-		if refID != emptyValue {
-			index.AddReference(objectID, refID)
+	for _, index := range indices {
+		for _, refID := range refIDs {
+			if refID != emptyValue {
+				index.AddReference(objectID, refID)
+			}
 		}
 	}
-	afterReverseReferenceIndexMutation()
+	if shouldPersist {
+		afterReverseReferenceIndexMutation()
+	}
 }
 
 // updateReverseReferenceIndexOnUpdate updates the reverse reference index when an object is updated
 func updateReverseReferenceIndexOnUpdate(objectID string, oldObj, newObj map[string]any) {
+	updateReverseReferenceIndexOnUpdateForProject(emptyValue, objectID, oldObj, newObj)
+}
+
+func updateReverseReferenceIndexOnUpdateForProject(projectRoot, objectID string, oldObj, newObj map[string]any) {
 	if !shouldIndexInReverseReferenceIndex(objectID, newObj) {
 		return
 	}
-	index := GetGlobalReverseReferenceIndex()
+	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
 	var oldRefIDs []string
 	if oldObj != nil {
 		oldRefIDs = extractReferenceIDsFromObject(oldObj)
@@ -143,37 +169,57 @@ func updateReverseReferenceIndexOnUpdate(objectID string, oldObj, newObj map[str
 	if newObj != nil {
 		newRefIDs = extractReferenceIDsFromObject(newObj)
 	}
-	index.UpdateReferences(objectID, oldRefIDs, newRefIDs)
-	afterReverseReferenceIndexMutation()
+	for _, index := range indices {
+		index.UpdateReferences(objectID, oldRefIDs, newRefIDs)
+	}
+	if shouldPersist {
+		afterReverseReferenceIndexMutation()
+	}
 }
 
 // updateReverseReferenceIndexOnDelete updates the reverse reference index when an object is deleted
 func updateReverseReferenceIndexOnDelete(objectID string) {
+	updateReverseReferenceIndexOnDeleteForProject(emptyValue, objectID)
+}
+
+func updateReverseReferenceIndexOnDeleteForProject(projectRoot, objectID string) {
 	if objectID == emptyValue {
 		return
 	}
-	index := GetGlobalReverseReferenceIndex()
-	index.RemoveObject(objectID)
-	afterReverseReferenceIndexMutation()
+	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
+	for _, index := range indices {
+		index.RemoveObject(objectID)
+	}
+	if shouldPersist {
+		afterReverseReferenceIndexMutation()
+	}
 }
 
 // updateReverseReferenceIndexOnIDChange updates the reverse reference index when an object's ID changes
 func updateReverseReferenceIndexOnIDChange(oldID, newID string, obj map[string]any) {
+	updateReverseReferenceIndexOnIDChangeForProject(emptyValue, oldID, newID, obj)
+}
+
+func updateReverseReferenceIndexOnIDChangeForProject(projectRoot, oldID, newID string, obj map[string]any) {
 	if oldID == emptyValue || newID == emptyValue || oldID == newID {
 		return
 	}
 	if !shouldIndexInReverseReferenceIndex(newID, obj) {
 		return
 	}
-	index := GetGlobalReverseReferenceIndex()
-	// Remove old ID from all dependent lists
-	index.RemoveObject(oldID)
-	// Add new ID with same references
+	indices, shouldPersist := reverseReferenceIndicesForMutation(projectRoot)
 	refIDs := extractReferenceIDsFromObject(obj)
-	for _, refID := range refIDs {
-		if refID != emptyValue {
-			index.AddReference(newID, refID)
+	for _, index := range indices {
+		// Remove old ID from all dependent lists
+		index.RemoveObject(oldID)
+		// Add new ID with same references
+		for _, refID := range refIDs {
+			if refID != emptyValue {
+				index.AddReference(newID, refID)
+			}
 		}
 	}
-	afterReverseReferenceIndexMutation()
+	if shouldPersist {
+		afterReverseReferenceIndexMutation()
+	}
 }

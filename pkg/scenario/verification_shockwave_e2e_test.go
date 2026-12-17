@@ -3,11 +3,14 @@ package scenario
 import (
 	"bytes"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
+	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 // TestVerificationShockwaveE2E validates the "Red TDD phase" constraint:
@@ -15,6 +18,23 @@ import (
 // criteria object which is linked to a test_case that is draft, active, or error.
 func TestVerificationShockwaveE2E(t *testing.T) {
 	// Sequential: setupAppliedConvergenceLifecycleBundle mutates process-global ZQK_TEST_ROOT and storage globals.
+	runVerificationShockwaveE2E(t, nil)
+}
+
+// TestVerificationShockwaveE2E_WithoutCachedReverseIndex deterministically verifies the
+// fast-execution / cold-cache path where reverse-reference-index.json has not yet been
+// persisted and the in-memory reverse-reference indexes are not ready before BLI promotion.
+func TestVerificationShockwaveE2E_WithoutCachedReverseIndex(t *testing.T) {
+	runVerificationShockwaveE2E(t, func(projectRoot string) {
+		storage.GetGlobalReverseReferenceIndex().Clear()
+		storage.GetReverseReferenceIndexForProject(projectRoot).Clear()
+		cachePath := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, "reverse-reference-index.json")
+		_ = fileutil.Remove(cachePath)
+	})
+}
+
+func runVerificationShockwaveE2E(t *testing.T, beforePromoteWithTest func(projectRoot string)) {
+	t.Helper()
 	ctx, secCtx, provider, _, projectRoot := setupAppliedConvergenceLifecycleBundle(t)
 
 	// Create a requirement, criteria, and backlog_item via a scenario bundle.
@@ -105,6 +125,10 @@ objects:
 		t.Fatalf("Failed to extract TST ID from test bundle summary")
 	}
 
+	if beforePromoteWithTest != nil {
+		beforePromoteWithTest(projectRoot)
+	}
+
 	// Flush reverse-reference index so DependentsLookup sees the new criteria_refs edge.
 	storage.BindReverseReferenceIndexProjectRoot(projectRoot)
 	deps := storage.DependentsForID(ctx, provider, critID)
@@ -119,10 +143,16 @@ objects:
 		t.Fatalf("expected DependentsForID(%s) to include %s after active test_case bind; got %v", critID, tcID, deps)
 	}
 
+	if beforePromoteWithTest != nil {
+		beforePromoteWithTest(projectRoot)
+	}
+
 	obj, err = provider.Read(ctx, secCtx, bliID)
 	if err != nil {
 		t.Fatalf("Failed to re-read BLI before promotion: %v", err)
 	}
+
+	// Try to promote the BLI again!
 	obj[objects.FieldKeyStatus] = "in_progress"
 	err = provider.Update(ctx, secCtx, bliID, obj)
 	if err != nil {

@@ -230,3 +230,39 @@ func TestStopReverseReferenceIndexPersistForTest_SymlinkEquivalence(t *testing.T
 		t.Fatalf("expected %q to be marked unbound", tmpDir)
 	}
 }
+
+func TestFlushPendingCachePersists_NoOpWhenNoTimerAndFlushesPending(t *testing.T) {
+	resetReverseReferenceIndexSyncForTest(t)
+	t.Cleanup(func() {
+		resetReverseReferenceIndexSyncForTest(t)
+		StopHighVolumeEventCachePersistForTest("")
+	})
+
+	tmpDir := t.TempDir()
+	BindReverseReferenceIndexProjectRoot(tmpDir)
+
+	// No timer armed: FlushPending* must be a no-op and must not write cache files.
+	FlushPendingReverseReferenceIndexPersist()
+	FlushPendingHighVolumeEventCachePersist()
+
+	cacheDir := filepath.Join(tmpDir, paths.ProjectDataDir, paths.CacheDir)
+	if entries, err := fileutil.ReadDir(cacheDir); err == nil && len(entries) > 0 {
+		t.Fatalf("expected no cache files written when no timer was pending, got %d", len(entries))
+	}
+
+	// Armed timers: FlushPending* must cancel timers and flush synchronously.
+	scheduleReverseReferenceIndexPersist(tmpDir)
+	scheduleHighVolumeEventCachePersist(tmpDir)
+	FlushPendingReverseReferenceIndexPersist()
+	FlushPendingHighVolumeEventCachePersist()
+
+	if revRefPersistTimer.Load() != nil {
+		t.Fatal("expected revRefPersistTimer cleared after FlushPendingReverseReferenceIndexPersist")
+	}
+	hvePersistMu.Lock()
+	hveTimer := hvePersistTimer
+	hvePersistMu.Unlock()
+	if hveTimer != nil {
+		t.Fatal("expected hvePersistTimer cleared after FlushPendingHighVolumeEventCachePersist")
+	}
+}

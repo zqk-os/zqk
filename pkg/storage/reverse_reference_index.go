@@ -78,6 +78,18 @@ func GetReverseReferenceIndexForProject(projectRoot string) *ReverseReferenceInd
 	return idx
 }
 
+// EvictReverseReferenceIndexForProject removes the project-scoped reverse reference index
+// for projectRoot (used by test teardown to avoid retaining temp root state).
+func EvictReverseReferenceIndexForProject(projectRoot string) {
+	if projectRoot == emptyValue {
+		return
+	}
+	normalized := filepath.Clean(projectRoot)
+	projectScopedIndicesMu.Lock()
+	delete(projectScopedIndices, normalized)
+	projectScopedIndicesMu.Unlock()
+}
+
 // GetGlobalReverseReferenceIndex returns the global reverse reference index instance.
 // Deprecated: Prefer GetReverseReferenceIndexForProject(projectRoot) or explicit dependency injection (TDE-CEF-F-ARCH-003).
 func GetGlobalReverseReferenceIndex() *ReverseReferenceIndex {
@@ -113,6 +125,19 @@ func (r *ReverseReferenceIndex) ProjectRoot() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.projectRoot
+}
+
+func (r *ReverseReferenceIndex) setProjectRoot(projectRoot string) {
+	if r == nil {
+		return
+	}
+	normalized := filepath.Clean(projectRoot)
+	if projectRoot == emptyValue {
+		normalized = emptyValue
+	}
+	r.mu.Lock()
+	r.projectRoot = normalized
+	r.mu.Unlock()
 }
 
 // IsReady returns true if the index has been successfully loaded from cache or built from scan.

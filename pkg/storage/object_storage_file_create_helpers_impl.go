@@ -418,7 +418,7 @@ func (f *FileObjectStorage) applyCreateFromBuffer(ctx context.Context, id, kind 
 	}
 	// Update reverse reference index (best effort - unmarshal object data)
 	if obj != nil {
-		updateReverseReferenceIndexOnCreate(id, obj)
+		updateReverseReferenceIndexOnCreateForProject(f.projectRoot, id, obj)
 	}
 	return f.finalizeObjectCreation(ctx, id, kind, filePath, secCtx)
 }

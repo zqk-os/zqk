@@ -182,6 +182,8 @@ kind_to_prefixes:
         - PLD-
     pipeline_execution:
         - PLX-
+    pipeline_stage:
+        - PLS-
     policy:
         - POL-CODE-
         - POL-SEC-
