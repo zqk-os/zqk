@@ -36,8 +36,14 @@ func NewSyncPackageReadmeIndexCmd() *cobra.Command {
 }
 
 func runSyncPackageReadmeIndex(cmd *cobra.Command, _ []string) error {
-	dryRun, _ := cmd.Flags().GetBool("dry-run")
-	target, _ := cmd.Flags().GetString("target")
+	dryRun, err := cmd.Flags().GetBool("dry-run")
+	if err != nil {
+		return err
+	}
+	target, err := cmd.Flags().GetString("target")
+	if err != nil {
+		return err
+	}
 	projectRoot := ProjectRootOrResolve("")
 	if projectRoot == emptyValue {
 		return cli.Guard(cmd).Require(false, "project root not found (run from repo root or set ZQK_PROJECT_ROOT)").Return()

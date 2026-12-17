@@ -108,19 +108,18 @@ func GenerateIndex(repoRoot, target string) (string, error) {
 		return "", errfmt.Errorf("%s is not a directory", baseDir)
 	}
 
-	modulePath := modulePathFromGoMod(repoRoot)
-	importPrefix := modulePath + "/" + target
-	isInternal := target == TargetInternal
-	title := "Packages Directory"
-	sectionTitle := "Packages Index"
-	if isInternal {
-		title = "Internal Packages Directory"
-		sectionTitle = "Internal Packages Index"
-	}
-
-	entries, err := fileutil.ReadDir(baseDir)
+	importPrefix := modulePathFromGoMod(repoRoot) + "/" + target
+	infos, err := collectCatalogPackageInfos(baseDir, importPrefix)
 	if err != nil {
 		return "", err
+	}
+	return renderCatalogIndex(target, importPrefix, infos), nil
+}
+
+func collectCatalogPackageInfos(baseDir, importPrefix string) ([]packageInfo, error) {
+	entries, err := fileutil.ReadDir(baseDir)
+	if err != nil {
+		return nil, err
 	}
 	var subdirs []string
 	for _, e := range entries {
@@ -139,47 +138,52 @@ func GenerateIndex(repoRoot, target string) (string, error) {
 	for _, name := range subdirs {
 		pi, inspErr := inspectPackage(baseDir, name, importPrefix)
 		if inspErr != nil {
-			return "", inspErr
+			return nil, inspErr
 		}
 		if pi.ImplCount > 0 || pi.TestCount > 0 || len(pi.Subpkgs) > 0 || pi.HasReadme {
 			infos = append(infos, pi)
 		}
 	}
+	return infos, nil
+}
 
-	var b strings.Builder
-	b.WriteString("# " + title + "\n\n")
-	b.WriteString("**Status**: Active  \n")
-	b.WriteString("**Last Updated**: AUTO-GENERATED - Do not edit manually\n\n")
-	b.WriteString("This directory contains Go packages for the ZQK project. Each package is a modular component with a defined boundary and contract.\n\n")
-	b.WriteString("**⚠️ This README is auto-generated. To update it, run:**\n")
-	b.WriteString("```bash\n")
-	b.WriteString("./scripts/open-core/generate-code-readme-index.sh " + target + "\n")
-	b.WriteString("```\n\n")
-	b.WriteString("## " + sectionTitle + "\n\n")
+func catalogIndexTitles(target string) (title, sectionTitle string) {
+	title = "Packages Directory"
+	sectionTitle = "Packages Index"
+	if target == TargetInternal {
+		return "Internal Packages Directory", "Internal Packages Index"
+	}
+	return title, sectionTitle
+}
+
+func formatCatalogSubpkgsCol(subpkgs []string) string {
+	if len(subpkgs) == 0 {
+		return "-"
+	}
+	if len(subpkgs) > 3 {
+		return strings.Join(subpkgs[:2], ", ") + fmt.Sprintf(", +%d more", len(subpkgs)-2)
+	}
+	return strings.Join(subpkgs, ", ")
+}
+
+func writeCatalogIndexTable(b *strings.Builder, infos []packageInfo) {
 	b.WriteString("| Package | Import Path | Files | Tests | Subpackages | README | Description |\n")
 	b.WriteString("|---------|-------------|-------|-------|-------------|--------|-------------|\n")
-
 	for _, pi := range infos {
 		pkgLink := fmt.Sprintf("[%s](./%s/)", pi.Name, pi.Name)
 		importPath := "`" + pi.ImportPath + "`"
 		filesCol := fmt.Sprintf("%d+%d", pi.ImplCount, pi.TestCount)
 		testsCol := fmt.Sprintf("%d", pi.TestCount)
-		subpkgsCol := "-"
-		if len(pi.Subpkgs) > 0 {
-			if len(pi.Subpkgs) > 3 {
-				subpkgsCol = strings.Join(pi.Subpkgs[:2], ", ") + fmt.Sprintf(", +%d more", len(pi.Subpkgs)-2)
-			} else {
-				subpkgsCol = strings.Join(pi.Subpkgs, ", ")
-			}
-		}
 		readmeCol := "❌ -"
 		if pi.HasReadme {
 			readmeCol = fmt.Sprintf("✅ [README](./%s/README.md)", pi.Name)
 		}
 		b.WriteString(fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s |\n",
-			pkgLink, importPath, filesCol, testsCol, subpkgsCol, readmeCol, pi.Description))
+			pkgLink, importPath, filesCol, testsCol, formatCatalogSubpkgsCol(pi.Subpkgs), readmeCol, pi.Description))
 	}
+}
 
+func writeCatalogStructureTree(b *strings.Builder, target string, infos []packageInfo) {
 	b.WriteString("\n## Package Structure\n\n```\n")
 	b.WriteString(target + "/\n")
 	for _, pi := range infos {
@@ -197,7 +201,26 @@ func GenerateIndex(repoRoot, target string) (string, error) {
 			b.WriteString("│   └── " + s + "/\n")
 		}
 	}
-	b.WriteString("```\n\n## Usage\n\n")
+	b.WriteString("```\n")
+}
+
+func renderCatalogIndex(target, importPrefix string, infos []packageInfo) string {
+	isInternal := target == TargetInternal
+	title, sectionTitle := catalogIndexTitles(target)
+
+	var b strings.Builder
+	b.WriteString("# " + title + "\n\n")
+	b.WriteString("**Status**: Active  \n")
+	b.WriteString("**Last Updated**: AUTO-GENERATED - Do not edit manually\n\n")
+	b.WriteString("This directory contains Go packages for the ZQK project. Each package is a modular component with a defined boundary and contract.\n\n")
+	b.WriteString("**⚠️ This README is auto-generated. To update it, run:**\n")
+	b.WriteString("```bash\n")
+	b.WriteString("./scripts/open-core/generate-code-readme-index.sh " + target + "\n")
+	b.WriteString("```\n\n")
+	b.WriteString("## " + sectionTitle + "\n\n")
+	writeCatalogIndexTable(&b, infos)
+	writeCatalogStructureTree(&b, target, infos)
+	b.WriteString("\n## Usage\n\n")
 	b.WriteString("Import packages using their canonical import path:\n\n```go\n")
 	examplePkg := "agentfeed"
 	if isInternal {
@@ -210,7 +233,7 @@ func GenerateIndex(repoRoot, target string) (string, error) {
 	b.WriteString("- [Verifiable Decomposition Spine](../docs/architecture/VERIFIABLE_DECOMPOSITION_SPINE.md) - Done-gates and contracts\n\n")
 	b.WriteString("---\n\n")
 	b.WriteString("*This README was auto-generated. Packages are discovered dynamically from the file system.*\n")
-	return b.String(), nil
+	return b.String()
 }
 
 // DetectDrift compares on-disk catalog READMEs against regenerated content.
