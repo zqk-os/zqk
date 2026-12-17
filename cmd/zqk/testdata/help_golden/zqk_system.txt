@@ -37,6 +37,7 @@ Available Commands:
   snapshot-expand                Expand a compressed snapshot file
   snapshot-scenario              Capture system state snapshot for test scenario creation
   snapshot-verify                Verify compressed snapshot data integrity against live objects
+  starter-remove                 Remove seeded starter onboarding spine objects atomically
   state-commit                   Commit the Knowledge Kernel state into a single compressed artifact
   state-diff                     Compare two system state snapshots or a snapshot against live state
   state-restore                  Restore the Knowledge Kernel state from a compressed artifact

@@ -37,7 +37,8 @@ The `zqk system` parent command (with persistent flag `--allow-degraded` to allo
 
 | Command | Category | Purpose | Primary Flags |
 |---|---|---|---|
-| `zqk system init` | Bootstrap | Initializes a new ZQK project workspace (supports `--seed <csnap>`) | `--force`, `--seed`, `--on-conflict` |
+| `zqk system init` | Bootstrap | Initializes a new ZQK project workspace (supports `--seed <csnap>`, `--no-starter`) | `--force`, `--seed`, `--no-starter`, `--experienced`, `--on-conflict` |
+| `zqk system starter-remove` | Cleanup | Atomically unlinks and removes `*-STARTER-COMMUNITY-001` starter spine objects | `--dry-run`, `--reason-code` |
 | `zqk system snapshot-scenario` | Selective Export | Captures targeted objects and transitive ref closure into `.csnap` archives | `--kinds`, `--object-ids`, `--include-refs`, `--compress`, `--compressed-output` |
 | `zqk system state-restore` | Selective Import | Restores full or partial `.csnap` archives with dry-run & conflict policy | `--input`, `--dry-run`, `--on-conflict skip\|overwrite\|error`, `--prune` |
 | `zqk system agent-onboard` | Onboarding | Detects agent hosts, seeds default seating, and syncs directives | `--host`, `--dry-run` |
@@ -264,6 +265,27 @@ zqk init --seed house-standards.csnap --on-conflict skip
 - **`overwrite`** (default): Updates existing target objects and creates missing IDs.
 - **`error`**: Fails fast before mutating any object if any incoming ID already exists in the target kernel.
 - **Target-Aware Reference Closure**: External references outside the partial snapshot are checked against the target kernel, separating `resolved_in_target_refs` from truly unresolved `missing_refs` (with per-source `missing_ref_diagnostics`).
+
+---
+
+## Starter Spine Opt-Out & Teardown
+
+Experienced users and CI automation can initialize a clean kernel without seeding the `*-STARTER-COMMUNITY-001` onboarding spine, or cleanly remove an existing starter spine later:
+
+```bash
+# Initialize without starter objects (single invocation)
+zqk init --no-starter        # or: zqk system init --experienced
+
+# Opt out of starter seeding across all newly initialized projects
+mkdir -p ~/.config/zqk
+printf 'init:\n  no_starter: true\n' > ~/.config/zqk/config.yaml
+
+# Preview or execute atomic starter spine removal (unlinks user refs first)
+zqk system starter-remove --dry-run --format json
+zqk system starter-remove
+```
+
+`zqk system starter-remove` unlinks references to `*-STARTER-COMMUNITY-001` from any non-starter user objects, breaks the internal starter test-case cycle, deletes all canonical starter objects (including `ORG-STARTER-COMMUNITY-001`), flushes listing indexes, and refreshes materialized views so `zqk system check` and `zqk workflow whats-next` stay warning-free.
 
 ---
 

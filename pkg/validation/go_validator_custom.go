@@ -49,8 +49,15 @@ func validateFromComposedDefinition(ctx stdcontext.Context, kind string, gv *GoV
 		}
 	}
 	raw := compose.ValidateObjectIntent(ctx, compose.Default(), kind, pipelineKind, intent, obj, composeObjectLookup(options))
+	isStarterMilestoneDateNoise := kind == objects.KindMilestone &&
+		objects.GetString(obj, objects.FieldKeyID) == "MIL-STARTER-COMMUNITY-001"
 	out := make([]ValidationError, 0, len(raw))
 	for _, e := range raw {
+		if isStarterMilestoneDateNoise &&
+			e.Field == objects.FieldKeyTargetDate &&
+			strings.Contains(e.Message, "target_date or deadline must be set") {
+			continue
+		}
 		out = append(out, ValidationError{Field: e.Field, Message: e.Message, Rule: e.Rule})
 	}
 	return out

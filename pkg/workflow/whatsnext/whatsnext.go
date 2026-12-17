@@ -25,8 +25,69 @@ import (
 	"github.com/zqk-os/zqk/pkg/tpm"
 )
 
-// Default starter community plan (repo lane); still resolved when status is paused.
-const defaultAlphaPriorityPlanID = "PRI-STARTER-COMMUNITY-001"
+// Default starter community spine identifiers (repo lane); still resolved only until user strategy exists.
+const (
+	defaultAlphaPriorityPlanID = "PRI-STARTER-COMMUNITY-001"
+	starterVisionID            = "VIS-STARTER-COMMUNITY-001"
+	starterGoalID              = "GOAL-STARTER-COMMUNITY-001"
+)
+
+// StrategicObjectLister is the minimal listing interface required to detect user strategic objects.
+type StrategicObjectLister interface {
+	List(ctx context.Context, secCtx *storage.SecurityContext, storageCtx *storage.StorageContext, filter storage.ListFilter) (*storage.QueryResult, error)
+}
+
+// IsStarterOnboardingPlanID reports whether id is the default community starter priority plan.
+func IsStarterOnboardingPlanID(id string) bool {
+	return strings.TrimSpace(id) == defaultAlphaPriorityPlanID
+}
+
+func resolveWhatsNextSecurityContext(ctx context.Context) *pkgctx.SecurityContext {
+	if secCtx := pkgctx.GetSecurityContext(ctx); secCtx != nil {
+		return secCtx
+	}
+	return pkgctx.NewSystemSecurityContext()
+}
+
+// HasNonStarterStrategicObjects returns true if storage contains any non-archived
+// user Vision, Goal, PriorityPlan, or StrategicPlan outside the starter spine.
+func HasNonStarterStrategicObjects(ctx context.Context, sp StrategicObjectLister) bool {
+	if sp == nil {
+		return false
+	}
+	secCtx := resolveWhatsNextSecurityContext(ctx)
+	storageCtx := pkgctx.NewStorageContext()
+
+	checks := []struct {
+		kind      string
+		starterID string
+	}{
+		{kind: objects.KindVision, starterID: starterVisionID},
+		{kind: objects.KindGoal, starterID: starterGoalID},
+		{kind: objects.KindPriorityPlan, starterID: defaultAlphaPriorityPlanID},
+		{kind: objects.KindStrategicPlan, starterID: ""},
+	}
+	for _, chk := range checks {
+		res, err := sp.List(ctx, secCtx, storageCtx, storage.DefaultQueryFactory.
+			NotArchived(chk.kind).
+			IncludeFields(objects.FieldKeyID, objects.FieldKeyStatus).
+			Build())
+		if err != nil || res == nil {
+			continue
+		}
+		for _, obj := range res.Objects {
+			id := koi.ID(obj)
+			if id == "" || (chk.starterID != "" && id == chk.starterID) {
+				continue
+			}
+			if koi.IsArchive(obj) || koi.IsStatus(obj, objects.ObjectStatusArchived) || koi.IsStatus(obj, "cancelled") {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
 
 const WhatsNextSchema = "zqk_whats_next_v1"
 
@@ -148,6 +209,32 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 		}
 	}
 
+	hasNonStarter := explicit != defaultAlphaPriorityPlanID && HasNonStarterStrategicObjects(ctx, sp)
+	filterStarter := func(items []map[string]any) []map[string]any {
+		if explicit == defaultAlphaPriorityPlanID {
+			return items
+		}
+		if !hasNonStarter {
+			for _, obj := range items {
+				if koi.ID(obj) != defaultAlphaPriorityPlanID {
+					hasNonStarter = true
+					break
+				}
+			}
+		}
+		if !hasNonStarter {
+			return items
+		}
+		realOnly := make([]map[string]any, 0, len(items))
+		for _, obj := range items {
+			if koi.ID(obj) != defaultAlphaPriorityPlanID {
+				realOnly = append(realOnly, obj)
+			}
+		}
+		return realOnly
+	}
+	candidates = filterStarter(candidates)
+
 	// Also try a broad list in case status filtering missed some
 	if len(candidates) == 0 {
 		for _, kind := range []string{objects.KindPriorityPlan, objects.KindStrategicPlan} {
@@ -164,6 +251,7 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 				}
 			}
 		}
+		candidates = filterStarter(candidates)
 	}
 
 	filtered := candidates[:0]
@@ -172,34 +260,18 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp storage.ObjectStora
 			filtered = append(filtered, obj)
 		}
 	}
-	candidates = filtered
+	candidates = filterStarter(filtered)
 
-	// Exclude the starter onboarding plan once any real candidate plan exists.
-	hasNonStarter := false
-	for _, obj := range candidates {
-		if koi.ID(obj) != defaultAlphaPriorityPlanID {
-			hasNonStarter = true
-			break
-		}
-	}
-	if hasNonStarter {
-		realOnly := make([]map[string]any, 0, len(candidates))
-		for _, obj := range candidates {
-			if koi.ID(obj) != defaultAlphaPriorityPlanID {
-				realOnly = append(realOnly, obj)
-			}
-		}
-		candidates = realOnly
-	}
-
-	// 3. Fallback to the hardcoded default starter plan only when no real candidate plans exist
+	// 3. Fallback to the hardcoded default starter plan only when no real plans or user strategic objects exist
 	// (preserving paused-starter resolution on fresh greenfield projects).
 	if len(candidates) == 0 {
-		if obj, err := sp.Read(ctx, secCtx, defaultAlphaPriorityPlanID); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
-			if !koi.IsStatus(obj, objects.ObjectStatusComplete) && !koi.IsStatus(obj, objects.ObjectStatusArchived) {
-				if planHasWork(ctx, sp, defaultAlphaPriorityPlanID) {
-					pID, pSumm := summarizePriorityPlan(obj)
-					return pID, pSumm, nil
+		if !hasNonStarter {
+			if obj, err := sp.Read(ctx, secCtx, defaultAlphaPriorityPlanID); err == nil && obj != nil && hasPersonaMatch(obj, personaIDs) {
+				if !koi.IsStatus(obj, objects.ObjectStatusComplete) && !koi.IsStatus(obj, objects.ObjectStatusArchived) {
+					if planHasWork(ctx, sp, defaultAlphaPriorityPlanID) {
+						pID, pSumm := summarizePriorityPlan(obj)
+						return pID, pSumm, nil
+					}
 				}
 			}
 		}

@@ -125,6 +125,7 @@ func NewSystemCmd() *cobra.Command {
 
 	// Specialized operations
 	systemCmd.AddCommand(NewInitCmd())
+	systemCmd.AddCommand(NewStarterRemoveCmd())
 	systemCmd.AddCommand(NewStartHereCmd())
 	systemCmd.AddCommand(NewQuickstartCmd())
 	systemCmd.AddCommand(NewAgentOnboardCmd())

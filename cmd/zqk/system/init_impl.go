@@ -55,7 +55,7 @@ const (
 )
 
 // runInit handles all three init scenarios plus optional discovery wizard, optional maintenance jobs, optional onboarding roadmap job, and optional --seed snapshot seeding.
-func runInit(cmd *cobra.Command, projectName, template string, force bool, snapshotPath, answerFilePath string, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced bool, importOntology, seedPath, seedConflictPolicy string) error {
+func runInit(cmd *cobra.Command, projectName, template string, force bool, snapshotPath, answerFilePath string, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced bool, importOntology, seedPath, seedConflictPolicy string, noStarter bool) error {
 	logger := logging.GetLoggerFromProfile(systemProfileHuman)
 
 	// Determine project root (respect ZQK_TEST_ROOT or ZQK_PROJECT_ROOT)
@@ -144,6 +144,7 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 		cmdCtx = cmd.Context()
 	}
 	progress := newInitProgress(cmdCtx, out, isInteractive)
+	progress.SetNoStarter(noStarter)
 	defer progress.Done()
 
 	progress.Header(projectName, mode)
@@ -163,7 +164,7 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 			String(initLogFieldProject, projectName).
 			String(initLogFieldDirectory, projectRoot).
 			Log()
-		initErr = runLegacyInit(projectRoot, projectName, template, force, logger, progress)
+		initErr = runLegacyInit(projectRoot, projectName, template, force, noStarter, logger, progress)
 	default:
 		logging.Fluent(logger).Info("Initializing ZQK project").
 			String(initLogFieldMode, string(mode)).
@@ -198,7 +199,7 @@ func runInit(cmd *cobra.Command, projectName, template string, force bool, snaps
 			}
 		}
 
-		initErr = runGreenfieldInit(projectRoot, projectName, template, force, logger, progress)
+		initErr = runGreenfieldInit(projectRoot, projectName, template, force, noStarter, logger, progress)
 
 		if initErr == nil {
 			// Phase 1 Semantic Bridge: Create base ontology templates
@@ -451,9 +452,13 @@ func registerShippedDocsHelper(projectRoot string, logger logging.Logger) error 
 	return nil
 }
 
-func seedInitialSystemAndKernelGraph(projectRoot string, logger logging.Logger) {
+func seedInitialSystemAndKernelGraph(projectRoot string, noStarter bool, logger logging.Logger) {
 	if err := writeSystemAccount(projectRoot); err != nil {
 		logging.Fluent(logger).Warn("Failed to create system account").WithError(err).Log()
+	}
+	if noStarter {
+		writeInitialWhatsNextLiteView(projectRoot, false)
+		return
 	}
 	if err := seedStarterKernelGraph(projectRoot, logger); err != nil {
 		logging.Fluent(logger).Warn("Failed to seed starter kernel graph").WithError(err).Log()
@@ -598,7 +603,7 @@ func checkGreenfieldAlreadyInitialized(projectRoot string, force bool, logger lo
 }
 
 // runGreenfieldInit handles greenfield project initialization
-func runGreenfieldInit(projectRoot, projectName, template string, force bool, logger logging.Logger, progress *initProgress) error {
+func runGreenfieldInit(projectRoot, projectName, template string, force, noStarter bool, logger logging.Logger, progress *initProgress) error {
 	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
 
@@ -631,7 +636,7 @@ func runGreenfieldInit(projectRoot, projectName, template string, force bool, lo
 		// Don't fail init if bootstrap extraction fails - user can fix manually
 	}
 
-	if err := seedBundledSpecsAndDocs(projectRoot, logger, progress); err != nil {
+	if err := seedBundledSpecsAndDocs(projectRoot, noStarter, logger, progress); err != nil {
 		return err
 	}
 
@@ -680,7 +685,7 @@ func runGreenfieldInit(projectRoot, projectName, template string, force bool, lo
 }
 
 // runLegacyInit handles legacy project initialization
-func runLegacyInit(projectRoot, projectName, template string, force bool, logger logging.Logger, progress *initProgress) error {
+func runLegacyInit(projectRoot, projectName, template string, force, noStarter bool, logger logging.Logger, progress *initProgress) error {
 	projectDataDir := filepath.Join(projectRoot, paths.ProjectDataDir)
 	processDir := datacell.ProcessPrimaryDir(projectRoot)
 
@@ -772,7 +777,7 @@ func runLegacyInit(projectRoot, projectName, template string, force bool, logger
 				Log()
 		}
 	}
-	if err := seedBundledSpecsAndDocs(projectRoot, logger, progress); err != nil {
+	if err := seedBundledSpecsAndDocs(projectRoot, noStarter, logger, progress); err != nil {
 		return err
 	}
 
@@ -1489,7 +1494,7 @@ func isZQKBinEntry(binDir string, entry fileutil.DirEntry) bool {
 	return false
 }
 
-func seedBundledSpecsAndDocs(projectRoot string, logger logging.Logger, progress *initProgress) error {
+func seedBundledSpecsAndDocs(projectRoot string, noStarter bool, logger logging.Logger, progress *initProgress) error {
 	if _, err := migration.EnsureBundledObjectSpecsMigrated(context.Background(), projectRoot, logger); err != nil {
 		logging.Fluent(logger).Warn("Bundled object_spec migration did not complete").
 			WithError(err).
@@ -1505,8 +1510,12 @@ func seedBundledSpecsAndDocs(projectRoot string, logger logging.Logger, progress
 		return err
 	}
 
-	progress.Step(3, 7, "Seeding starter kernel graph (goals, plans, milestones)...")
-	seedInitialSystemAndKernelGraph(projectRoot, logger)
+	if noStarter {
+		progress.Step(3, 7, "Skipping starter onboarding graph (--no-starter)...")
+	} else {
+		progress.Step(3, 7, "Seeding starter kernel graph (goals, plans, milestones)...")
+	}
+	seedInitialSystemAndKernelGraph(projectRoot, noStarter, logger)
 	return nil
 }
 

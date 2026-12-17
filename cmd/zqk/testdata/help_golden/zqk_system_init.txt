@@ -25,6 +25,8 @@ Flags:
       instead scan and report existing objects.
     --dry-run
       Preview initialization actions without creating or modifying files
+    --experienced
+      Skip seeding starter onboarding objects (alias for --no-starter)
     --force
       Overwrite existing files
     --from-snapshot <string>
@@ -40,6 +42,9 @@ Flags:
       rules) without seeding .zqk/process CAS
     --merge
       Merge snapshot data with existing (snapshot mode only)
+    --no-starter
+      Skip seeding starter onboarding graph objects (*-STARTER-COMMUNITY-001)
+      for experienced users and automation
     --on-conflict <string> (default: overwrite)
       Conflict policy when applying --seed objects: skip, overwrite, or error
     --project-name <string>
@@ -74,6 +79,8 @@ Flags:
 Examples:
   # Greenfield: Initialize in current directory (Note: 'system init' is an alias)
   zqk init
+  # Clean kernel without starter spine
+  zqk init --no-starter
   # Seed from portable snapshot archive
   zqk init --seed house-standards.csnap
   # Declarative Seed: Initialize with answer file
@@ -100,6 +107,7 @@ Flags:
       --columns string                         Override column widths for table output (format: field:width)
       --discover[=true|false]                  Run the interactive Project Discovery Wizard to capture strategic context, stakeholders, and important dates. If --legacy is provided, it will instead scan and report existing objects.
       --dry-run[=true|false]                   Preview initialization actions without creating or modifying files
+      --experienced[=true|false]               Skip seeding starter onboarding objects (alias for --no-starter)
       --force[=true|false]                     Overwrite existing files
   -f, --format string                          Output format (table, json, jsonl, yaml, csv, json-rpc, stream, agent-prompt, semantic-link, raw, md, html) (default "table")
       --from-snapshot string                   Initialize from snapshot file (.csnap or .json)
@@ -108,6 +116,7 @@ Flags:
       --legacy[=true|false]                    Legacy project mode (preserve existing files)
       --lite[=true|false]                      Zero-bloat zgrep-first setup (trigram index, compliance telemetry, IDE rules) without seeding .zqk/process CAS
       --merge[=true|false]                     Merge snapshot data with existing (snapshot mode only)
+      --no-starter[=true|false]                Skip seeding starter onboarding graph objects (*-STARTER-COMMUNITY-001) for experienced users and automation
       --on-conflict string                     Conflict policy when applying --seed objects: skip, overwrite, or error (default "overwrite")
   -o, --output string                          Write output to file
       --project-name string                    Project name (defaults to directory name)

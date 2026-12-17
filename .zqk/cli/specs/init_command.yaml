@@ -45,6 +45,10 @@ flags:
       type: bool
       default: false
       description: Run the interactive Project Discovery Wizard to capture strategic context, stakeholders, and important dates. If --legacy is provided, it will instead scan and report existing objects.
+    - name: experienced
+      type: bool
+      default: false
+      description: Skip seeding starter onboarding objects (alias for --no-starter)
     - name: force
       type: bool
       default: false
@@ -63,6 +67,10 @@ flags:
       type: bool
       default: false
       description: Merge snapshot data with existing (snapshot mode only)
+    - name: no-starter
+      type: bool
+      default: false
+      description: Skip seeding starter onboarding graph objects (*-STARTER-COMMUNITY-001) for experienced users and automation
     - name: project-name
       type: string
       description: Project name (defaults to directory name)

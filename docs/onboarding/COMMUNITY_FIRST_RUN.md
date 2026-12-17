@@ -30,6 +30,7 @@ zqk workflow whats-next                    # Discover active work & shovel-ready
 ```bash
 mkdir my-project && cd my-project
 zqk init                                   # Top-level alias for zqk system init (seeds starter roadmap)
+zqk init --no-starter                      # Experienced/CI mode: clean kernel without starter spine (alias: --experienced)
 zqk workflow whats-next                    # Discover mission & next work
 zqk test-drive                             # Optional: interactive 60-second tour
 zqk ui -w                                  # Launch Visual Web Studio
@@ -150,6 +151,20 @@ zqk init
 ```
 
 Init **seeds the starter Gantt in-process** (org → mission → vision → goal → workstream → plan) and writes slim retention/audit jobs. Optional flags `--with-onboarding-roadmap` / `--with-maintenance-jobs` are aliases for those outcomes — they do not fail.
+
+For experienced operators or CI automation that prefer a clean kernel without the `*-STARTER-COMMUNITY-001` onboarding spine:
+
+```bash
+# Skip starter spine seeding on a single project (alias: --experienced)
+zqk init --no-starter
+
+# Persist clean-init default across all future projects (~/.config/zqk/config.yaml)
+printf 'init:\n  no_starter: true\n' > ~/.config/zqk/config.yaml
+
+# Safely unlink and remove an existing starter spine in one atomic pass
+zqk system starter-remove --dry-run
+zqk system starter-remove
+```
 
 Background loops (unified overseer supervising `scheduler`, `ambient`, `steward`, and `privileged-writer`):
 

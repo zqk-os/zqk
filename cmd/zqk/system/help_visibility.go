@@ -25,6 +25,7 @@ var everydayVisibleSystemSubcommands = map[string]struct{}{
 	"snapshot-expand":    {},
 	"snapshot-scenario":  {},
 	"snapshot-verify":    {},
+	"starter-remove":     {},
 	"state-commit":       {},
 	"state-diff":         {},
 	"state-restore":      {},
