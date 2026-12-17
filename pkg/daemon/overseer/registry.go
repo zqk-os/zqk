@@ -318,12 +318,8 @@ func (r *Registry) saveLocked() error {
 		return errfmt.Newf("marshal daemon registry").Wrap(err)
 	}
 
-	tmpFile := r.filePath + ".tmp"
-	if err := fileutil.WriteFile(tmpFile, data, paths.FilePerm644); err != nil {
-		return errfmt.Newf("write temp registry %s", tmpFile).Wrap(err)
-	}
-	if err := fileutil.Rename(tmpFile, r.filePath); err != nil {
-		return errfmt.Newf("atomic rename %s -> %s", tmpFile, r.filePath).Wrap(err)
+	if err := fileutil.WriteFileAtomic(r.filePath, data, paths.FilePerm644); err != nil {
+		return errfmt.Newf("atomic write daemon registry %s", r.filePath).Wrap(err)
 	}
 	return nil
 }

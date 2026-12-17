@@ -171,6 +171,15 @@ func (fl *FileLock) Lock() error {
 			}
 
 			for {
+				if fl.file == nil {
+					if reopenErr := fl.reopenLockFileLocked(); reopenErr != nil {
+						if fl.config.EnableMetrics {
+							metrics.RecordFailure()
+						}
+						return errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(reopenErr)
+					}
+				}
+
 				// Try non-blocking acquisition first to allow stale lock reclamation
 				err := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB)
 				if err == nil {
@@ -190,6 +199,15 @@ func (fl *FileLock) Lock() error {
 					if fl.config.StaleLockTTL > 0 && fl.reclaimIfStale() {
 						fl.recordLockAcquired(start, metrics)
 						return nil
+					}
+					if !fl.verifyInodeLocked() {
+						if reopenErr := fl.reopenLockFileLocked(); reopenErr != nil {
+							if fl.config.EnableMetrics {
+								metrics.RecordFailure()
+							}
+							return errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(reopenErr)
+						}
+						continue
 					}
 				}
 
@@ -221,18 +239,13 @@ func (fl *FileLock) Lock() error {
 // Prevents the POSIX unlink-on-unlock split-inode race where a waiter acquires flock on an
 // unlinked inode while another process creates and locks a new inode at the same path.
 func (fl *FileLock) verifyInodeLocked() bool {
-	if fl.file == nil || fl.filePath == "" {
+	if fl.filePath == "" {
 		return true
 	}
-	pathInfo, pathErr := fileutil.Stat(fl.filePath)
-	if pathErr != nil {
+	if fl.file == nil {
 		return false
 	}
-	fdInfo, fdErr := fl.file.Stat()
-	if fdErr != nil {
-		return false
-	}
-	return os.SameFile(pathInfo, fdInfo)
+	return fileutil.SameInode(fl.filePath, fl.file)
 }
 
 func (fl *FileLock) reopenLockFileLocked() error {
@@ -285,13 +298,7 @@ func (fl *FileLock) recordLockAcquired(start time.Time, metrics *FileLockMetrics
 	fl.writeOwnershipMetadata()
 }
 
-// reclaimIfStale checks if the lock file at fl.filePath is stale (dead owning PID or age > StaleLockTTL)
-// and if so, breaks and reclaims the lock. Returns true if successfully reclaimed.
-func (fl *FileLock) reclaimIfStale() bool {
-	if fl.filePath == "" || fl.config.StaleLockTTL <= 0 {
-		return false
-	}
-
+func (fl *FileLock) isLockStaleLocked() bool {
 	info, err := fileutil.Stat(fl.filePath)
 	if err != nil {
 		return false
@@ -319,13 +326,59 @@ func (fl *FileLock) reclaimIfStale() bool {
 	}
 	isExpired := fl.config.StaleLockTTL > 0 && now.Sub(lockTime) > fl.config.StaleLockTTL
 
-	if !isDeadProcess && !isExpired {
+	return isDeadProcess || isExpired
+}
+
+// reclaimIfStale checks if the lock file at fl.filePath is stale (dead owning PID or age > StaleLockTTL)
+// and if so, coordinates via a short-lived flock sidecar to atomically break and reclaim the lock
+// without split-inode races across concurrent reclaimers.
+func (fl *FileLock) reclaimIfStale() bool {
+	if fl.filePath == "" || fl.config.StaleLockTTL <= 0 {
+		return false
+	}
+	if !fl.isLockStaleLocked() {
 		return false
 	}
 
-	// Break and reclaim the lock by removing the stale lock file
-	_ = fileutil.Remove(fl.filePath)
-	_ = fl.file.Close()
+	coordPath := fl.filePath + ".reclaim"
+	coord, ok := syscallutil.AcquireCoordinatorLock(coordPath, paths.FilePerm600)
+	if !ok {
+		return false
+	}
+	defer syscallutil.ReleaseCoordinatorLock(coordPath, coord)
+
+	// Re-verify inode identity and staleness under the coordinator lock so we never
+	// unlink a fresh lock file just created by another reclaimer or holder.
+	if fl.file != nil && !fl.verifyInodeLocked() {
+		_ = fl.reopenLockFileLocked()
+		return false
+	}
+	if !fl.isLockStaleLocked() {
+		return false
+	}
+
+	// If the stale lock became available in-place, acquire it without unlinking.
+	if fl.file != nil {
+		if err := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB); err == nil {
+			if fl.verifyInodeLocked() {
+				fl.writeOwnershipMetadata()
+				return true
+			}
+			_ = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
+			_ = fl.reopenLockFileLocked()
+			return false
+		}
+	}
+
+	// Break and reclaim the stale lock by unlinking under the coordinator lock.
+	if fl.file != nil {
+		_ = fl.file.Close()
+		fl.file = nil
+	}
+	if remErr := fileutil.Remove(fl.filePath); remErr != nil && !fileutil.IsNotExist(remErr) {
+		_ = fl.reopenLockFileLocked()
+		return false
+	}
 
 	newFile, err := fileutil.OpenFile(fl.filePath, fileutil.O_CREATE|fileutil.O_RDWR, paths.FilePerm644)
 	if err != nil {
@@ -341,6 +394,9 @@ func (fl *FileLock) reclaimIfStale() bool {
 		_ = syscallutil.FileFlock(fl.file, syscallutil.LockUn)
 		return false
 	}
+	// Persist fresh ownership metadata before releasing the coordinator lock so subsequent
+	// contenders inspecting the new inode never mistake it for the prior stale lock.
+	fl.writeOwnershipMetadata()
 	return true
 }
 
@@ -364,6 +420,15 @@ func (fl *FileLock) TryLock() (bool, error) {
 
 			const maxInodeRetries = 5
 			for range maxInodeRetries {
+				if fl.file == nil {
+					if reopenErr := fl.reopenLockFileLocked(); reopenErr != nil {
+						if fl.config.EnableMetrics {
+							metrics.RecordFailure()
+						}
+						lockErr = errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(reopenErr)
+						return nil
+					}
+				}
 				// Use LOCK_NB (non-blocking) flag
 				err := syscallutil.FileFlock(fl.file, syscallutil.LockEx|syscallutil.LockNB)
 				if err != nil {
@@ -372,6 +437,16 @@ func (fl *FileLock) TryLock() (bool, error) {
 							fl.recordLockAcquired(start, metrics)
 							acquired = true
 							return nil
+						}
+						if !fl.verifyInodeLocked() {
+							if reopenErr := fl.reopenLockFileLocked(); reopenErr != nil {
+								if fl.config.EnableMetrics {
+									metrics.RecordFailure()
+								}
+								lockErr = errfmt.Newf(ConstMiscFailedToAcquireFileLock).Wrap(reopenErr)
+								return nil
+							}
+							continue
 						}
 						if fl.config.EnableMetrics {
 							metrics.RecordContention()
@@ -504,6 +579,7 @@ func (fl *FileLock) Unlock() error {
 // This also releases the lock if it's still held
 func (fl *FileLock) Close() error {
 	metrics := GetFileLockMetrics()
+	var fileToClose *fileutil.File
 
 	err := concurrency.RunInLockWithLogger(
 		&fl.mu,
@@ -522,6 +598,8 @@ func (fl *FileLock) Close() error {
 				}
 				fl.locked = false
 			}
+			fileToClose = fl.file
+			fl.file = nil
 			return nil
 		},
 	)
@@ -529,7 +607,10 @@ func (fl *FileLock) Close() error {
 		return err
 	}
 
-	return fl.file.Close()
+	if fileToClose == nil {
+		return os.ErrClosed
+	}
+	return fileToClose.Close()
 }
 
 // IsLocked returns whether the lock is currently held
