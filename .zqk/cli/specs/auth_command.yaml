@@ -21,3 +21,5 @@ subcommands:
     spec_ref: auth/login_command.yaml
   - name: logout
     spec_ref: auth/logout_command.yaml
+  - name: rebind
+    spec_ref: auth/rebind_command.yaml
