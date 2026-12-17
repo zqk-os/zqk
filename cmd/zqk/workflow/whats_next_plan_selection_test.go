@@ -149,3 +149,64 @@ func TestCountBacklogByStatus_ReturnsCorrectCounts(t *testing.T) {
 		t.Fatalf("expected 2 total BLIs for PRI-1, got %d", total)
 	}
 }
+
+func TestResolvePriorityPlan_ExcludesStarterWhenUserStrategyOrPlanExists(t *testing.T) {
+	ctx := pkgctx.WithSecurityContext(context.Background(), &pkgctx.SecurityContext{
+		AccountID: "ACC-SYSTEM",
+	})
+
+	t.Run("user_planned_plan_excludes_active_starter", func(t *testing.T) {
+		store := newMemoryWorkflowStore(
+			map[string]any{
+				objects.FieldKeyKind:   objects.KindPriorityPlan,
+				objects.FieldKeyID:     "PRI-STARTER-COMMUNITY-001",
+				objects.FieldKeyTitle:  "Starter Community Plan",
+				objects.FieldKeyStatus: objects.ObjectStatusActive,
+			},
+			map[string]any{
+				objects.FieldKeyKind:   objects.KindPriorityPlan,
+				objects.FieldKeyID:     "PRI-USER-1",
+				objects.FieldKeyTitle:  "User Feature Cycle",
+				objects.FieldKeyStatus: objects.ObjectStatusPlanned,
+			},
+			map[string]any{
+				objects.FieldKeyKind:            objects.KindBacklogItem,
+				objects.FieldKeyID:              "BLI-STARTER-1",
+				objects.FieldKeyStatus:          objects.ObjectStatusPlanned,
+				objects.FieldKeyPriorityPlanRef: "PRI-STARTER-COMMUNITY-001",
+			},
+		)
+
+		planID, _, activePlans := resolvePriorityPlanForWhatsNext(ctx, store, "", nil)
+		if planID != "PRI-USER-1" {
+			t.Fatalf("expected PRI-USER-1, got %q", planID)
+		}
+		for _, ap := range activePlans {
+			if ap.ID == "PRI-STARTER-COMMUNITY-001" {
+				t.Fatalf("expected PRI-STARTER-COMMUNITY-001 to be excluded from activePlans")
+			}
+		}
+	})
+
+	t.Run("user_vision_without_plan_prevents_starter_hijack", func(t *testing.T) {
+		store := newMemoryWorkflowStore(
+			map[string]any{
+				objects.FieldKeyKind:   objects.KindVision,
+				objects.FieldKeyID:     "VIS-USER-1",
+				objects.FieldKeyTitle:  "User Vision",
+				objects.FieldKeyStatus: objects.ObjectStatusActive,
+			},
+			map[string]any{
+				objects.FieldKeyKind:   objects.KindPriorityPlan,
+				objects.FieldKeyID:     "PRI-STARTER-COMMUNITY-001",
+				objects.FieldKeyTitle:  "Starter Community Plan",
+				objects.FieldKeyStatus: objects.ObjectStatusActive,
+			},
+		)
+
+		planID, summ, _ := resolvePriorityPlanForWhatsNext(ctx, store, "", nil)
+		if planID != "" || summ != nil {
+			t.Fatalf("expected empty plan resolution when user vision exists, got %q (%v)", planID, summ)
+		}
+	})
+}

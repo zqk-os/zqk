@@ -1,0 +1,30 @@
+$schema: ../_schemas/command_spec.schema.json
+name: starter-remove
+short: Remove seeded starter onboarding spine objects atomically
+description: |-
+  Safely remove the seeded starter onboarding spine (*-STARTER-COMMUNITY-001,
+  including ORG-STARTER-COMMUNITY-001) in one atomic pass while unlinking any
+  user-object references to starter IDs so zero dangling references remain.
+args:
+  type: no_args
+flags:
+  - name: dry-run
+    type: bool
+    default: false
+    description: Preview starter objects and references that would be removed without modifying storage
+  - name: reason-code
+    type: string
+    description: Optional audit justification for removing the starter onboarding spine (min 30 characters if provided)
+help:
+  examples:
+    - comment: Preview starter spine removal without modifying storage
+      command: '%s system starter-remove --dry-run'
+    - comment: Remove starter spine atomically
+      command: '%s system starter-remove'
+    - comment: Remove starter spine with JSON receipt
+      command: '%s system starter-remove --format json'
+run_e: runStarterRemove
+requires_session: false
+requires_storage: true
+requires_scheduler_check: false
+common_flags: true

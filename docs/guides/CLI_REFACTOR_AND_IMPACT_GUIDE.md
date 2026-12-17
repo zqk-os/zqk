@@ -5,8 +5,8 @@
 `zqk refactor` makes AST-aware code changes and `zqk impact` reports the blast
 radius of a symbol. Built-in providers cover **Go** (`go/ast` + `go/types`),
 **TypeScript / JavaScript** (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`),
-and **Python** (`.py`, `.pyi`) in-process with zero network access or external tools.
-The design is recorded in the
+**Python** (`.py`, `.pyi`), and **Rust** (`.rs`) in-process with zero network
+access or external tools. The design is recorded in the
 [native AST refactor and impact engine ADR](../architecture/ADR_NATIVE_AST_REFACTOR_AND_IMPACT_ENGINE.md).
 
 **Refactors are dry-run by default.** Nothing is written until you pass `--apply`.
@@ -16,7 +16,7 @@ The design is recorded in the
 | Flag | Meaning |
 |------|---------|
 | `--dir` | Project root to operate in (default `.`) |
-| `--lang` | Language provider (`go`, `typescript`/`ts`/`js`, `python`/`py`); auto-detected when omitted |
+| `--lang` | Language provider (`go`, `typescript`/`ts`/`js`, `python`/`py`, `rust`/`rs`); auto-detected when omitted |
 | `--format`, `-f` | `json` (default), `yaml` or `table` |
 | `--apply` | Write changes (refactor commands only) |
 
@@ -28,6 +28,7 @@ zqk refactor rename ComputeValue Doubled --apply      # write
 zqk refactor rename Run Execute --decl-file pkg/a/a.go --kind function
 zqk refactor rename computeTotal sumValues --dir ./ts-app --lang typescript --apply
 zqk refactor rename format_score render_score --dir ./py-app --lang python --apply
+zqk refactor rename compute_total sum_values --dir ./rs-crate --lang rust --apply
 ```
 
 Every reference is updated, including selector uses in other packages. If the
@@ -38,9 +39,10 @@ narrow it with `--decl-file` and `--kind`.
 
 ```bash
 zqk refactor move Helper pkg/calc/calc.go pkg/calc/extra.go --apply
+zqk refactor move EngineConfig src/engine.rs src/config.rs --dir ./rs-crate --lang rust --apply
 ```
 
-Moves a top-level declaration between files of the same package. Paths are
+Moves a top-level declaration between files of the same package (or module/crate for polyglot providers). Paths are
 relative to `--dir` and must stay inside it.
 
 ## Edit
@@ -63,6 +65,7 @@ zqk impact ComputeValue
 zqk impact ComputeValue --format table
 zqk impact computeTotal --dir ./ts-app --lang typescript
 zqk impact format_score --dir ./py-app --lang python
+zqk impact compute_total --dir ./rs-crate --lang rust
 ```
 
 The report lists declarations, references and call sites with file, line and

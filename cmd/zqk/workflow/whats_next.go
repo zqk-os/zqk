@@ -841,6 +841,32 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp workflowStorage, ex
 		}
 	}
 
+	hasNonStarter := explicit == emptyValue && whatsnext.HasNonStarterStrategicObjects(ctx, sp)
+	filterStarter := func(items []map[string]any) []map[string]any {
+		if explicit != emptyValue {
+			return items
+		}
+		if !hasNonStarter {
+			for _, obj := range items {
+				if !whatsnext.IsStarterOnboardingPlanID(koi.ID(obj)) {
+					hasNonStarter = true
+					break
+				}
+			}
+		}
+		if !hasNonStarter {
+			return items
+		}
+		realOnly := make([]map[string]any, 0, len(items))
+		for _, obj := range items {
+			if !whatsnext.IsStarterOnboardingPlanID(koi.ID(obj)) {
+				realOnly = append(realOnly, obj)
+			}
+		}
+		return realOnly
+	}
+	candidates = filterStarter(candidates)
+
 	// Also try a broad list in case status filtering missed some (excluding terminal/archived)
 	if len(candidates) == 0 {
 		for _, kind := range []string{objects.KindPriorityPlan, objects.KindStrategicPlan} {
@@ -858,6 +884,7 @@ func resolvePriorityPlanForWhatsNext(ctx context.Context, sp workflowStorage, ex
 				}
 			}
 		}
+		candidates = filterStarter(candidates)
 	}
 
 	if len(candidates) == 0 {

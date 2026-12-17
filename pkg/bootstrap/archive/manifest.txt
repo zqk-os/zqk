@@ -121,6 +121,7 @@
 ./cli_specs/auth/login_command.yaml
 ./cli_specs/auth/logout_command.yaml
 ./cli_specs/auth/persona_command.yaml
+./cli_specs/auth/rebind_command.yaml
 ./cli_specs/auth/whoami_command.yaml
 ./cli_specs/auth_command.yaml
 ./cli_specs/automation/
@@ -259,6 +260,7 @@
 ./cli_specs/graph/join_command.yaml
 ./cli_specs/graph_command.yaml
 ./cli_specs/grep_command.yaml
+./cli_specs/impact_command.yaml
 ./cli_specs/inbox/
 ./cli_specs/inbox/list_command.yaml
 ./cli_specs/inbox_command.yaml
@@ -392,8 +394,14 @@
 ./cli_specs/prime_command.yaml
 ./cli_specs/query_command.yaml
 ./cli_specs/quickstart_command.yaml
+./cli_specs/refactor/
+./cli_specs/refactor/edit_command.yaml
+./cli_specs/refactor/move_command.yaml
+./cli_specs/refactor/rename_command.yaml
+./cli_specs/refactor_command.yaml
 ./cli_specs/reports/
 ./cli_specs/reports/forecast_command.yaml
+./cli_specs/reports/roi_command.yaml
 ./cli_specs/rollback/
 ./cli_specs/rollback/apply_command.yaml
 ./cli_specs/rollback/inspect_command.yaml
@@ -655,6 +663,7 @@
 ./cli_specs/system/spec_origination_command.yaml
 ./cli_specs/system/start_command.yaml
 ./cli_specs/system/start_here_command.yaml
+./cli_specs/system/starter_remove_command.yaml
 ./cli_specs/system/state_commit_command.yaml
 ./cli_specs/system/state_diff_command.yaml
 ./cli_specs/system/state_restore_command.yaml

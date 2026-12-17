@@ -24,10 +24,20 @@ type initProgress struct {
 	ctx          context.Context
 	out          io.Writer
 	interactive  bool
+	noStarter    bool
 	mode         InitMode
 	currentStage string
 	stageStart   time.Time
 	mu           sync.Mutex
+}
+
+func (p *initProgress) SetNoStarter(noStarter bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.noStarter = noStarter
 }
 
 func newInitProgress(ctx context.Context, out io.Writer, interactive bool) *initProgress {
@@ -123,7 +133,11 @@ func (p *initProgress) SummaryWithIssues(projectRoot string, configFailures []st
 		fmt.Fprintln(p.out, "  • Configuration    : config/zqk.yaml (.zqk/process/ CAS membrane active)")
 		fmt.Fprintln(p.out, "  • Schemas & Specs  : 32 core object specifications registered")
 		fmt.Fprintln(p.out, "  • Living Glossary  : VDS (Verifiable Decomposition Spine) & CAP loop active")
-		fmt.Fprintln(p.out, "  • Onboarding Spine : 5-layer cascade seeded (PRI-STARTER-COMMUNITY-001)")
+		if p.noStarter {
+			fmt.Fprintln(p.out, "  • Onboarding Spine : Skipped (--no-starter: clean kernel, 0 starter objects)")
+		} else {
+			fmt.Fprintln(p.out, "  • Onboarding Spine : 5-layer cascade seeded (PRI-STARTER-COMMUNITY-001)")
+		}
 		if fileutil.Exists(filepath.Join(projectRoot, ".git")) {
 			fmt.Fprintln(p.out, "  • Verification     : Fail-closed Git hooks installed & active")
 		} else {
@@ -143,9 +157,16 @@ func (p *initProgress) SummaryWithIssues(projectRoot string, configFailures []st
 		fmt.Fprintf(p.out, "    Run '%s agent prepare-context --persona-ref PER-COMMUNITY-TPM' to hydrate\n", brand.ExecutableName())
 		fmt.Fprintf(p.out, "    the TPM persona, and help me configure %s for %s.\"\n\n", brand.ProductName(), projectKind)
 		fmt.Fprintln(p.out, "────────────────────────────────────────────────────────────────────────────────")
-		fmt.Fprintln(p.out, "Decommission Guarantee:")
-		fmt.Fprintln(p.out, "  Once onboarding is complete, remove starter admin objects cleanly via:")
-		fmt.Fprintf(p.out, "  $ %s object delete PRI-STARTER-COMMUNITY-001 --cascade --reason-code \"Onboarding complete; replacing starter onboarding spine with project plan\"\n\n", brand.ExecutableName())
+		if p.noStarter {
+			fmt.Fprintln(p.out, "Clean Kernel Mode (--no-starter):")
+			fmt.Fprintln(p.out, "  No starter onboarding objects were seeded. Mint your strategic spine directly via:")
+			fmt.Fprintf(p.out, "  $ %s new vision --title \"...\" && %s new goal --title \"...\" && %s new plan --title \"...\"\n\n", brand.ExecutableName(), brand.ExecutableName(), brand.ExecutableName())
+		} else {
+			fmt.Fprintln(p.out, "Decommission Guarantee:")
+			fmt.Fprintln(p.out, "  Once onboarding is complete, remove starter admin objects cleanly via:")
+			fmt.Fprintf(p.out, "  $ %s system starter-remove\n", brand.ExecutableName())
+			fmt.Fprintf(p.out, "  (or $ %s object delete PRI-STARTER-COMMUNITY-001 --cascade --reason-code \"Onboarding complete; replacing starter onboarding spine with project plan\")\n\n", brand.ExecutableName())
+		}
 		fmt.Fprintln(p.out, "Optional Controls:")
 		fmt.Fprintf(p.out, "  • Launch Visual Web Studio:  $ %s ui -w  (http://127.0.0.1:8080)\n", brand.ExecutableName())
 		fmt.Fprintf(p.out, "  • Execute Autonomously:       $ %s do\n", brand.ExecutableName())

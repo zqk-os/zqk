@@ -67,7 +67,7 @@ zqk init --merge
   - Reading a single file whose exact path you already know.
   - Targeted line-range inspection after `zgrep` has returned the exact file and line numbers.
 
-When a pre-command hook intercepts raw `grep`, `rg`, `git grep`, or repo-wide `find`, ZQK emits an actionable steering nudge and records a compliance observation to `.zqk/logs/zgrep_compliance.jsonl`.
+When a pre-command hook intercepts raw `grep`, `rg`, `git grep`, or repo-wide `find`, ZQK emits an actionable steering nudge and records a compliance observation to `.zqk/logs/zgrep_compliance.jsonl`. Inside initialized ZQK repositories (with `.zqk/process/`), native `zqk grep` and `zqk_grep` MCP searches also record `zgrep_compliant` events and refresh `.zqk/state/ambient/metrics-rollup.json` so `zqk grep --roi` and `zqk reports roi` surface live token savings (while uninitialized brownfield repositories remain 100% zero-pollution).
 
 ---
 

@@ -2,6 +2,8 @@ package interceptor
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -341,4 +345,143 @@ func TestSummarizeCompliance_EmptyLogOmission(t *testing.T) {
 	assert.Nil(t, multiEmpty.InterceptedByTool)
 	assert.Nil(t, multiEmpty.CompliantByTool)
 	assert.Nil(t, multiEmpty.TopIntercepted)
+}
+
+func TestIsInitializedProjectAndResolveRoot(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, IsInitializedProject(""))
+	assert.False(t, IsInitializedProject("   "))
+
+	uninit := t.TempDir()
+	assert.False(t, IsInitializedProject(uninit))
+	assert.Equal(t, "", ResolveInitializedProjectRoot(uninit, "."))
+
+	// Lite-style .zqk without .zqk/process must NOT qualify as initialized for native telemetry.
+	lite := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(lite, paths.ProjectDataDir, paths.StateDir), paths.DirPerm755))
+	assert.False(t, IsInitializedProject(lite))
+	assert.Equal(t, "", ResolveInitializedProjectRoot(lite, "."))
+
+	// Symlinked .zqk/process must be rejected.
+	symRoot := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(symRoot, paths.ProjectDataDir), paths.DirPerm755))
+	outside := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(symRoot, paths.ProcessDir)))
+	assert.False(t, IsInitializedProject(symRoot))
+
+	// Valid initialized repo with subdir & file resolution.
+	initRoot := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(initRoot, paths.ProcessDir), paths.DirPerm755))
+	subDir := filepath.Join(initRoot, "pkg", "demo")
+	require.NoError(t, fileutil.MkdirAll(subDir, paths.DirPerm755))
+	filePath := filepath.Join(subDir, "main.go")
+	require.NoError(t, fileutil.WriteFile(filePath, []byte("package demo\n"), paths.FilePerm644))
+
+	assert.True(t, IsInitializedProject(initRoot))
+	assert.Equal(t, initRoot, ResolveInitializedProjectRoot(initRoot, "."))
+	assert.Equal(t, initRoot, ResolveInitializedProjectRoot(initRoot, "pkg/demo"))
+	assert.Equal(t, initRoot, ResolveInitializedProjectRoot("", subDir))
+	assert.Equal(t, initRoot, ResolveInitializedProjectRoot("", filePath))
+
+	// Uninitialized path outside initialized candidate must NOT leak back into initRoot.
+	assert.Equal(t, "", ResolveInitializedProjectRoot(initRoot, uninit))
+
+	// Nested uninitialized git repo inside an initialized parent must stop at .git boundary.
+	nestedBrownfield := filepath.Join(initRoot, "vendor_checkout")
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(nestedBrownfield, paths.GitWorktreeMetadataEntry), paths.DirPerm755))
+	assert.Equal(t, "", ResolveInitializedProjectRoot(initRoot, nestedBrownfield))
+}
+
+func TestEstimateComplianceTokensSaved(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, 0, EstimateComplianceTokensSaved(0, 0, 100))
+	assert.Equal(t, 7920, EstimateComplianceTokensSaved(3, 3, 80))
+	assert.Equal(t, 19000, EstimateComplianceTokensSaved(500, 25, 1000))
+	assert.Equal(t, 0, EstimateComplianceTokensSaved(10, 10, 9500))
+}
+
+func TestRecordComplianceAndRefreshRollup_BoundariesAndConcurrency(t *testing.T) {
+	t.Parallel()
+
+	// Uninitialized and lite repos remain completely untouched.
+	uninit := t.TempDir()
+	require.NoError(t, RecordComplianceAndRefreshRollup(uninit, ComplianceEvent{
+		Kind:                 ComplianceKindZgrep,
+		Tool:                 ComplianceToolZqkGrep,
+		Compliant:            true,
+		CommandLine:          "zqk grep Engine",
+		EstimatedTokensSaved: 7500,
+	}))
+	assert.False(t, fileutil.Exists(filepath.Join(uninit, paths.ProjectDataDir)))
+
+	lite := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(lite, paths.ProjectDataDir), paths.DirPerm755))
+	require.NoError(t, RecordComplianceAndRefreshRollup(lite, ComplianceEvent{
+		Kind:                 ComplianceKindZgrep,
+		Tool:                 ComplianceToolZqkGrep,
+		Compliant:            true,
+		CommandLine:          "zqk grep Engine",
+		EstimatedTokensSaved: 7500,
+	}))
+	assert.False(t, fileutil.Exists(ComplianceLogPath(lite)))
+	assert.False(t, fileutil.Exists(AmbientMetricsRollupPath(lite)))
+
+	// Initialized repo preserves existing ambient metrics and serializes concurrent writes cleanly.
+	initRoot := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(initRoot, paths.ProcessDir), paths.DirPerm755))
+	rollupPath := AmbientMetricsRollupPath(initRoot)
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(rollupPath), paths.DirPerm755))
+	seed := []byte(`{"command_errors":2,"audit_events_count":9,"ghost_ref_count":1,"system_check_issues":3,"next_admin_action":"triage-commands: 2 command failures"}`)
+	require.NoError(t, fileutil.WriteFile(rollupPath, seed, paths.FilePerm644))
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("compliance_rollup_test", "concurrent compliance + rollup update").StartSimple(func() {
+			defer wg.Done()
+			require.NoError(t, RecordComplianceAndRefreshRollup(initRoot, ComplianceEvent{
+				Kind:                 ComplianceKindZgrep,
+				Tool:                 ComplianceToolZqkGrep,
+				Compliant:            true,
+				CommandLine:          "zqk grep Engine",
+				EstimatedTokensSaved: 7500,
+			}))
+		})
+	}
+	wg.Wait()
+
+	raw, err := fileutil.ReadFile(rollupPath)
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(raw, &got))
+	assert.Equal(t, float64(2), got["command_errors"])
+	assert.Equal(t, float64(9), got["audit_events_count"])
+	assert.Equal(t, float64(1), got["ghost_ref_count"])
+	assert.Equal(t, float64(3), got["system_check_issues"])
+	assert.Equal(t, "triage-commands: 2 command failures", got["next_admin_action"])
+	assert.Equal(t, float64(6), got["search_invocations"])
+	assert.Equal(t, float64(6), got["zgrep_compliant_count"])
+	assert.Equal(t, float64(100), got["compliance_ratio_pct"])
+	assert.Equal(t, float64(45000), got["estimated_tokens_saved"])
+
+	// Symlinked metrics-rollup.json must not be overwritten.
+	symRoot := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(symRoot, paths.ProcessDir), paths.DirPerm755))
+	symRollup := AmbientMetricsRollupPath(symRoot)
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(symRollup), paths.DirPerm755))
+	outsideTarget := filepath.Join(t.TempDir(), "outside.json")
+	require.NoError(t, fileutil.WriteFile(outsideTarget, []byte(`{"sentinel":true}`), paths.FilePerm644))
+	require.NoError(t, os.Symlink(outsideTarget, symRollup))
+	require.NoError(t, RecordComplianceAndRefreshRollup(symRoot, ComplianceEvent{
+		Kind:                 ComplianceKindZgrep,
+		Tool:                 ComplianceToolZqkGrep,
+		Compliant:            true,
+		CommandLine:          "zqk grep Engine",
+		EstimatedTokensSaved: 7500,
+	}))
+	outsideData, err := fileutil.ReadFile(outsideTarget)
+	require.NoError(t, err)
+	assert.Equal(t, `{"sentinel":true}`, string(outsideData))
 }

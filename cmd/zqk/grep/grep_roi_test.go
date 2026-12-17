@@ -3,11 +3,15 @@ package grep
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 	"gopkg.in/yaml.v3"
 )
 
@@ -545,4 +549,153 @@ func TestGrepROI_ToolBreakdownAllFormatsAndSince(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestGrepCompliance_InitializedRecordsAndNegativeBoundaries(t *testing.T) {
+	t.Parallel()
+
+	sampleCode := "package demo\n\ntype Engine struct{}\nfunc (e *Engine) Start() {}\nfunc Boot() { var e Engine; e.Start() }\n"
+
+	t.Run("uninitialized_brownfield_creates_zero_zqk_artifacts", func(t *testing.T) {
+		root := t.TempDir()
+		if err := fileutil.WriteFile(filepath.Join(root, "app.go"), []byte(sampleCode), paths.FilePerm644); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+
+		for _, args := range [][]string{
+			{"Engine", root},
+			{"--ast", "--kind", "struct", root},
+			{"--callers", "Start", root},
+			{"--bench", "Engine", root},
+		} {
+			cmd := NewGrepCmd()
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("zqk grep %v failed: %v", args, err)
+			}
+		}
+		if fileutil.Exists(filepath.Join(root, paths.ProjectDataDir)) {
+			t.Fatalf("CRIT-ef89a67f violation: zqk grep created %s in uninitialized brownfield repo", paths.ProjectDataDir)
+		}
+	})
+
+	t.Run("lite_repo_without_process_writes_no_telemetry", func(t *testing.T) {
+		root := t.TempDir()
+		if err := fileutil.MkdirAll(filepath.Join(root, paths.ProjectDataDir, paths.StateDir), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir .zqk/state: %v", err)
+		}
+		if err := fileutil.WriteFile(filepath.Join(root, "app.go"), []byte(sampleCode), paths.FilePerm644); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+
+		cmd := NewGrepCmd()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"Engine", root, "-f", "compact"})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("zqk grep failed: %v", err)
+		}
+		if fileutil.Exists(interceptor.ComplianceLogPath(root)) {
+			t.Fatalf("expected no compliance log in repo without %s", paths.ProcessDir)
+		}
+		if fileutil.Exists(interceptor.AmbientMetricsRollupPath(root)) {
+			t.Fatalf("expected no metrics-rollup.json in repo without %s", paths.ProcessDir)
+		}
+	})
+
+	t.Run("initialized_repo_records_events_and_emits_metrics_rollup", func(t *testing.T) {
+		root := t.TempDir()
+		if err := fileutil.MkdirAll(filepath.Join(root, paths.ProcessDir), paths.DirPerm755); err != nil {
+			t.Fatalf("mkdir %s: %v", paths.ProcessDir, err)
+		}
+		if err := fileutil.WriteFile(filepath.Join(root, "app.go"), []byte(sampleCode), paths.FilePerm644); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+
+		// Run literal, AST, and caller searches; stdout must stay clean JSON/compact without telemetry bloat.
+		cmd1 := NewGrepCmd()
+		var out1 bytes.Buffer
+		cmd1.SetOut(&out1)
+		cmd1.SetErr(&out1)
+		cmd1.SetArgs([]string{"Engine", root, "-f", "json"})
+		if err := cmd1.Execute(); err != nil {
+			t.Fatalf("literal zqk grep failed: %v", err)
+		}
+		var parsedJSON map[string]any
+		if err := json.Unmarshal(out1.Bytes(), &parsedJSON); err != nil {
+			t.Fatalf("stdout was bloated/corrupted by telemetry: %v\n%s", err, out1.String())
+		}
+
+		cmd2 := NewGrepCmd()
+		var out2 bytes.Buffer
+		cmd2.SetOut(&out2)
+		cmd2.SetErr(&out2)
+		cmd2.SetArgs([]string{"--ast", "--kind", "struct", root, "-f", "compact"})
+		if err := cmd2.Execute(); err != nil {
+			t.Fatalf("ast zqk grep failed: %v", err)
+		}
+
+		cmd3 := NewGrepCmd()
+		var out3 bytes.Buffer
+		cmd3.SetOut(&out3)
+		cmd3.SetErr(&out3)
+		cmd3.SetArgs([]string{"--callers", "Start", root, "-f", "compact"})
+		if err := cmd3.Execute(); err != nil {
+			t.Fatalf("callers zqk grep failed: %v", err)
+		}
+
+		// Verify compliance log, ambient metrics-rollup.json, and `zqk grep --roi -f json`.
+		rollupBytes, err := fileutil.ReadFile(interceptor.AmbientMetricsRollupPath(root))
+		if err != nil {
+			t.Fatalf("expected metrics-rollup.json to be emitted: %v", err)
+		}
+		var rollup map[string]any
+		if err := json.Unmarshal(rollupBytes, &rollup); err != nil {
+			t.Fatalf("invalid metrics-rollup.json: %v\n%s", err, string(rollupBytes))
+		}
+		if rollup["search_invocations"] != float64(3) || rollup["zgrep_compliant_count"] != float64(3) {
+			t.Fatalf("unexpected rollup search counts: %+v", rollup)
+		}
+		savedFloat, _ := rollup["estimated_tokens_saved"].(float64)
+		if savedFloat <= 0 {
+			t.Fatalf("expected positive estimated_tokens_saved in rollup, got %+v", rollup)
+		}
+
+		roiCmd := NewGrepCmd()
+		var roiBuf bytes.Buffer
+		roiCmd.SetOut(&roiBuf)
+		roiCmd.SetErr(&roiBuf)
+		roiCmd.SetArgs([]string{"--roi", "-f", "json", root})
+		if err := roiCmd.Execute(); err != nil {
+			t.Fatalf("--roi failed: %v", err)
+		}
+		var summary interceptor.ComplianceSummary
+		if err := json.Unmarshal(roiBuf.Bytes(), &summary); err != nil {
+			t.Fatalf("invalid --roi json: %v\n%s", err, roiBuf.String())
+		}
+		if summary.TotalSearchInvocations != 3 || summary.ZgrepCompliantCount != 3 || summary.ComplianceRatioPct != 100.0 || summary.EstimatedTokensSaved <= 0 {
+			t.Fatalf("unexpected ROI compliance summary: %+v", summary)
+		}
+	})
+}
+
+func TestAuditGrepCallersAndROI_ASTAuditorZeroHighMedium(t *testing.T) {
+	t.Parallel()
+	auditor := qa.NewASTAuditor()
+	for _, file := range []string{"grep.go", "callers.go"} {
+		violations, err := auditor.AuditFile(file)
+		if err != nil {
+			t.Fatalf("AuditFile(%s) failed: %v", file, err)
+		}
+		for _, v := range violations {
+			sev := strings.ToLower(v.Severity)
+			if sev == "high" || sev == "medium" || sev == "error" {
+				t.Errorf("ASTAuditor violation in %s:%d [%s/%s]: %s", file, v.Pos.Line, v.Severity, v.Type, v.Message)
+			}
+		}
+	}
 }

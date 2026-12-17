@@ -586,6 +586,7 @@ var allCommandBuilders = []struct {
 	{"NewSystemSpecOriginationCommandBuilder", NewSystemSpecOriginationCommandBuilder},
 	{"NewSystemStartCommandBuilder", NewSystemStartCommandBuilder},
 	{"NewSystemStartHereCommandBuilder", NewSystemStartHereCommandBuilder},
+	{"NewSystemStarterRemoveCommandBuilder", NewSystemStarterRemoveCommandBuilder},
 	{"NewSystemStateCommitCommandBuilder", NewSystemStateCommitCommandBuilder},
 	{"NewSystemStateDiffCommandBuilder", NewSystemStateDiffCommandBuilder},
 	{"NewSystemStateRestoreCommandBuilder", NewSystemStateRestoreCommandBuilder},

@@ -12,6 +12,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/config"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -61,6 +62,7 @@ func NewInitCmd() *cobra.Command {
 		"  - Initial configuration files",
 	).
 		AddExample("Greenfield: Initialize in current directory (Note: 'system init' is an alias)", "%s init").
+		AddExample("Clean kernel without starter spine", "%s init --no-starter").
 		AddExample("Seed from portable snapshot archive", "%s init --seed house-standards.csnap").
 		AddExample("Declarative Seed: Initialize with answer file", "%s init --answer-file seed.yaml").
 		AddExample("Legacy: Initialize existing project", "%s init --legacy").
@@ -157,13 +159,26 @@ func NewInitCmd() *cobra.Command {
 		importOntology, _ = cmd.Flags().GetString("import-ontology")
 		seedPath, _ = cmd.Flags().GetString("seed")
 		seedConflictPolicy, _ = cmd.Flags().GetString("on-conflict")
-		return runInit(cmd, projectName, template, force, snapshotPath, answerFilePath, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced, importOntology, seedPath, seedConflictPolicy)
+		noStarter := resolveInitNoStarter(cmd)
+		return runInit(cmd, projectName, template, force, snapshotPath, answerFilePath, legacy, merge, wipe, discover, withMaintenanceJobs, withOnboardingRoadmap, simple, advanced, importOntology, seedPath, seedConflictPolicy, noStarter)
 	}
 
 	// Apply help builder to command
 	helpBuilder.ApplyToCommand(initCmd)
 
 	return initCmd
+}
+
+func resolveInitNoStarter(cmd *cobra.Command) bool {
+	if cmd != nil {
+		if noStarter, err := cmd.Flags().GetBool("no-starter"); err == nil && noStarter {
+			return true
+		}
+		if experienced, err := cmd.Flags().GetBool("experienced"); err == nil && experienced {
+			return true
+		}
+	}
+	return config.UserInitNoStarterEnabled()
 }
 
 // Helper functions are defined here and shared with init_impl.go
@@ -186,6 +201,11 @@ func renderInitDryRun(cmd *cobra.Command) error {
 	fmt.Fprintf(out, "  • %s (default VDS spine profile)\n", vds.DefaultSpineProfileRel)
 	fmt.Fprintf(out, "  • %s (default VDS customization profile)\n", vds.DefaultCustomizationProfileRel)
 	fmt.Fprintf(out, "  • %s (starter VDS chunks for %s)\n", vds.DefaultChunksRel, paths.CLIUsage("workflow", "vds", "evaluate"))
+	if resolveInitNoStarter(cmd) {
+		fmt.Fprintln(out, "  • Starter spine: skipped (--no-starter / user preference; clean kernel)")
+	} else {
+		fmt.Fprintln(out, "  • Starter spine: would seed *-STARTER-COMMUNITY-001 onboarding objects")
+	}
 	seedPath, _ := cmd.Flags().GetString("seed")
 	if strings.TrimSpace(seedPath) != emptyValue {
 		rawPolicy, _ := cmd.Flags().GetString("on-conflict")

@@ -161,15 +161,20 @@ func TestCycle147_EnrichAutoRemedy_And_Metrics(t *testing.T) {
 	EnrichMetricsRollup(amb, tempDir)
 	assert.Nil(t, amb.MetricsRollup)
 
-	// Write valid metrics rollup
+	// Write valid metrics rollup including live search compliance & token savings fields
 	ambDir := filepath.Join(tempDir, paths.ProjectDataDir, paths.StateDir, "ambient")
 	require.NoError(t, fileutil.MkdirAll(ambDir, 0755))
 	rollupPath := filepath.Join(ambDir, "metrics-rollup.json")
-	require.NoError(t, fileutil.WriteFile(rollupPath, []byte(`{"command_errors":5,"scheduler_stuck_count":0}`), 0644))
+	require.NoError(t, fileutil.WriteFile(rollupPath, []byte(`{"command_errors":5,"scheduler_stuck_count":0,"search_invocations":4,"zgrep_compliant_count":3,"raw_search_non_compliant_count":1,"compliance_ratio_pct":75.0,"estimated_tokens_saved":21000}`), 0644))
 
 	EnrichMetricsRollup(amb, tempDir)
 	require.NotNil(t, amb.MetricsRollup)
 	assert.Equal(t, 5, amb.MetricsRollup.CommandErrors)
+	assert.Equal(t, 4, amb.MetricsRollup.SearchInvocations)
+	assert.Equal(t, 3, amb.MetricsRollup.ZgrepCompliantCount)
+	assert.Equal(t, 1, amb.MetricsRollup.RawSearchNonCompliantCount)
+	assert.InDelta(t, 75.0, amb.MetricsRollup.ComplianceRatioPct, 0.01)
+	assert.Equal(t, 21000, amb.MetricsRollup.EstimatedTokensSaved)
 }
 
 func TestCycle147_EnrichStrategicAlignment_Branches(t *testing.T) {

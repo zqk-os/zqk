@@ -139,7 +139,7 @@ func (r *Registry) Resolve(language, hintPath string) (LanguageProvider, error) 
 			Message:  "no refactor provider registered for requested language",
 			Evidence: normalizeLanguage(language),
 			Remediation: []string{
-				"Specify a supported language (e.g. go, typescript, python) or register a provider for this language.",
+				"Specify a supported language (e.g. go, typescript, python, rust) or register a provider for this language.",
 			},
 		}
 	}
@@ -308,7 +308,7 @@ var (
 )
 
 // DefaultRegistry returns the process-wide default refactor registry with the built-in
-// Go, TypeScript/JavaScript, and Python providers pre-registered.
+// Go, TypeScript/JavaScript, Python, and Rust providers pre-registered.
 func DefaultRegistry() *Registry {
 	defaultRegistryOnce.Do(func() {
 		defaultRegistry = NewRegistry()
@@ -316,6 +316,7 @@ func DefaultRegistry() *Registry {
 			NewGoProvider(),
 			NewTypeScriptJSProvider(),
 			NewPythonProvider(),
+			NewRustProvider(),
 		} {
 			if err := defaultRegistry.Register(p); err != nil {
 				panic(err)
@@ -333,6 +334,7 @@ var languageAliases = map[string]string{
 	"javascript": LanguageTypeScript,
 	"py":         LanguagePython,
 	"python3":    LanguagePython,
+	"rs":         LanguageRust,
 }
 
 func normalizeLanguage(lang string) string {

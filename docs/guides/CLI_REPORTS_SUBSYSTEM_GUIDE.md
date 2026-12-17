@@ -110,6 +110,7 @@ The `reports` command group organizes project health reporting into four primary
 | `zqk reports edd` | Computes Effort Distribution Discrepancy (%) | `read:metrics` | Table (default), JSON, YAML |
 | `zqk reports blockers` | Identifies active blockers, co-changes, and action items | `read:metrics` | Table (default), JSON, YAML |
 | `zqk reports quick` | Executes fast lifecycle review presets | `read:objects` | JSON (default), Table |
+| `zqk reports roi` | Aggregates verified closures, defect prevention, and live `zgrep` token savings | `read:metrics` | Table (default), Markdown, JSON, YAML |
 
 ### Common Flags
 All commands under `zqk reports` support:
@@ -185,6 +186,22 @@ The Dependencies & Blockers analyzer discovers potential project friction points
 - **Dependencies**: Categorized by type (`code`, `work_item`, `external`) and severity (`low`, `medium`, `high`, `critical`).
 - **Blockers**: Critical impediments categorized by type and severity.
 - **Action Items**: Concrete remediation tasks tagged with priority (`P0`, `P1`, `P2`, `high`, `medium`, `low`).
+
+## 4.4 Executive ROI Telemetry (`roi`)
+
+**Definition:**
+`zqk reports roi` aggregates deterministic return-on-investment evidence across three domains over a configurable `--since` lookback window (default `30d`):
+1. **Verified Closures**: Completed backlog items, completed priority plans, validated criteria, and AST/criteria-verified closure rate.
+2. **Defect & Gate Prevention**: Resolved technical debt, active governance policies/validation rules, tracked CLI command failures, and `.zqk/state/ambient/metrics-rollup.json` health indicators.
+3. **Token-Budget Savings**: Live `zgrep` compliance ratio and estimated context tokens saved, populated from `.zqk/logs/zgrep_compliance.jsonl` and `.zqk/state/ambient/metrics-rollup.json` whenever native `zqk grep`, `zqk_grep` MCP calls, or PreToolUse compliance hooks run inside an initialized repository.
+
+```bash
+# Default table summary over the last 30 days
+zqk reports roi
+
+# JSON payload over the last 24 hours
+zqk reports roi --format json --since 24h
+```
 
 ---
 

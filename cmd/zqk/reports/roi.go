@@ -90,9 +90,15 @@ type ROISummaryReport struct {
 }
 
 type roiAmbientRollup struct {
-	AuditEventsCount  int `json:"audit_events_count"`
-	GhostRefCount     int `json:"ghost_ref_count"`
-	SystemCheckIssues int `json:"system_check_issues"`
+	AuditEventsCount           int     `json:"audit_events_count"`
+	GhostRefCount              int     `json:"ghost_ref_count"`
+	SystemCheckIssues          int     `json:"system_check_issues"`
+	MeasuredAt                 string  `json:"measured_at"`
+	SearchInvocations          int     `json:"search_invocations"`
+	ZgrepCompliantCount        int     `json:"zgrep_compliant_count"`
+	RawSearchNonCompliantCount int     `json:"raw_search_non_compliant_count"`
+	ComplianceRatioPct         float64 `json:"compliance_ratio_pct"`
+	EstimatedTokensSaved       int     `json:"estimated_tokens_saved"`
 }
 
 // NewROICmd creates the "reports roi" executive ROI telemetry summary command.
@@ -342,17 +348,29 @@ func collectROIDefectPrevention(
 
 func collectROITokenSavings(projectRoot string, sinceTime time.Time) ROITokenSavings {
 	summary, err := interceptor.SummarizeComplianceSince(projectRoot, sinceTime)
-	if err != nil {
-		return ROITokenSavings{}
+	if err == nil && summary.TotalSearchInvocations > 0 {
+		return ROITokenSavings{
+			TelemetryAvailable:         true,
+			TotalSearchInvocations:     summary.TotalSearchInvocations,
+			ZgrepCompliantCount:        summary.ZgrepCompliantCount,
+			RawSearchNonCompliantCount: summary.RawSearchNonCompliantCount,
+			ComplianceRatioPct:         summary.ComplianceRatioPct,
+			EstimatedTokensSaved:       summary.EstimatedTokensSaved,
+		}
 	}
-	return ROITokenSavings{
-		TelemetryAvailable:         summary.TotalSearchInvocations > 0,
-		TotalSearchInvocations:     summary.TotalSearchInvocations,
-		ZgrepCompliantCount:        summary.ZgrepCompliantCount,
-		RawSearchNonCompliantCount: summary.RawSearchNonCompliantCount,
-		ComplianceRatioPct:         summary.ComplianceRatioPct,
-		EstimatedTokensSaved:       summary.EstimatedTokensSaved,
+	if strings.TrimSpace(projectRoot) != "" && !fileutil.Exists(interceptor.ComplianceLogPath(projectRoot)) {
+		if rollup, ok := readAmbientRollupSafe(projectRoot); ok && rollup.SearchInvocations > 0 && isTimestampInSinceWindow(rollup.MeasuredAt, sinceTime) {
+			return ROITokenSavings{
+				TelemetryAvailable:         true,
+				TotalSearchInvocations:     rollup.SearchInvocations,
+				ZgrepCompliantCount:        rollup.ZgrepCompliantCount,
+				RawSearchNonCompliantCount: rollup.RawSearchNonCompliantCount,
+				ComplianceRatioPct:         rollup.ComplianceRatioPct,
+				EstimatedTokensSaved:       rollup.EstimatedTokensSaved,
+			}
+		}
 	}
+	return ROITokenSavings{}
 }
 
 func readCommandMetricsSummary(projectRoot string) (int, int) {
@@ -427,17 +445,28 @@ func hasVerifiedClosureProof(obj map[string]any) bool {
 	return false
 }
 
+func isTimestampInSinceWindow(raw string, sinceTime time.Time) bool {
+	if sinceTime.IsZero() {
+		return true
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return true
+	}
+	if ts, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return !ts.UTC().Before(sinceTime.UTC())
+	}
+	return true
+}
+
 func isObjectInSinceWindow(obj map[string]any, sinceTime time.Time) bool {
 	if sinceTime.IsZero() {
 		return true
 	}
 	for _, key := range []string{roiFieldCompletedAt, roiFieldUpdatedAt} {
 		raw := strings.TrimSpace(stringField(obj, key))
-		if raw == "" {
-			continue
-		}
-		if ts, err := time.Parse(time.RFC3339, raw); err == nil {
-			return !ts.UTC().Before(sinceTime.UTC())
+		if raw != "" {
+			return isTimestampInSinceWindow(raw, sinceTime)
 		}
 	}
 	return true

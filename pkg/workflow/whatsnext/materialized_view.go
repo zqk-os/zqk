@@ -123,15 +123,16 @@ var (
 
 // WhatsNextMaterializedView maintains the reactive in-memory execution graph.
 type WhatsNextMaterializedView struct {
-	mu           sync.RWMutex
-	projectRoot  string
-	plans        map[string]*PlanNode
-	backlogs     map[string]*BacklogNode
-	tasks        map[string]*TaskNode
-	cvsSessions  map[string]*CVSNode
-	recentEvents []WhatsNextEventSummary
-	lastUpdated  time.Time
-	engine       *accumulator.Engine[*WhatsNextLitePayload]
+	mu                     sync.RWMutex
+	projectRoot            string
+	plans                  map[string]*PlanNode
+	backlogs               map[string]*BacklogNode
+	tasks                  map[string]*TaskNode
+	cvsSessions            map[string]*CVSNode
+	hasNonStarterStrategic bool
+	recentEvents           []WhatsNextEventSummary
+	lastUpdated            time.Time
+	engine                 *accumulator.Engine[*WhatsNextLitePayload]
 }
 
 // NewWhatsNextMaterializedView initializes an empty in-memory view.
@@ -230,6 +231,30 @@ func EvaluatePhiLead(plans []*PlanNode, targetPersonaIDs []string) (*PlanNode, [
 		return false
 	}
 
+	// Exclude the starter onboarding plan before eligibility/status filtering whenever any non-starter plan exists,
+	// so an active starter plan never hijacks whats-next ahead of a user's planned/originated plan.
+	hasNonStarter := false
+	for _, p := range plans {
+		if strings.TrimSpace(p.ID) == "" || p.ID == defaultAlphaPriorityPlanID || strings.TrimSpace(p.Title) == "" {
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(p.Status))
+		if st == objects.ObjectStatusArchived || st == "cancelled" {
+			continue
+		}
+		hasNonStarter = true
+		break
+	}
+	if hasNonStarter {
+		realOnly := make([]*PlanNode, 0, len(plans))
+		for _, p := range plans {
+			if p.ID != defaultAlphaPriorityPlanID {
+				realOnly = append(realOnly, p)
+			}
+		}
+		plans = realOnly
+	}
+
 	var matched []*PlanNode
 	for _, p := range plans {
 		if strings.TrimSpace(p.Title) == "" {
@@ -261,24 +286,6 @@ func EvaluatePhiLead(plans []*PlanNode, targetPersonaIDs []string) (*PlanNode, [
 
 	if len(matched) == 0 {
 		return nil, nil
-	}
-
-	// Exclude the starter onboarding plan once any real candidate plan exists.
-	hasNonStarter := false
-	for _, p := range matched {
-		if p.ID != defaultAlphaPriorityPlanID {
-			hasNonStarter = true
-			break
-		}
-	}
-	if hasNonStarter {
-		realOnly := make([]*PlanNode, 0, len(matched))
-		for _, p := range matched {
-			if p.ID != defaultAlphaPriorityPlanID {
-				realOnly = append(realOnly, p)
-			}
-		}
-		matched = realOnly
 	}
 
 	sort.SliceStable(matched, func(i, j int) bool {
@@ -451,6 +458,7 @@ func (v *WhatsNextMaterializedView) ScanFromStorageWithSecurity(ctx context.Cont
 	if err := v.scanPlansLocked(ctx, sp, secCtx); err != nil {
 		return err
 	}
+	v.hasNonStarterStrategic = HasNonStarterStrategicObjects(ctx, sp)
 	if err := v.scanBacklogsLocked(ctx, sp, secCtx); err != nil {
 		return err
 	}
@@ -670,6 +678,9 @@ func (v *WhatsNextMaterializedView) appendRecentEventLocked(ev WhatsNextEventSum
 func (v *WhatsNextMaterializedView) BuildPayloadLocked() *WhatsNextLitePayload {
 	plansList := make([]*PlanNode, 0, len(v.plans))
 	for _, p := range v.plans {
+		if v.hasNonStarterStrategic && p.ID == defaultAlphaPriorityPlanID {
+			continue
+		}
 		plansList = append(plansList, p)
 	}
 
@@ -949,10 +960,7 @@ func IsCachedPlanStale(ctx context.Context, sp storage.ObjectStorageProvider, pl
 	if sp == nil {
 		return false
 	}
-	secCtx := pkgctx.GetSecurityContext(ctx)
-	if secCtx == nil {
-		secCtx = pkgctx.NewSystemSecurityContext()
-	}
+	secCtx := resolveWhatsNextSecurityContext(ctx)
 	obj, err := sp.Read(ctx, secCtx, plan.ID)
 	if err != nil || obj == nil {
 		// Object was not found via Read. If storage has other priority plans, this plan no longer exists.
@@ -972,6 +980,10 @@ func IsCachedPlanStale(ctx context.Context, sp storage.ObjectStorageProvider, pl
 		st != objects.ObjectStatusOriginated &&
 		st != "draft" &&
 		st != "proposed" {
+		return true
+	}
+
+	if plan.ID == defaultAlphaPriorityPlanID && HasNonStarterStrategicObjects(ctx, sp) {
 		return true
 	}
 

@@ -1,6 +1,7 @@
 package grep
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
 	"github.com/zqk-os/zqk/pkg/search/interceptor"
@@ -447,13 +449,15 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 	}
 
 	if cgOpts.Mode != callGraphModeNone {
-		return runGrepCallGraph(cmd.OutOrStdout(), engine, engineRoot, opts, cgOpts, format)
+		return runGrepCallGraph(cmd.Context(), cmd.OutOrStdout(), engine, engineRoot, opts, cgOpts, format)
 	}
 
 	result, err := engine.Search(cmd.Context(), opts)
 	if err != nil {
 		return err
 	}
+
+	recordGrepCompliance(cmd.Context(), engineRoot, opts, callGraphModeNone, result.TotalMatches, countShownGrepItems(opts, result), result.EstimatedTokens)
 
 	if opts.FilesWithMatches {
 		return renderFilesWithMatchesResult(cmd.OutOrStdout(), format, result)
@@ -463,6 +467,53 @@ func runGrepExecution(cmd *cobra.Command, args []string) error {
 	}
 
 	return renderGrepResult(cmd.OutOrStdout(), format, result)
+}
+
+func countShownGrepItems(opts search.SearchOptions, result *search.SearchResult) int {
+	if result == nil {
+		return 0
+	}
+	switch {
+	case opts.FilesWithMatches:
+		return len(result.Files)
+	case opts.Count:
+		return len(result.FileCounts)
+	default:
+		return len(result.Matches)
+	}
+}
+
+func buildGrepComplianceCommandLine(opts search.SearchOptions, cgMode callGraphMode) string {
+	modeFlag := string(cgMode)
+	if modeFlag == "" && opts.Mode == search.ModeAST {
+		modeFlag = "--ast"
+	}
+	return interceptor.FormatSearchComplianceCommandLine(
+		interceptor.ComplianceToolZqkGrep,
+		modeFlag,
+		opts.ASTKind,
+		opts.ASTReceiver,
+		opts.RefsSymbol,
+		opts.Query,
+		opts.Path,
+	)
+}
+
+func recordGrepCompliance(ctx context.Context, engineRoot string, opts search.SearchOptions, cgMode callGraphMode, totalMatches, shownMatches, estimatedTokens int) {
+	complianceRoot := interceptor.ResolveInitializedProjectRoot(engineRoot, opts.Path)
+	if complianceRoot == "" {
+		return
+	}
+	ev := interceptor.ComplianceEvent{
+		Kind:                 interceptor.ComplianceKindZgrep,
+		Tool:                 interceptor.ComplianceToolZqkGrep,
+		Compliant:            true,
+		CommandLine:          buildGrepComplianceCommandLine(opts, cgMode),
+		EstimatedTokensSaved: interceptor.EstimateComplianceTokensSaved(totalMatches, shownMatches, estimatedTokens),
+	}
+	if err := interceptor.RecordComplianceAndRefreshRollup(complianceRoot, ev); err != nil {
+		logging.FluentEvent(logging.GetLoggerFromContext(ctx)).Debug("best-effort zgrep compliance telemetry failed").WithError(err).Log()
+	}
 }
 
 func renderFilesWithMatchesResult(out io.Writer, format string, result *search.SearchResult) error {

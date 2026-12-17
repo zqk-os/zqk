@@ -11,9 +11,11 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/kindnames"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/search"
+	"github.com/zqk-os/zqk/pkg/search/interceptor"
 	"github.com/zqk-os/zqk/pkg/traversal"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -252,6 +254,7 @@ func HandleGrep(ctx context.Context, server *Server, args map[string]any) (any, 
 	if err != nil {
 		return nil, errfmt.Newf("grep search failed").Wrap(err)
 	}
+	recordCoreGrepCompliance(EnsureContext(ctx), root, opts, res)
 	if format == "compact" {
 		return map[string]any{
 			"output":           search.FormatCompact(res),
@@ -263,6 +266,36 @@ func HandleGrep(ctx context.Context, server *Server, args map[string]any) (any, 
 		}, nil
 	}
 	return res, nil
+}
+
+func recordCoreGrepCompliance(ctx context.Context, root string, opts search.SearchOptions, res *search.SearchResult) {
+	complianceRoot := interceptor.ResolveInitializedProjectRoot(root, opts.Path)
+	if complianceRoot == "" || res == nil {
+		return
+	}
+	modeFlag := ""
+	if opts.Mode == search.ModeAST {
+		modeFlag = "--ast"
+	}
+	cmdLine := interceptor.FormatSearchComplianceCommandLine(
+		interceptor.ComplianceToolZqkGrepMCP,
+		modeFlag,
+		opts.ASTKind,
+		opts.ASTReceiver,
+		opts.RefsSymbol,
+		opts.Query,
+		opts.Path,
+	)
+	ev := interceptor.ComplianceEvent{
+		Kind:                 interceptor.ComplianceKindZgrep,
+		Tool:                 interceptor.ComplianceToolZqkGrepMCP,
+		Compliant:            true,
+		CommandLine:          cmdLine,
+		EstimatedTokensSaved: interceptor.EstimateComplianceTokensSaved(res.TotalMatches, len(res.Matches), res.EstimatedTokens),
+	}
+	if err := interceptor.RecordComplianceAndRefreshRollup(complianceRoot, ev); err != nil {
+		logging.FluentEvent(logging.GetLoggerFromContext(ctx)).Debug("best-effort zqk_grep compliance telemetry failed").WithError(err).Log()
+	}
 }
 
 // HandlePrepareContext handles the zqk_prepare_context built-in tool.

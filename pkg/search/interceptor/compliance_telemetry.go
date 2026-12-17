@@ -35,15 +35,27 @@ const (
 	// DefaultComplianceSteeringMinPct is the compliance ratio threshold below which a steering cue fires.
 	DefaultComplianceSteeringMinPct = 80.0
 
+	// ComplianceToolZqkGrep is the canonical tool identifier recorded for native CLI grep runs.
+	ComplianceToolZqkGrep = "zqk grep"
+	// ComplianceToolZqkGrepMCP is the canonical tool identifier recorded for MCP zqk_grep calls.
+	ComplianceToolZqkGrepMCP = "zqk_grep"
+
 	complianceLogRelFile      = "zgrep_compliance.jsonl"
+	ambientStateSubdir        = "ambient"
+	metricsRollupRelFile      = "metrics-rollup.json"
+	defaultRollupAdminAction  = "monitor: kernel healthy"
 	unknownComplianceToolName = "unknown"
 
 	complianceScannerInitBufSize = 64 * 1024
 	complianceScannerMaxBufSize  = 2 * 1024 * 1024
 	maxSinceWindowDays           = 100000
+	maxScaleTokensMatches        = 1000000
 )
 
-var complianceWriteMu sync.Mutex
+var (
+	complianceWriteMu sync.Mutex
+	rollupWriteMu     sync.Mutex
+)
 
 // ComplianceEvent records a single code-search compliance observation for ROI telemetry (GH-1220).
 type ComplianceEvent struct {
@@ -183,6 +195,211 @@ func FormatSteeringNudge(rewrittenCmd string) string {
 // ComplianceLogPath returns the project-scoped JSONL telemetry path for zgrep compliance.
 func ComplianceLogPath(projectRoot string) string {
 	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.LogsDir, complianceLogRelFile)
+}
+
+// AmbientMetricsRollupPath returns the project-scoped ambient metrics-rollup.json path.
+func AmbientMetricsRollupPath(projectRoot string) string {
+	return filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir, ambientStateSubdir, metricsRollupRelFile)
+}
+
+// IsInitializedProject reports whether projectRoot is a ZQK-initialized repository
+// containing both real `.zqk` and `.zqk/process` directories (never symlinks).
+func IsInitializedProject(projectRoot string) bool {
+	trimmed := strings.TrimSpace(projectRoot)
+	if trimmed == "" || !paths.IsValidProjectRoot(trimmed) {
+		return false
+	}
+	for _, dir := range []string{
+		filepath.Join(trimmed, paths.ProjectDataDir),
+		filepath.Join(trimmed, paths.ProcessDir),
+	} {
+		info, err := fileutil.Lstat(dir)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// ResolveInitializedProjectRoot resolves the initialized ZQK repository root for a search invocation.
+// Returns "" for uninitialized brownfield repositories (no `.zqk` or no `.zqk/process`) so native
+// `zqk grep` and `zqk_grep` never create `.zqk` artifacts or leak telemetry in brownfield repos.
+func ResolveInitializedProjectRoot(candidateRoot, searchPath string) string {
+	start := strings.TrimSpace(searchPath)
+	switch {
+	case start == "" || start == DotPath:
+		start = strings.TrimSpace(candidateRoot)
+	case !filepath.IsAbs(start):
+		base := strings.TrimSpace(candidateRoot)
+		if base == "" {
+			base = DotPath
+		}
+		start = filepath.Join(base, start)
+	}
+	if start == "" {
+		return ""
+	}
+	if absStart, err := filepath.Abs(start); err == nil {
+		start = absStart
+	} else {
+		start = filepath.Clean(start)
+	}
+	if info, err := fileutil.Lstat(start); err == nil && !info.IsDir() {
+		start = filepath.Dir(start)
+	}
+
+	dir := start
+	for {
+		if IsInitializedProject(dir) {
+			return dir
+		}
+		gitEntry := filepath.Join(dir, paths.GitWorktreeMetadataEntry)
+		if st, err := fileutil.Lstat(gitEntry); err == nil {
+			if !st.IsDir() {
+				if ws := paths.FindWorktreeProjectRoot(dir); IsInitializedProject(ws) {
+					return ws
+				}
+			}
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// EstimateComplianceTokensSaved estimates context tokens saved by a token-budgeted zgrep search
+// relative to an unbudgeted raw shell grep baseline.
+func EstimateComplianceTokensSaved(totalMatches, shownMatches, estimatedTokens int) int {
+	if totalMatches <= 0 {
+		return 0
+	}
+	budgeted := estimatedTokens
+	if budgeted <= 0 {
+		budgeted = DefaultBudgetedSearchTokens
+	}
+	rawBaseline := int64(DefaultEstimatedRawSearchTokens)
+	if totalMatches > shownMatches && shownMatches > 0 && estimatedTokens > 0 && totalMatches <= maxScaleTokensMatches {
+		scaled := (int64(totalMatches) * int64(estimatedTokens)) / int64(shownMatches)
+		if scaled > rawBaseline {
+			rawBaseline = scaled
+		}
+	}
+	saved := rawBaseline - int64(budgeted)
+	if saved <= 0 {
+		return 0
+	}
+	return int(saved)
+}
+
+// FormatSearchComplianceCommandLine builds a concise, deterministic command line
+// summary for native CLI and MCP zgrep compliance telemetry events.
+func FormatSearchComplianceCommandLine(tool, modeFlag, astKind, astReceiver, refsSymbol, query, targetPath string) string {
+	parts := []string{tool}
+	switch {
+	case strings.TrimSpace(modeFlag) != "":
+		parts = append(parts, strings.TrimSpace(modeFlag))
+	case strings.TrimSpace(refsSymbol) != "":
+		parts = append(parts, "--refs", strings.TrimSpace(refsSymbol))
+	case astKind != "" || astReceiver != "":
+		parts = append(parts, "--ast")
+	}
+	if astKind != "" {
+		parts = append(parts, "--kind", astKind)
+	}
+	if astReceiver != "" {
+		parts = append(parts, "--recv", astReceiver)
+	}
+	if query != "" {
+		parts = append(parts, fmt.Sprintf("%q", query))
+	}
+	if targetPath != "" && targetPath != DotPath {
+		parts = append(parts, targetPath)
+	}
+	return strings.Join(parts, " ")
+}
+
+// RecordComplianceAndRefreshRollup records a compliance event and updates `.zqk/state/ambient/metrics-rollup.json`
+// only when projectRoot is an initialized ZQK repository. Uninitialized brownfield repos are a no-op.
+func RecordComplianceAndRefreshRollup(projectRoot string, ev ComplianceEvent) error {
+	if !IsInitializedProject(projectRoot) {
+		return nil
+	}
+	if err := RecordComplianceEvent(projectRoot, ev); err != nil {
+		return err
+	}
+	return RefreshAmbientMetricsRollup(projectRoot)
+}
+
+// RefreshAmbientMetricsRollup updates `.zqk/state/ambient/metrics-rollup.json` with live search
+// compliance and token-savings telemetry while preserving any existing ambient wave metrics.
+// Uninitialized repositories and symlinked rollup targets are safely ignored.
+func RefreshAmbientMetricsRollup(projectRoot string) error {
+	if !IsInitializedProject(projectRoot) {
+		return nil
+	}
+	rollupWriteMu.Lock()
+	defer rollupWriteMu.Unlock()
+
+	summary, err := SummarizeCompliance(projectRoot)
+	if err != nil {
+		return err
+	}
+
+	rollupPath := AmbientMetricsRollupPath(projectRoot)
+	var payload map[string]any
+	if info, statErr := fileutil.Lstat(rollupPath); statErr == nil {
+		if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		b, readErr := fileutil.ReadFile(rollupPath)
+		if readErr != nil {
+			return readErr
+		}
+		if len(bytes.TrimSpace(b)) > 0 {
+			if jsonErr := json.Unmarshal(b, &payload); jsonErr != nil {
+				return nil
+			}
+		}
+	} else if !fileutil.IsNotExist(statErr) {
+		return statErr
+	}
+
+	if payload == nil {
+		payload = map[string]any{
+			"command_errors":        0,
+			"scheduler_stuck_count": 0,
+			"audit_events_count":    0,
+			"ghost_ref_count":       0,
+			"system_check_issues":   0,
+			"next_admin_action":     defaultRollupAdminAction,
+			"ranked_actions":        []string{defaultRollupAdminAction},
+		}
+	}
+	if _, ok := payload["next_admin_action"]; !ok {
+		payload["next_admin_action"] = defaultRollupAdminAction
+	}
+	if _, ok := payload["ranked_actions"]; !ok {
+		payload["ranked_actions"] = []string{defaultRollupAdminAction}
+	}
+
+	payload["measured_at"] = time.Now().UTC().Format(time.RFC3339)
+	payload["search_invocations"] = summary.TotalSearchInvocations
+	payload["zgrep_compliant_count"] = summary.ZgrepCompliantCount
+	payload["raw_search_non_compliant_count"] = summary.RawSearchNonCompliantCount
+	payload["compliance_ratio_pct"] = summary.ComplianceRatioPct
+	payload["estimated_tokens_saved"] = summary.EstimatedTokensSaved
+
+	if err := fileutil.EnsureDir(filepath.Dir(rollupPath)); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fileutil.WriteFileAtomic(rollupPath, encoded, paths.FilePerm644)
 }
 
 // RecordComplianceEvent appends a compliance event to `.zqk/logs/zgrep_compliance.jsonl`.

@@ -22,8 +22,34 @@ type starterObjectSpec struct {
 	content string
 }
 
+// StarterSpineObjectSpec identifies a canonical starter onboarding object in safe teardown order.
+type StarterSpineObjectSpec struct {
+	ID   string
+	Kind string
+}
+
+// CanonicalStarterSpineObjects returns the 11 seeded *-STARTER-COMMUNITY-001 objects
+// ordered from leaf/outer dependents to root so atomic teardown avoids dangling edges.
+func CanonicalStarterSpineObjects() []StarterSpineObjectSpec {
+	return []StarterSpineObjectSpec{
+		{ID: "VIS-STARTER-COMMUNITY-001", Kind: objects.KindVision},
+		{ID: "ORG-STARTER-COMMUNITY-001", Kind: objects.KindOrganization},
+		{ID: "MIS-STARTER-COMMUNITY-001", Kind: objects.KindMission},
+		{ID: "BLI-STARTER-COMMUNITY-001", Kind: objects.KindBacklogItem},
+		{ID: "TST-STARTER-COMMUNITY-001", Kind: objects.KindTestCase},
+		{ID: "MIL-STARTER-COMMUNITY-001", Kind: objects.KindMilestone},
+		{ID: "PRI-STARTER-COMMUNITY-001", Kind: objects.KindPriorityPlan},
+		{ID: "REQ-STARTER-COMMUNITY-001", Kind: objects.KindRequirement},
+		{ID: "CRIT-STARTER-COMMUNITY-001", Kind: objects.KindCriteria},
+		{ID: "GOAL-STARTER-COMMUNITY-001", Kind: objects.KindGoal},
+		{ID: "WS-STARTER-COMMUNITY-001", Kind: objects.KindWorkstream},
+	}
+}
+
 func seedStarterKernelGraph(projectRoot string, logger logging.Logger) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
+	targetDate := nowTime.AddDate(0, 0, 14).Format("2006-01-02")
 	accID := pkgctx.SystemAccountID
 
 	specs := []starterObjectSpec{
@@ -231,6 +257,7 @@ namespace_id: zqk:kernel
 title: Initial project setup and first swarm execution
 description: Capture user vision, plan the first feature slice, and verify autonomous swarm delivery.
 status: in_progress
+target_date: "%s"
 estimated_effort: 1h
 goal_refs:
   - GOAL-STARTER-COMMUNITY-001
@@ -242,7 +269,7 @@ created_by: %s
 updated_by: %s
 created_at: %s
 updated_at: %s
-`, accID, accID, now, now),
+`, targetDate, accID, accID, now, now),
 		},
 		{
 			kind: objects.KindBacklogItem,
@@ -305,52 +332,62 @@ updated_at: %s
 	}
 
 	// Materialize initial whats_next_lite.json so cold-boot whats-next immediately resolves the starter plan.
+	writeInitialWhatsNextLiteView(projectRoot, true)
+	return nil
+}
+
+func writeInitialWhatsNextLiteView(projectRoot string, withStarter bool) {
 	stateDir := filepath.Join(projectRoot, paths.ProjectDataDir, paths.StateDir)
 	litePath := filepath.Join(stateDir, "whats_next_lite.json")
-	if _, err := fileutil.Stat(litePath); fileutil.IsNotExist(err) {
-		if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err == nil {
-			nowTime := time.Now().UTC()
-			payload := &whatsnext.WhatsNextLitePayload{
-				SchemaVersion:  whatsnext.MaterializedViewSchemaVersion,
-				MaterializedAt: nowTime,
-				LeadPlan: &whatsnext.WhatsNextPriorityPlan{
-					ID:     "PRI-STARTER-COMMUNITY-001",
-					Title:  "User Familiarization, Strategic Setup & Initial Feature Swarm",
-					Status: objects.ObjectStatusActive,
-				},
-				ActivePlans: []whatsnext.WhatsNextPriorityPlan{
-					{
-						ID:     "PRI-STARTER-COMMUNITY-001",
-						Title:  "User Familiarization, Strategic Setup & Initial Feature Swarm",
-						Status: objects.ObjectStatusActive,
-					},
-				},
-				BacklogCountsByPlan: map[string]map[string]int{
-					"PRI-STARTER-COMMUNITY-001": {
-						objects.ObjectStatusPlanned: 1,
-					},
-				},
-				TotalBacklogCounts: map[string]int{
-					objects.ObjectStatusPlanned: 1,
-				},
-				RunwayDepth: 1,
-				AgentInstructionsByPlan: map[string]string{
-					"PRI-STARTER-COMMUNITY-001": "execute lead plan",
-				},
-				PackagingCuesByPlan: map[string]string{
-					"PRI-STARTER-COMMUNITY-001": "",
-				},
-			}
-			env := accumulator.Envelope[*whatsnext.WhatsNextLitePayload]{
-				SchemaVersion:  whatsnext.MaterializedViewSchemaVersion,
-				MaterializedAt: nowTime,
-				Payload:        payload,
-			}
-			if data, err := json.MarshalIndent(env, "", "  "); err == nil {
-				_ = fileutil.WriteFile(litePath, data, paths.FilePerm644)
-			}
+	if _, err := fileutil.Stat(litePath); !fileutil.IsNotExist(err) {
+		return
+	}
+	if err := fileutil.MkdirAll(stateDir, paths.DirPerm755); err != nil {
+		return
+	}
+	nowTime := time.Now().UTC()
+	payload := &whatsnext.WhatsNextLitePayload{
+		SchemaVersion:           whatsnext.MaterializedViewSchemaVersion,
+		MaterializedAt:          nowTime,
+		ActivePlans:             []whatsnext.WhatsNextPriorityPlan{},
+		BacklogCountsByPlan:     map[string]map[string]int{},
+		TotalBacklogCounts:      map[string]int{},
+		AgentInstructionsByPlan: map[string]string{},
+		PackagingCuesByPlan:     map[string]string{},
+	}
+	if withStarter {
+		starterPlan := whatsnext.WhatsNextPriorityPlan{
+			ID:     "PRI-STARTER-COMMUNITY-001",
+			Title:  "User Familiarization, Strategic Setup & Initial Feature Swarm",
+			Status: objects.ObjectStatusActive,
+		}
+		payload.LeadPlan = &starterPlan
+		payload.ActivePlans = []whatsnext.WhatsNextPriorityPlan{starterPlan}
+		payload.BacklogCountsByPlan = map[string]map[string]int{
+			"PRI-STARTER-COMMUNITY-001": {
+				objects.ObjectStatusPlanned: 1,
+			},
+		}
+		payload.TotalBacklogCounts = map[string]int{
+			objects.ObjectStatusPlanned: 1,
+		}
+		payload.RunwayDepth = 1
+		payload.AgentInstructionsByPlan = map[string]string{
+			"PRI-STARTER-COMMUNITY-001": "execute lead plan",
+		}
+		payload.PackagingCuesByPlan = map[string]string{
+			"PRI-STARTER-COMMUNITY-001": "",
 		}
 	}
-
-	return nil
+	env := accumulator.Envelope[*whatsnext.WhatsNextLitePayload]{
+		SchemaVersion:  whatsnext.MaterializedViewSchemaVersion,
+		MaterializedAt: nowTime,
+		Payload:        payload,
+	}
+	if data, err := json.MarshalIndent(env, "", "  "); err == nil {
+		if writeErr := fileutil.WriteFile(litePath, data, paths.FilePerm644); writeErr != nil {
+			// Best-effort cold-boot projection warm-up; runtime recovers automatically if absent.
+			return
+		}
+	}
 }

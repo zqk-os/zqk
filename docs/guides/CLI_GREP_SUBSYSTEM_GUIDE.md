@@ -138,6 +138,14 @@ The ZQK Code Search Subsystem integrates deterministic token estimation:
 - **Hard Ceiling Enforcement**: When `--max-tokens` is specified (or defaults to `4000` when `-f json` is used), matches are accumulated until the ceiling is approached.
 - **Auditable Truncation State**: If the total matches exceed the token budget, the output payload sets `"truncated": true` and `"truncate_reason": "max_tokens"`. AI agents can inspect these metadata fields and refine their queries without suffering conversational truncation.
 
+## 5. Live Compliance Telemetry & Zero-Pollution Boundary
+
+When running inside an initialized ZQK repository (both `.zqk/` and `.zqk/process/` directories present), native `zqk grep` (CLI) and `zqk_grep` (MCP) searches automatically record `zgrep_compliant` token-savings events:
+- **Compliance Log**: Appends structured JSONL records to `.zqk/logs/zgrep_compliance.jsonl` without altering or bloating command stdout/JSON payloads.
+- **Ambient Metrics Rollup**: Atomically updates `.zqk/state/ambient/metrics-rollup.json` with live search invocation counts, compliance ratio, and estimated tokens saved while preserving existing ambient wave fields (`command_errors`, `audit_events_count`, `ghost_ref_count`, `system_check_issues`).
+- **Executive Reporting**: Live token savings and ambient metrics surface immediately in `zqk grep --roi`, `zqk reports roi`, and `zqk workflow whats-next`.
+- **Zero-Pollution Brownfield Boundary**: In uninitialized repositories (missing `.zqk/` or `.zqk/process/`), `zqk grep` and `zqk_grep` never create `.zqk/` directories or write telemetry files to disk.
+
 ---
 
 ## Operational Usage Recipes & Common Patterns

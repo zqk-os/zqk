@@ -268,6 +268,7 @@ func TestPolyglotCLIRenameAndImpact(t *testing.T) {
 	dir := t.TempDir()
 	mustWriteFile(t, filepath.Join(dir, "app.ts"), "// calcTotal comment\nexport function calcTotal(n: number): number { return n * 2; }\nexport const res = calcTotal(3);\n")
 	mustWriteFile(t, filepath.Join(dir, "worker.py"), "# py_score comment\ndef py_score(v: int) -> int:\n    return v + 1\n\nval = py_score(5)\n")
+	mustWriteFile(t, filepath.Join(dir, "lib.rs"), "// rust_score comment\npub fn rust_score<'a>(label: &'a str, v: i32) -> i32 {\n    let _raw = r#\"rust_score raw\"#;\n    let _ = label;\n    v + 1\n}\npub fn call_site<'a>(s: &'a str) -> i32 { rust_score(s, 5) }\n")
 
 	tsImpact, err := execCmd(t, newRoot(), "impact", "calcTotal", "--dir", dir, "--lang", "ts")
 	if err != nil || !strings.Contains(tsImpact, `"language": "typescript"`) {
@@ -287,6 +288,20 @@ func TestPolyglotCLIRenameAndImpact(t *testing.T) {
 	pyData, err := fileutil.ReadFile(filepath.Join(dir, "worker.py"))
 	if err != nil || !strings.Contains(string(pyData), "def score_value") || !strings.Contains(string(pyData), "# py_score comment") {
 		t.Fatalf("unexpected py file after rename: err=%v\n%s", err, string(pyData))
+	}
+
+	rsImpact, err := execCmd(t, newRoot(), "impact", "rust_score", "--dir", dir, "--lang", "rs")
+	if err != nil || !strings.Contains(rsImpact, `"language": "rust"`) {
+		t.Fatalf("rs impact failed: err=%v out=%s", err, rsImpact)
+	}
+	if _, err := execCmd(t, newRoot(), "refactor", "rename", "rust_score", "score_rust", "--dir", dir, "--lang", "rust", "--apply"); err != nil {
+		t.Fatalf("rs rename apply failed: %v", err)
+	}
+	rsData, err := fileutil.ReadFile(filepath.Join(dir, "lib.rs"))
+	if err != nil || !strings.Contains(string(rsData), "pub fn score_rust<'a>(label: &'a str") ||
+		!strings.Contains(string(rsData), "// rust_score comment") ||
+		!strings.Contains(string(rsData), `r#"rust_score raw"#`) {
+		t.Fatalf("unexpected rs file after rename: err=%v\n%s", err, string(rsData))
 	}
 }
 
