@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/when"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -87,8 +88,41 @@ func authMiddleware(cmd *cobra.Command, projectRoot string, inTesting bool) erro
 		return nil
 	}
 
-	// Fail-closed uninitialized kernel hint: if projectRoot is empty or uninitialized,
-	// guide the user to run system init instead of failing with missing account schema.
+	if err := ensureKernelInitializedForAuth(projectRoot); err != nil {
+		return err
+	}
+
+	rawAuthInput := zqkenv.APIKey().Get()
+	credPath := authcred.ResolveCredentialPath(projectRoot)
+	fileToken, err := loadFileCredentialToken(rawAuthInput, credPath, projectRoot)
+	if err != nil {
+		return err
+	}
+	if rawAuthInput == "" && fileToken == "" {
+		return errfmt.Errorf("unauthorized: missing token in ~/%s/credentials or %s", paths.ProjectDataDir, zqkenv.APIKey())
+	}
+
+	authPrincipalCandidate := rawAuthInput
+	if authPrincipalCandidate == "" {
+		authPrincipalCandidate = fileToken
+	}
+
+	resolvedAccountID, err := resolveAuthAccountID(ctx, cmd, projectRoot, authPrincipalCandidate, rawAuthInput, fileToken)
+	if err != nil {
+		return err
+	}
+
+	secCtx, err := resolveSecurityContextWithForeignCredFallback(projectRoot, resolvedAccountID, rawAuthInput, credPath)
+	if err != nil {
+		return err
+	}
+
+	cmd.SetContext(pkgctx.WithSecurityContext(ctx, secCtx))
+	authcred.WriteIdentityStatus(projectRoot, authcred.SnapshotFromSecurityContext(secCtx, nil))
+	return nil
+}
+
+func ensureKernelInitializedForAuth(projectRoot string) error {
 	exe := brand.ExecutableName()
 	if projectRoot == "" {
 		return errfmt.Errorf("kernel not initialized: run '%s system init' to initialize project kernel", exe)
@@ -99,79 +133,79 @@ func authMiddleware(cmd *cobra.Command, projectRoot string, inTesting bool) erro
 	if specErr := authcred.RequireRBACSpecs(projectRoot); specErr != nil {
 		return errfmt.Errorf("kernel not initialized: run '%s system init' to initialize project kernel (failed to load account schema: %v)", exe, specErr)
 	}
-
-	rawAuthInput := zqkenv.APIKey().Get()
-	credPath := authcred.ResolveCredentialPath(projectRoot)
-	var fileToken string
-	if rawAuthInput == "" {
-		resolvedToken, _, credErr := authcred.ResolveFileCredential(credPath, projectRoot)
-		if credErr != nil {
-			if hint := authcred.RecoveryHintForCredentialError(credErr); hint != "" && !strings.Contains(credErr.Error(), "auth rebind") {
-				return errfmt.Newf("%v (%s)", credErr, hint)
-			}
-			return credErr
-		}
-		fileToken = resolvedToken
-	}
-
-	if rawAuthInput == "" && fileToken == "" {
-		return errfmt.Errorf("unauthorized: missing token in ~/%s/credentials or %s", paths.ProjectDataDir, zqkenv.APIKey())
-	}
-
-	// Inject SecurityContext for the CLI processor
-	authPrincipalCandidate := rawAuthInput
-	if authPrincipalCandidate == "" {
-		authPrincipalCandidate = fileToken
-	}
-
-	var resolvedAccountID string
-	if authcred.LooksLikeSessionToken(authPrincipalCandidate) {
-		acc, err := resolveSessionAccountID(ctx, cmd, projectRoot, authPrincipalCandidate)
-		if err != nil {
-			return err
-		}
-		resolvedAccountID = acc
-	} else if authcred.LooksLikeIssuedAPIKey(authPrincipalCandidate) {
-		// POL-AGENT-API-KEY-001: opaque API keys resolve via keystore fingerprint.
-		match, resolveErr := authcred.ResolveAPIKey(projectRoot, authPrincipalCandidate)
-		if resolveErr != nil {
-			return errfmt.Errorf("unauthorized: invalid API key (not an ACC-* id and no keystore match); see POL-AGENT-API-KEY-001")
-		}
-		resolvedAccountID = match.AccountID
-	} else if rawAuthInput == "" && strings.HasPrefix(fileToken, "ACC-") {
-		// Verified file-backed credential envelope / home credentials.
-		resolvedAccountID = fileToken
-	} else {
-		return errfmt.Errorf("unauthorized: invalid API key — bare account ID %q cannot be used directly in %s; supply an issued API key or session token", authPrincipalCandidate, zqkenv.APIKey())
-	}
-
-	secCtx, err := resolveSecurityContext(projectRoot, resolvedAccountID)
-	if err != nil {
-		// Fallback to local system account ONLY if the credentials came from a global/home file
-		// (~/<brand>/credentials) and that foreign account does not exist in this project,
-		// but this project has its own ACC-SYSTEM (COMMUNITY_FIRST_RUN: Leftover ~/.zqk/credentials must not block an empty directory).
-		if rawAuthInput == "" && credPath != paths.CredentialsPath(projectRoot) && authcred.HasAccountInIndex(projectRoot, pkgctx.SystemAccountID) {
-			if sysCtx, sysErr := resolveSecurityContext(projectRoot, pkgctx.SystemAccountID); sysErr == nil {
-				secCtx = sysCtx
-				err = nil
-				// Self-heal: persist a signed local credentials envelope so future invocations hit authenticated project credentials directly.
-				localCred := paths.CredentialsPath(projectRoot)
-				if !fileutil.Exists(localCred) {
-					_ = authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0)
-				}
-			}
-		}
-		if err != nil {
-			return err
-		}
-	}
-
-	// WARNING: We cannot use context.WithValue on cmd.Context() directly if it's already set by cobra,
-	// but cmd.SetContext allows overriding it.
-	cmd.SetContext(pkgctx.WithSecurityContext(ctx, secCtx))
-	authcred.WriteIdentityStatus(projectRoot, authcred.SnapshotFromSecurityContext(secCtx, nil))
-
 	return nil
+}
+
+func loadFileCredentialToken(rawAuthInput, credPath, projectRoot string) (string, error) {
+	if rawAuthInput != "" {
+		return "", nil
+	}
+	resolvedToken, _, credErr := authcred.ResolveFileCredential(credPath, projectRoot)
+	if credErr != nil {
+		if hint := authcred.RecoveryHintForCredentialError(credErr); hint != "" && !strings.Contains(credErr.Error(), "auth rebind") {
+			return "", errfmt.Newf("%v (%s)", credErr, hint)
+		}
+		return "", credErr
+	}
+	return resolvedToken, nil
+}
+
+func resolveAuthAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, authPrincipalCandidate, rawAuthInput, fileToken string) (string, error) {
+	type accountResolve struct {
+		id  string
+		err error
+	}
+	result := when.Result[accountResolve]().
+		When(func() bool { return authcred.LooksLikeSessionToken(authPrincipalCandidate) }).
+		Then(func() accountResolve {
+			acc, err := resolveSessionAccountID(ctx, cmd, projectRoot, authPrincipalCandidate)
+			return accountResolve{id: acc, err: err}
+		}).
+		OrElseWhen(func() bool { return authcred.LooksLikeIssuedAPIKey(authPrincipalCandidate) }).
+		Then(func() accountResolve {
+			// POL-AGENT-API-KEY-001: opaque API keys resolve via keystore fingerprint.
+			match, resolveErr := authcred.ResolveAPIKey(projectRoot, authPrincipalCandidate)
+			if resolveErr != nil {
+				return accountResolve{err: errfmt.Errorf("unauthorized: invalid API key (not an ACC-* id and no keystore match); see POL-AGENT-API-KEY-001")}
+			}
+			return accountResolve{id: match.AccountID}
+		}).
+		OrElseWhen(func() bool { return rawAuthInput == "" && strings.HasPrefix(fileToken, "ACC-") }).
+		Then(func() accountResolve {
+			// Verified file-backed credential envelope / home credentials.
+			return accountResolve{id: fileToken}
+		}).
+		OrElse(func() accountResolve {
+			return accountResolve{err: errfmt.Errorf("unauthorized: invalid API key — bare account ID %q cannot be used directly in %s; supply an issued API key or session token", authPrincipalCandidate, zqkenv.APIKey())}
+		}).
+		Run()
+	return result.id, result.err
+}
+
+func resolveSecurityContextWithForeignCredFallback(projectRoot, resolvedAccountID, rawAuthInput, credPath string) (*pkgctx.SecurityContext, error) {
+	secCtx, err := resolveSecurityContext(projectRoot, resolvedAccountID)
+	if err == nil {
+		return secCtx, nil
+	}
+	// Fallback to local system account ONLY if the credentials came from a global/home file
+	// (~/<brand>/credentials) and that foreign account does not exist in this project,
+	// but this project has its own ACC-SYSTEM (COMMUNITY_FIRST_RUN: Leftover ~/.zqk/credentials must not block an empty directory).
+	if rawAuthInput != "" || credPath == paths.CredentialsPath(projectRoot) || !authcred.HasAccountInIndex(projectRoot, pkgctx.SystemAccountID) {
+		return nil, err
+	}
+	sysCtx, sysErr := resolveSecurityContext(projectRoot, pkgctx.SystemAccountID)
+	if sysErr != nil {
+		return nil, err
+	}
+	// Self-heal: persist a signed local credentials envelope so future invocations hit authenticated project credentials directly.
+	localCred := paths.CredentialsPath(projectRoot)
+	if !fileutil.Exists(localCred) {
+		if writeErr := authcred.WriteSignedCredential(localCred, projectRoot, pkgctx.SystemAccountID, 0); writeErr != nil {
+			// Auth still succeeds via ACC-SYSTEM; local envelope can be retried on the next invocation.
+			_ = writeErr
+		}
+	}
+	return sysCtx, nil
 }
 
 type sessionAccountHit struct {
@@ -274,7 +308,7 @@ func resolveSecurityContext(projectRoot string, rawAccountID string) (*pkgctx.Se
 		return nil, err
 	}
 	roles := acc.Roles
-	boundPersona := firstNonEmpty(explicitPersona, acc.PersonaRef, acc.Persona, firstString(acc.PersonaRefs))
+	boundPersona := firstNonEmpty(explicitPersona, acc.PersonaRef, acc.Persona, firstNonEmpty(acc.PersonaRefs...))
 
 	if len(roles) == 0 || boundPersona == "" {
 		return nil, errfmt.Errorf("unauthorized: account %s is not RBAC-ready (need roles + persona_ref; CRI-ACCOUNT-RBAC-READY)", accountID)
@@ -305,10 +339,5 @@ func firstNonEmpty(vals ...string) string {
 }
 
 func firstString(vals []string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	return firstNonEmpty(vals...)
 }

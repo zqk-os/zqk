@@ -211,6 +211,23 @@ func isLikelyWriteOperation(commandPath string) bool {
 	return false
 }
 
+// passesConfigAndWritePolicy reports whether a discovered command path may appear in the
+// MCP catalog under the active ServerConfig and security context. Deny reasons from the
+// underlying checkers are retained for future diagnostic hooks without polluting the catalog.
+func passesConfigAndWritePolicy(commandPath string, config *ServerConfig, secCtx any) bool {
+	allowed, allowReason := isCommandAllowedWithConfig(commandPath, config, secCtx)
+	if !allowed {
+		_ = allowReason
+		return false
+	}
+	writeAllowed, writeReason := isWriteOperationAllowedWithConfig(commandPath, config, secCtx)
+	if !writeAllowed {
+		_ = writeReason
+		return false
+	}
+	return true
+}
+
 // filterCommandsByConfig filters commands based on config security settings
 func filterCommandsByConfig(commands []*DiscoveredCommand, config *ServerConfig, secCtx any) []*DiscoveredCommand {
 	if config == nil {
@@ -230,26 +247,13 @@ func filterCommandsByConfig(commands []*DiscoveredCommand, config *ServerConfig,
 
 	// First, apply config filtering (blocked, exposed, write_operations)
 	for _, cmd := range commands {
-		// Check if command is allowed (passes config for command group normalization)
-		allowed, _ := isCommandAllowedWithConfig(cmd.Path, config, secCtx)
-		if !allowed {
-			// Skip blocked commands
+		if !passesConfigAndWritePolicy(cmd.Path, config, secCtx) {
 			continue
 		}
 
-		// Check if write operation is allowed
-		writeAllowed, _ := isWriteOperationAllowedWithConfig(cmd.Path, config, secCtx)
-		if !writeAllowed {
-			// Skip write operations that aren't allowed
-			continue
-		}
-
-		// Filter subcommands recursively (this part remains the same)
-		filteredSubcommands := []*DiscoveredCommand{}
+		filteredSubcommands := make([]*DiscoveredCommand, 0, len(cmd.Subcommands))
 		for _, subCmd := range cmd.Subcommands {
-			subAllowed, _ := isCommandAllowedWithConfig(subCmd.Path, config, secCtx)
-			subWriteAllowed, _ := isWriteOperationAllowedWithConfig(subCmd.Path, config, secCtx)
-			if subAllowed && subWriteAllowed {
+			if passesConfigAndWritePolicy(subCmd.Path, config, secCtx) {
 				filteredSubcommands = append(filteredSubcommands, subCmd)
 			}
 		}
