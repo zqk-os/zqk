@@ -117,162 +117,204 @@ func NewAuthRebindCmd() *cobra.Command {
 	return rebindCmd
 }
 
-func runAuthRebind(cmd *cobra.Command, _ []string) error {
+type authRebindOptions struct {
+	dryRun          bool
+	confirmed       bool
+	accountFlag     string
+	reissueKeystore bool
+	reason          string
+}
+
+func parseAuthRebindOptions(cmd *cobra.Command) (authRebindOptions, error) {
+	dryRun, err := cmd.Flags().GetBool(authRebindFlagDryRun)
+	if err != nil {
+		return authRebindOptions{}, err
+	}
+	confirmFlag, err := cmd.Flags().GetBool(authRebindFlagConfirm)
+	if err != nil {
+		return authRebindOptions{}, err
+	}
+	yesFlag, err := cmd.Flags().GetBool(authRebindFlagYes)
+	if err != nil {
+		return authRebindOptions{}, err
+	}
+	accountFlag, err := cmd.Flags().GetString(authRebindFlagAccount)
+	if err != nil {
+		return authRebindOptions{}, err
+	}
+	reissueKeystore, err := cmd.Flags().GetBool(authRebindFlagReissueKeystore)
+	if err != nil {
+		return authRebindOptions{}, err
+	}
+	reason, err := cmd.Flags().GetString(authRebindFlagReason)
+	if err != nil {
+		return authRebindOptions{}, err
+	}
+	return authRebindOptions{
+		dryRun:          dryRun,
+		confirmed:       confirmFlag || yesFlag,
+		accountFlag:     accountFlag,
+		reissueKeystore: reissueKeystore,
+		reason:          strings.TrimSpace(reason),
+	}, nil
+}
+
+func resolveRebindProjectRoot() (string, error) {
 	projectRoot := cli.ResolveProjectRoot(".")
 	if projectRoot == EmptyValue {
-		return errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
+		return EmptyValue, errfmt.Errorf("project root not found (run from project dir or set %s)", zqkenv.ProjectRoot().Name())
 	}
 	if _, statErr := fileutil.Stat(paths.ProjectDataDirPath(projectRoot)); statErr != nil {
-		return errfmt.Errorf("kernel not initialized: run '%s' first", paths.CLIUsage("system", "init"))
+		return EmptyValue, errfmt.Errorf("kernel not initialized: run '%s' first", paths.CLIUsage("system", "init"))
 	}
 	if specErr := authcred.RequireRBACSpecs(projectRoot); specErr != nil {
-		return errfmt.Errorf("kernel not initialized: failed to load account schema: %v", specErr)
+		return EmptyValue, errfmt.Errorf("kernel not initialized: failed to load account schema: %v", specErr)
 	}
+	return projectRoot, nil
+}
 
-	dryRun, _ := cmd.Flags().GetBool(authRebindFlagDryRun)
-	confirmFlag, _ := cmd.Flags().GetBool(authRebindFlagConfirm)
-	yesFlag, _ := cmd.Flags().GetBool(authRebindFlagYes)
-	accountFlag, _ := cmd.Flags().GetString(authRebindFlagAccount)
-	reissueKeystore, _ := cmd.Flags().GetBool(authRebindFlagReissueKeystore)
-	reason, _ := cmd.Flags().GetString(authRebindFlagReason)
-	confirmed := confirmFlag || yesFlag
+func runAuthRebind(cmd *cobra.Command, _ []string) error {
+	projectRoot, err := resolveRebindProjectRoot()
+	if err != nil {
+		return err
+	}
+	opts, err := parseAuthRebindOptions(cmd)
+	if err != nil {
+		return err
+	}
 
 	credPath := paths.CredentialsPath(projectRoot)
 	insp := inspectProjectCredential(credPath, projectRoot)
 	localProjectID := authcred.ReadProjectID(projectRoot)
 	newRootHashPrefix := shortDigestPrefix(authcred.ProjectRootHash(projectRoot))
 
-	accountID, err := resolveRebindAccountID(projectRoot, accountFlag, insp.existingAccountID)
+	accountID, err := resolveRebindAccountID(projectRoot, opts.accountFlag, insp.existingAccountID)
 	if err != nil {
 		return err
 	}
 
-	keystoreAction := rebindKeystoreKeep
-	if reissueKeystore {
-		keystoreAction = rebindKeystoreReissue
-	} else if !authcred.HasCredentialSigningKey() {
-		keystoreAction = rebindKeystoreCreate
+	keystoreAction := resolveKeystoreAction(opts.reissueKeystore)
+	baseReport := authRebindReport{
+		DryRun:            opts.dryRun,
+		ProjectRoot:       projectRoot,
+		CredentialsPath:   credPath,
+		CurrentState:      insp.state,
+		AccountID:         accountID,
+		OldProjectID:      insp.oldProjectID,
+		OldRootHashPrefix: insp.oldRootHashPrefix,
+		NewRootHashPrefix: newRootHashPrefix,
+		KeystoreAction:    keystoreAction,
+		Reason:            opts.reason,
 	}
 
 	// Idempotent no-op when credentials are already bound to this workspace's project ID,
 	// signed by the active key, targeting the same account, and no keystore reissue was requested.
 	if insp.state == rebindStateValidProjectID && keystoreAction == rebindKeystoreKeep && insp.existingAccountID == accountID {
-		report := authRebindReport{
-			Action:            rebindActionNoop,
-			Status:            rebindStatusAlreadyBound,
-			Changed:           false,
-			DryRun:            dryRun,
-			ProjectRoot:       projectRoot,
-			CredentialsPath:   credPath,
-			CurrentState:      insp.state,
-			AccountID:         accountID,
-			OldProjectID:      insp.oldProjectID,
-			NewProjectID:      localProjectID,
-			OldRootHashPrefix: insp.oldRootHashPrefix,
-			NewRootHashPrefix: newRootHashPrefix,
-			KeystoreAction:    keystoreAction,
-			Reason:            strings.TrimSpace(reason),
-		}
-		return writeAuthRebindReport(cmd, report)
+		baseReport.Action = rebindActionNoop
+		baseReport.Status = rebindStatusAlreadyBound
+		baseReport.NewProjectID = localProjectID
+		return writeAuthRebindReport(cmd, baseReport)
 	}
 
-	if dryRun {
-		previewProjectID := localProjectID
-		if previewProjectID == EmptyValue {
-			previewProjectID = "(will generate new zqkproj-* id)"
-		}
-		confirmCmd := paths.CLIUsage("auth", "rebind", "--confirm")
-		if reissueKeystore {
-			confirmCmd = paths.CLIUsage("auth", "rebind", "--reissue-keystore", "--confirm")
-		}
-		report := authRebindReport{
-			Action:            rebindActionWouldRebind,
-			Status:            rebindStatusDryRun,
-			Changed:           false,
-			DryRun:            true,
-			ProjectRoot:       projectRoot,
-			CredentialsPath:   credPath,
-			CurrentState:      insp.state,
-			AccountID:         accountID,
-			OldProjectID:      insp.oldProjectID,
-			NewProjectID:      previewProjectID,
-			OldRootHashPrefix: insp.oldRootHashPrefix,
-			NewRootHashPrefix: newRootHashPrefix,
-			KeystoreAction:    keystoreAction,
-			AuditLogPath:      paths.AuthRebindAuditLogPath(projectRoot),
-			Reason:            strings.TrimSpace(reason),
-			NextSteps:         []string{fmt.Sprintf("Run '%s' to apply this credential rebind.", confirmCmd)},
-		}
-		return writeAuthRebindReport(cmd, report)
+	if opts.dryRun {
+		return writeAuthRebindReport(cmd, buildDryRunRebindReport(baseReport, projectRoot, localProjectID, opts.reissueKeystore))
 	}
 
-	if !confirmed {
+	if !opts.confirmed {
 		if err := requireInteractiveRebindConfirmation(cmd.InOrStdin(), cmd.ErrOrStderr(), projectRoot); err != nil {
 			return err
 		}
 	}
 
+	appliedReport, err := applyAuthRebind(cmd, baseReport, projectRoot, credPath, accountID, keystoreAction)
+	if err != nil {
+		return err
+	}
+	return writeAuthRebindReport(cmd, appliedReport)
+}
+
+func resolveKeystoreAction(reissueKeystore bool) string {
+	if reissueKeystore {
+		return rebindKeystoreReissue
+	}
+	if !authcred.HasCredentialSigningKey() {
+		return rebindKeystoreCreate
+	}
+	return rebindKeystoreKeep
+}
+
+func buildDryRunRebindReport(report authRebindReport, projectRoot, localProjectID string, reissueKeystore bool) authRebindReport {
+	previewProjectID := localProjectID
+	if previewProjectID == EmptyValue {
+		previewProjectID = "(will generate new zqkproj-* id)"
+	}
+	confirmCmd := paths.CLIUsage("auth", "rebind", "--confirm")
+	if reissueKeystore {
+		confirmCmd = paths.CLIUsage("auth", "rebind", "--reissue-keystore", "--confirm")
+	}
+	report.Action = rebindActionWouldRebind
+	report.Status = rebindStatusDryRun
+	report.DryRun = true
+	report.NewProjectID = previewProjectID
+	report.AuditLogPath = paths.AuthRebindAuditLogPath(projectRoot)
+	report.NextSteps = []string{fmt.Sprintf("Run '%s' to apply this credential rebind.", confirmCmd)}
+	return report
+}
+
+func applyAuthRebind(
+	cmd *cobra.Command,
+	report authRebindReport,
+	projectRoot, credPath, accountID, keystoreAction string,
+) (authRebindReport, error) {
 	if keystoreAction == rebindKeystoreReissue {
 		if _, err := authcred.RotateCredentialSigningKey(); err != nil {
-			return errfmt.Newf("reissue credential signing key").Wrap(err)
+			return authRebindReport{}, errfmt.Newf("reissue credential signing key").Wrap(err)
 		}
 	} else {
 		if _, err := authcred.EnsureCredentialSigningKey(); err != nil {
-			return errfmt.Newf("ensure credential signing key").Wrap(err)
+			return authRebindReport{}, errfmt.Newf("ensure credential signing key").Wrap(err)
 		}
 	}
 
 	newProjectID, err := authcred.EnsureProjectID(projectRoot)
 	if err != nil {
-		return errfmt.Newf("ensure stable project_id").Wrap(err)
+		return authRebindReport{}, errfmt.Newf("ensure stable project_id").Wrap(err)
 	}
 	if err := authcred.WriteSignedCredential(credPath, projectRoot, accountID, 0); err != nil {
-		return errfmt.Newf("write rebound credential envelope").Wrap(err)
+		return authRebindReport{}, errfmt.Newf("write rebound credential envelope").Wrap(err)
 	}
 	// Fail-closed self-verification immediately after writing.
 	if _, verifyErr := authcred.VerifyCredentialEnvelope(authcred.ReadCredentialToken(credPath), projectRoot); verifyErr != nil {
-		return errfmt.Newf("post-rebind credential verification failed").Wrap(verifyErr)
+		return authRebindReport{}, errfmt.Newf("post-rebind credential verification failed").Wrap(verifyErr)
 	}
 
 	auditRec := authRebindAuditRecord{
 		Timestamp:         time.Now().UTC().Format(time.RFC3339),
 		EventType:         authRebindAuditEventType,
 		ProjectRoot:       projectRoot,
-		PreviousState:     insp.state,
+		PreviousState:     report.CurrentState,
 		AccountID:         accountID,
-		OldProjectID:      insp.oldProjectID,
+		OldProjectID:      report.OldProjectID,
 		NewProjectID:      newProjectID,
-		OldRootHashPrefix: insp.oldRootHashPrefix,
-		NewRootHashPrefix: newRootHashPrefix,
+		OldRootHashPrefix: report.OldRootHashPrefix,
+		NewRootHashPrefix: report.NewRootHashPrefix,
 		KeystoreAction:    keystoreAction,
-		Reason:            strings.TrimSpace(reason),
+		Reason:            report.Reason,
 	}
 	auditPath, auditErr := appendAuthRebindAuditRecord(projectRoot, auditRec)
 	if auditErr != nil {
-		return errfmt.Newf("record credential rebind audit entry").Wrap(auditErr)
+		return authRebindReport{}, errfmt.Newf("record credential rebind audit entry").Wrap(auditErr)
 	}
-	journalRecorded := recordAuthRebindChangeJournal(cmd, projectRoot, auditRec)
 
-	report := authRebindReport{
-		Action:            rebindActionRebound,
-		Status:            rebindStatusSuccess,
-		Changed:           true,
-		DryRun:            false,
-		ProjectRoot:       projectRoot,
-		CredentialsPath:   credPath,
-		CurrentState:      insp.state,
-		AccountID:         accountID,
-		OldProjectID:      insp.oldProjectID,
-		NewProjectID:      newProjectID,
-		OldRootHashPrefix: insp.oldRootHashPrefix,
-		NewRootHashPrefix: newRootHashPrefix,
-		KeystoreAction:    keystoreAction,
-		AuditLogPath:      auditPath,
-		AuditRecorded:     true,
-		JournalRecorded:   journalRecorded,
-		Reason:            strings.TrimSpace(reason),
-	}
-	return writeAuthRebindReport(cmd, report)
+	report.Action = rebindActionRebound
+	report.Status = rebindStatusSuccess
+	report.Changed = true
+	report.DryRun = false
+	report.NewProjectID = newProjectID
+	report.AuditLogPath = auditPath
+	report.AuditRecorded = true
+	report.JournalRecorded = recordAuthRebindChangeJournal(cmd, projectRoot, auditRec)
+	return report, nil
 }
 
 func inspectProjectCredential(credPath, projectRoot string) credentialInspection {
@@ -363,7 +405,9 @@ func requireInteractiveRebindConfirmation(in io.Reader, out io.Writer, projectRo
 
 func promptRebindConfirmation(in io.Reader, out io.Writer, projectRoot string) error {
 	if out != nil {
-		_, _ = fmt.Fprintf(out, "Rebind credentials for %s? Type %q to confirm: ", projectRoot, authRebindConfirmWord)
+		if _, writeErr := fmt.Fprintf(out, "Rebind credentials for %s? Type %q to confirm: ", projectRoot, authRebindConfirmWord); writeErr != nil {
+			return errfmt.Newf("write rebind prompt").Wrap(writeErr)
+		}
 	}
 	reader := bufio.NewReader(in)
 	line, readErr := reader.ReadString('\n')
@@ -403,7 +447,9 @@ func appendAuthRebindAuditRecord(projectRoot string, rec authRebindAuditRecord) 
 		return EmptyValue, err
 	}
 	if _, writeErr := f.Write(line); writeErr != nil {
-		_ = f.Close()
+		if closeErr := f.Close(); closeErr != nil {
+			return EmptyValue, errors.Join(writeErr, closeErr)
+		}
 		return EmptyValue, writeErr
 	}
 	if closeErr := f.Close(); closeErr != nil {
@@ -416,31 +462,13 @@ func recordAuthRebindChangeJournal(cmd *cobra.Command, projectRoot string, rec a
 	if _, err := fileutil.Stat(filepath.Join(projectRoot, paths.ProcessDir)); err != nil {
 		return false
 	}
-	var sp storage.ObjectStorageProvider
-	for c := cmd; c != nil; c = c.Parent() {
-		if p := cli.GetStorageProvider(c.Context()); p != nil {
-			if typed, ok := p.(storage.ObjectStorageProvider); ok {
-				sp = typed
-				break
-			}
-		}
-	}
-	if sp == nil {
-		if cached, ok := cli.GetObjectStorageForProjectRoot(projectRoot); ok {
-			sp = cached
-		}
-	}
-	if sp == nil {
-		localStore, err := storage.NewFileObjectStorage(projectRoot)
-		if err != nil || localStore == nil {
-			return false
-		}
-		defer func() { _ = localStore.Close() }()
-		sp = localStore
-	}
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	sp, err := cli.GetObjectStorageForCommand(cmd, projectRoot)
+	if err != nil || sp == nil {
+		return false
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
 	diffSummary := fmt.Sprintf(

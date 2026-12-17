@@ -564,6 +564,43 @@ func ReapAgedMetrics(projectRoot string, maxAge time.Duration, dryRun bool) (int
 	return stats.count, stats.reclaimedBytes, stats.reaped, nil
 }
 
+func buildAncestorPIDSet(procs []procEntry, selfPID int) map[int]struct{} {
+	ppidMap := make(map[int]int, len(procs))
+	for _, p := range procs {
+		ppidMap[p.pid] = p.ppid
+	}
+	selfAncestors := make(map[int]struct{}, 16)
+	curr := selfPID
+	for curr > 1 {
+		selfAncestors[curr] = struct{}{}
+		parent, ok := ppidMap[curr]
+		if !ok || parent <= 0 || parent == curr {
+			break
+		}
+		curr = parent
+	}
+	return selfAncestors
+}
+
+func isProtectedReaperPID(pid, selfPID int, selfAncestors map[int]struct{}, activePIDs map[int]string) bool {
+	if pid <= 1 || pid == selfPID {
+		return true
+	}
+	if _, isAncestor := selfAncestors[pid]; isAncestor || process.IsAncestorPID(pid, selfPID) {
+		return true
+	}
+	_, isActiveDaemon := activePIDs[pid]
+	return isActiveDaemon
+}
+
+func terminateOrphanPID(pid int) {
+	signalProcessBestEffort(pid, syscall.SIGTERM)
+	time.Sleep(150 * time.Millisecond)
+	if isProcessAliveHook(pid) {
+		signalProcessBestEffort(pid, syscall.SIGKILL)
+	}
+}
+
 // ReapOrphanedProcesses detects and terminates orphaned zqk processes whose parent has died (PPID == 1)
 // that belong to projectRoot. Active daemons holding singleton locks, the Overseer, and the current
 // process/ancestors are explicitly protected.
@@ -592,44 +629,11 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 	var count int
 	var reaped []string
 	alreadyReaped := make(map[int]struct{})
-
-	// Build self process ancestor lookup from the process table snapshot
-	ppidMap := make(map[int]int, len(procs))
-	for _, p := range procs {
-		ppidMap[p.pid] = p.ppid
-	}
-	selfAncestors := make(map[int]struct{}, 16)
-	curr := selfPID
-	for curr > 1 {
-		selfAncestors[curr] = struct{}{}
-		parent, ok := ppidMap[curr]
-		if !ok || parent <= 0 || parent == curr {
-			break
-		}
-		curr = parent
-	}
+	selfAncestors := buildAncestorPIDSet(procs, selfPID)
 
 	for _, p := range procs {
 		pid := p.pid
-		if pid <= 1 || pid == selfPID {
-			continue
-		}
-
-		// Only processes whose parent has terminated and been reparented to 1 are orphans
-		if p.ppid != 1 {
-			continue
-		}
-
-		// Never touch current process ancestors
-		if _, isAncestor := selfAncestors[pid]; isAncestor {
-			continue
-		}
-		if process.IsAncestorPID(pid, selfPID) {
-			continue
-		}
-
-		// Never touch actively held daemons (overseer, steward, scheduler, etc.)
-		if _, isActiveDaemon := activePIDs[pid]; isActiveDaemon {
+		if p.ppid != 1 || isProtectedReaperPID(pid, selfPID, selfAncestors, activePIDs) {
 			continue
 		}
 
@@ -641,10 +645,7 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 
 		// Verify that this process strictly belongs to this project root via exact command-line matching
 		cmdLine, errCmd := getCommandLineHook(pid)
-		if errCmd != nil || strings.TrimSpace(cmdLine) == "" {
-			continue
-		}
-		if !process.CmdLineBelongsToProjectRoot(cmdLine, "", cleanRoot) {
+		if errCmd != nil || strings.TrimSpace(cmdLine) == "" || !process.CmdLineBelongsToProjectRoot(cmdLine, "", cleanRoot) {
 			continue
 		}
 
@@ -657,15 +658,7 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 			continue
 		}
 
-		// Live termination: attempt graceful SIGTERM first
-		_ = killProcessHook(pid, syscall.SIGTERM)
-		time.Sleep(150 * time.Millisecond)
-
-		// If still alive, escalate to SIGKILL
-		if isProcessAliveHook(pid) {
-			_ = killProcessHook(pid, syscall.SIGKILL)
-		}
-
+		terminateOrphanPID(pid)
 		reaped = append(reaped, label+" (terminated)")
 		alreadyReaped[pid] = struct{}{}
 		count++
@@ -700,7 +693,7 @@ func reapProjectLeasedWakeProcesses(
 
 	for _, lease := range leases {
 		pid := lease.PID
-		if pid <= 1 || pid == selfPID {
+		if isProtectedReaperPID(pid, selfPID, selfAncestors, activePIDs) {
 			continue
 		}
 		if _, done := alreadyReaped[pid]; done {
@@ -710,18 +703,10 @@ func reapProjectLeasedWakeProcesses(
 		if !process.SameCanonicalProjectRoot(lease.ProjectRoot, cleanRoot) {
 			continue
 		}
-		// Strict ancestor / interactive session isolation.
-		if _, isAncestor := selfAncestors[pid]; isAncestor || process.IsAncestorPID(pid, selfPID) {
-			continue
-		}
-		// Strict singleton daemon lock protection.
-		if _, isActiveDaemon := activePIDs[pid]; isActiveDaemon {
-			continue
-		}
 		// Dead process: prune stale lease file without counting as a live kill.
 		if !isProcessAliveHook(pid) {
 			if !dryRun {
-				_ = process.RemoveWakeLease(cleanRoot, pid)
+				removeWakeLeaseBestEffort(cleanRoot, pid)
 			}
 			continue
 		}
@@ -733,7 +718,7 @@ func reapProjectLeasedWakeProcesses(
 		liveStart := getProcessStartTimeHook(pid)
 		if !process.SameProcessStartTime(lease.StartTime, liveStart) {
 			if !dryRun {
-				_ = process.RemoveWakeLease(cleanRoot, pid)
+				removeWakeLeaseBestEffort(cleanRoot, pid)
 			}
 			continue
 		}
@@ -752,16 +737,24 @@ func reapProjectLeasedWakeProcesses(
 			continue
 		}
 
-		_ = killProcessHook(pid, syscall.SIGTERM)
-		time.Sleep(150 * time.Millisecond)
-		if isProcessAliveHook(pid) {
-			_ = killProcessHook(pid, syscall.SIGKILL)
-		}
-		_ = process.RemoveWakeLease(cleanRoot, pid)
+		terminateOrphanPID(pid)
+		removeWakeLeaseBestEffort(cleanRoot, pid)
 		reaped = append(reaped, label+" (terminated)")
 		alreadyReaped[pid] = struct{}{}
 		count++
 	}
 
 	return count, reaped
+}
+
+func removeWakeLeaseBestEffort(projectRoot string, pid int) {
+	if rmErr := process.RemoveWakeLease(projectRoot, pid); rmErr != nil {
+		return
+	}
+}
+
+func signalProcessBestEffort(pid int, sig syscall.Signal) {
+	if sigErr := killProcessHook(pid, sig); sigErr != nil {
+		return
+	}
 }
