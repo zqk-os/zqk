@@ -98,3 +98,37 @@ func TestUpdate_DraftPlanePathPreserved(t *testing.T) {
 		t.Fatalf("cache path=%s want draft plane %s", got.FilePath, draftPath)
 	}
 }
+
+func TestPersistCacheChanges_SkipsProtectedRepoRootInTest(t *testing.T) {
+	wd, err := fileutil.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoRoot, err := paths.ModuleRootFromPath(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		StopObjectIDCachePersistForTest("")
+	})
+	StopObjectIDCachePersistForTest("")
+
+	cache := NewObjectIDCache()
+	persistCacheChanges(cache, repoRoot, "protected repo root must be skipped")
+	if persistDirty.Load() {
+		t.Fatal("expected persistCacheChanges to skip protected repo root during test execution")
+	}
+	if cur, _ := persistRoot.Load().(string); cur == repoRoot {
+		t.Fatalf("expected persistRoot not to be bound to protected repo root %s", repoRoot)
+	}
+
+	// Defense-in-depth: even if persistRoot was bound to repoRoot before ZQK_TEST_ROOT changed,
+	// FlushPendingObjectIDCachePersist must not panic or write into protected repo state.
+	persistRoot.Store(repoRoot)
+	persistDirty.Store(true)
+	FlushPendingObjectIDCachePersist()
+	if persistDirty.Load() {
+		t.Fatal("expected FlushPendingObjectIDCachePersist to clear dirty flag without saving to protected repo root")
+	}
+}

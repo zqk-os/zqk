@@ -478,13 +478,17 @@ func (sc *ServeCoordinator) handleTimeout(serverCtx context.Context, writer *buf
 func (sc *ServeCoordinator) handleExplicitShutdown() error {
 	MarkSessionDisconnected(sc.server)
 
+	sc.server.shutdownMu.Lock()
+	reason := sc.server.shutdownReason
+	sc.server.shutdownMu.Unlock()
+
 	eventCtx := sc.server.getClientEventContext()
 	eventCtx.RecordEvent("disconnect", map[string]any{
 		objects.FieldKeyReason: "explicit_shutdown",
-		"details":              sc.server.shutdownReason,
+		"details":              reason,
 	})
 
-	sc.server.shutdownSequence(sc.server.shutdownReason)
+	sc.server.shutdownSequence(reason)
 	return nil
 }
 
