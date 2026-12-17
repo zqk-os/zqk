@@ -214,6 +214,14 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 		}
 	}
 
+	// Strip stream-segment chain envelope fields (entry_hash, prev_hash, signer)
+	// stamped by attachStreamChainFields on raw stream records before strict schema
+	// validation and stream_current persistence, unless declared by the kind spec
+	// or explicitly supplied by the caller.
+	if StreamStorageEnabledForKind(kind) {
+		stripStreamChainEnvelopeFields(existing, previousStateForJournal, updates, spec)
+	}
+
 	// Validate object (spec, lifecycle, references)
 	validateCtx := ctx
 	if len(updates) > 0 {
@@ -254,6 +262,26 @@ func (f *FileObjectStorage) mergeFileObjectUpdate(p *fileObjectUpdatePrep) error
 	p.existing = existing
 	p.updates = updates
 	return nil
+}
+
+// stripStreamChainEnvelopeFields removes transport-level stream chain envelope
+// fields (entry_hash, prev_hash, signer) from stream-backed records before
+// strict schema validation and stream_current persistence, preserving any key
+// that is either declared in the kind spec or explicitly supplied in updates.
+func stripStreamChainEnvelopeFields(existing, previous, updates map[string]any, spec *objects.Spec) {
+	envelopeKeys := [...]string{StreamFieldEntryHash, StreamFieldPrevHash, StreamFieldSigner}
+	for _, key := range envelopeKeys {
+		if _, callerSupplied := updates[key]; callerSupplied {
+			continue
+		}
+		if spec != nil && spec.ResolvedFields != nil {
+			if _, declared := spec.ResolvedFields[key]; declared {
+				continue
+			}
+		}
+		delete(existing, key)
+		delete(previous, key)
+	}
 }
 
 // hasNonEmptyMetadataValue reports whether obj[key] holds a non-nil, non-empty string
