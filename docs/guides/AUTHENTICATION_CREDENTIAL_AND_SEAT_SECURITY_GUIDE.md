@@ -207,6 +207,31 @@ zqk agent seat-worker --account-id ACC-SWARM-WORKER
 | `credential not found in keystore` | Expired, revoked, or non-matching token in `.zqk/process/keystore` | Check keystore YAML entry: verify `expires_at`, `revoked: false`, and SHA-256 hash match. |
 | `permission denied: doer seats cannot orchestrate peers (POL-AGENT-PLANNER-DOER-001)` | An agent with doer permissions attempted peer orchestration | Reassign role to a planner role (e.g. `cap_orchestrator`) or use a designated planner seat. |
 | `owner_ref is a prototype/test account and is not allowed in production` | An object declared a test account (e.g. `ACC-TEST-USER`) in production | Use a legitimate non-prototype production account (e.g. `ACC-LEAD-ENGINEER`). |
+| `project root mismatch (cross-project replay rejected)` or `project identity mismatch` | Legacy path-bound envelope after a directory rename/move, or credentials copied from another project | Preview with `zqk auth rebind --dry-run`, then rebind with `zqk auth rebind --confirm` (interactive TTYs can omit `--confirm` and type `rebind`). |
+| `out-of-tree signing key unavailable` or `invalid credential signature` | Repository cloned to a new machine or `$HOME/.zqk/keystore/cred_signing.key` lost/rotated | Run `zqk auth rebind --dry-run`, then `zqk auth rebind --confirm` (or `zqk auth rebind --reissue-keystore --confirm` for lost-keystore disaster recovery). |
+
+### 6.4 Path-Agnostic Project Credentials, Repository Relocation & Keystore Disaster Recovery
+
+Project credentials (`.zqk/credentials`) are signed HMAC-SHA256 v1 envelopes bound to a stable, init-generated project identifier persisted in `.zqk/project_id` (`zqkproj-<32-hex>`, mode `0600`) rather than the absolute filesystem path:
+
+- **Renaming or moving a repository:** Because `.zqk/project_id` moves with the workspace, renaming or relocating a project directory (`mv /a/proj /a/proj-renamed`) preserves kernel operation immediately with no manual intervention.
+- **Cross-project replay protection:** Copying `.zqk/credentials` from project A into project B still fails closed because project B has a different `.zqk/project_id` (or none at all).
+- **Upgrading legacy path-bound envelopes or clones (`zqk auth rebind`):**
+  1. Preview without modifying files or audit logs:
+     ```bash
+     zqk auth rebind --dry-run
+     ```
+  2. Apply interactively (prompts `Type "rebind" to confirm:`) or non-interactively in CI/automation:
+     ```bash
+     zqk auth rebind --confirm --reason "relocated workspace"
+     ```
+  - **Idempotency:** Running `zqk auth rebind` on a workspace already bound to its stable `.zqk/project_id` with the active signing key returns `action: noop` (`status: already_bound`, `changed: false`).
+  - **Auditability & zero secret leakage:** Each rebind records old and new project IDs, short root-hash prefixes, target account, keystore action, and reason in `.zqk/logs/auth_rebind_audit.jsonl` (mode `0600`) and the kernel change journal. Neither CLI output nor audit records ever emit raw signing keys or signed envelope tokens.
+- **Lost-keystore disaster recovery:** If `$HOME/.zqk/keystore/cred_signing.key` is lost or intentionally rotated on a workstation, run:
+  ```bash
+  zqk auth rebind --reissue-keystore --confirm --reason "keystore recovery"
+  ```
+  Existing CAS objects and journal history remain intact. Any other repositories on the same workstation that relied on the previous signing key can be rebound with `zqk auth rebind --confirm`.
 
 ---
 
