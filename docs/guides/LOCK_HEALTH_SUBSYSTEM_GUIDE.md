@@ -214,3 +214,10 @@ ZQK_ALLOW_FOREGROUND_GO_TEST=1 go test -v -timeout 30s -cover ./pkg/lockhealth
 
 ### Coverage Audit:
 Statement coverage stands at **95.4%**, covering all deterministic and real-time sweep branches, boundary conditions (`age == threshold` vs `age > threshold`), unreadable directory permissions, flock contention, dangling symlinks, and multi-goroutine concurrency races.
+
+---
+
+## 9. Wake Lease & Start-Time Verification Boundary
+
+While `pkg/lockhealth` sweeps ephemeral `.lock` files using non-blocking advisory flocks, headless wake subprocesses are tracked separately via JSON leases under `.zqk/agent-runtime/wake_leases/<pid>.json`. Those JSON lease files are preserved by lock sweeps as non-lock collateral and are instead managed by `pkg/process` and `pkg/resourcehygiene.ReapOrphanedProcesses`, which enforce exact canonical project-root equality, OS start-time matching (preventing recycled-PID termination), active singleton daemon exclusion, and ancestor session protection.
+

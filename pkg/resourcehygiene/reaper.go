@@ -50,6 +50,15 @@ var (
 	isProcessAliveHook = func(pid int) bool {
 		return syscallutil.IsProcessAlive(pid)
 	}
+	getProcessStartTimeHook = func(pid int) string {
+		return process.ProcessStartTime(pid)
+	}
+	nowReaperHook = func() time.Time {
+		return time.Now().UTC()
+	}
+	activeDaemonPIDsHook = func(projectRoot string) (map[string]int, error) {
+		return singleton.ActiveDaemonPIDs(projectRoot)
+	}
 )
 
 // ReapOrphanedTempFiles traverses .zqk looking for temp files older than threshold,
@@ -565,7 +574,7 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 	cleanRoot := filepath.Clean(projectRoot)
 
 	// Fetch all actively held daemon locks under projectRoot so legitimate daemons are never touched
-	activeDaemons, err := singleton.ActiveDaemonPIDs(cleanRoot)
+	activeDaemons, err := activeDaemonPIDsHook(cleanRoot)
 	if err != nil {
 		activeDaemons = make(map[string]int)
 	}
@@ -582,6 +591,7 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 	selfPID := os.Getpid()
 	var count int
 	var reaped []string
+	alreadyReaped := make(map[int]struct{})
 
 	// Build self process ancestor lookup from the process table snapshot
 	ppidMap := make(map[int]int, len(procs))
@@ -642,6 +652,7 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 		label := fmt.Sprintf("PID %d: %s", pid, base)
 		if dryRun {
 			reaped = append(reaped, label)
+			alreadyReaped[pid] = struct{}{}
 			count++
 			continue
 		}
@@ -656,8 +667,101 @@ func ReapOrphanedProcesses(projectRoot string, dryRun bool) (int, []string, erro
 		}
 
 		reaped = append(reaped, label+" (terminated)")
+		alreadyReaped[pid] = struct{}{}
 		count++
 	}
 
+	leasedCount, leasedReaped := reapProjectLeasedWakeProcesses(cleanRoot, selfPID, selfAncestors, activePIDs, alreadyReaped, dryRun)
+	count += leasedCount
+	reaped = append(reaped, leasedReaped...)
+
 	return count, reaped, nil
+}
+
+// reapProjectLeasedWakeProcesses inspects .zqk/agent-runtime/wake_leases/<pid>.json under cleanRoot
+// and terminates only expired headless wake PIDs that pass strict project-authority, ancestor,
+// singleton-daemon, and OS start-time verification.
+func reapProjectLeasedWakeProcesses(
+	cleanRoot string,
+	selfPID int,
+	selfAncestors map[int]struct{},
+	activePIDs map[int]string,
+	alreadyReaped map[int]struct{},
+	dryRun bool,
+) (int, []string) {
+	leases, err := process.ListWakeLeases(cleanRoot)
+	if err != nil || len(leases) == 0 {
+		return 0, nil
+	}
+
+	now := nowReaperHook()
+	var count int
+	var reaped []string
+
+	for _, lease := range leases {
+		pid := lease.PID
+		if pid <= 1 || pid == selfPID {
+			continue
+		}
+		if _, done := alreadyReaped[pid]; done {
+			continue
+		}
+		// Strict project-authority check: never signal a PID whose lease belongs to another root.
+		if !process.SameCanonicalProjectRoot(lease.ProjectRoot, cleanRoot) {
+			continue
+		}
+		// Strict ancestor / interactive session isolation.
+		if _, isAncestor := selfAncestors[pid]; isAncestor || process.IsAncestorPID(pid, selfPID) {
+			continue
+		}
+		// Strict singleton daemon lock protection.
+		if _, isActiveDaemon := activePIDs[pid]; isActiveDaemon {
+			continue
+		}
+		// Dead process: prune stale lease file without counting as a live kill.
+		if !isProcessAliveHook(pid) {
+			if !dryRun {
+				_ = process.RemoveWakeLease(cleanRoot, pid)
+			}
+			continue
+		}
+		// Active, unexpired wake leases are still legitimately running.
+		if !process.IsLeaseExpired(lease, now) {
+			continue
+		}
+		// Start-time verification (fail-closed against PID reuse).
+		liveStart := getProcessStartTimeHook(pid)
+		if !process.SameProcessStartTime(lease.StartTime, liveStart) {
+			if !dryRun {
+				_ = process.RemoveWakeLease(cleanRoot, pid)
+			}
+			continue
+		}
+
+		cmdLabel := strings.TrimSpace(lease.Command)
+		if cmdLabel == "" {
+			cmdLabel = "wake"
+		}
+		label := fmt.Sprintf("PID %d: wake-lease %s", pid, cmdLabel)
+		if conv := strings.TrimSpace(lease.ConversationID); conv != "" {
+			label = fmt.Sprintf("%s (conv=%s)", label, conv)
+		}
+		if dryRun {
+			reaped = append(reaped, label)
+			count++
+			continue
+		}
+
+		_ = killProcessHook(pid, syscall.SIGTERM)
+		time.Sleep(150 * time.Millisecond)
+		if isProcessAliveHook(pid) {
+			_ = killProcessHook(pid, syscall.SIGKILL)
+		}
+		_ = process.RemoveWakeLease(cleanRoot, pid)
+		reaped = append(reaped, label+" (terminated)")
+		alreadyReaped[pid] = struct{}{}
+		count++
+	}
+
+	return count, reaped
 }
