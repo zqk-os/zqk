@@ -234,6 +234,7 @@ Project credentials (`.zqk/credentials`) are signed HMAC-SHA256 v1 envelopes bou
   zqk auth rebind --reissue-keystore --confirm --reason "keystore recovery"
   ```
   Existing CAS objects and journal history remain intact. Any other repositories on the same workstation that relied on the previous signing key can be rebound with `zqk auth rebind --confirm`.
+- **Least-privilege per-seat agent accounts:** Run `zqk system agent-onboard` to provision and idempotently converge scoped non-admin per-seat accounts (`ROL-AGENT-SEAT`, without `write:*` or `admin`) in `.zqk/state/agent_seats.json` and reconcile active agent worker sessions off `ACC-SYSTEM`, clearing `AGENT-SEAT-WRITE-STAR-WARNING` in `zqk system check`.
 
 ---
 
