@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/config"
@@ -63,7 +64,10 @@ func RunCongruence(ctx context.Context, projectRoot string, storageProvider stor
 		Int("alerts", len(report.Alerts)).
 		Log()
 
-	maybeEmitAlertEvent(ctx, projectRoot, storageProvider, report, logger, opts.EmitEvents)
+	var bgWG sync.WaitGroup
+	defer bgWG.Wait()
+
+	maybeEmitAlertEvent(ctx, &bgWG, projectRoot, storageProvider, report, logger, opts.EmitEvents)
 
 	if jsonErr := WriteReportJSON(jsonPath, report, cacheStatus, integrity, fsProjectSnap); jsonErr != nil {
 		logging.Fluent(logger).Debug("Could not write report JSON").Path(jsonPath).WithError(jsonErr).Log()
@@ -72,7 +76,7 @@ func RunCongruence(ctx context.Context, projectRoot string, storageProvider stor
 	UpdateReportsIndex(reportDir, jsonPath, report, logger)
 	WriteDashboardSnapshot(reportDir, report, logger, fsProjectSnap)
 
-	ensureHighVolumeCacheAsync(ctx, projectRoot, storageProvider)
+	ensureHighVolumeCacheAsync(ctx, &bgWG, projectRoot, storageProvider)
 	recordCongruenceMetrics(projectRoot, report, fsProjectSnap, logger, opts.MetricsChunkRetentionDays)
 
 	return &Result{
@@ -219,20 +223,24 @@ func appendCongruenceAlerts(report *operational.CongruenceReport, integrity Proc
 	}
 }
 
-func maybeEmitAlertEvent(ctx context.Context, projectRoot string, storageProvider storage.ObjectStorageProvider, report *operational.CongruenceReport, logger logging.Logger, emitEvents bool) {
+func maybeEmitAlertEvent(ctx context.Context, wg *sync.WaitGroup, projectRoot string, storageProvider storage.ObjectStorageProvider, report *operational.CongruenceReport, logger logging.Logger, emitEvents bool) {
 	if emitEvents && len(report.Alerts) > 0 {
 		emitCtx := context.WithoutCancel(ctx)
+		wg.Add(1)
 		goroutinelabels.NewGoroutine("ocr_emit_alert_event", "emit congruence alert event to audit storage").
 			StartWithContext(emitCtx, func(bgCtx context.Context) error {
+				defer wg.Done()
 				EmitCongruenceAlertEvent(bgCtx, projectRoot, storageProvider, report, logger)
 				return nil
 			})
 	}
 }
 
-func ensureHighVolumeCacheAsync(ctx context.Context, projectRoot string, storageProvider storage.ObjectStorageProvider) {
+func ensureHighVolumeCacheAsync(ctx context.Context, wg *sync.WaitGroup, projectRoot string, storageProvider storage.ObjectStorageProvider) {
+	wg.Add(1)
 	goroutinelabels.NewGoroutine("ocr_hv_cache_ensure", "ensure high-volume event cache is ready for stream volume metrics").
 		StartWithContext(context.WithoutCancel(ctx), func(bgCtx context.Context) error {
+			defer wg.Done()
 			return storage.EnsureHighVolumeEventCacheReady(bgCtx, projectRoot, storageProvider, false)
 		})
 }
