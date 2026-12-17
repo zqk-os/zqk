@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	strutil "github.com/zqk-os/zqk/pkg/stringutil"
@@ -179,6 +180,25 @@ func AcquireDaemonLock(projectRoot string, daemonName string) (*DaemonLock, erro
 	}, nil
 }
 
+func closeLockFile(f *fileutil.File) {
+	if f == nil {
+		return
+	}
+	if closeErr := f.Close(); closeErr != nil {
+		logging.LogSwallowedError(closeErr)
+	}
+}
+
+func unlockAndCloseLockFile(f *fileutil.File) {
+	if f == nil {
+		return
+	}
+	if unlockErr := syscallutil.FileFlock(f, syscallutil.LockUn); unlockErr != nil {
+		logging.LogSwallowedError(unlockErr)
+	}
+	closeLockFile(f)
+}
+
 // openAndFlockForProject opens lockPath and acquires a non-blocking exclusive flock,
 // verifying inode identity so a concurrent Release() unlink never causes split-inode
 // two-owners races. If an existing lock is held by a foreign project (e.g. hardlinked
@@ -201,29 +221,20 @@ func openAndFlockForProject(lockPath, cleanRoot, cleanName string) (*fileutil.Fi
 			}
 			// Lock file was unlinked by a concurrent Release/reclaim before/as we locked it;
 			// release this orphaned inode and retry on the live path.
-			if unlockErr := syscallutil.FileFlock(f, syscallutil.LockUn); unlockErr != nil {
-				// unlock error on orphaned inode cleanup
-			}
-			if closeErr := f.Close(); closeErr != nil {
-				// close error on orphaned inode cleanup
-			}
+			unlockAndCloseLockFile(f)
 			runtime.Gosched()
 			continue
 		}
 
 		// If the inode was already unlinked by a releasing holder, retry on the fresh path.
 		if !fileutil.SameInode(lockPath, f) {
-			if closeErr := f.Close(); closeErr != nil {
-				// close error on unlinked inode retry
-			}
+			closeLockFile(f)
 			runtime.Gosched()
 			continue
 		}
 
 		meta := parseLockMetadata(f)
-		if closeErr := f.Close(); closeErr != nil {
-			// file close error during lock inspection
-		}
+		closeLockFile(f)
 
 		if !IsForeignLock(meta.ProjectRoot, cleanRoot) {
 			return nil, &ErrDaemonAlreadyRunning{
@@ -265,20 +276,13 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 		if fileutil.SameInode(lockPath, cur) {
 			return cur, nil
 		}
-		if unlockErr := syscallutil.FileFlock(cur, syscallutil.LockUn); unlockErr != nil {
-			// unlock error on orphaned foreign inode cleanup
-		}
-		if closeErr := cur.Close(); closeErr != nil {
-			// close error on orphaned foreign inode cleanup
-		}
+		unlockAndCloseLockFile(cur)
 		return nil, nil
 	}
 
 	curMeta := parseLockMetadata(cur)
 	stillSame := fileutil.SameInode(lockPath, cur)
-	if closeErr := cur.Close(); closeErr != nil {
-		// close error after foreign lock inspection
-	}
+	closeLockFile(cur)
 	if !stillSame {
 		return nil, nil
 	}
@@ -300,9 +304,7 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 	}
 	if flockErr2 := syscallutil.FileFlock(f2, syscallutil.LockEx|syscallutil.LockNB); flockErr2 != nil {
 		existingMeta := parseLockMetadata(f2)
-		if closeErr := f2.Close(); closeErr != nil {
-			// close error during foreign replace contention exit
-		}
+		closeLockFile(f2)
 		return nil, &ErrDaemonAlreadyRunning{
 			DaemonName:  cleanName,
 			ProjectRoot: cleanRoot,
@@ -311,12 +313,7 @@ func replaceForeignLockCoordinated(lockPath, cleanRoot, cleanName string) (*file
 		}
 	}
 	if !fileutil.SameInode(lockPath, f2) {
-		if unlockErr := syscallutil.FileFlock(f2, syscallutil.LockUn); unlockErr != nil {
-			// unlock error on split-inode foreign replace retry
-		}
-		if closeErr := f2.Close(); closeErr != nil {
-			// close error on split-inode foreign replace retry
-		}
+		unlockAndCloseLockFile(f2)
 		return nil, nil
 	}
 	return f2, nil
@@ -427,9 +424,7 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 			// Advisory lock is held by a live process: verify it is still the live inode and belongs to this project root.
 			same := fileutil.SameInode(lockPath, f)
 			meta := parseLockMetadata(f)
-			if closeErr := f.Close(); closeErr != nil {
-				// file close error on held-lock status probe
-			}
+			closeLockFile(f)
 			if !same {
 				continue
 			}
@@ -440,12 +435,7 @@ func IsDaemonRunning(projectRoot string, daemonName string) (bool, int, error) {
 		}
 
 		// Lock was acquired -> no active daemon holding it
-		if unlockErr := syscallutil.FileFlock(f, syscallutil.LockUn); unlockErr != nil {
-			// unlock failure on cleanup
-		}
-		if closeErr := f.Close(); closeErr != nil {
-			// file close error on free-lock status probe
-		}
+		unlockAndCloseLockFile(f)
 		return false, 0, nil
 	}
 	return false, 0, nil
