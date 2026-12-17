@@ -106,6 +106,16 @@ func ObserverTipsPath(projectRoot string) string {
 	return filepath.Join(StateDirPath(projectRoot), ObserverTipsFile)
 }
 
+// ObserverStreamDirPath returns the directory for opt-in redacted stream observer records (.zqk/streams/observer).
+func ObserverStreamDirPath(projectRoot string) string {
+	return filepath.Join(projectRoot, ProjectDataDir, StreamsDir, ObserverStreamsSubdir)
+}
+
+// ObserverStreamEventsPath returns the append-only redacted JSONL stream path (.zqk/streams/observer/events.jsonl).
+func ObserverStreamEventsPath(projectRoot string) string {
+	return filepath.Join(ObserverStreamDirPath(projectRoot), ObserverStreamEventsFile)
+}
+
 // LLMUsageLedgerPath returns the append-only JSONL ledger path for LLM usage records under state/.
 func LLMUsageLedgerPath(projectRoot string) string {
 	return filepath.Join(StateDirPath(projectRoot), LLMUsageLedgerFile)

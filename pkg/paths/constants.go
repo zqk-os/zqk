@@ -198,6 +198,10 @@ const (
 	AuditStreamsDir = "audit_streams"
 	// StreamsDir: generic stream storage root for high-volume kinds (e.g. change_journal_entry) under .zqk/streams/
 	StreamsDir = "streams"
+	// ObserverStreamsSubdir holds opt-in redacted hook stream observer logs under .zqk/streams/observer/.
+	ObserverStreamsSubdir = "observer"
+	// ObserverStreamEventsFile is the append-only redacted JSONL stream file under ObserverStreamsSubdir.
+	ObserverStreamEventsFile = "events.jsonl"
 	// TestBundlesDir is the subdirectory under ProjectDataDir where test bundles are saved/loaded (definitions)
 	TestBundlesDir = "test-bundles"
 

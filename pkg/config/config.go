@@ -18,6 +18,7 @@ type ZqkConfig struct {
 		StorageMode             *string `yaml:"storage_mode"`
 		StorageModeHybridLegacy *bool   `yaml:"storage_mode_hybrid_legacy"`
 		StreamStorageEnabled    *bool   `yaml:"stream_storage_enabled"`
+		StreamObserver          *bool   `yaml:"stream_observer"`
 		ProjectionFailClosed    *bool   `yaml:"projection_fail_closed"`
 		MaxOSThreads            *int    `yaml:"max_os_threads"`
 		MaxObjectYAMLIO         *int    `yaml:"max_object_yaml_io"`
