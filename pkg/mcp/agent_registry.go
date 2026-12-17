@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"path/filepath"
 	"strings"
 
@@ -13,8 +15,11 @@ import (
 )
 
 const (
-	stdioTokenFilename = "stdio.token"
-	clientInfoStdioTok = "stdio_token"
+	stdioTokenFilename  = "stdio.token"
+	daemonTokenFilename = "daemon.token"
+	clientInfoStdioTok  = "stdio_token"
+	clientInfoDaemonTok = "daemon_token"
+	loopbackTokenBytes  = 32
 )
 
 // exactHumanClientAllowlist enumerates exact, case-insensitive local IDE and
@@ -175,13 +180,126 @@ func verifyLocalStdioToken(projectRoot string, initParams InitializeParams) bool
 }
 
 // isTrustedLoopbackAdapter is the named local membrane allowed to initialize
-// on loopback TCP without credentials. Exact match only — substring "ide"
-// would punch a hole through CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001.
+// on loopback TCP when paired with verified loopback token proof.
+// Exact match only — substring "ide" would punch a hole through CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001.
 func isTrustedLoopbackAdapter(clientName, clientID string) bool {
 	name := strings.TrimSpace(clientName)
 	id := strings.TrimSpace(clientID)
 	for _, trusted := range []string{IDEProxySubscriberClientID, "cursor-ide-proxy", feedSteerProbeClientID} {
 		if name == trusted || id == trusted {
+			return true
+		}
+	}
+	return false
+}
+
+func generateRandomTokenHex(numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func readTrimmedTokenFile(path string) string {
+	raw, err := fileutil.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+// ReadLoopbackDaemonToken reads the project's loopback daemon token (.zqk/mcp/daemon.token,
+// falling back to .zqk/mcp/stdio.token) if present.
+func ReadLoopbackDaemonToken(projectRoot string) string {
+	trimmedRoot := strings.TrimSpace(projectRoot)
+	if trimmedRoot == emptyValue {
+		return ""
+	}
+	mcpDir := filepath.Dir(paths.MCPConfigPath(trimmedRoot))
+	if tok := readTrimmedTokenFile(filepath.Join(mcpDir, daemonTokenFilename)); tok != emptyValue {
+		return tok
+	}
+	return readTrimmedTokenFile(filepath.Join(mcpDir, stdioTokenFilename))
+}
+
+// EnsureLoopbackDaemonToken returns an existing daemon loopback token for projectRoot
+// or generates a fresh 256-bit secret (persisting to .zqk/mcp/daemon.token with 0600 perms
+// when .zqk already exists on disk).
+func EnsureLoopbackDaemonToken(projectRoot string) (string, error) {
+	trimmedRoot := strings.TrimSpace(projectRoot)
+	if trimmedRoot != emptyValue {
+		if existing := ReadLoopbackDaemonToken(trimmedRoot); existing != emptyValue {
+			return existing, nil
+		}
+	}
+	tok, err := generateRandomTokenHex(loopbackTokenBytes)
+	if err != nil {
+		return "", err
+	}
+	if trimmedRoot != emptyValue && fileutil.Exists(paths.ProjectDataDirPath(trimmedRoot)) {
+		mcpDir := filepath.Dir(paths.MCPConfigPath(trimmedRoot))
+		if mkErr := fileutil.MkdirAll(mcpDir, paths.DirPerm700); mkErr == nil {
+			tokenPath := filepath.Join(mcpDir, daemonTokenFilename)
+			if wErr := fileutil.WriteFile(tokenPath, []byte(tok+"\n"), paths.FilePerm600); wErr != nil {
+				return "", wErr
+			}
+		}
+	}
+	return tok, nil
+}
+
+func (s *Server) ensureLoopbackToken() string {
+	if s == nil {
+		return ""
+	}
+	if existing := s.LoopbackToken(); existing != emptyValue {
+		return existing
+	}
+	tok, err := EnsureLoopbackDaemonToken(s.GetProjectRoot())
+	if err != nil || tok == emptyValue {
+		return ""
+	}
+	s.loopbackTokenMu.Lock()
+	defer s.loopbackTokenMu.Unlock()
+	if s.loopbackToken == emptyValue {
+		s.loopbackToken = tok
+	}
+	return s.loopbackToken
+}
+
+func (s *Server) verifyLoopbackAdapterToken(initParams InitializeParams) bool {
+	if s == nil || initParams.Capabilities == nil {
+		return false
+	}
+	var candidate string
+	if tok, ok := initParams.Capabilities[clientInfoDaemonTok].(string); ok {
+		candidate = strings.TrimSpace(tok)
+	}
+	if candidate == emptyValue {
+		if tok, ok := initParams.Capabilities[clientInfoStdioTok].(string); ok {
+			candidate = strings.TrimSpace(tok)
+		}
+	}
+	if candidate == emptyValue {
+		return false
+	}
+
+	var expected []string
+	if serverTok := s.LoopbackToken(); serverTok != emptyValue {
+		expected = append(expected, serverTok)
+	}
+	if root := s.GetProjectRoot(); root != emptyValue {
+		mcpDir := filepath.Dir(paths.MCPConfigPath(root))
+		if tok := readTrimmedTokenFile(filepath.Join(mcpDir, daemonTokenFilename)); tok != emptyValue {
+			expected = append(expected, tok)
+		}
+		if tok := readTrimmedTokenFile(filepath.Join(mcpDir, stdioTokenFilename)); tok != emptyValue {
+			expected = append(expected, tok)
+		}
+	}
+	for _, exp := range expected {
+		if subtle.ConstantTimeCompare([]byte(exp), []byte(candidate)) == 1 {
 			return true
 		}
 	}

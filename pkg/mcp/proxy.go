@@ -46,6 +46,9 @@ type ProxyDaemon struct {
 
 	initMsg    []byte
 	initFormat *MessageFormat
+
+	projectRoot string
+	daemonToken string
 }
 
 // Reserved JSON-RPC ids for proxy→daemon control plane (never forward responses to IDE).
@@ -83,6 +86,71 @@ func NewProxyDaemon(tcpAddr string, logger logging.Logger) *ProxyDaemon {
 		stdioTransport:  NewDefaultTransport(),
 		daemonTransport: NewDefaultTransport(),
 	}
+}
+
+// SetProjectRoot sets the project root used to resolve local loopback daemon tokens.
+func (p *ProxyDaemon) SetProjectRoot(projectRoot string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.projectRoot = strings.TrimSpace(projectRoot)
+	p.mu.Unlock()
+}
+
+// SetDaemonToken configures an explicit loopback daemon token for initialize handshakes.
+func (p *ProxyDaemon) SetDaemonToken(token string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.daemonToken = strings.TrimSpace(token)
+	p.mu.Unlock()
+}
+
+func (p *ProxyDaemon) resolveDaemonToken() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	tok := p.daemonToken
+	root := p.projectRoot
+	p.mu.Unlock()
+	if tok != "" {
+		return tok
+	}
+	if root != "" {
+		return ReadLoopbackDaemonToken(root)
+	}
+	return ""
+}
+
+func attachDaemonTokenToInitializeMsg(msg []byte, token string) []byte {
+	if strings.TrimSpace(token) == "" {
+		return msg
+	}
+	var envelope map[string]any
+	if err := json.Unmarshal(msg, &envelope); err != nil {
+		return msg
+	}
+	params, _ := envelope["params"].(map[string]any)
+	if params == nil {
+		params = map[string]any{}
+		envelope["params"] = params
+	}
+	caps, _ := params[objects.FieldKeyCapabilities].(map[string]any)
+	if caps == nil {
+		caps = map[string]any{}
+		params[objects.FieldKeyCapabilities] = caps
+	}
+	if _, exists := caps[clientInfoDaemonTok]; !exists {
+		caps[clientInfoDaemonTok] = token
+	}
+	out, err := json.Marshal(envelope)
+	if err != nil {
+		return msg
+	}
+	return out
 }
 
 func (p *ProxyDaemon) ensureTransports() {
@@ -134,6 +202,7 @@ func (p *ProxyDaemon) Start(ctx context.Context) error {
 				// human IDE → initialize returns auth elicitation → UI green, zero tools.
 				// Stamp a known human client name before forward/cache.
 				msg = stampIDEInitializeClientInfo(msg)
+				msg = attachDaemonTokenToInitializeMsg(msg, p.resolveDaemonToken())
 				p.mu.Lock()
 				p.initMsg = msg
 				p.initFormat = format
@@ -599,11 +668,14 @@ func (p *ProxyDaemon) queryRPC(ctx context.Context, opName, method string, param
 		return writer.Flush()
 	}
 
-	// Use the feed-steer probe client so initialize skips credential elicitation
-	// (ide-ide-proxy elicitation hangs 1s probes → mcp_query_failed / stamp_not_live).
+	// Use the feed-steer probe client with verified loopback daemon token proof.
+	initCaps := map[string]any{}
+	if tok := p.resolveDaemonToken(); tok != "" {
+		initCaps[clientInfoDaemonTok] = tok
+	}
 	if err := writeRPC(1, "initialize", map[string]any{
 		"protocolVersion":            "2024-11-05",
-		objects.FieldKeyCapabilities: map[string]any{},
+		objects.FieldKeyCapabilities: initCaps,
 		"clientInfo":                 map[string]any{objects.FieldKeyName: feedSteerProbeClientID, objects.FieldKeyVersion: "dev"},
 	}); err != nil {
 		return nil, err

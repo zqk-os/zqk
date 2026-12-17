@@ -248,15 +248,20 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 	if isCLITool {
 
 		// Enforce config security before executing (runtime check)
-		if s.config != nil {
+		cfg := s.GetConfig()
+		if cfg != nil {
+			var reqSecCtxAny any
+			if reqSecCtx := s.effectiveSecurityContext(ctx); reqSecCtx != nil {
+				reqSecCtxAny = reqSecCtx
+			}
 			// Check if command is allowed
-			allowed, reason := isCommandAllowed(commandPath, s.config, s.secCtx)
+			allowed, reason := isCommandAllowed(commandPath, cfg, reqSecCtxAny)
 			if !allowed {
 				return nil, NewPermissionDeniedError(commandPath, reason)
 			}
 
 			// Check if write operation is allowed
-			writeAllowed, writeReason := isWriteOperationAllowed(commandPath, s.config, s.secCtx)
+			writeAllowed, writeReason := isWriteOperationAllowed(commandPath, cfg, reqSecCtxAny)
 			if !writeAllowed {
 				return nil, NewPermissionDeniedError(commandPath, writeReason)
 			}
@@ -277,7 +282,7 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 			return nil, NewErrorResponseBuilder(InvalidFormat, "Format not allowed").
 				WithData("format", format).
 				WithData("reason", reason).
-				WithData("allowed_formats", s.GetAllowedFormats()).
+				WithData("allowed_formats", s.effectiveAllowedFormats(ctx)).
 				WithData("command", commandPath).
 				Build()
 		}
@@ -287,9 +292,9 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 		// Note: The --context mcp profile will set format to JSON, so this is a fallback
 		if _, ok := args[objects.FieldKeyFormat].(string); !ok || args[objects.FieldKeyFormat].(string) == emptyValue {
 			// No format specified - use first allowed format or default to "json" (from mcp profile)
-			if len(s.allowedFormats) > 0 {
+			if allowedFormats := s.effectiveAllowedFormats(ctx); len(allowedFormats) > 0 {
 				// Use first allowed format
-				_ = s.allowedFormats[0] // Format is already set above, this assignment was ineffectual
+				_ = allowedFormats[0] // Format is already set above, this assignment was ineffectual
 			}
 		}
 
@@ -333,6 +338,12 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 				base = shutdown
 			}
 			execCtx, cancel = context.WithTimeout(base, MaxToolCallDuration)
+			if cs := getMCPConnectionState(ctx); cs != nil {
+				execCtx = withMCPConnectionState(execCtx, cs)
+			}
+			if reqSecCtx := s.effectiveSecurityContext(ctx); reqSecCtx != nil {
+				execCtx = pkgctx.WithSecurityContext(execCtx, reqSecCtx)
+			}
 		}
 		defer cancel()
 		result, err := s.executeCLICommandWithContext(execCtx, args)
@@ -446,10 +457,7 @@ func (s *Server) handleToolCallWithContext(ctx context.Context, rawName string, 
 func (s *Server) executeCLICommandWithContext(ctx context.Context, args map[string]any) (any, error) {
 	// Delegate to cli_bridge package which can handle the type assertion
 	// Pass server instance for config access (positional argument names)
-	secCtx := s.secCtx
-	if reqSecCtx := pkgctx.GetSecurityContext(ctx); reqSecCtx != nil {
-		secCtx = reqSecCtx
-	}
+	secCtx := s.effectiveSecurityContext(ctx)
 	return executeCLICommandWithContextForServer(ctx, args, secCtx, s.GetProjectRoot(), s.permissionCache, s)
 }
 
@@ -459,5 +467,5 @@ func (s *Server) executeCLICommandWithContext(ctx context.Context, args map[stri
 func (s *Server) BootstrapCLITools() error {
 	// Delegate to cli_bridge package which can handle the type assertion
 	// Pass config for security enforcement
-	return bootstrapCLIToolsForServerWithConfig(s, s.rootCommand, s.secCtx, s.GetProjectRoot(), s.config)
+	return bootstrapCLIToolsForServerWithConfig(s, s.rootCommand, s.GetSecurityContext(), s.GetProjectRoot(), s.GetConfig())
 }

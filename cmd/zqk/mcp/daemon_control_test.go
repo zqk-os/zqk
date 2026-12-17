@@ -12,6 +12,7 @@ import (
 	pkgmcp "github.com/zqk-os/zqk/pkg/mcp"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 // waitForListener blocks until addr accepts a connection, so the test observes
@@ -68,6 +69,7 @@ prompts:
 	// Set ProjectRoot using initCtx
 	initCtx := pkgctx.NewCliInitializationContext(func(s string) string { return tempDir }, tempDir)
 	server.SetCliInitializationContext(initCtx)
+	t.Setenv(zqkenv.TestRoot().Name(), tempDir)
 
 	// We need to serve on a random port
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

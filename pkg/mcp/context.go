@@ -3,9 +3,128 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"sync"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
+
+type mcpConnectionStateKey struct{}
+
+// mcpConnectionState stores per-connection identity and authorization state for
+// a single MessageProcessor connection loop so concurrent multi-client sessions
+// cannot clobber each other via shared Server fields.
+type mcpConnectionState struct {
+	mu             sync.RWMutex
+	secCtx         *pkgctx.SecurityContext
+	clientID       string
+	sessionID      string
+	allowedFormats []string
+}
+
+func newMCPConnectionState() *mcpConnectionState {
+	return &mcpConnectionState{}
+}
+
+func withMCPConnectionState(ctx context.Context, cs *mcpConnectionState) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cs == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, mcpConnectionStateKey{}, cs)
+}
+
+func getMCPConnectionState(ctx context.Context) *mcpConnectionState {
+	if ctx == nil {
+		return nil
+	}
+	cs, _ := ctx.Value(mcpConnectionStateKey{}).(*mcpConnectionState)
+	return cs
+}
+
+func (cs *mcpConnectionState) getSecurityContext() *pkgctx.SecurityContext {
+	if cs == nil {
+		return nil
+	}
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	return cs.secCtx
+}
+
+func (cs *mcpConnectionState) setSecurityContext(secCtx *pkgctx.SecurityContext) {
+	if cs == nil {
+		return
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.secCtx = secCtx
+}
+
+func (cs *mcpConnectionState) getClientID() string {
+	if cs == nil {
+		return emptyValue
+	}
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	return cs.clientID
+}
+
+func (cs *mcpConnectionState) setClientID(clientID string) {
+	if cs == nil {
+		return
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.clientID = clientID
+}
+
+func (cs *mcpConnectionState) getSessionID() string {
+	if cs == nil {
+		return emptyValue
+	}
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	return cs.sessionID
+}
+
+func (cs *mcpConnectionState) setSessionID(sessionID string) {
+	if cs == nil {
+		return
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.sessionID = sessionID
+}
+
+func (cs *mcpConnectionState) getAllowedFormats() []string {
+	if cs == nil {
+		return nil
+	}
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	if len(cs.allowedFormats) == 0 {
+		return nil
+	}
+	out := make([]string, len(cs.allowedFormats))
+	copy(out, cs.allowedFormats)
+	return out
+}
+
+func (cs *mcpConnectionState) setAllowedFormats(formats []string) {
+	if cs == nil {
+		return
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if len(formats) == 0 {
+		cs.allowedFormats = nil
+		return
+	}
+	copied := make([]string, len(formats))
+	copy(copied, formats)
+	cs.allowedFormats = copied
+}
 
 // ExtractActorContext extracts actor information (SecurityContext) from MCP request parameters
 // if a "_meta" field is present. It returns a new context with the security context embedded,

@@ -170,12 +170,14 @@ func TestAuthMiddleware_RequiresRoleAndPersona(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(zqkenv.OSHome().Name(), home)
 	const accID = "ACC-TEST-BOUND-001"
-	t.Setenv(zqkenv.APIKey().Name(), accID)
+	const testKey = "zqk_ak_bound_role_persona_001"
+	t.Setenv(zqkenv.APIKey().Name(), testKey)
 	t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
 
 	projectRoot := t.TempDir()
 	createSchemas(t, projectRoot)
 	writeBoundAccountFixture(t, projectRoot, accID, []string{"coder_agent"}, "PER-TEST-001")
+	writeIssuedAPIKeyFixture(t, projectRoot, accID, "KEY-BOUND-001", testKey)
 
 	err := AuthMiddleware(cmd, projectRoot)
 	if err != nil {
@@ -192,12 +194,14 @@ func TestAuthMiddleware_RejectsMissingPersona(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(zqkenv.OSHome().Name(), home)
 	const accID = "ACC-TEST-UNBOUND-001"
-	t.Setenv(zqkenv.APIKey().Name(), accID)
+	const testKey = "zqk_ak_unbound_persona_001"
+	t.Setenv(zqkenv.APIKey().Name(), testKey)
 	t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
 
 	projectRoot := t.TempDir()
 	createSchemas(t, projectRoot)
 	writeBoundAccountFixture(t, projectRoot, accID, []string{"coder_agent"}, "")
+	writeIssuedAPIKeyFixture(t, projectRoot, accID, "KEY-UNBOUND-001", testKey)
 
 	err := AuthMiddleware(cmd, projectRoot)
 	if err == nil {
@@ -321,6 +325,21 @@ func createSchemas(t *testing.T, projectRoot string) {
 	if err := fileutil.WriteStandardFile(filepath.Join(specsDir, "role.yaml"), []byte("schema: role")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func writeIssuedAPIKeyFixture(t *testing.T, projectRoot, accID, keyID, rawKey string) {
+	t.Helper()
+	dir := filepath.Join(projectRoot, paths.ProcessKeystoreDir)
+	if err := fileutil.EnsureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	entry := "account_id: " + accID +
+		"\ncredential_hash: " + authcred.HashAPIKey(rawKey) +
+		"\nid: " + keyID + "\nkey_type: api_key\nrevoked: false\nstatus: active\n"
+	if err := fileutil.WriteSecureFile(filepath.Join(dir, keyID+".yaml"), []byte(entry)); err != nil {
+		t.Fatal(err)
+	}
+	authcred.InvalidateKeystore(projectRoot)
 }
 
 func writeBoundAccountFixture(t *testing.T, projectRoot, accID string, roles []string, personaRef string) {
@@ -490,4 +509,129 @@ func TestAuthMiddleware_NoTestArgBypassInNonTestMode(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected unauthorized error when passing -test.dummy without credentials, got nil (auth bypass detected!)")
 	}
+}
+
+func TestAuthMiddleware_RejectsBareAccountIDInAPIKey(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+	t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
+
+	projectRoot := t.TempDir()
+	createSchemas(t, projectRoot)
+	const boundAcc = "ACC-TEST-BOUND-BARE-001"
+	writeBoundAccountFixture(t, projectRoot, boundAcc, []string{"coder_agent"}, "PER-TEST-001")
+
+	for _, bare := range []string{pkgctx.SystemAccountID, boundAcc, pkgctx.SystemAccountID + "|PER-CUSTOM"} {
+		t.Run(bare, func(t *testing.T) {
+			cmd := &cobra.Command{Use: "status"}
+			cmd.SetContext(context.Background())
+			t.Setenv(zqkenv.APIKey().Name(), bare)
+
+			err := AuthMiddleware(cmd, projectRoot)
+			if err == nil {
+				t.Fatalf("F-SEC-003: bare account ID %q in ZQK_API_KEY must be rejected fail-closed", bare)
+			}
+			if sec := pkgctx.GetSecurityContext(cmd.Context()); sec != nil {
+				t.Fatalf("security context must not be set on rejected bare account ID: %+v", sec)
+			}
+		})
+	}
+}
+
+func TestAuthMiddleware_UnrecognizedSessionTokenDoesNotFallbackToPersistedSession(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+	t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
+
+	projectRoot := t.TempDir()
+	createSchemas(t, projectRoot)
+
+	// Write a persisted session file pointing to a valid session ID in storage or state.
+	sessionStatePath := paths.SessionStatePath(projectRoot)
+	if err := fileutil.EnsureDir(filepath.Dir(sessionStatePath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fileutil.WriteSecureFile(sessionStatePath, []byte("ZS-persisted-valid-session\n")); err != nil {
+		t.Fatal(err)
+	}
+	// Also write a session YAML so if fallback reads it, it would resolve ACC-SYSTEM!
+	sessionsDir := filepath.Join(projectRoot, paths.ProcessDir, "zqk_sessions")
+	if err := fileutil.EnsureDir(sessionsDir); err != nil {
+		t.Fatal(err)
+	}
+	sessYAML := "id: ZS-persisted-valid-session\nkind: zqk_session\naccount_id: ACC-SYSTEM\nstatus: active\n"
+	if err := fileutil.WriteStandardFile(filepath.Join(sessionsDir, "ZS-persisted-valid-session.yaml"), []byte(sessYAML)); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := &cobra.Command{Use: "status"}
+	cmd.SetContext(context.Background())
+	t.Setenv(zqkenv.APIKey().Name(), "ZS-unrecognized-forged-token")
+
+	err := AuthMiddleware(cmd, projectRoot)
+	if err == nil {
+		t.Fatal("F-SEC-003: unrecognized session token must fail closed and never fall back to ReadPersistedSessionID")
+	}
+}
+
+func TestAuthMiddleware_RejectsBypassEnvVarsOutsideTestingMode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(zqkenv.OSHome().Name(), home)
+	t.Setenv(zqkenv.APIKey().Name(), "")
+	t.Setenv(zqkenv.TestRoot().Name(), "")
+
+	projectRoot := t.TempDir()
+	createSchemas(t, projectRoot)
+
+	cases := []struct {
+		name string
+		envK string
+		envV string
+		arg0 string
+	}{
+		{name: "ZQK_TEST_BYPASS_AUTH", envK: zqkenv.TestBypassAuth().Name(), envV: "1"},
+		{name: "ZQK_DEV_CODEGEN", envK: zqkenv.DevCodegen().Name(), envV: "1"},
+		{name: "ZQK_CODEGEN", envK: zqkenv.Codegen().Name(), envV: "1"},
+		{name: "dot_test_argv0", envK: zqkenv.TestBypassAuth().Name(), envV: "", arg0: "/tmp/evil.test"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
+			t.Setenv(zqkenv.DevCodegen().Name(), "0")
+			t.Setenv(zqkenv.Codegen().Name(), "0")
+			if tc.envK != "" {
+				t.Setenv(tc.envK, tc.envV)
+			}
+			if tc.arg0 != "" {
+				origArgs := os.Args
+				t.Cleanup(func() { os.Args = origArgs })
+				os.Args = []string{tc.arg0, "status"}
+			}
+
+			cmd := &cobra.Command{Use: "status"}
+			cmd.SetContext(context.Background())
+			if err := authMiddleware(cmd, projectRoot, false); err == nil {
+				t.Fatalf("F-SEC-003: %s must not bypass auth outside testing.Testing()", tc.name)
+			}
+			if sec := pkgctx.GetSecurityContext(cmd.Context()); sec != nil {
+				t.Fatalf("F-SEC-003: security context must remain nil on denied bypass: %+v", sec)
+			}
+		})
+	}
+
+	// Codegen env vars remain allowed strictly on explicit codegen commands (so `make codegen` works).
+	t.Run("ZQK_DEV_CODEGEN_allows_codegen_command", func(t *testing.T) {
+		t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
+		t.Setenv(zqkenv.DevCodegen().Name(), "1")
+		systemCmd := &cobra.Command{Use: "system"}
+		codegenCmd := &cobra.Command{Use: "generate-command-builders"}
+		systemCmd.AddCommand(codegenCmd)
+		codegenCmd.SetContext(context.Background())
+		if err := authMiddleware(codegenCmd, projectRoot, false); err != nil {
+			t.Fatalf("expected ZQK_DEV_CODEGEN=1 to allow system generate-command-builders: %v", err)
+		}
+	})
 }

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -651,14 +652,25 @@ func TestIsTrustedLoopbackAdapterExactMatchOnly(t *testing.T) {
 	t.Parallel()
 
 	if !isTrustedLoopbackAdapter(IDEProxySubscriberClientID, "") {
-		t.Fatal("ide-ide-proxy must be trusted")
+		t.Fatal("ide-ide-proxy must be trusted when paired with token proof")
 	}
 	if !isTrustedLoopbackAdapter("", feedSteerProbeClientID) {
-		t.Fatal("zqk-feed-steer must be trusted")
+		t.Fatal("zqk-feed-steer must be trusted when paired with token proof")
 	}
 	for _, name := range []string{"unauthenticated-agent", "ide", "composer", "vscode", "peer-agent-01"} {
 		if isTrustedLoopbackAdapter(name, name) {
 			t.Fatalf("%q must not punch a TCP auth hole", name)
+		}
+	}
+
+	// Verify spoofed adapter names without daemon_token fail closed in multiClient mode.
+	s := NewServer()
+	s.multiClient.Store(true)
+	for _, name := range []string{IDEProxySubscriberClientID, "cursor-ide-proxy", feedSteerProbeClientID} {
+		var p InitializeParams
+		p.ClientInfo.Name = name
+		if _, _, err := s.handleAuthenticationFlow(context.Background(), name, map[string]any{"name": name}, p); err == nil {
+			t.Fatalf("%q without daemon_token must fail closed in multiClient mode", name)
 		}
 	}
 }

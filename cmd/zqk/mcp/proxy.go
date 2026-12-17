@@ -23,6 +23,9 @@ func runProxy(cmd *cobra.Command, _ []string) error {
 	logging.Fluent(logger).Info("MCP proxy started").String("addr", addr).Log()
 
 	proxy := mcp.NewProxyDaemon(addr, logger)
+	if root := cli.ResolveProjectRoot("."); root != "" {
+		proxy.SetProjectRoot(root)
+	}
 
 	ctx, stop := cli.CommandSignalContext(cmd)
 	defer stop()

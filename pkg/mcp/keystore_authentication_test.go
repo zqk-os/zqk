@@ -9,6 +9,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 
+	"github.com/zqk-os/zqk/pkg/authcred"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -72,12 +73,13 @@ func TestValidateKeystoreKey_ValidKey(t *testing.T) {
 	_ = fileutil.WriteFile(accountFile, data, paths.FilePerm644) //nolint:errcheck // Test setup
 
 	// Create keystore entry
+	const rawSecret = "zqk_ak_valid_keystore_secret"
 	keystoreEntry := map[string]any{
 		objects.FieldKeyID:             "KEY-001",
 		objects.FieldKeyKind:           "keystore_entry",
 		clientInfoAccountID:            "ACC-1785920548450214003-23d25bd5",
-		objects.FieldKeyKeyType:        "password",
-		objects.FieldKeyCredentialHash: "hash123",
+		objects.FieldKeyKeyType:        keyTypeAPIKey,
+		objects.FieldKeyCredentialHash: authcred.HashAPIKey(rawSecret),
 		objects.FieldKeyRevoked:        false,
 		objects.FieldKeyStatus:         objects.ObjectStatusActive,
 		objects.FieldKeySchemaVersion:  objects.DefaultSchemaVersion,
@@ -88,8 +90,8 @@ func TestValidateKeystoreKey_ValidKey(t *testing.T) {
 	keystoreData, _ := yaml.Marshal(keystoreEntry)
 	_ = fileutil.WriteFile(keystoreFile, keystoreData, paths.FilePerm600) //nolint:errcheck // Test setup
 
-	// Validate keystore key
-	accountID, roles, permissions, err := server.validateKeystoreKey(ctx, "KEY-001", tmpDir)
+	// Validate keystore key with real cryptographic secret proof
+	accountID, roles, permissions, err := server.validateKeystoreKeyWithSecret(ctx, "KEY-001", rawSecret, tmpDir)
 	if err != nil {
 		t.Fatalf("Failed to validate keystore key: %v", err)
 	}
@@ -294,12 +296,13 @@ func TestValidateKeystoreKey_RevokedKey(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 
 	// Create keystore entry that is revoked
+	const rawSecret = "zqk_ak_revoked_keystore_secret"
 	keystoreEntry := map[string]any{
 		objects.FieldKeyID:             "KEY-002",
 		objects.FieldKeyKind:           "keystore_entry",
 		clientInfoAccountID:            "ACC-1785920548450214003-23d25bd5",
-		objects.FieldKeyKeyType:        "password",
-		objects.FieldKeyCredentialHash: "hash456",
+		objects.FieldKeyKeyType:        keyTypeAPIKey,
+		objects.FieldKeyCredentialHash: authcred.HashAPIKey(rawSecret),
 		objects.FieldKeyRevoked:        true,
 		objects.FieldKeyRevokedAt:      "2026-01-01T00:00:00Z",
 		objects.FieldKeyStatus:         objects.ObjectStatusActive,
@@ -311,8 +314,8 @@ func TestValidateKeystoreKey_RevokedKey(t *testing.T) {
 	data, _ := yaml.Marshal(keystoreEntry)
 	_ = fileutil.WriteFile(keystoreFile, data, paths.FilePerm600) //nolint:errcheck // Test setup
 
-	// Should fail with revoked error
-	_, _, _, err := server.validateKeystoreKey(ctx, "KEY-002", tmpDir)
+	// Should fail with revoked error even when matching secret is supplied
+	_, _, _, err := server.validateKeystoreKeyWithSecret(ctx, "KEY-002", rawSecret, tmpDir)
 	if err == nil {
 		t.Errorf("Expected error for revoked key, but got none")
 	}
@@ -326,12 +329,13 @@ func TestValidateKeystoreKey_ExpiredKey(t *testing.T) {
 	ctx := pkgctx.NewSystemContext()
 
 	// Create keystore entry that is expired
+	const rawSecret = "zqk_ak_expired_keystore_secret"
 	keystoreEntry := map[string]any{
 		objects.FieldKeyID:             "KEY-003",
 		objects.FieldKeyKind:           "keystore_entry",
 		clientInfoAccountID:            "ACC-1785920548450214003-23d25bd5",
-		objects.FieldKeyKeyType:        "password",
-		objects.FieldKeyCredentialHash: "hash789",
+		objects.FieldKeyKeyType:        keyTypeAPIKey,
+		objects.FieldKeyCredentialHash: authcred.HashAPIKey(rawSecret),
 		objects.FieldKeyExpiresAt:      "2020-01-01T00:00:00Z", // Expired
 		objects.FieldKeyRevoked:        false,
 		objects.FieldKeyStatus:         objects.ObjectStatusActive,
@@ -343,8 +347,8 @@ func TestValidateKeystoreKey_ExpiredKey(t *testing.T) {
 	data, _ := yaml.Marshal(keystoreEntry)
 	_ = fileutil.WriteFile(keystoreFile, data, paths.FilePerm600) //nolint:errcheck // Test setup
 
-	// Should fail with expired error
-	_, _, _, err := server.validateKeystoreKey(ctx, "KEY-003", tmpDir)
+	// Should fail with expired error even when matching secret is supplied
+	_, _, _, err := server.validateKeystoreKeyWithSecret(ctx, "KEY-003", rawSecret, tmpDir)
 	if err == nil {
 		t.Errorf("Expected error for expired key, but got none")
 	}
@@ -655,5 +659,82 @@ func TestValidatePersonalAccessToken_ExpiredPAT(t *testing.T) {
 	}
 	if err.Error() != "personal access token has expired" {
 		t.Errorf("error: got %q", err.Error())
+	}
+}
+
+func TestValidateKeystoreKey_RejectsUnverifiedKeyID(t *testing.T) {
+	tmpDir, server := setupKeystoreAuthTest(t)
+	ctx := pkgctx.NewSystemContext()
+
+	account := map[string]any{
+		objects.FieldKeyID:            "ACC-1785920548450214003-23d25bd5",
+		objects.FieldKeyKind:          "account",
+		objects.FieldKeyUsername:      "developer",
+		objects.FieldKeyRoles:         []string{"developer"},
+		objects.FieldKeyStatus:        objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+		objects.FieldKeyOriginProject: "zqk",
+		objects.FieldKeyOriginSystem:  "zqk",
+	}
+	accountFile := filepath.Join(tmpDir, paths.ProcessAccountsDir, "ACC-1785920548450214003-23d25bd5.yaml")
+	accountData, _ := yaml.Marshal(account)
+	if err := fileutil.WriteFile(accountFile, accountData, paths.FilePerm644); err != nil {
+		t.Fatalf("write account: %v", err)
+	}
+
+	rawAPIKey := "zqk_ak_real_keystore_secret_123"
+	keystoreEntry := map[string]any{
+		objects.FieldKeyID:             "KEY-UNVERIFIED",
+		objects.FieldKeyKind:           "keystore_entry",
+		clientInfoAccountID:            "ACC-1785920548450214003-23d25bd5",
+		objects.FieldKeyKeyType:        keyTypeAPIKey,
+		objects.FieldKeyCredentialHash: authcred.HashAPIKey(rawAPIKey),
+		objects.FieldKeyRevoked:        false,
+		objects.FieldKeyStatus:         objects.ObjectStatusActive,
+		objects.FieldKeySchemaVersion:  objects.DefaultSchemaVersion,
+		objects.FieldKeyOriginProject:  "zqk",
+		objects.FieldKeyOriginSystem:   "zqk",
+	}
+	keystoreFile := filepath.Join(tmpDir, paths.ProcessKeystoreDir, "KEY-UNVERIFIED.yaml")
+	keystoreData, _ := yaml.Marshal(keystoreEntry)
+	if err := fileutil.WriteFile(keystoreFile, keystoreData, paths.FilePerm600); err != nil {
+		t.Fatalf("write keystore: %v", err)
+	}
+
+	// 1. Direct validateKeystoreKey without secret MUST fail closed.
+	if _, _, _, err := server.validateKeystoreKey(ctx, "KEY-UNVERIFIED", tmpDir); err == nil {
+		t.Fatal("F-SEC-001: validateKeystoreKey without secret must fail closed")
+	}
+
+	// 2. validateCredentialsAndResolveAccount with keystore_key_id alone MUST fail closed.
+	if _, _, _, err := server.validateCredentialsAndResolveAccount(ctx, map[string]any{
+		clientInfoKeystoreKeyID: "KEY-UNVERIFIED",
+	}); err == nil {
+		t.Fatal("F-SEC-001: capabilities.keystore_key_id alone must never grant authenticated access")
+	}
+
+	// 3. validateCredentialsAndResolveAccount with wrong secret MUST fail closed.
+	if _, _, _, err := server.validateCredentialsAndResolveAccount(ctx, map[string]any{
+		clientInfoKeystoreKeyID: "KEY-UNVERIFIED",
+	}, InitializeParams{
+		Capabilities: map[string]any{
+			clientInfoKeystoreKeyID: "KEY-UNVERIFIED",
+			"secret":                "wrong-secret",
+		},
+	}); err == nil {
+		t.Fatal("F-SEC-001: keystore_key_id with wrong secret must fail closed")
+	}
+
+	// 4. validateCredentialsAndResolveAccount with matching secret MUST succeed.
+	gotAcc, _, _, err := server.validateCredentialsAndResolveAccount(ctx, map[string]any{
+		clientInfoKeystoreKeyID: "KEY-UNVERIFIED",
+	}, InitializeParams{
+		Capabilities: map[string]any{
+			clientInfoKeystoreKeyID: "KEY-UNVERIFIED",
+			"secret":                rawAPIKey,
+		},
+	})
+	if err != nil || gotAcc != "ACC-1785920548450214003-23d25bd5" {
+		t.Fatalf("expected verified keystore_key_id+secret to succeed, got account=%q err=%v", gotAcc, err)
 	}
 }
