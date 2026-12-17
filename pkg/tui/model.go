@@ -19,6 +19,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/objects/koi"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	schedulerpkg "github.com/zqk-os/zqk/pkg/scheduler"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/tde"
@@ -111,13 +112,37 @@ type HealthSummary struct {
 	Tier3Count       int       `json:"tier3_count"`
 	AutoFixableCount int       `json:"auto_fixable_count"`
 	StaleLocksCount  int       `json:"stale_locks_count"`
+	StaleLocksKnown  bool      `json:"stale_locks_known,omitempty"`
 	StorageFiles     int       `json:"storage_files"`
 	StorageSizeStr   string    `json:"storage_size_str"`
 	OpenFileDesc     int       `json:"open_file_desc"`
 	MaxFileDesc      int       `json:"max_file_desc"`
 	OverseerRunning  bool      `json:"overseer_running"`
+	OverseerState    string    `json:"overseer_state,omitempty"`
 	DaemonsRunning   int       `json:"daemons_running"`
 	DaemonsTotal     int       `json:"daemons_total"`
+}
+
+var (
+	fdHooksMu           sync.RWMutex
+	probeProcessFDUsage = resourcehygiene.GetProcessFDUsage
+)
+
+// SetFDUsageProbeForTest overrides process FD probing in RefreshHealth for deterministic tests.
+func SetFDUsageProbeForTest(fn func() (int, int, error)) func() {
+	fdHooksMu.Lock()
+	prev := probeProcessFDUsage
+	if fn != nil {
+		probeProcessFDUsage = fn
+	} else {
+		probeProcessFDUsage = resourcehygiene.GetProcessFDUsage
+	}
+	fdHooksMu.Unlock()
+	return func() {
+		fdHooksMu.Lock()
+		probeProcessFDUsage = prev
+		fdHooksMu.Unlock()
+	}
 }
 
 // SchedulerJobRow captures a job's operational state for display.
@@ -1656,103 +1681,103 @@ func (m *UIModel) RefreshHealth() {
 	m.HealthViolations = violations
 
 	// Freshness calculation
-	freshness := "FRESH"
-	if !updatedTime.IsZero() {
+	cacheValid := !updatedTime.IsZero()
+	freshness := "N/A"
+	if cacheValid {
 		age := time.Since(updatedTime)
 		if age > 15*time.Minute {
 			freshness = fmt.Sprintf("STALE (%dm ago)", int(age.Minutes()))
 		} else {
 			freshness = fmt.Sprintf("FRESH (%dm ago)", int(age.Minutes()))
 		}
-	} else {
-		freshness = "NO SNAPSHOT"
 	}
 
-	status := "HEALTHY"
+	status := "UNKNOWN"
 	if t1 > 0 {
 		status = "BLOCKED"
 	} else if t2 > 0 {
 		status = "ATTENTION"
 	} else if t3 > 0 {
 		status = "NOTICE"
+	} else if cacheValid {
+		status = "HEALTHY"
 	}
 
-	staleLocks := 0
-	openFDs := 10
-	maxFDs := 245760
+	staleLocks := -1
+	staleLocksKnown := false
+	openFDs := -1
+	maxFDs := -1
 	storFiles := m.Hygiene.ProcessObjectCount
-	storSizeStr := "142MiB"
+	storSizeStr := "N/A"
 
 	if m.TSDB != nil && m.TSDB.HygieneStats.MaxFileDescriptors > 0 {
 		h := m.TSDB.HygieneStats
 		staleLocks = h.StaleLocksCount
+		staleLocksKnown = true
 		openFDs = h.OpenFileDescriptors
 		maxFDs = h.MaxFileDescriptors
 		storFiles = h.TotalStorageFiles
-		storSizeStr = h.StorageSizeStr
+		if strings.TrimSpace(h.StorageSizeStr) != "" {
+			storSizeStr = h.StorageSizeStr
+		}
+	} else {
+		if m.TSDB != nil && strings.TrimSpace(m.TSDB.HygieneStats.StorageSizeStr) != "" {
+			storFiles = m.TSDB.HygieneStats.TotalStorageFiles
+			storSizeStr = m.TSDB.HygieneStats.StorageSizeStr
+		}
+		fdHooksMu.RLock()
+		fdProbe := probeProcessFDUsage
+		fdHooksMu.RUnlock()
+		if curOpen, curMax, fdErr := fdProbe(); fdErr == nil && curOpen >= 0 && curMax > 0 {
+			openFDs = curOpen
+			maxFDs = curMax
+		}
 	}
 
 	// 3. Query Daemon Process Group Overseer & Managed Daemons (< 5ms)
 	var daemonRows []DaemonHealthRow
 	overseerRunning := false
+	overseerState := "STANDBY"
 	daemonsRunning := 0
 	daemonsTotal := 0
 
-	sockPath := overseer.SocketPath(m.ProjectRoot)
-	ipcClient := overseer.NewIPCClient(sockPath)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	resp, err := ipcClient.Send(ctx, overseer.IPCRequest{Action: "status"})
+	probe := overseer.ProbeOverseerStatus(ctx, m.ProjectRoot, "")
 	cancel()
 
-	if err == nil && resp != nil && resp.Success {
+	switch probe.State {
+	case overseer.OverseerStateRunning:
 		overseerRunning = true
-		daemonsTotal = len(resp.Daemons)
-		for _, d := range resp.Daemons {
-			statusStr := "STOPPED"
-			uptimeStr := "--"
-			if d.ActualState == overseer.ActualStateRunning {
-				statusStr = "HEALTHY"
-				daemonsRunning++
-				if !d.StartedAt.IsZero() {
-					uptimeStr = time.Since(d.StartedAt).Round(time.Second).String()
+		overseerState = "ACTIVE"
+		if probe.IPCError != "" && len(probe.Daemons) == 0 {
+			daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, "unknown", "UNKNOWN", "N/A")
+		} else {
+			daemonsTotal = len(probe.Daemons)
+			for _, d := range probe.Daemons {
+				statusStr, uptimeStr := formatDaemonStatus(d)
+				if d.ActualState == overseer.ActualStateRunning {
+					daemonsRunning++
 				}
-			} else if d.ActualState == overseer.ActualStateBackoff {
-				statusStr = "BACKOFF"
-			} else if d.ActualState == overseer.ActualStateCrashed {
-				statusStr = "CRASHED"
-			}
-
-			daemonRows = append(daemonRows, DaemonHealthRow{
-				Name:         d.Name,
-				DesiredState: string(d.DesiredState),
-				ActualState:  string(d.ActualState),
-				PID:          d.PID,
-				PGID:         d.PGID,
-				RestartCount: d.RestartCount,
-				Uptime:       uptimeStr,
-				Status:       statusStr,
-			})
-		}
-	} else {
-		// Fallback to registry on disk if overseer is offline / standby
-		regPath := overseer.DefaultRegistryPath(m.ProjectRoot)
-		reg := overseer.NewRegistry(regPath)
-		if reg.Load() == nil {
-			daemons := reg.List()
-			daemonsTotal = len(daemons)
-			for _, spec := range daemons {
 				daemonRows = append(daemonRows, DaemonHealthRow{
-					Name:         spec.Name,
-					DesiredState: string(spec.DesiredState),
-					ActualState:  string(overseer.ActualStateStopped),
-					PID:          0,
-					PGID:         0,
-					RestartCount: 0,
-					Uptime:       "--",
-					Status:       "STOPPED",
+					Name:         d.Name,
+					DesiredState: string(d.DesiredState),
+					ActualState:  string(d.ActualState),
+					PID:          d.PID,
+					PGID:         d.PGID,
+					RestartCount: d.RestartCount,
+					Uptime:       uptimeStr,
+					Status:       statusStr,
 				})
 			}
 		}
+	case overseer.OverseerStateUnverifiable:
+		overseerRunning = false
+		overseerState = "UNKNOWN"
+		daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, "unknown", "UNKNOWN", "N/A")
+	default:
+		overseerRunning = false
+		overseerState = "STANDBY"
+		daemonRows, daemonsTotal = loadRegistryDaemonRows(m.ProjectRoot, string(overseer.ActualStateStopped), "STOPPED", "--")
 	}
 
 	sort.Slice(daemonRows, func(i, j int) bool {
@@ -1770,14 +1795,58 @@ func (m *UIModel) RefreshHealth() {
 		Tier3Count:       t3,
 		AutoFixableCount: autoFixCount,
 		StaleLocksCount:  staleLocks,
+		StaleLocksKnown:  staleLocksKnown,
 		StorageFiles:     storFiles,
 		StorageSizeStr:   storSizeStr,
 		OpenFileDesc:     openFDs,
 		MaxFileDesc:      maxFDs,
 		OverseerRunning:  overseerRunning,
+		OverseerState:    overseerState,
 		DaemonsRunning:   daemonsRunning,
 		DaemonsTotal:     daemonsTotal,
 	}
+}
+
+func formatDaemonStatus(d overseer.DaemonStatus) (string, string) {
+	switch d.ActualState {
+	case overseer.ActualStateRunning:
+		uptimeStr := "N/A"
+		if !d.StartedAt.IsZero() {
+			uptimeStr = time.Since(d.StartedAt).Round(time.Second).String()
+		}
+		return "HEALTHY", uptimeStr
+	case overseer.ActualStateBackoff:
+		return "BACKOFF", "--"
+	case overseer.ActualStateCrashed:
+		return "CRASHED", "--"
+	case overseer.ActualStateStopped:
+		return "STOPPED", "--"
+	default:
+		return "UNKNOWN", "N/A"
+	}
+}
+
+func loadRegistryDaemonRows(projectRoot, actualState, status, uptime string) ([]DaemonHealthRow, int) {
+	regPath := overseer.DefaultRegistryPath(projectRoot)
+	reg := overseer.NewRegistry(regPath)
+	if reg.Load() != nil {
+		return nil, 0
+	}
+	daemons := reg.List()
+	rows := make([]DaemonHealthRow, 0, len(daemons))
+	for _, spec := range daemons {
+		rows = append(rows, DaemonHealthRow{
+			Name:         spec.Name,
+			DesiredState: string(spec.DesiredState),
+			ActualState:  actualState,
+			PID:          0,
+			PGID:         0,
+			RestartCount: 0,
+			Uptime:       uptime,
+			Status:       status,
+		})
+	}
+	return rows, len(daemons)
 }
 
 // TriggerActionCenter executes an action by enqueuing its native scheduler job into the JobTriggerQueue.

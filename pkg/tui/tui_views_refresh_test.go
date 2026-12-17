@@ -3,6 +3,9 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,9 +17,11 @@ import (
 	"github.com/zqk-os/zqk/cmd/zqk/test"
 	"github.com/zqk-os/zqk/pkg/agentfeed"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/resourcehygiene"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/tde"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -886,4 +891,161 @@ func TestCycle133_HandleInput_TabSpecificActions(t *testing.T) {
 	m.InboxItems = []InboxItemRow{{ID: "INB-1"}}
 	assert.False(t, handleInput(m, []byte{'a'}))
 	assert.False(t, handleInput(m, []byte{'r'}))
+}
+
+func TestRefreshHealth_HonestUnknownWhenTelemetryMissing(t *testing.T) {
+	tmpDir := t.TempDir()
+	m := NewUIModel(tmpDir, "health")
+	t.Cleanup(m.Close)
+	m.Width = 120
+	m.Height = 35
+
+	m.RefreshHealth()
+
+	assert.Equal(t, "UNKNOWN", m.HealthSummary.OverallStatus)
+	assert.Equal(t, "N/A", m.HealthSummary.CheckFreshness)
+	assert.True(t, m.HealthSummary.LastChecked.IsZero())
+	assert.Equal(t, "N/A", m.HealthSummary.StorageSizeStr)
+	assert.False(t, m.HealthSummary.StaleLocksKnown)
+	assert.Less(t, m.HealthSummary.StaleLocksCount, 0)
+
+	expectedOpen, expectedMax, fdErr := resourcehygiene.GetProcessFDUsage()
+	if fdErr == nil && expectedOpen >= 0 && expectedMax > 0 {
+		assert.GreaterOrEqual(t, m.HealthSummary.OpenFileDesc, 0)
+		assert.Equal(t, expectedMax, m.HealthSummary.MaxFileDesc)
+	}
+
+	out := Render(m)
+	assert.Contains(t, out, "UNKNOWN")
+	assert.Contains(t, out, "N/A")
+	assert.NotContains(t, out, "142MiB")
+	assert.NotContains(t, out, "CLEAN")
+	if fdErr == nil && expectedOpen >= 0 && expectedMax > 0 {
+		assert.Contains(t, out, fmt.Sprintf("%d / %d", m.HealthSummary.OpenFileDesc, m.HealthSummary.MaxFileDesc))
+	}
+
+	t.Run("uses_probe_fd_values_instead_of_hardcoded_defaults", func(t *testing.T) {
+		restore := SetFDUsageProbeForTest(func() (int, int, error) {
+			return 37, 4096, nil
+		})
+		defer restore()
+
+		m.RefreshHealth()
+		assert.Equal(t, 37, m.HealthSummary.OpenFileDesc)
+		assert.Equal(t, 4096, m.HealthSummary.MaxFileDesc)
+		probedOut := Render(m)
+		assert.Contains(t, probedOut, "37 / 4096")
+		assert.NotContains(t, probedOut, "245760")
+	})
+}
+
+func TestRefreshHealth_FDProbeFailureReportsNA(t *testing.T) {
+	restore := SetFDUsageProbeForTest(func() (int, int, error) {
+		return -1, -1, errors.New("fd probe unavailable")
+	})
+	defer restore()
+
+	tmpDir := t.TempDir()
+	m := NewUIModel(tmpDir, "health")
+	t.Cleanup(m.Close)
+	m.Width = 120
+	m.Height = 35
+
+	m.RefreshHealth()
+
+	assert.Equal(t, -1, m.HealthSummary.OpenFileDesc)
+	assert.Equal(t, -1, m.HealthSummary.MaxFileDesc)
+
+	out := Render(m)
+	assert.Contains(t, out, "N/A")
+	assert.NotContains(t, out, "-1 / -1")
+	assert.NotContains(t, out, "245760")
+}
+
+func TestRefreshHealth_DelegatesToProbeOverseerStatus(t *testing.T) {
+	t.Run("inspection_denied_reports_unknown_not_stopped", func(t *testing.T) {
+		restoreIPC := overseer.SetIPCSendHookForTest(func(ctx context.Context, client *overseer.IPCClient, req overseer.IPCRequest) (*overseer.IPCResponse, error) {
+			return nil, os.ErrPermission
+		})
+		defer restoreIPC()
+
+		tmpDir := t.TempDir()
+		m := NewUIModel(tmpDir, "health")
+		t.Cleanup(m.Close)
+		m.Width = 120
+		m.Height = 35
+
+		m.RefreshHealth()
+
+		assert.False(t, m.HealthSummary.OverseerRunning)
+		assert.Equal(t, "UNKNOWN", m.HealthSummary.OverseerState)
+		require.NotEmpty(t, m.DaemonHealth)
+		for _, d := range m.DaemonHealth {
+			assert.Equal(t, "unknown", d.ActualState)
+			assert.Equal(t, "UNKNOWN", d.Status)
+			assert.Equal(t, "N/A", d.Uptime)
+		}
+
+		out := Render(m)
+		assert.Contains(t, out, "[OVERSEER UNKNOWN]")
+		assert.NotContains(t, out, "[OVERSEER STANDBY]")
+	})
+
+	t.Run("heartbeat_fallback_surfaces_running_and_zero_uptime_na", func(t *testing.T) {
+		restoreIPC := overseer.SetIPCSendHookForTest(func(ctx context.Context, client *overseer.IPCClient, req overseer.IPCRequest) (*overseer.IPCResponse, error) {
+			return nil, errors.New("connect: connection refused")
+		})
+		defer restoreIPC()
+
+		restoreProc := overseer.SetProbeProcessHookForTest(func(pid int) (overseer.ProcessProbeState, error) {
+			return overseer.ProcessStateAlive, nil
+		})
+		defer restoreProc()
+
+		tmpDir := t.TempDir()
+		require.NoError(t, overseer.WriteOverseerStatusFile(tmpDir, overseer.OverseerStatusSnapshot{
+			OverseerPID: os.Getpid(),
+			ProjectRoot: tmpDir,
+			UpdatedAt:   time.Now().UTC(),
+			Daemons: []overseer.DaemonStatus{
+				{
+					Name:         "scheduler",
+					DesiredState: overseer.DesiredStateEnabled,
+					ActualState:  overseer.ActualStateRunning,
+					PID:          1001,
+					PGID:         1001,
+					StartedAt:    time.Now().UTC().Add(-2 * time.Minute),
+				},
+				{
+					Name:         "ambient",
+					DesiredState: overseer.DesiredStateEnabled,
+					ActualState:  overseer.ActualStateRunning,
+					PID:          1002,
+					PGID:         1001,
+					StartedAt:    time.Time{}, // zero timestamp -> honest N/A
+				},
+			},
+		}))
+
+		m := NewUIModel(tmpDir, "health")
+		t.Cleanup(m.Close)
+		m.Width = 120
+		m.Height = 35
+
+		m.RefreshHealth()
+
+		assert.True(t, m.HealthSummary.OverseerRunning)
+		assert.Equal(t, "ACTIVE", m.HealthSummary.OverseerState)
+		assert.Equal(t, 2, m.HealthSummary.DaemonsRunning)
+		assert.Equal(t, 2, m.HealthSummary.DaemonsTotal)
+		require.Len(t, m.DaemonHealth, 2)
+		assert.Equal(t, "ambient", m.DaemonHealth[0].Name)
+		assert.Equal(t, "N/A", m.DaemonHealth[0].Uptime)
+		assert.Equal(t, "scheduler", m.DaemonHealth[1].Name)
+		assert.NotEqual(t, "N/A", m.DaemonHealth[1].Uptime)
+
+		out := Render(m)
+		assert.Contains(t, out, "[OVERSEER ACTIVE]")
+		assert.Contains(t, out, "2/2 running")
+	})
 }

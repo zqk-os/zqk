@@ -8,6 +8,7 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/zqk-os/zqk/cmd/zqk/state"
+	"github.com/zqk-os/zqk/pkg/daemon/overseer"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/tui/tds"
@@ -1662,8 +1663,14 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 	hs := m.HealthSummary
 
 	// 1. Health & Integrity Vitals Card (TDS Panel)
-	statusBadge := tds.Badge("HEALTHY")
-	switch hs.OverallStatus {
+	integrityStatus := strings.TrimSpace(hs.OverallStatus)
+	if integrityStatus == "" {
+		integrityStatus = "UNKNOWN"
+	}
+	statusBadge := tds.Badge("UNKNOWN")
+	switch integrityStatus {
+	case "HEALTHY":
+		statusBadge = tds.Badge("HEALTHY")
 	case "BLOCKED":
 		statusBadge = tds.Badge("FAIL")
 	case "ATTENTION":
@@ -1672,25 +1679,64 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 		statusBadge = tds.Badge("NOTICE")
 	}
 
-	freshBadge := tds.Badge("OK")
-	if strings.HasPrefix(hs.CheckFreshness, "STALE") {
+	freshnessVal := strings.TrimSpace(hs.CheckFreshness)
+	if freshnessVal == "" {
+		freshnessVal = "N/A"
+	}
+	freshBadge := tds.Badge("UNKNOWN")
+	if strings.HasPrefix(freshnessVal, "FRESH") {
+		freshBadge = tds.Badge("OK")
+	} else if strings.HasPrefix(freshnessVal, "STALE") {
 		freshBadge = tds.Badge("WARN")
+	} else if freshnessVal == "N/A" || freshnessVal == "NO SNAPSHOT" {
+		freshBadge = tds.Badge("N/A")
 	}
 
+	overseerUnknown := !hs.OverseerRunning && (strings.EqualFold(hs.OverseerState, "UNKNOWN") || strings.EqualFold(hs.OverseerState, string(overseer.OverseerStateUnverifiable)))
+	overseerValue := fmt.Sprintf("%d/%d running", hs.DaemonsRunning, hs.DaemonsTotal)
 	overseerBadge := tds.Badge("ACTIVE")
 	if !hs.OverseerRunning {
-		overseerBadge = tds.Badge("STANDBY")
+		if overseerUnknown {
+			overseerValue = "UNKNOWN"
+			overseerBadge = tds.Badge("UNKNOWN")
+		} else {
+			overseerBadge = tds.Badge("STANDBY")
+		}
+	}
+
+	violationsValue := fmt.Sprintf("%d total", hs.TotalViolations)
+	violationsExtra := dim(fmt.Sprintf("(%d fixable)", hs.AutoFixableCount))
+	if integrityStatus == "UNKNOWN" && hs.TotalViolations == 0 {
+		violationsValue = "N/A"
+		violationsExtra = dim("(unavailable)")
+	}
+
+	storSize := strings.TrimSpace(hs.StorageSizeStr)
+	storageValue := "N/A"
+	if storSize != "" && storSize != "N/A" && storSize != "UNKNOWN" {
+		storageValue = fmt.Sprintf("%s (%d objs)", storSize, hs.StorageFiles)
+	} else if hs.StorageFiles > 0 {
+		storageValue = fmt.Sprintf("N/A (%d objs)", hs.StorageFiles)
+	}
+
+	fdValue := "N/A"
+	if hs.OpenFileDesc >= 0 && hs.MaxFileDesc > 0 {
+		fdValue = fmt.Sprintf("%d / %d", hs.OpenFileDesc, hs.MaxFileDesc)
+	}
+	fdExtra := tds.Badge("UNKNOWN")
+	if hs.StaleLocksKnown || (hs.StaleLocksCount >= 0 && hs.MaxFileDesc > 0 && storSize != "" && storSize != "N/A" && storSize != "UNKNOWN") {
+		fdExtra = tds.Badge(ternary(hs.StaleLocksCount == 0, "CLEAN", "LOCKS"))
 	}
 
 	row1 := []tds.StatItem{
-		{Label: "Kernel Integrity", Value: hs.OverallStatus, Extra: statusBadge},
-		{Label: "Validation Cache", Value: hs.CheckFreshness, Extra: freshBadge},
-		{Label: "Active Violations", Value: fmt.Sprintf("%d total", hs.TotalViolations), Extra: dim(fmt.Sprintf("(%d fixable)", hs.AutoFixableCount))},
+		{Label: "Kernel Integrity", Value: integrityStatus, Extra: statusBadge},
+		{Label: "Validation Cache", Value: freshnessVal, Extra: freshBadge},
+		{Label: "Active Violations", Value: violationsValue, Extra: violationsExtra},
 	}
 	row2 := []tds.StatItem{
-		{Label: "Process Overseer", Value: fmt.Sprintf("%d/%d running", hs.DaemonsRunning, hs.DaemonsTotal), Extra: overseerBadge},
-		{Label: "Storage Membrane", Value: fmt.Sprintf("%s (%d objs)", hs.StorageSizeStr, hs.StorageFiles)},
-		{Label: "File Descriptors", Value: fmt.Sprintf("%d / %d", hs.OpenFileDesc, hs.MaxFileDesc), Extra: tds.Badge(ternary(hs.StaleLocksCount == 0, "CLEAN", "LOCKS"))},
+		{Label: "Process Overseer", Value: overseerValue, Extra: overseerBadge},
+		{Label: "Storage Membrane", Value: storageValue},
+		{Label: "File Descriptors", Value: fdValue, Extra: fdExtra},
 	}
 
 	var panelLines []string
@@ -1714,6 +1760,8 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 		overseerHeader := "⚡ PROCESS GROUP OVERSEER & DAEMONS"
 		if hs.OverseerRunning {
 			overseerHeader += " [OVERSEER ACTIVE]"
+		} else if overseerUnknown {
+			overseerHeader += " [OVERSEER UNKNOWN]"
 		} else {
 			overseerHeader += " [OVERSEER STANDBY]"
 		}
@@ -1734,7 +1782,7 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 			switch d.Status {
 			case "HEALTHY", "RUNNING":
 				stBadge = greenBold(d.Status)
-			case "BACKOFF":
+			case "BACKOFF", "UNKNOWN":
 				stBadge = yellowBold(d.Status)
 			case "CRASHED", "FAIL":
 				stBadge = redBold(d.Status)
@@ -1748,6 +1796,10 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 			if d.PGID > 0 {
 				pgidStr = fmt.Sprintf("%d", d.PGID)
 			}
+			uptimeStr := d.Uptime
+			if strings.TrimSpace(uptimeStr) == "" {
+				uptimeStr = "N/A"
+			}
 
 			dTable.AddRow(
 				cyanBold(d.Name),
@@ -1756,7 +1808,7 @@ func renderHealthTab(b *strings.Builder, m *UIModel) {
 				pidStr,
 				pgidStr,
 				fmt.Sprintf("%d", d.RestartCount),
-				d.Uptime,
+				uptimeStr,
 				stBadge,
 			)
 		}
