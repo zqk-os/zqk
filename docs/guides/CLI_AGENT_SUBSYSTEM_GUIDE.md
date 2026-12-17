@@ -178,6 +178,16 @@ Four additional operational subcommands support cost governance, autonomous loop
 
 ---
 
+## Stream Observer Advisor & Struggle-to-Policy Loop
+
+When opt-in stream observation is enabled (`stream_observer.enabled: false` by default), host hook telemetry is secret-scrubbed and appended to `.zqk/streams/observer/events.jsonl` (`0600` permissions, bounded retention). The read-only advisory persona `PER-SYSTEM-STREAM-INTERPRETER` (`zqk-stream-interpreter`, exported with read-only tools `Read, Grep, Glob, Bash`) analyzes newly appended events via `zqk observer interpret`:
+
+- **Incremental Cursor & Cost Cap:** Tracks `last_seq` and byte offset in `.zqk/state/stream_interpreter_cursor.json` and scans at most `max_events_per_run` (`100` default) new events per pass—never re-scanning history.
+- **Advisory Boundary in `zqk workflow whats-next`:** Active uncovered `StreamRecommendation` items (`bare_promote_loop`, `repeated_timeout_retry`, `lifecycle_guard_blind_retry`, `repeated_command_failure`) are written to `.zqk/state/stream_recommendations.json` (`0600`) and surfaced as `stream_advisories` in `zqk workflow whats-next`.
+- **Policy Promotion & Workload Suppression:** Accepting (`--accept`) or promoting (`--promote`) recurring advisories records `promoted_policies` coverage so future interpreter scans suppress already-covered patterns and shrink advisor workload over time. See [CLI Observer Subsystem Guide](./CLI_OBSERVER_SUBSYSTEM_GUIDE.md) and [ADR: Non-Blocking Stream Observer, Interpreter Persona & Struggle-to-Policy Loop](../architecture/ADR_STREAM_OBSERVER_AND_INTERPRETER.md).
+
+---
+
 ## Verification & Statement Coverage Invariant
 
 To maintain microkernel stability, the `cmd/zqk/agent` package enforces a strict statement coverage floor:

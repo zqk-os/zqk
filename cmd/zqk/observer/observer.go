@@ -16,6 +16,7 @@ import (
 	observerpkg "github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage"
+	strutil "github.com/zqk-os/zqk/pkg/stringutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
@@ -35,6 +36,7 @@ func NewObserverCmd() *cobra.Command {
 	helpBuilder.ApplyToCommand(cmd)
 	cmd.AddCommand(newExtractCmd())
 	cmd.AddCommand(newPopulateCmd())
+	cmd.AddCommand(newInterpretCmd())
 	return cmd
 }
 
@@ -170,4 +172,59 @@ func executePopulate(cmd *cobra.Command, dir, extractID string, semantic bool) e
 		Payload: map[string]any{"nodes_created": popRes.NodesCreated, "edges_created": popRes.EdgesCreated},
 	})
 	return cli.FormatOutput(cmd, popRes)
+}
+
+func newInterpretCmd() *cobra.Command {
+	cmd := bldr_cli_cmd_v1.NewObserverInterpretCommandBuilder()
+	cmd.RunE = runInterpretCmd
+	return cmd
+}
+
+func runInterpretCmd(cmd *cobra.Command, _ []string) error {
+	if err := cmd.Context().Err(); err != nil {
+		return err
+	}
+	projectRoot, err := cli.ResolveCommandProjectRoot(cmd)
+	if err != nil {
+		return err
+	}
+	if err := strutil.ErrorOnBlank(projectRoot, "project root is required"); err != nil {
+		return err
+	}
+
+	var flags clipkg.FlagBag
+	maxEvents := flags.Int(cmd, "max-events")
+	acceptPattern := flags.String(cmd, "accept")
+	promotePattern := flags.String(cmd, "promote")
+	policyID := flags.String(cmd, "policy-id")
+	rationale := flags.String(cmd, "rationale")
+	if err := flags.Err(); err != nil {
+		return err
+	}
+
+	if promotePattern != emptyValue {
+		pol, err := observerpkg.PromotePatternToPolicy(projectRoot, promotePattern, policyID, rationale)
+		if err != nil {
+			return err
+		}
+		return cli.FormatOutput(cmd, pol)
+	}
+	if acceptPattern != emptyValue {
+		rec, promoted, err := observerpkg.MarkRecommendationAccepted(projectRoot, acceptPattern, 0)
+		if err != nil {
+			return err
+		}
+		return cli.FormatOutput(cmd, map[string]any{
+			"recommendation": rec,
+			"promoted":       promoted,
+		})
+	}
+
+	res, err := observerpkg.InterpretStream(cmd.Context(), projectRoot, observerpkg.StreamInterpreterOptions{
+		MaxEventsPerRun: maxEvents,
+	})
+	if err != nil {
+		return err
+	}
+	return cli.FormatOutput(cmd, res)
 }
