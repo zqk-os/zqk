@@ -1142,6 +1142,7 @@ func TestUI_TabQA_HotkeysAndModalInteraction(t *testing.T) {
 	tempDir := t.TempDir()
 
 	m := NewUIModel(tempDir, "qa")
+	t.Cleanup(m.Close)
 	assert.Equal(t, TabQA, m.ActiveTab)
 
 	// Seed test dashboard state with a test case

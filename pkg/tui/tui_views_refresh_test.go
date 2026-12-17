@@ -783,6 +783,7 @@ func TestCycle133_Views_StateAndAuditTabs_EmptyAndPaused(t *testing.T) {
 func TestCycle133_HandleInput_ModalOverlayActions(t *testing.T) {
 	tmpDir := t.TempDir()
 	m := NewUIModel(tmpDir, "sched")
+	t.Cleanup(m.Close)
 
 	m.DetailModal = &ItemDetailModel{Kind: objects.KindSchedulerJob, ID: "SCH-job-1"}
 	assert.False(t, handleInput(m, []byte{'t'}))
@@ -868,6 +869,7 @@ func TestCycle133_HandleInput_NavigationAndTriggers(t *testing.T) {
 func TestCycle133_HandleInput_TabSpecificActions(t *testing.T) {
 	tmpDir := t.TempDir()
 	m := NewUIModel(tmpDir, "health")
+	t.Cleanup(m.Close)
 	m.ActiveTab = TabHealth
 	m.RefreshHealth()
 	assert.False(t, handleInput(m, []byte{'c'}))

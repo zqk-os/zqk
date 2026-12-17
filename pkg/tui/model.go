@@ -368,6 +368,7 @@ type UIModel struct {
 	// Lifecycle and synchronization for delayed scheduled-job timers
 	timerMu       sync.Mutex
 	pendingTimers []*time.Timer
+	pendingWG     sync.WaitGroup
 	closed        bool
 }
 
@@ -1318,8 +1319,12 @@ func (m *UIModel) RefreshQA(ctx context.Context, sp storage.ObjectStorageProvide
 		}
 	}
 	if !loaded || err != nil || len(dState.TestCases) == 0 || hasBrokenData {
+		if ctx == nil {
+			ctx = context.Background()
+		}
 		if (sp == nil || sec == nil) && m.ProjectRoot != "" {
 			if factory, fErr := storage.NewStorageFactory(ctx, m.ProjectRoot); fErr == nil {
+				defer func() { _ = factory.Shutdown(ctx) }()
 				sp = factory.GetStorage()
 				sec = pkgctx.NewSystemSecurityContext()
 			}
@@ -1420,6 +1425,7 @@ func (m *UIModel) TriggerQARescan() {
 	sec := m.SecCtx
 	if (sp == nil || sec == nil) && m.ProjectRoot != "" {
 		if factory, fErr := storage.NewStorageFactory(ctx, m.ProjectRoot); fErr == nil {
+			defer func() { _ = factory.Shutdown(ctx) }()
 			sp = factory.GetStorage()
 			sec = pkgctx.NewSystemSecurityContext()
 		}
@@ -1814,18 +1820,32 @@ func (m *UIModel) withTimerLock(fn func()) {
 	fn()
 }
 
-// Close cancels any pending delayed trigger timers and marks the model closed
-// so background timer callbacks cannot touch model state after shutdown.
+// WaitPendingActions blocks until all in-flight asynchronous timer/action callbacks
+// tracked by the UIModel have finished executing.
+func (m *UIModel) WaitPendingActions() {
+	if m == nil {
+		return
+	}
+	m.pendingWG.Wait()
+}
+
+// Close cancels any pending delayed trigger timers, marks the model closed so
+// background timer callbacks cannot touch model state after shutdown, and waits
+// for any already-running callbacks to drain.
 func (m *UIModel) Close() {
+	if m == nil {
+		return
+	}
 	m.withTimerLock(func() {
 		m.closed = true
 		for _, t := range m.pendingTimers {
-			if t != nil {
-				t.Stop()
+			if t != nil && t.Stop() {
+				m.pendingWG.Done()
 			}
 		}
 		m.pendingTimers = nil
 	})
+	m.pendingWG.Wait()
 }
 
 // GetDynamicMessage returns the current dynamic ambient banner safely.
@@ -1867,8 +1887,10 @@ func (m *UIModel) TriggerScheduledJob(jobID string, delaySeconds int) bool {
 		return false
 	}
 	m.DynamicMessage = fmt.Sprintf("⏳ Scheduled [%s] to trigger in %d seconds...", jobID, delaySeconds)
+	m.pendingWG.Add(1)
 	var timer *time.Timer
 	timer = time.AfterFunc(time.Duration(delaySeconds)*time.Second, func() {
+		defer m.pendingWG.Done()
 		m.timerMu.Lock()
 		if m.closed {
 			m.timerMu.Unlock()
