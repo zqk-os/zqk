@@ -179,6 +179,10 @@ type indexQueue struct {
 	mu               sync.RWMutex // Protects cas field updates
 	sendMu           sync.RWMutex // Synchronizes enqueue sends with Shutdown channel close
 	closed           bool         // Protected by sendMu
+	closing          atomic.Bool  // Set before Shutdown acquires sendMu.Lock to unblock full-channel sends
+	closingCh        chan struct{}
+	closingInitOnce  sync.Once
+	closingOnce      sync.Once
 	projectRoot      atomic.Value // Stores string (lock-free reads)
 	storage          atomic.Value // Stores CASFacade (lock-free reads)
 	secCtx           *pkgctx.SecurityContext
@@ -186,6 +190,38 @@ type indexQueue struct {
 	cancel           context.CancelFunc
 	wgManager        WaitGroupManager // Centralized WaitGroup management
 	queueID          string           // Unique ID for this queue (for WaitGroupManager)
+}
+
+func (iq *indexQueue) ensureClosingCh() chan struct{} {
+	iq.closingInitOnce.Do(func() {
+		if iq.closingCh == nil {
+			iq.closingCh = make(chan struct{})
+		}
+	})
+	return iq.closingCh
+}
+
+func (iq *indexQueue) beginClosing() {
+	iq.closing.Store(true)
+	ch := iq.ensureClosingCh()
+	iq.closingOnce.Do(func() {
+		close(ch)
+	})
+}
+
+// isClosedOrClosing reports whether Shutdown has begun or finished closing the
+// send channel. Used by Enqueue to reject sends that would race with close(queue).
+func (iq *indexQueue) isClosedOrClosing() bool {
+	return iq.closed || iq.closing.Load()
+}
+
+// isShuttingDown reports whether this per-kind queue should be treated as drained
+// for reuse decisions (ctx cancelled via InitiateShutdown, or channel closing).
+// Enqueue must NOT use this alone to reject: under ZQK_TEST_ROOT the coordinator
+// suppresses IsShutdownInitiated while still cancelling registered queues, and
+// getOrCreateQueue replaces non-reusable drained queues with fresh ones.
+func (iq *indexQueue) isShuttingDown() bool {
+	return iq.isClosedOrClosing() || (iq.ctx != nil && iq.ctx.Err() != nil)
 }
 
 // ListingIndexWriteQueue manages batched writes to CAS indexes for all kinds
