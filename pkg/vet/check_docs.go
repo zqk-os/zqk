@@ -9,15 +9,17 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/acronyms"
 	"github.com/zqk-os/zqk/pkg/appledouble"
+	"github.com/zqk-os/zqk/pkg/packagereadme"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
 const (
-	checkIDTopicBudget    = "doc/topic_character_budget"
-	checkIDKernelIDLeak   = "doc/kernel_id_leak"
-	checkIDCycleNarrative = "doc/cycle_narrative_leak"
-	checkIDBadAcronym     = "doc/contradictory_acronym"
-	suiteDocs             = "docs"
+	checkIDTopicBudget          = "doc/topic_character_budget"
+	checkIDKernelIDLeak         = "doc/kernel_id_leak"
+	checkIDCycleNarrative       = "doc/cycle_narrative_leak"
+	checkIDBadAcronym           = "doc/contradictory_acronym"
+	checkIDPackageREADMECatalog = "doc/package_readme_catalog_drift"
+	suiteDocs                   = "docs"
 )
 
 var (
@@ -88,17 +90,25 @@ func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error)
 	}
 	exemptions = append(exemptions, defaultExemptions...)
 
+	var findings []Finding
+	checkCatalog := cfg == nil || cfg.DocScrutiny.CheckPackageREADMECatalog
+	if checkCatalog {
+		catalogFindings, catalogErr := checkPackageREADMECatalogDrift(root)
+		if catalogErr != nil {
+			return nil, catalogErr
+		}
+		findings = append(findings, catalogFindings...)
+	}
+
 	docsDir := filepath.Join(root, "docs")
 	if _, err := fileutil.Stat(docsDir); fileutil.IsNotExist(err) {
-		return nil, nil
+		return findings, nil
 	}
 
 	canonicalAcronyms := make(map[string]string)
 	for _, a := range acronyms.CanonicalSeedTerms() {
 		canonicalAcronyms[a.Code] = a.FullName
 	}
-
-	var findings []Finding
 
 	err := filepath.Walk(docsDir, func(path string, info fileutil.FileInfo, walkErr error) error {
 		if walkErr != nil || info == nil || !info.Mode().IsRegular() || appledouble.SkipPathInTreeWalk(path) {
@@ -152,6 +162,25 @@ func CheckDocumentationQuality(root string, cfg *GatesConfig) ([]Finding, error)
 	})
 
 	return findings, err
+}
+
+func checkPackageREADMECatalogDrift(root string) ([]Finding, error) {
+	drift, err := packagereadme.DetectDrift(root, nil)
+	if err != nil {
+		return nil, err
+	}
+	findings := make([]Finding, 0, len(drift))
+	for _, d := range drift {
+		findings = append(findings, Finding{
+			CheckID:  checkIDPackageREADMECatalog,
+			Suite:    suiteDocs,
+			File:     d.Path,
+			Line:     1,
+			Message:  d.Message,
+			Severity: SeverityError,
+		})
+	}
+	return findings, nil
 }
 
 func checkTopicCharacterBudgets(file, content string, maxChars int, failOnOverflow bool) []Finding {

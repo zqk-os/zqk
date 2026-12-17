@@ -31,6 +31,7 @@ type DocScrutinyConfig struct {
 	ProhibitCycleWork         bool     `yaml:"prohibit_cycle_work"`
 	ProhibitKernelIDLeaks     bool     `yaml:"prohibit_kernel_id_leaks"`
 	CheckAcronymConsistency   bool     `yaml:"check_acronym_consistency"`
+	CheckPackageREADMECatalog bool     `yaml:"check_package_readme_catalog"`
 	Exemptions                []string `yaml:"exemptions"`
 }
 
@@ -178,6 +179,7 @@ func DefaultConfig() *GatesConfig {
 			ProhibitCycleWork:         true,
 			ProhibitKernelIDLeaks:     true,
 			CheckAcronymConsistency:   true,
+			CheckPackageREADMECatalog: true,
 			Exemptions: []string{
 				"docs/releases/*",
 				"docs/archive/*",
