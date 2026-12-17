@@ -4,7 +4,6 @@ package scheduler
 
 import (
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
-	"github.com/zqk-os/zqk/pkg/zqkenv"
 
 	"encoding/json"
 	"path/filepath"
@@ -215,7 +214,6 @@ func TestCLI_TestFailuresConvergence_JSON_Integration_FailingHealthYieldsDiverge
 func runZQKCLI(t *testing.T, te *object.TestEnvironment, args ...string) []byte {
 	t.Helper()
 	cmd := te.CreateCLICommand(args...)
-	zqkenv.WireExecForIsolatedProject(cmd, te.GetTestRoot())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("zqk %v: %v\n%s", args, err, out)

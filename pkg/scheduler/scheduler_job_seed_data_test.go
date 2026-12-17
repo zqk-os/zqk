@@ -36,14 +36,19 @@ func TestSchedulerJobSeedDataConformance(t *testing.T) {
 	// We skip the test if it's not present, rather than blocking on compilation,
 	// which causes extreme timeouts when multiple test bundles run concurrently.
 	binPath := filepath.Join(projectRoot, "bin", "zqk")
-	if _, err := os.Stat(binPath); os.IsNotExist(err) {
+	if _, err := fileutil.Stat(binPath); os.IsNotExist(err) {
 		t.Skipf("compiled CLI binary not found at %s (build bin/zqk first)", binPath)
 	}
 
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "scheduler_job_seed_data",
+		SeedSchemaPlane: true,
+		SkipFileStorage: true,
+	})
+
 	cmd := testkit.ManagedCommand(t, ctx, binPath, "system", "check", "scheduler_job", "--format", "json", "--ignore-scheduler-down", "--allow-degraded") //nolint:gosec
-	cmd.Dir = projectRoot
-	cmd.Env = append(os.Environ(), "ZQK_API_KEY=ACC-TEST-HARNESS", "ZQK_DEV_CODEGEN=1")
-	zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
+	cmd.Dir = proj.Root
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(proj.Root, zqkenv.DevCodegen().Name()+"=1")
 
 	output, err := cmd.CombinedOutput()
 	if err != nil {

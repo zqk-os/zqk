@@ -12,7 +12,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 
-	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
@@ -329,29 +328,19 @@ func (te *TestEnvironment) CreateCLICommand(args ...string) *exec.Cmd {
 	cmd := execwrap.Command(te.CLIBinary, args...)
 	// Isolating paths is not enough to isolate identity: WireExecForIsolatedProject passes HOME
 	// through, so a child with no explicit key falls back to $HOME/.zqk/credentials and authenticates
-	// as whichever developer is logged in, then fails resolving that ZQK- session id against the
-	// empty temp store. Supplying the key alone is not sufficient -- the credentials fallback still
-	// wins -- so the bypass flags EnvWithTestRoot sets are load-bearing.
-	//
-	// Tests spell this as the single wireExecForTest call; this file is a non-test file and cannot
-	// reference it, so the two-line form stays here.
-	// identity isolation belongs in zqkenv, but that
-	// function is also on production spawn paths, so widening it needs its own pass.
+	// as whichever developer is logged in, then fails resolving that session id against the
+	// empty temp store. EnvWithTestRoot delegates to testkit.SubprocessEnvWithHarnessKey to mint
+	// an ephemeral keystore-backed API key in te.TestRoot and strip bypass/session overrides.
 	zqkenv.WireExecForIsolatedProject(cmd, te.TestRoot)
 	cmd.Env = EnvWithTestRoot(te.TestRoot)
 	return cmd
 }
 
-// EnvWithTestRoot returns os.Environ() with TEST_ROOT set to testRoot (replacing any existing).
-// It also strips PROJECT_ROOT so subprocess resolution matches [zqkenv.SubprocessEnvironWithTestRoot].
+// EnvWithTestRoot returns an isolated subprocess environment rooted at testRoot with an
+// ephemeral keystore-backed harness API key via [testkit.SubprocessEnvWithHarnessKey].
 // Use this for any exec.Cmd that invokes the CLI so parallel tests do not share the wrong root.
 func EnvWithTestRoot(testRoot string) []string {
-	env := zqkenv.SubprocessEnvironWithTestRoot(testRoot)
-	env = append(env, zqkenv.TestBypassAuth().Name()+"=1")
-	env = append(env, zqkenv.APIKey().Name()+"="+pkgctx.TestHarnessAccountID)
-	env = append(env, zqkenv.AdminAssignment("TEST_BYPASS_AUTH", "1"))
-	env = append(env, zqkenv.AdminBrandKey("API_KEY")+"="+pkgctx.TestHarnessAccountID)
-	return env
+	return testkit.SubprocessEnvWithHarnessKey(testRoot)
 }
 
 // findProjectRoot finds the project root by looking for go.mod

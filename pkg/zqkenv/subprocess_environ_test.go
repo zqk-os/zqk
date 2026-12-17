@@ -67,3 +67,24 @@ func TestSubprocessEnvironWithTestRootAndExtras_replacesSameKey(t *testing.T) {
 		t.Fatalf("expected exactly one GRAPH_ENABLED, got %d", graphCount)
 	}
 }
+
+func TestSubprocessEnvironWithTestRoot_stripsSessionID(t *testing.T) {
+	const isolated = "/tmp/zqk-isolated-session-id"
+	t.Setenv(DefaultBrandKey("SESSION_ID"), "ZS-operator-shell")
+	t.Setenv(SessionID().Name(), "ZS-brand-shell")
+	t.Setenv(DefaultBrandKey("SESSION"), "ZS-legacy-session")
+	t.Setenv(DefaultBrandKey("TEST_SESSION"), "ZS-legacy-test-session")
+	env := SubprocessEnvironWithTestRoot(isolated)
+	for _, e := range env {
+		for _, forbidden := range []string{
+			DefaultBrandKey("SESSION_ID") + "=",
+			SessionID().Name() + "=",
+			DefaultBrandKey("SESSION") + "=",
+			DefaultBrandKey("TEST_SESSION") + "=",
+		} {
+			if strings.HasPrefix(e, forbidden) {
+				t.Fatalf("session env %q should be stripped from subprocess env: %q", forbidden, e)
+			}
+		}
+	}
+}

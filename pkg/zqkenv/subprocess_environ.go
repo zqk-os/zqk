@@ -57,8 +57,8 @@ func SubprocessEnvironWithTestRoot(testRoot string) []string {
 			continue
 		}
 		pfx := brand.EnvPrefix()
-		if HasDefaultAssignment(e, "SESSION") || HasDefaultAssignment(e, "TEST_SESSION") ||
-			(pfx != brand.DefaultEnvPrefix && (strings.HasPrefix(e, pfx+"_SESSION=") || strings.HasPrefix(e, pfx+"_TEST_SESSION="))) {
+		if HasDefaultAssignment(e, "SESSION") || HasDefaultAssignment(e, "SESSION_ID") || HasDefaultAssignment(e, "TEST_SESSION") ||
+			(pfx != brand.DefaultEnvPrefix && (strings.HasPrefix(e, pfx+"_SESSION=") || strings.HasPrefix(e, pfx+"_SESSION_ID=") || strings.HasPrefix(e, pfx+"_TEST_SESSION="))) {
 			continue
 		}
 		out = append(out, e)
