@@ -3,12 +3,14 @@ package bridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -361,5 +363,157 @@ func TestReplayDLQ_DryRunAndAtomicRewrite(t *testing.T) {
 	}
 	if after[1].Message.EventID != "EVT-TEAMS" || after[1].Attempts != 2 {
 		t.Fatalf("expected untouched teams entry, got %+v", after[1])
+	}
+}
+
+type blockingReplayAdapter struct {
+	ch     Channel
+	onSend func(msg EgressMessage) error
+}
+
+func (b *blockingReplayAdapter) Channel() Channel { return b.ch }
+
+func (b *blockingReplayAdapter) Send(_ context.Context, msg EgressMessage) error {
+	return b.onSend(msg)
+}
+
+func TestReplayDLQ_ConcurrentEgressRouterPreservesNewDeadLetters(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	dlqPath := filepath.Join(tmp, DefaultDLQFileName)
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+	seed := []DeadLetterEntry{
+		{
+			DeadLetteredAt: now,
+			Channel:        ChannelSlack,
+			Attempts:       2,
+			Error:          "seed-err-1",
+			Message:        EgressMessage{EventID: "EVT-SEED-OK", Channel: ChannelSlack, Summary: "will succeed"},
+		},
+		{
+			DeadLetteredAt: now,
+			Channel:        ChannelSlack,
+			Attempts:       2,
+			Error:          "seed-err-2",
+			Message:        EgressMessage{EventID: "EVT-SEED-FAIL", Channel: ChannelSlack, Summary: "will fail"},
+		},
+		{
+			DeadLetteredAt: now,
+			Channel:        ChannelTeams,
+			Attempts:       1,
+			Error:          "seed-teams",
+			Message:        EgressMessage{EventID: "EVT-SEED-TEAMS", Channel: ChannelTeams, Summary: "untouched"},
+		},
+	}
+	if err := WriteDLQAtomic(dlqPath, seed); err != nil {
+		t.Fatalf("WriteDLQAtomic seed: %v", err)
+	}
+
+	replayEntered := make(chan struct{})
+	releaseReplay := make(chan struct{})
+	var enteredOnce sync.Once
+
+	replayReg := NewEgressRegistry()
+	if err := replayReg.Register(&blockingReplayAdapter{
+		ch: ChannelSlack,
+		onSend: func(msg EgressMessage) error {
+			enteredOnce.Do(func() { close(replayEntered) })
+			<-releaseReplay
+			if msg.EventID == "EVT-SEED-FAIL" {
+				return errors.New("still failing")
+			}
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("register replay adapter: %v", err)
+	}
+
+	failReg := NewEgressRegistry()
+	if err := failReg.Register(&blockingReplayAdapter{
+		ch: ChannelSlack,
+		onSend: func(_ EgressMessage) error {
+			return errors.New("downstream unavailable")
+		},
+	}); err != nil {
+		t.Fatalf("register fail adapter: %v", err)
+	}
+
+	var (
+		replayRes DLQReplayResult
+		replayErr error
+		replayWG  sync.WaitGroup
+	)
+	goroutinelabels.NewGoroutine("test_dlq_replay", "run ReplayDLQ concurrently with egress writes").
+		WithWaitGroup(&replayWG).
+		StartSimple(func() {
+			replayRes, replayErr = ReplayDLQ(context.Background(), DLQReplayOptions{
+				DLQPath:  dlqPath,
+				Channel:  ChannelSlack,
+				Registry: replayReg,
+				Now:      func() time.Time { return now.Add(time.Minute) },
+			})
+		})
+
+	<-replayEntered
+
+	// While ReplayDLQ is in flight between snapshot and merge-write, multiple independent
+	// EgressRouter instances concurrently dead-letter new entries to the same dlqPath.
+	const concurrentWriters = 8
+	var writerWG sync.WaitGroup
+	for i := 0; i < concurrentWriters; i++ {
+		idx := i
+		goroutinelabels.NewGoroutine("test_dlq_writer", "concurrently persist dead letter during replay").
+			WithWaitGroup(&writerWG).
+			StartSimple(func() {
+				router := NewEgressRouter(EgressRouterConfig{
+					Registry:       failReg,
+					DisableRetries: true,
+					DLQPath:        dlqPath,
+					Now:            func() time.Time { return now.Add(2 * time.Minute) },
+				})
+				_ = router.Dispatch(context.Background(), EgressMessage{
+					EventID: fmt.Sprintf("EVT-NEW-%d", idx),
+					Channel: ChannelSlack,
+					Summary: "concurrent dead letter",
+				})
+			})
+	}
+	writerWG.Wait()
+	close(releaseReplay)
+	replayWG.Wait()
+
+	if replayErr != nil {
+		t.Fatalf("ReplayDLQ failed: %v", replayErr)
+	}
+	if replayRes.Replayed != 1 || replayRes.Failed != 1 {
+		t.Fatalf("unexpected replay counters: %+v", replayRes)
+	}
+
+	after, err := ReadDLQ(dlqPath)
+	if err != nil {
+		t.Fatalf("ReadDLQ after concurrent replay+writes: %v", err)
+	}
+	wantCount := 2 + concurrentWriters // EVT-SEED-FAIL + EVT-SEED-TEAMS + all concurrent writers
+	if len(after) != wantCount || replayRes.Remaining != wantCount {
+		t.Fatalf("expected %d DLQ entries preserved (res.Remaining=%d), got %d: %+v", wantCount, replayRes.Remaining, len(after), after)
+	}
+
+	seen := make(map[string]int, len(after))
+	for _, entry := range after {
+		seen[entry.Message.EventID]++
+	}
+	if seen["EVT-SEED-OK"] != 0 {
+		t.Fatalf("expected EVT-SEED-OK removed after successful replay, got %+v", seen)
+	}
+	if seen["EVT-SEED-FAIL"] != 1 || seen["EVT-SEED-TEAMS"] != 1 {
+		t.Fatalf("expected EVT-SEED-FAIL and EVT-SEED-TEAMS preserved, got %+v", seen)
+	}
+	for i := 0; i < concurrentWriters; i++ {
+		id := fmt.Sprintf("EVT-NEW-%d", i)
+		if seen[id] != 1 {
+			t.Fatalf("expected concurrent dead letter %s preserved once, got %d (all=%+v)", id, seen[id], seen)
+		}
 	}
 }

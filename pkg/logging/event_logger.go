@@ -339,17 +339,46 @@ func (el *EventLogger) Logger() Logger {
 
 // WithObjectRef adds an object reference to subsequent logs
 func (el *EventLogger) WithObjectRef(kind, id string) *EventLogger {
+	if el == nil {
+		return nil
+	}
+	var cloned Logger
+	if el.logger != nil {
+		cloned = el.logger.WithObjectRef(SanitizeLogValue(kind), SanitizeLogValue(id))
+	}
 	return &EventLogger{
-		logger: el.logger.WithObjectRef(SanitizeLogValue(kind), SanitizeLogValue(id)),
+		logger: cloned,
 		ctx:    el.ctx,
 	}
 }
 
 // WithFields adds fields to subsequent logs
 func (el *EventLogger) WithFields(fields ...Field) *EventLogger {
+	if el == nil {
+		return nil
+	}
+	var cloned Logger
+	if el.logger != nil {
+		cloned = el.logger.WithFields(sanitizeFields(fields)...)
+	}
 	return &EventLogger{
-		logger: el.logger.WithFields(sanitizeFields(fields)...),
+		logger: cloned,
 		ctx:    el.ctx,
+	}
+}
+
+// WithContext returns a cloned EventLogger bound to ctx.
+func (el *EventLogger) WithContext(ctx context.Context) *EventLogger {
+	if el == nil {
+		return nil
+	}
+	var cloned Logger
+	if el.logger != nil {
+		cloned = el.logger.WithContext(ctx)
+	}
+	return &EventLogger{
+		logger: cloned,
+		ctx:    ctx,
 	}
 }
 

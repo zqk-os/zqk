@@ -2,6 +2,9 @@ package logging
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -180,5 +183,158 @@ func TestLogRouter_RemoveDestination(t *testing.T) {
 	}
 	if !strings.Contains(buf2.String(), "message 2") {
 		t.Error("Expected message 2 in dest2")
+	}
+}
+
+type contextCaptureFormatter struct {
+	captured []*LogEntry
+}
+
+func (f *contextCaptureFormatter) Format(entry *LogEntry) ([]byte, error) {
+	f.captured = append(f.captured, entry)
+	return []byte(entry.Message + "\n"), nil
+}
+
+func TestRouterLogger_CloneIsolationContextAndObjectRef(t *testing.T) {
+	t.Parallel()
+
+	type ctxValKey struct{}
+	var jsonBuf, textBuf, compactBuf bytes.Buffer
+	captureFmt := &contextCaptureFormatter{}
+
+	router := NewLogRouter()
+	router.AddDestination("json", &jsonBuf, DebugLevel, NewJSONFormatter(pkgctx.NewSystemContext()))
+	router.AddDestination("text", &textBuf, DebugLevel, NewTextFormatter(pkgctx.NewSystemContext()))
+	router.AddDestination("compact", &compactBuf, DebugLevel, NewCompactFormatter(pkgctx.NewSystemContext()))
+	router.AddDestination("capture", &bytes.Buffer{}, DebugLevel, captureFmt)
+
+	base := router.GetLogger().WithFields(String("base", "root"))
+	ctxA := context.WithValue(pkgctx.NewSystemContext(), ctxValKey{}, "trace-A")
+	ctxB := context.WithValue(pkgctx.NewSystemContext(), ctxValKey{}, "trace-B")
+
+	childA := base.WithContext(ctxA).WithFields(String("branch", "A")).WithObjectRef("backlog_item", "BLI-A")
+	childB := base.WithContext(ctxB).WithFields(String("branch", "B")).WithObjectRef("priority_plan", "PRI-B")
+
+	base.Info("base_msg")
+	childA.Info("child_a_msg")
+	childB.Info("child_b_msg")
+
+	if len(captureFmt.captured) != 3 {
+		t.Fatalf("expected 3 captured entries, got %d", len(captureFmt.captured))
+	}
+	if captureFmt.captured[0].Fields["base"] != "root" {
+		t.Fatalf("expected base field on base entry, got %+v", captureFmt.captured[0].Fields)
+	}
+	if _, leaked := captureFmt.captured[0].Fields["branch"]; leaked {
+		t.Fatalf("child field leaked into base logger: %+v", captureFmt.captured[0].Fields)
+	}
+	if _, leaked := captureFmt.captured[0].Fields[objectFieldKeyObjectRef]; leaked {
+		t.Fatalf("child object_ref leaked into base logger: %+v", captureFmt.captured[0].Fields)
+	}
+
+	if got := captureFmt.captured[1].Context.Value(ctxValKey{}); got != "trace-A" {
+		t.Fatalf("expected childA context trace-A, got %v", got)
+	}
+	if got := captureFmt.captured[2].Context.Value(ctxValKey{}); got != "trace-B" {
+		t.Fatalf("expected childB context trace-B, got %v", got)
+	}
+	if captureFmt.captured[1].Fields["branch"] != "A" || captureFmt.captured[2].Fields["branch"] != "B" {
+		t.Fatalf("clone branch isolation failed: A=%+v B=%+v", captureFmt.captured[1].Fields, captureFmt.captured[2].Fields)
+	}
+
+	jsonLines := strings.Split(strings.TrimSpace(jsonBuf.String()), "\n")
+	if len(jsonLines) != 3 {
+		t.Fatalf("expected 3 json lines, got %d: %s", len(jsonLines), jsonBuf.String())
+	}
+	var entryA map[string]any
+	if err := json.Unmarshal([]byte(jsonLines[1]), &entryA); err != nil {
+		t.Fatalf("unmarshal childA json: %v", err)
+	}
+	if entryA["base"] != "root" || entryA["branch"] != "A" {
+		t.Fatalf("expected base and branch fields in childA json: %+v", entryA)
+	}
+	objRefA, ok := entryA[objectFieldKeyObjectRef].(map[string]any)
+	if !ok || objRefA[objectFieldKeyKind] != "backlog_item" || objRefA[objectFieldKeyID] != "BLI-A" {
+		t.Fatalf("unexpected object_ref in childA json: %+v", entryA[objectFieldKeyObjectRef])
+	}
+
+	if !strings.Contains(textBuf.String(), "branch=A") || !strings.Contains(compactBuf.String(), "branch=B") {
+		t.Fatalf("expected bound fields in text and compact output; text=%q compact=%q", textBuf.String(), compactBuf.String())
+	}
+}
+
+func TestRouterAndFormatters_SecretAndCRLFRedaction(t *testing.T) {
+	t.Parallel()
+
+	var jsonBuf, textBuf, compactBuf bytes.Buffer
+	router := NewLogRouter()
+	router.AddDestination("json", &jsonBuf, DebugLevel, NewJSONFormatter(pkgctx.NewSystemContext()))
+	router.AddDestination("text", &textBuf, DebugLevel, NewTextFormatter(pkgctx.NewSystemContext()))
+	router.AddDestination("compact", &compactBuf, DebugLevel, NewCompactFormatter(pkgctx.NewSystemContext()))
+
+	secretToken := "synthetic-secret-token-xyz"
+	secretPass := "synthetic-pass-987"
+	secretAPI := "synthetic-apikey-654"
+	injected := "ok\r\nFAKE [info] forged=true\ninjected"
+
+	l := router.GetLogger().
+		WithFields(
+			String("api_key", secretAPI),
+			String("note", "Authorization: Bearer "+secretToken+"\r\nline2"),
+			Field{Key: "nested", Value: map[string]any{
+				"password": secretPass,
+				"url":      "https://alice:" + secretPass + "@example.com/hook?token=" + secretToken,
+			}},
+		).
+		WithObjectRef("task\r\nforged", "ID-1\nBearer "+secretToken)
+
+	l.Error("msg "+injected, errors.New("boom api_key="+secretAPI+"\r\nforged"))
+
+	for name, out := range map[string]string{
+		"json":    jsonBuf.String(),
+		"text":    textBuf.String(),
+		"compact": compactBuf.String(),
+	} {
+		for _, leak := range []string{secretToken, secretPass, secretAPI} {
+			if strings.Contains(out, leak) {
+				t.Fatalf("%s output leaked secret %q: %s", name, leak, out)
+			}
+		}
+		trimmed := strings.TrimSuffix(out, "\n")
+		if strings.ContainsAny(trimmed, "\r\n") {
+			t.Fatalf("%s output contains unsanitized CR/LF: %q", name, out)
+		}
+	}
+
+	// Direct formatter invocation must also sanitize CR/LF and secrets even if caller bypassed Logger.
+	directEntry := &LogEntry{
+		Timestamp: getCurrentTime(),
+		Level:     ErrorLevel,
+		Message:   "direct\r\nforged Bearer " + secretToken,
+		Error:     errors.New("err password=" + secretPass + "\nnext"),
+		Fields: map[string]any{
+			"bad\r\nkey": "val\r\nline",
+			"secret":     secretAPI,
+		},
+	}
+	for name, f := range map[string]Formatter{
+		"json":    NewJSONFormatter(pkgctx.NewSystemContext()),
+		"text":    NewTextFormatter(pkgctx.NewSystemContext()),
+		"compact": NewCompactFormatter(pkgctx.NewSystemContext()),
+	} {
+		formatted, err := f.Format(directEntry)
+		if err != nil {
+			t.Fatalf("%s Format error: %v", name, err)
+		}
+		out := string(formatted)
+		for _, leak := range []string{secretToken, secretPass, secretAPI} {
+			if strings.Contains(out, leak) {
+				t.Fatalf("direct %s leaked secret %q: %s", name, leak, out)
+			}
+		}
+		trimmed := strings.TrimSuffix(out, "\n")
+		if strings.ContainsAny(trimmed, "\r\n") {
+			t.Fatalf("direct %s contains CR/LF: %q", name, out)
+		}
 	}
 }

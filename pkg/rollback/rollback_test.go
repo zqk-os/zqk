@@ -2,6 +2,10 @@ package rollback
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -205,3 +209,203 @@ func TestApplyReconstruct_NoJournalEntries(t *testing.T) {
 }
 
 func (m *mockRollbackStorage) Shutdown(context.Context) error { return nil }
+
+type recordingRollbackStorage struct {
+	mockRollbackStorage
+	failUpdateIDs map[string]error
+	failReadIDs   map[string]error
+	updateLog     []string
+}
+
+func (r *recordingRollbackStorage) Read(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
+	if err, fail := r.failReadIDs[id]; fail {
+		return nil, err
+	}
+	obj, err := r.mockRollbackStorage.Read(ctx, secCtx, id)
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(obj), nil
+}
+
+func (r *recordingRollbackStorage) Update(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) error {
+	r.updateLog = append(r.updateLog, id+":"+stringValue(updates[objects.FieldKeyStatus]))
+	if err, fail := r.failUpdateIDs[id]; fail {
+		return err
+	}
+	r.objects[id] = maps.Clone(updates)
+	return nil
+}
+
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func TestApply_MidBatchFailureCompensatesInReverseOrder(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	pointID := "rb-midbatch-apply"
+	if err := store.Append(&RollbackPoint{
+		ID:        pointID,
+		Timestamp: time.Now().UTC(),
+		ScopeType: ScopeTypeLifecycle,
+		ScopeID:   "PRI-1",
+		ObjectStates: []ObjectState{
+			{Kind: "goal", ID: "G-1", State: map[string]any{objects.FieldKeyID: "G-1", objects.FieldKeyKind: "goal", objects.FieldKeyStatus: "restored-g1"}},
+			{Kind: "requirement", ID: "R-1", State: map[string]any{objects.FieldKeyID: "R-1", objects.FieldKeyKind: "requirement", objects.FieldKeyStatus: "restored-r1"}},
+			{Kind: "backlog_item", ID: "B-1", State: map[string]any{objects.FieldKeyID: "B-1", objects.FieldKeyKind: "backlog_item", objects.FieldKeyStatus: "restored-b1"}},
+		},
+	}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	rec := &recordingRollbackStorage{
+		mockRollbackStorage: mockRollbackStorage{
+			objects: map[string]map[string]any{
+				"G-1": {objects.FieldKeyID: "G-1", objects.FieldKeyKind: "goal", objects.FieldKeyStatus: "current-g1"},
+				"R-1": {objects.FieldKeyID: "R-1", objects.FieldKeyKind: "requirement", objects.FieldKeyStatus: "current-r1"},
+				"B-1": {objects.FieldKeyID: "B-1", objects.FieldKeyKind: "backlog_item", objects.FieldKeyStatus: "current-b1"},
+			},
+		},
+		failUpdateIDs: map[string]error{
+			"B-1": errors.New("injected mid-batch failure"),
+		},
+	}
+
+	err = Apply(context.Background(), dir, pointID, rec)
+	if err == nil {
+		t.Fatal("expected Apply to fail on B-1")
+	}
+	if !strings.Contains(err.Error(), "backlog_item/B-1") {
+		t.Fatalf("expected error mentioning backlog_item/B-1, got: %v", err)
+	}
+
+	wantOrder := []string{
+		"G-1:restored-g1",
+		"R-1:restored-r1",
+		"B-1:restored-b1",
+		"R-1:current-r1",
+		"G-1:current-g1",
+	}
+	if !slices.Equal(rec.updateLog, wantOrder) {
+		t.Fatalf("unexpected update/compensation order: got %v, want %v", rec.updateLog, wantOrder)
+	}
+	if rec.objects["G-1"][objects.FieldKeyStatus] != "current-g1" ||
+		rec.objects["R-1"][objects.FieldKeyStatus] != "current-r1" ||
+		rec.objects["B-1"][objects.FieldKeyStatus] != "current-b1" {
+		t.Fatalf("expected all objects restored to pre-batch state, got: %+v", rec.objects)
+	}
+}
+
+func TestApply_CompensationFailureSurfaced(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	pointID := "rb-comp-fail"
+	if err := store.Append(&RollbackPoint{
+		ID:        pointID,
+		Timestamp: time.Now().UTC(),
+		ScopeType: ScopeTypeLifecycle,
+		ScopeID:   "PRI-2",
+		ObjectStates: []ObjectState{
+			{Kind: "goal", ID: "G-1", State: map[string]any{objects.FieldKeyID: "G-1", objects.FieldKeyKind: "goal", objects.FieldKeyStatus: "restored-g1"}},
+			{Kind: "requirement", ID: "R-1", State: map[string]any{objects.FieldKeyID: "R-1", objects.FieldKeyKind: "requirement", objects.FieldKeyStatus: "restored-r1"}},
+			{Kind: "backlog_item", ID: "B-1", State: map[string]any{objects.FieldKeyID: "B-1", objects.FieldKeyKind: "backlog_item", objects.FieldKeyStatus: "restored-b1"}},
+		},
+	}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	calls := 0
+	rec := &cycle202MockStorage{
+		mockRollbackStorage: mockRollbackStorage{
+			objects: map[string]map[string]any{
+				"G-1": {objects.FieldKeyID: "G-1", objects.FieldKeyKind: "goal", objects.FieldKeyStatus: "current-g1"},
+				"R-1": {objects.FieldKeyID: "R-1", objects.FieldKeyKind: "requirement", objects.FieldKeyStatus: "current-r1"},
+				"B-1": {objects.FieldKeyID: "B-1", objects.FieldKeyKind: "backlog_item", objects.FieldKeyStatus: "current-b1"},
+			},
+		},
+	}
+	rec.readFn = func(ctx context.Context, secCtx *pkgctx.SecurityContext, id string) (map[string]any, error) {
+		return maps.Clone(rec.objects[id]), nil
+	}
+	rec.updateFn = func(ctx context.Context, secCtx *pkgctx.SecurityContext, id string, updates map[string]any) error {
+		calls++
+		if id == "B-1" {
+			return errors.New("primary update boom")
+		}
+		if id == "R-1" && updates[objects.FieldKeyStatus] == "current-r1" {
+			return errors.New("compensation r1 boom")
+		}
+		rec.objects[id] = maps.Clone(updates)
+		return nil
+	}
+
+	err = Apply(context.Background(), dir, pointID, rec)
+	if err == nil {
+		t.Fatal("expected error from Apply")
+	}
+	if !strings.Contains(err.Error(), "primary update boom") || !strings.Contains(err.Error(), "compensation r1 boom") {
+		t.Fatalf("expected both primary and compensation errors surfaced, got: %v", err)
+	}
+	// G-1 compensation still ran even though R-1 compensation failed.
+	if rec.objects["G-1"][objects.FieldKeyStatus] != "current-g1" {
+		t.Fatalf("expected G-1 compensated despite R-1 compensation failure, got: %+v", rec.objects["G-1"])
+	}
+	if calls != 5 {
+		t.Fatalf("expected 5 update calls (3 forward + 2 reverse compensations), got %d", calls)
+	}
+}
+
+func TestApplyReconstruct_MidBatchFailureCompensatesInReverseOrder(t *testing.T) {
+	t.Parallel()
+
+	rec := &recordingRollbackStorage{
+		mockRollbackStorage: mockRollbackStorage{
+			objects: map[string]map[string]any{
+				"G-1": {objects.FieldKeyID: "G-1", objects.FieldKeyKind: "goal", objects.FieldKeyStatus: "pre-g1"},
+				"R-1": {objects.FieldKeyID: "R-1", objects.FieldKeyKind: "requirement", objects.FieldKeyStatus: "pre-r1"},
+				"B-1": {objects.FieldKeyID: "B-1", objects.FieldKeyKind: "backlog_item", objects.FieldKeyStatus: "pre-b1"},
+			},
+		},
+		failReadIDs: map[string]error{
+			"B-1": errors.New("read b1 failed mid-batch"),
+		},
+	}
+
+	refs := []ObjectRef{
+		{Kind: "goal", ID: "G-1"},
+		{Kind: "requirement", ID: "R-1"},
+		{Kind: "backlog_item", ID: "B-1"},
+	}
+	err := ApplyReconstruct(context.Background(), t.TempDir(), time.Now().UTC().Add(-time.Hour), refs, rec, nil)
+	if err == nil {
+		t.Fatal("expected ApplyReconstruct to fail on B-1 read")
+	}
+	if !strings.Contains(err.Error(), "rollback reconstruct read backlog_item/B-1") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	wantOrder := []string{
+		"G-1:pre-g1",
+		"R-1:pre-r1",
+		"R-1:pre-r1",
+		"G-1:pre-g1",
+	}
+	if !slices.Equal(rec.updateLog, wantOrder) {
+		t.Fatalf("unexpected reconstruct update/compensation order: got %v, want %v", rec.updateLog, wantOrder)
+	}
+	if rec.objects["G-1"][objects.FieldKeyStatus] != "pre-g1" || rec.objects["R-1"][objects.FieldKeyStatus] != "pre-r1" {
+		t.Fatalf("expected G-1 and R-1 restored, got: %+v", rec.objects)
+	}
+}
