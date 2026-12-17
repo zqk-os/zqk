@@ -148,3 +148,51 @@ func TestUnifiedVendorDirectives_AutoRefreshAllVendors(t *testing.T) {
 		assertHumanInTheLoopDirective(t, rel, string(raw))
 	}
 }
+
+// TestBootPayload_PolicyAlignedGitPushAndPRDelegation_GH3027 verifies that BootPayloadFor
+// across cursor, claude_code, and roo delegates feature/plan-branch pushes, PR creation, and
+// CI-gated merge-queue workflows to active kernel policies while preserving confirmation gates
+// for destructive operations and scope changes (GH-3027).
+func TestBootPayload_PolicyAlignedGitPushAndPRDelegation_GH3027(t *testing.T) {
+	t.Parallel()
+
+	vendors := []Vendor{
+		{ID: VendorCursor, DisplayName: "Cursor", ConfigRelPaths: []string{".cursorrules"}},
+		{ID: VendorClaudeCode, DisplayName: "Claude Code", ConfigRelPaths: []string{"CLAUDE.md"}},
+		{ID: VendorRooCode, DisplayName: "Roo Code", ConfigRelPaths: []string{".roorules"}},
+	}
+
+	root := t.TempDir()
+	if _, err := WriteVendorConfigs(root, vendors, false, true); err != nil {
+		t.Fatalf("WriteVendorConfigs failed: %v", err)
+	}
+
+	for _, v := range vendors {
+		body := BootPayloadFor(v)
+		assertHumanInTheLoopDirective(t, "BootPayloadFor("+string(v.ID)+")", body)
+		if strings.Contains(body, "before destructive operations, git pushes, PR merges, or scope changes") {
+			t.Errorf("%s still contains legacy blanket push/PR confirmation contradiction", v.ID)
+		}
+		for _, want := range []string{
+			"force-pushes",
+			"direct pushes to `main`",
+			"active kernel workflow policies",
+			"CI-gated merge-queue workflows",
+			"no active kernel policy authorizes them",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s directive missing expected policy-aligned phrase %q", v.ID, want)
+			}
+		}
+		for _, rel := range v.ConfigRelPaths {
+			raw, err := fileutil.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+			if err != nil {
+				t.Fatalf("read %s: %v", rel, err)
+			}
+			assertHumanInTheLoopDirective(t, rel, string(raw))
+			if !strings.Contains(string(raw), "active kernel workflow policies") {
+				t.Errorf("%s on disk missing policy-aligned delegation clause", rel)
+			}
+		}
+	}
+}

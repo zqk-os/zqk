@@ -17,7 +17,8 @@ func BootPayload() string {
 
 ## Operator Control & Permissions
 - Respect the host's permission prompts and human-in-the-loop approval at every step.
-- Present clear plans and ask for confirmation before destructive operations, git pushes, PR merges, or scope changes.
+- Present clear plans and ask for confirmation before destructive operations (force-pushes, branch/data deletion, direct pushes to `+"`main`"+`) or unreviewed scope changes.
+- Defer feature/plan-branch git pushes, pull request creation, and CI-gated merge-queue workflows to the workspace's active kernel workflow policies; ask for operator confirmation whenever no active kernel policy authorizes them.
 - Keep durable project intent, requirements, criteria, and backlog items in the Knowledge Kernel rather than transient chat history or local vendor caches.
 
 ## Session Discovery

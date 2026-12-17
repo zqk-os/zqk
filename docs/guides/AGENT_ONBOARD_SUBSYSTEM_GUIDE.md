@@ -75,7 +75,7 @@ The subsystem is organized into modular Go packages providing clear separation o
 | **Prime Seeder** | `prime.go` | Formats and writes vendor configuration files, provisions anti-idle hook configurations (`hooks.json`), and handles JSON sync report persistence and loading. |
 | **Pack Writer** | `packs.go` | Materializes isolated vendor boot definitions (`.zqk/agent_packs/<vendor>/BOOT.md`) containing base kernel guidance plus vendor-specific addenda. |
 | **Skill Hydrator** | `skills.go` | Projects kernel skills into active IDE skill folders using relative symlinks, prunes unmanaged or orphaned projections, and guards against collisions. |
-| **Payload Formatter** | `payload.go` | Generates the core markdown boot payload containing the 5-layer ontological cascade, anti-idleness protocols, and execution discipline. |
+| **Payload Formatter** | `payload.go` | Generates the human-in-the-loop boot payload, delegating plan-branch PR workflows to active kernel policies while preserving operator confirmation for destructive actions. |
 
 ---
 
@@ -236,7 +236,16 @@ Kernel `agent_skill` objects support an optional `companion_files` map of canoni
 
 ---
 
-## 6. Verification & Test Coverage Invariant
+## 6. Policy-Aligned Directives & Least-Privilege Per-Seat Onboarding
+
+Regenerable host directives (`.cursorrules`, `CLAUDE.md`, `.roorules`, `.agents/AGENTS.md`) follow two operational boundaries:
+
+- **Kernel-Governed Push & PR Delegation:** Feature/plan-branch git pushes, pull request creation, and CI-gated merge-queue workflows defer to the workspace's active kernel workflow policies. Explicit operator confirmation remains required for destructive operations (force-pushes, branch or data deletion, direct pushes to `main`), unreviewed scope changes, or workspaces without an authorizing kernel workflow policy.
+- **Idempotent Least-Privilege Per-Seat Accounts:** `zqk system agent-onboard` provisions and idempotently converges the scoped non-admin role (`ROL-AGENT-SEAT`, excluding `write:*`, `delete:*`, and `admin`) and per-seat accounts (`ACC-AGENT-<SEAT>`) into `.zqk/state/agent_seats.json`, discovering active peer seats and reconciling active agent worker sessions off the workspace system account so `zqk system check` clears seat privilege warnings cleanly.
+
+---
+
+## 7. Verification & Test Coverage Invariant
 
 To maintain the architectural integrity of the onboarding membrane, all changes to `pkg/agentonboard` are governed by continuous verification gates.
 
