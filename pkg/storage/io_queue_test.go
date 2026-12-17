@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -576,5 +578,209 @@ func TestIOQueue_InvalidStorageType(t *testing.T) {
 
 	if result.Err == nil {
 		t.Error("Expected error for invalid storage type, got nil")
+	}
+}
+
+// TestIOQueueManager_ConcurrentConfigEnqueueSelectAndAddQueue_RaceFree verifies F-CONC-001:
+// concurrent SetConfig, Enqueue, selectQueue*, addQueue, checkAndScale, and Drain must be race-free.
+func TestIOQueueManager_ConcurrentConfigEnqueueSelectAndAddQueue_RaceFree(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(pkgctx.NewSystemContext())
+	defer cancel()
+
+	mgr := &IOQueueManager{
+		queues: make([]*ioQueue, 0),
+		config: DefaultIOQueueConfig(),
+		ctx:    ctx,
+		cancel: cancel,
+	}
+
+	tmpDir := t.TempDir()
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+
+	const workers = 6
+	const iters = 25
+
+	for w := range workers {
+		workerID := w
+		goroutinelabels.NewGoroutine("io_queue_race_test", "concurrent config/enqueue/select").
+			WithWaitGroup(&wg).
+			StartSimple(func() {
+				<-start
+				for i := range iters {
+					switch workerID % 4 {
+					case 0:
+						cfg := DefaultIOQueueConfig()
+						cfg.MaxQueues = 4
+						cfg.MaxQueueDepth = 8
+						cfg.BatchSize = 4
+						cfg.BatchTimeout = 5 * time.Millisecond
+						if i%2 == 0 {
+							cfg.Strategy = QueueStrategyGrouped
+						} else {
+							cfg.Strategy = QueueStrategyRoundRobin
+						}
+						mgr.SetConfig(cfg)
+					case 1:
+						resCh := make(chan IOResult, 1)
+						_ = mgr.Enqueue(&IOOperation{
+							Type:     IOOperationWrite,
+							FilePath: filepath.Join(tmpDir, fmt.Sprintf("w%d_%d.yaml", workerID, i)),
+							Data:     []byte("id: test\n"),
+							Perm:     paths.FilePerm600,
+							Result:   resCh,
+							GroupID:  fmt.Sprintf("grp-%d", i%3),
+						})
+					case 2:
+						_ = mgr.selectQueueRoundRobin()
+						_ = mgr.selectQueueGrouped(fmt.Sprintf("grp-%d", i%3))
+					case 3:
+						mgr.checkAndScale()
+						_ = mgr.addQueue(ctx)
+						_ = mgr.GetPendingCount()
+						_ = mgr.IsDrained()
+					}
+				}
+			})
+	}
+
+	close(start)
+	wg.Wait()
+
+	drainCtx, drainCancel := context.WithTimeout(pkgctx.NewSystemContext(), 5*time.Second)
+	defer drainCancel()
+	if err := mgr.Drain(drainCtx); err != nil {
+		t.Fatalf("Drain failed: %v", err)
+	}
+	if !mgr.IsDrained() {
+		t.Fatal("expected manager to be drained after Drain()")
+	}
+}
+
+// TestIOQueue_DrainOperationsOnContextDoneBeforeWorkerExit verifies F-CONC-001:
+// queued operations in q.operations must be drained and processed on ctx.Done before workerRunning becomes 0.
+func TestIOQueue_DrainOperationsOnContextDoneBeforeWorkerExit(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	const opCount = 5
+
+	for iter := range 10 {
+		qCtx, qCancel := context.WithCancel(pkgctx.NewSystemContext())
+		q := &ioQueue{
+			operations:   make(chan *IOOperation, opCount),
+			ctx:          qCtx,
+			cancel:       qCancel,
+			wgManager:    NewWaitGroupManager(),
+			queueID:      fmt.Sprintf("drain-before-exit-%d", iter),
+			batchSize:    100, // Larger than opCount so batch doesn't flush early
+			batchTimeout: time.Hour,
+			idleTimeout:  time.Hour,
+		}
+
+		results := make([]chan IOResult, opCount)
+		for i := range opCount {
+			resCh := make(chan IOResult, 1)
+			results[i] = resCh
+			q.operations <- &IOOperation{
+				Type:     IOOperationWrite,
+				FilePath: filepath.Join(tmpDir, fmt.Sprintf("iter%d_op%d.yaml", iter, i)),
+				Data:     []byte("id: ok\n"),
+				Perm:     paths.FilePerm600,
+				Result:   resCh,
+			}
+			q.queueDepth.Add(1)
+		}
+
+		q.workerRunning.Store(1)
+		qCancel()
+		q.startWorker()
+
+		if q.workerRunning.Load() != 0 {
+			t.Fatalf("iter %d: expected workerRunning=0 after startWorker exit", iter)
+		}
+		if len(q.operations) != 0 {
+			t.Fatalf("iter %d: expected q.operations to be empty after worker exit, got %d remaining", iter, len(q.operations))
+		}
+		if q.queueDepth.Load() != 0 {
+			t.Fatalf("iter %d: expected queueDepth=0 after drain, got %d", iter, q.queueDepth.Load())
+		}
+		for i, ch := range results {
+			select {
+			case res := <-ch:
+				if res.Err != nil {
+					t.Fatalf("iter %d op %d failed: %v", iter, i, res.Err)
+				}
+			default:
+				t.Fatalf("iter %d op %d result was never delivered during ctx.Done drain", iter, i)
+			}
+		}
+	}
+}
+
+// TestIOQueueManager_FullQueueAndShutdown_FailsClosed verifies negative boundary behavior:
+// full queue at MaxQueues fails closed with an error without blocking, and Enqueue after
+// InitiateShutdown fails closed without mutating queues.
+func TestIOQueueManager_FullQueueAndShutdown_FailsClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(pkgctx.NewSystemContext())
+	defer cancel()
+
+	cfg := DefaultIOQueueConfig()
+	cfg.MaxQueues = 1
+	cfg.MaxQueueDepth = 1
+	cfg.BatchSize = 10
+	cfg.BatchTimeout = time.Hour
+	cfg.IdleTimeout = time.Hour
+
+	stalledQueueCtx, stalledQueueCancel := context.WithCancel(ctx)
+	defer stalledQueueCancel()
+	stalledQueue := &ioQueue{
+		operations:   make(chan *IOOperation, 1),
+		ctx:          stalledQueueCtx,
+		cancel:       stalledQueueCancel,
+		wgManager:    NewWaitGroupManager(),
+		queueID:      "stalled-full-queue",
+		batchSize:    10,
+		batchTimeout: time.Hour,
+		idleTimeout:  time.Hour,
+	}
+	// Mark workerRunning=1 without starting a worker so the 1-slot channel remains occupied.
+	stalledQueue.workerRunning.Store(1)
+
+	mgr := &IOQueueManager{
+		queues: []*ioQueue{stalledQueue},
+		config: cfg,
+		ctx:    ctx,
+		cancel: cancel,
+	}
+
+	op1 := &IOOperation{
+		Type:     IOOperationRead,
+		FilePath: "/nonexistent/1.yaml",
+		Result:   make(chan IOResult, 1),
+	}
+	if err := mgr.Enqueue(op1); err != nil {
+		t.Fatalf("first Enqueue into empty slot failed: %v", err)
+	}
+
+	op2 := &IOOperation{
+		Type:     IOOperationRead,
+		FilePath: "/nonexistent/2.yaml",
+		Result:   make(chan IOResult, 1),
+	}
+	err := mgr.Enqueue(op2)
+	if err == nil || !strings.Contains(err.Error(), "full") {
+		t.Fatalf("expected full-queue error when at MaxQueues, got %v", err)
+	}
+
+	if err := mgr.InitiateShutdown(); err != nil {
+		t.Fatalf("InitiateShutdown failed: %v", err)
+	}
+	if err := mgr.Enqueue(op2); err == nil || !strings.Contains(err.Error(), "shutdown in progress") {
+		t.Fatalf("expected shutdown error after InitiateShutdown, got %v", err)
 	}
 }

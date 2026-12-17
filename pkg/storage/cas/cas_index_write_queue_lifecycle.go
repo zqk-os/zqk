@@ -31,9 +31,11 @@ func (q *ListingIndexWriteQueue) Shutdown() error {
 		return err
 	}
 
-	// Close all queues (outside q.mu, synchronized with enqueue via queue.sendMu)
+	// Close all queues (outside q.mu, synchronized with enqueue via closingCh + queue.sendMu)
 	var wg sync.WaitGroup
 	for _, queue := range queuesCopy {
+		// Unblock any sender waiting on a full channel BEFORE acquiring sendMu.Lock.
+		queue.beginClosing()
 		queue.sendMu.Lock()
 		if !queue.closed {
 			queue.closed = true
@@ -206,7 +208,9 @@ func (q *ListingIndexWriteQueue) InitiateShutdown() error {
 	}
 	// Cancel all queue contexts to stop accepting new work (outside lock)
 	for _, queue := range queuesCopy {
-		queue.cancel()
+		if queue.cancel != nil {
+			queue.cancel()
+		}
 	}
 	return nil
 }
