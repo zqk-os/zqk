@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -310,11 +311,10 @@ func reconcileActiveAgentSessions(
 }
 
 func cloneStringAnyMap(src map[string]any) map[string]any {
-	cp := make(map[string]any, len(src)+4)
-	for k, v := range src {
-		cp[k] = v
+	if src == nil {
+		return make(map[string]any)
 	}
-	return cp
+	return maps.Clone(src)
 }
 
 func writeAgentSeatsState(projectRoot, now string, bindings []AgentSeatBinding) error {
