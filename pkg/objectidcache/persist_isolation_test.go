@@ -43,6 +43,12 @@ func TestFlushPending_SkipsPersistOutsideTestRoot(t *testing.T) {
 	}
 
 	cache := GetGlobalObjectIDCache()
+	if !isProtectedCacheRootInTest(cache, checkoutRoot) {
+		t.Fatalf("expected protected skip for live checkout root %s under TEST_ROOT=%s", checkoutRoot, testRoot)
+	}
+	if isProtectedCacheRootInTest(cache, testRoot) {
+		t.Fatalf("expected allow for TEST_ROOT=%s", testRoot)
+	}
 	persistCacheChanges(cache, checkoutRoot, "isolation probe")
 	FlushPendingObjectIDCachePersist()
 

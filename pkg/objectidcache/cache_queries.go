@@ -547,7 +547,8 @@ func flushPendingObjectIDCachePersist() {
 		}
 		cache := GetGlobalObjectIDCache()
 		if isProtectedCacheRootInTest(cache, root) {
-			return
+			persistRoot.Store(emptyValue)
+			continue
 		}
 		if err := cache.SaveCache(root); err != nil {
 			persistDirty.Store(true)
