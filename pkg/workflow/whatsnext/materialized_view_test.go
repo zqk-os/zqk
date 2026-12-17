@@ -701,6 +701,10 @@ func TestReactiveViewsAccumulatorConformance(t *testing.T) {
 	sla := 25 * time.Millisecond
 	if raceDetectorEnabled {
 		sla = 200 * time.Millisecond
+	} else if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
+		// merge_group / shared runners contend CPU heavily; keep far below cold-scan
+		// cost (~200ms) while absorbing scheduler/GC jitter that breached 25ms (29ms).
+		sla = 75 * time.Millisecond
 	}
 	if median > sla {
 		t.Errorf("hot path read median exceeded SLA (%v): median=%v samples=%v", sla, median, durations)
