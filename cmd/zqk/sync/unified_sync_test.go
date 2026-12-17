@@ -26,9 +26,17 @@ import (
 	"github.com/zqk-os/zqk/pkg/scheduler"
 	pkgskill "github.com/zqk-os/zqk/pkg/skill"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow/whatsnext"
 )
+
+func newSyncTempRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	testkit.RegisterTempProjectTeardown(t, root, nil)
+	return root
+}
 
 func setTestFormatJSON(t *testing.T, cmd *cobra.Command) {
 	t.Helper()
@@ -40,7 +48,7 @@ func setTestFormatJSON(t *testing.T, cmd *cobra.Command) {
 
 func setupStaleSpecWorkspace(t *testing.T) (string, string) {
 	t.Helper()
-	root := t.TempDir()
+	root := newSyncTempRoot(t)
 	require.NoError(t, bootstrap.ExtractTo(root, nil, true))
 
 	schedSpecPath := filepath.Join(root, paths.ProcessInternalDir, "objects", "kernel", "scheduler_job.yaml")
@@ -195,7 +203,7 @@ func TestSyncHooks_DryRunAndLive(t *testing.T) {
 }
 
 func TestSyncAll_DryRunAndLive(t *testing.T) {
-	t.Parallel()
+	// Not parallel: newSyncAllCmd mutates process-wide path alias cache and storage singletons.
 
 	root, _ := setupStaleSpecWorkspace(t)
 	_, installedHook := setupGitHooksWorkspace(t, root)
@@ -322,7 +330,7 @@ func TestWriteAmbientIssuesSnapshot_RoundTripWithWhatsNext(t *testing.T) {
 func TestSyncAll_UpgradeBackfillsStaleJobsAndMissingPolicies(t *testing.T) {
 	// Not parallel: mutates process-wide path alias cache and CAS sync handlers.
 
-	root := t.TempDir()
+	root := newSyncTempRoot(t)
 	require.NoError(t, bootstrap.ExtractTo(root, nil, true))
 	_, _ = setupGitHooksWorkspace(t, root)
 	require.NoError(t, fileutil.MkdirAll(filepath.Join(root, paths.ProcessDir), paths.DirPerm755))
@@ -337,67 +345,73 @@ func TestSyncAll_UpgradeBackfillsStaleJobsAndMissingPolicies(t *testing.T) {
 	sysCtx := pkgctx.WithPromoteOnCreate(pkgctx.NewSystemContext())
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storage.BuildPathAliasCacheForProject(root)
-	factory, err := storage.NewStorageFactory(sysCtx, root)
-	require.NoError(t, err)
-	sp := factory.GetStorage()
-	require.NotNil(t, sp)
-
-	createJob := func(id, title, cmd string, args []string) {
-		t.Helper()
-		syncCtx := storage.WithSyncCreateForSchedulerJob(sysCtx)
-		require.NoError(t, sp.Create(syncCtx, secCtx, map[string]any{
-			objects.FieldKeyKind:               objects.KindSchedulerJob,
-			objects.FieldKeyID:                 id,
-			objects.FieldKeyTitle:              title,
-			objects.FieldKeyJobType:            "run_wrapper",
-			"trigger_type":                     "timer",
-			objects.FieldKeyScheduleExpression: "0 */5 * * * *",
-			objects.FieldKeyCategory:           "maintenance",
-			"execution_mode":                   "reusable",
-			objects.FieldKeyMaxRuntimeSeconds:  600,
-			"enabled":                          true,
-			objects.FieldKeyStatus:             objects.ObjectStatusActive,
-			objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
-			objects.FieldKeyCommand:            cmd,
-			objects.FieldKeyCommandArgs:        args,
-			objects.FieldKeyCreatedAt:          now,
-			objects.FieldKeyUpdatedAt:          now,
-			objects.FieldKeyCreatedBy:          pkgctx.SystemAccountID,
-			objects.FieldKeyUpdatedBy:          pkgctx.SystemAccountID,
-		}))
-	}
 
 	staleAutofixArgs := []string{
 		"-c",
 		"set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix --auto-fix-scheduler --skip-if-locked --timeout 540s",
 	}
-	createJob("SCH-autofix-run", "Auto-fix run (stale)", "/bin/sh", staleAutofixArgs)
-
 	staleImprovementArgs := []string{
 		"-c",
 		"set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system improvement-report --emit-events",
 	}
-	createJob("SCH-improvement-report", "Improvement Report (stale)", "/bin/sh", staleImprovementArgs)
-
 	customUserArgs := []string{"-c", "/usr/local/bin/my-custom-objcount.sh --notify"}
-	createJob("SCH-objcount-report", "Custom Objcount", "/bin/sh", customUserArgs)
-
 	customPolicyBody := "USER CUSTOMIZED POLICY BODY — DO NOT OVERWRITE"
-	require.NoError(t, sp.Create(sysCtx, secCtx, map[string]any{
-		objects.FieldKeyKind:          objects.KindPolicy,
-		objects.FieldKeyID:            interactionpolicy.PolicyTPMGroomAhead,
-		objects.FieldKeyTitle:         "TPM Anticipatory Groom-Ahead and Zero No-Op Grooming",
-		objects.FieldKeyStatus:        objects.ObjectStatusActive,
-		objects.FieldKeyCategory:      "agent_guidance",
-		objects.FieldKeyPolicyType:    "requirement",
-		objects.FieldKeyBody:          customPolicyBody,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyCreatedAt:     now,
-		objects.FieldKeyUpdatedAt:     now,
-		objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
-		objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
-	}))
-	require.NoError(t, sp.Shutdown(context.Background()))
+
+	func() {
+		factory, err := storage.NewStorageFactory(sysCtx, root)
+		require.NoError(t, err)
+		sp := factory.GetStorage()
+		require.NotNil(t, sp)
+		defer func() {
+			require.NoError(t, sp.Shutdown(context.Background()))
+			storage.FlushPendingReverseReferenceIndexPersist()
+			storage.FlushPendingHighVolumeEventCachePersist()
+		}()
+
+		createJob := func(id, title, cmd string, args []string) {
+			t.Helper()
+			syncCtx := storage.WithSyncCreateForSchedulerJob(sysCtx)
+			require.NoError(t, sp.Create(syncCtx, secCtx, map[string]any{
+				objects.FieldKeyKind:               objects.KindSchedulerJob,
+				objects.FieldKeyID:                 id,
+				objects.FieldKeyTitle:              title,
+				objects.FieldKeyJobType:            "run_wrapper",
+				"trigger_type":                     "timer",
+				objects.FieldKeyScheduleExpression: "0 */5 * * * *",
+				objects.FieldKeyCategory:           "maintenance",
+				"execution_mode":                   "reusable",
+				objects.FieldKeyMaxRuntimeSeconds:  600,
+				"enabled":                          true,
+				objects.FieldKeyStatus:             objects.ObjectStatusActive,
+				objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+				objects.FieldKeyCommand:            cmd,
+				objects.FieldKeyCommandArgs:        args,
+				objects.FieldKeyCreatedAt:          now,
+				objects.FieldKeyUpdatedAt:          now,
+				objects.FieldKeyCreatedBy:          pkgctx.SystemAccountID,
+				objects.FieldKeyUpdatedBy:          pkgctx.SystemAccountID,
+			}))
+		}
+
+		createJob("SCH-autofix-run", "Auto-fix run (stale)", "/bin/sh", staleAutofixArgs)
+		createJob("SCH-improvement-report", "Improvement Report (stale)", "/bin/sh", staleImprovementArgs)
+		createJob("SCH-objcount-report", "Custom Objcount", "/bin/sh", customUserArgs)
+
+		require.NoError(t, sp.Create(sysCtx, secCtx, map[string]any{
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyID:            interactionpolicy.PolicyTPMGroomAhead,
+			objects.FieldKeyTitle:         "TPM Anticipatory Groom-Ahead and Zero No-Op Grooming",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeyCategory:      "agent_guidance",
+			objects.FieldKeyPolicyType:    "requirement",
+			objects.FieldKeyBody:          customPolicyBody,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			objects.FieldKeyCreatedAt:     now,
+			objects.FieldKeyUpdatedAt:     now,
+			objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
+			objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
+		}))
+	}()
 
 	// 1. Dry-run reports stale jobs + missing policies/prompts without mutating storage.
 	{
@@ -449,8 +463,8 @@ func TestSyncAll_UpgradeBackfillsStaleJobsAndMissingPolicies(t *testing.T) {
 		assert.Contains(t, summary.BackfilledPrompts, agentprompt.CapStagePreambleTemplateID)
 	}
 
-	// Verify persisted storage state after live sync.
-	{
+	// Verify persisted storage state after live sync (scoped so vsp shuts down before subsequent sync dry-run).
+	func() {
 		verifyFactory, ferr := storage.NewStorageFactory(sysCtx, root)
 		require.NoError(t, ferr)
 		vsp := verifyFactory.GetStorage()
@@ -478,7 +492,7 @@ func TestSyncAll_UpgradeBackfillsStaleJobsAndMissingPolicies(t *testing.T) {
 		capPol, rerr := vsp.Read(sysCtx, secCtx, interactionpolicy.PolicyCAPProductAlignment)
 		require.NoError(t, rerr)
 		require.NotNil(t, capPol)
-	}
+	}()
 
 	// 3. Subsequent `zqk sync all --dry-run` is clean (ok: true, 0 outdated/missing).
 	{
@@ -534,61 +548,67 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 	sysCtx := pkgctx.WithPromoteOnCreate(pkgctx.NewSystemContext())
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storage.BuildPathAliasCacheForProject(root)
-	factory, err := storage.NewStorageFactory(sysCtx, root)
-	require.NoError(t, err)
-	sp := factory.GetStorage()
-	require.NotNil(t, sp)
-
-	createJob := func(id, title string, args []string) {
-		t.Helper()
-		syncCtx := storage.WithSyncCreateForSchedulerJob(sysCtx)
-		require.NoError(t, sp.Create(syncCtx, secCtx, map[string]any{
-			objects.FieldKeyKind:               objects.KindSchedulerJob,
-			objects.FieldKeyID:                 id,
-			objects.FieldKeyTitle:              title,
-			objects.FieldKeyJobType:            "run_wrapper",
-			"trigger_type":                     "timer",
-			objects.FieldKeyScheduleExpression: "0 */5 * * * *",
-			objects.FieldKeyCategory:           "maintenance",
-			"execution_mode":                   "reusable",
-			objects.FieldKeyMaxRuntimeSeconds:  600,
-			"enabled":                          true,
-			objects.FieldKeyStatus:             objects.ObjectStatusActive,
-			objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
-			objects.FieldKeyCommand:            "/bin/sh",
-			objects.FieldKeyCommandArgs:        args,
-			objects.FieldKeyCreatedAt:          now,
-			objects.FieldKeyUpdatedAt:          now,
-			objects.FieldKeyCreatedBy:          pkgctx.SystemAccountID,
-			objects.FieldKeyUpdatedBy:          pkgctx.SystemAccountID,
-		}))
-	}
-
-	staleAutofixArgs := []string{
-		"-c",
-		"set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix --auto-fix-scheduler --skip-if-locked --timeout 540s",
-	}
-	createJob("SCH-autofix-run", "Auto-fix run (stale)", staleAutofixArgs)
-
 	customUserArgs := []string{"-c", "/usr/local/bin/my-custom-objcount.sh --notify"}
-	createJob("SCH-objcount-report", "Custom Objcount", customUserArgs)
-
 	customPolicyBody := "USER CUSTOMIZED POLICY BODY — MUST SURVIVE ONBOARD"
-	require.NoError(t, sp.Create(sysCtx, secCtx, map[string]any{
-		objects.FieldKeyKind:          objects.KindPolicy,
-		objects.FieldKeyID:            interactionpolicy.PolicyTPMGroomAhead,
-		objects.FieldKeyTitle:         "TPM Anticipatory Groom-Ahead and Zero No-Op Grooming",
-		objects.FieldKeyStatus:        objects.ObjectStatusActive,
-		objects.FieldKeyCategory:      "agent_guidance",
-		objects.FieldKeyPolicyType:    "requirement",
-		objects.FieldKeyBody:          customPolicyBody,
-		objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
-		objects.FieldKeyCreatedAt:     now,
-		objects.FieldKeyUpdatedAt:     now,
-		objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
-		objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
-	}))
-	require.NoError(t, sp.Shutdown(context.Background()))
+
+	func() {
+		factory, err := storage.NewStorageFactory(sysCtx, root)
+		require.NoError(t, err)
+		sp := factory.GetStorage()
+		require.NotNil(t, sp)
+		defer func() {
+			require.NoError(t, sp.Shutdown(context.Background()))
+			storage.FlushPendingReverseReferenceIndexPersist()
+			storage.FlushPendingHighVolumeEventCachePersist()
+		}()
+
+		createJob := func(id, title string, args []string) {
+			t.Helper()
+			syncCtx := storage.WithSyncCreateForSchedulerJob(sysCtx)
+			require.NoError(t, sp.Create(syncCtx, secCtx, map[string]any{
+				objects.FieldKeyKind:               objects.KindSchedulerJob,
+				objects.FieldKeyID:                 id,
+				objects.FieldKeyTitle:              title,
+				objects.FieldKeyJobType:            "run_wrapper",
+				"trigger_type":                     "timer",
+				objects.FieldKeyScheduleExpression: "0 */5 * * * *",
+				objects.FieldKeyCategory:           "maintenance",
+				"execution_mode":                   "reusable",
+				objects.FieldKeyMaxRuntimeSeconds:  600,
+				"enabled":                          true,
+				objects.FieldKeyStatus:             objects.ObjectStatusActive,
+				objects.FieldKeySchemaVersion:      objects.DefaultSchemaVersion,
+				objects.FieldKeyCommand:            "/bin/sh",
+				objects.FieldKeyCommandArgs:        args,
+				objects.FieldKeyCreatedAt:          now,
+				objects.FieldKeyUpdatedAt:          now,
+				objects.FieldKeyCreatedBy:          pkgctx.SystemAccountID,
+				objects.FieldKeyUpdatedBy:          pkgctx.SystemAccountID,
+			}))
+		}
+
+		staleAutofixArgs := []string{
+			"-c",
+			"set -e\nZQK=\"${ZQK_BIN:-zqk}\"\n\"$ZQK\" system check all --auto-fix --auto-fix-scheduler --skip-if-locked --timeout 540s",
+		}
+		createJob("SCH-autofix-run", "Auto-fix run (stale)", staleAutofixArgs)
+		createJob("SCH-objcount-report", "Custom Objcount", customUserArgs)
+
+		require.NoError(t, sp.Create(sysCtx, secCtx, map[string]any{
+			objects.FieldKeyKind:          objects.KindPolicy,
+			objects.FieldKeyID:            interactionpolicy.PolicyTPMGroomAhead,
+			objects.FieldKeyTitle:         "TPM Anticipatory Groom-Ahead and Zero No-Op Grooming",
+			objects.FieldKeyStatus:        objects.ObjectStatusActive,
+			objects.FieldKeyCategory:      "agent_guidance",
+			objects.FieldKeyPolicyType:    "requirement",
+			objects.FieldKeyBody:          customPolicyBody,
+			objects.FieldKeySchemaVersion: objects.DefaultSchemaVersion,
+			objects.FieldKeyCreatedAt:     now,
+			objects.FieldKeyUpdatedAt:     now,
+			objects.FieldKeyCreatedBy:     pkgctx.SystemAccountID,
+			objects.FieldKeyUpdatedBy:     pkgctx.SystemAccountID,
+		}))
+	}()
 
 	// 1. Precondition: `zqk sync all --dry-run` fails and reports missing policies, prompts, outdated spec, and stale job.
 	{
@@ -660,7 +680,7 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 	}
 
 	// 4. Verify cited policies resolve as active, spec is refreshed, and user objects are preserved.
-	{
+	func() {
 		rawSpec, rerr := fileutil.ReadFile(schedSpecPath)
 		require.NoError(t, rerr)
 		assert.Contains(t, string(rawSpec), scheduler.JobTypeCapHeartbeat)
@@ -686,7 +706,7 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 		customJob, rerr := vsp.Read(sysCtx, secCtx, "SCH-objcount-report")
 		require.NoError(t, rerr)
 		assert.Equal(t, customUserArgs, testStringSlice(customJob[objects.FieldKeyCommandArgs]), "user-customized scheduler job must not be overwritten")
-	}
+	}()
 
 	// 5. Idempotency: second `agent-onboard` backfills 0 additional items.
 	{
@@ -713,7 +733,7 @@ func TestAgentOnboard_UpgradeAutoSyncsBuiltinsAndClearsSyncAllDryRun(t *testing.
 }
 
 func TestSyncAll_RefreshesLegacyUnsealedZQKExpertAndVerifies(t *testing.T) {
-	root := t.TempDir()
+	root := newSyncTempRoot(t)
 	require.NoError(t, bootstrap.ExtractTo(root, nil, true))
 
 	// Simulate upgraded v0.9.3 workspace with legacy unsealed zqk-expert/SKILL.md (no seal_hash frontmatter).

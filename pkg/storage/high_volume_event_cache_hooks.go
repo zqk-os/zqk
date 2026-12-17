@@ -80,6 +80,26 @@ func StopHighVolumeEventCachePersistForTest(projectRoot string) {
 	hvePersistWg.Wait()
 }
 
+// FlushPendingHighVolumeEventCachePersist flushes a pending debounced save synchronously
+// (or waits if a timer callback is already in flight). No-op when no timer is pending.
+func FlushPendingHighVolumeEventCachePersist() {
+	hvePersistMu.Lock()
+	old := hvePersistTimer
+	hvePersistTimer = nil
+	hvePersistMu.Unlock()
+	if old == nil {
+		hvePersistWg.Wait()
+		return
+	}
+	if old.Stop() {
+		if root := resolveHighVolumeEventProjectRoot(emptyValue); root != emptyValue {
+			SaveHighVolumeEventCache(root)
+		}
+		return
+	}
+	hvePersistWg.Wait()
+}
+
 // updateHighVolumeEventCacheOnCreate updates the high-volume event cache when an audit event is created
 func updateHighVolumeEventCacheOnCreate(_ context.Context, storageProvider ObjectStorageProvider, eventID string, instance map[string]any, _ *AuditEventOptions) {
 	cache := GetGlobalHighVolumeEventCache()

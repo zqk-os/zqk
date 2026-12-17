@@ -7,6 +7,7 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
@@ -82,5 +83,38 @@ func TestStopObjectIDCachePersistForTest_ClearsRootWhenEmpty(t *testing.T) {
 	}
 	if persistDirty.Load() {
 		t.Fatal("persistDirty still set")
+	}
+}
+
+func TestRunProjectTestTeardown_StopsObjectIDCachePersistTimer(t *testing.T) {
+	testRoot := t.TempDir()
+	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
+	if err := fileutil.MkdirAll(datacell.ProcessPrimaryDir(testRoot), paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+
+	oldDebounce, oldMax := cachePersistDebounce, cachePersistMaxDelay
+	cachePersistDebounce = 5 * time.Millisecond
+	cachePersistMaxDelay = time.Hour
+	t.Cleanup(func() {
+		StopObjectIDCachePersistForTest("")
+		cachePersistDebounce = oldDebounce
+		cachePersistMaxDelay = oldMax
+	})
+
+	cache := GetGlobalObjectIDCache()
+	persistCacheChanges(cache, testRoot, "teardown hook probe")
+	if !persistDirty.Load() {
+		t.Fatal("expected persistDirty to be set")
+	}
+
+	if err := storage.RunProjectTestTeardown(storage.TempProjectTeardown(testRoot, nil)); err != nil {
+		t.Fatalf("RunProjectTestTeardown: %v", err)
+	}
+	if persistDirty.Load() {
+		t.Fatal("expected RunProjectTestTeardown hook to clear persistDirty")
+	}
+	if got, _ := persistRoot.Load().(string); got != emptyValue {
+		t.Fatalf("expected RunProjectTestTeardown hook to clear persistRoot, got %q", got)
 	}
 }

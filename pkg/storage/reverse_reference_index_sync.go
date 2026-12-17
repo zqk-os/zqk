@@ -214,10 +214,30 @@ func FlushReverseReferenceIndexPersist() {
 	if old != nil {
 		if old.Stop() {
 			_ = index.SaveCache(root)
+		} else {
+			revRefPersistWg.Wait()
 		}
 		return
 	}
 	_ = index.SaveCache(root)
+}
+
+// FlushPendingReverseReferenceIndexPersist flushes only when a debounced save is pending
+// (or waits if a timer callback is already in flight), so read-only paths stay side-effect free.
+func FlushPendingReverseReferenceIndexPersist() {
+	old := revRefPersistTimer.Swap(nil)
+	if old == nil {
+		revRefPersistWg.Wait()
+		return
+	}
+	if old.Stop() {
+		root := reverseReferenceBoundProjectRoot()
+		if root != emptyValue && !isTestProjectRootUnbound(root) {
+			_ = GetGlobalReverseReferenceIndex().SaveCache(root)
+		}
+		return
+	}
+	revRefPersistWg.Wait()
 }
 
 func afterReverseReferenceIndexMutation() {

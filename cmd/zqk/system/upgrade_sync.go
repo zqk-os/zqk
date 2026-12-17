@@ -54,6 +54,17 @@ func hasInitializedProcessDir(projectRoot string) bool {
 	return err == nil && st.IsDir()
 }
 
+func shutdownSeedingStorage(sp storage.ObjectStorageProvider, flushCaches bool) {
+	if sp != nil {
+		_ = sp.Shutdown(context.Background())
+	}
+	if flushCaches {
+		FlushPendingObjectIDCachePersist()
+		storage.FlushPendingReverseReferenceIndexPersist()
+		storage.FlushPendingHighVolumeEventCachePersist()
+	}
+}
+
 // SyncSeededSchedulerJobs compares existing built-in seeded scheduler_job objects in projectRoot
 // against the embedded bootstrap definitions and refreshes stale built-in command_args
 // (e.g. SCH-autofix-run missing --auto-remedy --ignore-warnings, SCH-improvement-report with
@@ -71,7 +82,7 @@ func SyncSeededSchedulerJobs(projectRoot string, dryRun bool) (*SyncSeededJobsRe
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = sp.Shutdown(context.Background()) }()
+	defer shutdownSeedingStorage(sp, !dryRun)
 
 	return syncSeededSchedulerJobsWithProvider(ctx, sp, secCtx, projectRoot, dryRun)
 }
@@ -262,7 +273,7 @@ func SyncSeededPoliciesAndPrompts(projectRoot string, dryRun bool) (*SyncSeededO
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = sp.Shutdown(context.Background()) }()
+	defer shutdownSeedingStorage(sp, !dryRun)
 
 	if !dryRun && storage.GetCacheOperationHandler() == nil {
 		storage.SetCacheOperationHandler(func(cacheCtx *pkgctx.CacheContext) error {
