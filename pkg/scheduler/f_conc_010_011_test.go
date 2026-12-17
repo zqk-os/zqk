@@ -19,26 +19,48 @@ func TestScheduledJob_SnapshotRunningState(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	ready := make(chan struct{})
-	var sawRunning atomic.Bool
+	// Deterministic coherence check (CI schedules goroutines too slowly for a race-observe assertion).
+	job.RunningMu.Lock()
+	job.Running = true
+	job.BindExecutionContext(ctx, cancel)
+	job.RunningMu.Unlock()
+	snap := job.SnapshotRunningState()
+	if !snap.Running || snap.Ctx == nil || snap.Cancel == nil {
+		t.Fatalf("running snapshot incoherent: %+v", snap)
+	}
+	job.RunningMu.Lock()
+	job.Running = false
+	job.ClearExecutionContext()
+	job.RunningMu.Unlock()
+	snap = job.SnapshotRunningState()
+	if snap.Running || snap.Ctx != nil || snap.Cancel != nil {
+		t.Fatalf("cleared snapshot incoherent: %+v", snap)
+	}
+
+	// Concurrent readers/writers: every snapshot must be internally coherent under -race.
 	var wg sync.WaitGroup
-	wg.Add(1)
-	goroutinelabels.NewGoroutine("test_snap_reader", "read SnapshotRunningState under race").
-		StartSimple(func() {
-			defer wg.Done()
-			close(ready)
-			for i := 0; i < 2000; i++ {
-				snap := job.SnapshotRunningState()
-				if snap.Running {
-					sawRunning.Store(true)
-					if snap.Ctx == nil || snap.Cancel == nil {
-						t.Error("running snapshot must include ctx and cancel under the same lock")
+	var incoherent atomic.Bool
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("test_snap_reader", "read SnapshotRunningState under race").
+			StartSimple(func() {
+				defer wg.Done()
+				for i := 0; i < 2000; i++ {
+					s := job.SnapshotRunningState()
+					if s.Running {
+						if s.Ctx == nil || s.Cancel == nil {
+							incoherent.Store(true)
+							return
+						}
+						continue
+					}
+					if s.Ctx != nil || s.Cancel != nil {
+						incoherent.Store(true)
 						return
 					}
 				}
-			}
-		})
-	<-ready
+			})
+	}
 	for i := 0; i < 2000; i++ {
 		job.RunningMu.Lock()
 		if i%2 == 0 {
@@ -51,8 +73,8 @@ func TestScheduledJob_SnapshotRunningState(t *testing.T) {
 		job.RunningMu.Unlock()
 	}
 	wg.Wait()
-	if !sawRunning.Load() {
-		t.Fatal("expected at least one running snapshot")
+	if incoherent.Load() {
+		t.Fatal("SnapshotRunningState returned incoherent Running/ctx/cancel pair")
 	}
 }
 
