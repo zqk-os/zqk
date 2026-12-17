@@ -1,10 +1,13 @@
 package quality
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/swarm/metabolism"
+	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/workflow"
 )
 
@@ -62,5 +65,59 @@ func TestFindingToRemediationBLI_InvalidFindingFails(t *testing.T) {
 	_, err := FindingToRemediationBLI(invalid, "MLS-1")
 	if err == nil {
 		t.Fatal("expected error on empty finding, got nil")
+	}
+}
+
+func TestFindingToRemediationBLI_StatusesMatchLifecycles(t *testing.T) {
+	finding := metabolism.Finding{
+		ID:          "DEFECT-LIFECYCLE-001",
+		Lens:        "L-VALIDATION",
+		Severity:    "E1",
+		Title:       "Illegal Status Literal in Remediation Bundle",
+		Description: "Synthesized objects must only carry statuses defined by their kind lifecycle.",
+		Evidence:    "status_literal_correspondence_test.go:401",
+		Remediation: "Use awaiting_verification for synthesized criteria.",
+	}
+
+	bundle, err := FindingToRemediationBLI(finding, "MLS-DEFECT-REMEDIATION-WAVE1")
+	if err != nil {
+		t.Fatalf("FindingToRemediationBLI failed: %v", err)
+	}
+
+	lcDir := t.TempDir()
+	for _, src := range []string{
+		filepath.Join("..", "..", paths.ProcessInternalLifecyclesDir, "kernel", "base_object_lifecycle.yaml"),
+		filepath.Join("..", "..", "packs", "work", "lifecycles", "backlog_item_lifecycle.yaml"),
+		filepath.Join("..", "..", "packs", "work", "lifecycles", "criteria_lifecycle.yaml"),
+		filepath.Join("..", "..", "packs", "work", "lifecycles", "requirement_lifecycle.yaml"),
+		filepath.Join("..", "..", "packs", "work", "lifecycles", "test_case_lifecycle.yaml"),
+	} {
+		data, readErr := fileutil.ReadFile(src)
+		if readErr != nil {
+			t.Fatalf("read lifecycle %s: %v", src, readErr)
+		}
+		if writeErr := fileutil.WriteFile(filepath.Join(lcDir, filepath.Base(src)), data, paths.FilePerm600); writeErr != nil {
+			t.Fatalf("write lifecycle %s: %v", src, writeErr)
+		}
+	}
+
+	loader := objects.NewLifecycleLoader(lcDir)
+	allObjects := append([]map[string]any{bundle.Requirement, bundle.TestCase, bundle.BacklogItem}, bundle.Criteria...)
+	for _, obj := range allObjects {
+		kind, _ := obj[objects.FieldKeyKind].(string)
+		status, _ := obj[objects.FieldKeyStatus].(string)
+		valid, err := loader.IsValidStatus(kind, status)
+		if err != nil {
+			t.Fatalf("IsValidStatus(%q, %q) error: %v", kind, status, err)
+		}
+		if !valid {
+			t.Errorf("object %v (%s) has illegal status %q for its lifecycle", obj[objects.FieldKeyID], kind, status)
+		}
+	}
+
+	for _, crit := range bundle.Criteria {
+		if got := crit[objects.FieldKeyStatus]; got != objects.ObjectStatusAwaitingVerification {
+			t.Errorf("expected criteria %v status %q, got %v", crit[objects.FieldKeyID], objects.ObjectStatusAwaitingVerification, got)
+		}
 	}
 }
