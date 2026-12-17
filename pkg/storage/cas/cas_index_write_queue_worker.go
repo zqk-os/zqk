@@ -21,7 +21,7 @@ import (
 func (iq *indexQueue) wakeWorkerIfNeeded() {
 	iq.sendMu.RLock()
 	defer iq.sendMu.RUnlock()
-	if iq.closed {
+	if iq.isShuttingDown() {
 		return
 	}
 	iq.wakeWorkerLocked()
@@ -51,7 +51,7 @@ func (iq *indexQueue) wakeWorkerLocked() {
 func (iq *indexQueue) startWorker() {
 	defer func() {
 		iq.workerRunning.Store(0)
-		if len(iq.queue) > 0 && iq.ctx.Err() == nil {
+		if len(iq.queue) > 0 && !iq.isShuttingDown() {
 			iq.wakeWorkerIfNeeded()
 		}
 		// Note: wg.Done() is called by goroutinelabels.WithWaitGroup() on goroutine exit

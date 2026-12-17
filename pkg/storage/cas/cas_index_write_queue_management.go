@@ -72,6 +72,7 @@ func (q *ListingIndexWriteQueue) getOrCreateQueue(kind string, cas *filecas.Cont
 			parentQueue: q,
 			kind:        kind,
 			queue:       make(chan *indexUpdateRequest, 1000), // Buffered channel for high concurrency
+			closingCh:   make(chan struct{}),
 			cas:         cas,
 			batchSize:   casIndexBatchSize,
 			timeout:     casIndexBatchTimeout,
@@ -217,42 +218,55 @@ func (q *ListingIndexWriteQueue) EnqueueInternalWithContext(ctx context.Context,
 		startedAt:   startedAt,
 	}
 
+	var callerDone <-chan struct{}
+	if ctx != nil {
+		callerDone = ctx.Done()
+	}
+	var queueDone <-chan struct{}
+	if queue.ctx != nil {
+		queueDone = queue.ctx.Done()
+	}
+	closingCh := queue.ensureClosingCh()
+
 	// Synchronize send with Shutdown() so closing queue.queue never panics a concurrent enqueue.
 	queue.sendMu.RLock()
-	if queue.closed {
+	if queue.isShuttingDown() {
 		queue.sendMu.RUnlock()
 		return nil, errfmt.Errorf(ConstStreamShutdownInProgressCannotEnqueueIndexUpdate)
 	}
 
 	// Non-blocking send (channel is buffered)
 	queue.pendingItems.Add(1)
-	queue.enqueuedTotal.Add(1)
 	select {
 	case queue.queue <- req:
+		queue.enqueuedTotal.Add(1)
 		queue.wakeWorkerLocked()
 		queue.sendMu.RUnlock()
 		return done, nil
 	default:
-		// Channel full - wake worker to drain and respect caller context if provided.
+		// Channel full - wake worker to drain and select on shutdown/cancellation so Shutdown/Drain never deadlocks.
 		queue.wakeWorkerLocked()
-		if ctx != nil {
-			select {
-			case queue.queue <- req:
-				queue.wakeWorkerLocked()
-				queue.sendMu.RUnlock()
-				return done, nil
-			case <-ctx.Done():
-				queue.pendingItems.Add(-1)
-				queue.sendMu.RUnlock()
-				if errors.Is(ctx.Err(), context.Canceled) {
-					return nil, errfmt.Errorf("command context cancelled while enqueueing index update: %w", ctx.Err())
-				}
-				return nil, errfmt.Errorf("command deadline exceeded while enqueueing index update: %w", ctx.Err())
+		select {
+		case queue.queue <- req:
+			queue.enqueuedTotal.Add(1)
+			queue.wakeWorkerLocked()
+			queue.sendMu.RUnlock()
+			return done, nil
+		case <-closingCh:
+			queue.pendingItems.Add(-1)
+			queue.sendMu.RUnlock()
+			return nil, errfmt.Errorf(ConstStreamShutdownInProgressCannotEnqueueIndexUpdate)
+		case <-queueDone:
+			queue.pendingItems.Add(-1)
+			queue.sendMu.RUnlock()
+			return nil, errfmt.Errorf(ConstStreamShutdownInProgressCannotEnqueueIndexUpdate)
+		case <-callerDone:
+			queue.pendingItems.Add(-1)
+			queue.sendMu.RUnlock()
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil, errfmt.Errorf("command context cancelled while enqueueing index update: %w", ctx.Err())
 			}
+			return nil, errfmt.Errorf("command deadline exceeded while enqueueing index update: %w", ctx.Err())
 		}
-		queue.queue <- req
-		queue.wakeWorkerLocked()
-		queue.sendMu.RUnlock()
-		return done, nil
 	}
 }
