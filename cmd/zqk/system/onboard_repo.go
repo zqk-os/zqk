@@ -17,6 +17,7 @@ import (
 	primepkg "github.com/zqk-os/zqk/pkg/prime"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/when"
 )
 
 const (
@@ -85,46 +86,81 @@ func runOnboardRepo(cmd *cobra.Command, _ []string) error {
 			return errfmt.Errorf("project root not found")
 		}
 
-		dryRun, _ := cmd.Flags().GetBool("dry-run")
-		skipAST, _ := cmd.Flags().GetBool("skip-ast-prime")
-		skipSeat, _ := cmd.Flags().GetBool("skip-seat")
-		skipTracker, _ := cmd.Flags().GetBool("skip-tracker-sync")
-		force, _ := cmd.Flags().GetBool("force")
-		seatsRaw, _ := cmd.Flags().GetString("seats")
-		githubRepo, _ := cmd.Flags().GetString("github-repo")
-		linearTeam, _ := cmd.Flags().GetString("linear-team")
+		opts, err := parseOnboardRepoFlags(cmd, root, proc)
+		if err != nil {
+			return err
+		}
 
-		logger := logging.GetLoggerFromProfile(proc.Context().Profile)
-		res, err := executeOnboardRepo(cmd.Context(), onboardRepoOptions{
-			ProjectRoot:     root,
-			DryRun:          dryRun,
-			SkipASTPrime:    skipAST,
-			SkipSeat:        skipSeat,
-			SkipTrackerSync: skipTracker,
-			Force:           force,
-			SeatNames:       parseOnboardSeatsFlag(seatsRaw),
-			GitHubRepo:      strings.TrimSpace(githubRepo),
-			LinearTeam:      strings.TrimSpace(linearTeam),
-			Logger:          logger,
-			Storage:         proc.Storage(),
-		})
+		res, err := executeOnboardRepo(cmd.Context(), opts)
 		if err != nil {
 			return errfmt.Newf("onboard-repo").Wrap(err)
 		}
 
-		format := cli.GetFormat(cmd)
-		if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
-			if err := cli.FormatOutput(cmd, res); err != nil {
-				return err
-			}
-		} else {
-			_ = cli.WriteOutput(cmd, []byte(formatOnboardRepoSummary(res)))
+		if err := emitOnboardRepoOutput(cmd, res); err != nil {
+			return err
 		}
 		if res.Status == onboardRepoStatusBlocked || res.Status == onboardRepoStatusFailed {
 			return errfmt.Errorf("onboard-repo %s", res.Status)
 		}
 		return nil
 	})(cmd, nil)
+}
+
+func parseOnboardRepoFlags(cmd *cobra.Command, root string, proc *cli.Processor) (onboardRepoOptions, error) {
+	dryRun, err := cmd.Flags().GetBool("dry-run")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+	skipAST, err := cmd.Flags().GetBool("skip-ast-prime")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+	skipSeat, err := cmd.Flags().GetBool("skip-seat")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+	skipTracker, err := cmd.Flags().GetBool("skip-tracker-sync")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+	force, err := cmd.Flags().GetBool("force")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+	seatsRaw, err := cmd.Flags().GetString("seats")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+	githubRepo, err := cmd.Flags().GetString("github-repo")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+	linearTeam, err := cmd.Flags().GetString("linear-team")
+	if err != nil {
+		return onboardRepoOptions{}, err
+	}
+
+	return onboardRepoOptions{
+		ProjectRoot:     root,
+		DryRun:          dryRun,
+		SkipASTPrime:    skipAST,
+		SkipSeat:        skipSeat,
+		SkipTrackerSync: skipTracker,
+		Force:           force,
+		SeatNames:       parseOnboardSeatsFlag(seatsRaw),
+		GitHubRepo:      strings.TrimSpace(githubRepo),
+		LinearTeam:      strings.TrimSpace(linearTeam),
+		Logger:          logging.GetLoggerFromProfile(proc.Context().Profile),
+		Storage:         proc.Storage(),
+	}, nil
+}
+
+func emitOnboardRepoOutput(cmd *cobra.Command, res *OnboardRepoResult) error {
+	format := cli.GetFormat(cmd)
+	if format == cli.FormatJSON || format == cli.FormatYAML || format == cli.FormatJSONL {
+		return cli.FormatOutput(cmd, res)
+	}
+	return cli.WriteOutput(cmd, []byte(formatOnboardRepoSummary(res)))
 }
 
 type onboardRepoOptions struct {
@@ -158,7 +194,24 @@ func executeOnboardRepo(ctx context.Context, opts onboardRepoOptions) (*OnboardR
 		Starterless: true,
 	}
 
-	// Planned write set for fail-closed guards (never includes credentials or README).
+	if stop := applyOnboardRepoGuards(root, res); stop {
+		return res, nil
+	}
+	if stop := applyOnboardRepoASTStage(ctx, opts, res); stop {
+		return res, nil
+	}
+	if stop := applyOnboardRepoSeatsStage(ctx, opts, res); stop {
+		return res, nil
+	}
+	if stop := applyOnboardRepoTrackerStage(ctx, opts, res); stop {
+		return res, nil
+	}
+
+	res.NextSteps = buildOnboardRepoNextSteps(res)
+	return res, nil
+}
+
+func applyOnboardRepoGuards(root string, res *OnboardRepoResult) bool {
 	planned := plannedOnboardRepoWriteTargets(root)
 	if err := validateOnboardRepoWriteTargets(root, planned); err != nil {
 		res.Status = onboardRepoStatusBlocked
@@ -170,7 +223,7 @@ func executeOnboardRepo(ctx context.Context, opts onboardRepoOptions) (*OnboardR
 			"Remove credential overwrite intent and ensure README.md is not a symlink write target",
 			"Re-run: " + paths.CLIUsage("system", "onboard-repo"),
 		}
-		return res, nil
+		return true
 	}
 	res.Stages[onboardRepoStageGuards] = onboardRepoStage{
 		Status: onboardRepoStageOK,
@@ -180,11 +233,14 @@ func executeOnboardRepo(ctx context.Context, opts onboardRepoOptions) (*OnboardR
 			"starterless":            true,
 		},
 	}
+	return false
+}
 
-	// Stage: AST prime
-	if opts.SkipASTPrime {
+func applyOnboardRepoASTStage(ctx context.Context, opts onboardRepoOptions, res *OnboardRepoResult) bool {
+	var stop bool
+	when.When(func() bool { return opts.SkipASTPrime }).Then(func() {
 		res.Stages[onboardRepoStageAST] = onboardRepoStage{Status: onboardRepoStageSkipped}
-	} else if opts.DryRun {
+	}).OrElseWhen(func() bool { return opts.DryRun }).Then(func() {
 		res.Stages[onboardRepoStageAST] = onboardRepoStage{
 			Status: onboardRepoStagePlanned,
 			Detail: map[string]any{
@@ -192,10 +248,10 @@ func executeOnboardRepo(ctx context.Context, opts onboardRepoOptions) (*OnboardR
 				"cache_dir":   filepath.Join(paths.ProjectDataDir, "cache"),
 			},
 		}
-	} else {
-		engine := primepkg.NewEngine(root)
+	}).OrElse(func() {
+		engine := primepkg.NewEngine(opts.ProjectRoot)
 		primeRes, err := engine.Prime(ctx, primepkg.PrimeOptions{
-			ProjectRoot: root,
+			ProjectRoot: opts.ProjectRoot,
 			Force:       opts.Force,
 			Verify:      true,
 			Quiet:       true,
@@ -206,7 +262,8 @@ func executeOnboardRepo(ctx context.Context, opts onboardRepoOptions) (*OnboardR
 				Status: onboardRepoStageFailed,
 				Error:  err.Error(),
 			}
-			return res, nil
+			stop = true
+			return
 		}
 		res.Prime = primeRes
 		res.Stages[onboardRepoStageAST] = onboardRepoStage{
@@ -217,12 +274,15 @@ func executeOnboardRepo(ctx context.Context, opts onboardRepoOptions) (*OnboardR
 				"duration":      primeRes.DurationFormatted,
 			},
 		}
-	}
+	}).Run()
+	return stop
+}
 
-	// Stage: scoped seats (no starter spine)
-	if opts.SkipSeat {
+func applyOnboardRepoSeatsStage(ctx context.Context, opts onboardRepoOptions, res *OnboardRepoResult) bool {
+	var stop bool
+	when.When(func() bool { return opts.SkipSeat }).Then(func() {
 		res.Stages[onboardRepoStageSeats] = onboardRepoStage{Status: onboardRepoStageSkipped}
-	} else if opts.DryRun {
+	}).OrElseWhen(func() bool { return opts.DryRun }).Then(func() {
 		seats := opts.SeatNames
 		if len(seats) == 0 {
 			seats = []string{"seat-1", "seat-2"}
@@ -231,70 +291,75 @@ func executeOnboardRepo(ctx context.Context, opts onboardRepoOptions) (*OnboardR
 			Status: onboardRepoStagePlanned,
 			Detail: map[string]any{"would_provision": seats},
 		}
-	} else {
-		sp := opts.Storage
-		if sp == nil {
-			res.Stages[onboardRepoStageSeats] = onboardRepoStage{
-				Status: onboardRepoStageSkipped,
-				Detail: map[string]any{"reason": "storage unavailable"},
-			}
-			res.Warnings = append(res.Warnings, "scoped seat provisioning skipped: storage unavailable")
-		} else {
-			created, _, err := EnsurePerSeatAgentAccounts(ctx, root, sp, opts.SeatNames, opts.Logger)
-			if err != nil {
-				res.Status = onboardRepoStatusFailed
-				res.Stages[onboardRepoStageSeats] = onboardRepoStage{
-					Status: onboardRepoStageFailed,
-					Error:  err.Error(),
-				}
-				return res, nil
-			}
-			res.Seats = created
-			res.Stages[onboardRepoStageSeats] = onboardRepoStage{
-				Status: onboardRepoStageOK,
-				Detail: map[string]any{"created": created, "count": len(created)},
-			}
-		}
-	}
+	}).OrElse(func() {
+		stop = provisionOnboardRepoSeats(ctx, opts, res)
+	}).Run()
+	return stop
+}
 
-	// Stage: optional tracker sync
+func provisionOnboardRepoSeats(ctx context.Context, opts onboardRepoOptions, res *OnboardRepoResult) bool {
+	sp := opts.Storage
+	if sp == nil {
+		res.Stages[onboardRepoStageSeats] = onboardRepoStage{
+			Status: onboardRepoStageSkipped,
+			Detail: map[string]any{"reason": "storage unavailable"},
+		}
+		res.Warnings = append(res.Warnings, "scoped seat provisioning skipped: storage unavailable")
+		return false
+	}
+	created, _, err := EnsurePerSeatAgentAccounts(ctx, opts.ProjectRoot, sp, opts.SeatNames, opts.Logger)
+	if err != nil {
+		res.Status = onboardRepoStatusFailed
+		res.Stages[onboardRepoStageSeats] = onboardRepoStage{
+			Status: onboardRepoStageFailed,
+			Error:  err.Error(),
+		}
+		return true
+	}
+	res.Seats = created
+	res.Stages[onboardRepoStageSeats] = onboardRepoStage{
+		Status: onboardRepoStageOK,
+		Detail: map[string]any{"created": created, "count": len(created)},
+	}
+	return false
+}
+
+func applyOnboardRepoTrackerStage(ctx context.Context, opts onboardRepoOptions, res *OnboardRepoResult) bool {
 	if opts.SkipTrackerSync || (opts.GitHubRepo == emptyValue && opts.LinearTeam == emptyValue) {
 		res.Stages[onboardRepoStageTracker] = onboardRepoStage{
 			Status: onboardRepoStageSkipped,
 			Detail: map[string]any{"reason": "no tracker target configured"},
 		}
-	} else {
-		summary, warn, err := runOnboardRepoTrackerSync(ctx, opts)
-		if err != nil {
-			res.Status = onboardRepoStatusFailed
-			res.Stages[onboardRepoStageTracker] = onboardRepoStage{
-				Status: onboardRepoStageFailed,
-				Error:  err.Error(),
-			}
-			return res, nil
-		}
-		if warn != emptyValue {
-			res.Warnings = append(res.Warnings, warn)
-		}
-		res.Tracker = summary
-		status := onboardRepoStageOK
-		if opts.DryRun {
-			status = onboardRepoStagePlanned
-		}
-		res.Stages[onboardRepoStageTracker] = onboardRepoStage{
-			Status: status,
-			Detail: map[string]any{
-				"provider": summary.Provider,
-				"target":   summary.Target,
-				"created":  summary.Created,
-				"updated":  summary.Updated,
-				"skipped":  summary.Skipped,
-			},
-		}
+		return false
 	}
-
-	res.NextSteps = buildOnboardRepoNextSteps(res)
-	return res, nil
+	summary, warn, err := runOnboardRepoTrackerSync(ctx, opts)
+	if err != nil {
+		res.Status = onboardRepoStatusFailed
+		res.Stages[onboardRepoStageTracker] = onboardRepoStage{
+			Status: onboardRepoStageFailed,
+			Error:  err.Error(),
+		}
+		return true
+	}
+	if warn != emptyValue {
+		res.Warnings = append(res.Warnings, warn)
+	}
+	res.Tracker = summary
+	status := onboardRepoStageOK
+	if opts.DryRun {
+		status = onboardRepoStagePlanned
+	}
+	res.Stages[onboardRepoStageTracker] = onboardRepoStage{
+		Status: status,
+		Detail: map[string]any{
+			"provider": summary.Provider,
+			"target":   summary.Target,
+			"created":  summary.Created,
+			"updated":  summary.Updated,
+			"skipped":  summary.Skipped,
+		},
+	}
+	return false
 }
 
 func plannedOnboardRepoWriteTargets(projectRoot string) []string {
