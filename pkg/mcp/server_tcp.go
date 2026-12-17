@@ -43,6 +43,7 @@ func (s *Server) ServeTCP(addr string) error {
 
 	s.multiClient.Store(true)
 	s.ensureServerInitialized()
+	s.ensureLoopbackToken()
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -136,6 +137,7 @@ func (s *Server) ServeTLS(addr, certFile, keyFile string) error {
 	if err != nil {
 		return err
 	}
+	s.ensureLoopbackToken()
 
 	config := &tls.Config{
 		Certificates: []tls.Certificate{cert},

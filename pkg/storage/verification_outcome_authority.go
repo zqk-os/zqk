@@ -2,6 +2,7 @@ package storage
 
 import (
 	"strings"
+	"testing"
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/errfmt"
@@ -23,16 +24,24 @@ func isCriteriaVerificationOutcomeStatus(s string) bool {
 	return ls == objects.ObjectStatusValidated || ls == criteriaStatusComplete
 }
 
+func allowVerificationOutcomeTestBypass(inTesting bool) bool {
+	return inTesting && zqkenv.TestBypassAuth().Get() == "1"
+}
+
 // checkCriteriaVerificationOutcomeAuthority enforces that only the system account (or test bypass)
 // may set criteria status to validated or complete.
 func checkCriteriaVerificationOutcomeAuthority(kind string, secCtx *pkgctx.SecurityContext, newStatus string) error {
+	return checkCriteriaVerificationOutcomeAuthorityWithTestMode(kind, secCtx, newStatus, testing.Testing())
+}
+
+func checkCriteriaVerificationOutcomeAuthorityWithTestMode(kind string, secCtx *pkgctx.SecurityContext, newStatus string, inTesting bool) error {
 	if kind != objects.KindCriteria || !isCriteriaVerificationOutcomeStatus(newStatus) {
 		return nil
 	}
 	if secCtx != nil && (secCtx.AccountID == pkgctx.SystemAccountID || secCtx.AccountID == pkgctx.TestHarnessAccountID) {
 		return nil
 	}
-	if zqkenv.TestBypassAuth().Get() == "1" {
+	if allowVerificationOutcomeTestBypass(inTesting) {
 		return nil
 	}
 
@@ -45,6 +54,10 @@ func checkCriteriaVerificationOutcomeAuthority(kind string, secCtx *pkgctx.Secur
 // checkConvergenceSessionErrorStatusAuthority enforces that only the system account (or test bypass)
 // may set convergence_session status to error (lifecycle marks this status as system-managed).
 func checkConvergenceSessionErrorStatusAuthority(kind string, secCtx *pkgctx.SecurityContext, newStatus string) error {
+	return checkConvergenceSessionErrorStatusAuthorityWithTestMode(kind, secCtx, newStatus, testing.Testing())
+}
+
+func checkConvergenceSessionErrorStatusAuthorityWithTestMode(kind string, secCtx *pkgctx.SecurityContext, newStatus string, inTesting bool) error {
 	if kind != objects.KindConvergenceSession {
 		return nil
 	}
@@ -55,7 +68,7 @@ func checkConvergenceSessionErrorStatusAuthority(kind string, secCtx *pkgctx.Sec
 	if secCtx != nil && (secCtx.AccountID == pkgctx.SystemAccountID || secCtx.AccountID == pkgctx.TestHarnessAccountID) {
 		return nil
 	}
-	if zqkenv.TestBypassAuth().Get() == "1" {
+	if allowVerificationOutcomeTestBypass(inTesting) {
 		return nil
 	}
 

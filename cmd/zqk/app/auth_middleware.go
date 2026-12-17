@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -23,6 +22,50 @@ import (
 
 // AuthMiddleware intercepts commands to enforce Identity/Role RBAC checks.
 func AuthMiddleware(cmd *cobra.Command, projectRoot string) error {
+	return authMiddleware(cmd, projectRoot, testing.Testing())
+}
+
+func isCodegenCommand(cmd *cobra.Command) bool {
+	if cmd == nil {
+		return false
+	}
+	switch cmd.Name() {
+	case "generate-command-builders",
+		"generate-instance-builders",
+		"generate-config-builders",
+		"generate-api-builders",
+		"generate-profile-builders",
+		"generate-lifecycle-builders",
+		"generate-trait-builders",
+		"generate-routing-builders",
+		"generate-spec-index",
+		"generate-field-keys",
+		"generate-pipeline-outcome-keys",
+		"sync-id-prefixes-from-specs",
+		"sync-glossary-from-specs":
+		return cmd.Parent() == nil || cmd.Parent().Name() == "system"
+	default:
+		return false
+	}
+}
+
+func shouldBypassAuthForTest(cmd *cobra.Command, inTesting bool) bool {
+	if inTesting {
+		bypassVal := zqkenv.TestBypassAuth().Get()
+		if bypassVal == "1" {
+			return true
+		}
+		if bypassVal != "0" {
+			return true
+		}
+	}
+	if (zqkenv.DevCodegen().Get() == "1" || zqkenv.Codegen().Get() == "1") && isCodegenCommand(cmd) {
+		return true
+	}
+	return false
+}
+
+func authMiddleware(cmd *cobra.Command, projectRoot string, inTesting bool) error {
 	// Builtins that may lack annotations. Everything else walks AnnRequiresSession
 	// (including ancestors) — no command-name allowlists.
 	switch cmd.Name() {
@@ -38,17 +81,7 @@ func AuthMiddleware(cmd *cobra.Command, projectRoot string) error {
 		ctx = context.Background() // Background: request-or-shutdown derived
 	}
 
-	isTest := false
-	bypassVal := zqkenv.TestBypassAuth().Get()
-	if bypassVal == "1" {
-		isTest = true
-	} else if bypassVal != "0" {
-		if testing.Testing() || strings.HasSuffix(os.Args[0], ".test") {
-			isTest = true
-		}
-	}
-
-	if isTest || zqkenv.DevCodegen().Get() == "1" || zqkenv.Codegen().Get() == "1" {
+	if shouldBypassAuthForTest(cmd, inTesting) {
 		secCtx := pkgctx.NewTestSecurityContext()
 		cmd.SetContext(pkgctx.WithSecurityContext(ctx, secCtx))
 		return nil
@@ -105,8 +138,11 @@ func AuthMiddleware(cmd *cobra.Command, projectRoot string) error {
 			return errfmt.Errorf("unauthorized: invalid API key (not an ACC-* id and no keystore match); see POL-AGENT-API-KEY-001")
 		}
 		resolvedAccountID = match.AccountID
+	} else if rawAuthInput == "" && strings.HasPrefix(fileToken, "ACC-") {
+		// Verified file-backed credential envelope / home credentials.
+		resolvedAccountID = fileToken
 	} else {
-		resolvedAccountID = authPrincipalCandidate
+		return errfmt.Errorf("unauthorized: invalid API key — bare account ID %q cannot be used directly in %s; supply an issued API key or session token", authPrincipalCandidate, zqkenv.APIKey())
 	}
 
 	secCtx, err := resolveSecurityContext(projectRoot, resolvedAccountID)
@@ -186,19 +222,9 @@ func readSessionAccountID(ctx context.Context, cmd *cobra.Command, projectRoot, 
 	sessionObj, readErr := sp.Read(ctx, systemSecCtx, sessionID)
 	if readErr != nil {
 		if errors.Is(readErr, storage.ErrObjectNotFound) {
-			if fileSID := strings.TrimSpace(ReadPersistedSessionID(projectRoot)); fileSID != "" && fileSID != sessionID {
-				if retry, err2 := sp.Read(ctx, systemSecCtx, fileSID); err2 == nil {
-					sessionObj = retry
-					readErr = nil
-				}
-			}
+			return "", errfmt.Errorf("unauthorized: session %s not found", sessionID)
 		}
-		if readErr != nil {
-			if errors.Is(readErr, storage.ErrObjectNotFound) {
-				return "", errfmt.Errorf("unauthorized: session %s not found", sessionID)
-			}
-			return "", errfmt.Errorf("unauthorized: session %s not found: %w", sessionID, readErr)
-		}
+		return "", errfmt.Errorf("unauthorized: session %s not found: %w", sessionID, readErr)
 	}
 	if accID, exists := sessionObj[objects.FieldKeyAccountID].(string); exists && accID != "" {
 		return accID, nil

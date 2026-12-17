@@ -32,7 +32,7 @@ func isCommandAllowedWithConfig(commandPath string, config *ServerConfig, secCtx
 	// Check if user has admin role - if so, bypass exposed_commands whitelist
 	hasAdminRole := false
 	if secCtx != nil {
-		if secCtxTyped, ok := secCtx.(*pkgctx.SecurityContext); ok {
+		if secCtxTyped, ok := secCtx.(*pkgctx.SecurityContext); ok && secCtxTyped != nil {
 			hasAdminRole = slices.Contains(secCtxTyped.Roles, "admin")
 			// Also check for wildcard permission "*" which grants admin-like access
 			if !hasAdminRole {
@@ -87,6 +87,9 @@ func isWriteOperationAllowedWithConfig(commandPath string, config *ServerConfig,
 		}
 		// Check if secCtx is a SecurityContext and has write permissions
 		if secCtxTyped, ok := secCtx.(*pkgctx.SecurityContext); ok {
+			if secCtxTyped == nil {
+				return false, "write operation requires security context with write permissions"
+			}
 			// Check for admin role (bypasses permission checks)
 			hasWritePerm := slices.Contains(secCtxTyped.Roles, "admin")
 			// Check for write permissions

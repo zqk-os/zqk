@@ -499,7 +499,7 @@ func populateQueryIndexFromServer(ctx context.Context, server *Server, idx *trav
 	if server == nil || server.storageProvider == nil {
 		return
 	}
-	secCtx, _ := server.GetSecurityContext().(*pkgctx.SecurityContext)
+	secCtx := server.effectiveSecurityContext(ctx)
 	if secCtx == nil {
 		secCtx = pkgctx.NewSystemSecurityContext()
 	}

@@ -26,6 +26,8 @@ type Config struct {
 	StdioKeepaliveIntervalRaw string        `yaml:"stdio_keepalive_interval"`
 	ServerName                string        `yaml:"server_name"`
 	ServerVersion             string        `yaml:"server_version"`
+	ProjectRoot               string        `yaml:"-"`
+	DaemonToken               string        `yaml:"-"`
 }
 
 type configFile struct {
@@ -62,6 +64,7 @@ func LoadConfig(projectRoot string) Config {
 	cfg, _ := ideAdapterConfigs.Load(projectRoot, stampmemo.Of(path), func() (Config, error) {
 		return readIDEAdapterConfig(path), nil
 	})
+	cfg.ProjectRoot = projectRoot
 	return cfg
 }
 

@@ -8,8 +8,8 @@ import (
 
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
-
 	"github.com/zqk-os/zqk/pkg/validation"
+	"github.com/zqk-os/zqk/pkg/zqkenv"
 )
 
 func TestCheckCriteriaVerificationOutcomeAuthority(t *testing.T) {
@@ -145,4 +145,16 @@ func TestCriteriaVerificationOutcomeAuthority_FileStorage(t *testing.T) {
 		}
 	})
 
+}
+
+func TestVerificationOutcomeAuthority_RejectsBypassOutsideTestingMode(t *testing.T) {
+	dev := pkgctx.NewSecurityContext("ACC-DEV", []string{"developer"}, []string{"read:*", "write:*"})
+	t.Setenv(zqkenv.TestBypassAuth().Name(), "1")
+
+	if err := checkCriteriaVerificationOutcomeAuthorityWithTestMode(objects.KindCriteria, dev, objects.ObjectStatusValidated, false); err == nil {
+		t.Fatal("F-SEC-003: ZQK_TEST_BYPASS_AUTH=1 must not bypass criteria verification outcome authority outside testing.Testing()")
+	}
+	if err := checkConvergenceSessionErrorStatusAuthorityWithTestMode(objects.KindConvergenceSession, dev, objects.ObjectStatusError, false); err == nil {
+		t.Fatal("F-SEC-003: ZQK_TEST_BYPASS_AUTH=1 must not bypass convergence_session error status authority outside testing.Testing()")
+	}
 }

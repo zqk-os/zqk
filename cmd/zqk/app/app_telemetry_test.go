@@ -348,11 +348,16 @@ func TestTelemetry_AuthMiddleware(t *testing.T) {
 	sec := pkgctx.GetSecurityContext(cmd.Context())
 	assert.NotNil(t, sec)
 
-	// Test codegen env bypass
+	// Test codegen env bypass: denied for general commands, allowed for codegen commands
 	t.Setenv("ZQK_TEST_BYPASS_AUTH", "0")
 	t.Setenv("ZQK_DEV_CODEGEN", "1")
 	cmd2 := &cobra.Command{Use: "status"}
-	assert.NoError(t, AuthMiddleware(cmd2, "/tmp/root"))
+	assert.Error(t, AuthMiddleware(cmd2, "/tmp/root"))
+
+	systemCmd := &cobra.Command{Use: "system"}
+	codegenCmd := &cobra.Command{Use: "generate-command-builders"}
+	systemCmd.AddCommand(codegenCmd)
+	assert.NoError(t, AuthMiddleware(codegenCmd, "/tmp/root"))
 }
 
 func TestTelemetry_DraftSweepAuth(t *testing.T) {

@@ -210,6 +210,9 @@ func superviseStatusPayload(tcpAddr, port, supPidFile string) map[string]any {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second) // Background: request-or-shutdown derived
 		defer cancel()
 		pd := pkgmcp.NewProxyDaemon(tcpAddr, logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem)))
+		if root := cli.ResolveProjectRoot("."); root != "" {
+			pd.SetProjectRoot(root)
+		}
 		if diag, err := pd.QueryDiagnostics(ctx); err == nil {
 			for k, v := range diag {
 				daemonStatus[k] = v
