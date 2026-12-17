@@ -61,6 +61,13 @@ func fileutilEnv() (repoRoot string, inTest bool) {
 	return cachedRepoRoot, cachedIsInTest
 }
 
+// WorkspaceRootForTestIsolation returns the cached checkout root used by the
+// repo write guard (empty when not discovered). Safe for test-only skip checks.
+func WorkspaceRootForTestIsolation() string {
+	root, _ := fileutilEnv()
+	return root
+}
+
 // guardRepoMutation panics in tests when path would mutate live repo process state.
 // Production (non-test) writes are not gated here.
 func guardRepoMutation(path string) {

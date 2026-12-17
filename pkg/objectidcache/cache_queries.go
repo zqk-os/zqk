@@ -539,7 +539,8 @@ func flushPendingObjectIDCachePersist() {
 		}
 		cache := GetGlobalObjectIDCache()
 		if isProtectedCacheRootInTest(cache, root) {
-			return
+			persistRoot.Store(emptyValue)
+			continue
 		}
 		if err := cache.SaveCache(root); err != nil {
 			persistDirty.Store(true)
@@ -570,6 +571,7 @@ func isProtectedCacheRootInTest(cache *ObjectIDCache, root string) bool {
 }
 
 // StopObjectIDCachePersistForTest cancels any pending debounce timer and unbinds root for tests.
+// An empty projectRoot cancels all pending persist state (timer + dirty + root).
 func StopObjectIDCachePersistForTest(projectRoot string) {
 	persistMu.Lock()
 	if persistTimer != nil {
@@ -579,10 +581,12 @@ func StopObjectIDCachePersistForTest(projectRoot string) {
 	persistFirstAt.Store(0)
 	persistDirty.Store(false)
 	persistMu.Unlock()
-	if projectRoot != emptyValue {
-		if cur, ok := persistRoot.Load().(string); ok && cur == projectRoot {
-			persistRoot.Store(emptyValue)
-		}
+	if projectRoot == emptyValue {
+		persistRoot.Store(emptyValue)
+		return
+	}
+	if cur, ok := persistRoot.Load().(string); ok && cur == projectRoot {
+		persistRoot.Store(emptyValue)
 	}
 }
 
