@@ -2,6 +2,7 @@ package system
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -48,7 +49,13 @@ func checkCredentialsIntegrity(projectRoot string) []CheckResult {
 		}
 	}
 
-	raw := authcred.ReadCredentialToken(credPath)
+	// Always read directly from disk (never via mtime-cached ReadCredentialToken)
+	// so same-tick in-place credential tampering cannot hit a stale cache entry.
+	rawBytes, readErr := fileutil.ReadFile(credPath)
+	if readErr != nil {
+		return nil
+	}
+	raw := strings.TrimSpace(string(rawBytes))
 	if raw == emptyValue {
 		return nil
 	}
