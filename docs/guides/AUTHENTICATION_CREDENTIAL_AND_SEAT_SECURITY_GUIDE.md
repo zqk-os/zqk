@@ -210,7 +210,9 @@ zqk agent seat-worker --account-id ACC-SWARM-WORKER
 | `project root mismatch (cross-project replay rejected)` or `project identity mismatch` | Legacy path-bound envelope after a directory rename/move, or credentials copied from another project | Preview with `zqk auth rebind --dry-run`, then rebind with `zqk auth rebind --confirm` (interactive TTYs can omit `--confirm` and type `rebind`). |
 | `out-of-tree signing key unavailable` or `invalid credential signature` | Repository cloned to a new machine or `$HOME/.zqk/keystore/cred_signing.key` lost/rotated | Run `zqk auth rebind --dry-run`, then `zqk auth rebind --confirm` (or `zqk auth rebind --reissue-keystore --confirm` for lost-keystore disaster recovery). |
 
-### 6.4 Path-Agnostic Project Credentials, Repository Relocation & Keystore Disaster Recovery
+---
+
+## 7. Path-Agnostic Project Credentials, Repository Relocation & Keystore Disaster Recovery
 
 Project credentials (`.zqk/credentials`) are signed HMAC-SHA256 v1 envelopes bound to a stable, init-generated project identifier persisted in `.zqk/project_id` (`zqkproj-<32-hex>`, mode `0600`) rather than the absolute filesystem path:
 
@@ -235,7 +237,7 @@ Project credentials (`.zqk/credentials`) are signed HMAC-SHA256 v1 envelopes bou
 
 ---
 
-## 7. Verification & DoD Compliance Matrix
+## 8. Verification & DoD Compliance Matrix
 
 The `pkg/authcred` subsystem maintains strict continuous verification invariants:
 
