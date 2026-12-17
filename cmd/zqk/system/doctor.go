@@ -215,8 +215,15 @@ func runSystemDoctorWithDeps(cmd *cobra.Command, _ []string, deps doctorDeps) er
 	if report.Failed > 0 {
 		return errfmt.Errorf("system doctor failed (%d failed, %d warned)", report.Failed, report.Warned)
 	}
-	if strict && report.Warned > 0 {
-		return errfmt.Errorf("system doctor strict mode failed (%d warning(s))", report.Warned)
+	if strict && (report.Warned > 0 || report.Unknown > 0) {
+		switch {
+		case report.Warned > 0 && report.Unknown > 0:
+			return errfmt.Errorf("system doctor strict mode failed (%d warning(s), %d unknown)", report.Warned, report.Unknown)
+		case report.Unknown > 0:
+			return errfmt.Errorf("system doctor strict mode failed (%d unknown check(s))", report.Unknown)
+		default:
+			return errfmt.Errorf("system doctor strict mode failed (%d warning(s))", report.Warned)
+		}
 	}
 	return nil
 }
@@ -380,6 +387,8 @@ func evaluateDoctorReport(ctx context.Context, projectRoot string, deps doctorDe
 	switch {
 	case report.Failed > 0:
 		report.OverallStatus = DoctorStatusFail
+	case report.Unknown > 0:
+		report.OverallStatus = DoctorStatusUnknown
 	case report.Warned > 0:
 		report.OverallStatus = DoctorStatusWarn
 	default:
@@ -555,7 +564,7 @@ func checkDoctorMCP(ctx context.Context, projectRoot string) DoctorCheck {
 	return DoctorCheck{
 		Name:   doctorCheckMCP,
 		Status: DoctorStatusPass,
-		Detail: fmt.Sprintf("MCP config healthy (%s)", report.ConfigPath),
+		Detail: fmt.Sprintf("MCP static config valid (%s; config-only check, probes=0 — run `%s` for live stdio probes)", report.ConfigPath, paths.CLIUsage("mcp", "doctor")),
 	}
 }
 

@@ -3,8 +3,8 @@ package scheduler
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -22,7 +22,32 @@ import (
 	"github.com/zqk-os/zqk/pkg/zqktime"
 )
 
-var healthCheckExit = os.Exit
+type healthCheckExitError struct {
+	code int
+	msg  string
+}
+
+func (e *healthCheckExitError) Error() string {
+	return e.msg
+}
+
+func (e *healthCheckExitError) ExitCode() int {
+	return e.code
+}
+
+// healthCheckReport is the structured stdout payload for `zqk scheduler health-check`.
+type healthCheckReport struct {
+	Status             string `json:"status" yaml:"status"`
+	Healthy            bool   `json:"healthy" yaml:"healthy"`
+	ExitCode           int    `json:"exit_code" yaml:"exit_code"`
+	Alive              bool   `json:"alive" yaml:"alive"`
+	EnabledTimerJobs   int    `json:"enabled_timer_jobs" yaml:"enabled_timer_jobs"`
+	LastKeepAlive      string `json:"last_keep_alive,omitempty" yaml:"last_keep_alive,omitempty"`
+	Age                string `json:"age,omitempty" yaml:"age,omitempty"`
+	Reason             string `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Message            string `json:"message" yaml:"message"`
+	RemediationCommand string `json:"remediation_command,omitempty" yaml:"remediation_command,omitempty"`
+}
 
 // NewHealthCheckCmd creates the health-check command
 // This command runs externally (not inside the scheduler daemon) to check if the daemon is alive
@@ -49,7 +74,9 @@ func NewHealthCheckCmd() *cobra.Command {
 		ExcludeCommonFlags()
 
 	healthCheckCmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewSchedulerHealthCheckCommandBuilder(), &cobra.Command{
-		Use: "health-check",
+		Use:           "health-check",
+		SilenceErrors: true,
+		SilenceUsage:  true,
 	})
 	cli.BindAsyncProgress(healthCheckCmd, runHealthCheck)
 
@@ -63,6 +90,10 @@ func NewHealthCheckCmd() *cobra.Command {
 }
 
 func runHealthCheck(cmd *cobra.Command, args []string) error {
+	defer func() {
+		_ = logging.CloseGlobalRouter()
+	}()
+
 	projectRoot, err := resolveCommandProjectRoot(cmd)
 	if err != nil {
 		return err
@@ -72,13 +103,35 @@ func runHealthCheck(cmd *cobra.Command, args []string) error {
 	isAlive, lastKeepAlive, err := scheduler.IsSchedulerAlive(projectRoot)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to check scheduler status", err).Log()
-		healthCheckExit(2)
+		rep := healthCheckReport{
+			Status:   "error",
+			Healthy:  false,
+			ExitCode: 2,
+			Alive:    false,
+			Reason:   "status_check_failed",
+			Message:  fmt.Sprintf("Failed to check scheduler status: %v", err),
+		}
+		if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
+			return emitErr
+		}
+		return &healthCheckExitError{code: 2, msg: rep.Message}
 	}
 
 	storageProvider, err := cli.NewStorageProviderFromFactory(pkgctx.NewSystemContext(), projectRoot)
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to create storage factory", err).Log()
-		healthCheckExit(2)
+		rep := healthCheckReport{
+			Status:   "error",
+			Healthy:  false,
+			ExitCode: 2,
+			Alive:    isAlive,
+			Reason:   "storage_init_failed",
+			Message:  fmt.Sprintf("Failed to create storage factory: %v", err),
+		}
+		if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
+			return emitErr
+		}
+		return &healthCheckExitError{code: 2, msg: rep.Message}
 	}
 	secCtx := pkgctx.NewSystemSecurityContext()
 	storageCtx := pkgctx.NewStorageContext()
@@ -95,64 +148,151 @@ func runHealthCheck(cmd *cobra.Command, args []string) error {
 	})
 	if err != nil {
 		logging.Fluent(logger).Error("Failed to query scheduler jobs", err).Log()
-		healthCheckExit(2)
+		rep := healthCheckReport{
+			Status:   "error",
+			Healthy:  false,
+			ExitCode: 2,
+			Alive:    isAlive,
+			Reason:   "job_query_failed",
+			Message:  fmt.Sprintf("Failed to query scheduler jobs: %v", err),
+		}
+		if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
+			return emitErr
+		}
+		return &healthCheckExitError{code: 2, msg: rep.Message}
 	}
 
-	hasEnabledTimerJobs := len(jobResult.Objects) > 0
+	enabledTimerJobs := len(jobResult.Objects)
+	hasEnabledTimerJobs := enabledTimerJobs > 0
 	now := time.Now().UTC()
+
+	var lastKeepAliveStr, ageStr string
+	var age time.Duration
+	if !lastKeepAlive.IsZero() {
+		age = time.Since(lastKeepAlive)
+		lastKeepAliveStr = lastKeepAlive.Format(time.RFC3339)
+		ageStr = age.Round(time.Second).String()
+	}
 
 	if !isAlive {
 		if hasEnabledTimerJobs {
-			recordExternalHealthMetric(storageProvider, secCtx, now, 1, len(jobResult.Objects), 0, 0, 0)
-			writeDaemonUnhealthyFile(projectRoot, "daemon_not_running", len(jobResult.Objects), "Scheduler daemon is not running but has enabled timer jobs")
+			recordExternalHealthMetric(storageProvider, secCtx, now, 1, enabledTimerJobs, 0, 0, 0)
+			msg := "Scheduler daemon is not running but has enabled timer jobs"
+			writeDaemonUnhealthyFile(projectRoot, "daemon_not_running", enabledTimerJobs, msg)
 			logging.Fluent(logger).Error("CRITICAL: Scheduler daemon is not running but has enabled timer jobs", nil).
-				Int("enabled_timer_jobs", len(jobResult.Objects)).
+				Int("enabled_timer_jobs", enabledTimerJobs).
 				Log()
 			if !lastKeepAlive.IsZero() {
-				age := time.Since(lastKeepAlive)
 				logging.Fluent(logger).Warn("Last keep-alive").
-					String("last_keep_alive", lastKeepAlive.Format(time.RFC3339)).
-					String("age", age.Round(time.Second).String()).
+					String("last_keep_alive", lastKeepAliveStr).
+					String("age", ageStr).
 					Log()
 			}
 			logging.Fluent(logger).Info(paths.RewriteCanonicalCLIInvocations("Start the daemon with: zqk scheduler start")).Log()
-			healthCheckExit(1)
+			rep := healthCheckReport{
+				Status:             "unhealthy",
+				Healthy:            false,
+				ExitCode:           1,
+				Alive:              false,
+				EnabledTimerJobs:   enabledTimerJobs,
+				LastKeepAlive:      lastKeepAliveStr,
+				Age:                ageStr,
+				Reason:             "daemon_not_running",
+				Message:            msg,
+				RemediationCommand: paths.CLIUsage("scheduler", "start"),
+			}
+			if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
+				return emitErr
+			}
+			return &healthCheckExitError{code: 1, msg: msg}
 		}
 		removeDaemonUnhealthyFile(projectRoot)
-		logging.Fluent(logger).Info("OK: Scheduler daemon is not running (no enabled timer jobs)").Log()
-		healthCheckExit(0)
+		msg := "Scheduler daemon is not running (no enabled timer jobs)"
+		logging.Fluent(logger).Info("OK: " + msg).Log()
+		rep := healthCheckReport{
+			Status:           "healthy",
+			Healthy:          true,
+			ExitCode:         0,
+			Alive:            false,
+			EnabledTimerJobs: 0,
+			LastKeepAlive:    lastKeepAliveStr,
+			Age:              ageStr,
+			Message:          msg,
+		}
+		return emitHealthCheckReport(cmd, rep)
 	}
 
-	if !lastKeepAlive.IsZero() {
-		age := time.Since(lastKeepAlive)
-		if age > scheduler.DefaultKeepAliveTimeout {
-			recordExternalHealthMetric(storageProvider, secCtx, now, 1, len(jobResult.Objects), 0, 0, 0)
-			writeDaemonUnhealthyFile(projectRoot, "keep_alive_stale", len(jobResult.Objects), "Scheduler keep-alive is stale; daemon may be hung or dead")
-			logging.Fluent(logger).Warn("Scheduler keep-alive is stale").
-				String("age", age.Round(time.Second).String()).
-				String("max", scheduler.DefaultKeepAliveTimeout.String()).
-				String("last_keep_alive", lastKeepAlive.Format(time.RFC3339)).
-				Log()
-			healthCheckExit(1)
+	if !lastKeepAlive.IsZero() && age > scheduler.DefaultKeepAliveTimeout {
+		recordExternalHealthMetric(storageProvider, secCtx, now, 1, enabledTimerJobs, 0, 0, 0)
+		msg := "Scheduler keep-alive is stale; daemon may be hung or dead"
+		writeDaemonUnhealthyFile(projectRoot, "keep_alive_stale", enabledTimerJobs, msg)
+		logging.Fluent(logger).Warn("Scheduler keep-alive is stale").
+			String("age", ageStr).
+			String("max", scheduler.DefaultKeepAliveTimeout.String()).
+			String("last_keep_alive", lastKeepAliveStr).
+			Log()
+		rep := healthCheckReport{
+			Status:             "unhealthy",
+			Healthy:            false,
+			ExitCode:           1,
+			Alive:              true,
+			EnabledTimerJobs:   enabledTimerJobs,
+			LastKeepAlive:      lastKeepAliveStr,
+			Age:                ageStr,
+			Reason:             "keep_alive_stale",
+			Message:            msg,
+			RemediationCommand: paths.CLIUsage("scheduler", "start"),
 		}
+		if emitErr := emitHealthCheckReport(cmd, rep); emitErr != nil {
+			return emitErr
+		}
+		return &healthCheckExitError{code: 1, msg: msg}
 	}
 
 	removeDaemonUnhealthyFile(projectRoot)
-	logging.Fluent(logger).Info("OK: Scheduler daemon is healthy").Log()
+	msg := "Scheduler daemon is healthy"
+	logging.Fluent(logger).Info("OK: " + msg).Log()
 	if !lastKeepAlive.IsZero() {
-		age := time.Since(lastKeepAlive)
 		logging.Fluent(logger).Info("Last keep-alive").
-			String("last_keep_alive", lastKeepAlive.Format(time.RFC3339)).
-			String("age", age.Round(time.Second).String()).
+			String("last_keep_alive", lastKeepAliveStr).
+			String("age", ageStr).
 			Log()
 	}
 	if hasEnabledTimerJobs {
 		logging.Fluent(logger).Info("Enabled timer jobs").
-			Int("count", len(jobResult.Objects)).
+			Int("count", enabledTimerJobs).
 			Log()
 	}
-	healthCheckExit(0)
-	return nil
+	rep := healthCheckReport{
+		Status:           "healthy",
+		Healthy:          true,
+		ExitCode:         0,
+		Alive:            true,
+		EnabledTimerJobs: enabledTimerJobs,
+		LastKeepAlive:    lastKeepAliveStr,
+		Age:              ageStr,
+		Message:          msg,
+	}
+	return emitHealthCheckReport(cmd, rep)
+}
+
+func emitHealthCheckReport(cmd *cobra.Command, rep healthCheckReport) error {
+	format := cli.GetFormat(cmd)
+	switch format {
+	case cli.FormatJSON, cli.FormatJSONL, cli.FormatYAML:
+		return cli.FormatOutput(cmd, rep)
+	default:
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s: %s\n", strings.ToUpper(rep.Status), rep.Message)
+		if rep.Reason != "" {
+			fmt.Fprintf(&b, "reason: %s\n", rep.Reason)
+		}
+		if rep.LastKeepAlive != "" {
+			fmt.Fprintf(&b, "last_keep_alive: %s (age: %s)\n", rep.LastKeepAlive, rep.Age)
+		}
+		fmt.Fprintf(&b, "alive: %t, enabled_timer_jobs: %d\n", rep.Alive, rep.EnabledTimerJobs)
+		return cli.WriteOutput(cmd, []byte(b.String()))
+	}
 }
 
 // daemonUnhealthyPayload is the JSON written to .zqk/scheduler/daemon-unhealthy.json when health-check finds the daemon down or stale.

@@ -31,6 +31,14 @@ func FormatReportMarkdown(rep *Report) string {
 	}
 	fmt.Fprintf(&b, "- **Chunks Evaluated:** `%d` (Failed: `%d`)\n\n", len(rep.Chunks), len(rep.FailedChunkIDs))
 
+	if len(rep.Warnings) > 0 {
+		b.WriteString("### Warnings\n\n")
+		for _, w := range rep.Warnings {
+			fmt.Fprintf(&b, "- %s\n", w)
+		}
+		b.WriteString("\n")
+	}
+
 	if len(rep.Chunks) > 0 {
 		b.WriteString("### Chunks\n\n")
 		b.WriteString("| Chunk ID | Stage | Verdict | Checklist Passed | Claim |\n")

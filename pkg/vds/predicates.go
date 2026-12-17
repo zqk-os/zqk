@@ -70,7 +70,7 @@ func EvalPredicate(ctx context.Context, pred string, chunk Chunk, opt EvalOption
 	case "lint_ok_per_customization":
 		return predLint(ctx, pred, opt)
 	case "tests_ok_per_customization":
-		return predTests(pred, chunk, opt)
+		return predTests(ctx, pred, chunk, opt)
 	case "smoke_or_integration_evidence_present":
 		return predEvidenceKind(pred, chunk, []string{"smoke", "integration", "e2e", paths.LogsDir, "SCH-", "job"}, "smoke/integration")
 	case "ci_required_checks_green_or_na":
@@ -96,7 +96,7 @@ func EvalPredicate(ctx context.Context, pred string, chunk Chunk, opt EvalOption
 	case "field_matches":
 		return predFieldMatches(ctx, pred, arg, opt)
 	case "standard_checks_pass":
-		return PredicateResult{Predicate: pred, OK: true, Detail: "standard checks pass"}
+		return predStandardChecksPass(ctx, pred, chunk, opt)
 	default:
 		_ = hasArg
 		return PredicateResult{
@@ -245,7 +245,7 @@ func predLint(ctx context.Context, pred string, opt EvalOptions) PredicateResult
 	return PredicateResult{Predicate: pred, OK: true, Detail: "lint commands exited 0"}
 }
 
-func predTests(pred string, chunk Chunk, opt EvalOptions) PredicateResult {
+func predTests(ctx context.Context, pred string, chunk Chunk, opt EvalOptions) PredicateResult {
 	mode := "hybrid"
 	example := ""
 	if opt.Customization != nil && strings.TrimSpace(opt.Customization.TestExecution.Mode) != "" {
@@ -255,27 +255,27 @@ func predTests(pred string, chunk Chunk, opt EvalOptions) PredicateResult {
 	refs := chunk.EvidenceRefs
 	hasJob := false
 	hasLog := false
-	hasGoTest := false
-	hasShellTest := false
+	hasCI := false
+	var testCmds []string
 	for _, r := range refs {
-		rl := strings.ToLower(r)
+		rl := strings.ToLower(strings.TrimSpace(r))
+		if rl == "" {
+			continue
+		}
 		if strings.Contains(rl, "sch-") || strings.Contains(rl, "job") {
 			hasJob = true
 		}
 		if strings.Contains(rl, paths.LogsDir) || strings.HasSuffix(rl, ".log") || strings.Contains(rl, "health.jsonl") {
-			hasLog = true
-			if pathExists(opt.ProjectRoot, r) {
+			if opt.ProjectRoot == "" || pathExists(opt.ProjectRoot, r) {
 				hasLog = true
 			}
 		}
-		if strings.Contains(rl, "go test") || strings.Contains(rl, "ci://") {
-			hasGoTest = true
+		if strings.Contains(rl, "ci://") {
+			hasCI = true
+			continue
 		}
-		fields := strings.Fields(rl)
-		if len(fields) >= 2 &&
-			(fields[0] == "sh" || fields[0] == "bash") &&
-			strings.Contains(filepath.Base(fields[1]), "test") {
-			hasShellTest = true
+		if isTestCommandEvidence(r) {
+			testCmds = append(testCmds, strings.TrimSpace(r))
 		}
 	}
 	switch mode {
@@ -289,21 +289,167 @@ func predTests(pred string, chunk Chunk, opt EvalOptions) PredicateResult {
 		}
 		return PredicateResult{Predicate: pred, OK: false, Detail: hint}
 	case "foreground":
-		if hasGoTest || hasShellTest || hasLog {
-			return PredicateResult{Predicate: pred, OK: true, Detail: "foreground/probe evidence present"}
+		if hasLog || hasCI {
+			return PredicateResult{Predicate: pred, OK: true, Detail: "foreground/probe log or ci evidence present"}
+		}
+		if len(testCmds) > 0 {
+			return evalTestCommands(ctx, pred, "foreground/probe evidence present", testCmds, opt)
 		}
 		return PredicateResult{Predicate: pred, OK: false, Detail: "need go test, shell test, or log evidence for foreground mode"}
 	case "ci":
-		if hasGoTest || strings.Contains(strings.Join(refs, " "), "ci://") {
-			return PredicateResult{Predicate: pred, OK: true, Detail: "ci evidence present"}
+		if hasCI {
+			return testEvidenceResult(pred, "ci evidence present", opt)
+		}
+		if len(testCmds) > 0 {
+			return evalTestCommands(ctx, pred, "ci test command evidence present", testCmds, opt)
 		}
 		return PredicateResult{Predicate: pred, OK: false, Detail: "need ci:// or CI check evidence_refs"}
 	default: // hybrid
-		if (hasJob && hasLog) || hasGoTest || hasShellTest {
+		if (hasJob && hasLog) || hasCI || hasLog {
 			return PredicateResult{Predicate: pred, OK: true, Detail: "hybrid test evidence present"}
+		}
+		if len(testCmds) > 0 {
+			return evalTestCommands(ctx, pred, "hybrid test evidence present", testCmds, opt)
 		}
 		return PredicateResult{Predicate: pred, OK: false, Detail: "need scheduler job+log, go test, shell test, or ci evidence"}
 	}
+}
+
+func isTestCommandEvidence(ref string) bool {
+	rl := strings.ToLower(strings.TrimSpace(ref))
+	if rl == "" || strings.Contains(rl, "ci://") {
+		return false
+	}
+	if strings.Contains(rl, "go test") {
+		return true
+	}
+	fields := strings.Fields(rl)
+	return len(fields) >= 2 &&
+		(fields[0] == "sh" || fields[0] == "bash") &&
+		strings.Contains(filepath.Base(fields[1]), "test")
+}
+
+func evalTestCommands(ctx context.Context, pred, detail string, testCmds []string, opt EvalOptions) PredicateResult {
+	if !opt.RunCommands {
+		return PredicateResult{
+			Predicate: pred,
+			OK:        false,
+			Skipped:   true,
+			Detail:    detail + " (test command not executed; re-run with --run-commands)",
+		}
+	}
+	if opt.ProjectRoot == "" {
+		return PredicateResult{Predicate: pred, OK: true, Detail: detail}
+	}
+	timeout := opt.timeout()
+	if opt.CommandTimeout == 0 && opt.Customization != nil && opt.Customization.TestExecution.ForegroundProbeMaxTimeoutSeconds > 0 {
+		timeout = time.Duration(opt.Customization.TestExecution.ForegroundProbeMaxTimeoutSeconds) * time.Second
+	}
+	for _, cmdStr := range testCmds {
+		if err := runShell(ctx, opt.ProjectRoot, cmdStr, timeout); err != nil {
+			return PredicateResult{Predicate: pred, OK: false, Detail: cmdStr + ": " + err.Error()}
+		}
+	}
+	return PredicateResult{Predicate: pred, OK: true, Detail: "test command(s) exited 0"}
+}
+
+func testEvidenceResult(pred, detail string, opt EvalOptions) PredicateResult {
+	if !opt.RunCommands {
+		return PredicateResult{
+			Predicate: pred,
+			OK:        true,
+			Skipped:   true,
+			Detail:    detail + " (run_commands=false; test commands not executed)",
+		}
+	}
+	return PredicateResult{Predicate: pred, OK: true, Detail: detail}
+}
+
+func predStandardChecksPass(ctx context.Context, pred string, chunk Chunk, opt EvalOptions) PredicateResult {
+	var refs []string
+	for _, r := range chunk.EvidenceRefs {
+		if trimmed := strings.TrimSpace(r); trimmed != "" {
+			refs = append(refs, trimmed)
+		}
+	}
+	if len(refs) == 0 {
+		return PredicateResult{
+			Predicate: pred,
+			OK:        false,
+			Detail:    "standard_checks_pass requires non-empty evidence_refs",
+		}
+	}
+	if opt.Customization != nil && len(opt.Customization.CodeStyle.LintCommands) > 0 {
+		lintRes := predLint(ctx, pred, opt)
+		if !lintRes.OK {
+			return PredicateResult{
+				Predicate: pred,
+				OK:        false,
+				Skipped:   lintRes.Skipped,
+				Detail:    "standard_checks_pass lint check failed: " + lintRes.Detail,
+			}
+		}
+	}
+	var testCmds []string
+	for _, r := range refs {
+		if isTestCommandEvidence(r) {
+			testCmds = append(testCmds, r)
+		}
+	}
+	if !opt.RunCommands && len(testCmds) > 0 {
+		return PredicateResult{
+			Predicate: pred,
+			OK:        false,
+			Skipped:   true,
+			Detail:    "standard_checks_pass requires --run-commands when evidence_refs contains command strings",
+		}
+	}
+	if opt.RunCommands && len(testCmds) > 0 {
+		testRes := predTests(ctx, pred, chunk, opt)
+		if !testRes.OK {
+			return PredicateResult{
+				Predicate: pred,
+				OK:        false,
+				Detail:    "standard_checks_pass test check failed: " + testRes.Detail,
+			}
+		}
+		return PredicateResult{
+			Predicate: pred,
+			OK:        true,
+			Detail:    "standard checks passed (commands executed)",
+		}
+	}
+	if opt.ProjectRoot != "" {
+		if !hasVerifiableEvidenceRef(ctx, refs, opt) {
+			return PredicateResult{
+				Predicate: pred,
+				OK:        false,
+				Detail:    "standard_checks_pass found no verifiable evidence_refs under project root",
+			}
+		}
+	}
+	return PredicateResult{
+		Predicate: pred,
+		OK:        true,
+		Detail:    "standard checks evidence verified",
+	}
+}
+
+func hasVerifiableEvidenceRef(ctx context.Context, refs []string, opt EvalOptions) bool {
+	for _, r := range refs {
+		if strings.Contains(strings.ToLower(r), "ci://") {
+			return true
+		}
+		if pathExists(opt.ProjectRoot, r) {
+			return true
+		}
+		if opt.Lookup != nil {
+			if _, err := opt.Lookup(ctx, r); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func predEvidenceKind(pred string, chunk Chunk, needles []string, label string) PredicateResult {
@@ -359,7 +505,12 @@ func predOptionalStageGate(pred, kind string, chunk Chunk, opt EvalOptions) Pred
 		return PredicateResult{Predicate: pred, OK: true, Detail: kind + " gate na for this stage/config", Skipped: true}
 	}
 	if !opt.RunCommands {
-		return predEvidenceKind(pred, chunk, append(cmds, kind, "scan"), kind)
+		res := predEvidenceKind(pred, chunk, append(cmds, kind, "scan"), kind)
+		if res.OK {
+			res.Skipped = true
+			res.Detail += " (run_commands=false; scan commands not executed)"
+		}
+		return res
 	}
 	ctx := context.Background()
 	for _, c := range cmds {
