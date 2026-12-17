@@ -9,6 +9,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/opencore"
 	"github.com/zqk-os/zqk/pkg/paths"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
 
@@ -65,6 +66,7 @@ func TestPublicPayloadCheck_FunctionalAcceptance(t *testing.T) {
 
 	cmd := execwrap.Command("sh", script, root)
 	cmd.Dir = root
+	cmd.Env = testkit.SubprocessEnvWithZqkBinary(t, root, nil)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("check-public-release-payload.sh failed on clean tree: %v\nOutput:\n%s", err, string(out))
