@@ -559,22 +559,30 @@ func flushPendingObjectIDCachePersist() {
 
 // skipObjectIDCachePersistForTestIsolation drops deferred persists that would panic
 // guardRepoMutation (live checkout .zqk) while tests own an isolated temp tree.
-// Path resolution matches SaveCache (including any cacheDir override on the global cache).
+// Checks both the project root's canonical .zqk tree and the SaveCache destination
+// (which may follow a cacheDir override on the global cache).
 func skipObjectIDCachePersistForTestIsolation(projectRoot string) bool {
 	if projectRoot == emptyValue {
 		return false
 	}
+	canonical := filepath.Join(projectRoot, paths.ProjectDataDir, paths.CacheDir, paths.ObjectIDCacheFile)
 	cachePath := GetGlobalObjectIDCache().getCacheFilePath(projectRoot)
-	if err := fileutil.RepoWriteGuardError(cachePath); err != nil {
-		l := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
-		logging.Fluent(l).Warn("Skipping object-id-cache persist that would violate test isolation").
-			String("project_root", projectRoot).
-			String("cache_path", cachePath).
-			WithError(err).
-			Log()
-		return true
+	errCanonical := fileutil.RepoWriteGuardError(canonical)
+	errResolved := fileutil.RepoWriteGuardError(cachePath)
+	if errCanonical == nil && errResolved == nil {
+		return false
 	}
-	return false
+	err := errCanonical
+	if err == nil {
+		err = errResolved
+	}
+	l := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	logging.Fluent(l).Warn("Skipping object-id-cache persist that would violate test isolation").
+		String("project_root", projectRoot).
+		String("cache_path", cachePath).
+		WithError(err).
+		Log()
+	return true
 }
 
 // StopObjectIDCachePersistForTest cancels any pending debounce timer and unbinds root for tests.

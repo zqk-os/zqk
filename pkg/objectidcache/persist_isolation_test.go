@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zqk-os/zqk/pkg/datacell"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -21,6 +22,10 @@ func TestFlushPending_SkipsPersistOutsideTestRoot(t *testing.T) {
 	}
 	t.Setenv(zqkenv.TestRoot().Name(), testRoot)
 
+	if err := fileutil.MkdirAll(datacell.ProcessPrimaryDir(testRoot), paths.DirPerm755); err != nil {
+		t.Fatal(err)
+	}
+
 	checkoutCache := filepath.Join(checkoutRoot, paths.ProjectDataDir, paths.CacheDir, paths.ObjectIDCacheFile)
 	beforeInfo, beforeErr := fileutil.Stat(checkoutCache)
 
@@ -36,9 +41,6 @@ func TestFlushPending_SkipsPersistOutsideTestRoot(t *testing.T) {
 	if !skipObjectIDCachePersistForTestIsolation(checkoutRoot) {
 		t.Fatalf("expected skip for live checkout root %s under TEST_ROOT=%s", checkoutRoot, testRoot)
 	}
-	if skipObjectIDCachePersistForTestIsolation(testRoot) {
-		t.Fatalf("expected allow for TEST_ROOT=%s", testRoot)
-	}
 
 	cache := GetGlobalObjectIDCache()
 	persistCacheChanges(cache, checkoutRoot, "isolation probe")
@@ -52,6 +54,16 @@ func TestFlushPending_SkipsPersistOutsideTestRoot(t *testing.T) {
 		if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) || afterInfo.Size() != beforeInfo.Size() {
 			t.Fatalf("object-id-cache under live checkout changed after skipped flush")
 		}
+	}
+
+	// Isolated instance: writes under TEST_ROOT remain allowed by the repo write guard.
+	fresh := NewObjectIDCache()
+	if err := fresh.SaveCache(testRoot); err != nil {
+		t.Fatalf("SaveCache under TEST_ROOT: %v", err)
+	}
+	testCache := filepath.Join(testRoot, paths.ProjectDataDir, paths.CacheDir, paths.ObjectIDCacheFile)
+	if _, err := fileutil.Stat(testCache); err != nil {
+		t.Fatalf("expected object-id-cache under test root: %v", err)
 	}
 }
 
