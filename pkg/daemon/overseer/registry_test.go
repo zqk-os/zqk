@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zqk-os/zqk/pkg/daemon/overseer"
+	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -433,5 +434,57 @@ func TestPrivilegedBrokerOverseer_ASTAudit(t *testing.T) {
 				t.Errorf("Prohibited AST violation in %s [%s] %s at line %d: %s", file, v.Severity, v.Type, v.Pos.Line, v.Message)
 			}
 		}
+	}
+}
+
+func TestRegistry_ConcurrentSave_UniqueTempFiles(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	regPath := filepath.Join(dir, "registry.json")
+
+	// Seed initial file on disk.
+	seed := overseer.NewRegistry(regPath)
+	require.NoError(t, seed.Load())
+
+	const writers = 8
+	const iters = 10
+	var wg sync.WaitGroup
+	errCh := make(chan error, writers*iters)
+	start := make(chan struct{})
+
+	for range writers {
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("overseer_registry_test", "concurrent registry Save").StartSimple(func() {
+			defer wg.Done()
+			reg := overseer.NewRegistry(regPath)
+			if err := reg.Load(); err != nil {
+				errCh <- err
+				return
+			}
+			<-start
+			for range iters {
+				if err := reg.Save(); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		})
+	}
+
+	close(start)
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		require.NoError(t, err, "concurrent Registry.Save must not fail on shared .tmp path")
+	}
+
+	// Verify registry reloads cleanly and no stray .tmp files remain.
+	reloaded := overseer.NewRegistry(regPath)
+	require.NoError(t, reloaded.Load())
+	entries, err := fileutil.ReadDir(dir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.Equal(t, "registry.json", entry.Name(), "unexpected leftover temp file %s", entry.Name())
 	}
 }

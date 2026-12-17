@@ -1,13 +1,18 @@
 package file
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/utils/syscallutil"
 )
 
 func TestFileLock_BasicLockUnlock(t *testing.T) {
@@ -553,5 +558,117 @@ func TestFileLock_ReclaimIfStale_RespectsDeadPIDGraceWindow(t *testing.T) {
 	if acquired {
 		_ = contender.Unlock()
 		t.Fatalf("contender.TryLock reclaimed a lock within the dead-PID grace window while live holder held flock")
+	}
+}
+
+func TestFileLock_ConcurrentStaleReclaim_NoSplitInodeTwoOwners(t *testing.T) {
+	tmpDir := t.TempDir()
+	const rounds = 20
+	const contenders = 8
+
+	for round := range rounds {
+		lockFile := filepath.Join(tmpDir, fmt.Sprintf("concurrent_stale_%d.lock", round))
+
+		// Simulate an abandoned/hung process still holding flock on an expired lock file.
+		staleMeta := &LockMetadata{
+			PID:       os.Getpid(),
+			CreatedAt: time.Now().UTC().Add(-10 * time.Second),
+		}
+		if err := WriteLockMetadata(lockFile, staleMeta); err != nil {
+			t.Fatalf("round %d WriteLockMetadata failed: %v", round, err)
+		}
+		heldFD, err := fileutil.OpenFile(lockFile, fileutil.O_RDWR, paths.FilePerm644)
+		if err != nil {
+			t.Fatalf("round %d OpenFile failed: %v", round, err)
+		}
+		if err := syscallutil.FileFlock(heldFD, syscallutil.LockEx|syscallutil.LockNB); err != nil {
+			_ = heldFD.Close()
+			t.Fatalf("round %d FileFlock failed: %v", round, err)
+		}
+
+		var winners atomic.Int32
+		var activeHolders atomic.Int32
+		var maxActive atomic.Int32
+		var rejections atomic.Int32
+		var wg sync.WaitGroup
+		errCh := make(chan error, contenders)
+		start := make(chan struct{})
+		releaseWinners := make(chan struct{})
+
+		for i := range contenders {
+			id := i
+			wg.Add(1)
+			goroutinelabels.NewGoroutine("storage_stale_reclaim_test", "concurrent stale FileLock reclamation").StartSimple(func() {
+				defer wg.Done()
+				fl, newErr := NewFileLockWithConfig(lockFile, FileLockConfig{
+					StaleLockTTL: 5 * time.Second,
+				})
+				if newErr != nil {
+					errCh <- fmt.Errorf("round %d contender %d NewFileLockWithConfig: %w", round, id, newErr)
+					return
+				}
+				defer func() { _ = fl.Close() }()
+
+				<-start
+				acquired, tryErr := fl.TryLock()
+				if tryErr != nil {
+					errCh <- fmt.Errorf("round %d contender %d TryLock: %w", round, id, tryErr)
+					return
+				}
+				if acquired {
+					cur := activeHolders.Add(1)
+					for {
+						prev := maxActive.Load()
+						if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+							break
+						}
+					}
+					winners.Add(1)
+					<-releaseWinners
+					activeHolders.Add(-1)
+					if unlErr := fl.Unlock(); unlErr != nil {
+						errCh <- fmt.Errorf("round %d contender %d Unlock: %w", round, id, unlErr)
+					}
+				} else {
+					rejections.Add(1)
+				}
+			})
+		}
+
+		close(start)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if winners.Load() >= 1 && winners.Load()+rejections.Load() == contenders {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		close(releaseWinners)
+		wg.Wait()
+		close(errCh)
+
+		_ = syscallutil.FileFlock(heldFD, syscallutil.LockUn)
+		_ = heldFD.Close()
+
+		for err := range errCh {
+			t.Fatal(err)
+		}
+		if got := maxActive.Load(); got != 1 {
+			t.Fatalf("round %d split-inode stale reclaim two-owners violation: maxActive=%d, want 1", round, got)
+		}
+		if got := winners.Load(); got != 1 {
+			t.Fatalf("round %d split-inode stale reclaim violation: expected exactly 1 winner, got %d", round, got)
+		}
+	}
+
+	// Ensure no coordinator sidecar files remain on disk.
+	entries, err := fileutil.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatalf("ReadDir failed: %v", err)
+	}
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".lock" {
+			t.Fatalf("unexpected leftover file after stale reclaim: %s", entry.Name())
+		}
 	}
 }
