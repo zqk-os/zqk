@@ -295,6 +295,7 @@ doc_scrutiny:
   prohibit_cycle_work: true
   prohibit_kernel_id_leaks: true
   check_acronym_consistency: true
+  check_package_readme_catalog: true
   exemptions:
     - "docs/releases/*"
     - "docs/archive/*"

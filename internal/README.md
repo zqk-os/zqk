@@ -16,7 +16,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 |---------|-------------|-------|-------|-------------|--------|-------------|
 | [codegen](./codegen/) | `github.com/zqk-os/zqk/internal/codegen` | 0+1 | 1 | ast, generators, macro | ❌ - | Automated code generation, schema-to-Go binding synthesis, and spec scaffolding. |
 | [distribution](./distribution/) | `github.com/zqk-os/zqk/internal/distribution` | 0+1 | 1 | - | ❌ - | Release packaging, archive bundling, and distribution asset compilation. |
-| [stamping](./stamping/) | `github.com/zqk-os/zqk/internal/stamping` | 1+1 | 1 | - | ❌ - | Binary build stamping, version metadata injection, and build environment provenance. |
+| [stamping](./stamping/) | `github.com/zqk-os/zqk/internal/stamping` | 1+3 | 3 | - | ❌ - | Binary build stamping, version metadata injection, and build environment provenance. |
 
 ## Package Structure
 
