@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	clipkg "github.com/zqk-os/zqk/pkg/cli"
@@ -15,6 +16,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/clihooks"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
+	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/outboundguard"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/router"
@@ -57,6 +59,7 @@ func NewPreCommandHookCmd() *cobra.Command {
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_ = args
+			defer flushHookStreamTee()
 			in, out := commandIO(cmd)
 			errOut := cmd.ErrOrStderr()
 			v, err := cmd.Flags().GetString("vendor")
@@ -144,7 +147,7 @@ func runCursorPreCommandHookWithOpts(
 	errOut io.Writer,
 	routeFn preCommandRouteFunc,
 ) error {
-	err := runClaudeCodePreCommandHookWithOpts(ctx, projectRoot, maxTokens, enforceOutboundGuard, in, errOut, routeFn)
+	err := runPreCommandHookClaudeOrCursor(ctx, "cursor", projectRoot, maxTokens, enforceOutboundGuard, in, errOut, routeFn)
 	if err != nil {
 		_ = emitCursorHookDecision(out, cursorPreToolUseOutput{
 			Decision: "deny",
@@ -175,6 +178,47 @@ func runClaudeCodePreCommandHookWithOpts(
 	errOut io.Writer,
 	routeFn preCommandRouteFunc,
 ) error {
+	return runPreCommandHookClaudeOrCursor(ctx, "claude_code", projectRoot, maxTokens, enforceOutboundGuard, in, errOut, routeFn)
+}
+
+func runPreCommandHookClaudeOrCursor(
+	ctx context.Context,
+	hookVendor string,
+	projectRoot string,
+	maxTokens int,
+	enforceOutboundGuard bool,
+	in io.Reader,
+	errOut io.Writer,
+	routeFn preCommandRouteFunc,
+) error {
+	start := time.Now()
+	var (
+		resolvedRoot string
+		cwd          string
+		toolName     string
+		commandLine  string
+		sessionID    string
+		decision     = "allow"
+		reason       string
+	)
+	defer func() {
+		targetRoot := resolvedRoot
+		if targetRoot == "" {
+			targetRoot = strings.TrimSpace(projectRoot)
+		}
+		teeHookStreamEvent(targetRoot, observer.StreamEvent{
+			Hook:        observer.StreamHookPreCommand,
+			Vendor:      hookVendor,
+			SessionID:   sessionID,
+			ToolName:    toolName,
+			Decision:    decision,
+			Reason:      reason,
+			CommandLine: commandLine,
+			Cwd:         cwd,
+			ProjectRoot: targetRoot,
+		}, start)
+	}()
+
 	if errOut == nil {
 		errOut = io.Discard
 	}
@@ -197,16 +241,10 @@ func runClaudeCodePreCommandHookWithOpts(
 		return nil
 	}
 
-	cwd := extractCwd(raw, projectRoot)
-	resolvedRoot := strings.TrimSpace(projectRoot)
-	if resolvedRoot == "" && cwd != "" {
-		resolvedRoot = paths.ResolveProjectRoot(cwd)
-	}
-	if resolvedRoot == "" {
-		resolvedRoot = paths.ResolveProjectRoot(".")
-	}
+	sessionID = extractHookSessionID(raw)
+	cwd, resolvedRoot = resolveHookCwdAndRoot(raw, projectRoot)
 
-	toolName := extractToolName(raw)
+	toolName = extractToolName(raw)
 	guardActive := enforceOutboundGuard || outboundguard.DenylistExists(resolvedRoot)
 
 	if guardActive && isWebTool(toolName) {
@@ -215,6 +253,8 @@ func runClaudeCodePreCommandHookWithOpts(
 		res := outboundguard.EvaluateWebTool(toolName, urlStr, payloadStr, resolvedRoot, nil, true)
 		if !res.Allowed {
 			msg := outboundguard.FormatBlockMessage(res)
+			decision = "deny"
+			reason = msg
 			fmt.Fprintln(errOut, msg)
 			return &preCommandDenyError{message: msg}
 		}
@@ -225,7 +265,7 @@ func runClaudeCodePreCommandHookWithOpts(
 		return nil
 	}
 
-	commandLine := extractCommandLine(raw)
+	commandLine = extractCommandLine(raw)
 	if strings.TrimSpace(commandLine) == "" {
 		return nil
 	}
@@ -238,9 +278,11 @@ func runClaudeCodePreCommandHookWithOpts(
 			if baseDir == "" {
 				baseDir = resolvedRoot
 			}
-			if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID, toolInput, shellTargets); denied {
-				fmt.Fprintln(errOut, reason)
-				return &preCommandDenyError{message: reason}
+			if denied, denyReason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID, toolInput, shellTargets); denied {
+				decision = "deny"
+				reason = denyReason
+				fmt.Fprintln(errOut, denyReason)
+				return &preCommandDenyError{message: denyReason}
 			}
 		}
 	}
@@ -254,6 +296,8 @@ func runClaudeCodePreCommandHookWithOpts(
 		})
 		if !res.Allowed {
 			msg := outboundguard.FormatBlockMessage(res)
+			decision = "deny"
+			reason = msg
 			fmt.Fprintln(errOut, msg)
 			return &preCommandDenyError{message: msg}
 		}
@@ -290,14 +334,14 @@ func runClaudeCodePreCommandHookWithOpts(
 		budget = payloadTokens
 	}
 
-	decision, routeErr := routeFn(ctx, &router.RouteRequest{
+	decisionResp, routeErr := routeFn(ctx, &router.RouteRequest{
 		CommandLine: commandLine,
 		ToolName:    toolName,
 		Cwd:         cwd,
 		ProjectRoot: resolvedRoot,
 		TokenBudget: budget,
 	})
-	if routeErr != nil || decision == nil {
+	if routeErr != nil || decisionResp == nil {
 		if routeErr != nil {
 			fmt.Fprintf(errOut, "pre-command hook failing open: router unavailable: %v\n", routeErr)
 		} else {
@@ -308,25 +352,27 @@ func runClaudeCodePreCommandHookWithOpts(
 
 	_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
 		CommandWord: cmdWord,
-		Action:      decision.Action,
-		TargetTool:  decision.TargetTool,
-		Reason:      decision.Reason,
+		Action:      decisionResp.Action,
+		TargetTool:  decisionResp.TargetTool,
+		Reason:      decisionResp.Reason,
 	})
 
-	if decision.Action == router.ActionIntercept || decision.Intercepted {
+	if decisionResp.Action == router.ActionIntercept || decisionResp.Intercepted {
 		_ = interceptor.RecordComplianceEvent(resolvedRoot, interceptor.ComplianceEvent{
 			Kind:                 interceptor.ComplianceKindRawSearchIntercepted,
 			Tool:                 cmdWord,
 			Compliant:            false,
 			CommandLine:          commandLine,
-			RewrittenCommand:     decision.RewrittenCommand,
-			SteeringNudge:        interceptor.FormatSteeringNudge(decision.RewrittenCommand),
+			RewrittenCommand:     decisionResp.RewrittenCommand,
+			SteeringNudge:        interceptor.FormatSteeringNudge(decisionResp.RewrittenCommand),
 			EstimatedTokensSaved: interceptor.DefaultEstimatedRawSearchTokens - interceptor.DefaultBudgetedSearchTokens,
 		})
 		msg := paths.RewriteCanonicalCLIInvocations(fmt.Sprintf(
 			"Blocked raw search command (%s): use token-budgeted trigram search instead -> %s",
-			cmdWord, decision.RewrittenCommand,
+			cmdWord, decisionResp.RewrittenCommand,
 		))
+		decision = "deny"
+		reason = msg
 		fmt.Fprintln(errOut, msg)
 		return &preCommandDenyError{message: msg}
 	}
@@ -342,29 +388,56 @@ func runPreCommandHookWithDeps(ctx context.Context, sec *pkgctx.SecurityContext,
 func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityContext, sp storage.ObjectStorageProvider, projectRoot, vendor string, enforceOutboundGuard bool, in io.Reader, out io.Writer, opts ...interceptor.Option) error {
 	_ = sec
 	_ = sp
-	_ = vendor
+
+	start := time.Now()
+	var (
+		resolvedRoot string
+		cwd          string
+		toolName     string
+		commandLine  string
+		sessionID    string
+		decision     = "allow"
+		reason       string
+	)
+	defer func() {
+		targetRoot := resolvedRoot
+		if targetRoot == "" {
+			targetRoot = strings.TrimSpace(projectRoot)
+		}
+		teeHookStreamEvent(targetRoot, observer.StreamEvent{
+			Hook:        observer.StreamHookPreCommand,
+			Vendor:      vendor,
+			SessionID:   sessionID,
+			ToolName:    toolName,
+			Decision:    decision,
+			Reason:      reason,
+			CommandLine: commandLine,
+			Cwd:         cwd,
+			ProjectRoot: targetRoot,
+		}, start)
+	}()
+
+	emit := func(dec, rsn string, overwrite map[string]any) error {
+		decision = dec
+		reason = rsn
+		return emitPreCommandDecision(out, dec, rsn, overwrite)
+	}
 
 	inputBytes, err := safeDrainInput(in)
 	if err != nil || len(strings.TrimSpace(string(inputBytes))) == 0 {
-		return emitPreCommandDecision(out, "allow", "", nil)
+		return emit("allow", "", nil)
 	}
 
 	var raw map[string]any
 	if err := json.Unmarshal(inputBytes, &raw); err != nil {
 		logging.FluentEvent(logging.GetLogger()).Warn("pre-command hook failed to parse input JSON").WithError(err).Log()
-		return emitPreCommandDecision(out, "allow", "", nil)
+		return emit("allow", "", nil)
 	}
 
-	cwd := extractCwd(raw, projectRoot)
-	resolvedRoot := projectRoot
-	if resolvedRoot == "" && cwd != "" {
-		resolvedRoot = paths.ResolveProjectRoot(cwd)
-	}
-	if resolvedRoot == "" {
-		resolvedRoot = paths.ResolveProjectRoot(".")
-	}
+	sessionID = extractHookSessionID(raw)
+	cwd, resolvedRoot = resolveHookCwdAndRoot(raw, projectRoot)
 
-	toolName := extractToolName(raw)
+	toolName = extractToolName(raw)
 	guardActive := enforceOutboundGuard || outboundguard.DenylistExists(resolvedRoot)
 
 	if guardActive && isWebTool(toolName) {
@@ -372,18 +445,18 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 		payloadStr := extractStringCandidate(raw, "query", "prompt", "q", "search_query")
 		res := outboundguard.EvaluateWebTool(toolName, urlStr, payloadStr, resolvedRoot, nil, true)
 		if !res.Allowed {
-			return emitPreCommandDecision(out, "block", outboundguard.FormatBlockMessage(res), nil)
+			return emit("block", outboundguard.FormatBlockMessage(res), nil)
 		}
-		return emitPreCommandDecision(out, "allow", "", nil)
+		return emit("allow", "", nil)
 	}
 
 	if toolName != "" && !isCommandTool(toolName) {
-		return emitPreCommandDecision(out, "allow", "", nil)
+		return emit("allow", "", nil)
 	}
 
-	commandLine := extractCommandLine(raw)
+	commandLine = extractCommandLine(raw)
 	if strings.TrimSpace(commandLine) == "" {
-		return emitPreCommandDecision(out, "allow", "", nil)
+		return emit("allow", "", nil)
 	}
 
 	if resolvedRoot != "" {
@@ -394,8 +467,8 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 			if baseDir == "" {
 				baseDir = resolvedRoot
 			}
-			if denied, reason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID, toolInput, shellTargets); denied {
-				return emitPreCommandDecision(out, "block", reason, nil)
+			if denied, denyReason := evaluateProtectedWriteTargets(resolvedRoot, baseDir, hookSessionID, toolInput, shellTargets); denied {
+				return emit("block", denyReason, nil)
 			}
 		}
 	}
@@ -408,7 +481,7 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 			RecordAudit: true,
 		})
 		if !res.Allowed {
-			return emitPreCommandDecision(out, "block", outboundguard.FormatBlockMessage(res), nil)
+			return emit("block", outboundguard.FormatBlockMessage(res), nil)
 		}
 	}
 
@@ -416,7 +489,7 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 		prof := clihooks.NewProfile(resolvedRoot)
 		if err := prof.Load(); err == nil {
 			if !prof.IsEnabled(clihooks.HookAgentSearchInterceptor) {
-				return emitPreCommandDecision(out, "allow", "", nil)
+				return emit("allow", "", nil)
 			}
 		}
 	}
@@ -435,7 +508,7 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 			CommandLine:          commandLine,
 			EstimatedTokensSaved: interceptor.DefaultEstimatedRawSearchTokens - interceptor.DefaultBudgetedSearchTokens,
 		})
-		return emitPreCommandDecision(out, "allow", "", nil)
+		return emit("allow", "", nil)
 	}
 
 	// Combine explicit options with any payload-specified settings
@@ -456,15 +529,15 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 	}, effectiveOpts...)
 	cmdWord := router.ExtractCommandWord(commandLine)
 	if err != nil || res == nil || !res.Intercepted {
-		reason := router.ReasonPassthroughFallback
+		fallbackReason := router.ReasonPassthroughFallback
 		if res != nil && res.Reason != "" {
-			reason = res.Reason
+			fallbackReason = res.Reason
 		}
 		_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
 			CommandWord: cmdWord,
 			Action:      router.ActionFallback,
 			TargetTool:  "system",
-			Reason:      reason,
+			Reason:      fallbackReason,
 		})
 		if isRawFind, nudge := interceptor.DetectRawFindNonCompliance(commandLine, resolvedRoot); isRawFind {
 			_ = interceptor.RecordComplianceEvent(resolvedRoot, interceptor.ComplianceEvent{
@@ -474,18 +547,18 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 				CommandLine:   commandLine,
 				SteeringNudge: nudge,
 			})
-			return emitPreCommandDecision(out, "allow", nudge, nil)
+			return emit("allow", nudge, nil)
 		}
-		return emitPreCommandDecision(out, "allow", "", nil)
+		return emit("allow", "", nil)
 	}
 
 	overwrite := map[string]any{
 		"CommandLine": res.RewrittenCommand,
 	}
 
-	reason := res.Reason
-	if reason == "" || reason == interceptor.ReasonRewritten {
-		reason = paths.RewriteCanonicalCLIInvocations("Intercepted search: redirected to token-budgeted zqk grep trigram engine")
+	interceptReason := res.Reason
+	if interceptReason == "" || interceptReason == interceptor.ReasonRewritten {
+		interceptReason = paths.RewriteCanonicalCLIInvocations("Intercepted search: redirected to token-budgeted zqk grep trigram engine")
 	}
 
 	_ = router.RecordDecision(resolvedRoot, router.DecisionLogEntry{
@@ -504,7 +577,26 @@ func runPreCommandHookWithOptions(ctx context.Context, sec *pkgctx.SecurityConte
 		EstimatedTokensSaved: interceptor.DefaultEstimatedRawSearchTokens - interceptor.DefaultBudgetedSearchTokens,
 	})
 
-	return emitPreCommandDecision(out, "allow", reason, overwrite)
+	return emit("allow", interceptReason, overwrite)
+}
+
+func extractHookSessionID(raw map[string]any) string {
+	if s := strings.TrimSpace(mapString(raw, "session_id")); s != "" {
+		return s
+	}
+	return strings.TrimSpace(mapString(raw, "conversation_id"))
+}
+
+func resolveHookCwdAndRoot(raw map[string]any, projectRoot string) (string, string) {
+	cwd := extractCwd(raw, projectRoot)
+	resolvedRoot := strings.TrimSpace(projectRoot)
+	if resolvedRoot == "" && cwd != "" {
+		resolvedRoot = paths.ResolveProjectRoot(cwd)
+	}
+	if resolvedRoot == "" {
+		resolvedRoot = paths.ResolveProjectRoot(".")
+	}
+	return cwd, resolvedRoot
 }
 
 // mapField safely extracts a typed field from a map, returning the zero value when absent or mismatched.

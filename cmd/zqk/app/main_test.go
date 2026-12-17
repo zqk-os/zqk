@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/testutil"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -15,15 +17,34 @@ func TestMain(m *testing.M) {
 }
 
 func runWithIsolatedAppTestEnv(m *testing.M) int {
-	preserveGoToolchainEnvForIsolatedHome()
+	logger := logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))
+	if err := preserveGoToolchainEnvForIsolatedHome(); err != nil {
+		logging.Fluent(logger).Error("failed to preserve Go toolchain env for app tests", err).Log()
+		return 1
+	}
 
 	tmpHome, err := fileutil.MkdirTemp("", "zqk-app-test-home-*")
-	if err == nil {
-		defer func() { _ = fileutil.RemoveAll(tmpHome) }()
-		_ = os.Setenv("HOME", tmpHome)
-		_ = os.Setenv("XDG_CONFIG_HOME", filepath.Join(tmpHome, ".config"))
-		_ = os.Setenv("APPDATA", filepath.Join(tmpHome, "AppData", "Roaming"))
-		_ = os.Setenv("USERPROFILE", tmpHome)
+	if err != nil {
+		logging.Fluent(logger).Error("failed to create isolated app test home", err).Log()
+		return 1
+	}
+	defer func() {
+		if rmErr := fileutil.RemoveAll(tmpHome); rmErr != nil {
+			logging.Fluent(logger).Warn("failed to remove isolated app test home").WithError(rmErr).Log()
+		}
+	}()
+
+	for _, kv := range [][2]string{
+		{"HOME", tmpHome},
+		{"XDG_CONFIG_HOME", filepath.Join(tmpHome, ".config")},
+		{"APPDATA", filepath.Join(tmpHome, "AppData", "Roaming")},
+		{"USERPROFILE", tmpHome},
+		{zqkenv.PrivilegedWriterSocket().Name(), zqkenv.UnreachableTestSocketPath()},
+	} {
+		if err := os.Setenv(kv[0], kv[1]); err != nil {
+			logging.Fluent(logger).Error("failed to set isolated app test env", err).String("key", kv[0]).Log()
+			return 1
+		}
 	}
 
 	for _, key := range []string{
@@ -36,28 +57,38 @@ func runWithIsolatedAppTestEnv(m *testing.M) int {
 		zqkenv.APIKey().Name(),
 		"ZQK_API_KEY",
 	} {
-		_ = os.Unsetenv(key)
+		if err := os.Unsetenv(key); err != nil {
+			logging.Fluent(logger).Error("failed to unset isolated app test env", err).String("key", key).Log()
+			return 1
+		}
 	}
-	zqkenv.OSEnvSetter(zqkenv.PrivilegedWriterSocket().Name(), zqkenv.UnreachableTestSocketPath())
 
 	return m.Run()
 }
 
-func preserveGoToolchainEnvForIsolatedHome() {
+func preserveGoToolchainEnvForIsolatedHome() error {
 	realHome := os.Getenv("HOME")
 	if os.Getenv("GOCACHE") == "" {
 		if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
-			_ = os.Setenv("GOCACHE", filepath.Join(cacheDir, "go-build"))
+			if setErr := os.Setenv("GOCACHE", filepath.Join(cacheDir, "go-build")); setErr != nil {
+				return setErr
+			}
 		}
 	}
-	if realHome != "" {
-		if os.Getenv("GOPATH") == "" {
-			_ = os.Setenv("GOPATH", filepath.Join(realHome, "go"))
-		}
-		if os.Getenv("GOMODCACHE") == "" {
-			_ = os.Setenv("GOMODCACHE", filepath.Join(os.Getenv("GOPATH"), "pkg", "mod"))
+	if realHome == "" {
+		return nil
+	}
+	if os.Getenv("GOPATH") == "" {
+		if err := os.Setenv("GOPATH", filepath.Join(realHome, "go")); err != nil {
+			return err
 		}
 	}
+	if os.Getenv("GOMODCACHE") == "" {
+		if err := os.Setenv("GOMODCACHE", filepath.Join(os.Getenv("GOPATH"), "pkg", "mod")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // isolateAppInternalTestHostEnv gives each package-app test a fresh HOME, XDG_CONFIG_HOME,

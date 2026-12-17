@@ -1019,9 +1019,13 @@ const _sfxTestBypassGitevidence = "TEST_BYPASS_GITEVIDENCE"
 func TestBypassGitevidence() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxTestBypassGitevidence)} }
 
 const _sfxSkipStateCommit = "SKIP_STATE_COMMIT"
+const _sfxStreamObserver = "STREAM_OBSERVER"
 
 // SkipStateCommit returns the environment variable name for SKIP_STATE_COMMIT (brand-prefixed).
 func SkipStateCommit() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxSkipStateCommit)} }
+
+// StreamObserver returns the environment variable name for STREAM_OBSERVER (brand-prefixed, e.g. ZQK_STREAM_OBSERVER).
+func StreamObserver() EnvVar { return EnvVar{Key: brand.EnvVar(_sfxStreamObserver)} }
 
 // Standard OS environment variables
 func OSHome() EnvVar    { return EnvVar{Key: "HOME"} }

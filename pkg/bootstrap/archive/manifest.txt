@@ -368,6 +368,7 @@
 ./cli_specs/object/spec/list_command.yaml
 ./cli_specs/observer/
 ./cli_specs/observer/extract_command.yaml
+./cli_specs/observer/interpret_command.yaml
 ./cli_specs/observer/populate_command.yaml
 ./cli_specs/observer_command.yaml
 ./cli_specs/ontology/
@@ -1135,6 +1136,7 @@
 ./scripts/default_personas/qa_auditor.yaml
 ./scripts/default_personas/security_linter.yaml
 ./scripts/default_personas/software_engineer.yaml
+./scripts/default_personas/stream_interpreter.yaml
 ./scripts/default_personas/system_architect.yaml
 ./scripts/default_personas/technical_program_manager.yaml
 ./scripts/default_policies/

@@ -206,6 +206,11 @@ func (ff *FeatureFlags) initializeDefaults() {
 			Enabled:     true, // Enabled by default
 			Description: "Use storage orchestrator for multi-backend coordination",
 		},
+		{
+			Name:        FlagStreamObserver,
+			Enabled:     false, // Opt-in only
+			Description: "Enable non-blocking redacted hook stream observer tee",
+		},
 	}
 
 	for _, flag := range defaults {
@@ -299,4 +304,5 @@ const (
 	FlagAsyncValidationParallel = "async_validation_parallel"
 	FlagDeferredHashUpdates     = "deferred_hash_updates"
 	FlagStorageOrchestration    = "storage_orchestration"
+	FlagStreamObserver          = "stream_observer"
 )

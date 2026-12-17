@@ -1,0 +1,49 @@
+$schema: "../_schemas/command_spec.schema.json"
+name: "interpret"
+short: "Run incremental cursor-based stream observer advisor"
+description: |
+  Scans newly appended opt-in stream observer events past the durable cursor
+  (.zqk/state/stream_interpreter_cursor.json), writes advisory-only struggle
+  recommendations to .zqk/state/stream_recommendations.json, or marks patterns
+  accepted/promoted to policy coverage.
+
+args:
+  type: "no_args"
+
+flags:
+  - name: "max-events"
+    type: "int"
+    default: 100
+    description: "Maximum number of new stream events to scan per run"
+  - name: "accept"
+    type: "string"
+    default: ""
+    description: "Mark a recommendation pattern_id as accepted"
+  - name: "promote"
+    type: "string"
+    default: ""
+    description: "Promote a pattern_id to policy coverage and suppress future scans"
+  - name: "policy-id"
+    type: "string"
+    default: ""
+    description: "Optional policy ID when promoting a pattern"
+  - name: "rationale"
+    type: "string"
+    default: ""
+    description: "Optional rationale when promoting a pattern"
+
+help:
+  examples:
+    - comment: "Scan newly appended stream events up to the default cursor budget"
+      command: "%s observer interpret --format json"
+    - comment: "Bound scan budget per invocation"
+      command: "%s observer interpret --max-events 50 --format json"
+    - comment: "Accept a recommendation or promote a recurring pattern to policy"
+      command: "%s observer interpret --accept bare_promote_loop"
+    - comment: "Promote a recurring pattern to policy coverage to suppress future scans"
+      command: "%s observer interpret --promote bare_promote_loop --policy-id POL-PROMOTE-TO-001"
+
+common_flags: true
+requires_storage: false
+requires_session: false
+requires_scheduler_check: false

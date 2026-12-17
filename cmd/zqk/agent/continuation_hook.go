@@ -23,6 +23,7 @@ import (
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/interactionpolicy"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -104,6 +105,7 @@ type continuationHookOptions struct {
 func newContinuationHookCmd() *cobra.Command {
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookContinuationCommandBuilder(), &cobra.Command{
 		RunE: withHookProcessor(func(cmd *cobra.Command, proc *cli.Processor, in io.Reader, out io.Writer, sec *pkgctx.SecurityContext) error {
+			defer flushHookStreamTee()
 			flags := cmd.Flags()
 			vendor, err := flags.GetString("vendor")
 			if err != nil {
@@ -184,9 +186,54 @@ func runContinuationHookWithOptions(
 	in io.Reader,
 	out io.Writer,
 ) error {
+	start := time.Now()
 	normalizedVendor, err := normalizeContinuationVendor(opts.Vendor)
 	if err != nil {
 		return err
+	}
+
+	var (
+		sessionID    string
+		decision     string
+		reason       string
+		budgetReason string
+		capActive    bool
+		planInfo     string
+		inboxN       int
+		outboxAwaitN int
+	)
+	defer func() {
+		var meta map[string]any
+		if observer.IsStreamObserverEnabled(opts.ProjectRoot) {
+			meta = map[string]any{
+				"agent_id":        strings.TrimSpace(opts.AgentID),
+				"cap_active":      capActive,
+				"inbox_unacked":   inboxN,
+				"outbox_awaiting": outboxAwaitN,
+			}
+			if budgetReason != "" {
+				meta["budget_reason"] = budgetReason
+			}
+			if planInfo != "" {
+				meta["plan_info"] = planInfo
+			}
+		}
+		teeHookStreamEvent(opts.ProjectRoot, observer.StreamEvent{
+			Hook:        observer.StreamHookContinuation,
+			Vendor:      normalizedVendor,
+			SessionID:   sessionID,
+			Decision:    decision,
+			Reason:      reason,
+			ProjectRoot: opts.ProjectRoot,
+			Metadata:    meta,
+		}, start)
+	}()
+
+	emit := func(dec, rsn, bReason string) error {
+		decision = dec
+		reason = rsn
+		budgetReason = bReason
+		return emitContinuationDecision(out, normalizedVendor, dec, rsn)
 	}
 
 	rawInput, err := safeDrainInput(in)
@@ -206,10 +253,11 @@ func runContinuationHookWithOptions(
 	var hookIn continuationHookInput
 	if len(bytes.TrimSpace(rawInput)) > 0 {
 		_ = json.Unmarshal(rawInput, &hookIn)
+		sessionID = strings.TrimSpace(hookIn.SessionID)
 	}
 
 	if strings.TrimSpace(hookIn.ParentAgentID) != "" {
-		return emitContinuationDecision(out, normalizedVendor, decisionAllow, budgetReasonSubagentStop)
+		return emit(decisionAllow, budgetReasonSubagentStop, budgetReasonSubagentStop)
 	}
 
 	budgetSeat := strings.TrimSpace(opts.AgentID)
@@ -223,7 +271,7 @@ func runContinuationHookWithOptions(
 			AgentID:                  budgetSeat,
 			Vendor:                   normalizedVendor,
 		})
-		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+		return emit(decisionAllow, "", budgetReasonStopHookActive)
 	}
 
 	var (
@@ -253,7 +301,7 @@ func runContinuationHookWithOptions(
 			AgentID:                  budgetSeat,
 			Vendor:                   normalizedVendor,
 		})
-		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+		return emit(decisionAllow, "", budgetReasonOperatorEngaged)
 	}
 
 	if opts.RequireGate && (!gatePresent || !gate.Enabled) {
@@ -266,7 +314,7 @@ func runContinuationHookWithOptions(
 			AgentID:                  budgetSeat,
 			Vendor:                   normalizedVendor,
 		})
-		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+		return emit(decisionAllow, "", budgetReasonGateDisabled)
 	}
 
 	markerPath := opts.MarkerPath
@@ -274,8 +322,7 @@ func runContinuationHookWithOptions(
 		markerPath = filepath.Join(opts.ProjectRoot, paths.ProjectDataDir, "state", defaultMarkerFilename)
 	}
 
-	capActive := markerExists(markerPath)
-	planInfo := ""
+	capActive = markerExists(markerPath)
 	planStatus := ""
 	planTitle := ""
 	if sp != nil {
@@ -289,8 +336,6 @@ func runContinuationHookWithOptions(
 
 	targetAgentID := resolveContinuationSeatID(opts.ProjectRoot, opts.AgentID)
 	var steeringNudge string
-	inboxN := 0
-	outboxAwaitN := 0
 	if targetAgentID != "" && opts.ProjectRoot != "" {
 		seat := agentfeed.Seat{
 			AgentID:    targetAgentID,
@@ -392,7 +437,7 @@ func runContinuationHookWithOptions(
 			AgentID:                  budgetSeat,
 			Vendor:                   normalizedVendor,
 		})
-		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+		return emit(decisionAllow, "", budgetReasonNoDrive)
 	}
 
 	budget := loadContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat)
@@ -426,7 +471,7 @@ func runContinuationHookWithOptions(
 					budget.AgentID = budgetSeat
 					budget.Vendor = normalizedVendor
 					saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, budget)
-					return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+					return emit(decisionAllow, "", budgetReasonCooldownActive)
 				}
 			}
 		}
@@ -442,7 +487,7 @@ func runContinuationHookWithOptions(
 			AgentID:                  budgetSeat,
 			Vendor:                   normalizedVendor,
 		})
-		return emitContinuationDecision(out, normalizedVendor, decisionAllow, "")
+		return emit(decisionAllow, "", budgetReasonBudgetExhausted)
 	}
 
 	budget.ConsecutiveContinuations++
@@ -454,8 +499,8 @@ func runContinuationHookWithOptions(
 	budget.Vendor = normalizedVendor
 	saveContinuationBudgetForSeat(opts.ProjectRoot, budgetSeat, budget)
 
-	reason := sanitizeContinuationReason(ctx, sec, sp, drive.Message, planInfo, steeringNudge, capActive, exe)
-	return emitContinuationDecision(out, normalizedVendor, decisionContinue, reason)
+	outReason := sanitizeContinuationReason(ctx, sec, sp, drive.Message, planInfo, steeringNudge, capActive, exe)
+	return emit(decisionContinue, outReason, budgetReasonContinued)
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {

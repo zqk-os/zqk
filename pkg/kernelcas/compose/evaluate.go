@@ -42,19 +42,28 @@ type MutationInput struct {
 
 // Decide evaluates the composed definition for a mutation.
 func Decide(ctx context.Context, reg *Registry, pipelineKind string, in MutationInput) DecideOutcome {
+	isDefault := false
 	if reg == nil {
 		reg = Default()
 	}
-	if err := WarmDefaultRegistry(""); err != nil {
-		return DecideOutcome{
-			Plan:         PlanRefuse,
-			RefuseReason: fmt.Sprintf("WarmDefaultRegistry failed (fail closed): %v", err),
-		}
+	if reg == Default() {
+		isDefault = true
 	}
 	def, ok := reg.GetByParts(in.Kind, pipelineKind, in.Intent)
+	if (!ok || def == nil) && isDefault && IsCriticalObjectKind(in.Kind) {
+		var err error
+		def, ok, err = ensureDefaultDefinition(in.Kind, pipelineKind, in.Intent)
+		if err != nil {
+			return DecideOutcome{
+				Plan:         PlanRefuse,
+				RefuseReason: fmt.Sprintf("WarmDefaultRegistry failed (fail closed): %v", err),
+			}
+		}
+	}
 	if !ok || def == nil {
-		// Fail closed for critical kinds once registry is warm; allow empty registry during early boot.
-		if reg.Len() > 0 && IsCriticalObjectKind(in.Kind) {
+		// Fail closed for critical kinds once registry is warm (or on the default registry);
+		// allow unwarmed custom empty registries during early boot / unit tests.
+		if (reg.Len() > 0 || isDefault) && IsCriticalObjectKind(in.Kind) {
 			return DecideOutcome{
 				Plan:         PlanRefuse,
 				RefuseReason: fmt.Sprintf("no composed pipeline_definition for %s × %s (fail closed)", in.Kind, pipelineKind),
@@ -159,17 +168,23 @@ func ValidateObjectIntent(ctx context.Context, reg *Registry, kind, pipelineKind
 	if reg == nil {
 		reg = Default()
 	}
-	if err := WarmDefaultRegistry(""); err != nil {
-		return []ValidationError{{Field: "registry", Message: "WarmDefaultRegistry failed: " + err.Error()}}
-	}
 	def, ok := reg.GetByParts(kind, pipelineKind, intent)
 	if !ok || def == nil {
-		c := NewCompiler("")
-		if d, err := c.Compile(kind, pipelineKind, intent); err == nil && d != nil {
-			reg.Put(d)
-			def = d
-		} else {
-			return nil
+		if reg == Default() {
+			var err error
+			def, ok, err = ensureDefaultDefinition(kind, pipelineKind, intent)
+			if err != nil {
+				return []ValidationError{{Field: "registry", Message: "WarmDefaultRegistry failed: " + err.Error()}}
+			}
+		}
+		if !ok || def == nil {
+			c := NewCompiler("")
+			if d, err := c.Compile(kind, pipelineKind, intent); err == nil && d != nil {
+				reg.Put(d)
+				def = d
+			} else {
+				return nil
+			}
 		}
 	}
 	var errs []ValidationError
@@ -480,7 +495,7 @@ func evalRefuseDuplicateRefs(obj map[string]any, cfg map[string]any) []Validatio
 }
 
 func evalRefuseUnknownFields(kind string, obj map[string]any, cfg map[string]any) []ValidationError {
-	loader := objects.NewSpecLoader("")
+	loader := objects.GetGlobalSpecLoader()
 	spec, err := loader.LoadSpecWithInheritance(kind + ".yaml")
 	if err != nil || spec == nil || spec.ResolvedFields == nil {
 		return nil

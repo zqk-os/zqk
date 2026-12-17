@@ -13,6 +13,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
+	"github.com/zqk-os/zqk/pkg/validation/qa"
 )
 
 func TestRustASTExtractor_RegistrationAndExtraction(t *testing.T) {
@@ -397,4 +398,17 @@ impl<'a> Codec<'a> for Frame<'a> {
 		})
 	}
 	wg.Wait()
+}
+
+func TestRustAST_ASTAuditorZeroHighMedium(t *testing.T) {
+	t.Parallel()
+	auditor := qa.NewASTAuditor()
+	violations, err := auditor.AuditFile("ast_rust.go")
+	require.NoError(t, err, "AuditFile(ast_rust.go) failed")
+	for _, v := range violations {
+		sev := strings.ToLower(v.Severity)
+		if sev == "high" || sev == "medium" || sev == "error" {
+			t.Errorf("ASTAuditor violation in ast_rust.go:%d [%s/%s]: %s", v.Pos.Line, v.Severity, v.Type, v.Message)
+		}
+	}
 }

@@ -62,6 +62,7 @@ type whatsNextOut struct {
 	RemedyReport                   *pkgsystem.RemedyReport               `json:"remedy_report,omitempty"`
 	SearchCompliance               *interceptor.ComplianceSteeringSignal `json:"search_compliance,omitempty"`
 	LLMSpend                       *whatsnext.LLMSpendSummary            `json:"llm_spend,omitempty" yaml:"llm_spend,omitempty"`
+	StreamAdvisories               []observerpkg.StreamRecommendation    `json:"stream_advisories,omitempty" yaml:"stream_advisories,omitempty"`
 }
 
 // whatsNextGuidingStep is compiled hunger from the interaction policy.
@@ -781,6 +782,16 @@ func applyWhatsNextTelemetrySignals(out *whatsNextOut, projectRoot string) {
 	out.ObserverTips = getObserverTips()
 	applySearchComplianceSignal(out, projectRoot)
 	applyLLMSpendSummary(out, projectRoot)
+	applyStreamAdvisories(out, projectRoot)
+}
+
+func applyStreamAdvisories(out *whatsNextOut, projectRoot string) {
+	if out == nil {
+		return
+	}
+	if advisories := whatsnext.EvaluateStreamAdvisories(projectRoot); len(advisories) > 0 {
+		out.StreamAdvisories = advisories
+	}
 }
 
 func applyLLMSpendSummary(out *whatsNextOut, projectRoot string) {
@@ -1308,6 +1319,12 @@ func formatWhatsNextTable(out whatsNextOut) string {
 	}
 	if out.LLMSpend != nil {
 		b.WriteString(formatWhatsNextLLMSpendLine(out.LLMSpend))
+	}
+	if len(out.StreamAdvisories) > 0 {
+		b.WriteString("\nStream Advisories:\n")
+		for _, adv := range out.StreamAdvisories {
+			b.WriteString(fmt.Sprintf("  * [%s] (%dx) %s — %s\n", adv.PatternID, adv.Occurrences, adv.RecommendedCommand, adv.Why))
+		}
 	}
 	if out.KernelAmbience != nil && out.KernelAmbience.StewardFocus != "" {
 		b.WriteString("\nKernel steward (ambience):\n  ")

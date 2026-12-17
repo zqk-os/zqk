@@ -315,3 +315,31 @@ func TestClaudeCodeModelForPersona_AlwaysEmitsInheritWhilePreservingPersonaTier(
 	rendered := RenderClaudeCodeAgentMarkdown(customUnknown, "zqk-widget", nil)
 	assert.Contains(t, rendered, "model: inherit\n")
 }
+
+func TestStreamInterpreterPersona_ReadOnlyAdvisoryExport(t *testing.T) {
+	t.Parallel()
+	exe := brand.ExecutableName()
+
+	for _, persona := range []map[string]any{
+		{
+			"id":         "PER-SYSTEM-STREAM-INTERPRETER",
+			"role":       "stream_interpreter",
+			"title":      "Stream Interpreter",
+			"model_tier": "fast",
+			"status":     "approved",
+		},
+		{
+			"id":     "PER-STREAM-INTERPRETER",
+			"title":  "Stream Interpreter",
+			"status": "approved",
+		},
+	} {
+		slug := derivePersonaAgentSlug(persona)
+		assert.Equal(t, exe+"-stream-interpreter", slug)
+		assert.Equal(t, claudeReadOnlyTools, ClaudeCodeToolsForPersona(persona))
+		assert.Equal(t, "inherit", ClaudeCodeModelForPersona(persona))
+		rendered := RenderClaudeCodeAgentMarkdown(persona, slug, nil)
+		assert.Contains(t, rendered, "tools: Read, Grep, Glob, Bash\n")
+		assert.Contains(t, rendered, "model: inherit\n")
+	}
+}

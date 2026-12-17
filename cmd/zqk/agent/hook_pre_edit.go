@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/guard"
+	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 	"github.com/zqk-os/zqk/pkg/zqkenv"
@@ -39,8 +40,8 @@ func newPreEditHookCmd() *cobra.Command {
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookPreEditCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			in, out := commandIO(cmd)
-			v, pr := resolveHookVendorAndProjectRoot(cmd, vendor, projectRoot)
+			defer flushHookStreamTee()
+			in, out, v, pr := prepareHookVendorCommand(cmd, vendor, projectRoot)
 			return runPreEditHookWithDeps(pr, v, in, out)
 		},
 	})
@@ -50,17 +51,48 @@ func newPreEditHookCmd() *cobra.Command {
 }
 
 func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Writer) error {
+	start := time.Now()
+	var (
+		resolvedRoot string
+		baseDir      string
+		sessionID    string
+		toolName     string
+		targetPaths  []string
+		decision     string
+		reason       string
+	)
+	defer func() {
+		targetRoot := resolvedRoot
+		if targetRoot == "" {
+			targetRoot = strings.TrimSpace(projectRoot)
+		}
+		teeHookStreamEvent(targetRoot, observer.StreamEvent{
+			Hook:        observer.StreamHookPreEdit,
+			Vendor:      vendor,
+			SessionID:   sessionID,
+			ToolName:    toolName,
+			Decision:    decision,
+			Reason:      reason,
+			TargetPath:  strings.Join(targetPaths, ","),
+			Cwd:         baseDir,
+			ProjectRoot: targetRoot,
+		}, start)
+	}()
+
 	cursorMode := isCursorHookVendor(vendor)
-	emitDeny := func(reason string) error {
+	emitDeny := func(r string) error {
+		decision = "deny"
+		reason = r
 		if cursorMode {
 			return emitCursorHookDecision(out, cursorPreToolUseOutput{
 				Decision: "deny",
-				Reason:   reason,
+				Reason:   r,
 			})
 		}
-		return emitClaudeCodePreEditDenyWithReason(out, reason)
+		return emitClaudeCodePreEditDenyWithReason(out, r)
 	}
 	emitAllow := func() error {
+		decision = "allow"
 		if cursorMode {
 			return emitCursorHookDecision(out, cursorPreToolUseOutput{Decision: "allow"})
 		}
@@ -76,6 +108,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 	if err := json.Unmarshal(inputBytes, &hookIn); err != nil {
 		return emitDeny("Pre-edit guard denied request: malformed hook JSON payload (fail-closed).")
 	}
+	toolName = hookIn.ToolName
 
 	isEdit := isPreEditTool(hookIn.ToolName)
 	isShell := !isEdit && isCommandTool(hookIn.ToolName)
@@ -86,7 +119,6 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		return emitDeny("Pre-edit guard denied request: missing tool_input (fail-closed).")
 	}
 
-	var targetPaths []string
 	if isEdit {
 		var validTargets bool
 		targetPaths, validTargets = extractPreEditTargetPathsStrict(hookIn.ToolInput)
@@ -104,7 +136,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		}
 	}
 
-	baseDir := strings.TrimSpace(hookIn.Cwd)
+	baseDir = strings.TrimSpace(hookIn.Cwd)
 	if baseDir == "" && len(hookIn.WorkspaceRoots) > 0 {
 		baseDir = strings.TrimSpace(hookIn.WorkspaceRoots[0])
 	}
@@ -117,7 +149,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		}
 	}
 
-	resolvedRoot := strings.TrimSpace(projectRoot)
+	resolvedRoot = strings.TrimSpace(projectRoot)
 	if resolvedRoot == "" && baseDir != "" {
 		if detected := paths.ResolveProjectRoot(baseDir); detected != "" {
 			resolvedRoot = detected
@@ -132,7 +164,7 @@ func runPreEditHookWithDeps(projectRoot, vendor string, in io.Reader, out io.Wri
 		return emitDeny("Pre-edit guard denied request: unable to resolve project root (fail-closed).")
 	}
 
-	sessionID := strings.TrimSpace(hookIn.SessionID)
+	sessionID = strings.TrimSpace(hookIn.SessionID)
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(hookIn.ConversationID)
 	}

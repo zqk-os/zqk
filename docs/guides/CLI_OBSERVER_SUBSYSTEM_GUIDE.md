@@ -128,6 +128,30 @@ zqk observer populate --dir ./pkg/core --semantic --format json
 - `--semantic`: Generates LLM-powered semantic intents and vector embeddings for extracted entities before writing to the graph.
 - `-f, --format <format>`: Output presentation format (`json`, `yaml`, `table`).
 
+### 3. `zqk observer interpret`
+
+Runs the incremental, cursor-driven `zqk-stream-interpreter` advisor over opt-in stream observer telemetry (`.zqk/streams/observer/events.jsonl`), emitting advisory-only struggle recommendations without executing mutating commands.
+
+```bash
+# Scan newly appended events up to the default cursor budget (100 events)
+zqk observer interpret --format json
+
+# Enforce a tighter per-run event budget
+zqk observer interpret --max-events 50 --format json
+
+# Accept an advisory recommendation (auto-promotes at acceptance threshold)
+zqk observer interpret --accept bare_promote_loop
+
+# Explicitly promote a recurring pattern to policy coverage to suppress future scans
+zqk observer interpret --promote bare_promote_loop --policy-id POL-PROMOTE-TO-001
+```
+
+#### Opt-In Privacy, Cursor Budget & Struggle-to-Policy Controls:
+- **Opt-In & Local Redaction:** Stream observation defaults to disabled (`stream_observer.enabled: false`). Persisted stream events and interpreter state (`.zqk/state/stream_interpreter_cursor.json`, `.zqk/state/stream_recommendations.json`) are written with `0600` file permissions and scrubbed with `pkg/security/secretpatterns` before hitting disk.
+- **Monotonic Cursor & Budget:** `InterpretStream` seeks past `cursor.LastOffset`, evaluates only `seq > cursor.LastSeq`, and stops at `max_events_per_run` (`--max-events`, default `100`), preventing historical re-scans.
+- **Struggle-to-Policy Suppression:** Patterns promoted via `--accept` (crossing threshold) or `--promote` are recorded in `promoted_policies`, suppressed on future interpreter scans, and omitted from `stream_advisories` in `zqk workflow whats-next`.
+- **Read-Only Advisory Persona:** `PER-SYSTEM-STREAM-INTERPRETER` exports as `zqk-stream-interpreter` with read-only host tool permissions (`Read, Grep, Glob, Bash`) and `model: inherit`. See [ADR: Non-Blocking Stream Observer, Interpreter Persona & Struggle-to-Policy Loop](../architecture/ADR_STREAM_OBSERVER_AND_INTERPRETER.md).
+
 ---
 
 ## Knowledge Kernel Graph Relational Schema

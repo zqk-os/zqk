@@ -24,11 +24,21 @@ func ReadFileObject(f FileStorageReadFacade, ctx context.Context, secCtx *pkgctx
 		normalizedID = fmt.Sprintf("account:%s", username)
 	}
 
-	// Infer kind from ID
-	if err := f.GetIDValidator().LoadPatterns(); err != nil {
-		return nil, errfmt.Newf(ConstStreamFailedToLoadIdPatterns).Wrap(err)
+	// Infer kind from ID (use config/loaded patterns first to avoid full 127-spec walk on hot Read path)
+	idVal := f.GetIDValidator()
+	kind := ""
+	if idVal != nil {
+		kind = idVal.InferKindFast(normalizedID)
 	}
-	kind := f.GetIDValidator().InferKindFromID(normalizedID)
+	if kind == emptyValue {
+		if idVal == nil {
+			return nil, errfmt.Errorf("%s: %s", ConstStreamCouldNotInferKindFromIdStr, id)
+		}
+		if err := idVal.LoadPatterns(); err != nil {
+			return nil, errfmt.Newf(ConstStreamFailedToLoadIdPatterns).Wrap(err)
+		}
+		kind = idVal.InferKindFromID(normalizedID)
+	}
 	if kind == emptyValue {
 		return nil, errfmt.Errorf("%s: %s", ConstStreamCouldNotInferKindFromIdStr, id)
 	}

@@ -38,7 +38,11 @@ type fieldRegistrySnapshot struct {
 	commonFields []FieldInfo
 }
 
-var fieldRegistryMemos stampmemo.Table[fieldRegistrySnapshot]
+var (
+	fieldRegistryMemos       stampmemo.Table[fieldRegistrySnapshot]
+	fieldRegistryCommonMemos stampmemo.Table[[]FieldInfo]
+	fieldRegistryKindMemos   stampmemo.Table[*KindFields]
+)
 
 // KindFields contains field information for a specific object kind
 type KindFields struct {
@@ -96,32 +100,42 @@ func (fr *FieldRegistry) LoadFields() error {
 	return err
 }
 
-func (fr *FieldRegistry) readFields() (fieldRegistrySnapshot, error) {
-	// First, identify common fields from base_object and auditable (I/O outside lock).
-	// Use fr.specLoader; if it fails (e.g. created before ZQK_TEST_ROOT was set), retry with
-	// a loader from findSpecsDir() so tests and subprocesses that set ZQK_TEST_ROOT late still work.
+func (fr *FieldRegistry) resolveLoader() (*SpecLoader, error) {
 	loader := fr.specLoader
 	if loader == nil {
 		loader = NewSpecLoader(findSpecsDir())
 	}
-	baseSpec, err := loader.LoadSpecWithInheritance("base_object.yaml")
-	if err != nil {
+	if _, err := loader.LoadSpecWithInheritance("base_object.yaml"); err != nil {
 		if specsDir := findSpecsDir(); specsDir != emptyValue {
 			loader = NewSpecLoader(specsDir)
-			baseSpec, err = loader.LoadSpecWithInheritance("base_object.yaml")
+			if _, retryErr := loader.LoadSpecWithInheritance("base_object.yaml"); retryErr == nil {
+				return loader, nil
+			}
 		}
-		if err != nil {
-			return fieldRegistrySnapshot{}, errfmt.Newf("failed to load base_object spec").Wrap(err)
-		}
+		return nil, errfmt.Newf("failed to load base_object spec").Wrap(err)
 	}
+	return loader, nil
+}
 
+func loadBaseAndAuditableSpecs(loader *SpecLoader) (*Spec, *Spec, error) {
+	baseSpec, err := loader.LoadSpecWithInheritance("base_object.yaml")
+	if err != nil {
+		return nil, nil, errfmt.Newf("failed to load base_object spec").Wrap(err)
+	}
 	auditableSpec, err := loader.LoadSpecWithInheritance("auditable.yaml")
 	if err != nil {
 		// auditable might not exist, that's okay
 		auditableSpec = nil
 	}
+	return baseSpec, auditableSpec, nil
+}
 
-	// Extract common fields from base_object (use ResolvedFields which includes inheritance)
+func (fr *FieldRegistry) buildCommonFields(loader *SpecLoader) ([]FieldInfo, error) {
+	baseSpec, auditableSpec, err := loadBaseAndAuditableSpecs(loader)
+	if err != nil {
+		return nil, err
+	}
+
 	commonFieldsMap := make(map[string]FieldInfo)
 	if baseSpec.ResolvedFields != nil {
 		for fieldName, fieldDef := range baseSpec.ResolvedFields {
@@ -129,27 +143,22 @@ func (fr *FieldRegistry) readFields() (fieldRegistrySnapshot, error) {
 			if !ok {
 				continue
 			}
-			fieldInfo := fr.extractFieldInfo(fieldName, fieldDefMap, "", true)
-			commonFieldsMap[fieldName] = fieldInfo
+			commonFieldsMap[fieldName] = fr.extractFieldInfo(fieldName, fieldDefMap, "", true)
 		}
 	}
 
-	// Add auditable fields to common fields (use ResolvedFields)
 	if auditableSpec != nil && auditableSpec.ResolvedFields != nil {
 		for fieldName, fieldDef := range auditableSpec.ResolvedFields {
-			// Only add if not already in base_object (avoid duplicates)
 			if _, exists := commonFieldsMap[fieldName]; !exists {
 				fieldDefMap, ok := fieldDef.(map[string]any)
 				if !ok {
 					continue
 				}
-				fieldInfo := fr.extractFieldInfo(fieldName, fieldDefMap, "", true)
-				commonFieldsMap[fieldName] = fieldInfo
+				commonFieldsMap[fieldName] = fr.extractFieldInfo(fieldName, fieldDefMap, "", true)
 			}
 		}
 	}
 
-	// Convert map to sorted slice
 	commonFields := make([]FieldInfo, 0, len(commonFieldsMap))
 	//nolint:gocritic // rangeValCopy: map iteration copies struct; acceptable for snapshot
 	for _, field := range commonFieldsMap {
@@ -158,6 +167,116 @@ func (fr *FieldRegistry) readFields() (fieldRegistrySnapshot, error) {
 	sort.Slice(commonFields, func(i, j int) bool {
 		return commonFields[i].Name < commonFields[j].Name
 	})
+	return commonFields, nil
+}
+
+func (fr *FieldRegistry) buildKindFields(commonFields []FieldInfo, spec *Spec, fallbackKind string) *KindFields {
+	kind := spec.Ontology
+	if kind == emptyValue {
+		kind = fallbackKind
+	}
+
+	kindFields := &KindFields{
+		Kind:              kind,
+		AllFields:         []FieldInfo{},
+		CommonFields:      make([]FieldInfo, len(commonFields)),
+		SpecializedFields: []FieldInfo{},
+	}
+	copy(kindFields.CommonFields, commonFields)
+
+	specializedFieldsMap := make(map[string]FieldInfo)
+	if spec.ResolvedFields != nil {
+		for fieldName, fieldDef := range spec.ResolvedFields {
+			isCommon := false
+			for i := range commonFields {
+				if commonFields[i].Name == fieldName {
+					isCommon = true
+					break
+				}
+			}
+			if isCommon {
+				continue
+			}
+			fieldDefMap, ok := fieldDef.(map[string]any)
+			if !ok {
+				continue
+			}
+			declaredLocally := false
+			if spec.Fields != nil {
+				_, declaredLocally = spec.Fields[fieldName]
+			}
+			if declaredLocally {
+				specializedFieldsMap[fieldName] = fr.extractFieldInfo(fieldName, fieldDefMap, kind, false)
+			} else {
+				kindFields.CommonFields = append(kindFields.CommonFields, fr.extractFieldInfo(fieldName, fieldDefMap, kind, true))
+			}
+		}
+	}
+
+	sort.Slice(kindFields.CommonFields, func(i, j int) bool {
+		return kindFields.CommonFields[i].Name < kindFields.CommonFields[j].Name
+	})
+
+	kindFields.SpecializedFields = make([]FieldInfo, 0, len(specializedFieldsMap))
+	//nolint:gocritic // rangeValCopy: map iteration copies struct; acceptable for snapshot
+	for _, field := range specializedFieldsMap {
+		kindFields.SpecializedFields = append(kindFields.SpecializedFields, field)
+	}
+	sort.Slice(kindFields.SpecializedFields, func(i, j int) bool {
+		return kindFields.SpecializedFields[i].Name < kindFields.SpecializedFields[j].Name
+	})
+
+	if lifecycleLoader := GetGlobalLifecycleLoader(); lifecycleLoader != nil {
+		if lc, err := lifecycleLoader.LoadLifecycle(kind); err == nil && lc != nil {
+			var statuses []string
+			for _, s := range lc.Statuses {
+				statuses = append(statuses, s.Value)
+			}
+			for i := range kindFields.CommonFields {
+				if kindFields.CommonFields[i].Name == "status" {
+					kindFields.CommonFields[i].EnumValues = statuses
+					break
+				}
+			}
+			for i := range kindFields.SpecializedFields {
+				if kindFields.SpecializedFields[i].Name == "status" {
+					kindFields.SpecializedFields[i].EnumValues = statuses
+					break
+				}
+			}
+		}
+	}
+
+	allFieldsMap := make(map[string]FieldInfo)
+	for i := range kindFields.CommonFields {
+		allFieldsMap[kindFields.CommonFields[i].Name] = kindFields.CommonFields[i]
+	}
+	for i := range kindFields.SpecializedFields {
+		allFieldsMap[kindFields.SpecializedFields[i].Name] = kindFields.SpecializedFields[i]
+	}
+
+	kindFields.AllFields = make([]FieldInfo, 0, len(allFieldsMap))
+	//nolint:gocritic // rangeValCopy: map iteration copies struct; acceptable for snapshot
+	for _, field := range allFieldsMap {
+		kindFields.AllFields = append(kindFields.AllFields, field)
+	}
+	sort.Slice(kindFields.AllFields, func(i, j int) bool {
+		return kindFields.AllFields[i].Name < kindFields.AllFields[j].Name
+	})
+
+	return kindFields
+}
+
+func (fr *FieldRegistry) readFields() (fieldRegistrySnapshot, error) {
+	loader, err := fr.resolveLoader()
+	if err != nil {
+		return fieldRegistrySnapshot{}, err
+	}
+
+	commonFields, err := fr.buildCommonFields(loader)
+	if err != nil {
+		return fieldRegistrySnapshot{}, err
+	}
 
 	// Now load fields for each object kind
 	// Discover all spec files dynamically by scanning the specs directory
@@ -194,145 +313,91 @@ func (fr *FieldRegistry) readFields() (fieldRegistrySnapshot, error) {
 			continue
 		}
 
-		// Use ontology as kind (fallback to filename if ontology not set)
-		kind := spec.Ontology
-		if kind == emptyValue {
-			kind = baseName
-		}
-
-		kindFields := &KindFields{
-			Kind:              kind,
-			AllFields:         []FieldInfo{},
-			CommonFields:      make([]FieldInfo, len(commonFields)),
-			SpecializedFields: []FieldInfo{},
-		}
-
-		// Copy common fields
-		copy(kindFields.CommonFields, commonFields)
-
-		// Extract specialized fields (fields not in common fields)
-		// Use ResolvedFields which includes all inherited fields, but we filter out common ones
-		specializedFieldsMap := make(map[string]FieldInfo)
-		if spec.ResolvedFields != nil {
-			for fieldName, fieldDef := range spec.ResolvedFields {
-				// Check if this is a common field
-				isCommon := false
-				for i := range commonFields {
-					commonField := &commonFields[i]
-					if commonField.Name == fieldName {
-						isCommon = true
-						break
-					}
-				}
-
-				if !isCommon {
-					fieldDefMap, ok := fieldDef.(map[string]any)
-					if !ok {
-						continue
-					}
-					declaredLocally := false
-					if spec.Fields != nil {
-						_, declaredLocally = spec.Fields[fieldName]
-					}
-					if declaredLocally {
-						fieldInfo := fr.extractFieldInfo(fieldName, fieldDefMap, kind, false)
-						specializedFieldsMap[fieldName] = fieldInfo
-					} else {
-						fieldInfo := fr.extractFieldInfo(fieldName, fieldDefMap, kind, true)
-						kindFields.CommonFields = append(kindFields.CommonFields, fieldInfo)
-					}
-				}
-			}
-		}
-
-		sort.Slice(kindFields.CommonFields, func(i, j int) bool {
-			return kindFields.CommonFields[i].Name < kindFields.CommonFields[j].Name
-		})
-
-		// Convert specialized fields to sorted slice
-		kindFields.SpecializedFields = make([]FieldInfo, 0, len(specializedFieldsMap))
-		//nolint:gocritic // rangeValCopy: map iteration copies struct; acceptable for snapshot
-		for _, field := range specializedFieldsMap {
-			kindFields.SpecializedFields = append(kindFields.SpecializedFields, field)
-		}
-		sort.Slice(kindFields.SpecializedFields, func(i, j int) bool {
-			return kindFields.SpecializedFields[i].Name < kindFields.SpecializedFields[j].Name
-		})
-
-		// Inject status enum values from lifecycle registry
-		if lifecycleLoader := GetGlobalLifecycleLoader(); lifecycleLoader != nil {
-			if lc, err := lifecycleLoader.LoadLifecycle(kind); err == nil && lc != nil {
-				var statuses []string
-				for _, s := range lc.Statuses {
-					statuses = append(statuses, s.Value)
-				}
-				for i := range kindFields.CommonFields {
-					if kindFields.CommonFields[i].Name == "status" {
-						kindFields.CommonFields[i].EnumValues = statuses
-						break
-					}
-				}
-				for i := range kindFields.SpecializedFields {
-					if kindFields.SpecializedFields[i].Name == "status" {
-						kindFields.SpecializedFields[i].EnumValues = statuses
-						break
-					}
-				}
-			}
-		}
-
-		// Rebuild AllFields array(common + specialized, sorted)
-		allFieldsMap := make(map[string]FieldInfo)
-		for i := range kindFields.CommonFields {
-			allFieldsMap[kindFields.CommonFields[i].Name] = kindFields.CommonFields[i]
-		}
-		for i := range kindFields.SpecializedFields {
-			allFieldsMap[kindFields.SpecializedFields[i].Name] = kindFields.SpecializedFields[i]
-		}
-
-		kindFields.AllFields = make([]FieldInfo, 0, len(allFieldsMap))
-		//nolint:gocritic // rangeValCopy: map iteration copies struct; acceptable for snapshot
-		for _, field := range allFieldsMap {
-			kindFields.AllFields = append(kindFields.AllFields, field)
-		}
-		sort.Slice(kindFields.AllFields, func(i, j int) bool {
-			return kindFields.AllFields[i].Name < kindFields.AllFields[j].Name
-		})
-
-		cache[kind] = kindFields
+		kindFields := fr.buildKindFields(commonFields, spec, baseName)
+		cache[kindFields.Kind] = kindFields
 	}
 
 	return fieldRegistrySnapshot{cache: cache, commonFields: commonFields}, nil
 }
 
-// GetFieldsForKindIfLoaded returns field info for kind only if the registry is already loaded.
+func (fr *FieldRegistry) kindMemoKey(kind string) string {
+	return fr.memoKey() + "\x00" + kind
+}
+
+// GetFieldsForKindIfLoaded returns field info for kind only if the registry (or kind entry) is already loaded.
 // Does not call LoadFields(). Use on hot paths (e.g. object update, create) to avoid loading
 // all 83 specs and spiking memory/latency (PRE_CHANGE_CHECKLIST §3).
 func (fr *FieldRegistry) GetFieldsForKindIfLoaded(kind string) (*KindFields, bool) {
-	snap, ok := fr.snapshot()
-	if !ok {
+	if snap, ok := fr.snapshot(); ok {
+		kindFields, exists := snap.cache[kind]
+		if !exists {
+			return nil, false
+		}
+		return kindFields, true
+	}
+	kf, ok := fieldRegistryKindMemos.Peek(fr.kindMemoKey(kind), fr.memoStamp())
+	if !ok || kf == nil {
 		return nil, false
 	}
-	kindFields, exists := snap.cache[kind]
-	if !exists {
-		return nil, false
-	}
-	return kindFields, true
+	return kf, true
 }
 
 // GetFieldsForKind returns field information for a specific object kind
 // Returns all fields (common + specialized), sorted by name.
-// NOTE: Call GetFieldsForKindIfLoaded on create/update hot path to avoid LoadFields().
+// Loads only the requested kind's spec when the full registry snapshot has not been populated yet.
 func (fr *FieldRegistry) GetFieldsForKind(kind string) (*KindFields, error) {
-	snap, err := fr.loadSnapshot()
-	if err != nil {
-		return nil, err
+	if snap, ok := fr.snapshot(); ok {
+		kindFields, exists := snap.cache[kind]
+		if !exists {
+			return nil, errfmt.Errorf("unknown object kind: %s", kind)
+		}
+		return kindFields, nil
+	}
+
+	config := GetGlobalKindMappingsConfig()
+	if config != nil && config.ShouldSkipSpec(kind) {
+		return nil, errfmt.Errorf("unknown object kind: %s", kind)
+	}
+
+	kf, err := fieldRegistryKindMemos.Load(fr.kindMemoKey(kind), fr.memoStamp(), func() (*KindFields, error) {
+		loader, err := fr.resolveLoader()
+		if err != nil {
+			return nil, err
+		}
+		commonFields, err := fieldRegistryCommonMemos.Load(fr.memoKey(), fr.memoStamp(), func() ([]FieldInfo, error) {
+			return fr.buildCommonFields(loader)
+		})
+		if err != nil {
+			fieldRegistryCommonMemos.Delete(fr.memoKey())
+			return nil, err
+		}
+		spec, err := loader.LoadSpecWithInheritance(kind + ".yaml")
+		if err != nil || spec == nil {
+			return nil, errfmt.Errorf("unknown object kind: %s", kind)
+		}
+		return fr.buildKindFields(commonFields, spec, kind), nil
+	})
+	if err == nil && kf != nil {
+		return kf, nil
+	}
+	fieldRegistryKindMemos.Delete(fr.kindMemoKey(kind))
+
+	// Fallback to full ontology scan in case a kind's ontology name differs from its YAML filename.
+	snap, snapErr := fr.loadSnapshot()
+	if snapErr != nil {
+		return nil, snapErr
 	}
 	kindFields, exists := snap.cache[kind]
 	if !exists {
 		return nil, errfmt.Errorf("unknown object kind: %s", kind)
 	}
 	return kindFields, nil
+}
+
+func (fr *FieldRegistry) clearMemos() {
+	fieldRegistryMemos.Delete(fr.memoKey())
+	fieldRegistryCommonMemos.Delete(fr.memoKey())
+	fieldRegistryKindMemos.Reset()
 }
 
 // TryReloadFromFindSpecsDir resets the registry so the next LoadFields() will load from
@@ -343,7 +408,7 @@ func (fr *FieldRegistry) TryReloadFromFindSpecsDir() bool {
 	if specsDir == emptyValue {
 		return false
 	}
-	fieldRegistryMemos.Delete(fr.memoKey())
+	fr.clearMemos()
 	fr.specLoader = NewSpecLoader(specsDir)
 	return true
 }
@@ -375,7 +440,7 @@ func (fr *FieldRegistry) GetCommonFields() ([]FieldInfo, error) {
 
 // Reload drops the memo and reloads field information
 func (fr *FieldRegistry) Reload() error {
-	fieldRegistryMemos.Delete(fr.memoKey())
+	fr.clearMemos()
 	return fr.LoadFields()
 }
 
@@ -575,5 +640,7 @@ func ResetGlobalFieldRegistryForTesting() {
 	defer globalFieldRegistryMu.Unlock()
 	discoveredSpecsDirs.Reset()
 	fieldRegistryMemos.Reset()
+	fieldRegistryCommonMemos.Reset()
+	fieldRegistryKindMemos.Reset()
 	globalFieldRegistry = nil
 }

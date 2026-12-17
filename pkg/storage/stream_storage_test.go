@@ -148,7 +148,7 @@ func TestAppendToStream_BaseMetric_RuntimeDeltaFields(t *testing.T) {
 	BuildPathAliasCacheForProject(dir)
 	metric := map[string]any{
 		objects.FieldKeyID: "BAS-1", objects.FieldKeyKind: "base_metric",
-		objects.FieldKeyStatus: objects.ObjectStatusCompleted, objects.FieldKeyCreatedAt: "2030-02-27T12:00:00Z",
+		objects.FieldKeyStatus: objects.ObjectStatusImplemented, objects.FieldKeyCreatedAt: "2030-02-27T12:00:00Z",
 		objects.FieldKeyCollectionCount: 5, objects.FieldKeyLastSeen: "2030-02-27T14:30:00Z",
 		objects.FieldKeyTitle: "Test metric",
 		"other_field":         "should not appear",
@@ -230,7 +230,7 @@ func TestReadRecordAt_DecodesTimestampsToRFC3339(t *testing.T) {
 	BuildPathAliasCacheForProject(dir)
 	metric := map[string]any{
 		objects.FieldKeyID: "BAS-1", objects.FieldKeyKind: "base_metric",
-		objects.FieldKeyStatus: objects.ObjectStatusCompleted, objects.FieldKeyCreatedAt: "2030-02-27T12:00:00Z",
+		objects.FieldKeyStatus: objects.ObjectStatusImplemented, objects.FieldKeyCreatedAt: "2030-02-27T12:00:00Z",
 		objects.FieldKeyLastSeen: "2030-02-27T14:30:00Z",
 	}
 	createdAt, _ := time.Parse(time.RFC3339, "2030-02-27T12:00:00Z")

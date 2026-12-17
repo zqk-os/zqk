@@ -17,6 +17,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/observer"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/storage"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -68,9 +69,7 @@ func newSessionStartHookCmd() *cobra.Command {
 
 	cmd := clipkg.ApplyBuilder(bldr_cli_cmd_v1.NewAgentHookSessionStartCommandBuilder(), &cobra.Command{
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			in, out := commandIO(cmd)
-			v, pr := resolveHookVendorAndProjectRoot(cmd, vendor, projectRoot)
-
+			defer flushHookStreamTee()
 			proc, err := cli.NewProcessor(cmd)
 			if err != nil {
 				// Fail open on uninitialized or unreadable workspace.
@@ -80,6 +79,7 @@ func newSessionStartHookCmd() *cobra.Command {
 				_ = proc.Close()
 			}()
 
+			in, out, v, pr := prepareHookVendorCommand(cmd, vendor, projectRoot)
 			resolvedRoot := strings.TrimSpace(pr)
 			if resolvedRoot == "" {
 				resolvedRoot = proc.ProjectRoot()
@@ -115,11 +115,43 @@ func runSessionStartHookWithDeps(
 	boundedCtx, cancel := context.WithTimeout(ctx, sessionStartTimeout)
 	defer cancel()
 
+	start := time.Now()
+	var (
+		brief     sessionStartBrief
+		sessionID string
+	)
+	defer func() {
+		var meta map[string]any
+		if brief.HasData && observer.IsStreamObserverEnabled(projectRoot) {
+			meta = map[string]any{
+				"has_data":      brief.HasData,
+				"active_plans":  len(brief.ActivePlans),
+				"planned_plans": brief.PlannedPlans,
+				"backlog_total": brief.BacklogTotal,
+				"draft_count":   brief.DraftCount,
+			}
+		}
+		teeHookStreamEvent(projectRoot, observer.StreamEvent{
+			Hook:        observer.StreamHookSessionStart,
+			Vendor:      vendor,
+			SessionID:   sessionID,
+			Decision:    "allow",
+			ProjectRoot: projectRoot,
+			Metadata:    meta,
+		}, start)
+	}()
+
 	// Drain any optional vendor SessionStart stdin payload without blocking.
-	if inputBytes, err := safeDrainInput(in); err == nil && len(bytesTrimSpace(inputBytes)) > 0 && strings.TrimSpace(projectRoot) == "" {
+	if inputBytes, err := safeDrainInput(in); err == nil && len(bytesTrimSpace(inputBytes)) > 0 {
 		var hookIn claudeCodeHookInput
-		if json.Unmarshal(inputBytes, &hookIn) == nil && strings.TrimSpace(hookIn.Cwd) != "" {
-			projectRoot = strings.TrimSpace(hookIn.Cwd)
+		if json.Unmarshal(inputBytes, &hookIn) == nil {
+			sessionID = strings.TrimSpace(hookIn.SessionID)
+			if sessionID == "" {
+				sessionID = strings.TrimSpace(hookIn.ConversationID)
+			}
+			if strings.TrimSpace(projectRoot) == "" && strings.TrimSpace(hookIn.Cwd) != "" {
+				projectRoot = strings.TrimSpace(hookIn.Cwd)
+			}
 		}
 	}
 
@@ -128,7 +160,7 @@ func runSessionStartHookWithDeps(
 		return nil
 	}
 
-	brief := collectSessionStartBrief(boundedCtx, sec, sp, projectRoot)
+	brief = collectSessionStartBrief(boundedCtx, sec, sp, projectRoot)
 	if !brief.HasData {
 		return nil
 	}
