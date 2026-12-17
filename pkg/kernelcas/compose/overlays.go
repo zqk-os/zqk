@@ -8,6 +8,10 @@ import (
 // kindOverlayRules migrates former Go customRuleValidators into declarative rules.
 // TRACK: /
 func kindOverlayRules(objectKind, intent string) []Rule {
+	return kindOverlayRulesWithLoaders(objectKind, intent, nil, nil)
+}
+
+func kindOverlayRulesWithLoaders(objectKind, intent string, specLoader *objects.SpecLoader, lcLoader *objects.LifecycleLoader) []Rule {
 	var rules []Rule
 	switch objectKind {
 	case objects.KindBacklogItem:
@@ -77,7 +81,7 @@ func kindOverlayRules(objectKind, intent string) []Rule {
 			rules = append(rules, occupiableTransitionOverlay()...)
 		}
 	}
-	rules = append(rules, traitOverlayRules(objectKind, intent)...)
+	rules = append(rules, traitOverlayRulesWithLoaders(objectKind, intent, specLoader, lcLoader)...)
 
 	// All narrative planning objects crossing CAS boundary require a description unless preliminary or terminal.
 	if objects.KindRequiresDescription(objectKind) {
@@ -829,17 +833,25 @@ func occupiableTransitionOverlay() []Rule {
 }
 
 func traitOverlayRules(objectKind, intent string) []Rule {
+	return traitOverlayRulesWithLoaders(objectKind, intent, nil, nil)
+}
+
+func traitOverlayRulesWithLoaders(objectKind, intent string, loader *objects.SpecLoader, lcLoader *objects.LifecycleLoader) []Rule {
 	var rules []Rule
 	if intent != IntentTransition {
 		return rules
 	}
 
-	loader := objects.NewSpecLoader("")
+	if loader == nil {
+		loader = objects.GetGlobalSpecLoader()
+	}
 	spec, err := loader.LoadSpecWithInheritance(objectKind + ".yaml")
 	if err != nil || spec == nil {
 		return rules
 	}
-	lcLoader := objects.NewLifecycleLoader("")
+	if lcLoader == nil {
+		lcLoader = objects.GetGlobalLifecycleLoader()
+	}
 	lc, err := lcLoader.LoadLifecycle(objectKind)
 	if err != nil || lc == nil {
 		return rules

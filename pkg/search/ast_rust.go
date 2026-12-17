@@ -287,6 +287,58 @@ type rustImplScope struct {
 	depth int
 }
 
+var rustSimpleDeclMatchers = []struct {
+	re   *regexp.Regexp
+	kind string
+}{
+	{re: reRustStruct, kind: rustSymKindStruct},
+	{re: reRustEnum, kind: rustSymKindEnum},
+	{re: reRustTrait, kind: rustSymKindTrait},
+	{re: reRustType, kind: rustSymKindType},
+	{re: reRustMod, kind: rustSymKindModule},
+}
+
+func matchRustSimpleDecl(line string, lineNo int) (polyglotSymbol, bool) {
+	for _, matcher := range rustSimpleDeclMatchers {
+		if m := matcher.re.FindStringSubmatchIndex(line); m != nil {
+			return polyglotSymbol{Kind: matcher.kind, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1}, true
+		}
+	}
+	return polyglotSymbol{}, false
+}
+
+func extractRustLineSymbol(line, trimmed string, lineNo, braceDepth int, implStack []rustImplScope, pendingImpl string) ([]polyglotSymbol, []rustImplScope, string) {
+	if sym, ok := matchRustSimpleDecl(line, lineNo); ok {
+		return []polyglotSymbol{sym}, implStack, pendingImpl
+	}
+	if m := reRustImpl.FindStringSubmatchIndex(line); m != nil {
+		target := line[m[2]:m[3]]
+		if strings.Contains(line, "{") {
+			return nil, append(implStack, rustImplScope{name: target, depth: braceDepth + 1}), ""
+		}
+		if !strings.HasSuffix(trimmed, ";") {
+			return nil, implStack, target
+		}
+		return nil, implStack, pendingImpl
+	}
+	if m := reRustFn.FindStringSubmatchIndex(line); m != nil {
+		kind := rustSymKindFunc
+		recv := ""
+		if len(implStack) > 0 && braceDepth >= implStack[len(implStack)-1].depth {
+			kind = rustSymKindMethod
+			recv = implStack[len(implStack)-1].name
+		}
+		return []polyglotSymbol{{
+			Kind:     kind,
+			Name:     line[m[2]:m[3]],
+			Receiver: recv,
+			Line:     lineNo,
+			Column:   m[2] + 1,
+		}}, implStack, pendingImpl
+	}
+	return nil, implStack, pendingImpl
+}
+
 func extractRustSymbols(lines [][]byte) []polyglotSymbol {
 	var syms []polyglotSymbol
 	var lexer rustLexerState
@@ -304,41 +356,9 @@ func extractRustSymbols(lines [][]byte) []polyglotSymbol {
 			continue
 		}
 
-		lineNo := i + 1
-		if m := reRustStruct.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: rustSymKindStruct, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRustEnum.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: rustSymKindEnum, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRustTrait.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: rustSymKindTrait, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRustType.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: rustSymKindType, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRustMod.FindStringSubmatchIndex(line); m != nil {
-			syms = append(syms, polyglotSymbol{Kind: rustSymKindModule, Name: line[m[2]:m[3]], Line: lineNo, Column: m[2] + 1})
-		} else if m := reRustImpl.FindStringSubmatchIndex(line); m != nil {
-			target := line[m[2]:m[3]]
-			if strings.Contains(line, "{") {
-				implStack = append(implStack, rustImplScope{name: target, depth: braceDepth + 1})
-				pendingImpl = ""
-			} else if !strings.HasSuffix(trimmed, ";") {
-				pendingImpl = target
-			}
-		} else if m := reRustFn.FindStringSubmatchIndex(line); m != nil {
-			name := line[m[2]:m[3]]
-			kind := rustSymKindFunc
-			recv := ""
-			if len(implStack) > 0 && braceDepth >= implStack[len(implStack)-1].depth {
-				kind = rustSymKindMethod
-				recv = implStack[len(implStack)-1].name
-			}
-			syms = append(syms, polyglotSymbol{
-				Kind:     kind,
-				Name:     name,
-				Receiver: recv,
-				Line:     lineNo,
-				Column:   m[2] + 1,
-			})
-		}
+		var lineSyms []polyglotSymbol
+		lineSyms, implStack, pendingImpl = extractRustLineSymbol(line, trimmed, i+1, braceDepth, implStack, pendingImpl)
+		syms = append(syms, lineSyms...)
 
 		if pendingImpl != "" && strings.Contains(line, "{") {
 			implStack = append(implStack, rustImplScope{name: pendingImpl, depth: braceDepth + 1})

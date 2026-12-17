@@ -12,14 +12,15 @@ import (
 
 // Compiler builds Definition values from lifecycle + kind overlays.
 type Compiler struct {
-	loader *objects.LifecycleLoader
-	root   string
+	loader     *objects.LifecycleLoader
+	specLoader *objects.SpecLoader
+	root       string
 }
 
 // NewCompiler returns a compiler rooted at projectRoot (empty → module root / cwd).
 func NewCompiler(projectRoot string) *Compiler {
-	root := projectRoot
-	if root == "" {
+	if projectRoot == "" {
+		root := ""
 		if wd, err := fileutil.Getwd(); err == nil {
 			if mr, err := paths.ModuleRootFromPath(wd); err == nil {
 				root = mr
@@ -27,10 +28,16 @@ func NewCompiler(projectRoot string) *Compiler {
 				root = wd
 			}
 		}
+		return &Compiler{
+			loader:     objects.GetGlobalLifecycleLoader(),
+			specLoader: objects.GetGlobalSpecLoader(),
+			root:       root,
+		}
 	}
 	return &Compiler{
-		loader: objects.NewLifecycleLoader(filepath.Join(root, paths.ProcessInternalLifecyclesDir)),
-		root:   root,
+		loader:     objects.NewLifecycleLoader(filepath.Join(projectRoot, paths.ProcessInternalLifecyclesDir)),
+		specLoader: objects.NewSpecLoader(filepath.Join(projectRoot, paths.ProcessInternalObjectSpecsDir)),
+		root:       projectRoot,
 	}
 }
 
@@ -112,7 +119,7 @@ func (c *Compiler) decideRules(objectKind, pipelineKind, intent string) []Rule {
 		})
 	}
 
-	rules = append(rules, kindOverlayRules(objectKind, intent)...)
+	rules = append(rules, kindOverlayRulesWithLoaders(objectKind, intent, c.specLoader, c.loader)...)
 	return rules
 }
 
@@ -156,10 +163,47 @@ func kindOverlayName(kind string) string {
 // DefaultRegistry is process-wide compiled definitions (init / Warm).
 var (
 	defaultRegistry   = NewRegistry()
+	defaultCompiler   *Compiler
 	defaultWarmed     bool
 	defaultWarmErr    error
 	defaultCompilerMu sync.Mutex
 )
+
+// getDefaultCompilerLocked returns the shared default Compiler. Caller must hold defaultCompilerMu.
+func getDefaultCompilerLocked() *Compiler {
+	if defaultCompiler == nil {
+		defaultCompiler = NewCompiler("")
+	}
+	return defaultCompiler
+}
+
+// ensureDefaultDefinition lazily compiles and caches (objectKind, pipelineKind, intent) into
+// defaultRegistry if not already present, avoiding eager full-ontology compilation on hot CRUD paths.
+func ensureDefaultDefinition(objectKind, pipelineKind, intent string) (*Definition, bool, error) {
+	if d, ok := defaultRegistry.GetByParts(objectKind, pipelineKind, intent); ok && d != nil {
+		return d, true, nil
+	}
+	if intent == "" || IntentsForPipelineKind(pipelineKind) != intent {
+		return nil, false, nil
+	}
+	defaultCompilerMu.Lock()
+	defer defaultCompilerMu.Unlock()
+	if d, ok := defaultRegistry.GetByParts(objectKind, pipelineKind, intent); ok && d != nil {
+		return d, true, nil
+	}
+	if defaultWarmed && defaultWarmErr != nil {
+		return nil, false, defaultWarmErr
+	}
+	d, err := getDefaultCompilerLocked().Compile(objectKind, pipelineKind, intent)
+	if err != nil {
+		return nil, false, err
+	}
+	if d != nil {
+		defaultRegistry.Put(d)
+		return d, true, nil
+	}
+	return nil, false, nil
+}
 
 // WarmDefaultRegistry compiles all critical kind definitions into the process registry.
 func WarmDefaultRegistry(projectRoot string) error {
@@ -193,6 +237,7 @@ func ResetDefaultForTest() {
 	defaultCompilerMu.Lock()
 	defer defaultCompilerMu.Unlock()
 	defaultRegistry = NewRegistry()
+	defaultCompiler = nil
 	defaultWarmed = false
 	defaultWarmErr = nil
 }

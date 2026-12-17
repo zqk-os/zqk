@@ -21,8 +21,8 @@ func (v *IDValidator) ValidateID(id, kind string) (bool, error) {
 	if len(id) > MaxObjectIDLength {
 		return false, errfmt.Errorf("object id length %d exceeds maximum %d", len(id), MaxObjectIDLength)
 	}
-	// Ensure patterns are loaded (non-blocking - if already loading, will use what's available)
-	if err := v.LoadPatterns(); err != nil {
+	// Ensure pattern for this kind is loaded without scanning the full spec tree.
+	if err := v.EnsurePatternForKind(kind); err != nil {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error("Error loading ID patterns in ValidateID: %v\n", err).Log()
 	}
 
@@ -263,13 +263,19 @@ func (v *IDValidator) GetPattern(kind string) string {
 	return config.Pattern
 }
 
-// InferKindFromID attempts to infer the object kind from an ID
-// Now supports namespaced IDs (e.g., "zqk:kernel:goal:GOAL-123")
-func (v *IDValidator) InferKindFromID(id string) string {
-	if err := v.LoadPatterns(); err != nil {
-		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+// resolveUnnamespacedID extracts an explicit object type or unnamespaced object ID.
+func resolveUnnamespacedID(id string) (string, string) {
+	parsed := ParseNamespace(id)
+	if parsed != nil && parsed.ObjectType != emptyValue {
+		return parsed.ObjectType, ""
 	}
+	if parsed != nil && parsed.ObjectID != emptyValue {
+		return "", parsed.ObjectID
+	}
+	return "", id
+}
 
+func (v *IDValidator) snapshotPatterns() map[string]*IDPatternConfig {
 	var patternsCopy map[string]*IDPatternConfig
 	if err := concurrency.RunInRLockWithLogger(
 		&v.mu,
@@ -285,15 +291,55 @@ func (v *IDValidator) InferKindFromID(id string) string {
 	); err != nil {
 		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
 	}
+	return patternsCopy
+}
 
-	parsed := ParseNamespace(id)
-	if parsed != nil && parsed.ObjectType != emptyValue {
-		return parsed.ObjectType
+// InferKindFast infers the object kind from a namespaced ID, already-loaded patterns, or
+// id_prefixes_config without walking the full object_specs directory. Returns "" when a full
+// spec scan is still needed.
+func (v *IDValidator) InferKindFast(id string) string {
+	if v == nil || id == emptyValue {
+		return ""
+	}
+	knownKind, actualID := resolveUnnamespacedID(id)
+	if knownKind != "" {
+		return knownKind
+	}
+	upperID := strings.ToUpper(actualID)
+
+	bestKind := ""
+	bestLen := 0
+	checkMap := func(kind string, prefixes []string) {
+		for _, prefix := range prefixes {
+			if len(prefix) > bestLen && strings.HasPrefix(upperID, strings.ToUpper(prefix)) {
+				bestKind = kind
+				bestLen = len(prefix)
+			}
+		}
 	}
 
-	actualID := id
-	if parsed != nil && parsed.ObjectID != emptyValue {
-		actualID = parsed.ObjectID
+	for kind, patternConfig := range v.snapshotPatterns() {
+		checkMap(kind, patternConfig.Prefixes)
+	}
+	if config := v.getIDPrefixesConfig(); config != nil {
+		for kind, prefixes := range config.KindToPrefixes {
+			checkMap(kind, prefixes)
+		}
+	}
+	return bestKind
+}
+
+// InferKindFromID attempts to infer the object kind from an ID
+// Now supports namespaced IDs (e.g., "zqk:kernel:goal:GOAL-123")
+func (v *IDValidator) InferKindFromID(id string) string {
+	if err := v.LoadPatterns(); err != nil {
+		logging.Fluent(logging.GetLoggerFromProfile(string(pkgctx.ProfileSystem))).Error(ErrMsgSwallowedError, err).Log()
+	}
+
+	patternsCopy := v.snapshotPatterns()
+	knownKind, actualID := resolveUnnamespacedID(id)
+	if knownKind != "" {
+		return knownKind
 	}
 
 	config := v.getIDPrefixesConfig()

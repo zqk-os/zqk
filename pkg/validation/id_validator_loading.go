@@ -1,10 +1,13 @@
 package validation
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -32,7 +35,10 @@ type specIDFile struct {
 	skip       bool
 }
 
-var specIDFiles stampmemo.Table[specIDFile] // keyed by spec path (closed kind-file set)
+var (
+	specIDFiles     stampmemo.Table[specIDFile] // keyed by spec path (closed kind-file set)
+	specIDByContent sync.Map                    // [32]byte sha256 -> specIDFile (reused across temp test roots)
+)
 
 // getPatternsRunner returns the shared loader.Runner for ID patterns (lazily created).
 func (v *IDValidator) getPatternsRunner() *loader.Runner {
@@ -42,6 +48,92 @@ func (v *IDValidator) getPatternsRunner() *loader.Runner {
 		})
 	})
 	return v.patternsRunner
+}
+
+// EnsurePatternForKind loads the ID pattern for kind directly from its spec file when
+// available, falling back to full LoadPatterns only when needed.
+func (v *IDValidator) EnsurePatternForKind(kind string) error {
+	if kind == emptyValue {
+		return v.LoadPatterns()
+	}
+
+	var loaded bool
+	_ = concurrency.RunInRLockWithLogger(
+		&v.mu,
+		LockNameIdValidatorValidateId,
+		lockLoggerSystem(),
+		func() error {
+			_, loaded = v.patterns[kind]
+			return nil
+		},
+	)
+	if loaded {
+		return nil
+	}
+
+	var specsDir string
+	var useGraph bool
+	_ = concurrency.RunInRLockWithLogger(
+		&v.mu,
+		LockNameIdValidatorLoadPatternsGetConfig,
+		lockLoggerSystem(),
+		func() error {
+			specsDir = v.specsDir
+			useGraph = v.useGraph
+			return nil
+		},
+	)
+	if useGraph || specsDir == emptyValue {
+		return v.LoadPatterns()
+	}
+
+	if specPath := findSpecFileForKind(specsDir, kind); specPath != "" {
+		kindMappingsConfig := objects.GetGlobalKindMappingsConfig()
+		if kindMappingsConfig == nil || (!kindMappingsConfig.ShouldSkipSpec(kind) && !kindMappingsConfig.ShouldSkipSpec(filepath.Base(specPath))) {
+			if config, err := v.parseSpecFile(specPath); err == nil && config != nil && config.Kind == kind {
+				if err := concurrency.RunInLockWithLogger(
+					&v.mu,
+					LockNameIdValidatorLoadPatternsSetSpecs,
+					lockLoggerSystem(),
+					func() error {
+						v.patterns[kind] = config
+						v.ensureDefaultPatternForKind(kind)
+						return nil
+					},
+				); err != nil {
+					return err
+				}
+				return nil
+			}
+		}
+	}
+
+	return v.LoadPatterns()
+}
+
+func findSpecFileForKind(specsDir, kind string) string {
+	for _, ext := range []string{".yaml", ".yml"} {
+		direct := filepath.Join(specsDir, kind+ext)
+		if info, err := fileutil.Stat(direct); err == nil && !info.IsDir() {
+			return direct
+		}
+	}
+	entries, err := fileutil.ReadDir(specsDir)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		for _, ext := range []string{".yaml", ".yml"} {
+			candidate := filepath.Join(specsDir, entry.Name(), kind+ext)
+			if info, statErr := fileutil.Stat(candidate); statErr == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
+	return ""
 }
 
 // LoadPatterns loads ID patterns from object specs via the shared loader pattern
@@ -262,6 +354,29 @@ func readSpecIDFile(path string) (specIDFile, error) {
 		return specIDFile{}, err
 	}
 
+	contentSum := sha256.Sum256(data)
+	if cached, ok := specIDByContent.Load(contentSum); ok {
+		return cached.(specIDFile), nil
+	}
+
+	unmarshalData := data
+	if snippet, ok := extractSpecIDYAMLSnippet(data); ok {
+		unmarshalData = snippet
+	}
+
+	header, err := unmarshalSpecIDBytes(unmarshalData)
+	if err != nil && len(unmarshalData) != len(data) {
+		// Fall back to full YAML parse if snippet missed context.
+		header, err = unmarshalSpecIDBytes(data)
+	}
+	if err != nil {
+		return specIDFile{}, err
+	}
+	specIDByContent.Store(contentSum, header)
+	return header, nil
+}
+
+func unmarshalSpecIDBytes(data []byte) (specIDFile, error) {
 	var spec struct {
 		Ontology   string   `yaml:"ontology"`
 		Kind       string   `yaml:"kind"`
@@ -283,15 +398,97 @@ func readSpecIDFile(path string) (specIDFile, error) {
 	if ontology == emptyValue {
 		ontology = spec.Kind
 	}
-	header := specIDFile{
+	return specIDFile{
 		Ontology:   spec.Ontology,
 		Kind:       spec.Kind,
 		IDTemplate: spec.IDTemplate,
 		IDPrefixes: append([]string(nil), spec.IDPrefixes...),
 		IDPattern:  spec.Fields.ID.Validation.Pattern,
 		skip:       ontology == emptyValue,
+	}, nil
+}
+
+// extractSpecIDYAMLSnippet extracts only ontology, kind, id_template, id_prefixes,
+// and fields.id.* from a flat object spec YAML so cold LoadPatterns avoids parsing
+// hundreds of unrelated field/checklist lines per spec.
+func extractSpecIDYAMLSnippet(data []byte) ([]byte, bool) {
+	if bytes.Contains(data, []byte("---")) || bytes.Contains(data, []byte("<<:")) || bytes.Contains(data, []byte(" &")) {
+		return nil, false
 	}
-	return header, nil
+	var out bytes.Buffer
+	out.Grow(256)
+
+	inIDPrefixes := false
+	inFields := false
+	inFieldsID := false
+	fieldsHeaderWritten := false
+	fieldsChildIndent := -1
+
+	for _, rawLine := range bytes.Split(data, []byte("\n")) {
+		line := bytes.TrimSuffix(rawLine, []byte("\r"))
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 || trimmed[0] == '#' {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			inIDPrefixes = false
+			inFields = false
+			inFieldsID = false
+			fieldsChildIndent = -1
+			if bytes.HasSuffix(trimmed, []byte("|")) || bytes.HasSuffix(trimmed, []byte(">")) {
+				continue
+			}
+			switch {
+			case bytes.HasPrefix(line, []byte("ontology:")),
+				bytes.HasPrefix(line, []byte("kind:")),
+				bytes.HasPrefix(line, []byte("id_template:")):
+				out.Write(line)
+				out.WriteByte('\n')
+			case bytes.HasPrefix(line, []byte("id_prefixes:")):
+				out.Write(line)
+				out.WriteByte('\n')
+				inIDPrefixes = true
+			case bytes.HasPrefix(line, []byte("fields:")):
+				inFields = true
+			}
+			continue
+		}
+		if line[0] == '\t' {
+			return nil, false
+		}
+		if inIDPrefixes {
+			out.Write(line)
+			out.WriteByte('\n')
+			continue
+		}
+		if !inFields {
+			continue
+		}
+		indent := 0
+		for indent < len(line) && line[indent] == ' ' {
+			indent++
+		}
+		if fieldsChildIndent < 0 {
+			fieldsChildIndent = indent
+		}
+		if indent == fieldsChildIndent {
+			inFieldsID = bytes.HasPrefix(trimmed, []byte("id:"))
+			if inFieldsID {
+				if !fieldsHeaderWritten {
+					out.WriteString("fields:\n")
+					fieldsHeaderWritten = true
+				}
+				out.Write(line)
+				out.WriteByte('\n')
+			}
+			continue
+		}
+		if inFieldsID && indent > fieldsChildIndent {
+			out.Write(line)
+			out.WriteByte('\n')
+		}
+	}
+	return out.Bytes(), true
 }
 
 func (v *IDValidator) parseSpecFile(path string) (*IDPatternConfig, error) {
@@ -454,6 +651,26 @@ func (v *IDValidator) loadDefaultPatterns() {
 			}
 		}
 	}
+}
+
+// ensureDefaultPatternForKind applies config prefixes for a single kind (caller holds v.mu).
+func (v *IDValidator) ensureDefaultPatternForKind(kind string) {
+	config := v.getIDPrefixesConfig()
+	if config == nil {
+		return
+	}
+	configPrefixes := config.KindToPrefixes[kind]
+	if len(configPrefixes) == 0 {
+		return
+	}
+	if _, exists := v.patterns[kind]; !exists {
+		v.patterns[kind] = &IDPatternConfig{
+			Kind:     kind,
+			Prefixes: configPrefixes,
+		}
+		return
+	}
+	v.patterns[kind].Prefixes = configPrefixes
 }
 
 // ensureDefaultPatterns ensures default patterns exist even if not in specs

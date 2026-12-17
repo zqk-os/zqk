@@ -69,14 +69,22 @@ func NewDynamicKindMapper(processDir, specsDir string) *DynamicKindMapper {
 	if processDir == emptyValue {
 		processDir = findProcessDir()
 	}
+	var specLoader *SpecLoader
 	if specsDir == emptyValue {
 		specsDir = findSpecsDir()
+		globalLoader := GetGlobalSpecLoader()
+		if globalLoader != nil && globalLoader.specsDir == specsDir {
+			specLoader = globalLoader
+		}
+	}
+	if specLoader == nil {
+		specLoader = NewSpecLoader(specsDir)
 	}
 
 	return &DynamicKindMapper{
 		processDir:   processDir,
 		specsDir:     specsDir,
-		specLoader:   NewSpecLoader(specsDir),
+		specLoader:   specLoader,
 		config:       GetGlobalKindMappingsConfig(),
 		cache:        make(map[string]string),
 		reverseCache: make(map[string]string),
@@ -168,13 +176,8 @@ func (dkm *DynamicKindMapper) doInitialize(start time.Time, metrics *KindMapping
 					continue
 				}
 
-				// Load spec to get ontology
-				spec, err := dkm.specLoader.LoadSpecWithInheritance(baseName + ".yaml")
-				if err != nil {
-					continue
-				}
-
-				kind := spec.Ontology
+				// Read ontology directly without resolving full inheritance trees for all specs.
+				kind := dkm.specLoader.getOntologyFromFile(dkm.specLoader.absSpecPath(baseName + ".yaml"))
 				if kind == emptyValue {
 					kind = baseName
 				}

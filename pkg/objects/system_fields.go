@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zqk-os/zqk/pkg/errfmt"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/stampmemo"
 )
@@ -87,13 +86,9 @@ func (sfr *SystemFieldsRegistry) readSystemFields() (map[string]bool, error) {
 	if loader == nil {
 		loader = GetGlobalSpecLoader()
 	}
-	baseSpec, err := loader.LoadSpecWithInheritance("base_object.yaml")
+	baseSpec, auditableSpec, err := loadBaseAndAuditableSpecs(loader)
 	if err != nil {
-		return nil, errfmt.Newf("failed to load base_object spec").Wrap(err)
-	}
-	auditableSpec, err := loader.LoadSpecWithInheritance("auditable.yaml")
-	if err != nil {
-		auditableSpec = nil
+		return nil, err
 	}
 	cache := make(map[string]bool)
 	add := func(spec *Spec) {

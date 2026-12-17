@@ -1,6 +1,7 @@
 package objects
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,9 @@ func (sl *SpecLoader) getOntologyFromFile(filePath string) string {
 		if err != nil {
 			return "", err
 		}
+		if ont, ok := extractTopLevelOntology(data); ok {
+			return ont, nil
+		}
 		var partial struct {
 			Ontology string `yaml:"ontology"`
 		}
@@ -86,6 +90,23 @@ func (sl *SpecLoader) getOntologyFromFile(filePath string) string {
 		return ""
 	}
 	return name
+}
+
+// extractTopLevelOntology extracts a simple unquoted/single-line top-level `ontology: <name>`
+// without unmarshaling the entire spec file.
+func extractTopLevelOntology(data []byte) (string, bool) {
+	for _, rawLine := range bytes.Split(data, []byte("\n")) {
+		line := bytes.TrimSuffix(rawLine, []byte("\r"))
+		if !bytes.HasPrefix(line, []byte("ontology:")) {
+			continue
+		}
+		val := strings.TrimSpace(string(line[len("ontology:"):]))
+		if val == "" || strings.ContainsAny(val, "#'\"[]{}") {
+			return "", false
+		}
+		return val, true
+	}
+	return "", false
 }
 
 // ClearCache drops every spec memo because the key space was explicitly invalidated.

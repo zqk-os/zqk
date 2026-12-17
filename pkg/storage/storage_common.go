@@ -263,12 +263,12 @@ func (a *IDValidatorAdapter) InferKindFromID(id string) string {
 	return a.IDValidator.InferKindFromID(id)
 }
 
-// ValidateIDFormatStrict loads patterns and strictly validates id against kind format rules.
+// ValidateIDFormatStrict loads patterns for kind and strictly validates id against kind format rules.
 func ValidateIDFormatStrict(v *validation.IDValidator, id, kind string) error {
 	if v == nil {
 		return nil
 	}
-	if err := v.LoadPatterns(); err != nil {
+	if err := v.EnsurePatternForKind(kind); err != nil {
 		return errfmt.Newf(ErrMsgLoadIDPatternsValidation).Wrap(err)
 	}
 	valid, err := v.ValidateID(id, kind)
