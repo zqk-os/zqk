@@ -129,6 +129,8 @@ func NewSystemCmd() *cobra.Command {
 	systemCmd.AddCommand(NewStartHereCmd())
 	systemCmd.AddCommand(NewQuickstartCmd())
 	systemCmd.AddCommand(NewAgentOnboardCmd())
+	systemCmd.AddCommand(NewOnboardRepoCmd())
+	systemCmd.AddCommand(NewSyncPackageReadmeIndexCmd())
 	systemCmd.AddCommand(NewTestDriveCmd())
 	systemCmd.AddCommand(NewGenerateAgentConfigsCmd())
 	systemCmd.AddCommand(NewSeedDefaultAgentSeatingCmd())
