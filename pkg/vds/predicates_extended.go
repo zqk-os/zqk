@@ -22,9 +22,9 @@ func predCommandExitCode(ctx context.Context, pred, cmdStr string, opt EvalOptio
 	if !opt.RunCommands {
 		return PredicateResult{
 			Predicate: pred,
-			OK:        true,
+			OK:        false,
 			Skipped:   true,
-			Detail:    "command_exit_code verification deferred (run with RunCommands=true)",
+			Detail:    "command_exit_code not executed; re-run with --run-commands",
 		}
 	}
 	err := runShell(ctx, opt.ProjectRoot, cmdStr, opt.timeout())

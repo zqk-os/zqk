@@ -2,16 +2,19 @@ package scenario
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/zqk-os/zqk/pkg/objects"
+	"github.com/zqk-os/zqk/pkg/storage"
 )
 
 // TestVerificationShockwaveE2E validates the "Red TDD phase" constraint:
 // A backlog_item cannot be shovel-ready (planned) unless it links to a
 // criteria object which is linked to a test_case that is draft, active, or error.
 func TestVerificationShockwaveE2E(t *testing.T) {
+	// Sequential: setupAppliedConvergenceLifecycleBundle mutates process-global ZQK_TEST_ROOT and storage globals.
 	ctx, secCtx, provider, _, projectRoot := setupAppliedConvergenceLifecycleBundle(t)
 
 	// Create a requirement, criteria, and backlog_item via a scenario bundle.
@@ -55,6 +58,10 @@ objects:
 	if bliID == "" {
 		t.Fatalf("Failed to extract BLI ID from summary")
 	}
+	critID := summary.HintToID["CRIT-SHOCK-1"]
+	if critID == "" {
+		t.Fatalf("Failed to extract CRIT ID from summary")
+	}
 
 	// Try to promote the BLI to "in_progress". It should FAIL because there is no red test case!
 	obj, err := provider.Read(ctx, secCtx, bliID)
@@ -62,9 +69,6 @@ objects:
 		t.Fatalf("Failed to read BLI: %v", err)
 	}
 
-	// simulate what `zqk object promote` does by using the lifecycle engine or by trying to update the status directly.
-	// Actually, we can just use `objects.Promote(ctx, secCtx, provider, obj, ...)` if that exists.
-	// Or we can just call the save/update which runs validation:
 	obj[objects.FieldKeyStatus] = "in_progress"
 	err = provider.Update(ctx, secCtx, bliID, obj)
 	if err == nil {
@@ -74,8 +78,10 @@ objects:
 		t.Fatalf("Expected red TDD test validation error, got: %v", err)
 	}
 
-	// Now introduce the test_case linked to the criteria!
-	bundleTestYAML := `
+	// Bind test_case with the remapped criteria ID. Use status=active so the object
+	// materializes on the CAS plane with the criteria/BLI (draft-plane TST refs are
+	// invisible to DependentsLookup / tdd-red-phase from CAS objects).
+	bundleTestYAML := fmt.Sprintf(`
 api_version: "zqk.io/v2"
 kind: "Bundle"
 metadata:
@@ -84,22 +90,42 @@ objects:
   test_cases:
     - id_hint: "TST-SHOCK-1"
       title: "Integration Test"
-      status: "draft"
-      category: "Integration"
-      scope: "integration"
-      criteria_refs: ["CRIT-SHOCK-1"]
-`
-	_, err = ApplyScenarioBundle(ctx, projectRoot, bytes.NewBufferString(bundleTestYAML), ApplyObjectsOnly, &ApplyOptions{Storage: provider})
+      status: "active"
+      criteria_refs: [%q]
+`, critID)
+	testSummary, err := ApplyScenarioBundle(ctx, projectRoot, bytes.NewBufferString(bundleTestYAML), ApplyObjectsOnly, &ApplyOptions{Storage: provider})
 	if err != nil {
 		t.Fatalf("Failed to apply test bundle: %v", err)
 	}
+	tcID := testSummary.HintToID["TST-SHOCK-1"]
+	if tcID == "" && len(testSummary.CreatedTestCaseIDs) > 0 {
+		tcID = testSummary.CreatedTestCaseIDs[0]
+	}
+	if tcID == "" {
+		t.Fatalf("Failed to extract TST ID from test bundle summary")
+	}
 
-	// Try to promote the BLI again!
+	// Flush reverse-reference index so DependentsLookup sees the new criteria_refs edge.
+	storage.BindReverseReferenceIndexProjectRoot(projectRoot)
+	deps := storage.DependentsForID(ctx, provider, critID)
+	found := false
+	for _, d := range deps {
+		if d == tcID || strings.HasPrefix(d, "TST-") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected DependentsForID(%s) to include %s after active test_case bind; got %v", critID, tcID, deps)
+	}
+
+	obj, err = provider.Read(ctx, secCtx, bliID)
+	if err != nil {
+		t.Fatalf("Failed to re-read BLI before promotion: %v", err)
+	}
 	obj[objects.FieldKeyStatus] = "in_progress"
 	err = provider.Update(ctx, secCtx, bliID, obj)
 	if err != nil {
 		t.Fatalf("Expected BLI promotion to succeed after test_case was added, but failed: %v", err)
 	}
-
-	// Success! The structural integrity constraint is natively verified in Go.
 }

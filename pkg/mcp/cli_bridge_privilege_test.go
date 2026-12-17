@@ -11,9 +11,6 @@ import (
 
 // TestPrivilegeFiltering_ReadOnlyCommands tests that read-only users only see read commands
 func TestPrivilegeFiltering_ReadOnlyCommands(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithPermissions()
 
@@ -67,9 +64,6 @@ func TestPrivilegeFiltering_ReadOnlyCommands(t *testing.T) {
 
 // TestPrivilegeFiltering_WritePermissions tests that users with write permissions see write commands
 func TestPrivilegeFiltering_WritePermissions(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithPermissions()
 
@@ -124,9 +118,6 @@ func TestPrivilegeFiltering_WritePermissions(t *testing.T) {
 
 // TestPrivilegeFiltering_AdminRole tests that admin role bypasses permission checks
 func TestPrivilegeFiltering_AdminRole(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithPermissions()
 
@@ -172,9 +163,6 @@ func TestPrivilegeFiltering_AdminRole(t *testing.T) {
 
 // TestPrivilegeFiltering_RoleRequirements tests that commands with role requirements are filtered correctly
 func TestPrivilegeFiltering_RoleRequirements(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithRoles()
 
@@ -231,9 +219,6 @@ func TestPrivilegeFiltering_RoleRequirements(t *testing.T) {
 
 // TestPrivilegeFiltering_WildcardPermissions tests wildcard permission matching
 func TestPrivilegeFiltering_WildcardPermissions(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithPermissions()
 
@@ -273,9 +258,6 @@ func TestPrivilegeFiltering_WildcardPermissions(t *testing.T) {
 
 // TestPrivilegeFiltering_NoPermissions tests that users with no permissions see minimal commands
 func TestPrivilegeFiltering_NoPermissions(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithPermissions()
 
@@ -310,9 +292,6 @@ func TestPrivilegeFiltering_NoPermissions(t *testing.T) {
 
 // TestMCPToolRegistration_PrivilegeFiltering tests that MCP tools are filtered by privileges
 func TestMCPToolRegistration_PrivilegeFiltering(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithPermissions()
 
@@ -362,9 +341,6 @@ func TestMCPToolRegistration_PrivilegeFiltering(t *testing.T) {
 
 // TestMCPToolRegistration_AdminSeesAll tests that admin sees all tools
 func TestMCPToolRegistration_AdminSeesAll(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createCommandWithPermissions()
 

@@ -36,6 +36,45 @@ func TestTestDeterminism_RaceInclusion_StaticFloor(t *testing.T) {
 	assert.Contains(t, content, "./pkg/goroutinelabels/...", "test-race must include goroutinelabels")
 }
 
+// TestTestDeterminism_CIUnmasking_StaticFloor verifies CI does not mask unit tests via TestSmoke
+// cache-hit downgrades, covers all top-level pkg/* directories, and includes concurrency-critical
+// subsystems in race-hot-packages.
+func TestTestDeterminism_CIUnmasking_StaticFloor(t *testing.T) {
+	t.Parallel()
+
+	ciPath := filepath.Join("..", "..", ".github", "workflows", "ci.yml")
+	require.True(t, fileutil.Exists(ciPath), ".github/workflows/ci.yml must exist at repo root")
+
+	contentBytes, err := fileutil.ReadFile(ciPath)
+	require.NoError(t, err)
+	content := string(contentBytes)
+
+	assert.NotContains(t, content, "TestSmoke", "CI unit shards must not downgrade to TestSmoke")
+
+	for _, pkgPattern := range []string{
+		"./pkg/antigaming/...",
+		"./pkg/broker/...",
+		"./pkg/configsync/...",
+		"./pkg/guard/...",
+		"./pkg/outboundguard/...",
+		"./pkg/refactor/...",
+		"./pkg/sessionpaging/...",
+		"./pkg/strategicalign/...",
+		"./pkg/stringutil/...",
+		"./pkg/teleology/...",
+		"./pkg/testutil/...",
+		"./pkg/storage/...",
+		"./pkg/scheduler/...",
+		"./pkg/observer/...",
+		"./pkg/daemon/...",
+		"./pkg/agentfeed/...",
+		"./pkg/coordination/...",
+		"./pkg/validation/...",
+	} {
+		assert.Contains(t, content, pkgPattern, "ci.yml must include %s", pkgPattern)
+	}
+}
+
 // TestTestDeterminism_DeterministicSync_OperationalProof verifies CRIT-CEF-TEST-DETERMINISTIC-SYNC-001.
 // Test suites must employ channel synchronization or deterministic polling rather than unbounded/unasserted sleeps.
 func TestTestDeterminism_DeterministicSync_OperationalProof(t *testing.T) {

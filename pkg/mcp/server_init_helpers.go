@@ -56,6 +56,15 @@ func (s *Server) prepareReinitialization() {
 
 // extractClientInfoFromInitParams extracts all client information from initialization parameters
 func extractClientInfoFromInitParams(initParams InitializeParams) map[string]any {
+	return extractClientInfoWithEnvFallback(initParams, true)
+}
+
+func (s *Server) extractClientInfo(initParams InitializeParams) map[string]any {
+	allowEnvFallback := s == nil || !s.multiClient.Load()
+	return extractClientInfoWithEnvFallback(initParams, allowEnvFallback)
+}
+
+func extractClientInfoWithEnvFallback(initParams InitializeParams, allowEnvFallback bool) map[string]any {
 	clientInfo := make(map[string]any)
 	clientInfo[clientInfoName] = initParams.ClientInfo.Name
 	clientInfo[clientInfoVersion] = initParams.ClientInfo.Version
@@ -75,8 +84,10 @@ func extractClientInfoFromInitParams(initParams InitializeParams) map[string]any
 	// Extract authentication credentials
 	if keyID, ok := initParams.Capabilities["keystore_key_id"].(string); ok && keyID != emptyValue {
 		clientInfo[clientInfoKeystoreKeyID] = keyID
-	} else if envKeyID := zqkenv.MCPKeystoreKeyID().Get(); envKeyID != emptyValue {
-		clientInfo[clientInfoKeystoreKeyID] = envKeyID
+	} else if allowEnvFallback {
+		if envKeyID := zqkenv.MCPKeystoreKeyID().Get(); envKeyID != emptyValue {
+			clientInfo[clientInfoKeystoreKeyID] = envKeyID
+		}
 	}
 	if username, ok := initParams.Capabilities[objects.FieldKeyUsername].(string); ok && username != emptyValue {
 		clientInfo[clientInfoUsername] = username
@@ -150,8 +161,12 @@ func (s *Server) resolveAccountIDFromRegistry(clientName string, clientInfo map[
 	return ""
 }
 
-// setupClientID extracts or generates client ID and sets it on the server
+// setupClientID extracts or generates client ID and sets it on the connection (and server in single-client mode)
 func (s *Server) setupClientID(initParams InitializeParams) string {
+	return s.setupClientIDWithContext(context.Background(), initParams)
+}
+
+func (s *Server) setupClientIDWithContext(ctx context.Context, initParams InitializeParams) string {
 	var clientID string
 	if id, ok := initParams.Capabilities[objects.FieldKeyClientID].(string); ok && id != emptyValue {
 		clientID = id
@@ -160,13 +175,18 @@ func (s *Server) setupClientID(initParams InitializeParams) string {
 		clientID = fmt.Sprintf("%s%d_%d", rolePrefix, time.Now().UnixNano(), time.Now().Unix())
 	}
 
-	_ = concurrency.RunInLockWithLogger(
-		&s.clientIDMu, LockNameMcpServerSetClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
-		func() error {
-			s.clientID = clientID
-			return nil
-		},
-	)
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		cs.setClientID(clientID)
+	}
+	if !s.multiClient.Load() {
+		_ = concurrency.RunInLockWithLogger(
+			&s.clientIDMu, LockNameMcpServerSetClientId, logging.GetLockLoggerFromProfile(string(pkgctx.ProfileSystem)),
+			func() error {
+				s.clientID = clientID
+				return nil
+			},
+		)
+	}
 
 	return clientID
 }
@@ -196,8 +216,48 @@ func (s *Server) recordConnectionEvent(sequenceID, clientID string, initParams I
 func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
 	accountID, _ := clientInfo[clientInfoAccountID].(string)
 
-	// In multiClient (TCP/network) mode, do NOT resolve accounts from registry or process env without credentials
-	if !s.multiClient.Load() && accountID == emptyValue {
+	// In multiClient (TCP/TLS/mTLS) mode, NEVER trust self-reported clientInfo.name, client_id,
+	// account_id, or process env without verified cryptographic credentials or loopback token proof.
+	if s.multiClient.Load() {
+		if isTrustedLoopbackAdapter(initParams.ClientInfo.Name, clientID) && s.verifyLoopbackAdapterToken(initParams) {
+			if accountID != emptyValue && accountID != SystemAccountID {
+				return nil, "", &JSONRPCError{
+					Code:    Unauthenticated,
+					Message: "Authentication required: loopback adapter token cannot assume arbitrary account_id without account credentials",
+				}
+			}
+			accountID = SystemAccountID
+			clientInfo[clientInfoAccountID] = accountID
+			return clientInfo, accountID, nil
+		}
+
+		hasExplicitCreds := hasCredentials(clientInfo) ||
+			(initParams.Capabilities != nil && (initParams.Capabilities[clientInfoPassword] != nil ||
+				initParams.Capabilities["secret"] != nil ||
+				initParams.Capabilities["keystore_secret"] != nil ||
+				initParams.Capabilities["api_key"] != nil))
+		if hasExplicitCreds {
+			authedInfo, resolvedAccountID, authErr := s.handleCredentialAuthentication(ctx, clientInfo, initParams)
+			if authErr != nil {
+				return nil, "", authErr
+			}
+			if accountID != emptyValue && accountID != resolvedAccountID {
+				return nil, "", &JSONRPCError{
+					Code:    Unauthenticated,
+					Message: "Authentication failed: supplied account_id does not match authenticated credential",
+				}
+			}
+			return authedInfo, resolvedAccountID, nil
+		}
+
+		return nil, "", &JSONRPCError{
+			Code:    Unauthenticated,
+			Message: "Authentication required: loopback/TCP MCP listener requires verified credentials or mTLS (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)",
+		}
+	}
+
+	// Single-client stdio mode: allow process env / registry resolution when account_id not explicitly supplied
+	if accountID == emptyValue {
 		if envAccountID := strings.TrimSpace(zqkenv.MCPAccountID().Get()); envAccountID != emptyValue {
 			accountID = envAccountID
 			clientInfo[clientInfoAccountID] = accountID
@@ -223,7 +283,7 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 	// Handle authentication if no account ID
 	if accountID == emptyValue {
 		// Check if valid session object is provided (stdio only)
-		if !s.multiClient.Load() && clientID != emptyValue {
+		if clientID != emptyValue {
 			if s.storageProvider != nil {
 				systemSecCtx := pkgctx.NewSystemSecurityContext()
 				sessionObj, readErr := s.storageProvider.Read(ctx, systemSecCtx, clientID)
@@ -271,14 +331,14 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 		}
 
 		// Check if system account (permitted only in local stdio mode)
-		if !s.multiClient.Load() && clientID != emptyValue && (strings.HasPrefix(clientID, SystemAccountID) || strings.HasPrefix(clientID, SystemAccountPrefix)) {
+		if clientID != emptyValue && (strings.HasPrefix(clientID, SystemAccountID) || strings.HasPrefix(clientID, SystemAccountPrefix)) {
 			accountID = SystemAccountID
 			clientInfo[clientInfoAccountID] = accountID
 			return clientInfo, accountID, nil
 		}
 
 		// Check if explicitly trusted local stdio client or project stdio token (local stdio mode only)
-		if !s.multiClient.Load() && !hasCredentials(clientInfo) &&
+		if !hasCredentials(clientInfo) &&
 			(verifyLocalStdioToken(s.GetProjectRoot(), initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.config)) {
 			accountID = SystemAccountID
 			clientInfo[clientInfoAccountID] = accountID
@@ -290,35 +350,8 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 			return s.handleCredentialAuthentication(ctx, clientInfo, initParams)
 		}
 
-		// Named loopback membranes (ide-adapter / feed-steer) on TCP. Exact
-		// client name only — not isHumanClient (that list is substring-based).
-		if s.multiClient.Load() && isTrustedLoopbackAdapter(initParams.ClientInfo.Name, clientID) {
-			accountID = SystemAccountID
-			clientInfo[clientInfoAccountID] = accountID
-			return clientInfo, accountID, nil
-		}
-
-		// In multiClient (TCP/network) mode, uncredentialed callers are rejected fail-closed (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)
-		if s.multiClient.Load() {
-			return nil, "", &JSONRPCError{
-				Code:    Unauthenticated,
-				Message: "Authentication required: loopback/TCP MCP listener requires verified credentials or mTLS (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)",
-			}
-		}
-
 		// Elicit authentication for interactive stdio sessions
 		return s.eliciteAuthentication(ctx, clientID, clientInfo, initParams)
-	}
-
-	// If accountID was already supplied on multiClient connection without credentials, require credentials
-	if s.multiClient.Load() && !hasCredentials(clientInfo) {
-		if isTrustedLoopbackAdapter(initParams.ClientInfo.Name, clientID) {
-			return clientInfo, accountID, nil
-		}
-		return nil, "", &JSONRPCError{
-			Code:    Unauthenticated,
-			Message: "Authentication required: loopback/TCP MCP listener requires verified credentials for account (CRIT-CEF-R15-MCP-LOOPBACK-AUTH-001)",
-		}
 	}
 
 	return clientInfo, accountID, nil
@@ -631,10 +664,18 @@ func (s *Server) validateRolesAgainstSystem(clientInfo map[string]any) error {
 	return validateRolesAgainstSystem(rolesToValidate, projectRoot)
 }
 
-// initializeSecurityContext creates and sets the security context from client info
+// initializeSecurityContext creates and binds the security context from client info.
+// In multiClient mode, secCtx is stored per connection on mcpConnectionState and
+// never overwrites shared Server.secCtx across concurrent connections.
 func (s *Server) initializeSecurityContext(ctx context.Context, clientInfo map[string]any) *pkgctx.SecurityContext {
 	secCtx := InitializeSecurityContextFromMCP(clientInfo)
-	s.SetSecurityContext(secCtx)
+	cs := getMCPConnectionState(ctx)
+	if cs != nil {
+		cs.setSecurityContext(secCtx)
+	}
+	if !s.multiClient.Load() {
+		s.SetSecurityContext(secCtx)
+	}
 
 	// Persist any in-memory pre-auth session only now that authentication has succeeded (GH-1637).
 	if sessionID, ok := clientInfo[clientInfoSessionID].(string); ok && sessionID != emptyValue {
@@ -660,8 +701,13 @@ func (s *Server) initializeSecurityContext(ctx context.Context, clientInfo map[s
 			clientInfo[clientInfoSessionID] = persistedID
 		}
 
-		// Track current session ID so we can mark it disconnected on client disconnect
-		s.SetCurrentSessionID(sessionID)
+		if cs != nil {
+			cs.setSessionID(sessionID)
+		}
+		if !s.multiClient.Load() {
+			// Track current session ID so we can mark it disconnected on client disconnect
+			s.SetCurrentSessionID(sessionID)
+		}
 
 		// Update authentication session if it exists
 		goroutinelabels.NewGoroutine("mcp_auth_session_updater", fmt.Sprintf("updating authentication session %s", sessionID)).
@@ -683,14 +729,25 @@ func (s *Server) initializeSecurityContext(ctx context.Context, clientInfo map[s
 
 // configureClientCapabilities extracts and sets allowed formats from client capabilities
 func (s *Server) configureClientCapabilities(initParams InitializeParams) {
-	_ = concurrency.RunInLock(&s.clientIDMu, func() error {
-		if s.config != nil {
-			s.allowedFormats = s.config.MCPServer.Security.AllowedFormats
-		}
-		return nil
-	})
+	s.configureClientCapabilitiesWithContext(context.Background(), initParams)
+}
+
+func (s *Server) configureClientCapabilitiesWithContext(ctx context.Context, initParams InitializeParams) {
+	cfg := s.GetConfig()
+	var baseFormats []string
+	if cfg != nil {
+		baseFormats = cfg.MCPServer.Security.AllowedFormats
+	}
+	cs := getMCPConnectionState(ctx)
+	if cs != nil {
+		cs.setAllowedFormats(baseFormats)
+	}
+	if !s.multiClient.Load() {
+		s.SetAllowedFormats(baseFormats)
+	}
 
 	// Extract from client capabilities
+	var clientFormats []string
 	switch v := initParams.Capabilities[capabilityAllowedFormats].(type) {
 	case []any:
 		allowedFormats := make([]string, 0, len(v))
@@ -702,7 +759,7 @@ func (s *Server) configureClientCapabilities(initParams InitializeParams) {
 			allowedFormats = append(allowedFormats, format)
 		}
 		if len(allowedFormats) > 0 {
-			s.SetAllowedFormats(allowedFormats)
+			clientFormats = allowedFormats
 		}
 	case string:
 		formats := strings.Split(v, ",")
@@ -714,13 +771,26 @@ func (s *Server) configureClientCapabilities(initParams InitializeParams) {
 			}
 		}
 		if len(allowedFormats) > 0 {
-			s.SetAllowedFormats(allowedFormats)
+			clientFormats = allowedFormats
+		}
+	}
+	if len(clientFormats) > 0 {
+		if cs != nil {
+			cs.setAllowedFormats(clientFormats)
+		}
+		if !s.multiClient.Load() {
+			s.SetAllowedFormats(clientFormats)
 		}
 	}
 
 	// Fall back to config if client didn't specify
-	if s.config != nil && len(s.config.MCPServer.Security.AllowedFormats) > 0 {
-		s.SetAllowedFormats(s.config.MCPServer.Security.AllowedFormats)
+	if cfg != nil && len(cfg.MCPServer.Security.AllowedFormats) > 0 {
+		if cs != nil {
+			cs.setAllowedFormats(cfg.MCPServer.Security.AllowedFormats)
+		}
+		if !s.multiClient.Load() {
+			s.SetAllowedFormats(cfg.MCPServer.Security.AllowedFormats)
+		}
 	}
 }
 
@@ -818,7 +888,11 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 	// Bootstrap CLI tools in parallel if enabled (and not in alias_mode: alias mode exposes only built-in tools)
 	if s.shouldBootstrapCLITools() {
 		executor.Execute(func() error {
-			if err := s.BootstrapCLITools(); err != nil {
+			bootstrapSecCtx := s.GetSecurityContext()
+			if bootstrapSecCtx == nil {
+				bootstrapSecCtx = secCtx
+			}
+			if err := bootstrapCLIToolsForServerWithConfig(s, s.rootCommand, bootstrapSecCtx, s.GetProjectRoot(), s.GetConfig()); err != nil {
 				if s.getTraceWriter() != nil {
 					logger := logging.GetLoggerFromProfile(DefaultLoggingProfile)
 					logging.Fluent(logger).Error("Failed to bootstrap CLI tools", err).

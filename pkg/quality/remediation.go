@@ -61,7 +61,7 @@ func FindingToRemediationBLI(finding metabolism.Finding, milestoneID string) (*R
 		objects.FieldKeyTitle:       fmt.Sprintf("State Invariant for %s", finding.ID),
 		objects.FieldKeyDescription: fmt.Sprintf("Static schema invariants and configuration adhere to %s requirements without regression, with documentation recorded in doc_entry knowledge base.", finding.Lens),
 		objects.FieldKeyCategory:    "acceptance",
-		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+		objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
 	}
 
 	critDyn := map[string]any{
@@ -70,7 +70,7 @@ func FindingToRemediationBLI(finding metabolism.Finding, milestoneID string) (*R
 		objects.FieldKeyTitle:       fmt.Sprintf("Dynamic Fix Verification for %s", finding.ID),
 		objects.FieldKeyDescription: fmt.Sprintf("Remediated code compiles and executes dynamic tests proving resolution of %s.", finding.Title),
 		objects.FieldKeyCategory:    "acceptance",
-		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+		objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
 	}
 
 	critAdv := map[string]any{
@@ -79,7 +79,7 @@ func FindingToRemediationBLI(finding metabolism.Finding, milestoneID string) (*R
 		objects.FieldKeyTitle:       fmt.Sprintf("Adversarial Regression Guard for %s", finding.ID),
 		objects.FieldKeyDescription: fmt.Sprintf("Adversarial inputs reproducing defect %s fail closed and prevent regression.", finding.ID),
 		objects.FieldKeyCategory:    "acceptance",
-		objects.FieldKeyStatus:      objects.ObjectStatusActive,
+		objects.FieldKeyStatus:      objects.ObjectStatusAwaitingVerification,
 	}
 
 	criteriaList := []map[string]any{critInv, critDyn, critAdv}

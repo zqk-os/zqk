@@ -56,34 +56,27 @@ func TestSystemCheck_ProgressUpdates_E2E(t *testing.T) {
 	}
 
 	// Set up isolated temp project environment including specs
-	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{})
+	env := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cmd.zqk.system.progress_e2e",
+		SeedSchemaPlane: true,
+	})
 	projectRoot := env.Root
 	t.Setenv(zqkenv.TestRoot().Name(), projectRoot)
 
-	// Copy required specs to the temp environment so the system check doesn't fail on missing schemas
-	_ = fileutil.EnsureDir(filepath.Join(projectRoot, paths.ProcessInternalDir))
-	_ = execwrap.Command("cp", "-r", filepath.Join(moduleRoot, paths.ProcessInternalObjectSpecsDir), filepath.Join(projectRoot, paths.ProcessInternalDir)).Run()
-	_ = execwrap.Command("cp", "-r", filepath.Join(moduleRoot, paths.ProcessInternalConfigsDir), filepath.Join(projectRoot, paths.ProcessInternalDir)).Run()
-	_ = execwrap.Command("cp", "-r", filepath.Join(moduleRoot, paths.ProcessInternalLifecyclesDir), filepath.Join(projectRoot, paths.ProcessInternalDir)).Run()
+	// Copy pipeline definitions and CLI specs so system check doesn't fail on missing schemas
+	_ = fileutil.EnsureDir(filepath.Join(projectRoot, paths.ProcessDir))
 	_ = execwrap.Command("cp", "-r", filepath.Join(moduleRoot, paths.ProcessDir, "pipeline_definitions"), filepath.Join(projectRoot, paths.ProcessDir)).Run()
 	_ = fileutil.EnsureDir(filepath.Join(projectRoot, paths.ProjectDataDir, filepath.Dir(paths.CLISpecsDir)))
-	_ = fileutil.EnsureDir(filepath.Join(projectRoot, paths.ProjectDataDir, paths.ProcessSubdir, "zqk_session"))
-	_ = fileutil.WriteFile(filepath.Join(projectRoot, paths.ProjectDataDir, "credentials"), []byte("ZQK-TEST-SESSION\n"), paths.FilePerm644)
-	_ = fileutil.WriteFile(filepath.Join(projectRoot, paths.ProjectDataDir, paths.ProcessSubdir, "zqk_session", "ZQK-TEST-SESSION.yaml"), []byte("id: ZQK-TEST-SESSION\nkind: zqk_session\nstatus: active\naccount_id: ACC-TEST-123\n"), paths.FilePerm644)
-
 	_ = execwrap.Command("cp", "-r", filepath.Join(moduleRoot, paths.ProjectDataDir, paths.CLISpecsDir), filepath.Join(projectRoot, paths.ProjectDataDir, filepath.Dir(paths.CLISpecsDir))).Run()
 
-	// Build the binary if needed (from module root so ./cmd/zqk resolves)
-	binaryPath := filepath.Join(moduleRoot, "bin", "zqk")
-	if _, err := fileutil.Stat(binaryPath); fileutil.IsNotExist(err) {
-		t.Logf("Binary not found at %s, building...", binaryPath)
-		buildCmd := execwrap.Command("go", "build", "-o", binaryPath, "./cmd/zqk")
-		buildCmd.Dir = moduleRoot
-		var buildStderr strings.Builder
-		buildCmd.Stderr = &buildStderr
-		if err := buildCmd.Run(); err != nil {
-			t.Fatalf("Failed to build binary: %v\nstderr:\n%s", err, buildStderr.String())
-		}
+	// Build binary into t.TempDir() so the repository tree stays clean
+	binaryPath := filepath.Join(t.TempDir(), "zqk")
+	buildCmd := execwrap.Command("go", "build", "-o", binaryPath, "./cmd/zqk")
+	buildCmd.Dir = moduleRoot
+	var buildStderr strings.Builder
+	buildCmd.Stderr = &buildStderr
+	if err := buildCmd.Run(); err != nil {
+		t.Fatalf("Failed to build binary: %v\nstderr:\n%s", err, buildStderr.String())
 	}
 
 	t.Run("DiscoveryPhaseProgress", func(t *testing.T) {
@@ -107,6 +100,7 @@ func testDiscoveryPhaseProgress(t *testing.T, binaryPath, projectRoot string) {
 	// Run system check (default waits for completion) with verbose output
 	cmd := testkit.ManagedCommand(t, ctx, binaryPath, "system", "check", "--verbose", "--timeout", "20s")
 	zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(projectRoot)
 
 	// Capture stderr separately (where progress messages should appear)
 	stderrPipe, err := cmd.StderrPipe()
@@ -249,6 +243,7 @@ func testValidationPhaseProgress(t *testing.T, binaryPath, projectRoot string) {
 
 	cmd := testkit.ManagedCommand(t, ctx, binaryPath, "system", "check", "--verbose", "--timeout", "30s")
 	zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(projectRoot)
 
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
@@ -360,6 +355,7 @@ func testFullCheckWithFollow(t *testing.T, binaryPath, projectRoot string) {
 
 	cmd := testkit.ManagedCommand(t, ctx, binaryPath, "system", "check", "--verbose", "--timeout", "30s")
 	zqkenv.WireExecForIsolatedProject(cmd, projectRoot)
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(projectRoot)
 
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {

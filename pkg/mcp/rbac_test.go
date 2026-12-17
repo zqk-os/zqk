@@ -38,9 +38,6 @@ func normalizeTestToolName(toolName string) string {
 
 // TestRBAC_RoleBasedCommandFiltering tests comprehensive role-based command filtering
 func TestRBAC_RoleBasedCommandFiltering(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createComprehensiveCommandTree()
 
@@ -163,9 +160,6 @@ func getCommandPaths(commands []*DiscoveredCommand) []string {
 
 // TestRBAC_PermissionBasedFiltering tests permission-based command filtering
 func TestRBAC_PermissionBasedFiltering(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createComprehensiveCommandTree()
 	allCommands := DiscoverCLICommands(rootCmd)
@@ -242,9 +236,6 @@ func TestRBAC_PermissionBasedFiltering(t *testing.T) {
 
 // TestRBAC_MCPToolRegistration tests MCP tool registration based on RBAC
 func TestRBAC_MCPToolRegistration(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createComprehensiveCommandTree()
 
@@ -342,9 +333,6 @@ func TestRBAC_MCPToolRegistration(t *testing.T) {
 
 // TestRBAC_SecurityContextInitialization tests security context initialization from MCP client info
 func TestRBAC_SecurityContextInitialization(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	tests := []struct {
 		name          string
@@ -472,9 +460,6 @@ func createTestServerConfig(exposedCommands, blockedCommands, writeOperations []
 
 // TestRBAC_ConfigBasedFiltering tests config-based command filtering
 func TestRBAC_ConfigBasedFiltering(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createComprehensiveCommandTree()
 	allCommands := DiscoverCLICommands(rootCmd)
@@ -580,9 +565,6 @@ func TestRBAC_ConfigBasedFiltering(t *testing.T) {
 
 // TestRBAC_EdgeCases tests edge cases and boundary conditions
 func TestRBAC_EdgeCases(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping CLI discovery test in short mode (can hang on parallel discovery)")
-	}
 	t.Parallel()
 	rootCmd := createComprehensiveCommandTree()
 	allCommands := DiscoverCLICommands(rootCmd)

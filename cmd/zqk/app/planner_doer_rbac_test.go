@@ -23,6 +23,8 @@ func TestINV_RBAC_PD_001_PlannerDoerSplit(t *testing.T) {
 	const (
 		doerACC     = "ACC-TEST-DOER-001"
 		plannerACC  = "ACC-TEST-PLAN-001"
+		doerKey     = "zqk_ak_rbac_doer_001"
+		plannerKey  = "zqk_ak_rbac_plan_001"
 		doerPersona = "PER-TEST-DOER"
 		planPersona = "PER-TEST-PLAN"
 	)
@@ -31,6 +33,8 @@ func TestINV_RBAC_PD_001_PlannerDoerSplit(t *testing.T) {
 	createSchemas(t, projectRoot)
 	writeBoundAccountFixture(t, projectRoot, doerACC, []string{"swarm_worker"}, doerPersona)
 	writeBoundAccountFixture(t, projectRoot, plannerACC, []string{"agent-cap-orchestrator"}, planPersona)
+	writeIssuedAPIKeyFixture(t, projectRoot, doerACC, "KEY-RBAC-DOER", doerKey)
+	writeIssuedAPIKeyFixture(t, projectRoot, plannerACC, "KEY-RBAC-PLAN", plannerKey)
 	// Second account overwrote index — fix by writing both into index.
 	writeDualAccountIndex(t, projectRoot, map[string]string{
 		doerACC:    "doerhash001",
@@ -46,7 +50,7 @@ func TestINV_RBAC_PD_001_PlannerDoerSplit(t *testing.T) {
 		cmd := &cobra.Command{Use: "test"}
 		home := t.TempDir()
 		t.Setenv(zqkenv.OSHome().Name(), home)
-		t.Setenv(zqkenv.APIKey().Name(), doerACC)
+		t.Setenv(zqkenv.APIKey().Name(), doerKey)
 		t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
 
 		if err := AuthMiddleware(cmd, projectRoot); err != nil {
@@ -80,7 +84,7 @@ func TestINV_RBAC_PD_001_PlannerDoerSplit(t *testing.T) {
 		cmd := &cobra.Command{Use: "test"}
 		home := t.TempDir()
 		t.Setenv(zqkenv.OSHome().Name(), home)
-		t.Setenv(zqkenv.APIKey().Name(), plannerACC)
+		t.Setenv(zqkenv.APIKey().Name(), plannerKey)
 		t.Setenv(zqkenv.TestBypassAuth().Name(), "0")
 
 		if err := AuthMiddleware(cmd, projectRoot); err != nil {

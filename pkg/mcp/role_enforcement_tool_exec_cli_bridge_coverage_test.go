@@ -57,12 +57,18 @@ func TestBatch4_ServerInitHelpers_ExtendedFlow(t *testing.T) {
 	}
 
 	// 4. MultiClient mode with trusted loopback adapter (e.g. ide-ide-proxy)
+	// Without token -> rejected; with verified token -> SystemAccountID
 	clientInfoLoop := map[string]any{}
 	initParamsLoop := InitializeParams{}
 	initParamsLoop.ClientInfo.Name = "ide-ide-proxy"
+	if _, _, err = server.handleAuthenticationFlow(ctx, "ide-ide-proxy", clientInfoLoop, initParamsLoop); err == nil {
+		t.Error("expected error for loopback adapter without token in multiClient mode")
+	}
+	server.SetLoopbackToken("batch4-loopback-secret")
+	initParamsLoop.Capabilities = map[string]any{clientInfoDaemonTok: "batch4-loopback-secret"}
 	resInfoLoop, accIDLoop, err := server.handleAuthenticationFlow(ctx, "ide-ide-proxy", clientInfoLoop, initParamsLoop)
 	if err != nil || accIDLoop != SystemAccountID {
-		t.Errorf("expected SystemAccountID for trusted loopback, got %s, %v", accIDLoop, err)
+		t.Errorf("expected SystemAccountID for trusted loopback with verified token, got %s, %v", accIDLoop, err)
 	}
 	_ = resInfoLoop
 

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 )
 
 // ClientConnection represents a connected client's transport information
@@ -16,6 +18,8 @@ type ClientConnection struct {
 	LastSeen time.Time
 	// Message queue for backpressure relief
 	Queue *MessageQueue
+	// SecCtx captures the connection's authenticated security context.
+	SecCtx *pkgctx.SecurityContext
 }
 
 // Tool represents an MCP tool that can be called

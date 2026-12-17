@@ -146,12 +146,9 @@ func HandleCreateObjectInteractive(ctx context.Context, server *Server, args map
 
 			// Use storage.Create() directly when storage provider is available
 			if server.storageProvider != nil {
-				secCtx, _ := server.secCtx.(*pkgctx.SecurityContext)
+				secCtx := server.effectiveSecurityContext(ctx)
 				if secCtx == nil {
-					secCtx, _ = server.secCtx.(*pkgctx.SecurityContext)
-					if secCtx == nil {
-						secCtx = pkgctx.NewSystemSecurityContext()
-					}
+					secCtx = pkgctx.NewSystemSecurityContext()
 				}
 				if err := server.storageProvider.Create(ctx, secCtx, instanceMap); err != nil {
 					return nil, errfmt.Newf("failed to create object").Wrap(err)
@@ -197,7 +194,7 @@ func HandleCreateObjectInteractive(ctx context.Context, server *Server, args map
 				return ExecuteCLICommandViaMCPWithContext(
 					ctx,
 					args,
-					server.secCtx.(*pkgctx.SecurityContext),
+					server.effectiveSecurityContext(ctx),
 					initCtx,
 				)
 			}, "interactive_create_object")
@@ -253,7 +250,7 @@ func HandleCreateObjectInteractive(ctx context.Context, server *Server, args map
 			return ExecuteCLICommandViaMCPWithContext(
 				ctx,
 				args,
-				server.secCtx.(*pkgctx.SecurityContext),
+				server.effectiveSecurityContext(ctx),
 				initCtx,
 			)
 		}, "interactive_create_object")

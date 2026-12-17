@@ -333,9 +333,9 @@ func (s *Server) validateCredentialsAndResolveAccount(ctx context.Context, clien
 		return "", nil, nil, errfmt.Errorf("project root not available")
 	}
 
-	// Check for keystore key ID authentication
+	// Check for keystore key ID authentication (requires verifying credential proof)
 	if keystoreKeyID, ok := clientInfo[clientInfoKeystoreKeyID].(string); ok && keystoreKeyID != emptyValue {
-		return s.validateKeystoreKey(ctx, keystoreKeyID, projectRoot)
+		return s.validateKeystoreKeyFromClient(ctx, keystoreKeyID, projectRoot, clientInfo, initParams...)
 	}
 
 	// Check for username/password authentication
@@ -419,18 +419,152 @@ func (s *Server) validateUsernamePassword(_ context.Context, username, password,
 	return accountID, roles, permissions, nil
 }
 
-// validateKeystoreKey validates a keystore key and resolves account
-// Note: This validates the key exists and is active, but does NOT validate the credential
-// Credential validation should happen when the key is used for authentication
+func lookupPasswordField(m map[string]any) string {
+	if m == nil {
+		return ""
+	}
+	for _, k := range [3]string{clientInfoPassword, "keystore_secret", "secret"} {
+		if val, ok := m[k].(string); ok && strings.TrimSpace(val) != emptyValue {
+			return val
+		}
+	}
+	return ""
+}
+
+func extractPasswordProof(clientInfo map[string]any, initParams ...InitializeParams) string {
+	if len(initParams) > 0 {
+		if v := lookupPasswordField(initParams[0].Capabilities); v != emptyValue {
+			return v
+		}
+	}
+	return lookupPasswordField(clientInfo)
+}
+
+func lookupAPIKeyField(m map[string]any) string {
+	if m == nil {
+		return ""
+	}
+	if v, ok := m[clientInfoPersonalAccessToken].(string); ok && strings.TrimSpace(v) != emptyValue {
+		return v
+	}
+	if v, ok := m["api_key"].(string); ok && strings.TrimSpace(v) != emptyValue {
+		return v
+	}
+	if v, ok := m["keystore_token"].(string); ok && strings.TrimSpace(v) != emptyValue {
+		return v
+	}
+	if v, ok := m["credential"].(string); ok && strings.TrimSpace(v) != emptyValue {
+		return v
+	}
+	if v, ok := m["token"].(string); ok && strings.TrimSpace(v) != emptyValue {
+		return v
+	}
+	if v, ok := m["keystore_secret"].(string); ok && strings.TrimSpace(v) != emptyValue {
+		return v
+	}
+	if v, ok := m["secret"].(string); ok && strings.TrimSpace(v) != emptyValue {
+		return v
+	}
+	return ""
+}
+
+func extractAPIKeyProof(clientInfo map[string]any, initParams ...InitializeParams) string {
+	if len(initParams) > 0 {
+		if v := lookupAPIKeyField(initParams[0].Capabilities); v != emptyValue {
+			return v
+		}
+	}
+	return lookupAPIKeyField(clientInfo)
+}
+
+// validateKeystoreKey fails closed unless a verifying credential proof is provided
+// via validateKeystoreAPIKey or validateKeystoreKeyFromClient. Key IDs alone are never sufficient.
 //
 //nolint:unparam // permissions return kept for interface consistency
-func (s *Server) validateKeystoreKey(_ context.Context, keyID, projectRoot string) (accountID string, roles, permissions []string, err error) {
-	// Load keystore entry directly (system can see all fields)
+func (s *Server) validateKeystoreKey(ctx context.Context, keyID, projectRoot string) (accountID string, roles, permissions []string, err error) {
+	return s.validateKeystoreAPIKey(ctx, keyID, "", projectRoot)
+}
+
+func (s *Server) loadKeystoreEntryChecked(keyID, projectRoot string) (map[string]any, error) {
 	keyEntry, err := s.loadKeystoreEntry(keyID, projectRoot)
 	if err != nil {
-		return "", nil, nil, errfmt.Newf("keystore key not found").Wrap(err)
+		return nil, errfmt.Newf("keystore key not found").Wrap(err)
+	}
+	return keyEntry, nil
+}
+
+// validateKeystoreKeyFromClient validates a keystore key using the proof matching the
+// stored key_type so password credentials never flow into API key hashing.
+func (s *Server) validateKeystoreKeyFromClient(_ context.Context, keyID, projectRoot string, clientInfo map[string]any, initParams ...InitializeParams) (accountID string, roles, permissions []string, err error) {
+	keyEntry, err := s.loadKeystoreEntryChecked(keyID, projectRoot)
+	if err != nil {
+		return "", nil, nil, err
 	}
 
+	keyType, _ := keyEntry[objects.FieldKeyKeyType].(string)
+	switch keyType {
+	case keyTypePassword:
+		passwordProof := extractPasswordProof(clientInfo, initParams...)
+		return s.verifyKeystorePasswordEntry(keyEntry, keyID, passwordProof, projectRoot)
+	case keyTypePersonalAccessToken, keyTypeAPIKey:
+		rawKey := extractAPIKeyProof(clientInfo, initParams...)
+		return s.verifyKeystoreAPIKeyEntry(keyEntry, keyID, rawKey, projectRoot)
+	default:
+		return "", nil, nil, errfmt.Errorf("unsupported keystore key type for authentication")
+	}
+}
+
+// validateKeystoreAPIKey validates an API key or PAT keystore entry using rawKey.
+//
+//nolint:unparam // permissions return kept for interface consistency
+func (s *Server) validateKeystoreAPIKey(_ context.Context, keyID, rawKey, projectRoot string) (accountID string, roles, permissions []string, err error) {
+	if strings.TrimSpace(rawKey) == emptyValue {
+		return "", nil, nil, errfmt.Errorf("credential proof required for keystore key authentication")
+	}
+
+	keyEntry, err := s.loadKeystoreEntryChecked(keyID, projectRoot)
+	if err != nil {
+		return "", nil, nil, err
+	}
+
+	keyType, _ := keyEntry[objects.FieldKeyKeyType].(string)
+	if keyType != keyTypePersonalAccessToken && keyType != keyTypeAPIKey {
+		return "", nil, nil, errfmt.Errorf("unsupported keystore key type for API key authentication")
+	}
+	return s.verifyKeystoreAPIKeyEntry(keyEntry, keyID, rawKey, projectRoot)
+}
+
+func (s *Server) verifyKeystorePasswordEntry(keyEntry map[string]any, keyID, passwordProof, projectRoot string) (accountID string, roles, permissions []string, err error) {
+	if strings.TrimSpace(passwordProof) == emptyValue {
+		return "", nil, nil, errfmt.Errorf("credential proof required for keystore key authentication")
+	}
+	storedHash, ok := keyEntry[objects.FieldKeyCredentialHash].(string)
+	if !ok || strings.TrimSpace(storedHash) == emptyValue {
+		return "", nil, nil, errfmt.Errorf("keystore key has no credential hash")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(storedHash), []byte(passwordProof)); err != nil {
+		return "", nil, nil, errfmt.Errorf("invalid keystore key credentials")
+	}
+	return s.finalizeKeystoreEntryAuth(keyEntry, keyID, projectRoot)
+}
+
+func (s *Server) verifyKeystoreAPIKeyEntry(keyEntry map[string]any, keyID, rawKey, projectRoot string) (accountID string, roles, permissions []string, err error) {
+	if strings.TrimSpace(rawKey) == emptyValue {
+		return "", nil, nil, errfmt.Errorf("credential proof required for keystore key authentication")
+	}
+	storedHash, ok := keyEntry[objects.FieldKeyCredentialHash].(string)
+	if !ok || strings.TrimSpace(storedHash) == emptyValue {
+		return "", nil, nil, errfmt.Errorf("keystore key has no credential hash")
+	}
+	normalized := normalizeCredentialHashForPAT(storedHash)
+	keyHashHex := authcred.NormalizeCredentialHash(authcred.HashAPIKey(rawKey))
+	if normalized == emptyValue || subtle.ConstantTimeCompare([]byte(normalized), []byte(keyHashHex)) != 1 {
+		return "", nil, nil, errfmt.Errorf("invalid keystore key credentials")
+	}
+	return s.finalizeKeystoreEntryAuth(keyEntry, keyID, projectRoot)
+}
+
+func (s *Server) finalizeKeystoreEntryAuth(keyEntry map[string]any, keyID, projectRoot string) (accountID string, roles, permissions []string, err error) {
 	// Check if key is revoked
 	if revoked, ok := keyEntry[objects.FieldKeyRevoked].(bool); ok && revoked {
 		return "", nil, nil, errfmt.Errorf("keystore key has been revoked")
@@ -438,8 +572,12 @@ func (s *Server) validateKeystoreKey(_ context.Context, keyID, projectRoot strin
 
 	// Check if key is expired
 	if expiresAt, ok := keyEntry[objects.FieldKeyExpiresAt].(string); ok && expiresAt != emptyValue {
-		expiresTime, err := time.Parse(time.RFC3339, expiresAt)
-		if err == nil && time.Now().UTC().After(expiresTime) {
+		expiresTime, parseErr := time.Parse(time.RFC3339Nano, expiresAt)
+		if parseErr == nil && time.Now().UTC().After(expiresTime) {
+			return "", nil, nil, errfmt.Errorf("keystore key has expired")
+		}
+	} else if expiresAtTime, ok := keyEntry[objects.FieldKeyExpiresAt].(time.Time); ok && !expiresAtTime.IsZero() {
+		if time.Now().UTC().After(expiresAtTime) {
 			return "", nil, nil, errfmt.Errorf("keystore key has expired")
 		}
 	}
@@ -698,6 +836,9 @@ func (s *Server) loadAccountRolesAndPermissions(accountID, projectRoot string) (
 	accountObj, err := s.loadAccountObject(accountID, projectRoot)
 	if err != nil {
 		return nil, nil, errfmt.Newf("failed to load account").Wrap(err)
+	}
+	if status, ok := accountObj[objects.FieldKeyStatus].(string); ok && status != emptyValue && status != objects.ObjectStatusActive {
+		return nil, nil, errfmt.Errorf("account is not active")
 	}
 	roles, permissions := extractRolesAndPermissions(accountObj)
 	return roles, permissions, nil

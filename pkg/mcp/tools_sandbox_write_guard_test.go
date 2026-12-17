@@ -125,6 +125,8 @@ func TestMCPWriteGuard_CodeExecAndTamperPathsBlocked(t *testing.T) {
 		".zqk/config/config.yaml",
 		".zqk/credentials",
 		".zqk/keystore/cred_signing.key",
+		".zqk/seating/credentials/seat.key",
+		".ZQK/Seating/credentials/seat.key",
 		"gc",
 	}
 
@@ -173,4 +175,103 @@ func TestMCPWriteGuard_SymlinkLoopBlocked(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "too many symlink hops")
+}
+
+func TestMCPGuard_FSEC007_CredentialReadsDenied(t *testing.T) {
+	t.Parallel()
+
+	projRoot := t.TempDir()
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(projRoot, ".zqk", "keystore"), paths.DirPerm700))
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(projRoot, ".zqk", "seating", "credentials"), paths.DirPerm700))
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(projRoot, ".zqk", "process"), paths.DirPerm755))
+	require.NoError(t, fileutil.MkdirAll(filepath.Join(projRoot, "pkg", "demo"), paths.DirPerm755))
+
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(projRoot, ".zqk", "credentials"), []byte("session-secret")))
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(projRoot, ".zqk", "keystore", "cred_signing.key"), []byte("signing-secret")))
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(projRoot, ".zqk", "seating", "credentials", "seat.key"), []byte("seat-secret")))
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(projRoot, ".zqk", "process", "goals.yaml"), []byte("id: GOAL-1\n")))
+	require.NoError(t, fileutil.WriteSecureFile(filepath.Join(projRoot, "pkg", "demo", "code.go"), []byte("package demo\n")))
+
+	// Symlinks pointing to sensitive credential files/dirs inside project root.
+	require.NoError(t, fileutil.Symlink(filepath.Join(".zqk", "keystore", "cred_signing.key"), filepath.Join(projRoot, "key_link")))
+	require.NoError(t, fileutil.Symlink(filepath.Join(".zqk", "seating"), filepath.Join(projRoot, "seat_dir")))
+	require.NoError(t, fileutil.Symlink(filepath.Join(".zqk", "seating", "missing.key"), filepath.Join(projRoot, "dangling_cred")))
+
+	srv := NewServer()
+	srv.SetProjectRoot(projRoot)
+	ctx := context.Background()
+
+	deniedReadPaths := []string{
+		".zqk/credentials",
+		".ZQK/CREDENTIALS",
+		"./.zqk/credentials",
+		".zqk/keystore/cred_signing.key",
+		".zqk/Keystore/cred_signing.key",
+		".zqk/seating/credentials/seat.key",
+		".zqk/Seating/credentials/seat.key",
+		"pkg/../.zqk/keystore/cred_signing.key",
+		filepath.Join(projRoot, ".zqk", "credentials"),
+		"key_link",
+		"seat_dir/credentials/seat.key",
+		"dangling_cred",
+	}
+
+	for _, rel := range deniedReadPaths {
+		t.Run("read_file_"+rel, func(t *testing.T) {
+			_, err := srv.handleAgentReadFileTool(ctx, map[string]any{objects.FieldKeyPath: rel})
+			require.Errorf(t, err, "expected read_file on %q to be denied", rel)
+			assert.Contains(t, err.Error(), "access denied")
+		})
+
+		t.Run("read_code_"+rel, func(t *testing.T) {
+			_, err := srv.handleAgentReadCodeTool(ctx, map[string]any{objects.FieldKeyPath: rel})
+			require.Errorf(t, err, "expected read_code on %q to be denied", rel)
+			assert.Contains(t, err.Error(), "access denied")
+		})
+	}
+
+	// Positive controls: legitimate workspace and non-secret .zqk/process reads still work.
+	res, err := srv.handleAgentReadFileTool(ctx, map[string]any{objects.FieldKeyPath: ".zqk/process/goals.yaml"})
+	require.NoError(t, err)
+	assert.Contains(t, res, "GOAL-1")
+
+	codeRes, err := srv.handleAgentReadCodeTool(ctx, map[string]any{objects.FieldKeyPath: "pkg/demo/code.go"})
+	require.NoError(t, err)
+	assert.Contains(t, codeRes, "package demo")
+
+	// Bash sandbox command paths must also block reading sensitive credential files/dirs.
+	deniedBashCmds := []string{
+		"cat .zqk/credentials",
+		"cat .ZQK/Credentials",
+		"head -n 1 .zqk/keystore/cred_signing.key",
+		"rg secret .zqk/seating",
+		"grep -r secret .zqk/seating/credentials",
+		"grep --file=.zqk/credentials secret pkg/demo/code.go",
+		"grep -f.zqk/credentials secret pkg/demo/code.go",
+		"cat pkg/../.zqk/keystore/cred_signing.key",
+		"cat key_link",
+		"cat seat_dir/credentials/seat.key",
+		"cat dangling_cred",
+	}
+	for _, cmd := range deniedBashCmds {
+		t.Run("bash_"+cmd, func(t *testing.T) {
+			_, err := srv.handleAgentExecuteBashTool(ctx, map[string]any{objects.FieldKeyCommand: cmd})
+			require.Errorf(t, err, "expected execute_bash %q to be denied", cmd)
+			assert.Contains(t, err.Error(), "access denied")
+		})
+	}
+
+	t.Run("bash_dir_seating_denied", func(t *testing.T) {
+		_, err := srv.handleAgentExecuteBashTool(ctx, map[string]any{
+			objects.FieldKeyCommand: "ls",
+			"dir":                   ".zqk/seating",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "access denied")
+	})
+
+	// Positive control: legitimate bash read commands still succeed.
+	bashRes, err := srv.handleAgentExecuteBashTool(ctx, map[string]any{objects.FieldKeyCommand: "cat pkg/demo/code.go"})
+	require.NoError(t, err)
+	assert.Contains(t, bashRes, "package demo")
 }

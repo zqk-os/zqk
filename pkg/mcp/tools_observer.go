@@ -142,6 +142,11 @@ func (s *Server) handleObserverSearchTool(ctx context.Context, args map[string]a
 }
 
 func (s *Server) handleObserverRegisterTool(ctx context.Context, args map[string]any) (any, error) {
+	secCtx := s.effectiveSecurityContext(ctx)
+	if !isCallerAdmin(secCtx) {
+		return nil, NewPermissionDeniedError(GetToolName(observerRegisterToolSuffix), "admin role required to register agents")
+	}
+
 	accountID, ok := args["account_id"].(string)
 	if !ok || accountID == "" {
 		return nil, fmt.Errorf("account_id is required")
@@ -161,7 +166,14 @@ func (s *Server) handleObserverRegisterTool(ctx context.Context, args map[string
 		profile = "ai-agent"
 	}
 
+	var projectRoot string
+	if s.initCtx != nil && s.initCtx.ProjectRoot != "" {
+		projectRoot = s.initCtx.ProjectRoot
+	}
+
+	s.configMu.Lock()
 	if s.config == nil {
+		s.configMu.Unlock()
 		return nil, fmt.Errorf("server configuration is not loaded")
 	}
 
@@ -176,11 +188,14 @@ func (s *Server) handleObserverRegisterTool(ctx context.Context, args map[string
 		Required:  false, // We auto register them, so not strictly required a priori? Actually, it's just registered.
 	}
 
-	if s.initCtx != nil && s.initCtx.ProjectRoot != "" {
-		err := SaveMCPConfig(s.initCtx.ProjectRoot, s.config)
-		if err != nil {
-			return nil, fmt.Errorf("failed to save config: %v", err)
-		}
+	var saveErr error
+	if projectRoot != "" {
+		saveErr = SaveMCPConfig(projectRoot, s.config)
+	}
+	s.configMu.Unlock()
+
+	if saveErr != nil {
+		return nil, fmt.Errorf("failed to save config: %v", saveErr)
 	}
 
 	return fmt.Sprintf("Successfully registered agent %s with roles %v and profile %s", accountID, roles, profile), nil

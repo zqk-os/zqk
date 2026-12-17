@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -139,13 +141,13 @@ func RegisterAgentExecutionTools(server *Server) {
 	// Expose via explicit brand prefix so it matches the config allowlist
 	server.RegisterTool(
 		GetToolName("execute_bash"),
-		"Executes an allowlisted bash command deterministically in the Quantum Sandbox with a 1-minute timeout. Use this for build, test, and version-control commands (e.g. 'go test ./pkg/...', 'make verify', 'git status'). Interpreters, shells, and network fetchers are refused.",
+		"Executes an allowlisted bash command deterministically in the Quantum Sandbox with a 1-minute timeout. Use this for build, test, and version-control commands (e.g. 'go test ./pkg/...', 'go build ./...', 'git status'). Interpreters, shells, make, and network fetchers are refused.",
 		map[string]any{
 			objects.FieldKeyType: "object",
 			"properties": map[string]any{
 				objects.FieldKeyCommand: map[string]any{
 					objects.FieldKeyType:        "string",
-					objects.FieldKeyDescription: "The command to run (e.g. 'go test ./pkg/mcp/...', 'git branch', 'make build')",
+					objects.FieldKeyDescription: "The command to run (e.g. 'go test ./pkg/mcp/...', 'git branch', 'go build ./cmd/zqk')",
 				},
 				"dir": map[string]any{
 					objects.FieldKeyType:        "string",
@@ -289,27 +291,42 @@ func isPermittedKernelDirInspectionSegment(segment string) bool {
 		return false
 	}
 
-	tokens := parseCommandTokens(segment)
+	envVars, tokens := parseCommandSegment(segment)
+	return isPermittedKernelDirInspectionTokens(envVars, tokens)
+}
+
+func isPermittedKernelDirInspectionTokens(envVars, tokens []string) bool {
+	if err := checkSandboxEnvAssignments(envVars); err != nil {
+		return false
+	}
 	if len(tokens) == 0 {
 		return true
 	}
 
-	baseExe := filepath.Base(tokens[0])
-	if slices.Contains(readOnlyKernelInspectionExecutables, baseExe) {
-		if baseExe == "find" {
-			for _, arg := range tokens[1:] {
-				lowerArg := strings.ToLower(arg)
-				if lowerArg == "-delete" || lowerArg == "-exec" || lowerArg == "-execdir" ||
-					lowerArg == "-ok" || lowerArg == "-okdir" ||
-					lowerArg == "-fls" || lowerArg == "-fprint" || lowerArg == "-fprint0" || lowerArg == "-fprintf" {
-					return false
-				}
+	executable := tokens[0]
+	if strings.ContainsAny(executable, "/\\") {
+		return false
+	}
+	if slices.Contains(readOnlyKernelInspectionExecutables, executable) {
+		if executable == sandboxExeFind {
+			if err := checkFindSandboxArgs(tokens); err != nil {
+				return false
+			}
+		}
+		if executable == sandboxExeRg {
+			if err := checkRgSandboxArgs(tokens); err != nil {
+				return false
+			}
+		}
+		if executable == sandboxExeSort {
+			if err := checkSortSandboxArgs(tokens); err != nil {
+				return false
 			}
 		}
 		return true
 	}
 
-	if baseExe == "git" {
+	if executable == sandboxExeGit {
 		hasReadOnlyCmd := false
 		for _, arg := range tokens[1:] {
 			lowerArg := strings.ToLower(arg)
@@ -318,6 +335,7 @@ func isPermittedKernelDirInspectionSegment(segment string) bool {
 				lowerArg == "--config-env" || strings.HasPrefix(lowerArg, "--config-env=") ||
 				lowerArg == "--exec-path" || strings.HasPrefix(lowerArg, "--exec-path=") ||
 				lowerArg == "--upload-pack" || strings.HasPrefix(lowerArg, "--upload-pack=") ||
+				lowerArg == "--receive-pack" || strings.HasPrefix(lowerArg, "--receive-pack=") ||
 				lowerArg == "--ext-diff" {
 				return false
 			}
@@ -346,13 +364,12 @@ func isGuardedKernelDirCommandPermitted(command string) bool {
 		return false
 	}
 
-	segments := splitShellSegments(command)
-	for _, segment := range segments {
-		trimmed := strings.TrimSpace(segment)
-		if trimmed == "" {
-			continue
-		}
-		if !isPermittedKernelDirInspectionSegment(trimmed) {
+	segments, err := parseSandboxCommand(command, true)
+	if err != nil {
+		return false
+	}
+	for _, seg := range segments {
+		if !isPermittedKernelDirInspectionTokens(seg.envVars, seg.tokens) {
 			return false
 		}
 	}
@@ -381,33 +398,51 @@ func readGuardedWorkspaceFile(path string) ([]byte, error) {
 }
 
 func readGuardedWorkspaceFileWithRoot(root, path string) ([]byte, error) {
+	if err := checkMCPSensitiveCredentialReadDenylist(path); err != nil {
+		return nil, err
+	}
+
 	resolvedPath, err := resolveSandboxPath(root, path)
 	if err != nil {
 		return nil, err
 	}
 
-	if root == "" || root == "." {
-		root = "."
-	}
-	absRoot, err := filepath.Abs(root)
+	absRoot, evalRoot, err := resolveSandboxRoots(root)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve project root: %w", err)
+		return nil, err
 	}
-	absRoot = filepath.Clean(absRoot)
 
 	if resolvedPath == absRoot {
 		return nil, fmt.Errorf("access denied: cannot read project root %q as a file", path)
 	}
 
-	evalRoot := absRoot
-	if ev, err := filepath.EvalSymlinks(absRoot); err == nil {
-		evalRoot = ev
+	if rel, err := filepath.Rel(absRoot, resolvedPath); err == nil {
+		if err := checkMCPSensitiveCredentialReadDenylist(rel); err != nil {
+			return nil, err
+		}
+	}
+
+	finalTarget, err := resolveTargetPathWithSymlinks(resolvedPath)
+	if err != nil {
+		return nil, err
+	}
+	if finalTarget == evalRoot {
+		return nil, fmt.Errorf("access denied: cannot read project root %q as a file", path)
+	}
+	if !paths.UnderProjectRoot(evalRoot, finalTarget) {
+		return nil, fmt.Errorf("access denied: file symlink traversal outside project root")
+	}
+	if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, finalTarget); err != nil {
+		return nil, err
 	}
 
 	evalPath, evalErr := filepath.EvalSymlinks(resolvedPath)
 	if evalErr == nil {
 		if !paths.UnderProjectRoot(evalRoot, evalPath) {
 			return nil, fmt.Errorf("access denied: file symlink traversal outside project root")
+		}
+		if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, evalPath); err != nil {
+			return nil, err
 		}
 	} else if !fileutil.IsNotExist(evalErr) {
 		return nil, fmt.Errorf("failed to evaluate symlinks for file %q: %w", resolvedPath, evalErr)
@@ -632,7 +667,8 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 		return nil, err
 	}
 
-	if err := checkSandboxAllowlist(command); err != nil {
+	segments, err := parseAndValidateSandboxAllowlist(command)
+	if err != nil {
 		return nil, err
 	}
 
@@ -640,9 +676,19 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 	dir := ""
 	var fallbackMsg string
 	if rawDir, ok := args["dir"].(string); ok && rawDir != "" {
+		if err := checkMCPSensitiveCredentialReadDenylist(rawDir); err != nil {
+			return nil, err
+		}
 		resolvedDir, err := resolveSandboxPath(sandboxRoot, rawDir)
 		if err != nil {
 			return nil, fmt.Errorf("access denied: path %q escapes project root", rawDir)
+		}
+		absRoot, evalRoot, rootErr := resolveSandboxRoots(sandboxRoot)
+		if rootErr != nil {
+			return nil, rootErr
+		}
+		if err := checkResolvedPathsAgainstCredentialDenylist(absRoot, evalRoot, resolvedDir); err != nil {
+			return nil, err
 		}
 		if _, err := fileutil.Stat(resolvedDir); err == nil {
 			dir = resolvedDir
@@ -683,22 +729,19 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 	execCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 	defer cancel()
 
-	cmd := execwrap.CommandContext(execCtx, "bash", "-c", command)
-	cmd.Env = sandboxedBashEnv(os.Environ())
+	workDir := ""
 	if dir != "" {
-		cmd.Dir = dir
+		workDir = dir
 	} else if sandboxRoot != "" && sandboxRoot != "." {
-		cmd.Dir = sandboxRoot
+		workDir = sandboxRoot
 	}
 
 	var stdout, stderr bytes.Buffer
 	if fallbackMsg != "" {
 		stderr.WriteString(fallbackMsg)
 	}
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
 
-	err := cmd.Run()
+	err = executeSandboxSegments(execCtx, segments, sandboxedBashEnv(os.Environ()), workDir, &stdout, &stderr)
 
 	result := map[string]any{
 		"stdout": stdout.String(),
@@ -725,4 +768,154 @@ func (s *Server) handleAgentExecuteBashTool(ctx context.Context, args map[string
 	}
 
 	return strings.Join(out, "\n"), nil
+}
+
+// executeSandboxSegments runs validated command segments directly via execwrap.CommandContext
+// without invoking a shell, eliminating bash -c parser differentials, globbing, and expansions.
+func executeSandboxSegments(
+	ctx context.Context,
+	segments []sandboxCommandSegment,
+	baseEnv []string,
+	workDir string,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	shouldRun := true
+	var lastErr error
+
+	for i := 0; i < len(segments); {
+		j := i
+		for j < len(segments)-1 && segments[j].nextOp == opPipe {
+			j++
+		}
+		pipeline := segments[i : j+1]
+		afterOp := segments[j].nextOp
+		i = j + 1
+
+		if shouldRun {
+			lastErr = runSandboxPipeline(ctx, pipeline, baseEnv, workDir, stdout, stderr)
+		}
+
+		switch afterOp {
+		case opAnd:
+			shouldRun = lastErr == nil
+		case opOr:
+			shouldRun = lastErr != nil
+		default:
+			shouldRun = true
+		}
+	}
+
+	return lastErr
+}
+
+func runSandboxPipeline(
+	ctx context.Context,
+	pipeline []sandboxCommandSegment,
+	baseEnv []string,
+	workDir string,
+	stdout io.Writer,
+	stderr io.Writer,
+) error {
+	if len(pipeline) == 0 {
+		return nil
+	}
+	if len(pipeline) == 1 {
+		seg := pipeline[0]
+		if len(seg.tokens) == 0 {
+			return nil
+		}
+		cmd := execwrap.CommandContext(ctx, seg.tokens[0], seg.tokens[1:]...)
+		cmd.Env = append(slices.Clone(baseEnv), seg.envVars...)
+		if workDir != "" {
+			cmd.Dir = workDir
+		}
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		return cmd.Run()
+	}
+
+	cmds := make([]*exec.Cmd, 0, len(pipeline))
+	stageErrs := make([]bytes.Buffer, len(pipeline))
+	readEnds := make([]*os.File, len(pipeline))
+	writeEnds := make([]*os.File, len(pipeline))
+
+	closeAllPipes := func() {
+		for idx := range pipeline {
+			if readEnds[idx] != nil {
+				_ = readEnds[idx].Close()
+				readEnds[idx] = nil
+			}
+			if writeEnds[idx] != nil {
+				_ = writeEnds[idx].Close()
+				writeEnds[idx] = nil
+			}
+		}
+	}
+
+	for idx, seg := range pipeline {
+		if len(seg.tokens) == 0 {
+			closeAllPipes()
+			return fmt.Errorf("%s: empty command in pipeline", sandboxDenyPrefix)
+		}
+		cmd := execwrap.CommandContext(ctx, seg.tokens[0], seg.tokens[1:]...)
+		cmd.Env = append(slices.Clone(baseEnv), seg.envVars...)
+		if workDir != "" {
+			cmd.Dir = workDir
+		}
+		cmd.Stderr = &stageErrs[idx]
+
+		if idx > 0 {
+			cmd.Stdin = readEnds[idx]
+		}
+		if idx < len(pipeline)-1 {
+			r, w, err := os.Pipe()
+			if err != nil {
+				closeAllPipes()
+				return fmt.Errorf("failed to create pipeline pipe: %w", err)
+			}
+			writeEnds[idx] = w
+			readEnds[idx+1] = r
+			cmd.Stdout = w
+		} else {
+			cmd.Stdout = stdout
+		}
+		cmds = append(cmds, cmd)
+	}
+
+	started := make([]*exec.Cmd, 0, len(cmds))
+	for idx, cmd := range cmds {
+		if err := cmd.Start(); err != nil {
+			closeAllPipes()
+			for _, startedCmd := range started {
+				if startedCmd.Process != nil {
+					_ = startedCmd.Process.Kill()
+				}
+				_ = startedCmd.Wait()
+			}
+			return err
+		}
+		started = append(started, cmd)
+		if writeEnds[idx] != nil {
+			_ = writeEnds[idx].Close()
+			writeEnds[idx] = nil
+		}
+		if readEnds[idx] != nil {
+			_ = readEnds[idx].Close()
+			readEnds[idx] = nil
+		}
+	}
+
+	var lastErr error
+	for _, cmd := range started {
+		if err := cmd.Wait(); err != nil {
+			lastErr = err
+		}
+	}
+	for idx := range started {
+		if stageErrs[idx].Len() > 0 && stderr != nil {
+			_, _ = stderr.Write(stageErrs[idx].Bytes())
+		}
+	}
+	return lastErr
 }

@@ -9,16 +9,22 @@ import (
 
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
+	"github.com/zqk-os/zqk/pkg/objectidcache"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/storage"
+	"github.com/zqk-os/zqk/pkg/testkit"
 	"github.com/zqk-os/zqk/pkg/validation"
 )
 
 func TestInProcessWarmCheckBenchmark(t *testing.T) {
-	projectRoot := cli.ResolveProjectRoot(".")
-	if projectRoot == "" {
-		t.Fatalf("failed to resolve project root")
-	}
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "cmd.zqk.system.inprocess_bench",
+		SeedSchemaPlane: true,
+	})
+	projectRoot := proj.Root
+	t.Cleanup(func() {
+		objectidcache.TeardownObjectIDCacheTestRoot(projectRoot)
+	})
 
 	loadCtx := pkgctx.NewSystemContext()
 

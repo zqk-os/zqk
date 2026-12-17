@@ -130,16 +130,20 @@ func TestDefectRemediationCycle42_OperationalDynamicProof(t *testing.T) {
 }
 
 func verifyGH944OperationalTemplateOmission(t *testing.T, repoRoot string) {
-	binZqk := filepath.Join(repoRoot, "bin", "zqk")
-	if !fileutil.IsRegularFile(binZqk) {
-		buildCmd := testkit.ManagedCommand(t, t.Context(), "go", "build", "-o", binZqk, "./cmd/zqk")
-		buildCmd.Dir = repoRoot
-		buildOut, buildErr := buildCmd.CombinedOutput()
-		require.NoError(t, buildErr, "failed to build bin/zqk: %s", string(buildOut))
-	}
+	proj := testkit.PrepareIsolatedTempProject(t, &testkit.IsolatedTempProjectOptions{
+		Kind:            "pkg.community.gh944",
+		SeedSchemaPlane: true,
+	})
+
+	binZqk := filepath.Join(t.TempDir(), "zqk")
+	buildCmd := testkit.ManagedCommand(t, t.Context(), "go", "build", "-o", binZqk, "./cmd/zqk")
+	buildCmd.Dir = repoRoot
+	buildOut, buildErr := buildCmd.CombinedOutput()
+	require.NoError(t, buildErr, "failed to build zqk: %s", string(buildOut))
 
 	cmd := testkit.ManagedCommand(t, t.Context(), binZqk, "object", "template", "backlog_item")
-	zqkenv.WireExecForIsolatedProject(cmd, repoRoot)
+	zqkenv.WireExecForIsolatedProject(cmd, proj.Root)
+	cmd.Env = testkit.SubprocessEnvWithHarnessKey(proj.Root, "HOME="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "object template backlog_item must succeed: %s", string(out))
 

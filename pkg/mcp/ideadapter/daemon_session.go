@@ -216,9 +216,17 @@ func (s *daemonSession) failPending() {
 }
 
 func (s *daemonSession) initialize(ctx context.Context) error {
+	caps := map[string]any{}
+	tok := strings.TrimSpace(s.cfg.DaemonToken)
+	if tok == "" && s.cfg.ProjectRoot != "" {
+		tok = mcp.ReadLoopbackDaemonToken(s.cfg.ProjectRoot)
+	}
+	if tok != "" {
+		caps["daemon_token"] = tok
+	}
 	params := map[string]any{
 		wireProtocolVersion:          defaultProtocolVersion,
-		objects.FieldKeyCapabilities: map[string]any{},
+		objects.FieldKeyCapabilities: caps,
 		wireClientInfo: map[string]any{
 			objects.FieldKeyName:    s.cfg.ClientInfoName,
 			objects.FieldKeyVersion: s.cfg.ClientInfoVersion,

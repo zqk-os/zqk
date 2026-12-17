@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/objects"
 	"github.com/zqk-os/zqk/pkg/paths"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
@@ -55,6 +56,7 @@ func TestRegisterObserverTools_exposesSearch(t *testing.T) {
 func TestHandleObserverRegisterTool(t *testing.T) {
 	s := NewServer()
 	s.config = &ServerConfig{}
+	adminCtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewSystemSecurityContext())
 
 	args := map[string]any{
 		"account_id": "ACC-12345",
@@ -62,7 +64,7 @@ func TestHandleObserverRegisterTool(t *testing.T) {
 		"profile":    "mcp",
 	}
 
-	got, err := s.handleObserverRegisterTool(context.Background(), args)
+	got, err := s.handleObserverRegisterTool(adminCtx, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,4 +125,57 @@ func TestHandleObserverRequestGuidance(t *testing.T) {
 	if !strings.Contains(text, "docs/eval/*.md") {
 		t.Errorf("missing deliverable guidance in %s", text)
 	}
+}
+
+func TestHandleObserverRegisterTool_DeniesUnprivilegedCaller(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	args := map[string]any{
+		"account_id": "ACC-EVIL-ADMIN",
+		"roles":      []any{"admin"},
+		"profile":    "mcp",
+	}
+
+	t.Run("nil security context denied", func(t *testing.T) {
+		s := NewServer()
+		s.SetProjectRoot(root)
+		s.config = &ServerConfig{}
+		if _, err := s.handleObserverRegisterTool(context.Background(), args); err == nil {
+			t.Fatal("F-SEC-005: nil security context must not be allowed to register agents")
+		}
+		if _, exists := s.config.MCPServer.Security.AgentRegistry["ACC-EVIL-ADMIN"]; exists {
+			t.Fatal("unprivileged caller mutated AgentRegistry")
+		}
+		if fileutil.Exists(paths.MCPConfigPath(root)) {
+			t.Fatal("unprivileged caller wrote .zqk/mcp/config.yaml")
+		}
+	})
+
+	t.Run("viewer role denied", func(t *testing.T) {
+		s := NewServer()
+		s.SetProjectRoot(root)
+		s.config = &ServerConfig{}
+		viewerCtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewSecurityContext("ACC-VIEWER", []string{"viewer"}, []string{"read:*"}))
+		if _, err := s.handleObserverRegisterTool(viewerCtx, args); err == nil {
+			t.Fatal("F-SEC-005: viewer role must not be allowed to register agents")
+		}
+		if _, exists := s.config.MCPServer.Security.AgentRegistry["ACC-EVIL-ADMIN"]; exists {
+			t.Fatal("viewer caller mutated AgentRegistry")
+		}
+	})
+
+	t.Run("developer role denied even in multiClient with system s.secCtx", func(t *testing.T) {
+		s := NewServer()
+		s.SetProjectRoot(root)
+		s.multiClient.Store(true)
+		s.SetSecurityContext(pkgctx.NewSystemSecurityContext())
+		s.config = &ServerConfig{}
+		devCtx := pkgctx.WithSecurityContext(context.Background(), pkgctx.NewSecurityContext("ACC-DEV", []string{"developer"}, []string{"read:*", "write:*"}))
+		if _, err := s.handleObserverRegisterTool(devCtx, args); err == nil {
+			t.Fatal("F-SEC-005/F-SEC-001: developer in multiClient must not inherit server s.secCtx")
+		}
+		if _, exists := s.config.MCPServer.Security.AgentRegistry["ACC-EVIL-ADMIN"]; exists {
+			t.Fatal("developer caller mutated AgentRegistry")
+		}
+	})
 }

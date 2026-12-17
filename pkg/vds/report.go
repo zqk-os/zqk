@@ -103,6 +103,12 @@ func RenderAgentBrief(r *Report) string {
 	for _, c := range r.Culture {
 		fmt.Fprintf(&b, "- %s\n", c)
 	}
+	if len(r.Warnings) > 0 {
+		b.WriteString("\n## Warnings\n")
+		for _, w := range r.Warnings {
+			fmt.Fprintf(&b, "- %s\n", w)
+		}
+	}
 	b.WriteString("\n## Chunks\n")
 	for _, ch := range r.Chunks {
 		fmt.Fprintf(&b, "\n### `%s` — %s — **%s**\n", ch.ChunkID, ch.Stage, ch.Verdict)
@@ -124,7 +130,7 @@ func RenderAgentBrief(r *Report) string {
 			}
 		}
 	}
-	if len(r.NextActions) > 0 && r.Verdict == "FAIL" {
+	if len(r.NextActions) > 0 && (r.Verdict == VerdictFail || r.Verdict == VerdictPassEvidenceOnly) {
 		b.WriteString("\n## Global next\n")
 		for _, a := range r.NextActions {
 			fmt.Fprintf(&b, "- %s\n", a)

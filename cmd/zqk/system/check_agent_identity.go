@@ -121,6 +121,17 @@ func checkAgentHostWriteStarAccounts(ctx context.Context, projectRoot string, sp
 				if !isActiveAgentSession(sess) {
 					continue
 				}
+				// Re-read by ID so stale secondary status indexes cannot false-positive
+				// completed agent_worker sessions as still active (blocks pre-commit on exit 3).
+				sessID := objects.GetString(sess, objects.FieldKeyID)
+				if sessID != emptyValue {
+					if fresh, rerr := sp.Read(ctx, secCtx, sessID); rerr == nil && fresh != nil {
+						sess = fresh
+					}
+				}
+				if !isActiveAgentSession(sess) {
+					continue
+				}
 				accID := objects.GetString(sess, objects.FieldKeyAccountID)
 				if reason := accountHasWriteStar(ctx, accID, sp); reason != emptyValue {
 					flaggedAccounts[accID] = reason

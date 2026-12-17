@@ -15,7 +15,6 @@ import (
 	"github.com/zqk-os/zqk/pkg/concurrency"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
-	"github.com/zqk-os/zqk/pkg/nildecode"
 	"github.com/zqk-os/zqk/pkg/objects"
 )
 
@@ -76,7 +75,8 @@ type Server struct {
 	// Storage provider for loading MCP specs from system objects
 	storageProvider StorageProvider // StorageProvider interface (avoids import cycle)
 	// Allowed formats for this client (restricts output format)
-	allowedFormats []string // Formats this client is allowed to use (empty = all allowed)
+	allowedFormatsMu sync.RWMutex
+	allowedFormats   []string // Formats this client is allowed to use (empty = all allowed)
 	// Event emitter for notifications/subscriptions
 	eventEmitterMu sync.RWMutex
 	eventEmitter   *EventEmitter
@@ -151,6 +151,11 @@ type Server struct {
 	mcpSpecDefault    atomic.Int32
 
 	serverInitOnce sync.Once
+	// registerToolsMu serializes first-time tool/resource registration across concurrent multiClient initializes.
+	registerToolsMu sync.Mutex
+	// loopbackToken holds the per-server daemon loopback secret for verified internal adapters.
+	loopbackTokenMu sync.RWMutex
+	loopbackToken   string
 }
 
 // GetServerStats returns lifetime counters for requests handled, server errors, and shutdowns initiated.
@@ -330,6 +335,88 @@ func (s *Server) GetSecurityContext() any {
 	return s.secCtx
 }
 
+// SetLoopbackToken sets the secret token required for internal loopback adapters
+// in multiClient TCP/TLS mode.
+func (s *Server) SetLoopbackToken(token string) {
+	s.loopbackTokenMu.Lock()
+	defer s.loopbackTokenMu.Unlock()
+	s.loopbackToken = strings.TrimSpace(token)
+}
+
+// LoopbackToken returns the server's configured loopback adapter token, if any.
+func (s *Server) LoopbackToken() string {
+	s.loopbackTokenMu.RLock()
+	defer s.loopbackTokenMu.RUnlock()
+	return s.loopbackToken
+}
+
+// effectiveSecurityContext resolves the SecurityContext for the current request.
+// In multiClient mode, it resolves exclusively from per-connection ctx/state
+// and never falls back to the shared Server.secCtx.
+func (s *Server) effectiveSecurityContext(ctx context.Context) *pkgctx.SecurityContext {
+	if sc := pkgctx.GetSecurityContext(ctx); sc != nil {
+		return sc
+	}
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		if sc := cs.getSecurityContext(); sc != nil {
+			return sc
+		}
+	}
+	if s != nil && !s.multiClient.Load() {
+		if sc, ok := s.GetSecurityContext().(*pkgctx.SecurityContext); ok {
+			return sc
+		}
+	}
+	return nil
+}
+
+func (s *Server) effectiveAllowedFormats(ctx context.Context) []string {
+	if s == nil {
+		return nil
+	}
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		if formats := cs.getAllowedFormats(); len(formats) > 0 {
+			return formats
+		}
+	}
+	if !s.multiClient.Load() {
+		return s.GetAllowedFormats()
+	}
+	if cfg := s.GetConfig(); cfg != nil && len(cfg.MCPServer.Security.AllowedFormats) > 0 {
+		return cfg.MCPServer.Security.AllowedFormats
+	}
+	return nil
+}
+
+func (s *Server) effectiveClientID(ctx context.Context) string {
+	if cs := getMCPConnectionState(ctx); cs != nil {
+		if cid := cs.getClientID(); cid != "" {
+			return cid
+		}
+	}
+	if s == nil {
+		return ""
+	}
+	s.clientIDMu.RLock()
+	defer s.clientIDMu.RUnlock()
+	return s.clientID
+}
+
+func isCallerAdmin(secCtx *pkgctx.SecurityContext) bool {
+	if secCtx == nil {
+		return false
+	}
+	if pkgctx.IsSystemAccount(secCtx.AccountID) {
+		return true
+	}
+	for _, r := range secCtx.Roles {
+		if r == "admin" {
+			return true
+		}
+	}
+	return false
+}
+
 // SetStorageProvider sets the storage provider for loading MCP specs from system objects
 // This allows the server to discover and load specs using existing CLI/storage infrastructure
 // instead of hardcoding file paths
@@ -489,12 +576,23 @@ func (s *Server) SetSpecAccessControl(sac any) {
 // SetAllowedFormats sets the allowed output formats for this client
 // If empty, all formats are allowed. If non-empty, only listed formats are allowed.
 func (s *Server) SetAllowedFormats(formats []string) {
-	s.allowedFormats = formats
+	s.allowedFormatsMu.Lock()
+	defer s.allowedFormatsMu.Unlock()
+	if formats == nil {
+		s.allowedFormats = nil
+		return
+	}
+	s.allowedFormats = append([]string(nil), formats...)
 }
 
 // GetAllowedFormats returns the allowed output formats for this client
 func (s *Server) GetAllowedFormats() []string {
-	return s.allowedFormats
+	s.allowedFormatsMu.RLock()
+	defer s.allowedFormatsMu.RUnlock()
+	if s.allowedFormats == nil {
+		return nil
+	}
+	return append([]string(nil), s.allowedFormats...)
 }
 
 // CheckFormatPermission checks if a format is allowed for the current security context
@@ -503,10 +601,8 @@ func (s *Server) GetAllowedFormats() []string {
 func (s *Server) CheckFormatPermission(ctx context.Context, format string) (bool, string) {
 	// Get permission cache and security context
 	permissionCache := s.permissionCache
-	secCtx := s.secCtx
-
-	secCtxTyped, ok := nildecode.DecodeNonNilPayload[*pkgctx.SecurityContext](secCtx)
-	if !ok {
+	secCtxTyped := s.effectiveSecurityContext(ctx)
+	if secCtxTyped == nil {
 		return false, "no security context"
 	}
 
@@ -520,9 +616,10 @@ func (s *Server) CheckFormatPermission(ctx context.Context, format string) (bool
 	}
 
 	// Check client-level format restrictions first (most restrictive)
-	if len(s.allowedFormats) > 0 {
-		if !slices.Contains(s.allowedFormats, format) {
-			return false, fmt.Sprintf("format '%s' not allowed for this client (allowed: %v)", format, s.allowedFormats)
+	allowedFormats := s.effectiveAllowedFormats(ctx)
+	if len(allowedFormats) > 0 {
+		if !slices.Contains(allowedFormats, format) {
+			return false, fmt.Sprintf("format '%s' not allowed for this client (allowed: %v)", format, allowedFormats)
 		}
 	}
 

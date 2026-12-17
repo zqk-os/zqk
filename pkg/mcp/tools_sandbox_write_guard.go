@@ -17,6 +17,15 @@ type deniedWritePathRule struct {
 	reason string
 }
 
+// mcpDeniedCredentialPaths enumerates workspace-relative sensitive credential and key paths
+// that workspace agent tools (read_file, read_code, write_file, write_code, and execute_bash)
+// must never read or overwrite, matched case-insensitively before and after symlink resolution.
+var mcpDeniedCredentialPaths = []deniedWritePathRule{
+	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.CredentialsFile)), reason: "project credentials are protected"},
+	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "keystore")), reason: "project keystore is protected"},
+	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "seating")), reason: "seat credentials are protected"},
+}
+
 // mcpDeniedWritePaths enumerates workspace-relative paths that MCP write tools
 // (zqk_write_file, zqk_write_code) must never overwrite, matched case-insensitively
 // both before and after symlink resolution (issues #1842, #1843).
@@ -34,29 +43,52 @@ var mcpDeniedWritePaths = []deniedWritePathRule{
 	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "cli", "specs")), reason: "kernel CLI command specs are protected"},
 	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "ides")), reason: "IDE integration configs are protected"},
 	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "config")), reason: "kernel configuration is protected"},
-	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, paths.CredentialsFile)), reason: "project credentials are protected"},
-	{prefix: filepath.ToSlash(filepath.Join(paths.ProjectDataDir, "keystore")), reason: "project keystore is protected"},
+}
+
+func matchDeniedPathRule(relPath string, rules []deniedWritePathRule) (deniedWritePathRule, bool) {
+	normalized := strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")
+	clean := filepath.ToSlash(filepath.Clean(normalized))
+	clean = strings.TrimPrefix(clean, "./")
+	clean = strings.TrimPrefix(clean, "/")
+	lower := strings.ToLower(clean)
+	if lower == "" || lower == "." {
+		return deniedWritePathRule{}, false
+	}
+
+	for _, rule := range rules {
+		denied := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rule.prefix)), "./"))
+		if lower == denied || strings.HasPrefix(lower, denied+"/") {
+			return rule, true
+		}
+	}
+	return deniedWritePathRule{}, false
 }
 
 // checkMCPWritePathDenylist rejects workspace-relative paths that target guarded
 // kernel directories or high-risk code-execution/tamper paths, using case-insensitive
 // segment matching to prevent bypasses on case-insensitive filesystems (APFS/NTFS).
 func checkMCPWritePathDenylist(relPath string) error {
-	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(relPath)))
-	clean = strings.TrimPrefix(clean, "./")
-	clean = strings.TrimPrefix(clean, "/")
-	lower := strings.ToLower(clean)
-	if lower == "" || lower == "." {
-		return nil
+	if rule, ok := matchDeniedPathRule(relPath, mcpDeniedCredentialPaths); ok {
+		return fmt.Errorf("access denied: MCP write tools cannot modify protected path %q (%s)", relPath, rule.reason)
 	}
-
-	for _, rule := range mcpDeniedWritePaths {
-		denied := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rule.prefix)), "./"))
-		if lower == denied || strings.HasPrefix(lower, denied+"/") {
-			return fmt.Errorf("access denied: MCP write tools cannot modify protected path %q (%s)", relPath, rule.reason)
-		}
+	if rule, ok := matchDeniedPathRule(relPath, mcpDeniedWritePaths); ok {
+		return fmt.Errorf("access denied: MCP write tools cannot modify protected path %q (%s)", relPath, rule.reason)
 	}
 	return nil
+}
+
+// checkMCPReadPathDenylist rejects workspace-relative paths targeting sensitive
+// credential or private key material (.zqk/credentials, .zqk/keystore, .zqk/seating).
+func checkMCPReadPathDenylist(relPath string) error {
+	if rule, ok := matchDeniedPathRule(relPath, mcpDeniedCredentialPaths); ok {
+		return fmt.Errorf("access denied: workspace tools cannot read sensitive credential path %q (%s)", relPath, rule.reason)
+	}
+	return nil
+}
+
+// checkMCPSensitiveCredentialReadDenylist delegates to checkMCPReadPathDenylist.
+func checkMCPSensitiveCredentialReadDenylist(relPath string) error {
+	return checkMCPReadPathDenylist(relPath)
 }
 
 // resolveTargetPathWithSymlinks resolves absPath to its real filesystem target even when

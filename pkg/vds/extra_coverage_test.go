@@ -425,8 +425,8 @@ func TestPredicatesExtended_Coverage(t *testing.T) {
 	}
 
 	res = EvalPredicate(ctx, "command_exit_code:echo ok", Chunk{}, EvalOptions{RunCommands: false})
-	if !res.OK || !res.Skipped {
-		t.Fatalf("expected skipped when RunCommands=false, got %+v", res)
+	if res.OK || !res.Skipped {
+		t.Fatalf("expected fail-closed with Skipped=true when RunCommands=false, got %+v", res)
 	}
 
 	res = EvalPredicate(ctx, "command_exit_code:exit 0", Chunk{}, EvalOptions{
@@ -589,10 +589,18 @@ func Good() string {
 		t.Fatalf("expected unknown constraint, got %+v", res)
 	}
 
-	// 7. Standard checks pass
+	// 7. Standard checks pass: fail-closed when RunCommands=false; verifies lint + test evidence when RunCommands=true.
 	res = EvalPredicate(ctx, "standard_checks_pass", Chunk{}, EvalOptions{})
-	if !res.OK || res.Detail != "standard checks pass" {
-		t.Fatalf("expected standard checks pass, got %+v", res)
+	if res.OK {
+		t.Fatalf("expected empty chunk standard_checks_pass to fail closed, got %+v", res)
+	}
+	res = EvalPredicate(ctx, "standard_checks_pass", Chunk{EvidenceRefs: []string{"go test ./..."}}, EvalOptions{RunCommands: false})
+	if res.OK || !res.Skipped {
+		t.Fatalf("expected standard_checks_pass with RunCommands=false to fail closed, got %+v", res)
+	}
+	res = EvalPredicate(ctx, "standard_checks_pass", Chunk{EvidenceRefs: []string{"go test ./..."}}, EvalOptions{RunCommands: true})
+	if !res.OK {
+		t.Fatalf("expected standard_checks_pass with RunCommands=true and test evidence to pass, got %+v", res)
 	}
 }
 
