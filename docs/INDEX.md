@@ -58,6 +58,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | Reference / Guide | Description |
 | :--- | :--- |
 | **[Knowledge Kernel Object Model & Usage Guide](./guides/KERNEL_OBJECT_USAGE_GUIDE.md)** | Comprehensive taxonomy across all 14 ontological domains and packs (70+ kinds), standard envelopes, VDS cascade, and copy-pasteable CLI recipes. |
+| **[CLI Object List `--plan` Filter Guide](./guides/CLI_OBJECT_LIST_PLAN_FILTER_GUIDE.md)** | Plan-scoped `zqk object list --plan <PRI-*>` filtering, fail-closed unknown-plan errors, and JSON/table parity. |
 | **[Knowledge Management, Vocabularies & Semantic Recall](./guides/KNOWLEDGE_MANAGEMENT_AND_SEMANTIC_RECALL_GUIDE.md)** | Operational glossaries, lens taxonomies, composable libraries, `docman` CAS verification, and on-demand recall protocols. |
 | **[CLI Reference Manual](./manual/CLI_REFERENCE.md)** | Comprehensive CLI command flags, environment variables, and exit codes. |
 | **[ZPARQL Query Language Manual](./manual/ZPARQL_QUERY_LANGUAGE.md)** | Developer manual and syntax guide for querying the Knowledge Kernel graph. |
