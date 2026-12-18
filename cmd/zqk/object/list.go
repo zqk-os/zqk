@@ -236,6 +236,9 @@ func runListSingleKind(cmd *cobra.Command, proc *cli.Processor, kind string) err
 		return cli.Guard(cmd).Err(err).Return()
 	}
 
+	// Epic shorthand filters priority_plan_ref; remap to id when listing priority_plan.
+	remapEpicFilterForKind(cmd, kind, flags.Filters)
+
 	if err := clipkg.ValidateFilterFields(kind, flags.Filters); err != nil {
 		return cli.Guard(cmd).Err(err).Return()
 	}
