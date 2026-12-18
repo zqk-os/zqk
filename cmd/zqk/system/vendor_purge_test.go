@@ -20,6 +20,7 @@ import (
 
 func TestVendorPurgeCmd_RegisteredAndHelp(t *testing.T) {
 	t.Parallel()
+	// Acceptance: CRIT static floor — vendor-purge dry-run entrypoint registered (G15 tag in tests only).
 
 	sys := NewSystemCmd()
 	found, _, err := sys.Find([]string{"vendor-purge"})
