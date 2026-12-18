@@ -11,14 +11,14 @@ import (
 	"github.com/zqk-os/zqk/pkg/cli/bldr_cli_cmd_v1"
 	"github.com/zqk-os/zqk/pkg/cliapp"
 	"github.com/zqk-os/zqk/pkg/errfmt"
-	"github.com/zqk-os/zqk/pkg/objects"
 )
 
 const (
 	vendorPurgeStatusOK              = "ok"
-	vendorPurgeModeDryRun            = "dry_run"
 	errVendorPurgeLiveNotEnabled     = "live vendor purge is not enabled; pass --dry-run to list preserved vs candidate paths"
 	errVendorPurgeUnsupportedOSScope = "unsupported --os %q (allowed: darwin, linux, or empty for host GOOS)"
+	vendorPurgeNeverUnlinkWarning    = "Do not unlink OAuth, MCP, credential, or settings paths listed under preserved."
+	vendorPurgeClaudeHeadlessHint    = "Prefer --no-session-persistence when spawning headless Claude workers."
 )
 
 // NewVendorPurgeCmd creates the system vendor-purge command.
@@ -64,23 +64,21 @@ func runVendorPurge(cmd *cobra.Command, args []string) error {
 			return errfmt.Newf("vendor-purge dry-run").Wrap(err)
 		}
 
-		payload := map[string]any{
-			"status":                 vendorPurgeStatusOK,
-			"mode":                   vendorPurgeModeDryRun,
-			"dry_run":                report.DryRun,
-			"vendors":                report.Vendors,
-			"goos":                   report.GOOS,
-			"home":                   report.Home,
-			"preserved":              report.Preserved,
-			"candidates":             report.Candidates,
-			"scrub_candidates":       report.ScrubCandidates,
-			objects.FieldKeyEntries:  report.Classifications,
-			"preserved_count":        len(report.Preserved),
-			"candidates_count":       len(report.Candidates),
-			"scrub_candidates_count": len(report.ScrubCandidates),
-			"never_unlink_warning":   "Do not unlink OAuth, MCP, credential, or settings paths listed under preserved.",
-			"claude_headless_hint":   "Prefer --no-session-persistence when spawning headless Claude workers.",
-		}
+		payload := vendorPurgeAuditPayload(report.CLIAuditMap())
 		return cli.FormatOutput(cmd, payload)
 	})(cmd, args)
+}
+
+// vendorPurgeAuditPayload merges shared preserved-vs-purged audit telemetry with
+// operator guidance fields. Used for dry-run today; live mode reuses the same shape
+// via cleanup.LivePurgeReport.CLIAuditMap once mutation is enabled.
+func vendorPurgeAuditPayload(audit map[string]any) map[string]any {
+	payload := make(map[string]any, len(audit)+3)
+	for k, v := range audit {
+		payload[k] = v
+	}
+	payload["status"] = vendorPurgeStatusOK
+	payload["never_unlink_warning"] = vendorPurgeNeverUnlinkWarning
+	payload["claude_headless_hint"] = vendorPurgeClaudeHeadlessHint
+	return payload
 }
