@@ -1,0 +1,44 @@
+$schema: "../schemas/command_spec.schema.json"
+
+name: "impacted [flags]"
+short: "Select and run test packages transitively impacted by a git diff"
+description: |
+  Resolves changed files through the local Go/polyglot import DAG to transitive
+  reverse-importers that contain tests, then optionally executes those packages.
+  Content-addressed pass receipts skip re-runs unless --force is set.
+  Cross-cutting config changes (go.mod, lockfiles) and unparseable seeds fail open.
+
+flags:
+  - name: "diff"
+    type: "string"
+    description: "Git ref to diff against (required unless --files is set)"
+  - name: "files"
+    type: "string_array"
+    description: "Explicit changed file list (bypasses git diff)"
+  - name: "dry-run"
+    type: "bool"
+    default: false
+    description: "Print impacted packages without executing tests or writing receipts"
+  - name: "force"
+    type: "bool"
+    default: false
+    description: "Bypass content-addressed pass receipts and re-run all impacted packages"
+  - name: "format"
+    shorthand: "f"
+    type: "string"
+    default: "table"
+    description: "Output format (table, json, yaml)"
+  - name: "verbose"
+    shorthand: "v"
+    type: "bool"
+    default: false
+    description: "Print seed packages, fail-open reasons, and changed files"
+
+help:
+  examples:
+    - comment: "List packages impacted by changes since HEAD~1"
+      command: "%s test impacted --diff HEAD~1 --dry-run"
+    - comment: "Run impacted packages, honoring pass receipts"
+      command: "%s test impacted --diff origin/main"
+    - comment: "Force re-run even when receipts match"
+      command: "%s test impacted --diff HEAD~1 --force"
