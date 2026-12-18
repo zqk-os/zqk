@@ -19,6 +19,7 @@ const (
 	msgMissingAxes         = "CEF templates must declare Diamond Scale dimensions"
 	msgMissingTargets      = "CEF template must target hardened packages"
 	msgMissingCoverage     = "hardened package must appear in at least one CEF eval template target pattern"
+	msgMissingAxis         = "%s missing diamond axis %s"
 	msgMinTemplateCount    = "expected go-ast, prompt-boot, and cef templates"
 )
 
