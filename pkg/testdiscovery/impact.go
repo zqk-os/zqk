@@ -10,9 +10,14 @@ import (
 	"strings"
 
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/execwrap"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
+
+// DefaultFailOpenPackage is the fail-closed-safe suite pattern used when impact
+// cannot be proven (missing git history, empty resolver output, etc.).
+const DefaultFailOpenPackage = "./..."
 
 // ImpactOptions configures diff-scoped impacted test package resolution.
 type ImpactOptions struct {
@@ -23,13 +28,45 @@ type ImpactOptions struct {
 	FailOpen *bool
 }
 
+// ImpactRequest is the composition boundary used by CLI / testrunner callers.
+type ImpactRequest struct {
+	ProjectRoot  string
+	DiffRef      string
+	ChangedFiles []string
+	FailOpen     *bool
+}
+
 // ImpactResult is the reverse-dependency closure of test packages affected by a diff.
 type ImpactResult struct {
-	ImpactedPackages []string
-	SeedPackages     []string
-	ExpandedFailOpen bool
-	FailOpenReason   string
+	Packages     []string `json:"packages"`
+	SeedPackages []string `json:"seed_packages,omitempty"`
+	ChangedFiles []string `json:"changed_files,omitempty"`
+	FailOpen     bool     `json:"fail_open"`
+	Reason       string   `json:"reason,omitempty"`
+
+	// ImpactedPackages mirrors Packages for older call sites / tests.
+	ImpactedPackages []string `json:"impacted_packages,omitempty"`
+	// ExpandedFailOpen mirrors FailOpen.
+	ExpandedFailOpen bool `json:"expanded_fail_open,omitempty"`
+	// FailOpenReason mirrors Reason.
+	FailOpenReason string `json:"fail_open_reason,omitempty"`
 }
+
+// ImpactResolver maps a diff (or explicit changed-file set) to impacted test packages.
+type ImpactResolver interface {
+	Resolve(ctx context.Context, req ImpactRequest) (ImpactResult, error)
+}
+
+// DAGImpactResolver builds a local Go/polyglot import DAG and selects transitive
+// reverse-importers that contain tests.
+type DAGImpactResolver struct{}
+
+// DefaultImpactResolver is the production package-DAG impact mapper.
+var DefaultImpactResolver ImpactResolver = DAGImpactResolver{}
+
+// FailOpenImpactResolver is a baseline mapper: direct file→package mapping with
+// ./... fail-open when the changed-file set cannot be established.
+type FailOpenImpactResolver struct{}
 
 // PackageDAG is a directed import graph over local project packages.
 type PackageDAG struct {
@@ -69,12 +106,51 @@ func failOpenEnabled(opts ImpactOptions) bool {
 	return *opts.FailOpen
 }
 
-// BuildPackageDAG walks the project and builds a local import DAG with test-package annotations.
-func BuildPackageDAG(ctx context.Context, projectRoot string) (*PackageDAG, error) {
+func ensureImpactContext(ctx context.Context, projectRoot string) (context.Context, string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	root, err := resolveImpactRoot(projectRoot)
+	if err != nil {
+		return ctx, "", err
+	}
+	return ctx, root, nil
+}
+
+// resolveRequestChangedFiles returns explicit ChangedFiles or resolves DiffRef via git.
+// When the changed-file set cannot be established, ok=false and fail carries the fail-open result.
+func resolveRequestChangedFiles(ctx context.Context, root string, req ImpactRequest) (changed []string, fail ImpactResult, ok bool) {
+	changed = append([]string{}, req.ChangedFiles...)
+	if len(changed) > 0 {
+		return changed, ImpactResult{}, true
+	}
+	if strings.TrimSpace(req.DiffRef) == "" {
+		return nil, failOpenResult(nil, "missing diff ref and changed files"), false
+	}
+	files, diffErr := ChangedFilesFromDiff(ctx, root, req.DiffRef)
+	if diffErr != nil {
+		return nil, failOpenResult(nil, "git diff failed: "+diffErr.Error()), false
+	}
+	if len(files) == 0 {
+		return nil, failOpenResult(nil, "empty or unavailable changed-file set; failing open"), false
+	}
+	return files, ImpactResult{}, true
+}
+
+func applyFailOpenAllTests(result *ImpactResult, dag *PackageDAG, changed []string, reason string) {
+	pkgs := dag.TestPackages()
+	result.FailOpen = true
+	result.ExpandedFailOpen = true
+	result.Reason = reason
+	result.FailOpenReason = reason
+	result.SeedPackages = seedPackagesFromFiles(changed)
+	result.Packages = append([]string{}, pkgs...)
+	result.ImpactedPackages = append([]string{}, pkgs...)
+}
+
+// BuildPackageDAG walks the project and builds a local import DAG with test-package annotations.
+func BuildPackageDAG(ctx context.Context, projectRoot string) (*PackageDAG, error) {
+	ctx, root, err := ensureImpactContext(ctx, projectRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -217,23 +293,136 @@ func (g *PackageDAG) TestPackages() []string {
 	return out
 }
 
+type impactMapFn func(ctx context.Context, root string, changed []string, req ImpactRequest) (ImpactResult, error)
+
+func resolveWithImpactMapper(ctx context.Context, req ImpactRequest, mapFn impactMapFn) (ImpactResult, error) {
+	ctx, root, err := ensureImpactContext(ctx, req.ProjectRoot)
+	if err != nil {
+		return ImpactResult{}, err
+	}
+	changed, fail, ok := resolveRequestChangedFiles(ctx, root, req)
+	if !ok {
+		return fail, nil
+	}
+	return mapFn(ctx, root, changed, req)
+}
+
+func mapDAGImpact(ctx context.Context, root string, changed []string, req ImpactRequest) (ImpactResult, error) {
+	res, err := ResolveImpactedTestPackages(ctx, ImpactOptions{
+		ProjectRoot:  root,
+		ChangedFiles: changed,
+		FailOpen:     req.FailOpen,
+	})
+	if err != nil {
+		return ImpactResult{}, err
+	}
+	if res == nil {
+		return ImpactResult{}, nil
+	}
+	res.Packages = toGoTestPatterns(res.Packages)
+	res.ImpactedPackages = append([]string{}, res.Packages...)
+	res.ChangedFiles = normalizeChangedFiles(root, changed)
+	return *res, nil
+}
+
+func mapDirectImpact(_ context.Context, root string, changed []string, _ ImpactRequest) (ImpactResult, error) {
+	changed = normalizeChangedFiles(root, changed)
+	seeds := seedPackagesFromFiles(changed)
+	pkgs := toGoTestPatterns(seeds)
+	return ImpactResult{
+		Packages:         pkgs,
+		ImpactedPackages: append([]string{}, pkgs...),
+		SeedPackages:     append([]string{}, seeds...),
+		ChangedFiles:     changed,
+		FailOpen:         false,
+	}, nil
+}
+
+// Resolve implements ImpactResolver using the local package DAG.
+func (DAGImpactResolver) Resolve(ctx context.Context, req ImpactRequest) (ImpactResult, error) {
+	return resolveWithImpactMapper(ctx, req, mapDAGImpact)
+}
+
+// Resolve implements ImpactResolver with direct file→package mapping (no DAG).
+func (FailOpenImpactResolver) Resolve(ctx context.Context, req ImpactRequest) (ImpactResult, error) {
+	return resolveWithImpactMapper(ctx, req, mapDirectImpact)
+}
+
+func failOpenResult(changed []string, reason string) ImpactResult {
+	pkgs := []string{DefaultFailOpenPackage}
+	return ImpactResult{
+		Packages:         pkgs,
+		ImpactedPackages: append([]string{}, pkgs...),
+		ChangedFiles:     append([]string{}, changed...),
+		FailOpen:         true,
+		ExpandedFailOpen: true,
+		Reason:           reason,
+		FailOpenReason:   reason,
+	}
+}
+
+// ChangedFilesFromDiff lists paths changed between diffRef and the working tree / HEAD.
+func ChangedFilesFromDiff(ctx context.Context, projectRoot, diffRef string) ([]string, error) {
+	ctx, root, err := ensureImpactContext(ctx, projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	ref := strings.TrimSpace(diffRef)
+	if ref == "" {
+		return nil, errfmt.Newf("diff ref is required")
+	}
+	cmd := execwrap.CommandContext(ctx, "git", "-C", root, "diff", "--name-only", "--diff-filter=ACMR", ref)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, errfmt.Newf("git diff --name-only %s failed: %s", ref, strings.TrimSpace(string(out))).Wrap(err)
+	}
+	var files []string
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			files = append(files, line)
+		}
+	}
+	return normalizeChangedFiles(root, files), nil
+}
+
+func toGoTestPatterns(pkgs []string) []string {
+	out := make([]string, 0, len(pkgs))
+	seen := make(map[string]struct{}, len(pkgs))
+	for _, pkg := range pkgs {
+		pkg = strings.TrimSpace(pkg)
+		if pkg == "" {
+			continue
+		}
+		pattern := pkg
+		if pkg != "..." && !strings.HasPrefix(pkg, "./") {
+			pattern = "./" + pkg
+		} else if pkg == "..." {
+			pattern = DefaultFailOpenPackage
+		}
+		if _, ok := seen[pattern]; ok {
+			continue
+		}
+		seen[pattern] = struct{}{}
+		out = append(out, pattern)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // ResolveImpactedTestPackages maps changed files through the local import DAG to
 // transitive impacted packages that contain tests. Fail-open expands to all test
 // packages for cross-cutting config changes or unparseable seed sources.
 func ResolveImpactedTestPackages(ctx context.Context, opts ImpactOptions) (*ImpactResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	root, err := resolveImpactRoot(opts.ProjectRoot)
+	ctx, root, err := ensureImpactContext(ctx, opts.ProjectRoot)
 	if err != nil {
 		return nil, err
 	}
 
 	result := &ImpactResult{}
 	changed := normalizeChangedFiles(root, opts.ChangedFiles)
+	result.ChangedFiles = append([]string{}, changed...)
 	if len(changed) == 0 {
-		result.ImpactedPackages = nil
-		result.SeedPackages = nil
 		return result, nil
 	}
 
@@ -243,18 +432,12 @@ func ResolveImpactedTestPackages(ctx context.Context, opts ImpactOptions) (*Impa
 	}
 
 	if reason, hit := failOpenConfigReason(changed); hit && failOpenEnabled(opts) {
-		result.ExpandedFailOpen = true
-		result.FailOpenReason = reason
-		result.SeedPackages = seedPackagesFromFiles(changed)
-		result.ImpactedPackages = dag.TestPackages()
+		applyFailOpenAllTests(result, dag, changed, reason)
 		return result, nil
 	}
 
 	if reason, hit := unparseableSeedReason(root, changed); hit && failOpenEnabled(opts) {
-		result.ExpandedFailOpen = true
-		result.FailOpenReason = reason
-		result.SeedPackages = seedPackagesFromFiles(changed)
-		result.ImpactedPackages = dag.TestPackages()
+		applyFailOpenAllTests(result, dag, changed, reason)
 		return result, nil
 	}
 
@@ -270,7 +453,8 @@ func ResolveImpactedTestPackages(ctx context.Context, opts ImpactOptions) (*Impa
 		}
 	}
 	slices.Sort(impacted)
-	result.ImpactedPackages = impacted
+	result.Packages = impacted
+	result.ImpactedPackages = append([]string{}, impacted...)
 	return result, nil
 }
 
