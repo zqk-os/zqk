@@ -73,7 +73,7 @@ func runVendorPurge(cmd *cobra.Command, args []string) error {
 // operator guidance fields. Used for dry-run today; live mode reuses the same shape
 // via cleanup.LivePurgeReport.CLIAuditMap once mutation is enabled.
 func vendorPurgeAuditPayload(audit map[string]any) map[string]any {
-	payload := make(map[string]any, len(audit)+3)
+	payload := map[string]any{}
 	for k, v := range audit {
 		payload[k] = v
 	}
