@@ -39,6 +39,9 @@ type QueryExecutor struct {
 	lastSortOutput       int
 	lastSortElapsedMs    float64
 	lastSortSet          bool
+	lastLimitOutput      int
+	lastLimitElapsedMs   float64
+	lastLimitSet         bool
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -93,7 +96,7 @@ func (e *QueryExecutor) FilterMetricsSet() bool {
 	return e.lastFilterSet
 }
 
-// LastProjectOutput returns rows after RETURN projection, DISTINCT, and LIMIT/OFFSET.
+// LastProjectOutput returns rows after RETURN projection and DISTINCT, before LIMIT/OFFSET.
 func (e *QueryExecutor) LastProjectOutput() int {
 	return e.lastProjectOutput
 }
@@ -141,6 +144,21 @@ func (e *QueryExecutor) LastSortElapsedMs() float64 {
 // SortMetricsSet reports whether ORDER BY sort counts were recorded.
 func (e *QueryExecutor) SortMetricsSet() bool {
 	return e.lastSortSet
+}
+
+// LastLimitOutput returns rows after LIMIT/OFFSET slicing.
+func (e *QueryExecutor) LastLimitOutput() int {
+	return e.lastLimitOutput
+}
+
+// LastLimitElapsedMs returns wall time spent in LIMIT/OFFSET slicing.
+func (e *QueryExecutor) LastLimitElapsedMs() float64 {
+	return e.lastLimitElapsedMs
+}
+
+// LimitMetricsSet reports whether LIMIT/OFFSET slice counts were recorded.
+func (e *QueryExecutor) LimitMetricsSet() bool {
+	return e.lastLimitSet
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -272,6 +290,9 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastSortSet = false
 	e.lastSortOutput = 0
 	e.lastSortElapsedMs = 0
+	e.lastLimitSet = false
+	e.lastLimitOutput = 0
+	e.lastLimitElapsedMs = 0
 	e.lastSeedElapsedMs = 0
 	e.lastSeedElapsedSet = false
 
@@ -315,15 +336,24 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastSortSet = true
 	}
 
+	limitStart := time.Now()
 	sliced := sliceRows(outputRows, ast.Offset, ast.Limit)
+	if ast.Limit > 0 || ast.Offset > 0 {
+		e.lastLimitOutput = len(sliced)
+		e.lastLimitElapsedMs = float64(time.Since(limitStart).Microseconds()) / 1000.0
+		e.lastLimitSet = true
+	}
 	if len(ast.Returns) > 0 {
-		e.lastProjectOutput = len(sliced)
+		e.lastProjectOutput = len(outputRows)
 		elapsed := float64(time.Since(projectStart).Microseconds()) / 1000.0
 		if e.lastSortSet {
 			elapsed -= e.lastSortElapsedMs
-			if elapsed < 0 {
-				elapsed = 0
-			}
+		}
+		if e.lastLimitSet {
+			elapsed -= e.lastLimitElapsedMs
+		}
+		if elapsed < 0 {
+			elapsed = 0
 		}
 		e.lastProjectElapsedMs = elapsed
 		e.lastProjectSet = true

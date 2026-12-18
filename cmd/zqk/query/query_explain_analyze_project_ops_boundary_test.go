@@ -118,7 +118,7 @@ func TestProjectOps_StreamHeaderProjectCarriesOutputActuals(t *testing.T) {
 	cmd.SetArgs([]string{
 		"--explain-analyze",
 		"--format", "stream",
-		`MATCH (b:backlog_item) RETURN b.id LIMIT 1;`,
+		`MATCH (b:backlog_item) RETURN b.id;`,
 	})
 	require.NoError(t, cmd.Execute())
 
