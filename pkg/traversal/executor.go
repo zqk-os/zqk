@@ -19,29 +19,32 @@ type QueryResult struct {
 
 // QueryExecutor executes a parsed QueryAST against an in-memory GraphIndex.
 type QueryExecutor struct {
-	index                *GraphIndex
-	lastPlan             *PhysicalPlan
-	lastSeedInspections  int
-	lastSeedCandidates   int
-	lastSeedElapsedMs    float64
-	lastSeedElapsedSet   bool
-	lastFilterInput      int
-	lastFilterOutput     int
-	lastFilterElapsedMs  float64
-	lastFilterSet        bool
-	lastProjectOutput    int
-	lastProjectElapsedMs float64
-	lastProjectSet       bool
-	lastExpandInput      int
-	lastExpandOutput     int
-	lastExpandElapsedMs  float64
-	lastExpandSet        bool
-	lastSortOutput       int
-	lastSortElapsedMs    float64
-	lastSortSet          bool
-	lastLimitOutput      int
-	lastLimitElapsedMs   float64
-	lastLimitSet         bool
+	index                 *GraphIndex
+	lastPlan              *PhysicalPlan
+	lastSeedInspections   int
+	lastSeedCandidates    int
+	lastSeedElapsedMs     float64
+	lastSeedElapsedSet    bool
+	lastFilterInput       int
+	lastFilterOutput      int
+	lastFilterElapsedMs   float64
+	lastFilterSet         bool
+	lastProjectOutput     int
+	lastProjectElapsedMs  float64
+	lastProjectSet        bool
+	lastExpandInput       int
+	lastExpandOutput      int
+	lastExpandElapsedMs   float64
+	lastExpandSet         bool
+	lastSortOutput        int
+	lastSortElapsedMs     float64
+	lastSortSet           bool
+	lastLimitOutput       int
+	lastLimitElapsedMs    float64
+	lastLimitSet          bool
+	lastDistinctOutput    int
+	lastDistinctElapsedMs float64
+	lastDistinctSet       bool
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -96,7 +99,7 @@ func (e *QueryExecutor) FilterMetricsSet() bool {
 	return e.lastFilterSet
 }
 
-// LastProjectOutput returns rows after RETURN projection and DISTINCT, before LIMIT/OFFSET.
+// LastProjectOutput returns rows after RETURN projection, before DISTINCT and LIMIT/OFFSET.
 func (e *QueryExecutor) LastProjectOutput() int {
 	return e.lastProjectOutput
 }
@@ -159,6 +162,21 @@ func (e *QueryExecutor) LastLimitElapsedMs() float64 {
 // LimitMetricsSet reports whether LIMIT/OFFSET slice counts were recorded.
 func (e *QueryExecutor) LimitMetricsSet() bool {
 	return e.lastLimitSet
+}
+
+// LastDistinctOutput returns rows after RETURN DISTINCT deduplication.
+func (e *QueryExecutor) LastDistinctOutput() int {
+	return e.lastDistinctOutput
+}
+
+// LastDistinctElapsedMs returns wall time spent in RETURN DISTINCT.
+func (e *QueryExecutor) LastDistinctElapsedMs() float64 {
+	return e.lastDistinctElapsedMs
+}
+
+// DistinctMetricsSet reports whether DISTINCT counts were recorded.
+func (e *QueryExecutor) DistinctMetricsSet() bool {
+	return e.lastDistinctSet
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -293,6 +311,9 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastLimitSet = false
 	e.lastLimitOutput = 0
 	e.lastLimitElapsedMs = 0
+	e.lastDistinctSet = false
+	e.lastDistinctOutput = 0
+	e.lastDistinctElapsedMs = 0
 	e.lastSeedElapsedMs = 0
 	e.lastSeedElapsedSet = false
 
@@ -323,9 +344,14 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
 	outputRows := e.projectRows(filteredBindings, ast.Returns, headers)
+	projectedRows := len(outputRows)
 
 	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
+		distinctStart := time.Now()
 		outputRows = deduplicateRows(outputRows, headers)
+		e.lastDistinctOutput = len(outputRows)
+		e.lastDistinctElapsedMs = float64(time.Since(distinctStart).Microseconds()) / 1000.0
+		e.lastDistinctSet = true
 	}
 
 	if len(ast.OrderBy) > 0 {
@@ -344,8 +370,11 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 		e.lastLimitSet = true
 	}
 	if len(ast.Returns) > 0 {
-		e.lastProjectOutput = len(outputRows)
+		e.lastProjectOutput = projectedRows
 		elapsed := float64(time.Since(projectStart).Microseconds()) / 1000.0
+		if e.lastDistinctSet {
+			elapsed -= e.lastDistinctElapsedMs
+		}
 		if e.lastSortSet {
 			elapsed -= e.lastSortElapsedMs
 		}
