@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -856,31 +857,16 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 			killFunc,
 		)
 
-		// Set up goroutine to kill process group when context is cancelled
-		// This ensures child processes are killed, not just the direct child
-		// The process group manager will also handle this during shutdown
-		goroutinelabels.NewGoroutine("job_process_killer", fmt.Sprintf("killing process group for job %s (attempt %d)", job.ID, attempt+1)).
-			WithPostCleanup(func() {
-				// Unregister subprocess (cleanup)
-				h.processGroupManager.UnregisterSubprocess(subprocessID)
-			}).
-			StartWithContext(cmdCtx, func(ctx context.Context) error {
-				<-ctx.Done()
-				// Context cancelled (timeout or explicit cancellation)
-				// Kill the entire process group using negative PID
-				// This kills the process and all its children
-				if processGroupID != 0 {
-					// Negative PID targets the process group
-					if err := killPID(processGroupID, syscall.SIGKILL); err != nil {
-						RunWrapperLog(h.logger).Debug("Failed to kill process group on cancellation").WithError(err).Log()
-					}
-				}
-				return ctx.Err()
-			})
+		// Kill process group on cmdCtx cancel only while the child is unreaped (F-CONC-011).
+		// Disarm immediately after Wait so later cancel() cannot SIGKILL a recycled PGID.
+		disarmKiller := startProcessGroupKiller(cmdCtx, processGroupID, job.ID, attempt+1, h.logger, func() {
+			h.processGroupManager.UnregisterSubprocess(subprocessID)
+		})
 
 		// Wait for command to complete
 		err := cmd.Wait()
 		currentProcess.reaped = true
+		disarmKiller()
 		progressTicker.Stop()
 		select {
 		case progressDone <- true:
@@ -897,7 +883,7 @@ func (h *RunWrapperHandler) runWrapperRetryAttempts(ctx context.Context, job *Sc
 			return h.runWrapperRecordSuccessfulAttempt(ctx, job, a, cmdStr, duration, attempt, stdoutWriter, stderrWriter, writeEventEntry, streamedToFiles, isTestBundle, lastErr, testFailures, testSummary, testRootsToClean, cancel)
 		}
 
-		// Clean up timeout context if created
+		// Clean up timeout context if created (killer already disarmed — no post-reap SIGKILL)
 		if cancel != nil {
 			cancel()
 		}
@@ -1137,4 +1123,30 @@ func (h *RunWrapperHandler) emitBundleProgress(ctx context.Context, job *Schedul
 	}
 
 	AppendTestBundleProgressEvent(h.projectRoot, job.ID, progressEntry)
+}
+
+// startProcessGroupKiller watches cmdCtx and SIGKILLs processGroupID on cancel unless disarmed.
+// Call the returned disarm func immediately after cmd.Wait reaps the child so a subsequent
+// cancel() cannot signal a recycled PGID (F-CONC-011).
+func startProcessGroupKiller(cmdCtx context.Context, processGroupID int, jobID string, attempt int, logger logging.Logger, onCleanup func()) (disarm func()) {
+	var disarmed atomic.Bool
+	goroutinelabels.NewGoroutine("job_process_killer", fmt.Sprintf("killing process group for job %s (attempt %d)", jobID, attempt)).
+		WithPostCleanup(func() {
+			if onCleanup != nil {
+				onCleanup()
+			}
+		}).
+		StartWithContext(cmdCtx, func(ctx context.Context) error {
+			<-ctx.Done()
+			if disarmed.Load() || processGroupID == 0 {
+				return ctx.Err()
+			}
+			if err := killPID(processGroupID, syscall.SIGKILL); err != nil {
+				RunWrapperLog(logger).Debug("Failed to kill process group on cancellation").WithError(err).Log()
+			}
+			return ctx.Err()
+		})
+	return func() {
+		disarmed.Store(true)
+	}
 }

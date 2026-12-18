@@ -164,11 +164,12 @@ func (s *Server) handleInitialize(ctx context.Context, _ string, params json.Raw
 		}
 	}
 	defaultContext := DefaultMCPContext
-	if s.config != nil && s.config.MCPServer.Security.DefaultContext != emptyValue {
-		defaultContext = s.config.MCPServer.Security.DefaultContext
+	cfg := s.GetConfig()
+	if cfg != nil && cfg.MCPServer.Security.DefaultContext != emptyValue {
+		defaultContext = cfg.MCPServer.Security.DefaultContext
 	}
-	agentConfig, _ := validateAgentRegistrationWithClientInfo(clientID, accountID, initParams.ClientInfo.Name, s.config) //nolint:errcheck // Validation errors handled separately
-	_ = getExpectedProfile(agentConfig, rolesForProfile, defaultContext)                                                 // Store for future use
+	agentConfig, _ := validateAgentRegistrationWithClientInfo(clientID, accountID, initParams.ClientInfo.Name, cfg) //nolint:errcheck // Validation errors handled separately
+	_ = getExpectedProfile(agentConfig, rolesForProfile, defaultContext)                                            // Store for future use
 
 	// Configure client capabilities (allowed formats, etc.)
 	s.configureClientCapabilitiesWithContext(ctx, initParams)

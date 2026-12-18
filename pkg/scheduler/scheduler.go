@@ -383,6 +383,28 @@ func (j *ScheduledJob) IsRunning() bool {
 	return j.Running
 }
 
+// jobRunningSnapshot is a coherent view of Running + execution control fields under RunningMu.
+// F-CONC-010: callers must not call IsRunning() then read executionCtx/Cancel after RUnlock.
+type jobRunningSnapshot struct {
+	Running bool
+	Ctx     context.Context
+	Cancel  context.CancelFunc
+}
+
+// SnapshotRunningState copies Running, executionCtx, and executionCancel under one RunningMu.RLock.
+func (j *ScheduledJob) SnapshotRunningState() jobRunningSnapshot {
+	if j == nil {
+		return jobRunningSnapshot{}
+	}
+	j.RunningMu.RLock()
+	defer j.RunningMu.RUnlock()
+	return jobRunningSnapshot{
+		Running: j.Running,
+		Ctx:     j.executionCtx,
+		Cancel:  j.executionCancel,
+	}
+}
+
 // BindExecutionContext stores the context and cancel for the run in progress.
 // The caller holds RunningMu. Composition roots use this instead of the unexported fields.
 func (j *ScheduledJob) BindExecutionContext(ctx context.Context, cancel context.CancelFunc) {

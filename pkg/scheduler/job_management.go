@@ -141,7 +141,9 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 			// then submit immediate jobs. Otherwise scheduleImmediateJob can block on a full triggered pool queue
 			// for hundreds of bundle jobs before startup bootstrap runs (multi-minute daemon "hang").
 			var priorJobs map[string]*ScheduledJob
-			schedulePass := func(immediateOnly bool) error {
+			// deferredImmediate collects triggered-pool submits prepared under jobsMu so
+			// pool.Submit runs after Unlock (F-CONC-010: avoids jobsMu vs triggeredPool deadlock).
+			schedulePass := func(immediateOnly bool, deferredImmediate *[]triggeredJobWork) error {
 				for i, result := range in.rawJobs {
 					h := in.hydrated[i]
 					isImm := h.job != nil && h.job.TriggerType == TriggerTypeImmediate
@@ -154,7 +156,7 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 							continue
 						}
 					}
-					job, scheduleErr := s.tryScheduleJob(result, h, in.reload)
+					job, scheduleErr := s.tryScheduleJob(result, h, in.reload, deferredImmediate)
 					if scheduleErr != nil {
 						SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
 							WithFields(jobLogFieldsWithErr(job, scheduleErr)...).
@@ -166,10 +168,10 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 					}
 					if in.reload && priorJobs != nil {
 						if existing, ok := priorJobs[job.ID]; ok && existing != nil {
-							if existing.IsRunning() {
+							if snap := existing.SnapshotRunningState(); snap.Running {
 								job.Running = true
-								job.executionCtx = existing.executionCtx
-								job.executionCancel = existing.executionCancel
+								job.executionCtx = snap.Ctx
+								job.executionCancel = snap.Cancel
 							}
 							if existing.LastRunAt != nil && job.LastRunAt == nil {
 								job.LastRunAt = existing.LastRunAt
@@ -191,7 +193,7 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 				lockLog,
 				func() error {
 					priorJobs = s.unscheduleAllJobs()
-					if err := schedulePass(false); err != nil {
+					if err := schedulePass(false, nil); err != nil {
 						return err
 					}
 					if in.reload && priorJobs != nil {
@@ -220,7 +222,8 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 			if s.TestHookLoadSchedulingPhase != nil {
 				s.TestHookLoadSchedulingPhase("after_bootstrap_before_immediate")
 			}
-			// Pass 2: immediate jobs (may block on triggered pool queue until workers drain).
+			// Pass 2: register immediate jobs under jobsMu, then Submit outside the lock
+			// (F-CONC-010: pool.Submit must not run while holding jobsMu).
 			batchSize := getSchedulerImmediateLoadBatchSize()
 			pauseBetween := getSchedulerImmediateLoadBatchPause()
 			var immIndices []int
@@ -230,14 +233,16 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 				}
 			}
 			if batchSize <= 0 || len(immIndices) == 0 {
+				var deferred []triggeredJobWork
 				_ = concurrency.RunInLockWithLogger(
 					&s.jobsMu,
 					LockNameSchedulerLoadAndScheduleJobs,
 					lockLog,
 					func() error {
-						return schedulePass(true)
+						return schedulePass(true, &deferred)
 					},
 				)
+				s.flushDeferredImmediateSubmits(deferred)
 			} else {
 				if s.logger != nil {
 					SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtImmediateLoadChunking).
@@ -253,6 +258,7 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 						end = len(immIndices)
 					}
 					chunk := immIndices[start:end]
+					var deferred []triggeredJobWork
 					_ = concurrency.RunInLockWithLogger(
 						&s.jobsMu,
 						LockNameSchedulerLoadAndScheduleJobs,
@@ -261,7 +267,7 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 							for _, idx := range chunk {
 								result := in.rawJobs[idx]
 								h := in.hydrated[idx]
-								job, scheduleErr := s.tryScheduleJob(result, h, in.reload)
+								job, scheduleErr := s.tryScheduleJob(result, h, in.reload, &deferred)
 								if scheduleErr != nil {
 									SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
 										WithFields(jobLogFieldsWithErr(job, scheduleErr)...).
@@ -273,10 +279,10 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 								}
 								if in.reload && priorJobs != nil {
 									if existing, ok := priorJobs[job.ID]; ok && existing != nil {
-										if existing.IsRunning() {
+										if snap := existing.SnapshotRunningState(); snap.Running {
 											job.Running = true
-											job.executionCtx = existing.executionCtx
-											job.executionCancel = existing.executionCancel
+											job.executionCtx = snap.Ctx
+											job.executionCancel = snap.Cancel
 										}
 										if existing.LastRunAt != nil && job.LastRunAt == nil {
 											job.LastRunAt = existing.LastRunAt
@@ -291,6 +297,7 @@ func (s *Scheduler) loadAndScheduleJobs(ctx context.Context, reload bool) error 
 							return nil
 						},
 					)
+					s.flushDeferredImmediateSubmits(deferred)
 					if s.TestHookAfterImmediateLoadChunk != nil {
 						s.TestHookAfterImmediateLoadChunk(chunkNum)
 					}
@@ -564,7 +571,10 @@ func (s *Scheduler) unscheduleAllJobs() map[string]*ScheduledJob {
 // they were already submitted on initial load to avoid duplicate run_wrapper processes.
 // Must be called with s.jobsMu held. Returns (nil, nil) to skip (hydrate failed, disabled, or nil job);
 // (job, nil) on success; (job, err) when scheduling failed so caller can log.
-func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload bool) (*ScheduledJob, error) {
+//
+// When deferredImmediate is non-nil, immediate jobs that would call submitTriggeredJob are
+// appended there instead so the caller can flush after releasing jobsMu (F-CONC-010).
+func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload bool, deferredImmediate *[]triggeredJobWork) (*ScheduledJob, error) {
 	if h.err != nil {
 		jobID, _ := result[objects.FieldKeyID].(string)
 		SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToHydrateJob).
@@ -598,6 +608,9 @@ func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload 
 		case TriggerTypeTimer:
 			scheduleErr = s.scheduleTimerJob(job)
 		case TriggerTypeImmediate:
+			scheduleImmediate := func(j *ScheduledJob) error {
+				return s.scheduleImmediateJobDeferred(j, deferredImmediate)
+			}
 			if job.ExecutionMode == ExecutionModeOneTime {
 				if IsTestBundleJob(job.ID) || job.Category == CategoryTesting {
 					// Test bundles must always stay register-only until explicitly triggered
@@ -607,7 +620,7 @@ func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload 
 				} else if reload {
 					// Callback-bearing CLI one-shots that never entered the pool must still start.
 					if oneTimeImmediateShouldStartOnReload(job, s.isImmediateDispatchPending(job.ID)) {
-						scheduleErr = s.scheduleImmediateJob(job)
+						scheduleErr = scheduleImmediate(job)
 						if scheduleErr != nil {
 							SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
 								WithFields(jobLogFieldsWithErr(job, scheduleErr)...).
@@ -623,11 +636,11 @@ func (s *Scheduler) tryScheduleJob(result map[string]any, h hydratedJob, reload 
 					if job.LastRunAt != nil {
 						scheduleErr = s.registerTriggeredJob(job)
 					} else {
-						scheduleErr = s.scheduleImmediateJob(job)
+						scheduleErr = scheduleImmediate(job)
 					}
 				}
 			} else {
-				scheduleErr = s.scheduleImmediateJob(job)
+				scheduleErr = scheduleImmediate(job)
 			}
 		case TriggerTypeManual, TriggerTypeWorkflow, TriggerTypeEvent, TriggerTypeLifecycle:
 			scheduleErr = s.registerTriggeredJob(job)
@@ -716,10 +729,10 @@ func (s *Scheduler) preserveMissingTimerJobsOnReload(ctx context.Context, missin
 		} else {
 			live.ConcurrentAllowed = s.isConcurrentAllowed(live.JobType, live.Category)
 		}
-		if prev.IsRunning() {
+		if snap := prev.SnapshotRunningState(); snap.Running {
 			live.Running = true
-			live.executionCtx = prev.executionCtx
-			live.executionCancel = prev.executionCancel
+			live.executionCtx = snap.Ctx
+			live.executionCancel = snap.Cancel
 		}
 		if prev.LastRunAt != nil && (live.LastRunAt == nil || prev.LastRunAt.After(*live.LastRunAt)) {
 			live.LastRunAt = prev.LastRunAt
@@ -826,19 +839,36 @@ func (s *Scheduler) scheduleTimerJob(job *ScheduledJob) error {
 // One-time immediate jobs that have already run (LastRunAt set) are not re-submitted on reload,
 // so we avoid flooding the triggered pool every 30s when watchJobChanges reloads (e.g. 300 test jobs).
 func (s *Scheduler) scheduleImmediateJob(job *ScheduledJob) error {
-	if job.TriggerType != "immediate" {
-		return errfmt.Errorf("scheduleImmediateJob called for non-immediate job: %s", job.TriggerType)
-	}
+	return s.scheduleImmediateJobDeferred(job, nil)
+}
 
-	if !job.Enabled {
+// scheduleImmediateJobDeferred prepares immediate work and either submits now or appends to
+// deferredImmediate so the caller can flush after releasing jobsMu (F-CONC-010).
+func (s *Scheduler) scheduleImmediateJobDeferred(job *ScheduledJob, deferredImmediate *[]triggeredJobWork) error {
+	work, skip, err := s.buildImmediateTriggeredWork(job)
+	if err != nil || skip {
+		return err
+	}
+	if deferredImmediate != nil {
+		*deferredImmediate = append(*deferredImmediate, work)
 		return nil
 	}
+	return s.submitImmediateTriggeredWork(work, job)
+}
 
+// buildImmediateTriggeredWork validates and prepares triggeredJobWork without calling pool.Submit.
+func (s *Scheduler) buildImmediateTriggeredWork(job *ScheduledJob) (triggeredJobWork, bool, error) {
+	if job.TriggerType != "immediate" {
+		return triggeredJobWork{}, true, errfmt.Errorf("scheduleImmediateJob called for non-immediate job: %s", job.TriggerType)
+	}
+	if !job.Enabled {
+		return triggeredJobWork{}, true, nil
+	}
 	if job.ExecutionMode == "one_time" && job.LastRunAt != nil {
 		SchedulerJobManagementLog(s.logger).Debug(LogEventSchedulerJobMgmtSkippingOneTimeImmediateAlreadyRun).
 			WithFields(jobLogFieldsForReexec(job)...).
 			Log()
-		return nil // Job still added to s.jobs; do not re-submit to pool
+		return triggeredJobWork{}, true, nil // Job still added to s.jobs; do not re-submit to pool
 	}
 	when.When(func() bool { return job.ExecutionMode == "one_time" }).Then(func() {
 		SchedulerJobManagementLog(s.logger).Info(LogEventSchedulerJobMgmtSchedulingOneTimeImmediate).
@@ -850,30 +880,43 @@ func (s *Scheduler) scheduleImmediateJob(job *ScheduledJob) error {
 			Log()
 	}).Run()
 
-	// Create job handler
 	handler := s.createJobHandler(job)
-
-	// Run immediately in a goroutine
-	// Submit to bounded pool (workers started before loadAndScheduleJobs). Worker owns cancel.
 	jobCtx, cancel := dispatchContextForScheduledJob(job)
-	work := triggeredJobWork{job: job, handler: handler, ctx: jobCtx, cancel: cancel}
+	now := time.Now()
+	job.NextRunAt = &now
+	return triggeredJobWork{job: job, handler: handler, ctx: jobCtx, cancel: cancel}, false, nil
+}
+
+func (s *Scheduler) submitImmediateTriggeredWork(work triggeredJobWork, job *ScheduledJob) error {
 	if !s.hasTriggeredPool() {
-		cancel()
+		if work.cancel != nil {
+			work.cancel()
+		}
 		return errfmt.Errorf("triggered pool not started")
 	}
 	if err := s.submitTriggeredJob(work); err != nil {
-		cancel()
+		if work.cancel != nil {
+			work.cancel()
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			s.recordDispatchAttemptDropped("immediate_job_submit", dispatchPressureReasonResourceWaitDeadlineExceeded, job)
 		}
 		return errfmt.Errorf("immediate job %s: submit to worker pool failed: %w", job.ID, err)
 	}
-
-	// Set next run to now (already running)
-	now := time.Now()
-	job.NextRunAt = &now
-
 	return nil
+}
+
+// flushDeferredImmediateSubmits submits work prepared under jobsMu after the lock is released (F-CONC-010).
+func (s *Scheduler) flushDeferredImmediateSubmits(pending []triggeredJobWork) {
+	for i := range pending {
+		work := pending[i]
+		job := work.job
+		if err := s.submitImmediateTriggeredWork(work, job); err != nil {
+			SchedulerJobManagementLog(s.logger).Warn(LogEventSchedulerJobMgmtFailedToScheduleJob).
+				WithFields(jobLogFieldsWithErr(job, err)...).
+				Log()
+		}
+	}
 }
 
 // registerTriggeredJob registers a job that will be triggered on-demand (manual, workflow, event)
