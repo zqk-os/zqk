@@ -74,6 +74,25 @@ classification; this table is the operator checklist. Full map:
 - never-unlink: `.credentials.json`, `~/.claude.json` file itself,
   `settings.json`, `CLAUDE.md`, `skills/`, `agents/`, `plugins/`
 
+## Atomic purge recipes
+
+After quiescence gates pass:
+
+1. **Disposable epochs:** `os.Rename` the tree to a staging path on the **same
+   volume**, then `RemoveAll` the staging path. Never cross-device move then
+   unlink — that is not atomic.
+2. **Shared SQLite scrub (unlocked):** open with `busy_timeout=0`, take
+   `BEGIN IMMEDIATE`, apply deletes, `PRAGMA wal_checkpoint(TRUNCATE)`,
+   `VACUUM`, commit. If busy, defer — do not force-unlink the DB file.
+3. **Cursor / Antigravity `state.vscdb`:** scrub chat/composer keys in
+   `ItemTable` / `cursorDiskKV` (`composerData:%`, `bubbleId:%`, …). Never
+   `rm` globalStorage `state.vscdb` (OAuth).
+4. **Claude `~/.claude.json`:** parse JSON, set `projects[path].history` to
+   `[]`, write via temp + atomic rename; delete `.claude.json.backup.*`.
+   Keep the credentials/settings files listed under never-unlink.
+
+SQL recipes live in [vendor-data-purge.md](../specs/vendor-data-purge.md).
+
 ## Quiescence protocol
 
 Do not wipe solely after parent CLI `cmd.Wait()`. Mutation requires all four

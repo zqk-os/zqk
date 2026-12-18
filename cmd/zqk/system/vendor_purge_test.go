@@ -220,3 +220,29 @@ func TestVendorPurgeOperatorGuide_QuiescenceProtocol(t *testing.T) {
 	}
 	assertNoPublicKernelIDLeaks(t, guide)
 }
+
+// TestVendorPurgeOperatorGuide_AtomicPurgeRecipes documents rename-then-unlink
+// disposable epochs and unlocked SQLite/JSON scrub recipes (G15 acceptance).
+func TestVendorPurgeOperatorGuide_AtomicPurgeRecipes(t *testing.T) {
+	t.Parallel()
+
+	_, _, guide := locateVendorPurgeOperatorGuide(t)
+
+	for _, token := range []string{
+		"## Atomic purge recipes",
+		"os.Rename",
+		"RemoveAll",
+		"same volume",
+		"BEGIN IMMEDIATE",
+		"busy_timeout",
+		"cursorDiskKV",
+		"composerData",
+		"ItemTable",
+		"projects[",
+		".history",
+		"VACUUM",
+	} {
+		assert.Truef(t, strings.Contains(guide, token), "atomic purge section must mention %q", token)
+	}
+	assertNoPublicKernelIDLeaks(t, guide)
+}
