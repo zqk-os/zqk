@@ -18,7 +18,7 @@ The `zqk object` command hierarchy is partitioned into distinct functional group
 |---|---|---|---|
 | `zqk object create <kind>` | Core Verbs | Mints a new kernel object from CLI data or schema file | `--data <json>`, `--file <path>`, `--dry-run`, `--cas`, `--promote` |
 | `zqk object get <id>` | Core Verbs | Retrieves an object by ID with projection and overlays | `--format json\|yaml\|table`, `--fields`, `--view` |
-| `zqk object list <kind>` | Core Verbs | Lists objects of a specific kind or all kinds | `--plan <PRI-*>`, `--filter <expr>`, `--sort-by <field>`, `--sort-asc`, `--sort-desc`, `--fields <keys>`, `--group-by <field>`, `--count` |
+| `zqk object list <kind>` | Core Verbs | Lists objects of a specific kind or all kinds | `--plan <PRI-*>`, `--epic <EPC-*>`, `--filter <expr>`, `--sort-by <field>`, `--sort-asc`, `--sort-desc`, `--fields <keys>`, `--group-by <field>`, `--count` |
 | `zqk object update <id>` | Core Verbs | Applies granular mutations and optimistic locking | `--field <k=v>`, `--add-ref`, `--remove-ref`, `--expected-updated-at` |
 | `zqk object delete <id>` | Core Verbs | Deletes objects with referential integrity check-valves | `--unlink-references`, `--cascade`, `--dry-run`, `--reason-code` |
 | `zqk object promote <id>` | Core Verbs | Advances object status forward along lifecycle edges | `--to <status>`, `--dry-run`, `--family`, `--cascade` |
@@ -133,10 +133,14 @@ zqk object list backlog_item --fields id,title,status --sort-by updated_at --sor
 # Plan-scoped list (fail-closed on unknown PRI-*; json/table parity)
 zqk object list backlog_item --plan PRI-EXAMPLE-001
 zqk object list backlog_item --plan PRI-EXAMPLE-001 -f json
+
+# Epic-scoped list (membership via epic priority_plan_refs; fail-closed unknown EPC-*)
+zqk object list backlog_item --epic EPC-EXAMPLE-001
+zqk object list backlog_item --epic EPC-EXAMPLE-001 -f json
 ```
 
-For full `--plan` semantics, fail-closed rules, and format parity notes, see
-[CLI Object List `--plan` Filter Guide](./CLI_OBJECT_LIST_PLAN_FILTER_GUIDE.md).
+For full `--plan` / `--epic` semantics, fail-closed rules, and format parity notes, see
+[CLI Object List `--plan` / `--epic` Filter Guide](./CLI_OBJECT_LIST_PLAN_FILTER_GUIDE.md).
 
 ### 2. Lifecycle State Progression (Promote, Demote, Park)
 

@@ -27,6 +27,8 @@ Examples:
   zqk list backlog_item --status originated,in_progress
   # List backlog items for a priority plan
   zqk list backlog_item --plan PRI-EXAMPLE-001
+  # List backlog items for an epic
+  zqk list backlog_item --epic EPC-EXAMPLE-001
   # List a specific namespace
   zqk list team --namespace tenant:acme
   # List across namespaces
@@ -61,6 +63,7 @@ Flags:
       --all-namespaces[=true|false]   Alias for --federated
       --allow-degraded[=true|false]   Allow running when scheduler daemon is not running (results may be partial/stale)
       --count[=true|false]            Only return the count of matching objects (no object details)
+      --epic string                   Filter by epic priority_plan_refs (EPC-*); fail-closed if the epic ID is missing or unknown
       --federated[=true|false]        Disable namespace isolation and query across all namespaces
       --fields stringArray            Keys to include per object (repeat or comma-separated); omit for full rows. Sort/group columns merge automatically.
       --filter stringArray            Filter by field (format: field=value or field:value, can be used multiple times)
