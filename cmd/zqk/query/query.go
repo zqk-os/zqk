@@ -127,11 +127,15 @@ func runQuery(cmd *cobra.Command, args []string) error {
 	}
 
 	out := cmd.OutOrStdout()
+	normFormat := strings.ToLower(strings.TrimSpace(format))
+	if explain && (normFormat == "stream" || normFormat == "envelope") {
+		return StreamQueryResult(ctx, out, queryStr, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity, plan)
+	}
 	if explain {
 		return writeExplainPlan(out, plan, format)
 	}
 
-	switch strings.ToLower(strings.TrimSpace(format)) {
+	switch normFormat {
 	case "", "table":
 		// handled below
 	case "json":

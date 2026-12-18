@@ -13,6 +13,7 @@ type portableFrameWire struct {
 	QueryHash    string            `json:"query_hash,omitempty"`
 	Columns      []string          `json:"columns,omitempty"`
 	Types        map[string]string `json:"types,omitempty"`
+	PhysicalPlan *PhysicalPlan     `json:"physical_plan,omitempty"`
 	Sequence     int               `json:"sequence,omitempty"`
 	Records      []map[string]any  `json:"records,omitempty"`
 	TotalRecords int               `json:"total_records,omitempty"`
@@ -55,10 +56,11 @@ func streamFrameToPortable(frame StreamFrame) (portableFrameWire, error) {
 			return portableFrameWire{}, fmt.Errorf("%w: nil header payload", ErrStreamInvalidFrame)
 		}
 		return portableFrameWire{
-			FrameType: FrameTypeHeader,
-			QueryHash: frame.Header.QueryHash,
-			Columns:   frame.Header.Columns,
-			Types:     frame.Header.Types,
+			FrameType:    FrameTypeHeader,
+			QueryHash:    frame.Header.QueryHash,
+			Columns:      frame.Header.Columns,
+			Types:        frame.Header.Types,
+			PhysicalPlan: frame.Header.Plan,
 		}, nil
 	case FrameTypeChunk:
 		if frame.Chunk == nil {
@@ -99,6 +101,7 @@ func portableToStreamFrame(wire portableFrameWire) (StreamFrame, error) {
 				QueryHash: wire.QueryHash,
 				Columns:   wire.Columns,
 				Types:     wire.Types,
+				Plan:      wire.PhysicalPlan,
 			},
 		}, nil
 	case FrameTypeChunk:
