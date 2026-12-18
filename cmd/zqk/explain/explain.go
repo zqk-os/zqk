@@ -106,14 +106,31 @@ func renderExplainList(
 	if store != nil {
 		all, err = acronyms.ListFromStore(ctx, secCtx, store, schemeFlag)
 	}
-	if !explicitCustomScheme && (err != nil || len(all) == 0) {
+	wildcard := schemeFlag == "all" || schemeFlag == "*"
+	if (!explicitCustomScheme || wildcard) && (err != nil || len(all) == 0) {
 		all = acronyms.ListAll()
 	}
 
 	if handled, werr := writeExplainStructured(cmd, formatNorm, all); handled {
 		return werr
 	}
-	return cli.WriteOutput(cmd, []byte(acronyms.FormatTable(all)))
+	return cli.WriteOutput(cmd, []byte(acronyms.FormatTableGroupedByScheme(all)))
+}
+
+func formatExplainItem(item acronyms.Acronym) string {
+	var sb strings.Builder
+	if item.SchemeRef != "" {
+		sb.WriteString(fmt.Sprintf("SCHEME     : %s\n", item.SchemeRef))
+	}
+	sb.WriteString(fmt.Sprintf("ACRONYM    : %s\n", item.Code))
+	sb.WriteString(fmt.Sprintf("FULL NAME  : %s\n", item.FullName))
+	sb.WriteString(fmt.Sprintf("CATEGORY   : %s\n", item.Category))
+	sb.WriteString(fmt.Sprintf("DEFINITION : %s\n", item.Definition))
+	sb.WriteString(fmt.Sprintf("CONTEXT    : %s\n", item.Context))
+	if len(item.RelatedRefs) > 0 {
+		sb.WriteString(fmt.Sprintf("RELATED    : %s\n", strings.Join(item.RelatedRefs, ", ")))
+	}
+	return sb.String()
 }
 
 func renderExplainItem(
@@ -124,37 +141,51 @@ func renderExplainItem(
 	schemeFlag string,
 	query string,
 	formatNorm string,
+	crossScheme bool,
 ) error {
-	var item acronyms.Acronym
-	var found bool
-	if store != nil {
-		lookedUp, ok, lookupErr := acronyms.LookupInStore(ctx, secCtx, store, query, schemeFlag)
-		if lookupErr == nil && ok {
-			item = lookedUp
-			found = true
-		}
-	}
-	if !found {
-		item, found = acronyms.Lookup(query)
+	lookupScheme := schemeFlag
+	if crossScheme {
+		lookupScheme = "all"
 	}
 
-	if !found {
+	var hits []acronyms.Acronym
+	if store != nil {
+		lookedUp, lookupErr := acronyms.LookupAllInStore(ctx, secCtx, store, query, lookupScheme)
+		if lookupErr == nil {
+			hits = lookedUp
+		}
+	}
+	if len(hits) == 0 {
+		if item, found := acronyms.Lookup(query); found {
+			hits = []acronyms.Acronym{item}
+		}
+	}
+
+	if len(hits) == 0 {
 		return unknownAcronymError(ctx, secCtx, store, query, schemeFlag)
 	}
 
-	if handled, werr := writeExplainStructured(cmd, formatNorm, item); handled {
+	// Preserve single-object JSON/YAML for unambiguous lookups; emit a sequence for homonyms.
+	var structured any = hits[0]
+	if len(hits) > 1 {
+		structured = hits
+	}
+	if handled, werr := writeExplainStructured(cmd, formatNorm, structured); handled {
 		return werr
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("ACRONYM    : %s\n", item.Code))
-	sb.WriteString(fmt.Sprintf("FULL NAME  : %s\n", item.FullName))
-	sb.WriteString(fmt.Sprintf("CATEGORY   : %s\n", item.Category))
-	sb.WriteString(fmt.Sprintf("DEFINITION : %s\n", item.Definition))
-	sb.WriteString(fmt.Sprintf("CONTEXT    : %s\n", item.Context))
-	if len(item.RelatedRefs) > 0 {
-		sb.WriteString(fmt.Sprintf("RELATED    : %s\n", strings.Join(item.RelatedRefs, ", ")))
-		sb.WriteString("\n")
+	if len(hits) > 1 {
+		sb.WriteString(fmt.Sprintf("Homonym %q appears in %d vocabulary schemes:\n\n", hits[0].Code, len(hits)))
+	}
+	for i, item := range hits {
+		if i > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(formatExplainItem(item))
+		if len(item.RelatedRefs) > 0 {
+			sb.WriteString("\n")
+		}
 	}
 	return cli.WriteOutput(cmd, []byte(sb.String()))
 }
@@ -183,6 +214,19 @@ func unknownAcronymError(
 		query, hint, paths.CLIUsage("explain"))
 }
 
+func isListVerb(arg string) bool {
+	switch strings.ToLower(strings.TrimSpace(arg)) {
+	case "list", "ls":
+		return true
+	default:
+		return false
+	}
+}
+
+func isFilterVerb(arg string) bool {
+	return strings.EqualFold(strings.TrimSpace(arg), "filter")
+}
+
 func runExplain(cmd *cobra.Command, args []string) error {
 	formatFlag := getStringFlag(cmd, "format")
 	formatNorm, err := validateExplainFormat(formatFlag)
@@ -197,7 +241,8 @@ func runExplain(cmd *cobra.Command, args []string) error {
 
 		syncFlag := getBoolFlag(cmd, "sync")
 		schemeFlag := strings.TrimSpace(getStringFlag(cmd, "scheme"))
-		explicitCustomScheme := schemeFlag != "" && schemeFlag != acronyms.KernelAcronymsSchemeID
+		schemeChanged := cmd.Flags().Changed("scheme")
+		explicitCustomScheme := schemeChanged && schemeFlag != "" && schemeFlag != acronyms.KernelAcronymsSchemeID
 		if schemeFlag == "" {
 			schemeFlag = acronyms.KernelAcronymsSchemeID
 		}
@@ -214,21 +259,50 @@ func runExplain(cmd *cobra.Command, args []string) error {
 			return cli.WriteOutput(cmd, []byte(fmt.Sprintf("✓ Successfully synchronized %d acronym terms into scheme %s\n", synced, acronyms.KernelAcronymsSchemeID)))
 		}
 
-		if explicitCustomScheme {
-			if verr := verifyCustomScheme(ctx, secCtx, store, schemeFlag); verr != nil {
-				return verr
+		listMode := len(args) == 0
+		filterMode := false
+		query := ""
+		if len(args) > 0 {
+			raw := strings.TrimSpace(args[0])
+			switch {
+			case isListVerb(raw):
+				listMode = true
+				// list without an explicit --scheme enumerates every vocabulary schema.
+				if !schemeChanged {
+					schemeFlag = "all"
+					explicitCustomScheme = true
+				}
+			case isFilterVerb(raw):
+				listMode = true
+				filterMode = true
+				if !schemeChanged {
+					return fmt.Errorf("explain filter requires --scheme <VOC-...>. Usage: %s",
+						paths.CLIUsage("explain", "filter", "--scheme", "VOC-KERNEL-ACRONYMS"))
+				}
+			default:
+				query = raw
 			}
 		}
 
-		if len(args) == 0 {
-			return renderExplainList(cmd, ctx, secCtx, store, schemeFlag, explicitCustomScheme, formatNorm)
+		if explicitCustomScheme || (filterMode && schemeChanged) {
+			if verr := verifyCustomScheme(ctx, secCtx, store, schemeFlag); verr != nil {
+				// Wildcard "all" is a virtual scheme selector, not a stored object.
+				if schemeFlag != "all" && schemeFlag != "*" {
+					return verr
+				}
+			}
 		}
 
-		query := strings.TrimSpace(args[0])
+		if listMode {
+			return renderExplainList(cmd, ctx, secCtx, store, schemeFlag, explicitCustomScheme || schemeFlag == "all" || schemeFlag == "*", formatNorm)
+		}
+
 		if query == "" {
 			return fmt.Errorf("acronym query must not be empty. Usage: %s",
 				paths.CLIUsage("explain", "<acronym>"))
 		}
-		return renderExplainItem(cmd, ctx, secCtx, store, schemeFlag, query, formatNorm)
+		// Homonym disambiguation: search across schemes unless the caller pinned --scheme.
+		crossScheme := !schemeChanged
+		return renderExplainItem(cmd, ctx, secCtx, store, schemeFlag, query, formatNorm, crossScheme)
 	})(cmd, args)
 }

@@ -6,13 +6,18 @@ description: |-
     for all core ZQK Knowledge Kernel acronyms (BLI, PRI, REQ, CRIT, VDS, TCFG, CVS,
     ATK, PPLAN, ZPARQL, ZQL, CAS, WAL, CAP, CEF, TDE) and domain vocabulary terms.
 
-      Explain a specific acronym or term
+      Explain a specific acronym or term (homonyms are disambiguated by scheme)
       zqk explain BLI
+      zqk explain CEF
 
-      List all documented acronyms
+      List acronyms for the default scheme (schema-grouped)
       zqk explain
 
-      List terms under a specific vocabulary scheme
+      List every vocabulary scheme, grouped by schema
+      zqk explain list
+
+      Filter terms under a specific vocabulary scheme
+      zqk explain filter --scheme VOC-KERNEL-ARCHITECTURE
       zqk explain --scheme VOC-KERNEL-ARCHITECTURE
 aliases:
     - glossary
@@ -35,14 +40,16 @@ flags:
     - name: scheme
       type: string
       default: "VOC-KERNEL-ACRONYMS"
-      description: Vocabulary scheme ID to query (default VOC-KERNEL-ACRONYMS)
+      description: Vocabulary scheme ID to query (default VOC-KERNEL-ACRONYMS; use with list/filter)
 help:
     examples:
         - comment: Explain specific acronym
           command: '%s explain BLI'
-        - comment: List all acronyms
-          command: '%s explain'
+        - comment: Schema-grouped list across all VOC schemes
+          command: '%s explain list'
         - comment: Filter by vocabulary scheme
-          command: '%s explain --scheme VOC-KERNEL-ACRONYMS'
+          command: '%s explain filter --scheme VOC-KERNEL-ARCHITECTURE'
+        - comment: Disambiguate CEF homonyms across schemes
+          command: '%s explain CEF'
 run_e: runExplain
 common_flags: true
