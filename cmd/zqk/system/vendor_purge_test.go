@@ -12,10 +12,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zqk-os/zqk/pkg/cleanup"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -38,6 +40,8 @@ func TestVendorPurgeCmd_RegisteredAndHelp(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	out := buf.String()
 	assert.Contains(t, out, "dry-run")
+	assert.Contains(t, out, "execute")
+	assert.Contains(t, out, "confirm")
 	assert.Contains(t, out, "vendor")
 	assert.Contains(t, out, "never-unlink")
 }
@@ -103,9 +107,9 @@ func TestVendorPurgeCmd_UnknownVendorFailClosed(t *testing.T) {
 	assert.Contains(t, err.Error(), "not-a-real-vendor")
 }
 
-func TestVendorPurgeCmd_LivePurgeFailClosed(t *testing.T) {
+func TestVendorPurgeCmd_LivePurgeRequiresConfirm(t *testing.T) {
 	t.Parallel()
-	// Acceptance: CRIT negative boundary — live purge (--dry-run=false) refused (G15 tag in tests only).
+	// Acceptance: CRIT negative boundary — live purge without --confirm fails closed (G15 tag in tests only).
 
 	cmd := NewVendorPurgeCmd()
 	cmd.SetArgs([]string{
@@ -114,7 +118,56 @@ func TestVendorPurgeCmd_LivePurgeFailClosed(t *testing.T) {
 	})
 	err := cmd.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), errVendorPurgeLiveNotEnabled)
+	assert.Contains(t, err.Error(), errVendorPurgeConfirmRequired)
+
+	cmd = NewVendorPurgeCmd()
+	cmd.SetArgs([]string{
+		"--execute",
+		"--home", t.TempDir(),
+	})
+	err = cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), errVendorPurgeConfirmRequired)
+}
+
+func TestVendorPurgeCmd_LiveExecuteMutatesAfterConfirm(t *testing.T) {
+	// Serial: overrides cleanup quiescence / FD / scrub hooks for deterministic live mutate.
+	home := seedVendorPurgeCursorHome(t)
+	chatsDB := filepath.Join(home, ".cursor", "chats", "ws", "sess", "store.db")
+	require.NoError(t, fileutil.MkdirAll(filepath.Dir(chatsDB), 0o700))
+	require.NoError(t, fileutil.WriteFile(chatsDB, []byte("chat"), 0o600))
+	mcpPath := filepath.Join(home, ".cursor", "mcp.json")
+	require.NoError(t, fileutil.WriteFile(mcpPath, []byte(`{"mcpServers":{}}`), 0o600))
+
+	cleanup.SetOpenAgentFDsProbe(func(context.Context, string) (bool, error) { return false, nil })
+	t.Cleanup(func() { cleanup.SetOpenAgentFDsProbe(nil) })
+	cleanup.SetPathQuiescer(func(context.Context, string, time.Duration) (bool, error) { return true, nil })
+	t.Cleanup(func() { cleanup.SetPathQuiescer(nil) })
+	cleanup.SetScrubPath(func(context.Context, string) error { return nil })
+	t.Cleanup(func() { cleanup.SetScrubPath(nil) })
+
+	cmd := NewVendorPurgeCmd()
+	out := bytes.NewBuffer(nil)
+	cmd.SetContext(pkgctx.WithCommandOutputWriter(context.Background(), out))
+	cmd.SetOut(out)
+	cmd.SetErr(out)
+	cmd.SetArgs([]string{
+		"--execute",
+		"--confirm",
+		"--vendor", "cursor",
+		"--os", "darwin",
+		"--home", home,
+		"-f", "json",
+	})
+	require.NoError(t, cmd.Execute())
+
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal(out.Bytes(), &payload))
+	assert.Equal(t, "ok", payload["status"])
+	assert.Equal(t, false, payload["dry_run"])
+	assert.Equal(t, "live", payload["mode"])
+	assert.NoFileExists(t, chatsDB)
+	assert.FileExists(t, mcpPath)
 }
 
 func TestVendorPurgeCmd_UnsupportedOSScopeFailClosed(t *testing.T) {
