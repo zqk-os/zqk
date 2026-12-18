@@ -19,21 +19,32 @@ type QueryResult struct {
 
 // QueryExecutor executes a parsed QueryAST against an in-memory GraphIndex.
 type QueryExecutor struct {
-	index                *GraphIndex
-	lastPlan             *PhysicalPlan
-	lastSeedInspections  int
-	lastSeedCandidates   int
-	lastFilterInput      int
-	lastFilterOutput     int
-	lastFilterElapsedMs  float64
-	lastFilterSet        bool
-	lastProjectOutput    int
-	lastProjectElapsedMs float64
-	lastProjectSet       bool
-	lastExpandInput      int
-	lastExpandOutput     int
-	lastExpandElapsedMs  float64
-	lastExpandSet        bool
+	index                 *GraphIndex
+	lastPlan              *PhysicalPlan
+	lastSeedInspections   int
+	lastSeedCandidates    int
+	lastSeedElapsedMs     float64
+	lastSeedElapsedSet    bool
+	lastFilterInput       int
+	lastFilterOutput      int
+	lastFilterElapsedMs   float64
+	lastFilterSet         bool
+	lastProjectOutput     int
+	lastProjectElapsedMs  float64
+	lastProjectSet        bool
+	lastExpandInput       int
+	lastExpandOutput      int
+	lastExpandElapsedMs   float64
+	lastExpandSet         bool
+	lastSortOutput        int
+	lastSortElapsedMs     float64
+	lastSortSet           bool
+	lastLimitOutput       int
+	lastLimitElapsedMs    float64
+	lastLimitSet          bool
+	lastDistinctOutput    int
+	lastDistinctElapsedMs float64
+	lastDistinctSet       bool
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -58,6 +69,16 @@ func (e *QueryExecutor) LastSeedCandidates() int {
 	return e.lastSeedCandidates
 }
 
+// LastSeedElapsedMs returns wall time spent in KindScan/IndexSeek seed selection.
+func (e *QueryExecutor) LastSeedElapsedMs() float64 {
+	return e.lastSeedElapsedMs
+}
+
+// SeedElapsedSet reports whether seed selection timing was recorded.
+func (e *QueryExecutor) SeedElapsedSet() bool {
+	return e.lastSeedElapsedSet
+}
+
 // LastFilterInput returns bindings entering residual WHERE evaluation.
 func (e *QueryExecutor) LastFilterInput() int {
 	return e.lastFilterInput
@@ -78,7 +99,7 @@ func (e *QueryExecutor) FilterMetricsSet() bool {
 	return e.lastFilterSet
 }
 
-// LastProjectOutput returns rows after RETURN projection, DISTINCT, and LIMIT/OFFSET.
+// LastProjectOutput returns rows after RETURN projection, before DISTINCT and LIMIT/OFFSET.
 func (e *QueryExecutor) LastProjectOutput() int {
 	return e.lastProjectOutput
 }
@@ -111,6 +132,51 @@ func (e *QueryExecutor) LastExpandElapsedMs() float64 {
 // ExpandMetricsSet reports whether EdgeExpand output counts were recorded.
 func (e *QueryExecutor) ExpandMetricsSet() bool {
 	return e.lastExpandSet
+}
+
+// LastSortOutput returns rows after ORDER BY sorting.
+func (e *QueryExecutor) LastSortOutput() int {
+	return e.lastSortOutput
+}
+
+// LastSortElapsedMs returns wall time spent in ORDER BY sorting.
+func (e *QueryExecutor) LastSortElapsedMs() float64 {
+	return e.lastSortElapsedMs
+}
+
+// SortMetricsSet reports whether ORDER BY sort counts were recorded.
+func (e *QueryExecutor) SortMetricsSet() bool {
+	return e.lastSortSet
+}
+
+// LastLimitOutput returns rows after LIMIT/OFFSET slicing.
+func (e *QueryExecutor) LastLimitOutput() int {
+	return e.lastLimitOutput
+}
+
+// LastLimitElapsedMs returns wall time spent in LIMIT/OFFSET slicing.
+func (e *QueryExecutor) LastLimitElapsedMs() float64 {
+	return e.lastLimitElapsedMs
+}
+
+// LimitMetricsSet reports whether LIMIT/OFFSET slice counts were recorded.
+func (e *QueryExecutor) LimitMetricsSet() bool {
+	return e.lastLimitSet
+}
+
+// LastDistinctOutput returns rows after RETURN DISTINCT deduplication.
+func (e *QueryExecutor) LastDistinctOutput() int {
+	return e.lastDistinctOutput
+}
+
+// LastDistinctElapsedMs returns wall time spent in RETURN DISTINCT.
+func (e *QueryExecutor) LastDistinctElapsedMs() float64 {
+	return e.lastDistinctElapsedMs
+}
+
+// DistinctMetricsSet reports whether DISTINCT counts were recorded.
+func (e *QueryExecutor) DistinctMetricsSet() bool {
+	return e.lastDistinctSet
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -239,6 +305,17 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	e.lastExpandInput = 0
 	e.lastExpandOutput = 0
 	e.lastExpandElapsedMs = 0
+	e.lastSortSet = false
+	e.lastSortOutput = 0
+	e.lastSortElapsedMs = 0
+	e.lastLimitSet = false
+	e.lastLimitOutput = 0
+	e.lastLimitElapsedMs = 0
+	e.lastDistinctSet = false
+	e.lastDistinctOutput = 0
+	e.lastDistinctElapsedMs = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
 
 	allBindings, err := e.solvePathPatterns(ctx, ast.Patterns)
 	if err != nil {
@@ -267,19 +344,47 @@ func (e *QueryExecutor) ExecutePlanned(ctx context.Context, ast *QueryAST, plan 
 	projectStart := time.Now()
 	headers := buildHeaders(ast.Returns)
 	outputRows := e.projectRows(filteredBindings, ast.Returns, headers)
+	projectedRows := len(outputRows)
 
 	if len(ast.Returns) > 0 && ast.Returns[0].Distinct {
+		distinctStart := time.Now()
 		outputRows = deduplicateRows(outputRows, headers)
+		e.lastDistinctOutput = len(outputRows)
+		e.lastDistinctElapsedMs = float64(time.Since(distinctStart).Microseconds()) / 1000.0
+		e.lastDistinctSet = true
 	}
 
 	if len(ast.OrderBy) > 0 {
+		sortStart := time.Now()
 		e.sortRows(outputRows, ast.OrderBy, headers)
+		e.lastSortOutput = len(outputRows)
+		e.lastSortElapsedMs = float64(time.Since(sortStart).Microseconds()) / 1000.0
+		e.lastSortSet = true
 	}
 
+	limitStart := time.Now()
 	sliced := sliceRows(outputRows, ast.Offset, ast.Limit)
+	if ast.Limit > 0 || ast.Offset > 0 {
+		e.lastLimitOutput = len(sliced)
+		e.lastLimitElapsedMs = float64(time.Since(limitStart).Microseconds()) / 1000.0
+		e.lastLimitSet = true
+	}
 	if len(ast.Returns) > 0 {
-		e.lastProjectOutput = len(sliced)
-		e.lastProjectElapsedMs = float64(time.Since(projectStart).Microseconds()) / 1000.0
+		e.lastProjectOutput = projectedRows
+		elapsed := float64(time.Since(projectStart).Microseconds()) / 1000.0
+		if e.lastDistinctSet {
+			elapsed -= e.lastDistinctElapsedMs
+		}
+		if e.lastSortSet {
+			elapsed -= e.lastSortElapsedMs
+		}
+		if e.lastLimitSet {
+			elapsed -= e.lastLimitElapsedMs
+		}
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		e.lastProjectElapsedMs = elapsed
 		e.lastProjectSet = true
 	}
 
@@ -360,7 +465,14 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 }
 
 func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
+	seedStart := time.Now()
 	e.lastSeedInspections = 0
+	e.lastSeedElapsedMs = 0
+	e.lastSeedElapsedSet = false
+	defer func() {
+		e.lastSeedElapsedMs = float64(time.Since(seedStart).Microseconds()) / 1000.0
+		e.lastSeedElapsedSet = true
+	}()
 
 	// IndexSeek: exact id filter resolves in O(1) via primary key lookup.
 	if idVal, ok := pattern.Filters["id"]; ok {

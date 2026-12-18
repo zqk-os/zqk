@@ -14,28 +14,28 @@ import (
 // OperatorActual projects one physical-plan operator for explain-analyze.
 // Rows and ElapsedMs are pointers so missing attribution omits fields (no zero fabrication).
 type OperatorActual struct {
-	OpType    string   `json:"op_type"`
-	ID        string   `json:"id"`
-	Rows      *int     `json:"rows,omitempty"`
-	ElapsedMs *float64 `json:"elapsed_ms,omitempty"`
+	OpType    string   `json:"op_type" yaml:"op_type"`
+	ID        string   `json:"id" yaml:"id"`
+	Rows      *int     `json:"rows,omitempty" yaml:"rows,omitempty"`
+	ElapsedMs *float64 `json:"elapsed_ms,omitempty" yaml:"elapsed_ms,omitempty"`
 }
 
 // ExplainAnalyzeReport projects a PhysicalPlan with runtime execution stats.
 type ExplainAnalyzeReport struct {
-	Plan         *traversal.PhysicalPlan `json:"plan"`
-	RowsReturned int                     `json:"rows_returned"`
-	ElapsedMs    float64                 `json:"elapsed_ms"`
-	Operators    []OperatorActual        `json:"operators,omitempty"`
+	Plan         *traversal.PhysicalPlan `json:"plan" yaml:"plan"`
+	RowsReturned int                     `json:"rows_returned" yaml:"rows_returned"`
+	ElapsedMs    float64                 `json:"elapsed_ms" yaml:"elapsed_ms"`
+	Operators    []OperatorActual        `json:"operators,omitempty" yaml:"operators,omitempty"`
 }
 
 // newExplainAnalyzeReport builds a report with per-operator entries.
-// Measured root rows/elapsed are attributed to instrumentable non-seed roots
-// (Filter). SeedOperator rows prefer executor seed inspection /
-// candidate metrics when recorded; otherwise fall back to root rows.
-// Filter rows prefer residual WHERE binding counts when recorded.
-// Project rows use projection output counts when recorded; otherwise omit.
-// EdgeExpand rows use expansion output counts when recorded; otherwise omit.
-// Other operators omit numeric actuals (no fabrication when unavailable).
+// SeedOperator rows use executor seed inspection / candidate metrics when
+// recorded; otherwise omit. SeedOperator elapsed_ms uses measured seed
+// selection time when recorded; otherwise omit. Filter rows use residual
+// WHERE binding counts when recorded; otherwise omit. Project rows use
+// projection output counts when recorded; otherwise omit. EdgeExpand rows
+// use expansion output counts when recorded; otherwise omit. Other operators
+// omit numeric actuals (no fabrication when unavailable).
 func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
 	return &ExplainAnalyzeReport{
 		Plan:         plan,
@@ -50,25 +50,80 @@ func planHasEdgeExpandScan(plan *traversal.PhysicalPlan) bool {
 	return scan != nil && scan.Type == traversal.OpEdgeExpand
 }
 
-// instrumentableNonSeed reports whether op is an EdgeExpand, Filter, or Project
-// whose measured output is attributable from expand/filter/project metrics.
+func unwrapUnaryRoot(op *traversal.PhysicalOperator, kinds ...traversal.OperatorType) *traversal.PhysicalOperator {
+	if op == nil {
+		return nil
+	}
+	for _, kind := range kinds {
+		if op.Type == kind && len(op.Children) > 0 && op.Children[0] != nil {
+			return op.Children[0]
+		}
+	}
+	return op
+}
+
+// attributionRoot returns the operator under Limit/Sort/Distinct wrappers so Project/Filter
+// remain instrumentable when LIMIT/OFFSET, ORDER BY, or DISTINCT wraps the plan.
+func attributionRoot(plan *traversal.PhysicalPlan) *traversal.PhysicalOperator {
+	if plan == nil || plan.Root == nil {
+		return nil
+	}
+	root := unwrapUnaryRoot(plan.Root, traversal.OpLimit)
+	root = unwrapUnaryRoot(root, traversal.OpSort)
+	return unwrapUnaryRoot(root, traversal.OpDistinct)
+}
+
+func instrumentableDistinct(plan *traversal.PhysicalPlan, op *traversal.PhysicalOperator) bool {
+	if plan == nil || op == nil || op.Type != traversal.OpDistinct {
+		return false
+	}
+	if op == plan.Root {
+		return true
+	}
+	root := unwrapUnaryRoot(plan.Root, traversal.OpLimit)
+	root = unwrapUnaryRoot(root, traversal.OpSort)
+	return root == op
+}
+
+func instrumentableSort(plan *traversal.PhysicalPlan, op *traversal.PhysicalOperator) bool {
+	if plan == nil || op == nil || op.Type != traversal.OpSort {
+		return false
+	}
+	if op == plan.Root {
+		return true
+	}
+	return plan.Root != nil && plan.Root.Type == traversal.OpLimit && len(plan.Root.Children) > 0 && plan.Root.Children[0] == op
+}
+
+// instrumentableNonSeed reports whether op is an EdgeExpand, Filter, Project,
+// Sort, or Limit whose measured output is attributable from recorded metrics.
 func instrumentableNonSeed(plan *traversal.PhysicalPlan, op *traversal.PhysicalOperator) bool {
 	if plan == nil || op == nil {
 		return false
 	}
-	if op.Type == traversal.OpProject && op == plan.Root {
+	if op.Type == traversal.OpLimit && op == plan.Root {
+		return true
+	}
+	if instrumentableSort(plan, op) {
+		return true
+	}
+	if instrumentableDistinct(plan, op) {
+		return true
+	}
+	root := attributionRoot(plan)
+	if op.Type == traversal.OpProject && op == root {
 		return true
 	}
 	if op.Type == traversal.OpFilter {
-		if op == plan.Root {
+		if op == root {
 			return true
 		}
-		if plan.Root.Type == traversal.OpProject && len(plan.Root.Children) > 0 && plan.Root.Children[0] == op {
+		if root != nil && root.Type == traversal.OpProject && len(root.Children) > 0 && root.Children[0] == op {
 			return true
 		}
 	}
 	if op.Type == traversal.OpEdgeExpand {
-		if op == plan.Root {
+		if op == plan.Root || op == root {
 			return true
 		}
 		scan := traversal.PlanScanRoot(plan)
@@ -78,7 +133,8 @@ func instrumentableNonSeed(plan *traversal.PhysicalPlan, op *traversal.PhysicalO
 }
 
 // seedOperatorRows picks measured seed rows from executor metrics when set,
-// preferring candidates for EdgeExpand-rooted plans; falls back to root rows.
+// preferring candidates for EdgeExpand-rooted plans. Callers must omit
+// SeedOperator actuals when SeedMetricsSet is false.
 func seedOperatorRows(plan *traversal.PhysicalPlan, rootRows int) int {
 	if plan == nil || !plan.SeedMetricsSet {
 		return rootRows
@@ -112,15 +168,27 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 		isProject := op.Type == traversal.OpProject && instrumentableNonSeed(plan, op)
 		isFilter := op.Type == traversal.OpFilter && instrumentableNonSeed(plan, op)
 		isEdgeExpand := op.Type == traversal.OpEdgeExpand && instrumentableNonSeed(plan, op)
+		isSort := op.Type == traversal.OpSort && instrumentableNonSeed(plan, op)
+		isLimit := op.Type == traversal.OpLimit && instrumentableNonSeed(plan, op)
+		isDistinct := op.Type == traversal.OpDistinct && instrumentableNonSeed(plan, op)
+		seedAttributable := isSeed && plan.SeedMetricsSet
+		filterAttributable := isFilter && plan.FilterMetricsSet
 		projectAttributable := isProject && plan.ProjectMetricsSet
 		expandAttributable := isEdgeExpand && plan.ExpandMetricsSet
-		if isSeed || projectAttributable || isFilter || expandAttributable {
+		sortAttributable := isSort && plan.SortMetricsSet
+		limitAttributable := isLimit && plan.LimitMetricsSet
+		distinctAttributable := isDistinct && plan.DistinctMetricsSet
+		if seedAttributable || projectAttributable || filterAttributable || expandAttributable || sortAttributable || limitAttributable || distinctAttributable {
 			r := rows
 			e := elapsedMs
-			if isSeed {
+			seedElapsedAttributable := seedAttributable && plan.SeedElapsedSet
+			if seedAttributable {
 				r = seedOperatorRows(plan, rows)
 			}
-			if isFilter && plan.FilterMetricsSet {
+			if seedElapsedAttributable {
+				e = plan.SeedElapsedMs
+			}
+			if filterAttributable {
 				r = plan.FilterOutput
 				e = plan.FilterElapsedMs
 			}
@@ -132,8 +200,22 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 				r = plan.ExpandOutput
 				e = plan.ExpandElapsedMs
 			}
+			if sortAttributable {
+				r = plan.SortOutput
+				e = plan.SortElapsedMs
+			}
+			if limitAttributable {
+				r = plan.LimitOutput
+				e = plan.LimitElapsedMs
+			}
+			if distinctAttributable {
+				r = plan.DistinctOutput
+				e = plan.DistinctElapsedMs
+			}
 			actual.Rows = &r
-			actual.ElapsedMs = &e
+			if !seedAttributable || seedElapsedAttributable {
+				actual.ElapsedMs = &e
+			}
 		}
 		out = append(out, actual)
 		for i, child := range op.Children {
