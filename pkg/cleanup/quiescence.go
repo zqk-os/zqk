@@ -39,6 +39,16 @@ const agentProcPattern = "agy|language_server|Antigravity|cursor-agent|Cursor|cl
 
 var agentProcRegexp = regexp.MustCompile(agentProcPattern)
 
+// openAgentFDsFn overrides HasOpenAgentFDs for deterministic fail-closed tests.
+// Production uses the platform agent FD scan. Pass nil via SetOpenAgentFDsProbe to restore.
+var openAgentFDsFn func(ctx context.Context, targetRoot string) (bool, error)
+
+// SetOpenAgentFDsProbe overrides the Gate 2/3 agent FD scan used by HasOpenAgentFDs.
+// Pass nil to restore the platform implementation.
+func SetOpenAgentFDsProbe(fn func(ctx context.Context, targetRoot string) (bool, error)) {
+	openAgentFDsFn = fn
+}
+
 type treeSnapshot struct {
 	totalBytes int64
 	latestMod  time.Time
@@ -49,6 +59,9 @@ type treeSnapshot struct {
 func HasOpenAgentFDs(ctx context.Context, targetRoot string) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if openAgentFDsFn != nil {
+		return openAgentFDsFn(ctx, targetRoot)
 	}
 	cleanRoot, err := resolveTargetRoot(targetRoot)
 	if err != nil {

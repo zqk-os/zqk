@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zqk-os/zqk/pkg/goroutinelabels"
+	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/testkit/managedcmd"
 	fileutil "github.com/zqk-os/zqk/pkg/utils/fileutil"
 )
@@ -28,12 +29,23 @@ const (
 	missingChildName            = "does-not-exist"
 	idleTreeFileName            = "idle.txt"
 	walFileName                 = "store.db-wal"
+	shmFileName                 = "store.db-shm"
+	lockFileName                = "vendor.lock"
+	jsonlFileName               = "session.jsonl"
 	walQuietPayload             = "wal"
 	walHotPayload               = "hot"
+	shmHotPayload               = "shm-hot"
+	lockHotPayload              = "lock-hot"
+	jsonlHotPayload             = "jsonl-hot"
 	walDeltaPayloadV1           = "v1"
 	walDeltaPayloadGrown        = "v1-grown-content"
 	msgFreshWALMustFailQuiet    = "fresh WAL mtime must fail quiet window"
+	msgFreshSHMMustFailQuiet    = "fresh -shm mtime must fail quiet window"
+	msgFreshLockMustFailQuiet   = "fresh .lock mtime must fail quiet window"
+	msgFreshJSONLMustFailQuiet  = "fresh .jsonl mtime must fail quiet window"
 	msgByteDeltaMustFailGate3   = "byte delta across poll must fail gate 3"
+	msgSimulatedOpenFDsMustBusy = "simulated open agent FDs must report busy"
+	msgOpenFDsMustFailGate3     = "open agent FDs must fail gate 3 even when tree is aged"
 	agentCursorAgentCmdline     = "/usr/bin/cursor-agent --acp"
 	agentLanguageServerComm     = "language_server_mac_arm"
 	agentClaudeComm             = "claude"
@@ -44,6 +56,11 @@ const (
 	otherRootProbePath          = "/tmp/other"
 	byteDeltaWriterName         = "cleanup_byte_delta_writer"
 	byteDeltaWriterPurpose      = "mutate wal bytes during quiescence poll"
+	simulatedAgentHolderName    = "cursor-agent"
+	// Keep argv0 as cursor-agent (do not exec-replace into sleep) so pgrep -f still matches.
+	simulatedAgentHolderScript   = "#!/bin/sh\nexec 3<\"$1\"\nwhile true; do sleep 30; done\n"
+	msgLiveAgentFDMustReportBusy = "live agent process holding FD under root must report busy"
+	msgLiveAgentFDMustFailGate3  = "live agent FD under aged tree must fail gate 3"
 )
 
 var registerStubDriversOnce sync.Once
@@ -73,6 +90,20 @@ func writeAgedWAL(t *testing.T, root, payload string, age time.Duration) string 
 	agePath(t, path, age)
 	agePath(t, root, age)
 	return path
+}
+
+func writeFreshSidecar(t *testing.T, root, name, payload string) string {
+	t.Helper()
+	path := filepath.Join(root, name)
+	require.NoError(t, fileutil.WriteSecureFile(path, []byte(payload)))
+	return path
+}
+
+func withOpenAgentFDsProbe(t *testing.T, fn func(context.Context, string) (bool, error)) {
+	t.Helper()
+	prev := openAgentFDsFn
+	openAgentFDsFn = fn
+	t.Cleanup(func() { openAgentFDsFn = prev })
 }
 
 func TestIsProcessGroupDead_NonPositive(t *testing.T) {
@@ -112,7 +143,7 @@ func TestIsProcessGroupDead_LiveAndDrained(t *testing.T) {
 }
 
 func TestHasOpenAgentFDs_MissingRoot(t *testing.T) {
-	t.Parallel()
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
 	ctx, cancel := withShortTimeout(t)
 	defer cancel()
 
@@ -122,7 +153,7 @@ func TestHasOpenAgentFDs_MissingRoot(t *testing.T) {
 }
 
 func TestHasOpenAgentFDs_QuietTree(t *testing.T) {
-	t.Parallel()
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
 	ctx, cancel := withShortTimeout(t)
 	defer cancel()
 
@@ -135,7 +166,7 @@ func TestHasOpenAgentFDs_QuietTree(t *testing.T) {
 }
 
 func TestWaitPathQuiescent_QuietTree(t *testing.T) {
-	t.Parallel()
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
 	ctx, cancel := withShortTimeout(t)
 	defer cancel()
 
@@ -149,7 +180,7 @@ func TestWaitPathQuiescent_QuietTree(t *testing.T) {
 }
 
 func TestWaitPathQuiescent_RecentMtime(t *testing.T) {
-	t.Parallel()
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
 	ctx, cancel := withShortTimeout(t)
 	defer cancel()
 
@@ -162,7 +193,7 @@ func TestWaitPathQuiescent_RecentMtime(t *testing.T) {
 }
 
 func TestWaitPathQuiescent_ByteDelta(t *testing.T) {
-	t.Parallel()
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
 	ctx, cancel := withShortTimeout(t)
 	defer cancel()
 
@@ -184,6 +215,114 @@ func TestWaitPathQuiescent_ByteDelta(t *testing.T) {
 	<-done
 	require.NoError(t, err)
 	require.False(t, ok, msgByteDeltaMustFailGate3)
+}
+
+func TestWaitPathQuiescent_HotSHM(t *testing.T) {
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
+	ctx, cancel := withShortTimeout(t)
+	defer cancel()
+
+	root := t.TempDir()
+	_ = writeAgedWAL(t, root, walQuietPayload, 10*time.Second)
+	require.FileExists(t, writeFreshSidecar(t, root, shmFileName, shmHotPayload))
+
+	ok, err := WaitPathQuiescent(ctx, root, DefaultQuietWindow)
+	require.NoError(t, err)
+	require.False(t, ok, msgFreshSHMMustFailQuiet)
+}
+
+func TestWaitPathQuiescent_HotLockAndJSONL(t *testing.T) {
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
+	ctx, cancel := withShortTimeout(t)
+	defer cancel()
+
+	lockRoot := t.TempDir()
+	_ = writeAgedWAL(t, lockRoot, walQuietPayload, 10*time.Second)
+	require.FileExists(t, writeFreshSidecar(t, lockRoot, lockFileName, lockHotPayload))
+	ok, err := WaitPathQuiescent(ctx, lockRoot, DefaultQuietWindow)
+	require.NoError(t, err)
+	require.False(t, ok, msgFreshLockMustFailQuiet)
+
+	jsonlRoot := t.TempDir()
+	_ = writeAgedWAL(t, jsonlRoot, walQuietPayload, 10*time.Second)
+	require.FileExists(t, writeFreshSidecar(t, jsonlRoot, jsonlFileName, jsonlHotPayload))
+	ok, err = WaitPathQuiescent(ctx, jsonlRoot, DefaultQuietWindow)
+	require.NoError(t, err)
+	require.False(t, ok, msgFreshJSONLMustFailQuiet)
+}
+
+func TestHasOpenAgentFDs_SimulatedOpenFDsFailClosed(t *testing.T) {
+	// Serial: mutates package-level openAgentFDsFn.
+	ctx, cancel := withShortTimeout(t)
+	defer cancel()
+
+	root := t.TempDir()
+	_ = writeAgedWAL(t, root, walQuietPayload, 10*time.Second)
+
+	withOpenAgentFDsProbe(t, func(context.Context, string) (bool, error) {
+		return true, nil
+	})
+
+	busy, err := HasOpenAgentFDs(ctx, root)
+	require.NoError(t, err)
+	require.True(t, busy, msgSimulatedOpenFDsMustBusy)
+}
+
+func TestWaitPathQuiescent_SimulatedOpenFDsFailClosed(t *testing.T) {
+	// Serial: mutates package-level openAgentFDsFn.
+	ctx, cancel := withShortTimeout(t)
+	defer cancel()
+
+	root := t.TempDir()
+	_ = writeAgedWAL(t, root, walQuietPayload, 10*time.Second)
+
+	withOpenAgentFDsProbe(t, func(context.Context, string) (bool, error) {
+		return true, nil
+	})
+
+	ok, err := WaitPathQuiescent(ctx, root, DefaultQuietWindow)
+	require.NoError(t, err)
+	require.False(t, ok, msgOpenFDsMustFailGate3)
+}
+
+func TestHasOpenAgentFDs_LiveAgentHoldsFDUnderRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip(skipUnixProcessGroupsMsg)
+	}
+	// Serial: shares openAgentFDsFn with simulated-probe tests.
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	root := t.TempDir()
+	heldPath := writeAgedWAL(t, root, walQuietPayload, 10*time.Second)
+
+	binDir := t.TempDir()
+	holderPath := filepath.Join(binDir, simulatedAgentHolderName)
+	require.NoError(t, fileutil.WriteSecureFile(holderPath, []byte(simulatedAgentHolderScript)))
+	require.NoError(t, fileutil.Chmod(holderPath, paths.FilePerm755))
+
+	cmd := managedcmd.ManagedCommand(t, ctx, holderPath, heldPath)
+	require.NoError(t, cmd.Start())
+
+	deadline := time.Now().Add(5 * time.Second)
+	var (
+		busy bool
+		err  error
+	)
+	for time.Now().Before(deadline) {
+		busy, err = HasOpenAgentFDs(ctx, root)
+		require.NoError(t, err)
+		if busy {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	require.True(t, busy, msgLiveAgentFDMustReportBusy)
+
+	ok, waitErr := WaitPathQuiescent(ctx, root, DefaultQuietWindow)
+	require.NoError(t, waitErr)
+	require.False(t, ok, msgLiveAgentFDMustFailGate3)
 }
 
 func TestProbeSQLiteUnlocked_NilDB(t *testing.T) {
