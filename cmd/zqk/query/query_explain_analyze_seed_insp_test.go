@@ -56,7 +56,7 @@ func TestCollectOperatorActuals_UsesSeedInspectionMetrics(t *testing.T) {
 	}
 	ops := collectOperatorActuals(plan, 1, 0.5)
 	require.Equal(t, "EdgeExpand", ops[0].OpType)
-	require.Equal(t, 1, *ops[0].Rows, "EdgeExpand keeps root aggregate")
+	require.Nil(t, ops[0].Rows, "EdgeExpand omits without recorded expansion metrics")
 	require.Equal(t, "KindScan", ops[1].OpType)
 	require.Equal(t, 3, *ops[1].Rows, "seed uses candidates under EdgeExpand")
 }

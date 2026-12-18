@@ -58,7 +58,7 @@ func TestSeedInsp_RootAndEdgeExpandSurviveIndependentSeedMetrics(t *testing.T) {
 	report := newExplainAnalyzeReport(plan, 9, 2.0)
 	require.Equal(t, 9, report.RowsReturned)
 	require.Equal(t, "EdgeExpand", report.Operators[0].OpType)
-	require.Equal(t, 9, *report.Operators[0].Rows)
+	require.Nil(t, report.Operators[0].Rows, "EdgeExpand omits without recorded expansion metrics")
 	require.Equal(t, "IndexSeek", report.Operators[1].OpType)
 	require.Equal(t, 1, *report.Operators[1].Rows)
 	require.Nil(t, report.Operators[2].Rows)

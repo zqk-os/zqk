@@ -100,7 +100,7 @@ func TestFilterOps_SeedAndRootSurviveIndependentFilterMetrics(t *testing.T) {
 	require.Equal(t, "Filter", report.Operators[0].OpType)
 	require.Equal(t, 1, *report.Operators[0].Rows)
 	require.Equal(t, "EdgeExpand", report.Operators[1].OpType)
-	require.Equal(t, 9, *report.Operators[1].Rows, "EdgeExpand under Filter keeps root aggregate")
+	require.Nil(t, report.Operators[1].Rows, "EdgeExpand omits without recorded expansion metrics")
 	require.Equal(t, "KindScan", report.Operators[2].OpType)
 	require.Equal(t, 4, *report.Operators[2].Rows, "seed uses candidates when scan tree is EdgeExpand")
 }
