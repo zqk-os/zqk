@@ -23,6 +23,8 @@ Documents governing state transitions, provenance enforcement, and fail-closed v
 - **[Membrane Mutation Governance & Integrity Specification](./MUTATION_GOVERNANCE.md)**: System provenance fields (`created_at`, `cas_address`, `hash`), directed state graph transitions, audited `--override` elevation, and interactive TTY friction controls.
 - **[Lifecycle State Machine Architecture](./LIFECYCLE_STATE_MACHINE.md)**: Formal lifecycle definitions, state transitions, and precondition verification engines.
 - **[Verifiable Decomposition Spine (VDS)](./VERIFIABLE_DECOMPOSITION_SPINE.md)**: Done-gates, requirement-to-criteria traceability cascades, Definition of Done enforcement, and three-fold proof invariants.
+- **[CEF Hardening Program ADR](./ADR_CEF_HARDENING_PROGRAM.md)**: Post-truth-map hardening runway and Diamond Scale baseline intake for CEF v0.1.0.
+- **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 scorecard and baseline delta (see [quality report](../quality/CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
 - **[Fail-Closed Error Propagation](./FAIL_CLOSED_ERROR_PROPAGATION.md)**: Core error handling and propagation strategy.
 - **[Fail-Closed Error Propagation & Transaction Resilience](./FAIL_CLOSED_ERROR_PROPAGATION_AND_TRANSACTION_RESILIENCE.md)**: Fail-closed boundary guarantees across storage, networking, and validation boundaries.
 - **[Fail-Closed Panic Resilience](./FAIL_CLOSED_PANIC_RESILIENCE.md)**: Subprocess and thread isolation preventing daemon crashes and unhandled panic propagation.

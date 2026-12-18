@@ -4,7 +4,7 @@
 
 | Specification Metadata | Value |
 | :--- | :--- |
-| **Framework Version** | CEF v0.1.0 |
+| **Framework Version** | CEF v0.2.0 |
 | **Governance Tier** | Authoritative Core (Framework Index) |
 | **Target Roles** | Solo Operators, Evaluation Evaluators, Benchmark Harnesses, System Architects |
 | **Primary Mode** | Truth Map (Objective, portable assessment decoupled from product launch roadmaps) |
@@ -81,11 +81,13 @@ CEF must remain copyable to a non-ZQK tree and still make sense.
 
 ## Versioning
 
-- **cef_version:** `0.1.0`
+- **cef_version:** `0.2.0`
 - Breaking changes to finding schema or diamond axes require a minor/major bump and a short changelog entry in this README.
+- Published scorecard: [`../CEF_V020_DIAMOND_SCALE_SCORECARD.md`](../CEF_V020_DIAMOND_SCALE_SCORECARD.md) ([ADR](../../architecture/ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
 
 ### Changelog
 
 | Version | Date | Notes |
 |---------|------|-------|
+| 0.2.0 | 2026-12-18 | Post-hardening Diamond Scale scorecard publication surface and baseline delta ADR/report |
 | 0.1.0 | 2026-08-13 | Initial framework: constitution, diamond scale, lenses, rubrics, specialist/adversarial prompts, wave plan, handoff, extensions, schemas |

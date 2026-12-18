@@ -1,5 +1,9 @@
 # First-Run Quality & Verification Gates
 
+Published CEF scorecards:
+
+- **[CEF v0.2.0 Diamond Scale Scorecard](./CEF_V020_DIAMOND_SCALE_SCORECARD.md)** — post-hardening axis grades and baseline delta ([ADR](../architecture/ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)).
+
 Run the independently verifiable launch checks from this checkout:
 
 ```bash
