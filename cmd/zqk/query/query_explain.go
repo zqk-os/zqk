@@ -29,13 +29,12 @@ type ExplainAnalyzeReport struct {
 }
 
 // newExplainAnalyzeReport builds a report with per-operator entries.
-// Measured root rows/elapsed are attributed to instrumentable non-seed roots
-// (Filter). SeedOperator rows prefer executor seed inspection /
-// candidate metrics when recorded; otherwise fall back to root rows.
-// Filter rows prefer residual WHERE binding counts when recorded.
-// Project rows use projection output counts when recorded; otherwise omit.
-// EdgeExpand rows use expansion output counts when recorded; otherwise omit.
-// Other operators omit numeric actuals (no fabrication when unavailable).
+// SeedOperator rows use executor seed inspection / candidate metrics when
+// recorded; otherwise omit. Filter rows use residual WHERE binding counts
+// when recorded; otherwise omit. Project rows use projection output counts
+// when recorded; otherwise omit. EdgeExpand rows use expansion output counts
+// when recorded; otherwise omit. Other operators omit numeric actuals
+// (no fabrication when unavailable).
 func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
 	return &ExplainAnalyzeReport{
 		Plan:         plan,
@@ -78,7 +77,8 @@ func instrumentableNonSeed(plan *traversal.PhysicalPlan, op *traversal.PhysicalO
 }
 
 // seedOperatorRows picks measured seed rows from executor metrics when set,
-// preferring candidates for EdgeExpand-rooted plans; falls back to root rows.
+// preferring candidates for EdgeExpand-rooted plans. Callers must omit
+// SeedOperator actuals when SeedMetricsSet is false.
 func seedOperatorRows(plan *traversal.PhysicalPlan, rootRows int) int {
 	if plan == nil || !plan.SeedMetricsSet {
 		return rootRows
@@ -112,15 +112,17 @@ func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs fl
 		isProject := op.Type == traversal.OpProject && instrumentableNonSeed(plan, op)
 		isFilter := op.Type == traversal.OpFilter && instrumentableNonSeed(plan, op)
 		isEdgeExpand := op.Type == traversal.OpEdgeExpand && instrumentableNonSeed(plan, op)
+		seedAttributable := isSeed && plan.SeedMetricsSet
+		filterAttributable := isFilter && plan.FilterMetricsSet
 		projectAttributable := isProject && plan.ProjectMetricsSet
 		expandAttributable := isEdgeExpand && plan.ExpandMetricsSet
-		if isSeed || projectAttributable || isFilter || expandAttributable {
+		if seedAttributable || projectAttributable || filterAttributable || expandAttributable {
 			r := rows
 			e := elapsedMs
-			if isSeed {
+			if seedAttributable {
 				r = seedOperatorRows(plan, rows)
 			}
-			if isFilter && plan.FilterMetricsSet {
+			if filterAttributable {
 				r = plan.FilterOutput
 				e = plan.FilterElapsedMs
 			}
