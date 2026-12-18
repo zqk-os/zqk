@@ -8,8 +8,6 @@
 | **Baseline freeze** | `63787a6d0488f5225bad448231b73f0bbb806520` |
 | **Remesure freeze** | `d22ec2d2ccb469121947dd303c1d87bfbca73719` |
 | **Assessed at (UTC)** | `2026-12-18T04:43:16Z` |
-| **BLI** | `BLI-1797566482697745000-62f66765` |
-| **CRIT** | `CRIT-1797565605643200000-1e9d3369` |
 | **Tracked scorecard** | [`CEF_V0_2_0_POST_HARDENING_SCORECARD.json`](./CEF_V0_2_0_POST_HARDENING_SCORECARD.json) |
 | **Run package (gitignored)** | `docs/quality/cef-runs/2026-12-18-POST-HARDENING-V020/` |
 
@@ -52,7 +50,7 @@ Optional axes (`CMP`/`OPS`/`MOD`): baseline 2 → remesure 3.
 6. **Eval surface:** CEF lens templates under `packs/code-eval/templates/` remain the
    swarm input; this remesure is an integrator truth-map over Cycle 1–3 landed PRs
    rather than a fresh multi-agent adversarial wave. Template validate health is
-   owned by sibling BLI1 (`BLI-1797566437562882000-ebfbf7d5`).
+   owned by the sibling templates-validation track (BLI1).
 
 ## What this does *not* claim
 
