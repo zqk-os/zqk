@@ -46,6 +46,7 @@ Welcome to the canonical documentation for **ZQK Core**, the Cellular Knowledge 
 | :--- | :--- |
 | **[ZPARQL Graph Traversal Grammar](./specs/SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR.md)** | Declarative graph query language for pattern matching and relationship traversal. |
 | **[ZPARQL Query Planner](./specs/SPEC-ZPARQL-QUERY-PLANNER.md)** | Index-accelerated query planner, cycle-safe traversal engine, and AST optimizer. |
+| **[ZPARQL Indexed Query Planner](./specs/SPEC-ZPARQL-INDEXED-QUERY-PLANNER.md)** | IndexSeek/KindScan/EdgeExpand pushdown contract, $O(K)$ complexity bound, and recursion negatives. |
 | **[ZPARQL Streaming & Result Envelopes](./specs/SPEC-ZPARQL-RESULT-STREAMING.md)** | Portable result envelopes, reactive streaming, and backpressure protocols. |
 | **[ZPARQL Portable Envelopes Architecture](./architecture/ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md)** | Package boundaries, $O(1)$ backpressure, and fail-closed `EOS_FINALIZED` integrity. |
 | **[ZQL Declarative Mutation Grammar](./specs/SPEC-ZQL-DECLARATIVE-MUTATION-GRAMMAR.md)** | Declarative ACID mutation language grammar, variable resolution, and AST. |
