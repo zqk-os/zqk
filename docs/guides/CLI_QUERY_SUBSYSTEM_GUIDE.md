@@ -199,19 +199,20 @@ Each `operators[]` entry identifies a `PhysicalPlan` node and may carry runtime 
 | `op_type` | Operator kind (`IndexSeek`, `KindScan`, `EdgeExpand`, `Filter`, `Project`, `Distinct`, `Sort`, `Limit`) |
 | `id` | Stable operator identity within the plan tree |
 | `rows` | Rows attributed to that operator (present only when attributable) |
+| `rows_in` | Residual Filter input rows (`FilterInput`) when filter metrics are recorded |
 | `elapsed_ms` | Operator wall time in ms (present only when attributable) |
 
 Measured attribution attaches:
 
 - **SeedOperator** (`IndexSeek` / `KindScan`): `rows` from executor seed inspections (`LastSeedInspections`), or `LastSeedCandidates` when the scan tree is `EdgeExpand`; `elapsed_ms` from measured KindScan/IndexSeek seed selection time when recorded. Missing seed metrics omit SeedOperator rows; missing seed timing omits SeedOperator `elapsed_ms` rather than copying the root wall clock (no fabrication).
-- **Residual `Filter`** (planner wraps `WHERE` above the scan/expand tree): `rows` / `elapsed_ms` from executor `filterBindings` input/output counts when recorded. Missing filter metrics omit Filter actuals, including a Filter under Project (no fabrication).
+- **Residual `Filter`**: `rows` is `FilterOutput`, `rows_in` is `FilterInput`, `elapsed_ms` is filter time when recorded. Missing metrics omit Filter actuals (no fabrication).
 - **`EdgeExpand`** scan root (or the EdgeExpand child of a residual Filter/Project): `rows` / `elapsed_ms` from executor relationship-walk output counts when recorded. LIMIT and Project output do not rewrite EdgeExpand rows. Missing expansion metrics omit EdgeExpand actuals (no fabrication).
 - **`Project`** (planner wraps `RETURN` above Filter/scan; Distinct may wrap Project when `RETURN DISTINCT` is present; Sort may wrap Distinct/Project when `ORDER BY` is present; Limit may wrap Sort/Distinct/Project when `LIMIT`/`OFFSET` is present): `rows` / `elapsed_ms` from executor projection output before DISTINCT when recorded. Project rows stay pre-DISTINCT and pre-slice. Project `elapsed_ms` excludes measured DISTINCT, `ORDER BY`, and `LIMIT`/`OFFSET` time. Missing projection metrics omit Project actuals (no fabrication).
 - **`Distinct`** (planner wraps `RETURN DISTINCT` above Project; Sort/Limit may wrap Distinct): `rows` / `elapsed_ms` from executor `deduplicateRows` output counts and timing when recorded. Missing distinct metrics omit Distinct actuals (no fabrication).
 - **`Sort`** (planner wraps `ORDER BY` above Distinct/Project; Limit may wrap Sort): `rows` / `elapsed_ms` from executor `sortRows` output counts and timing when recorded. Missing sort metrics omit Sort actuals (no fabrication).
 - **`Limit`** root (planner wraps `LIMIT`/`OFFSET` above Sort/Distinct/Project): `rows` / `elapsed_ms` from executor `sliceRows` output counts and timing when recorded. Missing limit metrics omit Limit actuals (no fabrication).
 
-Other operators (including non-root `Filter`/`Project` children without recorded counters) keep `op_type` / `id` only. When seed, filter, expansion, projection, distinct, sort, or limit metrics are absent, those operators omit numeric actuals.
+Other operators keep `op_type` / `id` only. When metrics are absent, those operators omit numeric actuals.
 
 Attribution is fail-closed: `op_type` / `id` may appear without stats, but rows/elapsed are never fabricated or estimated when measurement is missing. Root `rows_returned` / `elapsed_ms` remain present even when `operators` is omitted or partial. Zero-match queries still return plan + root stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
 
@@ -233,7 +234,7 @@ The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeRepo
 |---|---|
 | `physical_plan` | QueryPlanner `PhysicalPlan` |
 | `rows_returned` / `elapsed_ms` | Root runtime aggregates |
-| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates and `elapsed_ms` from seed selection; residual Filter rows from WHERE binding counts; Project rows from projection output; Distinct rows from RETURN DISTINCT output when recorded; EdgeExpand rows from relationship-walk output counts; Sort rows from ORDER BY output when recorded; Limit rows from LIMIT/OFFSET slice output when recorded) |
+| `operators` | Same `operators[]` as batch `--explain-analyze` (`op_type`, `id`; SeedOperator rows from seed inspections/candidates and `elapsed_ms` from seed selection; residual Filter `rows`/`rows_in` from WHERE binding output/input counts; Project rows from projection output; Distinct rows from RETURN DISTINCT output when recorded; EdgeExpand rows from relationship-walk output counts; Sort rows from ORDER BY output when recorded; Limit rows from LIMIT/OFFSET slice output when recorded) |
 
 Plain `--format stream` and `--explain --format stream` omit `operators`. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Parse, plan, or execution failures fail closed with no header and no orphan chunks.
 
