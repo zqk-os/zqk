@@ -11,11 +11,57 @@ import (
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
+// OperatorActual projects one physical-plan operator for explain-analyze.
+// Rows and ElapsedMs are pointers so missing attribution omits fields (no zero fabrication).
+type OperatorActual struct {
+	OpType    string   `json:"op_type"`
+	ID        string   `json:"id"`
+	Rows      *int     `json:"rows,omitempty"`
+	ElapsedMs *float64 `json:"elapsed_ms,omitempty"`
+}
+
 // ExplainAnalyzeReport projects a PhysicalPlan with runtime execution stats.
 type ExplainAnalyzeReport struct {
 	Plan         *traversal.PhysicalPlan `json:"plan"`
 	RowsReturned int                     `json:"rows_returned"`
 	ElapsedMs    float64                 `json:"elapsed_ms"`
+	Operators    []OperatorActual        `json:"operators,omitempty"`
+}
+
+// newExplainAnalyzeReport builds a report with structural per-operator entries.
+// Per-operator rows/elapsed are omitted unless attribution is available (structure-only today).
+func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
+	return &ExplainAnalyzeReport{
+		Plan:         plan,
+		RowsReturned: rows,
+		ElapsedMs:    elapsedMs,
+		Operators:    collectOperatorActuals(plan),
+	}
+}
+
+// collectOperatorActuals walks the physical plan in preorder and emits structure-only
+// operator entries (type + stable path id). Does not invent rows/elapsed numbers.
+func collectOperatorActuals(plan *traversal.PhysicalPlan) []OperatorActual {
+	if plan == nil || plan.Root == nil {
+		return nil
+	}
+	out := make([]OperatorActual, 0, 8)
+	var walk func(op *traversal.PhysicalOperator, id string)
+	walk = func(op *traversal.PhysicalOperator, id string) {
+		if op == nil {
+			return
+		}
+		out = append(out, OperatorActual{
+			OpType: string(op.Type),
+			ID:     id,
+		})
+		for i, child := range op.Children {
+			childID := fmt.Sprintf("%s.%d", id, i)
+			walk(child, childID)
+		}
+	}
+	walk(plan.Root, "0")
+	return out
 }
 
 // writeExplainAnalyze emits plan + runtime stats (JSON by default; yaml when requested).
@@ -23,7 +69,7 @@ func writeExplainAnalyze(out io.Writer, plan *traversal.PhysicalPlan, rows int, 
 	if plan == nil {
 		return fmt.Errorf("query planning failed: physical plan is nil")
 	}
-	report := ExplainAnalyzeReport{Plan: plan, RowsReturned: rows, ElapsedMs: elapsedMs}
+	report := newExplainAnalyzeReport(plan, rows, elapsedMs)
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "table", "json", "plan":
 		opType := ""
