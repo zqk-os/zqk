@@ -161,6 +161,21 @@ Id-bound seeds typically show `index_seek_used: true` with an `IndexSeek` leaf (
 
 Normative binding: [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md), `SPEC-ZPARQL-QUERY-PLANNER`, `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`.
 
+
+## REPL `.explain` Interactive Plan Projection
+
+Inside `zqk query -i` / `zqk query repl`, run a successful ZPARQL statement then type `.explain` to project the last QueryPlanner `PhysicalPlan` without leaving the console:
+
+```bash
+zqk query -i
+zparql> MATCH (b:backlog_item {id: "BLI-DEMO-001"}) RETURN b.id;
+zparql> .explain
+zparql> .explain json
+```
+
+`.help` lists `.explain [fmt]` alongside other meta-commands. Optional format argument accepts `json` (default for table mode), `yaml`, or `plan`. Calling `.explain` before any successful query fails closed with a clear diagnostic and does not emit partial plan JSON.
+
+
 ## Architectural Lifecycle Stages
 
 1. **Query Ingestion & Validation**:
