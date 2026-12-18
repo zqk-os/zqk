@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zqk-os/zqk/pkg/agentfeed"
+	"github.com/zqk-os/zqk/pkg/agentonboard"
 	pkgctx "github.com/zqk-os/zqk/pkg/context"
 	"github.com/zqk-os/zqk/pkg/logging"
 	"github.com/zqk-os/zqk/pkg/objects"
@@ -25,12 +26,18 @@ const (
 	defaultAgentSeatRoleID   = "ROL-AGENT-SEAT"
 	defaultAgentSeatRoleSlug = "agent_seat"
 	agentSeatsStateFileName  = "agent_seats.json"
+	stagePerSeatAccounts     = "per_seat_accounts"
+
+	permReadStar   = "read:*"
+	permWriteStar  = "write:*"
+	permDeleteStar = "delete:*"
+	permWildcard   = "*"
 )
 
 // defaultAgentSeatPermissions grants scoped non-admin permissions to onboarded agent seats.
 // Explicitly excludes write:*, delete:*, and admin wildcard privileges.
 var defaultAgentSeatPermissions = []string{
-	"read:*",
+	permReadStar,
 	"write:backlog_item",
 	"write:requirement",
 	"write:criteria",
@@ -41,6 +48,15 @@ var defaultAgentSeatPermissions = []string{
 	"write:change_journal_entry",
 	"write:audit_event",
 	"execute:scheduler_job",
+}
+
+// PerSeatAccountsReport is the dry-run/apply report for scoped non-admin per-seat accounts.
+type PerSeatAccountsReport struct {
+	DryRun      bool               `json:"dry_run"`
+	RoleID      string             `json:"role_id"`
+	Permissions []string           `json:"permissions"`
+	Accounts    []AgentSeatBinding `json:"accounts"`
+	WriteStar   bool               `json:"write_star"`
 }
 
 // AgentSeatBinding records a per-seat non-admin account created by system agent-onboard.
@@ -80,6 +96,85 @@ func parseOnboardSeatsFlag(raw string) []string {
 
 func sanitizeSeatSlug(raw string) string {
 	return zqksession.NormalizeSeatSlug(raw)
+}
+
+func seatAccountIDForSlug(slug string) string {
+	return "ACC-AGENT-" + strings.ToUpper(strings.ReplaceAll(slug, "_", "-"))
+}
+
+func seatUsernameForSlug(slug string) string {
+	username := "agent-" + slug
+	if len(username) > 32 {
+		return username[:32]
+	}
+	return username
+}
+
+func seatAccountEmailForSlug(slug string) string {
+	return fmt.Sprintf("%s@agent.zqk.local", seatUsernameForSlug(slug))
+}
+
+func rolePermissionsHaveWriteStar(perms []string) bool {
+	return slices.Contains(perms, permWriteStar) || slices.Contains(perms, permWildcard)
+}
+
+// PlanPerSeatAgentAccounts returns a non-mutating dry-run plan of ACC-AGENT-<SEAT>
+// accounts under ROL-AGENT-SEAT with scoped permissions (no write:*).
+func PlanPerSeatAgentAccounts(
+	ctx context.Context,
+	projectRoot string,
+	sp storage.ObjectStorageProvider,
+	seatNames []string,
+) PerSeatAccountsReport {
+	resolved := resolveOnboardSeatNames(ctx, projectRoot, sp, seatNames)
+	bindings := make([]AgentSeatBinding, 0, len(resolved))
+	for _, slug := range resolved {
+		bindings = append(bindings, AgentSeatBinding{
+			SeatName:  slug,
+			AccountID: seatAccountIDForSlug(slug),
+			RoleID:    defaultAgentSeatRoleID,
+			Email:     seatAccountEmailForSlug(slug),
+		})
+	}
+	perms := append([]string(nil), defaultAgentSeatPermissions...)
+	return PerSeatAccountsReport{
+		DryRun:      true,
+		RoleID:      defaultAgentSeatRoleID,
+		Permissions: perms,
+		Accounts:    bindings,
+		WriteStar:   rolePermissionsHaveWriteStar(perms),
+	}
+}
+
+func attachPerSeatAccountsStage(res *agentonboard.Result, report PerSeatAccountsReport) {
+	if res == nil {
+		return
+	}
+	if res.Stages == nil {
+		res.Stages = make(map[string]agentonboard.StageResult)
+	}
+	accounts := make([]map[string]string, 0, len(report.Accounts))
+	accountIDs := make([]string, 0, len(report.Accounts))
+	for _, binding := range report.Accounts {
+		accounts = append(accounts, map[string]string{
+			"seat_name":  binding.SeatName,
+			"account_id": binding.AccountID,
+			"role_id":    binding.RoleID,
+			"email":      binding.Email,
+		})
+		accountIDs = append(accountIDs, binding.AccountID)
+	}
+	res.Stages[stagePerSeatAccounts] = agentonboard.StageResult{
+		Status: agentonboard.StageOK,
+		Detail: map[string]any{
+			"dry_run":     report.DryRun,
+			"role_id":     report.RoleID,
+			"permissions": append([]string(nil), report.Permissions...),
+			"accounts":    accounts,
+			"account_ids": accountIDs,
+			"write_star":  report.WriteStar,
+		},
+	}
 }
 
 func resolveOnboardSeatNames(
@@ -205,7 +300,7 @@ func ensureScopedAgentSeatRole(
 	}
 
 	perms := extractStringSlice(existingRole[objects.FieldKeyPermissions])
-	if slices.Contains(perms, "write:*") || slices.Contains(perms, "*") || len(perms) == 0 {
+	if rolePermissionsHaveWriteStar(perms) || len(perms) == 0 {
 		updates := map[string]any{
 			objects.FieldKeyPermissions: append([]string(nil), defaultAgentSeatPermissions...),
 		}
@@ -222,12 +317,9 @@ func ensureScopedAgentSeatAccount(
 	sp storage.ObjectStorageProvider,
 	slug, now string,
 ) (AgentSeatBinding, bool, error) {
-	accountID := "ACC-AGENT-" + strings.ToUpper(strings.ReplaceAll(slug, "_", "-"))
-	username := "agent-" + slug
-	if len(username) > 32 {
-		username = username[:32]
-	}
-	email := fmt.Sprintf("%s@agent.zqk.local", username)
+	accountID := seatAccountIDForSlug(slug)
+	username := seatUsernameForSlug(slug)
+	email := seatAccountEmailForSlug(slug)
 	binding := AgentSeatBinding{
 		SeatName:  slug,
 		AccountID: accountID,
