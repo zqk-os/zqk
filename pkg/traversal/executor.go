@@ -18,8 +18,10 @@ type QueryResult struct {
 
 // QueryExecutor executes a parsed QueryAST against an in-memory GraphIndex.
 type QueryExecutor struct {
-	index    *GraphIndex
-	lastPlan *PhysicalPlan
+	index               *GraphIndex
+	lastPlan            *PhysicalPlan
+	lastSeedInspections int
+	lastSeedCandidates  int
 }
 
 // NewQueryExecutor creates an executor over a GraphIndex.
@@ -30,6 +32,18 @@ func NewQueryExecutor(idx *GraphIndex) *QueryExecutor {
 // LastPlan returns the physical plan compiled for the most recent Execute call.
 func (e *QueryExecutor) LastPlan() *PhysicalPlan {
 	return e.lastPlan
+}
+
+// LastSeedInspections returns how many seed nodes were inspected during the
+// most recent KindScan/IndexSeek candidate selection.
+func (e *QueryExecutor) LastSeedInspections() int {
+	return e.lastSeedInspections
+}
+
+// LastSeedCandidates returns how many seeds survived pushed predicates and
+// entered EdgeExpand during the most recent path match.
+func (e *QueryExecutor) LastSeedCandidates() int {
+	return e.lastSeedCandidates
 }
 
 func formatHeaderName(ret ProjectionItem) string {
@@ -187,9 +201,11 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 		return nil, nil
 	}
 
-	// Find candidate nodes for first node pattern
-	firstNodePattern := p.Nodes[0]
+	// Find candidate nodes for first node pattern, applying plan-pushed Filters
+	// so non-matching seeds never enter EdgeExpand.
+	firstNodePattern := mergeNodePatternFilters(p.Nodes[0], seedFiltersFromPlan(e.lastPlan))
 	candidates := e.findCandidateNodes(firstNodePattern)
+	e.lastSeedCandidates = len(candidates)
 
 	var currentPaths [][]string
 	for _, c := range candidates {
@@ -242,9 +258,12 @@ func (e *QueryExecutor) matchPathPattern(ctx context.Context, p PathPattern) ([]
 }
 
 func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
+	e.lastSeedInspections = 0
+
 	// IndexSeek: exact id filter resolves in O(1) via primary key lookup.
 	if idVal, ok := pattern.Filters["id"]; ok {
 		if startID, ok := idVal.(string); ok && startID != "" {
+			e.lastSeedInspections = 1
 			if e.nodeMatches(startID, pattern) {
 				return []string{startID}
 			}
@@ -262,11 +281,38 @@ func (e *QueryExecutor) findCandidateNodes(pattern NodePattern) []string {
 
 	var matched []string
 	for _, id := range candidates {
+		e.lastSeedInspections++
 		if e.nodeMatches(id, pattern) {
 			matched = append(matched, id)
 		}
 	}
 	return matched
+}
+
+func seedFiltersFromPlan(plan *PhysicalPlan) map[string]any {
+	op := SeedOperator(plan)
+	if op == nil {
+		return nil
+	}
+	return op.Filters
+}
+
+func mergeNodePatternFilters(pattern NodePattern, extra map[string]any) NodePattern {
+	if len(extra) == 0 {
+		return pattern
+	}
+	merged := copyFilters(pattern.Filters)
+	if merged == nil {
+		merged = make(map[string]any, len(extra))
+	}
+	for k, v := range extra {
+		if _, exists := merged[k]; !exists {
+			merged[k] = v
+		}
+	}
+	out := pattern
+	out.Filters = merged
+	return out
 }
 
 func (e *QueryExecutor) nodeMatches(nodeID string, pattern NodePattern) bool {

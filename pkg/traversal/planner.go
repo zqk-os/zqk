@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 )
 
@@ -151,6 +153,7 @@ type PhysicalOperator struct {
 	Type         OperatorType        `json:"type"`
 	TargetKind   string              `json:"target_kind,omitempty"`
 	Predicate    string              `json:"predicate,omitempty"`
+	Filters      map[string]any      `json:"filters,omitempty"`
 	CostEstimate int                 `json:"cost_estimate"`
 	Children     []*PhysicalOperator `json:"children,omitempty"`
 }
@@ -184,9 +187,10 @@ func NewQueryPlanner(idx *GraphIndex) *QueryPlanner {
 
 // Plan generates a physical execution plan applying index seek and predicate pushdown.
 func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
+	pushedFilters := copyFilters(query.FieldFilters)
 	plan := &PhysicalPlan{
 		TotalCost:    1,
-		PushdownDone: len(query.FieldFilters) > 0,
+		PushdownDone: len(pushedFilters) > 0,
 	}
 
 	if query.StartID != "" {
@@ -195,7 +199,11 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 		seekOp := &PhysicalOperator{
 			Type:         OpIndexSeek,
 			Predicate:    fmt.Sprintf("id == %q", query.StartID),
+			Filters:      pushedFilters,
 			CostEstimate: 1,
+		}
+		if propPred := formatFiltersPredicate(pushedFilters); propPred != "" {
+			seekOp.Predicate = seekOp.Predicate + " AND " + propPred
 		}
 		if query.Relation != "" {
 			expandOp := &PhysicalOperator{
@@ -210,14 +218,27 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 			plan.Root = seekOp
 		}
 	} else if query.TargetKind != "" {
-		// Kind Scan optimization
+		// Kind Scan optimization with property predicate pushdown.
 		scanOp := &PhysicalOperator{
 			Type:         OpKindScan,
 			TargetKind:   query.TargetKind,
+			Filters:      pushedFilters,
+			Predicate:    formatFiltersPredicate(pushedFilters),
 			CostEstimate: 5,
 		}
-		plan.Root = scanOp
-		plan.TotalCost = 5
+		if query.Relation != "" {
+			expandOp := &PhysicalOperator{
+				Type:         OpEdgeExpand,
+				Predicate:    fmt.Sprintf("rel == %q", query.Relation),
+				CostEstimate: 2,
+				Children:     []*PhysicalOperator{scanOp},
+			}
+			plan.Root = expandOp
+			plan.TotalCost = 7
+		} else {
+			plan.Root = scanOp
+			plan.TotalCost = 5
+		}
 	} else {
 		return nil, errors.New("query spec must specify StartID or TargetKind")
 	}
@@ -227,11 +248,14 @@ func (p *QueryPlanner) Plan(query QuerySpec) (*PhysicalPlan, error) {
 
 // PlanAST compiles a ZPARQL QueryAST into an indexed physical plan.
 // Id-bound seed patterns select IndexSeek; kind patterns select KindScan.
+// Inline seed property filters and conjunctive WHERE equalities on the seed
+// variable are pushed into the KindScan/IndexSeek Filters field.
 func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	if ast == nil || len(ast.Patterns) == 0 {
 		return nil, errors.New("query AST must contain at least one path pattern")
 	}
-	spec, ok := querySpecFromPathPattern(ast.Patterns[0])
+	pattern := withPushedSeedFilters(ast.Patterns[0], ast.Where)
+	spec, ok := querySpecFromPathPattern(pattern)
 	if !ok {
 		// Wildcard / unbound seed: KindScan without kind pushdown (full index walk).
 		return &PhysicalPlan{
@@ -246,15 +270,36 @@ func (p *QueryPlanner) PlanAST(ast *QueryAST) (*PhysicalPlan, error) {
 	return p.Plan(spec)
 }
 
+func withPushedSeedFilters(pattern PathPattern, where Expr) PathPattern {
+	if len(pattern.Nodes) == 0 {
+		return pattern
+	}
+	seed := pattern.Nodes[0]
+	pushed := extractPushableEqualities(where, seed.Variable)
+	if len(pushed) == 0 && len(seed.Filters) == 0 {
+		return pattern
+	}
+	merged := copyFilters(seed.Filters)
+	if merged == nil {
+		merged = make(map[string]any, len(pushed))
+	}
+	for k, v := range pushed {
+		if _, exists := merged[k]; !exists {
+			merged[k] = v
+		}
+	}
+	out := pattern
+	out.Nodes = append([]NodePattern(nil), pattern.Nodes...)
+	out.Nodes[0].Filters = merged
+	return out
+}
+
 func querySpecFromPathPattern(pattern PathPattern) (QuerySpec, bool) {
 	if len(pattern.Nodes) == 0 {
 		return QuerySpec{}, false
 	}
 	seed := pattern.Nodes[0]
-	filters := make(map[string]any, len(seed.Filters))
-	for k, v := range seed.Filters {
-		filters[k] = v
-	}
+	filters := copyFilters(seed.Filters)
 
 	var startID string
 	if idVal, ok := filters["id"]; ok {
@@ -288,6 +333,123 @@ func querySpecFromPathPattern(pattern PathPattern) (QuerySpec, bool) {
 		}, true
 	}
 	return QuerySpec{}, false
+}
+
+func copyFilters(in map[string]any) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
+func formatFiltersPredicate(filters map[string]any) string {
+	if len(filters) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(filters))
+	for k := range filters {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s == %s", k, formatPredicateValue(filters[k])))
+	}
+	return strings.Join(parts, " AND ")
+}
+
+func formatPredicateValue(v any) string {
+	switch t := v.(type) {
+	case string:
+		return fmt.Sprintf("%q", t)
+	case bool:
+		return fmt.Sprintf("%t", t)
+	case int, int32, int64, float32, float64:
+		return fmt.Sprintf("%v", t)
+	default:
+		return fmt.Sprintf("%q", fmt.Sprint(t))
+	}
+}
+
+// extractPushableEqualities collects conjunctive equality predicates on seedVar.
+// OR / NOT branches are not pushable as KindScan equality Filters.
+func extractPushableEqualities(expr Expr, seedVar string) map[string]any {
+	if expr == nil || seedVar == "" {
+		return nil
+	}
+	out := make(map[string]any)
+	if !collectPushableEqualities(expr, seedVar, out) {
+		return nil
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func collectPushableEqualities(expr Expr, seedVar string, out map[string]any) bool {
+	switch e := expr.(type) {
+	case ComparisonExpr:
+		if e.Op != OpEq || e.Property.Variable != seedVar || e.Property.Field == "" {
+			return true
+		}
+		out[e.Property.Field] = e.Value
+		return true
+	case LogicalExpr:
+		op := strings.ToUpper(e.Op)
+		if op == "AND" {
+			return collectPushableEqualities(e.Left, seedVar, out) &&
+				collectPushableEqualities(e.Right, seedVar, out)
+		}
+		// Disjunctions over seed equalities are not collapsed into a single filter map.
+		if op == "OR" && logicalExprTouchesSeed(e, seedVar) {
+			return false
+		}
+		return true
+	case NotExpr:
+		if exprTouchesSeed(e.Inner, seedVar) {
+			return false
+		}
+		return true
+	default:
+		return true
+	}
+}
+
+func logicalExprTouchesSeed(expr LogicalExpr, seedVar string) bool {
+	return exprTouchesSeed(expr.Left, seedVar) || exprTouchesSeed(expr.Right, seedVar)
+}
+
+func exprTouchesSeed(expr Expr, seedVar string) bool {
+	switch e := expr.(type) {
+	case ComparisonExpr:
+		return e.Property.Variable == seedVar
+	case LogicalExpr:
+		return exprTouchesSeed(e.Left, seedVar) || exprTouchesSeed(e.Right, seedVar)
+	case NotExpr:
+		return exprTouchesSeed(e.Inner, seedVar)
+	default:
+		return false
+	}
+}
+
+// SeedOperator returns the IndexSeek/KindScan leaf that seeds a physical plan.
+func SeedOperator(plan *PhysicalPlan) *PhysicalOperator {
+	if plan == nil || plan.Root == nil {
+		return nil
+	}
+	op := plan.Root
+	if op.Type == OpEdgeExpand && len(op.Children) > 0 {
+		op = op.Children[0]
+	}
+	if op.Type == OpIndexSeek || op.Type == OpKindScan {
+		return op
+	}
+	return nil
 }
 
 // TraversalResult contains matched nodes and telemetry evidence.
