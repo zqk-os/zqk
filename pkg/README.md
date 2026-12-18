@@ -72,7 +72,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [dispatch](./dispatch/) | `github.com/zqk-os/zqk/pkg/dispatch` | 4+4 | 4 | - | ❌ - | Thread-safe execution dispatching, worker routing, and context propagation. |
 | [displaypack](./displaypack/) | `github.com/zqk-os/zqk/pkg/displaypack` | 1+1 | 1 | - | ❌ - | Display and visual formatting pack for terminal rendering and UI output. |
 | [dna](./dna/) | `github.com/zqk-os/zqk/pkg/dna` | 6+10 | 10 | pm | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
-| [docman](./docman/) | `github.com/zqk-os/zqk/pkg/docman` | 5+12 | 12 | - | ❌ - | Documentation discovery, frontmatter verification, and index management. |
+| [docman](./docman/) | `github.com/zqk-os/zqk/pkg/docman` | 5+13 | 13 | - | ❌ - | Documentation discovery, frontmatter verification, and index management. |
 | [domain](./domain/) | `github.com/zqk-os/zqk/pkg/domain` | 0+0 | 0 | organizational | ❌ - | Domain-driven design entity models, value objects, and organizational boundaries. |
 | [drifthotspots](./drifthotspots/) | `github.com/zqk-os/zqk/pkg/drifthotspots` | 4+6 | 6 | - | ❌ - | Detection and heatmapping of code and specification drift across the codebase. |
 | [entitlements](./entitlements/) | `github.com/zqk-os/zqk/pkg/entitlements` | 1+5 | 5 | - | ❌ - | Role-based feature access control, license entitlement gates, and tier verification. |
@@ -238,7 +238,7 @@ This directory contains Go packages for the ZQK project. Each package is a modul
 | [tracing](./tracing/) | `github.com/zqk-os/zqk/pkg/tracing` | 1+2 | 2 | - | ❌ - | OpenTelemetry and distributed trace context propagation. |
 | [translation](./translation/) | `github.com/zqk-os/zqk/pkg/translation` | 10+6 | 6 | - | ✅ [README](./translation/README.md) | Translates imported ontology/schema formats (RDF/OWL, JSON Schema, etc.) into zqk-domain structures for traceability and downst... |
 | [transport](./transport/) | `github.com/zqk-os/zqk/pkg/transport` | 3+6 | 6 | - | ❌ - | Use of this source code is governed by an Apache-2.0 license. |
-| [traversal](./traversal/) | `github.com/zqk-os/zqk/pkg/traversal` | 5+11 | 11 | - | ❌ - | Knowledge graph traversal algorithms, depth-bounded search, and cycle detection. |
+| [traversal](./traversal/) | `github.com/zqk-os/zqk/pkg/traversal` | 7+13 | 13 | - | ❌ - | Knowledge graph traversal algorithms, depth-bounded search, and cycle detection. |
 | [tray](./tray/) | `github.com/zqk-os/zqk/pkg/tray` | 3+5 | 5 | - | ❌ - | Loads named shortcuts ("Tray") that expand to zqk argv lists. Default entries are embedded; merge with .zqk/tray.yaml (see Load... |
 | [tui](./tui/) | `github.com/zqk-os/zqk/pkg/tui` | 5+5 | 5 | tds | ❌ - | Tui component and domain abstractions for ZQK Core. |
 | [utils](./utils/) | `github.com/zqk-os/zqk/pkg/utils` | 0+0 | 0 | chunking, fileutil, +3 more | ❌ - | Generic cross-cutting utility functions and data structures. |

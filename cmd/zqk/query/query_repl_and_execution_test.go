@@ -723,24 +723,24 @@ func TestCycle138_RenderQueryResultDirect(t *testing.T) {
 
 	// JSON format
 	buf.Reset()
-	renderQueryResult(&buf, res, ast, "json", 10*time.Millisecond)
+	renderQueryResult(&buf, res, ast, "json", "", 10*time.Millisecond)
 	assert.Contains(t, buf.String(), `"id": "GOAL-1"`)
 
 	// Visual format
 	buf.Reset()
-	renderQueryResult(&buf, res, ast, "visual", 10*time.Millisecond)
+	renderQueryResult(&buf, res, ast, "visual", "", 10*time.Millisecond)
 	assert.Contains(t, buf.String(), "=== ZPARQL Graph Path Visualization ===")
 	assert.Contains(t, buf.String(), "Query executed in")
 
 	// Table format with 0 rows
 	buf.Reset()
 	emptyRes := &traversal.QueryResult{Headers: []string{"id"}, Rows: nil}
-	renderQueryResult(&buf, emptyRes, ast, "table", 5*time.Millisecond)
+	renderQueryResult(&buf, emptyRes, ast, "table", "", 5*time.Millisecond)
 	assert.Contains(t, buf.String(), "No matches found.")
 
 	// Table format with rows
 	buf.Reset()
-	renderQueryResult(&buf, res, ast, "table", 8*time.Millisecond)
+	renderQueryResult(&buf, res, ast, "table", "", 8*time.Millisecond)
 	assert.Contains(t, buf.String(), "id\t| title")
 	assert.Contains(t, buf.String(), "GOAL-1\t| Elevate Tests")
 	assert.Contains(t, buf.String(), "(1 rows in")

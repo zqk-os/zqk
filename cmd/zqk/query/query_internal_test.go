@@ -305,22 +305,22 @@ func TestRenderQueryResult_Branches(t *testing.T) {
 			{"id": "G-2", "title": "Goal 2"},
 		},
 	}
-	renderQueryResult(&buf, res, nil, "json", 10*time.Millisecond)
+	renderQueryResult(&buf, res, nil, "json", "", 10*time.Millisecond)
 	assert.Contains(t, buf.String(), `"id": "G-1"`)
 
 	// 2. Visual
 	buf.Reset()
-	renderQueryResult(&buf, res, nil, "visual", 10*time.Millisecond)
+	renderQueryResult(&buf, res, nil, "visual", "", 10*time.Millisecond)
 	assert.Contains(t, buf.String(), "ZPARQL Graph Path Visualization")
 
 	// 3. Tabular empty
 	buf.Reset()
-	renderQueryResult(&buf, &traversal.QueryResult{}, nil, "table", 10*time.Millisecond)
+	renderQueryResult(&buf, &traversal.QueryResult{}, nil, "table", "", 10*time.Millisecond)
 	assert.Contains(t, buf.String(), "No matches found.")
 
 	// 4. Tabular with rows
 	buf.Reset()
-	renderQueryResult(&buf, res, nil, "table", 10*time.Millisecond)
+	renderQueryResult(&buf, res, nil, "table", "", 10*time.Millisecond)
 	assert.Contains(t, buf.String(), "G-1")
 	assert.Contains(t, buf.String(), "Goal 2")
 	assert.Contains(t, buf.String(), "(2 rows in")

@@ -128,12 +128,15 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 				if len(cmdParts) > 1 {
 					fmtChoice := strings.ToLower(cmdParts[1])
 					switch fmtChoice {
-					case "table", "json", "visual":
+					case "table", "json", "visual", "stream", "envelope":
+						if fmtChoice == "envelope" {
+							fmtChoice = "stream"
+						}
 						currentFormat = fmtChoice
 						visualizeMode = (fmtChoice == "visual")
 						fmt.Fprintf(out, "Output format set to: %s\n", currentFormat)
 					default:
-						fmt.Fprintln(errOut, "Unknown format. Supported: table, json, visual")
+						fmt.Fprintln(errOut, "Unknown format. Supported: table, json, visual, stream")
 					}
 				} else {
 					fmt.Fprintf(out, "Current format: %s (visualize=%v)\n", currentFormat, visualizeMode)
@@ -199,7 +202,7 @@ func RunInteractiveREPL(cmd *cobra.Command, proc *cli.Processor, defaultVisualiz
 					continue
 				}
 
-				renderQueryResult(out, result, ast, currentFormat, execDuration)
+				renderQueryResult(out, result, ast, currentFormat, cleanQuery, execDuration)
 			}
 			queryBuffer.Reset()
 		}
@@ -228,7 +231,7 @@ func printREPLHelp(w io.Writer) {
 	fmt.Fprintln(w, "  .tables, .edges      List graph relationships and edge counts")
 	fmt.Fprintln(w, "  .schema [kind]       Display schema definition and fields for an object kind")
 	fmt.Fprintln(w, "  .visualize [on|off]  Toggle graph path visualizer mode")
-	fmt.Fprintln(w, "  .format [fmt]        Set output format (table, json, visual)")
+	fmt.Fprintln(w, "  .format [fmt]        Set output format (table, json, visual, stream)")
 	fmt.Fprintln(w, "  .refresh             Re-index knowledge kernel storage graph")
 	fmt.Fprintln(w, "  .clear               Clear current multi-line query buffer")
 	fmt.Fprintln(w, "  .exit, .quit, .q     Exit interactive REPL")
@@ -316,7 +319,7 @@ func printSchemaInfo(w io.Writer, kind string) {
 	fmt.Fprintln(w)
 }
 
-func renderQueryResult(w io.Writer, result *traversal.QueryResult, ast *traversal.QueryAST, format string, elapsed time.Duration) {
+func renderQueryResult(w io.Writer, result *traversal.QueryResult, ast *traversal.QueryAST, format string, queryText string, elapsed time.Duration) {
 	if strings.EqualFold(format, "json") {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
@@ -327,6 +330,11 @@ func renderQueryResult(w io.Writer, result *traversal.QueryResult, ast *traversa
 	if strings.EqualFold(format, "visual") {
 		fmt.Fprint(w, FormatVisualizer(result, ast))
 		fmt.Fprintf(w, "Query executed in %v\n\n", elapsed.Round(time.Microsecond))
+		return
+	}
+
+	if strings.EqualFold(format, "stream") || strings.EqualFold(format, "envelope") {
+		_ = StreamQueryResult(context.Background(), w, queryText, result, traversal.DefaultStreamChunkSize, traversal.DefaultStreamBufferCapacity)
 		return
 	}
 

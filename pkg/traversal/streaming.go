@@ -19,6 +19,7 @@ var (
 	ErrStreamTruncated        = errors.New("ERR_ZPARQL_STREAM_TRUNCATED: stream closed prematurely without EOS_FINALIZED trailer")
 	ErrStreamChecksumMismatch = errors.New("ERR_ZPARQL_STREAM_CHECKSUM_MISMATCH: record count or checksum mismatch in stream trailer")
 	ErrStreamSequenceGap      = errors.New("ERR_ZPARQL_STREAM_SEQUENCE_GAP: gap detected in chunk sequence numbering")
+	ErrStreamInvalidFrame     = errors.New("ERR_ZPARQL_STREAM_INVALID_FRAME: portable envelope frame failed validation")
 )
 
 // FrameType identifies the envelope frame type.
@@ -245,7 +246,7 @@ func (c *StreamConsumer) Consume(ctx context.Context, stream <-chan StreamFrame)
 				trailerReceived = true
 
 			default:
-				return nil, fmt.Errorf("unknown frame type: %s", frame.Type)
+				return nil, fmt.Errorf("%w: unknown frame type %q", ErrStreamTruncated, frame.Type)
 			}
 		}
 	}

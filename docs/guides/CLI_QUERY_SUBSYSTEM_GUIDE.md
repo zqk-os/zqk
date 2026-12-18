@@ -22,6 +22,7 @@ The `zqk query` command suite supports batch declarative execution, pipeline std
 | `zqk query -f query.zparql` / `--file <path>` | File Execution | Reads declarative query patterns from a disk file and executes against kernel storage. |
 | `cat query.zparql \| zqk query -` | Stdin Stream | Reads query strings from standard input (`-`), facilitating Unix pipelines and script automation. |
 | `zqk query --format json "..."` | JSON Projection | Serializes query result rows, headers, and metadata as structured JSON for programmatic consumption. |
+| `zqk query --format stream "..."` | Portable Envelope Stream | Emits NDJSON header/chunk/trailer frames with bounded-buffer backpressure and `EOS_FINALIZED` integrity (see `docs/specs/SPEC-ZPARQL-RESULT-STREAMING.md`). |
 | `zqk query --visualize "..."` / `zqk query viz` | Graph Path View | Formats query results as visual ASCII edge path trees illustrating multi-hop node relationships. |
 | `zqk query -i` / `zqk query repl` | Interactive REPL | Starts a stateful, interactive query console with command history, schema inspection, and auto-refresh. |
 
@@ -32,7 +33,7 @@ The query subsystem exposes the following flags:
 | Flag | Short | Default | Description |
 |---|---|---|---|
 | `--file` | `-f` | `""` | Path to file containing ZPARQL query (or `-` for stdin). |
-| `--format` | | `table` | Output format: `table`, `json`, `visual`, `text`, `yaml`. |
+| `--format` | | `table` | Output format: `table`, `json`, `yaml`, `visual`, `stream`. |
 | `--interactive` | `-i` | `false` | Start interactive ZPARQL REPL console. |
 | `--visualize` | | `false` | Format query results as graph edge path visualization. |
 | `--output` | `-o` | `""` | Write output to specified file path. |
@@ -177,7 +178,7 @@ Invoking `zqk query -i` or `zqk query repl` launches the stateful interactive qu
 | `.tables`, `.edges` | None | Lists all discovered graph relationship types and edge counts. |
 | `.schema` | `[kind]` | Displays schema fields, types, and required status for an entity kind. |
 | `.visualize` | `[on\|off]` | Toggles path visualizer mode for query results. |
-| `.format` | `[table\|json\|visual]` | Sets default output format for query executions. |
+| `.format` | `[table\|json\|visual\|stream]` | Sets default output format for query executions. |
 | `.refresh`, `.reload` | None | Re-indexes kernel storage to pick up newly mutated objects. |
 | `.clear` | None | Clears the multi-line query buffer. |
 | `.run` | None | Immediately executes the current query buffer. |
@@ -215,6 +216,20 @@ When `--visualize` or `.visualize on` is enabled, query results are formatted in
 - Directed Outgoing: `───[:relation]──►`
 - Directed Incoming: `◄──[:relation]──`
 - Undirected: `───[:relation]───`
+
+---
+
+## Portable Result Streaming (Envelopes)
+
+Large result sets stream as portable **header → chunk\* → trailer** envelopes with bounded-buffer backpressure ($O(C_{\text{cap}} \times B)$) and fail-closed `EOS_FINALIZED` integrity. Normative framing lives in [`SPEC-ZPARQL-RESULT-STREAMING.md`](../specs/SPEC-ZPARQL-RESULT-STREAMING.md); architecture and package boundaries are in [`ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md`](../architecture/ZPARQL_RESULT_STREAMING_PORTABLE_ENVELOPES.md); operator consumption steps are in [`ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md`](./ZPARQL_RESULT_STREAMING_OPERATOR_GUIDE.md).
+
+Emit envelopes with:
+
+```bash
+zqk query --format stream 'MATCH (g:goal) RETURN g.id, g.title'
+```
+
+Interactive formats (`table`, `json`, `yaml`, `visual`) remain available for small projections. Unsupported `--format` values fail closed. Consumers of `--format stream` must verify the trailer `EOS_FINALIZED` token (and count/checksum) or treat the stream as truncated (`ERR_ZPARQL_STREAM_TRUNCATED`).
 
 ---
 
