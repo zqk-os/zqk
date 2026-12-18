@@ -13,7 +13,7 @@ import (
 func TestDefaultHygieneOptions(t *testing.T) {
 	t.Parallel()
 	opts := DefaultHygieneOptions()
-	if !opts.ReapLocks || !opts.ReapTemp || !opts.EnforceRetention {
+	if !opts.ReapLocks || !opts.ReapTemp || !opts.EnforceRetention || !opts.SweepRootArtifacts {
 		t.Errorf("expected all actions enabled by default in HygieneOptions, got %+v", opts)
 	}
 	if opts.DryRun {

@@ -14,6 +14,7 @@ import (
 	"github.com/zqk-os/zqk/pkg/brand"
 	"github.com/zqk-os/zqk/pkg/daemon/singleton"
 	"github.com/zqk-os/zqk/pkg/errfmt"
+	"github.com/zqk-os/zqk/pkg/maintenance"
 	"github.com/zqk-os/zqk/pkg/paths"
 	"github.com/zqk-os/zqk/pkg/process"
 	"github.com/zqk-os/zqk/pkg/storage/file"
@@ -424,6 +425,20 @@ func ExecuteHygiene(projectRoot string, opts HygieneOptions) (*HygieneExecutionR
 		report.ReapedPaths = append(report.ReapedPaths, paths...)
 		if err != nil {
 			report.Errors = append(report.Errors, err.Error())
+		}
+	}
+
+	if opts.SweepRootArtifacts {
+		sweep, err := maintenance.SweepRootArtifacts(projectRoot, maintenance.RootArtifactSweepOptions{DryRun: opts.DryRun})
+		if err != nil {
+			report.Errors = append(report.Errors, err.Error())
+		} else if sweep != nil {
+			report.RootArtifactsReaped += sweep.RemovedCount()
+			if opts.DryRun {
+				report.ReapedPaths = append(report.ReapedPaths, sweep.WouldRemove...)
+			} else {
+				report.ReapedPaths = append(report.ReapedPaths, sweep.Removed...)
+			}
 		}
 	}
 
