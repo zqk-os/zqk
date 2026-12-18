@@ -56,6 +56,11 @@ func ExecuteIndexedQuery(ctx context.Context, idx *traversal.GraphIndex, ast *tr
 			plan.SortElapsedMs = executor.LastSortElapsedMs()
 			plan.SortMetricsSet = true
 		}
+		if executor.LimitMetricsSet() {
+			plan.LimitOutput = executor.LastLimitOutput()
+			plan.LimitElapsedMs = executor.LastLimitElapsedMs()
+			plan.LimitMetricsSet = true
+		}
 	}
 	return result, plan, nil
 }
