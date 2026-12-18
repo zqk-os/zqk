@@ -89,7 +89,7 @@ func (db *FileTSDB) Write(ctx context.Context, metric string, point DataPoint) e
 }
 
 // Read returns points in [start, end] for metric (milli-units converted back to float64).
-// Non-destructive: flushes without resetting writer delta state (BLI-1797491816588857000-588731c7 / F-OBS-010).
+// Non-destructive: flushes without resetting writer delta state (F-OBS-010).
 func (db *FileTSDB) Read(ctx context.Context, metric string, start, end time.Time) ([]DataPoint, error) {
 	if db == nil {
 		return nil, errfmt.Errorf("tsdb: file db is nil")
