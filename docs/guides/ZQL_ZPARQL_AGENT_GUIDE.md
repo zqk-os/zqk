@@ -15,7 +15,7 @@ With the introduction of **ZPARQL** (Declarative Graph Query Language) and **ZQL
 
 ## 2. ZPARQL: Declarative Graph Query Language
 
-Conforming to `SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR`.
+Conforming to `SPEC-ZPARQL-GRAPH-TRAVERSAL-GRAMMAR`. Execution MUST compile each AST through the indexed **QueryPlanner** (`IndexSeek` / `KindScan` / predicate pushdown, $O(K)$, cycle/depth guards) per `SPEC-ZPARQL-QUERY-PLANNER` and `SPEC-ZPARQL-INDEXED-QUERY-PLANNER` (see [CLI Query Guide](./CLI_QUERY_SUBSYSTEM_GUIDE.md)).
 
 ### 2.1 Core Syntax
 
