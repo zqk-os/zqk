@@ -5,7 +5,7 @@
 
 | Specification Metadata | Value |
 | :--- | :--- |
-| **Framework Version** | CEF v0.1.0 |
+| **Framework Version** | CEF v0.2.0 (schema compatible with v0.1.0 scorecards) |
 | **Governance Tier** | Authoritative Core (Grading Engine) |
 | **Target Roles** | Lead Integrators, Lens Specialists, Technical Program Managers |
 | **Foundational Standards** | ISO/IEC 25010 Product Quality Model, Gemological Multi-Axis Evaluation Principles |
@@ -74,7 +74,7 @@ The canonical scorecard format conforms to `schemas/scorecard.schema.json`:
 
 ```json
 {
-  "cef_version": "0.1.0",
+  "cef_version": "0.2.0",
   "axes": {
     "RDB": {
       "grade": 3,

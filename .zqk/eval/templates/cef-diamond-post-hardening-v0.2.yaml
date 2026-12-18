@@ -1,0 +1,68 @@
+schema_version: 1
+kind: eval_template
+template_id: EVAL-CEF-DIAMOND-POST-HARDENING-V0.2
+title: CEF v0.2.0 Diamond Scale Post-Hardening Re-Audit
+description: |
+  Static-floor eval template for CEF v0.2.0 after Cycle 1–3 hardening.
+  Declares the eight Diamond Scale axes (RDB, MNT, TST, REL, OBS, RCV, SEC, ROB)
+  and targets the packages remediated in the CEF Security & Quality Hardening Program
+  (MCP auth/sandbox, VDS done-gates, doctor/scheduler telemetry, auth middleware,
+  quality remediation, systemcheck congruence).
+target:
+  kind: file_glob
+  patterns:
+    - "pkg/mcp/**/*.go"
+    - "pkg/vds/**/*.go"
+    - "pkg/systemcheck/**/*.go"
+    - "pkg/quality/**/*.go"
+    - "cmd/zqk/system/**/*.go"
+    - "cmd/zqk/scheduler/**/*.go"
+    - "cmd/zqk/app/**/*.go"
+  exclude:
+    - "**/*_test.go"
+
+fast_path:
+  enabled: true
+  max_complexity: 25
+  rules:
+    - no_raw_os_calls
+
+dimensions:
+  RDB:
+    weight: 0.125
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  MNT:
+    weight: 0.125
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  TST:
+    weight: 0.125
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  REL:
+    weight: 0.125
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  OBS:
+    weight: 0.125
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  RCV:
+    weight: 0.125
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  SEC:
+    weight: 0.125
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/rubrics/L-SECURITY.md
+  ROB:
+    weight: 0.125
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+
+remediation:
+  auto_mint: true
+  persona: PER-COMMUNITY-SOFTWARE-ENGINEER
+  priority: P1
+  link_convergence_session: true

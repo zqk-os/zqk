@@ -1,0 +1,65 @@
+schema_version: 1
+kind: eval_template
+template_id: EVAL-CEF-HARDENED-SECURITY-TELEMETRY-V0.2
+title: CEF Cycle 1 Hardened Security & Telemetry Packages
+description: |
+  Focused CEF eval template for Cycle 1 P0 security, verification, and telemetry
+  packages (pkg/mcp, pkg/vds, cmd/zqk/system, cmd/zqk/scheduler, cmd/zqk/app).
+  Diamond Scale axes retained for scorecard compatibility; SEC/OBS/TST thresholds
+  raised after trust-boundary and fail-closed diagnostic hardening.
+target:
+  kind: file_glob
+  patterns:
+    - "pkg/mcp/**/*.go"
+    - "pkg/vds/**/*.go"
+    - "cmd/zqk/system/**/*.go"
+    - "cmd/zqk/scheduler/**/*.go"
+    - "cmd/zqk/app/**/*.go"
+  exclude:
+    - "**/*_test.go"
+
+fast_path:
+  enabled: true
+  max_complexity: 25
+  rules:
+    - no_raw_os_calls
+
+dimensions:
+  RDB:
+    weight: 0.05
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  MNT:
+    weight: 0.05
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  TST:
+    weight: 0.20
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/rubrics/L-TESTING.md
+  REL:
+    weight: 0.10
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/rubrics/L-RELIABILITY.md
+  OBS:
+    weight: 0.20
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/rubrics/L-OBSERVABILITY.md
+  RCV:
+    weight: 0.05
+    threshold: 3.0
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+  SEC:
+    weight: 0.25
+    threshold: 4.0
+    rubric: docs/quality/codebase_evaluation/rubrics/L-SECURITY.md
+  ROB:
+    weight: 0.10
+    threshold: 3.5
+    rubric: docs/quality/codebase_evaluation/DIAMOND_SCALE.md
+
+remediation:
+  auto_mint: true
+  persona: PER-COMMUNITY-SOFTWARE-ENGINEER
+  priority: P0
+  link_convergence_session: true

@@ -41,6 +41,7 @@ The architecture is built on four core pillars:
 - **[Content-Addressed Diff-Only Test Verification ADR](./ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md)**: `zqk test impacted --diff` transitive package selection, content-addressed pass receipts, and fail-open boundaries for missing refs / config churn.
 - **[Continuous CAP Loop Lifecycle Governor & Zero-Idle Progression ADR](./ADR_CAP_LOOP_LIFECYCLE_GOVERNOR_AND_ZERO_IDLE_PROGRESSION.md)**: Autonomous CAP loop progression, strict anti-polling discipline, and fail-closed post-merge self-continuation.
 - **[Uniform Structured YAML (`-f yaml`) CLI Output Parity ADR](./ADR_STRUCTURED_YAML_CLI_PARITY.md)**: Standardizes `-f json` and `-f yaml` structured output parity across all `zqk` CLI subsystems with identical Go struct schemas, clean stdout, help-golden synchronization, and `-race` verification.
+- **[CEF v0.2.0 Diamond Scale Scorecard ADR](./ADR_CEF_V020_DIAMOND_SCALE_SCORECARD.md)**: Publication contract for the post-hardening CEF v0.2.0 Diamond Scale scorecard and baseline delta report.
 
 ---
 
