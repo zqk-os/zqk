@@ -54,9 +54,9 @@ func validateExplainFlagCombo(explain, interactive, visualize bool, format strin
 	}
 	norm := strings.ToLower(strings.TrimSpace(format))
 	switch norm {
-	case "", "table", "json", "yaml", "yml", "plan":
+	case "", "table", "json", "yaml", "yml", "plan", "stream", "envelope":
 		return nil
-	case "stream", "envelope", "visual":
+	case "visual":
 		return fmt.Errorf("incompatible flags: --explain cannot be combined with --format %s", norm)
 	default:
 		return fmt.Errorf("unsupported --explain format %q: supported formats are table, json, yaml", format)

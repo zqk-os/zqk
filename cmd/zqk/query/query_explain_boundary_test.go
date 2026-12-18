@@ -128,11 +128,6 @@ func TestQueryExplain_UnknownFlagCombinationsFailClosed(t *testing.T) {
 			want: "incompatible",
 		},
 		{
-			name: "explain_with_stream_format",
-			args: []string{"--explain", "--format", "stream", q},
-			want: "incompatible",
-		},
-		{
 			name: "explain_with_unsupported_format",
 			args: []string{"--explain", "--format", "bogus-plan-fmt", q},
 			want: "unsupported",

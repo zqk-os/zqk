@@ -19,6 +19,7 @@ func StreamQueryResult(
 	result *traversal.QueryResult,
 	chunkSize int,
 	bufferCapacity int,
+	plan ...*traversal.PhysicalPlan,
 ) error {
 	if w == nil {
 		return fmt.Errorf("nil writer")
@@ -34,6 +35,9 @@ func StreamQueryResult(
 	}
 
 	header := traversal.HeaderFromQueryResult(queryText, result)
+	if len(plan) > 0 && plan[0] != nil {
+		header.Plan = plan[0]
+	}
 	return traversal.StreamRecordsToWriter(ctx, w, header, result.Rows, chunkSize, bufferCapacity)
 }
 
