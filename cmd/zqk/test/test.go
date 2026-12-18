@@ -10,6 +10,7 @@ func NewTestCmd() *cobra.Command {
 	cmd := bldr.NewTestCommandBuilder()
 	cmd.AddCommand(NewRunCmd())
 	cmd.AddCommand(NewDiscoverCmd())
+	cmd.AddCommand(NewImpactedCmd())
 	cmd.AddCommand(NewDashboardCmd())
 	cmd.AddCommand(NewBindCmd())
 	cmd.AddCommand(NewCheckContaminationCmd())

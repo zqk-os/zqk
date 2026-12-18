@@ -157,6 +157,7 @@ func TestCoreTestCommandBuilders(t *testing.T) {
 		{"TestBind", func() any { return NewTestBindCommandBuilder() }, "bind"},
 		{"TestFailures", func() any { return NewTestFailuresCommandBuilder() }, "failures"},
 		{"TestDiscover", func() any { return NewTestDiscoverCommandBuilder() }, "discover"},
+		{"TestImpacted", func() any { return NewTestImpactedCommandBuilder() }, "impacted"},
 		{"TestCheckContamination", func() any { return NewTestCheckContaminationCommandBuilder() }, "check-contamination"},
 		{"TestStream", func() any { return NewTestStreamCommandBuilder() }, "stream"},
 		{"TestIdentifyParallel", func() any { return NewTestIdentifyParallelCommandBuilder() }, "identify-parallel"},

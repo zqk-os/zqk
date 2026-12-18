@@ -26,9 +26,11 @@ The `zqk test` suite encompasses core verification commands, AST audits, interac
 | `zqk test check-contamination` | Schema Plane Guard | Executes a test command while snapshotting the schema plane (`.zqk/process`) before and after, asserting zero file modification or contamination during testing. |
 | `zqk test identify-parallel` | Concurrency Audit | Analyzes Go AST test functions for parallel execution safety (`t.Parallel()`), detecting shared mutable state, environment manipulation (`Setenv`), or unsafe patterns. |
 | `zqk test stream [pkg]` | Real-Time Runner | Runs Go test suites with live JSON/text streaming, sub-process timeout enforcement, and aggregate status reporting. |
+| `zqk test impacted --diff <ref>` | Diff-Scoped Verification | Selects transitive impacted test packages from a git diff, runs them, and caches content-addressed pass receipts (`--dry-run` / `--force`). |
 
 > [!NOTE]
 > Persistent test-failure history, quarantine management, and flakiness diagnostics are exposed under `zqk scheduler test-failures` (see [CLI_SCHEDULER_SUBSYSTEM_GUIDE.md](CLI_SCHEDULER_SUBSYSTEM_GUIDE.md)).
+> Diff-only selection contracts and fail-open boundaries are specified in [ADR: Content-Addressed Diff-Only Test Verification](../architecture/ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md).
 
 ## Command Flags & Common Options
 
@@ -51,6 +53,9 @@ The test subsystem provides fine-grained control over execution, filtering, outp
 | `bind` | `--req` | | `""` | Explicitly bind parent requirement ID to test case. |
 | `bind` | `--goal` | | `""` | Explicitly bind root goal ID to parent requirement. |
 | `bind` | `--auto` | | `false` | Automatically resolve and bind best-match parent entities across all broken chains. |
+| `impacted` | `--diff` | | *(required)* | Git base ref for changed-file selection (`<ref>...HEAD`). |
+| `impacted` | `--dry-run` | `-n` | `false` | Print selected packages without executing tests or writing receipts. |
+| `impacted` | `--force` | | `false` | Bypass content-addressed pass receipts and always re-run. |
 
 ---
 
@@ -68,6 +73,7 @@ flowchart TD
         CmdContam["zqk test check-contamination"]
         CmdPar["zqk test identify-parallel"]
         CmdStream["zqk test stream"]
+        CmdImpact["zqk test impacted --diff"]
     end
 
     subgraph Pipeline["Test Execution & Discovery Engine"]
@@ -75,6 +81,8 @@ flowchart TD
         Discovery["testdiscovery.Engine"]
         SafetyScanner["testrunner.ScanParallelSafety"]
         PlaneSnap["testrunner.SnapshotPlane"]
+        ImpactResolver["testdiscovery impact DAG"]
+        ReceiptCache["content-addressed pass receipts"]
     end
 
     subgraph Kernel["Knowledge Kernel & Storage"]
@@ -96,6 +104,9 @@ flowchart TD
     CmdContam --> PlaneSnap
     CmdPar --> SafetyScanner
     CmdStream --> Runner
+    CmdImpact --> ImpactResolver
+    ImpactResolver --> ReceiptCache
+    ImpactResolver --> Runner
 
     Runner --> CAS
     Runner --> WAL
@@ -144,6 +155,19 @@ Provides real-time visibility into project test health:
 2. **WAL Streaming**: In `--watch` mode, hooks into the lifecycle event log to reflect criteria updates instantaneously without full storage scans.
 3. **Lineage Traceability**: Resolves multi-hop links from `test_case` ➔ `requirement` / `backlog_item` ➔ `goal` / `priority_plan` / `milestone`, visualizing intact vs. broken chains.
 4. **TPM Definition of Done (DoD) Guard**: Validates that 100% of active test cases have unbroken traceability to root strategic compass objects and zero unbound test criteria exist.
+
+---
+
+## Diff-Only Impacted Verification
+
+`zqk test impacted --diff` accelerates local and CI verification without silent under-testing:
+
+1. **Diff Ingestion**: Resolves changed paths from `--diff <ref>` against `HEAD`. Missing or unknown refs fail open to the full suite before selection.
+2. **Transitive Selection**: Calls `testdiscovery.ResolveImpactedTestPackages` to walk the reverse import DAG (Go and polyglot) and return every test package that transitively imports a changed unit.
+3. **Receipt Cache**: Successful runs store content-addressed pass receipts under `.zqk/cache/test_impacted_receipts/`. Identical selections may short-circuit unless `--force` is set; fail-open expansions never reuse a cached narrow pass.
+4. **Fail-Open Boundaries**: Unparseable sources, cross-package config churn (`go.mod` / `go.sum` / CI workflows / the selector itself), and resolver errors set `ExpandedFailOpen` and widen selection—never shrink it to an empty skip.
+
+Architecture contract: [ADR: Content-Addressed Diff-Only Test Verification](../architecture/ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md).
 
 ---
 
@@ -230,6 +254,23 @@ zqk test dashboard --watch 2s
 zqk test dashboard --check-dod
 ```
 
+### 7. Diff-Scoped Impacted Verification
+
+Select and run only transitive impacted test packages for a working-tree diff:
+
+```bash
+# Preview packages that would run against origin/main (no execution, no receipts)
+zqk test impacted --diff origin/main --dry-run
+
+# Run impacted packages; cache a content-addressed pass receipt on success
+zqk test impacted --diff origin/main
+
+# Ignore cached receipts and re-execute
+zqk test impacted --diff origin/main --force
+```
+
+Uncertainty (missing base ref, unparseable files, module/CI config changes) fail-opens to the full suite rather than skipping required checks. An empty working-tree diff (no changed files) selects zero packages; that is intentional and distinct from fail-open.
+
 ---
 
 ## Verification & Statement Coverage Invariant
@@ -256,6 +297,7 @@ To preserve system reliability and prevent regression, the Test Subsystem enforc
 
 ## Related Documentation & Cross-References
 
+- **[ADR: Content-Addressed Diff-Only Test Verification](../architecture/ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md)**: Intended `zqk test impacted --diff` contract, receipt-cache semantics, and fail-open boundaries.
 - **[Validation Subsystem Architectural & Operational Guide](./VALIDATION_SUBSYSTEM_GUIDE.md)**: Details the multi-layer validation engine, schema invariants, and automated remediation.
 - **[Object Lifecycle, State Machines & CAS Storage Guide](./OBJECT_LIFECYCLE_AND_CAS_STORAGE_GUIDE.md)**: Deep dive into the Content Addressable Storage layer and state machine transitions.
 - **[CLI Workflow Subsystem Architectural Guide](./CLI_WORKFLOW_SUBSYSTEM_GUIDE.md)**: Details ambient routing, next-action discovery (`zqk workflow whats-next`), and Definition of Done gates.
