@@ -42,6 +42,7 @@ Documents governing the Cobra CLI command surface, taxonomy standards, builders,
 - **[Worktree Kernel Resolution](./ergonomics/WORKTREE_KERNEL_RESOLUTION.md)**: Resolving kernel locations within git worktrees.
 - **[ZQK Do Autonomous Execution](./ergonomics/ZQK_DO_AUTONOMOUS_EXECUTION.md)**: Guidelines for the `zqk do` capability.
 - **[Content-Addressed Diff-Only Test Verification](./ADR_CONTENT_ADDRESSED_DIFF_ONLY_TEST_VERIFICATION.md)**: `zqk test impacted --diff` selection, receipt cache, and fail-open boundaries (see [CLI Test Subsystem Guide](../guides/CLI_TEST_SUBSYSTEM_GUIDE.md)).
+- **[Indexed QueryPlanner Physical Plans for `zqk query`](./ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md)**: CLI MUST compile ZPARQL through IndexSeek/KindScan/pushdown plans with $O(K)$ and cycle/depth guards (see [SPEC-ZPARQL-QUERY-PLANNER](../specs/SPEC-ZPARQL-QUERY-PLANNER.md), [SPEC-ZPARQL-INDEXED-QUERY-PLANNER](../specs/SPEC-ZPARQL-INDEXED-QUERY-PLANNER.md), [CLI Query Guide](../guides/CLI_QUERY_SUBSYSTEM_GUIDE.md)).
 
 ---
 

@@ -42,7 +42,7 @@ The query subsystem exposes the following flags:
 
 ## Core Architecture & Execution Topology
 
-The Query Subsystem integrates tightly with `pkg/traversal` (the ZPARQL engine) and `pkg/storage` (the Content Addressable Storage layer).
+The Query Subsystem integrates tightly with `pkg/traversal` (the ZPARQL engine) and `pkg/storage` (the Content Addressable Storage layer). Every CLI query path (**MUST**) compile the ZPARQL AST through the indexed **QueryPlanner** into a physical plan (`IndexSeek` / `KindScan` / `EdgeExpand` with predicate **pushdown**) before result projection, per `SPEC-ZPARQL-QUERY-PLANNER` and `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`. See also [ADR: Indexed QueryPlanner CLI Contract](../architecture/ADR_ZPARQL_INDEXED_QUERY_PLANNER_CLI_CONTRACT.md).
 
 ```mermaid
 flowchart TD
@@ -69,19 +69,26 @@ flowchart TD
         Populator --> GraphIndex
     end
 
-    subgraph Executor["4. Execution & Traversal Pipeline"]
-        QueryExec["Query Executor (traversal.NewQueryExecutor)"]
-        PathSolver["Path Pattern Matcher (solvePathPatterns)"]
-        FilterEngine["WHERE Filter Evaluator (filterBindings)"]
-        Projector["Projection & Ordering Pipeline (projectRows / sortRows)"]
-        AST --> QueryExec
-        GraphIndex --> QueryExec
-        QueryExec --> PathSolver --> FilterEngine --> Projector
+    subgraph Planner["4. Indexed QueryPlanner Physical Plans"]
+        QP["QueryPlanner<br/>IndexSeek / KindScan / EdgeExpand"]
+        Push["Predicate Pushdown"]
+        Guards["Cycle Guards & Depth Bounds (D_max)"]
+        AST --> QP
+        GraphIndex --> QP
+        QP --> Push --> Guards
+        Plan["PhysicalPlan (O(K) inspections)"]
+        Guards --> Plan
+    end
+
+    subgraph Executor["5. Execution & Projection"]
+        QueryExec["Query Executor / Traversal Engine"]
+        Projector["Projection & Ordering (projectRows / sortRows)"]
+        Plan --> QueryExec --> Projector
         Results["QueryResult (Headers, Rows, Total)"]
         Projector --> Results
     end
 
-    subgraph Output["5. Rendering & Projection"]
+    subgraph Output["6. Rendering & Projection"]
         TableOut["Tabular Aligned ASCII Printer"]
         JSONOut["Indented JSON Serializer"]
         VisOut["ASCII Tree Visualizer (FormatVisualizer)"]
@@ -93,6 +100,18 @@ flowchart TD
     Input --> Parser
     AST --> TargetKinds
 ```
+
+### Indexed QueryPlanner Contract (`IndexSeek` / `KindScan` / Pushdown)
+
+| Physical operator | When selected | Complexity / guard |
+|---|---|---|
+| **IndexSeek** | Node pattern binds a concrete `id` | $O(1)$–$O(\log N)$ seed; avoids full kind enumeration |
+| **KindScan** | Kind present without id seed | Scans only that kind’s inverted index |
+| **EdgeExpand** | Relationship hops from candidates | Degree-bounded adjacency chase |
+| **Predicate pushdown** | Inline filters / `WHERE` residuals | Filters applied as close to seed/scan as possible |
+| **Cycle + depth guards** | Every multi-hop expansion | Visited tracking; fail-closed `ERR_ZPARQL_CYCLIC_RECURSION_LIMIT` when depth exceeds $D_{\max}$ |
+
+Matched work remains **$O(K)$** (inspections proportional to matched subgraph cardinality $K$, not total graph size $N$) whenever an id or kind index anchors the plan.
 
 ### Architectural Lifecycle Stages
 
@@ -107,10 +126,10 @@ flowchart TD
    - `depends_on`: creates a `depends_on` directed edge to the target ID.
    - `*_refs`: creates both full relation edge (`criteria_refs`) and shortened alias (`criteria`).
    - `*_ref`: creates both full relation edge (`priority_plan_ref`) and shortened alias (`priority_plan`).
-5. **Pattern Matching & Filter Evaluation**:
-   `traversal.QueryExecutor` matches candidate nodes and follows outgoing (`-->`), incoming (`<--`), or undirected (`---`) relationships. Filter expressions in `WHERE` clauses evaluate against node attributes with short-circuit boolean semantics.
-6. **Projection, Sorting & Limiting**:
-   Attribute projections are extracted into tabular maps, sorted by `ORDER BY` specifications, and sliced according to `LIMIT` and `OFFSET` bounds.
+5. **QueryPlanner Physical Planning (mandatory)**:
+   The AST is compiled by `QueryPlanner` into a `PhysicalPlan` selecting `IndexSeek` or `KindScan`, applying predicate pushdown, and wiring `EdgeExpand` hops under cycle/depth guards (`SPEC-ZPARQL-QUERY-PLANNER`, `SPEC-ZPARQL-INDEXED-QUERY-PLANNER`).
+6. **Plan Execution & Projection**:
+   The executor/traversal engine runs the physical plan, projects attributes, sorts by `ORDER BY`, and slices `LIMIT` / `OFFSET`.
 7. **Presentation & Formatting**:
    Results are rendered in the requested format (`table`, `json`, `visual`).
 
