@@ -20,8 +20,8 @@ zqk system vendor-purge --dry-run --vendor cursor --os darwin
 zqk system vendor-purge --dry-run --vendor claude -f json
 ```
 
-Unknown `--vendor` values fail closed. Live purge (`--dry-run=false`) is refused
-until mutation gates land behind this planner.
+Unknown `--vendor` values fail closed. Live mutate requires `--execute` (or
+`--dry-run=false`) plus `--confirm`, and runs only after Gates 1-4 succeed.
 
 ## Report fields
 

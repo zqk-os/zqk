@@ -1,15 +1,18 @@
 $schema: "../schemas/command_spec.schema.json"
 
 name: "vendor-purge"
-short: "Dry-run vendor coding-agent data purge with scope filters"
+short: "Vendor coding-agent data purge (dry-run default; opt-in live mutate)"
 description: |
-  Plan a controlled purge of disposable coding-agent session data for Antigravity,
-  Cursor, and Claude Code. Default mode is --dry-run: lists never-unlink
-  (preserved) paths versus disposable wipe candidates and scrub-in-place targets
-  without mutating the filesystem. Unknown --vendor values fail closed.
+  Plan or execute a controlled purge of disposable coding-agent session data for
+  Antigravity, Cursor, and Claude Code. Default mode is --dry-run: lists
+  never-unlink (preserved) paths versus disposable wipe candidates and
+  scrub-in-place targets without mutating the filesystem. Unknown --vendor
+  values fail closed.
 
-  Never unlink OAuth/MCP/credential files. Prefer --no-session-persistence when
-  spawning headless Claude workers. Spec: docs/specs/vendor-data-purge.md.
+  Live mutate requires --dry-run=false (or --execute) plus --confirm, and runs
+  only after Gates 1-4 succeed. Never unlink OAuth/MCP/credential files. Prefer
+  --no-session-persistence when spawning headless Claude workers.
+  Spec: docs/specs/vendor-data-purge.md.
 
 args:
   type: "no_args"
@@ -18,7 +21,15 @@ flags:
   - name: "dry-run"
     type: "bool"
     default: true
-    description: "List preserved vs candidate paths without mutating"
+    description: "List preserved vs candidate paths without mutating (default true)"
+  - name: "execute"
+    type: "bool"
+    default: false
+    description: "Opt into live mutate mode (implies --dry-run=false); still requires --confirm"
+  - name: "confirm"
+    type: "bool"
+    default: false
+    description: "Required with live mutate (--execute or --dry-run=false) after quiescence gates"
   - name: "vendor"
     type: "string_slice"
     description: "Vendor scope filter (antigravity, cursor, claude); repeatable; default all known"
@@ -39,6 +50,8 @@ help:
       command: "%s system vendor-purge --dry-run --vendor cursor --os darwin"
     - comment: "JSON report for automation"
       command: "%s system vendor-purge --dry-run --vendor claude -f json"
+    - comment: "Live mutate after gates (explicit confirm)"
+      command: "%s system vendor-purge --execute --confirm --vendor cursor --home /tmp/fixture-home"
   exclude_flags:
     - "columns"
     - "ignore-scheduler-down"

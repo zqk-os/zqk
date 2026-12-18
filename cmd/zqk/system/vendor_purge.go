@@ -17,7 +17,8 @@ import (
 const (
 	vendorPurgeStatusOK              = "ok"
 	vendorPurgeModeDryRun            = "dry_run"
-	errVendorPurgeLiveNotEnabled     = "live vendor purge is not enabled; pass --dry-run to list preserved vs candidate paths"
+	vendorPurgeModeLive              = "live"
+	errVendorPurgeConfirmRequired    = "live vendor purge requires --confirm (with --execute or --dry-run=false)"
 	errVendorPurgeUnsupportedOSScope = "unsupported --os %q (allowed: darwin, linux, or empty for host GOOS)"
 )
 
@@ -35,8 +36,16 @@ func runVendorPurge(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		if !dryRun {
-			return errfmt.Errorf("%s", errVendorPurgeLiveNotEnabled)
+		execute, err := cmd.Flags().GetBool("execute")
+		if err != nil {
+			return err
+		}
+		confirm, err := cmd.Flags().GetBool("confirm")
+		if err != nil {
+			return err
+		}
+		if execute {
+			dryRun = false
 		}
 
 		vendors, err := cmd.Flags().GetStringArray("vendor")
@@ -55,29 +64,64 @@ func runVendorPurge(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		report, err := cleanup.DryRunPlan(cleanup.DryRunOptions{
+		if dryRun {
+			report, planErr := cleanup.DryRunPlan(cleanup.DryRunOptions{
+				Home:    home,
+				GOOS:    goos,
+				Vendors: vendors,
+			})
+			if planErr != nil {
+				return errfmt.Newf("vendor-purge dry-run").Wrap(planErr)
+			}
+			payload := map[string]any{
+				"status":                 vendorPurgeStatusOK,
+				"mode":                   vendorPurgeModeDryRun,
+				"dry_run":                report.DryRun,
+				"vendors":                report.Vendors,
+				"goos":                   report.GOOS,
+				"home":                   report.Home,
+				"preserved":              report.Preserved,
+				"candidates":             report.Candidates,
+				"scrub_candidates":       report.ScrubCandidates,
+				objects.FieldKeyEntries:  report.Classifications,
+				"preserved_count":        len(report.Preserved),
+				"candidates_count":       len(report.Candidates),
+				"scrub_candidates_count": len(report.ScrubCandidates),
+				"never_unlink_warning":   "Do not unlink OAuth, MCP, credential, or settings paths listed under preserved.",
+				"claude_headless_hint":   "Prefer --no-session-persistence when spawning headless Claude workers.",
+			}
+			return cli.FormatOutput(cmd, payload)
+		}
+
+		if !confirm {
+			return errfmt.Errorf("%s", errVendorPurgeConfirmRequired)
+		}
+
+		liveReport, liveErr := cleanup.LivePurge(cmd.Context(), cleanup.LivePurgeOptions{
 			Home:    home,
 			GOOS:    goos,
 			Vendors: vendors,
 		})
-		if err != nil {
-			return errfmt.Newf("vendor-purge dry-run").Wrap(err)
+		if liveErr != nil {
+			return errfmt.Newf("vendor-purge live").Wrap(liveErr)
 		}
-
 		payload := map[string]any{
 			"status":                 vendorPurgeStatusOK,
-			"mode":                   vendorPurgeModeDryRun,
-			"dry_run":                report.DryRun,
-			"vendors":                report.Vendors,
-			"goos":                   report.GOOS,
-			"home":                   report.Home,
-			"preserved":              report.Preserved,
-			"candidates":             report.Candidates,
-			"scrub_candidates":       report.ScrubCandidates,
-			objects.FieldKeyEntries:  report.Classifications,
-			"preserved_count":        len(report.Preserved),
-			"candidates_count":       len(report.Candidates),
-			"scrub_candidates_count": len(report.ScrubCandidates),
+			"mode":                   vendorPurgeModeLive,
+			"dry_run":                liveReport.DryRun,
+			"vendors":                liveReport.Vendors,
+			"goos":                   liveReport.GOOS,
+			"home":                   liveReport.Home,
+			"preserved":              liveReport.Preserved,
+			"candidates":             liveReport.Candidates,
+			"scrub_candidates":       liveReport.ScrubCandidates,
+			"purged":                 liveReport.Purged,
+			"scrubbed":               liveReport.Scrubbed,
+			"preserved_count":        len(liveReport.Preserved),
+			"candidates_count":       len(liveReport.Candidates),
+			"scrub_candidates_count": len(liveReport.ScrubCandidates),
+			"purged_count":           len(liveReport.Purged),
+			"scrubbed_count":         len(liveReport.Scrubbed),
 			"never_unlink_warning":   "Do not unlink OAuth, MCP, credential, or settings paths listed under preserved.",
 			"claude_headless_hint":   "Prefer --no-session-persistence when spawning headless Claude workers.",
 		}
