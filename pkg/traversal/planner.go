@@ -12,6 +12,12 @@ var (
 	ErrNodeNotFound            = errors.New("node not found in graph index")
 )
 
+// Depth bounds for SPEC-ZPARQL-INDEXED-QUERY-PLANNER §4.2.
+const (
+	DefaultTraversalMaxDepth  = 16
+	AbsoluteTraversalMaxDepth = 64
+)
+
 // GraphIndex maintains in-memory directed adjacency and kind indexes for O(1)/O(K) lookups.
 type GraphIndex struct {
 	mu            sync.RWMutex
@@ -306,7 +312,11 @@ func NewTraversalEngine(idx *GraphIndex) *TraversalEngine {
 // Traverse performs a depth-bounded, cycle-safe graph traversal starting at startNodeID.
 func (e *TraversalEngine) Traverse(ctx context.Context, startNodeID, relation string, maxDepth int) (*TraversalResult, error) {
 	if maxDepth <= 0 {
-		maxDepth = 16
+		maxDepth = DefaultTraversalMaxDepth
+	}
+	if maxDepth > AbsoluteTraversalMaxDepth {
+		return nil, fmt.Errorf("%w: requested depth %d exceeds absolute maximum %d",
+			ErrCyclicRecursionExceeded, maxDepth, AbsoluteTraversalMaxDepth)
 	}
 
 	startNode, exists := e.index.GetNode(startNodeID)
