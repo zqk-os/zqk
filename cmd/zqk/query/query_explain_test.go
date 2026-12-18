@@ -40,8 +40,9 @@ func TestQueryCmd_ExplainPhysicalPlan(t *testing.T) {
 	var plan traversal.PhysicalPlan
 	require.NoError(t, json.Unmarshal([]byte(extractJSONObject(out)), &plan))
 	require.NotNil(t, plan.Root)
-	require.Equal(t, traversal.OpKindScan, plan.Root.Type)
-	require.Equal(t, "backlog_item", plan.Root.TargetKind)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	require.Equal(t, traversal.OpKindScan, traversal.PlanScanRoot(&plan).Type)
+	require.Equal(t, "backlog_item", traversal.PlanScanRoot(&plan).TargetKind)
 	require.False(t, plan.IndexSeekUsed)
 }
 
@@ -69,8 +70,11 @@ func TestQueryCmd_ExplainIndexSeekAndPushdown(t *testing.T) {
 	require.True(t, plan.IndexSeekUsed, "id-bound seed must select IndexSeek")
 	require.True(t, plan.PushdownDone, "WHERE filters must be recorded as pushdown")
 	require.NotNil(t, plan.Root)
-	require.Equal(t, traversal.OpIndexSeek, plan.Root.Type)
-	require.NotEmpty(t, plan.Root.Filters)
+	require.Equal(t, traversal.OpProject, plan.Root.Type)
+	require.NotEmpty(t, plan.Root.Children)
+	require.Equal(t, traversal.OpFilter, plan.Root.Children[0].Type)
+	require.Equal(t, traversal.OpIndexSeek, traversal.PlanScanRoot(&plan).Type)
+	require.NotEmpty(t, traversal.PlanScanRoot(&plan).Filters)
 }
 
 func TestQueryCmd_ExplainFlagRegisteredInHelp(t *testing.T) {
@@ -92,6 +96,8 @@ func TestValidateExplainFlagCombo(t *testing.T) {
 	require.NoError(t, validateExplainFlagCombo(true, false, false, false, "plan"))
 	require.NoError(t, validateExplainFlagCombo(true, false, false, false, "stream"))
 	require.NoError(t, validateExplainFlagCombo(false, true, false, false, "json"))
+	require.NoError(t, validateExplainFlagCombo(false, true, false, false, "stream"))
+	require.NoError(t, validateExplainFlagCombo(false, true, false, false, "envelope"))
 
 	err := validateExplainFlagCombo(true, true, false, false, "")
 	require.Error(t, err)
@@ -105,10 +111,9 @@ func TestValidateExplainFlagCombo(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "--visualize")
 
-	err = validateExplainFlagCombo(false, true, false, false, "stream")
+	err = validateExplainFlagCombo(false, true, false, false, "visual")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "--format stream")
-	require.NoError(t, validateExplainFlagCombo(true, false, false, false, "stream"))
+	require.Contains(t, err.Error(), "--format visual")
 
 	err = validateExplainFlagCombo(true, false, false, false, "visual")
 	require.Error(t, err)

@@ -12,6 +12,7 @@ import (
 
 // StreamQueryResult writes portable header/chunk/trailer NDJSON envelopes for a query result.
 // Uses bounded-buffer backpressure from pkg/traversal.StreamProducer (C_cap × B = O(1) memory).
+// Optional plan embeds physical_plan in the header (for --explain --format stream).
 func StreamQueryResult(
 	ctx context.Context,
 	w io.Writer,
@@ -20,6 +21,33 @@ func StreamQueryResult(
 	chunkSize int,
 	bufferCapacity int,
 	plan ...*traversal.PhysicalPlan,
+) error {
+	return streamQueryResult(ctx, w, queryText, result, chunkSize, bufferCapacity, plan, nil)
+}
+
+// StreamQueryResultAnalyze writes portable stream envelopes with ExplainAnalyzeReport
+// fields (physical_plan, rows_returned, elapsed_ms, operators) embedded in the header.
+func StreamQueryResultAnalyze(
+	ctx context.Context,
+	w io.Writer,
+	queryText string,
+	result *traversal.QueryResult,
+	chunkSize int,
+	bufferCapacity int,
+	report *ExplainAnalyzeReport,
+) error {
+	return streamQueryResult(ctx, w, queryText, result, chunkSize, bufferCapacity, nil, report)
+}
+
+func streamQueryResult(
+	ctx context.Context,
+	w io.Writer,
+	queryText string,
+	result *traversal.QueryResult,
+	chunkSize int,
+	bufferCapacity int,
+	plan []*traversal.PhysicalPlan,
+	report *ExplainAnalyzeReport,
 ) error {
 	if w == nil {
 		return fmt.Errorf("nil writer")
@@ -35,10 +63,35 @@ func StreamQueryResult(
 	}
 
 	header := traversal.HeaderFromQueryResult(queryText, result)
-	if len(plan) > 0 && plan[0] != nil {
+	if report != nil {
+		if report.Plan != nil {
+			header.Plan = report.Plan
+		}
+		rows := report.RowsReturned
+		elapsed := report.ElapsedMs
+		header.RowsReturned = &rows
+		header.ElapsedMs = &elapsed
+		header.Operators = headerOperatorsFromReport(report.Operators)
+	} else if len(plan) > 0 && plan[0] != nil {
 		header.Plan = plan[0]
 	}
 	return traversal.StreamRecordsToWriter(ctx, w, header, result.Rows, chunkSize, bufferCapacity)
+}
+
+func headerOperatorsFromReport(ops []OperatorActual) []traversal.HeaderOperatorActual {
+	if len(ops) == 0 {
+		return nil
+	}
+	out := make([]traversal.HeaderOperatorActual, 0, len(ops))
+	for _, op := range ops {
+		out = append(out, traversal.HeaderOperatorActual{
+			OpType:    op.OpType,
+			ID:        op.ID,
+			Rows:      op.Rows,
+			ElapsedMs: op.ElapsedMs,
+		})
+	}
+	return out
 }
 
 // VerifyPortableStream fail-closed validates a portable NDJSON envelope stream.

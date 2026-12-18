@@ -11,11 +11,138 @@ import (
 	"github.com/zqk-os/zqk/pkg/traversal"
 )
 
+// OperatorActual projects one physical-plan operator for explain-analyze.
+// Rows and ElapsedMs are pointers so missing attribution omits fields (no zero fabrication).
+type OperatorActual struct {
+	OpType    string   `json:"op_type"`
+	ID        string   `json:"id"`
+	Rows      *int     `json:"rows,omitempty"`
+	ElapsedMs *float64 `json:"elapsed_ms,omitempty"`
+}
+
 // ExplainAnalyzeReport projects a PhysicalPlan with runtime execution stats.
 type ExplainAnalyzeReport struct {
 	Plan         *traversal.PhysicalPlan `json:"plan"`
 	RowsReturned int                     `json:"rows_returned"`
 	ElapsedMs    float64                 `json:"elapsed_ms"`
+	Operators    []OperatorActual        `json:"operators,omitempty"`
+}
+
+// newExplainAnalyzeReport builds a report with per-operator entries.
+// Measured root rows/elapsed are attributed to instrumentable non-seed roots
+// (Filter). SeedOperator rows prefer executor seed inspection /
+// candidate metrics when recorded; otherwise fall back to root rows.
+// Filter rows prefer residual WHERE binding counts when recorded.
+// Project rows use projection output counts when recorded; otherwise omit.
+// EdgeExpand rows use expansion output counts when recorded; otherwise omit.
+// Other operators omit numeric actuals (no fabrication when unavailable).
+func newExplainAnalyzeReport(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) *ExplainAnalyzeReport {
+	return &ExplainAnalyzeReport{
+		Plan:         plan,
+		RowsReturned: rows,
+		ElapsedMs:    elapsedMs,
+		Operators:    collectOperatorActuals(plan, rows, elapsedMs),
+	}
+}
+
+func planHasEdgeExpandScan(plan *traversal.PhysicalPlan) bool {
+	scan := traversal.PlanScanRoot(plan)
+	return scan != nil && scan.Type == traversal.OpEdgeExpand
+}
+
+// instrumentableNonSeed reports whether op is an EdgeExpand, Filter, or Project
+// whose measured output is attributable from expand/filter/project metrics.
+func instrumentableNonSeed(plan *traversal.PhysicalPlan, op *traversal.PhysicalOperator) bool {
+	if plan == nil || op == nil {
+		return false
+	}
+	if op.Type == traversal.OpProject && op == plan.Root {
+		return true
+	}
+	if op.Type == traversal.OpFilter {
+		if op == plan.Root {
+			return true
+		}
+		if plan.Root.Type == traversal.OpProject && len(plan.Root.Children) > 0 && plan.Root.Children[0] == op {
+			return true
+		}
+	}
+	if op.Type == traversal.OpEdgeExpand {
+		if op == plan.Root {
+			return true
+		}
+		scan := traversal.PlanScanRoot(plan)
+		return scan == op
+	}
+	return false
+}
+
+// seedOperatorRows picks measured seed rows from executor metrics when set,
+// preferring candidates for EdgeExpand-rooted plans; falls back to root rows.
+func seedOperatorRows(plan *traversal.PhysicalPlan, rootRows int) int {
+	if plan == nil || !plan.SeedMetricsSet {
+		return rootRows
+	}
+	if planHasEdgeExpandScan(plan) {
+		return plan.SeedCandidates
+	}
+	return plan.SeedInspections
+}
+
+// collectOperatorActuals walks the physical plan in preorder and emits operator
+// entries (type + stable path id). Measured rows/elapsed attach to the
+// SeedOperator, residual Filter (binding counts), Project roots when projection
+// output counts were recorded, and EdgeExpand when expansion output was recorded.
+func collectOperatorActuals(plan *traversal.PhysicalPlan, rows int, elapsedMs float64) []OperatorActual {
+	if plan == nil || plan.Root == nil {
+		return nil
+	}
+	seed := traversal.SeedOperator(plan)
+	out := make([]OperatorActual, 0, 8)
+	var walk func(op *traversal.PhysicalOperator, id string)
+	walk = func(op *traversal.PhysicalOperator, id string) {
+		if op == nil {
+			return
+		}
+		actual := OperatorActual{
+			OpType: string(op.Type),
+			ID:     id,
+		}
+		isSeed := seed != nil && op == seed
+		isProject := op.Type == traversal.OpProject && instrumentableNonSeed(plan, op)
+		isFilter := op.Type == traversal.OpFilter && instrumentableNonSeed(plan, op)
+		isEdgeExpand := op.Type == traversal.OpEdgeExpand && instrumentableNonSeed(plan, op)
+		projectAttributable := isProject && plan.ProjectMetricsSet
+		expandAttributable := isEdgeExpand && plan.ExpandMetricsSet
+		if isSeed || projectAttributable || isFilter || expandAttributable {
+			r := rows
+			e := elapsedMs
+			if isSeed {
+				r = seedOperatorRows(plan, rows)
+			}
+			if isFilter && plan.FilterMetricsSet {
+				r = plan.FilterOutput
+				e = plan.FilterElapsedMs
+			}
+			if projectAttributable {
+				r = plan.ProjectOutput
+				e = plan.ProjectElapsedMs
+			}
+			if expandAttributable {
+				r = plan.ExpandOutput
+				e = plan.ExpandElapsedMs
+			}
+			actual.Rows = &r
+			actual.ElapsedMs = &e
+		}
+		out = append(out, actual)
+		for i, child := range op.Children {
+			childID := fmt.Sprintf("%s.%d", id, i)
+			walk(child, childID)
+		}
+	}
+	walk(plan.Root, "0")
+	return out
 }
 
 // writeExplainAnalyze emits plan + runtime stats (JSON by default; yaml when requested).
@@ -23,7 +150,7 @@ func writeExplainAnalyze(out io.Writer, plan *traversal.PhysicalPlan, rows int, 
 	if plan == nil {
 		return fmt.Errorf("query planning failed: physical plan is nil")
 	}
-	report := ExplainAnalyzeReport{Plan: plan, RowsReturned: rows, ElapsedMs: elapsedMs}
+	report := newExplainAnalyzeReport(plan, rows, elapsedMs)
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "table", "json", "plan":
 		opType := ""
@@ -100,9 +227,9 @@ func validateExplainFlagCombo(explain, analyze, interactive, visualize bool, for
 	norm := strings.ToLower(strings.TrimSpace(format))
 	if analyze {
 		switch norm {
-		case "", "table", "json", "yaml", "yml", "plan":
+		case "", "table", "json", "yaml", "yml", "plan", "stream", "envelope":
 			return nil
-		case "stream", "envelope", "visual":
+		case "visual":
 			return fmt.Errorf("incompatible flags: --explain-analyze cannot be combined with --format %s", norm)
 		default:
 			return fmt.Errorf("unsupported --explain-analyze format %q: supported formats are table, json, yaml", format)

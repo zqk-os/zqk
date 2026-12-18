@@ -9,16 +9,19 @@ import (
 // portableFrameWire is the SPEC-ZPARQL-RESULT-STREAMING on-the-wire envelope shape
 // using a flat "frame_type" discriminator (distinct from the in-process StreamFrame union).
 type portableFrameWire struct {
-	FrameType    FrameType         `json:"frame_type"`
-	QueryHash    string            `json:"query_hash,omitempty"`
-	Columns      []string          `json:"columns,omitempty"`
-	Types        map[string]string `json:"types,omitempty"`
-	PhysicalPlan *PhysicalPlan     `json:"physical_plan,omitempty"`
-	Sequence     int               `json:"sequence,omitempty"`
-	Records      []map[string]any  `json:"records,omitempty"`
-	TotalRecords int               `json:"total_records,omitempty"`
-	Checksum     string            `json:"checksum,omitempty"`
-	EndToken     string            `json:"end_token,omitempty"`
+	FrameType    FrameType              `json:"frame_type"`
+	QueryHash    string                 `json:"query_hash,omitempty"`
+	Columns      []string               `json:"columns,omitempty"`
+	Types        map[string]string      `json:"types,omitempty"`
+	PhysicalPlan *PhysicalPlan          `json:"physical_plan,omitempty"`
+	RowsReturned *int                   `json:"rows_returned,omitempty"`
+	ElapsedMs    *float64               `json:"elapsed_ms,omitempty"`
+	Operators    []HeaderOperatorActual `json:"operators,omitempty"`
+	Sequence     int                    `json:"sequence,omitempty"`
+	Records      []map[string]any       `json:"records,omitempty"`
+	TotalRecords int                    `json:"total_records,omitempty"`
+	Checksum     string                 `json:"checksum,omitempty"`
+	EndToken     string                 `json:"end_token,omitempty"`
 }
 
 // EncodePortableFrame serializes a StreamFrame into the portable SPEC wire format.
@@ -61,6 +64,9 @@ func streamFrameToPortable(frame StreamFrame) (portableFrameWire, error) {
 			Columns:      frame.Header.Columns,
 			Types:        frame.Header.Types,
 			PhysicalPlan: frame.Header.Plan,
+			RowsReturned: frame.Header.RowsReturned,
+			ElapsedMs:    frame.Header.ElapsedMs,
+			Operators:    frame.Header.Operators,
 		}, nil
 	case FrameTypeChunk:
 		if frame.Chunk == nil {
@@ -98,10 +104,13 @@ func portableToStreamFrame(wire portableFrameWire) (StreamFrame, error) {
 		return StreamFrame{
 			Type: FrameTypeHeader,
 			Header: &HeaderFrame{
-				QueryHash: wire.QueryHash,
-				Columns:   wire.Columns,
-				Types:     wire.Types,
-				Plan:      wire.PhysicalPlan,
+				QueryHash:    wire.QueryHash,
+				Columns:      wire.Columns,
+				Types:        wire.Types,
+				Plan:         wire.PhysicalPlan,
+				RowsReturned: wire.RowsReturned,
+				ElapsedMs:    wire.ElapsedMs,
+				Operators:    wire.Operators,
 			},
 		}, nil
 	case FrameTypeChunk:
