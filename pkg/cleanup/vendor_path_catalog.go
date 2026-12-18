@@ -199,7 +199,7 @@ func pathMatchesEntry(candidate, entry string, class PathClass) bool {
 }
 
 func (c *VendorPathCatalog) join(parts ...string) string {
-	all := make([]string, 0, len(parts)+1)
+	var all []string
 	all = append(all, c.home)
 	all = append(all, parts...)
 	return filepath.Join(all...)
