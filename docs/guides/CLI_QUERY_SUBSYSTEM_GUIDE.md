@@ -190,8 +190,18 @@ Output is an `ExplainAnalyzeReport` JSON object:
 | `plan` | Same QueryPlanner `PhysicalPlan` as `--explain` |
 | `rows_returned` | Number of result rows after indexed execution |
 | `elapsed_ms` | Wall time for `ExecuteIndexedQuery` in milliseconds |
+| `operators` | Optional per-operator actuals (omitted when none are attributable) |
 
-Zero-match queries still return plan + stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
+Each `operators[]` entry identifies a `PhysicalPlan` node and may carry runtime actuals:
+
+| Operator field | Meaning |
+|---|---|
+| `type` | Operator kind (`IndexSeek`, `KindScan`, `EdgeExpand`, `Filter`, `Project`) |
+| `id` | Stable operator identity within the plan tree |
+| `rows_returned` | Rows attributed to that operator (present only when attributable) |
+| `elapsed_ms` | Operator wall time in ms (present only when attributable) |
+
+Attribution is fail-closed: `type` / `id` may appear without stats, but rows/elapsed are never fabricated or estimated when measurement is missing. Root `rows_returned` / `elapsed_ms` remain present even when `operators` is omitted or partial. Zero-match queries still return plan + root stats with `rows_returned: 0`. Cannot combine with `--explain`, `--interactive`, `--visualize`, or `--format visual`. Compose with `--format stream` / `envelope` for portable headers (see below).
 
 ## `--explain-analyze` + Portable Stream Headers
 
@@ -201,7 +211,7 @@ Compose runtime plan stats with portable envelopes so agents receive `ExplainAna
 zqk query --explain-analyze --format stream 'MATCH (b:backlog_item) RETURN b.id'
 ```
 
-The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeReport fields (`plan` / PhysicalPlan, `rows_returned`, `elapsed_ms`) before chunk frames. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Plan or execution failures fail closed with no header and no orphan chunks.
+The first NDJSON frame remains `frame_type=header` and embeds ExplainAnalyzeReport fields (`plan` / PhysicalPlan, `rows_returned`, `elapsed_ms`, and optional attributable `operators` actuals) before chunk frames. Chunk/trailer frames are unchanged; EOS integrity still requires `EOS_FINALIZED`. Plan or execution failures fail closed with no header and no orphan chunks.
 
 ## REPL `.explain` Interactive Plan Projection
 
