@@ -109,7 +109,7 @@ func (s *Server) handleNotificationInitialized(ctx context.Context, _ string, pa
 	// This creates separate trace logs per client for easier debugging in multi-agent scenarios
 	if wasNewClient {
 		// Check if trace logging is enabled before creating client-specific trace file
-		config := s.config
+		config := s.GetConfig()
 		traceEnabled := false
 		if config != nil {
 			traceEnabled = config.MCPServer.Trace.Enabled

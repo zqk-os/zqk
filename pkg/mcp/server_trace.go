@@ -317,8 +317,8 @@ func (s *Server) openClientSpecificTraceWriter(clientIDWithRole string, config *
 // switchToClientSpecificTrace switches the trace writer to a client-specific trace file
 // This is called when a client initializes to create separate trace logs per client
 func (s *Server) switchToClientSpecificTrace(clientIDWithRole string) {
-	// Get current config and project root
-	config := s.config
+	// Get current config and project root (locked getter — F-CONC-002)
+	config := s.GetConfig()
 	projectRoot := s.GetProjectRoot()
 
 	// Close existing client-specific trace file if any

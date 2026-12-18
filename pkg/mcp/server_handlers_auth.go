@@ -854,8 +854,8 @@ func (s *Server) loadEnabledAuthStrategies(_ context.Context) (map[string]bool, 
 
 	strategies := make(map[string]bool)
 	configStrategyIDs := make(map[string]bool)
-	if s.config != nil && len(s.config.MCPServer.Security.AuthStrategies) > 0 {
-		for _, id := range s.config.MCPServer.Security.AuthStrategies {
+	if cfg := s.GetConfig(); cfg != nil && len(cfg.MCPServer.Security.AuthStrategies) > 0 {
+		for _, id := range cfg.MCPServer.Security.AuthStrategies {
 			configStrategyIDs[id] = true
 		}
 	}

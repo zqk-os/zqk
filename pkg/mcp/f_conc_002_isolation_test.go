@@ -97,3 +97,59 @@ func TestGetQueueConfig_UsesConfigMutex(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestServer_HotPathConfigFormatSecCtx_RaceFree verifies F-CONC-002 residual surfaces:
+// determineContentType, getPermissionOperations, getCriticalErrorCodes, and GetSecurityContext
+// must synchronize with SetConfig/SetAllowedFormats/SetSecurityContext under -race.
+func TestServer_HotPathConfigFormatSecCtx_RaceFree(t *testing.T) {
+	t.Parallel()
+	s := NewServer()
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	const workers = 24
+
+	for i := 0; i < workers; i++ {
+		workerID := i
+		wg.Add(1)
+		goroutinelabels.NewGoroutine("test_fconc002_hotpath", "config/format/secCtx race").StartSimple(func() {
+			defer wg.Done()
+			<-start
+			for n := 0; n < 40; n++ {
+				switch workerID % 4 {
+				case 0:
+					cfg := &ServerConfig{}
+					cfg.MCPServer.Security.DefaultFormat = "json"
+					cfg.MCPServer.Security.PermissionOperations = []string{"read", "write"}
+					cfg.MCPServer.Security.AuthStrategies = []string{"password"}
+					cfg.MCPServer.ErrorHandling.CriticalErrorCodes = []int{-32000}
+					cfg.MCPServer.Trace.Enabled = n%2 == 0
+					s.SetConfig(cfg)
+					s.SetAllowedFormats([]string{"json", "yaml"})
+					s.SetSecurityContext(pkgctx.NewSecurityContext("ACC-RACE", []string{"developer"}, []string{"read:*"}))
+				case 1:
+					_, _ = s.determineContentType(nil, "")
+					_ = s.getPermissionOperations()
+					_ = s.getCriticalErrorCodes()
+				case 2:
+					_ = s.GetConfig()
+					_ = s.GetAllowedFormats()
+					_ = s.GetSecurityContext()
+					_ = s.shouldBootstrapCLITools()
+				default:
+					cfg := s.GetConfig()
+					_ = cfg
+					formats := s.GetAllowedFormats()
+					_ = formats
+					raw := s.GetSecurityContext()
+					if sc, ok := raw.(*pkgctx.SecurityContext); ok && sc != nil {
+						_ = sc.AccountID
+					}
+				}
+			}
+		})
+	}
+
+	close(start)
+	wg.Wait()
+}

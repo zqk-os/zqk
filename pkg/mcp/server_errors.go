@@ -57,10 +57,11 @@ func (s *Server) isCriticalErrorCode(code int) bool {
 // getCriticalErrorCodes returns the list of critical error codes from config
 // This allows external configuration of which error codes are considered critical
 func (s *Server) getCriticalErrorCodes() []int {
-	if s.config == nil || len(s.config.MCPServer.ErrorHandling.CriticalErrorCodes) == 0 {
+	cfg := s.GetConfig()
+	if cfg == nil || len(cfg.MCPServer.ErrorHandling.CriticalErrorCodes) == 0 {
 		return nil // Use defaults
 	}
-	return s.config.MCPServer.ErrorHandling.CriticalErrorCodes
+	return cfg.MCPServer.ErrorHandling.CriticalErrorCodes
 }
 
 // SendCriticalError sends a critical error notification with helpful instructions

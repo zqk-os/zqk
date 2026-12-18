@@ -114,7 +114,8 @@ func extractClientInfoWithEnvFallback(initParams InitializeParams, allowEnvFallb
 
 // resolveAccountIDFromRegistry attempts to resolve account ID from agent registry by client name
 func (s *Server) resolveAccountIDFromRegistry(clientName string, clientInfo map[string]any) string {
-	if s.config == nil || len(s.config.MCPServer.Security.AgentRegistry) == 0 {
+	cfg := s.GetConfig()
+	if cfg == nil || len(cfg.MCPServer.Security.AgentRegistry) == 0 {
 		return ""
 	}
 
@@ -131,7 +132,7 @@ func (s *Server) resolveAccountIDFromRegistry(clientName string, clientInfo map[
 	}
 
 	for _, possibleID := range possibleAccountIDs {
-		agentConfig, ok := s.config.MCPServer.Security.AgentRegistry[possibleID]
+		agentConfig, ok := cfg.MCPServer.Security.AgentRegistry[possibleID]
 		if !ok {
 			continue
 		}
@@ -267,7 +268,7 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 	}
 
 	// Validate agent registration
-	agentConfig, err := validateAgentRegistrationWithClientInfo(clientID, accountID, initParams.ClientInfo.Name, s.config)
+	agentConfig, err := validateAgentRegistrationWithClientInfo(clientID, accountID, initParams.ClientInfo.Name, s.GetConfig())
 	if err != nil {
 		return nil, "", errfmt.Newf("agent registration validation failed").Wrap(err)
 	}
@@ -339,7 +340,7 @@ func (s *Server) handleAuthenticationFlow(ctx context.Context, clientID string, 
 
 		// Check if explicitly trusted local stdio client or project stdio token (local stdio mode only)
 		if !hasCredentials(clientInfo) &&
-			(verifyLocalStdioToken(s.GetProjectRoot(), initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.config)) {
+			(verifyLocalStdioToken(s.GetProjectRoot(), initParams) || isTrustedStdioClient(initParams.ClientInfo.Name, clientID, s.GetConfig())) {
 			accountID = SystemAccountID
 			clientInfo[clientInfoAccountID] = accountID
 			return clientInfo, accountID, nil
@@ -415,7 +416,8 @@ func (s *Server) handleCredentialAuthentication(ctx context.Context, clientInfo 
 
 // eliciteAuthentication creates an elicitation error for missing authentication
 func (s *Server) eliciteAuthentication(ctx context.Context, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
-	shouldElicitAccountID := s.config != nil && s.config.MCPServer.Security.RequireAccountID && len(s.config.MCPServer.Security.AgentRegistry) > 0
+	cfg := s.GetConfig()
+	shouldElicitAccountID := cfg != nil && cfg.MCPServer.Security.RequireAccountID && len(cfg.MCPServer.Security.AgentRegistry) > 0
 	isHumanClient := isHumanClient(initParams.ClientInfo.Name, clientID)
 
 	if shouldElicitAccountID && !isHumanClient {
@@ -449,8 +451,8 @@ func (s *Server) attachSessionToElicitationData(sessionID string, elicitationDat
 // eliciteAccountID creates an elicitation error for account ID
 func (s *Server) eliciteAccountID(ctx context.Context, clientID string, clientInfo map[string]any, initParams InitializeParams) (map[string]any, string, error) {
 	availableAccountIDs := make([]any, 0)
-	if s.config != nil {
-		for accountKey, agentConfig := range s.config.MCPServer.Security.AgentRegistry {
+	if cfg := s.GetConfig(); cfg != nil {
+		for accountKey, agentConfig := range cfg.MCPServer.Security.AgentRegistry {
 			displayAccountID := agentConfig.AccountID
 			if displayAccountID == emptyValue {
 				displayAccountID = accountKey
@@ -590,7 +592,8 @@ func (s *Server) enforceRoleAndSecurity(clientInfo map[string]any, accountID str
 		projectRoot = s.initCtx.ProjectRoot
 	}
 
-	enforcedClientInfo, err := enforceRoleEnforcement(clientInfo, s.config, projectRoot, s)
+	cfg := s.GetConfig()
+	enforcedClientInfo, err := enforceRoleEnforcement(clientInfo, cfg, projectRoot, s)
 	if err != nil {
 		clientID := s.getClientIDWithRole()
 		if clientID == emptyValue {
@@ -624,7 +627,7 @@ func (s *Server) enforceRoleAndSecurity(clientInfo map[string]any, accountID str
 	}
 
 	// Validate roles against system if configured
-	if s.config != nil && s.config.MCPServer.Security.ValidateRoles {
+	if cfg != nil && cfg.MCPServer.Security.ValidateRoles {
 		if err := s.validateRolesAgainstSystem(enforcedClientInfo); err != nil {
 			return nil, errfmt.Newf("role validation failed").Wrap(err)
 		}
@@ -812,10 +815,11 @@ func (s *Server) registerCoreBuiltinTools(secCtx *pkgctx.SecurityContext) {
 
 func (s *Server) shouldBootstrapCLITools() bool {
 	shouldRegister := true
-	if s.config != nil && s.config.MCPServer.RegisterCLITools != nil {
-		shouldRegister = *s.config.MCPServer.RegisterCLITools
+	cfg := s.GetConfig()
+	if cfg != nil && cfg.MCPServer.RegisterCLITools != nil {
+		shouldRegister = *cfg.MCPServer.RegisterCLITools
 	}
-	aliasMode := s.config != nil && s.config.MCPServer.Tools.AliasMode != nil && *s.config.MCPServer.Tools.AliasMode
+	aliasMode := cfg != nil && cfg.MCPServer.Tools.AliasMode != nil && *cfg.MCPServer.Tools.AliasMode
 	return s.rootCommand != nil && shouldRegister && !aliasMode
 }
 
@@ -942,9 +946,9 @@ func (s *Server) registerToolsAndResources(secCtx *pkgctx.SecurityContext) {
 	}
 
 	// Apply tools allowlist if configured (trim to curated set for IDE/client limits)
-	if s.config != nil && len(s.config.MCPServer.Tools.Allowlist) > 0 {
+	if cfg := s.GetConfig(); cfg != nil && len(cfg.MCPServer.Tools.Allowlist) > 0 {
 		beforeAllowlist := s.getToolCount()
-		s.ApplyToolsAllowlist(s.config.MCPServer.Tools.Allowlist)
+		s.ApplyToolsAllowlist(cfg.MCPServer.Tools.Allowlist)
 		afterAllowlist := s.getToolCount()
 		s.traceLogf("[MCP_DEBUG] registerToolsAndResources: applied tools allowlist, %d -> %d tools", beforeAllowlist, afterAllowlist)
 	}
@@ -1004,8 +1008,8 @@ func (s *Server) registerToolsOnly(secCtx *pkgctx.SecurityContext) {
 
 	s.applyEffectiveToolProfile()
 
-	if s.config != nil && len(s.config.MCPServer.Tools.Allowlist) > 0 {
-		s.ApplyToolsAllowlist(s.config.MCPServer.Tools.Allowlist)
+	if cfg := s.GetConfig(); cfg != nil && len(cfg.MCPServer.Tools.Allowlist) > 0 {
+		s.ApplyToolsAllowlist(cfg.MCPServer.Tools.Allowlist)
 	}
 }
 
@@ -1049,12 +1053,12 @@ func (s *Server) finalizeInitialization(clientID, sequenceID string, initParams 
 	if serverVersion == emptyValue {
 		serverVersion = "dev"
 	}
-	if s.config != nil {
-		if s.config.MCPServer.ServerInfo.Name != emptyValue {
-			serverName = s.config.MCPServer.ServerInfo.Name
+	if cfg := s.GetConfig(); cfg != nil {
+		if cfg.MCPServer.ServerInfo.Name != emptyValue {
+			serverName = cfg.MCPServer.ServerInfo.Name
 		}
-		if s.config.MCPServer.ServerInfo.Version != emptyValue {
-			serverVersion = s.config.MCPServer.ServerInfo.Version
+		if cfg.MCPServer.ServerInfo.Version != emptyValue {
+			serverVersion = cfg.MCPServer.ServerInfo.Version
 		}
 	}
 
